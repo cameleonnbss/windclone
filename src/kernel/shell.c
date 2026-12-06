@@ -356,6 +356,7 @@ static void cmd_help(void)
     put_line("  %DATE% %TIME%  DONNES PAR LHORLOGE A CHAQUE FOIS (CMD)");
     put_line("  %ERRORLEVEL% CODE DU DERNIER PROGRAMME (CMD)");
     put_line("  IF <COND> <CMD> BRANCHE (==, EXIST, ERRORLEVEL)");
+    put_line("  FOR %I IN (A B) DO <CMD>  BOUCLE SUR DES VALEURS");
     put_line("  NOTE <NOM>     EDITE /TMP/<NOM> (OU <NOM>.TXT)");
     put_line("  VIEW <FICHIER> AFFICHE UN FICHIER EN COULEUR");
     put_line("  PKG            MONTRE LA PAGE RECUPEREE /NET/FETCHED");
@@ -1574,6 +1575,18 @@ static int bat_expand(const char *in, char *out, int cap)
             continue;
         }
         if (in[i] == '%') {
+            /* cmd's `%%` is one literal percent in a script, and the batch
+             * reader is the only place that rule applies. Handling the pair
+             * here is what lets `FOR %%I IN (a b) DO echo %%I` reach do_for()
+             * with its loop variable intact: without it the reference scanner
+             * read the first percent of the first `%%I` and the first percent
+             * of the second as one empty reference, and mangled both. */
+            if (in[i + 1] == '%') {
+                if (n < cap - 1)
+                    out[n++] = '%';
+                i += 2;
+                continue;
+            }
             int j = i + 1, start = j;
             while (in[j] != '\0' && in[j] != '%')
                 j++;
@@ -2084,6 +2097,290 @@ static int batch_builtin(const char *work)
     return 0;
 }
 
+/* --- FOR: cmd's loop over a list ---------------------------------------
+ * `FOR %I IN (a b c) DO <command>` runs one command per item, with the loop
+ * variable replaced. A script writes the variable `%%I`, as cmd requires; the
+ * batch reader folds `%%` to `%` while it expands (see bat_expand), so `%%I`
+ * arrives here as `%I` - one spelling to parse instead of two, and exactly the
+ * spelling a person types at the prompt. The command each iteration runs is
+ * put back through the same dispatcher a typed line uses, so `IF` inside the
+ * body works, a batch built-in works, and a /bin program is a real process
+ * with the shell as its parent.
+ *
+ * Limits, each a refusal with a transcript row: one letter as the variable,
+ * 8 items of 15 characters, a body that fits in BAT_LINE_MAX after the item is
+ * pasted in, and no `FOR` inside a `FOR` (the same no-nesting rule as `bat`).
+ * Absent on purpose: `/L`, `/R`, `/F` and `/D` - each is a different command
+ * and a different release, and guessing at one is how a shell breaks a script
+ * it claims to run. */
+#define FOR_MAX_ITEMS 8
+#define FOR_ITEM_MAX  16
+
+static int for_depth;              /* one FOR at a time, prompt or script      */
+
+static int for_refused(const char *who, const char *why)
+{
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" for refused - ");
+    serial_write(why);
+    serial_write("\n");
+    put_line("FOR INVALIDE: SYNTAXE CMD ATTENDUE.");
+    return 0;
+}
+
+/* One letter preceded by % or %%: returns the bytes consumed, 0 if this is not
+ * a loop variable. Both spellings are accepted because the prompt has no `%%`
+ * rule of its own and a script's `%%` has already been folded by the time this
+ * runs; accepting the other spelling costs one comparison and cannot make a
+ * correct line wrong. */
+static int for_var(const char *p, char *var)
+{
+    int i = 0;
+    if (p[i] != '%')
+        return 0;
+    i++;
+    if (p[i] == '%')
+        i++;
+    if (!((p[i] >= 'A' && p[i] <= 'Z') || (p[i] >= 'a' && p[i] <= 'z')))
+        return 0;
+    *var = upper(p[i]);
+    return i + 1;
+}
+
+/* Is `kw` the word at `p`? `(` is accepted as an end because cmd lets a script
+ * write `IN(a b)` without a space. */
+static int for_word(const char *p, const char *kw)
+{
+    int i = 0;
+    for (; kw[i] != '\0'; i++)
+        if (upper(p[i]) != upper(kw[i]))
+            return 0;
+    return p[i] == '\0' || p[i] == ' ' || p[i] == '(';
+}
+
+/* Paste `item` over every reference to the loop variable in `body`. `%x` and
+ * `%%x` both match, and the character after the letter must not be a name
+ * character, so `%item%` is a variable reference and not a loop variable.
+ * Returns the length written, or -1 when the result does not fit - a refusal
+ * rather than a truncated command line. */
+static int for_subst(const char *body, char var, const char *item,
+                     char *out, int cap)
+{
+    int n = 0;
+    for (int i = 0; body[i] != '\0'; ) {
+        if (body[i] == '%') {
+            int k = i + 1;
+            if (body[k] == '%')
+                k++;
+            char next = body[k + 1];
+            int namechar = (next >= 'A' && next <= 'Z') ||
+                           (next >= 'a' && next <= 'z') ||
+                           (next >= '0' && next <= '9') || next == '_';
+            if (upper(body[k]) == var && !namechar) {
+                for (int j = 0; item[j] != '\0'; j++) {
+                    if (n >= cap - 1)
+                        return -1;
+                    out[n++] = item[j];
+                }
+                i = k + 1;
+                continue;
+            }
+        }
+        if (n >= cap - 1)
+            return -1;
+        out[n++] = body[i];
+        i++;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+/* Parse and run one FOR line. Returns -1 when the line is not a FOR (the
+ * caller carries on), otherwise the number of programs the loop started - the
+ * same number `batch ran N commands` has always counted - with 0 for a loop
+ * that ran only built-ins, an empty list, or a refusal. `exec` runs one
+ * already-substituted command and returns how many programs it started. */
+static int do_for(char *work, int *len, const char *who,
+                  int (*exec)(char *line, int len))
+{
+    if (!is_word(work, "for"))
+        return -1;
+
+    const char *p = work + 3;
+    while (*p == ' ')
+        p++;
+
+    if (*p == '/') {
+        for_refused(who, "options are not supported");
+        *len = 0;
+        return 0;
+    }
+
+    char var = 0;
+    int vl = for_var(p, &var);
+    if (vl == 0) {
+        for_refused(who, "loop variable must be %X");
+        *len = 0;
+        return 0;
+    }
+    p += vl;
+    if (*p != ' ') {
+        for_refused(who, "expected IN");
+        *len = 0;
+        return 0;
+    }
+    while (*p == ' ')
+        p++;
+    if (!for_word(p, "in")) {
+        for_refused(who, "expected IN");
+        *len = 0;
+        return 0;
+    }
+    p += 2;
+    while (*p == ' ')
+        p++;
+    if (*p != '(') {
+        for_refused(who, "expected an item list");
+        *len = 0;
+        return 0;
+    }
+    p++;
+
+    char items[FOR_MAX_ITEMS][FOR_ITEM_MAX];
+    int n = 0;
+    for (;;) {
+        while (*p == ' ' || *p == ',' || *p == ';')
+            p++;
+        if (*p == ')') {
+            p++;
+            break;
+        }
+        if (*p == '\0') {
+            for_refused(who, "unterminated item list");
+            *len = 0;
+            return 0;
+        }
+        if (n >= FOR_MAX_ITEMS) {
+            for_refused(who, "more than 8 items");
+            *len = 0;
+            return 0;
+        }
+        int m = 0;
+        while (*p != '\0' && *p != ' ' && *p != ',' && *p != ';' && *p != ')') {
+            if (m >= FOR_ITEM_MAX - 1) {
+                for_refused(who, "an item is longer than 15 characters");
+                *len = 0;
+                return 0;
+            }
+            items[n][m++] = *p++;
+        }
+        items[n][m] = '\0';
+        n++;
+    }
+
+    while (*p == ' ')
+        p++;
+    if (!for_word(p, "do")) {
+        for_refused(who, "expected DO");
+        *len = 0;
+        return 0;
+    }
+    p += 2;
+    while (*p == ' ')
+        p++;
+    if (*p == '\0') {
+        for_refused(who, "no command after DO");
+        *len = 0;
+        return 0;
+    }
+
+    const char *body = p;
+    char tmp[BAT_LINE_MAX];
+    int executed = 0, started = 0;
+
+    for (int i = 0; i < n; i++) {
+        int tl = for_subst(body, var, items[i], tmp, sizeof tmp);
+        if (tl < 0) {
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" for refused - command too long for '");
+            serial_write(items[i]);
+            serial_write("'\n");
+            continue;
+        }
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" for ");
+        serial_write_dec((uint64_t)(i + 1));
+        serial_write(" '");
+        serial_write(items[i]);
+        serial_write("' -> '");
+        serial_write(tmp);
+        serial_write("'\n");
+        int r = exec(tmp, tl);
+        executed++;
+        if (r > 0)
+            started += r;
+    }
+
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" for ran ");
+    serial_write_dec((uint64_t)executed);
+    serial_write(" commands\n");
+
+    *len = 0;
+    return started;
+}
+
+/* One resolved batch line: the transcript row, cmd's IF, the batch built-ins,
+ * the two nesting refusals and then the program. Shared by the script reader
+ * and by every FOR iteration, so a body and a typed line cannot drift apart.
+ * Returns the number of programs started (0 or 1, or the count a FOR body
+ * reports), which is what `batch ran N commands` sums. */
+static int batch_for_body(char *line, int len);
+
+static int batch_run(char *work, int len)
+{
+    serial_write("shell: batch exec '");
+    serial_write(work);
+    serial_write("'\n");
+
+    int cond = do_if(work, &len, "batch");
+    if (cond == IF_NO || cond == IF_BAD)
+        return 0;
+
+    if (is_word(work, "for")) {
+        if (for_depth > 0) {
+            serial_write("shell: batch for refused - no nested for\n");
+            put_line("PAS DE FOR DANS UN FOR.");
+            return 0;
+        }
+        for_depth++;
+        int n = do_for(work, &len, "batch", batch_for_body);
+        for_depth--;
+        return n;
+    }
+
+    if (batch_builtin(work))
+        return 0;
+
+    if (is_word(work, "bat")) {
+        serial_write("shell: batch refused nested script\n");
+        put_line("PAS DE SCRIPT DANS UN SCRIPT.");
+        return 0;
+    }
+
+    run_line(work, len, "from a batch file");
+    return 1;
+}
+
+static int batch_for_body(char *line, int len)
+{
+    return batch_run(line, len);
+}
+
 static void cmd_bat(int argc, const char *const *argv)
 {
     if (argc < 2) {
@@ -2180,10 +2477,6 @@ static void cmd_bat(int argc, const char *const *argv)
          * expansion the (possibly off) screen echo would hide. */
         int wl = bat_expand(body, bat_work, sizeof bat_work);
 
-        serial_write("shell: batch exec '");
-        serial_write(bat_work);
-        serial_write("'\n");
-
         if (bat_echo_on && !suppress) {
             char echo[BAT_LINE_MAX + 3];
             int e = 0;
@@ -2195,32 +2488,13 @@ static void cmd_bat(int argc, const char *const *argv)
             put_line(echo);
         }
 
-        /* cmd's IF comes first, because it decides whether the rest of the line
-         * runs at all: a yes leaves the command the condition chose sitting in
-         * bat_work, and everything below sees exactly the line the person would
-         * have typed alone. A no - and a line cmd itself would reject - is spent
-         * here, with its own transcript row naming what did not run. */
-        int cond = do_if(bat_work, &wl, "batch");
-        if (cond == IF_NO || cond == IF_BAD)
-            continue;
-
-        /* The three batch built-ins (ECHO ON/OFF, SET, REM) never reach a
-         * program; everything else falls through to run_line as before. */
-        if (batch_builtin(bat_work))
-            continue;
-
-        /* No nesting. Checked on the resolved line, before run_line() turns its
-         * spaces into NULs, so this is a prefix test and not a token one. */
-        if (is_word(bat_work, "bat")) {
-            serial_write("shell: batch refused nested script\n");
-            put_line("PAS DE SCRIPT DANS UN SCRIPT.");
-            continue;
-        }
-
-        /* Spaces become NULs inside bat_work here, which is fine: this buffer
-         * is rewritten from bat_text on the next iteration. */
-        run_line(bat_work, wl, "from a batch file");
-        ran++;
+        /* Everything after the echo lives in batch_run(): cmd's IF decides
+         * whether the rest of the line runs at all, the three batch built-ins
+         * (ECHO ON/OFF, SET, REM) never reach a program, a nested script is
+         * refused, and a FOR runs one batch_run() per item. Spaces become NULs
+         * inside bat_work there, which is fine: this buffer is rewritten from
+         * bat_text on the next iteration. */
+        ran += batch_run(bat_work, wl);
     }
 
     serial_write("shell: batch ran ");
@@ -2228,6 +2502,40 @@ static void cmd_bat(int argc, const char *const *argv)
     serial_write(" commands from ");
     serial_write(path);
     serial_write("\n");
+}
+
+/* One resolved prompt line: FOR first (it is a loop, not a command), then
+ * cmd's IF, then the two prompt built-ins, then the program. The FOR body goes
+ * back through this same function, which is why `for %i in (a) do if ...` works
+ * and why a body cannot open a second FOR. */
+static int prompt_for_body(char *line, int len);
+
+static void prompt_run(char *work, int len)
+{
+    if (is_word(work, "for")) {
+        if (for_depth > 0) {
+            serial_write("shell: prompt for refused - no nested for\n");
+            put_line("PAS DE FOR DANS UN FOR.");
+            return;
+        }
+        for_depth++;
+        do_for(work, &len, "prompt", prompt_for_body);
+        for_depth--;
+        return;
+    }
+
+    int cond = do_if(work, &len, "prompt");
+    if (cond != IF_YES && cond != IF_NONE)
+        return;
+
+    if (!do_set(work, "prompt") && !do_type(work))
+        run_line(work, len, "from the prompt");
+}
+
+static int prompt_for_body(char *line, int len)
+{
+    prompt_run(line, len);
+    return 1;                 /* one iteration, for the FOR summary line */
 }
 
 static void execute(void)
@@ -2258,7 +2566,6 @@ static void execute(void)
          * the scrollback echo that already happened above. */
         char resolved[SHELL_COLS * 2 + 1];
         int rl = prompt_expand(input, resolved, sizeof resolved);
-        const char *line = resolved;
         if (strcmp(resolved, input) != 0) {
             serial_write("shell: prompt exec '");
             serial_write(resolved);
@@ -2276,12 +2583,11 @@ static void execute(void)
          * scope's own buffer, so a yes can shorten the typed line in place and
          * the built-ins below read the command the condition chose. A no spends
          * the line; a line that is not a condition at all falls through exactly
-         * as it did one release ago. */
-        int cond = do_if(resolved, &rl, "prompt");
-        if (cond == IF_YES || cond == IF_NONE) {
-            if (!do_set(line, "prompt") && !do_type(line))
-                run_line(resolved, rl, "from the prompt");
-        }
+         * as it did one release ago. A FOR line and a FOR body take the same
+         * door - prompt_run() is the prompt's copy of batch_run() - so a typed
+         * loop starts real processes with the shell as their parent, exactly
+         * like a scripted one. */
+        prompt_run(resolved, rl);
     }
 
     input_len = 0;

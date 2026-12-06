@@ -663,6 +663,14 @@ else
     # long the wall leaves it. Then quit cleanly so the file is flushed.
     poll_for /tmp/wc-uefi.log "boot: startup demo complete" "$TIMEOUT" \
         || fail "UEFI boot never finished its startup demo (deadline ${TIMEOUT}s)"
+    # The ring replay is a 5-second idle heartbeat, not a boot step: a fast
+    # emulator can finish the demo at uptime 2s, and quitting there cut the
+    # tail the checks below read. Waiting for the kernel's own `log ring`
+    # line is the same rule the boot wait already follows - wait for a
+    # positive signal, never for a wall clock. (Seen first on QEMU 9 under
+    # TCG, where the whole demo is quicker than OVMF POST on CI.)
+    poll_for /tmp/wc-uefi.log "log ring (most recent):" "$TIMEOUT" \
+        || fail "UEFI boot never replayed its log ring (deadline ${TIMEOUT}s)"
     qemu_quit /tmp/wc-uefimon $UEPID
     for want in "step: pmm ok" "step: paging ok" "vga: text console live" \
                 "kmalloc selftest ok" "step: heap ok" "boot complete" "uptime: " \
@@ -1092,6 +1100,17 @@ python3 tools/qemu-desktop.py windclone.iso ifelse \
 echo '==> else (the second command, on a word, in both paths)'
 python3 tools/qemu-desktop.py windclone.iso elsebr \
     || fail 'else ran on the wrong half of the branch, or split a command on the word'
+
+# v0.1.55: cmd's FOR, the loop that turns a list into repeated commands. A typed
+# `for %i in (alpha beta) do echo %i` starts two programs and the kernel's own
+# rows name the item and the command after substitution; a body carrying an IF
+# branches through the same path a typed line does; an empty list runs zero; and
+# four malformed lines are refusals rather than guesses. The script half writes
+# `%%i` the way a Windows .bat spells it, and requires the batch reader to fold
+# the pair and still start exactly the two programs it reports.
+echo '==> for (a typed loop, a scripted loop, and four refusals)'
+python3 tools/qemu-desktop.py windclone.iso forloop \
+    || fail 'FOR did not loop, did not dispatch a body, or accepted a malformed line'
 
 # v0.1.36: a real ZIP archive unpacked, folder names included.
 # /bin/unzip reads the committed specimen whole and extracts every safe entry

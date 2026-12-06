@@ -904,7 +904,50 @@ On boot the kernel:
    row anywhere — and proves `NOT`, `EXIST` and `ERRORLEVEL` each take an `ELSE` in
    their own turn. What is still not here: cmd's block form, `( … ) ELSE ( … )` over
    several lines, which needs a parser that can hold a line break, and the rest of
-   the grammar — `DEFINED`, `FOR`, redirection, pipes, labels.
+   the grammar — `DEFINED`, redirection, pipes, labels. (`FOR` landed one rung
+   later, in v0.1.55.)
+58. **`FOR %I IN (…) DO <cmd>` — the loop, at the prompt and in a script
+   (v0.1.55)**. The last control structure a batch file needs before it can do
+   real work is the one that repeats. `FOR %I IN (a b c) DO echo %I` runs the
+   command once per item with the loop variable replaced. A typed line spells it
+   `%I`; a script spells it `%%I`, as cmd requires. Two spellings and one parser,
+   because the batch reader folds `%%` to `%` while it expands — cmd's own escape
+   rule, and also the fix for a real bug: with two `%%I` on one line, the
+   reference scanner read the first percent of one and the first percent of the
+   next as a single empty reference and mangled both, so the loop would have been
+   handed a line nobody wrote. The substitution accepts both spellings and
+   refuses to match when the letter is followed by a name character, which keeps
+   `%item%` a variable reference instead of turning it into a loop variable in the
+   middle of a word.
+
+   The body is not interpreted by the loop. Each iteration's line goes back
+   through the same dispatcher a typed or scripted command uses (`prompt_run()` /
+   `batch_run()`), so `FOR %i IN (a) DO IF EXIST /bin/ls echo %i` branches through
+   the IF path that already existed, `ECHO OFF`/`SET` behave as built-ins inside a
+   scripted loop, and a `/bin` program is a real process with the shell as its
+   parent and the loop's item in its arguments. Nesting is refused for the same
+   reason `bat` inside `bat` is: one line has one loop, and the refusal is a
+   transcript row instead of a parser that recurses until the kernel stack ends.
+
+   The transcript is the proof. Every iteration writes `shell: <who> for <n>
+   '<item>' -> '<command>'`, so the item and the command *after* substitution are
+   both in the log — `echo beta` cannot have come from a loop that re-ran the same
+   line — and the summary `shell: <who> for ran N commands` says how many turns
+   the list produced. An empty list is an answer (zero turns, zero programs), and
+   every malformed line is refused by name: a variable that is not one letter, a
+   missing `IN`/`DO`/item list, `/L`, `/R`, `/F` and `/D` (each is a different
+   command, not a switch to guess at), more than eight items, an item longer than
+   15 characters, or a body that does not fit once the item is pasted in. The two
+   counts stay honest and separate: the per-loop summary counts turns, while
+   `batch ran N commands` still counts programs started, so a loop over `set`
+   reports turns without inflating the number the release before it defined.
+
+   The test types both paths. On the prompt it requires the two rows, the two
+   launches, the `IF`-inside-`FOR` branch and the four refusals; in a script it
+   writes `%%i` through `/bin/save`, requires the file on disk to keep that
+   spelling, the exec row to show the folded `%i`, one program per item, and
+   `batch ran 2 commands`. Honest scope: no `>`/`|`, no labels or `GOTO`, no
+   multi-line blocks, and none of `FOR`'s `/L`, `/R`, `/F` or `/D` forms yet.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

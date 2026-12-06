@@ -157,6 +157,15 @@ Scenarios (each one asserts the serial markers the kernel prints):
                refused by the driver, so the very presence of a decoded time is
                the proof a live clock was read. No clicks: both are painted
                before the first mouse packet, which is the whole claim.
+    forloop    prove cmd's FOR over a list, at the prompt and in a script. The
+               loop row names the item and the command it produced, so the
+               substitution is visible rather than inferred; a body carrying
+               an IF goes through the same branch path a typed line does; an
+               empty list runs zero commands; and four refusals (no DO, no
+               loop variable, /L, more than eight items) are answers rather
+               than crashes. The script half writes `%%i` the way a Windows
+               .bat spells it and requires the batch reader to fold it, run
+               one program per item, and report two commands run.
 
 Exit status 0 = every step did what the serial log says it did.
 SPDX-License-Identifier: MIT
@@ -246,7 +255,13 @@ RESIZE_EDGE, MIN_W, MIN_H = 5, 200, 120
 KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           "_": "shift-minus", "=": "equal", "%": "shift-5", "^": "shift-6",
           "@": "shift-2", ";": "semicolon", ":": "shift-semicolon",
-          ",": "comma", "~": "shift-grave_accent"}
+          ",": "comma", "~": "shift-grave_accent",
+          # cmd's FOR item list is spelled IN (a b), and the storage path of a
+          # script is not the only place a parenthesis is typed. The kernel
+          # already decodes both over the shifted 9 and 0 make codes, and QMP
+          # holds shift for the pair; `sendkey` has never been proved to send
+          # either one, so both take the channel that answers.
+          "(": "shift-9", ")": "shift-0"}
 # Key names the *human* monitor has been proved to deliver: the letters and
 # digits every scenario has always typed, plus the unshifted spellings KEYMAP
 # maps to. Anything else goes through QMP, because `sendkey` accepts an unknown
@@ -3785,6 +3800,115 @@ def scenario_actions(sc, mon, W, H):
             if rows != (1 if second_row else 0):
                 raise SystemExit("the else script %s wrote %d else rows, want %d"
                                  % (letter, rows, 1 if second_row else 0))
+    elif sc == "forloop":
+        # v0.1.55: cmd's FOR over a list. The claim has two halves and each is
+        # checked on its own path - a typed line uses `%i`, a script writes
+        # `%%i` and the batch reader folds the pair to one percent (cmd's own
+        # escape rule, and the bug this release fixed: the reference scanner
+        # used to eat the first percent of one `%%i` and the first of the next
+        # as one empty reference). Every iteration writes a row naming the item
+        # and the command it produced, so the substitution is in the transcript
+        # rather than inferred from output. The body is handed to the same
+        # dispatcher a typed line uses, which is what the IF-inside-FOR step
+        # proves: the loop decides nothing itself, it just hands over a line.
+        # An empty list is a real answer (zero commands), and four malformed
+        # lines are refusals that start nothing - each row is a kernel line the
+        # screen echo cannot fake.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        RUN = r"shell: running 'echo' from the prompt"
+        RUN_BAT = r"shell: running 'echo' from a batch file"
+
+        def typed(mark, cmd, want):
+            """Type one line and wait for the row that proves it was read."""
+            mark = len(read_log())
+            mon.type_text(cmd + "\n")
+            return wait_serial_after(mark, want)
+
+        # Two items, one program each, in list order. The row carries the item
+        # and the command after substitution, so `echo beta` can only have come
+        # from `%i` being replaced - not from a loop that re-ran the same line.
+        # A launch does not wait for the process to exit (a program runs in its
+        # own window), so the order to follow is tour row -> launch row -> next
+        # tour -> summary; waiting for an exit between tours would step over the
+        # second tour's row, because the exit arrives after it.
+        mark = len(read_log())
+        was = count_serial(RUN)
+        mark, _ = typed(mark, "for %i in (alpha beta) do echo %i",
+                        r"shell: prompt for 1 'alpha' -> 'echo alpha'")
+        mark, _ = wait_serial_after(mark, RUN)
+        mark, _ = wait_serial_after(mark, r"shell: prompt for 2 'beta' -> 'echo beta'")
+        mark, _ = wait_serial_after(mark, RUN)
+        mark, _ = wait_serial_after(mark, r"shell: prompt for ran 2 commands")
+        if count_serial(RUN) - was != 2:
+            raise SystemExit("the typed FOR started %d programs, want 2"
+                             % (count_serial(RUN) - was))
+
+        # A body is one more command line. An IF inside it must decide exactly
+        # as it does outside the loop, and the branch it takes must be the one
+        # that starts the program.
+        mark, _ = typed(mark, "for %i in (a) do if exist /bin/ls echo %i",
+                        r"shell: prompt for 1 'a' -> 'if exist /bin/ls echo a'")
+        mark, _ = wait_serial_after(mark, r"shell: prompt if true 'echo a'")
+        mark, _ = wait_serial_after(mark, RUN)
+        mark, _ = wait_serial_after(mark, r"shell: prompt for ran 1 commands")
+
+        # An empty list is not an error and not a silent nothing: it is a loop
+        # that ran zero commands, and the count beside it says so.
+        was = count_serial(RUN)
+        mark, _ = typed(mark, "for %i in () do echo none",
+                        r"shell: prompt for ran 0 commands")
+        if count_serial(RUN) != was:
+            raise SystemExit("the empty FOR started %d programs, want 0"
+                             % (count_serial(RUN) - was))
+
+        # Four refusals, each with its own reason. A shell that guessed at one
+        # of these would run a command the person did not write.
+        mark, _ = typed(mark, "for %i in (a) echo x",
+                        r"shell: prompt for refused - expected DO")
+        mark, _ = typed(mark, "for i in (a) do echo x",
+                        r"shell: prompt for refused - loop variable must be %X")
+        mark, _ = typed(mark, "for /l %i in (1) do echo x",
+                        r"shell: prompt for refused - options are not supported")
+        mark, _ = typed(mark, "for %i in (a b c d e f g h i) do echo %i",
+                        r"shell: prompt for refused - more than 8 items")
+
+        # The script path. `%%i` is exactly how a Windows .bat spells the loop
+        # variable, and the batch reader folds the pair to `%` before do_for()
+        # sees it - so the exec row below reads `%i`, and the file on disk keeps
+        # what the person wrote. `batch ran` counts the two programs the loop
+        # started, the same number it has counted since v0.1.19.
+        body = "for %%i in (x y) do echo %%i\n"
+        mark = len(read_log())
+        mon.type_text("save script g for %%i in (x y) do echo %%i\n")
+        mark, m = wait_serial_after(mark, r"save: wrote (\d+) bytes /tmp/g\.bat")
+        if int(m.group(1)) != len(body):
+            raise SystemExit("the FOR script landed as %s bytes, want %d (%r)"
+                             % (m.group(1), len(body), body))
+        mark, _ = wait_serial_after(mark, r"shell: save exited with 0")
+
+        was = count_serial(RUN_BAT)
+        mark = len(read_log())
+        mon.type_text("bat g\n")
+        mark, _ = wait_serial_after(
+            mark, r"shell: batch file /tmp/g\.bat \(%d bytes\)" % len(body))
+        mark, _ = wait_serial_after(
+            mark, r"shell: batch exec 'for %i in \(x y\) do echo %i'")
+        mark, _ = wait_serial_after(mark, r"shell: batch for 1 'x' -> 'echo x'")
+        mark, _ = wait_serial_after(mark, RUN_BAT)
+        mark, _ = wait_serial_after(mark, r"shell: batch for 2 'y' -> 'echo y'")
+        mark, _ = wait_serial_after(mark, RUN_BAT)
+        mark, _ = wait_serial_after(mark, r"shell: batch for ran 2 commands")
+        _, ran = wait_serial_after(
+            mark, r"shell: batch ran (\d+) commands from /tmp/g\.bat")
+        if int(ran.group(1)) != 2:
+            raise SystemExit("the FOR script ran %s commands, want 2"
+                             % ran.group(1))
+        if count_serial(RUN_BAT) - was != 2:
+            raise SystemExit("the FOR script started %d programs, want 2"
+                             % (count_serial(RUN_BAT) - was))
     elif sc == "unzip":
         # v0.1.36: /bin/unzip unpacks a real archive the way Windows does, folder
         # names included. The archive is the single source of truth: the test
@@ -4333,6 +4457,24 @@ MARKERS = {
                   "shell: batch if false 'echo h'",
                   "shell: batch else 'echo i'",
                   "shell: batch ran 1 commands from /tmp/f.bat"],
+    # v0.1.55: cmd's FOR. The loop rows carry both halves of the substitution
+    # (the item and the command it produced), the IF body proves the loop hands
+    # each line to the same dispatcher a typed command uses, the empty list and
+    # the four refusals are answers, and the script rows show the batch reader
+    # folding `%%i` to `%i` before the loop ever sees it.
+    "forloop":  ["shell: prompt for 1 'alpha' -> 'echo alpha'",
+                  "shell: prompt for 2 'beta' -> 'echo beta'",
+                  "shell: prompt for ran 2 commands",
+                  "shell: prompt if true 'echo a'",
+                  "shell: prompt for ran 0 commands",
+                  "shell: prompt for refused - expected DO",
+                  "shell: prompt for refused - loop variable must be %X",
+                  "shell: prompt for refused - options are not supported",
+                  "shell: prompt for refused - more than 8 items",
+                  "shell: batch exec 'for %i in (x y) do echo %i'",
+                  "shell: batch for 1 'x' -> 'echo x'",
+                  "shell: batch for ran 2 commands",
+                  "shell: batch ran 2 commands from /tmp/g.bat"],
     # v0.1.36: a real ZIP unpacked, folder names included. The strict byte/digest
     # comparisons are in the scenario; these are the lines the claim turns on -
     # the archive read whole, each safe member out byte for byte (flat and nested,
