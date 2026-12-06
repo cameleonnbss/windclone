@@ -35,10 +35,14 @@ jobs:
 
       # Same contract as the build workflow, in one place: no-SSE check,
       # BIOS boot, UEFI boot, two-stage MBR. Runners are slower than a dev
-      # box, hence the generous boot timeout.
+      # box - and a shared runner can be slower than the workflow's own
+      # comment assumed: v0.1.55's release got no serial byte inside the
+      # 30-second deadline while the same ISO booted locally in seconds.
+      # The build workflow already uses local-test.sh's 90-second default;
+      # a release is gated by the same suite, so it gets the same deadline.
       - name: Build + boot smoke tests
         env:
-          TIMEOUT: 30
+          TIMEOUT: 90
         run: ./tools/local-test.sh
 
       - name: Package
