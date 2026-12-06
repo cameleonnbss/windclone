@@ -18,7 +18,12 @@ permissions:
 
 jobs:
   iso:
-    runs-on: ubuntu-latest
+    # Same pinned image as build.yml, and for the same reason: a release
+    # must be gated by a boot that the project owns, not by whichever
+    # Ubuntu the moving `ubuntu-latest` label points at that week. The
+    # 26.04 image added on 2026-12-06 produced no serial output from any
+    # ISO, the v0.1.54 tag included.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

@@ -7,7 +7,14 @@ on:
 
 jobs:
   iso:
-    runs-on: ubuntu-latest
+    # Pinned, not `ubuntu-latest`: on 2026-12-06 the moving label became
+    # Ubuntu 26.04 ("resolute") and every ISO built there - including the
+    # v0.1.54 tag rebuilt from unchanged sources - stopped producing a
+    # single serial byte under QEMU BIOS. The gate has to measure the
+    # project, not the runner image's release schedule. Move this pin only
+    # with a run on the new image that boots, and keep both workflows on
+    # the same one.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
