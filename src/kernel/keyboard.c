@@ -37,15 +37,41 @@
 
 /* --- controller plumbing (bounded: we are pre-interrupt here) -------- */
 
+/* How many status reads a wait may spend. The 8042 answers in microseconds,
+ * so a healthy controller returns on the first or second poll; the cap only
+ * decides how long a dead one may hold up boot.
+ *
+ * The old cap was 1,000,000 with an `io_wait()` between reads. That is a
+ * correct wait under TCG and a measured 33-second one under KVM in a nested
+ * VM, because every `outb` to port 0x80 is a VM exit and a wait that can never
+ * succeed paid for all of them: boot went from ~4 s to ~39 s with the stall
+ * sitting between "pci: enumeration done" and "keyboard: 8042 live". 10,000
+ * polls still give real hardware thousands of times the controller's answer
+ * time (the `io_wait()` is a genuine ~1 us delay there) while a missing device
+ * costs milliseconds instead of half a minute. */
+#define KB_POLL_MAX 10000
+
 static int kb_wait(uint8_t mask, uint8_t want)
 {
-    for (int i = 0; i < 1000000; i++) {
+    for (int i = 0; i < KB_POLL_MAX; i++) {
         uint8_t st = inb(KBD_STATUS);
         if ((st & mask) == want)
             return 1;
         io_wait();
     }
     return 0;
+}
+
+/* One look, no wait. This is what draining uses: "are there pending bytes?"
+ * is a question a single status read answers, and asking it with kb_wait()
+ * means waiting out the full poll budget for the byte that is *not* there -
+ * which is exactly the stall described above. */
+static int kb_try_read(uint8_t *b)
+{
+    if ((inb(KBD_STATUS) & STATUS_OUT) == 0)
+        return 0;
+    *b = inb(KBD_DATA);
+    return 1;
 }
 
 static void kb_cmd(uint8_t c)
@@ -355,7 +381,7 @@ void keyboard_init(void)
     /* Make sure scanning is on (BIOS/bootloader may have left it off
      * after reading via int 16h); F4 is harmless if it already is. */
     kb_send(0xF4);
-    while (kb_read(&b))          /* swallow FA ack / BAT leftovers */
+    while (kb_try_read(&b))      /* swallow FA ack / BAT leftovers, no wait */
         ;
 
     serial_write("keyboard: 8042 live, translated set 1 (irq1 armed)\n");

@@ -93,6 +93,19 @@ static unsigned rdh, rdt, tdt;
 static inline uint32_t r32(uint32_t off) { return mmio[off / 4]; }
 static inline void w32(uint32_t off, uint32_t v) { mmio[off / 4] = v; }
 
+/* A short delay that costs the guest CPU and nothing else. This exists for one
+ * measured reason: every MMIO access to the card is a VM exit under KVM, and a
+ * wait loop written as "read the register a few million times" took 58 s there
+ * (see the link-reset wait below) while the same loop was free under TCG. The
+ * `pause` instruction is the CPU's own hint that it is spinning; it needs no
+ * port I/O and no clock, which matters because this runs before interrupts are
+ * armed and a PIT deadline could not advance. */
+static void cpu_delay(unsigned loops)
+{
+    for (unsigned i = 0; i < loops; i++)
+        __asm__ volatile("pause");
+}
+
 /* Flush the CPU caches around every DMA handoff. The card sees RAM, not our
  * cache: before it reads a frame we must push our writes out (wbinvd), and
  * before we read a descriptor or buffer it filled we must drop any stale line
@@ -171,10 +184,23 @@ int e1000_init(void)
     w32(R_RCTL, 0);                /* stop the receiver before touching rings */
     w32(R_TCTL, 0);
 
-    /* Link reset: set LRST, wait for the card to clear it itself. */
+    /* Link reset: set LRST, wait for the card to clear it itself.
+     *
+     * The wait used to be a bare loop of 5,000,000 register reads. That is a
+     * correct wait in TCG and a 58-second one under KVM, because each MMIO read
+     * is a VM exit and the loop reads as fast as the CPU can trap: measured
+     * boot on QEMU 10.2.1 with `-accel kvm` went from 4.3 s to 62.9 s exactly
+     * between "e1000: found 82540EM" and "e1000: link up". The budget is now
+     * 1000 polls, each separated by a CPU-only delay, so the wait costs
+     * ~1000 exits (tens of milliseconds) instead of tens of seconds; on real
+     * hardware the pauses add up to the same handful of milliseconds the
+     * controller needs. A card that never clears the bit is not an error:
+     * QEMU's model leaves LRST set, the write already happened, and the TX
+     * probe below is the proof the card itself is alive. Refusing the whole
+     * NIC because a status bit lagged would be worse than trying. */
     w32(R_CTRL, r32(R_CTRL) | CTRL_LRST);
-    for (int guard = 0; (r32(R_CTRL) & CTRL_LRST) && guard < 5000000; guard++)
-        ;
+    for (int polls = 0; (r32(R_CTRL) & CTRL_LRST) && polls < 1000; polls++)
+        cpu_delay(1000);
 
     /* Burned-in MAC lives in RAL0/RAH0; QEMU seeds them from the netdev. */
     uint32_t ral = r32(R_RA), rah = r32(R_RA + 4);

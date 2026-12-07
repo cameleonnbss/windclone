@@ -987,6 +987,27 @@ On boot the kernel:
    `GOTO` in an `IF` branch and must be refused. It checks the prompt refusal and
    then runs a real program to prove the reader returned. Honest scope: no
    `>`/`|`, no `CALL`, and no jump into the middle of a `FOR` body.
+60. **A boot that does not burn KVM's exits (v0.1.57)**. The same ISO that
+   finishes in ~7 s under TCG took 61 s under KVM, and the cause was two init
+   waits written as "read the register until it changes". `e1000_init()`'s
+   link-reset wait allowed 5,000,000 MMIO reads; `keyboard_init()`'s drain
+   called `kb_read()` until the full 1,000,000-poll budget was spent — the
+   first burned 58 s, the second 33 s once the first was fixed. Each MMIO read
+   and each `io_wait()` (`outb 0x80`) is a VM exit, so the cost was the poll
+   count, not the hardware.
+
+   Both are bounded now, and the bounds are stated where they live: 1,000
+   link-reset polls separated by a CPU-only `pause` (a card that never clears
+   the bit is not an error — QEMU's model leaves it set, and the TX probe below
+   is the proof the card is alive — so initialisation continues), and a
+   10,000-poll cap
+   for the 8042, where draining uses a one-look `kb_try_read()` so the reader
+   never waits for a byte that is not there. The fix is a wait, not a
+   capability: the keyboard still passes the injected `sendkey` proof and the
+   NIC its TX-probe writeback. Measured twice under nested KVM with QEMU
+   10.1.5 (`-cpu host`, 512 MiB, BIOS): 61.0 s → 5.6 s and 5.8 s; TCG stayed
+   at ~7 s. The CI pin to `ubuntu-24.04` is untouched, and Ubuntu 26.04 is not
+   claimed fixed.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

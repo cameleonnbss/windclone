@@ -908,6 +908,19 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         clear "never finished its startup demo" reason rather than a missing
         marker. A healthy boot now stops in seconds instead of the full 90s.
 
+- [x] **a boot that does not burn KVM's exits (v0.1.57).** The same ISO booted
+      in ~7 s under TCG and took 61 s under KVM. Two waits were written as
+      "read the register until it changes": `e1000_init()`'s link-reset wait
+      (5,000,000 MMIO reads, 58 s) and `keyboard_init()`'s drain
+      (`kb_read()` waiting the full 1,000,000-poll budget for an
+      acknowledgement that was not coming, 33 s once the first was fixed).
+      Each MMIO read or `outb 0x80` is a VM exit, so the cost was the poll
+      count, not the hardware. Both are bounded now: 1,000 link-reset polls
+      separated by CPU `pause`, and a 10,000-poll cap plus a one-look
+      `kb_try_read()` for the 8042 drain. Measured twice under nested KVM with
+      QEMU 10.1.5: 61.0 s → 5.6/5.8 s; TCG unchanged at ~7 s. The keyboard
+      still passes the `sendkey` proof and the e1000 its TX probe.
+
 
 ## Phase 6 — Language expansion ⏳
 *Goal: use the right tool per layer (the "asm/C/C++/Rust" promise).*

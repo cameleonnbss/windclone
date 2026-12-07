@@ -4,7 +4,7 @@
 Windows does, with `pip install rich` working, on a desktop that behaves like a
 daily driver.
 
-**Where WindClone is today (v0.1.56):** a from-scratch x86-64 kernel on Limine,
+**Where WindClone is today (v0.1.57):** a from-scratch x86-64 kernel on Limine,
 its own ELF64 loader, its own int `0x80` ABI of fifteen numbered syscalls, a
 libc-less userland of 32 freestanding C programs, a tmpfs store, an e1000 driver
 with an ICMP/UDP/DHCP/TCP/HTTP stack on top of it, a compositor with per-cell
@@ -27,7 +27,7 @@ because it is the biggest single fact in this file:
 
 ## What already works, exactly
 
-| Requested | Reality in v0.1.56 |
+| Requested | Reality in v0.1.57 |
 |---|---|
 | `.bat` files run | Yes, and since v0.1.37 with the cmd semantics a copied script actually leans on: `bat <NAME>` executes `/tmp/<NAME>.BAT` with `@` suppressing a line's echo, `ECHO OFF`/`ECHO ON`/bare `ECHO` as the script's echo state, `SET NAME=value` + `%NAME%` expansion (session environment, case-insensitive names), `rem` alongside `;` as a comment, and a nested `bat` refused. Every script line also logs its resolved form to the serial transcript, so an `ECHO OFF` run is still fully provable, and since v0.1.52 a script can read `%ERRORLEVEL%` — the code the last program came back with — and since v0.1.53 branch on it with `IF [/I] [NOT] <cond> <cmd>` over the three conditions cmd reads (`a == b`, `EXIST path`, `ERRORLEVEL n`), the condition evaluated after `@` and after `%expansion%` and the chosen command handed back to the ordinary dispatcher, and since v0.1.54 that branch has its second command: `IF <cond> <then> ELSE <else>`, the keyword read as a word so `echo else` still prints the word; and since v0.1.55 it repeats: `FOR %I IN (a b) DO <cmd>` at the prompt and `%%I` in a script, the body handed back to the ordinary dispatcher (so `IF` works inside a loop), an empty list running zero commands, and `/L`/`/R`/`/F`/`/D`, nesting and malformed lines refused by name; and since v0.1.56 a script can jump: a `:label` line is a place the dispatcher never runs, `GOTO name` (case-insensitive, `:name`/`::name` accepted) moves the reader to the first matching label, `GOTO :EOF` ends the script, and labels plus jumps spend no command budget — `BAT_MAX_JUMPS` (32) bounds the steering, so `:spin`/`goto spin` ends with a named refusal instead of hanging. **No** `call`, no redirection or pipes, no arguments passed to a script. |
 | Windows-like shell verbs | `DIR`, `DEL`, `REN` are built-ins with `cmd`'s error classes (`EPERM` read-only, `ENOENT`, `EEXIST`, `EBUSY`) — v0.1.32. `SET` and `%VAR%` live inside scripts (v0.1.37), and since v0.1.38 `SET NAME=value` / bare `SET` and `TYPE <path>` are prompt built-ins too (`set` folds the name to upper case like cmd, lists the environment back, and `type` prints a store/archive file's bytes to the transcript). Since v0.1.39 `%VAR%` expands on a *typed* line too — a defined name substitutes before the command runs, an undefined one stays literal so a `save script` writing a `%` survives. Since v0.1.40 cmd's caret escape works on both typed and scripted lines: `^` consumes itself and emits the next character literally, and `^%` cannot start a reference, so a real percent survives a line that also expands variables. `MOVE` is a built-in too since v0.1.42, and it is deliberately not `REN`: where `ren` refuses an occupied destination (`EEXIST`), `move` drops the file in the way, lands the source on the freed name and says `(replaced existing)`; `/Y` is parsed (any case) so a script that passes it still resolves to the right source and target. Since v0.1.50 `%DATE%` and `%TIME%` are answered by the clock at the moment of expansion (a stored `SET DATE=x` cannot overrule the chip), and since v0.1.51 any reference may carry cmd's substring tail — `%VAR:~off,len%` slices whatever the bare name would have produced, `%DATE:~0,3%` and `%TIME:~0,5%` included. Since v0.1.52 the third name cmd writes is answered the same way: `%ERRORLEVEL%` is the code the last program came back with — dynamic, so a stored `SET ERRORLEVEL=7` loses to it, and sliceable like anything else. Since v0.1.53 `IF` is a verb a person can type as well as a line a script carries: `if exist /bin/ls dir`, `if %x% == go echo yes`, `if errorlevel 1 echo it failed`, with `/I` folding the compare and `NOT` turning the answer around, and a malformed condition refused out loud rather than guessed at; since v0.1.54 the same line carries its `ELSE`, so "do this, otherwise that" reads the way a person writes it — one line, one command run either way (cmd's multi-line `( … ) ELSE ( … )` block form is not here). Still missing: cmd's doubled-caret-inside-a-batch-file and its quoting interaction, `CD`, `COPY` as a verb (it is a `/bin` program), `MKDIR`, and `MOVE` over wildcards or directory trees (this store has flat names, so there is no tree to recurse). |
@@ -92,6 +92,14 @@ So the honest ladder, in the order each rung becomes testable:
       arguments passed to a script, `CALL`, and the multi-line
       `( … ) ELSE ( … )` block form, which needs a parser that can hold a line
       break.
+- [x] **a boot that does not burn KVM's exits** (v0.1.57). Two init waits were
+      poll loops sized for a CPU where a register read is free: the e1000 link
+      reset (5,000,000 MMIO reads) and the 8042 drain (1,000,000 `io_wait()`
+      polls). Under KVM every one is a VM exit, and boot took 61 s instead of
+      ~7 s. Both are bounded now (1,000 paused polls; 10,000 with a one-look
+      `kb_try_read()`), measured at 5.6/5.8 s on two nested-KVM runs with QEMU
+      10.1.5. No capability changed: the `sendkey` and TX-probe proofs still
+      pass.
 - [x] **prompt-time `SET` and `TYPE`**, the two cmd verbs a person types at the
       keyboard. Landed in v0.1.38 on the `execute()` path: `do_set(work, who)`
       is shared with the batch reader (`"batch"`/`"prompt"` tag the transcript),
