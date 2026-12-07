@@ -1504,12 +1504,13 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       Honest scope: methods 0 and 8 under relative paths, `..` refused not
       sanitised, this store still has no directories.
 - [x] cmd.exe-shaped batch semantics: `@echo off`, `SET` + `%VAR%`,
-      `IF`/`ELSE`, `ERRORLEVEL`, and `FOR %I IN (…) DO` (v0.1.55). `bat <NAME>`
+      `IF`/`ELSE`, `ERRORLEVEL`, `FOR %I IN (…) DO` (v0.1.55), and `GOTO` +
+      `:labels` (v0.1.56). `bat <NAME>`
       runs `/tmp/NAME.BAT` line by line; each of these rungs is proven by a typed
       line, a scripted line, and a byte-for-byte serial transcript.
 - [ ] the rest of cmd's grammar: `>` redirection, `|` pipes, multi-line
-      `( … ) ELSE ( … )` blocks, `DEFINED`, and `GOTO` labels. Each is a parser
-      of its own, not a keyword.
+      `( … ) ELSE ( … )` blocks, `DEFINED`, and `CALL`. Each is a parser of its
+      own, not a keyword.
 - [ ] the rest of the verbs a person types: `TYPE`, `CD`, `MKDIR`, `MOVE`
 - [ ] a small Python-language interpreter (`/bin/python`) for pure-Python
       programs — the honest answer to "Python scripts run here". Not CPython:

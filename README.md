@@ -905,7 +905,7 @@ On boot the kernel:
    their own turn. What is still not here: cmd's block form, `( … ) ELSE ( … )` over
    several lines, which needs a parser that can hold a line break, and the rest of
    the grammar — `DEFINED`, redirection, pipes, labels. (`FOR` landed one rung
-   later, in v0.1.55.)
+   later, in v0.1.55; labels and `GOTO` the rung after that, in v0.1.56.)
 58. **`FOR %I IN (…) DO <cmd>` — the loop, at the prompt and in a script
    (v0.1.55)**. The last control structure a batch file needs before it can do
    real work is the one that repeats. `FOR %I IN (a b c) DO echo %I` runs the
@@ -946,8 +946,47 @@ On boot the kernel:
    launches, the `IF`-inside-`FOR` branch and the four refusals; in a script it
    writes `%%i` through `/bin/save`, requires the file on disk to keep that
    spelling, the exec row to show the folded `%i`, one program per item, and
-   `batch ran 2 commands`. Honest scope: no `>`/`|`, no labels or `GOTO`, no
-   multi-line blocks, and none of `FOR`'s `/L`, `/R`, `/F` or `/D` forms yet.
+   `batch ran 2 commands`. Honest scope: no `>`/`|`, no multi-line blocks, and
+   none of `FOR`'s `/L`, `/R`, `/F` or `/D` forms yet. (Labels and `GOTO` landed
+   one rung later, in v0.1.56.)
+59. **`GOTO` and labels — making a script go back (v0.1.56)**. A loop over a
+   literal list is repetition a person had to enumerate; `GOTO` is repetition
+   the script decides. A line whose first non-blank character is `:` defines a
+   label (`:retry`, and cmd's `::retry` spelling too); `GOTO retry` moves the
+   reader to the first line with that label, case-insensitively, and everything
+   between is skipped rather than executed. `GOTO :EOF` ends the script, which
+   is cmd's way of saying "return". The label name is compared before `%VAR%`
+   expansion — a label is text a person wrote, not a value — while the `GOTO`
+   line itself is expanded like any other command, so `GOTO %TARGET%` picks the
+   label the variable holds.
+
+   The reader owns the jump, so the mechanics are honest: a label is a line the
+   dispatcher never sees, it is not echoed, and it does not spend the
+   sixteen-command budget; a `GOTO` is steering, so it does not spend that
+   budget either. What bounds it is a second counter: `BAT_MAX_JUMPS` (32). That
+   split is what makes `:spin` / `goto spin` end with `shell: batch goto stopped
+   after 32 jumps` instead of either hanging the CPU or reporting a misleading
+   "script too long". Every jump writes `shell: batch goto '<LABEL>' -> line N`,
+   and every label reached writes `shell: batch label '<LABEL>'`, so the
+   transcript shows the jump and its destination rather than leaving the reader
+   to infer them from which output appeared. The two existing counts stay
+   honest: `batch ran N commands` still counts programs, and a jump script that
+   starts none reports zero.
+
+   Refusals are named, because half-working control flow is worse than a
+   refusal: a missing or unknown label stops the script and sets errorlevel 1
+   with the label in the message; the jump cap is its own message; `GOTO` must
+   stand alone on its line, so one carried by an `IF` branch or a `FOR` body is
+   refused (`GOTO DOIT ETRE SEUL SUR SA LIGNE.`) instead of half-running; and a
+   typed `goto` at the prompt is refused by name, since there is no script to
+   jump in.
+
+   The test writes four scripts through `/bin/save`: a forward jump past a line
+   that must not run, an unknown label that must stop before the next line, a
+   self-jump that must hit the 32-jump guard, and `goto :eof`; a fifth carries
+   `GOTO` in an `IF` branch and must be refused. It checks the prompt refusal and
+   then runs a real program to prove the reader returned. Honest scope: no
+   `>`/`|`, no `CALL`, and no jump into the middle of a `FOR` body.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

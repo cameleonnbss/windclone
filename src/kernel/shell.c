@@ -357,6 +357,7 @@ static void cmd_help(void)
     put_line("  %ERRORLEVEL% CODE DU DERNIER PROGRAMME (CMD)");
     put_line("  IF <COND> <CMD> BRANCHE (==, EXIST, ERRORLEVEL)");
     put_line("  FOR %I IN (A B) DO <CMD>  BOUCLE SUR DES VALEURS");
+    put_line("  GOTO <LABEL>   SAUTE A :<LABEL> (DANS UN SCRIPT)");
     put_line("  NOTE <NOM>     EDITE /TMP/<NOM> (OU <NOM>.TXT)");
     put_line("  VIEW <FICHIER> AFFICHE UN FICHIER EN COULEUR");
     put_line("  PKG            MONTRE LA PAGE RECUPEREE /NET/FETCHED");
@@ -1257,6 +1258,7 @@ static void run_line(char *line, int len, const char *origin)
 #define BAT_LINE_MAX   64         /* one command, SHELL_COLS minus the prompt */
 #define BAT_MAX        512        /* the whole script, in one static */
 #define BAT_MAX_LINES  16
+#define BAT_MAX_JUMPS  32         /* GOTO steering, bounded on its own          */
 
 static char bat_text[BAT_MAX];
 static char bat_line[BAT_LINE_MAX];
@@ -2363,6 +2365,15 @@ static int batch_run(char *work, int len)
         return n;
     }
 
+    /* A GOTO that got here came from an IF branch or a FOR body: the script
+     * reader takes whole-line jumps before this dispatcher. Refuse it out loud
+     * rather than letting it fall through as a program name. */
+    if (is_word(work, "goto")) {
+        serial_write("shell: batch goto refused - must stand on its own line\n");
+        put_line("GOTO DOIT ETRE SEUL SUR SA LIGNE.");
+        return 0;
+    }
+
     if (batch_builtin(work))
         return 0;
 
@@ -2379,6 +2390,167 @@ static int batch_run(char *work, int len)
 static int batch_for_body(char *line, int len)
 {
     return batch_run(line, len);
+}
+
+/* --- GOTO: cmd's jump, and the labels it lands on ------------------------
+ * A script that repeats has to be able to say "go back", and until now the
+ * only repetition was FOR over a literal list. GOTO is the other half: a line
+ * that starts with ':' is a place, `GOTO name` moves
+ * the reader to the first place with that name, and lines between are skipped
+ * rather than executed. The reader owns the loop, so a jump is a pointer edit
+ * and a label is a line it never hands to the dispatcher.
+ *
+ * Budget, stated because two counters now bound one file:
+ *   - BAT_MAX_LINES stays the number of *commands* a script may run, still
+ *     checked before a command is echoed or run. Labels and GOTO lines are
+ *     steering, not commands, so they do not spend it — a script whose whole body is a jump
+ *     loop still ends through BAT_MAX_JUMPS, not through a confusing "too many
+ *     lines";
+ *   - BAT_MAX_JUMPS bounds the steering itself, so `:spin` / `goto spin` is a
+ *     refusal with a row instead of a wedged CPU. The number is larger than the
+ *     line budget on purpose: a legitimate loop spends commands, and only a
+ *     loop that spends none can reach the jump cap first.
+ *
+ * Whole-line only: `goto` is not a program and not a batch built-in, so it is
+ * recognised by the script reader before batch_run() ever sees the line. A GOTO
+ * produced by an IF branch or a FOR body reaches batch_run() instead and is
+ * refused there — half-working control flow is worse than a named refusal.
+ * `goto :eof` ends the script the way cmd's does. At the prompt there is no
+ * script to jump in, so a typed `goto` is refused too, by name. */
+
+/* Is `line` a label definition? Folds its name into `out` (upper case, no
+ * leading ':' and no trailing text). cmd reads a label only at the start of a
+ * line; blanks before it are tolerated here because a person indents labels and
+ * the cost is one skipped command that could never have run anyway. A bare ':'
+ * is a valid (empty) label to cmd; it is logged and can only be reached by an
+ * empty GOTO, which is itself refused, so it defines nothing useful. */
+static int bat_label(const char *line, char *out, int cap)
+{
+    while (*line == ' ')
+        line++;
+    if (*line != ':')
+        return 0;
+    while (*line == ':')
+        line++;
+    int n = 0;
+    while (*line != '\0' && *line != ' ' && n < cap - 1)
+        out[n++] = upper(*line++);
+    out[n] = '\0';
+    return 1;
+}
+
+/* Find the first physical line whose label is `want` (already folded), and
+ * report its 1-based number for the transcript row. Returns the start of that
+ * line, or NULL. Labels are compared before % expansion, exactly as the reader
+ * stores them: a label is text a person wrote, not a value a variable holds. */
+static const char *bat_find_label(const char *text, const char *want,
+                                  int *line_no)
+{
+    const char *p = text;
+    int no = 0;
+
+    while (*p != '\0') {
+        const char *start = p;
+        const char *end = p;
+        while (*end != '\0' && *end != '\n')
+            end++;
+        no++;
+
+        const char *q = p;
+        while (*q == ' ')
+            q++;
+        if (*q == ':') {
+            while (*q == ':')
+                q++;
+            char name[BAT_LINE_MAX];
+            int n = 0;
+            while (*q != '\0' && *q != '\n' && *q != '\r' && *q != ' ' &&
+                   n < BAT_LINE_MAX - 1)
+                name[n++] = upper(*q++);
+            name[n] = '\0';
+            if (n > 0 && ci_equal(name, want)) {
+                *line_no = no;
+                return start;
+            }
+        }
+
+        p = end;
+        if (*p == '\n')
+            p++;
+    }
+    return NULL;
+}
+
+/* Run one already-expanded GOTO. Returns 1 when `*at` is the label the reader
+ * must continue from, 2 for `:eof`, -1 for a refusal that ends the script (no
+ * label, unknown label, jump budget spent). The caller never asks whether the
+ * line was a GOTO: it checked the word first. */
+static int bat_do_goto(const char *work, const char *text,
+                       const char **at, int *jumps)
+{
+    const char *p = work + 4;          /* strlen("goto") */
+    while (*p == ' ')
+        p++;
+    if (*p == ':')
+        p++;                           /* cmd accepts `goto :label` too      */
+
+    char name[BAT_LINE_MAX];
+    int n = 0;
+    while (*p != '\0' && *p != ' ' && n < BAT_LINE_MAX - 1)
+        name[n++] = upper(*p++);
+    name[n] = '\0';                    /* trailing words are cmd's to ignore */
+
+    if (n == 0) {
+        serial_write("shell: batch goto refused - no label\n");
+        put_line("GOTO: NOM DE LABEL MANQUANT.");
+        shell_set_errorlevel(1);
+        return -1;
+    }
+
+    if (ci_equal(name, "EOF")) {
+        serial_write("shell: batch goto ':eof'\n");
+        return 2;
+    }
+
+    int line = 0;
+    const char *to = bat_find_label(text, name, &line);
+    if (to == NULL) {
+        serial_write("shell: batch goto '");
+        serial_write(name);
+        serial_write("' - no such label\n");
+        char msg[BAT_LINE_MAX + 24];
+        int m = 0;
+        for (const char *s = "LABEL INTROUVABLE: "; *s != '\0'; s++)
+            msg[m++] = *s;
+        for (int i = 0; name[i] != '\0'; i++)
+            msg[m++] = name[i];
+        msg[m++] = '.';
+        msg[m] = '\0';
+        put_line(msg);
+        shell_set_errorlevel(1);
+        return -1;
+    }
+
+    if (*jumps >= BAT_MAX_JUMPS) {
+        serial_write("shell: batch goto stopped after ");
+        serial_write_dec((uint64_t)BAT_MAX_JUMPS);
+        serial_write(" jumps: '");
+        serial_write(name);
+        serial_write("' again\n");
+        put_line("TROP DE GOTO: BOUCLE INTERROMPUE.");
+        shell_set_errorlevel(1);
+        return -1;
+    }
+    (*jumps)++;
+
+    serial_write("shell: batch goto '");
+    serial_write(name);
+    serial_write("' -> line ");
+    serial_write_dec((uint64_t)line);
+    serial_write("\n");
+
+    *at = to;
+    return 1;
 }
 
 static void cmd_bat(int argc, const char *const *argv)
@@ -2425,7 +2597,8 @@ static void cmd_bat(int argc, const char *const *argv)
 
     int ran = 0;
     int lines = 0;
-    char *p = bat_text;
+    int jumps = 0;
+    const char *p = bat_text;
     bat_echo_on = 1;                 /* each script starts echoing, like cmd */
 
     while (*p != '\0') {
@@ -2442,22 +2615,13 @@ static void cmd_bat(int argc, const char *const *argv)
         if (l == 0)
             continue;                 /* a blank line is not a command */
 
-        if (lines >= BAT_MAX_LINES) {
-            serial_write("shell: batch stopped at ");
-            serial_write_dec((uint64_t)BAT_MAX_LINES);
-            serial_write(" lines, more in ");
-            serial_write(path);
-            serial_write("\n");
-            put_line("SCRIPT TROP LONG: LIMITE ATTEINTE.");
-            break;
-        }
-        lines++;
-
-        /* ';' is cmd.exe's comment character, and the line says so on the serial
-         * port rather than vanishing: a transcript with holes in it is a
-         * transcript you cannot trust. */
-        if (bat_line[0] == ';') {
-            serial_write("shell: batch comment skipped\n");
+        /* A label is a place for GOTO to land, not a command: it is not
+         * echoed, not expanded, and does not spend the command budget. */
+        char label[BAT_LINE_MAX];
+        if (bat_label(bat_line, label, sizeof label)) {
+            serial_write("shell: batch label '");
+            serial_write(label);
+            serial_write("'\n");
             continue;
         }
 
@@ -2476,6 +2640,32 @@ static void cmd_bat(int argc, const char *const *argv)
          * whether or not the screen echo is on, so the transcript can prove an
          * expansion the (possibly off) screen echo would hide. */
         int wl = bat_expand(body, bat_work, sizeof bat_work);
+        int is_goto = is_word(bat_work, "goto");
+
+        /* GOTO is steering, not a command: it may bounce forever and spend no
+         * command budget, which is exactly why it has its own cap inside
+         * bat_do_goto(). Everything else still pays BAT_MAX_LINES here, before
+         * it is echoed or run. */
+        if (!is_goto) {
+            if (lines >= BAT_MAX_LINES) {
+                serial_write("shell: batch stopped at ");
+                serial_write_dec((uint64_t)BAT_MAX_LINES);
+                serial_write(" lines, more in ");
+                serial_write(path);
+                serial_write("\n");
+                put_line("SCRIPT TROP LONG: LIMITE ATTEINTE.");
+                break;
+            }
+            lines++;
+        }
+
+        /* ';' is cmd.exe's comment character, and the line says so on the serial
+         * port rather than vanishing: a transcript with holes in it is a
+         * transcript you cannot trust. */
+        if (bat_line[0] == ';') {
+            serial_write("shell: batch comment skipped\n");
+            continue;
+        }
 
         if (bat_echo_on && !suppress) {
             char echo[BAT_LINE_MAX + 3];
@@ -2486,6 +2676,17 @@ static void cmd_bat(int argc, const char *const *argv)
                 echo[e++] = bat_work[k];
             echo[e] = '\0';
             put_line(echo);
+        }
+
+        /* A whole-line GOTO moves the reader and ends this iteration; `:eof`
+         * and every refusal end the script. The target pointer is into
+         * bat_text, which the reader owns and never re-reads, so a jump cannot
+         * dangle. */
+        if (is_goto) {
+            int g = bat_do_goto(bat_work, bat_text, &p, &jumps);
+            if (g == 1)
+                continue;
+            break;
         }
 
         /* Everything after the echo lives in batch_run(): cmd's IF decides
@@ -2527,6 +2728,15 @@ static void prompt_run(char *work, int len)
     int cond = do_if(work, &len, "prompt");
     if (cond != IF_YES && cond != IF_NONE)
         return;
+
+    /* There is no script to jump in at the prompt, and cmd has no prompt GOTO
+     * either. This check sits after IF so a typed `if … goto x` is refused by
+     * name too, instead of falling through to a program called goto. */
+    if (is_word(work, "goto")) {
+        serial_write("shell: prompt goto refused - a script keyword\n");
+        put_line("GOTO N'EXISTE QUE DANS UN SCRIPT.");
+        return;
+    }
 
     if (!do_set(work, "prompt") && !do_type(work))
         run_line(work, len, "from the prompt");

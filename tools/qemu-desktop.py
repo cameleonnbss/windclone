@@ -157,6 +157,14 @@ Scenarios (each one asserts the serial markers the kernel prints):
                refused by the driver, so the very presence of a decoded time is
                the proof a live clock was read. No clicks: both are painted
                before the first mouse packet, which is the whole claim.
+    gotoloop   prove cmd's GOTO: a forward jump skips the line between, a
+               label is a place rather than a command, `goto :eof` ends the
+               script, an unknown label is refused by name, a backward
+               self-jump ends on the 32-jump guard instead of hanging, an IF
+               branch cannot carry a GOTO, and a typed GOTO is refused
+               because there is no script to jump in. The script halves are
+               written through /bin/save, and each summary counts commands:
+               steering lines do not spend the 16-command budget.
     forloop    prove cmd's FOR over a list, at the prompt and in a script. The
                loop row names the item and the command it produced, so the
                substitution is visible rather than inferred; a body carrying
@@ -3909,6 +3917,112 @@ def scenario_actions(sc, mon, W, H):
         if count_serial(RUN_BAT) - was != 2:
             raise SystemExit("the FOR script started %d programs, want 2"
                              % (count_serial(RUN_BAT) - was))
+    elif sc == "gotoloop":
+        # v0.1.56: cmd's GOTO and the labels it lands on. The claim has three
+        # halves. A forward jump must skip lines, and a label must be a place
+        # rather than a command - so the skipped `echo no` never appears in the
+        # transcript while the label row and the jump row do. A backward jump
+        # must be bounded: `:w` / `goto w` spends no command budget, so only
+        # the jump cap can stop it, and the row that says so is the proof it
+        # stopped instead of wedging the CPU. And a label that is not there is
+        # a refusal with the name in it, followed by the script summary, so the
+        # typo ends the script rather than silently running what came after.
+        # `goto :eof` is cmd's other spelling and is checked on its own script.
+        # A GOTO that arrives through an IF branch is refused by name: it is a
+        # reader control line, not a command a branch can carry.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        RUN = r"shell: running 'echo' from the prompt"
+        RUN_BAT = r"shell: running 'echo' from a batch file"
+
+        def save_script(name, text):
+            """Write a script through /bin/save and require its byte count."""
+            body = text + "\n"
+            words = text.replace("\n", " nl ")
+            mark = len(read_log())
+            mon.type_text("save script %s %s\n" % (name, words))
+            mark, m = wait_serial_after(
+                mark, r"save: wrote (\d+) bytes /tmp/%s\.bat" % name)
+            if int(m.group(1)) != len(body):
+                raise SystemExit("script %s landed as %s bytes, want %d (%r)"
+                                 % (name, m.group(1), len(body), body))
+            mark, _ = wait_serial_after(mark, r"shell: save exited with 0")
+            return mark
+
+        def run_script(name, text, last):
+            """Run it and return the log segment it produced."""
+            start = save_script(name, text)
+            mon.type_text("bat %s\n" % name)
+            start, m = wait_serial_after(
+                start, r"shell: batch file /tmp/%s\.bat \(%d bytes\)"
+                % (name, len(text) + 1))
+            end, _ = wait_serial_after(start, last)
+            return read_log()[start:end]
+
+        # Forward jump. Lines: 1 goto, 2 echo no, 3 :s, 4 echo ok. The label is
+        # line 3, the line after it is the only command that may run.
+        seg = run_script("f", "goto s\necho no\n:s\necho ok",
+                         r"shell: batch ran 1 commands from /tmp/f\.bat")
+        for want in (r"shell: batch label 'S'",
+                     r"shell: batch goto 'S' -> line 3",
+                     r"shell: batch exec 'echo ok'"):
+            if want not in seg:
+                raise SystemExit("forward jump missing %r in %r" % (want, seg))
+        if "batch exec 'echo no'" in seg:
+            raise SystemExit("the line after a forward jump ran anyway")
+
+        # Unknown label: refused with its name, and the line after it did not
+        # run (the summary says zero commands).
+        seg = run_script("u", "goto nope\necho no",
+                         r"shell: batch ran 0 commands from /tmp/u\.bat")
+        if "shell: batch goto 'NOPE' - no such label" not in seg:
+            raise SystemExit("an unknown label was not refused by name: %r" % seg)
+        if "batch exec" in seg:
+            raise SystemExit("a command ran after the unknown label was refused")
+
+        # Backward self-jump: the jump cap, not the command budget, must end it.
+        seg = run_script("w", ":w\ngoto w",
+                         r"shell: batch ran 0 commands from /tmp/w\.bat")
+        if "shell: batch goto stopped after 32 jumps: 'W' again" not in seg:
+            raise SystemExit("the self-jump did not hit the guard: %r" % seg)
+
+        # `goto :eof` ends the script on the spot; the line after it is dead.
+        seg = run_script("e", "echo ok\ngoto :eof\necho no",
+                         r"shell: batch ran 1 commands from /tmp/e\.bat")
+        if "shell: batch goto ':eof'" not in seg:
+            raise SystemExit("goto :eof was not read as the end of the script")
+        if "batch exec 'echo no'" in seg:
+            raise SystemExit("a line after goto :eof still ran")
+
+        # A GOTO produced by an IF branch is not half-run: it is refused by
+        # name, and the branch reports that it chose it.
+        seg = run_script("n", "if exist /bin/ls goto nope",
+                         r"shell: batch ran 0 commands from /tmp/n\.bat")
+        if "shell: batch goto refused - must stand on its own line" not in seg:
+            raise SystemExit("a GOTO inside an IF branch was not refused: %r" % seg)
+
+        # At the prompt there is no script to jump in, and the refusal must not
+        # start a program named goto - whether the word is typed directly or
+        # arrives as the command an IF branch chose.
+        was = count_serial(RUN)
+        mark = len(read_log())
+        mon.type_text("if exist /bin/ls goto s\n")
+        mark, _ = wait_serial_after(mark, r"shell: prompt if true 'goto s'")
+        wait_serial_after(mark, r"shell: prompt goto refused - a script keyword")
+        mark = len(read_log())
+        mon.type_text("goto s\n")
+        wait_serial_after(mark, r"shell: prompt goto refused - a script keyword")
+        if count_serial(RUN) != was:
+            raise SystemExit("a typed goto started something anyway")
+
+        # The shell still takes input after a bounded loop: prove it with a
+        # real program rather than assuming the reader returned.
+        mark = len(read_log())
+        mon.type_text("echo alive\n")
+        wait_serial_after(mark, RUN)
+
     elif sc == "unzip":
         # v0.1.36: /bin/unzip unpacks a real archive the way Windows does, folder
         # names included. The archive is the single source of truth: the test
@@ -4457,6 +4571,21 @@ MARKERS = {
                   "shell: batch if false 'echo h'",
                   "shell: batch else 'echo i'",
                   "shell: batch ran 1 commands from /tmp/f.bat"],
+    # v0.1.56: cmd's GOTO. A forward jump must skip the line between, the label
+    # must be a place and not a command, a backward self-jump must end on the
+    # jump cap instead of hanging, an unknown label must be refused with its
+    # name, `goto :eof` must end the script, and a GOTO carried by an IF branch
+    # must be refused as a whole-line rule. The prompt refusal keeps `goto` from
+    # being mistaken for a program name.
+    "gotoloop": ["shell: batch label 'S'",
+                  "shell: batch goto 'S' -> line 3",
+                  "shell: batch goto 'NOPE' - no such label",
+                  "shell: batch goto stopped after 32 jumps: 'W' again",
+                  "shell: batch goto ':eof'",
+                  "shell: batch goto refused - must stand on its own line",
+                  "shell: prompt goto refused - a script keyword",
+                  "shell: batch ran 1 commands from /tmp/f.bat",
+                  "shell: batch ran 0 commands from /tmp/u.bat"],
     # v0.1.55: cmd's FOR. The loop rows carry both halves of the substitution
     # (the item and the command it produced), the IF body proves the loop hands
     # each line to the same dispatcher a typed command uses, the empty list and

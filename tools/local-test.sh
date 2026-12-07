@@ -1112,6 +1112,18 @@ echo '==> for (a typed loop, a scripted loop, and four refusals)'
 python3 tools/qemu-desktop.py windclone.iso forloop \
     || fail 'FOR did not loop, did not dispatch a body, or accepted a malformed line'
 
+# v0.1.56: cmd's GOTO and the labels it lands on. A forward jump must skip the
+# lines between, and the label it lands on must be a place rather than a command
+# (the skipped `echo no` never reaches the transcript). A backward self-jump
+# spends no command budget, so only the 32-jump guard can stop it - and the run
+# requires the row that says it stopped rather than a hung guest. An unknown
+# label is refused by name and ends the script; `goto :eof` ends it on the spot;
+# a GOTO carried by an IF branch is refused as a whole-line rule; and a typed
+# GOTO is refused too, because there is no script to jump in.
+echo '==> goto (forward, backward guard, :eof, unknown, whole-line only)'
+python3 tools/qemu-desktop.py windclone.iso gotoloop \
+    || fail 'GOTO did not jump, skipped nothing, or an unbounded loop was not stopped'
+
 # v0.1.36: a real ZIP archive unpacked, folder names included.
 # /bin/unzip reads the committed specimen whole and extracts every safe entry
 # byte for byte - flat and nested, stored and deflated (the deflate path runs
