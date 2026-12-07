@@ -15,6 +15,12 @@
 
 void desktop_frame(void);
 
+/* True when the desktop has motion of its own to show — the wallpaper's phase
+ * has moved since the last frame. The idle loop ORs this into its redraw
+ * decision, so a background that drifts does not need a mouse packet to keep
+ * moving. False with no framebuffer or no cached wallpaper (nothing moves). */
+int desktop_wants_frame(void);
+
 /* Open a real window on the desktop for a program the shell just launched, bound
  * to its surface slot and pid. It is a full window — draggable title bar,
  * minimise / maximise / close, a taskbar button — whose body is that program's

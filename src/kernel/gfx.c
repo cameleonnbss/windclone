@@ -321,6 +321,26 @@ void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int strid
     }
 }
 
+void gfx_blit_surface_rect(const uint32_t *src, int stride,
+                           int sx, int sy, int w, int h,
+                           int dx, int dy)
+{
+    if (fb == NULL || src == NULL || w <= 0 || h <= 0)
+        return;
+
+    int x0 = dx < cl_x0 ? cl_x0 : dx;
+    int y0 = dy < cl_y0 ? cl_y0 : dy;
+    int x1 = dx + w > cl_x1 ? cl_x1 : dx + w;
+    int y1 = dy + h > cl_y1 ? cl_y1 : dy + h;
+
+    for (int row = y0; row < y1; row++) {
+        const uint32_t *s = src + (uint32_t)(sy + (row - dy)) * (uint32_t)stride
+                          + (uint32_t)(sx + (x0 - dx));
+        for (int col = x0; col < x1; col++)
+            gfx_pixel(col, row, *s++);
+    }
+}
+
 /* --- 5x7 font ---------------------------------------------------------- */
 
 struct glyph {

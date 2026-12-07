@@ -1008,6 +1008,31 @@ On boot the kernel:
    10.1.5 (`-cpu host`, 512 MiB, BIOS): 61.0 s → 5.6 s and 5.8 s; TCG stayed
    at ~7 s. The CI pin to `ubuntu-24.04` is untouched, and Ubuntu 26.04 is not
    claimed fixed.
+61. **A wallpaper that moves (v0.1.58)**. The cached bloom used to be a still
+   picture: every frame copied the same pixels, which is cheap but also the
+   reason the desktop only came alive when the pointer did. It now drifts
+   sideways at 5 px/s, on the PIT's own 100 Hz clock (`timer_ticks() / 20`),
+   integer-only because ring 0 has no FPU state saved. The cached surface is
+   drawn shifted in two clipped pieces — the tail from the drift offset to the
+   end, then the pixels that fell off the left edge on the right — through a new
+   `gfx_blit_surface_rect()` that copies a source rectangle instead of a whole
+   surface. A phase that differs from the last painted one is a structural
+   frame, because the whole picture moved; there is no smaller damage box that
+   would be correct. The idle loop asks `desktop_wants_frame()` so `hlt` wakes
+   at the next tick and the background moves with no input at all.
+
+   The moving frames are labelled `[ambient]` on the serial line, and that
+   label is load-bearing: the damage tests exist to say "this click repainted
+   this box", and a background frame arriving at the wrong moment would be
+   credited to the click. The helpers that measure interaction damage exclude
+   ambient flips; the motion test is the one that reads them. The proof is not a
+   log line claiming animation: the scenario takes two emulator screendumps a
+   moment apart and fails if their bytes are identical, requires two distinct
+   phase numbers, and then types a command to show the idle loop still serves
+   input while the picture keeps drifting. Honest scope: wallpaper drift only —
+   window and menu transitions are the next motion rung — and with no cached
+   surface (the heap said no) the gradient fallback stays still, because a wash
+   has nothing to move.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

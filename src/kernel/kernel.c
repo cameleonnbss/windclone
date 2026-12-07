@@ -598,7 +598,8 @@ void kmain(void)
         shell_program_pump();
 
         int redraw = mouse_take_dirty() || shell_dirty()
-                                     || shell_program_dirty_any();
+                                     || shell_program_dirty_any()
+                                     || desktop_wants_frame();
         /* One keyboard, two customers, and the idle loop is the only place that
          * can arbitrate: the IRQ handler just queues a byte. The rule is the
          * desktop's and the scheduler's, read together — a byte goes to a program

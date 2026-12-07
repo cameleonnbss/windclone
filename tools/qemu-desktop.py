@@ -165,6 +165,10 @@ Scenarios (each one asserts the serial markers the kernel prints):
                because there is no script to jump in. The script halves are
                written through /bin/save, and each summary counts commands:
                steering lines do not spend the 16-command budget.
+    motion     prove the wallpaper moves: two distinct `wm: wallpaper phase`
+               rows, an `[ambient]` flip, two screendumps taken a moment apart
+               whose bytes differ (a static wallpaper fails here), and a typed
+               command answered while the background keeps drifting.
     forloop    prove cmd's FOR over a list, at the prompt and in a script. The
                loop row names the item and the command it produced, so the
                substitution is visible rather than inferred; a body carrying
@@ -619,7 +623,13 @@ def wait_serial(pattern, timeout=25.0):
     raise SystemExit("serial never said %s (%s)" % (pattern, LOG))
 
 
-FLIP_RE = r"gfx: flip (\d+) rects, (\d+) px"
+# Ambient frames are the wallpaper's own drift (v0.1.58). They are real flips,
+# but they are not damage any interaction caused, so every helper that measures
+# "what did this event repaint" must exclude them or a scenario could credit the
+# background's next frame to its own click. The motion test reads the suffix on
+# purpose; nothing else should.
+FLIP_RE = r"gfx: flip (\d+) rects, (\d+) px(?! \[ambient\])"
+AMBIENT_FLIP_RE = r"gfx: flip (\d+) rects, (\d+) px \[ambient\]"
 
 
 def wait_flip_after(mark, pred, timeout=15.0):
@@ -643,6 +653,10 @@ def wait_quiet(timeout=60.0, still=2.0):
     "no flip line for `still` seconds" is the definition of a quiet desktop -
     and it is measured on the flip lines, not on the byte count, because the
     idle loop prints a one-hertz `uptime:` heartbeat whatever happens.
+
+    Frames the kernel labels `[ambient]` are the wallpaper drifting, not a
+    repaint an event asked for, so they are excluded from the count: a desktop
+    that never goes entirely quiet would otherwise make this wait fail.
 
     This is a *precondition*, and the damage scenarios need it: the boot's own
     demo programs keep writing into the terminal for seconds after the desktop
@@ -3808,6 +3822,59 @@ def scenario_actions(sc, mon, W, H):
             if rows != (1 if second_row else 0):
                 raise SystemExit("the else script %s wrote %d else rows, want %d"
                                  % (letter, rows, 1 if second_row else 0))
+    elif sc == "motion":
+        # v0.1.58: the wallpaper drifts. A background that never changes is the
+        # easiest thing in the world to claim and the hardest to notice, so the
+        # proof is not a log line saying "animated": it is two frames the
+        # emulator itself rendered, a second apart, whose PNG bytes differ. The
+        # phase rows are the kernel's own account of *why* they differ, and the
+        # typed line afterwards proves the idle loop still serves input while
+        # the picture keeps moving.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        first = int(wait_serial(r"wm: wallpaper phase (\d+)").group(1))
+        second = None
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            for n in re.findall(r"wm: wallpaper phase (\d+)", read_log()):
+                if int(n) != first:
+                    second = int(n)
+                    break
+            if second is not None:
+                break
+            time.sleep(0.2)
+        if second is None:
+            raise SystemExit("the wallpaper never reached a second phase")
+
+        if not re.search(AMBIENT_FLIP_RE, read_log()):
+            raise SystemExit("no [ambient] flip: the drift was never painted")
+
+        a, b = "/tmp/wm-motion-a.png", "/tmp/wm-motion-b.png"
+        for p in (a, b):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        mon.shot(a)
+        time.sleep(0.4)
+        mon.shot(b)
+        try:
+            da = open(a, "rb").read()
+            db = open(b, "rb").read()
+        except OSError:
+            raise SystemExit("the emulator wrote no screendump")
+        if not da or not db:
+            raise SystemExit("a screendump is empty")
+        if da == db:
+            raise SystemExit("the wallpaper is identical one second apart")
+
+        RUN = r"shell: running 'echo' from the prompt"
+        mark = len(read_log())
+        mon.type_text("echo alive\n")
+        wait_serial_after(mark, RUN)
+
     elif sc == "forloop":
         # v0.1.55: cmd's FOR over a list. The claim has two halves and each is
         # checked on its own path - a typed line uses `%i`, a script writes
@@ -4577,6 +4644,10 @@ MARKERS = {
     # name, `goto :eof` must end the script, and a GOTO carried by an IF branch
     # must be refused as a whole-line rule. The prompt refusal keeps `goto` from
     # being mistaken for a program name.
+    "motion": ["wm: wallpaper animated, 5 px/s",
+               "wm: wallpaper phase",
+               "[ambient]",
+               "shell: running 'echo' from the prompt"],
     "gotoloop": ["shell: batch label 'S'",
                   "shell: batch goto 'S' -> line 3",
                   "shell: batch goto 'NOPE' - no such label",

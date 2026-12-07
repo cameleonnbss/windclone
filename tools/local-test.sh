@@ -1120,6 +1120,13 @@ python3 tools/qemu-desktop.py windclone.iso forloop \
 # label is refused by name and ends the script; `goto :eof` ends it on the spot;
 # a GOTO carried by an IF branch is refused as a whole-line rule; and a typed
 # GOTO is refused too, because there is no script to jump in.
+# v0.1.58: the wallpaper drifts, and the test refuses to take the kernel's
+# word for it: two screendumps a moment apart must differ in their bytes, and
+# the phase rows must name two different offsets. A static background fails.
+echo '==> animated wallpaper (two captures differ, phases advance, input works)'
+python3 tools/qemu-desktop.py windclone.iso motion \
+    || fail 'the wallpaper did not move, or input stopped while it did'
+
 echo '==> goto (forward, backward guard, :eof, unknown, whole-line only)'
 python3 tools/qemu-desktop.py windclone.iso gotoloop \
     || fail 'GOTO did not jump, skipped nothing, or an unbounded loop was not stopped'

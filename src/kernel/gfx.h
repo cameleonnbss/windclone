@@ -59,6 +59,15 @@ void gfx_round_top(int x, int y, int w, int h, int r, uint32_t rgb);
  * painted once into a cached surface and copied from there ever after. */
 void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int stride);
 
+/* The same copy, from a rectangle inside the source instead of its origin.
+ * This is what a wallpaper that moves needs: the cached picture is drawn
+ * shifted, in two pieces, without asking the caller to slice it by hand. The
+ * source rectangle (sx,sy,w,h) must lie inside the surface; the destination is
+ * clipped exactly like gfx_blit_surface(), and nothing is allocated. */
+void gfx_blit_surface_rect(const uint32_t *src, int stride,
+                           int sx, int sy, int w, int h,
+                           int dx, int dy);
+
 /* 5x7 font, `scale` multiplies the glyph (2 = 10x14). Uppercase only:
  * the font is ASCII A-Z, 0-9 and the punctuation the UI actually uses. */
 void gfx_text(int x, int y, const char *s, uint32_t rgb, int scale);

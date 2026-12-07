@@ -43,6 +43,7 @@
 #include "rtc.h"
 #include "serial.h"
 #include "shell.h"
+#include "timer.h"
 #include "vfs.h"
 #include "version.h"
 
@@ -552,6 +553,17 @@ static int hover_resize_edge(int mx, int my)
 static uint32_t *wall;
 static int wall_w, wall_h;
 
+/* The wallpaper moves. Not for decoration's own sake: a desktop whose only
+ * motion is the pointer is a screenshot with a cursor on it, and the bloom is
+ * already cached, so drift costs one clipped copy per frame instead of a new
+ * drawing. The clock is the PIT's, integer-only, and one pixel of travel per
+ * WALL_DRIFT_TICKS ticks: at 100 Hz that is 5 px/s, slow enough to read as a
+ * living background rather than a scrolling marquee. The phase is what makes a
+ * frame worth painting; it wraps at the surface width, and since both ends of
+ * the bloom are darkened the seam is dark against dark. */
+#define WALL_DRIFT_TICKS 20
+static uint64_t wall_painted_phase;   /* phase the last frame actually drew */
+
 /* Digit-by-digit square root in base 2. There is no libm in a freestanding
  * kernel and no FPU state saved for ring 0, and every curve in a wallpaper needs
  * a square root per row — thirty-two shifts, integers only, and exact enough for
@@ -692,16 +704,49 @@ static void wall_paint(int W, int H)
 
     gfx_set_target(NULL, 0, 0);
     klog("wm: wallpaper cached %dx%d", W, H);
+    serial_write("wm: wallpaper animated, 5 px/s\n");
+}
+
+/* Where the picture is this instant. `wall_w` is the surface width, so the
+ * phase is a pixel offset into it; zero means the untouched picture. There is no
+ * phase without a cache: the gradient fallback is a solid wash and moving it
+ * would only repaint the same pixels. */
+static uint64_t wall_phase_now(void)
+{
+    if (wall == NULL || wall_w <= 0)
+        return 0;
+    return (timer_ticks() / WALL_DRIFT_TICKS) % (uint64_t)wall_w;
+}
+
+/* The idle loop asks this instead of guessing: a phase the last frame did not
+ * draw is the one reason a desktop with no input still needs a frame. */
+int desktop_wants_frame(void)
+{
+    if (!gfx_ready() || !laid_out || wall == NULL)
+        return 0;
+    return wall_phase_now() != wall_painted_phase;
 }
 
 /* What a frame costs for the wallpaper: one blit of the damage box out of the
- * cache, or the old gradient when there is no cache. */
-static void draw_wallpaper(int W, int H)
+ * cache, or two when the picture is shifted and the left edge has to wrap to the
+ * far side. Both blits honour the clip, so a partial frame still copies only the
+ * damaged band. The gradient fallback stays still: it is a wash, not a picture. */
+static void draw_wallpaper(int W, int H, uint64_t phase)
 {
-    if (wall != NULL)
-        gfx_blit_surface(wall, 0, 0, wall_w, wall_h, wall_w);
-    else
+    if (wall == NULL) {
         gfx_gradient_v(0, 0, W, H, C_WALL_TOP, C_WALL_BOTTOM);
+        return;
+    }
+
+    int p = (int)phase;
+    if (p == 0) {
+        gfx_blit_surface(wall, 0, 0, wall_w, wall_h, wall_w);
+    } else {
+        /* Shifted left by p: the tail of the surface lands at the origin, and
+         * the p pixels that fell off the left edge come back on the right. */
+        gfx_blit_surface_rect(wall, wall_w, p, 0, wall_w - p, wall_h, 0, 0);
+        gfx_blit_surface_rect(wall, wall_w, 0, 0, p, wall_h, wall_w - p, 0);
+    }
 }
 
 static void draw_logo(int x, int y, int pane, int gap)
@@ -1433,6 +1478,12 @@ void desktop_frame(void)
     if (!laid_out)
         layout();
 
+    /* The phase this frame will draw. It also decides whether the frame is
+     * structural: the whole picture moved, so there is no smaller damage box
+     * that would be correct. */
+    uint64_t phase = wall_phase_now();
+    int ambient = phase != wall_painted_phase;
+
     int mx = mouse_x();
     int my = mouse_y();
     int left = mouse_left();
@@ -1518,8 +1569,18 @@ void desktop_frame(void)
             || dragging
             || resizing
             || snap_now
+            || ambient
             || (menu_open != prev_menu_open)
             || !gfx_has_backbuffer();
+
+    /* `ambient` becomes the honest label only when nothing else asked for this
+     * frame: a click or a terminal line that happens to land on a phase change
+     * is still that event's frame, and calling it ambient would hide real
+     * damage from the tests. */
+    ambient = ambient && !press && !dragging && !resizing && !snap_now
+           && menu_open == prev_menu_open
+           && !shell_dirty() && !shell_program_dirty_any()
+           && gfx_has_backbuffer() && painted_once;
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -1573,7 +1634,7 @@ void desktop_frame(void)
      * pixels inside the box above, so this is cheap for a cursor move and exact
      * for a full repaint, and it recomputes the scene *over* wherever the cursor
      * used to be, so no trail survives. */
-    draw_wallpaper(W, H);
+    draw_wallpaper(W, H, phase);
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++)
         draw_icon(icons[i].label, icons[i].y);
 
@@ -1615,11 +1676,23 @@ void desktop_frame(void)
     serial_write_dec((uint64_t)n);
     serial_write(" rects, ");
     serial_write_dec(area);
-    serial_write(" px\n");
+    serial_write(" px");
+    /* The ambient suffix is how a test tells background motion from the frame
+     * it caused: damage assertions exclude these lines, the motion test wants
+     * them. A phase row is written only when the picture actually moved. */
+    if (ambient)
+        serial_write(" [ambient]");
+    serial_write("\n");
+    if (phase != wall_painted_phase) {
+        serial_write("wm: wallpaper phase ");
+        serial_write_dec(phase);
+        serial_write("\n");
+    }
 
     prev_mx = mx;
     prev_my = my;
     prev_menu_open = menu_open;
     painted_once = 1;
+    wall_painted_phase = phase;
 }
 

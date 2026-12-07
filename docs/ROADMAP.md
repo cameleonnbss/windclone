@@ -921,6 +921,22 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       QEMU 10.1.5: 61.0 s → 5.6/5.8 s; TCG unchanged at ~7 s. The keyboard
       still passes the `sendkey` proof and the e1000 its TX probe.
 
+- [x] **a wallpaper that moves (v0.1.58).** The cached bloom drifts sideways at
+      5 px/s on the PIT clock (`timer_ticks() / 20`), drawn shifted in two
+      clipped pieces through `gfx_blit_surface_rect()`, the tail first and the
+      wrapped edge second. A changed phase is a structural frame (the whole
+      picture moved), the idle loop ORs `desktop_wants_frame()` into its redraw
+      decision, and those frames are labelled `[ambient]` so damage tests do not
+      credit the background to the click they are measuring. Proven by two
+      screendumps whose bytes must differ, two distinct phase rows, and a typed
+      command answered while the drift continues. Not here: window and menu
+      transitions, vsync, and any motion without a cached surface.
+- [ ] **window and menu transitions**: open/close/minimise slide and the start
+      menu's entrance, on the same frame clock the wallpaper now uses. Each
+      motion needs its own damage answer (a moving window dirties the union of
+      where it was and where it is), and the tests must measure frames, not
+      wall-clock sleeps.
+
 
 ## Phase 6 — Language expansion ⏳
 *Goal: use the right tool per layer (the "asm/C/C++/Rust" promise).*
