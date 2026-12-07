@@ -1051,7 +1051,11 @@ On boot the kernel:
    from `MENU_X - 26` to `MENU_X`, clipped by the screen. A transition is a
    structural frame (the damaged box is the whole visible motion), and its
    frames are labelled `[anim]` exactly like the wallpaper's `[ambient]` ones,
-   so the damage tests keep measuring only what their click caused.
+   so the damage tests keep measuring only what their click caused. Motion is
+   never merged into an event frame: when a click or a program's output needs
+   the frame, the drift or slide is frozen and painted on the next idle tick,
+   so a whole-screen motion frame can never be mistaken for a program
+   repainting the desktop — the `progdamage` failure the CI caught.
 
    Motion frames exposed an input bug the old event-driven loop had hidden: a
    short click whose press and release both arrive between two frames used to

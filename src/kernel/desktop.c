@@ -141,6 +141,7 @@ struct window {
     int slot;                  /* program surface id, or -1 for a fixed window */
     int pid;                   /* the launched program's pid (window marker) */
     uint64_t anim_open;        /* tick the open transition began, 0 = settled  */
+    int paint_slide;           /* last slide a motion frame painted (px down)  */
 };
 
 static struct window wins[WIN_TOTAL];
@@ -159,6 +160,7 @@ static int laid_out;
 static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int painted_once;
+static int menu_paint_slide;   /* last slide a motion frame painted (px left) */
 
 #define CURSOR_W 12
 #define CURSOR_H 16
@@ -1129,7 +1131,7 @@ static void draw_menu(int H)
     /* Slid in from the left. The panel is anchored at MENU_X (12), so 26 px of
      * travel starts it partly off-screen and the clip takes care of the rest;
      * hit-testing keeps using menu_top()/MENU_X, the settled position. */
-    int x = MENU_X - menu_slide();
+    int x = MENU_X - menu_paint_slide;
 
     gfx_fill(x, top, MENU_W, menu_height(), gfx_rgb(0x0D, 0x11, 0x17));
     gfx_frame(x, top, MENU_W, menu_height(), gfx_rgb(0x2B, 0x36, 0x48));
@@ -1317,6 +1319,7 @@ static void handle_press(int mx, int my, int W, int H)
             menu_scan(H);
             menu_open = 1;
             anim_menu_start = anim_clock();
+            menu_paint_slide = ANIM_TRAVEL;   /* the click frame shows it moving */
             serial_write("wm: anim menu start tick ");
             serial_write_dec(anim_menu_start);
             serial_write("\n");
@@ -1496,6 +1499,7 @@ static void layout(void)
         wins[i].slot  = -1;
         wins[i].pid   = 0;
         wins[i].anim_open = 0;
+        wins[i].paint_slide = 0;
         wins[i].title = "";
         wins[i].task  = "";
     }
@@ -1561,6 +1565,7 @@ void wm_open_program(int slot, int pid)
     w->max   = 0;
     w->snap  = SNAP_NONE;
     w->anim_open = anim_clock();
+    w->paint_slide = ANIM_TRAVEL;   /* the first frame already shows motion */
     raise_window(id);
 
     serial_write("wm: anim open ");
@@ -1581,11 +1586,15 @@ void desktop_frame(void)
     if (!laid_out)
         layout();
 
-    /* The phase this frame will draw. It also decides whether the frame is
-     * structural: the whole picture moved, so there is no smaller damage box
-     * that would be correct. */
-    uint64_t phase = wall_phase_now();
-    int ambient = phase != wall_painted_phase;
+    /* The phase this frame could draw. It only advances on a motion frame: an
+     * event frame freezes it (see `motion` below), because a whole-picture move
+     * needs whole-picture damage, and mixing that with a program's output would
+     * make the frame's cost unattributable - the damage tests measure exactly
+     * that. The wallpaper catches up on the next idle tick. */
+    uint64_t phase_now = wall_phase_now();
+    uint64_t phase = phase_now;
+    int ambient = 0;
+    int motion = 0;
 
     int mx = mouse_x();
     int my = mouse_y();
@@ -1660,6 +1669,28 @@ void desktop_frame(void)
      * transition: this frame must already know it is structural. */
     int anim = anim_live();
 
+    /* Two kinds of structural frame, kept apart on purpose. An event frame is
+     * a click, a drag, the menu opening, the terminal or a program writing:
+     * those are the frames the damage tests measure. A motion frame is the
+     * wallpaper drifting or a transition playing, and it is only painted when
+     * no event asked for the frame, so its full-screen cost can never be
+     * credited to - or hidden behind - a program's output. When both are due,
+     * the event wins this tick and the motion is painted on the next one. */
+    int structural = press || dragging || resizing || snap_now
+                  || (menu_open != prev_menu_open)
+                  || !gfx_has_backbuffer();
+    /* Output is partial damage, not structure: a program or the terminal
+     * writing must keep repainting only its own rect. It still stops motion
+     * from turning that frame into a whole-screen one, so the next idle tick
+     * paints the drift or the transition instead. */
+    int output_dirty = shell_dirty() || shell_program_dirty_any();
+    motion = (phase_now != wall_painted_phase || anim)
+          && !structural && !output_dirty && painted_once;
+    if (!motion)
+        phase = wall_painted_phase;    /* draw the picture where it already is */
+    ambient = motion && phase_now != wall_painted_phase && !anim;
+    int anim_frame = motion && anim;
+
     /* Border under the pointer now that drag/resize/press may have moved a
      * window's edges. Say so only on a change, so hovering a border does not
      * spam the log, and keep the arrow while the start menu covers the click. */
@@ -1676,34 +1707,7 @@ void desktop_frame(void)
      * it hovered, the terminal body if its text moved, and each program window
      * whose own output changed. A running program used to force a full-screen
      * flip; now it dirties only its window's rect. */
-    int full = !painted_once
-            || press
-            || dragging
-            || resizing
-            || snap_now
-            || ambient
-            || anim
-            || (menu_open != prev_menu_open)
-            || !gfx_has_backbuffer();
-
-    /* `ambient` becomes the honest label only when nothing else asked for this
-     * frame: a click or a terminal line that happens to land on a phase change
-     * is still that event's frame, and calling it ambient would hide real
-     * damage from the tests. */
-    ambient = ambient && !anim && !press && !dragging && !resizing && !snap_now
-           && menu_open == prev_menu_open
-           && !shell_dirty() && !shell_program_dirty_any()
-           && gfx_has_backbuffer() && painted_once;
-
-    /* Same rule for a transition frame: the click that starts one owns its
-     * frame, and a line or cursor move that happens to land on an animation
-     * tick is still that event's frame. Only a frame nothing else asked for is
-     * labelled `[anim]`, which is what lets the damage tests keep ignoring
-     * motion they did not cause. */
-    int anim_frame = anim && !press && !dragging && !resizing && !snap_now
-                  && menu_open == prev_menu_open
-                  && !shell_dirty() && !shell_program_dirty_any()
-                  && gfx_has_backbuffer() && painted_once;
+    int full = !painted_once || structural || motion;
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -1766,30 +1770,40 @@ void desktop_frame(void)
         struct window *w = &wins[order[i]];
         if (!w->open || w->min)
             continue;
-        /* Only the paint is displaced; the window's own rect stays the final
-         * one, so hit-testing, dragging and the taskbar never see the slide. */
+        /* Only a motion frame advances the slide; an event frame reuses the
+         * last painted offset, so a program writing during its own window's
+         * entrance cannot make a partial repaint disagree with the geometry
+         * the rest of the frame was composed at. Hit-testing keeps the final
+         * rect either way. */
+        if (motion)
+            w->paint_slide = window_slide(w);
         struct window shown = *w;
-        shown.y += window_slide(w);
+        shown.y += w->paint_slide;
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
 
     draw_taskbar(W, H);
+    if (motion)
+        menu_paint_slide = menu_slide();
     if (menu_open)
         draw_menu(H);                  /* above the windows: it asked for them */
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
 
     /* Retire the transitions that have played their last tick, after the frame
-     * that shows their final position has been composed. The done row carries
-     * the same tick the start row did, so a test can prove the transition
-     * actually spanned time rather than being started and finished at once. */
-    if (anim_menu_start != 0 &&
+     * that shows their final position has been composed. Only a motion frame
+     * may do it: an event frame froze the animation, so "done" must not be
+     * claimed before the settled position was actually painted. The done row
+     * carries the same tick the start row did, so a test can prove the
+     * transition actually spanned time rather than started and finished at
+     * once. */
+    if (motion && anim_menu_start != 0 &&
         anim_steps(anim_menu_start, ANIM_MENU_TICKS) == ANIM_STEPS) {
         serial_write("wm: anim menu done tick ");
         serial_write_dec(timer_ticks());
         serial_write("\n");
         anim_menu_start = 0;
     }
-    for (int i = 0; i < WIN_TOTAL; i++) {
+    for (int i = 0; motion && i < WIN_TOTAL; i++) {
         struct window *w = &wins[i];
         if (w->anim_open == 0 ||
             anim_steps(w->anim_open, ANIM_OPEN_TICKS) != ANIM_STEPS)
