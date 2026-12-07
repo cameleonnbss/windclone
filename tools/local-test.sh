@@ -1112,6 +1112,15 @@ echo '==> for (a typed loop, a scripted loop, and four refusals)'
 python3 tools/qemu-desktop.py windclone.iso forloop \
     || fail 'FOR did not loop, did not dispatch a body, or accepted a malformed line'
 
+# v0.1.60: cmd's `>` and `>>`. The file, not the transcript, is the witness:
+# every redirect is read back with `type`, so the bytes really are in the store.
+# Both a built-in and a ring-3 program are redirected, appending and truncating
+# are told apart, the archive refuses to be a target, and repeated cycles prove
+# the descriptor is returned instead of leaked.
+echo '==> redirection (>, >>, truncate, built-in, program, refusals)'
+python3 tools/qemu-desktop.py windclone.iso redirect \
+    || fail 'redirection lost bytes, ignored a refusal, or leaked a descriptor'
+
 # v0.1.56: cmd's GOTO and the labels it lands on. A forward jump must skip the
 # lines between, and the label it lands on must be a place rather than a command
 # (the skipped `echo no` never reaches the transcript). A backward self-jump

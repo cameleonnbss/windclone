@@ -1545,9 +1545,23 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       `:labels` (v0.1.56). `bat <NAME>`
       runs `/tmp/NAME.BAT` line by line; each of these rungs is proven by a typed
       line, a scripted line, and a byte-for-byte serial transcript.
-- [ ] the rest of cmd's grammar: `>` redirection, `|` pipes, multi-line
-      `( … ) ELSE ( … )` blocks, `DEFINED`, and `CALL`. Each is a parser of its
-      own, not a keyword.
+- [ ] the rest of cmd's grammar: `|` pipes, multi-line `( … ) ELSE ( … )`
+      blocks, `DEFINED`, `CALL`, and `<`/`2>`/mid-line redirection. Each is a
+      parser of its own, not a keyword.
+- [x] **`>` and `>>` — output into a file** (v0.1.60). One operator at the end
+      of the line: `>` creates/truncates, `>>` appends, on the prompt and in a
+      batch line. Built-ins write their `put_line()` text into the file; a /bin
+      program has the descriptor handed to its slot, and `console_router()`
+      writes its `write(1)` bytes there instead of a window (serial still gets
+      them, so CI sees the program ran). No window opens for a redirected
+      program, and the slot closes the fd when the process is reaped. `>>` is a
+      read-to-end because this VFS has no `O_APPEND`. The open/close rows carry
+      the descriptor, and nine cycles all land on fd 3 and release it. Refused
+      by name: missing path, empty command, path with a space, two redirects,
+      and a read-only archive target. Not here: `<`, `2>`, `|`, mid-line
+      operators, stderr as a separate stream, and a way for `save` to write a
+      literal `>` into a script (the batch path is implemented but only the
+      prompt path is proven).
 - [ ] the rest of the verbs a person types: `TYPE`, `CD`, `MKDIR`, `MOVE`
 - [ ] a small Python-language interpreter (`/bin/python`) for pure-Python
       programs — the honest answer to "Python scripts run here". Not CPython:

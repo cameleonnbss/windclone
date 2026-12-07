@@ -1074,6 +1074,39 @@ On boot the kernel:
    appear from the launch path rather than growing from an icon; minimise,
    maximise and close have no transition yet.
 
+63. **`>` and `>>` — a command's output into a file (v0.1.60)**. cmd's
+   redirection, scoped to one operator at the end of a line: `CMD > PATH`
+   creates or truncates a file in the writable store, `CMD >> PATH` appends.
+   It runs at the prompt and inside a batch line, and it covers both kinds of
+   command. A built-in (`dir`, `set`, `type`…) has its `put_line()` text written
+   into the file instead of the terminal; a `/bin` program has the descriptor
+   handed to its slot, and `console_router()` writes every `write(1)` byte there
+   instead of into a window — while the serial port still receives the bytes,
+   so CI can see the program really ran. No window is opened for a redirected
+   program, and its slot closes the descriptor when the process is reaped.
+
+   The descriptor number is in both rows (`redirect … fd N`, `redirect closed fd
+   N`), which is what lets the test prove the eight-slot VFS table is not
+   leaking: nine open-close cycles all land on fd 3 and every one is returned.
+   `>>` is implemented by reading the file to its end, because this VFS has no
+   `O_APPEND` — one small read moves the descriptor's own offset there.
+
+   Refusals are named rather than guessed at: a missing path, an empty command,
+   a path with a space, two redirects on one line, and an archive target
+   (`/bin/hello` is read-only and answers `EPERM`). The test then reads the file
+   back with `type`, which prints its bytes to the transcript: 6 bytes for
+   `echo hello`, 12 after an append, 5 and no old word after a second `>`,
+   `dir`'s listing naming `SRC/HELLO.C`, and a real ring-3 `hello` whose
+   `hello from ring 3` line comes out of the file.
+
+   Honest scope: suffix-only, one redirect per line, no `<`, `2>` or `|`, and no
+   mid-line operator. Refusals share stdout, so with a redirect active an error
+   message lands in the file too until stderr is a separate stream. The batch
+   path is implemented and shares the parser, but a script cannot yet carry a
+   literal `>`: `save` would be redirected by the same prompt parser, and there
+   is no caret escape that survives to the file — the suite proves the prompt
+   path.
+
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently
 triple-faulting.

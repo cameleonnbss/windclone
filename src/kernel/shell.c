@@ -307,16 +307,199 @@ static void surf_draw(const struct surface *s, int x, int y)
     }
 }
 
+/* --- output redirection: cmd's `>` and `>>` -----------------------------
+ * One redirect, at the end of the line. `CMD > PATH` creates the file (or
+ * truncates it), `CMD >> PATH` appends; the target must live in the writable
+ * store, because the archive is a boot image and cannot be changed. The file
+ * is opened here and its descriptor stays open for exactly as long as the
+ * command needs it: a built-in's put_line() writes there instead of into the
+ * terminal, and a /bin program's bytes are routed there by console_router()
+ * instead of into a window. No `<`, no `2>`, no `|`, no mid-line redirect yet -
+ * each is a parser of its own and pretending otherwise is how a shell breaks a
+ * script it claims to run.
+ *
+ * The descriptor number is logged on open and close so the tests can prove the
+ * file was really handed to a program and really released, not leaked into the
+ * eight-slot VFS table. */
+#define REDIR_PATH_MAX 64
+static int redir_fd = -1;          /* file taking stdout, -1 = the terminal */
+
+static void redir_write(const char *s, uint64_t n)
+{
+    if (n > 0)
+        (void)vfs_write(redir_fd, s, n);
+}
+
 /* The terminal's own line writer: every banner, echo, help and prompt line in
- * this file still calls these, they just route into the terminal surface. */
+ * this file still calls these, they just route into the terminal surface - or
+ * into the redirect file while one is active. */
 static void put_line(const char *str)
 {
+    if (redir_fd >= 0) {
+        uint64_t n = 0;
+        while (str[n] != '\0')
+            n++;
+        redir_write(str, n);
+        redir_write("\n", 1);
+        return;
+    }
     surf_put_line(&term, str);
 }
 
 static void put_line_num(const char *prefix, uint64_t value)
 {
+    if (redir_fd >= 0) {
+        char buf[56];
+        int n = 0;
+        for (const char *p = prefix; *p != '\0' && n < 40; p++)
+            buf[n++] = *p;
+        char dig[24];
+        int d = 0;
+        if (value == 0)
+            dig[d++] = '0';
+        while (value != 0) {
+            dig[d++] = (char)('0' + value % 10);
+            value /= 10;
+        }
+        while (d > 0)
+            buf[n++] = dig[--d];
+        buf[n++] = '\n';
+        redir_write(buf, (uint64_t)n);
+        return;
+    }
     surf_put_line_num(&term, prefix, value);
+}
+
+/* A refusal leaves the terminal as stdout (redir_fd is still -1 until a file
+ * was really opened), says why on both sides, and sets a cmd-like errorlevel. */
+static int redir_refused(const char *why, const char *detail)
+{
+    serial_write("shell: redirect refused - ");
+    serial_write(why);
+    if (detail != NULL && detail[0] != '\0') {
+        serial_write(" '");
+        serial_write(detail);
+        serial_write("'");
+    }
+    serial_write("\n");
+    put_line("REDIRECTION REFUSEE.");
+    shell_set_errorlevel(1);
+    return -1;
+}
+
+/* Strip one trailing `>`/`>>` and its path from `line`, opening the target.
+ * Returns 1 when a redirect is active (redir_fd set), 0 when the line has none,
+ * -1 when it was refused. On success `line` holds the command alone and `*len`
+ * its new length, so the dispatcher that follows cannot see the operator. */
+static int redir_begin(char *line, int *len)
+{
+    int pos = -1, tok = 0;
+
+    for (int i = 0; i < *len; i++) {
+        if (line[i] != '>')
+            continue;
+        if (pos >= 0)
+            return redir_refused("one redirect per line", NULL);
+        pos = i;
+        if (i + 1 < *len && line[i + 1] == '>') {
+            tok = 2;
+            i++;
+        } else {
+            tok = 1;
+        }
+    }
+    if (pos < 0)
+        return 0;
+
+    /* `2>` is stderr redirection in cmd, and this shell has one output sink.
+     * Refusing it by name is better than reading the `2` as an argument and
+     * quietly writing stdout to the file, which is the wrong descriptor and a
+     * script that looks like it worked. Standalone `2` before the `>`, the way
+     * cmd spells it. */
+    if (pos > 0 && line[pos - 1] == '2' &&
+        (pos == 1 || line[pos - 2] == ' '))
+        return redir_refused("2> is not supported", NULL);
+
+    int p = pos + tok;
+    while (p < *len && line[p] == ' ')
+        p++;
+    int end = *len;
+    while (end > p && line[end - 1] == ' ')
+        end--;
+    if (end == p)
+        return redir_refused("missing path", NULL);
+    if (end - p >= REDIR_PATH_MAX)
+        return redir_refused("path too long", NULL);
+
+    char path[REDIR_PATH_MAX];
+    int plen = 0;
+    for (int i = p; i < end; i++) {
+        if (line[i] == ' ')
+            return redir_refused("path contains a space", NULL);
+        path[plen++] = line[i];
+    }
+    path[plen] = '\0';
+
+    int clen = pos;
+    while (clen > 0 && line[clen - 1] == ' ')
+        clen--;
+    if (clen == 0)
+        return redir_refused("no command", NULL);
+
+    uint64_t flags = WC_O_WRONLY | WC_O_CREAT;
+    if (tok == 2)
+        flags = WC_O_RDWR | WC_O_CREAT;
+    else
+        flags |= WC_O_TRUNC;
+
+    int64_t fd = vfs_open_flags(path, flags);
+    if (fd < 0) {
+        serial_write("shell: redirect refused - cannot open '");
+        serial_write(path);
+        serial_write("' (");
+        serial_write_signed((int)fd);
+        serial_write(")\n");
+        put_line("REDIRECTION: FICHIER REFUSE.");
+        shell_set_errorlevel(1);
+        return -1;
+    }
+
+    /* `>>` has no O_APPEND in this VFS: reading the file to its end is what
+     * moves the descriptor's own offset there, and it costs one small read of a
+     * store that is 4 KiB per file at most. */
+    if (tok == 2) {
+        char scratch[32];
+        while (vfs_read((int)fd, scratch, sizeof scratch) > 0)
+            ;
+    }
+
+    line[clen] = '\0';
+    *len = clen;
+    redir_fd = (int)fd;
+
+    serial_write("shell: redirect '");
+    serial_write(tok == 2 ? ">>" : ">");
+    serial_write("' -> ");
+    serial_write(path);
+    serial_write(" fd ");
+    serial_write_dec((uint64_t)fd);
+    serial_write("\n");
+    return 1;
+}
+
+/* Restore the terminal. A program that took the descriptor set redir_fd to -1
+ * on its way out (the slot owns it then), so this closes only what is still
+ * ours - the built-in path and every refusal. */
+static void redir_end(void)
+{
+    if (redir_fd < 0)
+        return;
+    int fd = redir_fd;
+    redir_fd = -1;
+    (void)vfs_close(fd);
+    serial_write("shell: redirect closed fd ");
+    serial_write_dec((uint64_t)fd);
+    serial_write("\n");
 }
 
 
@@ -409,6 +592,7 @@ struct program {
                               * would otherwise bury the log in one line per
                               * frame, and the fact worth testing is that a whole
                               * RGB24 record was received and can be blitted.    */
+    int      out_fd;         /* redirect target for write(1), -1 = window/term  */
     char     name[PROC_NAME_MAX];
     struct surface s;
 };
@@ -571,6 +755,21 @@ static void console_router(const char *data, uint64_t len)
 {
     struct program *pr = program_for_pid(proc_current_pid());
     if (pr != NULL) {
+        /* A redirected program has no surface to paint: its write(1) bytes go
+         * into the file the shell opened, and the serial port already received
+         * them from vfs_write(1) before this sink was called, so CI still sees
+         * that the program really ran. */
+        if (pr->out_fd >= 0) {
+            pr->bytes += len;
+            if (!pr->routed_logged) {
+                pr->routed_logged = 1;
+                serial_write("wm: redirected output pid ");
+                serial_write_dec((uint64_t)pr->pid);
+                serial_write("\n");
+            }
+            (void)vfs_write(pr->out_fd, data, len);
+            return;
+        }
         if (!pr->routed_logged) {
             pr->routed_logged = 1;
             serial_write("wm: routed output pid ");
@@ -624,6 +823,16 @@ static void console_router(const char *data, uint64_t len)
  * the window's content id) or -1 when all six hold windows nobody has closed
  * yet — in which case the launch still runs, its output just falls back to the
  * terminal rather than being silently dropped. */
+/* Hand the descriptor opened by `redir_begin` to a just-launched program. The
+ * slot owns it from here: console_router() writes the program's bytes into the
+ * file instead of the window surface, no desktop window is opened, and
+ * shell_program_pump() closes the descriptor when the process is finalised. */
+static void shell_program_redirect(int slot, int fd)
+{
+    if (slot >= 0 && slot < SHELL_PROG_MAX)
+        prog[slot].out_fd = fd;
+}
+
 int shell_program_open(const char *name, int pid)
 {
     for (int i = 0; i < SHELL_PROG_MAX; i++) {
@@ -640,6 +849,7 @@ int shell_program_open(const char *name, int pid)
         pr->screen_logged = 0;
         pr->color_logged = 0;
         pr->image_logged = 0;
+        pr->out_fd = -1;
         int n = 0;
         for (; name[n] != '\0' && n + 1 < PROC_NAME_MAX; n++)
             pr->name[n] = name[n];
@@ -677,6 +887,27 @@ void shell_program_pump(void)
         int code = 0;
         if (proc_exit_status(pr->pid, &code) == 0)
             pr->exit_code = code;
+
+        /* A redirected program has no window to leave open, so its descriptor
+         * is closed and its slot freed here. The row carries the fd, the pid,
+         * the code and the bytes: proof that the file was written and that the
+         * eight-slot table got the descriptor back. */
+        if (pr->out_fd >= 0) {
+            int fd = pr->out_fd;
+            pr->out_fd = -1;
+            (void)vfs_close(fd);
+            serial_write("shell: redirect closed fd ");
+            serial_write_dec((uint64_t)fd);
+            serial_write(" pid ");
+            serial_write_dec((uint64_t)pr->pid);
+            serial_write(" code ");
+            serial_write_signed(pr->exit_code);
+            serial_write(" bytes ");
+            serial_write_dec(pr->bytes);
+            serial_write("\n");
+            shell_program_close(i);
+            continue;
+        }
 
         serial_write("wm: program window pid ");
         serial_write_dec((uint64_t)pr->pid);
@@ -753,6 +984,12 @@ void shell_program_close(int slot)
 {
     if (slot < 0 || slot >= SHELL_PROG_MAX)
         return;
+
+    if (prog[slot].out_fd >= 0) {
+        (void)vfs_close(prog[slot].out_fd);
+        prog[slot].out_fd = -1;
+    }
+
     prog[slot].used = 0;
     prog[slot].live = 0;
     prog[slot].finished = 0;
@@ -844,16 +1081,31 @@ static int launch(int argc, const char *const *argv,
      * move, overlap and — after it finishes — close. */
     int slot = shell_program_open(argv[0], pid);
     if (slot >= 0) {
-        wm_open_program(slot, pid);
-        serial_write("wm: program window opened '");
-        serial_write(argv[0]);
-        serial_write("' pid ");
-        serial_write_dec((uint64_t)pid);
-        serial_write("\n");
+        if (redir_fd >= 0) {
+            /* The file becomes the program's stdout: no window is opened, and
+             * the descriptor's ownership moves from the shell to the slot so
+             * redir_end() in the caller does not close it under the child. */
+            shell_program_redirect(slot, redir_fd);
+            serial_write("shell: redirect handed to pid ");
+            serial_write_dec((uint64_t)pid);
+            serial_write(" fd ");
+            serial_write_dec((uint64_t)redir_fd);
+            serial_write("\n");
+            redir_fd = -1;
+        } else {
+            wm_open_program(slot, pid);
+            serial_write("wm: program window opened '");
+            serial_write(argv[0]);
+            serial_write("' pid ");
+            serial_write_dec((uint64_t)pid);
+            serial_write("\n");
+        }
     } else {
         /* All six windows are still open on finished programs. The launch is not
          * refused for that — the process runs and its output falls back to the
-         * terminal rather than vanishing, and the log says which happened. */
+         * terminal rather than vanishing, and the log says which happened. A
+         * redirect cannot be honoured without a slot, so it falls back too and
+         * the caller's redir_end() closes the file. */
         serial_write("wm: no window room, '");
         serial_write(argv[0]);
         serial_write("' output to terminal\n");
@@ -2374,16 +2626,27 @@ static int batch_run(char *work, int len)
         return 0;
     }
 
-    if (batch_builtin(work))
+    /* The command the branch/loop actually chose may carry a redirect; it is
+     * parsed here, after IF and FOR have cut the line down, so `if ... echo x >
+     * /tmp/f` redirects the echo and not the condition. */
+    int r = redir_begin(work, &len);
+    if (r < 0)
         return 0;
+
+    if (batch_builtin(work)) {
+        redir_end();
+        return 0;
+    }
 
     if (is_word(work, "bat")) {
         serial_write("shell: batch refused nested script\n");
         put_line("PAS DE SCRIPT DANS UN SCRIPT.");
+        redir_end();
         return 0;
     }
 
     run_line(work, len, "from a batch file");
+    redir_end();
     return 1;
 }
 
@@ -2738,8 +3001,13 @@ static void prompt_run(char *work, int len)
         return;
     }
 
+    int r = redir_begin(work, &len);
+    if (r < 0)
+        return;
+
     if (!do_set(work, "prompt") && !do_type(work))
         run_line(work, len, "from the prompt");
+    redir_end();
 }
 
 static int prompt_for_body(char *line, int len)

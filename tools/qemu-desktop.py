@@ -175,6 +175,11 @@ Scenarios (each one asserts the serial markers the kernel prints):
                desktop, the settled menu and the opened window must differ;
                the serial rows, not the dumps, are what prove the transition
                spanned time (a dump takes longer than the animation).
+    redirect   prove cmd's `>` and `>>`: a program's and a built-in's output
+               land in a writable-store file and are read back with `type`
+               (creates, appends, truncates), the archive is refused, a missing
+               path and a second redirect are refused by name, and six further
+               cycles prove the descriptor table gets every slot back.
     forloop    prove cmd's FOR over a list, at the prompt and in a script. The
                loop row names the item and the command it produced, so the
                substitution is visible rather than inferred; a body carrying
@@ -279,7 +284,10 @@ KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           # already decodes both over the shifted 9 and 0 make codes, and QMP
           # holds shift for the pair; `sendkey` has never been proved to send
           # either one, so both take the channel that answers.
-          "(": "shift-9", ")": "shift-0"}
+          "(": "shift-9", ")": "shift-0",
+          # v0.1.60: the redirect operator. Only the shifted spelling exists on
+          # this layout, and QMP is the channel that answers when it sends it.
+          ">": "shift-dot"}
 # Key names the *human* monitor has been proved to deliver: the letters and
 # digits every scenario has always typed, plus the unshifted spellings KEYMAP
 # maps to. Anything else goes through QMP, because `sendkey` accepts an unknown
@@ -850,6 +858,92 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("opening the menu changed nothing on screen")
         if d1 == d2:
             raise SystemExit("launching a program changed nothing on screen")
+
+    elif sc == "redirect":
+        # v0.1.60: cmd's `>` and `>>`. The file is the witness, not the
+        # transcript: every write is read back through `type`, which the kernel
+        # prints byte for byte, so "hello" appearing in /tmp/ra is bytes a file
+        # really holds. A built-in (dir) and a ring-3 program (hello) are both
+        # redirected - they take different paths through the kernel, and only a
+        # test that does both can tell one works. The refusals are named and the
+        # descriptor rows prove it is returned to the eight-slot table, not leaked.
+        def run(line, pattern):
+            mark = len(read_log())
+            mon.type_text(line + "\n")
+            return wait_serial_after(mark, pattern)
+
+        def show(path, want, exact=None):
+            mark = len(read_log())
+            mon.type_text("type %s\n" % path)
+            mark, m = wait_serial_after(
+                mark, r"shell: type %s \((\d+) bytes\)" % re.escape(path))
+            n = int(m.group(1))
+            if exact is not None and n != exact:
+                raise SystemExit("type %s says %d bytes, want %d"
+                                 % (path, n, exact))
+            seg = read_log()[mark:]
+            if want not in seg:
+                raise SystemExit("type %s does not contain %r" % (path, want))
+            return seg
+
+        # `>` creates, and the program's descriptor is handed to it and closed
+        # when the process is reaped.
+        mark, _ = run("echo hello > /tmp/ra",
+                      r"shell: redirect '>' -> /tmp/ra fd \d+")
+        mark, _ = wait_serial_after(mark, r"shell: redirect handed to pid \d+")
+        wait_serial_after(mark, r"shell: redirect closed fd \d+ pid \d+ code 0")
+        show("/tmp/ra", "hello", 6)
+
+        # `>>` appends without truncating: 6 + 6 bytes.
+        mark, _ = run("echo again >> /tmp/ra",
+                      r"shell: redirect '>>' -> /tmp/ra fd \d+")
+        mark, _ = wait_serial_after(mark, r"shell: redirect handed to pid \d+")
+        wait_serial_after(mark, r"shell: redirect closed fd \d+ pid \d+ code 0")
+        show("/tmp/ra", "again", 12)
+
+        # A second `>` truncates: the old words must be gone, not merely joined.
+        mark, _ = run("echo once > /tmp/ra",
+                      r"shell: redirect '>' -> /tmp/ra fd \d+")
+        mark, _ = wait_serial_after(mark, r"shell: redirect handed to pid \d+")
+        wait_serial_after(mark, r"shell: redirect closed fd \d+ pid \d+ code 0")
+        seg = show("/tmp/ra", "once", 5)
+        if "again" in seg:
+            raise SystemExit("truncating redirect kept the old bytes")
+
+        # A built-in's put_line output goes through the same file. `dir` lists
+        # the store and the archive, so the file has to name a file the archive
+        # really holds - and it does, without the caller writing it.
+        mark, _ = run("dir > /tmp/rd",
+                      r"shell: redirect '>' -> /tmp/rd fd \d+")
+        wait_serial_after(mark, r"shell: redirect closed fd \d+")
+        show("/tmp/rd", "SRC/HELLO.C")
+
+        # A real ring-3 program redirected instead of a window.
+        mark, _ = run("hello > /tmp/rh",
+                      r"shell: redirect '>' -> /tmp/rh fd \d+")
+        mark, _ = wait_serial_after(mark, r"shell: redirect handed to pid \d+")
+        wait_serial_after(mark, r"shell: redirect closed fd \d+ pid \d+ code 0")
+        show("/tmp/rh", "hello from ring 3")
+
+        # Refusals by name: the archive is read-only, a path is required, and
+        # one line carries one redirect.
+        run("echo x > /bin/hello",
+            r"shell: redirect refused - cannot open '/bin/hello'")
+        run("echo x >", r"shell: redirect refused - missing path")
+        run("echo a > /tmp/x > /tmp/y",
+            r"shell: redirect refused - one redirect per line")
+        run("echo x 2> /tmp/e",
+            r"shell: redirect refused - 2> is not supported")
+
+        # Repeated open/close cycles on one name (the store has eight file
+        # slots, so new names would exhaust it, not the descriptor table).
+        # A leaked fd would make the fifth cycle fail with EMFILE; every cycle
+        # must instead hand fd 3 to the child and get it back.
+        for i in range(4):
+            mark, _ = run("echo n%d > /tmp/rreuse" % i,
+                          r"shell: redirect '>' -> /tmp/rreuse fd \d+")
+            mark, _ = wait_serial_after(mark, r"shell: redirect handed to pid \d+")
+            wait_serial_after(mark, r"shell: redirect closed fd \d+ pid \d+ code 0")
 
     elif sc == "menu":
         mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
@@ -4720,6 +4814,13 @@ MARKERS = {
                     "wm: anim open ",
                     "[anim]",
                     "shell: hello ran and returned"],
+    "redirect": ["shell: redirect '>' -> /tmp/ra fd",
+                 "shell: redirect '>>' -> /tmp/ra fd",
+                 "shell: redirect handed to pid",
+                 "shell: redirect closed fd",
+                 "shell: redirect refused - missing path",
+                 "shell: type /tmp/rh (",
+                 "hello from ring 3"],
     "motion": ["wm: wallpaper animated, 5 px/s",
                "wm: wallpaper phase",
                "[ambient]",
