@@ -97,6 +97,14 @@
 #define MIN_H       120
 #define SNAP_MARGIN 24         /* drag the title this close to an edge to snap */
 
+/* Transitions, measured in PIT ticks (100 Hz). Short enough not to delay a
+ * click, long enough to read as motion; the wallpaper's own drift is separate
+ * and keeps running underneath. */
+#define ANIM_OPEN_TICKS 18     /* a program window slides up over 180 ms */
+#define ANIM_MENU_TICKS 12     /* the start menu slides in over 120 ms      */
+#define ANIM_STEPS      32     /* progress resolution, 0..32                */
+#define ANIM_TRAVEL     26     /* pixels of travel at the start             */
+
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
@@ -132,6 +140,7 @@ struct window {
     int snap;                  /* SNAP_*: tiled by a drag to a screen edge */
     int slot;                  /* program surface id, or -1 for a fixed window */
     int pid;                   /* the launched program's pid (window marker) */
+    uint64_t anim_open;        /* tick the open transition began, 0 = settled  */
 };
 
 static struct window wins[WIN_TOTAL];
@@ -718,11 +727,84 @@ static uint64_t wall_phase_now(void)
     return (timer_ticks() / WALL_DRIFT_TICKS) % (uint64_t)wall_w;
 }
 
+/* --- transitions -------------------------------------------------------
+ * The wallpaper gave the desktop a clock; this is the second use of it. A
+ * program window slides up into place and the start menu slides in from the
+ * left, both driven by timer_ticks() and the same idle-loop redraw decision,
+ * so neither needs a mouse packet or a timer callback of its own.
+ *
+ * Painting is the only thing that moves. The stored geometry, hit-testing,
+ * dragging, snapping and the taskbar all keep using the final rect, so a click
+ * during the 180 ms of a transition lands where the window is going to be
+ * rather than where it happens to be painted - a control that dodges the
+ * pointer for a fifth of a second is worse than no transition at all. */
+
+/* Tick 0 is the "no transition" sentinel, and timer_ticks() is 0 for the first
+ * 10 ms after boot; reporting 1 there keeps a transition started on the very
+ * first tick distinguishable from one that never started. */
+static uint64_t anim_clock(void)
+{
+    uint64_t t = timer_ticks();
+    return t != 0 ? t : 1;
+}
+
+static int anim_steps(uint64_t start, int duration)
+{
+    if (start == 0)
+        return ANIM_STEPS;
+    uint64_t now = timer_ticks();
+    if (now < start)
+        return 0;
+    uint64_t elapsed = now - start;
+    if (elapsed >= (uint64_t)duration)
+        return ANIM_STEPS;
+
+    /* Ease-out: the first ticks cover most of the distance and the last few
+     * settle, which is what makes a short slide read as arrival instead of a
+     * jump that happens to be cut into frames. */
+    int p = (int)(elapsed * ANIM_STEPS / (uint64_t)duration);
+    int left = ANIM_STEPS - p;
+    return ANIM_STEPS - (left * left) / ANIM_STEPS;
+}
+
+static uint64_t anim_menu_start;
+
+static int menu_slide(void)
+{
+    if (anim_menu_start == 0)
+        return 0;
+    int s = anim_steps(anim_menu_start, ANIM_MENU_TICKS);
+    return (ANIM_STEPS - s) * ANIM_TRAVEL / ANIM_STEPS;
+}
+
+static int window_slide(const struct window *w)
+{
+    if (w->anim_open == 0)
+        return 0;
+    int s = anim_steps(w->anim_open, ANIM_OPEN_TICKS);
+    return (ANIM_STEPS - s) * ANIM_TRAVEL / ANIM_STEPS;
+}
+
+static int anim_live(void)
+{
+    if (anim_menu_start != 0)
+        return 1;
+    for (int i = 0; i < WIN_TOTAL; i++)
+        if (wins[i].open && !wins[i].min && wins[i].anim_open != 0)
+            return 1;
+    return 0;
+}
+
 /* The idle loop asks this instead of guessing: a phase the last frame did not
- * draw is the one reason a desktop with no input still needs a frame. */
+ * draw, or a transition with ticks left to play, is a reason a desktop with no
+ * input still needs a frame. */
 int desktop_wants_frame(void)
 {
-    if (!gfx_ready() || !laid_out || wall == NULL)
+    if (!gfx_ready() || !laid_out)
+        return 0;
+    if (anim_live())
+        return 1;
+    if (wall == NULL)
         return 0;
     return wall_phase_now() != wall_painted_phase;
 }
@@ -841,11 +923,13 @@ static void draw_trash_content(const struct window *w)
     gfx_text(tx, ty, "- OUVERTE DEPUIS SON ICONE.", C_INK, 1);
 }
 
-static void draw_window(const struct window *w, int focus)
+/* `front` is passed in rather than derived from the pointer, because an
+ * animating window is drawn from a shifted copy of itself: comparing that copy
+ * against &wins[] would make the focused window paint as if it were behind. */
+static void draw_window(const struct window *w, int front)
 {
     int mx = mouse_x();
     int my = mouse_y();
-    int front = (focus >= 0 && w == &wins[focus]);
     int console = (w->kind == WIN_TERM || w->kind == WIN_PROGRAM);
     uint32_t border = console ? gfx_rgb(0x2B, 0x36, 0x48)
                               : gfx_rgb(0xCE, 0xD5, 0xE0);
@@ -1042,28 +1126,32 @@ static void draw_menu(int H)
 {
     int top = menu_top(H);
     int hot = menu_row_at(mouse_x(), mouse_y(), H);
+    /* Slid in from the left. The panel is anchored at MENU_X (12), so 26 px of
+     * travel starts it partly off-screen and the clip takes care of the rest;
+     * hit-testing keeps using menu_top()/MENU_X, the settled position. */
+    int x = MENU_X - menu_slide();
 
-    gfx_fill(MENU_X, top, MENU_W, menu_height(), gfx_rgb(0x0D, 0x11, 0x17));
-    gfx_frame(MENU_X, top, MENU_W, menu_height(), gfx_rgb(0x2B, 0x36, 0x48));
-    gfx_fill(MENU_X, top, MENU_W, 2, C_ACCENT);
+    gfx_fill(x, top, MENU_W, menu_height(), gfx_rgb(0x0D, 0x11, 0x17));
+    gfx_frame(x, top, MENU_W, menu_height(), gfx_rgb(0x2B, 0x36, 0x48));
+    gfx_fill(x, top, MENU_W, 2, C_ACCENT);
 
-    draw_logo(MENU_X + 12, top + 10, 6, 3);
-    gfx_text(MENU_X + 36, top + 12, "PROGRAMMES /BIN", C_WHITE, 1);
+    draw_logo(x + 12, top + 10, 6, 3);
+    gfx_text(x + 36, top + 12, "PROGRAMMES /BIN", C_WHITE, 1);
 
     for (int i = 0; i < menu_count; i++) {
         int ry = top + MENU_HEADER_H + i * MENU_ITEM_H;
         if (i == hot)
-            gfx_fill(MENU_X + 3, ry, MENU_W - 6, MENU_ITEM_H, C_TITLE_HOT);
-        gfx_text(MENU_X + 16, ry + 8, menu_names[i], C_WHITE, 1);
+            gfx_fill(x + 3, ry, MENU_W - 6, MENU_ITEM_H, C_TITLE_HOT);
+        gfx_text(x + 16, ry + 8, menu_names[i], C_WHITE, 1);
     }
 
     /* One action under the programs: the button that used to BE this menu
      * still does what it did, it just lives in the panel now. */
     int ay = top + MENU_HEADER_H + menu_count * MENU_ITEM_H;
-    gfx_fill(MENU_X + 3, ay - 1, MENU_W - 6, 1, gfx_rgb(0x2B, 0x36, 0x48));
+    gfx_fill(x + 3, ay - 1, MENU_W - 6, 1, gfx_rgb(0x2B, 0x36, 0x48));
     if (hot == menu_count)
-        gfx_fill(MENU_X + 3, ay, MENU_W - 6, MENU_ITEM_H, C_TITLE_HOT);
-    gfx_text(MENU_X + 16, ay + 8, "AFFICHER LE BUREAU", C_WHITE, 1);
+        gfx_fill(x + 3, ay, MENU_W - 6, MENU_ITEM_H, C_TITLE_HOT);
+    gfx_text(x + 16, ay + 8, "AFFICHER LE BUREAU", C_WHITE, 1);
 
     /* The count is the claim: this panel is /bin, not a handful of names a
      * desktop happened to be written with. */
@@ -1076,7 +1164,7 @@ static void draw_menu(int H)
         n = append_text(line, n, (int)sizeof line, " CACHES");
     }
     line[n] = '\0';
-    gfx_text(MENU_X + 16, ay + MENU_ITEM_H + 8, line, C_MUTED, 1);
+    gfx_text(x + 16, ay + MENU_ITEM_H + 8, line, C_MUTED, 1);
 }
 
 static void draw_taskbar(int W, int H)
@@ -1182,6 +1270,7 @@ static void handle_press(int mx, int my, int W, int H)
         int row = menu_row_at(mx, my, H);
         if (row == -2) {
             menu_open = 0;
+            anim_menu_start = 0;        /* closing is instant, by design */
             klog("wm: start menu closed");
             return;
         }
@@ -1189,6 +1278,7 @@ static void handle_press(int mx, int my, int W, int H)
             return;                        /* frame, header, footer */
         if (row == menu_count) {
             menu_open = 0;
+            anim_menu_start = 0;
             toggle_show_desktop();
             return;
         }
@@ -1206,6 +1296,7 @@ static void handle_press(int mx, int my, int W, int H)
                 break;
         }
         menu_open = 0;
+        anim_menu_start = 0;
 
         /* The program's stdout is the terminal window. Showing it is the
          * difference between a launch a user can see and a launch the log
@@ -1225,6 +1316,10 @@ static void handle_press(int mx, int my, int W, int H)
              * in the panel without anything here changing. */
             menu_scan(H);
             menu_open = 1;
+            anim_menu_start = anim_clock();
+            serial_write("wm: anim menu start tick ");
+            serial_write_dec(anim_menu_start);
+            serial_write("\n");
             klog("wm: start menu opened, %d programs", menu_count);
             return;
         }
@@ -1400,6 +1495,7 @@ static void layout(void)
         wins[i].open  = 0;
         wins[i].slot  = -1;
         wins[i].pid   = 0;
+        wins[i].anim_open = 0;
         wins[i].title = "";
         wins[i].task  = "";
     }
@@ -1464,7 +1560,14 @@ void wm_open_program(int slot, int pid)
     w->min   = 0;
     w->max   = 0;
     w->snap  = SNAP_NONE;
+    w->anim_open = anim_clock();
     raise_window(id);
+
+    serial_write("wm: anim open ");
+    serial_write_dec((uint64_t)pid);
+    serial_write(" start tick ");
+    serial_write_dec(w->anim_open);
+    serial_write("\n");
 }
 
 void desktop_frame(void)
@@ -1487,7 +1590,12 @@ void desktop_frame(void)
     int mx = mouse_x();
     int my = mouse_y();
     int left = mouse_left();
-    int press = left && !prev_left;     /* edge, not level: one action per click */
+    /* A click is an edge, not a level, and the edge is latched by the mouse IRQ:
+     * the compositor now paints on its own clock (wallpaper and transitions), so
+     * a short click can be pressed and released entirely between two frames, and
+     * sampling the live button would then see it as never having happened. The
+     * raw edge stays as a fallback for the first packet after boot. */
+    int press = mouse_take_press() || (left && !prev_left);
     prev_left = left;
 
     /* Release closes whichever gesture was live. A resize logs its final
@@ -1548,6 +1656,10 @@ void desktop_frame(void)
     if (press)
         handle_press(mx, my, W, H);
 
+    /* After the press, because the click is what starts a menu or a window
+     * transition: this frame must already know it is structural. */
+    int anim = anim_live();
+
     /* Border under the pointer now that drag/resize/press may have moved a
      * window's edges. Say so only on a change, so hovering a border does not
      * spam the log, and keep the arrow while the start menu covers the click. */
@@ -1570,6 +1682,7 @@ void desktop_frame(void)
             || resizing
             || snap_now
             || ambient
+            || anim
             || (menu_open != prev_menu_open)
             || !gfx_has_backbuffer();
 
@@ -1577,10 +1690,20 @@ void desktop_frame(void)
      * frame: a click or a terminal line that happens to land on a phase change
      * is still that event's frame, and calling it ambient would hide real
      * damage from the tests. */
-    ambient = ambient && !press && !dragging && !resizing && !snap_now
+    ambient = ambient && !anim && !press && !dragging && !resizing && !snap_now
            && menu_open == prev_menu_open
            && !shell_dirty() && !shell_program_dirty_any()
            && gfx_has_backbuffer() && painted_once;
+
+    /* Same rule for a transition frame: the click that starts one owns its
+     * frame, and a line or cursor move that happens to land on an animation
+     * tick is still that event's frame. Only a frame nothing else asked for is
+     * labelled `[anim]`, which is what lets the damage tests keep ignoring
+     * motion they did not cause. */
+    int anim_frame = anim && !press && !dragging && !resizing && !snap_now
+                  && menu_open == prev_menu_open
+                  && !shell_dirty() && !shell_program_dirty_any()
+                  && gfx_has_backbuffer() && painted_once;
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -1641,14 +1764,43 @@ void desktop_frame(void)
     int focus = focused();
     for (int i = 0; i < WIN_TOTAL; i++) {
         struct window *w = &wins[order[i]];
-        if (w->open && !w->min)
-            draw_window(w, focus);
+        if (!w->open || w->min)
+            continue;
+        /* Only the paint is displaced; the window's own rect stays the final
+         * one, so hit-testing, dragging and the taskbar never see the slide. */
+        struct window shown = *w;
+        shown.y += window_slide(w);
+        draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
 
     draw_taskbar(W, H);
     if (menu_open)
         draw_menu(H);                  /* above the windows: it asked for them */
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
+
+    /* Retire the transitions that have played their last tick, after the frame
+     * that shows their final position has been composed. The done row carries
+     * the same tick the start row did, so a test can prove the transition
+     * actually spanned time rather than being started and finished at once. */
+    if (anim_menu_start != 0 &&
+        anim_steps(anim_menu_start, ANIM_MENU_TICKS) == ANIM_STEPS) {
+        serial_write("wm: anim menu done tick ");
+        serial_write_dec(timer_ticks());
+        serial_write("\n");
+        anim_menu_start = 0;
+    }
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        struct window *w = &wins[i];
+        if (w->anim_open == 0 ||
+            anim_steps(w->anim_open, ANIM_OPEN_TICKS) != ANIM_STEPS)
+            continue;
+        serial_write("wm: anim open ");
+        serial_write_dec((uint64_t)w->pid);
+        serial_write(" done tick ");
+        serial_write_dec(timer_ticks());
+        serial_write("\n");
+        w->anim_open = 0;
+    }
 
     /* Push the recomputed region to the display in one pass, and say how big
      * that region was - the honest number the tests read. A structural frame
@@ -1682,6 +1834,8 @@ void desktop_frame(void)
      * them. A phase row is written only when the picture actually moved. */
     if (ambient)
         serial_write(" [ambient]");
+    else if (anim_frame)
+        serial_write(" [anim]");
     serial_write("\n");
     if (phase != wall_painted_phase) {
         serial_write("wm: wallpaper phase ");

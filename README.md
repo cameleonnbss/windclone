@@ -1030,9 +1030,45 @@ On boot the kernel:
    moment apart and fails if their bytes are identical, requires two distinct
    phase numbers, and then types a command to show the idle loop still serves
    input while the picture keeps drifting. Honest scope: wallpaper drift only —
-   window and menu transitions are the next motion rung — and with no cached
-   surface (the heap said no) the gradient fallback stays still, because a wash
-   has nothing to move.
+   window and menu transitions followed one rung later, in v0.1.59 — and with
+   no cached surface (the heap said no) the gradient fallback stays still,
+   because a wash has nothing to move.
+62. **Window and menu transitions (v0.1.59)**. The clock the wallpaper gave the
+   desktop has a second customer: a program window slides up into place over
+   180 ms and the start menu slides in from the left over 120 ms, both started
+   from `timer_ticks()` and advanced by the idle loop through
+   `desktop_wants_frame()`, so neither needs a timer callback or a mouse packet
+   of its own. Progress is 32 integer steps eased out — the first ticks cover
+   most of the 26 px of travel and the last few settle — which is what makes a
+   fifth of a second read as arrival instead of a jump cut into frames.
+
+   Only the painting moves. The window's stored rect, hit-testing, dragging,
+   snapping and the taskbar keep using the final geometry, so a click during a
+   transition lands where the window is going to be rather than where it
+   happens to be drawn; the paint loop copies the window, offsets the copy's
+   `y`, and leaves `wins[]` untouched. The menu is the same idea on `x`: its
+   rows are hit-tested at the settled position while    the panel itself slides
+   from `MENU_X - 26` to `MENU_X`, clipped by the screen. A transition is a
+   structural frame (the damaged box is the whole visible motion), and its
+   frames are labelled `[anim]` exactly like the wallpaper's `[ambient]` ones,
+   so the damage tests keep measuring only what their click caused.
+
+   Motion frames exposed an input bug the old event-driven loop had hidden: a
+   short click whose press and release both arrive between two frames used to
+   vanish, because the compositor inferred a press from the live button state.
+   The mouse IRQ now latches the press edge and the next frame consumes it, so
+   a click cannot be lost however long a frame takes — the `start` scenario that
+   failed once under the full suite is the regression this closes.
+
+   The proof is split by what each instrument can see. Serial rows carry
+   `wm: anim menu start tick N` / `done tick M` and the same pair for a program
+   window, with `M > N`, plus an `[anim]` flip between them — that is the
+   claim that the motion ran and was painted. A screendump takes ~1.5 s while
+   the transitions last 120-180 ms, so it cannot be timed inside one; the three
+   dumps (desktop, settled menu, opened window) must differ, which is the
+   visual record. Honest scope: the menu closes instantly and windows still
+   appear from the launch path rather than growing from an icon; minimise,
+   maximise and close have no transition yet.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

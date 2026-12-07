@@ -34,6 +34,14 @@ static int      cursor_x;
 static int      cursor_y;
 static int      left_down;
 static volatile int dirty;
+/* A press that happened since the last frame. The desktop used to infer a
+ * click from "left is down now and was not last frame", which is correct only
+ * while a frame is guaranteed between the press and the release. With motion
+ * frames in the mix a short QEMU click can be delivered entirely between two
+ * composites, and then the button is already up by the time anyone looks: the
+ * click is real, the edge is gone. Latching it here, in the IRQ that saw it,
+ * makes the click survive however long the frame takes. */
+static volatile int press_pending;
 
 static uint8_t  packet[3];
 static int      packet_len;
@@ -182,7 +190,10 @@ void mouse_irq(void)
         if (cursor_y >= gfx_height()) cursor_y = gfx_height() - 1;
     }
 
+    int was_down = left_down;
     left_down = flags & 0x01;
+    if (left_down && !was_down)
+        press_pending = 1;
     dirty = 1;
 
     static int announced;
@@ -197,6 +208,16 @@ int mouse_take_dirty(void)
     if (!dirty)
         return 0;
     dirty = 0;
+    return 1;
+}
+
+/* Consume a press edge seen by the IRQ, even if the button came back up before
+ * the next frame. See press_pending above for why sampling cannot do this. */
+int mouse_take_press(void)
+{
+    if (!press_pending)
+        return 0;
+    press_pending = 0;
     return 1;
 }
 

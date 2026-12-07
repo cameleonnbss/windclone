@@ -929,13 +929,21 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       decision, and those frames are labelled `[ambient]` so damage tests do not
       credit the background to the click they are measuring. Proven by two
       screendumps whose bytes must differ, two distinct phase rows, and a typed
-      command answered while the drift continues. Not here: window and menu
-      transitions, vsync, and any motion without a cached surface.
-- [ ] **window and menu transitions**: open/close/minimise slide and the start
-      menu's entrance, on the same frame clock the wallpaper now uses. Each
-      motion needs its own damage answer (a moving window dirties the union of
-      where it was and where it is), and the tests must measure frames, not
-      wall-clock sleeps.
+      command answered while the drift continues. Not here: vsync, and any
+      motion without a cached surface. (Window and menu transitions landed in
+      v0.1.59.)
+- [x] **window and menu transitions (v0.1.59).** A program window slides up
+      over 180 ms and the start menu slides in from the left over 120 ms, both
+      on the wallpaper's `timer_ticks()` clock through `desktop_wants_frame()`.
+      Only painting is displaced: the stored rect and every hit-test keep the
+      final geometry, so a click during the motion acts where the window is
+      going to be. Progress is 32 eased integer steps; transitions are
+      structural frames labelled `[anim]`, which the damage tests exclude the
+      same way they exclude `[ambient]` wallpaper frames. Serial start/done
+      tick rows with `done > start`, an `[anim]` flip between them, and three
+      differing screendumps prove menu and window motion; the menu's close is
+      instant. Not here: minimise/maximise/close motion, growing a window from
+      its icon, vsync.
 
 
 ## Phase 6 — Language expansion ⏳

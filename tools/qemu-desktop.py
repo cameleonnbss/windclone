@@ -169,6 +169,12 @@ Scenarios (each one asserts the serial markers the kernel prints):
                rows, an `[ambient]` flip, two screendumps taken a moment apart
                whose bytes differ (a static wallpaper fails here), and a typed
                command answered while the background keeps drifting.
+    transitions prove v0.1.59's motion: the start menu logs a start tick, an
+               `[anim]` flip and a later done tick; a program launched from
+               it logs the same around the window's slide. Screendumps of the
+               desktop, the settled menu and the opened window must differ;
+               the serial rows, not the dumps, are what prove the transition
+               spanned time (a dump takes longer than the animation).
     forloop    prove cmd's FOR over a list, at the prompt and in a script. The
                loop row names the item and the command it produced, so the
                substitution is visible rather than inferred; a body carrying
@@ -628,8 +634,9 @@ def wait_serial(pattern, timeout=25.0):
 # "what did this event repaint" must exclude them or a scenario could credit the
 # background's next frame to its own click. The motion test reads the suffix on
 # purpose; nothing else should.
-FLIP_RE = r"gfx: flip (\d+) rects, (\d+) px(?! \[ambient\])"
+FLIP_RE = r"gfx: flip (\d+) rects, (\d+) px(?! \[(?:ambient|anim)\])"
 AMBIENT_FLIP_RE = r"gfx: flip (\d+) rects, (\d+) px \[ambient\]"
+ANIM_FLIP_RE = r"gfx: flip (\d+) rects, (\d+) px \[anim\]"
 
 
 def wait_flip_after(mark, pred, timeout=15.0):
@@ -654,9 +661,10 @@ def wait_quiet(timeout=60.0, still=2.0):
     and it is measured on the flip lines, not on the byte count, because the
     idle loop prints a one-hertz `uptime:` heartbeat whatever happens.
 
-    Frames the kernel labels `[ambient]` are the wallpaper drifting, not a
-    repaint an event asked for, so they are excluded from the count: a desktop
-    that never goes entirely quiet would otherwise make this wait fail.
+    Frames the kernel labels `[ambient]` are the wallpaper drifting and frames
+    labelled `[anim]` are a window or menu transition, not a repaint an event
+    asked for, so both are excluded from the count: a desktop that never goes
+    entirely quiet would otherwise make this wait fail.
 
     This is a *precondition*, and the damage scenarios need it: the boot's own
     demo programs keep writing into the terminal for seconds after the desktop
@@ -780,6 +788,69 @@ def scenario_actions(sc, mon, W, H):
         mon.click(*btn)                                  # open a third time
         mon.click(W - 60, 30)                            # click the empty
                                                          # desktop to dismiss
+    elif sc == "transitions":
+        # v0.1.59: the menu and a program window arrive with motion. A
+        # screendump takes ~1.5 s while the transitions last 120-180 ms, so a
+        # dump cannot be timed to land inside one; the proof is split by what
+        # each instrument can actually see. The serial rows are the animated
+        # claim: start tick, `[anim]` flips painted while it ran, done tick, and
+        # done > start. The dumps are the visual record: the desktop before the
+        # menu, the menu settled, and the program window that opened from it.
+        before = "/tmp/wm-trans-before.png"
+        opened = "/tmp/wm-trans-menu.png"
+        launched = "/tmp/wm-trans-window.png"
+        for p in (before, opened, launched):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        mon.shot(before)
+
+        mark = len(read_log())
+        mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
+        mark, m = wait_serial_after(mark, r"wm: anim menu start tick (\d+)")
+        menu_start = int(m.group(1))
+        mark, m = wait_serial_after(mark, r"wm: anim menu done tick (\d+)")
+        menu_done = int(m.group(1))
+        if menu_done <= menu_start:
+            raise SystemExit("menu transition did not span a tick: %d -> %d"
+                             % (menu_start, menu_done))
+        if not re.search(ANIM_FLIP_RE, read_log()[mark:]):
+            raise SystemExit("no [anim] flip between menu start and done")
+        mon.shot(opened)
+
+        idx = int(wait_serial(r"wm: menu row (\d+) hello\n").group(1))
+        click_mark = len(read_log())
+        mon.click(MENU_X + MENU_W // 2, menu_row_y(H, idx))
+        mark, m = wait_serial_after(click_mark,
+                                    r"wm: anim open (\d+) start tick (\d+)")
+        pid, open_start = int(m.group(1)), int(m.group(2))
+        mark, m = wait_serial_after(mark, r"wm: anim open %d done tick (\d+)" % pid)
+        open_done = int(m.group(1))
+        if open_done <= open_start:
+            raise SystemExit("window transition did not span a tick: %d -> %d"
+                             % (open_start, open_done))
+        if not re.search(ANIM_FLIP_RE, read_log()[mark:]):
+            raise SystemExit("no [anim] flip between window start and done")
+        # From the click, not from the done row: the program's own line can be
+        # written before the slide finishes, and a search that started at done
+        # would have already walked past it.
+        wait_serial_after(click_mark, r"shell: hello ran and returned")
+        mon.shot(launched)
+
+        try:
+            d0 = open(before, "rb").read()
+            d1 = open(opened, "rb").read()
+            d2 = open(launched, "rb").read()
+        except OSError:
+            raise SystemExit("the emulator wrote no screendump")
+        if not d0 or not d1 or not d2:
+            raise SystemExit("a screendump is empty")
+        if d0 == d1:
+            raise SystemExit("opening the menu changed nothing on screen")
+        if d1 == d2:
+            raise SystemExit("launching a program changed nothing on screen")
+
     elif sc == "menu":
         mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
         # Which row is /bin/hello? The kernel says, one line per program:
@@ -4644,6 +4715,11 @@ MARKERS = {
     # name, `goto :eof` must end the script, and a GOTO carried by an IF branch
     # must be refused as a whole-line rule. The prompt refusal keeps `goto` from
     # being mistaken for a program name.
+    "transitions": ["wm: anim menu start tick",
+                    "wm: anim menu done tick",
+                    "wm: anim open ",
+                    "[anim]",
+                    "shell: hello ran and returned"],
     "motion": ["wm: wallpaper animated, 5 px/s",
                "wm: wallpaper phase",
                "[ambient]",

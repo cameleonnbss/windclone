@@ -23,6 +23,12 @@ void mouse_irq(void);       /* called from the IRQ12 dispatch */
 /* Consume the "something moved/changed" flag; 1 = redraw worth doing. */
 int  mouse_take_dirty(void);
 
+/* Consume a press edge the IRQ saw. The compositor used to derive a click from
+ * the live button state, which loses a click whose press and release both land
+ * between two frames - possible as soon as the desktop paints on its own clock.
+ * Latched here so a click is never dropped. 1 = a press happened, 0 = none. */
+int  mouse_take_press(void);
+
 int  mouse_x(void);
 int  mouse_y(void);
 int  mouse_left(void);      /* left button currently down */

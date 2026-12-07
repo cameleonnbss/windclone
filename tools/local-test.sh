@@ -1131,6 +1131,13 @@ echo '==> goto (forward, backward guard, :eof, unknown, whole-line only)'
 python3 tools/qemu-desktop.py windclone.iso gotoloop \
     || fail 'GOTO did not jump, skipped nothing, or an unbounded loop was not stopped'
 
+# v0.1.59: the menu and a program window arrive with motion. The serial rows
+# carry the claim (start tick, [anim] flips, a later done tick); the three
+# screendumps are the visual record of desktop -> menu -> window.
+echo '==> transitions (menu slide, window slide, [anim] frames)'
+python3 tools/qemu-desktop.py windclone.iso transitions \
+    || fail 'a menu/window transition did not run, paint, or settle'
+
 # v0.1.36: a real ZIP archive unpacked, folder names included.
 # /bin/unzip reads the committed specimen whole and extracts every safe entry
 # byte for byte - flat and nested, stored and deflated (the deflate path runs
