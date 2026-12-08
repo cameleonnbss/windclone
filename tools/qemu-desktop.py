@@ -295,7 +295,10 @@ KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           # v0.1.62: the arrow scenario ends its End-key line with a '!' so the
           # caret is proved to be at the tail before a shifted key lands there.
           # map_shift[0x02] = '!' is the kernel's own spelling of the chord.
-          "!": "shift-1"}
+          "!": "shift-1",
+          # v0.1.63: the input redirect operator, the same shifted-comma chord
+          # the kernel decodes as map_shift[0x33] = '<'.
+          "<": "shift-comma"}
 # Key names the *human* monitor has been proved to deliver: the letters and
 # digits every scenario has always typed, plus the unshifted spellings KEYMAP
 # maps to. Anything else goes through QMP, because `sendkey` accepts an unknown
@@ -1683,6 +1686,86 @@ def scenario_actions(sc, mon, W, H):
         m, _ = wait_serial_after(mark, r"shell: cat exited with 0")
         if read_log()[mark:].count("abXc") < 1:
             raise SystemExit("cat read back a file that is not abXc")
+    elif sc == "redirin":
+        # v0.1.63: cmd's `<`. The specimen is written by this test, so the
+        # counts and the order below are Python's answers about those exact
+        # bytes - `sort` must print them in byte order, `find` must count the
+        # two beta lines, `cat` must reproduce them unchanged, and a `<` with a
+        # `>` on the same line must carry both ends. The refusals are named
+        # rows: a missing file, a missing path, two inputs, `<<`, and a `<`
+        # after a pipe (where a stage already has an input).
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        spec_bytes = b"alpha\nbeta\ngamma\nbeta\n"
+        mon.type_text("save script p1 alpha nl beta nl gamma nl beta\n")
+        wait_serial(r"save: wrote %d bytes /tmp/p1\.bat" % len(spec_bytes))
+
+        # sort with a file on stdin: the order is Python's byte order over the
+        # bytes this test wrote, and the kernel row names the file and its size.
+        mark = len(read_log())
+        mon.type_text("sort < /tmp/p1.bat\n")
+        m, _ = wait_serial_after(mark,
+                                 r"shell: input '<' <- /tmp/p1\.bat \(%d bytes\)"
+                                 % len(spec_bytes))
+        m, _ = wait_serial_after(m, r"sort: 4 lines sorted")
+        # The summary row is the *last* line sort prints, so the ordering is
+        # read from the start of the command, not from after the summary.
+        seg = read_log()[mark:]
+        at = -1
+        for line in sorted(x.decode() for x in spec_bytes.split(b"\n") if x):
+            idx = seg.find("sort: %s\n" % line, at + 1)
+            if idx <= at:
+                raise SystemExit("sort < file printed %r out of order" % line)
+            at = idx
+
+        # find reads the same file and numbers the hits: line numbers no file
+        # reader produced would be proof the stream really was read.
+        mark = len(read_log())
+        mon.type_text("find /n beta < /tmp/p1.bat\n")
+        m, _ = wait_serial_after(mark, r"find: 2 matches")
+        for want in ("find: 2: beta", "find: 4: beta"):
+            if want not in read_log()[mark:]:
+                raise SystemExit("find < file lost line %s" % want)
+
+        # cat with no argument and a file on stdin copies it byte for byte.
+        mark = len(read_log())
+        mon.type_text("cat < /tmp/p1.bat\n")
+        wait_serial_after(mark, r"shell: cat exited with 0")
+        seg = read_log()[mark:].replace("\n\n", "\n")
+        if seg.count(spec_bytes.decode()) != 1:
+            raise SystemExit("cat < file copied the wrong bytes: %d in %r"
+                             % (seg.count(spec_bytes.decode()), seg[:200]))
+
+        # Both ends at once: `sort < in > out` reads one file and writes the
+        # other, and the output file is read back through the built-in `type`.
+        mark = len(read_log())
+        mon.type_text("sort < /tmp/p1.bat > /tmp/sorted.txt\n")
+        wait_serial_after(mark, r"shell: redirect closed fd")
+        mark = len(read_log())
+        mon.type_text("type /tmp/sorted.txt\n")
+        m, _ = wait_serial_after(mark, r"shell: type /tmp/sorted\.txt \(\d+ bytes\)")
+        seg = read_log()[m:]
+        at = -1
+        for line in sorted(x.decode() for x in spec_bytes.split(b"\n") if x):
+            idx = seg.find("sort: %s\n" % line, at + 1)
+            if idx <= at:
+                raise SystemExit("sort < in > out lost %r" % line)
+            at = idx
+
+        # The refusals, each one its own line on the serial port.
+        for typed, want in (
+                ("cat < /tmp/nope.bat", r"shell: input refused - cannot open"),
+                ("cat <", r"shell: input refused - missing path"),
+                ("cat < /tmp/p1.bat < /tmp/p1.bat",
+                 r"shell: input refused - one input redirect per line"),
+                ("cat << x", r"shell: input refused - << is not supported"),
+                ("type /tmp/p1.bat | sort < /tmp/p1.bat",
+                 r"shell: input refused - input redirect after a pipe")):
+            mark = len(read_log())
+            mon.type_text(typed + "\n")
+            wait_serial_after(mark, want)
     elif sc == "promptset":
         # v0.1.38: the two cmd built-ins a person types at the keyboard, on
         # the *prompt* path rather than inside a script. `set NAME=VALUE`
@@ -5050,6 +5133,10 @@ MARKERS = {
     # v0.1.61: cmd's `|`. The rows name the parser, the bytes carried, the
     # stage itself, and each refusal; the counts and the ordering are asserted
     # against Python's own reading of the specimen in the scenario.
+    "redirin":  ["shell: input '<' <- /tmp/p1.bat (22 bytes)",
+                 "sort: 4 lines sorted",
+                 "find: 2 matches",
+                 "shell: input refused - << is not supported"],
     "arrows":   ["shell: caret 6/7",
                  "shell: history 1/1",
                  "shell: caret 0/10",

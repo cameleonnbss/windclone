@@ -1137,6 +1137,14 @@ python3 tools/qemu-desktop.py windclone.iso pipe \
 # a prompt line, a recalled line running again, Delete under a moved caret, Home
 # and End on both ends, and an editor whose arrow-moved caret produces a digest
 # Python computes from the four bytes the keys should have built.
+# v0.1.63: cmd's `<`. The file is the witness: the test writes the specimen,
+# then requires sort's Python-computed order, find's two numbered hits, cat's
+# exact bytes, and a `sort < in > out` whose output file is read back with
+# `type`. Five refusals are checked by name, including a `<` after a pipe.
+echo '==> input redirect (< file, both ends, five refusals)'
+python3 tools/qemu-desktop.py windclone.iso redirin \
+    || fail '< did not feed the program, lost bytes on either end, or accepted a bad line'
+
 echo '==> arrows (prompt caret, insert, delete, history, editor digest)'
 python3 tools/qemu-desktop.py windclone.iso arrows \
     || fail 'an arrow did not move the caret, or the history/editor used the wrong bytes'

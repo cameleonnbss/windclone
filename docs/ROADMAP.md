@@ -1576,7 +1576,35 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       Python-computed order, `cat -`'s exact bytes, a three-stage pipeline whose
       tail redirect is read back, and the two refusals by name. Honest scope:
       sequenced rather than concurrent (one CPU, and a producer that never ends
-      cannot be paired with a consumer), no `2>`/`<`, no `||`/`&&`.
+      cannot be paired with a consumer), no `2>` at this release and no
+      `||`/`&&` (`<` arrived in v0.1.63, below).
+- [x] **`<` — a file as standard input (v0.1.63).** The third redirection
+      operator, and the mirror of `>`: `sort < /tmp/a` hands the file's bytes to
+      fd 0 exactly as `type /tmp/a | sort` would, and `sort < in > out` means
+      both ends because `<` is parsed first, its word removed, and the `>` left
+      to the redirect parser.
+      - **The end of the file had to stay a binding.** A `bound` test written as
+        "are there bytes left" sends the program's next `read(0)` to the
+        blocking keyboard, and the first version slept in `sched: nothing
+        runnable` instead of ending. `std_in_open` is a separate flag from the
+        byte count for that reason, and an empty file now reads EOF at once.
+      - **The buffer is owned by a pid.** A prompt launch is asynchronous since
+        v0.1.14, so the line that opened the file returns while the program is
+        still waiting for its first byte — clearing there would hand it an
+        empty stdin. `std_in_owner` names the process; only that pid reads the
+        bytes, a second `<` while it is alive is refused by name, and
+        `shell_program_pump()` releases the buffer when the owner dies. A pipe
+        stage is launched synchronously, so its owner is already gone when
+        `input_end()` runs.
+      - **The evidence is the bytes.** `sort < /tmp/p1.bat` prints the four
+        lines in Python's byte order, `find /n beta` numbers the hits 2 and 4,
+        `cat <` reproduces the 22-byte specimen exactly once, and
+        `sort < in > out` leaves a file `type` reads back in the same order.
+        Refused by name: missing file, missing path, two inputs, `<<`, and `<`
+        after a pipe.
+      - Honest scope: one input per line, the path is one word (no quoting), a
+        4 KiB cap with an announced truncation, and a second `<` while a
+        program still owns the first is refused rather than queued.
 - [x] **the arrow keys reach the wire (v0.1.62).** The oldest gap in the input
       path: an arrow arrives as `E0` plus a second make code, and the decoder
       used to swallow both. `kb_extended()` now spells them the way a terminal

@@ -96,4 +96,15 @@ void shell_program_close(int slot);
 int      shell_pipe_bound(void);
 uint64_t shell_pipe_read(void *dst, uint64_t len);
 
+/* --- `<` : a file where the keyboard would be (v0.1.63) -------------------
+ * The same border as the pipe's, for the other source: `sort < /tmp/a` reads
+ * the file into one kernel buffer when the line is parsed, and these two hand
+ * it to the program's fd 0. `shell_pipe_bound()` is asked first, so a stage
+ * that already receives a pipe keeps receiving it; `bound` is 0 for every line
+ * without `<`, which leaves the keyboard path exactly what it was. Neither
+ * blocks, and `read` answers 0 at the end of the bytes — the end-of-file a
+ * program's read loop already stops on. */
+int      shell_input_bound(void);
+uint64_t shell_input_read(void *dst, uint64_t len);
+
 #endif

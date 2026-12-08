@@ -1099,8 +1099,8 @@ On boot the kernel:
    `dir`'s listing naming `SRC/HELLO.C`, and a real ring-3 `hello` whose
    `hello from ring 3` line comes out of the file.
 
-   Honest scope: suffix-only, one redirect per line, no `<` or `2>` (the pipe
-   arrived in v0.1.61, below), and no mid-line operator. Refusals share stdout, so with a redirect active an error
+   Honest scope: suffix-only, one redirect per line, no `2>` (the pipe arrived
+   in v0.1.61 and `<` in v0.1.63, below), and no mid-line operator. Refusals share stdout, so with a redirect active an error
    message lands in the file too until stderr is a separate stream. The batch
    path is implemented and shares the parser, but a script cannot yet carry a
    literal `>`: `save` would be redirected by the same prompt parser, and there
@@ -1145,8 +1145,9 @@ On boot the kernel:
    returned, so the desktop holds still for the duration and a producer that
    never ends cannot be paired with a consumer. That is a data dependency, not
    a shortcut: the consumer sees the producer's complete output and no byte is
-   ever half-written. There is no `2>` or `<`, no `||`/`&&`, no pipe inside a
-   quoted string, and no streaming of more than 4 KiB per stage.
+   ever half-written. There is no `2>`, no `||`/`&&`, no pipe inside a quoted
+   string, and no streaming of more than 4 KiB per stage (`<` is v0.1.63,
+   below).
 
 65. **Arrow keys on the wire — a caret that moves (v0.1.62)**. An arrow key has
    no byte of its own in the PS/2 set-1 stream: it arrives as `E0` followed by a
@@ -1190,6 +1191,39 @@ On boot the kernel:
    selection, no Ctrl+arrows word motion, no Alt+F4/Ctrl+C as commands; the
    prompt still holds 61 keystrokes and eight history lines, and Page Up/Down are
    consumed and ignored rather than paging the terminal.
+
+66. **`<` — a file where the keyboard would be (v0.1.63)**. `sort < /tmp/a` runs
+   sort with the file's bytes as fd 0, exactly as `type /tmp/a | sort` would
+   have handed them over, and `sort < in > out` points both ends at once: `<` is
+   taken out first, its word removed, and the `>` left for the redirect parser
+   that follows. The implementation is the pipe's, deliberately: the file is
+   read whole at parse time into one 4 KiB kernel buffer, and the program's
+   `read(0)` is served out of it until it is empty. Nothing new crosses the
+   ABI — a program that can read a pipe can read a redirected file, because to
+   the program the two are the same thing: bytes on fd 0 that end.
+
+   Two details are the whole difficulty. **The end of the file must still be a
+   binding**: at EOF `read(0)` has to answer 0, and a check written as "are
+   there bytes left" would fall through to the keyboard and put the program to
+   sleep waiting for a key it cannot end — which is exactly what the first
+   version did, and why `std_in_open` exists separately from the byte count, so
+   that an empty file reads EOF immediately. **And the program runs
+   asynchronously**: since v0.1.14 a prompt launch returns while the process is
+   still about to work, so a buffer cleared at the end of the line hands sort an
+   empty stdin. The buffer is therefore owned by the pid it was opened for —
+   only that process reads it, a second `<` while it is alive is refused by
+   name, and `shell_program_pump()` releases it when the owner dies.
+
+   The evidence is Python's reading of a specimen the test writes: `sort`
+   prints the four lines in byte order, `find /n beta` numbers the hits 2 and 4,
+   `cat` reproduces the 22 bytes exactly once, and `sort < in > out` leaves a
+   file that `type` reads back in the same order. Refused by name: a missing
+   file, a missing path, two inputs, `<<`, and a `<` after a pipe (where the
+   stage already has an input).
+
+   Honest scope: one input per line, the path is one word (no quoting, so no
+   spaces), 4 KiB per file with an announced truncation, and a second `<` while
+   a program still owns the first is refused rather than queued.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

@@ -600,6 +600,228 @@ static void redir_end(void)
 }
 
 
+/* --- `<` : a file as the program's standard input ----------------------
+ * cmd's third redirection operator, and the mirror image of `>`: `sort < /tmp/a`
+ * runs sort with the file's bytes as fd 0, exactly as `type /tmp/a | sort` would
+ * have handed them over. The implementation is deliberately the pipe's: the
+ * file is read whole, at parse time, into one kernel buffer, and the program's
+ * read(0) is served out of it until it is empty (see shell_input_read and the
+ * fd-0 branch in syscall.c). Nothing new crosses the ABI - a program that can
+ * read a pipe can read a redirected file, because to the program they are the
+ * same thing: bytes on fd 0 that end.
+ *
+ * The cap is the pipe's 4 KiB, for the same reason and stated the same way: a
+ * read that was silently cut short would let a program report success over a
+ * tail nobody handed it, so an oversized file is truncated *and says so* in a
+ * named row. The store holds 4 KiB per file, which is why the cap has never
+ * been reached yet; the refusal exists so that it cannot be reached quietly.
+ */
+#define STD_IN_MAX 4096
+static char std_in[STD_IN_MAX];
+static int  std_in_len;
+static int  std_in_pos;
+/* Which process the buffer belongs to. This is not bookkeeping: since v0.1.14
+ * a program launched from the prompt is *asynchronous*, so the line that
+ * parsed `sort < a` returns while sort is still waiting for its first byte.
+ * An ownerless buffer cleared at the end of the line would hand sort an empty
+ * stdin, which is exactly what the first attempt at this did. The buffer is
+ * therefore tied to the pid it was opened for: only that process reads it, and
+ * it is released when that process is no longer alive (input_end() refuses to
+ * clear a live owner, and shell_program_pump() clears it when the owner dies).
+ * Stages of a pipeline are launched synchronously, so their owner is already
+ * gone when input_end() runs. */
+static int  std_in_owner;
+/* And whether a `<` file is open at all. This is not the same question as "are
+ * there bytes left": at the end of the file the answer must still be yes, or
+ * the program's next read(0) would fall through to the blocking keyboard and
+ * sleep forever instead of seeing the end-of-file its loop is waiting for.
+ * Empty files are the reason the flag exists rather than `len > 0`. */
+static int  std_in_open;
+
+static int input_refused(const char *why, const char *detail)
+{
+    serial_write("shell: input refused - ");
+    serial_write(why);
+    if (detail != NULL && detail[0] != '\0') {
+        serial_write(" '");
+        serial_write(detail);
+        serial_write("'");
+    }
+    serial_write("\n");
+    put_line("ENTREE REDIRIGEE REFUSEE.");
+    shell_set_errorlevel(1);
+    return -1;
+}
+
+/* Strip one `<` and its path from `line`, read the file into std_in[].
+ * Returns 1 when an input is active, 0 when the line has none, -1 when it was
+ * refused. On success `line` holds the command alone, so the dispatcher that
+ * follows cannot see the operator. */
+static int input_begin(char *line, int *len)
+{
+    int pos = -1;
+
+    for (int i = 0; i < *len; i++) {
+        if (line[i] != '<')
+            continue;
+        if (i + 1 < *len && line[i + 1] == '<')
+            return input_refused("<< is not supported", NULL);
+        if (pos >= 0)
+            return input_refused("one input redirect per line", NULL);
+        pos = i;
+    }
+    if (pos < 0)
+        return 0;
+
+    /* A `<` after a `|` would name the input of a stage that already has one,
+     * and silently letting the pipe win would be a line that looks obeyed and
+     * is not. Refused by name instead. */
+    for (int i = 0; i < pos; i++)
+        if (line[i] == '|')
+            return input_refused("input redirect after a pipe", NULL);
+
+    int p = pos + 1;
+    while (p < *len && line[p] == ' ')
+        p++;
+    /* The path is one word, ending at the next space. That is what lets
+     * `sort < in > out` mean both ends: only the `<` and its word are taken
+     * out here, and the `>` that follows is left for redir_begin(). A path
+     * containing a space is therefore not expressible, which is cmd's own
+     * answer without quoting and is stated in the README rather than guessed. */
+    int end = p;
+    while (end < *len && line[end] != ' ')
+        end++;
+    if (end == p)
+        return input_refused("missing path", NULL);
+    if (end - p >= REDIR_PATH_MAX)
+        return input_refused("path too long", NULL);
+
+    char path[REDIR_PATH_MAX];
+    int plen = 0;
+    for (int i = p; i < end; i++)
+        path[plen++] = line[i];
+    path[plen] = '\0';
+
+    int clen = pos;
+    while (clen > 0 && line[clen - 1] == ' ')
+        clen--;
+    if (clen == 0)
+        return input_refused("no command", NULL);
+
+    /* Remove the operator and its word, close the gap, and leave the rest of
+     * the command in place for the next parser. */
+    int tail = end;
+    while (tail < *len && line[tail] == ' ')
+        tail++;
+    int newlen = 0;
+    for (int i = 0; i < clen; i++)
+        line[newlen++] = line[i];
+    for (int i = tail; i < *len; i++)
+        line[newlen++] = line[i];
+    line[newlen] = '\0';
+
+    /* A second `<` while the program the first one fed is still reading would
+     * change its stdin underneath it, so it is refused by name rather than
+     * quietly replacing bytes a running process has not consumed yet. */
+    if (std_in_owner != 0 && proc_pid_live(std_in_owner))
+        return input_refused("stdin busy with another program", NULL);
+
+    int64_t fd = vfs_open(path);
+    if (fd < 0) {
+        serial_write("shell: input refused - cannot open '");
+        serial_write(path);
+        serial_write("' (");
+        serial_write_signed((int)fd);
+        serial_write(")\n");
+        put_line("ENTREE REDIRIGEE: FICHIER REFUSE.");
+        shell_set_errorlevel(1);
+        return -1;
+    }
+
+    int n = 0;
+    for (;;) {
+        if (n >= STD_IN_MAX) {
+            /* One more byte is the difference between "the file ended" and
+             * "the file did not fit", and only the second one is worth a row. */
+            char probe;
+            if (vfs_read((int)fd, &probe, 1) > 0) {
+                serial_write("shell: input truncated at ");
+                serial_write_dec((uint64_t)STD_IN_MAX);
+                serial_write(" bytes\n");
+            }
+            break;
+        }
+        int got = vfs_read((int)fd, std_in + n, STD_IN_MAX - n);
+        if (got <= 0)
+            break;
+        n += got;
+    }
+    (void)vfs_close((int)fd);
+
+    std_in_len = n;
+    std_in_pos = 0;
+    std_in_owner = 0;
+    std_in_open = 1;
+
+    *len = newlen;
+
+    serial_write("shell: input '<' <- ");
+    serial_write(path);
+    serial_write(" (");
+    serial_write_dec((uint64_t)n);
+    serial_write(" bytes)\n");
+    return 1;
+}
+
+/* \"No file on stdin any more\": both the end of the command and the end of a
+ * refusal go through here, so the next line cannot read the previous line's
+ * bytes. */
+static void input_end(void)
+{
+    /* An asynchronous launch still owns the bytes: the line that opened the
+     * file has returned, the program has not. Clearing here would be the bug
+     * this function was written to avoid - the prompt closes the book while
+     * the reader is on page one. The pump releases it when the owner dies. */
+    if (std_in_owner != 0 && proc_pid_live(std_in_owner))
+        return;
+    std_in_len = 0;
+    std_in_pos = 0;
+    std_in_owner = 0;
+    std_in_open = 0;
+}
+
+/* --- the input file, as the syscall border sees it ---------------------
+ * Same shape as shell_pipe_bound/shell_pipe_read, and the same promise: these
+ * never block, and they answer 0 at the end of the bytes, which is the
+ * end-of-file a program's read loop already knows how to stop on. */
+int shell_input_bound(void)
+{
+    if (!std_in_open)
+        return 0;
+    /* Same rule as the pipe's: only the caller that was given the bytes may
+     * read them. An ownerless buffer (a built-in's line, or a pipe stage)
+     * belongs to whoever is running. Note what this does *not* check: whether
+     * bytes are left. At the end of the file the binding is still real, and
+     * shell_input_read() answers 0 - the end-of-file - so a read loop ends
+     * instead of falling through to the keyboard and sleeping. */
+    if (std_in_owner != 0 && std_in_owner != proc_current_pid())
+        return 0;
+    return 1;
+}
+
+uint64_t shell_input_read(void *dst, uint64_t len)
+{
+    uint64_t left = (uint64_t)(std_in_len - std_in_pos);
+    char *out = (char *)dst;
+
+    if (len > left)
+        len = left;
+    for (uint64_t i = 0; i < len; i++)
+        out[i] = std_in[std_in_pos + i];
+    std_in_pos += (int)len;
+    return len;
+}
+
 /* --- running a pipeline ------------------------------------------------
  * The parser and the runner, kept apart on purpose. The parser only decides
  * where each stage begins and ends and refuses the shapes a person cannot
@@ -1117,6 +1339,12 @@ int shell_program_open(const char *name, int pid)
  * output. Closing it stays the user's decision, not the kernel's. */
 void shell_program_pump(void)
 {
+    /* Release a `<` file whose reader has died. input_end() deliberately
+     * refuses to free a buffer a live process still owns, so the release has
+     * to happen where the death is noticed - here, once per frame. */
+    if (std_in_owner != 0 && !proc_pid_live(std_in_owner))
+        input_end();
+
     for (int i = 0; i < SHELL_PROG_MAX; i++) {
         struct program *pr = &prog[i];
         if (!pr->used || !pr->live)
@@ -1320,6 +1548,12 @@ static int launch(int argc, const char *const *argv,
         serial_write_dec((uint64_t)stage_pid);
         serial_write(pipe_capture ? " capture\n" : " terminal\n");
 
+        /* The stage is driven to its end right here, so the file's bytes can
+         * stay bound to it for the whole run and be released by input_end()
+         * when the loop below has nothing left to run. */
+        if (std_in_open)
+            std_in_owner = stage_pid;
+
         while (proc_live_count() > 0 && guard++ < PIPE_SPIN_MAX)
             proc_sched_visit();
 
@@ -1368,6 +1602,11 @@ static int launch(int argc, const char *const *argv,
      * painted and driven by the desktop), so the compositor keeps painting
      * between slices *and* the program's text belongs to something the user can
      * move, overlap and — after it finishes — close. */
+    /* An asynchronous child reads the `<` file after this function has
+     * returned, so the buffer is handed to it by pid; see std_in_owner. */
+    if (std_in_open)
+        std_in_owner = pid;
+
     int slot = shell_program_open(argv[0], pid);
     if (slot >= 0) {
         if (redir_fd >= 0) {
@@ -2925,18 +3164,29 @@ static int batch_run(char *work, int len)
     /* The command the branch/loop actually chose may carry a redirect; it is
      * parsed here, after IF and FOR have cut the line down, so `if ... echo x >
      * /tmp/f` redirects the echo and not the condition. */
-    int r = redir_begin(work, &len);
-    if (r < 0)
+    /* `<` first, then `>`, so `sort < in > out` is one line with both ends
+     * pointed where the person aimed them and neither operator is left in the
+     * command a stage receives. */
+    int in = input_begin(work, &len);
+    if (in < 0)
         return 0;
+
+    int r = redir_begin(work, &len);
+    if (r < 0) {
+        input_end();
+        return 0;
+    }
 
     if (pipe_present(work, len)) {
         int n = pipeline_run(work, len);
         redir_end();
+        input_end();
         return n > 0 ? 1 : 0;
     }
 
     if (batch_builtin(work)) {
         redir_end();
+        input_end();
         return 0;
     }
 
@@ -2944,11 +3194,13 @@ static int batch_run(char *work, int len)
         serial_write("shell: batch refused nested script\n");
         put_line("PAS DE SCRIPT DANS UN SCRIPT.");
         redir_end();
+        input_end();
         return 0;
     }
 
     run_line(work, len, "from a batch file");
     redir_end();
+    input_end();
     return 1;
 }
 
@@ -3303,21 +3555,29 @@ static void prompt_run(char *work, int len)
         return;
     }
 
-    int r = redir_begin(work, &len);
-    if (r < 0)
+    int in = input_begin(work, &len);
+    if (in < 0)
         return;
+
+    int r = redir_begin(work, &len);
+    if (r < 0) {
+        input_end();
+        return;
+    }
 
     /* `a | b` next, after IF/FOR have cut the line down and after a trailing
      * redirect has been taken off, so a stage is always a plain command. */
     if (pipe_present(work, len)) {
         pipeline_run(work, len);
         redir_end();
+        input_end();
         return;
     }
 
     if (!do_set(work, "prompt") && !do_type(work))
         run_line(work, len, "from the prompt");
     redir_end();
+    input_end();
 }
 
 static int prompt_for_body(char *line, int len)

@@ -343,6 +343,14 @@ void syscall_handler(struct syscall_frame *f)
                 f->rax = shell_pipe_read((void *)(uintptr_t)f->rsi, rn);
                 break;
             }
+            /* And a `<` line's file, from v0.1.63: the same bytes-on-fd-0
+             * shape, one step lower than a pipe because a stage that already
+             * receives a pipe must keep receiving it (`sort < a | find x`).
+             * Outside both the keyboard path below is untouched. */
+            if (shell_input_bound()) {
+                f->rax = shell_input_read((void *)(uintptr_t)f->rsi, rn);
+                break;
+            }
             proc_input_read(f, f->rsi, rn);
             break;
         }
@@ -398,10 +406,12 @@ void syscall_handler(struct syscall_frame *f)
         break;
 
     case SYS_STDIN:
-        /* "Is my stdin a pipe?" — asked before a program decides whether to
-         * read fd 0 at all. See wcabi.h: at a prompt the honest answer is 0 and
-         * a program that read anyway would sleep until a key it cannot end. */
-        f->rax = (uint64_t)(shell_pipe_bound() ? 1 : 0);
+        /* "Is my stdin a stream that ends?" — asked before a program decides
+         * whether to read fd 0 at all. Two answers count since v0.1.63: the pipe
+         * a previous stage filled, and the file a `<` line opened. See wcabi.h:
+         * at a prompt the honest answer is 0 and a program that read anyway
+         * would sleep until a key it cannot end. */
+        f->rax = (uint64_t)((shell_pipe_bound() || shell_input_bound()) ? 1 : 0);
         break;
 
     case SYS_SCHED_YIELD:
