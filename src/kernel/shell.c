@@ -136,6 +136,33 @@ static const uint32_t color_ink[COLOR_PALETTE] = {
 
 static char input[SHELL_COLS + 1];
 static int  input_len;
+/* Where the next typed character goes (v0.1.62). The prompt used to be
+ * append-only - input_len was both the end of the line and the caret - which is
+ * one of the two reasons the arrow keys had nowhere to take a person (the other
+ * was the decoder swallowing them; see keyboard.c's kb_extended()). Every
+ * edit below is an insertion or a deletion *at* this offset, and the block
+ * cursor the shell draws is the character it points at rather than the end of
+ * the line. */
+static int  input_pos;
+
+/* --- the history the Up and Down keys walk -----------------------------
+ * cmd keeps a command history and F3/F7 reach it; a Windows keyboard also has
+ * Up and Down, and now this one does. Eight lines is the whole budget: the
+ * prompt is a session aid, not a log, and the terminal's own scrollback and the
+ * serial transcript already keep everything a test or a person needs to re-read.
+ * `hist_pos == -1` means the line being edited is a fresh one; recalling an
+ * older line for the first time stashes that fresh line in hist_draft so Down
+ * can bring it back instead of losing what was half-typed. */
+#define HIST_MAX 8
+static char hist[HIST_MAX][SHELL_COLS + 1];
+static int  hist_n;               /* how many lines are stored        */
+static int  hist_pos = -1;        /* which one is on screen, -1 = none */
+static char hist_draft[SHELL_COLS + 1];
+
+/* The extended-key parser's state, one keypress at a time: 0 typing, 1 after
+ * ESC, 2 after ESC [, 3 after ESC [ 3, 4 after ESC [ 5 or 6. A sequence can
+ * arrive one byte per IRQ, so this cannot live inside shell_key(). */
+static int  esc_state;
 
 /* --- surface helpers -------------------------------------------------- */
 
@@ -3352,6 +3379,7 @@ static void execute(void)
     }
 
     input_len = 0;
+    input_pos = 0;
     input[0] = '\0';
     term.dirty = 1;
 }
@@ -3384,21 +3412,204 @@ void shell_init(void)
     term.dirty = 1;
 }
 
+/* The caret, said out loud on the serial port. Every motion writes one of these
+ * rows, which is what lets a test tell an arrow that moved the caret from an
+ * arrow that was dropped on the floor: the visible effect (the next character
+ * landing in the middle of the line) is the claim, and this row is the offset
+ * it happened at. Nothing else in the suite presses an arrow, so a scenario
+ * that does not use them sees no new lines. */
+static void prompt_caret_log(void)
+{
+    serial_write("shell: caret ");
+    serial_write_dec((uint64_t)input_pos);
+    serial_write("/");
+    serial_write_dec((uint64_t)input_len);
+    serial_write("\n");
+}
+
+static void prompt_copy(char *dst, const char *src)
+{
+    int i = 0;
+
+    while (src[i] != '\0' && i < SHELL_COLS) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static int prompt_same(const char *a, const char *b)
+{
+    int i = 0;
+
+    while (a[i] != '\0' && b[i] != '\0') {
+        if (a[i] != b[i])
+            return 0;
+        i++;
+    }
+    return a[i] == b[i];
+}
+
+/* Enter stores the line it is about to run. A repeated line is not stored
+ * twice (cmd folds it the same way), and an empty line is not a command, so it
+ * is not history either. */
+static void hist_remember(void)
+{
+    hist_pos = -1;
+    if (input_len == 0)
+        return;
+    if (hist_n > 0 && prompt_same(hist[hist_n - 1], input))
+        return;
+    if (hist_n == HIST_MAX) {
+        for (int i = 0; i < HIST_MAX - 1; i++)
+            prompt_copy(hist[i], hist[i + 1]);
+        hist_n--;
+    }
+    prompt_copy(hist[hist_n], input);
+    hist_n++;
+}
+
+/* Up (older = 1) and Down (older = 0): walk the stored lines, and come back to
+ * the half-typed one when Down is pressed past the newest. */
+static void hist_recall(int older)
+{
+    if (hist_n == 0)
+        return;
+
+    if (hist_pos < 0) {
+        if (!older)
+            return;               /* already at the fresh line */
+        prompt_copy(hist_draft, input);
+        hist_pos = hist_n - 1;
+    } else if (older) {
+        if (hist_pos == 0)
+            return;               /* the oldest line is where it stops */
+        hist_pos--;
+    } else {
+        hist_pos++;
+        if (hist_pos >= hist_n) {
+            hist_pos = -1;
+            prompt_copy(input, hist_draft);
+            for (input_len = 0; input[input_len] != '\0'; input_len++)
+                ;
+            input_pos = input_len;
+            serial_write("shell: history draft\n");
+            term.dirty = 1;
+            return;
+        }
+    }
+
+    prompt_copy(input, hist[hist_pos]);
+    for (input_len = 0; input[input_len] != '\0'; input_len++)
+        ;
+    input_pos = input_len;
+    serial_write("shell: history ");
+    serial_write_dec((uint64_t)(hist_pos + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)hist_n);
+    serial_write("\n");
+    term.dirty = 1;
+}
+
 void shell_key(int c)
 {
+    /* --- the extended keys, as the decoder spells them (v0.1.62) ---------
+     * ESC [ A/B/C/D/H/F and ESC [ 3~/5~/6~ arrive here as ordinary bytes, so
+     * this is a small state machine rather than a second input path. Nothing
+     * between the ESC and its final letter is ever typed into the line: a
+     * partial sequence is either completed or spent, which is the price of
+     * letting the arrows share the wire with the letters. */
+    if (esc_state != 0) {
+        int state = esc_state;
+
+        esc_state = 0;
+        if (state == 1) {
+            if (c == '[')
+                esc_state = 2;
+            return;               /* a bare ESC is spent, not typed */
+        }
+        if (state == 2) {
+            switch (c) {
+            case 'A': hist_recall(1); break;              /* Up    */
+            case 'B': hist_recall(0); break;              /* Down  */
+            case 'C':
+                if (input_pos < input_len)
+                    input_pos++;
+                prompt_caret_log();
+                break;                                    /* Right */
+            case 'D':
+                if (input_pos > 0)
+                    input_pos--;
+                prompt_caret_log();
+                break;                                    /* Left  */
+            case 'H':
+                input_pos = 0;
+                prompt_caret_log();
+                break;                                    /* Home  */
+            case 'F':
+                input_pos = input_len;
+                prompt_caret_log();
+                break;                                    /* End   */
+            case '3':
+                esc_state = 3;                            /* Delete */
+                return;
+            case '5':
+            case '6':
+                esc_state = 4;                            /* Page Up/Down */
+                return;
+            default:
+                return;
+            }
+            term.dirty = 1;
+            return;
+        }
+        if (state == 3) {
+            if (c == '~' && input_pos < input_len) {
+                for (int i = input_pos; i < input_len; i++)
+                    input[i] = input[i + 1];
+                input_len--;
+                prompt_caret_log();
+                term.dirty = 1;
+            }
+            return;
+        }
+        /* state 4: ESC [ 5 ~ / 6 ~ - Page Up and Page Down. A one-line prompt
+         * has no pages; the bytes are eaten so the '~' is not typed. */
+        return;
+    }
+    if (c == 27) {
+        esc_state = 1;
+        return;
+    }
+
     if (c == '\n') {
+        hist_remember();
         execute();
         return;
     }
     if (c == '\b') {
-        if (input_len > 0)
-            input[--input_len] = '\0';
+        /* Backspace deletes before the caret, wherever the caret is - cmd's
+         * behaviour, and the reason an arrow followed by a typo can be fixed
+         * without retyping the tail. */
+        if (input_pos > 0) {
+            for (int i = input_pos - 1; i < input_len; i++)
+                input[i] = input[i + 1];
+            input_len--;
+            input_pos--;
+            prompt_caret_log();
+        }
         term.dirty = 1;
         return;
     }
     if (c >= 32 && c < 127 && input_len < SHELL_COLS - 1) {
-        input[input_len++] = (char)c;
+        /* Insert at the caret and push the tail right, instead of appending. */
+        for (int i = input_len; i > input_pos; i--)
+            input[i] = input[i - 1];
+        input[input_pos] = (char)c;
+        input_len++;
+        input_pos++;
         input[input_len] = '\0';
+        hist_pos = -1;            /* an edit ends the recall walk */
         term.dirty = 1;
     }
 }
@@ -3413,9 +3624,22 @@ void shell_draw(int x, int y, int width)
      * has these; a program's window is pure scrollback (shell_program_draw). */
     int py = y + SHELL_ROWS * LINE_H + 2;
     gfx_text(x, py, ">", gfx_rgb(0xEF, 0x44, 0x44), 1);
-    gfx_text(x + 12, py, input, gfx_rgb(0xF8, 0xFA, 0xFC), 1);
-    int cx = x + 12 + gfx_text_width(input, 1) + 2;
+
+    /* The line is drawn in two halves with the block cursor between them, so the
+     * caret sits where input_pos says: move Left and the block steps back over
+     * the character it now points at, type and everything after it slides right
+     * by a cell. Before v0.1.62 the block was always painted after the whole
+     * line, which was a correct picture of an append-only prompt and would be a
+     * lie about a line that has a caret in the middle. */
+    char head[SHELL_COLS + 1];
+    int i;
+    for (i = 0; i < input_pos; i++)
+        head[i] = input[i];
+    head[i] = '\0';
+    gfx_text(x + 12, py, head, gfx_rgb(0xF8, 0xFA, 0xFC), 1);
+    int cx = x + 12 + gfx_text_width(head, 1);
     gfx_fill(cx, py, 6, 8, gfx_rgb(0x22, 0xC5, 0x5E));
+    gfx_text(cx + 6, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC), 1);
 }
 
 int shell_dirty(void)

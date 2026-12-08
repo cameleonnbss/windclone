@@ -12,11 +12,15 @@
  * selection, and an open dialog drawn as a second window — none of which a
  * ring-3 program here can ask for yet. What it does have is the whole of what a
  * text editor is made of: a buffer, a caret that moves in two dimensions,
- * insert and delete, a dirty flag, a save, and a file. The keys are the honest
- * limit: the PS/2 decoder puts letters, punctuation, space, Enter, Backspace,
- * Tab and the Ctrl letters on the wire, and the arrow keys are not among them,
- * so movement uses the Ctrl letters that have named those motions since the
- * VT100 (B/F/P/N, A/E) rather than pretending to have something it does not.
+ * insert and delete, a dirty flag, a save, and a file. The keys were the honest
+ * limit for several releases: the PS/2 decoder put letters, punctuation, space,
+ * Enter, Backspace, Tab and the Ctrl letters on the wire, and the arrow keys
+ * were not among them, so movement used the Ctrl letters that named those
+ * motions since the VT100 (B/F/P/N, A/E). v0.1.62 put the arrows on the wire as
+ * ESC [ A/B/C/D (with Home, End and Delete beside them), and what this program
+ * does with them is what it already did with the Ctrl letters: the sequence is
+ * translated into the same motion code, so the editor needed no new behaviour,
+ * only a second spelling of the behaviour it had.
  *
  * How the screen is drawn. Every edit repaints the whole frame: one write()
  * starting with \f, of a title row, twelve body rows, a status row and a key
@@ -127,6 +131,12 @@ static char line[64];             /* one log line's worth */
 static char frame[NOTE_FRAME_MAX];
 static unsigned fn;
 static char probe[64];            /* the load() overflow read, see truncated */
+
+/* The extended-key parser's state, carried across read() calls: an arrow
+ * arrives as ESC, '[', then a letter, and the kernel's rings can hand those
+ * three bytes over in one read or in three. 0 = typing, 1 = after ESC,
+ * 2 = after ESC [, 3 = after ESC [ 3 (Delete's sequence needs its '~'). */
+static int esc_state;
 
 /* --- log lines --------------------------------------------------------
  * One line, one write(), the rule every program here follows: a switch cannot
@@ -809,6 +819,45 @@ void _start(int argc, char **argv)
         quit = 0;
         for (long i = 0; i < got; i++) {
             int c = (unsigned char)chunk[i];
+
+            /* The arrows, spelled the way keyboard.c's kb_extended() spells
+             * them. Nothing between the ESC and its final letter is ever typed
+             * into the document: a sequence is either completed or spent. */
+            if (esc_state != 0) {
+                int state = esc_state;
+
+                esc_state = 0;
+                if (state == 1) {
+                    if (c == '[')
+                        esc_state = 2;
+                    continue;
+                }
+                if (state == 2) {
+                    switch (c) {
+                    case 'A': obey(K_UP); break;
+                    case 'B': obey(K_DOWN); break;
+                    case 'C': obey(K_RIGHT); break;
+                    case 'D': obey(K_LEFT); break;
+                    case 'H': obey(K_HOME); break;
+                    case 'F': obey(K_END); break;
+                    case '3': esc_state = 3; break;
+                    case '5':
+                    case '6': esc_state = 4; break;
+                    default: break;
+                    }
+                    continue;
+                }
+                if (state == 3) {
+                    if (c == '~')
+                        obey(K_DEL);
+                    continue;
+                }
+                continue;         /* state 4: Page Up/Down, nowhere to go here */
+            }
+            if (c == 0x1b) {
+                esc_state = 1;
+                continue;
+            }
 
             if (c == K_SAVE) {
                 if (save_file(me) != 0)

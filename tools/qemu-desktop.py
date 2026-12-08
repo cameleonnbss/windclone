@@ -291,7 +291,11 @@ KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           # v0.1.61: the pipe operator, the same shifted-backslash chord the
           # kernel decodes as map_shift[0x2B] = '|'. A scenario that typed it
           # as a silently dropped key would test a different command line.
-          "|": "shift-backslash"}
+          "|": "shift-backslash",
+          # v0.1.62: the arrow scenario ends its End-key line with a '!' so the
+          # caret is proved to be at the tail before a shifted key lands there.
+          # map_shift[0x02] = '!' is the kernel's own spelling of the chord.
+          "!": "shift-1"}
 # Key names the *human* monitor has been proved to deliver: the letters and
 # digits every scenario has always typed, plus the unshifted spellings KEYMAP
 # maps to. Anything else goes through QMP, because `sendkey` accepts an unknown
@@ -1575,6 +1579,110 @@ def scenario_actions(sc, mon, W, H):
         m, _ = wait_serial_after(m, r"shell: batch exec 'set'")
         m, _ = wait_serial_after(m, r"shell: batch env 1 variables")
         wait_serial_after(m, r"shell: batch env X=hi")
+    elif sc == "arrows":
+        # v0.1.62: the arrow keys on the wire. Every claim below is about bytes a
+        # command actually produced, not about a key that was "sent": /bin/echo
+        # prints the line it was handed, so a character that landed in the middle
+        # of the line is visible in its output, and /bin/note's digest is
+        # recomputed here in Python from the document the arrows and letters
+        # should have built. The `shell: caret` rows are the kernel's own record
+        # of where the cursor was, which is what tells a moved caret apart from a
+        # sequence that was silently eaten.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        # Type "echo AB", walk the caret back over both letters and type X:
+        # the X must land between A and B. "echo AB" is seven cells, so one
+        # Left is logged as caret 6/7 - the offset of B rather than the end of
+        # the line - and the program prints AXB. The typed line was echo AB, so
+        # an AXB on the serial port can only be the edited one.
+        mark = len(read_log())
+        mon.type_text("echo AB")
+        mon.key("left")
+        mon.type_text("X\n")
+        m, _ = wait_serial_after(mark, r"shell: caret 6/7")
+        m, _ = wait_serial_after(m, r"AXB")
+
+        # Up recalls the line Enter just ran and Enter runs it again, so the
+        # same output appears a second time. The history row names which stored
+        # line it was, and the count is what proves it is a *second* run rather
+        # than the first one still being matched.
+        m = len(read_log())
+        mon.key("up")
+        mon.key("ret")
+        m, _ = wait_serial_after(m, r"shell: history 1/1")
+        wait_serial_after(m, r"AXB")
+        seg = read_log()[m:]
+        if seg.count("AXB") != 1:
+            raise SystemExit("the recalled line ran %d times, want once more"
+                             % seg.count("AXB"))
+
+        # Left then Delete removes the character *under* the caret: "deletX"
+        # becomes "delet", which is what echo prints. Backspace would have
+        # printed deletX without its last letter, so the two keys cannot be
+        # confused for one another here.
+        mark = len(read_log())
+        mon.type_text("echo deletX")
+        mon.key("left")
+        mon.key("delete")
+        mon.type_text("\n")
+        m, _ = wait_serial_after(mark, r"shell: caret 10/11")
+        m, _ = wait_serial_after(m, r"shell: caret 10/10")
+        # Routed program output carries no serial newline of its own, so the
+        # word is matched as a token: `delet` and not the `deletX` that would
+        # mean Delete had removed nothing.
+        wait_serial_after(m, r"delet(?!X)")
+
+        # Home jumps to column zero and the next word is inserted in front:
+        # "echo delta" with "echo " typed at the start runs "echo echo delta",
+        # whose output is the two words. End returns the caret to the tail, and
+        # the typed letter there proves the other end of the line too.
+        mark = len(read_log())
+        mon.type_text("echo delta")
+        mon.key("home")
+        mon.type_text("echo ")
+        mon.key("end")
+        mon.type_text("!\n")
+        m, _ = wait_serial_after(mark, r"shell: caret 0/10")
+        m, _ = wait_serial_after(m, r"shell: caret 15/15")
+        # /bin/echo writes its arguments in more than one write(), and the
+        # window router announces itself between them, so the program's bytes
+        # are compared with both the markers and the whitespace taken out: the
+        # letters, in order, are the claim.
+        flat = re.sub(r"\s+", "",
+                      re.sub(r"wm: routed output pid \d+", "",
+                             read_log()[mark:]))
+        if "echodelta!" not in flat:
+            raise SystemExit("Home/End put the typed word in the wrong place: %r"
+                             % flat[:120])
+
+        # And the editor: "abc", Left, "X" is the document "abXc". The digest
+        # is FNV-1a over exactly those four bytes, computed here, so a caret
+        # that moved the wrong way or a sequence that leaked an ESC into the
+        # buffer cannot match.
+        want = b"abXc"
+        mark = len(read_log())
+        mon.type_text("note nav\n")
+        wait_serial_after(mark, r"note: editing /tmp/nav\.txt")
+        m = len(read_log())
+        mon.type_text("abc")
+        mon.key("left")
+        mon.type_text("X")
+        mon.key("ctrl-s")
+        m, _ = wait_serial_after(m, r"note: saved 4 bytes to /tmp/nav\.txt")
+        wait_serial_after(m, r"note: digest 0x%s" % fnv1a(want))
+        mon.key("ctrl-q")
+        wait_serial_after(m, r"note: quit")
+
+        # The file, read back by a different program, is the second witness:
+        # the digest came from the editor's own buffer, this comes from the
+        # store after the process that wrote it is gone.
+        mark = len(read_log())
+        mon.type_text("cat /tmp/nav.txt\n")
+        m, _ = wait_serial_after(mark, r"shell: cat exited with 0")
+        if read_log()[mark:].count("abXc") < 1:
+            raise SystemExit("cat read back a file that is not abXc")
     elif sc == "promptset":
         # v0.1.38: the two cmd built-ins a person types at the keyboard, on
         # the *prompt* path rather than inside a script. `set NAME=VALUE`
@@ -4942,6 +5050,10 @@ MARKERS = {
     # v0.1.61: cmd's `|`. The rows name the parser, the bytes carried, the
     # stage itself, and each refusal; the counts and the ordering are asserted
     # against Python's own reading of the specimen in the scenario.
+    "arrows":   ["shell: caret 6/7",
+                 "shell: history 1/1",
+                 "shell: caret 0/10",
+                 "note: digest 0x"],
     "pipe":     ["shell: pipeline 2 stages",
                  "shell: pipeline 3 stages",
                  "shell: pipe carried ",

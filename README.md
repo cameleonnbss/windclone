@@ -1148,6 +1148,49 @@ On boot the kernel:
    ever half-written. There is no `2>` or `<`, no `||`/`&&`, no pipe inside a
    quoted string, and no streaming of more than 4 KiB per stage.
 
+65. **Arrow keys on the wire — a caret that moves (v0.1.62)**. An arrow key has
+   no byte of its own in the PS/2 set-1 stream: it arrives as `E0` followed by a
+   second make code, and until this release the decoder swallowed both, which is
+   why the roadmap kept saying "the arrow keys are not on the wire". They are
+   now, spelled the way a terminal has spelled them since the VT100 — `ESC [ A`
+   Up, `ESC [ B` Down, `ESC [ C` Right, `ESC [ D` Left, `ESC [ H`/`F` for Home
+   and End, and `ESC [ 3 ~`/`5 ~`/`6 ~` for Delete, Page Up and Page Down. A
+   release byte (`E0` plus the make code with `0x80` set) is dropped, because
+   letting go of a key is not a second press and one arrow must move one cell.
+
+   The spelling is not decoration: those are ordinary bytes on the same ring a
+   letter travels, so the prompt and a ring-3 program read them through the
+   `read()` they already had and no second input channel was invented. The price
+   is that whoever consumes them must notice the `ESC` — both the shell and
+   `/bin/note` keep a small state machine, and both survive a sequence split
+   across two IRQs.
+
+   At the prompt `input_len` stopped being the caret. Typing inserts *at* a
+   moving `input_pos` and pushes the tail right, Backspace deletes before it,
+   Delete deletes under it, Home and End jump to the ends, and the block cursor
+   is painted between the two halves of the line instead of always at the end.
+   Up and Down walk an eight-line history, and Down past the newest brings back
+   the half-typed line that the first Up stashed. Every motion writes
+   `shell: caret <pos>/<len>` (or `shell: history <n>/<total>`), which is what
+   tells a moved caret apart from a sequence that was silently eaten.
+
+   In `/bin/note` the sequences map to the motion codes the Ctrl letters already
+   carried, so the editor gained a second spelling of the behaviour it had rather
+   than a second behaviour: arrows move the caret, Home/End are the line's ends,
+   Delete removes under it. The evidence is the effect, not the keystroke: type
+   `echo AB`, press Left once and type `X`, and the program prints `AXB`; press
+   Up and Enter and that same output appears once more; `echo deletX`, Left,
+   Delete prints `delet` (Backspace would have printed `deletX`); `echo delta`,
+   Home, `echo `, End, `!` prints `echo delta!`. The editor half is a digest:
+   `abc`, Left, `X`, Ctrl+S must produce the FNV-1a of exactly `abXc`, computed
+   in Python, and a second program reading `/tmp/nav.txt` back must find those
+   four bytes after the editor that wrote them has exited.
+
+   Honest scope: only the keys listed above — no Insert, no Shift+arrows
+   selection, no Ctrl+arrows word motion, no Alt+F4/Ctrl+C as commands; the
+   prompt still holds 61 keystrokes and eight history lines, and Page Up/Down are
+   consumed and ignored rather than paging the terminal.
+
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently
 triple-faulting.

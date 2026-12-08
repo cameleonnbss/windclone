@@ -238,10 +238,64 @@ int keyboard_pop(int pid, void *buf, int len)
     return n;
 }
 
+/* --- the extended keys: the E0-prefixed make codes ---------------------
+ * An arrow has no byte of its own in the set-1 stream: it arrives as E0 plus a
+ * second make code, and until this release the decoder swallowed both. That is
+ * why the editor's caret moved with Ctrl+B/F/P/N and why the roadmap kept
+ * saying "the arrow keys are still not on the wire".
+ *
+ * The spelling chosen here is the one a terminal has used since the VT100:
+ * ESC [ A Up, ESC [ B Down, ESC [ C Right, ESC [ D Left, ESC [ H Home,
+ * ESC [ F End, and the three that need a number as ESC [ 3 ~ (Delete),
+ * ESC [ 5 ~ (Page Up), ESC [ 6 ~ (Page Down). It is deliberately *not* a new
+ * channel: the bytes go into the same two rings a letter does, so the prompt
+ * and a ring-3 program read them through the read() they already have. The
+ * price of that uniformity is that whoever consumes them must notice the ESC
+ * and not type it - the shell and /bin/note each keep a small state machine
+ * for exactly that, and both accept a sequence split across two IRQs.
+ *
+ * A release byte (E0 followed by make | 0x80) is dropped: letting go of a key
+ * is not a second keypress, and repeating the sequence there would make one
+ * arrow move two cells. Unknown extended codes are dropped too - a fake shift
+ * (E0 2A), the right Ctrl (E0 1D) and the Windows keys have no character
+ * here, and inventing one would put a byte on the wire nobody asked for.
+ */
+static void kb_extended(uint8_t base)
+{
+    const char *seq = NULL;
+
+    switch (base) {
+    case 0x48: seq = "\x1b[A"; break;   /* Up        */
+    case 0x50: seq = "\x1b[B"; break;   /* Down      */
+    case 0x4D: seq = "\x1b[C"; break;   /* Right     */
+    case 0x4B: seq = "\x1b[D"; break;   /* Left      */
+    case 0x47: seq = "\x1b[H"; break;   /* Home      */
+    case 0x4F: seq = "\x1b[F"; break;   /* End       */
+    case 0x53: seq = "\x1b[3~"; break;  /* Delete    */
+    case 0x49: seq = "\x1b[5~"; break;  /* Page Up   */
+    case 0x51: seq = "\x1b[6~"; break;  /* Page Down */
+    default:
+        return;
+    }
+
+    /* Three or four bytes into a 64-byte ring: the head has room unless a
+     * reader has stopped reading entirely, and a half sequence is worse than
+     * none - so a ring that cannot hold the whole sequence drops all of it. */
+    int n = 0;
+    while (seq[n] != '\0')
+        n++;
+    if (KB_QUEUE - 1 - ((kb_head + KB_QUEUE - kb_tail) % KB_QUEUE) < n)
+        return;
+    for (int i = 0; i < n; i++)
+        kb_enqueue(seq[i]);
+}
+
 static void keyboard_decode(uint8_t sc)
 {
     if (kb_state == K_E0) {
         kb_state = K_NORMAL;
+        if ((sc & 0x80) == 0)
+            kb_extended(sc);
         return;
     }
     if (kb_state == K_E1) {

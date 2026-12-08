@@ -1194,9 +1194,10 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         one page, so `from` was always 0 and nothing ever noticed. Fixed by copying
         into the page start and by counting only the bytes that belong to this page
         — the same in-page arithmetic the `.bss` clearing below it already did.
-      - **What it is not, stated plainly.** No arrow keys on the wire yet (E0-prefixed
-        scancodes are still swallowed; Ctrl+B/F/P/N/A/E are the stand-ins Windows
-        users met in EDIT), no selection, no clipboard, no open/save-as *dialog* —
+      - **What it is not, stated plainly.** No arrow keys on the wire yet at this
+        release (E0-prefixed scancodes were still swallowed; Ctrl+B/F/P/N/A/E were
+        the stand-ins Windows users met in EDIT — the arrows landed in v0.1.62,
+        below), no selection, no clipboard, no open/save-as *dialog* —
         the file name comes from the command line or a batch file, which is also how
         a `.bat` reaches it. The document was 512 bytes at this release (v0.1.23
         raised it to 2048) and 12 rows are visible, and
@@ -1347,10 +1348,10 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         where the typed character has to land is read out of the editor's own ruler
         row rather than assumed, so a CRLF checkout and an LF one both produce the
         same expectation.
-      What is still missing, and why it is the next work: the arrow keys still are
-      not on the wire (E0-prefixed scancodes `keyboard.c` swallows, and putting them
-      there means an escape sequence per program or a key-code channel beside the
-      byte stream), there is no open/save-as *dialog* — which means a second window
+      What is still missing, and why it is the next work: the arrow keys were still
+      not on the wire at this release (v0.1.62 took the route this sentence
+      predicted — an escape sequence per program, `ESC [ A` and friends, rather
+      than a key-code channel beside the byte stream), there is no open/save-as *dialog* — which means a second window
       per program slot or a modal drawn inside the first — and a document is still
       one buffer, so 2048 bytes is the ceiling and paging a file through the VFS is
       the honest next cost.
@@ -1576,6 +1577,38 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       tail redirect is read back, and the two refusals by name. Honest scope:
       sequenced rather than concurrent (one CPU, and a producer that never ends
       cannot be paired with a consumer), no `2>`/`<`, no `||`/`&&`.
+- [x] **the arrow keys reach the wire (v0.1.62).** The oldest gap in the input
+      path: an arrow arrives as `E0` plus a second make code, and the decoder
+      used to swallow both. `kb_extended()` now spells them the way a terminal
+      has since the VT100 — `ESC [ A/B/C/D`, `ESC [ H`/`F`, and
+      `ESC [ 3 ~`/`5 ~`/`6 ~` — into the *same* rings a letter travels, so the
+      prompt and a ring-3 program read them with the `read()` they already had
+      and no second channel was invented. A release byte is dropped, since one
+      arrow must move one cell.
+      - **The prompt stopped being append-only.** `input_pos` is the caret: a
+        typed character inserts there and pushes the tail right, Backspace
+        deletes before it, Delete under it, Home/End jump, and `shell_draw()`
+        paints the block *between* the two halves of the line instead of always
+        after it. Up/Down walk eight stored lines, and Down past the newest
+        restores the half-typed line the first Up set aside. Every motion writes
+        `shell: caret <pos>/<len>` (or `shell: history <n>/<total>`), which is
+        how a test tells a moved caret from a sequence that was eaten.
+      - **`/bin/note` gained the keys, not the behaviour.** The sequences are
+        translated into the motion codes the Ctrl letters already carried
+        (`K_LEFT`…), so `obey()` needed no new cases: the arrows are a second
+        spelling of motions the editor had. The parser state lives in a
+        file-static because a sequence can arrive in one `read()` or in three.
+      - **The evidence is the effect.** `echo AB` + Left + `X` prints `AXB`
+        (and `shell: caret 6/7` names the offset it landed at); Up + Enter runs
+        the recalled line exactly once more; `echo deletX` + Left + Delete prints
+        `delet`, which Backspace could not have produced; `echo delta` + Home +
+        `echo ` + End + `!` prints `echo delta!`. The editor half is a digest:
+        `abc` + Left + `X` + Ctrl+S must yield FNV-1a of exactly `abXc`, computed
+        in Python, and `cat /tmp/nav.txt` from a second process must read those
+        bytes back after the editor is gone.
+      - Honest scope: no Insert, no Shift+arrows selection, no Ctrl+arrows word
+        motion, no paging; Page Up/Down are consumed and ignored, the prompt is
+        still 61 keystrokes wide with eight lines of history.
 - [ ] the rest of the verbs a person types: `TYPE`, `CD`, `MKDIR`, `MOVE`
 - [ ] a small Python-language interpreter (`/bin/python`) for pure-Python
       programs — the honest answer to "Python scripts run here". Not CPython:

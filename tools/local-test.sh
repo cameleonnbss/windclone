@@ -1131,6 +1131,16 @@ echo '==> pipes (2 and 3 stages, stdin, sort, cat, redirect, refusals)'
 python3 tools/qemu-desktop.py windclone.iso pipe \
     || fail 'a pipeline lost bytes, mis-ordered lines, or did not refuse a bare consumer'
 
+# v0.1.62: the arrow keys. The kernel's decoder turns E0-prefixed scancodes
+# into the VT100 sequences (ESC [ A/B/C/D, H/F, 3~) every terminal has used, and
+# then it is the *effect* that is asserted: a character typed into the middle of
+# a prompt line, a recalled line running again, Delete under a moved caret, Home
+# and End on both ends, and an editor whose arrow-moved caret produces a digest
+# Python computes from the four bytes the keys should have built.
+echo '==> arrows (prompt caret, insert, delete, history, editor digest)'
+python3 tools/qemu-desktop.py windclone.iso arrows \
+    || fail 'an arrow did not move the caret, or the history/editor used the wrong bytes'
+
 # v0.1.56: cmd's GOTO and the labels it lands on. A forward jump must skip the
 # lines between, and the label it lands on must be a place rather than a command
 # (the skipped `echo no` never reaches the transcript). A backward self-jump
