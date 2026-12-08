@@ -330,11 +330,78 @@ static void redir_write(const char *s, uint64_t n)
         (void)vfs_write(redir_fd, s, n);
 }
 
+/* --- pipelines: cmd's `|`, sequenced -------------------------------------
+ * `dir | find hello` runs `dir`, keeps every byte it would have printed, and
+ * hands those bytes to `find` as its standard input. The parser has the same
+ * shape as the redirect's: one operator, at most PIPE_MAX_STAGES commands, and
+ * every refusal is a named line instead of a guess about what was meant.
+ *
+ * The honest difference from a real cmd is *when* the stages run. A real pipe
+ * runs both commands at once and lets the kernel hand bytes across; this shell
+ * has one CPU under a cooperative scheduler, so stage N+1 starts only after
+ * stage N has returned. That is a data dependency and not a shortcut: the
+ * consumer is given the producer's *complete* output, the desktop holds still
+ * for the duration exactly as it does for a long boot demo, and no byte can be
+ * seen half-written. It also fixes the shape of the refusals below: a consumer
+ * that never ends is not something this release can run, so the shell says so
+ * by name rather than leaving the prompt wedged behind a stage that will never
+ * return.
+ *
+ * Two 4 KiB buffers take turns. Stage 1 captures into A while stage 2 reads A
+ * and captures into B, so a stage never writes over the bytes it is reading.
+ * A stage that produces more than PIPE_BUF_MAX is truncated *and says so*: a
+ * silently dropped tail would be a pipeline lying about what the next command
+ * was actually given. */
+#define PIPE_BUF_MAX    4096
+#define PIPE_MAX_STAGES 3
+#define PIPE_SPIN_MAX   200000   /* visits a stage gets before we stop it      */
+
+static char     pipe_buf[2][PIPE_BUF_MAX];
+static uint64_t pipe_bytes[2];
+static int      pipe_slot;        /* buffer the next capture writes into       */
+static int      pipe_capture;     /* 1 while a stage's stdout is being kept    */
+static int      pipe_running;     /* 1 for the whole pipeline (launch() reads) */
+static int      pipe_truncated;
+static const char *pipe_in;       /* the bytes a running stage reads as stdin  */
+static uint64_t pipe_in_len;
+static uint64_t pipe_in_pos;
+static int      pipe_in_bound;
+
+static void pipe_append(const char *s, uint64_t n)
+{
+    uint64_t room = PIPE_BUF_MAX - pipe_bytes[pipe_slot];
+
+    if (n > room) {
+        n = room;
+        if (!pipe_truncated) {
+            pipe_truncated = 1;
+            serial_write("shell: pipe full at ");
+            serial_write_dec(PIPE_BUF_MAX);
+            serial_write(" bytes, tail dropped\n");
+            /* Straight to the terminal, not through put_line: this message is
+             * about the capture being full, and routing it through the same
+             * capture would be a function that blocks on itself. */
+            surf_put_line(&term, "PIPE PLEIN: FIN DE SORTIE PERDUE.");
+        }
+    }
+    for (uint64_t i = 0; i < n; i++)
+        pipe_buf[pipe_slot][pipe_bytes[pipe_slot] + i] = s[i];
+    pipe_bytes[pipe_slot] += n;
+}
+
 /* The terminal's own line writer: every banner, echo, help and prompt line in
  * this file still calls these, they just route into the terminal surface - or
  * into the redirect file while one is active. */
 static void put_line(const char *str)
 {
+    if (pipe_capture) {
+        uint64_t n = 0;
+        while (str[n] != '\0')
+            n++;
+        pipe_append(str, n);
+        pipe_append("\n", 1);
+        return;
+    }
     if (redir_fd >= 0) {
         uint64_t n = 0;
         while (str[n] != '\0')
@@ -348,7 +415,7 @@ static void put_line(const char *str)
 
 static void put_line_num(const char *prefix, uint64_t value)
 {
-    if (redir_fd >= 0) {
+    if (pipe_capture || redir_fd >= 0) {
         char buf[56];
         int n = 0;
         for (const char *p = prefix; *p != '\0' && n < 40; p++)
@@ -364,7 +431,10 @@ static void put_line_num(const char *prefix, uint64_t value)
         while (d > 0)
             buf[n++] = dig[--d];
         buf[n++] = '\n';
-        redir_write(buf, (uint64_t)n);
+        if (pipe_capture)
+            pipe_append(buf, (uint64_t)n);
+        else
+            redir_write(buf, (uint64_t)n);
         return;
     }
     surf_put_line_num(&term, prefix, value);
@@ -503,6 +573,133 @@ static void redir_end(void)
 }
 
 
+/* --- running a pipeline ------------------------------------------------
+ * The parser and the runner, kept apart on purpose. The parser only decides
+ * where each stage begins and ends and refuses the shapes a person cannot
+ * have meant; the runner owns the two buffers, the ordering and the log rows
+ * the tests read. `len` is the line's length *after* redir_begin() has taken
+ * off a trailing `>` target, so `a | b > f` runs the pipeline and leaves the
+ * file to the last stage, while the `>` is never seen by a stage's words. */
+/* The dispatcher below is the same one the prompt and the batch reader use; a
+ * pipeline stage is just another command line, so it goes through the same
+ * door rather than a third copy that could drift. Declared here because the
+ * parser sits above it in this file. */
+static void run_line(char *line, int len, const char *origin);
+static int do_type(const char *line);
+static int is_word(const char *line, const char *kw);
+
+static int pipe_present(const char *line, int len)
+{
+    for (int i = 0; i < len; i++)
+        if (line[i] == '|')
+            return 1;
+    return 0;
+}
+
+static int pipe_refused(const char *why)
+{
+    serial_write("shell: pipe refused - ");
+    serial_write(why);
+    serial_write("\n");
+    put_line("PIPE REFUSE.");
+    shell_set_errorlevel(1);
+    return -1;
+}
+
+static int pipeline_run(char *line, int len)
+{
+    int starts[PIPE_MAX_STAGES], ends[PIPE_MAX_STAGES], stages = 0;
+    int start = 0;
+
+    for (int i = 0;; i++) {
+        if (i < len && line[i] != '|')
+            continue;
+        if (stages >= PIPE_MAX_STAGES)
+            return pipe_refused("at most 3 commands");
+
+        int s = start, e = i;
+        while (s < e && line[s] == ' ')
+            s++;
+        while (e > s && line[e - 1] == ' ')
+            e--;
+        if (e == s)
+            return pipe_refused("empty command");
+
+        starts[stages] = s;
+        ends[stages] = e;
+        stages++;
+        if (i >= len)
+            break;
+        start = i + 1;
+    }
+
+    if (stages < 2)
+        return 0;                 /* unreachable while a '|' was seen */
+
+    serial_write("shell: pipeline ");
+    serial_write_dec((uint64_t)stages);
+    serial_write(" stages\n");
+
+    pipe_running = 1;
+    pipe_slot = 0;
+    pipe_in = NULL;
+    pipe_in_len = 0;
+    pipe_in_pos = 0;
+    pipe_in_bound = 0;
+
+    for (int k = 0; k < stages; k++) {
+        int last = (k == stages - 1);
+        char *cmd = &line[starts[k]];
+        int clen = ends[k] - starts[k];
+
+        line[ends[k]] = '\0';     /* the stage ends where the operator was */
+        pipe_bytes[pipe_slot] = 0;
+        pipe_truncated = 0;
+        pipe_capture = !last;
+
+        serial_write("shell: pipe stage ");
+        serial_write_dec((uint64_t)(k + 1));
+        serial_write(" of ");
+        serial_write_dec((uint64_t)stages);
+        serial_write(": ");
+        serial_write(cmd);
+        serial_write("\n");
+
+        /* Same dispatcher as a typed line, which is the whole point: a
+         * built-in and a /bin program both see a pipeline stage exactly as
+         * they see the prompt, and `launch()` is what notices pipe_running and
+         * runs a program instead of only placing it. `type` is the one
+         * built-in that lives on the prompt path (prompt_run intercepts it
+         * before run_line ever sees it), so a pipeline that starts with it has
+         * to call it the same way - and do_type() appends its bytes to the
+         * capture, exactly, with no newline it did not read. */
+        if (is_word(cmd, "type"))
+            (void)do_type(cmd);
+        else
+            run_line(cmd, clen, "from a pipe");
+
+        pipe_capture = 0;
+        pipe_in = pipe_buf[pipe_slot];
+        pipe_in_len = pipe_bytes[pipe_slot];
+        pipe_in_pos = 0;
+        pipe_in_bound = !last;
+        if (!last) {
+            serial_write("shell: pipe carried ");
+            serial_write_dec(pipe_in_len);
+            serial_write(" bytes\n");
+        }
+        pipe_slot ^= 1;
+    }
+
+    pipe_in_bound = 0;
+    pipe_in = NULL;
+    pipe_in_len = 0;
+    pipe_in_pos = 0;
+    pipe_running = 0;
+    serial_write("shell: pipeline done\n");
+    return 1;
+}
+
 /* --- commands --------------------------------------------------------- */
 
 static void cmd_help(void)
@@ -519,6 +716,7 @@ static void cmd_help(void)
     put_line("  DEL <CHEMIN>   SUPPRIME UN FICHIER ECRIVABLE");
     put_line("  REN <A> <B>    RENOMME UN FICHIER ECRIVABLE");
     put_line("  MOVE <A> <B>   DEPLACE (ECRASE LA DESTINATION, COMME CMD)");
+    put_line("  A | B          ENVOIE LA SORTIE DE A DANS L'ENTREE DE B");
     put_line("  - PROGRAMMES DANS /BIN -");
     put_line("  LS             LISTE L'INITRD");
     put_line("  CAT <FICHIER>  AFFICHE UN FICHIER");
@@ -753,6 +951,15 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
  * vfs.c), so routing changes only what a human sees, never what CI greps. */
 static void console_router(const char *data, uint64_t len)
 {
+    /* A pipeline stage's stdout is kept, not painted: whichever buffer is the
+     * current capture owns every byte until the stage returns. Checked before
+     * the window lookup on purpose - a stage has no window, and this is the
+     * only thing that decides where its text goes. */
+    if (pipe_capture) {
+        pipe_append(data, len);
+        return;
+    }
+
     struct program *pr = program_for_pid(proc_current_pid());
     if (pr != NULL) {
         /* A redirected program has no surface to paint: its write(1) bytes go
@@ -814,6 +1021,14 @@ static void console_router(const char *data, uint64_t len)
             serial_write_dec((uint64_t)pr->pid);
             serial_write("\n");
         }
+        return;
+    }
+    /* The last stage of `a | b > file` has no window slot (it was never given
+     * one - a pipeline stage is not a window), so a redirect on the tail of a
+     * pipeline lands here. The serial port already has the bytes; this is what
+     * puts them in the file the shell opened for it. */
+    if (redir_fd >= 0) {
+        (void)vfs_write(redir_fd, data, len);
         return;
     }
     surf_write(&term, data, len);
@@ -1054,6 +1269,53 @@ static int launch(int argc, const char *const *argv,
     serial_write("' ");
     serial_write(origin);
     serial_write("\n");
+
+    /* A stage of a pipeline runs to its end here, and this is the one place the
+     * release deliberately gives up the asynchronous launch: stage N+1 cannot
+     * start before stage N has produced the bytes it is about to read. The
+     * process is still a real table entry with a real pid - it is placed by the
+     * same proc_spawn_async() the prompt uses - and the loop below simply drives
+     * the idle scheduler one bounded visit at a time until its slot is gone. No
+     * window is opened for a stage, and no descriptor is handed out; its output
+     * is either the capture buffer or, for the last stage, the terminal. */
+    if (pipe_running) {
+        int stage_pid = 0;
+        int guard = 0;
+
+        if (proc_spawn_async(path, argc, argv, &stage_pid) == -1) {
+            put_line("IMPOSSIBLE DE LANCER CETTE ETAPE.");
+            shell_set_errorlevel(8);
+            return -1;
+        }
+        serial_write("shell: pipe stage '");
+        serial_write(argv[0]);
+        serial_write("' pid ");
+        serial_write_dec((uint64_t)stage_pid);
+        serial_write(pipe_capture ? " capture\n" : " terminal\n");
+
+        while (proc_live_count() > 0 && guard++ < PIPE_SPIN_MAX)
+            proc_sched_visit();
+
+        if (proc_live_count() > 0) {
+            /* A stage that is still alive has stopped reading its input and is
+             * not going to be given more. Say so and give the prompt back:
+             * leaving this call spinning would freeze a desktop with no visible
+             * reason, which is worse than an honest refusal. */
+            serial_write("shell: pipe stage stuck pid ");
+            serial_write_dec((uint64_t)stage_pid);
+            serial_write("\n");
+            put_line("ETAPE BLOQUEE - ARRET DU PIPE.");
+            shell_set_errorlevel(1);
+            return -1;
+        }
+
+        serial_write("shell: pipe stage '");
+        serial_write(argv[0]);
+        serial_write("' pid ");
+        serial_write_dec((uint64_t)stage_pid);
+        serial_write(" done\n");
+        return 0;
+    }
 
     int pid = 0;
     if (proc_spawn_async(path, argc, argv, &pid) == -1) {
@@ -2042,6 +2304,13 @@ static int do_type(const char *line)
     serial_write_dec((uint64_t)have);
     serial_write(" bytes)\n");
     serial_write_len(bat_text, (size_t)have);
+    /* A pipeline wants the file's bytes and nothing else: the synthetic newline
+     * below exists so a typed dump does not run into the next prompt, and a
+     * consumer that counted it would see a line the file does not have. */
+    if (pipe_capture) {
+        pipe_append(bat_text, (uint64_t)have);
+        return 1;
+    }
     if (have > 0 && bat_text[have - 1] != '\n')
         serial_write("\n");
     return 1;
@@ -2633,6 +2902,12 @@ static int batch_run(char *work, int len)
     if (r < 0)
         return 0;
 
+    if (pipe_present(work, len)) {
+        int n = pipeline_run(work, len);
+        redir_end();
+        return n > 0 ? 1 : 0;
+    }
+
     if (batch_builtin(work)) {
         redir_end();
         return 0;
@@ -3005,6 +3280,14 @@ static void prompt_run(char *work, int len)
     if (r < 0)
         return;
 
+    /* `a | b` next, after IF/FOR have cut the line down and after a trailing
+     * redirect has been taken off, so a stage is always a plain command. */
+    if (pipe_present(work, len)) {
+        pipeline_run(work, len);
+        redir_end();
+        return;
+    }
+
     if (!do_set(work, "prompt") && !do_type(work))
         run_line(work, len, "from the prompt");
     redir_end();
@@ -3143,4 +3426,33 @@ int shell_dirty(void)
 void shell_clear_dirty(void)
 {
     term.dirty = 0;
+}
+
+/* --- the pipeline, as the syscall border sees it ------------------------
+ * read(0) used to have exactly one source: the keyboard, blocking until a key
+ * arrived. A pipeline gives it a second one, and these two functions are the
+ * whole of that border. `bound` answers whether the running stage has bytes to
+ * read at all - it is a fact about the caller's own slot in the shell, not a
+ * request - and `read` copies at most what is left and reports 0 afterwards,
+ * the same end-of-file a file descriptor gives. Neither can block: a stage
+ * that waited for a keystroke here would stop the pipeline forever. */
+int shell_pipe_bound(void)
+{
+    return pipe_in_bound;
+}
+
+uint64_t shell_pipe_read(void *dst, uint64_t len)
+{
+    uint64_t left;
+    char *out = (char *)dst;
+
+    if (!pipe_in_bound || pipe_in == NULL)
+        return 0;
+    left = pipe_in_len - pipe_in_pos;
+    if (len > left)
+        len = left;
+    for (uint64_t i = 0; i < len; i++)
+        out[i] = pipe_in[pipe_in_pos + i];
+    pipe_in_pos += len;
+    return len;
 }

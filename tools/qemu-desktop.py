@@ -287,7 +287,11 @@ KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           "(": "shift-9", ")": "shift-0",
           # v0.1.60: the redirect operator. Only the shifted spelling exists on
           # this layout, and QMP is the channel that answers when it sends it.
-          ">": "shift-dot"}
+          ">": "shift-dot",
+          # v0.1.61: the pipe operator, the same shifted-backslash chord the
+          # kernel decodes as map_shift[0x2B] = '|'. A scenario that typed it
+          # as a silently dropped key would test a different command line.
+          "|": "shift-backslash"}
 # Key names the *human* monitor has been proved to deliver: the letters and
 # digits every scenario has always typed, plus the unshifted spellings KEYMAP
 # maps to. Anything else goes through QMP, because `sendkey` accepts an unknown
@@ -944,6 +948,127 @@ def scenario_actions(sc, mon, W, H):
                           r"shell: redirect '>' -> /tmp/rreuse fd \d+")
             mark, _ = wait_serial_after(mark, r"shell: redirect handed to pid \d+")
             wait_serial_after(mark, r"shell: redirect closed fd \d+ pid \d+ code 0")
+
+    elif sc == "pipe":
+        # v0.1.61: cmd's `|`. The specimen's bytes are written by this test, so
+        # every count below is Python's answer about those exact bytes: `find`
+        # counts the hits it is handed on stdin, `sort` prints the same lines in
+        # byte order, and `cat -` echoes them unchanged. Both halves of the
+        # producer path are exercised - a built-in's put_line() text (type) and
+        # a ring-3 program's write(1) bytes (hello) - because they reach the
+        # capture through different code.
+        def pipe(line, final, timeout=30.0):
+            start = len(read_log())
+            mon.type_text(line + "\n")
+            wait_serial_after(start, final, timeout)
+            return read_log()[start:]
+
+        # `save script` is the verb whose `nl` becomes a newline (save write
+        # keeps the word literally), and it stores /tmp/p1.bat.
+        spec_bytes = b"alpha\nbeta\ngamma\nbeta\n"
+        pipe("save script p1 alpha nl beta nl gamma nl beta",
+             r"save: wrote %d bytes /tmp/p1\.bat" % len(spec_bytes))
+
+        # Built-in producer -> program consumer reading fd 0.
+        seg = pipe("type /tmp/p1.bat | find beta", r"find: 2 matches")
+        if "shell: pipeline 2 stages" not in seg:
+            raise SystemExit("the shell did not report a two-stage pipeline")
+        if "shell: pipe carried %d bytes" % len(spec_bytes) not in seg:
+            raise SystemExit("the pipe did not carry the file's bytes")
+        if "shell: pipe stage 'find' pid" not in seg:
+            raise SystemExit("find was not run as a pipeline stage")
+        if seg.count("find: beta\n") != 2:
+            raise SystemExit("find over a pipe did not print the two matching lines")
+        if "shell: pipeline done" not in seg:
+            raise SystemExit("the pipeline never reported its end")
+
+        # A program producer: hello's write(1) bytes are captured by the
+        # router, not by put_line(), and the consumer searches them.
+        seg = pipe("hello | find ring", r"find: 1 matches")
+        if "hello from ring 3" not in seg:
+            raise SystemExit("hello's output never reached the pipe")
+
+        # /n numbers the hits from the piped bytes, so a line number no file
+        # reader produced is proof the consumer really read the stream.
+        seg = pipe("type /tmp/p1.bat | find /n beta", r"find: 2 matches")
+        for want in ("find: 2: beta", "find: 4: beta"):
+            if want not in seg:
+                raise SystemExit("find /n over a pipe lost line %s" % want)
+
+        # sort with no file reads stdin, cmd's spelling. The order is compared
+        # against Python's byte order over the very bytes this test wrote.
+        seg = pipe("type /tmp/p1.bat | sort", r"sort: 4 lines sorted")
+        lines = sorted(x.decode() for x in spec_bytes.split(b"\n") if x)
+        at = -1
+        for line in lines:
+            idx = seg.find("sort: %s\n" % line, at + 1)
+            if idx <= at:
+                raise SystemExit("sort over a pipe printed %r out of order" % line)
+            at = idx
+
+        # cat with no file (or '-') copies the stream exactly. The serial log
+        # inserts a carriage return at each line it starts, so the comparison
+        # is over the log with those removed - the bytes the guest wrote are
+        # what is left. The interesting window is the one *after* cat's stage
+        # line: `type` printed the same bytes a moment earlier, and a check on
+        # the whole segment could pass on that dump alone.
+        seg = pipe("type /tmp/p1.bat | cat -", r"shell: pipeline done")
+        # The log is read in text mode, so each carriage return this serial
+        # port puts before a line arrives as a second newline. Collapsing the
+        # pair is the inverse of that transport and gives back the bytes the
+        # program actually wrote.
+        flat = seg.replace("\n\n", "\n")
+        if "shell: pipe stage 'cat' pid" not in flat:
+            raise SystemExit("cat was not run as a pipeline stage")
+        tail = flat.split("shell: pipe stage 'cat' pid", 1)[1]
+        if tail.count(spec_bytes.decode()) != 1:
+            raise SystemExit("cat - did not copy the piped bytes exactly once: %d in %r"
+                             % (tail.count(spec_bytes.decode()), tail[:200]))
+
+        # Three stages, and the tail's redirect: find filters, sort orders, and
+        # the last stage's bytes land in a file instead of the screen. The
+        # expected content is computed here from the same two programs' own
+        # formats, not copied from a transcript.
+        pipe("type /tmp/p1.bat | find beta | sort > /tmp/p3",
+             r"shell: pipeline done")
+        start = len(read_log())
+        mon.type_text("type /tmp/p3\n")
+        m = wait_serial_after(start, r"shell: type /tmp/p3 \((\d+) bytes\)")[1]
+        time.sleep(0.3)
+        seg = read_log()[start:]
+        want = ["find: -", "find: 2 matches", "find: beta", "find: beta"]
+        at = -1
+        for line in want:
+            idx = seg.find("sort: %s\n" % line, at + 1)
+            if idx <= at:
+                raise SystemExit("the three-stage pipeline's file lacks %r" % line)
+            at = idx
+        if "sort: 4 lines sorted" not in seg:
+            raise SystemExit("the three-stage pipeline's sort never finished")
+
+        # A built-in producer whose text is uppercase on the surface.
+        seg = pipe("dir | find HELLO.C", r"find: 1 matches")
+
+        # Refusals by name, each a line rather than a guess.
+        for line, why in (("| find x", "empty command"),
+                          ("dir |", "empty command"),
+                          ("dir | find x | sort | cat", "at most 3 commands")):
+            start = len(read_log())
+            mon.type_text(line + "\n")
+            wait_serial_after(start, r"shell: pipe refused - %s" % why)
+
+        # And the refusal that keeps a bare consumer honest: at a prompt there
+        # is no pipe, so find and sort say so instead of sleeping in read(0).
+        start = len(read_log())
+        mon.type_text("find beta\n")
+        wait_serial_after(start, r"find: no file, and stdin here is the keyboard")
+        wait_serial_after(start, r"shell: find exited with 2")
+        start = len(read_log())
+        mon.type_text("sort\n")
+        wait_serial_after(start, r"sort: usage sort")
+
+        # The prompt still works after all of it.
+        pipe("echo after", r"shell: running 'echo' from the prompt")
 
     elif sc == "menu":
         mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
@@ -4814,6 +4939,20 @@ MARKERS = {
                     "wm: anim open ",
                     "[anim]",
                     "shell: hello ran and returned"],
+    # v0.1.61: cmd's `|`. The rows name the parser, the bytes carried, the
+    # stage itself, and each refusal; the counts and the ordering are asserted
+    # against Python's own reading of the specimen in the scenario.
+    "pipe":     ["shell: pipeline 2 stages",
+                 "shell: pipeline 3 stages",
+                 "shell: pipe carried ",
+                 "shell: pipe stage 'find' pid",
+                 "shell: pipe stage 'sort' pid",
+                 "shell: pipeline done",
+                 "shell: pipe refused - empty command",
+                 "shell: pipe refused - at most 3 commands",
+                 "find: no file, and stdin here is the keyboard",
+                 "find: 2 matches",
+                 "sort: 4 lines sorted"],
     "redirect": ["shell: redirect '>' -> /tmp/ra fd",
                  "shell: redirect '>>' -> /tmp/ra fd",
                  "shell: redirect handed to pid",

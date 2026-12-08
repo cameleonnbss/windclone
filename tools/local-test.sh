@@ -1121,6 +1121,16 @@ echo '==> redirection (>, >>, truncate, built-in, program, refusals)'
 python3 tools/qemu-desktop.py windclone.iso redirect \
     || fail 'redirection lost bytes, ignored a refusal, or leaked a descriptor'
 
+# v0.1.61: cmd's `|`. The specimen's bytes are written by the test itself, so
+# `find` counts and `sort` orders Python's own reading of them - a count the
+# guest invented would fail. Both producer paths are exercised (a built-in's
+# put_line text and a ring-3 program's write bytes), a three-stage pipeline
+# ends in a redirect whose file is read back, and a bare `find`/`sort` at the
+# prompt refuses instead of sleeping in read(0).
+echo '==> pipes (2 and 3 stages, stdin, sort, cat, redirect, refusals)'
+python3 tools/qemu-desktop.py windclone.iso pipe \
+    || fail 'a pipeline lost bytes, mis-ordered lines, or did not refuse a bare consumer'
+
 # v0.1.56: cmd's GOTO and the labels it lands on. A forward jump must skip the
 # lines between, and the label it lands on must be a place rather than a command
 # (the skipped `echo no` never reaches the transcript). A backward self-jump

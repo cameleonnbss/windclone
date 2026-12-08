@@ -126,6 +126,20 @@
  * consistent with the full date rather than trusting either. */
 #define SYS_RTC 15
 
+/* stdin_kind() — the sixteenth call, added with v0.1.61's pipelines. `find x`
+ * and `sort` read standard input when they are given no file, which is what a
+ * real cmd does; but a program that guessed wrong at the prompt would sit in
+ * read(0) waiting for a keystroke it can never end, because this keyboard has
+ * no end-of-file. So the question the program actually has is "is fd 0 a
+ * pipe?", and that is exactly what this answers: 1 when the shell ran this
+ * program as a pipeline stage and bound the previous stage's bytes to its
+ * stdin, 0 when fd 0 is the keyboard. No argument is read and there is no
+ * error: it is a fact about the caller's own slot, not a request, and it is
+ * the only syscall here whose answer is about *how* the program was started.
+ * A program that checks it can say "give me a file" at a prompt instead of
+ * blocking forever, which is the difference between a refusal and a hang. */
+#define SYS_STDIN 16
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */

@@ -1099,13 +1099,54 @@ On boot the kernel:
    `dir`'s listing naming `SRC/HELLO.C`, and a real ring-3 `hello` whose
    `hello from ring 3` line comes out of the file.
 
-   Honest scope: suffix-only, one redirect per line, no `<`, `2>` or `|`, and no
-   mid-line operator. Refusals share stdout, so with a redirect active an error
+   Honest scope: suffix-only, one redirect per line, no `<` or `2>` (the pipe
+   arrived in v0.1.61, below), and no mid-line operator. Refusals share stdout, so with a redirect active an error
    message lands in the file too until stderr is a separate stream. The batch
    path is implemented and shares the parser, but a script cannot yet carry a
    literal `>`: `save` would be redirected by the same prompt parser, and there
    is no caret escape that survives to the file — the suite proves the prompt
    path.
+
+64. **`|` — a pipeline, and an stdin a program can read (v0.1.61)**. `dir |
+   find HELLO.C` runs `dir`, keeps every byte it would have printed, and hands
+   those bytes to `find` as its standard input. The parser has the redirect's
+   shape: at most three stages, each one a plain command, and every refusal
+   named — an empty stage on either side of the operator, or a fourth command.
+
+   Two 4 KiB buffers in the kernel take turns, so stage 2 reads what stage 1
+   captured while writing its own result into the other; a stage that produces
+   more than 4 KiB is truncated *and says so*, because a silently shortened
+   tail is a pipeline lying about what the next command was given. A built-in
+   producer (`type`, `dir`, `help`) reaches the capture through `put_line()`;
+   a `/bin` program's `write(1)` bytes reach it through `console_router()`.
+   Both are exercised, because they are different code.
+
+   The consumer really reads fd 0. `read(0)` used to have exactly one source —
+   the keyboard, blocking until a key arrived — so the sixteenth syscall,
+   `stdin_kind(16)`, answers the question a program actually has: is fd 0 a
+   pipe? `find`, `sort` and `cat` read the stream when they are given no file
+   (or `-`), which is cmd's spelling, and each refuses with a usage line when
+   the answer is "the keyboard" — a keyboard with no end-of-file would
+   otherwise leave the program asleep forever. The evidence is a specimen this
+   very test writes (`save script p1 alpha nl beta nl gamma nl beta`, 22
+   bytes): the pipe must carry exactly 22, `find beta` must print the two lines
+   and `2 matches`, `find /n` must number them 2 and 4, `sort` must print all
+   four in Python's byte order, and `cat -` must reproduce the file's bytes
+   unchanged after the stage line.
+
+   Three stages work, and a redirect on the tail still means what it says:
+   `type /tmp/p1.bat | find beta | sort > /tmp/p3` filters, orders and writes,
+   and the test reads the file back with `type` and compares the order it finds
+   with the one it computed. The prompt is unchanged for everything that is
+   not a pipeline, which the same scenario checks at the end.
+
+   Honest scope: the stages are **sequenced**, not concurrent — one CPU under a
+   cooperative scheduler means stage N+1 starts only after stage N has
+   returned, so the desktop holds still for the duration and a producer that
+   never ends cannot be paired with a consumer. That is a data dependency, not
+   a shortcut: the consumer sees the producer's complete output and no byte is
+   ever half-written. There is no `2>` or `<`, no `||`/`&&`, no pipe inside a
+   quoted string, and no streaming of more than 4 KiB per stage.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

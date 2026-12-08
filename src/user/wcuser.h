@@ -195,6 +195,17 @@ static inline long wc_kill(long pid, long sig)
     return wc_call2(SYS_KILL, pid, sig);
 }
 
+/* Is standard input a pipeline? 1 when the shell ran this program as a stage
+ * of `a | b` and bound the previous stage's bytes to fd 0, 0 when fd 0 is the
+ * keyboard. This is what lets `find x` and `sort` read stdin when they are
+ * given no file - cmd's behaviour - without hanging at a prompt where no
+ * end-of-file can ever arrive. It is a fact about how the program was started,
+ * so it is a query and not a request, and it never fails. */
+static inline long wc_stdin_piped(void)
+{
+    return wc_call1(SYS_STDIN, 0);
+}
+
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -
  * 1` is computed at compile time, which is also why the strings below are
  * arrays and not pointers. */

@@ -85,4 +85,15 @@ int  shell_program_dirty_slot(int slot);
 /* The user closed the window: free its slot. Does not touch the process. */
 void shell_program_close(int slot);
 
+/* --- the pipeline's other end, read from inside a syscall ---------------
+ * `a | b` runs b with standard input bound to the bytes a produced. syscall.c
+ * asks these two, because fd 0 has two possible sources now and only the shell
+ * knows which is which: `bound` is non-zero while a stage has a pipeline behind
+ * it, and `read` copies what is left of that buffer, reporting 0 at its end
+ * exactly as a file does. Neither blocks — a stage that waited for a keystroke
+ * would stop the pipeline forever — and outside a pipeline `bound` is 0 so the
+ * keyboard path is byte-for-byte what it was. */
+int      shell_pipe_bound(void);
+uint64_t shell_pipe_read(void *dst, uint64_t len);
+
 #endif

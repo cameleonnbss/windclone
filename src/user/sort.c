@@ -123,6 +123,64 @@ static int less(unsigned ia, unsigned ib)
 
 /* Read `p` whole into buf. Returns the length, -1 unopenable/unreadable, -2
  * bigger than SORT_MAX. */
+/* Read the pipeline's whole output into buf, under SORT_MAX and the same
+ * refusals as slurp(). `sort` with no file is cmd's spelling of "sort standard
+ * input", and `a | sort` is the pipeline that makes it useful here. The shell
+ * binds stdin only when it really is a pipe; wc_stdin_piped() is how this
+ * program knows, so a bare `sort` at a prompt refuses instead of waiting for a
+ * keystroke it cannot end. */
+static long slurp_stdin(void)
+{
+    unsigned long len = 0;
+
+    path[0] = '-';
+    path[1] = '\0';
+    for (;;) {
+        unsigned long room = SORT_MAX - len;
+        long got;
+
+        if (room == 0) {
+            unsigned long extra = 0;
+            long more = wc_read(STDIN_FILENO, chunk, SORT_CHUNK);
+
+            while (more > 0) {
+                extra += (unsigned long)more;
+                more = wc_read(STDIN_FILENO, chunk, SORT_CHUNK);
+            }
+            if (more < 0) {
+                unsigned n = wc_app_str(line, 0, "sort: read failed on stdin, error ");
+                n = wc_app_signed(line, n, more);
+                say_pid(n);
+                return -1;
+            }
+            if (extra == 0)
+                break;
+            {
+                unsigned n = wc_app_str(line, 0, "sort: too big, ");
+                n = wc_app_dec(line, n, SORT_MAX + extra);
+                n = wc_app_str(line, n, " bytes on stdin");
+                say_pid(n);
+            }
+            return -2;
+        }
+        if (room > SORT_CHUNK)
+            room = SORT_CHUNK;
+        got = wc_read(STDIN_FILENO, chunk, room);
+        if (got < 0) {
+            unsigned n = wc_app_str(line, 0, "sort: read failed on stdin, error ");
+            n = wc_app_signed(line, n, got);
+            say_pid(n);
+            return -1;
+        }
+        if (got == 0)
+            break;
+        for (long i = 0; i < got; i++)
+            buf[len + (unsigned long)i] = chunk[i];
+        len += (unsigned long)got;
+    }
+    return (long)len;
+}
+
 static long slurp(const char *p)
 {
     long fd = wc_open(p);
@@ -235,6 +293,7 @@ static long split_lines(unsigned long len)
 void _start(int argc, char **argv)
 {
     int i;
+    int from_stdin = 0;
     long flen, nl;
     unsigned k;
     unsigned printed;
@@ -252,11 +311,26 @@ void _start(int argc, char **argv)
             break;
         i++;
     }
+    /* No file means standard input - cmd's own reading - but only when stdin
+     * is the pipeline. At a prompt the keyboard has no end-of-file, so the
+     * honest answer is a usage line rather than a program asleep forever. */
     if (i >= argc) {
-        say("sort: usage sort [/r] fichier");
-        wc_exit(SORT_EXIT_USAGE);
-    }
-    if (!valid_path(argv[i])) {
+        if (!wc_stdin_piped()) {
+            say("sort: usage sort [/r] fichier|- (or pipe into it)");
+            wc_exit(SORT_EXIT_USAGE);
+        }
+        path[0] = '-';
+        path[1] = '\0';
+        from_stdin = 1;
+    } else if (argv[i][0] == '-' && argv[i][1] == '\0') {
+        if (!wc_stdin_piped()) {
+            say("sort: - is stdin, and stdin here is the keyboard");
+            wc_exit(SORT_EXIT_USAGE);
+        }
+        path[0] = '-';
+        path[1] = '\0';
+        from_stdin = 1;
+    } else if (!valid_path(argv[i])) {
         say("sort: a path is absolute, letters digits _ . / - only, no ..");
         wc_exit(SORT_EXIT_USAGE);
     }
@@ -269,8 +343,8 @@ void _start(int argc, char **argv)
         say_len(n);
     }
 
-    flen = slurp(path);
-    if (flen < 0) {                        /* slurp already said why */
+    flen = from_stdin ? slurp_stdin() : slurp(path);
+    if (flen < 0) {                        /* the slurp already said why */
         wc_exit(flen == -2 ? SORT_EXIT_BIG : SORT_EXIT_NOFILE);
     }
     nl = split_lines((unsigned long)flen);

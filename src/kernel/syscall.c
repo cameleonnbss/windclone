@@ -40,6 +40,7 @@
 #include "string.h"
 #include "net.h"
 #include "rtc.h"
+#include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
 
 extern void syscall_stub(void);
 
@@ -330,6 +331,18 @@ void syscall_handler(struct syscall_frame *f)
                 f->rax = (uint64_t)WC_EFAULT;
                 break;
             }
+            /* A pipeline stage's stdin is the previous stage's bytes, and they
+             * are already in the kernel: serving them here is what makes
+             * `a | b` possible without a second blocking source. The copy is
+             * bounded by what the shell still holds and reports 0 at its end,
+             * which is the same end-of-file a file descriptor gives, so a
+             * program's read loop terminates without knowing about pipes at
+             * all. Outside a pipeline `shell_pipe_bound()` is 0 and this is
+             * exactly the keyboard path it always was. */
+            if (shell_pipe_bound()) {
+                f->rax = shell_pipe_read((void *)(uintptr_t)f->rsi, rn);
+                break;
+            }
             proc_input_read(f, f->rsi, rn);
             break;
         }
@@ -382,6 +395,13 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_RTC:
         f->rax = (uint64_t)sys_rtc(f->rdi);
+        break;
+
+    case SYS_STDIN:
+        /* "Is my stdin a pipe?" — asked before a program decides whether to
+         * read fd 0 at all. See wcabi.h: at a prompt the honest answer is 0 and
+         * a program that read anyway would sleep until a key it cannot end. */
+        f->rax = (uint64_t)(shell_pipe_bound() ? 1 : 0);
         break;
 
     case SYS_SCHED_YIELD:

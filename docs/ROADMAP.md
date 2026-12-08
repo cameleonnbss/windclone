@@ -1545,9 +1545,9 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       `:labels` (v0.1.56). `bat <NAME>`
       runs `/tmp/NAME.BAT` line by line; each of these rungs is proven by a typed
       line, a scripted line, and a byte-for-byte serial transcript.
-- [ ] the rest of cmd's grammar: `|` pipes, multi-line `( … ) ELSE ( … )`
-      blocks, `DEFINED`, `CALL`, and `<`/`2>`/mid-line redirection. Each is a
-      parser of its own, not a keyword.
+- [ ] the rest of cmd's grammar: multi-line `( … ) ELSE ( … )` blocks,
+      `DEFINED`, `CALL`, and `<`/`2>`/mid-line redirection. Each is a parser of
+      its own, not a keyword. (`|` landed in v0.1.61, below.)
 - [x] **`>` and `>>` — output into a file** (v0.1.60). One operator at the end
       of the line: `>` creates/truncates, `>>` appends, on the prompt and in a
       batch line. Built-ins write their `put_line()` text into the file; a /bin
@@ -1559,9 +1559,23 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       the descriptor, and nine cycles all land on fd 3 and release it. Refused
       by name: missing path, empty command, path with a space, two redirects,
       and a read-only archive target. Not here: `<`, `2>`, `|`, mid-line
-      operators, stderr as a separate stream, and a way for `save` to write a
-      literal `>` into a script (the batch path is implemented but only the
-      prompt path is proven).
+      operators, stderr as a separate stream,       and a way for `save` to write a literal `>` into a script (the batch path
+      is implemented but only the prompt path is proven).
+- [x] **`|` — a pipeline, and an stdin a program can read** (v0.1.61). Up to
+      three stages of plain commands; `dir | find HELLO.C` keeps `dir`'s bytes
+      and hands them to `find` as fd 0. Two 4 KiB kernel buffers take turns, so
+      a stage never overwrites what it is reading; built-ins capture through
+      `put_line()`, programs through `console_router()`, and a stage larger than
+      the buffer is truncated with a named refusal rather than a silent tail.
+      The consumer side is real: `stdin_kind(16)` answers "is fd 0 a pipe?", so
+      `find`, `sort` and `cat` read the stream when given no file (cmd's
+      spelling) and answer with a usage line at a prompt, where a keyboard read
+      would never end. The scenario writes its own 22-byte specimen and requires
+      the carried count, `find`'s two hits and `/n` lines 2 and 4, `sort`'s
+      Python-computed order, `cat -`'s exact bytes, a three-stage pipeline whose
+      tail redirect is read back, and the two refusals by name. Honest scope:
+      sequenced rather than concurrent (one CPU, and a producer that never ends
+      cannot be paired with a consumer), no `2>`/`<`, no `||`/`&&`.
 - [ ] the rest of the verbs a person types: `TYPE`, `CD`, `MKDIR`, `MOVE`
 - [ ] a small Python-language interpreter (`/bin/python`) for pure-Python
       programs — the honest answer to "Python scripts run here". Not CPython:

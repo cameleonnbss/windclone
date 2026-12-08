@@ -163,6 +163,65 @@ static void print_line(unsigned ln, unsigned start, unsigned len)
     say_len(m);
 }
 
+/* Read the pipeline's whole output into buf, under the same ceiling and with
+ * the same honest refusals as slurp(). This is the half that makes `a | find
+ * x` a search instead of a usage error: cmd's find reads standard input when
+ * it is given no file, and here that input is the bytes the previous stage
+ * produced. `path` is set to "-" so the header line names the source; the
+ * shell only binds stdin when it really is a pipe, which is why this is never
+ * reached at a prompt where read(0) would wait for a key. */
+static long slurp_stdin(void)
+{
+    unsigned long len = 0;
+
+    path[0] = '-';
+    path[1] = '\0';
+    for (;;) {
+        unsigned long room = FIND_MAX - len;
+        long got;
+
+        if (room == 0) {
+            unsigned long extra = 0;
+            long more = wc_read(STDIN_FILENO, chunk, FIND_CHUNK);
+
+            while (more > 0) {
+                extra += (unsigned long)more;
+                more = wc_read(STDIN_FILENO, chunk, FIND_CHUNK);
+            }
+            if (more < 0) {
+                unsigned n = wc_app_str(line, 0, "find: read failed on stdin, error ");
+                n = wc_app_signed(line, n, more);
+                say_pid(n);
+                return -1;
+            }
+            if (extra == 0)
+                break;                    /* exactly FIND_MAX, which fits */
+            {
+                unsigned n = wc_app_str(line, 0, "find: too big, ");
+                n = wc_app_dec(line, n, FIND_MAX + extra);
+                n = wc_app_str(line, n, " bytes on stdin");
+                say_pid(n);
+            }
+            return -2;
+        }
+        if (room > FIND_CHUNK)
+            room = FIND_CHUNK;
+        got = wc_read(STDIN_FILENO, chunk, room);
+        if (got < 0) {
+            unsigned n = wc_app_str(line, 0, "find: read failed on stdin, error ");
+            n = wc_app_signed(line, n, got);
+            say_pid(n);
+            return -1;
+        }
+        if (got == 0)
+            break;
+        for (long i = 0; i < got; i++)
+            buf[len + (unsigned long)i] = chunk[i];
+        len += (unsigned long)got;
+    }
+    return (long)len;
+}
+
 /* Read `p` whole into buf. Returns the length, -1 unopenable/unreadable (with
  * the failing path and error said), -2 bigger than FIND_MAX (with the real
  * size said). */
@@ -301,10 +360,14 @@ void _start(int argc, char **argv)
         i++;
     }
 
-    /* Need a pattern AND at least one file: argv[i] is the pattern, argv[i+1]
-     * the first file. Anything less is a wrong command line. */
-    if (i + 1 >= argc) {
-        say("find: usage find [/i] [/n] [/v] chaine fichier...");
+    /* A pattern is required; a file is not. cmd's find reads standard input
+     * when it is given none, and `a | find x` is exactly that - but only when
+     * stdin really is a pipe, because at a prompt read(0) waits for a key that
+     * no end-of-file will follow. wc_stdin_piped() is the kernel's answer to
+     * that question, so this program refuses with a usage line instead of
+     * hanging where nothing more can arrive. */
+    if (i >= argc) {
+        say("find: usage find [/i] [/n] [/v] chaine [fichier|-]...");
         wc_exit(FIND_EXIT_USAGE);
     }
 
@@ -319,9 +382,41 @@ void _start(int argc, char **argv)
     }
     i++;                                   /* first file argument */
 
+    /* No file at all: search the pipe when there is one, refuse when there is
+     * not. This is the shape cmd gives `find x`, kept honest by the check. */
+    if (i >= argc) {
+        long len;
+
+        if (!wc_stdin_piped()) {
+            /* Both lines matter. The usage line is the answer to a command line
+             * a prompt cannot honour, and the second says *why* - at this
+             * keyboard there is no end-of-file, so reading fd 0 would sleep
+             * forever. cmd would read stdin here; pretending to and hanging is
+             * the one failure mode a refusal exists to prevent. */
+            say("find: usage find [/i] [/n] [/v] chaine [fichier|-]...");
+            say("find: no file, and stdin here is the keyboard - give a path");
+            wc_exit(FIND_EXIT_USAGE);
+        }
+        len = slurp_stdin();
+        if (len < 0)
+            wc_exit(FIND_EXIT_NOFILE);
+        total += scan_one((unsigned long)len);
+    }
+
     for (; i < argc; i++) {
         long len;
 
+        if (argv[i][0] == '-' && argv[i][1] == '\0') {
+            if (!wc_stdin_piped()) {
+                say("find: - is stdin, and stdin here is the keyboard");
+                wc_exit(FIND_EXIT_USAGE);
+            }
+            len = slurp_stdin();
+            if (len < 0)
+                wc_exit(FIND_EXIT_NOFILE);
+            total += scan_one((unsigned long)len);
+            continue;
+        }
         if (!valid_path(argv[i])) {
             say("find: a path is absolute, letters digits _ . / - only, no ..");
             wc_exit(FIND_EXIT_USAGE);
