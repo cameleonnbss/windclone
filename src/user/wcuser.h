@@ -211,4 +211,9 @@ static inline long wc_stdin_piped(void)
  * arrays and not pointers. */
 #define wc_puts(s) wc_write(STDOUT_FILENO, (s), sizeof(s) - 1)
 
+/* The same literal, on the error stream. Since v0.1.64 the kernel keeps fd 1
+ * and fd 2 apart, so a program that reports a problem on stderr can be
+ * redirected on its own (`cat nope 2> err`) while its output stays on screen. */
+#define wc_eputs(s) wc_write(STDERR_FILENO, (s), sizeof(s) - 1)
+
 #endif

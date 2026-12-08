@@ -30,9 +30,13 @@ static int cat_fd(long fd, const char *path)
         if (n == 0)
             break;                /* clean end of file */
         if (n < 0) {
-            wc_puts("[cat] read failed on ");
+            /* The whole line, on stderr: a message whose name went to a
+             * different stream than its words is a message the redirect splits
+             * in half, and `2>` would save " /tmp/x" with no idea what it
+             * belongs to. */
+            wc_eputs("[cat] read failed on ");
             wc_write(STDERR_FILENO, path, wc_strlen(path));
-            wc_puts("\n");
+            wc_eputs("\n");
             return 1;
         }
         wc_write(STDOUT_FILENO, buf, (unsigned long)n);
@@ -47,9 +51,9 @@ static int cat_one(const char *path)
     int r;
 
     if (fd < 0) {
-        wc_puts("[cat] cannot open ");
+        wc_eputs("[cat] cannot open ");
         wc_write(STDERR_FILENO, path, wc_strlen(path));
-        wc_puts("\n");
+        wc_eputs("\n");
         return 1;
     }
     r = cat_fd(fd, path);

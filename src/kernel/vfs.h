@@ -130,7 +130,10 @@ int64_t vfs_dirent(uint64_t index, struct wc_dirent *out);
 /* Where a program's write(1)/write(2) lands when there is something on the
  * screen that wants it. Serial always gets every byte — it is what CI greps —
  * and the sink is what a human sees. NULL restores the VGA text console. */
-typedef void (*vfs_sink_fn)(const char *data, uint64_t len);
+/* `fd` is the stream the bytes came from: 1 for stdout, 2 for stderr. A sink
+ * that ignores it treats the two alike, which is what every sink did before
+ * `2>` existed; the shell's router uses it to send stderr somewhere else. */
+typedef void (*vfs_sink_fn)(int fd, const char *data, uint64_t len);
 void vfs_set_console_sink(vfs_sink_fn fn);
 
 /* Live descriptors, for the boot report and for leaking tests. */

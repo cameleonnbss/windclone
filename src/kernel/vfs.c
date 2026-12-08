@@ -229,11 +229,15 @@ int64_t vfs_read(int fd, void *buf, uint64_t len)
  * shell registers a sink and program output lands in its scrollback. The
  * serial port never stops receiving anything, or every CI grep would depend
  * on a window manager that has nothing to do with files. */
-static void console_write(const void *buf, uint64_t len)
+static void console_write(int fd, const void *buf, uint64_t len)
 {
     serial_write_len((const char *)buf, (size_t)len);
     if (console_sink != NULL) {
-        console_sink((const char *)buf, len);
+        /* The descriptor travels with the bytes since v0.1.64: fd 1 and fd 2
+         * are two streams now, and only the sink can decide where each one
+         * belongs. Before this the sink could not tell them apart, which is
+         * why `2>` could only be refused. */
+        console_sink(fd, (const char *)buf, len);
         return;
     }
     if (vga_available())
@@ -298,7 +302,7 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
     if (fd == STDOUT_FILENO || fd == STDERR_FILENO) {
         if (buf == NULL)
             return WC_EFAULT;
-        console_write(buf, len);
+        console_write(fd, buf, len);
         return (int64_t)len;
     }
 

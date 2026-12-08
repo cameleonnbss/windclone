@@ -1225,6 +1225,38 @@ On boot the kernel:
    spaces), 4 KiB per file with an announced truncation, and a second `<` while
    a program still owns the first is refused rather than queued.
 
+67. **`2>` and `2>&1` — two streams at last (v0.1.64)**. Until this release the
+   kernel had one sink: `vfs_write()` sent fd 1 and fd 2 to the same place, and
+   the shell could only refuse `2>` by name. Now the descriptor travels with
+   the bytes (`vfs_sink_fn` takes the `fd`), the router sends fd 2 to its own
+   file when one was opened, and `cmd > out 2> err` points the two ends at
+   different files while `cmd > out 2>&1` merges them into one. Both operators
+   may appear on one line in either order, parsed by the same word-based
+   stripper that handles `<`: each step removes one operator and its word and
+   leaves the rest for the next step, so `sort < in > out 2> err` is three
+   redirections and one command.
+
+   Three details decide whether the two streams are real or decoration.
+   **Without the merge, stderr must stay out of stdout's file**: `cat nope >
+   out` leaves the error on screen and `out` at zero bytes, and that — not the
+   presence of a `2>` row in the log — is the property a one-sink shell cannot
+   have. **`2>&1` is a flag, not a second descriptor**: the slot records
+   `err_to_out` and the router lets fd 2 fall through the stdout path, so one
+   close at reap covers both and a merged error lands wherever stdout went
+   (a file, a pipe capture, or a window). **A stderr file belongs to the slot
+   and closes on its own**: a program with only `2>` keeps its window, so the
+   pump gives the error descriptor back separately and logs the pid, the code
+   and the bytes that actually reached the file — a separate counter from the
+   painted bytes, because with stderr in a file the two numbers differ.
+
+   `cat` is the first program to write its whole error line to fd 2 (name and
+   text on the same stream, so a redirect cannot save half a message). The
+   evidence is Python's length of that message compared against the kernel's
+   own byte rows and against `type /tmp/err.txt`: 32 bytes for `[cat] cannot
+   open /tmp/nope.txt`, the same 32 through `2>&1` into stdout's file, and zero
+   in the file when the merge is absent. `2>>` is refused by name (this VFS has
+   no append), as are two stderr operators on one line and a missing path.
+
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently
 triple-faulting.

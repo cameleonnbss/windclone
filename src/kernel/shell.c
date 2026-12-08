@@ -350,6 +350,11 @@ static void surf_draw(const struct surface *s, int x, int y)
  * eight-slot VFS table. */
 #define REDIR_PATH_MAX 64
 static int redir_fd = -1;          /* file taking stdout, -1 = the terminal */
+/* The second stream (v0.1.64). cmd's `2>` names the file an error goes to and
+ * `2>&1` says "the error goes where the output goes"; before this release the
+ * shell had one sink, so `2>` was refused by name rather than pretended. */
+static int redir_err_fd = -1;      /* file taking stderr, -1 = not redirected */
+static int redir_err_follow;       /* 1 = 2>&1: stderr follows stdout         */
 
 static void redir_write(const char *s, uint64_t n)
 {
@@ -484,45 +489,51 @@ static int redir_refused(const char *why, const char *detail)
     return -1;
 }
 
-/* Strip one trailing `>`/`>>` and its path from `line`, opening the target.
- * Returns 1 when a redirect is active (redir_fd set), 0 when the line has none,
- * -1 when it was refused. On success `line` holds the command alone and `*len`
- * its new length, so the dispatcher that follows cannot see the operator. */
-static int redir_begin(char *line, int *len)
+/* One operator, taken out of the line: `>`, `>>`, `2>`, `2>&1`. Returns 1 when
+ * one was applied, 0 when the line has none, -1 when it was refused. On success
+ * `line` holds the command alone and `*len` its new length, so the dispatcher
+ * that follows cannot see the operator.
+ *
+ * Word-based since v0.1.63, which is what lets `sort < in > out` and
+ * `cmd > out 2> err` mean both ends: only the operator and its one word are
+ * removed, and the rest of the line is left for the next parse. */
+static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
 {
-    int pos = -1, tok = 0;
+    int pos = -1, opstart = 0, tok = 1, is_err = 0;
 
     for (int i = 0; i < *len; i++) {
         if (line[i] != '>')
             continue;
-        if (pos >= 0)
-            return redir_refused("one redirect per line", NULL);
+        /* A standalone `2` immediately before the operator is cmd's stderr
+         * spelling. `a2> b` (a name ending in 2) stays stdout, which is the
+         * reason the test is the character *before* it, not a substring. */
+        if (i > 0 && line[i - 1] == '2' && (i == 1 || line[i - 2] == ' ')) {
+            is_err = 1;
+            opstart = i - 1;
+        } else {
+            opstart = i;
+        }
         pos = i;
         if (i + 1 < *len && line[i + 1] == '>') {
             tok = 2;
             i++;
-        } else {
-            tok = 1;
         }
+        break;
     }
     if (pos < 0)
         return 0;
 
-    /* `2>` is stderr redirection in cmd, and this shell has one output sink.
-     * Refusing it by name is better than reading the `2` as an argument and
-     * quietly writing stdout to the file, which is the wrong descriptor and a
-     * script that looks like it worked. Standalone `2` before the `>`, the way
-     * cmd spells it. */
-    if (pos > 0 && line[pos - 1] == '2' &&
-        (pos == 1 || line[pos - 2] == ' '))
-        return redir_refused("2> is not supported", NULL);
+    if (is_err && *err_seen)
+        return redir_refused("one stderr redirect per line", NULL);
+    if (!is_err && *out_seen)
+        return redir_refused("one redirect per line", NULL);
 
     int p = pos + tok;
     while (p < *len && line[p] == ' ')
         p++;
-    int end = *len;
-    while (end > p && line[end - 1] == ' ')
-        end--;
+    int end = p;
+    while (end < *len && line[end] != ' ')
+        end++;
     if (end == p)
         return redir_refused("missing path", NULL);
     if (end - p >= REDIR_PATH_MAX)
@@ -530,18 +541,63 @@ static int redir_begin(char *line, int *len)
 
     char path[REDIR_PATH_MAX];
     int plen = 0;
-    for (int i = p; i < end; i++) {
-        if (line[i] == ' ')
-            return redir_refused("path contains a space", NULL);
+    for (int i = p; i < end; i++)
         path[plen++] = line[i];
-    }
     path[plen] = '\0';
 
-    int clen = pos;
+    int clen = opstart;
     while (clen > 0 && line[clen - 1] == ' ')
         clen--;
     if (clen == 0)
         return redir_refused("no command", NULL);
+
+    /* Remove the operator and its word, closing the gap. */
+    int tail = end;
+    while (tail < *len && line[tail] == ' ')
+        tail++;
+    int newlen = 0;
+    for (int i = 0; i < clen; i++)
+        line[newlen++] = line[i];
+    /* One space where the operator was, and only when both halves survive:
+     * without it `cmd > out 2>&1` became `cmd2>&1`, and the second operator's
+     * `2` glued itself to the previous word and read as stdout once more. */
+    if (newlen > 0 && tail < *len)
+        line[newlen++] = ' ';
+    for (int i = tail; i < *len; i++)
+        line[newlen++] = line[i];
+    line[newlen] = '\0';
+    *len = newlen;
+
+    if (is_err) {
+        /* `2>&1` names the other stream instead of a file. */
+        if (tok == 1 && path[0] == '&' && path[1] == '1' && path[2] == '\0') {
+            redir_err_follow = 1;
+            *err_seen = 1;
+            serial_write("shell: redirect '2>&1' -> stdout\n");
+            return 1;
+        }
+        if (tok == 2)
+            return redir_refused("2>> is not supported", NULL);
+        int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0) {
+            serial_write("shell: stderr redirect refused - cannot open '");
+            serial_write(path);
+            serial_write("' (");
+            serial_write_signed((int)fd);
+            serial_write(")\n");
+            put_line("STDERR: FICHIER REFUSE.");
+            shell_set_errorlevel(1);
+            return -1;
+        }
+        redir_err_fd = (int)fd;
+        *err_seen = 1;
+        serial_write("shell: redirect '2>' -> ");
+        serial_write(path);
+        serial_write(" fd ");
+        serial_write_dec((uint64_t)fd);
+        serial_write("\n");
+        return 1;
+    }
 
     uint64_t flags = WC_O_WRONLY | WC_O_CREAT;
     if (tok == 2)
@@ -570,9 +626,8 @@ static int redir_begin(char *line, int *len)
             ;
     }
 
-    line[clen] = '\0';
-    *len = clen;
     redir_fd = (int)fd;
+    *out_seen = 1;
 
     serial_write("shell: redirect '");
     serial_write(tok == 2 ? ">>" : ">");
@@ -584,19 +639,46 @@ static int redir_begin(char *line, int *len)
     return 1;
 }
 
+/* Every operator on the line: one stdout, one stderr (cmd's own limit), in any
+ * order, plus `2>&1`. A third of either kind is refused by name. */
+static int redir_begin(char *line, int *len)
+{
+    int out_seen = 0, err_seen = 0, used = 0;
+
+
+    for (int guard = 0; guard < 3; guard++) {
+        int r = redir_step(line, len, &out_seen, &err_seen);
+        if (r < 0)
+            return -1;
+        if (r == 0)
+            break;
+        used = 1;
+    }
+    return used;
+}
+
 /* Restore the terminal. A program that took the descriptor set redir_fd to -1
  * on its way out (the slot owns it then), so this closes only what is still
  * ours - the built-in path and every refusal. */
 static void redir_end(void)
 {
-    if (redir_fd < 0)
-        return;
-    int fd = redir_fd;
-    redir_fd = -1;
-    (void)vfs_close(fd);
-    serial_write("shell: redirect closed fd ");
-    serial_write_dec((uint64_t)fd);
-    serial_write("\n");
+    if (redir_fd >= 0) {
+        int fd = redir_fd;
+        redir_fd = -1;
+        (void)vfs_close(fd);
+        serial_write("shell: redirect closed fd ");
+        serial_write_dec((uint64_t)fd);
+        serial_write("\n");
+    }
+    if (redir_err_fd >= 0) {
+        int fd = redir_err_fd;
+        redir_err_fd = -1;
+        (void)vfs_close(fd);
+        serial_write("shell: stderr redirect closed fd ");
+        serial_write_dec((uint64_t)fd);
+        serial_write("\n");
+    }
+    redir_err_follow = 0;
 }
 
 
@@ -1024,6 +1106,10 @@ struct program {
     int      pid;
     int      exit_code;
     uint64_t bytes;          /* output routed to this window (the claim) */
+    uint64_t out_bytes;      /* bytes that really reached out_fd. Separate from
+                              * `bytes` since stderr can keep a window while
+                              * stdout is redirected: the close row must count
+                              * what the file holds, not what was painted. */
     int      routed_logged;  /* emit "wm: routed output" only once       */
     int      screen_logged;  /* emit "wm: screen cleared" only once. A program
                               * that repaints says it every keystroke, and a log
@@ -1040,6 +1126,13 @@ struct program {
                               * frame, and the fact worth testing is that a whole
                               * RGB24 record was received and can be blitted.    */
     int      out_fd;         /* redirect target for write(1), -1 = window/term  */
+    /* stderr, since v0.1.64: its own file, or stdout's sink when `2>&1`
+     * merged them. `err_to_out` without a file is the merge case and lands
+     * where write(1) would have gone. */
+    int      err_fd;         /* redirect target for write(2), -1 = console   */
+    int      err_to_out;     /* 1 = 2>&1: stderr follows stdout             */
+    int      err_logged;     /* emit "wm: stderr redirected" once           */
+    uint64_t err_bytes;      /* bytes that went to err_fd (the claim)       */
     char     name[PROC_NAME_MAX];
     struct surface s;
 };
@@ -1198,34 +1291,14 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
  * boot demo, or an un-launched child, they go to the terminal instead. The
  * serial port has already received every byte before this is ever reached (see
  * vfs.c), so routing changes only what a human sees, never what CI greps. */
-static void console_router(const char *data, uint64_t len)
+/* Paint a program's bytes into its own window: the routed-output row (once),
+ * the byte count, the one-shot rows for a clear/colour/image, and the surface
+ * write itself. Split out of console_router() when stderr arrived, because
+ * "stderr with no file of its own" means exactly this and a second copy of the
+ * block would be two answers about where a window's text goes. */
+static void program_paint(struct program *pr, const char *data, uint64_t len)
 {
-    /* A pipeline stage's stdout is kept, not painted: whichever buffer is the
-     * current capture owns every byte until the stage returns. Checked before
-     * the window lookup on purpose - a stage has no window, and this is the
-     * only thing that decides where its text goes. */
-    if (pipe_capture) {
-        pipe_append(data, len);
-        return;
-    }
-
-    struct program *pr = program_for_pid(proc_current_pid());
-    if (pr != NULL) {
-        /* A redirected program has no surface to paint: its write(1) bytes go
-         * into the file the shell opened, and the serial port already received
-         * them from vfs_write(1) before this sink was called, so CI still sees
-         * that the program really ran. */
-        if (pr->out_fd >= 0) {
-            pr->bytes += len;
-            if (!pr->routed_logged) {
-                pr->routed_logged = 1;
-                serial_write("wm: redirected output pid ");
-                serial_write_dec((uint64_t)pr->pid);
-                serial_write("\n");
-            }
-            (void)vfs_write(pr->out_fd, data, len);
-            return;
-        }
+    {
         if (!pr->routed_logged) {
             pr->routed_logged = 1;
             serial_write("wm: routed output pid ");
@@ -1270,6 +1343,71 @@ static void console_router(const char *data, uint64_t len)
             serial_write_dec((uint64_t)pr->pid);
             serial_write("\n");
         }
+    }
+}
+
+static void console_router(int fd, const char *data, uint64_t len)
+{
+    struct program *pr = program_for_pid(proc_current_pid());
+
+    /* --- stderr, and where it goes (v0.1.64) -----------------------------
+     * Three answers, in cmd's order: its own file if `2>` named one; stdout's
+     * sink if `2>&1` merged the streams; otherwise the console the program is
+     * attached to. That last word matters - "the console", not "stdout's
+     * file": `cat nope > out` must leave the error on the screen and the file
+     * empty, or the two streams are one stream with extra steps. */
+    if (fd == STDERR_FILENO) {
+        if (pr != NULL && pr->err_fd >= 0) {
+            pr->err_bytes += len;
+            if (!pr->err_logged) {
+                pr->err_logged = 1;
+                serial_write("wm: stderr redirected pid ");
+                serial_write_dec((uint64_t)pr->pid);
+                serial_write("\n");
+            }
+            (void)vfs_write(pr->err_fd, data, len);
+            return;
+        }
+        if (pr == NULL && redir_err_fd >= 0) {
+            (void)vfs_write(redir_err_fd, data, len);
+            return;
+        }
+        if (!(pr != NULL ? pr->err_to_out : redir_err_follow)) {
+            if (pr != NULL)
+                program_paint(pr, data, len);
+            else
+                surf_write(&term, data, len);
+            return;
+        }
+        /* merged: fall through and be handled exactly as stdout would be. */
+    }
+
+    /* A pipeline stage's stdout is kept, not painted: whichever buffer is the
+     * current capture owns every byte until the stage returns. Checked before
+     * the window lookup on purpose - a stage has no window, and this is the
+     * only thing that decides where its text goes. */
+    if (pipe_capture) {
+        pipe_append(data, len);
+        return;
+    }
+
+    if (pr != NULL) {
+        /* A redirected program has no surface to paint: its write(1) bytes go
+         * into the file the shell opened, and the serial port already received
+         * them from vfs_write(1) before this sink was called, so CI still sees
+         * that the program really ran. */
+        if (pr->out_fd >= 0) {
+            pr->out_bytes += len;
+            if (!pr->routed_logged) {
+                pr->routed_logged = 1;
+                serial_write("wm: redirected output pid ");
+                serial_write_dec((uint64_t)pr->pid);
+                serial_write("\n");
+            }
+            (void)vfs_write(pr->out_fd, data, len);
+            return;
+        }
+        program_paint(pr, data, len);
         return;
     }
     /* The last stage of `a | b > file` has no window slot (it was never given
@@ -1297,6 +1435,21 @@ static void shell_program_redirect(int slot, int fd)
         prog[slot].out_fd = fd;
 }
 
+/* The stderr half of the same handover. A program with only `2>` keeps its
+ * window (stdout is still the screen); a program with both has neither, and
+ * the two descriptors are closed by the pump when it is reaped. */
+static void shell_program_redirect_err(int slot, int fd)
+{
+    if (slot >= 0 && slot < SHELL_PROG_MAX)
+        prog[slot].err_fd = fd;
+}
+
+static void shell_program_merge_stderr(int slot)
+{
+    if (slot >= 0 && slot < SHELL_PROG_MAX)
+        prog[slot].err_to_out = 1;
+}
+
 int shell_program_open(const char *name, int pid)
 {
     for (int i = 0; i < SHELL_PROG_MAX; i++) {
@@ -1309,11 +1462,16 @@ int shell_program_open(const char *name, int pid)
         pr->pid = pid;
         pr->exit_code = 0;
         pr->bytes = 0;
+        pr->out_bytes = 0;
         pr->routed_logged = 0;
         pr->screen_logged = 0;
         pr->color_logged = 0;
         pr->image_logged = 0;
         pr->out_fd = -1;
+        pr->err_fd = -1;
+        pr->err_to_out = 0;
+        pr->err_logged = 0;
+        pr->err_bytes = 0;
         int n = 0;
         for (; name[n] != '\0' && n + 1 < PROC_NAME_MAX; n++)
             pr->name[n] = name[n];
@@ -1358,6 +1516,25 @@ void shell_program_pump(void)
         if (proc_exit_status(pr->pid, &code) == 0)
             pr->exit_code = code;
 
+        /* A stderr file closes on its own: a program can keep its window (only
+         * `2>` was redirected) and the error file still has to be given back.
+         * The row names the fd, the pid, the code and the bytes that reached
+         * it, which is the claim a test can check without trusting the file. */
+        if (pr->err_fd >= 0) {
+            int efd = pr->err_fd;
+            pr->err_fd = -1;
+            (void)vfs_close(efd);
+            serial_write("shell: stderr redirect closed fd ");
+            serial_write_dec((uint64_t)efd);
+            serial_write(" pid ");
+            serial_write_dec((uint64_t)pr->pid);
+            serial_write(" code ");
+            serial_write_signed(pr->exit_code);
+            serial_write(" bytes ");
+            serial_write_dec(pr->err_bytes);
+            serial_write("\n");
+        }
+
         /* A redirected program has no window to leave open, so its descriptor
          * is closed and its slot freed here. The row carries the fd, the pid,
          * the code and the bytes: proof that the file was written and that the
@@ -1373,7 +1550,7 @@ void shell_program_pump(void)
             serial_write(" code ");
             serial_write_signed(pr->exit_code);
             serial_write(" bytes ");
-            serial_write_dec(pr->bytes);
+            serial_write_dec(pr->out_bytes);
             serial_write("\n");
             shell_program_close(i);
             continue;
@@ -1638,6 +1815,22 @@ static int launch(int argc, const char *const *argv,
         serial_write(argv[0]);
         serial_write("' output to terminal\n");
     }
+
+    /* stderr follows the same handover, and `2>&1` is a flag rather than a
+     * duplicated descriptor: the router sends fd 2 down the stdout path when
+     * it sees err_to_out, so one close at reap covers both. When there is no
+     * slot the shell keeps the descriptor and redir_end() closes it. */
+    if (slot >= 0 && redir_err_fd >= 0) {
+        shell_program_redirect_err(slot, redir_err_fd);
+        serial_write("shell: stderr redirect handed to pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write(" fd ");
+        serial_write_dec((uint64_t)redir_err_fd);
+        serial_write("\n");
+        redir_err_fd = -1;
+    }
+    if (slot >= 0 && redir_err_follow)
+        shell_program_merge_stderr(slot);
 
     serial_write("shell: ");
     serial_write(argv[0]);

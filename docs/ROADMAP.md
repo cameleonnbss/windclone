@@ -1605,6 +1605,28 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       - Honest scope: one input per line, the path is one word (no quoting), a
         4 KiB cap with an announced truncation, and a second `<` while a
         program still owns the first is refused rather than queued.
+- [x] **`2>` and `2>&1` — stderr as its own stream (v0.1.64).** The kernel had
+      one sink and both descriptors landed in it, which is why `2>` was refused
+      by name instead of faked. `vfs_sink_fn` now carries the `fd`, so the
+      shell's router can send fd 2 to a file of its own, or - with `2>&1` - let
+      it fall through the stdout path into whatever stdout went to.
+      - **Separation is the property, not the syntax.** `cat nope > out` must
+        leave the error on screen and `out` at zero bytes; the test reads the
+        kernel's own byte count for stdout's file and then the file itself
+        through `type`, and runs the same command with `2>&1` to see the same
+        32 bytes arrive when the merge is asked for.
+      - **Both operators, in either order.** `redir_step()` removes one
+        operator and its word per pass, so `> out 2> err`, `2> err > out` and
+        `>> log 2>&1` are each one command with two redirections. Joining the
+        halves without a space was the first bug: `cmd > out 2>&1` became
+        `cmd2>&1` and the second operator read as stdout again.
+      - **The stderr file closes on its own.** A program with only `2>` keeps
+        its window, so the pump releases the error descriptor separately, and
+        the close row counts bytes that reached the file rather than bytes
+        painted - two counters, because now they can differ.
+      - Honest scope: one stdout and one stderr operator per line, no `2>>`
+        (no append in this VFS), no other descriptor numbers, and a pipe's
+        stages share the terminal for stderr unless `2>` names a file.
 - [x] **the arrow keys reach the wire (v0.1.62).** The oldest gap in the input
       path: an arrow arrives as `E0` plus a second make code, and the decoder
       used to swallow both. `kb_extended()` now spells them the way a terminal

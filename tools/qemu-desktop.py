@@ -298,7 +298,10 @@ KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           "!": "shift-1",
           # v0.1.63: the input redirect operator, the same shifted-comma chord
           # the kernel decodes as map_shift[0x33] = '<'.
-          "<": "shift-comma"}
+          "<": "shift-comma",
+          # v0.1.64: `2>&1`, whose '&' is map_shift[0x08] in the kernel's table
+          # and the shift-7 chord in QEMU's own spelling.
+          "&": "shift-7"}
 # Key names the *human* monitor has been proved to deliver: the letters and
 # digits every scenario has always typed, plus the unshifted spellings KEYMAP
 # maps to. Anything else goes through QMP, because `sendkey` accepts an unknown
@@ -943,8 +946,12 @@ def scenario_actions(sc, mon, W, H):
         run("echo x >", r"shell: redirect refused - missing path")
         run("echo a > /tmp/x > /tmp/y",
             r"shell: redirect refused - one redirect per line")
-        run("echo x 2> /tmp/e",
-            r"shell: redirect refused - 2> is not supported")
+        # `2>` used to be refused here by name; since v0.1.64 it is a real
+        # stderr redirect, and the file it names exists and is empty because a
+        # built-in writes nothing to fd 2 (the full behaviour is the `stderr`
+        # scenario; this line keeps the old scenario honest about the change).
+        run("echo x 2> /tmp/e", r"shell: redirect '2>' -> /tmp/e fd \d+")
+        run("type /tmp/e", r"shell: type /tmp/e \(0 bytes\)")
 
         # Repeated open/close cycles on one name (the store has eight file
         # slots, so new names would exhaust it, not the descriptor table).
@@ -1763,6 +1770,76 @@ def scenario_actions(sc, mon, W, H):
                 ("cat << x", r"shell: input refused - << is not supported"),
                 ("type /tmp/p1.bat | sort < /tmp/p1.bat",
                  r"shell: input refused - input redirect after a pipe")):
+            mark = len(read_log())
+            mon.type_text(typed + "\n")
+            wait_serial_after(mark, want)
+    elif sc == "stderr":
+        # v0.1.64: cmd's `2>` and `2>&1`. The error text is computed here, so the
+        # byte counts the kernel reports can be compared with Python's length of
+        # the very message cat should have written - and the file is read back
+        # with `type`, so "it went to the file" is a claim about bytes on disk,
+        # not about a log line.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        err = b"[cat] cannot open /tmp/nope.txt\n"
+
+        # 1. stderr into its own file; stdout keeps the window. The pump's own
+        #    row carries the exit code and how many bytes reached the file.
+        mark = len(read_log())
+        mon.type_text("cat /tmp/nope.txt 2> /tmp/err.txt\n")
+        m, _ = wait_serial_after(mark, r"wm: stderr redirected pid \d+")
+        m, mm = wait_serial_after(
+            m, r"shell: stderr redirect closed fd \d+ pid \d+ code 1 bytes (\d+)")
+        if int(mm.group(1)) != len(err):
+            raise SystemExit("stderr file got %s bytes, want %d"
+                             % (mm.group(1), len(err)))
+        mark = len(read_log())
+        mon.type_text("type /tmp/err.txt\n")
+        m, mm = wait_serial_after(mark, r"shell: type /tmp/err\.txt \((\d+) bytes\)")
+        if int(mm.group(1)) != len(err):
+            raise SystemExit("the stderr file holds %s bytes, want %d"
+                             % (mm.group(1), len(err)))
+        wait_serial_after(m, r"\[cat\] cannot open /tmp/nope\.txt")
+
+        # 2. `2>&1`: the error goes where stdout goes - into the same file.
+        mark = len(read_log())
+        mon.type_text("cat /tmp/nope.txt > /tmp/out.txt 2>&1\n")
+        wait_serial_after(mark, r"shell: redirect '2>&1' -> stdout")
+        wait_serial_after(mark, r"shell: redirect closed fd \d+ pid \d+ code 1 bytes \d+")
+        mark = len(read_log())
+        mon.type_text("type /tmp/out.txt\n")
+        m, mm = wait_serial_after(mark, r"shell: type /tmp/out\.txt \((\d+) bytes\)")
+        if int(mm.group(1)) != len(err):
+            raise SystemExit("2>&1 left %s bytes in the file, want %d"
+                             % (mm.group(1), len(err)))
+
+        # 3. The other half of that claim: WITHOUT the merge, the error stays
+        #    out of stdout's file. A shell with one sink cannot pass this.
+        mark = len(read_log())
+        mon.type_text("cat /tmp/nope.txt > /tmp/out2.txt\n")
+        # The kernel's own count of what landed in stdout's file: zero. Then the
+        # file is read back, so the claim is about bytes, not about a counter.
+        m, mm = wait_serial_after(
+            mark, r"shell: redirect closed fd \d+ pid \d+ code 1 bytes (\d+)")
+        if int(mm.group(1)) != 0:
+            raise SystemExit("stdout's file took %s bytes from stderr"
+                             % mm.group(1))
+        mark = len(read_log())
+        mon.type_text("type /tmp/out2.txt\n")
+        m, mm = wait_serial_after(mark, r"shell: type /tmp/out2\.txt \((\d+) bytes\)")
+        if int(mm.group(1)) != 0:
+            raise SystemExit("stdout's file took the error: %s bytes"
+                             % mm.group(1))
+
+        # 4. Three refusals, each named on the serial line.
+        for typed, want in (
+                ("cat x 2>", r"shell: redirect refused - missing path"),
+                ("cat x 2> /tmp/a 2> /tmp/b",
+                 r"shell: redirect refused - one stderr redirect per line"),
+                ("cat x 2>> /tmp/a",
+                 r"shell: redirect refused - 2>> is not supported")):
             mark = len(read_log())
             mon.type_text(typed + "\n")
             wait_serial_after(mark, want)
@@ -5133,6 +5210,9 @@ MARKERS = {
     # v0.1.61: cmd's `|`. The rows name the parser, the bytes carried, the
     # stage itself, and each refusal; the counts and the ordering are asserted
     # against Python's own reading of the specimen in the scenario.
+    "stderr":   ["wm: stderr redirected pid",
+                 "shell: redirect '2>&1' -> stdout",
+                 "shell: type /tmp/out2.txt (0 bytes)"],
     "redirin":  ["shell: input '<' <- /tmp/p1.bat (22 bytes)",
                  "sort: 4 lines sorted",
                  "find: 2 matches",

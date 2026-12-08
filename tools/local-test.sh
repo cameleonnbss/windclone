@@ -1145,6 +1145,15 @@ echo '==> input redirect (< file, both ends, five refusals)'
 python3 tools/qemu-desktop.py windclone.iso redirin \
     || fail '< did not feed the program, lost bytes on either end, or accepted a bad line'
 
+# v0.1.64: cmd's `2>` and `2>&1`. stderr gets its own file while stdout keeps the
+# window; `2>&1` sends both to stdout's file; and - the claim a one-sink shell
+# cannot make - a redirected stdout leaves the error out of the file. Byte counts
+# are Python's length of the message, compared with the kernel's own numbers and
+# with what `type` reads back.
+echo '==> stderr (2>, 2>&1, separation, three refusals)'
+python3 tools/qemu-desktop.py windclone.iso stderr \
+    || fail 'stderr and stdout were not two streams, or a redirect lost its bytes'
+
 echo '==> arrows (prompt caret, insert, delete, history, editor digest)'
 python3 tools/qemu-desktop.py windclone.iso arrows \
     || fail 'an arrow did not move the caret, or the history/editor used the wrong bytes'
