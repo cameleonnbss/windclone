@@ -605,7 +605,8 @@ On boot the kernel:
    needs a caret escape first so a `save script` writing a literal `%` is not
    mangled, which is the next rung), the environment caps at 8 names and 48-byte
    values shared with the batch reader, and `type` shows the store's first 512
-   bytes of a file rather than paging the whole thing.
+   bytes of a file rather than paging the whole thing *(v0.1.66 streams the
+   whole file — see item 69)*.
 
 42. **`%VAR%` now expands in a command you type at the prompt, too (v0.1.39)**.
    The last rung of the environment arc: after `set pz=bonjour`, typing
@@ -1288,6 +1289,53 @@ On boot the kernel:
    guess. Not done, deliberately: `CALL`'s doubled-percent rules, delayed
    expansion, numeric IFs and naked `(` blocks. `bat` (typed) still refuses to
    nest; `CALL` is the spelling that carries a return, and the limit is stated.
+
+69. **`file <path>` — what a `.exe` is, before anything claims to run it
+   (v0.1.66)**. The OS now opens a Windows program and reads its headers: the
+   machine (AMD64, i386, ARM64), the subsystem (console or GUI), the section
+   count, the entry RVA, the preferred image base, the image size, and the
+   imports — each DLL's name and the functions the program will ask Windows
+   for. The serial rows are English and exact; the terminal shows the French
+   summary, upper case, like the rest of this shell.
+
+   The import table is the part that makes this an inspector and not a header
+   dump. It is data inside a section, not a field in a header, so every RVA it
+   names is translated through the section table before a byte is read: the
+   shipped specimen puts `.rdata` at RVA `0x2000` and file offset `0x600`, and
+   a parser that confuses the two reads the wrong bytes. Thunks are walked to
+   the NUL terminator; an ordinal is counted but not named, because the file
+   carries no name for it. Every read is bounds-checked — a truncated file, a
+   bad `e_lfanew` or an unknown optional-header magic is a refusal, never a
+   walk off the buffer.
+
+   The evidence is arithmetic, not a screenshot. `tools/make-sample-pe.py`
+   builds the 2048-byte specimen (`/src/hello.exe`) with a DOS stub, a PE32+
+   header, two sections and two import descriptors naming three functions; the
+   `pefile` scenario parses the same file with Python's `struct` calls — DOS
+   header, COFF header, optional header, section table, descriptors, thunks and
+   `IMAGE_IMPORT_BY_NAME` names — and requires every number, DLL and function
+   the guest prints to equal what the bytes say. Four controls check the other
+   paths: the initrd's own `/bin/hello` (ELF64, entry compared with
+   `build/hello`), `sample.zip`, `logo.bmp` (width, height, depth compared with
+   the BMP header), and `/etc/motd` as text. A missing file and a missing
+   argument are the two refusals.
+
+   One real bug the suite caught on the way: adding `/src/hello.exe` to the
+   initrd made `dir`'s listing one row longer than the 511-byte buffer `type`
+   still read into, so a redirected listing read back through `type` lost its
+   last names. `type` now prints the file's size and streams the bytes in
+   256-byte reads; the truncation is gone, and the `redirect` scenario passes
+   with the larger listing. The failure was found by running the old scenario
+   against the new archive, not by inspection.
+
+   The cost, stated: this reads, it does not load. There is no relocation, no
+   import binding, no section mapping and no execution — a PE loader needs a
+   Windows-shaped kernel underneath it, which is the Wine problem and is not
+   this release. Signatures are not checked, the whole file must fit the
+   6144-byte inspection buffer, and the report names at most three DLLs with
+   three functions each while the totals count all of them. `file` is a shell
+   built-in rather than a `/bin` program because the start menu is at its
+   32-row ceiling; adding a 33rd program would hide one.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

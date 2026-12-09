@@ -577,7 +577,8 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         `IF`, `FOR`, `GOTO`, `CALL`, `ERRORLEVEL`, redirection and pipes are
         still each their own; the environment stays 8 names × 48-byte values
         shared with the batch reader; `type` prints the store's first 512 bytes
-        rather than paging a large file, and the 61-keystroke line-editor cap is
+        rather than paging a large file *(v0.1.66 streams the whole file)*, and
+        the 61-keystroke line-editor cap is
         untouched.
 
 - [x] **Prompt-time `%VAR%` expansion — a typed line expands before it runs
@@ -1633,6 +1634,44 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       - Honest scope: no `CALL` doubled-percent rules, no delayed expansion, no
         numeric IFs, no naked `(` block, and `bat` itself still refuses to
         nest — `CALL` is the spelling that carries a return.
+- [x] **`file <path>` reads a real PE, and says what it is (v0.1.66).** The
+      first question a person asks about a downloaded `.exe` is "what is this
+      and what does it need?"; this release answers it without pretending to
+      run anything. `file` reads the MS-DOS stub, the PE signature, the COFF
+      header and the optional header, then reports the machine (AMD64, i386,
+      ARM64), the subsystem (console or GUI), the section count, the entry RVA,
+      the image base, the image size, and the import table: every DLL's name and
+      the functions it expects Windows to provide.
+      - **The import table needs the section translation.** It lives in a
+        section, so each RVA is mapped through the section table before it is
+        read. The specimen puts `.rdata` at RVA `0x2000` and file offset
+        `0x600` on purpose; a parser that assumes `RVA == offset` fails the
+        test instead of showing plausible garbage.
+      - **Bounds first, answers second.** A truncated file, a bad `e_lfanew`, a
+        missing PE signature or an unknown optional-header magic is a named
+        refusal, not a read past the buffer. `pe_parse()` returns 1 for a PE it
+        read, 0 for a file that is not MZ at all, and -1 for an MZ file whose
+        PE header cannot be used.
+      - **The evidence is an independent parse.** The `pefile` scenario reads
+        the same specimen with Python's `struct` module — headers, sections,
+        import descriptors, thunks and `IMAGE_IMPORT_BY_NAME` names — and
+        requires every guest row to equal the bytes: machine, subsystem, entry,
+        base, image size, both DLLs, all three functions and the totals. The
+        controls are the initrd's ELF64 `/bin/hello` (entry compared with
+        `build/hello`), a ZIP, the BMP's width/height/depth and `/etc/motd` as
+        text; a missing name and a missing argument are the refusals.
+      - **`type` stopped truncating at 511 bytes.** The new specimen added one
+        row to `dir`, which pushed a redirected listing past the buffer `type`
+        read into; the `redirect` scenario then lost the archive's last names.
+        `type` now prints the file's size and streams it in 256-byte reads, so
+        the listing comes back whole. The regression was found by the suite,
+        not by a review.
+      - Honest scope: inspection only. No relocation, no import binding, no
+        section mapping, no execution — that is the Wine problem and is not on
+        this roadmap. No signature check, a 6144-byte inspection buffer, and at
+        most three DLLs with three function names each are printed (the totals
+        count all of them). `file` is a built-in because the start menu is at
+        its 32-row ceiling.
 - [x] **`2>` and `2>&1` — stderr as its own stream (v0.1.64).** The kernel had
       one sink and both descriptors landed in it, which is why `2>` was refused
       by name instead of faked. `vfs_sink_fn` now carries the `fd`, so the
@@ -1695,8 +1734,9 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       TLS and a stdlib depth this userland does not have (inflate landed in
       v0.1.35, so a compressed wheel can be unpacked); the sequence and why are
       in `docs/WINDOWS-VM-PLAN.md`.
-- [ ] `file <path>` reports a PE (machine, subsystem, imports) — inspection is
+- [x] `file <path>` reports a PE (machine, subsystem, imports) — inspection is
       honest; execution is the Wine problem and is not on this roadmap
+      (v0.1.66, above)
 - [ ] Images in the browser window: decode and blit a bitmap the fetched page refers to
 - [ ] USB (xHCI) pointing devices, once there is a PCIe driver stack
 - [ ] A settings app that looks embarrassingly familiar

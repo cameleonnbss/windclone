@@ -33,6 +33,7 @@
 #include "desktop.h"
 #include "net.h"
 #include "rtc.h"
+#include "pe.h"
 
 #define SHELL_ROWS 17
 #define SHELL_COLS 62
@@ -917,6 +918,7 @@ uint64_t shell_input_read(void *dst, uint64_t len)
  * parser sits above it in this file. */
 static void run_line(char *line, int len, const char *origin);
 static int do_type(const char *line);
+static void cmd_file(int argc, const char *const *argv);
 static int is_word(const char *line, const char *kw);
 
 static int pipe_present(const char *line, int len)
@@ -1042,6 +1044,7 @@ static void cmd_help(void)
     put_line("  BAT <NOM>      EXECUTE /TMP/<NOM>.BAT");
     put_line("  SET [N=V]      DEFINIT OU LISTE UNE VARIABLE DE SESSION");
     put_line("  TYPE <CHEMIN>  AFFICHE UN FICHIER DU STOCKAGE OU DE L'ARCHIVE");
+    put_line("  FILE <CHEMIN>  INSPECTE UN .EXE (PE) OU UN ELF");
     put_line("  FETCH <CHEMIN> NAVIGUE : GET <CHEMIN> -> /NET/FETCHED");
     put_line("  DIR            LISTE LE STOCKAGE PUIS L'ARCHIVE");
     put_line("  DEL <CHEMIN>   SUPPRIME UN FICHIER ECRIVABLE");
@@ -2204,6 +2207,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_ren(argc, argv);
     else if (strcmp(argv[0], "move") == 0)
         cmd_move(argc, argv);
+    else if (strcmp(argv[0], "file") == 0)
+        cmd_file(argc, argv);
     else
         cmd_program(argc, argv, origin);
 }
@@ -2238,8 +2243,6 @@ static void run_line(char *line, int len, const char *origin)
 #define BAT_ARG_MAX    16         /* one %1 argument, as written in the call    */
 #define BAT_ARGS       10         /* %0 .. %9, the names cmd fills in          */
 #define BAT_CALL_MAX   4          /* nested CALL files, prompt included        */
-
-static char bat_text[BAT_MAX];        /* /bin/type's dump buffer, not a script  */
 
 /* One call frame's arguments. `v[0]` is the script's own name, `v[1]`..`v[9]`
  * are CALL's words in order - cmd's %0..%9. An argument that was not given is
@@ -2795,32 +2798,418 @@ static int do_type(const char *line)
         serial_write("\n");
         return 1;
     }
+    /* v0.1.66: stream the file instead of truncating at the 511-byte batch
+     * buffer. The specimen this release ships added one row to `dir`'s listing,
+     * which pushed that listing past the old cap - and a redirected `dir` then
+     * lost the archive's last names when it was read back with `type`. A file
+     * viewer that silently stops in the middle of a file is the same kind of
+     * lie as a loader that cannot load; the header still names the size up
+     * front, and then every byte follows in 256-byte reads. */
+    int64_t size = vfs_size((int)fd);
+    if (size < 0)
+        size = 0;
+
+    serial_write("shell: type ");
+    serial_write(arg);
+    serial_write(" (");
+    serial_write_dec((uint64_t)size);
+    serial_write(" bytes)\n");
+
+    {
+        char chunk[256];
+        int last = -1;
+        for (;;) {
+            int64_t got = vfs_read((int)fd, chunk, sizeof chunk);
+            if (got <= 0)
+                break;
+            serial_write_len(chunk, (size_t)got);
+            /* A pipeline wants the file's bytes and nothing else; the synthetic
+             * newline below exists so a typed dump does not run into the next
+             * prompt, and a consumer that counted it would see a line the file
+             * does not have. */
+            if (pipe_capture)
+                pipe_append(chunk, (uint64_t)got);
+            last = (unsigned char)chunk[got - 1];
+        }
+        vfs_close((int)fd);
+        if (!pipe_capture && last >= 0 && last != '\n')
+            serial_write("\n");
+    }
+    return 1;
+}
+
+/* FILE <path> — inspect a binary and say what it is.
+ *
+ * This is the first question a person asks about a file they downloaded, and
+ * it is the one question this OS can answer about a Windows program without
+ * lying: a PE's headers name the CPU, the subsystem, the entry point, the
+ * image size and - through a table the parser walks - the DLLs and functions
+ * the program will ask for. None of that runs anything. The loader that would
+ * is the Wine problem, and docs/WINDOWS-VM-PLAN.md says so.
+ *
+ * The whole file is read into one kernel static because the VFS has no seek,
+ * up to 6144 bytes. That is more than the writable store can hold (4096), so
+ * every file this OS can save is inspected in full; an archive member larger
+ * than the buffer is inspected from its first 6144 bytes, which is where the
+ * headers live. Nothing in the report claims the tail was read.
+ *
+ * The report has two audiences: the serial rows (English, exact) are what the
+ * test compares against the file's own bytes, and the screen rows (French,
+ * upper case like the rest of this shell) are what a person reads. `file` on
+ * an unknown file answers with its size and exits 0, the way /usr/bin/file
+ * does; a name that cannot be opened is the only failure.
+ */
+#define FILE_MAX 6144
+static unsigned char file_buf[FILE_MAX];
+
+static int row_add(char *row, int n, const char *s, int cap)
+{
+    for (; *s != '\0' && n < cap - 1; s++)
+        row[n++] = upper(*s);
+    row[n] = '\0';
+    return n;
+}
+
+static int row_add_dec(char *row, int n, unsigned long v, int cap)
+{
+    char d[20];
+    int m = 0;
+
+    if (v == 0)
+        d[m++] = '0';
+    while (v != 0) {
+        d[m++] = (char)('0' + v % 10);
+        v /= 10;
+    }
+    while (m > 0 && n < cap - 1)
+        row[n++] = d[--m];
+    row[n] = '\0';
+    return n;
+}
+
+static int row_add_hex(char *row, int n, uint64_t v, int cap)
+{
+    static const char hx[] = "0123456789abcdef";
+    char d[16];
+    int m = 0;
+
+    if (v == 0)
+        d[m++] = '0';
+    while (v != 0) {
+        d[m++] = hx[v & 0xF];
+        v >>= 4;
+    }
+    if (n < cap - 1)
+        row[n++] = '0';
+    if (n < cap - 1)
+        row[n++] = 'x';
+    while (m > 0 && n < cap - 1)
+        row[n++] = d[--m];
+    row[n] = '\0';
+    return n;
+}
+
+static uint16_t le16(const unsigned char *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t le32(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t le64(const unsigned char *p)
+{
+    return (uint64_t)le32(p) | ((uint64_t)le32(p + 4) << 32);
+}
+
+/* A file is called text when its first 512 bytes are printable ASCII or
+ * whitespace. That is the same loose test /usr/bin/file starts with, and it is
+ * only used after every binary signature this OS knows has said no. */
+static int looks_text(const unsigned char *d, unsigned n)
+{
+    unsigned lim = n < 512 ? n : 512;
+
+    if (lim == 0)
+        return 0;
+    for (unsigned i = 0; i < lim; i++) {
+        unsigned char c = d[i];
+        if (c == '\n' || c == '\r' || c == '\t')
+            continue;
+        if (c < 0x20 || c > 0x7e)
+            return 0;
+    }
+    return 1;
+}
+
+/* The ELF half: class, machine, type and entry are the four fields a reader
+ * wants, and they all live at fixed offsets from byte zero. Only ELF64 is named
+ * because every program this OS builds is ELF64; an ELF32 is still recognised
+ * as ELF and reported with its class number rather than misread. */
+static void file_elf(const char *path, const unsigned char *d, unsigned n)
+{
+    unsigned cls = d[4];
+    unsigned machine = le16(d + 18);
+    unsigned type = le16(d + 16);
+    uint64_t entry = le64(d + 24);
+    const char *mn = (machine == 62) ? "x86_64" :
+                     (machine == 3)  ? "i386" :
+                     (machine == 183) ? "aarch64" : NULL;
+    const char *tn = (type == 1) ? "relocatable" :
+                     (type == 2) ? "executable" :
+                     (type == 3) ? "shared object" :
+                     (type == 4) ? "core" : NULL;
+    char row[SHELL_COLS + 1];
+    int rn;
+
+    serial_write("shell: file ");
+    serial_write(path);
+    serial_write(cls == 2 ? " - ELF64 " : " - ELF32/other ");
+    if (mn != NULL)
+        serial_write(mn);
+    else
+        serial_write_hex(machine);
+    serial_write(" ");
+    if (tn != NULL)
+        serial_write(tn);
+    else
+        serial_write("type ");
+    if (tn == NULL)
+        serial_write_hex(type);
+    serial_write(", entry ");
+    serial_write_hex(entry);
+    serial_write("\n");
+
+    rn = row_add(row, 0, "FICHIER ", (int)sizeof row);
+    rn = row_add(row, rn, path, (int)sizeof row);
+    put_line(row);
+
+    rn = row_add(row, 0, cls == 2 ? "ELF64 " : "ELF32 ", (int)sizeof row);
+    rn = row_add(row, rn, mn != NULL ? mn : "CPU INCONNU", (int)sizeof row);
+    rn = row_add(row, rn, " ", (int)sizeof row);
+    rn = row_add(row, rn, tn != NULL ? tn : "OBJET", (int)sizeof row);
+    put_line(row);
+
+    rn = row_add(row, 0, "POINT D'ENTREE ", (int)sizeof row);
+    rn = row_add_hex(row, rn, entry, (int)sizeof row);
+    put_line(row);
+    (void)n;
+}
+
+static void file_zip(const char *path)
+{
+    serial_write("shell: file ");
+    serial_write(path);
+    serial_write(" - ZIP archive\n");
+    put_line("ARCHIVE ZIP (MEMBRES STOCKES OU DEFLATES)");
+}
+
+/* A BMP's size and depth are three little-endian fields, and the header is
+ * read before /bin/imgview would refuse a depth it cannot paint: `file` only
+ * reports, so it can describe a 32-bit bitmap the viewer would reject. */
+static void file_bmp(const char *path, const unsigned char *d, unsigned n)
+{
+    int32_t w = (int32_t)le32(d + 18);
+    int32_t h = (int32_t)le32(d + 22);
+    unsigned bpp = le16(d + 28);
+    char row[SHELL_COLS + 1];
+    int rn;
+
+    (void)n;
+    serial_write("shell: file ");
+    serial_write(path);
+    serial_write(" - Windows bitmap, ");
+    serial_write_signed(w);
+    serial_write("x");
+    serial_write_signed(h);
+    serial_write(", ");
+    serial_write_dec(bpp);
+    serial_write("-bit\n");
+
+    rn = row_add(row, 0, "FICHIER ", (int)sizeof row);
+    rn = row_add(row, rn, path, (int)sizeof row);
+    put_line(row);
+    rn = row_add(row, 0, "BITMAP WINDOWS ", (int)sizeof row);
+    rn = row_add_dec(row, rn, (unsigned long)(w < 0 ? -w : w), (int)sizeof row);
+    rn = row_add(row, rn, "X", (int)sizeof row);
+    rn = row_add_dec(row, rn, (unsigned long)(h < 0 ? -h : h), (int)sizeof row);
+    rn = row_add(row, rn, ", ", (int)sizeof row);
+    rn = row_add_dec(row, rn, bpp, (int)sizeof row);
+    row_add(row, rn, " BITS PAR PIXEL", (int)sizeof row);
+    put_line(row);
+}
+
+static void cmd_file(int argc, const char *const *argv)
+{
+    const char *path;
+    int64_t fd;
     int have = 0;
-    while (have < BAT_MAX - 1) {
-        int64_t got = vfs_read((int)fd, bat_text + have,
-                               (uint64_t)(BAT_MAX - 1 - have));
+    char row[SHELL_COLS + 1];
+    int rn;
+
+    if (argc < 2) {
+        put_line("FILE ATTEND UN CHEMIN");
+        serial_write("shell: file refused - want a path\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    path = argv[1];
+    fd = vfs_open(path);
+    if (fd < 0) {
+        put_line("FICHIER INTROUVABLE");
+        serial_write("shell: file no such file ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    while (have < FILE_MAX) {
+        int64_t got = vfs_read((int)fd, file_buf + have,
+                               (uint64_t)(FILE_MAX - have));
         if (got <= 0)
             break;
         have += (int)got;
     }
     vfs_close((int)fd);
 
-    serial_write("shell: type ");
-    serial_write(arg);
-    serial_write(" (");
-    serial_write_dec((uint64_t)have);
-    serial_write(" bytes)\n");
-    serial_write_len(bat_text, (size_t)have);
-    /* A pipeline wants the file's bytes and nothing else: the synthetic newline
-     * below exists so a typed dump does not run into the next prompt, and a
-     * consumer that counted it would see a line the file does not have. */
-    if (pipe_capture) {
-        pipe_append(bat_text, (uint64_t)have);
-        return 1;
+    rn = row_add(row, 0, "FICHIER ", (int)sizeof row);
+    row_add(row, rn, path, (int)sizeof row);
+
+    if (have >= 2 && file_buf[0] == 'M' && file_buf[1] == 'Z') {
+        struct pe_info pi;
+        int pe = pe_parse(file_buf, (unsigned)have, &pi);
+
+        if (pe > 0) {
+            const char *mn = pe_machine_name(pi.machine);
+            const char *sn = pe_subsystem_name(pi.subsystem);
+
+            serial_write("shell: file ");
+            serial_write(path);
+            serial_write(pi.pe64 ? " - PE32+ " : " - PE32 ");
+            if (mn != NULL)
+                serial_write(mn);
+            else
+                serial_write_hex(pi.machine);
+            serial_write(", ");
+            serial_write_dec(pi.sections);
+            serial_write(" sections, subsystem ");
+            serial_write_dec(pi.subsystem);
+            if (sn != NULL) {
+                serial_write(" ");
+                serial_write(sn);
+            }
+            serial_write("\n");
+
+            serial_write("shell: file entry ");
+            serial_write_hex(pi.entry);
+            serial_write(" image base ");
+            serial_write_hex(pi.image_base);
+            serial_write(" image ");
+            serial_write_hex(pi.image_size);
+            serial_write("\n");
+
+            serial_write("shell: file imports ");
+            serial_write_dec(pi.import_dlls);
+            serial_write(" libraries, ");
+            serial_write_dec(pi.import_funcs);
+            serial_write(" functions\n");
+            for (unsigned i = 0; i < pi.listed; i++) {
+                serial_write("shell: file import ");
+                serial_write(pi.imports[i].dll);
+                serial_write(":");
+                for (unsigned f = 0; f < pi.imports[i].funcs; f++) {
+                    serial_write(f == 0 ? " " : ", ");
+                    serial_write(pi.imports[i].func[f]);
+                }
+                serial_write("\n");
+            }
+
+            put_line(row);
+            rn = row_add(row, 0, pi.pe64 ? "PE32+ " : "PE32 ",
+                         (int)sizeof row);
+            rn = row_add(row, rn, mn != NULL ? mn : "CPU INCONNU",
+                         (int)sizeof row);
+            rn = row_add(row, rn, ", ", (int)sizeof row);
+            rn = row_add_dec(row, rn, pi.sections, (int)sizeof row);
+            rn = row_add(row, rn, " SECTIONS, SOUS-SYSTEME ", (int)sizeof row);
+            if (sn != NULL)
+                row_add(row, rn, sn, (int)sizeof row);
+            else
+                row_add_dec(row, rn, pi.subsystem, (int)sizeof row);
+            put_line(row);
+
+            rn = row_add(row, 0, "IMPORTS: ", (int)sizeof row);
+            rn = row_add_dec(row, rn, pi.import_dlls, (int)sizeof row);
+            rn = row_add(row, rn, " BIBLIOTHEQUES, ", (int)sizeof row);
+            rn = row_add_dec(row, rn, pi.import_funcs, (int)sizeof row);
+            row_add(row, rn, " FONCTIONS", (int)sizeof row);
+            put_line(row);
+
+            for (unsigned i = 0; i < pi.listed; i++) {
+                rn = row_add(row, 0, pi.imports[i].dll, (int)sizeof row);
+                rn = row_add(row, rn, ":", (int)sizeof row);
+                for (unsigned f = 0; f < pi.imports[i].funcs; f++) {
+                    rn = row_add(row, rn, " ", (int)sizeof row);
+                    rn = row_add(row, rn, pi.imports[i].func[f],
+                                 (int)sizeof row);
+                }
+                put_line(row);
+            }
+            shell_set_errorlevel(0);
+            return;
+        }
+
+        serial_write("shell: file ");
+        serial_write(path);
+        serial_write(" - MZ without a usable PE header\n");
+        put_line(row);
+        put_line("MZ SANS EN-TETE PE");
+        shell_set_errorlevel(1);
+        return;
     }
-    if (have > 0 && bat_text[have - 1] != '\n')
-        serial_write("\n");
-    return 1;
+
+    if (have >= 64 && file_buf[0] == 0x7f && file_buf[1] == 'E' &&
+        file_buf[2] == 'L' && file_buf[3] == 'F') {
+        file_elf(path, file_buf, (unsigned)have);
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (have >= 4 && file_buf[0] == 'P' && file_buf[1] == 'K' &&
+        file_buf[2] == 3 && file_buf[3] == 4) {
+        file_zip(path);
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (have >= 54 && file_buf[0] == 'B' && file_buf[1] == 'M') {
+        file_bmp(path, file_buf, (unsigned)have);
+        shell_set_errorlevel(0);
+        return;
+    }
+
+    put_line(row);
+    if (looks_text(file_buf, (unsigned)have)) {
+        serial_write("shell: file ");
+        serial_write(path);
+        serial_write(" - text, ");
+        serial_write_dec((uint64_t)have);
+        serial_write(" bytes\n");
+        rn = row_add(row, 0, "TEXTE, ", (int)sizeof row);
+        rn = row_add_dec(row, rn, (unsigned long)have, (int)sizeof row);
+        row_add(row, rn, " OCTETS", (int)sizeof row);
+    } else {
+        serial_write("shell: file ");
+        serial_write(path);
+        serial_write(" - data, ");
+        serial_write_dec((uint64_t)have);
+        serial_write(" bytes\n");
+        rn = row_add(row, 0, "DONNEES, ", (int)sizeof row);
+        rn = row_add_dec(row, rn, (unsigned long)have, (int)sizeof row);
+        row_add(row, rn, " OCTETS", (int)sizeof row);
+    }
+    put_line(row);
+    shell_set_errorlevel(0);
 }
 
 /* cmd's IF: the branch the release before's %ERRORLEVEL% exists for. Three

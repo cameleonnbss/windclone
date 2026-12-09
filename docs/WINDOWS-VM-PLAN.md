@@ -44,7 +44,7 @@ compares every byte count with the tree.
 | Python programs | **No.** There is no interpreter of any kind in this OS. |
 | PowerShell (`.ps1`) | **No.** |
 | `pip install rich` | **No**, and it is not one release away — see below. |
-| `.exe` | **No**, and see the opening statement. |
+| `.exe` | **Not runnable**, and see the opening statement. Since v0.1.66 `file <path>` *inspects* one honestly: machine, subsystem, entry point, sections, image base and imported DLLs/functions, each compared against the file's own bytes by the test. Reading a PE is not loading it — no relocation, import binding or execution. |
 | Bluetooth / WiFi / GPU acceleration | **No.** One NIC driver exists (e1000, QEMU-proven); there is no USB stack, no WiFi, no 2D/3D acceleration beyond the CPU blit the compositor does. |
 | VirtualBox VM | Script provided, see below. Not booted here: this host's VirtualBox install has its `VBoxSDS` service disabled and re-enabling it needs an administrator, which no tool can supply on its own. |
 

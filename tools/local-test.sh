@@ -1187,6 +1187,16 @@ echo '==> call/defined/blocks (subroutine, callee, branches, four refusals)'
 python3 tools/qemu-desktop.py windclone.iso callblock \
     || fail 'CALL did not return, a block ran the wrong branch, or a refusal was ignored'
 
+# v0.1.66: `file` inspects a binary. The test parses the shipped PE32+ specimen
+# in Python (headers, sections, import descriptors, thunks and names) and
+# requires every number, DLL and function the guest prints to equal the bytes.
+# The import table sits in a section whose RVA differs from its file offset, so
+# the translation is proven. ELF, ZIP, BMP and text are the controls; a missing
+# file and a missing argument are the two refusals.
+echo '==> file (PE32+ machine/subsystem/entry/imports, ELF, ZIP, BMP, text, refusals)'
+python3 tools/qemu-desktop.py windclone.iso pefile \
+    || fail 'file did not report the PE the bytes describe, or a refusal was ignored'
+
 # v0.1.59: the menu and a program window arrive with motion. The serial rows
 # carry the claim (start tick, [anim] flips, a later done tick); the three
 # screendumps are the visual record of desktop -> menu -> window.

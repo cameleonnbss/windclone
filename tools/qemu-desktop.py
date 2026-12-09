@@ -179,6 +179,18 @@ Scenarios (each one asserts the serial markers the kernel prints):
                compared with the files, not with a guess. Four refusals close
                it: an unterminated block, a nested block, a typed block head,
                and a CALL to a script that is not there.
+    pefile     prove `file` reads a real PE32+ without running it: the test
+               parses the shipped specimen with Python's own struct calls -
+               DOS header, COFF header, optional header, section table, import
+               descriptors, thunks and IMAGE_IMPORT_BY_NAME names - and
+               requires every number and every DLL/function the guest prints
+               to equal what the bytes say. The import table lives in a
+               section whose file offset differs from its RVA, so a parser
+               that skips the translation reads the wrong bytes. An ELF (the
+               initrd's own /bin/hello), a ZIP, a BMP and a text file are the
+               controls, and a missing name plus a missing argument are the
+               two refusals. Nothing is executed: this release claims
+               inspection, not a loader.
     motion     prove the wallpaper moves: two distinct `wm: wallpaper phase`
                rows, an `[ambient]` flip, two screendumps taken a moment apart
                whose bytes differ (a static wallpaper fails here), and a typed
@@ -211,6 +223,7 @@ import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -4782,6 +4795,155 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("echo alive\n")
         wait_serial_after(mark, r"shell: running 'echo' from the prompt")
 
+    elif sc == "pefile":
+        # v0.1.66: `file` inspects a binary. The specimen is parsed here with
+        # Python's struct module, from the same bytes the initrd carries, and
+        # every row the guest prints is compared with that independent parse.
+        # The claim is therefore about the file format, not about our parser
+        # agreeing with itself.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        def pe_expect(raw):
+            """Parse the specimen the way the PE format says to, independently."""
+            lfanew, = struct.unpack_from("<I", raw, 0x3C)
+            if raw[lfanew:lfanew + 4] != b"PE\0\0":
+                raise SystemExit("specimen has no PE signature")
+            machine, nsec, _, _, _, optsize, _ = struct.unpack_from(
+                "<HHIIIHH", raw, lfanew + 4)
+            opt = lfanew + 24
+            pe64 = struct.unpack_from("<H", raw, opt)[0] == 0x20B
+            entry, = struct.unpack_from("<I", raw, opt + 16)
+            base, = struct.unpack_from("<Q" if pe64 else "<I", raw,
+                                       opt + (24 if pe64 else 28))
+            imgsz, headers = struct.unpack_from("<II", raw, opt + 56)
+            subsys, = struct.unpack_from("<H", raw, opt + 68)
+            imp_rva, imp_size = struct.unpack_from(
+                "<II", raw, opt + (112 if pe64 else 96) + 8)
+
+            sec = opt + optsize
+            secs = []
+            for i in range(nsec):
+                vsz, va, rsz, rp = struct.unpack_from("<IIII", raw,
+                                                      sec + i * 40 + 8)
+                secs.append((va, max(vsz, rsz), rsz, rp))
+
+            def off(rva):
+                if rva < headers:
+                    return rva
+                for va, span, rsz, rp in secs:
+                    if va <= rva < va + span:
+                        if rva - va >= rsz:
+                            return None
+                        return rp + (rva - va)
+                return None
+
+            dlls, funcs = [], 0
+            do = off(imp_rva) if imp_rva else None
+            if do is not None:
+                for i in range(8):
+                    oft, _, _, name_rva, first = struct.unpack_from(
+                        "<IIIII", raw, do + i * 20)
+                    if not (oft or name_rva or first):
+                        break
+                    names = []
+                    t_rva = oft or first
+                    to = off(t_rva) if t_rva else None
+                    if to is not None:
+                        step = 8 if pe64 else 4
+                        fmt = "<Q" if pe64 else "<I"
+                        flag = 1 << (63 if pe64 else 31)
+                        for k in range(512):
+                            val, = struct.unpack_from(fmt, raw, to + k * step)
+                            if val == 0:
+                                break
+                            funcs += 1
+                            if val & flag:
+                                continue
+                            fo = off(val & 0x7FFFFFFF)
+                            if fo is not None and len(names) < 3:
+                                end = raw.index(b"\0", fo + 2)
+                                names.append(raw[fo + 2:end].decode())
+                    no = off(name_rva)
+                    end = raw.index(b"\0", no)
+                    dlls.append((raw[no:end].decode(), names))
+            return dict(pe64=pe64, machine=machine, nsec=nsec, entry=entry,
+                        base=base, imgsz=imgsz, subsys=subsys, dlls=dlls,
+                        funcs=funcs)
+
+        raw = spec("rootfs/src/hello.exe")
+        pe = pe_expect(raw)
+        machine_name = {0x8664: "AMD64", 0x14C: "i386", 0xAA64: "ARM64"}
+        subsys_name = {2: "GUI", 3: "console"}
+        if pe["machine"] not in machine_name or pe["subsys"] not in subsys_name:
+            raise SystemExit("specimen names no machine this test knows")
+
+        rows = [
+            "shell: file /src/hello.exe - PE32+ %s, %d sections, subsystem %d %s"
+            % (machine_name[pe["machine"]], pe["nsec"], pe["subsys"],
+               subsys_name[pe["subsys"]]),
+            "shell: file entry 0x%x image base 0x%x image 0x%x"
+            % (pe["entry"], pe["base"], pe["imgsz"]),
+            "shell: file imports %d libraries, %d functions"
+            % (len(pe["dlls"]), pe["funcs"]),
+        ]
+        for dll, names in pe["dlls"]:
+            rows.append("shell: file import %s: %s"
+                        % (dll, ", ".join(names)))
+        if len(pe["dlls"]) != 2 or pe["funcs"] != 3:
+            raise SystemExit("specimen is not the 2-DLL/3-function one: %r" % pe)
+
+        mark = len(read_log())
+        mon.type_text("file /src/hello.exe\n")
+        end, _ = wait_serial_after(mark, re.escape(rows[-1]))
+        seg = read_log()[mark:end]
+        for want in rows:
+            if want not in seg:
+                raise SystemExit("`file` missing %r in %r" % (want, seg))
+
+        # The initrd's own /bin/hello, an ELF64 the loader already runs. Its
+        # entry comes from the built file, so the guest's number is compared
+        # with the bytes it actually read.
+        elf = spec("build/hello")
+        e_entry, = struct.unpack_from("<Q", elf, 24)
+        elf_row = "shell: file /bin/hello - ELF64 x86_64 executable, entry 0x%x" % e_entry
+        mark = len(read_log())
+        mon.type_text("file /bin/hello\n")
+        wait_serial_after(mark, re.escape(elf_row))
+
+        bmp = spec("rootfs/src/logo.bmp")
+        bw, bh = struct.unpack_from("<ii", bmp, 18)
+        bpp, = struct.unpack_from("<H", bmp, 28)
+        bmp_row = ("shell: file /src/logo.bmp - Windows bitmap, %dx%d, %d-bit"
+                   % (bw, bh, bpp))
+        mark = len(read_log())
+        mon.type_text("file /src/logo.bmp\n")
+        wait_serial_after(mark, re.escape(bmp_row))
+
+        mark = len(read_log())
+        mon.type_text("file /src/sample.zip\n")
+        wait_serial_after(mark, r"shell: file /src/sample\.zip - ZIP archive")
+
+        motd = spec("rootfs/etc/motd")
+        mark = len(read_log())
+        mon.type_text("file /etc/motd\n")
+        wait_serial_after(mark, re.escape(
+            "shell: file /etc/motd - text, %d bytes" % len(motd)))
+
+        mark = len(read_log())
+        mon.type_text("file /nope.txt\n")
+        wait_serial_after(mark, r"shell: file no such file /nope\.txt")
+
+        mark = len(read_log())
+        mon.type_text("file\n")
+        wait_serial_after(mark, r"shell: file refused - want a path")
+
+        # The prompt recovered from both refusals.
+        mark = len(read_log())
+        mon.type_text("echo alive\n")
+        wait_serial_after(mark, r"shell: running 'echo' from the prompt")
+
     elif sc == "unzip":
         # v0.1.36: /bin/unzip unpacks a real archive the way Windows does, folder
         # names included. The archive is the single source of truth: the test
@@ -5395,6 +5557,20 @@ MARKERS = {
                   "shell: batch block refused - unterminated block",
                   "shell: batch block refused - nested block",
                   "shell: prompt block refused - a block is a script line"],
+    # v0.1.66: `file` reads a real PE, and the test derives every row from the
+    # same bytes with Python's struct calls. The import table's RVA differs from
+    # its file offset in the specimen, so the section translation is exercised.
+    "pefile": ["shell: file /src/hello.exe - PE32+ AMD64, 2 sections, subsystem 3 console",
+                "shell: file entry 0x1000 image base 0x140000000 image 0x3000",
+                "shell: file imports 2 libraries, 3 functions",
+                "shell: file import KERNEL32.dll: ExitProcess, GetStdHandle",
+                "shell: file import USER32.dll: MessageBoxA",
+                "shell: file /bin/hello - ELF64 x86_64 executable",
+                "shell: file /src/logo.bmp - Windows bitmap",
+                "shell: file /src/sample.zip - ZIP archive",
+                "shell: file /etc/motd - text,",
+                "shell: file no such file /nope.txt",
+                "shell: file refused - want a path"],
     # v0.1.55: cmd's FOR. The loop rows carry both halves of the substitution
     # (the item and the command it produced), the IF body proves the loop hands
     # each line to the same dispatcher a typed command uses, the empty list and

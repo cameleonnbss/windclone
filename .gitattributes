@@ -22,6 +22,10 @@ Makefile text eol=lf
 # newline conversion would repaint the image and break the digest the test
 # recomputes, so it is binary on every host, exactly like the archive above.
 *.bmp binary
+# The PE specimen is a binary header the `file` built-in reads field by field;
+# a newline conversion would move every offset and change the numbers the test
+# derives from the file.
+*.exe binary
 # cmd.exe reads a batch file one line at a time and tolerates a bare LF for
 # simple commands, but label and `goto` resolution is documented against CRLF
 # line endings - a LF-only script can run three lines and then jump to a label
