@@ -3937,8 +3937,9 @@ static int bat_block_run(char *cond, const char **pp,
     for (int i = 0; i < tl; i++)
         tail[i] = close_at[i];
     tail[tl] = '\0';
-    while (tl > 0 && tail[tl - 1] == ' ')
-        tail[--tl] = '\0';           /* `) else (   ` is still `else (`     */
+    while (tl > 0 && (tail[tl - 1] == ' ' || tail[tl - 1] == '\r'))
+        tail[--tl] = '\0';           /* `) else (   ` is still `else (`; a
+                                      * CRLF checkout ends it with a \r     */
     const char *q = tail;
     while (*q == ' ')
         q++;
