@@ -165,6 +165,20 @@ Scenarios (each one asserts the serial markers the kernel prints):
                because there is no script to jump in. The script halves are
                written through /bin/save, and each summary counts commands:
                steering lines do not spend the 16-command budget.
+    callblock  prove the three pieces a real .bat is built out of: CALL
+               :label runs a subroutine in the same file and `goto :eof`
+               returns to the line after the call (with %1/%2 filled from the
+               call); CALL <script> runs another file one level down and comes
+               back, so a script can use a helper; IF DEFINED asks the
+               environment whether a name exists, and its NOT form answers the
+               other way; and `if ... ( ... ) else ( ... )` runs only the
+               branch the condition chose, with both bodies and the skipped
+               one visible in the transcript. Two specimens ship in the
+               initrd and are copied into /tmp with /bin/copy - the bytes are
+               read from the tree by the test, so the guest's byte counts are
+               compared with the files, not with a guess. Four refusals close
+               it: an unterminated block, a nested block, a typed block head,
+               and a CALL to a script that is not there.
     motion     prove the wallpaper moves: two distinct `wm: wallpaper phase`
                rows, an `[ambient]` flip, two screendumps taken a moment apart
                whose bytes differ (a static wallpaper fails here), and a typed
@@ -4648,6 +4662,126 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("echo alive\n")
         wait_serial_after(mark, RUN)
 
+    elif sc == "callblock":
+        # v0.1.65: CALL, IF DEFINED and (...) blocks. The two scripts are
+        # specimens in the initrd, copied into /tmp by /bin/copy, and the test
+        # reads the same files from the tree: every byte count is a comparison
+        # between the file and the guest's own report. The CALL rows carry the
+        # label, the return and the level, so a call that merely fell through
+        # to the next line cannot pass. The block rows name how many lines each
+        # branch holds and which branch ran, and the body lines are the kernel's
+        # `batch exec` rows - a skipped branch leaves no exec row at all.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        def copy_spec(name, guest, tree):
+            """Copy a shipped specimen into /tmp and check the byte count."""
+            raw = spec(tree)
+            mark = len(read_log())
+            mon.type_text("copy %s /tmp/%s.bat\n" % (guest, name))
+            mark, m = wait_serial_after(
+                mark, r"copy: wrote (\d+) bytes to /tmp/%s\.bat" % name)
+            if int(m.group(1)) != len(raw):
+                raise SystemExit("copied %s as %s bytes, want %d"
+                                 % (tree, m.group(1), len(raw)))
+            wait_serial_after(mark, r"shell: copy exited with 0")
+
+        def run_bat(name, size, last):
+            """Run /tmp/<name>.bat and return the segment it produced."""
+            mark = len(read_log())
+            mon.type_text("bat %s\n" % name)
+            mark, _ = wait_serial_after(
+                mark, r"shell: batch file /tmp/%s\.bat \(%d bytes\)"
+                % (name, size))
+            end, _ = wait_serial_after(mark, last)
+            return read_log()[mark:end]
+
+        # PZ is defined at the prompt, so blk.bat's first block is true and its
+        # `if not defined NOPE` is true too; the third block's condition is
+        # false, so the ELSE body must be the one that runs.
+        mark = len(read_log())
+        mon.type_text("set pz=oui\n")
+        wait_serial_after(mark, r"shell: prompt set PZ=oui")
+
+        blk = spec("rootfs/src/blk.bat")
+        copy_spec("b", "/src/blk.bat", "rootfs/src/blk.bat")
+        seg = run_bat("b", len(blk), r"shell: batch ran 4 commands from /tmp/b\.bat")
+        for want in (r"shell: batch block lines 1, else 0 -> then",
+                     r"shell: batch block lines 1, else 1 -> else",
+                     r"shell: batch exec 'echo yes'",
+                     r"shell: batch exec 'echo notdef'",
+                     r"shell: batch exec 'echo right'"):
+            if want not in seg:
+                raise SystemExit("blk.bat missing %r in %r" % (want, seg))
+        for no in (r"batch exec 'echo wrong'",
+                   r"shell: batch exec 'echo no'"):
+            if no in seg:
+                raise SystemExit("blk.bat ran a skipped branch: %r" % seg)
+
+        # CALL :label with two arguments, then CALL of another file with one.
+        # The parent runs five programs: caller, got, sub, after, done. The
+        # callee's own summary is a separate row and proves it was a script.
+        call = spec("rootfs/src/call.bat")
+        sub = spec("rootfs/src/sub.bat")
+        copy_spec("c", "/src/call.bat", "rootfs/src/call.bat")
+        copy_spec("sub", "/src/sub.bat", "rootfs/src/sub.bat")
+        seg = run_bat("c", len(call),
+                      r"shell: batch ran 5 commands from /tmp/c\.bat")
+        for want in (r"shell: batch call :SUB -> line 8",
+                     r"shell: batch return from :SUB",
+                     "shell: batch call /tmp/sub.bat (%d bytes) level 1 args 1"
+                     % len(sub),
+                     "shell: batch call done /tmp/sub.bat",
+                     r"shell: batch exec 'echo got one'",
+                     r"shell: batch exec 'echo sub two'",
+                     r"shell: batch exec 'echo in sub first'",
+                     r"shell: batch exec 'echo after'",
+                     r"shell: batch exec 'echo done'",
+                     "shell: batch ran 1 commands from /tmp/sub.bat"):
+            if want not in seg:
+                raise SystemExit("call.bat missing %r in %r" % (want, seg))
+        if "batch exec 'echo got %1'" in seg:
+            raise SystemExit("CALL did not substitute %1: %r" % seg)
+
+        # A CALL to a script that is not there is a named refusal, and the
+        # prompt still answers afterwards.
+        mark = len(read_log())
+        mon.type_text("call nope\n")
+        wait_serial_after(mark, r"shell: batch call refused - no such script /tmp/nope\.bat")
+        mark = len(read_log())
+        mon.type_text("call :sub\n")
+        wait_serial_after(mark, r"shell: prompt call refused - a label needs a script")
+
+        # A block head at the prompt has no body to read: refused by name.
+        mark = len(read_log())
+        mon.type_text("if exist /bin/ls (\n")
+        wait_serial_after(mark, r"shell: prompt block refused - a block is a script line")
+
+        # An unclosed block and a nested one. Both are written through /bin/save
+        # (the typed `nl` becomes the newline) and both end the script with a
+        # refusal instead of reading past the file.
+        mark = len(read_log())
+        mon.type_text("save script u if exist /b ( nl echo no\n")
+        wait_serial_after(mark, r"save: wrote (\d+) bytes /tmp/u\.bat")
+        mark = len(read_log())
+        mon.type_text("bat u\n")
+        wait_serial_after(mark, r"shell: batch block refused - unterminated block")
+        wait_serial_after(mark, r"shell: batch ran 0 commands from /tmp/u\.bat")
+
+        mark = len(read_log())
+        mon.type_text("save script n if exist /b ( nl if exist /b ( nl echo x\n")
+        wait_serial_after(mark, r"save: wrote (\d+) bytes /tmp/n\.bat")
+        mark = len(read_log())
+        mon.type_text("bat n\n")
+        wait_serial_after(mark, r"shell: batch block refused - nested block")
+        wait_serial_after(mark, r"shell: batch ran 0 commands from /tmp/n\.bat")
+
+        # The reader returned from all of it: a typed line still runs.
+        mark = len(read_log())
+        mon.type_text("echo alive\n")
+        wait_serial_after(mark, r"shell: running 'echo' from the prompt")
+
     elif sc == "unzip":
         # v0.1.36: /bin/unzip unpacks a real archive the way Windows does, folder
         # names included. The archive is the single source of truth: the test
@@ -5252,6 +5386,15 @@ MARKERS = {
                   "shell: prompt goto refused - a script keyword",
                   "shell: batch ran 1 commands from /tmp/f.bat",
                   "shell: batch ran 0 commands from /tmp/u.bat"],
+    "callblock": ["shell: batch block lines 1, else 0 -> then",
+                  "shell: batch block lines 1, else 1 -> else",
+                  "shell: batch call :SUB -> line 8",
+                  "shell: batch return from :SUB",
+                  "shell: batch call done /tmp/sub.bat",
+                  "shell: batch call refused - no such script /tmp/nope.bat",
+                  "shell: batch block refused - unterminated block",
+                  "shell: batch block refused - nested block",
+                  "shell: prompt block refused - a block is a script line"],
     # v0.1.55: cmd's FOR. The loop rows carry both halves of the substitution
     # (the item and the command it produced), the IF body proves the loop hands
     # each line to the same dispatcher a typed command uses, the empty list and

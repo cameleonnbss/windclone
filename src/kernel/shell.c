@@ -2216,9 +2216,12 @@ static void run_line(char *line, int len, const char *origin)
  * /bin programs exactly the way a person at the prompt does.
  *
  * Three limits, each one a refusal with a line in the log rather than a crash:
- *   - BAT_MAX_LINES commands, because a file that runs forever is not a script;
- *   - no `bat` inside a `bat`, so the depth is two and a self-referring file
- *     cannot eat the kernel stack it is executing on;
+ *   - BAT_MAX_LINES commands per script, because a file that runs forever is
+ *     not a script;
+ *   - CALL nests at most BAT_CALL_MAX files (and as many :labels per file),
+ *     so a self-referring script cannot eat the kernel stack it runs on; a
+ *     bare `bat` inside a `bat` still refuses, because CALL is the spelling
+ *     that carries a return and `bat` is the spelling a person types;
  *   - BAT_LINE_MAX bytes per line, and a longer line is truncated rather than
  *     skipped — a half command may fail, which is an answer, where quietly
  *     dropping it is a lie about what ran.
@@ -2232,10 +2235,40 @@ static void run_line(char *line, int len, const char *origin)
 #define BAT_MAX        512        /* the whole script, in one static */
 #define BAT_MAX_LINES  16
 #define BAT_MAX_JUMPS  32         /* GOTO steering, bounded on its own          */
+#define BAT_ARG_MAX    16         /* one %1 argument, as written in the call    */
+#define BAT_ARGS       10         /* %0 .. %9, the names cmd fills in          */
+#define BAT_CALL_MAX   4          /* nested CALL files, prompt included        */
 
-static char bat_text[BAT_MAX];
-static char bat_line[BAT_LINE_MAX];
-static char bat_work[BAT_LINE_MAX];   /* after '@' and after %VAR% expansion */
+static char bat_text[BAT_MAX];        /* /bin/type's dump buffer, not a script  */
+
+/* One call frame's arguments. `v[0]` is the script's own name, `v[1]`..`v[9]`
+ * are CALL's words in order - cmd's %0..%9. An argument that was not given is
+ * the empty string, which is exactly what cmd substitutes. Sixteen bytes each:
+ * the store's own command line is capped, and a script that wants a paragraph
+ * as an argument is a script nobody writes at a prompt. */
+struct bat_args {
+    char v[BAT_ARGS][BAT_ARG_MAX];
+};
+
+/* One text buffer per CALL level, so a called script does not overwrite the
+ * caller's bytes while the caller is suspended in its own reader. BAT_MAX is
+ * 512 bytes, the store's file cap; five buffers cost 2.5 KiB of kernel static
+ * and buy a nesting depth that a real .bat rarely needs. The kernel reads the
+ * file once per level and never re-reads it, so a CALL is a copy in RAM and not
+ * a second trip through the VFS. */
+static char bat_pool[BAT_CALL_MAX + 1][BAT_MAX];
+static int  bat_depth;               /* the level bat_run_text() is inside     */
+
+/* Declared here because the batch dispatcher below and the prompt share them:
+ * a block head, a CALL, and the two helpers that recognise their spelling. */
+static int  bat_block_open(const char *work, char *cond, int cap);
+static int  bat_call_local(const char *work);
+static int  bat_call_operators(const char *line);
+static void bat_call_line(char *work);
+static void bat_call_script(const char *name, int argc,
+                            const char *const *argv);
+static void bat_run_text(const char *path, char *text, const char *name,
+                         int argc, const char *const *argv, int depth);
 
 /* Compose "/tmp/<name>.bat" into `out`. Returns the length, or 0 when the name
  * is not a word — letters, digits or underscore — because nothing that reaches
@@ -2539,7 +2572,8 @@ static int ref_resolve(const char *ref, int reflen, char *out, int cap)
  * reference may also carry cmd's substring tail - `%NAME:~off,len%` slices the
  * value it would otherwise have pasted in, dynamic clock names included, so the
  * whole feature lives behind one call to ref_resolve(). */
-static int bat_expand(const char *in, char *out, int cap)
+static int bat_expand(const char *in, char *out, int cap,
+                      const struct bat_args *args)
 {
     int n = 0;
     for (int i = 0; in[i] != '\0'; ) {
@@ -2559,6 +2593,20 @@ static int bat_expand(const char *in, char *out, int cap)
             if (in[i + 1] == '%') {
                 if (n < cap - 1)
                     out[n++] = '%';
+                i += 2;
+                continue;
+            }
+            /* %0..%9 are CALL's arguments, and they are not closed by a
+             * second percent: `echo %1` is the first word of the call, while
+             * `%NAME%` is an environment reference. A digit therefore ends the
+             * scan, and an argument that was not supplied is the empty string -
+             * the same silent empty cmd gives, which is why `if "%1"==""` works
+             * in a real Windows script. `%%1` was already folded above, so a
+             * FOR variable named 1 (cmd forbids it) cannot reach this branch. */
+            if (in[i + 1] >= '0' && in[i + 1] <= '9') {
+                const char *a = args->v[in[i + 1] - '0'];
+                while (*a != '\0' && n < cap - 1)
+                    out[n++] = *a++;
                 i += 2;
                 continue;
             }
@@ -2781,6 +2829,7 @@ static int do_type(const char *line)
  *
  *   IF [/I] [NOT] ERRORLEVEL <n> <command>   true when the level is at least n
  *   IF [/I] [NOT] EXIST <path> <command>     true when the store or archive has it
+ *   IF [/I] [NOT] DEFINED <name> <command>   true when the environment has it
  *   IF [/I] [NOT] <a> == <b> <command>       a text compare, /I folding the case
  *
  * Each takes cmd's `ELSE <command>` on the same line, and the false branch then
@@ -2924,6 +2973,25 @@ static int do_if(char *work, int *len, const char *who)
         }
         path[n] = '\0';
         answer = vfs_exists(path);
+        then = p;
+    } else if (is_word(p, "defined")) {
+        /* DEFINED asks whether a name exists, not what it holds: `set X=` makes
+         * X defined and empty, and cmd still answers true. env_get() returns
+         * NULL only for a name that was never set, so that is the whole test.
+         * A name is one word and folds to upper case the way SET stores it. */
+        p += 7;
+        while (*p == ' ')
+            p++;
+        char name[BAT_ENV_NAME];
+        int n = 0;
+        while (*p != '\0' && *p != ' ' && n < (int)sizeof name - 1)
+            name[n++] = upper(*p++);
+        if (n == 0) {
+            if_refused(who, "defined wants a name");
+            return IF_BAD;
+        }
+        name[n] = '\0';
+        answer = env_get(name) != NULL;
         then = p;
     } else {
         /* Find the operator first, then trim the spaces in front of it. The two
@@ -3329,6 +3397,17 @@ static int batch_run(char *work, int len)
     serial_write(work);
     serial_write("'\n");
 
+    /* An IF whose command is a parenthesised block is a line the script reader
+     * owns: it has to consume the body before any of it runs. When a branch or a
+     * FOR body produces one, there is no reader position to consume from, so it
+     * is refused by name instead of being executed as a program called 'if'. */
+    char block_cond[BAT_LINE_MAX];
+    if (is_word(work, "if") && bat_block_open(work, block_cond, sizeof block_cond)) {
+        serial_write("shell: batch block refused - must be a script line\n");
+        put_line("UN BLOC DOIT ETRE UNE LIGNE DU SCRIPT.");
+        return 0;
+    }
+
     int cond = do_if(work, &len, "batch");
     if (cond == IF_NO || cond == IF_BAD)
         return 0;
@@ -3351,6 +3430,25 @@ static int batch_run(char *work, int len)
     if (is_word(work, "goto")) {
         serial_write("shell: batch goto refused - must stand on its own line\n");
         put_line("GOTO DOIT ETRE SEUL SUR SA LIGNE.");
+        return 0;
+    }
+
+    /* CALL to another script is a command and runs here, so `if ... call x` and
+     * a FOR body can reach it. CALL to a label needs the reader's own position
+     * and return stack, so a branch cannot carry one - the same whole-line rule
+     * as GOTO, stated rather than half-honoured. */
+    if (is_word(work, "call")) {
+        if (bat_call_local(work)) {
+            serial_write("shell: batch call refused - a label needs a script line\n");
+            put_line("CALL :LABEL DOIT ETRE SEUL SUR SA LIGNE.");
+            return 0;
+        }
+        if (bat_call_operators(work)) {
+            serial_write("shell: batch call refused - no redirect or pipe\n");
+            put_line("CALL N'ACCEPTE NI REDIRECTION NI PIPE.");
+            return 0;
+        }
+        bat_call_line(work);
         return 0;
     }
 
@@ -3563,72 +3661,379 @@ static int bat_do_goto(const char *work, const char *text,
     return 1;
 }
 
-static void cmd_bat(int argc, const char *const *argv)
+/* --- CALL, DEFINED and (...) blocks: what a real .bat is made of ---------
+ * The reader above ran one file and refused to run a second, which kept the
+ * stack safe and made every copied Windows script wrong in the same place: a
+ * script that calls a helper, or groups three commands under one IF, is the
+ * normal shape of the language. CALL adds the return, DEFINED adds the test a
+ * script uses to ask "is this variable set", and a parenthesised block adds the
+ * group. Each is bounded, each refusal is a named row, and none of them claims
+ * cmd's whole grammar: numeric IFs, delayed expansion and `CALL`'s doubled
+ * percent rules are still absent. */
+
+/* One line of a block body: a pointer into the script text and a length. The
+ * text is never re-read by the reader above, so the pointer cannot dangle. */
+struct bat_span {
+    const char *p;
+    int n;
+};
+
+/* Read a whole store file into `buf`. Returns the byte count, or -1 when the
+ * file cannot be opened. The caller owns the buffer and its cap. */
+static int bat_load(const char *path, char *buf, int cap)
 {
-    if (argc < 2) {
-        put_line("USAGE: BAT <NOM>  EXECUTE /TMP/<NOM>.BAT");
-        return;
-    }
-
-    char path[BAT_PATH_MAX];
-    if (bat_path(argv[1], path, sizeof path) == 0) {
-        put_line("NOM DE SCRIPT INVALIDE: DES LETTRES, CHIFFRES OU _.");
-        serial_write("shell: bad batch name ");
-        serial_write(argv[1]);
-        serial_write("\n");
-        return;
-    }
-
     int64_t fd = vfs_open(path);
-    if (fd < 0) {
-        put_line("FICHIER DE SCRIPT INTROUVABLE.");
-        serial_write("shell: no batch file ");
-        serial_write(path);
-        serial_write("\n");
-        return;
-    }
-
+    if (fd < 0)
+        return -1;
     int have = 0;
-    while (have < BAT_MAX - 1) {
-        int64_t got = vfs_read((int)fd, bat_text + have,
-                               (uint64_t)(BAT_MAX - 1 - have));
+    while (have < cap - 1) {
+        int64_t got = vfs_read((int)fd, buf + have,
+                               (uint64_t)(cap - 1 - have));
         if (got <= 0)
             break;
         have += (int)got;
     }
     vfs_close((int)fd);
-    bat_text[have] = '\0';
+    buf[have] = '\0';
+    return have;
+}
 
-    serial_write("shell: batch file ");
-    serial_write(path);
-    serial_write(" (");
-    serial_write_dec((uint64_t)have);
-    serial_write(" bytes)\n");
+static void bat_arg_copy(char *dst, const char *src)
+{
+    int n = 0;
+    while (src[n] != '\0' && n < BAT_ARG_MAX - 1) {
+        dst[n] = src[n];
+        n++;
+    }
+    dst[n] = '\0';
+}
 
-    int ran = 0;
-    int lines = 0;
-    int jumps = 0;
-    const char *p = bat_text;
+/* Fill a frame: %0 is the script's name, %1.. are the call's words. */
+static void bat_args_init(struct bat_args *a, const char *name, int argc,
+                          const char *const *argv)
+{
+    for (int i = 0; i < BAT_ARGS; i++)
+        a->v[i][0] = '\0';
+    bat_arg_copy(a->v[0], name);
+    for (int i = 0; i < argc && i + 1 < BAT_ARGS; i++)
+        bat_arg_copy(a->v[i + 1], argv[i]);
+}
+
+/* Does this line open a block? cmd spells it as the last token of an IF line:
+ * `if exist x (` ... `)`. The '(' is stripped, a placeholder command is
+ * appended, and the result goes to do_if() so both IF paths evaluate a
+ * condition with exactly the same code. A '(' inside quotes is text, so the
+ * parity of the quotes decides. */
+static int bat_block_open(const char *work, char *cond, int cap)
+{
+    int n = 0;
+    while (work[n] != '\0')
+        n++;
+    while (n > 0 && work[n - 1] == ' ')
+        n--;
+    if (n == 0 || work[n - 1] != '(')
+        return 0;
+    int quotes = 0;
+    for (int i = 0; i < n - 1; i++)
+        if (work[i] == '"')
+            quotes++;
+    if (quotes & 1)
+        return 0;
+    int m = n - 1;
+    while (m > 0 && work[m - 1] == ' ')
+        m--;
+    const char *suffix = " echo .";
+    int sl = 0;
+    while (suffix[sl] != '\0')
+        sl++;
+    if (m + sl > cap - 1)
+        return 0;                    /* the synthetic tail would not fit     */
+    for (int i = 0; i < m; i++)
+        cond[i] = work[i];
+    for (int i = 0; i < sl; i++)
+        cond[m + i] = suffix[i];
+    cond[m + sl] = '\0';
+    return 1;
+}
+
+/* Is this CALL aimed at :label in the same script? */
+static int bat_call_local(const char *work)
+{
+    if (!is_word(work, "call"))
+        return 0;
+    const char *p = work + 4;
+    while (*p == ' ')
+        p++;
+    return *p == ':';
+}
+
+/* A CALL line takes no redirect and no pipe: the called script is a sequence of
+ * commands, and half-applying an operator to it would be a guess. Quotes keep
+ * their text meaning. */
+static int bat_call_operators(const char *line)
+{
+    int quoted = 0;
+    for (int i = 0; line[i] != '\0'; i++) {
+        if (line[i] == '"')
+            quoted = !quoted;
+        else if (!quoted && (line[i] == '>' || line[i] == '<' || line[i] == '|'))
+            return 1;
+    }
+    return 0;
+}
+
+/* Collect a block body from the raw script text. `*pp` points at the line after
+ * the head; on success it points after the closing ')'. Each stored span is one
+ * command line with its leading and trailing blanks trimmed. Returns the number
+ * of lines, or -1 unterminated, -2 nested block, -3 more than BAT_MAX_LINES,
+ * -4 a line too long for the line buffer. */
+static int bat_collect(const char **pp, struct bat_span *spans, int max,
+                       const char **close_at, int *close_n)
+{
+    const char *p = *pp;
+    int n = 0;
+
+    while (*p != '\0') {
+        const char *start = p;
+        const char *end = p;
+        while (*end != '\0' && *end != '\n')
+            end++;
+        int len = (int)(end - start);
+        int cut = len;
+        while (cut > 0 && (start[cut - 1] == '\r' || start[cut - 1] == ' '))
+            cut--;
+        int lead = 0;
+        while (lead < cut && start[lead] == ' ')
+            lead++;
+        const char *q = start + lead;
+        int qn = cut - lead;
+
+        p = (*end == '\n') ? end + 1 : end;
+
+        if (qn > 0 && q[0] == ')') {
+            *close_at = start;
+            *close_n = len;
+            *pp = p;
+            return n;
+        }
+        if (qn == 0 || q[0] == ';')
+            continue;                /* blank line or comment: not a command */
+        if (is_word(q, "if") && q[qn - 1] == '(') {
+            *pp = p;
+            return -2;
+        }
+        if (n >= max) {
+            *pp = p;
+            return -3;
+        }
+        if (qn > BAT_LINE_MAX - 1) {
+            *pp = p;
+            return -4;
+        }
+        spans[n].p = q;
+        spans[n].n = qn;
+        n++;
+    }
+    *pp = p;
+    return -1;
+}
+
+/* Run the chosen branch, one line at a time, through the same dispatcher a
+ * script line uses. The block spends the script's command budget like any other
+ * line, echoes the lines it runs (cmd would echo the whole block at parse time;
+ * this reader only echoes what it executes, and says so), and refuses a GOTO or
+ * a CALL :label because those are reader control lines and the reader is not
+ * the one running them. */
+static int bat_block_lines(struct bat_span *spans, int n,
+                           const struct bat_args *args, int *lines, int echo)
+{
+    char body[BAT_LINE_MAX];
+    char work[BAT_LINE_MAX];
+    int started = 0;
+
+    for (int i = 0; i < n; i++) {
+        int l = spans[i].n;
+        if (l > BAT_LINE_MAX - 1)
+            l = BAT_LINE_MAX - 1;
+        for (int k = 0; k < l; k++)
+            body[k] = spans[i].p[k];
+        body[l] = '\0';
+
+        const char *src = body;
+        int suppress = 0;
+        if (*src == '@') {
+            suppress = 1;
+            src++;
+        }
+        if (*src == '\0')
+            continue;
+
+        if (*lines >= BAT_MAX_LINES) {
+            serial_write("shell: batch stopped at ");
+            serial_write_dec((uint64_t)BAT_MAX_LINES);
+            serial_write(" lines inside a block\n");
+            put_line("SCRIPT TROP LONG: LIMITE ATTEINTE.");
+            break;
+        }
+        (*lines)++;
+
+        int wl = bat_expand(src, work, sizeof work, args);
+
+        if (is_word(work, "goto") || bat_call_local(work)) {
+            serial_write("shell: batch block refused - a control line inside a block\n");
+            put_line("PAS DE GOTO NI DE CALL :LABEL DANS UN BLOC.");
+            continue;
+        }
+
+        if (echo && !suppress) {
+            char line[BAT_LINE_MAX + 3];
+            int e = 0;
+            line[e++] = '>';
+            line[e++] = ' ';
+            for (int k = 0; work[k] != '\0' && e < BAT_LINE_MAX; k++)
+                line[e++] = work[k];
+            line[e] = '\0';
+            put_line(line);
+        }
+
+        started += batch_run(work, wl);
+    }
+    return started;
+}
+
+/* Parse, evaluate and run one IF (...) [ELSE (...)] construct. The head line is
+ * the IF minus its '(' plus a placeholder command, so do_if() answers the
+ * question and the chosen body is the command. `*pp` advances past both blocks.
+ * Returns the programs started, or -1 for a refusal: the reader ends the whole
+ * script then, because the lines it could not collect are still ahead and
+ * running the rest of a body it could not parse is the exact silent hole a
+ * refusal exists to prevent. */
+static int bat_block_run(char *cond, const char **pp,
+                         const struct bat_args *args, int *lines, int echo)
+{
+    struct bat_span then_sp[BAT_MAX_LINES];
+    struct bat_span else_sp[BAT_MAX_LINES];
+    const char *close_at = NULL;
+    int close_n = 0;
+    int nthen, nelse = 0;
+
+    int r = bat_collect(pp, then_sp, BAT_MAX_LINES, &close_at, &close_n);
+    if (r < 0) {
+        const char *why = r == -1 ? "unterminated block" :
+                          r == -2 ? "nested block" :
+                          r == -3 ? "more than 16 lines" : "line too long";
+        serial_write("shell: batch block refused - ");
+        serial_write(why);
+        serial_write("\n");
+        put_line("BLOC INVALIDE: VERIFIEZ LA PARENTHESE.");
+        return -1;
+    }
+    nthen = r;
+
+    /* The closing line may carry `else (`. Anything else after ')' is a line
+     * cmd would not accept, so it is refused rather than ignored. */
+    char tail[BAT_LINE_MAX];
+    int tl = close_n < BAT_LINE_MAX - 1 ? close_n : BAT_LINE_MAX - 1;
+    for (int i = 0; i < tl; i++)
+        tail[i] = close_at[i];
+    tail[tl] = '\0';
+    while (tl > 0 && tail[tl - 1] == ' ')
+        tail[--tl] = '\0';           /* `) else (   ` is still `else (`     */
+    const char *q = tail;
+    while (*q == ' ')
+        q++;
+    q++;                             /* the ')' itself */
+    while (*q == ' ')
+        q++;
+    int has_else = 0;
+    if (*q != '\0') {
+        if (!is_word(q, "else")) {
+            serial_write("shell: batch block refused - text after )\n");
+            put_line("BLOC INVALIDE: TEXTE APRES LA PARENTHESE.");
+            return -1;
+        }
+        q += 4;
+        while (*q == ' ')
+            q++;
+        if (*q != '(' || q[1] != '\0') {
+            serial_write("shell: batch block refused - else wants ( )\n");
+            put_line("ELSE ATTEND UN BLOC ENTRE PARENTHESES.");
+            return -1;
+        }
+        has_else = 1;
+        r = bat_collect(pp, else_sp, BAT_MAX_LINES, &close_at, &close_n);
+        if (r < 0) {
+            serial_write("shell: batch block refused - else block not closed\n");
+            put_line("BLOC ELSE NON FERME.");
+            return -1;
+        }
+        nelse = r;
+    }
+
+    int clen = 0;
+    while (cond[clen] != '\0')
+        clen++;
+    int answer = do_if(cond, &clen, "batch");
+    if (answer == IF_BAD)
+        return -1;
+
+    serial_write("shell: batch block lines ");
+    serial_write_dec((uint64_t)nthen);
+    serial_write(", else ");
+    serial_write_dec((uint64_t)nelse);
+    serial_write(answer == IF_YES ? " -> then\n" :
+                 has_else ? " -> else\n" : " -> nothing\n");
+
+    if (answer == IF_YES)
+        return bat_block_lines(then_sp, nthen, args, lines, echo);
+    if (has_else)
+        return bat_block_lines(else_sp, nelse, args, lines, echo);
+
+    serial_write("shell: batch block not taken and no else\n");
+    return 0;
+}
+
+/* Run one script text at `depth`. This is the whole reader, moved out of
+ * cmd_bat() so a CALL can enter it again with its own text, arguments and
+ * budget: the caller's line pointer lives on this function's stack, so a
+ * recursive call cannot move the caller's reader. `name` is %0. */
+static void bat_run_text(const char *path, char *text, const char *name,
+                         int argc, const char *const *argv, int depth)
+{
+    char line[BAT_LINE_MAX];
+    char work[BAT_LINE_MAX];
+    struct bat_args args;
+    struct bat_ret {
+        const char *at;
+        struct bat_args args;
+        char label[BAT_ARG_MAX];
+    } rets[BAT_CALL_MAX];
+    int nret = 0;
+    int ran = 0, lines = 0, jumps = 0;
+    int saved_depth = bat_depth;
+    const char *p = text;
+
+    bat_depth = depth;
+    bat_args_init(&args, name, argc, argv);
     bat_echo_on = 1;                 /* each script starts echoing, like cmd */
 
     while (*p != '\0') {
         int l = 0;
         while (*p != '\0' && *p != '\n') {
             if (*p != '\r' && l < BAT_LINE_MAX - 1)
-                bat_line[l++] = *p;
+                line[l++] = *p;
             p++;
         }
         if (*p == '\n')
             p++;
-        bat_line[l] = '\0';
+        line[l] = '\0';
 
         if (l == 0)
             continue;                 /* a blank line is not a command */
 
-        /* A label is a place for GOTO to land, not a command: it is not
-         * echoed, not expanded, and does not spend the command budget. */
+        /* A label is a place for GOTO and CALL :label to land, not a command. */
         char label[BAT_LINE_MAX];
-        if (bat_label(bat_line, label, sizeof label)) {
+        if (bat_label(line, label, sizeof label)) {
             serial_write("shell: batch label '");
             serial_write(label);
             serial_write("'\n");
@@ -3637,20 +4042,16 @@ static void cmd_bat(int argc, const char *const *argv)
 
         /* '@' suppresses the echo of this one line; strip it before anything
          * else so the built-in test and the program both see the real command. */
-        const char *body = bat_line;
+        const char *body = line;
         int suppress = 0;
-        if (bat_line[0] == '@') {
+        if (line[0] == '@') {
             suppress = 1;
             body++;
         }
 
-        /* Expand %NAME% now, so both what a person sees echoed and what the
-         * dispatcher runs are the resolved line - cmd echoes the expanded
-         * command too. The serial line below always carries this resolved form,
-         * whether or not the screen echo is on, so the transcript can prove an
-         * expansion the (possibly off) screen echo would hide. */
-        int wl = bat_expand(body, bat_work, sizeof bat_work);
-        int is_goto = is_word(bat_work, "goto");
+        int wl = bat_expand(body, work, sizeof work, &args);
+        int is_goto = is_word(work, "goto");
+        int is_local = bat_call_local(work);
 
         /* GOTO is steering, not a command: it may bounce forever and spend no
          * command budget, which is exactly why it has its own cap inside
@@ -3672,7 +4073,7 @@ static void cmd_bat(int argc, const char *const *argv)
         /* ';' is cmd.exe's comment character, and the line says so on the serial
          * port rather than vanishing: a transcript with holes in it is a
          * transcript you cannot trust. */
-        if (bat_line[0] == ';') {
+        if (line[0] == ';') {
             serial_write("shell: batch comment skipped\n");
             continue;
         }
@@ -3682,30 +4083,122 @@ static void cmd_bat(int argc, const char *const *argv)
             int e = 0;
             echo[e++] = '>';
             echo[e++] = ' ';
-            for (int k = 0; bat_work[k] != '\0' && e < BAT_LINE_MAX; k++)
-                echo[e++] = bat_work[k];
+            for (int k = 0; work[k] != '\0' && e < BAT_LINE_MAX; k++)
+                echo[e++] = work[k];
             echo[e] = '\0';
             put_line(echo);
         }
 
-        /* A whole-line GOTO moves the reader and ends this iteration; `:eof`
-         * and every refusal end the script. The target pointer is into
-         * bat_text, which the reader owns and never re-reads, so a jump cannot
-         * dangle. */
+        /* A whole-line GOTO moves the reader and ends this iteration. `:eof`
+         * ends the script, unless a CALL :label is suspended, in which case it
+         * is cmd's RETURN: the saved position and arguments come back. The
+         * target pointer is into `text`, which the reader owns and never
+         * re-reads, so a jump cannot dangle. */
         if (is_goto) {
-            int g = bat_do_goto(bat_work, bat_text, &p, &jumps);
+            int g = bat_do_goto(work, text, &p, &jumps);
             if (g == 1)
                 continue;
+            if (g == 2 && nret > 0) {
+                nret--;
+                p = rets[nret].at;
+                args = rets[nret].args;
+                serial_write("shell: batch return from :");
+                serial_write(rets[nret].label);
+                serial_write("\n");
+                continue;
+            }
             break;
         }
 
+        /* CALL :label runs a subroutine of this same file and returns at
+         * `goto :eof`. It is reader steering, so a branch or a block cannot
+         * carry one (batch_run refuses those, and bat_block_lines refuses its
+         * own). */
+        if (is_local) {
+            if (nret >= BAT_CALL_MAX) {
+                serial_write("shell: batch call refused - label nesting\n");
+                put_line("TROP D'APPELS DE LABEL IMBRIQUES.");
+                break;
+            }
+
+            char *q = work + 4;
+            while (*q == ' ')
+                q++;
+            q++;                     /* ':' */
+            char *lab = q;
+            while (*q != '\0' && *q != ' ')
+                q++;
+            if (*q == ' ')
+                *q++ = '\0';
+            while (*q == ' ')
+                q++;
+            const char *cargv[BAT_ARGS - 1];
+            int cargc = 0;
+            while (*q != '\0' && cargc < BAT_ARGS - 1) {
+                cargv[cargc++] = q;
+                while (*q != '\0' && *q != ' ')
+                    q++;
+                if (*q == ' ')
+                    *q++ = '\0';
+                while (*q == ' ')
+                    q++;
+            }
+
+            /* The transcript names a label the way the reader stores it:
+             * folded to upper case, so `call :sub` and `goto SUB` report the
+             * same place. The search itself folds both sides anyway. */
+            int llen = 0;
+            while (lab[llen] != '\0')
+                llen++;
+            char shown[BAT_ARG_MAX];
+            upper_word(shown, sizeof shown, lab, llen);
+
+            int ln = 0;
+            const char *to = bat_find_label(text, shown, &ln);
+            if (to == NULL) {
+                serial_write("shell: batch call :");
+                serial_write(shown);
+                serial_write(" - no such label\n");
+                put_line("LABEL INTROUVABLE POUR CALL.");
+                shell_set_errorlevel(1);
+                break;
+            }
+
+            char script[BAT_ARG_MAX];
+            bat_arg_copy(script, args.v[0]);
+            rets[nret].at = p;
+            rets[nret].args = args;
+            bat_arg_copy(rets[nret].label, shown);
+            nret++;
+            bat_args_init(&args, script, cargc, cargv);
+            p = to;
+            serial_write("shell: batch call :");
+            serial_write(shown);
+            serial_write(" -> line ");
+            serial_write_dec((uint64_t)ln);
+            serial_write("\n");
+            continue;
+        }
+
+        /* A block head owns the lines after it: collect them before running
+         * anything, so `if false (` really skips the body instead of leaving
+         * its lines to be executed as commands. */
+        char cond[BAT_LINE_MAX];
+        if (is_word(work, "if") && bat_block_open(work, cond, sizeof cond)) {
+            int br = bat_block_run(cond, &p, &args, &lines, bat_echo_on);
+            if (br < 0)
+                break;               /* the body could not be parsed: stop   */
+            ran += br;
+            continue;
+        }
+
         /* Everything after the echo lives in batch_run(): cmd's IF decides
-         * whether the rest of the line runs at all, the three batch built-ins
-         * (ECHO ON/OFF, SET, REM) never reach a program, a nested script is
-         * refused, and a FOR runs one batch_run() per item. Spaces become NULs
-         * inside bat_work there, which is fine: this buffer is rewritten from
-         * bat_text on the next iteration. */
-        ran += batch_run(bat_work, wl);
+         * whether the rest of the line runs at all, the batch built-ins (ECHO
+         * ON/OFF, SET, REM) never reach a program, CALL starts another script,
+         * and a FOR runs one batch_run() per item. Spaces become NULs inside
+         * `work` there, which is fine: this buffer is rewritten from `text` on
+         * the next iteration. */
+        ran += batch_run(work, wl);
     }
 
     serial_write("shell: batch ran ");
@@ -3713,6 +4206,115 @@ static void cmd_bat(int argc, const char *const *argv)
     serial_write(" commands from ");
     serial_write(path);
     serial_write("\n");
+    bat_depth = saved_depth;
+}
+
+/* CALL <script> [words...] from a script line or the prompt. The callee gets
+ * its own text buffer one level up, its own budgets, and comes back here. */
+static void bat_call_script(const char *name, int argc, const char *const *argv)
+{
+    char path[BAT_PATH_MAX];
+    if (bat_path(name, path, sizeof path) == 0) {
+        serial_write("shell: batch call refused - bad script name\n");
+        put_line("NOM DE SCRIPT INVALIDE: DES LETTRES, CHIFFRES OU _.");
+        return;
+    }
+    int level = bat_depth + 1;
+    if (level > BAT_CALL_MAX) {
+        serial_write("shell: batch call refused - depth limit\n");
+        put_line("TROP D'APPELS IMBRIQUES.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int have = bat_load(path, bat_pool[level], BAT_MAX);
+    if (have < 0) {
+        serial_write("shell: batch call refused - no such script ");
+        serial_write(path);
+        serial_write("\n");
+        put_line("SCRIPT APPELE INTROUVABLE.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    serial_write("shell: batch call ");
+    serial_write(path);
+    serial_write(" (");
+    serial_write_dec((uint64_t)have);
+    serial_write(" bytes) level ");
+    serial_write_dec((uint64_t)level);
+    serial_write(" args ");
+    serial_write_dec((uint64_t)argc);
+    serial_write("\n");
+    bat_run_text(path, bat_pool[level], name, argc, argv, level);
+    serial_write("shell: batch call done ");
+    serial_write(path);
+    serial_write("\n");
+}
+
+/* Split a CALL line into its script name and words. `work` is this reader's
+ * buffer: NUL-ing the spaces is safe because the next line overwrites it. */
+static void bat_call_line(char *work)
+{
+    char *p = work + 4;
+    while (*p == ' ')
+        p++;
+    if (*p == '\0') {
+        serial_write("shell: batch call refused - no script name\n");
+        put_line("CALL ATTEND UN NOM DE SCRIPT.");
+        return;
+    }
+    char *name = p;
+    while (*p != '\0' && *p != ' ')
+        p++;
+    if (*p == ' ')
+        *p++ = '\0';
+    while (*p == ' ')
+        p++;
+    const char *cargv[BAT_ARGS - 1];
+    int cargc = 0;
+    while (*p != '\0' && cargc < BAT_ARGS - 1) {
+        cargv[cargc++] = p;
+        while (*p != '\0' && *p != ' ')
+            p++;
+        if (*p == ' ')
+            *p++ = '\0';
+        while (*p == ' ')
+            p++;
+    }
+    bat_call_script(name, cargc, cargv);
+}
+
+static void cmd_bat(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        put_line("USAGE: BAT <NOM>  EXECUTE /TMP/<NOM>.BAT");
+        return;
+    }
+
+    char path[BAT_PATH_MAX];
+    if (bat_path(argv[1], path, sizeof path) == 0) {
+        put_line("NOM DE SCRIPT INVALIDE: DES LETTRES, CHIFFRES OU _.");
+        serial_write("shell: bad batch name ");
+        serial_write(argv[1]);
+        serial_write("\n");
+        return;
+    }
+
+    int have = bat_load(path, bat_pool[0], BAT_MAX);
+    if (have < 0) {
+        put_line("FICHIER DE SCRIPT INTROUVABLE.");
+        serial_write("shell: no batch file ");
+        serial_write(path);
+        serial_write("\n");
+        return;
+    }
+
+    serial_write("shell: batch file ");
+    serial_write(path);
+    serial_write(" (");
+    serial_write_dec((uint64_t)have);
+    serial_write(" bytes)\n");
+
+    bat_run_text(path, bat_pool[0], argv[1], argc - 2, argv + 2, 0);
 }
 
 /* One resolved prompt line: FOR first (it is a loop, not a command), then
@@ -3735,6 +4337,16 @@ static void prompt_run(char *work, int len)
         return;
     }
 
+    /* A block needs the lines that follow, and the prompt has only the one a
+     * person typed. Saying so beats reading `if x (` as a condition whose
+     * command is a program named '('. */
+    char block_cond[BAT_LINE_MAX];
+    if (is_word(work, "if") && bat_block_open(work, block_cond, sizeof block_cond)) {
+        serial_write("shell: prompt block refused - a block is a script line\n");
+        put_line("UN BLOC VA DANS UN SCRIPT, PAS A L'INVITE.");
+        return;
+    }
+
     int cond = do_if(work, &len, "prompt");
     if (cond != IF_YES && cond != IF_NONE)
         return;
@@ -3745,6 +4357,25 @@ static void prompt_run(char *work, int len)
     if (is_word(work, "goto")) {
         serial_write("shell: prompt goto refused - a script keyword\n");
         put_line("GOTO N'EXISTE QUE DANS UN SCRIPT.");
+        return;
+    }
+
+    /* CALL runs another script and comes back, so a typed `call demo` really
+     * returns to the prompt. A label is a place in a script and not in the
+     * prompt, and the operators are refused here for the reason the batch
+     * dispatcher refuses them: a call is a sequence, not a stage. */
+    if (is_word(work, "call")) {
+        if (bat_call_local(work)) {
+            serial_write("shell: prompt call refused - a label needs a script\n");
+            put_line("CALL :LABEL N'EXISTE QUE DANS UN SCRIPT.");
+            return;
+        }
+        if (bat_call_operators(work)) {
+            serial_write("shell: prompt call refused - no redirect or pipe\n");
+            put_line("CALL N'ACCEPTE NI REDIRECTION NI PIPE.");
+            return;
+        }
+        bat_call_line(work);
         return;
     }
 

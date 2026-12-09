@@ -1605,6 +1605,34 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       - Honest scope: one input per line, the path is one word (no quoting), a
         4 KiB cap with an announced truncation, and a second `<` while a
         program still owns the first is refused rather than queued.
+- [x] **CALL, DEFINED and `(...)` blocks — the shape of a real .bat
+      (v0.1.65).** The reader could run one file, one branch and one loop, so a
+      copied Windows script still broke on the three pieces scripts are built
+      from. `CALL :label` enters a subroutine in the same file and `goto :eof`
+      returns to the line after the call; `CALL file` runs another script one
+      level down and comes back; `IF DEFINED` asks the environment; and a
+      parenthesised block runs only the branch the condition chose.
+      - **The body is collected before it runs.** A block head hands its body
+        lines to the reader, so `if false (` skips them instead of leaving them
+        for the dispatcher. An unterminated or nested block is a refusal that
+        ends the script, not a hole the next line falls through.
+      - **One IF evaluator, not two.** The head is the IF line minus its `(`
+        plus a placeholder command; `do_if()` answers there with the same code
+        that answers a one-line branch. `DEFINED` sits in that evaluator, so it
+        works at the prompt and in a script, with `NOT` in front.
+      - **CALL carries its own frame.** `%1`..`%9` come from the call's words,
+        the callee gets its own text buffer one level up, and `goto :eof`
+        restores the caller's position and arguments. Files nest four deep and
+        labels four deep per file; a bad name, a missing script and a CALL with
+        a redirect or a pipe are each named refusals.
+      - **The evidence is the files.** Three specimens ship in the initrd and
+        are copied into `/tmp` by `/bin/copy`; the test reads the same files
+        from the tree, compares every byte count, requires the label/return
+        rows, requires both block branches and the skipped one to be absent,
+        and closes with the four refusals.
+      - Honest scope: no `CALL` doubled-percent rules, no delayed expansion, no
+        numeric IFs, no naked `(` block, and `bat` itself still refuses to
+        nest — `CALL` is the spelling that carries a return.
 - [x] **`2>` and `2>&1` — stderr as its own stream (v0.1.64).** The kernel had
       one sink and both descriptors landed in it, which is why `2>` was refused
       by name instead of faked. `vfs_sink_fn` now carries the `fd`, so the

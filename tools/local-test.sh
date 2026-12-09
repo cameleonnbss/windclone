@@ -1177,6 +1177,16 @@ echo '==> goto (forward, backward guard, :eof, unknown, whole-line only)'
 python3 tools/qemu-desktop.py windclone.iso gotoloop \
     || fail 'GOTO did not jump, skipped nothing, or an unbounded loop was not stopped'
 
+# v0.1.65: CALL, IF DEFINED and (...) blocks. A CALL :label must return to the
+# line after the call with %1/%2 filled; a CALL of another file must run it one
+# level down and come back; IF DEFINED must ask the environment; and a block
+# must run exactly the branch its condition chose, with the skipped branch
+# leaving no `batch exec` row. Four refusals (unterminated, nested, typed head,
+# missing callee) are answers rather than silent holes.
+echo '==> call/defined/blocks (subroutine, callee, branches, four refusals)'
+python3 tools/qemu-desktop.py windclone.iso callblock \
+    || fail 'CALL did not return, a block ran the wrong branch, or a refusal was ignored'
+
 # v0.1.59: the menu and a program window arrive with motion. The serial rows
 # carry the claim (start tick, [anim] flips, a later done tick); the three
 # screendumps are the visual record of desktop -> menu -> window.

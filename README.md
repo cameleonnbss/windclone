@@ -1257,6 +1257,38 @@ On boot the kernel:
    in the file when the merge is absent. `2>>` is refused by name (this VFS has
    no append), as are two stderr operators on one line and a missing path.
 
+68. **CALL, DEFINED and `(...)` blocks — the shape of a real .bat (v0.1.65)**.
+   The reader could run one file, one branch and one loop; a copied Windows
+   script still broke on the three things scripts are actually built from. Now
+   `CALL :label words...` runs a subroutine in the same file and `goto :eof`
+   returns to the line after the call, with `%1`..`%9` filled from the call;
+   `CALL other words...` runs another script one level down and comes back, so
+   a helper file works; `IF DEFINED NAME` asks the environment whether a name
+   exists (and `NOT DEFINED` asks the other way); and
+   `if ... ( ... ) else ( ... )` runs exactly the branch the condition chose.
+
+   Three details make the block a block and not a decoration. **The body is
+   collected before anything runs**, because `if false (` that leaves its lines
+   to the dispatcher is a shell that runs what the condition refused. **A
+   refusal ends the script**: an unterminated or nested block stops the reader
+   instead of walking into the lines it could not collect. **The two IF paths
+   share one evaluator**: the head loses its `(` and gains a placeholder
+   command, then goes to the same `do_if()` a one-line IF uses, so a condition
+   cannot mean one thing before `(` and another after it.
+
+   CALL is bounded and honest: four levels of files (and four label calls per
+   file), a bad name, a missing file and `CALL` with a redirect or a pipe are
+   each a named refusal. `%1` that the caller did not supply is the empty
+   string, as cmd makes it. The transcript names the label, the line it landed
+   on, the level and the argument count, then the return — a call that merely
+   fell through to the next line cannot pass. The evidence is two specimens
+   that ship in the initrd (`/src/call.bat`, `/src/blk.bat`, `/src/sub.bat`),
+   copied into `/tmp` by `/bin/copy`; the test reads the same files from the
+   tree, so the guest's byte counts are compared with the files and not with a
+   guess. Not done, deliberately: `CALL`'s doubled-percent rules, delayed
+   expansion, numeric IFs and naked `(` blocks. `bat` (typed) still refuses to
+   nest; `CALL` is the spelling that carries a return, and the limit is stated.
+
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently
 triple-faulting.
