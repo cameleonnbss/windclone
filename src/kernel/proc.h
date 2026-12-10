@@ -163,6 +163,16 @@ void proc_run_all(void);
 void proc_yield(struct syscall_frame *f);
 void proc_exit(struct syscall_frame *f, int code);
 
+/* A CPU exception that came from ring 3 (v0.1.68). Ends the running program
+ * through the ordinary exit arm with code -sig, so its parent's wait(), the
+ * shell's reap line and adoption behave exactly as they do for exit(). The
+ * exception handler calls this only for faults a program can own; #DF, NMI and
+ * machine check still halt the machine. `cr2` is the faulting address for a
+ * page fault and 0 for the other vectors, used for the log line only. Does not
+ * return to the faulting instruction: either the stub's iretq resumes another
+ * process, or the scheduler unwinds to the idle loop. */
+void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2);
+
 /* wait(int *code_out) from ring 3. Reaps a zombie child (slot back to FREE,
  * child's exit code written to *code_out) and returns its pid; blocks the
  * caller when it still has live children that have not exited; answers

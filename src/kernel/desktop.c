@@ -977,21 +977,23 @@ static void draw_window(const struct window *w, int front)
 #define MENU_X        START_X
 #define MENU_W        236
 #define MENU_HEADER_H 26
-#define MENU_ITEM_H   20
+#define MENU_ITEM_H   19
 #define MENU_FOOTER_H 22
 #define MENU_GAP      2          /* air between the panel and the taskbar */
-#define MENU_MAX      32         /* rows the array can hold; menu_scan() also
+#define MENU_MAX      40         /* rows the array can hold; menu_scan() also
                                   * caps that by what the screen has room for.
                                   * It has to stay above the number of programs
                                   * in /bin: tools/local-test.sh requires a row
                                   * for every USER_BINS entry and `hidden 0`, so
                                   * a menu that quietly drops a program is a
-                                  * failing test rather than a silent one. After
-                                  * the v0.1.47 tightening of the row metrics the
-                                  * screen itself fits 32 rows of MENU_ITEM_H, so
-                                  * ceiling and screen agree for now; menu_scan()
-                                  * still never draws more than the screen can
-                                  * reach, and this bound only sizes the array. */
+                                  * failing test rather than a silent one.
+                                  * v0.1.68 added /bin/fault (33 programs), so
+                                  * the row height went from 20 to 19 px: at 768
+                                  * lines that is 34 reachable rows instead of
+                                  * 32, and the array ceiling stays well above
+                                  * both. menu_scan() still never draws more than
+                                  * the screen can reach, and this bound only
+                                  * sizes the array. */
 #define MENU_NAME_MAX 24
 
 /* Not a list written in this file: every row is a /bin entry of the initrd,
@@ -1054,8 +1056,9 @@ static void menu_scan(int H)
         for (int k = 0; k <= l; k++)
             menu_names[menu_count][k] = base[k];
         /* One line per program on the serial port, not in the log ring: the
-         * ring is 48 messages deep and a menu of a dozen would flush the boot
-         * evidence out of it, while the file a test greps keeps everything. */
+         * ring is 48 messages deep and a menu of three dozen would flush the
+         * boot evidence out of it, while the file a test greps keeps
+         * everything. */
         serial_write("wm: menu row ");
         serial_write_dec((uint64_t)menu_count);
         serial_write(" ");

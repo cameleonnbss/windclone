@@ -61,6 +61,13 @@ int usermode_run(const char *path, int *exit_code, int argc,
 /* Called from the SYS_EXIT handler; does not return. */
 void usermode_exit(int code) __attribute__((noreturn));
 
+/* Called when a CPU exception ended a single-program run (the boot self-check's
+ * usermode_run(), which owns no process-table slot). Sets the run's exit code to
+ * `code` and unwinds to the caller of usermode_run() exactly as exit() does, so
+ * a fault in that path returns to the boot loop instead of halting the machine.
+ * Does not return. */
+void usermode_fault(int code) __attribute__((noreturn));
+
 /* Is [addr, addr+len) safely inside the user window? The syscall layer uses
  * this before touching a pointer that came from ring 3: a bad address should
  * answer -WC_EFAULT, not take a page fault and panic the machine. */

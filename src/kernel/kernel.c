@@ -682,8 +682,12 @@ void kmain(void)
                     serial_write(programs[p]);
                     serial_write(" from the initrd\n");
                     if (usermode_run(programs[p], &code, 0, NULL) == 0) {
-                        serial_write("user: program returned, exit code ");
-                        serial_write_dec((uint64_t)(code < 0 ? 0 : (unsigned)code));
+                        /* Signed on purpose: since v0.1.68 a fault ends this
+                         * run with a negative code (-11, -8, -4), and the
+                         * unsigned printer this line used to be would turn
+                         * every fault into a clean-looking exit 0. */
+                        serial_write("user: program ended, exit code ");
+                        serial_write_signed(code);
                         serial_write("\n");
                         klog("user: %s exited with %d", programs[p], code);
                     } else {

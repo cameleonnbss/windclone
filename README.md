@@ -1388,9 +1388,46 @@ On boot the kernel:
    the program's opinion: syscall 17 (`net_tls`) copies the kernel's own
    negotiation summary into the program's buffer, and the test reads it back.
 
-An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
-plus a frame-pointer backtrace on the serial console instead of silently
-triple-faulting.
+71. **A fault in a program kills the program, not the machine (v0.1.68)**.
+   Until now every CPU exception halted the kernel with a register dump. That
+   was right for a kernel bug and wrong for a program: one wrong pointer in a
+   command stopped the desktop, the shell and every other process, and the only
+   way out was the power button. A ring-3 exception now ends the *process* that
+   caused it, through the same exit arm an `exit()` uses: its frames go back to
+   the allocator, its parent's `wait()` is answered with a negative code (-11
+   page or protection fault, -4 invalid opcode, -8 divide error), the shell
+   prints `exited with -11` and the scheduler gives the CPU to whoever is next
+   — or back to the idle loop when the fault ended the last runnable process.
+
+   No new assembly was needed, and that is the design, not luck: the CPU pushes
+   user `rsp`/`ss` on a ring-3 exception exactly as it does on `int 0x80`, so
+   the frame is byte-for-byte a `struct syscall_frame`. The handler hands it to
+   the scheduler's existing switch, which rewrites it for the next process and
+   lets the same stub `iretq` out. One exit path, so a faulting program and one
+   that called `exit(-11)` leave the table in the same shape: reap, adoption and
+   window finalisation need no second code path.
+
+   The kernel still halts on a fault from ring 0, and on #DF, NMI and machine
+   check from any ring. Those say the kernel or the hardware broke, and if the
+   machine limped on it would hide the one class of bug that must stay loud.
+   The log says which case happened.
+
+   The evidence is a program whose only job is to fail: `/bin/fault` writes to
+   an unmapped address (`fault`), divides by zero (`fault div`) or executes
+   `ud2` (`fault ud`). The `fault` scenario requires the fault line to name the
+   pid, the faulting address and the signal; the shell to reap that pid with
+   the matching code (`-11` then `-8`); the next command to run under a
+   *different* pid; and the uptime heartbeat to continue after the last fault.
+   The line after each fault must never appear. A machine that logged the kill
+   but stopped scheduling would fail on the heartbeat, which is why it is
+   checked rather than assumed.
+
+A ring-3 exception prints the CPU's full register dump (rip/cs/rflags + all
+GPRs, and CR2 for a page fault) and then ends *that program* with a negative
+exit code; a ring-0 exception prints the same dump and halts, because a broken
+kernel is not something a process can be blamed for. Neither case silently
+triple-faults. Item 71 above says what "ends that program" means to its parent
+and to the shell.
 
 ## Quick start
 

@@ -157,10 +157,20 @@ struct wc_rtc {
 };
 
 /* --- signals ------------------------------------------------------------ */
-/* Only SIGKILL exists so far, and only as the argument of kill(): there is no
- * delivery, no masking, no handler. It is Linux's number because Linux's
- * numbers are the whole reason for this header's errno choices. */
+/* Only SIGKILL can be *sent* by kill(): there is no delivery, no masking, no
+ * handler. It is Linux's number because Linux's numbers are the whole reason
+ * for this header's errno choices.
+ *
+ * v0.1.68 gives the same numbers a second job: when the CPU raises a fault in
+ * ring 3, the kernel ends that program with code -SIGSEGV, -SIGILL or -SIGFPE
+ * and prints it like any other exit. A parent's wait() therefore sees -11 for a
+ * page fault, -4 for an illegal instruction and -8 for a division by zero, and
+ * a window's "finished" row says the same. These are exit codes, not signals
+ * delivered to a handler. */
 #define SIGKILL       9
+#define SIGSEGV      11                /* page fault, protection fault */
+#define SIGILL        4                /* invalid opcode               */
+#define SIGFPE        8                /* divide error                 */
 
 /* --- directory entries ------------------------------------------------- */
 /* One file's metadata, copied to the caller by SYS_GETDIRENT. Fixed size and

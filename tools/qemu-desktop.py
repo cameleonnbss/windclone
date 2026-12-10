@@ -216,6 +216,13 @@ Scenarios (each one asserts the serial markers the kernel prints):
                page, the handshake must name the certificate's CN and log that
                the chain is NOT validated, and /bin/browser must paint the
                page and read the kernel's own TLS summary over syscall 17.
+    fault      prove a bad program does not take the machine with it: /bin/fault
+               writes to an unmapped address (page fault) and divides by zero
+               (divide error), and after each one the kernel names the pid that
+               paid, the shell reaps it with -11 or -8, the next command runs
+               under a different pid, and the uptime heartbeat continues. The
+               line after each fault must never appear, and the faulting frame
+               must not stop the desktop.
     forloop    prove cmd's FOR over a list, at the prompt and in a script. The
                loop row names the item and the command it produced, so the
                substitution is visible rather than inferred; a body carrying
@@ -260,7 +267,7 @@ TASK_X, TASK_W, TASK_GAP = 132, 168, 6
 START_X, START_W = 12, 110
 ICON_X, ICON_W = 28, 52
 MENU_X, MENU_W = START_X, 236
-MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 26, 20, 22, 2
+MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 26, 19, 22, 2
 # A program window as wm_open_program() cascades it: the first one lands at
 # (150,56) and is PROG_W wide (clamped to W-40), so its close button is where
 # title_button() says for a window at that rect.
@@ -2928,6 +2935,85 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("the browser's security line read %r, not the "
                              "kernel's TLS summary for this handshake"
                              % ti.group(1))
+    elif sc == "fault":
+        # v0.1.68: a program's bad pointer is the program's problem. Before this
+        # release any CPU exception halted the kernel, so one wrong address in
+        # ring 3 stopped the desktop and every other process - and the only way
+        # out was the power button. The scenario makes the two mistakes a real
+        # program makes, and after each one the shell has to take a new command
+        # and run it. That last part is the claim: not "the kernel logged
+        # something", but "the machine is still usable" after the fault.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        def fault_once(cmd, exc_re, addr_re, sig, code):
+            """Run `cmd`, require the kernel to end *that* pid for *that* reason,
+            and return the pid. Nothing here trusts the scenario's own typing:
+            the pid comes out of the kernel's fault line and every later line has
+            to name the same number."""
+            mark = len(read_log())
+            mon.type_text(cmd + "\n")
+            mark, _ = wait_serial_after(mark, exc_re)
+            # One regex for the whole line: the pid, the faulting address, the
+            # instruction and the signal all have to agree, and splitting the
+            # line across two waits would let the first match eat the second.
+            mark, f = wait_serial_after(
+                mark, r"proc: pid (\d+) /bin/fault faulted at %s, rip "
+                       r"0x[0-9a-f]+ - killed with signal %d \(code -%d\)"
+                       % (addr_re, sig, code))
+            pid = f.group(1)
+            mark, _ = wait_serial_after(
+                mark, r"shell: reaped pid %s code -%d" % (pid, code))
+            mark, _ = wait_serial_after(
+                mark, r"shell: fault exited with -%d" % code)
+            if "[fault] THIS LINE MUST NOT APPEAR" in read_log():
+                raise SystemExit("%s survived the fault it was built to take" % cmd)
+            return pid
+
+        # 1) The write to 0x1007fff4e - no page table entry, so #PF with
+        # err bit 1 (write) and bit 2 (user). That address is the one the
+        # intermittent waiter fault reported, so the shape matches the bug this
+        # release makes survivable.
+        pid_pf = fault_once("fault",
+                            r"CPU EXCEPTION: page fault \(ring 3\)",
+                            r"0x1007fff4e", 11, 11)
+
+        # The machine has to be usable, not merely alive: a new command is typed
+        # and the shell has to launch it, and that launch must be a *different*
+        # pid from the one that just died (a shell that recycled the faulting
+        # slot would pass a weaker check, so the scenario pins the difference).
+        mark = len(read_log())
+        mon.type_text("echo after the fault\n")
+        mark, _ = wait_serial_after(
+            mark, r"shell: running 'echo' from the prompt")
+        mark, e = wait_serial_after(
+            mark, r"proc: spawned /bin/echo as pid (\d+)")
+        if e.group(1) == pid_pf:
+            raise SystemExit("the shell reused the faulting pid %s for the next "
+                             "command" % pid_pf)
+        mark, _ = wait_serial_after(mark, r"shell: echo exited with 0")
+
+        # 2) A second, different fault. The vector changes (divide error, #DE),
+        # so this also proves the handler is not one page-fault special case,
+        # and the signal number changes with it (-8, SIGFPE).
+        pid_de = fault_once("fault div",
+                            r"CPU EXCEPTION: divide error \(ring 3\)",
+                            r"0x0", 8, 8)
+        if pid_de == pid_pf:
+            raise SystemExit("two faults were charged to the same pid %s" % pid_de)
+
+        # And still usable afterwards: the idle loop kept running, so the uptime
+        # heartbeat continues past the last fault. That is the difference between
+        # "returned to the shell" and "the shell was the last thing that ran".
+        mark = len(read_log())
+        mon.type_text("echo still here\n")
+        mark, _ = wait_serial_after(mark, r"shell: echo exited with 0")
+        uptime_before = len(re.findall(r"uptime: \d+s", read_log()))
+        mark = len(read_log())          # only a heartbeat *after* this point counts
+        wait_serial_after(mark, r"uptime: \d+s")
+        if len(re.findall(r"uptime: \d+s", read_log())) <= uptime_before:
+            raise SystemExit("no heartbeat after the fault - the idle loop stopped")
     elif sc == "fileops":
         # v0.1.32: DIR, DEL and REN — cmd.exe's own file verbs — reach the
         # writable store through the VFS. A real file is put there by a program
@@ -5742,6 +5828,17 @@ MARKERS = {
     "img":       ["imgview: read", "wm: image 48x32 pid",
                   "imgview: image 48x32 digest 0x",
                   "shell: imgview exited with 0"],
+    # v0.1.68: a user fault ends one program instead of the machine. The pids,
+    # the faulting address and the signal numbers are asserted in the scenario;
+    # these are the lines the claim turns on - the CPU's own report of a ring-3
+    # page fault and a ring-3 divide error, the kernel naming the process that
+    # paid, and the shell surviving to reap both with the right codes.
+    "fault":     ["[fault] alive - about to do something no program may do",
+                  "CPU EXCEPTION: page fault (ring 3)",
+                  "the fault belongs to one program - the machine keeps running",
+                  "CPU EXCEPTION: divide error (ring 3)",
+                  "shell: fault exited with -11",
+                  "shell: fault exited with -8"],
 }
 
 

@@ -224,3 +224,24 @@ void usermode_exit(int code)
     for (;;)
         __asm__ volatile("cli; hlt");
 }
+
+/* The single-program path's half of v0.1.68's fault isolation. A program run by
+ * usermode_run() has no process-table slot (the boot self-check runs before the
+ * scheduler), but it does have the same kernel anchor every ring-3 excursion
+ * has, so a fault can still end the excursion rather than the machine. The exit
+ * code is negative and the sentence says "faulted", not "exit", because the
+ * program did not ask to stop. This is not a second exit path in disguise: the
+ * caller receives the run's code exactly as it would after SYS_EXIT, and the
+ * boot loop moves on to the next program. */
+void usermode_fault(int code)
+{
+    exit_code_value = code;
+
+    serial_write("user: faulted - back to ring 0 with code ");
+    serial_write_signed(code);
+    serial_write("\n");
+
+    user_exit_to_kernel();   /* unwinds to the usermode_enter() caller */
+    for (;;)
+        __asm__ volatile("cli; hlt");
+}

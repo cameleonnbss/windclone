@@ -13,7 +13,9 @@
 BITS 64
 section .text
 
-extern isr_handler      ; C: noreturn, fatal exception report (struct regs *)
+extern isr_handler      ; C: exception report; returns only when a ring-3 fault
+                        ; was handed to the scheduler, which rewrote the frame
+                        ; below so the iretq at isr_common resumes another process
 extern irq_handler      ; C: void irq_handler(struct regs *) — IRQ in regs->vector
 extern syscall_handler  ; C: void syscall_handler(struct syscall_frame *)
 

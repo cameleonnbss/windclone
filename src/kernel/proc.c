@@ -813,6 +813,52 @@ void proc_exit(struct syscall_frame *f, int code)
     sched_switch(f, SWITCH_EXIT, code);
 }
 
+/* A ring-3 CPU exception ended the running program (v0.1.68).
+ *
+ * The exception handler has already printed the CPU's own view - vector, error
+ * code, CR2 for a page fault, every register - so this function adds the one
+ * thing only the process table knows: *which program* paid, and what its ending
+ * means to whoever waits for it. Then it takes the ordinary exit arm. That is
+ * the whole trick, and it is deliberate: a program that touched a bad pointer
+ * and a program that called exit(-SIGSEGV) leave the table in exactly the same
+ * shape, so a parent's wait(), the shell's reap line, adoption and the idle
+ * loop's cleanup need no second code path. Nothing here tries to "recover" the
+ * program: there is no signal handler, no retry, no instruction to skip. The
+ * process is gone, and that is the recovery.
+ *
+ * `f` is the faulting frame the stub built. For a ring-3 fault it carries the
+ * pushed user rsp/ss, so sched_switch() can copy it into the slot and rewrite
+ * it for the next process without any special case. When the scheduler is not
+ * driving the CPU (the boot self-check's single-program run owns no slot), the
+ * only thing to unwind is the excursion itself, and usermode_fault() does that.
+ *
+ * Returns only into the stub's epilogue; there is no path back to the faulting
+ * instruction by design. */
+void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2)
+{
+    if (current < 0 || table[current].state != PROC_RUNNING) {
+        usermode_fault(-sig);      /* does not return */
+    }
+
+    struct proc *p = &table[current];
+    serial_write("proc: pid ");
+    serial_write_dec((uint64_t)p->pid);
+    serial_write(" ");
+    serial_write(p->name);
+    serial_write(" faulted at ");
+    serial_write_hex(cr2);
+    serial_write(", rip " );
+    serial_write_hex(f->rip);
+    serial_write(" - killed with signal " );
+    serial_write_dec((uint64_t)sig);
+    serial_write(" (code -");
+    serial_write_dec((uint64_t)sig);
+    serial_write(")\n");
+    serial_write("proc: the fault belongs to one program - the machine keeps running\n");
+
+    sched_switch(f, SWITCH_EXIT, -sig);
+}
+
 /* wait(int *code_out) — the blocking half, and the only way a zombie dies.
  *
  * Three honest answers, in this order:

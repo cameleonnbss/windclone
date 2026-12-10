@@ -1672,6 +1672,27 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         most three DLLs with three function names each are printed (the totals
         count all of them). `file` is a built-in because the start menu is at
         its 32-row ceiling.
+- [x] **a program's fault ends the program, not the machine (v0.1.68).**
+      Every CPU exception used to halt the kernel. That is correct for a ring-0
+      bug and wrong for a program: one bad pointer in a command stopped the
+      desktop and every other process. A ring-3 exception now ends that process
+      through the ordinary exit arm — frames returned, parent's `wait()`
+      answered with a negative code, shell reap, next process resumed — because
+      a ring-3 exception frame has the same shape as a syscall frame.
+      - **One exit path.** `proc_fault_exit()` calls the same `sched_switch()`
+        an `exit()` does, so adoption, reaping and window finalisation need no
+        second implementation and cannot disagree with a clean exit.
+      - **The signals are exit codes, not delivery.** -11 page/protection
+        fault, -4 invalid opcode, -8 divide error. There is no handler, no
+        retry and no instruction skipped: the process is gone, and that is the
+        recovery.
+      - **What still halts, and why.** A ring-0 fault, and #DF, NMI and machine
+        check from any ring, because those report the kernel or the hardware.
+        The log names the case instead of pretending a program could be blamed.
+      - **The evidence is a program that fails on purpose.** `/bin/fault` takes
+        a page fault and a divide error; the `fault` scenario checks the pid on
+        the fault line, the reap code, a different pid for the next command and
+        a live uptime heartbeat afterwards.
 - [x] **`https` — the page arrives inside TLS 1.2 (v0.1.67).** The web was
       plaintext: a GET anyone on the path could read. `https /secure.html`
       runs a real TLS 1.2 handshake (`TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`,

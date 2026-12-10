@@ -172,16 +172,47 @@ static void dump_reg(const char *name, uint64_t value)
     serial_write(" ");
 }
 
-__attribute__((noreturn))
+/* A ring-3 exception is the *program's* event, not the machine's.
+ *
+ * Until this release every CPU exception halted the CPU, and that was honest
+ * for a kernel bug: a fault in ring 0 means the kernel's own invariants broke,
+ * and limping on would hide it. It was wrong for a program. The kernel built
+ * every page table that program walks, so it can end that process the same way
+ * exit() does — free its frames, wake its parent, pick the next runnable slot —
+ * and keep the machine usable. The user does not have to power the machine off
+ * because one command touched a bad pointer.
+ *
+ * Three vectors stay fatal even from ring 3, and each has a reason: #DF means
+ * the CPU could not even deliver a fault (continuing would be guesswork), NMI
+ * and machine check report hardware, which no process owns.
+ *
+ * The frame the stub built is layout-identical to a syscall frame — the CPU
+ * pushes user rsp/ss whenever it crosses to ring 0 — so proc_fault_exit() can
+ * hand it to the scheduler exactly like the exit arm of a syscall, and the
+ * stub's iretq resumes whoever is next. When a successor exists this function
+ * returns to the stub; when none does, the switch has already unwound to the
+ * idle loop and nothing below runs.
+ *
+ * The full register dump stays on purpose. A fault that ends a process is now
+ * cheap to hit, and the dump is what makes a wrong ending diagnosable instead
+ * of merely survivable. */
 void isr_handler(struct regs *r)
 {
     cli();
+
+    int from_user = (r->cs & 3) == 3;
+    int recoverable = from_user && r->vector != 2 && r->vector != 8 &&
+                      r->vector != 18;
+    uint64_t cr2 = 0;
+    if (r->vector == 14)     /* page fault: CR2 carries the bad address */
+        __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+
     serial_write("\n[WINDCLONE] CPU EXCEPTION");
     if (r->vector < 32) {
         serial_write(": ");
         serial_write(exception_names[r->vector]);
     }
-    serial_write("\n");
+    serial_write(from_user ? " (ring 3)\n" : " (ring 0)\n");
 
     dump_reg("vector", r->vector);
     dump_reg("err", r->error_code);
@@ -194,7 +225,15 @@ void isr_handler(struct regs *r)
     dump_reg("rcx", r->rcx); dump_reg("rdx", r->rdx);
     serial_write("\n");
     dump_reg("rsi", r->rsi); dump_reg("rdi", r->rdi);
-    dump_reg("rbp", r->rbp); dump_reg("rsp", (uint64_t)r);
+    dump_reg("rbp", r->rbp);
+    /* The frame pointer is the *kernel* stack this handler runs on, not the
+     * interrupted rsp - the old label said "rsp" and was read as the user's
+     * stack by anyone diagnosing a fault. Say which is which, and for a ring-3
+     * fault print the user rsp the CPU pushed: it is the field a corrupted
+     * resume would show up in, and it costs one read to make it visible. */
+    dump_reg("kstk", (uint64_t)r);
+    if (from_user)
+        dump_reg("ursp", ((struct syscall_frame *)r)->user_rsp);
     serial_write("\n");
     dump_reg("r8", r->r8);   dump_reg("r9", r->r9);
     dump_reg("r10", r->r10); dump_reg("r11", r->r11);
@@ -203,13 +242,31 @@ void isr_handler(struct regs *r)
     dump_reg("r14", r->r14); dump_reg("r15", r->r15);
     serial_write("\n");
 
-    if (r->vector == 14) {   /* page fault: CR2 carries the bad address */
-        uint64_t cr2;
-        __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+    if (r->vector == 14) {
         dump_reg("cr2", cr2);
         serial_write("\n");
     }
 
+    if (recoverable) {
+        /* One program pays; the machine does not. The helper picks the signal
+         * from the vector, ends the process through the ordinary exit arm, and
+         * either returns here (a successor's frame is on the stack now) or
+         * unwinds to the idle loop. */
+        int sig = SIGSEGV;
+        if (r->vector == 0)
+            sig = SIGFPE;                   /* divide error              */
+        else if (r->vector == 6)
+            sig = SIGILL;                   /* invalid opcode            */
+
+        proc_fault_exit((struct syscall_frame *)r, sig, cr2);
+        return;                             /* the stub iretqs the successor */
+    }
+
+    if (from_user) {
+        /* Reachable only for #DF/NMI/#MC: say why this one still stops the
+         * machine instead of pretending the program could be blamed. */
+        serial_write("proc: an exception the program cannot own - machine halted\n");
+    }
     serial_write("exception is fatal - CPU halted (no reboot loop).\n");
     for (;;)
         hlt();

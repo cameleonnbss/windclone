@@ -1308,4 +1308,15 @@ python3 tools/qemu-desktop.py windclone.iso progwin \
 #    A composited GRAPHICAL terminal (Limine framebuffer + font) is tracked
 #    in docs/ROADMAP.md under Phase 8 (framebuffer graphics).
 
+# v0.1.68: a bad program does not take the machine with it. /bin/fault makes
+# the two mistakes a real program makes - a write to an unmapped address and a
+# division by zero - and after each one the kernel has to name the pid that
+# paid, the shell has to reap it with the matching negative code, and the very
+# next command has to run. The scenario also requires the faulting pid never to
+# be the pid of the next launch and the uptime heartbeat to continue, so
+# "survived" means the desktop kept running, not that one log line was printed.
+echo '==> fault isolation (page fault + divide error end one program)'
+python3 tools/qemu-desktop.py windclone.iso fault \
+    || fail 'a ring-3 fault halted the machine, skipped the reap, or froze the shell'
+
 echo '==> all local smoke tests passed'
