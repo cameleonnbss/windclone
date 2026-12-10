@@ -434,10 +434,12 @@ On boot the kernel:
    kernel, so syscall 14 (`net_addr`) copies tcp.c's own record of the address it put
    on the wire into the program's buffer. The headless test serves a second page whose
    bytes differ from the boot page, and requires the rendered digest to match *it*, the
-   tag lexer to have counted six tags, and the bar to read `10.0.2.2:8080/second.html`:
+   tag lexer to have counted six tags, and the bar to read
+   `http://10.0.2.2:8080/second.html`:
    request line, stored body and painted page are then one navigation, not three hopes.
-   The honest scope: plain-text pages over one stop-and-wait connection, not a DOM, a
-   renderer, or TLS — an address bar and the bytes behind it.
+   The honest scope: pages over one stop-and-wait connection, not a DOM or a
+   renderer — an address bar and the bytes behind it. *(v0.1.67 adds a TLS 1.2
+   client for the `https://` side; see item 70.)*
 35. **answers its own file verbs — DIR, DEL, REN (v0.1.32)**.
    cmd.exe keeps these as *internal* commands rather than shipping three .exe's, and
    so does this shell: `dir` lists the writable store and then the archive with a byte
@@ -1336,6 +1338,55 @@ On boot the kernel:
    three functions each while the totals count all of them. `file` is a shell
    built-in rather than a `/bin` program because the start menu is at its
    32-row ceiling; adding a 33rd program would hide one.
+
+70. **`https <path>` — the page arrives inside TLS 1.2 (v0.1.67)**. Plain HTTP
+   showed that bytes can cross the emulator's network and land in the store;
+   it did not show that they could cross *unread*. `https /secure.html` at the
+   prompt hands a second kind of request to the same pump, and tls.c runs a
+   real handshake before a byte of the page moves: ClientHello, ServerHello,
+   Certificate, ServerKeyExchange, our ClientKeyExchange, ChangeCipherSpec, and
+   both Finished messages. Only then does the GET travel, encrypted, in
+   AES-128-GCM records.
+
+   The suite is one, not a menu: `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`, with
+   ECDHE over P-256 and an RSA PKCS#1 v1.5 / SHA-256 signature over the key
+   exchange. The server's signature is checked with the public key in the
+   certificate it presented, so the peer has to own that key, and the Finished
+   messages prove both sides derived the same master secret from the two
+   ephemeral points — a client that guessed would fail the first GCM tag.
+   A server that will not negotiate this suite is refused in words; there is no
+   older cipher to fall back to.
+
+   The new pieces are small and each is tested on its own against published
+   vectors before the handshake uses it: SHA-256 and HMAC (`sha256.c`, FIPS
+   180-4 and RFC 4231), AES-128-GCM (`aes.c`, FIPS 197 and NIST SP 800-38D),
+   P-256 ECDH (`ecp256.c`, a known base point, an OpenSSL cross-check and a
+   corrupted point that must be refused), and RSA modular exponentiation
+   (`bignum.c`, cross-checked against Python integers). `rand.c` reports where
+   its bytes come from: RDRAND when the CPU has it, otherwise a SHA-256
+   generator over the TSC, tick count and CMOS, which the boot log names as
+   weaker rather than hiding.
+
+   **What this is not.** The certificate chain is parsed and displayed — CN,
+   issuer, expiry, key size — but it is *not* validated against a trust store,
+   and the host name is not checked. There is no CA bundle in this kernel, and
+   checking a chain against an empty store would be theatre. So the connection
+   is encrypted and the peer owns its key, but a machine in the middle could
+   present its own certificate and pass every check this release makes. The
+   kernel logs `certificate chain is not checked against a CA store`, and the
+   browser window prints `CERT NON VERIFIEE` in French; a browser that showed a
+   padlock without that would be decorating a claim. Also absent, by name:
+   TLS 1.3, session resumption, renegotiation, client certificates and OCSP.
+
+   The evidence is a real server, not a mock. `tools/tls-server.py` serves one
+   directory over TLS 1.2 pinned to the same single suite, with a self-signed
+   certificate for `windclone.test` from `tools/tls/`. The `tls` scenario types
+   the command, requires every handshake line, requires the stored body to
+   digest to the page *only that server* has (it differs from both plaintext
+   pages), then launches `/bin/browser` and requires it to paint the same bytes
+   under `https://10.0.2.2:8443/secure.html`. The window's security line is not
+   the program's opinion: syscall 17 (`net_tls`) copies the kernel's own
+   negotiation summary into the program's buffer, and the test reads it back.
 
 An unhandled exception prints a full register dump (rip/cs/rflags + all GPRs)
 plus a frame-pointer backtrace on the serial console instead of silently

@@ -1672,6 +1672,36 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         most three DLLs with three function names each are printed (the totals
         count all of them). `file` is a built-in because the start menu is at
         its 32-row ceiling.
+- [x] **`https` — the page arrives inside TLS 1.2 (v0.1.67).** The web was
+      plaintext: a GET anyone on the path could read. `https /secure.html`
+      runs a real TLS 1.2 handshake (`TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`,
+      P-256 ECDHE, RSA PKCS#1 v1.5 / SHA-256) and only then sends the GET,
+      inside AES-128-GCM records.
+      - **One suite, no menu.** There is no older cipher to negotiate down to
+        and no second path to test; a server that will not take this suite is
+        refused in words. TLS 1.3, resumption, renegotiation and client
+        certificates are named as absent rather than half-built.
+      - **The transport was split, not duplicated.** tcp.c now carries a byte
+        stream (`tcp_send`/`tcp_read`, one segment in flight, an inbound ring),
+        http.c is the old client on top of it, and tls.c is the new one. The
+        HTTP behaviour and its log lines are unchanged; that is why the net,
+        pkg, browser and redirect scenarios still pass without a rewrite.
+      - **Crypto is four small modules with published vectors.** SHA-256/HMAC
+        (FIPS 180-4, RFC 4231), AES-128-GCM (FIPS 197, NIST SP 800-38D),
+        P-256 ECDH (base point, OpenSSL cross-check, bad-point refusal) and
+        RSA modular exponentiation (cross-checked against Python integers).
+        `rand.c` says whether it is using RDRAND or a SHA-256 fallback.
+      - **The certificate is shown, not trusted.** CN, issuer, expiry and key
+        size are parsed and logged; the chain is not validated against a CA
+        store and the host name is not checked. The kernel line says so, the
+        browser window says `CERT NON VERIFIEE`, and the README says what that
+        means for a man in the middle.
+      - **The evidence is an encrypted page.** A pinned TLS 1.2 server serves a
+        body that exists nowhere in the plaintext pages; the stored body must
+        digest to it, the address bar must read `https://10.0.2.2:8443/...`,
+        and `/bin/browser` must read the kernel's own negotiation summary over
+        syscall 17 (zero bytes copied if the kernel never completed a
+        handshake).
 - [x] **`2>` and `2>&1` — stderr as its own stream (v0.1.64).** The kernel had
       one sink and both descriptors landed in it, which is why `2>` was refused
       by name instead of faked. `vfs_sink_fn` now carries the `fd`, so the
@@ -1731,9 +1761,10 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       programs — the honest answer to "Python scripts run here". Not CPython:
       the subset is ints/strings/lists/dicts/f-strings/functions/`import`, and a
       release never claims a package it has not run. `pip install rich` needs
-      TLS and a stdlib depth this userland does not have (inflate landed in
-      v0.1.35, so a compressed wheel can be unpacked); the sequence and why are
-      in `docs/WINDOWS-VM-PLAN.md`.
+      a stdlib depth this userland does not have (inflate landed in v0.1.35, so
+      a compressed wheel can be unpacked); TLS itself landed in v0.1.67 but
+      without a CA store, so PyPI's chain would still be unverified; the
+      sequence and why are in `docs/WINDOWS-VM-PLAN.md`.
 - [x] `file <path>` reports a PE (machine, subsystem, imports) — inspection is
       honest; execution is the Wine problem and is not on this roadmap
       (v0.1.66, above)

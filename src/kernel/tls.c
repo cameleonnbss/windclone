@@ -1,0 +1,949 @@
+/* WindClone — a TLS 1.2 client for the browser's https:// side.
+ *
+ * This file is the reason v0.1.67 exists. Until it, "the web" in this OS was
+ * port 8080 and a plaintext GET: real bytes, no secrecy. Here the same GET
+ * travels inside records that nobody on the path can read, and the page only
+ * appears after a Finished message proves the peer derived the same keys.
+ *
+ * What it speaks, exactly
+ * -----------------------
+ *   TLS 1.2 (RFC 5246)
+ *   TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 (RFC 5289)
+ *   ECDHE over NIST P-256, RSA PKCS#1 v1.5 / SHA-256 server signature
+ *
+ * That is one suite, not a menu. A server that will not negotiate it gets a
+ * refusal in the log, and the refusal is the honest outcome: this client has
+ * no other cipher to fall back to. It also means there is no older protocol to
+ * be negotiated down to.
+ *
+ * The handshake, in the order this file performs it
+ * -------------------------------------------------
+ *   1. ClientHello: version 3.3, 32 random bytes, one cipher suite, and the
+ *      three extensions that matter (supported groups, point formats,
+ *      signature algorithms). No SNI: the peer is an IP literal in this test
+ *      network, and RFC 6066 forbids an IP address in server_name.
+ *   2. ServerHello: take the server random and require our suite back.
+ *   3. Certificate: parse the DER, keep the RSA modulus/exponent, read the
+ *      subject and issuer CN and the expiry for the log.
+ *   4. ServerKeyExchange: the server's ephemeral P-256 point plus a signature
+ *      over both randoms and that point. The signature is checked with the
+ *      certificate's public key, so the peer must own the key it showed.
+ *   5. ClientKeyExchange: our own ephemeral point. Both sides multiply to the
+ *      same secret, and neither ephemeral private key ever touches the wire.
+ *   6. ChangeCipherSpec + Finished: the first encrypted record, carrying the
+ *      PRF of the transcript. The server's Finished is checked the same way.
+ *   7. Application data: the HTTP GET, then the response, record by record.
+ *
+ * What it deliberately does NOT do
+ * --------------------------------
+ * It does not validate the certificate chain against a trust store, and it
+ * does not check the host name. There is no CA bundle in this kernel, and a
+ * chain check against an empty store would be theatre. The handshake still
+ * proves the peer owns the key in the certificate (the ServerKeyExchange
+ * signature), and the Finished messages still prove both sides derived the
+ * same keys - but a machine in the middle could present its own certificate
+ * and pass every check this file makes. The log says so in a line, and the
+ * browser window says so in French. A trust store is the next brick, not a
+ * claim of this one.
+ *
+ * It also does not do session resumption, renegotiation, client certificates,
+ * OCSP, or TLS 1.3. Each one is a real feature; none is pretended here.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdint.h>
+#include <stddef.h>
+
+#include "tls.h"
+#include "tcp.h"
+#include "http.h"
+#include "sha256.h"
+#include "aes.h"
+#include "bignum.h"
+#include "ecp256.h"
+#include "rand.h"
+#include "serial.h"
+#include "log.h"
+#include "string.h"
+
+#define TLS_PORT     8443
+#define RAW_MAX      8192       /* bytes read from TCP, records not yet parsed */
+#define HS_MAX       4096       /* handshake payload, messages may be split     */
+#define TR_MAX       4096       /* transcript: every handshake message          */
+#define APP_MAX      4096       /* decrypted response                           */
+#define REC_MAX      1200       /* a record we build                            */
+
+enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
+       TLS_APP, TLS_DONE, TLS_FAIL };
+
+static int      tstate;
+static int      hello_sent, get_sent, peer_closed;
+
+static uint8_t  client_random[32];
+static uint8_t  server_random[32];
+static uint8_t  master[48];
+static uint8_t  client_key[16], server_key[16];
+static uint8_t  client_iv[4], server_iv[4];
+static gcm_ctx  client_gcm, server_gcm;
+static uint32_t client_seq, server_seq;
+static int      enc_read, enc_write;
+
+static uint8_t  raw[RAW_MAX];
+static int      raw_len;
+static uint8_t  hs[HS_MAX];
+static int      hs_len;
+static uint8_t  transcript[TR_MAX];
+static int      tr_len;
+static uint8_t  app[APP_MAX];
+static int      app_len;
+static int      settled;
+
+static char     url[64];
+static char     dest[64];
+static char     cert_cn[48];
+static char     cert_issuer[48];
+static char     cert_until[12];
+static char     summary[96];
+static int      have_summary;
+
+static uint8_t  cert_n[256], cert_e[8];
+static int      cert_nlen, cert_elen;
+static uint8_t  eph_priv[32], eph_pub[65], peer_pub[65];
+static uint8_t  premaster[32];
+
+static uint8_t  out[REC_MAX];      /* a record under construction              */
+static uint8_t  hello_msg[160];    /* the ClientHello, built once and kept      */
+static int      hello_len;
+static uint8_t  plain[2048];       /* a decrypted record body                  */
+
+/* --- small wire helpers ------------------------------------------------ */
+static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+static void put24(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 16); p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)v;
+}
+static void put64(uint8_t *p, uint64_t v)
+{
+    for (int i = 0; i < 8; i++)
+        p[i] = (uint8_t)(v >> (56 - i * 8));
+}
+static int get16(const uint8_t *p) { return (p[0] << 8) | p[1]; }
+static int get24(const uint8_t *p) { return (p[0] << 16) | (p[1] << 8) | p[2]; }
+
+/* --- a minimal DER reader ----------------------------------------------
+ * A certificate is ASN.1 DER. This walks exactly the structure the handshake
+ * needs and refuses everything it does not understand, which is the right
+ * posture for untrusted bytes: a parser that guesses is a parser an attacker
+ * writes the input for. */
+typedef struct { const uint8_t *p; int n; } cur;
+
+static int der_get(cur *c, int *tag, cur *val)
+{
+    if (c->n < 2)
+        return 0;
+    int t = c->p[0];
+    int l = c->p[1];
+    int off = 2;
+
+    if (l & 0x80) {
+        int nb = l & 0x7f;
+        if (nb < 1 || nb > 3 || c->n < 2 + nb)
+            return 0;
+        l = 0;
+        for (int i = 0; i < nb; i++)
+            l = (l << 8) | c->p[2 + i];
+        off += nb;
+    }
+    if (l < 0 || l > c->n - off)
+        return 0;
+    val->p = c->p + off;
+    val->n = l;
+    c->p += off + l;
+    c->n -= off + l;
+    *tag = t;
+    return 1;
+}
+
+/* Copy an INTEGER's magnitude, dropping DER's leading zero sign byte. */
+static int der_uint(const cur *v, uint8_t *outbuf, int cap)
+{
+    int i = 0, n;
+
+    while (i < v->n && v->p[i] == 0)
+        i++;
+    n = v->n - i;
+    if (n <= 0 || n > cap)
+        return 0;
+    memcpy(outbuf, v->p + i, (size_t)n);
+    return n;
+}
+
+/* The first commonName in a Name (SEQUENCE OF SET OF SEQUENCE{OID, value}). */
+static int der_name_cn(cur name, char *outbuf, int cap)
+{
+    cur rdn;
+    int tag;
+
+    while (der_get(&name, &tag, &rdn)) {
+        cur set;
+        if (tag != 0x31)
+            continue;
+        set = rdn;
+        while (der_get(&set, &tag, &rdn)) {
+            cur atv, oid, val;
+            int t;
+            if (tag != 0x30)
+                continue;
+            atv = rdn;
+            if (!der_get(&atv, &t, &oid) || t != 0x06)
+                continue;
+            if (!der_get(&atv, &t, &val))
+                continue;
+            if (oid.n == 3 && oid.p[0] == 0x55 && oid.p[1] == 0x04
+                && oid.p[2] == 0x03) {
+                int n = val.n < cap - 1 ? val.n : cap - 1;
+                memcpy(outbuf, val.p, (size_t)n);
+                outbuf[n] = '\0';
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* UTCTime "YYMMDDHHMMSSZ" or GeneralizedTime "YYYYMMDDHHMMSSZ" -> YYYY-MM-DD.
+ * The century rule is X.509's: 50..99 is 19xx, 00..49 is 20xx. */
+static void fmt_time(const cur *v, char *outbuf, int cap)
+{
+    int y, mo, d;
+
+    if (cap < 11)
+        return;
+    if (v->n >= 13 && v->p[0] != '\0' && v->p[2] >= '0' && v->p[2] <= '9') {
+        if (v->n >= 15 && v->p[4] == '0' && v->p[5] == '0') {
+            y = (v->p[0] - '0') * 1000 + (v->p[1] - '0') * 100
+                + (v->p[2] - '0') * 10 + (v->p[3] - '0');
+            mo = (v->p[4] - '0') * 10 + (v->p[5] - '0');
+            d  = (v->p[6] - '0') * 10 + (v->p[7] - '0');
+        } else {
+            int yy = (v->p[0] - '0') * 10 + (v->p[1] - '0');
+            y = yy >= 50 ? 1900 + yy : 2000 + yy;
+            mo = (v->p[2] - '0') * 10 + (v->p[3] - '0');
+            d  = (v->p[4] - '0') * 10 + (v->p[5] - '0');
+        }
+    } else {
+        return;
+    }
+    outbuf[0] = (char)('0' + y / 1000);
+    outbuf[1] = (char)('0' + (y / 100) % 10);
+    outbuf[2] = (char)('0' + (y / 10) % 10);
+    outbuf[3] = (char)('0' + y % 10);
+    outbuf[4] = '-';
+    outbuf[5] = (char)('0' + mo / 10);
+    outbuf[6] = (char)('0' + mo % 10);
+    outbuf[7] = '-';
+    outbuf[8] = (char)('0' + d / 10);
+    outbuf[9] = (char)('0' + d % 10);
+    outbuf[10] = '\0';
+}
+
+/* Walk Certificate -> tbsCertificate and keep the four facts the log and the
+ * signature check need: subject CN, issuer CN, expiry, RSA public key. */
+static int parse_certificate(const uint8_t *der, int derlen)
+{
+    cur top, seq, tbs, f, issuer, subject, validity, spki, alg, bits, rsa, in;
+    int tag;
+
+    top.p = der;
+    top.n = derlen;
+    if (!der_get(&top, &tag, &seq) || tag != 0x30)
+        return 0;
+    if (!der_get(&seq, &tag, &tbs) || tag != 0x30)
+        return 0;
+
+    /* The optional [0] version comes before the serial number. */
+    {
+        cur save = tbs;
+        if (!der_get(&save, &tag, &f) || tag == 0xA0)
+            tbs = save;
+    }
+    if (!der_get(&tbs, &tag, &f) || tag != 0x02)  return 0;  /* serial      */
+    if (!der_get(&tbs, &tag, &f) || tag != 0x30)  return 0;  /* signature   */
+    if (!der_get(&tbs, &tag, &issuer) || tag != 0x30)   return 0;
+    if (!der_get(&tbs, &tag, &validity) || tag != 0x30) return 0;
+    if (!der_get(&tbs, &tag, &subject) || tag != 0x30)  return 0;
+    if (!der_get(&tbs, &tag, &spki) || tag != 0x30)     return 0;
+
+    cert_cn[0] = '\0';
+    cert_issuer[0] = '\0';
+    cert_until[0] = '\0';
+    der_name_cn(subject, cert_cn, (int)sizeof cert_cn);
+    der_name_cn(issuer, cert_issuer, (int)sizeof cert_issuer);
+
+    {
+        cur t;
+        if (der_get(&validity, &tag, &t))
+            if (der_get(&validity, &tag, &t))
+                fmt_time(&t, cert_until, (int)sizeof cert_until);
+    }
+
+    /* subjectPublicKeyInfo: AlgorithmIdentifier, then BIT STRING{0, RSAPublicKey} */
+    if (!der_get(&spki, &tag, &alg) || tag != 0x30)
+        return 0;
+    if (!der_get(&spki, &tag, &bits) || tag != 0x03 || bits.n < 1)
+        return 0;
+    if (bits.p[0] != 0)                 /* unused bits: an RSA key is whole   */
+        return 0;
+    in.p = bits.p + 1;
+    in.n = bits.n - 1;
+    if (!der_get(&in, &tag, &rsa) || tag != 0x30)
+        return 0;
+    {
+        cur nb, eb;
+        if (!der_get(&rsa, &tag, &nb) || tag != 0x02)
+            return 0;
+        if (!der_get(&rsa, &tag, &eb) || tag != 0x02)
+            return 0;
+        cert_nlen = der_uint(&nb, cert_n, (int)sizeof cert_n);
+        cert_elen = der_uint(&eb, cert_e, (int)sizeof cert_e);
+    }
+    return cert_nlen > 0 && cert_elen > 0;
+}
+
+/* RSA PKCS#1 v1.5 verification with SHA-256. The signature is a number; raise
+ * it to e mod n, and the result must be the DER DigestInfo the specification
+ * names, with the hash of the signed bytes inside it. Nothing here is secret -
+ * the modulus, the exponent and the signature are all public - so the big
+ * number code's lack of constant-time behaviour costs nothing. */
+static int rsa_verify(const uint8_t *msg, int msglen,
+                      const uint8_t *sig, int siglen)
+{
+    static const uint8_t digest_info[] = {
+        0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+        0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20
+    };
+    bn n, e, s, m;
+    uint8_t em[256], h[32];
+    int k = cert_nlen, i;
+
+    if (k <= 0 || k > (int)sizeof em)
+        return 0;
+    if (bn_from_be(&n, cert_n, cert_nlen) < 0)
+        return 0;
+    if (bn_from_be(&e, cert_e, cert_elen) < 0)
+        return 0;
+    if (bn_from_be(&s, sig, siglen) < 0)
+        return 0;
+    if (bn_cmp(&s, &n) >= 0)
+        return 0;                       /* the signature is not a residue     */
+
+    bn_modpow(&m, &s, &e, &n);
+    bn_to_be(&m, em, k);
+
+    if (em[0] != 0x00 || em[1] != 0x01)
+        return 0;
+    i = 2;
+    while (i < k && em[i] == 0xFF)
+        i++;
+    if (i < 2 + 8 || i >= k || em[i] != 0x00)
+        return 0;                       /* at least eight FF padding bytes    */
+    i++;
+    if (k - i != (int)sizeof digest_info + 32)
+        return 0;
+    if (memcmp(em + i, digest_info, sizeof digest_info) != 0)
+        return 0;
+
+    sha256_hash(msg, (size_t)msglen, h);
+    return memcmp(em + i + sizeof digest_info, h, 32) == 0;
+}
+
+/* --- the TLS PRF (RFC 5246 section 5) ----------------------------------
+ * P_hash(secret, seed) = HMAC(secret, A(1)+seed) || HMAC(secret, A(2)+seed) ...
+ * with A(1) = HMAC(secret, seed) and A(i) = HMAC(secret, A(i-1)). The "seed"
+ * here is label||seed, and every key in this file is one call to it. */
+static void prf(const uint8_t *secret, int slen, const char *label,
+                const uint8_t *seed, int seedlen,
+                uint8_t *outbuf, int outlen)
+{
+    uint8_t ls[96], a[32], a2[32], blk[32];
+    int llen = 0, pos = 0;
+
+    while (label[llen] != '\0')
+        llen++;
+    if (llen + seedlen > (int)sizeof ls)
+        return;
+    memcpy(ls, label, (size_t)llen);
+    memcpy(ls + llen, seed, (size_t)seedlen);
+
+    hmac_sha256(secret, (size_t)slen, ls, (size_t)(llen + seedlen), a);
+    while (pos < outlen) {
+        hmac_sha256_ctx h;
+        hmac_sha256_init(&h, secret, (size_t)slen);
+        hmac_sha256_update(&h, a, sizeof a);
+        hmac_sha256_update(&h, ls, (size_t)(llen + seedlen));
+        hmac_sha256_final(&h, blk);
+        int n = outlen - pos < (int)sizeof blk ? outlen - pos : (int)sizeof blk;
+        memcpy(outbuf + pos, blk, (size_t)n);
+        pos += n;
+        hmac_sha256(secret, (size_t)slen, a, sizeof a, a2);
+        memcpy(a, a2, sizeof a);
+    }
+}
+
+/* --- transcript and records -------------------------------------------- */
+static void tr_add(const uint8_t *m, int n)
+{
+    if (tr_len < 0 || tr_len + n > TR_MAX) {
+        tr_len = -1;
+        return;
+    }
+    memcpy(transcript + tr_len, m, (size_t)n);
+    tr_len += n;
+}
+
+/* Build and send one record. Before the ChangeCipherSpec it is plaintext;
+ * after it, the body is encrypted with AES-128-GCM and the record carries the
+ * 8-byte explicit nonce and the 16-byte tag, exactly as RFC 5288 lays out. */
+static int send_record(uint8_t type, const uint8_t *data, int len)
+{
+    int total;
+
+    if (len < 0 || len > REC_MAX - 64)
+        return -1;
+
+    if (enc_write) {
+        uint64_t seq = client_seq++;
+        uint8_t iv[12], aad[13], tag[16];
+
+        memcpy(iv, client_iv, 4);
+        put64(iv + 4, seq);
+        put64(aad, seq);
+        aad[8] = type;
+        aad[9] = 0x03;
+        aad[10] = 0x03;
+        put16(aad + 11, (uint16_t)len);
+
+        out[0] = type;
+        out[1] = 0x03;
+        out[2] = 0x03;
+        put16(out + 3, (uint16_t)(len + 8 + 16));
+        memcpy(out + 5, iv + 4, 8);
+        gcm_encrypt(&client_gcm, iv, 12, aad, 13, data, len, out + 13, tag);
+        memcpy(out + 13 + len, tag, 16);
+        total = 13 + len + 16;
+    } else {
+        out[0] = type;
+        out[1] = 0x03;
+        out[2] = 0x03;
+        put16(out + 3, (uint16_t)len);
+        /* memmove, not memcpy: the handshake builders hand this function a
+         * buffer that may be the record buffer itself, and a byte-wise copy
+         * that overlaps its source would corrupt the very message it sends. */
+        memmove(out + 5, data, (size_t)len);
+        total = 5 + len;
+    }
+
+    if (tcp_send(out, total) != total) {
+        serial_write("tls: the send queue refused a record\n");
+        return -1;
+    }
+    return 0;
+}
+
+/* Decrypt one received record body (the bytes after the 5-byte header). */
+static int open_record(uint8_t type, const uint8_t *p, int len,
+                       uint8_t *dst, int *dstlen)
+{
+    uint8_t iv[12], aad[13];
+    int clen;
+
+    if (!enc_read || len < 8 + 16)
+        return -1;
+    clen = len - 8 - 16;
+    memcpy(iv, server_iv, 4);
+    memcpy(iv + 4, p, 8);
+    put64(aad, server_seq);
+    aad[8] = type;
+    aad[9] = 0x03;
+    aad[10] = 0x03;
+    put16(aad + 11, (uint16_t)clen);
+
+    if (!gcm_decrypt(&server_gcm, iv, 12, aad, 13,
+                     p + 8, clen, p + 8 + clen, dst))
+        return -1;
+    server_seq++;
+    *dstlen = clen;
+    return 0;
+}
+
+/* --- handshake messages ------------------------------------------------- */
+static int build_client_hello(uint8_t *b, int cap)
+{
+    int n = 4, ext_pos, ext_start;
+
+    if (cap < 128)
+        return -1;
+    b[0] = 1;                                  /* client_hello */
+    put24(b + 1, 0);
+    put16(b + n, 0x0303);                      n += 2;
+    wc_rand_bytes(client_random, 32);
+    memcpy(b + n, client_random, 32);          n += 32;
+    b[n++] = 0;                                /* no session id */
+    put16(b + n, 2); put16(b + n + 2, 0xC02F); n += 4;
+    b[n++] = 1; b[n++] = 0;                    /* compression: null */
+
+    ext_pos = n;
+    put16(b + n, 0);                           n += 2;
+    ext_start = n;
+    put16(b + n, 10); put16(b + n + 2, 4);     /* supported_groups    */
+    put16(b + n + 4, 2); put16(b + n + 6, 23); /* secp256r1           */
+    n += 8;
+    put16(b + n, 11); put16(b + n + 2, 2);     /* ec_point_formats    */
+    b[n + 4] = 1; b[n + 5] = 0;                /* uncompressed        */
+    n += 6;
+    put16(b + n, 13); put16(b + n + 2, 4);     /* signature_algorithms */
+    put16(b + n + 4, 2); put16(b + n + 6, 0x0401); /* rsa_pkcs1_sha256 */
+    n += 8;
+    put16(b + ext_pos, (uint16_t)(n - ext_start));
+
+    put24(b + 1, (uint32_t)(n - 4));
+    return n;
+}
+
+static void build_get(uint8_t *b, int cap)
+{
+    static const char head[] = "GET ";
+    static const char tail[] = " HTTP/1.0\r\nHost: windclone\r\n\r\n";
+    int n = 0;
+
+    while (head[n] != '\0' && n + 1 < cap) { b[n] = (uint8_t)head[n]; n++; }
+    for (int i = 0; url[i] != '\0' && n + 1 < cap; i++)
+        b[n++] = (uint8_t)url[i];
+    for (int i = 0; tail[i] != '\0' && n + 1 < cap; i++)
+        b[n++] = (uint8_t)tail[i];
+    b[n] = '\0';
+}
+
+static int send_client_flight(void)
+{
+    uint8_t msg[128], h[32], vd[12];
+    uint8_t ccs = 1;
+
+    /* ClientKeyExchange: our ephemeral point, length-prefixed. */
+    msg[0] = 16;
+    put24(msg + 1, 66);
+    msg[4] = 65;
+    memcpy(msg + 5, eph_pub, 65);
+    if (send_record(22, msg, 70) < 0)
+        return -1;
+    tr_add(msg, 70);
+
+    /* ChangeCipherSpec is not a handshake message and is not encrypted; it is
+     * the signal that the next record uses the new keys. */
+    if (send_record(20, &ccs, 1) < 0)
+        return -1;
+
+    sha256_hash(transcript, (size_t)tr_len, h);
+    prf(master, 48, "client finished", h, 32, vd, 12);
+    msg[0] = 20;
+    put24(msg + 1, 12);
+    memcpy(msg + 4, vd, 12);
+    tr_add(msg, 16);                  /* the server's Finished hashes this */
+
+    enc_write = 1;
+    client_seq = 0;
+    gcm_init(&client_gcm, client_key);
+    if (send_record(22, msg, 16) < 0)
+        return -1;
+
+    tstate = TLS_WAIT_FIN;
+    klog("tls: client key exchange and finished sent - records are encrypted now");
+    return 0;
+}
+
+static int fail(const char *why)
+{
+    serial_write("tls: ");
+    serial_write(why);
+    serial_write("\n");
+    tstate = TLS_FAIL;
+    return -1;
+}
+
+/* One complete handshake message from the server. The transcript is appended
+ * before parsing, except for the server's Finished: that one's verify_data is
+ * computed over everything *before* it, so the check runs first. */
+static int handle_handshake(int type, const uint8_t *body, int len,
+                            const uint8_t *rawmsg, int rawlen)
+{
+    if (type == 20) {
+        uint8_t h[32], vd[12];
+        if (len != 12 || tstate != TLS_WAIT_FIN)
+            return fail("unexpected server finished");
+        sha256_hash(transcript, (size_t)tr_len, h);
+        prf(master, 48, "server finished", h, 32, vd, 12);
+        if (memcmp(vd, body, 12) != 0)
+            return fail("server finished did not verify - keys differ");
+        tstate = TLS_APP;
+        klog("tls: handshake complete - TLS1.2 ECDHE-RSA-AES128-GCM-SHA256");
+        klog("tls: WARNING: certificate chain is not checked against a CA store");
+        return 0;
+    }
+
+    tr_add(rawmsg, rawlen);
+    if (tr_len < 0)
+        return fail("handshake transcript overflowed");
+
+    if (type == 2) {                                  /* ServerHello */
+        int sid, cs;
+        if (len < 38)
+            return fail("server hello too short");
+        if (get16(body) != 0x0303)
+            return fail("server chose a version this client does not speak");
+        memcpy(server_random, body + 2, 32);
+        sid = body[34];
+        if (len < 35 + sid + 3)
+            return fail("server hello truncated");
+        cs = get16(body + 35 + sid);
+        if (cs != 0xC02F)
+            return fail("server refused TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
+        klog("tls: server hello - cipher 0xc02f, TLS 1.2");
+        return 0;
+    }
+
+    if (type == 11) {                                 /* Certificate */
+        int listlen, clen;
+        if (len < 6)
+            return fail("certificate message too short");
+        listlen = get24(body);
+        clen = get24(body + 3);
+        if (clen <= 0 || clen > listlen || 6 + clen > len)
+            return fail("certificate length is not consistent");
+        if (!parse_certificate(body + 6, clen))
+            return fail("certificate has no RSA key this client can use");
+        klog("tls: certificate CN=%s issuer CN=%s valid to %s",
+             cert_cn[0] ? cert_cn : "?",
+             cert_issuer[0] ? cert_issuer : "?",
+             cert_until[0] ? cert_until : "?");
+        klog("tls: certificate key is rsa %d-bit - chain NOT validated",
+             cert_nlen * 8);
+        return 0;
+    }
+
+    if (type == 12) {                                 /* ServerKeyExchange */
+        int pub_len, sig_alg, sig_len;
+        uint8_t signed_data[32 + 32 + 70];
+
+        if (len < 4 || body[0] != 3 || get16(body + 1) != 23)
+            return fail("server key exchange is not an ECDHE P-256 point");
+        pub_len = body[3];
+        if (pub_len != 65 || len < 4 + pub_len + 4)
+            return fail("server ephemeral point is not an uncompressed p-256 key");
+        memcpy(peer_pub, body + 4, 65);
+        sig_alg = get16(body + 4 + pub_len);
+        sig_len = get16(body + 6 + pub_len);
+        if (sig_alg != 0x0401)
+            return fail("server signed the key exchange with an algorithm this client does not check");
+        if (sig_len <= 0 || 8 + pub_len + sig_len > len)
+            return fail("server key exchange signature is truncated");
+
+        /* The signed bytes are both randoms followed by the parameters
+         * themselves - exactly the bytes the client received. */
+        memcpy(signed_data, client_random, 32);
+        memcpy(signed_data + 32, server_random, 32);
+        memcpy(signed_data + 64, body, (size_t)(4 + pub_len));
+        if (!rsa_verify(signed_data, 64 + 4 + pub_len,
+                        body + 8 + pub_len, sig_len))
+            return fail("server key exchange signature did not verify");
+        klog("tls: server key exchange signed with rsa_pkcs1_sha256 - signature verified");
+
+        if (ecp256_shared(eph_priv, peer_pub, premaster) != 0)
+            return fail("the server's ephemeral point is not on p-256");
+
+        {
+            uint8_t seed[64];
+            memcpy(seed, client_random, 32);
+            memcpy(seed + 32, server_random, 32);
+            prf(premaster, 32, "master secret", seed, 64, master, 48);
+            memcpy(seed, server_random, 32);
+            memcpy(seed + 32, client_random, 32);
+            {
+                uint8_t kb[40];
+                prf(master, 48, "key expansion", seed, 64, kb, 40);
+                memcpy(client_key, kb, 16);
+                memcpy(server_key, kb + 16, 16);
+                memcpy(client_iv, kb + 32, 4);
+                memcpy(server_iv, kb + 36, 4);
+            }
+        }
+        klog("tls: ecdhe shared secret derived - master secret and key block ready");
+        return 0;
+    }
+
+    if (type == 14) {                                 /* ServerHelloDone */
+        if (!cert_nlen)
+            return fail("server asked for a key exchange before a certificate");
+        tstate = TLS_WAIT_FLIGHT;
+        return send_client_flight();
+    }
+
+    return fail("server sent a handshake message this client does not handle");
+}
+
+static int process_handshake_bytes(void)
+{
+    int off = 0;
+
+    while (hs_len - off >= 4) {
+        int len = get24(hs + off + 1);
+        if (len < 0 || hs_len - off - 4 < len)
+            break;
+        if (handle_handshake(hs[off], hs + off + 4, len,
+                             hs + off, 4 + len) < 0)
+            return -1;
+        off += 4 + len;
+        if (tstate == TLS_FAIL)
+            return -1;
+    }
+    if (off > 0) {
+        memmove(hs, hs + off, (size_t)(hs_len - off));
+        hs_len -= off;
+    }
+    return 0;
+}
+
+/* Records arrive over TCP and may be split or coalesced; this walks them. */
+static int process_records(void)
+{
+    int off = 0;
+
+    while (raw_len - off >= 5) {
+        int type = raw[off];
+        int len = get16(raw + off + 3);
+        const uint8_t *p = raw + off + 5;
+
+        if (raw_len - off - 5 < len)
+            break;
+
+        if (type == 20) {                             /* ChangeCipherSpec */
+            if (len < 1 || p[0] != 1)
+                return fail("malformed change cipher spec");
+            enc_read = 1;
+            server_seq = 0;
+            gcm_init(&server_gcm, server_key);
+            klog("tls: server change cipher spec - reading encrypted records");
+        } else if (type == 21) {                      /* Alert */
+            if (len >= 2) {
+                klog("tls: alert level %d description %d", p[0], p[1]);
+                if (p[0] == 2)
+                    return fail("the server sent a fatal alert");
+            }
+        } else if (type == 22) {                      /* Handshake */
+            if (enc_read) {
+                int n = 0;
+                if (open_record(22, p, len, plain, &n) < 0)
+                    return fail("an encrypted handshake record did not authenticate");
+                if (hs_len + n > HS_MAX)
+                    return fail("handshake buffer overflow");
+                memcpy(hs + hs_len, plain, (size_t)n);
+                hs_len += n;
+            } else {
+                if (hs_len + len > HS_MAX)
+                    return fail("handshake buffer overflow");
+                memcpy(hs + hs_len, p, (size_t)len);
+                hs_len += len;
+            }
+            if (process_handshake_bytes() < 0)
+                return -1;
+        } else if (type == 23) {                      /* ApplicationData */
+            int n = 0;
+            if (!enc_read)
+                return fail("application data arrived before the cipher was active");
+            if (open_record(23, p, len, plain, &n) < 0)
+                return fail("an application record did not authenticate");
+            if (app_len + n > APP_MAX) {
+                serial_write("tls: the response is larger than the buffer - tail dropped\n");
+                n = APP_MAX - app_len;
+            }
+            memcpy(app + app_len, plain, (size_t)n);
+            app_len += n;
+        } else {
+            return fail("the server sent a record type this client does not know");
+        }
+        off += 5 + len;
+        if (tstate == TLS_FAIL)
+            return -1;
+    }
+    if (off > 0) {
+        memmove(raw, raw + off, (size_t)(raw_len - off));
+        raw_len -= off;
+    }
+    return 0;
+}
+
+static void make_summary(void)
+{
+    static const char pre[] = "TLS 1.2 AES-128-GCM CN=";
+    static const char post[] = " - CERT NON VERIFIEE";
+    int n = 0, i;
+
+    if (have_summary)
+        return;
+    for (i = 0; pre[i] != '\0' && n + 1 < (int)sizeof summary; i++)
+        summary[n++] = pre[i];
+    for (i = 0; cert_cn[i] != '\0' && n + 1 < (int)sizeof summary; i++)
+        summary[n++] = cert_cn[i];
+    for (i = 0; post[i] != '\0' && n + 1 < (int)sizeof summary; i++)
+        summary[n++] = post[i];
+    summary[n] = '\0';
+    have_summary = 1;
+}
+
+void tls_start(const uint8_t *our_ip, const uint8_t *gw_mac,
+               const char *u, const char *d)
+{
+    int n = 0;
+
+    tstate = TLS_HELLO;
+    hello_sent = get_sent = peer_closed = 0;
+    enc_read = enc_write = 0;
+    client_seq = server_seq = 0;
+    raw_len = hs_len = tr_len = app_len = settled = 0;
+    cert_nlen = cert_elen = 0;
+    have_summary = 0;
+    summary[0] = '\0';
+    cert_cn[0] = cert_issuer[0] = cert_until[0] = '\0';
+
+    if (u == 0 || u[0] == '\0') u = "/";
+    if (d == 0 || d[0] == '\0') d = "net/fetched";
+    while (u[n] != '\0' && n + 1 < (int)sizeof url) { url[n] = u[n]; n++; }
+    url[n] = '\0';
+    n = 0;
+    while (d[n] != '\0' && n + 1 < (int)sizeof dest) { dest[n] = d[n]; n++; }
+    dest[n] = '\0';
+
+    if (ecp256_keygen(eph_priv, eph_pub) != 0) {
+        fail("could not generate an ephemeral p-256 key");
+        return;
+    }
+
+    hello_len = build_client_hello(hello_msg, (int)sizeof hello_msg);
+    if (hello_len < 0) {
+        fail("client hello did not fit");
+        return;
+    }
+    /* The ClientHello opens the transcript, and the exact bytes that go into
+     * that hash must be the bytes on the wire. Building it a second time when
+     * the connection comes up would draw a second random and sign a transcript
+     * that describes a message nobody sent - so it is built once, here. */
+    tr_add(hello_msg, hello_len);
+
+    tcp_connect(our_ip, gw_mac, TLS_PORT);
+    serial_write("tls: connecting to 10.0.2.2:8443");
+    serial_write(url);
+    serial_write(" - tls 1.2, ecdhe-rsa-aes128-gcm-sha256\n");
+}
+
+const char *tls_summary(void)
+{
+    return have_summary ? summary : (const char *)0;
+}
+
+int tls_active(void)
+{
+    return tstate == TLS_APP || tstate == TLS_DONE;
+}
+
+int tls_visit(void)
+{
+    if (tstate == TLS_DONE || tstate == TLS_FAIL || tstate == TLS_IDLE)
+        return 1;
+    if (tcp_failed()) {
+        fail("the connection failed before the handshake finished");
+        return 1;
+    }
+
+    if (!hello_sent && tcp_connected()) {
+        if (send_record(22, hello_msg, hello_len) < 0) {
+            fail("client hello could not be sent");
+            return 1;
+        }
+        hello_sent = 1;
+        klog("tls: client hello sent - one cipher suite, p-256, rsa-sha256");
+    }
+
+    int got = 0;
+    for (;;) {
+        uint8_t b[600];
+        int n = tcp_read(b, (int)sizeof b);
+        if (n == -2) {
+            fail("the connection was reset");
+            return 1;
+        }
+        if (n == -1) {
+            peer_closed = 1;
+            break;
+        }
+        if (n == 0)
+            break;
+        if (raw_len + n > RAW_MAX) {
+            fail("the peer sent more than this client buffers");
+            return 1;
+        }
+        memcpy(raw + raw_len, b, (size_t)n);
+        raw_len += n;
+        got = 1;
+    }
+    if (got)
+        settled = 0;
+    else if (app_len > 0)
+        settled++;
+
+    if (process_records() < 0)
+        return 1;
+
+    if (tstate == TLS_APP && !get_sent && tcp_connected()) {
+        uint8_t req[128];
+        build_get(req, (int)sizeof req);
+        if (send_record(23, req, (int)strlen((const char *)req)) < 0) {
+            fail("the GET could not be sent");
+            return 1;
+        }
+        get_sent = 1;
+        make_summary();
+        klog("https: GET %s sent inside the encrypted records", url);
+    }
+
+    if (tstate == TLS_APP) {
+        int status = http_status(app, app_len);
+        int body = http_body_start(app, app_len);
+        if (status >= 100 && status < 600 && body >= 0
+            && (peer_closed || settled >= 8)) {
+            klog("https: status %d, %d bytes read - %s", status, app_len, url);
+            http_store(app, app_len, body, dest, 1);
+            tcp_close();
+            tstate = TLS_DONE;
+            return 1;
+        }
+    }
+
+    if (peer_closed && tstate != TLS_DONE) {
+        if (tstate == TLS_APP && http_status(app, app_len) == 0)
+            fail("the peer closed before a complete response arrived");
+        else if (tstate != TLS_APP)
+            fail("the peer closed in the middle of the handshake");
+        else {
+            int body = http_body_start(app, app_len);
+            if (body >= 0) {
+                klog("https: status %d, %d bytes read - %s",
+                     http_status(app, app_len), app_len, url);
+                http_store(app, app_len, body, dest, 1);
+                tstate = TLS_DONE;
+            }
+        }
+        tcp_close();
+        return 1;
+    }
+
+    return 0;
+}

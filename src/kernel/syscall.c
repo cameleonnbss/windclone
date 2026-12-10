@@ -196,6 +196,35 @@ static int64_t sys_net_addr(uint64_t buf, uint64_t len)
     return 0;
 }
 
+/* net_tls(buf, len) — the TLS summary, copied the same way. Kept separate from
+ * net_addr for the reason the call number exists separately: an older program
+ * that only asks for an address must keep working when a second string appears,
+ * and a caller that asks for the security line must be able to see the refusal
+ * (-WC_ENOENT) rather than an empty address bar. */
+static int64_t sys_net_tls(uint64_t buf, uint64_t len)
+{
+    const char *s = net_tls_info();
+
+    if (s == 0)
+        return WC_ENOENT;
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+
+    uint64_t n = 0;
+    while (s[n] != '\0')
+        n++;
+    n++;
+    if (len < n)
+        return WC_ERANGE;
+    if (!user_ptr_ok(buf, n, 1))
+        return WC_EFAULT;
+
+    char *dst = (char *)(uintptr_t)buf;
+    for (uint64_t i = 0; i < n; i++)
+        dst[i] = s[i];
+    return 0;
+}
+
 /* rtc(struct wc_rtc *out) — the driver's answer, not the caller's guess. The
  * kernel reads its own cached chip state (rtc.c already re-reads and stability-
  * checks per poll for the tray), fills a kernel-side struct, and only then
@@ -403,6 +432,10 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_RTC:
         f->rax = (uint64_t)sys_rtc(f->rdi);
+        break;
+
+    case SYS_NET_TLS:
+        f->rax = (uint64_t)sys_net_tls(f->rdi, f->rsi);
         break;
 
     case SYS_STDIN:

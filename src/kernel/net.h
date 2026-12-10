@@ -59,6 +59,11 @@ int net_resolved(void);
  * is in flight rather than letting two connections share one pump. */
 int net_start_fetch(const char *url, const char *dest);
 
+/* The same request, but over TLS on 10.0.2.2:8443 instead of plaintext on
+ * 8080. The lease, the gateway and the one-navigation rule are shared: the
+ * difference is which protocol owns the connection afterwards. */
+int net_start_https(const char *url, const char *dest);
+
 /* 1 while a fetch the shell asked for is still running. */
 int net_fetch_busy(void);
 
@@ -66,5 +71,10 @@ int net_fetch_busy(void);
  * first one. The address bar shows this, so the text is the machine's own answer
  * and not a copy of what someone typed. */
 const char *net_last_addr(void);
+
+/* The last TLS negotiation summary, or NULL if no handshake completed. The
+ * browser shows this so a window can say "encrypted" only when the kernel has
+ * an encrypted connection to point at. */
+const char *net_tls_info(void);
 
 #endif

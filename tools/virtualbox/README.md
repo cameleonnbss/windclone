@@ -43,9 +43,11 @@ ring-3 processes, colour in program windows, and a bitmap decoder
 
 * **Nothing installs or persists.** No disk driver, so tmpfs is the whole
   filesystem and a reboot erases every file a program wrote.
-* **No DNS and no TLS.** The stack does DHCP, ARP, ICMP, UDP, one TCP
-  connection and a plain HTTP `GET`. `fetch /second.html` works against a local
-  server; the public web does not resolve or handshake.
+* **No DNS, and TLS is limited.** The stack does DHCP, ARP, ICMP, UDP, one TCP
+  connection, plain HTTP `GET` and, since v0.1.67, a TLS 1.2 client with one
+  cipher suite. But there is no name resolver and no CA trust store, so the
+  public web still does not resolve, and a certificate chain is shown rather
+  than validated. `fetch` and `https` work against a local server.
 * **Networking depends on the emulation.** VirtualBox's NAT gives a 10.0.2.x
   guest the same way QEMU's slirp does, but the tests' server at
   `10.0.2.2:8080` exists only because QEMU was started with it. In VirtualBox

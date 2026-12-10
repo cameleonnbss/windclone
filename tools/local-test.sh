@@ -943,6 +943,19 @@ echo '==> a browser that navigates (fetch -> tcp -> store -> address bar + page)
 python3 tools/qemu-desktop.py windclone.iso browser \
     || fail 'the shell could not navigate, or the browser window did not show the page it fetched'
 
+# v0.1.67: the same navigation, encrypted. The harness runs a second server on
+# 8443 pinned to TLS 1.2 and the one suite the kernel implements, and serves a
+# page that exists nowhere in the plaintext ones. The scenario requires every
+# handshake marker (server hello, certificate CN, verified key-exchange
+# signature, both Finished messages), requires the honest "chain is not
+# checked" warning to be present, requires the stored body to digest to the
+# TLS-only page, and requires /bin/browser to paint it under the https address
+# and to read the kernel's own TLS summary over syscall 17 - a program cannot
+# invent that line, it can only ask for it.
+echo '==> https (tls 1.2 handshake, encrypted page, browser says so)'
+python3 tools/qemu-desktop.py windclone.iso tls \
+    || fail 'the TLS handshake, the encrypted page or the browser security line did not hold'
+
 # v0.1.32: cmd's file verbs over the writable store. copy (a program) puts a
 # real archive file into /tmp, then DIR counts it, REN moves its name while the
 # entry count proves the bytes stayed, and DEL frees the slot - with the count

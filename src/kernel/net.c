@@ -1,4 +1,11 @@
-/* WindClone — ARP + ICMP over e1000. See net.h for the design notes.
+/* WindClone — ARP + ICMP + DHCP, and the pump that drives HTTP or TLS.
+ * See net.h for the design notes.
+ *
+ * v0.1.67 changed one thing here: the pump now hands the connection to a
+ * *protocol* instead of to tcp.c directly. The boot page and `fetch` go to
+ * http.c; `https` goes to tls.c, which speaks TLS on the same transport. The
+ * lease, the gateway MAC and the "one navigation at a time" rule are unchanged
+ * and shared, because they belong to the network, not to either protocol.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -7,6 +14,8 @@
 
 #include "net.h"
 #include "tcp.h"
+#include "http.h"
+#include "tls.h"
 #include "e1000.h"
 #include "timer.h"
 #include "log.h"
@@ -27,18 +36,25 @@ static const uint8_t GW_IP[4]  = { 10, 0, 2, 2 };
  * offer is the answer to OUR discover and not some other boot's leftover. */
 #define DHCP_XID 0x0dc1a7e5u
 
-enum { NET_OFF, NET_ARP, NET_PING, NET_DHCP, NET_TCP, NET_DONE };
+enum { NET_OFF, NET_ARP, NET_PING, NET_DHCP, NET_HTTP, NET_TLS, NET_DONE };
 
 /* A navigation the shell asked for, in the three states that matter to a test:
- * `req_busy` is set the moment net_start_fetch() accepts a request and cleared by
- * the pump when it takes it, so a fetch that was refused (no lease yet) can never
- * be mistaken for one that finished, and a second keystroke cannot put two
- * connections on top of one another. `req_pending` is the request itself waiting
- * for the pump to be free. */
+ * `req_busy` is set the moment a request is accepted and cleared by the pump
+ * when it takes it, so a fetch that was refused (no lease yet) can never be
+ * mistaken for one that finished, and a second keystroke cannot put two
+ * connections on top of one another. `req_pending` is the request itself
+ * waiting for the pump to be free. `secure` is the only difference between the
+ * two protocols at this level. */
 static int      req_busy;
 static int      req_pending;
+static int      req_secure;
 static char     req_url[64];
 static char     req_dest[64];
+
+/* The address bar's text, built here so it can name the scheme. "http://" or
+ * "https://" plus host:port plus the path - one record of what the machine
+ * asked for, kept after the transfer so a window opened later still shows it. */
+static char     last_addr[112];
 
 static int      state;
 static uint8_t  our_mac[6];
@@ -308,6 +324,7 @@ void net_init(void)
     last_send = 0;
     req_busy = 0;
     req_pending = 0;
+    last_addr[0] = '\0';
     klog("net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000");
 }
 
@@ -330,7 +347,24 @@ static void copy_req(char *dst, int cap, const char *src)
     dst[i] = '\0';
 }
 
-int net_start_fetch(const char *url, const char *dest)
+/* Render "scheme://10.0.2.2:port/path" once, when the request is taken. The
+ * browser's address bar reads this over syscall 14, so it names the protocol
+ * the kernel really used: two schemes now reach the same host, and a bar that
+ * could not tell them apart would be lying about which one carried the page. */
+static void set_addr(int secure, const char *path)
+{
+    const char *pre = secure ? "https://10.0.2.2:8443"
+                             : "http://10.0.2.2:8080";
+    int n = 0;
+
+    while (*pre != '\0' && n + 1 < (int)sizeof last_addr)
+        last_addr[n++] = *pre++;
+    while (*path != '\0' && n + 1 < (int)sizeof last_addr)
+        last_addr[n++] = *path++;
+    last_addr[n] = '\0';
+}
+
+static int queue_request(int secure, const char *url, const char *dest)
 {
     /* Nothing to build a frame with until the lease arrived: the client has no
      * source address and no gateway MAC, and sending a SYN built from guesses
@@ -341,12 +375,24 @@ int net_start_fetch(const char *url, const char *dest)
         return 0;
     if (strlen(url) >= sizeof req_url)
         return 0;                       /* refuse a path that would be sent half */
+
     copy_req(req_url, (int)sizeof req_url, url);
     copy_req(req_dest, (int)sizeof req_dest,
              (dest == 0 || dest[0] == '\0') ? "net/fetched" : dest);
+    req_secure = secure;
     req_busy = 1;
     req_pending = 1;
     return 1;
+}
+
+int net_start_fetch(const char *url, const char *dest)
+{
+    return queue_request(0, url, dest);
+}
+
+int net_start_https(const char *url, const char *dest)
+{
+    return queue_request(1, url, dest);
 }
 
 int net_fetch_busy(void)
@@ -356,17 +402,31 @@ int net_fetch_busy(void)
 
 const char *net_last_addr(void)
 {
-    return tcp_last_addr();
+    return last_addr[0] != '\0' ? last_addr : (const char *)0;
+}
+
+const char *net_tls_info(void)
+{
+    return tls_summary();
 }
 
 void net_visit(void)
 {
-    /* Once the lease is in hand the TCP/HTTP machine owns the pump: it drains
-     * and retransmits on its own cadence, so hand it the loop and step back. */
-    if (state == NET_TCP) {
-        if (tcp_visit()) {
+    /* Once the lease is in hand a protocol owns the connection: it drains and
+     * retransmits on its own cadence, so hand it the loop and step back. */
+    if (state == NET_HTTP) {
+        tcp_visit();                 /* the transport moves its own packets */
+        if (http_visit()) {
             state = NET_DONE;
-            req_busy = 0;                 /* the machine is free to navigate again */
+            req_busy = 0;
+        }
+        return;
+    }
+    if (state == NET_TLS) {
+        tcp_visit();
+        if (tls_visit()) {
+            state = NET_DONE;
+            req_busy = 0;
         }
         return;
     }
@@ -381,8 +441,14 @@ void net_visit(void)
             if (e1000_rx(drain, (int)sizeof drain) <= 0)
                 break;
         req_pending = 0;
-        tcp_start(lease_ip, gw_mac, req_url, req_dest);
-        state = NET_TCP;
+        set_addr(req_secure, req_url);
+        if (req_secure) {
+            tls_start(lease_ip, gw_mac, req_url, req_dest);
+            state = NET_TLS;
+        } else {
+            http_start(lease_ip, gw_mac, req_url, req_dest);
+            state = NET_HTTP;
+        }
         return;
     }
 
@@ -424,8 +490,9 @@ void net_visit(void)
                 ip_str(ip, s);
                 klog("dhcp: offer %s from 10.0.2.2 - lease understood", s);
                 for (int i = 0; i < 4; i++) lease_ip[i] = ip[i];
-                tcp_start(lease_ip, gw_mac, "/", "net/fetched");
-                state = NET_TCP;
+                set_addr(0, "/");
+                http_start(lease_ip, gw_mac, "/", "net/fetched");
+                state = NET_HTTP;
                 return;
             }
         }

@@ -140,6 +140,17 @@
  * blocking forever, which is the difference between a refusal and a hang. */
 #define SYS_STDIN 16
 
+/* net_tls(buf, len) — the seventeenth call, added with v0.1.67's HTTPS client.
+ * A browser window that says "encrypted" must be saying something the kernel
+ * observed, not something a program decided to paint. The TLS module keeps a
+ * one-line summary of the last handshake ("TLS 1.2 AES-128-GCM CN=... -
+ * CERT NON VERIFIEE"), and this copies it into a caller-owned buffer exactly
+ * like SYS_NET_ADDR copies the address. 0 on success, -WC_ENOENT when no
+ * handshake has completed, -WC_EFAULT for a bad buffer, -WC_ERANGE when it is
+ * too small. It is a new number rather than a field in a struct because a
+ * struct layout is frozen the moment a program is built against it. */
+#define SYS_NET_TLS 17
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */

@@ -1,31 +1,7 @@
-/* WindClone — a minimal TCP client that fetches one page over HTTP.
+/* WindClone — a TCP client that carries a byte stream.
  *
- * This is the top of the stack for now: on the IPv4/ICMP/UDP path the `net`
- * module already proved, it runs a three-way handshake (SYN, SYN/ACK, ACK)
- * against a real server, sends an HTTP GET, reads the whole response back into
- * a buffer, and hands the body to the writable store as /net/fetched. That last
- * step is what turns "we read a status code" into a package manager's primitive:
- * a file pulled over HTTP that a program can then open like any other. It is
- * deliberately a client only, and deliberately simple - no congestion control,
- * no sliding window beyond stop-and-wait, a response capped at one buffer -
- * which is enough to pull a page end-to-end against the emulator's stack.
- *
- * Like the rest of the network code it is driven from the idle loop: SLIRP
- * only moves a connection forward while the guest yields the CPU, so nothing
- * here may block. tcp_visit() drains whatever arrived, advances the machine by
- * one honest step, and returns; the handshake and the GET retransmit on a slow
- * cadence the same way ARP, ICMP and DHCP do.
- *
- * The peer is a plain HTTP server started by the test harness on the host's
- * loopback, which SLIRP exposes to the guest at 10.0.2.2. We connect to the
- * gateway we already resolved, using the address the DHCP offer handed us.
- *
- * v0.1.31 added the part a browser needs: the request line and the destination
- * are arguments instead of constants, and every fetch gets its own ephemeral
- * port and its own initial sequence number, so a second navigation is a second
- * real connection rather than a replay of the first. The address of the last
- * fetch is kept for the address bar, which is the only way a program can show
- * what the kernel actually asked for.
+ * See tcp.c for the design. The short version: http.c and tls.c build their
+ * protocols out of tcp_send()/tcp_read() and never see an IP header.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -34,24 +10,37 @@
 
 #include <stdint.h>
 
-/* Start a fresh connection attempt. our_ip is the lease we negotiated, gw_mac
- * the gateway resolved by ARP; the server lives at 10.0.2.2 on SERVER_PORT.
- * `url` is the path asked for in the GET line and `dest` the name the body is
- * stored under; either may be NULL, which means the boot default - "/" and
- * /net/fetched. That is what lets the same machine answer a keystroke for a new
- * address and not only the one page it fetched at boot. */
-void tcp_start(const uint8_t *our_ip, const uint8_t *gw_mac,
-               const char *url, const char *dest);
+/* Open a connection to 10.0.2.2:`port` from the lease and the gateway MAC the
+ * ARP/DHCP ladder negotiated. Non-blocking: the handshake is driven by
+ * tcp_visit() from the idle loop, because a ring-3 program cannot give the
+ * emulator's stack the CPU time it needs. */
+void tcp_connect(const uint8_t *our_ip, const uint8_t *gw_mac, uint16_t port);
 
-/* The address the running or last finished fetch asked for, in the form the
- * address bar shows it (10.0.2.2:8080/second). NULL until a fetch has named
- * one. A shell built-in and /bin/browser read this so the text in the bar is
- * the kernel's own record of the request, not a string the program guessed. */
-const char *tcp_last_addr(void);
+/* 1 once the three-way handshake completed. */
+int tcp_connected(void);
 
-/* Advance the TCP/HTTP state machine once: read any arrived segment, send the
- * next expected packet (or retransmit on the cadence). Non-blocking. Returns 1
- * once the exchange is finished - either the page was fetched or we gave up. */
+/* 1 when the connection failed (reset, or no answer after the retry budget). */
+int tcp_failed(void);
+
+/* 1 when the peer has closed its direction. Bytes that arrived before the FIN
+ * are still readable; tcp_read() reports -1 only when they are gone too. */
+int tcp_peer_closed(void);
+
+/* The port this connection talks to, for log lines written by its customer. */
+uint16_t tcp_port(void);
+
+/* Queue bytes for transmission. Returns how many were accepted; a caller with
+ * more bytes sends the rest on a later visit. */
+int tcp_send(const uint8_t *data, int len);
+
+/* Pull received bytes: >0 data, 0 nothing yet, -1 closed and drained, -2 the
+ * connection failed. */
+int tcp_read(uint8_t *out, int cap);
+
+/* Ask for a polite close once the queue is empty. */
+void tcp_close(void);
+
+/* Drive the connection once. Returns 1 when it is over (closed or failed). */
 int tcp_visit(void);
 
 #endif

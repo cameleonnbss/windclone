@@ -1046,6 +1046,7 @@ static void cmd_help(void)
     put_line("  TYPE <CHEMIN>  AFFICHE UN FICHIER DU STOCKAGE OU DE L'ARCHIVE");
     put_line("  FILE <CHEMIN>  INSPECTE UN .EXE (PE) OU UN ELF");
     put_line("  FETCH <CHEMIN> NAVIGUE : GET <CHEMIN> -> /NET/FETCHED");
+    put_line("  HTTPS <CHEMIN> COMME FETCH, MAIS CHIFFRE EN TLS 1.2");
     put_line("  DIR            LISTE LE STOCKAGE PUIS L'ARCHIVE");
     put_line("  DEL <CHEMIN>   SUPPRIME UN FICHIER ECRIVABLE");
     put_line("  REN <A> <B>    RENOMME UN FICHIER ECRIVABLE");
@@ -1924,6 +1925,42 @@ static void cmd_fetch(int argc, const char *const *argv)
     serial_write(" - navigating over tcp\n");
 }
 
+/* `https /secure.html` — the same navigation, one port over and behind a real
+ * handshake. It is a separate verb rather than a URL parser because this shell
+ * has no URL parser and an honest command is better than a half one: the whole
+ * of what it does is hand tls.c a path and say out loud that the page will
+ * arrive encrypted. The refusals mirror FETCH's, with the one difference that
+ * matters: a TLS handshake needs the lease and the gateway just as much, so
+ * "network busy" is the same answer.
+ *
+ * The reply is written before the handshake has even started, because this
+ * function cannot wait: a received frame exists only when the idle loop runs,
+ * and that is after the prompt gets its CPU back. The lines that follow in the
+ * serial log are the kernel's own account of what the peer answered. */
+static void cmd_https(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        put_line("USAGE: HTTPS <CHEMIN>  PAR /SECURE.HTML");
+        return;
+    }
+    if (argv[1][0] != '/') {
+        put_line("HTTPS: LE CHEMIN COMMENCE PAR /");
+        return;
+    }
+    if (!net_resolved()) {
+        put_line("HTTPS: PAS DE PASSERELLE RESOLUE - RESEAU OCCUPE");
+        return;
+    }
+    if (!net_start_https(argv[1], "net/fetched")) {
+        put_line("HTTPS: NAVIGATION DEJA EN COURS");
+        return;
+    }
+    put_line("HTTPS: REQUETE ENREGISTREE - TLS VA NEGOCIER");
+    serial_write("shell: https ");
+    serial_write(argv[1]);
+    serial_write(" - navigating over tls\n");
+}
+
 /* --- cmd.exe's file verbs: DIR, DEL, REN ---------------------------------
  * `ls` and `copy` already live in /bin, and they are what a *program* can do.
  * These three are built-ins because they are the shell's own verbs — the ones
@@ -2199,6 +2236,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_bat(argc, argv);
     else if (strcmp(argv[0], "fetch") == 0)
         cmd_fetch(argc, argv);
+    else if (strcmp(argv[0], "https") == 0)
+        cmd_https(argc, argv);
     else if (strcmp(argv[0], "dir") == 0)
         cmd_dir();
     else if (strcmp(argv[0], "del") == 0)

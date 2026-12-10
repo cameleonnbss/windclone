@@ -28,6 +28,7 @@
 #include "pci.h"
 #include "e1000.h"
 #include "net.h"
+#include "rand.h"
 #include "keyboard.h"
 #include "initrd.h"
 #include "vfs.h"
@@ -537,6 +538,10 @@ void kmain(void)
      * it. A polled driver, so there is no IRQ plumbing to arm. */
     e1000_init();
     net_init();
+    /* The TLS client needs random bytes for its ClientHello and its ephemeral
+     * key. Probing here prints which source is live before any handshake can
+     * ask for one, so the boot log names it and a test can read it. */
+    wc_rand_init();
 
     /* Phase 8 - the screen. Composed here, then again from the idle loop for
      * every mouse packet, every key and every line a live program writes: the

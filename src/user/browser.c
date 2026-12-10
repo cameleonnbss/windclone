@@ -59,6 +59,7 @@ static char frame[4096];
 static unsigned fn;
 static unsigned row_cells;
 static char addr[BR_ADDR];
+static char tls[96];                /* the kernel's TLS summary, syscall 17 */
 
 /* --- log lines --------------------------------------------------------
  * One line, one write(): a tick cannot tear a line a test greps. See wcstr.h. */
@@ -162,6 +163,17 @@ static void take_addr(void)
         addr[0] = '\0';
 }
 
+/* Was the page that is on disk actually carried by TLS? Asking the kernel is
+ * the only way this program can know: the file layer stores bytes, not the
+ * protocol that brought them, and a browser that decided to paint a padlock
+ * from the address scheme would be decorating a claim it never checked. The
+ * refusal (-WC_ENOENT) is shown as nothing, not as "plain". */
+static void take_tls(void)
+{
+    if (wc_net_tls(tls, sizeof tls) != 0)
+        tls[0] = '\0';
+}
+
 /* Paint one row of markup and return the index just past it, counting the tags it
  * recognised on the way. The rules are four and deliberately not a parser: inside
  * `<...>` the first word is the element, a later word is an attribute, a run
@@ -233,7 +245,8 @@ static void draw(unsigned long digest, unsigned *tags)
 
     f_begin();
     f_ink(INK_WHITE);
-    f_add("NAVIGATEUR - /NET/FETCHED");
+    f_add(tls[0] != '\0' ? "NAVIGATEUR - HTTPS CHIFFRE"
+                         : "NAVIGATEUR - /NET/FETCHED");
     f_end();
 
     f_begin();
@@ -290,6 +303,7 @@ void _start(int argc, char **argv)
     (void)argv;
 
     take_addr();
+    take_tls();
 
     fd = wc_open(BR_PATH);
     if (fd < 0) {
@@ -341,8 +355,17 @@ void _start(int argc, char **argv)
         say_len(n);
     }
     if (addr[0] != '\0') {
-        unsigned n = wc_app_str(line, 0, "browser: address bar shows ");
+        /* One short line, because every appender stops at 56 bytes: the whole
+         * address after a twelve-byte prefix fits, and a longer prefix would
+         * cut the last characters off the one thing this line exists to show.
+         * With two schemes on the wire the scheme is part of the claim. */
+        unsigned n = wc_app_str(line, 0, "browser: at ");
         n = wc_app_str(line, n, addr);
+        say_len(n);
+    }
+    if (tls[0] != '\0') {
+        unsigned n = wc_app_str(line, 0, "browser: tls ");
+        n = wc_app_str(line, n, tls);
         say_len(n);
     }
     wc_exit(BR_EXIT_OK);

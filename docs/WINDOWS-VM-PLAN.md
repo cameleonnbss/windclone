@@ -52,9 +52,13 @@ compares every byte count with the tree.
 
 The chain it needs, and what is missing at each link:
 
-1. **HTTPS.** PyPI is HTTPS-only; WindClone speaks plain HTTP to a local
-   server in its tests. TLS is a crypto stack (X.509, AEAD, handshake) on its
-   own — its own releases.
+1. **HTTPS, and a trust store.** PyPI is HTTPS-only. Since v0.1.67 the kernel
+   speaks TLS 1.2 (`TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`, P-256 ECDHE,
+   AES-128-GCM) and decrypts a real page from a pinned server in the tests. It
+   does not validate a certificate chain against a CA store and does not check
+   the host name, and there is no DNS — so the network is encrypted against a
+   passive listener, not authenticated against an active one. A CA bundle and
+   a name resolver are the next two links, not an afterthought.
 2. **A wheel is a ZIP.** We can fetch bytes, and since v0.1.35 we can unpack
    deflated entries. What a `.whl` specifically adds is that every member lives
    under a directory (`demo/__init__.py`, `demo-1.0.dist-info/METADATA`) — and

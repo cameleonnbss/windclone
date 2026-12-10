@@ -130,6 +130,14 @@ static inline long wc_net_addr(char *buf, unsigned long len)
     return wc_call2(SYS_NET_ADDR, (long)buf, (long)len);
 }
 
+/* The kernel's one-line TLS summary for the last handshake, or -WC_ENOENT when
+ * there was none. A browser that printed "encrypted" without asking would be
+ * painting a belief; this asks the module that did the handshake. */
+static inline long wc_net_tls(char *buf, unsigned long len)
+{
+    return wc_call2(SYS_NET_TLS, (long)buf, (long)len);
+}
+
 /* The CMOS clock, decoded by the driver rather than guessed by us. 0 fills
  * `out`; -WC_ENOENT means no chip answered at boot, and a program that printed
  * a plausibly-formatted date on that error would not be a clock, it would be a
