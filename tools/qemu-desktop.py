@@ -1428,6 +1428,10 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("the second wallpaper flipped %s px, want the whole "
                              "screen (%d)" % (m.group(1), W * H))
 
+        # v0.1.74 added a third style, so the ring is 2 -> 3 -> 1, not 2 -> 1.
+        mark = len(read_log())
+        mon.key("ctrl-alt-w")
+        wait_serial_after(mark, r"wm: wallpaper style 3")
         mark = len(read_log())
         mon.key("ctrl-alt-w")
         wait_serial_after(mark, r"wm: wallpaper style 1")
