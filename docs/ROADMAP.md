@@ -1672,6 +1672,37 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         most three DLLs with three function names each are printed (the totals
         count all of them). `file` is a built-in because the start menu is at
         its 32-row ceiling.
+- [x] **the desktop learns the shortcuts every user knows (v0.1.69).**
+      Alt+Tab, the Windows key, a second wallpaper, snap previews and a
+      minimise that slides instead of blinking out. They shared one missing
+      piece: the keyboard decoded characters, and a shortcut is not a character.
+      - **A system-key ring, not a byte hack.** IRQ1 pushes `WC_SYS_*` events
+        (Alt+Tab, Alt up, Win, Ctrl+Alt+W) into a separate 8-entry ring that the
+        idle loop drains into `desktop_key()`. The Tab byte is consumed while
+        Alt is held, so no document ever receives a phantom tab, and a plain Tab
+        is untouched because the chord is the only thing that becomes an event.
+      - **Alt+Tab freezes the z-order and names every candidate** in an overlay;
+        releasing Alt raises the highlighted window. The Win key runs the same
+        open/close helper as the DEMARRER button, so /bin is scanned once and
+        the two entry points cannot disagree.
+      - **Two wallpapers, one cache.** Style 2 (aurora) is painted by the same
+        glows and ribbons into the same surface; Ctrl+Alt+W repaints it and
+        forces one full frame. No second renderer, no second allocation.
+      - **Motion that explains itself.** A minimised window slides behind the
+        taskbar and restores by sliding back; a drag near an edge paints the
+        rectangle a release will tile to, computed by the snap function's own
+        geometry; taskbar buttons lift under the pointer and the bar is damaged
+        while the pointer is in it.
+      - **An 8x8 chrome font.** Window titles, taskbar labels, DEMARRER and the
+        switcher use the public-domain `font8x8` table (Daniel Hepper, after
+        Marcel Sondaar's VGA font) with six hand-made accented capitals; body
+        text keeps the 5x7 face. One glyph pixel is one screen pixel.
+      - **The evidence is three scenarios and a stricter one.** `switch` sends
+        the real `alt-tab` chord and requires both names in order; `win`
+        requires the menu lines and a screendump that changed; `wall` requires
+        both style lines and a whole-screen flip (`N == W*H`); `snap` requires
+        the preview id while the button is still down, its clearing, and its
+        return before the drop.
 - [x] **a program's fault ends the program, not the machine (v0.1.68).**
       Every CPU exception used to halt the kernel. That is correct for a ring-0
       bug and wrong for a program: one bad pointer in a command stopped the

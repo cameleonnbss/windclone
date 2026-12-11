@@ -73,6 +73,15 @@ void gfx_blit_surface_rect(const uint32_t *src, int stride,
 void gfx_text(int x, int y, const char *s, uint32_t rgb, int scale);
 int  gfx_text_width(const char *s, int scale);
 
+/* 8x8 font, one scale only (1 px per pixel column), for the chrome: window
+ * titles, the taskbar and the alt-tab overlay. It is a second font rather than
+ * a bigger scale on the first because 5x7 doubled gives 10x14 chunky capitals,
+ * while this one is an 8x8 cut that stays crisp at 100% - the size a caption
+ * is read at. The body text keeps 5x7: a window's content has more rows to fit
+ * than a title bar ever will. */
+void gfx_text8(int x, int y, const char *s, uint32_t rgb);
+int  gfx_text8_width(const char *s);
+
 /* --- double buffer, clip, and damage ---------------------------------
  * Everything above draws into a RAM back buffer (once gfx_alloc_backbuffer()
  * has taken it) rather than the screen, so a frame is composed invisibly and

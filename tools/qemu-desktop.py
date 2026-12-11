@@ -19,6 +19,12 @@ Scenarios (each one asserts the serial markers the kernel prints):
                click it, and check the program really ran
     menushot   open the menu and leave it open — this one exists to be
                screenshotted (docs/screenshots/start-menu.png)
+    switch     Alt+Tab cycles the open windows and releasing Alt focuses the
+               one the switcher showed (two chords, two different picks)
+    win        the Windows key opens the start menu, a second press closes it,
+               and the screen changes while it is open
+    wall       Ctrl+Alt+W repaints the background in a second style, then the
+               first one again, with a whole-screen flip each time
     menuproc   click /bin/whoami and follow its pid through the log: the pid
                the kernel gave at spawn, the one the program read back with
                getpid(), and the reap the shell owed it
@@ -1151,6 +1157,86 @@ def scenario_actions(sc, mon, W, H):
         mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
         wait_serial(r"wm: start menu opened")   # the panel is up before the
         time.sleep(0.5)                          # screenshot is taken
+    elif sc == "switch":
+        # v0.1.69: Alt+Tab, the shortcut every desktop user tries first. The
+        # claim has two halves and each is read from the kernel's own line: the
+        # chord has to *select* the window behind the front one (the switcher
+        # line names it), and releasing Alt has to *focus* exactly that window
+        # (the switched line names it again). Boot leaves the terminal front and
+        # the status window behind it, so the first pick must be 'WINDCLONE' and
+        # the second one - after the switch made the terminal the window behind
+        # - must be 'INVITE DE COMMANDES'. A stale line from an earlier frame
+        # cannot pass this: each expectation is waited for *after* a mark taken
+        # just before its chord.
+        mark = len(read_log())
+        mon.key("alt-tab")
+        wait_serial_after(mark, r"wm: switcher 'WINDCLONE'")
+        wait_serial_after(mark, r"wm: switched to 'WINDCLONE'")
+        wait_serial_after(mark, r"wm: frame painted")
+
+        mark = len(read_log())
+        mon.key("alt-tab")
+        wait_serial_after(mark, r"wm: switcher 'INVITE DE COMMANDES'")
+        wait_serial_after(mark, r"wm: switched to 'INVITE DE COMMANDES'")
+
+        # Exactly one commit per chord: a switch that fired twice would move
+        # the focus a second time and the next Tab would pick the wrong window.
+        if count_serial(r"wm: switched to '") != 2:
+            raise SystemExit("two Alt+Tab chords produced %d switches, want 2"
+                             % count_serial(r"wm: switched to '"))
+    elif sc == "win":
+        # v0.1.69: the Windows key, from the keyboard only. The serial lines are
+        # the proof (opened with the real row count, then closed); the two
+        # screenshots are a smoke check that the panel reached the screen, since
+        # the menu is 236 px wide and tall enough to cover the terminal. The
+        # wallpaper drifts on its own, so a byte compare can only say "the
+        # screen changed" - which is why the rows line, not the images, is the
+        # assertion that the menu is there.
+        before, after = "/tmp/wm-win-before.png", "/tmp/wm-win-after.png"
+        for p in (before, after):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        mon.shot(before)
+
+        mark = len(read_log())
+        mon.key("meta_l")
+        wait_serial_after(mark, r"wm: start menu opened, 33 programs")
+        wait_serial_after(mark, r"wm: menu rows 33, hidden 0")
+        mon.shot(after)
+        try:
+            da = open(before, "rb").read()
+            db = open(after, "rb").read()
+        except OSError:
+            raise SystemExit("the emulator wrote no screendump")
+        if not da or not db:
+            raise SystemExit("a screendump is empty")
+        if da == db:
+            raise SystemExit("the screen did not change when the menu opened")
+
+        mark = len(read_log())
+        mon.key("meta_l")
+        wait_serial_after(mark, r"wm: start menu closed")
+    elif sc == "wall":
+        # v0.1.69: a second wallpaper, chosen without a menu. Each chord has to
+        # name the style it painted, and the frame that follows has to be a
+        # whole-screen flip - a background repaint that damaged only a band
+        # would leave most of the picture in the old style. The flip line is
+        # read after a mark taken once the style line is in the log, so a flip
+        # from an earlier frame cannot be credited to this key.
+        mark = len(read_log())
+        mon.key("ctrl-alt-w")
+        wait_serial_after(mark, r"wm: wallpaper style 2")
+        flip_mark = len(read_log())
+        _, m = wait_serial_after(flip_mark, r"gfx: flip 1 rects, (\d+) px")
+        if int(m.group(1)) != W * H:
+            raise SystemExit("the second wallpaper flipped %s px, want the whole "
+                             "screen (%d)" % (m.group(1), W * H))
+
+        mark = len(read_log())
+        mon.key("ctrl-alt-w")
+        wait_serial_after(mark, r"wm: wallpaper style 1")
     elif sc == "menuproc":
         # A click must start a PROCESS, not merely a program: /bin/whoami
         # prints the pid the kernel gave it, so the two lines can be tied
@@ -1411,8 +1497,25 @@ def scenario_actions(sc, mon, W, H):
         mon.click(sx + 40, sy + TITLE_H + 40)  # raise it, clear of every border
         # grab the title bar - below the 5 px top resize band, far from the
         # buttons - and release 6 px inside the left edge at mid height
+        # v0.1.69: the drag is spelled out rather than mon.drag, because the
+        # preview has to be read *while the button is still down*: the kernel
+        # logs the zone it would snap to as the pointer enters the margin, then
+        # again when it leaves it. Reaching the edge, pulling away and going
+        # back proves the preview follows the pointer instead of firing once.
         gx, gy = sx + 40, sy + TITLE_H // 2
-        mon.drag(gx, gy, 6 - gx, H // 2 - gy)
+        mon.move_to(gx, gy)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mark = len(read_log())
+        mon.move_rel(6 - gx, H // 2 - gy)
+        wait_serial_after(mark, r"wm: snap preview 1\n")
+        mark = len(read_log())
+        mon.move_rel(200, 0)
+        wait_serial_after(mark, r"wm: snap preview 0\n")
+        mark = len(read_log())
+        mon.move_rel(-200, 0)
+        wait_serial_after(mark, r"wm: snap preview 1\n")
+        mon.cmd("mouse_button 0")
         time.sleep(0.5)
         s = last_snap()
         if s is None:
@@ -5346,6 +5449,15 @@ MARKERS = {
     "menu":      ["wm: menu row", "shell: launched 'hello' from the start menu",
                   "shell: hello ran and returned", "hello from ring 3"],
     "menushot":  ["wm: start menu opened", "wm: menu rows"],
+    # the switch itself is asserted per chord in the scenario; these markers
+    # prove both halves of the shortcut reached the log
+    "switch":    ["wm: switcher", "wm: switched to"],
+    # the exact row count is asserted in the scenario; the state machine it
+    # turns on is open -> closed, both from the Windows key
+    "win":       ["wm: start menu opened", "wm: start menu closed"],
+    # both style lines are waited for in order in the scenario; this marker is
+    # what a background repaint turns on at all
+    "wall":      ["wm: wallpaper style"],
     # the pid itself is cross-checked inside the scenario (spawn line versus
     # what the program printed); these are the two claims around it
     "menuproc":  ["shell: launched 'whoami' from the start menu",

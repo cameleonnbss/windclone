@@ -617,6 +617,18 @@ void kmain(void)
          * dropped on the floor). A byte that lands in a program's ring also wakes
          * it if it was asleep waiting for one, which is the whole reason a program
          * can sit in read(0) instead of burning slices polling it. */
+        /* The desktop's own keys, drained before the characters so a chord's
+         * effect lands in the same frame as the click that would have done it.
+         * They carry no byte: Alt+Tab must not type a Tab anywhere, and the
+         * Windows key must not reach a program that is reading its keyboard. */
+        int syskey;
+        while ((syskey = keyboard_take_syskey()) != WC_SYS_NONE) {
+            if (gfx_up) {
+                desktop_key(syskey);
+                redraw = 1;
+            }
+        }
+
         int ch;
         while ((ch = keyboard_take_char()) >= 0) {
             /* With no framebuffer there is no compositor, so no z-order to ask:

@@ -1302,6 +1302,30 @@ echo '==> a program window of its own (routed output, outlives the process)'
 python3 tools/qemu-desktop.py windclone.iso progwin \
     || fail 'a launched program did not run in a window that outlived its process'
 
+# v0.1.69: the keyboard shortcuts a Windows user reaches for. Alt+Tab selects
+# the window behind the front one and releasing Alt focuses exactly that window
+# (two chords, two different picks, each read from a line written after a mark),
+# and releasing Alt on its own never commits a second time.
+echo '==> window switcher (Alt+Tab cycles the z-order, release focuses)'
+python3 tools/qemu-desktop.py windclone.iso switch \
+    || fail 'Alt+Tab did not cycle the windows or focus the one it showed'
+
+# v0.1.69: the Windows key is a real key on the wire, not a taskbar button: it
+# opens the start menu with the row count the panel scanned, and a second press
+# closes it. The scenario also requires the screen to change while the panel is
+# open; the serial lines are what prove the panel, not the bytes of a drifting
+# wallpaper.
+echo '==> Windows key (opens the start menu, closes it, screen changes)'
+python3 tools/qemu-desktop.py windclone.iso win \
+    || fail 'the Windows key did not open or close the start menu'
+
+# v0.1.69: a second background, chosen from the keyboard with Ctrl+Alt+W. Each
+# press names the style it painted and has to end in a whole-screen flip, so the
+# picture changes everywhere rather than in the band under the pointer.
+echo '==> wallpaper switch (Ctrl+Alt+W repaints a second background)'
+python3 tools/qemu-desktop.py windclone.iso wall \
+    || fail 'Ctrl+Alt+W did not repaint a second wallpaper'
+
 # 7) kernel text console: the "vga: text console live" marker (checked in
 #    the BIOS + UEFI logs above) proves the kernel mapped 0xB8000 through
 #    its OWN page tables and a text cell written there reads back intact.

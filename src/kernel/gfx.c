@@ -21,6 +21,7 @@
 #include <limine.h>
 
 #include "gfx.h"
+#include "font8.h"
 #include "kmalloc.h"
 #include "paging.h"
 #include "serial.h"
@@ -501,6 +502,44 @@ int gfx_text_width(const char *s, int scale)
         n++;
     }
     return n == 0 ? 0 : (n * 6 - 1) * scale;
+}
+
+/* --- 8x8 chrome font ----------------------------------------------------
+ * Same decode, different table: wc_font8 is indexed by the Latin-1 code point
+ * decode_utf8() already produces, and its rows run bit 0 = leftmost, the
+ * opposite of the 5x7 table above. That is the whole reason this is a second
+ * function and not a flag on gfx_text(): one bit order per renderer is a rule
+ * a reader can check against a glyph, and a mixed-up one is a font that looks
+ * like static.
+ *
+ * No scale: the chrome draws this at 100%, where one glyph pixel is one screen
+ * pixel. A caption is not where a font should be resampled. */
+void gfx_text8(int x, int y, const char *s, uint32_t rgb)
+{
+    int cx = x;
+    for (; *s != '\0'; ) {
+        char cp;
+        s = decode_utf8(s, &cp);
+        const uint8_t *rows = wc_font8[(unsigned char)cp];
+        for (int row = 0; row < 8; row++) {
+            uint8_t bits = rows[row];
+            for (int col = 0; col < 8; col++)
+                if (bits & (1u << col))
+                    gfx_fill(cx + col, y + row, 1, 1, rgb);
+        }
+        cx += 8;
+    }
+}
+
+int gfx_text8_width(const char *s)
+{
+    int n = 0;
+    for (; *s != '\0'; ) {
+        char cp;
+        s = decode_utf8(s, &cp);
+        n++;
+    }
+    return n * 8;
 }
 
 /* --- back buffer, clip, and flip ------------------------------------- */

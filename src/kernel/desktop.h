@@ -40,4 +40,11 @@ void wm_open_program(int slot, int pid);
  * window manager's opinion and never takes or grants a claim itself. */
 int desktop_key_pid(void);
 
+/* One system key, as the keyboard driver spells it (WC_SYS_* in keyboard.h):
+ * Alt+Tab steps the window switcher, releasing Alt commits the choice, the
+ * Windows key toggles the start menu, Ctrl+Alt+W cycles the wallpaper. Called
+ * from the idle loop with the desktop up; a no-op without a framebuffer, where
+ * there is no window to switch to and no panel to open. */
+void desktop_key(int ev);
+
 #endif

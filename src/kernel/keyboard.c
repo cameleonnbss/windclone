@@ -135,8 +135,43 @@ static int shift_down, caps_lock;
  * arrives as E0 1D and the E0 handler below eats the second byte, so it stays
  * untracked — one working Ctrl is the honest scope here. */
 static int ctrl_down;
+/* Left Alt and the left Windows key, for the same reason as Ctrl: a desktop
+ * shortcut is a combination. Alt+Tab is the one every user tries first, and
+ * the Windows key is the one Windows taught them to reach for; both need to
+ * know whether the modifier is held when the next key arrives. Right Alt and
+ * right Win arrive as E0 38 / E0 5C and are not tracked - one working Alt and
+ * one working Win key is the scope, exactly as with Ctrl. */
+static int alt_down;
 static int presses, releases;
 static int first_key_reported;
+
+/* --- the system-key ring ----------------------------------------------
+ * Small on purpose: the idle loop drains it every wake-up, and a human can
+ * press one shortcut between two repaints. Eight entries hold a burst (a held
+ * Alt with several Tabs, then the release) without ever needing to block the
+ * IRQ, which must not wait for a reader. A full ring drops the newest event,
+ * the same rule the character ring already keeps. */
+#define SYS_QUEUE 8
+static volatile int sys_q[SYS_QUEUE];
+static volatile int sys_head, sys_tail;
+
+static void sys_push(int ev)
+{
+    int next = (sys_head + 1) % SYS_QUEUE;
+    if (next == sys_tail)
+        return;
+    sys_q[sys_head] = ev;
+    sys_head = next;
+}
+
+int keyboard_take_syskey(void)
+{
+    if (sys_tail == sys_head)
+        return WC_SYS_NONE;
+    int ev = sys_q[sys_tail];
+    sys_tail = (sys_tail + 1) % SYS_QUEUE;
+    return ev;
+}
 
 /* E0/E1 are multi-byte prefixes (arrows, right ctrl, pause...). We do
  * not route those anywhere yet, so the state machine just swallows the
@@ -257,8 +292,10 @@ int keyboard_pop(int pid, void *buf, int len)
  * A release byte (E0 followed by make | 0x80) is dropped: letting go of a key
  * is not a second keypress, and repeating the sequence there would make one
  * arrow move two cells. Unknown extended codes are dropped too - a fake shift
- * (E0 2A), the right Ctrl (E0 1D) and the Windows keys have no character
- * here, and inventing one would put a byte on the wire nobody asked for.
+ * (E0 2A) and the right Ctrl (E0 1D) have no character here, and inventing one
+ * would put a byte on the wire nobody asked for. The Windows keys are the
+ * exception, and they do not come through here at all: keyboard_decode()
+ * claims E0 5B/5C for the start menu before kb_extended() is reached.
  */
 static void kb_extended(uint8_t base)
 {
@@ -294,6 +331,16 @@ static void keyboard_decode(uint8_t sc)
 {
     if (kb_state == K_E0) {
         kb_state = K_NORMAL;
+        /* The Windows key is the one E0 key with no character and a job: a
+         * tap toggles the start menu, exactly as it does on the desktop this
+         * one is modelled on. It acts on the *release*, so a chord that starts
+         * with Win (none yet) would not open the panel halfway through. */
+        if (sc == 0x5B || sc == 0x5C)            /* left / right Win, make   */
+            return;
+        if (sc == 0xDB || sc == 0xDC) {          /* left / right Win, break  */
+            sys_push(WC_SYS_WIN);
+            return;
+        }
         if ((sc & 0x80) == 0)
             kb_extended(sc);
         return;
@@ -325,12 +372,21 @@ static void keyboard_decode(uint8_t sc)
             shift_down = 0;
         if (base == 0x1D)
             ctrl_down = 0;
+        if (base == 0x38) {
+            alt_down = 0;
+            /* Letting go of Alt is the second half of Alt+Tab: the switcher
+             * has been cycling while the key was held, and this is the moment
+             * the highlighted window becomes the focused one. */
+            sys_push(WC_SYS_ALT_UP);
+        }
     } else {
         presses++;
         if (base == 0x2A || base == 0x36)
             shift_down = 1;
         if (base == 0x1D)
             ctrl_down = 1;
+        if (base == 0x38)
+            alt_down = 1;
         if (base == 0x3A)
             caps_lock = !caps_lock;
     }
@@ -340,6 +396,20 @@ static void keyboard_decode(uint8_t sc)
      * which the local-test sendkey check asserts out-of-band). */
     if (release || base >= MAP_SIZE)
         return;
+
+    /* The two chords the desktop owns, taken before the layout turns them into
+     * characters: Tab is a real character and Ctrl+W is a control code, so the
+     * *combination* is the only thing that can mean the shortcut. Neither is
+     * enqueued as a byte, which is what keeps Alt+Tab from typing a tab at the
+     * prompt and Ctrl+Alt+W from reaching a program's read(). */
+    if (base == 0x0F && alt_down) {
+        sys_push(WC_SYS_ALT_TAB);
+        return;
+    }
+    if (base == 0x11 && alt_down && ctrl_down) {
+        sys_push(WC_SYS_WALLPAPER);
+        return;
+    }
 
     char c = shift_down ? map_shift[base] : map_plain[base];
     if (c == 0)

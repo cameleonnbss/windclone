@@ -37,4 +37,31 @@ int  keyboard_owner(void);         /* the claiming pid, or 0 for the console    
 int  keyboard_push(int ch);        /* 1 = landed in the owner's ring, 0 = no owner */
 int  keyboard_pop(int pid, void *buf, int len); /* bytes copied, 0 if not owner */
 
+/* --- system keys: the shortcuts a desktop owns, not a document ---------
+ * A character is not enough to say "Alt+Tab": the chord has no printable
+ * spelling, and the Tab byte it would produce is a real character some other
+ * customer may want (a program reading its keyboard gets the arrow keys this
+ * way). So the decoder reports these as separate events on their own tiny
+ * ring, drained by the idle loop and handed to the window manager, while the
+ * character rings above keep carrying only what a line editor or a program
+ * can read.
+ *
+ * The split is also what makes the shortcut *safe*: a chord that becomes an
+ * event cannot leak a stray letter into the prompt, and a plain Tab is
+ * untouched because the event is only pushed while Alt is held down.
+ *
+ * Values are stable: desktop_key() switches on them and the test harness
+ * greps the serial lines they produce, so a renumbering is a visible change,
+ * not a silent one. */
+enum {
+    WC_SYS_NONE = 0,
+    WC_SYS_ALT_TAB,      /* Alt+Tab: step the window switcher            */
+    WC_SYS_ALT_UP,       /* Alt released: commit the switcher's choice   */
+    WC_SYS_WIN,          /* Windows key released: toggle the start menu  */
+    WC_SYS_WALLPAPER,    /* Ctrl+Alt+W: cycle the desktop background     */
+};
+
+/* Next system event, or WC_SYS_NONE when the ring is empty. */
+int  keyboard_take_syskey(void);
+
 #endif

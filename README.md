@@ -1422,6 +1422,55 @@ On boot the kernel:
    but stopped scheduling would fail on the heartbeat, which is why it is
    checked rather than assumed.
 
+72. **The desktop learns the shortcuts every user already knows (v0.1.69)**.
+   Four habits, one release, because they share one missing piece: the keyboard
+   decoded characters, and a shortcut is not a character.
+
+   Alt+Tab opens a switcher. The list is the z-order at the moment Alt went
+   down, front to back, visible windows only; each Tab moves the highlight and
+   releasing Alt raises the chosen window, exactly as the desktop people use
+   does. The overlay stays up while Alt is held and names every candidate, so
+   with five windows open the choice is something you read, not guess. The Tab
+   byte is *consumed*: it never reaches the prompt or a program's `read()`.
+
+   The Windows key opens and closes the start menu, through the same function
+   the taskbar button calls - one scan of /bin, one log line, no second panel
+   to keep in sync. Ctrl+Alt+W cycles the wallpaper: style 2 is a teal/violet
+   aurora painted by the same glows and ribbons as the blue bloom, into the
+   same cached surface, so a switch is one repaint, not a second renderer and
+   not a second allocation.
+
+   These live in the keyboard driver as a *system-key ring*: eight entries,
+   filled by IRQ1, drained by the idle loop, handed to the window manager as
+   WC_SYS_* events. The character rings are untouched - a chord that becomes an
+   event cannot leak a letter into a document, and a plain Tab is still a Tab
+   because the event is only pushed while Alt is held.
+
+   The frame work is the other half of "feels like a desktop": a minimised
+   window now slides down behind the taskbar (180 ms, the same ease-out curve
+   as the open transition) and restores by sliding back in; while a window is
+   dragged near an edge, a translucent ghost shows the exact rectangle a release
+   will tile to, using the snap function's own geometry so the preview cannot
+   disagree with the drop; and a taskbar button lifts a shade under the pointer.
+   The compositor damages the bar while the pointer is in it, so the hover
+   repaints without a full-screen flip.
+
+   Window titles, taskbar labels, the DEMARRER button and the switcher now use
+   an 8x8 cut at 100% instead of the 5x7 doubled: the public-domain `font8x8`
+   table (Daniel Hepper, after Marcel Sondaar's 8x8 VGA font), with six accented
+   capitals added by hand for the French labels. The body text keeps 5x7 - a
+   window's content has more rows to fit than a title bar ever will - and the
+   5x7 accents still render in it.
+
+   The evidence: three scenarios. `switch` sends the real `alt-tab` chord twice
+   and requires the switcher to name 'WINDCLONE', then the terminal, with a
+   frame painted after each; `win` presses the Windows key, requires the menu
+   serial lines *and* a screendump that changed, then presses it again and
+   requires the close line; `wall` requires both style lines in order and a
+   whole-screen flip (`N == W*H`) after each switch. `snap` now requires
+   `wm: snap preview 1` while the button is still down, `0` when the drag leaves
+   the edge, and `1` again before the release that tiles the window.
+
 A ring-3 exception prints the CPU's full register dump (rip/cs/rflags + all
 GPRs, and CR2 for a page fault) and then ends *that program* with a negative
 exit code; a ring-0 exception prints the same dump and halts, because a broken

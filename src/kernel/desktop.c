@@ -36,7 +36,9 @@
  */
 #include <stdint.h>
 #include "desktop.h"
+#include "font8.h"
 #include "gfx.h"
+#include "keyboard.h"
 #include "log.h"
 #include "mouse.h"
 #include "proc.h"
@@ -142,6 +144,8 @@ struct window {
     int pid;                   /* the launched program's pid (window marker) */
     uint64_t anim_open;        /* tick the open transition began, 0 = settled  */
     int paint_slide;           /* last slide a motion frame painted (px down)  */
+    uint64_t anim_min;         /* tick the minimise slide began, 0 = settled   */
+    int paint_close;           /* last minimise offset a frame painted        */
 };
 
 static struct window wins[WIN_TOTAL];
@@ -150,6 +154,11 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
 static int dragging, grab_dx, grab_dy, drag_win;
 static int resizing, resize_win, resize_mask, resize_changed;
 static int prev_left;
+/* Which snap zone the drag preview is showing, 0 for none. Only a change is
+ * logged, so a drag along an edge says it once instead of once per mouse
+ * packet - and the release that snaps is still the existing `wm: snapped`
+ * line, not a second kind of evidence for the same gesture. */
+static int prev_snap_preview;
 static int prev_cursor_mask;   /* last border mask the cursor showed (for the edge) */
 static int laid_out;
 
@@ -331,6 +340,31 @@ static int try_snap(int id, int mx, int my, int W, int H)
 
     klog("wm: snapped %d %dx%d at %d,%d", w->snap, w->w, w->h, w->x, w->y);
     return 1;
+}
+
+/* The rectangle a release would snap to, from the same edges and the same
+ * SNAP_MARGIN try_snap() uses. One geometry rule, two consumers: the ghost a
+ * user sees while dragging, and the tiling that lands when the button comes
+ * up. A preview that disagreed with the drop would be worse than none, so this
+ * is deliberately written next to try_snap() and mirroring it line for line.
+ * Returns the SNAP_* zone, or 0 when the pointer is in open space. */
+static int snap_preview(int mx, int my, int W, int H,
+                        int *rx, int *ry, int *rw, int *rh)
+{
+    int work = H - TASKBAR_H;
+    int left  = mx <= SNAP_MARGIN;
+    int right = mx >= W - SNAP_MARGIN;
+    if (!left && !right)
+        return 0;
+    int top = my <= SNAP_MARGIN;
+    int bot = my >= work - SNAP_MARGIN;
+
+    *rx = left ? 0 : W / 2;
+    *rw = W / 2;
+    if (top) { *ry = 0;      *rh = work / 2; return left ? SNAP_TL : SNAP_TR; }
+    if (bot) { *ry = work/2; *rh = work / 2; return left ? SNAP_BL : SNAP_BR; }
+    *ry = 0; *rh = work;
+    return left ? SNAP_LEFT : SNAP_RIGHT;
 }
 
 /* --- painting ---------------------------------------------------------- */
@@ -665,36 +699,61 @@ static void glow(int cx, int cy, int rx, int ry, uint32_t color, int alpha)
     }
 }
 
-static void wall_paint(int W, int H)
+/* Two wallpapers, because a desktop with one background is a screenshot of a
+ * desktop. Style 1 is the blue bloom the machine has booted with since the
+ * framebuffer came up; style 2 is a cooler aurora built from the same
+ * primitives (soft glows and translucent ribbons) with a teal/violet palette,
+ * so switching is a repaint of the cache, not a second renderer. Ctrl+Alt+W
+ * cycles them and the tray stays out of it - the background is a taste, and a
+ * shortcut is a better place for a taste than a menu row that would take one
+ * away from the launcher. */
+static int wall_style = 1;
+
+/* Repaint the cached surface in the current style. Separate from wall_paint()
+ * so a switch reuses the same allocation: the only allocation in the boot path
+ * stays a single one, and toggling the background does not grow the heap by a
+ * screen per press. */
+static void wall_render(int W, int H)
 {
-    wall = gfx_alloc_surface(W, H);
-    if (wall == NULL) {
-        klog("wm: wallpaper uncached (no surface), gradient only");
+    if (wall == NULL)
         return;
-    }
-    wall_w = W;
-    wall_h = H;
 
     gfx_set_target(wall, W, H);
-
     gfx_gradient_v(0, 0, W, H, C_WALL_TOP, C_WALL_BOTTOM);
 
-    /* The light comes up behind the bloom, off-centre and low, the way a lamp
-     * behind glass never sits in the middle of the frame. */
-    int cx = W * 61 / 100;
-    int cy = H * 46 / 100;
-    glow(cx, cy, W * 42 / 100, H * 42 / 100, gfx_rgb(0x2E, 0x8E, 0xE6), 5);
-    glow(cx, cy, W * 18 / 100, H * 18 / 100, gfx_rgb(0x9F, 0xD8, 0xFF), 6);
+    if (wall_style == 2) {
+        /* Aurora: two broad lights (teal left, violet right) with two ribbons
+         * crossing the frame at a shallow angle, then a soft core where they
+         * meet. Different centres from style 1 on purpose: a switch has to be
+         * visible in one glance, not found by comparing two screenshots. */
+        glow(W * 27 / 100, H * 33 / 100, W * 36 / 100, H * 32 / 100,
+             gfx_rgb(0x18, 0xC8, 0xB4), 6);
+        glow(W * 76 / 100, H * 64 / 100, W * 32 / 100, H * 28 / 100,
+             gfx_rgb(0x8A, 0x5C, 0xF0), 5);
+        petal(W * 50 / 100, H * 76 / 100, W * 62 / 100, H * 7 / 100, 1,
+              gfx_rgb(0x5C, 0xE6, 0xD0), 32);
+        petal(W * 50 / 100, H * 24 / 100, W * 56 / 100, H * 6 / 100, 1,
+              gfx_rgb(0x9C, 0x7C, 0xFF), 26);
+        glow(W * 50 / 100, H * 50 / 100, W * 12 / 100, H * 12 / 100,
+             gfx_rgb(0xE8, 0xFF, 0xFB), 4);
+    } else {
+        /* The light comes up behind the bloom, off-centre and low, the way a
+         * lamp behind glass never sits in the middle of the frame. */
+        int cx = W * 61 / 100;
+        int cy = H * 46 / 100;
+        glow(cx, cy, W * 42 / 100, H * 42 / 100, gfx_rgb(0x2E, 0x8E, 0xE6), 5);
+        glow(cx, cy, W * 18 / 100, H * 18 / 100, gfx_rgb(0x9F, 0xD8, 0xFF), 6);
 
-    /* Six petals: two crossings at 45 degrees and one upright pair, each with a
-     * lighter core drawn over its own body so the ribbons read as translucent
-     * where they overlap instead of as a pile of flat shapes. */
-    petal(cx, cy, W * 34 / 100, H * 11 / 100, 1, gfx_rgb(0x3C, 0xA8, 0xF0), 70);
-    petal(cx, cy, W * 30 / 100, H * 9 / 100, 1, gfx_rgb(0x8E, 0xD4, 0xFF), 46);
-    petal(cx, cy, W * 34 / 100, H * 11 / 100, 0, gfx_rgb(0x1F, 0x6F, 0xD0), 78);
-    petal(cx, cy, W * 12 / 100, H * 30 / 100, 0, gfx_rgb(0x2B, 0x86, 0xDD), 66);
-    petal(cx, cy, W * 9 / 100, H * 26 / 100, 0, gfx_rgb(0x7A, 0xCC, 0xFF), 40);
-    petal(cx, cy, W * 6 / 100, H * 6 / 100, 1, gfx_rgb(0xD6, 0xF1, 0xFF), 58);
+        /* Six petals: two crossings at 45 degrees and one upright pair, each
+         * with a lighter core drawn over its own body so the ribbons read as
+         * translucent where they overlap instead of as a pile of flat shapes. */
+        petal(cx, cy, W * 34 / 100, H * 11 / 100, 1, gfx_rgb(0x3C, 0xA8, 0xF0), 70);
+        petal(cx, cy, W * 30 / 100, H * 9 / 100, 1, gfx_rgb(0x8E, 0xD4, 0xFF), 46);
+        petal(cx, cy, W * 34 / 100, H * 11 / 100, 0, gfx_rgb(0x1F, 0x6F, 0xD0), 78);
+        petal(cx, cy, W * 12 / 100, H * 30 / 100, 0, gfx_rgb(0x2B, 0x86, 0xDD), 66);
+        petal(cx, cy, W * 9 / 100, H * 26 / 100, 0, gfx_rgb(0x7A, 0xCC, 0xFF), 40);
+        petal(cx, cy, W * 6 / 100, H * 6 / 100, 1, gfx_rgb(0xD6, 0xF1, 0xFF), 58);
+    }
 
     /* The corners go dark. Two passes of a linear alpha, one from each side of
      * every edge, and the eye is left where the light is. */
@@ -714,6 +773,20 @@ static void wall_paint(int W, int H)
     }
 
     gfx_set_target(NULL, 0, 0);
+}
+
+static void wall_paint(int W, int H)
+{
+    wall = gfx_alloc_surface(W, H);
+    if (wall == NULL) {
+        klog("wm: wallpaper uncached (no surface), gradient only");
+        return;
+    }
+    wall_w = W;
+    wall_h = H;
+
+    wall_render(W, H);
+
     klog("wm: wallpaper cached %dx%d", W, H);
     serial_write("wm: wallpaper animated, 5 px/s\n");
 }
@@ -787,13 +860,32 @@ static int window_slide(const struct window *w)
     return (ANIM_STEPS - s) * ANIM_TRAVEL / ANIM_STEPS;
 }
 
+/* The same curve in the other direction: a window shrinking into the taskbar.
+ * Minimise used to be a disappearance between two frames, which reads as a
+ * crash even when the taskbar button lights up a moment later; 180 ms of the
+ * window sliding down behind the bar is the whole difference. The travel is
+ * shorter than TASKBAR_H on purpose, so the bar covers it before the end and
+ * the last few frames are not "a window half under a bar". */
+static int window_close_slide(const struct window *w)
+{
+    if (w->anim_min == 0)
+        return 0;
+    int s = anim_steps(w->anim_min, ANIM_OPEN_TICKS);
+    return s * ANIM_TRAVEL / ANIM_STEPS;
+}
+
 static int anim_live(void)
 {
     if (anim_menu_start != 0)
         return 1;
-    for (int i = 0; i < WIN_TOTAL; i++)
-        if (wins[i].open && !wins[i].min && wins[i].anim_open != 0)
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (!wins[i].open)
+            continue;
+        if (!wins[i].min && wins[i].anim_open != 0)
             return 1;
+        if (wins[i].min && wins[i].anim_min != 0)
+            return 1;
+    }
     return 0;
 }
 
@@ -957,7 +1049,9 @@ static void draw_window(const struct window *w, int front)
     gfx_fill(w->x + 1, w->y + r + 1, 3, TITLE_H - r - 2,
              front ? C_ACCENT : gfx_rgb(0x47, 0x55, 0x69));
 
-    gfx_text(w->x + 16, w->y + 10, w->title, C_WHITE, 2);
+    /* Caption in the 8x8 cut at 100%: the size Windows draws a title at, and
+     * the one where a 5x7 doubled stops being legible against a dark strip. */
+    gfx_text8(w->x + 16, w->y + 13, w->title, C_WHITE);
     for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
         draw_title_button(w, btn,
                           title_button_at(w, mx, my) == btn && front);
@@ -1172,6 +1266,64 @@ static void draw_menu(int H)
     gfx_text(x + 16, ay + MENU_ITEM_H + 8, line, C_MUTED, 1);
 }
 
+/* --- the window switcher (Alt+Tab) -------------------------------------
+ * A held Alt and a Tab are the second thing every user of the desktop this one
+ * follows tries, after clicking a window. The overlay is part of the answer,
+ * not decoration: with two windows a blind toggle would do, and with five a
+ * user needs to see which one is about to take the keyboard before letting go
+ * of Alt. The list is frozen on the first Tab (the z-order at that moment) so
+ * repeated Tabs walk a stable ring instead of chasing windows that re-order
+ * themselves as they are chosen.
+ */
+static int sw_open;
+static int sw_sel;
+static int sw_n;
+static int sw_ids[WIN_TOTAL];
+static int prev_sw_open;
+
+#define SW_W     360
+#define SW_ROW   30
+#define SW_PAD   12
+#define SW_HEAD  24
+#define SW_ROWS  6      /* more windows than this scroll around the choice */
+
+static void draw_switcher(int W, int H)
+{
+    if (!sw_open || sw_n < 2)
+        return;
+
+    int rows = sw_n > SW_ROWS ? SW_ROWS : sw_n;
+    int first = sw_sel >= rows ? sw_sel - rows + 1 : 0;
+    int ph = SW_PAD + SW_HEAD + rows * SW_ROW + SW_PAD;
+    int x = (W - SW_W) / 2;
+    int y = (H - TASKBAR_H - ph) / 2;
+
+    gfx_blend_rect(x + 8, y + 10, SW_W, ph, C_BLACK, A_SHADOW);
+    gfx_round_rect(x, y, SW_W, ph, WIN_RADIUS, C_ACCENT);
+    gfx_round_rect(x + 1, y + 1, SW_W - 2, ph - 2,
+                   WIN_RADIUS - 1, C_TITLE_HOT);
+
+    gfx_text8(x + 16, y + SW_PAD, "FENETRES", C_MUTED);
+
+    for (int i = first; i < first + rows; i++) {
+        struct window *w = &wins[sw_ids[i]];
+        int ry = y + SW_PAD + SW_HEAD + (i - first) * SW_ROW;
+        int sel = (i == sw_sel);
+
+        if (sel) {
+            gfx_round_rect(x + 8, ry, SW_W - 16, SW_ROW - 4, 4, C_ACCENT_DEEP);
+            gfx_round_rect(x + 9, ry + 1, SW_W - 18, SW_ROW - 6, 3, C_ACCENT);
+        }
+        /* A small tile stands in for the window's own icon: every window kind
+         * this desktop has is a panel, and a white square on the accent is
+         * enough to tell rows apart at a glance without inventing per-program
+         * artwork for programs the kernel has never heard of. */
+        gfx_fill(x + 20, ry + 7, 12, 12, sel ? C_WHITE : C_ACCENT_DEEP);
+        gfx_text8(x + 42, ry + 7, w->title, sel ? C_WHITE : C_CAP_GLYPH);
+    }
+
+}
+
 static void draw_taskbar(int W, int H)
 {
     int y = H - TASKBAR_H;
@@ -1192,7 +1344,7 @@ static void draw_taskbar(int W, int H)
     gfx_fill(START_X, y + 8, START_W, 28,
              start_hot ? C_TITLE_HOT : gfx_rgb(0x16, 0x1B, 0x22));
     draw_logo(START_X + 8, y + 14, 7, 3);
-    gfx_text(START_X + 34, y + 17, "DEMARRER", C_WHITE, 1);
+    gfx_text8(START_X + 34, y + 18, "DEMARRER", C_WHITE);
 
     int x = TASK_X;
     for (int id = 0; id < WIN_TOTAL; id++) {
@@ -1200,10 +1352,17 @@ static void draw_taskbar(int W, int H)
         if (!w->open)
             continue;
         int active = !w->min && id == focused();
-        gfx_fill(x, y + 8, TASK_W, 28,
-                 active ? C_TITLE_HOT : gfx_rgb(0x13, 0x18, 0x20));
+        /* A button under the pointer lifts a shade before it is clicked, the
+         * way every taskbar since 1995 has told a user what is clickable. The
+         * compositor damages the whole bar when the pointer is in it (see the
+         * frame's damage pass), so this band repaints without a full flip. */
+        int hot = my >= y + 8 && my < y + 36 && mx >= x && mx < x + TASK_W;
+        uint32_t bg = active ? C_TITLE_HOT
+                    : hot    ? gfx_rgb(0x24, 0x2D, 0x3A)
+                             : gfx_rgb(0x13, 0x18, 0x20);
+        gfx_fill(x, y + 8, TASK_W, 28, bg);
         gfx_fill(x, y + 8, 3, 28, active ? C_ACCENT : gfx_rgb(0x2B, 0x36, 0x48));
-        gfx_text(x + 12, y + 17, w->task, w->min ? C_MUTED : C_WHITE, 1);
+        gfx_text8(x + 12, y + 18, w->task, w->min ? C_MUTED : C_WHITE);
         x += TASK_W + TASK_GAP;
     }
 
@@ -1227,6 +1386,103 @@ static void draw_taskbar(int W, int H)
     }
     clk[5] = '\0';
     gfx_text(W - 56, y + 17, clk, C_WHITE, 1);
+}
+
+/* --- system keys ------------------------------------------------------- */
+
+/* One shortcut, resolved by the window manager.
+ *
+ * The keyboard driver owns the *chord* - it is the only layer that knows Alt
+ * was held when Tab arrived, and the only one that can stop the Tab byte from
+ * reaching a line editor. What the chord *means* is desktop policy, and it
+ * lives here, next to the z-order it rotates and the menu it opens. That split
+ * is also why these take no mouse state: a shortcut is valid wherever the
+ * pointer happens to be, which is the point of a shortcut.
+ */
+void desktop_key(int ev)
+{
+    if (!gfx_ready())
+        return;
+
+    int W = gfx_width();
+    int H = gfx_height();
+
+    switch (ev) {
+    case WC_SYS_ALT_TAB:
+        if (!sw_open) {
+            /* Freeze the ring: front to back, visible windows only. Minimised
+             * ones are in the taskbar and closed ones do not exist; a switcher
+             * that offered either would be listing something a user cannot
+             * have. Fewer than two is not a switch, it is a no-op, and saying
+             * so once is better than an overlay with one row in it. */
+            sw_n = 0;
+            for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+                struct window *w = &wins[order[i]];
+                if (w->open && !w->min)
+                    sw_ids[sw_n++] = order[i];
+            }
+            if (sw_n < 2) {
+                klog("wm: alt-tab needs two windows");
+                return;
+            }
+            sw_open = 1;
+            sw_sel = 1;          /* the one behind the front, as Windows does */
+        } else {
+            sw_sel = (sw_sel + 1) % sw_n;
+        }
+        serial_write("wm: switcher '");
+        serial_write(wins[sw_ids[sw_sel]].title);
+        serial_write("'\n");
+        break;
+
+    case WC_SYS_ALT_UP:
+        /* Only a release that ends an open switcher does anything: Alt on its
+         * own is a modifier, not a command, and must stay silent. */
+        if (!sw_open)
+            return;
+        sw_open = 0;
+        raise_window(sw_ids[sw_sel]);
+        serial_write("wm: switched to '");
+        serial_write(wins[sw_ids[sw_sel]].title);
+        serial_write("'\n");
+        break;
+
+    case WC_SYS_WIN:
+        /* The taskbar button and this key do the same thing on purpose: two
+         * ways to the same panel, one code path, so a program added to /bin
+         * appears under both without a second scan. */
+        if (menu_open) {
+            menu_open = 0;
+            anim_menu_start = 0;
+            klog("wm: start menu closed");
+            break;
+        }
+        menu_scan(H);
+        menu_open = 1;
+        anim_menu_start = anim_clock();
+        menu_paint_slide = ANIM_TRAVEL;
+        serial_write("wm: anim menu start tick ");
+        serial_write_dec(anim_menu_start);
+        serial_write("\n");
+        klog("wm: start menu opened, %d programs", menu_count);
+        break;
+
+    case WC_SYS_WALLPAPER:
+        wall_style = (wall_style == 1) ? 2 : 1;
+        wall_render(W, H);
+        /* The cache changed, so the frame that follows must recompose all of
+         * it: a damage-only repaint would leave the old picture everywhere the
+         * cursor is not. `painted_once` is the switch the compositor already
+         * uses for "every pixel is new". */
+        painted_once = 0;
+        serial_write("wm: wallpaper style ");
+        serial_write_dec((uint64_t)wall_style);
+        serial_write("\n");
+        break;
+
+    default:
+        break;
+    }
 }
 
 /* --- input ------------------------------------------------------------- */
@@ -1255,9 +1511,19 @@ static void toggle_show_desktop(void)
         if (wins[i].open && !wins[i].min)
             anything_shown = 1;
 
-    for (int i = 0; i < WIN_TOTAL; i++)
-        if (wins[i].open)
-            wins[i].min = anything_shown;
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (!wins[i].open)
+            continue;
+        wins[i].min = anything_shown;
+        if (anything_shown) {
+            wins[i].anim_min = anim_clock();
+            wins[i].paint_close = 0;
+        } else {
+            wins[i].anim_min = 0;
+            wins[i].anim_open = anim_clock();
+            wins[i].paint_slide = ANIM_TRAVEL;
+        }
+    }
 
     klog(anything_shown ? "wm: show desktop" : "wm: windows restored");
 }
@@ -1334,10 +1600,15 @@ static void handle_press(int mx, int my, int W, int H)
             return;
         if (wins[id].min) {
             wins[id].min = 0;
+            wins[id].anim_min = 0;
+            wins[id].anim_open = anim_clock();   /* slides back into place */
+            wins[id].paint_slide = ANIM_TRAVEL;
             raise_window(id);
             klog("wm: window restored from taskbar");
         } else if (focused() == id) {
             wins[id].min = 1;
+            wins[id].anim_min = anim_clock();
+            wins[id].paint_close = 0;
             klog("wm: window minimised");
         } else {
             raise_window(id);
@@ -1389,10 +1660,16 @@ static void handle_press(int mx, int my, int W, int H)
                 w->pid = 0;
             }
             w->open = 0; w->min = 0; w->max = 0; w->snap = SNAP_NONE;
+            w->anim_open = 0; w->anim_min = 0;
             klog("wm: window closed");
             return;
         case BTN_MIN:
+            /* The slide starts on the click, not on the next frame: the frame
+             * that paints the click is already the first frame of the motion,
+             * so a 180 ms animation is all visible instead of 160 ms of it. */
             w->min = 1;
+            w->anim_min = anim_clock();
+            w->paint_close = 0;
             klog("wm: window minimised");
             return;
         case BTN_MAX:
@@ -1451,6 +1728,9 @@ static void handle_press(int mx, int my, int W, int H)
         struct window *w = &wins[icons[i].win];
         w->open = 1;
         w->min = 0;
+        w->anim_min = 0;
+        w->anim_open = anim_clock();
+        w->paint_slide = ANIM_TRAVEL;
         raise_window(icons[i].win);
         klog("wm: window opened from icon");
         return;
@@ -1503,6 +1783,8 @@ static void layout(void)
         wins[i].pid   = 0;
         wins[i].anim_open = 0;
         wins[i].paint_slide = 0;
+        wins[i].anim_min = 0;
+        wins[i].paint_close = 0;
         wins[i].title = "";
         wins[i].task  = "";
     }
@@ -1511,6 +1793,8 @@ static void layout(void)
         wins[i].rx = wins[i].x;  wins[i].ry = wins[i].y;
         wins[i].rw = wins[i].w;  wins[i].rh = wins[i].h;
         wins[i].snap = SNAP_NONE;
+        wins[i].anim_min = 0;
+        wins[i].paint_close = 0;
     }
 
     /* Paint the wallpaper once into its own surface, now that the screen size
@@ -1633,6 +1917,21 @@ void desktop_frame(void)
         clamp_to_desktop(w, W, H);
     }
 
+    /* Where the coming release would tile, while the drag is still live. The
+     * ghost is what makes Aero Snap discoverable: without it a user has to
+     * drop a window to learn that an edge does anything. A maximised window is
+     * never snapped by try_snap(), so it is not previewed either - the two must
+     * agree or the preview lies. */
+    int zid = 0, zx = 0, zy = 0, zw = 0, zh = 0;
+    if (dragging && !wins[drag_win].max)
+        zid = snap_preview(mx, my, W, H, &zx, &zy, &zw, &zh);
+    if (zid != prev_snap_preview) {
+        serial_write("wm: snap preview ");
+        serial_write_dec((uint64_t)zid);
+        serial_write("\n");
+        prev_snap_preview = zid;
+    }
+
     /* Resize: the grabbed edges follow the cursor, the opposite edges stay put.
      * A left/top grab moves x/y and keeps the right/bottom fixed; right/bottom
      * keep x/y. Floors stop the window shrinking past usable, and the desktop
@@ -1681,6 +1980,7 @@ void desktop_frame(void)
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || dragging || resizing || snap_now
                   || (menu_open != prev_menu_open)
+                  || sw_open || prev_sw_open
                   || !gfx_has_backbuffer();
     /* Output is partial damage, not structure: a program or the terminal
      * writing must keep repainting only its own rect. It still stops motion
@@ -1736,6 +2036,11 @@ void desktop_frame(void)
                 dmg_add(W, H, w->x, w->y, w->w, TITLE_H);
         }
 
+        /* Buttons in the taskbar light on hover, so the bar is damage while the
+         * pointer is in it (or was in the last frame, for the one it left). */
+        if (my >= H - TASKBAR_H || prev_my >= H - TASKBAR_H)
+            dmg_add(W, H, 0, H - TASKBAR_H, W, TASKBAR_H);
+
         /* The terminal's text changed: its body is the damage. */
         if (shell_dirty())
             dmg_add(W, H, wins[WIN_TERM].x, wins[WIN_TERM].y,
@@ -1768,11 +2073,32 @@ void desktop_frame(void)
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++)
         draw_icon(icons[i].label, icons[i].y);
 
+    /* The snap ghost goes under the dragged window, so it reads as a place the
+     * window would fill rather than as a tint on top of it. */
+    if (prev_snap_preview) {
+        gfx_blend_rect(zx, zy, zw, zh, C_ACCENT, 34);
+        gfx_frame(zx, zy, zw, zh, C_ACCENT);
+    }
+
     int focus = focused();
     for (int i = 0; i < WIN_TOTAL; i++) {
         struct window *w = &wins[order[i]];
-        if (!w->open || w->min)
+        if (!w->open)
             continue;
+        if (w->min) {
+            /* A minimised window is still painted while its slide is running:
+             * that is the difference between a window going to the taskbar and
+             * a window blinking out. Once the travel is spent it is skipped, as
+             * it always was. */
+            if (motion)
+                w->paint_close = window_close_slide(w);
+            if (w->anim_min == 0 || w->paint_close >= ANIM_TRAVEL)
+                continue;
+            struct window shown = *w;
+            shown.y += w->paint_close;
+            draw_window(&shown, 0);
+            continue;
+        }
         /* Only a motion frame advances the slide; an event frame reuses the
          * last painted offset, so a program writing during its own window's
          * entrance cannot make a partial repaint disagree with the geometry
@@ -1790,6 +2116,7 @@ void desktop_frame(void)
         menu_paint_slide = menu_slide();
     if (menu_open)
         draw_menu(H);                  /* above the windows: it asked for them */
+    draw_switcher(W, H);               /* and the switcher above everything */
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
 
     /* Retire the transitions that have played their last tick, after the frame
@@ -1817,6 +2144,16 @@ void desktop_frame(void)
         serial_write_dec(timer_ticks());
         serial_write("\n");
         w->anim_open = 0;
+    }
+    for (int i = 0; motion && i < WIN_TOTAL; i++) {
+        struct window *w = &wins[i];
+        if (!w->min || w->anim_min == 0 ||
+            anim_steps(w->anim_min, ANIM_OPEN_TICKS) != ANIM_STEPS)
+            continue;
+        serial_write("wm: min done tick ");
+        serial_write_dec(timer_ticks());
+        serial_write("\n");
+        w->anim_min = 0;
     }
 
     /* Push the recomputed region to the display in one pass, and say how big
@@ -1863,6 +2200,7 @@ void desktop_frame(void)
     prev_mx = mx;
     prev_my = my;
     prev_menu_open = menu_open;
+    prev_sw_open = sw_open;
     painted_once = 1;
     wall_painted_phase = phase;
 }
