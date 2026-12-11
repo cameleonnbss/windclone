@@ -1,0 +1,5 @@
+nom;categorie;taille;actif
+clavier;peripherique;1024;oui
+souris;peripherique;512;oui
+disque;stockage;4096;non
+reseau;carte;2048;oui

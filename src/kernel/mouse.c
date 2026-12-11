@@ -33,6 +33,7 @@
 static int      cursor_x;
 static int      cursor_y;
 static int      left_down;
+static int      right_down;
 static volatile int dirty;
 /* A press that happened since the last frame. The desktop used to infer a
  * click from "left is down now and was not last frame", which is correct only
@@ -42,6 +43,10 @@ static volatile int dirty;
  * click is real, the edge is gone. Latching it here, in the IRQ that saw it,
  * makes the click survive however long the frame takes. */
 static volatile int press_pending;
+/* The right button gets the same latch, for the same reason: a context menu
+ * that opened only if a frame happened to sample the button down would lose a
+ * quick right-click. */
+static volatile int right_press_pending;
 
 static uint8_t  packet[3];
 static int      packet_len;
@@ -194,6 +199,15 @@ void mouse_irq(void)
     left_down = flags & 0x01;
     if (left_down && !was_down)
         press_pending = 1;
+    int was_right = right_down;
+    right_down = (flags & 0x02) != 0;
+    if (right_down && !was_right) {
+        right_press_pending = 1;
+        /* One line per right press: the desktop's context menu is the only
+         * consumer, and a test that never sees the menu has to be able to tell
+         * "the button packet never arrived" from "the menu refused the click". */
+        serial_write("mouse: right button down\n");
+    }
     dirty = 1;
 
     static int announced;
@@ -221,6 +235,15 @@ int mouse_take_press(void)
     return 1;
 }
 
+int mouse_take_right_press(void)
+{
+    if (!right_press_pending)
+        return 0;
+    right_press_pending = 0;
+    return 1;
+}
+
 int mouse_x(void) { return cursor_x; }
 int mouse_y(void) { return cursor_y; }
 int mouse_left(void) { return left_down; }
+int mouse_right(void) { return right_down; }

@@ -602,6 +602,14 @@ void gfx_reset_clip(void)
     cl_y1 = tgt_h;
 }
 
+void gfx_get_clip(int *x, int *y, int *w, int *h)
+{
+    if (x) *x = cl_x0;
+    if (y) *y = cl_y0;
+    if (w) *w = cl_x1 - cl_x0;
+    if (h) *h = cl_y1 - cl_y0;
+}
+
 /* Push one rectangle from the back buffer to the screen. Returns the pixels
  * in that (clamped) rectangle - the honest measure of how much a frame touched,
  * whether we copied them (bb present) or already wrote them straight to fb

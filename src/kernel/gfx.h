@@ -112,6 +112,11 @@ void gfx_set_target(uint32_t *surf, int w, int h);
 void gfx_set_clip(int x, int y, int w, int h);
 void gfx_reset_clip(void);
 
+/* Read the live clip, so a caller that needs a temporary narrower box (a
+ * window body while its text is drawn) can put the compositor's damage clip
+ * back afterwards. Width/height are x1-x0 / y1-y0, never negative. */
+void gfx_get_clip(int *x, int *y, int *w, int *h);
+
 /* Copy the back buffer to the screen, whole or by rectangle, and return how
  * many pixels that region covers (the work the frame did). */
 uint64_t gfx_flip(void);

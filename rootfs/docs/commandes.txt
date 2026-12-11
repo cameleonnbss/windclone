@@ -1,0 +1,16 @@
+Commandes utiles de WindClone
+=============================
+
+dir                liste les fichiers
+type /etc/motd     affiche un fichier
+view /docs/notes.md  ouvre la visionneuse
+copy /etc/motd /tmp/motd.copie
+find *.c           cherche dans l'archive
+sort /docs/donnees.csv
+calc               calculatrice graphique
+browser            navigateur
+unzip /src/sample.zip /tmp
+imgview /src/logo.bmp
+
+Ctrl+Alt+W change le fond d'ecran.
+Win+R ouvre Executer. Alt+F4 ferme la fenetre active.

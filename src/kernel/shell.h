@@ -22,6 +22,14 @@ void shell_init(void);
 /* Feed one key from keyboard_take_char(). */
 void shell_key(int c);
 
+/* Run one whole command line as if it had been typed at the prompt and Enter
+ * pressed: `%VAR%` expansion, IF/FOR, the built-ins and the /bin lookup all
+ * take the same path. This is what the desktop's Run dialog (Win+R) calls.
+ * The line is cut to the prompt's own column limit, the half-typed prompt line
+ * is preserved across the call, and the line is not added to history — a
+ * dialog is not the prompt. Returns 0, or -1 for a NULL/empty line. */
+int shell_exec_line(const char *line);
+
 /* Start /bin/<name> as the shell's own child: the same lookup, the same
  * terminal as its stdout and the same pid/exit-code lines as a word typed at
  * the prompt — only the log says who asked. This is what the desktop's start

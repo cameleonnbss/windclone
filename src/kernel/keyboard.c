@@ -438,6 +438,14 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_ALT_TAB);
         return;
     }
+    /* Alt+F4 closes the focused window - the other chord every user of the
+     * desktop this one follows tries without being told. F4 has no printable
+     * spelling in the layout table, so consuming the chord here costs nothing
+     * a document could have wanted. */
+    if (base == 0x3E && alt_down) {
+        sys_push(WC_SYS_CLOSE);
+        return;
+    }
     if (base == 0x11 && alt_down && ctrl_down) {
         sys_push(WC_SYS_WALLPAPER);
         return;
@@ -448,6 +456,14 @@ static void keyboard_decode(uint8_t sc)
      * Win release at the end of the chord from also toggling the start menu. */
     if (base == 0x20 && win_down) {
         sys_push(WC_SYS_DESKTOP);
+        win_chord = 1;
+        return;
+    }
+    /* Win+R opens the Run dialog. The letter never reaches a line editor or a
+     * program: the chord is a desktop command, and `win_chord` keeps the Win
+     * release at its end from toggling the start menu as well. */
+    if (base == 0x13 && win_down) {
+        sys_push(WC_SYS_RUN);
         win_chord = 1;
         return;
     }

@@ -64,6 +64,8 @@ enum {
     WC_SYS_SNAP_RIGHT,   /* Win+Right: tile it on the right               */
     WC_SYS_SNAP_UP,      /* Win+Up: maximise it                           */
     WC_SYS_SNAP_DOWN,    /* Win+Down: restore it, or minimise it          */
+    WC_SYS_RUN,          /* Win+R: open the Run dialog                    */
+    WC_SYS_CLOSE,        /* Alt+F4: close the focused window              */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

@@ -758,6 +758,23 @@ python3 tools/qemu-desktop.py windclone.iso maxmax
 python3 tools/qemu-desktop.py windclone.iso close
 python3 tools/qemu-desktop.py windclone.iso start
 
+# v0.1.73: Win+R runs a typed command line, Alt+F4 closes the focused window,
+# the right button opens a context menu, and /bin/calc is a real program the
+# Run dialog can find. The scenario types 2+3= into the calculator and requires
+# the kernel's serial transcript to carry the answer, so the proof crosses the
+# box, the keyboard claim, the program and the window manager in one run.
+echo '==> Run dialog, Alt+F4, context menu and /bin/calc'
+python3 tools/qemu-desktop.py windclone.iso runbox \
+    || fail 'the Run dialog, Alt+F4, the context menu or /bin/calc failed'
+
+# v0.1.74: the two shell windows. The Explorer's DOCS tab is opened from the
+# desktop icon, its first row runs the view program on the name the VFS gave
+# it, and Parametres switches the wallpaper, the accent and the animations -
+# each one a kernel line, so the release's visual claims have a headless proof.
+echo '==> Explorateur, Parametres, wallpaper and accent'
+python3 tools/qemu-desktop.py windclone.iso shellui \
+    || fail 'the Explorer or Parametres scenarios failed'
+
 # v0.1.14: dragging a border resizes a window. The scenario grows the status
 # window from its bottom-right corner (the geometry read from the kernel's own
 # `wm: window resized WxH` line, checked to follow the cursor and stay inside

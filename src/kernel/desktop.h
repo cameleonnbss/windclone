@@ -52,4 +52,13 @@ int desktop_key_pid(void);
  * there is no window to switch to and no panel to open. */
 void desktop_key(int ev);
 
+/* --- the Run dialog (Win+R) -------------------------------------------
+ * While the box is open it owns typing: the idle loop asks desktop_typing()
+ * before it offers a character to a program or the prompt, and hands every
+ * byte to desktop_key_char(). Enter runs the line through the shell's own
+ * command path, Escape closes the box, Backspace edits. 1 = the character was
+ * consumed here; 0 = no dialog is open and the caller keeps its old route. */
+int  desktop_typing(void);
+int  desktop_key_char(int ch);
+
 #endif

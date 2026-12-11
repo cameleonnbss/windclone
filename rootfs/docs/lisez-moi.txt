@@ -1,0 +1,12 @@
+WindClone — fichier de test
+===========================
+
+Ce fichier n'est pas dans le noyau. Il vit dans l'archive du disque
+de demarrage (rootfs/docs/) et l'Explorateur le liste comme les
+autres. Double-cliquez-le : il s'ouvre dans la visionneuse `view`.
+
+Contenu de test :
+  - du texte accentue, pour verifier la lecture des octets ;
+  - des lignes vides ;
+
+  - et une derniere ligne numerotee : 3.

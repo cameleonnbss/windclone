@@ -631,6 +631,14 @@ void kmain(void)
 
         int ch;
         while ((ch = keyboard_take_char()) >= 0) {
+            /* The Run dialog owns the keyboard while it is open: its field is
+             * not the prompt and not a program, so it is asked first and a
+             * byte it consumes never reaches either of them. */
+            if (gfx_up && desktop_typing()) {
+                desktop_key_char(ch);
+                redraw = 1;
+                continue;
+            }
             /* With no framebuffer there is no compositor, so no z-order to ask:
              * on a text console the only honest answer to "is this program's
              * window the one on top" is that there are no windows, and the claim

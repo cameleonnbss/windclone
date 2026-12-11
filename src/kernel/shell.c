@@ -4897,6 +4897,43 @@ static void execute(void)
     term.dirty = 1;
 }
 
+/* A whole line from somewhere that is not the keyboard - the Run dialog. The
+ * prompt's own half-typed line is saved and put back, so opening Win+R in the
+ * middle of a command does not eat it; the line is not added to history,
+ * because a dialog is not the prompt. Everything else is the same execute()
+ * path a keystroke takes, which is the point. */
+int shell_exec_line(const char *line)
+{
+    char saved[SHELL_COLS + 1];
+    int saved_len = input_len;
+    int saved_pos = input_pos;
+    int n = 0;
+
+    if (line == NULL || line[0] == '\0')
+        return -1;
+
+    for (int i = 0; i <= saved_len && i < SHELL_COLS; i++)
+        saved[i] = input[i];
+    saved[SHELL_COLS] = '\0';
+
+    while (line[n] != '\0' && n < SHELL_COLS - 1) {
+        input[n] = line[n];
+        n++;
+    }
+    input[n] = '\0';
+    input_len = n;
+    input_pos = n;
+
+    execute();
+
+    for (int i = 0; i <= saved_len && i < SHELL_COLS; i++)
+        input[i] = saved[i];
+    input_len = saved_len;
+    input_pos = saved_pos;
+    term.dirty = 1;
+    return 0;
+}
+
 /* --- public ------------------------------------------------------------ */
 
 void shell_init(void)

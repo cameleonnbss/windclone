@@ -60,19 +60,30 @@
  * else's screenshot. Every pixel on this desktop is computed by these lines
  * from these numbers, which is the only way the result can be shipped in a
  * release and called yours. */
-#define C_WALL_TOP    gfx_rgb(0x05, 0x13, 0x2E)
-#define C_WALL_BOTTOM gfx_rgb(0x13, 0x3E, 0x7E)
-#define C_TASKBAR     gfx_rgb(0x0D, 0x11, 0x17)
-#define C_ACCENT      gfx_rgb(0x4C, 0xC2, 0xFF)   /* the indicator blue       */
-#define C_ACCENT_DEEP gfx_rgb(0x00, 0x78, 0xD4)   /* a link, a lit edge       */
+/* v0.1.74: the default Windows 11 look is light chrome over a blue bloom.
+ * The accent is a pair of variables rather than two constants because
+ * PARAMETRES lets the user choose it; every use still reads the same C_ACCENT
+ * spelling, so one assignment repaints the indicator, the menu highlight and
+ * the lit title edge together. */
+static uint32_t accent_main = 0x4CC2FF;
+static uint32_t accent_deep = 0x0078D4;
+
+#define C_WALL_TOP    gfx_rgb(0x2E, 0x6F, 0xD6)
+#define C_WALL_BOTTOM gfx_rgb(0x0A, 0x27, 0x5E)
+#define C_TASKBAR     gfx_rgb(0xF3, 0xF3, 0xF3)
+#define C_ACCENT      accent_main                  /* the indicator blue       */
+#define C_ACCENT_DEEP accent_deep                  /* a link, a lit edge       */
 #define C_CLOSE       gfx_rgb(0xC4, 0x2B, 0x1C)   /* close on hover, as it is */
-#define C_TITLE       gfx_rgb(0x10, 0x18, 0x27)
-#define C_TITLE_HOT   gfx_rgb(0x1E, 0x29, 0x3B)
-#define C_CAP_GLYPH   gfx_rgb(0xD8, 0xDE, 0xE6)   /* caption marks, unlit     */
-#define C_BODY        gfx_rgb(0xF8, 0xFA, 0xFC)
+#define C_TITLE       gfx_rgb(0xF3, 0xF5, 0xF9)
+#define C_TITLE_HOT   gfx_rgb(0xFF, 0xFF, 0xFF)
+#define C_CAP_GLYPH   gfx_rgb(0x2B, 0x33, 0x40)   /* caption marks, unlit     */
+#define C_BODY        gfx_rgb(0xFF, 0xFF, 0xFF)
 #define C_CONSOLE     gfx_rgb(0x0B, 0x12, 0x1B)
-#define C_INK         gfx_rgb(0x0F, 0x17, 0x2A)
-#define C_MUTED       gfx_rgb(0x64, 0x74, 0x8B)
+#define C_INK         gfx_rgb(0x1B, 0x1B, 0x1B)
+#define C_MUTED       gfx_rgb(0x5F, 0x6B, 0x7A)
+#define C_CHROME_EDGE gfx_rgb(0xD6, 0xDE, 0xE8)   /* window and panel borders */
+#define C_HOVER       gfx_rgb(0xE6, 0xEF, 0xFA)   /* a lit row or button      */
+#define C_FIELD       gfx_rgb(0xFF, 0xFF, 0xFF)   /* an input box             */
 #define C_WHITE       gfx_rgb(0xFF, 0xFF, 0xFF)
 #define C_BLACK       gfx_rgb(0x00, 0x00, 0x00)
 
@@ -113,7 +124,8 @@
 #define ANIM_STEPS      32     /* progress resolution, 0..32                */
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
-enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_PROGRAM };
+enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS,
+       WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -132,7 +144,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        3
+#define WIN_FIXED        5
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -155,8 +167,14 @@ struct window {
 };
 
 static struct window wins[WIN_TOTAL];
+
+/* The two shell windows added in v0.1.74; their bodies are drawn with the same
+ * primitives as every other window, further down this file. */
+static void draw_explorer_content(const struct window *w);
+static void draw_settings_content(const struct window *w);
 static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
-                                3, 4, 5, 6, 7, 8 };  /* back -> front */
+                                WIN_EXPLORER, WIN_SETTINGS,
+                                5, 6, 7, 8, 9, 10 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int resizing, resize_win, resize_mask, resize_changed;
 static int prev_left;
@@ -171,6 +189,9 @@ static int dbl_x, dbl_y;
 /* Defined with the input code below; the system-key handler lives above it and
  * Win+D is the same action as the start menu's "show desktop" row. */
 static void toggle_show_desktop(void);
+/* Defined with the context menu below; the menu's own row actions and the
+ * title-bar close button both go through it. */
+static void close_window(int id);
 /* Which snap zone the drag preview is showing, 0 for none. Only a change is
  * logged, so a drag along an edge says it once instead of once per mouse
  * packet - and the release that snaps is still the existing `wm: snapped`
@@ -533,25 +554,29 @@ static void draw_title_button(const struct window *w, int btn, int hover)
 {
     int bx = w->x + w->w - 4 - BTN_W * (btn + 1);
     int by = w->y + BTN_DY;
-    uint32_t bg;
 
-    if (btn == BTN_CLOSE)
-        bg = hover ? C_CLOSE : C_TITLE_HOT;
-    else
-        bg = hover ? gfx_rgb(0x33, 0x41, 0x55) : C_TITLE_HOT;
-
-    gfx_fill(bx, by, BTN_W, BTN_H, bg);
+    /* Windows 11 draws no button until the pointer arrives: the caption is a
+     * clean strip, and hovering lights one small rounded rectangle (red for
+     * close). The old dark capsules made every window look like a control
+     * panel; this is the single biggest difference in the chrome. */
+    int console = (w->kind == WIN_TERM || w->kind == WIN_PROGRAM);
+    if (hover)
+        gfx_fill(bx, by, BTN_W, BTN_H,
+                 btn == BTN_CLOSE ? C_CLOSE
+                 : console ? gfx_rgb(0x33, 0x3B, 0x48) : gfx_rgb(0xE2, 0xE8, 0xF0));
+    uint32_t fg = (hover && btn == BTN_CLOSE) ? C_WHITE
+                 : console ? gfx_rgb(0xD8, 0xDF, 0xE8) : C_CAP_GLYPH;
 
     int cx = bx + BTN_W / 2;
     int cy = by + BTN_H / 2;
     if (btn == BTN_MIN) {
-        gfx_fill(cx - 5, cy + 4, 10, 2, C_WHITE);
+        gfx_fill(cx - 5, cy + 4, 10, 1, fg);
     } else if (btn == BTN_MAX) {
-        gfx_frame(cx - 5, cy - 5, 11, 11, C_WHITE);
+        gfx_frame(cx - 5, cy - 5, 10, 10, fg);
     } else {
         for (int i = 0; i < 8; i++) {
-            gfx_pixel(cx - 4 + i, cy - 4 + i, C_WHITE);
-            gfx_pixel(cx + 4 - i, cy - 4 + i, C_WHITE);
+            gfx_pixel(cx - 4 + i, cy - 4 + i, fg);
+            gfx_pixel(cx + 4 - i, cy - 4 + i, fg);
         }
     }
 }
@@ -756,7 +781,25 @@ static void wall_render(int W, int H)
         return;
 
     gfx_set_target(wall, W, H);
-    gfx_gradient_v(0, 0, W, H, C_WALL_TOP, C_WALL_BOTTOM);
+
+    if (wall_style == 3) {
+        /* NUIT: the same picture at the other end of the day. A near-black
+         * wash with one cool light above the centre - the dark desktop a user
+         * picks when the blue is too much at 2 a.m. */
+        gfx_gradient_v(0, 0, W, H, gfx_rgb(0x0A, 0x14, 0x28),
+                       gfx_rgb(0x01, 0x03, 0x08));
+        glow(W * 50 / 100, H * 42 / 100, W * 34 / 100, H * 30 / 100,
+             gfx_rgb(0x1B, 0x4F, 0x96), 5);
+        glow(W * 50 / 100, H * 42 / 100, W * 9 / 100, H * 9 / 100,
+             gfx_rgb(0x6F, 0xA8, 0xE8), 3);
+    } else if (wall_style == 1) {
+        /* Bloom lives on a dark navy, the way the real one does: the petals are
+         * the light, and a bright base would make them disappear. */
+        gfx_gradient_v(0, 0, W, H, gfx_rgb(0x0E, 0x35, 0x6E),
+                       gfx_rgb(0x04, 0x0A, 0x18));
+    } else {
+        gfx_gradient_v(0, 0, W, H, C_WALL_TOP, C_WALL_BOTTOM);
+    }
 
     if (wall_style == 2) {
         /* Aurora: two broad lights (teal left, violet right) with two ribbons
@@ -773,43 +816,78 @@ static void wall_render(int W, int H)
               gfx_rgb(0x9C, 0x7C, 0xFF), 26);
         glow(W * 50 / 100, H * 50 / 100, W * 12 / 100, H * 12 / 100,
              gfx_rgb(0xE8, 0xFF, 0xFB), 4);
-    } else {
-        /* The light comes up behind the bloom, off-centre and low, the way a
-         * lamp behind glass never sits in the middle of the frame. */
-        int cx = W * 61 / 100;
+    } else if (wall_style == 1) {
+        /* BLOOM, centred and bright: this is the first thing the screen shows
+         * and it has one job - to look like a modern blue desktop, not like a
+         * gradient a test wrote. The light sits in the middle, the petals are
+         * wider than they are tall, and every one gets a pale core. */
+        int cx = W / 2;
         int cy = H * 46 / 100;
-        glow(cx, cy, W * 42 / 100, H * 42 / 100, gfx_rgb(0x2E, 0x8E, 0xE6), 5);
-        glow(cx, cy, W * 18 / 100, H * 18 / 100, gfx_rgb(0x9F, 0xD8, 0xFF), 6);
+        /* A deep halo first, so the ribbons have something dark to sit on. The
+         * first cut drew bright blue on bright blue and read as a gradient;
+         * contrast, not more alpha, is what makes a flower visible. */
+        glow(cx, cy, W * 50 / 100, H * 48 / 100, gfx_rgb(0x14, 0x50, 0xA8), 7);
+        glow(cx, cy, W * 32 / 100, H * 32 / 100, gfx_rgb(0x3E, 0x9B, 0xF0), 6);
+        glow(cx, cy, W * 12 / 100, H * 12 / 100, gfx_rgb(0xE0, 0xF4, 0xFF), 8);
 
-        /* Six petals: two crossings at 45 degrees and one upright pair, each
-         * with a lighter core drawn over its own body so the ribbons read as
-         * translucent where they overlap instead of as a pile of flat shapes. */
-        petal(cx, cy, W * 34 / 100, H * 11 / 100, 1, gfx_rgb(0x3C, 0xA8, 0xF0), 70);
-        petal(cx, cy, W * 30 / 100, H * 9 / 100, 1, gfx_rgb(0x8E, 0xD4, 0xFF), 46);
-        petal(cx, cy, W * 34 / 100, H * 11 / 100, 0, gfx_rgb(0x1F, 0x6F, 0xD0), 78);
-        petal(cx, cy, W * 12 / 100, H * 30 / 100, 0, gfx_rgb(0x2B, 0x86, 0xDD), 66);
-        petal(cx, cy, W * 9 / 100, H * 26 / 100, 0, gfx_rgb(0x7A, 0xCC, 0xFF), 40);
-        petal(cx, cy, W * 6 / 100, H * 6 / 100, 1, gfx_rgb(0xD6, 0xF1, 0xFF), 58);
+        petal(cx, cy, W * 46 / 100, H * 14 / 100, 1, gfx_rgb(0x0B, 0x3C, 0x86), 120);
+        petal(cx, cy, W * 44 / 100, H * 13 / 100, 1, gfx_rgb(0x4D, 0xB3, 0xFF), 150);
+        petal(cx, cy, W * 38 / 100, H * 11 / 100, 1, gfx_rgb(0xB4, 0xE6, 0xFF), 100);
+        petal(cx, cy, W * 14 / 100, H * 42 / 100, 0, gfx_rgb(0x0B, 0x3C, 0x86), 120);
+        petal(cx, cy, W * 11 / 100, H * 36 / 100, 0, gfx_rgb(0x3F, 0xA9, 0xFF), 150);
+        petal(cx, cy, W * 9 / 100, H * 30 / 100, 0, gfx_rgb(0xA6, 0xE0, 0xFF), 90);
     }
 
     /* The corners go dark. Two passes of a linear alpha, one from each side of
      * every edge, and the eye is left where the light is. */
     for (int x = 0; x < W; x++) {
         int d = x < W - x ? x : W - x;
-        int a = 70 - d * 70 / (W / 2);
+        int a = 55 - d * 55 / (W / 2);
         if (a > 0) {
             gfx_blend_rect(x, 0, 1, H, C_BLACK, a);
         }
     }
     for (int y = 0; y < H; y++) {
         int d = y < H - y ? y : H - y;
-        int a = 60 - d * 60 / (H / 2);
+        int a = 50 - d * 50 / (H / 2);
         if (a > 0) {
             gfx_blend_rect(0, y, W, 1, C_BLACK, a);
         }
     }
 
     gfx_set_target(NULL, 0, 0);
+}
+
+/* One way to change the picture, for the shortcut, the desktop menu and the
+ * Parametres tile alike: set the style, repaint the cache, force the next frame
+ * to be whole-screen. Nothing else in the shell needs to know it happened. */
+static void wall_set(int style, int W, int H)
+{
+    if (style < 1) style = 1;
+    if (style > 3) style = 3;
+    wall_style = style;
+    wall_render(W, H);
+    painted_once = 0;
+    klog("wm: wallpaper style %d", style);
+}
+
+/* The runtime accent. Every C_ACCENT in the file is a macro over accent_main,
+ * so one assignment repaints indicators, focus edges and tile rings on the next
+ * frame; the wallpaper cache is untouched because the accent is not in it. */
+static void accent_set(int idx)
+{
+    static const uint32_t main_col[4] = {
+        0x0067C0, 0x107C10, 0x714CB0, 0xC24B0C
+    };
+    static const uint32_t deep_col[4] = {
+        0x005A9E, 0x0B6A0B, 0x5B3A94, 0xA33E09
+    };
+    if (idx < 0 || idx > 3)
+        return;
+    accent_main = main_col[idx];
+    accent_deep = deep_col[idx];
+    painted_once = 0;
+    klog("wm: accent %d", idx + 1);
 }
 
 static void wall_paint(int W, int H)
@@ -836,7 +914,12 @@ static uint64_t wall_phase_now(void)
 {
     if (wall == NULL || wall_w <= 0)
         return 0;
-    return (timer_ticks() / WALL_DRIFT_TICKS) % (uint64_t)wall_w;
+    /* A breathe, not a scroll: the phase crosses 0..20 and back, so the bloom
+     * stays centred under the windows while the picture still moves enough for
+     * the idle loop (and the motion test) to have a reason to paint. The old
+     * full-width wrap walked the flower off the screen after a minute. */
+    uint64_t p = (timer_ticks() / WALL_DRIFT_TICKS) % 40;
+    return p > 20 ? 40 - p : p;
 }
 
 /* --- transitions -------------------------------------------------------
@@ -881,9 +964,14 @@ static int anim_steps(uint64_t start, int duration)
 
 static uint64_t anim_menu_start;
 
+/* Parametres' animation switch. It is read where the transitions are started,
+ * not where a label is drawn: off means every slide function answers zero and
+ * the idle loop has no animation to ask for a frame. */
+static int ui_anim = 1;
+
 static int menu_slide(void)
 {
-    if (anim_menu_start == 0)
+    if (!ui_anim || anim_menu_start == 0)
         return 0;
     int s = anim_steps(anim_menu_start, ANIM_MENU_TICKS);
     return (ANIM_STEPS - s) * ANIM_TRAVEL / ANIM_STEPS;
@@ -891,7 +979,7 @@ static int menu_slide(void)
 
 static int window_slide(const struct window *w)
 {
-    if (w->anim_open == 0)
+    if (!ui_anim || w->anim_open == 0)
         return 0;
     int s = anim_steps(w->anim_open, ANIM_OPEN_TICKS);
     return (ANIM_STEPS - s) * ANIM_TRAVEL / ANIM_STEPS;
@@ -905,7 +993,7 @@ static int window_slide(const struct window *w)
  * the last few frames are not "a window half under a bar". */
 static int window_close_slide(const struct window *w)
 {
-    if (w->anim_min == 0)
+    if (!ui_anim || w->anim_min == 0)
         return 0;
     int s = anim_steps(w->anim_min, ANIM_OPEN_TICKS);
     return s * ANIM_TRAVEL / ANIM_STEPS;
@@ -913,6 +1001,8 @@ static int window_close_slide(const struct window *w)
 
 static int anim_live(void)
 {
+    if (!ui_anim)
+        return 0;
     if (anim_menu_start != 0)
         return 1;
     for (int i = 0; i < WIN_TOTAL; i++) {
@@ -962,12 +1052,136 @@ static void draw_wallpaper(int W, int H, uint64_t phase)
     }
 }
 
-static void draw_logo(int x, int y, int pane, int gap)
+static void draw_logo(int x, int y, int pane, int gap, uint32_t color)
 {
-    gfx_fill(x, y, pane, pane, C_WHITE);
-    gfx_fill(x + pane + gap, y, pane, pane, C_WHITE);
-    gfx_fill(x, y + pane + gap, pane, pane, C_WHITE);
-    gfx_fill(x + pane + gap, y + pane + gap, pane, pane, C_WHITE);
+    gfx_fill(x, y, pane, pane, color);
+    gfx_fill(x + pane + gap, y, pane, pane, color);
+    gfx_fill(x, y + pane + gap, pane, pane, color);
+    gfx_fill(x + pane + gap, y + pane + gap, pane, pane, color);
+}
+
+/* --- icons, drawn rather than shipped -------------------------------
+ * No image file and no Microsoft artwork: each tile below is a handful of
+ * rectangles computed from the size it is asked for, so the same icon serves a
+ * 30 px taskbar button and a 44 px desktop tile. They are deliberately simple
+ * pictures of a thing - a monitor, a folder, three sliders - because that is
+ * what a first-party icon set is, and because every pixel here is ours. */
+
+static int name_is(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+static void icon_monitor(int x, int y, int s)
+{
+    gfx_round_rect(x + s / 8, y + s / 7, s * 3 / 4, s * 5 / 9, 3,
+                   gfx_rgb(0x2F, 0x6F, 0xC4));
+    gfx_fill(x + s / 5, y + s / 3, s * 3 / 5, s / 3, gfx_rgb(0xDF, 0xED, 0xFF));
+    gfx_fill(x + s * 2 / 5, y + s * 5 / 7, s / 5, s / 10,
+             gfx_rgb(0x2F, 0x6F, 0xC4));
+    gfx_fill(x + s / 4, y + s * 19 / 24, s / 2, s / 12,
+             gfx_rgb(0x2F, 0x6F, 0xC4));
+}
+
+static void icon_folder(int x, int y, int s)
+{
+    gfx_fill(x + s / 8, y + s / 4, s * 2 / 5, s / 8, gfx_rgb(0xE8, 0xA2, 0x00));
+    gfx_fill(x + s / 8, y + s / 3, s * 3 / 4, s / 2, gfx_rgb(0xF5, 0xC2, 0x4A));
+    gfx_fill(x + s / 8, y + s / 3, s * 3 / 4, 2, gfx_rgb(0xFF, 0xE0, 0x8A));
+}
+
+static void icon_sliders(int x, int y, int s)
+{
+    for (int i = 0; i < 3; i++) {
+        int ly = y + s / 4 + i * s / 4;
+        gfx_fill(x + s / 6, ly, s * 2 / 3, 3, gfx_rgb(0xB9, 0xC4, 0xD2));
+        int kx = x + s / 5 + (i % 2) * (s / 3);
+        gfx_round_rect(kx, ly - s / 8, s / 4, s / 4, 3, C_ACCENT_DEEP);
+    }
+}
+
+static void icon_trash(int x, int y, int s)
+{
+    gfx_fill(x + s / 3, y + s / 7, s / 3, s / 10, gfx_rgb(0x66, 0x72, 0x7F));
+    gfx_fill(x + s / 4, y + s / 4, s / 2, s / 9, gfx_rgb(0x66, 0x72, 0x7F));
+    gfx_round_rect(x + s / 4, y + s / 3, s / 2, s / 2, 3,
+                   gfx_rgb(0xD5, 0xDC, 0xE5));
+    for (int i = 0; i < 3; i++)
+        gfx_fill(x + s * 2 / 5 + i * s / 9, y + s * 2 / 5, 2, s / 4,
+                 gfx_rgb(0x8A, 0x97, 0xA8));
+}
+
+static void icon_terminal(int x, int y, int s)
+{
+    gfx_round_rect(x + s / 8, y + s / 8, s * 3 / 4, s * 3 / 4, 4,
+                   gfx_rgb(0x0B, 0x12, 0x20));
+    gfx_text(x + s / 4, y + s / 2 - 7, ">_", gfx_rgb(0x3D, 0xDC, 0x84), 2);
+}
+
+static void icon_calc(int x, int y, int s)
+{
+    gfx_round_rect(x + s / 8, y + s / 8, s * 3 / 4, s * 3 / 4, 4,
+                   gfx_rgb(0xEA, 0xF2, 0xFC));
+    gfx_frame(x + s / 8, y + s / 8, s * 3 / 4, s * 3 / 4, C_CHROME_EDGE);
+    gfx_fill(x + s / 5, y + s / 4, s * 3 / 5, s / 6, C_ACCENT_DEEP);
+    for (int r = 0; r < 2; r++)
+        for (int c = 0; c < 3; c++)
+            gfx_fill(x + s / 4 + c * s / 4, y + s / 2 + r * s / 4,
+                     s / 8, s / 8, gfx_rgb(0x44, 0x54, 0x68));
+}
+
+static void icon_page(int x, int y, int s)
+{
+    gfx_fill(x + s / 8, y + s / 8, s * 3 / 4, s * 3 / 4, C_WHITE);
+    gfx_frame(x + s / 8, y + s / 8, s * 3 / 4, s * 3 / 4, C_CHROME_EDGE);
+    for (int i = 0; i < 3; i++)
+        gfx_fill(x + s / 4, y + s / 3 + i * s / 7, s / 2, 1, C_ACCENT_DEEP);
+}
+
+static void icon_globe(int x, int y, int s)
+{
+    gfx_round_rect(x + s / 8, y + s / 8, s * 3 / 4, s * 3 / 4, s * 3 / 8,
+                   gfx_rgb(0x2F, 0x6F, 0xC4));
+    gfx_fill(x + s / 6, y + s / 2 - 1, s * 2 / 3, 2, C_WHITE);
+    gfx_fill(x + s / 2 - 1, y + s / 6, 2, s * 2 / 3, C_WHITE);
+}
+
+static void icon_generic(const char *name, int x, int y, int s)
+{
+    gfx_round_rect(x, y, s, s, 6, C_ACCENT_DEEP);
+    char up[2] = { '?', '\0' };
+    if (name != NULL && name[0] != '\0') {
+        up[0] = name[0];
+        if (up[0] >= 'a' && up[0] <= 'z')
+            up[0] = (char)(up[0] - 'a' + 'A');
+    }
+    gfx_text(x + (s - 12) / 2, y + (s - 14) / 2, up, C_WHITE, 2);
+}
+
+static void draw_window_icon(int id, int x, int y, int s)
+{
+    struct window *w = &wins[id];
+
+    switch (w->kind) {
+    case WIN_STATUS:   icon_monitor(x, y, s); return;
+    case WIN_TRASH:    icon_trash(x, y, s);   return;
+    case WIN_TERM:     icon_terminal(x, y, s); return;
+    case WIN_EXPLORER: icon_folder(x, y, s);  return;
+    case WIN_SETTINGS: icon_sliders(x, y, s); return;
+    default: break;
+    }
+
+    const char *n = w->title;
+    if (name_is(n, "calc"))         icon_calc(x, y, s);
+    else if (name_is(n, "browser")) icon_globe(x, y, s);
+    else if (name_is(n, "note") || name_is(n, "view") ||
+             name_is(n, "imgview")) icon_page(x, y, s);
+    else if (name_is(n, "explorer")) icon_folder(x, y, s);
+    else                             icon_generic(n, x, y, s);
 }
 
 #define ICON_X   28
@@ -980,18 +1194,18 @@ static const struct {
     const char *label;
     int win;
 } icons[] = {
-    { 28,  "ORDINATEUR", WIN_STATUS },
-    { 108, "CORBEILLE",  WIN_TRASH  },
+    { 28,  "ORDINATEUR",  WIN_STATUS   },
+    { 108, "EXPLORATEUR", WIN_EXPLORER },
+    { 188, "PARAMETRES",  WIN_SETTINGS },
+    { 268, "CORBEILLE",   WIN_TRASH    },
 };
 
-static void draw_icon(const char *label, int y)
+static void draw_icon(const char *label, int win, int y)
 {
-    gfx_fill(ICON_X, y, ICON_W, 44, gfx_rgb(0x14, 0x3A, 0x78));
-    gfx_frame(ICON_X, y, ICON_W, 44, gfx_rgb(0xBF, 0xDB, 0xFF));
-    gfx_fill(ICON_X + 8, y + 10, 36, 4, C_WHITE);
-    gfx_fill(ICON_X + 8, y + 20, 24, 4, C_WHITE);
-    gfx_text(ICON_X + ICON_W / 2 - gfx_text_width(label, 1) / 2,
-             y + 50, label, C_WHITE, 1);
+    draw_window_icon(win, ICON_X + 4, y, 44);
+    int tx = ICON_X + ICON_W / 2 - gfx_text_width(label, 1) / 2;
+    gfx_text(tx + 1, y + 51, label, gfx_rgb(0x00, 0x00, 0x00), 1);
+    gfx_text(tx, y + 50, label, C_WHITE, 1);
 }
 
 static void draw_status_content(const struct window *w)
@@ -1057,13 +1271,439 @@ static void draw_trash_content(const struct window *w)
 /* `front` is passed in rather than derived from the pointer, because an
  * animating window is drawn from a shifted copy of itself: comparing that copy
  * against &wins[] would make the focused window paint as if it were behind. */
+/* --- Explorateur -------------------------------------------------------
+ * Five category tabs over the same VFS the shell and every ring-3 program
+ * read. Nothing here knows a file name in advance: the tabs are prefixes and
+ * the rows are whatever the archive and the tmpfs store answer today, so a
+ * test file added to the initrd appears in the window without a line of code
+ * changing. Opening a row runs the same shell command a person would type
+ * (`view /docs/lisez-moi.txt`), which is why clicking a note really opens the
+ * note's program and a .bmp really opens the image viewer. */
+#define EXPL_TABS 5
+#define EXPL_ROWS 12
+
+static int expl_tab, expl_page, expl_count, expl_pages;
+static const char *const expl_names[EXPL_TABS] = {
+    "BIN", "ETC", "SRC", "DOCS", "TMP"
+};
+static const char *const expl_prefix[EXPL_TABS] = {
+    "bin/", "etc/", "src/", "docs/", "tmp/"
+};
+#define EXPL_MAX 64
+struct expl_row {
+    char name[56];
+    unsigned size;
+};
+static struct expl_row expl_rows[EXPL_ROWS];
+static char expl_all[EXPL_MAX][56];
+static unsigned expl_all_size[EXPL_MAX];
+
+static int name_cmp(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static int starts_with(const char *s, const char *p)
+{
+    while (*p != '\0') {
+        if (*s++ != *p++)
+            return 0;
+    }
+    return 1;
+}
+
+static int ends_with(const char *s, const char *suffix)
+{
+    int n = 0, m = 0;
+    while (s[n] != '\0') n++;
+    while (suffix[m] != '\0') m++;
+    if (m > n)
+        return 0;
+    return starts_with(s + n - m, suffix);
+}
+
+static void copy_upper(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    while (i < cap - 1 && src[i] != '\0') {
+        char c = src[i];
+        if (c >= 'a' && c <= 'z')
+            c = (char)(c - 'a' + 'A');
+        dst[i++] = c;
+    }
+    dst[i] = '\0';
+}
+
+static void append_dec(char *out, int *o, unsigned v)
+{
+    char tmp[12];
+    int n = 0;
+    do {
+        tmp[n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    while (n > 0)
+        out[(*o)++] = tmp[--n];
+}
+
+static void fmt_size(unsigned v, char *out)
+{
+    int o = 0;
+    if (v >= 1024) {
+        append_dec(out, &o, v / 1024);
+        out[o++] = ' '; out[o++] = 'K'; out[o++] = 'O';
+    } else {
+        append_dec(out, &o, v);
+        out[o++] = ' '; out[o++] = 'O';
+    }
+    out[o] = '\0';
+}
+
+static int expl_visible_rows(const struct window *w)
+{
+    int rows = (w->h - 64 - 36) / 20;
+    if (rows > EXPL_ROWS) rows = EXPL_ROWS;
+    if (rows < 1) rows = 1;
+    return rows;
+}
+
+/* Two passes: count, clamp the page, fill. The VFS has no count call, and one
+ * extra walk of a hundred names costs nothing next to a repaint. */
+static void expl_scan(void)
+{
+    const char *pre = expl_prefix[expl_tab];
+    int pl = 0;
+    while (pre[pl] != '\0') pl++;
+    struct wc_dirent de;
+    int total = 0;
+
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if ((int)de.namelen <= pl || !starts_with(de.name, pre))
+            continue;
+        total++;
+    }
+    expl_pages = (total + EXPL_ROWS - 1) / EXPL_ROWS;
+    if (expl_pages < 1)
+        expl_pages = 1;
+    if (expl_page >= expl_pages)
+        expl_page = expl_pages - 1;
+    if (expl_page < 0)
+        expl_page = 0;
+
+    /* Collect, then sort by name. The VFS enumerates in store order - tmpfs
+     * first, then the tar exactly as it was written - which is a stable order
+     * but not one a person can scan. Explorer sorts; so does this. */
+    int n = 0;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if ((int)de.namelen <= pl || !starts_with(de.name, pre))
+            continue;
+        if (n < EXPL_MAX) {
+            copy_upper(expl_all[n], 56, de.name + pl);
+            expl_all_size[n] = (unsigned)de.size;
+            n++;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            if (name_cmp(expl_all[i], expl_all[j]) > 0) {
+                char tmp[56];
+                for (int k = 0; k < 56; k++) tmp[k] = expl_all[i][k];
+                for (int k = 0; k < 56; k++) expl_all[i][k] = expl_all[j][k];
+                for (int k = 0; k < 56; k++) expl_all[j][k] = tmp[k];
+                unsigned ts = expl_all_size[i];
+                expl_all_size[i] = expl_all_size[j];
+                expl_all_size[j] = ts;
+            }
+        }
+    }
+
+    expl_count = 0;
+    for (int i = expl_page * EXPL_ROWS; i < n && expl_count < EXPL_ROWS; i++) {
+        struct expl_row *r = &expl_rows[expl_count++];
+        for (int k = 0; k < 56; k++) r->name[k] = expl_all[i][k];
+        r->size = expl_all_size[i];
+    }
+}
+
+static void expl_open(const char *full)
+{
+    char cmd[96];
+    int n = 0;
+
+    if (starts_with(full, "bin/")) {
+        shell_exec_line(full + 4);
+        serial_write("wm: explorer run ");
+        serial_write(full + 4);
+        serial_write("\n");
+        return;
+    }
+
+    if (ends_with(full, ".zip")) {
+        const char *u = "unzip /";
+        while (*u) cmd[n++] = *u++;
+        while (*full) cmd[n++] = *full++;
+        const char *t = " /tmp";
+        while (*t) cmd[n++] = *t++;
+    } else {
+        const char *verb = ends_with(full, ".bmp") ? "imgview /" : "view /";
+        while (*verb) cmd[n++] = *verb++;
+        while (*full) cmd[n++] = *full++;
+    }
+    cmd[n] = '\0';
+    shell_exec_line(cmd);
+    serial_write("wm: explorer exec ");
+    serial_write(cmd);
+    serial_write("\n");
+}
+
+static void draw_explorer_content(const struct window *w)
+{
+    int x = w->x;
+    int y = w->y + TITLE_H;
+    int mx = mouse_x();
+    int my = mouse_y();
+
+    expl_scan();
+
+    gfx_text(x + 16, y + 12, "EXPLORATEUR", C_INK, 1);
+
+    /* Tabs. The active one is ink on white with an accent underline; the rest
+     * are muted and transparent, which is how a file browser's tab strip reads. */
+    for (int i = 0; i < EXPL_TABS; i++) {
+        int tx = x + 14 + i * 56;
+        int ty = y + 26;
+        int hot = (mx >= tx && mx < tx + 52 && my >= ty && my < ty + 20);
+        if (i == expl_tab)
+            gfx_fill(tx, ty, 52, 20, gfx_rgb(0xE8, 0xF1, 0xFB));
+        else if (hot)
+            gfx_fill(tx, ty, 52, 20, gfx_rgb(0xF2, 0xF4, 0xF8));
+        gfx_text(tx + 8, ty + 7, expl_names[i],
+                 i == expl_tab ? C_ACCENT_DEEP : C_MUTED, 1);
+        if (i == expl_tab)
+            gfx_fill(tx, ty + 19, 52, 2, C_ACCENT);
+    }
+    gfx_fill(x + 1, y + 46, w->w - 2, 1, C_CHROME_EDGE);
+
+    /* Address bar: the breadcrumb a user reads before the list. */
+    int bar_y = y + 52;
+    gfx_round_rect(x + 14, bar_y, w->w - 28, 22, 4, gfx_rgb(0xF7, 0xF9, 0xFC));
+    gfx_frame(x + 14, bar_y, w->w - 28, 22, C_CHROME_EDGE);
+    gfx_text(x + 24, bar_y + 8, "CE PC >", C_MUTED, 1);
+    gfx_text(x + 24 + gfx_text_width("CE PC > ", 1), bar_y + 8,
+             expl_names[expl_tab], C_INK, 1);
+
+    int ly = y + 82;
+    int vis = expl_visible_rows(w);
+
+    if (expl_count == 0) {
+        gfx_text(x + 24, ly + 8, "DOSSIER VIDE", C_MUTED, 1);
+        gfx_text(x + 24, ly + 24, "DEPOSEZ UN FICHIER DANS CE DOSSIER", C_MUTED, 1);
+    }
+
+    for (int i = 0; i < expl_count && i < vis; i++) {
+        int ry = ly + i * 20;
+        if (ry + 20 > w->y + w->h - 34)
+            break;
+        int hot = (mx >= x + 8 && mx < x + w->w - 8 && my >= ry && my < ry + 20);
+        if (hot)
+            gfx_fill(x + 8, ry, w->w - 16, 20, gfx_rgb(0xE8, 0xF1, 0xFB));
+        icon_page(x + 16, ry + 3, 14);
+        gfx_text(x + 38, ry + 7, expl_rows[i].name, C_INK, 1);
+        char sz[16];
+        fmt_size(expl_rows[i].size, sz);
+        gfx_text(x + w->w - 18 - gfx_text_width(sz, 1), ry + 7, sz, C_MUTED, 1);
+    }
+
+    /* Pager. Two real buttons, not decoration: the archive does not fit on one
+     * page of twelve rows once the test documents are in it. */
+    int py = w->y + w->h - 30;
+    int prev_on = expl_page > 0;
+    int next_on = expl_page < expl_pages - 1;
+    gfx_text(x + 18, py + 4, "< PREC",
+             prev_on ? C_ACCENT_DEEP : gfx_rgb(0xB4, 0xBD, 0xC8), 1);
+    gfx_text(x + w->w - 18 - gfx_text_width("SUIV >", 1), py + 4, "SUIV >",
+             next_on ? C_ACCENT_DEEP : gfx_rgb(0xB4, 0xBD, 0xC8), 1);
+
+    char pg[24];
+    int o = 0;
+    const char *pword = "PAGE ";
+    while (*pword) pg[o++] = *pword++;
+    append_dec(pg, &o, (unsigned)(expl_page + 1));
+    pg[o++] = '/';
+    append_dec(pg, &o, (unsigned)expl_pages);
+    pg[o] = '\0';
+    gfx_text(x + w->w / 2 - gfx_text_width(pg, 1) / 2, py + 4, pg, C_MUTED, 1);
+}
+
+/* 1 = the press was the Explorer's, 0 = not in its body. */
+static int explorer_click(const struct window *w, int mx, int my)
+{
+    int x = w->x;
+    int y = w->y + TITLE_H;
+
+    for (int i = 0; i < EXPL_TABS; i++) {
+        int tx = x + 14 + i * 56;
+        if (mx >= tx && mx < tx + 52 && my >= y + 26 && my < y + 46) {
+            expl_tab = i;
+            expl_page = 0;
+            klog("wm: explorer tab %s", expl_names[i]);
+            return 1;
+        }
+    }
+
+    int ly = y + 82;
+    int vis = expl_visible_rows(w);
+    if (mx >= x + 8 && mx < x + w->w - 8 && my >= ly && my < ly + vis * 20) {
+        int row = (my - ly) / 20;
+        if (row >= 0 && row < expl_count) {
+            char full[56];
+            int n = 0;
+            const char *pre = expl_prefix[expl_tab];
+            while (*pre) full[n++] = *pre++;
+            /* The row name is upper-cased for the font; the filesystem is
+             * lower-case, so map back. Archive names are lower case by rule. */
+            for (int i = 0; expl_rows[row].name[i] != '\0' && n < (int)sizeof full - 1; i++) {
+                char c = expl_rows[row].name[i];
+                if (c >= 'A' && c <= 'Z')
+                    c = (char)(c - 'A' + 'a');
+                full[n++] = c;
+            }
+            full[n] = '\0';
+            expl_open(full);
+            return 1;
+        }
+    }
+
+    int py = w->y + w->h - 30;
+    if (my >= py - 4 && my < py + 16) {
+        if (mx < x + 90 && expl_page > 0) {
+            expl_page--;
+            klog("wm: explorer page %d", expl_page + 1);
+            return 1;
+        }
+        if (mx > x + w->w - 90 && expl_page < expl_pages - 1) {
+            expl_page++;
+            klog("wm: explorer page %d", expl_page + 1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* --- Parametres --------------------------------------------------------
+ * Not a fake panel: each row changes state the compositor reads on the next
+ * frame. A wallpaper tile calls the same wall_set() the shortcut calls, an
+ * accent dot writes the runtime palette every window draws with, and the
+ * animation switch is the idle loop's own redraw condition - so the setting is
+ * the behaviour, not a label about it. */
+static int settings_click(const struct window *w, int mx, int my, int W, int H);
+
+static void draw_settings_content(const struct window *w)
+{
+    int x = w->x;
+    int y = w->y + TITLE_H;
+
+    gfx_text(x + 22, y + 16, "PERSONNALISATION", C_INK, 2);
+    gfx_text(x + 22, y + 38, "APPARENCE", C_MUTED, 1);
+
+    gfx_text(x + 22, y + 62, "FOND D'ECRAN", C_INK, 1);
+
+    int gx = x + 22, gy = y + 76, tw = 122, th = 62, gap = 10;
+    for (int i = 1; i <= 3; i++) {
+        int tx = gx + (i - 1) * (tw + gap);
+        if (i == wall_style)
+            gfx_round_rect(tx - 2, gy - 2, tw + 4, th + 4, 6, C_ACCENT);
+        else
+            gfx_round_rect(tx - 2, gy - 2, tw + 4, th + 4, 6, C_CHROME_EDGE);
+
+        gfx_round_rect(tx, gy, tw, th, 4, gfx_rgb(0x0A, 0x2A, 0x55));
+        if (i == 1) {
+            gfx_fill(tx + tw / 2 - 18, gy + th / 2 - 18, 36, 36,
+                     gfx_rgb(0x5F, 0xB4, 0xFF));
+            gfx_fill(tx + tw / 2 - 8, gy + th / 2 - 8, 16, 16,
+                     gfx_rgb(0xE6, 0xF6, 0xFF));
+        } else if (i == 2) {
+            gfx_fill(tx, gy + th / 2, tw, th / 2, gfx_rgb(0x10, 0x50, 0x60));
+            gfx_fill(tx + tw / 3, gy + 12, tw / 3, th - 24,
+                     gfx_rgb(0x30, 0xC8, 0xB4));
+        } else {
+            gfx_fill(tx + 8, gy + 8, tw - 16, th - 16, gfx_rgb(0x16, 0x24, 0x44));
+            gfx_fill(tx + tw / 2 - 6, gy + th / 2 - 6, 12, 12,
+                     gfx_rgb(0x9F, 0xC4, 0xFF));
+        }
+        gfx_text(tx + 6, gy + th + 4, i == 1 ? "BLOOM" : i == 2 ? "AURORE" : "NUIT",
+                 i == wall_style ? C_ACCENT_DEEP : C_MUTED, 1);
+    }
+
+    int ay = gy + th + 28;
+    gfx_text(x + 22, ay, "COULEUR D'ACCENT", C_INK, 1);
+    for (int i = 0; i < 4; i++) {
+        int cx = x + 30 + i * 32, cy = ay + 20;
+        uint32_t col = i == 0 ? gfx_rgb(0x00, 0x67, 0xC0)
+                     : i == 1 ? gfx_rgb(0x10, 0x7C, 0x10)
+                     : i == 2 ? gfx_rgb(0x71, 0x4C, 0xB0)
+                              : gfx_rgb(0xC2, 0x4B, 0x0C);
+        gfx_fill(cx - 9, cy - 9, 18, 18, col);
+        if (accent_main == col)
+            gfx_frame(cx - 11, cy - 11, 22, 22, C_INK);
+    }
+
+    int ty = ay + 52;
+    gfx_text(x + 22, ty, "ANIMATIONS", C_INK, 1);
+    gfx_round_rect(x + w->w - 70, ty - 4, 44, 22, 11,
+                   ui_anim ? C_ACCENT : gfx_rgb(0x9A, 0xA5, 0xB4));
+    gfx_fill(x + w->w - 66 + (ui_anim ? 22 : 0), ty, 14, 14, C_WHITE);
+
+    gfx_fill(x + 22, y + w->h - 46, w->w - 44, 1, C_CHROME_EDGE);
+    gfx_text(x + 22, y + w->h - 34, "WINDCLONE " WC_VERSION, C_MUTED, 1);
+    gfx_text(x + w->w - 22 - gfx_text_width("NOYAU X86_64", 1), y + w->h - 34,
+             "NOYAU X86_64", C_MUTED, 1);
+}
+
+static int settings_click(const struct window *w, int mx, int my, int W, int H)
+{
+    int x = w->x;
+    int y = w->y + TITLE_H;
+    int gx = x + 22, gy = y + 76, tw = 122, th = 62, gap = 10;
+
+    for (int i = 1; i <= 3; i++) {
+        int tx = gx + (i - 1) * (tw + gap);
+        if (mx >= tx && mx < tx + tw && my >= gy && my < gy + th) {
+            wall_set(i, W, H);
+            return 1;
+        }
+    }
+
+    int ay = gy + th + 28;
+    for (int i = 0; i < 4; i++) {
+        int cx = x + 30 + i * 32, cy = ay + 20;
+        int dx = mx - cx, dy = my - cy;
+        if (dx * dx + dy * dy <= 144) {
+            accent_set(i);
+            return 1;
+        }
+    }
+
+    int ty = ay + 52;
+    if (mx >= x + w->w - 76 && mx < x + w->w - 20 &&
+        my >= ty - 8 && my < ty + 22) {
+        ui_anim = !ui_anim;
+        klog("wm: animations %s", ui_anim ? "on" : "off");
+        return 1;
+    }
+    return 0;
+}
+
 static void draw_window(const struct window *w, int front)
 {
     int mx = mouse_x();
     int my = mouse_y();
     int console = (w->kind == WIN_TERM || w->kind == WIN_PROGRAM);
-    uint32_t border = console ? gfx_rgb(0x2B, 0x36, 0x48)
-                              : gfx_rgb(0xCE, 0xD5, 0xE0);
+    uint32_t border = console ? gfx_rgb(0x2B, 0x36, 0x48) : C_CHROME_EDGE;
 
     /* Shadow only when there is room behind the window: a maximised one
      * has no behind, and the extra pixels would poke into the taskbar. It is a
@@ -1081,31 +1721,53 @@ static void draw_window(const struct window *w, int front)
     gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
                    console ? C_CONSOLE : C_BODY);
+    uint32_t cap_bg = console ? gfx_rgb(0x1B, 0x20, 0x28)
+                     : front ? C_TITLE_HOT : C_TITLE;
     gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
-                  front ? C_TITLE_HOT : C_TITLE);
+                  cap_bg);
     gfx_fill(w->x + 1, w->y + r + 1, 3, TITLE_H - r - 2,
              front ? C_ACCENT : gfx_rgb(0x47, 0x55, 0x69));
 
     /* Caption in the 8x8 cut at 100%: the size Windows draws a title at, and
      * the one where a 5x7 doubled stops being legible against a dark strip. */
-    gfx_text8(w->x + 16, w->y + 13, w->title, C_WHITE);
+    gfx_text8(w->x + 16, w->y + 13, w->title, console ? C_WHITE : C_INK);
     for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
         draw_title_button(w, btn,
                           title_button_at(w, mx, my) == btn && front);
+
+    /* The body is clipped to the window, not just to the frame's damage box.
+     * A program's surface is a 62-column grid and a window can be resized to
+     * 200 px wide: without this the text ran out of its own window and landed
+     * on whatever was beside it. The clip is the compositor's, narrowed for
+     * the body and put back afterwards, so a partial repaint still works. */
+    int qx, qy, qw, qh;
+    gfx_get_clip(&qx, &qy, &qw, &qh);
+    int bx0 = w->x + 1, by0 = w->y + TITLE_H;
+    int bx1 = w->x + w->w - 1, by1 = w->y + w->h - 1;
+    if (bx0 < qx) bx0 = qx;
+    if (by0 < qy) by0 = qy;
+    if (bx1 > qx + qw) bx1 = qx + qw;
+    if (by1 > qy + qh) by1 = qy + qh;
+    gfx_set_clip(bx0, by0, bx1 - bx0, by1 - by0);
 
     if (w->kind == WIN_STATUS)
         draw_status_content(w);
     else if (w->kind == WIN_TRASH)
         draw_trash_content(w);
+    else if (w->kind == WIN_EXPLORER)
+        draw_explorer_content(w);
+    else if (w->kind == WIN_SETTINGS)
+        draw_settings_content(w);
     else if (w->kind == WIN_PROGRAM)
         shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12, w->w - 28);
     else
         shell_draw(w->x + 14, w->y + TITLE_H + 12, w->w - 28);
+
+    gfx_set_clip(qx, qy, qw, qh);
 }
 
 /* --- start menu -------------------------------------------------------- */
 
-#define MENU_X        START_X
 #define MENU_W        236
 #define MENU_HEADER_H 26
 #define MENU_ITEM_H   19
@@ -1186,16 +1848,32 @@ static void menu_scan(int H)
         }
         for (int k = 0; k <= l; k++)
             menu_names[menu_count][k] = base[k];
-        /* One line per program on the serial port, not in the log ring: the
-         * ring is 48 messages deep and a menu of three dozen would flush the
-         * boot evidence out of it, while the file a test greps keeps
-         * everything. */
-        serial_write("wm: menu row ");
-        serial_write_dec((uint64_t)menu_count);
-        serial_write(" ");
-        serial_write(base);
-        serial_write("\n");
         menu_count++;
+    }
+
+    /* Alphabetical, like every start menu: the archive order is real but it
+     * is not a reading order, and a launcher is read. */
+    for (int i = 0; i < menu_count; i++) {
+        for (int j = i + 1; j < menu_count; j++) {
+            if (name_cmp(menu_names[i], menu_names[j]) > 0) {
+                char tmp[MENU_NAME_MAX];
+                for (int k = 0; k < MENU_NAME_MAX; k++) tmp[k] = menu_names[i][k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) menu_names[i][k] = menu_names[j][k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) menu_names[j][k] = tmp[k];
+            }
+        }
+    }
+
+    /* One line per program, now that the order is final: the log's row
+     * index has to be the row a click will hit. Emitted before the sort, it
+     * named a different program than the one at that y - the menu test
+     * clicked hello's old index and launched whatever had moved there. */
+    for (int i = 0; i < menu_count; i++) {
+        serial_write("wm: menu row ");
+        serial_write_dec((uint64_t)i);
+        serial_write(" ");
+        serial_write(menu_names[i]);
+        serial_write("\n");
     }
 
     /* Both halves of the number, so a test can prove the panel showed the
@@ -1220,12 +1898,22 @@ static int menu_top(int H)
     return H - TASKBAR_H - menu_height() - MENU_GAP;
 }
 
+/* The panel hangs centred over the centred icon group, the way the Windows 11
+ * menu hangs over its Start button. One helper, because drawing and hit
+ * testing must not be two opinions about where the panel is. */
+static int menu_left(int W)
+{
+    int x = (W - MENU_W) / 2;
+    return x < 8 ? 8 : x;
+}
+
 /* 0..menu_count-1 = a program, menu_count = the show-desktop row, -1 = inside
  * the panel but not on a row, -2 = outside it. */
-static int menu_row_at(int mx, int my, int H)
+static int menu_row_at(int mx, int my, int W, int H)
 {
     int top = menu_top(H);
-    if (mx < MENU_X || mx >= MENU_X + MENU_W ||
+    int left = menu_left(W);
+    if (mx < left || mx >= left + MENU_W ||
         my < top || my >= top + menu_height())
         return -2;
     for (int i = 0; i <= menu_count; i++) {
@@ -1258,36 +1946,38 @@ static int append_text(char *line, int n, int cap, const char *s)
     return n;
 }
 
-static void draw_menu(int H)
+static void draw_menu(int W, int H)
 {
     int top = menu_top(H);
-    int hot = menu_row_at(mouse_x(), mouse_y(), H);
-    /* Slid in from the left. The panel is anchored at MENU_X (12), so 26 px of
-     * travel starts it partly off-screen and the clip takes care of the rest;
-     * hit-testing keeps using menu_top()/MENU_X, the settled position. */
-    int x = MENU_X - menu_paint_slide;
+    int hot = menu_row_at(mouse_x(), mouse_y(), W, H);
+    /* Slid in from above/left: the panel is drawn `menu_paint_slide` px left of
+     * its settled position and the clip takes care of the rest; hit testing
+     * keeps using menu_left()/menu_top(), the settled place. */
+    int x = menu_left(W) - menu_paint_slide;
 
-    gfx_fill(x, top, MENU_W, menu_height(), gfx_rgb(0x0D, 0x11, 0x17));
-    gfx_frame(x, top, MENU_W, menu_height(), gfx_rgb(0x2B, 0x36, 0x48));
-    gfx_fill(x, top, MENU_W, 2, C_ACCENT);
+    gfx_blend_rect(x + 8, top + 10, MENU_W, menu_height(), C_BLACK, 40);
+    gfx_round_rect(x, top, MENU_W, menu_height(), WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, top + 1, MENU_W - 2, menu_height() - 2,
+                   WIN_RADIUS - 1, gfx_rgb(0xF2, 0xF4, 0xF8));
 
-    draw_logo(x + 12, top + 10, 6, 3);
-    gfx_text(x + 36, top + 12, "PROGRAMMES /BIN", C_WHITE, 1);
+    draw_logo(x + 12, top + 10, 6, 3, C_ACCENT_DEEP);
+    gfx_text(x + 36, top + 12, "PROGRAMMES /BIN", C_INK, 1);
 
     for (int i = 0; i < menu_count; i++) {
         int ry = top + MENU_HEADER_H + i * MENU_ITEM_H;
         if (i == hot)
-            gfx_fill(x + 3, ry, MENU_W - 6, MENU_ITEM_H, C_TITLE_HOT);
-        gfx_text(x + 16, ry + 8, menu_names[i], C_WHITE, 1);
+            gfx_round_rect(x + 5, ry, MENU_W - 10, MENU_ITEM_H - 1, 4,
+                           C_HOVER);
+        gfx_text(x + 16, ry + 8, menu_names[i], C_INK, 1);
     }
 
     /* One action under the programs: the button that used to BE this menu
      * still does what it did, it just lives in the panel now. */
     int ay = top + MENU_HEADER_H + menu_count * MENU_ITEM_H;
-    gfx_fill(x + 3, ay - 1, MENU_W - 6, 1, gfx_rgb(0x2B, 0x36, 0x48));
+    gfx_fill(x + 8, ay - 1, MENU_W - 16, 1, C_CHROME_EDGE);
     if (hot == menu_count)
-        gfx_fill(x + 3, ay, MENU_W - 6, MENU_ITEM_H, C_TITLE_HOT);
-    gfx_text(x + 16, ay + 8, "AFFICHER LE BUREAU", C_WHITE, 1);
+        gfx_round_rect(x + 5, ay, MENU_W - 10, MENU_ITEM_H - 1, 4, C_HOVER);
+    gfx_text(x + 16, ay + 8, "AFFICHER LE BUREAU", C_INK, 1);
 
     /* The count is the claim: this panel is /bin, not a handful of names a
      * desktop happened to be written with. */
@@ -1336,9 +2026,9 @@ static void draw_switcher(int W, int H)
     int y = (H - TASKBAR_H - ph) / 2;
 
     gfx_blend_rect(x + 8, y + 10, SW_W, ph, C_BLACK, A_SHADOW);
-    gfx_round_rect(x, y, SW_W, ph, WIN_RADIUS, C_ACCENT);
+    gfx_round_rect(x, y, SW_W, ph, WIN_RADIUS, C_CHROME_EDGE);
     gfx_round_rect(x + 1, y + 1, SW_W - 2, ph - 2,
-                   WIN_RADIUS - 1, C_TITLE_HOT);
+                   WIN_RADIUS - 1, C_BODY);
 
     gfx_text8(x + 16, y + SW_PAD, "FENETRES", C_MUTED);
 
@@ -1356,9 +2046,46 @@ static void draw_switcher(int W, int H)
          * enough to tell rows apart at a glance without inventing per-program
          * artwork for programs the kernel has never heard of. */
         gfx_fill(x + 20, ry + 7, 12, 12, sel ? C_WHITE : C_ACCENT_DEEP);
-        gfx_text8(x + 42, ry + 7, w->title, sel ? C_WHITE : C_CAP_GLYPH);
+        gfx_text8(x + 42, ry + 7, w->title, sel ? C_WHITE : C_INK);
     }
 
+}
+
+#define TB_BTN 44
+#define TB_GAP 2
+
+/* v0.1.74: Windows 11 centres its icons. The Start button is part of the same
+ * centred group, so opening a window shifts the group by half a button - the
+ * behaviour the real bar has - and the hit test asks the same helper for the
+ * geometry the drawing used, never a second copy of the arithmetic. */
+static int taskbar_open_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < WIN_TOTAL; i++)
+        if (wins[i].open)
+            n++;
+    return n;
+}
+
+static int taskbar_group_x(int W)
+{
+    int n = taskbar_open_count();
+    int group = TB_BTN * (n + 1) + TB_GAP * n;
+    int x = (W - group) / 2;
+    if (x < 8) x = 8;
+
+    /* The group moves whenever a window opens or closes. One line on the
+     * change lets the QEMU harness click the Start button where it is instead
+     * of where a 2-window desktop put it - a test that hardcodes a centred
+     * bar's pixel is a test that fails the first time a window opens. */
+    static int logged_x = -1;
+    if (x != logged_x) {
+        logged_x = x;
+        serial_write("wm: start x ");
+        serial_write_dec((uint64_t)x);
+        serial_write("\n");
+    }
+    return x;
 }
 
 static void draw_taskbar(int W, int H)
@@ -1367,40 +2094,41 @@ static void draw_taskbar(int W, int H)
     int mx = mouse_x();
     int my = mouse_y();
 
-    /* Acrylic, not a slab: the bar lets the cached wallpaper through at a low
-     * alpha instead of hiding it behind flat charcoal, which is the single thing
-     * that separates a taskbar that reads as this desktop's from one that reads
-     * as a grey strip laid over it. */
-    gfx_blend_rect(0, y, W, TASKBAR_H, C_TASKBAR, A_TASKBAR);
-    gfx_fill(0, y, W, 2, C_ACCENT);
+    /* Windows 11 light bar: nearly opaque, one hairline on top, no accent
+     * stripe across the whole width. The wallpaper still reaches it through
+     * the acrylic alpha, which is the difference between a bar and a slab. */
+    gfx_blend_rect(0, y, W, TASKBAR_H, C_TASKBAR, 238);
+    gfx_fill(0, y, W, 1, C_CHROME_EDGE);
 
-    /* Open means lit: a taskbar button whose menu is on screen has to look
-     * like it, or the panel appears to belong to nothing. */
-    int start_hot = menu_open ||
-                    (mx >= START_X && mx < START_X + START_W && my >= y);
-    gfx_fill(START_X, y + 8, START_W, 28,
-             start_hot ? C_TITLE_HOT : gfx_rgb(0x16, 0x1B, 0x22));
-    draw_logo(START_X + 8, y + 14, 7, 3);
-    gfx_text8(START_X + 34, y + 18, "DEMARRER", C_WHITE);
+    int x = taskbar_group_x(W);
 
-    int x = TASK_X;
+    int start_hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
+    if (menu_open || start_hot)
+        gfx_round_rect(x + 4, y + 4, TB_BTN - 8, TB_BTN - 6, 6, C_HOVER);
+    draw_logo(x + 11, y + 11, 10, 2, C_ACCENT_DEEP);
+    x += TB_BTN + TB_GAP;
+
     for (int id = 0; id < WIN_TOTAL; id++) {
         struct window *w = &wins[id];
         if (!w->open)
             continue;
+
+        int hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
+        if (hot)
+            gfx_round_rect(x + 2, y + 4, TB_BTN - 4, TB_BTN - 6, 6, C_HOVER);
+
+        draw_window_icon(id, x + 7, y + 6, 30);
+
+        /* A running window gets a short grey dash; the focused one gets the
+         * accent and a longer dash - Windows 11's own running indicator. */
+        int cx = x + TB_BTN / 2;
         int active = !w->min && id == focused();
-        /* A button under the pointer lifts a shade before it is clicked, the
-         * way every taskbar since 1995 has told a user what is clickable. The
-         * compositor damages the whole bar when the pointer is in it (see the
-         * frame's damage pass), so this band repaints without a full flip. */
-        int hot = my >= y + 8 && my < y + 36 && mx >= x && mx < x + TASK_W;
-        uint32_t bg = active ? C_TITLE_HOT
-                    : hot    ? gfx_rgb(0x24, 0x2D, 0x3A)
-                             : gfx_rgb(0x13, 0x18, 0x20);
-        gfx_fill(x, y + 8, TASK_W, 28, bg);
-        gfx_fill(x, y + 8, 3, 28, active ? C_ACCENT : gfx_rgb(0x2B, 0x36, 0x48));
-        gfx_text8(x + 12, y + 18, w->task, w->min ? C_MUTED : C_WHITE);
-        x += TASK_W + TASK_GAP;
+        if (active)
+            gfx_round_rect(cx - 8, y + 39, 16, 3, 2, C_ACCENT);
+        else
+            gfx_fill(cx - 3, y + 39, 6, 3, gfx_rgb(0x8A, 0x97, 0xA8));
+
+        x += TB_BTN + TB_GAP;
     }
 
     /* Same macro as the status window: one number, three places that show
@@ -1422,7 +2150,7 @@ static void draw_taskbar(int W, int H)
         clk[0] = clk[1] = clk[3] = clk[4] = '-'; clk[2] = ':';
     }
     clk[5] = '\0';
-    gfx_text(W - 56, y + 17, clk, C_WHITE, 1);
+    gfx_text(W - 56, y + 17, clk, C_INK, 1);
 }
 
 /* --- the taskbar calendar (v0.1.72) ------------------------------------
@@ -1550,9 +2278,8 @@ static void draw_calendar(int W, int H)
      * a flyout that did not read as the same system would be a second design
      * language on one screen. */
     gfx_blend_rect(x + 8, y + 10, CAL_W, CAL_H, C_BLACK, A_SHADOW);
-    gfx_round_rect(x, y, CAL_W, CAL_H, WIN_RADIUS, gfx_rgb(0x2B, 0x36, 0x48));
-    gfx_round_rect(x + 1, y + 1, CAL_W - 2, CAL_H - 2, WIN_RADIUS - 1,
-                   gfx_rgb(0x0D, 0x11, 0x17));
+    gfx_round_rect(x, y, CAL_W, CAL_H, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, CAL_W - 2, CAL_H - 2, WIN_RADIUS - 1, C_BODY);
 
     char line[40];
     int n = 0;
@@ -1565,7 +2292,7 @@ static void draw_calendar(int W, int H)
         n = append_text(line, 0, (int)sizeof line, "PAS D'HORLOGE");
     }
     line[n] = '\0';
-    gfx_text8(x + (CAL_W - gfx_text8_width(line)) / 2, y + 12, line, C_WHITE);
+    gfx_text8(x + (CAL_W - gfx_text8_width(line)) / 2, y + 12, line, C_INK);
 
     /* The time, fresh from the chip, large enough to be the thing a user
      * glanced at the tray for. Seconds move, so the panel is damaged on a
@@ -1586,7 +2313,7 @@ static void draw_calendar(int W, int H)
         tm[8] = '\0';
         cal_minute = -1;
     }
-    gfx_text(x + (CAL_W - gfx_text_width(tm, 2)) / 2, y + 28, tm, C_WHITE, 2);
+    gfx_text(x + (CAL_W - gfx_text_width(tm, 2)) / 2, y + 28, tm, C_INK, 2);
 
     /* The full date under the time: the weekday the month grid implies, spelled
      * out, and the dd/mm/yyyy a French user reads. */
@@ -1617,7 +2344,7 @@ static void draw_calendar(int W, int H)
                  C_MUTED, 1);
     }
 
-    gfx_fill(x + 12, y + 64, CAL_W - 24, 1, gfx_rgb(0x2B, 0x36, 0x48));
+    gfx_fill(x + 12, y + 64, CAL_W - 24, 1, C_CHROME_EDGE);
 
     int gx = x + (CAL_W - 7 * CAL_CELL) / 2;
     for (int c = 0; c < 7; c++)
@@ -1644,8 +2371,351 @@ static void draw_calendar(int W, int H)
         int nn = append_num(num, 0, (int)sizeof num, day);
         num[nn] = '\0';
         gfx_text(cx + (CAL_CELL - gfx_text_width(num, 1)) / 2, cy + 6, num,
-                 day == d ? C_INK : C_CAP_GLYPH, 1);
+                 day == d ? C_WHITE : C_INK, 1);
     }
+}
+
+/* --- the parts a right click reaches (v0.1.73) -------------------------
+ *
+ * Windows puts two gestures on the second button: a desktop menu for the
+ * things that act on the screen itself, and a window menu that is the title
+ * bar's buttons in words. Both are one small panel here, because they differ
+ * only in their rows and the action a row runs - the painting, the hit test
+ * and the dismissal are the same code. */
+
+#define CTX_W      200
+#define CTX_ROW    22
+#define CTX_PAD    4
+
+enum { CTX_DESKTOP, CTX_TITLE };
+
+static int ctx_open, prev_ctx_open;
+static int ctx_kind, ctx_win;
+static int ctx_x, ctx_y;
+
+/* Closing is idempotent, for the same reason the calendar's is: a shortcut
+ * that dismisses a menu which is not open must not invent a log line. */
+static void ctx_close(void)
+{
+    if (!ctx_open)
+        return;
+    ctx_open = 0;
+    klog("wm: context menu closed");
+}
+
+static int ctx_rows(void)
+{
+    return ctx_kind == CTX_TITLE ? 3 : 4;
+}
+
+static int ctx_height(void)
+{
+    return ctx_rows() * CTX_ROW + CTX_PAD * 2;
+}
+
+static const char *ctx_label(int row)
+{
+    if (ctx_kind == CTX_TITLE) {
+        if (row == 0)
+            return (wins[ctx_win].max || wins[ctx_win].snap)
+                   ? "RESTAURER" : "AGRANDIR";
+        if (row == 1)
+            return "REDUIRE";
+        return "FERMER";
+    }
+
+    switch (row) {
+    case 0:  return "RAFRAICHIR";
+    case 1:  return "CHANGER LE FOND";
+    case 2:  return "AFFICHER LE BUREAU";
+    default: return "A PROPOS";
+    }
+}
+
+/* The row under the pointer, or -1 for the frame and the space outside. */
+static int ctx_row_at(int mx, int my)
+{
+    if (mx < ctx_x || mx >= ctx_x + CTX_W ||
+        my < ctx_y || my >= ctx_y + ctx_height())
+        return -1;
+    int row = (my - ctx_y - CTX_PAD) / CTX_ROW;
+    if (my < ctx_y + CTX_PAD || row < 0 || row >= ctx_rows())
+        return -1;
+    return row;
+}
+
+/* Keep the panel on the work area. A right click near the bottom edge must
+ * open the menu upward, or its last row would sit under the taskbar where no
+ * click can reach it. */
+static void ctx_place(int mx, int my, int W, int H)
+{
+    int h = ctx_height();
+
+    ctx_x = mx;
+    ctx_y = my;
+    if (ctx_x + CTX_W > W - 4)
+        ctx_x = W - 4 - CTX_W;
+    if (ctx_y + h > H - TASKBAR_H - 4)
+        ctx_y = H - TASKBAR_H - 4 - h;
+    if (ctx_x < 4)
+        ctx_x = 4;
+    if (ctx_y < 4)
+        ctx_y = 4;
+}
+
+/* One wallpaper rule, two entry points (Ctrl+Alt+W and the desktop menu), so
+ * the picture a shortcut shows and the picture a click shows cannot differ. */
+static void cycle_wallpaper(int W, int H)
+{
+    wall_set(wall_style == 3 ? 1 : wall_style + 1, W, H);
+}
+
+static void ctx_act(int row, int W, int H)
+{
+    int kind = ctx_kind;
+    int id = ctx_win;
+
+    ctx_close();
+
+    if (kind == CTX_DESKTOP) {
+        if (row == 0) {
+            painted_once = 0;
+            serial_write("wm: desktop refreshed\n");
+        } else if (row == 1) {
+            cycle_wallpaper(W, H);
+        } else if (row == 2) {
+            toggle_show_desktop();
+        } else {
+            wins[WIN_STATUS].open = 1;
+            wins[WIN_STATUS].min = 0;
+            wins[WIN_STATUS].anim_open = anim_clock();
+            wins[WIN_STATUS].paint_slide = ANIM_TRAVEL;
+            raise_window(WIN_STATUS);
+            klog("wm: window opened from the menu");
+        }
+        return;
+    }
+
+    struct window *w = &wins[id];
+    if (row == 0) {
+        if (w->max) {
+            set_maximised(w, 0, W, H);
+        } else if (w->snap) {
+            w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh;
+            w->snap = SNAP_NONE;
+            klog("wm: window restored");
+        } else {
+            set_maximised(w, 1, W, H);
+        }
+    } else if (row == 1) {
+        w->min = 1;
+        w->anim_min = anim_clock();
+        w->paint_close = 0;
+        klog("wm: window minimised");
+    } else {
+        close_window(id);
+    }
+}
+
+static void draw_ctx(void)
+{
+    int h = ctx_height();
+    int hot = ctx_row_at(mouse_x(), mouse_y());
+
+    gfx_blend_rect(ctx_x + 6, ctx_y + 8, CTX_W, h, C_BLACK, A_SHADOW);
+    gfx_round_rect(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(ctx_x + 1, ctx_y + 1, CTX_W - 2, h - 2,
+                   WIN_RADIUS - 1, C_BODY);
+
+    for (int i = 0; i < ctx_rows(); i++) {
+        int ry = ctx_y + CTX_PAD + i * CTX_ROW;
+        if (i == hot)
+            gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
+        gfx_text(ctx_x + 16, ry + 8, ctx_label(i), C_INK, 1);
+    }
+}
+
+/* A right click, resolved the same way a left one is: the frontmost visible
+ * window owns it. On a title bar it opens the window menu; on a window body
+ * there is no programme menu to show, so it does nothing rather than opening
+ * a desktop menu that would act on something the user did not point at. */
+static void handle_right_press(int mx, int my, int W, int H)
+{
+    if (!gfx_ready() || desktop_typing())
+        return;
+    if (ctx_open) {
+        ctx_close();
+        return;
+    }
+    if (menu_open) {
+        menu_open = 0;
+        anim_menu_start = 0;
+        klog("wm: start menu closed");
+    }
+    cal_close_panel();
+
+    int id = -1;
+    for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+        struct window *w = &wins[order[i]];
+        if (!w->open || w->min)
+            continue;
+        if (mx < w->x || mx >= w->x + w->w ||
+            my < w->y || my >= w->y + w->h)
+            continue;
+        if (my < w->y + TITLE_H)
+            id = order[i];
+        return;
+    }
+
+    ctx_kind = id >= 0 ? CTX_TITLE : CTX_DESKTOP;
+    ctx_win = id;
+    ctx_open = 1;
+    ctx_place(mx, my, W, H);
+    klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
+}
+
+/* --- the Run dialog (v0.1.73) ------------------------------------------
+ * Win+R is the one keyboard surface the desktop itself owns. It is a single
+ * line, run through the shell's own command path, so `calc`, `set x=1` and
+ * `hello` all mean exactly what they mean at the prompt - this box is not a
+ * second command language.
+ */
+
+#define RUN_W       420
+#define RUN_H       148
+#define RUN_TEXT_MAX 60
+
+static int run_open, prev_run_open, run_dirty;
+static char run_text[RUN_TEXT_MAX];
+static int run_len;
+
+static void run_rect(int W, int H, int *x, int *y)
+{
+    *x = (W - RUN_W) / 2;
+    *y = (H - TASKBAR_H - RUN_H) / 2;
+    if (*x < 0) *x = 0;
+    if (*y < 0) *y = 0;
+}
+
+static void run_close(void)
+{
+    if (!run_open)
+        return;
+    run_open = 0;
+    run_dirty = 0;
+    klog("wm: run dialog closed");
+}
+
+static void run_open_box(void)
+{
+    if (menu_open) {
+        menu_open = 0;
+        anim_menu_start = 0;
+        klog("wm: start menu closed");
+    }
+    cal_close_panel();
+    ctx_close();
+
+    run_open = 1;
+    run_len = 0;
+    run_text[0] = '\0';
+    run_dirty = 1;
+    klog("wm: run dialog opened");
+}
+
+static void draw_run(int W, int H)
+{
+    int x, y;
+    run_rect(W, H, &x, &y);
+
+    gfx_blend_rect(x + 8, y + 10, RUN_W, RUN_H, C_BLACK, A_SHADOW);
+    gfx_round_rect(x, y, RUN_W, RUN_H, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, RUN_W - 2, RUN_H - 2,
+                   WIN_RADIUS - 1, C_BODY);
+
+    gfx_text8(x + 18, y + 14, "EXECUTER", C_INK);
+    gfx_text(x + 18, y + 42, "OUVRIR :", C_MUTED, 1);
+
+    gfx_fill(x + 18, y + 56, RUN_W - 36, 22, C_WHITE);
+    gfx_frame(x + 18, y + 56, RUN_W - 36, 22, C_ACCENT_DEEP);
+    gfx_text(x + 24, y + 60, run_text, C_INK, 1);
+    gfx_fill(x + 24 + gfx_text_width(run_text, 1), y + 60, 2, 10, C_INK);
+
+    gfx_text(x + 18, y + 92, "ENTREE LANCE - ECHAP FERME", C_MUTED, 1);
+    gfx_text(x + 18, y + 110, "UN PROGRAMME DE /BIN OU UNE COMMANDE.", C_MUTED, 1);
+}
+
+int desktop_typing(void)
+{
+    return gfx_ready() && run_open;
+}
+
+int desktop_key_char(int ch)
+{
+    if (!run_open)
+        return 0;
+
+    if (ch == 27) {
+        run_close();
+        return 1;
+    }
+
+    if (ch == '\n') {
+        char line[RUN_TEXT_MAX + 1];
+        int n = 0;
+
+        while (n < run_len && n < RUN_TEXT_MAX)
+            line[n] = run_text[n], n++;
+        line[n] = '\0';
+        run_close();
+        if (n > 0) {
+            serial_write("wm: run '");
+            serial_write(line);
+            serial_write("'\n");
+            shell_exec_line(line);
+        }
+        return 1;
+    }
+
+    if (ch == '\b') {
+        if (run_len > 0) {
+            run_len--;
+            run_text[run_len] = '\0';
+            run_dirty = 1;
+        }
+        return 1;
+    }
+
+    if (ch >= 32 && ch < 127 && run_len < RUN_TEXT_MAX - 1) {
+        run_text[run_len++] = (char)ch;
+        run_text[run_len] = '\0';
+        run_dirty = 1;
+    }
+    return 1;
+}
+
+/* --- closing a window, from wherever the command came -----------------
+ * The title-bar button, Alt+F4 and the window menu all mean the same thing,
+ * so they run the same function. A program window still gives its text slot
+ * back and leaves the process alone: dismissing a window is not a signal. */
+static void close_window(int id)
+{
+    struct window *w = &wins[id];
+
+    dbl_id = -1;
+    if (w->kind == WIN_PROGRAM) {
+        serial_write("wm: program window closed '");
+        serial_write(w->title);
+        serial_write("' pid ");
+        serial_write_dec((uint64_t)w->pid);
+        serial_write("\n");
+        shell_program_close(w->slot);
+        w->slot = -1;
+        w->pid = 0;
+    }
+    w->open = 0; w->min = 0; w->max = 0; w->snap = SNAP_NONE;
+    w->anim_open = 0; w->anim_min = 0;
+    klog("wm: window closed");
 }
 
 /* --- keyboard tiling (Win+arrow, v0.1.71) ------------------------------ */
@@ -1776,7 +2846,11 @@ void desktop_key(int ev)
     case WC_SYS_WIN:
         /* The taskbar button and this key do the same thing on purpose: two
          * ways to the same panel, one code path, so a program added to /bin
-         * appears under both without a second scan. */
+         * appears under both without a second scan. A panel that is already
+         * open is dismissed first: the desktop has room for one flyout at a
+         * time, and two overlapping panels would be a design nobody asked for. */
+        run_close();
+        ctx_close();
         if (menu_open) {
             menu_open = 0;
             anim_menu_start = 0;
@@ -1839,17 +2913,40 @@ void desktop_key(int ev)
         break;
     }
 
+    case WC_SYS_RUN:
+        serial_write("wm: shortcut Win+R\n");
+        if (run_open)
+            run_close();
+        else
+            run_open_box();
+        break;
+
+    case WC_SYS_CLOSE:
+        if (run_open) {
+            serial_write("wm: shortcut Alt+F4 run\n");
+            run_close();
+            break;
+        }
+        if (ctx_open) {
+            serial_write("wm: shortcut Alt+F4 menu\n");
+            ctx_close();
+            break;
+        }
+        {
+            int id = focused();
+            if (id < 0) {
+                klog("wm: alt-f4 with no window");
+                break;
+            }
+            serial_write("wm: shortcut Alt+F4 '");
+            serial_write(wins[id].title);
+            serial_write("'\n");
+            close_window(id);
+        }
+        break;
+
     case WC_SYS_WALLPAPER:
-        wall_style = (wall_style == 1) ? 2 : 1;
-        wall_render(W, H);
-        /* The cache changed, so the frame that follows must recompose all of
-         * it: a damage-only repaint would leave the old picture everywhere the
-         * cursor is not. `painted_once` is the switch the compositor already
-         * uses for "every pixel is new". */
-        painted_once = 0;
-        serial_write("wm: wallpaper style ");
-        serial_write_dec((uint64_t)wall_style);
-        serial_write("\n");
+        cycle_wallpaper(W, H);
         break;
 
     default:
@@ -1859,17 +2956,21 @@ void desktop_key(int ev)
 
 /* --- input ------------------------------------------------------------- */
 
-static int task_button_at(int mx, int my, int H)
+/* -1 = the Start button, 0.. = a window button, -2 = the bar but not a button. */
+static int task_button_at(int mx, int my, int W, int H)
 {
     if (my < H - TASKBAR_H || my >= H)
+        return -2;
+    int x = taskbar_group_x(W);
+    if (mx >= x && mx < x + TB_BTN)
         return -1;
-    int x = TASK_X;
+    x += TB_BTN + TB_GAP;
     for (int id = 0; id < WIN_TOTAL; id++) {
         if (!wins[id].open)
             continue;
-        if (mx >= x && mx < x + TASK_W)
+        if (mx >= x && mx < x + TB_BTN)
             return id;
-        x += TASK_W + TASK_GAP;
+        x += TB_BTN + TB_GAP;
     }
     return -2;               /* on the bar, but not on a button */
 }
@@ -1905,6 +3006,29 @@ static void toggle_show_desktop(void)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
+    /* The Run dialog is modal in the one sense that matters: a click outside
+     * it dismisses it and goes no further, so a half-typed command cannot be
+     * lost to the window that happened to be underneath. */
+    if (run_open) {
+        int rx, ry;
+        run_rect(W, H, &rx, &ry);
+        if (mx < rx || mx >= rx + RUN_W || my < ry || my >= ry + RUN_H)
+            run_close();
+        return;
+    }
+
+    /* A context menu owns the press while it is open, exactly as the start
+     * menu does: a row runs its action, anywhere else dismisses the panel and
+     * stops there. */
+    if (ctx_open) {
+        int row = ctx_row_at(mx, my);
+        if (row >= 0)
+            ctx_act(row, W, H);
+        else
+            ctx_close();
+        return;
+    }
+
     /* The calendar is a flyout with the same rule as the menu: while it is
      * open it owns the press. A click outside dismisses it and goes no further,
      * which is what makes clicking away safe. A click on the tray clock is the
@@ -1921,7 +3045,7 @@ static void handle_press(int mx, int my, int W, int H)
      * dismisses a menu does not fall through to whatever is underneath it,
      * which is what makes a menu safe to click away from. */
     if (menu_open) {
-        int row = menu_row_at(mx, my, H);
+        int row = menu_row_at(mx, my, W, H);
         if (row == -2) {
             menu_open = 0;
             anim_menu_start = 0;        /* closing is instant, by design */
@@ -1975,7 +3099,8 @@ static void handle_press(int mx, int my, int W, int H)
             cal_open_panel();
             return;
         }
-        if (mx >= START_X && mx < START_X + START_W) {
+        int id = task_button_at(mx, my, W, H);
+        if (id == -1) {
             /* Scanned on the way in, not cached from boot: the menu is the
              * archive as it is now, so a program added to the initrd appears
              * in the panel without anything here changing. */
@@ -1989,7 +3114,6 @@ static void handle_press(int mx, int my, int W, int H)
             klog("wm: start menu opened, %d programs", menu_count);
             return;
         }
-        int id = task_button_at(mx, my, H);
         if (id < 0)
             return;
         if (wins[id].min) {
@@ -2021,6 +3145,24 @@ static void handle_press(int mx, int my, int W, int H)
             my < w->y || my >= w->y + TITLE_H)
             continue;
 
+        /* A title strip only owns the press if nothing in front of it covers
+         * that pixel. Without this, the title loop runs before the body loop
+         * and a background window's caption steals clicks that visibly land
+         * on the body of the window in front - which is also how a click near
+         * a lower window's title started dragging the wrong one. */
+        int covered = 0;
+        for (int j = i + 1; j < WIN_TOTAL; j++) {
+            struct window *t = &wins[order[j]];
+            if (t->open && !t->min &&
+                mx >= t->x && mx < t->x + t->w &&
+                my >= t->y && my < t->y + t->h) {
+                covered = 1;
+                break;
+            }
+        }
+        if (covered)
+            continue;
+
         raise_window(id);
         /* The thin strip at the very top of the title bar resizes the window's
          * height (or a top corner, adding the horizontal bit). It sits above
@@ -2038,25 +3180,7 @@ static void handle_press(int mx, int my, int W, int H)
         }
         switch (title_button_at(w, mx, my)) {
         case BTN_CLOSE:
-            dbl_id = -1;              /* a closed window cannot be clicked again */
-            /* A program window is more than a rectangle: closing it frees the
-             * text slot behind it (shell.c) so the six-window pool has room
-             * again, and says which program's window went away. The process is
-             * not touched — dismissing a window is not a signal. Fixed windows
-             * just hide until an icon or the taskbar brings them back. */
-            if (w->kind == WIN_PROGRAM) {
-                serial_write("wm: program window closed '");
-                serial_write(w->title);
-                serial_write("' pid ");
-                serial_write_dec((uint64_t)w->pid);
-                serial_write("\n");
-                shell_program_close(w->slot);
-                w->slot = -1;
-                w->pid = 0;
-            }
-            w->open = 0; w->min = 0; w->max = 0; w->snap = SNAP_NONE;
-            w->anim_open = 0; w->anim_min = 0;
-            klog("wm: window closed");
+            close_window(id);
             return;
         case BTN_MIN:
             /* The slide starts on the click, not on the next frame: the frame
@@ -2148,7 +3272,15 @@ static void handle_press(int mx, int my, int W, int H)
             resize_win = id;
             resize_mask = edge;
             resize_changed = 0;
+            return;
         }
+        /* A click inside the body belongs to the app before it belongs to the
+         * window manager: a tab, a row, a wallpaper tile. Only when the app
+         * says it did not want the press does the plain raise above stand. */
+        if (w->kind == WIN_EXPLORER)
+            explorer_click(w, mx, my);
+        else if (w->kind == WIN_SETTINGS)
+            settings_click(w, mx, my, W, H);
         return;
     }
 
@@ -2160,6 +3292,10 @@ static void handle_press(int mx, int my, int W, int H)
         struct window *w = &wins[icons[i].win];
         w->open = 1;
         w->min = 0;
+        if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
+            serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
+                                                : "wm: settings opened\n");
+        klog("wm: %s opened from icon", icons[i].label);
         w->anim_min = 0;
         w->anim_open = anim_clock();
         w->paint_slide = ANIM_TRAVEL;
@@ -2203,6 +3339,22 @@ static void layout(void)
     wins[WIN_TRASH].task  = "CORBEILLE";
     wins[WIN_TRASH].kind  = WIN_TRASH;
     wins[WIN_TRASH].open  = 0;
+
+    /* The two shell apps. Both start closed: the desktop icon and the taskbar
+     * are how a user opens them, exactly as on the system this one follows. */
+    wins[WIN_EXPLORER].w = 580;  wins[WIN_EXPLORER].h = 380;
+    wins[WIN_EXPLORER].x = 120;  wins[WIN_EXPLORER].y = 84;
+    wins[WIN_EXPLORER].title = "EXPLORATEUR";
+    wins[WIN_EXPLORER].task  = "EXPLORATEUR";
+    wins[WIN_EXPLORER].kind  = WIN_EXPLORER;
+    wins[WIN_EXPLORER].open  = 0;
+
+    wins[WIN_SETTINGS].w = 470;  wins[WIN_SETTINGS].h = 330;
+    wins[WIN_SETTINGS].x = 280;  wins[WIN_SETTINGS].y = 150;
+    wins[WIN_SETTINGS].title = "PARAMETRES";
+    wins[WIN_SETTINGS].task  = "PARAMETRES";
+    wins[WIN_SETTINGS].kind  = WIN_SETTINGS;
+    wins[WIN_SETTINGS].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -2324,6 +3476,7 @@ void desktop_frame(void)
      * sampling the live button would then see it as never having happened. The
      * raw edge stays as a fallback for the first packet after boot. */
     int press = mouse_take_press() || (left && !prev_left);
+    int right_press = mouse_take_right_press();
     prev_left = left;
 
     /* Release closes whichever gesture was live. A resize logs its final
@@ -2398,6 +3551,8 @@ void desktop_frame(void)
 
     if (press)
         handle_press(mx, my, W, H);
+    if (right_press)
+        handle_right_press(mx, my, W, H);
 
     /* After the press, because the click is what starts a menu or a window
      * transition: this frame must already know it is structural. */
@@ -2410,9 +3565,11 @@ void desktop_frame(void)
      * no event asked for the frame, so its full-screen cost can never be
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
-    int structural = press || dragging || resizing || snap_now
+    int structural = press || right_press || dragging || resizing || snap_now
                   || (menu_open != prev_menu_open)
                   || (cal_open != prev_cal_open)
+                  || (run_open != prev_run_open)
+                  || (ctx_open != prev_ctx_open)
                   || sw_open || prev_sw_open
                   || !gfx_has_backbuffer();
     /* Output is partial damage, not structure: a program or the terminal
@@ -2430,7 +3587,7 @@ void desktop_frame(void)
     /* Border under the pointer now that drag/resize/press may have moved a
      * window's edges. Say so only on a change, so hovering a border does not
      * spam the log, and keep the arrow while the start menu covers the click. */
-    int cur_mask = (menu_open || cal_open) ? RS_NONE
+    int cur_mask = (menu_open || cal_open || run_open || ctx_open) ? RS_NONE
                                            : hover_resize_edge(mx, my);
     if (cur_mask != prev_cursor_mask) {
         klog("wm: cursor resize %d", cur_mask);
@@ -2493,6 +3650,18 @@ void desktop_frame(void)
             dmg_add(W, H, wins[WIN_TERM].x, wins[WIN_TERM].y,
                     wins[WIN_TERM].w, wins[WIN_TERM].h);
 
+        /* The Run dialog's field changed: the panel is the damage, not the
+         * screen. It is a small list of pixels per keystroke. */
+        if (run_open && run_dirty) {
+            int rx, ry;
+            run_rect(W, H, &rx, &ry);
+            dmg_add(W, H, rx, ry, RUN_W, RUN_H);
+        }
+        /* A context menu's hover follows the pointer, so while it is open its
+         * own rect is damage on every frame that repaints. */
+        if (ctx_open)
+            dmg_add(W, H, ctx_x, ctx_y, CTX_W, ctx_height());
+
         /* Each program window whose own surface gained output since the last
          * paint. This is the whole point of the release: a running program used
          * to force a full-screen flip, and now it dirties only its window's rect
@@ -2518,7 +3687,7 @@ void desktop_frame(void)
      * used to be, so no trail survives. */
     draw_wallpaper(W, H, phase);
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++)
-        draw_icon(icons[i].label, icons[i].y);
+        draw_icon(icons[i].label, icons[i].win, icons[i].y);
 
     /* The snap ghost goes under the dragged window, so it reads as a place the
      * window would fill rather than as a tint on top of it. */
@@ -2564,7 +3733,11 @@ void desktop_frame(void)
     if (motion)
         menu_paint_slide = menu_slide();
     if (menu_open)
-        draw_menu(H);                  /* above the windows: it asked for them */
+        draw_menu(W, H);               /* above the windows: it asked for them */
+    if (run_open)
+        draw_run(W, H);                /* Win+R, above the windows and panels */
+    if (ctx_open)
+        draw_ctx();                    /* the second button's menu              */
     draw_switcher(W, H);               /* and the switcher above everything */
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
 
@@ -2650,6 +3823,9 @@ void desktop_frame(void)
     prev_my = my;
     prev_menu_open = menu_open;
     prev_cal_open = cal_open;
+    prev_run_open = run_open;
+    prev_ctx_open = ctx_open;
+    run_dirty = 0;
     prev_sw_open = sw_open;
     painted_once = 1;
     wall_painted_phase = phase;

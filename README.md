@@ -12,16 +12,30 @@ buttons and desktop icons](docs/screenshots/desktop.png)
 terminal focused and running `/bin/hello` from the initrd in ring 3.
 Screenshot taken by the test suite itself (`tools/qemu-desktop.py`).*
 
-![WindClone start menu: thirteen program rows read out of /bin in the initrd,
-above the DEMARRER button](docs/screenshots/start-menu.png)
+![WindClone start menu: every program row read out of /bin in the initrd,
+above the centred taskbar](docs/screenshots/start-menu.png)
 
-*The start menu, opened by one click on DEMARRER. Every row is a `/bin`
-entry that the kernel enumerated from the initrd at that moment — clicking
-one starts it, as a process with its own pid and the shell as its parent. The
-test suite clicks a row it found in its own serial log and checks the program
-answered (`tools/qemu-desktop.py menu`), and clicks `/bin/whoami` to check the
-pid the kernel handed out at spawn is the one the program reads back
-(`menuproc`).*
+*The start menu, opened by one click on the Start button. Every row is a
+`/bin` entry that the kernel enumerated from the initrd at that moment —
+clicking one starts it, as a process with its own pid and the shell as its
+parent. The rows are sorted, and the test suite clicks a row it found in its
+own serial log and checks the program answered (`tools/qemu-desktop.py
+menu`), and clicks `/bin/whoami` to check the pid the kernel handed out at
+spawn is the one the program reads back (`menuproc`).*
+
+![WindClone Explorateur: a white window with BIN/ETC/SRC/DOCS/TMP tabs and a
+file list](docs/screenshots/explorer.png)
+
+*Explorateur (v0.1.74): the rows are `vfs_dirent()` entries of the initrd and
+the tmpfs store, sorted by name and paged; a click runs the shell command that
+opens the file.*
+
+![WindClone Parametres: wallpaper tiles, accent dots and an animations
+switch](docs/screenshots/settings.png)
+
+*Parametres: three wallpapers, four accents and the animation switch — each
+one changes live state the compositor reads on the next frame, not a label
+about a setting that does not exist.*
 
 **WindClone** is a hobby operating system project. Nothing is copied from
 Linux or Windows: the kernel is written by us in C (with assembly for the
@@ -1566,6 +1580,86 @@ already had instead of adding a second path to the same state.
    appointment data — a calendar you can read, not one you can write in. The
    time is the same CMOS chip the tray reads, so it is as right as the
    machine's RTC and no more.
+
+76. **Win+R, Alt+F4, a second-button menu and a calculator (v0.1.73)**. Four
+   gestures every user of the desktop this one follows reaches for without being
+   told, and the first three are the desktop finally owning input it did not:
+   the keyboard driver claims two more chords, the mouse driver reports its
+   second button, and the shell exposes one door for a line that did not come
+   from its own line editor.
+
+   **The Run dialog.** Win+R opens a box the desktop owns: the idle loop asks
+   `desktop_typing()` before it offers a byte to a program or the prompt, so the
+   field is a third destination for the keyboard rather than a picture of one.
+   Enter hands the line to `shell_exec_line()`, which saves the prompt's own
+   half-typed line, runs `execute()` — `%VAR%` expansion, IF/FOR, the built-ins,
+   the `/bin` lookup — and puts the prompt back, so `calc`, `set x=1` and
+   `hello` mean at the box exactly what they mean at the prompt. Escape closes
+   it, Backspace edits, and the panel is damaged per keystroke instead of
+   flipping the screen. The line is capped at the prompt's 61 columns and is
+   not added to history: it is a dialog, not the prompt.
+
+   **Alt+F4** rides the same close path as the title bar's red button:
+   `close_window()` is now one function, so the button, the shortcut and the
+   window menu cannot disagree about what closing means. On a program window it
+   still gives the text slot back and leaves the process alone; on the Run
+   dialog or a context menu it dismisses the panel, which is what the key means
+   when the focused thing is not a window.
+
+   **The right button** is latched by the mouse driver the way the left one is,
+   so a quick click cannot fall between two frames. On empty desktop it opens
+   RAFRAICHIR, CHANGER LE FOND, AFFICHER LE BUREAU and A PROPOS; on a title bar
+   it opens the window menu (AGRANDIR/RESTAURER, REDUIRE, FERMER). Both are one
+   panel with one hit test, clamped inside the work area so the last row is
+   never under the taskbar, and a click outside dismisses it and stops there.
+
+   **`/bin/calc`** is the new program the box exists to launch: a keypad, its
+   own window, and integer arithmetic done in ring 3 with no new syscall. It
+   reads fd 0 — the keyboard claim — repaints with `\f`, prints
+   `calc: 2 + 3 = 5` on the serial transcript, and refuses division by zero by
+   name instead of inventing a number. The `runbox` scenario proves the chain
+   from the other side: QMP sends Win+R, the test types `calc` and `2+3=`, and
+   the kernel's transcript must carry the program launch, the calculator's own
+   answer, the Alt+F4 close line and the desktop menu's refresh — four layers,
+   one run. The honest scope: the Run box has no history, browse button or
+   completion; the context menus are those rows and no per-program menus; and
+   the calculator is integers only, because this kernel has no FPU state for
+   ring 3 — a decimal point would be a promise the CPU cannot keep here.
+
+77. **A light Windows 11 shell: Explorer, Parametres, centred bar (v0.1.74)**.
+   The release the screenshots were asking for. Chrome, menu, flyouts and
+   dialogs move from the charcoal palette to the light one; the taskbar group is
+   centred with drawn icons and a running indicator; the caption buttons are
+   invisible until hovered, the way v11 does it; console windows keep a dark
+   caption and body. Icons are still drawn, never copied: a monitor, a folder,
+   three sliders, a bin and a terminal, each a handful of rectangles scaled to
+   the tile that asks for them.
+
+   **Explorateur** is a real window over the VFS: BIN / ETC / SRC / DOCS / TMP
+   tabs are prefixes, the rows are `vfs_dirent()` entries sorted by name and
+   paged twelve at a time, and clicking a row runs the shell command a person
+   would type (`view /docs/lisez-moi.txt`, `imgview /src/logo.bmp`,
+   `unzip /src/sample.zip /tmp`). New test files live in `rootfs/docs/` and
+   `rootfs/etc/reglages.ini`, so the window lists real names and real sizes.
+
+   **Parametres** changes live state: three wallpaper tiles call the same
+   `wall_set()` Ctrl+Alt+W calls (bloom, aurore, nuit), four accent dots rewrite
+   the runtime palette every window reads, and the animations switch is the idle
+   loop's own redraw condition — off means the slide functions answer zero. The
+   `shellui` scenario opens both from the desktop icons, opens a DOCS row and
+   requires those three log lines; `uishot` produces the four captures.
+
+   **Fixed with it:** a background window's title strip could steal a click
+   that visibly landed on the body of the window in front (the title pass ran
+   before the body pass), and a resized program's text could draw outside its
+   window. Title hit-testing now skips any point covered by a higher window, and
+   every window body is clipped to its own rectangle.
+
+   The honest scope: Explorer has no rename/delete/new-folder, no address bar
+   editing and no drag and drop; Parametres is appearance only (no accounts,
+   network, updates or device pages); the wallpaper is an original bloom-style
+   drawing, not the Microsoft image; the accent has four choices and no custom
+   colour picker.
 
 A ring-3 exception prints the CPU's full register dump (rip/cs/rflags + all
 GPRs, and CR2 for a page fault) and then ends *that program* with a negative

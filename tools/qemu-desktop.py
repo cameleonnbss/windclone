@@ -267,6 +267,20 @@ QMP = os.environ.get("WM_QMP", "/tmp/wc-wmqmp")
 # spelling the initrd carries, because mkinitrd.sh tars rootfs/ as it finds it.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+
+def user_programs():
+    """The Makefile's USER_BINS list: the oracle for how many /bin entries the
+    start menu must show. Deriving it here instead of writing the number down
+    is what stops a new program from turning a green suite red for a reason
+    that is not a bug - v0.1.73 added /bin/calc and the menu's own row count
+    moved with it."""
+    with open(os.path.join(ROOT, "Makefile")) as fh:
+        for line in fh:
+            if line.startswith("USER_BINS :="):
+                return [p[len("build/"):]
+                        for p in line.split(":=", 1)[1].split()]
+    raise SystemExit("the Makefile has no USER_BINS list")
+
 # Geometry as layout() computes it for the Limine mode QEMU gives us; the
 # real size is read back from the serial banner and everything recomputed.
 STATUS_W, STATUS_H = 400, 300
@@ -331,6 +345,9 @@ RESIZE_EDGE, MIN_W, MIN_H = 5, 200, 120
 # send-key holds down together.
 KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           "_": "shift-minus", "=": "equal", "%": "shift-5", "^": "shift-6",
+          # v0.1.73: the calculator's two shifted operators. QMP holds shift
+          # over the key's own make code, the same channel the caret uses.
+          "+": "shift-equal", "*": "shift-8",
           "@": "shift-2", ";": "semicolon", ":": "shift-semicolon",
           ",": "comma", "~": "shift-grave_accent",
           # cmd's FOR item list is spelled IN (a b), and the storage path of a
@@ -576,6 +593,15 @@ class Qmp:
         keys = [{"type": "qcode", "data": part} for part in spec.split("-")]
         self.cmd("send-key", keys=keys)
 
+    def button(self, name, down):
+        """One mouse button, through the QMP input path. The human monitor's
+        `mouse_button` is a bitmask that newer QEMUs no longer pass through to
+        the PS/2 packet for every value; `input-send-event` names the button
+        and the state, so the guest receives a real right-button packet."""
+        self.cmd("input-send-event",
+                 events=[{"type": "btn",
+                          "data": {"down": bool(down), "button": name}}])
+
     def close(self):
         try:
             self.s.close()
@@ -617,6 +643,18 @@ class Monitor:
         self.cmd("mouse_button 1")
         time.sleep(0.25)
         self.cmd("mouse_button 0")
+        time.sleep(0.25)
+
+    def right_click(self, x, y):
+        """The context-menu button, pressed and released through QMP's named
+        button event: the guest's PS/2 driver gets a real right-button packet,
+        which is what the mouse driver latches and the desktop answers."""
+        if self.qmp is None:
+            raise SystemExit("a right click needs the QMP channel")
+        self.move_to(x, y)
+        self.qmp.button("right", True)
+        time.sleep(0.2)
+        self.qmp.button("right", False)
         time.sleep(0.25)
 
     def double_click(self, x, y):
@@ -707,10 +745,61 @@ def title_button(rect, which):
     return bx + BTN_W // 2, y + BTN_DY + BTN_H // 2
 
 
+TB_BTN, TB_GAP = 44, 2
+
+
+def screen_w():
+    """Width from the kernel's own compositor banner (1024 if boot failed)."""
+    try:
+        for m in re.finditer(r"gfx: desktop composited (\d+)x(\d+)", read_log()):
+            return int(m.group(1))
+    except OSError:
+        pass
+    return 1024
+
+
+def menu_x():
+    """Left edge of the centred Start menu at this width."""
+    return max(8, (screen_w() - MENU_W) // 2)
+
+
+def start_button_x():
+    """Centre x of the Start button, read from the kernel's own line.
+
+    v0.1.74 centres the taskbar group, so the button moves by half a button
+    whenever a window opens. The kernel logs the group's x on every change;
+    the last such line is where the button is now. The fallback is the boot
+    layout (status + terminal open) so a boot log without the line still runs.
+    """
+    x = max(8, (screen_w() - (TB_BTN * 3 + TB_GAP * 2)) // 2)
+    try:
+        for m in re.finditer(r"wm: start x (\d+)", read_log()):
+            x = int(m.group(1))
+    except OSError:
+        pass
+    return x + TB_BTN // 2
+
+
+def screen_h():
+    try:
+        for m in re.finditer(r"gfx: desktop composited (\d+)x(\d+)", read_log()):
+            return int(m.group(2))
+    except OSError:
+        pass
+    return 768
+
+
+def start_button():
+    return start_button_x(), screen_h() - TASKBAR_H + 22
+
+
 def task_button_x(slot, count):
     """Centre x of the `slot`-th taskbar button; buttons follow wins[] order
-    for every window that is open, so the terminal is not the first one."""
-    return TASK_X + slot * (TASK_W + TASK_GAP) + TASK_W // 2
+    for every window that is open, so the terminal is not the first one. The
+    group is centred and the Start button is its first member."""
+    group = TB_BTN * (count + 1) + TB_GAP * count
+    x = max(8, (screen_w() - group) // 2)
+    return x + (TB_BTN + TB_GAP) * (slot + 1) + TB_BTN // 2
 
 
 def wait_serial(pattern, timeout=25.0):
@@ -882,14 +971,90 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "close":
         mon.click(*title_button(status, 2))                     # close status
         mon.click(ICON_X + ICON_W // 2, 28 + 30)                # ORDINATEUR icon
+    elif sc == "runbox":
+        # v0.1.73: the four gestures that make the desktop feel like the one
+        # it copies. Win+R opens a box the *desktop* owns; the command it
+        # carries goes through the shell's own execute() path, so `calc` is a
+        # real /bin program with a real window. The calculator then types on
+        # its own keyboard claim, Alt+F4 closes its window from the title's
+        # shared close path, and a right click on the empty strip above every
+        # window opens the desktop menu, whose RAFRAICHIR row must log the
+        # forced repaint.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
+        mon.type_text("calc\n")
+        wait_serial(r"wm: run 'calc'")
+        wait_serial(r"shell: running 'calc' from the prompt")
+        wait_serial(r"calc: ready")
+        mon.type_text("2+3=")
+        mon.key("ret")
+        wait_serial(r"calc: 2 \+ 3 = 5")
+        mon.key("alt-f4")
+        wait_serial(r"wm: shortcut Alt\+F4 'calc'")
+        mon.right_click(W // 2, 24)
+        wait_serial(r"wm: context menu desktop")
+        mark = len(read_log())
+        mon.click(W // 2 + 40, 24 + 4 + 11)
+        wait_serial_after(mark, r"wm: desktop refreshed")
+
+    elif sc == "shellui":
+        # v0.1.74: the two shell windows. Both open from the desktop icon, both
+        # hit-test their own body, and everything they change writes a line to
+        # the same serial log the rest of the desktop uses - so "the Explorer
+        # lists real files" and "the wallpaper really switched" are claims the
+        # kernel made, not pixels a screenshot happened to catch.
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)      # EXPLORATEUR icon
+        wait_serial(r"wm: explorer opened")
+
+        # DOCS is the fourth tab; the first row's name comes from the VFS, so
+        # the exec line proves the list is files and not five drawn labels.
+        mon.click(120 + 14 + 3 * 56 + 26, 84 + TITLE_H + 36)
+        wait_serial(r"wm: explorer tab DOCS")
+        mon.click(200, 84 + TITLE_H + 92)
+        wait_serial(r"wm: explorer exec view /docs/")
+
+        mon.click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES icon
+        wait_serial(r"wm: settings opened")
+
+        # Wallpaper tile 2, accent dot 3, animations off. Three different
+        # pieces of live state behind one window, each with its own log line.
+        mon.click(280 + 22 + 132 + 60, 150 + TITLE_H + 76 + 30)
+        wait_serial(r"wm: wallpaper style 2")
+        mon.click(280 + 30 + 2 * 32, 150 + TITLE_H + 76 + 62 + 28 + 20)
+        wait_serial(r"wm: accent 3")
+        mon.click(280 + 470 - 46, 150 + TITLE_H + 76 + 62 + 28 + 52)
+        wait_serial(r"wm: animations off")
+
+    elif sc == "uishot":
+        # A visual review, not an assertion: the desktop, the Explorer, the
+        # settings panel and the centred menu, each settled before the dump.
+        mon.shot("/tmp/wc-ui-desktop.png")
+        # Hide the windows: the wallpaper is the claim under review, and at
+        # 1024x768 the two boot windows cover its middle.
+        mon.qmp.chord("meta_l-d")
+        wait_serial(r"wm: show desktop")
+        time.sleep(0.6)          # let the minimise fade finish before the dump
+        mon.shot("/tmp/wc-ui-wall.png")
+        mon.qmp.chord("meta_l-d")
+        wait_serial(r"wm: windows restored")
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.shot("/tmp/wc-ui-explorer.png")
+        mon.click(ICON_X + ICON_W // 2, 188 + 30)
+        wait_serial(r"wm: settings opened")
+        mon.shot("/tmp/wc-ui-settings.png")
+        mon.click(*start_button())
+        wait_serial(r"wm: start menu opened")
+        mon.shot("/tmp/wc-ui-menu.png")
+
     elif sc == "start":
-        btn = (START_X + START_W // 2, H - TASKBAR_H + 22)
+        btn = start_button()
         mon.click(*btn)                                  # open the menu
         action = menu_row_y(H, menu_layout(H)[1])        # the action row
-        mon.click(MENU_X + MENU_W // 2, action)          # AFFICHER LE BUREAU
+        mon.click(menu_x() + MENU_W // 2, action)        # AFFICHER LE BUREAU
         mon.click(*btn)                                  # open it again
-        mon.click(MENU_X + MENU_W // 2, action)          # ...and back
-        mon.click(*btn)                                  # open a third time
+        mon.click(menu_x() + MENU_W // 2, action)        # ...and back
+        mon.click(*start_button())                       # open a third time
         mon.click(W - 60, 30)                            # click the empty
                                                          # desktop to dismiss
     elif sc == "transitions":
@@ -911,7 +1076,7 @@ def scenario_actions(sc, mon, W, H):
         mon.shot(before)
 
         mark = len(read_log())
-        mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
+        mon.click(*start_button())
         mark, m = wait_serial_after(mark, r"wm: anim menu start tick (\d+)")
         menu_start = int(m.group(1))
         mark, m = wait_serial_after(mark, r"wm: anim menu done tick (\d+)")
@@ -925,7 +1090,7 @@ def scenario_actions(sc, mon, W, H):
 
         idx = int(wait_serial(r"wm: menu row (\d+) hello\n").group(1))
         click_mark = len(read_log())
-        mon.click(MENU_X + MENU_W // 2, menu_row_y(H, idx))
+        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
         mark, m = wait_serial_after(click_mark,
                                     r"wm: anim open (\d+) start tick (\d+)")
         pid, open_start = int(m.group(1)), int(m.group(2))
@@ -1167,16 +1332,16 @@ def scenario_actions(sc, mon, W, H):
         pipe("echo after", r"shell: running 'echo' from the prompt")
 
     elif sc == "menu":
-        mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
+        mon.click(*start_button())
         # Which row is /bin/hello? The kernel says, one line per program:
         #     wm: menu row 3 hello
         # Reading the index out of the log is what makes this a test of the
         # launcher and not a test of a coordinate the test guessed.
         idx = int(wait_serial(r"wm: menu row (\d+) hello\n").group(1))
-        mon.click(MENU_X + MENU_W // 2, menu_row_y(H, idx))
+        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
         time.sleep(1.0)
     elif sc == "menushot":
-        mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
+        mon.click(*start_button())
         wait_serial(r"wm: start menu opened")   # the panel is up before the
         time.sleep(0.5)                          # screenshot is taken
     elif sc == "switch":
@@ -1224,8 +1389,15 @@ def scenario_actions(sc, mon, W, H):
 
         mark = len(read_log())
         mon.key("meta_l")
-        wait_serial_after(mark, r"wm: start menu opened, 33 programs")
-        wait_serial_after(mark, r"wm: menu rows 33, hidden 0")
+        want = len(user_programs())
+        _, m = wait_serial_after(
+            mark, r"wm: start menu opened, (\d+) programs")
+        if int(m.group(1)) != want:
+            raise SystemExit("the menu opened with %s programs, but the "
+                             "Makefile lists %d" % (m.group(1), want))
+        # menu_scan() writes its rows line before the opened line, so this
+        # search starts at the pre-key mark rather than after the first match.
+        wait_serial_after(mark, r"wm: menu rows %d, hidden 0" % want)
         mon.shot(after)
         try:
             da = open(before, "rb").read()
@@ -1448,9 +1620,9 @@ def scenario_actions(sc, mon, W, H):
         # prints the pid the kernel gave it, so the two lines can be tied
         # together from the log. This is the mouse's version of the claim the
         # keyboard test makes, and it is the one thing a screenshot cannot show.
-        mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
+        mon.click(*start_button())
         idx = int(wait_serial(r"wm: menu row (\d+) whoami\n").group(1))
-        mon.click(MENU_X + MENU_W // 2, menu_row_y(H, idx))
+        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
         m = wait_serial(r"proc: spawned /bin/whoami as pid (\d+)")
         pid = m.group(1)
         wait_serial(r"\[whoami\] pid %s\n" % pid)
@@ -1464,9 +1636,9 @@ def scenario_actions(sc, mon, W, H):
         # over while the program worked. Row index from the menu's own log line,
         # pid from the spawn line: nothing here is hardcoded, and the ordering
         # check stays order-free like the keyboard one further up the suite.
-        mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
+        mon.click(*start_button())
         idx = int(wait_serial(r"wm: menu row (\d+) hold\n").group(1))
-        mon.click(MENU_X + MENU_W // 2, menu_row_y(H, idx))
+        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
         pid = wait_serial(r"proc: spawned /bin/hold as pid (\d+)").group(1)
         # honest async launch: started, pid P, still running — no exit code yet
         wait_serial(r"shell: hold started, pid %s \(running\)\n" % pid)
@@ -1505,9 +1677,9 @@ def scenario_actions(sc, mon, W, H):
         # absent until we click it, and present after. Geometry comes from the
         # kernel's own cascade, not a guessed coordinate: the first program
         # window sits at (150,56), PROG_W wide, close packed against its corner.
-        mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
+        mon.click(*start_button())
         idx = int(wait_serial(r"wm: menu row (\d+) hold\n").group(1))
-        mon.click(MENU_X + MENU_W // 2, menu_row_y(H, idx))
+        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
         pid = wait_serial(r"proc: spawned /bin/hold as pid (\d+)").group(1)
         wait_serial(r"wm: program window opened 'hold' pid %s\n" % pid)
         wait_serial(r"wm: routed output pid %s\n" % pid)
@@ -1618,9 +1790,9 @@ def scenario_actions(sc, mon, W, H):
         if wait_quiet() is None:
             raise SystemExit("the desktop never went quiet - something repaints with no input")
         # launch /bin/hold from the menu (the launch click is a full flip - fine)
-        mon.click(START_X + START_W // 2, H - TASKBAR_H + 22)
+        mon.click(*start_button())
         idx = int(wait_serial(r"wm: menu row (\d+) hold\n").group(1))
-        mon.click(MENU_X + MENU_W // 2, menu_row_y(H, idx))
+        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
         pid = wait_serial(r"proc: spawned /bin/hold as pid (\d+)").group(1)
         wait_serial(r"\[hold\] round 2 pid %s\n" % pid)   # a between-rounds gap exists
         deadline = time.time() + 20
@@ -5665,6 +5837,22 @@ MARKERS = {
     "close":     ["wm: window closed", "wm: window opened from icon"],
     "start":     ["wm: start menu opened", "wm: show desktop",
                   "wm: windows restored", "wm: start menu closed"],
+    # v0.1.73: Win+R -> calc -> 2+3=5, Alt+F4, and the desktop context menu
+    "runbox":    ["wm: run dialog opened", "wm: run 'calc'",
+                  "shell: running 'calc' from the prompt", "calc: 2 + 3 = 5",
+                  "wm: shortcut Alt+F4 'calc'", "wm: context menu desktop",
+                  "wm: desktop refreshed"],
+    # v0.1.74: Explorer and Parametres, from the desktop icons to the state
+    # changes they own. The row command is read from the VFS, not asserted:
+    # the marker only says a real /docs name reached the shell.
+    "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",
+                  "wm: explorer exec view /docs/", "wm: settings opened",
+                  "wm: wallpaper style 2", "wm: accent 3",
+                  "wm: animations off"],
+    # the dumps are looked at, not asserted; these lines prove the screens
+    # they show were reached through the normal click path.
+    "uishot":    ["wm: explorer opened", "wm: settings opened",
+                  "wm: start menu opened"],
     # a click on a row the kernel listed itself: the name reaches the log
     # twice, once as the menu's content and once as a program that ran
     "menu":      ["wm: menu row", "shell: launched 'hello' from the start menu",

@@ -29,8 +29,14 @@ int  mouse_take_dirty(void);
  * Latched here so a click is never dropped. 1 = a press happened, 0 = none. */
 int  mouse_take_press(void);
 
+/* The same latched edge for the right button, which opens a context menu.
+ * Kept separate from the left edge so a right-click can never start a drag or
+ * a resize, and so the desktop can tell the two gestures apart by source. */
+int  mouse_take_right_press(void);
+
 int  mouse_x(void);
 int  mouse_y(void);
 int  mouse_left(void);      /* left button currently down */
+int  mouse_right(void);     /* right button currently down */
 
 #endif
