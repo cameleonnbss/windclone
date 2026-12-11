@@ -1672,6 +1672,25 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         most three DLLs with three function names each are printed (the totals
         count all of them). `file` is a built-in because the start menu is at
         its 32-row ceiling.
+- [x] **the double-click and Win+D (v0.1.70).** Two gestures a Windows user
+      already has, each reusing the state machine it belongs to rather than a
+      second path to the same result.
+      - **Double-click the title bar** to maximise, and again to restore. Same
+        window, four pixels of slop, 600 ms - close to Windows' 500 ms default.
+        The first press still arms a drag, but a click that does not move changes
+        nothing, so the second press is recognised without undoing a drag. The
+        kernel logs the direction and the exact rect, so a test can compare
+        maximised (work area) and restored (the original window) to its own
+        geometry.
+      - **Win+D toggles the desktop** through the same `toggle_show_desktop()`
+        the start menu's action row uses. The `d` is consumed like Alt+Tab's Tab,
+        and a `win_chord` flag suppresses the Win release behind it, so the
+        shortcut never also opens the start menu.
+      - **The evidence is two scenarios.** `dblclick` requires both directions
+        and both rects, then clicks a title bar once and requires the count to
+        stay two; `windesk` requires show/restore in order, zero
+        start-menu-opened lines, and a prompt that still runs `echo ok` - a
+        leaked `d` would dispatch `decho` instead.
 - [x] **the desktop learns the shortcuts every user knows (v0.1.69).**
       Alt+Tab, the Windows key, a second wallpaper, snap previews and a
       minimise that slides instead of blinking out. They shared one missing

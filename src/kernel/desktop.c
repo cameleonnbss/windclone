@@ -98,6 +98,12 @@
 #define MIN_W       200        /* floors: keep console/program text usable */
 #define MIN_H       120
 #define SNAP_MARGIN 24         /* drag the title this close to an edge to snap */
+/* A double-click is two presses on the same title bar, close in time and in
+ * place. 60 ticks is 600 ms - Windows' default is 500 ms and a person with a
+ * slow hand can raise it, so the small extra room is deliberate. Four pixels
+ * of slop is the same tolerance the desktop this one copies uses. */
+#define DBL_CLICK_TICKS 60
+#define DBL_SLOP        4
 
 /* Transitions, measured in PIT ticks (100 Hz). Short enough not to delay a
  * click, long enough to read as motion; the wallpaper's own drift is separate
@@ -154,6 +160,17 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
 static int dragging, grab_dx, grab_dy, drag_win;
 static int resizing, resize_win, resize_mask, resize_changed;
 static int prev_left;
+/* The last title-bar press, kept only to recognise the second press of a
+ * double-click: which window, which tick, and where. -1 means no candidate,
+ * and a click that is not a double-click always replaces it, so a slow second
+ * click starts a fresh pair instead of completing an old one. */
+static int dbl_id = -1;
+static uint64_t dbl_tick;
+static int dbl_x, dbl_y;
+
+/* Defined with the input code below; the system-key handler lives above it and
+ * Win+D is the same action as the start menu's "show desktop" row. */
+static void toggle_show_desktop(void);
 /* Which snap zone the drag preview is showing, 0 for none. Only a change is
  * logged, so a drag along an edge says it once instead of once per mouse
  * packet - and the release that snaps is still the existing `wm: snapped`
@@ -1467,6 +1484,14 @@ void desktop_key(int ev)
         klog("wm: start menu opened, %d programs", menu_count);
         break;
 
+    case WC_SYS_DESKTOP:
+        /* Win+D: the same action row the start menu offers, reached from the
+         * keyboard. One function, so the two entry points cannot disagree
+         * about what "show desktop" means or which windows come back. */
+        serial_write("wm: shortcut Win+D\n");
+        toggle_show_desktop();
+        break;
+
     case WC_SYS_WALLPAPER:
         wall_style = (wall_style == 1) ? 2 : 1;
         wall_render(W, H);
@@ -1644,6 +1669,7 @@ static void handle_press(int mx, int my, int W, int H)
         }
         switch (title_button_at(w, mx, my)) {
         case BTN_CLOSE:
+            dbl_id = -1;              /* a closed window cannot be clicked again */
             /* A program window is more than a rectangle: closing it frees the
              * text slot behind it (shell.c) so the six-window pool has room
              * again, and says which program's window went away. The process is
@@ -1678,6 +1704,43 @@ static void handle_press(int mx, int my, int W, int H)
         default:
             break;
         }
+        /* Double-click the title bar: maximise a floating window, restore a
+         * maximised one - the gesture every Windows user brings with them. A
+         * second press inside the double-click time and within a few pixels of
+         * the first counts; the first press has already armed a drag, and a
+         * click that does not move never changes geometry, so nothing has to be
+         * undone. The branch returns before the drag arms again, which is what
+         * stops the restoring click from also grabbing the restored window. */
+        uint64_t click_tick = anim_clock();
+        if (dbl_id == id && click_tick - dbl_tick <= DBL_CLICK_TICKS &&
+            mx >= dbl_x - DBL_SLOP && mx <= dbl_x + DBL_SLOP &&
+            my >= dbl_y - DBL_SLOP && my <= dbl_y + DBL_SLOP) {
+            int was_max = w->max;
+            dbl_id = -1;
+            set_maximised(w, !was_max, W, H);
+            serial_write("wm: title double-click ");
+            serial_write(was_max ? "restored" : "maximised");
+            serial_write(" '");
+            serial_write(w->title);
+            serial_write("'\n");
+            /* The rect is the claim a test can compare to its own geometry:
+             * the maximise fills the work area, the restore gives the exact
+             * window back. Without it a log reader only knows a flag moved. */
+            serial_write("wm: title rect ");
+            serial_write_dec((uint64_t)w->x);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->y);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->w);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->h);
+            serial_write("\n");
+            return;
+        }
+        dbl_id = id;
+        dbl_tick = click_tick;
+        dbl_x = mx;
+        dbl_y = my;
         if (w->max)
             return;                     /* a maximised window does not drag */
         /* Remember where to restore if this drag ends in a snap — but keep the

@@ -2,8 +2,9 @@
  *
  * desktop_frame() paints one full frame — wallpaper, icons, windows,
  * taskbar, cursor — and applies whatever the mouse did since the last one:
- * click to focus, drag by the title bar, minimise / maximise / close from
- * the title-bar buttons, restore from the taskbar, reopen from an icon.
+ * click to focus, drag by the title bar, double-click the title bar to
+ * maximise or restore, minimise / maximise / close from the title-bar
+ * buttons, restore from the taskbar, reopen from an icon.
  * Called after boot and whenever the keyboard or the mouse has something.
  *
  * Does nothing when there is no framebuffer (BIOS text-mode fallback).
@@ -42,7 +43,8 @@ int desktop_key_pid(void);
 
 /* One system key, as the keyboard driver spells it (WC_SYS_* in keyboard.h):
  * Alt+Tab steps the window switcher, releasing Alt commits the choice, the
- * Windows key toggles the start menu, Ctrl+Alt+W cycles the wallpaper. Called
+ * Windows key toggles the start menu, Win+D shows or restores the desktop,
+ * Ctrl+Alt+W cycles the wallpaper. Called
  * from the idle loop with the desktop up; a no-op without a framebuffer, where
  * there is no window to switch to and no panel to open. */
 void desktop_key(int ev);

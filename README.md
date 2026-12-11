@@ -1471,6 +1471,37 @@ On boot the kernel:
    `wm: snap preview 1` while the button is still down, `0` when the drag leaves
    the edge, and `1` again before the release that tiles the window.
 
+73. **Two more habits: the double-click and Win+D (v0.1.70)**. Both are gestures
+   a user already has in their hands, and both reuse the code the desktop
+already had instead of adding a second path to the same state.
+
+   Double-clicking a title bar maximises a floating window and restores a
+   maximised one. The press has to land on the same window, within four pixels
+   and inside 600 ticks (600 ms), which is close to the 500 ms Windows ships
+   and leaves room for a slow hand. The first press still arms a drag, and a
+   click that does not move changes no geometry, so recognising the second
+   press costs no state to undo. The branch returns before the drag arms again,
+   which is what stops the restoring click from grabbing the window it just put
+   back.
+
+   Win+D hides every open window, and a second Win+D brings them back. It calls
+   the same `toggle_show_desktop()` the start menu's action row calls, so the
+   two entry points cannot disagree about which windows come back. The letter is
+   consumed while Win is held - it never reaches a command line or a program's
+   `read()` - and a `win_chord` flag tells the Win release that follows to stay
+   silent, so one gesture never opens the start menu as a side effect.
+
+   The evidence is two scenarios. `dblclick` double-clicks the terminal title
+   bar, requires `wm: title double-click maximised` and the rect `0,0,W,work`,
+   then double-clicks the maximised title at the top of the screen and requires
+   the exact original rect back; a single click on another title bar afterwards
+   must leave the double-click count at two. `windesk` sends the real
+   `meta_l-d` chord twice, requires `wm: show desktop` then
+   `wm: windows restored`, requires the start-menu-opened line to appear zero
+   times across both releases, and then types `echo ok` at the prompt - a leaked
+   `d` would make the shell run `decho`, so the launch line is the proof the
+   chord consumed its letter.
+
 A ring-3 exception prints the CPU's full register dump (rip/cs/rflags + all
 GPRs, and CR2 for a page fault) and then ends *that program* with a negative
 exit code; a ring-0 exception prints the same dump and halts, because a broken

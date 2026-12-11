@@ -615,6 +615,24 @@ class Monitor:
         self.cmd("mouse_button 0")
         time.sleep(0.25)
 
+    def double_click(self, x, y):
+        """Two presses close in time and place, the way a person does it.
+
+        monitor commands each cost a round trip, so the four sleeps are short
+        on purpose: the kernel's window is 600 ms and the gap between the two
+        presses here is roughly a third of a second.
+        """
+        self.move_to(x, y)
+        time.sleep(0.15)
+        self.cmd("mouse_button 1")
+        time.sleep(0.06)
+        self.cmd("mouse_button 0")
+        time.sleep(0.06)
+        self.cmd("mouse_button 1")
+        time.sleep(0.06)
+        self.cmd("mouse_button 0")
+        time.sleep(0.25)
+
     def drag(self, x0, y0, dx, dy):
         self.move_to(x0, y0)
         self.cmd("mouse_button 1")
@@ -1237,6 +1255,69 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.key("ctrl-alt-w")
         wait_serial_after(mark, r"wm: wallpaper style 1")
+    elif sc == "dblclick":
+        # v0.1.70: the title-bar gesture every Windows user brings with them.
+        # The terminal is front at boot, so the first double-click needs no
+        # raising click that would count as the first press of the pair. The
+        # kernel writes the rect it chose, and the test compares it to the
+        # geometry it computed from the banner: maximising fills the work area,
+        # restoring gives the *exact* window back, not an approximation.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        work = H - TASKBAR_H
+
+        mark = len(read_log())
+        mon.double_click(tx + 80, ty + TITLE_H // 2)
+        wait_serial_after(mark, r"wm: title double-click maximised "
+                                r"'INVITE DE COMMANDES'\n")
+        wait_serial_after(mark, r"wm: title rect 0,0,%d,%d\n" % (W, work))
+
+        # A maximised window's title bar is at the top of the screen, not where
+        # the floating one was: the second gesture must find it there.
+        mark = len(read_log())
+        mon.double_click(W // 2, TITLE_H // 2)
+        wait_serial_after(mark, r"wm: title double-click restored "
+                                r"'INVITE DE COMMANDES'\n")
+        wait_serial_after(mark, r"wm: title rect %d,%d,%d,%d\n"
+                                % (tx, ty, tw, TERM_H))
+
+        # One click is not a gesture. This press lands on another window (the
+        # status title bar) and the count must stay at the two real ones - a
+        # single click that maximised would be unusable.
+        mon.click(116 + 80, 88 + TITLE_H // 2)
+        time.sleep(0.6)
+        if count_serial(r"wm: title double-click ") != 2:
+            raise SystemExit("the title bar reported %d double-clicks, want 2"
+                             % count_serial(r"wm: title double-click "))
+    elif sc == "windesk":
+        # v0.1.70: Win+D from the keyboard. Three claims, each a line:
+        # the chord shows the desktop, a second chord brings every window
+        # back, and the Win release that ends either chord does *not* open the
+        # start menu - a Win+D that also dropped a panel would be two actions
+        # from one gesture. The last check types at the prompt afterwards:
+        # the 'd' must have been consumed by the chord, not left in the line.
+        if count_serial(r"wm: start menu opened,") != 0:
+            raise SystemExit("the start menu was already open before Win+D")
+
+        mark = len(read_log())
+        mon.key("meta_l-d")
+        wait_serial_after(mark, r"wm: shortcut Win\+D\n")
+        wait_serial_after(mark, r"wm: show desktop\n")
+        time.sleep(0.5)
+        if count_serial(r"wm: start menu opened,") != 0:
+            raise SystemExit("the Win release after Win+D opened the start menu")
+
+        mark = len(read_log())
+        mon.key("meta_l-d")
+        wait_serial_after(mark, r"wm: shortcut Win\+D\n")
+        wait_serial_after(mark, r"wm: windows restored\n")
+        if count_serial(r"wm: start menu opened,") != 0:
+            raise SystemExit("the Win release after the second Win+D opened the "
+                             "start menu")
+
+        mark = len(read_log())
+        mon.type_text("echo ok\n")
+        wait_serial_after(mark, r"shell: running 'echo' from the prompt")
     elif sc == "menuproc":
         # A click must start a PROCESS, not merely a program: /bin/whoami
         # prints the pid the kernel gave it, so the two lines can be tied
@@ -5473,6 +5554,14 @@ MARKERS = {
     # both style lines are waited for in order in the scenario; this marker is
     # what a background repaint turns on at all
     "wall":      ["wm: wallpaper style"],
+    # the rects are compared inside the scenario; these markers are the two
+    # directions of the gesture
+    "dblclick": ["wm: title double-click maximised",
+                 "wm: title double-click restored"],
+    # the menu-absent check and the typed prompt are in the scenario; these are
+    # the chord's own lines
+    "windesk":  ["wm: shortcut Win+D", "wm: show desktop",
+                 "wm: windows restored"],
     # the pid itself is cross-checked inside the scenario (spawn line versus
     # what the program printed); these are the two claims around it
     "menuproc":  ["shell: launched 'whoami' from the start menu",

@@ -142,6 +142,12 @@ static int ctrl_down;
  * right Win arrive as E0 38 / E0 5C and are not tracked - one working Alt and
  * one working Win key is the scope, exactly as with Ctrl. */
 static int alt_down;
+/* The left Windows key and whether the chord it just ran was consumed. A tap
+ * of Win on its own toggles the start menu, but Win+D must not do both: the
+ * chord sets `win_chord`, and the Win release that follows sees it, clears it
+ * and stays silent instead of opening a panel the user never asked for. */
+static int win_down;
+static int win_chord;
 static int presses, releases;
 static int first_key_reported;
 
@@ -334,11 +340,18 @@ static void keyboard_decode(uint8_t sc)
         /* The Windows key is the one E0 key with no character and a job: a
          * tap toggles the start menu, exactly as it does on the desktop this
          * one is modelled on. It acts on the *release*, so a chord that starts
-         * with Win (none yet) would not open the panel halfway through. */
-        if (sc == 0x5B || sc == 0x5C)            /* left / right Win, make   */
+         * with Win does not open the panel halfway through, and a chord that
+         * consumed a letter suppresses the release entirely. */
+        if (sc == 0x5B || sc == 0x5C) {          /* left / right Win, make   */
+            win_down = 1;
             return;
+        }
         if (sc == 0xDB || sc == 0xDC) {          /* left / right Win, break  */
-            sys_push(WC_SYS_WIN);
+            win_down = 0;
+            if (win_chord)
+                win_chord = 0;
+            else
+                sys_push(WC_SYS_WIN);
             return;
         }
         if ((sc & 0x80) == 0)
@@ -408,6 +421,15 @@ static void keyboard_decode(uint8_t sc)
     }
     if (base == 0x11 && alt_down && ctrl_down) {
         sys_push(WC_SYS_WALLPAPER);
+        return;
+    }
+    /* Win+D shows the desktop, the third chord the window manager owns. The
+     * letter is consumed like the Tab above: a desktop toggle must not leave
+     * a 'd' in a command line or in a document. `win_chord` is what keeps the
+     * Win release at the end of the chord from also toggling the start menu. */
+    if (base == 0x20 && win_down) {
+        sys_push(WC_SYS_DESKTOP);
+        win_chord = 1;
         return;
     }
 

@@ -59,6 +59,7 @@ enum {
     WC_SYS_ALT_UP,       /* Alt released: commit the switcher's choice   */
     WC_SYS_WIN,          /* Windows key released: toggle the start menu  */
     WC_SYS_WALLPAPER,    /* Ctrl+Alt+W: cycle the desktop background     */
+    WC_SYS_DESKTOP,      /* Win+D: hide every window, or bring them back */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

@@ -1326,6 +1326,22 @@ echo '==> wallpaper switch (Ctrl+Alt+W repaints a second background)'
 python3 tools/qemu-desktop.py windclone.iso wall \
     || fail 'Ctrl+Alt+W did not repaint a second wallpaper'
 
+# v0.1.70: a double-click on a title bar maximises a floating window and a
+# second double-click restores it. The scenario reads the rect the kernel chose
+# and compares it to its own geometry, so "maximised" means the work area and
+# "restored" means the exact window - and it clicks one title bar once to prove
+# a single click is still just a click.
+echo '==> title-bar double-click (maximise, restore, single click is silent)'
+python3 tools/qemu-desktop.py windclone.iso dblclick \
+    || fail 'a title-bar double-click did not maximise and restore the window'
+
+# v0.1.70: Win+D shows the desktop and brings it back. The scenario also
+# requires the Win release to stay silent (no start menu) and types a command
+# afterwards: the chord consumed the 'd', so the prompt must still run 'echo'.
+echo '==> Win+D (show desktop, restore, no menu, no stray d)'
+python3 tools/qemu-desktop.py windclone.iso windesk \
+    || fail 'Win+D did not toggle the desktop or leaked its letter'
+
 # 7) kernel text console: the "vga: text console live" marker (checked in
 #    the BIOS + UEFI logs above) proves the kernel mapped 0xB8000 through
 #    its OWN page tables and a text cell written there reads back intact.
