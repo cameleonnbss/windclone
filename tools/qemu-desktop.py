@@ -1318,6 +1318,69 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.type_text("echo ok\n")
         wait_serial_after(mark, r"shell: running 'echo' from the prompt")
+    elif sc == "snapkeys":
+        # v0.1.71: the Aero Snap gestures the mouse already had, reached from
+        # the keyboard. Win+Left and Win+Right tile the focused window (the
+        # terminal at boot); Win+Up maximises; Win+Down restores and then
+        # minimises. Every geometry is the kernel's own line compared to the
+        # rectangle computed here from the banner, so "half" means W/2 and the
+        # full work height, not an approximation the window manager liked.
+        work = H - TASKBAR_H
+
+        mark = len(read_log())
+        mon.key("meta_l-left")
+        wait_serial_after(mark, r"wm: shortcut Win\+Left\n")
+        wait_serial_after(mark, r"wm: snapped 1 %dx%d at 0,0\n"
+                                % (W // 2, work))
+
+        # The other half. Tiling twice must keep the floating rect saved by the
+        # first tile, which is what a later Win+Down restores to.
+        mark = len(read_log())
+        mon.key("meta_l-right")
+        wait_serial_after(mark, r"wm: shortcut Win\+Right\n")
+        wait_serial_after(mark, r"wm: snapped 2 %dx%d at %d,0\n"
+                                % (W // 2, work, W // 2))
+
+        mark = len(read_log())
+        mon.key("meta_l-up")
+        wait_serial_after(mark, r"wm: shortcut Win\+Up\n")
+        wait_serial_after(mark, r"wm: window maximised\n")
+
+        mark = len(read_log())
+        mon.key("meta_l-down")
+        wait_serial_after(mark, r"wm: shortcut Win\+Down\n")
+        wait_serial_after(mark, r"wm: window restored\n")
+
+        # Nothing left to restore: the second Win+Down minimises, through the
+        # same slide the title-bar button uses.
+        mark = len(read_log())
+        mon.key("meta_l-down")
+        wait_serial_after(mark, r"wm: shortcut Win\+Down\n")
+        wait_serial_after(mark, r"wm: window minimised\n")
+
+        # An arrow is E0 plus a make code: if the chord leaked, the prompt would
+        # receive ESC [ D and the launch below would name a different command.
+        # The launch line is therefore the proof that both the arrow and the Win
+        # release were consumed rather than typed.
+        mark = len(read_log())
+        mon.type_text("echo ok\n")
+        wait_serial_after(mark, r"shell: running 'echo' from the prompt")
+
+        # A panel that is open when a Win+arrow arrives must close, and the Win
+        # release that ends the chord must not reopen it. This is also the
+        # regression for the noted Win+D gap: shortcuts now dismiss the menu.
+        mark = len(read_log())
+        mon.key("meta_l")
+        wait_serial_after(mark, r"wm: start menu opened,")
+        chord = len(read_log())
+        mon.key("meta_l-left")
+        wait_serial_after(chord, r"wm: shortcut Win\+Left\n")
+        wait_serial_after(chord, r"wm: start menu closed\n")
+        wait_serial_after(chord, r"wm: snapped 1 ")
+        time.sleep(0.5)
+        if count_serial(r"wm: start menu opened,") != 1:
+            raise SystemExit("the Win release after the snap chord reopened the "
+                             "start menu")
     elif sc == "menuproc":
         # A click must start a PROCESS, not merely a program: /bin/whoami
         # prints the pid the kernel gave it, so the two lines can be tied
@@ -5562,6 +5625,13 @@ MARKERS = {
     # the chord's own lines
     "windesk":  ["wm: shortcut Win+D", "wm: show desktop",
                  "wm: windows restored"],
+    # each geometry is compared inside the scenario against its own arithmetic;
+    # these are the lines that turn the four claims on
+    "snapkeys": ["wm: shortcut Win+Left", "wm: snapped 1",
+                 "wm: shortcut Win+Right", "wm: snapped 2",
+                 "wm: shortcut Win+Up", "wm: window maximised",
+                 "wm: shortcut Win+Down", "wm: window restored",
+                 "wm: window minimised", "wm: start menu closed"],
     # the pid itself is cross-checked inside the scenario (spawn line versus
     # what the program printed); these are the two claims around it
     "menuproc":  ["shell: launched 'whoami' from the start menu",

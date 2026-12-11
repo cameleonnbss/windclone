@@ -330,43 +330,11 @@ static void set_maximised(struct window *w, int on, int W, int H)
     }
 }
 
-/* Aero Snap: drop a dragged window's title bar near a screen edge and it tiles.
- * The cursor's release point picks the zone — left/right edge for a half, and a
- * top or bottom corner of that edge for a quarter. The pre-snap rect is already
- * in rx/ry/rw/rh (captured when the drag began), so grabbing the title again
- * floats it back. A maximised window is never dragged here. Returns 1 when it
- * re-tiled, which the caller uses to force a full repaint. */
-static int try_snap(int id, int mx, int my, int W, int H)
-{
-    struct window *w = &wins[id];
-    int work = H - TASKBAR_H;
-    int left  = mx <= SNAP_MARGIN;
-    int right = mx >= W - SNAP_MARGIN;
-    if (w->max || (!left && !right)) {
-        w->snap = SNAP_NONE;          /* dropped in open space: it floats */
-        return 0;
-    }
-    int top = my <= SNAP_MARGIN;
-    int bot = my >= work - SNAP_MARGIN;
-
-    w->x = left ? 0 : W / 2;
-    w->w = W / 2;
-    if (top)      { w->y = 0;      w->h = work / 2; w->snap = left ? SNAP_TL : SNAP_TR; }
-    else if (bot) { w->y = work/2; w->h = work / 2; w->snap = left ? SNAP_BL : SNAP_BR; }
-    else          { w->y = 0;      w->h = work;     w->snap = left ? SNAP_LEFT : SNAP_RIGHT; }
-
-    klog("wm: snapped %d %dx%d at %d,%d", w->snap, w->w, w->h, w->x, w->y);
-    return 1;
-}
-
-/* The rectangle a release would snap to, from the same edges and the same
- * SNAP_MARGIN try_snap() uses. One geometry rule, two consumers: the ghost a
- * user sees while dragging, and the tiling that lands when the button comes
- * up. A preview that disagreed with the drop would be worse than none, so this
- * is deliberately written next to try_snap() and mirroring it line for line.
- * Returns the SNAP_* zone, or 0 when the pointer is in open space. */
-static int snap_preview(int mx, int my, int W, int H,
-                        int *rx, int *ry, int *rw, int *rh)
+/* Which tile a pointer in (mx,my) means: left/right edge for a half, and a top
+ * or bottom end of that edge for a quarter. 0 when the pointer is in open
+ * space. This is the one place the edge and corner rules live; the drop and
+ * the ghost both ask it, so a preview cannot promise a different zone. */
+static int zone_at(int mx, int my, int W, int H)
 {
     int work = H - TASKBAR_H;
     int left  = mx <= SNAP_MARGIN;
@@ -376,12 +344,64 @@ static int snap_preview(int mx, int my, int W, int H,
     int top = my <= SNAP_MARGIN;
     int bot = my >= work - SNAP_MARGIN;
 
-    *rx = left ? 0 : W / 2;
-    *rw = W / 2;
-    if (top) { *ry = 0;      *rh = work / 2; return left ? SNAP_TL : SNAP_TR; }
-    if (bot) { *ry = work/2; *rh = work / 2; return left ? SNAP_BL : SNAP_BR; }
-    *ry = 0; *rh = work;
+    if (top) return left ? SNAP_TL : SNAP_TR;
+    if (bot) return left ? SNAP_BL : SNAP_BR;
     return left ? SNAP_LEFT : SNAP_RIGHT;
+}
+
+/* The rectangle a SNAP_* zone covers. One rule, three consumers: the drop that
+ * tiles a dragged window, the ghost a user sees while it is still dragging, and
+ * the Win+arrow shortcuts added in v0.1.71. They cannot disagree about where a
+ * half or a quarter is, because they do not each do the arithmetic. */
+static void snap_rect(int zone, int W, int H, int *x, int *y, int *w, int *h)
+{
+    int work = H - TASKBAR_H;
+    int left = (zone == SNAP_LEFT || zone == SNAP_TL || zone == SNAP_BL);
+    int top  = (zone == SNAP_TL || zone == SNAP_TR);
+    int bot  = (zone == SNAP_BL || zone == SNAP_BR);
+
+    *x = left ? 0 : W / 2;
+    *w = W / 2;
+    if (top)      { *y = 0;      *h = work / 2; }
+    else if (bot) { *y = work/2; *h = work / 2; }
+    else          { *y = 0;      *h = work; }
+}
+
+/* Aero Snap: drop a dragged window's title bar near a screen edge and it tiles.
+ * The cursor's release point picks the zone — left/right edge for a half, and a
+ * top or bottom corner of that edge for a quarter. The pre-snap rect is already
+ * in rx/ry/rw/rh (captured when the drag began), so grabbing the title again
+ * floats it back. A maximised window is never dragged here. Returns 1 when it
+ * re-tiled, which the caller uses to force a full repaint. */
+static int try_snap(int id, int mx, int my, int W, int H)
+{
+    struct window *w = &wins[id];
+    int zone = zone_at(mx, my, W, H);
+    if (w->max || zone == 0) {
+        w->snap = SNAP_NONE;          /* dropped in open space: it floats */
+        return 0;
+    }
+
+    snap_rect(zone, W, H, &w->x, &w->y, &w->w, &w->h);
+    w->snap = zone;
+
+    klog("wm: snapped %d %dx%d at %d,%d", w->snap, w->w, w->h, w->x, w->y);
+    return 1;
+}
+
+/* The rectangle a release would snap to. One geometry rule shared with
+ * try_snap(): the ghost a user sees while dragging and the tiling that lands
+ * when the button comes up read the same zone and the same snap_rect(), so a
+ * preview that disagreed with the drop is impossible rather than unlikely.
+ * Returns the SNAP_* zone, or 0 when the pointer is in open space. */
+static int snap_preview(int mx, int my, int W, int H,
+                        int *rx, int *ry, int *rw, int *rh)
+{
+    int zone = zone_at(mx, my, W, H);
+    if (zone == 0)
+        return 0;
+    snap_rect(zone, W, H, rx, ry, rw, rh);
+    return zone;
 }
 
 /* --- painting ---------------------------------------------------------- */
@@ -1405,6 +1425,64 @@ static void draw_taskbar(int W, int H)
     gfx_text(W - 56, y + 17, clk, C_WHITE, 1);
 }
 
+/* --- keyboard tiling (Win+arrow, v0.1.71) ------------------------------ */
+
+/* Which of the four shortcuts arrived. They are not SNAP_* zones because Up and
+ * Down are not tiles: Up maximises, Down restores or minimises, and only Left
+ * and Right ask snap_rect() for a half. */
+enum { KEY_SNAP_LEFT, KEY_SNAP_RIGHT, KEY_SNAP_UP, KEY_SNAP_DOWN };
+
+/* Aero Snap from the keyboard, with the same geometry and the same transitions
+ * the mouse already uses. Win+Left/Right tile the focused window like a drag to
+ * that edge; Win+Up maximises it through set_maximised(); Win+Down restores a
+ * maximised or tiled window and, when there is nothing to restore, minimises it
+ * through the same slide the title-bar button and the taskbar use.
+ *
+ * The floating rect is saved on the first tile only. Tiling left and then right
+ * must not overwrite it, or Win+Down would restore to the left half instead of
+ * the spot the user actually had. That is the same rule the drag keeps: grabbing
+ * a tiled title leaves rx/ry/rw/rh alone. */
+static void snap_key_window(int id, int key, int W, int H)
+{
+    struct window *w = &wins[id];
+
+    if (key == KEY_SNAP_UP) {
+        set_maximised(w, 1, W, H);
+        return;
+    }
+
+    if (key == KEY_SNAP_DOWN) {
+        if (w->max) {
+            set_maximised(w, 0, W, H);
+        } else if (w->snap) {
+            w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh;
+            w->snap = SNAP_NONE;
+            klog("wm: window restored");
+        } else {
+            w->min = 1;
+            w->anim_min = anim_clock();
+            w->paint_close = 0;
+            klog("wm: window minimised");
+        }
+        return;
+    }
+
+    int zone = (key == KEY_SNAP_LEFT) ? SNAP_LEFT : SNAP_RIGHT;
+    /* A maximised window comes back to its floating rect first, so the half it
+     * lands in is computed from the rectangle the user had, not from the
+     * maximised one. The restore already wrote rx/ry/rw/rh, so the save below
+     * keeps that spot rather than the work area. */
+    if (w->max)
+        set_maximised(w, 0, W, H);
+    if (!w->snap) {
+        w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+    }
+
+    snap_rect(zone, W, H, &w->x, &w->y, &w->w, &w->h);
+    w->snap = zone;
+    klog("wm: snapped %d %dx%d at %d,%d", w->snap, w->w, w->h, w->x, w->y);
+}
+
 /* --- system keys ------------------------------------------------------- */
 
 /* One shortcut, resolved by the window manager.
@@ -1487,10 +1565,48 @@ void desktop_key(int ev)
     case WC_SYS_DESKTOP:
         /* Win+D: the same action row the start menu offers, reached from the
          * keyboard. One function, so the two entry points cannot disagree
-         * about what "show desktop" means or which windows come back. */
+         * about what "show desktop" means or which windows come back. The
+         * panel, if it was open, goes away first: a shortcut that acts on the
+         * desktop must not leave a modal-looking menu in front of the result. */
+        if (menu_open) {
+            menu_open = 0;
+            anim_menu_start = 0;
+            klog("wm: start menu closed");
+        }
         serial_write("wm: shortcut Win+D\n");
         toggle_show_desktop();
         break;
+
+    case WC_SYS_SNAP_LEFT:
+    case WC_SYS_SNAP_RIGHT:
+    case WC_SYS_SNAP_UP:
+    case WC_SYS_SNAP_DOWN: {
+        /* Win+arrow: the mouse's Aero Snap, reached from the keyboard. The
+         * target is the focused window, which is the window a user sees as
+         * active; with no window on screen there is nothing to tile and the
+         * log says so instead of moving something invisible. */
+        static const char *const names[] = { "Left", "Right", "Up", "Down" };
+        int key = ev == WC_SYS_SNAP_LEFT  ? KEY_SNAP_LEFT
+                : ev == WC_SYS_SNAP_RIGHT ? KEY_SNAP_RIGHT
+                : ev == WC_SYS_SNAP_UP    ? KEY_SNAP_UP
+                                          : KEY_SNAP_DOWN;
+        if (menu_open) {
+            menu_open = 0;
+            anim_menu_start = 0;
+            klog("wm: start menu closed");
+        }
+        serial_write("wm: shortcut Win+");
+        serial_write(names[key]);
+        serial_write("\n");
+
+        int id = focused();
+        if (id < 0) {
+            klog("wm: snap key with no window");
+            break;
+        }
+        snap_key_window(id, key, W, H);
+        break;
+    }
 
     case WC_SYS_WALLPAPER:
         wall_style = (wall_style == 1) ? 2 : 1;

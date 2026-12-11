@@ -44,7 +44,8 @@ int desktop_key_pid(void);
 /* One system key, as the keyboard driver spells it (WC_SYS_* in keyboard.h):
  * Alt+Tab steps the window switcher, releasing Alt commits the choice, the
  * Windows key toggles the start menu, Win+D shows or restores the desktop,
- * Ctrl+Alt+W cycles the wallpaper. Called
+ * Win+Left/Right tile the focused window, Win+Up maximises it, Win+Down
+ * restores or minimises it, Ctrl+Alt+W cycles the wallpaper. Called
  * from the idle loop with the desktop up; a no-op without a framebuffer, where
  * there is no window to switch to and no panel to open. */
 void desktop_key(int ev);

@@ -1342,6 +1342,14 @@ echo '==> Win+D (show desktop, restore, no menu, no stray d)'
 python3 tools/qemu-desktop.py windclone.iso windesk \
     || fail 'Win+D did not toggle the desktop or leaked its letter'
 
+# v0.1.71: Aero Snap from the keyboard. Win+Left and Win+Right tile the
+# focused window into halves, Win+Up maximises, Win+Down restores and then
+# minimises. The scenario compares every rect to its own geometry and, after
+# the chords, types a command: a leaked ESC [ D would reach the prompt instead.
+echo '==> keyboard tiling (Win+Left/Right/Up/Down, menu closes, no leak)'
+python3 tools/qemu-desktop.py windclone.iso snapkeys \
+    || fail 'Win+arrow did not tile, maximise or restore the focused window'
+
 # 7) kernel text console: the "vga: text console live" marker (checked in
 #    the BIOS + UEFI logs above) proves the kernel mapped 0xB8000 through
 #    its OWN page tables and a text cell written there reads back intact.

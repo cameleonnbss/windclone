@@ -1502,6 +1502,37 @@ already had instead of adding a second path to the same state.
    `d` would make the shell run `decho`, so the launch line is the proof the
    chord consumed its letter.
 
+74. **Aero Snap from the keyboard (v0.1.71)**. The drag-to-an-edge gesture had
+   no keyboard spelling, so a user who never touched the mouse could not tile a
+   window. Win+Left and Win+Right now put the focused window in the left or
+   right half; Win+Up maximises it; Win+Down restores a maximised or tiled
+   window and, when there is nothing to restore, minimises it.
+
+   The geometry is not a second copy of the snap arithmetic. The drag, the
+   ghost preview and the shortcuts all ask one `snap_rect()` for the rectangle
+   of a zone, so a preview cannot promise a half the key would not land in. The
+   floating rect is saved only on the first tile: tiling left and then right
+   keeps the spot the window actually had, which is what Win+Down restores.
+   Maximising and minimising go through the same `set_maximised()` and the same
+   slide the title-bar buttons use, so every entry point ends in one state, not
+   four similar ones.
+
+   An arrow is `E0` plus a make code, which is why the chord is claimed in the
+   decoder's extended-key handler before `kb_extended()` can turn it into a
+   cursor sequence. The `win_chord` flag that Win+D introduced suppresses the
+   Win release, so the shortcut never also opens the start menu. A start menu
+   that was already open is dismissed by the shortcut, exactly as Win+D now
+   dismisses it - a panel left in front of the window it just moved would be a
+   lie about what the key did.
+
+   The evidence is the `snapkeys` scenario. It requires the half rectangles
+   `W/2 x work` at `0,0` and `W/2,0`, then maximise, restore and minimise in
+   that order, comparing each to geometry computed from the banner. Afterwards
+   it types `echo ok`: an arrow that leaked would leave `ESC [ D` in the prompt
+   and the shell would not report `running 'echo'`. The last step opens the
+   start menu, presses Win+Left, and requires the panel to close and stay
+   closed while the window tiles.
+
 A ring-3 exception prints the CPU's full register dump (rip/cs/rflags + all
 GPRs, and CR2 for a page fault) and then ends *that program* with a negative
 exit code; a ring-0 exception prints the same dump and halts, because a broken

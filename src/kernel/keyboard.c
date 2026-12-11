@@ -354,6 +354,25 @@ static void keyboard_decode(uint8_t sc)
                 sys_push(WC_SYS_WIN);
             return;
         }
+        /* Win+arrow: the Aero Snap gestures the mouse already has. The chord
+         * exists only here - further down, the layout turns an arrow into a
+         * cursor sequence and the Win that was held would be lost, so the
+         * combination must be claimed before kb_extended() sees it. `win_chord`
+         * keeps the release that ends the chord from opening the start menu,
+         * exactly as Win+D does. Arrow releases (E0 CB/CD/C8/D0) fall through
+         * to the make-only guard and are dropped without a second event. */
+        if (win_down) {
+            int ev = WC_SYS_NONE;
+            if (sc == 0x4B)       ev = WC_SYS_SNAP_LEFT;
+            else if (sc == 0x4D)  ev = WC_SYS_SNAP_RIGHT;
+            else if (sc == 0x48)  ev = WC_SYS_SNAP_UP;
+            else if (sc == 0x50)  ev = WC_SYS_SNAP_DOWN;
+            if (ev != WC_SYS_NONE) {
+                sys_push(ev);
+                win_chord = 1;
+                return;
+            }
+        }
         if ((sc & 0x80) == 0)
             kb_extended(sc);
         return;

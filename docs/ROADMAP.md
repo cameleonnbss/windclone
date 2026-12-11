@@ -1672,6 +1672,24 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         most three DLLs with three function names each are printed (the totals
         count all of them). `file` is a built-in because the start menu is at
         its 32-row ceiling.
+- [x] **Aero Snap from the keyboard (v0.1.71).** Win+Left/Right tile the
+      focused window, Win+Up maximises, Win+Down restores and then minimises -
+      the gestures the mouse already had, reached without it.
+      - **One geometry rule.** The drag, the ghost preview and the shortcuts all
+        call `snap_rect()`, so the half a preview draws and the half a key lands
+        in cannot disagree. The floating rect is saved on the first tile only;
+        tiling twice keeps the original spot for Win+Down.
+      - **One state machine.** Maximise and minimise reuse `set_maximised()` and
+        the title-bar button's slide; the only new code is the mapping from a
+        key to the action and the extended-key chord itself.
+      - **The chord cannot leak.** An arrow is `E0` plus a make code, so it is
+        claimed before `kb_extended()` turns it into a cursor sequence, and
+        `win_chord` suppresses the Win release. The scenario types `echo ok`
+        afterwards: a leaked `ESC [ D` would change the command the shell ran.
+      - **The menu gets out of the way.** A Win+arrow (and now Win+D) dismisses
+        an open start menu before it acts, so a panel cannot sit in front of the
+        window the shortcut just moved. `snapkeys` opens the panel, snaps, and
+        requires it to close and stay closed.
 - [x] **the double-click and Win+D (v0.1.70).** Two gestures a Windows user
       already has, each reusing the state machine it belongs to rather than a
       second path to the same result.
