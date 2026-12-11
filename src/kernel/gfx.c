@@ -22,6 +22,7 @@
 
 #include "gfx.h"
 #include "font8.h"
+#include "uifont.h"
 #include "kmalloc.h"
 #include "paging.h"
 #include "serial.h"
@@ -540,6 +541,79 @@ int gfx_text8_width(const char *s)
         n++;
     }
     return n * 8;
+}
+
+/* --- proportional UI font ----------------------------------------------
+ * Selawik 13 px, rasterised by tools/mkfont.py and blended from its 8-bit
+ * coverage. This is the face of the chrome: captions, menus, Explorer,
+ * Settings. The 5x7 and 8x8 tables stay for the console and for the two
+ * oversized headings, where a fixed grid is the point. */
+const struct ui_glyph *ui_glyph_find(uint16_t cp)
+{
+    int lo = 0, hi = ui_glyph_count - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (ui_glyphs[mid].cp == cp)
+            return &ui_glyphs[mid];
+        if (ui_glyphs[mid].cp < cp)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return NULL;
+}
+
+/* One coverage sample of a glyph over the composition. The clip is checked
+ * here for the same reason gfx_pixel checks it: a glyph half outside a damage
+ * box must not write the half that is outside. */
+static void gfx_blend_pixel(int x, int y, uint32_t rgb, int alpha)
+{
+    if (fb == NULL || alpha <= 0 || x < cl_x0 || y < cl_y0 ||
+        x >= cl_x1 || y >= cl_y1)
+        return;
+    uint32_t *p = tgt != NULL
+        ? &tgt[(uint32_t)y * (uint32_t)tgt_stride + (uint32_t)x]
+        : (uint32_t *)&fb[(uint32_t)y * stride_px + (uint32_t)x];
+    uint32_t bg = *p;
+    int br = (bg >> 16) & 0xFF, bgc = (bg >> 8) & 0xFF, bb = bg & 0xFF;
+    int fr = (rgb >> 16) & 0xFF, fg = (rgb >> 8) & 0xFF, fb2 = rgb & 0xFF;
+    int r = br + (fr - br) * alpha / 255;
+    int g = bgc + (fg - bgc) * alpha / 255;
+    int b = bb + (fb2 - bb) * alpha / 255;
+    *p = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
+void gfx_text_ui(int x, int y, const char *s, uint32_t rgb)
+{
+    int cx = x;
+    for (; *s != '\0'; ) {
+        char cp;
+        s = decode_utf8(s, &cp);
+        const struct ui_glyph *gl = ui_glyph_find((unsigned char)cp);
+        if (gl == NULL) {
+            cx += 4;
+            continue;
+        }
+        for (int row = 0; row < gl->h; row++) {
+            const uint8_t *bits = ui_bitmap + gl->off + row * gl->w;
+            for (int col = 0; col < gl->w; col++)
+                gfx_blend_pixel(cx + gl->ox + col, y + gl->oy + row,
+                                rgb, bits[col]);
+        }
+        cx += gl->adv;
+    }
+}
+
+int gfx_text_ui_width(const char *s)
+{
+    int w = 0;
+    for (; *s != '\0'; ) {
+        char cp;
+        s = decode_utf8(s, &cp);
+        const struct ui_glyph *gl = ui_glyph_find((unsigned char)cp);
+        w += gl != NULL ? gl->adv : 4;
+    }
+    return w;
 }
 
 /* --- back buffer, clip, and flip ------------------------------------- */

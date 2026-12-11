@@ -552,7 +552,7 @@ static int cursor_shape_id(int mask)
  * chrome that only lifts a shade when the pointer is over them. */
 static void draw_title_button(const struct window *w, int btn, int hover)
 {
-    int bx = w->x + w->w - 4 - BTN_W * (btn + 1);
+    int bx = w->x + w->w - 4 - BTN_W * (BTN_CLOSE - btn + 1);
     int by = w->y + BTN_DY;
 
     /* Windows 11 draws no button until the pointer arrives: the caption is a
@@ -587,10 +587,10 @@ static int title_button_at(const struct window *w, int mx, int my)
 {
     if (my < w->y + BTN_DY || my >= w->y + BTN_DY + BTN_H)
         return BTN_NONE;
-    for (int i = 0; i < 3; i++) {
-        int bx = w->x + w->w - 4 - BTN_W * (i + 1);
+    for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++) {
+        int bx = w->x + w->w - 4 - BTN_W * (BTN_CLOSE - btn + 1);
         if (mx >= bx && mx < bx + BTN_W)
-            return BTN_CLOSE - i;
+            return btn;
     }
     return BTN_NONE;
 }
@@ -795,8 +795,8 @@ static void wall_render(int W, int H)
     } else if (wall_style == 1) {
         /* Bloom lives on a dark navy, the way the real one does: the petals are
          * the light, and a bright base would make them disappear. */
-        gfx_gradient_v(0, 0, W, H, gfx_rgb(0x0E, 0x35, 0x6E),
-                       gfx_rgb(0x04, 0x0A, 0x18));
+        gfx_gradient_v(0, 0, W, H, gfx_rgb(0x18, 0x4E, 0x94),
+                       gfx_rgb(0x06, 0x14, 0x2C));
     } else {
         gfx_gradient_v(0, 0, W, H, C_WALL_TOP, C_WALL_BOTTOM);
     }
@@ -1194,62 +1194,42 @@ static const struct {
     const char *label;
     int win;
 } icons[] = {
-    { 28,  "ORDINATEUR",  WIN_STATUS   },
-    { 108, "EXPLORATEUR", WIN_EXPLORER },
-    { 188, "PARAMETRES",  WIN_SETTINGS },
-    { 268, "CORBEILLE",   WIN_TRASH    },
+    { 28,  "Ordinateur",  WIN_STATUS   },
+    { 108, "Explorateur", WIN_EXPLORER },
+    { 188, "Paramètres",  WIN_SETTINGS },
+    { 268, "Corbeille",   WIN_TRASH    },
 };
 
 static void draw_icon(const char *label, int win, int y)
 {
     draw_window_icon(win, ICON_X + 4, y, 44);
-    int tx = ICON_X + ICON_W / 2 - gfx_text_width(label, 1) / 2;
-    gfx_text(tx + 1, y + 51, label, gfx_rgb(0x00, 0x00, 0x00), 1);
-    gfx_text(tx, y + 50, label, C_WHITE, 1);
+    int tx = ICON_X + ICON_W / 2 - gfx_text_ui_width(label) / 2;
+    gfx_text_ui(tx + 1, y + 51, label, gfx_rgb(0x00, 0x00, 0x00));
+    gfx_text_ui(tx, y + 50, label, C_WHITE);
 }
 
 static void draw_status_content(const struct window *w)
 {
     int tx = w->x + 24;
-    int ty = w->y + TITLE_H + 22;
+    int ty = w->y + TITLE_H + 18;
 
-    gfx_text(tx, ty, "WINDCLONE " WC_VERSION, C_INK, 2);
-    ty += 34;
-    gfx_text(tx, ty, "UN SYSTEME ECRIT DE ZERO", C_MUTED, 1);
-    ty += 22;
-    gfx_text(tx, ty, "- PAGES, GDT + TSS, RING 3", C_INK, 1);
-    ty += 13;
-    gfx_text(tx, ty, "- INITRD TAR + SYSCALLS", C_INK, 1);
-    ty += 13;
-    gfx_text(tx, ty, "- FRAMEBUFFER + SOURIS", C_INK, 1);
-    ty += 13;
-    gfx_text(tx, ty, "- FENETRES : REDUIRE, AGRANDIR,", C_INK, 1);
-    ty += 13;
-    gfx_text(tx, ty, "  FERMER", C_INK, 1);
+    gfx_text_ui(tx, ty, "WindClone " WC_VERSION, C_INK);
     ty += 20;
-    gfx_text(tx, ty, "LA BARRE DES TACHES REDUIT ET", C_MUTED, 1);
-    ty += 12;
-    gfx_text(tx, ty, "RESTAURE. LES ICONES OUVERT LES", C_MUTED, 1);
-    ty += 12;
-    gfx_text(tx, ty, "FENETRES FERMEES.", C_MUTED, 1);
-    ty += 12;
-    /* Said on screen because it is the part a user looks for and cannot see
-     * from the window list: the menu is a launcher, not a decoration. */
-    gfx_text(tx, ty, "DEMARRER OUVRIR UN MENU QUI", C_MUTED, 1);
-    ty += 12;
-    gfx_text(tx, ty, "LANCE LES PROGRAMMES DE /BIN.", C_MUTED, 1);
-    ty += 20;
-    /* The claim this screen makes about itself, and the one a user cannot test
-     * by clicking: a program started here is not a function call, it has a pid,
-     * a parent and an exit code. Saying the shell is pid 1 says what the table
-     * says — see proc.h, and /bin/whoami for the program that checks it. */
-    gfx_text(tx, ty, "CHAQUE PROGRAMME LANCE ICI", C_MUTED, 1);
-    ty += 12;
-    gfx_text(tx, ty, "EST UN PROCESSUS. LE SHELL", C_MUTED, 1);
-    ty += 12;
-    gfx_text(tx, ty, "EST PID 1 : TU NE PEUX PAS", C_MUTED, 1);
-    ty += 12;
-    gfx_text(tx, ty, "LE TUER.", C_MUTED, 1);
+    gfx_text_ui(tx, ty, "Un système d'exploitation écrit de zéro.", C_MUTED);
+    ty += 24;
+    gfx_text_ui(tx, ty, "- Pagination, GDT/TSS, ring 3", C_INK);
+    ty += 17;
+    gfx_text_ui(tx, ty, "- Initrd tar et appels système", C_INK);
+    ty += 17;
+    gfx_text_ui(tx, ty, "- Fenêtres : réduire, agrandir, fermer", C_INK);
+    ty += 17;
+    gfx_text_ui(tx, ty, "- Explorateur et Paramètres réels", C_INK);
+    ty += 26;
+    gfx_text_ui(tx, ty, "Démarrer ouvre le lanceur.", C_MUTED);
+    ty += 17;
+    gfx_text_ui(tx, ty, "Chaque programme lancé a un pid.", C_MUTED);
+    ty += 17;
+    gfx_text_ui(tx, ty, "Le shell est pid 1.", C_MUTED);
 }
 
 static void draw_trash_content(const struct window *w)
@@ -1257,15 +1237,15 @@ static void draw_trash_content(const struct window *w)
     int tx = w->x + 24;
     int ty = w->y + TITLE_H + 22;
 
-    gfx_text(tx, ty, "CORBEILLE", C_INK, 2);
-    ty += 34;
-    gfx_text(tx, ty, "ELLE EST VIDE.", C_MUTED, 1);
-    ty += 22;
-    gfx_text(tx, ty, "- RIEN A SUPPRIMER.", C_INK, 1);
-    ty += 13;
-    gfx_text(tx, ty, "- RIEN A RESTAURER.", C_INK, 1);
-    ty += 13;
-    gfx_text(tx, ty, "- OUVERTE DEPUIS SON ICONE.", C_INK, 1);
+    gfx_text_ui(tx, ty, "Corbeille", C_INK);
+    ty += 24;
+    gfx_text_ui(tx, ty, "Elle est vide.", C_MUTED);
+    ty += 24;
+    gfx_text_ui(tx, ty, "- Rien à supprimer.", C_INK);
+    ty += 17;
+    gfx_text_ui(tx, ty, "- Rien à restaurer.", C_INK);
+    ty += 17;
+    gfx_text_ui(tx, ty, "- Ouverte depuis son icône.", C_INK);
 }
 
 /* `front` is passed in rather than derived from the pointer, because an
@@ -1469,7 +1449,7 @@ static void draw_explorer_content(const struct window *w)
 
     expl_scan();
 
-    gfx_text(x + 16, y + 12, "EXPLORATEUR", C_INK, 1);
+    gfx_text_ui(x + 16, y + 12, "Explorateur de fichiers", C_INK);
 
     /* Tabs. The active one is ink on white with an accent underline; the rest
      * are muted and transparent, which is how a file browser's tab strip reads. */
@@ -1481,8 +1461,8 @@ static void draw_explorer_content(const struct window *w)
             gfx_fill(tx, ty, 52, 20, gfx_rgb(0xE8, 0xF1, 0xFB));
         else if (hot)
             gfx_fill(tx, ty, 52, 20, gfx_rgb(0xF2, 0xF4, 0xF8));
-        gfx_text(tx + 8, ty + 7, expl_names[i],
-                 i == expl_tab ? C_ACCENT_DEEP : C_MUTED, 1);
+        gfx_text_ui(tx + 8, ty + 3, expl_names[i],
+                    i == expl_tab ? C_ACCENT_DEEP : C_MUTED);
         if (i == expl_tab)
             gfx_fill(tx, ty + 19, 52, 2, C_ACCENT);
     }
@@ -1492,16 +1472,15 @@ static void draw_explorer_content(const struct window *w)
     int bar_y = y + 52;
     gfx_round_rect(x + 14, bar_y, w->w - 28, 22, 4, gfx_rgb(0xF7, 0xF9, 0xFC));
     gfx_frame(x + 14, bar_y, w->w - 28, 22, C_CHROME_EDGE);
-    gfx_text(x + 24, bar_y + 8, "CE PC >", C_MUTED, 1);
-    gfx_text(x + 24 + gfx_text_width("CE PC > ", 1), bar_y + 8,
-             expl_names[expl_tab], C_INK, 1);
+    gfx_text_ui(x + 24, bar_y + 4, "Ce PC >", C_MUTED);
+    gfx_text_ui(x + 92, bar_y + 4, expl_names[expl_tab], C_INK);
 
     int ly = y + 82;
     int vis = expl_visible_rows(w);
 
     if (expl_count == 0) {
-        gfx_text(x + 24, ly + 8, "DOSSIER VIDE", C_MUTED, 1);
-        gfx_text(x + 24, ly + 24, "DEPOSEZ UN FICHIER DANS CE DOSSIER", C_MUTED, 1);
+        gfx_text_ui(x + 24, ly + 6, "Ce dossier est vide", C_MUTED);
+        gfx_text_ui(x + 24, ly + 26, "Déposez un fichier ici", C_MUTED);
     }
 
     for (int i = 0; i < expl_count && i < vis; i++) {
@@ -1512,10 +1491,10 @@ static void draw_explorer_content(const struct window *w)
         if (hot)
             gfx_fill(x + 8, ry, w->w - 16, 20, gfx_rgb(0xE8, 0xF1, 0xFB));
         icon_page(x + 16, ry + 3, 14);
-        gfx_text(x + 38, ry + 7, expl_rows[i].name, C_INK, 1);
+        gfx_text_ui(x + 38, ry + 3, expl_rows[i].name, C_INK);
         char sz[16];
         fmt_size(expl_rows[i].size, sz);
-        gfx_text(x + w->w - 18 - gfx_text_width(sz, 1), ry + 7, sz, C_MUTED, 1);
+        gfx_text_ui(x + w->w - 18 - gfx_text_ui_width(sz), ry + 3, sz, C_MUTED);
     }
 
     /* Pager. Two real buttons, not decoration: the archive does not fit on one
@@ -1523,10 +1502,10 @@ static void draw_explorer_content(const struct window *w)
     int py = w->y + w->h - 30;
     int prev_on = expl_page > 0;
     int next_on = expl_page < expl_pages - 1;
-    gfx_text(x + 18, py + 4, "< PREC",
-             prev_on ? C_ACCENT_DEEP : gfx_rgb(0xB4, 0xBD, 0xC8), 1);
-    gfx_text(x + w->w - 18 - gfx_text_width("SUIV >", 1), py + 4, "SUIV >",
-             next_on ? C_ACCENT_DEEP : gfx_rgb(0xB4, 0xBD, 0xC8), 1);
+    gfx_text_ui(x + 18, py, "< Préc",
+                prev_on ? C_ACCENT_DEEP : gfx_rgb(0xB4, 0xBD, 0xC8));
+    gfx_text_ui(x + w->w - 18 - gfx_text_ui_width("Suiv >"), py, "Suiv >",
+                next_on ? C_ACCENT_DEEP : gfx_rgb(0xB4, 0xBD, 0xC8));
 
     char pg[24];
     int o = 0;
@@ -1536,7 +1515,7 @@ static void draw_explorer_content(const struct window *w)
     pg[o++] = '/';
     append_dec(pg, &o, (unsigned)expl_pages);
     pg[o] = '\0';
-    gfx_text(x + w->w / 2 - gfx_text_width(pg, 1) / 2, py + 4, pg, C_MUTED, 1);
+    gfx_text_ui(x + w->w / 2 - gfx_text_ui_width(pg) / 2, py + 4, pg, C_MUTED);
 }
 
 /* 1 = the press was the Explorer's, 0 = not in its body. */
@@ -1607,12 +1586,12 @@ static void draw_settings_content(const struct window *w)
     int x = w->x;
     int y = w->y + TITLE_H;
 
-    gfx_text(x + 22, y + 16, "PERSONNALISATION", C_INK, 2);
-    gfx_text(x + 22, y + 38, "APPARENCE", C_MUTED, 1);
+    gfx_text_ui(x + 22, y + 14, "Personnalisation", C_INK);
+    gfx_text_ui(x + 22, y + 36, "Apparence", C_MUTED);
 
-    gfx_text(x + 22, y + 62, "FOND D'ECRAN", C_INK, 1);
+    gfx_text_ui(x + 22, y + 66, "Fond d'écran", C_INK);
 
-    int gx = x + 22, gy = y + 76, tw = 122, th = 62, gap = 10;
+    int gx = x + 22, gy = y + 88, tw = 122, th = 62, gap = 10;
     for (int i = 1; i <= 3; i++) {
         int tx = gx + (i - 1) * (tw + gap);
         if (i == wall_style)
@@ -1635,14 +1614,14 @@ static void draw_settings_content(const struct window *w)
             gfx_fill(tx + tw / 2 - 6, gy + th / 2 - 6, 12, 12,
                      gfx_rgb(0x9F, 0xC4, 0xFF));
         }
-        gfx_text(tx + 6, gy + th + 4, i == 1 ? "BLOOM" : i == 2 ? "AURORE" : "NUIT",
-                 i == wall_style ? C_ACCENT_DEEP : C_MUTED, 1);
+        gfx_text_ui(tx + 6, gy + th + 4, i == 1 ? "Bloom" : i == 2 ? "Aurore" : "Nuit",
+                    i == wall_style ? C_ACCENT_DEEP : C_MUTED);
     }
 
-    int ay = gy + th + 28;
-    gfx_text(x + 22, ay, "COULEUR D'ACCENT", C_INK, 1);
+    int ay = gy + th + 30;
+    gfx_text_ui(x + 22, ay, "Couleur d'accent", C_INK);
     for (int i = 0; i < 4; i++) {
-        int cx = x + 30 + i * 32, cy = ay + 20;
+        int cx = x + 30 + i * 32, cy = ay + 32;
         uint32_t col = i == 0 ? gfx_rgb(0x00, 0x67, 0xC0)
                      : i == 1 ? gfx_rgb(0x10, 0x7C, 0x10)
                      : i == 2 ? gfx_rgb(0x71, 0x4C, 0xB0)
@@ -1652,16 +1631,16 @@ static void draw_settings_content(const struct window *w)
             gfx_frame(cx - 11, cy - 11, 22, 22, C_INK);
     }
 
-    int ty = ay + 52;
-    gfx_text(x + 22, ty, "ANIMATIONS", C_INK, 1);
+    int ty = ay + 72;
+    gfx_text_ui(x + 22, ty, "Animations", C_INK);
     gfx_round_rect(x + w->w - 70, ty - 4, 44, 22, 11,
                    ui_anim ? C_ACCENT : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_fill(x + w->w - 66 + (ui_anim ? 22 : 0), ty, 14, 14, C_WHITE);
 
     gfx_fill(x + 22, y + w->h - 46, w->w - 44, 1, C_CHROME_EDGE);
-    gfx_text(x + 22, y + w->h - 34, "WINDCLONE " WC_VERSION, C_MUTED, 1);
-    gfx_text(x + w->w - 22 - gfx_text_width("NOYAU X86_64", 1), y + w->h - 34,
-             "NOYAU X86_64", C_MUTED, 1);
+    gfx_text_ui(x + 22, y + w->h - 34, "WINDCLONE " WC_VERSION, C_MUTED);
+    gfx_text_ui(x + w->w - 22 - gfx_text_ui_width("Noyau x86_64"), y + w->h - 34,
+             "Noyau x86_64", C_MUTED);
 }
 
 static int settings_click(const struct window *w, int mx, int my, int W, int H)
@@ -1730,7 +1709,7 @@ static void draw_window(const struct window *w, int front)
 
     /* Caption in the 8x8 cut at 100%: the size Windows draws a title at, and
      * the one where a 5x7 doubled stops being legible against a dark strip. */
-    gfx_text8(w->x + 16, w->y + 13, w->title, console ? C_WHITE : C_INK);
+    gfx_text_ui(w->x + 16, w->y + 9, w->title, console ? C_WHITE : C_INK);
     for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
         draw_title_button(w, btn,
                           title_button_at(w, mx, my) == btn && front);
@@ -1961,14 +1940,25 @@ static void draw_menu(int W, int H)
                    WIN_RADIUS - 1, gfx_rgb(0xF2, 0xF4, 0xF8));
 
     draw_logo(x + 12, top + 10, 6, 3, C_ACCENT_DEEP);
-    gfx_text(x + 36, top + 12, "PROGRAMMES /BIN", C_INK, 1);
+    gfx_text_ui(x + 36, top + 12, "Programmes", C_INK);
 
     for (int i = 0; i < menu_count; i++) {
         int ry = top + MENU_HEADER_H + i * MENU_ITEM_H;
         if (i == hot)
             gfx_round_rect(x + 5, ry, MENU_W - 10, MENU_ITEM_H - 1, 4,
                            C_HOVER);
-        gfx_text(x + 16, ry + 8, menu_names[i], C_INK, 1);
+        {
+            char label[MENU_NAME_MAX];
+            int k = 0;
+            while (menu_names[i][k] != '\0' && k < MENU_NAME_MAX - 1) {
+                label[k] = menu_names[i][k];
+                k++;
+            }
+            label[k] = '\0';
+            if (label[0] >= 'a' && label[0] <= 'z')
+                label[0] = (char)(label[0] - 'a' + 'A');
+            gfx_text_ui(x + 16, ry + 8, label, C_INK);
+        }
     }
 
     /* One action under the programs: the button that used to BE this menu
@@ -1977,20 +1967,20 @@ static void draw_menu(int W, int H)
     gfx_fill(x + 8, ay - 1, MENU_W - 16, 1, C_CHROME_EDGE);
     if (hot == menu_count)
         gfx_round_rect(x + 5, ay, MENU_W - 10, MENU_ITEM_H - 1, 4, C_HOVER);
-    gfx_text(x + 16, ay + 8, "AFFICHER LE BUREAU", C_INK, 1);
+    gfx_text_ui(x + 16, ay + 8, "Afficher le bureau", C_INK);
 
     /* The count is the claim: this panel is /bin, not a handful of names a
      * desktop happened to be written with. */
     char line[48];
     int n = append_num(line, 0, (int)sizeof line, menu_count);
-    n = append_text(line, n, (int)sizeof line, " PROGRAMMES");
+    n = append_text(line, n, (int)sizeof line, " programmes");
     if (menu_hidden > 0) {
         n = append_text(line, n, (int)sizeof line, "  +");
         n = append_num(line, n, (int)sizeof line, menu_hidden);
-        n = append_text(line, n, (int)sizeof line, " CACHES");
+        n = append_text(line, n, (int)sizeof line, " cachés");
     }
     line[n] = '\0';
-    gfx_text(x + 16, ay + MENU_ITEM_H + 8, line, C_MUTED, 1);
+    gfx_text_ui(x + 16, ay + MENU_ITEM_H + 8, line, C_MUTED);
 }
 
 /* --- the window switcher (Alt+Tab) -------------------------------------
@@ -2030,7 +2020,7 @@ static void draw_switcher(int W, int H)
     gfx_round_rect(x + 1, y + 1, SW_W - 2, ph - 2,
                    WIN_RADIUS - 1, C_BODY);
 
-    gfx_text8(x + 16, y + SW_PAD, "FENETRES", C_MUTED);
+    gfx_text_ui(x + 16, y + SW_PAD - 3, "Fenêtres", C_MUTED);
 
     for (int i = first; i < first + rows; i++) {
         struct window *w = &wins[sw_ids[i]];
@@ -2046,7 +2036,7 @@ static void draw_switcher(int W, int H)
          * enough to tell rows apart at a glance without inventing per-program
          * artwork for programs the kernel has never heard of. */
         gfx_fill(x + 20, ry + 7, 12, 12, sel ? C_WHITE : C_ACCENT_DEEP);
-        gfx_text8(x + 42, ry + 7, w->title, sel ? C_WHITE : C_INK);
+        gfx_text_ui(x + 42, ry + 4, w->title, sel ? C_WHITE : C_INK);
     }
 
 }
@@ -2131,10 +2121,6 @@ static void draw_taskbar(int W, int H)
         x += TB_BTN + TB_GAP;
     }
 
-    /* Same macro as the status window: one number, three places that show
-     * it, and no way for one of them to fall behind a release. */
-    gfx_text(W - 178, y + 17, "WINDCLONE " WC_VERSION, C_MUTED, 1);
-
     /* The tray clock is the CMOS time, read fresh, not a string that was true
      * the day the desktop was written. When the chip does not answer the tray
      * shows dashes - a clock with nothing behind it is not allowed to invent
@@ -2150,7 +2136,22 @@ static void draw_taskbar(int W, int H)
         clk[0] = clk[1] = clk[3] = clk[4] = '-'; clk[2] = ':';
     }
     clk[5] = '\0';
-    gfx_text(W - 56, y + 17, clk, C_INK, 1);
+    gfx_text_ui(W - 14 - gfx_text_ui_width(clk), y + 6, clk, C_INK);
+
+    int dd, mo, yy;
+    rtc_date(&dd, &mo, &yy);
+    if (dd > 0 && mo > 0) {
+        char date[12];
+        int n = 0;
+        date[n++] = (char)('0' + dd / 10); date[n++] = (char)('0' + dd % 10);
+        date[n++] = '/';
+        date[n++] = (char)('0' + mo / 10); date[n++] = (char)('0' + mo % 10);
+        date[n++] = '/';
+        date[n++] = (char)('0' + yy / 1000); date[n++] = (char)('0' + (yy / 100) % 10);
+        date[n++] = (char)('0' + (yy / 10) % 10); date[n++] = (char)('0' + yy % 10);
+        date[n] = '\0';
+        gfx_text_ui(W - 14 - gfx_text_ui_width(date), y + 23, date, C_MUTED);
+    }
 }
 
 /* --- the taskbar calendar (v0.1.72) ------------------------------------
@@ -2184,7 +2185,7 @@ static int cal_minute = -1;  /* the minute the panel last painted, -1 = none   *
  * capitals is how a calendar header looks. */
 static const char *const cal_months[12] = {
     "JANVIER", "FEVRIER", "MARS", "AVRIL", "MAI", "JUIN",
-    "JUILLET", "AOUT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DECEMBRE"
+    "JUILLET", "AOUT", "septembre", "octobre", "novembre", "DECEMBRE"
 };
 /* Two letters each, Monday first: L(undi) M(ardi) M(ercredi) J(eudi) V(endredi)
  * S(amedi) D(imanche). The repeated M is the French calendar's own ambiguity,
@@ -2214,7 +2215,7 @@ static int cal_at(int mx, int my, int W, int H)
  * the last thing in the tray is clickable and nothing else is. */
 static int cal_clock_at(int mx, int my, int W, int H)
 {
-    return mx >= W - 78 && mx < W - 8 && my >= H - TASKBAR_H && my < H;
+    return mx >= W - 118 && mx < W - 8 && my >= H - TASKBAR_H && my < H;
 }
 
 /* Which column a day falls in, 0 = Monday. The chip counts Sunday first and
@@ -2292,7 +2293,7 @@ static void draw_calendar(int W, int H)
         n = append_text(line, 0, (int)sizeof line, "PAS D'HORLOGE");
     }
     line[n] = '\0';
-    gfx_text8(x + (CAL_W - gfx_text8_width(line)) / 2, y + 12, line, C_INK);
+    gfx_text_ui(x + (CAL_W - gfx_text_ui_width(line)) / 2, y + 8, line, C_INK);
 
     /* The time, fresh from the chip, large enough to be the thing a user
      * glanced at the tray for. Seconds move, so the panel is damaged on a
@@ -2340,17 +2341,17 @@ static void draw_calendar(int W, int H)
         line[n++] = (char)('0' + (year / 10) % 10);
         line[n++] = (char)('0' + year % 10);
         line[n] = '\0';
-        gfx_text(x + (CAL_W - gfx_text_width(line, 1)) / 2, y + 48, line,
-                 C_MUTED, 1);
+        gfx_text_ui(x + (CAL_W - gfx_text_ui_width(line)) / 2, y + 44, line,
+                 C_MUTED);
     }
 
     gfx_fill(x + 12, y + 64, CAL_W - 24, 1, C_CHROME_EDGE);
 
     int gx = x + (CAL_W - 7 * CAL_CELL) / 2;
     for (int c = 0; c < 7; c++)
-        gfx_text(gx + c * CAL_CELL +
-                     (CAL_CELL - gfx_text_width(cal_days[c], 1)) / 2,
-                 y + 72, cal_days[c], C_MUTED, 1);
+        gfx_text_ui(gx + c * CAL_CELL +
+                     (CAL_CELL - gfx_text_ui_width(cal_days[c])) / 2,
+                 y + 68, cal_days[c], C_MUTED);
 
     if (!has_date)
         return;
@@ -2370,8 +2371,8 @@ static void draw_calendar(int W, int H)
         char num[3];
         int nn = append_num(num, 0, (int)sizeof num, day);
         num[nn] = '\0';
-        gfx_text(cx + (CAL_CELL - gfx_text_width(num, 1)) / 2, cy + 6, num,
-                 day == d ? C_WHITE : C_INK, 1);
+        gfx_text_ui(cx + (CAL_CELL - gfx_text_ui_width(num)) / 2, cy + 4, num,
+                 day == d ? C_WHITE : C_INK);
     }
 }
 
@@ -2418,16 +2419,16 @@ static const char *ctx_label(int row)
     if (ctx_kind == CTX_TITLE) {
         if (row == 0)
             return (wins[ctx_win].max || wins[ctx_win].snap)
-                   ? "RESTAURER" : "AGRANDIR";
+                   ? "Restaurer" : "AGRANDIR";
         if (row == 1)
-            return "REDUIRE";
+            return "Réduire";
         return "FERMER";
     }
 
     switch (row) {
-    case 0:  return "RAFRAICHIR";
+    case 0:  return "Rafraîchir";
     case 1:  return "CHANGER LE FOND";
-    case 2:  return "AFFICHER LE BUREAU";
+    case 2:  return "Afficher le bureau";
     default: return "A PROPOS";
     }
 }
@@ -2531,7 +2532,7 @@ static void draw_ctx(void)
         int ry = ctx_y + CTX_PAD + i * CTX_ROW;
         if (i == hot)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
-        gfx_text(ctx_x + 16, ry + 8, ctx_label(i), C_INK, 1);
+        gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), C_INK);
     }
 }
 
@@ -2633,16 +2634,16 @@ static void draw_run(int W, int H)
     gfx_round_rect(x + 1, y + 1, RUN_W - 2, RUN_H - 2,
                    WIN_RADIUS - 1, C_BODY);
 
-    gfx_text8(x + 18, y + 14, "EXECUTER", C_INK);
-    gfx_text(x + 18, y + 42, "OUVRIR :", C_MUTED, 1);
+    gfx_text_ui(x + 18, y + 10, "Exécuter", C_INK);
+    gfx_text_ui(x + 18, y + 42, "Ouvrir :", C_MUTED);
 
     gfx_fill(x + 18, y + 56, RUN_W - 36, 22, C_WHITE);
     gfx_frame(x + 18, y + 56, RUN_W - 36, 22, C_ACCENT_DEEP);
-    gfx_text(x + 24, y + 60, run_text, C_INK, 1);
-    gfx_fill(x + 24 + gfx_text_width(run_text, 1), y + 60, 2, 10, C_INK);
+    gfx_text_ui(x + 24, y + 60, run_text, C_INK);
+    gfx_fill(x + 24 + gfx_text_ui_width(run_text), y + 60, 2, 10, C_INK);
 
-    gfx_text(x + 18, y + 92, "ENTREE LANCE - ECHAP FERME", C_MUTED, 1);
-    gfx_text(x + 18, y + 110, "UN PROGRAMME DE /BIN OU UNE COMMANDE.", C_MUTED, 1);
+    gfx_text_ui(x + 18, y + 92, "ENTREE LANCE - ECHAP FERME", C_MUTED);
+    gfx_text_ui(x + 18, y + 110, "UN PROGRAMME DE /BIN OU UNE COMMANDE.", C_MUTED);
 }
 
 int desktop_typing(void)
@@ -3316,8 +3317,8 @@ static void layout(void)
      * bug, windows overlapping each other looks like a desktop. */
     wins[WIN_STATUS].x = 116;  wins[WIN_STATUS].y = 88;
     wins[WIN_STATUS].w = 400;  wins[WIN_STATUS].h = 300;
-    wins[WIN_STATUS].title = "WINDCLONE";
-    wins[WIN_STATUS].task  = "WINDCLONE";
+    wins[WIN_STATUS].title = "À propos de WindClone";
+    wins[WIN_STATUS].task  = "WindClone";
     wins[WIN_STATUS].kind  = WIN_STATUS;
     wins[WIN_STATUS].open  = 1;
 
@@ -3325,8 +3326,8 @@ static void layout(void)
     if (wins[WIN_TERM].w > W - 40) wins[WIN_TERM].w = W - 40;
     wins[WIN_TERM].x = W - wins[WIN_TERM].w - 48;
     wins[WIN_TERM].y = H - TASKBAR_H - wins[WIN_TERM].h - 60;
-    wins[WIN_TERM].title = "INVITE DE COMMANDES";
-    wins[WIN_TERM].task  = "INVITE DE COMMANDES";
+    wins[WIN_TERM].title = "Invite de commandes";
+    wins[WIN_TERM].task  = "Invite de commandes";
     wins[WIN_TERM].kind  = WIN_TERM;
     wins[WIN_TERM].open  = 1;
 
@@ -3335,8 +3336,8 @@ static void layout(void)
     wins[WIN_TRASH].w = 360;  wins[WIN_TRASH].h = 230;
     wins[WIN_TRASH].x = (W - wins[WIN_TRASH].w) / 2;
     wins[WIN_TRASH].y = H - TASKBAR_H - wins[WIN_TRASH].h - 90;
-    wins[WIN_TRASH].title = "CORBEILLE";
-    wins[WIN_TRASH].task  = "CORBEILLE";
+    wins[WIN_TRASH].title = "Corbeille";
+    wins[WIN_TRASH].task  = "Corbeille";
     wins[WIN_TRASH].kind  = WIN_TRASH;
     wins[WIN_TRASH].open  = 0;
 
@@ -3344,15 +3345,15 @@ static void layout(void)
      * are how a user opens them, exactly as on the system this one follows. */
     wins[WIN_EXPLORER].w = 580;  wins[WIN_EXPLORER].h = 380;
     wins[WIN_EXPLORER].x = 120;  wins[WIN_EXPLORER].y = 84;
-    wins[WIN_EXPLORER].title = "EXPLORATEUR";
-    wins[WIN_EXPLORER].task  = "EXPLORATEUR";
+    wins[WIN_EXPLORER].title = "Explorateur de fichiers";
+    wins[WIN_EXPLORER].task  = "Explorateur de fichiers";
     wins[WIN_EXPLORER].kind  = WIN_EXPLORER;
     wins[WIN_EXPLORER].open  = 0;
 
     wins[WIN_SETTINGS].w = 470;  wins[WIN_SETTINGS].h = 330;
     wins[WIN_SETTINGS].x = 280;  wins[WIN_SETTINGS].y = 150;
-    wins[WIN_SETTINGS].title = "PARAMETRES";
-    wins[WIN_SETTINGS].task  = "PARAMETRES";
+    wins[WIN_SETTINGS].title = "Paramètres";
+    wins[WIN_SETTINGS].task  = "Paramètres";
     wins[WIN_SETTINGS].kind  = WIN_SETTINGS;
     wins[WIN_SETTINGS].open  = 0;
 

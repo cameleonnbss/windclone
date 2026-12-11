@@ -1661,6 +1661,32 @@ already had instead of adding a second path to the same state.
    drawing, not the Microsoft image; the accent has four choices and no custom
    colour picker.
 
+78. **Selawik chrome and Windows caption order (v0.1.75)**. The 5x7 grid was
+   the last thing that made the desktop read as a demo: legible, but every label
+   looked like a terminal. The chrome now draws Selawik 13 px — Microsoft's
+   open source (SIL OFL 1.1) metric-compatible replacement for Segoe UI —
+   rasterised at build time into a 195-glyph, 8-bit coverage atlas by
+   `tools/mkfont.py` and blended over the back buffer by `gfx_text_ui()`.
+   Selawik is OFL, not Segoe UI; the atlas is generated from the TTF in
+   `tools/fonts/`, license included. The 5x7 font stays where a fixed grid is
+   the point: the console body and the two oversized headings.
+
+   **Caption buttons** were packed close, max, min from the right edge, so
+   close sat leftmost — the opposite of Windows and of the harness's own
+   notion. They now draw and hit-test min, max, close, with close against the
+   corner. **Labels** move from shouting caps to Windows names and French
+   accents: "Explorateur de fichiers", "Paramètres", "Personnalisation",
+   "Fond d'écran", "Couleur d'accent", "Invite de commandes". The tray shows
+   the time and the short date (day/month/year) instead of the build number;
+   the date formatter in `rtc.c` speaks French now. Desktop labels shortened
+   where they overflowed, the Settings spacing follows the larger face, and the
+   bloom base is a little lighter.
+
+   Verified with the QEMU harness: close, minimize, menu, start, calendar,
+   shellui, wall, resize, motion and uishot. Still open: the Start menu is a
+   `/bin` list rather than pinned apps, and this build has no first-boot setup
+   with QWERTY/AZERTY and a password yet.
+
 A ring-3 exception prints the CPU's full register dump (rip/cs/rflags + all
 GPRs, and CR2 for a page fault) and then ends *that program* with a negative
 exit code; a ring-0 exception prints the same dump and halts, because a broken

@@ -82,6 +82,14 @@ int  gfx_text_width(const char *s, int scale);
 void gfx_text8(int x, int y, const char *s, uint32_t rgb);
 int  gfx_text8_width(const char *s);
 
+/* Proportional UI font: Selawik 13 px, anti-aliased, Latin-1 with accents.
+ * `y` is the top of the ascender box; the glyph ink starts a few pixels below
+ * it, as it does in a text editor. Use gfx_text_ui_width() for centring and
+ * right alignment - the widths are no longer one number times a character
+ * count. Licence and generation: tools/fonts/SELAWIK-LICENSE.txt, tools/mkfont.py. */
+void gfx_text_ui(int x, int y, const char *s, uint32_t rgb);
+int  gfx_text_ui_width(const char *s);
+
 /* --- double buffer, clip, and damage ---------------------------------
  * Everything above draws into a RAM back buffer (once gfx_alloc_backbuffer()
  * has taken it) rather than the screen, so a frame is composed invisibly and
