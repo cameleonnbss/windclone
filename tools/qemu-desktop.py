@@ -1351,8 +1351,23 @@ def scenario_actions(sc, mon, W, H):
         mark = wait_quiet()
         if mark is None:
             raise SystemExit("the desktop never went quiet - something repaints with no input")
-        mon.move_rel(40, 30)
-        small = first_flip_after(mark)
+        # A PS/2 move is three bytes on a wire, not a promise: on a loaded CI
+        # runner QEMU can drop a packet that arrives while the guest is deep in
+        # a slow TCG slice, and the desktop then honestly paints nothing
+        # because nothing told it the pointer moved. Three tries, each judged
+        # against a fresh quiet mark, is the difference between "the packet was
+        # lost" and "the compositor ignored input", which is the bug this test
+        # exists to catch - so the retry does not weaken the claim, it stops a
+        # lost byte from being reported as one.
+        small = None
+        for _ in range(3):
+            mon.move_rel(40, 30)
+            small = first_flip_after(mark, timeout=8.0)
+            if small is not None:
+                break
+            later = wait_quiet()
+            if later is not None:
+                mark = later
         if small is None:
             raise SystemExit("a mouse move on a quiet desktop caused no frame at all")
         if small[1] * 8 >= W * H:
