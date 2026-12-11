@@ -1747,11 +1747,16 @@ static void draw_window(const struct window *w, int front)
 
 /* --- start menu -------------------------------------------------------- */
 
-#define MENU_W        236
-#define MENU_HEADER_H 26
+#define MENU_W        460        /* Windows 11 opens a wide panel, not a strip */
+#define MENU_HEADER_H 44
 #define MENU_ITEM_H   19
-#define MENU_FOOTER_H 22
-#define MENU_GAP      2          /* air between the panel and the taskbar */
+#define MENU_FOOTER_H 24
+#define MENU_GAP      6          /* air between the panel and the taskbar */
+#define MENU_TILE_W   140
+#define MENU_TILE_H   74
+#define MENU_GRID_GAP 10
+#define MENU_PINS     5          /* apps in the pinned grid */
+#define MENU_BTN_H    28
 #define MENU_MAX      40         /* rows the array can hold; menu_scan() also
                                   * caps that by what the screen has room for.
                                   * It has to stay above the number of programs
@@ -1777,6 +1782,21 @@ static char menu_names[MENU_MAX][MENU_NAME_MAX];
 static int menu_count;    /* rows that hold a program */
 static int menu_hidden;   /* entries /bin has no row for */
 static int menu_open;
+static int menu_all;      /* 0 = pinned apps, 1 = the /bin list in two columns */
+
+/* The pinned grid. Each tile is an action, not a program name: four windows
+ * the desktop already owns and the calculator, which runs in the terminal. */
+static const struct {
+    const char *label;
+    int win;
+    const char *program;   /* NULL for a desktop window */
+} menu_pins[MENU_PINS] = {
+    { "Calculatrice", WIN_PROGRAM, "calc" },
+    { "Explorateur",  WIN_EXPLORER, NULL },
+    { "Paramètres",   WIN_SETTINGS, NULL },
+    { "Corbeille",    WIN_TRASH,    NULL },
+    { "Terminal",     WIN_TERM,     NULL },
+};
 
 /* Archive names come from initrd.c with no leading slash: "bin/hello",
  * "etc/motd". Only files under bin/ are programs. */
@@ -1796,9 +1816,11 @@ static void menu_scan(int H)
      * would put its last programs where no click can reach them, and a
      * launcher that quietly loses programs is worse than one that says so in
      * the footer. */
-    int room = H - TASKBAR_H - MENU_GAP - MENU_HEADER_H - MENU_FOOTER_H
-               - MENU_ITEM_H;
-    room /= MENU_ITEM_H;
+    /* Two columns in the all-apps view, so the screen holds twice the rows -
+     * still capped by what a click can reach, never by what is convenient. */
+    int room = (H - TASKBAR_H - MENU_GAP - MENU_HEADER_H - MENU_FOOTER_H
+                - MENU_BTN_H - 8) / MENU_ITEM_H;
+    room *= 2;
     if (room > MENU_MAX)
         room = MENU_MAX;
     if (room < 0)
@@ -1867,9 +1889,18 @@ static void menu_scan(int H)
 /* The panel grows upward from the button it came from. Drawing and hit
  * testing both go through these two helpers, so a row can never be clickable
  * somewhere other than where it is painted. */
+static int menu_rows_per_col(void)
+{
+    return (menu_count + 1) / 2;
+}
+
 static int menu_height(void)
 {
-    return MENU_HEADER_H + (menu_count + 1) * MENU_ITEM_H + MENU_FOOTER_H;
+    if (menu_all)
+        return MENU_HEADER_H + menu_rows_per_col() * MENU_ITEM_H + 8
+               + MENU_BTN_H + MENU_FOOTER_H;
+    return MENU_HEADER_H + 2 * MENU_TILE_H + MENU_GRID_GAP + 10
+           + 2 * MENU_BTN_H + MENU_FOOTER_H;
 }
 
 static int menu_top(int H)
@@ -1886,21 +1917,66 @@ static int menu_left(int W)
     return x < 8 ? 8 : x;
 }
 
-/* 0..menu_count-1 = a program, menu_count = the show-desktop row, -1 = inside
- * the panel but not on a row, -2 = outside it. */
-static int menu_row_at(int mx, int my, int W, int H)
+/* What the pointer is over: -2 outside the panel, -1 chrome, 100 the all-apps
+ * button, 101 back, 102 show desktop, 200+i a pinned tile, 300+i a /bin row.
+ * Drawing and hit testing share this one function, so a tile can never be
+ * clickable somewhere other than where it is painted. */
+enum { MH_OUT = -2, MH_IN = -1, MH_ALL = 100, MH_BACK, MH_SHOW,
+       MH_PIN = 200, MH_ROW = 300 };
+
+static int menu_pin_x(int left, int i)
+{
+    return left + 10 + (i % 3) * (MENU_TILE_W + MENU_GRID_GAP);
+}
+
+static int menu_pin_y(int top, int i)
+{
+    return top + MENU_HEADER_H + (i / 3) * (MENU_TILE_H + MENU_GRID_GAP);
+}
+
+static int menu_btn_y(int top)
+{
+    return top + MENU_HEADER_H + 2 * MENU_TILE_H + MENU_GRID_GAP + 10;
+}
+
+static int menu_hit(int mx, int my, int W, int H)
 {
     int top = menu_top(H);
     int left = menu_left(W);
     if (mx < left || mx >= left + MENU_W ||
         my < top || my >= top + menu_height())
-        return -2;
-    for (int i = 0; i <= menu_count; i++) {
-        int ry = top + MENU_HEADER_H + i * MENU_ITEM_H;
-        if (my >= ry && my < ry + MENU_ITEM_H)
-            return i;
+        return MH_OUT;
+
+    if (menu_all) {
+        if (my < top + MENU_HEADER_H)
+            return mx < left + 110 ? MH_BACK : MH_IN;
+        int per = menu_rows_per_col();
+        int col = mx < left + MENU_W / 2 ? 0 : 1;
+        int ry = my - (top + MENU_HEADER_H);
+        int row = ry / MENU_ITEM_H;
+        if (ry >= 0 && row < per) {
+            int idx = col * per + row;
+            if (idx < menu_count)
+                return MH_ROW + idx;
+        }
+        int sy = top + MENU_HEADER_H + per * MENU_ITEM_H + 8;
+        if (my >= sy && my < sy + MENU_BTN_H)
+            return MH_SHOW;
+        return MH_IN;
     }
-    return -1;
+
+    for (int i = 0; i < MENU_PINS; i++) {
+        int tx = menu_pin_x(left, i), ty = menu_pin_y(top, i);
+        if (mx >= tx && mx < tx + MENU_TILE_W &&
+            my >= ty && my < ty + MENU_TILE_H)
+            return MH_PIN + i;
+    }
+    int by = menu_btn_y(top);
+    if (my >= by && my < by + MENU_BTN_H)
+        return MH_ALL;
+    if (my >= by + MENU_BTN_H && my < by + 2 * MENU_BTN_H)
+        return MH_SHOW;
+    return MH_IN;
 }
 
 /* The 5x7 font takes strings, not numbers, so a count has to be spelled into
@@ -1925,62 +2001,114 @@ static int append_text(char *line, int n, int cap, const char *s)
     return n;
 }
 
+static void menu_capitalise(const char *src, char *dst, int cap)
+{
+    int k = 0;
+    while (src[k] != '\0' && k < cap - 1) {
+        dst[k] = src[k];
+        k++;
+    }
+    dst[k] = '\0';
+    if (dst[0] >= 'a' && dst[0] <= 'z')
+        dst[0] = (char)(dst[0] - 'a' + 'A');
+}
+
 static void draw_menu(int W, int H)
 {
     int top = menu_top(H);
-    int hot = menu_row_at(mouse_x(), mouse_y(), W, H);
+    int hot = menu_hit(mouse_x(), mouse_y(), W, H);
     /* Slid in from above/left: the panel is drawn `menu_paint_slide` px left of
      * its settled position and the clip takes care of the rest; hit testing
      * keeps using menu_left()/menu_top(), the settled place. */
     int x = menu_left(W) - menu_paint_slide;
+    int h = menu_height();
 
-    gfx_blend_rect(x + 8, top + 10, MENU_W, menu_height(), C_BLACK, 40);
-    gfx_round_rect(x, top, MENU_W, menu_height(), WIN_RADIUS, C_CHROME_EDGE);
-    gfx_round_rect(x + 1, top + 1, MENU_W - 2, menu_height() - 2,
+    gfx_blend_rect(x + 8, top + 10, MENU_W, h, C_BLACK, 40);
+    gfx_round_rect(x, top, MENU_W, h, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, top + 1, MENU_W - 2, h - 2,
                    WIN_RADIUS - 1, gfx_rgb(0xF2, 0xF4, 0xF8));
 
-    draw_logo(x + 12, top + 10, 6, 3, C_ACCENT_DEEP);
-    gfx_text_ui(x + 36, top + 12, "Programmes", C_INK);
+    draw_logo(x + 16, top + 14, 8, 3, C_ACCENT_DEEP);
 
-    for (int i = 0; i < menu_count; i++) {
-        int ry = top + MENU_HEADER_H + i * MENU_ITEM_H;
-        if (i == hot)
-            gfx_round_rect(x + 5, ry, MENU_W - 10, MENU_ITEM_H - 1, 4,
-                           C_HOVER);
-        {
+    /* The logo is 24 px wide; the title starts clear of it, not under it. */
+
+    if (menu_all) {
+        gfx_text_ui(x + 48, top + 14, "< Retour",
+                    hot == MH_BACK ? C_ACCENT_DEEP : C_INK);
+        gfx_text_ui(x + MENU_W - 16 - gfx_text_ui_width("Applications"),
+                    top + 14, "Applications", C_MUTED);
+
+        int per = menu_rows_per_col();
+        for (int i = 0; i < menu_count; i++) {
+            int col = i / per, row = i % per;
+            int rx = x + 10 + col * (MENU_W / 2 + 4);
+            int ry = top + MENU_HEADER_H + row * MENU_ITEM_H;
+            if (hot == MH_ROW + i)
+                gfx_round_rect(rx - 4, ry, MENU_W / 2 - 4, MENU_ITEM_H - 1, 4,
+                               C_HOVER);
             char label[MENU_NAME_MAX];
-            int k = 0;
-            while (menu_names[i][k] != '\0' && k < MENU_NAME_MAX - 1) {
-                label[k] = menu_names[i][k];
-                k++;
-            }
-            label[k] = '\0';
-            if (label[0] >= 'a' && label[0] <= 'z')
-                label[0] = (char)(label[0] - 'a' + 'A');
-            gfx_text_ui(x + 16, ry + 8, label, C_INK);
+            menu_capitalise(menu_names[i], label, MENU_NAME_MAX);
+            gfx_text_ui(rx + 4, ry + 3, label, C_INK);
         }
+
+        int sy = top + MENU_HEADER_H + per * MENU_ITEM_H + 8;
+        gfx_fill(x + 10, sy - 4, MENU_W - 20, 1, C_CHROME_EDGE);
+        if (hot == MH_SHOW)
+            gfx_round_rect(x + 6, sy, MENU_W - 12, MENU_BTN_H, 4, C_HOVER);
+        gfx_text_ui(x + 16, sy + 6, "Afficher le bureau", C_INK);
+
+        char line[48];
+        int n = append_num(line, 0, (int)sizeof line, menu_count);
+        n = append_text(line, n, (int)sizeof line, " programmes");
+        if (menu_hidden > 0) {
+            n = append_text(line, n, (int)sizeof line, "  +");
+            n = append_num(line, n, (int)sizeof line, menu_hidden);
+            n = append_text(line, n, (int)sizeof line, " cachés");
+        }
+        line[n] = '\0';
+        gfx_text_ui(x + 16, top + h - MENU_FOOTER_H + 4, line, C_MUTED);
+        return;
     }
 
-    /* One action under the programs: the button that used to BE this menu
-     * still does what it did, it just lives in the panel now. */
-    int ay = top + MENU_HEADER_H + menu_count * MENU_ITEM_H;
-    gfx_fill(x + 8, ay - 1, MENU_W - 16, 1, C_CHROME_EDGE);
-    if (hot == menu_count)
-        gfx_round_rect(x + 5, ay, MENU_W - 10, MENU_ITEM_H - 1, 4, C_HOVER);
-    gfx_text_ui(x + 16, ay + 8, "Afficher le bureau", C_INK);
+    gfx_text_ui(x + 48, top + 14, "Épinglé", C_INK);
 
-    /* The count is the claim: this panel is /bin, not a handful of names a
-     * desktop happened to be written with. */
-    char line[48];
-    int n = append_num(line, 0, (int)sizeof line, menu_count);
-    n = append_text(line, n, (int)sizeof line, " programmes");
-    if (menu_hidden > 0) {
-        n = append_text(line, n, (int)sizeof line, "  +");
-        n = append_num(line, n, (int)sizeof line, menu_hidden);
-        n = append_text(line, n, (int)sizeof line, " cachés");
+    for (int i = 0; i < MENU_PINS; i++) {
+        int tx = menu_pin_x(x, i), ty = menu_pin_y(top, i);
+        if (hot == MH_PIN + i)
+            gfx_round_rect(tx, ty, MENU_TILE_W, MENU_TILE_H, 6, C_HOVER);
+        int id = menu_pins[i].win;
+        if (menu_pins[i].program != NULL) {
+            /* A calculator, not the generic program square: a rounded body,
+             * a pale display and a 3x3 keypad. */
+            int ix = tx + MENU_TILE_W / 2 - 18, iy = ty + 12;
+            gfx_round_rect(ix, iy, 36, 36, 7, C_ACCENT_DEEP);
+            gfx_round_rect(ix + 6, iy + 5, 24, 9, 2, gfx_rgb(0xE8, 0xF6, 0xFF));
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++)
+                    gfx_round_rect(ix + 7 + c * 8, iy + 18 + r * 6, 5, 4, 1,
+                                   C_WHITE);
+        } else {
+            draw_window_icon(id, tx + MENU_TILE_W / 2 - 18, ty + 12, 36);
+        }
+        const char *lab = menu_pins[i].label;
+        gfx_text_ui(tx + (MENU_TILE_W - gfx_text_ui_width(lab)) / 2,
+                    ty + 54, lab, C_INK);
     }
-    line[n] = '\0';
-    gfx_text_ui(x + 16, ay + MENU_ITEM_H + 8, line, C_MUTED);
+
+    int by = menu_btn_y(top);
+    gfx_fill(x + 10, by - 6, MENU_W - 20, 1, C_CHROME_EDGE);
+    if (hot == MH_ALL)
+        gfx_round_rect(x + 6, by, MENU_W - 12, MENU_BTN_H, 4, C_HOVER);
+    gfx_text_ui(x + 16, by + 6, "Toutes les applications", C_INK);
+    gfx_text_ui(x + MENU_W - 26, by + 6, ">", C_MUTED);
+
+    if (hot == MH_SHOW)
+        gfx_round_rect(x + 6, by + MENU_BTN_H, MENU_W - 12, MENU_BTN_H, 4,
+                       C_HOVER);
+    gfx_text_ui(x + 16, by + MENU_BTN_H + 6, "Afficher le bureau", C_INK);
+
+    gfx_text_ui(x + 16, top + h - MENU_FOOTER_H + 4,
+                "WindClone " WC_VERSION, C_MUTED);
 }
 
 /* --- the window switcher (Alt+Tab) -------------------------------------
@@ -2859,6 +2987,7 @@ void desktop_key(int ev)
             break;
         }
         menu_scan(H);
+        menu_all = 0;
         menu_open = 1;
         anim_menu_start = anim_clock();
         menu_paint_slide = ANIM_TRAVEL;
@@ -3046,8 +3175,8 @@ static void handle_press(int mx, int my, int W, int H)
      * dismisses a menu does not fall through to whatever is underneath it,
      * which is what makes a menu safe to click away from. */
     if (menu_open) {
-        int row = menu_row_at(mx, my, W, H);
-        if (row == -2) {
+        int hit = menu_hit(mx, my, W, H);
+        if (hit == MH_OUT) {
             menu_open = 0;
             anim_menu_start = 0;        /* closing is instant, by design */
             klog("wm: start menu closed");
@@ -3057,38 +3186,75 @@ static void handle_press(int mx, int my, int W, int H)
                 cal_open_panel();
             return;
         }
-        if (row < 0)
+        if (hit == MH_IN)
             return;                        /* frame, header, footer */
-        if (row == menu_count) {
+        if (hit == MH_BACK) {
+            menu_all = 0;
+            klog("wm: menu view pinned");
+            return;
+        }
+        if (hit == MH_ALL) {
+            menu_all = 1;
+            klog("wm: menu view all");
+            return;
+        }
+        if (hit == MH_SHOW) {
             menu_open = 0;
             anim_menu_start = 0;
             toggle_show_desktop();
             return;
         }
-
-        /* Copy the name before launching. shell_launch() is now asynchronous —
-         * it places the process in the table and returns while it still runs —
-         * so the panel is dismissed here rather than waiting on a program that
-         * may not be finished for a while. The copy keeps this row's name safe
-         * regardless: a repaint during the run can rebuild the menu, and the
-         * launch must carry the exact row the user clicked, not a later one. */
-        char name[MENU_NAME_MAX];
-        for (int i = 0; i < MENU_NAME_MAX; i++) {
-            name[i] = menu_names[row][i];
-            if (name[i] == '\0')
-                break;
+        if (hit >= MH_PIN && hit < MH_PIN + MENU_PINS) {
+            int pin = hit - MH_PIN;
+            menu_open = 0;
+            anim_menu_start = 0;
+            if (menu_pins[pin].program != NULL) {
+                wins[WIN_TERM].open = 1;
+                wins[WIN_TERM].min = 0;
+                raise_window(WIN_TERM);
+                shell_launch(menu_pins[pin].program);
+                klog("wm: start launched %s", menu_pins[pin].program);
+            } else {
+                int id = menu_pins[pin].win;
+                struct window *w = &wins[id];
+                w->open = 1;
+                w->min = 0;
+                w->anim_min = 0;
+                w->anim_open = anim_clock();
+                w->paint_slide = ANIM_TRAVEL;
+                raise_window(id);
+                klog("wm: start opened %s", menu_pins[pin].label);
+            }
+            return;
         }
-        menu_open = 0;
-        anim_menu_start = 0;
+        if (hit >= MH_ROW) {
+            int row = hit - MH_ROW;
+            if (row >= menu_count)
+                return;
 
-        /* The program's stdout is the terminal window. Showing it is the
-         * difference between a launch a user can see and a launch the log
-         * alone remembers. */
-        wins[WIN_TERM].open = 1;
-        wins[WIN_TERM].min = 0;
-        raise_window(WIN_TERM);
+            /* Copy the name before launching. shell_launch() is now asynchronous —
+             * it places the process in the table and returns while it still runs —
+             * so the panel is dismissed here rather than waiting on a program that
+             * may not be finished for a while. */
+            char name[MENU_NAME_MAX];
+            for (int i = 0; i < MENU_NAME_MAX; i++) {
+                name[i] = menu_names[row][i];
+                if (name[i] == '\0')
+                    break;
+            }
+            menu_open = 0;
+            anim_menu_start = 0;
 
-        shell_launch(name);
+            /* The program's stdout is the terminal window. Showing it is the
+             * difference between a launch a user can see and a launch the log
+             * alone remembers. */
+            wins[WIN_TERM].open = 1;
+            wins[WIN_TERM].min = 0;
+            raise_window(WIN_TERM);
+
+            shell_launch(name);
+            return;
+        }
         return;
     }
 
@@ -3106,6 +3272,7 @@ static void handle_press(int mx, int my, int W, int H)
              * archive as it is now, so a program added to the initrd appears
              * in the panel without anything here changing. */
             menu_scan(H);
+            menu_all = 0;
             menu_open = 1;
             anim_menu_start = anim_clock();
             menu_paint_slide = ANIM_TRAVEL;   /* the click frame shows it moving */

@@ -291,9 +291,8 @@ int rtc_fmt_time(char *out, int cap)
 
 int rtc_fmt_date(char *out, int cap)
 {
-    /* French short days, the way the Windows taskbar spells them. */
     static const char *const days[7] = {
-        "dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."
+        "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
     };
     int d, mo, year, n = 0;
 
@@ -302,9 +301,9 @@ int rtc_fmt_date(char *out, int cap)
     for (const char *p = days[weekday_of(year, mo, d)]; *p; p++)
         out[n++] = *p;
     out[n++] = ' ';
-    pad2(out, &n, d);
-    out[n++] = '/';
     pad2(out, &n, mo);
+    out[n++] = '/';
+    pad2(out, &n, d);
     out[n++] = '/';
     out[n++] = (char)('0' + year / 1000);
     out[n++] = (char)('0' + (year / 100) % 10);

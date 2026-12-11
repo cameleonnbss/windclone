@@ -290,8 +290,11 @@ BTN_W, BTN_DY, BTN_H = 26, 8, 18
 TASK_X, TASK_W, TASK_GAP = 132, 168, 6
 START_X, START_W = 12, 110
 ICON_X, ICON_W = 28, 52
-MENU_X, MENU_W = START_X, 236
-MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 26, 19, 22, 2
+MENU_X, MENU_W = START_X, 460
+MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 44, 19, 24, 6
+MENU_TILE_H, MENU_GRID_GAP, MENU_BTN_H = 74, 10, 28
+MENU_PIN_H = (MENU_HEADER_H + 2 * MENU_TILE_H + MENU_GRID_GAP + 10
+              + 2 * MENU_BTN_H + MENU_FOOTER_H)
 # A program window as wm_open_program() cascades it: the first one lands at
 # (150,56) and is PROG_W wide (clamped to W-40), so its close button is where
 # title_button() says for a window at that rect.
@@ -893,21 +896,51 @@ def first_flip_after(mark, timeout=15.0):
     return None
 
 
+def menu_pinned_top(H):
+    return H - TASKBAR_H - MENU_PIN_H - MENU_GAP
+
+
+def menu_all_button_y(H):
+    """Centre of "Toutes les applications" in the pinned view."""
+    return (menu_pinned_top(H) + MENU_HEADER_H + 2 * MENU_TILE_H
+            + MENU_GRID_GAP + 10 + MENU_BTN_H // 2)
+
+
+def menu_pinned_show_y(H):
+    """Centre of "Afficher le bureau" in the pinned view."""
+    return menu_all_button_y(H) + MENU_BTN_H
+
+
+def menu_open_all(mon, W, H):
+    """Switch the panel from the pinned grid to the two-column /bin list.
+    The click is needed because the start menu now opens on the apps, the
+    way Windows 11 does; the list is one click away."""
+    mon.click(menu_x() + MENU_W // 2, menu_all_button_y(H))
+    wait_serial(r"wm: menu view all")
+
+
 def menu_layout(H):
-    """(top, rows) of the start menu. The panel is anchored above the taskbar
-    and grows upward, and its height depends on how many programs the kernel
-    listed — so the geometry comes from the kernel's own count line instead of
-    being assumed by the test."""
+    """(top, rows) of the all-apps list, in the view it is actually in."""
     rows = int(wait_serial(r"wm: menu rows (\d+), hidden (\d+)").group(1))
-    height = MENU_HEADER_H + (rows + 1) * MENU_ITEM_H + MENU_FOOTER_H
+    per = (rows + 1) // 2
+    height = MENU_HEADER_H + per * MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
     return H - TASKBAR_H - height - MENU_GAP, rows
 
 
-def menu_row_y(H, index):
-    """Centre y of row `index`; `index == rows` is the action row under the
-    programs, which is what `index=rows` means when this is called."""
+def menu_row_xy(H, index):
+    """Centre of row `index` in the two-column list."""
     top, rows = menu_layout(H)
-    return top + MENU_HEADER_H + index * MENU_ITEM_H + MENU_ITEM_H // 2
+    per = (rows + 1) // 2
+    col, row = index // per, index % per
+    x = menu_x() + 10 + col * (MENU_W // 2 + 4) + MENU_W // 4
+    y = top + MENU_HEADER_H + row * MENU_ITEM_H + MENU_ITEM_H // 2
+    return x, y
+
+
+def menu_show_desktop_y(H):
+    top, rows = menu_layout(H)
+    per = (rows + 1) // 2
+    return top + MENU_HEADER_H + per * MENU_ITEM_H + 8 + MENU_BTN_H // 2
 
 
 def scenario_actions(sc, mon, W, H):
@@ -1050,7 +1083,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "start":
         btn = start_button()
         mon.click(*btn)                                  # open the menu
-        action = menu_row_y(H, menu_layout(H)[1])        # the action row
+        action = menu_pinned_show_y(H)                   # pinned action row
         mon.click(menu_x() + MENU_W // 2, action)        # AFFICHER LE BUREAU
         mon.click(*btn)                                  # open it again
         mon.click(menu_x() + MENU_W // 2, action)        # ...and back
@@ -1090,7 +1123,9 @@ def scenario_actions(sc, mon, W, H):
 
         idx = int(wait_serial(r"wm: menu row (\d+) hello\n").group(1))
         click_mark = len(read_log())
-        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
+        menu_open_all(mon, W, H)
+        rx, ry = menu_row_xy(H, idx)
+        mon.click(rx, ry)
         mark, m = wait_serial_after(click_mark,
                                     r"wm: anim open (\d+) start tick (\d+)")
         pid, open_start = int(m.group(1)), int(m.group(2))
@@ -1338,7 +1373,9 @@ def scenario_actions(sc, mon, W, H):
         # Reading the index out of the log is what makes this a test of the
         # launcher and not a test of a coordinate the test guessed.
         idx = int(wait_serial(r"wm: menu row (\d+) hello\n").group(1))
-        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
+        menu_open_all(mon, W, H)
+        rx, ry = menu_row_xy(H, idx)
+        mon.click(rx, ry)
         time.sleep(1.0)
     elif sc == "menushot":
         mon.click(*start_button())
@@ -1626,7 +1663,9 @@ def scenario_actions(sc, mon, W, H):
         # keyboard test makes, and it is the one thing a screenshot cannot show.
         mon.click(*start_button())
         idx = int(wait_serial(r"wm: menu row (\d+) whoami\n").group(1))
-        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
+        menu_open_all(mon, W, H)
+        rx, ry = menu_row_xy(H, idx)
+        mon.click(rx, ry)
         m = wait_serial(r"proc: spawned /bin/whoami as pid (\d+)")
         pid = m.group(1)
         wait_serial(r"\[whoami\] pid %s\n" % pid)
@@ -1642,7 +1681,9 @@ def scenario_actions(sc, mon, W, H):
         # check stays order-free like the keyboard one further up the suite.
         mon.click(*start_button())
         idx = int(wait_serial(r"wm: menu row (\d+) hold\n").group(1))
-        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
+        menu_open_all(mon, W, H)
+        rx, ry = menu_row_xy(H, idx)
+        mon.click(rx, ry)
         pid = wait_serial(r"proc: spawned /bin/hold as pid (\d+)").group(1)
         # honest async launch: started, pid P, still running — no exit code yet
         wait_serial(r"shell: hold started, pid %s \(running\)\n" % pid)
@@ -1683,7 +1724,9 @@ def scenario_actions(sc, mon, W, H):
         # window sits at (150,56), PROG_W wide, close packed against its corner.
         mon.click(*start_button())
         idx = int(wait_serial(r"wm: menu row (\d+) hold\n").group(1))
-        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
+        menu_open_all(mon, W, H)
+        rx, ry = menu_row_xy(H, idx)
+        mon.click(rx, ry)
         pid = wait_serial(r"proc: spawned /bin/hold as pid (\d+)").group(1)
         wait_serial(r"wm: program window opened 'hold' pid %s\n" % pid)
         wait_serial(r"wm: routed output pid %s\n" % pid)
@@ -1796,7 +1839,9 @@ def scenario_actions(sc, mon, W, H):
         # launch /bin/hold from the menu (the launch click is a full flip - fine)
         mon.click(*start_button())
         idx = int(wait_serial(r"wm: menu row (\d+) hold\n").group(1))
-        mon.click(menu_x() + MENU_W // 2, menu_row_y(H, idx))
+        menu_open_all(mon, W, H)
+        rx, ry = menu_row_xy(H, idx)
+        mon.click(rx, ry)
         pid = wait_serial(r"proc: spawned /bin/hold as pid (\d+)").group(1)
         wait_serial(r"\[hold\] round 2 pid %s\n" % pid)   # a between-rounds gap exists
         deadline = time.time() + 20

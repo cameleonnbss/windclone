@@ -1682,10 +1682,21 @@ already had instead of adding a second path to the same state.
    where they overflowed, the Settings spacing follows the larger face, and the
    bloom base is a little lighter.
 
-   Verified with the QEMU harness: close, minimize, menu, start, calendar,
-   shellui, wall, resize, motion and uishot. Still open: the Start menu is a
-   `/bin` list rather than pinned apps, and this build has no first-boot setup
-   with QWERTY/AZERTY and a password yet.
+   **The Start menu** opens on a pinned grid now: Calculatrice, Explorateur,
+   Paramètres, Corbeille and Terminal, each a live action (the first starts
+   `/bin/calc` in the terminal, the rest raise a window the desktop already
+   owns). "Toutes les applications" opens the full `/bin` list in two columns,
+   so no program is hidden, and "Afficher le bureau" stays one click away.
+   The panel is 460 px wide, the way Windows 11 opens it, instead of a 236 px
+   strip. The `menu`, `start`, `transitions`, `menuproc`, `live`, `progwin`
+   and `progdamage` scenarios were updated to open the list before clicking a
+   program row.
+
+   Verified with the QEMU harness: close, minimize, menu, start, transitions,
+   calendar, shellui, wall, resize, motion, menuproc, live, progwin,
+   progdamage, menushot and uishot. Still open: this build has no first-boot
+   setup with QWERTY/AZERTY and a password yet, and the Start menu is not
+   searchable.
 
 A ring-3 exception prints the CPU's full register dump (rip/cs/rflags + all
 GPRs, and CR2 for a page fault) and then ends *that program* with a negative
