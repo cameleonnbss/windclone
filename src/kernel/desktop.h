@@ -4,7 +4,8 @@
  * taskbar, cursor — and applies whatever the mouse did since the last one:
  * click to focus, drag by the title bar, double-click the title bar to
  * maximise or restore, minimise / maximise / close from the title-bar
- * buttons, restore from the taskbar, reopen from an icon.
+ * buttons, restore from the taskbar, reopen from an icon, and open or dismiss
+ * the tray clock's month calendar.
  * Called after boot and whenever the keyboard or the mouse has something.
  *
  * Does nothing when there is no framebuffer (BIOS text-mode fallback).
@@ -45,7 +46,8 @@ int desktop_key_pid(void);
  * Alt+Tab steps the window switcher, releasing Alt commits the choice, the
  * Windows key toggles the start menu, Win+D shows or restores the desktop,
  * Win+Left/Right tile the focused window, Win+Up maximises it, Win+Down
- * restores or minimises it, Ctrl+Alt+W cycles the wallpaper. Called
+ * restores or minimises it, Ctrl+Alt+W cycles the wallpaper. A shortcut also
+ * dismisses an open calendar flyout first. Called
  * from the idle loop with the desktop up; a no-op without a framebuffer, where
  * there is no window to switch to and no panel to open. */
 void desktop_key(int ev);

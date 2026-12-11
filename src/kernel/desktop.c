@@ -1425,6 +1425,229 @@ static void draw_taskbar(int W, int H)
     gfx_text(W - 56, y + 17, clk, C_WHITE, 1);
 }
 
+/* --- the taskbar calendar (v0.1.72) ------------------------------------
+ *
+ * The tray has shown the chip's time since v0.1.24; this is what a click on it
+ * opens. Windows puts a month grid there, and so does this: the month the clock
+ * reports, a Monday-first week like the French calendar, the day numbers of
+ * that exact month, and today filled in. Everything is read from the RTC at
+ * paint time - there is no stored copy of a date that could be yesterday's -
+ * and the grid's shape comes from rtc_month_days(), so February 2027 cannot be
+ * drawn with thirty days.
+ *
+ * The flyout follows the start menu's rule: it owns the press while it is open,
+ * a click outside dismisses it and stops there, and it never coexists with
+ * another panel. The two differences are deliberate: a click on the clock
+ * closes it (the same click that opened it), and a system key dismisses it,
+ * because a shortcut acts somewhere else on the desktop.
+ */
+#define CAL_W     224        /* seven 26 px cells plus 21 px of air either side */
+#define CAL_H     224
+#define CAL_GAP   2          /* air between the panel and the taskbar        */
+#define CAL_CELL  26
+#define CAL_ROW   23
+
+static int cal_open;
+static int prev_cal_open;    /* last frame's state, for the structural repaint */
+static int cal_minute = -1;  /* the minute the panel last painted, -1 = none   */
+
+/* French month names, because the messages on this desktop are French. The
+ * font is uppercase-only, which is not a shortcut here: a calendar header in
+ * capitals is how a calendar header looks. */
+static const char *const cal_months[12] = {
+    "JANVIER", "FEVRIER", "MARS", "AVRIL", "MAI", "JUIN",
+    "JUILLET", "AOUT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DECEMBRE"
+};
+/* Two letters each, Monday first: L(undi) M(ardi) M(ercredi) J(eudi) V(endredi)
+ * S(amedi) D(imanche). The repeated M is the French calendar's own ambiguity,
+ * not a mistake, and a full word would not fit a 26 px cell. */
+static const char *const cal_days[7] = {
+    "LU", "MA", "ME", "JE", "VE", "SA", "DI"
+};
+
+/* Drawing and hit-testing both use the settled rectangle, so a panel cannot be
+ * clickable somewhere other than where it is painted. It hangs from the right
+ * edge, above the clock that owns it, clear of the taskbar. */
+static void cal_rect(int W, int H, int *x, int *y)
+{
+    *x = W - CAL_W - 12;
+    *y = H - TASKBAR_H - CAL_H - CAL_GAP;
+}
+
+static int cal_at(int mx, int my, int W, int H)
+{
+    int x, y;
+    cal_rect(W, H, &x, &y);
+    return mx >= x && mx < x + CAL_W && my >= y && my < y + CAL_H;
+}
+
+/* The clock's own hotspot in the taskbar. It starts clear of the version string
+ * (which ends 82 px from the right edge) and stops 8 px short of the screen, so
+ * the last thing in the tray is clickable and nothing else is. */
+static int cal_clock_at(int mx, int my, int W, int H)
+{
+    return mx >= W - 78 && mx < W - 8 && my >= H - TASKBAR_H && my < H;
+}
+
+/* Which column a day falls in, 0 = Monday. The chip counts Sunday first and
+ * the panel draws Monday first, and this is the only place that converts, so
+ * the drawing, the log line and the test's own arithmetic speak one column. */
+static int cal_col(int year, int month, int day)
+{
+    int wd = rtc_weekday(year, month, day);
+    return wd < 0 ? -1 : (wd + 6) % 7;
+}
+
+static void cal_open_panel(void)
+{
+    int d, mo, year;
+
+    cal_open = 1;
+    cal_minute = -1;             /* the first frame has every pixel to draw */
+
+    if (!rtc_today(&d, &mo, &year)) {
+        /* A dead clock is not a date. Say so once and draw the panel without a
+         * grid rather than inventing a month and a weekday to fill it. */
+        klog("wm: calendar opened without a clock");
+        return;
+    }
+
+    /* One line with every number the panel is about to draw. The test computes
+     * the day count and the first column itself and requires them to match, so
+     * "the calendar is right" is a claim about the grid, not about a title. */
+    serial_write("wm: calendar opened ");
+    serial_write_dec((uint64_t)mo);
+    serial_write("/");
+    serial_write_dec((uint64_t)year);
+    serial_write(", ");
+    serial_write_dec((uint64_t)rtc_month_days(year, mo));
+    serial_write(" days, column ");
+    serial_write_dec((uint64_t)cal_col(year, mo, 1));
+    serial_write(", today ");
+    serial_write_dec((uint64_t)d);
+    serial_write("\n");
+}
+
+/* Closing is idempotent: a shortcut that dismisses a panel which is not open
+ * must not write a line pretending it was. */
+static void cal_close_panel(void)
+{
+    if (!cal_open)
+        return;
+    cal_open = 0;
+    klog("wm: calendar closed");
+}
+
+static void draw_calendar(int W, int H)
+{
+    int x, y;
+    cal_rect(W, H, &x, &y);
+
+    int d = -1, mo = -1, year = 0;
+    int has_date = rtc_today(&d, &mo, &year);
+
+    /* The same glass, corners and shadow as every other panel on this desktop:
+     * a flyout that did not read as the same system would be a second design
+     * language on one screen. */
+    gfx_blend_rect(x + 8, y + 10, CAL_W, CAL_H, C_BLACK, A_SHADOW);
+    gfx_round_rect(x, y, CAL_W, CAL_H, WIN_RADIUS, gfx_rgb(0x2B, 0x36, 0x48));
+    gfx_round_rect(x + 1, y + 1, CAL_W - 2, CAL_H - 2, WIN_RADIUS - 1,
+                   gfx_rgb(0x0D, 0x11, 0x17));
+
+    char line[40];
+    int n = 0;
+    if (has_date) {
+        for (const char *p = cal_months[mo - 1]; *p != '\0' && n < 20; p++)
+            line[n++] = *p;
+        line[n++] = ' ';
+        n = append_num(line, n, (int)sizeof line, year);
+    } else {
+        n = append_text(line, 0, (int)sizeof line, "PAS D'HORLOGE");
+    }
+    line[n] = '\0';
+    gfx_text8(x + (CAL_W - gfx_text8_width(line)) / 2, y + 12, line, C_WHITE);
+
+    /* The time, fresh from the chip, large enough to be the thing a user
+     * glanced at the tray for. Seconds move, so the panel is damaged on a
+     * minute change (see the frame's damage pass) rather than left frozen at
+     * the minute it opened. */
+    int hh, mm, ss;
+    rtc_now(&hh, &mm, &ss);
+    char tm[10];
+    if (hh >= 0 && mm >= 0 && ss >= 0) {
+        tm[0] = (char)('0' + hh / 10); tm[1] = (char)('0' + hh % 10); tm[2] = ':';
+        tm[3] = (char)('0' + mm / 10); tm[4] = (char)('0' + mm % 10); tm[5] = ':';
+        tm[6] = (char)('0' + ss / 10); tm[7] = (char)('0' + ss % 10); tm[8] = '\0';
+        cal_minute = hh * 60 + mm;
+    } else {
+        for (int i = 0; i < 8; i++)
+            tm[i] = '-';
+        tm[2] = tm[5] = ':';
+        tm[8] = '\0';
+        cal_minute = -1;
+    }
+    gfx_text(x + (CAL_W - gfx_text_width(tm, 2)) / 2, y + 28, tm, C_WHITE, 2);
+
+    /* The full date under the time: the weekday the month grid implies, spelled
+     * out, and the dd/mm/yyyy a French user reads. */
+    if (has_date) {
+        static const char *const shortdays[7] = {
+            "DIM", "LUN", "MAR", "MER", "JEU", "VEN", "SAM"
+        };
+        int wd = rtc_weekday(year, mo, d);
+        n = 0;
+        if (wd >= 0) {
+            n = append_text(line, 0, (int)sizeof line, shortdays[wd]);
+            line[n++] = ' ';
+        }
+        /* dd/mm/yyyy, the order the messages and the person reading them are
+         * in. The chip's fields are day, month, year and so is this line; a
+         * US-shaped 08/21/2026 would be the one American spelling on the
+         * desktop. */
+        line[n++] = (char)('0' + d / 10);  line[n++] = (char)('0' + d % 10);
+        line[n++] = '/';
+        line[n++] = (char)('0' + mo / 10); line[n++] = (char)('0' + mo % 10);
+        line[n++] = '/';
+        line[n++] = (char)('0' + year / 1000);
+        line[n++] = (char)('0' + (year / 100) % 10);
+        line[n++] = (char)('0' + (year / 10) % 10);
+        line[n++] = (char)('0' + year % 10);
+        line[n] = '\0';
+        gfx_text(x + (CAL_W - gfx_text_width(line, 1)) / 2, y + 48, line,
+                 C_MUTED, 1);
+    }
+
+    gfx_fill(x + 12, y + 64, CAL_W - 24, 1, gfx_rgb(0x2B, 0x36, 0x48));
+
+    int gx = x + (CAL_W - 7 * CAL_CELL) / 2;
+    for (int c = 0; c < 7; c++)
+        gfx_text(gx + c * CAL_CELL +
+                     (CAL_CELL - gfx_text_width(cal_days[c], 1)) / 2,
+                 y + 72, cal_days[c], C_MUTED, 1);
+
+    if (!has_date)
+        return;
+
+    int days = rtc_month_days(year, mo);
+    int col = cal_col(year, mo, 1);
+    for (int day = 1; day <= days; day++) {
+        int idx = col + day - 1;
+        int cx = gx + (idx % 7) * CAL_CELL;
+        int cy = y + 84 + (idx / 7) * CAL_ROW;
+
+        if (day == d) {
+            gfx_round_rect(cx + 2, cy + 1, CAL_CELL - 4, 20, 4, C_ACCENT_DEEP);
+            gfx_round_rect(cx + 3, cy + 2, CAL_CELL - 6, 18, 3, C_ACCENT);
+        }
+
+        char num[3];
+        int nn = append_num(num, 0, (int)sizeof num, day);
+        num[nn] = '\0';
+        gfx_text(cx + (CAL_CELL - gfx_text_width(num, 1)) / 2, cy + 6, num,
+                 day == d ? C_INK : C_CAP_GLYPH, 1);
+    }
+}
+
 /* --- keyboard tiling (Win+arrow, v0.1.71) ------------------------------ */
 
 /* Which of the four shortcuts arrived. They are not SNAP_* zones because Up and
@@ -1501,6 +1724,14 @@ void desktop_key(int ev)
 
     int W = gfx_width();
     int H = gfx_height();
+
+    /* A shortcut acts somewhere else on the desktop, so the calendar flyout -
+     * the only panel that can sit in front of the work area here - closes
+     * first. The Alt release is exempt: it ends the switcher, and a panel
+     * dismissed by letting go of a modifier a user pressed minutes earlier
+     * would be surprising. */
+    if (ev != WC_SYS_ALT_UP)
+        cal_close_panel();
 
     switch (ev) {
     case WC_SYS_ALT_TAB:
@@ -1674,6 +1905,17 @@ static void toggle_show_desktop(void)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
+    /* The calendar is a flyout with the same rule as the menu: while it is
+     * open it owns the press. A click outside dismisses it and goes no further,
+     * which is what makes clicking away safe. A click on the tray clock is the
+     * one exception - it closes the panel it opened, because a second click
+     * there means "never mind". */
+    if (cal_open) {
+        if (cal_clock_at(mx, my, W, H) || !cal_at(mx, my, W, H))
+            cal_close_panel();
+        return;                        /* inside the panel: nothing to choose */
+    }
+
     /* The menu owns the screen while it is open. A row runs its action; a
      * click anywhere else closes the panel and stops there — the click that
      * dismisses a menu does not fall through to whatever is underneath it,
@@ -1684,6 +1926,10 @@ static void handle_press(int mx, int my, int W, int H)
             menu_open = 0;
             anim_menu_start = 0;        /* closing is instant, by design */
             klog("wm: start menu closed");
+            /* The tray clock is not "somewhere else": a click there while the
+             * menu is open asks for the other panel, not for nothing. */
+            if (cal_clock_at(mx, my, W, H))
+                cal_open_panel();
             return;
         }
         if (row < 0)
@@ -1722,6 +1968,13 @@ static void handle_press(int mx, int my, int W, int H)
     }
 
     if (my >= H - TASKBAR_H) {
+        /* The tray clock opens the month calendar. It is checked before the
+         * start button and the task buttons, which do not reach this far
+         * right, so the tray has one meaning and nothing else claims it. */
+        if (cal_clock_at(mx, my, W, H)) {
+            cal_open_panel();
+            return;
+        }
         if (mx >= START_X && mx < START_X + START_W) {
             /* Scanned on the way in, not cached from boot: the menu is the
              * archive as it is now, so a program added to the initrd appears
@@ -2159,6 +2412,7 @@ void desktop_frame(void)
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || dragging || resizing || snap_now
                   || (menu_open != prev_menu_open)
+                  || (cal_open != prev_cal_open)
                   || sw_open || prev_sw_open
                   || !gfx_has_backbuffer();
     /* Output is partial damage, not structure: a program or the terminal
@@ -2176,7 +2430,8 @@ void desktop_frame(void)
     /* Border under the pointer now that drag/resize/press may have moved a
      * window's edges. Say so only on a change, so hovering a border does not
      * spam the log, and keep the arrow while the start menu covers the click. */
-    int cur_mask = menu_open ? RS_NONE : hover_resize_edge(mx, my);
+    int cur_mask = (menu_open || cal_open) ? RS_NONE
+                                           : hover_resize_edge(mx, my);
     if (cur_mask != prev_cursor_mask) {
         klog("wm: cursor resize %d", cur_mask);
         prev_cursor_mask = cur_mask;
@@ -2219,6 +2474,19 @@ void desktop_frame(void)
          * pointer is in it (or was in the last frame, for the one it left). */
         if (my >= H - TASKBAR_H || prev_my >= H - TASKBAR_H)
             dmg_add(W, H, 0, H - TASKBAR_H, W, TASKBAR_H);
+
+        /* The calendar draws the chip's time, so a minute turning over is
+         * damage inside the panel. Without this the clock would stay at the
+         * minute the flyout opened until something else repainted it. */
+        if (cal_open) {
+            int ch, cm;
+            rtc_now(&ch, &cm, NULL);
+            if (ch >= 0 && cm >= 0 && ch * 60 + cm != cal_minute) {
+                int cx, cy;
+                cal_rect(W, H, &cx, &cy);
+                dmg_add(W, H, cx, cy, CAL_W, CAL_H);
+            }
+        }
 
         /* The terminal's text changed: its body is the damage. */
         if (shell_dirty())
@@ -2291,6 +2559,8 @@ void desktop_frame(void)
     }
 
     draw_taskbar(W, H);
+    if (cal_open)
+        draw_calendar(W, H);           /* the flyout hangs above the bar    */
     if (motion)
         menu_paint_slide = menu_slide();
     if (menu_open)
@@ -2379,6 +2649,7 @@ void desktop_frame(void)
     prev_mx = mx;
     prev_my = my;
     prev_menu_open = menu_open;
+    prev_cal_open = cal_open;
     prev_sw_open = sw_open;
     painted_once = 1;
     wall_painted_phase = phase;

@@ -1533,6 +1533,40 @@ already had instead of adding a second path to the same state.
    start menu, presses Win+Left, and requires the panel to close and stay
    closed while the window tiles.
 
+75. **The tray clock opens a calendar (v0.1.72)**. The time in the corner was
+   readable but not useful: a user could see 05:37 and still not know which day
+   of the week the 21st was. A click on the clock now opens a month panel — the
+   month the chip reports, its day numbers laid out Monday-first, today filled
+   in — with the live time and the full date above the grid.
+
+   Nothing in the panel is stored. The month, the day count and the column of
+   the first day come from the RTC at paint time: `rtc_today()` applies the same
+   00..69 / 70..99 century rule `%DATE%` uses, `rtc_month_days()` owns the
+   leap-year rule, and `rtc_weekday()` answers a weekday only for a date that
+   exists. February is drawn with 28 or 29 days because the clock says so,
+   never because a table in the desktop says 28. The panel is damaged when the
+   minute turns over, so the clock inside it moves while it is open.
+
+   It follows the start menu's rules: while it is open it owns the press, a
+   click outside dismisses it and stops there, and it never coexists with
+   another panel. Two differences are deliberate. A click on the clock closes
+   it — the second click means "never mind" — and any system shortcut dismisses
+   it, because a shortcut acts somewhere else on the desktop. A click on the
+   clock while the start menu is open still means the clock: the menu closes
+   and the calendar opens.
+
+   The `calendar` scenario is the evidence. It reads the boot log's own
+   `rtc: date` row and computes the month's day count and the Monday-first
+   column of its first day with Python's `calendar` and `datetime`, then
+   requires the kernel's `wm: calendar opened` line — written from the same
+   calls the grid is drawn from — to agree on all four numbers and on today's
+   day. It dismisses the flyout three ways (an outside click, a second clock
+   click, the Windows key) and requires a line for each. The cost, written
+   down: one month, no arrows to another, no week numbers, no events and no
+   appointment data — a calendar you can read, not one you can write in. The
+   time is the same CMOS chip the tray reads, so it is as right as the
+   machine's RTC and no more.
+
 A ring-3 exception prints the CPU's full register dump (rip/cs/rflags + all
 GPRs, and CR2 for a page fault) and then ends *that program* with a negative
 exit code; a ring-0 exception prints the same dump and halts, because a broken

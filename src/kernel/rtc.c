@@ -188,6 +188,25 @@ void rtc_date(int *dd, int *mo, int *yy)
     if (yy) *yy = ryear;
 }
 
+/* One century rule, not three: the chip stores two digits and no syscall
+ * formats text, so every consumer that wants a full year asks here. 00..69 is
+ * 20xx and 70..99 is 19xx, which is the rule /bin/date declares and the test
+ * requires the kernel's %DATE% to agree with. */
+int rtc_today(int *dd, int *mo, int *year)
+{
+    int d, m, y2;
+
+    rtc_now(NULL, NULL, NULL);        /* refresh, so "today" is today */
+    rtc_date(&d, &m, &y2);
+    if (d < 0 || m < 0 || y2 < 0)
+        return 0;
+
+    if (dd) *dd = d;
+    if (mo) *mo = m;
+    if (year) *year = y2 <= 69 ? 2000 + y2 : 1900 + y2;
+    return 1;
+}
+
 /* cmd's two dynamic variables, written by the clock itself rather than by
  * whoever asks it. %DATE% and %TIME% are stored nowhere: the shell calls these
  * each time it expands one, so a script that prints the line twice gets two
@@ -219,6 +238,33 @@ static int weekday_of(int y, int m, int d)
     return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
 }
 
+/* February is the only month whose length is a question, and the Gregorian
+ * rule is the answer the calendar has used for four centuries: divisible by
+ * four, except centuries, except every fourth century. A year that is not one
+ * and a month that is not one are refused (0), because a grid built on a
+ * nonsensical month has no honest number of rows. */
+int rtc_month_days(int year, int month)
+{
+    static const int days[12] = { 31, 28, 31, 30, 31, 30,
+                                  31, 31, 30, 31, 30, 31 };
+    int leap;
+
+    if (year < 1 || month < 1 || month > 12)
+        return 0;
+    leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    return days[month - 1] + (month == 2 && leap ? 1 : 0);
+}
+
+/* The weekday of a real date, or -1 for one that is not. month_days() is the
+ * validator: 31/02 has a weekday arithmetically, and answering it would be a
+ * panel drawing a day the month does not have. */
+int rtc_weekday(int year, int month, int day)
+{
+    if (year < 1 || day < 1 || day > rtc_month_days(year, month))
+        return -1;
+    return weekday_of(year, month, day);
+}
+
 static void pad2(char *out, int *n, int v)
 {
     out[(*n)++] = (char)('0' + v / 10);
@@ -248,14 +294,10 @@ int rtc_fmt_date(char *out, int cap)
     static const char *const days[7] = {
         "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
     };
-    int d, mo, y2, n = 0, year;
+    int d, mo, year, n = 0;
 
-    rtc_now(NULL, NULL, NULL);        /* refresh, so the date is today's */
-    rtc_date(&d, &mo, &y2);
-    if (d < 0 || mo < 0 || y2 < 0 || cap < 15)
+    if (!rtc_today(&d, &mo, &year) || cap < 15)
         return 0;
-
-    year = y2 <= 69 ? 2000 + y2 : 1900 + y2;
     for (const char *p = days[weekday_of(year, mo, d)]; *p; p++)
         out[n++] = *p;
     out[n++] = ' ';

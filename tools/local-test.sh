@@ -1350,6 +1350,15 @@ echo '==> keyboard tiling (Win+Left/Right/Up/Down, menu closes, no leak)'
 python3 tools/qemu-desktop.py windclone.iso snapkeys \
     || fail 'Win+arrow did not tile, maximise or restore the focused window'
 
+# v0.1.72: a click on the tray clock opens a month calendar. The scenario
+# recomputes the month's day count and the Monday-first column of its first day
+# from the boot log's own rtc date, so the grid is checked against the clock the
+# kernel read; it then dismisses the flyout three ways (outside click, the clock
+# itself, a shortcut) and requires each one to say so.
+echo '==> taskbar calendar (month, days, today, three dismissals)'
+python3 tools/qemu-desktop.py windclone.iso calendar \
+    || fail 'the tray clock did not open an honest month calendar'
+
 # 7) kernel text console: the "vga: text console live" marker (checked in
 #    the BIOS + UEFI logs above) proves the kernel mapped 0xB8000 through
 #    its OWN page tables and a text cell written there reads back intact.

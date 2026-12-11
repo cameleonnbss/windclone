@@ -30,6 +30,19 @@ void rtc_now(int *hh, int *mm, int *ss);
  * fact. */
 void rtc_date(int *dd, int *mo, int *yy);
 
+/* Today's date with a full four-digit year, applying the same century rule
+ * rtc_fmt_date() uses (00..69 is 20xx, 70..99 is 19xx). Returns 0 when no chip
+ * has ever answered, which a caller must draw as "no date", not as 1970. */
+int rtc_today(int *dd, int *mo, int *year);
+
+/* How many days a month has, and which weekday a date falls on (0 = Sunday ..
+ * 6 = Saturday, -1 for a date that is not one). The taskbar's calendar draws a
+ * month grid, so it needs both; they live next to the clock for the same reason
+ * rtc_fmt_date() does - one copy of the leap-year rule and one of the weekday
+ * arithmetic, and the kernel's %DATE% and the panel cannot disagree. */
+int rtc_month_days(int year, int month);
+int rtc_weekday(int year, int month, int day);
+
 /* cmd's two dynamic variables, formatted by the clock itself. Each writes its
  * answer ("Fri 08/21/2026", "05:37:16") into out and returns the length, or 0
  * when no chip has ever answered or cap is shorter than the answer needs (15

@@ -1672,6 +1672,23 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         most three DLLs with three function names each are printed (the totals
         count all of them). `file` is a built-in because the start menu is at
         its 32-row ceiling.
+- [x] **The tray clock opens a calendar (v0.1.72).** A click on the time shows
+      the month the clock reports: a Monday-first grid, today filled, the live
+      time and the full date above it.
+      - **No stored date.** `rtc_today()`, `rtc_month_days()` and
+        `rtc_weekday()` are the clock's own answers; `%DATE%`, the tray, the
+        panel and the test share one century rule and one leap-year rule, so a
+        February cannot be drawn with 30 days and 31/02 has no weekday.
+      - **Flyout rules, shared with the start menu.** It owns the press while
+        open, an outside click dismisses it and stops there, and the two
+        panels never coexist. The clock toggles it, and any system shortcut
+        (Alt release excepted) dismisses it. A click on the clock with the menu
+        open closes the menu and opens the calendar.
+      - **The evidence is arithmetic, not a screenshot.** `calendar` parses the
+        boot log's `rtc: date`, computes the day count and the Monday-first
+        first column in Python, and requires the kernel's opened line to match;
+        then each of the three dismissals must log. Honest scope: one month, no
+        month arrows, no week numbers, no events, no persistence.
 - [x] **Aero Snap from the keyboard (v0.1.71).** Win+Left/Right tile the
       focused window, Win+Up maximises, Win+Down restores and then minimises -
       the gestures the mouse already had, reached without it.

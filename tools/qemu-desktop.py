@@ -25,9 +25,13 @@ Scenarios (each one asserts the serial markers the kernel prints):
                and the screen changes while it is open
     wall       Ctrl+Alt+W repaints the background in a second style, then the
                first one again, with a whole-screen flip each time
-    menuproc   click /bin/whoami and follow its pid through the log: the pid
-               the kernel gave at spawn, the one the program read back with
-               getpid(), and the reap the shell owed it
+    snapkeys   Win+Left/Right tile the focused window into halves, Win+Up
+               maximises it, Win+Down restores and then minimises; every rect
+               is compared to geometry computed from the banner
+    calendar   the tray clock opens a month calendar; the day count and the
+               Monday-first column of its first day are recomputed in Python
+               from the boot log's own date, and the flyout is dismissed three
+               ways (outside click, a second clock click, a shortcut)
     progwin    click /bin/hold and prove its output belongs to *its own*
                window, the window outlives the process (it finalises with the
                exit code but stays open), and closing it is the click that
@@ -1381,6 +1385,64 @@ def scenario_actions(sc, mon, W, H):
         if count_serial(r"wm: start menu opened,") != 1:
             raise SystemExit("the Win release after the snap chord reopened the "
                              "start menu")
+    elif sc == "calendar":
+        # v0.1.72: the tray clock opens a month calendar. The date is seeded
+        # (2026-08-21), but the expected grid is computed from the boot log's
+        # own `rtc: date` row: a driver that read another month would then fail
+        # against its own arithmetic rather than against a number written here.
+        # The column is Monday-first, the way the panel draws the week.
+        import calendar, datetime   # local: other branches shadow the name too
+        rm = re.search(r"rtc: date day (\d+) month (\d+) year (\d+)",
+                       read_log())
+        if not rm:
+            raise SystemExit("no boot-time rtc date to build the calendar from")
+        day, month, yy = (int(rm.group(i)) for i in (1, 2, 3))
+        year = 2000 + yy if yy <= 69 else 1900 + yy
+        days = calendar.monthrange(year, month)[1]
+        column = datetime.date(year, month, 1).weekday()
+        clock = (W - 40, H - TASKBAR_H + 22)
+
+        mark = len(read_log())
+        mon.click(*clock)
+        mark, m = wait_serial_after(mark, r"wm: calendar opened (\d+)/(\d+), "
+                                         r"(\d+) days, column (\d+), today (\d+)")
+        got = tuple(int(m.group(i)) for i in (1, 2, 3, 4, 5))
+        want = (month, year, days, column, day)
+        if got != want:
+            raise SystemExit("the calendar opened %r, but its own date makes "
+                             "%r (month, year, days, first column, today)"
+                             % (got, want))
+
+        # A click on the empty desktop dismisses it. The click stops at the
+        # flyout: it must not also act on whatever is underneath.
+        mon.click(W - 90, 120)
+        wait_serial_after(mark, r"wm: calendar closed\n")
+
+        # The clock toggles: the same click closes what it opened.
+        mark = len(read_log())
+        mon.click(*clock)
+        wait_serial_after(mark, r"wm: calendar opened ")
+        mon.click(*clock)
+        wait_serial_after(mark, r"wm: calendar closed\n")
+
+        # A shortcut dismisses the flyout, and the panel it opens instead is
+        # the start menu: one panel at a time, as on the desktop this copies.
+        mark = len(read_log())
+        mon.click(*clock)
+        wait_serial_after(mark, r"wm: calendar opened ")
+        mark = len(read_log())
+        mon.key("meta_l")
+        wait_serial_after(mark, r"wm: start menu opened,")
+        if "wm: calendar closed" not in read_log()[mark:]:
+            raise SystemExit("the calendar stayed open while the menu opened")
+
+        # And a click on the clock with the menu open asks for the calendar:
+        # the click that dismisses a panel still means where it landed.
+        mark = len(read_log())
+        mon.click(*clock)
+        wait_serial_after(mark, r"wm: start menu closed\n")
+        wait_serial_after(mark, r"wm: calendar opened ")
+        time.sleep(0.4)      # ends with the flyout on screen: the shot to see
     elif sc == "menuproc":
         # A click must start a PROCESS, not merely a program: /bin/whoami
         # prints the pid the kernel gave it, so the two lines can be tied
@@ -5632,6 +5694,9 @@ MARKERS = {
                  "wm: shortcut Win+Up", "wm: window maximised",
                  "wm: shortcut Win+Down", "wm: window restored",
                  "wm: window minimised", "wm: start menu closed"],
+    # the numbers themselves are compared inside the scenario against Python's
+    # own month arithmetic; these are the two states the flyout reports
+    "calendar": ["wm: calendar opened", "wm: calendar closed"],
     # the pid itself is cross-checked inside the scenario (spawn line versus
     # what the program printed); these are the two claims around it
     "menuproc":  ["shell: launched 'whoami' from the start menu",
