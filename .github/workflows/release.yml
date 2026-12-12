@@ -65,6 +65,20 @@ jobs:
           echo "::error title=Smoke test failure::${msg:-see the smoke test log}"
           tail -50 /tmp/windclone-smoke.log
 
+      - name: Installer end-to-end test
+        env:
+          TIMEOUT: 90
+        run: |
+          set -o pipefail
+          ./tests/installer-e2e.sh 2>&1 | tee /tmp/windclone-installer-e2e.log
+
+      - name: Report installer e2e failure
+        if: failure()
+        run: |
+          msg=$(grep -a '^FAIL:' /tmp/windclone-installer-e2e.log | tail -1 || true)
+          echo "::error title=Installer e2e failure::${msg:-see the installer e2e log}"
+          tail -50 /tmp/windclone-installer-e2e.log
+
       - name: Package
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"

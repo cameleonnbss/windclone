@@ -49,6 +49,7 @@
 #include "settings.h"
 #include "startmenu.h"
 #include "installer.h"
+#include "paint.h"
 #include "tmpfs.h"
 #include "serial.h"
 #include "shell.h"
@@ -2083,7 +2084,7 @@ static void draw_run(int W, int H)
 int desktop_typing(void)
 {
     return gfx_ready() && (login_active || run_open || explorer_typing() ||
-                           startmenu_is_open() || install_active);
+                           startmenu_is_open() || install_active || paint_active());
 }
 
 int desktop_key_char(int ch)
@@ -2096,6 +2097,11 @@ int desktop_key_char(int ch)
     if (install_active) {
         installer_key(ch);
         if (!installer_active()) { install_active = 0; painted_once = 0; }
+        return 1;
+    }
+    if (paint_active()) {
+        paint_key(ch);
+        if (!paint_active()) { painted_once = 0; }
         return 1;
     }
 
@@ -2522,6 +2528,10 @@ static void perform_menu_action(int action)
         install_active = 1;
         painted_once = 0;
         klog("wm: installer opened");
+        break;
+    case SM_ACT_PAINT:
+        desktop_open_paint();
+        klog("wm: paint opened");
         break;
     case SM_ACT_TERMINAL:
         open_fixed(WIN_TERM);
@@ -3338,6 +3348,13 @@ void desktop_open_installer(void)
     serial_write("wm: installer opened via shell\n");
 }
 
+void desktop_open_paint(void)
+{
+    paint_open();
+    painted_once = 0;
+    serial_write("wm: paint opened via shell\n");
+}
+
 static void login_lock(void)
 {
     login_active = 1;
@@ -3548,6 +3565,10 @@ void desktop_frame(void)
         resize_changed = 0;
     }
 
+    if (paint_active()) {
+        paint_frame(mx, my, left);
+    }
+
     if (dragging) {
         struct window *w = &wins[drag_win];
         w->x = mx - grab_dx;
@@ -3659,7 +3680,7 @@ void desktop_frame(void)
      * it hovered, the terminal body if its text moved, and each program window
      * whose own output changed. A running program used to force a full-screen
      * flip; now it dirties only its window's rect. */
-    int full = !painted_once || structural || motion || login_active;
+    int full = !painted_once || structural || motion || login_active || paint_active();
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -3808,6 +3829,16 @@ void desktop_frame(void)
     }
     if (install_active) {
         installer_draw(W, H);
+        draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        if (full)
+            gfx_flip();
+        prev_mx = mx;
+        prev_my = my;
+        painted_once = 1;
+        return;
+    }
+    if (paint_active()) {
+        paint_draw(W, H);
         draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full)
             gfx_flip();

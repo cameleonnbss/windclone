@@ -136,6 +136,66 @@ grep -aqF "wm: account loaded from disk" "$LOG2" \
 send_keys "$MON2" s e c r e t ret
 poll_for "$LOG2" "wm: login session" "$TIMEOUT" \
     || fail "login with created account failed"
+sleep 2
+
+echo '==> paint: open + draw + save'
+python3 - "$MON2" <<'PYEOF'
+import socket, time
+mon="/tmp/wc-installer2mon"
+s=socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(mon); time.sleep(0.2); s.recv(4096)
+def send(k):
+    s.sendall(('sendkey %s\n'%k).encode())
+    r=b''
+    while b'(qemu)' not in r:
+        c=s.recv(4096)
+        if not c: break
+        r+=c
+    time.sleep(0.12)
+# Win+R
+s.sendall(b'sendkey meta_l-r\n'); time.sleep(1)
+r=b''
+while b'(qemu)' not in r:
+    c=s.recv(4096)
+    if not c: break
+    r+=c
+for k in ['p','a','i','n','t']:
+    send(k)
+send('ret')
+time.sleep(2)
+# mouse drag
+s.sendall(b'mouse_move 0 0\n'); time.sleep(0.3)
+r=b''
+while b'(qemu)' not in r:
+    c=s.recv(4096)
+    if not c: break
+    r+=c
+s.sendall(b'mouse_button 1\n'); time.sleep(0.2)
+r=b''
+while b'(qemu)' not in r:
+    c=s.recv(4096)
+    if not c: break
+    r+=c
+s.sendall(b'mouse_move 80 60\n'); time.sleep(0.3)
+r=b''
+while b'(qemu)' not in r:
+    c=s.recv(4096)
+    if not c: break
+    r+=c
+s.sendall(b'mouse_button 0\n'); time.sleep(0.5)
+r=b''
+while b'(qemu)' not in r:
+    c=s.recv(4096)
+    if not c: break
+    r+=c
+# save
+send('s')
+time.sleep(2)
+s.close()
+PYEOF
+poll_for "$LOG2" "paint: saved" "$TIMEOUT" \
+    || fail "paint save did not happen"
+grep -aqF "paint: saved" "$LOG2" || fail "paint: saved marker missing"
+echo '    ok: paint drew and saved'
 
 qemu_quit "$MON2" "$P2" 2>/dev/null || true
 wait "$P2" 2>/dev/null || true

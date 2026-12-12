@@ -21,6 +21,7 @@ enum sm_action {
     SM_ACT_POWER,          /* open the power flyout                       */
     SM_ACT_RUN,
     SM_ACT_INSTALLER,
+    SM_ACT_PAINT,
 };
 
 void startmenu_open(int W, int H);

@@ -58,6 +58,7 @@ int  desktop_account_has_password(void);
 int  desktop_account_azerty(void);
 void desktop_account_load(void);
 void desktop_open_installer(void);
+void desktop_open_paint(void);
 
 /* Read by Parametres' animation switch. */
 extern int ui_anim;

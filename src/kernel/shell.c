@@ -2498,6 +2498,10 @@ static void run_line(char *line, int len, const char *origin)
         desktop_open_installer();
         put_line("installer: opened");
     }
+    else if (ci_equal(argv[0], "paint")) {
+        desktop_open_paint();
+        put_line("paint: opened");
+    }
     else if (ci_equal(argv[0], "shutdown") || ci_equal(argv[0], "poweroff")) {
         put_line("shutdown: saving and powering off");
         power_shutdown();
