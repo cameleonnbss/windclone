@@ -12,6 +12,12 @@ name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (e.g. v0.1.78)'
+        required: true
+        default: 'v0.1.78'
 
 permissions:
   contents: write
@@ -61,16 +67,18 @@ jobs:
 
       - name: Package
         run: |
-          cp windclone.iso "windclone-${GITHUB_REF_NAME}.iso"
-          sha256sum "windclone-${GITHUB_REF_NAME}.iso" > SHA256SUMS
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          cp windclone.iso "windclone-${TAG}.iso"
+          sha256sum "windclone-${TAG}.iso" > SHA256SUMS
           cat SHA256SUMS
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "windclone-${GITHUB_REF_NAME}.iso" SHA256SUMS \
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          gh release create "$TAG" \
+            "windclone-${TAG}.iso" SHA256SUMS \
             docs/screenshots/*.png \
-            --title "WindClone ${GITHUB_REF_NAME}" \
+            --title "WindClone ${TAG}" \
             --generate-notes
