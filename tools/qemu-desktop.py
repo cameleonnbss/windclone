@@ -1018,7 +1018,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: run dialog opened")
         mon.type_text("calc\n")
         wait_serial(r"wm: run 'calc'")
-        wait_serial(r"shell: launched 'calc' from the start menu")
+        wait_serial(r"shell: running 'calc' from the prompt")
         wait_serial(r"calc: ready")
         mon.type_text("2+3=")
         mon.key("ret")
