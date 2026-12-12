@@ -6815,8 +6815,13 @@ def main():
             lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
             mon.click(lx + 455, ly + 175)
             wait_serial(r"wm: login layout qwerty")
+            frame_mark = len(read_log())
             mon.key("ret")
             wait_serial(r"wm: login session")
+            # The sign-in overlay paints through its own path and does not emit
+            # the compositor's flip row. Wait for the first *desktop* frame, or
+            # a scenario that measures damage starts before any flip exists.
+            wait_serial_after(frame_mark, r"gfx: flip ")
         if sc == "shot":
             tw = min(TERM_W, W - 40)
             tx = W - tw - 48
