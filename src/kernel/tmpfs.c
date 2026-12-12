@@ -12,6 +12,7 @@
 
 struct tfile {
     int      used;
+    int      isdir;      /* a name other names use as a prefix; no bytes */
     uint32_t gen;        /* bumped on every create; 0 means this slot is free */
     char     name[TMPFS_NAME_MAX];
     uint64_t size;
@@ -85,6 +86,7 @@ int tmpfs_create(const char *name)
          * bytes. The counter never goes backwards, and it is never 0 for a live
          * file — see tmpfs_gen(). */
         pool[i].gen++;
+        pool[i].isdir = 0;
         size_t l = strlen(name);
         if (l >= TMPFS_NAME_MAX)          /* refused in norm(); belt and braces */
             l = TMPFS_NAME_MAX - 1;
@@ -97,12 +99,42 @@ int tmpfs_create(const char *name)
     return WC_ENOSPC;
 }
 
+int tmpfs_mkdir(const char *name)
+{
+    int idx = tmpfs_create(name);
+    if (idx >= 0)
+        pool[idx].isdir = 1;
+    return idx;
+}
+
+int tmpfs_isdir(const char *name)
+{
+    int idx = find_by_name(name);
+    if (idx < 0)
+        return -1;
+    return pool[idx].isdir ? 1 : 0;
+}
+
+int tmpfs_has_children(const char *name)
+{
+    size_t l = strlen(name);
+    for (int i = 0; i < TMPFS_MAX_FILES; i++) {
+        if (!pool[i].used)
+            continue;
+        if (strncmp(pool[i].name, name, l) == 0 && pool[i].name[l] == '/' &&
+            pool[i].name[l + 1] != '\0')
+            return 1;
+    }
+    return 0;
+}
+
 int tmpfs_remove(const char *name)
 {
     int idx = find_by_name(name);
     if (idx < 0)
         return WC_ENOENT;
     pool[idx].used = 0;
+    pool[idx].isdir = 0;
     pool[idx].name[0] = '\0';
     pool[idx].size = 0;
     /* gen is deliberately left alone: it is the slot's history, not the file's,
@@ -142,6 +174,57 @@ int tmpfs_rename(const char *name, const char *newname)
 
     memcpy(pool[idx].name, newname, l);
     pool[idx].name[l] = '\0';
+    return 0;
+}
+
+int tmpfs_rename_dir(const char *name, const char *newname)
+{
+    int idx = find_by_name(name);
+    if (idx < 0 || !pool[idx].isdir)
+        return WC_ENOENT;
+    if (newname == NULL || newname[0] == '\0')
+        return WC_EINVAL;
+    if (strcmp(newname, name) == 0)
+        return 0;
+
+    size_t nl = strlen(newname), ol = strlen(name);
+    if (nl >= TMPFS_NAME_MAX)
+        return WC_ENAMETOOLONG;
+    /* A directory cannot become its own child: every prefix would chase it. */
+    if (strncmp(newname, name, ol) == 0 && newname[ol] == '/')
+        return WC_EINVAL;
+    if (find_by_name(newname) >= 0)
+        return WC_EEXIST;
+
+    /* Check every child's target before touching a single name, so a collision
+     * deep in the tree leaves the whole directory exactly where it was. */
+    for (int i = 0; i < TMPFS_MAX_FILES; i++) {
+        if (!pool[i].used || i == idx)
+            continue;
+        if (strncmp(pool[i].name, name, ol) != 0 || pool[i].name[ol] != '/')
+            continue;
+        const char *suffix = pool[i].name + ol;
+        char target[TMPFS_NAME_MAX];
+        if (nl + strlen(suffix) >= TMPFS_NAME_MAX)
+            return WC_ENAMETOOLONG;
+        memcpy(target, newname, nl);
+        memcpy(target + nl, suffix, strlen(suffix) + 1);
+        if (find_by_name(target) >= 0)
+            return WC_EEXIST;
+    }
+
+    memcpy(pool[idx].name, newname, nl);
+    for (int i = 0; i < TMPFS_MAX_FILES; i++) {
+        if (!pool[i].used || i == idx)
+            continue;
+        if (strncmp(pool[i].name, name, ol) != 0 || pool[i].name[ol] != '/')
+            continue;
+        const char *suffix = pool[i].name + ol;
+        char target[TMPFS_NAME_MAX];
+        memcpy(target, newname, nl);
+        memcpy(target + nl, suffix, strlen(suffix) + 1);
+        memcpy(pool[i].name, target, strlen(target) + 1);
+    }
     return 0;
 }
 
@@ -236,7 +319,8 @@ int64_t tmpfs_dirent(uint64_t index, struct wc_dirent *out)
         memcpy(out->name, pool[i].name, l);
         out->name[l] = '\0';
         out->namelen = l;
-        out->size = pool[i].size;
+        out->size = pool[i].isdir ? 0 : pool[i].size;
+        out->flags = pool[i].isdir ? WC_ENTRY_DIR : 0;
         return 0;
     }
     return WC_ENOENT;

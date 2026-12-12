@@ -148,6 +148,12 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
 
     int idx = tmpfs_lookup(name);
     int made_it = 0;
+    if (idx >= 0 && tmpfs_isdir(name) == 1 && want_write) {
+        /* Opening a directory for writing is not a file operation. Windows
+         * says "access denied" and so does this, rather than storing bytes in
+         * a name that only exists to group other names. */
+        return WC_EPERM;
+    }
     if (idx < 0) {
         if (!create)
             return WC_ENOENT;
@@ -253,6 +259,13 @@ void vfs_set_console_sink(vfs_sink_fn fn)
  * the rule at the top of this file: the shell asks, it does not keep a
  * pointer into the archive. Both stores are asked, in open()'s order, so a
  * saved file is as real to a lookup as a packaged one. */
+int vfs_writable(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    return initrd_find(path) == NULL;
+}
+
 int vfs_exists(const char *path)
 {
     if (path == NULL || path[0] == '\0')
@@ -397,7 +410,30 @@ int64_t vfs_remove(const char *path)
         return WC_ENOENT;
     if (holds_file(idx))
         return WC_EBUSY;
+    if (tmpfs_isdir(name) == 1 && tmpfs_has_children(name))
+        return WC_EBUSY;              /* Explorer says "dossier non vide" */
     return tmpfs_remove(name);
+}
+
+int64_t vfs_mkdir(const char *path)
+{
+    char name[TMPFS_NAME_MAX];
+
+    int64_t r = store_only(path, name, sizeof name);
+    if (r < 0)
+        return r;
+    return tmpfs_mkdir(name);
+}
+
+int vfs_isdir(const char *path)
+{
+    char name[TMPFS_NAME_MAX];
+
+    if (path == NULL || path[0] == '\0' || initrd_find(path) != NULL)
+        return 0;
+    if (tmpfs_norm(path, name, sizeof name) != 0)
+        return -1;
+    return tmpfs_isdir(name);
 }
 
 int64_t vfs_rename(const char *from, const char *to)
@@ -414,6 +450,11 @@ int64_t vfs_rename(const char *from, const char *to)
     int idx = tmpfs_lookup(a);
     if (idx < 0)
         return WC_ENOENT;
+    /* A directory is a prefix, so its rename moves the directory and every
+     * child name in one checked pass; tmpfs refuses before editing if any new
+     * name is taken. The store is flat, so this is the whole subtree. */
+    if (tmpfs_isdir(a) == 1)
+        return tmpfs_rename_dir(a, b);
     /* Checked before the name moves, not after the copy of a rename-two-steps:
      * a refused REN has to leave the file exactly where it was, and the only
      * way to promise that is to decide before changing anything. */

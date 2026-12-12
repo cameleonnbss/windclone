@@ -62,5 +62,6 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             "windclone-${GITHUB_REF_NAME}.iso" SHA256SUMS \
+            docs/screenshots/*.png \
             --title "WindClone ${GITHUB_REF_NAME}" \
             --generate-notes

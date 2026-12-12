@@ -757,6 +757,14 @@ python3 tools/qemu-desktop.py windclone.iso minimize
 python3 tools/qemu-desktop.py windclone.iso maxmax
 python3 tools/qemu-desktop.py windclone.iso close
 python3 tools/qemu-desktop.py windclone.iso start
+python3 tools/qemu-desktop.py windclone.iso menusearch \
+    || fail 'Start menu search did not launch the first match'
+python3 tools/qemu-desktop.py windclone.iso quicksettings \
+    || fail 'quick settings toggles or sliders did not answer'
+python3 tools/qemu-desktop.py windclone.iso shutdown \
+    || fail 'ACPI S5 shutdown was not reached'
+python3 tools/qemu-desktop.py windclone.iso reboot \
+    || fail 'the 8042 reset path was not reached'
 
 # v0.1.73: Win+R runs a typed command line, Alt+F4 closes the focused window,
 # the right button opens a context menu, and /bin/calc is a real program the
@@ -981,8 +989,17 @@ python3 tools/qemu-desktop.py windclone.iso tls \
 # read-only by contract and a DEL that ate /bin/hello would be a program
 # deleted from a store that never held it.
 echo '==> file verbs on the store (copy -> dir -> ren -> del, archive refused)'
-python3 tools/qemu-desktop.py windclone.iso fileops \
+python3 tools/qemu-desktop.py windclone.iso shellfileops \
     || fail 'dir/ren/del did not behave over the writable store, or the archive was not read-only'
+
+# v0.1.76: the same daily loop through the Explorer window, not the shell:
+# create a folder, copy a file into it, cut it back out, paste it beside the
+# original, delete the copy, rename the folder and delete the empty folder.
+# Every step is a real PS/2 click or key and every assertion is explorer.c's
+# own serial row.
+echo '==> Explorer gestures (new folder, copy, cut, paste, rename, delete)'
+python3 tools/qemu-desktop.py windclone.iso fileops \
+    || fail 'an Explorer file gesture did not reach the store'
 
 # v0.1.42: cmd's `move` — the file verb that ren is not. `ren` refuses when the
 # destination name is taken; `move` overwrites it, and the store really loses the

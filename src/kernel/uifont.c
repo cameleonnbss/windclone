@@ -4,10 +4,11 @@
  * Microsoft Corporation. The font is an open source replacement for
  * Segoe UI; this atlas is a rendering of it, not Segoe UI itself. */
 #include "uifont.h"
+#include "uifont.h"
 
-#define UI_ASCENT 13
+#define UI_13_ASCENT 13
 
-const uint8_t ui_bitmap[] = {
+const uint8_t uifont_bitmap[] = {
     36,248,0,36,248,0,36,248,0,36,248,0,36,248,0,36,
     248,0,36,248,0,0,0,0,0,161,89,36,248,36,244,36,
     248,36,244,30,209,30,205,0,0,11,186,0,165,42,0,0,
@@ -707,7 +708,7 @@ const uint8_t ui_bitmap[] = {
     236,58,1,47,16,0,0,102,220,243,206,50,
 };
 
-const struct ui_glyph ui_glyphs[] = {
+const struct ui_glyph uifont_glyphs[] = {
     {0x0020, 0, 0, 0, 4, 0, 0},
     {0x0021, 0, 3, 9, 3, 0, 4},
     {0x0022, 27, 4, 3, 5, 0, 4},
@@ -905,5 +906,5 @@ const struct ui_glyph ui_glyphs[] = {
     {0x20AC, 11085, 7, 9, 7, 0, 4},
 };
 
-const int ui_glyph_count = 195;
-const int ui_line_height = 16;
+const int uifont_glyph_count = 195;
+const int uifont_line_height = 16;

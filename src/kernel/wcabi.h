@@ -183,8 +183,14 @@ struct wc_rtc {
 struct wc_dirent {
     uint64_t size;
     uint64_t namelen;               /* strlen(name), excluding the NUL */
+    /* 1 when the entry is a directory. The two stores are flat, so this is a
+     * label on a name ("tmp/Projets") rather than an inode; Explorer reads it
+     * to draw a folder and to decide whether a path is one. */
+    uint64_t flags;
     char     name[WC_NAME_MAX];
 };
+
+#define WC_ENTRY_DIR 1
 
 /* --- the three standard descriptors ----------------------------------- */
 #define STDIN_FILENO   0

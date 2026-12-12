@@ -1,0 +1,536 @@
+/* WindClone — the start menu. See startmenu.h.
+ *
+ * Layout follows Windows 11: a search field, a pinned grid of apps, a
+ * recommended section, "Toutes les applications", and a footer with the user
+ * and the power button. The list of programs is still read from /bin on every
+ * open, so a program added to the initrd appears here without an edit.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdint.h>
+
+#include "gfx.h"
+#include "icons.h"
+#include "log.h"
+#include "mouse.h"
+#include "serial.h"
+#include "startmenu.h"
+#include "string.h"
+#include "vfs.h"
+
+#define C_INK_M     gfx_rgb(0x1A, 0x1A, 0x1A)
+#define C_MUTED_M   gfx_rgb(0x5C, 0x5C, 0x5C)
+#define C_BORDER_M  gfx_rgb(0xE0, 0xE0, 0xE0)
+#define C_WHITE_M   gfx_rgb(0xFF, 0xFF, 0xFF)
+#define C_ACCENT_M  gfx_rgb(0x00, 0x78, 0xD4)
+#define C_HOVER_M   gfx_rgb(0xED, 0xF2, 0xF8)
+
+#define MENU_W       600
+#define MENU_HEADER  52
+#define MENU_GAP     8
+#define MENU_FOOTER  48
+#define MENU_PIN_W   120
+#define MENU_PIN_H   88
+#define MENU_PIN_GAP 6
+#define MENU_PIN_COLS 4
+#define MENU_PIN_ROWS 3
+#define MENU_ITEM_H  26
+#define MENU_MAX     40
+#define MENU_NAME_MAX 24
+
+static const struct pin {
+    const char *label;
+    enum wc_icon icon;
+    int action;
+    const char *payload;
+} pins[] = {
+    { "Calculatrice", WC_ICON_CALC,     SM_ACT_PROGRAM,  "calc" },
+    { "Explorateur",  WC_ICON_EXPLORER, SM_ACT_EXPLORER, "docs" },
+    { "Paramètres",   WC_ICON_SETTINGS, SM_ACT_SETTINGS, "1" },
+    { "Terminal",     WC_ICON_TERMINAL, SM_ACT_TERMINAL, NULL },
+    { "Corbeille",    WC_ICON_TRASH,    SM_ACT_TRASH,    NULL },
+    { "Bloc-notes",   WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "note" },
+    { "Navigateur",   WC_ICON_BROWSER,  SM_ACT_PROGRAM,  "browser" },
+    { "Photos",       WC_ICON_PHOTOS,   SM_ACT_PROGRAM,  "imgview" },
+    { "À propos",     WC_ICON_PC,       SM_ACT_STATUS,   NULL },
+    { "Ce PC",        WC_ICON_DESKTOP,  SM_ACT_EXPLORER, "tmp" },
+    { "Exécuter",     WC_ICON_SEARCH,   SM_ACT_RUN,      NULL },
+    { "Documents",    WC_ICON_DOCUMENTS, SM_ACT_EXPLORER, "docs" },
+};
+#define PIN_N ((int)(sizeof pins / sizeof pins[0]))
+
+static char menu_names[MENU_MAX][MENU_NAME_MAX];
+static int  menu_count, menu_hidden;
+static int  open_flag;
+static int  view_all;            /* 0 pinned, 1 the two-column list    */
+static char query[32];
+static int  query_len;
+static int  pending;
+static char payload[96];
+static int  menu_top_y;
+
+static int starts_bin(const char *name)
+{
+    return name[0] == 'b' && name[1] == 'i' && name[2] == 'n' && name[3] == '/';
+}
+
+static int cmp_name(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) { a++; b++; }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static void scan(int H)
+{
+    int room = (H - 48 - MENU_GAP - MENU_HEADER - 34 - 34 - MENU_FOOTER) / MENU_ITEM_H;
+    room *= 2;
+    if (room > MENU_MAX) room = MENU_MAX;
+    if (room < 0) room = 0;
+
+    menu_count = 0;
+    menu_hidden = 0;
+    for (uint64_t i = 0; ; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0)
+            break;
+        if (de.namelen < 5 || !starts_bin(de.name))
+            continue;
+        const char *base = de.name + 4;
+        int l = 0;
+        while (base[l] != '\0') l++;
+        if (l >= MENU_NAME_MAX || menu_count >= room) {
+            menu_hidden++;
+            continue;
+        }
+        for (int k = 0; k <= l; k++)
+            menu_names[menu_count][k] = base[k];
+        menu_count++;
+    }
+
+    for (int i = 0; i < menu_count; i++)
+        for (int j = i + 1; j < menu_count; j++)
+            if (cmp_name(menu_names[i], menu_names[j]) > 0) {
+                char t[MENU_NAME_MAX];
+                for (int k = 0; k < MENU_NAME_MAX; k++) t[k] = menu_names[i][k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) menu_names[i][k] = menu_names[j][k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) menu_names[j][k] = t[k];
+            }
+
+    for (int i = 0; i < menu_count; i++) {
+        serial_write("wm: menu row ");
+        serial_write_dec((uint64_t)i);
+        serial_write(" ");
+        serial_write(menu_names[i]);
+        serial_write("\n");
+    }
+    serial_write("wm: menu rows ");
+    serial_write_dec((uint64_t)menu_count);
+    serial_write(", hidden ");
+    serial_write_dec((uint64_t)menu_hidden);
+    serial_write("\n");
+}
+
+static int count_matches(void)
+{
+    if (query_len == 0)
+        return menu_count;
+    int n = 0;
+    for (int i = 0; i < menu_count; i++) {
+        int hit = 1;
+        for (int k = 0; k < query_len; k++)
+            if (menu_names[i][k] == '\0' || menu_names[i][k] != query[k])
+                { hit = 0; break; }
+        if (hit) n++;
+    }
+    return n;
+}
+
+static int match_at(int idx)
+{
+    if (query_len == 0)
+        return idx;
+    int n = 0;
+    for (int i = 0; i < menu_count; i++) {
+        int hit = 1;
+        for (int k = 0; k < query_len; k++)
+            if (menu_names[i][k] == '\0' || menu_names[i][k] != query[k])
+                { hit = 0; break; }
+        if (hit && n++ == idx)
+            return i;
+    }
+    return -1;
+}
+
+int startmenu_height(int W, int H)
+{
+    (void)W;
+    (void)H;
+    if (view_all || query_len > 0) {
+        int rows = count_matches();
+        int per = (rows + 1) / 2;
+        if (per < 1) per = 1;
+        return MENU_HEADER + 34 + per * MENU_ITEM_H + 8 + 34 + MENU_FOOTER;
+    }
+    return MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
+           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 2 * 32 + 10 + 34 +
+           MENU_FOOTER;
+}
+
+int startmenu_top(int W, int H)
+{
+    int top = H - 48 - MENU_GAP - startmenu_height(W, H);
+    return top < 4 ? 4 : top;
+}
+
+static int menu_left(int W)
+{
+    int x = (W - MENU_W) / 2;
+    return x < 8 ? 8 : x;
+}
+
+static int pin_x(int left, int i)
+{
+    int grid = MENU_PIN_COLS * MENU_PIN_W + (MENU_PIN_COLS - 1) * MENU_PIN_GAP;
+    return left + (MENU_W - grid) / 2 + (i % MENU_PIN_COLS) * (MENU_PIN_W + MENU_PIN_GAP);
+}
+
+static int pin_y(int top, int i)
+{
+    return top + MENU_HEADER + 26 + (i / MENU_PIN_COLS) * (MENU_PIN_H + MENU_PIN_GAP);
+}
+
+static int all_btn_y(int top)
+{
+    return top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
+           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 2 * 32 + 10;
+}
+
+static void capitalise(const char *src, char *dst, int cap)
+{
+    int i = 0;
+    while (src[i] != '\0' && i < cap - 1) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+    if (dst[0] >= 'a' && dst[0] <= 'z')
+        dst[0] = (char)(dst[0] - 'a' + 'A');
+}
+
+void startmenu_open(int W, int H)
+{
+    scan(H);
+    open_flag = 1;
+    view_all = 0;
+    query_len = 0;
+    query[0] = '\0';
+    pending = 0;
+    menu_top_y = startmenu_top(W, H);
+    klog("wm: start menu opened, %d programs", menu_count);
+}
+
+void startmenu_close(void)
+{
+    if (!open_flag)
+        return;
+    open_flag = 0;
+    pending = 0;
+    klog("wm: start menu closed");
+}
+
+int startmenu_is_open(void)
+{
+    return open_flag;
+}
+
+const char *startmenu_payload(void)
+{
+    return payload;
+}
+
+int startmenu_take_action(void)
+{
+    int a = pending;
+    pending = 0;
+    return a;
+}
+
+static void choose(int action, const char *text)
+{
+    pending = action;
+    int i = 0;
+    if (text != NULL) {
+        while (text[i] != '\0' && i < (int)sizeof payload - 1) {
+            payload[i] = text[i];
+            i++;
+        }
+    }
+    payload[i] = '\0';
+    if (action != SM_ACT_CONSUMED && action != SM_ACT_NONE)
+        open_flag = 0;
+}
+
+int startmenu_inside(int mx, int my, int W, int H)
+{
+    int left = menu_left(W);
+    int top = startmenu_top(W, H);
+    return mx >= left && mx < left + MENU_W &&
+           my >= top && my < top + startmenu_height(W, H);
+}
+
+int startmenu_click(int mx, int my, int W, int H)
+{
+    int top = startmenu_top(W, H);
+    int left = menu_left(W);
+
+    if (my < top + MENU_HEADER)
+        return SM_ACT_CONSUMED;
+
+    if (view_all || query_len > 0) {
+        if (my < top + MENU_HEADER + 34) {
+            if (mx < left + 150) {
+                if (query_len > 0) {
+                    query_len = 0;
+                    query[0] = '\0';
+                    klog("wm: menu search cleared");
+                } else {
+                    view_all = 0;
+                    klog("wm: menu view pinned");
+                }
+                return SM_ACT_CONSUMED;
+            }
+            return SM_ACT_CONSUMED;
+        }
+        int rows = count_matches();
+        int per = (rows + 1) / 2;
+        if (per < 1) per = 1;
+        int col = mx < left + MENU_W / 2 ? 0 : 1;
+        int ry = my - (top + MENU_HEADER + 34);
+        int row = ry / MENU_ITEM_H;
+        if (ry >= 0 && row < per) {
+            int idx = col * per + row;
+            if (idx < rows) {
+                int which = match_at(idx);
+                if (which >= 0) {
+                    choose(SM_ACT_PROGRAM, menu_names[which]);
+                    return SM_ACT_PROGRAM;
+                }
+            }
+        }
+        int sy = top + MENU_HEADER + 34 + per * MENU_ITEM_H + 8;
+        if (my >= sy && my < sy + 34)
+            { choose(SM_ACT_SHOW_DESKTOP, NULL); return SM_ACT_SHOW_DESKTOP; }
+        return SM_ACT_CONSUMED;
+    }
+
+    for (int i = 0; i < PIN_N; i++) {
+        int tx = pin_x(left, i), ty = pin_y(top, i);
+        if (mx >= tx && mx < tx + MENU_PIN_W &&
+            my >= ty && my < ty + MENU_PIN_H) {
+            choose(pins[i].action, pins[i].payload);
+            return pins[i].action;
+        }
+    }
+
+    /* Recommended rows: two folders, real and useful. */
+    int ry = top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
+             (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28;
+    if (my >= ry && my < ry + 64) {
+        int row = (my - ry) / 32;
+        if (row == 0) { choose(SM_ACT_EXPLORER, "docs"); return SM_ACT_EXPLORER; }
+        if (row == 1) { choose(SM_ACT_EXPLORER, "tmp"); return SM_ACT_EXPLORER; }
+    }
+
+    int by = all_btn_y(top);
+    if (my >= by && my < by + 34) {
+        view_all = 1;
+        query_len = 0;
+        query[0] = '\0';
+        klog("wm: menu view all");
+        return SM_ACT_CONSUMED;
+    }
+
+    int fy = top + startmenu_height(W, H) - MENU_FOOTER;
+    if (my >= fy) {
+        if (mx >= left + MENU_W - 56) {
+            choose(SM_ACT_POWER, NULL);
+            return SM_ACT_POWER;
+        }
+        if (mx >= left + MENU_W - 234) {
+            choose(SM_ACT_SHOW_DESKTOP, NULL);
+            return SM_ACT_SHOW_DESKTOP;
+        }
+        return SM_ACT_CONSUMED;
+    }
+    return SM_ACT_CONSUMED;
+}
+
+int startmenu_key(int ch)
+{
+    if (!open_flag)
+        return 0;
+    if (ch == 27) {
+        startmenu_close();
+        return 1;
+    }
+    if (ch == '\b') {
+        if (query_len > 0) {
+            query_len--;
+            query[query_len] = '\0';
+            klog("wm: menu search %s", query);
+        }
+        return 1;
+    }
+    if (ch == '\n') {
+        int rows = count_matches();
+        if (rows > 0) {
+            int which = match_at(0);
+            if (which >= 0) {
+                choose(SM_ACT_PROGRAM, menu_names[which]);
+                serial_write("wm: menu enter ");
+                serial_write(menu_names[which]);
+                serial_write("\n");
+            }
+        }
+        return 1;
+    }
+    if (ch >= 32 && ch < 127 && query_len < (int)sizeof query - 1) {
+        query[query_len++] = (char)ch;
+        query[query_len] = '\0';
+        if (query[query_len - 1] >= 'A' && query[query_len - 1] <= 'Z')
+            query[query_len - 1] = (char)(query[query_len - 1] - 'A' + 'a');
+        klog("wm: menu search %s", query);
+        return 1;
+    }
+    return 1;
+}
+
+static void draw_tile(int x, int y, int w, int h, int hot, const char *label,
+                      enum wc_icon icon)
+{
+    if (hot)
+        gfx_round_rect(x, y, w, h, 6, C_HOVER_M);
+    gfx_blit_argb(wc_icon_pixels(icon, 32), 32, x + (w - 32) / 2, y + 10);
+    gfx_text_ui(x + (w - gfx_text_ui_width(label)) / 2, y + h - 22, label, C_INK_M);
+}
+
+void startmenu_draw(int W, int H, int slide)
+{
+    int top = startmenu_top(W, H);
+    int left = menu_left(W) - slide;
+    int h = startmenu_height(W, H);
+    int mx = mouse_x(), my = mouse_y();
+
+    /* Real acrylic: blur what is behind the panel, then let a nearly opaque
+     * light fill through. On the photo wallpaper this reads as glass. */
+    gfx_blur_rect(left, top, MENU_W, h);
+    gfx_blend_rect(left + 8, top + 10, MENU_W, h, gfx_rgb(0, 0, 0), 40);
+    gfx_round_rect(left, top, MENU_W, h, 8, C_BORDER_M);
+    gfx_round_rect(left + 1, top + 1, MENU_W - 2, h - 2, 7,
+                   gfx_rgb(0xF6, 0xF6, 0xF6));
+    gfx_blend_rect(left + 1, top + 1, MENU_W - 2, h - 2,
+                   gfx_rgb(0xFA, 0xFB, 0xFD), 225);
+
+    /* Search field. */
+    gfx_round_rect(left + 16, top + 12, MENU_W - 32, 30, 15, C_WHITE_M);
+    gfx_round_rect(left + 16, top + 12, MENU_W - 32, 30, 15, C_BORDER_M);
+    gfx_round_rect(left + 17, top + 13, MENU_W - 34, 28, 14, C_WHITE_M);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_SEARCH, 16), 16, left + 28, top + 19);
+    if (query_len > 0) {
+        gfx_text_ui(left + 52, top + 20, query, C_INK_M);
+        gfx_fill(left + 52 + gfx_text_ui_width(query), top + 19, 1, 15, C_INK_M);
+    } else {
+        gfx_text_ui(left + 52, top + 20, "Rechercher", C_MUTED_M);
+    }
+    gfx_text_ui(left + MENU_W - 54, top + 20, "Entrée", C_MUTED_M);
+
+    if (view_all || query_len > 0) {
+        gfx_text_ui(left + 20, top + MENU_HEADER + 10,
+                    query_len > 0 ? "< Recherche" : "< Retour", C_INK_M);
+        gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width("Applications"),
+                    top + MENU_HEADER + 10, "Applications", C_MUTED_M);
+
+        int rows = count_matches();
+        int per = (rows + 1) / 2;
+        if (per < 1) per = 1;
+        for (int i = 0; i < rows; i++) {
+            int col = i / per, row = i % per;
+            int rx = left + 10 + col * (MENU_W / 2 + 4);
+            int ry = top + MENU_HEADER + 34 + row * MENU_ITEM_H;
+            int hot = mx >= rx - 4 && mx < rx + MENU_W / 2 - 8 &&
+                      my >= ry && my < ry + MENU_ITEM_H;
+            if (hot)
+                gfx_round_rect(rx - 4, ry, MENU_W / 2 - 8, MENU_ITEM_H - 1, 4, C_HOVER_M);
+            int which = match_at(i);
+            char label[MENU_NAME_MAX];
+            capitalise(which >= 0 ? menu_names[which] : "", label, MENU_NAME_MAX);
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_FILE_GENERIC, 16), 16,
+                          rx + 4, ry + 5);
+            gfx_text_ui(rx + 28, ry + 6, label, C_INK_M);
+        }
+        if (rows == 0)
+            gfx_text_ui(left + 24, top + MENU_HEADER + 56,
+                        "Aucun programme ne correspond", C_MUTED_M);
+
+        int sy = top + MENU_HEADER + 34 + per * MENU_ITEM_H + 8;
+        gfx_fill(left + 10, sy - 4, MENU_W - 20, 1, C_BORDER_M);
+        if (mx >= left + 6 && mx < left + MENU_W - 6 && my >= sy && my < sy + 34)
+            gfx_round_rect(left + 6, sy, MENU_W - 12, 34, 4, C_HOVER_M);
+        gfx_text_ui(left + 18, sy + 10, "Afficher le bureau", C_INK_M);
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_DESKTOP, 16), 16,
+                      left + MENU_W - 32, sy + 9);
+    } else {
+        gfx_text_ui_bold(left + 20, top + MENU_HEADER + 4, "Épinglé", C_INK_M);
+        for (int i = 0; i < PIN_N; i++) {
+            int tx = pin_x(left, i), ty = pin_y(top, i);
+            int hot = mx >= tx && mx < tx + MENU_PIN_W &&
+                      my >= ty && my < ty + MENU_PIN_H;
+            draw_tile(tx, ty, MENU_PIN_W, MENU_PIN_H, hot,
+                      pins[i].label, pins[i].icon);
+        }
+
+        int ry = top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
+                 (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28;
+        gfx_text_ui_bold(left + 20, ry - 20, "Recommandé", C_INK_M);
+        static const char *const rec[] = { "Documents", "Téléchargements" };
+        static const enum wc_icon ric[] = { WC_ICON_DOCUMENTS, WC_ICON_DOWNLOAD };
+        for (int i = 0; i < 2; i++) {
+            int rry = ry + i * 32;
+            int hot = mx >= left + 12 && mx < left + MENU_W - 12 &&
+                      my >= rry && my < rry + 30;
+            if (hot)
+                gfx_round_rect(left + 10, rry, MENU_W - 20, 30, 4, C_HOVER_M);
+            gfx_blit_argb(wc_icon_pixels(ric[i], 24), 24, left + 18, rry + 3);
+            gfx_text_ui(left + 54, rry + 8, rec[i], C_INK_M);
+        }
+
+        int by = all_btn_y(top);
+        int hot = mx >= left + 8 && mx < left + MENU_W - 8 &&
+                  my >= by && my < by + 34;
+        if (hot)
+            gfx_round_rect(left + 8, by, MENU_W - 16, 34, 4, C_HOVER_M);
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_EXPLORER, 16), 16, left + 18, by + 9);
+        gfx_text_ui(left + 42, by + 10, "Toutes les applications", C_INK_M);
+        gfx_text_ui(left + MENU_W - 28, by + 10, ">", C_MUTED_M);
+    }
+
+    /* Footer: user, show desktop, power. Windows puts the power button where
+     * the eye expects it, at the bottom right of the panel. */
+    int fy = top + h - MENU_FOOTER;
+    gfx_fill(left + 10, fy, MENU_W - 20, 1, C_BORDER_M);
+    gfx_round_rect(left + 16, fy + 8, 30, 30, 15, gfx_rgb(0xE8, 0xF1, 0xFB));
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 16), 16, left + 23, fy + 15);
+    gfx_text_ui(left + 54, fy + 16, "Utilisateur", C_INK_M);
+
+    int show_hot = mx >= left + MENU_W - 234 && mx < left + MENU_W - 64 &&
+                   my >= fy + 7 && my < fy + 41;
+    if (show_hot)
+        gfx_round_rect(left + MENU_W - 238, fy + 7, 178, 34, 4, C_HOVER_M);
+    gfx_text_ui(left + MENU_W - 224, fy + 17, "Afficher le bureau", C_INK_M);
+
+    int pw_hot = mx >= left + MENU_W - 56 && my >= fy + 7;
+    if (pw_hot)
+        gfx_round_rect(left + MENU_W - 58, fy + 7, 42, 34, 4, C_HOVER_M);
+    gfx_round_rect(left + MENU_W - 46, fy + 13, 16, 18, 3, gfx_rgb(0x2B, 0x33, 0x40));
+    gfx_fill(left + MENU_W - 41, fy + 31, 6, 2, gfx_rgb(0x2B, 0x33, 0x40));
+}

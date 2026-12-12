@@ -283,18 +283,19 @@ def user_programs():
 
 # Geometry as layout() computes it for the Limine mode QEMU gives us; the
 # real size is read back from the serial banner and everything recomputed.
-STATUS_W, STATUS_H = 400, 300
+STATUS_W, STATUS_H = 400, 340
 TERM_W, TERM_H = 600, 380
-TASKBAR_H, TITLE_H = 44, 34
-BTN_W, BTN_DY, BTN_H = 26, 8, 18
+TASKBAR_H, TITLE_H = 48, 32
+BTN_W, BTN_DY, BTN_H = 46, 0, 32
 TASK_X, TASK_W, TASK_GAP = 132, 168, 6
 START_X, START_W = 12, 110
 ICON_X, ICON_W = 28, 52
-MENU_X, MENU_W = START_X, 460
-MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 44, 19, 24, 6
-MENU_TILE_H, MENU_GRID_GAP, MENU_BTN_H = 74, 10, 28
-MENU_PIN_H = (MENU_HEADER_H + 2 * MENU_TILE_H + MENU_GRID_GAP + 10
-              + 2 * MENU_BTN_H + MENU_FOOTER_H)
+MENU_X, MENU_W = START_X, 600
+MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 52, 26, 48, 8
+MENU_TILE_H, MENU_GRID_GAP, MENU_BTN_H = 88, 6, 34
+# Pinned view: header + 3 rows of 88 px tiles + recommended + all-apps + footer.
+MENU_PIN_H = (MENU_HEADER_H + 26 + 3 * MENU_TILE_H + 2 * MENU_GRID_GAP
+              + 28 + 64 + 10 + MENU_BTN_H + MENU_FOOTER_H)
 # A program window as wm_open_program() cascades it: the first one lands at
 # (150,56) and is PROG_W wide (clamped to W-40), so its close button is where
 # title_button() says for a window at that rect.
@@ -744,7 +745,7 @@ def title_button(rect, which):
     button index runs backwards from the right edge.
     """
     x, y, w, _ = rect
-    bx = x + w - 4 - BTN_W * (3 - which)
+    bx = x + w - BTN_W * (3 - which)
     return bx + BTN_W // 2, y + BTN_DY + BTN_H // 2
 
 
@@ -902,13 +903,13 @@ def menu_pinned_top(H):
 
 def menu_all_button_y(H):
     """Centre of "Toutes les applications" in the pinned view."""
-    return (menu_pinned_top(H) + MENU_HEADER_H + 2 * MENU_TILE_H
-            + MENU_GRID_GAP + 10 + MENU_BTN_H // 2)
+    return (menu_pinned_top(H) + MENU_HEADER_H + 26 + 3 * MENU_TILE_H
+            + 2 * MENU_GRID_GAP + 28 + 64 + 10 + MENU_BTN_H // 2)
 
 
 def menu_pinned_show_y(H):
-    """Centre of "Afficher le bureau" in the pinned view."""
-    return menu_all_button_y(H) + MENU_BTN_H
+    """Centre of the footer's "Afficher le bureau" in the pinned view."""
+    return menu_pinned_top(H) + MENU_PIN_H - MENU_FOOTER_H + MENU_FOOTER_H // 2
 
 
 def menu_open_all(mon, W, H):
@@ -923,7 +924,7 @@ def menu_layout(H):
     """(top, rows) of the all-apps list, in the view it is actually in."""
     rows = int(wait_serial(r"wm: menu rows (\d+), hidden (\d+)").group(1))
     per = (rows + 1) // 2
-    height = MENU_HEADER_H + per * MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
+    height = MENU_HEADER_H + 34 + per * MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
     return H - TASKBAR_H - height - MENU_GAP, rows
 
 
@@ -933,14 +934,14 @@ def menu_row_xy(H, index):
     per = (rows + 1) // 2
     col, row = index // per, index % per
     x = menu_x() + 10 + col * (MENU_W // 2 + 4) + MENU_W // 4
-    y = top + MENU_HEADER_H + row * MENU_ITEM_H + MENU_ITEM_H // 2
+    y = top + MENU_HEADER_H + 34 + row * MENU_ITEM_H + MENU_ITEM_H // 2
     return x, y
 
 
 def menu_show_desktop_y(H):
     top, rows = menu_layout(H)
     per = (rows + 1) // 2
-    return top + MENU_HEADER_H + per * MENU_ITEM_H + 8 + MENU_BTN_H // 2
+    return top + MENU_HEADER_H + 34 + per * MENU_ITEM_H + 8 + MENU_BTN_H // 2
 
 
 def scenario_actions(sc, mon, W, H):
@@ -1017,7 +1018,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: run dialog opened")
         mon.type_text("calc\n")
         wait_serial(r"wm: run 'calc'")
-        wait_serial(r"shell: running 'calc' from the prompt")
+        wait_serial(r"shell: launched 'calc' from the start menu")
         wait_serial(r"calc: ready")
         mon.type_text("2+3=")
         mon.key("ret")
@@ -1039,11 +1040,11 @@ def scenario_actions(sc, mon, W, H):
         mon.click(ICON_X + ICON_W // 2, 108 + 30)      # EXPLORATEUR icon
         wait_serial(r"wm: explorer opened")
 
-        # DOCS is the fourth tab; the first row's name comes from the VFS, so
-        # the exec line proves the list is files and not five drawn labels.
-        mon.click(120 + 14 + 3 * 56 + 26, 84 + TITLE_H + 36)
+        # DOCS is the live tab, and the first row comes from the VFS; opening
+        # it proves the list is files and not five drawn labels.
+        mon.click(140, 196)
         wait_serial(r"wm: explorer tab DOCS")
-        mon.click(200, 84 + TITLE_H + 92)
+        mon.double_click(400, 215)
         wait_serial(r"wm: explorer exec view /docs/")
 
         mon.click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES icon
@@ -1051,11 +1052,11 @@ def scenario_actions(sc, mon, W, H):
 
         # Wallpaper tile 2, accent dot 3, animations off. Three different
         # pieces of live state behind one window, each with its own log line.
-        mon.click(280 + 22 + 132 + 60, 150 + TITLE_H + 76 + 30)
+        mon.click(614, 250)
         wait_serial(r"wm: wallpaper style 2")
-        mon.click(280 + 30 + 2 * 32, 150 + TITLE_H + 76 + 62 + 28 + 20)
+        mon.click(445, 373)
         wait_serial(r"wm: accent 3")
-        mon.click(280 + 470 - 46, 150 + TITLE_H + 76 + 62 + 28 + 52)
+        mon.click(851, 447)
         wait_serial(r"wm: animations off")
 
     elif sc == "uishot":
@@ -1080,13 +1081,162 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: start menu opened")
         mon.shot("/tmp/wc-ui-menu.png")
 
+    elif sc == "menusearch":
+        # The search field is the other way into the menu: type three letters,
+        # watch the kernel narrow the list, and Enter launches the first match.
+        mon.click(*start_button())
+        wait_serial(r"wm: start menu opened")
+        mon.type_text("calc")
+        wait_serial(r"wm: menu search calc")
+        mon.key("ret")
+        wait_serial(r"wm: menu enter calc")
+        wait_serial(r"shell: launched 'calc' from the start menu")
+        wait_serial(r"calc: ready")
+    elif sc == "capture":
+        # One scripted tour, each panel settled before its dump. This exists so
+        # the repository's screenshots come from the same build the tests ran.
+        mon.shot("/tmp/wc-ui-desktop.png")
+        mon.qmp.chord("meta_l-d")
+        wait_serial(r"wm: show desktop")
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-ui-wall.png")
+        mon.qmp.chord("meta_l-d")
+        wait_serial(r"wm: windows restored")
+
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.shot("/tmp/wc-ui-explorer.png")
+        mon.click(177, 118)
+        wait_serial(r"wm: explorer dialog new folder")
+        mon.type_text("travail")
+        mon.key("ret")
+        wait_serial(r"wm: explorer mkdir docs/travail")
+        mon.click(400, 241)
+        wait_serial(r"wm: explorer select commandes.txt")
+        mon.click(291, 118)
+        wait_serial(r"wm: explorer copy docs/commandes.txt")
+        mon.double_click(400, 215)
+        wait_serial(r"wm: explorer enter docs/travail")
+        mon.click(467, 118)
+        wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt")
+        mon.click(400, 215)
+        mon.shot("/tmp/wc-ui-fileops.png")
+
+        mon.click(ICON_X + ICON_W // 2, 188 + 30)
+        wait_serial(r"wm: settings opened")
+        mon.shot("/tmp/wc-ui-settings.png")
+
+        mon.click(*start_button())
+        wait_serial(r"wm: start menu opened")
+        mon.shot("/tmp/wc-ui-start.png")
+        mon.click(W - 60, 30)
+        wait_serial(r"wm: start menu closed")
+
+        mon.click(W - 40, H - TASKBAR_H + 22)
+        wait_serial(r"wm: calendar opened")
+        mon.shot("/tmp/wc-ui-notifications.png")
+        mon.click(W - 40, H - TASKBAR_H + 22)
+        wait_serial(r"wm: calendar closed")
+
+        mon.click(W - 160, H - TASKBAR_H + 24)
+        wait_serial(r"wm: quick settings opened")
+        mon.shot("/tmp/wc-ui-quicksettings.png")
+        mon.click(420, 420)
+        wait_serial(r"wm: quick settings closed")
+
+        mon.click(*start_button())
+        wait_serial(r"wm: start menu opened")
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        wait_serial(r"wm: power menu opened")
+        mon.shot("/tmp/wc-ui-power.png")
+    elif sc == "quicksettings":
+        # The tray icons open the Windows 11 quick settings panel, its toggles
+        # are live, and a slider click lands on the value under the pointer.
+        mon.click(W - 160, H - TASKBAR_H + 24)
+        wait_serial(r"wm: quick settings opened")
+        mon.click(W - 304, H - 365)                     # Wi-Fi tile
+        wait_serial(r"wm: quickset wifi off")
+        mon.click(W - 192, H - 223)                     # brightness ~50 %
+        wait_serial(r"wm: brightness 50")
+        mon.click(420, 420)                             # outside dismisses
+        wait_serial(r"wm: quick settings closed")
+    elif sc == "shutdown":
+        mon.click(*start_button())
+        wait_serial(r"wm: start menu opened")
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))  # power button
+        wait_serial(r"wm: power menu opened")
+        try:
+            mon.click(W - 117, H - TASKBAR_H - 59)      # Éteindre
+        except BrokenPipeError:
+            pass                                        # S5 already removed power
+        wait_serial(r"power: shutdown requested")
+        wait_serial(r"power: ACPI S5 at port")
+    elif sc == "reboot":
+        mon.click(*start_button())
+        wait_serial(r"wm: start menu opened")
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        wait_serial(r"wm: power menu opened")
+        try:
+            mon.click(W - 117, H - TASKBAR_H - 25)      # Redémarrer
+        except BrokenPipeError:
+            pass                                        # the reset already landed
+        wait_serial(r"power: reboot requested")
+    elif sc == "fileops":
+        # The daily loop through the Explorer: create a folder, copy a file into
+        # it, cut that copy back out, paste it beside the original, delete the
+        # copy, rename the folder, delete the empty folder. Each step is a real
+        # PS/2 click or key, and each assertion is the kernel's own log row.
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer desktop icon
+        wait_serial(r"wm: explorer opened")
+
+        mon.click(177, 118)                            # Nouveau dossier
+        wait_serial(r"wm: explorer dialog new folder")
+        mon.type_text("travail")
+        mon.key("ret")
+        wait_serial(r"wm: explorer mkdir docs/travail")
+
+        mon.click(400, 241)                            # row 1: commandes.txt
+        wait_serial(r"wm: explorer select commandes.txt")
+        mon.click(291, 118)                            # Copier
+        wait_serial(r"wm: explorer copy docs/commandes.txt")
+
+        mon.double_click(400, 215)                     # enter docs/travail
+        wait_serial(r"wm: explorer enter docs/travail")
+        mon.click(467, 118)                            # Coller
+        wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt")
+
+        mon.click(400, 215)                            # select the pasted file
+        wait_serial(r"wm: explorer select commandes.txt")
+        mon.click(379, 118)                            # Couper
+        wait_serial(r"wm: explorer cut docs/travail/commandes.txt")
+        mon.click(309, 163)                            # Retour
+        wait_serial(r"wm: explorer up docs")
+        mon.click(467, 118)                            # Coller beside the original
+        wait_serial(r"wm: explorer paste docs/travail/commandes.txt -> docs/commandes \(2\).txt")
+
+        mon.click(400, 241)                            # second row: the pasted copy
+        wait_serial(r"wm: explorer select commandes \(2\).txt")
+        mon.click(667, 118)                            # Supprimer
+        wait_serial(r"wm: explorer delete docs/commandes \(2\).txt")
+
+        mon.click(400, 215)                            # the folder is row 0
+        mon.click(563, 118)                            # Renommer
+        wait_serial(r"wm: explorer dialog rename")
+        mon.type_text("archive")
+        mon.key("ret")
+        wait_serial(r"wm: explorer rename docs/travail -> docs/archive")
+        mon.click(400, 215)
+        mon.click(667, 118)                            # delete the empty folder
+        wait_serial(r"wm: explorer delete docs/archive")
+
     elif sc == "start":
         btn = start_button()
         mon.click(*btn)                                  # open the menu
-        action = menu_pinned_show_y(H)                   # pinned action row
-        mon.click(menu_x() + MENU_W // 2, action)        # AFFICHER LE BUREAU
+        action = menu_pinned_show_y(H)                   # footer action row
+        action_x = menu_x() + MENU_W - 150
+        mon.click(action_x, action)                      # AFFICHER LE BUREAU
         mon.click(*btn)                                  # open it again
-        mon.click(menu_x() + MENU_W // 2, action)        # ...and back
+        mon.click(action_x, action)                      # ...and back
         mon.click(*start_button())                       # open a third time
         mon.click(W - 60, 30)                            # click the empty
                                                          # desktop to dismiss
@@ -3559,7 +3709,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"uptime: \d+s")
         if len(re.findall(r"uptime: \d+s", read_log())) <= uptime_before:
             raise SystemExit("no heartbeat after the fault - the idle loop stopped")
-    elif sc == "fileops":
+    elif sc == "shellfileops":
         # v0.1.32: DIR, DEL and REN — cmd.exe's own file verbs — reach the
         # writable store through the VFS. A real file is put there by a program
         # first (copy, the route the store already proved it takes), and then
@@ -6113,12 +6263,36 @@ MARKERS = {
     # v0.1.32: the shell's own file verbs. copy (a program) puts a real file in
     # the store, then dir lists it, ren moves its name, del throws it away - and
     # the archive answers both mutations with its own refusal.
-    "fileops":   ["copy: wrote", "bytes to /tmp/dst1",
+    "shellfileops": ["copy: wrote", "bytes to /tmp/dst1",
                   "shell: dir shows", "shell: renamed /tmp/dst1 -> /tmp/dst2",
                   "shell: ren refused /bin/hello - the archive is read-only",
                   "shell: deleted /tmp/dst2", "entries left",
                   "shell: del refused /bin/hello - the archive is read-only",
                   "shell: del refused /tmp/ghost - no such file"],
+    "menusearch": ["wm: start menu opened", "wm: menu search calc",
+                  "wm: menu enter calc", "shell: launched 'calc' from the start menu",
+                  "calc: ready"],
+    "capture":  ["wm: explorer opened", "wm: explorer mkdir docs/travail",
+                  "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
+                  "wm: settings opened", "wm: start menu opened",
+                  "wm: calendar opened", "wm: quick settings opened",
+                  "wm: power menu opened"],
+    "quicksettings": ["wm: quick settings opened", "wm: quickset wifi off",
+                  "wm: brightness 50", "wm: quick settings closed"],
+    "shutdown": ["wm: power menu opened", "power: shutdown requested",
+                  "power: ACPI S5 at port"],
+    "reboot":   ["wm: power menu opened", "power: reboot requested"],
+    # The Explorer gestures: every line is emitted by explorer.c after a real
+    # PS/2 click, and a missing one fails the scenario before it is reported.
+    "fileops":   ["wm: explorer opened", "wm: explorer mkdir docs/travail",
+                  "wm: explorer copy docs/commandes.txt",
+                  "wm: explorer enter docs/travail",
+                  "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
+                  "wm: explorer cut docs/travail/commandes.txt",
+                  "wm: explorer up docs",
+                  "wm: explorer delete docs/commandes (2).txt",
+                  "wm: explorer rename docs/travail -> docs/archive",
+                  "wm: explorer delete docs/archive"],
     # v0.1.42: cmd's `move`, the verb that is not a rename. The arithmetic (the
     # entry count dropping by one when a name is overwritten) is asserted inside
     # the scenario; these are the lines the claim turns on - a plain move, the

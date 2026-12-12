@@ -1,0 +1,913 @@
+/* WindClone — Explorateur de fichiers. See explorer.h.
+ *
+ * The store is flat: a directory is a name other names use as a prefix. That
+ * is enough for the gestures a person actually makes here - create a folder,
+ * copy a file into it, rename it, delete it - and it keeps the VFS honest.
+ * Archive files are read-only; every refusal says so instead of pretending.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdint.h>
+
+#include "explorer.h"
+#include "gfx.h"
+#include "icons.h"
+#include "log.h"
+#include "mouse.h"
+#include "serial.h"
+#include "shell.h"
+#include "string.h"
+#include "timer.h"
+#include "vfs.h"
+
+/* Explorer's own copy of the shell palette. They are the same colours the
+ * window manager uses; keeping them local means this module does not need the
+ * desktop's private header to draw a list. */
+#define C_INK_CHROME    gfx_rgb(0x1A, 0x1A, 0x1A)
+#define C_MUTED_CHROME  gfx_rgb(0x5C, 0x5C, 0x5C)
+#define C_BORDER_CHROME gfx_rgb(0xE0, 0xE0, 0xE0)
+#define C_WHITE_CHROME  gfx_rgb(0xFF, 0xFF, 0xFF)
+#define C_BLACK_CHROME  gfx_rgb(0x00, 0x00, 0x00)
+#define C_ACCENT_CHROME gfx_rgb(0x00, 0x78, 0xD4)
+
+#define EX_ROW_H   26
+#define EX_MAX     40
+#define EX_W_MIN   560
+
+#define EX_SIDE_W  184
+#define EX_CMD_H   44
+#define EX_ADDR_H  32
+#define EX_STATUS  26
+
+struct ex_row {
+    char     name[52];
+    char     full[96];
+    unsigned size;
+    int      dir;
+};
+
+static char ex_path[96] = "docs";
+static char ex_clip[96];        /* source path of a pending copy or cut */
+static int  ex_clip_mode;       /* 0 none, 1 copy, 2 cut */
+static int  ex_sel;             /* row index, -1 none */
+static int  ex_page;
+static int  ex_count;
+static struct ex_row ex_rows[EX_MAX];
+static char ex_status[72] = "Prêt";
+static uint64_t ex_click_tick;
+static int  ex_click_row = -1;
+
+/* The name dialog. One field, two verbs, and the keyboard while it is up. */
+static int  ex_dlg;             /* 0 none, 1 new folder, 2 rename */
+static char ex_input[52];
+static int  ex_input_len;
+static int  ex_input_fresh;   /* the prefilled name is selected: typing replaces it */
+static int  ex_dlg_x, ex_dlg_y, ex_dlg_w, ex_dlg_h;
+
+static int  ex_len(const char *s)
+{
+    int n = 0;
+    while (s[n] != '\0')
+        n++;
+    return n;
+}
+
+static void ex_copy(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    while (i < cap - 1 && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static int ex_has_prefix(const char *s, const char *p)
+{
+    while (*p != '\0') {
+        if (*s++ != *p++)
+            return 0;
+    }
+    return 1;
+}
+
+static int ex_ends_with(const char *s, const char *suffix)
+{
+    int n = ex_len(s), m = ex_len(suffix);
+    if (m > n)
+        return 0;
+    for (int i = 0; i < m; i++)
+        if (s[n - m + i] != suffix[i])
+            return 0;
+    return 1;
+}
+
+static const char *ex_base(const char *full)
+{
+    const char *b = full;
+    for (const char *p = full; *p != '\0'; p++)
+        if (*p == '/')
+            b = p + 1;
+    return b;
+}
+
+/* The parent of the current path, or the path itself at a root. */
+static void ex_parent(char *out, int cap)
+{
+    ex_copy(out, cap, ex_path);
+    int n = ex_len(out);
+    while (n > 0 && out[n - 1] != '/')
+        n--;
+    if (n > 0)
+        n--;                          /* drop the slash too */
+    out[n] = '\0';
+    if (n == 0)
+        out[0] = '\0';
+}
+
+static const char *ex_tab_name(void)
+{
+    if (ex_has_prefix(ex_path, "bin")) return "BIN";
+    if (ex_has_prefix(ex_path, "etc")) return "ETC";
+    if (ex_has_prefix(ex_path, "src")) return "SRC";
+    if (ex_has_prefix(ex_path, "tmp")) return "TMP";
+    return "DOCS";
+}
+
+static void ex_status_set(const char *s)
+{
+    ex_copy(ex_status, (int)sizeof ex_status, s);
+}
+
+static void ex_join(char *out, int cap, const char *base, const char *name)
+{
+    int n = 0;
+    for (int i = 0; base[i] != '\0' && n < cap - 1; i++)
+        out[n++] = base[i];
+    if (n > 0 && out[n - 1] != '/' && n < cap - 1)
+        out[n++] = '/';
+    for (int i = 0; name[i] != '\0' && n < cap - 1; i++)
+        out[n++] = name[i];
+    out[n] = '\0';
+}
+
+/* A name that is not taken yet: "note.txt" -> "note (2).txt". The suffix goes
+ * before the extension, which is the name a person expects when they paste a
+ * second copy beside the first. */
+static void ex_unique(char *out, int cap, const char *base, const char *name)
+{
+    char tryname[72];
+    ex_join(tryname, (int)sizeof tryname, base, name);
+    if (!vfs_exists(tryname)) {
+        ex_copy(out, cap, tryname);
+        return;
+    }
+
+    const char *dot = NULL;
+    for (const char *p = name; *p != '\0'; p++)
+        if (*p == '.')
+            dot = p;
+
+    for (int n = 2; n < 100; n++) {
+        char stem[52], tail[16];
+        int sl = dot ? (int)(dot - name) : ex_len(name);
+        int tl = 0;
+        if (sl > 40) sl = 40;
+        for (int i = 0; i < sl; i++) stem[i] = name[i];
+        stem[sl] = '\0';
+        if (dot) {
+            for (int i = 0; dot[i] != '\0' && tl < 12; i++)
+                tail[tl++] = dot[i];
+        }
+        tail[tl] = '\0';
+
+        char cand[72];
+        int o = 0;
+        for (int i = 0; stem[i] != '\0' && o < 48; i++) cand[o++] = stem[i];
+        cand[o++] = ' ';
+        cand[o++] = '(';
+        if (n >= 10) cand[o++] = (char)('0' + n / 10);
+        cand[o++] = (char)('0' + n % 10);
+        cand[o++] = ')';
+        for (int i = 0; tail[i] != '\0' && o < 64; i++) cand[o++] = tail[i];
+        cand[o] = '\0';
+
+        ex_join(tryname, (int)sizeof tryname, base, cand);
+        if (!vfs_exists(tryname)) {
+            ex_copy(out, cap, tryname);
+            return;
+        }
+    }
+    ex_copy(out, cap, tryname);
+}
+
+/* Two passes over the VFS: collect the direct children of the current path,
+ * then sort folders first and names after. The store has no readdir cursor to
+ * seek back, but a hundred names cost nothing. */
+static void ex_scan(void)
+{
+    struct wc_dirent de;
+    int n = 0;
+    const int plen = ex_len(ex_path);
+    char prefix[100];
+
+    for (int i = 0; i < plen; i++)
+        prefix[i] = ex_path[i];
+    prefix[plen] = '/';
+    prefix[plen + 1] = '\0';
+
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.namelen <= (uint64_t)plen + 1 || !ex_has_prefix(de.name, prefix))
+            continue;
+        const char *rest = de.name + plen + 1;
+        if (*rest == '\0')
+            continue;
+        /* A name below this folder belongs to a child folder, not here. */
+        int nested = 0;
+        for (const char *p = rest; *p != '\0'; p++)
+            if (*p == '/') { nested = 1; break; }
+        if (nested)
+            continue;
+        if (n >= EX_MAX)
+            break;
+
+        struct ex_row *r = &ex_rows[n++];
+        ex_copy(r->name, (int)sizeof r->name, rest);
+        ex_copy(r->full, (int)sizeof r->full, de.name);
+        r->size = (unsigned)de.size;
+        r->dir = (de.flags & WC_ENTRY_DIR) != 0;
+    }
+
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            int swap = 0;
+            if (ex_rows[i].dir != ex_rows[j].dir)
+                swap = ex_rows[j].dir > ex_rows[i].dir;
+            else
+                swap = strcmp(ex_rows[i].name, ex_rows[j].name) > 0;
+            if (swap) {
+                struct ex_row t = ex_rows[i];
+                ex_rows[i] = ex_rows[j];
+                ex_rows[j] = t;
+            }
+        }
+    }
+
+    ex_count = n;
+    if (ex_sel >= ex_count)
+        ex_sel = -1;
+}
+
+static void ex_fmt_size(unsigned v, char *out)
+{
+    int o = 0;
+    if (v >= 1024 * 1024) {
+        unsigned m = v / (1024 * 1024);
+        if (m >= 10) out[o++] = (char)('0' + (m / 10) % 10);
+        out[o++] = (char)('0' + m % 10);
+        out[o++] = ' '; out[o++] = 'M'; out[o++] = 'o';
+    } else if (v >= 1024) {
+        unsigned k = v / 1024;
+        int d = 0;
+        char tmp[8];
+        if (k >= 10) tmp[d++] = (char)('0' + (k / 10) % 10);
+        tmp[d++] = (char)('0' + k % 10);
+        for (int i = 0; i < d; i++) out[o++] = tmp[i];
+        out[o++] = ' '; out[o++] = 'K'; out[o++] = 'o';
+    } else {
+        char tmp[12];
+        int d = 0;
+        unsigned x = v;
+        do { tmp[d++] = (char)('0' + x % 10); x /= 10; } while (x != 0);
+        while (d > 0) out[o++] = tmp[--d];
+        out[o++] = ' '; out[o++] = 'o';
+    }
+    out[o] = '\0';
+}
+
+static void ex_open_file(const char *full)
+{
+    char cmd[128];
+    int n = 0;
+
+    klog("wm: explorer open %s", full);
+
+    if (ex_has_prefix(full, "bin/")) {
+        shell_exec_line(full + 4);
+        serial_write("wm: explorer run ");
+        serial_write(full + 4);
+        serial_write("\n");
+        return;
+    }
+
+    if (ex_ends_with(full, ".zip")) {
+        const char *u = "unzip /";
+        while (*u) cmd[n++] = *u++;
+        while (*full) cmd[n++] = *full++;
+        const char *t = " /tmp";
+        while (*t) cmd[n++] = *t++;
+    } else {
+        const char *verb = ex_ends_with(full, ".bmp")
+                           ? "imgview /" : "view /";
+        while (*verb) cmd[n++] = *verb++;
+        while (*full) cmd[n++] = *full++;
+    }
+    cmd[n] = '\0';
+    shell_exec_line(cmd);
+    serial_write("wm: explorer exec ");
+    serial_write(cmd);
+    serial_write("\n");
+}
+
+static void ex_enter(int row)
+{
+    if (row < 0 || row >= ex_count)
+        return;
+    struct ex_row *r = &ex_rows[row];
+    if (r->dir) {
+        ex_copy(ex_path, (int)sizeof ex_path, r->full);
+        ex_sel = -1;
+        ex_page = 0;
+        serial_write("wm: explorer enter ");
+        serial_write(ex_path);
+        serial_write("\n");
+        return;
+    }
+    ex_open_file(r->full);
+}
+
+static void ex_dlg_open(int kind)
+{
+    ex_dlg = kind;
+    ex_input_len = 0;
+    ex_input[0] = '\0';
+    ex_input_fresh = 1;
+    if (kind == 1) {
+        ex_copy(ex_input, (int)sizeof ex_input, "Nouveau dossier");
+        ex_input_len = ex_len(ex_input);
+    } else if (kind == 2 && ex_sel >= 0) {
+        ex_copy(ex_input, (int)sizeof ex_input, ex_rows[ex_sel].name);
+        ex_input_len = ex_len(ex_input);
+    }
+    klog("wm: explorer dialog %s", kind == 1 ? "new folder" : "rename");
+}
+
+static void ex_dialog_commit(void)
+{
+    if (ex_input_len == 0) {
+        ex_dlg = 0;
+        return;
+    }
+
+    char full[128], target[128];
+    ex_join(full, (int)sizeof full, ex_path, ex_input);
+
+    if (ex_dlg == 1) {
+        int64_t r = vfs_mkdir(full);
+        if (r == 0) {
+            ex_status_set("Dossier créé");
+            klog("wm: explorer mkdir %s", full);
+            ex_scan();
+        } else {
+            ex_status_set(r == WC_EEXIST ? "Ce nom existe déjà" :
+                          r == WC_ENOSPC ? "Mémoire pleine" :
+                          "Création impossible");
+            klog("wm: explorer mkdir refused %d", (int)r);
+        }
+    } else if (ex_dlg == 2 && ex_sel >= 0) {
+        ex_join(target, (int)sizeof target, ex_path, ex_input);
+        int64_t r = vfs_rename(ex_rows[ex_sel].full, target);
+        if (r == 0) {
+            ex_status_set("Renommé");
+            klog("wm: explorer rename %s -> %s", ex_rows[ex_sel].full, target);
+            ex_scan();
+        } else {
+            ex_status_set(r == WC_EPERM ? "Élément protégé" :
+                          r == WC_EEXIST ? "Ce nom existe déjà" :
+                          r == WC_EBUSY ? "Fichier en cours d'utilisation" :
+                          "Renommage impossible");
+            klog("wm: explorer rename refused %d", (int)r);
+        }
+    }
+    ex_dlg = 0;
+}
+
+static void ex_new_folder(void)
+{
+    ex_dlg_open(1);
+}
+
+static void ex_rename(void)
+{
+    if (ex_sel < 0) {
+        ex_status_set("Sélectionnez un élément");
+        return;
+    }
+    ex_dlg_open(2);
+}
+
+static void ex_copy_selected(int cut)
+{
+    if (ex_sel < 0) {
+        ex_status_set("Sélectionnez un élément");
+        return;
+    }
+    if (cut && !vfs_writable(ex_rows[ex_sel].full)) {
+        ex_status_set("Fichier système : copie seule");
+        klog("wm: explorer cut refused system file");
+        return;
+    }
+    ex_copy(ex_clip, (int)sizeof ex_clip, ex_rows[ex_sel].full);
+    ex_clip_mode = cut ? 2 : 1;
+    ex_status_set(cut ? "Couper : prêt à coller" : "Copier : prêt à coller");
+    klog(cut ? "wm: explorer cut %s" : "wm: explorer copy %s", ex_clip);
+}
+
+static void ex_paste(void)
+{
+    if (ex_clip_mode == 0 || ex_clip[0] == '\0') {
+        ex_status_set("Le presse-papiers est vide");
+        return;
+    }
+    if (vfs_isdir(ex_clip) == 1 && ex_clip_mode == 1) {
+        ex_status_set("Copie de dossiers non prise en charge");
+        klog("wm: explorer copy refused directory");
+        return;
+    }
+
+    const char *base = ex_base(ex_clip);
+    char dst[128];
+    ex_unique(dst, (int)sizeof dst, ex_path, base);
+
+    if (ex_clip_mode == 2) {
+        int64_t r = vfs_rename(ex_clip, dst);
+        if (r == 0) {
+            klog("wm: explorer paste %s -> %s", ex_clip, dst);
+            ex_status_set("Déplacé");
+            ex_clip_mode = 0;
+            ex_scan();
+            return;
+        }
+        if (r != WC_EEXIST) {
+            ex_status_set(r == WC_EPERM ? "Fichier système : copie seule" :
+                          "Déplacement impossible");
+            klog("wm: explorer paste refused %d", (int)r);
+            return;
+        }
+    }
+
+    int in = vfs_open(ex_clip);
+    if (in < 0) {
+        ex_status_set("Lecture impossible");
+        return;
+    }
+    static uint8_t buf[4096];
+    int64_t got = vfs_read(in, buf, sizeof buf);
+    vfs_close(in);
+    if (got < 0) {
+        ex_status_set("Lecture impossible");
+        return;
+    }
+    int out = vfs_open_flags(dst, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (out < 0) {
+        ex_status_set(out == WC_EPERM ? "Fichier système : lecture seule" :
+                      out == WC_ENOSPC ? "Mémoire pleine" :
+                      "Écriture impossible");
+        klog("wm: explorer paste refused %d", (int)out);
+        return;
+    }
+    int64_t put = vfs_write(out, buf, (uint64_t)got);
+    vfs_close(out);
+    if (put != got) {
+        ex_status_set("Copie incomplète");
+        return;
+    }
+    klog("wm: explorer paste %s -> %s", ex_clip, dst);
+    ex_status_set(ex_clip_mode == 1 ? "Collé" : "Déplacé");
+    if (ex_clip_mode == 2)
+        ex_clip_mode = 0;
+    ex_scan();
+}
+
+static void ex_delete(void)
+{
+    if (ex_sel < 0) {
+        ex_status_set("Sélectionnez un élément");
+        return;
+    }
+    char path[96];
+    ex_copy(path, (int)sizeof path, ex_rows[ex_sel].full);
+    int64_t r = vfs_remove(path);
+    if (r == 0) {
+        klog("wm: explorer delete %s", path);
+        ex_status_set("Supprimé");
+        ex_sel = -1;
+        ex_scan();
+    } else {
+        ex_status_set(r == WC_EPERM ? "Fichier système : suppression impossible" :
+                      r == WC_EBUSY ? "Dossier non vide ou fichier utilisé" :
+                      "Suppression impossible");
+        klog("wm: explorer delete refused %d", (int)r);
+    }
+}
+
+/* --- drawing ----------------------------------------------------------- */
+
+static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
+{
+    (void)w;
+    gfx_fill(x, y, EX_SIDE_W, h, gfx_rgb(0xF7, 0xF7, 0xF7));
+    gfx_fill(x + EX_SIDE_W - 1, y, 1, h, gfx_rgb(0xE5, 0xE5, 0xE5));
+
+    static const struct {
+        const char *label;
+        const char *path;
+        enum wc_icon icon;
+    } nav[] = {
+        { "Documents",       "docs", WC_ICON_DOCUMENTS },
+        { "Téléchargements", "tmp",  WC_ICON_DOWNLOAD  },
+        { "Images",          "src",  WC_ICON_PICTURES  },
+        { "Programmes",      "bin",  WC_ICON_FILE_GENERIC },
+        { "Configuration",   "etc",  WC_ICON_SETTINGS  },
+    };
+
+    gfx_text_ui_bold(x + 16, y + 14, "Accès rapide", C_MUTED_CHROME);
+    for (int i = 0; i < 5; i++) {
+        int ry = y + 40 + i * 34;
+        int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 32;
+        int active = strcmp(ex_path, nav[i].path) == 0;
+        if (active)
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 32, 5, gfx_rgb(0xE8, 0xF1, 0xFB));
+        else if (hot)
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 32, 5, gfx_rgb(0xED, 0xED, 0xED));
+        gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 16, ry + 8);
+        gfx_text_ui(x + 42, ry + 8, nav[i].label, C_INK_CHROME);
+        if (active)
+            gfx_fill(x + 8, ry + 6, 3, 20, C_ACCENT_CHROME);
+    }
+
+    gfx_text_ui_bold(x + 16, y + 40 + 5 * 34 + 20, "Ce PC", C_MUTED_CHROME);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 16), 16, x + 16,
+                  y + 40 + 5 * 34 + 44);
+    gfx_text_ui(x + 42, y + 40 + 5 * 34 + 44, "WindClone", C_INK_CHROME);
+}
+
+static void ex_draw_button(int x, int y, int w, int h, const char *label,
+                           enum wc_icon icon, int enabled, int mx, int my)
+{
+    int hot = enabled && mx >= x && mx < x + w && my >= y && my < y + h;
+    if (hot)
+        gfx_round_rect(x, y, w, h, 5, gfx_rgb(0xED, 0xF2, 0xF8));
+    gfx_blit_argb(wc_icon_pixels(icon, 16), 16, x + 8, y + (h - 16) / 2);
+    gfx_text_ui(x + 30, y + (h - 13) / 2, label,
+                enabled ? C_INK_CHROME : gfx_rgb(0x9A, 0x9A, 0x9A));
+}
+
+static void ex_draw_dialog(int x, int y, int w, int h, int mx, int my)
+{
+    gfx_blend_rect(x, y, w, h, C_BLACK_CHROME, 40);
+    ex_dlg_w = 380;
+    ex_dlg_h = 156;
+    ex_dlg_x = x + (w - ex_dlg_w) / 2;
+    ex_dlg_y = y + (h - ex_dlg_h) / 2;
+
+    gfx_blend_rect(ex_dlg_x + 6, ex_dlg_y + 8, ex_dlg_w, ex_dlg_h,
+                   C_BLACK_CHROME, 60);
+    gfx_round_rect(ex_dlg_x, ex_dlg_y, ex_dlg_w, ex_dlg_h, 8, C_BORDER_CHROME);
+    gfx_round_rect(ex_dlg_x + 1, ex_dlg_y + 1, ex_dlg_w - 2, ex_dlg_h - 2, 7,
+                   C_WHITE_CHROME);
+    gfx_text_ui_bold(ex_dlg_x + 20, ex_dlg_y + 16,
+                     ex_dlg == 1 ? "Nouveau dossier" : "Renommer", C_INK_CHROME);
+    gfx_text_ui(ex_dlg_x + 20, ex_dlg_y + 40,
+                ex_dlg == 1 ? "Nom du dossier" : "Nouveau nom", C_MUTED_CHROME);
+
+    gfx_round_rect(ex_dlg_x + 20, ex_dlg_y + 60, ex_dlg_w - 40, 30, 4,
+                   gfx_rgb(0xFB, 0xFB, 0xFB));
+    gfx_round_rect(ex_dlg_x + 20, ex_dlg_y + 60, ex_dlg_w - 40, 30, 4,
+                   C_BORDER_CHROME);
+    gfx_round_rect(ex_dlg_x + 21, ex_dlg_y + 61, ex_dlg_w - 42, 28, 3, C_WHITE_CHROME);
+    gfx_text_ui(ex_dlg_x + 28, ex_dlg_y + 68, ex_input, C_INK_CHROME);
+    gfx_fill(ex_dlg_x + 28 + gfx_text_ui_width(ex_input), ex_dlg_y + 68, 1, 14,
+             C_INK_CHROME);
+
+    int by = ex_dlg_y + ex_dlg_h - 44;
+    int okx = ex_dlg_x + ex_dlg_w - 196;
+    int cx = ex_dlg_x + ex_dlg_w - 104;
+    int okhot = mx >= okx && mx < okx + 88 && my >= by && my < by + 30;
+    int chot = mx >= cx && mx < cx + 84 && my >= by && my < by + 30;
+    gfx_round_rect(okx, by, 88, 30, 4,
+                   okhot ? gfx_rgb(0x00, 0x67, 0xC0) : C_ACCENT_CHROME);
+    gfx_text_ui(okx + (88 - gfx_text_ui_width("Créer")) / 2, by + 8, "Créer",
+                C_WHITE_CHROME);
+    gfx_round_rect(cx, by, 84, 30, 4,
+                   chot ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0xF3, 0xF3, 0xF3));
+    gfx_text_ui(cx + (84 - gfx_text_ui_width("Annuler")) / 2, by + 8, "Annuler",
+                C_INK_CHROME);
+}
+
+void explorer_draw(int x, int y, int w, int h)
+{
+    int mx = mouse_x();
+    int my = mouse_y();
+
+    ex_scan();
+
+    /* Command bar, the way Windows 11 opens a folder: verbs first, then the
+     * address, then the list. The toolbar is one row high so a 760x480 window
+     * still shows a useful number of files. */
+    gfx_fill(x, y, w, EX_CMD_H, C_WHITE_CHROME);
+    int bx = x + 12;
+    ex_draw_button(bx, y + 7, 128, 30, "Nouveau dossier", WC_ICON_FOLDER, 1, mx, my);
+    bx += 136;
+    ex_draw_button(bx, y + 7, 84, 30, "Copier", WC_ICON_COPY, ex_sel >= 0, mx, my);
+    bx += 88;
+    ex_draw_button(bx, y + 7, 84, 30, "Couper", WC_ICON_CUT, ex_sel >= 0, mx, my);
+    bx += 88;
+    ex_draw_button(bx, y + 7, 84, 30, "Coller", WC_ICON_COPY, ex_clip_mode != 0, mx, my);
+    bx += 88;
+    ex_draw_button(bx, y + 7, 100, 30, "Renommer", WC_ICON_RENAME, ex_sel >= 0, mx, my);
+    bx += 104;
+    ex_draw_button(bx, y + 7, 100, 30, "Supprimer", WC_ICON_DELETE, ex_sel >= 0, mx, my);
+    gfx_fill(x, y + EX_CMD_H - 1, w, 1, C_BORDER_CHROME);
+
+    int cy = y + EX_CMD_H;
+    int ch = h - EX_CMD_H;
+    ex_draw_sidebar(x, cy, w, ch, mx, my);
+
+    int cx0 = x + EX_SIDE_W;
+    int cw = w - EX_SIDE_W;
+
+    /* Address bar: a back button, the breadcrumb, and a search field drawn as
+     * a field because a search that does nothing is not worth a hit test. */
+    int ay = cy + 8;
+    int back_on = ex_len(ex_path) > 0;
+    int bhot = mx >= cx0 + 8 && mx < cx0 + 40 && my >= ay && my < ay + 30;
+    if (bhot && back_on)
+        gfx_round_rect(cx0 + 8, ay, 32, 30, 4, gfx_rgb(0xED, 0xED, 0xED));
+    gfx_text_ui_bold(cx0 + 20, ay + 7, "<", back_on ? C_INK_CHROME : C_MUTED_CHROME);
+
+    gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
+    gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4, C_BORDER_CHROME);
+    gfx_round_rect(cx0 + 47, ay + 1, cw - 252, 28, 3, C_WHITE_CHROME);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, cx0 + 54, ay + 7);
+    char crumb[110];
+    int o = 0;
+    const char *pc = "Ce PC";
+    while (*pc) crumb[o++] = *pc++;
+    crumb[o++] = ' ';
+    crumb[o++] = '>';
+    crumb[o++] = ' ';
+    for (int i = 0; ex_path[i] != '\0' && o < 100; i++) {
+        char c = ex_path[i];
+        if (c == '/') { crumb[o++] = ' '; crumb[o++] = '>'; crumb[o++] = ' '; }
+        else crumb[o++] = c;
+    }
+    crumb[o] = '\0';
+    gfx_text_ui(cx0 + 78, ay + 8, crumb, C_INK_CHROME);
+
+    gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
+    gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, C_BORDER_CHROME);
+    gfx_round_rect(cx0 + cw - 193, ay + 1, 184, 28, 3, C_WHITE_CHROME);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_SEARCH, 16), 16, cx0 + cw - 184, ay + 7);
+    gfx_text_ui(cx0 + cw - 162, ay + 8, "Rechercher", C_MUTED_CHROME);
+
+    /* Column headings, then rows. */
+    int ly = ay + 40;
+    gfx_text_ui(cx0 + 44, ly, "Nom", C_MUTED_CHROME);
+    gfx_text_ui(cx0 + cw - 194, ly, "Type", C_MUTED_CHROME);
+    gfx_text_ui(cx0 + cw - 70, ly, "Taille", C_MUTED_CHROME);
+    gfx_fill(cx0 + 8, ly + 18, cw - 16, 1, C_BORDER_CHROME);
+
+    int list_y = ly + 22;
+    int avail = (cy + ch - EX_STATUS) - list_y;
+    int vis = avail / EX_ROW_H;
+    if (vis < 1) vis = 1;
+
+    if (ex_count == 0) {
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 48), 48,
+                      cx0 + cw / 2 - 24, list_y + 40);
+        gfx_text_ui(cx0 + cw / 2 - gfx_text_ui_width("Ce dossier est vide") / 2,
+                    list_y + 100, "Ce dossier est vide", C_MUTED_CHROME);
+        gfx_text_ui(cx0 + cw / 2 -
+                    gfx_text_ui_width("Utilisez Nouveau dossier pour commencer") / 2,
+                    list_y + 118, "Utilisez Nouveau dossier pour commencer",
+                    C_MUTED_CHROME);
+    }
+
+    for (int i = 0; i < ex_count; i++) {
+        int row = i % vis;
+        /* A page, not a scroll: the wheel is not wired, and a page the user can
+         * reach is better than a list they cannot. */
+        if (i / vis != ex_page)
+            continue;
+        int ry = list_y + row * EX_ROW_H;
+        int hot = mx >= cx0 + 8 && mx < x + w - 8 && my >= ry && my < ry + EX_ROW_H;
+        if (i == ex_sel)
+            gfx_round_rect(cx0 + 8, ry, cw - 16, EX_ROW_H, 3, gfx_rgb(0xCC, 0xE4, 0xF7));
+        else if (hot)
+            gfx_round_rect(cx0 + 8, ry, cw - 16, EX_ROW_H, 3, gfx_rgb(0xF5, 0xF9, 0xFD));
+
+        enum wc_icon ic = ex_rows[i].dir ? WC_ICON_FOLDER :
+                          ex_ends_with(ex_rows[i].full, ".bmp")
+                           ? WC_ICON_FILE_IMAGE : WC_ICON_FILE_TEXT;
+        gfx_blit_argb(wc_icon_pixels(ic, 16), 16, cx0 + 20, ry + 5);
+        gfx_text_ui(cx0 + 44, ry + 6, ex_rows[i].name, C_INK_CHROME);
+        gfx_text_ui(cx0 + cw - 194, ry + 6,
+                    ex_rows[i].dir ? "Dossier de fichiers" : "Fichier", C_MUTED_CHROME);
+        if (!ex_rows[i].dir) {
+            char sz[20];
+            ex_fmt_size(ex_rows[i].size, sz);
+            gfx_text_ui(x + w - 20 - gfx_text_ui_width(sz), ry + 6, sz, C_MUTED_CHROME);
+        }
+    }
+
+    /* Pager and status line. */
+    int sy = y + h - EX_STATUS;
+    gfx_fill(cx0, sy, cw, 1, C_BORDER_CHROME);
+    gfx_text_ui(cx0 + 12, sy + 7, ex_status, C_MUTED_CHROME);
+    int pages = (ex_count + vis - 1) / vis;
+    if (pages < 1) pages = 1;
+    if (ex_page >= pages) ex_page = pages - 1;
+    char pg[16];
+    int q = 0;
+    pg[q++] = (char)('0' + (ex_page + 1));
+    pg[q++] = '/';
+    pg[q++] = (char)('0' + pages);
+    pg[q] = '\0';
+    gfx_text_ui(x + w - 76, sy + 7, pg, C_MUTED_CHROME);
+    int ph = mx >= x + w - 120 && mx < x + w - 80 && my >= sy && my < y + h;
+    int nh = mx >= x + w - 48 && mx < x + w - 12 && my >= sy && my < y + h;
+    gfx_text_ui(x + w - 118, sy + 7, "<", ph && ex_page > 0 ? C_ACCENT_CHROME : C_MUTED_CHROME);
+    gfx_text_ui(x + w - 40, sy + 7, ">", nh && ex_page < pages - 1 ? C_ACCENT_CHROME : C_MUTED_CHROME);
+
+    if (ex_dlg)
+        ex_draw_dialog(x, y, w, h, mx, my);
+}
+
+int explorer_click(int x, int y, int w, int h, int mx, int my)
+{
+    if (ex_dlg) {
+        int by = ex_dlg_y + ex_dlg_h - 44;
+        int okx = ex_dlg_x + ex_dlg_w - 196;
+        int cx = ex_dlg_x + ex_dlg_w - 104;
+        if (mx >= okx && mx < okx + 88 && my >= by && my < by + 30) {
+            ex_dialog_commit();
+            return 1;
+        }
+        if (mx >= cx && mx < cx + 84 && my >= by && my < by + 30) {
+            ex_dlg = 0;
+            klog("wm: explorer dialog cancelled");
+            return 1;
+        }
+        return 1;
+    }
+
+    /* Command bar. */
+    if (my >= y + 7 && my < y + 37) {
+        int bx = x + 12;
+        if (mx >= bx && mx < bx + 128) { ex_new_folder(); return 1; }
+        bx += 136;
+        if (mx >= bx && mx < bx + 84) { ex_copy_selected(0); return 1; }
+        bx += 88;
+        if (mx >= bx && mx < bx + 84) { ex_copy_selected(1); return 1; }
+        bx += 88;
+        if (mx >= bx && mx < bx + 84) { ex_paste(); return 1; }
+        bx += 88;
+        if (mx >= bx && mx < bx + 100) { ex_rename(); return 1; }
+        bx += 104;
+        if (mx >= bx && mx < bx + 100) { ex_delete(); return 1; }
+    }
+
+    int cy = y + EX_CMD_H;
+    if (my < cy)
+        return 1;
+
+    /* Sidebar. */
+    if (mx < x + EX_SIDE_W) {
+        static const char *const paths[] = { "docs", "tmp", "src", "bin", "etc" };
+        for (int i = 0; i < 5; i++) {
+            int ry = cy + 40 + i * 34;
+            if (my >= ry && my < ry + 32) {
+                ex_copy(ex_path, (int)sizeof ex_path, paths[i]);
+                ex_sel = -1;
+                ex_page = 0;
+                klog("wm: explorer tab %s", ex_tab_name());
+                serial_write("wm: explorer tab ");
+                serial_write(ex_tab_name());
+                serial_write("\n");
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    /* Back button. */
+    if (my >= cy + 8 && my < cy + 38 && mx >= x + EX_SIDE_W + 8 &&
+        mx < x + EX_SIDE_W + 40) {
+        char up[96];
+        ex_parent(up, (int)sizeof up);
+        if (up[0] != '\0') {
+            ex_copy(ex_path, (int)sizeof ex_path, up);
+            ex_sel = -1;
+            ex_page = 0;
+            klog("wm: explorer up %s", ex_path);
+        }
+        return 1;
+    }
+
+    /* Rows. First click selects, a second click on the same row within half a
+     * second opens it: the gesture Windows users already know. */
+    int ly = cy + 40 + 22;
+    int avail = (cy + (h - EX_CMD_H) - EX_STATUS) - ly;
+    int vis = avail / EX_ROW_H;
+    if (vis < 1) vis = 1;
+    if (my >= ly && my < ly + vis * EX_ROW_H) {
+        int row = (my - ly) / EX_ROW_H;
+        int idx = ex_page * vis + row;
+        if (idx >= 0 && idx < ex_count) {
+            uint64_t now = timer_ticks();
+            int dbl = (idx == ex_click_row && now - ex_click_tick <= 50);
+            ex_click_row = idx;
+            ex_click_tick = now;
+            ex_sel = idx;
+            if (dbl) {
+                ex_click_row = -1;
+                ex_enter(idx);
+            } else {
+                klog("wm: explorer select %s", ex_rows[idx].name);
+            }
+            return 1;
+        }
+    }
+
+    /* Status bar pager. */
+    int sy = y + h - EX_STATUS;
+    if (my >= sy && my < y + h) {
+        int pages = (ex_count + vis - 1) / vis;
+        if (pages < 1) pages = 1;
+        if (mx >= x + w - 120 && mx < x + w - 80 && ex_page > 0) {
+            ex_page--;
+            return 1;
+        }
+        if (mx >= x + w - 48 && mx < x + w - 12 && ex_page < pages - 1) {
+            ex_page++;
+            return 1;
+        }
+    }
+    return 1;
+}
+
+int explorer_typing(void)
+{
+    return ex_dlg != 0;
+}
+
+int explorer_key(int ch)
+{
+    if (!ex_dlg)
+        return 0;
+
+    if (ch == 27) {
+        ex_dlg = 0;
+        klog("wm: explorer dialog cancelled");
+        return 1;
+    }
+    if (ch == '\n') {
+        ex_dialog_commit();
+        return 1;
+    }
+    if (ch == '\b') {
+        if (ex_input_fresh) {
+            ex_input_len = 0;
+            ex_input[0] = '\0';
+            ex_input_fresh = 0;
+        } else if (ex_input_len > 0) {
+            ex_input_len--;
+            ex_input[ex_input_len] = '\0';
+        }
+        return 1;
+    }
+    if (ch >= 32 && ch < 127 && ex_input_len < (int)sizeof ex_input - 1) {
+        if (ex_input_fresh) {
+            ex_input_len = 0;
+            ex_input[0] = '\0';
+            ex_input_fresh = 0;
+        }
+        ex_input[ex_input_len++] = (char)ch;
+        ex_input[ex_input_len] = '\0';
+    }
+    return 1;
+}
+
+void explorer_open_at(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return;
+    ex_copy(ex_path, (int)sizeof ex_path, path);
+    ex_sel = -1;
+    ex_page = 0;
+    ex_clip_mode = 0;
+    ex_dlg = 0;
+    ex_status_set("Prêt");
+    klog("wm: explorer tab %s", ex_tab_name());
+}

@@ -23,6 +23,7 @@
 #include "gfx.h"
 #include "font8.h"
 #include "uifont.h"
+#include "uifont20.h"
 #include "kmalloc.h"
 #include "paging.h"
 #include "serial.h"
@@ -550,12 +551,12 @@ int gfx_text8_width(const char *s)
  * oversized headings, where a fixed grid is the point. */
 const struct ui_glyph *ui_glyph_find(uint16_t cp)
 {
-    int lo = 0, hi = ui_glyph_count - 1;
+    int lo = 0, hi = uifont_glyph_count - 1;
     while (lo <= hi) {
         int mid = (lo + hi) / 2;
-        if (ui_glyphs[mid].cp == cp)
-            return &ui_glyphs[mid];
-        if (ui_glyphs[mid].cp < cp)
+        if (uifont_glyphs[mid].cp == cp)
+            return &uifont_glyphs[mid];
+        if (uifont_glyphs[mid].cp < cp)
             lo = mid + 1;
         else
             hi = mid - 1;
@@ -583,19 +584,38 @@ static void gfx_blend_pixel(int x, int y, uint32_t rgb, int alpha)
     *p = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
-void gfx_text_ui(int x, int y, const char *s, uint32_t rgb)
+/* One atlas, one renderer. ui_glyph_find() only searches the 13 px table, so
+ * the 20 px face gets its own binary search here rather than a second copy of
+ * the loop. */
+static const struct ui_glyph *glyph_in(const struct ui_glyph *tab, int n, uint16_t cp)
+{
+    int lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (tab[mid].cp == cp)
+            return &tab[mid];
+        if (tab[mid].cp < cp)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return NULL;
+}
+
+static void text_atlas(int x, int y, const char *s, uint32_t rgb,
+                       const struct ui_glyph *tab, int count, const uint8_t *bits0)
 {
     int cx = x;
     for (; *s != '\0'; ) {
         char cp;
         s = decode_utf8(s, &cp);
-        const struct ui_glyph *gl = ui_glyph_find((unsigned char)cp);
+        const struct ui_glyph *gl = glyph_in(tab, count, (unsigned char)cp);
         if (gl == NULL) {
             cx += 4;
             continue;
         }
         for (int row = 0; row < gl->h; row++) {
-            const uint8_t *bits = ui_bitmap + gl->off + row * gl->w;
+            const uint8_t *bits = bits0 + gl->off + row * gl->w;
             for (int col = 0; col < gl->w; col++)
                 gfx_blend_pixel(cx + gl->ox + col, y + gl->oy + row,
                                 rgb, bits[col]);
@@ -604,16 +624,122 @@ void gfx_text_ui(int x, int y, const char *s, uint32_t rgb)
     }
 }
 
-int gfx_text_ui_width(const char *s)
+static int text_atlas_width(const char *s, const struct ui_glyph *tab, int count)
 {
     int w = 0;
     for (; *s != '\0'; ) {
         char cp;
         s = decode_utf8(s, &cp);
-        const struct ui_glyph *gl = ui_glyph_find((unsigned char)cp);
+        const struct ui_glyph *gl = glyph_in(tab, count, (unsigned char)cp);
         w += gl != NULL ? gl->adv : 4;
     }
     return w;
+}
+
+void gfx_text_ui(int x, int y, const char *s, uint32_t rgb)
+{
+    text_atlas(x, y, s, rgb, uifont_glyphs, uifont_glyph_count, uifont_bitmap);
+}
+
+int gfx_text_ui_width(const char *s)
+{
+    return text_atlas_width(s, uifont_glyphs, uifont_glyph_count);
+}
+
+void gfx_text_ui_bold(int x, int y, const char *s, uint32_t rgb)
+{
+    text_atlas(x, y, s, rgb, uifont_glyphs, uifont_glyph_count, uifont_bitmap);
+    text_atlas(x + 1, y, s, rgb, uifont_glyphs, uifont_glyph_count, uifont_bitmap);
+}
+
+int gfx_text_ui_bold_width(const char *s)
+{
+    return gfx_text_ui_width(s) + 1;
+}
+
+void gfx_text_ui_big(int x, int y, const char *s, uint32_t rgb)
+{
+    text_atlas(x, y, s, rgb, uifont20_glyphs, uifont20_glyph_count, uifont20_bitmap);
+}
+
+int gfx_text_ui_big_width(const char *s)
+{
+    return text_atlas_width(s, uifont20_glyphs, uifont20_glyph_count);
+}
+
+/* --- icons ------------------------------------------------------------- */
+void gfx_blit_argb(const uint32_t *px, int size, int x, int y)
+{
+    if (px == NULL)
+        return;
+    for (int row = 0; row < size; row++) {
+        for (int col = 0; col < size; col++) {
+            uint32_t p = px[row * size + col];
+            int a = (int)(p >> 24);
+            if (a > 0)
+                gfx_blend_pixel(x + col, y + row, p & 0xFFFFFFu, a);
+        }
+    }
+}
+
+/* --- acrylic blur ------------------------------------------------------ */
+/* A 5x5 box blur, horizontal then vertical, in place. It runs on the composed
+ * pixels behind a panel, so a translucent menu has something soft to let
+ * through. The writes stay inside the clip: a partial repaint blurs only the
+ * part it is about to cover. */
+void gfx_blur_rect(int x, int y, int w, int h)
+{
+    if (tgt == NULL || w <= 0 || h <= 0)
+        return;
+
+    int x0 = x < cl_x0 ? cl_x0 : x;
+    int y0 = y < cl_y0 ? cl_y0 : y;
+    int x1 = x + w > cl_x1 ? cl_x1 : x + w;
+    int y1 = y + h > cl_y1 ? cl_y1 : y + h;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+
+    static uint32_t line[2048];
+    const int rad = 2;
+
+    for (int row = y0; row < y1; row++) {
+        uint32_t *p = tgt + (uint32_t)row * (uint32_t)tgt_stride;
+        for (int col = 0; col < x1 - x0; col++) {
+            int r = 0, g = 0, b = 0, n = 0;
+            for (int k = -rad; k <= rad; k++) {
+                int xx = x0 + col + k;
+                if (xx < x0) xx = x0;
+                if (xx >= x1) xx = x1 - 1;
+                uint32_t q = p[xx];
+                r += (q >> 16) & 0xFF; g += (q >> 8) & 0xFF; b += q & 0xFF; n++;
+            }
+            if (col < 2048)
+                line[col] = ((uint32_t)(r / n) << 16) |
+                            ((uint32_t)(g / n) << 8) | (uint32_t)(b / n);
+        }
+        int lim = x1 - x0;
+        for (int col = 0; col < lim && col < 2048; col++)
+            p[x0 + col] = line[col];
+    }
+
+    for (int col = x0; col < x1; col++) {
+        for (int row = 0; row < y1 - y0; row++) {
+            int r = 0, g = 0, b = 0, n = 0;
+            for (int k = -rad; k <= rad; k++) {
+                int yy = y0 + row + k;
+                if (yy < y0) yy = y0;
+                if (yy >= y1) yy = y1 - 1;
+                uint32_t q = tgt[(uint32_t)yy * (uint32_t)tgt_stride + col];
+                r += (q >> 16) & 0xFF; g += (q >> 8) & 0xFF; b += q & 0xFF; n++;
+            }
+            if (row < 768)
+                line[row] = ((uint32_t)(r / n) << 16) |
+                            ((uint32_t)(g / n) << 8) | (uint32_t)(b / n);
+        }
+        int lim = y1 - y0;
+        for (int row = 0; row < lim && row < 768; row++)
+            tgt[(uint32_t)(y0 + row) * (uint32_t)tgt_stride + col] = line[row];
+    }
 }
 
 /* --- back buffer, clip, and flip ------------------------------------- */

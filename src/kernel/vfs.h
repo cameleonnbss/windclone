@@ -102,6 +102,15 @@ int64_t vfs_size(int fd);
  * -WC_ENAMETOOLONG on a path the store cannot name. */
 int64_t vfs_remove(const char *path);
 
+/* Create a directory in the writable store. -WC_EPERM when the archive owns
+ * the name, -WC_EEXIST when either store does, -WC_ENOSPC when the pool is
+ * full. A directory has no bytes; it is a name that children use as a prefix. */
+int64_t vfs_mkdir(const char *path);
+
+/* Is this path a store directory? 1 yes, 0 no (a file or the archive), -1 no
+ * such path. */
+int vfs_isdir(const char *path);
+
 /* Rename inside the writable store — REN's whole claim: the bytes stay, the
  * name moves. Either side being an archive name is -WC_EPERM, a busy source
  * is -WC_EBUSY (the same guard as vfs_remove, checked before the edit so a
@@ -116,6 +125,10 @@ int64_t vfs_rename(const char *from, const char *to);
  * initrd to get it — that is the rule this header opened with. Both stores are
  * asked, in the same order open() uses. */
 int vfs_exists(const char *path);
+
+/* Is this path owned by the writable store? The archive is read-only, and the
+ * Explorer needs that answer to refuse a cut without refusing a copy. */
+int vfs_writable(const char *path);
 
 /* One entry of the file layer by position, for a program that wants to list it
  * and for the desktop's start menu. The writable store is enumerated first, then

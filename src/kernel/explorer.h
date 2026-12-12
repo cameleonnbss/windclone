@@ -1,0 +1,27 @@
+/* WindClone — Explorateur de fichiers.
+ *
+ * A real file manager over the VFS: sidebar locations, a command bar with
+ * new folder / copy / cut / paste / rename / delete, folder navigation,
+ * selection and a modal name dialog. It lives in its own translation unit so
+ * the window manager only has to forward a draw, a click and a key.
+ */
+#ifndef WINDCLONE_EXPLORER_H
+#define WINDCLONE_EXPLORER_H
+
+/* Draw inside the given body rectangle (below the title bar). */
+void explorer_draw(int x, int y, int w, int h);
+
+/* 1 = the press belonged to Explorer (including its modal dialog). */
+int explorer_click(int x, int y, int w, int h, int mx, int my);
+
+/* 1 while the new-folder or rename dialog owns the keyboard. */
+int explorer_typing(void);
+
+/* 1 = the character was consumed. Escape cancels, Enter commits. */
+int explorer_key(int ch);
+
+/* Open a location from outside: "docs", "tmp/Projets". Also logs the tab the
+ * way the old tab strip did, so the serial contract stays readable. */
+void explorer_open_at(const char *path);
+
+#endif

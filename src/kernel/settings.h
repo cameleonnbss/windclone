@@ -1,0 +1,20 @@
+/* WindClone — Paramètres.
+ *
+ * A Windows 11 style settings window: a navigation rail on the left, one page
+ * at a time on the right, and controls that change the compositor instead of
+ * describing it. Its state is local; the effects go through three wrappers
+ * declared in desktop.h so the wallpaper cache and the accent stay owned by
+ * the window manager.
+ */
+#ifndef WINDCLONE_SETTINGS_H
+#define WINDCLONE_SETTINGS_H
+
+void settings_draw(int x, int y, int w, int h);
+int  settings_click(int x, int y, int w, int h, int mx, int my);
+
+/* Open a page from outside (the start menu's gear, the quick settings panel).
+ * 0 Système, 1 Personnalisation, 2 Applications, 3 Comptes, 4 Réseau,
+ * 5 Mises à jour. */
+void settings_open_page(int page);
+
+#endif

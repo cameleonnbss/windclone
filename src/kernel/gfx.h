@@ -90,6 +90,25 @@ int  gfx_text8_width(const char *s);
 void gfx_text_ui(int x, int y, const char *s, uint32_t rgb);
 int  gfx_text_ui_width(const char *s);
 
+/* Semibold, the way Windows 11 sets a heading and a selected navigation row:
+ * the same 13 px atlas drawn twice, one pixel apart. One extra pass is cheaper
+ * than a second atlas and reads as weight, not as a shadow. */
+void gfx_text_ui_bold(int x, int y, const char *s, uint32_t rgb);
+int  gfx_text_ui_bold_width(const char *s);
+
+/* 20 px Selawik for the one heading a Settings page has above its controls. */
+void gfx_text_ui_big(int x, int y, const char *s, uint32_t rgb);
+int  gfx_text_ui_big_width(const char *s);
+
+/* One ARGB icon (0xAARRGGBB, top row first) blended over the composition.
+ * The icons come from tools/mkicons.py at 16, 24, 32 or 48 px. */
+void gfx_blit_argb(const uint32_t *px, int size, int x, int y);
+
+/* A cheap acrylic backdrop: a two-pass 5x5 box blur inside the rectangle.
+ * Panels call it before their translucent fill, so the wallpaper reaches them
+ * as light and colour rather than as a sharp picture behind glass. */
+void gfx_blur_rect(int x, int y, int w, int h);
+
 /* --- double buffer, clip, and damage ---------------------------------
  * Everything above draws into a RAM back buffer (once gfx_alloc_backbuffer()
  * has taken it) rather than the screen, so a frame is composed invisibly and

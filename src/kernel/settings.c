@@ -1,0 +1,360 @@
+/* WindClone — Paramètres. See settings.h.
+ *
+ * The rail is the point: Windows 11 does not put every setting on one card, it
+ * gives each subject a page and leaves the rail in place. The pages below are
+ * small, but each one is real - the wallpaper tiles repaint the cached
+ * background, the accent dots rewrite the palette, the animation switch stops
+ * the compositor's transitions, and the system page reads the version the
+ * kernel reports.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdint.h>
+
+#include "desktop.h"
+#include "gfx.h"
+#include "icons.h"
+#include "log.h"
+#include "mouse.h"
+#include "settings.h"
+#include "version.h"
+#include "vfs.h"
+#include "wallpaper_data.h"
+
+#define C_INK_S      gfx_rgb(0x1A, 0x1A, 0x1A)
+#define C_MUTED_S    gfx_rgb(0x5C, 0x5C, 0x5C)
+#define C_BORDER_S   gfx_rgb(0xE0, 0xE0, 0xE0)
+#define C_WHITE_S    gfx_rgb(0xFF, 0xFF, 0xFF)
+#define C_ACCENT_S   gfx_rgb(0x00, 0x78, 0xD4)
+#define C_CARD_S     gfx_rgb(0xFA, 0xFA, 0xFA)
+
+#define SIDE_W  228
+
+static int page = 1;
+static int scroll;              /* unused today, kept for long pages */
+
+static const struct {
+    const char *label;
+    enum wc_icon icon;
+} nav[] = {
+    { "Système",          WC_ICON_PC },
+    { "Personnalisation", WC_ICON_SETTINGS },
+    { "Applications",     WC_ICON_STORE },
+    { "Comptes",          WC_ICON_USER },
+    { "Réseau",           WC_ICON_NETWORK },
+    { "Mises à jour",     WC_ICON_DOWNLOAD },
+};
+#define NAV_N ((int)(sizeof nav / sizeof nav[0]))
+
+static int nav_y(int y, int i)
+{
+    return y + 104 + i * 40;
+}
+
+/* A section heading with the Windows 11 spacing: 20 px semibold, muted
+ * subheading, then a 20 px gap before the first control. */
+static void heading(int x, int y, const char *title, const char *sub)
+{
+    gfx_text_ui_big(x, y, title, C_INK_S);
+    if (sub != NULL)
+        gfx_text_ui(x, y + 30, sub, C_MUTED_S);
+}
+
+static void card(int x, int y, int w, int h)
+{
+    gfx_round_rect(x, y, w, h, 6, C_CARD_S);
+    gfx_round_rect(x, y, w, h, 6, C_BORDER_S);
+    gfx_round_rect(x + 1, y + 1, w - 2, h - 2, 5, C_CARD_S);
+}
+
+static void row(int x, int y, int w, const char *label, const char *value)
+{
+    gfx_text_ui(x, y, label, C_MUTED_S);
+    gfx_text_ui(x + w - gfx_text_ui_width(value), y, value, C_INK_S);
+}
+
+/* The wallpaper's own 1024x768 bytes, sampled into a thumbnail. Nearest is
+ * enough at 150x86 and costs one division per pixel. */
+static void wall_thumb(int x, int y, int w, int h)
+{
+    for (int row = 0; row < h; row++) {
+        for (int col = 0; col < w; col++) {
+            int sx = col * wallpaper_w / w;
+            int sy = row * wallpaper_h / h;
+            if (sx >= wallpaper_w) sx = wallpaper_w - 1;
+            if (sy >= wallpaper_h) sy = wallpaper_h - 1;
+            const uint8_t *p = wallpaper_rgb + (sy * wallpaper_w + sx) * 3;
+            gfx_pixel(x + col, y + row, gfx_rgb(p[0], p[1], p[2]));
+        }
+    }
+}
+
+static void page_system(int x, int y, int w, int h)
+{
+    (void)h;
+    heading(x, y, "Système", "À propos de votre PC");
+    card(x, y + 64, w, 190);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 84);
+    gfx_text_ui_bold(x + 86, y + 88, "WINDCLONE-PC", C_INK_S);
+    gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
+    row(x + 22, y + 148, w - 44, "Processeur", "x86_64, 1 cœur");
+    row(x + 22, y + 172, w - 44, "Mémoire vive installée", "512 Mo");
+    row(x + 22, y + 196, w - 44, "Édition", "WindClone " WC_VERSION);
+    row(x + 22, y + 220, w - 44, "Noyau", "Monolithique, ring 0/3");
+
+    gfx_text_ui_bold(x, y + 280, "Spécifications de l'appareil", C_INK_S);
+    gfx_text_ui(x, y + 304, "Aucun disque dur : le système démarre du DVD.", C_MUTED_S);
+    gfx_text_ui(x, y + 324, "Les fichiers sont en mémoire et disparaissent à l'arrêt.", C_MUTED_S);
+}
+
+static void page_personalisation(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h;
+    heading(x, y, "Personnalisation", "Fond d'écran, couleur et effets");
+
+    gfx_text_ui_bold(x, y + 64, "Fond d'écran", C_INK_S);
+    int tw = (w - 24) / 3;
+    if (tw > 170) tw = 170;
+    int th = tw * 9 / 16;
+    for (int i = 0; i < 3; i++) {
+        int tx = x + i * (tw + 12);
+        int ty = y + 90;
+        int hot = mx >= tx && mx < tx + tw && my >= ty && my < ty + th;
+        gfx_round_rect(tx - 2, ty - 2, tw + 4, th + 4, 7,
+                       i + 1 == desktop_wall_style() ? C_ACCENT_S :
+                       hot ? gfx_rgb(0x8A, 0x8A, 0x8A) : C_BORDER_S);
+        if (i == 0) {
+            wall_thumb(tx, ty, tw, th);
+        } else if (i == 1) {
+            gfx_gradient_v(tx, ty, tw, th, gfx_rgb(0x10, 0x50, 0x60),
+                           gfx_rgb(0x05, 0x18, 0x2C));
+            gfx_round_rect(tx + tw / 3, ty + th / 4, tw / 3, th / 2, th / 5,
+                           gfx_rgb(0x30, 0xC8, 0xB4));
+            gfx_round_rect(tx + tw / 2 - tw / 8, ty + th / 2 - th / 8,
+                           tw / 4, th / 4, th / 6, gfx_rgb(0x8A, 0x5C, 0xF0));
+        } else {
+            gfx_gradient_v(tx, ty, tw, th, gfx_rgb(0x0A, 0x14, 0x28),
+                           gfx_rgb(0x01, 0x03, 0x08));
+            gfx_round_rect(tx + tw / 3, ty + th / 3, tw / 3, th / 3, th / 5,
+                           gfx_rgb(0x1B, 0x4F, 0x96));
+        }
+        const char *name = i == 0 ? "Photo" : i == 1 ? "Aurore" : "Nuit";
+        gfx_text_ui(tx, ty + th + 8, name,
+                    i + 1 == desktop_wall_style() ? C_ACCENT_S : C_MUTED_S);
+    }
+
+    int ay = y + 90 + th + 40;
+    gfx_text_ui_bold(x, ay, "Couleur d'accent", C_INK_S);
+    for (int i = 0; i < 4; i++) {
+        int cx = x + 22 + i * 38, cy = ay + 36;
+        uint32_t col = i == 0 ? gfx_rgb(0x00, 0x67, 0xC0)
+                     : i == 1 ? gfx_rgb(0x10, 0x7C, 0x10)
+                     : i == 2 ? gfx_rgb(0x71, 0x4C, 0xB0)
+                              : gfx_rgb(0xC2, 0x4B, 0x0C);
+        if (i == desktop_accent_index())
+            gfx_round_rect(cx - 14, cy - 14, 28, 28, 14, C_INK_S);
+        gfx_round_rect(cx - 11, cy - 11, 22, 22, 11, col);
+    }
+
+    int ey = ay + 80;
+    gfx_text_ui_bold(x, ey, "Effets", C_INK_S);
+    gfx_text_ui(x, ey + 24, "Animations des fenêtres et des menus", C_MUTED_S);
+    int tgx = x + w - 52, tgy = ey + 18;
+    gfx_round_rect(tgx, tgy, 44, 24, 12, ui_anim ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
+    gfx_round_rect(tgx + (ui_anim ? 22 : 2), tgy + 2, 20, 20, 10, C_WHITE_S);
+}
+
+static void page_apps(int x, int y, int w, int h)
+{
+    (void)h;
+    heading(x, y, "Applications", "Programmes et fonctionnalités");
+
+    struct wc_dirent de;
+    int count = 0;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++)
+        if (de.namelen > 4 && de.name[0] == 'b' && de.name[1] == 'i' &&
+            de.name[2] == 'n' && de.name[3] == '/')
+            count++;
+
+    char line[48];
+    int o = 0;
+    const char *p = "Programmes installés : ";
+    while (*p) line[o++] = *p++;
+    if (count >= 10) line[o++] = (char)('0' + (count / 10) % 10);
+    line[o++] = (char)('0' + count % 10);
+    line[o] = '\0';
+    gfx_text_ui(x, y + 62, line, C_MUTED_S);
+
+    card(x, y + 92, w, 220);
+    static const struct {
+        const char *name;
+        enum wc_icon icon;
+    } apps[] = {
+        { "Calculatrice", WC_ICON_CALC },
+        { "Bloc-notes",   WC_ICON_NOTEPAD },
+        { "Navigateur",   WC_ICON_BROWSER },
+        { "Photos",       WC_ICON_PHOTOS },
+        { "Terminal",     WC_ICON_TERMINAL },
+        { "Explorateur",  WC_ICON_EXPLORER },
+    };
+    for (int i = 0; i < 6; i++) {
+        int ry = y + 106 + i * 34;
+        gfx_blit_argb(wc_icon_pixels(apps[i].icon, 24), 24, x + 16, ry - 2);
+        gfx_text_ui(x + 50, ry + 3, apps[i].name, C_INK_S);
+    }
+
+    gfx_text_ui_bold(x, y + 344, "Applications par défaut", C_INK_S);
+    gfx_text_ui(x, y + 368, "Navigateur : WindClone Browser", C_MUTED_S);
+    gfx_text_ui(x, y + 388, "Messagerie : invite de commandes", C_MUTED_S);
+}
+
+static void page_accounts(int x, int y, int w, int h)
+{
+    (void)h;
+    heading(x, y, "Comptes", "Vos informations");
+    card(x, y + 64, w, 120);
+    gfx_round_rect(x + 20, y + 82, 56, 56, 28, gfx_rgb(0xE8, 0xF1, 0xFB));
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 32), 32, x + 32, y + 94);
+    gfx_text_ui_bold(x + 92, y + 88, "Utilisateur", C_INK_S);
+    gfx_text_ui(x + 92, y + 108, "Compte local", C_MUTED_S);
+    gfx_text_ui(x + 92, y + 128, "Aucun mot de passe", C_MUTED_S);
+    gfx_text_ui(x, y + 208, "Un seul compte est créé au démarrage.", C_MUTED_S);
+}
+
+static void page_network(int x, int y, int w, int h)
+{
+    (void)h;
+    heading(x, y, "Réseau et Internet", "État de la connexion");
+    card(x, y + 64, w, 150);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK, 48), 48, x + 22, y + 84);
+    gfx_text_ui_bold(x + 86, y + 88, "Connecté", C_INK_S);
+    gfx_text_ui(x + 86, y + 110, "Ethernet - WindClone réseau", C_MUTED_S);
+    gfx_text_ui(x + 86, y + 132, "10.0.2.15", C_MUTED_S);
+    gfx_text_ui(x + 86, y + 154, "E1000, TCP/IP et TLS actifs", C_MUTED_S);
+    gfx_text_ui(x, y + 238, "Les paramètres réseau ne sont pas modifiables ici.", C_MUTED_S);
+}
+
+static void page_updates(int x, int y, int w, int h)
+{
+    (void)h;
+    heading(x, y, "Windows Update", "Mises à jour du système");
+    card(x, y + 64, w, 130);
+    gfx_round_rect(x + 20, y + 84, 44, 44, 22, gfx_rgb(0xDF, 0xF6, 0xDD));
+    gfx_text_ui_bold(x + 30, y + 96, "OK", gfx_rgb(0x10, 0x7C, 0x10));
+    gfx_text_ui_bold(x + 82, y + 86, "Vous êtes à jour", C_INK_S);
+    gfx_text_ui(x + 82, y + 108, "Dernière vérification : aujourd'hui", C_MUTED_S);
+    gfx_text_ui(x + 82, y + 130, "WindClone " WC_VERSION, C_MUTED_S);
+    gfx_round_rect(x + 82, y + 152, 150, 30, 4, gfx_rgb(0x00, 0x67, 0xC0));
+    gfx_text_ui(x + 82 + (150 - gfx_text_ui_width("Rechercher")) / 2,
+                y + 160, "Rechercher", C_WHITE_S);
+}
+
+static void draw_rail(int x, int y, int w, int h, int mx, int my)
+{
+    (void)w;
+    gfx_fill(x, y, SIDE_W, h, gfx_rgb(0xF7, 0xF7, 0xF7));
+    gfx_fill(x + SIDE_W - 1, y, 1, h, C_BORDER_S);
+
+    gfx_round_rect(x + 14, y + 12, 44, 44, 22, gfx_rgb(0xE8, 0xF1, 0xFB));
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 24), 24, x + 24, y + 22);
+    gfx_text_ui_bold(x + 68, y + 18, "Utilisateur", C_INK_S);
+    gfx_text_ui(x + 68, y + 38, "Compte local", C_MUTED_S);
+
+    for (int i = 0; i < NAV_N; i++) {
+        int ry = nav_y(y, i);
+        int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
+        int active = i == page;
+        if (active) {
+            gfx_round_rect(x + 8, ry, 4, 20, 2, C_ACCENT_S);
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, gfx_rgb(0xED, 0xED, 0xED));
+        } else if (hot) {
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, gfx_rgb(0xF0, 0xF0, 0xF0));
+        }
+        gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 28, ry + 9);
+        gfx_text_ui(x + 54, ry + 10, nav[i].label, C_INK_S);
+    }
+
+    char ver[32];
+    int o = 0;
+    const char *v = "WindClone " WC_VERSION;
+    while (*v && o < 30) ver[o++] = *v++;
+    ver[o] = '\0';
+    gfx_text_ui(x + 18, y + h - 30, ver, C_MUTED_S);
+}
+
+void settings_draw(int x, int y, int w, int h)
+{
+    int mx = mouse_x();
+    int my = mouse_y();
+
+    gfx_fill(x, y, w, h, C_WHITE_S);
+    draw_rail(x, y, w, h, mx, my);
+
+    int cx = x + SIDE_W + 28;
+    int cw = w - SIDE_W - 56;
+    if (page == 0) page_system(cx, y + 24, cw, h);
+    else if (page == 1) page_personalisation(cx, y + 24, cw, h, mx, my);
+    else if (page == 2) page_apps(cx, y + 24, cw, h);
+    else if (page == 3) page_accounts(cx, y + 24, cw, h);
+    else if (page == 4) page_network(cx, y + 24, cw, h);
+    else page_updates(cx, y + 24, cw, h);
+}
+
+int settings_click(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h;
+    if (mx >= x && mx < x + SIDE_W && my >= y) {
+        for (int i = 0; i < NAV_N; i++) {
+            int ry = nav_y(y, i);
+            if (my >= ry && my < ry + 36) {
+                page = i;
+                scroll = 0;
+                klog("wm: settings page %d", i);
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    int cx = x + SIDE_W + 28;
+    int cw = w - SIDE_W - 56;
+
+    if (page == 1) {
+        int tw = (cw - 24) / 3;
+        if (tw > 170) tw = 170;
+        int th = tw * 9 / 16;
+        for (int i = 0; i < 3; i++) {
+            int tx = cx + i * (tw + 12);
+            int ty = y + 24 + 90;
+            if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+                desktop_wall_set(i + 1);
+                return 1;
+            }
+        }
+        int ay = y + 24 + 90 + th + 40;
+        for (int i = 0; i < 4; i++) {
+            int ox = cx + 22 + i * 38, oy = ay + 36;
+            int dx = mx - ox, dy = my - oy;
+            if (dx * dx + dy * dy <= 144) {
+                desktop_accent_set(i);
+                return 1;
+            }
+        }
+        int ey = ay + 80;
+        if (mx >= cx + cw - 56 && mx <= cx + cw - 6 && my >= ey + 14 && my <= ey + 46) {
+            desktop_set_anim(!ui_anim);
+            return 1;
+        }
+    }
+
+    return 1;
+}
+
+void settings_open_page(int p)
+{
+    if (p < 0) p = 0;
+    if (p >= NAV_N) p = NAV_N - 1;
+    page = p;
+    scroll = 0;
+    klog("wm: settings page %d", p);
+}

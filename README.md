@@ -8,34 +8,34 @@
 ![WindClone desktop: two overlapping windows, a taskbar with window
 buttons and desktop icons](docs/screenshots/desktop.png)
 
-*The desktop as it boots: an info window and a terminal overlapping, the
-terminal focused and running `/bin/hello` from the initrd in ring 3.
-Screenshot taken by the test suite itself (`tools/qemu-desktop.py`).*
+*The desktop as it boots: the photo wallpaper, Windows-style icons, the
+centred taskbar with its tray, an info window and a terminal running `/bin/hello`
+from the initrd in ring 3. Screenshot taken by the test suite itself
+(`tools/qemu-desktop.py capture`).*
 
 ![WindClone start menu: every program row read out of /bin in the initrd,
 above the centred taskbar](docs/screenshots/start-menu.png)
 
-*The start menu, opened by one click on the Start button. Every row is a
-`/bin` entry that the kernel enumerated from the initrd at that moment —
-clicking one starts it, as a process with its own pid and the shell as its
-parent. The rows are sorted, and the test suite clicks a row it found in its
-own serial log and checks the program answered (`tools/qemu-desktop.py
-menu`), and clicks `/bin/whoami` to check the pid the kernel handed out at
-spawn is the one the program reads back (`menuproc`).*
+*The Start menu (v0.1.76): a 600 px acrylic panel with a live search field,
+twelve pinned apps drawn with the Windows ICO pack, recommended folders, the
+full `/bin` list and the power footer. Typing narrows the list; Enter launches
+the first match (`tools/qemu-desktop.py menusearch`), and the all-apps list is
+still the `/bin` enumeration the kernel writes to its serial log.*
 
 ![WindClone Explorateur: a white window with BIN/ETC/SRC/DOCS/TMP tabs and a
 file list](docs/screenshots/explorer.png)
 
-*Explorateur (v0.1.74): the rows are `vfs_dirent()` entries of the initrd and
-the tmpfs store, sorted by name and paged; a click runs the shell command that
-opens the file.*
+*Explorateur (v0.1.76): a sidebar, an address bar and a command bar over the
+same VFS. New folder, copy, cut, paste, rename and delete are real gestures;
+folders sort first and open on a double click. The `fileops` scenario drives
+every one of them with PS/2 events and checks the kernel's own log rows.*
 
 ![WindClone Parametres: wallpaper tiles, accent dots and an animations
 switch](docs/screenshots/settings.png)
 
-*Parametres: three wallpapers, four accents and the animation switch — each
-one changes live state the compositor reads on the next frame, not a label
-about a setting that does not exist.*
+*Parametres (v0.1.76): a six-page rail (Système, Personnalisation,
+Applications, Comptes, Réseau, Mises à jour). The wallpaper tiles, four accent
+dots and the animation switch change live compositor state.*
 
 **WindClone** is a hobby operating system project. Nothing is copied from
 Linux or Windows: the kernel is written by us in C (with assembly for the
@@ -1692,7 +1692,49 @@ already had instead of adding a second path to the same state.
    and `progdamage` scenarios were updated to open the list before clicking a
    program row.
 
-   Verified with the QEMU harness: close, minimize, menu, start, transitions,
+   79. **Usable every day, and much closer to Windows 11 (v0.1.76)**. This is the
+   release the daily-use request asked for. The Explorer is its own module
+   (`explorer.c`): a Windows 11 command bar, a sidebar over DOCS / TMP / SRC /
+   BIN / ETC, an address bar with a working back button, sorted rows with real
+   sizes, paging, double-click to open, and six file verbs. New folder opens a
+   name dialog whose prefilled name is selected, so typing replaces it. Copy,
+   cut, paste, rename and delete all report success or the exact refusal in the
+   status bar. A folder can be renamed and moved as one checked subtree; a
+   non-empty folder is refused rather than silently emptied. The `fileops`
+   scenario performs the whole loop with real mouse and keyboard events:
+   mkdir, copy a file in, cut it back out, paste it beside the original,
+   delete the copy, rename the folder, delete the empty folder.
+
+   **Paramètres** is also a module (`settings.c`), with six real pages instead
+   of one appearance card. **Start menu** is `startmenu.c`: 600 px wide, live
+   search that launches the first match on Enter, twelve pinned apps, two
+   recommended folders, the complete `/bin` list and a power footer. The
+   **photo wallpaper** is generated from `docs/wallpaper.png` into a 1024×768
+   RGB surface at build time, and the 28 Windows ICO files (16/24/32/48 px)
+   are converted to ARGB tables by `tools/mkicons.py`; provenance and licences
+   are in `tools/icons/NOTICE.md`. Selawik now has a 20 px atlas for headings
+   and synthetic bold by a second +1 px pass.
+
+   **Leaving works.** Éteindre walks the ACPI RSDP → RSDT/XSDT → FACP tables,
+   maps the BIOS windows it needs and writes SLP_TYP(5)|SLP_EN to PM1a_CNT;
+   QEMU powers off at that write. Redémarrer pulses the 8042 reset line and
+   falls back to a triple fault. The quick settings flyout (tray icons) has
+   six live toggles plus brightness and volume sliders; the clock opens a
+   notification centre with a real card, the date, the time and the month grid.
+
+   Verified with the QEMU harness in this build: `fileops`, `start`, `menu`,
+   `menusearch`, `focus`, `minimize`, `maxmax`, `close`, `switch`, `runbox`,
+   `calendar`, `quicksettings`, `shutdown`, `reboot`, `shellui`, `transitions`,
+   `wall`, `menushot`, `uishot` and `capture`. The nine captures in
+   `docs/screenshots/` come from the `capture` run on this ISO.
+
+   The honest scope: copying a folder is refused (moving one works), there is
+   no drag and drop, the address bar is a breadcrumb rather than an editable
+   field, the store is flat and volatile, and the first-boot QWERTY/AZERTY +
+   password setup is still not implemented. Explorer does not show thumbnails,
+   and the photo wallpaper is an original bloom-style equivalent, not a
+   Microsoft asset.
+Verified with the QEMU harness: close, minimize, menu, start, transitions,
    calendar, shellui, wall, resize, motion, menuproc, live, progwin,
    progdamage, menushot and uishot. Still open: this build has no first-boot
    setup with QWERTY/AZERTY and a password yet, and the Start menu is not

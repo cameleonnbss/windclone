@@ -35,7 +35,8 @@
 
 #include "vfs.h"          /* struct wc_dirent lives in wcabi.h, pulled by vfs.h */
 
-#define TMPFS_MAX_FILES  8      /* files in the store                     */
+#define TMPFS_MAX_FILES  24     /* files in the store (a desktop needs room for a
+                                  * folder, a copy and a scratch file at once) */
 #define TMPFS_NAME_MAX   64     /* per file, NUL-terminated, no leading '/' */
 #define TMPFS_FILE_MAX   4096   /* bytes per file; 32 KiB of .bss in total  */
 
@@ -53,8 +54,19 @@ int tmpfs_lookup(const char *name);
  * -WC_ENOSPC when the pool is full, -WC_EINVAL on a bad name. */
 int tmpfs_create(const char *name);
 
+/* The same slot, marked as a directory. The store stays flat: a directory is
+ * a name that other names use as a prefix, which is enough for Explorer to
+ * show "tmp/Projets" and for its children to live under "tmp/Projets/". */
+int tmpfs_mkdir(const char *name);
+
+/* 1 = the live entry is a directory, 0 = a file, -1 = no such entry. */
+int tmpfs_isdir(const char *name);
+
 /* Forget a file and free its slot. 0 / -WC_ENOENT. */
 int tmpfs_remove(const char *name);
+
+/* Is any live entry a child of this directory name (prefix `name/`)? */
+int tmpfs_has_children(const char *name);
 
 /* Give a live file a new name, in place: the bytes and the slot stay where
  * they are, and the generation does not move, so this is a rename and not a
@@ -64,6 +76,11 @@ int tmpfs_remove(const char *name);
  * out of the archive before reaching here, and refuses one whose file any
  * descriptor still holds; neither rule is checked in this file. */
 int tmpfs_rename(const char *name, const char *newname);
+
+/* Rename a directory and every child that uses it as a prefix. The caller has
+ * already checked that the target name is free; this moves the whole subtree
+ * as one operation, or changes nothing at all. */
+int tmpfs_rename_dir(const char *name, const char *newname);
 
 /* Live-file count, in pool order. Also the number of entries the merged
  * directory enumeration has to offer before the archive's turn comes. */

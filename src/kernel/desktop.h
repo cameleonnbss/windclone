@@ -42,6 +42,18 @@ void wm_open_program(int slot, int pid);
  * window manager's opinion and never takes or grants a claim itself. */
 int desktop_key_pid(void);
 
+/* The live settings state. Parametres calls these instead of reaching into
+ * this file's private palette: the wrapper repaints the cache and asks for a
+ * whole frame, so the tile a user clicks is the wallpaper they get. */
+void desktop_wall_set(int style);
+void desktop_accent_set(int idx);
+void desktop_set_anim(int on);
+int  desktop_wall_style(void);
+int  desktop_accent_index(void);
+
+/* Read by Parametres' animation switch. */
+extern int ui_anim;
+
 /* One system key, as the keyboard driver spells it (WC_SYS_* in keyboard.h):
  * Alt+Tab steps the window switcher, releasing Alt commits the choice, the
  * Windows key toggles the start menu, Win+D shows or restores the desktop,
