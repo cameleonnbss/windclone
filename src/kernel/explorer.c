@@ -741,6 +741,20 @@ static void ex_release_drag(int mx, int my)
 
 /* --- drawing ----------------------------------------------------------- */
 
+/* Substring test without libc: the status line asks it whether the message it
+ * is about to print is an error or a warning. */
+static int ex_contains(const char *hay, const char *needle)
+{
+    for (int i = 0; hay[i] != '\0'; i++) {
+        int k = 0;
+        while (needle[k] != '\0' && hay[i + k] == needle[k])
+            k++;
+        if (needle[k] == '\0')
+            return 1;
+    }
+    return 0;
+}
+
 static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
 {
     (void)w;
@@ -755,7 +769,7 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
         { "Documents",       "docs", WC_ICON_DOCUMENTS },
         { "Téléchargements", "tmp",  WC_ICON_DOWNLOAD  },
         { "Images",          "src",  WC_ICON_PICTURES  },
-        { "Programmes",      "bin",  WC_ICON_FILE_GENERIC },
+        { "Programmes",      "bin",  WC_ICON_FILE_EXE  },
         { "Configuration",   "etc",  WC_ICON_SETTINGS  },
         { "Corbeille",       "Corbeille", WC_ICON_TRASH },
     };
@@ -770,7 +784,10 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
         else if (hot)
             gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 32, 5, gfx_rgb(0xED, 0xED, 0xED));
         gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 16, ry + 8);
-        gfx_text_ui(x + 42, ry + 8, nav[i].label, C_INK_CHROME);
+        /* The rail is 184 px: a folder name longer than that is cut, not run
+         * over the pane border. */
+        gfx_text_ui_ellipsis(x + 42, ry + 8, nav[i].label, EX_SIDE_W - 52,
+                             C_INK_CHROME);
         if (active)
             gfx_fill(x + 8, ry + 6, 3, 20, C_ACCENT_CHROME);
     }
@@ -787,9 +804,19 @@ static void ex_draw_button(int x, int y, int w, int h, const char *label,
     int hot = enabled && mx >= x && mx < x + w && my >= y && my < y + h;
     if (hot)
         gfx_round_rect(x, y, w, h, 5, gfx_rgb(0xED, 0xF2, 0xF8));
-    gfx_blit_argb(wc_icon_pixels(icon, 16), 16, x + 8, y + (h - 16) / 2);
-    gfx_text_ui(x + 30, y + (h - 13) / 2, label,
-                enabled ? C_INK_CHROME : gfx_rgb(0x9A, 0x9A, 0x9A));
+    /* Two kinds of asset share the bar: a full-colour ICO frame and a symbol
+     * glyph that is only an alpha mask (Renommer, the plus). The mask is
+     * tinted to the bar's ink, dimmed when the verb is unavailable, so a
+     * disabled Renommer stays readable instead of turning into a white blob. */
+    {
+        uint32_t ink = enabled ? C_INK_CHROME : gfx_rgb(0x9A, 0x9A, 0x9A);
+        const uint32_t *px = wc_icon_pixels(icon, 16);
+        if (wc_icon_is_mask(icon))
+            gfx_blit_argb_tint(px, 16, x + 8, y + (h - 16) / 2, ink);
+        else
+            gfx_blit_argb(px, 16, x + 8, y + (h - 16) / 2);
+        gfx_text_ui(x + 30, y + (h - 13) / 2, label, ink);
+    }
 }
 
 static int ex_is_dir(const char *path)
@@ -861,7 +888,8 @@ static void ex_draw_dialog(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(ex_dlg_x, ex_dlg_y, ex_dlg_w, ex_dlg_h, 8, C_BORDER_CHROME);
     gfx_round_rect(ex_dlg_x + 1, ex_dlg_y + 1, ex_dlg_w - 2, ex_dlg_h - 2, 7,
                    C_WHITE_CHROME);
-    gfx_text_ui_bold(ex_dlg_x + 20, ex_dlg_y + 16,
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_INFO, 16), 16, ex_dlg_x + 20, ex_dlg_y + 13);
+    gfx_text_ui_bold(ex_dlg_x + 42, ex_dlg_y + 16,
                      ex_dlg == 1 ? "Nouveau dossier" : "Renommer", C_INK_CHROME);
     gfx_text_ui(ex_dlg_x + 20, ex_dlg_y + 40,
                 ex_dlg == 1 ? "Nom du dossier" : "Nouveau nom", C_MUTED_CHROME);
@@ -906,7 +934,7 @@ void explorer_draw(int x, int y, int w, int h)
      * still shows a useful number of files. */
     gfx_fill(x, y, w, EX_CMD_H, C_WHITE_CHROME);
     int bx = x + 12;
-    ex_draw_button(bx, y + 7, 128, 30, "Nouveau dossier", WC_ICON_FOLDER, 1, mx, my);
+    ex_draw_button(bx, y + 7, 128, 30, "Nouveau dossier", WC_ICON_ADD, 1, mx, my);
     bx += 136;
     ex_draw_button(bx, y + 7, 84, 30, "Copier", WC_ICON_COPY, ex_sel >= 0, mx, my);
     bx += 88;
@@ -933,7 +961,8 @@ void explorer_draw(int x, int y, int w, int h)
     int bhot = mx >= cx0 + 8 && mx < cx0 + 40 && my >= ay && my < ay + 30;
     if (bhot && back_on)
         gfx_round_rect(cx0 + 8, ay, 32, 30, 4, gfx_rgb(0xED, 0xED, 0xED));
-    gfx_text_ui_bold(cx0 + 20, ay + 7, "<", back_on ? C_INK_CHROME : C_MUTED_CHROME);
+    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_ARROW_BACK, 16), 16, cx0 + 16, ay + 7,
+                       back_on ? C_INK_CHROME : C_MUTED_CHROME);
 
     gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
     gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4,
@@ -945,7 +974,10 @@ void explorer_draw(int x, int y, int w, int h)
         ex_copy(crumb, (int)sizeof crumb, ex_addr);
     else
         ex_display_path(ex_path, crumb, (int)sizeof crumb);
-    gfx_text_ui(cx0 + 78, ay + 8, crumb, C_INK_CHROME);
+    if (ex_addr_edit)
+        gfx_text_ui(cx0 + 78, ay + 8, crumb, C_INK_CHROME);
+    else
+        gfx_text_ui_ellipsis(cx0 + 78, ay + 8, crumb, cw - 250 - 44, C_INK_CHROME);
     if (ex_addr_edit)
         gfx_fill(cx0 + 78 + gfx_text_ui_width(crumb), ay + 7, 1, 15, C_INK_CHROME);
 
@@ -1013,7 +1045,11 @@ void explorer_draw(int x, int y, int w, int h)
                           ex_ends_with(ex_rows[i].full, ".bat")
                            ? WC_ICON_FILE_TEXT : WC_ICON_FILE_DOC;
         gfx_blit_argb(wc_icon_pixels(ic, 16), 16, cx0 + 20, ry + 5);
-        gfx_text_ui(cx0 + 44, ry + 6, ex_rows[i].name, C_INK_CHROME);
+        /* A name longer than the column is cut with three dots instead of
+         * running into the Type column: overlapping text is unreadable at
+         * every resolution, and renaming a file is not the fix for it. */
+        gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name, cw - 194 - 48,
+                             C_INK_CHROME);
         gfx_text_ui(cx0 + cw - 194, ry + 6,
                     ex_rows[i].dir ? "Dossier de fichiers" :
                     ex_ends_with(ex_rows[i].full, ".exe") ? "Application" :
@@ -1036,8 +1072,20 @@ void explorer_draw(int x, int y, int w, int h)
     const char *status = ex_status;
     if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, "Prêt") == 0)
         status = "RAM volatile : ce dossier sera vidé au redémarrage";
-    gfx_text_ui(cx0 + 12, sy + 7, status,
-                status == ex_status ? C_MUTED_CHROME : gfx_rgb(0xB0, 0x4A, 0x00));
+    {
+        /* A warning or an error in the status line carries the Windows badge
+         * that means it, so the message is not only a colour change. */
+        enum wc_icon badge = WC_ICON_COUNT;
+        if (status != ex_status)
+            badge = WC_ICON_WARNING;
+        else if (ex_contains(status, "introuvable") ||
+                 ex_contains(status, "annulé"))
+            badge = WC_ICON_ERROR;
+        if (badge != WC_ICON_COUNT)
+            gfx_blit_argb(wc_icon_pixels(badge, 16), 16, cx0 + 12, sy + 6);
+        gfx_text_ui(cx0 + (badge != WC_ICON_COUNT ? 32 : 12), sy + 7, status,
+                    status == ex_status ? C_MUTED_CHROME : gfx_rgb(0xB0, 0x4A, 0x00));
+    }
     int pages = (ex_count + vis - 1) / vis;
     if (pages < 1) pages = 1;
     if (ex_page >= pages) ex_page = pages - 1;
@@ -1050,8 +1098,12 @@ void explorer_draw(int x, int y, int w, int h)
     gfx_text_ui(x + w - 76, sy + 7, pg, C_MUTED_CHROME);
     int ph = mx >= x + w - 120 && mx < x + w - 80 && my >= sy && my < y + h;
     int nh = mx >= x + w - 48 && mx < x + w - 12 && my >= sy && my < y + h;
-    gfx_text_ui(x + w - 118, sy + 7, "<", ph && ex_page > 0 ? C_ACCENT_CHROME : C_MUTED_CHROME);
-    gfx_text_ui(x + w - 40, sy + 7, ">", nh && ex_page < pages - 1 ? C_ACCENT_CHROME : C_MUTED_CHROME);
+    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_LEFT, 16), 16,
+                       x + w - 118, sy + 7,
+                       ph && ex_page > 0 ? C_ACCENT_CHROME : C_MUTED_CHROME);
+    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_RIGHT, 16), 16,
+                       x + w - 44, sy + 7,
+                       nh && ex_page < pages - 1 ? C_ACCENT_CHROME : C_MUTED_CHROME);
 
     /* A live drag ends when the button goes up, even outside the rows. */
     if (ex_drag_armed) {

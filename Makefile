@@ -73,9 +73,16 @@ ULDFLAGS := -T linkers/user.ld -nostdlib -static -no-pie \
             -z max-page-size=0x1000 -z noexecstack \
             -Wl,--build-id=none -Wl,-s
 
-.PHONY: all kernel iso initrd run mbr run-mbr clean fetch-limine user
+.PHONY: all kernel iso initrd run mbr run-mbr clean fetch-limine user check-icons
 
 all: iso
+
+# The shell's icons are real files: every WC_ICON_* a source mentions must be
+# in the generated table with pixels at every size, must not be a placeholder
+# (a flat colour square), must not be a copy of another icon, and must have a
+# call site. tools/local-test.sh runs this first, before QEMU is even started.
+check-icons:
+	python3 tools/check-icons.py
 
 # ---- kernel ---------------------------------------------------------
 

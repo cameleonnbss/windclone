@@ -9,6 +9,15 @@ set -e
 cd "$(git rev-parse --show-toplevel 2>/dev/null || dirname "$(dirname "$0")")"
 
 Q="qemu-system-x86_64"
+
+# 0) The icon image, before anything is built. A call site that names an icon
+#    the generated table does not hold still compiles and still runs - it just
+#    paints the fallback - so this check is the only thing between a missing
+#    icon and a release that claims to have it. It also fails on a placeholder
+#    (a flat colour square) and on an enum entry no interface uses.
+echo "== icons: every icon asked for exists and is real =="
+python3 tools/check-icons.py \
+    || fail "the icon image does not match the interface (see the FAIL lines above)"
 # A CI runner is slower than a laptop, so a fixed wall used to be the boot
 # checks' only stop signal: run QEMU under `timeout`, let it SIGTERM, grep the
 # serial file. That coupled correctness to one machine's speed. OVMF spends many
@@ -204,6 +213,7 @@ qemu_quit /tmp/wc-biosmon $BIOPID
 for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "vga: text console live" "kmalloc selftest ok" "step: heap ok" \
             "boot complete" "step: interrupts armed" \
+            "icons: " "real icons from the ISO" \
             "irq0: timer interrupt firing" "uptime: " \
             "step: log ring armed" "pci: enumeration done" \
             "pci: host bridge" \
@@ -683,6 +693,7 @@ else
     qemu_quit /tmp/wc-uefimon $UEPID
     for want in "step: pmm ok" "step: paging ok" "vga: text console live" \
                 "kmalloc selftest ok" "step: heap ok" "boot complete" "uptime: " \
+                "icons: " "real icons from the ISO" \
                 "boot: windclone $WC_V" \
                 "pci: enumeration done" "step: keyboard live" \
                 "log ring (most recent):" "step: initrd ok" \

@@ -30,6 +30,7 @@
 #include "net.h"
 #include "rand.h"
 #include "keyboard.h"
+#include "icons.h"
 #include "initrd.h"
 #include "vfs.h"
 #include "tmpfs.h"
@@ -526,6 +527,14 @@ void kmain(void)
 
     serial_write("boot complete - CPU is in long mode, paging active\n");
     kprint("\nboot complete: interrupts + timer + heap + pci + kbd online.\n");
+
+    /* The icons before the screen: every one of them is a real file from the
+     * icon pack, compiled into this kernel and therefore loaded from the ISO.
+     * The check walks the whole set once - a missing array or the colour square
+     * the old Alt+Tab tile was would be caught here, before the first frame,
+     * instead of after somebody looked at a screenshot. */
+    if (icons_selftest() != 0)
+        kprint("icons: a placeholder or an empty icon is in the image!\n");
 
     /* The clock before the screen: the taskbar tray asks for the time on the
      * very first frame, and a desktop that paints "12:00" because the driver

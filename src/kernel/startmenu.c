@@ -405,13 +405,56 @@ int startmenu_key(int ch)
     return 1;
 }
 
+/* One program name to one real Windows icon. The list above is read from
+ * /bin, so this table only knows the names the initrd ships; a program added
+ * later wears the generic executable ICO. Before this every row drew the same
+ * white-sheet icon, which is how a menu of thirty programs looked like a menu
+ * of one. */
+static enum wc_icon program_icon(const char *name)
+{
+    static const struct {
+        const char *name;
+        enum wc_icon icon;
+    } table[] = {
+        { "calc",     WC_ICON_CALC },
+        { "note",     WC_ICON_NOTEPAD },
+        { "browser",  WC_ICON_BROWSER },
+        { "imgview",  WC_ICON_FILE_IMAGE },
+        { "view",     WC_ICON_FILE_TEXT },
+        { "cat",      WC_ICON_FILE_TEXT },
+        { "ls",       WC_ICON_FOLDER },
+        { "find",     WC_ICON_SEARCH },
+        { "where",    WC_ICON_SEARCH },
+        { "unzip",    WC_ICON_FILE_ZIP },
+        { "motd",     WC_ICON_INFO },
+        { "date",     WC_ICON_CLOCK },
+        { "time",     WC_ICON_CLOCK },
+        { "whoami",   WC_ICON_USER },
+        { "pkg",      WC_ICON_STORE },
+    };
+
+    for (int i = 0; i < (int)(sizeof table / sizeof table[0]); i++) {
+        const char *a = name, *b = table[i].name;
+        while (*a != '\0' && *a == *b) { a++; b++; }
+        if (*a == *b)
+            return table[i].icon;
+    }
+    return WC_ICON_FILE_EXE;
+}
+
 static void draw_tile(int x, int y, int w, int h, int hot, const char *label,
                       enum wc_icon icon)
 {
     if (hot)
         gfx_round_rect(x, y, w, h, 6, C_HOVER_M);
     gfx_blit_argb(wc_icon_pixels(icon, 32), 32, x + (w - 32) / 2, y + 10);
-    gfx_text_ui(x + (w - gfx_text_ui_width(label)) / 2, y + h - 22, label, C_INK_M);
+    /* A pinned tile is 120 px wide; a longer name is cut with three dots in the
+     * tile, centred, so it cannot reach the tile beside it. */
+    int lw = gfx_text_ui_width(label);
+    if (lw <= w - 8)
+        gfx_text_ui(x + (w - lw) / 2, y + h - 22, label, C_INK_M);
+    else
+        gfx_text_ui_ellipsis(x + 4, y + h - 22, label, w - 8, C_INK_M);
 }
 
 void startmenu_draw(int W, int H, int slide)
@@ -445,8 +488,10 @@ void startmenu_draw(int W, int H, int slide)
     gfx_text_ui(left + MENU_W - 54, top + 20, "Entrée", C_MUTED_M);
 
     if (view_all || query_len > 0) {
-        gfx_text_ui(left + 20, top + MENU_HEADER + 10,
-                    query_len > 0 ? "< Recherche" : "< Retour", C_INK_M);
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_LEFT, 16), 16,
+                           left + 18, top + MENU_HEADER + 7, C_INK_M);
+        gfx_text_ui(left + 34, top + MENU_HEADER + 10,
+                    query_len > 0 ? "Recherche" : "Retour", C_INK_M);
         gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width("Applications"),
                     top + MENU_HEADER + 10, "Applications", C_MUTED_M);
 
@@ -464,9 +509,11 @@ void startmenu_draw(int W, int H, int slide)
             int which = match_at(i);
             char label[MENU_NAME_MAX];
             capitalise(which >= 0 ? menu_names[which] : "", label, MENU_NAME_MAX);
-            gfx_blit_argb(wc_icon_pixels(WC_ICON_FILE_GENERIC, 16), 16,
-                          rx + 4, ry + 5);
-            gfx_text_ui(rx + 28, ry + 6, label, C_INK_M);
+            gfx_blit_argb(wc_icon_pixels(which >= 0
+                                         ? program_icon(menu_names[which])
+                                         : WC_ICON_FILE_GENERIC, 16),
+                          16, rx + 4, ry + 5);
+            gfx_text_ui_ellipsis(rx + 28, ry + 6, label, MENU_W / 2 - 44, C_INK_M);
         }
         if (rows == 0)
             gfx_text_ui(left + 24, top + MENU_HEADER + 56,
@@ -511,7 +558,8 @@ void startmenu_draw(int W, int H, int slide)
             gfx_round_rect(left + 8, by, MENU_W - 16, 34, 4, C_HOVER_M);
         gfx_blit_argb(wc_icon_pixels(WC_ICON_EXPLORER, 16), 16, left + 18, by + 9);
         gfx_text_ui(left + 42, by + 10, "Toutes les applications", C_INK_M);
-        gfx_text_ui(left + MENU_W - 28, by + 10, ">", C_MUTED_M);
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_RIGHT, 16), 16,
+                           left + MENU_W - 34, by + 9, C_MUTED_M);
     }
 
     /* Footer: user, show desktop, power. Windows puts the power button where
@@ -531,6 +579,6 @@ void startmenu_draw(int W, int H, int slide)
     int pw_hot = mx >= left + MENU_W - 56 && my >= fy + 7;
     if (pw_hot)
         gfx_round_rect(left + MENU_W - 58, fy + 7, 42, 34, 4, C_HOVER_M);
-    gfx_round_rect(left + MENU_W - 46, fy + 13, 16, 18, 3, gfx_rgb(0x2B, 0x33, 0x40));
-    gfx_fill(left + MENU_W - 41, fy + 31, 6, 2, gfx_rgb(0x2B, 0x33, 0x40));
+    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16,
+                       left + MENU_W - 46, fy + 14, C_INK_M);
 }

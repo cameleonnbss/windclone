@@ -565,9 +565,11 @@ static int cursor_shape_id(int mask)
  * chrome that only lifts a shade when the pointer is over them. */
 static void draw_title_button(const struct window *w, int btn, int hover)
 {
-    /* Windows 11: three 46x32 targets, close flush against the corner, the
-     * glyphs centred and one pixel wide. Minimise is a line, maximise a
-     * square, close a cross. No colour until the pointer arrives. */
+    /* Windows 11: three 46x32 targets, close flush against the corner, and the
+     * marks are the Segoe Fluent Icons caption glyphs - not a line, a square
+     * and a cross drawn here. They are alpha masks (WC_ICON_TITLE_*), so the
+     * hover colour is the same asset painted white on the red, and no icon is
+     * a different size between states. */
     int bx = w->x + w->w - BTN_W * (BTN_CLOSE - btn + 1);
     int by = w->y + BTN_DY;
 
@@ -579,18 +581,16 @@ static void draw_title_button(const struct window *w, int btn, int hover)
     uint32_t fg = (hover && btn == BTN_CLOSE) ? C_WHITE
                  : console ? gfx_rgb(0xD8, 0xDF, 0xE8) : C_CAP_GLYPH;
 
-    int cx = bx + BTN_W / 2;
-    int cy = by + BTN_H / 2;
-    if (btn == BTN_MIN) {
-        gfx_fill(cx - 5, cy, 10, 1, fg);
-    } else if (btn == BTN_MAX) {
-        gfx_frame(cx - 5, cy - 5, 10, 10, fg);
-    } else {
-        for (int i = 0; i < 10; i++) {
-            gfx_pixel(cx - 5 + i, cy - 5 + i, fg);
-            gfx_pixel(cx + 4 - i, cy - 5 + i, fg);
-        }
-    }
+    enum wc_icon glyph;
+    if (btn == BTN_MIN)
+        glyph = WC_ICON_TITLE_MIN;
+    else if (btn == BTN_MAX)
+        glyph = w->max ? WC_ICON_TITLE_RESTORE : WC_ICON_TITLE_MAX;
+    else
+        glyph = WC_ICON_TITLE_CLOSE;
+
+    gfx_blit_argb_tint(wc_icon_pixels(glyph, 16), 16,
+                       bx + (BTN_W - 16) / 2, by + (BTN_H - 16) / 2, fg);
 }
 
 /* Which button of this window's title bar is under (mx,my), BTN_NONE if
@@ -788,16 +788,37 @@ static int wall_style = 1;
  * stays a single one, and toggling the background does not grow the heap by a
  * screen per press. */
 /* The default wallpaper is the 2736x1536 bloom in docs/wallpaper.png, packed
- * by tools/mkwallpaper.py as 1024x768 RGB bytes. The cache is the screen's
- * size, so a larger mode would stretch this, not crop it; at 1024x768 the
- * sample is one pixel for one pixel. */
+ * by tools/mkwallpaper.py as a 16:9 1280x720 RGB copy. It is painted with a
+ * cover fit, never a stretch: both axes use the same scale (the larger of the
+ * two the screen would need), and the part that falls outside the screen is
+ * cropped from the centre. Before this the two axes were scaled separately, so
+ * a 16:9 picture in a 1280x1024 mode came out squashed and the flower was a
+ * different shape on every monitor. 16.16 fixed point keeps it integer-only,
+ * which is all the kernel has. */
 static void wall_photo(int W, int H)
 {
+    if (wallpaper_w <= 0 || wallpaper_h <= 0)
+        return;
+
+    uint32_t step = ((uint32_t)W << 16) / (uint32_t)wallpaper_w;
+    uint32_t step_y = ((uint32_t)H << 16) / (uint32_t)wallpaper_h;
+    if (step_y > step)
+        step = step_y;                       /* cover: the larger scale wins */
+    if (step == 0)
+        step = 1;
+
+    int src_w = (int)(((uint32_t)W << 16) / step);
+    int src_h = (int)(((uint32_t)H << 16) / step);
+    if (src_w > wallpaper_w) src_w = wallpaper_w;
+    if (src_h > wallpaper_h) src_h = wallpaper_h;
+    int off_x = (wallpaper_w - src_w) / 2;
+    int off_y = (wallpaper_h - src_h) / 2;
+
     for (int y = 0; y < H; y++) {
-        int sy = y * wallpaper_h / H;
+        int sy = off_y + (int)(((uint32_t)y << 16) / step);
         if (sy >= wallpaper_h) sy = wallpaper_h - 1;
         for (int x = 0; x < W; x++) {
-            int sx = x * wallpaper_w / W;
+            int sx = off_x + (int)(((uint32_t)x << 16) / step);
             if (sx >= wallpaper_w) sx = wallpaper_w - 1;
             const uint8_t *p = wallpaper_rgb + (sy * wallpaper_w + sx) * 3;
             gfx_pixel(x, y, gfx_rgb(p[0], p[1], p[2]));
@@ -1153,20 +1174,29 @@ static void draw_window_icon(int id, int x, int y, int s)
 #define ICON_H   74            /* tile (44) + label underneath */
 #define ICON_DY  80
 
+/* `link` marks a tile that starts a program rather than showing a place.
+ * Windows puts its shortcut arrow on exactly those, and so does this: the
+ * arrow is the real emblem ICO from the pack, over the tile's lower-left
+ * corner, the position the shell uses. Ordinateur and Corbeille are shell
+ * namespaces, not shortcuts, so they carry none. */
 static const struct {
     int y;
     const char *label;
     int win;
+    int link;
 } icons[] = {
-    { 28,  "Ordinateur",  WIN_STATUS   },
-    { 108, "Explorateur", WIN_EXPLORER },
-    { 188, "Paramètres",  WIN_SETTINGS },
-    { 268, "Corbeille",   WIN_TRASH    },
+    { 28,  "Ordinateur",  WIN_STATUS,   0 },
+    { 108, "Explorateur", WIN_EXPLORER, 1 },
+    { 188, "Paramètres",  WIN_SETTINGS, 1 },
+    { 268, "Corbeille",   WIN_TRASH,    0 },
 };
 
-static void draw_icon(const char *label, int win, int y)
+static void draw_icon(const char *label, int win, int y, int link)
 {
     draw_window_icon(win, ICON_X + 4, y, 44);
+    if (link)
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
+                      ICON_X + 4, y + 44 - 16);
     int tx = ICON_X + ICON_W / 2 - gfx_text_ui_width(label) / 2;
     gfx_text_ui(tx + 1, y + 51, label, gfx_rgb(0x00, 0x00, 0x00));
     gfx_text_ui(tx, y + 50, label, C_WHITE);
@@ -1198,6 +1228,11 @@ static void draw_status_content(const struct window *w)
     ty += 22;
     gfx_text_ui(tx, ty, "Architecture", C_MUTED);
     gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width("64 bits"), ty, "64 bits", C_INK);
+    ty += 22;
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_DRIVE, 16), 16, tx, ty + 2);
+    gfx_text_ui(tx + 22, ty, "Stockage", C_MUTED);
+    gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width("RAM, initrd"), ty,
+                "RAM, initrd", C_INK);
     ty += 26;
     gfx_text_ui(tx, ty, "Fenêtres, fichiers et programmes sont réels.", C_MUTED);
 }
@@ -1299,8 +1334,11 @@ static void draw_window(const struct window *w, int front)
      * window marks focus with the caption colour, not a painted rail. */
     gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
                   w->x + 12, w->y + 8);
-    gfx_text_ui(w->x + 34, w->y + 9, w->title,
-                console ? C_WHITE : (front ? C_INK : C_MUTED));
+    /* A long title stops before the first caption button: text under a button
+     * is text nobody can read and a click nobody means. */
+    gfx_text_ui_ellipsis(w->x + 34, w->y + 9, w->title,
+                         w->w - 34 - 3 * BTN_W - 10,
+                         console ? C_WHITE : (front ? C_INK : C_MUTED));
     for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
         draw_title_button(w, btn,
                           title_button_at(w, mx, my) == btn && front);
@@ -1384,12 +1422,13 @@ static void draw_switcher(int W, int H)
             gfx_round_rect(x + 8, ry, SW_W - 16, SW_ROW - 4, 4, C_ACCENT_DEEP);
             gfx_round_rect(x + 9, ry + 1, SW_W - 18, SW_ROW - 6, 3, C_ACCENT);
         }
-        /* A small tile stands in for the window's own icon: every window kind
-         * this desktop has is a panel, and a white square on the accent is
-         * enough to tell rows apart at a glance without inventing per-program
-         * artwork for programs the kernel has never heard of. */
-        gfx_fill(x + 20, ry + 7, 12, 12, sel ? C_WHITE : C_ACCENT_DEEP);
-        gfx_text_ui(x + 42, ry + 4, w->title, sel ? C_WHITE : C_INK);
+        /* The window's own icon, the same one its title bar carries: an
+         * Alt+Tab row that showed a white square was a placeholder, and a
+         * placeholder tells the user nothing about which window is which. */
+        gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16),
+                      16, x + 20, ry + 7);
+        gfx_text_ui_ellipsis(x + 42, ry + 4, w->title, SW_W - 64,
+                             sel ? C_WHITE : C_INK);
     }
 
 }
@@ -1477,18 +1516,24 @@ static void draw_taskbar(int W, int H)
         x += TB_BTN + TB_GAP;
     }
 
-    /* Tray: network, volume, battery. Each is a real control - the three open
-     * the quick settings panel, the way Windows 11 does. */
+    /* Tray: connection, volume, battery. Each is a real control - the three open
+     * the quick settings panel, the way Windows 11 does. The marks are the
+     * Windows 11 symbol glyphs (a wired plug for this machine's e1000, the
+     * speaker, the full battery), tinted to the tray ink so they match the
+     * clock regardless of the accent colour. */
     int ty = y + 16;
     int netx = W - 198, volx = W - 172, batx = W - 146;
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK, 16), 16, netx, ty);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_VOLUME, 16), 16, volx, ty);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_BATTERY, 16), 16, batx, ty);
+    const uint32_t *netpx = wc_icon_pixels(WC_ICON_ETHERNET, 16);
+    const uint32_t *volpx = wc_icon_pixels(WC_ICON_TRAY_VOLUME, 16);
+    const uint32_t *batpx = wc_icon_pixels(WC_ICON_TRAY_BATTERY, 16);
+    gfx_blit_argb_tint(netpx, 16, netx, ty, C_INK);
+    gfx_blit_argb_tint(volpx, 16, volx, ty, C_INK);
+    gfx_blit_argb_tint(batpx, 16, batx, ty, C_INK);
     if (qs_open) {
         gfx_round_rect(W - 216, y + 8, 128, TASKBAR_H - 16, 5, C_HOVER);
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK, 16), 16, netx, ty);
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_VOLUME, 16), 16, volx, ty);
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_BATTERY, 16), 16, batx, ty);
+        gfx_blit_argb_tint(netpx, 16, netx, ty, C_INK);
+        gfx_blit_argb_tint(volpx, 16, volx, ty, C_INK);
+        gfx_blit_argb_tint(batpx, 16, batx, ty, C_INK);
     }
 
     /* The tray clock is the CMOS time, read fresh, not a string that was true
@@ -1710,7 +1755,8 @@ static void draw_calendar(int W, int H)
         n = append_text(line, 0, (int)sizeof line, "Pas d'horloge");
     }
     line[n] = '\0';
-    gfx_text_ui(x + 16, y + 128, line, C_INK);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_CALENDAR, 16), 16, x + 16, y + 127);
+    gfx_text_ui(x + 40, y + 128, line, C_INK);
 
     /* The time, fresh from the chip, large enough to be the thing a user
      * glanced at the tray for. Seconds move, so the panel is damaged on a
@@ -1729,7 +1775,8 @@ static void draw_calendar(int W, int H)
         tm[8] = '\0';
         cal_minute = -1;
     }
-    gfx_text_ui_big(x + 16, y + 148, tm, C_INK);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_CLOCK, 16), 16, x + 16, y + 151);
+    gfx_text_ui_big(x + 40, y + 148, tm, C_INK);
 
     gfx_fill(x + 12, y + 192, CAL_W - 24, 1, C_CHROME_EDGE);
 
@@ -2505,11 +2552,18 @@ static void qs_draw_tile(int x, int y, const char *title, const char *state,
     uint32_t bg = on ? C_ACCENT_DEEP : hot ? gfx_rgb(0xE8, 0xE8, 0xE8)
                                           : gfx_rgb(0xF2, 0xF2, 0xF2);
     gfx_round_rect(x, y, QS_TILE_W, QS_TILE_H, 6, bg);
-    gfx_blit_argb(wc_icon_pixels(icon, 24), 24, x + 9, y + 8);
-    gfx_text_ui(x + 9, y + 36, title, on ? C_WHITE : C_INK);
+    {
+        const uint32_t *px = wc_icon_pixels(icon, 24);
+        if (wc_icon_is_mask(icon))
+            gfx_blit_argb_tint(px, 24, x + 9, y + 8, on ? C_WHITE : C_INK);
+        else
+            gfx_blit_argb(px, 24, x + 9, y + 8);
+    }
+    gfx_text_ui_ellipsis(x + 9, y + 36, title, QS_TILE_W - 18,
+                         on ? C_WHITE : C_INK);
     if (state != NULL)
-        gfx_text_ui(x + 9, y + 50, state,
-                    on ? gfx_rgb(0xDD, 0xEB, 0xFF) : C_MUTED);
+        gfx_text_ui_ellipsis(x + 9, y + 50, state, QS_TILE_W - 18,
+                             on ? gfx_rgb(0xDD, 0xEB, 0xFF) : C_MUTED);
 }
 
 static void draw_quicksettings(int W, int H)
@@ -2536,8 +2590,8 @@ static void draw_quicksettings(int W, int H)
         "Connecté", "Inactif", "Inactif", "Inactif", "Inactif", "Inactif"
     };
     static const enum wc_icon icons[6] = {
-        WC_ICON_NETWORK, WC_ICON_PC, WC_ICON_DESKTOP,
-        WC_ICON_BATTERY, WC_ICON_SETTINGS, WC_ICON_DESKTOP
+        WC_ICON_WIFI, WC_ICON_BLUETOOTH, WC_ICON_AIRPLANE,
+        WC_ICON_SCREENSAVER, WC_ICON_ACCESSIBILITY, WC_ICON_PROJECT
     };
     int on[6] = { qs_wifi, qs_bt, qs_air, qs_saver, qs_access, qs_project };
 
@@ -2575,7 +2629,8 @@ static void draw_quicksettings(int W, int H)
 
     int fy = y + QS_H - 42;
     gfx_fill(x + 12, fy - 8, QS_W - 24, 1, C_CHROME_EDGE);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_BATTERY, 16), 16, x + 18, fy + 4);
+    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_TRAY_BATTERY, 16), 16,
+                       x + 18, fy + 4, C_INK);
     gfx_text_ui(x + 42, fy + 5, "88 %", C_INK);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_SETTINGS, 16), 16, x + QS_W - 112, fy + 4);
     gfx_text_ui(x + QS_W - 88, fy + 5, "Paramètres", C_INK);
@@ -2674,8 +2729,10 @@ static void draw_power_menu(int W, int H)
                   my >= rows[i] && my < rows[i] + 30;
         if (hot)
             gfx_round_rect(x + 6, rows[i], POWER_W - 12, 30, 4, C_HOVER);
-        gfx_round_rect(x + 14, rows[i] + 8, 12, 14, 2, C_INK);
-        gfx_fill(x + 17, rows[i] + 21, 6, 2, C_INK);
+        /* Windows 11's power menu: the power glyph for Shut down, the restart
+         * arrow for Restart. Both real Segoe Fluent Icons masks. */
+        gfx_blit_argb_tint(wc_icon_pixels(i == 0 ? WC_ICON_POWER : WC_ICON_UPDATE, 16),
+                           16, x + 14, rows[i] + 7, C_INK);
         gfx_text_ui(x + 38, rows[i] + 8, labels[i], C_INK);
     }
 }
@@ -3628,7 +3685,7 @@ void desktop_frame(void)
      * used to be, so no trail survives. */
     draw_wallpaper(W, H, phase);
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++)
-        draw_icon(icons[i].label, icons[i].win, icons[i].y);
+        draw_icon(icons[i].label, icons[i].win, icons[i].y, icons[i].link);
 
     /* The snap ghost goes under the dragged window, so it reads as a place the
      * window would fill rather than as a tint on top of it. */

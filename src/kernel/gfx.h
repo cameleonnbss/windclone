@@ -101,8 +101,17 @@ void gfx_text_ui_big(int x, int y, const char *s, uint32_t rgb);
 int  gfx_text_ui_big_width(const char *s);
 
 /* One ARGB icon (0xAARRGGBB, top row first) blended over the composition.
- * The icons come from tools/mkicons.py at 16, 24, 32 or 48 px. */
+ * The icons come from tools/mkicons.py at 16, 24, 32, 48 or 64 px. */
 void gfx_blit_argb(const uint32_t *px, int size, int x, int y);
+
+/* The same icon painted in `rgb`, using only its alpha. Every Windows symbol
+ * glyph (caption mark, chevron, Wi-Fi fan) is stored once as a white mask and
+ * coloured at the call site, so a hover state is a colour, not an asset. */
+void gfx_blit_argb_tint(const uint32_t *px, int size, int x, int y, uint32_t rgb);
+
+/* Print `s` on one line of at most `maxw` pixels: as-is when it fits, else cut
+ * with three dots. A name in a list column must never overlap the next column. */
+void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb);
 
 /* A cheap acrylic backdrop: a two-pass 5x5 box blur inside the rectangle.
  * Panels call it before their translucent fill, so the wallpaper reaches them

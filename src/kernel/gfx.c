@@ -682,6 +682,58 @@ void gfx_blit_argb(const uint32_t *px, int size, int x, int y)
     }
 }
 
+/* The same icon, painted in one colour: only the alpha of every pixel is
+ * used. The Windows symbol glyphs (the caption marks, the chevrons, the Wi-Fi
+ * fan) are masks by nature - the operating system draws them black on a light
+ * title bar and white on the red close button - so the shell stores one mask
+ * and picks the colour here instead of shipping a recoloured copy per state. */
+void gfx_blit_argb_tint(const uint32_t *px, int size, int x, int y, uint32_t rgb)
+{
+    if (px == NULL)
+        return;
+    for (int row = 0; row < size; row++) {
+        for (int col = 0; col < size; col++) {
+            int a = (int)(px[row * size + col] >> 24);
+            if (a > 0)
+                gfx_blend_pixel(x + col, y + row, rgb, a);
+        }
+    }
+}
+
+/* Text that must never run out of its box: print it if it fits, otherwise cut
+ * it and end it with three dots. Windows sets an ellipsis where a name is too
+ * long for its column; the 5x7 and Selawik atlases have no U+2026, so the
+ * three dots are the same characters at the same size. A cut never lands in
+ * the middle of a UTF-8 sequence, or "Téléchargements" would lose its last
+ * accented character and print a stray byte. */
+void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb)
+{
+    char buf[160];
+    int n = 0;
+
+    if (maxw <= 0)
+        return;
+    if (gfx_text_ui_width(s) <= maxw) {
+        gfx_text_ui(x, y, s, rgb);
+        return;
+    }
+    int room = maxw - gfx_text_ui_width("...");
+    while (s[n] != '\0' && n < (int)sizeof buf - 4) {
+        buf[n] = s[n];
+        buf[n + 1] = '\0';
+        if (gfx_text_ui_width(buf) > room)
+            break;
+        n++;
+    }
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80)
+        n--;
+    buf[n] = '.';
+    buf[n + 1] = '.';
+    buf[n + 2] = '.';
+    buf[n + 3] = '\0';
+    gfx_text_ui(x, y, buf, rgb);
+}
+
 /* --- acrylic blur ------------------------------------------------------ */
 /* A 5x5 box blur, horizontal then vertical, in place. It runs on the composed
  * pixels behind a panel, so a translucent menu has something soft to let

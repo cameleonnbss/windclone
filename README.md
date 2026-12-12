@@ -225,7 +225,7 @@ The kernel and the original project code are MIT-licensed. Windows icons,
 wallpaper artwork and the Windows name remain the property of Microsoft and
 their respective authors. They are included as visual references for this
 non-commercial hobby project and are not covered by the MIT licence. Source and
-attribution details are in `tools/icons/NOTICE.md` and the release notes.
+attribution details are in `assets/icons/NOTICE.md` and the release notes.
 
 The Limine bootloader is fetched from its upstream project and keeps its own
 licence.

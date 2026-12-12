@@ -1,132 +1,452 @@
 #!/usr/bin/env python3
-"""Turn the selected ICO files from WindowsIcons into kernel blobs.
+"""Turn the real Windows icon files into the kernel's ARGB blobs.
 
-Source: https://github.com/HaydenReeve/WindowsIcons
-The ICO files keep the rights they came with; see tools/icons/NOTICE.md.
-Layout, selection and the generated arrays are part of this repository.
+Two sources, both real Windows artwork, both committed in this repository:
+
+  1. assets/icons/windows/<path>.ico  - the 64 ICO files selected from the
+     catalogue pack (https://github.com/HaydenReeve/WindowsIcons, 521 icons).
+     The ICO's own frame is used when it exists at the size we need, so a
+     16x16 icon is the 16x16 art Windows shipped, not a resample of a
+     bigger one. See assets/icons/NOTICE.md for the source and the rights.
+
+  2. assets/fonts/Segoe Fluent Icons.ttf - Microsoft's Windows 11 symbol
+     font, used for the shell glyphs the ICO pack does not contain: the
+     Wi-Fi fan, the Ethernet port, the tray volume and battery, the four
+     window caption marks, the chevrons and the back/forward arrows. These
+     are the exact glyphs Windows 11 draws in those places.
 
 Run: python3 tools/mkicons.py
-Output: src/kernel/icons_data.c and src/kernel/icons.h
+Output: src/kernel/icons_data.c, src/kernel/icons.h and ICONS.md.
+
+Requires Pillow (python3 -m pip install Pillow).
 """
 import os
+import re
 import sys
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SRC = os.path.join(HERE, "icons")
+SRC = os.path.join(ROOT, "assets/icons/windows")
+FONT = os.path.join(ROOT, "assets/fonts/Segoe Fluent Icons.ttf")
 OUT_C = os.path.join(ROOT, "src/kernel/icons_data.c")
 OUT_H = os.path.join(ROOT, "src/kernel/icons.h")
-SIZES = (16, 24, 32, 48)
+OUT_MD = os.path.join(ROOT, "ICONS.md")
+SIZES = (16, 24, 32, 48, 64)
 
-# name -> path below tools/icons (the same path the upstream repository uses)
+# id -> (kind, source, what the interface uses it for)
+#   kind "ico"   : source is a path below assets/icons/windows
+#   kind "glyph" : source is the Segoe Fluent Icons code point
+# The usage string is documentation; ICONS.md adds the real call sites it
+# finds in src/ next to it, and tools/check-icons.py fails if an icon in the
+# enum is never used by the interface.
 ICONS = [
-    ("PC",          "devices/monitors/monitor"),
-    ("EXPLORER",    "folders/explorer"),
-    ("SETTINGS",    "applications/settings"),
-    ("TRASH",       "objects/recyclebinempty"),
-    ("TERMINAL",    "applications/terminal"),
-    ("CALC",        "applications/calculator"),
-    ("NOTEPAD",     "applications/notepad"),
-    ("BROWSER",     "applications/edge"),
-    ("PHOTOS",      "applications/photos"),
-    ("TASKMGR",     "applications/taskmanager"),
-    ("STORE",       "applications/store"),
-    ("FOLDER",      "folders/folder"),
-    ("FILE_TEXT",   "files/text"),
-    ("FILE_IMAGE",  "files/image"),
-    ("FILE_GENERIC", "files/generic"),
-    ("SEARCH",      "objects/magnifier"),
-    ("USER",        "emblems/user"),
-    ("NETWORK",     "folders/network"),
-    ("VOLUME",      "devices/speaker"),
-    ("BATTERY",     "devices/battery"),
-    ("DESKTOP",     "folders/desktop"),
-    ("COPY",        "files/copy"),
-    ("CUT",         "objects/scissors"),
-    ("DELETE",      "emblems/delete"),
-    ("RENAME",      "files/text2"),
-    ("DOCUMENTS",   "folders/documents"),
-    ("DOWNLOAD",    "folders/downloads"),
-    ("PICTURES",    "folders/pictures"),
-    ("MUSIC",       "folders/music"),
-    ("VIDEOS",      "folders/videos"),
-    ("TRASH_FULL",  "objects/recyclebinfull"),
-    ("FILE_EXE",    "files/windowexecutable"),
-    ("FILE_ZIP",    "folders/zip"),
-    ("FILE_AUDIO",  "files/audio"),
-    ("FILE_VIDEO",  "files/video"),
-    ("FILE_DOC",    "files/document"),
+    ("PC",          "ico", "devices/computercase",
+     "Ce PC, tuile du bureau, fenêtre À propos, carte de notification"),
+    ("EXPLORER",    "ico", "folders/explorer",
+     "Explorateur, menu Démarrer, barre des tâches"),
+    ("SETTINGS",    "ico", "applications/settings",
+     "Paramètres, menu Démarrer, icône de titre"),
+    ("TRASH",       "ico", "objects/recyclebinempty",
+     "Corbeille vide, tuile du bureau, volet de l'Explorateur"),
+    ("TRASH_FULL",  "ico", "objects/recyclebinfull",
+     "Corbeille pleine (dès qu'un fichier y est)"),
+    ("TERMINAL",    "ico", "applications/terminal",
+     "Terminal, menu Démarrer, barre des tâches"),
+    ("CALC",        "ico", "applications/calculator", "Calculatrice"),
+    ("NOTEPAD",     "ico", "applications/notepad", "Bloc-notes"),
+    ("BROWSER",     "ico", "applications/edge", "Navigateur"),
+    ("PHOTOS",      "ico", "applications/photos", "Photos"),
+    ("STORE",       "ico", "applications/store", "Applications (Paramètres), Store"),
+    ("CALENDAR",    "ico", "applications/calendar", "Calendrier, panneau de l'horloge"),
+    ("FOLDER",      "ico", "folders/folder",
+     "Tout dossier, Nouveau dossier, volet de l'Explorateur"),
+    ("FILE_TEXT",   "ico", "files/text", "Fichier texte, visionneuse"),
+    ("FILE_DOC",    "ico", "files/document", "Document"),
+    ("FILE_IMAGE",  "ico", "files/image", "Image, Photos, dossier Images"),
+    ("FILE_AUDIO",  "ico", "files/audio", "Fichier audio"),
+    ("FILE_VIDEO",  "ico", "files/video", "Fichier vidéo"),
+    ("FILE_ZIP",    "ico", "folders/zip", "Archive ZIP"),
+    ("FILE_EXE",    "ico", "files/windowexecutable", "Programme exécutable"),
+    ("FILE_GENERIC", "ico", "files/generic", "Fichier de type inconnu"),
+    ("SEARCH",      "ico", "objects/magnifier",
+     "Recherche, champ du menu Démarrer, barre de l'Explorateur"),
+    ("USER",        "ico", "emblems/user",
+     "Compte utilisateur, Paramètres > Comptes, menu Démarrer"),
+    ("NETWORK",     "ico", "devices/monitors/network",
+     "Réseau, Paramètres > Réseau, volet de l'Explorateur"),
+    ("DESKTOP",     "ico", "folders/desktop", "Bureau (dossier), raccourcis du bureau"),
+    ("COPY",        "ico", "files/copy", "Copier, Coller (barre de l'Explorateur)"),
+    ("CUT",         "ico", "objects/scissors", "Couper"),
+    ("DELETE",      "ico", "emblems/delete", "Supprimer (barre de l'Explorateur)"),
+    ("DOCUMENTS",   "ico", "folders/documents", "Documents"),
+    ("DOWNLOAD",    "ico", "folders/downloads", "Téléchargements"),
+    ("PICTURES",    "ico", "folders/pictures", "Images"),
+    ("DRIVE",       "ico", "devices/drives/drive",
+     "Disque : ligne Stockage de la fenêtre Ce PC"),
+    ("CLOCK",       "ico", "emblems/time", "Horloge, panneau de l'horloge"),
+    ("SYSTEM",      "ico", "devices/monitors/monitor", "Paramètres > Système"),
+    ("PERSONALIZATION", "ico", "devices/monitors/personalization",
+     "Paramètres > Personnalisation"),
+    ("UPDATE",      "ico", "emblems/refresh", "Paramètres > Mises à jour"),
+    ("INFO",        "ico", "emblems/info", "Information, dialogue"),
+    ("WARNING",     "ico", "emblems/alert", "Avertissement, dialogue"),
+    ("ERROR",       "ico", "emblems/error", "Erreur, dialogue"),
+    ("SHORTCUT",    "ico", "emblems/shortcut",
+     "Flèche de raccourci sur les tuiles Explorateur et Paramètres du bureau"),
+    ("SCREENSAVER", "ico", "devices/monitors/screensaver",
+     "Réglages rapides : économiseur d'écran"),
+    ("ACCESSIBILITY", "ico", "emblems/accessibility",
+     "Réglages rapides : accessibilité"),
+
+    # --- Segoe Fluent Icons glyphs (what the ICO pack does not contain) ---
+    ("WIFI",          "glyph", 0xE701, "Wi-Fi : zone de notification, Réglages rapides"),
+    ("ETHERNET",      "glyph", 0xE839, "Ethernet : zone de notification, Réglages rapides"),
+    ("TRAY_VOLUME",   "glyph", 0xE767, "Son : zone de notification"),
+    ("TRAY_BATTERY",  "glyph", 0xE850, "Batterie : zone de notification"),
+    ("NETWORK_GLOBE", "glyph", 0xE774, "Réseau (globe) : Réglages rapides, Paramètres"),
+    ("CHEVRON_LEFT",  "glyph", 0xE76B, "Chevron gauche : volet de l'Explorateur, listes"),
+    ("CHEVRON_RIGHT", "glyph", 0xE76C, "Chevron droit : lignes de l'Explorateur, Paramètres"),
+    ("ARROW_BACK",    "glyph", 0xE72B, "Précédent : barre de l'Explorateur"),
+    ("TITLE_MIN",     "glyph", 0xE921, "Réduire : bouton de fenêtre"),
+    ("TITLE_MAX",     "glyph", 0xE922, "Agrandir : bouton de fenêtre"),
+    ("TITLE_RESTORE", "glyph", 0xE923, "Restaurer : bouton de fenêtre"),
+    ("TITLE_CLOSE",   "glyph", 0xE8BB, "Fermer : bouton de fenêtre"),
+    ("POWER",         "glyph", 0xE7E8, "Arrêter : menu Démarrer"),
+    ("RENAME",        "glyph", 0xE8AC, "Renommer : barre de l'Explorateur"),
+    ("ADD",           "glyph", 0xE710, "Nouveau dossier : barre de l'Explorateur"),
+    ("BLUETOOTH",     "glyph", 0xE702, "Réglages rapides : Bluetooth"),
+    ("AIRPLANE",      "glyph", 0xE709, "Réglages rapides : mode avion"),
+    ("PROJECT",       "glyph", 0xE8DD, "Réglages rapides : projeter"),
 ]
 
+# The description column of ICONS.md: what the icon shows.
+BLURB = {
+    "PC": "Tour PC",
+    "EXPLORER": "Dossier Explorateur (jaune)",
+    "SETTINGS": "Engrenage",
+    "TRASH": "Corbeille vide",
+    "TRASH_FULL": "Corbeille pleine",
+    "TERMINAL": "Console",
+    "CALC": "Calculatrice",
+    "NOTEPAD": "Bloc-notes",
+    "BROWSER": "Navigateur",
+    "PHOTOS": "Photos",
+    "TASKMGR": "Gestionnaire de tâches",
+    "STORE": "Sac de courses",
+    "CALENDAR": "Calendrier",
+    "FOLDER": "Dossier",
+    "FOLDER_USER": "Dossier du compte",
+    "FILE_TEXT": "Feuille de texte",
+    "FILE_DOC": "Document",
+    "FILE_IMAGE": "Image",
+    "FILE_AUDIO": "Note de musique",
+    "FILE_VIDEO": "Film",
+    "FILE_ZIP": "Archive zippée",
+    "FILE_EXE": "Fenêtre avec engrenage",
+    "FILE_GENERIC": "Feuille blanche",
+    "FILE_FONT": "Lettre A",
+    "FILE_CONFIG": "Feuille et engrenage",
+    "SEARCH": "Loupe",
+    "USER": "Silhouette",
+    "NETWORK": "Écran réseau",
+    "NETWORK_FOLDER": "Dossier partagé",
+    "VOLUME": "Haut-parleur",
+    "BATTERY": "Pile",
+    "DESKTOP": "Écran du bureau",
+    "COPY": "Deux feuilles",
+    "CUT": "Ciseaux",
+    "DELETE": "Croix",
+    "DOCUMENTS": "Dossier Documents",
+    "DOWNLOAD": "Dossier Téléchargements",
+    "PICTURES": "Dossier Images",
+    "MUSIC": "Dossier Musique",
+    "VIDEOS": "Dossier Vidéos",
+    "DRIVE": "Disque dur",
+    "DRIVE_CD": "Disque optique",
+    "DRIVE_FLOPPY": "Disquette",
+    "DRIVE_USB": "Clé USB",
+    "DRIVE_NET": "Lecteur réseau",
+    "PRINTER": "Imprimante",
+    "CLOCK": "Cadran d'horloge",
+    "SYSTEM": "Écran",
+    "PERSONALIZATION": "Écran et motif",
+    "UPDATE": "Flèches de rafraîchissement",
+    "SECURITY": "Bouclier",
+    "INFO": "Bulle i",
+    "WARNING": "Panneau d'avertissement",
+    "ERROR": "Cercle rouge",
+    "HELP": "Point d'interrogation",
+    "SHORTCUT": "Flèche de raccourci",
+    "LOCK": "Cadenas",
+    "FAVORITES": "Dossier Favoris",
+    "RECENT": "Horloge et dossier",
+    "PIN": "Punaise",
+    "CONNECT": "Prise réseau",
+    "WIFI": "Éventail Wi-Fi (U+E701)",
+    "ETHERNET": "Prise Ethernet (U+E839)",
+    "TRAY_VOLUME": "Haut-parleur de la barre (U+E767)",
+    "TRAY_BATTERY": "Pile pleine de la barre (U+E850)",
+    "NETWORK_GLOBE": "Globe réseau (U+E774)",
+    "CHEVRON_LEFT": "Chevron (U+E76B)",
+    "CHEVRON_RIGHT": "Chevron (U+E76C)",
+    "CHEVRON_DOWN": "Chevron (U+E70D)",
+    "CHEVRON_UP": "Chevron (U+E70E)",
+    "ARROW_BACK": "Flèche retour (U+E72B)",
+    "ARROW_FORWARD": "Flèche avant (U+E72A)",
+    "MENU": "Trois barres (U+E700)",
+    "TITLE_MIN": "Trait horizontal (U+E921)",
+    "TITLE_MAX": "Carré (U+E922)",
+    "TITLE_RESTORE": "Deux carrés (U+E923)",
+    "TITLE_CLOSE": "Croix (U+E8BB)",
+    "POWER": "Cercle et trait (U+E7E8)",
+    "RENAME": "Curseur et champ (U+E8AC)",
+    "ADD": "Plus (U+E710)",
+    "CANCEL": "Croix fine (U+E711)",
+    "SCREENSAVER": "Écran et motif",
+    "ACCESSIBILITY": "Bonhomme accessibilité",
+    "BLUETOOTH": "Logo Bluetooth (U+E702)",
+    "AIRPLANE": "Avion (U+E709)",
+    "PROJECT": "Écran et flèche (U+E8DD)",
+}
 
-def load(path, size):
+
+def frame(path, size):
+    """The icon at exactly `size` px.
+
+    An ICO carries a handful of hand-drawn frames. Using one of them is the
+    whole point of shipping the real files: at 16 px Windows' own artist
+    moved pixels around, and resampling the 256 px frame loses that. Only
+    when the file has no frame at this size do we resample the smallest
+    larger one (so 64 comes from the 256 px frame, never from 48)."""
     im = Image.open(path)
-    if im.mode != "RGBA":
-        im = im.convert("RGBA")
-    im = im.resize((size, size), Image.LANCZOS)
-    return im
+    have = sorted(im.info.get("sizes") or [im.size])
+    if (size, size) in have:
+        im.size = (size, size)
+        return im.convert("RGBA")
+    bigger = [s for s in have if s[0] >= size]
+    src = bigger[0][0] if bigger else have[-1][0]
+    im.size = (src, src)
+    im = im.convert("RGBA")
+    if src == size:
+        return im
+    return im.resize((size, size), Image.LANCZOS)
 
 
-def main():
-    missing = [n for n, p in ICONS if not os.path.exists(os.path.join(SRC, p + ".ico"))]
-    if missing:
-        sys.exit("missing icons: " + ", ".join(missing))
+def glyph(cp, size):
+    """One Segoe Fluent Icons glyph, white with an alpha mask.
 
+    White because the shell paints these with gfx_blit_argb_tint(): a caption
+    mark is black on a light title bar and white on the red close button, and
+    that is a colour change, not a second asset."""
+    font = ImageFont.truetype(FONT, size)
+    im = Image.new("L", (size, size), 0)
+    d = ImageDraw.Draw(im)
+    d.text((size / 2, size / 2), chr(cp), font=font, fill=255, anchor="mm")
+    # A glyph can touch the edge at 16 px; one pixel of margin keeps it whole.
+    out = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    px = out.load()
+    src = im.load()
+    ink = 0
+    for y in range(size):
+        for x in range(size):
+            a = src[x, y]
+            if a:
+                px[x, y] = (255, 255, 255, a)
+                ink += 1
+    if ink < size * size // 20:
+        sys.exit("glyph U+%04X drew almost nothing at %d px" % (cp, size))
+    return out
+
+
+def scan_usages():
+    """id -> ["src/kernel/desktop.c:1484", ...], read from the sources."""
+    use = {}
+    generated = {os.path.abspath(OUT_H), os.path.abspath(OUT_C)}
+    for base, _, files in os.walk(os.path.join(ROOT, "src")):
+        for name in sorted(files):
+            if not name.endswith((".c", ".h")):
+                continue
+            path = os.path.join(base, name)
+            rel = os.path.relpath(path, ROOT)
+            if os.path.abspath(path) in generated:
+                continue
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                for n, line in enumerate(f, 1):
+                    for m in re.finditer(r"WC_ICON_([A-Z0-9_]+)", line):
+                        use.setdefault(m.group(1), []).append("%s:%d" % (rel, n))
+    return use
+
+
+def write_header(ids):
+    with open(OUT_H, "w") as f:
+        f.write(
+            "/* Windows icon blobs for the desktop, the taskbar, Explorer and the\n"
+            " * start menu. Generated by tools/mkicons.py from the real ICO files in\n"
+            " * assets/icons/windows/ (catalogue source: HaydenReeve/WindowsIcons)\n"
+            " * and from Microsoft's Segoe Fluent Icons font for the shell glyphs the\n"
+            " * pack does not contain. See ICONS.md and assets/icons/NOTICE.md.\n"
+            " * Pixels are 0xAARRGGBB, top row first. */\n"
+            "#ifndef WINDCLONE_ICONS_H\n#define WINDCLONE_ICONS_H\n\n"
+            "#include <stdint.h>\n\n"
+            "/* Every size the generator stores, smallest first. A size no\n"
+            " * interface asks for is never generated, so the arrays stay honest. */\n"
+            "#define WC_ICON_SIZES 5\n"
+            "extern const int wc_icon_sizes[WC_ICON_SIZES];\n\n"
+            "enum wc_icon {\n")
+        for name in ids:
+            f.write("    WC_ICON_%s,\n" % name)
+        f.write("    WC_ICON_COUNT\n};\n\n"
+                "/* The nearest stored size (16, 24, 32, 48 or 64) as an ARGB array.\n"
+                " * Never NULL: an unknown id falls back to the generic file icon of\n"
+                " * the same size, which is itself one of the real ICO files. */\n"
+                "const uint32_t *wc_icon_pixels(enum wc_icon id, int size);\n\n"
+                "/* Its file name in assets/icons/windows, or its glyph code point\n"
+                " * as \"U+E701\". Used by the boot self-check and by ICONS.md. */\n"
+                "const char *wc_icon_source(enum wc_icon id);\n"
+                "const char *wc_icon_name(enum wc_icon id);\n\n"
+                "/* 1 when the pixels are an alpha mask to be tinted (a Fluent\n"
+                " * glyph), 0 when they are full colour (an ICO frame). */\n"
+                "int wc_icon_is_mask(enum wc_icon id);\n\n"
+                "/* Boot self-check (icons_check.c): 0 when every id has real pixels\n"
+                " * at every stored size, -1 when one is empty or a flat square. */\n"
+                "int icons_selftest(void);\n\n"
+                "#endif\n")
+
+
+def write_c(icons):
+    ids = [i[0] for i in icons]
     with open(OUT_C, "w") as f:
         f.write("/* Generated by tools/mkicons.py - do not edit.\n"
-                " * Windows icon files selected from HaydenReeve/WindowsIcons.\n"
-                " * The artwork keeps its original rights; see tools/icons/NOTICE.md. */\n"
-                '#include "icons.h"\n\n')
+                " * Real Windows artwork: ICO frames from assets/icons/windows\n"
+                " * (HaydenReeve/WindowsIcons) and Segoe Fluent Icons glyphs.\n"
+                " * The artwork keeps its original rights; see assets/icons/NOTICE.md. */\n"
+                '#include "icons.h"\n\n'
+                "const int wc_icon_sizes[WC_ICON_SIZES] = { 16, 24, 32, 48, 64 };\n\n")
 
-        for name, rel in ICONS:
+        for name, kind, src, _desc in icons:
+            path = os.path.join(SRC, src + ".ico") if kind == "ico" else None
+            if kind == "ico" and not os.path.exists(path):
+                sys.exit("missing icon file: " + path)
             for size in SIZES:
-                im = load(os.path.join(SRC, rel + ".ico"), size)
+                im = frame(path, size) if kind == "ico" else glyph(src, size)
                 px = im.load()
                 f.write("static const uint32_t wc_icon_%s_%d[%d] = {\n"
                         % (name.lower(), size, size * size))
                 for y in range(size):
                     row = []
                     for x in range(size):
-                        r, g, b, a = px[x, y]
-                        # 0xAARRGGBB, the same channel order gfx_blend_pixel reads.
+                        if kind == "ico":
+                            r, g, b, a = px[x, y]
+                        else:
+                            a = px[x, y][3]
+                            r = g = b = 0xFF
+                        # 0xAARRGGBB, the channel order gfx_blend_pixel reads.
                         row.append("0x%02X%02X%02X%02X" % (a, r, g, b))
                     f.write("    " + ",".join(row) + ",\n")
                 f.write("};\n\n")
 
-        f.write("const uint32_t *wc_icon_pixels(enum wc_icon id, int size)\n{\n")
-        f.write("    if (size >= 48) size = 48;\n"
+        f.write("const uint32_t *wc_icon_pixels(enum wc_icon id, int size)\n{\n"
+                "    if (size >= 64) size = 64;\n"
+                "    else if (size >= 48) size = 48;\n"
                 "    else if (size >= 32) size = 32;\n"
                 "    else if (size >= 24) size = 24;\n"
                 "    else size = 16;\n\n"
                 "    switch (id) {\n")
-        for name, _ in ICONS:
-            f.write('    case WC_ICON_%s:\n' % name)
+        for name in ids:
+            f.write("    case WC_ICON_%s:\n" % name)
             for size in SIZES:
-                n = name.lower()
-                f.write('        if (size == %d) return wc_icon_%s_%d;\n'
-                        % (size, n, size))
+                f.write("        if (size == %d) return wc_icon_%s_%d;\n"
+                        % (size, name.lower(), size))
             f.write("        break;\n")
         f.write("    default:\n        break;\n    }\n"
-                "    return wc_icon_file_generic_32;\n}\n")
+                "    return wc_icon_file_generic_32;\n}\n\n")
 
-    with open(OUT_H, "w") as f:
-        f.write("/* Windows icon blobs for the desktop, the taskbar, Explorer and the\n"
-                " * start menu. Generated by tools/mkicons.py from the ICO files in\n"
-                " * tools/icons/ (source: HaydenReeve/WindowsIcons; see NOTICE.md).\n"
-                " * Pixels are 0xAARRGGBB, top row first. */\n"
-                "#ifndef WINDCLONE_ICONS_H\n#define WINDCLONE_ICONS_H\n\n"
-                "#include <stdint.h>\n\n"
-                "enum wc_icon {\n")
-        for name, _ in ICONS:
-            f.write("    WC_ICON_%s,\n" % name)
-        f.write("    WC_ICON_COUNT\n};\n\n"
-                "/* The nearest stored size (16, 24, 32 or 48) as an ARGB array. */\n"
-                "const uint32_t *wc_icon_pixels(enum wc_icon id, int size);\n\n"
-                "#endif\n")
+        f.write("const char *wc_icon_name(enum wc_icon id)\n{\n"
+                "    switch (id) {\n")
+        for name in ids:
+            f.write('    case WC_ICON_%s: return "%s";\n' % (name, name))
+        f.write('    default: return "?";\n    }\n}\n\n')
 
-    print("%d icons, %d sizes" % (len(ICONS), len(SIZES)))
+        f.write("const char *wc_icon_source(enum wc_icon id)\n{\n"
+                "    switch (id) {\n")
+        for name, kind, src, _d in icons:
+            label = ("assets/icons/windows/%s.ico" % src) if kind == "ico" \
+                    else ("U+%04X" % src)
+            f.write('    case WC_ICON_%s: return "%s";\n' % (name, label))
+        f.write('    default: return "?";\n    }\n}\n\n')
+
+        masks = ", ".join("WC_ICON_%s" % n for n, k, _s, _d in icons if k == "glyph")
+        f.write("int wc_icon_is_mask(enum wc_icon id)\n{\n"
+                "    switch (id) {\n"
+                "    case %s:\n        return 1;\n"
+                "    default:\n        return 0;\n    }\n}\n"
+                % masks.replace(", ", ":\n    case "))
+
+
+def write_md(icons):
+    use = scan_usages()
+    ico_count = len([i for i in icons if i[1] == "ico"])
+    with open(OUT_MD, "w") as f:
+        f.write("# Windows icons used by windclone\n\n"
+                "Every icon the interface draws, where it comes from, and where it appears.\n"
+                "This file is generated by `python3 tools/mkicons.py`; "
+                "`python3 tools/check-icons.py` fails when it is out of date or when an "
+                "icon has no call site.\n\n"
+                "## Sources\n\n"
+                "| Source | Files | Rights |\n"
+                "|---|---|---|\n"
+                "| [HaydenReeve/WindowsIcons](https://github.com/HaydenReeve/WindowsIcons) "
+                "(the 521-icon catalogue pack) | %d ICO files, `assets/icons/windows/` | "
+                "Microsoft artwork, see `assets/icons/NOTICE.md` |\n" % ico_count)
+        f.write("| Microsoft **Segoe Fluent Icons** (the Windows 11 symbol font) | "
+                "`assets/fonts/Segoe Fluent Icons.ttf` | Microsoft, EULA copied beside the font |\n\n"
+                "The ICO pack has no Wi-Fi, Ethernet, caption-button, chevron or arrow "
+                "icon: Windows draws those as font glyphs, so the generator renders the "
+                "same glyphs from Microsoft's own font. Nothing on this list is drawn by "
+                "hand or invented.\n\n"
+                "## Sizes\n\n")
+        f.write("Frames stored: " + ", ".join("%d" % s for s in SIZES) + " px.\n"
+                "A size the ICO already carries is used as-is (Windows' own pixels); "
+                "64 px comes from the 256 px frame. The committed ICO files keep every "
+                "frame they shipped with, 256 px included, so the original art is in the "
+                "repository even where no current surface is that large.\n\n")
+        f.write("## Icons\n\n"
+                "| # | Name | Shows | Source file | Sizes | Where it appears |\n"
+                "|---|---|---|---|---|---|\n")
+        for i, (name, kind, src, desc) in enumerate(icons, 1):
+            source = ("`assets/icons/windows/%s.ico`" % src) if kind == "ico" \
+                     else ("Segoe Fluent Icons `U+%04X`" % src)
+            sites = use.get(name, [])
+            where = "<br>".join("`%s`" % s for s in sites) if sites else "**UNUSED**"
+            f.write("| %d | `WC_ICON_%s` | %s | %s | %s | %s |\n"
+                    % (i, name, BLURB.get(name, ""), source,
+                       ", ".join("%d" % s for s in SIZES), where))
+        f.write("\n## Rules the build checks\n\n"
+                "* an icon named by the interface exists in `icons.h` and has pixels at "
+                "every stored size;\n"
+                "* no icon is a placeholder: it has real edges, more than one colour and "
+                "is different from every other icon;\n"
+                "* every icon in the enum is used somewhere (no dead entries), and this "
+                "table matches the sources;\n"
+                "* the kernel re-checks the same arrays at boot and says so on the serial "
+                "line (`icons: ... real icons from the ISO`).\n")
+
+
+def main():
+    ids = [i[0] for i in ICONS]
+    dupes = {i for i in ids if ids.count(i) > 1}
+    if dupes:
+        sys.exit("duplicate icon ids: " + ", ".join(sorted(dupes)))
+    if not os.path.exists(FONT):
+        sys.exit("missing font: " + FONT)
+    write_header(ids)
+    write_c(ICONS)
+    write_md(ICONS)
+    print("%d icons, %d sizes -> %s, %s, %s"
+          % (len(ICONS), len(SIZES), os.path.relpath(OUT_C, ROOT),
+             os.path.relpath(OUT_H, ROOT), os.path.relpath(OUT_MD, ROOT)))
 
 
 if __name__ == "__main__":

@@ -37,12 +37,12 @@ static const struct {
     const char *label;
     enum wc_icon icon;
 } nav[] = {
-    { "Système",          WC_ICON_PC },
-    { "Personnalisation", WC_ICON_SETTINGS },
+    { "Système",          WC_ICON_SYSTEM },
+    { "Personnalisation", WC_ICON_PERSONALIZATION },
     { "Applications",     WC_ICON_STORE },
     { "Comptes",          WC_ICON_USER },
     { "Réseau",           WC_ICON_NETWORK },
-    { "Mises à jour",     WC_ICON_DOWNLOAD },
+    { "Mises à jour",     WC_ICON_UPDATE },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
@@ -234,7 +234,7 @@ static void page_network(int x, int y, int w, int h)
     (void)h;
     heading(x, y, "Réseau et Internet", "État de la connexion");
     card(x, y + 64, w, 150);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK, 48), 48, x + 22, y + 84);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 48), 48, x + 22, y + 84);
     gfx_text_ui_bold(x + 86, y + 88, "Connecté", C_INK_S);
     gfx_text_ui(x + 86, y + 110, "Ethernet - WindClone réseau", C_MUTED_S);
     gfx_text_ui(x + 86, y + 132, "10.0.2.15", C_MUTED_S);
@@ -279,7 +279,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
             gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, gfx_rgb(0xF0, 0xF0, 0xF0));
         }
         gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 28, ry + 9);
-        gfx_text_ui(x + 54, ry + 10, nav[i].label, C_INK_S);
+        gfx_text_ui_ellipsis(x + 54, ry + 10, nav[i].label, SIDE_W - 66, C_INK_S);
     }
 
     char ver[32];

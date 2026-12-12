@@ -234,7 +234,7 @@ Windows, l'illustration du fond d'écran et le nom Windows restent la propriét�
 de Microsoft et de leurs auteurs respectifs. Ils sont inclus comme références
 visuelles pour ce projet amateur non commercial et ne sont pas couverts par la
 licence MIT. La source et les attributions figurent dans
-`tools/icons/NOTICE.md` et dans les notes de version.
+`assets/icons/NOTICE.md` et dans les notes de version.
 
 Le bootloader Limine est récupéré depuis son projet d'origine et conserve sa
 propre licence.
