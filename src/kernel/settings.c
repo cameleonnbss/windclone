@@ -217,8 +217,16 @@ static void page_accounts(int x, int y, int w, int h)
     gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 32), 32, x + 32, y + 94);
     gfx_text_ui_bold(x + 92, y + 88, "Utilisateur", C_INK_S);
     gfx_text_ui(x + 92, y + 108, "Compte local", C_MUTED_S);
-    gfx_text_ui(x + 92, y + 128, "Aucun mot de passe", C_MUTED_S);
-    gfx_text_ui(x, y + 208, "Un seul compte est créé au démarrage.", C_MUTED_S);
+    gfx_text_ui(x + 92, y + 128,
+                desktop_account_has_password() ? "Mot de passe défini (session)" :
+                                                 "Aucun mot de passe", C_MUTED_S);
+    gfx_text_ui(x, y + 208,
+                desktop_account_azerty() ? "Clavier : Français (AZERTY)" :
+                                           "Clavier : English (QWERTY)", C_MUTED_S);
+    gfx_text_ui(x, y + 230,
+                "Compte et mot de passe vivent en RAM tant qu'aucun disque", C_MUTED_S);
+    gfx_text_ui(x, y + 248,
+                "persistant n'est branché : un redémarrage les oublie.", C_MUTED_S);
 }
 
 static void page_network(int x, int y, int w, int h)

@@ -8,19 +8,16 @@
  * what you get when those three are wired together: a window you can type into,
  * text that changes as you type, and a file that says the change really landed.
  *
- * Why it is not Notepad. A Windows-style editor needs a mouse-driven caret, a
- * selection, and an open dialog drawn as a second window — none of which a
- * ring-3 program here can ask for yet. What it does have is the whole of what a
- * text editor is made of: a buffer, a caret that moves in two dimensions,
- * insert and delete, a dirty flag, a save, and a file. The keys were the honest
- * limit for several releases: the PS/2 decoder put letters, punctuation, space,
- * Enter, Backspace, Tab and the Ctrl letters on the wire, and the arrow keys
- * were not among them, so movement used the Ctrl letters that named those
- * motions since the VT100 (B/F/P/N, A/E). v0.1.62 put the arrows on the wire as
- * ESC [ A/B/C/D (with Home, End and Delete beside them), and what this program
- * does with them is what it already did with the Ctrl letters: the sequence is
- * translated into the same motion code, so the editor needed no new behaviour,
- * only a second spelling of the behaviour it had.
+ * What it is now. A Windows-style editor needs a buffer, a caret that moves in
+ * two dimensions, insert and delete, a dirty flag, a save, and a file — and,
+ * since this release, an Open/Save As dialog with a full path, an encoding,
+ * and an overwrite question. The PS/2 decoder puts letters, punctuation, space,
+ * Enter, Backspace, Tab and the Ctrl letters on the wire; v0.1.62 added the
+ * arrows as ESC [ A/B/C/D (with Home, End and Delete beside them). This editor
+ * translates both spellings into the same motion codes, so the caret behaves
+ * the same whichever key the user reaches for. There is still no mouse-driven
+ * selection: the dialog is keyboard-driven because a program window has no hit
+ * test it can call. That limit is stated rather than hidden.
  *
  * How the screen is drawn. Every edit repaints the whole frame: one write()
  * starting with \f, of a title row, twelve body rows, a status row and a key
@@ -38,12 +35,13 @@
  * Those log lines are the observable contract: one syscall each, so a tick
  * cannot tear one across another process's output.
  *
- * What v0.1.23 joined: the two halves that used to live in separate programs.
- * Note had the buffer, the caret and the save; /bin/view had the classifier. A
- * file now reaches the editor under its own name — `note work.c` opens
- * /tmp/work.c, and the one dot a name may carry is what makes that possible —
- * the screen paints the same roles the viewer paints, out of the same table, and
- * Ctrl+S writes the bytes back.
+ * The editor now has what a person expects from Notepad rather than from a
+ * demo: a full path in the title, Ctrl+S to write it, Ctrl+Y for Save As with
+ * a real file dialog, Ctrl+O for Open, an overwrite question, and a visible
+ * encoding (UTF-8, UTF-16LE with BOM, or ANSI/Latin-1). A file can carry any
+ * extension; a bare name still means /tmp/<name>.txt, so `note demo` keeps its
+ * old meaning. The prefilled path in a dialog is selected: the first letter
+ * replaces it, and Backspace clears it.
  *
  * And with that came a hazard a note never had: holding less than the file
  * holds. A 512-byte buffer could not meet a big source file; a 2048-byte one
@@ -60,8 +58,10 @@
 
 #define NOTE_DIR         "/tmp/"
 #define NOTE_EXT         ".txt"
-#define NOTE_NAME_MAX    12             /* letters, digits or _, one dot        */
-#define NOTE_PATH_MAX    32
+#define NOTE_PATH_MAX    128            /* a full path, not a 12-byte nickname */
+#define NOTE_ENTRY_MAX   64             /* one getdirent name                   */
+#define NOTE_LIST_MAX    6              /* files the dialog can show at once    */
+#define NOTE_OUT_MAX     (NOTE_DOC_MAX * 2 + 4)
 /* One document, in RAM. 2048 because that is what /bin/view already holds, and
  * an editor whose buffer is smaller than its viewer is an editor that cannot
  * open the files it claims to edit. It is *not* the store's limit: TMPFS_FILE_MAX
@@ -99,6 +99,11 @@
 #define K_UP    16    /* Ctrl+P — one line up                */
 #define K_QUIT  17    /* Ctrl+Q — close the editor           */
 #define K_SAVE  19    /* Ctrl+S — write the document out     */
+#define K_OPEN  15    /* Ctrl+O — open a file                */
+#define K_SAVEAS 25   /* Ctrl+Y — save as (Ctrl+Shift+S reaches
+                       * the wire as Ctrl+S, so this editor has an
+                       * honest, reachable second spelling)  */
+#define K_ENC   20    /* Ctrl+T — cycle the write encoding   */
 
 /* One exit code per way this program can end, because the window outlives the
  * process and the "EXIT n" the compositor paints under the last frame is the
@@ -131,6 +136,31 @@ static char line[64];             /* one log line's worth */
 static char frame[NOTE_FRAME_MAX];
 static unsigned fn;
 static char probe[64];            /* the load() overflow read, see truncated */
+
+/* What a file is made of, and what the dialog is doing. The editor keeps its
+text in UTF-8 in RAM; the encoding is only the form it reads from and writes
+to the store. UTF-16LE is written with a BOM, as Notepad does; ANSI here means
+Latin-1, not a Windows code page, and every character it cannot hold is
+replaced with '?' and counted in the log instead of disappearing quietly. */
+enum { ENC_UTF8, ENC_UTF16LE, ENC_ANSI };
+enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_CONFIRM, DLG_DISCARD };
+
+static unsigned char raw[NOTE_DOC_MAX + 1];  /* bytes as the store returned them */
+static char outbuf[NOTE_OUT_MAX];            /* bytes as the store will receive them */
+static int enc;
+static int untitled;
+static int dlg_kind, dlg_sel, dlg_n, dlg_fresh;
+static char dlg_path[NOTE_PATH_MAX];
+static unsigned dlg_len;
+static char dlg_files[NOTE_LIST_MAX][NOTE_ENTRY_MAX];
+static char dlg_msg[64];
+static char pending_path[NOTE_PATH_MAX];
+static int pending_enc;
+static int last_lossy;
+
+static void draw_dialog(void);
+static const char *enc_name(int e);
+static void dialog_key(int ch, long pid);
 
 /* The extended-key parser's state, carried across read() calls: an arrow
  * arrives as ESC, '[', then a letter, and the kernel's rings can hand those
@@ -346,6 +376,11 @@ static void draw(void)
     unsigned i, shown, ln;
     int caret_shown;
 
+    if (dlg_kind != DLG_NONE) {
+        draw_dialog();
+        return;
+    }
+
     /* Repaint means re-decide. The document changed between one frame and the
      * next — that is the only reason an editor repaints — so the classes are
      * recomputed over the whole buffer here rather than kept from the open: a
@@ -368,6 +403,8 @@ static void draw(void)
     f_add(path);
     if (truncated)
         f_add(dirty ? "  (TRONQUE MODIFIE)" : "  (TRONQUE)");
+    else if (untitled && !dirty)
+        f_add("  (NOUVEAU)");
     else
         f_add(dirty ? "  (MODIFIE)" : "  (SAUVE)");
     f_end();
@@ -437,7 +474,8 @@ static void draw(void)
     f_end();
 
     f_begin();
-    f_add("CTRL+S ECRIRE  CTRL+Q QUITTER  CTRL+B/F/P/N DEPLACER");
+    f_add("S:ECRIRE Y:SOUS O:OUVRIR Q:QUITTER ");
+    f_add(enc_name(enc));
     f_end();
 
     wc_write(STDOUT_FILENO, frame, fn);
@@ -560,38 +598,188 @@ static void obey(int c)
  * archive is searched first, so nothing here could actually be fooled; a name
  * that cannot be a traversal is a name a person can read back, and this is the
  * program's own filter rather than the kernel's. */
-static int build_path(const char *name)
+/* Turn what a person typed into a path the VFS can open. A bare name is still
+a note in /tmp and still gets .txt when it has no extension, which is what the
+old editor did and what `note demo` promises. A name with a dot keeps its
+extension. Anything starting with '/' is a path, used exactly: `/tmp/a.md`
+stays `/tmp/a.md`, and `/src/hello.c` can be opened read-only. `..`, empty
+components and trailing slashes are refused rather than resolved cleverly:
+the flat store has no parent traversal, and pretending otherwise is how an
+editor writes outside the directory the user saw. */
+/* A path whose parent is a file is impossible, not a request to invent a
+ * directory. The store is flat, so this is the one check that catches a typed
+ * `/tmp/note.txt/other.md` before it becomes a name no Explorer can show. */
+static int parent_is_file(const char *p)
+{
+    int slash = -1, i;
+    char parent[NOTE_PATH_MAX];
+
+    for (i = 0; p[i] != '\0'; i++)
+        if (p[i] == '/')
+            slash = i;
+    if (slash <= 0)
+        return 0;
+    for (i = 0; i < slash - 1 && i < NOTE_PATH_MAX - 1; i++)
+        parent[i] = p[i + 1];       /* no leading slash in the store */
+    parent[i] = '\0';
+    if (parent[0] == '\0' || wc_streq(parent, "tmp"))
+        return 0;                   /* the virtual /tmp root */
+    for (uint64_t k = 0; ; k++) {
+        struct wc_dirent de;
+        if (wc_getdirent(k, &de) < 0)
+            break;
+        if (de.namelen == (uint64_t)wc_strlen(parent) &&
+            wc_streq(de.name, parent) && (de.flags & WC_ENTRY_DIR) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static int resolve_path(const char *name, char *out, int cap)
 {
     unsigned long l = wc_strlen(name);
-    unsigned n = 0;
-    int dots = 0;
+    int n = 0, has_slash = 0, has_dot = 0;
 
-    if (l == 0 || l > NOTE_NAME_MAX)
+    if (l == 0 || l >= (unsigned long)cap)
         return 0;
+    if (name[0] != '/') {
+        for (const char *p = NOTE_DIR; *p != '\0' && n < cap - 1; p++)
+            out[n++] = *p;
+        for (unsigned long i = 0; i < l; i++)
+            if (name[i] == '.')
+                has_dot = 1;
+    } else {
+        has_slash = 1;
+    }
 
-    for (const char *p = NOTE_DIR; *p != '\0'; p++)
-        path[n++] = *p;
     for (unsigned long i = 0; i < l; i++) {
         char c = name[i];
-        int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                 (c >= '0' && c <= '9') || c == '_';
-        if (c == '.') {
-            if (dots != 0 || i == 0 || i + 1 >= l)
-                return 0;             /* one dot, with a word either side */
-            dots = 1;
-            ok = 1;
-        }
-        if (!ok)
+        if ((unsigned char)c < 32 || c == 127 || c == '\\')
+            return 0;                 /* control bytes and Windows separators */
+        if (c == '/' && i > 0 && name[i - 1] == '/')
+            return 0;                 /* an empty component */
+        if (n >= cap - 1)
             return 0;
-        path[n++] = c;
+        out[n++] = c;
     }
-    if (dots == 0) {
-        for (const char *p = NOTE_EXT; *p != '\0'; p++)
-            path[n++] = *p;
+    if (n == 0 || out[n - 1] == '/')
+        return 0;
+
+    /* Reject a `.` or `..` component, at the start or after a slash. */
+    for (int i = 0; i < n; i++) {
+        if (out[i] != '.')
+            continue;
+        int start = (i == 0 || out[i - 1] == '/');
+        int dot2 = (i + 1 < n && out[i + 1] == '.');
+        int end1 = (i + 1 == n || out[i + 1] == '/');
+        int end2 = (i + 2 == n || out[i + 2] == '/');
+        if (start && (end1 || (dot2 && end2)))
+            return 0;
     }
-    if (n + 1 > NOTE_PATH_MAX)
-        return 0;                     /* unreachable with the caps above, stated */
-    path[n] = '\0';
+
+    if (!has_slash && !has_dot) {
+        for (const char *p = NOTE_EXT; *p != '\0' && n < cap - 1; p++)
+            out[n++] = *p;
+    }
+    out[n] = '\0';
+    return n < cap && !parent_is_file(out);
+}
+
+static int build_path(const char *name)
+{
+    return resolve_path(name, path, (int)sizeof path);
+}
+
+static const char *enc_name(int e)
+{
+    return e == ENC_UTF16LE ? "utf-16le" : e == ENC_ANSI ? "latin1" : "utf-8";
+}
+
+static const char *enc_label(int e)
+{
+    return e == ENC_UTF16LE ? "UTF-16 LE (BOM)" :
+           e == ENC_ANSI ? "ANSI (Latin-1)" : "UTF-8";
+}
+
+static int path_exists(const char *p)
+{
+    long fd = wc_open(p);
+    if (fd < 0)
+        return 0;
+    wc_close(fd);
+    return 1;
+}
+
+/* Append one Unicode scalar as UTF-8. The document is UTF-8 in RAM whatever
+ * the file encoding is, so both decoders below meet here. A buffer that fills
+ * stops the conversion; the caller has already marked the document truncated
+ * if that matters for a save. */
+static void put_utf8(char *dst, unsigned *n, unsigned cap, unsigned cp)
+{
+    if (cp < 0x80) {
+        if (*n < cap) dst[(*n)++] = (char)cp;
+    } else if (cp < 0x800) {
+        if (*n + 1 < cap) {
+            dst[(*n)++] = (char)(0xC0 | (cp >> 6));
+            dst[(*n)++] = (char)(0x80 | (cp & 0x3F));
+        }
+    } else if (cp < 0x10000) {
+        if (*n + 2 < cap) {
+            dst[(*n)++] = (char)(0xE0 | (cp >> 12));
+            dst[(*n)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            dst[(*n)++] = (char)(0x80 | (cp & 0x3F));
+        }
+    } else if (*n + 3 < cap) {
+        dst[(*n)++] = (char)(0xF0 | (cp >> 18));
+        dst[(*n)++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        dst[(*n)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        dst[(*n)++] = (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+/* Read one UTF-8 scalar, or -1 for malformed input. Used by the encoder and
+ * the validity test; keeping one implementation means a character that loaded
+ * as UTF-8 cannot fail to save as UTF-8 for a reason nobody can see. */
+static long get_utf8(const char *s, unsigned n, unsigned *used)
+{
+    unsigned char a = (unsigned char)s[0];
+
+    if (a < 0x80) { *used = 1; return a; }
+    if ((a & 0xE0) == 0xC0 && n >= 2 &&
+        ((unsigned char)s[1] & 0xC0) == 0x80) {
+        *used = 2;
+        return ((long)(a & 0x1F) << 6) | ((unsigned char)s[1] & 0x3F);
+    }
+    if ((a & 0xF0) == 0xE0 && n >= 3 &&
+        ((unsigned char)s[1] & 0xC0) == 0x80 &&
+        ((unsigned char)s[2] & 0xC0) == 0x80) {
+        *used = 3;
+        return ((long)(a & 0x0F) << 12) |
+               ((long)((unsigned char)s[1] & 0x3F) << 6) |
+               ((unsigned char)s[2] & 0x3F);
+    }
+    if ((a & 0xF8) == 0xF0 && n >= 4 &&
+        ((unsigned char)s[1] & 0xC0) == 0x80 &&
+        ((unsigned char)s[2] & 0xC0) == 0x80 &&
+        ((unsigned char)s[3] & 0xC0) == 0x80) {
+        *used = 4;
+        return ((long)(a & 0x07) << 18) |
+               ((long)((unsigned char)s[1] & 0x3F) << 12) |
+               ((long)((unsigned char)s[2] & 0x3F) << 6) |
+               ((unsigned char)s[3] & 0x3F);
+    }
+    return -1;
+}
+
+static int valid_utf8(const unsigned char *s, unsigned n)
+{
+    for (unsigned i = 0; i < n; ) {
+        unsigned used;
+        long cp = get_utf8((const char *)s + i, n - i, &used);
+        if (cp < 0)
+            return 0;
+        i += used;
+    }
     return 1;
 }
 
@@ -614,9 +802,99 @@ static int name_is_source(void)
 /* Read the whole file into the document. Returns 0 when the editor should open
  * (empty or full) and 1 when the store answered something that is not "no such
  * file". */
+static void reset_doc(void)
+{
+    dlen = dpos = dtop = 0;
+    dirty = truncated = 0;
+    last_lossy = 0;
+    enc = ENC_UTF8;
+    doc[0] = '\0';
+}
+
+/* Is this a UTF-16LE stream with no BOM? A Windows editor can write one, and
+ * treating its zero high bytes as real text would show a NUL between every
+ * letter. The test is deliberately conservative: every high byte must be
+ * zero, which is true of Latin text and false of a normal ASCII file. */
+static int looks_utf16le(unsigned n)
+{
+    if (n < 4 || (n & 1))
+        return 0;
+    for (unsigned i = 1; i < n; i += 2)
+        if (raw[i] != 0)
+            return 0;
+    return 1;
+}
+
+/* Convert the bytes in raw[] into the editor's UTF-8 document. Returns the
+ * number of characters that could not be represented (a broken sequence or a
+ * NUL in Latin-1), which is a number the log can show instead of a silent
+ * replacement. */
+static unsigned decode_raw(unsigned rawlen)
+{
+    unsigned out = 0, lossy = 0;
+
+    if (rawlen >= 2 && raw[0] == 0xFF && raw[1] == 0xFE) {
+        enc = ENC_UTF16LE;
+        for (unsigned i = 2; i + 1 < rawlen; i += 2) {
+            unsigned cp = (unsigned)raw[i] | ((unsigned)raw[i + 1] << 8);
+            if (cp >= 0xD800 && cp <= 0xDBFF && i + 3 < rawlen) {
+                unsigned lo = (unsigned)raw[i + 2] |
+                              ((unsigned)raw[i + 3] << 8);
+                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    i += 2;
+                } else {
+                    cp = '?';
+                    lossy++;
+                }
+            } else if (cp >= 0xD800 && cp <= 0xDFFF) {
+                cp = '?';
+                lossy++;
+            }
+            put_utf8(doc, &out, NOTE_DOC_MAX - 1, cp);
+        }
+    } else if (rawlen >= 3 && raw[0] == 0xEF && raw[1] == 0xBB &&
+               raw[2] == 0xBF) {
+        enc = ENC_UTF8;
+        for (unsigned i = 3; i < rawlen && out < NOTE_DOC_MAX - 1; i++)
+            doc[out++] = (char)raw[i];
+        if (!valid_utf8((const unsigned char *)doc, out))
+            lossy++;
+    } else if (looks_utf16le(rawlen)) {
+        enc = ENC_UTF16LE;
+        for (unsigned i = 0; i + 1 < rawlen; i += 2)
+            put_utf8(doc, &out, NOTE_DOC_MAX - 1,
+                     (unsigned)raw[i] | ((unsigned)raw[i + 1] << 8));
+    } else if (valid_utf8(raw, rawlen)) {
+        enc = ENC_UTF8;
+        for (unsigned i = 0; i < rawlen && out < NOTE_DOC_MAX - 1; i++)
+            doc[out++] = (char)raw[i];
+    } else {
+        /* The bytes are not valid UTF-8. Latin-1 is the only other encoding
+         * this editor can name honestly, and every byte maps to one scalar, so
+         * opening the file and saving it back as ANSI preserves it. */
+        enc = ENC_ANSI;
+        for (unsigned i = 0; i < rawlen; i++) {
+            unsigned cp = raw[i];
+            if (cp == 0)
+                { cp = '?'; lossy++; }
+            put_utf8(doc, &out, NOTE_DOC_MAX - 1, cp);
+        }
+    }
+    dlen = out;
+    doc[dlen] = '\0';
+    return lossy;
+}
+
+/* Read a file into the document. Returns 0 when the editor should open (empty
+ * or full) and 1 when the store answered something that is not "no such file". */
 static int load(long pid)
 {
-    long fd = wc_open(path);
+    long fd;
+    unsigned rawlen = 0;
+    unsigned long extra = 0;
+
+    fd = wc_open(path);
 
     /* WC_* macros are already negative (wcabi.h), so the number the kernel
      * hands back for "no such file" is WC_ENOENT itself and not its negation —
@@ -638,11 +916,11 @@ static int load(long pid)
         return 1;
     }
 
-    while (dlen + 1 < NOTE_DOC_MAX) {
-        long got = wc_read(fd, doc + dlen, NOTE_DOC_MAX - 1 - dlen);
+    while (rawlen + 1 < NOTE_DOC_MAX) {
+        long got = wc_read(fd, raw + rawlen, NOTE_DOC_MAX - 1 - rawlen);
         if (got <= 0)
             break;
-        dlen += (unsigned)got;
+        rawlen += (unsigned)got;
     }
 
     /* A buffer that filled up is not a file that ended. Read on and count what
@@ -650,8 +928,7 @@ static int load(long pid)
      * the difference between an editor and a lie, and it is the second number
      * that makes the refusal in save_file() mean something to whoever reads
      * this log afterwards. */
-    unsigned long extra = 0;
-    if (dlen + 1 >= NOTE_DOC_MAX) {
+    if (rawlen + 1 >= NOTE_DOC_MAX) {
         long more;
 
         while ((more = wc_read(fd, probe, sizeof probe)) > 0)
@@ -666,14 +943,25 @@ static int load(long pid)
             return 1;
         }
     }
-    doc[dlen] = '\0';
     wc_close(fd);
+    last_lossy = (int)decode_raw(rawlen);
 
     {
         unsigned n = wc_app_str(line, 0, "note: loaded ");
         n = wc_app_dec(line, n, dlen);
         n = wc_app_str(line, n, " bytes from ");
         n = wc_app_str(line, n, path);
+        say_pid(n, pid);
+    }
+    {
+        unsigned n = wc_app_str(line, 0, "note: encoding ");
+        n = wc_app_str(line, n, enc_name(enc));
+        say_pid(n, pid);
+    }
+    if (last_lossy > 0) {
+        unsigned n = wc_app_str(line, 0, "note: lossy ");
+        n = wc_app_dec(line, n, (unsigned long)last_lossy);
+        n = wc_app_str(line, n, " characters on load");
         say_pid(n, pid);
     }
     if (extra > 0) {
@@ -698,11 +986,68 @@ static int load(long pid)
     return 0;
 }
 
-static int save_file(long pid)
+/* Encode the UTF-8 document into the file's bytes. This is the only place a
+ * character can be lost, so it returns the count: ANSI is Latin-1 and writes
+ * '?' for anything above U+00FF; UTF-16LE writes a BOM and real surrogate
+ * pairs. A buffer that overflows stops; the caller refuses the save rather
+ * than writing a prefix, because half a document is not a saved document. */
+static unsigned encode_doc(int e, int *lossy)
+{
+    unsigned n = 0;
+
+    if (e == ENC_UTF16LE) {
+        outbuf[n++] = (char)0xFF;
+        outbuf[n++] = (char)0xFE;
+    }
+    for (unsigned i = 0; i < dlen; ) {
+        unsigned used = 0;
+        long cp = get_utf8(doc + i, dlen - i, &used);
+
+        if (cp < 0) {
+            cp = '?';
+            used = 1;
+            (*lossy)++;
+        }
+        if (e == ENC_UTF8) {
+            if (n + used > NOTE_OUT_MAX)
+                return NOTE_OUT_MAX + 1;
+            for (unsigned k = 0; k < used; k++)
+                outbuf[n++] = doc[i + k];
+        } else if (e == ENC_ANSI) {
+            if (cp > 0xFF) {
+                cp = '?';
+                (*lossy)++;
+            }
+            if (n + 1 > NOTE_OUT_MAX)
+                return NOTE_OUT_MAX + 1;
+            outbuf[n++] = (char)cp;
+        } else {
+            if (cp > 0xFFFF) {
+                unsigned v = (unsigned)cp - 0x10000;
+                if (n + 4 > NOTE_OUT_MAX)
+                    return NOTE_OUT_MAX + 1;
+                outbuf[n++] = (char)(0xD8 | (v >> 18));
+                outbuf[n++] = (char)((v >> 10) & 0xFF);
+                outbuf[n++] = (char)(0xDC | ((v >> 8) & 0x03));
+                outbuf[n++] = (char)(v & 0xFF);
+            } else {
+                if (n + 2 > NOTE_OUT_MAX)
+                    return NOTE_OUT_MAX + 1;
+                outbuf[n++] = (char)((unsigned)cp & 0xFF);
+                outbuf[n++] = (char)(((unsigned)cp >> 8) & 0xFF);
+            }
+        }
+        i += used;
+    }
+    return n;
+}
+
+static int save_to(long pid, const char *target, int use_enc)
 {
     long fd;
     long wrote;
-    unsigned n;
+    unsigned n, olen;
+    int lossy = 0;
 
     /* The one thing an editor must never do. Half a file written back over a
      * whole one is not a save with a bug in it, it is a deletion wearing the
@@ -717,35 +1062,58 @@ static int save_file(long pid)
         return 0;
     }
 
-    fd = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    olen = encode_doc(use_enc, &lossy);
+    if (olen > 4096 || olen > NOTE_OUT_MAX) {
+        n = wc_app_str(line, 0, "note: encoding too large to save");
+        say_pid(n, pid);
+        return 1;
+    }
+    if (lossy > 0) {
+        n = wc_app_str(line, 0, "note: lossy ");
+        n = wc_app_dec(line, n, (unsigned long)lossy);
+        n = wc_app_str(line, n, " characters on save");
+        say_pid(n, pid);
+    }
 
+    fd = wc_open_flags(target, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) {
         n = wc_app_str(line, 0, "note: open to write failed on ");
-        n = wc_app_str(line, n, path);
+        n = wc_app_str(line, n, target);
         n = wc_app_str(line, n, ", error ");
         n = wc_app_signed(line, n, fd);
         say_pid(n, pid);
         return 1;
     }
 
-    wrote = wc_write(fd, doc, dlen);
+    wrote = wc_write(fd, outbuf, olen);
     wc_close(fd);
 
-    if (wrote != (long)dlen) {
+    if (wrote != (long)olen) {
         n = wc_app_str(line, 0, "note: wrote ");
         n = wc_app_dec(line, n, (unsigned long)(wrote < 0 ? 0 : wrote));
         n = wc_app_str(line, n, " of ");
-        n = wc_app_dec(line, n, dlen);
+        n = wc_app_dec(line, n, olen);
         n = wc_app_str(line, n, " bytes");
         say_pid(n, pid);
         return 1;
     }
 
+    /* The title follows the file that was really written, even after Save As. */
+    {
+        int i = 0;
+        while (target[i] != '\0' && i < NOTE_PATH_MAX - 1) {
+            path[i] = target[i];
+            i++;
+        }
+        path[i] = '\0';
+    }
+    enc = use_enc;
+    untitled = 0;
     dirty = 0;
     /* The count here is what the store reported back rather than what the
      * program holds, so "saved" is the file's word and not the program's hope. */
     n = wc_app_str(line, 0, "note: saved ");
-    n = wc_app_dec(line, n, dlen);
+    n = wc_app_dec(line, n, olen);
     n = wc_app_str(line, n, " bytes to ");
     n = wc_app_str(line, n, path);
     say_pid(n, pid);
@@ -760,23 +1128,359 @@ static int save_file(long pid)
     return 0;
 }
 
+static int save_file(long pid)
+{
+    return save_to(pid, path, enc);
+}
+
+/* --- the file dialog --------------------------------------------------
+ * A real second screen in the same window, not a prompt printed over the
+text: it lists /tmp, takes a full path, shows the encoding it will write, and
+*asks before replacing a file. It is keyboard-driven because a program window
+has no mouse hit test it can call; every key it uses is one the decoder sends. */
+static void copy_text(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    while (src[i] != '\0' && i < cap - 1) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static void msg_set(const char *s)
+{
+    copy_text(dlg_msg, (int)sizeof dlg_msg, s);
+}
+
+static void dialog_collect(void)
+{
+    dlg_n = 0;
+    for (uint64_t i = 0; ; i++) {
+        struct wc_dirent de;
+        const char *name;
+        int nested = 0;
+
+        if (wc_getdirent(i, &de) < 0)
+            break;
+        if (de.namelen < 5 || de.name[0] != 't' || de.name[1] != 'm' ||
+            de.name[2] != 'p' || de.name[3] != '/')
+            continue;
+        if ((de.flags & WC_ENTRY_DIR) != 0)
+            continue;
+        name = de.name + 4;
+        for (const char *p = name; *p != '\0'; p++)
+            if (*p == '/')
+                { nested = 1; break; }
+        if (nested || dlg_n >= NOTE_LIST_MAX)
+            continue;
+        {
+            int k = 0;
+            while (name[k] != '\0' && k < NOTE_ENTRY_MAX - 1) {
+                dlg_files[dlg_n][k] = name[k];
+                k++;
+            }
+            dlg_files[dlg_n][k] = '\0';
+            dlg_n++;
+        }
+    }
+}
+
+static void dialog_open(int kind, long pid)
+{
+    dlg_kind = kind;
+    dlg_sel = 0;
+    dlg_fresh = 1;                 /* the prefilled path is a selection: a
+                                    * letter replaces it, as Save As does */
+    dlg_msg[0] = '\0';
+    dialog_collect();
+    if (kind == DLG_SAVEAS) {
+        copy_text(dlg_path, (int)sizeof dlg_path,
+                  untitled ? "/tmp/sans_titre.txt" : path);
+        dlg_len = (unsigned)wc_strlen(dlg_path);
+        say_pid(wc_app_str(line, 0, "note: save as dialog"), pid);
+    } else {
+        copy_text(dlg_path, (int)sizeof dlg_path, path);
+        dlg_len = (unsigned)wc_strlen(dlg_path);
+        say_pid(wc_app_str(line, 0, "note: open dialog"), pid);
+    }
+}
+
+static void dialog_close(void)
+{
+    dlg_kind = DLG_NONE;
+    dlg_msg[0] = '\0';
+}
+
+static void dialog_open_file(long pid)
+{
+    char target[NOTE_PATH_MAX];
+
+    if (!resolve_path(dlg_path, target, (int)sizeof target)) {
+        msg_set("Chemin invalide");
+        return;
+    }
+    if (!path_exists(target)) {
+        msg_set("Fichier introuvable");
+        say_pid(wc_app_str(line, 0, "note: open missing"), pid);
+        return;
+    }
+    if (dirty) {
+        copy_text(pending_path, (int)sizeof pending_path, target);
+        dlg_kind = DLG_DISCARD;
+        say_pid(wc_app_str(line, 0, "note: discard confirm"), pid);
+        return;
+    }
+    char old_path[NOTE_PATH_MAX];
+    copy_text(old_path, (int)sizeof old_path, path);
+    copy_text(path, (int)sizeof path, target);
+    reset_doc();
+    colour = name_is_source();
+    if (load(pid) != 0) {
+        copy_text(path, (int)sizeof path, old_path);
+        colour = name_is_source();
+        msg_set("Ouverture impossible");
+        return;
+    }
+    dialog_close();
+}
+
+static void dialog_commit(long pid)
+{
+    char target[NOTE_PATH_MAX];
+
+    if (!resolve_path(dlg_path, target, (int)sizeof target)) {
+        msg_set("Chemin invalide");
+        say_pid(wc_app_str(line, 0, "note: invalid path"), pid);
+        return;
+    }
+
+    if (dlg_kind == DLG_OPEN) {
+        dialog_open_file(pid);
+        return;
+    }
+
+    if (path_exists(target) && wc_streq(target, path) == 0) {
+        copy_text(pending_path, (int)sizeof pending_path, target);
+        pending_enc = enc;
+        dlg_kind = DLG_CONFIRM;
+        say_pid(wc_app_str(line, 0, "note: overwrite confirm"), pid);
+        return;
+    }
+
+    if (save_to(pid, target, enc) != 0) {
+        msg_set("Enregistrement impossible");
+        return;
+    }
+    dialog_close();
+}
+
+static void dialog_key(int ch, long pid)
+{
+    if (dlg_kind == DLG_CONFIRM || dlg_kind == DLG_DISCARD) {
+        if (ch == '\n' || ch == 'y' || ch == 'Y') {
+            if (dlg_kind == DLG_CONFIRM) {
+                if (save_to(pid, pending_path, pending_enc) == 0)
+                    dialog_close();
+                else
+                    dlg_kind = DLG_SAVEAS;
+            } else {
+                copy_text(path, (int)sizeof path, pending_path);
+                reset_doc();
+                colour = name_is_source();
+                if (load(pid) == 0)
+                    dialog_close();
+                else
+                    dlg_kind = DLG_OPEN;
+            }
+            return;
+        }
+        if (ch == 27 || ch == 'n' || ch == 'N') {
+            dlg_kind = dlg_kind == DLG_DISCARD ? DLG_OPEN : DLG_SAVEAS;
+            dlg_msg[0] = '\0';
+            say_pid(wc_app_str(line, 0, "note: overwrite cancelled"), pid);
+            return;
+        }
+        return;
+    }
+
+    if (ch == 27) {
+        dialog_close();
+        say_pid(wc_app_str(line, 0, "note: dialog cancelled"), pid);
+        return;
+    }
+    if (ch == '\t' && dlg_kind == DLG_SAVEAS) {
+        enc = (enc + 1) % 3;
+        dlg_msg[0] = '\0';
+        {
+            unsigned n = wc_app_str(line, 0, "note: encoding ");
+            n = wc_app_str(line, n, enc_name(enc));
+            say_pid(n, pid);
+        }
+        return;
+    }
+    if (ch == '\n') {
+        dialog_commit(pid);
+        return;
+    }
+    if (ch == K_UP || ch == K_DOWN) {
+        if (dlg_n > 0) {
+            if (ch == K_UP)
+                dlg_sel = dlg_sel > 0 ? dlg_sel - 1 : dlg_n - 1;
+            else
+                dlg_sel = dlg_sel + 1 < dlg_n ? dlg_sel + 1 : 0;
+            {
+                int i = 0;
+                for (const char *p = "/tmp/"; *p; p++)
+                    dlg_path[i++] = *p;
+                for (const char *p = dlg_files[dlg_sel]; *p && i < NOTE_PATH_MAX - 1; p++)
+                    dlg_path[i++] = *p;
+                dlg_path[i] = '\0';
+                dlg_len = (unsigned)i;
+                dlg_fresh = 0;
+            }
+        }
+        return;
+    }
+    if (ch == '\b') {
+        if (dlg_fresh) {
+            dlg_len = 0;
+            dlg_path[0] = '\0';
+            dlg_fresh = 0;
+        } else if (dlg_len > 0) {
+            dlg_path[--dlg_len] = '\0';
+        }
+        dlg_msg[0] = '\0';
+        return;
+    }
+    if (ch >= 32 && ch < 127 && dlg_len < NOTE_PATH_MAX - 1) {
+        if (dlg_fresh) {
+            dlg_len = 0;
+            dlg_path[0] = '\0';
+            dlg_fresh = 0;
+        }
+        dlg_path[dlg_len++] = (char)ch;
+        dlg_path[dlg_len] = '\0';
+        dlg_msg[0] = '\0';
+    }
+}
+
+static void dialog_row_path(void)
+{
+    unsigned start = 0;
+
+    f_begin();
+    f_add("> ");
+    if (dlg_len > 49) {
+        f_add("...");
+        start = dlg_len - 46;
+    }
+    for (unsigned i = start; i < dlg_len; i++)
+        f_addc(dlg_path[i]);
+    f_addc('|');
+    f_end();
+}
+
+static void draw_dialog(void)
+{
+    fn = 0;
+    f_addc('\f');
+
+    f_begin();
+    f_add(dlg_kind == DLG_OPEN ? "NOTEPAD - OUVRIR" :
+          dlg_kind == DLG_SAVEAS ? "NOTEPAD - ENREGISTRER SOUS" :
+          dlg_kind == DLG_DISCARD ? "NOTEPAD - MODIFICATIONS" :
+          "NOTEPAD - CONFIRMER");
+    f_end();
+    f_begin();
+    f_end();
+
+    if (dlg_kind == DLG_CONFIRM || dlg_kind == DLG_DISCARD) {
+        f_begin();
+        f_add(dlg_kind == DLG_CONFIRM ? "CE FICHIER EXISTE DEJA :" :
+              "MODIFICATIONS NON ENREGISTREES :");
+        f_end();
+        f_begin();
+        f_add(dlg_kind == DLG_CONFIRM ? pending_path : "Ouvrir un autre fichier ?");
+        f_end();
+        f_begin();
+        f_end();
+        f_begin();
+        f_add(dlg_kind == DLG_CONFIRM ? "LE REMPLACER ?" : "CONTINUER SANS ENREGISTRER ?");
+        f_end();
+        f_begin();
+        f_end();
+        f_begin();
+        f_add("ENTREE OU Y : OUI    ECHAP OU N : NON");
+        f_end();
+        for (int r = 8; r < NOTE_ROWS; r++) {
+            f_begin();
+            f_end();
+        }
+        wc_write(STDOUT_FILENO, frame, fn);
+        return;
+    }
+
+    f_begin();
+    f_add("CHEMIN COMPLET - ENTREE POUR VALIDER");
+    f_end();
+    dialog_row_path();
+    f_begin();
+    f_add("ENCODAGE : ");
+    f_add(enc_label(enc));
+    if (dlg_kind == DLG_SAVEAS)
+        f_add("   TAB CHANGER");
+    f_end();
+    f_begin();
+    f_end();
+    f_begin();
+    f_add("FICHIERS DE /TMP");
+    f_end();
+
+    for (int i = 0; i < NOTE_LIST_MAX; i++) {
+        f_begin();
+        if (i < dlg_n) {
+            f_addc(i == dlg_sel ? '>' : ' ');
+            f_addc(' ');
+            f_add(dlg_files[i]);
+        }
+        f_end();
+    }
+    f_begin();
+    f_end();
+    f_begin();
+    f_add(dlg_msg[0] ? dlg_msg : "ENTREE VALIDER   ECHAP ANNULER");
+    f_end();
+    f_begin();
+    f_end();
+    f_begin();
+    f_add("CTRL+S ECRIRE  CTRL+Y SOUS  CTRL+O OUVRIR  CTRL+Q");
+    f_end();
+    wc_write(STDOUT_FILENO, frame, fn);
+}
+
 void _start(int argc, char **argv)
 {
     long me = wc_getpid();
-    const char *name;
     int quit;
 
-    name = argc >= 2 ? argv[1] : "note";
-    if (!build_path(name)) {
-        unsigned n = wc_app_str(line, 0, "note: bad name ");
-        n = wc_app_bytes(line, n, name, wc_strnlen(name, 20));
-        say_len(n);
-        say("note: a name is letters digits or _ with one dot, up to 12");
-        wc_exit(NOTE_EXIT_USAGE);
+    reset_doc();
+    if (argc >= 2) {
+        if (!build_path(argv[1])) {
+            unsigned n = wc_app_str(line, 0, "note: bad path ");
+            n = wc_app_bytes(line, n, argv[1], wc_strnlen(argv[1], 32));
+            say_len(n);
+            say("note: use a name or an absolute path");
+            wc_exit(NOTE_EXIT_USAGE);
+        }
+        untitled = 0;
+    } else {
+        copy_text(path, (int)sizeof path, "/tmp/sans_titre.txt");
+        untitled = 1;
     }
     colour = name_is_source();
 
-    if (load(me) != 0)
+    if (argc >= 2 && load(me) != 0)
         wc_exit(NOTE_EXIT_USAGE);
 
     reveal_caret();
@@ -820,11 +1524,20 @@ void _start(int argc, char **argv)
         for (long i = 0; i < got; i++) {
             int c = (unsigned char)chunk[i];
 
+            /* In a dialog ESC means cancel immediately. While editing it is the
+             * first byte of an arrow sequence and must be collected. */
+            if (dlg_kind != DLG_NONE && c == 0x1b) {
+                esc_state = 0;
+                dialog_key(27, me);
+                continue;
+            }
+
             /* The arrows, spelled the way keyboard.c's kb_extended() spells
              * them. Nothing between the ESC and its final letter is ever typed
              * into the document: a sequence is either completed or spent. */
             if (esc_state != 0) {
                 int state = esc_state;
+                int key = 0;
 
                 esc_state = 0;
                 if (state == 1) {
@@ -834,22 +1547,32 @@ void _start(int argc, char **argv)
                 }
                 if (state == 2) {
                     switch (c) {
-                    case 'A': obey(K_UP); break;
-                    case 'B': obey(K_DOWN); break;
-                    case 'C': obey(K_RIGHT); break;
-                    case 'D': obey(K_LEFT); break;
-                    case 'H': obey(K_HOME); break;
-                    case 'F': obey(K_END); break;
+                    case 'A': key = K_UP; break;
+                    case 'B': key = K_DOWN; break;
+                    case 'C': key = K_RIGHT; break;
+                    case 'D': key = K_LEFT; break;
+                    case 'H': key = K_HOME; break;
+                    case 'F': key = K_END; break;
                     case '3': esc_state = 3; break;
                     case '5':
                     case '6': esc_state = 4; break;
                     default: break;
                     }
+                    if (key != 0) {
+                        if (dlg_kind != DLG_NONE)
+                            dialog_key(key, me);
+                        else
+                            obey(key);
+                    }
                     continue;
                 }
                 if (state == 3) {
-                    if (c == '~')
-                        obey(K_DEL);
+                    if (c == '~') {
+                        if (dlg_kind != DLG_NONE)
+                            dialog_key(K_DEL, me);
+                        else
+                            obey(K_DEL);
+                    }
                     continue;
                 }
                 continue;         /* state 4: Page Up/Down, nowhere to go here */
@@ -859,9 +1582,38 @@ void _start(int argc, char **argv)
                 continue;
             }
 
+            if (dlg_kind != DLG_NONE) {
+                if (c == K_QUIT) {
+                    quit = 1;
+                    break;
+                }
+                if (c != K_SAVE)
+                    dialog_key(c, me);
+                continue;
+            }
+
             if (c == K_SAVE) {
-                if (save_file(me) != 0)
+                if (untitled)
+                    dialog_open(DLG_SAVEAS, me);
+                else if (save_file(me) != 0)
                     wc_exit(NOTE_EXIT_SAVE);
+                continue;
+            }
+            if (c == K_SAVEAS) {
+                dialog_open(DLG_SAVEAS, me);
+                continue;
+            }
+            if (c == K_OPEN) {
+                dialog_open(DLG_OPEN, me);
+                continue;
+            }
+            if (c == K_ENC) {
+                enc = (enc + 1) % 3;
+                {
+                    unsigned n = wc_app_str(line, 0, "note: encoding ");
+                    n = wc_app_str(line, n, enc_name(enc));
+                    say_pid(n, me);
+                }
                 continue;
             }
             if (c == K_QUIT) {

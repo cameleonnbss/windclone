@@ -42,7 +42,7 @@
 /* The store's own ceiling, mirrored here the way the tests mirror the kernel's
  * constants: if tmpfs ever grows, a copier that refuses a bigger file is a bug
  * the build is expected to notice and not one left for a user to find. */
-#define COPY_MAX        4096
+#define COPY_MAX        16384
 #define COPY_PATH_MAX   40
 #define COPY_CHUNK      512
 

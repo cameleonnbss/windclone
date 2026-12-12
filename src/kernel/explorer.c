@@ -57,6 +57,27 @@ static char ex_status[72] = "Prêt";
 static uint64_t ex_click_tick;
 static int  ex_click_row = -1;
 
+/* Address bar: editable, with Windows-style paths (C:\...). */
+static int  ex_addr_edit;
+static char ex_addr[128];
+static int  ex_addr_len;
+static int  ex_addr_fresh;   /* the current path is selected: typing replaces it */
+
+/* Drag and drop. A press on a row arms a drag; six pixels of motion make it
+ * live; the release decides where it lands. */
+static int  ex_drag_armed, ex_dragging;
+static int  ex_drag_dx, ex_drag_dy;
+static char ex_drag_src[96];
+
+/* Geometry the frame last used, for a release that arrives outside a click. */
+static int  ex_win_x, ex_win_y, ex_win_w, ex_win_h;
+static int  ex_list_y, ex_vis;
+
+#define EX_TRASH_X 28
+#define EX_TRASH_Y 268
+#define EX_OUTLINE_W 52
+#define EX_OUTLINE_H 74
+
 /* The name dialog. One field, two verbs, and the keyboard while it is up. */
 static int  ex_dlg;             /* 0 none, 1 new folder, 2 rename */
 static char ex_input[52];
@@ -100,6 +121,87 @@ static int ex_ends_with(const char *s, const char *suffix)
         if (s[n - m + i] != suffix[i])
             return 0;
     return 1;
+}
+
+static int ex_ci_prefix(const char *s, const char *p)
+{
+    while (*p != '\0') {
+        char a = *s++, b = *p++;
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b)
+            return 0;
+    }
+    return 1;
+}
+
+/* Windows-style names for the flat store's top-level folders. */
+static const struct ex_alias {
+    const char *flat;
+    const char *win;
+} ex_aliases[] = {
+    { "docs",      "Utilisateurs/Utilisateur/Documents" },
+    { "tmp",       "Utilisateurs/Utilisateur/Telechargements" },
+    { "src",       "Utilisateurs/Utilisateur/Images" },
+    { "bin",       "Program Files" },
+    { "etc",       "Windows/System32" },
+    { "Corbeille", "$Recycle.Bin" },
+};
+#define EX_ALIAS_N ((int)(sizeof ex_aliases / sizeof ex_aliases[0]))
+
+static void ex_display_path(const char *path, char *out, int cap)
+{
+    int o = 0;
+    const char *tail = path;
+    out[o++] = 'C'; out[o++] = ':'; out[o++] = '\\';
+    for (int i = 0; i < EX_ALIAS_N; i++) {
+        int l = ex_len(ex_aliases[i].flat);
+        if (ex_ci_prefix(path, ex_aliases[i].flat) &&
+            (path[l] == '\0' || path[l] == '/')) {
+            tail = path + l;
+            for (const char *p = ex_aliases[i].win; *p && o < cap - 1; p++)
+                out[o++] = (*p == '/') ? '\\' : *p;
+            break;
+        }
+    }
+    if (tail != path) {
+        while (*tail == '/') tail++;
+        if (*tail != '\0' && o < cap - 1) out[o++] = '\\';
+    }
+    for (; *tail != '\0' && o < cap - 1; tail++)
+        out[o++] = (*tail == '/') ? '\\' : *tail;
+    out[o] = '\0';
+}
+
+/* Turn a typed Windows path into the flat store's spelling. Returns 0, or
+ * -WC_ENOENT when the text names nothing this store knows. */
+static int ex_parse_path(const char *in, char *out, int cap)
+{
+    char norm[128];
+    int n = 0;
+    while (*in == ' ') in++;
+    if ((in[0] == 'C' || in[0] == 'c') && in[1] == ':')
+        in += 2;
+    while (*in == '\\' || *in == '/') in++;
+    for (; *in != '\0' && n < (int)sizeof norm - 1; in++)
+        norm[n++] = (*in == '\\') ? '/' : *in;
+    norm[n] = '\0';
+    if (n == 0) {
+        out[0] = '\0';
+        return 0;
+    }
+
+    for (int i = 0; i < EX_ALIAS_N; i++) {
+        int l = ex_len(ex_aliases[i].win);
+        if (ex_ci_prefix(norm, ex_aliases[i].win) &&
+            (norm[l] == '\0' || norm[l] == '/')) {
+            ex_copy(out, cap, ex_aliases[i].flat);
+            ex_copy(out + ex_len(out), cap - ex_len(out) - 1, norm + l);
+            return 0;
+        }
+    }
+    ex_copy(out, cap, norm);
+    return 0;
 }
 
 static const char *ex_base(const char *full)
@@ -211,12 +313,33 @@ static void ex_scan(void)
     const int plen = ex_len(ex_path);
     char prefix[100];
 
+    /* C:\ is a real location now. The archive has no directory records, so
+     * the five system folders are named here; Corbeille exists once something
+     * has been thrown away. */
+    if (plen == 0) {
+        static const char *const tops[] = { "docs", "tmp", "src", "bin", "etc" };
+        for (int i = 0; i < 5; i++) {
+            struct ex_row *r = &ex_rows[n++];
+            ex_copy(r->name, (int)sizeof r->name, tops[i]);
+            ex_copy(r->full, (int)sizeof r->full, tops[i]);
+            r->size = 0;
+            r->dir = 1;
+        }
+        if (vfs_isdir("Corbeille") == 1) {
+            struct ex_row *r = &ex_rows[n++];
+            ex_copy(r->name, (int)sizeof r->name, "Corbeille");
+            ex_copy(r->full, (int)sizeof r->full, "Corbeille");
+            r->size = 0;
+            r->dir = 1;
+        }
+    }
+
     for (int i = 0; i < plen; i++)
         prefix[i] = ex_path[i];
     prefix[plen] = '/';
     prefix[plen + 1] = '\0';
 
-    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+    for (uint64_t i = 0; plen > 0 && vfs_dirent(i, &de) == 0; i++) {
         if (de.namelen <= (uint64_t)plen + 1 || !ex_has_prefix(de.name, prefix))
             continue;
         const char *rest = de.name + plen + 1;
@@ -331,6 +454,10 @@ static void ex_enter(int row)
         serial_write("wm: explorer enter ");
         serial_write(ex_path);
         serial_write("\n");
+        ex_scan();
+        serial_write("wm: explorer rows ");
+        serial_write_dec((uint64_t)ex_count);
+        serial_write("\n");
         return;
     }
     ex_open_file(r->full);
@@ -429,11 +556,6 @@ static void ex_paste(void)
         ex_status_set("Le presse-papiers est vide");
         return;
     }
-    if (vfs_isdir(ex_clip) == 1 && ex_clip_mode == 1) {
-        ex_status_set("Copie de dossiers non prise en charge");
-        klog("wm: explorer copy refused directory");
-        return;
-    }
 
     const char *base = ex_base(ex_clip);
     char dst[128];
@@ -448,46 +570,41 @@ static void ex_paste(void)
             ex_scan();
             return;
         }
-        if (r != WC_EEXIST) {
-            ex_status_set(r == WC_EPERM ? "Fichier système : copie seule" :
-                          "Déplacement impossible");
-            klog("wm: explorer paste refused %d", (int)r);
-            return;
-        }
+        ex_status_set(r == WC_EPERM ? "Fichier système : copie seule" :
+                      r == WC_EBUSY ? "Élément en cours d'utilisation" :
+                      "Déplacement impossible");
+        klog("wm: explorer paste refused %d", (int)r);
+        return;
     }
 
-    int in = vfs_open(ex_clip);
-    if (in < 0) {
-        ex_status_set("Lecture impossible");
+    unsigned files = 0;
+    uint64_t bytes = 0;
+    int64_t r = vfs_copy_path(ex_clip, dst, &files, &bytes);
+    if (r < 0) {
+        ex_status_set(r == WC_ENOSPC ? "Mémoire pleine" :
+                      r == WC_EPERM ? "Élément protégé" :
+                      r == WC_EINVAL ? "Copie dans lui-même refusée" :
+                      "Copie impossible");
+        klog("wm: explorer paste refused %d", (int)r);
         return;
     }
-    static uint8_t buf[4096];
-    int64_t got = vfs_read(in, buf, sizeof buf);
-    vfs_close(in);
-    if (got < 0) {
-        ex_status_set("Lecture impossible");
-        return;
-    }
-    int out = vfs_open_flags(dst, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (out < 0) {
-        ex_status_set(out == WC_EPERM ? "Fichier système : lecture seule" :
-                      out == WC_ENOSPC ? "Mémoire pleine" :
-                      "Écriture impossible");
-        klog("wm: explorer paste refused %d", (int)out);
-        return;
-    }
-    int64_t put = vfs_write(out, buf, (uint64_t)got);
-    vfs_close(out);
-    if (put != got) {
-        ex_status_set("Copie incomplète");
-        return;
-    }
-    klog("wm: explorer paste %s -> %s", ex_clip, dst);
-    ex_status_set(ex_clip_mode == 1 ? "Collé" : "Déplacé");
-    if (ex_clip_mode == 2)
-        ex_clip_mode = 0;
+
+    serial_write("wm: explorer paste ");
+    serial_write(ex_clip);
+    serial_write(" -> ");
+    serial_write(dst);
+    serial_write("\n");
+    serial_write("wm: explorer copy result ");
+    serial_write_dec(files);
+    serial_write(" files, ");
+    serial_write_dec(bytes);
+    serial_write(" bytes\n");
+    klog("wm: explorer paste ok");
+    ex_status_set(vfs_isdir(dst) == 1 ? "Dossier copié" : "Copié");
     ex_scan();
 }
+
+static void ex_recycle(const char *src);
 
 static void ex_delete(void)
 {
@@ -497,6 +614,12 @@ static void ex_delete(void)
     }
     char path[96];
     ex_copy(path, (int)sizeof path, ex_rows[ex_sel].full);
+    /* Windows moves a delete to the Recycle Bin. Only inside the bin does
+     * Supprimer remove the bytes for good. */
+    if (strcmp(ex_path, "Corbeille") != 0) {
+        ex_recycle(path);
+        return;
+    }
     int64_t r = vfs_remove(path);
     if (r == 0) {
         klog("wm: explorer delete %s", path);
@@ -509,6 +632,111 @@ static void ex_delete(void)
                       "Suppression impossible");
         klog("wm: explorer delete refused %d", (int)r);
     }
+}
+
+/* --- recycle bin and drag/drop ----------------------------------------- */
+
+static int ex_is_under(const char *parent, const char *child)
+{
+    int n = ex_len(parent);
+    return n > 0 && strncmp(parent, child, (size_t)n) == 0 && child[n] == '/';
+}
+
+static void ex_recycle(const char *src)
+{
+    if (!vfs_writable(src)) {
+        ex_status_set("Fichier système : non supprimable");
+        klog("wm: explorer recycle refused system file");
+        return;
+    }
+    if (vfs_isdir("Corbeille") != 1) {
+        int64_t made = vfs_mkdir("Corbeille");
+        if (made < 0 && made != WC_EEXIST) {
+            ex_status_set("Corbeille indisponible");
+            return;
+        }
+    }
+    char dst[128];
+    ex_unique(dst, (int)sizeof dst, "Corbeille", ex_base(src));
+    int64_t r = vfs_rename(src, dst);
+    if (r < 0) {
+        ex_status_set(r == WC_EBUSY ? "Élément en cours d'utilisation" :
+                      "Mise à la corbeille impossible");
+        klog("wm: explorer recycle refused %d", (int)r);
+        return;
+    }
+    serial_write("wm: explorer recycle ");
+    serial_write(src);
+    serial_write(" -> ");
+    serial_write(dst);
+    serial_write("\n");
+    ex_status_set("Placé dans la Corbeille (RAM)");
+    ex_sel = -1;
+    ex_scan();
+}
+
+static void ex_move_into(const char *src, const char *folder)
+{
+    if (!vfs_writable(src)) {
+        ex_status_set("Fichier système : lecture seule");
+        klog("wm: explorer drop refused system file");
+        return;
+    }
+    if (strcmp(src, folder) == 0 || ex_is_under(src, folder)) {
+        ex_status_set("Impossible de déplacer dans ce dossier");
+        klog("wm: explorer drop refused into itself");
+        return;
+    }
+    char dst[128];
+    ex_unique(dst, (int)sizeof dst, folder, ex_base(src));
+    int64_t r = vfs_rename(src, dst);
+    if (r < 0) {
+        ex_status_set(r == WC_EEXIST ? "Ce nom existe déjà" :
+                      r == WC_EBUSY ? "Élément en cours d'utilisation" :
+                      "Déplacement impossible");
+        klog("wm: explorer drop refused %d", (int)r);
+        return;
+    }
+    serial_write("wm: explorer drop ");
+    serial_write(src);
+    serial_write(" -> ");
+    serial_write(dst);
+    serial_write("\n");
+    ex_status_set("Déplacé");
+    ex_scan();
+}
+
+static void ex_release_drag(int mx, int my)
+{
+    if (!ex_dragging) {
+        ex_drag_armed = 0;
+        return;
+    }
+
+    /* The desktop's Recycle Bin icon. A drop there is a move to /Corbeille,
+     * not a delete: the bytes stay until the bin is emptied. */
+    if (mx >= EX_TRASH_X && mx < EX_TRASH_X + EX_OUTLINE_W &&
+        my >= EX_TRASH_Y && my < EX_TRASH_Y + EX_OUTLINE_H) {
+        ex_recycle(ex_drag_src);
+    } else {
+        int row = -1;
+        if (mx >= ex_win_x + EX_SIDE_W && mx < ex_win_x + ex_win_w &&
+            my >= ex_win_y && my < ex_win_y + ex_win_h &&
+            my >= ex_list_y && my < ex_list_y + ex_vis * EX_ROW_H) {
+            row = ex_page * ex_vis + (my - ex_list_y) / EX_ROW_H;
+        }
+        if (row >= 0 && row < ex_count && ex_rows[row].dir &&
+            strcmp(ex_rows[row].full, ex_drag_src) != 0)
+            ex_move_into(ex_drag_src, ex_rows[row].full);
+        else {
+            ex_status_set("Déplacement annulé");
+            klog("wm: explorer drop cancelled");
+        }
+    }
+
+    ex_drag_armed = 0;
+    ex_dragging = 0;
+    ex_drag_src[0] = '\0';
 }
 
 /* --- drawing ----------------------------------------------------------- */
@@ -529,10 +757,11 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
         { "Images",          "src",  WC_ICON_PICTURES  },
         { "Programmes",      "bin",  WC_ICON_FILE_GENERIC },
         { "Configuration",   "etc",  WC_ICON_SETTINGS  },
+        { "Corbeille",       "Corbeille", WC_ICON_TRASH },
     };
 
     gfx_text_ui_bold(x + 16, y + 14, "Accès rapide", C_MUTED_CHROME);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         int ry = y + 40 + i * 34;
         int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 32;
         int active = strcmp(ex_path, nav[i].path) == 0;
@@ -546,10 +775,10 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
             gfx_fill(x + 8, ry + 6, 3, 20, C_ACCENT_CHROME);
     }
 
-    gfx_text_ui_bold(x + 16, y + 40 + 5 * 34 + 20, "Ce PC", C_MUTED_CHROME);
+    gfx_text_ui_bold(x + 16, y + 40 + 6 * 34 + 20, "Ce PC", C_MUTED_CHROME);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 16), 16, x + 16,
-                  y + 40 + 5 * 34 + 44);
-    gfx_text_ui(x + 42, y + 40 + 5 * 34 + 44, "WindClone", C_INK_CHROME);
+                  y + 40 + 6 * 34 + 44);
+    gfx_text_ui(x + 42, y + 40 + 6 * 34 + 44, "WindClone", C_INK_CHROME);
 }
 
 static void ex_draw_button(int x, int y, int w, int h, const char *label,
@@ -561,6 +790,62 @@ static void ex_draw_button(int x, int y, int w, int h, const char *label,
     gfx_blit_argb(wc_icon_pixels(icon, 16), 16, x + 8, y + (h - 16) / 2);
     gfx_text_ui(x + 30, y + (h - 13) / 2, label,
                 enabled ? C_INK_CHROME : gfx_rgb(0x9A, 0x9A, 0x9A));
+}
+
+static int ex_is_dir(const char *path)
+{
+    if (path[0] == '\0' || strcmp(path, "docs") == 0 ||
+        strcmp(path, "tmp") == 0 || strcmp(path, "src") == 0 ||
+        strcmp(path, "bin") == 0 || strcmp(path, "etc") == 0)
+        return 1;
+    if (vfs_isdir(path) == 1)
+        return 1;
+    int n = ex_len(path);
+    for (uint64_t i = 0;; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0)
+            break;
+        if (de.namelen > (uint64_t)n && strncmp(de.name, path, (size_t)n) == 0 &&
+            de.name[n] == '/')
+            return 1;
+    }
+    return 0;
+}
+
+static void ex_address_begin(void)
+{
+    ex_addr_edit = 1;
+    ex_display_path(ex_path, ex_addr, (int)sizeof ex_addr);
+    ex_addr_len = ex_len(ex_addr);
+    ex_addr_fresh = 1;
+    klog("wm: explorer address edit");
+}
+
+static void ex_address_commit(void)
+{
+    char parsed[96];
+    ex_parse_path(ex_addr, parsed, (int)sizeof parsed);
+    if (parsed[0] == '\0' || ex_is_dir(parsed)) {
+        ex_copy(ex_path, (int)sizeof ex_path, parsed);
+        ex_sel = -1;
+        ex_page = 0;
+        ex_addr_edit = 0;
+        ex_status_set("Prêt");
+        serial_write("wm: explorer address ");
+        serial_write(ex_path[0] ? ex_path : "C:\\");
+        serial_write("\n");
+        ex_scan();
+        serial_write("wm: explorer rows ");
+        serial_write_dec((uint64_t)ex_count);
+        serial_write("\n");
+        klog("wm: explorer address ok");
+    } else if (vfs_exists(parsed)) {
+        ex_addr_edit = 0;
+        ex_open_file(parsed);
+    } else {
+        ex_status_set("Chemin introuvable");
+        klog("wm: explorer address refused %s", parsed);
+    }
 }
 
 static void ex_draw_dialog(int x, int y, int w, int h, int mx, int my)
@@ -610,6 +895,10 @@ void explorer_draw(int x, int y, int w, int h)
     int mx = mouse_x();
     int my = mouse_y();
 
+    ex_win_x = x;
+    ex_win_y = y;
+    ex_win_w = w;
+    ex_win_h = h;
     ex_scan();
 
     /* Command bar, the way Windows 11 opens a folder: verbs first, then the
@@ -647,23 +936,18 @@ void explorer_draw(int x, int y, int w, int h)
     gfx_text_ui_bold(cx0 + 20, ay + 7, "<", back_on ? C_INK_CHROME : C_MUTED_CHROME);
 
     gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
-    gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4, C_BORDER_CHROME);
+    gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4,
+                   ex_addr_edit ? C_ACCENT_CHROME : C_BORDER_CHROME);
     gfx_round_rect(cx0 + 47, ay + 1, cw - 252, 28, 3, C_WHITE_CHROME);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, cx0 + 54, ay + 7);
-    char crumb[110];
-    int o = 0;
-    const char *pc = "Ce PC";
-    while (*pc) crumb[o++] = *pc++;
-    crumb[o++] = ' ';
-    crumb[o++] = '>';
-    crumb[o++] = ' ';
-    for (int i = 0; ex_path[i] != '\0' && o < 100; i++) {
-        char c = ex_path[i];
-        if (c == '/') { crumb[o++] = ' '; crumb[o++] = '>'; crumb[o++] = ' '; }
-        else crumb[o++] = c;
-    }
-    crumb[o] = '\0';
+    char crumb[128];
+    if (ex_addr_edit)
+        ex_copy(crumb, (int)sizeof crumb, ex_addr);
+    else
+        ex_display_path(ex_path, crumb, (int)sizeof crumb);
     gfx_text_ui(cx0 + 78, ay + 8, crumb, C_INK_CHROME);
+    if (ex_addr_edit)
+        gfx_fill(cx0 + 78 + gfx_text_ui_width(crumb), ay + 7, 1, 15, C_INK_CHROME);
 
     gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
     gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, C_BORDER_CHROME);
@@ -682,6 +966,8 @@ void explorer_draw(int x, int y, int w, int h)
     int avail = (cy + ch - EX_STATUS) - list_y;
     int vis = avail / EX_ROW_H;
     if (vis < 1) vis = 1;
+    ex_list_y = list_y;
+    ex_vis = vis;
 
     if (ex_count == 0) {
         gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 48), 48,
@@ -708,12 +994,32 @@ void explorer_draw(int x, int y, int w, int h)
             gfx_round_rect(cx0 + 8, ry, cw - 16, EX_ROW_H, 3, gfx_rgb(0xF5, 0xF9, 0xFD));
 
         enum wc_icon ic = ex_rows[i].dir ? WC_ICON_FOLDER :
-                          ex_ends_with(ex_rows[i].full, ".bmp")
-                           ? WC_ICON_FILE_IMAGE : WC_ICON_FILE_TEXT;
+                          ex_ends_with(ex_rows[i].full, ".exe")
+                           ? WC_ICON_FILE_EXE :
+                          ex_ends_with(ex_rows[i].full, ".zip")
+                           ? WC_ICON_FILE_ZIP :
+                          ex_ends_with(ex_rows[i].full, ".bmp") ||
+                          ex_ends_with(ex_rows[i].full, ".png") ||
+                          ex_ends_with(ex_rows[i].full, ".jpg")
+                           ? WC_ICON_FILE_IMAGE :
+                          ex_ends_with(ex_rows[i].full, ".wav") ||
+                          ex_ends_with(ex_rows[i].full, ".mp3")
+                           ? WC_ICON_FILE_AUDIO :
+                          ex_ends_with(ex_rows[i].full, ".mp4") ||
+                          ex_ends_with(ex_rows[i].full, ".avi")
+                           ? WC_ICON_FILE_VIDEO :
+                          ex_ends_with(ex_rows[i].full, ".txt") ||
+                          ex_ends_with(ex_rows[i].full, ".md") ||
+                          ex_ends_with(ex_rows[i].full, ".bat")
+                           ? WC_ICON_FILE_TEXT : WC_ICON_FILE_DOC;
         gfx_blit_argb(wc_icon_pixels(ic, 16), 16, cx0 + 20, ry + 5);
         gfx_text_ui(cx0 + 44, ry + 6, ex_rows[i].name, C_INK_CHROME);
         gfx_text_ui(cx0 + cw - 194, ry + 6,
-                    ex_rows[i].dir ? "Dossier de fichiers" : "Fichier", C_MUTED_CHROME);
+                    ex_rows[i].dir ? "Dossier de fichiers" :
+                    ex_ends_with(ex_rows[i].full, ".exe") ? "Application" :
+                    ex_ends_with(ex_rows[i].full, ".bat") ? "Script Windows" :
+                    ex_ends_with(ex_rows[i].full, ".txt") ? "Document texte" :
+                    "Fichier", C_MUTED_CHROME);
         if (!ex_rows[i].dir) {
             char sz[20];
             ex_fmt_size(ex_rows[i].size, sz);
@@ -724,7 +1030,14 @@ void explorer_draw(int x, int y, int w, int h)
     /* Pager and status line. */
     int sy = y + h - EX_STATUS;
     gfx_fill(cx0, sy, cw, 1, C_BORDER_CHROME);
-    gfx_text_ui(cx0 + 12, sy + 7, ex_status, C_MUTED_CHROME);
+    /* /tmp is a real RAM store. Say so on the one folder where losing bytes at
+     * reboot would otherwise be a surprise; Windows' %TEMP% is recoverable, and
+     * until a disk exists this banner is the honest equivalent of that warning. */
+    const char *status = ex_status;
+    if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, "Prêt") == 0)
+        status = "RAM volatile : ce dossier sera vidé au redémarrage";
+    gfx_text_ui(cx0 + 12, sy + 7, status,
+                status == ex_status ? C_MUTED_CHROME : gfx_rgb(0xB0, 0x4A, 0x00));
     int pages = (ex_count + vis - 1) / vis;
     if (pages < 1) pages = 1;
     if (ex_page >= pages) ex_page = pages - 1;
@@ -739,6 +1052,41 @@ void explorer_draw(int x, int y, int w, int h)
     int nh = mx >= x + w - 48 && mx < x + w - 12 && my >= sy && my < y + h;
     gfx_text_ui(x + w - 118, sy + 7, "<", ph && ex_page > 0 ? C_ACCENT_CHROME : C_MUTED_CHROME);
     gfx_text_ui(x + w - 40, sy + 7, ">", nh && ex_page < pages - 1 ? C_ACCENT_CHROME : C_MUTED_CHROME);
+
+    /* A live drag ends when the button goes up, even outside the rows. */
+    if (ex_drag_armed) {
+        int dx = mx - ex_drag_dx;
+        int dy = my - ex_drag_dy;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (mouse_left()) {
+            if (dx > 6 || dy > 6)
+                ex_dragging = 1;
+        } else {
+            ex_release_drag(mx, my);
+        }
+    }
+
+    if (ex_dragging) {
+        int over_trash = mx >= EX_TRASH_X && mx < EX_TRASH_X + EX_OUTLINE_W &&
+                         my >= EX_TRASH_Y && my < EX_TRASH_Y + EX_OUTLINE_H;
+        if (over_trash)
+            gfx_round_rect(EX_TRASH_X - 4, EX_TRASH_Y - 4,
+                           EX_OUTLINE_W + 8, EX_OUTLINE_H + 8, 7,
+                           gfx_rgb(0xCC, 0xE4, 0xF7));
+        else if (mx >= cx0 + 8 && mx < x + w - 8 && my >= list_y &&
+                 my < list_y + vis * EX_ROW_H) {
+            int row = (my - list_y) / EX_ROW_H;
+            int idx = ex_page * vis + row;
+            if (idx >= 0 && idx < ex_count && ex_rows[idx].dir &&
+                strcmp(ex_rows[idx].full, ex_drag_src) != 0)
+                gfx_round_rect(cx0 + 8, list_y + row * EX_ROW_H, cw - 16,
+                               EX_ROW_H, 3, gfx_rgb(0xCC, 0xE4, 0xF7));
+        }
+        gfx_blend_rect(mx + 12, my + 10, 190, 28, C_WHITE_CHROME, 235);
+        gfx_round_rect(mx + 12, my + 10, 190, 28, 4, C_ACCENT_CHROME);
+        gfx_text_ui(mx + 22, my + 18, ex_base(ex_drag_src), C_INK_CHROME);
+    }
 
     if (ex_dlg)
         ex_draw_dialog(x, y, w, h, mx, my);
@@ -762,6 +1110,16 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
 
+    int acy = y + EX_CMD_H;
+    /* Address bar: click to edit, Enter to go. Any other click first applies
+     * what is typed, the way a browser commits the address. */
+    if (ex_addr_edit) {
+        if (my >= acy + 8 && my < acy + 38 &&
+            mx >= x + EX_SIDE_W + 46 && mx < x + w - 204)
+            return 1;
+        ex_address_commit();
+    }
+
     /* Command bar. */
     if (my >= y + 7 && my < y + 37) {
         int bx = x + 12;
@@ -782,10 +1140,17 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
     if (my < cy)
         return 1;
 
+    /* The address field itself. */
+    if (!ex_addr_edit && my >= cy + 8 && my < cy + 38 &&
+        mx >= x + EX_SIDE_W + 46 && mx < x + w - 204) {
+        ex_address_begin();
+        return 1;
+    }
+
     /* Sidebar. */
     if (mx < x + EX_SIDE_W) {
-        static const char *const paths[] = { "docs", "tmp", "src", "bin", "etc" };
-        for (int i = 0; i < 5; i++) {
+        static const char *const paths[] = { "docs", "tmp", "src", "bin", "etc", "Corbeille" };
+        for (int i = 0; i < 6; i++) {
             int ry = cy + 40 + i * 34;
             if (my >= ry && my < ry + 32) {
                 ex_copy(ex_path, (int)sizeof ex_path, paths[i]);
@@ -834,6 +1199,12 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 ex_click_row = -1;
                 ex_enter(idx);
             } else {
+                /* Arm a drag from this row. The release decides: a folder row
+                 * is a destination, the Recycle Bin icon is a move to it. */
+                ex_drag_armed = 1;
+                ex_drag_dx = mx;
+                ex_drag_dy = my;
+                ex_copy(ex_drag_src, (int)sizeof ex_drag_src, ex_rows[idx].full);
                 klog("wm: explorer select %s", ex_rows[idx].name);
             }
             return 1;
@@ -859,11 +1230,45 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
 
 int explorer_typing(void)
 {
-    return ex_dlg != 0;
+    return ex_dlg != 0 || ex_addr_edit;
 }
 
 int explorer_key(int ch)
 {
+    if (ex_addr_edit && !ex_dlg) {
+        if (ch == 27) {
+            ex_addr_edit = 0;
+            ex_status_set("Prêt");
+            klog("wm: explorer address cancelled");
+            return 1;
+        }
+        if (ch == '\n') {
+            ex_address_commit();
+            return 1;
+        }
+        if (ch == '\b') {
+            if (ex_addr_fresh) {
+                ex_addr_len = 0;
+                ex_addr[0] = '\0';
+                ex_addr_fresh = 0;
+            } else if (ex_addr_len > 0) {
+                ex_addr_len--;
+                ex_addr[ex_addr_len] = '\0';
+            }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && ex_addr_len < (int)sizeof ex_addr - 1) {
+            if (ex_addr_fresh) {
+                ex_addr_len = 0;
+                ex_addr[0] = '\0';
+                ex_addr_fresh = 0;
+            }
+            ex_addr[ex_addr_len++] = (char)ch;
+            ex_addr[ex_addr_len] = '\0';
+        }
+        return 1;
+    }
+
     if (!ex_dlg)
         return 0;
 

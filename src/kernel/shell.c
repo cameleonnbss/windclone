@@ -37,6 +37,10 @@
 
 #define SHELL_ROWS 17
 #define SHELL_COLS 62
+#define SHELL_CWD_MAX 72
+
+static char shell_cwd[SHELL_CWD_MAX];
+static int  ps_mode;
 #define LINE_H     11
 #define GLYPH_W    6              /* 5 columns of font + 1 of spacing (gfx.c) */
 
@@ -919,6 +923,8 @@ uint64_t shell_input_read(void *dst, uint64_t len)
 static void run_line(char *line, int len, const char *origin);
 static int do_type(const char *line);
 static void cmd_file(int argc, const char *const *argv);
+static int shell_path(const char *in, char *out, int cap);
+static int shell_is_dir(const char *path);
 static int is_word(const char *line, const char *kw);
 
 static int pipe_present(const char *line, int len)
@@ -1047,10 +1053,19 @@ static void cmd_help(void)
     put_line("  FILE <CHEMIN>  INSPECTE UN .EXE (PE) OU UN ELF");
     put_line("  FETCH <CHEMIN> NAVIGUE : GET <CHEMIN> -> /NET/FETCHED");
     put_line("  HTTPS <CHEMIN> COMME FETCH, MAIS CHIFFRE EN TLS 1.2");
-    put_line("  DIR            LISTE LE STOCKAGE PUIS L'ARCHIVE");
+    put_line("  DIR [CHEMIN]   LISTE LE STOCKAGE PUIS L'ARCHIVE");
+    put_line("  CD <DOSSIER>   CHANGE DE DOSSIER (CWD REEL)");
+    put_line("  MD <DOSSIER>   CREE UN DOSSIER");
+    put_line("  RD <DOSSIER>   SUPPRIME UN DOSSIER VIDE");
+    put_line("  COPY <A> <B>   COPIE UN FICHIER (ECRASE LA DESTINATION)");
     put_line("  DEL <CHEMIN>   SUPPRIME UN FICHIER ECRIVABLE");
     put_line("  REN <A> <B>    RENOMME UN FICHIER ECRIVABLE");
     put_line("  MOVE <A> <B>   DEPLACE (ECRASE LA DESTINATION, COMME CMD)");
+    put_line("  START <PROG>   LANCE UN PROGRAMME /BIN OU UN FICHIER");
+    put_line("  TASKLIST       LISTE LE SHELL ET SES PROCESSUS");
+    put_line("  SETLOCAL       SAUVEGARDE ENV + DOSSIER COURANT");
+    put_line("  ENDLOCAL       RESTAURE LE SETLOCAL");
+    put_line("  POWERSHELL     MODE POWERSHELL (GET-HELP POUR LA LISTE)");
     put_line("  A | B          ENVOIE LA SORTIE DE A DANS L'ENTREE DE B");
     put_line("  - PROGRAMMES DANS /BIN -");
     put_line("  LS             LISTE L'INITRD");
@@ -1142,6 +1157,31 @@ struct program {
 };
 
 static struct program prog[SHELL_PROG_MAX];
+
+/* Programs this shell started, for TASKLIST and PowerShell's Get-Process.
+ * proc.c does not expose its table, but every user-facing launch goes through
+ * launch() here, so this is the honest list of children the shell can see. */
+#define SHELL_CHILD_MAX 8
+static struct shell_child {
+    int  pid;
+    char name[20];
+} shell_children[SHELL_CHILD_MAX];
+static int shell_child_count;
+
+static void track_child(int pid, const char *name)
+{
+    for (int i = 0; i < shell_child_count; i++)
+        if (shell_children[i].pid == pid)
+            return;
+    if (shell_child_count >= SHELL_CHILD_MAX)
+        return;
+    shell_children[shell_child_count].pid = pid;
+    int n = 0;
+    while (name[n] != '\0' && n < 19)
+        shell_children[shell_child_count].name[n] = name[n], n++;
+    shell_children[shell_child_count].name[n] = '\0';
+    shell_child_count++;
+}
 
 static struct program *program_for_pid(int pid)
 {
@@ -1788,6 +1828,8 @@ static int launch(int argc, const char *const *argv,
     if (std_in_open)
         std_in_owner = pid;
 
+    track_child(pid, argv[0]);
+
     int slot = shell_program_open(argv[0], pid);
     if (slot >= 0) {
         if (redir_fd >= 0) {
@@ -2014,8 +2056,145 @@ static int dec_into(char *out, int n, unsigned long v, int cap)
     return n;
 }
 
-static void cmd_dir(void)
+/* DIR with a path lists that directory's direct children, the way cmd does;
+ * bare DIR keeps the historical whole-store listing the smoke tests already
+ * count. A path that names a file lists just that file. */
+static void cmd_dir_one(const char *arg)
 {
+    char path[96];
+    if (shell_path(arg, path, sizeof path) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        serial_write("shell: dir refused - bad path\n");
+        return;
+    }
+
+    if (!shell_is_dir(path) && !vfs_exists(path)) {
+        put_line("FICHIER INTROUVABLE.");
+        serial_write("shell: dir refused - no such path ");
+        serial_write(path);
+        serial_write("\n");
+        return;
+    }
+
+    unsigned files = 0;
+    unsigned long bytes = 0;
+    char prefix[100];
+    int plen = 0;
+    while (path[plen] != '\0' && plen < 90)
+        prefix[plen] = path[plen], plen++;
+    if (plen > 0 && prefix[plen - 1] == '/')
+        plen--;
+    prefix[plen] = '/';
+    prefix[plen + 1] = '\0';
+
+    put_line("REPERTOIRE:");
+    if (!shell_is_dir(path)) {
+        struct wc_dirent de;
+        int found = 0;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            if (strcmp(de.name, path) != 0)
+                continue;
+            char row[SHELL_COLS + 1];
+            int n = 0;
+            row[n++] = ' ';
+            row[n++] = ' ';
+            for (unsigned k = 0; k < de.namelen && n < SHELL_COLS - 12; k++)
+                row[n++] = de.name[k];
+            for (; n < SHELL_COLS - 12; n++)
+                row[n] = ' ';
+            n = dec_into(row, n, (unsigned long)de.size, SHELL_COLS);
+            row[n] = '\0';
+            put_line(row);
+            files = 1;
+            bytes = (unsigned long)de.size;
+            found = 1;
+            break;
+        }
+        if (!found) {
+            put_line("FICHIER INTROUVABLE.");
+            return;
+        }
+    } else {
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            const char *rest;
+            if (plen == 0) {
+                rest = de.name;
+            } else {
+                if (de.namelen <= (uint64_t)plen + 1)
+                    continue;
+                int hit = 1;
+                for (int k = 0; k <= plen; k++)
+                    if (de.name[k] != prefix[k]) { hit = 0; break; }
+                if (!hit)
+                    continue;
+                rest = de.name + plen + 1;
+            }
+            if (*rest == '\0')
+                continue;
+            int nested = 0;
+            for (const char *q = rest; *q != '\0'; q++)
+                if (*q == '/') { nested = 1; break; }
+            if (nested)
+                continue;
+
+            char row[SHELL_COLS + 1];
+            int n = 0;
+            row[n++] = ' ';
+            row[n++] = ' ';
+            for (unsigned k = 0; rest[k] != '\0' && n < SHELL_COLS - 12; k++)
+                row[n++] = rest[k];
+            for (; n < SHELL_COLS - 12; n++)
+                row[n] = ' ';
+            n = dec_into(row, n, (unsigned long)de.size, SHELL_COLS);
+            row[n] = '\0';
+            put_line(row);
+            files++;
+            bytes += (unsigned long)de.size;
+        }
+    }
+
+    char row[SHELL_COLS + 1];
+    int n = 0;
+    const char *pre = "TOTAL: ";
+    for (; *pre != '\0' && n < SHELL_COLS - 1; pre++)
+        row[n++] = *pre;
+    n = dec_into(row, n, files, SHELL_COLS);
+    const char *mid = " FICHIERS, ";
+    for (; *mid != '\0' && n < SHELL_COLS - 1; mid++)
+        row[n++] = *mid;
+    n = dec_into(row, n, bytes, SHELL_COLS);
+    row[n] = '\0';
+    put_line(row);
+
+    serial_write("shell: dir ");
+    serial_write(path);
+    serial_write(" shows ");
+    serial_write_dec((uint64_t)files);
+    serial_write(" entries, ");
+    serial_write_dec((uint64_t)bytes);
+    serial_write(" bytes\n");
+}
+
+static void cmd_dir(int argc, const char *const *argv)
+{
+    if (argc >= 2) {
+        cmd_dir_one(argv[1]);
+        return;
+    }
+    /* At the root, keep the historic whole-store listing the existing smoke
+     * tests count. Once CD has moved somewhere, DIR means that place. */
+    if (shell_cwd[0] != '\0') {
+        char here[96];
+        int n = 0;
+        here[n++] = '/';
+        for (int i = 0; shell_cwd[i] != '\0' && n < 95; i++)
+            here[n++] = shell_cwd[i];
+        here[n] = '\0';
+        cmd_dir_one(here);
+        return;
+    }
+
     unsigned files;
     unsigned long bytes;
 
@@ -2071,14 +2250,20 @@ static void cmd_del(int argc, const char *const *argv)
         return;
     }
 
-    int64_t r = vfs_remove(argv[1]);
+    char resolved[96];
+    const char *path = argv[1];
+    if (path[0] != '/' && !(path[0] == 'C' && path[1] == ':') &&
+        shell_path(path, resolved, sizeof resolved) == 0)
+        path = resolved;
+
+    int64_t r = vfs_remove(path);
     if (r == 0) {
         unsigned files;
         unsigned long bytes;
         count_files(&files, &bytes);
         put_line("FICHIER SUPPRIME DU STOCKAGE ECRIVABLE");
         serial_write("shell: deleted ");
-        serial_write(argv[1]);
+        serial_write(path);
         serial_write(" - ");
         serial_write_dec((uint64_t)files);
         serial_write(" entries left in the file layer\n");
@@ -2105,13 +2290,20 @@ static void cmd_ren(int argc, const char *const *argv)
         return;
     }
 
-    int64_t r = vfs_rename(argv[1], argv[2]);
+    char from[96], to[96];
+    const char *a = argv[1], *b = argv[2];
+    if (a[0] != '/' && shell_path(a, from, sizeof from) == 0)
+        a = from;
+    if (b[0] != '/' && shell_path(b, to, sizeof to) == 0)
+        b = to;
+
+    int64_t r = vfs_rename(a, b);
     if (r == 0) {
         put_line("FICHIER RENOME DANS LE STOCKAGE ECRIVABLE");
         serial_write("shell: renamed ");
-        serial_write(argv[1]);
+        serial_write(a);
         serial_write(" -> ");
-        serial_write(argv[2]);
+        serial_write(b);
         serial_write("\n");
         return;
     }
@@ -2158,6 +2350,11 @@ static void cmd_move(int argc, const char *const *argv)
     }
     const char *from = argv[a];
     const char *to   = argv[a + 1];
+    char from_buf[96], to_buf[96];
+    if (from[0] != '/' && shell_path(from, from_buf, sizeof from_buf) == 0)
+        from = from_buf;
+    if (to[0] != '/' && shell_path(to, to_buf, sizeof to_buf) == 0)
+        to = to_buf;
 
     int64_t r = vfs_rename(from, to);
     int replaced = 0;
@@ -2195,6 +2392,25 @@ static void cmd_move(int argc, const char *const *argv)
 }
 
 
+/* --- cmd / PowerShell helpers added in v0.1.77 --------------------------
+ * The command interpreter is one file, so these forward declarations let the
+ * dispatcher below stay above the implementations that need the environment,
+ * the path resolver and the batch reader in scope. */
+static void cmd_cd(int argc, const char *const *argv);
+static void cmd_md(int argc, const char *const *argv);
+static void cmd_rd(int argc, const char *const *argv);
+static void cmd_copy(int argc, const char *const *argv);
+static void cmd_start(int argc, const char *const *argv);
+static void cmd_tasklist(void);
+static void cmd_taskkill(int argc, const char *const *argv);
+static int  do_setlocal(const char *work, const char *who);
+static int  do_endlocal(const char *work, const char *who);
+static void cmd_powershell_raw(const char *rest);
+static int  shell_path(const char *in, char *out, int cap);
+static int  shell_is_dir(const char *path);
+static const char *shell_base(const char *path);
+static int  shell_copy_file(const char *from, const char *to);
+
 /* One command line, wherever it came from. `line` is written in place — spaces
  * become NULs so argv[] points into it and there is no second copy to keep in
  * sync — and the buffer belongs to the caller, which is what lets a typed line
@@ -2202,6 +2418,14 @@ static void cmd_move(int argc, const char *const *argv)
  * this one dispatcher. `origin` names which one it was. */
 static void run_line(char *line, int len, const char *origin)
 {
+    /* PowerShell owns the rest of the raw line, quotes included. The ordinary
+     * tokeniser below cuts on spaces and would turn `-Command "Get-ChildItem
+     * /tmp"` into three words, so this one command is parsed before it. */
+    if (is_word(line, "powershell")) {
+        cmd_powershell_raw(line + 10);
+        return;
+    }
+
     const char *argv[USER_ARG_MAX];
     int argc = 0;
     int i = 0;
@@ -2226,27 +2450,39 @@ static void run_line(char *line, int len, const char *origin)
 
     if (argc == 0)
         return;                       /* nothing but spaces */
-    if (strcmp(argv[0], "help") == 0)
+    if (ci_equal(argv[0], "help"))
         cmd_help();
-    else if (strcmp(argv[0], "about") == 0)
+    else if (ci_equal(argv[0], "about"))
         cmd_about();
-    else if (strcmp(argv[0], "clear") == 0)
+    else if (ci_equal(argv[0], "clear") || ci_equal(argv[0], "cls"))
         surf_clear(&term);
-    else if (strcmp(argv[0], "bat") == 0)
+    else if (ci_equal(argv[0], "bat"))
         cmd_bat(argc, argv);
-    else if (strcmp(argv[0], "fetch") == 0)
+    else if (ci_equal(argv[0], "fetch"))
         cmd_fetch(argc, argv);
-    else if (strcmp(argv[0], "https") == 0)
+    else if (ci_equal(argv[0], "https"))
         cmd_https(argc, argv);
-    else if (strcmp(argv[0], "dir") == 0)
-        cmd_dir();
-    else if (strcmp(argv[0], "del") == 0)
+    else if (ci_equal(argv[0], "dir"))
+        cmd_dir(argc, argv);
+    else if (ci_equal(argv[0], "cd") || ci_equal(argv[0], "chdir"))
+        cmd_cd(argc, argv);
+    else if (ci_equal(argv[0], "md") || ci_equal(argv[0], "mkdir"))
+        cmd_md(argc, argv);
+    else if (ci_equal(argv[0], "rd") || ci_equal(argv[0], "rmdir"))
+        cmd_rd(argc, argv);
+    else if (ci_equal(argv[0], "del"))
         cmd_del(argc, argv);
-    else if (strcmp(argv[0], "ren") == 0)
+    else if (ci_equal(argv[0], "ren"))
         cmd_ren(argc, argv);
-    else if (strcmp(argv[0], "move") == 0)
+    else if (ci_equal(argv[0], "move"))
         cmd_move(argc, argv);
-    else if (strcmp(argv[0], "file") == 0)
+    else if (ci_equal(argv[0], "start"))
+        cmd_start(argc, argv);
+    else if (ci_equal(argv[0], "tasklist"))
+        cmd_tasklist();
+    else if (ci_equal(argv[0], "taskkill"))
+        cmd_taskkill(argc, argv);
+    else if (ci_equal(argv[0], "file"))
         cmd_file(argc, argv);
     else
         cmd_program(argc, argv, origin);
@@ -2414,6 +2650,95 @@ static int env_set(const char *name, int nlen, const char *val)
         env_val[slot][m++] = val[i];
     env_val[slot][m] = '\0';
     return 1;
+}
+
+/* --- SETLOCAL / ENDLOCAL ------------------------------------------------
+ * cmd scopes an environment, not just a variable: `setlocal` saves the table
+ * (and the current directory), `endlocal` puts it back. Four nested frames are
+ * enough for the scripts people actually write, and a fifth says so instead of
+ * silently dropping the save. A batch file also restores every frame it opened
+ * when it ends, because cmd does not leak a setlocal out of the script that
+ * asked for it. */
+#define ENV_STACK_MAX 4
+
+struct env_frame {
+    int  count;
+    char name[BAT_ENV_MAX][BAT_ENV_NAME];
+    char val[BAT_ENV_MAX][BAT_ENV_VAL];
+    char cwd[SHELL_CWD_MAX];
+    int  echo_on;
+};
+
+static struct env_frame env_stack[ENV_STACK_MAX];
+static int env_depth;
+
+static void env_push(const char *who)
+{
+    if (env_depth >= ENV_STACK_MAX) {
+        put_line("SETLOCAL IMPOSSIBLE: TROP D'IMBRICATIONS.");
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" setlocal refused - stack full\n");
+        return;
+    }
+
+    struct env_frame *f = &env_stack[env_depth++];
+    f->count = env_count;
+    f->echo_on = bat_echo_on;
+    for (int i = 0; i < env_count; i++) {
+        memset(f->name[i], 0, BAT_ENV_NAME);
+        memset(f->val[i], 0, BAT_ENV_VAL);
+        int n = 0;
+        while (env_name[i][n] != '\0' && n < BAT_ENV_NAME - 1)
+            f->name[i][n] = env_name[i][n], n++;
+        n = 0;
+        while (env_val[i][n] != '\0' && n < BAT_ENV_VAL - 1)
+            f->val[i][n] = env_val[i][n], n++;
+    }
+    int n = 0;
+    while (shell_cwd[n] != '\0' && n < SHELL_CWD_MAX - 1)
+        f->cwd[n] = shell_cwd[n], n++;
+    f->cwd[n] = '\0';
+
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" setlocal depth ");
+    serial_write_dec((uint64_t)env_depth);
+    serial_write("\n");
+}
+
+static void env_pop(const char *who)
+{
+    if (env_depth <= 0) {
+        put_line("ENDLOCAL SANS SETLOCAL.");
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" endlocal refused - no setlocal\n");
+        return;
+    }
+
+    struct env_frame *f = &env_stack[--env_depth];
+    env_count = f->count;
+    bat_echo_on = f->echo_on;
+    for (int i = 0; i < env_count; i++) {
+        memcpy(env_name[i], f->name[i], BAT_ENV_NAME);
+        memcpy(env_val[i], f->val[i], BAT_ENV_VAL);
+    }
+    memcpy(shell_cwd, f->cwd, SHELL_CWD_MAX);
+
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" endlocal depth ");
+    serial_write_dec((uint64_t)env_depth);
+    serial_write("\n");
+}
+
+/* Called by bat_run_text() on exit, so a script cannot leave the caller's
+ * environment changed by a setlocal it forgot to close. */
+static void env_pop_to(int base)
+{
+    while (env_depth > base)
+        env_pop("batch");
 }
 
 /* cmd's third unstored variable, %ERRORLEVEL%: the code the last program came
@@ -2829,7 +3154,13 @@ static int do_type(const char *line)
         serial_write("shell: type refused - want a path\n");
         return 1;
     }
-    int64_t fd = vfs_open(arg);
+    char resolved[96];
+    const char *path = arg;
+    if (arg[0] != '/' && !(arg[0] == 'C' && arg[1] == ':') &&
+        shell_path(arg, resolved, sizeof resolved) == 0)
+        path = resolved;
+
+    int64_t fd = vfs_open(path);
     if (fd < 0) {
         put_line("TYPE INTROUVABLE");
         serial_write("shell: type no such file ");
@@ -2849,7 +3180,7 @@ static int do_type(const char *line)
         size = 0;
 
     serial_write("shell: type ");
-    serial_write(arg);
+    serial_write(path);
     serial_write(" (");
     serial_write_dec((uint64_t)size);
     serial_write(" bytes)\n");
@@ -2898,6 +3229,1289 @@ static int do_type(const char *line)
  * an unknown file answers with its size and exits 0, the way /usr/bin/file
  * does; a name that cannot be opened is the only failure.
  */
+/* --- paths, cd/md/rd/copy, start and tasklist ---------------------------
+ * cmd resolves a relative name against the current directory. The store is
+ * flat, but a cwd is a prefix like any other directory name, so the resolver
+ * only has to normalise `.`/`..` and then hand the result to the same VFS the
+ * absolute commands use. A drive letter is accepted and discarded: every name
+ * here lives on the one volume, C:. */
+static const char *shell_base(const char *path)
+{
+    const char *base = path;
+    for (const char *p = path; *p != '\0'; p++)
+        if (*p == '/' || *p == '\\')
+            base = p + 1;
+    return base;
+}
+
+static int shell_path(const char *in, char *out, int cap)
+{
+    char joined[192];
+    int j = 0;
+
+    if (in == NULL)
+        in = "";
+    if ((in[0] == 'C' || in[0] == 'c') && in[1] == ':')
+        in += 2;
+
+    if (in[0] == '/' || in[0] == '\\') {
+        while (*in == '/' || *in == '\\')
+            in++;
+    } else {
+        for (int i = 0; shell_cwd[i] != '\0' && j < (int)sizeof joined - 2; i++)
+            joined[j++] = shell_cwd[i];
+        if (j > 0 && joined[j - 1] != '/')
+            joined[j++] = '/';
+    }
+
+    for (int i = 0; in[i] != '\0' && j < (int)sizeof joined - 1; i++)
+        joined[j++] = in[i] == '\\' ? '/' : in[i];
+    joined[j] = '\0';
+
+    int o = 0, i = 0;
+    while (i < j) {
+        while (i < j && joined[i] == '/')
+            i++;
+        int start = i;
+        while (i < j && joined[i] != '/')
+            i++;
+        int len = i - start;
+        if (len == 0)
+            continue;
+        if (len == 1 && joined[start] == '.')
+            continue;
+        if (len == 2 && joined[start] == '.' && joined[start + 1] == '.') {
+            while (o > 0 && out[o - 1] != '/')
+                o--;
+            if (o > 0)
+                o--;
+            continue;
+        }
+        if (o > 0)
+            out[o++] = '/';
+        if (o + len >= cap)
+            return -1;
+        for (int k = 0; k < len; k++)
+            out[o++] = joined[start + k];
+    }
+    out[o] = '\0';
+    return 0;
+}
+
+static int shell_is_dir(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 1;
+    if (vfs_isdir(path) == 1)
+        return 1;
+    /* Archive directories have no entry of their own; a child prefix is the
+     * archive's way of saying the directory exists. */
+    int plen = 0;
+    while (path[plen] != '\0')
+        plen++;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        int hit = 1;
+        for (int k = 0; k < plen; k++)
+            if (de.name[k] != path[k]) { hit = 0; break; }
+        if (hit && de.name[plen] == '/')
+            return 1;
+    }
+    return 0;
+}
+
+static void shell_cwd_text(char *out, int cap)
+{
+    int n = 0;
+    const char *pre = "C:\\";
+    for (; *pre != '\0' && n < cap - 1; pre++)
+        out[n++] = *pre;
+    for (int i = 0; shell_cwd[i] != '\0' && n < cap - 1; i++)
+        out[n++] = shell_cwd[i] == '/' ? '\\' : shell_cwd[i];
+    out[n] = '\0';
+}
+
+static void shell_prompt_text(char *out, int cap)
+{
+    char cwd[96];
+    int n = 0;
+    shell_cwd_text(cwd, sizeof cwd);
+    if (ps_mode) {
+        out[n++] = 'P';
+        out[n++] = 'S';
+        out[n++] = ' ';
+    }
+    for (int i = 0; cwd[i] != '\0' && n < cap - 2; i++)
+        out[n++] = cwd[i];
+    out[n++] = '>';
+    out[n] = '\0';
+}
+
+static void cmd_cd(int argc, const char *const *argv)
+{
+    char path[96];
+    const char *arg = argc >= 2 ? argv[1] : NULL;
+
+    if (shell_path(arg, path, sizeof path) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        serial_write("shell: cd refused - bad path\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (!shell_is_dir(path)) {
+        put_line("LE SYSTEME NE PEUT PAS TROUVER LE CHEMIN SPECIFIE.");
+        serial_write("shell: cd refused - no such directory ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+
+    int n = 0;
+    while (path[n] != '\0' && n < SHELL_CWD_MAX - 1)
+        shell_cwd[n] = path[n], n++;
+    shell_cwd[n] = '\0';
+
+    char shown[96];
+    shell_cwd_text(shown, sizeof shown);
+    put_line(shown);
+    serial_write("shell: cd ");
+    serial_write(shown);
+    serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
+static void cmd_md(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        put_line("USAGE: MD <DOSSIER>");
+        return;
+    }
+    char path[96];
+    if (shell_path(argv[1], path, sizeof path) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        return;
+    }
+    /* vfs_mkdir() currently returns the tmpfs slot index (>= 0) rather than
+     * 0; both spellings mean success, and checking only 0 made a second
+     * directory look like a failure. */
+    int64_t r = vfs_mkdir(path);
+    if (r >= 0) {
+        put_line("DOSSIER CREE.");
+        serial_write("shell: md ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+    } else {
+        put_line(r == WC_EEXIST ? "CE DOSSIER EXISTE DEJA." :
+                 "IMPOSSIBLE DE CREER LE DOSSIER.");
+        serial_write("shell: md refused ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+    }
+}
+
+static void cmd_rd(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        put_line("USAGE: RD <DOSSIER>");
+        return;
+    }
+    char path[96];
+    if (shell_path(argv[1], path, sizeof path) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        return;
+    }
+    int64_t r = vfs_remove(path);
+    if (r == 0) {
+        put_line("DOSSIER SUPPRIME.");
+        serial_write("shell: rd ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+    } else {
+        put_line(r == WC_EBUSY ? "LE DOSSIER N'EST PAS VIDE." :
+                 r == WC_EPERM ? "DOSSIER SYSTEME: SUPPRESSION IMPOSSIBLE." :
+                 "IMPOSSIBLE DE SUPPRIMER LE DOSSIER.");
+        serial_write("shell: rd refused ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+    }
+}
+
+/* Copy one file, in 4 KiB chunks, through the same VFS a program uses. The
+ * destination is replaced when it already exists, which is COPY's default. */
+static int shell_copy_file(const char *from, const char *to)
+{
+    int in = vfs_open(from);
+    if (in < 0)
+        return in;
+    int out = vfs_open_flags(to, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (out < 0) {
+        vfs_close(in);
+        return out;
+    }
+
+    uint8_t buf[4096];
+    uint64_t total = 0;
+    for (;;) {
+        int64_t got = vfs_read(in, buf, sizeof buf);
+        if (got < 0) {
+            vfs_close(in);
+            vfs_close(out);
+            return (int)got;
+        }
+        if (got == 0)
+            break;
+        int64_t put = vfs_write(out, buf, (uint64_t)got);
+        if (put != got) {
+            vfs_close(in);
+            vfs_close(out);
+            return put < 0 ? (int)put : WC_ENOSPC;
+        }
+        total += (uint64_t)got;
+    }
+    vfs_close(in);
+    vfs_close(out);
+    serial_write("shell: copied ");
+    serial_write(from);
+    serial_write(" -> ");
+    serial_write(to);
+    serial_write(" (");
+    serial_write_dec(total);
+    serial_write(" bytes)\n");
+    return 0;
+}
+
+static void __attribute__((unused))
+cmd_copy(int argc, const char *const *argv)
+{
+    int a = 1;
+    if (argc >= 4 && ci_equal(argv[1], "/y"))
+        a = 2;
+    if (argc - a < 2) {
+        put_line("USAGE: COPY <SOURCE> <DESTINATION>");
+        return;
+    }
+
+    char from[96], to[96];
+    const char *fa = argv[a], *ta = argv[a + 1];
+    if (fa[0] != '/' && shell_path(fa, from, sizeof from) == 0)
+        fa = from;
+    if (ta[0] != '/' && shell_path(ta, to, sizeof to) == 0)
+        ta = to;
+    int nf = 0, nt = 0;
+    while (fa[nf] != '\0' && nf < (int)sizeof from - 1)
+        from[nf] = fa[nf], nf++;
+    from[nf] = '\0';
+    while (ta[nt] != '\0' && nt < (int)sizeof to - 1)
+        to[nt] = ta[nt], nt++;
+    to[nt] = '\0';
+    if (shell_is_dir(from)) {
+        put_line("COPIE DE DOSSIER: UTILISEZ L'EXPLORATEUR.");
+        serial_write("shell: copy refused directory ");
+        serial_write(from);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (shell_is_dir(to)) {
+        char dst[128];
+        int n = 0;
+        for (int i = 0; to[i] != '\0' && n < (int)sizeof dst - 2; i++)
+            dst[n++] = to[i];
+        if (n > 0 && dst[n - 1] != '/')
+            dst[n++] = '/';
+        const char *base = shell_base(from);
+        for (int i = 0; base[i] != '\0' && n < (int)sizeof dst - 1; i++)
+            dst[n++] = base[i];
+        dst[n] = '\0';
+        int n2 = 0;
+        while (dst[n2] != '\0' && n2 < (int)sizeof to - 1)
+            to[n2] = dst[n2], n2++;
+        to[n2] = '\0';
+    }
+
+    int64_t r = shell_copy_file(from, to);
+    if (r == 0) {
+        put_line("1 FICHIER(S) COPIE(S).");
+        shell_set_errorlevel(0);
+    } else {
+        put_line(r == WC_EPERM ? "ACCES REFUSE: FICHIER SYSTEME." :
+                 r == WC_ENOENT ? "FICHIER SOURCE INTROUVABLE." :
+                 "COPIE IMPOSSIBLE.");
+        serial_write("shell: copy refused ");
+        serial_write(from);
+        serial_write(" -> ");
+        serial_write(to);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+    }
+}
+
+static void cmd_start(int argc, const char *const *argv)
+{
+    int a = 1;
+    while (a < argc && (argv[a][0] == '/' || argv[a][0] == '\0' ||
+                        (argv[a][0] == '"' && argv[a][1] == '"')))
+        a++;                         /* switches and start's empty title */
+    if (a >= argc) {
+        put_line("USAGE: START <PROGRAMME>");
+        return;
+    }
+
+    char name[96];
+    int nn = 0;
+    const char *src = argv[a];
+    if (*src == '"' || *src == '\'')
+        src++;
+    while (*src != '\0' && *src != '"' && *src != '\'' && nn < 95)
+        name[nn++] = *src++;
+    name[nn] = '\0';
+    if (nn == 0) {
+        put_line("USAGE: START <PROGRAMME>");
+        return;
+    }
+
+    char path[96];
+    if (shell_path(name, path, sizeof path) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        return;
+    }
+    if (vfs_exists(path) && !shell_is_dir(path)) {
+        char line[SHELL_COLS + 1];
+        int n = 0;
+        const char *pre = "view /";
+        for (; *pre != '\0' && n < SHELL_COLS - 1; pre++)
+            line[n++] = *pre;
+        for (int i = 0; path[i] != '\0' && n < SHELL_COLS - 1; i++)
+            line[n++] = path[i];
+        line[n] = '\0';
+        shell_exec_line(line);
+        return;
+    }
+
+    const char *one[1];
+    one[0] = name;
+    if (!vfs_exists(path) && !vfs_exists(name)) {
+        char bin[96];
+        int n = 0;
+        const char *pre = "bin/";
+        for (; *pre != '\0'; pre++)
+            bin[n++] = *pre;
+        for (int i = 0; name[i] != '\0' && n < 95; i++)
+            bin[n++] = name[i];
+        bin[n] = '\0';
+        if (!vfs_exists(bin)) {
+            put_line("START: PROGRAMME INTROUVABLE.");
+            serial_write("shell: start refused - no such program\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+    }
+    launch(1, one, "running", "from start");
+}
+
+static void cmd_tasklist(void)
+{
+    put_line("NOM IMAGE                 PID");
+    put_line("==============================");
+    char row[SHELL_COLS + 1];
+    int n = 0;
+    const char *shell = "windclone-shell";
+    for (; *shell != '\0'; shell++)
+        row[n++] = *shell;
+    for (; n < 27; n++)
+        row[n] = ' ';
+    n = dec_into(row, n, (unsigned long)proc_shell_pid(), SHELL_COLS);
+    row[n] = '\0';
+    put_line(row);
+
+    int shown = 1;
+    for (int i = 0; i < shell_child_count; i++) {
+        if (!proc_pid_live(shell_children[i].pid))
+            continue;
+        n = 0;
+        for (int k = 0; shell_children[i].name[k] != '\0' && n < 25; k++)
+            row[n++] = shell_children[i].name[k];
+        for (; n < 27; n++)
+            row[n] = ' ';
+        n = dec_into(row, n, (unsigned long)shell_children[i].pid, SHELL_COLS);
+        row[n] = '\0';
+        put_line(row);
+        shown++;
+    }
+    serial_write("shell: tasklist ");
+    serial_write_dec((uint64_t)shown);
+    serial_write(" processes\n");
+}
+
+static unsigned long shell_ulong(const char *s)
+{
+    unsigned long v = 0;
+    while (*s >= '0' && *s <= '9')
+        v = v * 10 + (unsigned long)(*s++ - '0');
+    return v;
+}
+
+static void cmd_taskkill(int argc, const char *const *argv)
+{
+    int pid = -1;
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "/pid") && i + 1 < argc)
+            pid = (int)shell_ulong(argv[++i]);
+        else if (argv[i][0] >= '0' && argv[i][0] <= '9')
+            pid = (int)shell_ulong(argv[i]);
+    }
+    if (pid <= 0) {
+        put_line("USAGE: TASKKILL /PID <NUMERO>");
+        return;
+    }
+    if (pid == proc_shell_pid()) {
+        put_line("TASKKILL: LE SHELL NE PEUT PAS SE TUER.");
+        serial_write("shell: taskkill refused - the shell owns pid 1\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (!proc_pid_live(pid)) {
+        put_line("TASKKILL: AUCUN PROCESSUS A CE PID.");
+        serial_write("shell: taskkill refused - no such process\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    /* proc_kill() needs a syscall frame and a current process. The shell runs on
+     * the kernel idle loop, so it has neither. Refusing is the honest answer;
+     * a fake success line would be worse than the limitation. */
+    put_line("TASKKILL: INDISPONIBLE DEPUIS LE SHELL NOYAU.");
+    serial_write("shell: taskkill refused - no syscall frame in the kernel shell\n");
+    shell_set_errorlevel(1);
+}
+
+static int do_setlocal(const char *work, const char *who)
+{
+    if (!is_word(work, "setlocal"))
+        return 0;
+    env_push(who);
+    return 1;
+}
+
+static int do_endlocal(const char *work, const char *who)
+{
+    if (!is_word(work, "endlocal"))
+        return 0;
+    env_pop(who);
+    return 1;
+}
+
+/* --- PowerShell ---------------------------------------------------------
+ * A real second interpreter, not a program called `powershell` that prints a
+ * banner. It shares the VFS, the process launcher and the environment with cmd;
+ * its pipeline is line-oriented text because a Ring-3 object system would be a
+ * much larger promise. A row can carry `Mode Length Name` and the next cmdlet
+ * filters that row; the limitation is stated here and in `Get-Help`, not hidden.
+ *
+ * cmdlets implemented: Get-ChildItem, Get-Process, Set-Location, Get-Location,
+ * New-Item, Remove-Item, Copy-Item, Move-Item, Get-Content, Set-Content,
+ * Write-Output, Where-Object, Select-Object -First, Sort-Object, Measure-Object.
+ * Aliases (gci/ls/dir, cd/sl, pwd/gl, cat/gc, rm/ri, cp/ci, mv/mi, ni, ps/gps,
+ * echo) behave like the PowerShell aliases users already know. */
+#define PS_ROWS 32
+#define PS_COL  100
+
+struct ps_rows {
+    int  n;
+    char row[PS_ROWS][PS_COL];
+};
+
+static struct ps_rows ps_a, ps_b;
+
+static void ps_add(struct ps_rows *r, const char *s)
+{
+    if (r->n >= PS_ROWS)
+        return;
+    int n = 0;
+    while (s[n] != '\0' && n < PS_COL - 1) {
+        r->row[r->n][n] = s[n];
+        n++;
+    }
+    r->row[r->n][n] = '\0';
+    r->n++;
+}
+
+static void ps_add_size(struct ps_rows *r, const char *mode,
+                        unsigned long size, const char *name)
+{
+    char row[PS_COL];
+    int n = 0;
+    for (int i = 0; mode[i] != '\0' && n < PS_COL - 1; i++)
+        row[n++] = mode[i];
+    row[n++] = ' ';
+    char d[24];
+    int m = 0;
+    if (size == 0)
+        d[m++] = '0';
+    while (size > 0) {
+        d[m++] = (char)('0' + size % 10);
+        size /= 10;
+    }
+    for (int i = 0; i < 10 - m && n < PS_COL - 1; i++)
+        row[n++] = ' ';
+    while (m > 0 && n < PS_COL - 1)
+        row[n++] = d[--m];
+    row[n++] = ' ';
+    for (int i = 0; name[i] != '\0' && n < PS_COL - 1; i++)
+        row[n++] = name[i];
+    row[n] = '\0';
+    ps_add(r, row);
+}
+
+static int ps_ci(const char *a, const char *b)
+{
+    return ci_equal(a, b);
+}
+
+static int ps_wild(const char *pat, const char *s)
+{
+    while (*pat != '\0') {
+        if (*pat == '*') {
+            pat++;
+            if (*pat == '\0')
+                return 1;
+            while (*s != '\0') {
+                if (ps_wild(pat, s))
+                    return 1;
+                s++;
+            }
+            return ps_wild(pat, s);
+        }
+        if (*pat == '?') {
+            if (*s == '\0')
+                return 0;
+            pat++;
+            s++;
+            continue;
+        }
+        if (upper(*pat) != upper(*s))
+            return 0;
+        pat++;
+        s++;
+    }
+    return *s == '\0';
+}
+
+static void ps_trim(char *s)
+{
+    int n = 0;
+    while (s[n] != '\0')
+        n++;
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t'))
+        s[--n] = '\0';
+    int lead = 0;
+    while (s[lead] == ' ' || s[lead] == '\t')
+        lead++;
+    if (lead > 0) {
+        int i = 0;
+        while (s[lead + i] != '\0')
+            s[i] = s[lead + i], i++;
+        s[i] = '\0';
+    }
+}
+
+/* Tokenise one pipeline stage, honouring single and double quotes. The quotes
+ * are removed from the token; a stage buffer is rewritten in place, and the
+ * caller never needs it after the stage has run. */
+static int ps_words(char *s, const char *w[], int max)
+{
+    int n = 0;
+    while (*s != '\0' && n < max) {
+        while (*s == ' ' || *s == '\t')
+            s++;
+        if (*s == '\0')
+            break;
+        if (*s == '"' || *s == '\'') {
+            char q = *s++;
+            w[n++] = s;
+            while (*s != '\0' && *s != q)
+                s++;
+            if (*s == q)
+                *s++ = '\0';
+            continue;
+        }
+        w[n++] = s;
+        while (*s != '\0' && *s != ' ' && *s != '\t')
+            s++;
+        if (*s != '\0')
+            *s++ = '\0';
+    }
+    return n;
+}
+
+static const char *ps_arg(const char *const *w, int n, const char *opt)
+{
+    for (int i = 1; i < n; i++) {
+        if (ps_ci(w[i], opt)) {
+            if (i + 1 < n)
+                return w[i + 1];
+            return NULL;
+        }
+        int k = 0;
+        while (opt[k] != '\0' && w[i][k] != '\0' && w[i][k] == opt[k])
+            k++;
+        if (opt[k] == '\0' && w[i][k] == ':')
+            return w[i] + k + 1;
+    }
+    return NULL;
+}
+
+static int ps_has(const char *const *w, int n, const char *opt)
+{
+    for (int i = 1; i < n; i++)
+        if (ps_ci(w[i], opt))
+            return 1;
+    return 0;
+}
+
+static int ps_join(const char *const *w, int start, int n, char *out, int cap)
+{
+    int o = 0;
+    for (int i = start; i < n; i++) {
+        if (i > start && o < cap - 1)
+            out[o++] = ' ';
+        for (int k = 0; w[i][k] != '\0' && o < cap - 1; k++)
+            out[o++] = w[i][k];
+    }
+    out[o] = '\0';
+    return o;
+}
+
+static void ps_print(const struct ps_rows *r)
+{
+    for (int i = 0; i < r->n; i++) {
+        put_line(r->row[i]);
+        /* The screen is the user's view; the serial line is what the smoke
+         * test greps. Both carry the same object row. */
+        serial_write("shell: powershell out ");
+        serial_write(r->row[i]);
+        serial_write("\n");
+    }
+}
+
+static int ps_get_location(void)
+{
+    char here[96];
+    shell_cwd_text(here, sizeof here);
+    ps_add(&ps_b, here);
+    return 0;
+}
+
+static int ps_set_location(const char *path)
+{
+    char abs[96];
+    if (shell_path(path, abs, sizeof abs) != 0 || !shell_is_dir(abs)) {
+        put_line("Set-Location: chemin introuvable.");
+        serial_write("shell: powershell Set-Location refused\n");
+        return 1;
+    }
+    int n = 0;
+    while (abs[n] != '\0' && n < SHELL_CWD_MAX - 1)
+        shell_cwd[n] = abs[n], n++;
+    shell_cwd[n] = '\0';
+    char shown[96];
+    shell_cwd_text(shown, sizeof shown);
+    put_line(shown);
+    serial_write("shell: powershell Set-Location ");
+    serial_write(shown);
+    serial_write("\n");
+    return 0;
+}
+
+static int ps_get_child(const char *const *w, int n, struct ps_rows *out)
+{
+    char path[96];
+    const char *arg = ps_arg(w, n, "-Path");
+    if (arg == NULL) {
+        for (int i = 1; i < n; i++) {
+            if (w[i][0] != '-') {
+                arg = w[i];
+                break;
+            }
+        }
+    }
+    if (shell_path(arg, path, sizeof path) != 0) {
+        put_line("Get-ChildItem: chemin invalide.");
+        return 1;
+    }
+    if (!shell_is_dir(path)) {
+        if (!vfs_exists(path)) {
+            put_line("Get-ChildItem: chemin introuvable.");
+            return 1;
+        }
+        int fd = vfs_open(path);
+        unsigned long sz = 0;
+        if (fd >= 0) {
+            int64_t got = vfs_size(fd);
+            if (got > 0)
+                sz = (unsigned long)got;
+            vfs_close(fd);
+        }
+        ps_add_size(out, "-a----", sz, shell_base(path));
+        serial_write("shell: powershell Get-ChildItem file rows 1\n");
+        return 0;
+    }
+
+    int names_only = ps_has(w, n, "-Name");
+    int only_files = ps_has(w, n, "-File");
+    int only_dirs = ps_has(w, n, "-Directory");
+    int plen = 0;
+    while (path[plen] != '\0')
+        plen++;
+    char prefix[128];
+    int pn = 0;
+    for (int i = 0; i < plen && pn < 120; i++)
+        prefix[pn++] = path[i];
+    if (pn > 0 && prefix[pn - 1] == '/')
+        pn--;
+    prefix[pn++] = '/';
+    prefix[pn] = '\0';
+
+    struct wc_dirent de;
+    int rows = 0;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        const char *rest;
+        if (plen == 0) {
+            rest = de.name;
+        } else {
+            if (de.namelen <= (uint64_t)plen + 1)
+                continue;
+            int hit = 1;
+            for (int k = 0; k < pn; k++)
+                if (de.name[k] != prefix[k]) { hit = 0; break; }
+            if (!hit)
+                continue;
+            rest = de.name + pn;
+        }
+        if (*rest == '\0')
+            continue;
+        int nested = 0;
+        for (const char *q = rest; *q != '\0'; q++)
+            if (*q == '/') { nested = 1; break; }
+        if (nested)
+            continue;
+        int isdir = (de.flags & WC_ENTRY_DIR) != 0;
+        if (only_files && isdir)
+            continue;
+        if (only_dirs && !isdir)
+            continue;
+        if (names_only)
+            ps_add(out, rest);
+        else
+            ps_add_size(out, isdir ? "d-----" : "-a----",
+                        isdir ? 0 : (unsigned long)de.size, rest);
+        rows++;
+        (void)rows;
+    }
+    serial_write("shell: powershell Get-ChildItem ");
+    serial_write(path[0] != '\0' ? path : ".");
+    serial_write(" rows ");
+    serial_write_dec((uint64_t)out->n);
+    serial_write("\n");
+    return 0;
+}
+
+static int ps_get_process(struct ps_rows *out)
+{
+    char row[PS_COL];
+    int pid = proc_shell_pid();
+    int n = 0;
+    const char *prefix = "0 0 0 0 0.00 ";
+    for (const char *pre = prefix; *pre != '\0'; pre++)
+        row[n++] = *pre;
+    n = dec_into(row, n, (unsigned long)pid, PS_COL);
+    const char *mid = " 0 windclone-shell";
+    for (; *mid != '\0' && n < PS_COL - 1; mid++)
+        row[n++] = *mid;
+    row[n] = '\0';
+    ps_add(out, row);
+
+    for (int i = 0; i < shell_child_count; i++) {
+        if (!proc_pid_live(shell_children[i].pid))
+            continue;
+        n = 0;
+        for (const char *pre = prefix; *pre != '\0'; pre++)
+            row[n++] = *pre;
+        n = dec_into(row, n, (unsigned long)shell_children[i].pid, PS_COL);
+        row[n++] = ' ';
+        row[n++] = '0';
+        row[n++] = ' ';
+        for (int k = 0; shell_children[i].name[k] != '\0' && n < PS_COL - 1; k++)
+            row[n++] = shell_children[i].name[k];
+        row[n] = '\0';
+        ps_add(out, row);
+    }
+    serial_write("shell: powershell Get-Process rows ");
+    serial_write_dec((uint64_t)out->n);
+    serial_write("\n");
+    return 0;
+}
+
+static int ps_new_item(const char *const *w, int n)
+{
+    const char *path = ps_arg(w, n, "-Path");
+    if (path == NULL) {
+        for (int i = 1; i < n; i++)
+            if (w[i][0] != '-') { path = w[i]; break; }
+    }
+    const char *kind = ps_arg(w, n, "-ItemType");
+    if (path == NULL) {
+        put_line("New-Item: -Path attendu.");
+        return 1;
+    }
+    char abs[96];
+    if (shell_path(path, abs, sizeof abs) != 0) {
+        put_line("New-Item: chemin invalide.");
+        return 1;
+    }
+    int64_t r;
+    if (kind != NULL && (ps_ci(kind, "Directory") || ps_ci(kind, "dossier")))
+        r = vfs_mkdir(abs);
+    else {
+        int fd = vfs_open_flags(abs, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd >= 0)
+            vfs_close(fd);
+        r = fd >= 0 ? 0 : fd;
+    }
+    if (r >= 0) {
+        put_line("New-Item: cree.");
+        serial_write("shell: powershell New-Item ");
+        serial_write(abs);
+        serial_write("\n");
+        return 0;
+    }
+    put_line("New-Item: impossible de creer l'element.");
+    serial_write("shell: powershell New-Item refused ");
+    serial_write_dec((uint64_t)(-r));
+    serial_write(" path ");
+    serial_write(abs);
+    serial_write("\n");
+    return 1;
+}
+
+static int ps_get_content(const char *const *w, int n, struct ps_rows *out)
+{
+    const char *path = ps_arg(w, n, "-Path");
+    if (path == NULL) {
+        for (int i = 1; i < n; i++)
+            if (w[i][0] != '-') { path = w[i]; break; }
+    }
+    if (path == NULL) {
+        put_line("Get-Content: -Path attendu.");
+        return 1;
+    }
+    char abs[96];
+    if (shell_path(path, abs, sizeof abs) != 0) {
+        put_line("Get-Content: chemin invalide.");
+        return 1;
+    }
+    int fd = vfs_open(abs);
+    if (fd < 0) {
+        put_line("Get-Content: fichier introuvable.");
+        return 1;
+    }
+    char buf[4096];
+    int64_t got = vfs_read(fd, buf, sizeof buf - 1);
+    vfs_close(fd);
+    if (got < 0)
+        return 1;
+    buf[got] = '\0';
+    int start = 0;
+    for (int i = 0; i <= got; i++) {
+        if (buf[i] != '\n' && buf[i] != '\0')
+            continue;
+        if (buf[i] == '\0' && start == i)
+            break;                 /* the newline at EOF is not a second row */
+        int end = i;
+        if (end > start && buf[end - 1] == '\r')
+            end--;
+        char line[PS_COL];
+        int k = 0;
+        for (int j = start; j < end && k < PS_COL - 1; j++)
+            line[k++] = buf[j];
+        line[k] = '\0';
+        ps_add(out, line);
+        start = i + 1;
+        if (buf[i] == '\0')
+            break;
+    }
+    serial_write("shell: powershell Get-Content ");
+    serial_write(abs);
+    serial_write(" rows ");
+    serial_write_dec((uint64_t)out->n);
+    serial_write("\n");
+    return 0;
+}
+
+static int ps_set_content(const char *const *w, int n)
+{
+    const char *path = ps_arg(w, n, "-Path");
+    const char *value = ps_arg(w, n, "-Value");
+    if (path == NULL && n >= 3)
+        path = w[1];
+    if (value == NULL && n >= 3)
+        value = w[2];
+    if (path == NULL || value == NULL) {
+        put_line("Set-Content: -Path et -Value attendus.");
+        return 1;
+    }
+    char abs[96];
+    if (shell_path(path, abs, sizeof abs) != 0) {
+        put_line("Set-Content: chemin invalide.");
+        return 1;
+    }
+    int fd = vfs_open_flags(abs, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) {
+        put_line("Set-Content: ecriture impossible.");
+        return 1;
+    }
+    int len = 0;
+    while (value[len] != '\0')
+        len++;
+    vfs_write(fd, value, (uint64_t)len);
+    vfs_write(fd, "\n", 1);
+    vfs_close(fd);
+    serial_write("shell: powershell Set-Content ");
+    serial_write(abs);
+    serial_write("\n");
+    return 0;
+}
+
+static int ps_run_stage(const char *const *w, int n,
+                        struct ps_rows *in, struct ps_rows *out)
+{
+    if (n == 0)
+        return 1;
+    out->n = 0;
+
+    if (ps_ci(w[0], "Get-ChildItem") || ps_ci(w[0], "gci") ||
+        ps_ci(w[0], "ls") || ps_ci(w[0], "dir"))
+        return ps_get_child(w, n, out);
+    if (ps_ci(w[0], "Get-Process") || ps_ci(w[0], "gps") || ps_ci(w[0], "ps"))
+        return ps_get_process(out);
+    if (ps_ci(w[0], "Set-Location") || ps_ci(w[0], "sl") || ps_ci(w[0], "cd")) {
+        const char *p = n >= 2 ? w[1] : "";
+        return ps_set_location(p);
+    }
+    if (ps_ci(w[0], "Get-Location") || ps_ci(w[0], "gl") || ps_ci(w[0], "pwd"))
+        return ps_get_location();
+    if (ps_ci(w[0], "New-Item") || ps_ci(w[0], "ni"))
+        return ps_new_item(w, n);
+    if (ps_ci(w[0], "Get-Content") || ps_ci(w[0], "gc") ||
+        ps_ci(w[0], "cat") || ps_ci(w[0], "type"))
+        return ps_get_content(w, n, out);
+    if (ps_ci(w[0], "Set-Content") || ps_ci(w[0], "sc"))
+        return ps_set_content(w, n);
+    if (ps_ci(w[0], "Write-Output") || ps_ci(w[0], "echo") ||
+        ps_ci(w[0], "write")) {
+        char line[PS_COL];
+        ps_join(w, 1, n, line, sizeof line);
+        ps_add(out, line);
+        return 0;
+    }
+    if (ps_ci(w[0], "Remove-Item") || ps_ci(w[0], "rm") ||
+        ps_ci(w[0], "del") || ps_ci(w[0], "ri")) {
+        const char *p = n >= 2 ? w[1] : NULL;
+        if (p == NULL) {
+            put_line("Remove-Item: chemin attendu.");
+            return 1;
+        }
+        char abs[96];
+        if (shell_path(p, abs, sizeof abs) != 0) {
+            put_line("Remove-Item: chemin invalide.");
+            return 1;
+        }
+        int64_t r = vfs_remove(abs);
+        if (r != 0) {
+            put_line(r == WC_EBUSY ? "Remove-Item: dossier non vide." :
+                     "Remove-Item: suppression impossible.");
+            return 1;
+        }
+        serial_write("shell: powershell Remove-Item ");
+        serial_write(abs);
+        serial_write("\n");
+        return 0;
+    }
+    if (ps_ci(w[0], "Copy-Item") || ps_ci(w[0], "cp") || ps_ci(w[0], "ci")) {
+        if (n < 3) {
+            put_line("Copy-Item: source et destination attendues.");
+            return 1;
+        }
+        char from[96], to[96];
+        if (shell_path(w[1], from, sizeof from) != 0 ||
+            shell_path(w[2], to, sizeof to) != 0) {
+            put_line("Copy-Item: chemin invalide.");
+            return 1;
+        }
+        if (shell_is_dir(from) || ps_has(w, n, "-Recurse")) {
+            put_line("Copy-Item: copie recursive non prise en charge ici.");
+            return 1;
+        }
+        if (shell_copy_file(from, to) != 0) {
+            put_line("Copy-Item: copie impossible.");
+            return 1;
+        }
+        return 0;
+    }
+    if (ps_ci(w[0], "Move-Item") || ps_ci(w[0], "mv") || ps_ci(w[0], "mi")) {
+        if (n < 3) {
+            put_line("Move-Item: source et destination attendues.");
+            return 1;
+        }
+        char from[96], to[96];
+        if (shell_path(w[1], from, sizeof from) != 0 ||
+            shell_path(w[2], to, sizeof to) != 0) {
+            put_line("Move-Item: chemin invalide.");
+            return 1;
+        }
+        int64_t r = vfs_rename(from, to);
+        if (r != 0) {
+            put_line("Move-Item: deplacement impossible.");
+            return 1;
+        }
+        serial_write("shell: powershell Move-Item ");
+        serial_write(from);
+        serial_write(" -> ");
+        serial_write(to);
+        serial_write("\n");
+        return 0;
+    }
+    if (ps_ci(w[0], "Where-Object") || ps_ci(w[0], "where") || ps_ci(w[0], "?")) {
+        char pat[PS_COL];
+        int pn = 0;
+        for (int i = 1; i < n; i++) {
+            if (ps_ci(w[i], "-like") || ps_ci(w[i], "-match") ||
+                ps_ci(w[i], "-eq") || ps_ci(w[i], "-contains"))
+                continue;
+            char tmp[PS_COL];
+            int k = 0;
+            int is_prop = 0;
+            for (int j = 0; w[i][j] != '\0' && k < PS_COL - 1; j++) {
+                char c = w[i][j];
+                if (c == '{' || c == '}')
+                    continue;
+                if (c == '$' || c == '_') {
+                    is_prop = 1;
+                    continue;
+                }
+                if (is_prop && c == '.')
+                    continue;
+                tmp[k++] = c;
+            }
+            tmp[k] = '\0';
+            if (k == 0 || is_prop || ps_ci(tmp, "name") ||
+                ps_ci(tmp, "length") || ps_ci(tmp, "id") ||
+                ps_ci(tmp, "processname"))
+                continue;
+            for (int j = 0; j < k && pn < PS_COL - 1; j++)
+                pat[pn++] = tmp[j];
+            pat[pn] = '\0';
+        }
+        if (pn == 0)
+            return 0;
+        for (int i = 0; i < in->n; i++) {
+            const char *line = in->row[i];
+            int hit = ps_wild(pat, line);
+            if (!hit) {
+                const char *last = line;
+                for (const char *p = line; *p != '\0'; p++)
+                    if (*p == ' ')
+                        last = p + 1;
+                hit = ps_wild(pat, last);
+            }
+            if (hit)
+                ps_add(out, line);
+        }
+        return 0;
+    }
+    if (ps_ci(w[0], "Select-Object") || ps_ci(w[0], "select")) {
+        const char *first = ps_arg(w, n, "-First");
+        int max = in->n;
+        if (first != NULL)
+            max = (int)shell_ulong(first);
+        if (max < 0) max = 0;
+        for (int i = 0; i < in->n && i < max; i++)
+            ps_add(out, in->row[i]);
+        return 0;
+    }
+    if (ps_ci(w[0], "Sort-Object") || ps_ci(w[0], "sort")) {
+        for (int i = 0; i < in->n; i++)
+            ps_add(out, in->row[i]);
+        for (int i = 0; i < out->n; i++)
+            for (int j = i + 1; j < out->n; j++)
+                if (strcmp(out->row[i], out->row[j]) > 0) {
+                    char t[PS_COL];
+                    memcpy(t, out->row[i], PS_COL);
+                    memcpy(out->row[i], out->row[j], PS_COL);
+                    memcpy(out->row[j], t, PS_COL);
+                }
+        return 0;
+    }
+    if (ps_ci(w[0], "Measure-Object") || ps_ci(w[0], "measure")) {
+        char row[PS_COL];
+        int n2 = 0;
+        const char *pre = "Count : ";
+        for (; *pre != '\0'; pre++)
+            row[n2++] = *pre;
+        n2 = dec_into(row, n2, (unsigned long)in->n, PS_COL);
+        row[n2] = '\0';
+        ps_add(out, row);
+        return 0;
+    }
+    if (ps_ci(w[0], "Get-Help") || ps_ci(w[0], "help")) {
+        ps_add(out, "cmdlets: Get-ChildItem Get-Process Set-Location Get-Location");
+        ps_add(out, "         New-Item Remove-Item Copy-Item Move-Item Get-Content");
+        ps_add(out, "         Set-Content Write-Output Where-Object Select-Object");
+        ps_add(out, "         Sort-Object Measure-Object; exit leaves PowerShell.");
+        return 0;
+    }
+
+    put_line("PowerShell: cmdlet inconnue.");
+    serial_write("shell: powershell unknown cmdlet ");
+    serial_write(w[0]);
+    serial_write("\n");
+    return 1;
+}
+
+static int ps_pipeline(char *line)
+{
+    char *stage[4];
+    int nstage = 0;
+    char *start = line;
+    int quote = 0;
+
+    for (char *p = line; *p != '\0'; p++) {
+        if ((*p == '"' || *p == '\'') && (p == line || p[-1] != '\\')) {
+            if (quote == 0)
+                quote = *p;
+            else if (quote == *p)
+                quote = 0;
+        } else if (*p == '|' && quote == 0) {
+            if (nstage >= 3) {
+                put_line("PowerShell: 3 etapes maximum.");
+                return 1;
+            }
+            *p = '\0';
+            stage[nstage++] = start;
+            start = p + 1;
+        }
+    }
+    stage[nstage++] = start;
+
+    ps_a.n = 0;
+    struct ps_rows *in = &ps_a, *out = &ps_b;
+    for (int i = 0; i < nstage; i++) {
+        const char *w[20];
+        int n = ps_words(stage[i], w, 20);
+        int rc = ps_run_stage(w, n, in, out);
+        if (rc != 0)
+            return rc;
+        struct ps_rows *t = in;
+        in = out;
+        out = t;
+    }
+    ps_print(in);
+    return 0;
+}
+
+static int ps_exec_line(char *line)
+{
+    ps_trim(line);
+    if (line[0] == '\0')
+        return 0;
+
+    serial_write("shell: powershell exec '");
+    serial_write(line);
+    serial_write("'\n");
+
+    if (ps_ci(line, "exit") || ps_ci(line, "quit")) {
+        ps_mode = 0;
+        put_line("PowerShell: fin de session.");
+        serial_write("shell: powershell exit mode\n");
+        return 0;
+    }
+    if (ps_ci(line, "cls") || ps_ci(line, "clear")) {
+        surf_clear(&term);
+        return 0;
+    }
+
+    int rc = ps_pipeline(line);
+    shell_set_errorlevel(rc);
+    serial_write("shell: powershell exit ");
+    serial_write_dec((uint64_t)rc);
+    serial_write("\n");
+    return rc;
+}
+
+static void cmd_powershell_raw(const char *rest)
+{
+    char buf[256];
+    int n = 0;
+    if (rest == NULL)
+        rest = "";
+    while (*rest == ' ')
+        rest++;
+
+    if (*rest == '\0') {
+        ps_mode = 1;
+        put_line("Windows PowerShell - WindClone");
+        put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
+        serial_write("shell: powershell mode\n");
+        return;
+    }
+
+    while (*rest == '-' || *rest == '/') {
+        if (is_word(rest, "-NoProfile")) {
+            rest += 10;
+        } else if (is_word(rest, "-NoLogo")) {
+            rest += 7;
+        } else if (is_word(rest, "-Command") || is_word(rest, "-c")) {
+            rest += is_word(rest, "-c") ? 2 : 8;
+            while (*rest == ' ')
+                rest++;
+            break;
+        } else if (is_word(rest, "-ExecutionPolicy")) {
+            rest += 16;
+            while (*rest == ' ')
+                rest++;
+            while (*rest != '\0' && *rest != ' ')
+                rest++;
+        } else {
+            break;
+        }
+        while (*rest == ' ')
+            rest++;
+    }
+
+    if (*rest == '\0') {
+        ps_mode = 1;
+        put_line("Windows PowerShell - WindClone");
+        put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
+        serial_write("shell: powershell mode\n");
+        return;
+    }
+
+    if (*rest == '"' || *rest == '\'') {
+        char q = *rest++;
+        while (*rest != '\0' && *rest != q && n < (int)sizeof buf - 1)
+            buf[n++] = *rest++;
+    } else {
+        while (*rest != '\0' && n < (int)sizeof buf - 1)
+            buf[n++] = *rest++;
+    }
+    buf[n] = '\0';
+    ps_exec_line(buf);
+}
+
 #define FILE_MAX 6144
 static unsigned char file_buf[FILE_MAX];
 
@@ -3563,6 +5177,9 @@ static int batch_builtin(const char *work)
         }
         return 0;                       /* ECHO <text>: a message, run normally */
     }
+
+    if (do_setlocal(work, "batch") || do_endlocal(work, "batch"))
+        return 1;
 
     if (do_set(work, "batch"))
         return 1;
@@ -4440,6 +6057,8 @@ static void bat_run_text(const char *path, char *text, const char *name,
     int nret = 0;
     int ran = 0, lines = 0, jumps = 0;
     int saved_depth = bat_depth;
+    int env_base = env_depth;
+    int echo_saved = bat_echo_on;
     const char *p = text;
 
     bat_depth = depth;
@@ -4629,6 +6248,11 @@ static void bat_run_text(const char *path, char *text, const char *name,
          * the next iteration. */
         ran += batch_run(work, wl);
     }
+
+    /* A setlocal the script forgot to close is scoped to the script, exactly
+     * as cmd scopes it; the caller's echo state comes back too. */
+    env_pop_to(env_base);
+    bat_echo_on = echo_saved;
 
     serial_write("shell: batch ran ");
     serial_write_dec((uint64_t)ran);
@@ -4827,7 +6451,8 @@ static void prompt_run(char *work, int len)
         return;
     }
 
-    if (!do_set(work, "prompt") && !do_type(work))
+    if (!do_setlocal(work, "prompt") && !do_endlocal(work, "prompt") &&
+        !do_set(work, "prompt") && !do_type(work))
         run_line(work, len, "from the prompt");
     redir_end();
     input_end();
@@ -4845,9 +6470,12 @@ static void execute(void)
 
     /* Echo the prompt line into the scrollback first, so history reads
      * like a transcript instead of a series of answers. */
-    char echo[SHELL_COLS + 3];
+    char echo[SHELL_COLS + 6];
+    char prompt[40];
+    shell_prompt_text(prompt, sizeof prompt);
     int n = 0;
-    echo[n++] = '>';
+    for (int i = 0; prompt[i] != '\0' && n < SHELL_COLS - 2; i++)
+        echo[n++] = prompt[i];
     echo[n++] = ' ';
     for (int i = 0; i < input_len && n < SHELL_COLS; i++)
         echo[n++] = input[i];
@@ -4888,7 +6516,10 @@ static void execute(void)
          * door - prompt_run() is the prompt's copy of batch_run() - so a typed
          * loop starts real processes with the shell as their parent, exactly
          * like a scripted one. */
-        prompt_run(resolved, rl);
+        if (ps_mode)
+            ps_exec_line(resolved);
+        else
+            prompt_run(resolved, rl);
     }
 
     input_len = 0;
@@ -4939,6 +6570,11 @@ int shell_exec_line(const char *line)
 void shell_init(void)
 {
     surf_clear(&term);
+    shell_cwd[0] = '\0';
+    env_depth = 0;
+    env_count = 0;
+    ps_mode = 0;
+    shell_child_count = 0;
 
     /* The shell takes its place in the process table before anything can be
      * typed, and the claim it makes is the one the rest of this file depends
@@ -5173,7 +6809,10 @@ void shell_draw(int x, int y, int width)
     /* Prompt + the line being typed, with a block cursor. Only the terminal
      * has these; a program's window is pure scrollback (shell_program_draw). */
     int py = y + SHELL_ROWS * LINE_H + 2;
-    gfx_text(x, py, ">", gfx_rgb(0xEF, 0x44, 0x44), 1);
+    char prompt[40];
+    shell_prompt_text(prompt, sizeof prompt);
+    gfx_text(x, py, prompt, ps_mode ? gfx_rgb(0xFF, 0xD7, 0x66)
+                                    : gfx_rgb(0xEF, 0x44, 0x44), 1);
 
     /* The line is drawn in two halves with the block cursor between them, so the
      * caret sits where input_pos says: move Left and the block steps back over
@@ -5186,8 +6825,9 @@ void shell_draw(int x, int y, int width)
     for (i = 0; i < input_pos; i++)
         head[i] = input[i];
     head[i] = '\0';
-    gfx_text(x + 12, py, head, gfx_rgb(0xF8, 0xFA, 0xFC), 1);
-    int cx = x + 12 + gfx_text_width(head, 1);
+    int px = x + gfx_text_width(prompt, 1) + 6;
+    gfx_text(px, py, head, gfx_rgb(0xF8, 0xFA, 0xFC), 1);
+    int cx = px + gfx_text_width(head, 1);
     gfx_fill(cx, py, 6, 8, gfx_rgb(0x22, 0xC5, 0x5E));
     gfx_text(cx + 6, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC), 1);
 }

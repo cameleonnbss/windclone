@@ -151,6 +151,24 @@
  * struct layout is frozen the moment a program is built against it. */
 #define SYS_NET_TLS 17
 
+/* fetch(url, secure) — the eighteenth call, added with v0.1.77's browser.
+ * Ring 3 can ask the same network client the shell drives for one page: the
+ * kernel removes the previous /net/fetched, queues the request (secure != 0
+ * selects the TLS path), and returns 0. It does not wait inside the handler —
+ * a syscall cannot yield and resume in the middle of itself — so a browser
+ * polls SYS_NET_BUSY and calls SYS_SCHED_YIELD until the idle loop has pumped
+ * the transfer. `url` is the path the HTTP/TLS client puts on the wire; the
+ * only host this kernel can reach is 10.0.2.2 (ports 8080 and 8443), and the
+ * browser says so instead of pretending a public host resolved.
+ * Errors: -WC_EINVAL for an empty path, -WC_EBUSY while another fetch runs,
+ * -WC_EAGAIN when the lease/gateway is not ready yet. */
+#define SYS_FETCH 18
+
+/* net_busy() — the nineteenth call. 1 while the queued fetch is still in
+ * flight, 0 when it has finished (stored or failed). A caller that polls it
+ * must yield while it is 1, or the kernel never gets back to net_visit(). */
+#define SYS_NET_BUSY 19
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */
@@ -204,6 +222,7 @@ struct wc_dirent {
 #define WC_ESRCH    (-3)                /* no such process               */
 #define WC_EBADF    (-9)
 #define WC_ECHILD   (-10)               /* no children to wait for   */
+#define WC_EAGAIN   (-11)               /* try again: resource not ready */
 #define WC_EFAULT   (-14)
 #define WC_EBUSY    (-16)                /* somebody else is using it now */
 #define WC_EEXIST   (-17)               /* the name is already taken    */

@@ -138,6 +138,21 @@ static inline long wc_net_tls(char *buf, unsigned long len)
     return wc_call2(SYS_NET_TLS, (long)buf, (long)len);
 }
 
+/* Start one navigation through the kernel's own HTTP/TLS client. `url` is the
+ * path put in the GET line, `secure` selects the TLS port. Returns 0 once the
+ * request is queued; the caller then yields while wc_net_busy() is 1, because
+ * only the kernel's idle loop can pump the emulated network. The result lands
+ * in /net/fetched. */
+static inline long wc_fetch(const char *url, long secure)
+{
+    return wc_call2(SYS_FETCH, (long)url, secure ? 1 : 0);
+}
+
+static inline long wc_net_busy(void)
+{
+    return wc_call1(SYS_NET_BUSY, 0);
+}
+
 /* The CMOS clock, decoded by the driver rather than guessed by us. 0 fills
  * `out`; -WC_ENOENT means no chip answered at boot, and a program that printed
  * a plausibly-formatted date on that error would not be a clock, it would be a

@@ -120,6 +120,16 @@ int vfs_isdir(const char *path);
  * succeeds and does nothing. */
 int64_t vfs_rename(const char *from, const char *to);
 
+/* Copy one file, or a whole directory tree, into the writable store. `from`
+ * may be an archive file; a directory must live in tmpfs because the archive
+ * does not record which names are folders. `to` is created, and every child
+ * keeps its relative path. On success 0 and, when the counters are non-NULL,
+ * the number of files and bytes copied. A directory that already exists is
+ * merged; a file target is replaced. Copying a directory into itself, or into
+ * one of its own children, is -WC_EINVAL. */
+int64_t vfs_copy_path(const char *from, const char *to,
+                      unsigned *files_out, uint64_t *bytes_out);
+
 /* Does this path resolve to anything? The shell needs the yes/no answer to
  * decide whether a word is a program, and it must not have to reach into the
  * initrd to get it — that is the rule this header opened with. Both stores are

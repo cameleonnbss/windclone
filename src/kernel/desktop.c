@@ -50,6 +50,7 @@
 #include "startmenu.h"
 #include "serial.h"
 #include "shell.h"
+#include "string.h"
 #include "timer.h"
 #include "vfs.h"
 #include "version.h"
@@ -214,6 +215,10 @@ static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int qs_open, power_open, prev_qs_open, prev_power_open;
 static void perform_menu_action(int action);
+static int trash_count(void);
+static int login_active = 1;
+static void login_key(int ch);
+static void login_lock(void);
 static int painted_once;
 static int menu_paint_slide;   /* last slide a motion frame painted (px left) */
 
@@ -1124,7 +1129,7 @@ static void icon_draw(enum wc_icon id, int x, int y, int s)
 static enum wc_icon window_icon_for(const char *title, int kind)
 {
     if (kind == WIN_STATUS)   return WC_ICON_PC;
-    if (kind == WIN_TRASH)    return WC_ICON_TRASH;
+    if (kind == WIN_TRASH)    return trash_count() > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH;
     if (kind == WIN_TERM)     return WC_ICON_TERMINAL;
     if (kind == WIN_EXPLORER) return WC_ICON_EXPLORER;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
@@ -1197,20 +1202,65 @@ static void draw_status_content(const struct window *w)
     gfx_text_ui(tx, ty, "Fenêtres, fichiers et programmes sont réels.", C_MUTED);
 }
 
+/* Direct children of /Corbeille. The window is a view of the real bin, not a
+ * fixed "empty" postcard: a file dragged there appears here at once. */
+static int trash_count(void)
+{
+    int n = 0;
+    for (uint64_t i = 0;; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0)
+            break;
+        if (de.namelen <= 10 || strncmp(de.name, "Corbeille/", 10) != 0)
+            continue;
+        int nested = 0;
+        for (uint64_t k = 10; k < de.namelen; k++)
+            if (de.name[k] == '/') { nested = 1; break; }
+        if (!nested)
+            n++;
+    }
+    return n;
+}
+
 static void draw_trash_content(const struct window *w)
 {
     int tx = w->x + 24;
     int ty = w->y + TITLE_H + 18;
+    int n = trash_count();
 
-    icon_draw(WC_ICON_TRASH, tx, ty, 48);
+    icon_draw(n > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH, tx, ty, 48);
     gfx_text_ui_big(tx + 62, ty - 2, "Corbeille", C_INK);
-    gfx_text_ui(tx + 62, ty + 28, "Votre corbeille est vide", C_MUTED);
+    if (n == 0) {
+        gfx_text_ui(tx + 62, ty + 28, "Votre corbeille est vide", C_MUTED);
+    } else {
+        gfx_text_ui(tx + 62, ty + 28,
+                    n == 1 ? "1 élément" : "Éléments dans la corbeille", C_MUTED);
+    }
 
     ty += 84;
     gfx_fill(tx, ty, w->w - 48, 1, C_CHROME_EDGE);
-    gfx_text_ui(tx, ty + 18, "Les éléments supprimés dans l'Explorateur", C_INK);
-    gfx_text_ui(tx, ty + 38, "sont retirés de la mémoire du système.", C_INK);
-    gfx_text_ui(tx, ty + 70, "Aucun disque : rien ne survit à l'arrêt.", C_MUTED);
+    if (n == 0) {
+        gfx_text_ui(tx, ty + 18, "Les éléments supprimés dans l'Explorateur", C_INK);
+        gfx_text_ui(tx, ty + 38, "arrivent ici avant d'être effacés.", C_INK);
+    } else {
+        int shown = 0;
+        for (uint64_t i = 0; i < 160 && shown < 4; i++) {
+            struct wc_dirent de;
+            if (vfs_dirent(i, &de) < 0)
+                break;
+            if (de.namelen <= 10 || strncmp(de.name, "Corbeille/", 10) != 0)
+                continue;
+            char name[40];
+            uint64_t k = 10, o = 0;
+            for (; k < de.namelen && de.name[k] != '/' && o < sizeof name - 1; k++)
+                name[o++] = de.name[k];
+            name[o] = '\0';
+            gfx_text_ui(tx, ty + 18 + shown * 18, name, C_INK);
+            shown++;
+        }
+        gfx_text_ui(tx, ty + 96, "Ouvrez l'Explorateur pour vider la Corbeille.", C_MUTED);
+    }
+    gfx_text_ui(tx, ty + 120, "RAM : la Corbeille ne survit pas à l'arrêt.", C_MUTED);
 }
 
 /* `front` is passed in rather than derived from the pointer, because an
@@ -1979,11 +2029,18 @@ static void draw_run(int W, int H)
 
 int desktop_typing(void)
 {
-    return gfx_ready() && (run_open || explorer_typing() || startmenu_is_open());
+    return gfx_ready() && (login_active || run_open || explorer_typing() ||
+                           startmenu_is_open());
 }
 
 int desktop_key_char(int ch)
 {
+    /* The sign-in screen owns the keyboard before any window does. */
+    if (login_active) {
+        login_key(ch);
+        return 1;
+    }
+
     /* A name dialog and the start menu's search field are line editors too,
      * and they are checked before the Run box because at most one of them is
      * ever open. */
@@ -2149,7 +2206,14 @@ void desktop_key(int ev)
     if (ev != WC_SYS_ALT_UP)
         cal_close_panel();
 
+    if (login_active)
+        return;                /* the lock screen owns every desktop chord */
+
     switch (ev) {
+    case WC_SYS_LOCK:
+        login_lock();
+        break;
+
     case WC_SYS_ALT_TAB:
         if (!sw_open) {
             /* Freeze the ring: front to back, visible windows only. Minimised
@@ -3069,6 +3133,241 @@ void wm_open_program(int slot, int pid)
     serial_write("\n");
 }
 
+/* --- first-boot sign-in (v0.1.77) --------------------------------------
+ * Windows asks who you are before it shows a desktop. This screen does the two
+ * things a first boot has to: choose AZERTY or QWERTY, and take an optional
+ * password. The choice is real - keyboard_set_layout() changes what every key
+ * produces from here on - and Win+L brings the same screen back, where the
+ * password is checked. The account lives in RAM until a writable disk is
+ * attached; the screen says so rather than pretending otherwise. */
+
+#define LOGIN_W 640
+#define LOGIN_H 460
+
+static int login_locked;
+static int login_azerty = 1;
+static int login_err;
+static int login_layout_set;
+static int login_logged;
+static char login_pw[64];
+static int login_pw_len;
+static uint64_t login_hash;
+
+static uint64_t login_hash_of(const char *s, int n)
+{
+    uint64_t h = 1469598103934665603ULL;
+    for (int i = 0; i < n; i++) {
+        h ^= (uint8_t)s[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static void login_rects(int W, int H, int *x, int *y)
+{
+    *x = (W - LOGIN_W) / 2;
+    *y = (H - LOGIN_H) / 2;
+    if (*x < 0) *x = 0;
+    if (*y < 0) *y = 0;
+}
+
+static void login_attempt(void)
+{
+    if (login_locked) {
+        if (login_hash_of(login_pw, login_pw_len) != login_hash) {
+            login_err = 1;
+            login_pw_len = 0;
+            login_pw[0] = '\0';
+            klog("wm: login refused");
+            return;
+        }
+    } else if (login_pw_len > 0) {
+        login_hash = login_hash_of(login_pw, login_pw_len);
+    }
+
+    login_active = 0;
+    login_locked = 0;
+    login_err = 0;
+    login_pw_len = 0;
+    login_pw[0] = '\0';
+    serial_write("wm: login session layout=");
+    serial_write(login_azerty ? "azerty" : "qwerty");
+    serial_write(" password=");
+    serial_write(login_hash != 0 ? "1\n" : "0\n");
+    klog("wm: login session");
+}
+
+int desktop_account_has_password(void)
+{
+    return login_hash != 0;
+}
+
+int desktop_account_azerty(void)
+{
+    return login_azerty;
+}
+
+static void login_lock(void)
+{
+    login_active = 1;
+    login_locked = 1;
+    login_err = 0;
+    login_pw_len = 0;
+    login_pw[0] = '\0';
+    serial_write("wm: login locked\n");
+    klog("wm: session locked");
+}
+
+static void login_press(int mx, int my, int W, int H)
+{
+    int x, y;
+    login_rects(W, H, &x, &y);
+
+    /* AZERTY / QWERTY */
+    if (my >= y + 156 && my < y + 194) {
+        if (mx >= x + 40 && mx < x + 306) {
+            login_azerty = 1;
+            keyboard_set_layout(1);
+            login_err = 0;
+            klog("wm: login layout azerty");
+            return;
+        }
+        if (mx >= x + 322 && mx < x + 588) {
+            login_azerty = 0;
+            keyboard_set_layout(0);
+            login_err = 0;
+            klog("wm: login layout qwerty");
+            return;
+        }
+    }
+    if (mx >= x + 40 && mx < x + LOGIN_W - 40 && my >= y + 258 && my < y + 296)
+        return;                    /* the password field owns its clicks */
+    if (mx >= x + LOGIN_W - 220 && mx < x + LOGIN_W - 40 &&
+        my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24) {
+        login_attempt();
+        return;
+    }
+}
+
+static void login_key(int ch)
+{
+    if (ch == '\t') {
+        login_azerty = !login_azerty;
+        keyboard_set_layout(login_azerty);
+        klog(login_azerty ? "wm: login layout azerty" :
+                            "wm: login layout qwerty");
+        return;
+    }
+    if (ch == '\n') {
+        login_attempt();
+        return;
+    }
+    if (ch == '\b') {
+        if (login_pw_len > 0) {
+            login_pw_len--;
+            login_pw[login_pw_len] = '\0';
+        }
+        return;
+    }
+    if (ch >= 32 && ch < 127 && login_pw_len < (int)sizeof login_pw - 1) {
+        login_pw[login_pw_len++] = (char)ch;
+        login_pw[login_pw_len] = '\0';
+        login_err = 0;
+    }
+}
+
+static void draw_login(int W, int H)
+{
+    int mx = mouse_x();
+    int my = mouse_y();
+    int x, y;
+    login_rects(W, H, &x, &y);
+
+    if (!login_layout_set) {
+        keyboard_set_layout(login_azerty);
+        login_layout_set = 1;
+    }
+    if (!login_logged) {
+        serial_write("wm: login ready\n");
+        login_logged = 1;
+    }
+
+    /* A calm first screen: the bloom wallpaper is still behind the desktop,
+     * but this layer is opaque on purpose, like the lock screen it copies. */
+    for (int band = 0; band < 12; band++) {
+        int by = band * H / 12;
+        int bh = H / 12 + 1;
+        uint8_t b = (uint8_t)(0x20 + band * 3);
+        gfx_fill(0, by, W, bh, gfx_rgb(0x08, 0x1C, 0x33 + b / 6));
+    }
+    gfx_fill(0, H / 2, W, H - H / 2, gfx_rgb(0x07, 0x15, 0x27));
+
+    gfx_blend_rect(x + 10, y + 12, LOGIN_W, LOGIN_H, C_BLACK, 90);
+    gfx_round_rect(x, y, LOGIN_W, LOGIN_H, 12, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, LOGIN_W - 2, LOGIN_H - 2, 11, C_BODY);
+
+    gfx_text_ui_bold(x + 40, y + 30, "WindClone", C_INK);
+    gfx_text_ui(x + 40 + gfx_text_ui_width("WindClone") + 10, y + 30,
+                "BETA", C_ACCENT);
+    gfx_text_ui(x + LOGIN_W - 88, y + 30, WC_VERSION, C_MUTED);
+
+    gfx_round_rect(x + 40, y + 64, 64, 64, 32, gfx_rgb(0xE8, 0xF1, 0xFB));
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 48), 48, x + 48, y + 72);
+    gfx_text_ui_bold(x + 122, y + 70,
+                     login_locked ? "Session verrouillée" : "Connexion", C_INK);
+    gfx_text_ui(x + 122, y + 92, "Utilisateur  -  compte local", C_MUTED);
+    gfx_text_ui(x + 122, y + 112,
+                login_locked ? "Entrez votre mot de passe pour reprendre." :
+                "Premier démarrage : choisissez le clavier et un mot de passe.",
+                C_MUTED);
+
+    gfx_text_ui(x + 40, y + 138, "Disposition du clavier", C_INK);
+    int ah = mx >= x + 40 && mx < x + 306 && my >= y + 156 && my < y + 194;
+    int qh = mx >= x + 322 && mx < x + 588 && my >= y + 156 && my < y + 194;
+    gfx_round_rect(x + 40, y + 156, 266, 38, 5,
+                   login_azerty ? C_ACCENT : (ah ? C_HOVER : gfx_rgb(0xF5, 0xF5, 0xF5)));
+    gfx_round_rect(x + 322, y + 156, 266, 38, 5,
+                   !login_azerty ? C_ACCENT : (qh ? C_HOVER : gfx_rgb(0xF5, 0xF5, 0xF5)));
+    gfx_text_ui(x + 40 + (266 - gfx_text_ui_width("Français (AZERTY)")) / 2,
+                y + 168, "Français (AZERTY)",
+                login_azerty ? C_WHITE : C_INK);
+    gfx_text_ui(x + 322 + (266 - gfx_text_ui_width("English (QWERTY)")) / 2,
+                y + 168, "English (QWERTY)",
+                !login_azerty ? C_WHITE : C_INK);
+
+    gfx_text_ui(x + 40, y + 214, "Mot de passe (facultatif)", C_INK);
+    gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5, C_WHITE);
+    gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5,
+                   login_err ? gfx_rgb(0xC4, 0x2B, 0x1C) : C_CHROME_EDGE);
+    char mask[65];
+    for (int i = 0; i < login_pw_len; i++)
+        mask[i] = '*';
+    mask[login_pw_len] = '\0';
+    gfx_text_ui(x + 54, y + 248, mask, C_INK);
+    gfx_fill(x + 54 + gfx_text_ui_width(mask), y + 247, 1, 18, C_INK);
+    if (login_err)
+        gfx_text_ui(x + 40, y + 306, "Mot de passe incorrect.",
+                    gfx_rgb(0xC4, 0x2B, 0x1C));
+    else
+        gfx_text_ui(x + 40, y + 306,
+                    login_locked ? "Le mot de passe est vérifié sur cet écran." :
+                    "Laissez vide pour ouvrir une session sans mot de passe.", C_MUTED);
+
+    int bh = mx >= x + LOGIN_W - 220 && mx < x + LOGIN_W - 40 &&
+             my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24;
+    gfx_round_rect(x + LOGIN_W - 220, y + LOGIN_H - 62, 180, 38, 5,
+                   bh ? C_ACCENT_DEEP : C_ACCENT);
+    const char *label = login_locked ? "Déverrouiller" : "Se connecter";
+    gfx_text_ui(x + LOGIN_W - 220 + (180 - gfx_text_ui_width(label)) / 2,
+                y + LOGIN_H - 50, label, C_WHITE);
+
+    gfx_text_ui(x + 40, y + LOGIN_H - 42,
+                "Entrée : se connecter   -   Tab : changer le clavier", C_MUTED);
+    gfx_text_ui(x + 40, y + LOGIN_H - 22,
+                "Compte en mémoire vive : un disque persistant n'est pas encore branché.",
+                C_MUTED);
+}
+
 void desktop_frame(void)
 {
     if (!gfx_ready())
@@ -3173,8 +3472,8 @@ void desktop_frame(void)
     }
 
     if (press)
-        handle_press(mx, my, W, H);
-    if (right_press)
+        login_active ? login_press(mx, my, W, H) : handle_press(mx, my, W, H);
+    if (right_press && !login_active)
         handle_right_press(mx, my, W, H);
 
     /* After the press, because the click is what starts a menu or a window
@@ -3227,7 +3526,7 @@ void desktop_frame(void)
      * it hovered, the terminal body if its text moved, and each program window
      * whose own output changed. A running program used to force a full-screen
      * flip; now it dirties only its window's rect. */
-    int full = !painted_once || structural || motion;
+    int full = !painted_once || structural || motion || login_active;
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -3364,6 +3663,16 @@ void desktop_frame(void)
     }
 
     draw_taskbar(W, H);
+    if (login_active) {
+        draw_login(W, H);
+        draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        if (full)
+            gfx_flip();
+        prev_mx = mx;
+        prev_my = my;
+        painted_once = 1;
+        return;
+    }
     if (cal_open)
         draw_calendar(W, H);           /* the flyout hangs above the bar    */
     if (qs_open)

@@ -50,6 +50,14 @@ ICONS = [
     ("DOCUMENTS",   "folders/documents"),
     ("DOWNLOAD",    "folders/downloads"),
     ("PICTURES",    "folders/pictures"),
+    ("MUSIC",       "folders/music"),
+    ("VIDEOS",      "folders/videos"),
+    ("TRASH_FULL",  "objects/recyclebinfull"),
+    ("FILE_EXE",    "files/windowexecutable"),
+    ("FILE_ZIP",    "folders/zip"),
+    ("FILE_AUDIO",  "files/audio"),
+    ("FILE_VIDEO",  "files/video"),
+    ("FILE_DOC",    "files/document"),
 ]
 
 

@@ -230,6 +230,32 @@ static int64_t sys_net_tls(uint64_t buf, uint64_t len)
  * checks per poll for the tray), fills a kernel-side struct, and only then
  * copies it across the border — so a program can never see a half-decoded time
  * the way a torn register read would show one on the chip itself. */
+/* fetch(url, secure) — queue one navigation for the browser. The old page is
+ * removed first, so a failed request cannot leave the previous page looking
+ * like its result; the VFS refuses to remove a file another descriptor still
+ * holds, which is the honest answer to a second browser. The request itself is
+ * pumped by net_visit() from the idle loop while the caller yields. */
+static int64_t sys_fetch(uint64_t upath, uint64_t secure)
+{
+    char path[USER_PATH_MAX];
+
+    if (secure > 1)
+        return WC_EINVAL;
+    int64_t n = copy_user_path(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (net_fetch_busy())
+        return WC_EBUSY;
+
+    int64_t gone = vfs_remove("net/fetched");
+    if (gone < 0 && gone != WC_ENOENT)
+        return gone;               /* still open somewhere: no silent replace */
+
+    int queued = secure ? net_start_https(path, "net/fetched")
+                        : net_start_fetch(path, "net/fetched");
+    return queued ? 0 : WC_EAGAIN;
+}
+
 static int64_t sys_rtc(uint64_t up)
 {
     struct wc_rtc r;
@@ -436,6 +462,14 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_NET_TLS:
         f->rax = (uint64_t)sys_net_tls(f->rdi, f->rsi);
+        break;
+
+    case SYS_FETCH:
+        f->rax = (uint64_t)sys_fetch(f->rdi, f->rsi);
+        break;
+
+    case SYS_NET_BUSY:
+        f->rax = (uint64_t)(net_fetch_busy() ? 1 : 0);
         break;
 
     case SYS_STDIN:

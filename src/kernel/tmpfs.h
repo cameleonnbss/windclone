@@ -35,10 +35,10 @@
 
 #include "vfs.h"          /* struct wc_dirent lives in wcabi.h, pulled by vfs.h */
 
-#define TMPFS_MAX_FILES  24     /* files in the store (a desktop needs room for a
-                                  * folder, a copy and a scratch file at once) */
+#define TMPFS_MAX_FILES  160    /* files in the store: enough for a real folder
+                                  * tree and a recursive copy of it */
 #define TMPFS_NAME_MAX   64     /* per file, NUL-terminated, no leading '/' */
-#define TMPFS_FILE_MAX   4096   /* bytes per file; 32 KiB of .bss in total  */
+#define TMPFS_FILE_MAX   16384  /* bytes per file; 2.5 MiB of .bss in total */
 
 /* Zero the pool. Called from vfs_init(), before any path lookup can happen. */
 void tmpfs_init(void);

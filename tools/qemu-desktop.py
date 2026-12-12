@@ -951,7 +951,48 @@ def scenario_actions(sc, mon, W, H):
     sx, sy = 116, 88                              # status window
     status = (sx, sy, STATUS_W, STATUS_H)
 
-    if sc == "chrome":
+    if sc == "login":
+        lx, ly = (W - 640) // 2, (H - 460) // 2
+        if lx < 0: lx = 0
+        if ly < 0: ly = 0
+        wait_serial(r"wm: login ready")
+        time.sleep(0.7)                        # let the first full frame land
+        mon.shot("/tmp/wc-ui-login.png")
+        mon.click(lx + 455, ly + 175)          # English (QWERTY)
+        wait_serial(r"wm: login layout qwerty")
+        mon.type_text("hello")
+        mon.click(lx + 173, ly + 175)          # Français (AZERTY)
+        wait_serial(r"wm: login layout azerty")
+        for _ in range(5):
+            mon.key("backspace")
+        # QEMU types US positions; on AZERTY the same positions spell the
+        # password "azerty", which is the point of the layout test.
+        mon.type_text("qwerty")
+        mon.key("ret")
+        wait_serial(r"wm: login session layout=azerty password=1")
+        mon.key("meta_l-l")
+        wait_serial(r"wm: login locked")
+        mon.type_text("nope")
+        mon.key("ret")
+        wait_serial(r"wm: login refused")
+        mon.type_text("qwerty")
+        mon.key("ret")
+        wait_serial(r"wm: login session layout=azerty password=1")
+
+    elif sc == "shell77":
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        mon.type_text("powershell\n")
+        wait_serial(r"shell: powershell mode")
+        mon.type_text("Get-ChildItem /docs\n")
+        wait_serial(r"shell: powershell Get-ChildItem docs")
+        mon.type_text("Get-Process\n")
+        wait_serial(r"shell: powershell Get-Process rows")
+        mon.type_text("Write-Output bonjour\n")
+        wait_serial(r"shell: powershell out bonjour")
+        mon.type_text("exit\n")
+        wait_serial(r"shell: powershell exit mode")
+
+    elif sc == "chrome":
         # v0.1.24: the desktop's skin, proved from the boot log because these two
         # things are painted before any click and a screenshot is not how this
         # suite proves anything. The wallpaper must have been cached into a
@@ -1217,7 +1258,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(400, 241)                            # second row: the pasted copy
         wait_serial(r"wm: explorer select commandes \(2\).txt")
         mon.click(667, 118)                            # Supprimer
-        wait_serial(r"wm: explorer delete docs/commandes \(2\).txt")
+        wait_serial(r"wm: explorer recycle docs/commandes \(2\).txt")
 
         mon.click(400, 215)                            # the folder is row 0
         mon.click(563, 118)                            # Renommer
@@ -1227,7 +1268,78 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer rename docs/travail -> docs/archive")
         mon.click(400, 215)
         mon.click(667, 118)                            # delete the empty folder
-        wait_serial(r"wm: explorer delete docs/archive")
+        wait_serial(r"wm: explorer recycle docs/archive")
+
+    elif sc == "explorer2":
+        # Recursive copy of a real folder tree, Windows-style address bar,
+        # drag to a folder and drag to the Recycle Bin. The twelve files are
+        # made through the shell's own `copy`, so the source is real data in
+        # tmpfs, not a fixture the test planted behind the VFS.
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        mon.type_text("md /tmp/gros\n")
+        wait_serial(r"shell: md tmp/gros")
+        # Twelve files plus a nested folder: the copy must walk both levels and
+        # leave every one of the 14 files behind. Each copy is typed on its own
+        # and waited for, so this measures the copy, not the keyboard ring.
+        for i in range(1, 13):
+            mon.type_text("copy /docs/commandes.txt /tmp/gros/f%02d.txt\n" % i)
+            wait_serial(r"copy: wrote \d+ bytes to /tmp/gros/f%02d\.txt" % i)
+        mon.type_text("md /tmp/gros/sous\n")
+        wait_serial(r"shell: md tmp/gros/sous")
+        for name in ("s01", "s02"):
+            mon.type_text("copy /docs/commandes.txt /tmp/gros/sous/%s.txt\n" % name)
+            wait_serial(r"copy: wrote \d+ bytes to /tmp/gros/sous/%s\.txt" % name)
+
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+
+        # The address bar is a text field now. A Windows path goes in and the
+        # store's spelling comes out in the log.
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Documents")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address docs")
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp")
+
+        mon.click(177, 118)                   # Nouveau dossier
+        wait_serial(r"wm: explorer dialog new folder")
+        mon.type_text("cible")
+        mon.key("ret")
+        wait_serial(r"wm: explorer mkdir tmp/cible")
+
+        mon.click(400, 241)                   # row 1: gros
+        wait_serial(r"wm: explorer select gros")
+        mon.click(291, 118)                   # Copier
+        wait_serial(r"wm: explorer copy tmp/gros")
+        mon.click(467, 118)                   # Coller
+        wait_serial(r"wm: explorer paste tmp/gros -> tmp/gros \(2\)")
+        wait_serial(r"wm: explorer copy result 14 files, 6804 bytes")
+
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/gros (2)")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp/gros \(2\)")
+        wait_serial(r"wm: explorer rows 13")
+
+        # Drag the first file out of the window, onto the desktop Recycle Bin.
+        mon.drag(400, 241, -346, 59)          # f01 (below the sous folder) to the bin
+        wait_serial(r"wm: explorer recycle tmp/gros \(2\)/f01\.txt -> Corbeille/f01\.txt")
+
+        # Back to the parent: drag the copied folder onto the empty folder.
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp")
+        mon.drag(400, 267, 0, -52)            # gros (2) -> cible
+        wait_serial(r"wm: explorer drop tmp/gros \(2\) -> tmp/cible/gros \(2\)")
+
+        mon.click(400, 160)
+        mon.type_text("C:/nope")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address refused nope")
 
     elif sc == "start":
         btn = start_button()
@@ -6274,6 +6386,21 @@ MARKERS = {
     "menusearch": ["wm: start menu opened", "wm: menu search calc",
                   "wm: menu enter calc", "shell: launched 'calc' from the start menu",
                   "calc: ready"],
+    "shell77":  ["shell: powershell mode", "shell: powershell Get-ChildItem docs",
+                  "shell: powershell Get-Process rows", "shell: powershell out bonjour",
+                  "shell: powershell exit mode"],
+    "login":    ["wm: login ready", "wm: login layout qwerty",
+                  "wm: login layout azerty", "wm: login session layout=azerty password=1",
+                  "wm: login locked", "wm: login refused",
+                  "wm: login session layout=azerty password=1"],
+    "explorer2": ["wm: explorer address docs", "wm: explorer address tmp",
+                  "wm: explorer mkdir tmp/cible", "wm: explorer copy tmp/gros",
+                  "wm: explorer paste tmp/gros -> tmp/gros (2)",
+                  "wm: explorer copy result 14 files, 6804 bytes",
+                  "wm: explorer address tmp/gros (2)", "wm: explorer rows 13",
+                  "wm: explorer recycle tmp/gros (2)/f01.txt -> Corbeille/f01.txt",
+                  "wm: explorer drop tmp/gros (2) -> tmp/cible/gros (2)",
+                  "wm: explorer address refused nope"],
     "capture":  ["wm: explorer opened", "wm: explorer mkdir docs/travail",
                   "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
                   "wm: settings opened", "wm: start menu opened",
@@ -6292,9 +6419,9 @@ MARKERS = {
                   "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
                   "wm: explorer cut docs/travail/commandes.txt",
                   "wm: explorer up docs",
-                  "wm: explorer delete docs/commandes (2).txt",
+                  "wm: explorer recycle docs/commandes (2).txt",
                   "wm: explorer rename docs/travail -> docs/archive",
-                  "wm: explorer delete docs/archive"],
+                  "wm: explorer recycle docs/archive"],
     # v0.1.42: cmd's `move`, the verb that is not a rename. The arithmetic (the
     # entry count dropping by one when a name is overwritten) is asserted inside
     # the scenario; these are the lines the claim turns on - a plain move, the
@@ -6679,6 +6806,17 @@ def main():
         # whose QMP socket exists, and finding that out in the middle of an edit
         # sequence would look like an editor bug.
         mon.qmp = Qmp(QMP)
+        # Sign-in is a real screen, not a screenshot: every scenario except
+        # the login test opens the password-less session the way a user does.
+        if sc != "login":
+            wait_serial(r"wm: login ready")
+            # The suite types US positions, so it picks QWERTY first, exactly
+            # as a user would. The login scenario exercises AZERTY itself.
+            lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+            mon.click(lx + 455, ly + 175)
+            wait_serial(r"wm: login layout qwerty")
+            mon.key("ret")
+            wait_serial(r"wm: login session")
         if sc == "shot":
             tw = min(TERM_W, W - 40)
             tx = W - tw - 48

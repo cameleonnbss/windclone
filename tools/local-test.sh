@@ -157,6 +157,15 @@ BIOPID=$!
 # guess: too short and the words mis-typed into a booting kernel.
 poll_for /tmp/wc-bios.log "boot: startup demo complete" "$TIMEOUT" \
     || fail "BIOS boot never finished its startup demo (deadline ${TIMEOUT}s)"
+
+# v0.1.77: the sign-in screen owns the keyboard before the prompt does. Tab
+# picks QWERTY (the layout this unmodified keyboard test has always typed in),
+# and Enter opens the password-less session. Only then can the same keys reach
+# the prompt, which is what the rest of this test proves.
+send_keys /tmp/wc-biosmon tab ret
+timeout $TIMEOUT bash -c "while ! grep -aq 'wm: login session layout=qwerty' /tmp/wc-bios.log; do sleep 1; done" \
+    || fail "the BIOS sign-in screen never opened the QWERTY session"
+
 # a/b prove the decoder; the shell then really runs `hello` in ring 3,
 # `ls` enumerates the archive through SYS_GETDIRENT, `echo zzz` proves the
 # command line reached _start (the word comes back verbatim), and `cat
@@ -1000,6 +1009,28 @@ python3 tools/qemu-desktop.py windclone.iso shellfileops \
 echo '==> Explorer gestures (new folder, copy, cut, paste, rename, delete)'
 python3 tools/qemu-desktop.py windclone.iso fileops \
     || fail 'an Explorer file gesture did not reach the store'
+
+# v0.1.77: the sign-in screen is a real screen with two keyboard layouts and
+# an optional password, not a splash. The scenario switches to QWERTY, types on
+# AZERTY by US positions, locks with Win+L, refuses a wrong password and then
+# accepts the right one.
+echo '==> sign-in (AZERTY/QWERTY, optional password, Win+L, refusal)'
+python3 tools/qemu-desktop.py windclone.iso login \
+    || fail 'the sign-in screen did not choose a layout or verify a password'
+
+# v0.1.77: recursive folder copy through the Explorer, the Windows-style
+# address bar, drag to a folder, drag to the Recycle Bin. Twelve files at the
+# top level plus two in a nested folder are created through the shell first;
+# the kernel's own count must say fourteen.
+echo '==> Explorer recursive copy, address bar and drag/drop'
+python3 tools/qemu-desktop.py windclone.iso explorer2 \
+    || fail 'recursive copy, address bar or drag/drop did not reach the store'
+
+# v0.1.77: the separate PowerShell interpreter, with cmd and directory state
+# shared. The cmdlets are text rows, but the file layer under them is real.
+echo '==> PowerShell (Get-ChildItem, Get-Process, Write-Output, exit)'
+python3 tools/qemu-desktop.py windclone.iso shell77 \
+    || fail 'the PowerShell mode did not run its cmdlets or return to cmd'
 
 # v0.1.42: cmd's `move` — the file verb that ren is not. `ren` refuses when the
 # destination name is taken; `move` overwrites it, and the store really loses the

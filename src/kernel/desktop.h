@@ -51,6 +51,12 @@ void desktop_set_anim(int on);
 int  desktop_wall_style(void);
 int  desktop_accent_index(void);
 
+/* Session account facts for Parametres: whether a password was set at the
+ * sign-in screen, and which keyboard layout that screen chose. Both reset on
+ * reboot until a writable disk exists. */
+int  desktop_account_has_password(void);
+int  desktop_account_azerty(void);
+
 /* Read by Parametres' animation switch. */
 extern int ui_anim;
 

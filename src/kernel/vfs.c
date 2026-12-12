@@ -422,7 +422,157 @@ int64_t vfs_mkdir(const char *path)
     int64_t r = store_only(path, name, sizeof name);
     if (r < 0)
         return r;
-    return tmpfs_mkdir(name);
+    /* tmpfs returns the slot index; the VFS contract is 0 on success, like
+     * every other mutation here. Explorer tested `r == 0`, so the first folder
+     * worked and every later one created a directory but showed an error. */
+    int made = tmpfs_mkdir(name);
+    return made < 0 ? made : 0;
+}
+
+/* --- recursive copy --------------------------------------------------- */
+
+struct copy_count {
+    unsigned files;
+    uint64_t bytes;
+};
+
+static void vfs_copy_str(char *dst, size_t cap, const char *src)
+{
+    size_t i = 0;
+    while (i + 1 < cap && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static void vfs_append_str(char *dst, size_t cap, const char *src)
+{
+    size_t i = strlen(dst);
+    size_t j = 0;
+    while (i + 1 < cap && src[j] != '\0')
+        dst[i++] = src[j++];
+    dst[i] = '\0';
+}
+
+static int64_t copy_one_file(const char *from, const char *to,
+                             struct copy_count *n)
+{
+    int in = vfs_open(from);
+    if (in < 0)
+        return in;
+
+    int out = vfs_open_flags(to, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (out < 0) {
+        vfs_close(in);
+        return out;
+    }
+
+    static uint8_t buf[4096];
+    int64_t total = 0;
+    for (;;) {
+        int64_t got = vfs_read(in, buf, sizeof buf);
+        if (got < 0) {
+            vfs_close(in);
+            vfs_close(out);
+            return got;
+        }
+        if (got == 0)
+            break;
+        int64_t put = vfs_write(out, buf, (uint64_t)got);
+        if (put != got) {
+            vfs_close(in);
+            vfs_close(out);
+            return put < 0 ? put : WC_ENOSPC;
+        }
+        total += got;
+    }
+
+    vfs_close(in);
+    vfs_close(out);
+    n->files++;
+    n->bytes += (uint64_t)total;
+    return 0;
+}
+
+static int64_t copy_tree(const char *from, const char *to,
+                         struct copy_count *n)
+{
+    int64_t r = vfs_mkdir(to);
+    if (r < 0 && r != WC_EEXIST)
+        return r;
+
+    const int flen = (int)strlen(from);
+    for (uint64_t i = 0;; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0)
+            break;
+        if ((int)de.namelen <= flen + 1 ||
+            strncmp(de.name, from, (size_t)flen) != 0 ||
+            de.name[flen] != '/')
+            continue;
+        const char *rest = de.name + flen + 1;
+        if (*rest == '\0')
+            continue;
+        int nested = 0;
+        for (const char *p = rest; *p != '\0'; p++)
+            if (*p == '/') { nested = 1; break; }
+        if (nested)
+            continue;
+
+        char src[TMPFS_NAME_MAX], dst[TMPFS_NAME_MAX];
+        if ((int)strlen(to) + 1 + (int)strlen(rest) >= TMPFS_NAME_MAX)
+            return WC_ENAMETOOLONG;
+        vfs_copy_str(src, sizeof src, de.name);
+        vfs_copy_str(dst, sizeof dst, to);
+        vfs_append_str(dst, sizeof dst, "/");
+        vfs_append_str(dst, sizeof dst, rest);
+
+        if (de.flags & WC_ENTRY_DIR)
+            r = copy_tree(src, dst, n);
+        else
+            r = copy_one_file(src, dst, n);
+        if (r < 0)
+            return r;
+    }
+    return 0;
+}
+
+int64_t vfs_copy_path(const char *from, const char *to,
+                      unsigned *files_out, uint64_t *bytes_out)
+{
+    if (from == NULL || to == NULL || from[0] == '\0' || to[0] == '\0')
+        return WC_EINVAL;
+
+    char src[TMPFS_NAME_MAX], dst[TMPFS_NAME_MAX];
+    if (initrd_find(from) == NULL) {
+        int64_t r = tmpfs_norm(from, src, sizeof src);
+        if (r < 0)
+            return r;
+    } else {
+        vfs_copy_str(src, sizeof src, from[0] == '/' ? from + 1 : from);
+    }
+    int64_t r = tmpfs_norm(to, dst, sizeof dst);
+    if (r < 0)
+        return r;
+
+    const int flen = (int)strlen(src);
+    if (strcmp(src, dst) == 0 ||
+        (strncmp(dst, src, (size_t)flen) == 0 && dst[flen] == '/'))
+        return WC_EINVAL;
+
+    struct copy_count n = { 0, 0 };
+    if (tmpfs_isdir(src) == 1)
+        r = copy_tree(src, dst, &n);
+    else
+        r = copy_one_file(src, dst, &n);
+    if (r < 0)
+        return r;
+    if (files_out != NULL)
+        *files_out = n.files;
+    if (bytes_out != NULL)
+        *bytes_out = n.bytes;
+    return 0;
 }
 
 int vfs_isdir(const char *path)

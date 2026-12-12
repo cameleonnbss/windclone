@@ -7,6 +7,11 @@
 
 void keyboard_init(void);
 void keyboard_irq(void);
+
+/* Choose the character layout. 1 = French AZERTY, 0 = US QWERTY. The scan
+ * codes stay the same; only the character a key produces changes. */
+void keyboard_set_layout(int azerty);
+int  keyboard_layout(void);
 int  keyboard_presses(void);
 int  keyboard_releases(void);
 
@@ -66,6 +71,7 @@ enum {
     WC_SYS_SNAP_DOWN,    /* Win+Down: restore it, or minimise it          */
     WC_SYS_RUN,          /* Win+R: open the Run dialog                    */
     WC_SYS_CLOSE,        /* Alt+F4: close the focused window              */
+    WC_SYS_LOCK,         /* Win+L: lock the session                       */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */
