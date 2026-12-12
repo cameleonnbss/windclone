@@ -1745,7 +1745,9 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(chord, r"wm: start menu closed\n")
         wait_serial_after(chord, r"wm: snapped 1 ")
         time.sleep(0.5)
-        if count_serial(r"wm: start menu opened,") != 1:
+        # Count real rows, not the periodic log-ring replay: that replay embeds
+        # the earlier line inside one row and would look like a second open.
+        if count_serial(r"(?m)^\s*wm: start menu opened,") != 1:
             raise SystemExit("the Win release after the snap chord reopened the "
                              "start menu")
     elif sc == "calendar":
