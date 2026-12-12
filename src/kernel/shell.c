@@ -31,6 +31,7 @@
 #include "timer.h"
 #include "version.h"
 #include "disk.h"
+#include "power.h"
 #include "desktop.h"
 #include "net.h"
 #include "rtc.h"
@@ -2492,6 +2493,14 @@ static void run_line(char *line, int len, const char *origin)
     else if (ci_equal(argv[0], "formatdisk") || ci_equal(argv[0], "install")) {
         disk_format();
         put_line("install: complete");
+    }
+    else if (ci_equal(argv[0], "shutdown") || ci_equal(argv[0], "poweroff")) {
+        put_line("shutdown: saving and powering off");
+        power_shutdown();
+    }
+    else if (ci_equal(argv[0], "reboot")) {
+        put_line("reboot: saving and restarting");
+        power_reboot();
     }
     else
         cmd_program(argc, argv, origin);

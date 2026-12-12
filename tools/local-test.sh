@@ -1452,4 +1452,106 @@ echo '==> fault isolation (page fault + divide error end one program)'
 python3 tools/qemu-desktop.py windclone.iso fault \
     || fail 'a ring-3 fault halted the machine, skipped the reap, or froze the shell'
 
+# Persistence end-to-end: format a disk, write a file, shut down (disk_save),
+# reboot on the same disk, and check the file count was restored.
+echo '==> persistence: file survives a reboot on the same disk'
+rm -f /tmp/wc-persist-disk.img /tmp/wc-persist1.log /tmp/wc-persist1mon /tmp/wc-persist2.log /tmp/wc-persist2mon
+truncate -s 64M /tmp/wc-persist-disk.img
+timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
+    -cdrom windclone.iso -drive file=/tmp/wc-persist-disk.img,format=raw \
+    -m 512 -display none -no-reboot \
+    -device e1000,netdev=n0 -netdev user,id=n0 \
+    -serial file:/tmp/wc-persist1.log \
+    -monitor unix:/tmp/wc-persist1mon,server,nowait &
+P1=$!
+poll_for /tmp/wc-persist1.log "boot: startup demo complete" "$TIMEOUT" \
+    || fail "persistence boot 1 never finished its startup demo"
+python3 - /tmp/wc-persist1mon tab ret <<'PYEOF2'
+import socket, time, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+time.sleep(0.2); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+sleep 4
+# format the disk, then write a file
+python3 - /tmp/wc-persist1mon <<'PYEOF2'
+import socket, time
+keys = ['f','o','r','m','a','t','d','i','s','k','ret']
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/tmp/wc-persist1mon')
+time.sleep(0.2); s.recv(4096)
+for k in keys:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+sleep 2
+python3 - /tmp/wc-persist1mon <<'PYEOF2'
+import socket, time
+keys = ['e','c','h','o','spc','p','e','r','s','i','s','t','e','d','spc','shift-dot','spc','slash','t','m','p','slash','p','e','r','s','i','s','t','dot','t','x','t','ret']
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/tmp/wc-persist1mon')
+time.sleep(0.2); s.recv(4096)
+for k in keys:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+sleep 2
+# clean shutdown -> disk_save
+python3 - /tmp/wc-persist1mon <<'PYEOF2'
+import socket, time
+keys = ['s','h','u','t','d','o','w','n','ret']
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/tmp/wc-persist1mon')
+time.sleep(0.2); s.recv(4096)
+for k in keys:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+# wait for shutdown to finish (qemu exits or hangs in hlt)
+sleep 6
+qemu_quit /tmp/wc-persist1mon $P1 2>/dev/null || true
+wait $P1 2>/dev/null || true
+grep -aqF "persist: saved" /tmp/wc-persist1.log \
+    || fail "persistence: disk_save did not run on shutdown"
+# boot 2 on the same disk
+timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
+    -cdrom windclone.iso -drive file=/tmp/wc-persist-disk.img,format=raw \
+    -m 512 -display none -no-reboot \
+    -device e1000,netdev=n0 -netdev user,id=n0 \
+    -serial file:/tmp/wc-persist2.log \
+    -monitor unix:/tmp/wc-persist2mon,server,nowait &
+P2=$!
+poll_for /tmp/wc-persist2.log "boot: startup demo complete" "$TIMEOUT" \
+    || fail "persistence boot 2 never finished its startup demo"
+grep -aqF "persist: loading 1 files" /tmp/wc-persist2.log \
+    || fail "persistence: disk did not restore the saved file"
+grep -aqF "persist: loaded" /tmp/wc-persist2.log \
+    || fail "persistence: disk_load failed"
+qemu_quit /tmp/wc-persist2mon $P2 2>/dev/null || true
+wait $P2 2>/dev/null || true
+echo '    ok: file persisted across reboot'
+
 echo '==> all local smoke tests passed'
