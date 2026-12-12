@@ -1509,7 +1509,10 @@ static void draw_taskbar(int W, int H)
     gfx_text_ui(W - 12 - gfx_text_ui_width(clk), y + 7, clk, C_INK);
 
     int dd, mo, yy;
-    rtc_date(&dd, &mo, &yy);
+    /* The chip stores two digits; the tray shows the same four-digit year as
+     * the calendar and %DATE%, not 0026 for 2026. */
+    if (!rtc_today(&dd, &mo, &yy))
+        dd = 0;
     if (dd > 0 && mo > 0) {
         char date[12];
         int n = 0;
