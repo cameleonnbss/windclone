@@ -97,11 +97,12 @@ void installer_key(int ch) {
                 cpy(status, lang? "Passwords do not match" : "Les mots de passe ne correspondent pas");
                 return;
             }
+            serial_write("installer: account ok\n");
             screen = 3;
             return;
         }
-        if (screen == 3) { screen = 4; progress = 0; return; }
-        if (screen == 5) { power_reboot(); return; }
+        if (screen == 3) { serial_write("installer: installing\n"); screen = 4; progress = 0; return; }
+        if (screen == 5) { serial_write("installer: rebooting\n"); power_reboot(); return; }
         return;
     }
 
@@ -117,6 +118,7 @@ void installer_key(int ch) {
     if (screen == 1) {
         if (ch == 'y' || ch == 'Y' || ch == 'o' || ch == 'O') {
             disk_format();
+            serial_write("installer: disk confirmed\n");
             screen = 2;
         }
         return;
@@ -275,6 +277,7 @@ void installer_draw(int W, int H) {
         pbuf[pi++] = '%'; pbuf[pi] = '\0';
         gfx_text_ui(W/2 - 10, H/2 + 6, pbuf, C_WHITE);
         if (progress >= 100) {
+            serial_write("installer: complete\n");
             screen = 5;
         }
         return;

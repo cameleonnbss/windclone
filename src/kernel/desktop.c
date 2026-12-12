@@ -2083,7 +2083,7 @@ static void draw_run(int W, int H)
 int desktop_typing(void)
 {
     return gfx_ready() && (login_active || run_open || explorer_typing() ||
-                           startmenu_is_open());
+                           startmenu_is_open() || install_active);
 }
 
 int desktop_key_char(int ch)
@@ -3308,6 +3308,7 @@ void desktop_account_load(void)
             memcpy(pw, d, sz);
             pw[sz] = '\0';
             login_hash = login_hash_of(pw, (int)sz);
+            login_locked = 1;
         }
     }
     idx = tmpfs_lookup("etc/hostname");
@@ -3327,6 +3328,14 @@ void desktop_account_load(void)
         }
     }
     serial_write("wm: account loaded from disk\n");
+}
+
+void desktop_open_installer(void)
+{
+    installer_open();
+    install_active = 1;
+    painted_once = 0;
+    serial_write("wm: installer opened via shell\n");
 }
 
 static void login_lock(void)

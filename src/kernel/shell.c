@@ -2494,6 +2494,10 @@ static void run_line(char *line, int len, const char *origin)
         disk_format();
         put_line("install: complete");
     }
+    else if (ci_equal(argv[0], "installer") || ci_equal(argv[0], "installgui")) {
+        desktop_open_installer();
+        put_line("installer: opened");
+    }
     else if (ci_equal(argv[0], "shutdown") || ci_equal(argv[0], "poweroff")) {
         put_line("shutdown: saving and powering off");
         power_shutdown();
