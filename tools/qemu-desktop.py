@@ -1387,21 +1387,21 @@ def scenario_actions(sc, mon, W, H):
         # chord has to *select* the window behind the front one (the switcher
         # line names it), and releasing Alt has to *focus* exactly that window
         # (the switched line names it again). Boot leaves the terminal front and
-        # the status window behind it, so the first pick must be 'WINDCLONE' and
+        # the status window behind it, so the first pick must be 'À propos de WindClone' and
         # the second one - after the switch made the terminal the window behind
-        # - must be 'INVITE DE COMMANDES'. A stale line from an earlier frame
+        # - must be 'Invite de commandes'. A stale line from an earlier frame
         # cannot pass this: each expectation is waited for *after* a mark taken
         # just before its chord.
         mark = len(read_log())
         mon.key("alt-tab")
-        wait_serial_after(mark, r"wm: switcher 'WINDCLONE'")
-        wait_serial_after(mark, r"wm: switched to 'WINDCLONE'")
+        wait_serial_after(mark, r"wm: switcher 'À propos de WindClone'")
+        wait_serial_after(mark, r"wm: switched to 'À propos de WindClone'")
         wait_serial_after(mark, r"wm: frame painted")
 
         mark = len(read_log())
         mon.key("alt-tab")
-        wait_serial_after(mark, r"wm: switcher 'INVITE DE COMMANDES'")
-        wait_serial_after(mark, r"wm: switched to 'INVITE DE COMMANDES'")
+        wait_serial_after(mark, r"wm: switcher 'Invite de commandes'")
+        wait_serial_after(mark, r"wm: switched to 'Invite de commandes'")
 
         # Exactly one commit per chord: a switch that fired twice would move
         # the focus a second time and the next Tab would pick the wrong window.
@@ -1486,7 +1486,7 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.double_click(tx + 80, ty + TITLE_H // 2)
         wait_serial_after(mark, r"wm: title double-click maximised "
-                                r"'INVITE DE COMMANDES'\n")
+                                r"'Invite de commandes'\n")
         wait_serial_after(mark, r"wm: title rect 0,0,%d,%d\n" % (W, work))
 
         # A maximised window's title bar is at the top of the screen, not where
@@ -1494,7 +1494,7 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.double_click(W // 2, TITLE_H // 2)
         wait_serial_after(mark, r"wm: title double-click restored "
-                                r"'INVITE DE COMMANDES'\n")
+                                r"'Invite de commandes'\n")
         wait_serial_after(mark, r"wm: title rect %d,%d,%d,%d\n"
                                 % (tx, ty, tw, TERM_H))
 
