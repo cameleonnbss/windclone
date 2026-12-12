@@ -2483,8 +2483,21 @@ static void perform_menu_action(int action)
         wins[WIN_TERM].open = 1;
         wins[WIN_TERM].min = 0;
         raise_window(WIN_TERM);
-        shell_launch(p);
-        klog("wm: start launched %s", p);
+        /* Builtins (tasklist, install, disk...) are not files in /bin; run
+         * them through the shell's own executor instead of launching a binary. */
+        char bpath[64];
+        int bi = 0;
+        const char *pre = "/bin/";
+        for (int i = 0; pre[i] != '\0'; i++) bpath[bi++] = pre[i];
+        for (int i = 0; p[i] != '\0' && bi < 63; i++) bpath[bi++] = p[i];
+        bpath[bi] = '\0';
+        if (!vfs_exists(bpath)) {
+            shell_exec_line(p);
+            klog("wm: start ran builtin %s", p);
+        } else {
+            shell_launch(p);
+            klog("wm: start launched %s", p);
+        }
         break;
     case SM_ACT_EXPLORER:
         open_fixed(WIN_EXPLORER);
