@@ -48,7 +48,16 @@ jobs:
       - name: Build + boot smoke tests
         env:
           TIMEOUT: 90
-        run: ./tools/local-test.sh
+        run: |
+          set -o pipefail
+          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
+
+      - name: Report smoke test failure
+        if: failure()
+        run: |
+          msg=$(grep -a '^FAIL:' /tmp/windclone-smoke.log | tail -1 || true)
+          echo "::error title=Smoke test failure::${msg:-see the smoke test log}"
+          tail -50 /tmp/windclone-smoke.log
 
       - name: Package
         run: |
