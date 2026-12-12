@@ -522,6 +522,7 @@ void kmain(void)
              initrd_count(), 8u, (unsigned)TMPFS_MAX_FILES);
         serial_write("step: vfs ok\n");
         disk_init();
+        desktop_account_load();
     } else {
         serial_write("initrd: no tar module found - ISO built without "
                      "build/initrd.tar?\n");

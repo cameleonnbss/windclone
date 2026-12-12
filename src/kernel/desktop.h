@@ -56,6 +56,7 @@ int  desktop_accent_index(void);
  * reboot until a writable disk exists. */
 int  desktop_account_has_password(void);
 int  desktop_account_azerty(void);
+void desktop_account_load(void);
 
 /* Read by Parametres' animation switch. */
 extern int ui_anim;

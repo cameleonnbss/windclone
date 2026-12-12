@@ -54,7 +54,7 @@ static const struct pin {
     { "Photos",       WC_ICON_PHOTOS,   SM_ACT_PROGRAM,  "imgview" },
     { "Gestionnaire des tâches", WC_ICON_INFO, SM_ACT_PROGRAM, "tasklist" },
     { "À propos",     WC_ICON_PC,       SM_ACT_STATUS,   NULL },
-    { "Installateur", WC_ICON_STORE,     SM_ACT_PROGRAM,  "install" },
+    { "Installateur", WC_ICON_STORE,     SM_ACT_INSTALLER, NULL },
     { "Ce PC",        WC_ICON_DESKTOP,  SM_ACT_EXPLORER, "tmp" },
     { "Exécuter",     WC_ICON_SEARCH,   SM_ACT_RUN,      NULL },
     { "Documents",    WC_ICON_DOCUMENTS, SM_ACT_EXPLORER, "docs" },

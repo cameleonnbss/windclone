@@ -48,6 +48,8 @@
 #include "rtc.h"
 #include "settings.h"
 #include "startmenu.h"
+#include "installer.h"
+#include "tmpfs.h"
 #include "serial.h"
 #include "shell.h"
 #include "string.h"
@@ -217,6 +219,7 @@ static int qs_open, power_open, prev_qs_open, prev_power_open;
 static void perform_menu_action(int action);
 static int trash_count(void);
 static int login_active = 1;
+static int install_active = 0;
 static void login_key(int ch);
 static void login_lock(void);
 static int painted_once;
@@ -2090,6 +2093,11 @@ int desktop_key_char(int ch)
         login_key(ch);
         return 1;
     }
+    if (install_active) {
+        installer_key(ch);
+        if (!installer_active()) { install_active = 0; painted_once = 0; }
+        return 1;
+    }
 
     /* A name dialog and the start menu's search field are line editors too,
      * and they are checked before the Run box because at most one of them is
@@ -2508,6 +2516,12 @@ static void perform_menu_action(int action)
         open_fixed(WIN_SETTINGS);
         settings_open_page(p[0] >= '0' && p[0] <= '9' ? p[0] - '0' : 0);
         klog("wm: start opened Parametres");
+        break;
+    case SM_ACT_INSTALLER:
+        installer_open();
+        install_active = 1;
+        painted_once = 0;
+        klog("wm: installer opened");
         break;
     case SM_ACT_TERMINAL:
         open_fixed(WIN_TERM);
@@ -3283,6 +3297,38 @@ int desktop_account_azerty(void)
     return login_azerty;
 }
 
+void desktop_account_load(void)
+{
+    int idx = tmpfs_lookup("etc/password");
+    if (idx >= 0) {
+        const char *d = (const char *)tmpfs_data(idx);
+        uint64_t sz = tmpfs_size(idx);
+        if (d && sz > 0 && sz < 32) {
+            char pw[32];
+            memcpy(pw, d, sz);
+            pw[sz] = '\0';
+            login_hash = login_hash_of(pw, (int)sz);
+        }
+    }
+    idx = tmpfs_lookup("etc/hostname");
+    if (idx >= 0) {
+        /* store pcname not strictly needed for login */
+    }
+    /* keyboard layout: default azerty unless saved */
+    idx = tmpfs_lookup("etc/keyboard");
+    if (idx >= 0) {
+        const char *d = (const char *)tmpfs_data(idx);
+        if (d && tmpfs_size(idx) > 0 && d[0] == 'q') {
+            login_azerty = 0;
+            keyboard_set_layout(0);
+        } else {
+            login_azerty = 1;
+            keyboard_set_layout(1);
+        }
+    }
+    serial_write("wm: account loaded from disk\n");
+}
+
 static void login_lock(void)
 {
     login_active = 1;
@@ -3548,7 +3594,9 @@ void desktop_frame(void)
     }
 
     if (press)
-        login_active ? login_press(mx, my, W, H) : handle_press(mx, my, W, H);
+        login_active ? login_press(mx, my, W, H) :
+    install_active ? (void)0 :
+    handle_press(mx, my, W, H);
     if (right_press && !login_active)
         handle_right_press(mx, my, W, H);
 
@@ -3741,6 +3789,16 @@ void desktop_frame(void)
     draw_taskbar(W, H);
     if (login_active) {
         draw_login(W, H);
+        draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        if (full)
+            gfx_flip();
+        prev_mx = mx;
+        prev_my = my;
+        painted_once = 1;
+        return;
+    }
+    if (install_active) {
+        installer_draw(W, H);
         draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full)
             gfx_flip();
