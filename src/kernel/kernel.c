@@ -34,6 +34,7 @@
 #include "initrd.h"
 #include "vfs.h"
 #include "tmpfs.h"
+#include "disk.h"
 #include "syscall.h"
 #include "usermode.h"
 #include "version.h"
@@ -520,6 +521,7 @@ void kmain(void)
         klog("vfs: %u files behind %u descriptor slots, plus %u tmpfs slots",
              initrd_count(), 8u, (unsigned)TMPFS_MAX_FILES);
         serial_write("step: vfs ok\n");
+        disk_init();
     } else {
         serial_write("initrd: no tar module found - ISO built without "
                      "build/initrd.tar?\n");

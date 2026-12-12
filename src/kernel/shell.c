@@ -30,6 +30,7 @@
 #include "string.h"
 #include "timer.h"
 #include "version.h"
+#include "disk.h"
 #include "desktop.h"
 #include "net.h"
 #include "rtc.h"
@@ -2484,6 +2485,14 @@ static void run_line(char *line, int len, const char *origin)
         cmd_taskkill(argc, argv);
     else if (ci_equal(argv[0], "file"))
         cmd_file(argc, argv);
+    else if (ci_equal(argv[0], "disk")) {
+        if (disk_present()) put_line("disk: present");
+        else put_line("disk: absent");
+    }
+    else if (ci_equal(argv[0], "formatdisk") || ci_equal(argv[0], "install")) {
+        disk_format();
+        put_line("install: complete");
+    }
     else
         cmd_program(argc, argv, origin);
 }

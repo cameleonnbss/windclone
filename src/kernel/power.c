@@ -21,6 +21,7 @@
 #include "paging.h"
 #include "pmm.h"
 #include "serial.h"
+#include "disk.h"
 
 static struct {
     int      found;
@@ -138,6 +139,7 @@ static int acpi_init(void)
 void power_shutdown(void)
 {
     serial_write("power: shutdown requested\n");
+    disk_save();
 
     if (acpi_init()) {
         /* SLP_TYP = 5 (S5), SLP_EN = bit 13. The value is the one x86 firmware
@@ -161,6 +163,7 @@ void power_shutdown(void)
 void power_reboot(void)
 {
     serial_write("power: reboot requested\n");
+    disk_save();
 
     /* Pulse the 8042 reset line. Proper hardware wants the controller's own
      * input buffer to be empty first; a short bounded wait is enough here. */
