@@ -1339,7 +1339,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
 
 int explorer_typing(void)
 {
-    return ex_dlg != 0 || ex_addr_edit;
+    return ex_dlg != 0 || ex_addr_edit || ex_confirming;
 }
 
 int explorer_key(int ch)

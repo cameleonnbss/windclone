@@ -1020,6 +1020,9 @@ python3 tools/qemu-desktop.py windclone.iso shellfileops \
 echo '==> Explorer gestures (new folder, copy, cut, paste, rename, delete)'
 python3 tools/qemu-desktop.py windclone.iso fileops \
     || fail 'an Explorer file gesture did not reach the store'
+echo '==> Explorer permanent delete with OUI confirmation'
+python3 tools/qemu-desktop.py windclone.iso deleteoui \
+    || fail 'permanent delete confirmation did not work'
 
 # v0.1.77: the sign-in screen is a real screen with two keyboard layouts and
 # an optional password, not a splash. The scenario switches to QWERTY, types on

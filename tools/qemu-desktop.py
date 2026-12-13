@@ -1072,6 +1072,56 @@ def scenario_actions(sc, mon, W, H):
         mon.click(W // 2 + 40, 24 + 4 + 11)
         wait_serial_after(mark, r"wm: desktop refreshed")
 
+    elif sc == "deleteoui":
+        # Recycle a file so the bin is non-empty, then open the Corbeille and
+        # delete it permanently: OUI confirms, 'non' cancels.
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer
+        wait_serial(r"wm: explorer opened")
+        mon.click(400, 215)                            # row 0: commandes.txt
+        wait_serial(r"wm: explorer select commandes.txt")
+        mon.click(291, 118)                            # Copier
+        wait_serial(r"wm: explorer copy docs/commandes.txt")
+        mon.click(467, 118)                            # Coller -> commandes (2).txt
+        wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes \(2\).txt")
+        mon.click(400, 215)                            # select the copy (row 0 after sort)
+        wait_serial(r"wm: explorer select commandes \(2\).txt")
+        mon.click(667, 118)                            # Supprimer (recycle)
+        wait_serial(r"wm: explorer recycle docs/commandes \(2\).txt")
+
+        # Open the Corbeille via the sidebar (index 5).
+        mon.click(142, 364)
+        time.sleep(0.5)
+        mon.click(400, 215)                            # select recycled file
+        time.sleep(0.3)
+        mon.click(667, 118)                            # Supprimer (permanent)
+        wait_serial(r"wm: explorer delete confirm")
+        mon.type_text("OUI")
+        mon.key("ret")
+        wait_serial(r"wm: explorer delete confirmed")
+
+        # Second case: recycle another file, then cancel with 'non'.
+        mon.click(142, 138 + 40 + 0*34 + 16)          # back to Documents sidebar
+        time.sleep(0.5)
+        mon.click(400, 241)
+        wait_serial(r"wm: explorer select commandes.txt")
+        mon.click(291, 118)
+        wait_serial(r"wm: explorer copy docs/commandes.txt")
+        mon.click(467, 118)
+        wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes \(2\).txt")
+        mon.click(400, 241)
+        wait_serial(r"wm: explorer select commandes \(2\).txt")
+        mon.click(667, 118)
+        wait_serial(r"wm: explorer recycle docs/commandes \(2\).txt")
+        mon.click(142, 364)                            # Corbeille
+        time.sleep(0.5)
+        mon.click(400, 215)
+        time.sleep(0.3)
+        mon.click(667, 118)
+        wait_serial(r"wm: explorer delete confirm")
+        mon.type_text("non")
+        mon.key("ret")
+        wait_serial(r"wm: explorer delete cancelled")
+
     elif sc == "shellui":
         # v0.1.74: the two shell windows. Both open from the desktop icon, both
         # hit-test their own body, and everything they change writes a line to
@@ -6158,6 +6208,8 @@ MARKERS = {
     # v0.1.74: Explorer and Parametres, from the desktop icons to the state
     # changes they own. The row command is read from the VFS, not asserted:
     # the marker only says a real /docs name reached the shell.
+    "deleteoui": ["wm: explorer recycle docs/commandes (2).txt",
+                  "wm: explorer delete confirmed", "wm: explorer delete cancelled"],
     "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",
                   "wm: explorer exec note /docs/", "wm: settings opened",
                   "wm: wallpaper style 2", "wm: accent 3",
