@@ -627,6 +627,20 @@ static int handle_handshake(int type, const uint8_t *body, int len,
              cert_until[0] ? cert_until : "?");
         klog("tls: certificate key is rsa %d-bit - chain NOT validated",
              cert_nlen * 8);
+        /* Hostname check: the only host this client ever reaches is the
+         * QEMU gateway, so the certificate must name it (directly or via
+         * the test certificate's CN). A mismatch is reported loudly; the
+         * connection continues with an explicit warning (see below) rather
+         * than failing silently. */
+        if (strcmp(cert_cn, "10.0.2.2") != 0
+            && strcmp(cert_cn, "windclone.test") != 0) {
+            klog("tls: hostname MISMATCH - cert CN=%s, expected 10.0.2.2",
+                 cert_cn[0] ? cert_cn : "?");
+            klog("tls: AVERTISSEMENT: nom d'hote non verifie - poursuite autorisee");
+        } else {
+            klog("tls: hostname OK (CN=%s)", cert_cn);
+        }
+        klog("tls: AVERTISSEMENT: chaine de certificats non verifiee - poursuite autorisee");
         return 0;
     }
 

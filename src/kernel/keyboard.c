@@ -357,28 +357,57 @@ int keyboard_pop(int pid, void *buf, int len)
  */
 static void kb_extended(uint8_t base)
 {
-    const char *seq = NULL;
-
+    /* Map the E0 make code to its CSI final byte and optional numeric
+     * parameter. Plain arrows/Home/End use a letter final; Delete/PageUp/
+     * PageDown use a number plus '~'. */
+    char final = 0;
+    int num = 0;   /* 0 = no numeric parameter */
     switch (base) {
-    case 0x48: seq = "\x1b[A"; break;   /* Up        */
-    case 0x50: seq = "\x1b[B"; break;   /* Down      */
-    case 0x4D: seq = "\x1b[C"; break;   /* Right     */
-    case 0x4B: seq = "\x1b[D"; break;   /* Left      */
-    case 0x47: seq = "\x1b[H"; break;   /* Home      */
-    case 0x4F: seq = "\x1b[F"; break;   /* End       */
-    case 0x53: seq = "\x1b[3~"; break;  /* Delete    */
-    case 0x49: seq = "\x1b[5~"; break;  /* Page Up   */
-    case 0x51: seq = "\x1b[6~"; break;  /* Page Down */
+    case 0x48: final = 'A'; break;   /* Up        */
+    case 0x50: final = 'B'; break;   /* Down      */
+    case 0x4D: final = 'C'; break;   /* Right     */
+    case 0x4B: final = 'D'; break;   /* Left      */
+    case 0x47: final = 'H'; break;   /* Home      */
+    case 0x4F: final = 'F'; break;   /* End       */
+    case 0x53: final = '~'; num = 3; break;  /* Delete    */
+    case 0x49: final = '~'; num = 5; break;  /* Page Up   */
+    case 0x51: final = '~'; num = 6; break;  /* Page Down */
     default:
         return;
     }
 
-    /* Three or four bytes into a 64-byte ring: the head has room unless a
-     * reader has stopped reading entirely, and a half sequence is worse than
-     * none - so a ring that cannot hold the whole sequence drops all of it. */
+    /* Modifier parameter, xterm convention: Shift=1, Alt=2, Ctrl=4,
+     * summed and added to 1. With no modifier the parameter is omitted so
+     * the sequence stays the plain CSI form every consumer already parses. */
+    int mod = 0;
+    if (shift_down) mod |= 1;
+    if (alt_down)   mod |= 2;
+    if (ctrl_down)  mod |= 4;
+
+    /* Build the full sequence into a small buffer. */
+    char seq[16];
     int n = 0;
-    while (seq[n] != '\0')
-        n++;
+    seq[n++] = 0x1b;   /* ESC */
+    seq[n++] = '[';
+    if (mod != 0) {
+        /* numeric parameter (1 for arrows/Home/End) then ';mod' */
+        if (num != 0) {
+            if (num >= 10) seq[n++] = (char)('0' + num / 10);
+            seq[n++] = (char)('0' + num % 10);
+        } else {
+            seq[n++] = '1';
+        }
+        seq[n++] = ';';
+        int p = mod + 1;
+        if (p >= 10) seq[n++] = (char)('0' + p / 10);
+        seq[n++] = (char)('0' + p % 10);
+    } else if (num != 0) {
+        if (num >= 10) seq[n++] = (char)('0' + num / 10);
+        seq[n++] = (char)('0' + num % 10);
+    }
+    seq[n++] = final;
+    seq[n] = '\0';
+
     if (KB_QUEUE - 1 - ((kb_head + KB_QUEUE - kb_tail) % KB_QUEUE) < n)
         return;
     for (int i = 0; i < n; i++)

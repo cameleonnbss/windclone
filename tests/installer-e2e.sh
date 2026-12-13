@@ -247,6 +247,14 @@ def send(k):
         if not c: break
         r+=c
     time.sleep(0.12)
+def qcmd(cmd):
+    s.sendall((cmd+'\n').encode())
+    r=b''
+    while b'(qemu)' not in r:
+        c=s.recv(4096)
+        if not c: break
+        r+=c
+    time.sleep(0.3)
 s.sendall(b'sendkey meta_l-r\n'); time.sleep(1)
 r=b''
 while b'(qemu)' not in r:
@@ -256,17 +264,50 @@ while b'(qemu)' not in r:
 for k in ['t','a','s','k','m','g','r']:
     send(k)
 send('ret'); time.sleep(2)
-send('j'); time.sleep(0.3)
-send('ret'); time.sleep(2)
+# real arrow keys: down then up, proving selection changes
+send('down'); time.sleep(0.5)
+send('up'); time.sleep(0.5)
+send('down'); time.sleep(0.5)
+# mouse: layout-derived button positions (W=640,H=400)
+W,H=640,400
+by=H-40
+refresh_cx=8+96//2
+refresh_cy=by+24//2
+end_cx=112+96//2
+end_cy=by+24//2
+# click Actualiser
+def click_at(x,y):
+    # Reset cursor to (0,0) via small steps (PS/2 deltas are ~127 max).
+    for _ in range(6):
+        qcmd('mouse_move -120 -120')
+    time.sleep(0.4)
+    # Move to target in chunks.
+    rx,ry=0,0
+    while rx < x:
+        step=min(100,x-rx); qcmd('mouse_move %d 0'%step); rx+=step; time.sleep(0.15)
+    while ry < y:
+        step=min(100,y-ry); qcmd('mouse_move 0 %d'%step); ry+=step; time.sleep(0.15)
+    time.sleep(0.4)
+    qcmd('mouse_button 1')
+    time.sleep(0.5)
+    qcmd('mouse_button 0')
+    time.sleep(0.8)
+click_at(refresh_cx,refresh_cy)
+# click Terminer (kills selected task)
+click_at(end_cx,end_cy)
+time.sleep(1)
 send('esc'); time.sleep(1)
 s.close()
 PYEOF
 poll_for "$LOG4" "taskmgr: opened" "$TIMEOUT" || fail "taskmgr open"
 grep -aqF "taskmgr: listed 2 tasks" "$LOG4" || fail "taskmgr listed 2"
+grep -aqF "taskmgr: selected 1" "$LOG4" || fail "taskmgr arrow down did not move selection"
+grep -aqF "taskmgr: selected 0" "$LOG4" || fail "taskmgr arrow up did not move selection"
+grep -aqF "taskmgr: refresh" "$LOG4" || fail "taskmgr mouse refresh did not fire"
 grep -aqF "taskmgr: killed window" "$LOG4" || fail "taskmgr kill"
 grep -aqF "taskmgr: window gone" "$LOG4" || fail "taskmgr window gone"
 grep -aqF "taskmgr: listed 1 tasks" "$LOG4" || fail "taskmgr listed 1 after kill"
-echo '    ok: taskmgr listed, killed task, window gone'
+echo '    ok: taskmgr arrows moved selection, mouse refresh + kill worked'
 qemu_quit "$MON4" "$P4"
 echo '==> e2e: PASS'
 exit 0

@@ -16,7 +16,9 @@
 static int active = 0;
 static int sel = 0;
 static int last_count = 0;
-static int esc_state = 0;
+static int esc_state = 0;      /* 0 idle, 1 saw ESC, 2 saw ESC[, 3 saw digits/semicolon */
+static int esc_mod = 0;        /* modifier value parsed from CSI ...;N */
+static int esc_seen_digit = 0;
 static uint64_t esc_tick = 0;
 
 /* helper to print a number */
@@ -28,6 +30,12 @@ static void putnum(uint64_t v) {
     serial_write(buf);
 }
 
+static void print_selected(void) {
+    serial_write("taskmgr: selected ");
+    putnum((uint64_t)sel);
+    serial_write("\n");
+}
+
 void taskmgr_open(void) {
     active = 1;
     sel = 0;
@@ -36,6 +44,7 @@ void taskmgr_open(void) {
     serial_write("taskmgr: listed ");
     putnum((uint64_t)last_count);
     serial_write(" tasks\n");
+    print_selected();
 }
 
 int taskmgr_active(void) { return active; }
@@ -45,19 +54,77 @@ void taskmgr_close(void) {
     serial_write("taskmgr: closed\n");
 }
 
+static void clamp_sel(void) {
+    int cnt = desktop_task_count();
+    if (cnt <= 0) cnt = 1;
+    if (sel >= cnt) sel = cnt - 1;
+    if (sel < 0) sel = 0;
+}
+
+static void do_refresh(void) {
+    last_count = desktop_task_count();
+    serial_write("taskmgr: refresh\n");
+    serial_write("taskmgr: listed ");
+    putnum((uint64_t)last_count);
+    serial_write(" tasks\n");
+    clamp_sel();
+    print_selected();
+}
+
+static void do_kill_selected(void) {
+    int id = -1;
+    char name[64]; int state = 0; uint64_t ticks = 0;
+    int cnt = desktop_task_count();
+    if (cnt <= 0) return;
+    if (sel >= cnt) sel = cnt - 1;
+    if (sel < 0) sel = 0;
+    if (desktop_task_info(sel, &id, name, 64, &state, &ticks) == 0) {
+        if (id == 0) {
+            serial_write("taskmgr: cannot end this task\n");
+            return;
+        }
+        desktop_task_kill(id);
+        serial_write("taskmgr: window gone\n");
+        cnt = desktop_task_count();
+        if (sel >= cnt) sel = cnt - 1;
+        if (sel < 0) sel = 0;
+        last_count = cnt;
+        serial_write("taskmgr: listed ");
+        putnum((uint64_t)cnt);
+        serial_write(" tasks\n");
+        print_selected();
+    }
+}
+
 void taskmgr_key(int ch) {
     if (!active) return;
 
-    /* Escape-sequence state machine for arrow keys (ESC [ A/B). */
+    /* Escape-sequence state machine for arrow keys.
+     * Accepts plain CSI (ESC [ A/B) and modifier variants (ESC [ 1;N A/B)
+     * produced by the keyboard driver, plus the legacy single-byte forms. */
     if (esc_state == 1) {
-        if (ch == '[') { esc_state = 2; return; }
+        if (ch == '[') { esc_state = 2; esc_mod = 0; esc_seen_digit = 0; return; }
         esc_state = 0;
         if (ch == 27) { taskmgr_close(); return; }
         /* fall through to handle ch normally */
     } else if (esc_state == 2) {
+        if (ch >= '0' && ch <= '9') {
+            esc_mod = esc_mod * 10 + (ch - '0');
+            esc_seen_digit = 1;
+            /* stay in state 2 to keep collecting params */
+            esc_state = 2;
+            return;
+        }
+        if (ch == ';') {
+            /* param separator; ignore further param, keep scanning */
+            esc_seen_digit = 0;
+            return;
+        }
+        /* terminal letter */
         esc_state = 0;
-        if (ch == 'A') { if (sel > 0) sel--; return; }
-        if (ch == 'B') { int c = desktop_task_count(); if (sel < c - 1) sel++; return; }
+        if (ch == 'A') { if (sel > 0) sel--; print_selected(); return; }
+        if (ch == 'B') { int c = desktop_task_count(); if (sel < c - 1) sel++; print_selected(); return; }
+        (void)esc_mod; (void)esc_seen_digit;
         return;
     }
 
@@ -69,64 +136,52 @@ void taskmgr_key(int ch) {
     if (sel < 0) sel = 0;
 
     if (ch == 27) { taskmgr_close(); return; }
-    if (ch == 'r' || ch == 'R') {
-        last_count = desktop_task_count();
-        serial_write("taskmgr: listed ");
-        putnum((uint64_t)last_count);
-        serial_write(" tasks\n");
-        return;
-    }
-    /* arrow keys: QEMU sends 'up'/'down' as special? We handle char codes. */
-    if (ch == 'u' || ch == 'U' || ch == 0x1B) {
-        /* ignore lone escape already handled; treat 'k' as up */
-    }
-    if (ch == 'k' || ch == 'K') { if (sel > 0) sel--; return; }
-    if (ch == 'j' || ch == 'J') { if (sel < cnt - 1) sel++; return; }
-    /* arrow up/down may arrive as special sequences; handle common: */
-    if (ch == -1) { /* placeholder */ }
+    if (ch == 'r' || ch == 'R') { do_refresh(); return; }
+    if (ch == 'k' || ch == 'K') { if (sel > 0) sel--; print_selected(); return; }
+    if (ch == 'j' || ch == 'J') { if (sel < cnt - 1) sel++; print_selected(); return; }
 
     if (ch == '\n') {
-        /* get selected window id */
-        int id = -1;
-        char name[64]; int state = 0; uint64_t ticks = 0;
-        if (desktop_task_info(sel, &id, name, 64, &state, &ticks) == 0) {
-            if (id == 0) {
-                serial_write("taskmgr: cannot end this task\n");
-                return;
-            }
-            desktop_task_kill(id);
-            serial_write("taskmgr: window gone\n");
-            /* clamp selection */
-            cnt = desktop_task_count();
-            if (sel >= cnt) sel = cnt - 1;
-            if (sel < 0) sel = 0;
-            last_count = cnt;
-            serial_write("taskmgr: listed ");
-            putnum((uint64_t)cnt);
-            serial_write(" tasks\n");
-        }
+        do_kill_selected();
         return;
     }
 }
 
+static int tm_prev_left = 0;
 void taskmgr_frame(int mx, int my, int left) {
-    if (!active) return;
+    if (!active) { tm_prev_left = left; return; }
     /* Lone Esc timeout: close if no '[' followed. */
     if (esc_state == 1 && timer_ticks() - esc_tick > 5) {
         esc_state = 0;
         taskmgr_close();
         return;
     }
-    /* simple: clicking on list selects; clicking End button kills */
-    int cnt = desktop_task_count();
-    if (cnt <= 0) return;
-    /* list area: y from 80, each row 18px */
-    if (left) {
-        /* End task button region: bottom area */
-        /* We'll handle button clicks by region: x in [W-120, W-20], y in [H-60, H-30] */
-        /* For simplicity, no-op here; keyboard drives. */
+    int clicked = left && !tm_prev_left;
+    tm_prev_left = left;
+    if (!clicked) return;
+
+    /* Layout-derived button regions (must match taskmgr_draw). */
+    int W = TM_W, H = TM_H;
+    int by = H - 40;
+    /* Refresh button: x in [8, 104], y in [by, by+24] */
+    if (mx >= 8 && mx < 8 + 96 && my >= by && my < by + 24) {
+        do_refresh();
+        return;
     }
-    (void)mx; (void)my; (void)left;
+    /* End button: x in [112, 208], y in [by, by+24] */
+    if (mx >= 112 && mx < 112 + 96 && my >= by && my < by + 24) {
+        do_kill_selected();
+        return;
+    }
+    (void)W;
+    /* List row selection by click: y from 82, step 18 */
+    if (mx >= 4 && mx < W - 4 && my >= 82 && my < H - 80) {
+        int row = (my - 82) / 18;
+        int cnt = desktop_task_count();
+        if (row >= 0 && row < cnt) {
+            sel = row;
+            print_selected();
+        }
+    }
 }
 
 void taskmgr_draw(int W, int H) {
@@ -147,14 +202,11 @@ void taskmgr_draw(int W, int H) {
     gfx_fill(barx, bary, usedw, barh, gfx_rgb(0x00, 0x78, 0xD4));
     gfx_frame(barx, bary, barw, barh, gfx_rgb(0x80, 0x80, 0x80));
     char membuf[64];
-    /* build a simple label */
     int mi = 0;
     const char *lab = "Memoire: ";
     for (int i = 0; lab[i]; i++) membuf[mi++] = lab[i];
-    /* used MB */
     uint64_t usedmb = (used * 4096) / (1024*1024);
     uint64_t totalmb = (total * 4096) / (1024*1024);
-    /* append numbers manually */
     char t[16]; int ti = 0; uint64_t v = usedmb;
     if (v == 0) t[ti++] = '0'; else { char r[16]; int ri=0; while(v>0){r[ri++]='0'+v%10;v/=10;} while(ri>0) t[ti++]=r[--ri]; }
     t[ti]='\0';
@@ -187,7 +239,6 @@ void taskmgr_draw(int W, int H) {
         gfx_text_ui(8, y, name, gfx_rgb(0,0,0));
         const char *st = (state == 1) ? "Minimise" : (state == 2) ? "Maximise" : "Actif";
         gfx_text_ui(W/2, y, st, gfx_rgb(0,0,0));
-        /* print ticks */
         char tb[16]; int tbi = 0; uint64_t tv = ticks;
         if (tv == 0) tb[tbi++] = '0'; else { char r[16]; int ri=0; while(tv>0){r[ri++]='0'+tv%10;tv/=10;} while(ri>0) tb[tbi++]=r[--ri]; }
         tb[tbi]='\0';
@@ -197,10 +248,10 @@ void taskmgr_draw(int W, int H) {
     }
 
     /* buttons */
-    int by = H - 40;
-    gfx_fill(8, by, 96, 24, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(8, by, 96, 24, gfx_rgb(0x80,0x80,0x80));
-    gfx_text_ui(12, by + 6, "Actualiser", gfx_rgb(0,0,0));
-    gfx_fill(112, by, 96, 24, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(112, by, 96, 24, gfx_rgb(0x80,0x80,0x80));
-    gfx_text_ui(116, by + 6, "Terminer", gfx_rgb(0,0,0));
-    gfx_text_ui(220, by + 6, "Entree=terminer  Esc=fermer  r=refresh  j/k=naviguer", gfx_rgb(0x80,0x80,0x80));
+    int by2 = H - 40;
+    gfx_fill(8, by2, 96, 24, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(8, by2, 96, 24, gfx_rgb(0x80,0x80,0x80));
+    gfx_text_ui(12, by2 + 6, "Actualiser", gfx_rgb(0,0,0));
+    gfx_fill(112, by2, 96, 24, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(112, by2, 96, 24, gfx_rgb(0x80,0x80,0x80));
+    gfx_text_ui(116, by2 + 6, "Terminer", gfx_rgb(0,0,0));
+    gfx_text_ui(220, by2 + 6, "Entree=terminer  Esc=fermer  r=refresh  j/k=naviguer", gfx_rgb(0x80,0x80,0x80));
 }
