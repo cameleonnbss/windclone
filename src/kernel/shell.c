@@ -27,6 +27,7 @@
 #include "vfs.h"
 #include "keyboard.h"
 #include "serial.h"
+#include "syscall.h"
 #include "string.h"
 #include "timer.h"
 #include "version.h"
@@ -6817,6 +6818,31 @@ void shell_key(int c)
         term.dirty = 1;
         return;
     }
+    if (c == 22) {   /* Ctrl+V : paste from the shared clipboard */
+        char buf[4096];
+        int got = clipboard_get_kernel(buf, sizeof buf - 1);
+        int n = 0;
+        for (int i = 0; i < got && input_len < SHELL_COLS - 1; i++) {
+            char ch = buf[i];
+            if (ch == '\n' || ch == '\r')
+                break;
+            if (ch < 32 || ch > 126)
+                continue;
+            for (int j = input_len; j > input_pos; j--)
+                input[j] = input[j - 1];
+            input[input_pos] = ch;
+            input_len++;
+            input_pos++;
+            n++;
+        }
+        input[input_len] = '\0';
+        serial_write("shell: pasted ");
+        serial_write_dec((uint64_t)n);
+        serial_write(" bytes\n");
+        term.dirty = 1;
+        return;
+    }
+
     if (c >= 32 && c < 127 && input_len < SHELL_COLS - 1) {
         /* Insert at the caret and push the tail right, instead of appending. */
         for (int i = input_len; i > input_pos; i--)

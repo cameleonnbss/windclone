@@ -423,7 +423,11 @@ static void ex_open_file(const char *full)
         return;
     }
 
-    if (ex_ends_with(full, ".zip")) {
+    if (ex_ends_with(full, ".txt")) {
+        const char *verb = "note /";
+        while (*verb) cmd[n++] = *verb++;
+        for (const char *p = full; *p; p++) cmd[n++] = *p;
+    } else if (ex_ends_with(full, ".zip")) {
         const char *u = "unzip /";
         while (*u) cmd[n++] = *u++;
         while (*full) cmd[n++] = *full++;
@@ -606,7 +610,11 @@ static void ex_paste(void)
 
 static void ex_recycle(const char *src);
 
-static void ex_delete(void)
+static int ex_confirming = 0;
+static char ex_confirm_buf[16];
+static int ex_confirm_len = 0;
+
+static void ex_delete_now(void)
 {
     if (ex_sel < 0) {
         ex_status_set("Sélectionnez un élément");
@@ -632,6 +640,25 @@ static void ex_delete(void)
                       "Suppression impossible");
         klog("wm: explorer delete refused %d", (int)r);
     }
+}
+
+static void ex_delete(void)
+{
+    if (ex_sel < 0) {
+        ex_status_set("Sélectionnez un élément");
+        return;
+    }
+    /* Recycle (move to bin) is immediate, like Windows. Only a permanent
+     * delete inside the Recycle Bin asks for an explicit OUI. */
+    if (strcmp(ex_path, "Corbeille") != 0) {
+        ex_delete_now();
+        return;
+    }
+    ex_confirming = 1;
+    ex_confirm_len = 0;
+    ex_confirm_buf[0] = '\0';
+    ex_status_set("Taper OUI puis Entrée pour confirmer");
+    klog("wm: explorer delete confirm");
 }
 
 /* --- recycle bin and drag/drop ----------------------------------------- */
@@ -1317,6 +1344,38 @@ int explorer_key(int ch)
             }
             ex_addr[ex_addr_len++] = (char)ch;
             ex_addr[ex_addr_len] = '\0';
+        }
+        return 1;
+    }
+
+    if (ex_confirming) {
+        if (ch == 27) {
+            ex_confirming = 0;
+            ex_status_set("Annulé");
+            klog("wm: explorer delete cancelled");
+            return 1;
+        }
+        if (ch == '\n') {
+            ex_confirm_buf[ex_confirm_len] = '\0';
+            if (strcmp(ex_confirm_buf, "OUI") == 0) {
+                ex_confirming = 0;
+                ex_delete_now();
+                klog("wm: explorer delete confirmed");
+            } else {
+                ex_confirming = 0;
+                ex_status_set("Annulé");
+                klog("wm: explorer delete cancelled");
+            }
+            return 1;
+        }
+        if (ch == '\b') {
+            if (ex_confirm_len > 0) ex_confirm_len--;
+            ex_confirm_buf[ex_confirm_len] = '\0';
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && ex_confirm_len < (int)sizeof ex_confirm_buf - 1) {
+            ex_confirm_buf[ex_confirm_len++] = (char)ch;
+            ex_confirm_buf[ex_confirm_len] = '\0';
         }
         return 1;
     }

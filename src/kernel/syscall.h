@@ -41,4 +41,7 @@ struct syscall_frame {
 
 void syscall_init(void);   /* install the DPL-3 gate at vector 0x80 */
 
+/* Kernel-side clipboard access (shared with user programs via syscalls). */
+int clipboard_get_kernel(char *dst, int cap);
+
 #endif

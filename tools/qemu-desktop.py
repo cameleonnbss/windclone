@@ -1086,7 +1086,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(140, 196)
         wait_serial(r"wm: explorer tab DOCS")
         mon.double_click(400, 215)
-        wait_serial(r"wm: explorer exec view /docs/")
+        wait_serial(r"wm: explorer exec (view|note) /docs/")
 
         mon.click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES icon
         wait_serial(r"wm: settings opened")
@@ -6159,7 +6159,7 @@ MARKERS = {
     # changes they own. The row command is read from the VFS, not asserted:
     # the marker only says a real /docs name reached the shell.
     "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",
-                  "wm: explorer exec view /docs/", "wm: settings opened",
+                  "wm: explorer exec note /docs/", "wm: settings opened",
                   "wm: wallpaper style 2", "wm: accent 3",
                   "wm: animations off"],
     # the dumps are looked at, not asserted; these lines prove the screens

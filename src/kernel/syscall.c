@@ -54,6 +54,15 @@ extern void syscall_stub(void);
 static char clip_buf[4096];
 static int  clip_len = 0;
 
+/* Kernel-side accessors so the console prompt (shell.c) can read the
+ * clipboard without going through the user ABI. */
+int clipboard_get_kernel(char *dst, int cap)
+{
+    int n = clip_len < cap ? clip_len : cap;
+    for (int i = 0; i < n; i++) dst[i] = clip_buf[i];
+    return n;
+}
+
 void syscall_init(void)
 {
     /* type_attr 0xEE = present, DPL 3, 64-bit interrupt gate. DPL 3 is the
