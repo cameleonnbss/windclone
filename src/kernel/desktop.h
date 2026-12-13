@@ -59,6 +59,11 @@ int  desktop_account_azerty(void);
 void desktop_account_load(void);
 void desktop_open_installer(void);
 void desktop_open_paint(void);
+void desktop_open_taskmgr(void);
+int  desktop_task_count(void);
+int  desktop_task_info(int idx, int *out_id, char *name, int namesz,
+                      int *out_state, uint64_t *out_ticks);
+void desktop_task_kill(int id);
 
 /* Read by Parametres' animation switch. */
 extern int ui_anim;

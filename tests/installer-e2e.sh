@@ -218,5 +218,55 @@ poll_for "$LOG3" "paint: loaded" "$TIMEOUT" || fail "paint reopen"
 grep -aqE "paint: loaded docs/test.paint \([1-9][0-9]* painted pixels\)" "$LOG3" || fail "pixels not restored"
 echo '    ok: file reopened, pixels restored'
 qemu_quit "$MON3" "$P3"
+echo '    ok: reboot'
+
+# ---------- Boot 4 : task manager ----------
+LOG4=/tmp/wc-e2e-4.log; MON4=/tmp/wc-e2e-4.mon
+rm -f "$LOG4" "$MON4"
+echo '==> e2e: boot 4 (task manager)'
+timeout "$((TIMEOUT * 3))" "$Q" \
+    -cdrom windclone.iso -drive file="$DISK",format=raw \
+    -m 512 -display none -no-reboot \
+    -device e1000,netdev=n0 -netdev user,id=n0 \
+    -serial file:"$LOG4" -monitor unix:"$MON4",server,nowait &
+P4=$!
+poll_for "$LOG4" "boot: startup demo complete" "$TIMEOUT" || fail "boot 4"
+sleep 2
+send_keys "$MON4" s e c r e t ret
+poll_for "$LOG4" "wm: login session" "$TIMEOUT" || fail "login 4"
+sleep 2
+python3 - "$MON4" <<'PYEOF'
+import socket, time
+mon="/tmp/wc-e2e-4.mon"
+s=socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(mon); time.sleep(0.2); s.recv(4096)
+def send(k):
+    s.sendall(('sendkey %s\n'%k).encode())
+    r=b''
+    while b'(qemu)' not in r:
+        c=s.recv(4096)
+        if not c: break
+        r+=c
+    time.sleep(0.12)
+s.sendall(b'sendkey meta_l-r\n'); time.sleep(1)
+r=b''
+while b'(qemu)' not in r:
+    c=s.recv(4096)
+    if not c: break
+    r+=c
+for k in ['t','a','s','k','m','g','r']:
+    send(k)
+send('ret'); time.sleep(2)
+send('j'); time.sleep(0.3)
+send('ret'); time.sleep(2)
+send('esc'); time.sleep(1)
+s.close()
+PYEOF
+poll_for "$LOG4" "taskmgr: opened" "$TIMEOUT" || fail "taskmgr open"
+grep -aqF "taskmgr: listed 2 tasks" "$LOG4" || fail "taskmgr listed 2"
+grep -aqF "taskmgr: killed window" "$LOG4" || fail "taskmgr kill"
+grep -aqF "taskmgr: window gone" "$LOG4" || fail "taskmgr window gone"
+grep -aqF "taskmgr: listed 1 tasks" "$LOG4" || fail "taskmgr listed 1 after kill"
+echo '    ok: taskmgr listed, killed task, window gone'
+qemu_quit "$MON4" "$P4"
 echo '==> e2e: PASS'
 exit 0

@@ -100,6 +100,7 @@ static int kb_read(uint8_t *b)
 #define MAP_SIZE 0x45   /* make codes we know stop at 0x44 (F10) */
 
 static const char map_plain[MAP_SIZE] = {
+    [0x01] = 27,
     [0x02] = '1', [0x03] = '2', [0x04] = '3', [0x05] = '4', [0x06] = '5',
     [0x07] = '6', [0x08] = '7', [0x09] = '8', [0x0A] = '9', [0x0B] = '0',
     [0x0C] = '-', [0x0D] = '=', [0x0E] = '\b', [0x0F] = '\t',
@@ -118,6 +119,7 @@ static const char map_plain[MAP_SIZE] = {
  * move and the number row becomes symbols; accented keys fall back to their
  * unaccented letter until the UI has a compose path. */
 static const char map_azerty[MAP_SIZE] = {
+    [0x01] = 27,
     [0x02] = '&', [0x03] = 'e', [0x04] = '"', [0x05] = '\'',
     [0x06] = '(', [0x07] = '-', [0x08] = 'e', [0x09] = '_',
     [0x0A] = 'c', [0x0B] = 'a', [0x0C] = ')', [0x0D] = '=',
@@ -134,6 +136,7 @@ static const char map_azerty[MAP_SIZE] = {
 };
 
 static const char map_azerty_shift[MAP_SIZE] = {
+    [0x01] = 27,
     [0x02] = '1', [0x03] = '2', [0x04] = '3', [0x05] = '4',
     [0x06] = '5', [0x07] = '6', [0x08] = '7', [0x09] = '8',
     [0x0A] = '9', [0x0B] = '0', [0x0C] = '*', [0x0D] = '+',
@@ -163,6 +166,7 @@ int keyboard_layout(void)
 }
 
 static const char map_shift[MAP_SIZE] = {
+    [0x01] = 27,
     [0x02] = '!', [0x03] = '@', [0x04] = '#', [0x05] = '$', [0x06] = '%',
     [0x07] = '^', [0x08] = '&', [0x09] = '*', [0x0A] = '(', [0x0B] = ')',
     [0x0C] = '_', [0x0D] = '+',

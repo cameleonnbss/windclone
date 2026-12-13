@@ -50,6 +50,7 @@
 #include "startmenu.h"
 #include "installer.h"
 #include "paint.h"
+#include "taskmgr.h"
 #include "tmpfs.h"
 #include "serial.h"
 #include "shell.h"
@@ -172,6 +173,7 @@ struct window {
     int slot;                  /* program surface id, or -1 for a fixed window */
     int pid;                   /* the launched program's pid (window marker) */
     uint64_t anim_open;        /* tick the open transition began, 0 = settled  */
+    uint64_t opened_tick;      /* tick the window was opened (for task mgr)    */
     int paint_slide;           /* last slide a motion frame painted (px down)  */
     uint64_t anim_min;         /* tick the minimise slide began, 0 = settled   */
     int paint_close;           /* last minimise offset a frame painted        */
@@ -2084,7 +2086,8 @@ static void draw_run(int W, int H)
 int desktop_typing(void)
 {
     return gfx_ready() && (login_active || run_open || explorer_typing() ||
-                           startmenu_is_open() || install_active || paint_active());
+                           startmenu_is_open() || install_active || paint_active() ||
+                           taskmgr_active());
 }
 
 int desktop_key_char(int ch)
@@ -2102,6 +2105,11 @@ int desktop_key_char(int ch)
     if (paint_active()) {
         paint_key(ch);
         if (!paint_active()) { painted_once = 0; }
+        return 1;
+    }
+    if (taskmgr_active()) {
+        taskmgr_key(ch);
+        if (!taskmgr_active()) { painted_once = 0; }
         return 1;
     }
 
@@ -2481,6 +2489,7 @@ static void open_fixed(int id)
     w->anim_min = 0;
     w->anim_open = anim_clock();
     w->paint_slide = ANIM_TRAVEL;
+    w->opened_tick = timer_ticks();
     raise_window(id);
     klog("wm: window opened from a panel");
 }
@@ -3221,6 +3230,7 @@ void wm_open_program(int slot, int pid)
     w->snap  = SNAP_NONE;
     w->anim_open = anim_clock();
     w->paint_slide = ANIM_TRAVEL;   /* the first frame already shows motion */
+    w->opened_tick = timer_ticks();
     raise_window(id);
 
     serial_write("wm: anim open ");
@@ -3353,6 +3363,65 @@ void desktop_open_paint(void)
     paint_open();
     painted_once = 0;
     serial_write("wm: paint opened via shell\n");
+}
+
+void desktop_open_taskmgr(void)
+{
+    taskmgr_open();
+    painted_once = 0;
+    serial_write("wm: taskmgr opened via shell\n");
+}
+
+int desktop_task_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < WIN_TOTAL; i++)
+        if (wins[i].open) n++;
+    return n;
+}
+
+/* Fill caller buffers for the idx-th open window (0-based). Returns 0 on
+ * success, -1 if idx out of range. */
+int desktop_task_info(int idx, int *out_id, char *name, int namesz,
+                      int *out_state, uint64_t *out_ticks)
+{
+    int n = 0;
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (!wins[i].open) continue;
+        if (n == idx) {
+            if (out_id) *out_id = i;
+            const char *t = wins[i].title ? wins[i].title : "(sans titre)";
+            int j = 0;
+            while (t[j] && j < namesz - 1) { name[j] = t[j]; j++; }
+            name[j] = '\0';
+            if (out_state) {
+                if (wins[i].min) *out_state = 1;       /* minimized */
+                else if (wins[i].max) *out_state = 2;  /* maximized */
+                else *out_state = 0;                   /* normal */
+            }
+            if (out_ticks) *out_ticks = timer_ticks() - wins[i].opened_tick;
+            return 0;
+        }
+        n++;
+    }
+    return -1;
+}
+
+void desktop_task_kill(int id)
+{
+    if (id < 0 || id >= WIN_TOTAL) return;
+    if (!wins[id].open) return;
+    /* Do not kill the desktop/status window itself. */
+    if (id == WIN_STATUS) {
+        serial_write("taskmgr: cannot kill status window\n");
+        return;
+    }
+    wins[id].open = 0;
+    wins[id].min = 0;
+    wins[id].slot = -1;
+    serial_write("taskmgr: killed window ");
+    serial_write_dec((uint64_t)id);
+    serial_write("\n");
 }
 
 static void login_lock(void)
@@ -3568,6 +3637,9 @@ void desktop_frame(void)
     if (paint_active()) {
         paint_frame(mx, my, left);
     }
+    if (taskmgr_active()) {
+        taskmgr_frame(mx, my, left);
+    }
 
     if (dragging) {
         struct window *w = &wins[drag_win];
@@ -3626,6 +3698,7 @@ void desktop_frame(void)
     if (press)
         login_active ? login_press(mx, my, W, H) :
     install_active ? (void)0 :
+    taskmgr_active() ? (void)0 :
     handle_press(mx, my, W, H);
     if (right_press && !login_active)
         handle_right_press(mx, my, W, H);
@@ -3680,7 +3753,7 @@ void desktop_frame(void)
      * it hovered, the terminal body if its text moved, and each program window
      * whose own output changed. A running program used to force a full-screen
      * flip; now it dirties only its window's rect. */
-    int full = !painted_once || structural || motion || login_active || paint_active();
+    int full = !painted_once || structural || motion || login_active || paint_active() || taskmgr_active();
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -3839,6 +3912,16 @@ void desktop_frame(void)
     }
     if (paint_active()) {
         paint_draw(W, H);
+        draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        if (full)
+            gfx_flip();
+        prev_mx = mx;
+        prev_my = my;
+        painted_once = 1;
+        return;
+    }
+    if (taskmgr_active()) {
+        taskmgr_draw(W, H);
         draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full)
             gfx_flip();
