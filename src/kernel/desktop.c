@@ -36,6 +36,9 @@
  */
 #include <stdint.h>
 #include "desktop.h"
+
+extern char term_title_buf[96];
+extern uint32_t term_bg_color;
 #include "explorer.h"
 #include "font8.h"
 #include "gfx.h"
@@ -1332,7 +1335,7 @@ static void draw_window(const struct window *w, int front)
     int r = w->max ? 0 : WIN_RADIUS;
     gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
-                   console ? C_CONSOLE : C_BODY);
+                   console ? term_bg_color : C_BODY);
     uint32_t cap_bg = console ? gfx_rgb(0x1B, 0x20, 0x28)
                      : front ? C_TITLE_HOT : C_TITLE;
     gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
@@ -3126,8 +3129,8 @@ static void layout(void)
     if (wins[WIN_TERM].w > W - 40) wins[WIN_TERM].w = W - 40;
     wins[WIN_TERM].x = W - wins[WIN_TERM].w - 48;
     wins[WIN_TERM].y = H - TASKBAR_H - wins[WIN_TERM].h - 60;
-    wins[WIN_TERM].title = "Invite de commandes";
-    wins[WIN_TERM].task  = "Invite de commandes";
+    wins[WIN_TERM].title = term_title_buf;
+    wins[WIN_TERM].task  = term_title_buf;
     wins[WIN_TERM].kind  = WIN_TERM;
     wins[WIN_TERM].open  = 1;
 
@@ -3378,6 +3381,21 @@ void desktop_open_taskmgr(void)
     taskmgr_open();
     painted_once = 0;
     serial_write("wm: taskmgr opened via shell\n");
+}
+
+char term_title_buf[96] = "C:\\Windows\\System32\\cmd.exe";
+void desktop_set_term_title(const char *t)
+{
+    int n = 0;
+    if (t) {
+        while (t[n] != '\0' && n < (int)sizeof(term_title_buf) - 1) {
+            term_title_buf[n] = t[n];
+            n++;
+        }
+    }
+    term_title_buf[n] = '\0';
+    wins[WIN_TERM].title = term_title_buf;
+    wins[WIN_TERM].task = term_title_buf;
 }
 
 int desktop_task_count(void)

@@ -60,6 +60,7 @@ void desktop_account_load(void);
 void desktop_open_installer(void);
 void desktop_open_paint(void);
 void desktop_open_taskmgr(void);
+void desktop_set_term_title(const char *t);
 int  desktop_task_count(void);
 int  desktop_task_info(int idx, int *out_id, char *name, int namesz,
                       int *out_state, uint64_t *out_ticks);

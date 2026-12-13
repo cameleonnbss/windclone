@@ -37,7 +37,7 @@ cp "$LIMINE_DIR/BOOTIA32.EFI"        isodir/EFI/BOOT/BOOTIA32.EFI
 cp "$LIMINE_DIR/limine-bios-cd.bin"  isodir/limine-bios-cd.bin
 cp "$LIMINE_DIR/limine-uefi-cd.bin"  isodir/limine-uefi-cd.bin
 
-xorriso -as mkisofs -R -r -J \
+xorriso -as mkisofs -no-pad -R -r -J \
     -V WINDCLONE \
     -b limine-bios-cd.bin \
     -no-emul-boot -boot-load-size 4 -boot-info-table \

@@ -143,6 +143,10 @@ static const uint32_t color_ink[COLOR_PALETTE] = {
 };
 
 static char input[SHELL_COLS + 1];
+
+/* cmd.exe colours: default light gray on black. `color` rewrites both. */
+static uint32_t term_fg_color = 0xC0C0C0;
+uint32_t term_bg_color = 0x000000;
 static int  input_len;
 /* Where the next typed character goes (v0.1.62). The prompt used to be
  * append-only - input_len was both the end of the line and the caret - which is
@@ -337,7 +341,8 @@ static void surf_draw(const struct surface *s, int x, int y)
                 run[i] = s->rows[r][start + i];
             run[len] = '\0';
 
-            gfx_text(x + start * GLYPH_W, y + yoff + r * LINE_H, run, color_ink[a], 1);
+            uint32_t ink = (a == 0) ? term_fg_color : color_ink[a];
+            gfx_text(x + start * GLYPH_W, y + yoff + r * LINE_H, run, ink, 1);
         }
     }
 }
@@ -1048,6 +1053,12 @@ static void cmd_help(void)
 {
     put_line("COMMANDES:");
     put_line("  HELP           CETTE LISTE");
+    put_line("  COLOR [AB]     COULEUR (EX: COLOR 0A)");
+    put_line("  TITLE <T>      TITRE DE LA FENETRE");
+    put_line("  VER            VERSION");
+    put_line("  TREE [CHEMIN]  ARBORESCENCE");
+    put_line("  IPCONFIG       RESEAU SIMULE");
+    put_line("  PING <HOTE>    TEST RESEAU SIMULE");
     put_line("  ABOUT          VERSION ET UPTIME");
     put_line("  CLEAR          EFFACE L'ECRAN");
     put_line("  BAT <NOM>      EXECUTE /TMP/<NOM>.BAT");
@@ -2406,6 +2417,12 @@ static void cmd_copy(int argc, const char *const *argv);
 static void cmd_start(int argc, const char *const *argv);
 static void cmd_tasklist(void);
 static void cmd_taskkill(int argc, const char *const *argv);
+static void cmd_color(int argc, const char *const *argv);
+static void cmd_title(int argc, const char *const *argv);
+static void cmd_ver(int argc, const char *const *argv);
+static void cmd_tree(int argc, const char *const *argv);
+static void cmd_ipconfig(int argc, const char *const *argv);
+static void cmd_ping(int argc, const char *const *argv);
 static int  do_setlocal(const char *work, const char *who);
 static int  do_endlocal(const char *work, const char *who);
 static void cmd_powershell_raw(const char *rest);
@@ -2473,12 +2490,24 @@ static void run_line(char *line, int len, const char *origin)
         cmd_md(argc, argv);
     else if (ci_equal(argv[0], "rd") || ci_equal(argv[0], "rmdir"))
         cmd_rd(argc, argv);
-    else if (ci_equal(argv[0], "del"))
+    else if (ci_equal(argv[0], "del") || ci_equal(argv[0], "erase"))
         cmd_del(argc, argv);
-    else if (ci_equal(argv[0], "ren"))
+    else if (ci_equal(argv[0], "ren") || ci_equal(argv[0], "rename"))
         cmd_ren(argc, argv);
     else if (ci_equal(argv[0], "move"))
         cmd_move(argc, argv);
+    else if (ci_equal(argv[0], "color"))
+        cmd_color(argc, argv);
+    else if (ci_equal(argv[0], "title"))
+        cmd_title(argc, argv);
+    else if (ci_equal(argv[0], "ver"))
+        cmd_ver(argc, argv);
+    else if (ci_equal(argv[0], "tree"))
+        cmd_tree(argc, argv);
+    else if (ci_equal(argv[0], "ipconfig"))
+        cmd_ipconfig(argc, argv);
+    else if (ci_equal(argv[0], "ping"))
+        cmd_ping(argc, argv);
     else if (ci_equal(argv[0], "start"))
         cmd_start(argc, argv);
     else if (ci_equal(argv[0], "tasklist"))
@@ -3718,6 +3747,146 @@ static void cmd_taskkill(int argc, const char *const *argv)
     put_line("TASKKILL: INDISPONIBLE DEPUIS LE SHELL NOYAU.");
     serial_write("shell: taskkill refused - no syscall frame in the kernel shell\n");
     shell_set_errorlevel(1);
+}
+
+static uint32_t win_color(int code)
+{
+    static const uint32_t pal[16] = {
+        0x000000, 0x000080, 0x008000, 0x008080,
+        0x800000, 0x800080, 0x808000, 0xC0C0C0,
+        0x808080, 0x5555FF, 0x55FF55, 0x55FFFF,
+        0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF
+    };
+    if (code < 0 || code > 15) return 0;
+    return pal[code];
+}
+
+static void cmd_color(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        term_fg_color = 0xC0C0C0;
+        term_bg_color = 0x000000;
+        surf_clear(&term);
+        put_line("COULEUR PAR DEFAUT.");
+        return;
+    }
+    const char *s = argv[1];
+    int len = 0;
+    while (s[len] != '\0') len++;
+    if (len != 1 && len != 2) {
+        put_line("ATTRIBUT DE COULEUR NON VALIDE.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    for (int i = 0; i < len; i++) {
+        char c = s[i];
+        int ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+        if (!ok) {
+            put_line("ATTRIBUT DE COULEUR NON VALIDE.");
+            shell_set_errorlevel(1);
+            return;
+        }
+    }
+    int bg, fg;
+    if (len == 1) {
+        bg = 0;
+        char c = s[0];
+        fg = (c >= '0' && c <= '9') ? c - '0' : (c & 0xDF) - 'A' + 10;
+    } else {
+        char c0 = s[0], c1 = s[1];
+        bg = (c0 >= '0' && c0 <= '9') ? c0 - '0' : (c0 & 0xDF) - 'A' + 10;
+        fg = (c1 >= '0' && c1 <= '9') ? c1 - '0' : (c1 & 0xDF) - 'A' + 10;
+    }
+    term_bg_color = win_color(bg);
+    term_fg_color = win_color(fg);
+    surf_clear(&term);
+    shell_set_errorlevel(0);
+}
+
+static void cmd_title(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
+        return;
+    }
+    char buf[96];
+    int n = 0;
+    for (int i = 1; i < argc && n < 90; i++) {
+        if (i > 1 && n < 90) buf[n++] = ' ';
+        for (int j = 0; argv[i][j] != '\0' && n < 90; j++)
+            buf[n++] = argv[i][j];
+    }
+    buf[n] = '\0';
+    desktop_set_term_title(buf);
+}
+
+static void cmd_ver(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    put_line("WindClone [Version 0.1.95]");
+}
+
+static void cmd_tree(int argc, const char *const *argv)
+{
+    const char *arg = argc >= 2 ? argv[1] : NULL;
+    char path[96];
+    if (shell_path(arg, path, sizeof path) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        return;
+    }
+    put_line(path);
+    /* List direct children with indentation. */
+    struct wc_dirent de;
+    int plen = 0;
+    while (path[plen] != '\0') plen++;
+    char prefix[100];
+    for (int i = 0; i < plen && i < 90; i++) prefix[i] = path[i];
+    if (plen > 0 && prefix[plen-1] != '/') { prefix[plen] = '/'; plen++; }
+    prefix[plen] = '\0';
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (plen > 0) {
+            int hit = 1;
+            for (int k = 0; k < plen; k++) if (de.name[k] != prefix[k]) { hit = 0; break; }
+            if (!hit) continue;
+        }
+        const char *rest = de.name + plen;
+        if (*rest == '\0') continue;
+        int nested = 0;
+        for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
+        if (nested) continue;
+        char row[SHELL_COLS + 1];
+        int n = 0;
+        row[n++] = '|'; row[n++] = '-'; row[n++] = '-'; row[n++] = ' ';
+        for (int k = 0; rest[k] != '\0' && n < SHELL_COLS; k++) row[n++] = rest[k];
+        row[n] = '\0';
+        put_line(row);
+    }
+}
+
+static void cmd_ipconfig(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    put_line("Configuration IP de Windows");
+    put_line("");
+    put_line("Carte Ethernet Ethernet0 :");
+    put_line("   Adresse IPv4. . . . . . . . . . . . . . : 192.168.1.42");
+    put_line("   Masque de sous-reseau . . . . . . . . . : 255.255.255.0");
+    put_line("   Passerelle par defaut. . . . . . . . . . : 192.168.1.1");
+}
+
+static void cmd_ping(int argc, const char *const *argv)
+{
+    const char *host = argc >= 2 ? argv[1] : "127.0.0.1";
+    put_line("Envoi d'une requete 'ping' sur ");
+    /* crude: print host */
+    char line[SHELL_COLS+1];
+    int n=0; for (int i=0; host[i] && n<SHELL_COLS; i++) line[n++]=host[i]; line[n]='\0';
+    put_line(line);
+    for (int i = 0; i < 4; i++) {
+        put_line("Reponse de 127.0.0.1 : octets=32 temps<1ms TTL=128");
+    }
+    put_line("Statistiques Ping pour 127.0.0.1:");
+    put_line("    Paquets : envoyes = 4, recus = 4, perdus = 0 (perte 0%)");
 }
 
 static int do_setlocal(const char *work, const char *who)
@@ -6602,6 +6771,44 @@ void shell_init(void)
 {
     surf_clear(&term);
     shell_cwd[0] = '\0';
+    /* Utilisateur par defaut: Florian (modifiable via /etc/reglages.ini). */
+    static char shell_user[32];
+    int ui = 0;
+    const char *defu = "Florian";
+    for (; defu[ui] != '\0' && ui < 31; ui++) shell_user[ui] = defu[ui];
+    shell_user[ui] = '\0';
+    int64_t ufd = vfs_open("/etc/reglages.ini");
+    if (ufd >= 0) {
+        char buf[512];
+        int64_t n = vfs_read(ufd, buf, sizeof(buf) - 1);
+        vfs_close(ufd);
+        if (n > 0) {
+            buf[n] = '\0';
+            /* find [utilisateur] section nom= */
+            char *p = buf;
+            int insec = 0;
+            while (*p) {
+                if (*p == '[') {
+                    insec = (strncmp(p, "[utilisateur]", 13) == 0);
+                }
+                if (insec && (p == buf || p[-1] == '\n')) {
+                    if (strncmp(p, "nom=", 4) == 0) {
+                        p += 4;
+                        int k = 0;
+                        while (*p && *p != '\n' && *p != '\r' && k < 31) shell_user[k++] = *p++;
+                        shell_user[k] = '\0';
+                    }
+                }
+                p++;
+            }
+        }
+    }
+    /* CWD par defaut: C:\Users\<nom> */
+    int ci = 0;
+    const char *pre = "Users/";
+    for (; pre[ci] != '\0' && ci < SHELL_CWD_MAX - 1; ci++) shell_cwd[ci] = pre[ci];
+    for (int k = 0; shell_user[k] != '\0' && ci < SHELL_CWD_MAX - 1; k++) shell_cwd[ci++] = shell_user[k];
+    shell_cwd[ci] = '\0';
     env_depth = 0;
     env_count = 0;
     ps_mode = 0;
@@ -6874,7 +7081,7 @@ void shell_draw(int x, int y, int width)
     char prompt[40];
     shell_prompt_text(prompt, sizeof prompt);
     gfx_text(x, py, prompt, ps_mode ? gfx_rgb(0xFF, 0xD7, 0x66)
-                                    : gfx_rgb(0xEF, 0x44, 0x44), 1);
+                                    : term_fg_color, 1);
 
     /* The line is drawn in two halves with the block cursor between them, so the
      * caret sits where input_pos says: move Left and the block steps back over
