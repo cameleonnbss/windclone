@@ -93,12 +93,10 @@ jobs:
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              "windclone-${TAG}.iso" SHA256SUMS \
-              docs/screenshots/*.png --clobber
+              "windclone-${TAG}.iso" SHA256SUMS --clobber
           else
             gh release create "$TAG" \
               "windclone-${TAG}.iso" SHA256SUMS \
-              docs/screenshots/*.png \
               --title "WindClone ${TAG}" \
               --generate-notes
           fi
