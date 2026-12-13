@@ -6268,6 +6268,45 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("rd demo\n")
         wait_serial(r"shell: rd Users/Florian/demo")
 
+    elif sc == "pwshdisk":
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mon.type_text("powershell\n")
+        wait_serial(r"shell: powershell mode")
+        mon.type_text("New-Item pwshdisk -ItemType Directory\n")
+        wait_serial(r"shell: powershell New-Item .*pwshdisk")
+        mon.shot("/workspace/chats/b8659330e391d0c5ee8d2f37/docs/screenshots/powershell.png")
+        mon.type_text("exit\n")
+        wait_serial(r"shell: powershell exit mode")
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mon.type_text("dir\n")
+        wait_serial(r"shell: dir .* shows")
+
+    elif sc == "sharedcwd":
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mon.type_text("cd /docs\n")
+        wait_serial(r"shell: cd .*docs")
+        mon.type_text("powershell\n")
+        wait_serial(r"shell: powershell mode")
+        mon.type_text("exit\n")
+        wait_serial(r"shell: powershell exit mode")
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mon.type_text("cd\n")
+        wait_serial(r"shell: cd .*docs")
+
+    elif sc == "batrun":
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.click(140, 230)
+        wait_serial(r"wm: explorer tab TMP")
+        mon.double_click(400, 215)
+        wait_serial(r"wm: explorer bat demo")
+        wait_serial(r"shell: batch ran")
+        mon.shot("/workspace/chats/b8659330e391d0c5ee8d2f37/docs/screenshots/bat-run.png")
+
     elif sc == "color0a":
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
@@ -6898,6 +6937,12 @@ MARKERS = {
     "color0a":  ["shell: color default", "shell: color 0A"],
     "copytype": ["copy: wrote", "shell: type /tmp/copy.txt",
                  "#define ANSWER 42"],
+    "pwshdisk":  ["shell: powershell mode", "shell: powershell New-Item",
+                  "shell: powershell exit mode", "shell: dir Users/Florian shows"],
+    "sharedcwd": ["shell: cd C:\\docs", "shell: powershell mode",
+                  "shell: powershell exit mode"],
+    "batrun":    ["wm: explorer opened", "wm: explorer bat demo",
+                  "shell: batch ran"],
 }
 
 

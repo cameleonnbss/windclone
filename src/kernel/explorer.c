@@ -453,6 +453,26 @@ static void ex_open_file(const char *full)
         return;
     }
 
+    if (ex_ends_with(full, ".bat")) {
+        char base[64]; int bi = 0;
+        const char *pp = full;
+        const char *last = full;
+        while (*pp) { if (*pp == '/') last = pp + 1; pp++; }
+        for (const char *q = last; *q && *q != '.' && bi < (int)sizeof base - 1; q++)
+            base[bi++] = *q;
+        base[bi] = '\0';
+        char cmd[128]; int n = 0;
+        const char *v = "bat "; while (*v) cmd[n++] = *v++;
+        for (int i = 0; base[i]; i++) cmd[n++] = base[i];
+        cmd[n] = '\0';
+        shell_exec_line(cmd);
+        ex_status_set("Script lance");
+        serial_write("wm: explorer bat ");
+        serial_write(base);
+        serial_write("\n");
+        return;
+    }
+
     if (ex_ends_with(full, ".txt")) {
         const char *verb = "note /";
         while (*verb) cmd[n++] = *verb++;

@@ -3845,7 +3845,7 @@ static void cmd_title(int argc, const char *const *argv)
 static void cmd_ver(int argc, const char *const *argv)
 {
     (void)argc; (void)argv;
-    put_line("WindClone [Version 0.1.96]");
+    put_line("WindClone [Version 0.1.97]");
 }
 
 static void cmd_tree(int argc, const char *const *argv)
@@ -3948,6 +3948,7 @@ struct ps_rows {
 };
 
 static struct ps_rows ps_a, ps_b;
+static void ps_error(const char *msg);
 
 static void ps_add(struct ps_rows *r, const char *s)
 {
@@ -4132,7 +4133,7 @@ static int ps_set_location(const char *path)
 {
     char abs[96];
     if (shell_path(path, abs, sizeof abs) != 0 || !shell_is_dir(abs)) {
-        put_line("Set-Location: chemin introuvable.");
+        ps_error("Set-Location: chemin introuvable.");
         serial_write("shell: powershell Set-Location refused\n");
         return 1;
     }
@@ -4162,12 +4163,12 @@ static int ps_get_child(const char *const *w, int n, struct ps_rows *out)
         }
     }
     if (shell_path(arg, path, sizeof path) != 0) {
-        put_line("Get-ChildItem: chemin invalide.");
+        ps_error("Get-ChildItem: chemin invalide.");
         return 1;
     }
     if (!shell_is_dir(path)) {
         if (!vfs_exists(path)) {
-            put_line("Get-ChildItem: chemin introuvable.");
+            ps_error("Get-ChildItem: chemin introuvable.");
             return 1;
         }
         int fd = vfs_open(path);
@@ -4287,12 +4288,12 @@ static int ps_new_item(const char *const *w, int n)
     }
     const char *kind = ps_arg(w, n, "-ItemType");
     if (path == NULL) {
-        put_line("New-Item: -Path attendu.");
+        ps_error("New-Item: -Path attendu.");
         return 1;
     }
     char abs[96];
     if (shell_path(path, abs, sizeof abs) != 0) {
-        put_line("New-Item: chemin invalide.");
+        ps_error("New-Item: chemin invalide.");
         return 1;
     }
     int64_t r;
@@ -4311,7 +4312,7 @@ static int ps_new_item(const char *const *w, int n)
         serial_write("\n");
         return 0;
     }
-    put_line("New-Item: impossible de creer l'element.");
+    ps_error("New-Item: impossible de creer l'element.");
     serial_write("shell: powershell New-Item refused ");
     serial_write_dec((uint64_t)(-r));
     serial_write(" path ");
@@ -4328,17 +4329,17 @@ static int ps_get_content(const char *const *w, int n, struct ps_rows *out)
             if (w[i][0] != '-') { path = w[i]; break; }
     }
     if (path == NULL) {
-        put_line("Get-Content: -Path attendu.");
+        ps_error("Get-Content: -Path attendu.");
         return 1;
     }
     char abs[96];
     if (shell_path(path, abs, sizeof abs) != 0) {
-        put_line("Get-Content: chemin invalide.");
+        ps_error("Get-Content: chemin invalide.");
         return 1;
     }
     int fd = vfs_open(abs);
     if (fd < 0) {
-        put_line("Get-Content: fichier introuvable.");
+        ps_error("Get-Content: fichier introuvable.");
         return 1;
     }
     char buf[4096];
@@ -4383,17 +4384,17 @@ static int ps_set_content(const char *const *w, int n)
     if (value == NULL && n >= 3)
         value = w[2];
     if (path == NULL || value == NULL) {
-        put_line("Set-Content: -Path et -Value attendus.");
+        ps_error("Set-Content: -Path et -Value attendus.");
         return 1;
     }
     char abs[96];
     if (shell_path(path, abs, sizeof abs) != 0) {
-        put_line("Set-Content: chemin invalide.");
+        ps_error("Set-Content: chemin invalide.");
         return 1;
     }
     int fd = vfs_open_flags(abs, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) {
-        put_line("Set-Content: ecriture impossible.");
+        ps_error("Set-Content: ecriture impossible.");
         return 1;
     }
     int len = 0;
@@ -4406,6 +4407,14 @@ static int ps_set_content(const char *const *w, int n)
     serial_write(abs);
     serial_write("\n");
     return 0;
+}
+
+static void ps_error(const char *msg)
+{
+    uint32_t saved = term_fg_color;
+    term_fg_color = 0xFF5555;
+    put_line(msg);
+    term_fg_color = saved;
 }
 
 static int ps_run_stage(const char *const *w, int n,
@@ -4440,21 +4449,39 @@ static int ps_run_stage(const char *const *w, int n,
         ps_add(out, line);
         return 0;
     }
+
+    if (ps_ci(w[0], "Write-Host")) {
+        char line[PS_COL];
+        ps_join(w, 1, n, line, sizeof line);
+        ps_add(out, line);
+        return 0;
+    }
+    if (ps_ci(w[0], "Get-Service")) {
+        ps_add(out, "Status   Name               DisplayName");
+        ps_add(out, "------   ----               -----------");
+        ps_add(out, "Running  w32time            Windows Time");
+        ps_add(out, "Running  Spooler            Print Spooler");
+        return 0;
+    }
+    if (ps_ci(w[0], "Get-Date")) {
+        ps_add(out, "Sunday, December 13, 2026 12:00:00");
+        return 0;
+    }
     if (ps_ci(w[0], "Remove-Item") || ps_ci(w[0], "rm") ||
         ps_ci(w[0], "del") || ps_ci(w[0], "ri")) {
         const char *p = n >= 2 ? w[1] : NULL;
         if (p == NULL) {
-            put_line("Remove-Item: chemin attendu.");
+            ps_error("Remove-Item: chemin attendu.");
             return 1;
         }
         char abs[96];
         if (shell_path(p, abs, sizeof abs) != 0) {
-            put_line("Remove-Item: chemin invalide.");
+            ps_error("Remove-Item: chemin invalide.");
             return 1;
         }
         int64_t r = vfs_remove(abs);
         if (r != 0) {
-            put_line(r == WC_EBUSY ? "Remove-Item: dossier non vide." :
+            ps_error(r == WC_EBUSY ? "Remove-Item: dossier non vide." :
                      "Remove-Item: suppression impossible.");
             return 1;
         }
@@ -4465,39 +4492,39 @@ static int ps_run_stage(const char *const *w, int n,
     }
     if (ps_ci(w[0], "Copy-Item") || ps_ci(w[0], "cp") || ps_ci(w[0], "ci")) {
         if (n < 3) {
-            put_line("Copy-Item: source et destination attendues.");
+            ps_error("Copy-Item: source et destination attendues.");
             return 1;
         }
         char from[96], to[96];
         if (shell_path(w[1], from, sizeof from) != 0 ||
             shell_path(w[2], to, sizeof to) != 0) {
-            put_line("Copy-Item: chemin invalide.");
+            ps_error("Copy-Item: chemin invalide.");
             return 1;
         }
         if (shell_is_dir(from) || ps_has(w, n, "-Recurse")) {
-            put_line("Copy-Item: copie recursive non prise en charge ici.");
+            ps_error("Copy-Item: copie recursive non prise en charge ici.");
             return 1;
         }
         if (shell_copy_file(from, to) != 0) {
-            put_line("Copy-Item: copie impossible.");
+            ps_error("Copy-Item: copie impossible.");
             return 1;
         }
         return 0;
     }
     if (ps_ci(w[0], "Move-Item") || ps_ci(w[0], "mv") || ps_ci(w[0], "mi")) {
         if (n < 3) {
-            put_line("Move-Item: source et destination attendues.");
+            ps_error("Move-Item: source et destination attendues.");
             return 1;
         }
         char from[96], to[96];
         if (shell_path(w[1], from, sizeof from) != 0 ||
             shell_path(w[2], to, sizeof to) != 0) {
-            put_line("Move-Item: chemin invalide.");
+            ps_error("Move-Item: chemin invalide.");
             return 1;
         }
         int64_t r = vfs_rename(from, to);
         if (r != 0) {
-            put_line("Move-Item: deplacement impossible.");
+            ps_error("Move-Item: deplacement impossible.");
             return 1;
         }
         serial_write("shell: powershell Move-Item ");
@@ -4592,12 +4619,13 @@ static int ps_run_stage(const char *const *w, int n,
     if (ps_ci(w[0], "Get-Help") || ps_ci(w[0], "help")) {
         ps_add(out, "cmdlets: Get-ChildItem Get-Process Set-Location Get-Location");
         ps_add(out, "         New-Item Remove-Item Copy-Item Move-Item Get-Content");
-        ps_add(out, "         Set-Content Write-Output Where-Object Select-Object");
-        ps_add(out, "         Sort-Object Measure-Object; exit leaves PowerShell.");
+        ps_add(out, "         Set-Content Write-Host Get-Service Get-Date");
+        ps_add(out, "         Write-Output Where-Object Select-Object Sort-Object");
+        ps_add(out, "         Measure-Object Clear-Host; exit leaves PowerShell.");
         return 0;
     }
 
-    put_line("PowerShell: cmdlet inconnue.");
+    ps_error("PowerShell: cmdlet inconnue.");
     serial_write("shell: powershell unknown cmdlet ");
     serial_write(w[0]);
     serial_write("\n");
@@ -4619,7 +4647,7 @@ static int ps_pipeline(char *line)
                 quote = 0;
         } else if (*p == '|' && quote == 0) {
             if (nstage >= 3) {
-                put_line("PowerShell: 3 etapes maximum.");
+                ps_error("PowerShell: 3 etapes maximum.");
                 return 1;
             }
             *p = '\0';
@@ -4657,11 +4685,16 @@ static int ps_exec_line(char *line)
 
     if (ps_ci(line, "exit") || ps_ci(line, "quit")) {
         ps_mode = 0;
+        term_bg_color = 0x000000;
+        term_fg_color = 0xC0C0C0;
+        desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
+        surf_clear(&term);
         put_line("PowerShell: fin de session.");
         serial_write("shell: powershell exit mode\n");
         return 0;
     }
-    if (ps_ci(line, "cls") || ps_ci(line, "clear")) {
+    if (ps_ci(line, "cls") || ps_ci(line, "clear") ||
+        ps_ci(line, "Clear-Host")) {
         surf_clear(&term);
         return 0;
     }
@@ -4685,6 +4718,10 @@ static void cmd_powershell_raw(const char *rest)
 
     if (*rest == '\0') {
         ps_mode = 1;
+        term_bg_color = 0x012456;
+        term_fg_color = 0xC0C0C0;
+        desktop_set_term_title("Administrateur : Windows PowerShell");
+        surf_clear(&term);
         put_line("Windows PowerShell - WindClone");
         put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
         serial_write("shell: powershell mode\n");
@@ -4716,6 +4753,10 @@ static void cmd_powershell_raw(const char *rest)
 
     if (*rest == '\0') {
         ps_mode = 1;
+        term_bg_color = 0x012456;
+        term_fg_color = 0xC0C0C0;
+        desktop_set_term_title("Administrateur : Windows PowerShell");
+        surf_clear(&term);
         put_line("Windows PowerShell - WindClone");
         put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
         serial_write("shell: powershell mode\n");
