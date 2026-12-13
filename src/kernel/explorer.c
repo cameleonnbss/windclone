@@ -19,6 +19,7 @@
 #include "string.h"
 #include "timer.h"
 #include "vfs.h"
+#include "vfs.h"
 
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
@@ -420,6 +421,35 @@ static void ex_open_file(const char *full)
         serial_write("wm: explorer run ");
         serial_write(full + 4);
         serial_write("\n");
+        return;
+    }
+
+    if (ex_ends_with(full, ".exe")) {
+        /* Windows executables are not native here. For the ones WindClone
+         * ships internally (a /bin name with a .exe suffix) run the internal
+         * app; otherwise say so honestly instead of crashing. */
+        char base[64]; int bi = 0;
+        /* basename without extension */
+        const char *p = full;
+        const char *last = full;
+        while (*p) { if (*p == '/') last = p + 1; p++; }
+        /* copy up to .exe */
+        for (const char *q = last; *q && *q != '.' && bi < (int)sizeof base - 1; q++)
+            base[bi++] = *q;
+        base[bi] = '\0';
+        char binpath[80]; int k = 0;
+        const char *bp = "bin/"; while (*bp) binpath[k++] = *bp++;
+        for (int i = 0; base[i]; i++) binpath[k++] = base[i];
+        binpath[k] = '\0';
+        if (base[0] && vfs_exists(binpath)) {
+            const char *verb = ""; (void)verb;
+            shell_exec_line(base);
+            serial_write("wm: explorer exec "); serial_write(base); serial_write("\n");
+            ex_status_set("Application lancée");
+            return;
+        }
+        ex_status_set("Fichier .exe Windows non pris en charge ici");
+        serial_write("wm: explorer exe unsupported\n");
         return;
     }
 
