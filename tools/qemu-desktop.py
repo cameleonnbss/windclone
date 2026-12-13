@@ -1722,6 +1722,8 @@ def scenario_actions(sc, mon, W, H):
         if "sort: 4 lines sorted" not in seg:
             raise SystemExit("the three-stage pipeline's sort never finished")
 
+        mon.type_text("cd /\n")
+        time.sleep(0.5)
         # A built-in producer whose text is uppercase on the surface.
         seg = pipe("dir | find HELLO.C", r"find: 1 matches")
 
