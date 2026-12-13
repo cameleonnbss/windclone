@@ -169,6 +169,14 @@
  * must yield while it is 1, or the kernel never gets back to net_visit(). */
 #define SYS_NET_BUSY 19
 
+/* clipboard_set(buf, len) — the twentieth call. Copies up to 4096 bytes from
+ * a caller-owned buffer into the kernel's shared clipboard. Returns the number
+ * of bytes stored. */
+#define SYS_CLIPBOARD_SET 20
+/* clipboard_get(buf, len) — the twenty-first call. Copies the clipboard into
+ * a caller-owned buffer. Returns the number of bytes copied (0 if empty). */
+#define SYS_CLIPBOARD_GET 21
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */

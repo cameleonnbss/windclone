@@ -104,6 +104,9 @@
                        * the wire as Ctrl+S, so this editor has an
                        * honest, reachable second spelling)  */
 #define K_ENC   20    /* Ctrl+T — cycle the write encoding   */
+#define K_COPY  3     /* Ctrl+C — copy the document to clipboard */
+#define K_CUT   24    /* Ctrl+X — cut the document to clipboard  */
+#define K_PASTE 22    /* Ctrl+V — paste clipboard into document */
 
 /* One exit code per way this program can end, because the window outlives the
  * process and the "EXIT n" the compositor paints under the last frame is the
@@ -133,6 +136,7 @@ static unsigned char cls[NOTE_DOC_MAX];
 
 static char path[NOTE_PATH_MAX];
 static char line[64];             /* one log line's worth */
+static char scratch[4096];
 static char frame[NOTE_FRAME_MAX];
 static unsigned fn;
 static char probe[64];            /* the load() overflow read, see truncated */
@@ -1614,6 +1618,30 @@ void _start(int argc, char **argv)
                     n = wc_app_str(line, n, enc_name(enc));
                     say_pid(n, me);
                 }
+                continue;
+            }
+            if (c == K_COPY) {
+                wc_clipboard_set(doc, dlen);
+                say_pid(wc_app_str(line, 0, "note: copied"), me);
+                continue;
+            }
+            if (c == K_CUT) {
+                wc_clipboard_set(doc, dlen);
+                dlen = 0; doc[0] = '\0'; dirty = 1;
+                say_pid(wc_app_str(line, 0, "note: cut"), me);
+                continue;
+            }
+            if (c == K_PASTE) {
+                long got = wc_clipboard_get(scratch, sizeof scratch - 1);
+                if (got > 0) {
+                    scratch[got] = '\0';
+                    /* append to document */
+                    for (long i = 0; i < got && dlen + 1 < NOTE_DOC_MAX; i++)
+                        doc[dlen++] = scratch[i];
+                    doc[dlen] = '\0';
+                    dirty = 1;
+                }
+                say_pid(wc_app_str(line, 0, "note: pasted"), me);
                 continue;
             }
             if (c == K_QUIT) {

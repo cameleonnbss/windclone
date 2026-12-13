@@ -58,6 +58,16 @@ static inline long wc_write(long fd, const void *buf, unsigned long len)
     return wc_call3(SYS_WRITE, fd, (long)buf, (long)len);
 }
 
+static inline long wc_clipboard_set(const void *buf, unsigned long len)
+{
+    return wc_call3(SYS_CLIPBOARD_SET, 0, (long)buf, (long)len);
+}
+
+static inline long wc_clipboard_get(void *buf, unsigned long len)
+{
+    return wc_call3(SYS_CLIPBOARD_GET, 0, (long)buf, (long)len);
+}
+
 static inline long wc_read(long fd, void *buf, unsigned long len)
 {
     return wc_call3(SYS_READ, fd, (long)buf, (long)len);

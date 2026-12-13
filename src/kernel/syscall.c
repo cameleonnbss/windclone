@@ -50,6 +50,10 @@ extern void syscall_stub(void);
 #define USER_BUF_MAX  4096ULL
 #define USER_PATH_MAX 128
 
+/* Shared clipboard (kernel-owned, survives process exit). */
+static char clip_buf[4096];
+static int  clip_len = 0;
+
 void syscall_init(void)
 {
     /* type_attr 0xEE = present, DPL 3, 64-bit interrupt gate. DPL 3 is the
@@ -471,6 +475,36 @@ void syscall_handler(struct syscall_frame *f)
     case SYS_NET_BUSY:
         f->rax = (uint64_t)(net_fetch_busy() ? 1 : 0);
         break;
+
+    case SYS_CLIPBOARD_SET: {
+        uint64_t n = f->rdx > 4096 ? 4096 : f->rdx;
+        if (n == 0 || !user_ptr_ok(f->rsi, n, 0)) { f->rax = 0; break; }
+        /* read user buffer */
+        for (uint64_t i = 0; i < n; i++)
+            clip_buf[i] = ((char *)(uintptr_t)f->rsi)[i];
+        clip_len = (int)n;
+        serial_write("clipboard: set ");
+        serial_write_dec((uint64_t)clip_len);
+        serial_write(" bytes\n");
+        f->rax = (uint64_t)clip_len;
+        break;
+    }
+
+    case SYS_CLIPBOARD_GET: {
+        uint64_t cap = f->rdx > 4096 ? 4096 : f->rdx;
+        if (cap == 0 || !user_ptr_ok(f->rsi, cap, 1)) { f->rax = 0; break; }
+        int tocopy = clip_len < (int)cap ? clip_len : (int)cap;
+        for (int i = 0; i < tocopy; i++)
+            ((char *)(uintptr_t)f->rsi)[i] = clip_buf[i];
+        if (tocopy < clip_len) {
+            /* buffer too small: return 0? keep simple */
+        }
+        serial_write("clipboard: pasted ");
+        serial_write_dec((uint64_t)tocopy);
+        serial_write(" bytes\n");
+        f->rax = (uint64_t)tocopy;
+        break;
+    }
 
     case SYS_STDIN:
         /* "Is my stdin a stream that ends?" — asked before a program decides
