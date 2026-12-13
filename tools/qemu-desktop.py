@@ -1782,8 +1782,8 @@ def scenario_actions(sc, mon, W, H):
 
         mark = len(read_log())
         mon.key("alt-tab")
-        wait_serial_after(mark, r"wm: switcher 'Invite de commandes'")
-        wait_serial_after(mark, r"wm: switched to 'Invite de commandes'")
+        wait_serial_after(mark, r"wm: switcher 'C:\\Windows\\System32\\cmd.exe'")
+        wait_serial_after(mark, r"wm: switched to 'C:\\Windows\\System32\\cmd.exe'")
 
         # Exactly one commit per chord: a switch that fired twice would move
         # the focus a second time and the next Tab would pick the wrong window.
@@ -1868,7 +1868,7 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.double_click(tx + 80, ty + TITLE_H // 2)
         wait_serial_after(mark, r"wm: title double-click maximised "
-                                r"'Invite de commandes'\n")
+                                r"'C:\\Windows\\System32\\cmd.exe'\n")
         wait_serial_after(mark, r"wm: title rect 0,0,%d,%d\n" % (W, work))
 
         # A maximised window's title bar is at the top of the screen, not where
@@ -1876,7 +1876,7 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.double_click(W // 2, TITLE_H // 2)
         wait_serial_after(mark, r"wm: title double-click restored "
-                                r"'Invite de commandes'\n")
+                                r"'C:\\Windows\\System32\\cmd.exe'\n")
         wait_serial_after(mark, r"wm: title rect %d,%d,%d,%d\n"
                                 % (tx, ty, tw, TERM_H))
 
