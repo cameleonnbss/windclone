@@ -1122,6 +1122,42 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"wm: explorer delete cancelled")
 
+    elif sc == "keyroute":
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        term_title = (tx + tw // 2, ty + TITLE_H // 2)
+
+        mon.click(*term_title)
+        mon.type_text("note\n")
+        m = wait_serial(r"wm: program window opened 'note' pid (\d+)")
+        pid1 = int(m.group(1))
+        mon.type_text("ROUTAGE")
+        mon.key("ctrl-q")
+        wait_serial(r"note: quit with 7 unsaved bytes pid %d" % pid1)
+        wait_serial(r"shell: note exited with 7")
+
+        # Second Notepad window.
+        mon.type_text("note\n")
+        m = wait_serial(r"wm: program window opened 'note' pid (\d+)")
+        pid2 = int(m.group(1))
+        mon.type_text("AUTRE")
+
+        # Alt+Tab must raise the first (now dead) window, pid1, and the
+        # second Notepad must lose the keyboard as a result.
+        mon.key("alt-tab")
+        wait_serial(r"wm: window raised pid %d" % pid1)
+
+        # The shell now owns the keyboard: a command typed after the switch
+        # must reach it, not the dead window that was just raised.
+        mon.type_text("echo BONJOUR\n")
+        wait_serial(r"shell: running 'echo' from the prompt")
+
+        for leak in (r"shell: running 'ROUTAGE'", r"shell: running 'AUTRE'",
+                     r"shell: no program /bin/ROUTAGE",
+                     r"shell: no program /bin/AUTRE"):
+            if count_serial(leak) != 0:
+                raise SystemExit("keystrokes leaked to the command line: %s" % leak)
+
     elif sc == "cmdpaste":
         # Ctrl+V at the shell prompt: a Notepad copy lands in the shared
         # clipboard, then Ctrl+V folds it into the input line and Enter runs it.
@@ -6230,6 +6266,9 @@ MARKERS = {
     "cmdpaste":  ["note: copied", "shell: note exited with 7",
                   "shell: pasted 'echo BONJOUR' (12 bytes)",
                   "shell: running 'echo' from the prompt"],
+    "keyroute": ["wm: program window opened 'note'",
+                 "note: quit with 7 unsaved bytes", "wm: window raised pid",
+                 "shell: running 'echo' from the prompt"],
     "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",
                   "wm: explorer exec note /docs/", "wm: settings opened",
                   "wm: wallpaper style 2", "wm: accent 3",

@@ -291,7 +291,9 @@ static const char *const cursor_shape[] = {
 /* Raising is a rotation: the focused window is always the last one drawn. */
 static void raise_window(int id)
 {
-    serial_write("wm: window raised\n");
+    serial_write("wm: window raised pid ");
+    serial_write_dec((uint64_t)(id >= 0 && id < WIN_TOTAL ? wins[id].pid : 0));
+    serial_write("\n");
     for (int i = 0; i < WIN_TOTAL; i++) {
         if (order[i] != id)
             continue;

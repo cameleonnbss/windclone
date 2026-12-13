@@ -1026,6 +1026,9 @@ python3 tools/qemu-desktop.py windclone.iso deleteoui \
 echo '==> Ctrl+V paste at the cmd prompt'
 python3 tools/qemu-desktop.py windclone.iso cmdpaste \
     || fail 'Ctrl+V did not paste into cmd'
+echo '==> Keystroke routing between windows'
+python3 tools/qemu-desktop.py windclone.iso keyroute \
+    || fail 'keystrokes did not route to the focused window'
 
 # v0.1.77: the sign-in screen is a real screen with two keyboard layouts and
 # an optional password, not a splash. The scenario switches to QWERTY, types on
