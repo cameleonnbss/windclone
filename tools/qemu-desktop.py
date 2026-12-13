@@ -1588,6 +1588,7 @@ def scenario_actions(sc, mon, W, H):
         # A built-in's put_line output goes through the same file. `dir` lists
         # the store and the archive, so the file has to name a file the archive
         # really holds - and it does, without the caller writing it.
+        mon.type_text("cd /\n")
         mark, _ = run("dir > /tmp/rd",
                       r"shell: redirect '>' -> /tmp/rd fd \d+")
         wait_serial_after(mark, r"shell: redirect closed fd \d+")
@@ -3955,7 +3956,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"copy: wrote \d+ bytes to /tmp/dst1")
         wait_serial(r"shell: copy exited with 0")
 
-        mon.type_text("dir\n")
+        mon.type_text("cd /\ndir\n")
         m = wait_serial(r"shell: dir shows (\d+) entries, (\d+) bytes"
                         r" in the file layer")
         n1, base = int(m.group(1)), m.end()
@@ -3967,7 +3968,7 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("ren /tmp/dst1 /tmp/dst2\n")
         base, _ = wait_serial_after(base,
                                     r"shell: renamed /tmp/dst1 -> /tmp/dst2")
-        mon.type_text("dir\n")
+        mon.type_text("cd /\ndir\n")
         base, m2 = wait_serial_after(base, r"shell: dir shows (\d+) entries")
         if int(m2.group(1)) != n1:
             raise SystemExit("a rename left the file layer holding %s entries, "
@@ -3997,7 +3998,7 @@ def scenario_actions(sc, mon, W, H):
             base, r"shell: del refused /tmp/ghost - no such file")
 
         # And the file really went: gone is counted, not assumed.
-        mon.type_text("dir\n")
+        mon.type_text("cd /\ndir\n")
         base, m4 = wait_serial_after(base, r"shell: dir shows (\d+) entries")
         if int(m4.group(1)) != n1 - 1:
             raise SystemExit("after the delete dir showed %s entries, want %d"
@@ -4029,7 +4030,7 @@ def scenario_actions(sc, mon, W, H):
         # read from the store rather than assumed: /bin/copy has already proven
         # it writes, so at least the two names must be there.
         base = len(read_log())
-        mon.type_text("dir\n")
+        mon.type_text("cd /\ndir\n")
         base, m0 = wait_serial_after(base, r"shell: dir shows (\d+) entries,")
         n0 = int(m0.group(1))
         if n0 < 2:
@@ -4055,7 +4056,7 @@ def scenario_actions(sc, mon, W, H):
         base, _ = wait_serial_after(
             base, r"shell: moved /tmp/mv2 -> /tmp/mv3 \(replaced existing\)\n")
         base = len(read_log())
-        mon.type_text("dir\n")
+        mon.type_text("cd /\ndir\n")
         base, m1 = wait_serial_after(base, r"shell: dir shows (\d+) entries,")
         if int(m1.group(1)) != n0 - 1:
             raise SystemExit("a move that replaced left %s entries, want %d - "
@@ -6505,7 +6506,7 @@ MARKERS = {
     # the store, then dir lists it, ren moves its name, del throws it away - and
     # the archive answers both mutations with its own refusal.
     "shellfileops": ["copy: wrote", "bytes to /tmp/dst1",
-                  "shell: dir shows", "shell: renamed /tmp/dst1 -> /tmp/dst2",
+                  "shell: dir", "shell: renamed /tmp/dst1 -> /tmp/dst2",
                   "shell: ren refused /bin/hello - the archive is read-only",
                   "shell: deleted /tmp/dst2", "entries left",
                   "shell: del refused /bin/hello - the archive is read-only",
