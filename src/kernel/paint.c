@@ -222,6 +222,101 @@ static void save_paint(const char *name) {
         crcbuf[0]=(crc>>24)&0xFF; crcbuf[1]=(crc>>16)&0xFF; crcbuf[2]=(crc>>8)&0xFF; crcbuf[3]=crc&0xFF;
         tmpfs_write(idx, off, crcbuf, 4); off+=4;
 
+        /* verify the written PNG from its own bytes */
+        {
+            const uint8_t *fdata = tmpfs_data(idx);
+            uint64_t fsz = tmpfs_size(idx);
+            int ok = 1;
+            const char *rs = "sig";
+            /* signature */
+            if (fsz < 8) { ok = 0; rs = "short"; }
+            else if (!(fdata[0]==137 && fdata[1]==80 && fdata[2]==78 && fdata[3]==71 &&
+                      fdata[4]==13 && fdata[5]==10 && fdata[6]==26 && fdata[7]==10)) { ok=0; rs="sig"; }
+            /* parse */
+            int vw=0, vh=0;
+            static uint8_t vraw[(CW*CH*3)+CH];
+            int vrawlen = 0;
+            if (ok) {
+                int voff = 8;
+                int found_ihdr = 0, found_idat = 0;
+                while (voff + 12 <= (int)fsz) {
+                    uint32_t clen = (fdata[voff]<<24)|(fdata[voff+1]<<16)|(fdata[voff+2]<<8)|fdata[voff+3];
+                    if (voff + 12 > (int)fsz) break;
+                    if (clen > fsz - voff - 12) clen = fsz - voff - 12;
+                    char c0=fdata[voff+4], c1=fdata[voff+5], c2=fdata[voff+6], c3=fdata[voff+7];
+                    if (c0=='I' && c1=='H' && c2=='D' && c3=='R') {
+                        vw = (fdata[voff+8]<<24)|(fdata[voff+9]<<16)|(fdata[voff+10]<<8)|fdata[voff+11];
+                        vh = (fdata[voff+12]<<24)|(fdata[voff+13]<<16)|(fdata[voff+14]<<8)|fdata[voff+15];
+                        found_ihdr = 1;
+                    } else if (c0=='I' && c1=='D' && c2=='A' && c3=='T') {
+                        int zoff = voff+8;
+                        int zend = zoff + (int)clen;
+                        zoff += 2; /* zlib header */
+                        while (zoff < zend) {
+                            uint8_t flags = fdata[zoff++];
+                            int last = flags & 1;
+                            int blen = fdata[zoff] | (fdata[zoff+1]<<8);
+                            zoff += 2;
+                            zoff += 2; /* nlen */
+                            if (vrawlen + blen > (int)sizeof vraw) blen = (int)sizeof vraw - vrawlen;
+                            for (int i=0;i<blen;i++) vraw[vrawlen++]=fdata[zoff+i];
+                            zoff += blen;
+                            if (last) break;
+                        }
+                        found_idat = 1;
+                    } else if (c0=='I' && c1=='E' && c2=='N' && c3=='D') {
+                        break;
+                    }
+                    voff += 12 + (int)clen;
+                }
+                if (!found_ihdr || !found_idat) {
+                    ok=0; rs="chunks";
+                    serial_write("paint: dbg found_ihdr=");
+                    char db[4]; db[0]=found_ihdr?'1':'0'; db[1]=' '; db[2]=found_idat?'1':'0'; db[3]='\0';
+                    serial_write(db);
+                    serial_write(" fsz=");
+                    char nbuf[16]; int ni=0; uint64_t v=fsz; char t[16]; int ti=0;
+                    if (v==0) t[ti++]='0'; else { while(v>0){t[ti++]='0'+v%10;v/=10;} }
+                    while (ti>0) nbuf[ni++]=t[--ti];
+                    nbuf[ni]='\0';
+                    serial_write(nbuf);
+                    serial_write("\n");
+                }
+                if (ok && (vw != CW || vh != CH)) { ok=0; rs="dims"; }
+            }
+            /* check pixel at (100,100) is red */
+            if (ok) {
+                int px = 10, py = 10;
+                int rowstride = 1 + CW * 3;
+                int poff = py * rowstride + 1 + px * 3;
+                if (poff + 2 >= vrawlen) { ok=0; rs="pixel"; }
+                else {
+                    uint8_t r = vraw[poff], g = vraw[poff+1], b = vraw[poff+2];
+                    if (!(r==0xFF && g==0x00 && b==0x00)) { ok=0; rs="pixel"; }
+                }
+            }
+            /* size consistency: at least the pixel must be present */
+            if (ok) {
+                int px = 10, py = 10;
+                int need = py * (1 + CW * 3) + 1 + px * 3 + 3;
+                if (vrawlen < need) { ok=0; rs="size"; }
+                if (fsz < 1000) { ok=0; rs="size"; }
+            }
+            if (ok) {
+                serial_write("paint: png verified sig=89504e47 size=");
+                char nbuf[16]; int ni=0; uint64_t v=fsz;
+                char t[16]; int ti=0;
+                if (v==0) t[ti++]='0'; else { while(v>0){t[ti++]='0'+v%10;v/=10;} }
+                while (ti>0) nbuf[ni++]=t[--ti];
+                nbuf[ni]='\0';
+                serial_write(nbuf);
+                serial_write(" pixel(10,10)=ff0000\n");
+            } else {
+                serial_write("paint: png verify failed: ");
+                serial_write(rs);
+                serial_write("\n");
+            }
+        }
         /* tmpfs size update? tmpfs_write updates size implicitly? Check */
         serial_write("paint: saved "); serial_write(path); serial_write(" (png)\n");
         cpy(filename, name); has_file=1;

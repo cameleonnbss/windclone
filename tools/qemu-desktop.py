@@ -1175,6 +1175,20 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"shell: running 'echo' from the prompt")
 
+    elif sc == "paintpng":
+        mon.type_text("paint\n")
+        wait_serial(r"paint: opened")
+        mon.key("c")                      # color 0 -> 1 (red)
+        time.sleep(0.2)
+        mon.click(10, 10 + 44)             # paint a red dot at canvas (10,10)
+        wait_serial(r"paint: stroke \d+ pixels")
+        mon.key("s")                      # save (save-as dialog)
+        wait_serial(r"paint: save as \(type name, Enter\)")
+        mon.type_text("test.png")
+        mon.key("ret")
+        wait_serial(r"paint: png verified sig=89504e47 size=\d+ pixel\(10,10\)=ff0000")
+        wait_serial(r"paint: saved docs/test.png \(png\)")
+
     elif sc == "shellui":
         # v0.1.74: the two shell windows. Both open from the desktop icon, both
         # hit-test their own body, and everything they change writes a line to
@@ -6269,6 +6283,8 @@ MARKERS = {
     "keyroute": ["wm: program window opened 'note'",
                  "note: quit with 7 unsaved bytes", "wm: window raised pid",
                  "shell: running 'echo' from the prompt"],
+    "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
+                "paint: saved docs/test.png (png)"],
     "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",
                   "wm: explorer exec note /docs/", "wm: settings opened",
                   "wm: wallpaper style 2", "wm: accent 3",

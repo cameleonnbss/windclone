@@ -1029,6 +1029,9 @@ python3 tools/qemu-desktop.py windclone.iso cmdpaste \
 echo '==> Keystroke routing between windows'
 python3 tools/qemu-desktop.py windclone.iso keyroute \
     || fail 'keystrokes did not route to the focused window'
+echo '==> Paint PNG save and verification'
+python3 tools/qemu-desktop.py windclone.iso paintpng \
+    || fail 'Paint did not save a verifiable PNG'
 
 # v0.1.77: the sign-in screen is a real screen with two keyboard layouts and
 # an optional password, not a splash. The scenario switches to QWERTY, types on
