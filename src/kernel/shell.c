@@ -2116,7 +2116,13 @@ static void cmd_dir_one(const char *arg)
                 row[n++] = de.name[k];
             for (; n < SHELL_COLS - 12; n++)
                 row[n] = ' ';
+            if (de.flags & WC_ENTRY_DIR) {
+            const char *dstr = "<DIR>";
+            for (const char *p = dstr; *p != '\0' && n < SHELL_COLS; p++)
+                row[n++] = *p;
+        } else {
             n = dec_into(row, n, (unsigned long)de.size, SHELL_COLS);
+        }
             row[n] = '\0';
             put_line(row);
             files = 1;
@@ -2160,7 +2166,13 @@ static void cmd_dir_one(const char *arg)
                 row[n++] = rest[k];
             for (; n < SHELL_COLS - 12; n++)
                 row[n] = ' ';
+            if (de.flags & WC_ENTRY_DIR) {
+            const char *dstr = "<DIR>";
+            for (const char *p = dstr; *p != '\0' && n < SHELL_COLS; p++)
+                row[n++] = *p;
+        } else {
             n = dec_into(row, n, (unsigned long)de.size, SHELL_COLS);
+        }
             row[n] = '\0';
             put_line(row);
             files++;
@@ -2230,7 +2242,13 @@ static void cmd_dir(int argc, const char *const *argv)
             row[n++] = upper(de.name[k]);
         for (; n < SHELL_COLS - 12; n++)
             row[n] = ' ';
-        n = dec_into(row, n, (unsigned long)de.size, SHELL_COLS);
+        if (de.flags & WC_ENTRY_DIR) {
+            const char *dstr = "<DIR>";
+            for (const char *p = dstr; *p != '\0' && n < SHELL_COLS; p++)
+                row[n++] = *p;
+        } else {
+            n = dec_into(row, n, (unsigned long)de.size, SHELL_COLS);
+        }
         row[n] = '\0';
         put_line(row);
     }
@@ -3768,6 +3786,7 @@ static void cmd_color(int argc, const char *const *argv)
         term_bg_color = 0x000000;
         surf_clear(&term);
         put_line("COULEUR PAR DEFAUT.");
+        serial_write("shell: color default\n");
         return;
     }
     const char *s = argv[1];
@@ -3800,6 +3819,9 @@ static void cmd_color(int argc, const char *const *argv)
     term_bg_color = win_color(bg);
     term_fg_color = win_color(fg);
     surf_clear(&term);
+    serial_write("shell: color ");
+    serial_write(argv[1]);
+    serial_write("\n");
     shell_set_errorlevel(0);
 }
 
@@ -3823,7 +3845,7 @@ static void cmd_title(int argc, const char *const *argv)
 static void cmd_ver(int argc, const char *const *argv)
 {
     (void)argc; (void)argv;
-    put_line("WindClone [Version 0.1.95]");
+    put_line("WindClone [Version 0.1.96]");
 }
 
 static void cmd_tree(int argc, const char *const *argv)

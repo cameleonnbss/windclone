@@ -6256,6 +6256,39 @@ def scenario_actions(sc, mon, W, H):
                              "%s - a decode, order or channel bug"
                              % (m.group(3), fnv1a(want)))
         wait_serial(r"shell: imgview exited with 0")
+    elif sc == "shellmd":
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mon.type_text("md demo\n")
+        wait_serial(r"shell: md Users/Florian/demo")
+        mon.type_text("dir\n")
+        wait_serial(r"shell: dir .* shows")
+        mon.shot("/tmp/wc-shellmd.png")
+        mon.type_text("rd demo\n")
+        wait_serial(r"shell: rd Users/Florian/demo")
+
+    elif sc == "color0a":
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mon.type_text("color\n")
+        wait_serial(r"shell: color default")
+        mon.shot("/workspace/chats/b8659330e391d0c5ee8d2f37/docs/screenshots/color-before.png")
+        mon.type_text("color 0A\n")
+        wait_serial(r"shell: color 0A")
+        mon.shot("/workspace/chats/b8659330e391d0c5ee8d2f37/docs/screenshots/color-after.png")
+
+    elif sc == "copytype":
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mon.type_text("copy /src/hello.c /tmp/copy.txt\n")
+        wait_serial(r"copy: wrote")
+        mon.type_text("type /tmp/copy.txt\n")
+        wait_serial(r"shell: type /tmp/copy.txt")
+        wait_serial(r"#define ANSWER 42")
+
     else:
         raise SystemExit("unknown scenario: %s" % sc)
 
@@ -6860,6 +6893,11 @@ MARKERS = {
                   "CPU EXCEPTION: divide error (ring 3)",
                   "shell: fault exited with -11",
                   "shell: fault exited with -8"],
+    "shellmd":  ["shell: md Users/Florian/demo", "shell: dir",
+                 "shell: rd Users/Florian/demo"],
+    "color0a":  ["shell: color default", "shell: color 0A"],
+    "copytype": ["copy: wrote", "shell: type /tmp/copy.txt",
+                 "#define ANSWER 42"],
 }
 
 
