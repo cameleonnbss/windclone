@@ -72,6 +72,7 @@ enum {
     WC_SYS_RUN,          /* Win+R: open the Run dialog                    */
     WC_SYS_CLOSE,        /* Alt+F4: close the focused window              */
     WC_SYS_LOCK,         /* Win+L: lock the session                       */
+    WC_SYS_HELP,         /* F1: open the help/cheatsheet                  */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

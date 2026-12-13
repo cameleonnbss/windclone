@@ -2400,6 +2400,11 @@ void desktop_key(int ev)
             run_open_box();
         break;
 
+    case WC_SYS_HELP:
+        serial_write("wm: help opened\n");
+        shell_exec_line("help");
+        break;
+
     case WC_SYS_CLOSE:
         if (run_open) {
             serial_write("wm: shortcut Alt+F4 run\n");

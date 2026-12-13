@@ -570,6 +570,7 @@ void kmain(void)
          * falls back to whole-screen repaints - it never clips without one. */
         gfx_alloc_backbuffer();
         desktop_frame();
+        serial_write("boot: desktop ready\n");
         serial_write("gfx: desktop composited ");
         serial_write_dec((uint64_t)gfx_width());
         serial_write("x");

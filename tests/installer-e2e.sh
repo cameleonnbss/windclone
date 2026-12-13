@@ -71,6 +71,7 @@ timeout "$((TIMEOUT * 3))" "$Q" \
     -serial file:"$LOG1" -monitor unix:"$MON1",server,nowait &
 P1=$!
 poll_for "$LOG1" "boot: startup demo complete" "$TIMEOUT" || fail "boot 1"
+grep -aqF "boot: desktop ready" "$LOG1" || fail "desktop not drawn before boot end"
 sleep 2
 send_keys "$MON1" tab ret
 poll_for "$LOG1" "wm: login session" "$TIMEOUT" || fail "login 1"
@@ -307,7 +308,10 @@ grep -aqF "taskmgr: refresh" "$LOG4" || fail "taskmgr mouse refresh did not fire
 grep -aqF "taskmgr: killed window" "$LOG4" || fail "taskmgr kill"
 grep -aqF "taskmgr: window gone" "$LOG4" || fail "taskmgr window gone"
 grep -aqF "taskmgr: listed 1 tasks" "$LOG4" || fail "taskmgr listed 1 after kill"
-echo '    ok: taskmgr arrows moved selection, mouse refresh + kill worked'
+# F1 opens the help/cheatsheet built from the real command list
+send_keys "$MON4" f1
+poll_for "$LOG4" "wm: help opened" "$TIMEOUT" || fail "help open"
+echo '    ok: taskmgr arrows moved selection, mouse refresh + kill worked; help opened'
 qemu_quit "$MON4" "$P4"
 echo '==> e2e: PASS'
 exit 0
