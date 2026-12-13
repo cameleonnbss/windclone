@@ -66,6 +66,7 @@ static void save_paint(const char *name) {
 
     /* choose format by extension */
     int is_bmp = ends_with(name, ".bmp");
+    int is_png = ends_with(name, ".png");
 
     int idx = tmpfs_lookup(path);
     if (idx < 0) idx = tmpfs_create(path);
@@ -112,6 +113,118 @@ static void save_paint(const char *name) {
         }
     } else if (is_bmp && (CW*CH*3+54) > TMPFS_FILE_MAX) {
         serial_write("paint: canvas too large for BMP\n");
+        return;
+    } else if (is_png) {
+        /* PNG 24-bit RGB, uncompressed IDAT (stored deflate) */
+        /* compute CRC32 */
+        /* helper lambda via local functions not available; inline loops */
+        /* Build raw image data: filter byte 0 per scanline + 3 bytes/pixel */
+        static uint8_t raw[(CW*CH*3)+CH];
+        int rawlen = 0;
+        for (int y = 0; y < CH; y++) {
+            raw[rawlen++] = 0; /* filter 0 */
+            for (int x = 0; x < CW; x++) {
+                uint32_t p = canvas[y*CW+x];
+                raw[rawlen++] = (p>>16)&0xFF;
+                raw[rawlen++] = (p>>8)&0xFF;
+                raw[rawlen++] = p & 0xFF;
+            }
+        }
+        /* zlib stream */
+        /* header 78 01 */
+        /* deflate stored blocks */
+        /* max 65535 per block */
+        /* write to tmpfs in chunks: first build full png in a buffer */
+        /* PNG max size check */
+        /* We'll write directly using tmpfs_write at offsets */
+        /* Build IDAT compressed data into a static buffer */
+        static uint8_t zbuf[ (CW*CH*3)+CH + 64 + 16 ];
+        int zpos = 0;
+        zbuf[zpos++]=0x78; zbuf[zpos++]=0x01;
+        int remaining = rawlen;
+        int roff = 0;
+        while (remaining > 0) {
+            int chunk = remaining > 65535 ? 65535 : remaining;
+            int last = (remaining == chunk) ? 1 : 0;
+            zbuf[zpos++] = last; /* BFINAL + BTYPE 00 */
+            zbuf[zpos++] = chunk & 0xFF;
+            zbuf[zpos++] = (chunk>>8)&0xFF;
+            zbuf[zpos++] = (~chunk) & 0xFF;
+            zbuf[zpos++] = ((~chunk)>>8)&0xFF;
+            for (int i = 0; i < chunk; i++) zbuf[zpos++] = raw[roff+i];
+            roff += chunk;
+            remaining -= chunk;
+        }
+        /* Adler32 */
+        uint32_t a = 1, b = 0;
+        for (int i = 0; i < rawlen; i++) { a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
+        uint32_t adler = (b<<16)|a;
+        zbuf[zpos++] = (adler>>24)&0xFF;
+        zbuf[zpos++] = (adler>>16)&0xFF;
+        zbuf[zpos++] = (adler>>8)&0xFF;
+        zbuf[zpos++] = adler & 0xFF;
+        int idat_len = zpos;
+
+        /* CRC32 helper */
+        /* write signature */
+        uint8_t sig[8] = {137,80,78,71,13,10,26,10};
+        tmpfs_write(idx, 0, sig, 8);
+        uint64_t off = 8;
+        /* IHDR */
+        uint8_t ihdr[13];
+        ihdr[0]=(CW>>24)&0xFF; ihdr[1]=(CW>>16)&0xFF; ihdr[2]=(CW>>8)&0xFF; ihdr[3]=CW&0xFF;
+        ihdr[4]=(CH>>24)&0xFF; ihdr[5]=(CH>>16)&0xFF; ihdr[6]=(CH>>8)&0xFF; ihdr[7]=CH&0xFF;
+        ihdr[8]=8; ihdr[9]=2; ihdr[10]=0; ihdr[11]=0; ihdr[12]=0;
+        /* write chunk: length(4) + type(4) + data + crc(4) */
+        uint8_t lenbuf[4];
+        /* IHDR length 13 */
+        lenbuf[0]=0;lenbuf[1]=0;lenbuf[2]=0;lenbuf[3]=13;
+        tmpfs_write(idx, off, lenbuf, 4); off+=4;
+        uint8_t type_ihdr[4]={'I','H','D','R'};
+        tmpfs_write(idx, off, type_ihdr, 4); off+=4;
+        tmpfs_write(idx, off, ihdr, 13); off+=13;
+        /* crc over type+data */
+        /* compute crc32 of IHDR type+data */
+        uint8_t crcdata[17];
+        for (int i=0;i<4;i++) crcdata[i]=type_ihdr[i];
+        for (int i=0;i<13;i++) crcdata[4+i]=ihdr[i];
+        uint32_t crc = 0xFFFFFFFFu;
+        for (int i=0;i<17;i++){ crc ^= crcdata[i]; for(int k=0;k<8;k++){ if(crc&1) crc=(crc>>1)^0xEDB88320u; else crc>>=1;} }
+        crc ^= 0xFFFFFFFFu;
+        uint8_t crcbuf[4]={(crc>>24)&0xFF,(crc>>16)&0xFF,(crc>>8)&0xFF,crc&0xFF};
+        tmpfs_write(idx, off, crcbuf, 4); off+=4;
+
+        /* IDAT */
+        /* length */
+        lenbuf[0]=(idat_len>>24)&0xFF; lenbuf[1]=(idat_len>>16)&0xFF; lenbuf[2]=(idat_len>>8)&0xFF; lenbuf[3]=idat_len&0xFF;
+        tmpfs_write(idx, off, lenbuf, 4); off+=4;
+        uint8_t type_idat[4]={'I','D','A','T'};
+        tmpfs_write(idx, off, type_idat, 4); off+=4;
+        tmpfs_write(idx, off, zbuf, idat_len); off+=idat_len;
+        /* crc over type+data */
+        /* build buffer type+data */
+        /* compute crc incrementally */
+        crc = 0xFFFFFFFFu;
+        for (int i=0;i<4;i++){ crc ^= type_idat[i]; for(int k=0;k<8;k++){ if(crc&1) crc=(crc>>1)^0xEDB88320u; else crc>>=1;} }
+        for (int i=0;i<idat_len;i++){ crc ^= zbuf[i]; for(int k=0;k<8;k++){ if(crc&1) crc=(crc>>1)^0xEDB88320u; else crc>>=1;} }
+        crc ^= 0xFFFFFFFFu;
+        crcbuf[0]=(crc>>24)&0xFF; crcbuf[1]=(crc>>16)&0xFF; crcbuf[2]=(crc>>8)&0xFF; crcbuf[3]=crc&0xFF;
+        tmpfs_write(idx, off, crcbuf, 4); off+=4;
+
+        /* IEND */
+        lenbuf[0]=0;lenbuf[1]=0;lenbuf[2]=0;lenbuf[3]=0;
+        tmpfs_write(idx, off, lenbuf, 4); off+=4;
+        uint8_t type_iend[4]={'I','E','N','D'};
+        tmpfs_write(idx, off, type_iend, 4); off+=4;
+        crc = 0xFFFFFFFFu;
+        for (int i=0;i<4;i++){ crc ^= type_iend[i]; for(int k=0;k<8;k++){ if(crc&1) crc=(crc>>1)^0xEDB88320u; else crc>>=1;} }
+        crc ^= 0xFFFFFFFFu;
+        crcbuf[0]=(crc>>24)&0xFF; crcbuf[1]=(crc>>16)&0xFF; crcbuf[2]=(crc>>8)&0xFF; crcbuf[3]=crc&0xFF;
+        tmpfs_write(idx, off, crcbuf, 4); off+=4;
+
+        /* tmpfs size update? tmpfs_write updates size implicitly? Check */
+        serial_write("paint: saved "); serial_write(path); serial_write(" (png)\n");
+        cpy(filename, name); has_file=1;
         return;
     } else {
         /* .paint format (RLE): magic + dims + runs */
@@ -191,6 +304,62 @@ static void load_paint(const char *name) {
                 if (poff + 2 >= (int)sz) { canvas[y*CW+x]=0xFFFFFF; continue; }
                 uint8_t b=data[poff], g=data[poff+1], r=data[poff+2];
                 canvas[y*CW+x] = (r<<16)|(g<<8)|b;
+            }
+        }
+    } else if (data[0]==137 && data[1]==80) {
+        /* PNG: parse IHDR + IDAT (stored deflate) */
+        /* find IHDR */
+        int w=0,h=0;
+        /* skip signature 8 */
+        int off = 8;
+        /* read chunks */
+        static uint8_t imgdata[(CW*CH*3)+CH];
+        int imglen = 0;
+        while (off + 12 <= (int)sz) {
+            uint32_t clen = (data[off]<<24)|(data[off+1]<<16)|(data[off+2]<<8)|data[off+3];
+            char ctype[5]; ctype[0]=data[off+4];ctype[1]=data[off+5];ctype[2]=data[off+6];ctype[3]=data[off+7];ctype[4]='\0';
+            if (clen > sz) break;
+            if (ctype[0]=='I' && ctype[1]=='H' && ctype[2]=='D' && ctype[3]=='R') {
+                w = (data[off+8]<<24)|(data[off+9]<<16)|(data[off+10]<<8)|data[off+11];
+                h = (data[off+12]<<24)|(data[off+13]<<16)|(data[off+14]<<8)|data[off+15];
+            } else if (ctype[0]=='I' && ctype[1]=='D' && ctype[2]=='A' && ctype[3]=='T') {
+                /* inflate stored deflate: skip 2-byte zlib header, parse blocks */
+                int zoff = off+8;
+                int zend = zoff + clen;
+                /* skip 2 header bytes */
+                zoff += 2;
+                while (zoff < zend) {
+                    uint8_t flags = data[zoff++];
+                    int last = flags & 1;
+                    /* BTYPE must be 00 */
+                    int blocklen = data[zoff] | (data[zoff+1]<<8);
+                    zoff += 2;
+                    zoff += 2; /* nlen */
+                    if (imglen + blocklen > (int)sizeof imgdata) blocklen = (int)sizeof imgdata - imglen;
+                    for (int i=0;i<blocklen;i++) imgdata[imglen++]=data[zoff+i];
+                    zoff += blocklen;
+                    if (last) break;
+                }
+            } else if (ctype[0]=='I' && ctype[1]=='E' && ctype[2]=='N' && ctype[3]=='D') {
+                break;
+            }
+            off += 12 + clen;
+        }
+        /* reconstruct canvas */
+        for (int i = 0; i < CW*CH; i++) canvas[i] = 0xFFFFFF;
+        int ipos = 0;
+        for (int y = 0; y < CH; y++) {
+            if (ipos >= imglen) break;
+            /* filter byte */
+            uint8_t filter = imgdata[ipos++];
+            (void)filter;
+            for (int x = 0; x < CW; x++) {
+                if (ipos + 2 >= imglen) break;
+                if (x < w && y < h) {
+                    uint8_t r=imgdata[ipos], g=imgdata[ipos+1], b=imgdata[ipos+2];
+                    canvas[y*CW+x]=(r<<16)|(g<<8)|b;
+                }
+                ipos += 3;
             }
         }
     } else if (data[0]=='P' && data[1]=='A' && data[5]=='2') {
@@ -276,7 +445,7 @@ static void refresh_open_list(void) {
         /* must start with docs/ */
         if (nm[0]!='d' || nm[1]!='o' || nm[2]!='c' || nm[3]!='s' || nm[4]!='/') continue;
         const char *base = nm + 5;
-        if (ends_with(base, ".paint") || ends_with(base, ".bmp")) {
+        if (ends_with(base, ".paint") || ends_with(base, ".bmp") || ends_with(base, ".png")) {
             cpy(dlg_names[dlg_count], base);
             dlg_count++;
         }

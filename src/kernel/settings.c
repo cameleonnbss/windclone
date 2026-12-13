@@ -17,6 +17,7 @@
 #include "log.h"
 #include "mouse.h"
 #include "settings.h"
+#include "serial.h"
 #include "version.h"
 #include "vfs.h"
 #include "wallpaper_data.h"
@@ -101,6 +102,8 @@ static void page_system(int x, int y, int w, int h)
     row(x + 22, y + 172, w - 44, "Mémoire vive installée", "512 Mo");
     row(x + 22, y + 196, w - 44, "Édition", "WindClone " WC_VERSION);
     row(x + 22, y + 220, w - 44, "Noyau", "Monolithique, ring 0/3");
+    row(x + 22, y + 244, w - 44, "Accélération graphique", "Logicielle (framebuffer)");
+    serial_write("sysinfo: gpu logiciel\n");
 
     gfx_text_ui_bold(x, y + 280, "Spécifications de l'appareil", C_INK_S);
     gfx_text_ui(x, y + 304, "Aucun disque dur : le système démarre du DVD.", C_MUTED_S);
