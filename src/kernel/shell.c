@@ -3845,7 +3845,7 @@ static void cmd_title(int argc, const char *const *argv)
 static void cmd_ver(int argc, const char *const *argv)
 {
     (void)argc; (void)argv;
-    put_line("WindClone [Version 0.1.97]");
+    put_line("WindClone [Version 0.1.98]");
 }
 
 static void cmd_tree(int argc, const char *const *argv)
