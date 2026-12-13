@@ -1122,6 +1122,23 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"wm: explorer delete cancelled")
 
+    elif sc == "cmdpaste":
+        # Ctrl+V at the shell prompt: a Notepad copy lands in the shared
+        # clipboard, then Ctrl+V folds it into the input line and Enter runs it.
+        mon.type_text("note\n")
+        wait_serial(r"wm: program window opened 'note' pid (\d+)")
+        mon.type_text("echo BONJOUR")
+        mon.key("ctrl-c")
+        wait_serial(r"note: copied")
+        mon.key("ctrl-q")
+        wait_serial(r"note: quit with 12 unsaved bytes")
+        wait_serial(r"shell: note exited with 7")
+
+        mon.key("ctrl-v")
+        wait_serial(r"shell: pasted 'echo BONJOUR' \(\d+ bytes\)")
+        mon.key("ret")
+        wait_serial(r"shell: running 'echo' from the prompt")
+
     elif sc == "shellui":
         # v0.1.74: the two shell windows. Both open from the desktop icon, both
         # hit-test their own body, and everything they change writes a line to
@@ -6210,6 +6227,9 @@ MARKERS = {
     # the marker only says a real /docs name reached the shell.
     "deleteoui": ["wm: explorer recycle docs/commandes (2).txt",
                   "wm: explorer delete confirmed", "wm: explorer delete cancelled"],
+    "cmdpaste":  ["note: copied", "shell: note exited with 7",
+                  "shell: pasted 'echo BONJOUR' (12 bytes)",
+                  "shell: running 'echo' from the prompt"],
     "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",
                   "wm: explorer exec note /docs/", "wm: settings opened",
                   "wm: wallpaper style 2", "wm: accent 3",

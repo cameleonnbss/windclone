@@ -6836,9 +6836,15 @@ void shell_key(int c)
             n++;
         }
         input[input_len] = '\0';
-        serial_write("shell: pasted ");
+        serial_write("shell: pasted '");
+        char shown[65];
+        int sm = n < 64 ? n : 64;
+        for (int i = 0; i < sm; i++) shown[i] = buf[i];
+        shown[sm] = '\0';
+        serial_write(shown);
+        serial_write("' (");
         serial_write_dec((uint64_t)n);
-        serial_write(" bytes\n");
+        serial_write(" bytes)\n");
         term.dirty = 1;
         return;
     }

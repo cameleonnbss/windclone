@@ -1023,6 +1023,9 @@ python3 tools/qemu-desktop.py windclone.iso fileops \
 echo '==> Explorer permanent delete with OUI confirmation'
 python3 tools/qemu-desktop.py windclone.iso deleteoui \
     || fail 'permanent delete confirmation did not work'
+echo '==> Ctrl+V paste at the cmd prompt'
+python3 tools/qemu-desktop.py windclone.iso cmdpaste \
+    || fail 'Ctrl+V did not paste into cmd'
 
 # v0.1.77: the sign-in screen is a real screen with two keyboard layouts and
 # an optional password, not a splash. The scenario switches to QWERTY, types on
