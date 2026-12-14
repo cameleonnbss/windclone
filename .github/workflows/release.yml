@@ -140,7 +140,6 @@ jobs:
 
       - name: Build + boot smoke tests
         id: smoke
-        continue-on-error: true
         timeout-minutes: 120
         env:
           TIMEOUT: 90
@@ -157,7 +156,6 @@ jobs:
 
       - name: Installer end-to-end test
         id: installer
-        continue-on-error: true
         timeout-minutes: 60
         env:
           TIMEOUT: 90
