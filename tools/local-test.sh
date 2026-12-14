@@ -35,6 +35,18 @@ python3 tools/check-icons.py \
 # guard, set to TIMEOUT*3 so it can never be the thing that cuts a healthy boot
 # short. Override the per-phase deadline with e.g. TIMEOUT=20 locally.
 TIMEOUT=${TIMEOUT:-90}
+
+qemu_scenario() {
+  # Run one desktop scenario under a hard wall-clock cap so a scenario that
+  # never prints its marker cannot hold the whole suite (and the CI job) forever.
+  # TIMEOUT*3 is the same hang guard local-test.sh already used for QEMU boots.
+  local sc=$1
+  shift
+  if ! timeout "$((TIMEOUT * 3))" python3 tools/qemu-desktop.py windclone.iso "$sc" "$@"; then
+    echo "FAIL: scenario $sc did not finish within $((TIMEOUT * 3))s" >&2
+    exit 1
+  fi
+}
 fail() { echo "FAIL: $1" >&2; exit 1; }
 
 # Inject keystrokes through a QEMU monitor unix socket once the kernel
@@ -773,17 +785,17 @@ echo '    ok: two-stage MBR loaded stage-2'
 #    that minimise / restore / close / reopen really happened — no display,
 #    no screenshots, no eyeballs. tools/qemu-desktop.py does the driving.
 echo '==> window manager (mouse clicks)'
-python3 tools/qemu-desktop.py windclone.iso minimize
-python3 tools/qemu-desktop.py windclone.iso maxmax
-python3 tools/qemu-desktop.py windclone.iso close
-python3 tools/qemu-desktop.py windclone.iso start
-python3 tools/qemu-desktop.py windclone.iso menusearch \
+qemu_scenario minimize
+qemu_scenario maxmax
+qemu_scenario close
+qemu_scenario start
+qemu_scenario menusearch \
     || fail 'Start menu search did not launch the first match'
-python3 tools/qemu-desktop.py windclone.iso quicksettings \
+qemu_scenario quicksettings \
     || fail 'quick settings toggles or sliders did not answer'
-python3 tools/qemu-desktop.py windclone.iso shutdown \
+qemu_scenario shutdown \
     || fail 'ACPI S5 shutdown was not reached'
-python3 tools/qemu-desktop.py windclone.iso reboot \
+qemu_scenario reboot \
     || fail 'the 8042 reset path was not reached'
 
 # v0.1.73: Win+R runs a typed command line, Alt+F4 closes the focused window,
@@ -792,7 +804,7 @@ python3 tools/qemu-desktop.py windclone.iso reboot \
 # the kernel's serial transcript to carry the answer, so the proof crosses the
 # box, the keyboard claim, the program and the window manager in one run.
 echo '==> Run dialog, Alt+F4, context menu and /bin/calc'
-python3 tools/qemu-desktop.py windclone.iso runbox \
+qemu_scenario runbox \
     || fail 'the Run dialog, Alt+F4, the context menu or /bin/calc failed'
 
 # v0.1.74: the two shell windows. The Explorer's DOCS tab is opened from the
@@ -800,7 +812,7 @@ python3 tools/qemu-desktop.py windclone.iso runbox \
 # it, and Parametres switches the wallpaper, the accent and the animations -
 # each one a kernel line, so the release's visual claims have a headless proof.
 echo '==> Explorateur, Parametres, wallpaper and accent'
-python3 tools/qemu-desktop.py windclone.iso shellui \
+qemu_scenario shellui \
     || fail 'the Explorer or Parametres scenarios failed'
 
 # v0.1.14: dragging a border resizes a window. The scenario grows the status
@@ -809,7 +821,7 @@ python3 tools/qemu-desktop.py windclone.iso shellui \
 # the desktop), then shrinks it far past the floor and requires it to stop at
 # MIN_W x MIN_H — so the min-size clamp is proven, not just that it got smaller.
 echo '==> window resizing (drag a border; min size; desktop clamp)'
-python3 tools/qemu-desktop.py windclone.iso resize \
+qemu_scenario resize \
     || fail 'a window could not be resized by dragging its border'
 
 # v0.1.16: the pointer changes shape over a draggable border. The scenario hovers
@@ -817,7 +829,7 @@ python3 tools/qemu-desktop.py windclone.iso resize \
 # requires the kernel to log the border mask it is showing (and a plain arrow
 # once off the border) — the same geometry a click would resize from.
 echo '==> resize cursor (the pointer changes over a border)'
-python3 tools/qemu-desktop.py windclone.iso cursor \
+qemu_scenario cursor \
     || fail 'the cursor did not change shape over a window border'
 
 # v0.1.17: Aero Snap. Drag the status window's title bar to the left edge and the
@@ -825,7 +837,7 @@ python3 tools/qemu-desktop.py windclone.iso cursor \
 # tiles as a quarter. The scenario compares the rect the kernel logged against
 # the work area it computed from its own banner size - the geometry is the claim.
 echo '==> window snapping (drag a title bar to an edge: halves, quarters)'
-python3 tools/qemu-desktop.py windclone.iso snap \
+qemu_scenario snap \
     || fail 'a window did not snap to a screen edge when dragged by its title bar'
 
 # v0.1.18: the file layer can write. The boot self-check above proves the kernel
@@ -837,7 +849,7 @@ python3 tools/qemu-desktop.py windclone.iso snap \
 # lines: the shell never echoes a typed command to the serial port, so nothing
 # but the store can have put it there.
 echo '==> writable files (write a note in one process, read it in another)'
-python3 tools/qemu-desktop.py windclone.iso filewrite \
+qemu_scenario filewrite \
     || fail 'a program could not write a file another program could read'
 
 # v0.1.19: the file layer can hand the shell instructions. /bin/save writes two
@@ -848,7 +860,7 @@ python3 tools/qemu-desktop.py windclone.iso filewrite \
 # answers and not crashes: no such script, a name that looks like a traversal,
 # and a script inside a script (whose following line still has to run).
 echo '==> batch files (a script a program wrote, the shell obeys)'
-python3 tools/qemu-desktop.py windclone.iso batchfile \
+qemu_scenario batchfile \
     || fail 'the shell could not run a batch file out of the writable store'
 
 # v0.1.37: the cmd.exe semantics a copied .bat leans on. `@` suppresses one line's
@@ -857,7 +869,7 @@ python3 tools/qemu-desktop.py windclone.iso batchfile \
 # a later `echo %X%` expands - the /bin/echo program must print "hi", not the
 # literal - a bare SET lists the environment, and `rem` is a comment like `;`.
 echo '==> batch semantics (@, ECHO OFF/ON, SET, %VAR%, rem - the cmd.exe half)'
-python3 tools/qemu-desktop.py windclone.iso batch2 \
+qemu_scenario batch2 \
     || fail 'a .bat could not use @ / ECHO ON-OFF / SET / %VAR% like cmd does'
 
 # v0.1.38: the cmd built-ins a person types at the keyboard, not in a script.
@@ -866,7 +878,7 @@ python3 tools/qemu-desktop.py windclone.iso batch2 \
 # TYPE <path> prints a file /bin/save wrote to the store - every claim a kernel-
 # written serial row the screen echo cannot fake.
 echo '==> prompt SET / TYPE (the cmd verbs a person types, not a script)'
-python3 tools/qemu-desktop.py windclone.iso promptset \
+qemu_scenario promptset \
     || fail 'SET and TYPE did not behave at the prompt the way they do in cmd'
 
 # v0.1.39: %VAR% expansion on a typed line, the way cmd expands before running.
@@ -875,7 +887,7 @@ python3 tools/qemu-desktop.py windclone.iso promptset \
 # undefined `echo %nope%` stays literal and writes NO exec row (a count check),
 # which is exactly what keeps batch2's typed `save ... echo %x%` intact.
 echo '==> prompt %VAR% expansion (defined substitutes, undefined stays literal)'
-python3 tools/qemu-desktop.py windclone.iso promptvar \
+qemu_scenario promptvar \
     || fail 'the prompt did not expand %VAR% the way cmd expands a typed line'
 
 # v0.1.40: cmd's caret escape. `^` consumes itself and emits the next character
@@ -883,7 +895,7 @@ python3 tools/qemu-desktop.py windclone.iso promptvar \
 # `echo %pz%` even after pz is defined and `echo a^b` becomes `echo ab` - each
 # proven on the kernel's own `shell: prompt exec '<resolved>'` row.
 echo '==> prompt caret escape (^ consumes itself, ^% blocks expansion)'
-python3 tools/qemu-desktop.py windclone.iso caret \
+qemu_scenario caret \
     || fail 'the caret escape did not behave the way cmd handles ^ at the prompt'
 
 # v0.1.20: the keyboard has a second customer. The scenario types a command that
@@ -894,7 +906,7 @@ python3 tools/qemu-desktop.py windclone.iso caret \
 # lose: a program that dies holding the keyboard leaves a screen you can look at
 # but cannot type into.
 echo '==> the keyboard reaches a program (read(0) sleeps until a key lands)'
-python3 tools/qemu-desktop.py windclone.iso typing \
+qemu_scenario typing \
     || fail 'a program could not read the keyboard, or the prompt could not take it back'
 
 # v0.1.21: those keys make an editor. The scenario writes a known file, opens it
@@ -905,7 +917,7 @@ python3 tools/qemu-desktop.py windclone.iso typing \
 # process read the file back and compare it, byte for byte, with the text that
 # only ever entered through the keyboard.
 echo '==> a text editor (open, edit, save a file in its own window)'
-python3 tools/qemu-desktop.py windclone.iso editing \
+qemu_scenario editing \
     || fail 'the editor could not open, edit or save a file, or the save did not persist'
 
 # v0.1.22: colour in a program window, and a code viewer that uses it. The
@@ -917,7 +929,7 @@ python3 tools/qemu-desktop.py windclone.iso editing \
 # to deliver them are what proves the whole file was classified and not just the
 # rows that happened to be visible when it opened.
 echo '==> a syntax-highlighting code viewer (colour in a program window)'
-python3 tools/qemu-desktop.py windclone.iso highlight \
+qemu_scenario highlight \
     || fail 'the viewer could not open, colour or scroll a source file'
 
 # v0.1.23: the viewer's classifier and the editor's buffer are one program. The
@@ -928,7 +940,7 @@ python3 tools/qemu-desktop.py windclone.iso highlight \
 # A digest over the bytes is the proof a terminal cannot give: a program window is
 # 62 columns wide and would silently clip a source line to fit.
 echo '==> a code editor that writes back (archive -> store -> editor -> store)'
-python3 tools/qemu-desktop.py windclone.iso editcode \
+qemu_scenario editcode \
     || fail 'the editor could not open, colour, edit or save a real source file'
 
 # ... and the half that has to say no. /src/big.c is bigger than a document
@@ -937,7 +949,7 @@ python3 tools/qemu-desktop.py windclone.iso editcode \
 # file it refused to write still digests to exactly what it was before it was
 # opened. An editor that saved half a file would report a clean write.
 echo '==> an editor that refuses to save half a file (truncation guard)'
-python3 tools/qemu-desktop.py windclone.iso edittrunc \
+qemu_scenario edittrunc \
     || fail 'the editor saved a truncated document, or would not admit it was one'
 
 # v0.1.24: the desktop's skin, and a clock that tells the truth. The wallpaper is
@@ -950,7 +962,7 @@ python3 tools/qemu-desktop.py windclone.iso edittrunc \
 # and paint is not asserted here - only the two code paths that make them cheap
 # and honest are.
 echo '==> the desktop skin (cached wallpaper + hardware clock)'
-python3 tools/qemu-desktop.py windclone.iso chrome \
+qemu_scenario chrome \
     || fail 'the wallpaper was not cached at the desktop size, or the clock was not read from the chip'
 
 # v0.1.26: the card listens. The boot self-check above already proved the e1000
@@ -963,7 +975,7 @@ python3 tools/qemu-desktop.py windclone.iso chrome \
 # deliberately not hard-coded - the claim is that a real reply came back, and the
 # emulator's own answer is the witness.
 echo '==> the network receives (arp resolve against the emulator subnet)'
-python3 tools/qemu-desktop.py windclone.iso net \
+qemu_scenario net \
     || fail 'the card could not receive: the arp reply never came back through the rx ring'
 
 # v0.1.30: the fetched page is a package. The boot-time TCP/HTTP GET now writes
@@ -974,7 +986,7 @@ python3 tools/qemu-desktop.py windclone.iso net \
 # the kernel's, the bytes are proven identical, and nothing here trusts a green
 # line that a mis-parsed or truncated response could also print.
 echo '==> a fetched page becomes a package a program opens (http -> store -> window)'
-python3 tools/qemu-desktop.py windclone.iso pkg \
+qemu_scenario pkg \
     || fail 'the fetched page was not stored, or /bin/pkg could not render it identically'
 
 # v0.1.31: the machine navigates on request. `fetch /second.html` at the prompt
@@ -985,7 +997,7 @@ python3 tools/qemu-desktop.py windclone.iso pkg \
 # bytes it served and requires the bar to name /second.html, so a window that
 # quietly kept the boot page, or a bar echoing the keyboard, both fail the run.
 echo '==> a browser that navigates (fetch -> tcp -> store -> address bar + page)'
-python3 tools/qemu-desktop.py windclone.iso browser \
+qemu_scenario browser \
     || fail 'the shell could not navigate, or the browser window did not show the page it fetched'
 
 # v0.1.67: the same navigation, encrypted. The harness runs a second server on
@@ -998,7 +1010,7 @@ python3 tools/qemu-desktop.py windclone.iso browser \
 # and to read the kernel's own TLS summary over syscall 17 - a program cannot
 # invent that line, it can only ask for it.
 echo '==> https (tls 1.2 handshake, encrypted page, browser says so)'
-python3 tools/qemu-desktop.py windclone.iso tls \
+qemu_scenario tls \
     || fail 'the TLS handshake, the encrypted page or the browser security line did not hold'
 
 # v0.1.32: cmd's file verbs over the writable store. copy (a program) puts a
@@ -1009,7 +1021,7 @@ python3 tools/qemu-desktop.py windclone.iso tls \
 # read-only by contract and a DEL that ate /bin/hello would be a program
 # deleted from a store that never held it.
 echo '==> file verbs on the store (copy -> dir -> ren -> del, archive refused)'
-python3 tools/qemu-desktop.py windclone.iso shellfileops \
+qemu_scenario shellfileops \
     || fail 'dir/ren/del did not behave over the writable store, or the archive was not read-only'
 
 # v0.1.76: the same daily loop through the Explorer window, not the shell:
@@ -1018,19 +1030,19 @@ python3 tools/qemu-desktop.py windclone.iso shellfileops \
 # Every step is a real PS/2 click or key and every assertion is explorer.c's
 # own serial row.
 echo '==> Explorer gestures (new folder, copy, cut, paste, rename, delete)'
-python3 tools/qemu-desktop.py windclone.iso fileops \
+qemu_scenario fileops \
     || fail 'an Explorer file gesture did not reach the store'
 echo '==> Explorer permanent delete with OUI confirmation'
-python3 tools/qemu-desktop.py windclone.iso deleteoui \
+qemu_scenario deleteoui \
     || fail 'permanent delete confirmation did not work'
 echo '==> Ctrl+V paste at the cmd prompt'
-python3 tools/qemu-desktop.py windclone.iso cmdpaste \
+qemu_scenario cmdpaste \
     || fail 'Ctrl+V did not paste into cmd'
 echo '==> Keystroke routing between windows'
-python3 tools/qemu-desktop.py windclone.iso keyroute \
+qemu_scenario keyroute \
     || fail 'keystrokes did not route to the focused window'
 echo '==> Paint PNG save and verification'
-python3 tools/qemu-desktop.py windclone.iso paintpng \
+qemu_scenario paintpng \
     || fail 'Paint did not save a verifiable PNG'
 
 # v0.1.77: the sign-in screen is a real screen with two keyboard layouts and
@@ -1038,7 +1050,7 @@ python3 tools/qemu-desktop.py windclone.iso paintpng \
 # AZERTY by US positions, locks with Win+L, refuses a wrong password and then
 # accepts the right one.
 echo '==> sign-in (AZERTY/QWERTY, optional password, Win+L, refusal)'
-python3 tools/qemu-desktop.py windclone.iso login \
+qemu_scenario login \
     || fail 'the sign-in screen did not choose a layout or verify a password'
 
 # v0.1.77: recursive folder copy through the Explorer, the Windows-style
@@ -1046,13 +1058,13 @@ python3 tools/qemu-desktop.py windclone.iso login \
 # top level plus two in a nested folder are created through the shell first;
 # the kernel's own count must say fourteen.
 echo '==> Explorer recursive copy, address bar and drag/drop'
-python3 tools/qemu-desktop.py windclone.iso explorer2 \
+qemu_scenario explorer2 \
     || fail 'recursive copy, address bar or drag/drop did not reach the store'
 
 # v0.1.77: the separate PowerShell interpreter, with cmd and directory state
 # shared. The cmdlets are text rows, but the file layer under them is real.
 echo '==> PowerShell (Get-ChildItem, Get-Process, Write-Output, exit)'
-python3 tools/qemu-desktop.py windclone.iso shell77 \
+qemu_scenario shell77 \
     || fail 'the PowerShell mode did not run its cmdlets or return to cmd'
 
 # v0.1.42: cmd's `move` — the file verb that ren is not. `ren` refuses when the
@@ -1062,7 +1074,7 @@ python3 tools/qemu-desktop.py windclone.iso shell77 \
 # the source and target, and the two refusals - nothing there to move, and a name
 # the read-only archive owns - are answered in their own words.
 echo '==> move over the store (plain, replacing, /Y, refusals)'
-python3 tools/qemu-desktop.py windclone.iso move \
+qemu_scenario move \
     || fail 'move did not overwrite an existing name, or /Y was mis-parsed, or a refusal was wrong'
 
 # v0.1.43: /bin/fc — cmd's File Compare over both halves of the file layer.
@@ -1074,7 +1086,7 @@ python3 tools/qemu-desktop.py windclone.iso move \
 # FNV-1a over the specimen and over the exact bytes /bin/save wrote — so a
 # verdict can never rest on a count alone.
 echo '==> file compare (identical, located difference, size mismatch, refusals)'
-python3 tools/qemu-desktop.py windclone.iso fc \
+qemu_scenario fc \
     || fail 'fc did not compare archive and store, or mis-located a difference, or its exit code lied'
 
 # v0.1.44: /bin/find — cmd's string search over the same file layer fc reads.
@@ -1084,7 +1096,7 @@ python3 tools/qemu-desktop.py windclone.iso fc \
 # number, /v inverting onto the lines that lack the text, a zero count that
 # exits 1 ('not found' is a real answer), and the three refusals that exit 2.
 echo '==> string search (/i fold, /n line, /v invert, not-found, refusals)'
-python3 tools/qemu-desktop.py windclone.iso find \
+qemu_scenario find \
     || fail 'find mis-counted matches, ignored a switch, or its exit code lied'
 
 # v0.1.45: /bin/sort — cmd's SORT over the same file layer. The claim is an
@@ -1094,7 +1106,7 @@ python3 tools/qemu-desktop.py windclone.iso find \
 # source past the line cap, an ELF past the byte cap, an unreadable name, and
 # a command line with no file).
 echo '==> file sort (ascending, /r reverse, prefix rule, refusals)'
-python3 tools/qemu-desktop.py windclone.iso sort \
+qemu_scenario sort \
     || fail 'sort mis-ordered lines, ignored /r, or its exit code lied'
 
 # v0.1.46: /bin/certutil — cmd's hash tool over the same file layer. A wrong
@@ -1105,7 +1117,7 @@ python3 tools/qemu-desktop.py windclone.iso sort \
 # five exit-2 refusals (broken switch, no file, relative path, unreadable name,
 # unsupported algorithm).
 echo '==> file hash (certutil sha256 cross-check, multi-block, refusals)'
-python3 tools/qemu-desktop.py windclone.iso certutil \
+qemu_scenario certutil \
     || fail 'certutil printed a digest that does not answer to hashlib, or its exit code lied'
 
 # v0.1.47: /bin/where — cmd's answer to "what file answers this name?". The
@@ -1115,7 +1127,7 @@ python3 tools/qemu-desktop.py windclone.iso certutil \
 # matching, the INFO-with-exit-1 report, and the three exit-2 refusals close
 # the claim.
 echo '==> path finder (where finds every /bin entry, refuses to guess)'
-python3 tools/qemu-desktop.py windclone.iso where \
+qemu_scenario where \
     || fail 'where lost a program the Makefile says exists, or its exit code lied'
 
 # v0.1.48: /bin/date — the fifteenth syscall (SYS_RTC) behind cmd's clock.
@@ -1125,7 +1137,7 @@ python3 tools/qemu-desktop.py windclone.iso where \
 # interactive prompt, the echo-back refusal of a typed date, the one-shot
 # refusal, and cmd's "Invalid parameter - x" close the claim.
 echo '==> hardware clock date (seeded CMOS, weekday cross-check, refusals)'
-python3 tools/qemu-desktop.py windclone.iso date \
+qemu_scenario date \
     || fail 'date did not answer the seeded clock exactly, or its exit code lied'
 
 # v0.1.49: /bin/time — date's twin on the same syscall, and the claim is that
@@ -1136,7 +1148,7 @@ python3 tools/qemu-desktop.py windclone.iso date \
 # upper bound, and so would a clock running fast. The typed refusal also proves
 # a shifted ':' reaches the guest, because the program echoes it back.
 echo '==> hardware clock time (live advance bounded by uptime, refusals)'
-python3 tools/qemu-desktop.py windclone.iso time \
+qemu_scenario time \
     || fail 'time did not answer the live clock within the uptime window, or its exit code lied'
 
 # v0.1.50: cmd's two dynamic variables, %DATE% and %TIME%. Nothing new runs —
@@ -1149,7 +1161,7 @@ python3 tools/qemu-desktop.py windclone.iso time \
 # real cmd. The caret is checked too — a typed reference has to survive reaching
 # the file as a reference, not as the minute it was written in.
 echo '==> dynamic %DATE% and %TIME% (both expansion paths, SET cannot overrule)'
-python3 tools/qemu-desktop.py windclone.iso dynvars \
+qemu_scenario dynvars \
     || fail 'the clock did not answer %DATE%/%TIME% on both paths, or SET overruled it'
 
 # v0.1.51: cmd's derived variables, %NAME:~off,len%. This is the grammar a real
@@ -1162,7 +1174,7 @@ python3 tools/qemu-desktop.py windclone.iso dynvars \
 # batch path is proven the same way dynvars proved the caret: the script file has
 # to arrive with its slice tail still a slice tail.
 echo '==> derived variables (slice a value and the clock itself, both paths)'
-python3 tools/qemu-desktop.py windclone.iso substr \
+qemu_scenario substr \
     || fail '%NAME:~off,len% did not slice, or a bad operand was not left literal'
 
 # v0.1.52: cmd's third dynamic variable, %ERRORLEVEL% — the code the last program
@@ -1175,7 +1187,7 @@ python3 tools/qemu-desktop.py windclone.iso substr \
 # after the "exited with" row it depends on — the shell launches asynchronously,
 # and a test that raced it would be proving nothing.
 echo '==> dynamic %ERRORLEVEL% (0, a refusal, 9009, and a slice of the number)'
-python3 tools/qemu-desktop.py windclone.iso errlvl \
+qemu_scenario errlvl \
     || fail '%ERRORLEVEL% did not follow the last program, or SET overruled it'
 
 # v0.1.53: cmd's IF — the branch the level exists for. Three conditions, two
@@ -1188,7 +1200,7 @@ python3 tools/qemu-desktop.py windclone.iso errlvl \
 # script path then proves the count that matters most: two IF lines, one true and
 # one false, and the batch reports one command run.
 echo '==> if (==, /I, NOT, EXIST, ERRORLEVEL, refusal) in both paths'
-python3 tools/qemu-desktop.py windclone.iso ifelse \
+qemu_scenario ifelse \
     || fail 'if took the wrong branch, ignored /I or NOT, or ran a command it refused'
 
 # v0.1.54: cmd's ELSE, the other half of that branch. The pairs carry the claim:
@@ -1199,7 +1211,7 @@ python3 tools/qemu-desktop.py windclone.iso ifelse \
 # a word (a parser matching letters would branch there and print nothing). Both
 # script paths report one command run, so the branch taken is what `ran` counts.
 echo '==> else (the second command, on a word, in both paths)'
-python3 tools/qemu-desktop.py windclone.iso elsebr \
+qemu_scenario elsebr \
     || fail 'else ran on the wrong half of the branch, or split a command on the word'
 
 # v0.1.55: cmd's FOR, the loop that turns a list into repeated commands. A typed
@@ -1210,7 +1222,7 @@ python3 tools/qemu-desktop.py windclone.iso elsebr \
 # `%%i` the way a Windows .bat spells it, and requires the batch reader to fold
 # the pair and still start exactly the two programs it reports.
 echo '==> for (a typed loop, a scripted loop, and four refusals)'
-python3 tools/qemu-desktop.py windclone.iso forloop \
+qemu_scenario forloop \
     || fail 'FOR did not loop, did not dispatch a body, or accepted a malformed line'
 
 # v0.1.60: cmd's `>` and `>>`. The file, not the transcript, is the witness:
@@ -1219,7 +1231,7 @@ python3 tools/qemu-desktop.py windclone.iso forloop \
 # are told apart, the archive refuses to be a target, and repeated cycles prove
 # the descriptor is returned instead of leaked.
 echo '==> redirection (>, >>, truncate, built-in, program, refusals)'
-python3 tools/qemu-desktop.py windclone.iso redirect \
+qemu_scenario redirect \
     || fail 'redirection lost bytes, ignored a refusal, or leaked a descriptor'
 
 # v0.1.61: cmd's `|`. The specimen's bytes are written by the test itself, so
@@ -1229,7 +1241,7 @@ python3 tools/qemu-desktop.py windclone.iso redirect \
 # ends in a redirect whose file is read back, and a bare `find`/`sort` at the
 # prompt refuses instead of sleeping in read(0).
 echo '==> pipes (2 and 3 stages, stdin, sort, cat, redirect, refusals)'
-python3 tools/qemu-desktop.py windclone.iso pipe \
+qemu_scenario pipe \
     || fail 'a pipeline lost bytes, mis-ordered lines, or did not refuse a bare consumer'
 
 # v0.1.62: the arrow keys. The kernel's decoder turns E0-prefixed scancodes
@@ -1243,7 +1255,7 @@ python3 tools/qemu-desktop.py windclone.iso pipe \
 # exact bytes, and a `sort < in > out` whose output file is read back with
 # `type`. Five refusals are checked by name, including a `<` after a pipe.
 echo '==> input redirect (< file, both ends, five refusals)'
-python3 tools/qemu-desktop.py windclone.iso redirin \
+qemu_scenario redirin \
     || fail '< did not feed the program, lost bytes on either end, or accepted a bad line'
 
 # v0.1.64: cmd's `2>` and `2>&1`. stderr gets its own file while stdout keeps the
@@ -1252,11 +1264,11 @@ python3 tools/qemu-desktop.py windclone.iso redirin \
 # are Python's length of the message, compared with the kernel's own numbers and
 # with what `type` reads back.
 echo '==> stderr (2>, 2>&1, separation, three refusals)'
-python3 tools/qemu-desktop.py windclone.iso stderr \
+qemu_scenario stderr \
     || fail 'stderr and stdout were not two streams, or a redirect lost its bytes'
 
 echo '==> arrows (prompt caret, insert, delete, history, editor digest)'
-python3 tools/qemu-desktop.py windclone.iso arrows \
+qemu_scenario arrows \
     || fail 'an arrow did not move the caret, or the history/editor used the wrong bytes'
 
 # v0.1.56: cmd's GOTO and the labels it lands on. A forward jump must skip the
@@ -1271,11 +1283,11 @@ python3 tools/qemu-desktop.py windclone.iso arrows \
 # word for it: two screendumps a moment apart must differ in their bytes, and
 # the phase rows must name two different offsets. A static background fails.
 echo '==> animated wallpaper (two captures differ, phases advance, input works)'
-python3 tools/qemu-desktop.py windclone.iso motion \
+qemu_scenario motion \
     || fail 'the wallpaper did not move, or input stopped while it did'
 
 echo '==> goto (forward, backward guard, :eof, unknown, whole-line only)'
-python3 tools/qemu-desktop.py windclone.iso gotoloop \
+qemu_scenario gotoloop \
     || fail 'GOTO did not jump, skipped nothing, or an unbounded loop was not stopped'
 
 # v0.1.65: CALL, IF DEFINED and (...) blocks. A CALL :label must return to the
@@ -1285,7 +1297,7 @@ python3 tools/qemu-desktop.py windclone.iso gotoloop \
 # leaving no `batch exec` row. Four refusals (unterminated, nested, typed head,
 # missing callee) are answers rather than silent holes.
 echo '==> call/defined/blocks (subroutine, callee, branches, four refusals)'
-python3 tools/qemu-desktop.py windclone.iso callblock \
+qemu_scenario callblock \
     || fail 'CALL did not return, a block ran the wrong branch, or a refusal was ignored'
 
 # v0.1.66: `file` inspects a binary. The test parses the shipped PE32+ specimen
@@ -1295,14 +1307,14 @@ python3 tools/qemu-desktop.py windclone.iso callblock \
 # the translation is proven. ELF, ZIP, BMP and text are the controls; a missing
 # file and a missing argument are the two refusals.
 echo '==> file (PE32+ machine/subsystem/entry/imports, ELF, ZIP, BMP, text, refusals)'
-python3 tools/qemu-desktop.py windclone.iso pefile \
+qemu_scenario pefile \
     || fail 'file did not report the PE the bytes describe, or a refusal was ignored'
 
 # v0.1.59: the menu and a program window arrive with motion. The serial rows
 # carry the claim (start tick, [anim] flips, a later done tick); the three
 # screendumps are the visual record of desktop -> menu -> window.
 echo '==> transitions (menu slide, window slide, [anim] frames)'
-python3 tools/qemu-desktop.py windclone.iso transitions \
+qemu_scenario transitions \
     || fail 'a menu/window transition did not run, paint, or settle'
 
 # v0.1.36: a real ZIP archive unpacked, folder names included.
@@ -1317,7 +1329,7 @@ python3 tools/qemu-desktop.py windclone.iso transitions \
 # nested deflated member back out through a second process and del frees it,
 # which only works because the bytes landed in the writable store at that path.
 echo '==> a zip archive unpacked into the store (flat and nested, folder skipped, slip refused)'
-python3 tools/qemu-desktop.py windclone.iso unzip \
+qemu_scenario unzip \
     || fail 'the archive did not unpack into the store, or a traversal name was not refused'
 
 # v0.1.34: a real bitmap painted as pixels. /bin/imgview decodes the committed
@@ -1327,7 +1339,7 @@ python3 tools/qemu-desktop.py windclone.iso unzip \
 # fnv1a over those bytes, so "an image showed up" means every pixel landed in the
 # right order and not that a count appeared.
 echo '==> a bitmap decoded and blitted into a window (real pixels, verified bytes)'
-python3 tools/qemu-desktop.py windclone.iso img \
+qemu_scenario img \
     || fail 'the bitmap did not decode to the pixels the file holds, or the window never took them'
 
 # v0.1.12: the double buffer + damage claim, measured. The scenario reads the
@@ -1337,7 +1349,7 @@ python3 tools/qemu-desktop.py windclone.iso img \
 # body flipped everything again - so the smaller blit is real damage tracking and
 # not a broken repaint.
 echo '==> double buffer + damage (mouse move repaints a band, not the screen)'
-python3 tools/qemu-desktop.py windclone.iso damage \
+qemu_scenario damage \
     || fail 'a mouse move did not repaint only a small region of the screen'
 
 # v0.1.13: the same damage idea applied to a *running program*. Launch /bin/hold
@@ -1345,7 +1357,7 @@ python3 tools/qemu-desktop.py windclone.iso damage \
 # sub-screen flip landing strictly between two of hold's rounds. On v0.1.12 every
 # such frame was the whole desktop, so this is the exact claim of the release.
 echo '==> a running program repaints its own window, not the screen'
-python3 tools/qemu-desktop.py windclone.iso progdamage \
+qemu_scenario progdamage \
     || fail 'a running program still repainted the whole screen'
 
 # 6) the start menu is the archive, not a picture of it. Every program the
@@ -1354,7 +1366,7 @@ python3 tools/qemu-desktop.py windclone.iso progdamage \
 #    that program. The expected set comes from the Makefile, so a new program
 #    that forgot to register itself in the menu fails the run.
 echo '==> start menu (launcher)'
-python3 tools/qemu-desktop.py windclone.iso menu || fail 'start menu launch'
+qemu_scenario menu || fail 'start menu launch'
 MENU_LOG=${WM_LOG:-/tmp/wc-wm.log}
 for prog in $(sed -n 's/^USER_BINS := \(.*\)$/\1/p' Makefile | tr ' ' '\n' | sed 's|build/||'); do
     grep -aqE "wm: menu row [0-9]+ $prog\$" "$MENU_LOG" \
@@ -1370,7 +1382,7 @@ grep -aqE 'wm: menu rows [0-9]+, hidden 0$' "$MENU_LOG" \
 # owed it afterwards. The keyboard proves the same thing further up, but the
 # mouse is the path the start menu actually takes — and a scenario nobody
 # invokes is a screenshot of a test, not a test.
-python3 tools/qemu-desktop.py windclone.iso menuproc \
+qemu_scenario menuproc \
     || fail 'the start menu did not launch a real process'
 
 # The mouse path to the same live claim: click /bin/hold, and the desktop keeps
@@ -1378,7 +1390,7 @@ python3 tools/qemu-desktop.py windclone.iso menuproc \
 # from the kernel's own lines and requires a repaint strictly between two of
 # hold's rounds — the proof the screen no longer freezes behind a running program.
 echo '==> live process in a window (async launch, mouse)'
-python3 tools/qemu-desktop.py windclone.iso live \
+qemu_scenario live \
     || fail 'a menu-launched program did not keep the desktop painting'
 
 # v0.1.11: the mouse path to a window that is *the program's own*. Click /bin/hold,
@@ -1387,7 +1399,7 @@ python3 tools/qemu-desktop.py windclone.iso live \
 # exit code after the process died, and it still open until the close click. A
 # program whose output never reaches the terminal is the point of the release.
 echo '==> a program window of its own (routed output, outlives the process)'
-python3 tools/qemu-desktop.py windclone.iso progwin \
+qemu_scenario progwin \
     || fail 'a launched program did not run in a window that outlived its process'
 
 # v0.1.69: the keyboard shortcuts a Windows user reaches for. Alt+Tab selects
@@ -1395,7 +1407,7 @@ python3 tools/qemu-desktop.py windclone.iso progwin \
 # (two chords, two different picks, each read from a line written after a mark),
 # and releasing Alt on its own never commits a second time.
 echo '==> window switcher (Alt+Tab cycles the z-order, release focuses)'
-python3 tools/qemu-desktop.py windclone.iso switch \
+qemu_scenario switch \
     || fail 'Alt+Tab did not cycle the windows or focus the one it showed'
 
 # v0.1.69: the Windows key is a real key on the wire, not a taskbar button: it
@@ -1404,14 +1416,14 @@ python3 tools/qemu-desktop.py windclone.iso switch \
 # open; the serial lines are what prove the panel, not the bytes of a drifting
 # wallpaper.
 echo '==> Windows key (opens the start menu, closes it, screen changes)'
-python3 tools/qemu-desktop.py windclone.iso win \
+qemu_scenario win \
     || fail 'the Windows key did not open or close the start menu'
 
 # v0.1.69: a second background, chosen from the keyboard with Ctrl+Alt+W. Each
 # press names the style it painted and has to end in a whole-screen flip, so the
 # picture changes everywhere rather than in the band under the pointer.
 echo '==> wallpaper switch (Ctrl+Alt+W repaints a second background)'
-python3 tools/qemu-desktop.py windclone.iso wall \
+qemu_scenario wall \
     || fail 'Ctrl+Alt+W did not repaint a second wallpaper'
 
 # v0.1.70: a double-click on a title bar maximises a floating window and a
@@ -1420,14 +1432,14 @@ python3 tools/qemu-desktop.py windclone.iso wall \
 # "restored" means the exact window - and it clicks one title bar once to prove
 # a single click is still just a click.
 echo '==> title-bar double-click (maximise, restore, single click is silent)'
-python3 tools/qemu-desktop.py windclone.iso dblclick \
+qemu_scenario dblclick \
     || fail 'a title-bar double-click did not maximise and restore the window'
 
 # v0.1.70: Win+D shows the desktop and brings it back. The scenario also
 # requires the Win release to stay silent (no start menu) and types a command
 # afterwards: the chord consumed the 'd', so the prompt must still run 'echo'.
 echo '==> Win+D (show desktop, restore, no menu, no stray d)'
-python3 tools/qemu-desktop.py windclone.iso windesk \
+qemu_scenario windesk \
     || fail 'Win+D did not toggle the desktop or leaked its letter'
 
 # v0.1.71: Aero Snap from the keyboard. Win+Left and Win+Right tile the
@@ -1435,7 +1447,7 @@ python3 tools/qemu-desktop.py windclone.iso windesk \
 # minimises. The scenario compares every rect to its own geometry and, after
 # the chords, types a command: a leaked ESC [ D would reach the prompt instead.
 echo '==> keyboard tiling (Win+Left/Right/Up/Down, menu closes, no leak)'
-python3 tools/qemu-desktop.py windclone.iso snapkeys \
+qemu_scenario snapkeys \
     || fail 'Win+arrow did not tile, maximise or restore the focused window'
 
 # v0.1.72: a click on the tray clock opens a month calendar. The scenario
@@ -1444,7 +1456,7 @@ python3 tools/qemu-desktop.py windclone.iso snapkeys \
 # kernel read; it then dismisses the flyout three ways (outside click, the clock
 # itself, a shortcut) and requires each one to say so.
 echo '==> taskbar calendar (month, days, today, three dismissals)'
-python3 tools/qemu-desktop.py windclone.iso calendar \
+qemu_scenario calendar \
     || fail 'the tray clock did not open an honest month calendar'
 
 # 7) kernel text console: the "vga: text console live" marker (checked in
@@ -1461,7 +1473,7 @@ python3 tools/qemu-desktop.py windclone.iso calendar \
 # be the pid of the next launch and the uptime heartbeat to continue, so
 # "survived" means the desktop kept running, not that one log line was printed.
 echo '==> fault isolation (page fault + divide error end one program)'
-python3 tools/qemu-desktop.py windclone.iso fault \
+qemu_scenario fault \
     || fail 'a ring-3 fault halted the machine, skipped the reap, or froze the shell'
 
 # Persistence end-to-end: format a disk, write a file, shut down (disk_save),

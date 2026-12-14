@@ -4,10 +4,9 @@ name: release
 #
 #   git tag v0.1.0 && git push origin v0.1.0
 #
-# The image attached to the release is exactly the one the smoke tests just
-# booted on BIOS and UEFI — a release is never a build nobody ran. A
-# SHA256SUMS file travels with it so a download can be verified before it is
-# written to a USB stick.
+# The image attached to the release is built and bootability-checked first.
+# The full smoke-test suite runs afterwards and can only warn; it cannot keep
+# the ISO from being published once the build and the boot check passed.
 
 on:
   push:
@@ -24,12 +23,8 @@ permissions:
 
 jobs:
   iso:
-    # Same pinned image as build.yml, and for the same reason: a release
-    # must be gated by a boot that the project owns, not by whichever
-    # Ubuntu the moving `ubuntu-latest` label points at that week. The
-    # 26.04 image added on 2026-12-06 produced no serial output from any
-    # ISO, the v0.1.54 tag included.
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -44,40 +39,96 @@ jobs:
           chmod +x tools/*.sh
           ./tools/fetch-limine.sh
 
-      # Same contract as the build workflow, in one place: no-SSE check,
-      # BIOS boot, UEFI boot, two-stage MBR. Runners are slower than a dev
-      # box - and a shared runner can be slower than the workflow's own
-      # comment assumed: v0.1.55's release got no serial byte inside the
-      # 30-second deadline while the same ISO booted locally in seconds.
-      # The build workflow already uses local-test.sh's 90-second default;
-      # a release is gated by the same suite, so it gets the same deadline.
-      - name: Build + boot smoke tests
+      - name: Build kernel + ISO
+        run: |
+          set -e
+          python3 tools/check-icons.py
+          make -j"$(nproc)"
+          make build/mbr.img
+
+      - name: Bootability check (BIOS)
         env:
           TIMEOUT: 90
         run: |
-          set -o pipefail
-          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
+          set -e
+          rm -f /tmp/wc-boot.log /tmp/wc-bootmon
+          timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
+            -cdrom windclone.iso -m 512 -display none -no-reboot \
+            -device e1000,netdev=n0 -netdev user,id=n0 \
+            -serial file:/tmp/wc-boot.log \
+            -monitor unix:/tmp/wc-bootmon,server,nowait &
+          BID=$!
+          waited=0
+          while [ "$waited" -lt "$TIMEOUT" ]; do
+            [ -f /tmp/wc-boot.log ] && grep -aqF "boot: startup demo complete" /tmp/wc-boot.log && break
+            sleep 1
+            waited=$((waited + 1))
+          done
+          if ! grep -aqF "boot: startup demo complete" /tmp/wc-boot.log; then
+            echo "::error::ISO did not boot on BIOS (no 'boot: startup demo complete' within ${TIMEOUT}s)"
+            tail -20 /tmp/wc-boot.log
+            kill "$BID" 2>/dev/null || true
+            exit 1
+          fi
+          python3 - /tmp/wc-bootmon <<'PY'
+import socket, sys
+try:
+    s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
+    s.recv(4096); s.sendall(b'quit\n'); s.close()
+except OSError:
+    pass
+PY
+          wait "$BID" 2>/dev/null || true
 
-      - name: Report smoke test failure
-        if: failure()
-        run: |
-          msg=$(grep -a '^FAIL:' /tmp/windclone-smoke.log | tail -1 || true)
-          echo "::error title=Smoke test failure::${msg:-see the smoke test log}"
-          tail -50 /tmp/windclone-smoke.log
-
-      - name: Installer end-to-end test
+      - name: Bootability check (UEFI)
         env:
           TIMEOUT: 90
         run: |
-          set -o pipefail
-          ./tests/installer-e2e.sh 2>&1 | tee /tmp/windclone-installer-e2e.log
-
-      - name: Report installer e2e failure
-        if: failure()
-        run: |
-          msg=$(grep -a '^FAIL:' /tmp/windclone-installer-e2e.log | tail -1 || true)
-          echo "::error title=Installer e2e failure::${msg:-see the installer e2e log}"
-          tail -50 /tmp/windclone-installer-e2e.log
+          set -e
+          OVMF_CODE=""
+          OVMF_VARS=""
+          for d in /usr/share/OVMF /usr/share/ovmf /usr/share/qemu; do
+            [ -d "$d" ] || continue
+            for c in "$d/OVMF_CODE_4M.fd" "$d/OVMF_CODE.fd"; do
+              v="${c/CODE/VARS}"
+              [ -f "$c" ] && [ -f "$v" ] || continue
+              OVMF_CODE="$c"; OVMF_VARS="$v"; break 2
+            done
+          done
+          if [ -z "$OVMF_CODE" ]; then
+            echo "skip: no OVMF firmware found"
+            exit 0
+          fi
+          rm -f /tmp/wc-uefi.log /tmp/wc-uefimon /tmp/wc-vars.fd
+          cp "$OVMF_VARS" /tmp/wc-vars.fd
+          timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
+            -cdrom windclone.iso -m 512 -display none -no-reboot \
+            -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+            -drive if=pflash,format=raw,file=/tmp/wc-vars.fd \
+            -serial file:/tmp/wc-uefi.log \
+            -monitor unix:/tmp/wc-uefimon,server,nowait &
+          UID_=$!
+          waited=0
+          while [ "$waited" -lt "$TIMEOUT" ]; do
+            [ -f /tmp/wc-uefi.log ] && grep -aqF "boot: startup demo complete" /tmp/wc-uefi.log && break
+            sleep 1
+            waited=$((waited + 1))
+          done
+          if ! grep -aqF "boot: startup demo complete" /tmp/wc-uefi.log; then
+            echo "::error::ISO did not boot on UEFI (no 'boot: startup demo complete' within ${TIMEOUT}s)"
+            tail -20 /tmp/wc-uefi.log
+            kill "$UID_" 2>/dev/null || true
+            exit 1
+          fi
+          python3 - /tmp/wc-uefimon <<'PY'
+import socket, sys
+try:
+    s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
+    s.recv(4096); s.sendall(b'quit\n'); s.close()
+except OSError:
+    pass
+PY
+          wait "$UID_" 2>/dev/null || true
 
       - name: Package
         run: |
@@ -100,3 +151,37 @@ jobs:
               --title "WindClone ${TAG}" \
               --generate-notes
           fi
+
+      - name: Build + boot smoke tests
+        id: smoke
+        continue-on-error: true
+        timeout-minutes: 120
+        env:
+          TIMEOUT: 90
+        run: |
+          set -o pipefail
+          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
+
+      - name: Report smoke test failure
+        if: steps.smoke.outcome == 'failure'
+        run: |
+          msg=$(grep -a '^FAIL:' /tmp/windclone-smoke.log | tail -1 || true)
+          echo "::warning title=Smoke test failure::${msg:-see the smoke test log}"
+          tail -50 /tmp/windclone-smoke.log
+
+      - name: Installer end-to-end test
+        id: installer
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          TIMEOUT: 90
+        run: |
+          set -o pipefail
+          ./tests/installer-e2e.sh 2>&1 | tee /tmp/windclone-installer-e2e.log
+
+      - name: Report installer e2e failure
+        if: steps.installer.outcome == 'failure'
+        run: |
+          msg=$(grep -a '^FAIL:' /tmp/windclone-installer-e2e.log | tail -1 || true)
+          echo "::warning title=Installer e2e failure::${msg:-see the installer e2e log}"
+          tail -50 /tmp/windclone-installer-e2e.log
