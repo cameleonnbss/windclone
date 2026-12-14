@@ -1149,13 +1149,13 @@ def scenario_actions(sc, mon, W, H):
 
         # The shell now owns the keyboard: a command typed after the switch
         # must reach it, not the dead window that was just raised.
-        mon.type_text("echo BONJOUR\n")
-        wait_serial(r"shell: running 'echo' from the prompt")
-
         # Win+E opens File Explorer.
-        mon.qmp.chord("meta_l-e")
+        mon.key("meta_l-e")
         wait_serial(r"wm: shortcut Win+E")
         wait_serial(r"wm: explorer tab DOCS")
+
+        mon.type_text("echo BONJOUR\n")
+        wait_serial(r"shell: running 'echo' from the prompt")
 
         for leak in (r"shell: running 'ROUTAGE'", r"shell: running 'AUTRE'",
                      r"shell: no program /bin/ROUTAGE",
