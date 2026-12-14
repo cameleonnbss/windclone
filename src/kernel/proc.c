@@ -1394,3 +1394,37 @@ void proc_sched_visit(void)
     proc_reap_live();
 }
 
+
+int proc_kill_from_kernel(int pid)
+{
+    if (pid <= 0)
+        return WC_ESRCH;
+
+    int t = -1;
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (table[i].state != PROC_FREE && table[i].pid == pid) {
+            t = i;
+            break;
+        }
+    }
+    if (t < 0 || table[t].state == PROC_EXITED)
+        return WC_ESRCH;
+    if (table[t].state == PROC_KERNEL)
+        return WC_EPERM;
+
+    serial_write("proc: killed pid ");
+    serial_write_dec((uint64_t)pid);
+    serial_write(" (SIGKILL) by taskmgr\n");
+
+    struct proc *v = &table[t];
+    v->state = PROC_EXITED;
+    v->exit_code = -SIGKILL;
+    record_exit(v->pid, -SIGKILL);
+    v->wait_out = 0;
+    v->wake_pending = 0;
+    proc_release_keys(v);
+    proc_free_space(v);
+    proc_adopt_children(t);
+    wake_parent(t, -SIGKILL);
+    return 0;
+}

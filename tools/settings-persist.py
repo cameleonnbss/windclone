@@ -254,6 +254,81 @@ def main():
         print(txt4[-500:], file=sys.stderr)
         sys.exit(1)
     qemu_quit(MON4, proc4.pid)
+
+    # --- scenario 3: wallpaper persists ---
+    disk3 = disk + ".wall"
+    try: os.remove(disk3)
+    except FileNotFoundError: pass
+    with open(disk3, "wb") as fh: fh.truncate(64 * 1024 * 1024)
+    proc5, W5, H5, m5 = boot(iso, disk3, "/tmp/wc-settings-5.log", "/tmp/wc-settings-5-mon", "/tmp/wc-settings-5-qmp")
+    qd.LOG = "/tmp/wc-settings-5.log"
+    m5.click(54, 218)
+    wait_serial("/tmp/wc-settings-5.log", r"wm: settings opened", 30)
+    m5.click(205, 250)
+    wait_serial("/tmp/wc-settings-5.log", r"wm: settings page 1", 30)
+    # choose second wallpaper thumbnail
+    m5.click(614, 267)
+    wait_serial("/tmp/wc-settings-5.log", r"settings: saved", 30)
+    shutdown(m5, W5, H5, "/tmp/wc-settings-5.log")
+    qemu_quit("/tmp/wc-settings-5-mon", proc5.pid)
+    time.sleep(1)
+    proc6, W6, H6, m6 = boot(iso, disk3, "/tmp/wc-settings-6.log", "/tmp/wc-settings-6-mon", "/tmp/wc-settings-6-qmp")
+    wait_serial("/tmp/wc-settings-6.log", r"boot: startup demo complete", 90)
+    txt6 = open("/tmp/wc-settings-6.log", errors="replace").read()
+    if "wm: wallpaper style 2" not in txt6:
+        print("FAIL: wallpaper did not persist", file=sys.stderr); sys.exit(1)
+    qemu_quit("/tmp/wc-settings-6-mon", proc6.pid)
+    time.sleep(1)
+
+    # --- scenario 4: theme persists ---
+    disk4 = disk + ".theme"
+    try: os.remove(disk4)
+    except FileNotFoundError: pass
+    with open(disk4, "wb") as fh: fh.truncate(64 * 1024 * 1024)
+    proc7, W7, H7, m7 = boot(iso, disk4, "/tmp/wc-settings-7.log", "/tmp/wc-settings-7-mon", "/tmp/wc-settings-7-qmp")
+    qd.LOG = "/tmp/wc-settings-7.log"
+    m7.click(54, 218)
+    wait_serial("/tmp/wc-settings-7.log", r"wm: settings opened", 30)
+    m7.click(205, 250)
+    wait_serial("/tmp/wc-settings-7.log", r"wm: settings page 1", 30)
+    # theme toggle at content x~347, cw~534 -> x 825..875, y ~491..523
+    m7.click(850, 507)
+    wait_serial("/tmp/wc-settings-7.log", r"settings: theme dark", 30)
+    shutdown(m7, W7, H7, "/tmp/wc-settings-7.log")
+    qemu_quit("/tmp/wc-settings-7-mon", proc7.pid)
+    time.sleep(1)
+    proc8, W8, H8, m8 = boot(iso, disk4, "/tmp/wc-settings-8.log", "/tmp/wc-settings-8-mon", "/tmp/wc-settings-8-qmp")
+    wait_serial("/tmp/wc-settings-8.log", r"boot: startup demo complete", 90)
+    txt8 = open("/tmp/wc-settings-8.log", errors="replace").read()
+    if "wm: theme dark" not in txt8:
+        print("FAIL: theme did not persist", file=sys.stderr); sys.exit(1)
+    qemu_quit("/tmp/wc-settings-8-mon", proc8.pid)
+    time.sleep(1)
+
+    # --- scenario 5: interface size persists ---
+    disk5 = disk + ".size"
+    try: os.remove(disk5)
+    except FileNotFoundError: pass
+    with open(disk5, "wb") as fh: fh.truncate(64 * 1024 * 1024)
+    proc9, W9, H9, m9 = boot(iso, disk5, "/tmp/wc-settings-9.log", "/tmp/wc-settings-9-mon", "/tmp/wc-settings-9-qmp")
+    qd.LOG = "/tmp/wc-settings-9.log"
+    m9.click(54, 218)
+    wait_serial("/tmp/wc-settings-9.log", r"wm: settings opened", 30)
+    m9.click(205, 250)
+    wait_serial("/tmp/wc-settings-9.log", r"wm: settings page 1", 30)
+    m9.click(850, 567)
+    wait_serial("/tmp/wc-settings-9.log", r"settings: size large", 30)
+    shutdown(m9, W9, H9, "/tmp/wc-settings-9.log")
+    qemu_quit("/tmp/wc-settings-9-mon", proc9.pid)
+    time.sleep(1)
+    proc10, W10, H10, m10 = boot(iso, disk5, "/tmp/wc-settings-10.log", "/tmp/wc-settings-10-mon", "/tmp/wc-settings-10-qmp")
+    wait_serial("/tmp/wc-settings-10.log", r"boot: startup demo complete", 90)
+    txt10 = open("/tmp/wc-settings-10.log", errors="replace").read()
+    if "wm: interface size large" not in txt10:
+        print("FAIL: interface size did not persist", file=sys.stderr); sys.exit(1)
+    qemu_quit("/tmp/wc-settings-10-mon", proc10.pid)
+    time.sleep(1)
+
     print("settings persistence: OK")
 
 if __name__ == "__main__":

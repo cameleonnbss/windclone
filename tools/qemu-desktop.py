@@ -1152,6 +1152,11 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("echo BONJOUR\n")
         wait_serial(r"shell: running 'echo' from the prompt")
 
+        # Win+E opens File Explorer.
+        mon.qmp.chord("meta_l-e")
+        wait_serial(r"wm: shortcut Win+E")
+        wait_serial(r"wm: explorer tab DOCS")
+
         for leak in (r"shell: running 'ROUTAGE'", r"shell: running 'AUTRE'",
                      r"shell: no program /bin/ROUTAGE",
                      r"shell: no program /bin/AUTRE"):
@@ -1188,6 +1193,10 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"paint: png verified sig=89504e47 size=\d+ pixel\(10,10\)=ff0000")
         wait_serial(r"paint: saved docs/test.png \(png\)")
+
+    elif sc == "snip":
+        mon.type_text("snip\n")
+        wait_serial(r"snip: png sig=89504e47 size=\d+ saved docs/snip.png \(png\)")
 
     elif sc == "shellui":
         # v0.1.74: the two shell windows. Both open from the desktop icon, both
@@ -6443,7 +6452,9 @@ MARKERS = {
                   "shell: running 'echo' from the prompt"],
     "keyroute": ["wm: program window opened 'note'",
                  "note: quit with 7 unsaved bytes", "wm: window raised pid",
-                 "shell: running 'echo' from the prompt"],
+                 "shell: running 'echo' from the prompt",
+                 "wm: shortcut Win+E", "wm: explorer tab DOCS"],
+    "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
     "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",

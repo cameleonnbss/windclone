@@ -205,6 +205,10 @@ int  proc_wait(struct syscall_frame *f, uint64_t uout);
  * no table to kill from). */
 int  proc_kill(int pid, int sig, struct syscall_frame *f);
 
+/* Kernel-side termination used by the Task Manager: retires a process whose
+ * window is being closed, without a running syscall frame. */
+int  proc_kill_from_kernel(int pid);
+
 /* --- the keyboard, seen from the process table -------------------------
  * The other half of `read(0)`. keyboard.c holds the bytes; these two say what
  * happens when a process wants them and there are none, which is the difference

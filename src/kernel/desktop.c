@@ -943,6 +943,7 @@ static void accent_set(int idx)
 void desktop_wall_set(int style)
 {
     wall_set(style, gfx_width(), gfx_height());
+    klog("wm: wallpaper style %d", style);
 }
 
 void desktop_accent_set(int idx)
@@ -3473,6 +3474,10 @@ void desktop_task_kill(int id)
     if (id == WIN_STATUS) {
         serial_write("taskmgr: cannot kill status window\n");
         return;
+    }
+    if (wins[id].pid > 0) {
+        proc_kill_from_kernel(wins[id].pid);
+        wins[id].pid = 0;
     }
     wins[id].open = 0;
     wins[id].min = 0;
