@@ -39,6 +39,8 @@ static int scroll;              /* unused today, kept for long pages */
 static int setting_wall = 1;
 static int setting_accent = 0;
 static int setting_anim = 1;
+static int setting_theme = 0;   /* 0 clair, 1 sombre */
+static int setting_size = 0;    /* 0 normal, 1 grand */
 static char setting_name[32] = "Florian";
 
 static const struct {
@@ -172,6 +174,20 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     int tgx = x + w - 52, tgy = ey + 18;
     gfx_round_rect(tgx, tgy, 44, 24, 12, ui_anim ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(tgx + (ui_anim ? 22 : 2), tgy + 2, 20, 20, 10, C_WHITE_S);
+
+    int ty = ey + 60;
+    gfx_text_ui_bold(x, ty, "Thème", C_INK_S);
+    gfx_text_ui(x, ty + 24, setting_theme ? "Sombre" : "Clair", C_MUTED_S);
+    int thx = x + w - 52, thy = ty + 18;
+    gfx_round_rect(thx, thy, 44, 24, 12, setting_theme ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
+    gfx_round_rect(thx + (setting_theme ? 22 : 2), thy + 2, 20, 20, 10, C_WHITE_S);
+
+    int sy = ty + 60;
+    gfx_text_ui_bold(x, sy, "Taille de l'interface", C_INK_S);
+    gfx_text_ui(x, sy + 24, setting_size ? "Grande" : "Normale", C_MUTED_S);
+    int tsx = x + w - 52, tsy = sy + 18;
+    gfx_round_rect(tsx, tsy, 44, 24, 12, setting_size ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
+    gfx_round_rect(tsx + (setting_size ? 22 : 2), tsy + 2, 20, 20, 10, C_WHITE_S);
 }
 
 static void page_apps(int x, int y, int w, int h)
@@ -340,6 +356,18 @@ static void settings_save(void)
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
     nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\ntheme=");
+    ni=0; v=setting_theme;
+    if (v == 0) nbuf[ni++] = '0';
+    else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
+    nbuf[ni]='\0';
+    settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\ntaille=");
+    ni=0; v=setting_size;
+    if (v == 0) nbuf[ni++] = '0';
+    else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
+    nbuf[ni]='\0';
+    settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
@@ -354,6 +382,8 @@ void settings_load(void)
     setting_wall = 1;
     setting_accent = 0;
     setting_anim = 1;
+    setting_theme = 0;
+    setting_size = 0;
     int i = 0;
     const char *d = "Florian";
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
@@ -396,6 +426,12 @@ void settings_load(void)
             } else if (strncmp(q, "animations=", 11) == 0) {
                 q += 11; setting_anim = 0;
                 while (*q >= '0' && *q <= '9') { setting_anim = setting_anim * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "theme=", 6) == 0) {
+                q += 6; setting_theme = 0;
+                while (*q >= '0' && *q <= '9') { setting_theme = setting_theme * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "taille=", 7) == 0) {
+                q += 7; setting_size = 0;
+                while (*q >= '0' && *q <= '9') { setting_size = setting_size * 10 + (*q - '0'); q++; }
             }
         }
         q++;
@@ -404,6 +440,8 @@ void settings_load(void)
     desktop_wall_set(setting_wall);
     desktop_accent_set(setting_accent);
     desktop_set_anim(setting_anim);
+    desktop_set_theme(setting_theme);
+    desktop_set_ui_scale(setting_size);
     serial_write("settings: loaded\\n");
 }
 
@@ -474,6 +512,24 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             setting_anim = ui_anim ? 0 : 1;
             desktop_set_anim(!ui_anim);
             settings_save();
+            return 1;
+        }
+        int ty = ey + 60;
+        if (mx >= cx + cw - 56 && mx <= cx + cw - 6 && my >= ty + 14 && my <= ty + 46) {
+            setting_theme = setting_theme ? 0 : 1;
+            desktop_set_theme(setting_theme);
+            settings_save();
+            serial_write("settings: theme ");
+            serial_write(setting_theme ? "dark\n" : "light\n");
+            return 1;
+        }
+        int sy = ty + 60;
+        if (mx >= cx + cw - 56 && mx <= cx + cw - 6 && my >= sy + 14 && my <= sy + 46) {
+            setting_size = setting_size ? 0 : 1;
+            desktop_set_ui_scale(setting_size);
+            settings_save();
+            serial_write("settings: size ");
+            serial_write(setting_size ? "large\n" : "normal\n");
             return 1;
         }
     }

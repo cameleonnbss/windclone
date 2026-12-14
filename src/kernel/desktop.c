@@ -957,6 +957,24 @@ void desktop_set_anim(int on)
     klog("wm: animations %s", ui_anim ? "on" : "off");
 }
 
+void desktop_set_theme(int on)
+{
+    ui_theme = on ? 1 : 0;
+    painted_once = 0;
+    klog("wm: theme %s", ui_theme ? "dark" : "light");
+}
+
+int desktop_theme(void) { return ui_theme; }
+
+void desktop_set_ui_scale(int v)
+{
+    ui_scale = v ? 1 : 0;
+    painted_once = 0;
+    klog("wm: interface size %s", ui_scale ? "large" : "normal");
+}
+
+int desktop_ui_scale(void) { return ui_scale; }
+
 int desktop_wall_style(void) { return wall_style; }
 int desktop_accent_index(void) { return accent_idx; }
 
@@ -1038,6 +1056,8 @@ static uint64_t anim_menu_start;
  * not where a label is drawn: off means every slide function answers zero and
  * the idle loop has no animation to ask for a frame. */
 int ui_anim = 1;
+int ui_theme = 0;   /* 0 light, 1 dark */
+int ui_scale = 0;   /* 0 normal, 1 large */
 
 static int menu_slide(void)
 {

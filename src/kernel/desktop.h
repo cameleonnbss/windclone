@@ -48,6 +48,10 @@ int desktop_key_pid(void);
 void desktop_wall_set(int style);
 void desktop_accent_set(int idx);
 void desktop_set_anim(int on);
+void desktop_set_theme(int on);
+int  desktop_theme(void);
+void desktop_set_ui_scale(int v);
+int  desktop_ui_scale(void);
 int  desktop_wall_style(void);
 int  desktop_accent_index(void);
 
@@ -68,6 +72,8 @@ void desktop_task_kill(int id);
 
 /* Read by Parametres' animation switch. */
 extern int ui_anim;
+extern int ui_theme;
+extern int ui_scale;
 
 /* One system key, as the keyboard driver spells it (WC_SYS_* in keyboard.h):
  * Alt+Tab steps the window switcher, releasing Alt commits the choice, the
