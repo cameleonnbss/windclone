@@ -1128,6 +1128,10 @@ def scenario_actions(sc, mon, W, H):
         term_title = (tx + tw // 2, ty + TITLE_H // 2)
 
         mon.click(*term_title)
+        # Win+R opens Run dialog.
+        mon.key("meta_l-r")
+        wait_serial(r"wm: shortcut Win+R")
+        wait_serial(r"wm: run dialog opened")
         mon.type_text("note\n")
         m = wait_serial(r"wm: program window opened 'note' pid (\d+)")
         pid1 = int(m.group(1))
@@ -1149,11 +1153,6 @@ def scenario_actions(sc, mon, W, H):
 
         # The shell now owns the keyboard: a command typed after the switch
         # must reach it, not the dead window that was just raised.
-        # Win+R opens Run dialog.
-        mon.key("meta_l-r")
-        wait_serial(r"wm: shortcut Win+R")
-        wait_serial(r"wm: run dialog opened")
-
         mon.type_text("echo BONJOUR\n")
         wait_serial(r"shell: running 'echo' from the prompt")
 
@@ -6453,7 +6452,7 @@ MARKERS = {
     "keyroute": ["wm: program window opened 'note'",
                  "note: quit with 7 unsaved bytes", "wm: window raised pid",
                  "shell: running 'echo' from the prompt",
-                 "wm: shortcut Win+E", "wm: explorer tab DOCS"],
+                 "wm: shortcut Win+R", "wm: run dialog opened"],
     "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
