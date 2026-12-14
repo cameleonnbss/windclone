@@ -49,8 +49,9 @@ jobs:
       - name: Report smoke test failure
         if: failure()
         run: |
-          msg=$(tail -20 /tmp/wc-browser.out | tr '\n' ' ')
+          msg=$(grep -aE 'FAIL:|serial never said|did not finish|Traceback' /tmp/windclone-smoke.log | tail -8 | tr '\n' ' ')
           echo "::error title=Smoke test failure::${msg:-see the smoke test log}"
+          tail -60 /tmp/windclone-smoke.log
           tail -50 /tmp/windclone-smoke.log
 
       - name: Build educational MBR image
