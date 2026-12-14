@@ -142,7 +142,10 @@ def shutdown(m, W, H, log):
     power_y = qd.menu_pinned_show_y(H)
     m.click(power_x, power_y)
     wait_serial(log, r"wm: power menu opened", 30)
-    m.click(W - 117, H - 48 - 59)
+    try:
+        m.click(W - 117, H - 48 - 59)
+    except BrokenPipeError:
+        pass
     wait_serial(log, r"power: shutdown requested|power: ACPI S5", 30)
 
 def send_text(mon_path, keys):
