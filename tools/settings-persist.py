@@ -86,12 +86,44 @@ def wait_serial(log, pattern, timeout=90):
 
 def qemu_quit(mon_path, pid):
     try:
-        s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(mon_path)
-        time.sleep(0.2); s.recv(4096); s.sendall(b"quit\n"); s.close()
+        s = socket.socket(socket.AF_UNIX); s.settimeout(3)
+        for _ in range(10):
+            try:
+                s.connect(mon_path); break
+            except OSError:
+                time.sleep(0.5)
+        else:
+            s = None
+        if s is not None:
+            data = b""
+            while b"(qemu)" not in data:
+                try:
+                    chunk = s.recv(4096)
+                except (socket.timeout, OSError):
+                    break
+                if not chunk:
+                    break
+                data += chunk
+            try:
+                s.sendall(b"quit\n")
+            except OSError:
+                pass
+            s.settimeout(10)
+            try:
+                while True:
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        break
+            except (socket.timeout, OSError):
+                pass
+            try:
+                s.close()
+            except OSError:
+                pass
     except OSError:
         pass
     n = 0
-    while n < 12:
+    while n < 30:
         try:
             os.kill(pid, 0)
         except OSError:

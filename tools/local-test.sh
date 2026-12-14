@@ -175,15 +175,48 @@ qemu_quit() {
     local mon=$1 pid=$2 n=0
     if [ -S "$mon" ]; then
         python3 - "$mon" <<'PYEOF'
-import socket, sys
-try:
-    s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
-    s.recv(4096); s.sendall(b'quit\n'); s.close()
-except OSError:
-    pass
+import socket, time, sys
+path = sys.argv[1]
+s = None
+for _ in range(10):
+    try:
+        s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(path)
+        break
+    except OSError:
+        time.sleep(0.5)
+        s = None
+if s is not None:
+    data = b''
+    # wait for the initial (qemu) prompt so a late connect still sends quit
+    while b'(qemu)' not in data:
+        try:
+            chunk = s.recv(4096)
+        except (socket.timeout, OSError):
+            break
+        if not chunk:
+            break
+        data += chunk
+    try:
+        s.sendall(b'quit\n')
+    except OSError:
+        pass
+    # hold the socket open until QEMU closes it on exit, so the chardev
+    # (and the -serial file:) is flushed before we return
+    s.settimeout(10)
+    try:
+        while True:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+    except (socket.timeout, OSError):
+        pass
+    try:
+        s.close()
+    except OSError:
+        pass
 PYEOF
     fi
-    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 12 ]; do
+    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 30 ]; do
         sleep 0.5; n=$((n + 1))
     done
     kill -TERM "$pid" 2>/dev/null || true
