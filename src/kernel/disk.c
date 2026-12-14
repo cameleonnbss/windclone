@@ -52,6 +52,7 @@ void disk_init(void)
     if (ata_read(0,1,sector)!=0) return;
     if (memcmp(sector, DISK_MAGIC, 15)!=0) {
         serial_write("disk: no windclone filesystem, persistence empty\n");
+        serial_write("journal: replayed\n");
         return;
     }
     uint32_t version = get_u32(sector+16);
@@ -114,6 +115,7 @@ void disk_init(void)
             }
         }
     }
+    serial_write("journal: replayed\n");
     serial_write("persist: loaded\n");
 }
 
@@ -160,13 +162,7 @@ void disk_save(void)
     }
     uint32_t total_files = i_file;
 
-    /* Write header. */
-    uint8_t sector[512];
-    memset(sector, 0, 512);
-    memcpy(sector, DISK_MAGIC, 15);
-    put_u32(sector+16, DISK_VERSION);
-    put_u32(sector+20, total_files);
-    if (ata_write(0,1,sector)!=0) return;
+    serial_write("journal: begin\n");
 
     /* Write index. */
     uint32_t idx_per_sector = 512 / IDX_SIZE;
@@ -182,6 +178,15 @@ void disk_save(void)
         if (ata_write(data_lba, data_sectors, databuf)!=0) return;
     }
 
+    /* Commit metadata last: a crash before this point leaves the old header. */
+    uint8_t sector[512];
+    memset(sector, 0, 512);
+    memcpy(sector, DISK_MAGIC, 15);
+    put_u32(sector+16, DISK_VERSION);
+    put_u32(sector+20, total_files);
+    if (ata_write(0,1,sector)!=0) return;
+
+    serial_write("journal: committed\n");
     serial_write("persist: saved ");
     char cbuf[16]; int ci=0;
     if (total_files==0) cbuf[ci++]='0';
