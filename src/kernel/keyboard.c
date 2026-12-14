@@ -425,6 +425,7 @@ static void keyboard_decode(uint8_t sc)
          * consumed a letter suppresses the release entirely. */
         if (sc == 0x5B || sc == 0x5C) {          /* left / right Win, make   */
             win_down = 1;
+            serial_write("kbd: meta make\n");
             return;
         }
         if (sc == 0xDB || sc == 0xDC) {          /* left / right Win, break  */
@@ -530,6 +531,10 @@ static void keyboard_decode(uint8_t sc)
     if (base == 0x11 && alt_down && ctrl_down) {
         sys_push(WC_SYS_WALLPAPER);
         return;
+    }
+    if (base == 0x20) {
+        serial_write("kbd: d make win_down=");
+        serial_write(win_down ? "1\n" : "0\n");
     }
     /* Win+D shows the desktop, the third chord the window manager owns. The
      * letter is consumed like the Tab above: a desktop toggle must not leave
