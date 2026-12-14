@@ -1149,10 +1149,10 @@ def scenario_actions(sc, mon, W, H):
 
         # The shell now owns the keyboard: a command typed after the switch
         # must reach it, not the dead window that was just raised.
-        # Win+E opens File Explorer.
-        mon.key("meta_l-e")
-        wait_serial(r"wm: shortcut Win+E")
-        wait_serial(r"wm: explorer tab DOCS")
+        # Win+R opens Run dialog.
+        mon.key("meta_l-r")
+        wait_serial(r"wm: shortcut Win+R")
+        wait_serial(r"wm: run dialog opened")
 
         mon.type_text("echo BONJOUR\n")
         wait_serial(r"shell: running 'echo' from the prompt")
