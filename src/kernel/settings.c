@@ -328,8 +328,47 @@ static void settings_append(char *buf, int *p, const char *s)
     while (*s && *p < 250) buf[(*p)++] = *s++;
 }
 
+static void settings_ensure_profile(const char *name)
+{
+    if (name == NULL || name[0] == '\0')
+        return;
+    /* Make sure the Users root and this user's folder exist in the writable
+     * store. Names are flat in tmpfs, so a slash is just part of the name. */
+    vfs_mkdir("/Users");
+    char path[64];
+    int pi = 0;
+    const char *prefix = "/Users/";
+    for (int i = 0; prefix[i] && pi < 60; i++) path[pi++] = prefix[i];
+    for (int i = 0; name[i] && pi < 60; i++) path[pi++] = name[i];
+    path[pi] = '\0';
+    vfs_mkdir(path);
+
+    /* A small welcome file makes the profile visible in Explorer. */
+    char file[80];
+    int fi = 0;
+    for (int i = 0; path[i] && fi < 70; i++) file[fi++] = path[i];
+    const char *suffix = "/readme.txt";
+    for (int i = 0; suffix[i] && fi < 78; i++) file[fi++] = suffix[i];
+    file[fi] = '\0';
+    int64_t fd = vfs_open_flags(file, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd >= 0) {
+        char buf[64];
+        int bi = 0;
+        const char *greet = "Bienvenue, ";
+        for (int i = 0; greet[i]; i++) buf[bi++] = greet[i];
+        for (int i = 0; name[i] && bi < 60; i++) buf[bi++] = name[i];
+        buf[bi++] = '.'; buf[bi++] = '\n'; buf[bi] = '\0';
+        vfs_write(fd, buf, (uint64_t)bi);
+        vfs_close(fd);
+    }
+    serial_write("profile: /users/");
+    serial_write(name);
+    serial_write("\n");
+}
+
 static void settings_save(void)
 {
+    settings_ensure_profile(setting_name);
     vfs_remove("/settings.tmp");
     int64_t fd = vfs_open_flags("/settings.tmp", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
@@ -442,6 +481,7 @@ void settings_load(void)
     desktop_set_anim(setting_anim);
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
+    settings_ensure_profile(setting_name);
     serial_write("settings: loaded\\n");
 }
 
