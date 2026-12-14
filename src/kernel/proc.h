@@ -312,6 +312,20 @@ void proc_sched_visit(void);
 
 /* How many table slots are neither FREE nor the shell's own — the cheap test
  * the idle loop uses to skip the visit entirely when no program is live. */
+/* A summary of one process, for the Task Manager and `ps`: the fields that
+ * describe a slot without exposing its address space or trap frame. */
+struct proc_info {
+    int      pid;
+    char     name[PROC_NAME_MAX];
+    int      state;
+    uint64_t mem_bytes;          /* image pages * 4096 (+ page tables)      */
+};
+
+/* Fill `out` with every live process (FREE slots excluded), up to `cap`.
+ * Returns the number written. The shell's own slot is included. This is the
+ * single read path the Task Manager uses, so it never walks windows. */
+int  proc_list(struct proc_info *out, int cap);
+
 int  proc_live_count(void);
 
 /* Timer-driven preemption. Called from the IRQ0 path with the interrupted

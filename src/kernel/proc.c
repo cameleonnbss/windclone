@@ -1309,6 +1309,40 @@ int proc_live_count(void)
     return n;
 }
 
+int proc_list(struct proc_info *out, int cap)
+{
+    if (out == NULL || cap <= 0)
+        return 0;
+    int n = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (table[i].state == PROC_FREE)
+            continue;
+        if (n >= cap)
+            break;
+        out[n].pid = table[i].pid;
+        out[n].state = table[i].state;
+        int j = 0;
+        while (j < PROC_NAME_MAX - 1 && table[i].name[j] != '\0') {
+            out[n].name[j] = table[i].name[j];
+            j++;
+        }
+        out[n].name[j] = '\0';
+        if (out[n].name[0] == '\0') {
+            const char *fallback = (table[i].state == PROC_KERNEL) ? "kernel" : "process";
+            int k = 0;
+            while (k < PROC_NAME_MAX - 1 && fallback[k] != '\0') {
+                out[n].name[k] = fallback[k];
+                k++;
+            }
+            out[n].name[k] = '\0';
+        }
+        out[n].mem_bytes = (uint64_t)table[i].npages * 4096ULL +
+                           (uint64_t)table[i].ntables * 4096ULL;
+        n++;
+    }
+    return n;
+}
+
 /* Place a program in the table as the shell's child and return its pid, without
  * running it. The difference from the old synchronous launch is the whole point
  * of the release: this call returns while the process is still about to work, so
