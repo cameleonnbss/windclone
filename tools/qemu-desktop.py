@@ -1127,12 +1127,12 @@ def scenario_actions(sc, mon, W, H):
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         term_title = (tx + tw // 2, ty + TITLE_H // 2)
 
-        mon.click(*term_title)
-        time.sleep(1)
-        # Win+D shows desktop.
+                # Win+D shows desktop.
         mon.key("meta_l-d")
         wait_serial(r"wm: shortcut Win+D")
         wait_serial(r"wm: show desktop")
+
+        mon.click(*term_title)
         mon.type_text("note\n")
         m = wait_serial(r"wm: program window opened 'note' pid (\d+)")
         pid1 = int(m.group(1))
