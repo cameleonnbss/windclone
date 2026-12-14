@@ -140,6 +140,7 @@ void power_shutdown(void)
 {
     serial_write("power: shutdown requested\n");
     disk_save();
+    for (volatile int i = 0; i < 5000000; i++) __asm__ volatile("");
     serial_write("power: shutdown screen shown\n");
 
     if (acpi_init()) {
@@ -165,6 +166,7 @@ void power_reboot(void)
 {
     serial_write("power: reboot requested\n");
     disk_save();
+    for (volatile int i = 0; i < 5000000; i++) __asm__ volatile("");
     serial_write("power: reboot screen shown\n");
 
     /* Pulse the 8042 reset line. Proper hardware wants the controller's own
