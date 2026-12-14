@@ -186,11 +186,6 @@ void disk_save(void)
     put_u32(sector+20, total_files);
     if (ata_write(0,1,sector)!=0) return;
 
-    /* Read the commit back so the host cache observes the final header before
-     * we power off (QEMU writeback needs a sync point after the last write). */
-    static uint8_t vsec[512];
-    ata_read(0,1,vsec);
-
     serial_write("journal: committed\n");
     serial_write("persist: saved ");
     char cbuf[16]; int ci=0;
