@@ -963,4 +963,9 @@ qemu_quit /tmp/wc-persist2mon $P2 2>/dev/null || true
 wait $P2 2>/dev/null || true
 echo '    ok: file persisted across reboot'
 
+echo '==> settings persistence: /settings.ini written by the Settings screen'
+python3 tools/settings-persist.py windclone.iso /tmp/wc-settings-disk.img \
+    || fail "settings persistence failed"
+echo '    ok: /settings.ini persisted and a corrupt file falls back to defaults'
+
 echo '==> all local smoke tests passed'
