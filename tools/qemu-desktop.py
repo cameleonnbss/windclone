@@ -1127,11 +1127,6 @@ def scenario_actions(sc, mon, W, H):
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         term_title = (tx + tw // 2, ty + TITLE_H // 2)
 
-                # Win+D shows desktop.
-        mon.key("meta_l-d")
-        wait_serial(r"wm: shortcut Win\+D")
-        wait_serial(r"wm: show desktop")
-
         mon.click(*term_title)
         mon.type_text("note\n")
         m = wait_serial(r"wm: program window opened 'note' pid (\d+)")
@@ -1156,6 +1151,11 @@ def scenario_actions(sc, mon, W, H):
         # must reach it, not the dead window that was just raised.
         mon.type_text("echo BONJOUR\n")
         wait_serial(r"shell: running 'echo' from the prompt")
+
+        # Win+E opens File Explorer.
+        mon.key("meta_l-e")
+        wait_serial(r"wm: shortcut Win\+E")
+        wait_serial(r"wm: explorer tab DOCS")
 
         for leak in (r"shell: running 'ROUTAGE'", r"shell: running 'AUTRE'",
                      r"shell: no program /bin/ROUTAGE",
@@ -6453,7 +6453,7 @@ MARKERS = {
     "keyroute": ["wm: program window opened 'note'",
                  "note: quit with 7 unsaved bytes", "wm: window raised pid",
                  "shell: running 'echo' from the prompt",
-                 "wm: shortcut Win+R", "wm: run dialog opened"],
+                 "wm: shortcut Win+E", "wm: explorer tab DOCS"],
     "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
