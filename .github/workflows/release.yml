@@ -70,14 +70,7 @@ jobs:
             kill "$BID" 2>/dev/null || true
             exit 1
           fi
-          python3 - /tmp/wc-bootmon <<'PY'
-import socket, sys
-try:
-    s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
-    s.recv(4096); s.sendall(b'quit\n'); s.close()
-except OSError:
-    pass
-PY
+          kill "$BID" 2>/dev/null || true
           wait "$BID" 2>/dev/null || true
 
       - name: Bootability check (UEFI)
@@ -120,14 +113,7 @@ PY
             kill "$UID_" 2>/dev/null || true
             exit 1
           fi
-          python3 - /tmp/wc-uefimon <<'PY'
-import socket, sys
-try:
-    s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
-    s.recv(4096); s.sendall(b'quit\n'); s.close()
-except OSError:
-    pass
-PY
+          kill "$UID_" 2>/dev/null || true
           wait "$UID_" 2>/dev/null || true
 
       - name: Package
