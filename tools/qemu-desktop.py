@@ -2498,20 +2498,20 @@ def scenario_actions(sc, mon, W, H):
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
-        mon.type_text("save script demo about nl echo hi\n")
-        m = wait_serial(r"save: wrote (\d+) bytes /tmp/demo\.bat pid (\d+)")
+        mon.type_text("save script script about nl echo hi\n")
+        m = wait_serial(r"save: wrote (\d+) bytes /tmp/script\.bat pid (\d+)")
         wrote = int(m.group(1))
         if wrote != len(script):
             raise SystemExit("the script landed as %d bytes, want %d (%r)"
                              % (wrote, len(script), script))
 
-        mon.type_text("bat demo\n")
-        m = wait_serial(r"shell: batch file /tmp/demo\.bat \((\d+) bytes\)")
+        mon.type_text("bat script\n")
+        m = wait_serial(r"shell: batch file /tmp/script\.bat \((\d+) bytes\)")
         if int(m.group(1)) != wrote:
             raise SystemExit("the shell read %s bytes of a file the writer "
                              "reported as %d" % (m.group(1), wrote))
         wait_serial(r"shell: running 'echo' from a batch file")
-        m = wait_serial(r"shell: batch ran (\d+) commands from /tmp/demo\.bat")
+        m = wait_serial(r"shell: batch ran (\d+) commands from /tmp/script\.bat")
         ran = int(m.group(1))
         if ran != 2:
             raise SystemExit("the script ran %d of its 2 lines (a built-in and "
