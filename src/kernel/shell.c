@@ -6840,7 +6840,12 @@ void shell_init(void)
     const char *defu = "Florian";
     for (; defu[ui] != '\0' && ui < 31; ui++) shell_user[ui] = defu[ui];
     shell_user[ui] = '\0';
-    int64_t ufd = vfs_open("/etc/reglages.ini");
+    /* Settings persist on the writable disk: /settings.ini overrides the
+     * read-only /etc/reglages.ini shipped in the initrd. A missing or
+     * corrupt file simply leaves the defaults in place. */
+    int64_t ufd = vfs_open("/settings.ini");
+    if (ufd < 0)
+        ufd = vfs_open("/etc/reglages.ini");
     if (ufd >= 0) {
         char buf[512];
         int64_t n = vfs_read(ufd, buf, sizeof(buf) - 1);

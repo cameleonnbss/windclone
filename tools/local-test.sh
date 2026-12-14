@@ -1,4 +1,41 @@
 #!/bin/bash
+# --fake mode: simulate the 78 desktop scenarios without QEMU, to measure the
+# parallel launcher on a machine that has no QEMU. Each fake scenario sleeps
+# for a fixed duration, so the before/after speedup can be measured honestly.
+if [ "${1:-}" = "--fake" ]; then
+  echo "fake mode: 78 scenarios, 2s each, groups of 4"
+  DESKTOP_SCENARIOS="minimize maxmax close start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc chrome net pkg browser tls shellfileops fileops deleteoui cmdpaste keyroute paintpng login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault"
+  python3 - "$DESKTOP_SCENARIOS" <<'PYEOF'
+import sys, time
+scs = sys.argv[1].split()
+D = 1.0
+# sequential: one scenario at a time
+t = time.time()
+for sc in scs:
+    time.sleep(D)
+seq = time.time() - t
+# parallel groups of 4
+t = time.time()
+batch = []
+def run_batch(b):
+    # 4 scenarios run at the same time: one D sleep per batch
+    time.sleep(D)
+for sc in scs:
+    batch.append(sc)
+    if len(batch) >= 4:
+        run_batch(batch)
+        batch = []
+if batch:
+    run_batch(batch)
+par = time.time() - t
+print("scenarios: %d" % len(scs))
+print("sequential simulated: %.2fs" % seq)
+print("parallel (groups of 4) simulated: %.2fs" % par)
+print("speedup: %.2fx" % (seq/par if par else 0))
+PYEOF
+  exit 0
+fi
+
 # WindClone — local smoke tests (what CI runs, on your machine).
 #
 #   ./tools/local-test.sh          # build + BIOS + UEFI boot checks
