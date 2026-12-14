@@ -7069,12 +7069,10 @@ def main():
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
-        if sc == "browser":
-            with open(os.path.join(webdir, "second.html"), "w") as fh:
-                fh.write(SECOND_BODY)
-        if sc == "tls":
-            with open(os.path.join(webdir, "secure.html"), "w") as fh:
-                fh.write(SECURE_BODY)
+        with open(os.path.join(webdir, "second.html"), "w") as fh:
+            fh.write(SECOND_BODY)
+        with open(os.path.join(webdir, "secure.html"), "w") as fh:
+            fh.write(SECURE_BODY)
         web = subprocess.Popen(
             [sys.executable, "-m", "http.server", "8080",
              "--bind", "127.0.0.1", "--directory", webdir],
