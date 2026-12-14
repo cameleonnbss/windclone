@@ -1129,7 +1129,7 @@ def scenario_actions(sc, mon, W, H):
 
                 # Win+D shows desktop.
         mon.key("meta_l-d")
-        wait_serial(r"wm: shortcut Win+D")
+        wait_serial(r"wm: shortcut Win\+D")
         wait_serial(r"wm: show desktop")
 
         mon.click(*term_title)
