@@ -508,6 +508,19 @@ static void ex_enter(int row)
         return;
     struct ex_row *r = &ex_rows[row];
     if (r->dir) {
+        /* Push current location onto history so Back can return. */
+        if (ex_hist_n == 0) {
+            ex_copy(ex_hist[0], 96, ex_path);
+            ex_hist_n = 1;
+            ex_hist_i = 0;
+        }
+        if (ex_hist_i < ex_hist_n - 1)
+            ex_hist_n = ex_hist_i + 1;
+        if (ex_hist_n < 16) {
+            ex_copy(ex_hist[ex_hist_n], 96, r->full);
+            ex_hist_n++;
+            ex_hist_i = ex_hist_n - 1;
+        }
         ex_copy(ex_path, (int)sizeof ex_path, r->full);
         ex_sel = -1;
         ex_page = 0;

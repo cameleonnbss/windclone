@@ -1367,8 +1367,8 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer select commandes.txt")
         mon.click(379, 118)                            # Couper
         wait_serial(r"wm: explorer cut docs/travail/commandes.txt")
-        mon.click(309, 163)                            # Retour
-        wait_serial(r"wm: explorer up docs")
+        mon.click(300, 163)                            # Retour (back)
+        wait_serial(r"wm: explorer address docs")
         mon.click(467, 118)                            # Coller beside the original
         wait_serial(r"wm: explorer paste docs/travail/commandes.txt -> docs/commandes \(2\).txt")
 
@@ -6711,7 +6711,7 @@ MARKERS = {
                   "wm: explorer enter docs/travail",
                   "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
                   "wm: explorer cut docs/travail/commandes.txt",
-                  "wm: explorer up docs",
+                  "wm: explorer address docs",
                   "wm: explorer recycle docs/commandes (2).txt",
                   "wm: explorer rename docs/travail -> docs/archive",
                   "wm: explorer recycle docs/archive"],
