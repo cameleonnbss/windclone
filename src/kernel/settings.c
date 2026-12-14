@@ -326,22 +326,22 @@ static void settings_save(void)
     int v = setting_wall;
     if (v == 0) nbuf[ni++] = '0';
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
-    nbuf[ni]='\\0';
+    nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\naccent=");
     ni=0; v=setting_accent;
     if (v == 0) nbuf[ni++] = '0';
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
-    nbuf[ni]='\\0';
+    nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\nanimations=");
     ni=0; v=setting_anim;
     if (v == 0) nbuf[ni++] = '0';
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
-    nbuf[ni]='\\0';
+    nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\n");
-    buf[p] = '\\0';
+    buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
     vfs_close(fd);
     vfs_remove("/settings.ini");
@@ -357,7 +357,7 @@ void settings_load(void)
     int i = 0;
     const char *d = "Florian";
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
-    setting_name[i] = '\\0';
+    setting_name[i] = '\0';
 
     int64_t fd = vfs_open("/settings.ini");
     if (fd < 0) fd = vfs_open("/etc/reglages.ini");
@@ -370,7 +370,7 @@ void settings_load(void)
         if (got <= 0) break;
         have += (int)got;
     }
-    buf[have] = '\\0';
+    buf[have] = '\0';
     vfs_close(fd);
 
     char *q = buf;
@@ -380,13 +380,13 @@ void settings_load(void)
             in_user = (strncmp(q, "[compte]", 8) == 0) || (strncmp(q, "[utilisateur]", 13) == 0);
             in_bureau = (strncmp(q, "[bureau]", 8) == 0);
         }
-        if ((q == buf || q[-1] == '\\n') && in_user && strncmp(q, "nom=", 4) == 0) {
+        if ((q == buf || q[-1] == '\n') && in_user && strncmp(q, "nom=", 4) == 0) {
             q += 4;
             int k = 0;
-            while (*q && *q != '\\n' && *q != '\\r' && k < 31) setting_name[k++] = *q++;
-            setting_name[k] = '\\0';
+            while (*q && *q != '\n' && *q != '\r' && k < 31) setting_name[k++] = *q++;
+            setting_name[k] = '\0';
         }
-        if ((q == buf || q[-1] == '\\n') && in_bureau) {
+        if ((q == buf || q[-1] == '\n') && in_bureau) {
             if (strncmp(q, "fond=", 5) == 0) {
                 q += 5; setting_wall = 0;
                 while (*q >= '0' && *q <= '9') { setting_wall = setting_wall * 10 + (*q - '0'); q++; }
