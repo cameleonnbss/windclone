@@ -43,17 +43,13 @@ jobs:
       - name: Boot + window-manager smoke tests
         run: |
           set -o pipefail
-          for sc in chrome net pkg browser; do
-            WM_LOG=/tmp/wc-$sc.log WM_MON=/tmp/wc-$sc-mon WM_QMP=/tmp/wc-$sc-qmp \
-              python3 tools/qemu-desktop.py windclone.iso $sc >/tmp/wc-$sc.out 2>&1 &
-          done
-          wait
-          cat /tmp/wc-chrome.out /tmp/wc-net.out /tmp/wc-pkg.out /tmp/wc-browser.out | tee /tmp/windclone-smoke.log
+          set -o pipefail
+          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
 
       - name: Report smoke test failure
         if: failure()
         run: |
-          msg=$(tail -20 /tmp/windclone-smoke.log | tr '\n' ' ')
+          msg=$(grep -a '^FAIL:' /tmp/windclone-smoke.log | tr '\n' '; ')
           echo "::error title=Smoke test failure::${msg:-see the smoke test log}"
           tail -50 /tmp/windclone-smoke.log
 
