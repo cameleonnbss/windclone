@@ -6156,6 +6156,11 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("pemap /src/hello.exe\n")
         wait_serial_after(mark, r"pe: mapped sections=")
 
+    elif sc == "perun":
+        mark = len(read_log())
+        mon.type_text("perun /src/pe42.exe\n")
+        wait_serial_after(mark, r"pe: exit=42")
+
     elif sc == "unzip":
         # v0.1.36: /bin/unzip unpacks a real archive the way Windows does, folder
         # names included. The archive is the single source of truth: the test
@@ -6978,6 +6983,7 @@ MARKERS = {
                 "shell: file no such file /nope.txt",
                 "shell: file refused - want a path"],
     "pemap": ["pe: mapped sections=2 file=/src/hello.exe"],
+    "perun": ["pe: exit=42"],
     # v0.1.55: cmd's FOR. The loop rows carry both halves of the substitution
     # (the item and the command it produced), the IF body proves the loop hands
     # each line to the same dispatcher a typed command uses, the empty list and

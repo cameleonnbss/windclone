@@ -58,6 +58,11 @@
 int usermode_run(const char *path, int *exit_code, int argc,
                  const char *const *argv);
 
+/* Run a PE32+ with no imports and no relocations in ring 3. Returns 0 on a
+ * completed run, negative on a load failure. `exit_code` receives the code the
+ * program passed to SYS_EXIT. */
+int usermode_run_pe(const char *path, int *exit_code);
+
 /* Called from the SYS_EXIT handler; does not return. */
 void usermode_exit(int code) __attribute__((noreturn));
 

@@ -319,7 +319,7 @@ static void settings_save(void)
     if (fd < 0) return;
     char buf[256];
     int p = 0;
-    settings_append(buf, &p, "[compte]\nnom=");
+    settings_append(buf, &p, "[utilisateur]\nnom=");
     settings_append(buf, &p, setting_name);
     settings_append(buf, &p, "\n[bureau]\nfond=");
     char nbuf[8]; int ni=0;

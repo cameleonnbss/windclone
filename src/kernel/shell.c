@@ -932,6 +932,7 @@ static void run_line(char *line, int len, const char *origin);
 static int do_type(const char *line);
 static void cmd_file(int argc, const char *const *argv);
 static void cmd_pemap(int argc, const char *const *argv);
+static void cmd_perun(int argc, const char *const *argv);
 static int shell_path(const char *in, char *out, int cap);
 static int shell_is_dir(const char *path);
 static int is_word(const char *line, const char *kw);
@@ -2537,6 +2538,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_file(argc, argv);
     else if (ci_equal(argv[0], "pemap"))
         cmd_pemap(argc, argv);
+    else if (ci_equal(argv[0], "perun"))
+        cmd_perun(argc, argv);
     else if (ci_equal(argv[0], "disk")) {
         if (disk_present()) put_line("disk: present");
         else put_line("disk: absent");
@@ -5178,6 +5181,32 @@ static void cmd_pemap(int argc, const char *const *argv)
     shell_set_errorlevel(0);
 }
 
+static void cmd_perun(int argc, const char *const *argv)
+{
+    const char *path;
+    int exit_code = 0;
+    if (argc < 2) {
+        put_line("PERUN ATTEND UN CHEMIN");
+        serial_write("shell: perun refused - want a path\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    path = argv[1];
+    int r = usermode_run_pe(path, &exit_code);
+    if (r != 0) {
+        put_line("PE INVALIDE");
+        serial_write("pe: invalid ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    serial_write("pe: exit=");
+    serial_write_dec((uint64_t)(exit_code < 0 ? 0 : exit_code));
+    serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
 
 /* cmd's IF: the branch the release before's %ERRORLEVEL% exists for. Three
  * conditions, read in the order cmd reads them, and each is one a copied script
@@ -6908,7 +6937,7 @@ void shell_init(void)
             int insec = 0;
             while (*p) {
                 if (*p == '[') {
-                    insec = (strncmp(p, "[utilisateur]", 13) == 0);
+                    insec = (strncmp(p, "[utilisateur]", 13) == 0) || (strncmp(p, "[compte]", 8) == 0);
                 }
                 if (insec && (p == buf || p[-1] == '\n')) {
                     if (strncmp(p, "nom=", 4) == 0) {

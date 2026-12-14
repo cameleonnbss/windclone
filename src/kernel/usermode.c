@@ -24,10 +24,12 @@
 #include "usermode.h"
 #include "vfs.h"
 #include "elf.h"
+#include "pe.h"
 #include "paging.h"
 #include "pmm.h"
 #include "serial.h"
 #include "string.h"
+#include "kmalloc.h"
 
 /* Not noreturn despite the iretq: SYS_EXIT unwinds the stack back to the
  * instruction after the call, so this really does return — once. */
@@ -207,6 +209,131 @@ int usermode_run(const char *path, int *exit_code, int argc,
 
     /* Reached only through SYS_EXIT -> user_exit_to_kernel(). */
     vfs_close((int)fd);
+    if (exit_code != NULL)
+        *exit_code = exit_code_value;
+    return 0;
+}
+
+int usermode_run_pe(const char *path, int *exit_code)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0) {
+        serial_write("user: cannot open ");
+        serial_write(path);
+        serial_write("\n");
+        return -1;
+    }
+    int64_t sz = vfs_size((int)fd);
+    if (sz <= 0 || sz > 1024 * 1024) {
+        vfs_close((int)fd);
+        return -1;
+    }
+    uint8_t *buf = kmalloc((size_t)sz);
+    if (buf == NULL) {
+        vfs_close((int)fd);
+        return -1;
+    }
+    int64_t got = vfs_read(fd, buf, (uint64_t)sz);
+    vfs_close((int)fd);
+    if (got != sz) {
+        return -1;
+    }
+
+    struct pe_info pi;
+    if (pe_parse(buf, (unsigned)sz, &pi) != 1) {
+        return -1;
+    }
+    if (!pi.pe64 || pi.machine != 0x8664) {
+        return -1;
+    }
+    if (pi.import_dlls != 0) {
+        return -1;
+    }
+    if (pi.image_base == 0 || pi.image_size == 0 || pi.image_size > 128 * 1024) {
+        return -1;
+    }
+
+    /* Check relocations: data directory entry 5 must be empty. */
+    unsigned lfanew = (unsigned)buf[0x3C] | ((unsigned)buf[0x3D] << 8) |
+                      ((unsigned)buf[0x3E] << 16) | ((unsigned)buf[0x3F] << 24);
+    unsigned opt_off = lfanew + 24;
+    unsigned optsize = (unsigned)buf[lfanew + 20] | ((unsigned)buf[lfanew + 21] << 8);
+    unsigned dd_off = opt_off + 112;
+    uint32_t nrva = (uint32_t)buf[opt_off + 108] | ((uint32_t)buf[opt_off + 109] << 8) |
+                    ((uint32_t)buf[opt_off + 110] << 16) | ((uint32_t)buf[opt_off + 111] << 24);
+    if (nrva >= 6) {
+        uint32_t reloc_rva = (uint32_t)buf[dd_off + 5 * 8] |
+                             ((uint32_t)buf[dd_off + 5 * 8 + 1] << 8) |
+                             ((uint32_t)buf[dd_off + 5 * 8 + 2] << 16) |
+                             ((uint32_t)buf[dd_off + 5 * 8 + 3] << 24);
+        if (reloc_rva != 0) {
+            return -1;
+        }
+    }
+
+    uint64_t pages = (pi.image_size + 4095) / 4096;
+    for (uint64_t i = 0; i < pages; i++) {
+        uint64_t va = pi.image_base + i * 4096;
+        uint64_t phys = paging_translate(va);
+        if (phys == 0) {
+            phys = pmm_alloc_frame();
+            if (phys == 0) {
+                return -1;
+            }
+        }
+        paging_map_page(va, phys, PTE_WRITE | PTE_USER);
+    }
+    memset((void *)(uintptr_t)pi.image_base, 0, (size_t)pi.image_size);
+
+    unsigned sec_off = opt_off + optsize;
+    unsigned num_sections = pi.sections;
+    for (unsigned i = 0; i < num_sections; i++) {
+        unsigned sh = sec_off + i * 40;
+        if (sh + 40 > (unsigned)sz)
+            return -1;
+        unsigned vsize = (unsigned)buf[sh + 8] | ((unsigned)buf[sh + 9] << 8) |
+                         ((unsigned)buf[sh + 10] << 16) | ((unsigned)buf[sh + 11] << 24);
+        unsigned virt_addr = (unsigned)buf[sh + 12] | ((unsigned)buf[sh + 13] << 8) |
+                             ((unsigned)buf[sh + 14] << 16) | ((unsigned)buf[sh + 15] << 24);
+        unsigned raw_size = (unsigned)buf[sh + 16] | ((unsigned)buf[sh + 17] << 8) |
+                            ((unsigned)buf[sh + 18] << 16) | ((unsigned)buf[sh + 19] << 24);
+        unsigned raw_ptr = (unsigned)buf[sh + 20] | ((unsigned)buf[sh + 21] << 8) |
+                           ((unsigned)buf[sh + 22] << 16) | ((unsigned)buf[sh + 23] << 24);
+
+        unsigned copy = raw_size;
+        if (vsize > 0 && vsize < copy)
+            copy = vsize;
+        if (copy > 0) {
+            if (raw_ptr + copy > (unsigned)sz)
+                return -1;
+            if ((uint64_t)virt_addr + copy > pi.image_size)
+                return -1;
+            memcpy((void *)(uintptr_t)(pi.image_base + virt_addr), buf + raw_ptr, copy);
+        }
+    }
+
+    if (map_stack() != 0) {
+        return -1;
+    }
+    const char *self[1];
+    self[0] = path;
+    int argc = 1;
+    const char *const *argv = self;
+    uint64_t entry_rsp = USER_STACK_TOP - 16;
+    if (build_stack(argc, argv, &entry_rsp) != 0) {
+        return -1;
+    }
+
+    serial_write("user: ");
+    serial_write(path);
+    serial_write(" pe32+, entry ");
+    serial_write_hex(pi.image_base + pi.entry);
+    serial_write(", entering ring 3\n");
+
+    exit_code_value = -1;
+    usermode_enter(pi.image_base + pi.entry, entry_rsp, (uint64_t)argc,
+                   (uint64_t)(uintptr_t)entry_rsp + 8);
+
     if (exit_code != NULL)
         *exit_code = exit_code_value;
     return 0;
