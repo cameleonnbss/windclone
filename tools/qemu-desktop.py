@@ -1458,6 +1458,82 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"wm: explorer address refused nope")
 
+    elif sc == "navbrowse":
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp")
+        mon.click(177, 118)
+        wait_serial(r"wm: explorer dialog new folder")
+        mon.type_text("nav")
+        mon.key("ret")
+        wait_serial(r"wm: explorer mkdir tmp/nav")
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/nav")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp/nav")
+        mon.click(470, 160)
+        wait_serial(r"wm: explorer address tmp")
+
+    elif sc == "navback":
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Documents")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address docs")
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp")
+        mon.click(125, 160)
+        wait_serial(r"wm: explorer address docs")
+        mon.click(161, 160)
+        wait_serial(r"wm: explorer address tmp")
+
+    elif sc == "navdetails":
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.click(330, 190)
+        wait_serial(r"wm: explorer sort name (asc|desc)")
+        mon.click(330, 190)
+        wait_serial(r"wm: explorer sort name (desc|asc)")
+
+    elif sc == "ctxcopy":
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.right_click(400, 215)
+        wait_serial(r"wm: explorer context menu")
+        mon.click(480, 241)
+        wait_serial(r"wm: explorer copy ")
+        mon.click(150, 196)
+        wait_serial(r"wm: explorer tab DOCS")
+        mon.right_click(400, 260)
+        wait_serial(r"wm: explorer context menu")
+        mon.click(480, 330)
+        wait_serial(r"wm: explorer paste ")
+
+    elif sc == "ctxrename":
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.right_click(400, 215)
+        wait_serial(r"wm: explorer context menu")
+        mon.click(480, 307)
+        wait_serial(r"wm: explorer dialog rename")
+        mon.type_text("renomme.txt")
+        mon.key("ret")
+        wait_serial(r"wm: explorer rename ")
+
+    elif sc == "ctxdelete":
+        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.right_click(400, 215)
+        wait_serial(r"wm: explorer context menu")
+        mon.click(480, 329)
+        wait_serial(r"wm: explorer recycle ")
+
     elif sc == "start":
         btn = start_button()
         mon.click(*btn)                                  # open the menu
@@ -2405,9 +2481,9 @@ def scenario_actions(sc, mon, W, H):
         # process has to see the note by name with the size the writer reported.
         mon.type_text("save list\n")
         m = wait_serial(r"save: listed (\d+) files in the store")
-        if int(m.group(1)) != 1:
-            raise SystemExit("the store listed %s files, want exactly the one "
-                             "this run wrote" % m.group(1))
+        if int(m.group(1)) != 2:
+            raise SystemExit("the store listed %s files, want 2 (demo.bat + demo.txt)"
+                             % m.group(1))
         m = wait_serial(r"save: tmp/demo\.txt\s+(\d+)")
         if int(m.group(1)) != wrote:
             raise SystemExit("the directory entry says %s bytes, the writer "
@@ -6603,6 +6679,21 @@ MARKERS = {
                   "wm: explorer recycle tmp/gros (2)/f01.txt -> Corbeille/f01.txt",
                   "wm: explorer drop tmp/gros (2) -> tmp/cible/gros (2)",
                   "wm: explorer address refused nope"],
+    "navbrowse": ["wm: explorer opened", "wm: explorer address tmp",
+                   "wm: explorer mkdir tmp/nav", "wm: explorer address tmp/nav",
+                   "wm: explorer address tmp"],
+    "navback":   ["wm: explorer opened", "wm: explorer address docs",
+                   "wm: explorer address tmp", "wm: explorer address docs",
+                   "wm: explorer address tmp"],
+    "navdetails":["wm: explorer opened", "wm: explorer sort name desc",
+                   "wm: explorer sort name asc"],
+    "ctxcopy":   ["wm: explorer opened", "wm: explorer context menu",
+                   "wm: explorer copy ", "wm: explorer tab DOCS",
+                   "wm: explorer context menu", "wm: explorer paste "],
+    "ctxrename": ["wm: explorer opened", "wm: explorer context menu",
+                   "wm: explorer dialog rename", "wm: explorer rename "],
+    "ctxdelete": ["wm: explorer opened", "wm: explorer context menu",
+                   "wm: explorer recycle "],
     "capture":  ["wm: explorer opened", "wm: explorer mkdir docs/travail",
                   "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
                   "wm: settings opened", "wm: start menu opened",

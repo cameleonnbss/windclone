@@ -14,6 +14,9 @@ void explorer_draw(int x, int y, int w, int h);
 /* 1 = the press belonged to Explorer (including its modal dialog). */
 int explorer_click(int x, int y, int w, int h, int mx, int my);
 
+/* 1 = the right press belonged to Explorer (opens its context menu). */
+int explorer_right_click(int x, int y, int w, int h, int mx, int my);
+
 /* 1 while the new-folder or rename dialog owns the keyboard. */
 int explorer_typing(void);
 

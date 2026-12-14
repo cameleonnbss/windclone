@@ -2007,8 +2007,15 @@ static void handle_right_press(int mx, int my, int W, int H)
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + w->h)
             continue;
-        if (my < w->y + TITLE_H)
+        if (my < w->y + TITLE_H) {
             id = order[i];
+            return;
+        }
+        if (w->kind == WIN_EXPLORER) {
+            explorer_right_click(w->x + 1, w->y + TITLE_H, w->w - 2,
+                                 w->h - TITLE_H - 1, mx, my);
+            return;
+        }
         return;
     }
 

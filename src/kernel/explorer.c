@@ -51,6 +51,7 @@ static char ex_path[96] = "docs";
 static char ex_clip[96];        /* source path of a pending copy or cut */
 static int  ex_clip_mode;       /* 0 none, 1 copy, 2 cut */
 static int  ex_sel;             /* row index, -1 none */
+static int  ex_sort_asc = 1;    /* 1 ascending, 0 descending */
 static int  ex_page;
 static int  ex_count;
 static struct ex_row ex_rows[EX_MAX];
@@ -58,11 +59,27 @@ static char ex_status[72] = "Prêt";
 static uint64_t ex_click_tick;
 static int  ex_click_row = -1;
 
+/* Right-click context menu. */
+static int  ex_ctx;
+static int  ex_ctx_x, ex_ctx_y;
+static int  ex_ctx_idx = -1;
+
 /* Address bar: editable, with Windows-style paths (C:\...). */
 static int  ex_addr_edit;
 static char ex_addr[128];
 static int  ex_addr_len;
 static int  ex_addr_fresh;   /* the current path is selected: typing replaces it */
+
+/* Navigation history for back/forward. */
+static char ex_hist[16][96];
+static int  ex_hist_n;
+static int  ex_hist_i = -1;
+
+/* Clickable breadcrumb segments: screen x, width, flat path. */
+static int  ex_crumb_n;
+static int  ex_crumb_x[16];
+static int  ex_crumb_w[16];
+static char ex_crumb_path[16][96];
 
 /* Drag and drop. A press on a row arms a drag; six pixels of motion make it
  * live; the release decides where it lands. */
@@ -215,19 +232,6 @@ static const char *ex_base(const char *full)
 }
 
 /* The parent of the current path, or the path itself at a root. */
-static void ex_parent(char *out, int cap)
-{
-    ex_copy(out, cap, ex_path);
-    int n = ex_len(out);
-    while (n > 0 && out[n - 1] != '/')
-        n--;
-    if (n > 0)
-        n--;                          /* drop the slash too */
-    out[n] = '\0';
-    if (n == 0)
-        out[0] = '\0';
-}
-
 static const char *ex_tab_name(void)
 {
     if (ex_has_prefix(ex_path, "bin")) return "BIN";
@@ -367,8 +371,10 @@ static void ex_scan(void)
             int swap = 0;
             if (ex_rows[i].dir != ex_rows[j].dir)
                 swap = ex_rows[j].dir > ex_rows[i].dir;
-            else
+            else if (ex_sort_asc)
                 swap = strcmp(ex_rows[i].name, ex_rows[j].name) > 0;
+            else
+                swap = strcmp(ex_rows[i].name, ex_rows[j].name) < 0;
             if (swap) {
                 struct ex_row t = ex_rows[i];
                 ex_rows[i] = ex_rows[j];
@@ -930,6 +936,24 @@ static void ex_address_commit(void)
     char parsed[96];
     ex_parse_path(ex_addr, parsed, (int)sizeof parsed);
     if (parsed[0] == '\0' || ex_is_dir(parsed)) {
+        char oldp[96];
+        ex_copy(oldp, (int)sizeof oldp, ex_path);
+        if (ex_hist_n == 0) {
+            ex_copy(ex_hist[0], 96, oldp);
+            ex_hist_n = 1;
+            ex_hist_i = 0;
+        }
+        if (strcmp(oldp, parsed) != 0) {
+            if (ex_hist_i < ex_hist_n - 1)
+                ex_hist_n = ex_hist_i + 1;
+            if (ex_hist_n < 16) {
+                ex_copy(ex_hist[ex_hist_n], 96, parsed);
+                ex_hist_n++;
+                ex_hist_i = ex_hist_n - 1;
+            }
+        } else {
+            /* same path: keep current index */
+        }
         ex_copy(ex_path, (int)sizeof ex_path, parsed);
         ex_sel = -1;
         ex_page = 0;
@@ -1041,22 +1065,100 @@ void explorer_draw(int x, int y, int w, int h)
     gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_ARROW_BACK, 16), 16, cx0 + 16, ay + 7,
                        back_on ? C_INK_CHROME : C_MUTED_CHROME);
 
-    gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
-    gfx_round_rect(cx0 + 46, ay, cw - 250, 30, 4,
+    int fwd_on = (ex_hist_i >= 0 && ex_hist_i < ex_hist_n - 1);
+    int fhot = mx >= cx0 + 44 && mx < cx0 + 76 && my >= ay && my < ay + 30;
+    if (fhot && fwd_on)
+        gfx_round_rect(cx0 + 44, ay, 32, 30, 4, gfx_rgb(0xED, 0xED, 0xED));
+    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_RIGHT, 16), 16, cx0 + 52, ay + 7,
+                       fwd_on ? C_INK_CHROME : C_MUTED_CHROME);
+
+    gfx_round_rect(cx0 + 82, ay, cw - 286, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
+    gfx_round_rect(cx0 + 82, ay, cw - 286, 30, 4,
                    ex_addr_edit ? C_ACCENT_CHROME : C_BORDER_CHROME);
-    gfx_round_rect(cx0 + 47, ay + 1, cw - 252, 28, 3, C_WHITE_CHROME);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, cx0 + 54, ay + 7);
+    gfx_round_rect(cx0 + 83, ay + 1, cw - 288, 28, 3, C_WHITE_CHROME);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, cx0 + 90, ay + 7);
     char crumb[128];
     if (ex_addr_edit)
         ex_copy(crumb, (int)sizeof crumb, ex_addr);
     else
         ex_display_path(ex_path, crumb, (int)sizeof crumb);
+
+    ex_crumb_n = 0;
+    if (!ex_addr_edit) {
+        int ai = -1;
+        for (int i = 0; i < EX_ALIAS_N; i++) {
+            int l = ex_len(ex_aliases[i].flat);
+            if (ex_ci_prefix(ex_path, ex_aliases[i].flat) &&
+                (ex_path[l] == '\0' || ex_path[l] == '/')) {
+                ai = i;
+                break;
+            }
+        }
+        char alias_flat[96] = "";
+        const char *prefix_win = "";
+        const char *tail = ex_path;
+        if (ai >= 0) {
+            prefix_win = ex_aliases[ai].win;
+            int l = ex_len(ex_aliases[ai].flat);
+            tail = ex_path + l;
+            ex_copy(alias_flat, (int)sizeof alias_flat, ex_aliases[ai].flat);
+        }
+        int sx = cx0 + 114;
+        /* prefix segments -> alias root */
+        char seg[64];
+        const char *p = prefix_win;
+        while (*p != '\0' && ex_crumb_n < 16) {
+            int si = 0;
+            while (*p != '\0' && *p != '/' && si < 63)
+                seg[si++] = *p++;
+            seg[si] = '\0';
+            if (si > 0) {
+                int w = gfx_text_ui_width(seg);
+                ex_crumb_x[ex_crumb_n] = sx;
+                ex_crumb_w[ex_crumb_n] = w;
+                ex_copy(ex_crumb_path[ex_crumb_n], 96, alias_flat);
+                ex_crumb_n++;
+                sx += w + gfx_text_ui_width(" \\ ");
+            }
+            if (*p == '/') p++;
+        }
+        while (*tail == '/') tail++;
+        char flat_acc[96];
+        ex_copy(flat_acc, (int)sizeof flat_acc, alias_flat);
+        const char *t = tail;
+        while (*t != '\0' && ex_crumb_n < 16) {
+            char comp[64];
+            int ci = 0;
+            while (*t != '\0' && *t != '/' && ci < 63)
+                comp[ci++] = *t++;
+            comp[ci] = '\0';
+            if (ci > 0) {
+                if (flat_acc[0] == '\0')
+                    ex_copy(flat_acc, (int)sizeof flat_acc, comp);
+                else {
+                    int la = ex_len(flat_acc);
+                    if (la < 94) {
+                        flat_acc[la] = '/';
+                        ex_copy(flat_acc + la + 1, 95 - la, comp);
+                    }
+                }
+                int w = gfx_text_ui_width(comp);
+                ex_crumb_x[ex_crumb_n] = sx;
+                ex_crumb_w[ex_crumb_n] = w;
+                ex_copy(ex_crumb_path[ex_crumb_n], 96, flat_acc);
+                ex_crumb_n++;
+                sx += w + gfx_text_ui_width(" \\ ");
+            }
+            if (*t == '/') t++;
+        }
+    }
+
     if (ex_addr_edit)
-        gfx_text_ui(cx0 + 78, ay + 8, crumb, C_INK_CHROME);
+        gfx_text_ui(cx0 + 114, ay + 8, crumb, C_INK_CHROME);
     else
-        gfx_text_ui_ellipsis(cx0 + 78, ay + 8, crumb, cw - 250 - 44, C_INK_CHROME);
+        gfx_text_ui_ellipsis(cx0 + 114, ay + 8, crumb, cw - 286 - 44, C_INK_CHROME);
     if (ex_addr_edit)
-        gfx_fill(cx0 + 78 + gfx_text_ui_width(crumb), ay + 7, 1, 15, C_INK_CHROME);
+        gfx_fill(cx0 + 114 + gfx_text_ui_width(crumb), ay + 7, 1, 15, C_INK_CHROME);
 
     gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
     gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, C_BORDER_CHROME);
@@ -1067,6 +1169,7 @@ void explorer_draw(int x, int y, int w, int h)
     /* Column headings, then rows. */
     int ly = ay + 40;
     gfx_text_ui(cx0 + 44, ly, "Nom", C_MUTED_CHROME);
+    gfx_text_ui(cx0 + 230, ly, "Date de modification", C_MUTED_CHROME);
     gfx_text_ui(cx0 + cw - 194, ly, "Type", C_MUTED_CHROME);
     gfx_text_ui(cx0 + cw - 70, ly, "Taille", C_MUTED_CHROME);
     gfx_fill(cx0 + 8, ly + 18, cw - 16, 1, C_BORDER_CHROME);
@@ -1219,10 +1322,67 @@ void explorer_draw(int x, int y, int w, int h)
 
     if (ex_dlg)
         ex_draw_dialog(x, y, w, h, mx, my);
+
+    if (ex_ctx) {
+        int mxr = ex_ctx_x;
+        int myr = ex_ctx_y;
+        int menu_w = 160;
+        int item_h = 22;
+        int menu_h = item_h * 7 + 8;
+        gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
+        gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
+        gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
+        const char *items[7] = { "Ouvrir", "Copier", "Couper", "Coller", "Renommer", "Supprimer", "Propriétés" };
+        for (int i = 0; i < 7; i++) {
+            int iy = y + myr + 4 + i * item_h;
+            gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
+        }
+    }
 }
 
 int explorer_click(int x, int y, int w, int h, int mx, int my)
 {
+    if (ex_ctx) {
+        int mxr = mx - x;
+        int myr = my - y;
+        int menu_w = 160;
+        int item_h = 22;
+        int menu_h = item_h * 7 + 8;
+        if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
+            myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
+            ex_ctx = 0;
+            return 1;
+        }
+        int item = (myr - ex_ctx_y - 4) / item_h;
+        if (item < 0) item = 0;
+        if (item > 6) item = 6;
+        ex_sel = ex_ctx_idx;
+        if (item == 0) {
+            ex_enter(ex_ctx_idx);
+            klog("wm: explorer context open");
+        } else if (item == 1) {
+            ex_copy_selected(0);
+            klog("wm: explorer context copy");
+        } else if (item == 2) {
+            ex_copy_selected(1);
+            klog("wm: explorer context cut");
+        } else if (item == 3) {
+            ex_paste();
+            klog("wm: explorer context paste");
+        } else if (item == 4) {
+            ex_rename();
+            klog("wm: explorer context rename");
+        } else if (item == 5) {
+            ex_delete();
+            klog("wm: explorer context delete");
+        } else {
+            ex_status_set("Propriétés");
+            klog("wm: explorer context properties");
+        }
+        ex_ctx = 0;
+        return 1;
+    }
+
     if (ex_dlg) {
         int by = ex_dlg_y + ex_dlg_h - 44;
         int okx = ex_dlg_x + ex_dlg_w - 196;
@@ -1271,7 +1431,39 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
 
     /* The address field itself. */
     if (!ex_addr_edit && my >= cy + 8 && my < cy + 38 &&
-        mx >= x + EX_SIDE_W + 46 && mx < x + w - 204) {
+        mx >= x + EX_SIDE_W + 82 && mx < x + w - 204) {
+        for (int i = 0; i < ex_crumb_n; i++) {
+            if (mx >= ex_crumb_x[i] && mx < ex_crumb_x[i] + ex_crumb_w[i]) {
+                if (ex_crumb_path[i][0] != '\0' &&
+                    strcmp(ex_crumb_path[i], ex_path) != 0) {
+                    char oldp[96];
+                    ex_copy(oldp, (int)sizeof oldp, ex_path);
+                    if (ex_hist_n == 0) {
+                        ex_copy(ex_hist[0], 96, oldp);
+                        ex_hist_n = 1;
+                        ex_hist_i = 0;
+                    }
+                    if (ex_hist_i < ex_hist_n - 1)
+                        ex_hist_n = ex_hist_i + 1;
+                    if (ex_hist_n < 16) {
+                        ex_copy(ex_hist[ex_hist_n], 96, ex_crumb_path[i]);
+                        ex_hist_n++;
+                        ex_hist_i = ex_hist_n - 1;
+                    }
+                    ex_copy(ex_path, (int)sizeof ex_path, ex_crumb_path[i]);
+                    ex_sel = -1;
+                    ex_page = 0;
+                    serial_write("wm: explorer address ");
+                    serial_write(ex_path);
+                    serial_write("\n");
+                    ex_scan();
+                    serial_write("wm: explorer rows ");
+                    serial_write_dec((uint64_t)ex_count);
+                    serial_write("\n");
+                    return 1;
+                }
+            }
+        }
         ex_address_begin();
         return 1;
     }
@@ -1298,13 +1490,53 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
     /* Back button. */
     if (my >= cy + 8 && my < cy + 38 && mx >= x + EX_SIDE_W + 8 &&
         mx < x + EX_SIDE_W + 40) {
-        char up[96];
-        ex_parent(up, (int)sizeof up);
-        if (up[0] != '\0') {
-            ex_copy(ex_path, (int)sizeof ex_path, up);
+        if (ex_hist_i > 0) {
+            ex_hist_i--;
+            ex_copy(ex_path, (int)sizeof ex_path, ex_hist[ex_hist_i]);
             ex_sel = -1;
             ex_page = 0;
-            klog("wm: explorer up %s", ex_path);
+            serial_write("wm: explorer address ");
+            serial_write(ex_path[0] ? ex_path : "C:\\");
+            serial_write("\n");
+            ex_scan();
+            serial_write("wm: explorer rows ");
+            serial_write_dec((uint64_t)ex_count);
+            serial_write("\n");
+        }
+        return 1;
+    }
+
+    /* Forward button. */
+    if (my >= cy + 8 && my < cy + 38 && mx >= x + EX_SIDE_W + 44 &&
+        mx < x + EX_SIDE_W + 76) {
+        if (ex_hist_i >= 0 && ex_hist_i < ex_hist_n - 1) {
+            ex_hist_i++;
+            ex_copy(ex_path, (int)sizeof ex_path, ex_hist[ex_hist_i]);
+            ex_sel = -1;
+            ex_page = 0;
+            serial_write("wm: explorer address ");
+            serial_write(ex_path[0] ? ex_path : "C:\\");
+            serial_write("\n");
+            ex_scan();
+            serial_write("wm: explorer rows ");
+            serial_write_dec((uint64_t)ex_count);
+            serial_write("\n");
+        }
+        return 1;
+    }
+
+    /* Column header: click "Nom" to toggle sort order. */
+    if (my >= cy + 40 && my < cy + 58 &&
+        mx >= x + EX_SIDE_W + 40 && mx < x + EX_SIDE_W + 120) {
+        ex_sort_asc = !ex_sort_asc;
+        ex_scan();
+        serial_write("wm: explorer sort name ");
+        serial_write(ex_sort_asc ? "asc" : "desc");
+        serial_write("\n");
+        if (ex_count > 0) {
+            serial_write("wm: explorer top ");
+            serial_write(ex_rows[0].name);
+            serial_write("\n");
         }
         return 1;
     }
@@ -1476,4 +1708,43 @@ void explorer_open_at(const char *path)
     ex_dlg = 0;
     ex_status_set("Prêt");
     klog("wm: explorer tab %s", ex_tab_name());
+}
+
+int explorer_right_click(int x, int y, int w, int h, int mx, int my)
+{
+    int cy = y + EX_CMD_H;
+    if (my < cy)
+        return 1;
+    /* Rows. */
+    int ly = cy + 40 + 22;
+    int avail = (cy + (h - EX_CMD_H) - EX_STATUS) - ly;
+    int vis = avail / EX_ROW_H;
+    if (vis < 1) vis = 1;
+    int idx = -1;
+    if (my >= ly && my < ly + vis * EX_ROW_H) {
+        int row = (my - ly) / EX_ROW_H;
+        idx = ex_page * vis + row;
+        if (idx < 0 || idx >= ex_count)
+            idx = -1;
+    }
+    if (idx < 0) {
+        /* Empty area: still open menu with no selection. */
+        idx = -1;
+    }
+    ex_sel = idx;
+    ex_ctx_idx = idx;
+    ex_ctx_x = mx - x;
+    ex_ctx_y = my - y;
+    if (ex_ctx_x + 160 > w) ex_ctx_x = w - 164;
+    if (ex_ctx_y + (22 * 7 + 8) > h) ex_ctx_y = h - (22 * 7 + 12);
+    if (ex_ctx_x < 0) ex_ctx_x = 0;
+    if (ex_ctx_y < 0) ex_ctx_y = 0;
+    ex_ctx = 1;
+    serial_write("wm: explorer context menu");
+    if (idx >= 0) {
+        serial_write(" ");
+        serial_write(ex_rows[idx].name);
+    }
+    serial_write("\n");
+    return 1;
 }
