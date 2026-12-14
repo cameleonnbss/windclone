@@ -1128,10 +1128,10 @@ def scenario_actions(sc, mon, W, H):
         term_title = (tx + tw // 2, ty + TITLE_H // 2)
 
         mon.click(*term_title)
-        # Win+R opens Run dialog.
-        mon.key("meta_l-r")
-        wait_serial(r"wm: shortcut Win+R")
-        wait_serial(r"wm: run dialog opened")
+        # Win+D shows desktop.
+        mon.key("meta_l-d")
+        wait_serial(r"wm: shortcut Win+D")
+        wait_serial(r"wm: show desktop")
         mon.type_text("note\n")
         m = wait_serial(r"wm: program window opened 'note' pid (\d+)")
         pid1 = int(m.group(1))
