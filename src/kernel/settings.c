@@ -20,6 +20,8 @@
 #include "serial.h"
 #include "version.h"
 #include "vfs.h"
+#include "wcabi.h"
+#include "string.h"
 #include "wallpaper_data.h"
 
 #define C_INK_S      gfx_rgb(0x1A, 0x1A, 0x1A)
@@ -33,6 +35,11 @@
 
 static int page = 1;
 static int scroll;              /* unused today, kept for long pages */
+
+static int setting_wall = 1;
+static int setting_accent = 0;
+static int setting_anim = 1;
+static char setting_name[32] = "Florian";
 
 static const struct {
     const char *label;
@@ -230,6 +237,12 @@ static void page_accounts(int x, int y, int w, int h)
                 "Compte et mot de passe vivent en RAM tant qu'aucun disque", C_MUTED_S);
     gfx_text_ui(x, y + 248,
                 "persistant n'est branché : un redémarrage les oublie.", C_MUTED_S);
+
+    gfx_text_ui_bold(x, y + 270, "Nom du compte", C_INK_S);
+    gfx_text_ui(x, y + 290, setting_name, C_MUTED_S);
+    gfx_round_rect(x, y + 312, 160, 30, 4, C_ACCENT_S);
+    gfx_text_ui(x + (160 - gfx_text_ui_width("Changer le nom")) / 2, y + 320,
+                "Changer le nom", C_WHITE_S);
 }
 
 static void page_network(int x, int y, int w, int h)
@@ -293,6 +306,107 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x + 18, y + h - 30, ver, C_MUTED_S);
 }
 
+
+static void settings_append(char *buf, int *p, const char *s)
+{
+    while (*s && *p < 250) buf[(*p)++] = *s++;
+}
+
+static void settings_save(void)
+{
+    vfs_remove("/settings.tmp");
+    int64_t fd = vfs_open_flags("/settings.tmp", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    char buf[256];
+    int p = 0;
+    settings_append(buf, &p, "[compte]\nnom=");
+    settings_append(buf, &p, setting_name);
+    settings_append(buf, &p, "\n[bureau]\nfond=");
+    char nbuf[8]; int ni=0;
+    int v = setting_wall;
+    if (v == 0) nbuf[ni++] = '0';
+    else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
+    nbuf[ni]='\\0';
+    settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\naccent=");
+    ni=0; v=setting_accent;
+    if (v == 0) nbuf[ni++] = '0';
+    else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
+    nbuf[ni]='\\0';
+    settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\nanimations=");
+    ni=0; v=setting_anim;
+    if (v == 0) nbuf[ni++] = '0';
+    else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
+    nbuf[ni]='\\0';
+    settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\n");
+    buf[p] = '\\0';
+    vfs_write(fd, buf, (uint64_t)p);
+    vfs_close(fd);
+    vfs_remove("/settings.ini");
+    vfs_rename("/settings.tmp", "/settings.ini");
+    serial_write("settings: saved\\n");
+}
+
+void settings_load(void)
+{
+    setting_wall = 1;
+    setting_accent = 0;
+    setting_anim = 1;
+    int i = 0;
+    const char *d = "Florian";
+    while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
+    setting_name[i] = '\\0';
+
+    int64_t fd = vfs_open("/settings.ini");
+    if (fd < 0) fd = vfs_open("/etc/reglages.ini");
+    if (fd < 0) return;
+
+    char buf[512];
+    int have = 0;
+    while (have < 511) {
+        int64_t got = vfs_read(fd, buf + have, 511 - have);
+        if (got <= 0) break;
+        have += (int)got;
+    }
+    buf[have] = '\\0';
+    vfs_close(fd);
+
+    char *q = buf;
+    int in_user = 0, in_bureau = 0;
+    while (*q) {
+        if (*q == '[') {
+            in_user = (strncmp(q, "[compte]", 8) == 0) || (strncmp(q, "[utilisateur]", 13) == 0);
+            in_bureau = (strncmp(q, "[bureau]", 8) == 0);
+        }
+        if ((q == buf || q[-1] == '\\n') && in_user && strncmp(q, "nom=", 4) == 0) {
+            q += 4;
+            int k = 0;
+            while (*q && *q != '\\n' && *q != '\\r' && k < 31) setting_name[k++] = *q++;
+            setting_name[k] = '\\0';
+        }
+        if ((q == buf || q[-1] == '\\n') && in_bureau) {
+            if (strncmp(q, "fond=", 5) == 0) {
+                q += 5; setting_wall = 0;
+                while (*q >= '0' && *q <= '9') { setting_wall = setting_wall * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "accent=", 7) == 0) {
+                q += 7; setting_accent = 0;
+                while (*q >= '0' && *q <= '9') { setting_accent = setting_accent * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "animations=", 11) == 0) {
+                q += 11; setting_anim = 0;
+                while (*q >= '0' && *q <= '9') { setting_anim = setting_anim * 10 + (*q - '0'); q++; }
+            }
+        }
+        q++;
+    }
+
+    desktop_wall_set(setting_wall);
+    desktop_accent_set(setting_accent);
+    desktop_set_anim(setting_anim);
+    serial_write("settings: loaded\\n");
+}
+
 void settings_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -338,7 +452,9 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             int tx = cx + i * (tw + 12);
             int ty = y + 24 + 90;
             if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+                setting_wall = i + 1;
                 desktop_wall_set(i + 1);
+                settings_save();
                 return 1;
             }
         }
@@ -347,13 +463,37 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             int ox = cx + 22 + i * 38, oy = ay + 36;
             int dx = mx - ox, dy = my - oy;
             if (dx * dx + dy * dy <= 144) {
+                setting_accent = i;
                 desktop_accent_set(i);
+                settings_save();
                 return 1;
             }
         }
         int ey = ay + 80;
         if (mx >= cx + cw - 56 && mx <= cx + cw - 6 && my >= ey + 14 && my <= ey + 46) {
+            setting_anim = ui_anim ? 0 : 1;
             desktop_set_anim(!ui_anim);
+            settings_save();
+            return 1;
+        }
+    }
+
+    if (page == 3) {
+        int by = y + 24 + 312;
+        if (mx >= cx && mx <= cx + 160 && my >= by && my <= by + 30) {
+            if (strcmp(setting_name, "Florian") == 0) {
+                int i = 0; const char *t = "Test";
+                while (t[i] && i < 31) { setting_name[i] = t[i]; i++; }
+                setting_name[i] = '\0';
+            } else {
+                int i = 0; const char *t = "Florian";
+                while (t[i] && i < 31) { setting_name[i] = t[i]; i++; }
+                setting_name[i] = '\0';
+            }
+            settings_save();
+            serial_write("settings: account name ");
+            serial_write(setting_name);
+            serial_write("\n");
             return 1;
         }
     }

@@ -315,3 +315,69 @@ int pe_parse(const uint8_t *d, unsigned n, struct pe_info *out)
     }
     return 1;
 }
+
+#include "string.h"
+
+int pe_map_sections(const uint8_t *data, unsigned len)
+{
+    if (len < 0x40 || data[0] != 'M' || data[1] != 'Z')
+        return -1;
+    unsigned e_lfanew = (unsigned)data[0x3C] | ((unsigned)data[0x3D] << 8) |
+                        ((unsigned)data[0x3E] << 16) | ((unsigned)data[0x3F] << 24);
+    if (e_lfanew + 24 > len)
+        return -1;
+    if (data[e_lfanew] != 'P' || data[e_lfanew + 1] != 'E' ||
+        data[e_lfanew + 2] != 0 || data[e_lfanew + 3] != 0)
+        return -1;
+
+    unsigned num_sections = (unsigned)data[e_lfanew + 6] |
+                            ((unsigned)data[e_lfanew + 7] << 8);
+    unsigned size_opt = (unsigned)data[e_lfanew + 20] |
+                        ((unsigned)data[e_lfanew + 21] << 8);
+    unsigned opt_off = e_lfanew + 24;
+    if (size_opt < 112 || opt_off + size_opt > len)
+        return -1;
+    /* PE32+ magic. */
+    if (data[opt_off] != 0x0B || data[opt_off + 1] != 0x02)
+        return -1;
+
+    unsigned image_size = (unsigned)data[opt_off + 56] |
+                          ((unsigned)data[opt_off + 57] << 8) |
+                          ((unsigned)data[opt_off + 58] << 16) |
+                          ((unsigned)data[opt_off + 59] << 24);
+    if (image_size == 0 || image_size > (128 * 1024))
+        return -1;
+
+    static uint8_t image[128 * 1024];
+    memset(image, 0, image_size);
+
+    unsigned sec_off = opt_off + size_opt;
+    unsigned mapped = 0;
+    for (unsigned i = 0; i < num_sections; i++) {
+        unsigned sh = sec_off + i * 40;
+        if (sh + 40 > len)
+            return -1;
+        unsigned virt_size = (unsigned)data[sh + 8] | ((unsigned)data[sh + 9] << 8) |
+                             ((unsigned)data[sh + 10] << 16) | ((unsigned)data[sh + 11] << 24);
+        unsigned virt_addr = (unsigned)data[sh + 12] | ((unsigned)data[sh + 13] << 8) |
+                             ((unsigned)data[sh + 14] << 16) | ((unsigned)data[sh + 15] << 24);
+        unsigned raw_size = (unsigned)data[sh + 16] | ((unsigned)data[sh + 17] << 8) |
+                            ((unsigned)data[sh + 18] << 16) | ((unsigned)data[sh + 19] << 24);
+        unsigned raw_ptr = (unsigned)data[sh + 20] | ((unsigned)data[sh + 21] << 8) |
+                           ((unsigned)data[sh + 22] << 16) | ((unsigned)data[sh + 23] << 24);
+
+        unsigned copy = raw_size;
+        if (virt_size > 0 && virt_size < copy)
+            copy = virt_size;
+        if (copy > 0) {
+            if (raw_ptr + copy > len)
+                return -1;
+            if (virt_addr + copy > image_size)
+                return -1;
+            memcpy(image + virt_addr, data + raw_ptr, copy);
+        }
+        mapped++;
+    }
+    (void)image;
+    return (int)mapped;
+}

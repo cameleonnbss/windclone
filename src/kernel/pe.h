@@ -59,6 +59,11 @@ struct pe_info {
  * word the -1 case; this file will not guess at what the bytes meant. */
 int pe_parse(const uint8_t *data, unsigned len, struct pe_info *out);
 
+/* Map a PE32+'s sections into an in-memory image and return the number of
+ * sections mapped, or -1 if the file is not a valid PE32+. No imports,
+ * relocations or execution are performed. */
+int pe_map_sections(const uint8_t *data, unsigned len);
+
 /* Human names for the two numeric fields a report should not print raw.
  * NULL means "no name this table knows"; the caller prints the number. */
 const char *pe_machine_name(unsigned machine);

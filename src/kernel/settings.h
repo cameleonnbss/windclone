@@ -10,6 +10,7 @@
 #define WINDCLONE_SETTINGS_H
 
 void settings_draw(int x, int y, int w, int h);
+void settings_load(void);
 int  settings_click(int x, int y, int w, int h, int mx, int my);
 
 /* Open a page from outside (the start menu's gear, the quick settings panel).

@@ -931,6 +931,7 @@ uint64_t shell_input_read(void *dst, uint64_t len)
 static void run_line(char *line, int len, const char *origin);
 static int do_type(const char *line);
 static void cmd_file(int argc, const char *const *argv);
+static void cmd_pemap(int argc, const char *const *argv);
 static int shell_path(const char *in, char *out, int cap);
 static int shell_is_dir(const char *path);
 static int is_word(const char *line, const char *kw);
@@ -2534,6 +2535,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_taskkill(argc, argv);
     else if (ci_equal(argv[0], "file"))
         cmd_file(argc, argv);
+    else if (ci_equal(argv[0], "pemap"))
+        cmd_pemap(argc, argv);
     else if (ci_equal(argv[0], "disk")) {
         if (disk_present()) put_line("disk: present");
         else put_line("disk: absent");
@@ -5127,6 +5130,54 @@ static void cmd_file(int argc, const char *const *argv)
     put_line(row);
     shell_set_errorlevel(0);
 }
+static void cmd_pemap(int argc, const char *const *argv)
+{
+    const char *path;
+    int64_t fd;
+    int have = 0;
+
+    if (argc < 2) {
+        put_line("PEMAP ATTEND UN CHEMIN");
+        serial_write("shell: pemap refused - want a path\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    path = argv[1];
+    fd = vfs_open(path);
+    if (fd < 0) {
+        put_line("FICHIER INTROUVABLE");
+        serial_write("shell: pemap no such file ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    while (have < FILE_MAX) {
+        int64_t got = vfs_read((int)fd, file_buf + have,
+                               (uint64_t)(FILE_MAX - have));
+        if (got <= 0)
+            break;
+        have += (int)got;
+    }
+    vfs_close((int)fd);
+
+    int nsec = pe_map_sections(file_buf, (unsigned)have);
+    if (nsec < 0) {
+        put_line("PE INVALIDE");
+        serial_write("pe: invalid ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    serial_write("pe: mapped sections=");
+    serial_write_dec((uint64_t)nsec);
+    serial_write(" file=");
+    serial_write(path);
+    serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
 
 /* cmd's IF: the branch the release before's %ERRORLEVEL% exists for. Three
  * conditions, read in the order cmd reads them, and each is one a copied script
@@ -6871,6 +6922,10 @@ void shell_init(void)
             }
         }
     }
+    serial_write("shell: user ");
+    serial_write(shell_user);
+    serial_write("\n");
+
     /* CWD par defaut: C:\Users\<nom> */
     int ci = 0;
     const char *pre = "Users/";

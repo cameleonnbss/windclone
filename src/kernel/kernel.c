@@ -41,6 +41,7 @@
 #include "proc.h"
 #include "gfx.h"
 #include "desktop.h"
+#include "settings.h"
 #include "mouse.h"
 #include "shell.h"
 #include "string.h"
@@ -523,6 +524,7 @@ void kmain(void)
         serial_write("step: vfs ok\n");
         disk_init();
         desktop_account_load();
+        settings_load();
     } else {
         serial_write("initrd: no tar module found - ISO built without "
                      "build/initrd.tar?\n");
