@@ -49,7 +49,7 @@ jobs:
       - name: Report smoke test failure
         if: failure()
         run: |
-          msg=$(grep -a '^FAIL:' /tmp/windclone-smoke.log | tr '\n' '; ')
+          msg=$(tail -20 /tmp/wc-browser.out | tr '\n' ' ')
           echo "::error title=Smoke test failure::${msg:-see the smoke test log}"
           tail -50 /tmp/windclone-smoke.log
 
