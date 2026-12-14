@@ -65,6 +65,7 @@ enum {
     WC_SYS_WIN,          /* Windows key released: toggle the start menu  */
     WC_SYS_WALLPAPER,    /* Ctrl+Alt+W: cycle the desktop background     */
     WC_SYS_DESKTOP,      /* Win+D: hide every window, or bring them back */
+    WC_SYS_EXPLORER,     /* Win+E: open File Explorer                    */
     WC_SYS_SNAP_LEFT,    /* Win+Left: tile the focused window on the left  */
     WC_SYS_SNAP_RIGHT,   /* Win+Right: tile it on the right               */
     WC_SYS_SNAP_UP,      /* Win+Up: maximise it                           */

@@ -2395,6 +2395,11 @@ void desktop_key(int ev)
         toggle_show_desktop();
         break;
 
+    case WC_SYS_EXPLORER:
+        serial_write("wm: shortcut Win+E\n");
+        explorer_open_at("docs");
+        break;
+
     case WC_SYS_SNAP_LEFT:
     case WC_SYS_SNAP_RIGHT:
     case WC_SYS_SNAP_UP:

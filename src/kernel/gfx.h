@@ -26,6 +26,7 @@ int  gfx_width(void);
 int  gfx_height(void);
 
 uint32_t gfx_rgb(uint8_t r, uint8_t g, uint8_t b);
+uint32_t gfx_read_pixel(int x, int y);
 
 void gfx_pixel(int x, int y, uint32_t rgb);
 void gfx_fill(int x, int y, int w, int h, uint32_t rgb);

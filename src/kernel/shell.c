@@ -2556,6 +2556,11 @@ static void run_line(char *line, int len, const char *origin)
         desktop_open_paint();
         put_line("paint: opened");
     }
+    else if (ci_equal(argv[0], "snip") || ci_equal(argv[0], "snipping")) {
+        extern void snip_capture(void);
+        snip_capture();
+        put_line("snip: captured");
+    }
     else if (ci_equal(argv[0], "taskmgr") || ci_equal(argv[0], "tasklist")) {
         desktop_open_taskmgr();
         put_line("taskmgr: opened");

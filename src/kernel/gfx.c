@@ -220,6 +220,15 @@ static uint32_t gfx_at(int x, int y)
     return fb[(uint32_t)y * stride_px + (uint32_t)x];
 }
 
+uint32_t gfx_read_pixel(int x, int y)
+{
+    if (fb == NULL || x < 0 || y < 0 || x >= gfx_width() || y >= gfx_height())
+        return 0;
+    if (tgt != NULL)
+        return tgt[(uint32_t)y * (uint32_t)tgt_stride + (uint32_t)x];
+    return fb[(uint32_t)y * stride_px + (uint32_t)x];
+}
+
 void gfx_blend_rect(int x, int y, int w, int h, uint32_t rgb, int alpha)
 {
     if (fb == NULL || w <= 0 || h <= 0)
