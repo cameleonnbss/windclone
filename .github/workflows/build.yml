@@ -43,12 +43,12 @@ jobs:
       - name: Boot + window-manager smoke tests
         run: |
           set -o pipefail
-          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
+          python3 tools/qemu-desktop.py windclone.iso browser 2>&1 | tee /tmp/windclone-smoke.log
 
       - name: Report smoke test failure
         if: failure()
         run: |
-          msg=$(grep -a '^FAIL:' /tmp/windclone-smoke.log | tail -1 || true)
+          msg=$(tail -20 /tmp/windclone-smoke.log | tr '\n' ' ')
           echo "::error title=Smoke test failure::${msg:-see the smoke test log}"
           tail -50 /tmp/windclone-smoke.log
 
