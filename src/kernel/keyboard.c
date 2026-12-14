@@ -554,6 +554,10 @@ static void keyboard_decode(uint8_t sc)
         win_chord = 1;
         return;
     }
+    if (base == 0x12) {
+        serial_write("kbd: e make win_down=");
+        serial_write(win_down ? "1\n" : "0\n");
+    }
     /* Win+E opens File Explorer. */
     if (base == 0x12 && win_down) {
         sys_push(WC_SYS_EXPLORER);
