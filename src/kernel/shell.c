@@ -2551,6 +2551,14 @@ static void run_line(char *line, int len, const char *origin)
     else if (ci_equal(argv[0], "fat")) {
         fat16_print();
     }
+    else if (ci_equal(argv[0], "fattest")) {
+        const char *msg = "hello from fattest\n";
+        if (fat16_write_file("TEST.TXT", msg, 20) == 0)
+            put_line("FATTEST: OK");
+        else
+            put_line("FATTEST: FAIL");
+        fat16_print();
+    }
     else if (ci_equal(argv[0], "formatdisk") || ci_equal(argv[0], "install")) {
         disk_format();
         put_line("install: complete");

@@ -145,3 +145,210 @@ void fat16_print(void)
     }
     serial_write("fat: done\\n");
 }
+/* --- write support ----------------------------------------------------- */
+
+static uint32_t cluster_size_bytes2(void)
+{
+    return (uint32_t)bytes_per_sector * sec_per_cluster;
+}
+
+static uint32_t max_clusters2(void)
+{
+    return (sec_per_fat * 512) / 2;
+}
+
+static int read_fat2(uint8_t *buf)
+{
+    return ata_read(fat_lba, sec_per_fat, buf);
+}
+
+static int write_fat2(uint8_t *buf)
+{
+    if (ata_write(fat_lba, sec_per_fat, buf) != 0) return -1;
+    if (num_fats > 1)
+        if (ata_write(fat_lba + sec_per_fat, sec_per_fat, buf) != 0) return -1;
+    return 0;
+}
+
+static uint16_t fat_entry2(uint8_t *buf, uint32_t c)
+{
+    uint32_t off = c * 2;
+    return buf[off] | (buf[off+1] << 8);
+}
+
+static void fat_set2(uint8_t *buf, uint32_t c, uint16_t v)
+{
+    uint32_t off = c * 2;
+    buf[off] = v & 0xFF;
+    buf[off+1] = (v >> 8) & 0xFF;
+}
+
+static int find_free_cluster2(uint8_t *buf)
+{
+    uint32_t mc = max_clusters2();
+    for (uint32_t c = 2; c < mc; c++) {
+        if (fat_entry2(buf, c) == 0x0000) return (int)c;
+    }
+    return -1;
+}
+
+static void format_name83_2(const char *in, uint8_t *out)
+{
+    for (int i = 0; i < 11; i++) out[i] = ' ';
+    int dot = -1;
+    int len = 0;
+    while (in[len]) len++;
+    for (int i = 0; i < len; i++) if (in[i] == '.') dot = i;
+    int nlen = (dot >= 0) ? dot : len;
+    if (nlen > 8) nlen = 8;
+    for (int i = 0; i < nlen; i++) out[i] = (uint8_t)in[i];
+    if (dot >= 0) {
+        int elen = len - dot - 1;
+        if (elen > 3) elen = 3;
+        for (int i = 0; i < elen; i++) out[8 + i] = (uint8_t)in[dot + 1 + i];
+    }
+    for (int i = 0; i < 11; i++)
+        if (out[i] >= 'a' && out[i] <= 'z') out[i] -= 32;
+}
+
+int fat16_write_file(const char *name, const void *data, uint32_t size)
+{
+    if (!present) return -1;
+    uint32_t cs = cluster_size_bytes2();
+    static uint8_t fatbuf[131072];
+    if (read_fat2(fatbuf) != 0) return -1;
+
+    uint32_t nclus = (size == 0) ? 0 : (size + cs - 1) / cs;
+    uint32_t chain[64];
+    for (uint32_t i = 0; i < nclus; i++) {
+        int c = find_free_cluster2(fatbuf);
+        if (c < 0) return -1;
+        chain[i] = (uint32_t)c;
+        fat_set2(fatbuf, c, 0xFFFF);
+    }
+    for (uint32_t i = 0; i + 1 < nclus; i++)
+        fat_set2(fatbuf, chain[i], (uint16_t)chain[i+1]);
+    if (nclus > 0)
+        fat_set2(fatbuf, chain[nclus-1], 0xFFFF);
+
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t remaining = size;
+    for (uint32_t i = 0; i < nclus; i++) {
+        static uint8_t cbuf[8192];
+        uint32_t towrite = remaining > cs ? cs : remaining;
+        for (uint32_t j = 0; j < cs; j++) {
+            if (j < towrite) cbuf[j] = p[j];
+            else cbuf[j] = 0;
+        }
+        p += towrite;
+        if (remaining >= towrite) remaining -= towrite;
+        else remaining = 0;
+        uint32_t lba = data_lba + (chain[i] - 2) * sec_per_cluster;
+        if (ata_write(lba, sec_per_cluster, cbuf) != 0) return -1;
+    }
+
+    if (write_fat2(fatbuf) != 0) return -1;
+
+    uint32_t root_sectors = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+    static uint8_t rbuf[512 * 32];
+    if (root_sectors * 512 > sizeof rbuf) return -1;
+    if (ata_read(root_lba, root_sectors, rbuf) != 0) return -1;
+    int slot = -1;
+    for (uint32_t i = 0; i < root_entries; i++) {
+        if (rbuf[i*32] == 0 || rbuf[i*32] == 0xE5) { slot = (int)i; break; }
+    }
+    if (slot < 0) return -1;
+    uint8_t *e = rbuf + slot * 32;
+    for (int i = 0; i < 32; i++) e[i] = 0;
+    uint8_t nm[11];
+    format_name83_2(name, nm);
+    for (int i = 0; i < 11; i++) e[i] = nm[i];
+    e[11] = 0x20;
+    uint16_t first = nclus > 0 ? (uint16_t)chain[0] : 0;
+    e[26] = first & 0xFF;
+    e[27] = (first >> 8) & 0xFF;
+    for (int i = 0; i < 4; i++) e[28 + i] = (size >> (i*8)) & 0xFF;
+
+    if (ata_write(root_lba, root_sectors, rbuf) != 0) return -1;
+    serial_write("fat: wrote ");
+    serial_write(name);
+    serial_write("\n");
+    return 0;
+}
+
+int fat16_delete(const char *name)
+{
+    if (!present) return -1;
+    uint8_t name83[11];
+    format_name83_2(name, name83);
+    uint32_t root_sectors = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+    static uint8_t rbuf[512 * 32];
+    if (root_sectors * 512 > sizeof rbuf) return -1;
+    if (ata_read(root_lba, root_sectors, rbuf) != 0) return -1;
+    static uint8_t fatbuf[131072];
+    if (read_fat2(fatbuf) != 0) return -1;
+
+    for (uint32_t i = 0; i < root_entries; i++) {
+        uint8_t *e = rbuf + i * 32;
+        if (e[0] == 0) break;
+        if (e[0] == 0xE5) continue;
+        if (e[11] == 0x0F) continue;
+        int match = 1;
+        for (int j = 0; j < 11; j++) if (e[j] != name83[j]) { match = 0; break; }
+        if (!match) continue;
+        uint16_t cl = e[26] | (e[27] << 8);
+        while (cl >= 2 && cl < 0xFFF8) {
+            uint16_t next = fat_entry2(fatbuf, cl);
+            fat_set2(fatbuf, cl, 0x0000);
+            cl = next;
+        }
+        e[0] = 0xE5;
+        if (write_fat2(fatbuf) != 0) return -1;
+        if (ata_write(root_lba, root_sectors, rbuf) != 0) return -1;
+        serial_write("fat: deleted ");
+        serial_write(name);
+        serial_write("\n");
+        return 0;
+    }
+    return -1;
+}
+
+int fat16_mkdir(const char *name)
+{
+    if (!present) return -1;
+    uint32_t cs = cluster_size_bytes2();
+    static uint8_t fatbuf[131072];
+    if (read_fat2(fatbuf) != 0) return -1;
+    int c = find_free_cluster2(fatbuf);
+    if (c < 0) return -1;
+    fat_set2(fatbuf, (uint32_t)c, 0xFFFF);
+    if (write_fat2(fatbuf) != 0) return -1;
+    static uint8_t zbuf[8192];
+    for (uint32_t i = 0; i < cs; i++) zbuf[i] = 0;
+    uint32_t lba = data_lba + ((uint32_t)c - 2) * sec_per_cluster;
+    if (ata_write(lba, sec_per_cluster, zbuf) != 0) return -1;
+
+    uint32_t root_sectors = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+    static uint8_t rbuf[512 * 32];
+    if (root_sectors * 512 > sizeof rbuf) return -1;
+    if (ata_read(root_lba, root_sectors, rbuf) != 0) return -1;
+    int slot = -1;
+    for (uint32_t i = 0; i < root_entries; i++) {
+        if (rbuf[i*32] == 0 || rbuf[i*32] == 0xE5) { slot = (int)i; break; }
+    }
+    if (slot < 0) return -1;
+    uint8_t *e = rbuf + slot * 32;
+    for (int i = 0; i < 32; i++) e[i] = 0;
+    uint8_t nm[11];
+    format_name83_2(name, nm);
+    for (int i = 0; i < 11; i++) e[i] = nm[i];
+    e[11] = 0x10;
+    uint16_t first = (uint16_t)c;
+    e[26] = first & 0xFF;
+    e[27] = (first >> 8) & 0xFF;
+    if (ata_write(root_lba, root_sectors, rbuf) != 0) return -1;
+    serial_write("fat: mkdir ");
+    serial_write(name);
+    serial_write("\n");
+    return 0;
+}

@@ -19,4 +19,9 @@ void fat16_print(void);
 /* Probe the disk. Call after ata_init(). */
 void fat16_init(void);
 
+/* Write support (FAT16 root directory only). Returns 0 on success. */
+int fat16_write_file(const char *name83, const void *data, uint32_t size);
+int fat16_delete(const char *name83);
+int fat16_mkdir(const char *name83);
+
 #endif
