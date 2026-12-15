@@ -2153,6 +2153,9 @@ int desktop_key_char(int ch)
     if (explorer_typing())
         return explorer_key(ch);
 
+    if (settings_typing())
+        return settings_key(ch);
+
     if (startmenu_is_open()) {
         startmenu_key(ch);
         int action = startmenu_take_action();

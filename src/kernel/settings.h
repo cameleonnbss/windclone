@@ -12,6 +12,8 @@
 void settings_draw(int x, int y, int w, int h);
 void settings_load(void);
 int  settings_click(int x, int y, int w, int h, int mx, int my);
+int  settings_typing(void);
+int  settings_key(int ch);
 
 /* Open a page from outside (the start menu's gear, the quick settings panel).
  * 0 Système, 1 Personnalisation, 2 Applications, 3 Comptes, 4 Réseau,

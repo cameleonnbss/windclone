@@ -42,6 +42,9 @@ static int setting_anim = 1;
 static int setting_theme = 0;   /* 0 clair, 1 sombre */
 static int setting_size = 0;    /* 0 normal, 1 grand */
 static char setting_name[32] = "Florian";
+static int  name_editing = 0;
+static char name_buf[32];
+static int  name_len = 0;
 
 static const struct {
     const char *label;
@@ -255,10 +258,21 @@ static void page_accounts(int x, int y, int w, int h)
                 "persistant n'est branché : un redémarrage les oublie.", C_MUTED_S);
 
     gfx_text_ui_bold(x, y + 270, "Nom du compte", C_INK_S);
-    gfx_text_ui(x, y + 290, setting_name, C_MUTED_S);
-    gfx_round_rect(x, y + 312, 160, 30, 4, C_ACCENT_S);
-    gfx_text_ui(x + (160 - gfx_text_ui_width("Changer le nom")) / 2, y + 320,
-                "Changer le nom", C_WHITE_S);
+    /* Editable field. */
+    int fx = x, fy = y + 290, fw = w - 40, fh = 26;
+    gfx_round_rect(fx, fy, fw, fh, 4, C_WHITE_S);
+    gfx_round_rect(fx, fy, fw, fh, 4, name_editing ? C_ACCENT_S : C_BORDER_S);
+    const char *shown = name_editing ? name_buf : setting_name;
+    gfx_text_ui(fx + 8, fy + 6, shown, C_INK_S);
+    if (name_editing) {
+        int cxp = fx + 8 + gfx_text_ui_width(shown);
+        gfx_fill(cxp, fy + 4, 1, fh - 8, C_INK_S);
+    }
+    gfx_text_ui(x, y + 322, name_editing ? "Tapez le nom, Entrée pour valider, Échap pour annuler" :
+                                            "Cliquez sur le champ pour modifier", C_MUTED_S);
+    gfx_round_rect(x, y + 348, 160, 30, 4, C_ACCENT_S);
+    gfx_text_ui(x + (160 - gfx_text_ui_width(name_editing ? "Valider" : "Changer le nom")) / 2, y + 356,
+                name_editing ? "Valider" : "Changer le nom", C_WHITE_S);
 }
 
 static void page_network(int x, int y, int w, int h)
@@ -485,6 +499,47 @@ void settings_load(void)
     serial_write("settings: loaded\\n");
 }
 
+int settings_typing(void)
+{
+    return name_editing;
+}
+
+int settings_key(int ch)
+{
+    if (!name_editing) return 0;
+    if (ch == 27) { /* cancel */
+        name_editing = 0;
+        serial_write("settings: name edit cancelled\n");
+        return 1;
+    }
+    if (ch == '\n' || ch == '\r') {
+        if (name_len > 0) {
+            int i = 0;
+            while (i < name_len && i < 31) { setting_name[i] = name_buf[i]; i++; }
+            setting_name[i] = '\0';
+        }
+        name_editing = 0;
+        settings_save();
+        serial_write("settings: account name ");
+        serial_write(setting_name);
+        serial_write("\n");
+        return 1;
+    }
+    if (ch == '\b') {
+        if (name_len > 0) {
+            name_len--;
+            name_buf[name_len] = '\0';
+        }
+        return 1;
+    }
+    if (ch >= 32 && ch < 127 && name_len < 31) {
+        name_buf[name_len++] = (char)ch;
+        name_buf[name_len] = '\0';
+        return 1;
+    }
+    return 1;
+}
+
 void settings_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -575,21 +630,39 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     }
 
     if (page == 3) {
-        int by = y + 24 + 312;
+        int fx = cx, fy = y + 24 + 290, fw = cw - 40, fh = 26;
+        if (mx >= fx && mx < fx + fw && my >= fy && my < fy + fh) {
+            /* Enter edit mode. */
+            name_editing = 1;
+            name_len = 0;
+            int i = 0;
+            while (setting_name[i] && i < 31) { name_buf[i] = setting_name[i]; i++; }
+            name_buf[i] = '\0';
+            name_len = i;
+            serial_write("settings: editing account name\n");
+            return 1;
+        }
+        int by = y + 24 + 348;
         if (mx >= cx && mx <= cx + 160 && my >= by && my <= by + 30) {
-            if (strcmp(setting_name, "Florian") == 0) {
-                int i = 0; const char *t = "Test";
-                while (t[i] && i < 31) { setting_name[i] = t[i]; i++; }
-                setting_name[i] = '\0';
+            if (name_editing) {
+                if (name_len > 0) {
+                    int i = 0;
+                    while (i < name_len && i < 31) { setting_name[i] = name_buf[i]; i++; }
+                    setting_name[i] = '\0';
+                }
+                name_editing = 0;
+                settings_save();
+                serial_write("settings: account name ");
+                serial_write(setting_name);
+                serial_write("\n");
             } else {
-                int i = 0; const char *t = "Florian";
-                while (t[i] && i < 31) { setting_name[i] = t[i]; i++; }
-                setting_name[i] = '\0';
+                name_editing = 1;
+                name_len = 0;
+                int i = 0;
+                while (setting_name[i] && i < 31) { name_buf[i] = setting_name[i]; i++; }
+                name_buf[i] = '\0';
+                name_len = i;
             }
-            settings_save();
-            serial_write("settings: account name ");
-            serial_write(setting_name);
-            serial_write("\n");
             return 1;
         }
     }

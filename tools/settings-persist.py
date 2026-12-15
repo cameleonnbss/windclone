@@ -186,8 +186,14 @@ def main():
     # accounts nav (index 3)
     m.click(205, 330)
     wait_serial(LOG1, r"wm: settings page 3", 30)
-    # change name button
-    m.click(427, 439)
+    # click the name field to edit
+    m.click(595, 413)
+    wait_serial(LOG1, r"settings: editing account name", 30)
+    # clear and type Test
+    for _ in range(8):
+        m.key("backspace")
+    m.type_text("Test")
+    m.key("ret")
     wait_serial(LOG1, r"settings: saved", 30)
     wait_serial(LOG1, r"settings: account name Test", 30)
     shutdown(m, W, H, LOG1)
