@@ -2051,6 +2051,12 @@ static void draw_ctx(void)
 static int notif_open;
 static int notif_count;
 static char notif_title[NOTIF_MAX][32];
+
+/* toast */
+static int toast_open;
+static char toast_title[32];
+static char toast_text[64];
+static uint64_t toast_until;
 static char notif_text[NOTIF_MAX][64];
 
 static void notif_push(const char *t, const char *x)
@@ -2072,6 +2078,16 @@ static void notif_push(const char *t, const char *x)
     while (x && x[j] && j < 63) { notif_text[0][j] = x[j]; j++; }
     notif_text[0][j] = '\0';
     painted_once = 0;
+
+    /* toast */
+    toast_open = 1;
+    int k = 0;
+    while (t && t[k] && k < 31) { toast_title[k] = t[k]; k++; }
+    toast_title[k] = '\0';
+    k = 0;
+    while (x && x[k] && k < 63) { toast_text[k] = x[k]; k++; }
+    toast_text[k] = '\0';
+    toast_until = timer_ticks() + 400;
 }
 
 static void notif_clear(void)
@@ -2281,6 +2297,11 @@ int desktop_key_char(int ch)
     }
     if (notif_open && ch == 27) {
         notif_close();
+        return 1;
+    }
+    if (toast_open && ch == 27) {
+        toast_open = 0;
+        painted_once = 0;
         return 1;
     }
     if (sw_open && ch == 27) {
@@ -3008,6 +3029,21 @@ static void handle_press(int mx, int my, int W, int H)
         else
             ctx_close();
         return;
+    }
+
+    /* Toast pop-up owns the press while visible. */
+    if (toast_open) {
+        int tw = 260, th = 56;
+        int tx = W - tw - 8;
+        int ty = H - TASKBAR_H - th - 8;
+        if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+            toast_open = 0;
+            notif_open = 1;
+            painted_once = 0;
+            return;
+        }
+        toast_open = 0;
+        painted_once = 0;
     }
 
     /* The notification panel owns the press while open. */
@@ -4156,6 +4192,19 @@ void desktop_frame(void)
             int by = y + h - 28;
             gfx_round_rect(x + NOTIF_W - 110, by, 98, 22, 6, C_HOVER);
             gfx_text_ui(x + NOTIF_W - 100, by + 4, "Tout effacer", C_INK);
+        }
+    }
+    if (toast_open) {
+        if (timer_ticks() >= toast_until) {
+            toast_open = 0;
+        } else {
+            int tw = 260, th = 56;
+            int tx = W - tw - 8;
+            int ty = H - TASKBAR_H - th - 8;
+            gfx_round_rect(tx, ty, tw, th, 8, C_WHITE);
+            gfx_frame(tx, ty, tw, th, C_CHROME_EDGE);
+            gfx_text_ui_bold(tx + 10, ty + 6, toast_title, C_INK);
+            gfx_text_ui(tx + 10, ty + 26, toast_text, C_MUTED);
         }
     }
     if (login_active) {
