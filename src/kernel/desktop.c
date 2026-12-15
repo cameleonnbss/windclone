@@ -3375,6 +3375,7 @@ static void handle_press(int mx, int my, int W, int H)
             sel_icon = i;
             last_icon_idx = i;
             last_icon_click = now;
+            klog("wm: icon selected %s", icons[i].label);
         }
         painted_once = 0;
         return;
