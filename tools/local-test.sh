@@ -900,7 +900,7 @@ echo '==> persistence: file survives a reboot on the same disk'
 rm -f /tmp/wc-persist-disk.img /tmp/wc-persist1.log /tmp/wc-persist1mon /tmp/wc-persist2.log /tmp/wc-persist2mon
 truncate -s 64M /tmp/wc-persist-disk.img
 timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
-    -cdrom windclone.iso -drive file=/tmp/wc-persist-disk.img,format=raw \
+    -cdrom windclone.iso -drive file=/tmp/wc-persist-disk.img,format=raw,cache=none \
     -m 512 -display none -no-reboot \
     -device e1000,netdev=n0 -netdev user,id=n0 \
     -serial file:/tmp/wc-persist1.log \
@@ -980,7 +980,7 @@ grep -aqF "persist: saved" /tmp/wc-persist1.log \
     || fail "persistence: disk_save did not run on shutdown"
 # boot 2 on the same disk
 timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
-    -cdrom windclone.iso -drive file=/tmp/wc-persist-disk.img,format=raw \
+    -cdrom windclone.iso -drive file=/tmp/wc-persist-disk.img,format=raw,cache=none \
     -m 512 -display none -no-reboot \
     -device e1000,netdev=n0 -netdev user,id=n0 \
     -serial file:/tmp/wc-persist2.log \
