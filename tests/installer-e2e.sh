@@ -266,7 +266,7 @@ while b'(qemu)' not in r:
     r+=c
 for k in ['t','a','s','k','m','g','r']:
     send(k)
-send('ret'); time.sleep(2)
+send('ret'); time.sleep(5)
 # real arrow keys: down then up, proving selection changes
 send('down'); time.sleep(0.5)
 send('up'); time.sleep(0.5)
