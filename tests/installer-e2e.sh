@@ -236,7 +236,7 @@ sleep 2
 send_keys "$MON4" s e c r e t ret
 poll_for "$LOG4" "wm: login session" "$TIMEOUT" || fail "login 4"
 sleep 2
-send_keys "$MON4" h o l d ret
+send_keys "$MON4" h o l d spc 5 0 0 ret
 poll_for "$LOG4" "proc: spawned /bin/hold" "$TIMEOUT" || fail "hold did not start"
 python3 - "$MON4" <<'PYEOF'
 import socket, time
