@@ -1224,6 +1224,9 @@ static const struct {
     { 268, "Corbeille",   WIN_TRASH,    0 },
 };
 static int icon_removed[4];
+static int sel_icon = -1;
+static int last_icon_idx = -1;
+static uint64_t last_icon_click;
 
 static void draw_icon(const char *label, int win, int y, int link)
 {
@@ -2311,6 +2314,19 @@ int desktop_key_char(int ch)
         return 1;
     }
 
+    if (sel_icon >= 0 && ch == '\n' && !ctx_open && !notif_open && !startmenu_is_open()) {
+        int i = sel_icon;
+        if (!icon_removed[i]) {
+            struct window *w = &wins[icons[i].win];
+            w->open = 1; w->min = 0; w->anim_min = 0;
+            w->anim_open = anim_clock(); w->paint_slide = ANIM_TRAVEL;
+            raise_window(icons[i].win);
+            klog("wm: %s opened from icon", icons[i].label);
+        }
+        painted_once = 0;
+        return 1;
+    }
+
     if (!run_open)
         return 0;
 
@@ -3337,27 +3353,36 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
-    /* Desktop icons: reopen a window that was closed or minimise it back. */
+    /* Desktop icons: select on single click, launch on double click. */
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
         if (icon_removed[i])
             continue;
         if (mx < ICON_X || mx >= ICON_X + ICON_W ||
             my < icons[i].y || my >= icons[i].y + ICON_H)
             continue;
-        struct window *w = &wins[icons[i].win];
-        w->open = 1;
-        w->min = 0;
-        if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
-            serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
-                                                : "wm: settings opened\n");
-        klog("wm: %s opened from icon", icons[i].label);
-        w->anim_min = 0;
-        w->anim_open = anim_clock();
-        w->paint_slide = ANIM_TRAVEL;
-        raise_window(icons[i].win);
-        klog("wm: window opened from icon");
+        uint64_t now = timer_ticks();
+        if (sel_icon == i && (now - last_icon_click) < 40) {
+            struct window *w = &wins[icons[i].win];
+            w->open = 1;
+            w->min = 0;
+            w->anim_min = 0;
+            w->anim_open = anim_clock();
+            w->paint_slide = ANIM_TRAVEL;
+            raise_window(icons[i].win);
+            klog("wm: %s opened from icon", icons[i].label);
+            last_icon_idx = -1;
+        } else {
+            sel_icon = i;
+            last_icon_idx = i;
+            last_icon_click = now;
+        }
+        painted_once = 0;
         return;
     }
+    /* click on empty desktop deselects */
+    if (my < H - TASKBAR_H)
+        sel_icon = -1;
+    painted_once = 0;
 }
 
 /* --- frame ------------------------------------------------------------- */
@@ -4129,9 +4154,15 @@ void desktop_frame(void)
      * for a full repaint, and it recomputes the scene *over* wherever the cursor
      * used to be, so no trail survives. */
     draw_wallpaper(W, H, phase);
-    for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++)
-        if (!icon_removed[i])
-            draw_icon(icons[i].label, icons[i].win, icons[i].y, icons[i].link);
+    for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
+        if (icon_removed[i])
+            continue;
+        if (sel_icon == i) {
+            gfx_fill(ICON_X - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4));
+            gfx_blend_rect(ICON_X - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4), 80);
+        }
+        draw_icon(icons[i].label, icons[i].win, icons[i].y, icons[i].link);
+    }
 
     /* The snap ghost goes under the dragged window, so it reads as a place the
      * window would fill rather than as a tint on top of it. */
