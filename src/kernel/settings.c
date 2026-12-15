@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "desktop.h"
+#include "disk.h"
 #include "gfx.h"
 #include "icons.h"
 #include "log.h"
@@ -427,6 +428,7 @@ static void settings_save(void)
     vfs_close(fd);
     vfs_remove("/settings.ini");
     vfs_rename("/settings.tmp", "/settings.ini");
+    disk_save();
     serial_write("settings: saved\\n");
 }
 
