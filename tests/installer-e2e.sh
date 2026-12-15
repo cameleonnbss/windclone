@@ -241,7 +241,7 @@ poll_for "$LOG4" "proc: spawned /bin/hold" "$TIMEOUT" || fail "hold did not star
 python3 - "$MON4" <<'PYEOF'
 import socket, time
 mon="/tmp/wc-e2e-4.mon"
-s=socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(mon); time.sleep(0.2); s.recv(4096)
+s=socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(mon); time.sleep(0.1); s.recv(4096)
 def send(k):
     s.sendall(('sendkey %s\n'%k).encode())
     r=b''
@@ -258,7 +258,7 @@ def qcmd(cmd):
         if not c: break
         r+=c
     time.sleep(0.3)
-s.sendall(b'sendkey meta_l-r\n'); time.sleep(1)
+s.sendall(b'sendkey meta_l-r\n'); time.sleep(0.2)
 r=b''
 while b'(qemu)' not in r:
     c=s.recv(4096)
