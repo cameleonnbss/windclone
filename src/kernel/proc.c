@@ -1460,5 +1460,16 @@ int proc_kill_from_kernel(int pid)
     proc_free_space(v);
     proc_adopt_children(t);
     wake_parent(t, -SIGKILL);
+    /* If no parent was waiting, the slot stays EXITED; retire it now so
+     * callers like taskmgr see the process gone. */
+    if (table[t].state == PROC_EXITED) {
+        table[t].state = PROC_FREE;
+        table[t].parent = 0;
+        table[t].exit_code = 0;
+        table[t].wait_out = 0;
+        table[t].wake_pending = 0;
+        table[t].wake_code = 0;
+        table[t].name[0] = '\0';
+    }
     return 0;
 }
