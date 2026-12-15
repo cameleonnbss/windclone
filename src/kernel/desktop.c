@@ -2281,6 +2281,12 @@ int desktop_key_char(int ch)
         notif_close();
         return 1;
     }
+    if (sw_open && ch == 27) {
+        sw_open = 0;
+        painted_once = 0;
+        serial_write("wm: switcher cancelled\n");
+        return 1;
+    }
 
     if (!run_open)
         return 0;
