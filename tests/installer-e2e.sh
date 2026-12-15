@@ -303,6 +303,7 @@ send('esc'); time.sleep(1)
 s.close()
 PYEOF
 poll_for "$LOG4" "taskmgr: opened" "$TIMEOUT" || fail "taskmgr open"
+echo "    diag: $(grep -ao 'taskmgr: listed [0-9]* tasks' "$LOG4" | sort -u | tr '\n' ' ')"
 grep -aqF "taskmgr: listed 2 tasks" "$LOG4" || fail "taskmgr listed 2"
 grep -aqF "taskmgr: selected 1" "$LOG4" || fail "taskmgr arrow down did not move selection"
 grep -aqF "taskmgr: selected 0" "$LOG4" || fail "taskmgr arrow up did not move selection"
