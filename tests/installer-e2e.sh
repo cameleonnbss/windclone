@@ -266,7 +266,17 @@ while b'(qemu)' not in r:
     r+=c
 for k in ['t','a','s','k','m','g','r']:
     send(k)
-send('ret'); time.sleep(5)
+send('ret')
+# wait for taskmgr to open with hold still alive
+import os
+for _ in range(50):
+    try:
+        if b'taskmgr: listed 2 tasks' in open('/tmp/wc-e2e-4.log','rb').read():
+            break
+    except OSError:
+        pass
+    time.sleep(0.1)
+time.sleep(0.3)
 # real arrow keys: down then up, proving selection changes
 send('down'); time.sleep(0.5)
 send('up'); time.sleep(0.5)
