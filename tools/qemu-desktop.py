@@ -1045,7 +1045,14 @@ def scenario_actions(sc, mon, W, H):
         mon.click(*title_button((0, 0, W, H - TASKBAR_H), 1))   # restore
     elif sc == "close":
         mon.click(*title_button(status, 2))                     # close status
-        mon.click(ICON_X + ICON_W // 2, 28 + 30)                # ORDINATEUR icon
+        mon.double_click(ICON_X + ICON_W // 2, 28 + 30)                # ORDINATEUR icon
+
+    elif sc == "iconsel":
+        # Single click selects the icon without opening it; double click opens.
+        mon.click(ICON_X + ICON_W // 2, 28 + 30)                # select only
+        time.sleep(0.3)
+        mon.double_click(ICON_X + ICON_W // 2, 28 + 30)          # open
+        wait_serial(r"wm: window opened from icon")
     elif sc == "runbox":
         # v0.1.73: the four gestures that make the desktop feel like the one
         # it copies. Win+R opens a box the *desktop* owns; the command it
@@ -1075,7 +1082,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "deleteoui":
         # Recycle a file so the bin is non-empty, then open the Corbeille and
         # delete it permanently: OUI confirms, 'non' cancels.
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer
         wait_serial(r"wm: explorer opened")
         mon.click(400, 215)                            # row 0: commandes.txt
         wait_serial(r"wm: explorer select commandes.txt")
@@ -1204,7 +1211,7 @@ def scenario_actions(sc, mon, W, H):
         # the same serial log the rest of the desktop uses - so "the Explorer
         # lists real files" and "the wallpaper really switched" are claims the
         # kernel made, not pixels a screenshot happened to catch.
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)      # EXPLORATEUR icon
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # EXPLORATEUR icon
         wait_serial(r"wm: explorer opened")
 
         # DOCS is the live tab, and the first row comes from the VFS; opening
@@ -1214,7 +1221,7 @@ def scenario_actions(sc, mon, W, H):
         mon.double_click(400, 215)
         wait_serial(r"wm: explorer exec (view|note) /docs/")
 
-        mon.click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES icon
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES icon
         wait_serial(r"wm: settings opened")
 
         # Wallpaper tile 2, accent dot 3, animations off. Three different
@@ -1238,10 +1245,10 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-ui-wall.png")
         mon.qmp.chord("meta_l-d")
         wait_serial(r"wm: windows restored")
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.shot("/tmp/wc-ui-explorer.png")
-        mon.click(ICON_X + ICON_W // 2, 188 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
         wait_serial(r"wm: settings opened")
         mon.shot("/tmp/wc-ui-settings.png")
         mon.click(*start_button())
@@ -1270,7 +1277,7 @@ def scenario_actions(sc, mon, W, H):
         mon.qmp.chord("meta_l-d")
         wait_serial(r"wm: windows restored")
 
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.shot("/tmp/wc-ui-explorer.png")
         mon.click(177, 118)
@@ -1289,7 +1296,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(400, 215)
         mon.shot("/tmp/wc-ui-fileops.png")
 
-        mon.click(ICON_X + ICON_W // 2, 188 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
         wait_serial(r"wm: settings opened")
         mon.shot("/tmp/wc-ui-settings.png")
 
@@ -1353,7 +1360,7 @@ def scenario_actions(sc, mon, W, H):
         # it, cut that copy back out, paste it beside the original, delete the
         # copy, rename the folder, delete the empty folder. Each step is a real
         # PS/2 click or key, and each assertion is the kernel's own log row.
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer desktop icon
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer desktop icon
         wait_serial(r"wm: explorer opened")
 
         mon.click(177, 118)                            # Nouveau dossier
@@ -1416,7 +1423,7 @@ def scenario_actions(sc, mon, W, H):
             mon.type_text("copy /docs/commandes.txt /tmp/gros/sous/%s.txt\n" % name)
             wait_serial(r"copy: wrote \d+ bytes to /tmp/gros/sous/%s\.txt" % name)
 
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
 
         # The address bar is a text field now. A Windows path goes in and the
@@ -1468,7 +1475,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer address refused nope")
 
     elif sc == "navbrowse":
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.click(400, 160)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
@@ -1487,7 +1494,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer address tmp")
 
     elif sc == "navback":
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.click(400, 160)
         mon.type_text("C:/Utilisateurs/Utilisateur/Documents")
@@ -1503,7 +1510,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer address tmp")
 
     elif sc == "navdetails":
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.click(330, 190)
         wait_serial(r"wm: explorer sort name (asc|desc)")
@@ -1511,7 +1518,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer sort name (desc|asc)")
 
     elif sc == "ctxcopy":
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.right_click(400, 215)
         wait_serial(r"wm: explorer context menu")
@@ -1525,7 +1532,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer paste ")
 
     elif sc == "ctxrename":
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.right_click(400, 215)
         wait_serial(r"wm: explorer context menu")
@@ -1536,7 +1543,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer rename ")
 
     elif sc == "ctxdelete":
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.right_click(400, 215)
         wait_serial(r"wm: explorer context menu")
@@ -6393,7 +6400,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"shell: cd .*docs")
 
     elif sc == "batrun":
-        mon.click(ICON_X + ICON_W // 2, 108 + 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.click(140, 230)
         wait_serial(r"wm: explorer tab TMP")
@@ -6435,6 +6442,7 @@ MARKERS = {
     "minimize":  ["wm: window minimised", "wm: window restored from taskbar"],
     "maxmax":    ["wm: window maximised", "wm: window restored"],
     "close":     ["wm: window closed", "wm: window opened from icon"],
+    "iconsel":   ["wm: window opened from icon"],
     "start":     ["wm: start menu opened", "wm: show desktop",
                   "wm: windows restored", "wm: start menu closed"],
     # v0.1.73: Win+R -> calc -> 2+3=5, Alt+F4, and the desktop context menu
