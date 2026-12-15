@@ -2322,6 +2322,7 @@ int desktop_key_char(int ch)
             w->anim_open = anim_clock(); w->paint_slide = ANIM_TRAVEL;
             raise_window(icons[i].win);
             klog("wm: %s opened from icon", icons[i].label);
+            klog("wm: window opened from icon");
         }
         painted_once = 0;
         return 1;
@@ -3370,12 +3371,12 @@ static void handle_press(int mx, int my, int W, int H)
             w->paint_slide = ANIM_TRAVEL;
             raise_window(icons[i].win);
             klog("wm: %s opened from icon", icons[i].label);
+            klog("wm: window opened from icon");
             last_icon_idx = -1;
         } else {
             sel_icon = i;
             last_icon_idx = i;
             last_icon_click = now;
-            klog("wm: icon selected %s", icons[i].label);
         }
         painted_once = 0;
         return;
