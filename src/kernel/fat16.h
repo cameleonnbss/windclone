@@ -29,4 +29,10 @@ int fat16_read_file(const char *name, char *buf, int cap);
 /* Write/replace a root text file. Returns 0 on success. */
 int fat16_write_text(const char *name, const char *text);
 
+/* Subdirectory support. */
+int fat16_list_dir(const char *path);
+int fat16_mkdir_p(const char *path);
+int fat16_write_file_p(const char *path, const void *data, uint32_t size);
+int fat16_delete_p(const char *path);
+
 #endif

@@ -2551,6 +2551,10 @@ static void run_line(char *line, int len, const char *origin)
     else if (ci_equal(argv[0], "fat")) {
         fat16_print();
     }
+    else if (ci_equal(argv[0], "fatls")) {
+        if (argc < 2) fat16_list_dir("/");
+        else fat16_list_dir(argv[1]);
+    }
     else if (ci_equal(argv[0], "fattest")) {
         const char *msg = "hello from fattest\n";
         if (fat16_write_file("TEST.TXT", msg, 20) == 0)

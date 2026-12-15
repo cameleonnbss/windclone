@@ -407,3 +407,446 @@ int fat16_write_text(const char *name, const char *text)
     if (text) while (text[len]) len++;
     return fat16_write_file(name, text ? text : "", len);
 }
+
+/* --- subdirectory support --------------------------------------------- */
+
+static int path_first_cluster(const char *path, uint16_t *out)
+{
+    if (!path || path[0] == '\0' || (path[0] == '/' && path[1] == '\0')) {
+        *out = 0;
+        return 0;
+    }
+    uint16_t cur = 0;
+    const char *p = path;
+    while (*p == '/') p++;
+    while (*p) {
+        char comp[64]; int ci = 0;
+        while (*p && *p != '/') { if (ci < 63) comp[ci++] = *p; p++; }
+        comp[ci] = '\0';
+        if (*p == '/') p++;
+        if (comp[0] == '\0') continue;
+        static uint8_t dbuf[65536];
+        int nbytes = 0;
+        if (cur == 0) {
+            uint32_t rs = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+            nbytes = (int)(rs * 512);
+            if (ata_read(root_lba, rs, dbuf) != 0) return -1;
+        } else {
+            nbytes = read_dir_bytes(cur, dbuf, sizeof dbuf);
+            if (nbytes < 0) return -1;
+        }
+        uint8_t name83[11];
+        format_name83_2(comp, name83);
+        int nentries = nbytes / 32;
+        uint16_t next = 0; int found = 0;
+        for (int i = 0; i < nentries; i++) {
+            uint8_t *e = dbuf + i * 32;
+            if (e[0] == 0) break;
+            if (e[0] == 0xE5) continue;
+            if (e[11] == 0x0F) continue;
+            int match = 1;
+            for (int j = 0; j < 11; j++) if (e[j] != name83[j]) { match = 0; break; }
+            if (!match) continue;
+            if (!(e[11] & 0x10)) return -1;
+            next = e[26] | (e[27] << 8);
+            found = 1;
+            break;
+        }
+        if (!found) return -1;
+        cur = next;
+    }
+    *out = cur;
+    return 0;
+}
+
+static int read_dir_bytes(uint16_t first, uint8_t *buf, int cap)
+{
+    if (first == 0) {
+        uint32_t rs = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+        int bytes = (int)(rs * 512);
+        if (bytes > cap) bytes = cap;
+        if (ata_read(root_lba, rs, buf) != 0) return -1;
+        return bytes;
+    }
+    uint16_t cl = first;
+    int total = 0;
+    static uint8_t fatbuf[131072];
+    if (read_fat2(fatbuf) != 0) return -1;
+    while (cl >= 2 && cl < 0xFFF8 && total < cap) {
+        uint32_t lba = data_lba + ((uint32_t)cl - 2) * sec_per_cluster;
+        uint32_t cs = cluster_size_bytes2();
+        if ((int)(total + cs) > cap) cs = cap - total;
+        if (cs == 0) break;
+        /* read full cluster then trim */
+        static uint8_t tmp[8192];
+        uint32_t full = cluster_size_bytes2();
+        if (ata_read(lba, sec_per_cluster, tmp) != 0) return -1;
+        for (uint32_t j = 0; j < cs; j++) buf[total + j] = tmp[j];
+        total += cs;
+        cl = fat_entry2(fatbuf, cl);
+    }
+    return total;
+}
+
+static int add_dir_entry(uint16_t dir_first, const char *name, uint8_t attr, uint16_t first_cluster, uint32_t size)
+{
+    static uint8_t dbuf[65536];
+    uint32_t rs = 0;
+    int nbytes = 0;
+    if (dir_first == 0) {
+        rs = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+        nbytes = (int)(rs * 512);
+        if (ata_read(root_lba, rs, dbuf) != 0) return -1;
+    } else {
+        nbytes = read_dir_bytes(dir_first, dbuf, sizeof dbuf);
+        if (nbytes < 0) return -1;
+    }
+
+    uint8_t name83[11];
+    format_name83_2(name, name83);
+
+    int slot = -1;
+    int nentries = nbytes / 32;
+    for (int i = 0; i < nentries; i++) {
+        if (dbuf[i * 32] == 0 || dbuf[i * 32] == 0xE5) { slot = i; break; }
+    }
+
+    /* append cluster if needed (subdir only) */
+    if (slot < 0 && dir_first != 0) {
+        static uint8_t fatbuf[131072];
+        if (read_fat2(fatbuf) != 0) return -1;
+        int c = find_free_cluster2(fatbuf);
+        if (c < 0) return -1;
+        /* link */
+        uint16_t last = dir_first;
+        while (1) {
+            uint16_t nxt = fat_entry2(fatbuf, last);
+            if (nxt >= 0xFFF8) break;
+            last = nxt;
+        }
+        fat_set2(fatbuf, last, (uint16_t)c);
+        fat_set2(fatbuf, (uint32_t)c, 0xFFFF);
+        if (write_fat2(fatbuf) != 0) return -1;
+        uint32_t cs = cluster_size_bytes2();
+        static uint8_t zbuf[8192];
+        for (uint32_t i = 0; i < cs; i++) zbuf[i] = 0;
+        uint32_t lba = data_lba + ((uint32_t)c - 2) * sec_per_cluster;
+        if (ata_write(lba, sec_per_cluster, zbuf) != 0) return -1;
+        slot = nentries;
+        nbytes += cs;
+    }
+    if (slot < 0) return -1;
+
+    uint8_t *e = dbuf + slot * 32;
+    for (int i = 0; i < 32; i++) e[i] = 0;
+    for (int i = 0; i < 11; i++) e[i] = name83[i];
+    e[11] = attr;
+    e[26] = first_cluster & 0xFF;
+    e[27] = (first_cluster >> 8) & 0xFF;
+    for (int i = 0; i < 4; i++) e[28 + i] = (size >> (i * 8)) & 0xFF;
+
+    if (dir_first == 0) {
+        if (ata_write(root_lba, rs, dbuf) != 0) return -1;
+    } else {
+        uint16_t cl = dir_first;
+        static uint8_t fatbuf[131072];
+        read_fat2(fatbuf);
+        int off = 0;
+        while (cl >= 2 && cl < 0xFFF8 && off < nbytes) {
+            uint32_t lba = data_lba + ((uint32_t)cl - 2) * sec_per_cluster;
+            uint32_t cs = cluster_size_bytes2();
+            if (ata_write(lba, sec_per_cluster, dbuf + off) != 0) return -1;
+            off += cs;
+            cl = fat_entry2(fatbuf, cl);
+        }
+    }
+    return 0;
+}
+
+int fat16_list_dir(const char *path)
+{
+    uint16_t first;
+    if (path_first_cluster(path, &first) != 0) {
+        serial_write("fatls: not found\n");
+        return -1;
+    }
+    static uint8_t dbuf[65536];
+    int nbytes = read_dir_bytes(first, dbuf, sizeof dbuf);
+    if (nbytes < 0) {
+        serial_write("fatls: read failed\n");
+        return -1;
+    }
+    serial_write("fatls: ");
+    serial_write(path && path[0] ? path : "/");
+    serial_write("\n");
+    int nentries = nbytes / 32;
+    for (int i = 0; i < nentries; i++) {
+        uint8_t *e = dbuf + i * 32;
+        if (e[0] == 0) break;
+        if (e[0] == 0xE5) continue;
+        if (e[11] == 0x0F) continue;
+        /* print name */
+        char name[13]; int ni = 0;
+        for (int j = 0; j < 8; j++) { if (e[j] == ' ') break; name[ni++] = (char)e[j]; }
+        if (e[8] != ' ') {
+            name[ni++] = '.';
+            for (int j = 8; j < 11; j++) { if (e[j] == ' ') break; name[ni++] = (char)e[j]; }
+        }
+        name[ni] = '\0';
+        serial_write("fatls: ");
+        serial_write(name);
+        serial_write(" ");
+        if (e[11] & 0x10) serial_write("<DIR>");
+        else {
+            uint32_t sz = 0;
+            for (int k = 0; k < 4; k++) sz |= ((uint32_t)e[28+k]) << (k*8);
+            char sb[16]; int si = 0;
+            if (sz == 0) sb[si++] = '0';
+            else { char t[16]; int ti = 0; uint32_t v = sz; while (v > 0) { t[ti++] = '0' + (v % 10); v /= 10; } while (ti > 0) sb[si++] = t[--ti]; }
+            sb[si] = '\0';
+            serial_write(sb);
+        }
+        serial_write("\n");
+    }
+    serial_write("fatls: done\n");
+    return 0;
+}
+
+int fat16_mkdir_p(const char *path)
+{
+    if (!present || !path || !path[0]) return -1;
+    /* split into parent + name */
+    char tmp[128]; int ti = 0;
+    int len = 0; while (path[len]) len++;
+    /* find last slash */
+    int lastslash = -1;
+    for (int i = 0; i < len; i++) if (path[i] == '/') lastslash = i;
+    char parent[128]; char name[64];
+    if (lastslash < 0) {
+        parent[0] = '\0'; parent[1] = '\0';
+        /* parent = root represented as "/"? path_first_cluster("") -> root */
+        int ni = 0;
+        for (int i = 0; i < len && ni < 63; i++) name[ni++] = path[i];
+        name[ni] = '\0';
+        parent[0] = '\0';
+    } else {
+        int pi = 0;
+        for (int i = 0; i < lastslash && pi < 127; i++) parent[pi++] = path[i];
+        parent[pi] = '\0';
+        if (parent[0] == '\0') { parent[0] = '/'; parent[1] = '\0'; }
+        int ni = 0;
+        for (int i = lastslash + 1; i < len && ni < 63; i++) name[ni++] = path[i];
+        name[ni] = '\0';
+    }
+    uint16_t pcluster;
+    if (path_first_cluster(parent, &pcluster) != 0) return -1;
+    /* allocate cluster for new dir */
+    static uint8_t fatbuf[131072];
+    if (read_fat2(fatbuf) != 0) return -1;
+    int c = find_free_cluster2(fatbuf);
+    if (c < 0) return -1;
+    fat_set2(fatbuf, (uint32_t)c, 0xFFFF);
+    if (write_fat2(fatbuf) != 0) return -1;
+    uint32_t cs = cluster_size_bytes2();
+    static uint8_t zbuf[8192];
+    for (uint32_t i = 0; i < cs; i++) zbuf[i] = 0;
+    uint32_t lba = data_lba + ((uint32_t)c - 2) * sec_per_cluster;
+    if (ata_write(lba, sec_per_cluster, zbuf) != 0) return -1;
+    /* add . and .. entries */
+    /* write into cluster buffer */
+    static uint8_t cbuf[8192];
+    for (uint32_t i = 0; i < cs; i++) cbuf[i] = 0;
+    /* . entry */
+    for (int i = 0; i < 11; i++) cbuf[i] = ' ';
+    cbuf[0] = '.'; cbuf[11] = 0x10;
+    uint16_t self = (uint16_t)c;
+    cbuf[26] = self & 0xFF; cbuf[27] = (self >> 8) & 0xFF;
+    /* .. entry */
+    uint8_t *e2 = cbuf + 32;
+    for (int i = 0; i < 11; i++) e2[i] = ' ';
+    e2[0] = '.'; e2[1] = '.'; e2[11] = 0x10;
+    uint16_t par = pcluster;
+    e2[26] = par & 0xFF; e2[27] = (par >> 8) & 0xFF;
+    if (ata_write(lba, sec_per_cluster, cbuf) != 0) return -1;
+
+    if (add_dir_entry(pcluster, name, 0x10, (uint16_t)c, 0) != 0) return -1;
+    serial_write("fat: mkdir ");
+    serial_write(path);
+    serial_write("\n");
+    return 0;
+}
+
+int fat16_write_file_p(const char *path, const void *data, uint32_t size)
+{
+    if (!present || !path) return -1;
+    /* split */
+    int len = 0; while (path[len]) len++;
+    int lastslash = -1;
+    for (int i = 0; i < len; i++) if (path[i] == '/') lastslash = i;
+    char parent[128]; char name[64];
+    if (lastslash < 0) {
+        parent[0] = '\0';
+        int ni = 0; for (int i = 0; i < len && ni < 63; i++) name[ni++] = path[i]; name[ni] = '\0';
+    } else {
+        int pi = 0;
+        for (int i = 0; i < lastslash && pi < 127; i++) parent[pi++] = path[i];
+        parent[pi] = '\0';
+        if (parent[0] == '\0') { parent[0] = '/'; parent[1] = '\0'; }
+        int ni = 0;
+        for (int i = lastslash + 1; i < len && ni < 63; i++) name[ni++] = path[i];
+        name[ni] = '\0';
+    }
+    uint16_t pcluster;
+    if (path_first_cluster(parent, &pcluster) != 0) return -1;
+
+    /* delete existing */
+    /* find entry */
+    static uint8_t dbuf[65536];
+    int nbytes = read_dir_bytes(pcluster, dbuf, sizeof dbuf);
+    if (nbytes < 0) return -1;
+    uint8_t name83[11]; format_name83_2(name, name83);
+    int nentries = nbytes / 32;
+    for (int i = 0; i < nentries; i++) {
+        uint8_t *e = dbuf + i * 32;
+        if (e[0] == 0) break;
+        if (e[0] == 0xE5) continue;
+        if (e[11] == 0x0F) continue;
+        int match = 1;
+        for (int j = 0; j < 11; j++) if (e[j] != name83[j]) { match = 0; break; }
+        if (!match) continue;
+        /* free clusters */
+        static uint8_t fatbuf[131072];
+        if (read_fat2(fatbuf) != 0) return -1;
+        uint16_t cl = e[26] | (e[27] << 8);
+        while (cl >= 2 && cl < 0xFFF8) {
+            uint16_t next = fat_entry2(fatbuf, cl);
+            fat_set2(fatbuf, cl, 0x0000);
+            cl = next;
+        }
+        write_fat2(fatbuf);
+        e[0] = 0xE5;
+        /* write back dir */
+        if (pcluster == 0) {
+            uint32_t rs = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+            ata_write(root_lba, rs, dbuf);
+        } else {
+            uint16_t cl2 = pcluster;
+            static uint8_t fatbuf2[131072];
+            read_fat2(fatbuf2);
+            int off = 0;
+            while (cl2 >= 2 && cl2 < 0xFFF8 && off < nbytes) {
+                uint32_t lba = data_lba + ((uint32_t)cl2 - 2) * sec_per_cluster;
+                uint32_t cs = cluster_size_bytes2();
+                ata_write(lba, sec_per_cluster, dbuf + off);
+                off += cs;
+                cl2 = fat_entry2(fatbuf2, cl2);
+            }
+        }
+        break;
+    }
+
+    /* allocate clusters for data */
+    uint32_t cs = cluster_size_bytes2();
+    uint32_t nclus = (size == 0) ? 0 : (size + cs - 1) / cs;
+    static uint8_t fatbuf[131072];
+    if (read_fat2(fatbuf) != 0) return -1;
+    uint32_t chain[64];
+    for (uint32_t i = 0; i < nclus; i++) {
+        int c = find_free_cluster2(fatbuf);
+        if (c < 0) return -1;
+        chain[i] = (uint32_t)c;
+        fat_set2(fatbuf, c, 0xFFFF);
+    }
+    for (uint32_t i = 0; i + 1 < nclus; i++) fat_set2(fatbuf, chain[i], (uint16_t)chain[i+1]);
+    if (nclus > 0) fat_set2(fatbuf, chain[nclus-1], 0xFFFF);
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t remaining = size;
+    for (uint32_t i = 0; i < nclus; i++) {
+        static uint8_t cbuf[8192];
+        uint32_t towrite = remaining > cs ? cs : remaining;
+        for (uint32_t j = 0; j < cs; j++) {
+            if (j < towrite) cbuf[j] = p[j]; else cbuf[j] = 0;
+        }
+        p += towrite;
+        if (remaining >= towrite) remaining -= towrite; else remaining = 0;
+        uint32_t lba = data_lba + (chain[i] - 2) * sec_per_cluster;
+        if (ata_write(lba, sec_per_cluster, cbuf) != 0) return -1;
+    }
+    if (write_fat2(fatbuf) != 0) return -1;
+
+    uint16_t first = nclus > 0 ? (uint16_t)chain[0] : 0;
+    if (add_dir_entry(pcluster, name, 0x20, first, size) != 0) return -1;
+    serial_write("fat: wrote ");
+    serial_write(path);
+    serial_write("\n");
+    return 0;
+}
+
+int fat16_delete_p(const char *path)
+{
+    if (!present || !path) return -1;
+    int len = 0; while (path[len]) len++;
+    int lastslash = -1;
+    for (int i = 0; i < len; i++) if (path[i] == '/') lastslash = i;
+    char parent[128]; char name[64];
+    if (lastslash < 0) {
+        parent[0] = '\0';
+        int ni = 0; for (int i = 0; i < len && ni < 63; i++) name[ni++] = path[i]; name[ni] = '\0';
+    } else {
+        int pi = 0;
+        for (int i = 0; i < lastslash && pi < 127; i++) parent[pi++] = path[i];
+        parent[pi] = '\0';
+        if (parent[0] == '\0') { parent[0] = '/'; parent[1] = '\0'; }
+        int ni = 0;
+        for (int i = lastslash + 1; i < len && ni < 63; i++) name[ni++] = path[i];
+        name[ni] = '\0';
+    }
+    uint16_t pcluster;
+    if (path_first_cluster(parent, &pcluster) != 0) return -1;
+
+    static uint8_t dbuf[65536];
+    int nbytes = read_dir_bytes(pcluster, dbuf, sizeof dbuf);
+    if (nbytes < 0) return -1;
+    uint8_t name83[11]; format_name83_2(name, name83);
+    int nentries = nbytes / 32;
+    for (int i = 0; i < nentries; i++) {
+        uint8_t *e = dbuf + i * 32;
+        if (e[0] == 0) break;
+        if (e[0] == 0xE5) continue;
+        if (e[11] == 0x0F) continue;
+        int match = 1;
+        for (int j = 0; j < 11; j++) if (e[j] != name83[j]) { match = 0; break; }
+        if (!match) continue;
+        static uint8_t fatbuf[131072];
+        if (read_fat2(fatbuf) != 0) return -1;
+        uint16_t cl = e[26] | (e[27] << 8);
+        while (cl >= 2 && cl < 0xFFF8) {
+            uint16_t next = fat_entry2(fatbuf, cl);
+            fat_set2(fatbuf, cl, 0x0000);
+            cl = next;
+        }
+        write_fat2(fatbuf);
+        e[0] = 0xE5;
+        if (pcluster == 0) {
+            uint32_t rs = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+            ata_write(root_lba, rs, dbuf);
+        } else {
+            uint16_t cl2 = pcluster;
+            static uint8_t fatbuf2[131072];
+            read_fat2(fatbuf2);
+            int off = 0;
+            while (cl2 >= 2 && cl2 < 0xFFF8 && off < nbytes) {
+                uint32_t lba = data_lba + ((uint32_t)cl2 - 2) * sec_per_cluster;
+                uint32_t cs = cluster_size_bytes2();
+                ata_write(lba, sec_per_cluster, dbuf + off);
+                off += cs;
+                cl2 = fat_entry2(fatbuf2, cl2);
+            }
+        }
+        serial_write("fat: deleted ");
+        serial_write(path);
+        serial_write("\n");
+        return 0;
+    }
+    return -1;
+}
