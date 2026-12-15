@@ -990,8 +990,30 @@ timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
 P2=$!
 poll_for /tmp/wc-persist2.log "boot: startup demo complete" "$TIMEOUT" \
     || fail "persistence boot 2 never finished its startup demo"
-grep -aqF "persist: loading 1 files" /tmp/wc-persist2.log \
-    || { echo "FAIL: persistence — attendu persist: loading 1 files / obtenu $(grep -ao "persist: loading [0-9]* files" /tmp/wc-persist2.log | tail -1)"; tail -200 /tmp/wc-persist2.log; fail "persistence: disk did not restore the saved file"; }
+# The disk restores the whole tmpfs store (the saved file plus the profile
+# readme.txt created at boot), so the total count is not the proof. What
+# proves persistence is that the saved file is back in the index and readable.
+grep -aqF "disk_load: file /tmp/persist.txt" /tmp/wc-persist2.log \
+    || { echo "FAIL: persistence — attendu 'disk_load: file /tmp/persist.txt' dans le log de boot 2"; tail -200 /tmp/wc-persist2.log; fail "persistence: saved file not restored"; }
+# read it back through the shell to check its contents
+python3 - /tmp/wc-persist2mon <<'PYEOF2'
+import socket, time
+keys = ['c','a','t','spc','slash','t','m','p','slash','p','e','r','s','i','s','t','dot','t','x','t','ret']
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/tmp/wc-persist2mon')
+time.sleep(0.2); s.recv(4096)
+for k in keys:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+sleep 2
+grep -aqF "persisted" /tmp/wc-persist2.log \
+    || { echo "FAIL: persistence — attendu le contenu 'persisted' dans /tmp/persist.txt"; tail -200 /tmp/wc-persist2.log; fail "persistence: file content not restored"; }
 grep -aqF "persist: loaded" /tmp/wc-persist2.log \
     || fail "persistence: disk_load failed"
 qemu_quit /tmp/wc-persist2mon $P2 2>/dev/null || true
