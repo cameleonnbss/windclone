@@ -35,6 +35,7 @@
 #include "vfs.h"
 #include "tmpfs.h"
 #include "disk.h"
+#include "fat16.h"
 #include "syscall.h"
 #include "usermode.h"
 #include "version.h"
@@ -523,6 +524,7 @@ void kmain(void)
              initrd_count(), 8u, (unsigned)TMPFS_MAX_FILES);
         serial_write("step: vfs ok\n");
         disk_init();
+        fat16_init();
         desktop_account_load();
         settings_load();
     } else {

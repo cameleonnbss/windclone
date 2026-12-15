@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential nasm xorriso qemu-system-x86 ovmf
+            build-essential nasm xorriso qemu-system-x86 ovmf dosfstools mtools
 
       - name: Fetch Limine boot files
         run: |
