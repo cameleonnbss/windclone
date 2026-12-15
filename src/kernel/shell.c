@@ -7532,6 +7532,103 @@ void shell_key(int c)
         return;
     }
 
+    if (c == '\t') {
+        /* Tab completion. */
+        int tok_start = input_pos;
+        while (tok_start > 0 && input[tok_start - 1] != ' ') tok_start--;
+        int plen = input_pos - tok_start;
+        char prefix[64];
+        if (plen > 63) plen = 63;
+        for (int i = 0; i < plen; i++) prefix[i] = input[tok_start + i];
+        prefix[plen] = '\0';
+        int at_start = (tok_start == 0);
+
+        char cands[64][64];
+        int ncand = 0;
+        if (at_start) {
+            static const char *cmds[] = { "help", "dir", "cd", "md", "rd", "type", "copy", "del", "ren", "echo", "cls", "ver", "exit", "fat", "fatls", "fattest", "settings", "clear" };
+            int ncmds = (int)(sizeof cmds / sizeof cmds[0]);
+            for (int i = 0; i < ncmds && ncand < 64; i++) {
+                /* prefix match */
+                int ok = 1;
+                for (int k = 0; prefix[k]; k++) {
+                    if (cmds[i][k] != prefix[k]) { ok = 0; break; }
+                }
+                if (ok) {
+                    int j = 0;
+                    while (cmds[i][j] && j < 63) { cands[ncand][j] = cmds[i][j]; j++; }
+                    cands[ncand][j] = '\0';
+                    ncand++;
+                }
+            }
+        } else if (fat16_present()) {
+            char names[64][64];
+            int n = fat16_list_names(fat_cwd_cluster, names, 64);
+            for (int i = 0; i < n && ncand < 64; i++) {
+                int ok = 1;
+                for (int k = 0; prefix[k]; k++) {
+                    if (names[i][k] != prefix[k]) { ok = 0; break; }
+                }
+                if (ok) {
+                    int j = 0;
+                    while (names[i][j] && j < 63) { cands[ncand][j] = names[i][j]; j++; }
+                    cands[ncand][j] = '\0';
+                    ncand++;
+                }
+            }
+        }
+
+        if (ncand == 0) {
+            term.dirty = 1;
+            return;
+        }
+        if (ncand == 1) {
+            /* complete */
+            int add = 0;
+            while (cands[0][plen + add] != '\0' && input_len < SHELL_COLS - 1) {
+                char ch = cands[0][plen + add];
+                for (int i = input_len; i > input_pos; i++)
+                    input[i] = input[i - 1];
+                input[input_pos] = ch;
+                input_len++;
+                input_pos++;
+                add++;
+            }
+            input[input_len] = '\0';
+            /* add separator if directory (FAT) */
+            if (fat16_present() && !at_start) {
+                char full[96]; int fi = 0;
+                if (fat_cwd_path[0] != '\0') {
+                    for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
+                    if (fi < 90) full[fi++] = '/';
+                }
+                for (int i = 0; cands[0][i] && fi < 94; i++) full[fi++] = cands[0][i];
+                full[fi] = '\0';
+                uint16_t cl;
+                if (fat16_resolve_dir(full, &cl) == 0) {
+                    if (input_len < SHELL_COLS - 1) {
+                        for (int i = input_len; i > input_pos; i++) input[i] = input[i - 1];
+                        input[input_pos] = '/';
+                        input_len++; input_pos++;
+                        input[input_len] = '\0';
+                    }
+                }
+            }
+            term.dirty = 1;
+            prompt_caret_log();
+            return;
+        }
+        /* multiple: print list */
+        put_line("");
+        for (int i = 0; i < ncand; i++) {
+            serial_write(cands[i]);
+            serial_write("  ");
+        }
+        serial_write("\n");
+        term.dirty = 1;
+        return;
+    }
+
     if (c >= 32 && c < 127 && input_len < SHELL_COLS - 1) {
         /* Insert at the caret and push the tail right, instead of appending. */
         for (int i = input_len; i > input_pos; i--)

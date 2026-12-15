@@ -917,3 +917,40 @@ int fat16_read_file_p(const char *path, char *buf, int cap)
     }
     return -1;
 }
+
+int fat16_list_names(uint16_t dir_cluster, char names[][64], int max)
+{
+    if (!present || !names || max <= 0) return 0;
+    static uint8_t dbuf[65536];
+    int nbytes = read_dir_bytes(dir_cluster, dbuf, sizeof dbuf);
+    if (nbytes < 0) return 0;
+    int count = 0;
+    int nentries = nbytes / 32;
+    for (int i = 0; i < nentries && count < max; i++) {
+        uint8_t *e = dbuf + i * 32;
+        if (e[0] == 0) break;
+        if (e[0] == 0xE5) continue;
+        if (e[11] == 0x0F) continue;
+        if (e[11] & 0x08) continue; /* volume label */
+        /* build 8.3 name */
+        char name[64]; int ni = 0;
+        for (int j = 0; j < 8; j++) {
+            if (e[j] == ' ') break;
+            name[ni++] = (char)e[j];
+        }
+        if (e[8] != ' ') {
+            name[ni++] = '.';
+            for (int j = 8; j < 11; j++) {
+                if (e[j] == ' ') break;
+                name[ni++] = (char)e[j];
+            }
+        }
+        name[ni] = '\0';
+        if (name[0] == '\0') continue;
+        int k = 0;
+        while (name[k] && k < 63) { names[count][k] = name[k]; k++; }
+        names[count][k] = '\0';
+        count++;
+    }
+    return count;
+}

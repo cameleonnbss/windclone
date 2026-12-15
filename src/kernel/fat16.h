@@ -38,6 +38,9 @@ int fat16_delete_p(const char *path);
 /* Read a file at a path (may be in a subdirectory). Returns bytes read or -1. */
 int fat16_read_file_p(const char *path, char *buf, int cap);
 
+/* List entry names in a directory (cluster 0 = root). Returns count. */
+int fat16_list_names(uint16_t dir_cluster, char names[][64], int max);
+
 /* Resolve a directory path to its first cluster. 0 = root. Returns 0 on success. */
 int fat16_resolve_dir(const char *path, uint16_t *cluster);
 
