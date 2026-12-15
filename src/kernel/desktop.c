@@ -1223,6 +1223,7 @@ static const struct {
     { 188, "Paramètres",  WIN_SETTINGS, 1 },
     { 268, "Corbeille",   WIN_TRASH,    0 },
 };
+static int icon_removed[4];
 
 static void draw_icon(const char *label, int win, int y, int link)
 {
@@ -1857,10 +1858,10 @@ static void draw_calendar(int W, int H)
 #define CTX_ROW    22
 #define CTX_PAD    4
 
-enum { CTX_DESKTOP, CTX_TITLE };
+enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON };
 
 static int ctx_open, prev_ctx_open;
-static int ctx_kind, ctx_win;
+static int ctx_kind, ctx_win, ctx_icon;
 static int ctx_x, ctx_y;
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
@@ -1875,6 +1876,8 @@ static void ctx_close(void)
 
 static int ctx_rows(void)
 {
+    if (ctx_kind == CTX_ICON)
+        return 4;
     return 3;
 }
 
@@ -1885,6 +1888,14 @@ static int ctx_height(void)
 
 static const char *ctx_label(int row)
 {
+    if (ctx_kind == CTX_ICON) {
+        switch (row) {
+        case 0: return "Ouvrir";
+        case 1: return "Copier";
+        case 2: return "Supprimer";
+        default: return "Propriétés";
+        }
+    }
     if (ctx_kind == CTX_TITLE) {
         if (row == 0)
             return (wins[ctx_win].max || wins[ctx_win].snap)
@@ -1955,6 +1966,35 @@ static void ctx_act(int row, int W, int H)
             serial_write("wm: coller (non implemente)\n");
         } else if (row == 2) {
             serial_write("wm: proprietes (non implemente)\n");
+        }
+    } else if (kind == CTX_ICON) {
+        int idx = ctx_icon;
+        if (row == 0) {
+            /* Ouvrir */
+            struct window *w = &wins[icons[idx].win];
+            w->open = 1;
+            w->min = 0;
+            w->anim_min = 0;
+            w->anim_open = anim_clock();
+            w->paint_slide = ANIM_TRAVEL;
+            raise_window(icons[idx].win);
+            serial_write("wm: icon opened ");
+            serial_write(icons[idx].label);
+            serial_write("\n");
+        } else if (row == 1) {
+            serial_write("wm: copie ");
+            serial_write(icons[idx].label);
+            serial_write("\n");
+        } else if (row == 2) {
+            icon_removed[idx] = 1;
+            painted_once = 0;
+            serial_write("wm: icone supprimee ");
+            serial_write(icons[idx].label);
+            serial_write("\n");
+        } else {
+            serial_write("wm: proprietes ");
+            serial_write(icons[idx].label);
+            serial_write("\n");
         }
         return;
     }
@@ -2036,8 +2076,24 @@ static void handle_right_press(int mx, int my, int W, int H)
         return;
     }
 
-    ctx_kind = id >= 0 ? CTX_TITLE : CTX_DESKTOP;
-    ctx_win = id;
+    int icon_idx = -1;
+    for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
+        if (icon_removed[i])
+            continue;
+        if (mx >= ICON_X && mx < ICON_X + ICON_W &&
+            my >= icons[i].y && my < icons[i].y + ICON_H) {
+            icon_idx = i;
+            break;
+        }
+    }
+    if (icon_idx >= 0) {
+        ctx_kind = CTX_ICON;
+        ctx_icon = icon_idx;
+        ctx_win = icons[icon_idx].win;
+    } else {
+        ctx_kind = id >= 0 ? CTX_TITLE : CTX_DESKTOP;
+        ctx_win = id;
+    }
     ctx_open = 1;
     ctx_place(mx, my, W, H);
     klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
@@ -3127,6 +3183,8 @@ static void handle_press(int mx, int my, int W, int H)
 
     /* Desktop icons: reopen a window that was closed or minimise it back. */
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
+        if (icon_removed[i])
+            continue;
         if (mx < ICON_X || mx >= ICON_X + ICON_W ||
             my < icons[i].y || my >= icons[i].y + ICON_H)
             continue;
@@ -3916,7 +3974,8 @@ void desktop_frame(void)
      * used to be, so no trail survives. */
     draw_wallpaper(W, H, phase);
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++)
-        draw_icon(icons[i].label, icons[i].win, icons[i].y, icons[i].link);
+        if (!icon_removed[i])
+            draw_icon(icons[i].label, icons[i].win, icons[i].y, icons[i].link);
 
     /* The snap ghost goes under the dragged window, so it reads as a place the
      * window would fill rather than as a tint on top of it. */
