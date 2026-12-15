@@ -893,9 +893,11 @@ run_desktop_parallel
 
 echo '==> web scenarios (sequential: shared port 8080)'
 for sc in $WEB_SCENARIOS; do
+  echo "== scenario $sc =="
   run_desktop_batch "$sc"
 done
 
+echo '== scenario persistence =='
 echo '==> persistence: file survives a reboot on the same disk'
 rm -f /tmp/wc-persist-disk.img /tmp/wc-persist1.log /tmp/wc-persist1mon /tmp/wc-persist2.log /tmp/wc-persist2mon
 truncate -s 64M /tmp/wc-persist-disk.img
@@ -989,7 +991,7 @@ P2=$!
 poll_for /tmp/wc-persist2.log "boot: startup demo complete" "$TIMEOUT" \
     || fail "persistence boot 2 never finished its startup demo"
 grep -aqF "persist: loading 1 files" /tmp/wc-persist2.log \
-    || fail "persistence: disk did not restore the saved file"
+    || { echo "FAIL: persistence — attendu persist: loading 1 files / obtenu $(grep -ao "persist: loading [0-9]* files" /tmp/wc-persist2.log | tail -1)"; tail -200 /tmp/wc-persist2.log; fail "persistence: disk did not restore the saved file"; }
 grep -aqF "persist: loaded" /tmp/wc-persist2.log \
     || fail "persistence: disk_load failed"
 qemu_quit /tmp/wc-persist2mon $P2 2>/dev/null || true
@@ -1002,3 +1004,65 @@ python3 tools/settings-persist.py windclone.iso /tmp/wc-settings-disk.img \
 echo '    ok: /settings.ini persisted and a corrupt file falls back to defaults'
 
 echo '==> all local smoke tests passed'
+
+echo '==> crash coherence: partial write does not break boot'
+rm -f /tmp/wc-crash-disk.img /tmp/wc-crash1.log /tmp/wc-crash1mon /tmp/wc-crash2.log /tmp/wc-crash2mon
+truncate -s 64M /tmp/wc-crash-disk.img
+timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
+    -cdrom windclone.iso -drive file=/tmp/wc-crash-disk.img,format=raw \
+    -m 512 -display none -no-reboot \
+    -device e1000,netdev=n0 -netdev user,id=n0 \
+    -serial file:/tmp/wc-crash1.log \
+    -monitor unix:/tmp/wc-crash1mon,server,nowait &
+P1=$!
+poll_for /tmp/wc-crash1.log "boot: startup demo complete" "$TIMEOUT" \
+    || fail "crash boot 1 never finished its startup demo"
+# format disk then trigger shutdown; kill QEMU mid-save
+python3 - /tmp/wc-crash1mon <<'PYEOF2'
+import socket, time
+keys = ['f','o','r','m','a','t','d','i','s','k','ret']
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/tmp/wc-crash1mon')
+time.sleep(0.2); s.recv(4096)
+for k in keys:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+sleep 2
+python3 - /tmp/wc-crash1mon <<'PYEOF2'
+import socket, time
+keys = ['s','h','u','t','d','o','w','n','ret']
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/tmp/wc-crash1mon')
+time.sleep(0.2); s.recv(4096)
+for k in keys:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+# kill while saving (mid-write)
+sleep 0.3
+qemu_quit /tmp/wc-crash1mon $P1 2>/dev/null || true
+wait $P1 2>/dev/null || true
+# boot 2: must complete startup demo (no corruption crash)
+timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
+    -cdrom windclone.iso -drive file=/tmp/wc-crash-disk.img,format=raw \
+    -m 512 -display none -no-reboot \
+    -device e1000,netdev=n0 -netdev user,id=n0 \
+    -serial file:/tmp/wc-crash2.log \
+    -monitor unix:/tmp/wc-crash2mon,server,nowait &
+P2=$!
+poll_for /tmp/wc-crash2.log "boot: startup demo complete" "$TIMEOUT" \
+    || fail "crash boot 2 never finished its startup demo"
+qemu_quit /tmp/wc-crash2mon $P2 2>/dev/null || true
+wait $P2 2>/dev/null || true
+echo '    ok: partial write did not break boot'

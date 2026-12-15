@@ -116,6 +116,63 @@ jobs:
           kill "$UID_" 2>/dev/null || true
           wait "$UID_" 2>/dev/null || true
 
+
+      - name: Upload boot logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-logs
+          path: /tmp/wc-*.log
+          if-no-files-found: ignore
+
+      - name: Build + boot smoke tests
+        id: smoke
+        timeout-minutes: 120
+        env:
+          TIMEOUT: 90
+        run: |
+          set -o pipefail
+          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
+
+      - name: Report smoke test failure
+        if: steps.smoke.outcome == 'failure'
+        run: |
+          msg=$(grep -a '^FAIL:' /tmp/windclone-smoke.log | tail -1 || true)
+          echo "::warning title=Smoke test failure::${msg:-see the smoke test log}"
+          tail -200 /tmp/windclone-smoke.log
+
+      - name: Upload smoke test log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-log
+          path: /tmp/windclone-smoke.log
+          if-no-files-found: ignore
+
+      - name: Installer end-to-end test
+        id: installer
+        timeout-minutes: 60
+        env:
+          TIMEOUT: 90
+        run: |
+          set -o pipefail
+          ./tests/installer-e2e.sh 2>&1 | tee /tmp/windclone-installer-e2e.log
+
+      - name: Report installer e2e failure
+        if: steps.installer.outcome == 'failure'
+        run: |
+          msg=$(grep -a '^FAIL:' /tmp/windclone-installer-e2e.log | tail -1 || true)
+          echo "::warning title=Installer e2e failure::${msg:-see the installer e2e log}"
+          tail -200 /tmp/windclone-installer-e2e.log
+
+      - name: Upload installer e2e log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-e2e-log
+          path: /tmp/windclone-installer-e2e.log
+          if-no-files-found: ignore
+
       - name: Package
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
@@ -138,34 +195,3 @@ jobs:
               --generate-notes
           fi
 
-      - name: Build + boot smoke tests
-        id: smoke
-        timeout-minutes: 120
-        env:
-          TIMEOUT: 90
-        run: |
-          set -o pipefail
-          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
-
-      - name: Report smoke test failure
-        if: steps.smoke.outcome == 'failure'
-        run: |
-          msg=$(grep -a '^FAIL:' /tmp/windclone-smoke.log | tail -1 || true)
-          echo "::warning title=Smoke test failure::${msg:-see the smoke test log}"
-          tail -50 /tmp/windclone-smoke.log
-
-      - name: Installer end-to-end test
-        id: installer
-        timeout-minutes: 60
-        env:
-          TIMEOUT: 90
-        run: |
-          set -o pipefail
-          ./tests/installer-e2e.sh 2>&1 | tee /tmp/windclone-installer-e2e.log
-
-      - name: Report installer e2e failure
-        if: steps.installer.outcome == 'failure'
-        run: |
-          msg=$(grep -a '^FAIL:' /tmp/windclone-installer-e2e.log | tail -1 || true)
-          echo "::warning title=Installer e2e failure::${msg:-see the installer e2e log}"
-          tail -50 /tmp/windclone-installer-e2e.log

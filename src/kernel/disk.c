@@ -117,6 +117,7 @@ void disk_init(void)
     }
     serial_write("journal: replayed\n");
     serial_write("persist: loaded\n");
+    serial_write("disk_init: done\n");
 }
 
 void disk_save(void)
@@ -162,6 +163,7 @@ void disk_save(void)
     }
     uint32_t total_files = i_file;
 
+    serial_write("disk_save: begin\n");
     serial_write("journal: begin\n");
 
     /* Write index. */
@@ -170,6 +172,7 @@ void disk_save(void)
     if (idx_sectors == 0) idx_sectors = 1;
     /* pad idxbuf to idx_sectors */
     if (ata_write(1, idx_sectors, idxbuf)!=0) return;
+    serial_write("disk_save: index written\n");
 
     /* Write data. */
     uint64_t data_lba = 1 + idx_sectors;
@@ -177,6 +180,7 @@ void disk_save(void)
     if (data_sectors > 0) {
         if (ata_write(data_lba, data_sectors, databuf)!=0) return;
     }
+    serial_write("disk_save: data written\n");
 
     /* Commit metadata last: a crash before this point leaves the old header. */
     uint8_t sector[512];
@@ -185,7 +189,11 @@ void disk_save(void)
     put_u32(sector+16, DISK_VERSION);
     put_u32(sector+20, total_files);
     if (ata_write(0,1,sector)!=0) return;
+    serial_write("disk_save: header written (commit)\n");
 
+    /* Read back to force host sync */
+    { static uint8_t _vsec[512]; ata_read(0,1,_vsec); }
+    serial_write("disk_save: readback done\n");
     serial_write("journal: committed\n");
     serial_write("persist: saved ");
     char cbuf[16]; int ci=0;
@@ -194,6 +202,7 @@ void disk_save(void)
     cbuf[ci]='\0';
     serial_write(cbuf);
     serial_write(" files\n");
+    serial_write("disk_save: done\n");
 }
 
 int disk_present(void) { return disk_ok; }
