@@ -2432,6 +2432,7 @@ static void cmd_move(int argc, const char *const *argv)
  * the path resolver and the batch reader in scope. */
 static void cmd_cd(int argc, const char *const *argv);
 static void cmd_md(int argc, const char *const *argv);
+static void cmd_type(int argc, const char *const *argv);
 static void cmd_rd(int argc, const char *const *argv);
 static void cmd_copy(int argc, const char *const *argv);
 static void cmd_start(int argc, const char *const *argv);
@@ -2512,6 +2513,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_rd(argc, argv);
     else if (ci_equal(argv[0], "del") || ci_equal(argv[0], "erase"))
         cmd_del(argc, argv);
+    else if (ci_equal(argv[0], "type"))
+        cmd_type(argc, argv);
     else if (ci_equal(argv[0], "ren") || ci_equal(argv[0], "rename"))
         cmd_ren(argc, argv);
     else if (ci_equal(argv[0], "move"))
@@ -3499,6 +3502,58 @@ static void cmd_md(int argc, const char *const *argv)
         serial_write("\n");
         shell_set_errorlevel(1);
     }
+}
+
+static void cmd_type(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        put_line("USAGE: TYPE <FICHIER>");
+        return;
+    }
+    char path[96];
+    if (shell_path(argv[1], path, sizeof path) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int64_t fd = vfs_open(path);
+    if (fd < 0) {
+        put_line("FICHIER INTROUVABLE.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    char buf[4096];
+    int64_t got = vfs_read(fd, buf, sizeof buf - 1);
+    vfs_close(fd);
+    if (got < 0) {
+        put_line("ERREUR DE LECTURE.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    buf[got] = '\0';
+    int start = 0;
+    for (int i = 0; i <= got; i++) {
+        if (buf[i] != '\n' && buf[i] != '\0')
+            continue;
+        if (buf[i] == '\0' && start == i)
+            break;
+        int end = i;
+        if (end > start && buf[end - 1] == '\r')
+            end--;
+        char line[SHELL_COLS + 1];
+        int k = 0;
+        for (int j = start; j < end && k < SHELL_COLS; j++)
+            line[k++] = buf[j];
+        line[k] = '\0';
+        put_line(line);
+        start = i + 1;
+        if (buf[i] == '\0')
+            break;
+    }
+    shell_set_errorlevel(0);
+    serial_write("shell: type ");
+    serial_write(path);
+    serial_write("\n");
 }
 
 static void cmd_rd(int argc, const char *const *argv)
