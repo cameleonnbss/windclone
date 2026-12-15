@@ -170,7 +170,7 @@ void taskmgr_frame(int mx, int my, int left) {
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count <= 0) tm_count = 1;
     /* Lone Esc timeout: close if no '[' followed. */
-    if (esc_state == 1 && timer_ticks() - esc_tick > 5) {
+    if (esc_state == 1 && timer_ticks() - esc_tick > 50) {
         esc_state = 0;
         taskmgr_close();
         return;
