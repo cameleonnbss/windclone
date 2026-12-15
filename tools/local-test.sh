@@ -280,8 +280,8 @@ send_keys /tmp/wc-biosmon a b ret h e l l o ret \
 # The typed orphan/nest line is the last thing this boot must show. Wait for it,
 # then quit cleanly so the serial file is flushed — never grep a log the guest
 # was killed in the middle of writing.
-poll_for /tmp/wc-bios.log "[nest] exiting pid" "$TIMEOUT" \
-    || fail "BIOS boot never ran the typed orphan/nest command (deadline ${TIMEOUT}s)"
+poll_for /tmp/wc-bios.log "[hold] exiting pid" "$TIMEOUT" \
+    || fail "BIOS boot never ran the typed hold command (deadline ${TIMEOUT}s)"
 qemu_quit /tmp/wc-biosmon $BIOPID
 # The uptime marker below is deliberately the prefix and not the whole line. The
 # idle loop prints its first `uptime: Ns (ticks T)` the moment T crosses 100, and

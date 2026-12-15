@@ -29,7 +29,7 @@
  */
 #include "wcstr.h"
 
-#define HOLD_ROUNDS 80
+#define HOLD_ROUNDS 400
 
 /* The exit code /bin/hold leaves for the shell to reap. Nothing computes it; the
  * claim is simply that it comes back through the async reap path, not at launch. */
@@ -46,28 +46,14 @@ static void hold_busy(void)
         n--;
 }
 
-static int hold_rounds_from_args(int argc, char **argv)
-{
-    if (argc < 2 || !argv || !argv[1])
-        return HOLD_ROUNDS;
-    int n = 0;
-    const char *p = argv[1];
-    while (*p >= '0' && *p <= '9') {
-        n = n * 10 + (*p - '0');
-        p++;
-    }
-    if (n <= 0 || n > 100000)
-        return HOLD_ROUNDS;
-    return n;
-}
-
 void _start(int argc, char **argv)
 {
-    int rounds = hold_rounds_from_args(argc, argv);
+    (void)argc;
+    (void)argv;
 
     long me = wc_getpid();
 
-    for (int i = 1; i <= rounds; i++) {
+    for (int i = 1; i <= HOLD_ROUNDS; i++) {
         char line[64];
         unsigned n = 0;
         n = wc_app_str(line, n, "[hold] round ");
