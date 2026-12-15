@@ -1584,7 +1584,8 @@ static void draw_taskbar(int W, int H)
         clk[0] = clk[1] = clk[3] = clk[4] = '-'; clk[2] = ':';
     }
     clk[5] = '\0';
-    gfx_text_ui(W - 12 - gfx_text_ui_width(clk), y + 7, clk, C_INK);
+    int clock_x = W - 12 - gfx_text_ui_width(clk);
+    gfx_text_ui(clock_x, y + 7, clk, C_INK);
 
     int dd, mo, yy;
     /* The chip stores two digits; the tray shows the same four-digit year as
@@ -1601,7 +1602,9 @@ static void draw_taskbar(int W, int H)
         date[n++] = (char)('0' + yy / 1000); date[n++] = (char)('0' + (yy / 100) % 10);
         date[n++] = (char)('0' + (yy / 10) % 10); date[n++] = (char)('0' + yy % 10);
         date[n] = '\0';
-        gfx_text_ui(W - 12 - gfx_text_ui_width(date), y + 24, date, C_MUTED);
+        int date_x = clock_x - 8 - gfx_text_ui_width(date);
+        if (date_x < 0) date_x = 0;
+        gfx_text_ui(date_x, y + 7, date, C_MUTED);
     }
 }
 
