@@ -27,6 +27,10 @@ static char op;                   /* '+', '-', '*', '/' or 0                */
 static long shown;                /* the number on screen between keystrokes */
 static int  error;                /* a division by zero, until C is pressed  */
 
+#define HIST_MAX 10
+static char hist[HIST_MAX][64];
+static int  hist_n;
+
 static int fmt_long(long v, char *out)
 {
     char tmp[24];
@@ -119,7 +123,16 @@ static void paint(void)
     wc_puts("     1   2   3   *\n");
     wc_puts("     0       =   /\n\n");
     wc_puts("     C  EFFACER   Q  QUITTER\n\n");
-    wc_puts("   ENTIERS : PAS DE VIRGULE SUR CETTE MACHINE.\n");
+    wc_puts("   H  EFFACER L'HISTORIQUE\n");
+    wc_puts("   ENTIERS : PAS DE VIRGULE SUR CETTE MACHINE.\n\n");
+    wc_puts("   HISTORIQUE :\n");
+    if (hist_n == 0)
+        wc_puts("   (vide)\n");
+    for (int i = 0; i < hist_n; i++) {
+        wc_puts("   ");
+        wc_puts(hist[i]);
+        wc_puts("\n");
+    }
 }
 
 static void log_op(long a, char o, long b, long r)
@@ -156,6 +169,26 @@ static void equals(void)
     } else {
         log_op(acc, op, b, r);
         shown = r;
+        /* history */
+        char line[64];
+        unsigned n = 0;
+        n = wc_app_signed(line, n, acc);
+        line[n++] = ' ';
+        line[n++] = op;
+        line[n++] = ' ';
+        n = wc_app_signed(line, n, b);
+        n = wc_app_str(line, n, " = ");
+        n = wc_app_signed(line, n, r);
+        line[n] = '\0';
+        if (hist_n < HIST_MAX) hist_n++;
+        for (int i = hist_n - 1; i > 0; i--) {
+            int j = 0;
+            while (hist[i-1][j] && j < 63) { hist[i][j] = hist[i-1][j]; j++; }
+            hist[i][j] = '\0';
+        }
+        int j = 0;
+        while (line[j] && j < 63) { hist[0][j] = line[j]; j++; }
+        hist[0][j] = '\0';
     }
     op = 0;
     entry_len = 0;
@@ -179,6 +212,14 @@ static int handle(char c)
 
     if (c == 'c' || c == 'C') {
         reset();
+        return 1;
+    }
+    if (c == 27) {
+        reset();
+        return 1;
+    }
+    if (c == 'h' || c == 'H') {
+        hist_n = 0;
         return 1;
     }
     if (c == '\b') {
