@@ -237,7 +237,7 @@ send_keys "$MON4" s e c r e t ret
 poll_for "$LOG4" "wm: login session" "$TIMEOUT" || fail "login 4"
 sleep 2
 send_keys "$MON4" h o l d ret
-sleep 0.5
+sleep 0
 python3 - "$MON4" <<'PYEOF'
 import socket, time
 mon="/tmp/wc-e2e-4.mon"
