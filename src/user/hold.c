@@ -41,7 +41,7 @@
  * deleting the loop as dead, which is the whole reason it exists. */
 static void hold_busy(void)
 {
-    volatile int n = 300000;
+    volatile int n = 1000000;
     while (n > 0)
         n--;
 }
