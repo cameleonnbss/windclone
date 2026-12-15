@@ -2319,6 +2319,9 @@ int desktop_key_char(int ch)
         if (!icon_removed[i]) {
             struct window *w = &wins[icons[i].win];
             w->open = 1; w->min = 0; w->anim_min = 0;
+            if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
+                serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
+                                                    : "wm: settings opened\n");
             w->anim_open = anim_clock(); w->paint_slide = ANIM_TRAVEL;
             raise_window(icons[i].win);
             klog("wm: %s opened from icon", icons[i].label);
@@ -3366,6 +3369,9 @@ static void handle_press(int mx, int my, int W, int H)
             struct window *w = &wins[icons[i].win];
             w->open = 1;
             w->min = 0;
+            if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
+                serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
+                                                    : "wm: settings opened\n");
             w->anim_min = 0;
             w->anim_open = anim_clock();
             w->paint_slide = ANIM_TRAVEL;
