@@ -352,3 +352,58 @@ int fat16_mkdir(const char *name)
     serial_write("\n");
     return 0;
 }
+
+int fat16_read_file(const char *name, char *buf, int cap)
+{
+    if (!present || !buf || cap <= 0) return -1;
+    uint8_t name83[11];
+    format_name83_2(name, name83);
+    uint32_t root_sectors = (root_entries * 32 + bytes_per_sector - 1) / bytes_per_sector;
+    static uint8_t rbuf[512 * 32];
+    if (root_sectors * 512 > sizeof rbuf) return -1;
+    if (ata_read(root_lba, root_sectors, rbuf) != 0) return -1;
+
+    for (uint32_t i = 0; i < root_entries; i++) {
+        uint8_t *e = rbuf + i * 32;
+        if (e[0] == 0) break;
+        if (e[0] == 0xE5) continue;
+        if (e[11] == 0x0F) continue;
+        int match = 1;
+        for (int j = 0; j < 11; j++) if (e[j] != name83[j]) { match = 0; break; }
+        if (!match) continue;
+        /* read size */
+        uint32_t size = 0;
+        for (int k = 0; k < 4; k++) size |= ((uint32_t)e[28+k]) << (k*8);
+        uint16_t cl = e[26] | (e[27] << 8);
+        int got = 0;
+        while (cl >= 2 && cl < 0xFFF8 && got < cap - 1) {
+            uint32_t lba = data_lba + ((uint32_t)cl - 2) * sec_per_cluster;
+            static uint8_t cbuf[8192];
+            uint32_t cs = cluster_size_bytes2();
+            if (cs > sizeof cbuf) cs = sizeof cbuf;
+            if (ata_read(lba, sec_per_cluster, cbuf) != 0) break;
+            for (uint32_t j = 0; j < cs && got < cap - 1; j++) {
+                buf[got++] = (char)cbuf[j];
+                if (got >= (int)size) break;
+            }
+            /* next cluster */
+            static uint8_t fatbuf[131072];
+            if (read_fat2(fatbuf) != 0) break;
+            cl = fat_entry2(fatbuf, cl);
+        }
+        buf[got] = '\0';
+        if (got > (int)size) got = (int)size;
+        return got;
+    }
+    return -1;
+}
+
+int fat16_write_text(const char *name, const char *text)
+{
+    if (!present) return -1;
+    /* delete existing then write */
+    fat16_delete(name);
+    uint32_t len = 0;
+    if (text) while (text[len]) len++;
+    return fat16_write_file(name, text ? text : "", len);
+}

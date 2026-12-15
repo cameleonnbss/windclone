@@ -24,4 +24,9 @@ int fat16_write_file(const char *name83, const void *data, uint32_t size);
 int fat16_delete(const char *name83);
 int fat16_mkdir(const char *name83);
 
+/* Read a root file into buf (up to cap bytes). Returns bytes read or -1. */
+int fat16_read_file(const char *name, char *buf, int cap);
+/* Write/replace a root text file. Returns 0 on success. */
+int fat16_write_text(const char *name, const char *text);
+
 #endif

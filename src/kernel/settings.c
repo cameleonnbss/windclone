@@ -13,6 +13,7 @@
 
 #include "desktop.h"
 #include "disk.h"
+#include "fat16.h"
 #include "gfx.h"
 #include "icons.h"
 #include "log.h"
@@ -424,6 +425,15 @@ static void settings_save(void)
     settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
+    if (fat16_present()) {
+        vfs_close(fd);
+        vfs_remove("/settings.tmp");
+        if (fat16_write_text("/settings.ini", buf) == 0)
+            serial_write("settings: saved (fat)\n");
+        else
+            serial_write("settings: fat write failed\n");
+        return;
+    }
     vfs_write(fd, buf, (uint64_t)p);
     vfs_close(fd);
     vfs_remove("/settings.ini");
@@ -444,19 +454,44 @@ void settings_load(void)
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
     setting_name[i] = '\0';
 
-    int64_t fd = vfs_open("/settings.ini");
-    if (fd < 0) fd = vfs_open("/etc/reglages.ini");
-    if (fd < 0) return;
+    if (!fat16_present())
+        serial_write("settings: warning: no FAT disk, using RAM store\n");
 
     char buf[512];
     int have = 0;
-    while (have < 511) {
-        int64_t got = vfs_read(fd, buf + have, 511 - have);
-        if (got <= 0) break;
-        have += (int)got;
+    if (fat16_present()) {
+        int r = fat16_read_file("/settings.ini", buf, sizeof buf);
+        if (r >= 0) {
+            have = r;
+            buf[have] = '\0';
+            serial_write("settings: loaded (fat)\n");
+        } else {
+            serial_write("settings: no /settings.ini on fat, using defaults\n");
+        }
     }
-    buf[have] = '\0';
-    vfs_close(fd);
+    if (!have) {
+        int64_t fd = vfs_open("/settings.ini");
+        if (fd < 0) fd = vfs_open("/etc/reglages.ini");
+        if (fd < 0) {
+            serial_write("settings: no settings file\n");
+            /* apply defaults already set */
+            desktop_wall_set(setting_wall);
+            desktop_accent_set(setting_accent);
+            desktop_set_anim(setting_anim);
+            desktop_set_theme(setting_theme);
+            desktop_set_ui_scale(setting_size);
+            settings_ensure_profile(setting_name);
+            return;
+        }
+        have = 0;
+        while (have < 511) {
+            int64_t got = vfs_read(fd, buf + have, 511 - have);
+            if (got <= 0) break;
+            have += (int)got;
+        }
+        buf[have] = '\0';
+        vfs_close(fd);
+    }
 
     char *q = buf;
     int in_user = 0, in_bureau = 0;
