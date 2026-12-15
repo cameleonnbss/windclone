@@ -101,6 +101,9 @@ void disk_init(void)
         if (isdir) idx = tmpfs_mkdir(name);
         else idx = tmpfs_create(name);
         if (idx < 0) continue;
+        serial_write("disk_load: file ");
+        serial_write(name);
+        serial_write("\n");
 
         if (!isdir && size > 0) {
             /* read data */
@@ -159,6 +162,9 @@ void disk_save(void)
             if (d) memcpy(databuf + data_used, d, sz);
             data_used += (sz + 511) & ~511ULL; /* pad to sector */
         }
+        serial_write("disk_save: file ");
+        serial_write(nm);
+        serial_write("\n");
         i_file++;
     }
     uint32_t total_files = i_file;
