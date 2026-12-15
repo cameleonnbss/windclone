@@ -166,8 +166,6 @@ int ata_write(uint64_t lba, uint32_t count, const void *buf)
         /* flush */
         outb(ATA_COMMAND, ATA_CMD_FLUSH);
         ata_wait_bsy();
-        /* Give QEMU time to complete the host-side fsync. */
-        for (volatile int _d = 0; _d < 10000; _d++) __asm__ volatile("");
         lba++;
     }
     return 0;
