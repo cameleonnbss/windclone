@@ -65,7 +65,7 @@ LOG1=/tmp/wc-e2e-1.log; MON1=/tmp/wc-e2e-1.mon
 rm -f "$LOG1" "$MON1"
 echo '==> e2e: boot 1 (install)'
 timeout "$((TIMEOUT * 3))" "$Q" \
-    -cdrom windclone.iso -drive file="$DISK",format=raw \
+    -cdrom windclone.iso -drive file="$DISK",format=raw,cache=writethrough \
     -m 512 -display none -no-reboot \
     -device e1000,netdev=n0 -netdev user,id=n0 \
     -serial file:"$LOG1" -monitor unix:"$MON1",server,nowait &
@@ -100,7 +100,7 @@ LOG2=/tmp/wc-e2e-2.log; MON2=/tmp/wc-e2e-2.mon
 rm -f "$LOG2" "$MON2"
 echo '==> e2e: boot 2 (paint save as)'
 timeout "$((TIMEOUT * 3))" "$Q" \
-    -cdrom windclone.iso -drive file="$DISK",format=raw \
+    -cdrom windclone.iso -drive file="$DISK",format=raw,cache=writethrough \
     -m 512 -display none -no-reboot \
     -device e1000,netdev=n0 -netdev user,id=n0 \
     -serial file:"$LOG2" -monitor unix:"$MON2",server,nowait &
@@ -177,7 +177,7 @@ LOG3=/tmp/wc-e2e-3.log; MON3=/tmp/wc-e2e-3.mon
 rm -f "$LOG3" "$MON3"
 echo '==> e2e: boot 3 (reopen test.paint)'
 timeout "$((TIMEOUT * 3))" "$Q" \
-    -cdrom windclone.iso -drive file="$DISK",format=raw \
+    -cdrom windclone.iso -drive file="$DISK",format=raw,cache=writethrough \
     -m 512 -display none -no-reboot \
     -device e1000,netdev=n0 -netdev user,id=n0 \
     -serial file:"$LOG3" -monitor unix:"$MON3",server,nowait &
@@ -226,7 +226,7 @@ LOG4=/tmp/wc-e2e-4.log; MON4=/tmp/wc-e2e-4.mon
 rm -f "$LOG4" "$MON4"
 echo '==> e2e: boot 4 (task manager)'
 timeout "$((TIMEOUT * 3))" "$Q" \
-    -cdrom windclone.iso -drive file="$DISK",format=raw \
+    -cdrom windclone.iso -drive file="$DISK",format=raw,cache=writethrough \
     -m 512 -display none -no-reboot \
     -device e1000,netdev=n0 -netdev user,id=n0 \
     -serial file:"$LOG4" -monitor unix:"$MON4",server,nowait &

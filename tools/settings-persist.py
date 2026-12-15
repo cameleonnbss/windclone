@@ -27,7 +27,7 @@ def spawn(iso, disk, log, mon, qmp):
         except FileNotFoundError:
             pass
     cmd = ["qemu-system-x86_64", "-cdrom", iso,
-           "-drive", "file=%s,format=raw" % disk,
+           "-drive", "file=%s,format=raw,cache=writethrough" % disk,
            "-m", "512", "-display", "none", "-no-reboot",
            "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
            "-serial", "file:%s" % log,
