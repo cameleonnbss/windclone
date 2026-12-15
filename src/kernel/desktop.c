@@ -3361,7 +3361,7 @@ static void handle_press(int mx, int my, int W, int H)
             my < icons[i].y || my >= icons[i].y + ICON_H)
             continue;
         uint64_t now = timer_ticks();
-        if (sel_icon == i && (now - last_icon_click) < 40) {
+        if (sel_icon == i && (now - last_icon_click) < 80) {
             struct window *w = &wins[icons[i].win];
             w->open = 1;
             w->min = 0;

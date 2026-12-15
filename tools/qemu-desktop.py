@@ -1050,7 +1050,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "iconsel":
         # Single click selects the icon without opening it; double click opens.
         mon.click(ICON_X + ICON_W // 2, 28 + 30)                # select only
-        time.sleep(0.3)
+        time.sleep(1.0)
         mon.double_click(ICON_X + ICON_W // 2, 28 + 30)          # open
         wait_serial(r"wm: window opened from icon")
     elif sc == "runbox":
