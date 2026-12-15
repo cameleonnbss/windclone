@@ -164,14 +164,6 @@ void disk_save(void)
 
     serial_write("journal: begin\n");
 
-    /* Write header first. */
-    uint8_t sector[512];
-    memset(sector, 0, 512);
-    memcpy(sector, DISK_MAGIC, 15);
-    put_u32(sector+16, DISK_VERSION);
-    put_u32(sector+20, total_files);
-    if (ata_write(0,1,sector)!=0) return;
-
     /* Write index. */
     uint32_t idx_per_sector = 512 / IDX_SIZE;
     uint32_t idx_sectors = (total_files + idx_per_sector - 1) / idx_per_sector;
@@ -185,6 +177,14 @@ void disk_save(void)
     if (data_sectors > 0) {
         if (ata_write(data_lba, data_sectors, databuf)!=0) return;
     }
+
+    /* Commit metadata last: a crash before this point leaves the old header. */
+    uint8_t sector[512];
+    memset(sector, 0, 512);
+    memcpy(sector, DISK_MAGIC, 15);
+    put_u32(sector+16, DISK_VERSION);
+    put_u32(sector+20, total_files);
+    if (ata_write(0,1,sector)!=0) return;
 
     serial_write("journal: committed\n");
     serial_write("persist: saved ");
