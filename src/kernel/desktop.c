@@ -1563,6 +1563,9 @@ static void draw_taskbar(int W, int H)
     gfx_blit_argb_tint(netpx, 16, netx, ty, C_INK);
     gfx_blit_argb_tint(volpx, 16, volx, ty, C_INK);
     gfx_blit_argb_tint(batpx, 16, batx, ty, C_INK);
+    /* notification bell */
+    const uint32_t *bellpx = wc_icon_pixels(WC_ICON_INFO, 16);
+    gfx_blit_argb_tint(bellpx, 16, batx + 24, ty, C_INK);
     if (qs_open) {
         gfx_round_rect(W - 216, y + 8, 128, TASKBAR_H - 16, 5, C_HOVER);
         gfx_blit_argb_tint(netpx, 16, netx, ty, C_INK);
@@ -1964,6 +1967,7 @@ static void ctx_act(int row, int W, int H)
             serial_write("wm: desktop refreshed\n");
         } else if (row == 1) {
             serial_write("wm: coller (non implemente)\n");
+            notif_push("Bureau", "Coller");
         } else if (row == 2) {
             serial_write("wm: proprietes (non implemente)\n");
         }
@@ -2036,6 +2040,59 @@ static void draw_ctx(void)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
         gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), C_INK);
     }
+}
+
+/* --- notification panel (minimal) -------------------------------------- */
+#define NOTIF_MAX 8
+#define NOTIF_W   300
+#define NOTIF_ROW 40
+static int notif_open;
+static int notif_count;
+static char notif_title[NOTIF_MAX][32];
+static char notif_text[NOTIF_MAX][64];
+
+static void notif_push(const char *t, const char *x)
+{
+    if (notif_count < NOTIF_MAX)
+        notif_count++;
+    for (int i = notif_count - 1; i > 0; i--) {
+        int j = 0;
+        while (t && 0) {}
+        for (j = 0; j < 31 && notif_title[i-1][j]; j++) notif_title[i][j] = notif_title[i-1][j];
+        notif_title[i][j] = '\0';
+        for (j = 0; j < 63 && notif_text[i-1][j]; j++) notif_text[i][j] = notif_text[i-1][j];
+        notif_text[i][j] = '\0';
+    }
+    int j = 0;
+    while (t && t[j] && j < 31) { notif_title[0][j] = t[j]; j++; }
+    notif_title[0][j] = '\0';
+    j = 0;
+    while (x && x[j] && j < 63) { notif_text[0][j] = x[j]; j++; }
+    notif_text[0][j] = '\0';
+    painted_once = 0;
+}
+
+static void notif_clear(void)
+{
+    notif_count = 0;
+    painted_once = 0;
+}
+
+static void notif_close(void)
+{
+    if (!notif_open) return;
+    notif_open = 0;
+    painted_once = 0;
+}
+
+static int notif_at(int mx, int my, int W, int H)
+{
+    int x = W - NOTIF_W - 8;
+    int y = H - TASKBAR_H - (notif_count > 0 ? notif_count * NOTIF_ROW + 40 : 60) - 8;
+    if (y < 4) y = 4;
+    if (mx < x || mx >= x + NOTIF_W || my < y || my >= y + (notif_count > 0 ? notif_count * NOTIF_ROW + 40 : 60))
+        return 0;
+    return 1;
 }
 
 /* A right click, resolved the same way a left one is: the frontmost visible
@@ -2218,6 +2275,10 @@ int desktop_key_char(int ch)
 
     if (ctx_open && ch == 27) {
         ctx_close();
+        return 1;
+    }
+    if (notif_open && ch == 27) {
+        notif_close();
         return 1;
     }
 
@@ -2608,6 +2669,7 @@ static void perform_menu_action(int action)
     anim_menu_start = 0;
     switch (action) {
     case SM_ACT_PROGRAM:
+        notif_push("Démarrer", p[0] ? p : "programme");
         if (p[0] == '\0')
             break;
         wins[WIN_TERM].open = 1;
@@ -2940,6 +3002,44 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
+    /* The notification panel owns the press while open. */
+    if (notif_open) {
+        int x = W - NOTIF_W - 8;
+        int h = notif_count > 0 ? notif_count * NOTIF_ROW + 40 : 60;
+        int y = H - TASKBAR_H - h - 8;
+        if (y < 4) y = 4;
+        /* Tout effacer button */
+        if (notif_count > 0) {
+            int by = y + h - 28;
+            if (mx >= x + NOTIF_W - 110 && mx < x + NOTIF_W - 12 &&
+                my >= by && my < by + 22) {
+                notif_clear();
+                return;
+            }
+        }
+        /* click on a notification removes it */
+        if (mx >= x && mx < x + NOTIF_W && my >= y + 30 && my < y + 30 + notif_count * NOTIF_ROW) {
+            int row = (my - (y + 30)) / NOTIF_ROW;
+            if (row >= 0 && row < notif_count) {
+                for (int i = row; i < notif_count - 1; i++) {
+                    int j;
+                    for (j = 0; j < 31 && notif_title[i+1][j]; j++) notif_title[i][j] = notif_title[i+1][j];
+                    notif_title[i][j] = '\0';
+                    for (j = 0; j < 63 && notif_text[i+1][j]; j++) notif_text[i][j] = notif_text[i+1][j];
+                    notif_text[i][j] = '\0';
+                }
+                notif_count--;
+                painted_once = 0;
+            }
+            return;
+        }
+        if (!notif_at(mx, my, W, H)) {
+            notif_close();
+            return;
+        }
+        return;
+    }
+
     /* The quick settings and power flyouts own the press the same way. */
     if (qs_open) {
         qs_click(mx, my, W, H);
@@ -2982,6 +3082,15 @@ static void handle_press(int mx, int my, int W, int H)
         /* The tray has two targets: the icons open quick settings, the clock
          * opens the notification and calendar flyout. Both are checked before
          * the start button, which does not reach this far right. */
+        if (mx >= W - 240 && mx < W - 216) {
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (qs_open) { qs_open = 0; }
+            notif_open = !notif_open;
+            painted_once = 0;
+            klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
+            return;
+        }
         if (mx >= W - 216 && mx < W - 104) {
             if (startmenu_is_open())
                 startmenu_close();
@@ -4019,6 +4128,28 @@ void desktop_frame(void)
     }
 
     draw_taskbar(W, H);
+    if (notif_open) {
+        int x = W - NOTIF_W - 8;
+        int h = notif_count > 0 ? notif_count * NOTIF_ROW + 40 : 60;
+        int y = H - TASKBAR_H - h - 8;
+        if (y < 4) y = 4;
+        gfx_round_rect(x, y, NOTIF_W, h, 8, C_WHITE);
+        gfx_frame(x, y, NOTIF_W, h, C_BORDER);
+        gfx_text_ui_bold(x + 12, y + 8, "Notifications", C_INK);
+        if (notif_count == 0) {
+            gfx_text_ui(x + 12, y + 32, "Aucune notification", C_MUTED);
+        } else {
+            for (int i = 0; i < notif_count; i++) {
+                int ry = y + 30 + i * NOTIF_ROW;
+                gfx_text_ui_bold(x + 12, ry, notif_title[i], C_INK);
+                gfx_text_ui(x + 12, ry + 16, notif_text[i], C_MUTED);
+            }
+            /* Tout effacer */
+            int by = y + h - 28;
+            gfx_round_rect(x + NOTIF_W - 110, by, 98, 22, 6, C_HOVER);
+            gfx_text_ui(x + NOTIF_W - 100, by + 4, "Tout effacer", C_INK);
+        }
+    }
     if (login_active) {
         draw_login(W, H);
         draw_cursor(mx, my, cursor_shape_id(cur_mask));
