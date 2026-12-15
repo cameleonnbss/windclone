@@ -1875,7 +1875,7 @@ static void ctx_close(void)
 
 static int ctx_rows(void)
 {
-    return ctx_kind == CTX_TITLE ? 3 : 4;
+    return 3;
 }
 
 static int ctx_height(void)
@@ -1895,10 +1895,10 @@ static const char *ctx_label(int row)
     }
 
     switch (row) {
-    case 0:  return "Rafraîchir";
-    case 1:  return "CHANGER LE FOND";
-    case 2:  return "Afficher le bureau";
-    default: return "A PROPOS";
+    case 0:  return "Actualiser";
+    case 1:  return "Coller";
+    case 2:  return "Propriétés";
+    default: return "";
     }
 }
 
@@ -1952,16 +1952,9 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
             serial_write("wm: desktop refreshed\n");
         } else if (row == 1) {
-            cycle_wallpaper(W, H);
+            serial_write("wm: coller (non implemente)\n");
         } else if (row == 2) {
-            toggle_show_desktop();
-        } else {
-            wins[WIN_STATUS].open = 1;
-            wins[WIN_STATUS].min = 0;
-            wins[WIN_STATUS].anim_open = anim_clock();
-            wins[WIN_STATUS].paint_slide = ANIM_TRAVEL;
-            raise_window(WIN_STATUS);
-            klog("wm: window opened from the menu");
+            serial_write("wm: proprietes (non implemente)\n");
         }
         return;
     }
@@ -2164,6 +2157,11 @@ int desktop_key_char(int ch)
         int action = startmenu_take_action();
         if (action > SM_ACT_CONSUMED)
             perform_menu_action(action);
+        return 1;
+    }
+
+    if (ctx_open && ch == 27) {
+        ctx_close();
         return 1;
     }
 
