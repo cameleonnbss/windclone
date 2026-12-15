@@ -113,7 +113,18 @@ void disk_init(void)
             static uint8_t dbuf[TMPFS_FILE_MAX];
             if (sectors*512 <= sizeof(dbuf)) {
                 if (ata_read(lba, sectors, dbuf)==0) {
+                    if (size < TMPFS_FILE_MAX) dbuf[size] = '\0';
+                    else dbuf[TMPFS_FILE_MAX - 1] = '\0';
                     tmpfs_write(idx, 0, dbuf, size);
+                    serial_write("disk_load: data /");
+                    serial_write(name);
+                    serial_write(" ");
+                    serial_write((const char *)dbuf);
+                    serial_write("\n");
+                } else {
+                    serial_write("disk_load: read FAIL /");
+                    serial_write(name);
+                    serial_write("\n");
                 }
             }
         }
