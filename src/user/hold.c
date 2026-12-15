@@ -29,7 +29,7 @@
  */
 #include "wcstr.h"
 
-#define HOLD_ROUNDS 40
+#define HOLD_ROUNDS 80
 
 /* The exit code /bin/hold leaves for the shell to reap. Nothing computes it; the
  * claim is simply that it comes back through the async reap path, not at launch. */
@@ -41,7 +41,7 @@
  * deleting the loop as dead, which is the whole reason it exists. */
 static void hold_busy(void)
 {
-    volatile int n = 1000000;
+    volatile int n = 300000;
     while (n > 0)
         n--;
 }
