@@ -2602,6 +2602,9 @@ static void perform_menu_action(int action)
 {
     const char *p = startmenu_payload();
 
+    if (startmenu_is_open()) {
+        startmenu_close();
+    }
     anim_menu_start = 0;
     switch (action) {
     case SM_ACT_PROGRAM:

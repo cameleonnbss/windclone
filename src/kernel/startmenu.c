@@ -133,6 +133,12 @@ static void scan(int H)
     serial_write("\n");
 }
 
+static int ci_char(char c)
+{
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    return c;
+}
+
 static int count_matches(void)
 {
     if (query_len == 0)
@@ -140,9 +146,11 @@ static int count_matches(void)
     int n = 0;
     for (int i = 0; i < menu_count; i++) {
         int hit = 1;
-        for (int k = 0; k < query_len; k++)
-            if (menu_names[i][k] == '\0' || menu_names[i][k] != query[k])
+        for (int k = 0; k < query_len; k++) {
+            if (menu_names[i][k] == '\0' ||
+                ci_char(menu_names[i][k]) != ci_char(query[k]))
                 { hit = 0; break; }
+        }
         if (hit) n++;
     }
     return n;
@@ -156,7 +164,8 @@ static int match_at(int idx)
     for (int i = 0; i < menu_count; i++) {
         int hit = 1;
         for (int k = 0; k < query_len; k++)
-            if (menu_names[i][k] == '\0' || menu_names[i][k] != query[k])
+            if (menu_names[i][k] == '\0' ||
+                ci_char(menu_names[i][k]) != ci_char(query[k]))
                 { hit = 0; break; }
         if (hit && n++ == idx)
             return i;
@@ -373,6 +382,12 @@ int startmenu_key(int ch)
     if (!open_flag)
         return 0;
     if (ch == 27) {
+        if (query_len > 0) {
+            query_len = 0;
+            query[0] = '\0';
+            klog("wm: menu search cleared");
+            return 1;
+        }
         startmenu_close();
         return 1;
     }
@@ -520,7 +535,7 @@ void startmenu_draw(int W, int H, int slide)
         }
         if (rows == 0)
             gfx_text_ui(left + 24, top + MENU_HEADER + 56,
-                        "Aucun programme ne correspond", C_MUTED_M);
+                        "Aucun résultat", C_MUTED_M);
 
         int sy = top + MENU_HEADER + 34 + per * MENU_ITEM_H + 8;
         gfx_fill(left + 10, sy - 4, MENU_W - 20, 1, C_BORDER_M);
