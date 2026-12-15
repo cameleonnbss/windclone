@@ -69,6 +69,13 @@ static int current_secure;
 
 static char links[BR_LINK_MAX][BR_URL_MAX];
 static int link_n;
+#define BR_FIELD_MAX 8
+#define BR_FIELD_VAL 40
+static char field_name[BR_FIELD_MAX][24];
+static char field_val[BR_FIELD_MAX][BR_FIELD_VAL];
+static int field_n = 0;
+static int field_focus = 0;
+static char last_html[8192];
 
 static char hist[BR_HIST_MAX][BR_URL_MAX];
 static int hist_n, hist_pos;
@@ -715,6 +722,19 @@ static void resolve_link(const char *href, char *out)
     out[cut] = '\0';
 }
 
+static int type_is(const char *t, const char *w)
+{
+    int i = 0;
+    while (w[i] != '\0') {
+        char a = t[i], b = w[i];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (a != b) return 0;
+        i++;
+    }
+    return t[i] == '\0';
+}
+
 static void open_tag(const char *name, const char *body)
 {
     char cls[24] = "", id[24] = "", href[BR_URL_MAX] = "";
@@ -799,6 +819,43 @@ static void open_tag(const char *name, const char *body)
         add_text(alt[0] != '\0' ? alt : "image");
         add_char(']', INK_DIM);
         add_char(' ', INK_DIM);
+    } else if (tag_is(name, "input")) {
+        char type[16] = "text", iname[24] = "";
+        attr(body, "type", type, sizeof type);
+        attr(body, "name", iname, sizeof iname);
+        if (type_is(type, "submit") || type_is(type, "button")) {
+            add_char('[', INK_LINK);
+            add_text("Submit");
+            add_char(']', INK_LINK);
+            add_char(' ', INK_LINK);
+        } else if (type_is(type, "reset")) {
+            add_char('[', INK_WARN);
+            add_text("Reset");
+            add_char(']', INK_WARN);
+            add_char(' ', INK_WARN);
+        } else {
+            if (field_n < BR_FIELD_MAX) {
+                int fi = field_n;
+                scopy(field_name[fi], 24, iname[0] ? iname : "field");
+                if (field_val[fi][0] == '\0') field_val[fi][0] = '\0';
+                add_char('[', fi == field_focus ? INK_LINK : INK_DIM);
+                if (field_val[fi][0]) {
+                    int k = 0;
+                    while (field_val[fi][k] && k < 12) { add_char(field_val[fi][k], INK_TEXT); k++; }
+                    while (k < 12) { add_char(' ', INK_DIM); k++; }
+                } else {
+                    for (int i = 0; i < 12; i++) add_char('_', INK_DIM);
+                }
+                add_char(']', fi == field_focus ? INK_LINK : INK_DIM);
+                add_char(' ', INK_DIM);
+                field_n++;
+            }
+        }
+    } else if (tag_is(name, "button")) {
+        add_char('[', INK_LINK);
+        add_text("Button");
+        add_char(']', INK_LINK);
+        add_char(' ', INK_LINK);
     } else if (tag_is(name, "table")) {
         flush();
         in_table = 1;
@@ -862,6 +919,13 @@ static void close_tag(const char *name)
     }
 }
 
+static int html_same(const char *a, const char *b)
+{
+    int i = 0;
+    while (a[i] != '\0' && b[i] != '\0') { if (a[i] != b[i]) return 0; i++; }
+    return a[i] == b[i];
+}
+
 static void render_html(const char *s)
 {
     const char *p = s;
@@ -870,13 +934,22 @@ static void render_html(const char *s)
     last_blank = 0;
     line_reset();
     css_n = 0;
+    int newpage = (last_html[0] == '\0' || !html_same(s, last_html));
+    if (newpage) {
+        for (int i = 0; i < BR_FIELD_MAX; i++) field_val[i][0] = '\0';
+        field_focus = 0;
+    }
     link_n = 0;
+    field_n = 0;
     scroll = 0;
     in_pre = in_style = in_script = in_title = 0;
     in_quote = in_list = in_ol = in_table = table_cell = 0;
     heading = 0;
     title[0] = '\0';
     tags = 0;
+    int _li = 0;
+    while (s[_li] != '\0' && _li < 8191) { last_html[_li] = s[_li]; _li++; }
+    last_html[_li] = '\0';
 
     while (*p != '\0') {
         if (*p != '<') {
@@ -1366,6 +1439,13 @@ static void handle_key(unsigned char c)
         return;
     }
 
+    if (field_n > 0 && c == 9) {
+        field_focus = (field_focus + 1) % field_n;
+        scopy(status, sizeof status, "CHAMP ACTIF");
+        render_html(last_html);
+        render_screen();
+        return;
+    }
     if (c == 9 || c == 12 || c == 'g' || c == 'G') {
         addr_edit = 1;
         page_mode = 0;
@@ -1378,6 +1458,61 @@ static void handle_key(unsigned char c)
         scopy(status, sizeof status, "MODE ADRESSE - ENTREE POUR CHARGER");
         render_screen();
         return;
+    }
+    if (field_n > 0) {
+        if (c == 8 || c == 127) {
+            int f = field_focus;
+            int l = slen(field_val[f]);
+            if (l > 0) field_val[f][l - 1] = '\0';
+            render_html(last_html);
+            render_screen();
+            return;
+        }
+        if (c == '\n') {
+            /* submit */
+            char buf[256]; int bn = 0;
+            const char *pfx = "FORMULAIRE ENVOYE: ";
+            while (*pfx && bn < 250) buf[bn++] = *pfx++;
+            for (int i = 0; i < field_n; i++) {
+                if (i) { if (bn < 254) buf[bn++] = ' '; if (bn < 254) buf[bn++] = ','; if (bn < 254) buf[bn++] = ' '; }
+                int j = 0; while (field_name[i][j] && bn < 250) buf[bn++] = field_name[i][j++];
+                if (bn < 254) buf[bn++] = '=';
+                j = 0; while (field_val[i][j] && bn < 250) buf[bn++] = field_val[i][j++];
+            }
+            buf[bn] = '\0';
+            scopy(status, sizeof status, buf);
+            /* also show on a result page */
+            char html[512]; int hn = 0;
+            const char *h = "<html><body><h1>Formulaire envoye</h1><p>";
+            while (*h && hn < 480) html[hn++] = *h++;
+            int i = 0; while (buf[i] && hn < 500) html[hn++] = buf[i++];
+            h = "</p></body></html>";
+            while (*h && hn < 510) html[hn++] = *h++;
+            html[hn] = '\0';
+            render_html(html);
+            render_screen();
+            /* serial */
+            say_url("browser: form ", buf);
+            return;
+        }
+        if (c == '0') {
+            for (int i = 0; i < BR_FIELD_MAX; i++) field_val[i][0] = '\0';
+            field_focus = 0;
+            render_html(last_html);
+            render_screen();
+            return;
+        }
+        if (c >= 32 && c < 127) {
+            int f = field_focus;
+            int l = slen(field_val[f]);
+            if (l < BR_FIELD_VAL - 1) {
+                field_val[f][l] = (char)c;
+                field_val[f][l + 1] = '\0';
+                render_html(last_html);
+                render_screen();
+            }
+            return;
+        }
     }
     if (c == 'r' || c == 'R') {
         fetch_url(current_url[0] ? current_url : addr, 3);
