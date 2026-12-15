@@ -44,6 +44,8 @@
 #define SHELL_CWD_MAX 72
 
 static char shell_cwd[SHELL_CWD_MAX];
+static char fat_cwd_path[96];
+static uint16_t fat_cwd_cluster = 0;
 static int  ps_mode;
 #define LINE_H     11
 #define GLYPH_W    6              /* 5 columns of font + 1 of spacing (gfx.c) */
@@ -2207,6 +2209,22 @@ static void cmd_dir_one(const char *arg)
 
 static void cmd_dir(int argc, const char *const *argv)
 {
+    if (fat16_present()) {
+        if (argc >= 2) {
+            char full[96]; int fi = 0;
+            if (fat_cwd_path[0] != '\0') {
+                for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
+                if (fi < 90) full[fi++] = '/';
+            }
+            for (int i = 0; argv[1][i] && fi < 94; i++) full[fi++] = argv[1][i];
+            full[fi] = '\0';
+            fat16_list_dir(full[0] ? full : "/");
+            return;
+        }
+        if (fat_cwd_path[0] == '\0') fat16_list_dir("/");
+        else fat16_list_dir(fat_cwd_path);
+        return;
+    }
     if (argc >= 2) {
         cmd_dir_one(argv[1]);
         return;
@@ -3457,6 +3475,68 @@ static void shell_prompt_text(char *out, int cap)
 
 static void cmd_cd(int argc, const char *const *argv)
 {
+    if (fat16_present()) {
+        const char *arg = argc >= 2 ? argv[1] : NULL;
+        if (!arg) {
+            /* print current */
+            if (fat_cwd_path[0] == '\0') put_line("\\");
+            else {
+                char shown[96]; int n=0;
+                shown[n++]='\\';
+                for (int i=0; fat_cwd_path[i] && n<94; i++) shown[n++]=fat_cwd_path[i]=='/'?'\\':fat_cwd_path[i];
+                shown[n]='\0';
+                put_line(shown);
+            }
+            return;
+        }
+        if (strcmp(arg, "..") == 0) {
+            /* strip last component */
+            int last = -1;
+            for (int i = 0; fat_cwd_path[i]; i++) if (fat_cwd_path[i] == '/') last = i;
+            if (last >= 0) fat_cwd_path[last] = '\0';
+            else fat_cwd_path[0] = '\0';
+            uint16_t c;
+            if (fat_cwd_path[0] == '\0') fat_cwd_cluster = 0;
+            else if (fat16_resolve_dir(fat_cwd_path, &c) == 0) fat_cwd_cluster = c;
+            /* sync shell_cwd for prompt */
+            int n = 0;
+            for (int i = 0; fat_cwd_path[i] && n < SHELL_CWD_MAX - 1; i++) shell_cwd[n++] = fat_cwd_path[i];
+            shell_cwd[n] = '\0';
+            serial_write("shell: cd ..\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        /* build target full path */
+        char full[96]; int fi = 0;
+        if (fat_cwd_path[0] != '\0') {
+            for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
+            if (fi < 90) full[fi++] = '/';
+        }
+        for (int i = 0; arg[i] && fi < 94; i++) full[fi++] = arg[i];
+        full[fi] = '\0';
+        uint16_t c;
+        if (fat16_resolve_dir(full, &c) == 0) {
+            /* copy full to fat_cwd_path */
+            int i = 0;
+            while (full[i] && i < 95) { fat_cwd_path[i] = full[i]; i++; }
+            fat_cwd_path[i] = '\0';
+            fat_cwd_cluster = c;
+            int n = 0;
+            for (int i = 0; fat_cwd_path[i] && n < SHELL_CWD_MAX - 1; i++) shell_cwd[n++] = fat_cwd_path[i];
+            shell_cwd[n] = '\0';
+            char shown[96];
+            shell_cwd_text(shown, sizeof shown);
+            put_line(shown);
+            serial_write("shell: cd ");
+            serial_write(shown);
+            serial_write("\n");
+            shell_set_errorlevel(0);
+        } else {
+            put_line("LE SYSTEME NE PEUT PAS TROUVER LE CHEMIN SPECIFIE.");
+            shell_set_errorlevel(1);
+        }
+        return;
+    }
     char path[96];
     const char *arg = argc >= 2 ? argv[1] : NULL;
 
@@ -3493,6 +3573,26 @@ static void cmd_md(int argc, const char *const *argv)
 {
     if (argc < 2) {
         put_line("USAGE: MD <DOSSIER>");
+        return;
+    }
+    if (fat16_present()) {
+        char full[96]; int fi = 0;
+        if (fat_cwd_path[0] != '\0') {
+            for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
+            if (fi < 90) full[fi++] = '/';
+        }
+        for (int i = 0; argv[1][i] && fi < 94; i++) full[fi++] = argv[1][i];
+        full[fi] = '\0';
+        if (fat16_mkdir_p(full) == 0) {
+            put_line("DOSSIER CREE.");
+            serial_write("shell: md ");
+            serial_write(full);
+            serial_write("\n");
+            shell_set_errorlevel(0);
+        } else {
+            put_line("IMPOSSIBLE DE CREER LE DOSSIER.");
+            shell_set_errorlevel(1);
+        }
         return;
     }
     char path[96];

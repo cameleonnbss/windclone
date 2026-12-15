@@ -850,3 +850,9 @@ int fat16_delete_p(const char *path)
     }
     return -1;
 }
+
+int fat16_resolve_dir(const char *path, uint16_t *cluster)
+{
+    if (!cluster) return -1;
+    return path_first_cluster(path ? path : "/", cluster);
+}

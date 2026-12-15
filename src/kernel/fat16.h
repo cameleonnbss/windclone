@@ -35,4 +35,7 @@ int fat16_mkdir_p(const char *path);
 int fat16_write_file_p(const char *path, const void *data, uint32_t size);
 int fat16_delete_p(const char *path);
 
+/* Resolve a directory path to its first cluster. 0 = root. Returns 0 on success. */
+int fat16_resolve_dir(const char *path, uint16_t *cluster);
+
 #endif
