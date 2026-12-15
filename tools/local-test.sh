@@ -79,8 +79,8 @@ qemu_scenario() {
   # TIMEOUT*3 is the same hang guard local-test.sh already used for QEMU boots.
   local sc=$1
   shift
-  if ! timeout "$((TIMEOUT * 2))" python3 tools/qemu-desktop.py windclone.iso "$sc" "$@"; then
-    echo "FAIL: scenario $sc did not finish within $((TIMEOUT * 2))s" >&2
+  if ! timeout 300 python3 tools/qemu-desktop.py windclone.iso "$sc" "$@"; then
+    echo "FAIL: scenario $sc did not finish within 300s" >&2
     exit 1
   fi
 }
@@ -880,7 +880,7 @@ run_desktop_parallel() {
   local batch=()
   for sc in $DESKTOP_SCENARIOS; do
     batch+=("$sc")
-    if [ "${#batch[@]}" -ge 4 ]; then
+    if [ "${#batch[@]}" -ge 2 ]; then
       run_desktop_batch "${batch[@]}"
       batch=()
     fi
