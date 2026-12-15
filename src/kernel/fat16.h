@@ -35,6 +35,9 @@ int fat16_mkdir_p(const char *path);
 int fat16_write_file_p(const char *path, const void *data, uint32_t size);
 int fat16_delete_p(const char *path);
 
+/* Read a file at a path (may be in a subdirectory). Returns bytes read or -1. */
+int fat16_read_file_p(const char *path, char *buf, int cap);
+
 /* Resolve a directory path to its first cluster. 0 = root. Returns 0 on success. */
 int fat16_resolve_dir(const char *path, uint16_t *cluster);
 

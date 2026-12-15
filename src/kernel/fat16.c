@@ -856,3 +856,64 @@ int fat16_resolve_dir(const char *path, uint16_t *cluster)
     if (!cluster) return -1;
     return path_first_cluster(path ? path : "/", cluster);
 }
+
+int fat16_read_file_p(const char *path, char *buf, int cap)
+{
+    if (!present || !path || !buf || cap <= 0) return -1;
+    /* split parent/name */
+    int len = 0; while (path[len]) len++;
+    int lastslash = -1;
+    for (int i = 0; i < len; i++) if (path[i] == '/') lastslash = i;
+    char parent[128]; char name[64];
+    if (lastslash < 0) {
+        parent[0] = '\0';
+        int ni = 0; for (int i = 0; i < len && ni < 63; i++) name[ni++] = path[i]; name[ni] = '\0';
+    } else {
+        int pi = 0;
+        for (int i = 0; i < lastslash && pi < 127; i++) parent[pi++] = path[i];
+        parent[pi] = '\0';
+        if (parent[0] == '\0') { parent[0] = '/'; parent[1] = '\0'; }
+        int ni = 0;
+        for (int i = lastslash + 1; i < len && ni < 63; i++) name[ni++] = path[i];
+        name[ni] = '\0';
+    }
+    uint16_t pcluster;
+    if (path_first_cluster(parent, &pcluster) != 0) return -1;
+
+    static uint8_t dbuf[65536];
+    int nbytes = read_dir_bytes(pcluster, dbuf, sizeof dbuf);
+    if (nbytes < 0) return -1;
+    uint8_t name83[11]; format_name83_2(name, name83);
+    int nentries = nbytes / 32;
+    for (int i = 0; i < nentries; i++) {
+        uint8_t *e = dbuf + i * 32;
+        if (e[0] == 0) break;
+        if (e[0] == 0xE5) continue;
+        if (e[11] == 0x0F) continue;
+        int match = 1;
+        for (int j = 0; j < 11; j++) if (e[j] != name83[j]) { match = 0; break; }
+        if (!match) continue;
+        uint32_t size = 0;
+        for (int k = 0; k < 4; k++) size |= ((uint32_t)e[28+k]) << (k*8);
+        uint16_t cl = e[26] | (e[27] << 8);
+        int got = 0;
+        static uint8_t fatbuf[131072];
+        if (read_fat2(fatbuf) != 0) return -1;
+        while (cl >= 2 && cl < 0xFFF8 && got < cap - 1) {
+            uint32_t lba = data_lba + ((uint32_t)cl - 2) * sec_per_cluster;
+            static uint8_t cbuf[8192];
+            uint32_t cs = cluster_size_bytes2();
+            if (cs > sizeof cbuf) cs = sizeof cbuf;
+            if (ata_read(lba, sec_per_cluster, cbuf) != 0) break;
+            for (uint32_t j = 0; j < cs && got < cap - 1; j++) {
+                buf[got++] = (char)cbuf[j];
+                if (got >= (int)size) break;
+            }
+            cl = fat_entry2(fatbuf, cl);
+        }
+        buf[got] = '\0';
+        if (got > (int)size) got = (int)size;
+        return got;
+    }
+    return -1;
+}

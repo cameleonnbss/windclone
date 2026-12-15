@@ -366,6 +366,10 @@ static void surf_draw(const struct surface *s, int x, int y)
  * eight-slot VFS table. */
 #define REDIR_PATH_MAX 64
 static int redir_fd = -1;          /* file taking stdout, -1 = the terminal */
+static char redir_fat_path[96];
+static int  redir_fat_append = 0;
+static char redir_fat_buf[8192];
+static int  redir_fat_len = 0;
 /* The second stream (v0.1.64). cmd's `2>` names the file an error goes to and
  * `2>&1` says "the error goes where the output goes"; before this release the
  * shell had one sink, so `2>` was refused by name rather than pretended. */
@@ -374,6 +378,11 @@ static int redir_err_follow;       /* 1 = 2>&1: stderr follows stdout         */
 
 static void redir_write(const char *s, uint64_t n)
 {
+    if (redir_fd == -2) {
+        for (uint64_t i = 0; i < n && redir_fat_len < (int)sizeof redir_fat_buf - 1; i++)
+            redir_fat_buf[redir_fat_len++] = s[i];
+        return;
+    }
     if (n > 0)
         (void)vfs_write(redir_fd, s, n);
 }
@@ -450,7 +459,7 @@ static void put_line(const char *str)
         pipe_append("\n", 1);
         return;
     }
-    if (redir_fd >= 0) {
+    if (redir_fd >= 0 || redir_fd == -2) {
         uint64_t n = 0;
         while (str[n] != '\0')
             n++;
@@ -615,6 +624,29 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
         return 1;
     }
 
+    if (fat16_present()) {
+        char full[96]; int fi = 0;
+        if (fat_cwd_path[0] != '\0') {
+            for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
+            if (fi < 90) full[fi++] = '/';
+        }
+        for (int i = 0; path[i] && fi < 94; i++) full[fi++] = path[i];
+        full[fi] = '\0';
+        int i = 0;
+        while (full[i] && i < 95) { redir_fat_path[i] = full[i]; i++; }
+        redir_fat_path[i] = '\0';
+        redir_fat_append = (tok == 2);
+        redir_fat_len = 0;
+        redir_fd = -2;
+        *out_seen = 1;
+        serial_write("shell: redirect (fat) '");
+        serial_write(tok == 2 ? ">>" : ">");
+        serial_write("' -> ");
+        serial_write(redir_fat_path);
+        serial_write("\n");
+        return 1;
+    }
+
     uint64_t flags = WC_O_WRONLY | WC_O_CREAT;
     if (tok == 2)
         flags = WC_O_RDWR | WC_O_CREAT;
@@ -678,6 +710,28 @@ static int redir_begin(char *line, int *len)
  * ours - the built-in path and every refusal. */
 static void redir_end(void)
 {
+    if (redir_fd == -2) {
+        redir_fd = -1;
+        /* build full content: existing (if append) + buffer */
+        static char outbuf[16384];
+        int outlen = 0;
+        if (redir_fat_append) {
+            char existing[8192];
+            int got = fat16_read_file_p(redir_fat_path, existing, sizeof existing);
+            if (got > 0) {
+                for (int i = 0; i < got && outlen < (int)sizeof outbuf - 1; i++) outbuf[outlen++] = existing[i];
+            }
+        }
+        for (int i = 0; i < redir_fat_len && outlen < (int)sizeof outbuf - 1; i++) outbuf[outlen++] = redir_fat_buf[i];
+        outbuf[outlen] = '\0';
+        if (fat16_write_text(redir_fat_path, outbuf) == 0)
+            serial_write("shell: redirect (fat) written\n");
+        else
+            serial_write("shell: redirect (fat) failed\n");
+        redir_fat_len = 0;
+        redir_fat_path[0] = '\0';
+        return;
+    }
     if (redir_fd >= 0) {
         int fd = redir_fd;
         redir_fd = -1;
@@ -2302,6 +2356,26 @@ static void cmd_del(int argc, const char *const *argv)
         put_line("USAGE: DEL <CHEMIN>");
         return;
     }
+    if (fat16_present()) {
+        char full[96]; int fi = 0;
+        if (fat_cwd_path[0] != '\0') {
+            for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
+            if (fi < 90) full[fi++] = '/';
+        }
+        for (int i = 0; argv[1][i] && fi < 94; i++) full[fi++] = argv[1][i];
+        full[fi] = '\0';
+        if (fat16_delete_p(full[0] ? full : argv[1]) == 0) {
+            put_line("FICHIER SUPPRIME");
+            serial_write("shell: deleted ");
+            serial_write(full);
+            serial_write("\n");
+            shell_set_errorlevel(0);
+        } else {
+            put_line("SUPPRESSION REFUSEE");
+            shell_set_errorlevel(1);
+        }
+        return;
+    }
 
     char resolved[96];
     const char *path = argv[1];
@@ -2609,6 +2683,17 @@ static void run_line(char *line, int len, const char *origin)
     else if (ci_equal(argv[0], "reboot")) {
         put_line("reboot: saving and restarting");
         power_reboot();
+    }
+    else if (fat16_present() && ci_equal(argv[0], "echo")) {
+        char msg[256]; int mi = 0;
+        for (int i = 1; i < argc && mi < 254; i++) {
+            if (i > 1) msg[mi++] = ' ';
+            for (int j = 0; argv[i][j] && mi < 254; j++) msg[mi++] = argv[i][j];
+        }
+        msg[mi] = '\0';
+        put_line(msg);
+        shell_set_errorlevel(0);
+        serial_write("shell: echo (fat)\n");
     }
     else
         cmd_program(argc, argv, origin);
@@ -3626,6 +3711,42 @@ static void cmd_type(int argc, const char *const *argv)
         put_line("USAGE: TYPE <FICHIER>");
         return;
     }
+    if (fat16_present()) {
+        char full[96]; int fi = 0;
+        if (fat_cwd_path[0] != '\0') {
+            for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
+            if (fi < 90) full[fi++] = '/';
+        }
+        for (int i = 0; argv[1][i] && fi < 94; i++) full[fi++] = argv[1][i];
+        full[fi] = '\0';
+        char buf[4096];
+        int got = fat16_read_file_p(full[0] ? full : argv[1], buf, sizeof buf);
+        if (got < 0) {
+            put_line("FICHIER INTROUVABLE.");
+            shell_set_errorlevel(1);
+            return;
+        }
+        buf[got] = '\0';
+        int start = 0;
+        for (int i = 0; i <= got; i++) {
+            if (buf[i] != '\n' && buf[i] != '\0') continue;
+            if (buf[i] == '\0' && start == i) break;
+            int end = i;
+            if (end > start && buf[end - 1] == '\r') end--;
+            char line[SHELL_COLS + 1];
+            int k = 0;
+            for (int j = start; j < end && k < SHELL_COLS; j++) line[k++] = buf[j];
+            line[k] = '\0';
+            put_line(line);
+            start = i + 1;
+            if (buf[i] == '\0') break;
+        }
+        shell_set_errorlevel(0);
+        serial_write("shell: type ");
+        serial_write(full);
+        serial_write("\n");
+        return;
+    }
     char path[96];
     if (shell_path(argv[1], path, sizeof path) != 0) {
         put_line("CHEMIN INVALIDE.");
@@ -3753,6 +3874,31 @@ cmd_copy(int argc, const char *const *argv)
         a = 2;
     if (argc - a < 2) {
         put_line("USAGE: COPY <SOURCE> <DESTINATION>");
+        return;
+    }
+    if (fat16_present()) {
+        const char *fa = argv[a], *ta = argv[a + 1];
+        char from[96], to[96];
+        int fi = 0;
+        if (fat_cwd_path[0] != '\0') { for (int i = 0; fat_cwd_path[i] && fi < 90; i++) from[fi++] = fat_cwd_path[i]; if (fi < 90) from[fi++] = '/'; }
+        for (int i = 0; fa[i] && fi < 94; i++) from[fi++] = fa[i]; from[fi] = '\0';
+        int ti = 0;
+        if (fat_cwd_path[0] != '\0') { for (int i = 0; fat_cwd_path[i] && ti < 90; i++) to[ti++] = fat_cwd_path[i]; if (ti < 90) to[ti++] = '/'; }
+        for (int i = 0; ta[i] && ti < 94; i++) to[ti++] = ta[i]; to[ti] = '\0';
+        static char buf[65536];
+        int got = fat16_read_file_p(from[0] ? from : fa, buf, sizeof buf);
+        if (got < 0) {
+            put_line("FICHIER SOURCE INTROUVABLE.");
+            shell_set_errorlevel(1);
+            return;
+        }
+        if (fat16_write_file_p(to[0] ? to : ta, buf, got) == 0) {
+            put_line("1 FICHIER(S) COPIE(S).");
+            shell_set_errorlevel(0);
+        } else {
+            put_line("COPIE IMPOSSIBLE.");
+            shell_set_errorlevel(1);
+        }
         return;
     }
 
