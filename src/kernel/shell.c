@@ -3881,10 +3881,12 @@ cmd_copy(int argc, const char *const *argv)
         char from[96], to[96];
         int fi = 0;
         if (fat_cwd_path[0] != '\0') { for (int i = 0; fat_cwd_path[i] && fi < 90; i++) from[fi++] = fat_cwd_path[i]; if (fi < 90) from[fi++] = '/'; }
-        for (int i = 0; fa[i] && fi < 94; i++) from[fi++] = fa[i]; from[fi] = '\0';
+        for (int i = 0; fa[i] && fi < 94; i++) from[fi++] = fa[i];
+        from[fi] = '\0';
         int ti = 0;
         if (fat_cwd_path[0] != '\0') { for (int i = 0; fat_cwd_path[i] && ti < 90; i++) to[ti++] = fat_cwd_path[i]; if (ti < 90) to[ti++] = '/'; }
-        for (int i = 0; ta[i] && ti < 94; i++) to[ti++] = ta[i]; to[ti] = '\0';
+        for (int i = 0; ta[i] && ti < 94; i++) to[ti++] = ta[i];
+        to[ti] = '\0';
         static char buf[65536];
         int got = fat16_read_file_p(from[0] ? from : fa, buf, sizeof buf);
         if (got < 0) {

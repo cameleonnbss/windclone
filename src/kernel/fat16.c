@@ -410,6 +410,8 @@ int fat16_write_text(const char *name, const char *text)
 
 /* --- subdirectory support --------------------------------------------- */
 
+static int read_dir_bytes(uint16_t first, uint8_t *buf, int cap);
+
 static int path_first_cluster(const char *path, uint16_t *out)
 {
     if (!path || path[0] == '\0' || (path[0] == '/' && path[1] == '\0')) {
@@ -479,7 +481,6 @@ static int read_dir_bytes(uint16_t first, uint8_t *buf, int cap)
         if (cs == 0) break;
         /* read full cluster then trim */
         static uint8_t tmp[8192];
-        uint32_t full = cluster_size_bytes2();
         if (ata_read(lba, sec_per_cluster, tmp) != 0) return -1;
         for (uint32_t j = 0; j < cs; j++) buf[total + j] = tmp[j];
         total += cs;
@@ -616,7 +617,6 @@ int fat16_mkdir_p(const char *path)
 {
     if (!present || !path || !path[0]) return -1;
     /* split into parent + name */
-    char tmp[128]; int ti = 0;
     int len = 0; while (path[len]) len++;
     /* find last slash */
     int lastslash = -1;

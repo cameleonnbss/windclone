@@ -1954,6 +1954,8 @@ static void cycle_wallpaper(int W, int H)
     wall_set(wall_style == 3 ? 1 : wall_style + 1, W, H);
 }
 
+static void notif_push(const char *t, const char *x);
+
 static void ctx_act(int row, int W, int H)
 {
     int kind = ctx_kind;
@@ -4140,7 +4142,7 @@ void desktop_frame(void)
         int y = H - TASKBAR_H - h - 8;
         if (y < 4) y = 4;
         gfx_round_rect(x, y, NOTIF_W, h, 8, C_WHITE);
-        gfx_frame(x, y, NOTIF_W, h, C_BORDER);
+        gfx_frame(x, y, NOTIF_W, h, C_CHROME_EDGE);
         gfx_text_ui_bold(x + 12, y + 8, "Notifications", C_INK);
         if (notif_count == 0) {
             gfx_text_ui(x + 12, y + 32, "Aucune notification", C_MUTED);
