@@ -29,7 +29,7 @@
  */
 #include "wcstr.h"
 
-#define HOLD_ROUNDS 3000
+#define HOLD_ROUNDS 20
 
 /* The exit code /bin/hold leaves for the shell to reap. Nothing computes it; the
  * claim is simply that it comes back through the async reap path, not at launch. */
