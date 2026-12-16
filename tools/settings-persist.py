@@ -181,7 +181,7 @@ def main():
     proc, W, H, m = boot(iso, disk, LOG1, MON1, QMP1)
     qd.LOG = LOG1
     # open settings
-    m.click(54, 218)
+    m.double_click(54, 218)
     wait_serial(LOG1, r"wm: settings opened", 30)
     # accounts nav (index 3)
     m.click(205, 330)
@@ -268,7 +268,7 @@ def main():
     with open(disk3, "wb") as fh: fh.truncate(64 * 1024 * 1024)
     proc5, W5, H5, m5 = boot(iso, disk3, "/tmp/wc-settings-5.log", "/tmp/wc-settings-5-mon", "/tmp/wc-settings-5-qmp")
     qd.LOG = "/tmp/wc-settings-5.log"
-    m5.click(54, 218)
+    m5.double_click(54, 218)
     wait_serial("/tmp/wc-settings-5.log", r"wm: settings opened", 30)
     m5.click(205, 250)
     wait_serial("/tmp/wc-settings-5.log", r"wm: settings page 1", 30)
@@ -293,7 +293,7 @@ def main():
     with open(disk4, "wb") as fh: fh.truncate(64 * 1024 * 1024)
     proc7, W7, H7, m7 = boot(iso, disk4, "/tmp/wc-settings-7.log", "/tmp/wc-settings-7-mon", "/tmp/wc-settings-7-qmp")
     qd.LOG = "/tmp/wc-settings-7.log"
-    m7.click(54, 218)
+    m7.double_click(54, 218)
     wait_serial("/tmp/wc-settings-7.log", r"wm: settings opened", 30)
     m7.click(205, 250)
     wait_serial("/tmp/wc-settings-7.log", r"wm: settings page 1", 30)
@@ -318,7 +318,7 @@ def main():
     with open(disk5, "wb") as fh: fh.truncate(64 * 1024 * 1024)
     proc9, W9, H9, m9 = boot(iso, disk5, "/tmp/wc-settings-9.log", "/tmp/wc-settings-9-mon", "/tmp/wc-settings-9-qmp")
     qd.LOG = "/tmp/wc-settings-9.log"
-    m9.click(54, 218)
+    m9.double_click(54, 218)
     wait_serial("/tmp/wc-settings-9.log", r"wm: settings opened", 30)
     m9.click(205, 250)
     wait_serial("/tmp/wc-settings-9.log", r"wm: settings page 1", 30)
