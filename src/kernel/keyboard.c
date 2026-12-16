@@ -694,3 +694,6 @@ int keyboard_releases(void)
 {
     return releases;
 }
+
+int keyboard_ctrl_down(void) { return ctrl_down; }
+int keyboard_shift_down(void) { return shift_down; }

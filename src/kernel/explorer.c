@@ -23,6 +23,7 @@
 #include "vfs.h"
 #include "vfs.h"
 #include "desktop.h"
+#include "keyboard.h"
 
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
@@ -54,6 +55,8 @@ static char ex_path[96] = "docs";
 static char ex_clip[96];        /* source path of a pending copy or cut */
 static int  ex_clip_mode;       /* 0 none, 1 copy, 2 cut */
 static int  ex_sel;             /* row index, -1 none */
+static int  ex_sel_anchor = -1; /* first selected row for shift-range */
+static int  ex_selected[EX_MAX]; /* multi-selection mask */
 static int  ex_sort_asc = 1;    /* 1 ascending, 0 descending */
 static int  ex_sort_col = 0;    /* 0 name, 1 type, 2 size */
 static char ex_filter[64];
@@ -62,6 +65,11 @@ static int  ex_page;
 static uint64_t ex_click_tick;
 static int  ex_click_row = -1;
 static int  ex_count;
+static int ex_has_selection(void) {
+    if (ex_sel >= 0 && ex_sel < ex_count) return 1;
+    for (int i = 0; i < ex_count; i++) if (ex_selected[i]) return 1;
+    return 0;
+}
 static struct ex_row ex_rows[EX_MAX];
 static char ex_status[72] = "Prêt";
 
@@ -478,6 +486,10 @@ static void ex_scan(void)
     ex_count = n;
     if (ex_sel >= ex_count)
         ex_sel = -1;
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+    if (ex_sel >= 0 && ex_sel < ex_count) ex_selected[ex_sel] = 1;
+    if (ex_sel < 0) ex_sel_anchor = -1;
+    else if (ex_sel_anchor < 0 || ex_sel_anchor >= ex_count) ex_sel_anchor = ex_sel;
 }
 
 static void ex_fmt_size(unsigned v, char *out)
@@ -783,40 +795,60 @@ static int ex_confirm_len = 0;
 
 static void ex_delete_now(void)
 {
-    if (ex_sel < 0) {
+    /* Collect the selected rows first: deleting changes the list. */
+    char paths[EX_MAX][96];
+    int nsel = 0;
+    for (int i = 0; i < ex_count; i++) {
+        if (ex_selected[i]) {
+            ex_copy(paths[nsel], (int)sizeof paths[nsel], ex_rows[i].full);
+            nsel++;
+        }
+    }
+    if (nsel == 0 && ex_has_selection() && ex_sel < ex_count) {
+        ex_copy(paths[0], (int)sizeof paths[0], ex_rows[ex_sel].full);
+        nsel = 1;
+    }
+    if (nsel == 0) {
         ex_status_set("Sélectionnez un élément");
         return;
     }
-    char path[96];
-    ex_copy(path, (int)sizeof path, ex_rows[ex_sel].full);
     /* Windows moves a delete to the Recycle Bin. Only inside the bin does
      * Supprimer remove the bytes for good. */
     if (strcmp(ex_path, "Corbeille") != 0) {
-        ex_recycle(path);
+        for (int k = 0; k < nsel; k++)
+            ex_recycle(paths[k]);
+        for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+        ex_sel = -1;
+        ex_sel_anchor = -1;
         return;
     }
-    /* Remove the sidecar that remembers the original path. */
-    char side[140];
-    ex_copy(side, (int)sizeof side, path);
-    ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
-    vfs_remove(side);
-    int64_t r = vfs_remove(path);
-    if (r == 0) {
-        klog("wm: explorer delete %s", path);
-        ex_status_set("Supprimé");
-        ex_sel = -1;
-        ex_scan();
-    } else {
-        ex_status_set(r == WC_EPERM ? "Fichier système : suppression impossible" :
-                      r == WC_EBUSY ? "Dossier non vide ou fichier utilisé" :
-                      "Suppression impossible");
-        klog("wm: explorer delete refused %d", (int)r);
+    for (int k = 0; k < nsel; k++) {
+        char side[140];
+        ex_copy(side, (int)sizeof side, paths[k]);
+        ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+        vfs_remove(side);
+        int64_t r = vfs_remove(paths[k]);
+        if (r == 0) {
+            klog("wm: explorer delete %s", paths[k]);
+        } else {
+            ex_status_set(r == WC_EPERM ? "Fichier système : suppression impossible" :
+                          r == WC_EBUSY ? "Dossier non vide ou fichier utilisé" :
+                          "Suppression impossible");
+            klog("wm: explorer delete refused %d", (int)r);
+        }
     }
+    ex_status_set("Supprimé");
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+    ex_sel = -1;
+    ex_sel_anchor = -1;
+    ex_scan();
 }
 
 static void ex_delete(void)
 {
-    if (ex_sel < 0) {
+    int has = (ex_has_selection());
+    if (!has) { for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { has = 1; break; } }
+    if (!has) {
         ex_status_set("Sélectionnez un élément");
         return;
     }
@@ -1463,18 +1495,18 @@ void explorer_draw(int x, int y, int w, int h)
     int bx = x + 12;
     ex_draw_button(bx, y + 7, 128, 30, "Nouveau dossier", WC_ICON_ADD, 1, mx, my);
     bx += 136;
-    ex_draw_button(bx, y + 7, 84, 30, "Copier", WC_ICON_COPY, ex_sel >= 0, mx, my);
+    ex_draw_button(bx, y + 7, 84, 30, "Copier", WC_ICON_COPY, ex_has_selection(), mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 7, 84, 30, "Couper", WC_ICON_CUT, ex_sel >= 0, mx, my);
+    ex_draw_button(bx, y + 7, 84, 30, "Couper", WC_ICON_CUT, ex_has_selection(), mx, my);
     bx += 88;
     ex_draw_button(bx, y + 7, 84, 30, "Coller", WC_ICON_COPY, ex_clip_mode != 0, mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 7, 100, 30, "Renommer", WC_ICON_RENAME, ex_sel >= 0, mx, my);
+    ex_draw_button(bx, y + 7, 100, 30, "Renommer", WC_ICON_RENAME, ex_has_selection(), mx, my);
     bx += 104;
-    ex_draw_button(bx, y + 7, 100, 30, "Supprimer", WC_ICON_DELETE, ex_sel >= 0, mx, my);
+    ex_draw_button(bx, y + 7, 100, 30, "Supprimer", WC_ICON_DELETE, ex_has_selection(), mx, my);
     if (strcmp(ex_path, "Corbeille") == 0) {
         bx += 104;
-        ex_draw_button(bx, y + 7, 100, 30, "Restaurer", WC_ICON_COPY, ex_sel >= 0, mx, my);
+        ex_draw_button(bx, y + 7, 100, 30, "Restaurer", WC_ICON_COPY, ex_has_selection(), mx, my);
         bx += 104;
         ex_draw_button(bx, y + 7, 84, 30, "Vider", WC_ICON_DELETE, ex_count > 0, mx, my);
     }
@@ -1609,6 +1641,8 @@ void explorer_draw(int x, int y, int w, int h)
         gfx_text_ui(cx0 + cw - 162, ay + 8, ex_filter_len > 0 ? ex_filter : "|", C_INK_CHROME);
     else
         gfx_text_ui(cx0 + cw - 162, ay + 8, "Rechercher", C_MUTED_CHROME);
+    if (ex_filter_len > 0)
+        gfx_text_ui(cx0 + cw - 22, ay + 8, "x", C_MUTED_CHROME);
 
     /* Column headings, then rows. */
     int ly = ay + 40;
@@ -1647,7 +1681,7 @@ void explorer_draw(int x, int y, int w, int h)
             continue;
         int ry = list_y + row * EX_ROW_H;
         int hot = mx >= cx0 + 8 && mx < x + w - 8 && my >= ry && my < ry + EX_ROW_H;
-        if (i == ex_sel)
+        if (ex_selected[i])
             gfx_round_rect(cx0 + 8, ry, cw - 16, EX_ROW_H, 3, gfx_rgb(0xCC, 0xE4, 0xF7));
         else if (hot)
             gfx_round_rect(cx0 + 8, ry, cw - 16, EX_ROW_H, 3, gfx_rgb(0xF5, 0xF9, 0xFD));
@@ -1723,6 +1757,21 @@ void explorer_draw(int x, int y, int w, int h)
     for(int i=0;tmp[i];i++) cnt[ci++]=tmp[i];
     const char *suf = " éléments";
     for(int i=0;suf[i];i++) cnt[ci++]=suf[i];
+    int selc = 0;
+    for (int i = 0; i < ex_count; i++) if (ex_selected[i]) selc++;
+    if (selc > 0) {
+        const char *sep = ", ";
+        for (int i = 0; sep[i]; i++) cnt[ci++] = sep[i];
+        /* number */
+        char tmp2[12]; int t2 = 0;
+        int m = selc;
+        if (m == 0) tmp2[t2++] = '0';
+        else { char r[12]; int rt = 0; while (m > 0) { r[rt++] = (char)('0' + m % 10); m /= 10; } while (rt > 0) tmp2[t2++] = r[--rt]; }
+        tmp2[t2] = '\0';
+        for (int i = 0; tmp2[i]; i++) cnt[ci++] = tmp2[i];
+        const char *suf2 = " sel.";
+        for (int i = 0; suf2[i]; i++) cnt[ci++] = suf2[i];
+    }
     cnt[ci]='\0';
     gfx_text_ui(cx0 + cw - gfx_text_ui_width(cnt) - 12, sy + 7, cnt, C_MUTED_CHROME);
     int pages = (ex_count + vis - 1) / vis;
@@ -1936,7 +1985,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         if (mx >= bx && mx < bx + 100) { ex_delete(); return 1; }
         if (strcmp(ex_path, "Corbeille") == 0) {
             bx += 104;
-            if (mx >= bx && mx < bx + 100 && ex_sel >= 0) { ex_restore_selected(); klog("wm: explorer restore btn"); return 1; }
+            if (mx >= bx && mx < bx + 100 && ex_has_selection()) { ex_restore_selected(); klog("wm: explorer restore btn"); return 1; }
             bx += 104;
             if (mx >= bx && mx < bx + 84 && ex_count > 0) {
                 /* empty with confirm */
@@ -2016,6 +2065,14 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         int _cw = w - EX_SIDE_W;
         int _ay = cy + 8;
         if (my >= _ay && my < _ay + 30 && mx >= _cx0 + _cw - 194 && mx < _cx0 + _cw - 8) {
+        if (ex_filter_len > 0 && mx >= _cx0 + _cw - 30) {
+            ex_filter[0] = '\0';
+            ex_filter_len = 0;
+            ex_scan();
+            ex_status_set("Prêt");
+            klog("wm: explorer search cleared");
+            return 1;
+        }
         ex_search_edit = 1;
         ex_filter_len = 0;
         ex_filter[0] = '\0';
@@ -2155,19 +2212,46 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             int dbl = (idx == ex_click_row && now - ex_click_tick <= 50);
             ex_click_row = idx;
             ex_click_tick = now;
-            ex_sel = idx;
+            int ctrl = keyboard_ctrl_down();
+            int shift = keyboard_shift_down();
             if (dbl) {
                 ex_click_row = -1;
+                for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+                ex_selected[idx] = 1;
+                ex_sel = idx;
+                ex_sel_anchor = idx;
                 ex_enter(idx);
+                return 1;
+            }
+            if (shift) {
+                int anchor = (ex_sel_anchor >= 0 && ex_sel_anchor < ex_count) ? ex_sel_anchor : idx;
+                if (!ctrl) for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+                int a = anchor, b = idx;
+                if (a > b) { int t = a; a = b; b = t; }
+                for (int i = a; i <= b; i++) ex_selected[i] = 1;
+                ex_sel = idx;
+            } else if (ctrl) {
+                ex_selected[idx] = !ex_selected[idx];
+                if (ex_selected[idx]) { ex_sel = idx; ex_sel_anchor = idx; }
+                else {
+                    int found = -1;
+                    for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { found = i; break; }
+                    ex_sel = found;
+                    if (ex_has_selection()) ex_sel_anchor = ex_sel;
+                }
             } else {
-                /* Arm a drag from this row. The release decides: a folder row
-                 * is a destination, the Recycle Bin icon is a move to it. */
+                for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+                ex_selected[idx] = 1;
+                ex_sel = idx;
+                ex_sel_anchor = idx;
+            }
+            if (!ctrl && !shift) {
                 ex_drag_armed = 1;
                 ex_drag_dx = mx;
                 ex_drag_dy = my;
                 ex_copy(ex_drag_src, (int)sizeof ex_drag_src, ex_rows[idx].full);
-                klog("wm: explorer select %s", ex_rows[idx].name);
             }
+            klog("wm: explorer select %s", ex_rows[idx].name);
             return 1;
         }
     }
@@ -2413,7 +2497,10 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
         /* Empty area: still open menu with no selection. */
         idx = -1;
     }
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+    if (idx >= 0) ex_selected[idx] = 1;
     ex_sel = idx;
+    ex_sel_anchor = idx;
     ex_ctx_idx = idx;
     ex_ctx_x = mx - x;
     ex_ctx_y = my - y;

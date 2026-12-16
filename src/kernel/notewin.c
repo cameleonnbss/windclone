@@ -197,6 +197,9 @@ static void do_save(void){
         vfs_write(fd, buf, buf_len);
         vfs_close(fd);
         dirty=0;
+        serial_write("wm: notewin saved ");
+        serial_write(p);
+        serial_write("\n");
         if(!has_file) set_filename(p);
     }
 }

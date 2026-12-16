@@ -15,6 +15,10 @@ int  keyboard_layout(void);
 int  keyboard_presses(void);
 int  keyboard_releases(void);
 
+/* Modifier state, for apps that need click-with-modifier gestures. */
+int  keyboard_ctrl_down(void);
+int  keyboard_shift_down(void);
+
 /* Next decoded character for the shell, or -1 when the queue is empty.
  * Printable ASCII, plus '\n' (Enter) and '\b' (Backspace). */
 int  keyboard_take_char(void);
