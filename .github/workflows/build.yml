@@ -57,6 +57,11 @@ jobs:
       - name: Build educational MBR image
         run: make mbr
 
+      - name: Real HTTPS check (example.com, github.com)
+        run: |
+          chmod +x tools/https-test.sh
+          ./tools/https-test.sh windclone.iso
+
       - uses: actions/upload-artifact@v4
         with:
           name: windclone-iso
