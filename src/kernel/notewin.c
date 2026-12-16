@@ -27,6 +27,11 @@ enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_CLOSE, DLG_FIND, DLG_REPLACE };
 static int dlg = DLG_NONE;
 static char dlg_path[128];
 static int dlg_len = 0;
+static char dlg_dir[128];
+static char dlg_entry_name[16][64];
+static char dlg_entry_full[16][128];
+static int dlg_entry_dir[16];
+static int dlg_count = 0;
 static char find_text[64];
 static int find_len = 0;
 static char repl_text[64];
@@ -101,6 +106,38 @@ static void move_home(void){ while(caret>0 && buf[caret-1]!='\n') caret--; }
 static void move_end(void){ while(caret<buf_len && buf[caret]!='\n') caret++; }
 
 /* file dialog */
+static void dlg_refresh(void){
+    dlg_count=0;
+    for(int i=0;i<16;i++){ dlg_entry_name[i][0]='\0'; dlg_entry_full[i][0]='\0'; dlg_entry_dir[i]=0; }
+    int plen=0; while(dlg_dir[plen]) plen++;
+    /* strip trailing slash */
+    while(plen>1 && dlg_dir[plen-1]=='/'){ dlg_dir[--plen]='\0'; }
+    char prefix[160]; int pi=0;
+    for(int i=0;dlg_dir[i]&&pi<158;i++) prefix[pi++]=dlg_dir[i];
+    prefix[pi++]='/'; prefix[pi]='\0';
+    int plenp=pi;
+    struct wc_dirent de;
+    for(uint64_t i=0; vfs_dirent(i,&de)==0 && dlg_count<16; i++){
+        if(de.namelen <= (uint64_t)plenp) continue;
+        /* prefix check */
+        int ok=1;
+        for(int j=0;j<plenp;j++) if(de.name[j]!=prefix[j]){ok=0;break;}
+        if(!ok) continue;
+        const char *rest = de.name + plenp;
+        int nested=0;
+        for(const char *p=rest; *p; p++) if(*p=='/'){nested=1;break;}
+        if(nested) continue;
+        if(*rest=='\0') continue;
+        /* copy name */
+        int j=0; while(rest[j]&&j<63){ dlg_entry_name[dlg_count][j]=rest[j]; j++; }
+        dlg_entry_name[dlg_count][j]='\0';
+        j=0; while(de.name[j]&&j<127){ dlg_entry_full[dlg_count][j]=de.name[j]; j++; }
+        dlg_entry_full[dlg_count][j]='\0';
+        dlg_entry_dir[dlg_count] = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
+        dlg_count++;
+    }
+}
+
 static void do_new(void){ reset_doc(); has_file=0; filename[0]='\0'; }
 static void do_open_path(const char *p){
     /* read file via vfs */
@@ -246,9 +283,9 @@ void notewin_key(int ch){
     /* Ctrl shortcuts */
     if(ch==1){ /* Ctrl+A */ caret=0; /* select all not impl; move to start */ return; }
     if(ch==14){ /* Ctrl+N new */ do_new(); return; }
-    if(ch==15){ /* Ctrl+O open */ dlg=DLG_OPEN; dlg_path[0]='\0'; dlg_len=0; return; }
+    if(ch==15){ /* Ctrl+O open */ dlg=DLG_OPEN; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); return; }
     if(ch==19){ /* Ctrl+S save */ if(!has_file){ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; } else do_save(); return; }
-    if(ch==25){ /* Ctrl+Y save as */ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; return; }
+    if(ch==25){ /* Ctrl+Y save as */ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); return; }
     if(ch==6){ /* Ctrl+F find */ dlg=DLG_FIND; find_focus=0; return; }
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; return; }
     if(ch==17){ /* Ctrl+Q quit */ if(dirty) dlg=DLG_CLOSE; else notewin_close(); return; }
@@ -275,8 +312,8 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
             int lw = gfx_text_ui_width(labels[i])+12;
             if(mx>=x && mx<x+lw){ 
                 if(i==0) do_new();
-                else if(i==1){ dlg=DLG_OPEN; dlg_path[0]='\0'; dlg_len=0; }
-                else if(i==2){ if(!has_file){ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; } else do_save(); }
+                else if(i==1){ dlg=DLG_OPEN; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); }
+                else if(i==2){ if(!has_file){ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); } else do_save(); }
                 else if(i==3){ dlg=DLG_FIND; find_focus=0; }
                 else if(i==4){ dlg=DLG_REPLACE; find_focus=0; }
                 else if(i==5){ wrap=!wrap; }
@@ -287,6 +324,27 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         }
         return;
     }
+    /* dialog list clicks */
+    if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
+        int dx=wx+10, dy=wy+30, dw=ww-20;
+        int ly=dy+56;
+        for(int i=0;i<dlg_count;i++){
+            int ry=ly+i*14;
+            if(mx>=dx+8 && mx<dx+dw-8 && my>=ry && my<ry+14){
+                /* build full path */
+                int j=0; while(dlg_entry_full[i][j]&&j<127){dlg_path[j]=dlg_entry_full[i][j];j++;} dlg_path[j]='\0'; dlg_len=j;
+                if(dlg_entry_dir[i]){
+                    /* enter folder */
+                    { int _k=0; while(dlg_entry_full[i][_k] && _k<127){ dlg_dir[_k]=dlg_entry_full[i][_k]; _k++; } dlg_dir[_k]='\0'; }
+                    dlg_path[0]='\0'; dlg_len=0;
+                    dlg_refresh();
+                }
+                return;
+            }
+        }
+        return;
+    }
+
     /* text area click -> place caret */
     int line_h=14;
     int y0 = wy+28;
@@ -381,7 +439,17 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_fill(dx+8,dy+30,dw-16,20,gfx_rgb(0xFF,0xFF,0xFF));
         gfx_frame(dx+8,dy+30,dw-16,20,gfx_rgb(0,0,0));
         gfx_text_ui(dx+12,dy+32,dlg_path,gfx_rgb(0,0,0));
-        gfx_text_ui(dx+8,dy+56,"Entree: valider  Esc: annuler",gfx_rgb(0,0,0));
+        /* file list */
+        int ly=dy+56;
+        for(int i=0;i<dlg_count && i<12;i++){
+            char label[80]; int li=0;
+            if(dlg_entry_dir[i]){ label[li++]='['; }
+            for(int k=0;dlg_entry_name[i][k]&&li<78;k++) label[li++]=dlg_entry_name[i][k];
+            if(dlg_entry_dir[i]){ label[li++]=']'; }
+            label[li]='\0';
+            gfx_text_ui(dx+8,ly+i*14,label,gfx_rgb(0,0,0));
+        }
+        gfx_text_ui(dx+8,dy+dh-20,"Entree: valider  Esc: annuler",gfx_rgb(0,0,0));
     }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
         int dx=x+10, dy=y+30, dw=w-20, dh=120;

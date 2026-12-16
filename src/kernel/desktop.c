@@ -2474,7 +2474,8 @@ int desktop_typing(void)
 {
     return gfx_ready() && (login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || install_active ||
-                           paint_active() || taskmgr_active());
+                           paint_active() || taskmgr_active() || calcwin_active() ||
+                           notewin_active());
 }
 
 int desktop_key_char(int ch)

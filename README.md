@@ -13,7 +13,7 @@ the applications are ours. No Microsoft source code is included.
 
 The project is a **beta**. It is usable for exploring the shell, the file
 manager, the settings and the built-in programs, but it is not yet a daily
-driver. Version 0.1.140 is the current release; the project stays **BETA**
+driver. Version 0.1.141 is the current release; the project stays **BETA**
 until the first stable 1.0.
 
 ## Screenshots
@@ -180,7 +180,7 @@ shell, but it is not ready for production or for replacing Windows. The first
 stable release will be 1.0. Until then, interfaces, storage and compatibility
 may change.
 
-Version 0.1.140 adds the installer end-to-end flow, the task manager kill fix and the published ISO. with AZERTY/QWERTY, recursive folder
+Version 0.1.141 adds the installer end-to-end flow, the task manager kill fix and the published ISO. with AZERTY/QWERTY, recursive folder
 copy, drag and drop, favorites, the Recycle Bin, the Windows-style address bar, real file
 type icons, the Bloom wallpaper, the browser rewrite, the PowerShell mode,
 batch execution and the Notepad Save As dialog.
