@@ -1989,6 +1989,8 @@ int shell_launch(const char *name)
 
     const char *argv[1];
     argv[0] = name;
+    if (name[0] == 'c' && name[1] == 'a' && name[2] == 'l' && name[3] == 'c' && name[4] == '\0')
+        desktop_set_term_title("Calculatrice");
     return launch(1, argv, "launched", "from the start menu");
 }
 
