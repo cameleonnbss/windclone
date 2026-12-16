@@ -67,10 +67,10 @@
 #include "string.h"
 
 #define TLS_PORT     8443
-#define RAW_MAX      8192       /* bytes read from TCP, records not yet parsed */
+#define RAW_MAX      16384      /* bytes read from TCP, records not yet parsed */
 #define HS_MAX       4096       /* handshake payload, messages may be split     */
 #define TR_MAX       4096       /* transcript: every handshake message          */
-#define APP_MAX      4096       /* decrypted response                           */
+#define APP_MAX      16384      /* decrypted response                           */
 #define REC_MAX      1200       /* a record we build                            */
 
 enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
@@ -991,7 +991,7 @@ int tls_visit(void)
         int status = http_status(app, app_len);
         int body = http_body_start(app, app_len);
         if (status >= 100 && status < 600 && body >= 0
-            && (peer_closed || settled >= 8)) {
+            && (peer_closed || settled >= 16)) {
             klog("https: status %d, %d bytes read - %s", status, app_len, url);
             http_store(app, app_len, body, dest, 1);
             tcp_close();
