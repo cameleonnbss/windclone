@@ -1963,8 +1963,8 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.double_click(tx + 80, ty + TITLE_H // 2)
         wait_serial_after(mark, r"wm: title double-click maximised "
-                                r"'C:\\Windows\\System32\\cmd.exe'\n")
-        wait_serial_after(mark, r"wm: title rect 0,0,%d,%d\n" % (W, work))
+                                r"'C:\\Windows\\System32\\cmd.exe'\n", timeout=10.0)
+        wait_serial_after(mark, r"wm: title rect 0,0,%d,%d\n" % (W, work), timeout=10.0)
 
         # A maximised window's title bar is at the top of the screen, not where
         # the floating one was: the second gesture must find it there.

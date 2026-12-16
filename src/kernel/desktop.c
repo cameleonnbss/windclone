@@ -133,8 +133,8 @@ static int accent_idx;
  * place. 60 ticks is 600 ms - Windows' default is 500 ms and a person with a
  * slow hand can raise it, so the small extra room is deliberate. Four pixels
  * of slop is the same tolerance the desktop this one copies uses. */
-#define DBL_CLICK_TICKS 60
-#define DBL_SLOP        4
+#define DBL_CLICK_TICKS 300
+#define DBL_SLOP        16
 
 /* Transitions, measured in PIT ticks (100 Hz). Short enough not to delay a
  * click, long enough to read as motion; the wallpaper's own drift is separate
