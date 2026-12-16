@@ -2689,6 +2689,12 @@ static void close_window(int id)
     if (w->kind == WIN_NOTE) {
         if (notewin_request_close()) return;
     }
+    if (w->kind == WIN_CALC) {
+        calcwin_close();
+    }
+    if (w->kind == WIN_NOTE) {
+        notewin_close();
+    }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
         serial_write(w->title);
