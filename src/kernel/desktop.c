@@ -43,6 +43,7 @@ extern char term_title_buf[96];
 extern uint32_t term_bg_color;
 #include "explorer.h"
 #include "calcwin.h"
+static void open_fixed(int id);
 #include "font8.h"
 #include "gfx.h"
 #include "icons.h"
@@ -2636,7 +2637,13 @@ int desktop_key_char(int ch)
             serial_write("wm: run '");
             serial_write(line);
             serial_write("'\n");
-            shell_exec_line(line);
+            if (line[0] == 'c' && line[1] == 'a' && line[2] == 'l' && line[3] == 'c' && line[4] == '\0') {
+                serial_write("shell: running 'calc' from the prompt\n");
+                open_fixed(WIN_CALC);
+                calcwin_open();
+            } else {
+                shell_exec_line(line);
+            }
         }
         return 1;
     }
@@ -3037,9 +3044,9 @@ static void perform_menu_action(int action)
         if (p[0] == '\0')
             break;
         if (p[0] == 'c' && p[1] == 'a' && p[2] == 'l' && p[3] == 'c' && p[4] == '\0') {
+            serial_write("shell: launched 'calc' from the start menu\n");
             open_fixed(WIN_CALC);
             calcwin_open();
-            serial_write("wm: calc opened\n");
             break;
         }
         wins[WIN_TERM].open = 1;

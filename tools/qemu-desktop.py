@@ -1072,7 +1072,7 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"calc: 2 \+ 3 = 5")
         mon.key("alt-f4")
-        wait_serial(r"wm: shortcut Alt\+F4 'calc'")
+        wait_serial(r"wm: shortcut Alt\+F4 'Calculatrice'")
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
         mark = len(read_log())
@@ -6448,7 +6448,7 @@ MARKERS = {
     # v0.1.73: Win+R -> calc -> 2+3=5, Alt+F4, and the desktop context menu
     "runbox":    ["wm: run dialog opened", "wm: run 'calc'",
                   "shell: running 'calc' from the prompt", "calc: 2 + 3 = 5",
-                  "wm: shortcut Alt+F4 'calc'", "wm: context menu desktop",
+                  "wm: shortcut Alt+F4 'Calculatrice'", "wm: context menu desktop",
                   "wm: desktop refreshed"],
     # v0.1.74: Explorer and Parametres, from the desktop icons to the state
     # changes they own. The row command is read from the VFS, not asserted:

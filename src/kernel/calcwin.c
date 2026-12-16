@@ -150,6 +150,7 @@ static long long parse_expr(void){
 }
 
 static void evaluate(void){
+    char orig[256]; int oi=0; while(expr[oi]&&oi<255){orig[oi]=expr[oi];oi++;} orig[oi]='\0';
     if(expr_len==0){ return; }
     perr=0;
     pp=expr;
@@ -176,6 +177,18 @@ static void evaluate(void){
     tmp[n]='\0';
     /* copy to disp */
     int i=0; while(tmp[i]&&i<127){disp[i]=tmp[i];i++;} disp[i]='\0';
+    /* print calc: marker for tests */
+    char logline[512]; int ll=0;
+    const char *pre="calc: "; for(int t=0;pre[t];t++) logline[ll++]=pre[t];
+    for(int t=0;orig[t];t++){
+        char c=orig[t];
+        if(c=='+'||c=='-'||c=='*'||c=='/'||c=='%'||c=='^'){ logline[ll++]=' '; logline[ll++]=c; logline[ll++]=' '; }
+        else logline[ll++]=c;
+    }
+    const char *mid=" = "; for(int t=0;mid[t];t++) logline[ll++]=mid[t];
+    for(int t=0;disp[t];t++) logline[ll++]=disp[t];
+    logline[ll++]='\n'; logline[ll]='\0';
+    serial_write(logline);
     /* history */
     char line[256]; int li=0;
     for(int j=0;j<expr_len&&li<200;j++) line[li++]=expr[j];
@@ -241,7 +254,7 @@ static void handle_label(const char *lab){
     append(lab);
 }
 
-void calcwin_open(void){ active=1; clear_all(); sci=0; hist_open=0; }
+void calcwin_open(void){ active=1; clear_all(); sci=0; hist_open=0; serial_write("calc: ready\n"); }
 int calcwin_active(void){ return active; }
 void calcwin_close(void){ active=0; }
 
