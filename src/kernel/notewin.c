@@ -6,6 +6,7 @@
 #include "serial.h"
 #include "string.h"
 #include "vfs.h"
+#include "timer.h"
 
 #define BUF_MAX 4096
 #define LINE_MAX 256
@@ -19,6 +20,12 @@ static int dirty = 0;
 static char filename[128];
 static int has_file = 0;
 static int wrap = 1;
+static int vstart[512];
+static int vlen[512];
+static int vcount = 0;
+static int vcols = 40;
+static unsigned caret_show_until = 0;
+static int find_match = -1;
 static int esc_state = 0;
 static int esc_mod = 0;
 
@@ -42,21 +49,54 @@ static void reset_doc(void){
     buf_len=0; buf[0]='\0'; caret=0; scroll=0; dirty=0;
 }
 
+static void rebuild_vlines(int w){
+    vcols = (w - 8) / 8;
+    if(vcols < 4) vcols = 4;
+    if(!wrap) vcols = 100000;
+    vcount = 0;
+    int i = 0;
+    while(i <= buf_len && vcount < 511){
+        vstart[vcount] = i;
+        int end = i;
+        int col = 0;
+        while(end < buf_len && buf[end] != '\n' && col < vcols){
+            end++; col++;
+        }
+        if(end < buf_len && buf[end] != '\n' && !wrap){
+            /* shouldn't happen */
+        }
+        if(end == i && i < buf_len && buf[i] == '\n'){
+            /* empty visual line before newline */
+        }
+        vlen[vcount] = end - vstart[vcount];
+        vcount++;
+        if(end < buf_len && buf[end] == '\n') end++;
+        if(end == vstart[vcount-1]){
+            /* force progress */
+            i++;
+            if(i > buf_len) break;
+        } else {
+            i = end;
+        }
+        if(i > buf_len) break;
+    }
+    if(vcount == 0){ vstart[0]=0; vlen[0]=0; vcount=1; }
+}
+
 static void set_filename(const char *p){
     int i=0; while(p[i]&&i<127){filename[i]=p[i];i++;} filename[i]='\0'; has_file=1;
 }
 
-static int caret_line(void){
-    int n=0; for(int i=0;i<caret && i<buf_len;i++) if(buf[i]=='\n') n++;
-    return n;
-}
-
 static void ensure_visible(int winh){
-    int lines_per_page = (winh - 60)/14;
+    int lines_per_page = (winh - 32)/14;
     if(lines_per_page<1) lines_per_page=1;
-    int cl = caret_line();
+    if(vcount==0) rebuild_vlines(600);
+    int cl = 0;
+    for(int k=0;k<vcount;k++) if(vstart[k]<=caret && caret<=vstart[k]+vlen[k]) cl=k;
     if(cl < scroll) scroll = cl;
     if(cl >= scroll + lines_per_page) scroll = cl - lines_per_page + 1;
+    if(scroll<0) scroll=0;
+    if(scroll > vcount-1) scroll = vcount-1;
     if(scroll<0) scroll=0;
 }
 
@@ -77,30 +117,26 @@ static void delete_char(void){
 static void move_left(void){ if(caret>0) caret--; }
 static void move_right(void){ if(caret<buf_len) caret++; }
 static void move_up(void){
-    int ls=0;
-    for(int i=caret-1;i>=0;i--){ if(buf[i]=='\n'){ ls=i+1; break; } }
-    int colpos = caret - ls;
-    if(ls==0 && caret_line()==0) return;
-    /* find previous line start */
-    int prev_end = (caret>0 && buf[caret-1]=='\n') ? caret-1 : ls-1;
-    if(prev_end<0) return;
-    int prev_start=0;
-    for(int i=prev_end-1;i>=0;i--){ if(buf[i]=='\n'){ prev_start=i+1; break; } }
-    int prev_len = prev_end - prev_start;
-    if(colpos > prev_len) colpos = prev_len;
-    caret = prev_start + colpos;
+    if(vcount==0) rebuild_vlines(600);
+    int idx=0;
+    for(int k=0;k<vcount;k++) if(vstart[k]<=caret && caret<=vstart[k]+vlen[k]) idx=k;
+    if(idx<=0) return;
+    int col = caret - vstart[idx];
+    int plen = vlen[idx-1];
+    if(col>plen) col=plen;
+    caret = vstart[idx-1] + col;
+    if(caret>buf_len) caret=buf_len;
 }
 static void move_down(void){
-    int ls=0; for(int i=caret-1;i>=0;i--){ if(buf[i]=='\n'){ ls=i+1; break; } }
-    int colpos = caret - ls;
-    int next_start=-1;
-    for(int i=caret;i<buf_len;i++){ if(buf[i]=='\n'){ next_start=i+1; break; } }
-    if(next_start<0) return;
-    int next_end=buf_len;
-    for(int i=next_start;i<buf_len;i++){ if(buf[i]=='\n'){ next_end=i; break; } }
-    int next_len = next_end - next_start;
-    if(colpos > next_len) colpos = next_len;
-    caret = next_start + colpos;
+    if(vcount==0) rebuild_vlines(600);
+    int idx=0;
+    for(int k=0;k<vcount;k++) if(vstart[k]<=caret && caret<=vstart[k]+vlen[k]) idx=k;
+    if(idx>=vcount-1) return;
+    int col = caret - vstart[idx];
+    int nlen = vlen[idx+1];
+    if(col>nlen) col=nlen;
+    caret = vstart[idx+1] + col;
+    if(caret>buf_len) caret=buf_len;
 }
 static void move_home(void){ while(caret>0 && buf[caret-1]!='\n') caret--; }
 static void move_end(void){ while(caret<buf_len && buf[caret]!='\n') caret++; }
@@ -186,9 +222,10 @@ static int find_next(int from){
     return -1;
 }
 
-static void do_find(void){ /* highlight not implemented; just move caret */
+static void do_find(void){
     int pos = find_next(caret);
-    if(pos>=0) caret=pos;
+    if(pos>=0){ caret=pos; find_match=pos; }
+    else find_match=-1;
 }
 
 static void do_replace_one(void){
@@ -228,6 +265,7 @@ static void do_replace_all(void){
 
 void notewin_key(int ch){
     if(!active) return;
+    caret_show_until = (unsigned)timer_ticks() + 500;
     /* escape sequences for arrows/home/end */
     if(esc_state==1){
         if(ch=='['){ esc_state=2; esc_mod=0; return; }
@@ -346,22 +384,25 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     }
 
     /* text area click -> place caret */
+    rebuild_vlines(ww-8);
     int line_h=14;
     int y0 = wy+28;
-    int clicked_line = (my - y0)/line_h + scroll;
-    if(clicked_line<0) clicked_line=0;
-    /* find char offset for that line */
-    int ln=0, off=0;
-    while(ln<clicked_line && off<buf_len){ if(buf[off]=='\n') ln++; off++; }
-    /* within line, estimate column by x */
-    int col = (mx - (wx+4))/8;
-    if(col<0) col=0;
-    int end=off;
-    while(end<buf_len && buf[end]!='\n') end++;
-    int len = end-off;
-    if(col>len) col=len;
-    caret = off+col;
-    if(caret>buf_len) caret=buf_len;
+    int clicked_vline = (my - y0)/line_h + scroll;
+    if(clicked_vline<0) clicked_vline=0;
+    if(clicked_vline >= vcount) clicked_vline = vcount-1;
+    /* column by measured width */
+    int col = 0;
+    int cx = wx+6;
+    while(col < vlen[clicked_vline]){
+        char ch = buf[vstart[clicked_vline]+col];
+        char s[2]={ch,0};
+        int cw = gfx_text_ui_width(s);
+        if(mx < cx + cw/2) break;
+        cx += cw; col++;
+    }
+    caret = vstart[clicked_vline] + col;
+    if(caret > buf_len) caret = buf_len;
+    caret_show_until = (unsigned)timer_ticks() + 500;
 }
 
 void notewin_draw(int x,int y,int w,int h){
@@ -384,44 +425,42 @@ void notewin_draw(int x,int y,int w,int h){
     gfx_frame(tx,ty,tw,th,gfx_rgb(0xC0,0xC0,0xC0));
     int line_h=14;
     int lines_per_page = th/line_h;
-    /* update scroll */
+    rebuild_vlines(tw-4);
     ensure_visible(th);
-    /* draw lines */
-        /* skip to scroll */
-    int curline=0, curpos=0;
-    while(curline<scroll && curpos<buf_len){ if(buf[curpos]=='\n') curline++; curpos++; }
     int yy=ty+2;
     int drawn=0;
-    while(drawn<lines_per_page && curpos<=buf_len){
-        /* collect line */
-        int start=curpos;
-        int end=curpos;
-        while(end<buf_len && buf[end]!='\n') end++;
-        /* draw chars */
+    int show_caret = (timer_ticks() < caret_show_until) || ((timer_ticks()/40)%2==0);
+    for(int vi=scroll; vi<vcount && drawn<lines_per_page; vi++){
+        int start=vstart[vi];
+        int len=vlen[vi];
         int xx=tx+2;
-        for(int i=start;i<end;i++){
-            char c=buf[i];
-            if(c>=32){
-                char s[2]={c,0};
-                gfx_text_ui(xx,yy,s,gfx_rgb(0,0,0));
-                xx+=gfx_text_ui_width(s);
-            }
+        for(int k=0;k<len;k++){
+            int idx=start+k;
+            char c=buf[idx];
+            /* highlight find match */
+            int ismatch = (find_match>=0 && idx>=find_match && idx<find_match+find_len);
+            char s[2]={c>=32?c:' ',0};
+            int cw = gfx_text_ui_width(s);
+            if(ismatch){ gfx_fill(xx,yy,cw,line_h,gfx_rgb(0xFF,0xEB,0x3B)); }
+            if(c>=32) gfx_text_ui(xx,yy,s,gfx_rgb(0,0,0));
+            xx+=cw;
         }
         /* caret */
-        if(caret>=start && caret<=end && (drawn+scroll)==caret_line()){
-            gfx_fill(xx,yy,2,line_h,gfx_rgb(0,0,0));
+        /* caret visual line */
+        int caret_vi=0; for(int k=0;k<vcount;k++) if(vstart[k]<=caret && caret<=vstart[k]+vlen[k]) caret_vi=k;
+        if(show_caret && caret>=start && caret<=start+len && vi==caret_vi){
+            /* compute x position of caret */
+            int cx=tx+2;
+            for(int k=0;k<caret-start;k++){
+                char c=buf[start+k];
+                char s[2]={c>=32?c:' ',0};
+                cx += gfx_text_ui_width(s);
+            }
+            gfx_fill(cx,yy,2,line_h,gfx_rgb(0,0,0));
         }
         yy+=line_h; drawn++;
-        curpos=end;
-        if(curpos<buf_len) curpos++; /* skip newline */
-        if(curpos>=buf_len && drawn<lines_per_page) {
-            /* draw caret if at end */
-            if(caret==buf_len && (drawn+scroll)==caret_line()){
-                gfx_fill(tx+2,yy,2,line_h,gfx_rgb(0,0,0));
-            }
-            break;
-        }
     }
+    (void)0;
     /* dialogs */
     if(dlg==DLG_CLOSE){
         int dx=x+w/4, dy=y+h/3, dw=w/2, dh=80;
