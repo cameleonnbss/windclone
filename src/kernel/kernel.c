@@ -28,6 +28,7 @@
 #include "pci.h"
 #include "e1000.h"
 #include "net.h"
+#include "dns.h"
 #include "rand.h"
 #include "keyboard.h"
 #include "icons.h"
@@ -554,6 +555,7 @@ void kmain(void)
      * it. A polled driver, so there is no IRQ plumbing to arm. */
     e1000_init();
     net_init();
+    dns_init();
     /* The TLS client needs random bytes for its ClientHello and its ephemeral
      * key. Probing here prints which source is live before any handshake can
      * ask for one, so the boot log names it and a test can read it. */
@@ -601,6 +603,7 @@ void kmain(void)
          * sleep in hlt. So the idle loop is the pump — take whatever arrived,
          * resend on a cadence, and never block the desktop on it. */
         net_visit();
+        dns_visit();
 
         /* Input-driven redraw: the drivers only queue state, the idle loop
          * decides when to repaint. It has to happen on every wake-up, not

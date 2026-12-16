@@ -50,6 +50,9 @@ void net_visit(void);
 /* 1 once the gateway (10.0.2.2) MAC has been resolved from a real reply. */
 int net_resolved(void);
 
+/* Copy the gateway MAC resolved by ARP. Valid when net_resolved() is 1. */
+void net_gateway_mac(uint8_t out[6]);
+
 /* Navigate: ask the machine for one more page, now, from the shell. `url` is
  * the path put in the GET line and `dest` the file the body lands in (either may
  * be NULL for the boot default). Returns 0 when the address was never resolved

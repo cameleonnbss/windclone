@@ -533,3 +533,8 @@ int net_resolved(void)
 {
     return state >= NET_PING ? 1 : 0;
 }
+
+void net_gateway_mac(uint8_t out[6])
+{
+    for (int i = 0; i < 6; i++) out[i] = gw_mac[i];
+}

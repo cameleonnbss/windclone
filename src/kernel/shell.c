@@ -37,6 +37,7 @@
 #include "power.h"
 #include "desktop.h"
 #include "net.h"
+#include "dns.h"
 #include "rtc.h"
 #include "pe.h"
 
@@ -2540,6 +2541,7 @@ static void cmd_ver(int argc, const char *const *argv);
 static void cmd_tree(int argc, const char *const *argv);
 static void cmd_ipconfig(int argc, const char *const *argv);
 static void cmd_ping(int argc, const char *const *argv);
+static void cmd_dns(int argc, const char *const *argv);
 static int  do_setlocal(const char *work, const char *who);
 static int  do_endlocal(const char *work, const char *who);
 static void cmd_powershell_raw(const char *rest);
@@ -2627,6 +2629,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_ipconfig(argc, argv);
     else if (ci_equal(argv[0], "ping"))
         cmd_ping(argc, argv);
+    else if (ci_equal(argv[0], "dns"))
+        cmd_dns(argc, argv);
     else if (ci_equal(argv[0], "start"))
         cmd_start(argc, argv);
     else if (ci_equal(argv[0], "tasklist"))
@@ -4242,6 +4246,23 @@ static void cmd_ping(int argc, const char *const *argv)
     }
     put_line("Statistiques Ping pour 127.0.0.1:");
     put_line("    Paquets : envoyes = 4, recus = 4, perdus = 0 (perte 0%)");
+}
+
+static void cmd_dns(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        put_line("USAGE: DNS <NOM>");
+        return;
+    }
+    if (!net_resolved()) {
+        put_line("DNS: PAS DE PASSERELLE RESOLUE");
+        return;
+    }
+    if (!dns_resolve(argv[1])) {
+        put_line("DNS: RESOLUTION DEJA EN COURS");
+        return;
+    }
+    put_line("DNS: RESOLUTION EN COURS - VOIR LE JOURNAL SERIE");
 }
 
 static int do_setlocal(const char *work, const char *who)

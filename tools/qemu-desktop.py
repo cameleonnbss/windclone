@@ -1219,10 +1219,10 @@ def scenario_actions(sc, mon, W, H):
         mon.click(140, 196)
         wait_serial(r"wm: explorer tab DOCS")
         mon.double_click(400, 215)
-        wait_serial(r"wm: explorer notewin /docs/")
+        wait_serial(r"wm: explorer notewin docs/")
         mon.type_text("windclone")
         mon.key("ctrl-s")
-        wait_serial(r"wm: notewin saved /docs/")
+        wait_serial(r"wm: notewin saved docs/")
 
         mon.double_click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES icon
         wait_serial(r"wm: settings opened")
@@ -6469,7 +6469,7 @@ MARKERS = {
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
     "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",
-                  "wm: explorer notewin /docs/", "wm: notewin saved /docs/",
+                  "wm: explorer notewin docs/", "wm: notewin saved docs/",
                   "wm: settings opened",
                   "wm: wallpaper style 2", "wm: accent 3",
                   "wm: animations off"],
