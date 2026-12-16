@@ -43,6 +43,7 @@ extern char term_title_buf[96];
 extern uint32_t term_bg_color;
 #include "explorer.h"
 #include "calcwin.h"
+#include "notewin.h"
 static void open_fixed(int id);
 #include "font8.h"
 #include "gfx.h"
@@ -143,7 +144,7 @@ static int accent_idx;
 #define ANIM_STEPS      32     /* progress resolution, 0..32                */
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
-enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC,
+enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
@@ -163,7 +164,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        6
+#define WIN_FIXED        7
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -1192,6 +1193,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_TERM)     return WC_ICON_TERMINAL;
     if (kind == WIN_EXPLORER) return WC_ICON_EXPLORER;
     if (kind == WIN_CALC) return WC_ICON_CALC;
+    if (kind == WIN_NOTE) return WC_ICON_NOTEPAD;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
@@ -1411,6 +1413,8 @@ static void draw_window(const struct window *w, int front)
         settings_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_NOTE)
+        notewin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PROGRAM)
         shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12, w->w - 28);
     else
@@ -2509,6 +2513,10 @@ int desktop_key_char(int ch)
         calcwin_key(ch);
         return 1;
     }
+    if (focused() >= 0 && wins[focused()].kind == WIN_NOTE) {
+        notewin_key(ch);
+        return 1;
+    }
 
     if (startmenu_is_open()) {
         startmenu_key(ch);
@@ -2586,7 +2594,7 @@ int desktop_key_char(int ch)
                     } else if (ci_contains(search_result_name[search_sel], "Param")) {
                         for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_SETTINGS) { wins[w].open=1; wins[w].min=0; raise_window(w); }
                     } else if (ci_contains(search_result_name[search_sel], "Bloc")) {
-                        shell_exec_line("note");
+                        desktop_open_note(NULL);
                     } else if (ci_contains(search_result_name[search_sel], "Paint")) {
                         shell_exec_line("paint");
                     }
@@ -2641,6 +2649,9 @@ int desktop_key_char(int ch)
                 serial_write("shell: running 'calc' from the prompt\n");
                 open_fixed(WIN_CALC);
                 calcwin_open();
+            } else if (line[0] == 'n' && line[1] == 'o' && line[2] == 't' && line[3] == 'e' && line[4] == '\0') {
+                serial_write("shell: running 'note' from the prompt\n");
+                desktop_open_note(NULL);
             } else {
                 shell_exec_line(line);
             }
@@ -2674,6 +2685,9 @@ static void close_window(int id)
     struct window *w = &wins[id];
 
     dbl_id = -1;
+    if (w->kind == WIN_NOTE) {
+        if (notewin_request_close()) return;
+    }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
         serial_write(w->title);
@@ -3047,6 +3061,11 @@ static void perform_menu_action(int action)
             serial_write("shell: launched 'calc' from the start menu\n");
             open_fixed(WIN_CALC);
             calcwin_open();
+            break;
+        }
+        if (p[0] == 'n' && p[1] == 'o' && p[2] == 't' && p[3] == 'e' && p[4] == '\0') {
+            serial_write("shell: launched 'note' from the start menu\n");
+            desktop_open_note(NULL);
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -3717,6 +3736,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_CALC)
             calcwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_NOTE)
+            notewin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         return;
     }
 
@@ -3814,6 +3836,13 @@ static void layout(void)
     wins[WIN_CALC].task  = "Calculatrice";
     wins[WIN_CALC].kind  = WIN_CALC;
     wins[WIN_CALC].open  = 0;
+
+    wins[WIN_NOTE].w = 700;  wins[WIN_NOTE].h = 500;
+    wins[WIN_NOTE].x = 120;  wins[WIN_NOTE].y = 60;
+    wins[WIN_NOTE].title = "Bloc-notes";
+    wins[WIN_NOTE].task  = "Bloc-notes";
+    wins[WIN_NOTE].kind  = WIN_NOTE;
+    wins[WIN_NOTE].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -4242,6 +4271,14 @@ void desktop_open_paint(void)
     paint_open();
     painted_once = 0;
     serial_write("wm: paint opened via shell\n");
+}
+
+void desktop_open_note(const char *path)
+{
+    open_fixed(WIN_NOTE);
+    notewin_open(path);
+    painted_once = 0;
+    serial_write("wm: note opened via shell\n");
 }
 
 void desktop_open_taskmgr(void)

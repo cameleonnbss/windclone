@@ -22,6 +22,7 @@
 #include "timer.h"
 #include "vfs.h"
 #include "vfs.h"
+#include "desktop.h"
 
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
@@ -533,9 +534,13 @@ static void ex_open_file(const char *full)
     }
 
     if (ex_ends_with(full, ".txt")) {
-        const char *verb = "note /";
-        while (*verb) cmd[n++] = *verb++;
-        for (const char *p = full; *p; p++) cmd[n++] = *p;
+        /* open in the graphical notepad */
+        desktop_open_note(full);
+        ex_status_set("Bloc-notes ouvert");
+        serial_write("wm: explorer notewin ");
+        serial_write(full);
+        serial_write("\n");
+        return;
     } else if (ex_ends_with(full, ".zip")) {
         const char *u = "unzip /";
         while (*u) cmd[n++] = *u++;

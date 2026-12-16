@@ -64,6 +64,7 @@ int  desktop_account_azerty(void);
 void desktop_account_load(void);
 void desktop_open_installer(void);
 void desktop_open_paint(void);
+void desktop_open_note(const char *path);
 void desktop_open_taskmgr(void);
 void desktop_set_term_title(const char *t);
 int  desktop_task_count(void);
