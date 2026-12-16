@@ -252,8 +252,8 @@ static int ex_parse_path(const char *in, char *out, int cap)
             /* win suffix after @USER@ */
             const char *w = ex_aliases[i].win;
             const char *at = NULL;
-            for (const char *q = w; *q; q++) {
-                if (strncmp(q, "@USER@", 6) == 0) { at = q; break; }
+            for (const char *s = w; *s; s++) {
+                if (strncmp(s, "@USER@", 6) == 0) { at = s; break; }
             }
             if (!at) continue;
             const char *suffix = at + 6;
