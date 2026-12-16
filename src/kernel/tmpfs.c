@@ -15,6 +15,7 @@ struct tfile {
     int      isdir;      /* a name other names use as a prefix; no bytes */
     uint32_t gen;        /* bumped on every create; 0 means this slot is free */
     char     name[TMPFS_NAME_MAX];
+    char     owner[32];  /* user that owns this entry; "" = shared/system */
     uint64_t size;
     uint8_t  data[TMPFS_FILE_MAX];
 };
@@ -24,11 +25,45 @@ struct tfile {
  * that without a byte of runtime allocation on a syscall path. */
 static struct tfile pool[TMPFS_MAX_FILES];
 static unsigned live;
+static char current_user[32] = "";
+static int tmpfs_migrated = 0;
 
 void tmpfs_init(void)
 {
     memset(pool, 0, sizeof pool);
     live = 0;
+    current_user[0] = '\0';
+    tmpfs_migrated = 0;
+}
+
+void tmpfs_set_user(const char *name)
+{
+    int i = 0;
+    if (name) while (name[i] && i < 31) { current_user[i] = name[i]; i++; }
+    current_user[i] = '\0';
+    /* Migration: the first time Florian logs in, tag any shared user-folder
+     * entries (docs/tmp/src/$Recycle.Bin and their children) as his. */
+    if (current_user[0] != '\0' && strcmp(current_user, "Florian") == 0 && !tmpfs_migrated) {
+        for (int j = 0; j < TMPFS_MAX_FILES; j++) {
+            if (!pool[j].used) continue;
+            if (pool[j].owner[0] != '\0') continue; /* already owned */
+            /* check if name starts with a user folder */
+            if ((strncmp(pool[j].name, "docs", 4) == 0 && (pool[j].name[4] == '\0' || pool[j].name[4] == '/')) ||
+                (strncmp(pool[j].name, "tmp", 3) == 0 && (pool[j].name[3] == '\0' || pool[j].name[3] == '/')) ||
+                (strncmp(pool[j].name, "src", 3) == 0 && (pool[j].name[3] == '\0' || pool[j].name[3] == '/')) ||
+                (strncmp(pool[j].name, "$Recycle.Bin", 12) == 0 && (pool[j].name[12] == '\0' || pool[j].name[12] == '/'))) {
+                int k = 0;
+                while (current_user[k] && k < 31) { pool[j].owner[k] = current_user[k]; k++; }
+                pool[j].owner[k] = '\0';
+            }
+        }
+        tmpfs_migrated = 1;
+    }
+}
+
+const char *tmpfs_current_user(void)
+{
+    return current_user;
 }
 
 int tmpfs_norm(const char *path, char *out, size_t outsz)
@@ -54,10 +89,18 @@ int tmpfs_norm(const char *path, char *out, size_t outsz)
     return 0;
 }
 
+static int visible(const struct tfile *f)
+{
+    if (!f->used) return 0;
+    if (f->owner[0] == '\0') return 1; /* shared */
+    if (current_user[0] == '\0') return 0; /* no user: only shared */
+    return strcmp(f->owner, current_user) == 0;
+}
+
 static int find_by_name(const char *name)
 {
     for (int i = 0; i < TMPFS_MAX_FILES; i++)
-        if (pool[i].used && strcmp(pool[i].name, name) == 0)
+        if (pool[i].used && visible(&pool[i]) && strcmp(pool[i].name, name) == 0)
             return i;
     return -1;
 }
@@ -92,6 +135,10 @@ int tmpfs_create(const char *name)
             l = TMPFS_NAME_MAX - 1;
         memcpy(pool[i].name, name, l);
         pool[i].name[l] = '\0';
+        /* owner */
+        int k = 0;
+        while (current_user[k] && k < 31) { pool[i].owner[k] = current_user[k]; k++; }
+        pool[i].owner[k] = '\0';
         pool[i].size = 0;
         live++;
         return i;
@@ -119,7 +166,7 @@ int tmpfs_has_children(const char *name)
 {
     size_t l = strlen(name);
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
-        if (!pool[i].used)
+        if (!pool[i].used || !visible(&pool[i]))
             continue;
         if (strncmp(pool[i].name, name, l) == 0 && pool[i].name[l] == '/' &&
             pool[i].name[l + 1] != '\0')
@@ -136,6 +183,7 @@ int tmpfs_remove(const char *name)
     pool[idx].used = 0;
     pool[idx].isdir = 0;
     pool[idx].name[0] = '\0';
+    pool[idx].owner[0] = '\0';
     pool[idx].size = 0;
     /* gen is deliberately left alone: it is the slot's history, not the file's,
      * and forgetting it here is what would let the next create hand a recycled
@@ -146,7 +194,10 @@ int tmpfs_remove(const char *name)
 
 unsigned tmpfs_count(void)
 {
-    return live;
+    unsigned c = 0;
+    for (int i = 0; i < TMPFS_MAX_FILES; i++)
+        if (visible(&pool[i])) c++;
+    return c;
 }
 
 /* Move a name, not the bytes. A real `ren` keeps the file exactly where it is
@@ -199,7 +250,7 @@ int tmpfs_rename_dir(const char *name, const char *newname)
     /* Check every child's target before touching a single name, so a collision
      * deep in the tree leaves the whole directory exactly where it was. */
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
-        if (!pool[i].used || i == idx)
+        if (!pool[i].used || i == idx || !visible(&pool[i]))
             continue;
         if (strncmp(pool[i].name, name, ol) != 0 || pool[i].name[ol] != '/')
             continue;
@@ -215,7 +266,7 @@ int tmpfs_rename_dir(const char *name, const char *newname)
 
     memcpy(pool[idx].name, newname, nl);
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
-        if (!pool[i].used || i == idx)
+        if (!pool[i].used || i == idx || !visible(&pool[i]))
             continue;
         if (strncmp(pool[i].name, name, ol) != 0 || pool[i].name[ol] != '/')
             continue;
@@ -307,7 +358,7 @@ int64_t tmpfs_dirent(uint64_t index, struct wc_dirent *out)
      * 2 is the third *file*, not pool[2], which may be free. */
     unsigned seen = 0;
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
-        if (!pool[i].used)
+        if (!pool[i].used || !visible(&pool[i]))
             continue;
         if (seen++ != (unsigned)index)
             continue;

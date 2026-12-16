@@ -533,8 +533,7 @@ static void load_paint(const char *name) {
 
 static void refresh_open_list(void) {
     dlg_count = 0;
-    uint32_t n = tmpfs_count();
-    for (uint32_t i = 0; i < n && dlg_count < 16; i++) {
+    for (uint32_t i = 0; i < TMPFS_MAX_FILES && dlg_count < 16; i++) {
         const char *nm = tmpfs_name(i);
         if (!nm) continue;
         /* must start with docs/ */

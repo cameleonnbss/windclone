@@ -3773,6 +3773,7 @@ static void login_attempt(void)
     }
 
     login_active = 0;
+    tmpfs_set_user(login_account_names[login_sel_account]);
     painted_once = 0;
     login_locked = 0;
     login_err = 0;

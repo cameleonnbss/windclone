@@ -43,6 +43,11 @@
 /* Zero the pool. Called from vfs_init(), before any path lookup can happen. */
 void tmpfs_init(void);
 
+/* Set the currently logged-in user. Files created afterwards are owned by
+ * this user; "" means the shared/system context (boot, installer). */
+void tmpfs_set_user(const char *name);
+const char *tmpfs_current_user(void);
+
 /* Normalise a path into the store's name form (strip a leading '/'). Returns
  * 0 on success, WC_EINVAL on empty, WC_ENAMETOOLONG past TMPFS_NAME_MAX-1. */
 int tmpfs_norm(const char *path, char *out, size_t outsz);
