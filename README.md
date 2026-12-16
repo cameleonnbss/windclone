@@ -181,7 +181,7 @@ stable release will be 1.0. Until then, interfaces, storage and compatibility
 may change.
 
 Version 0.1.133 adds the installer end-to-end flow, the task manager kill fix and the published ISO. with AZERTY/QWERTY, recursive folder
-copy, drag and drop, the Recycle Bin, the Windows-style address bar, real file
+copy, drag and drop, favorites, the Recycle Bin, the Windows-style address bar, real file
 type icons, the Bloom wallpaper, the browser rewrite, the PowerShell mode,
 batch execution and the Notepad Save As dialog.
 

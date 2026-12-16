@@ -187,7 +187,7 @@ Windows. La première version stable sera la 1.0. D'ici là, les interfaces, le
 stockage et la compatibilité peuvent changer.
 
 La version 0.1.133 ajoute l'écran de connexion AZERTY/QWERTY, la copie récursive
-des dossiers, le glisser-déposer, la Corbeille, la barre d'adresse Windows, les
+des dossiers, le glisser-déposer, les favoris, la Corbeille, la barre d'adresse Windows, les
 vraies icônes de types de fichiers, le fond Bloom, le navigateur réécrit, le
 mode PowerShell, l'exécution des .bat et « Enregistrer sous » du Bloc-notes.
 

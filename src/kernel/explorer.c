@@ -11,6 +11,7 @@
 
 #include "explorer.h"
 #include "settings.h"
+#include "disk.h"
 #include "gfx.h"
 #include "icons.h"
 #include "log.h"
@@ -87,6 +88,13 @@ static char ex_crumb_path[16][96];
 static int  ex_drag_armed, ex_dragging;
 static int  ex_drag_dx, ex_drag_dy;
 static char ex_drag_src[96];
+
+/* Favorites (pinned folders), kept per account in the tmpfs and persisted
+ * like settings. The list is lazy-loaded when the account changes. */
+static char ex_favs[16][96];
+static int  ex_fav_n = 0;
+static char ex_fav_account[32] = "";
+static int  ex_favs_loaded = 0;
 
 /* Geometry the frame last used, for a release that arrives outside a click. */
 static int  ex_win_x, ex_win_y, ex_win_w, ex_win_h;
@@ -1003,6 +1011,108 @@ static void ex_move_into(const char *src, const char *folder)
     ex_scan();
 }
 
+static void ex_favs_ensure_loaded(void)
+{
+    const char *acc = settings_account_name();
+    if (strcmp(ex_fav_account, acc) != 0) {
+        ex_fav_n = 0;
+        ex_copy(ex_fav_account, (int)sizeof ex_fav_account, acc);
+        ex_favs_loaded = 0;
+    }
+    if (ex_favs_loaded)
+        return;
+    ex_favs_loaded = 1;
+    int64_t fd = vfs_open("favoris");
+    if (fd < 0)
+        return;
+    char buf[2048];
+    int have = 0;
+    while (have < 2047) {
+        int64_t got = vfs_read(fd, buf + have, 2047 - have);
+        if (got <= 0)
+            break;
+        have += (int)got;
+    }
+    buf[have] = '\0';
+    vfs_close(fd);
+    char *q = buf;
+    while (*q && ex_fav_n < 16) {
+        while (*q == '\n' || *q == '\r')
+            q++;
+        if (!*q)
+            break;
+        char line[96];
+        int li = 0;
+        while (*q && *q != '\n' && *q != '\r' && li < 95)
+            line[li++] = *q++;
+        line[li] = '\0';
+        if (li > 0) {
+            ex_copy(ex_favs[ex_fav_n], (int)sizeof ex_favs[0], line);
+            ex_fav_n++;
+        }
+    }
+}
+
+static void ex_favs_save(void)
+{
+    vfs_remove("favoris");
+    int64_t fd = vfs_open_flags("favoris", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return;
+    char buf[2048];
+    int p = 0;
+    for (int i = 0; i < ex_fav_n; i++) {
+        for (int j = 0; ex_favs[i][j] != '\0' && p < 2047; j++)
+            buf[p++] = ex_favs[i][j];
+        if (p < 2047)
+            buf[p++] = '\n';
+    }
+    buf[p] = '\0';
+    vfs_write(fd, buf, (uint64_t)p);
+    vfs_close(fd);
+    disk_save();
+}
+
+static int ex_fav_index(const char *path)
+{
+    for (int i = 0; i < ex_fav_n; i++)
+        if (strcmp(ex_favs[i], path) == 0)
+            return i;
+    return -1;
+}
+
+static void ex_fav_toggle(void)
+{
+    ex_favs_ensure_loaded();
+    int idx = ex_fav_index(ex_path);
+    if (idx >= 0) {
+        for (int i = idx; i < ex_fav_n - 1; i++)
+            ex_copy(ex_favs[i], (int)sizeof ex_favs[0], ex_favs[i + 1]);
+        ex_fav_n--;
+        ex_status_set("Retiré des favoris");
+    } else {
+        if (ex_fav_n >= 16) {
+            ex_status_set("Trop de favoris");
+            return;
+        }
+        ex_copy(ex_favs[ex_fav_n], (int)sizeof ex_favs[0], ex_path);
+        ex_fav_n++;
+        ex_status_set("Ajouté aux favoris");
+    }
+    ex_favs_save();
+}
+
+static void ex_fav_remove(int idx)
+{
+    if (idx < 0 || idx >= ex_fav_n)
+        return;
+    for (int i = idx; i < ex_fav_n - 1; i++)
+        ex_copy(ex_favs[i], (int)sizeof ex_favs[0], ex_favs[i + 1]);
+    ex_fav_n--;
+    ex_favs_save();
+    ex_status_set("Favori supprimé");
+}
+
 static void ex_release_drag(int mx, int my)
 {
     if (!ex_dragging) {
@@ -1016,12 +1126,17 @@ static void ex_release_drag(int mx, int my)
         my >= EX_TRASH_Y && my < EX_TRASH_Y + EX_OUTLINE_H) {
         ex_recycle(ex_drag_src);
     } else if (mx >= ex_win_x && mx < ex_win_x + EX_SIDE_W &&
-               my >= ex_win_y + EX_CMD_H + 40 && my < ex_win_y + EX_CMD_H + 40 + 6 * 34) {
-        /* Sidebar (quick access): drop on an item moves into that folder. */
+               my >= ex_win_y + EX_CMD_H + 40 &&
+               my < ex_win_y + EX_CMD_H + 40 + (6 + ex_fav_n) * 34) {
+        /* Sidebar (quick access + favorites): drop on an item moves into that
+         * folder. */
         int idx = (my - (ex_win_y + EX_CMD_H + 40)) / 34;
         static const char *navpaths[] = { "docs", "tmp", "src", "bin", "etc", "Corbeille" };
+        ex_favs_ensure_loaded();
         if (idx >= 0 && idx < 6)
             ex_move_into(ex_drag_src, navpaths[idx]);
+        else if (idx >= 6 && idx < 6 + ex_fav_n)
+            ex_move_into(ex_drag_src, ex_favs[idx - 6]);
         else {
             ex_status_set("Déplacement annulé");
             klog("wm: explorer drop cancelled");
@@ -1123,6 +1238,29 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
     gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 16), 16, x + 16,
                   y + 40 + 6 * 34 + 44);
     gfx_text_ui(x + 42, y + 40 + 6 * 34 + 44, "WindClone", C_INK_CHROME);
+
+    ex_favs_ensure_loaded();
+    int fav_header_y = y + 40 + 6 * 34 + 44 + 34;
+    gfx_text_ui_bold(x + 16, fav_header_y, "Favoris", C_MUTED_CHROME);
+    for (int i = 0; i < ex_fav_n; i++) {
+        int ry = fav_header_y + 20 + i * 26;
+        int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 24;
+        if (hot)
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, gfx_rgb(0xED, 0xED, 0xED));
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16, x + 16, ry + 4);
+        /* display basename of fav path */
+        const char *nm = ex_favs[i];
+        const char *b = nm;
+        for (const char *p = nm; *p; p++)
+            if (*p == '/') b = p + 1;
+        if (b[0] == '\0') b = nm;
+        gfx_text_ui_ellipsis(x + 42, ry + 4, b, EX_SIDE_W - 70, C_INK_CHROME);
+        /* small x to remove */
+        gfx_text_ui(x + EX_SIDE_W - 24, ry + 4, "x", C_MUTED_CHROME);
+    }
+    if (ex_fav_n == 0) {
+        gfx_text_ui(x + 16, fav_header_y + 20, "(aucun)", C_MUTED_CHROME);
+    }
 }
 
 static void ex_draw_button(int x, int y, int w, int h, const char *label,
@@ -1272,6 +1410,7 @@ void explorer_draw(int x, int y, int w, int h)
     ex_win_y = y;
     ex_win_w = w;
     ex_win_h = h;
+    ex_favs_ensure_loaded();
     ex_scan();
 
     /* Command bar, the way Windows 11 opens a folder: verbs first, then the
@@ -1409,6 +1548,15 @@ void explorer_draw(int x, int y, int w, int h)
         gfx_text_ui_ellipsis(cx0 + 114, ay + 8, crumb, cw - 286 - 44, C_INK_CHROME);
     if (ex_addr_edit)
         gfx_fill(cx0 + 114 + gfx_text_ui_width(crumb), ay + 7, 1, 15, C_INK_CHROME);
+
+    /* Star button: pin/unpin the current folder as a favorite. */
+    int star_x = cx0 + cw - 226;
+    int star_on = (ex_fav_index(ex_path) >= 0);
+    gfx_round_rect(star_x, ay, 28, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
+    gfx_round_rect(star_x, ay, 28, 30, 4, C_BORDER_CHROME);
+    gfx_round_rect(star_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
+    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16, star_x + 6, ay + 7,
+                       star_on ? C_ACCENT_CHROME : C_MUTED_CHROME);
 
     gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
     gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, C_BORDER_CHROME);
@@ -1575,6 +1723,19 @@ void explorer_draw(int x, int y, int w, int h)
                                gfx_rgb(0xCC, 0xE4, 0xF7));
             }
         }
+        /* Highlight favorite under cursor. */
+        ex_favs_ensure_loaded();
+        int fh = cy + 40 + 6 * 34 + 44 + 34;
+        int fav0 = fh + 20;
+        if (mx >= x && mx < x + EX_SIDE_W &&
+            my >= fav0 && my < fav0 + ex_fav_n * 26) {
+            int fidx = (my - fav0) / 26;
+            if (fidx >= 0 && fidx < ex_fav_n) {
+                int fry = fav0 + fidx * 26;
+                gfx_round_rect(x + 8, fry, EX_SIDE_W - 16, 24, 5,
+                               gfx_rgb(0xCC, 0xE4, 0xF7));
+            }
+        }
         /* Highlight address-bar crumb under cursor. */
         if (mx >= cx0 + 82 && mx < cx0 + cw - 104 &&
             my >= cy + 8 && my < cy + 38) {
@@ -1687,6 +1848,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
 
+    ex_favs_ensure_loaded();
     int acy = y + EX_CMD_H;
     /* Address bar: click to edit, Enter to go. Any other click first applies
      * what is typed, the way a browser commits the address. */
@@ -1741,6 +1903,13 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
     if (my < cy)
         return 1;
 
+    /* Star button: pin/unpin current folder. */
+    if (my >= cy + 8 && my < cy + 38 &&
+        mx >= x + w - 226 && mx < x + w - 198) {
+        ex_fav_toggle();
+        return 1;
+    }
+
     /* The address field itself. */
     if (!ex_addr_edit && my >= cy + 8 && my < cy + 38 &&
         mx >= x + EX_SIDE_W + 82 && mx < x + w - 204) {
@@ -1793,6 +1962,29 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 serial_write("wm: explorer tab ");
                 serial_write(ex_tab_name());
                 serial_write("\n");
+                return 1;
+            }
+        }
+        /* Favorites. */
+        ex_favs_ensure_loaded();
+        int fav_header_y = cy + 40 + 6 * 34 + 44 + 34;
+        int fav0 = fav_header_y + 20;
+        for (int i = 0; i < ex_fav_n; i++) {
+            int ry = fav0 + i * 26;
+            if (my >= ry && my < ry + 24) {
+                /* x button on the right removes. */
+                if (mx >= x + EX_SIDE_W - 28) {
+                    ex_fav_remove(i);
+                    return 1;
+                }
+                ex_copy(ex_path, (int)sizeof ex_path, ex_favs[i]);
+                ex_sel = -1;
+                ex_page = 0;
+                ex_status_set("Prêt");
+                serial_write("wm: explorer fav ");
+                serial_write(ex_path);
+                serial_write("\n");
+                ex_scan();
                 return 1;
             }
         }
@@ -2085,6 +2277,19 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     int cy = y + EX_CMD_H;
     if (my < cy)
         return 1;
+    /* Favorites: right-click removes. */
+    if (mx < x + EX_SIDE_W) {
+        ex_favs_ensure_loaded();
+        int fav_header_y = cy + 40 + 6 * 34 + 44 + 34;
+        int fav0 = fav_header_y + 20;
+        for (int i = 0; i < ex_fav_n; i++) {
+            int ry = fav0 + i * 26;
+            if (my >= ry && my < ry + 24) {
+                ex_fav_remove(i);
+                return 1;
+            }
+        }
+    }
     /* Rows. */
     int ly = cy + 40 + 22;
     int avail = (cy + (h - EX_CMD_H) - EX_STATUS) - ly;
