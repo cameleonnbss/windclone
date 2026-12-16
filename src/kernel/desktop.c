@@ -2250,8 +2250,8 @@ static void draw_run(int W, int H)
 int desktop_typing(void)
 {
     return gfx_ready() && (login_active || run_open || explorer_typing() ||
-                           startmenu_is_open() || install_active || paint_active() ||
-                           taskmgr_active());
+                           settings_typing() || startmenu_is_open() || install_active ||
+                           paint_active() || taskmgr_active());
 }
 
 int desktop_key_char(int ch)
@@ -2314,7 +2314,8 @@ int desktop_key_char(int ch)
         return 1;
     }
 
-    if (sel_icon >= 0 && ch == '\n' && !ctx_open && !notif_open && !startmenu_is_open()) {
+    if (sel_icon >= 0 && ch == '\n' && !ctx_open && !notif_open &&
+        !startmenu_is_open() && !run_open) {
         int i = sel_icon;
         if (!icon_removed[i]) {
             struct window *w = &wins[icons[i].win];
@@ -2326,6 +2327,7 @@ int desktop_key_char(int ch)
             raise_window(icons[i].win);
             klog("wm: %s opened from icon", icons[i].label);
             klog("wm: window opened from icon");
+            sel_icon = -1;
         }
         painted_once = 0;
         return 1;
@@ -3235,6 +3237,7 @@ static void handle_press(int mx, int my, int W, int H)
             continue;
 
         raise_window(id);
+        sel_icon = -1;
         /* The thin strip at the very top of the title bar resizes the window's
          * height (or a top corner, adding the horizontal bit). It sits above
          * BTN_DY, so it never overlaps the minimise / maximise / close buttons;
@@ -3337,6 +3340,7 @@ static void handle_press(int mx, int my, int W, int H)
             my < w->y || my >= w->y + w->h)
             continue;
         raise_window(id);
+        sel_icon = -1;
         int edge = w->max ? RS_NONE : resize_edge_at(w, mx, my);
         if (edge) {
             resizing = 1;
@@ -3379,6 +3383,7 @@ static void handle_press(int mx, int my, int W, int H)
             klog("wm: %s opened from icon", icons[i].label);
             klog("wm: window opened from icon");
             last_icon_idx = -1;
+            sel_icon = -1;
         } else {
             sel_icon = i;
             last_icon_idx = i;
