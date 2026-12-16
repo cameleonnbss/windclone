@@ -1594,7 +1594,7 @@ static void draw_taskbar(int W, int H)
     }
     clk[5] = '\0';
     int clock_x = W - 12 - gfx_text_ui_width(clk);
-    gfx_text_ui(clock_x, y + 7, clk, C_INK);
+    gfx_text_ui(clock_x, y + 4, clk, C_INK);
 
     int dd, mo, yy;
     /* The chip stores two digits; the tray shows the same four-digit year as
@@ -1611,9 +1611,9 @@ static void draw_taskbar(int W, int H)
         date[n++] = (char)('0' + yy / 1000); date[n++] = (char)('0' + (yy / 100) % 10);
         date[n++] = (char)('0' + (yy / 10) % 10); date[n++] = (char)('0' + yy % 10);
         date[n] = '\0';
-        int date_x = clock_x - 8 - gfx_text_ui_width(date);
+        int date_x = W - 12 - gfx_text_ui_width(date);
         if (date_x < 0) date_x = 0;
-        gfx_text_ui(date_x, y + 7, date, C_MUTED);
+        gfx_text_ui(date_x, y + 20, date, C_MUTED);
     }
 }
 
@@ -1886,6 +1886,8 @@ static int ctx_rows(void)
 {
     if (ctx_kind == CTX_ICON)
         return 4;
+    if (ctx_kind == CTX_DESKTOP)
+        return 4;
     return 3;
 }
 
@@ -1915,8 +1917,9 @@ static const char *ctx_label(int row)
 
     switch (row) {
     case 0:  return "Actualiser";
-    case 1:  return "Coller";
-    case 2:  return "Propriétés";
+    case 1:  return "Nouveau dossier";
+    case 2:  return "Affichage";
+    case 3:  return "Paramètres d'affichage";
     default: return "";
     }
 }
@@ -1973,10 +1976,18 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
             serial_write("wm: desktop refreshed\n");
         } else if (row == 1) {
-            serial_write("wm: coller (non implemente)\n");
-            notif_push("Bureau", "Coller");
+            /* Nouveau dossier: open explorer and create a folder. */
+            for (int w = 0; w < WIN_TOTAL; w++)
+                if (wins[w].kind == WIN_EXPLORER) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
+            serial_write("wm: desktop new folder\n");
         } else if (row == 2) {
-            serial_write("wm: proprietes (non implemente)\n");
+            cycle_wallpaper(W, H);
+            serial_write("wm: desktop display cycled\n");
+        } else if (row == 3) {
+            for (int w = 0; w < WIN_TOTAL; w++)
+                if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
+            settings_open_page(1);
+            serial_write("wm: desktop display settings\n");
         }
     } else if (kind == CTX_ICON) {
         int idx = ctx_icon;
@@ -3217,7 +3228,7 @@ static int qs_click(int mx, int my, int W, int H)
 }
 
 #define POWER_W 210
-#define POWER_H 108
+#define POWER_H 142
 
 static void power_rect(int W, int H, int *x, int *y)
 {
@@ -3245,17 +3256,16 @@ static void draw_power_menu(int W, int H)
     gfx_round_rect(x + 1, y + 1, POWER_W - 2, POWER_H - 2, 7, C_WHITE);
     gfx_text_ui_bold(x + 14, y + 10, "Arrêter", C_MUTED);
 
-    int rows[2] = { y + 34, y + 68 };
-    static const char *const labels[2] = { "Éteindre", "Redémarrer" };
-    for (int i = 0; i < 2; i++) {
+    int rows[3] = { y + 34, y + 68, y + 102 };
+    static const char *const labels[3] = { "Verrouiller", "Redémarrer", "Éteindre" };
+    for (int i = 0; i < 3; i++) {
         int hot = mx >= x + 6 && mx < x + POWER_W - 6 &&
                   my >= rows[i] && my < rows[i] + 30;
         if (hot)
             gfx_round_rect(x + 6, rows[i], POWER_W - 12, 30, 4, C_HOVER);
-        /* Windows 11's power menu: the power glyph for Shut down, the restart
-         * arrow for Restart. Both real Segoe Fluent Icons masks. */
-        gfx_blit_argb_tint(wc_icon_pixels(i == 0 ? WC_ICON_POWER : WC_ICON_UPDATE, 16),
-                           16, x + 14, rows[i] + 7, C_INK);
+        enum wc_icon ic = (i == 0) ? WC_ICON_USER :
+                          (i == 1) ? WC_ICON_UPDATE : WC_ICON_POWER;
+        gfx_blit_argb_tint(wc_icon_pixels(ic, 16), 16, x + 14, rows[i] + 7, C_INK);
         gfx_text_ui(x + 38, rows[i] + 8, labels[i], C_INK);
     }
 }
@@ -3270,13 +3280,19 @@ static int power_click(int mx, int my, int W, int H)
         return 1;
     }
     if (my >= y + 34 && my < y + 64) {
-        klog("wm: power shutdown");
-        power_shutdown();
+        power_open = 0;
+        klog("wm: power lock");
+        login_lock();
         return 1;
     }
     if (my >= y + 68 && my < y + 98) {
         klog("wm: power reboot");
         power_reboot();
+        return 1;
+    }
+    if (my >= y + 102 && my < y + 132) {
+        klog("wm: power shutdown");
+        power_shutdown();
         return 1;
     }
     return 1;
