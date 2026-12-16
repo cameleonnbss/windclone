@@ -14,7 +14,7 @@ source Microsoft n'est inclus.
 
 Le projet est en **bêta**. Il permet d'explorer le terminal, l'explorateur, les
 paramètres et les programmes intégrés, mais ce n'est pas encore un système
-utilisable tous les jours. La version 0.1.149 est publiée ; le projet reste en
+utilisable tous les jours. La version 0.1.150 est publiée ; le projet reste en
 **BÊTA** jusqu'à la première version stable 1.0.
 
 ## Captures
