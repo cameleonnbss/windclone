@@ -278,9 +278,9 @@ for _ in range(50):
     time.sleep(0.1)
 time.sleep(0.3)
 # real arrow keys: down then up, proving selection changes
-send('down'); time.sleep(0.5)
-send('up'); time.sleep(0.5)
-send('down'); time.sleep(0.5)
+send('down'); time.sleep(0.8)
+send('up'); time.sleep(0.8)
+send('down'); time.sleep(0.8)
 # mouse: layout-derived button positions (W=640,H=400)
 W,H=640,400
 by=H-40
@@ -293,18 +293,18 @@ def click_at(x,y):
     # Reset cursor to (0,0) via small steps (PS/2 deltas are ~127 max).
     for _ in range(6):
         qcmd('mouse_move -120 -120')
-    time.sleep(0.4)
+    time.sleep(0.6)
     # Move to target in chunks.
     rx,ry=0,0
     while rx < x:
-        step=min(100,x-rx); qcmd('mouse_move %d 0'%step); rx+=step; time.sleep(0.15)
+        step=min(100,x-rx); qcmd('mouse_move %d 0'%step); rx+=step; time.sleep(0.2)
     while ry < y:
-        step=min(100,y-ry); qcmd('mouse_move 0 %d'%step); ry+=step; time.sleep(0.15)
-    time.sleep(0.4)
+        step=min(100,y-ry); qcmd('mouse_move 0 %d'%step); ry+=step; time.sleep(0.2)
+    time.sleep(0.6)
     qcmd('mouse_button 1')
-    time.sleep(0.5)
+    time.sleep(0.7)
     qcmd('mouse_button 0')
-    time.sleep(0.8)
+    time.sleep(1.2)
 click_at(refresh_cx,refresh_cy)
 # click Terminer (kills selected task)
 click_at(end_cx,end_cy)

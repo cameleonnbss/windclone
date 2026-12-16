@@ -961,6 +961,19 @@ static void ex_empty_trash(void)
 
 static void ex_move_into(const char *src, const char *folder)
 {
+    /* Dropping an item into the folder that already contains it is a no-op. */
+    char parent[96];
+    ex_copy(parent, (int)sizeof parent, src);
+    char *slash = NULL;
+    for (char *p = parent; *p != '\0'; p++)
+        if (*p == '/') slash = p;
+    if (slash) *slash = '\0';
+    else parent[0] = '\0';
+    if (strcmp(parent, folder) == 0) {
+        ex_status_set("Déplacement annulé");
+        klog("wm: explorer drop same folder");
+        return;
+    }
     if (!vfs_writable(src)) {
         ex_status_set("Fichier système : lecture seule");
         klog("wm: explorer drop refused system file");
@@ -1002,20 +1015,50 @@ static void ex_release_drag(int mx, int my)
     if (mx >= EX_TRASH_X && mx < EX_TRASH_X + EX_OUTLINE_W &&
         my >= EX_TRASH_Y && my < EX_TRASH_Y + EX_OUTLINE_H) {
         ex_recycle(ex_drag_src);
-    } else {
-        int row = -1;
-        if (mx >= ex_win_x + EX_SIDE_W && mx < ex_win_x + ex_win_w &&
-            my >= ex_win_y && my < ex_win_y + ex_win_h &&
-            my >= ex_list_y && my < ex_list_y + ex_vis * EX_ROW_H) {
-            row = ex_page * ex_vis + (my - ex_list_y) / EX_ROW_H;
-        }
-        if (row >= 0 && row < ex_count && ex_rows[row].dir &&
-            strcmp(ex_rows[row].full, ex_drag_src) != 0)
-            ex_move_into(ex_drag_src, ex_rows[row].full);
+    } else if (mx >= ex_win_x && mx < ex_win_x + EX_SIDE_W &&
+               my >= ex_win_y + EX_CMD_H + 40 && my < ex_win_y + EX_CMD_H + 40 + 6 * 34) {
+        /* Sidebar (quick access): drop on an item moves into that folder. */
+        int idx = (my - (ex_win_y + EX_CMD_H + 40)) / 34;
+        static const char *navpaths[] = { "docs", "tmp", "src", "bin", "etc", "Corbeille" };
+        if (idx >= 0 && idx < 6)
+            ex_move_into(ex_drag_src, navpaths[idx]);
         else {
             ex_status_set("Déplacement annulé");
             klog("wm: explorer drop cancelled");
         }
+    } else if (mx >= ex_win_x + EX_SIDE_W && mx < ex_win_x + ex_win_w &&
+               my >= ex_win_y + EX_CMD_H + 8 && my < ex_win_y + EX_CMD_H + 38) {
+        /* Address bar / breadcrumb: find the crumb under the pointer. */
+        int found = 0;
+        for (int i = 0; i < ex_crumb_n; i++) {
+            if (mx >= ex_crumb_x[i] && mx < ex_crumb_x[i] + ex_crumb_w[i] &&
+                ex_crumb_path[i][0] != '\0') {
+                ex_move_into(ex_drag_src, ex_crumb_path[i]);
+                found = 1;
+                break;
+            }
+        }
+        if (!found) {
+            /* Empty area of the address bar: move into current folder. */
+            ex_move_into(ex_drag_src, ex_path);
+        }
+    } else if (mx >= ex_win_x + EX_SIDE_W && mx < ex_win_x + ex_win_w &&
+               my >= ex_list_y && my < ex_list_y + ex_vis * EX_ROW_H) {
+        int row = ex_page * ex_vis + (my - ex_list_y) / EX_ROW_H;
+        if (row >= 0 && row < ex_count && ex_rows[row].dir &&
+            strcmp(ex_rows[row].full, ex_drag_src) != 0)
+            ex_move_into(ex_drag_src, ex_rows[row].full);
+        else {
+            /* Empty row or non-folder: move into current folder. */
+            ex_move_into(ex_drag_src, ex_path);
+        }
+    } else if (mx >= ex_win_x + EX_SIDE_W && mx < ex_win_x + ex_win_w &&
+               my >= ex_win_y && my < ex_win_y + ex_win_h) {
+        /* Empty area inside the window (below list, etc.): current folder. */
+        ex_move_into(ex_drag_src, ex_path);
+    } else {
+        ex_status_set("Déplacement annulé");
+        klog("wm: explorer drop cancelled");
     }
 
     ex_drag_armed = 0;
@@ -1827,6 +1870,16 @@ int explorer_typing(void)
 
 int explorer_key(int ch)
 {
+    if (ex_drag_armed || ex_dragging) {
+        if (ch == 27) {
+            ex_drag_armed = 0;
+            ex_dragging = 0;
+            ex_drag_src[0] = '\0';
+            ex_status_set("Déplacement annulé");
+            klog("wm: explorer drag cancelled by esc");
+            return 1;
+        }
+    }
     if (ex_addr_edit && !ex_dlg) {
         if (ch == 27) {
             ex_addr_edit = 0;
