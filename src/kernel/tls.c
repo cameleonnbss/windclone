@@ -100,6 +100,7 @@ static int      settled;
 
 static char     url[64];
 static char     dest[64];
+static char     host[16];
 static char     cert_cn[48];
 static char     cert_issuer[48];
 static char     cert_until[12];
@@ -512,15 +513,21 @@ static int build_client_hello(uint8_t *b, int cap)
 
 static void build_get(uint8_t *b, int cap)
 {
-    static const char head[] = "GET ";
-    static const char tail[] = " HTTP/1.0\r\nHost: windclone\r\n\r\n";
+    static const char h1[] = "GET ";
+    static const char h2[] = " HTTP/1.0\r\nHost: ";
+    static const char h3[] = "\r\n\r\n";
     int n = 0;
 
-    while (head[n] != '\0' && n + 1 < cap) { b[n] = (uint8_t)head[n]; n++; }
+    for (int i = 0; h1[i] != '\0' && n + 1 < cap; i++)
+        b[n++] = (uint8_t)h1[i];
     for (int i = 0; url[i] != '\0' && n + 1 < cap; i++)
         b[n++] = (uint8_t)url[i];
-    for (int i = 0; tail[i] != '\0' && n + 1 < cap; i++)
-        b[n++] = (uint8_t)tail[i];
+    for (int i = 0; h2[i] != '\0' && n + 1 < cap; i++)
+        b[n++] = (uint8_t)h2[i];
+    for (int i = 0; host[i] != '\0' && n + 1 < cap; i++)
+        b[n++] = (uint8_t)host[i];
+    for (int i = 0; h3[i] != '\0' && n + 1 < cap; i++)
+        b[n++] = (uint8_t)h3[i];
     b[n] = '\0';
 }
 
@@ -632,7 +639,8 @@ static int handle_handshake(int type, const uint8_t *body, int len,
          * the test certificate's CN). A mismatch is reported loudly; the
          * connection continues with an explicit warning (see below) rather
          * than failing silently. */
-        if (strcmp(cert_cn, "10.0.2.2") != 0
+        if (strcmp(cert_cn, host) != 0
+            && strcmp(cert_cn, "10.0.2.2") != 0
             && strcmp(cert_cn, "windclone.test") != 0) {
             klog("tls: hostname MISMATCH - cert CN=%s, expected 10.0.2.2",
                  cert_cn[0] ? cert_cn : "?");
@@ -813,10 +821,11 @@ static void make_summary(void)
     have_summary = 1;
 }
 
-void tls_start(const uint8_t *our_ip, const uint8_t *gw_mac,
-               const char *u, const char *d)
+void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
+               const uint8_t *gw_mac, const char *u, const char *d)
 {
     int n = 0;
+    int hp = 0;
 
     tstate = TLS_HELLO;
     hello_sent = get_sent = peer_closed = 0;
@@ -836,6 +845,20 @@ void tls_start(const uint8_t *our_ip, const uint8_t *gw_mac,
     while (d[n] != '\0' && n + 1 < (int)sizeof dest) { dest[n] = d[n]; n++; }
     dest[n] = '\0';
 
+    /* remember the destination as a dotted quad for the Host header */
+    for (int i = 0; i < 4; i++) {
+        int v = dst_ip[i];
+        char dig[4], tmp[4];
+        int t = 0, r = 0;
+        if (v == 0) tmp[t++] = '0';
+        while (v) { dig[r++] = (char)('0' + v % 10); v /= 10; }
+        while (r) tmp[t++] = dig[--r];
+        for (int j = 0; j < t && hp + 1 < (int)sizeof host; j++)
+            host[hp++] = tmp[j];
+        host[hp++] = (i == 3) ? '\0' : '.';
+    }
+    host[hp < (int)sizeof host ? hp : (int)sizeof host - 1] = '\0';
+
     if (ecp256_keygen(eph_priv, eph_pub) != 0) {
         fail("could not generate an ephemeral p-256 key");
         return;
@@ -852,8 +875,10 @@ void tls_start(const uint8_t *our_ip, const uint8_t *gw_mac,
      * that describes a message nobody sent - so it is built once, here. */
     tr_add(hello_msg, hello_len);
 
-    tcp_connect(our_ip, gw_mac, TLS_PORT);
-    serial_write("tls: connecting to 10.0.2.2:8443");
+    tcp_connect(src_ip, dst_ip, gw_mac, TLS_PORT);
+    serial_write("tls: connecting to ");
+    serial_write(host);
+    serial_write(":8443");
     serial_write(url);
     serial_write(" - tls 1.2, ecdhe-rsa-aes128-gcm-sha256\n");
 }

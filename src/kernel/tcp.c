@@ -192,9 +192,11 @@ static int tcp_segment(const uint8_t *f, int n, uint8_t *flags_out,
 /* One ephemeral port per connection. Reusing a port across two connections
  * would let a leftover segment of the first arrive looking like an answer to
  * the second. */
-void tcp_connect(const uint8_t *ip, const uint8_t *mac, uint16_t port)
+void tcp_connect(const uint8_t *src_ip, const uint8_t *dst_ip,
+                 const uint8_t *mac, uint16_t port)
 {
-    for (int i = 0; i < 4; i++) our_ip[i] = ip[i];
+    for (int i = 0; i < 4; i++) our_ip[i] = src_ip[i];
+    for (int i = 0; i < 4; i++) srv_ip[i] = dst_ip[i];
     for (int i = 0; i < 6; i++) gw_mac[i] = mac[i];
     e1000_mac(our_mac);
 

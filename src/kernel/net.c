@@ -443,10 +443,10 @@ void net_visit(void)
         req_pending = 0;
         set_addr(req_secure, req_url);
         if (req_secure) {
-            tls_start(lease_ip, gw_mac, req_url, req_dest);
+            tls_start(lease_ip, GW_IP, gw_mac, req_url, req_dest);
             state = NET_TLS;
         } else {
-            http_start(lease_ip, gw_mac, req_url, req_dest);
+            http_start(lease_ip, GW_IP, gw_mac, req_url, req_dest);
             state = NET_HTTP;
         }
         return;
@@ -491,7 +491,7 @@ void net_visit(void)
                 klog("dhcp: offer %s from 10.0.2.2 - lease understood", s);
                 for (int i = 0; i < 4; i++) lease_ip[i] = ip[i];
                 set_addr(0, "/");
-                http_start(lease_ip, gw_mac, "/", "net/fetched");
+                http_start(lease_ip, GW_IP, gw_mac, "/", "net/fetched");
                 state = NET_HTTP;
                 return;
             }

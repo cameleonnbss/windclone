@@ -193,6 +193,24 @@ static void do_save(void){
     const char *p = has_file ? filename : "/tmp/sans_titre.txt";
     if(!has_file){ set_filename(p); }
     int fd = vfs_open_flags(p, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    /* A file taken from the read-only boot archive cannot be overwritten:
+     * fall back to a writable copy under /tmp so the edit is not lost. */
+    char tmpname[128];
+    if (fd < 0) {
+        const char *base = p;
+        const char *slash = p;
+        while (*slash) { if (*slash == '/') base = slash + 1; slash++; }
+        int n = 0;
+        const char *pre = "tmp/";
+        while (*pre && n + 1 < (int)sizeof tmpname) tmpname[n++] = *pre++;
+        while (*base && n + 1 < (int)sizeof tmpname) tmpname[n++] = *base++;
+        tmpname[n] = '\0';
+        fd = vfs_open_flags(tmpname, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd >= 0) {
+            set_filename(tmpname);
+            p = filename;
+        }
+    }
     if(fd>=0){
         vfs_write(fd, buf, buf_len);
         vfs_close(fd);

@@ -11,8 +11,8 @@
  * under `dest`. Non-blocking: the handshake and the transfer are advanced by
  * tls_visit() from the idle loop, one step per wake-up, the same way the
  * plaintext client works. */
-void tls_start(const uint8_t *our_ip, const uint8_t *gw_mac,
-               const char *url, const char *dest);
+void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
+               const uint8_t *gw_mac, const char *url, const char *dest);
 
 /* Advance the handshake or the transfer once. Returns 1 when it is over
  * (stored or failed). */

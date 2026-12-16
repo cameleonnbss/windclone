@@ -47,6 +47,7 @@ static int      req_sent;
 
 static char     url[URL_MAX];
 static char     dest[NAME_MAX];
+static char     host[16];
 
 static void copy_str(char *dst, int cap, const char *src, const char *dflt)
 {
@@ -66,33 +67,56 @@ static void copy_str(char *dst, int cap, const char *src, const char *dflt)
  * honest end of the body and the client does not have to guess. */
 static int build_get(uint8_t *out, int cap)
 {
-    static const char head[] = "GET ";
-    static const char tail[] = " HTTP/1.0\r\nHost: windclone\r\n\r\n";
+    static const char h1[] = "GET ";
+    static const char h2[] = " HTTP/1.0\r\nHost: ";
+    static const char h3[] = "\r\n\r\n";
     int n = 0;
 
-    for (unsigned i = 0; i + 1 < sizeof head && n + 1 < cap; i++)
-        out[n++] = (uint8_t)head[i];
+    for (unsigned i = 0; h1[i] != '\0' && n + 1 < cap; i++)
+        out[n++] = (uint8_t)h1[i];
     for (unsigned i = 0; url[i] != '\0' && n + 1 < cap; i++)
         out[n++] = (uint8_t)url[i];
-    for (unsigned i = 0; i + 1 < sizeof tail && n + 1 < cap; i++)
-        out[n++] = (uint8_t)tail[i];
+    for (unsigned i = 0; h2[i] != '\0' && n + 1 < cap; i++)
+        out[n++] = (uint8_t)h2[i];
+    for (unsigned i = 0; host[i] != '\0' && n + 1 < cap; i++)
+        out[n++] = (uint8_t)host[i];
+    for (unsigned i = 0; h3[i] != '\0' && n + 1 < cap; i++)
+        out[n++] = (uint8_t)h3[i];
     return n;
 }
 
-void http_start(const uint8_t *ip, const uint8_t *mac,
-                const char *u, const char *d)
+void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
+                const uint8_t *mac, const char *u, const char *d)
 {
+    int pos = 0;
+
     copy_str(url, (int)sizeof url, u, "/");
     copy_str(dest, (int)sizeof dest, d, FETCH_NAME);
+
+    /* remember the destination as a dotted quad for the Host header */
+    for (int i = 0; i < 4; i++) {
+        int v = dst_ip[i];
+        char dig[4], tmp[4];
+        int t = 0, r = 0;
+        if (v == 0) tmp[t++] = '0';
+        while (v) { dig[r++] = (char)('0' + v % 10); v /= 10; }
+        while (r) tmp[t++] = dig[--r];
+        for (int j = 0; j < t && pos + 1 < (int)sizeof host; j++)
+            host[pos++] = tmp[j];
+        host[pos++] = (i == 3) ? '\0' : '.';
+    }
+    host[pos < (int)sizeof host ? pos : (int)sizeof host - 1] = '\0';
 
     resp_len = 0;
     settled = 0;
     req_sent = 0;
     hstate = H_REQ;
 
-    tcp_connect(ip, mac, HTTP_PORT);
+    tcp_connect(src_ip, dst_ip, mac, HTTP_PORT);
 
-    serial_write("tcp: connecting to 10.0.2.2:8080");
+    serial_write("tcp: connecting to ");
+    serial_write(host);
+    serial_write(":8080");
     serial_write(url);
     serial_write(" from the leased address\n");
 }

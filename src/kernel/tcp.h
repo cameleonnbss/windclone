@@ -10,11 +10,11 @@
 
 #include <stdint.h>
 
-/* Open a connection to 10.0.2.2:`port` from the lease and the gateway MAC the
- * ARP/DHCP ladder negotiated. Non-blocking: the handshake is driven by
- * tcp_visit() from the idle loop, because a ring-3 program cannot give the
- * emulator's stack the CPU time it needs. */
-void tcp_connect(const uint8_t *our_ip, const uint8_t *gw_mac, uint16_t port);
+/* Open a connection to `dst_ip`:`port` from the leased address, routing
+ * through `gw_mac`. `dst_ip` may be any IPv4 address the caller resolved
+ * (including 10.0.2.2); the transport no longer assumes the gateway. */
+void tcp_connect(const uint8_t *src_ip, const uint8_t *dst_ip,
+                 const uint8_t *gw_mac, uint16_t port);
 
 /* 1 once the three-way handshake completed. */
 int tcp_connected(void);
