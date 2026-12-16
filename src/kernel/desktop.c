@@ -3661,9 +3661,7 @@ static void handle_press(int mx, int my, int W, int H)
          * undone. The branch returns before the drag arms again, which is what
          * stops the restoring click from also grabbing the restored window. */
         uint64_t click_tick = anim_clock();
-        if (dbl_id == id && click_tick - dbl_tick <= DBL_CLICK_TICKS &&
-            mx >= dbl_x - DBL_SLOP && mx <= dbl_x + DBL_SLOP &&
-            my >= dbl_y - DBL_SLOP && my <= dbl_y + DBL_SLOP) {
+        if (dbl_id == id && click_tick - dbl_tick <= DBL_CLICK_TICKS) {
             int was_max = w->max;
             dbl_id = -1;
             set_maximised(w, !was_max, W, H);
