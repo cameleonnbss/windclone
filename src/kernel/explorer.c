@@ -247,20 +247,17 @@ static int ex_parse_path(const char *in, char *out, int cap)
         const char *q = norm + 13;
         while (*q && *q != '/') q++;
         if (*q == '/') q++;
-        /* match remainder against known win suffixes */
+        /* match remainder against known folder names */
         for (int i = 0; i < EX_ALIAS_N; i++) {
-            /* win suffix after @USER@ */
+            /* extract last path component of the alias win name */
             const char *w = ex_aliases[i].win;
-            const char *at = NULL;
-            for (const char *s = w; *s; s++) {
-                if (strncmp(s, "@USER@", 6) == 0) { at = s; break; }
-            }
-            if (!at) continue;
-            const char *suffix = at + 6;
-            while (*suffix == '/') suffix++;
-            if (ex_ci_prefix(q, suffix) && (q[ex_len(suffix)] == '\0' || q[ex_len(suffix)] == '/')) {
+            const char *last = w;
+            for (const char *s = w; *s; s++)
+                if (*s == '/') last = s + 1;
+            if (*last == '\0') continue;
+            if (ex_ci_prefix(q, last) && (q[ex_len(last)] == '\0' || q[ex_len(last)] == '/')) {
                 ex_copy(out, cap, ex_aliases[i].flat);
-                const char *r = q + ex_len(suffix);
+                const char *r = q + ex_len(last);
                 ex_copy(out + ex_len(out), cap - ex_len(out) - 1, r);
                 return 0;
             }
