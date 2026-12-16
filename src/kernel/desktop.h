@@ -59,6 +59,7 @@ int  desktop_accent_index(void);
  * sign-in screen, and which keyboard layout that screen chose. Both reset on
  * reboot until a writable disk exists. */
 int  desktop_account_has_password(void);
+void desktop_account_set_name(const char *name);
 int  desktop_account_azerty(void);
 void desktop_account_load(void);
 void desktop_open_installer(void);

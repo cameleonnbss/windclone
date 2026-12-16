@@ -557,6 +557,7 @@ int settings_key(int ch)
         }
         name_editing = 0;
         settings_save();
+        desktop_account_set_name(setting_name);
         serial_write("settings: account name ");
         serial_write(setting_name);
         serial_write("\n");

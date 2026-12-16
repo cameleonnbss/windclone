@@ -3581,6 +3581,11 @@ static int login_sel_account = 0;
 static int login_create_mode = 0;
 static char login_new_name[32];
 static int login_new_name_len = 0;
+static int login_avatar_scroll = 0;
+static int login_selected_avatar = 0;
+static int login_delete_mode = 0; /* 0=none,1=pin,2=confirm */
+static char login_delete_buf[16];
+static int login_delete_len = 0;
 
 static void login_sync_to_account(int i)
 {
@@ -3785,6 +3790,17 @@ int desktop_account_has_password(void)
     return login_has_pw;
 }
 
+void desktop_account_set_name(const char *name)
+{
+    if (!name || !name[0]) return;
+    int i = login_sel_account;
+    if (i < 0 || i >= login_account_count) return;
+    int j = 0;
+    while (name[j] && j < 31) { login_account_names[i][j] = name[j]; j++; }
+    login_account_names[i][j] = '\0';
+    login_save_accounts();
+}
+
 int desktop_account_azerty(void)
 {
     return login_azerty;
@@ -3986,6 +4002,47 @@ static void login_press(int mx, int my, int W, int H)
             return;
         }
     }
+    if (login_create_mode == 2) {
+        /* avatar grid: 6 cols x 4 rows, with prev/next */
+        int cols = 6, rows = 4, perpage = cols * rows;
+        int gx = x + 40, gy = y + 120;
+        int cell = 48;
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                int idx = login_avatar_scroll + r * cols + c;
+                if (idx >= 521) break;
+                int cx = gx + c * (cell + 6);
+                int cy = gy + r * (cell + 6);
+                if (mx >= cx && mx < cx + cell && my >= cy && my < cy + cell) {
+                    login_selected_avatar = idx;
+                    login_create_mode = 3;
+                    login_pw_len = 0; login_pw[0] = '\0';
+                    klog("wm: avatar selected");
+                    return;
+                }
+            }
+        }
+        /* prev/next buttons */
+        if (mx >= x + 40 && mx < x + 100 && my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24) {
+            if (login_avatar_scroll >= perpage) login_avatar_scroll -= perpage;
+            return;
+        }
+        if (mx >= x + 110 && mx < x + 210 && my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24) {
+            if (login_avatar_scroll + perpage < 521) login_avatar_scroll += perpage;
+            return;
+        }
+        return;
+    }
+
+    /* Supprimer le compte sélectionné */
+    if (mx >= x + 220 && mx < x + 380 && my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24 && login_account_count > 1) {
+        login_delete_mode = 1;
+        login_delete_len = 0; login_delete_buf[0] = '\0';
+        login_pw_len = 0; login_pw[0] = '\0';
+        klog("wm: login delete start");
+        return;
+    }
+
     /* Nouveau compte button */
     if (mx >= x + 40 && mx < x + 200 && my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24) {
         login_create_mode = 1;
@@ -4005,14 +4062,71 @@ static void login_press(int mx, int my, int W, int H)
 
 static void login_key(int ch)
 {
+    if (login_delete_mode == 1) {
+        /* enter PIN */
+        if (ch == 27) { login_delete_mode = 0; return; }
+        if (ch == '\n') {
+            /* verify PIN */
+            uint8_t h[32];
+            login_hash_of(login_pw, login_pw_len, h);
+            /* compare to selected account's hash */
+            if (memcmp(h, login_account_hash[login_sel_account], 32) == 0 || (login_pw_len == 0 && !login_account_has_pw[login_sel_account])) {
+                login_delete_mode = 2;
+                login_delete_len = 0; login_delete_buf[0] = '\0';
+            } else {
+                login_delete_mode = 0;
+                login_err = 1;
+            }
+            login_pw_len = 0; login_pw[0] = '\0';
+            return;
+        }
+        if (ch == '\b') { if (login_pw_len > 0) login_pw[--login_pw_len]='\0'; return; }
+        if (ch >= 32 && ch < 127 && login_pw_len < (int)sizeof login_pw - 1) {
+            login_pw[login_pw_len++] = (char)ch; login_pw[login_pw_len]='\0';
+        }
+        return;
+    }
+    if (login_delete_mode == 2) {
+        /* confirm with OUI */
+        if (ch == 27) { login_delete_mode = 0; return; }
+        if (ch == '\n') {
+            if (strcmp(login_delete_buf, "OUI") == 0) {
+                /* delete account */
+                if (login_account_count > 1) {
+                    for (int i = login_sel_account; i < login_account_count - 1; i++) {
+                        /* copy next */
+                        int j = 0; while (login_account_names[i+1][j]) { login_account_names[i][j] = login_account_names[i+1][j]; j++; }
+                        login_account_names[i][j] = '\0';
+                        login_account_avatars[i] = login_account_avatars[i+1];
+                        memcpy(login_account_salt[i], login_account_salt[i+1], 16);
+                        login_account_has_salt[i] = login_account_has_salt[i+1];
+                        memcpy(login_account_hash[i], login_account_hash[i+1], 32);
+                        login_account_has_pw[i] = login_account_has_pw[i+1];
+                    }
+                    login_account_count--;
+                    if (login_sel_account >= login_account_count) login_sel_account = login_account_count - 1;
+                    login_sync_from_account(login_sel_account);
+                    login_save_accounts();
+                }
+            }
+            login_delete_mode = 0;
+            return;
+        }
+        if (ch == '\b') { if (login_delete_len > 0) login_delete_buf[--login_delete_len]='\0'; return; }
+        if (ch >= 32 && ch < 127 && login_delete_len < 15) {
+            login_delete_buf[login_delete_len++] = (char)ch; login_delete_buf[login_delete_len]='\0';
+        }
+        return;
+    }
+
     if (login_create_mode == 1) {
         /* entering new account name */
         if (ch == '\n') {
             login_new_name[login_new_name_len] = '\0';
             if (login_new_name_len > 0) {
                 login_create_mode = 2;
-                login_pw_len = 0;
-                login_pw[0] = '\0';
+                login_avatar_scroll = 0;
+                login_selected_avatar = 0;
             }
             return;
         }
@@ -4027,6 +4141,12 @@ static void login_key(int ch)
         return;
     }
     if (login_create_mode == 2) {
+        /* avatar selection: Enter keeps current, Esc cancels */
+        if (ch == 27) { login_create_mode = 0; login_new_name_len = 0; login_new_name[0]='\0'; return; }
+        if (ch == '\n') { login_create_mode = 3; login_pw_len = 0; login_pw[0]='\0'; return; }
+        return;
+    }
+    if (login_create_mode == 3) {
         /* entering new account PIN */
         if (ch == '\n') {
             /* create account */
@@ -4034,7 +4154,7 @@ static void login_key(int ch)
                 int i = login_account_count++;
                 int j = 0; while (login_new_name[j]) { login_account_names[i][j] = login_new_name[j]; j++; }
                 login_account_names[i][j] = '\0';
-                login_account_avatars[i] = 0;
+                login_account_avatars[i] = login_selected_avatar;
                 login_account_has_salt[i] = 1;
                 for (int k = 0; k < 16; k++) login_account_salt[i][k] = (uint8_t)(timer_ticks() + k * 37);
                 /* hash PIN */
@@ -4128,17 +4248,47 @@ static void draw_login(int W, int H)
     gfx_text_ui_bold(x + 122, y + 70,
                      login_locked ? "Session verrouillée" : "Connexion", C_INK);
     gfx_text_ui(x + 122, y + 92, "Utilisateur  -  compte local", C_MUTED);
+    if (login_delete_mode == 2) {
+        gfx_text_ui(x + 40, y + 306, "Taper OUI pour supprimer le compte", gfx_rgb(0xC4,0x2B,0x1C));
+    }
 
     /* Account list. */
     for (int i = 0; i < login_account_count; i++) {
         int ry = y + 120 + i * 24;
         uint32_t bg = (i == login_sel_account) ? gfx_rgb(0xDC,0xE9,0xF8) : C_BODY;
         gfx_fill(x + 40, ry, LOGIN_W - 80, 20, bg);
-        gfx_text_ui(x + 48, ry + 4, login_account_names[i], C_INK);
+        int av = login_account_avatars[i] % WC_ICON_COUNT;
+        gfx_blit_argb(wc_icon_pixels((enum wc_icon)av, 16), 16, x + 44, ry + 2);
+        gfx_text_ui(x + 64, ry + 4, login_account_names[i], C_INK);
     }
+    if (login_create_mode == 2) {
+        int cols = 6, rows = 4, cell = 48;
+        int gx = x + 40, gy = y + 120;
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                int idx = login_avatar_scroll + r * cols + c;
+                if (idx >= 521) break;
+                int cx = gx + c * (cell + 6);
+                int cy = gy + r * (cell + 6);
+                gfx_round_rect(cx, cy, cell, cell, 4, C_CHROME_EDGE);
+                /* draw icon by index - use wc_icon_pixels? need icon enum. Use number text instead */
+                char num[8]; int ni=0, v=idx;
+                if (v==0) num[ni++]='0'; else { char t[8]; int ti=0; while(v>0){t[ti++]=(char)('0'+v%10);v/=10;} while(ti>0) num[ni++]=t[--ti]; }
+                num[ni]='\0';
+                gfx_text_ui(cx + 4, cy + 18, num, C_INK);
+            }
+        }
+        /* prev/next */
+        gfx_round_rect(x + 40, y + LOGIN_H - 62, 60, 30, 5, gfx_rgb(0x00,0x78,0xD4));
+        gfx_text_ui(x + 52, y + LOGIN_H - 54, "Prec", C_WHITE);
+        gfx_round_rect(x + 110, y + LOGIN_H - 62, 60, 30, 5, gfx_rgb(0x00,0x78,0xD4));
+        gfx_text_ui(x + 122, y + LOGIN_H - 54, "Suiv", C_WHITE);
+        gfx_text_ui(x + 200, y + LOGIN_H - 54, "Selectionne un avatar", C_MUTED);
+    } else {
     /* Nouveau compte button */
     gfx_round_rect(x + 40, y + LOGIN_H - 62, 160, 30, 5, gfx_rgb(0x00,0x78,0xD4));
     gfx_text_ui(x + 52, y + LOGIN_H - 54, "+ Nouveau compte", C_WHITE);
+    }
     gfx_text_ui(x + 122, y + 112,
                 login_locked ? "Entrez votre mot de passe pour reprendre." :
                 "Premier démarrage : choisissez le clavier et un mot de passe.",
@@ -4158,6 +4308,7 @@ static void draw_login(int W, int H)
                 y + 168, "English (QWERTY)",
                 !login_azerty ? C_WHITE : C_INK);
 
+    if (login_create_mode != 2) {
     gfx_text_ui(x + 40, y + 214, "Mot de passe (facultatif)", C_INK);
     gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5, C_WHITE);
     gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5,
@@ -4178,6 +4329,7 @@ static void draw_login(int W, int H)
         gfx_text_ui(x + 40, y + 306,
                     login_locked ? "Le mot de passe est vérifié sur cet écran." :
                     "Laissez vide pour ouvrir une session sans mot de passe.", C_MUTED);
+    }
 
     int bh = mx >= x + LOGIN_W - 220 && mx < x + LOGIN_W - 40 &&
              my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24;

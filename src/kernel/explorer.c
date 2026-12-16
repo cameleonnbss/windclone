@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "explorer.h"
+#include "settings.h"
 #include "gfx.h"
 #include "icons.h"
 #include "log.h"
@@ -158,9 +159,9 @@ static const struct ex_alias {
     const char *flat;
     const char *win;
 } ex_aliases[] = {
-    { "docs",      "Utilisateurs/Utilisateur/Documents" },
-    { "tmp",       "Utilisateurs/Utilisateur/Telechargements" },
-    { "src",       "Utilisateurs/Utilisateur/Images" },
+    { "docs",      "Utilisateurs/@USER@/Documents" },
+    { "tmp",       "Utilisateurs/@USER@/Telechargements" },
+    { "src",       "Utilisateurs/@USER@/Images" },
     { "bin",       "Program Files" },
     { "etc",       "Windows/System32" },
     { "Corbeille", "$Recycle.Bin" },
@@ -177,8 +178,17 @@ static void ex_display_path(const char *path, char *out, int cap)
         if (ex_ci_prefix(path, ex_aliases[i].flat) &&
             (path[l] == '\0' || path[l] == '/')) {
             tail = path + l;
-            for (const char *p = ex_aliases[i].win; *p && o < cap - 1; p++)
-                out[o++] = (*p == '/') ? '\\' : *p;
+            const char *p = ex_aliases[i].win;
+            while (*p && o < cap - 1) {
+                if (strncmp(p, "@USER@", 6) == 0) {
+                    const char *u = settings_account_name();
+                    for (int k = 0; u[k] && o < cap - 1; k++) out[o++] = u[k];
+                    p += 6;
+                } else {
+                    out[o++] = (*p == '/') ? '\\' : *p;
+                    p++;
+                }
+            }
             break;
         }
     }
@@ -210,12 +220,49 @@ static int ex_parse_path(const char *in, char *out, int cap)
     }
 
     for (int i = 0; i < EX_ALIAS_N; i++) {
-        int l = ex_len(ex_aliases[i].win);
-        if (ex_ci_prefix(norm, ex_aliases[i].win) &&
+        /* Build the win name with @USER@ substituted. */
+        char win[96]; int wi = 0;
+        const char *p = ex_aliases[i].win;
+        while (*p && wi < 95) {
+            if (strncmp(p, "@USER@", 6) == 0) {
+                const char *u = settings_account_name();
+                for (int k = 0; u[k] && wi < 95; k++) win[wi++] = u[k];
+                p += 6;
+            } else {
+                win[wi++] = *p++;
+            }
+        }
+        win[wi] = '\0';
+        int l = ex_len(win);
+        if (ex_ci_prefix(norm, win) &&
             (norm[l] == '\0' || norm[l] == '/')) {
             ex_copy(out, cap, ex_aliases[i].flat);
             ex_copy(out + ex_len(out), cap - ex_len(out) - 1, norm + l);
             return 0;
+        }
+    }
+    /* Also accept any user name under Utilisateurs/. */
+    if (ex_ci_prefix(norm, "Utilisateurs/") && norm[13] != '\0') {
+        /* skip Utilisateurs/<name>/ */
+        const char *q = norm + 13;
+        while (*q && *q != '/') q++;
+        if (*q == '/') q++;
+        /* match remainder against known win suffixes */
+        for (int i = 0; i < EX_ALIAS_N; i++) {
+            /* win suffix after @USER@ */
+            const char *w = ex_aliases[i].win;
+            const char *at = NULL;
+            for (const char *q = w; *q; q++) {
+                if (strncmp(q, "@USER@", 6) == 0) { at = q; break; }
+            }
+            if (!at) continue;
+            const char *suffix = at + 6;
+            if (ex_ci_prefix(q, suffix) && (q[ex_len(suffix)] == '\0' || q[ex_len(suffix)] == '/')) {
+                ex_copy(out, cap, ex_aliases[i].flat);
+                const char *r = q + ex_len(suffix);
+                ex_copy(out + ex_len(out), cap - ex_len(out) - 1, r);
+                return 0;
+            }
         }
     }
     ex_copy(out, cap, norm);
