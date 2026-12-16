@@ -61,3 +61,11 @@ jobs:
         with:
           name: windclone-iso
           path: windclone.iso
+
+      - name: Attach ISO to release (if one exists for this version)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
+          gh release upload "v$v" windclone.iso --clobber 2>/dev/null || echo "no release v$v; skipping"
