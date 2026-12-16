@@ -406,7 +406,7 @@ static void draw(void)
     f_add("NOTEPAD - ");
     f_add(path);
     if (dirty)
-        f_add(" *");
+        f_add("  (MODIFIE)");
     if (truncated)
         f_add(dirty ? "  (TRONQUE MODIFIE)" : "  (TRONQUE)");
     else if (untitled && !dirty)
