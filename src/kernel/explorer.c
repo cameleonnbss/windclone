@@ -678,8 +678,10 @@ static void ex_paste(void)
 }
 
 static void ex_recycle(const char *src);
+static int ex_row_count(void);
 
 static int ex_confirming = 0;
+static int ex_emptying = 0;
 static char ex_confirm_buf[16];
 static int ex_confirm_len = 0;
 
@@ -697,6 +699,11 @@ static void ex_delete_now(void)
         ex_recycle(path);
         return;
     }
+    /* Remove the sidecar that remembers the original path. */
+    char side[140];
+    ex_copy(side, (int)sizeof side, path);
+    ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+    vfs_remove(side);
     int64_t r = vfs_remove(path);
     if (r == 0) {
         klog("wm: explorer delete %s", path);
@@ -761,14 +768,150 @@ static void ex_recycle(const char *src)
         klog("wm: explorer recycle refused %d", (int)r);
         return;
     }
+    /* Remember the original path in a sidecar so restore can put the item
+     * back exactly where it came from. */
+    char side[140];
+    ex_copy(side, (int)sizeof side, dst);
+    ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+    int64_t sfd = vfs_open_flags(side, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (sfd >= 3) {
+        vfs_write(sfd, src, (uint64_t)ex_len(src));
+        vfs_close(sfd);
+    }
     serial_write("wm: explorer recycle ");
     serial_write(src);
     serial_write(" -> ");
     serial_write(dst);
     serial_write("\n");
-    ex_status_set("Placé dans la Corbeille (RAM)");
+    ex_status_set("Placé dans la Corbeille");
     ex_sel = -1;
     ex_scan();
+}
+
+/* Restore the selected trash item to its original path. Missing parent
+ * directories are created along the way. */
+static void ex_restore_one(const char *trashpath)
+{
+    char side[140];
+    ex_copy(side, (int)sizeof side, trashpath);
+    ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+    int64_t fd = vfs_open(side);
+    char orig[128];
+    orig[0] = '\0';
+    if (fd >= 3) {
+        int64_t got = vfs_read(fd, orig, (uint64_t)(sizeof orig - 1));
+        if (got > 0) orig[got] = '\0';
+        else orig[0] = '\0';
+        vfs_close(fd);
+    }
+    if (orig[0] == '\0') {
+        ex_status_set("Chemin d'origine inconnu");
+        klog("wm: explorer restore no orig");
+        return;
+    }
+    /* create parent dirs */
+    char parent[128];
+    ex_copy(parent, (int)sizeof parent, orig);
+    /* strip last component */
+    int last = -1;
+    for (int i = 0; parent[i] != '\0'; i++)
+        if (parent[i] == '/') last = i;
+    if (last >= 0) parent[last] = '\0';
+    /* create each prefix dir */
+    char cur[128]; cur[0] = '\0';
+    const char *s = parent;
+    /* skip leading slash */
+    while (*s == '/') s++;
+    while (*s) {
+        char comp[64]; int ci = 0;
+        while (*s && *s != '/') { if (ci < 63) comp[ci++] = *s; s++; }
+        comp[ci] = '\0';
+        if (*s == '/') s++;
+        if (comp[0] == '\0') continue;
+        if (cur[0] != '\0') ex_join(cur, (int)sizeof cur, cur, comp);
+        else ex_copy(cur, (int)sizeof cur, comp);
+        if (vfs_isdir(cur) != 1) vfs_mkdir(cur);
+    }
+    int64_t r = vfs_rename(trashpath, orig);
+    if (r < 0) {
+        ex_status_set(r == WC_EEXIST ? "Un fichier existe déjà à la destination" :
+                      "Restauration impossible");
+        klog("wm: explorer restore refused %d", (int)r);
+        return;
+    }
+    vfs_remove(side);
+    serial_write("wm: explorer restore ");
+    serial_write(trashpath);
+    serial_write(" -> ");
+    serial_write(orig);
+    serial_write("\n");
+    ex_status_set("Restauré");
+}
+
+static void ex_restore_selected(void)
+{
+    if (ex_sel < 0) {
+        ex_status_set("Sélectionnez un élément");
+        return;
+    }
+    char path[128];
+    ex_copy(path, (int)sizeof path, ex_rows[ex_sel].full);
+    ex_restore_one(path);
+    ex_sel = -1;
+    ex_scan();
+}
+
+static void ex_restore_all(void)
+{
+    /* iterate a copy of the list */
+    int n = ex_row_count();
+    for (int i = 0; i < n; i++) {
+        /* find first non-dir entry */
+    }
+    /* simpler: loop while trash has items */
+    for (int guard = 0; guard < 64; guard++) {
+        ex_scan();
+        if (ex_row_count() <= 0) break;
+        /* find first item */
+        int idx = -1;
+        for (int i = 0; i < ex_row_count(); i++) {
+            if (!ex_rows[i].dir) { idx = i; break; }
+        }
+        if (idx < 0) break;
+        char p[128];
+        ex_copy(p, (int)sizeof p, ex_rows[idx].full);
+        ex_sel = idx;
+        ex_restore_one(p);
+    }
+    ex_sel = -1;
+    ex_scan();
+    ex_status_set("Tout restauré");
+}
+
+static int ex_row_count(void)
+{
+    return ex_count;
+}
+
+static void ex_empty_trash(void)
+{
+    /* remove all items + sidecars */
+    ex_scan();
+    for (int guard = 0; guard < 128; guard++) {
+        int idx = -1;
+        for (int i = 0; i < ex_count; i++) {
+            if (!ex_rows[i].dir) { idx = i; break; }
+        }
+        if (idx < 0) break;
+        char p[128], side[140];
+        ex_copy(p, (int)sizeof p, ex_rows[idx].full);
+        ex_copy(side, (int)sizeof side, p);
+        ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+        vfs_remove(side);
+        vfs_remove(p);
+    }
+    ex_scan();
+    ex_status_set("Corbeille vidée");
 }
 
 static void ex_move_into(const char *src, const char *folder)
@@ -1059,6 +1202,12 @@ void explorer_draw(int x, int y, int w, int h)
     ex_draw_button(bx, y + 7, 100, 30, "Renommer", WC_ICON_RENAME, ex_sel >= 0, mx, my);
     bx += 104;
     ex_draw_button(bx, y + 7, 100, 30, "Supprimer", WC_ICON_DELETE, ex_sel >= 0, mx, my);
+    if (strcmp(ex_path, "Corbeille") == 0) {
+        bx += 104;
+        ex_draw_button(bx, y + 7, 100, 30, "Restaurer", WC_ICON_COPY, ex_sel >= 0, mx, my);
+        bx += 104;
+        ex_draw_button(bx, y + 7, 84, 30, "Vider", WC_ICON_DELETE, ex_count > 0, mx, my);
+    }
     gfx_fill(x, y + EX_CMD_H - 1, w, 1, C_BORDER_CHROME);
 
     int cy = y + EX_CMD_H;
@@ -1436,6 +1585,30 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         if (mx >= bx && mx < bx + 100) { ex_rename(); return 1; }
         bx += 104;
         if (mx >= bx && mx < bx + 100) { ex_delete(); return 1; }
+        if (strcmp(ex_path, "Corbeille") == 0) {
+            bx += 104;
+            if (mx >= bx && mx < bx + 100 && ex_sel >= 0) { ex_restore_selected(); klog("wm: explorer restore btn"); return 1; }
+            bx += 104;
+            if (mx >= bx && mx < bx + 84 && ex_count > 0) {
+                /* empty with confirm */
+                int cnt = 0;
+                ex_scan();
+                for (int i = 0; i < ex_count; i++) if (!ex_rows[i].dir) cnt++;
+                ex_confirming = 1; ex_emptying = 1; ex_confirm_len = 0; ex_confirm_buf[0] = '\0';
+                char msg[64]; const char *base = "Taper OUI pour vider ("; int o = 0;
+                for (int i = 0; base[i] && o < 48; i++) msg[o++] = base[i];
+                char num[8]; int ni = 0;
+                if (cnt == 0) num[ni++] = '0';
+                else { int t = cnt; char tmp[8]; int ti = 0; while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; } while (ti > 0) num[ni++] = tmp[--ti]; }
+                num[ni] = '\0';
+                for (int i = 0; num[i] && o < 56; i++) msg[o++] = num[i];
+                const char *suf = " éléments)";
+                for (int i = 0; suf[i] && o < 62; i++) msg[o++] = suf[i];
+                msg[o] = '\0';
+                ex_status_set(msg);
+                return 1;
+            }
+        }
     }
 
     int cy = y + EX_CMD_H;
@@ -1646,6 +1819,7 @@ int explorer_key(int ch)
     if (ex_confirming) {
         if (ch == 27) {
             ex_confirming = 0;
+            ex_emptying = 0;
             ex_status_set("Annulé");
             klog("wm: explorer delete cancelled");
             return 1;
@@ -1654,8 +1828,14 @@ int explorer_key(int ch)
             ex_confirm_buf[ex_confirm_len] = '\0';
             if (strcmp(ex_confirm_buf, "OUI") == 0) {
                 ex_confirming = 0;
-                ex_delete_now();
-                klog("wm: explorer delete confirmed");
+                if (ex_emptying) {
+                    ex_emptying = 0;
+                    ex_empty_trash();
+                    klog("wm: explorer empty confirmed");
+                } else {
+                    ex_delete_now();
+                    klog("wm: explorer delete confirmed");
+                }
             } else {
                 ex_confirming = 0;
                 ex_status_set("Annulé");
@@ -1673,6 +1853,47 @@ int explorer_key(int ch)
             ex_confirm_buf[ex_confirm_len] = '\0';
         }
         return 1;
+    }
+
+    /* Trash shortcuts, only while browsing the bin. */
+    if (strcmp(ex_path, "Corbeille") == 0 && !ex_confirming && !ex_addr_edit) {
+        if (ch == 'r' || ch == 'R') {
+            ex_restore_selected();
+            klog("wm: explorer restore selected");
+            return 1;
+        }
+        if (ch == 'a' || ch == 'A') {
+            ex_restore_all();
+            klog("wm: explorer restore all");
+            return 1;
+        }
+        if (ch == 'e' || ch == 'E') {
+            int cnt = 0;
+            ex_scan();
+            for (int i = 0; i < ex_count; i++)
+                if (!ex_rows[i].dir) cnt++;
+            ex_confirming = 1;
+            ex_emptying = 1;
+            ex_confirm_len = 0;
+            ex_confirm_buf[0] = '\0';
+            char msg[64];
+            /* build status with count */
+            const char *base = "Taper OUI pour vider (";
+            int o = 0;
+            for (int i = 0; base[i] && o < 48; i++) msg[o++] = base[i];
+            /* append count */
+            char num[8]; int ni = 0;
+            if (cnt == 0) num[ni++] = '0';
+            else { int t = cnt; char tmp[8]; int ti = 0; while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; } while (ti > 0) num[ni++] = tmp[--ti]; }
+            num[ni] = '\0';
+            for (int i = 0; num[i] && o < 56; i++) msg[o++] = num[i];
+            const char *suf = " éléments)";
+            for (int i = 0; suf[i] && o < 62; i++) msg[o++] = suf[i];
+            msg[o] = '\0';
+            ex_status_set(msg);
+            klog("wm: explorer empty confirm");
+            return 1;
+        }
     }
 
     if (!ex_dlg)
