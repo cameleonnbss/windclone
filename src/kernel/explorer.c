@@ -980,7 +980,7 @@ static void ex_move_into(const char *src, const char *folder)
         return;
     }
     if (strcmp(src, folder) == 0 || ex_is_under(src, folder)) {
-        ex_status_set("Impossible de déplacer dans ce dossier");
+        ex_status_set("Impossible : dossier dans lui-meme ou sous-dossier");
         klog("wm: explorer drop refused into itself");
         return;
     }
@@ -1565,9 +1565,47 @@ void explorer_draw(int x, int y, int w, int h)
                 gfx_round_rect(cx0 + 8, list_y + row * EX_ROW_H, cw - 16,
                                EX_ROW_H, 3, gfx_rgb(0xCC, 0xE4, 0xF7));
         }
-        gfx_blend_rect(mx + 12, my + 10, 190, 28, C_WHITE_CHROME, 235);
-        gfx_round_rect(mx + 12, my + 10, 190, 28, 4, C_ACCENT_CHROME);
-        gfx_text_ui(mx + 22, my + 18, ex_base(ex_drag_src), C_INK_CHROME);
+        /* Highlight sidebar quick-access item under cursor. */
+        if (mx >= x && mx < x + EX_SIDE_W &&
+            my >= cy + 40 && my < cy + 40 + 6 * 34) {
+            int sidx = (my - (cy + 40)) / 34;
+            if (sidx >= 0 && sidx < 6) {
+                int sry = cy + 40 + sidx * 34;
+                gfx_round_rect(x + 8, sry, EX_SIDE_W - 16, 32, 5,
+                               gfx_rgb(0xCC, 0xE4, 0xF7));
+            }
+        }
+        /* Highlight address-bar crumb under cursor. */
+        if (mx >= cx0 + 82 && mx < cx0 + cw - 104 &&
+            my >= cy + 8 && my < cy + 38) {
+            for (int ci = 0; ci < ex_crumb_n; ci++) {
+                if (mx >= ex_crumb_x[ci] && mx < ex_crumb_x[ci] + ex_crumb_w[ci] &&
+                    ex_crumb_path[ci][0] != '\0') {
+                    gfx_round_rect(ex_crumb_x[ci] - 2, cy + 6,
+                                   ex_crumb_w[ci] + 4, 20, 3,
+                                   gfx_rgb(0xCC, 0xE4, 0xF7));
+                    break;
+                }
+            }
+        }
+        /* Ghost label: icon + name follow the cursor. */
+        enum wc_icon gic = ex_is_dir(ex_drag_src) ? WC_ICON_FOLDER :
+                          ex_ends_with(ex_drag_src, ".exe") ? WC_ICON_FILE_EXE :
+                          ex_ends_with(ex_drag_src, ".zip") ? WC_ICON_FILE_ZIP :
+                          ex_ends_with(ex_drag_src, ".bmp") ||
+                          ex_ends_with(ex_drag_src, ".png") ||
+                          ex_ends_with(ex_drag_src, ".jpg") ? WC_ICON_FILE_IMAGE :
+                          ex_ends_with(ex_drag_src, ".wav") ||
+                          ex_ends_with(ex_drag_src, ".mp3") ? WC_ICON_FILE_AUDIO :
+                          ex_ends_with(ex_drag_src, ".mp4") ||
+                          ex_ends_with(ex_drag_src, ".avi") ? WC_ICON_FILE_VIDEO :
+                          ex_ends_with(ex_drag_src, ".txt") ||
+                          ex_ends_with(ex_drag_src, ".md") ||
+                          ex_ends_with(ex_drag_src, ".bat") ? WC_ICON_FILE_TEXT : WC_ICON_FILE_DOC;
+        gfx_blend_rect(mx + 12, my + 10, 206, 28, C_WHITE_CHROME, 235);
+        gfx_round_rect(mx + 12, my + 10, 206, 28, 4, C_ACCENT_CHROME);
+        gfx_blit_argb(wc_icon_pixels(gic, 16), 16, mx + 18, my + 14);
+        gfx_text_ui(mx + 40, my + 18, ex_base(ex_drag_src), C_INK_CHROME);
     }
 
     if (ex_dlg)
