@@ -70,6 +70,13 @@ static int  menu_count, menu_hidden;
 /* Extra apps the user pinned (per account, persisted). */
 static char extra_pins[MENU_MAX][MENU_NAME_MAX];
 static int  extra_pin_n = 0;
+
+/* Right-click context menu on a start-menu app. */
+static int  ctx_open = 0;
+static int  ctx_x = 0, ctx_y = 0;
+static int  ctx_action = SM_ACT_NONE;
+static char ctx_payload[MENU_NAME_MAX];
+static int  ctx_pinned = 0;
 static int  open_flag;
 static int  view_all;            /* 0 pinned, 1 the two-column list    */
 static char query[32];
@@ -316,6 +323,7 @@ void startmenu_close(void)
         return;
     open_flag = 0;
     pending = 0;
+    ctx_open = 0;
     klog("wm: start menu closed");
 }
 
@@ -360,6 +368,80 @@ int startmenu_inside(int mx, int my, int W, int H)
 }
 
 int startmenu_right_click(int mx, int my, int W, int H)
+{
+    /* If the context menu is already open, a right click elsewhere closes it. */
+    if (ctx_open) {
+        int cw = 230, ch = ctx_pinned >= 0 ? 92 : 68;
+        if (mx >= ctx_x && mx < ctx_x + cw && my >= ctx_y && my < ctx_y + ch) {
+            /* item click handled by left click path; ignore here */
+            return 1;
+        }
+        ctx_open = 0;
+        return 1;
+    }
+
+    if (!open_flag) return 0;
+    int top = startmenu_top(W, H);
+    int left = menu_left(W);
+
+    /* Find target pinned tile. */
+    int total_pins = PIN_N + extra_pin_n;
+    for (int i = 0; i < total_pins; i++) {
+        int tx = pin_x(left, i), ty = pin_y(top, i);
+        if (mx >= tx && mx < tx + MENU_PIN_W && my >= ty && my < ty + MENU_PIN_H) {
+            int act; const char *pl;
+            if (i < PIN_N) { act = pins[i].action; pl = pins[i].payload; }
+            else { act = SM_ACT_PROGRAM; pl = extra_pins[i - PIN_N]; }
+            if (act == SM_ACT_NONE) return 0;
+            ctx_action = act;
+            int j = 0;
+            if (pl) while (pl[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = pl[j]; j++; }
+            ctx_payload[j] = '\0';
+            ctx_pinned = (i < PIN_N) ? 1 : 1; /* static+extra are pinned */
+            /* Determine if currently pinned as extra. */
+            ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (i < PIN_N);
+            ctx_x = mx; ctx_y = my;
+            if (ctx_x + 230 > left + MENU_W) ctx_x = left + MENU_W - 230;
+            if (ctx_y + 100 > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - 100;
+            ctx_open = 1;
+            return 1;
+        }
+    }
+
+    /* All-apps rows. */
+    if (view_all || query_len > 0) {
+        int rows = count_matches();
+        int per = (rows + 1) / 2;
+        if (per < 1) per = 1;
+        for (int i = 0; i < rows; i++) {
+            int col = i / per, row = i % per;
+            int rx = left + 10 + col * (MENU_W / 2 + 4);
+            int ry = top + MENU_HEADER + 34 + row * MENU_ITEM_H;
+            if (mx >= rx - 4 && mx < rx + MENU_W / 2 - 8 &&
+                my >= ry && my < ry + MENU_ITEM_H) {
+                int which = match_at(i);
+                if (which >= 0) {
+                    ctx_action = SM_ACT_PROGRAM;
+                    int j = 0;
+                    const char *nm = menu_names[which];
+                    while (nm[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = nm[j]; j++; }
+                    ctx_payload[j] = '\0';
+                    ctx_pinned = (extra_pin_index(ctx_payload) >= 0);
+                    ctx_x = mx; ctx_y = my;
+                    if (ctx_x + 230 > left + MENU_W) ctx_x = left + MENU_W - 230;
+                    if (ctx_y + 100 > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - 100;
+                    ctx_open = 1;
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* (removed) */
+#if 0
+int _unused(int mx, int my, int W, int H)
 {
     if (!open_flag) return 0;
     int top = startmenu_top(W, H);
@@ -434,8 +516,49 @@ int startmenu_right_click(int mx, int my, int W, int H)
     return 0;
 }
 
+#endif
+
 int startmenu_click(int mx, int my, int W, int H)
 {
+    if (ctx_open) {
+        int show_pin = (ctx_action == SM_ACT_PROGRAM);
+        int ch = show_pin ? 92 : 68;
+        if (mx >= ctx_x && mx < ctx_x + 230 && my >= ctx_y && my < ctx_y + ch) {
+            int item = (my - ctx_y - 4) / 24;
+            if (item == 0) {
+                ctx_open = 0;
+                choose(ctx_action, ctx_payload);
+                return ctx_action;
+            }
+            if (show_pin && item == 1) {
+                /* toggle pin */
+                int idx = extra_pin_index(ctx_payload);
+                if (idx >= 0) {
+                    for (int k = idx; k < extra_pin_n - 1; k++)
+                        for (int c = 0; c < MENU_NAME_MAX; c++)
+                            extra_pins[k][c] = extra_pins[k+1][c];
+                    extra_pin_n--;
+                } else if (extra_pin_n < MENU_MAX) {
+                    int j = 0;
+                    while (ctx_payload[j] && j < MENU_NAME_MAX - 1) { extra_pins[extra_pin_n][j] = ctx_payload[j]; j++; }
+                    extra_pins[extra_pin_n][j] = '\0';
+                    extra_pin_n++;
+                }
+                extra_pins_save();
+                ctx_open = 0;
+                return SM_ACT_CONSUMED;
+            }
+            /* location item (last) */
+            int loc_item = show_pin ? 2 : 1;
+            if (item == loc_item) {
+                ctx_open = 0;
+                choose(SM_ACT_EXPLORER, "bin");
+                return SM_ACT_EXPLORER;
+            }
+        }
+        ctx_open = 0;
+        return SM_ACT_CONSUMED;
+    }
     int top = startmenu_top(W, H);
     int left = menu_left(W);
 
@@ -702,6 +825,9 @@ void startmenu_draw(int W, int H, int slide)
                       my >= ty && my < ty + MENU_PIN_H;
             draw_tile(tx, ty, MENU_PIN_W, MENU_PIN_H, hot,
                       pins[i].label, pins[i].icon);
+            /* Pin indicator. */
+            gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
+                               tx + MENU_PIN_W - 22, ty + 6, C_ACCENT_M);
         }
         for (int j = 0; j < extra_pin_n; j++) {
             int i = PIN_N + j;
@@ -712,6 +838,8 @@ void startmenu_draw(int W, int H, int slide)
             capitalise(extra_pins[j], label, MENU_NAME_MAX);
             draw_tile(tx, ty, MENU_PIN_W, MENU_PIN_H, hot,
                       label, program_icon(extra_pins[j]));
+            gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
+                               tx + MENU_PIN_W - 22, ty + 6, C_ACCENT_M);
         }
 
         int ry = top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
@@ -759,4 +887,23 @@ void startmenu_draw(int W, int H, int slide)
         gfx_round_rect(left + MENU_W - 58, fy + 7, 42, 34, 4, C_HOVER_M);
     gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16,
                        left + MENU_W - 46, fy + 14, C_INK_M);
+
+    /* Right-click context menu. */
+    if (ctx_open) {
+        int show_pin = (ctx_action == SM_ACT_PROGRAM);
+        int ch = show_pin ? 92 : 68;
+        int cx = ctx_x, cy = ctx_y;
+        gfx_blur_rect(cx, cy, 230, ch);
+        gfx_round_rect(cx, cy, 230, ch, 6, C_BORDER_M);
+        gfx_round_rect(cx + 1, cy + 1, 228, ch - 2, 5, C_WHITE_M);
+        gfx_text_ui(cx + 12, cy + 6, "Ouvrir", C_INK_M);
+        int y = cy + 24;
+        if (show_pin) {
+            gfx_text_ui(cx + 12, y + 6, ctx_pinned ? "Désépingler du menu Démarrer" : "Épingler au menu Démarrer", C_INK_M);
+            y += 24;
+        }
+        gfx_fill(cx + 8, y + 2, 214, 1, C_BORDER_M);
+        y += 8;
+        gfx_text_ui(cx + 12, y + 6, "Ouvrir l'emplacement du fichier", C_INK_M);
+    }
 }

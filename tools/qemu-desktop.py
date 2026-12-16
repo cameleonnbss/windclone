@@ -1340,7 +1340,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))  # power button
         wait_serial(r"wm: power menu opened")
         try:
-            mon.click(W - 117, H - TASKBAR_H - 59)      # Éteindre
+            mon.click(W - 117, H - TASKBAR_H - 33)      # Éteindre
         except BrokenPipeError:
             pass                                        # S5 already removed power
         wait_serial(r"power: shutdown requested")
@@ -1351,7 +1351,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
         wait_serial(r"wm: power menu opened")
         try:
-            mon.click(W - 117, H - TASKBAR_H - 25)      # Redémarrer
+            mon.click(W - 117, H - TASKBAR_H - 67)      # Redémarrer
         except BrokenPipeError:
             pass                                        # the reset already landed
         wait_serial(r"power: reboot requested")

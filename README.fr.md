@@ -14,7 +14,7 @@ source Microsoft n'est inclus.
 
 Le projet est en **bêta**. Il permet d'explorer le terminal, l'explorateur, les
 paramètres et les programmes intégrés, mais ce n'est pas encore un système
-utilisable tous les jours. La version 0.1.135 est publiée ; le projet reste en
+utilisable tous les jours. La version 0.1.136 est publiée ; le projet reste en
 **BÊTA** jusqu'à la première version stable 1.0.
 
 ## Captures
@@ -186,7 +186,7 @@ utilisable, mais il n'est pas prêt pour la production ni pour remplacer
 Windows. La première version stable sera la 1.0. D'ici là, les interfaces, le
 stockage et la compatibilité peuvent changer.
 
-La version 0.1.135 ajoute l'écran de connexion AZERTY/QWERTY, la copie récursive
+La version 0.1.136 ajoute l'écran de connexion AZERTY/QWERTY, la copie récursive
 des dossiers, le glisser-déposer, les favoris, la Corbeille, la barre d'adresse Windows, les
 vraies icônes de types de fichiers, le fond Bloom, le navigateur réécrit, le
 mode PowerShell, l'exécution des .bat et « Enregistrer sous » du Bloc-notes.
