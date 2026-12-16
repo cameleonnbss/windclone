@@ -2190,9 +2190,28 @@ static void handle_right_press(int mx, int my, int W, int H)
 #define RUN_H       148
 #define RUN_TEXT_MAX 60
 
+#define SEARCH_W    420
+#define SEARCH_H    320
+#define SEARCH_TEXT_MAX 60
+#define SEARCH_MAX_RESULTS 12
+
 static int run_open, prev_run_open, run_dirty;
 static char run_text[RUN_TEXT_MAX];
 static int run_len;
+
+static int search_open, search_dirty;
+static void search_rebuild(void);
+static int search_esc_state = 0;
+static unsigned search_esc_tick = 0;
+static char search_text[SEARCH_TEXT_MAX];
+static int search_len;
+static int search_sel;
+static int search_count;
+static int search_result_icon[SEARCH_MAX_RESULTS];
+static char search_result_name[SEARCH_MAX_RESULTS][48];
+static char search_result_sub[SEARCH_MAX_RESULTS][48];
+static int search_result_kind[SEARCH_MAX_RESULTS]; /* 0=file,1=app,2=settings */
+static int search_result_page[SEARCH_MAX_RESULTS];
 
 static void run_rect(int W, int H, int *x, int *y)
 {
@@ -2227,6 +2246,122 @@ static void run_open_box(void)
     klog("wm: run dialog opened");
 }
 
+static void search_close(void)
+{
+    if (!search_open)
+        return;
+    search_open = 0;
+    search_dirty = 0;
+    klog("wm: search closed");
+}
+
+static void search_open_box(void)
+{
+    if (startmenu_is_open()) {
+        startmenu_close();
+        anim_menu_start = 0;
+    }
+    cal_close_panel();
+    ctx_close();
+    run_close();
+
+    search_open = 1;
+    search_len = 0;
+    search_text[0] = '\0';
+    search_sel = 0;
+    search_count = 0;
+    search_dirty = 1;
+    search_rebuild();
+    klog("wm: search opened");
+}
+
+/* Case-insensitive substring. */
+static int ci_contains(const char *hay, const char *needle)
+{
+    if (needle[0] == '\0')
+        return 1;
+    int nlen = 0; while (needle[nlen]) nlen++;
+    for (int i = 0; hay[i]; i++) {
+        int ok = 1;
+        for (int j = 0; j < nlen; j++) {
+            char a = hay[i+j];
+            char b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b) { ok = 0; break; }
+            if (hay[i+j] == '\0') { ok = 0; break; }
+        }
+        if (ok)
+            return 1;
+    }
+    return 0;
+}
+
+static void search_rebuild(void)
+{
+    search_count = 0;
+    search_sel = 0;
+
+    /* Apps. */
+    struct { const char *name; int icon; } apps[] = {
+        { "Invite de commandes", WC_ICON_TERMINAL },
+        { "Paint", WC_ICON_PHOTOS },
+        { "Paramètres", WC_ICON_SETTINGS },
+        { "Bloc-notes", WC_ICON_NOTEPAD },
+        { "Explorateur de fichiers", WC_ICON_EXPLORER },
+    };
+    for (int a = 0; a < 5 && search_count < SEARCH_MAX_RESULTS; a++) {
+        if (ci_contains(apps[a].name, search_text)) {
+            int i = search_count++;
+            search_result_icon[i] = apps[a].icon;
+            int j = 0; while (apps[a].name[j] && j < 47) { search_result_name[i][j] = apps[a].name[j]; j++; }
+            search_result_name[i][j] = '\0';
+            const char *t = "Application";
+            j = 0; while (t[j] && j < 47) { search_result_sub[i][j] = t[j]; j++; }
+            search_result_sub[i][j] = '\0';
+            search_result_kind[i] = 1;
+            search_result_page[i] = -1;
+        }
+    }
+
+    /* Settings pages. */
+    const char *pages[] = { "Système", "Personnalisation", "Applications", "Comptes", "Réseau", "Mises à jour" };
+    for (int p = 0; p < 6 && search_count < SEARCH_MAX_RESULTS; p++) {
+        if (ci_contains(pages[p], search_text) || ci_contains("Réglages", search_text)) {
+            int i = search_count++;
+            search_result_icon[i] = WC_ICON_SETTINGS;
+            int j = 0; while (pages[p][j] && j < 47) { search_result_name[i][j] = pages[p][j]; j++; }
+            search_result_name[i][j] = '\0';
+            const char *t = "Réglages";
+            j = 0; while (t[j] && j < 47) { search_result_sub[i][j] = t[j]; j++; }
+            search_result_sub[i][j] = '\0';
+            search_result_kind[i] = 2;
+            search_result_page[i] = p;
+        }
+    }
+
+    /* Files (tmpfs visible). */
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && search_count < SEARCH_MAX_RESULTS; i++) {
+        if (de.name[0] == '\0')
+            continue;
+        /* skip dirs that are top-level roots? keep all */
+        if (ci_contains(de.name, search_text)) {
+            int k = search_count++;
+            search_result_icon[k] = (de.flags & WC_ENTRY_DIR) ? WC_ICON_FOLDER : WC_ICON_DOCUMENTS;
+            int j = 0; while (de.name[j] && j < 47) { search_result_name[k][j] = de.name[j]; j++; }
+            search_result_name[k][j] = '\0';
+            const char *t = (de.flags & WC_ENTRY_DIR) ? "Dossier" : "Fichier";
+            j = 0; while (t[j] && j < 47) { search_result_sub[k][j] = t[j]; j++; }
+            search_result_sub[k][j] = '\0';
+            search_result_kind[k] = 0;
+            search_result_page[k] = -1;
+        }
+    }
+
+    search_dirty = 0;
+}
+
 static void draw_run(int W, int H)
 {
     int x, y;
@@ -2249,9 +2384,61 @@ static void draw_run(int W, int H)
     gfx_text_ui(x + 18, y + 110, "UN PROGRAMME DE /BIN OU UNE COMMANDE.", C_MUTED);
 }
 
+static void search_rect(int W, int H, int *x, int *y)
+{
+    (void)H;
+    *x = (W - SEARCH_W) / 2;
+    *y = 80;
+    if (*x < 0) *x = 0;
+}
+
+static void draw_search(int W, int H)
+{
+    (void)H;
+    if (search_esc_state == 1 && (unsigned)timer_ticks() - search_esc_tick > 50) {
+        search_esc_state = 0;
+        search_close();
+        return;
+    }
+    int x, y;
+    search_rect(W, H, &x, &y);
+
+    gfx_blend_rect(x + 8, y + 10, SEARCH_W, SEARCH_H, C_BLACK, A_SHADOW);
+    gfx_round_rect(x, y, SEARCH_W, SEARCH_H, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, SEARCH_W - 2, SEARCH_H - 2,
+                   WIN_RADIUS - 1, C_BODY);
+
+    gfx_text_ui(x + 18, y + 10, "Recherche", C_INK);
+
+    gfx_fill(x + 18, y + 34, SEARCH_W - 36, 22, C_WHITE);
+    gfx_frame(x + 18, y + 34, SEARCH_W - 36, 22, C_ACCENT_DEEP);
+    gfx_text_ui(x + 24, y + 38, search_text, C_INK);
+    gfx_fill(x + 24 + gfx_text_ui_width(search_text), y + 38, 2, 10, C_INK);
+
+    /* results */
+    int ry = y + 64;
+    if (search_count == 0) {
+        gfx_text_ui(x + 18, ry, "AUCUN RESULTAT", C_MUTED);
+    } else {
+        for (int i = 0; i < search_count; i++) {
+            int iy = ry + i * 24;
+            if (i == search_sel) {
+                gfx_fill(x + 8, iy - 2, SEARCH_W - 16, 22, C_ACCENT_DEEP);
+            }
+            icon_draw(search_result_icon[i], x + 18, iy, 16);
+            gfx_text_ui(x + 40, iy, search_result_name[i],
+                        i == search_sel ? C_WHITE : C_INK);
+            gfx_text_ui(x + 40 + gfx_text_ui_width(search_result_name[i]) + 8, iy,
+                        search_result_sub[i], C_MUTED);
+        }
+    }
+
+    gfx_text_ui(x + 18, y + SEARCH_H - 18, "HAUT/BAS - ENTREE OUVRE - ECHAP FERME", C_MUTED);
+}
+
 int desktop_typing(void)
 {
-    return gfx_ready() && (login_active || run_open || explorer_typing() ||
+    return gfx_ready() && (login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || install_active ||
                            paint_active() || taskmgr_active());
 }
@@ -2332,6 +2519,66 @@ int desktop_key_char(int ch)
             sel_icon = -1;
         }
         painted_once = 0;
+        return 1;
+    }
+
+    if (search_open) {
+        if (search_esc_state == 1) {
+            if (ch == '[') { search_esc_state = 2; return 1; }
+            search_esc_state = 0;
+            if (ch == 27) { search_close(); return 1; }
+        } else if (search_esc_state == 2) {
+            search_esc_state = 0;
+            if (ch == 'A') { if (search_sel > 0) search_sel--; return 1; }
+            if (ch == 'B') { if (search_sel < search_count - 1) search_sel++; return 1; }
+            return 1;
+        }
+        if (ch == 27) { search_esc_state = 1; search_esc_tick = (unsigned)timer_ticks(); return 1; }
+        if (ch == 27) {
+            search_close();
+            return 1;
+        }
+        if (ch == '\n') {
+            /* open selected result */
+            if (search_count > 0 && search_sel >= 0 && search_sel < search_count) {
+                int kind = search_result_kind[search_sel];
+                if (kind == 1) {
+                    /* open matching window */
+                    if (ci_contains(search_result_name[search_sel], "commandes")) {
+                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_TERM) { wins[w].open=1; wins[w].min=0; raise_window(w); }
+                    } else if (ci_contains(search_result_name[search_sel], "Explorateur")) {
+                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_EXPLORER) { wins[w].open=1; wins[w].min=0; raise_window(w); }
+                    } else if (ci_contains(search_result_name[search_sel], "Param")) {
+                        for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_SETTINGS) { wins[w].open=1; wins[w].min=0; raise_window(w); }
+                    } else if (ci_contains(search_result_name[search_sel], "Bloc")) {
+                        shell_exec_line("notepad");
+                    } else if (ci_contains(search_result_name[search_sel], "Paint")) {
+                        shell_exec_line("paint");
+                    }
+                }
+                if (kind == 2) {
+                    /* settings page */
+                    for (int i = 0; i < WIN_TOTAL; i++)
+                        if (wins[i].kind == WIN_SETTINGS) { wins[i].open = 1; wins[i].min = 0; raise_window(i); }
+                }
+                search_close();
+            }
+            return 1;
+        }
+        if (ch == 0x1B) { /* up arrow handled via sys? */ }
+        /* arrow keys come as special? We'll handle via desktop_key sys chords? 
+           For simplicity, treat 'up'/'down' via special chars 0x1E/0x1F? Not available.
+           Use page? Instead handle in desktop_key. */
+        if (ch == '\b') {
+            if (search_len > 0) { search_len--; search_text[search_len] = '\0'; search_dirty = 1; search_rebuild(); }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && search_len < SEARCH_TEXT_MAX - 1) {
+            search_text[search_len++] = (char)ch;
+            search_text[search_len] = '\0';
+            search_dirty = 1;
+            search_rebuild();
+        }
         return 1;
     }
 
@@ -2611,6 +2858,14 @@ void desktop_key(int ev)
             run_close();
         else
             run_open_box();
+        break;
+
+    case WC_SYS_SEARCH:
+        serial_write("wm: shortcut Win+S\n");
+        if (search_open)
+            search_close();
+        else
+            search_open_box();
         break;
 
     case WC_SYS_HELP:
@@ -3040,6 +3295,31 @@ static void handle_press(int mx, int my, int W, int H)
         run_rect(W, H, &rx, &ry);
         if (mx < rx || mx >= rx + RUN_W || my < ry || my >= ry + RUN_H)
             run_close();
+        return;
+    }
+
+    if (search_open) {
+        int sx, sy;
+        search_rect(W, H, &sx, &sy);
+        if (mx < sx || mx >= sx + SEARCH_W || my < sy || my >= sy + SEARCH_H) {
+            search_close();
+            return;
+        }
+        /* click on a result row */
+        int ry0 = sy + 64;
+        for (int i = 0; i < search_count; i++) {
+            int iy = ry0 + i * 24;
+            if (my >= iy - 2 && my < iy + 22) {
+                search_sel = i;
+                /* open */
+                if (search_result_kind[i] == 2) {
+                    for (int w = 0; w < WIN_TOTAL; w++)
+                        if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
+                }
+                search_close();
+                return;
+            }
+        }
         return;
     }
 
@@ -4746,6 +5026,8 @@ void desktop_frame(void)
         startmenu_draw(W, H, menu_paint_slide);
     if (run_open)
         draw_run(W, H);                /* Win+R, above the windows and panels */
+    if (search_open)
+        draw_search(W, H);
     if (ctx_open)
         draw_ctx();                    /* the second button's menu              */
     draw_switcher(W, H);               /* and the switcher above everything */

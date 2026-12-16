@@ -560,6 +560,12 @@ static void keyboard_decode(uint8_t sc)
         win_chord = 1;
         return;
     }
+    /* Win+S opens global search. */
+    if (base == 0x1F && win_down) {
+        sys_push(WC_SYS_SEARCH);
+        win_chord = 1;
+        return;
+    }
     /* F1 opens the help/cheatsheet: the command list comes from the same
      * dispatch the prompt uses, so it cannot drift from what really runs. */
     if (base == 0x3B && !ctrl_down && !alt_down && !shift_down && !win_down) {

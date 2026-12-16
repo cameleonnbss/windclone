@@ -71,6 +71,7 @@ enum {
     WC_SYS_SNAP_UP,      /* Win+Up: maximise it                           */
     WC_SYS_SNAP_DOWN,    /* Win+Down: restore it, or minimise it          */
     WC_SYS_RUN,          /* Win+R: open the Run dialog                    */
+    WC_SYS_SEARCH,       /* Win+S: open global search                     */
     WC_SYS_CLOSE,        /* Alt+F4: close the focused window              */
     WC_SYS_LOCK,         /* Win+L: lock the session                       */
     WC_SYS_HELP,         /* F1: open the help/cheatsheet                  */
