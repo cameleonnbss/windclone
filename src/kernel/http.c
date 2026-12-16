@@ -85,38 +85,60 @@ static int build_get(uint8_t *out, int cap)
     return n;
 }
 
+static int http_port;
+
 void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
-                const uint8_t *mac, const char *u, const char *d)
+                const uint8_t *mac, const char *h, int port,
+                const char *u, const char *d)
 {
     int pos = 0;
 
     copy_str(url, (int)sizeof url, u, "/");
     copy_str(dest, (int)sizeof dest, d, FETCH_NAME);
+    http_port = port > 0 ? port : HTTP_PORT;
 
-    /* remember the destination as a dotted quad for the Host header */
-    for (int i = 0; i < 4; i++) {
-        int v = dst_ip[i];
-        char dig[4], tmp[4];
-        int t = 0, r = 0;
-        if (v == 0) tmp[t++] = '0';
-        while (v) { dig[r++] = (char)('0' + v % 10); v /= 10; }
-        while (r) tmp[t++] = dig[--r];
-        for (int j = 0; j < t && pos + 1 < (int)sizeof host; j++)
-            host[pos++] = tmp[j];
-        host[pos++] = (i == 3) ? '\0' : '.';
+    /* remember the host name for the Host header */
+    if (h == 0 || h[0] == '\0') {
+        /* fall back to the dotted quad of the destination */
+        for (int i = 0; i < 4; i++) {
+            int v = dst_ip[i];
+            char dig[4], tmp[4];
+            int t = 0, r = 0;
+            if (v == 0) tmp[t++] = '0';
+            while (v) { dig[r++] = (char)('0' + v % 10); v /= 10; }
+            while (r) tmp[t++] = dig[--r];
+            for (int j = 0; j < t && pos + 1 < (int)sizeof host; j++)
+                host[pos++] = tmp[j];
+            host[pos++] = (i == 3) ? '\0' : '.';
+        }
+        host[pos < (int)sizeof host ? pos : (int)sizeof host - 1] = '\0';
+    } else {
+        while (h[pos] != '\0' && pos + 1 < (int)sizeof host) {
+            host[pos] = h[pos];
+            pos++;
+        }
+        host[pos] = '\0';
     }
-    host[pos < (int)sizeof host ? pos : (int)sizeof host - 1] = '\0';
 
     resp_len = 0;
     settled = 0;
     req_sent = 0;
     hstate = H_REQ;
 
-    tcp_connect(src_ip, dst_ip, mac, HTTP_PORT);
+    tcp_connect(src_ip, dst_ip, mac, http_port);
 
     serial_write("tcp: connecting to ");
     serial_write(host);
-    serial_write(":8080");
+    serial_write(":");
+    {
+        char num[8]; int np = 0, v = http_port;
+        if (v == 0) num[np++] = '0';
+        char rev[8]; int rp = 0;
+        while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+        for (int i = rp - 1; i >= 0; i--) num[np++] = rev[i];
+        num[np] = '\0';
+        serial_write(num);
+    }
     serial_write(url);
     serial_write(" from the leased address\n");
 }

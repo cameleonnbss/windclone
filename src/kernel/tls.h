@@ -7,12 +7,12 @@
 
 #include <stdint.h>
 
-/* Fetch `url` from 10.0.2.2:8443 over TLS 1.2 and store the response body
- * under `dest`. Non-blocking: the handshake and the transfer are advanced by
- * tls_visit() from the idle loop, one step per wake-up, the same way the
- * plaintext client works. */
+/* Fetch `url` from dst_ip:port over TLS 1.2 and store the response body under
+ * `dest`. `host` is the name used for the Host header and the certificate
+ * hostname check. Non-blocking. */
 void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
-               const uint8_t *gw_mac, const char *url, const char *dest);
+               const uint8_t *gw_mac, const char *host, int port,
+               const char *url, const char *dest);
 
 /* Advance the handshake or the transfer once. Returns 1 when it is over
  * (stored or failed). */

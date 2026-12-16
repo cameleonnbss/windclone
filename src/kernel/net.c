@@ -16,6 +16,7 @@
 #include "tcp.h"
 #include "http.h"
 #include "tls.h"
+#include "dns.h"
 #include "e1000.h"
 #include "timer.h"
 #include "log.h"
@@ -36,7 +37,7 @@ static const uint8_t GW_IP[4]  = { 10, 0, 2, 2 };
  * offer is the answer to OUR discover and not some other boot's leftover. */
 #define DHCP_XID 0x0dc1a7e5u
 
-enum { NET_OFF, NET_ARP, NET_PING, NET_DHCP, NET_HTTP, NET_TLS, NET_DONE };
+enum { NET_OFF, NET_ARP, NET_PING, NET_DHCP, NET_HTTP, NET_TLS, NET_DONE, NET_DNS };
 
 /* A navigation the shell asked for, in the three states that matter to a test:
  * `req_busy` is set the moment a request is accepted and cleared by the pump
@@ -50,6 +51,11 @@ static int      req_pending;
 static int      req_secure;
 static char     req_url[64];
 static char     req_dest[64];
+static char     req_host[64];
+static int      req_port;
+static uint8_t  req_dst_ip[4];
+static int      req_dns_pending;
+static int      req_dns_done;
 
 /* The address bar's text, built here so it can name the scheme. "http://" or
  * "https://" plus host:port plus the path - one record of what the machine
@@ -324,6 +330,8 @@ void net_init(void)
     last_send = 0;
     req_busy = 0;
     req_pending = 0;
+    req_dns_pending = 0;
+    req_dns_done = 0;
     last_addr[0] = '\0';
     klog("net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000");
 }
@@ -351,17 +359,90 @@ static void copy_req(char *dst, int cap, const char *src)
  * browser's address bar reads this over syscall 14, so it names the protocol
  * the kernel really used: two schemes now reach the same host, and a bar that
  * could not tell them apart would be lying about which one carried the page. */
-static void set_addr(int secure, const char *path)
+static void set_addr(int secure, const char *host, int port, const char *path)
 {
-    const char *pre = secure ? "https://10.0.2.2:8443"
-                             : "http://10.0.2.2:8080";
+    const char *scheme = secure ? "https://" : "http://";
     int n = 0;
+    char pbuf[8];
+    int pp = 0, v = port;
+    if (v == 0) pbuf[pp++] = '0';
+    else { char r[8]; int rp = 0; while (v > 0) { r[rp++] = (char)('0' + v % 10); v /= 10; } for (int i = rp - 1; i >= 0; i--) pbuf[pp++] = r[i]; }
+    pbuf[pp] = '\0';
 
-    while (*pre != '\0' && n + 1 < (int)sizeof last_addr)
-        last_addr[n++] = *pre++;
-    while (*path != '\0' && n + 1 < (int)sizeof last_addr)
-        last_addr[n++] = *path++;
+    while (*scheme != '\0' && n + 1 < (int)sizeof last_addr)
+        last_addr[n++] = *scheme++;
+    for (int i = 0; host[i] != '\0' && n + 1 < (int)sizeof last_addr; i++)
+        last_addr[n++] = host[i];
+    last_addr[n++] = ':';
+    for (int i = 0; pbuf[i] != '\0' && n + 1 < (int)sizeof last_addr; i++)
+        last_addr[n++] = pbuf[i];
+    for (int i = 0; path[i] != '\0' && n + 1 < (int)sizeof last_addr; i++)
+        last_addr[n++] = path[i];
     last_addr[n] = '\0';
+}
+
+/* Parse a navigation target into host, port and path. A full URL
+ * ("http://host:port/path" or "https://...") is split; a bare path is treated
+ * as a document on the gateway (10.0.2.2) on its test port. */
+static void parse_target(const char *in, int *secure)
+{
+    const char *p = in;
+
+    req_host[0] = '\0';
+    req_url[0] = '\0';
+    req_port = *secure ? 8443 : 8080;
+
+    int sec = *secure;
+    if (in && (strncmp(in, "http://", 7) == 0 ||
+               strncmp(in, "https://", 8) == 0)) {
+        if (strncmp(in, "https://", 8) == 0) { p = in + 8; sec = 1; }
+        else { p = in + 7; sec = 0; }
+        /* host */
+        {
+            int i = 0;
+            while (p[i] && p[i] != '/' && p[i] != ':' &&
+                   i + 1 < (int)sizeof req_host)
+                req_host[i] = p[i], i++;
+            req_host[i] = '\0';
+            p += i;
+        }
+        /* optional port */
+        if (*p == ':') {
+            p++;
+            req_port = 0;
+            while (*p >= '0' && *p <= '9')
+                req_port = req_port * 10 + (*p++ - '0');
+        }
+        if (req_port == 0)
+            req_port = sec ? 443 : 80;
+        /* path */
+        if (*p == '\0') {
+            req_url[0] = '/'; req_url[1] = '\0';
+        } else {
+            copy_req(req_url, (int)sizeof req_url, p);
+            if (req_url[0] != '/') {
+                /* prepend slash */
+                char tmp[64];
+                tmp[0] = '/';
+                copy_req(tmp + 1, (int)sizeof tmp - 1, req_url);
+                copy_req(req_url, (int)sizeof req_url, tmp);
+            }
+        }
+        if (req_host[0] == '\0')
+            copy_req(req_host, (int)sizeof req_host, "10.0.2.2");
+        *secure = sec;
+    } else {
+        /* bare path on the gateway */
+        copy_req(req_host, (int)sizeof req_host, "10.0.2.2");
+        req_port = *secure ? 8443 : 8080;
+        if (in == 0 || in[0] == '\0')
+            copy_req(req_url, (int)sizeof req_url, "/");
+        else
+            copy_req(req_url, (int)sizeof req_url, in);
+    }
+
+    /* remember secure flag is already in req_secure */
+    (void)secure;
 }
 
 static int queue_request(int secure, const char *url, const char *dest)
@@ -373,13 +454,16 @@ static int queue_request(int secure, const char *url, const char *dest)
         return 0;
     if (url == 0 || url[0] == '\0')
         return 0;
-    if (strlen(url) >= sizeof req_url)
-        return 0;                       /* refuse a path that would be sent half */
+    if (strlen(url) >= sizeof req_url * 2)  /* allow full URLs */
+        return 0;
 
-    copy_req(req_url, (int)sizeof req_url, url);
+    req_secure = secure;
+    req_dns_pending = 0;
+    req_dns_done = 0;
+    parse_target(url, &req_secure);
+
     copy_req(req_dest, (int)sizeof req_dest,
              (dest == 0 || dest[0] == '\0') ? "net/fetched" : dest);
-    req_secure = secure;
     req_busy = 1;
     req_pending = 1;
     return 1;
@@ -436,17 +520,76 @@ void net_visit(void)
      * Draining first matters - an ACK that arrives after our own FIN belongs to the
      * connection we just closed, and a new one must not start with it waiting. */
     if (state == NET_DONE && req_pending) {
+        /* Resolve the host first if needed. */
+        if (!req_dns_done) {
+            if (!req_dns_pending) {
+                int is_ip = 1;
+                for (int i = 0; req_host[i]; i++) {
+                    char c = req_host[i];
+                    if (!((c >= '0' && c <= '9') || c == '.')) { is_ip = 0; break; }
+                }
+                if (is_ip && req_host[0]) {
+                    /* parse dotted quad */
+                    int idx = 0, v = 0;
+                    for (int i = 0; ; i++) {
+                        char c = req_host[i];
+                        if (c == '.' || c == '\0') {
+                            req_dst_ip[idx++] = (uint8_t)v;
+                            v = 0;
+                            if (c == '\0') break;
+                        } else {
+                            v = v * 10 + (c - '0');
+                        }
+                    }
+                    req_dns_done = 1;
+                } else {
+                    if (!dns_resolve(req_host)) {
+                        /* DNS busy; retry later */
+                        return;
+                    }
+                    req_dns_pending = 1;
+                }
+            }
+            if (req_dns_pending) {
+                if (dns_failed()) {
+                    serial_write("net: dns resolution failed for ");
+                    serial_write(req_host);
+                    serial_write("\n");
+                    req_pending = 0;
+                    req_busy = 0;
+                    req_dns_pending = 0;
+                    return;
+                }
+                if (!dns_done())
+                    return;
+                const uint8_t *r = dns_result();
+                if (!r) {
+                    serial_write("net: dns gave no address\n");
+                    req_pending = 0;
+                    req_busy = 0;
+                    req_dns_pending = 0;
+                    return;
+                }
+                for (int i = 0; i < 4; i++) req_dst_ip[i] = r[i];
+                req_dns_pending = 0;
+                req_dns_done = 1;
+            }
+            if (!req_dns_done)
+                return;
+        }
+
         uint8_t drain[340];
         for (int i = 0; i < 8; i++)
             if (e1000_rx(drain, (int)sizeof drain) <= 0)
                 break;
         req_pending = 0;
-        set_addr(req_secure, req_url);
+        req_dns_done = 0;
+        set_addr(req_secure, req_host, req_port, req_url);
         if (req_secure) {
-            tls_start(lease_ip, GW_IP, gw_mac, req_url, req_dest);
+            tls_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest);
             state = NET_TLS;
         } else {
-            http_start(lease_ip, GW_IP, gw_mac, req_url, req_dest);
+            http_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest);
             state = NET_HTTP;
         }
         return;
@@ -490,8 +633,8 @@ void net_visit(void)
                 ip_str(ip, s);
                 klog("dhcp: offer %s from 10.0.2.2 - lease understood", s);
                 for (int i = 0; i < 4; i++) lease_ip[i] = ip[i];
-                set_addr(0, "/");
-                http_start(lease_ip, GW_IP, gw_mac, "/", "net/fetched");
+                set_addr(0, "10.0.2.2", 8080, "/");
+                http_start(lease_ip, GW_IP, gw_mac, "10.0.2.2", 8080, "/", "net/fetched");
                 state = NET_HTTP;
                 return;
             }

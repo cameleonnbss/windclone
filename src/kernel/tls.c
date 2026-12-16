@@ -113,7 +113,7 @@ static uint8_t  eph_priv[32], eph_pub[65], peer_pub[65];
 static uint8_t  premaster[32];
 
 static uint8_t  out[REC_MAX];      /* a record under construction              */
-static uint8_t  hello_msg[160];    /* the ClientHello, built once and kept      */
+static uint8_t  hello_msg[256];    /* the ClientHello, built once and kept      */
 static int      hello_len;
 static uint8_t  plain[2048];       /* a decrypted record body                  */
 
@@ -496,6 +496,19 @@ static int build_client_hello(uint8_t *b, int cap)
     ext_pos = n;
     put16(b + n, 0);                           n += 2;
     ext_start = n;
+    /* SNI: send the hostname when it is not an IP literal (RFC 6066). */
+    {
+        int nl = 0, is_ip = 1;
+        while (host[nl]) { if (!((host[nl] >= '0' && host[nl] <= '9') || host[nl] == '.')) is_ip = 0; nl++; }
+        if (nl > 0 && !is_ip && n + 9 + nl < cap) {
+            put16(b + n, 0); n += 2;              /* extension type: server_name */
+            put16(b + n, (uint16_t)(5 + nl)); n += 2;
+            put16(b + n, (uint16_t)(3 + nl)); n += 2;  /* ServerNameList length */
+            b[n++] = 0;                            /* name type: host_name */
+            put16(b + n, (uint16_t)nl); n += 2;
+            for (int i = 0; i < nl; i++) b[n++] = (uint8_t)host[i];
+        }
+    }
     put16(b + n, 10); put16(b + n + 2, 4);     /* supported_groups    */
     put16(b + n + 4, 2); put16(b + n + 6, 23); /* secp256r1           */
     n += 8;
@@ -821,8 +834,11 @@ static void make_summary(void)
     have_summary = 1;
 }
 
+static int tls_port;
+
 void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
-               const uint8_t *gw_mac, const char *u, const char *d)
+               const uint8_t *gw_mac, const char *h, int port,
+               const char *u, const char *d)
 {
     int n = 0;
     int hp = 0;
@@ -836,6 +852,7 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     have_summary = 0;
     summary[0] = '\0';
     cert_cn[0] = cert_issuer[0] = cert_until[0] = '\0';
+    tls_port = port > 0 ? port : TLS_PORT;
 
     if (u == 0 || u[0] == '\0') u = "/";
     if (d == 0 || d[0] == '\0') d = "net/fetched";
@@ -845,19 +862,27 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     while (d[n] != '\0' && n + 1 < (int)sizeof dest) { dest[n] = d[n]; n++; }
     dest[n] = '\0';
 
-    /* remember the destination as a dotted quad for the Host header */
-    for (int i = 0; i < 4; i++) {
-        int v = dst_ip[i];
-        char dig[4], tmp[4];
-        int t = 0, r = 0;
-        if (v == 0) tmp[t++] = '0';
-        while (v) { dig[r++] = (char)('0' + v % 10); v /= 10; }
-        while (r) tmp[t++] = dig[--r];
-        for (int j = 0; j < t && hp + 1 < (int)sizeof host; j++)
-            host[hp++] = tmp[j];
-        host[hp++] = (i == 3) ? '\0' : '.';
+    /* remember the host name for the Host header and cert check */
+    if (h == 0 || h[0] == '\0') {
+        for (int i = 0; i < 4; i++) {
+            int v = dst_ip[i];
+            char dig[4], tmp[4];
+            int t = 0, r = 0;
+            if (v == 0) tmp[t++] = '0';
+            while (v) { dig[r++] = (char)('0' + v % 10); v /= 10; }
+            while (r) tmp[t++] = dig[--r];
+            for (int j = 0; j < t && hp + 1 < (int)sizeof host; j++)
+                host[hp++] = tmp[j];
+            host[hp++] = (i == 3) ? '\0' : '.';
+        }
+        host[hp < (int)sizeof host ? hp : (int)sizeof host - 1] = '\0';
+    } else {
+        while (h[hp] != '\0' && hp + 1 < (int)sizeof host) {
+            host[hp] = h[hp];
+            hp++;
+        }
+        host[hp] = '\0';
     }
-    host[hp < (int)sizeof host ? hp : (int)sizeof host - 1] = '\0';
 
     if (ecp256_keygen(eph_priv, eph_pub) != 0) {
         fail("could not generate an ephemeral p-256 key");
@@ -875,10 +900,19 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
      * that describes a message nobody sent - so it is built once, here. */
     tr_add(hello_msg, hello_len);
 
-    tcp_connect(src_ip, dst_ip, gw_mac, TLS_PORT);
+    tcp_connect(src_ip, dst_ip, gw_mac, tls_port);
     serial_write("tls: connecting to ");
     serial_write(host);
-    serial_write(":8443");
+    serial_write(":");
+    {
+        char num[8]; int np = 0, v = tls_port;
+        if (v == 0) num[np++] = '0';
+        char rev[8]; int rp = 0;
+        while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+        for (int i = rp - 1; i >= 0; i--) num[np++] = rev[i];
+        num[np] = '\0';
+        serial_write(num);
+    }
     serial_write(url);
     serial_write(" - tls 1.2, ecdhe-rsa-aes128-gcm-sha256\n");
 }

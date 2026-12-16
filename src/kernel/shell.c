@@ -2026,7 +2026,9 @@ static void cmd_fetch(int argc, const char *const *argv)
         put_line("USAGE: FETCH <CHEMIN>  PAR /SECOND");
         return;
     }
-    if (argv[1][0] != '/') {
+    if (!(argv[1][0] == '/' ||
+          strncmp(argv[1], "http://", 7) == 0 ||
+          strncmp(argv[1], "https://", 8) == 0)) {
         put_line("FETCH: LE CHEMIN COMMENCE PAR /");
         return;
     }
@@ -2062,7 +2064,9 @@ static void cmd_https(int argc, const char *const *argv)
         put_line("USAGE: HTTPS <CHEMIN>  PAR /SECURE.HTML");
         return;
     }
-    if (argv[1][0] != '/') {
+    if (!(argv[1][0] == '/' ||
+          strncmp(argv[1], "http://", 7) == 0 ||
+          strncmp(argv[1], "https://", 8) == 0)) {
         put_line("HTTPS: LE CHEMIN COMMENCE PAR /");
         return;
     }

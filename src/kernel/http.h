@@ -12,10 +12,12 @@
 
 #include <stdint.h>
 
-/* Fetch `url` from 10.0.2.2:8080 and store the body under `dest` in the
- * writable store. Either may be NULL for the defaults ("/" and net/fetched). */
+/* Fetch `url` (a path) from dst_ip:port and store the body under `dest` in
+ * the writable store. `host` is the name put in the Host header (and may be
+ * a dotted quad). Either url/dest may be NULL for the defaults. */
 void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
-                const uint8_t *gw_mac, const char *url, const char *dest);
+                const uint8_t *gw_mac, const char *host, int port,
+                const char *url, const char *dest);
 
 /* Advance the fetch once. Returns 1 when it is over (stored or failed). */
 int http_visit(void);
