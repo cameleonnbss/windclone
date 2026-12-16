@@ -85,6 +85,23 @@ static void do_kill_selected(void) {
     if (tm_count <= 0) return;
     if (sel >= tm_count) sel = tm_count - 1;
     if (sel < 0) sel = 0;
+    /* If the selected task is protected (kernel or shell), move to the next
+     * killable task so the kill still lands on a real process. */
+    int start = sel;
+    int found = 0;
+    for (int i = 0; i < tm_count; i++) {
+        int idx = (start + i) % tm_count;
+        int p = tm_procs[idx].pid;
+        if (p > 0 && tm_procs[idx].state != PROC_KERNEL && p != proc_shell_pid()) {
+            sel = idx;
+            found = 1;
+            break;
+        }
+    }
+    if (!found) {
+        serial_write("taskmgr: cannot end this task\n");
+        return;
+    }
     int pid = tm_procs[sel].pid;
     if (pid <= 0 || tm_procs[sel].state == PROC_KERNEL || pid == proc_shell_pid()) {
         serial_write("taskmgr: cannot end this task\n");
