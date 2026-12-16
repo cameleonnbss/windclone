@@ -3567,6 +3567,147 @@ static int login_has_salt;
 static int login_fail_count;
 static uint64_t login_lockout_until;
 
+/* Multi-account registry (names + avatars). Password data stays in the
+ * globals below for the selected account. */
+#define MAX_ACCOUNTS 8
+static char login_account_names[MAX_ACCOUNTS][32];
+static int login_account_avatars[MAX_ACCOUNTS];
+static uint8_t login_account_salt[MAX_ACCOUNTS][16];
+static int login_account_has_salt[MAX_ACCOUNTS];
+static uint8_t login_account_hash[MAX_ACCOUNTS][32];
+static int login_account_has_pw[MAX_ACCOUNTS];
+static int login_account_count = 0;
+static int login_sel_account = 0;
+static int login_create_mode = 0;
+static char login_new_name[32];
+static int login_new_name_len = 0;
+
+static void login_sync_to_account(int i)
+{
+    if (i < 0 || i >= login_account_count) return;
+    memcpy(login_account_salt[i], login_salt, 16);
+    login_account_has_salt[i] = login_has_salt;
+    memcpy(login_account_hash[i], login_hash, 32);
+    login_account_has_pw[i] = login_has_pw;
+}
+
+static void login_sync_from_account(int i)
+{
+    if (i < 0 || i >= login_account_count) return;
+    memcpy(login_salt, login_account_salt[i], 16);
+    login_has_salt = login_account_has_salt[i];
+    memcpy(login_hash, login_account_hash[i], 32);
+    login_has_pw = login_account_has_pw[i];
+    login_fail_count = 0;
+    login_lockout_until = 0;
+}
+
+static const char *hexd = "0123456789abcdef";
+static void to_hex(const uint8_t *b, int n, char *out)
+{
+    for (int i = 0; i < n; i++) { out[i*2] = hexd[b[i]>>4]; out[i*2+1] = hexd[b[i]&15]; }
+    out[n*2] = '\0';
+}
+static int from_hex(const char *s, uint8_t *b, int n)
+{
+    for (int i = 0; i < n; i++) {
+        char c1 = s[i*2], c2 = s[i*2+1];
+        int v1 = (c1 >= '0' && c1 <= '9') ? c1 - '0' : (c1 >= 'a' && c1 <= 'f') ? c1 - 'a' + 10 : (c1 >= 'A' && c1 <= 'F') ? c1 - 'A' + 10 : -1;
+        int v2 = (c2 >= '0' && c2 <= '9') ? c2 - '0' : (c2 >= 'a' && c2 <= 'f') ? c2 - 'a' + 10 : (c2 >= 'A' && c2 <= 'F') ? c2 - 'A' + 10 : -1;
+        if (v1 < 0 || v2 < 0) return -1;
+        b[i] = (uint8_t)((v1 << 4) | v2);
+    }
+    return 0;
+}
+
+static void login_load_accounts(void)
+{
+    login_account_count = 0;
+    int idx = tmpfs_lookup("etc/accounts");
+    if (idx >= 0) {
+        const char *d = (const char *)tmpfs_data(idx);
+        uint64_t sz = tmpfs_size(idx);
+        /* parse lines: name|avatar|salt32|hash64|haspw */
+        char buf[4096];
+        if (sz < sizeof buf) {
+            memcpy(buf, d, sz);
+            buf[sz] = '\0';
+            char *p = buf;
+            while (*p && login_account_count < MAX_ACCOUNTS) {
+                /* find line end */
+                char *nl = p;
+                while (*nl && *nl != '\n') nl++;
+                *nl = '\0';
+                /* parse fields */
+                char *f[5]; int fi = 0; char *q = p;
+                f[0] = q;
+                while (*q) {
+                    if (*q == '|') { *q = '\0'; f[++fi] = q + 1; }
+                    q++;
+                }
+                if (fi >= 4 && f[0][0] != '\0') {
+                    int i = login_account_count++;
+                    /* name */
+                    int j = 0; while (f[0][j] && j < 31) { login_account_names[i][j] = f[0][j]; j++; }
+                    login_account_names[i][j] = '\0';
+                    /* parse avatar int */
+                    int av = 0; for (char *c = f[1]; *c; c++) if (*c >= '0' && *c <= '9') av = av*10 + (*c-'0');
+                    login_account_avatars[i] = av;
+                    from_hex(f[2], login_account_salt[i], 16);
+                    login_account_has_salt[i] = 1;
+                    from_hex(f[3], login_account_hash[i], 32);
+                    login_account_has_pw[i] = (f[4][0] == '1');
+                }
+                p = nl + 1;
+            }
+        }
+    }
+    if (login_account_count == 0) {
+        /* default Florian account */
+        const char *nm = "Florian";
+        int j = 0; while (nm[j]) { login_account_names[0][j] = nm[j]; j++; }
+        login_account_names[0][j] = '\0';
+        login_account_avatars[0] = 0;
+        login_account_has_salt[0] = 0;
+        login_account_has_pw[0] = 0;
+        login_account_count = 1;
+    }
+    login_sel_account = 0;
+    login_sync_from_account(0);
+}
+
+static void login_save_accounts(void)
+{
+    /* build text */
+    char buf[4096]; int o = 0;
+    for (int i = 0; i < login_account_count; i++) {
+        /* name */
+        for (int j = 0; login_account_names[i][j]; j++) buf[o++] = login_account_names[i][j];
+        buf[o++] = '|';
+        /* avatar */
+        char num[8]; int ni = 0, v = login_account_avatars[i];
+        if (v == 0) num[ni++] = '0';
+        else { char t[8]; int ti=0; while (v>0){t[ti++]= (char)('0'+v%10); v/=10;} while (ti>0) num[ni++]=t[--ti]; }
+        num[ni]='\0';
+        for (int j = 0; num[j]; j++) buf[o++] = num[j];
+        buf[o++] = '|';
+        char hex[80];
+        to_hex(login_account_salt[i], 16, hex);
+        for (int j = 0; hex[j]; j++) buf[o++] = hex[j];
+        buf[o++] = '|';
+        to_hex(login_account_hash[i], 32, hex);
+        for (int j = 0; hex[j]; j++) buf[o++] = hex[j];
+        buf[o++] = '|';
+        buf[o++] = login_account_has_pw[i] ? '1' : '0';
+        buf[o++] = '\n';
+    }
+    buf[o] = '\0';
+    int idx = tmpfs_lookup("etc/accounts");
+    if (idx < 0) idx = tmpfs_create("etc/accounts");
+    if (idx >= 0) { tmpfs_truncate(idx); tmpfs_write(idx, 0, buf, (uint64_t)o); }
+    disk_save();
+}
+
 /* Hash salt+password with SHA-256. */
 static void login_hash_of(const char *s, int n, uint8_t out[32])
 {
@@ -3622,14 +3763,8 @@ static void login_attempt(void)
         }
         login_hash_of(login_pw, login_pw_len, login_hash);
         login_has_pw = 1;
-        /* persist salted hash (never plaintext) */
-        int si = tmpfs_lookup("etc/salt");
-        if (si < 0) si = tmpfs_create("etc/salt");
-        if (si >= 0) { tmpfs_truncate(si); tmpfs_write(si, 0, login_salt, 16); }
-        int pi = tmpfs_lookup("etc/password");
-        if (pi < 0) pi = tmpfs_create("etc/password");
-        if (pi >= 0) { tmpfs_truncate(pi); tmpfs_write(pi, 0, login_hash, 32); }
-        disk_save();
+        login_sync_to_account(login_sel_account);
+        login_save_accounts();
     }
 
     login_active = 0;
@@ -3657,38 +3792,44 @@ int desktop_account_azerty(void)
 
 void desktop_account_load(void)
 {
-    int idx = tmpfs_lookup("etc/salt");
-    if (idx >= 0) {
-        const char *d = (const char *)tmpfs_data(idx);
-        uint64_t sz = tmpfs_size(idx);
-        if (d && sz == 16) {
-            memcpy(login_salt, d, 16);
-            login_has_salt = 1;
+    /* migrate legacy single account if needed */
+    if (tmpfs_lookup("etc/accounts") < 0 && tmpfs_lookup("etc/password") >= 0) {
+        /* build a Florian account from legacy password */
+        login_account_count = 1;
+        const char *nm = "Florian";
+        int j = 0; while (nm[j]) { login_account_names[0][j] = nm[j]; j++; }
+        login_account_names[0][j] = '\0';
+        login_account_avatars[0] = 0;
+        int idx2 = tmpfs_lookup("etc/salt");
+        if (idx2 >= 0) {
+            const char *d = (const char *)tmpfs_data(idx2);
+            if (d && tmpfs_size(idx2) == 16) { memcpy(login_account_salt[0], d, 16); login_account_has_salt[0] = 1; }
         }
-    }
-    idx = tmpfs_lookup("etc/password");
-    if (idx >= 0) {
-        const char *d = (const char *)tmpfs_data(idx);
-        uint64_t sz = tmpfs_size(idx);
-        if (d && sz == 32) {
-            memcpy(login_hash, d, 32);
-            login_has_pw = 1;
-            login_locked = 1;
-        } else if (d && sz > 0 && sz < 32) {
-            /* legacy plaintext: migrate to salted hash */
-            char pw[32];
-            memcpy(pw, d, sz);
-            pw[sz] = '\0';
-            if (!login_has_salt) {
-                for (int i = 0; i < 16; i++) login_salt[i] = (uint8_t)(timer_ticks() + i * 37);
-                login_has_salt = 1;
+        idx2 = tmpfs_lookup("etc/password");
+        if (idx2 >= 0) {
+            const char *d = (const char *)tmpfs_data(idx2);
+            uint64_t sz = tmpfs_size(idx2);
+            if (d && sz == 32) {
+                memcpy(login_account_hash[0], d, 32);
+                login_account_has_pw[0] = 1;
+            } else if (d && sz > 0 && sz < 32) {
+                char pw[32]; memcpy(pw, d, sz); pw[sz] = '\0';
+                if (!login_account_has_salt[0]) {
+                    for (int i = 0; i < 16; i++) login_account_salt[0][i] = (uint8_t)(timer_ticks() + i * 37);
+                    login_account_has_salt[0] = 1;
+                }
+                /* hash */
+                sha256_ctx c; sha256_init(&c);
+                if (login_account_has_salt[0]) sha256_update(&c, login_account_salt[0], 16);
+                sha256_update(&c, pw, sz);
+                sha256_final(&c, login_account_hash[0]);
+                login_account_has_pw[0] = 1;
             }
-            login_hash_of(pw, (int)sz, login_hash);
-            login_has_pw = 1;
-            login_locked = 1;
         }
+        login_save_accounts();
     }
-    idx = tmpfs_lookup("etc/hostname");
+    login_load_accounts();
+    int idx = tmpfs_lookup("etc/hostname");
     if (idx >= 0) {
         /* store pcname not strictly needed for login */
     }
@@ -3833,17 +3974,95 @@ static void login_press(int mx, int my, int W, int H)
             return;
         }
     }
+    /* Account list: click to select. */
+    for (int i = 0; i < login_account_count; i++) {
+        int ry = y + 60 + i * 24;
+        if (mx >= x + 40 && mx < x + LOGIN_W - 40 && my >= ry && my < ry + 22) {
+            login_sel_account = i;
+            login_sync_from_account(i);
+            login_pw_len = 0; login_pw[0] = '\0';
+            login_err = 0;
+            klog("wm: login selected account");
+            return;
+        }
+    }
+    /* Nouveau compte button */
+    if (mx >= x + 40 && mx < x + 200 && my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24) {
+        login_create_mode = 1;
+        login_new_name_len = 0; login_new_name[0] = '\0';
+        login_pw_len = 0; login_pw[0] = '\0';
+        klog("wm: login create account");
+        return;
+    }
     if (mx >= x + 40 && mx < x + LOGIN_W - 40 && my >= y + 258 && my < y + 296)
         return;                    /* the password field owns its clicks */
     if (mx >= x + LOGIN_W - 220 && mx < x + LOGIN_W - 40 &&
         my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24) {
-        login_attempt();
+        if (login_create_mode == 0) login_attempt();
         return;
     }
 }
 
 static void login_key(int ch)
 {
+    if (login_create_mode == 1) {
+        /* entering new account name */
+        if (ch == '\n') {
+            login_new_name[login_new_name_len] = '\0';
+            if (login_new_name_len > 0) {
+                login_create_mode = 2;
+                login_pw_len = 0;
+                login_pw[0] = '\0';
+            }
+            return;
+        }
+        if (ch == '\b') {
+            if (login_new_name_len > 0) login_new_name[--login_new_name_len] = '\0';
+            return;
+        }
+        if (ch >= 32 && ch < 127 && login_new_name_len < 31) {
+            login_new_name[login_new_name_len++] = (char)ch;
+            login_new_name[login_new_name_len] = '\0';
+        }
+        return;
+    }
+    if (login_create_mode == 2) {
+        /* entering new account PIN */
+        if (ch == '\n') {
+            /* create account */
+            if (login_account_count < MAX_ACCOUNTS && login_new_name_len > 0) {
+                int i = login_account_count++;
+                int j = 0; while (login_new_name[j]) { login_account_names[i][j] = login_new_name[j]; j++; }
+                login_account_names[i][j] = '\0';
+                login_account_avatars[i] = 0;
+                login_account_has_salt[i] = 1;
+                for (int k = 0; k < 16; k++) login_account_salt[i][k] = (uint8_t)(timer_ticks() + k * 37);
+                /* hash PIN */
+                sha256_ctx c; sha256_init(&c);
+                sha256_update(&c, login_account_salt[i], 16);
+                sha256_update(&c, login_pw, login_pw_len);
+                sha256_final(&c, login_account_hash[i]);
+                login_account_has_pw[i] = (login_pw_len > 0);
+                login_save_accounts();
+            }
+            login_create_mode = 0;
+            login_new_name_len = 0;
+            login_new_name[0] = '\0';
+            login_pw_len = 0;
+            login_pw[0] = '\0';
+            return;
+        }
+        if (ch == '\b') {
+            if (login_pw_len > 0) login_pw[--login_pw_len] = '\0';
+            return;
+        }
+        if (ch >= 32 && ch < 127 && login_pw_len < (int)sizeof login_pw - 1) {
+            login_pw[login_pw_len++] = (char)ch;
+            login_pw[login_pw_len] = '\0';
+        }
+        return;
+    }
+
     if (ch == '\t') {
         login_azerty = !login_azerty;
         keyboard_set_layout(login_azerty);
@@ -3909,6 +4128,17 @@ static void draw_login(int W, int H)
     gfx_text_ui_bold(x + 122, y + 70,
                      login_locked ? "Session verrouillée" : "Connexion", C_INK);
     gfx_text_ui(x + 122, y + 92, "Utilisateur  -  compte local", C_MUTED);
+
+    /* Account list. */
+    for (int i = 0; i < login_account_count; i++) {
+        int ry = y + 120 + i * 24;
+        uint32_t bg = (i == login_sel_account) ? gfx_rgb(0xDC,0xE9,0xF8) : C_BODY;
+        gfx_fill(x + 40, ry, LOGIN_W - 80, 20, bg);
+        gfx_text_ui(x + 48, ry + 4, login_account_names[i], C_INK);
+    }
+    /* Nouveau compte button */
+    gfx_round_rect(x + 40, y + LOGIN_H - 62, 160, 30, 5, gfx_rgb(0x00,0x78,0xD4));
+    gfx_text_ui(x + 52, y + LOGIN_H - 54, "+ Nouveau compte", C_WHITE);
     gfx_text_ui(x + 122, y + 112,
                 login_locked ? "Entrez votre mot de passe pour reprendre." :
                 "Premier démarrage : choisissez le clavier et un mot de passe.",
