@@ -257,6 +257,7 @@ static int ex_parse_path(const char *in, char *out, int cap)
             }
             if (!at) continue;
             const char *suffix = at + 6;
+            while (*suffix == '/') suffix++;
             if (ex_ci_prefix(q, suffix) && (q[ex_len(suffix)] == '\0' || q[ex_len(suffix)] == '/')) {
                 ex_copy(out, cap, ex_aliases[i].flat);
                 const char *r = q + ex_len(suffix);
