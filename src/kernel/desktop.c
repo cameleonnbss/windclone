@@ -42,6 +42,7 @@
 extern char term_title_buf[96];
 extern uint32_t term_bg_color;
 #include "explorer.h"
+#include "calcwin.h"
 #include "font8.h"
 #include "gfx.h"
 #include "icons.h"
@@ -141,7 +142,7 @@ static int accent_idx;
 #define ANIM_STEPS      32     /* progress resolution, 0..32                */
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
-enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS,
+enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC,
        WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
@@ -161,7 +162,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        5
+#define WIN_FIXED        6
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -1189,6 +1190,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_TRASH)    return trash_count() > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH;
     if (kind == WIN_TERM)     return WC_ICON_TERMINAL;
     if (kind == WIN_EXPLORER) return WC_ICON_EXPLORER;
+    if (kind == WIN_CALC) return WC_ICON_CALC;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
@@ -1406,6 +1408,8 @@ static void draw_window(const struct window *w, int front)
         explorer_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_SETTINGS)
         settings_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_CALC)
+        calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PROGRAM)
         shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12, w->w - 28);
     else
@@ -2500,6 +2504,11 @@ int desktop_key_char(int ch)
     if (settings_typing())
         return settings_key(ch);
 
+    if (focused() >= 0 && wins[focused()].kind == WIN_CALC) {
+        calcwin_key(ch);
+        return 1;
+    }
+
     if (startmenu_is_open()) {
         startmenu_key(ch);
         int action = startmenu_take_action();
@@ -3027,6 +3036,12 @@ static void perform_menu_action(int action)
         notif_push("Démarrer", p[0] ? p : "programme");
         if (p[0] == '\0')
             break;
+        if (p[0] == 'c' && p[1] == 'a' && p[2] == 'l' && p[3] == 'c' && p[4] == '\0') {
+            open_fixed(WIN_CALC);
+            calcwin_open();
+            serial_write("wm: calc opened\n");
+            break;
+        }
         wins[WIN_TERM].open = 1;
         wins[WIN_TERM].min = 0;
         raise_window(WIN_TERM);
@@ -3692,6 +3707,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_SETTINGS)
             settings_click(w->x + 1, w->y + TITLE_H, w->w - 2,
                            w->h - TITLE_H - 1, mx, my);
+        else if (w->kind == WIN_CALC)
+            calcwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         return;
     }
 
@@ -3782,6 +3800,13 @@ static void layout(void)
     wins[WIN_SETTINGS].task  = "Paramètres";
     wins[WIN_SETTINGS].kind  = WIN_SETTINGS;
     wins[WIN_SETTINGS].open  = 0;
+
+    wins[WIN_CALC].w = 360;  wins[WIN_CALC].h = 520;
+    wins[WIN_CALC].x = 200;  wins[WIN_CALC].y = 80;
+    wins[WIN_CALC].title = "Calculatrice";
+    wins[WIN_CALC].task  = "Calculatrice";
+    wins[WIN_CALC].kind  = WIN_CALC;
+    wins[WIN_CALC].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);

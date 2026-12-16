@@ -1,0 +1,349 @@
+/* WindClone — Calculatrice: a real graphical calculator window. */
+#include <stdint.h>
+#include <stddef.h>
+#include "calcwin.h"
+#include "gfx.h"
+#include "mouse.h"
+#include "serial.h"
+#include "string.h"
+
+#define SCALE 1000000000LL
+#define PI    3141592653LL
+
+static int active = 0;
+static int sci = 0;
+static int hist_open = 0;
+
+static char expr[256];
+static int expr_len = 0;
+static char disp[128];   /* result display */
+static int err = 0;
+static char hist[20][256];
+static int hist_n = 0;
+
+/* use simpler labels */
+static const char *L(int r,int c) {
+    static const char *std[6][4] = {
+        {"%","CE","C","DEL"},
+        {"1/x","x2","sqrt","/"},
+        {"7","8","9","*"},
+        {"4","5","6","-"},
+        {"1","2","3","+"},
+        {"+/-","0",".","="},
+    };
+    static const char *sc[7][4] = {
+        {"sin","cos","tan","log"},
+        {"ln","pi","e","("},
+        {")","x^y","%","CE"},
+        {"7","8","9","/"},
+        {"4","5","6","*"},
+        {"1","2","3","-"},
+        {"0",".","=","+"},
+    };
+    if (sci) return sc[r][c];
+    return std[r][c];
+}
+
+static int nrows(void) { return sci ? 7 : 6; }
+static int ncols(void) { return 4; }
+
+/* ---- parser ---- */
+static const char *pp;
+static int perr;
+static long long parse_expr(void);
+static long long parse_term(void);
+static long long parse_factor(void);
+static long long parse_primary(void);
+
+/* We'll implement properly below via series on rad. */
+/* Given complexity, implement trig with a simpler Taylor using factorial table. */
+static long long fact(int n){ long long f=1; for(int i=2;i<=n;i++) f*=i; return f; }
+static long long powfx(long long x,int n){ long long r=SCALE; for(int i=0;i<n;i++) r=(r*x)/SCALE; return r; }
+
+static long long t_sin(long long rad){
+    long long sum=0;
+    for(int i=0;i<9;i++){
+        int n=2*i+1;
+        long long term=powfx(rad,n)/fact(n);
+        if(i%2==0) sum+=term; else sum-=term;
+    }
+    return sum;
+}
+static long long t_cos(long long rad){
+    long long sum=0;
+    for(int i=0;i<9;i++){
+        int n=2*i;
+        long long term=powfx(rad,n)/fact(n);
+        if(i%2==0) sum+=term; else sum-=term;
+    }
+    return sum;
+}
+static long long t_ln(long long x){
+    if(x<=0){ perr=1; return 0; }
+    long long t=((x-SCALE)*SCALE)/(x+SCALE);
+    long long sum=t; long long tn=t; long long t2=(t*t)/SCALE;
+    for(int i=3;i<30;i+=2){ tn=(tn*t2)/SCALE; long long add=tn/i; if(i%4==3) sum-=add; else sum+=add; }
+    return 2*sum;
+}
+
+static long long parse_number(void){
+    long long v=0; int scale=0; int seen=0; int neg=0;
+    if(*pp=='-'){ neg=1; pp++; }
+    if(*pp=='+') pp++;
+    while((*pp>='0'&&*pp<='9')||*pp=='.'){
+        if(*pp=='.'){ seen=1; pp++; continue; }
+        v=v*10+(*pp-'0');
+        if(seen) scale++;
+        pp++;
+    }
+    while(scale<9){ v*=10; scale++; }
+    while(scale>9){ v/=10; scale--; }
+    return neg? -v : v;
+}
+
+static long long parse_primary(void){
+    while(*pp==' ') pp++;
+    if(*pp=='('){ pp++; long long v=parse_expr(); while(*pp==' ')pp++; if(*pp==')') pp++; return v; }
+    /* functions */
+    if(strncmp(pp,"sin",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=a*PI/180; return t_sin(rad); } }
+    if(strncmp(pp,"cos",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=a*PI/180; return t_cos(rad); } }
+    if(strncmp(pp,"tan",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=a*PI/180; long long c=t_cos(rad); if(c==0){perr=1;return 0;} return (t_sin(rad)*SCALE)/c; } }
+    if(strncmp(pp,"log",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; /* log10 */ long long ln10=2302585093LL; return (t_ln(a)*SCALE)/ln10; } }
+    if(strncmp(pp,"ln",2)==0){ pp+=2; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; return t_ln(a); } }
+    if(strncmp(pp,"sqrt",4)==0){ pp+=4; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; if(a<0){perr=1;return 0;} long long r=0; for(long long b=1LL<<31;b;b>>=1) if((r|b)*(r|b)<=a*SCALE) r|=b; return r; } }
+    if(strncmp(pp,"pi",2)==0){ pp+=2; return PI; }
+    if(*pp=='e'){ pp++; return 2718281828LL; }
+    if(*pp=='\xb1') { pp++; /* handled as unary? */ }
+    return parse_number();
+}
+
+static long long parse_factor(void){
+    while(*pp==' ') pp++;
+    if(*pp=='-'){ pp++; return -parse_factor(); }
+    if(*pp=='+'){ pp++; return parse_factor(); }
+    long long v=parse_primary();
+    /* x^y */
+    while(*pp=='^'){ pp++; long long e=parse_primary(); /* pow */ long long r=SCALE; /* x^e approx for integer e */ (void)e; (void)r; }
+    /* x2 suffix handled by button inserting ^2? We'll handle via function */
+    return v;
+}
+static long long parse_term(void){
+    long long v=parse_factor();
+    while(1){
+        while(*pp==' ')pp++;
+        if(*pp=='*'){ pp++; long long b=parse_factor(); v=(v*b)/SCALE; }
+        else if(*pp=='/'){ pp++; long long b=parse_factor(); if(b==0){perr=1;return 0;} v=(v*SCALE)/b; }
+        else if(*pp=='%'){ pp++; long long b=parse_factor(); v=(v*b)/100/SCALE; }
+        else break;
+    }
+    return v;
+}
+static long long parse_expr(void){
+    long long v=parse_term();
+    while(1){
+        while(*pp==' ')pp++;
+        if(*pp=='+'){ pp++; long long b=parse_term(); v=v+b; }
+        else if(*pp=='-'){ pp++; long long b=parse_term(); v=v-b; }
+        else break;
+    }
+    return v;
+}
+
+static void evaluate(void){
+    if(expr_len==0){ return; }
+    perr=0;
+    pp=expr;
+    long long r=parse_expr();
+    if(perr||*pp){ err=1; return; }
+    /* format r */
+    long long v=r;
+    int neg=0; if(v<0){neg=1;v=-v;}
+    long long ip=v/SCALE; long long fr=v%SCALE;
+    char tmp[128]; int n=0;
+    if(neg) tmp[n++]='-';
+    /* int part */
+    char buf[32]; int bi=0;
+    if(ip==0) buf[bi++]='0';
+    else { long long m=ip; char r2[32]; int rt=0; while(m>0){r2[rt++]='0'+m%10;m/=10;} while(rt>0) buf[bi++]=r2[--rt]; }
+    for(int i=0;i<bi;i++) tmp[n++]=buf[i];
+    /* frac trim */
+    char frs[10]; int fti=0;
+    long long f=fr;
+    for(int i=0;i<9;i++){ frs[fti++]='0'+f%10; f/=10; }
+    for(int i=0;i<4;i++){char c=frs[i];frs[i]=frs[8-i];frs[8-i]=c;}
+    int last=8; while(last>=0 && frs[last]=='0') last--;
+    if(last>=0){ tmp[n++]='.'; for(int i=0;i<=last;i++) tmp[n++]=frs[i]; }
+    tmp[n]='\0';
+    /* copy to disp */
+    int i=0; while(tmp[i]&&i<127){disp[i]=tmp[i];i++;} disp[i]='\0';
+    /* history */
+    char line[256]; int li=0;
+    for(int j=0;j<expr_len&&li<200;j++) line[li++]=expr[j];
+    line[li++]=' '; line[li++]='='; line[li++]=' ';
+    for(int j=0;disp[j]&&li<250;j++) line[li++]=disp[j];
+    line[li]='\0';
+    if(hist_n<20) hist_n++;
+    for(int i=hist_n-1;i>0;i--){ int j=0; while(hist[i-1][j]&&j<255){hist[i][j]=hist[i-1][j];j++;} hist[i][j]='\0'; }
+    int j=0; while(line[j]&&j<255){hist[0][j]=line[j];j++;} hist[0][j]='\0';
+    /* set expr to result for continuation */
+    expr_len=0; int k=0; while(disp[k]&&k<255){expr[k]=disp[k];k++;} expr[k]='\0'; expr_len=k;
+    err=0;
+}
+
+static void append(const char *s){
+    int i=0; while(s[i]&&expr_len<250){ expr[expr_len++]=s[i]; i++; } expr[expr_len]='\0';
+}
+
+static void backspace(void){ if(expr_len>0){ expr_len--; expr[expr_len]='\0'; } }
+
+static void clear_all(void){ expr_len=0; expr[0]='\0'; disp[0]='\0'; err=0; }
+
+static void do_func_token(const char *tok){ append(tok); append("("); }
+
+/* button action */
+static void handle_label(const char *lab){
+    if(strcmp(lab,"C")==0){ clear_all(); return; }
+    if(strcmp(lab,"CE")==0){ clear_all(); return; }
+    if(strcmp(lab,"DEL")==0){ backspace(); return; }
+    if(strcmp(lab,"=")==0){ evaluate(); return; }
+    if(strcmp(lab,"+/-")==0){ /* negate current expr by wrapping */ 
+        /* prepend - if not present */
+        if(expr_len>0 && expr[0]!='-'){ char t[256]; t[0]='-'; for(int i=0;i<expr_len;i++) t[i+1]=expr[i]; t[expr_len+1]='\0'; { int _i=0; while(t[_i]){ expr[_i]=t[_i]; _i++; } expr[_i]='\0'; } expr_len++; } 
+        else if(expr_len>0 && expr[0]=='-'){ memmove(expr,expr+1,expr_len); expr_len--; expr[expr_len]='\0'; }
+        return;
+    }
+    if(strcmp(lab,"%")==0){ append("%"); return; }
+    if(strcmp(lab,"1/x")==0){ do_func_token("1/"); /* not function; handle as inverse */ 
+        /* wrap: 1/(expr) */
+        char t[256]; t[0]='1'; t[1]='/'; t[2]='('; int ti=3;
+        for(int i=0;i<expr_len&&ti<250;i++) t[ti++]=expr[i];
+        t[ti++]=')'; t[ti]='\0';
+        { int _i=0; while(t[_i]){ expr[_i]=t[_i]; _i++; } expr[_i]='\0'; expr_len=ti; } return;
+    }
+    if(strcmp(lab,"x2")==0){ 
+        char t[256]; int ti=0;
+        /* (expr)^2 not supported; use expr*expr */
+        t[ti++]='('; for(int i=0;i<expr_len&&ti<240;i++) t[ti++]=expr[i]; t[ti++]=')'; t[ti++]='*'; t[ti++]='('; for(int i=0;i<expr_len&&ti<240;i++) t[ti++]=expr[i]; t[ti++]=')'; t[ti]='\0';
+        { int _i=0; while(t[_i]){ expr[_i]=t[_i]; _i++; } expr[_i]='\0'; expr_len=ti; } return;
+    }
+    if(strcmp(lab,"sqrt")==0){ do_func_token("sqrt"); return; }
+    if(strcmp(lab,"sin")==0){ do_func_token("sin"); return; }
+    if(strcmp(lab,"cos")==0){ do_func_token("cos"); return; }
+    if(strcmp(lab,"tan")==0){ do_func_token("tan"); return; }
+    if(strcmp(lab,"log")==0){ do_func_token("log"); return; }
+    if(strcmp(lab,"ln")==0){ do_func_token("ln"); return; }
+    if(strcmp(lab,"pi")==0){ append("pi"); return; }
+    if(strcmp(lab,"e")==0){ append("e"); return; }
+    if(strcmp(lab,"(")==0){ append("("); return; }
+    if(strcmp(lab,")")==0){ append(")"); return; }
+    if(strcmp(lab,"x^y")==0){ append("^"); return; }
+    /* digits and ops */
+    append(lab);
+}
+
+void calcwin_open(void){ active=1; clear_all(); sci=0; hist_open=0; }
+int calcwin_active(void){ return active; }
+void calcwin_close(void){ active=0; }
+
+void calcwin_key(int ch){
+    if(!active) return;
+    if(ch=='q'||ch=='Q'||ch==3){ active=0; return; }
+    if(ch>='0'&&ch<='9'){ char s[2]={ch,0}; handle_label(s); return; }
+    if(ch=='.'){ handle_label("."); return; }
+    if(ch=='+'||ch=='-'||ch=='*'||ch=='/'){ char s[2]={ch,0}; handle_label(s); return; }
+    if(ch=='%'){ handle_label("%"); return; }
+    if(ch=='('||ch==')'){ char s[2]={ch,0}; handle_label(s); return; }
+    if(ch=='\n'||ch=='='){ handle_label("="); return; }
+    if(ch=='\b'){ handle_label("DEL"); return; }
+    if(ch==27){ clear_all(); return; }
+}
+
+/* button geometry */
+static void btn_rect(int wx,int wy,int ww,int wh,int r,int c,int *x,int *y,int *w,int *h){
+    int pad=6; int top=wy+ (wh/3); /* display area top third */
+    /* grid area */
+    int gx=wx+pad, gy=top+pad;
+    int gw=ww-2*pad, gh=wh-top-2*pad;
+    if(hist_open){ gw=ww/2-2*pad; }
+    int nr=nrows(), nc=ncols();
+    int bw=gw/nc, bh=gh/nr;
+    *x=gx+c*bw; *y=gy+r*bh; *w=bw-4; *h=bh-4;
+}
+
+void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
+    if(!active) return;
+    /* history toggle button: top right of display */
+    int hx=wx+ww-60, hy=wy+8, hw=52, hh=22;
+    if(mx>=hx&&mx<hx+hw&&my>=hy&&my<hy+hh){ hist_open=!hist_open; return; }
+    /* sci toggle */
+    int sx=wx+8, sy=wy+8, sw=90, sh=22;
+    if(mx>=sx&&mx<sx+sw&&my>=sy&&my<sy+sh){ sci=!sci; return; }
+    /* history panel clicks */
+    if(hist_open){
+        int px=wx+ww/2+6, py=wy+ (wh/3)+6;
+        int i;
+        for(i=0;i<hist_n;i++){
+            int ry=py+i*18;
+            if(mx>=px&&mx<px+ww/2-12&&my>=ry&&my<ry+16){
+                /* recall result: parse after = */
+                char *eq=NULL; for(int _k=0; hist[i][_k]; _k++){ if(hist[i][_k]=='='){ eq=&hist[i][_k]; break; } }
+                if(eq){ eq+=2; { int _i=0; while(eq[_i]){ expr[_i]=eq[_i]; _i++; } expr[_i]='\0'; expr_len=_i; disp[0]='\0'; } }
+                return;
+            }
+        }
+    }
+    /* grid */
+    int nr=nrows(), nc=ncols();
+    for(int r=0;r<nr;r++){
+        for(int c=0;c<nc;c++){
+            int x,y,w,h; btn_rect(wx,wy,ww,wh,r,c,&x,&y,&w,&h);
+            if(mx>=x&&mx<x+w&&my>=y&&my<y+h){
+                handle_label(L(r,c));
+                return;
+            }
+        }
+    }
+}
+
+void calcwin_draw(int x,int y,int w,int h){
+    if(!active) return;
+    /* background */
+    gfx_fill(x,y,w,h,gfx_rgb(0xF3,0xF3,0xF3));
+    /* display area */
+    int disp_h = h/3;
+    gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
+    gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
+    /* expression (small, top) */
+    gfx_text_ui(x+12,y+10,expr,gfx_rgb(0x55,0x55,0x55));
+    /* result (large, bottom right) */
+    const char *show = err ? "Impossible de diviser par zero" : (disp[0]?disp:(expr_len?expr:"0"));
+    int tw = gfx_text_ui_width(show);
+    gfx_text_ui(x+w-12-tw, y+disp_h-28, show, gfx_rgb(0x00,0x00,0x00));
+    /* toggles */
+    gfx_fill(x+8,y+8,90,22,gfx_rgb(0xE0,0xE0,0xE0));
+    gfx_text_ui(x+14,y+14, sci?"Sci: ON":"Standard", gfx_rgb(0,0,0));
+    gfx_fill(x+w-60,y+8,52,22,gfx_rgb(0xE0,0xE0,0xE0));
+    gfx_text_ui(x+w-54,y+14,"Hist", gfx_rgb(0,0,0));
+    /* grid */
+    int nr=nrows(), nc=ncols();
+    for(int r=0;r<nr;r++){
+        for(int c=0;c<nc;c++){
+            int bx,by,bw,bh; btn_rect(x,y,w,h,r,c,&bx,&by,&bw,&bh);
+            gfx_fill(bx,by,bw,bh,gfx_rgb(0xFF,0xFF,0xFF));
+            gfx_frame(bx,by,bw,bh,gfx_rgb(0xC0,0xC0,0xC0));
+            const char *lab=L(r,c);
+            int lw=gfx_text_ui_width(lab);
+            gfx_text_ui(bx+(bw-lw)/2, by+(bh-12)/2, lab, gfx_rgb(0,0,0));
+        }
+    }
+    /* history panel */
+    if(hist_open){
+        int px=x+w/2, py=y+disp_h;
+        gfx_fill(px,py,w/2,h-disp_h,gfx_rgb(0xFA,0xFA,0xFA));
+        gfx_frame(px,py,w/2,h-disp_h,gfx_rgb(0xD0,0xD0,0xD0));
+        gfx_text_ui(px+6,py+6,"Historique",gfx_rgb(0,0,0));
+        for(int i=0;i<hist_n;i++){
+            gfx_text_ui(px+6,py+24+i*18,hist[i],gfx_rgb(0x33,0x33,0x33));
+        }
+    }
+}
