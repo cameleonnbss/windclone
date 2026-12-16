@@ -405,12 +405,14 @@ static void draw(void)
     f_begin();
     f_add("NOTEPAD - ");
     f_add(path);
+    if (dirty)
+        f_add(" *");
     if (truncated)
         f_add(dirty ? "  (TRONQUE MODIFIE)" : "  (TRONQUE)");
     else if (untitled && !dirty)
         f_add("  (NOUVEAU)");
-    else
-        f_add(dirty ? "  (MODIFIE)" : "  (SAUVE)");
+    else if (!dirty)
+        f_add("  (SAUVE)");
     f_end();
 
     f_begin();

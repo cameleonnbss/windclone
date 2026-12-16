@@ -2586,7 +2586,7 @@ int desktop_key_char(int ch)
                     } else if (ci_contains(search_result_name[search_sel], "Param")) {
                         for (int w = 0; w < WIN_TOTAL; w++) if (wins[w].kind == WIN_SETTINGS) { wins[w].open=1; wins[w].min=0; raise_window(w); }
                     } else if (ci_contains(search_result_name[search_sel], "Bloc")) {
-                        shell_exec_line("notepad");
+                        shell_exec_line("note");
                     } else if (ci_contains(search_result_name[search_sel], "Paint")) {
                         shell_exec_line("paint");
                     }
