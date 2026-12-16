@@ -33,6 +33,7 @@ int  startmenu_inside(int mx, int my, int W, int H);
 /* Only call inside the panel. Returns an action and leaves the payload in
  * startmenu_payload(). */
 int  startmenu_click(int mx, int my, int W, int H);
+int  startmenu_right_click(int mx, int my, int W, int H);
 
 /* 1 = the byte was consumed by the search field. Enter queues an action for
  * startmenu_take_action(). Escape closes the panel. */

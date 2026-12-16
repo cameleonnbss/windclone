@@ -61,6 +61,7 @@ int  keyboard_pop(int pid, void *buf, int len); /* bytes copied, 0 if not owner 
 enum {
     WC_SYS_NONE = 0,
     WC_SYS_ALT_TAB,      /* Alt+Tab: step the window switcher            */
+    WC_SYS_ALT_TAB_BACK, /* Alt+Shift+Tab: step backwards                */
     WC_SYS_ALT_UP,       /* Alt released: commit the switcher's choice   */
     WC_SYS_WIN,          /* Windows key released: toggle the start menu  */
     WC_SYS_WALLPAPER,    /* Ctrl+Alt+W: cycle the desktop background     */

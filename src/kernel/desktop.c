@@ -206,6 +206,7 @@ static int dbl_x, dbl_y;
 /* Defined with the input code below; the system-key handler lives above it and
  * Win+D is the same action as the start menu's "show desktop" row. */
 static void toggle_show_desktop(void);
+static int task_button_at(int mx, int my, int W, int H);
 /* Defined with the context menu below; the menu's own row actions and the
  * title-bar close button both go through it. */
 static void close_window(int id);
@@ -2142,6 +2143,8 @@ static void handle_right_press(int mx, int my, int W, int H)
         return;
     }
     if (startmenu_is_open()) {
+        if (startmenu_right_click(mx, my, W, H))
+            return;
         startmenu_close();
         anim_menu_start = 0;
     }
@@ -2165,6 +2168,17 @@ static void handle_right_press(int mx, int my, int W, int H)
             return;
         }
         return;
+    }
+
+    if (my >= H - TASKBAR_H) {
+        int tid = task_button_at(mx, my, W, H);
+        if (tid >= 0) {
+            close_window(tid);
+            serial_write("wm: taskbar close ");
+            serial_write_dec((uint64_t)tid);
+            serial_write("\n");
+            return;
+        }
     }
 
     int icon_idx = -1;
@@ -2773,6 +2787,28 @@ void desktop_key(int ev)
             sw_sel = 1;          /* the one behind the front, as Windows does */
         } else {
             sw_sel = (sw_sel + 1) % sw_n;
+        }
+        serial_write("wm: switcher '");
+        serial_write(wins[sw_ids[sw_sel]].title);
+        serial_write("'\n");
+        break;
+
+    case WC_SYS_ALT_TAB_BACK:
+        if (!sw_open) {
+            sw_n = 0;
+            for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+                struct window *w = &wins[order[i]];
+                if (w->open && !w->min)
+                    sw_ids[sw_n++] = order[i];
+            }
+            if (sw_n < 2) {
+                klog("wm: alt-tab needs two windows");
+                return;
+            }
+            sw_open = 1;
+            sw_sel = sw_n - 1;
+        } else {
+            sw_sel = (sw_sel - 1 + sw_n) % sw_n;
         }
         serial_write("wm: switcher '");
         serial_write(wins[sw_ids[sw_sel]].title);

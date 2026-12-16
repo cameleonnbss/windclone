@@ -516,7 +516,10 @@ static void keyboard_decode(uint8_t sc)
      * enqueued as a byte, which is what keeps Alt+Tab from typing a tab at the
      * prompt and Ctrl+Alt+W from reaching a program's read(). */
     if (base == 0x0F && alt_down) {
-        sys_push(WC_SYS_ALT_TAB);
+        if (shift_down)
+            sys_push(WC_SYS_ALT_TAB_BACK);
+        else
+            sys_push(WC_SYS_ALT_TAB);
         return;
     }
     /* Alt+F4 closes the focused window - the other chord every user of the
