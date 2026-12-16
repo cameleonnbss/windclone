@@ -12,6 +12,7 @@
 #include "tmpfs.h"
 #include "power.h"
 #include "timer.h"
+#include "sha256.h"
 
 #define C_BG    gfx_rgb(0x00,0x5A,0x9E)
 #define C_WHITE gfx_rgb(0xFF,0xFF,0xFF)
@@ -254,8 +255,18 @@ void installer_draw(int W, int H) {
             if (idx >= 0) { tmpfs_truncate(idx); tmpfs_write(idx, 0, pcname, strlen(pcname)); }
             idx = tmpfs_create("etc/username");
             if (idx >= 0) { tmpfs_truncate(idx); tmpfs_write(idx, 0, username, strlen(username)); }
+            /* salted hash, never plaintext */
+            uint8_t salt[16];
+            for (int i = 0; i < 16; i++) salt[i] = (uint8_t)(timer_ticks() + i * 37);
+            idx = tmpfs_create("etc/salt");
+            if (idx >= 0) { tmpfs_truncate(idx); tmpfs_write(idx, 0, salt, 16); }
+            uint8_t h[32];
+            sha256_ctx c; sha256_init(&c);
+            sha256_update(&c, salt, 16);
+            sha256_update(&c, pw1, strlen(pw1));
+            sha256_final(&c, h);
             idx = tmpfs_create("etc/password");
-            if (idx >= 0) { tmpfs_truncate(idx); tmpfs_write(idx, 0, pw1, strlen(pw1)); }
+            if (idx >= 0) { tmpfs_truncate(idx); tmpfs_write(idx, 0, h, 32); }
             idx = tmpfs_create("etc/keyboard");
             if (idx >= 0) { tmpfs_truncate(idx); const char *k = kbd? "qwerty" : "azerty"; tmpfs_write(idx, 0, k, strlen(k)); }
             progress = 66;

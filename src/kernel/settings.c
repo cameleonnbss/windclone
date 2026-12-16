@@ -715,3 +715,9 @@ void settings_open_page(int p)
     scroll = 0;
     klog("wm: settings page %d", p);
 }
+
+const char *settings_account_name(void)
+{
+    if (setting_name[0] == '\0') return "Florian";
+    return setting_name;
+}

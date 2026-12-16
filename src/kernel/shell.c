@@ -20,6 +20,7 @@
 #include <stddef.h>
 
 #include "shell.h"
+#include "settings.h"
 #include "gfx.h"
 #include "kmalloc.h"
 #include "usermode.h"
@@ -7238,10 +7239,10 @@ void shell_init(void)
 {
     surf_clear(&term);
     shell_cwd[0] = '\0';
-    /* Utilisateur par defaut: Florian (modifiable via /etc/reglages.ini). */
+    /* Utilisateur par defaut: compte des Reglages (modifiable). */
     static char shell_user[32];
+    const char *defu = settings_account_name();
     int ui = 0;
-    const char *defu = "Florian";
     for (; defu[ui] != '\0' && ui < 31; ui++) shell_user[ui] = defu[ui];
     shell_user[ui] = '\0';
     /* Settings persist on the writable disk: /settings.ini overrides the

@@ -36,6 +36,8 @@
  */
 #include <stdint.h>
 #include "desktop.h"
+#include "sha256.h"
+#include "disk.h"
 
 extern char term_title_buf[96];
 extern uint32_t term_bg_color;
@@ -3558,16 +3560,22 @@ static int login_layout_set;
 static int login_logged;
 static char login_pw[64];
 static int login_pw_len;
-static uint64_t login_hash;
+static uint8_t login_hash[32];
+static int login_has_pw;
+static uint8_t login_salt[16];
+static int login_has_salt;
+static int login_fail_count;
+static uint64_t login_lockout_until;
 
-static uint64_t login_hash_of(const char *s, int n)
+/* Hash salt+password with SHA-256. */
+static void login_hash_of(const char *s, int n, uint8_t out[32])
 {
-    uint64_t h = 1469598103934665603ULL;
-    for (int i = 0; i < n; i++) {
-        h ^= (uint8_t)s[i];
-        h *= 1099511628211ULL;
-    }
-    return h;
+    sha256_ctx c;
+    sha256_init(&c);
+    if (login_has_salt)
+        sha256_update(&c, login_salt, 16);
+    sha256_update(&c, s, (size_t)n);
+    sha256_final(&c, out);
 }
 
 static void login_rects(int W, int H, int *x, int *y)
@@ -3580,21 +3588,51 @@ static void login_rects(int W, int H, int *x, int *y)
 
 static void login_attempt(void)
 {
-    if (login_locked) {
-        if (login_hash_of(login_pw, login_pw_len) != login_hash) {
+    if (login_lockout_until != 0 && timer_ticks() < login_lockout_until) {
+        login_err = 1;
+        login_pw_len = 0;
+        login_pw[0] = '\0';
+        klog("wm: login locked out");
+        return;
+    }
+    login_lockout_until = 0;
+
+    if (login_locked && login_has_pw) {
+        uint8_t h[32];
+        login_hash_of(login_pw, login_pw_len, h);
+        if (memcmp(h, login_hash, 32) != 0) {
+            login_fail_count++;
             login_err = 1;
             login_pw_len = 0;
             login_pw[0] = '\0';
             klog("wm: login refused");
+            if (login_fail_count >= 3) {
+                login_lockout_until = timer_ticks() + 3000;
+                login_fail_count = 0;
+                klog("wm: login 30s lockout");
+            }
             return;
         }
+        login_fail_count = 0;
     } else if (login_pw_len > 0) {
-        login_hash = login_hash_of(login_pw, login_pw_len);
+        if (!login_has_salt) {
+            /* generate salt */
+            for (int i = 0; i < 16; i++) login_salt[i] = (uint8_t)(timer_ticks() + i * 37);
+            login_has_salt = 1;
+        }
+        login_hash_of(login_pw, login_pw_len, login_hash);
+        login_has_pw = 1;
+        /* persist salted hash (never plaintext) */
+        int si = tmpfs_lookup("etc/salt");
+        if (si < 0) si = tmpfs_create("etc/salt");
+        if (si >= 0) { tmpfs_truncate(si); tmpfs_write(si, 0, login_salt, 16); }
+        int pi = tmpfs_lookup("etc/password");
+        if (pi < 0) pi = tmpfs_create("etc/password");
+        if (pi >= 0) { tmpfs_truncate(pi); tmpfs_write(pi, 0, login_hash, 32); }
+        disk_save();
     }
 
     login_active = 0;
-    /* The overlay painted outside the damage path; make the first desktop
-     * frame a structural full flip, exactly as the boot frame was. */
     painted_once = 0;
     login_locked = 0;
     login_err = 0;
@@ -3603,13 +3641,13 @@ static void login_attempt(void)
     serial_write("wm: login session layout=");
     serial_write(login_azerty ? "azerty" : "qwerty");
     serial_write(" password=");
-    serial_write(login_hash != 0 ? "1\n" : "0\n");
+    serial_write(login_has_pw ? "1\n" : "0\n");
     klog("wm: login session");
 }
 
 int desktop_account_has_password(void)
 {
-    return login_hash != 0;
+    return login_has_pw;
 }
 
 int desktop_account_azerty(void)
@@ -3619,15 +3657,34 @@ int desktop_account_azerty(void)
 
 void desktop_account_load(void)
 {
-    int idx = tmpfs_lookup("etc/password");
+    int idx = tmpfs_lookup("etc/salt");
     if (idx >= 0) {
         const char *d = (const char *)tmpfs_data(idx);
         uint64_t sz = tmpfs_size(idx);
-        if (d && sz > 0 && sz < 32) {
+        if (d && sz == 16) {
+            memcpy(login_salt, d, 16);
+            login_has_salt = 1;
+        }
+    }
+    idx = tmpfs_lookup("etc/password");
+    if (idx >= 0) {
+        const char *d = (const char *)tmpfs_data(idx);
+        uint64_t sz = tmpfs_size(idx);
+        if (d && sz == 32) {
+            memcpy(login_hash, d, 32);
+            login_has_pw = 1;
+            login_locked = 1;
+        } else if (d && sz > 0 && sz < 32) {
+            /* legacy plaintext: migrate to salted hash */
             char pw[32];
             memcpy(pw, d, sz);
             pw[sz] = '\0';
-            login_hash = login_hash_of(pw, (int)sz);
+            if (!login_has_salt) {
+                for (int i = 0; i < 16; i++) login_salt[i] = (uint8_t)(timer_ticks() + i * 37);
+                login_has_salt = 1;
+            }
+            login_hash_of(pw, (int)sz, login_hash);
+            login_has_pw = 1;
             login_locked = 1;
         }
     }
@@ -3881,7 +3938,10 @@ static void draw_login(int W, int H)
     mask[login_pw_len] = '\0';
     gfx_text_ui(x + 54, y + 248, mask, C_INK);
     gfx_fill(x + 54 + gfx_text_ui_width(mask), y + 247, 1, 18, C_INK);
-    if (login_err)
+    if (login_lockout_until != 0 && timer_ticks() < login_lockout_until) {
+        gfx_text_ui(x + 40, y + 306, "Trop d'erreurs. Reessayez dans 30 s.",
+                    gfx_rgb(0xC4, 0x2B, 0x1C));
+    } else if (login_err)
         gfx_text_ui(x + 40, y + 306, "Mot de passe incorrect.",
                     gfx_rgb(0xC4, 0x2B, 0x1C));
     else

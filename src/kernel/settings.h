@@ -20,4 +20,7 @@ int  settings_key(int ch);
  * 5 Mises à jour. */
 void settings_open_page(int page);
 
+/* Current account name (never hardcoded at call sites). */
+const char *settings_account_name(void);
+
 #endif
