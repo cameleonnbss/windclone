@@ -7,6 +7,8 @@ on:
 
 jobs:
   iso:
+    permissions:
+      contents: write
     # Pinned, not `ubuntu-latest`: on 2026-12-06 the moving label became
     # Ubuntu 26.04 ("resolute") and every ISO built there - including the
     # v0.1.54 tag rebuilt from unchanged sources - stopped producing a
@@ -102,13 +104,30 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          echo "gh: $(which gh)"
           v=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
           echo "version: $v"
           ls -lh windclone.iso
-          if gh release view "v$v" >/dev/null 2>&1; then
-            echo "release v$v already exists"
+          # Check if release exists
+          resp=$(curl -s -H "Authorization: Bearer $GH_TOKEN"             "https://api.github.com/repos/${{ github.repository }}/releases/tags/v$v")
+          release_id=$(echo "$resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('id',''))")
+          if [ -z "$release_id" ]; then
+            echo "Creating release v$v"
+            create_resp=$(curl -s -X POST               -H "Authorization: Bearer $GH_TOKEN"               -H "Content-Type: application/json"               "https://api.github.com/repos/${{ github.repository }}/releases"               -d "{\"tag_name\":\"v$v\",\"target_commitish\":\"main\",\"name\":\"WindClone $v\",\"body\":\"Release $v\"}")
+            release_id=$(echo "$create_resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('id',''))")
+            upload_url=$(echo "$create_resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('upload_url','').split('{')[0])")
           else
-            gh release create "v$v" --title "WindClone $v" --notes "Release $v" --target main
+            echo "Release v$v already exists (id=$release_id)"
+            upload_url=$(echo "$resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('upload_url','').split('{')[0])")
           fi
-          gh release upload "v$v" windclone.iso --clobber
+          echo "release_id=$release_id upload_url=$upload_url"
+          # Delete existing asset if present
+          asset_id=$(curl -s -H "Authorization: Bearer $GH_TOKEN"             "https://api.github.com/repos/${{ github.repository }}/releases/$release_id/assets" |             python3 -c "import sys,json; assets=json.load(sys.stdin); print(next((a['id'] for a in assets if a['name']=='windclone.iso'),''))")
+          if [ -n "$asset_id" ]; then
+            echo "Deleting existing asset $asset_id"
+            curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN"               "https://api.github.com/repos/${{ github.repository }}/releases/assets/$asset_id"
+          fi
+          # Upload the ISO
+          echo "Uploading windclone.iso"
+          curl -s -X POST             -H "Authorization: Bearer $GH_TOKEN"             -H "Content-Type: application/octet-stream"             --data-binary @windclone.iso             "${upload_url}?name=windclone.iso"
+          echo ""
+          echo "Done"
