@@ -65,6 +65,7 @@ static int scroll;
 static char status[64];
 static char tls[96];
 static char current_url[BR_URL_MAX];
+static char yt_id[24];
 static int current_secure;
 
 static char links[BR_LINK_MAX][BR_URL_MAX];
@@ -735,6 +736,54 @@ static int type_is(const char *t, const char *w)
     return t[i] == '\0';
 }
 
+/* Extract a YouTube video ID from a URL like youtube.com/watch?v=ID or youtu.be/ID.
+ * Returns 1 if found, 0 otherwise. */
+static int yt_extract(const char *url)
+{
+    yt_id[0] = '\0';
+    if (!starts(url, "http://") && !starts(url, "https://"))
+        return 0;
+    /* Find "youtube" in the URL */
+    const char *p = url;
+    int is_yt = 0;
+    while (*p != '\0') {
+        if ((p[0] == 'y' || p[0] == 'Y') && (p[1] == 'o' || p[1] == 'O') &&
+            (p[2] == 'u' || p[2] == 'U') && (p[3] == 't' || p[3] == 'T') &&
+            (p[4] == 'u' || p[4] == 'U') && (p[5] == 'b' || p[5] == 'B') &&
+            (p[6] == 'e' || p[6] == 'E')) {
+            is_yt = 1;
+            break;
+        }
+        p++;
+    }
+    if (!is_yt) return 0;
+
+    /* Find v= or youtu.be/ */
+    const char *q = url;
+    const char *id_start = 0;
+    while (*q != '\0') {
+        if (q[0] == 'v' && q[1] == '=') {
+            id_start = q + 2;
+            break;
+        }
+        if (q[0] == 'b' && q[1] == 'e' && q[2] == '/' && q[3] != '\0') {
+            id_start = q + 3;
+            break;
+        }
+        q++;
+    }
+    if (!id_start) return 0;
+
+    int i = 0;
+    while (id_start[i] != '\0' && id_start[i] != '&' && id_start[i] != '?' &&
+           id_start[i] != '/' && id_start[i] != ' ' && i < 23) {
+        yt_id[i] = id_start[i];
+        i++;
+    }
+    yt_id[i] = '\0';
+    return i > 0;
+}
+
 static void open_tag(const char *name, const char *body)
 {
     char cls[24] = "", id[24] = "", href[BR_URL_MAX] = "";
@@ -819,6 +868,11 @@ static void open_tag(const char *name, const char *body)
         add_text(alt[0] != '\0' ? alt : "image");
         add_char(']', INK_DIM);
         add_char(' ', INK_DIM);
+    } else if (tag_is(name, "video")) {
+        add_char('[', INK_LINK);
+        add_text("VIDEO");
+        add_char(']', INK_LINK);
+        add_char(' ', INK_LINK);
     } else if (tag_is(name, "input")) {
         char type[16] = "text", iname[24] = "";
         attr(body, "type", type, sizeof type);
@@ -1273,6 +1327,14 @@ static void load_fetched(void)
     if (tls[0] != '\0')
         say_url("browser: tls ", tls);
     say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+    if (yt_extract(current_url)) {
+        char yl[64];
+        unsigned n = wc_app_str(yl, 0, "browser: youtube video ");
+        n = wc_app_str(yl, n, yt_id);
+        yl[n] = '\n';
+        wc_write(STDOUT_FILENO, yl, n + 1);
+        scopy(status, sizeof status, "VIDEO YOUTUBE DETECTE");
+    }
 }
 
 static void error_page(const char *msg)
@@ -1554,6 +1616,7 @@ static void home_page(void)
 void _start(int argc, char **argv)
 {
     page[0] = '\0';
+    yt_id[0] = '\0';
     addr[0] = '\0';
     title[0] = '\0';
     tls[0] = '\0';

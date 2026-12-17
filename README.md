@@ -13,7 +13,7 @@ the applications are ours. No Microsoft source code is included.
 
 The project is a **beta**. It is usable for exploring the shell, the file
 manager, the settings and the built-in programs, but it is not yet a daily
-driver. Version 0.1.172 is the current release; the project stays **BETA**
+driver. Version 0.1.173 is the current release; the project stays **BETA**
 until the first stable 1.0.
 
 ## Screenshots
@@ -27,7 +27,7 @@ until the first stable 1.0.
 | ![File Explorer with sidebar, address bar and file list](docs/screenshots/explorer.png) | ![File operations: new folder, copy, paste and rename](docs/screenshots/fileops.png) |
 | **Explorer** — sidebar, address bar and real file list. | **File operations** — folder creation, copy, paste and rename. |
 | ![Built-in browser showing a local HTML page](docs/screenshots/browser.png) | |
-| **Browser** — HTTP/HTTPS, URL bar, back/forward/reload and an HTML/CSS subset. | |
+| **Browser** — HTTP/HTTPS, URL bar, back/forward/reload, HTML/CSS subset, YouTube video detection. | |
 | ![Start menu with pinned applications and search](docs/screenshots/start-menu.png) | ![Settings with wallpaper, accent colour and animation controls](docs/screenshots/settings.png) |
 | **Start menu** — pinned apps, live search and power controls. | **Settings** — six pages with live desktop options. |
 | ![Notification centre and calendar flyout](docs/screenshots/notifications.png) | ![Quick settings with toggles, brightness and volume](docs/screenshots/quick-settings.png) |
