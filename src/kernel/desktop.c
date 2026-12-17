@@ -196,6 +196,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS,
                                 5, 6, 7, 8, 9, 10 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
+static int drag_armed, drag_arm_x, drag_arm_y;
 static int resizing, resize_win, resize_mask, resize_changed;
 static int prev_left;
 /* The last title-bar press, kept only to recognise the second press of a
@@ -3661,13 +3662,11 @@ static void handle_press(int mx, int my, int W, int H)
          * undone. The branch returns before the drag arms again, which is what
          * stops the restoring click from also grabbing the restored window. */
         uint64_t click_tick = anim_clock();
-        if (dbl_id != -1 && dbl_id != id)
-            serial_write("wm: title click id mismatch\n");
-        if (dbl_id == id && click_tick - dbl_tick > DBL_CLICK_TICKS)
-            serial_write("wm: title click too slow\n");
         if (dbl_id == id && click_tick - dbl_tick <= DBL_CLICK_TICKS) {
             int was_max = w->max;
             dbl_id = -1;
+            drag_armed = 0;
+            drag_win = -1;
             set_maximised(w, !was_max, W, H);
             serial_write("wm: title double-click ");
             serial_write(was_max ? "restored" : "maximised");
@@ -3702,7 +3701,13 @@ static void handle_press(int mx, int my, int W, int H)
             w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
         }
         w->snap = SNAP_NONE;
-        dragging = 1;
+        /* Arm the drag but do not start it yet: a title-bar click that never
+         * moves must not drag (and must not move the window), so the second
+         * press of a double-click still lands on the title bar. The drag starts
+         * only once the cursor actually moves while the button is held. */
+        drag_armed = 1;
+        drag_arm_x = mx;
+        drag_arm_y = my;
         drag_win = id;
         grab_dx = mx - w->x;
         grab_dy = my - w->y;
@@ -4793,6 +4798,18 @@ void desktop_frame(void)
     /* Release closes whichever gesture was live. A resize logs its final
      * geometry once - and only if the size actually changed, so a stray grab
      * with no move is silent. A drag that ends on a screen edge snaps. */
+    /* Promote an armed drag to a live one once the cursor actually moves while
+     * the button is held; drop it silently if the button came up without a
+     * move, so a click stays a click. */
+    if (drag_armed) {
+        if (!left) {
+            drag_armed = 0;
+            drag_win = -1;
+        } else if (mx != drag_arm_x || my != drag_arm_y) {
+            dragging = 1;
+            drag_armed = 0;
+        }
+    }
     int snap_now = 0;
     if (!left && (dragging || resizing)) {
         if (resizing && resize_changed)
