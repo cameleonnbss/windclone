@@ -39,7 +39,7 @@
 #define RETRY_TICKS   20u       /* ~200ms between retransmits                */
 #define MAX_TRIES     100u      /* then give up: the peer is not answering   */
 #define MSS           1000      /* payload bytes per segment we send         */
-#define RX_MAX        8192      /* inbound stream buffer                     */
+#define RX_MAX        16384     /* inbound stream buffer                     */
 #define TX_MAX        2048      /* outbound queue while a segment is in flight */
 #define OUR_WINDOW    8000      /* what we advertise, in bytes               */
 

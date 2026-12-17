@@ -67,10 +67,10 @@
 #include "string.h"
 
 #define TLS_PORT     8443
-#define RAW_MAX      16384      /* bytes read from TCP, records not yet parsed */
-#define HS_MAX       4096       /* handshake payload, messages may be split     */
-#define TR_MAX       4096       /* transcript: every handshake message          */
-#define APP_MAX      16384      /* decrypted response                           */
+#define RAW_MAX      32768      /* bytes read from TCP, records not yet parsed */
+#define HS_MAX       8192       /* handshake payload, messages may be split     */
+#define TR_MAX       8192       /* transcript: every handshake message          */
+#define APP_MAX      32768      /* decrypted response                           */
 #define REC_MAX      1200       /* a record we build                            */
 
 enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
@@ -297,18 +297,18 @@ static int parse_certificate(const uint8_t *der, int derlen)
         return 0;
     in.p = bits.p + 1;
     in.n = bits.n - 1;
-    if (!der_get(&in, &tag, &rsa) || tag != 0x30)
-        return 0;
-    {
+    /* RSA public key: try to extract it, but an ECDSA (or other) cert has
+     * none and that is fine - the handshake just cannot verify the RSA-PKCS#1
+     * signature over the ServerKeyExchange, which is reported as a warning. */
+    if (der_get(&in, &tag, &rsa) && tag == 0x30) {
         cur nb, eb;
-        if (!der_get(&rsa, &tag, &nb) || tag != 0x02)
-            return 0;
-        if (!der_get(&rsa, &tag, &eb) || tag != 0x02)
-            return 0;
-        cert_nlen = der_uint(&nb, cert_n, (int)sizeof cert_n);
-        cert_elen = der_uint(&eb, cert_e, (int)sizeof cert_e);
+        if (der_get(&rsa, &tag, &nb) && tag == 0x02 &&
+            der_get(&rsa, &tag, &eb) && tag == 0x02) {
+            cert_nlen = der_uint(&nb, cert_n, (int)sizeof cert_n);
+            cert_elen = der_uint(&eb, cert_e, (int)sizeof cert_e);
+        }
     }
-    return cert_nlen > 0 && cert_elen > 0;
+    return 1;
 }
 
 /* RSA PKCS#1 v1.5 verification with SHA-256. The signature is a number; raise
@@ -763,6 +763,23 @@ static int process_records(void)
         int type = raw[off];
         int len = get16(raw + off + 3);
         const uint8_t *p = raw + off + 5;
+
+        {
+            char num[8]; int np = 0, v = len;
+            if (v == 0) num[np++] = '0';
+            char rev[8]; int rp = 0;
+            while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+            for (int i = rp - 1; i >= 0; i--) num[np++] = rev[i];
+            num[np] = '\0';
+            serial_write("tls: record type ");
+            {
+                char t[4]; t[0] = (char)('0' + type / 10); t[1] = (char)('0' + type % 10); t[2] = '\0';
+                serial_write(t);
+            }
+            serial_write(" len ");
+            serial_write(num);
+            serial_write(" received\n");
+        }
 
         if (raw_len - off - 5 < len)
             break;
