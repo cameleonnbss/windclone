@@ -162,6 +162,12 @@ static void say_url(const char *prefix_s, const char *url)
 
 /* --- URL and history -------------------------------------------------- */
 
+static int has_dot(const char *s)
+{
+    while (*s) { if (*s == '.') return 1; s++; }
+    return 0;
+}
+
 static int starts(const char *s, const char *p)
 {
     while (*p != '\0') {
@@ -213,9 +219,57 @@ static int map_url(const char *in, char *full, char *path, int *secure)
         *secure = current_secure;
         base = *secure ? hs : hh;
     } else if (starts(s, "http://") || starts(s, "https://")) {
-        return -2;              /* a host this kernel cannot reach */
+        /* External host: pass through to the kernel, which resolves DNS. */
+        int sec = starts(s, "https://") ? 1 : 0;
+        *secure = sec;
+        const char *prefix = sec ? "https://" : "http://";
+        /* Build full URL preserving the original host. */
+        scopy(full, BR_URL_MAX, s);
+        /* Extract path for the kernel request. */
+        const char *host_start = s + (sec ? 8 : 7);
+        const char *path_start = host_start;
+        while (*path_start && *path_start != '/') path_start++;
+        if (*path_start == '\0') {
+            path[0] = '/'; path[1] = '\0';
+        } else {
+            scopy(path, BR_URL_MAX, path_start);
+        }
+        /* Extract host for display. */
+        char host[BR_URL_MAX];
+        int hi = 0;
+        const char *hp = host_start;
+        while (*hp && *hp != '/' && *hp != ':' && hi < BR_URL_MAX - 1)
+            host[hi++] = *hp++;
+        host[hi] = '\0';
+        /* Rebuild full as scheme://host/path */
+        n = 0;
+        const char *sch = sec ? "https://" : "http://";
+        while (*sch && n < BR_URL_MAX - 1) full[n++] = *sch++;
+        for (int i = 0; host[i] && n < BR_URL_MAX - 1; i++) full[n++] = host[i];
+        /* add port if present */
+        if (*hp == ':') {
+            while (*hp && *hp != '/' && n < BR_URL_MAX - 1) full[n++] = *hp++;
+        }
+        if (path[0] != '/') {
+            full[n++] = '/';
+        }
+        for (int i = 0; path[i] && n < BR_URL_MAX - 1; i++) full[n++] = path[i];
+        full[n] = '\0';
+        return 0;
     } else if (starts(s, "about:home")) {
         return -3;
+    } else if (s[0] != '/' && slen(s) > 3 &&
+               /* contains a dot = likely a domain name */
+               (has_dot(s))) {
+        /* Bare domain: prepend https:// */
+        char tmp[BR_URL_MAX];
+        tmp[0] = 'h'; tmp[1] = 't'; tmp[2] = 't'; tmp[3] = 'p'; tmp[4] = 's';
+        tmp[5] = ':'; tmp[6] = '/'; tmp[7] = '/';
+        int ti = 8;
+        int si = 0;
+        while (s[si] != '\0' && ti < BR_URL_MAX - 1) { tmp[ti] = s[si]; ti++; si++; }
+        tmp[ti] = '\0';
+        return map_url(tmp, full, path, secure);
     } else {
         /* A bare path is what the shell's fetch command accepts. */
         *secure = current_secure;
@@ -1399,7 +1453,7 @@ static int fetch_url(const char *input, int kind)
         return -1;
     }
 
-    long r = wc_fetch(path, secure);
+    long r = wc_fetch(full, secure);
     if (r < 0) {
         if (r == -WC_EBUSY) error_page("Une navigation est deja en cours");
         else if (r == -WC_EAGAIN) error_page("Reseau non pret: pas encore de bail DHCP");
