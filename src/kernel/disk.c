@@ -1,56 +1,211 @@
-/* WindClone — persistent disk layer. */
+/* WindClone — storage manager. See disk.h. */
 #include "disk.h"
 #include "ata.h"
+#include "fat.h"
 #include "tmpfs.h"
+#include "vfs.h"
 #include "serial.h"
 #include "string.h"
 #include <stdint.h>
 
-#define DISK_MAGIC "WINDCLONE-DISK"
+#define DISK_MAGIC   "WINDCLONE-DISK"
 #define DISK_VERSION 1
+#define IDX_SIZE     128
+#define NAME_SIZE    64
+#define MAX_PERSIST_FILES 160
 
 static int disk_ok = 0;
+static int data_slot = -1;
+static int blank_slot = -1;
+static int volume_letters_set = 0;
 
-/* Simple serializer: write all tmpfs entries to disk. */
-/* Format:
- * Sector 0: header (magic 16 bytes, version u32, count u32)
- * Sector 1..: index entries, 128 bytes each (name 64, size u64, isdir u8, pad)
- * Then data for each file sequentially.
- */
-
-#define IDX_SIZE 128
-#define NAME_SIZE 64
+struct vol_slot {
+    int kind;       /* 0 = C: store, 1 = FAT */
+    int fat_idx;
+};
+static struct vol_slot vol_table[VOLUME_MAX];
+static int vol_table_n = 0;
 
 static void put_u32(uint8_t *p, uint32_t v) {
-    p[0]=v&0xff; p[1]=(v>>8)&0xff; p[2]=(v>>16)&0xff; p[3]=(v>>24)&0xff;
+    p[0]=(uint8_t)(v&0xff); p[1]=(uint8_t)((v>>8)&0xff);
+    p[2]=(uint8_t)((v>>16)&0xff); p[3]=(uint8_t)((v>>24)&0xff);
 }
 static void put_u64(uint8_t *p, uint64_t v) {
-    for (int i=0;i<8;i++){ p[i]=v&0xff; v>>=8; }
+    for (int i=0;i<8;i++){ p[i]=(uint8_t)(v&0xff); v>>=8; }
 }
-static uint32_t get_u32(const uint8_t *p){ return p[0]|(p[1]<<8)|(p[2]<<16)|(p[3]<<24); }
+static uint32_t get_u32(const uint8_t *p){ return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24); }
 static uint64_t get_u64(const uint8_t *p){ uint64_t v=0; for(int i=7;i>=0;i--) v=(v<<8)|p[i]; return v; }
+
+static void print_u64(uint64_t v)
+{
+    char buf[24]; int bi=0;
+    if (v==0) buf[bi++]='0';
+    else { char tmp[24]; int ti=0; while(v>0){tmp[ti++]=(char)('0'+(v%10));v/=10;} while(ti>0) buf[bi++]=tmp[--ti]; }
+    buf[bi]='\0';
+    serial_write(buf);
+}
+
+static int sector_is_zero(const uint8_t *s, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (s[i] != 0)
+            return 0;
+    return 1;
+}
+
+static void copy_str(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    while (i < cap - 1 && src[i]) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+
+static int sector_has_mbr(const uint8_t *s)
+{
+    if (s[510] != 0x55 || s[511] != 0xAA) return 0;
+    for (int i = 0; i < 4; i++) {
+        const uint8_t *p = s + 446 + i * 16;
+        uint8_t type = p[4];
+        uint32_t start = get_u32(p + 8);
+        uint32_t count = get_u32(p + 12);
+        if (type != 0 && start != 0 && count != 0)
+            return 1;
+    }
+    return 0;
+}
+
+static void probe_slot(int slot)
+{
+    uint64_t nsectors = ata_dev_sectors(slot);
+    if (nsectors == 0) return;
+    uint8_t sec[512];
+    if (ata_dev_read(slot, 0, 1, sec) != 0) return;
+
+    int mounted_any = 0;
+    /* Superfloppy (filesystem directly at LBA 0). */
+    int r = fat_mount(slot, 0, (uint32_t)nsectors);
+    if (r >= 0) {
+        mounted_any = 1;
+    } else if (sector_has_mbr(sec)) {
+        for (int i = 0; i < 4; i++) {
+            const uint8_t *p = sec + 446 + i * 16;
+            uint8_t type = p[4];
+            uint32_t start = get_u32(p + 8);
+            uint32_t count = get_u32(p + 12);
+            if (type == 0 || type == 0xEE || start == 0 || count == 0) continue;
+            if ((uint64_t)start + count > nsectors) continue;
+            if (fat_mount(slot, start, count) >= 0)
+                mounted_any = 1;
+        }
+    }
+
+    if (memcmp(sec, DISK_MAGIC, 14) == 0) {
+        if (data_slot < 0) data_slot = slot;
+    } else if (!mounted_any && !sector_has_mbr(sec) && sector_is_zero(sec, 512)) {
+        if (blank_slot < 0) blank_slot = slot;
+    }
+}
+
+static void assign_letters(void)
+{
+    int nf = fat_volume_count();
+    vol_table_n = 0;
+    /* C: is always the WindClone store. */
+    vol_table[0].kind = 0;
+    vol_table[0].fat_idx = -1;
+    vol_table_n = 1;
+    char letter = 'D';
+    for (int i = 0; i < nf && vol_table_n < VOLUME_MAX; i++) {
+        struct fat_vol *v = fat_volume_at(i);
+        if (!v) continue;
+        if (letter > 'Z') break;
+        fat_set_letter(i, letter);
+        vol_table[vol_table_n].kind = 1;
+        vol_table[vol_table_n].fat_idx = i;
+        vol_table_n++;
+        letter = (char)(letter + 1);
+    }
+    volume_letters_set = 1;
+}
+
+void disk_probe_volumes(void)
+{
+    if (!volume_letters_set) {
+        assign_letters();
+    }
+}
 
 void disk_init(void)
 {
+    disk_ok = 0;
+    data_slot = -1;
+    blank_slot = -1;
+    volume_letters_set = 0;
+    vol_table_n = 0;
+
     ata_init();
-    if (!ata_present()) {
-        serial_write("disk: no disk present, persistence disabled\n");
+    fat_init();
+
+    for (int s = 0; s < ATA_MAX_DEV; s++)
+        if (ata_dev_present(s))
+            probe_slot(s);
+
+    if (data_slot < 0)
+        data_slot = blank_slot;
+    if (data_slot >= 0)
+        disk_ok = 1;
+
+    assign_letters();
+
+    /* Log every volume with its letter, label, type and exact byte size. */
+    int nf = fat_volume_count();
+    for (int i = 0; i < nf; i++) {
+        struct fat_vol *v = fat_volume_at(i);
+        if (!v) continue;
+        uint64_t freeb = (uint64_t)(v->total_clusters - v->used_clusters) * v->cluster_bytes;
+        serial_write("vol: ");
+        char l[3] = { v->letter ? v->letter : '?', ':', 0 };
+        serial_write(l);
+        serial_write(" ");
+        serial_write(v->type);
+        serial_write(" \"");
+        serial_write(v->label);
+        serial_write("\" ");
+        print_u64(v->total_bytes);
+        serial_write(" bytes, free ");
+        print_u64(freeb);
+        serial_write(" bytes, ata=");
+        print_u64((uint64_t)v->ata_slot);
+        serial_write("\n");
+    }
+    {
+        struct wc_volume_info ci;
+        if (volume_get(0, &ci) == 0) {
+            serial_write("vol: C: WindClone \"");
+            serial_write(ci.label);
+            serial_write("\" ");
+            print_u64(ci.total_bytes);
+            serial_write(" bytes, free ");
+            print_u64(ci.free_bytes);
+            serial_write(" bytes\n");
+        }
+    }
+
+    if (data_slot < 0) {
+        serial_write("disk: no WindClone data disk, persistence disabled\n");
         return;
     }
-    disk_ok = 1;
-    serial_write("disk: present, sectors=");
-    /* print sectors */
-    char buf[16]; int bi=0; uint64_t s=ata_sectors();
-    if (s==0) buf[bi++]='0';
-    else { char tmp[16]; int ti=0; uint64_t v=s; while(v>0){tmp[ti++]='0'+(v%10);v/=10;} while(ti>0) buf[bi++]=tmp[--ti]; }
-    buf[bi]='\0';
-    serial_write(buf);
-    serial_write("\n");
 
-    /* Try load. */
+    serial_write("disk: present, sectors=");
+    print_u64(ata_dev_sectors(data_slot));
+    serial_write(" on ata ");
+
     uint8_t sector[512];
-    if (ata_read(0,1,sector)!=0) return;
-    if (memcmp(sector, DISK_MAGIC, 15)!=0) {
+    if (ata_dev_read(data_slot, 0, 1, sector) != 0) {
+        disk_ok = 0;
+        return;
+    }
+    if (memcmp(sector, DISK_MAGIC, 14) != 0) {
         serial_write("disk: no windclone filesystem, persistence empty\n");
         serial_write("journal: replayed\n");
         return;
@@ -61,41 +216,30 @@ void disk_init(void)
         serial_write("disk: version mismatch\n");
         return;
     }
+    if (count > MAX_PERSIST_FILES) count = MAX_PERSIST_FILES;
     serial_write("persist: loading ");
-    char cbuf[16]; int ci=0;
-    if (count==0) cbuf[ci++]='0';
-    else { char t[16]; int ti=0; uint32_t v=count; while(v>0){t[ti++]='0'+(v%10);v/=10;} while(ti>0) cbuf[ci++]=t[--ti]; }
-    cbuf[ci]='\0';
-    serial_write(cbuf);
+    print_u64(count);
     serial_write(" files\n");
 
-    /* Read index sectors. Index starts at LBA 1, 128 bytes per entry. */
-    uint32_t idx_per_sector = 512 / IDX_SIZE; /* 4 */
+    uint32_t idx_per_sector = 512 / IDX_SIZE;
     uint32_t idx_sectors = (count + idx_per_sector - 1) / idx_per_sector;
     if (idx_sectors == 0) idx_sectors = 1;
 
-    /* We'll read index into a buffer. Max 160 entries * 128 = 20480 bytes. */
-    static uint8_t idxbuf[20480];
+    static uint8_t idxbuf[MAX_PERSIST_FILES * IDX_SIZE];
     if (idx_sectors * 512 > sizeof(idxbuf)) return;
-    if (ata_read(1, idx_sectors, idxbuf)!=0) return;
+    if (ata_dev_read(data_slot, 1, idx_sectors, idxbuf) != 0) return;
 
-    /* Data starts after index. */
     uint64_t data_lba = 1 + idx_sectors;
-
-    for (uint32_t i=0; i<count; i++) {
-        uint8_t *e = idxbuf + i*IDX_SIZE;
-        char name[NAME_SIZE+1];
+    for (uint32_t i = 0; i < count; i++) {
+        uint8_t *e = idxbuf + i * IDX_SIZE;
+        char name[NAME_SIZE + 1];
         memcpy(name, e, NAME_SIZE);
-        name[NAME_SIZE]='\0';
-        /* trim trailing spaces/nulls already handled by fixed size; find end */
-        /* name is 64 bytes, null padded */
-        uint64_t size = get_u64(e+64);
+        name[NAME_SIZE] = '\0';
+        uint64_t size = get_u64(e + 64);
         uint8_t isdir = e[72];
-        uint64_t off = get_u64(e+76); /* offset in bytes from data start */
-        /* We stored offset; convert to lba */
-        /* Actually store lba offset instead. Let's recompute: data_lba + off/512 */
-
-        if (name[0]=='\0') continue;
+        uint64_t off = get_u64(e + 76);
+        if (name[0] == '\0') continue;
+        if (size > TMPFS_FILE_MAX) continue;
 
         int idx;
         if (isdir) idx = tmpfs_mkdir(name);
@@ -106,21 +250,12 @@ void disk_init(void)
         serial_write("\n");
 
         if (!isdir && size > 0) {
-            /* read data */
             uint64_t lba = data_lba + (off / 512);
-            uint32_t sectors = (size + 511) / 512;
-            /* read into tmp buffer */
+            uint32_t sectors = (uint32_t)((size + 511) / 512);
             static uint8_t dbuf[TMPFS_FILE_MAX];
-            if (sectors*512 <= sizeof(dbuf)) {
-                if (ata_read(lba, sectors, dbuf)==0) {
-                    if (size < TMPFS_FILE_MAX) dbuf[size] = '\0';
-                    else dbuf[TMPFS_FILE_MAX - 1] = '\0';
+            if (sectors * 512 <= sizeof(dbuf)) {
+                if (ata_dev_read(data_slot, lba, sectors, dbuf) == 0) {
                     tmpfs_write(idx, 0, dbuf, size);
-                    serial_write("disk_load: data /");
-                    serial_write(name);
-                    serial_write(" ");
-                    serial_write((const char *)dbuf);
-                    serial_write("\n");
                 } else {
                     serial_write("disk_load: read FAIL /");
                     serial_write(name);
@@ -136,106 +271,210 @@ void disk_init(void)
 
 void disk_save(void)
 {
-    if (!disk_ok) return;
+    if (!disk_ok || data_slot < 0) {
+        fat_sync_all();
+        return;
+    }
 
-    /* Build index + data. */
-    /* First pass: compute offsets. */
-    /* We'll store data sequentially. */
-    /* Index buffer. */
-    static uint8_t idxbuf[20480];
+    static uint8_t idxbuf[MAX_PERSIST_FILES * IDX_SIZE];
     memset(idxbuf, 0, sizeof idxbuf);
-
-    /* Data buffer for all files. */
-    /* Max total data: 160 * 16384 = 2.6MB. Use static. */
-    static uint8_t databuf[2621440];
+    static uint8_t databuf[TMPFS_MAX_FILES * TMPFS_FILE_MAX];
     uint64_t data_used = 0;
 
     uint32_t i_file = 0;
-    /* Iterate tmpfs by index 0..MAX-1. */
-    for (int i=0; i<TMPFS_MAX_FILES; i++) {
+    for (int i = 0; i < TMPFS_MAX_FILES; i++) {
         const char *nm = tmpfs_name(i);
         if (!nm) continue;
-        if (i_file >= 160) break;
+        if (i_file >= MAX_PERSIST_FILES) break;
 
-        uint8_t *e = idxbuf + i_file*IDX_SIZE;
+        uint8_t *e = idxbuf + i_file * IDX_SIZE;
         memset(e, 0, IDX_SIZE);
         size_t l = strlen(nm);
         if (l > NAME_SIZE) l = NAME_SIZE;
         memcpy(e, nm, l);
         uint64_t sz = tmpfs_size(i);
         uint8_t isdir = tmpfs_isdir(nm) == 1 ? 1 : 0;
-        put_u64(e+64, sz);
+        if (sz > TMPFS_FILE_MAX) sz = TMPFS_FILE_MAX;
+        put_u64(e + 64, sz);
         e[72] = isdir;
-        put_u64(e+76, data_used);
+        put_u64(e + 76, data_used);
 
         if (!isdir && sz > 0) {
             uint8_t *d = tmpfs_data(i);
-            if (d) memcpy(databuf + data_used, d, sz);
-            data_used += (sz + 511) & ~511ULL; /* pad to sector */
+            if (d && data_used + sz <= sizeof(databuf))
+                memcpy(databuf + data_used, d, sz);
+            data_used += (sz + 511) & ~511ULL;
         }
         serial_write("disk_save: file /");
         serial_write(nm);
         serial_write("\n");
         i_file++;
     }
+    if (data_used > sizeof(databuf)) data_used = sizeof(databuf);
     uint32_t total_files = i_file;
 
     serial_write("disk_save: begin\n");
     serial_write("journal: begin\n");
 
-    /* Write index. */
     uint32_t idx_per_sector = 512 / IDX_SIZE;
     uint32_t idx_sectors = (total_files + idx_per_sector - 1) / idx_per_sector;
     if (idx_sectors == 0) idx_sectors = 1;
-    /* pad idxbuf to idx_sectors */
-    if (ata_write(1, idx_sectors, idxbuf)!=0) return;
+    if (ata_dev_write(data_slot, 1, idx_sectors, idxbuf) != 0) return;
     serial_write("disk_save: index written\n");
 
-    /* Write data. */
     uint64_t data_lba = 1 + idx_sectors;
-    uint32_t data_sectors = (data_used + 511) / 512;
+    uint32_t data_sectors = (uint32_t)((data_used + 511) / 512);
     if (data_sectors > 0) {
-        if (ata_write(data_lba, data_sectors, databuf)!=0) return;
+        /* Write in bounded chunks so the ATA layer never gets an oversized
+         * request; ata_dev_write already flushes when it returns. */
+        uint64_t done = 0;
+        while (done < data_sectors) {
+            uint32_t chunk = data_sectors - (uint32_t)done;
+            if (chunk > 2048) chunk = 2048;
+            if (ata_dev_write(data_slot, data_lba + done, chunk,
+                              databuf + done * 512) != 0) return;
+            done += chunk;
+        }
     }
     serial_write("disk_save: data written\n");
 
-    /* Commit metadata last: a crash before this point leaves the old header. */
     uint8_t sector[512];
     memset(sector, 0, 512);
-    memcpy(sector, DISK_MAGIC, 15);
-    put_u32(sector+16, DISK_VERSION);
-    put_u32(sector+20, total_files);
-    if (ata_write(0,1,sector)!=0) return;
+    memcpy(sector, DISK_MAGIC, 14);
+    put_u32(sector + 16, DISK_VERSION);
+    put_u32(sector + 20, total_files);
+    if (ata_dev_write(data_slot, 0, 1, sector) != 0) return;
     serial_write("disk_save: header written (commit)\n");
 
-    /* Read back to force host sync */
-    { static uint8_t _vsec[512]; ata_read(0,1,_vsec); }
+    {
+        uint8_t vsec[512];
+        ata_dev_read(data_slot, 0, 1, vsec);
+    }
+    ata_dev_flush(data_slot);
+    fat_sync_all();
     serial_write("disk_save: readback done\n");
     serial_write("journal: committed\n");
     serial_write("persist: saved ");
-    char cbuf[16]; int ci=0;
-    if (total_files==0) cbuf[ci++]='0';
-    else { char t[16]; int ti=0; uint32_t v=total_files; while(v>0){t[ti++]='0'+(v%10);v/=10;} while(ti>0) cbuf[ci++]=t[--ti]; }
-    cbuf[ci]='\0';
-    serial_write(cbuf);
+    print_u64(total_files);
     serial_write(" files\n");
     serial_write("disk_save: done\n");
 }
 
 int disk_present(void) { return disk_ok; }
+int disk_ata_count(void) { return ata_disk_count(); }
+int disk_data_slot(void) { return data_slot; }
 
 void disk_format(void)
 {
-    if (!ata_present()) {
+    int slot = data_slot;
+    if (slot < 0) slot = blank_slot;
+    if (slot < 0) {
+        /* Never overwrite a disk that carries a filesystem. */
+        serial_write("disk: no blank disk to format (FAT volumes are protected)\n");
+        return;
+    }
+    if (!ata_dev_present(slot)) {
         serial_write("disk: no disk to format\n");
         return;
     }
+    data_slot = slot;
     disk_ok = 1;
     uint8_t sector[512];
-    memset(sector,0,512);
-    memcpy(sector, DISK_MAGIC, 15);
-    put_u32(sector+16, DISK_VERSION);
-    put_u32(sector+20, 0);
-    ata_write(0,1,sector);
-    serial_write("disk: formatted\n");
+    memset(sector, 0, 512);
+    memcpy(sector, DISK_MAGIC, 14);
+    put_u32(sector + 16, DISK_VERSION);
+    put_u32(sector + 20, 0);
+    if (ata_dev_write(slot, 0, 1, sector) == 0) {
+        ata_dev_flush(slot);
+        serial_write("disk: formatted on ata ");
+        print_u64((uint64_t)slot);
+        serial_write("\n");
+    } else {
+        serial_write("disk: format failed\n");
+    }
+}
+
+void disk_sync_all(void)
+{
+    fat_sync_all();
+    if (disk_ok) disk_save();
+}
+
+static void volume_make(int i, struct wc_volume_info *out)
+{
+    memset(out, 0, sizeof *out);
+    if (i == 0) {
+        uint64_t used = 0;
+        for (int k = 0; k < TMPFS_MAX_FILES; k++) {
+            const char *nm = tmpfs_name(k);
+            if (nm) used += tmpfs_size(k);
+        }
+        uint64_t total = (uint64_t)TMPFS_MAX_FILES * TMPFS_FILE_MAX;
+        out->letter = 'C';
+        copy_str(out->label, (int)sizeof out->label, "WindClone");
+        copy_str(out->fstype, (int)sizeof out->fstype, "WindClone");
+        out->total_bytes = total;
+        out->free_bytes = used < total ? total - used : 0;
+        out->kind = 0;
+        out->fat_index = -1;
+        out->ata_slot = data_slot;
+        out->sectors = total / 512;
+        return;
+    }
+    int ti = i;
+    if (ti < 0 || ti >= vol_table_n) return;
+    if (vol_table[ti].kind == 1) {
+        int fi = vol_table[ti].fat_idx;
+        struct fat_vol *v = fat_volume_at(fi);
+        if (!v) return;
+        out->letter = v->letter ? v->letter : '?';
+        copy_str(out->label, (int)sizeof out->label, v->label);
+        copy_str(out->fstype, (int)sizeof out->fstype, v->type);
+        out->total_bytes = v->total_bytes;
+        out->free_bytes = (uint64_t)(v->total_clusters - v->used_clusters) * v->cluster_bytes;
+        out->kind = 1;
+        out->fat_index = fi;
+        out->ata_slot = v->ata_slot;
+        out->sectors = v->total_sectors;
+    }
+}
+
+int volume_count(void)
+{
+    if (!volume_letters_set) disk_probe_volumes();
+    return vol_table_n;
+}
+
+int volume_get(int i, struct wc_volume_info *out)
+{
+    if (!out) return -1;
+    if (!volume_letters_set) disk_probe_volumes();
+    if (i < 0 || i >= vol_table_n) return -1;
+    volume_make(i, out);
+    return 0;
+}
+
+int volume_by_letter(char letter, struct wc_volume_info *out)
+{
+    if (letter >= 'a' && letter <= 'z') letter = (char)(letter - 32);
+    int n = volume_count();
+    for (int i = 0; i < n; i++) {
+        struct wc_volume_info info;
+        if (volume_get(i, &info) == 0 && info.letter == letter) {
+            if (out) *out = info;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int volume_is_drive_path(const char *path, char *letter, const char **rest)
+{
+    if (!path || !path[0] || path[1] != ':') return 0;
+    char c = path[0];
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) return 0;
+    if (c >= 'a') c = (char)(c - 32);
+    if (letter) *letter = c;
+    if (rest) *rest = path + 2;
+    return 1;
 }

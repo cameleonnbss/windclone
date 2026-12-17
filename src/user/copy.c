@@ -42,8 +42,8 @@
 /* The store's own ceiling, mirrored here the way the tests mirror the kernel's
  * constants: if tmpfs ever grows, a copier that refuses a bigger file is a bug
  * the build is expected to notice and not one left for a user to find. */
-#define COPY_MAX        16384
-#define COPY_PATH_MAX   40
+#define COPY_MAX        65536
+#define COPY_PATH_MAX   160
 #define COPY_CHUNK      512
 
 #define COPY_EXIT_OK      0
@@ -65,24 +65,38 @@ static char chunk[COPY_CHUNK];
 static int valid_path(int slot, const char *s)
 {
     unsigned n = 0;
+    int drive = 0;
 
-    if (s[0] != '/')
+    if (s[0] == '\0')
         return 0;
-    for (; s[n] != '\0'; n++) {
-        char c = s[n];
+    if (((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':') {
+        char d = (s[0] >= 'a' && s[0] <= 'z') ? (char)(s[0] - 32) : s[0];
+        path[slot][n++] = d;
+        path[slot][n++] = ':';
+        s += 2;
+        drive = 1;
+        if (s[0] != '/' && s[0] != '\\')
+            return 0;                 /* "D:" alone is a volume, not a file */
+    } else if (s[0] != '/') {
+        return 0;
+    }
+    for (unsigned i = 0; s[i] != '\0'; i++) {
+        char c = s[i];
+        if (c == '\\')
+            c = '/';
         int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                  (c >= '0' && c <= '9') || c == '_' || c == '.' ||
                  c == '/' || c == '-';
         if (!ok)
             return 0;
-        if (c == '.' && s[n + 1] == '.')
+        if (c == '.' && s[i + 1] == '.')
             return 0;                 /* the only shape that could mean "up" */
         if (n + 1 >= COPY_PATH_MAX)
             return 0;                 /* room left for the NUL, checked not hoped */
-        path[slot][n] = c;
+        path[slot][n++] = c;
     }
-    if (n == 1)
-        return 0;                     /* "/" is a directory, not a file */
+    if (n == 1 || (drive && n == 3 && path[slot][2] == '/'))
+        return 0;                     /* a directory, not a file */
     path[slot][n] = '\0';
     return 1;
 }

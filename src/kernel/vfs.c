@@ -17,21 +17,76 @@
 #include "tmpfs.h"
 #include "vga.h"
 #include "string.h"
+#include "disk.h"
+#include "fat.h"
+
+/* FAT files opened through the VFS are buffered in one static buffer per
+ * descriptor and flushed (whole file, atomically via the FAT driver) on
+ * close. 64 KiB per descriptor is enough for documents and programs while
+ * staying well inside the kernel's static memory budget. */
+#define VFS_FAT_FILE_MAX 65536
+#define VFS_FAT_PATH_MAX 160
 
 struct open_file {
     int             used;
-    const uint8_t  *data;      /* the bytes: into the initrd, or a tmpfs blob */
+    const uint8_t  *data;      /* the bytes: initrd, tmpfs blob, or FAT buffer */
     uint8_t        *writable;  /* non-NULL only when write() may touch `data` */
-    int             tidx;      /* tmpfs slot, or -1 for an archive file */
+    int             tidx;      /* tmpfs slot, or -1 for an archive/FAT file */
     uint32_t        gen;       /* that slot's generation at open time */
     uint64_t        size;      /* archive files: fixed. tmpfs: a snapshot,
                                 * and current_size() is what reads it live. */
     uint64_t        offset;
+    int             fat;       /* 1 = backed by a FAT volume */
+    int             fat_vol;
+    int             fat_dirty;
+    char            fat_path[VFS_FAT_PATH_MAX];
 };
 
 static struct open_file slots[VFS_MAX_OPEN];
+static uint8_t fat_bufs[VFS_MAX_OPEN][VFS_FAT_FILE_MAX];
 static unsigned live;
 static vfs_sink_fn console_sink;
+static struct open_file *reserve(void);
+
+/* Route a path to the flat store/archive or to a FAT volume.
+ * scratch receives the stripped path when the input carried a drive prefix.
+ * Returns 0 with *out and *fatvol set (=-1 for non-FAT), or a negative
+ * -WC_* error when the drive letter names no mounted volume. */
+static int route_path(const char *path, char *scratch, size_t cap,
+                      const char **out, int *fatvol)
+{
+    *fatvol = -1;
+    *out = path;
+    if (path == NULL) return 0;
+    char letter;
+    const char *rest = NULL;
+    if (!volume_is_drive_path(path, &letter, &rest))
+        return 0;
+    if (letter == 'C') {
+        while (*rest == '/' || *rest == '\\') rest++;
+        size_t n = 0;
+        while (rest[n] && n + 1 < cap) {
+            scratch[n] = (rest[n] == '\\') ? '/' : rest[n];
+            n++;
+        }
+        scratch[n] = '\0';
+        *out = scratch;
+        return 0;
+    }
+    int fi = fat_by_letter(letter);
+    if (fi < 0)
+        return WC_ENOENT;
+    while (*rest == '/' || *rest == '\\') rest++;
+    size_t n = 0;
+    while (rest[n] && n + 1 < cap) {
+        scratch[n] = (rest[n] == '\\') ? '/' : rest[n];
+        n++;
+    }
+    scratch[n] = '\0';
+    *out = scratch;
+    *fatvol = fi;
+    return 0;
+}
 
 void vfs_init(void)
 {
@@ -66,13 +121,15 @@ static struct open_file *live_file(int fd)
     struct open_file *f = slot_of(fd);
     if (f == NULL)
         return NULL;
-    if (f->tidx >= 0 && tmpfs_gen(f->tidx) != f->gen)
+    if (!f->fat && f->tidx >= 0 && tmpfs_gen(f->tidx) != f->gen)
         return NULL;        /* the file this descriptor was opened on is gone */
     return f;
 }
 
 static uint64_t current_size(const struct open_file *f)
 {
+    if (f->fat)
+        return f->size;
     return f->tidx >= 0 ? tmpfs_size(f->tidx) : f->size;
 }
 
@@ -87,6 +144,83 @@ static int store_name(const char *path, char *out, size_t cap)
 int64_t vfs_open(const char *path)
 {
     return vfs_open_flags(path, WC_O_RDONLY);
+}
+
+/* Open a path on a mounted FAT volume. The whole file is loaded into the
+ * descriptor's static buffer; writes land there and are written back through
+ * fat_write_file() on close. */
+static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags)
+{
+    const uint64_t mode = flags & WC_O_ACCMODE;
+    const int want_write = mode != WC_O_RDONLY;
+    const int create = (flags & WC_O_CREAT) != 0;
+    const int excl   = (flags & WC_O_EXCL) != 0;
+    const int trunc  = (flags & WC_O_TRUNC) != 0;
+
+    if (rel[0] == '\0')
+        return want_write ? WC_EPERM : WC_EINVAL;
+    if (strlen(rel) >= VFS_FAT_PATH_MAX)
+        return WC_ENAMETOOLONG;
+
+    struct fat_entry e;
+    int sr = fat_stat(fv, rel, &e);
+    int exists = (sr == FAT_OK);
+    if (sr != FAT_OK && sr != FAT_ENOENT)
+        return sr;
+    if (exists && e.is_dir)
+        return want_write ? WC_EPERM : WC_EINVAL;
+
+    struct open_file *f = reserve();
+    if (f == NULL)
+        return WC_EMFILE;
+    int slot_i = (int)(f - slots);
+    uint8_t *buf = fat_bufs[slot_i];
+    memset(f, 0, sizeof *f);
+    f->used = 1;
+
+    uint64_t size = exists ? e.size : 0;
+    if (size > VFS_FAT_FILE_MAX) {
+        f->used = 0; live--;
+        return WC_ENOSPC;
+    }
+    if (!exists) {
+        if (!create) {
+            f->used = 0; live--;
+            return WC_ENOENT;
+        }
+        int wr = fat_write_file(fv, rel, "", 0);
+        if (wr != FAT_OK) {
+            f->used = 0; live--;
+            return wr;
+        }
+        size = 0;
+    } else if (create && excl) {
+        f->used = 0; live--;
+        return WC_EEXIST;
+    }
+
+    f->fat = 1;
+    f->fat_vol = fv;
+    f->fat_dirty = want_write && (trunc || !exists) ? 1 : 0;
+    memcpy(f->fat_path, rel, strlen(rel) + 1);
+    f->data = buf;
+    f->writable = want_write ? buf : NULL;
+    f->tidx = -1;
+    f->gen = 0;
+    f->offset = 0;
+    if (exists && !trunc) {
+        uint32_t got = 0;
+        int rr = fat_read_file(fv, rel, buf, VFS_FAT_FILE_MAX, &got);
+        if (rr < 0) {
+            f->used = 0; live--;
+            return rr;
+        }
+        size = got;
+        if (want_write)
+            f->fat_dirty = 0;   /* unchanged until a write arrives */
+    }
+    f->size = size;
+    return (int64_t)(3 + slot_i);
 }
 
 /* One free descriptor, or -WC_EMFILE. Its own function because both stores need
@@ -106,6 +240,18 @@ static struct open_file *reserve(void)
 int64_t vfs_open_flags(const char *path, uint64_t flags)
 {
     if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0)
+        return rr;
+    if (fatvol >= 0)
+        return fat_vfs_open(fatvol, rpath, flags);
+    path = rpath;
+    if (path[0] == '\0')
         return WC_EINVAL;
 
     const uint64_t mode = flags & WC_O_ACCMODE;
@@ -263,17 +409,33 @@ int vfs_writable(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return 0;
-    return initrd_find(path) == NULL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    if (route_path(path, scratch, sizeof scratch, &rpath, &fatvol) < 0)
+        return 0;
+    if (fatvol >= 0)
+        return 1;
+    return initrd_find(rpath) == NULL;
 }
 
 int vfs_exists(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return 0;
-    if (initrd_find(path) != NULL)
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    if (route_path(path, scratch, sizeof scratch, &rpath, &fatvol) < 0)
+        return 0;
+    if (fatvol >= 0) {
+        struct fat_entry e;
+        return fat_stat(fatvol, rpath, &e) == FAT_OK ? 1 : 0;
+    }
+    if (initrd_find(rpath) != NULL)
         return 1;
     char name[TMPFS_NAME_MAX];
-    if (tmpfs_norm(path, name, sizeof name) != 0)
+    if (tmpfs_norm(rpath, name, sizeof name) != 0)
         return 0;
     return tmpfs_lookup(name) >= 0 ? 1 : 0;
 }
@@ -327,6 +489,20 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
     if (f->writable == NULL)
         return WC_EBADF;      /* opened read-only: the same answer Linux gives */
 
+    if (f->fat) {
+        if (len == 0) return 0;
+        if (f->offset >= VFS_FAT_FILE_MAX)
+            return WC_ENOSPC;
+        uint64_t room = VFS_FAT_FILE_MAX - f->offset;
+        uint64_t n = len < room ? len : room;
+        memcpy((uint8_t *)f->writable + f->offset, buf, (size_t)n);
+        f->offset += n;
+        if (f->offset > f->size)
+            f->size = f->offset;
+        f->fat_dirty = 1;
+        return (int64_t)n;
+    }
+
     int64_t n = tmpfs_write(f->tidx, f->offset, buf, len);
     if (n > 0)
         f->offset += (uint64_t)n;
@@ -343,14 +519,26 @@ int64_t vfs_close(int fd)
     if (f == NULL)
         return WC_EBADF;
 
+    int64_t result = 0;
+    if (f->fat && f->fat_dirty) {
+        int wr = fat_write_file(f->fat_vol, f->fat_path,
+                                f->data, (uint32_t)f->size);
+        if (wr != FAT_OK)
+            result = wr;
+        else
+            fat_sync(f->fat_vol);
+    }
+
     f->used = 0;
     f->data = NULL;
     f->writable = NULL;
     f->tidx = -1;
     f->gen = 0;
     f->size = f->offset = 0;
+    f->fat = 0;
+    f->fat_dirty = 0;
     live--;
-    return 0;
+    return result;
 }
 
 int64_t vfs_size(int fd)
@@ -376,7 +564,7 @@ unsigned vfs_open_count(void)
 static int holds_file(int idx)
 {
     for (int i = 0; i < VFS_MAX_OPEN; i++)
-        if (slots[i].used && slots[i].tidx == idx &&
+        if (slots[i].used && !slots[i].fat && slots[i].tidx == idx &&
             slots[i].gen == tmpfs_gen(idx))
             return 1;
     return 0;
@@ -399,9 +587,20 @@ static int64_t store_only(const char *path, char *out, size_t cap)
 
 int64_t vfs_remove(const char *path)
 {
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0) {
+        if (rpath[0] == '\0') return WC_EPERM;
+        return fat_delete(fatvol, rpath);
+    }
     char name[TMPFS_NAME_MAX];
 
-    int64_t r = store_only(path, name, sizeof name);
+    int64_t r = store_only(rpath, name, sizeof name);
     if (r < 0)
         return r;
 
@@ -417,9 +616,20 @@ int64_t vfs_remove(const char *path)
 
 int64_t vfs_mkdir(const char *path)
 {
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0) {
+        if (rpath[0] == '\0') return WC_EEXIST;
+        return fat_mkdir(fatvol, rpath);
+    }
     char name[TMPFS_NAME_MAX];
 
-    int64_t r = store_only(path, name, sizeof name);
+    int64_t r = store_only(rpath, name, sizeof name);
     if (r < 0)
         return r;
     /* tmpfs returns the slot index; the VFS contract is 0 on success, like
@@ -520,8 +730,8 @@ static int64_t copy_tree(const char *from, const char *to,
         if (nested)
             continue;
 
-        char src[TMPFS_NAME_MAX], dst[TMPFS_NAME_MAX];
-        if ((int)strlen(to) + 1 + (int)strlen(rest) >= TMPFS_NAME_MAX)
+        char src[192], dst[192];
+        if (strlen(to) + 1 + strlen(rest) >= sizeof dst)
             return WC_ENAMETOOLONG;
         vfs_copy_str(src, sizeof src, de.name);
         vfs_copy_str(dst, sizeof dst, to);
@@ -538,34 +748,106 @@ static int64_t copy_tree(const char *from, const char *to,
     return 0;
 }
 
+static int64_t copy_fat_tree(int fv, const char *frel, const char *to,
+                             struct copy_count *n)
+{
+    int64_t r = vfs_mkdir(to);
+    if (r < 0 && r != WC_EEXIST)
+        return r;
+    struct fat_vol *v = fat_volume_at(fv);
+    if (!v) return WC_ENOENT;
+    struct fat_entry entries[32];
+    int cnt = fat_list_dir(fv, frel, entries, 32);
+    if (cnt < 0) return cnt;
+    for (int i = 0; i < cnt; i++) {
+        char childrel[192], src[224], dst[192];
+        if (frel[0])
+            vfs_copy_str(childrel, sizeof childrel, frel);
+        else
+            childrel[0] = '\0';
+        if (childrel[0] && strlen(childrel) + 1 + strlen(entries[i].name) >= sizeof childrel)
+            return WC_ENAMETOOLONG;
+        vfs_append_str(childrel, sizeof childrel, childrel[0] ? "/" : "");
+        vfs_append_str(childrel, sizeof childrel, entries[i].name);
+        src[0] = v->letter;
+        src[1] = ':';
+        src[2] = '/'; src[3] = '\0';
+        vfs_append_str(src, sizeof src, childrel);
+        if (strlen(to) + 1 + strlen(entries[i].name) >= sizeof dst)
+            return WC_ENAMETOOLONG;
+        vfs_copy_str(dst, sizeof dst, to);
+        vfs_append_str(dst, sizeof dst, "/");
+        vfs_append_str(dst, sizeof dst, entries[i].name);
+        if (entries[i].is_dir)
+            r = copy_fat_tree(fv, childrel, dst, n);
+        else
+            r = copy_one_file(src, dst, n);
+        if (r < 0)
+            return r;
+    }
+    return 0;
+}
+
 int64_t vfs_copy_path(const char *from, const char *to,
                       unsigned *files_out, uint64_t *bytes_out)
 {
     if (from == NULL || to == NULL || from[0] == '\0' || to[0] == '\0')
         return WC_EINVAL;
 
-    char src[TMPFS_NAME_MAX], dst[TMPFS_NAME_MAX];
-    if (initrd_find(from) == NULL) {
-        int64_t r = tmpfs_norm(from, src, sizeof src);
-        if (r < 0)
-            return r;
-    } else {
-        vfs_copy_str(src, sizeof src, from[0] == '/' ? from + 1 : from);
-    }
-    int64_t r = tmpfs_norm(to, dst, sizeof dst);
-    if (r < 0)
-        return r;
+    char fscratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    char tscratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rf = NULL, *rt = NULL;
+    int fvf = -1, fvt = -1;
+    int64_t r = route_path(from, fscratch, sizeof fscratch, &rf, &fvf);
+    if (r < 0) return r;
+    r = route_path(to, tscratch, sizeof tscratch, &rt, &fvt);
+    if (r < 0) return r;
 
-    const int flen = (int)strlen(src);
-    if (strcmp(src, dst) == 0 ||
-        (strncmp(dst, src, (size_t)flen) == 0 && dst[flen] == '/'))
-        return WC_EINVAL;
+    if (fvf >= 0) {
+        struct fat_entry fe;
+        r = fat_stat(fvf, rf, &fe);
+        if (r != FAT_OK) return r;
+        if (fvf == fvt) {
+            int fl = (int)strlen(rf);
+            if (strcmp(rf, rt) == 0 ||
+                (fe.is_dir && strncmp(rt, rf, (size_t)fl) == 0 && rt[fl] == '/'))
+                return WC_EINVAL;
+        }
+        struct copy_count n = { 0, 0 };
+        if (fe.is_dir)
+            r = copy_fat_tree(fvf, rf, to, &n);
+        else
+            r = copy_one_file(from, to, &n);
+        if (r < 0) return r;
+        if (files_out) *files_out = n.files;
+        if (bytes_out) *bytes_out = n.bytes;
+        return 0;
+    }
+
+    char src[TMPFS_NAME_MAX], dst[192];
+    if (initrd_find(rf) == NULL) {
+        r = tmpfs_norm(rf, src, sizeof src);
+        if (r < 0) return r;
+    } else {
+        vfs_copy_str(src, sizeof src, rf[0] == '/' ? rf + 1 : rf);
+    }
+    if (fvt >= 0) {
+        /* Keep the drive-qualified destination path for the FAT routing. */
+        vfs_copy_str(dst, sizeof dst, to);
+    } else {
+        r = tmpfs_norm(rt, dst, sizeof dst);
+        if (r < 0) return r;
+        const int flen = (int)strlen(src);
+        if (strcmp(src, dst) == 0 ||
+            (strncmp(dst, src, (size_t)flen) == 0 && dst[flen] == '/'))
+            return WC_EINVAL;
+    }
 
     struct copy_count n = { 0, 0 };
     if (tmpfs_isdir(src) == 1)
         r = copy_tree(src, dst, &n);
     else
-        r = copy_one_file(src, dst, &n);
+        r = copy_one_file(from[0] == 'C' || from[0] == 'c' ? from : src, dst, &n);
     if (r < 0)
         return r;
     if (files_out != NULL)
@@ -579,21 +861,107 @@ int vfs_isdir(const char *path)
 {
     char name[TMPFS_NAME_MAX];
 
-    if (path == NULL || path[0] == '\0' || initrd_find(path) != NULL)
+    if (path == NULL || path[0] == '\0')
         return 0;
-    if (tmpfs_norm(path, name, sizeof name) != 0)
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    if (route_path(path, scratch, sizeof scratch, &rpath, &fatvol) < 0)
+        return 0;
+    if (fatvol >= 0) {
+        if (rpath[0] == '\0') return 1;
+        struct fat_entry e;
+        int sr = fat_stat(fatvol, rpath, &e);
+        if (sr == FAT_ENOENT || sr == FAT_ENOTDIR) return -1;
+        if (sr != FAT_OK) return -1;
+        return e.is_dir ? 1 : 0;
+    }
+    if (initrd_find(rpath) != NULL)
+        return 0;
+    if (tmpfs_norm(rpath, name, sizeof name) != 0)
         return -1;
     return tmpfs_isdir(name);
 }
 
+static int64_t remove_tmpfs_tree(const char *path)
+{
+    char norm[TMPFS_NAME_MAX];
+    if (tmpfs_norm(path, norm, sizeof norm) != 0)
+        return WC_EINVAL;
+    if (tmpfs_isdir(norm) == 1) {
+        for (int guard = 0; guard < 512; guard++) {
+            struct wc_dirent de;
+            char child[TMPFS_NAME_MAX];
+            int found = 0;
+            size_t nl = strlen(norm);
+            for (uint64_t i = 0; ; i++) {
+                if (vfs_dirent(i, &de) < 0) break;
+                if (de.namelen <= nl + 1) continue;
+                if (strncmp(de.name, norm, nl) != 0 || de.name[nl] != '/') continue;
+                const char *rest = de.name + nl + 1;
+                int nested = 0;
+                for (const char *p = rest; *p; p++)
+                    if (*p == '/') { nested = 1; break; }
+                if (nested) continue;
+                if (strlen(rest) + 1 >= sizeof child) continue;
+                vfs_copy_str(child, sizeof child, rest);
+                char full[TMPFS_NAME_MAX];
+                vfs_copy_str(full, sizeof full, norm);
+                if (strlen(full) + 1 + strlen(rest) >= sizeof full) return WC_ENAMETOOLONG;
+                vfs_append_str(full, sizeof full, "/");
+                vfs_append_str(full, sizeof full, rest);
+                int64_t rr = remove_tmpfs_tree(full);
+                if (rr < 0) return rr;
+                found = 1;
+                break;
+            }
+            if (!found) break;
+        }
+    }
+    return vfs_remove(norm);
+}
+
 int64_t vfs_rename(const char *from, const char *to)
 {
+    if (from == NULL || to == NULL || from[0] == '\0' || to[0] == '\0')
+        return WC_EINVAL;
+    char from_scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    char to_scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rf = NULL, *rt = NULL;
+    int fvf = -1, fvt = -1;
+    int rr = route_path(from, from_scratch, sizeof from_scratch, &rf, &fvf);
+    if (rr < 0) return rr;
+    rr = route_path(to, to_scratch, sizeof to_scratch, &rt, &fvt);
+    if (rr < 0) return rr;
+    if (fvf >= 0 || fvt >= 0) {
+        if (fvf >= 0 && fvt >= 0 && fvf == fvt) {
+            if (rf[0] == '\0' || rt[0] == '\0') return WC_EPERM;
+            return fat_rename(fvf, rf, rt);
+        }
+        /* Moving between two different volumes (or between C: and a disk):
+         * copy first, remove the source only after the copy succeeded. */
+        int is_dir = vfs_isdir(from) == 1;
+        if (is_dir) {
+            unsigned files = 0; uint64_t bytes = 0;
+            int64_t cr = vfs_copy_path(from, to, &files, &bytes);
+            if (cr < 0) return cr;
+        } else {
+            int64_t cr = vfs_copy_path(from, to, NULL, NULL);
+            if (cr < 0) return cr;
+        }
+        if (fvf >= 0)
+            return fat_delete_tree(fvf, rf);
+        if (is_dir)
+            return remove_tmpfs_tree(from);
+        return vfs_remove(from);
+    }
+
     char a[TMPFS_NAME_MAX], b[TMPFS_NAME_MAX];
 
-    int64_t r = store_only(from, a, sizeof a);
+    int64_t r = store_only(rf, a, sizeof a);
     if (r < 0)
         return r;
-    r = store_only(to, b, sizeof b);
+    r = store_only(rt, b, sizeof b);
     if (r < 0)
         return r;
 

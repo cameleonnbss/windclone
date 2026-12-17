@@ -13,6 +13,7 @@
 
 #include "desktop.h"
 #include "disk.h"
+#include "fat.h"
 #include "fat16.h"
 #include "gfx.h"
 #include "icons.h"
@@ -494,20 +495,21 @@ static void settings_save(void)
     settings_append_int(buf, &p, rtc_get_offset());
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
-    if (fat16_present()) {
-        vfs_close(fd);
-        vfs_remove("/settings.tmp");
-        if (fat16_write_text("/settings.ini", buf) == 0)
-            serial_write("settings: saved (fat)\n");
-        else
-            serial_write("settings: fat write failed\n");
-        return;
-    }
     vfs_write(fd, buf, (uint64_t)p);
     vfs_close(fd);
     vfs_remove("/settings.ini");
     vfs_rename("/settings.tmp", "/settings.ini");
     disk_save();
+    /* No WindClone data disk: mirror settings on the first FAT volume so a
+     * plain FAT disk still keeps the account name across reboots. */
+    if (!disk_present() && fat_volume_count() > 0) {
+        int fr = fat_write_file(0, "/settings.ini", buf, (uint32_t)p);
+        if (fr == FAT_OK)
+            serial_write("settings: saved (fat)\n");
+        else
+            serial_write("settings: fat write failed\n");
+        return;
+    }
     serial_write("settings: saved\n");
 }
 
@@ -525,38 +527,13 @@ void settings_load(void)
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
     setting_name[i] = '\0';
 
-    if (!fat16_present())
-        serial_write("settings: warning: no FAT disk, using RAM store\n");
-
     char buf[512];
     int have = 0;
-    if (fat16_present()) {
-        int r = fat16_read_file("/settings.ini", buf, sizeof buf);
-        if (r >= 0) {
-            have = r;
-            buf[have] = '\0';
-            serial_write("settings: loaded (fat)\n");
-        } else {
-            serial_write("settings: no /settings.ini on fat, using defaults\n");
-        }
-    }
-    if (!have) {
-        int64_t fd = vfs_open("/settings.ini");
-        if (fd < 0) fd = vfs_open("/etc/reglages.ini");
-        if (fd < 0) {
-            serial_write("settings: no settings file\n");
-            /* apply defaults already set */
-            desktop_wall_set(setting_wall);
-            desktop_accent_set(setting_accent);
-            desktop_set_anim(setting_anim);
-            desktop_set_theme(setting_theme);
-            desktop_set_ui_scale(setting_size);
-            desktop_volume_set(setting_volume);
-            rtc_set_offset(0);
-            settings_ensure_profile(setting_name);
-            return;
-        }
-        have = 0;
+    if (!fat16_present())
+        serial_write("settings: warning: no FAT disk, using RAM store\n");
+    int64_t fd = vfs_open("/settings.ini");
+    if (fd < 0) fd = vfs_open("/etc/reglages.ini");
+    if (fd >= 0) {
         while (have < 511) {
             int64_t got = vfs_read(fd, buf + have, 511 - have);
             if (got <= 0) break;
@@ -564,6 +541,30 @@ void settings_load(void)
         }
         buf[have] = '\0';
         vfs_close(fd);
+        if (have > 0)
+            serial_write("settings: loaded\n");
+    }
+    if (have == 0 && fat_volume_count() > 0) {
+        int r = fat_read_file(0, "/settings.ini", buf, 511, (uint32_t *)&have);
+        if (r == FAT_OK && have > 0) {
+            buf[have] = '\0';
+            serial_write("settings: loaded (fat)\n");
+        } else {
+            have = 0;
+        }
+    }
+    if (have == 0) {
+        serial_write("settings: no settings file\n");
+        /* apply defaults already set */
+        desktop_wall_set(setting_wall);
+        desktop_accent_set(setting_accent);
+        desktop_set_anim(setting_anim);
+        desktop_set_theme(setting_theme);
+        desktop_set_ui_scale(setting_size);
+        desktop_volume_set(setting_volume);
+        rtc_set_offset(0);
+        settings_ensure_profile(setting_name);
+        return;
     }
 
     char *q = buf;

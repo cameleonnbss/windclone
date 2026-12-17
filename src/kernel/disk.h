@@ -1,17 +1,49 @@
-/* WindClone — persistent disk layer on top of the ATA driver.
+/* WindClone — storage manager: ATA disks, FAT volumes, drive letters and the
+ * persistent WindClone store.
 
- * Serialises the writable store (tmpfs) to a disk and restores it on boot,
- * so files, settings and the account survive a reboot when a disk is present.
+ * The manager probes all ATA slots, mounts every FAT12/16/32 partition it
+ * finds, assigns letters (C: = WindClone store, D: = first FAT volume, ...),
+ * and only writes the WindClone persistence blob to a disk that is either
+ * already formatted for it or blank. A disk holding a filesystem is never
+ * overwritten by accident.
+
  * SPDX-License-Identifier: MIT
  */
 #ifndef WINDCLONE_DISK_H
 #define WINDCLONE_DISK_H
 
 #include <stdint.h>
+#include "fat.h"
 
-void disk_init(void);   /* probe ATA, load persisted store if present */
-void disk_save(void);   /* write the current store to disk */
-int  disk_present(void);
-void disk_format(void); /* wipe and initialise a disk for WindClone */
+#define VOLUME_MAX (1 + FAT_MAX_VOLUMES)
+
+struct wc_volume_info {
+    char     letter;
+    char     label[16];
+    char     fstype[12];
+    uint64_t total_bytes;
+    uint64_t free_bytes;
+    int      kind;          /* 0 = WindClone store (C:), 1 = FAT volume */
+    int      fat_index;     /* index into fat_volume_at(), or -1 */
+    int      ata_slot;      /* ATA slot, or -1 for the RAM store */
+    uint64_t sectors;
+};
+
+void disk_init(void);        /* probe ATA + FAT volumes, load persisted store */
+void disk_save(void);        /* write the current store to the data disk */
+int  disk_present(void);     /* a WindClone data disk is selected */
+void disk_format(void);      /* initialise the selected safe data disk */
+void disk_sync_all(void);    /* flush FAT volumes and save the store */
+void disk_probe_volumes(void);
+
+int  volume_count(void);
+int  volume_get(int i, struct wc_volume_info *out);
+int  volume_by_letter(char letter, struct wc_volume_info *out);
+
+/* Syntax check for "X:" / "X:/..." paths. Returns 1 and sets letter/rest. */
+int  volume_is_drive_path(const char *path, char *letter, const char **rest);
+
+int  disk_ata_count(void);
+int  disk_data_slot(void);
 
 #endif

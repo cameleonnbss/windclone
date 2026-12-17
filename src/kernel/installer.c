@@ -173,15 +173,23 @@ void installer_draw(int W, int H) {
 
     if (screen == 1) {
         draw_centered(40, lang? "Choose a disk" : "Choisir un disque");
-        char info[80];
-        if (ata_present()) {
-            /* format "Disk 1: ATA primary, N sectors" */
-            cpy(info, lang? "Disk 1: ATA primary, " : "Disque 1 : ATA primaire, ");
-            int ii = strlen(info);
-            /* append number */
-            unsigned long long s = ata_sectors();
-            char num[24];
-            int ni = 0;
+        int shown = 0;
+        int chosen = disk_data_slot();
+        for (int slot = 0; slot < ATA_MAX_DEV; slot++) {
+            const struct ata_dev_info *di = ata_dev(slot);
+            if (!di || !di->present) continue;
+            char info[96]; int ii = 0;
+            const char *pre = lang ? "Disk " : "Disque ";
+            while (*pre) info[ii++] = *pre++;
+            info[ii++] = (char)('1' + shown);
+            info[ii++] = ' '; info[ii++] = '(';
+            const char *sn = ata_dev_slot_name(slot);
+            for (int k = 0; sn[k] && ii < 40; k++) info[ii++] = sn[k];
+            info[ii++] = ')'; info[ii++] = ' ';
+            for (int k = 0; di->model[k] && ii < 66; k++) info[ii++] = di->model[k];
+            info[ii++] = ' ';
+            unsigned long long s = di->sectors;
+            char num[24]; int ni = 0;
             if (s == 0) num[ni++] = '0';
             else {
                 char tmp[24]; int ti = 0;
@@ -189,18 +197,18 @@ void installer_draw(int W, int H) {
                 while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; }
                 while (ti > 0) num[ni++] = tmp[--ti];
             }
-            num[ni] = '\0';
-            int j = 0;
-            while (num[j]) { info[ii+j] = num[j]; j++; }
-            ii += j;
-            const char *suf = lang? " sectors" : " secteurs";
-            j = 0;
-            while (suf[j]) { info[ii+j] = suf[j]; j++; }
-            info[ii+j] = '\0';
-        } else {
-            cpy(info, lang? "No disk detected" : "Aucun disque detecte");
+            for (int k = 0; k < ni && ii < 92; k++) info[ii++] = num[k];
+            const char *suf = lang ? " sectors" : " secteurs";
+            for (int k = 0; suf[k] && ii < 95; k++) info[ii++] = suf[k];
+            info[ii] = '\0';
+            gfx_text_ui(40, 76 + shown * 22, info, C_WHITE);
+            if (slot == chosen || (chosen < 0 && shown == 0))
+                gfx_text_ui(40, 76 + shown * 22 + 10, lang ? "  <- selected" : "  <- selectionne", C_WHITE);
+            shown++;
         }
-        gfx_text_ui(40, 80, info, C_WHITE);
+        if (shown == 0) {
+            gfx_text_ui(40, 80, lang? "No disk detected" : "Aucun disque detecte", C_WHITE);
+        }
         gfx_text_ui(40, H-120, lang? "WARNING: the selected disk will be ERASED." : "ATTENTION : le disque choisi sera EFFACE.", C_RED);
         gfx_text_ui(40, H-90, lang? "Type Y to confirm and continue" : "Tapez O pour confirmer et continuer", C_WHITE);
         return;
@@ -271,7 +279,7 @@ void installer_draw(int W, int H) {
             if (idx >= 0) { tmpfs_truncate(idx); const char *k = kbd? "qwerty" : "azerty"; tmpfs_write(idx, 0, k, strlen(k)); }
             progress = 66;
         } else if (progress == 66) {
-            disk_save();
+            disk_sync_all();
             progress = 100;
         }
         int bw = W - 80;

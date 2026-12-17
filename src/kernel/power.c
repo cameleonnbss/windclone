@@ -139,7 +139,7 @@ static int acpi_init(void)
 void power_shutdown(void)
 {
     serial_write("power: shutdown requested\n");
-    disk_save();
+    disk_sync_all();
     serial_write("power: shutdown screen shown\n");
 
     if (acpi_init()) {
@@ -164,7 +164,7 @@ void power_shutdown(void)
 void power_reboot(void)
 {
     serial_write("power: reboot requested\n");
-    disk_save();
+    disk_sync_all();
     serial_write("power: reboot screen shown\n");
 
     /* Pulse the 8042 reset line. Proper hardware wants the controller's own

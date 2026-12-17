@@ -32,7 +32,9 @@
 #include "string.h"
 #include "timer.h"
 #include "version.h"
+#include "fat.h"
 #include "fat16.h"
+#include "ata.h"
 #include "disk.h"
 #include "power.h"
 #include "desktop.h"
@@ -49,6 +51,7 @@
 static char shell_cwd[SHELL_CWD_MAX];
 static char fat_cwd_path[96];
 static uint16_t fat_cwd_cluster = 0;
+static int shell_path(const char *in, char *out, int cap);
 static int  ps_mode;
 #define LINE_H     11
 #define GLYPH_W    6              /* 5 columns of font + 1 of spacing (gfx.c) */
@@ -627,7 +630,7 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
         return 1;
     }
 
-    if (fat16_present()) {
+    if (0) {
         char full[96]; int fi = 0;
         if (fat_cwd_path[0] != '\0') {
             for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
@@ -656,7 +659,14 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
     else
         flags |= WC_O_TRUNC;
 
-    int64_t fd = vfs_open_flags(path, flags);
+    char openbuf[96];
+    const char *openpath = path;
+    int cwd_drive_r = shell_cwd[0] && shell_cwd[1] == ':';
+    if (volume_is_drive_path(path, NULL, NULL) || path[0] != '/' || cwd_drive_r) {
+        if (shell_path(path, openbuf, sizeof openbuf) == 0)
+            openpath = openbuf;
+    }
+    int64_t fd = vfs_open_flags(openpath, flags);
     if (fd < 0) {
         serial_write("shell: redirect refused - cannot open '");
         serial_write(path);
@@ -683,7 +693,7 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
     serial_write("shell: redirect '");
     serial_write(tok == 2 ? ">>" : ">");
     serial_write("' -> ");
-    serial_write(path);
+    serial_write(openpath);
     serial_write(" fd ");
     serial_write_dec((uint64_t)fd);
     serial_write("\n");
@@ -2141,6 +2151,91 @@ static int dec_into(char *out, int n, unsigned long v, int cap)
     return n;
 }
 
+/* Drive-qualified FAT target helpers shared by DIR, TAB completion and the
+ * volume listing. shell_fat_target() returns 1 when path names a mounted FAT
+ * volume (C: is the RAM store and is not reported here). */
+static int shell_fat_target(const char *path, int *fi, char *rel, int relcap)
+{
+    char letter; const char *rest;
+    if (!path || !volume_is_drive_path(path, &letter, &rest)) return 0;
+    if (letter == 'C') return 0;
+    int f = fat_by_letter(letter);
+    if (f < 0) return 0;
+    while (*rest == '/' || *rest == '\\') rest++;
+    int n = 0;
+    while (rest[n] && n < relcap - 1) { rel[n] = rest[n] == '\\' ? '/' : rest[n]; n++; }
+    rel[n] = '\0';
+    if (fi) *fi = f;
+    return 1;
+}
+
+static int shell_cwd_fat(int *fi, char *rel, int relcap)
+{
+    return shell_fat_target(shell_cwd, fi, rel, relcap);
+}
+
+static void shell_fat_dir_list(const char *path)
+{
+    char rel[160]; int fi = -1;
+    if (!shell_fat_target(path, &fi, rel, sizeof rel)) {
+        put_line("CHEMIN INVALIDE.");
+        return;
+    }
+    struct fat_entry ents[64];
+    int n = fat_list_dir(fi, rel, ents, 64);
+    if (n < 0) {
+        put_line("FICHIER INTROUVABLE.");
+        serial_write("shell: dir refused - no such path ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    put_line("REPERTOIRE:");
+    unsigned long total = 0;
+    for (int i = 0; i < n; i++) {
+        char row[SHELL_COLS + 1]; int r = 0;
+        row[r++] = ' '; row[r++] = ' ';
+        int nl = 0; while (ents[i].name[nl]) nl++;
+        for (int k = 0; k < nl && r < SHELL_COLS - 12; k++) row[r++] = upper(ents[i].name[k]);
+        while (r < SHELL_COLS - 12) row[r++] = ' ';
+        if (ents[i].is_dir) {
+            const char *d = "<DIR>";
+            for (int k = 0; d[k] && r < SHELL_COLS; k++) row[r++] = d[k];
+        } else {
+            char dg[24]; int m = 0; unsigned long v = ents[i].size;
+            if (!v) dg[m++] = '0';
+            while (v) { dg[m++] = (char)('0' + v % 10); v /= 10; }
+            while (m > 0 && r < SHELL_COLS) row[r++] = dg[--m];
+        }
+        row[r] = '\0';
+        put_line(row);
+        total += ents[i].size;
+    }
+    char tot[SHELL_COLS + 1]; int r = 0;
+    const char *pre = "TOTAL: ";
+    for (int k = 0; pre[k] && r < SHELL_COLS - 1; k++) tot[r++] = pre[k];
+    char dg[24]; int m = 0; unsigned long v = (unsigned long)n;
+    if (!v) dg[m++] = '0';
+    while (v) { dg[m++] = (char)('0' + v % 10); v /= 10; }
+    while (m > 0 && r < SHELL_COLS - 1) tot[r++] = dg[--m];
+    const char *mid = " FICHIERS, ";
+    for (int k = 0; mid[k] && r < SHELL_COLS - 1; k++) tot[r++] = mid[k];
+    m = 0; v = total;
+    if (!v) dg[m++] = '0';
+    while (v) { dg[m++] = (char)('0' + v % 10); v /= 10; }
+    while (m > 0 && r < SHELL_COLS - 1) tot[r++] = dg[--m];
+    tot[r] = '\0';
+    put_line(tot);
+    serial_write("shell: dir ");
+    serial_write(path);
+    serial_write(" shows ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" entries, ");
+    serial_write_dec((uint64_t)total);
+    serial_write(" bytes\n");
+}
+
 /* DIR with a path lists that directory's direct children, the way cmd does;
  * bare DIR keeps the historical whole-store listing the smoke tests already
  * count. A path that names a file lists just that file. */
@@ -2151,6 +2246,13 @@ static void cmd_dir_one(const char *arg)
         put_line("CHEMIN INVALIDE.");
         serial_write("shell: dir refused - bad path\n");
         return;
+    }
+    {
+        int fdi = -1; char frel[160];
+        if (shell_fat_target(path, &fdi, frel, sizeof frel)) {
+            shell_fat_dir_list(path);
+            return;
+        }
     }
 
     if (!shell_is_dir(path) && !vfs_exists(path)) {
@@ -2275,7 +2377,7 @@ static void cmd_dir_one(const char *arg)
 
 static void cmd_dir(int argc, const char *const *argv)
 {
-    if (fat16_present()) {
+    if (0) {
         if (argc >= 2) {
             char full[96]; int fi = 0;
             if (fat_cwd_path[0] != '\0') {
@@ -2368,7 +2470,7 @@ static void cmd_del(int argc, const char *const *argv)
         put_line("USAGE: DEL <CHEMIN>");
         return;
     }
-    if (fat16_present()) {
+    if (0) {
         char full[96]; int fi = 0;
         if (fat_cwd_path[0] != '\0') {
             for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
@@ -2391,7 +2493,8 @@ static void cmd_del(int argc, const char *const *argv)
 
     char resolved[96];
     const char *path = argv[1];
-    if (path[0] != '/' && !(path[0] == 'C' && path[1] == ':') &&
+    int cwd_drive_d = shell_cwd[0] && shell_cwd[1] == ':';
+    if ((path[0] != '/' || cwd_drive_d) && !(path[0] == 'C' && path[1] == ':') &&
         shell_path(path, resolved, sizeof resolved) == 0)
         path = resolved;
 
@@ -2431,9 +2534,10 @@ static void cmd_ren(int argc, const char *const *argv)
 
     char from[96], to[96];
     const char *a = argv[1], *b = argv[2];
-    if (a[0] != '/' && shell_path(a, from, sizeof from) == 0)
+    int cwd_drive_rn = shell_cwd[0] && shell_cwd[1] == ':';
+    if ((a[0] != '/' || cwd_drive_rn) && shell_path(a, from, sizeof from) == 0)
         a = from;
-    if (b[0] != '/' && shell_path(b, to, sizeof to) == 0)
+    if ((b[0] != '/' || cwd_drive_rn) && shell_path(b, to, sizeof to) == 0)
         b = to;
 
     int64_t r = vfs_rename(a, b);
@@ -2490,9 +2594,10 @@ static void cmd_move(int argc, const char *const *argv)
     const char *from = argv[a];
     const char *to   = argv[a + 1];
     char from_buf[96], to_buf[96];
-    if (from[0] != '/' && shell_path(from, from_buf, sizeof from_buf) == 0)
+    int cwd_drive_mv = shell_cwd[0] && shell_cwd[1] == ':';
+    if ((from[0] != '/' || cwd_drive_mv) && shell_path(from, from_buf, sizeof from_buf) == 0)
         from = from_buf;
-    if (to[0] != '/' && shell_path(to, to_buf, sizeof to_buf) == 0)
+    if ((to[0] != '/' || cwd_drive_mv) && shell_path(to, to_buf, sizeof to_buf) == 0)
         to = to_buf;
 
     int64_t r = vfs_rename(from, to);
@@ -2553,6 +2658,55 @@ static void cmd_ipconfig(int argc, const char *const *argv);
 static void cmd_ping(int argc, const char *const *argv);
 static void cmd_dns(int argc, const char *const *argv);
 static int  do_setlocal(const char *work, const char *who);
+static void cmd_volumes(void)
+{
+    int n = volume_count();
+    put_line("LECTEURS:");
+    for (int i = 0; i < n; i++) {
+        struct wc_volume_info v;
+        if (volume_get(i, &v) != 0) continue;
+        char row[SHELL_COLS + 1]; int r = 0;
+        row[r++] = v.letter; row[r++] = ':'; row[r++] = ' ';
+        for (int k = 0; v.label[k] && r < 18; k++) row[r++] = v.label[k];
+        while (r < 18) row[r++] = ' ';
+        for (int k = 0; v.fstype[k] && r < 27; k++) row[r++] = v.fstype[k];
+        while (r < 27) row[r++] = ' ';
+        char dg[24]; int m = 0; uint64_t val = v.total_bytes;
+        if (!val) dg[m++] = '0';
+        while (val) { dg[m++] = (char)('0' + val % 10); val /= 10; }
+        while (m > 0 && r < SHELL_COLS - 1) row[r++] = dg[--m];
+        row[r] = '\0';
+        put_line(row);
+        serial_write("shell: volume ");
+        char l[3]; l[0] = v.letter; l[1] = ':'; l[2] = '\0';
+        serial_write(l);
+        serial_write(" "); serial_write(v.fstype);
+        serial_write(" \""); serial_write(v.label); serial_write("\" total=");
+        serial_write_dec(v.total_bytes);
+        serial_write(" free="); serial_write_dec(v.free_bytes);
+        serial_write(" ata="); serial_write_signed((int)v.ata_slot);
+        serial_write("\n");
+    }
+    put_line("DISQUES ATA:");
+    for (int s = 0; s < ATA_MAX_DEV; s++) {
+        const struct ata_dev_info *di = ata_dev(s);
+        if (!di || !di->present) continue;
+        char row[SHELL_COLS + 1]; int r = 0;
+        const char *sn = ata_dev_slot_name(s);
+        for (int k = 0; sn[k] && r < 22; k++) row[r++] = sn[k];
+        while (r < 22) row[r++] = ' ';
+        for (int k = 0; di->model[k] && r < SHELL_COLS - 1; k++) row[r++] = di->model[k];
+        row[r] = '\0';
+        put_line(row);
+        serial_write("shell: ata "); serial_write_dec((uint64_t)s);
+        serial_write(" "); serial_write(sn);
+        serial_write(" model="); serial_write(di->model);
+        serial_write(" sectors="); serial_write_dec(di->sectors);
+        serial_write(" lba48="); serial_write(di->lba48 ? "1" : "0");
+        serial_write("\n");
+    }
+}
+
 static int  do_endlocal(const char *work, const char *who);
 static void cmd_powershell_raw(const char *rest);
 static int  shell_path(const char *in, char *out, int cap);
@@ -2657,6 +2811,9 @@ static void run_line(char *line, int len, const char *origin)
         cmd_pemap(argc, argv);
     else if (ci_equal(argv[0], "perun"))
         cmd_perun(argc, argv);
+    else if (ci_equal(argv[0], "volumes") || ci_equal(argv[0], "disks")) {
+        cmd_volumes();
+    }
     else if (ci_equal(argv[0], "disk")) {
         if (disk_present()) put_line("disk: present");
         else put_line("disk: absent");
@@ -3388,7 +3545,8 @@ static int do_type(const char *line)
     }
     char resolved[96];
     const char *path = arg;
-    if (arg[0] != '/' && !(arg[0] == 'C' && arg[1] == ':') &&
+    int cwd_drive_t = shell_cwd[0] && shell_cwd[1] == ':';
+    if ((arg[0] != '/' || cwd_drive_t) && !(arg[0] == 'C' && arg[1] == ':') &&
         shell_path(arg, resolved, sizeof resolved) == 0)
         path = resolved;
 
@@ -3480,19 +3638,35 @@ static int shell_path(const char *in, char *out, int cap)
 {
     char joined[192];
     int j = 0;
-
     if (in == NULL)
         in = "";
-    if ((in[0] == 'C' || in[0] == 'c') && in[1] == ':')
-        in += 2;
+    char cwd_drive = (shell_cwd[0] && shell_cwd[1] == ':') ? shell_cwd[0] : 0;
 
-    if (in[0] == '/' || in[0] == '\\') {
-        while (*in == '/' || *in == '\\')
-            in++;
+    int has_drive_in = 0;
+    char in_drive = 0;
+    if (((in[0] >= 'A' && in[0] <= 'Z') || (in[0] >= 'a' && in[0] <= 'z')) && in[1] == ':') {
+        in_drive = in[0];
+        if (in_drive >= 'a' && in_drive <= 'z') in_drive = (char)(in_drive - 32);
+        has_drive_in = 1;
+    }
+
+    if (has_drive_in) {
+        if (in_drive != 'C') {
+            joined[j++] = in_drive;
+            joined[j++] = ':';
+            if (in[2] != '/' && in[2] != '\\' && in[2] != '\0')
+                joined[j++] = '/';
+        }
+        in += 2;
+    } else if (in[0] == '/' || in[0] == '\\') {
+        if (cwd_drive) {
+            joined[j++] = cwd_drive;
+            joined[j++] = ':';
+        }
     } else {
         for (int i = 0; shell_cwd[i] != '\0' && j < (int)sizeof joined - 2; i++)
             joined[j++] = shell_cwd[i];
-        if (j > 0 && joined[j - 1] != '/')
+        if (j > 0 && joined[j - 1] != '/' && joined[j - 1] != ':')
             joined[j++] = '/';
     }
 
@@ -3500,7 +3674,20 @@ static int shell_path(const char *in, char *out, int cap)
         joined[j++] = in[i] == '\\' ? '/' : in[i];
     joined[j] = '\0';
 
-    int o = 0, i = 0;
+    int o = 0, i = 0, base = 0, have_drive = 0;
+    if (joined[0] && joined[1] == ':') {
+        char dl = joined[0];
+        if (dl >= 'a' && dl <= 'z') dl = (char)(dl - 32);
+        if (dl != 'C') {
+            if (cap < 4) return -1;
+            out[o++] = dl;
+            out[o++] = ':';
+            out[o++] = '/';
+            have_drive = 1;
+            base = 3;
+        }
+        i = 2;
+    }
     while (i < j) {
         while (i < j && joined[i] == '/')
             i++;
@@ -3513,14 +3700,23 @@ static int shell_path(const char *in, char *out, int cap)
         if (len == 1 && joined[start] == '.')
             continue;
         if (len == 2 && joined[start] == '.' && joined[start + 1] == '.') {
-            while (o > 0 && out[o - 1] != '/')
+            while (o > base && out[o - 1] != '/')
                 o--;
-            if (o > 0)
+            if (o > base)
                 o--;
             continue;
         }
-        if (o > 0)
-            out[o++] = '/';
+        if (o > base) {
+            if (out[o - 1] != '/') {
+                if (o + 1 >= cap) return -1;
+                out[o++] = '/';
+            }
+        } else if (!have_drive) {
+            if (o > 0 && out[o - 1] != '/') {
+                if (o + 1 >= cap) return -1;
+                out[o++] = '/';
+            }
+        }
         if (o + len >= cap)
             return -1;
         for (int k = 0; k < len; k++)
@@ -3555,11 +3751,26 @@ static int shell_is_dir(const char *path)
 static void shell_cwd_text(char *out, int cap)
 {
     int n = 0;
-    const char *pre = "C:\\";
-    for (; *pre != '\0' && n < cap - 1; pre++)
-        out[n++] = *pre;
-    for (int i = 0; shell_cwd[i] != '\0' && n < cap - 1; i++)
-        out[n++] = shell_cwd[i] == '/' ? '\\' : shell_cwd[i];
+    int i = 0;
+    if (shell_cwd[0] && shell_cwd[1] == ':') {
+        if (n < cap - 1) out[n++] = shell_cwd[0];
+        if (n < cap - 1) out[n++] = ':';
+        i = 2;
+    } else {
+        if (n < cap - 1) out[n++] = 'C';
+        if (n < cap - 1) out[n++] = ':';
+    }
+    if (n < cap - 1) out[n++] = '\\';
+    while (shell_cwd[i] == '/' || shell_cwd[i] == '\\')
+        i++;
+    for (; shell_cwd[i] != '\0' && n < cap - 1; i++) {
+        if (shell_cwd[i] == '/' || shell_cwd[i] == '\\') {
+            if (n > 0 && out[n - 1] != '\\' && n < cap - 1)
+                out[n++] = '\\';
+        } else {
+            out[n++] = shell_cwd[i];
+        }
+    }
     out[n] = '\0';
 }
 
@@ -3581,7 +3792,7 @@ static void shell_prompt_text(char *out, int cap)
 
 static void cmd_cd(int argc, const char *const *argv)
 {
-    if (fat16_present()) {
+    if (0) {
         const char *arg = argc >= 2 ? argv[1] : NULL;
         if (!arg) {
             /* print current */
@@ -3681,7 +3892,7 @@ static void cmd_md(int argc, const char *const *argv)
         put_line("USAGE: MD <DOSSIER>");
         return;
     }
-    if (fat16_present()) {
+    if (0) {
         char full[96]; int fi = 0;
         if (fat_cwd_path[0] != '\0') {
             for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
@@ -3732,7 +3943,7 @@ static void cmd_type(int argc, const char *const *argv)
         put_line("USAGE: TYPE <FICHIER>");
         return;
     }
-    if (fat16_present()) {
+    if (0) {
         char full[96]; int fi = 0;
         if (fat_cwd_path[0] != '\0') {
             for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
@@ -3897,7 +4108,7 @@ cmd_copy(int argc, const char *const *argv)
         put_line("USAGE: COPY <SOURCE> <DESTINATION>");
         return;
     }
-    if (fat16_present()) {
+    if (0) {
         const char *fa = argv[a], *ta = argv[a + 1];
         char from[96], to[96];
         int fi = 0;
@@ -3927,9 +4138,10 @@ cmd_copy(int argc, const char *const *argv)
 
     char from[96], to[96];
     const char *fa = argv[a], *ta = argv[a + 1];
-    if (fa[0] != '/' && shell_path(fa, from, sizeof from) == 0)
+    int cwd_drive_c = shell_cwd[0] && shell_cwd[1] == ':';
+    if ((fa[0] != '/' || cwd_drive_c) && shell_path(fa, from, sizeof from) == 0)
         fa = from;
-    if (ta[0] != '/' && shell_path(ta, to, sizeof to) == 0)
+    if ((ta[0] != '/' || cwd_drive_c) && shell_path(ta, to, sizeof to) == 0)
         ta = to;
     int nf = 0, nt = 0;
     while (fa[nf] != '\0' && nf < (int)sizeof from - 1)
@@ -7724,19 +7936,23 @@ void shell_key(int c)
                     ncand++;
                 }
             }
-        } else if (fat16_present()) {
-            char names[64][64];
-            int n = fat16_list_names(fat_cwd_cluster, names, 64);
-            for (int i = 0; i < n && ncand < 64; i++) {
-                int ok = 1;
-                for (int k = 0; prefix[k]; k++) {
-                    if (names[i][k] != prefix[k]) { ok = 0; break; }
-                }
-                if (ok) {
-                    int j = 0;
-                    while (names[i][j] && j < 63) { cands[ncand][j] = names[i][j]; j++; }
-                    cands[ncand][j] = '\0';
-                    ncand++;
+        } else {
+            int ffi = -1; char frel[160];
+            if (shell_cwd_fat(&ffi, frel, sizeof frel)) {
+                struct fat_entry ents[64];
+                int n = fat_list_dir(ffi, frel, ents, 64);
+                if (n < 0) n = 0;
+                for (int i = 0; i < n && ncand < 64; i++) {
+                    int ok = 1;
+                    for (int k = 0; prefix[k]; k++) {
+                        if (ents[i].name[k] != prefix[k]) { ok = 0; break; }
+                    }
+                    if (ok && ents[i].name[0]) {
+                        int j = 0;
+                        while (ents[i].name[j] && j < 63) { cands[ncand][j] = ents[i].name[j]; j++; }
+                        cands[ncand][j] = '\0';
+                        ncand++;
+                    }
                 }
             }
         }
@@ -7758,19 +7974,12 @@ void shell_key(int c)
                 add++;
             }
             input[input_len] = '\0';
-            /* add separator if directory (FAT) */
-            if (fat16_present() && !at_start) {
-                char full[96]; int fi = 0;
-                if (fat_cwd_path[0] != '\0') {
-                    for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
-                    if (fi < 90) full[fi++] = '/';
-                }
-                for (int i = 0; cands[0][i] && fi < 94; i++) full[fi++] = cands[0][i];
-                full[fi] = '\0';
-                uint16_t cl;
-                if (fat16_resolve_dir(full, &cl) == 0) {
+            /* add separator if the completed name is a directory */
+            if (!at_start) {
+                char full[160];
+                if (shell_path(cands[0], full, sizeof full) == 0 && vfs_isdir(full) == 1) {
                     if (input_len < SHELL_COLS - 1) {
-                        for (int i = input_len; i > input_pos; i++) input[i] = input[i - 1];
+                        for (int i = input_len; i > input_pos; i--) input[i] = input[i - 1];
                         input[input_pos] = '/';
                         input_len++; input_pos++;
                         input[input_len] = '\0';

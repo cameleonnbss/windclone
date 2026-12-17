@@ -1,11 +1,10 @@
-/* WindClone — ATA (IDE) PIO driver, primary channel, master device.
+/* WindClone — ATA (IDE) PIO driver: both channels, master and slave.
 
- * This is the smallest honest disk driver: programmed I/O, 28-bit LBA,
- * 512-byte sectors. It exists so the writable store can stop being the only
- * place a byte survives a reboot. It is not AHCI, not DMA, not NCQ, and it
- * does not pretend to be: one channel, one device, polling. A real driver
- * stack (PCI AHCI, NVMe) is a later phase.
- *
+ * Programmed I/O, 28-bit and 48-bit LBA, 512-byte sectors, polling with
+ * timeouts. Slots are fixed: 0 primary master, 1 primary slave, 2 secondary
+ * master, 3 secondary slave. Each device is probed independently so a disk
+ * that does not answer never hides the one beside it.
+
  * SPDX-License-Identifier: MIT
  */
 #ifndef WINDCLONE_ATA_H
@@ -13,20 +12,39 @@
 
 #include <stdint.h>
 
-/* 0 when no disk answered IDENTIFY on the primary master; 1 otherwise. */
-int ata_present(void);
+#define ATA_MAX_DEV 4
 
-/* Total 512-byte sectors the device reports (0 if absent). */
-uint64_t ata_sectors(void);
+struct ata_dev_info {
+    int      present;
+    int      channel;       /* 0 primary, 1 secondary */
+    int      slave;         /* 0 master, 1 slave */
+    int      lba48;
+    uint64_t sectors;       /* 512-byte sectors */
+    char     model[41];
+};
 
-/* Read `count` sectors starting at LBA `lba` into `buf` (must hold
- * count*512 bytes). Returns 0 on success, -1 on error. */
-int ata_read(uint64_t lba, uint32_t count, void *buf);
-
-/* Write `count` sectors. Returns 0 on success. */
-int ata_write(uint64_t lba, uint32_t count, const void *buf);
-
-/* Probe the device. Call once during boot, before any read/write. */
+/* Probe all four slots. Call once during boot. */
 void ata_init(void);
+
+/* Fixed slot 0..3 (primary master, primary slave, secondary master,
+ * secondary slave). */
+int ata_dev_present(int slot);
+const struct ata_dev_info *ata_dev(int slot);
+uint64_t ata_dev_sectors(int slot);
+const char *ata_dev_slot_name(int slot);
+
+/* Number of answering ATA (non-ATAPI) disks, and the first present slot. */
+int ata_disk_count(void);
+int ata_first_slot(void);
+
+int ata_dev_read(int slot, uint64_t lba, uint32_t count, void *buf);
+int ata_dev_write(int slot, uint64_t lba, uint32_t count, const void *buf);
+int ata_dev_flush(int slot);
+
+/* Compatibility single-disk helpers (first present ATA disk). */
+int ata_present(void);
+uint64_t ata_sectors(void);
+int ata_read(uint64_t lba, uint32_t count, void *buf);
+int ata_write(uint64_t lba, uint32_t count, const void *buf);
 
 #endif

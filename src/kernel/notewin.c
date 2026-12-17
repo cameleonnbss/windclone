@@ -6,6 +6,8 @@
 #include "serial.h"
 #include "string.h"
 #include "vfs.h"
+#include "disk.h"
+#include "fat.h"
 #include "timer.h"
 
 #define BUF_MAX 4096
@@ -142,35 +144,99 @@ static void move_home(void){ while(caret>0 && buf[caret-1]!='\n') caret--; }
 static void move_end(void){ while(caret<buf_len && buf[caret]!='\n') caret++; }
 
 /* file dialog */
+static void dlg_add_entry(const char *name, const char *full, int isdir){
+    if(dlg_count>=16) return;
+    int j=0; while(name[j] && j<63){ dlg_entry_name[dlg_count][j]=name[j]; j++; }
+    dlg_entry_name[dlg_count][j]='\0';
+    j=0; while(full[j] && j<127){ dlg_entry_full[dlg_count][j]=full[j]; j++; }
+    dlg_entry_full[dlg_count][j]='\0';
+    dlg_entry_dir[dlg_count]=isdir;
+    dlg_count++;
+}
+
+static void dlg_join(char *out, int cap, const char *dir, const char *name){
+    int n=0;
+    for(int i=0; dir[i] && n<cap-1; i++) out[n++]=dir[i];
+    if(n>0 && out[n-1]!='/' && out[n-1]!=':' && n<cap-1) out[n++]='/';
+    if(n>0 && out[n-1]==':' && n<cap-1) out[n++]='/'; // "D:" + name -> "D:/name"
+    for(int i=0; name[i] && n<cap-1; i++) out[n++]=name[i];
+    out[n]='\0';
+}
+
 static void dlg_refresh(void){
     dlg_count=0;
     for(int i=0;i<16;i++){ dlg_entry_name[i][0]='\0'; dlg_entry_full[i][0]='\0'; dlg_entry_dir[i]=0; }
     int plen=0; while(dlg_dir[plen]) plen++;
-    /* strip trailing slash */
+    /* strip trailing slash, except a root slash */
     while(plen>1 && dlg_dir[plen-1]=='/'){ dlg_dir[--plen]='\0'; }
-    char prefix[160]; int pi=0;
-    for(int i=0;dlg_dir[i]&&pi<158;i++) prefix[pi++]=dlg_dir[i];
-    prefix[pi++]='/'; prefix[pi]='\0';
-    int plenp=pi;
-    struct wc_dirent de;
-    for(uint64_t i=0; vfs_dirent(i,&de)==0 && dlg_count<16; i++){
-        if(de.namelen <= (uint64_t)plenp) continue;
-        /* prefix check */
-        int ok=1;
-        for(int j=0;j<plenp;j++) if(de.name[j]!=prefix[j]){ok=0;break;}
-        if(!ok) continue;
-        const char *rest = de.name + plenp;
-        int nested=0;
-        for(const char *p=rest; *p; p++) if(*p=='/'){nested=1;break;}
-        if(nested) continue;
-        if(*rest=='\0') continue;
-        /* copy name */
-        int j=0; while(rest[j]&&j<63){ dlg_entry_name[dlg_count][j]=rest[j]; j++; }
-        dlg_entry_name[dlg_count][j]='\0';
-        j=0; while(de.name[j]&&j<127){ dlg_entry_full[dlg_count][j]=de.name[j]; j++; }
-        dlg_entry_full[dlg_count][j]='\0';
-        dlg_entry_dir[dlg_count] = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
-        dlg_count++;
+
+    char letter; const char *rest;
+    int fat_fi = -1;
+    if(volume_is_drive_path(dlg_dir, &letter, &rest) && letter != 'C'){
+        fat_fi = fat_by_letter(letter);
+    }
+    if(fat_fi >= 0){
+        char rel[160]; int rl=0;
+        while(*rest=='/' || *rest=='\\') rest++;
+        while(*rest && rl<159){ rel[rl++]=(*rest=='\\')?'/':*rest; rest++; }
+        rel[rl]='\0';
+        /* parent entry */
+        char parent[128];
+        if(rel[0]){
+            int cut=-1; for(int i=0; rel[i]; i++) if(rel[i]=='/') cut=i;
+            parent[0]=letter; parent[1]=':'; parent[2]='\0';
+            if(cut>0){ parent[2]='/'; int o=3; for(int i=0;i<cut && o<126;i++) parent[o++]=rel[i]; parent[o]='\0'; }
+        } else {
+            parent[0]='/'; parent[1]='\0';
+        }
+        dlg_add_entry("..", parent, 1);
+        struct fat_entry ents[16];
+        int fn = fat_list_dir(fat_fi, rel, ents, 16);
+        for(int i=0; i<fn && dlg_count<16; i++){
+            char full[128];
+            int o=0; full[o++]=letter; full[o++]=':';
+            if(rel[0]){ full[o++]='/'; for(int k=0; rel[k] && o<100; k++) full[o++]=rel[k]; }
+            full[o++]='/'; // we place slash before name below
+            /* rebuild cleanly: drive: + /rel + /name */
+            o=2;
+            if(rel[0]){ full[o++]='/'; for(int k=0; rel[k] && o<110; k++) full[o++]=rel[k]; }
+            full[o++]='/'; for(int k=0; ents[i].name[k] && o<126; k++) full[o++]=ents[i].name[k];
+            full[o]='\0';
+            dlg_add_entry(ents[i].name, full, ents[i].is_dir);
+        }
+    } else {
+        char prefix[160]; int pi=0;
+        for(int i=0;dlg_dir[i]&&pi<158;i++) prefix[pi++]=dlg_dir[i];
+        prefix[pi++]='/'; prefix[pi]='\0';
+        int plenp=pi;
+        struct wc_dirent de;
+        for(uint64_t i=0; vfs_dirent(i,&de)==0 && dlg_count<16; i++){
+            if(de.namelen <= (uint64_t)plenp) continue;
+            int ok=1;
+            for(int j=0;j<plenp;j++) if(de.name[j]!=prefix[j]){ok=0;break;}
+            if(!ok) continue;
+            const char *r = de.name + plenp;
+            int nested=0;
+            for(const char *p=r; *p; p++) if(*p=='/'){nested=1;break;}
+            if(nested) continue;
+            if(*r=='\0') continue;
+            dlg_add_entry(r, de.name, (de.flags & WC_ENTRY_DIR) ? 1 : 0);
+        }
+        if(dlg_dir[0]=='\0' || (dlg_dir[0]=='/' && dlg_dir[1]=='\0')) dlg_count=0;
+    }
+
+    /* Mounted drives/volumes are always reachable from the dialog. */
+    int nv = volume_count();
+    for(int i=0; i<nv && dlg_count<16; i++){
+        struct wc_volume_info v;
+        if(volume_get(i,&v)!=0) continue;
+        char name[64]; int n=0;
+        name[n++]=v.letter; name[n++]=':'; name[n++]=' ';
+        for(int k=0; v.label[k] && n<24; k++) name[n++]=v.label[k];
+        if(v.fstype[0]){ name[n++]=' '; for(int k=0; v.fstype[k] && n<62; k++) name[n++]=v.fstype[k]; }
+        name[n]='\0';
+        char full[8]; full[0]=v.letter; full[1]=':'; full[2]=(v.kind==0)?'/':'\0'; full[3]='\0';
+        dlg_add_entry(name, full, 1);
     }
 }
 
@@ -318,12 +384,21 @@ void notewin_key(int ch){
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
         if(ch==27){ dlg=DLG_NONE; return; }
-        if(ch=='\n'){
-            /* use dlg_path */
-            if(dlg_path[0]!='\0'){
-                if(dlg==DLG_OPEN) do_open_path(dlg_path);
-                else { set_filename(dlg_path); do_save(); }
+        if(ch=='\n' || (ch==19 && dlg==DLG_SAVEAS)){
+            if(dlg_path[0]=='\0'){ if(ch==19) return; dlg=DLG_NONE; return; }
+            char target[128];
+            int absolute = (dlg_path[0]=='/' || dlg_path[0]=='\\' || dlg_path[1]==':');
+            if(absolute){ int i=0; while(dlg_path[i] && i<127){ target[i]=dlg_path[i]; i++; } target[i]='\0'; }
+            else dlg_join(target, (int)sizeof target, dlg_dir, dlg_path);
+            if((target[0]=='C' || target[0]=='c') && target[1]==':'){
+                dlg_dir[0]='/'; dlg_dir[1]='\0'; dlg_path[0]='\0'; dlg_len=0; dlg_refresh(); return;
             }
+            if(vfs_isdir(target)==1){
+                int i=0; while(target[i] && i<127){ dlg_dir[i]=target[i]; i++; } dlg_dir[i]='\0';
+                dlg_path[0]='\0'; dlg_len=0; dlg_refresh(); return;
+            }
+            if(dlg==DLG_OPEN) do_open_path(target);
+            else { set_filename(target); do_save(); }
             dlg=DLG_NONE;
             return;
         }
@@ -402,8 +477,10 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
                 /* build full path */
                 int j=0; while(dlg_entry_full[i][j]&&j<127){dlg_path[j]=dlg_entry_full[i][j];j++;} dlg_path[j]='\0'; dlg_len=j;
                 if(dlg_entry_dir[i]){
-                    /* enter folder */
-                    { int _k=0; while(dlg_entry_full[i][_k] && _k<127){ dlg_dir[_k]=dlg_entry_full[i][_k]; _k++; } dlg_dir[_k]='\0'; }
+                    /* enter folder or drive/volume */
+                    const char *t = dlg_entry_full[i];
+                    if((t[0]=='C' || t[0]=='c') && t[1]==':'){ dlg_dir[0]='/'; dlg_dir[1]='\0'; }
+                    else { int _k=0; while(t[_k] && _k<127){ dlg_dir[_k]=t[_k]; _k++; } dlg_dir[_k]='\0'; }
                     dlg_path[0]='\0'; dlg_len=0;
                     dlg_refresh();
                 }
@@ -504,6 +581,7 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_fill(dx,dy,dw,dh,gfx_rgb(0xEE,0xEE,0xEE));
         gfx_frame(dx,dy,dw,dh,gfx_rgb(0,0,0));
         gfx_text_ui(dx+8,dy+8, dlg==DLG_OPEN?"Ouvrir":"Enregistrer sous", gfx_rgb(0,0,0));
+        gfx_text_ui(dx+120,dy+8,dlg_dir,gfx_rgb(0x55,0x55,0x55));
         /* path field */
         gfx_fill(dx+8,dy+30,dw-16,20,gfx_rgb(0xFF,0xFF,0xFF));
         gfx_frame(dx+8,dy+30,dw-16,20,gfx_rgb(0,0,0));

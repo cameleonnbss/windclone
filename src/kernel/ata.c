@@ -2,171 +2,423 @@
 #include "ata.h"
 #include "serial.h"
 #include "io.h"
+#include "string.h"
 
-/* Primary ATA channel ports. */
-#define ATA_DATA     0x1F0
-#define ATA_ERROR    0x1F1
-#define ATA_SECCNT   0x1F2
-#define ATA_LBA0     0x1F3
-#define ATA_LBA1     0x1F4
-#define ATA_LBA2     0x1F5
-#define ATA_DRIVE    0x1F6
-#define ATA_STATUS   0x1F7
-#define ATA_COMMAND  0x1F7
-#define ATA_ALTSTATUS 0x3F6
+#define ATA_REG_DATA      0
+#define ATA_REG_ERROR     1
+#define ATA_REG_SECCNT    2
+#define ATA_REG_LBA0      3
+#define ATA_REG_LBA1      4
+#define ATA_REG_LBA2      5
+#define ATA_REG_DRIVE     6
+#define ATA_REG_STATUS    7
+#define ATA_REG_COMMAND   7
+#define ATA_REG_ALTSTATUS 0
 
 #define ATA_SR_BSY   0x80
 #define ATA_SR_DRDY  0x40
+#define ATA_SR_DF    0x20
 #define ATA_SR_DRQ   0x08
 #define ATA_SR_ERR   0x01
 
-#define ATA_CMD_IDENTIFY  0xEC
-#define ATA_CMD_READ      0x20
-#define ATA_CMD_WRITE     0x30
-#define ATA_CMD_FLUSH     0xE7
+#define ATA_CMD_READ        0x20
+#define ATA_CMD_WRITE       0x30
+#define ATA_CMD_READ_EXT    0x24
+#define ATA_CMD_WRITE_EXT   0x34
+#define ATA_CMD_FLUSH       0xE7
+#define ATA_CMD_FLUSH_EXT   0xEA
+#define ATA_CMD_IDENTIFY    0xEC
 
-static int ata_ok = 0;
-static uint64_t ata_total = 0;
+struct ata_slot {
+    uint16_t io;
+    uint16_t ctrl;
+    int channel;
+    int slave;
+    struct ata_dev_info info;
+};
+static struct ata_slot slots[ATA_MAX_DEV];
 
-static void ata_wait_bsy(void)
+static const uint16_t chan_io[2]   = { 0x1F0, 0x170 };
+static const uint16_t chan_ctrl[2] = { 0x3F6, 0x376 };
+
+static void ata_delay(const struct ata_slot *d)
 {
-    for (int i = 0; i < 100000; i++) {
-        if (!(inb(ATA_STATUS) & ATA_SR_BSY))
-            return;
-    }
+    /* Four alternate-status reads on the control port = about 400 ns.
+     * Never read the data port here: it would consume IDENTIFY/sector data. */
+    (void)inb(d->ctrl + ATA_REG_ALTSTATUS);
+    (void)inb(d->ctrl + ATA_REG_ALTSTATUS);
+    (void)inb(d->ctrl + ATA_REG_ALTSTATUS);
+    (void)inb(d->ctrl + ATA_REG_ALTSTATUS);
 }
 
-static void ata_wait_drq(void)
+static int ata_wait_not_busy(const struct ata_slot *d, uint8_t *status_out)
 {
-    for (int i = 0; i < 100000; i++) {
-        uint8_t s = inb(ATA_STATUS);
-        if (s & ATA_SR_ERR) return;
-        if (s & ATA_SR_DRQ) return;
+    for (int i = 0; i < 2000000; i++) {
+        uint8_t s = inb(d->io + ATA_REG_STATUS);
+        if (s == 0xFF)
+            return -1;              /* floating bus: no controller/device */
+        if (!(s & ATA_SR_BSY)) {
+            if (status_out)
+                *status_out = s;
+            return 0;
+        }
     }
+    return -1;
 }
 
-/* Need inb/outb helpers. Check if io.h exists. */
-#ifndef inb
-/* fallback declarations if no io.h */
-#endif
-
-void ata_init(void)
+static int ata_wait_drq(const struct ata_slot *d, uint8_t *status_out)
 {
-    ata_ok = 0;
-    ata_total = 0;
-
-    /* Select master device. */
-    outb(ATA_DRIVE, 0xA0);
-    /* 400ns delay. */
-    for (int i = 0; i < 4; i++) inb(ATA_ALTSTATUS);
-
-    /* IDENTIFY */
-    outb(ATA_SECCNT, 0);
-    outb(ATA_LBA0, 0);
-    outb(ATA_LBA1, 0);
-    outb(ATA_LBA2, 0);
-    outb(ATA_COMMAND, ATA_CMD_IDENTIFY);
-
-    uint8_t st = inb(ATA_STATUS);
-    if (st == 0) {
-        serial_write("[disk] no ata device on primary master\n");
-        return; /* no device */
+    for (int i = 0; i < 2000000; i++) {
+        uint8_t s = inb(d->io + ATA_REG_STATUS);
+        if (s & (ATA_SR_ERR | ATA_SR_DF)) {
+            if (status_out)
+                *status_out = s;
+            return -1;
+        }
+        if (!(s & ATA_SR_BSY) && (s & ATA_SR_DRQ)) {
+            if (status_out)
+                *status_out = s;
+            return 0;
+        }
     }
-    ata_wait_bsy();
-    /* Check for ATAPI (non-ATA): if LBA1/LBA2 != 0, it's ATAPI. */
-    if (inb(ATA_LBA1) != 0 || inb(ATA_LBA2) != 0) {
-        serial_write("[disk] atapi device, not supported\n");
-        return;
+    return -1;
+}
+
+static void ata_select(struct ata_slot *d, uint64_t lba, int lba48)
+{
+    uint8_t head;
+    if (lba48)
+        head = 0x40 | (uint8_t)(d->slave << 4);
+    else
+        head = 0xE0 | (uint8_t)(d->slave << 4) | (uint8_t)((lba >> 24) & 0x0F);
+    outb(d->io + ATA_REG_DRIVE, head);
+    ata_delay(d);
+}
+
+static void ata_print_u64(uint64_t v)
+{
+    char buf[24];
+    int n = 0;
+    if (v == 0)
+        buf[n++] = '0';
+    else {
+        char t[24];
+        int ti = 0;
+        while (v > 0) { t[ti++] = (char)('0' + (v % 10)); v /= 10; }
+        while (ti > 0) buf[n++] = t[--ti];
     }
-    ata_wait_drq();
-    if (inb(ATA_STATUS) & ATA_SR_ERR) {
-        serial_write("[disk] identify error\n");
-        return;
+    buf[n] = '\0';
+    serial_write(buf);
+}
+
+static int ata_identify(struct ata_slot *d)
+{
+    memset(&d->info, 0, sizeof d->info);
+    d->info.channel = d->channel;
+    d->info.slave = d->slave;
+
+    /* nIEN: disable IDE interrupts; this driver polls. */
+    outb(d->ctrl, 0x02);
+    ata_select(d, 0, 0);
+
+    outb(d->io + ATA_REG_SECCNT, 0);
+    outb(d->io + ATA_REG_LBA0, 0);
+    outb(d->io + ATA_REG_LBA1, 0);
+    outb(d->io + ATA_REG_LBA2, 0);
+    outb(d->io + ATA_REG_COMMAND, ATA_CMD_IDENTIFY);
+    ata_delay(d);
+
+    uint8_t st = inb(d->io + ATA_REG_STATUS);
+    if (st == 0 || st == 0xFF) {
+        serial_write("[ata] slot ");
+        serial_write(d->slave ? "slave" : "master");
+        serial_write(": no device\n");
+        return -1;
     }
+    if (ata_wait_not_busy(d, &st) != 0)
+        return -1;
+
+    /* ATAPI/SATA signature is in LBA1/LBA2 after IDENTIFY. */
+    uint8_t l1 = inb(d->io + ATA_REG_LBA1);
+    uint8_t l2 = inb(d->io + ATA_REG_LBA2);
+    if ((l1 == 0x14 && l2 == 0xEB) || (l1 == 0x3C && l2 == 0xC3) ||
+        (l1 == 0x69 && l2 == 0x96)) {
+        serial_write("[ata] slot ");
+        serial_write(d->channel ? "secondary " : "primary ");
+        serial_write(d->slave ? "slave" : "master");
+        serial_write(": ATAPI device, not a disk\n");
+        return -1;
+    }
+    if (ata_wait_drq(d, &st) != 0 || (st & ATA_SR_ERR))
+        return -1;
 
     uint16_t id[256];
     for (int i = 0; i < 256; i++)
-        id[i] = inw(ATA_DATA);
+        id[i] = inw(d->io + ATA_REG_DATA);
 
-    /* Total sectors LBA28 at words 60-61. */
-    uint32_t sectors = (uint32_t)id[61] << 16 | id[60];
-    if (sectors == 0) {
-        /* LBA48 at words 100-103. */
-        sectors = (uint32_t)id[103] << 16 | id[102]; /* approximate */
+    /* Model string: words 27..46, byte-swapped. */
+    int mi = 0;
+    for (int w = 27; w <= 46 && mi < 40; w++) {
+        char hi = (char)(id[w] >> 8);
+        char lo = (char)(id[w] & 0xFF);
+        /* ATA strings are byte-swapped inside each word: high byte first. */
+        if (mi < 40) d->info.model[mi++] = hi;
+        if (mi < 40) d->info.model[mi++] = lo;
     }
-    ata_total = sectors;
-    ata_ok = 1;
-    serial_write("[disk] ata present, sectors=");
-    /* print number */
-    char buf[16]; int bi = 0;
-    if (sectors == 0) buf[bi++] = '0';
-    else {
-        uint32_t v = sectors;
-        char tmp[16]; int ti = 0;
-        while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; }
-        while (ti > 0) buf[bi++] = tmp[--ti];
+    d->info.model[mi] = '\0';
+    /* Trim trailing spaces. */
+    while (mi > 0 && (d->info.model[mi - 1] == ' ' || d->info.model[mi - 1] == '\0'))
+        d->info.model[--mi] = '\0';
+
+    uint32_t lba28 = ((uint32_t)id[61] << 16) | id[60];
+    uint32_t lba48_lo = ((uint32_t)id[101] << 16) | id[100];
+    uint32_t lba48_hi = ((uint32_t)id[103] << 16) | id[102];
+    uint64_t lba48 = ((uint64_t)lba48_hi << 32) | lba48_lo;
+    int supports48 = (id[83] & (1u << 10)) != 0;
+
+    if (supports48 && lba48 > 0)
+        d->info.sectors = lba48;
+    else
+        d->info.sectors = lba28;
+    d->info.lba48 = supports48 && d->info.sectors > 0x0FFFFFFFULL;
+    if (d->info.sectors == 0)
+        return -1;
+    d->info.present = 1;
+    return 0;
+}
+
+void ata_init(void)
+{
+    memset(slots, 0, sizeof slots);
+    static const char *const names[ATA_MAX_DEV] = {
+        "primary master", "primary slave",
+        "secondary master", "secondary slave"
+    };
+
+    for (int s = 0; s < ATA_MAX_DEV; s++) {
+        struct ata_slot *d = &slots[s];
+        d->channel = s / 2;
+        d->slave = s % 2;
+        d->io = chan_io[d->channel];
+        d->ctrl = chan_ctrl[d->channel];
+        if (ata_identify(d) == 0) {
+            serial_write("[ata] slot ");
+            serial_write(names[s]);
+            serial_write(": ");
+            serial_write(d->info.model[0] ? d->info.model : "ATA disk");
+            serial_write(", sectors=");
+            ata_print_u64(d->info.sectors);
+            serial_write(d->info.lba48 ? " (LBA48)\n" : " (LBA28)\n");
+        } else {
+            serial_write("[ata] ");
+            serial_write(names[s]);
+            serial_write(": absent\n");
+        }
     }
-    buf[bi] = '\0';
-    serial_write(buf);
+}
+
+int ata_dev_present(int slot)
+{
+    if (slot < 0 || slot >= ATA_MAX_DEV)
+        return 0;
+    return slots[slot].info.present;
+}
+
+const struct ata_dev_info *ata_dev(int slot)
+{
+    if (slot < 0 || slot >= ATA_MAX_DEV)
+        return NULL;
+    return &slots[slot].info;
+}
+
+uint64_t ata_dev_sectors(int slot)
+{
+    if (slot < 0 || slot >= ATA_MAX_DEV)
+        return 0;
+    return slots[slot].info.sectors;
+}
+
+const char *ata_dev_slot_name(int slot)
+{
+    static const char *const names[ATA_MAX_DEV] = {
+        "primary master", "primary slave",
+        "secondary master", "secondary slave"
+    };
+    if (slot < 0 || slot >= ATA_MAX_DEV)
+        return "none";
+    return names[slot];
+}
+
+int ata_disk_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < ATA_MAX_DEV; i++)
+        if (slots[i].info.present)
+            n++;
+    return n;
+}
+
+int ata_first_slot(void)
+{
+    for (int i = 0; i < ATA_MAX_DEV; i++)
+        if (slots[i].info.present)
+            return i;
+    return -1;
+}
+
+static void ata_rw_fail(struct ata_slot *d, uint64_t lba, uint32_t count,
+                        int write, int stage, uint8_t st)
+{
+    serial_write("[ata] ");
+    serial_write(ata_dev_slot_name((int)(d - slots)));
+    serial_write(write ? " write lba " : " read lba ");
+    ata_print_u64(lba);
+    serial_write(" count ");
+    ata_print_u64(count);
+    serial_write(" failed stage ");
+    ata_print_u64((uint64_t)stage);
+    serial_write(" status 0x");
+    static const char hex[] = "0123456789ABCDEF";
+    char h[3] = { hex[(st >> 4) & 15], hex[st & 15], 0 };
+    serial_write(h);
     serial_write("\n");
 }
 
-int ata_present(void) { return ata_ok; }
-uint64_t ata_sectors(void) { return ata_total; }
-
-int ata_read(uint64_t lba, uint32_t count, void *buf)
+static int ata_rw_chunk(struct ata_slot *d, uint64_t lba, uint32_t count,
+                        void *buf, int write)
 {
-    if (!ata_ok || buf == NULL || count == 0) return -1;
-    if (lba + count > ata_total) return -1;
+    uint8_t st = 0;
+    int lba48 = (d->info.lba48 && (lba + count > 0x0FFFFFFFULL || lba > 0x0FFFFFFFULL));
+    if (!lba48 && lba + count > 0x10000000ULL)
+        return -1;
+
+    ata_select(d, lba, lba48);
+    if (ata_wait_not_busy(d, &st) != 0) {
+        ata_rw_fail(d, lba, count, write, 1, st);
+        return -1;
+    }
+
+    if (lba48) {
+        outb(d->io + ATA_REG_SECCNT, (uint8_t)((count >> 8) & 0xFF));
+        outb(d->io + ATA_REG_LBA0, (uint8_t)((lba >> 24) & 0xFF));
+        outb(d->io + ATA_REG_LBA1, (uint8_t)((lba >> 32) & 0xFF));
+        outb(d->io + ATA_REG_LBA2, (uint8_t)((lba >> 40) & 0xFF));
+        outb(d->io + ATA_REG_SECCNT, (uint8_t)(count & 0xFF));
+        outb(d->io + ATA_REG_LBA0, (uint8_t)(lba & 0xFF));
+        outb(d->io + ATA_REG_LBA1, (uint8_t)((lba >> 8) & 0xFF));
+        outb(d->io + ATA_REG_LBA2, (uint8_t)((lba >> 16) & 0xFF));
+        outb(d->io + ATA_REG_COMMAND, write ? ATA_CMD_WRITE_EXT : ATA_CMD_READ_EXT);
+    } else {
+        outb(d->io + ATA_REG_SECCNT, (uint8_t)(count & 0xFF));
+        outb(d->io + ATA_REG_LBA0, (uint8_t)(lba & 0xFF));
+        outb(d->io + ATA_REG_LBA1, (uint8_t)((lba >> 8) & 0xFF));
+        outb(d->io + ATA_REG_LBA2, (uint8_t)((lba >> 16) & 0xFF));
+        outb(d->io + ATA_REG_COMMAND, write ? ATA_CMD_WRITE : ATA_CMD_READ);
+    }
+    ata_delay(d);
 
     uint8_t *p = (uint8_t *)buf;
-    for (uint32_t c = 0; c < count; c++) {
-        ata_wait_bsy();
-        outb(ATA_DRIVE, 0xE0 | ((lba >> 24) & 0x0F));
-        outb(ATA_SECCNT, 1);
-        outb(ATA_LBA0, (uint8_t)(lba & 0xFF));
-        outb(ATA_LBA1, (uint8_t)((lba >> 8) & 0xFF));
-        outb(ATA_LBA2, (uint8_t)((lba >> 16) & 0xFF));
-        outb(ATA_COMMAND, ATA_CMD_READ);
-        ata_wait_bsy();
-        ata_wait_drq();
-        if (inb(ATA_STATUS) & ATA_SR_ERR) return -1;
-        /* read 256 words */
-        for (int i = 0; i < 256; i++) {
-            uint16_t w = inw(ATA_DATA);
-            p[c*512 + i*2] = (uint8_t)(w & 0xFF);
-            p[c*512 + i*2 + 1] = (uint8_t)(w >> 8);
+    for (uint32_t s = 0; s < count; s++) {
+        if (ata_wait_drq(d, &st) != 0) {
+            ata_rw_fail(d, lba + s, count, write, 2, st);
+            return -1;
         }
-        lba++;
+        if (write) {
+            for (int i = 0; i < 256; i++) {
+                uint16_t w = (uint16_t)p[s * 512 + i * 2] |
+                             ((uint16_t)p[s * 512 + i * 2 + 1] << 8);
+                outw(d->io + ATA_REG_DATA, w);
+            }
+            ata_delay(d);
+        } else {
+            for (int i = 0; i < 256; i++) {
+                uint16_t w = inw(d->io + ATA_REG_DATA);
+                p[s * 512 + i * 2] = (uint8_t)(w & 0xFF);
+                p[s * 512 + i * 2 + 1] = (uint8_t)(w >> 8);
+            }
+        }
+    }
+    if (ata_wait_not_busy(d, &st) != 0) {
+        ata_rw_fail(d, lba, count, write, 3, st);
+        return -1;
+    }
+    if (st & (ATA_SR_ERR | ATA_SR_DF)) {
+        ata_rw_fail(d, lba, count, write, 4, st);
+        return -1;
     }
     return 0;
 }
 
-int ata_write(uint64_t lba, uint32_t count, const void *buf)
+int ata_dev_flush(int slot)
 {
-    if (!ata_ok || buf == NULL || count == 0) return -1;
-    if (lba + count > ata_total) return -1;
+    if (slot < 0 || slot >= ATA_MAX_DEV || !slots[slot].info.present)
+        return -1;
+    struct ata_slot *d = &slots[slot];
+    uint8_t st;
+    ata_select(d, 0, 0);
+    if (ata_wait_not_busy(d, &st) != 0)
+        return -1;
+    outb(d->io + ATA_REG_COMMAND, d->info.lba48 ? ATA_CMD_FLUSH_EXT : ATA_CMD_FLUSH);
+    ata_delay(d);
+    if (ata_wait_not_busy(d, &st) != 0)
+        return -1;
+    return (st & (ATA_SR_ERR | ATA_SR_DF)) ? -1 : 0;
+}
 
-    const uint8_t *p = (const uint8_t *)buf;
-    for (uint32_t c = 0; c < count; c++) {
-        ata_wait_bsy();
-        outb(ATA_DRIVE, 0xE0 | ((lba >> 24) & 0x0F));
-        outb(ATA_SECCNT, 1);
-        outb(ATA_LBA0, (uint8_t)(lba & 0xFF));
-        outb(ATA_LBA1, (uint8_t)((lba >> 8) & 0xFF));
-        outb(ATA_LBA2, (uint8_t)((lba >> 16) & 0xFF));
-        outb(ATA_COMMAND, ATA_CMD_WRITE);
-        ata_wait_bsy();
-        ata_wait_drq();
-        if (inb(ATA_STATUS) & ATA_SR_ERR) return -1;
-        for (int i = 0; i < 256; i++) {
-            uint16_t w = p[c*512 + i*2] | ((uint16_t)p[c*512 + i*2 + 1] << 8);
-            outw(ATA_DATA, w);
+static int ata_rw_dev(int slot, uint64_t lba, uint32_t count, void *buf, int write)
+{
+    if (slot < 0 || slot >= ATA_MAX_DEV || !slots[slot].info.present)
+        return -1;
+    struct ata_slot *d = &slots[slot];
+    if (buf == NULL || count == 0)
+        return -1;
+    if (lba + count > d->info.sectors)
+        return -1;
+
+    uint8_t *p = (uint8_t *)buf;
+    uint32_t done = 0;
+    while (done < count) {
+        uint32_t n = count - done;
+        if (n > 128)
+            n = 128;
+        int ok = 0;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (ata_rw_chunk(d, lba + done, n, p + (uint64_t)done * 512, write) == 0) {
+                ok = 1;
+                break;
+            }
+            ata_delay(d);
         }
-        /* flush */
-        outb(ATA_COMMAND, ATA_CMD_FLUSH);
-        ata_wait_bsy();
-        lba++;
+        if (!ok)
+            return -1;
+        done += n;
+    }
+    if (write) {
+        if (ata_dev_flush(slot) != 0 && ata_dev_flush(slot) != 0) {
+            ata_rw_fail(d, lba, count, write, 5, 0);
+            return -1;
+        }
     }
     return 0;
+}
+
+int ata_dev_read(int slot, uint64_t lba, uint32_t count, void *buf)
+{
+    return ata_rw_dev(slot, lba, count, buf, 0);
+}
+
+int ata_dev_write(int slot, uint64_t lba, uint32_t count, const void *buf)
+{
+    return ata_rw_dev(slot, lba, count, (void *)buf, 1);
+}
+
+int ata_present(void) { return ata_first_slot() >= 0; }
+uint64_t ata_sectors(void) { return ata_dev_sectors(ata_first_slot()); }
+int ata_read(uint64_t lba, uint32_t count, void *buf)
+{
+    return ata_dev_read(ata_first_slot(), lba, count, buf);
+}
+int ata_write(uint64_t lba, uint32_t count, const void *buf)
+{
+    return ata_dev_write(ata_first_slot(), lba, count, buf);
 }

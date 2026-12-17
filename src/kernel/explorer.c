@@ -12,6 +12,7 @@
 #include "explorer.h"
 #include "settings.h"
 #include "disk.h"
+#include "fat.h"
 #include "gfx.h"
 #include "icons.h"
 #include "log.h"
@@ -166,9 +167,30 @@ static int ex_ends_with(const char *s, const char *suffix)
     int n = ex_len(s), m = ex_len(suffix);
     if (m > n)
         return 0;
-    for (int i = 0; i < m; i++)
-        if (s[n - m + i] != suffix[i])
+    for (int i = 0; i < m; i++) {
+        char a = s[n - m + i], b = suffix[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b)
             return 0;
+    }
+    return 1;
+}
+
+/* Locate a drive-qualified FAT path: returns 1 with volume index + relative
+ * path (no leading slash) when the letter names a mounted FAT volume. */
+static int ex_fat_locate(const char *path, int *fi, char *rel, int relcap)
+{
+    char letter; const char *rest;
+    if (!path || !volume_is_drive_path(path, &letter, &rest)) return 0;
+    if (letter == 'C') return 0;
+    int f = fat_by_letter(letter);
+    if (f < 0) return 0;
+    while (*rest == '/' || *rest == '\\') rest++;
+    int n = 0;
+    while (rest[n] && n < relcap - 1) { rel[n] = rest[n] == '\\' ? '/' : rest[n]; n++; }
+    rel[n] = '\0';
+    if (fi) *fi = f;
     return 1;
 }
 
@@ -201,6 +223,21 @@ static const struct ex_alias {
 static void ex_display_path(const char *path, char *out, int cap)
 {
     int o = 0;
+    if (path[0] && path[1] == ':' &&
+        ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))) {
+        char dl = path[0];
+        if (dl >= 'a' && dl <= 'z') dl = (char)(dl - 32);
+        out[o++] = dl; out[o++] = ':'; out[o++] = '\\';
+        for (int i = 2; path[i] != '\0' && o < cap - 1; i++) {
+            if (path[i] == '/' || path[i] == '\\') {
+                if (o > 0 && out[o - 1] != '\\') out[o++] = '\\';
+            } else {
+                out[o++] = path[i];
+            }
+        }
+        out[o] = '\0';
+        return;
+    }
     const char *tail = path;
     out[o++] = 'C'; out[o++] = ':'; out[o++] = '\\';
     for (int i = 0; i < EX_ALIAS_N; i++) {
@@ -238,6 +275,26 @@ static int ex_parse_path(const char *in, char *out, int cap)
     char norm[128];
     int n = 0;
     while (*in == ' ') in++;
+    if (((in[0] >= 'A' && in[0] <= 'Z') || (in[0] >= 'a' && in[0] <= 'z')) && in[1] == ':') {
+        char dl = in[0];
+        if (dl >= 'a' && dl <= 'z') dl = (char)(dl - 32);
+        if (dl != 'C') {
+            int o = 0;
+            out[o++] = dl; out[o++] = ':';
+            const char *r = in + 2;
+            while (*r == '/' || *r == '\\') r++;
+            while (*r != '\0' && o < cap - 2) {
+                char c = (*r == '\\') ? '/' : *r;
+                if (c == '/' && o >= 3 && out[o - 1] == '/') { r++; continue; }
+                if (o == 2) out[o++] = '/';
+                out[o++] = c;
+                r++;
+            }
+            while (o > 3 && out[o - 1] == '/') o--;
+            out[o] = '\0';
+            return 0;
+        }
+    }
     if ((in[0] == 'C' || in[0] == 'c') && in[1] == ':')
         in += 2;
     while (*in == '\\' || *in == '/') in++;
@@ -392,11 +449,31 @@ static void ex_scan(void)
     int n = 0;
     const int plen = ex_len(ex_path);
     char prefix[100];
+    int scanned_fat = 0;
+
+    /* Mounted FAT volumes: D:, E:, ... each list their real directory. */
+    {
+        int ffi = -1; char frel[160];
+        if (ex_fat_locate(ex_path, &ffi, frel, sizeof frel)) {
+            struct fat_entry fents[EX_MAX];
+            int fn = fat_list_dir(ffi, frel, fents, EX_MAX);
+            if (fn > 0) {
+                for (int i = 0; i < fn && n < EX_MAX; i++) {
+                    struct ex_row *r = &ex_rows[n++];
+                    ex_copy(r->name, (int)sizeof r->name, fents[i].name);
+                    ex_join(r->full, (int)sizeof r->full, ex_path, fents[i].name);
+                    r->size = (unsigned)fents[i].size;
+                    r->dir = fents[i].is_dir ? 1 : 0;
+                }
+            }
+            scanned_fat = 1;
+        }
+    }
 
     /* C:\ is a real location now. The archive has no directory records, so
      * the five system folders are named here; Corbeille exists once something
      * has been thrown away. */
-    if (plen == 0) {
+    if (!scanned_fat && plen == 0) {
         static const char *const tops[] = { "docs", "tmp", "src", "bin", "etc" };
         for (int i = 0; i < 5; i++) {
             struct ex_row *r = &ex_rows[n++];
@@ -419,7 +496,7 @@ static void ex_scan(void)
     prefix[plen] = '/';
     prefix[plen + 1] = '\0';
 
-    for (uint64_t i = 0; plen > 0 && vfs_dirent(i, &de) == 0; i++) {
+    for (uint64_t i = 0; !scanned_fat && plen > 0 && vfs_dirent(i, &de) == 0; i++) {
         if (de.namelen <= (uint64_t)plen + 1 || !ex_has_prefix(de.name, prefix))
             continue;
         const char *rest = de.name + plen + 1;
@@ -503,29 +580,12 @@ static void ex_scan(void)
 
 static void ex_fmt_size(unsigned v, char *out)
 {
-    int o = 0;
-    if (v >= 1024 * 1024) {
-        unsigned m = v / (1024 * 1024);
-        if (m >= 10) out[o++] = (char)('0' + (m / 10) % 10);
-        out[o++] = (char)('0' + m % 10);
-        out[o++] = ' '; out[o++] = 'M'; out[o++] = 'o';
-    } else if (v >= 1024) {
-        unsigned k = v / 1024;
-        int d = 0;
-        char tmp[8];
-        if (k >= 10) tmp[d++] = (char)('0' + (k / 10) % 10);
-        tmp[d++] = (char)('0' + k % 10);
-        for (int i = 0; i < d; i++) out[o++] = tmp[i];
-        out[o++] = ' '; out[o++] = 'K'; out[o++] = 'o';
-    } else {
-        char tmp[12];
-        int d = 0;
-        unsigned x = v;
-        do { tmp[d++] = (char)('0' + x % 10); x /= 10; } while (x != 0);
-        while (d > 0) out[o++] = tmp[--d];
-        out[o++] = ' '; out[o++] = 'o';
-    }
-    out[o] = '\0';
+    char tmp[12];
+    int d = 0, o = 0;
+    unsigned x = v;
+    do { tmp[d++] = (char)('0' + x % 10); x /= 10; } while (x != 0);
+    while (d > 0) out[o++] = tmp[--d];
+    out[o++] = ' '; out[o++] = 'o'; out[o++] = '\0';
 }
 
 static void ex_open_file(const char *full)
@@ -887,6 +947,26 @@ static int ex_is_under(const char *parent, const char *child)
 
 static void ex_recycle(const char *src)
 {
+    /* A FAT volume is not the C: store: there is no cross-volume Recycle Bin
+     * that could keep the bytes, so a delete there is immediate and real. */
+    int ffi = -1; char frel[160];
+    if (ex_fat_locate(src, &ffi, frel, sizeof frel)) {
+        if (frel[0] == '\0') {
+            ex_status_set("Racine du lecteur : suppression impossible");
+            return;
+        }
+        int fr = fat_delete_tree(ffi, frel);
+        if (fr == FAT_OK) {
+            klog("wm: explorer delete %s", src);
+            ex_status_set("Supprimé");
+        } else {
+            ex_status_set(fr == FAT_EBUSY ? "Dossier non vide ou fichier utilisé" :
+                          "Suppression impossible");
+            klog("wm: explorer delete refused %d", fr);
+        }
+        ex_scan();
+        return;
+    }
     if (!vfs_writable(src)) {
         ex_status_set("Fichier système : non supprimable");
         klog("wm: explorer recycle refused system file");
@@ -1321,32 +1401,61 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
             gfx_fill(x + 8, ry + 6, 3, 20, C_ACCENT_CHROME);
     }
 
-    gfx_text_ui_bold(x + 16, y + 40 + 6 * 34 + 20, "Ce PC", C_MUTED_CHROME);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 16), 16, x + 16,
-                  y + 40 + 6 * 34 + 44);
-    gfx_text_ui(x + 42, y + 40 + 6 * 34 + 44, "WindClone", C_INK_CHROME);
-
-    ex_favs_ensure_loaded();
-    int fav_header_y = y + 40 + 6 * 34 + 44 + 34;
-    gfx_text_ui_bold(x + 16, fav_header_y, "Favoris", C_MUTED_CHROME);
-    for (int i = 0; i < ex_fav_n; i++) {
-        int ry = fav_header_y + 20 + i * 26;
+    int drive_hdr_y = y + 40 + 6 * 34 + 20;
+    gfx_text_ui_bold(x + 16, drive_hdr_y, "Lecteurs", C_MUTED_CHROME);
+    int drive0 = drive_hdr_y + 22;
+    int nv = volume_count();
+    if (nv > 5) nv = 5;
+    for (int i = 0; i < nv; i++) {
+        struct wc_volume_info v;
+        if (volume_get(i, &v) != 0) continue;
+        int ry = drive0 + i * 26;
         int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 24;
-        if (hot)
+        int active = (v.kind == 0)
+            ? (ex_path[0] == '\0' || (ex_path[0] == 'C' && ex_path[1] == ':'))
+            : (ex_path[0] == v.letter && ex_path[1] == ':');
+        if (active)
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, gfx_rgb(0xE8, 0xF1, 0xFB));
+        else if (hot)
             gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, gfx_rgb(0xED, 0xED, 0xED));
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16, x + 16, ry + 4);
-        /* display basename of fav path */
-        const char *nm = ex_favs[i];
-        const char *b = nm;
-        for (const char *p = nm; *p; p++)
-            if (*p == '/') b = p + 1;
-        if (b[0] == '\0') b = nm;
-        gfx_text_ui_ellipsis(x + 42, ry + 4, b, EX_SIDE_W - 70, C_INK_CHROME);
-        /* small x to remove */
-        gfx_text_ui(x + EX_SIDE_W - 24, ry + 4, "x", C_MUTED_CHROME);
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_DRIVE, 16), 16, x + 16, ry + 4);
+        char lab[44]; int li = 0;
+        lab[li++] = v.letter; lab[li++] = ':'; lab[li++] = ' ';
+        for (int k = 0; v.label[k] && li < 24; k++) lab[li++] = v.label[k];
+        if (v.fstype[0]) {
+            lab[li++] = ' ';
+            for (int k = 0; v.fstype[k] && li < 42; k++) lab[li++] = v.fstype[k];
+        }
+        lab[li] = '\0';
+        gfx_text_ui_ellipsis(x + 42, ry + 6, lab, EX_SIDE_W - 60, C_INK_CHROME);
+        if (active)
+            gfx_fill(x + 8, ry + 3, 3, 18, C_ACCENT_CHROME);
     }
-    if (ex_fav_n == 0) {
-        gfx_text_ui(x + 16, fav_header_y + 20, "(aucun)", C_MUTED_CHROME);
+    ex_favs_ensure_loaded();
+    int fav_header_y = drive0 + nv * 26 + 8;
+    /* With several drives the rail can run out of height: do not draw the
+     * favorites header on top of the status bar. */
+    if (fav_header_y + 18 <= y + h - EX_STATUS) {
+        gfx_text_ui_bold(x + 16, fav_header_y, "Favoris", C_MUTED_CHROME);
+        for (int i = 0; i < ex_fav_n; i++) {
+            int ry = fav_header_y + 20 + i * 26;
+            int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 24;
+            if (hot)
+                gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, gfx_rgb(0xED, 0xED, 0xED));
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16, x + 16, ry + 4);
+            /* display basename of fav path */
+            const char *nm = ex_favs[i];
+            const char *b = nm;
+            for (const char *p = nm; *p; p++)
+                if (*p == '/') b = p + 1;
+            if (b[0] == '\0') b = nm;
+            gfx_text_ui_ellipsis(x + 42, ry + 4, b, EX_SIDE_W - 70, C_INK_CHROME);
+            /* small x to remove */
+            gfx_text_ui(x + EX_SIDE_W - 24, ry + 4, "x", C_MUTED_CHROME);
+        }
+        if (ex_fav_n == 0) {
+            gfx_text_ui(x + 16, fav_header_y + 20, "(aucun)", C_MUTED_CHROME);
+        }
     }
 }
 
@@ -2210,9 +2319,38 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 return 1;
             }
         }
+        /* Lecteurs: C: RAM store + mounted FAT volumes, live geometry. */
+        {
+            int drive0 = cy + 40 + 6 * 34 + 42;
+            int nv = volume_count();
+            if (nv > 5) nv = 5;
+            for (int i = 0; i < nv; i++) {
+                struct wc_volume_info v;
+                if (volume_get(i, &v) != 0) continue;
+                int ry = drive0 + i * 26;
+                if (my >= ry && my < ry + 24) {
+                    if (v.kind == 0) {
+                        ex_path[0] = '\0';
+                    } else {
+                        ex_path[0] = v.letter; ex_path[1] = ':'; ex_path[2] = '\0';
+                    }
+                    ex_sel = -1;
+                    ex_page = 0;
+                    ex_status_set("Prêt");
+                    klog("wm: explorer drive %c: %s %s %u bytes, %u free",
+                         v.letter, v.label, v.fstype,
+                         (unsigned)v.total_bytes, (unsigned)v.free_bytes);
+                    ex_scan();
+                    serial_write("wm: explorer rows ");
+                    serial_write_dec((uint64_t)ex_count);
+                    serial_write("\n");
+                    return 1;
+                }
+            }
+        }
         /* Favorites. */
         ex_favs_ensure_loaded();
-        int fav_header_y = cy + 40 + 6 * 34 + 44 + 34;
+        int fav_header_y = cy + 40 + 6 * 34 + 42 + (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
         int fav0 = fav_header_y + 20;
         for (int i = 0; i < ex_fav_n; i++) {
             int ry = fav0 + i * 26;
@@ -2570,7 +2708,7 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     /* Favorites: right-click removes. */
     if (mx < x + EX_SIDE_W) {
         ex_favs_ensure_loaded();
-        int fav_header_y = cy + 40 + 6 * 34 + 44 + 34;
+        int fav_header_y = cy + 40 + 6 * 34 + 42 + (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
         int fav0 = fav_header_y + 20;
         for (int i = 0; i < ex_fav_n; i++) {
             int ry = fav0 + i * 26;

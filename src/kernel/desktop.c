@@ -4129,7 +4129,7 @@ static void login_save_accounts(void)
     int idx = tmpfs_lookup("etc/accounts");
     if (idx < 0) idx = tmpfs_create("etc/accounts");
     if (idx >= 0) { tmpfs_truncate(idx); tmpfs_write(idx, 0, buf, (uint64_t)o); }
-    disk_save();
+    disk_sync_all();
 }
 
 /* Hash salt+password with SHA-256. */
