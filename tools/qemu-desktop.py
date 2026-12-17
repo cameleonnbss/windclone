@@ -1352,12 +1352,10 @@ def scenario_actions(sc, mon, W, H):
         # Navigate to GitHub and capture the loaded page.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
-        time.sleep(0.3)
-        mon.type_text("browser")
-        time.sleep(0.3)
-        mon.key("ret")
+        mon.type_text("browser\n")
         wait_serial(r"wm: run 'browser'")
-        wait_serial(r"wm: program window opened 'browser' pid (\\d+)", timeout=60)
+        wait_serial(r"shell: running 'browser' from the prompt")
+        wait_serial(r"wm: program window opened 'browser' pid (\\d+)")
         time.sleep(2.0)
         mon.key("ctrl-l")
         time.sleep(0.3)
@@ -1374,17 +1372,16 @@ def scenario_actions(sc, mon, W, H):
         # Navigate to YouTube and capture the loaded page.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
-        time.sleep(0.3)
-        mon.type_text("browser")
-        time.sleep(0.3)
-        mon.key("ret")
+        mon.type_text("browser\n")
         wait_serial(r"wm: run 'browser'")
-        wait_serial(r"wm: program window opened 'browser' pid (\\d+)", timeout=60)
+        wait_serial(r"shell: running 'browser' from the prompt")
+        wait_serial(r"wm: program window opened 'browser' pid (\\d+)")
         time.sleep(2.0)
         mon.key("ctrl-l")
         time.sleep(0.3)
         mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         mon.key("ret")
+        # Wait for DNS + TLS + HTTP to complete.
         try:
             wait_serial(r"browser: rendered", timeout=120)
         except Exception:
@@ -1396,12 +1393,10 @@ def scenario_actions(sc, mon, W, H):
         # Run vidplay against a cycling BMP stream and capture the player.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
-        time.sleep(0.3)
-        mon.type_text("vidplay")
-        time.sleep(0.3)
-        mon.key("ret")
+        mon.type_text("vidplay http://10.0.2.2:8080/video.bmp\n")
         wait_serial(r"wm: run 'vidplay'")
-        wait_serial(r"wm: program window opened 'vidplay' pid (\\d+)", timeout=60)
+        wait_serial(r"shell: running 'vidplay' from the prompt")
+        wait_serial(r"wm: program window opened 'vidplay' pid (\\d+)")
         try:
             wait_serial(r"vidplay: played", timeout=120)
         except Exception:
