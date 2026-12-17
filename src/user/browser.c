@@ -222,7 +222,6 @@ static int map_url(const char *in, char *full, char *path, int *secure)
         /* External host: pass through to the kernel, which resolves DNS. */
         int sec = starts(s, "https://") ? 1 : 0;
         *secure = sec;
-        const char *prefix = sec ? "https://" : "http://";
         /* Build full URL preserving the original host. */
         scopy(full, BR_URL_MAX, s);
         /* Extract path for the kernel request. */
