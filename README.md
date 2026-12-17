@@ -13,7 +13,7 @@ the applications are ours. No Microsoft source code is included.
 
 The project is a **beta**. It is usable for exploring the shell, the file
 manager, the settings and the built-in programs, but it is not yet a daily
-driver. Version 0.1.165 is the current release; the project stays **BETA**
+driver. Version 0.1.166 is the current release; the project stays **BETA**
 until the first stable 1.0.
 
 ## Screenshots

@@ -3956,6 +3956,49 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("the browser's security line read %r, not the "
                              "kernel's TLS summary for this handshake"
                              % ti.group(1))
+    elif sc == "https_real":
+        # Real HTTPS check against the public internet (example.com, github.com).
+        # Reuses the login sequence and the terminal raise from the other
+        # scenarios; the commands are typed at the shell prompt, and the kernel
+        # does the DNS/TLS/HTTP work on its own cadence. We only wait for the
+        # status lines the kernel prints, or for a tls/tcp/dns error.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+        time.sleep(1.0)
+        mon.type_text("https https://example.com/\n")
+        wait_serial(r"shell: https https://example.com/", 10.0)
+        # Wait for either a status line or an error line from the kernel.
+        deadline = time.time() + 90.0
+        while time.time() < deadline:
+            text = read_log()
+            if re.search(r"https: status \d", text):
+                break
+            if re.search(r"tls:|dns:|tcp:.*fail|panic|page fault", text):
+                # give the kernel a moment to print the rest
+                time.sleep(2.0)
+                break
+            time.sleep(0.5)
+        mon.type_text("https https://github.com/\n")
+        wait_serial(r"shell: https https://github.com/", 10.0)
+        deadline = time.time() + 90.0
+        while time.time() < deadline:
+            text = read_log()
+            if text.count("https: status ") >= 2:
+                break
+            if re.search(r"tls:|dns:.*fail|panic|page fault", text):
+                time.sleep(2.0)
+                break
+            time.sleep(0.5)
+        # Diagnostic dump if no 2xx appeared.
+        text = read_log()
+        if "https: status 2" not in text:
+            print("=== https-real diagnostic: relevant serial lines ===")
+            for line in text.splitlines():
+                low = line.lower()
+                if any(k in low for k in ("https", "tls", "dns", "tcp", "http", "panic", "fault")):
+                    print(line)
+            print("=== end diagnostic ===")
     elif sc == "fault":
         # v0.1.68: a program's bad pointer is the program's problem. Before this
         # release any CPU exception halted the kernel, so one wrong address in
@@ -6677,6 +6720,8 @@ MARKERS = {
                   "wm: program window opened 'browser'",
                   "browser: at https://10.0.2.2:8443/secure.html",
                   "browser: tls TLS 1.2 AES-128-GCM CN=windclone.test"],
+    "https_real": ["shell: https https://example.com/", "shell: https https://github.com/",
+                  "https: status 2"],
     "browser":   ["shell: fetch /second.html", "tcp: connecting to 10.0.2.2:8080",
                   "first web fetch over tcp: /second.html",
                   "http: stored", "wm: program window opened 'browser'",
