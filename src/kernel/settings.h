@@ -23,4 +23,8 @@ void settings_open_page(int page);
 /* Current account name (never hardcoded at call sites). */
 const char *settings_account_name(void);
 
+/* Volume 0..100: applies to the compositor and is written to /settings.ini. */
+void settings_set_volume(int v);
+int  settings_volume(void);
+
 #endif

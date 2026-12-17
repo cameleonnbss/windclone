@@ -40,6 +40,52 @@
 
 static int hour = -1, minute = -1, second = -1;   /* the last good read            */
 static int mday = -1, rmonth = -1, ryear = -1;
+static long rtc_offset_sec = 0;                   /* user time adjustment          */
+
+void rtc_set_offset(long seconds) { rtc_offset_sec = seconds; }
+long rtc_get_offset(void) { return rtc_offset_sec; }
+void rtc_adjust_time(int delta_seconds) { rtc_offset_sec += delta_seconds; }
+
+/* Add the user offset to a chip reading. Handles day rollover in both
+ * directions so moving the hour across midnight moves the date too. */
+static void apply_offset(int *h, int *m, int *s, int *dd, int *mo, int *yy)
+{
+    long total, days;
+
+    if (rtc_offset_sec == 0)
+        return;
+    total = (long)(*h) * 3600L + (long)(*m) * 60L + (long)(*s) + rtc_offset_sec;
+    days = total / 86400L;
+    if (total < 0 && total % 86400L != 0)
+        days--;
+    total -= days * 86400L;
+    *h = (int)(total / 3600L);
+    *m = (int)((total % 3600L) / 60L);
+    *s = (int)(total % 60L);
+    while (days > 0 && *dd > 0) {
+        int year = *yy <= 69 ? 2000 + *yy : 1900 + *yy;
+        int dim = rtc_month_days(year, *mo);
+        (*dd)++;
+        if (dim > 0 && *dd > dim) {
+            *dd = 1;
+            (*mo)++;
+            if (*mo > 12) { *mo = 1; (*yy)++; }
+        }
+        days--;
+    }
+    while (days < 0 && *dd > 0) {
+        int year;
+        (*dd)--;
+        if (*dd < 1) {
+            (*mo)--;
+            if (*mo < 1) { *mo = 12; (*yy)--; }
+            year = *yy <= 69 ? 2000 + *yy : 1900 + *yy;
+            *dd = rtc_month_days(year, *mo);
+            if (*dd < 1) *dd = 1;
+        }
+        days++;
+    }
+}
 
 static uint8_t cmos_read(uint8_t reg)
 {
@@ -172,6 +218,7 @@ void rtc_now(int *hh, int *mm, int *ss)
     int h, m, s, dd, mo, yy, bin, h24;
 
     if (chip_read(&h, &m, &s, &dd, &mo, &yy, &bin, &h24)) {
+        apply_offset(&h, &m, &s, &dd, &mo, &yy);
         hour = h; minute = m; second = s;
         mday = dd; rmonth = mo; ryear = yy;
     }

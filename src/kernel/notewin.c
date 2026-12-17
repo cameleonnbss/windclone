@@ -187,6 +187,11 @@ static void do_open_path(const char *p){
     reset_doc();
     int i=0; while(tmp[i]&&i<BUF_MAX-1){ buf[i]=tmp[i]; i++; } buf[i]='\0'; buf_len=i; caret=0; dirty=0;
     set_filename(p); has_file=1;
+    serial_write("wm: notewin opened ");
+    serial_write(p);
+    serial_write(" ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" bytes\n");
 }
 
 static void do_save(void){
@@ -315,8 +320,10 @@ void notewin_key(int ch){
         if(ch==27){ dlg=DLG_NONE; return; }
         if(ch=='\n'){
             /* use dlg_path */
-            if(dlg==DLG_OPEN) do_open_path(dlg_path);
-            else { if(!has_file) set_filename(dlg_path); do_save(); }
+            if(dlg_path[0]!='\0'){
+                if(dlg==DLG_OPEN) do_open_path(dlg_path);
+                else { set_filename(dlg_path); do_save(); }
+            }
             dlg=DLG_NONE;
             return;
         }
@@ -344,7 +351,9 @@ void notewin_key(int ch){
     if(ch==14){ /* Ctrl+N new */ do_new(); return; }
     if(ch==15){ /* Ctrl+O open */ dlg=DLG_OPEN; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); return; }
     if(ch==19){ /* Ctrl+S save */ if(!has_file){ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; } else do_save(); return; }
-    if(ch==25){ /* Ctrl+Y save as */ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); return; }
+    if(ch==25){ /* Ctrl+Y save as */ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0;
+        if (has_file) { int k=0; while(filename[k] && k<127){ dlg_path[k]=filename[k]; k++; } dlg_path[k]='\0'; dlg_len=k; }
+        dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); return; }
     if(ch==6){ /* Ctrl+F find */ dlg=DLG_FIND; find_focus=0; return; }
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; return; }
     if(ch==17){ /* Ctrl+Q quit */ if(dirty) dlg=DLG_CLOSE; else notewin_close(); return; }

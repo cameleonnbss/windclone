@@ -18,6 +18,7 @@
 #include "icons.h"
 #include "log.h"
 #include "mouse.h"
+#include "rtc.h"
 #include "settings.h"
 #include "serial.h"
 #include "version.h"
@@ -43,10 +44,13 @@ static int setting_accent = 0;
 static int setting_anim = 1;
 static int setting_theme = 0;   /* 0 clair, 1 sombre */
 static int setting_size = 0;    /* 0 normal, 1 grand */
+static int setting_volume = 54; /* 0..100 */
+static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "Florian";
 static int  name_editing = 0;
 static char name_buf[32];
 static int  name_len = 0;
+static int  name_fresh = 0;   /* prefilled name: first key replaces it */
 
 static const struct {
     const char *label;
@@ -122,6 +126,46 @@ static void page_system(int x, int y, int w, int h)
     gfx_text_ui_bold(x, y + 280, "Spécifications de l'appareil", C_INK_S);
     gfx_text_ui(x, y + 304, "Aucun disque dur : le système démarre du DVD.", C_MUTED_S);
     gfx_text_ui(x, y + 324, "Les fichiers sont en mémoire et disparaissent à l'arrêt.", C_MUTED_S);
+
+    /* Real controls for the clock and the volume. The offset is stored in
+     * /settings.ini, so the hour set here survives a reboot. */
+    int cy = y + 356;
+    gfx_fill(x, cy - 8, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, cy, "Heure et volume", C_INK_S);
+    int hh = -1, mm = -1;
+    rtc_now(&hh, &mm, 0);
+    char tbuf[8];
+    if (hh >= 0 && mm >= 0) {
+        tbuf[0] = (char)('0' + hh / 10); tbuf[1] = (char)('0' + hh % 10);
+        tbuf[2] = ':';
+        tbuf[3] = (char)('0' + mm / 10); tbuf[4] = (char)('0' + mm % 10);
+        tbuf[5] = '\0';
+    } else {
+        tbuf[0] = '-'; tbuf[1] = '-'; tbuf[2] = ':'; tbuf[3] = '-'; tbuf[4] = '-';
+        tbuf[5] = '\0';
+    }
+    gfx_text_ui(x, cy + 26, "Heure système", C_MUTED_S);
+    gfx_text_ui(x + 130, cy + 26, tbuf, C_INK_S);
+    static const char *const tlabels[4] = { "-1 h", "+1 h", "-5 min", "+5 min" };
+    for (int i = 0; i < 4; i++) {
+        int bx = x + i * 72;
+        gfx_round_rect(bx, cy + 50, 66, 26, 4, C_CARD_S);
+        gfx_round_rect(bx, cy + 50, 66, 26, 4, C_BORDER_S);
+        gfx_text_ui(bx + (66 - gfx_text_ui_width(tlabels[i])) / 2, cy + 57,
+                    tlabels[i], C_INK_S);
+    }
+    gfx_text_ui(x, cy + 98, "Volume", C_MUTED_S);
+    int vx = x + 70, vw = w - 70 - 54;
+    if (vw < 40) vw = 40;
+    gfx_round_rect(vx, cy + 103, vw, 8, 4, gfx_rgb(0xDD, 0xDD, 0xDD));
+    gfx_round_rect(vx, cy + 103, vw * setting_volume / 100, 8, 4, C_ACCENT_S);
+    gfx_round_rect(vx + vw * setting_volume / 100 - 6, cy + 98, 12, 12, 6, C_ACCENT_S);
+    char pbuf[8];
+    int pv = setting_volume, pn = 0;
+    if (pv >= 100) { pbuf[pn++] = '1'; pbuf[pn++] = '0'; pbuf[pn++] = '0'; }
+    else { if (pv >= 10) pbuf[pn++] = (char)('0' + pv / 10); pbuf[pn++] = (char)('0' + pv % 10); }
+    pbuf[pn++] = ' '; pbuf[pn++] = '%'; pbuf[pn] = '\0';
+    gfx_text_ui(x + w - gfx_text_ui_width(pbuf), cy + 98, pbuf, C_INK_S);
 }
 
 static void page_personalisation(int x, int y, int w, int h, int mx, int my)
@@ -246,7 +290,7 @@ static void page_accounts(int x, int y, int w, int h)
     card(x, y + 64, w, 120);
     gfx_round_rect(x + 20, y + 82, 56, 56, 28, gfx_rgb(0xE8, 0xF1, 0xFB));
     gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 32), 32, x + 32, y + 94);
-    gfx_text_ui_bold(x + 92, y + 88, "Utilisateur", C_INK_S);
+    gfx_text_ui_bold(x + 92, y + 88, setting_name, C_INK_S);
     gfx_text_ui(x + 92, y + 108, "Compte local", C_MUTED_S);
     gfx_text_ui(x + 92, y + 128,
                 desktop_account_has_password() ? "Mot de passe défini (session)" :
@@ -313,7 +357,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
 
     gfx_round_rect(x + 14, y + 12, 44, 44, 22, gfx_rgb(0xE8, 0xF1, 0xFB));
     gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 24), 24, x + 24, y + 22);
-    gfx_text_ui_bold(x + 68, y + 18, "Utilisateur", C_INK_S);
+    gfx_text_ui_bold(x + 68, y + 18, setting_name, C_INK_S);
     gfx_text_ui(x + 68, y + 38, "Compte local", C_MUTED_S);
 
     for (int i = 0; i < NAV_N; i++) {
@@ -341,7 +385,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
 
 static void settings_append(char *buf, int *p, const char *s)
 {
-    while (*s && *p < 250) buf[(*p)++] = *s++;
+    while (*s && *p < 500) buf[(*p)++] = *s++;
 }
 
 static void settings_ensure_profile(const char *name)
@@ -382,13 +426,34 @@ static void settings_ensure_profile(const char *name)
     serial_write("\n");
 }
 
+static void settings_append_int(char *buf, int *p, long v)
+{
+    char tmp[24];
+    int n = 0;
+    unsigned long u;
+    if (v < 0) {
+        settings_append(buf, p, "-");
+        u = (unsigned long)(-v);
+    } else {
+        u = (unsigned long)v;
+    }
+    if (u == 0)
+        tmp[n++] = '0';
+    while (u > 0 && n < 23) {
+        tmp[n++] = (char)('0' + (u % 10));
+        u /= 10;
+    }
+    while (n > 0)
+        settings_append(buf, p, (char[]){ tmp[--n], '\0' });
+}
+
 static void settings_save(void)
 {
     settings_ensure_profile(setting_name);
     vfs_remove("/settings.tmp");
     int64_t fd = vfs_open_flags("/settings.tmp", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
-    char buf[256];
+    char buf[512];
     int p = 0;
     settings_append(buf, &p, "[utilisateur]\nnom=");
     settings_append(buf, &p, setting_name);
@@ -423,6 +488,10 @@ static void settings_save(void)
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
     nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\nvolume=");
+    settings_append_int(buf, &p, setting_volume);
+    settings_append(buf, &p, "\ndecalage=");
+    settings_append_int(buf, &p, rtc_get_offset());
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     if (fat16_present()) {
@@ -439,7 +508,7 @@ static void settings_save(void)
     vfs_remove("/settings.ini");
     vfs_rename("/settings.tmp", "/settings.ini");
     disk_save();
-    serial_write("settings: saved\\n");
+    serial_write("settings: saved\n");
 }
 
 void settings_load(void)
@@ -449,6 +518,8 @@ void settings_load(void)
     setting_anim = 1;
     setting_theme = 0;
     setting_size = 0;
+    setting_volume = 54;
+    setting_offset = 0;
     int i = 0;
     const char *d = "Florian";
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
@@ -480,6 +551,8 @@ void settings_load(void)
             desktop_set_anim(setting_anim);
             desktop_set_theme(setting_theme);
             desktop_set_ui_scale(setting_size);
+            desktop_volume_set(setting_volume);
+            rtc_set_offset(0);
             settings_ensure_profile(setting_name);
             return;
         }
@@ -522,6 +595,17 @@ void settings_load(void)
             } else if (strncmp(q, "taille=", 7) == 0) {
                 q += 7; setting_size = 0;
                 while (*q >= '0' && *q <= '9') { setting_size = setting_size * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "volume=", 7) == 0) {
+                q += 7; setting_volume = 0;
+                while (*q >= '0' && *q <= '9') { setting_volume = setting_volume * 10 + (*q - '0'); q++; }
+                if (setting_volume > 100) setting_volume = 100;
+            } else if (strncmp(q, "decalage=", 9) == 0) {
+                int neg = 0;
+                q += 9;
+                if (*q == '-') { neg = 1; q++; }
+                setting_offset = 0;
+                while (*q >= '0' && *q <= '9') { setting_offset = setting_offset * 10 + (*q - '0'); q++; }
+                if (neg) setting_offset = -setting_offset;
             }
         }
         q++;
@@ -532,8 +616,18 @@ void settings_load(void)
     desktop_set_anim(setting_anim);
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
+    desktop_volume_set(setting_volume);
+    rtc_set_offset(setting_offset);
     settings_ensure_profile(setting_name);
-    serial_write("settings: loaded\\n");
+    serial_write("settings: clock offset ");
+    if (setting_offset < 0) {
+        serial_write("-");
+        serial_write_dec((uint64_t)(-setting_offset));
+    } else {
+        serial_write_dec((uint64_t)setting_offset);
+    }
+    serial_write("\n");
+    serial_write("settings: loaded\n");
 }
 
 int settings_typing(void)
@@ -564,13 +658,22 @@ int settings_key(int ch)
         return 1;
     }
     if (ch == '\b') {
-        if (name_len > 0) {
+        if (name_fresh) {
+            name_fresh = 0;
+            name_len = 0;
+            name_buf[0] = '\0';
+        } else if (name_len > 0) {
             name_len--;
             name_buf[name_len] = '\0';
         }
         return 1;
     }
     if (ch >= 32 && ch < 127 && name_len < 31) {
+        if (name_fresh) {
+            name_fresh = 0;
+            name_len = 0;
+            name_buf[0] = '\0';
+        }
         name_buf[name_len++] = (char)ch;
         name_buf[name_len] = '\0';
         return 1;
@@ -614,6 +717,29 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
     int cx = x + SIDE_W + 28;
     int cw = w - SIDE_W - 56;
+
+    if (page == 0) {
+        int cy = y + 24 + 356;
+        static const int tdelta[4] = { -3600, 3600, -300, 300 };
+        for (int i = 0; i < 4; i++) {
+            int bx = cx + i * 72;
+            if (mx >= bx && mx < bx + 66 && my >= cy + 50 && my < cy + 76) {
+                rtc_adjust_time(tdelta[i]);
+                setting_offset = rtc_get_offset();
+                settings_save();
+                serial_write("settings: time adjusted\n");
+                return 1;
+            }
+        }
+        int vx = cx + 70, vw = cw - 70 - 54;
+        if (vw < 40) vw = 40;
+        if (mx >= vx && mx < vx + vw && my >= cy + 96 && my < cy + 118) {
+            int v = (mx - vx) * 100 / vw;
+            settings_set_volume(v);
+            serial_write("settings: volume set\n");
+            return 1;
+        }
+    }
 
     if (page == 1) {
         int tw = (cw - 24) / 3;
@@ -677,6 +803,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             while (setting_name[i] && i < 31) { name_buf[i] = setting_name[i]; i++; }
             name_buf[i] = '\0';
             name_len = i;
+            name_fresh = 1;
             serial_write("settings: editing account name\n");
             return 1;
         }
@@ -700,6 +827,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 while (setting_name[i] && i < 31) { name_buf[i] = setting_name[i]; i++; }
                 name_buf[i] = '\0';
                 name_len = i;
+                name_fresh = 1;
             }
             return 1;
         }
@@ -721,4 +849,18 @@ const char *settings_account_name(void)
 {
     if (setting_name[0] == '\0') return "Florian";
     return setting_name;
+}
+
+void settings_set_volume(int v)
+{
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    setting_volume = v;
+    desktop_volume_set(v);
+    settings_save();
+}
+
+int settings_volume(void)
+{
+    return setting_volume;
 }

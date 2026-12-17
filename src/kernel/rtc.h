@@ -52,4 +52,12 @@ int rtc_weekday(int year, int month, int day);
 int rtc_fmt_time(char *out, int cap);
 int rtc_fmt_date(char *out, int cap);
 
+/* User-visible clock adjustment, in seconds relative to the chip. Settings
+ * stores the offset so the hour a person sets survives a reboot while the
+ * chip keeps ticking. rtc_now() applies it, so the tray, the calendar, %TIME%
+ * and /bin/date all agree on one clock. */
+void rtc_set_offset(long seconds);
+long rtc_get_offset(void);
+void rtc_adjust_time(int delta_seconds);
+
 #endif

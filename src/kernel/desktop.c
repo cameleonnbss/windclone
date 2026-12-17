@@ -986,6 +986,17 @@ int desktop_ui_scale(void) { return ui_scale; }
 int desktop_wall_style(void) { return wall_style; }
 int desktop_accent_index(void) { return accent_idx; }
 
+static int qs_vol = 54;
+int desktop_volume(void) { return qs_vol; }
+void desktop_volume_set(int v)
+{
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    qs_vol = v;
+    painted_once = 0;
+    klog("wm: volume %d", qs_vol);
+}
+
 static void wall_paint(int W, int H)
 {
     wall = gfx_alloc_surface(W, H);
@@ -3149,7 +3160,7 @@ static void perform_menu_action(int action)
 
 static int qs_wifi = 1, qs_bt = 0, qs_air = 0;
 static int qs_saver = 0, qs_access = 0, qs_project = 0;
-static int qs_bright = 72, qs_vol = 54;
+static int qs_bright = 72;
 
 static void qs_rect(int W, int H, int *x, int *y)
 {
@@ -3303,10 +3314,10 @@ static int qs_click(int mx, int my, int W, int H)
     }
     sy += 56;
     if (my >= sy + 8 && my < sy + 34 && mx >= x + 18 && mx < x + QS_W - 18) {
-        qs_vol = (mx - x - 18) * 100 / (QS_W - 36);
-        if (qs_vol < 0) qs_vol = 0;
-        if (qs_vol > 100) qs_vol = 100;
-        klog("wm: volume %d", qs_vol);
+        int v = (mx - x - 18) * 100 / (QS_W - 36);
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        settings_set_volume(v);
         return 1;
     }
     return 1;

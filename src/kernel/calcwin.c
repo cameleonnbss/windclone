@@ -7,12 +7,15 @@
 #include "serial.h"
 #include "string.h"
 
-#define SCALE 1000000000LL
-#define PI    3141592653LL
+#define SCALE (1LL << 24)      /* binary fixed point: multiply/divide need no libgcc */
+#define PI    52707179LL
+#define E_CONST 45605201LL
+#define LN10  38630967LL
 
 static int active = 0;
 static int sci = 0;
 static int hist_open = 0;
+static int result_shown = 0;   /* display holds a result: a digit starts fresh */
 
 static char expr[256];
 static int expr_len = 0;
@@ -57,8 +60,24 @@ static long long parse_primary(void);
 
 /* We'll implement properly below via series on rad. */
 /* Given complexity, implement trig with a simpler Taylor using factorial table. */
+static long long fmul(long long a,long long b){ return (long long)(((__int128)a*b) >> 24); }
+static unsigned long long udiv128(unsigned __int128 n, unsigned long long d){
+    unsigned long long q=0, r=0;
+    for(int i=127;i>=0;i--){
+        r=(r<<1)|(unsigned)((n>>i)&1u);
+        if(r>=d){ r-=d; if(i<64) q|=1ULL<<i; }
+    }
+    return q;
+}
+static long long fdiv(long long a,long long b){
+    int neg=(a<0)^(b<0);
+    unsigned long long ua=a<0?(unsigned long long)(-a):(unsigned long long)a;
+    unsigned long long ub=b<0?(unsigned long long)(-b):(unsigned long long)b;
+    unsigned long long q=udiv128((unsigned __int128)ua<<24,ub);
+    return neg?-(long long)q:(long long)q;
+}
 static long long fact(int n){ long long f=1; for(int i=2;i<=n;i++) f*=i; return f; }
-static long long powfx(long long x,int n){ long long r=SCALE; for(int i=0;i<n;i++) r=(r*x)/SCALE; return r; }
+static long long powfx(long long x,int n){ long long r=SCALE; for(int i=0;i<n;i++) r=fmul(r,x); return r; }
 
 static long long t_sin(long long rad){
     long long sum=0;
@@ -80,24 +99,27 @@ static long long t_cos(long long rad){
 }
 static long long t_ln(long long x){
     if(x<=0){ perr=1; return 0; }
-    long long t=((x-SCALE)*SCALE)/(x+SCALE);
-    long long sum=t; long long tn=t; long long t2=(t*t)/SCALE;
-    for(int i=3;i<30;i+=2){ tn=(tn*t2)/SCALE; long long add=tn/i; if(i%4==3) sum-=add; else sum+=add; }
+    long long t=fdiv(x-SCALE,x+SCALE);
+    long long sum=t; long long tn=t; long long t2=fmul(t,t);
+    for(int i=3;i<30;i+=2){ tn=fmul(tn,t2); long long add=tn/i; if(i%4==3) sum-=add; else sum+=add; }
     return 2*sum;
 }
 
 static long long parse_number(void){
-    long long v=0; int scale=0; int seen=0; int neg=0;
+    long long ip=0, frac=0; int fd=0; int seen=0; int neg=0;
     if(*pp=='-'){ neg=1; pp++; }
     if(*pp=='+') pp++;
     while((*pp>='0'&&*pp<='9')||*pp=='.'){
         if(*pp=='.'){ seen=1; pp++; continue; }
-        v=v*10+(*pp-'0');
-        if(seen) scale++;
+        if(!seen) ip=ip*10+(*pp-'0');
+        else if(fd<9){ frac=frac*10+(*pp-'0'); fd++; }
         pp++;
     }
-    while(scale<9){ v*=10; scale++; }
-    while(scale>9){ v/=10; scale--; }
+    long long v=ip*SCALE;
+    if(fd>0){
+        long long p10=1; for(int i=0;i<fd;i++) p10*=10;
+        v+=(frac*SCALE)/p10;
+    }
     return neg? -v : v;
 }
 
@@ -107,12 +129,12 @@ static long long parse_primary(void){
     /* functions */
     if(strncmp(pp,"sin",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=a*PI/180; return t_sin(rad); } }
     if(strncmp(pp,"cos",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=a*PI/180; return t_cos(rad); } }
-    if(strncmp(pp,"tan",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=a*PI/180; long long c=t_cos(rad); if(c==0){perr=1;return 0;} return (t_sin(rad)*SCALE)/c; } }
-    if(strncmp(pp,"log",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; /* log10 */ long long ln10=2302585093LL; return (t_ln(a)*SCALE)/ln10; } }
+    if(strncmp(pp,"tan",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++;                 long long rad=a*PI/180; long long c=t_cos(rad); if(c==0){perr=1;return 0;} return fdiv(t_sin(rad),c); } }
+    if(strncmp(pp,"log",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; /* log10 */                 return fdiv(t_ln(a),LN10); } }
     if(strncmp(pp,"ln",2)==0){ pp+=2; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; return t_ln(a); } }
-    if(strncmp(pp,"sqrt",4)==0){ pp+=4; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; if(a<0){perr=1;return 0;} long long r=0; for(long long b=1LL<<31;b;b>>=1) if((r|b)*(r|b)<=a*SCALE) r|=b; return r; } }
+    if(strncmp(pp,"sqrt",4)==0){ pp+=4; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; if(a<0){perr=1;return 0;}                 long long r=0; for(long long b=1LL<<31;b;b>>=1) if((__int128)(r|b)*(r|b)<=(__int128)a*SCALE) r|=b; return r; } }
     if(strncmp(pp,"pi",2)==0){ pp+=2; return PI; }
-    if(*pp=='e'){ pp++; return 2718281828LL; }
+    if(*pp=='e'){ pp++; return E_CONST; }
     if(*pp=='\xb1') { pp++; /* handled as unary? */ }
     return parse_number();
 }
@@ -122,18 +144,31 @@ static long long parse_factor(void){
     if(*pp=='-'){ pp++; return -parse_factor(); }
     if(*pp=='+'){ pp++; return parse_factor(); }
     long long v=parse_primary();
-    /* x^y */
-    while(*pp=='^'){ pp++; long long e=parse_primary(); /* pow */ long long r=SCALE; /* x^e approx for integer e */ (void)e; (void)r; }
-    /* x2 suffix handled by button inserting ^2? We'll handle via function */
+    /* x^y: the exponent must be a whole number this fixed-point parser can
+     * reach by repeated multiplication. */
+    while(*pp=='^'){
+        pp++;
+        long long e=parse_factor();
+        if (e % SCALE != 0) { perr=1; return 0; }
+        long long n = e / SCALE;
+        if (n < 0 || n > 64) { perr=1; return 0; }
+        long long base = v, r = SCALE;
+        while (n > 0) {
+            if (n & 1) r = fmul(r, base);
+            base = fmul(base, base);
+            n >>= 1;
+        }
+        v = r;
+    }
     return v;
 }
 static long long parse_term(void){
     long long v=parse_factor();
     while(1){
         while(*pp==' ')pp++;
-        if(*pp=='*'){ pp++; long long b=parse_factor(); v=(v*b)/SCALE; }
-        else if(*pp=='/'){ pp++; long long b=parse_factor(); if(b==0){perr=1;return 0;} v=(v*SCALE)/b; }
-        else if(*pp=='%'){ pp++; long long b=parse_factor(); v=(v*b)/100/SCALE; }
+        if(*pp=='*'){ pp++; long long b=parse_factor(); v=fmul(v,b); }
+        else if(*pp=='/'){ pp++; long long b=parse_factor(); if(b==0){perr=1;return 0;} v=fdiv(v,b); }
+        else if(*pp=='%'){ pp++; long long b=parse_factor(); v=fmul(v,b)/100; }
         else break;
     }
     return v;
@@ -168,11 +203,10 @@ static void evaluate(void){
     else { long long m=ip; char r2[32]; int rt=0; while(m>0){r2[rt++]='0'+m%10;m/=10;} while(rt>0) buf[bi++]=r2[--rt]; }
     for(int i=0;i<bi;i++) tmp[n++]=buf[i];
     /* frac trim */
-    char frs[10]; int fti=0;
-    long long f=fr;
-    for(int i=0;i<9;i++){ frs[fti++]='0'+f%10; f/=10; }
-    for(int i=0;i<4;i++){char c=frs[i];frs[i]=frs[8-i];frs[8-i]=c;}
-    int last=8; while(last>=0 && frs[last]=='0') last--;
+    long long dec=(fr*10000+SCALE/2)/SCALE;
+    if(dec>=10000) dec=9999;
+    char frs[4]; for(int i=3;i>=0;i--){ frs[i]='0'+dec%10; dec/=10; }
+    int last=3; while(last>=0 && frs[last]=='0') last--;
     if(last>=0){ tmp[n++]='.'; for(int i=0;i<=last;i++) tmp[n++]=frs[i]; }
     tmp[n]='\0';
     /* copy to disp */
@@ -201,6 +235,7 @@ static void evaluate(void){
     /* set expr to result for continuation */
     expr_len=0; int k=0; while(disp[k]&&k<255){expr[k]=disp[k];k++;} expr[k]='\0'; expr_len=k;
     err=0;
+    result_shown=1;
 }
 
 static void append(const char *s){
@@ -209,7 +244,7 @@ static void append(const char *s){
 
 static void backspace(void){ if(expr_len>0){ expr_len--; expr[expr_len]='\0'; } }
 
-static void clear_all(void){ expr_len=0; expr[0]='\0'; disp[0]='\0'; err=0; }
+static void clear_all(void){ expr_len=0; expr[0]='\0'; disp[0]='\0'; err=0; result_shown=0; }
 
 static void do_func_token(const char *tok){ append(tok); append("("); }
 
@@ -219,6 +254,11 @@ static void handle_label(const char *lab){
     if(strcmp(lab,"CE")==0){ clear_all(); return; }
     if(strcmp(lab,"DEL")==0){ backspace(); return; }
     if(strcmp(lab,"=")==0){ evaluate(); return; }
+    /* After '=', a digit or dot begins a new calculation; operators continue
+     * with the result already in expr. */
+    if(result_shown && ((lab[0]>='0'&&lab[0]<='9')||lab[0]=='.')){
+        expr_len=0; expr[0]='\0'; disp[0]='\0'; result_shown=0;
+    }
     if(strcmp(lab,"+/-")==0){ /* negate current expr by wrapping */ 
         /* prepend - if not present */
         if(expr_len>0 && expr[0]!='-'){ char t[256]; t[0]='-'; for(int i=0;i<expr_len;i++) t[i+1]=expr[i]; t[expr_len+1]='\0'; { int _i=0; while(t[_i]){ expr[_i]=t[_i]; _i++; } expr[_i]='\0'; } expr_len++; } 
@@ -226,8 +266,8 @@ static void handle_label(const char *lab){
         return;
     }
     if(strcmp(lab,"%")==0){ append("%"); return; }
-    if(strcmp(lab,"1/x")==0){ do_func_token("1/"); /* not function; handle as inverse */ 
-        /* wrap: 1/(expr) */
+    if(strcmp(lab,"1/x")==0){
+        /* wrap the current expression as 1/(expr) */
         char t[256]; t[0]='1'; t[1]='/'; t[2]='('; int ti=3;
         for(int i=0;i<expr_len&&ti<250;i++) t[ti++]=expr[i];
         t[ti++]=')'; t[ti]='\0';
@@ -265,6 +305,7 @@ void calcwin_key(int ch){
     if(ch=='.'){ handle_label("."); return; }
     if(ch=='+'||ch=='-'||ch=='*'||ch=='/'){ char s[2]={ch,0}; handle_label(s); return; }
     if(ch=='%'){ handle_label("%"); return; }
+    if(ch=='^'){ handle_label("x^y"); return; }
     if(ch=='('||ch==')'){ char s[2]={ch,0}; handle_label(s); return; }
     if(ch=='\n'||ch=='='){ handle_label("="); return; }
     if(ch=='\b'){ handle_label("DEL"); return; }

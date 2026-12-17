@@ -58,9 +58,6 @@ static const struct pin {
     { "À propos",     WC_ICON_PC,       SM_ACT_STATUS,   NULL },
     { "Installateur", WC_ICON_STORE,     SM_ACT_INSTALLER, NULL },
     { "Paint",        WC_ICON_PHOTOS,    SM_ACT_PAINT,     NULL },
-    { "Ce PC",        WC_ICON_DESKTOP,  SM_ACT_EXPLORER, "tmp" },
-    { "Exécuter",     WC_ICON_SEARCH,   SM_ACT_RUN,      NULL },
-    { "Documents",    WC_ICON_DOCUMENTS, SM_ACT_EXPLORER, "docs" },
 };
 #define PIN_N ((int)(sizeof pins / sizeof pins[0]))
 
@@ -90,6 +87,47 @@ static int starts_bin(const char *name)
     return name[0] == 'b' && name[1] == 'i' && name[2] == 'n' && name[3] == '/';
 }
 
+static int cmp_name(const char *a, const char *b);
+static void capitalise(const char *src, char *dst, int cap);
+
+/* Kernel diagnostics and test fixtures live in /bin because the boot demos
+ * and the test suite spawn them, but they are not applications a person
+ * launches from the Start menu. Hiding them keeps "Toutes les applications"
+ * a list of real apps; they still work from the terminal. */
+static int is_demo_tool(const char *n)
+{
+    static const char *const hidden[] = {
+        "tick", "spin", "exit", "waiter", "bell", "reaper", "vanish",
+        "orphan", "nest", "save", "keys", "fault", "motd"
+    };
+    for (int i = 0; i < (int)(sizeof hidden / sizeof hidden[0]); i++)
+        if (cmp_name(n, hidden[i]) == 0)
+            return 1;
+    return 0;
+}
+
+/* A friendly Windows-style label for the all-apps list. The payload stays the
+ * /bin name; only what the person reads changes. */
+static const char *display_name(const char *name, char *buf, int cap)
+{
+    static const struct { const char *bin; const char *label; } names[] = {
+        { "calc", "Calculatrice" }, { "note", "Bloc-notes" },
+        { "view", "Lecteur de texte" }, { "imgview", "Photos" },
+        { "browser", "Navigateur" }, { "unzip", "Décompresseur" },
+        { "find", "Rechercher" }, { "fc", "Comparer" },
+        { "ls", "Liste des fichiers" }, { "cat", "Afficher" },
+        { "echo", "Écho" }, { "sort", "Trier" },
+        { "where", "Où est" }, { "date", "Date" }, { "time", "Heure" },
+        { "pkg", "Paquets" }, { "copy", "Copier" },
+        { "certutil", "Certificats" }, { "whoami", "Utilisateur" },
+    };
+    for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
+        if (cmp_name(name, names[i].bin) == 0)
+            return names[i].label;
+    capitalise(name, buf, cap);
+    return buf;
+}
+
 static int cmp_name(const char *a, const char *b)
 {
     while (*a != '\0' && *a == *b) { a++; b++; }
@@ -114,6 +152,10 @@ static void scan(int H)
         const char *base = de.name + 4;
         int l = 0;
         while (base[l] != '\0') l++;
+        if (is_demo_tool(base)) {
+            menu_hidden++;
+            continue;
+        }
         if (l >= MENU_NAME_MAX || menu_count >= room) {
             menu_hidden++;
             continue;
@@ -799,7 +841,10 @@ void startmenu_draw(int W, int H, int slide)
                 gfx_round_rect(rx - 4, ry, MENU_W / 2 - 8, MENU_ITEM_H - 1, 4, C_HOVER_M);
             int which = match_at(i);
             char label[MENU_NAME_MAX];
-            capitalise(which >= 0 ? menu_names[which] : "", label, MENU_NAME_MAX);
+            if (which >= 0)
+                display_name(menu_names[which], label, MENU_NAME_MAX);
+            else
+                label[0] = '\0';
             gfx_blit_argb(wc_icon_pixels(which >= 0
                                          ? program_icon(menu_names[which])
                                          : WC_ICON_FILE_GENERIC, 16),
@@ -874,7 +919,7 @@ void startmenu_draw(int W, int H, int slide)
     gfx_fill(left + 10, fy, MENU_W - 20, 1, C_BORDER_M);
     gfx_round_rect(left + 16, fy + 8, 30, 30, 15, gfx_rgb(0xE8, 0xF1, 0xFB));
     gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 16), 16, left + 23, fy + 15);
-    gfx_text_ui(left + 54, fy + 16, "Utilisateur", C_INK_M);
+    gfx_text_ui(left + 54, fy + 16, settings_account_name(), C_INK_M);
 
     int show_hot = mx >= left + MENU_W - 234 && mx < left + MENU_W - 64 &&
                    my >= fy + 7 && my < fy + 41;

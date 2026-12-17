@@ -54,6 +54,8 @@ void desktop_set_ui_scale(int v);
 int  desktop_ui_scale(void);
 int  desktop_wall_style(void);
 int  desktop_accent_index(void);
+int  desktop_volume(void);
+void desktop_volume_set(int v);
 
 /* Session account facts for Parametres: whether a password was set at the
  * sign-in screen, and which keyboard layout that screen chose. Both reset on

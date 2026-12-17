@@ -1026,6 +1026,11 @@ python3 tools/settings-persist.py windclone.iso /tmp/wc-settings-disk.img \
     || fail "settings persistence failed"
 echo '    ok: /settings.ini persisted and a corrupt file falls back to defaults'
 
+echo '==> applications: photos, text viewer, calculator, notepad, explorer, settings'
+python3 tools/apps-test.py windclone.iso /tmp/wc-apps-disk.img \
+    || fail "applications test failed"
+echo '    ok: applications work and their settings persist across reboot'
+
 echo '==> all local smoke tests passed'
 
 echo '==> crash coherence: partial write does not break boot'

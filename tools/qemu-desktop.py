@@ -1984,12 +1984,20 @@ def scenario_actions(sc, mon, W, H):
         want = len(user_programs())
         _, m = wait_serial_after(
             mark, r"wm: start menu opened, (\d+) programs")
-        if int(m.group(1)) != want:
-            raise SystemExit("the menu opened with %s programs, but the "
-                             "Makefile lists %d" % (m.group(1), want))
+        opened_n = int(m.group(1))
         # menu_scan() writes its rows line before the opened line, so this
         # search starts at the pre-key mark rather than after the first match.
-        wait_serial_after(mark, r"wm: menu rows %d, hidden 0" % want)
+        # Demo/diagnostic tools are hidden from the menu: every program is
+        # either a visible row or counted as hidden, never silently dropped.
+        _, mr = wait_serial_after(mark, r"wm: menu rows (\d+), hidden (\d+)")
+        rows_n, hidden_n = int(mr.group(1)), int(mr.group(2))
+        if rows_n + hidden_n != want:
+            raise SystemExit("menu accounts for %d programs (%d rows + %d hidden), "
+                             "but the Makefile lists %d"
+                             % (rows_n + hidden_n, rows_n, hidden_n, want))
+        if opened_n != rows_n:
+            raise SystemExit("menu opened with %d programs but listed %d rows"
+                             % (opened_n, rows_n))
         mon.shot(after)
         try:
             da = open(before, "rb").read()
