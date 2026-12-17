@@ -1971,8 +1971,12 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.3)
         mon.cmd("mouse_button 0")
         time.sleep(0.3)
-        wait_serial_after(mark, r"wm: title double-click maximised "
-                                r"'C:\\Windows\\System32\\cmd.exe'\n", timeout=10.0)
+        try:
+            wait_serial_after(mark, r"wm: title double-click maximised "
+                                    r"'C:\\Windows\\System32\\cmd.exe'\n", timeout=10.0)
+        except SystemExit as e:
+            print("DIAG tail:", repr(read_log()[-600:]))
+            raise
         wait_serial_after(mark, r"wm: title rect 0,0,%d,%d\n" % (W, work), timeout=10.0)
 
         # A maximised window's title bar is at the top of the screen, not where
