@@ -1975,7 +1975,12 @@ def scenario_actions(sc, mon, W, H):
             wait_serial_after(mark, r"wm: title double-click maximised "
                                     r"'C:\\Windows\\System32\\cmd.exe'\n", timeout=10.0)
         except SystemExit as e:
-            print("DIAG tail:", repr(read_log()[-600:]))
+            log = read_log()
+            print("DIAG len:", len(log))
+            for line in log.splitlines():
+                if "mouse" in line or "handle_press" in line or "title" in line or "press" in line:
+                    print("DIAG line:", line)
+            print("DIAG last500:", repr(log[-500:]))
             raise
         wait_serial_after(mark, r"wm: title rect 0,0,%d,%d\n" % (W, work), timeout=10.0)
 
