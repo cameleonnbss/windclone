@@ -3388,6 +3388,11 @@ static int power_click(int mx, int my, int W, int H)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
+    serial_write("wm: handle_press ");
+    serial_write_dec((uint64_t)mx);
+    serial_write(",");
+    serial_write_dec((uint64_t)my);
+    serial_write("\n");
     /* The Run dialog is modal in the one sense that matters: a click outside
      * it dismisses it and goes no further, so a half-typed command cannot be
      * lost to the window that happened to be underneath. */
