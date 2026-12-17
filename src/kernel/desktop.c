@@ -3393,6 +3393,21 @@ static void handle_press(int mx, int my, int W, int H)
     serial_write(",");
     serial_write_dec((uint64_t)my);
     serial_write("\n");
+    serial_write("wm: term rect ");
+    serial_write_dec((uint64_t)wins[WIN_TERM].x);
+    serial_write(",");
+    serial_write_dec((uint64_t)wins[WIN_TERM].y);
+    serial_write(",");
+    serial_write_dec((uint64_t)wins[WIN_TERM].w);
+    serial_write(",");
+    serial_write_dec((uint64_t)wins[WIN_TERM].h);
+    serial_write(" open=");
+    serial_write_dec((uint64_t)wins[WIN_TERM].open);
+    serial_write(" min=");
+    serial_write_dec((uint64_t)wins[WIN_TERM].min);
+    serial_write(" H=");
+    serial_write_dec((uint64_t)H);
+    serial_write("\n");
     /* The Run dialog is modal in the one sense that matters: a click outside
      * it dismisses it and goes no further, so a half-typed command cannot be
      * lost to the window that happened to be underneath. */
