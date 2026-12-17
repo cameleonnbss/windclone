@@ -1978,7 +1978,7 @@ def scenario_actions(sc, mon, W, H):
             log = read_log()
             print("DIAG len:", len(log))
             for line in log.splitlines():
-                if "mouse" in line or "handle_press" in line or "title" in line or "press" in line:
+                if "wm:" in line or "mouse" in line:
                     print("DIAG line:", line)
             print("DIAG last500:", repr(log[-500:]))
             raise
