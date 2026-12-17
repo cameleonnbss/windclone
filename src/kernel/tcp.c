@@ -284,7 +284,8 @@ static void send_ack(void)
 {
     uint8_t f[64];
     int len = build(f, 0x10, snd_nxt, rcv_nxt, 0, 0);
-    e1000_tx(f, len < 60 ? 60 : len);
+    int r = e1000_tx(f, len < 60 ? 60 : len);
+    klog("tcp: ack sent seq=%u ack=%u win=%d tx=%d", (unsigned)snd_nxt, (unsigned)rcv_nxt, RX_MAX - rx_len, r);
 }
 
 /* The acknowledgement covering our in-flight segment: drop the bytes from the
@@ -318,6 +319,8 @@ static void handle_segment(const uint8_t *f, int n)
     if (!tcp_segment(f, n, &flags, &seq, &ack, &pl, &plen))
         return;
 
+    klog("tcp: seg flags=0x%02x seq=%u ack=%u plen=%d", flags, (unsigned)seq, (unsigned)ack, plen);
+
     if (flags & 0x04) {                /* RST: the peer refuses this connection */
         klog("tcp: peer reset the connection");
         tcp_state = TCPC_FAILED;
@@ -343,7 +346,11 @@ static void handle_segment(const uint8_t *f, int n)
     ack_advance(ack);
 
     if (plen > 0) {
-        if (seq == rcv_nxt) {
+        if (seq_lt(seq, rcv_nxt)) {
+            /* Retransmission of bytes we already have: re-ACK so the peer
+             * stops resending, but do not append them a second time. */
+            send_ack();
+        } else if (seq == rcv_nxt) {
             int room = RX_MAX - rx_len;
             int take = plen < room ? plen : room;
             /* A full ring means we keep the bytes we have and leave rcv_nxt
@@ -443,7 +450,7 @@ static void pump(uint8_t *frame)
  * connection is over (closed or failed), 0 while it is still live. */
 int tcp_visit(void)
 {
-    static uint8_t frame[600];
+    static uint8_t frame[2048];
 
     if (tcp_state == TCPC_IDLE || tcp_state == TCPC_FAILED)
         return 1;
