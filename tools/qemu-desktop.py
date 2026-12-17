@@ -1358,7 +1358,11 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"wm: run 'browser'")
         wait_serial(r"wm: program window opened 'browser' pid (\\d+)", timeout=60)
-        # Wait for DNS + TLS + HTTP to complete.
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.3)
+        mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        mon.key("ret")
         try:
             wait_serial(r"browser: rendered", timeout=120)
         except Exception:
