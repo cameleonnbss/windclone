@@ -65,13 +65,15 @@ jobs:
         if: always()
         run: |
           python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -20 || true
-          ls -la /tmp/wc-ui-*.png 2>/dev/null || true
+          python3 tools/qemu-desktop.py windclone.iso youtubeshot 2>&1 | tail -20 || true
+          python3 tools/qemu-desktop.py windclone.iso githubshot 2>&1 | tail -20 || true
+          ls -la /tmp/wc-*.png 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: screenshots
-          path: /tmp/wc-ui-*.png
+          path: /tmp/wc-*.png
           if-no-files-found: ignore
 
       - name: Build educational MBR image
@@ -94,10 +96,14 @@ jobs:
           name: windclone-iso
           path: windclone.iso
 
-      - name: Attach ISO to release (if one exists for this version)
+      - name: Attach ISO to release
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           v=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
-          gh release upload "v$v" windclone.iso --clobber 2>/dev/null || echo "no release v$v; skipping"
+          # Create the release if it does not exist yet.
+          gh release view "v$v" >/dev/null 2>&1 || \
+            gh release create "v$v" --title "WindClone $v" --notes "Release $v" --target main
+          # Upload the ISO (clobber if already present).
+          gh release upload "v$v" windclone.iso --clobber

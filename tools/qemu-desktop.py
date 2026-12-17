@@ -1326,6 +1326,39 @@ def scenario_actions(sc, mon, W, H):
         mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
         wait_serial(r"wm: power menu opened")
         mon.shot("/tmp/wc-ui-power.png")
+    elif sc == "githubshot":
+        # Navigate to GitHub and capture the loaded page.
+        mon.type_text("browser\n")
+        wait_serial(r"wm: program window opened 'browser' pid (\\d+)")
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.3)
+        mon.type_text("https://github.com")
+        mon.key("ret")
+        try:
+            wait_serial(r"browser: rendered", timeout=120)
+        except Exception:
+            pass
+        time.sleep(5.0)
+        mon.shot("/tmp/wc-github.png")
+
+    elif sc == "youtubeshot":
+        # Navigate to YouTube and capture the loaded page.
+        mon.type_text("browser\n")
+        wait_serial(r"wm: program window opened 'browser' pid (\\d+)")
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.3)
+        mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        mon.key("ret")
+        # Wait for DNS + TLS + HTTP to complete.
+        try:
+            wait_serial(r"browser: rendered", timeout=120)
+        except Exception:
+            pass
+        time.sleep(5.0)
+        mon.shot("/tmp/wc-youtube.png")
+
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles
         # are live, and a slider click lands on the value under the pointer.
