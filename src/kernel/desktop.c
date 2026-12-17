@@ -194,7 +194,7 @@ static struct window wins[WIN_TOTAL];
 
 static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS,
-                                5, 6, 7, 8, 9, 10 };  /* back -> front */
+                                5, 6, 7, 8, 9, 10, 11, 12 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_armed, drag_arm_x, drag_arm_y;
 static int resizing, resize_win, resize_mask, resize_changed;
@@ -3388,26 +3388,7 @@ static int power_click(int mx, int my, int W, int H)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
-    serial_write("wm: handle_press ");
-    serial_write_dec((uint64_t)mx);
-    serial_write(",");
-    serial_write_dec((uint64_t)my);
-    serial_write("\n");
-    serial_write("wm: term rect ");
-    serial_write_dec((uint64_t)wins[WIN_TERM].x);
-    serial_write(",");
-    serial_write_dec((uint64_t)wins[WIN_TERM].y);
-    serial_write(",");
-    serial_write_dec((uint64_t)wins[WIN_TERM].w);
-    serial_write(",");
-    serial_write_dec((uint64_t)wins[WIN_TERM].h);
-    serial_write(" open=");
-    serial_write_dec((uint64_t)wins[WIN_TERM].open);
-    serial_write(" min=");
-    serial_write_dec((uint64_t)wins[WIN_TERM].min);
-    serial_write(" H=");
-    serial_write_dec((uint64_t)H);
-    serial_write("\n");
+    /* (diagnostic removed) */
     /* The Run dialog is modal in the one sense that matters: a click outside
      * it dismisses it and goes no further, so a half-typed command cannot be
      * lost to the window that happened to be underneath. */
@@ -3682,11 +3663,6 @@ static void handle_press(int mx, int my, int W, int H)
          * undone. The branch returns before the drag arms again, which is what
          * stops the restoring click from also grabbing the restored window. */
         uint64_t click_tick = anim_clock();
-        serial_write("wm: title press id=");
-        serial_write_dec((uint64_t)id);
-        serial_write(" dbl=");
-        serial_write_dec((uint64_t)dbl_id);
-        serial_write("\n");
         if (dbl_id == id && click_tick - dbl_tick <= DBL_CLICK_TICKS) {
             int was_max = w->max;
             dbl_id = -1;
