@@ -97,13 +97,18 @@ jobs:
           path: windclone.iso
 
       - name: Attach ISO to release
-        if: always()
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -e
+          echo "gh: $(which gh)"
           v=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
-          # Create the release if it does not exist yet.
-          gh release view "v$v" >/dev/null 2>&1 || \
+          echo "version: $v"
+          ls -lh windclone.iso
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "release v$v already exists"
+          else
             gh release create "v$v" --title "WindClone $v" --notes "Release $v" --target main
-          # Upload the ISO (clobber if already present).
+          fi
           gh release upload "v$v" windclone.iso --clobber
