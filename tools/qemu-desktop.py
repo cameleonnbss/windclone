@@ -3960,45 +3960,69 @@ def scenario_actions(sc, mon, W, H):
         # Real HTTPS check against the public internet (example.com, github.com).
         # Reuses the login sequence and the terminal raise from the other
         # scenarios; the commands are typed at the shell prompt, and the kernel
-        # does the DNS/TLS/HTTP work on its own cadence. We only wait for the
-        # status lines the kernel prints, or for a tls/tcp/dns error.
-        tw = min(TERM_W, W - 40)
-        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
-        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
-        time.sleep(1.0)
-        mon.type_text("https https://example.com/\n")
-        wait_serial(r"shell: https https://example.com/", 10.0)
-        # Wait for either a status line or an error line from the kernel.
-        deadline = time.time() + 90.0
-        while time.time() < deadline:
+        # does the DNS/TLS/HTTP work on its own cadence.
+        def dump_diag(label):
             text = read_log()
-            if re.search(r"https: status \d", text):
-                break
-            if re.search(r"tls:|dns:|tcp:.*fail|panic|page fault", text):
-                # give the kernel a moment to print the rest
-                time.sleep(2.0)
-                break
-            time.sleep(0.5)
-        mon.type_text("https https://github.com/\n")
-        wait_serial(r"shell: https https://github.com/", 10.0)
-        deadline = time.time() + 90.0
-        while time.time() < deadline:
-            text = read_log()
-            if text.count("https: status ") >= 2:
-                break
-            if re.search(r"tls:|dns:.*fail|panic|page fault", text):
-                time.sleep(2.0)
-                break
-            time.sleep(0.5)
-        # Diagnostic dump if no 2xx appeared.
-        text = read_log()
-        if "https: status 2" not in text:
-            print("=== https-real diagnostic: relevant serial lines ===")
+            print("=== https-real diagnostic (%s): last 60 serial lines ===" % label)
+            for line in text.splitlines()[-60:]:
+                print(line)
+            print("=== https-real diagnostic (%s): relevant lines ===" % label)
             for line in text.splitlines():
                 low = line.lower()
                 if any(k in low for k in ("https", "tls", "dns", "tcp", "http", "panic", "fault")):
                     print(line)
-            print("=== end diagnostic ===")
+            print("=== end diagnostic (%s) ===" % label)
+
+        try:
+            tw = min(TERM_W, W - 40)
+            tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+            time.sleep(1.0)
+            mon.type_text("https https://example.com/\n")
+            wait_serial(r"shell: https https://example.com/", 10.0)
+            # Wait for either a 2xx status or an error line.
+            deadline = time.time() + 90.0
+            first_ok = False
+            while time.time() < deadline:
+                text = read_log()
+                if re.search(r"https: status 2\d\d", text):
+                    first_ok = True
+                    break
+                # only break on a clear error, not on any tls/dns/tcp line
+                if re.search(r"panic|page fault|dns: resolution failed|tls: .*fail", text):
+                    time.sleep(2.0)
+                    break
+                time.sleep(0.5)
+            text = read_log()
+            if not first_ok:
+                dump_diag("example.com")
+                raise SystemExit("https_real: example.com did not return 2xx")
+
+            # Only try github if example succeeded.
+            mon.type_text("https https://github.com/\n")
+            wait_serial(r"shell: https https://github.com/", 10.0)
+            deadline = time.time() + 90.0
+            second_ok = False
+            while time.time() < deadline:
+                text = read_log()
+                if text.count("https: status 2") >= 2:
+                    second_ok = True
+                    break
+                if re.search(r"panic|page fault|dns: resolution failed|tls: .*fail", text):
+                    time.sleep(2.0)
+                    break
+                time.sleep(0.5)
+            text = read_log()
+            if not second_ok:
+                dump_diag("github.com")
+                # github not returning 2xx is acceptable if example did.
+                print("https_real: github.com did not return 2xx (example.com ok)")
+        except SystemExit as e:
+            dump_diag("exception")
+            raise
+        except Exception as e:
+            dump_diag("exception")
+            raise SystemExit("https_real: %s" % e)
     elif sc == "fault":
         # v0.1.68: a program's bad pointer is the program's problem. Before this
         # release any CPU exception halted the kernel, so one wrong address in

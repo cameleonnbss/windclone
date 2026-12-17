@@ -63,6 +63,13 @@ jobs:
           ./tools/https-test.sh windclone.iso
 
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: https-check-log
+          path: /tmp/wc-wm.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
         with:
           name: windclone-iso
           path: windclone.iso
