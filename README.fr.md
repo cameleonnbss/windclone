@@ -14,7 +14,7 @@ source Microsoft n'est inclus.
 
 Le projet est en **bêta**. Il permet d'explorer le terminal, l'explorateur, les
 paramètres et les programmes intégrés, mais ce n'est pas encore un système
-utilisable tous les jours. La version 0.1.176 est publiée ; le projet reste en
+utilisable tous les jours. La version 0.1.177 est publiée ; le projet reste en
 **BÊTA** jusqu'à la première version stable 1.0.
 
 ## Captures
@@ -34,6 +34,17 @@ utilisable tous les jours. La version 0.1.176 est publiée ; le projet reste en
 | ![Centre de notifications et calendrier](docs/screenshots/notifications.png) | ![Réglages rapides avec interrupteurs, luminosité et volume](docs/screenshots/quick-settings.png) |
 | **Notifications** — centre de notifications et calendrier. | **Réglages rapides** — interrupteurs, luminosité et volume. |
 | ![Menu d'alimentation avec arrêter et redémarrer](docs/screenshots/power-menu.png) | |
+
+## Captures (Redmi, portrait 9:16)
+
+| | |
+|---|---|
+| ![Bureau en portrait téléphone](docs/screenshots/redmi-desktop.png) | ![Menu Démarrer en portrait téléphone](docs/screenshots/redmi-start.png) |
+| **Bureau** — fond Bloom, icônes, barre des tâches. | **Menu Démarrer** — applications et recherche. |
+| ![Explorateur en portrait téléphone](docs/screenshots/redmi-explorer.png) | ![Paramètres en portrait téléphone](docs/screenshots/redmi-settings.png) |
+| **Explorateur** — volet, barre d'adresse et liste. | **Paramètres** — fond, accent et animations. |
+| ![Terminal / PowerShell en portrait téléphone](docs/screenshots/redmi-terminal.png) | ![Navigateur affichant YouTube en portrait téléphone](docs/screenshots/redmi-browser.png) |
+| **Terminal** — mode PowerShell et cmdlets. | **Navigateur** — page YouTube avec lecteur et titre. |
 | **Alimentation** — arrêter et redémarrer. | |
 
 Les captures sont prises par le banc de test avec de vrais événements PS/2 ;

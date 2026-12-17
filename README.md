@@ -13,7 +13,7 @@ the applications are ours. No Microsoft source code is included.
 
 The project is a **beta**. It is usable for exploring the shell, the file
 manager, the settings and the built-in programs, but it is not yet a daily
-driver. Version 0.1.176 is the current release; the project stays **BETA**
+driver. Version 0.1.177 is the current release; the project stays **BETA**
 until the first stable 1.0.
 
 ## Screenshots
@@ -37,6 +37,17 @@ until the first stable 1.0.
 
 The screenshots are captured by the test harness with real PS/2 input; they
 are not mock-ups.
+
+## Screenshots (Redmi phone, portrait 9:16)
+
+| | |
+|---|---|
+| ![Desktop in phone portrait](docs/screenshots/redmi-desktop.png) | ![Start menu in phone portrait](docs/screenshots/redmi-start.png) |
+| **Desktop** — Bloom wallpaper, icons, taskbar. | **Start menu** — pinned apps and search. |
+| ![File Explorer in phone portrait](docs/screenshots/redmi-explorer.png) | ![Settings in phone portrait](docs/screenshots/redmi-settings.png) |
+| **Explorer** — sidebar, address bar and file list. | **Settings** — wallpaper, accent and animations. |
+| ![Terminal / PowerShell in phone portrait](docs/screenshots/redmi-terminal.png) | ![Browser showing YouTube in phone portrait](docs/screenshots/redmi-browser.png) |
+| **Terminal** — PowerShell mode and cmdlets. | **Browser** — YouTube page with video player and title. |
 
 ## What works
 
