@@ -66,17 +66,15 @@ jobs:
       - name: Capture screenshots
         if: always()
         run: |
-          python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -5 || true
-          python3 tools/qemu-desktop.py windclone.iso youtubeshot > /tmp/shot-youtube.log 2>&1 || true
-          python3 tools/qemu-desktop.py windclone.iso githubshot > /tmp/shot-github.log 2>&1 || true
-          python3 tools/vidframes.py 8080 8 64 48 > /tmp/vidframes.log 2>&1 &
+          python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -20 || true
+          python3 tools/qemu-desktop.py windclone.iso youtubeshot 2>&1 | tail -20 || true
+          python3 tools/qemu-desktop.py windclone.iso githubshot 2>&1 | tail -20 || true
+          # Start a cycling BMP frame server for vidplay.
+          python3 tools/vidframes.py 8080 8 64 48 & 
           VIDPID=$!
           sleep 1
-          python3 tools/qemu-desktop.py windclone.iso vidplayshot > /tmp/shot-vidplay.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso vidplayshot 2>&1 | tail -20 || true
           kill $VIDPID 2>/dev/null || true
-          echo "=== youtube log ==="; tail -20 /tmp/shot-youtube.log
-          echo "=== github log ==="; tail -20 /tmp/shot-github.log
-          echo "=== vidplay log ==="; tail -20 /tmp/shot-vidplay.log
           ls -la /tmp/wc-*.png 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
@@ -84,13 +82,6 @@ jobs:
         with:
           name: screenshots
           path: /tmp/wc-*.png
-          if-no-files-found: ignore
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shot-logs
-          path: /tmp/shot-*.log
           if-no-files-found: ignore
 
       - name: Build educational MBR image
