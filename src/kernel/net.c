@@ -390,7 +390,7 @@ static void parse_target(const char *in, int *secure)
 
     req_host[0] = '\0';
     req_url[0] = '\0';
-    req_port = *secure ? 8443 : 8080;
+    req_port = 0;
 
     int sec = *secure;
     if (in && (strncmp(in, "http://", 7) == 0 ||
