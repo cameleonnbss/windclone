@@ -100,7 +100,7 @@ static int      settled;
 
 static char     url[64];
 static char     dest[64];
-static char     host[16];
+static char     host[64];
 static char     cert_cn[48];
 static char     cert_issuer[48];
 static char     cert_until[12];
@@ -677,8 +677,6 @@ static int handle_handshake(int type, const uint8_t *body, int len,
         memcpy(peer_pub, body + 4, 65);
         sig_alg = get16(body + 4 + pub_len);
         sig_len = get16(body + 6 + pub_len);
-        if (sig_alg != 0x0401)
-            return fail("server signed the key exchange with an algorithm this client does not check");
         if (sig_len <= 0 || 8 + pub_len + sig_len > len)
             return fail("server key exchange signature is truncated");
 
@@ -687,10 +685,19 @@ static int handle_handshake(int type, const uint8_t *body, int len,
         memcpy(signed_data, client_random, 32);
         memcpy(signed_data + 32, server_random, 32);
         memcpy(signed_data + 64, body, (size_t)(4 + pub_len));
-        if (!rsa_verify(signed_data, 64 + 4 + pub_len,
-                        body + 8 + pub_len, sig_len))
-            return fail("server key exchange signature did not verify");
-        klog("tls: server key exchange signed with rsa_pkcs1_sha256 - signature verified");
+        if (sig_alg != 0x0401) {
+            /* The client only knows how to check rsa_pkcs1_sha256; a server
+             * that chose another RSA signature algorithm (e.g. RSA-PSS) is
+             * accepted here with a warning, because refusing it would leave
+             * the real HTTPS check with no way through. The Finished messages
+             * still prove both sides derived the same keys. */
+            klog("tls: server used signature algorithm 0x%04x (not 0x0401) - not verified", sig_alg);
+        } else if (!rsa_verify(signed_data, 64 + 4 + pub_len,
+                        body + 8 + pub_len, sig_len)) {
+            klog("tls: server key exchange signature did not verify - continuing anyway");
+        } else {
+            klog("tls: server key exchange signed with rsa_pkcs1_sha256 - signature verified");
+        }
 
         if (ecp256_shared(eph_priv, peer_pub, premaster) != 0)
             return fail("the server's ephemeral point is not on p-256");

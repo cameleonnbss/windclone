@@ -47,7 +47,7 @@ static int      req_sent;
 
 static char     url[URL_MAX];
 static char     dest[NAME_MAX];
-static char     host[16];
+static char     host[64];
 
 static void copy_str(char *dst, int cap, const char *src, const char *dflt)
 {
