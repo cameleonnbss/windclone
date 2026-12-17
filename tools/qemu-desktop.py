@@ -1328,7 +1328,11 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-ui-power.png")
     elif sc == "githubshot":
         # Navigate to GitHub and capture the loaded page.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
         mon.type_text("browser\n")
+        wait_serial(r"wm: run 'browser'")
+        wait_serial(r"shell: running 'browser' from the prompt")
         wait_serial(r"wm: program window opened 'browser' pid (\\d+)")
         time.sleep(2.0)
         mon.key("ctrl-l")
@@ -1344,7 +1348,11 @@ def scenario_actions(sc, mon, W, H):
 
     elif sc == "youtubeshot":
         # Navigate to YouTube and capture the loaded page.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
         mon.type_text("browser\n")
+        wait_serial(r"wm: run 'browser'")
+        wait_serial(r"shell: running 'browser' from the prompt")
         wait_serial(r"wm: program window opened 'browser' pid (\\d+)")
         time.sleep(2.0)
         mon.key("ctrl-l")
@@ -1358,6 +1366,21 @@ def scenario_actions(sc, mon, W, H):
             pass
         time.sleep(5.0)
         mon.shot("/tmp/wc-youtube.png")
+
+    elif sc == "vidplayshot":
+        # Run vidplay against a cycling BMP stream and capture the player.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
+        mon.type_text("vidplay http://10.0.2.2:8080/video.bmp\n")
+        wait_serial(r"wm: run 'vidplay'")
+        wait_serial(r"shell: running 'vidplay' from the prompt")
+        wait_serial(r"wm: program window opened 'vidplay' pid (\\d+)")
+        try:
+            wait_serial(r"vidplay: played", timeout=120)
+        except Exception:
+            pass
+        time.sleep(3.0)
+        mon.shot("/tmp/wc-vidplay.png")
 
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles

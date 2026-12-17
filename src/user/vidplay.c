@@ -1,21 +1,22 @@
-/* WindClone - /bin/vidplay: play a sequence of 24-bit bitmaps as a video. */
+/* WindClone - /bin/vidplay: play a video stream fetched over HTTP. */
 #include "wcstr.h"
 
-#define IMG_FILE_MAX   8192
+#define IMG_FILE_MAX   65536
 #define IMG_RGB_MAX    (128 * 80 * 3)
-#define IMG_PATH_MAX   64
+#define IMG_PATH_MAX   128
 #define IMG_MAX_W      128
 #define IMG_MAX_H      80
 #define RASTER_ESC     0x1E
+#define NET_FETCHED    "/net/fetched"
+#define DEFAULT_URL    "http://10.0.2.2:8080/video.bmp"
 
 static char          file[IMG_FILE_MAX];
 static unsigned long flen;
 static unsigned char rgb[IMG_RGB_MAX];
 static unsigned long rgbn;
-static char          line[64];
+static char          line[128];
 static char          frame[256];
-static char          path[IMG_PATH_MAX];
-static struct wc_dirent ent;
+static char          url[IMG_PATH_MAX];
 
 static unsigned le16(const char *p)
 {
@@ -31,34 +32,24 @@ static unsigned long le32(const char *p)
                            ((unsigned long)((unsigned char)p[3]) << 24));
 }
 
-static void say_len(unsigned n)
+static unsigned app_str(char *out, unsigned n, const char *s)
 {
-    line[n] = '\n';
-    wc_write(STDOUT_FILENO, line, n + 1);
+    while (*s && n + 1 < 128) out[n++] = *s++;
+    return n;
 }
 
-static void say_pid(unsigned n)
+static unsigned app_dec(char *out, unsigned n, unsigned long v)
 {
-    n = wc_app_str(line, n, " pid ");
-    n = wc_app_dec(line, n, (unsigned long)wc_getpid());
-    say_len(n);
+    char d[24]; unsigned k = 0;
+    if (v == 0) d[k++] = '0';
+    while (v > 0 && k < sizeof d) { d[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0 && n + 1 < 128) out[n++] = d[--k];
+    return n;
 }
 
-static int ends_with_bmp(const char *s)
+static int is_https(const char *u)
 {
-    unsigned long n = wc_strnlen(s, 64);
-    if (n < 4) return 0;
-    return s[n-4] == '.' && s[n-3] == 'b' && s[n-2] == 'm' && s[n-1] == 'p';
-}
-
-static int starts_with(const char *s, const char *prefix)
-{
-    unsigned long i = 0;
-    while (prefix[i] != '\0') {
-        if (s[i] != prefix[i]) return 0;
-        i++;
-    }
-    return 1;
+    return u[0]=='h' && u[1]=='t' && u[2]=='t' && u[3]=='p' && u[4]=='s' && u[5]==':' ;
 }
 
 static char hexdig(unsigned v)
@@ -101,27 +92,8 @@ static void present(int w, int h)
     emit((const char *)rgb, rgbn);
 }
 
-static int decode_bmp(const char *fname)
+static int decode_bmp_buf(void)
 {
-    long fd;
-    unsigned i;
-
-    for (i = 0; fname[i] != '\0' && i < IMG_PATH_MAX - 1; i++)
-        path[i] = fname[i];
-    path[i] = '\0';
-
-    fd = wc_open(path);
-    if (fd < 0) return 0;
-
-    flen = 0;
-    while (flen < IMG_FILE_MAX) {
-        long got = wc_read(fd, file + flen, IMG_FILE_MAX - flen);
-        if (got < 0) { wc_close(fd); return 0; }
-        if (got == 0) break;
-        flen += (unsigned long)got;
-    }
-    wc_close(fd);
-
     if (flen < 54 || file[0] != 'B' || file[1] != 'M') return 0;
 
     int w = (int)le32(file + 18);
@@ -157,39 +129,76 @@ static int decode_bmp(const char *fname)
     return 1;
 }
 
+static int fetch_url(const char *u)
+{
+    unsigned pre = 0;
+    while (wc_net_busy() && pre < 200000) {
+        wc_sched_yield();
+        pre++;
+    }
+    if (wc_net_busy()) return -1;
+
+    int sec = is_https(u) ? 1 : 0;
+    long r = wc_fetch(u, sec);
+    if (r < 0) return (int)r;
+
+    unsigned spins = 0;
+    while (wc_net_busy() && spins < 200000) {
+        wc_sched_yield();
+        spins++;
+    }
+    if (wc_net_busy()) return -1;
+
+    long fd = wc_open(NET_FETCHED);
+    if (fd < 0) return -1;
+
+    flen = 0;
+    while (flen < IMG_FILE_MAX) {
+        long got = wc_read(fd, file + flen, IMG_FILE_MAX - flen);
+        if (got < 0) { wc_close(fd); return -1; }
+        if (got == 0) break;
+        flen += (unsigned long)got;
+    }
+    wc_close(fd);
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
-    const char *prefix = (argc >= 2) ? argv[1] : "/src/";
-    unsigned long frame_count = 0;
-    unsigned long loop;
+    const char *u = (argc >= 2) ? argv[1] : DEFAULT_URL;
 
-    unsigned n = wc_app_str(line, 0, "vidplay: starting, prefix ");
-    n = wc_app_str(line, n, prefix);
-    say_pid(n);
+    unsigned i = 0;
+    while (u[i] != '\0' && i < IMG_PATH_MAX - 1) { url[i] = u[i]; i++; }
+    url[i] = '\0';
 
-    for (loop = 0; loop < 3; loop++) {
-        for (unsigned long i = 0; wc_getdirent(i, &ent) == 0; i++) {
-            unsigned long nlen = wc_strnlen(ent.name, sizeof ent.name);
-            if (nlen == 0) continue;
-            if (!starts_with(ent.name, prefix)) continue;
-            if (!ends_with_bmp(ent.name)) continue;
+    unsigned n = app_str(line, 0, "vidplay: url ");
+    n = app_str(line, n, url);
+    line[n] = '\n';
+    wc_write(STDOUT_FILENO, line, n + 1);
 
-            char fname[64];
-            for (unsigned long j = 0; j < nlen && j < 63; j++)
-                fname[j] = ent.name[j];
-            fname[nlen < 63 ? nlen : 63] = '\0';
-
-            if (decode_bmp(fname)) {
-                frame_count++;
-                for (volatile unsigned long d = 0; d < 2000000; d++)
-                    ;
-            }
+    unsigned long frames = 0;
+    unsigned long loops;
+    for (loops = 0; loops < 10; loops++) {
+        if (fetch_url(url) == 0 && decode_bmp_buf()) {
+            frames++;
+            for (volatile unsigned long d = 0; d < 3000000; d++)
+                ;
+        } else {
+            n = app_str(line, 0, "vidplay: fetch/decode failed (flen=");
+            n = app_dec(line, n, flen);
+            n = app_str(line, n, ")");
+            line[n] = '\n';
+            wc_write(STDOUT_FILENO, line, n + 1);
+            for (volatile unsigned long d = 0; d < 1000000; d++)
+                ;
         }
     }
 
-    n = wc_app_str(line, 0, "vidplay: played ");
-    n = wc_app_dec(line, n, frame_count);
-    n = wc_app_str(line, n, " frames");
-    say_pid(n);
+    n = app_str(line, 0, "vidplay: played ");
+    n = app_dec(line, n, frames);
+    n = app_str(line, n, " frames from ");
+    n = app_str(line, n, url);
+    line[n] = '\n';
+    wc_write(STDOUT_FILENO, line, n + 1);
     wc_exit(0);
 }

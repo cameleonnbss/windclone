@@ -69,6 +69,12 @@ jobs:
           python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -20 || true
           python3 tools/qemu-desktop.py windclone.iso youtubeshot 2>&1 | tail -20 || true
           python3 tools/qemu-desktop.py windclone.iso githubshot 2>&1 | tail -20 || true
+          # Start a cycling BMP frame server for vidplay.
+          python3 tools/vidframes.py 8080 8 64 48 & 
+          VIDPID=$!
+          sleep 1
+          python3 tools/qemu-desktop.py windclone.iso vidplayshot 2>&1 | tail -20 || true
+          kill $VIDPID 2>/dev/null || true
           ls -la /tmp/wc-*.png 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
