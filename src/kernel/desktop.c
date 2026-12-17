@@ -3661,6 +3661,10 @@ static void handle_press(int mx, int my, int W, int H)
          * undone. The branch returns before the drag arms again, which is what
          * stops the restoring click from also grabbing the restored window. */
         uint64_t click_tick = anim_clock();
+        if (dbl_id != -1 && dbl_id != id)
+            serial_write("wm: title click id mismatch\n");
+        if (dbl_id == id && click_tick - dbl_tick > DBL_CLICK_TICKS)
+            serial_write("wm: title click too slow\n");
         if (dbl_id == id && click_tick - dbl_tick <= DBL_CLICK_TICKS) {
             int was_max = w->max;
             dbl_id = -1;
