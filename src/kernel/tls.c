@@ -765,20 +765,38 @@ static int process_records(void)
         const uint8_t *p = raw + off + 5;
 
         {
-            char num[8]; int np = 0, v = len;
-            if (v == 0) num[np++] = '0';
-            char rev[8]; int rp = 0;
-            while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
-            for (int i = rp - 1; i >= 0; i--) num[np++] = rev[i];
-            num[np] = '\0';
-            serial_write("tls: record type ");
-            {
-                char t[4]; t[0] = (char)('0' + type / 10); t[1] = (char)('0' + type % 10); t[2] = '\0';
-                serial_write(t);
+            static int last_type = -1;
+            static int last_len = -1;
+            static int last_raw = -1;
+            if (type != last_type || len != last_len || raw_len != last_raw) {
+                last_type = type;
+                last_len = len;
+                last_raw = raw_len;
+                char num[8]; int np = 0, v = len;
+                if (v == 0) num[np++] = '0';
+                char rev[8]; int rp = 0;
+                while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+                for (int i = rp - 1; i >= 0; i--) num[np++] = rev[i];
+                num[np] = '\0';
+                serial_write("tls: record type ");
+                {
+                    char t[4]; t[0] = (char)('0' + type / 10); t[1] = (char)('0' + type % 10); t[2] = '\0';
+                    serial_write(t);
+                }
+                serial_write(" len ");
+                serial_write(num);
+                serial_write(" raw_len ");
+                {
+                    char r[8]; int rnp = 0, rv = raw_len;
+                    if (rv == 0) r[rnp++] = '0';
+                    char rrev[8]; int rrp = 0;
+                    while (rv > 0) { rrev[rrp++] = (char)('0' + rv % 10); rv /= 10; }
+                    for (int i = rrp - 1; i >= 0; i--) r[rnp++] = rrev[i];
+                    r[rnp] = '\0';
+                    serial_write(r);
+                }
+                serial_write(" received\n");
             }
-            serial_write(" len ");
-            serial_write(num);
-            serial_write(" received\n");
         }
 
         if (raw_len - off - 5 < len)

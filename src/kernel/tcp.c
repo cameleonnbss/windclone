@@ -143,7 +143,12 @@ static int build(uint8_t *f, uint8_t flags, uint32_t seq, uint32_t ack,
     put32(&t[8], ack);
     t[12] = 0x50;                                      /* data offset 5      */
     t[13] = flags;
-    put16(&t[14], OUR_WINDOW);
+    {
+        int w = RX_MAX - rx_len;
+        if (w < 0) w = 0;
+        if (w > RX_MAX) w = RX_MAX;
+        put16(&t[14], (uint16_t)w);
+    }
     put16(&t[16], 0x0000);                             /* checksum slot      */
     put16(&t[18], 0x0000);                             /* urgent             */
     for (int i = 0; i < plen; i++) t[20 + i] = payload[i];
