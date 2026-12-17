@@ -54,6 +54,13 @@ jobs:
           tail -60 /tmp/windclone-smoke.log
           tail -50 /tmp/windclone-smoke.log
 
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-test-log
+          path: /tmp/windclone-smoke.log
+          if-no-files-found: ignore
+
       - name: Build educational MBR image
         run: make mbr
 

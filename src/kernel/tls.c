@@ -67,10 +67,10 @@
 #include "string.h"
 
 #define TLS_PORT     8443
-#define RAW_MAX      32768      /* bytes read from TCP, records not yet parsed */
-#define HS_MAX       8192       /* handshake payload, messages may be split     */
-#define TR_MAX       8192       /* transcript: every handshake message          */
-#define APP_MAX      32768      /* decrypted response                           */
+#define RAW_MAX      16384      /* bytes read from TCP, records not yet parsed */
+#define HS_MAX       4096       /* handshake payload, messages may be split     */
+#define TR_MAX       4096       /* transcript: every handshake message          */
+#define APP_MAX      16384      /* decrypted response                           */
 #define REC_MAX      1200       /* a record we build                            */
 
 enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
