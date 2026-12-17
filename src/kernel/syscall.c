@@ -41,6 +41,7 @@
 #include "net.h"
 #include "rtc.h"
 #include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
+#include "log.h"      /* unknown syscalls land in the error journal */
 
 extern void syscall_stub(void);
 
@@ -340,13 +341,17 @@ static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
     if (name_len < 0)
         return name_len;
 
+    /* Check the raw 64-bit count before narrowing it to int: a value like
+     * 0x100000000 would cast to 0 and silently spawn the child with no argv,
+     * turning a bad argument into a different valid request. Zero alone means
+     * the legacy path-only contract. */
+    if (argc > USER_ARG_MAX)
+        return WC_EINVAL;
     int n = (int)argc;
     if (n <= 0) {
         int solo = proc_spawn_path(path);
         return solo < 0 ? WC_ENOENT : (int64_t)solo;
     }
-    if (n > USER_ARG_MAX)
-        return WC_EINVAL;
     if (!user_ptr_ok(uargv, (uint64_t)n * 8, 0))
         return WC_EFAULT;
 
@@ -567,6 +572,8 @@ void syscall_handler(struct syscall_frame *f)
         serial_write("syscall: unknown call ");
         serial_write_dec(f->rax);
         serial_write(" from ring 3\n");
+        kerror("SYSCALL unknown %u from pid %d", (unsigned)f->rax,
+               proc_current_pid());
         f->rax = (uint64_t)WC_ENOSYS;
         break;
     }

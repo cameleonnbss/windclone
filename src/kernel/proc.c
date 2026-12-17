@@ -16,6 +16,7 @@
 #include "wcabi.h"       /* WC_ECHILD / WC_EFAULT for proc_wait */
 #include "keyboard.h"    /* the ring a program's read(0) drains */
 #include "shell.h"       /* shell_set_errorlevel: cmd's %ERRORLEVEL% is the code */
+#include "log.h"         /* kerror: fault journal entries */
 
 void panic(const char *why);
 
@@ -834,13 +835,19 @@ void proc_exit(struct syscall_frame *f, int code)
  *
  * Returns only into the stub's epilogue; there is no path back to the faulting
  * instruction by design. */
-void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2)
+void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2, int vector)
 {
     if (current < 0 || table[current].state != PROC_RUNNING) {
+        kerror("FAULT usermode vector %d sig %d cr2 %p rip %p",
+               vector, sig, (void *)(uintptr_t)cr2,
+               (void *)(uintptr_t)f->rip);
         usermode_fault(-sig);      /* does not return */
     }
 
     struct proc *p = &table[current];
+    kerror("FAULT pid %d (%s) vector %d sig %d cr2 %p rip %p",
+           p->pid, p->name, vector, sig,
+           (void *)(uintptr_t)cr2, (void *)(uintptr_t)f->rip);
     serial_write("proc: pid ");
     serial_write_dec((uint64_t)p->pid);
     serial_write(" ");
@@ -1321,9 +1328,11 @@ int proc_list(struct proc_info *out, int cap)
             break;
         out[n].pid = table[i].pid;
         out[n].state = table[i].state;
+        out[n].parent = table[i].parent;
+        const char *src = proc_basename(table[i].name);
         int j = 0;
-        while (j < PROC_NAME_MAX - 1 && table[i].name[j] != '\0') {
-            out[n].name[j] = table[i].name[j];
+        while (j < PROC_NAME_MAX - 1 && src[j] != '\0') {
+            out[n].name[j] = src[j];
             j++;
         }
         out[n].name[j] = '\0';
@@ -1429,7 +1438,7 @@ void proc_sched_visit(void)
 }
 
 
-int proc_kill_from_kernel(int pid)
+int proc_kill_kernel(int pid, const char *who)
 {
     if (pid <= 0)
         return WC_ESRCH;
@@ -1448,7 +1457,9 @@ int proc_kill_from_kernel(int pid)
 
     serial_write("proc: killed pid ");
     serial_write_dec((uint64_t)pid);
-    serial_write(" (SIGKILL) by taskmgr\n");
+    serial_write(" (SIGKILL) by ");
+    serial_write(who != NULL ? who : "kernel");
+    serial_write("\n");
 
     struct proc *v = &table[t];
     v->state = PROC_EXITED;
@@ -1472,4 +1483,9 @@ int proc_kill_from_kernel(int pid)
         table[t].name[0] = '\0';
     }
     return 0;
+}
+
+int proc_kill_from_kernel(int pid)
+{
+    return proc_kill_kernel(pid, "taskmgr");
 }

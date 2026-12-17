@@ -4,6 +4,7 @@
 #include "pmm.h"
 #include "serial.h"
 #include "string.h"
+#include "log.h"       /* kerror: report frame exhaustion in the error journal */
 
 void panic(const char *why);
 
@@ -114,6 +115,8 @@ uint64_t pmm_alloc_frame(void)
             return f * FRAME_SIZE;
         }
     }
+    kerror("OOM pmm_alloc_frame exhausted (free %u frames)",
+           (unsigned)free_frames);
     return 0;                             /* out of memory */
 }
 

@@ -6,6 +6,7 @@
 #include "pmm.h"
 #include "serial.h"
 #include "string.h"
+#include "log.h"       /* kerror: report out-of-memory in the error journal */
 
 void panic(const char *why);
 
@@ -108,8 +109,12 @@ void *kmalloc(size_t bytes_v)
     }
 
     /* nothing free: grow the arena and retry once */
-    if (!heap_grow(bytes + HDR_SIZE + HEAP_GROW_STEP))
+    if (!heap_grow(bytes + HDR_SIZE + HEAP_GROW_STEP)) {
+        kerror("OOM kmalloc %u bytes (heap used %u/%u)",
+               (unsigned)bytes_v, (unsigned)heap_used,
+               (unsigned)HEAP_MAX_SIZE);
         return NULL;
+    }
     add_block((void *)(HEAP_BASE + heap_used),
               heap_mapped - heap_used - HDR_SIZE);
     heap_used += ALIGN_UP(heap_mapped - heap_used, FRAME_SIZE);

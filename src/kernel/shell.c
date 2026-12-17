@@ -40,6 +40,7 @@
 #include "dns.h"
 #include "rtc.h"
 #include "pe.h"
+#include "log.h"
 
 #define SHELL_ROWS 17
 #define SHELL_COLS 62
@@ -1137,7 +1138,10 @@ static void cmd_help(void)
     put_line("  REN <A> <B>    RENOMME UN FICHIER ECRIVABLE");
     put_line("  MOVE <A> <B>   DEPLACE (ECRASE LA DESTINATION, COMME CMD)");
     put_line("  START <PROG>   LANCE UN PROGRAMME /BIN OU UN FICHIER");
-    put_line("  TASKLIST       LISTE LE SHELL ET SES PROCESSUS");
+    put_line("  TASKLIST       LISTE TOUS LES PROCESSUS (PID, PPID, ETAT, MEM)");
+    put_line("  TASKKILL /PID N TERMINE UN PROCESSUS");
+    put_line("  DMESG          RELIT LE JOURNAL DE DEMARRAGE DU NOYAU");
+    put_line("  ERRLOG [CLEAR] LIT OU VIDE LE JOURNAL D'ERREURS NOYAU");
     put_line("  SETLOCAL       SAUVEGARDE ENV + DOSSIER COURANT");
     put_line("  ENDLOCAL       RESTAURE LE SETLOCAL");
     put_line("  POWERSHELL     MODE POWERSHELL (GET-HELP POUR LA LISTE)");
@@ -2539,6 +2543,8 @@ static void cmd_copy(int argc, const char *const *argv);
 static void cmd_start(int argc, const char *const *argv);
 static void cmd_tasklist(void);
 static void cmd_taskkill(int argc, const char *const *argv);
+static void cmd_dmesg(int argc, const char *const *argv);
+static void cmd_errlog(int argc, const char *const *argv);
 static void cmd_color(int argc, const char *const *argv);
 static void cmd_title(int argc, const char *const *argv);
 static void cmd_ver(int argc, const char *const *argv);
@@ -2637,10 +2643,14 @@ static void run_line(char *line, int len, const char *origin)
         cmd_dns(argc, argv);
     else if (ci_equal(argv[0], "start"))
         cmd_start(argc, argv);
-    else if (ci_equal(argv[0], "tasklist"))
+    else if (ci_equal(argv[0], "tasklist") || ci_equal(argv[0], "ps"))
         cmd_tasklist();
-    else if (ci_equal(argv[0], "taskkill"))
+    else if (ci_equal(argv[0], "taskkill") || ci_equal(argv[0], "kill"))
         cmd_taskkill(argc, argv);
+    else if (ci_equal(argv[0], "dmesg"))
+        cmd_dmesg(argc, argv);
+    else if (ci_equal(argv[0], "errlog"))
+        cmd_errlog(argc, argv);
     else if (ci_equal(argv[0], "file"))
         cmd_file(argc, argv);
     else if (ci_equal(argv[0], "pemap"))
@@ -4033,38 +4043,81 @@ static void cmd_start(int argc, const char *const *argv)
     launch(1, one, "running", "from start");
 }
 
+static int tl_add(char *row, int n, const char *s, int cap)
+{
+    for (; *s != '\0' && n < cap - 1; s++)
+        row[n++] = *s;
+    row[n] = '\0';
+    return n;
+}
+
+static int tl_dec(char *row, int n, unsigned long v, int cap)
+{
+    char tmp[24];
+    int t = 0;
+    if (v == 0)
+        tmp[t++] = '0';
+    while (v != 0 && t < 24) {
+        tmp[t++] = (char)('0' + v % 10);
+        v /= 10;
+    }
+    while (t > 0 && n < cap - 1)
+        row[n++] = tmp[--t];
+    row[n] = '\0';
+    return n;
+}
+
+static const char *tl_state(int state)
+{
+    if (state == PROC_KERNEL)  return "noyau";
+    if (state == PROC_RUNNING) return "actif";
+    if (state == PROC_READY)   return "pret";
+    if (state == PROC_BLOCKED) return "bloque";
+    if (state == PROC_EXITED)  return "termine";
+    return "libre";
+}
+
+/* TASKLIST reads the scheduler's own table (proc_list), not the shell's little
+ * launch history: it therefore shows the shell, every live child, and any
+ * grandchild a program spawned or adopted. Each row is also echoed on the
+ * serial line with a `tasklist:` prefix so a headless test can match the pid,
+ * parent and state against the kernel's own numbers. */
 static void cmd_tasklist(void)
 {
-    put_line("NOM IMAGE                 PID");
-    put_line("==============================");
+    struct proc_info list[PROC_MAX];
+    int count = proc_list(list, PROC_MAX);
     char row[SHELL_COLS + 1];
-    int n = 0;
-    const char *shell = "windclone-shell";
-    for (; *shell != '\0'; shell++)
-        row[n++] = *shell;
-    for (; n < 27; n++)
-        row[n] = ' ';
-    n = dec_into(row, n, (unsigned long)proc_shell_pid(), SHELL_COLS);
-    row[n] = '\0';
-    put_line(row);
 
-    int shown = 1;
-    for (int i = 0; i < shell_child_count; i++) {
-        if (!proc_pid_live(shell_children[i].pid))
-            continue;
-        n = 0;
-        for (int k = 0; shell_children[i].name[k] != '\0' && n < 25; k++)
-            row[n++] = shell_children[i].name[k];
-        for (; n < 27; n++)
-            row[n] = ' ';
-        n = dec_into(row, n, (unsigned long)shell_children[i].pid, SHELL_COLS);
+    put_line("NOM                  PID PPID ETAT    MEM");
+    put_line("--------------------------------------------");
+    for (int i = 0; i < count; i++) {
+        const char *nm = list[i].name;
+        if (strcmp(nm, "shell") == 0)
+            nm = "windclone-shell";
+        int n = 0;
+        for (int k = 0; nm[k] != '\0' && k < 20; k++)
+            row[n++] = nm[k];
+        while (n < 21)
+            row[n++] = ' ';
         row[n] = '\0';
+        n = tl_dec(row, n, (unsigned long)list[i].pid, (int)sizeof row);
+        n = tl_add(row, n, " ", (int)sizeof row);
+        n = tl_dec(row, n, (unsigned long)list[i].parent, (int)sizeof row);
+        n = tl_add(row, n, " ", (int)sizeof row);
+        n = tl_add(row, n, tl_state(list[i].state), (int)sizeof row);
+        n = tl_add(row, n, " ", (int)sizeof row);
+        n = tl_dec(row, n, (unsigned long)(list[i].mem_bytes / 1024),
+                   (int)sizeof row);
+        n = tl_add(row, n, "K", (int)sizeof row);
         put_line(row);
-        shown++;
+        serial_write("tasklist: ");
+        serial_write(row);
+        serial_write("\n");
     }
     serial_write("shell: tasklist ");
-    serial_write_dec((uint64_t)shown);
+    serial_write_dec((uint64_t)count);
     serial_write(" processes\n");
+    shell_set_errorlevel(0);
 }
 
 static unsigned long shell_ulong(const char *s)
@@ -4100,12 +4153,97 @@ static void cmd_taskkill(int argc, const char *const *argv)
         shell_set_errorlevel(1);
         return;
     }
-    /* proc_kill() needs a syscall frame and a current process. The shell runs on
-     * the kernel idle loop, so it has neither. Refusing is the honest answer;
-     * a fake success line would be worse than the limitation. */
-    put_line("TASKKILL: INDISPONIBLE DEPUIS LE SHELL NOYAU.");
-    serial_write("shell: taskkill refused - no syscall frame in the kernel shell\n");
+    /* The shell is kernel code on the idle loop, so it has no syscall frame;
+     * proc_kill() would refuse. The kernel-side killer the Task Manager already
+     * uses retires the victim in place with the same cleanup as kill(SIGKILL),
+     * records -9 in the exit log for the program's window, and names the caller
+     * in its log line. That is what makes TASKKILL work from the prompt. */
+    int r = proc_kill_kernel(pid, "shell");
+    if (r == 0) {
+        put_line("TASKKILL: PROCESSUS TERMINE.");
+        serial_write("shell: taskkill killed pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    put_line("TASKKILL: REFUSE.");
+    serial_write("shell: taskkill refused - rc ");
+    serial_write_signed((int64_t)r);
+    serial_write("\n");
     shell_set_errorlevel(1);
+}
+
+/* DMESG prints the retained boot log ring, oldest first, on the screen and on
+ * the serial line (`dmesg: ...` per row, then a count). The ring has always
+ * been there; this is the shell verb that makes it readable after boot instead
+ * of only through the 5-second replay. */
+static void cmd_dmesg(int argc, const char *const *argv)
+{
+    (void)argc;
+    (void)argv;
+    int n = log_entries();
+    char line[160];
+
+    for (int i = 0; i < n; i++) {
+        if (log_copy_line(i, line, (int)sizeof line) != 0)
+            continue;
+        put_line(line);
+        serial_write("dmesg: ");
+        serial_write(line);
+        serial_write("\n");
+    }
+    put_line_num("MESSAGES NOYAU: ", (uint64_t)n);
+    serial_write("shell: dmesg ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" boot messages\n");
+    shell_set_errorlevel(0);
+}
+
+/* ERRLOG shows the dedicated error journal (panics, assertions, CPU faults and
+ * unknown syscalls, each time-stamped). `errlog clear` empties it. The dump is
+ * mirrored on serial as `errlog: [n] t=...` so the journal's content can be
+ * checked without a screenshot. */
+static void cmd_errlog(int argc, const char *const *argv)
+{
+    if (argc > 1) {
+        if (ci_equal(argv[1], "clear") || ci_equal(argv[1], "/clear") ||
+            ci_equal(argv[1], "-c")) {
+            errlog_clear();
+            put_line("ERRLOG: JOURNAL VIDE.");
+            serial_write("shell: errlog cleared\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        put_line("USAGE: ERRLOG [CLEAR]");
+        serial_write("shell: errlog refused - usage: errlog [clear]\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int n = errlog_count();
+    char line[160];
+    char row[SHELL_COLS + 1];
+
+    for (int i = 0; i < n; i++) {
+        if (errlog_copy(i, line, (int)sizeof line) != 0)
+            continue;
+        int rn = 0;
+        row[rn++] = 'E';
+        rn = tl_dec(row, rn, (unsigned long)(i + 1), (int)sizeof row);
+        rn = tl_add(row, rn, " ", (int)sizeof row);
+        rn = tl_add(row, rn, line, (int)sizeof row);
+        put_line(row);
+        serial_write("errlog: [");
+        serial_write_dec((uint64_t)(i + 1));
+        serial_write("] ");
+        serial_write(line);
+        serial_write("\n");
+    }
+    put_line_num("ERREURS NOYAU: ", (uint64_t)n);
+    serial_write("shell: errlog ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" errors\n");
+    shell_set_errorlevel(0);
 }
 
 static uint32_t win_color(int code)
@@ -4604,30 +4742,27 @@ static int ps_get_child(const char *const *w, int n, struct ps_rows *out)
 static int ps_get_process(struct ps_rows *out)
 {
     char row[PS_COL];
-    int pid = proc_shell_pid();
-    int n = 0;
+    struct proc_info list[PROC_MAX];
+    int count = proc_list(list, PROC_MAX);
     const char *prefix = "0 0 0 0 0.00 ";
-    for (const char *pre = prefix; *pre != '\0'; pre++)
-        row[n++] = *pre;
-    n = dec_into(row, n, (unsigned long)pid, PS_COL);
-    const char *mid = " 0 windclone-shell";
-    for (; *mid != '\0' && n < PS_COL - 1; mid++)
-        row[n++] = *mid;
-    row[n] = '\0';
-    ps_add(out, row);
 
-    for (int i = 0; i < shell_child_count; i++) {
-        if (!proc_pid_live(shell_children[i].pid))
-            continue;
-        n = 0;
-        for (const char *pre = prefix; *pre != '\0'; pre++)
+    for (int i = 0; i < count; i++) {
+        const char *nm = list[i].name;
+        if (strcmp(nm, "shell") == 0)
+            nm = "windclone-shell";
+        int n = 0;
+        for (const char *pre = prefix; *pre != '\0' && n < PS_COL - 1; pre++)
             row[n++] = *pre;
-        n = dec_into(row, n, (unsigned long)shell_children[i].pid, PS_COL);
-        row[n++] = ' ';
-        row[n++] = '0';
-        row[n++] = ' ';
-        for (int k = 0; shell_children[i].name[k] != '\0' && n < PS_COL - 1; k++)
-            row[n++] = shell_children[i].name[k];
+        n = dec_into(row, n, (unsigned long)list[i].pid, PS_COL);
+        if (n < PS_COL - 2) {
+            row[n++] = ' ';
+            row[n++] = '0';
+        }
+        if (n < PS_COL - 2) {
+            row[n++] = ' ';
+        }
+        for (int k = 0; nm[k] != '\0' && n < PS_COL - 1; k++)
+            row[n++] = nm[k];
         row[n] = '\0';
         ps_add(out, row);
     }

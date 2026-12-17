@@ -20,6 +20,7 @@
 #include "mouse.h"
 #include "proc.h"
 #include "syscall.h"
+#include "log.h"
 
 /* --- IDT descriptor layout (AMD64 vol.2, "Interrupt Descriptor") ---- */
 
@@ -258,8 +259,21 @@ void isr_handler(struct regs *r)
         else if (r->vector == 6)
             sig = SIGILL;                   /* invalid opcode            */
 
-        proc_fault_exit((struct syscall_frame *)r, sig, cr2);
+        proc_fault_exit((struct syscall_frame *)r, sig, cr2, (int)r->vector);
         return;                             /* the stub iretqs the successor */
+    }
+
+    /* A fault that is about to stop the machine belongs in the error journal
+     * before the CPU is halted: the serial line scrolls away, the journal is
+     * what the next reader (and `errlog`) can inspect. */
+    {
+        const char *ename = (r->vector < 32) ? exception_names[r->vector]
+                                             : "exception";
+        kerror("FATAL EXC vector %d (%s) ring %d rip %p err %p cr2 %p",
+               (int)r->vector, ename, (int)(from_user ? 3 : 0),
+               (void *)(uintptr_t)r->rip,
+               (void *)(uintptr_t)r->error_code,
+               (void *)(uintptr_t)cr2);
     }
 
     if (from_user) {

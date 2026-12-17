@@ -126,6 +126,7 @@ static void backtrace(uint64_t rbp, uint64_t top_rip)
 
 void panic(const char *why)
 {
+    kerror("PANIC %s", why);
     serial_write("\n[WINDCLONE] KERNEL PANIC: ");
     serial_write(why);
     serial_write("\n");
@@ -142,6 +143,7 @@ void panic(const char *why)
 
 void kassert_fail(const char *file, int line, const char *expr)
 {
+    kerror("ASSERT %s at %s:%d", expr, file, line);
     serial_write("\n[WINDCLONE] ASSERT FAILED: ");
     serial_write(expr);
     serial_write("\n  at ");
@@ -247,6 +249,7 @@ void kmain(void)
     serial_init();
     serial_write("WindClone serial console online (COM1)\n");
     log_init();   /* everything notable from here also lands in the ring */
+    errlog_selftest();   /* prove the dedicated error journal works, then empty it */
 
     /* 2. Verify the bootloader understood the API revision we use. */
     if (!LIMINE_BASE_REVISION_SUPPORTED)
@@ -316,6 +319,7 @@ void kmain(void)
     kprint(" MiB\n");
     klog("boot: windclone %s, firmware %s, usable RAM %u MiB",
          WC_VERSION, fw, (unsigned)ram_mb);
+    klog("boot: error journal armed (%d entries)", 32);
 
     /* 6. CPU plumbing: audit the GDT Limine gave us, install our own
      *    IDT (exceptions -> readable serial dump, IRQs -> handlers),

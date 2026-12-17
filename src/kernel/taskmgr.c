@@ -260,10 +260,13 @@ void taskmgr_draw(int W, int H) {
     membuf[mi] = '\0';
     gfx_text_ui(8, 34, membuf, gfx_rgb(0,0,0));
 
-    /* list header */
+    /* list header: the table owns pid, state and memory, so the window shows
+     * those three verbatim instead of a "CPU (ticks)" label over the
+     * memory-in-KiB number (the old header named a value it never printed). */
     gfx_text_ui(8, 64, "Nom", gfx_rgb(0,0,0));
+    gfx_text_ui(W - 180, 64, "PID", gfx_rgb(0,0,0));
     gfx_text_ui(W/2, 64, "Etat", gfx_rgb(0,0,0));
-    gfx_text_ui(W - 120, 64, "CPU (ticks)", gfx_rgb(0,0,0));
+    gfx_text_ui(W - 120, 64, "MEM (Ko)", gfx_rgb(0,0,0));
     gfx_fill(8, 78, W - 16, 1, gfx_rgb(0x80,0x80,0x80));
 
     /* list */
@@ -274,6 +277,10 @@ void taskmgr_draw(int W, int H) {
     for (int i = 0; i < cnt; i++) {
         if (i == sel) gfx_fill(4, y - 2, W - 8, 16, gfx_rgb(0xDD, 0xDD, 0xFF));
         gfx_text_ui(8, y, tm_procs[i].name, gfx_rgb(0,0,0));
+        char pb[16]; int pbi = 0; uint64_t pv = (uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid);
+        if (pv == 0) pb[pbi++] = '0'; else { char r[16]; int ri=0; while(pv>0){r[ri++]='0'+pv%10;pv/=10;} while(ri>0) pb[pbi++]=r[--ri]; }
+        pb[pbi]='\0';
+        gfx_text_ui(W - 180, y, pb, gfx_rgb(0,0,0));
         const char *st = (tm_procs[i].state == PROC_READY) ? "Pret" :
                          (tm_procs[i].state == PROC_RUNNING) ? "Actif" :
                          (tm_procs[i].state == PROC_BLOCKED) ? "Bloque" :
@@ -282,8 +289,6 @@ void taskmgr_draw(int W, int H) {
         char tb[24]; int tbi = 0; uint64_t tv = tm_procs[i].mem_bytes / 1024;
         if (tv == 0) tb[tbi++] = '0'; else { char r[24]; int ri=0; while(tv>0){r[ri++]='0'+tv%10;tv/=10;} while(ri>0) tb[tbi++]=r[--ri]; }
         tb[tbi]='\0';
-        /* append K */
-        int tl = tbi; (void)tl;
         gfx_text_ui(W - 120, y, tb, gfx_rgb(0,0,0));
         y += 18;
         if (y > H - 80) break;

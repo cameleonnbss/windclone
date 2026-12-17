@@ -1,10 +1,10 @@
 #!/bin/bash
-# --fake mode: simulate the 78 desktop scenarios without QEMU, to measure the
+# --fake mode: simulate the 80 desktop scenarios without QEMU, to measure the
 # parallel launcher on a machine that has no QEMU. Each fake scenario sleeps
 # for a fixed duration, so the before/after speedup can be measured honestly.
 if [ "${1:-}" = "--fake" ]; then
-  echo "fake mode: 78 scenarios, 2s each, groups of 4"
-  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun"
+  echo "fake mode: 80 scenarios, 2s each, groups of 4"
+  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools"
   python3 - "$DESKTOP_SCENARIOS" <<'PYEOF'
 import sys, time
 scs = sys.argv[1].split()
@@ -297,7 +297,8 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "boot complete" "step: interrupts armed" \
             "icons: " "real icons from the ISO" \
             "irq0: timer interrupt firing" "uptime: " \
-            "step: log ring armed" "pci: enumeration done" \
+            "step: log ring armed" "step: error journal ok" \
+            "pci: enumeration done" \
             "pci: host bridge" \
             "e1000: found 82540EM" \
             "e1000: link up, mac 52:54:00:12:34:56" \
@@ -855,7 +856,7 @@ echo '    ok: two-stage MBR loaded stage-2'
 #    that minimise / restore / close / reopen really happened — no display,
 #    no screenshots, no eyeballs. tools/qemu-desktop.py does the driving.
 echo '==> desktop scenarios (parallel, 4 at a time)'
-DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun"
+DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools"
 
 run_desktop_batch() {
   local pids=() sc fail=0

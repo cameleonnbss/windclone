@@ -171,7 +171,7 @@ void proc_exit(struct syscall_frame *f, int code);
  * page fault and 0 for the other vectors, used for the log line only. Does not
  * return to the faulting instruction: either the stub's iretq resumes another
  * process, or the scheduler unwinds to the idle loop. */
-void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2);
+void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2, int vector);
 
 /* wait(int *code_out) from ring 3. Reaps a zombie child (slot back to FREE,
  * child's exit code written to *code_out) and returns its pid; blocks the
@@ -205,9 +205,12 @@ int  proc_wait(struct syscall_frame *f, uint64_t uout);
  * no table to kill from). */
 int  proc_kill(int pid, int sig, struct syscall_frame *f);
 
-/* Kernel-side termination used by the Task Manager: retires a process whose
- * window is being closed, without a running syscall frame. */
+/* Kernel-side termination used by the Task Manager and the shell's TASKKILL:
+ * retires a process whose window is being closed, without a running syscall
+ * frame. `who` names the caller in the "proc: killed pid ... (SIGKILL) by X"
+ * log line; proc_kill_from_kernel() keeps the original taskmgr spelling. */
 int  proc_kill_from_kernel(int pid);
+int  proc_kill_kernel(int pid, const char *who);
 
 /* --- the keyboard, seen from the process table -------------------------
  * The other half of `read(0)`. keyboard.c holds the bytes; these two say what
@@ -318,6 +321,7 @@ struct proc_info {
     int      pid;
     char     name[PROC_NAME_MAX];
     int      state;
+    int      parent;             /* pid that owns this slot, 0 = none      */
     uint64_t mem_bytes;          /* image pages * 4096 (+ page tables)      */
 };
 

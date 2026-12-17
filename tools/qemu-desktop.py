@@ -726,6 +726,28 @@ class Monitor:
                 self.key(KEYMAP.get(ch, ch))
             time.sleep(0.12)
 
+    def type_fast(self, text):
+        """Type lowercase commands with a short per-key pause, for scenarios
+        that must issue a second command while a compute-bound process is still
+        alive. The regular type_text waits 0.24s per key (monitor cmd + its own
+        sleep), which is right for human-paced UI tests and too slow when the
+        victim is burning a finite loop. Only lowercase names, digits, spaces,
+        slash and newline are used here; anything else goes through key()."""
+        for ch in text:
+            if ch == "\n":
+                self.s.sendall(b"sendkey ret\n")
+                time.sleep(0.06)
+                continue
+            if "a" <= ch <= "z" or "0" <= ch <= "9" or ch in " /":
+                name = KEYMAP.get(ch, ch)
+                self.s.sendall(("sendkey %s\n" % name).encode())
+                time.sleep(0.025)
+                continue
+            if "A" <= ch <= "Z":
+                self.key("shift-" + ch.lower())
+            else:
+                self.key(KEYMAP.get(ch, ch))
+
     def shot(self, path):
         self.cmd("screendump %s -f png" % path)
         time.sleep(1.5)
@@ -4163,6 +4185,150 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"uptime: \d+s")
         if len(re.findall(r"uptime: \d+s", read_log())) <= uptime_before:
             raise SystemExit("no heartbeat after the fault - the idle loop stopped")
+
+    elif sc == "errlog":
+        # v0.1.184: the kernel error journal. A ring-3 fault already ends one
+        # program; this scenario proves the same event leaves a durable line in
+        # a dedicated journal (with pid, vector, signal, CR2 and RIP), that the
+        # shell's `errlog` verb reads it back, that `dmesg` reads the boot log
+        # ring, and that `errlog clear` really empties it.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+
+        def fault_and_journal(cmd, vector, sig):
+            start = len(read_log())
+            mon.type_text(cmd + "\n")
+            m1, f = wait_serial_after(
+                start, r"proc: pid (\d+) /bin/fault faulted at 0x[0-9a-f]+, rip "
+                       r"0x[0-9a-f]+ - killed with signal %d \(code -%d\)"
+                       % (sig, sig))
+            pid = f.group(1)
+            m2, _ = wait_serial_after(
+                m1, r"shell: fault exited with -%d" % sig)
+            seg = read_log()[start:m2]
+            rec = re.search(
+                r"errlog: recorded t=\d+s FAULT pid (\d+) \(/bin/fault\) "
+                r"vector (\d+) sig (\d+) cr2 (0x[0-9a-f]+) rip 0x[0-9a-f]+",
+                seg)
+            if not rec:
+                raise SystemExit("no kernel error-journal entry for %s" % cmd)
+            if rec.group(1) != pid or int(rec.group(2)) != vector or \
+               int(rec.group(3)) != sig:
+                raise SystemExit("journal record %r disagrees with the fault "
+                                 "line for %s" % (rec.group(0), cmd))
+            return pid, rec.group(4)
+
+        pid1, cr21 = fault_and_journal("fault", 14, 11)
+        if int(cr21, 16) != 0x1007fff4e:
+            raise SystemExit("journal CR2 %s is not the faulting address" % cr21)
+
+        start = len(read_log())
+        mon.type_text("errlog\n")
+        end, m = wait_serial_after(
+            start, r"errlog: \[1\] t=\d+s FAULT pid (\d+) \(/bin/fault\) "
+                   r"vector 14 sig 11 cr2 0x[0-9a-f]+ rip 0x[0-9a-f]+")
+        if m.group(1) != pid1:
+            raise SystemExit("errlog entry 1 names pid %s, want %s"
+                             % (m.group(1), pid1))
+        wait_serial_after(end, r"shell: errlog 1 errors")
+
+        pid2, _ = fault_and_journal("fault div", 0, 8)
+        if pid2 == pid1:
+            raise SystemExit("both faults got pid %s" % pid1)
+        start = len(read_log())
+        mon.type_text("errlog\n")
+        end, m = wait_serial_after(
+            start, r"errlog: \[2\] t=\d+s FAULT pid (\d+) \(/bin/fault\) "
+                   r"vector 0 sig 8 cr2 0x[0-9a-f]+ rip 0x[0-9a-f]+")
+        if m.group(1) != pid2:
+            raise SystemExit("errlog entry 2 names pid %s, want %s"
+                             % (m.group(1), pid2))
+        if "errlog: [1] " not in read_log()[start:end]:
+            raise SystemExit("the first journal entry disappeared")
+        wait_serial_after(end, r"shell: errlog 2 errors")
+
+        # dmesg reads the retained boot ring, not a canned string: the row
+        # count must equal the number the kernel reports, and the rows must
+        # carry real boot-log text.
+        start = len(read_log())
+        mon.type_text("dmesg\n")
+        end, dm = wait_serial_after(
+            start, r"shell: dmesg (\d+) boot messages")
+        boot_n = int(dm.group(1))
+        rows = re.findall(r"dmesg: ([^\r\n]+)", read_log()[start:end])
+        if boot_n <= 0 or len(rows) != boot_n:
+            raise SystemExit("dmesg printed %d rows, kernel reported %d"
+                             % (len(rows), boot_n))
+        if not any("user: " in r or "boot: windclone" in r or "wm: " in r
+                   for r in rows):
+            raise SystemExit("dmesg rows carry no recognised boot-ring text")
+
+        start = len(read_log())
+        mon.type_text("errlog clear\n")
+        wait_serial_after(start, r"shell: errlog cleared")
+        start = len(read_log())
+        mon.type_text("errlog\n")
+        end, _ = wait_serial_after(start, r"shell: errlog 0 errors")
+        if "errlog: [" in read_log()[start:end]:
+            raise SystemExit("errlog clear left entries in the journal")
+
+    elif sc == "proctools":
+        # v0.1.184: process management from the prompt. Launch /bin/bell (a
+        # compute-bound program that never yields and never exits on its own),
+        # require TASKLIST to show it out of the scheduler's own table with its
+        # real pid/ppid, kill it with TASKKILL from the kernel shell, require
+        # the window to record code -9, and require TASKLIST to shrink back to
+        # the shell alone. Then type one more command: the prompt never froze.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+        sm = re.search(r"proc: shell is pid (\d+)", read_log())
+        if not sm:
+            raise SystemExit("the boot log never named the shell pid")
+        shell_pid = sm.group(1)
+
+        start = len(read_log())
+        mon.type_fast("bell\n")
+        end, m = wait_serial_after(
+            start, r"proc: spawned /bin/bell as pid (\d+)")
+        pid = m.group(1)
+        wait_serial_after(end, r"shell: bell started, pid %s \(running\)" % pid)
+
+        start = len(read_log())
+        mon.type_fast("tasklist\n")
+        end, _ = wait_serial_after(start, r"shell: tasklist 2 processes")
+        listing = read_log()[start:end]
+        if not re.search(
+                r"tasklist: bell\s+%s\s+%s\s+(?:actif|pret|bloque)\s+\d+K"
+                % (pid, shell_pid), listing):
+            raise SystemExit("tasklist did not list bell pid %s with ppid %s"
+                             % (pid, shell_pid))
+        if not re.search(r"tasklist: windclone-shell\s+%s\s+0\s+noyau"
+                         % shell_pid, listing):
+            raise SystemExit("tasklist did not list the shell slot")
+
+        start = len(read_log())
+        mon.type_fast("taskkill /pid %s\n" % pid)
+        wait_serial_after(start, r"proc: killed pid %s \(SIGKILL\) by shell" % pid)
+        wait_serial_after(start, r"shell: taskkill killed pid %s" % pid)
+        wait_serial_after(
+            start, r"wm: program window pid %s finished code -9" % pid)
+
+        start = len(read_log())
+        mon.type_fast("tasklist\n")
+        end, _ = wait_serial_after(start, r"shell: tasklist 1 processes")
+        listing = read_log()[start:end]
+        if "tasklist: bell" in listing:
+            raise SystemExit("bell is still listed after TASKKILL")
+        if not re.search(r"tasklist: windclone-shell\s+%s\s+0\s+noyau"
+                         % shell_pid, listing):
+            raise SystemExit("the shell disappeared from tasklist")
+
+        start = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(start, r"shell: echo exited with 0")
+
     elif sc == "shellfileops":
         # v0.1.32: DIR, DEL and REN — cmd.exe's own file verbs — reach the
         # writable store through the VFS. A real file is put there by a program
@@ -7184,6 +7350,14 @@ MARKERS = {
                   "CPU EXCEPTION: divide error (ring 3)",
                   "shell: fault exited with -11",
                   "shell: fault exited with -8"],
+    # v0.1.184: the error journal and the boot-log reader, plus process tools
+    # reading the scheduler table and killing from the kernel shell.
+    "errlog":    ["errlog: [1] ", "errlog: [2] ", "shell: errlog 1 errors",
+                  "shell: errlog 2 errors", "shell: dmesg ",
+                  "shell: errlog cleared", "shell: errlog 0 errors"],
+    "proctools": ["tasklist: bell", "tasklist: windclone-shell",
+                  "proc: killed pid", "shell: taskkill killed pid",
+                  "finished code -9", "shell: tasklist 1 processes"],
     "shellmd":  ["shell: md Users/Florian/demo", "shell: dir",
                  "shell: rd Users/Florian/demo"],
     "color0a":  ["shell: color default", "shell: color 0A"],
