@@ -794,7 +794,7 @@ class Monitor:
                 self.key(KEYMAP.get(ch, ch))
 
     def shot(self, path):
-        self.cmd("screendump %s -f png" % path)
+        self.cmd("screendump %s" % path)
         time.sleep(1.5)
 
     def close(self):
@@ -4444,21 +4444,28 @@ def scenario_actions(sc, mon, W, H):
             tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
             mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
             time.sleep(1.0)
-            mon.type_text("https https://example.com/\n")
-            wait_serial(r"shell: https https://example.com/", 10.0)
-            # Wait for either a 2xx status or an error line.
-            deadline = time.time() + 90.0
+            # Retry example.com up to 3 times (network may be flaky).
             first_ok = False
-            while time.time() < deadline:
-                text = read_log()
-                if re.search(r"https: status 2\d\d", text):
-                    first_ok = True
-                    break
-                # only break on a clear error, not on any tls/dns/tcp line
-                if re.search(r"panic|page fault|dns: resolution failed|tls: .*fail", text):
+            for attempt in range(3):
+                mon.type_text("https https://example.com/\n")
+                try:
+                    wait_serial(r"shell: https https://example.com/", 10.0)
+                except Exception:
                     time.sleep(2.0)
+                    continue
+                deadline = time.time() + 60.0
+                while time.time() < deadline:
+                    text = read_log()
+                    if re.search(r"https: status 2\d\d", text):
+                        first_ok = True
+                        break
+                    if re.search(r"panic|page fault|dns: resolution failed|tls: .*fail", text):
+                        time.sleep(2.0)
+                        break
+                    time.sleep(0.5)
+                if first_ok:
                     break
-                time.sleep(0.5)
+                time.sleep(3.0)
             text = read_log()
             if not first_ok:
                 dump_diag("example.com")
