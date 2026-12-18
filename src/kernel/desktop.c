@@ -3309,6 +3309,16 @@ void desktop_key(int ev)
             search_open_box();
         break;
 
+    case WC_SYS_TASKVIEW:
+        serial_write("wm: shortcut Win+Tab\n");
+        if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+        if (power_open) { power_open = 0; klog("wm: power menu closed"); }
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        tv_open = !tv_open;
+        painted_once = 0;
+        klog(tv_open ? "wm: task view opened" : "wm: task view closed");
+        break;
+
     case WC_SYS_HELP:
         serial_write("wm: help opened\n");
         shell_exec_line("help");
@@ -3383,6 +3393,7 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_ESCAPE:
+        if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); break; }
         if (run_open) { run_close(); break; }
         if (ctx_open) { ctx_close(); break; }
         if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; break; }
