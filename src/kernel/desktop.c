@@ -1428,7 +1428,8 @@ static void draw_window(const struct window *w, int front)
     else if (w->kind == WIN_NOTE)
         notewin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PROGRAM)
-        shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12, w->w - 28);
+        shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12,
+                           w->w - 28, w->h - TITLE_H - 20);
     else
         shell_draw(w->x + 14, w->y + TITLE_H + 12, w->w - 28);
 
@@ -3935,7 +3936,18 @@ void wm_open_program(int slot, int pid)
     struct window *w = &wins[id];
 
     w->w = PROG_W;  w->h = PROG_H;
+    /* The browser and the video player get a larger canvas: their images are
+     * scaled into the window body, so a roomier window is a bigger picture. */
+    {
+        const char *nm = shell_program_name(slot);
+        if (nm != NULL && strcmp(nm, "vidplay") == 0) {
+            w->w = 560; w->h = 360;
+        } else if (nm != NULL && strcmp(nm, "browser") == 0) {
+            w->w = 640; w->h = 420;
+        }
+    }
     if (w->w > W - 40) w->w = W - 40;
+    if (w->h > H - TASKBAR_H - 20) w->h = H - TASKBAR_H - 20;
     w->x = 150 + n * 24;
     w->y = 56 + n * 22;
     clamp_to_desktop(w, W, H);

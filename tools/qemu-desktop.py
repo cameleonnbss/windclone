@@ -249,6 +249,7 @@ SPDX-License-Identifier: MIT
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -366,7 +367,7 @@ KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           # v0.1.61: the pipe operator, the same shifted-backslash chord the
           # kernel decodes as map_shift[0x2B] = '|'. A scenario that typed it
           # as a silently dropped key would test a different command line.
-          "|": "shift-backslash",
+          "|": "shift-backslash", "?": "shift-slash",
           # v0.1.62: the arrow scenario ends its End-key line with a '!' so the
           # caret is proved to be at the tail before a shifted key lands there.
           # map_shift[0x02] = '!' is the kernel's own spelling of the chord.
@@ -409,6 +410,32 @@ SECOND_BODY = ('<html><body><p class="second">windclone-second-page</p>'
 SECURE_BODY = ('<html><body><p class="secure">windclone-encrypted-page</p>'
                '</body></html>\n')
 SECURE_CN = "windclone.test"
+# Rich local page used by the browser/video scenarios: headings, lists, a table,
+# a form, a real JPEG image and a real MJPEG-in-MP4 video.
+RICH_BODY = (
+    '<html><head><title>WindClone Media</title></head><body>'
+    '<h1>WindClone Media</h1>'
+    '<p>Page riche locale avec titres, listes, tableau, formulaire, image JPEG et video MP4.</p>'
+    '<h2>Image et video</h2>'
+    '<img src="/demo.jpg" alt="Demo JPEG">'
+    '<video src="/demo.mp4"><source src="/demo.mp4" type="video/mp4"></video>'
+    '<p><a href="/files.html">Fichiers a telecharger</a> '
+    '<a href="/second.html">Page deuxieme</a></p>'
+    '<ul><li>JPEG decode en espace utilisateur</li>'
+    '<li>MP4 MJPEG lu par vidplay</li></ul>'
+    '<table><tr><th>Format</th><th>Taille</th></tr>'
+    '<tr><td>demo.mp4</td><td>56 Ko</td></tr></table>'
+    '<form action="/search"><input type="text" name="q" placeholder="Recherche">'
+    '<input type="submit" value="OK"></form>'
+    '</body></html>')
+FILES_BODY = (
+    '<html><head><title>Fichiers</title></head><body>'
+    '<h1>Fichiers</h1>'
+    '<p><a href="/demo.mp4">Video demo MP4</a></p>'
+    '<p><a href="/demo.mjpeg">Video demo MJPEG</a></p>'
+    '<p><a href="/demo.avi">Video demo AVI</a></p>'
+    '<p><a href="/demo.jpg">Image demo JPEG</a></p>'
+    '</body></html>')
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -1349,7 +1376,8 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: power menu opened")
         mon.shot("/tmp/wc-ui-power.png")
     elif sc == "githubshot":
-        # Navigate to GitHub and capture the loaded page.
+        # Real GitHub page over HTTPS: reader mode shows title, description and
+        # links; the capture is taken after the browser logged its title.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
         time.sleep(0.3)
@@ -1357,21 +1385,26 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.3)
         mon.key("ret")
         wait_serial(r"wm: run 'browser'")
-        wait_serial(r"wm: program window opened 'browser' pid (\\d+)", timeout=60)
+        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=60)
         time.sleep(2.0)
         mon.key("ctrl-l")
         time.sleep(0.3)
+        mark = len(read_log())
         mon.type_text("https://github.com")
         mon.key("ret")
-        try:
-            wait_serial(r"browser: rendered", timeout=120)
-        except Exception:
-            pass
-        time.sleep(5.0)
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://github\.com", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=180)
+        mark, t = wait_serial_after(mark, r"browser: title (.+)", timeout=30)
+        title = t.group(1).strip()
+        if title == "Sans titre":
+            raise SystemExit("GitHub loaded without a title")
+        time.sleep(2.0)
         mon.shot("/tmp/wc-github.png")
+        print("GITHUBSHOT OK: title=%s" % title)
 
     elif sc == "youtubeshot":
-        # Navigate to YouTube and capture the loaded page.
+        # Real YouTube watch URL: the browser gets title/author via oEmbed HTTPS
+        # and renders them as a readable page.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
         time.sleep(0.3)
@@ -1379,22 +1412,27 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.3)
         mon.key("ret")
         wait_serial(r"wm: run 'browser'")
-        wait_serial(r"wm: program window opened 'browser' pid (\\d+)", timeout=60)
+        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=60)
         time.sleep(2.0)
         mon.key("ctrl-l")
         time.sleep(0.3)
+        mark = len(read_log())
         mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         mon.key("ret")
-        # Wait for DNS + TLS + HTTP to complete.
-        try:
-            wait_serial(r"browser: rendered", timeout=120)
-        except Exception:
-            pass
-        time.sleep(5.0)
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/watch", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=180)
+        mark, t = wait_serial_after(mark, r"browser: title (.+)", timeout=30)
+        title = t.group(1).strip()
+        if title == "Sans titre":
+            raise SystemExit("YouTube loaded without a title")
+        wait_serial_after(mark, r"browser: youtube video dQw4w9WgXcQ", timeout=30)
+        time.sleep(2.0)
         mon.shot("/tmp/wc-youtube.png")
+        print("YOUTUBESHOT OK: title=%s" % title)
 
     elif sc == "vidplayshot":
-        # Run vidplay against a cycling BMP stream and capture the player.
+        # Run vidplay with its default URL (demo.mp4 on the harness HTTP server)
+        # and capture the player while it reads the fetched video.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
         time.sleep(0.3)
@@ -1402,13 +1440,91 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.3)
         mon.key("ret")
         wait_serial(r"wm: run 'vidplay'")
-        wait_serial(r"wm: program window opened 'vidplay' pid (\\d+)", timeout=60)
-        try:
-            wait_serial(r"vidplay: played", timeout=120)
-        except Exception:
-            pass
-        time.sleep(3.0)
+        wait_serial(r"wm: program window opened 'vidplay' pid (\d+)", timeout=60)
+        wait_serial(r"vidplay: container mp4 frames 24", timeout=120)
+        wait_serial(r"vidplay: played 24 frames", timeout=60)
+        time.sleep(0.5)
         mon.shot("/tmp/wc-vidplay.png")
+
+    elif sc == "vidplaytest":
+        # Real network video: the kernel fetches demo.mp4 over HTTP, vidplay
+        # parses the MP4 container, decodes every MJPEG frame, paces at 24 fps,
+        # pauses, steps, resumes, and resizes inside its window.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("vidplay http://10.0.2.2:8080/demo.mp4\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'vidplay' pid (\d+)", timeout=90)
+        vpid = int(m.group(1))
+        mark, url = wait_serial_after(mark, r"vidplay: url (\S+)", timeout=30)
+        if url.group(1) != "http://10.0.2.2:8080/demo.mp4":
+            raise SystemExit("vidplay got URL %r" % url.group(1))
+        mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=90)
+        if c.group(1) != "mp4" or int(c.group(2)) != 24 or (int(c.group(3)), int(c.group(4))) != (128, 72):
+            raise SystemExit("unexpected container line %r" % c.group(0))
+        mark, _ = wait_serial_after(mark, r"wm: image 128x72 pid %d" % vpid, timeout=30)
+        mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps (\d+)\.(\d+)", timeout=90)
+        fps = int(p.group(2)) + int(p.group(3)) / 10.0
+        if int(p.group(1)) != 24 or fps < 20.0:
+            raise SystemExit("vidplay played %s frames at %.1f fps, want 24 and >= 20" % (p.group(1), fps))
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-vidplay.png")
+        # Resize the player by dragging its right border: the raster is scaled
+        # to the new body and the kernel logs the new geometry.
+        mon.drag(150 + 560 - 2, 56 + 180, 80, 0)
+        mark, rz = wait_serial_after(mark, r"wm: window resized (\d+)x(\d+)", timeout=20)
+        if int(rz.group(1)) <= 560:
+            raise SystemExit("vidplay window did not grow: %s" % rz.group(0))
+        mon.key("spc")
+        wait_serial_after(mark, r"vidplay: paused at frame \d+", timeout=20)
+        mon.key("right")
+        wait_serial_after(mark, r"vidplay: step frame \d+", timeout=20)
+        mon.key("spc")
+        wait_serial_after(mark, r"vidplay: resumed", timeout=20)
+        mon.key("q")
+        wait_serial_after(mark, r"shell: vidplay exited with 0", timeout=20)
+        print("VIDPLAYTEST OK: container mp4, 24 frames, %.1f fps, pause/step/resume, resize %s" % (fps, rz.group(0)))
+
+    elif sc == "browsertest":
+        # Rich HTML rendering, image mode, favorites, download and video handoff.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        bpid = int(m.group(1))
+        mark, r = wait_serial_after(mark, r"browser: rendered (\d+) bytes, (\d+) tags, digest 0x([0-9a-f]{8})", timeout=90)
+        raw = RICH_BODY.encode()
+        if int(r.group(1)) != len(raw) or r.group(3) != fnv1a(raw):
+            raise SystemExit("rich page digest mismatch: %r" % r.group(0))
+        mark, ti = wait_serial_after(mark, r"browser: title WindClone Media", timeout=20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-browser-rich.png")
+        # I decodes demo.jpg through jpeg.h and paints it in the browser window.
+        mon.key("i")
+        wait_serial_after(mark, r"browser: image 120x68 decoded", timeout=60)
+        wait_serial(r"wm: image 120x68 pid %d" % bpid, timeout=30)
+        time.sleep(1.0)
+        mon.shot("/tmp/wc-browser-image.png")
+        mon.key("i")
+        time.sleep(0.5)
+        # D saves the current fetched page to /tmp.
+        mon.key("d")
+        wait_serial_after(mark, r"browser: downloaded \d+ bytes to /tmp/rich\.html", timeout=20)
+        # Ctrl+D adds a favorite; F reopens it (same page, new fetch).
+        mon.qmp.chord("ctrl-d")
+        wait_serial_after(mark, r"browser: favorite http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mon.key("f")
+        wait_serial_after(mark, r"browser: favorite open http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        # V detects <video src="/demo.mp4"> and opens /bin/vidplay in its window.
+        wait_serial_after(mark, r"browser: rendered", timeout=60)
+        mon.key("v")
+        wait_serial_after(mark, r"browser: play http://10\.0\.2\.2:8080/demo\.mp4", timeout=20)
+        wait_serial_after(mark, r"wm: program window opened 'vidplay' pid (\d+)", timeout=60)
+        wait_serial_after(mark, r"vidplay: container mp4 frames 24", timeout=90)
+        print("BROWSERTEST OK: rich HTML, image 120x68, download, favorite, video handoff")
 
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles
@@ -7036,6 +7152,20 @@ MARKERS = {
                   "wm: power menu opened"],
     "quicksettings": ["wm: quick settings opened", "wm: quickset wifi off",
                   "wm: brightness 50", "wm: quick settings closed"],
+    "vidplaytest": ["vidplay: url http://10.0.2.2:8080/demo.mp4",
+                  "vidplay: fetched 56116 bytes",
+                  "vidplay: container mp4 frames 24", "vidplay: played 24 frames",
+                  "vidplay: paused at frame", "vidplay: step frame",
+                  "vidplay: resumed", "wm: window resized",
+                  "shell: vidplay exited with 0"],
+    "browsertest": ["browser: rendered", "browser: title WindClone Media",
+                  "browser: image 120x68 decoded", "wm: image 120x68",
+                  "browser: downloaded", "browser: favorite ",
+                  "browser: play http://10.0.2.2:8080/demo.mp4",
+                  "wm: program window opened 'vidplay'"],
+    "vidplayshot": ["vidplay: container mp4 frames 24", "vidplay: played 24 frames"],
+    "githubshot": ["browser: rendered", "browser: at https://github.com/"],
+    "youtubeshot": ["browser: rendered", "browser: youtube video"],
     "shutdown": ["wm: power menu opened", "power: shutdown requested",
                   "power: ACPI S5 at port"],
     "reboot":   ["wm: power menu opened", "power: reboot requested"],
@@ -7397,7 +7527,8 @@ def main():
     web = None
     tlsweb = None
     webdir = None
-    if sc in ("net", "pkg", "browser", "tls"):
+    if sc in ("net", "pkg", "browser", "tls", "vidplaytest", "browsertest",
+              "vidplayshot", "githubshot", "youtubeshot"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -7405,6 +7536,16 @@ def main():
             fh.write(SECOND_BODY)
         with open(os.path.join(webdir, "secure.html"), "w") as fh:
             fh.write(SECURE_BODY)
+        if sc != "tls":
+            with open(os.path.join(webdir, "rich.html"), "w") as fh:
+                fh.write(RICH_BODY)
+            with open(os.path.join(webdir, "files.html"), "w") as fh:
+                fh.write(FILES_BODY)
+            media_src = os.path.join(HERE, "..", "rootfs", "media")
+            for name in ("demo.mp4", "demo.mjpeg", "demo.avi", "demo.jpg"):
+                src = os.path.join(media_src, name)
+                if os.path.exists(src):
+                    shutil.copyfile(src, os.path.join(webdir, name))
         web = subprocess.Popen(
             [sys.executable, "-m", "http.server", "8080",
              "--bind", "127.0.0.1", "--directory", webdir],
@@ -7508,15 +7649,7 @@ def main():
             except subprocess.TimeoutExpired:
                 web.kill()
         if webdir is not None:
-            for name in ("index.html", "second.html", "secure.html"):
-                try:
-                    os.remove(os.path.join(webdir, name))
-                except OSError:
-                    pass
-            try:
-                os.rmdir(webdir)
-            except OSError:
-                pass
+            shutil.rmtree(webdir, ignore_errors=True)
 
     text = open(LOG, errors="replace").read()
     missing = [w for w in MARKERS[sc] if w not in text]

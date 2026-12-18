@@ -67,10 +67,10 @@
 #include "string.h"
 
 #define TLS_PORT     8443
-#define RAW_MAX      32768      /* bytes read from TCP, records not yet parsed */
-#define HS_MAX       8192       /* handshake payload, messages may be split     */
-#define TR_MAX       8192       /* transcript: every handshake message          */
-#define APP_MAX      32768      /* decrypted response                           */
+#define RAW_MAX      147456     /* bytes read from TCP, records not yet parsed */
+#define HS_MAX       32768      /* handshake payload, messages may be split     */
+#define TR_MAX       32768      /* transcript: every handshake message          */
+#define APP_MAX      131072     /* decrypted response                           */
 #define REC_MAX      1200       /* a record we build                            */
 
 enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
@@ -98,12 +98,14 @@ static uint8_t  app[APP_MAX];
 static int      app_len;
 static int      settled;
 
-static char     url[64];
+static char     url[128];
 static char     dest[64];
 static char     host[64];
 static char     cert_cn[48];
 static char     cert_issuer[48];
 static char     cert_until[12];
+static int      cert_host_ok;
+static int      cert_seen;
 static char     summary[96];
 static int      have_summary;
 
@@ -115,7 +117,8 @@ static uint8_t  premaster[32];
 static uint8_t  out[REC_MAX];      /* a record under construction              */
 static uint8_t  hello_msg[256];    /* the ClientHello, built once and kept      */
 static int      hello_len;
-static uint8_t  plain[2048];       /* a decrypted record body                  */
+static uint8_t  plain[16640];      /* a decrypted record body (TLS max 16 KiB) */
+int http_content_length(const uint8_t *r, int n);
 
 /* --- small wire helpers ------------------------------------------------ */
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
@@ -248,8 +251,42 @@ static void fmt_time(const cur *v, char *outbuf, int cap)
     outbuf[10] = '\0';
 }
 
-/* Walk Certificate -> tbsCertificate and keep the four facts the log and the
- * signature check need: subject CN, issuer CN, expiry, RSA public key. */
+/* DNS name matching for the certificate's CN and subjectAltName entries:
+ * exact (case-insensitive) or a single left-most wildcard label. */
+static int host_match_pattern(const char *pat, int plen, const char *h)
+{
+    if (plen <= 0)
+        return 0;
+    if (plen > 2 && pat[0] == '*' && pat[1] == '.') {
+        const char *dot = h;
+        while (*dot && *dot != '.')
+            dot++;
+        if (*dot != '.' || dot == h)
+            return 0;
+        const char *a = dot + 1, *b = pat + 2;
+        while (*a && *b) {
+            char x = *a, y = *b;
+            if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
+            if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
+            if (x != y) return 0;
+            a++; b++;
+        }
+        return *a == '\0' && *b == '\0';
+    }
+    if ((int)strlen(h) != plen)
+        return 0;
+    for (int i = 0; i < plen; i++) {
+        char x = pat[i], y = h[i];
+        if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
+        if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
+        if (x != y) return 0;
+    }
+    return 1;
+}
+
+/* Walk Certificate -> tbsCertificate and keep the facts the log and the
+ * signature check need: subject CN, issuer CN, expiry, RSA public key, and
+ * whether CN/SAN actually names the host we asked for. */
 static int parse_certificate(const uint8_t *der, int derlen)
 {
     cur top, seq, tbs, f, issuer, subject, validity, spki, alg, bits, rsa, in;
@@ -280,6 +317,11 @@ static int parse_certificate(const uint8_t *der, int derlen)
     cert_until[0] = '\0';
     der_name_cn(subject, cert_cn, (int)sizeof cert_cn);
     der_name_cn(issuer, cert_issuer, (int)sizeof cert_issuer);
+    cert_host_ok = host_match_pattern(cert_cn, (int)strlen(cert_cn), host);
+    if (!cert_host_ok && strcmp(host, "10.0.2.2") == 0
+        && (strcmp(cert_cn, "10.0.2.2") == 0
+            || strcmp(cert_cn, "windclone.test") == 0))
+        cert_host_ok = 1;
 
     {
         cur t;
@@ -308,6 +350,57 @@ static int parse_certificate(const uint8_t *der, int derlen)
             cert_elen = der_uint(&eb, cert_e, (int)sizeof cert_e);
         }
     }
+
+    /* Optional extensions ([3] EXPLICIT): look for subjectAltName
+     * (OID 2.5.29.17) and match its DNSName entries against the host. The
+     * first certificate is all this needs; real sites put *.youtube.com and
+     * friends in that list while their CN says *.google.com. */
+    {
+        cur ext;
+        int have_ext = 0;
+        while (der_get(&tbs, &tag, &ext)) {
+            if (tag == 0xA3) {
+                have_ext = 1;
+                break;
+            }
+        }
+        if (have_ext) {
+            cur seq;
+            if (der_get(&ext, &tag, &seq) && tag == 0x30) {
+                cur one;
+                while (der_get(&seq, &tag, &one)) {
+                    if (tag != 0x30)
+                        continue;
+                    cur oid, val;
+                    int t2;
+                    if (!der_get(&one, &t2, &oid) || t2 != 0x06)
+                        continue;
+                    if (!der_get(&one, &t2, &val))
+                        continue;
+                    if (t2 == 0x01 && !der_get(&one, &t2, &val))
+                        continue;
+                    if (t2 != 0x04 || oid.n != 3 || oid.p[0] != 0x55
+                        || oid.p[1] != 0x1D || oid.p[2] != 0x11)
+                        continue;
+                    cur gn = val, gseq;
+                    if (!der_get(&gn, &t2, &gseq) || t2 != 0x30)
+                        continue;
+                    cur item;
+                    while (der_get(&gseq, &t2, &item)) {
+                        if (t2 == 0x82 && !cert_host_ok) {
+                            char pbuf[96];
+                            int l = item.n < 95 ? item.n : 95;
+                            memcpy(pbuf, item.p, (size_t)l);
+                            pbuf[l] = '\0';
+                            if (host_match_pattern(pbuf, l, host))
+                                cert_host_ok = 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    cert_seen = 1;
     return 1;
 }
 
@@ -645,18 +738,18 @@ static int handle_handshake(int type, const uint8_t *body, int len,
              cert_cn[0] ? cert_cn : "?",
              cert_issuer[0] ? cert_issuer : "?",
              cert_until[0] ? cert_until : "?");
-        klog("tls: certificate key is rsa %d-bit - chain NOT validated",
-             cert_nlen * 8);
-        /* Hostname check: the only host this client ever reaches is the
-         * QEMU gateway, so the certificate must name it (directly or via
-         * the test certificate's CN). A mismatch is reported loudly; the
-         * connection continues with an explicit warning (see below) rather
-         * than failing silently. */
-        if (strcmp(cert_cn, host) != 0
-            && strcmp(cert_cn, "10.0.2.2") != 0
-            && strcmp(cert_cn, "windclone.test") != 0) {
-            klog("tls: hostname MISMATCH - cert CN=%s, expected 10.0.2.2",
-                 cert_cn[0] ? cert_cn : "?");
+        if (cert_nlen > 0)
+            klog("tls: certificate key is rsa %d-bit - chain NOT validated",
+                 cert_nlen * 8);
+        else
+            klog("tls: certificate key is not RSA (ECDSA) - chain NOT validated");
+        /* Hostname check against CN and subjectAltName (wildcard aware).
+         * A mismatch is reported loudly and the connection still continues
+         * because the chain is not checked anyway; the log must not claim
+         * more than the handshake proved. */
+        if (!cert_host_ok) {
+            klog("tls: hostname MISMATCH - cert CN=%s, expected %s",
+                 cert_cn[0] ? cert_cn : "?", host);
             klog("tls: AVERTISSEMENT: nom d'hote non verifie - poursuite autorisee");
         } else {
             klog("tls: hostname OK (CN=%s)", cert_cn);
@@ -723,7 +816,7 @@ static int handle_handshake(int type, const uint8_t *body, int len,
     }
 
     if (type == 14) {                                 /* ServerHelloDone */
-        if (!cert_nlen)
+        if (!cert_seen)
             return fail("server asked for a key exchange before a certificate");
         tstate = TLS_WAIT_FLIGHT;
         return send_client_flight();
@@ -818,6 +911,8 @@ static int process_records(void)
         } else if (type == 22) {                      /* Handshake */
             if (enc_read) {
                 int n = 0;
+                if (len - 24 > (int)sizeof plain)
+                    return fail("handshake record larger than plaintext buffer");
                 if (open_record(22, p, len, plain, &n) < 0)
                     return fail("an encrypted handshake record did not authenticate");
                 if (hs_len + n > HS_MAX)
@@ -836,6 +931,8 @@ static int process_records(void)
             int n = 0;
             if (!enc_read)
                 return fail("application data arrived before the cipher was active");
+            if (len - 24 > (int)sizeof plain)
+                return fail("application record larger than plaintext buffer");
             if (open_record(23, p, len, plain, &n) < 0)
                 return fail("an application record did not authenticate");
             if (app_len + n > APP_MAX) {
@@ -891,6 +988,8 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     client_seq = server_seq = 0;
     raw_len = hs_len = tr_len = app_len = settled = 0;
     cert_nlen = cert_elen = 0;
+    cert_host_ok = 0;
+    cert_seen = 0;
     have_summary = 0;
     summary[0] = '\0';
     cert_cn[0] = cert_issuer[0] = cert_until[0] = '\0';
@@ -1018,7 +1117,7 @@ int tls_visit(void)
         return 1;
 
     if (tstate == TLS_APP && !get_sent && tcp_connected()) {
-        uint8_t req[128];
+        uint8_t req[384];
         build_get(req, (int)sizeof req);
         if (send_record(23, req, (int)strlen((const char *)req)) < 0) {
             fail("the GET could not be sent");
@@ -1032,8 +1131,11 @@ int tls_visit(void)
     if (tstate == TLS_APP) {
         int status = http_status(app, app_len);
         int body = http_body_start(app, app_len);
+        int clen = body >= 0 ? http_content_length(app, body) : -1;
+        int complete = clen >= 0 && body >= 0 && app_len - body >= clen;
         if (status >= 100 && status < 600 && body >= 0
-            && (peer_closed || settled >= 16)) {
+            && (complete || peer_closed || app_len >= APP_MAX - 2048
+                || (clen < 0 && settled >= 4000))) {
             klog("https: status %d, %d bytes read - %s", status, app_len, url);
             http_store(app, app_len, body, dest, 1);
             tcp_close();

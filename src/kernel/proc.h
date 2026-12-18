@@ -228,6 +228,10 @@ int  proc_kill_kernel(int pid, const char *who);
  * would be a syscall that lies about what it waited for. */
 void proc_input_read(struct syscall_frame *f, uint64_t ubuf, uint64_t len);
 
+/* Non-blocking keyboard read: returns queued bytes (0 when none) and never
+ * switches the process away. Used by the video player's poll loop. */
+void proc_input_nonblock(struct syscall_frame *f, uint64_t ubuf, uint64_t len);
+
 /* Put a keystroke-blocked `pid` back in the runnable set. Called from the idle
  * loop after the byte has already been queued, so the reader wakes with
  * something to read rather than to find nothing. No-op for any other state or

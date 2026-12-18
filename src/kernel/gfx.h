@@ -60,6 +60,12 @@ void gfx_round_top(int x, int y, int w, int h, int r, uint32_t rgb);
  * painted once into a cached surface and copied from there ever after. */
 void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int stride);
 
+/* Nearest-neighbour scale a tightly packed w*h surface into the rectangle
+ * (dx,dy,dw,dh), clipped exactly like every other primitive. Video frames and
+ * pictures use it so resizing a window enlarges or shrinks the image. */
+void gfx_blit_surface_scaled(const uint32_t *src, int w, int h,
+                             int dx, int dy, int dw, int dh);
+
 /* The same copy, from a rectangle inside the source instead of its origin.
  * This is what a wallpaper that moves needs: the cached picture is drawn
  * shifted, in two pieces, without asking the caller to slice it by hand. The

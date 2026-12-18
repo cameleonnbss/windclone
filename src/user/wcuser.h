@@ -163,6 +163,18 @@ static inline long wc_net_busy(void)
     return wc_call1(SYS_NET_BUSY, 0);
 }
 
+/* Poll the keyboard without sleeping: 0 when no key is waiting. */
+static inline long wc_read_nb(long fd, void *buf, unsigned long len)
+{
+    return wc_call3(SYS_READ_NB, fd, (long)buf, (long)len);
+}
+
+/* The kernel's 100 Hz tick counter. */
+static inline unsigned long wc_ticks(void)
+{
+    return (unsigned long)wc_call1(SYS_TICKS, 0);
+}
+
 /* The CMOS clock, decoded by the driver rather than guessed by us. 0 fills
  * `out`; -WC_ENOENT means no chip answered at boot, and a program that printed
  * a plausibly-formatted date on that error would not be a clock, it would be a
@@ -195,6 +207,12 @@ static inline long wc_spawn(const char *path)
 static inline long wc_spawn_args(const char *path, long argc, char **argv)
 {
     return wc_call3(SYS_SPAWN, (long)path, argc, (long)argv);
+}
+
+/* Spawn a child and give it its own desktop window. */
+static inline long wc_spawn_window(const char *path, long argc, char **argv)
+{
+    return wc_call3(SYS_SPAWN_WIN, (long)path, argc, (long)argv);
 }
 
 /* Block until one of our children exits, then reap it: returns the child's

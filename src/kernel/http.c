@@ -31,10 +31,10 @@
 #include "string.h"
 
 #define HTTP_PORT     8080      /* the harness http.server on the host loopback */
-#define RESP_MAX      8192      /* the whole response, headers and body         */
+#define RESP_MAX      131072    /* the whole response, headers and body         */
 #define FETCH_NAME    "net/fetched"
 #define SETTLE_LIMIT  16u       /* idle visits before we call a response done   */
-#define URL_MAX       64
+#define URL_MAX       128
 #define NAME_MAX      64
 
 enum { H_IDLE, H_REQ, H_DONE, H_FAILED };
@@ -213,6 +213,36 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
                  : " - a page installed from http\n");
 }
 
+/* Parse a Content-Length header (case-insensitive) in the response head. -1
+ * when the server did not send one. A known length lets a multi-segment body
+ * (video files, large pages) finish completely instead of stopping at the
+ * first quiet moment between TCP segments. */
+int http_content_length(const uint8_t *r, int n)
+{
+    static const char key[] = "content-length:";
+    for (int i = 0; i + 15 < n; i++) {
+        int k = 0;
+        while (k < 15) {
+            uint8_t c = r[i + k];
+            if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
+            if (c != (uint8_t)key[k]) break;
+            k++;
+        }
+        if (k == 15) {
+            int j = i + 15;
+            while (j < n && (r[j] == ' ' || r[j] == '\t')) j++;
+            int v = 0, digits = 0;
+            while (j < n && r[j] >= '0' && r[j] <= '9') {
+                if (v < 100000000) v = v * 10 + (r[j] - '0');
+                j++; digits++;
+            }
+            if (digits > 0) return v;
+            return -1;
+        }
+    }
+    return -1;
+}
+
 int http_visit(void)
 {
     static uint8_t buf[600];
@@ -237,7 +267,7 @@ int http_visit(void)
     }
 
     if (!req_sent && tcp_connected()) {
-        uint8_t req[96];
+        uint8_t req[384];
         int rlen = build_get(req, (int)sizeof req);
         int sent = tcp_send(req, rlen);
         if (sent != rlen) {
@@ -260,8 +290,12 @@ int http_visit(void)
 
     int status = http_status(resp, resp_len);
     int body = http_body_start(resp, resp_len);
+    int clen = (body >= 0) ? http_content_length(resp, body) : -1;
+    int complete = (clen >= 0 && body >= 0 && resp_len - body >= clen);
     if (status >= 100 && status < 600 && body >= 0
-        && (tcp_peer_closed() || settled >= (int)SETTLE_LIMIT)) {
+        && (complete || tcp_peer_closed()
+            || resp_len >= RESP_MAX - 2048
+            || (clen < 0 && settled >= (int)SETTLE_LIMIT))) {
         klog("http: status %d, %d bytes read - first web fetch over tcp: %s",
              status, resp_len, url);
         http_store(resp, resp_len, body, dest, 0);

@@ -333,6 +333,33 @@ void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int strid
     }
 }
 
+void gfx_blit_surface_scaled(const uint32_t *src, int w, int h,
+                             int dx, int dy, int dw, int dh)
+{
+    if (fb == NULL || src == NULL || w <= 0 || h <= 0 || dw <= 0 || dh <= 0)
+        return;
+
+    int x0 = dx < cl_x0 ? cl_x0 : dx;
+    int y0 = dy < cl_y0 ? cl_y0 : dy;
+    int x1 = dx + dw > cl_x1 ? cl_x1 : dx + dw;
+    int y1 = dy + dh > cl_y1 ? cl_y1 : dy + dh;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+
+    int sxs = x0 - dx, sys = y0 - dy;
+    uint32_t xstep = (uint32_t)(((uint64_t)w << 16) / (uint64_t)dw);
+    uint32_t ystep = (uint32_t)(((uint64_t)h << 16) / (uint64_t)dh);
+    uint32_t sy = (uint32_t)sys * ystep;
+    for (int row = y0; row < y1; row++, sy += ystep) {
+        const uint32_t *s = src + (size_t)(sy >> 16) * (size_t)w;
+        uint32_t sx = (uint32_t)sxs * xstep;
+        uint32_t *d = tgt != NULL ? tgt + (uint32_t)row * (uint32_t)tgt_stride
+                                  : (uint32_t *)fb + (uint32_t)row * stride_px;
+        for (int col = x0; col < x1; col++, sx += xstep)
+            d[col] = s[sx >> 16];
+    }
+}
+
 void gfx_blit_surface_rect(const uint32_t *src, int stride,
                            int sx, int sy, int w, int h,
                            int dx, int dy)

@@ -381,9 +381,60 @@ int64_t vfs_read(int fd, void *buf, uint64_t len)
  * shell registers a sink and program output lands in its scrollback. The
  * serial port never stops receiving anything, or every CI grep would depend
  * on a window manager that has nothing to do with files. */
+/* The serial log gets the text a program writes, not the RGB24 payload of
+ * its picture records: a 25 fps video would otherwise pour megabytes of raw
+ * pixels into the log and slow the UART path down. This stateful filter
+ * recognises RS 'R' + four hex digits and drops the W*H*3 bytes that follow,
+ * while the console sink still receives every original byte. */
+static int ser_stage, ser_hdrn, ser_rem;
+static unsigned char ser_hex[4];
+
+static void serial_filtered(const char *buf, size_t len)
+{
+    char out[256];
+    size_t on = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)buf[i];
+        if (ser_stage == 0) {
+            if (c == 0x1E) ser_stage = 1;
+            else out[on++] = (char)c;
+        } else if (ser_stage == 1) {
+            if (c == 'R') { ser_stage = 2; ser_hdrn = 0; }
+            else if (c == 0x1E) { /* stay */ }
+            else { ser_stage = 0; out[on++] = (char)c; }
+        } else if (ser_stage == 2) {
+            int v = -1;
+            if (c >= '0' && c <= '9') v = c - '0';
+            else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+            if (v < 0) { ser_stage = 0; continue; }
+            ser_hex[ser_hdrn++] = (unsigned char)v;
+            if (ser_hdrn == 4) {
+                int w = ser_hex[0] * 16 + ser_hex[1];
+                int h = ser_hex[2] * 16 + ser_hex[3];
+                if (w > 0 && h > 0 && w <= 192 && h <= 128) {
+                    ser_rem = w * h * 3;
+                    ser_stage = 3;
+                } else {
+                    ser_stage = 0;
+                }
+            }
+        } else {
+            if (--ser_rem <= 0)
+                ser_stage = 0;
+        }
+        if (on >= sizeof out - 1) {
+            serial_write_len(out, on);
+            on = 0;
+        }
+    }
+    if (on > 0)
+        serial_write_len(out, on);
+}
+
 static void console_write(int fd, const void *buf, uint64_t len)
 {
-    serial_write_len((const char *)buf, (size_t)len);
+    serial_filtered((const char *)buf, (size_t)len);
     if (console_sink != NULL) {
         /* The descriptor travels with the bytes since v0.1.64: fd 1 and fd 2
          * are two streams now, and only the sink can decide where each one

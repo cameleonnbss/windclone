@@ -42,6 +42,8 @@
 #include "rtc.h"
 #include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
 #include "log.h"      /* unknown syscalls land in the error journal */
+#include "desktop.h"  /* spawn_win opens a window for the child */
+#include "timer.h"    /* ticks() for the video player's clock */
 
 extern void syscall_stub(void);
 
@@ -330,7 +332,8 @@ static int64_t sys_getdirent(uint64_t index, uint64_t up)
 static char spawn_argbuf[USER_ARG_MAX][USER_PATH_MAX];
 static const char *spawn_argv[USER_ARG_MAX];
 
-static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
+static int64_t sys_spawn_common(uint64_t upath, uint64_t argc, uint64_t uargv,
+                                int want_window)
 {
     char path[USER_PATH_MAX];
 
@@ -348,35 +351,58 @@ static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
     if (argc > USER_ARG_MAX)
         return WC_EINVAL;
     int n = (int)argc;
+    int pid;
     if (n <= 0) {
-        int solo = proc_spawn_path(path);
-        return solo < 0 ? WC_ENOENT : (int64_t)solo;
-    }
-    if (!user_ptr_ok(uargv, (uint64_t)n * 8, 0))
-        return WC_EFAULT;
-
-    for (int a = 0; a < n; a++) {
-        uint64_t ua = *(const uint64_t *)(uintptr_t)(uargv + (uint64_t)a * 8);
-        if (!user_ptr_ok(ua, 1, 0))
+        pid = proc_spawn_path(path);
+    } else {
+        if (!user_ptr_ok(uargv, (uint64_t)n * 8, 0))
             return WC_EFAULT;
-        size_t j = 0;
-        int done = 0;
-        for (; j + 1 < USER_PATH_MAX; j++) {
-            if (!user_ptr_ok(ua + j, 1, 0))
-                break;
-            spawn_argbuf[a][j] = *(const char *)(uintptr_t)(ua + j);
-            if (spawn_argbuf[a][j] == '\0') {
-                done = 1;
-                break;
-            }
-        }
-        if (!done)
-            return WC_EINVAL;      /* unterminated or over-long argument */
-        spawn_argv[a] = spawn_argbuf[a];
-    }
 
-    int pid = proc_create(path, n, spawn_argv, 0);
-    return pid < 0 ? WC_ENOENT : (int64_t)pid;
+        for (int a = 0; a < n; a++) {
+            uint64_t ua = *(const uint64_t *)(uintptr_t)(uargv + (uint64_t)a * 8);
+            if (!user_ptr_ok(ua, 1, 0))
+                return WC_EFAULT;
+            size_t j = 0;
+            int done = 0;
+            for (; j + 1 < USER_PATH_MAX; j++) {
+                if (!user_ptr_ok(ua + j, 1, 0))
+                    break;
+                spawn_argbuf[a][j] = *(const char *)(uintptr_t)(ua + j);
+                if (spawn_argbuf[a][j] == '\0') {
+                    done = 1;
+                    break;
+                }
+            }
+            if (!done)
+                return WC_EINVAL;      /* unterminated or over-long argument */
+            spawn_argv[a] = spawn_argbuf[a];
+        }
+        pid = proc_create(path, n, spawn_argv, 0);
+    }
+    if (pid < 0)
+        return WC_ENOENT;
+
+    if (want_window) {
+        const char *base = path;
+        for (const char *q = path; *q; q++)
+            if (*q == '/')
+                base = q + 1;
+        int slot = shell_program_open(base, pid);
+        if (slot >= 0) {
+            wm_open_program(slot, pid);
+            serial_write("wm: program window opened '");
+            serial_write(base);
+            serial_write("' pid ");
+            serial_write_dec((uint64_t)pid);
+            serial_write("\n");
+        }
+    }
+    return (int64_t)pid;
+}
+
+static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
+{
+    return sys_spawn_common(upath, argc, uargv, 0);
 }
 
 void syscall_handler(struct syscall_frame *f)
@@ -519,6 +545,27 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)tocopy;
         break;
     }
+
+    case SYS_READ_NB:
+        if (f->rdi == 0) {
+            uint64_t rn = f->rdx > USER_BUF_MAX ? USER_BUF_MAX : f->rdx;
+            if (!user_ptr_ok(f->rsi, rn, 1)) {
+                f->rax = (uint64_t)WC_EFAULT;
+                break;
+            }
+            proc_input_nonblock(f, f->rsi, rn);
+        } else {
+            f->rax = (uint64_t)sys_read(f->rdi, f->rsi, f->rdx);
+        }
+        break;
+
+    case SYS_TICKS:
+        f->rax = (uint64_t)timer_ticks();
+        break;
+
+    case SYS_SPAWN_WIN:
+        f->rax = (uint64_t)sys_spawn_common(f->rdi, f->rsi, f->rdx, 1);
+        break;
 
     case SYS_STDIN:
         /* "Is my stdin a stream that ends?" — asked before a program decides

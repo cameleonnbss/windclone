@@ -996,6 +996,22 @@ void proc_input_read(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
     /* the switch never returns to this frame */
 }
 
+void proc_input_nonblock(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
+{
+    if (current < 0) {
+        f->rax = (uint64_t)WC_ENOSYS;
+        return;
+    }
+    if (ubuf == 0 || len == 0) {
+        f->rax = 0;
+        return;
+    }
+    struct proc *p = &table[current];
+    int n = keyboard_pop(p->pid, (void *)(uintptr_t)ubuf,
+                         (int)(len > 4096ULL ? 4096ULL : len));
+    f->rax = n > 0 ? (uint64_t)n : 0;
+}
+
 /* A keystroke landed in `pid`'s ring: it has something to read now, so it is
  * runnable again. Only a process asleep *on input* is touched here — a parent
  * asleep in wait() must not be woken by typing, or it would come back believing

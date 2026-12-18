@@ -670,9 +670,19 @@ void kmain(void)
              * decides, which is what takes the keys away from a program the user
              * clicked past. Either way the routed pid must be the claiming pid. */
             int target = gfx_up ? desktop_key_pid() : keyboard_owner();
-            if (target > 0 && target == keyboard_owner() && keyboard_push(ch)) {
-                proc_input_wake(target);
-                continue;
+            if (target > 0) {
+                /* The focused window's program gets the keys. When focus moves
+                 * between two live programs, follow it instead of dropping the
+                 * keystroke: a polling reader (vidplay's read_nb) never calls
+                 * read(0) to claim the keyboard, so the desktop focus is the
+                 * honest owner. The previous reader stays blocked and wakes on
+                 * its next key when focus returns to it. */
+                if (keyboard_owner() != target)
+                    keyboard_own(target);
+                if (keyboard_push(ch)) {
+                    proc_input_wake(target);
+                    continue;
+                }
             }
             shell_key(ch);
             redraw = 1;

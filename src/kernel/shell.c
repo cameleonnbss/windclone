@@ -83,8 +83,8 @@ static int  ps_mode;
  * 256 KiB image, and the pixel bytes are read straight off the write the way the
  * text path already reads its glyphs — same context, same user pages. */
 #define RASTER_ESC    0x1E
-#define RASTER_MAX_W  128
-#define RASTER_MAX_H  80
+#define RASTER_MAX_W  192
+#define RASTER_MAX_H  128
 
 /* One row of the grid, and the colour each of its cells was painted in. The
  * attribute is a palette index and not an RGB: 17x62 cells per window, six
@@ -115,6 +115,9 @@ struct surface {
      * whole feature costs a pointer and four ints until a program asks for it.
      * `raster` points at a kmalloc'd w*h array of 0xRRGGBB pixels. */
     uint32_t *raster;
+    uint32_t *rincoming;                 /* frame being received, swapped in
+                                          * only when whole: no tearing         */
+    int      rinc_w, rinc_h;
     int      rw, rh;                     /* picture dimensions, in pixels      */
     int      rcnt;                       /* pixels stored so far               */
     int      rwant;                      /* w*h: the record is done at rcnt     */
@@ -197,6 +200,11 @@ static void surf_clear(struct surface *s)
         kfree(s->raster);
         s->raster = NULL;
     }
+    if (s->rincoming != NULL) {
+        kfree(s->rincoming);
+        s->rincoming = NULL;
+    }
+    s->rinc_w = s->rinc_h = 0;
     s->rw = s->rh = s->rcnt = s->rwant = 0;
     s->rstage = s->rhn = s->rpixn = 0;
     s->saw_image = 0;
@@ -317,16 +325,50 @@ static void surf_put_exit(struct surface *s, int code)
  * it as six glyphs of two inks, and it is exactly what the row means. The cell
  * columns map to pixels through GLYPH_W because the font is a fixed 5+1 grid —
  * the same reason a terminal can put the caret at a character. */
-static void surf_draw(const struct surface *s, int x, int y)
+static void surf_draw(const struct surface *s, int x, int y,
+                      int width, int height)
 {
-    /* A completed picture goes up first, as a plain copy of the kernel's RGB
-     * buffer into the window body; any text the program wrote lands under it.
-     * Only a *whole* record blits — a half-received one is left as text so a
-     * torn frame never shows a band of garbage. */
+    /* A completed picture goes up first, scaled to the window body and keeping
+     * its aspect ratio; any text the program wrote lands under it. Only a
+     * *whole* record blits — a half-received one leaves the previous complete
+     * frame on screen, so a video never tears or flickers. */
     int yoff = 0;
-    if (s->raster != NULL && s->rw > 0 && s->rh > 0 && s->rcnt >= s->rwant) {
-        gfx_blit_surface(s->raster, x, y, s->rw, s->rh, s->rw);
-        yoff = s->rh + 4;
+    int last_row = -1;
+    for (int r = 0; r < SHELL_ROWS; r++)
+        if (s->rows[r][0] != '\0')
+            last_row = r;
+    int text_h = (last_row + 1) * LINE_H + 4;
+    if (s->raster != NULL && s->rw > 0 && s->rh > 0) {
+        int avail_w = width > 0 ? width : s->rw;
+        int avail_h = height > 0 ? height - text_h : s->rh;
+        if (avail_h < 8)
+            avail_h = s->rh;
+        int sx = avail_w / s->rw;
+        int sy = avail_h / s->rh;
+        int scale = sx < sy ? sx : sy;
+        if (scale < 1)
+            scale = 1;
+        if (scale > 8)
+            scale = 8;
+        int dw = s->rw * scale, dh = s->rh * scale;
+        if (dw > avail_w) {
+            scale = avail_w / s->rw;
+            if (scale < 1) scale = 1;
+            dw = s->rw * scale;
+            dh = s->rh * scale;
+        }
+        if (dh > avail_h && avail_h >= s->rh) {
+            scale = avail_h / s->rh;
+            if (scale < 1) scale = 1;
+            dw = s->rw * scale;
+            dh = s->rh * scale;
+        }
+        int dx = x + (avail_w - dw) / 2;
+        if (scale == 1)
+            gfx_blit_surface(s->raster, dx, y, s->rw, s->rh, s->rw);
+        else
+            gfx_blit_surface_scaled(s->raster, s->rw, s->rh, dx, y, dw, dh);
+        yoff = dh + 4;
     }
 
     for (int r = 0; r < SHELL_ROWS; r++) {
@@ -1308,10 +1350,18 @@ static int raster_feed(struct surface *s, char c)
         s->rpix[s->rpixn++] = (uint8_t)c;
         if (s->rpixn == 3) {
             s->rpixn = 0;
-            if (s->raster != NULL && s->rcnt < s->rwant)
-                s->raster[s->rcnt++] =
+            if (s->rincoming != NULL && s->rcnt < s->rwant)
+                s->rincoming[s->rcnt++] =
                     gfx_rgb(s->rpix[0], s->rpix[1], s->rpix[2]);
             if (s->rcnt >= s->rwant) {
+                if (s->rincoming != NULL) {
+                    if (s->raster != NULL)
+                        kfree(s->raster);
+                    s->raster = s->rincoming;
+                    s->rincoming = NULL;
+                    s->rw = s->rinc_w;
+                    s->rh = s->rinc_h;
+                }
                 s->rstage = 0;
                 s->saw_image = 1;
                 s->dirty = 1;
@@ -1340,9 +1390,13 @@ static int raster_feed(struct surface *s, char c)
                 s->rstage = 0;             /* no room: the picture just doesn't come */
                 return 1;
             }
-            s->raster = buf;
-            s->rw = w;
-            s->rh = h;
+            if (s->rincoming != NULL) {
+                kfree(s->rincoming);
+                s->rincoming = NULL;
+            }
+            s->rincoming = buf;
+            s->rinc_w = w;
+            s->rinc_h = h;
             s->rcnt = 0;
             s->rwant = w * h;
             s->rpixn = 0;
@@ -1749,12 +1803,11 @@ void shell_program_clear_dirty_all(void)
         prog[i].s.dirty = 0;
 }
 
-void shell_program_draw(int slot, int x, int y, int width)
+void shell_program_draw(int slot, int x, int y, int width, int height)
 {
-    (void)width;
     if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used)
         return;
-    surf_draw(&prog[slot].s, x, y);
+    surf_draw(&prog[slot].s, x, y, width, height);
 }
 
 /* The user closed the window. Free the slot so its six- window pool has room
@@ -8018,7 +8071,7 @@ void shell_draw(int x, int y, int width)
 {
     (void)width;
 
-    surf_draw(&term, x, y);
+    surf_draw(&term, x, y, width, SHELL_ROWS * LINE_H + 4);
 
     /* Prompt + the line being typed, with a block cursor. Only the terminal
      * has these; a program's window is pure scrollback (shell_program_draw). */

@@ -20,18 +20,23 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "jpeg.h"
 
-#define BR_PAGE_MAX    4096
+#define BR_PAGE_MAX    40960
 #define BR_LINE_MAX    160
 #define BR_COLS        60
 #define BR_ROWS        17
 #define BR_BODY        10
-#define BR_URL_MAX     96
-#define BR_TITLE_MAX   48
-#define BR_LINK_MAX    12
+#define BR_URL_MAX     128
+#define BR_TITLE_MAX   80
+#define BR_LINK_MAX    9
 #define BR_HIST_MAX    12
 #define BR_FRAME_MAX   6000
 #define BR_CSS_MAX     16
+#define BR_LAST_MAX    12288
+#define BR_FAV_MAX     8
+#define BR_IMG_FILE_MAX 24576
+#define BR_FAV_PATH    "/tmp/favorites.txt"
 
 #define INK_TEXT       1
 #define INK_LINK       2
@@ -76,10 +81,34 @@ static char field_name[BR_FIELD_MAX][24];
 static char field_val[BR_FIELD_MAX][BR_FIELD_VAL];
 static int field_n = 0;
 static int field_focus = 0;
-static char last_html[8192];
+static int field_active = 0;
+static int fetched_is_page = 0;
+static char last_html[BR_LAST_MAX + 1];
+static unsigned last_html_len;
+static int last_html_trunc;
 
 static char hist[BR_HIST_MAX][BR_URL_MAX];
 static int hist_n, hist_pos;
+
+/* Favorites, links found in the current document, and the optional picture
+ * shown by the image mode. */
+static char favs[BR_FAV_MAX][BR_URL_MAX];
+static int fav_n;
+static char first_img_url[BR_URL_MAX];
+static char video_url[BR_URL_MAX];
+static char form_action[BR_URL_MAX];
+static char meta_desc[300];
+static char og_title[BR_TITLE_MAX];
+static char htmlbuf[4096];
+static unsigned char img_file[BR_IMG_FILE_MAX];
+static unsigned char img_rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
+static int img_w, img_h, img_loaded, img_mode;
+static char img_src[BR_URL_MAX];
+static int img_count;
+
+/* Navigation target prepared by fetch_url() for load_fetched(). */
+static char nav_url[BR_URL_MAX];
+static int nav_push, nav_secure, nav_has_url, nav_youtube;
 
 static struct br_line lines[BR_LINE_MAX];
 static int nlines;
@@ -153,9 +182,10 @@ static int is_space(char c)
 
 static void say_url(const char *prefix_s, const char *url)
 {
-    char line[80];
-    unsigned n = wc_app_str(line, 0, prefix_s);
-    n = wc_app_str(line, n, url);
+    char line[200];
+    unsigned n = 0;
+    while (*prefix_s && n < 170) line[n++] = *prefix_s++;
+    while (*url && n < 190) line[n++] = *url++;
     line[n] = '\n';
     wc_write(STDOUT_FILENO, line, n + 1);
 }
@@ -740,40 +770,126 @@ static int tag_is(const char *name, const char *want)
     return seq_ci(name, want);
 }
 
+/* Absolute origin (scheme://host[:port]) of the current page, without its
+ * path. Rooted links and relative links are resolved against it, including
+ * real external sites reached over HTTPS. */
+static int origin_len(const char *u)
+{
+    int i = 0;
+    while (u[i] && u[i] != ':')
+        i++;
+    if (u[i] == ':' && u[i + 1] == '/' && u[i + 2] == '/')
+        i += 3;
+    else
+        return 0;
+    while (u[i] && u[i] != '/' && u[i] != '?' && u[i] != '#')
+        i++;
+    return i;
+}
+
 static void resolve_link(const char *href, char *out)
 {
+    if (href[0] == '\0') {
+        scopy(out, BR_URL_MAX, current_url);
+        return;
+    }
     if (starts(href, "http://") || starts(href, "https://")) {
         scopy(out, BR_URL_MAX, href);
         return;
     }
-    if (href[0] == '/') {
+    if (href[0] == '#') {
+        scopy(out, BR_URL_MAX, current_url);
+        return;
+    }
+    const char *base = current_url[0] ? current_url :
+        (current_secure ? "https://10.0.2.2:8443/" : "http://10.0.2.2:8080/");
+    int ol = origin_len(base);
+    if (ol == 0) {
         scopy(out, BR_URL_MAX, current_secure ? "https://10.0.2.2:8443" :
-                                               "http://10.0.2.2:8080");
+                                                "http://10.0.2.2:8080");
         int n = slen(out);
         int i = 0;
-        while (href[i] != '\0' && n < BR_URL_MAX - 1)
-            out[n++] = href[i++];
+        while (href[i] && n < BR_URL_MAX - 1) out[n++] = href[i++];
+        out[n] = '\0';
+        return;
+    }
+    if (href[0] == '/' && href[1] == '/') {
+        int n = 0;
+        for (int i = 0; i < ol && base[i] != ':' && n < BR_URL_MAX - 1; i++)
+            out[n++] = base[i];
+        for (int i = 0; href[i] && n < BR_URL_MAX - 1; i++)
+            out[n++] = href[i];
+        out[n] = '\0';
+        return;
+    }
+    if (href[0] == '/') {
+        int n = ol;
+        if (n > BR_URL_MAX - 1) n = BR_URL_MAX - 1;
+        for (int i = 0; i < n; i++) out[i] = base[i];
+        int i = 0;
+        while (href[i] && n < BR_URL_MAX - 1) out[n++] = href[i++];
         out[n] = '\0';
         return;
     }
     /* Relative to the current page's directory. */
-    const char *base = current_url;
     int cut = slen(base);
-    while (cut > 0 && base[cut - 1] != '/') cut--;
-    if (cut == 0) {
-        scopy(out, BR_URL_MAX, current_secure ? "https://10.0.2.2:8443/" :
-                                               "http://10.0.2.2:8080/");
-        cut = slen(out);
-    } else {
-        for (int i = 0; i < cut && i < BR_URL_MAX - 1; i++)
-            out[i] = base[i];
-        out[cut] = '\0';
-        cut = slen(out);
+    while (cut > ol && base[cut - 1] != '/') cut--;
+    if (cut <= ol) {
+        cut = ol;
+        if (cut < BR_URL_MAX - 1) out[cut++] = '/';
     }
+    if (cut > BR_URL_MAX - 1) cut = BR_URL_MAX - 1;
+    for (int i = 0; i < cut; i++) out[i] = base[i];
     int i = 0;
-    while (href[i] != '\0' && cut < BR_URL_MAX - 1)
-        out[cut++] = href[i++];
+    while (href[i] && cut < BR_URL_MAX - 1) out[cut++] = href[i++];
     out[cut] = '\0';
+}
+
+static int has_video_ext(const char *u)
+{
+    int n = slen(u);
+    const char *exts[4] = {".mp4", ".mjpeg", ".mjpg", ".avi"};
+    for (int k = 0; k < 4; k++) {
+        int el = slen(exts[k]);
+        if (n >= el) {
+            int ok = 1;
+            for (int i = 0; i < el; i++) {
+                char a = u[n - el + i], b = exts[k][i];
+                if (a >= 'A' && a <= 'Z') a += 32;
+                if (a != b) { ok = 0; break; }
+            }
+            if (ok) return 1;
+        }
+    }
+    return 0;
+}
+
+static int has_image_ext(const char *u)
+{
+    int n = slen(u);
+    if (n < 4) return 0;
+    const char *e = u + n - 4;
+    return (e[0] == '.' && (e[1] | 32) == 'j' && (e[2] | 32) == 'p' && (e[3] | 32) == 'g') ||
+           (e[0] == '.' && (e[1] | 32) == 'j' && (e[2] | 32) == 'p' && (e[3] | 32) == 'e');
+}
+
+static int has_download_ext(const char *u)
+{
+    int n = slen(u);
+    const char *exts[7] = {".mp4", ".mjpeg", ".mjpg", ".avi", ".zip", ".bin", ".jpg"};
+    for (int k = 0; k < 7; k++) {
+        int el = slen(exts[k]);
+        if (n >= el) {
+            int ok = 1;
+            for (int i = 0; i < el; i++) {
+                char a = u[n - el + i], b = exts[k][i];
+                if (a >= 'A' && a <= 'Z') a += 32;
+                if (a != b) { ok = 0; break; }
+            }
+            if (ok) return 1;
+        }
+    }
+    return 0;
 }
 
 static int type_is(const char *t, const char *w)
@@ -841,18 +957,24 @@ static void open_tag(const char *name, const char *body)
 {
     char cls[24] = "", id[24] = "", href[BR_URL_MAX] = "";
     char inline_style[120] = "", alt[40] = "";
+    char src[BR_URL_MAX] = "";
+    char resolved[BR_URL_MAX];
     attr(body, "class", cls, sizeof cls);
     attr(body, "id", id, sizeof id);
     attr(body, "href", href, sizeof href);
     attr(body, "style", inline_style, sizeof inline_style);
     attr(body, "alt", alt, sizeof alt);
-
+    attr(body, "src", src, sizeof src);
+    resolved[0] = '\0';
+    if (src[0] != '\0')
+        resolve_link(src, resolved);
     int ink = INK_TEXT, align = 0, margin = 1, bold = 0;
     style_apply(name, cls, id, inline_style, &ink, &align, &margin, &bold);
     cur_align = align;
     cur_ink_col = ink;
 
-    if (tag_is(name, "h1") || tag_is(name, "h2") || tag_is(name, "h3")) {
+    if (tag_is(name, "h1") || tag_is(name, "h2") || tag_is(name, "h3") ||
+        tag_is(name, "h4") || tag_is(name, "h5") || tag_is(name, "h6")) {
         flush();
         blank();
         heading = tag_is(name, "h1") ? 3 : 2;
@@ -861,7 +983,9 @@ static void open_tag(const char *name, const char *body)
         prefix_n = 0;
     } else if (tag_is(name, "p") || tag_is(name, "div") ||
                tag_is(name, "section") || tag_is(name, "article") ||
-               tag_is(name, "header") || tag_is(name, "main")) {
+               tag_is(name, "header") || tag_is(name, "main") ||
+               tag_is(name, "nav") || tag_is(name, "footer") ||
+               tag_is(name, "aside")) {
         flush();
         if (margin) blank();
         cur_ink_col = ink;
@@ -899,14 +1023,19 @@ static void open_tag(const char *name, const char *body)
         blank();
         in_pre = 1;
     } else if (tag_is(name, "a")) {
-        if (href[0] != '\0' && link_n < BR_LINK_MAX) {
-            resolve_link(href, links[link_n]);
-            add_char('[', INK_LINK);
-            if (link_n + 1 >= 10) add_char('1', INK_LINK);
-            add_char((char)('0' + ((link_n + 1) % 10)), INK_LINK);
-            add_char(']', INK_LINK);
-            add_char(' ', INK_LINK);
-            link_n++;
+        if (href[0] != '\0') {
+            char target[BR_URL_MAX];
+            resolve_link(href, target);
+            if (video_url[0] == '\0' && has_video_ext(target))
+                scopy(video_url, sizeof video_url, target);
+            if (link_n < BR_LINK_MAX) {
+                scopy(links[link_n], BR_URL_MAX, target);
+                add_char('[', INK_LINK);
+                add_char((char)('0' + (link_n + 1)), INK_LINK);
+                add_char(']', INK_LINK);
+                add_char(' ', INK_LINK);
+                link_n++;
+            }
         }
         cur_ink_col = INK_LINK;
     } else if (tag_is(name, "strong") || tag_is(name, "b")) {
@@ -917,20 +1046,56 @@ static void open_tag(const char *name, const char *body)
     } else if (tag_is(name, "code") || tag_is(name, "kbd")) {
         cur_ink_col = INK_WARN;
     } else if (tag_is(name, "img")) {
+        img_count++;
+        if (resolved[0] != '\0' && first_img_url[0] == '\0')
+            scopy(first_img_url, sizeof first_img_url, resolved);
         add_char('[', INK_DIM);
-        add_text(alt[0] != '\0' ? alt : "image");
+        add_text(alt[0] != '\0' ? alt : "IMAGE");
         add_char(']', INK_DIM);
         add_char(' ', INK_DIM);
     } else if (tag_is(name, "video")) {
+        if (resolved[0] != '\0' && video_url[0] == '\0')
+            scopy(video_url, sizeof video_url, resolved);
         add_char('[', INK_LINK);
         add_text("VIDEO");
         add_char(']', INK_LINK);
         add_char(' ', INK_LINK);
+    } else if (tag_is(name, "source")) {
+        if (resolved[0] != '\0' && video_url[0] == '\0' && has_video_ext(resolved))
+            scopy(video_url, sizeof video_url, resolved);
+    } else if (tag_is(name, "meta")) {
+        char prop[32] = "", content[300] = "";
+        attr(body, "property", prop, sizeof prop);
+        if (prop[0] == '\0')
+            attr(body, "name", prop, sizeof prop);
+        attr(body, "content", content, sizeof content);
+        if (content[0] != '\0') {
+            if ((seq_ci(prop, "description") || seq_ci(prop, "og:description"))
+                && meta_desc[0] == '\0')
+                scopy(meta_desc, sizeof meta_desc, content);
+            else if (seq_ci(prop, "og:title") && og_title[0] == '\0')
+                scopy(og_title, sizeof og_title, content);
+            else if (seq_ci(prop, "og:image") && first_img_url[0] == '\0'
+                     && has_image_ext(content)) {
+                resolve_link(content, resolved);
+                scopy(first_img_url, sizeof first_img_url, resolved);
+            }
+        }
+    } else if (tag_is(name, "form")) {
+        char action[BR_URL_MAX] = "";
+        attr(body, "action", action, sizeof action);
+        if (action[0] != '\0')
+            resolve_link(action, form_action);
+        else
+            scopy(form_action, sizeof form_action, current_url);
     } else if (tag_is(name, "input")) {
-        char type[16] = "text", iname[24] = "";
+        char type[16] = "text", iname[24] = "", ph[40] = "";
         attr(body, "type", type, sizeof type);
         attr(body, "name", iname, sizeof iname);
-        if (type_is(type, "submit") || type_is(type, "button")) {
+        attr(body, "placeholder", ph, sizeof ph);
+        if (type_is(type, "hidden")) {
+            /* hidden inputs carry state, not UI */
+        } else if (type_is(type, "submit") || type_is(type, "button")) {
             add_char('[', INK_LINK);
             add_text("Submit");
             add_char(']', INK_LINK);
@@ -950,6 +1115,10 @@ static void open_tag(const char *name, const char *body)
                     int k = 0;
                     while (field_val[fi][k] && k < 12) { add_char(field_val[fi][k], INK_TEXT); k++; }
                     while (k < 12) { add_char(' ', INK_DIM); k++; }
+                } else if (ph[0] != '\0') {
+                    int k = 0;
+                    while (ph[k] && k < 12) { add_char(ph[k], INK_DIM); k++; }
+                    while (k < 12) { add_char('_', INK_DIM); k++; }
                 } else {
                     for (int i = 0; i < 12; i++) add_char('_', INK_DIM);
                 }
@@ -965,7 +1134,11 @@ static void open_tag(const char *name, const char *body)
         add_char(' ', INK_LINK);
     } else if (tag_is(name, "table")) {
         flush();
+        blank();
         in_table = 1;
+    } else if (tag_is(name, "caption")) {
+        flush();
+        cur_ink_col = INK_WARN;
     } else if (tag_is(name, "tr")) {
         flush();
         table_cell = 0;
@@ -986,7 +1159,8 @@ static void open_tag(const char *name, const char *body)
 
 static void close_tag(const char *name)
 {
-    if (tag_is(name, "h1") || tag_is(name, "h2") || tag_is(name, "h3")) {
+    if (tag_is(name, "h1") || tag_is(name, "h2") || tag_is(name, "h3") ||
+        tag_is(name, "h4") || tag_is(name, "h5") || tag_is(name, "h6")) {
         flush();
         if (heading == 3)
             for (int i = 0; i < BR_COLS; i++) add_char('=', INK_DIM);
@@ -997,6 +1171,8 @@ static void close_tag(const char *name)
         heading = 0;
         cur_ink_col = INK_TEXT;
     } else if (tag_is(name, "p") || tag_is(name, "div") ||
+               tag_is(name, "nav") || tag_is(name, "footer") ||
+               tag_is(name, "aside") || tag_is(name, "caption") ||
                tag_is(name, "blockquote") || tag_is(name, "pre") ||
                tag_is(name, "ul") || tag_is(name, "ol") ||
                tag_is(name, "table") || tag_is(name, "tr")) {
@@ -1019,6 +1195,8 @@ static void close_tag(const char *name)
         cur_ink_col = INK_TEXT;
     } else if (tag_is(name, "title")) {
         in_title = 0;
+    } else if (tag_is(name, "caption")) {
+        cur_ink_col = INK_TEXT;
     } else if (tag_is(name, "style")) {
         in_style = 0;
     } else if (tag_is(name, "script")) {
@@ -1033,10 +1211,143 @@ static int html_same(const char *a, const char *b)
     return a[i] == b[i];
 }
 
+/* Extract <title>, <meta name/property=description/og:...> from the start of
+ * a large page. This feeds the reader mode for pages that are too big for the
+ * 40 KiB page buffer (source code hosts, news sites, video sites). */
+static void head_extract(const char *s, const char *end,
+                         char *out_title, int tmax,
+                         char *out_desc, int dmax)
+{
+    const char *p = s;
+    int in_title = 0;
+    while (p < end && *p != '\0') {
+        if (*p != '<') {
+            if (in_title) {
+                int used = 1;
+                unsigned char c = (unsigned char)*p;
+                if (c == '&') c = ent(p, &used);
+                int n = slen(out_title);
+                if (n < tmax - 1 && c >= 32 && c != '\n' && c != '\r')
+                    out_title[n] = (char)c, out_title[n + 1] = '\0';
+                p += used;
+            } else {
+                p++;
+            }
+            continue;
+        }
+        if (p[1] == '!' && p[2] == '-' && p[3] == '-') {
+            const char *e = p + 4;
+            while (e < end && *e && !(e[0] == '-' && e[1] == '-' && e[2] == '>'))
+                e++;
+            p = (e < end && *e) ? e + 3 : end;
+            continue;
+        }
+        char name[20], body[220];
+        int closing = 0;
+        const char *after = p;
+        if (!parse_tag(p, name, sizeof name, body, sizeof body, &closing, &after)) {
+            p++;
+            continue;
+        }
+        if (tag_is(name, "title") && !closing) {
+            in_title = 1;
+        } else if (tag_is(name, "title") && closing) {
+            in_title = 0;
+        } else if (tag_is(name, "meta") && !closing) {
+            char prop[32] = "", content[300] = "";
+            attr(body, "property", prop, sizeof prop);
+            if (prop[0] == '\0') attr(body, "name", prop, sizeof prop);
+            attr(body, "content", content, sizeof content);
+            if (content[0] != '\0') {
+                if ((seq_ci(prop, "description") || seq_ci(prop, "og:description"))
+                    && out_desc[0] == '\0')
+                    scopy(out_desc, dmax, content);
+                else if (seq_ci(prop, "og:title") && out_title[0] == '\0')
+                    scopy(out_title, tmax, content);
+            }
+        } else if (tag_is(name, "script") && !closing) {
+            const char *e = after;
+            while (e < end && *e && !(e[0] == '<' && e[1] == '/' &&
+                                      (e[2] | 32) == 's' && (e[3] | 32) == 'c'))
+                e++;
+            while (e < end && *e && *e != '>') e++;
+            after = (e < end && *e) ? e + 1 : end;
+        }
+        p = after;
+    }
+}
+
+static void reader_link(const char *abs)
+{
+    if (link_n >= BR_LINK_MAX) return;
+    for (int i = 0; i < link_n; i++)
+        if (seq(links[i], abs)) return;
+    scopy(links[link_n], BR_URL_MAX, abs);
+    add_char('[', INK_LINK);
+    add_char((char)('0' + (link_n + 1)), INK_LINK);
+    add_char(']', INK_LINK);
+    add_char(' ', INK_LINK);
+    add_text(abs);
+    flush();
+    link_n++;
+}
+
+static void reader_render(const char *s, unsigned slen_in,
+                          const char *rtitle, const char *rdesc)
+{
+    nlines = 0; last_blank = 0; line_reset();
+    link_n = 0; scroll = 0; tags = 2; heading = 0;
+    cur_ink_col = INK_TEXT;
+    if (rtitle[0]) { heading = 2; add_text(rtitle); flush(); heading = 0;
+                     for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+                     flush(); blank(); }
+    add_text("MODE LECTURE - page volumineuse, resume et liens");
+    flush(); blank();
+    if (rdesc[0]) { add_text(rdesc); flush(); blank(); }
+    /* Collect the anchors without rendering navigation menus and scripts. */
+    const char *p = s;
+    const char *end = s + slen_in;
+    int found = 0;
+    while (p < end && *p) {
+        if (*p != '<') { p++; continue; }
+        char name[20], body[220];
+        int closing = 0;
+        const char *after = p;
+        if (!parse_tag(p, name, sizeof name, body, sizeof body, &closing, &after)) {
+            p++; continue;
+        }
+        if (!closing && tag_is(name, "script")) {
+            const char *e = after;
+            while (e < end && *e && !(e[0] == '<' && e[1] == '/' &&
+                                      (e[2] | 32) == 's' && (e[3] | 32) == 'c')) e++;
+            while (e < end && *e && *e != '>') e++;
+            after = (e < end && *e) ? e + 1 : end;
+        } else if (!closing && tag_is(name, "a")) {
+            char href[BR_URL_MAX] = "", abs[BR_URL_MAX];
+            attr(body, "href", href, sizeof href);
+            if (href[0] && href[0] != '#' && !starts(href, "javascript:")) {
+                resolve_link(href, abs);
+                if (!found) {
+                    add_text("LIENS DE LA PAGE"); flush(); blank(); found = 1;
+                }
+                reader_link(abs);
+            }
+        }
+        p = after;
+        if (p < end && *p) p++;
+    }
+    if (!found) {
+        add_text("Aucun lien exploitable dans les premiers 40 Ko.");
+        flush();
+    }
+    flush();
+    if (nlines == 0) { add_text("(page vide)"); flush(); }
+}
+
 static void render_html(const char *s)
 {
     const char *p = s;
-    page[plen] = '\0';
+    if (s != htmlbuf) page[plen] = '\0';
     nlines = 0;
     last_blank = 0;
     line_reset();
@@ -1045,6 +1356,7 @@ static void render_html(const char *s)
     if (newpage) {
         for (int i = 0; i < BR_FIELD_MAX; i++) field_val[i][0] = '\0';
         field_focus = 0;
+        field_active = 0;
     }
     link_n = 0;
     field_n = 0;
@@ -1054,9 +1366,34 @@ static void render_html(const char *s)
     heading = 0;
     title[0] = '\0';
     tags = 0;
+    first_img_url[0] = '\0';
+    video_url[0] = '\0';
+    form_action[0] = '\0';
+    meta_desc[0] = '\0';
+    og_title[0] = '\0';
+    img_count = 0;
+    unsigned slen_in = (unsigned)slen(s);
+    if (slen_in > 16000) {
+        char ht[BR_TITLE_MAX] = "", hd[300] = "";
+        const char *hend = s + (slen_in > 36000 ? 36000 : slen_in);
+        head_extract(s, hend, ht, sizeof ht, hd, sizeof hd);
+        if (hd[0] || ht[0]) {
+            scopy(title, sizeof title, ht);
+            scopy(meta_desc, sizeof meta_desc, hd);
+            reader_render(s, slen_in, ht, hd);
+            int _ri = 0;
+            while (s[_ri] && _ri < BR_LAST_MAX) { last_html[_ri] = s[_ri]; _ri++; }
+            last_html[_ri] = '\0';
+            last_html_len = (unsigned)_ri;
+            last_html_trunc = slen_in > BR_LAST_MAX;
+            return;
+        }
+    }
     int _li = 0;
-    while (s[_li] != '\0' && _li < 8191) { last_html[_li] = s[_li]; _li++; }
+    while (s[_li] != '\0' && _li < BR_LAST_MAX) { last_html[_li] = s[_li]; _li++; }
     last_html[_li] = '\0';
+    last_html_len = (unsigned)_li;
+    last_html_trunc = slen_in > BR_LAST_MAX;
 
     while (*p != '\0') {
         if (*p != '<') {
@@ -1195,8 +1532,40 @@ static void clip_copy(char *out, int cap, const char *s, int max)
     out[i] = '\0';
 }
 
+static void emit_raster(void);
+
+static void f_num(unsigned v)
+{
+    char d[16];
+    int k = 0;
+    if (v == 0) d[k++] = '0';
+    while (v > 0) { d[k++] = (char)('0' + v % 10); v /= 10; }
+    char o[16];
+    int j = 0;
+    while (k > 0) o[j++] = d[--k];
+    o[j] = '\0';
+    f_add(o);
+}
+
 static void render_screen(void)
 {
+    if (img_mode && img_loaded) {
+        fn = 0;
+        f_ch('\f');
+        f_ink(INK_TAG);
+        f_add("WINDCLONE EDGE  IMAGE");
+        f_ch('\n');
+        f_ink(INK_WARN);
+        f_add("PHOTO ");
+        f_num((unsigned)img_w);
+        f_add("x");
+        f_num((unsigned)img_h);
+        f_add("  I RETOUR  D TELECHARGER");
+        f_ch('\n');
+        wc_write(STDOUT_FILENO, frame, fn);
+        emit_raster();
+        return;
+    }
     int max_scroll = nlines - BR_BODY;
     if (max_scroll < 0) max_scroll = 0;
     if (scroll > max_scroll) scroll = max_scroll;
@@ -1257,7 +1626,7 @@ static void render_screen(void)
     }
 
     f_ink(INK_DIM);
-    f_add("TAB MODE  CTRL+L ADRESSE  R ACTUALISER  1-9 LIEN");
+    f_add("TAB CTRL+L URL R RELOAD I IMG V VIDEO D DL F FAV 1-9");
     f_ch('\n');
     f_ink(current_secure ? INK_LINK : INK_DIM);
     char s[64];
@@ -1334,9 +1703,428 @@ static void log_read(void)
     wc_write(STDOUT_FILENO, line, n + 1);
 }
 
+/* --- network helpers, pictures, downloads, favorites ----------------- */
+
+static int wait_net_idle(unsigned max)
+{
+    unsigned spins = 0;
+    while (wc_net_busy() && spins < max) {
+        wc_sched_yield();
+        spins++;
+    }
+    return wc_net_busy() ? 0 : 1;
+}
+
+/* One synchronous fetch; 0 on success, -1 if refused, -2 on timeout. */
+static int fetch_sync(const char *url)
+{
+    if (!wait_net_idle(200000))
+        return -1;
+    int secure = starts(url, "https://");
+    long r = wc_fetch(url, secure);
+    if (r < 0)
+        return -1;
+    if (!wait_net_idle(4000000))
+        return -2;
+    return 0;
+}
+
+static unsigned long read_net_into(unsigned char *buf, unsigned long cap)
+{
+    long fd = wc_open("/net/fetched");
+    if (fd < 0)
+        return 0;
+    unsigned long n = 0;
+    while (n < cap) {
+        long got = wc_read(fd, buf + n, cap - n);
+        if (got <= 0)
+            break;
+        n += (unsigned long)got;
+    }
+    wc_close(fd);
+    return n;
+}
+
+/* Read a JSON string field such as "title" or "author_name". */
+static int json_str(const char *j, const char *key, char *out, int cap)
+{
+    char pat[32];
+    int pl = 0;
+    pat[pl++] = '"';
+    for (int i = 0; key[i] && pl < 29; i++) pat[pl++] = key[i];
+    pat[pl++] = '"'; pat[pl] = '\0';
+    const char *p = j;
+    int found = 0;
+    while (*p) {
+        if (*p == pat[0]) {
+            int k = 0;
+            while (pat[k] && p[k] == pat[k]) k++;
+            if (pat[k] == '\0') { found = 1; break; }
+        }
+        p++;
+    }
+    if (!found) return 0;
+    p += pl;
+    while (*p && *p != ':') p++;
+    if (*p != ':') return 0;
+    p++;
+    while (*p && *p != '"') p++;
+    if (*p != '"') return 0;
+    p++;
+    int n = 0;
+    while (*p && *p != '"' && n < cap - 1) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            if (*p == 'n' || *p == 'r' || *p == 't') out[n++] = ' ';
+            else if (*p == 'u') {
+                p++;
+                for (int k = 0; k < 3 && p[k]; k++) if (p[k + 1]) p++;
+                out[n++] = '?';
+            } else out[n++] = *p;
+            p++;
+        } else {
+            char c = *p++;
+            if (c >= 32) out[n++] = c;
+        }
+    }
+    out[n] = '\0';
+    return n;
+}
+
+static unsigned h_app(char *out, unsigned n, const char *s, unsigned cap)
+{
+    while (*s && n + 1 < cap) out[n++] = *s++;
+    out[n] = '\0';
+    return n;
+}
+
+static unsigned h_app_esc(char *out, unsigned n, const char *s, unsigned cap)
+{
+    while (*s && n + 8 < cap) {
+        if (*s == '&') n = h_app(out, n, "&amp;", cap);
+        else if (*s == '<') n = h_app(out, n, "&lt;", cap);
+        else if (*s == '>') n = h_app(out, n, "&gt;", cap);
+        else if (*s == '"') n = h_app(out, n, "&quot;", cap);
+        else out[n++] = *s;
+        s++;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+/* Build a readable page from YouTube's oEmbed JSON (HTTPS, one small request). */
+static void build_youtube_html(const char *json, const char *vid)
+{
+    char t[120] = "", a[80] = "";
+    json_str(json, "title", t, sizeof t);
+    json_str(json, "author_name", a, sizeof a);
+    if (t[0] == '\0') scopy(t, sizeof t, "Video YouTube");
+    unsigned n = 0;
+    n = h_app(htmlbuf, n, "<html><head><title>", sizeof htmlbuf);
+    n = h_app_esc(htmlbuf, n, t, sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "</title></head><body><h1>YouTube</h1><h2>", sizeof htmlbuf);
+    n = h_app_esc(htmlbuf, n, t, sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "</h2><p>Chaine: ", sizeof htmlbuf);
+    n = h_app_esc(htmlbuf, n, a, sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "</p><p>Video ID: ", sizeof htmlbuf);
+    n = h_app_esc(htmlbuf, n, vid, sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "</p><hr><p>Titre et auteur lus par oEmbed HTTPS.</p><p>Le lecteur YouTube demande JavaScript et un flux separe; WindClone affiche la fiche reelle de la video.</p></body></html>", sizeof htmlbuf);
+    (void)n;
+}
+
+static const char *hexdig(unsigned v)
+{
+    static const char d[] = "0123456789abcdef";
+    return &d[v & 0xF];
+}
+
+static void emit_raster(void)
+{
+    char hdr[6];
+    hdr[0] = 0x1E;
+    hdr[1] = 'R';
+    hdr[2] = *hexdig((unsigned)img_w >> 4);
+    hdr[3] = *hexdig((unsigned)img_w);
+    hdr[4] = *hexdig((unsigned)img_h >> 4);
+    hdr[5] = *hexdig((unsigned)img_h);
+    wc_write(STDOUT_FILENO, hdr, sizeof hdr);
+    unsigned long total = (unsigned long)img_w * (unsigned long)img_h * 3UL;
+    const char *p = (const char *)img_rgb;
+    while (total > 0) {
+        unsigned long part = total > 4095 ? 4095 : total;
+        long got = wc_write(STDOUT_FILENO, p, part);
+        if (got <= 0) break;
+        p += got;
+        total -= (unsigned long)got;
+    }
+}
+
+static void log_image(void)
+{
+    char line[100];
+    unsigned n = 0;
+    n = app(line, n, "browser: image ", sizeof line);
+    n = app_dec(line, n, (unsigned long)img_w, sizeof line);
+    n = app(line, n, "x", sizeof line);
+    n = app_dec(line, n, (unsigned long)img_h, sizeof line);
+    n = app(line, n, " decoded", sizeof line);
+    line[n] = '\n';
+    wc_write(STDOUT_FILENO, line, n + 1);
+}
+
+static void image_toggle(void)
+{
+    if (img_mode && img_loaded) {
+        img_mode = 0;
+        scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
+        render_screen();
+        return;
+    }
+    if (first_img_url[0] == '\0') {
+        scopy(status, sizeof status, "AUCUNE IMAGE DANS LA PAGE");
+        render_screen();
+        return;
+    }
+    if (img_loaded && seq(img_src, first_img_url)) {
+        img_mode = 1;
+        render_screen();
+        return;
+    }
+    scopy(status, sizeof status, "CHARGEMENT IMAGE...");
+    render_screen();
+    int r = fetch_sync(first_img_url);
+    if (r != 0) {
+        scopy(status, sizeof status, "IMAGE INJOIGNABLE");
+        render_screen();
+        return;
+    }
+    fetched_is_page = 0;
+    unsigned long fl = read_net_into(img_file, sizeof img_file);
+    int w = 0, h = 0;
+    int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)sizeof img_rgb, &w, &h);
+    if (jr != JPEG_OK) {
+        scopy(status, sizeof status, "DECODAGE JPEG IMPOSSIBLE");
+        render_screen();
+        return;
+    }
+    img_w = w; img_h = h; img_loaded = 1; img_mode = 1;
+    scopy(img_src, sizeof img_src, first_img_url);
+    log_image();
+    render_screen();
+}
+
+static void make_dl_name(const char *url, char *out, int cap)
+{
+    int n = 0;
+    const char *p = url;
+    while (*p) p++;
+    while (p > url && p[-1] != '/') p--;
+    const char *q = p;
+    while (*q && *q != '?' && *q != '#' && n < cap - 1) {
+        char c = *q++;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+            c = '_';
+        if (c == '.' && n == 0) continue;
+        out[n++] = c;
+    }
+    if (n == 0) {
+        const char *d = "download.bin";
+        while (*d && n < cap - 1) out[n++] = *d++;
+    }
+    out[n] = '\0';
+}
+
+static unsigned long save_fetched_to_tmp(const char *url)
+{
+    char name[48], path[64];
+    make_dl_name(url, name, sizeof name);
+    unsigned pn = 0;
+    const char *pfx = "/tmp/";
+    while (*pfx) path[pn++] = *pfx++;
+    for (int i = 0; name[i] && pn < sizeof path - 1; i++) path[pn++] = name[i];
+    path[pn] = '\0';
+    long in = wc_open("/net/fetched");
+    if (in < 0) return 0;
+    long out = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (out < 0) { wc_close(in); return 0; }
+    unsigned long total = 0;
+    char buf[1024];
+    for (;;) {
+        long got = wc_read(in, buf, sizeof buf);
+        if (got <= 0) break;
+        long off = 0;
+        while (off < got) {
+            long w = wc_write(out, buf + off, (unsigned long)(got - off));
+            if (w <= 0) break;
+            off += w;
+        }
+        total += (unsigned long)got;
+        if (total > 200000UL) break;
+    }
+    wc_close(in);
+    wc_close(out);
+    char line[100];
+    unsigned n = 0;
+    n = app(line, n, "browser: downloaded ", sizeof line);
+    n = app_dec(line, n, total, sizeof line);
+    n = app(line, n, " bytes to ", sizeof line);
+    n = app(line, n, path, sizeof line);
+    line[n] = '\n';
+    wc_write(STDOUT_FILENO, line, n + 1);
+    scopy(status, sizeof status, "FICHIER ENREGISTRE DANS /TMP");
+    return total;
+}
+
+static void download_current(void)
+{
+    if (current_url[0] == '\0') {
+        scopy(status, sizeof status, "AUCUNE PAGE A TELECHARGER");
+        render_screen();
+        return;
+    }
+    if (!fetched_is_page) {
+        /* An image or another fetch replaced /net/fetched: get the page back. */
+        scopy(status, sizeof status, "TELECHARGEMENT...");
+        render_screen();
+        if (fetch_sync(current_url) != 0) {
+            scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
+            render_screen();
+            return;
+        }
+        fetched_is_page = 1;
+    }
+    save_fetched_to_tmp(current_url);
+    render_screen();
+}
+
+static void download_url(const char *url)
+{
+    scopy(status, sizeof status, "TELECHARGEMENT...");
+    render_screen();
+    int r = fetch_sync(url);
+    if (r != 0) {
+        scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
+        render_screen();
+        return;
+    }
+    save_fetched_to_tmp(url);
+    render_screen();
+}
+
+static void play_video_url(const char *url)
+{
+    char *av[3];
+    av[0] = (char *)"/bin/vidplay";
+    av[1] = (char *)url;
+    av[2] = 0;
+    say_url("browser: play ", url);
+    long pid = wc_spawn_window("/bin/vidplay", 2, av);
+    if (pid < 0) {
+        scopy(status, sizeof status, "LECTEUR VIDEO INDISPONIBLE");
+        render_screen();
+        return;
+    }
+    scopy(status, sizeof status, "LECTEUR VIDEO OUVERT");
+    render_screen();
+}
+
+static char favbuf[1024];
+static int fav_cycle;
+
+static void fav_load(void)
+{
+    fav_n = 0;
+    long fd = wc_open(BR_FAV_PATH);
+    if (fd < 0) return;
+    char b[1024];
+    unsigned n = 0;
+    for (;;) {
+        long got = wc_read(fd, b + n, sizeof b - n);
+        if (got <= 0) break;
+        n += (unsigned)got;
+        if (n >= sizeof b - 1) break;
+    }
+    wc_close(fd);
+    b[n] = '\0';
+    const char *p = b;
+    while (*p && fav_n < BR_FAV_MAX) {
+        while (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        int k = 0;
+        while (*p && *p != '\n' && *p != '\r' && k < BR_URL_MAX - 1)
+            favs[fav_n][k++] = *p++;
+        favs[fav_n][k] = '\0';
+        if (k > 0) fav_n++;
+        while (*p && *p != '\n') p++;
+    }
+    (void)favbuf;
+}
+
+static void fav_save(void)
+{
+    long fd = wc_open_flags(BR_FAV_PATH, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    for (int i = 0; i < fav_n; i++) {
+        int l = slen(favs[i]);
+        wc_write(fd, favs[i], (unsigned long)l);
+        wc_write(fd, "\n", 1);
+    }
+    wc_close(fd);
+}
+
+static int fav_find(const char *url)
+{
+    for (int i = 0; i < fav_n; i++)
+        if (seq(favs[i], url)) return i;
+    return -1;
+}
+
+static void fav_add_current(void)
+{
+    if (current_url[0] == '\0') {
+        scopy(status, sizeof status, "AUCUNE PAGE EN FAVORI");
+        render_screen();
+        return;
+    }
+    if (fav_find(current_url) >= 0) {
+        scopy(status, sizeof status, "DEJA EN FAVORI");
+        render_screen();
+        return;
+    }
+    if (fav_n >= BR_FAV_MAX) {
+        scopy(status, sizeof status, "LISTE DE FAVORIS PLEINE");
+        render_screen();
+        return;
+    }
+    scopy(favs[fav_n], BR_URL_MAX, current_url);
+    fav_n++;
+    fav_save();
+    say_url("browser: favorite ", current_url);
+    scopy(status, sizeof status, "FAVORI AJOUTE - F POUR OUVRIR");
+    render_screen();
+}
+
+static int fetch_url(const char *input, int kind);
+
+static void fav_next(void)
+{
+    if (fav_n == 0) {
+        scopy(status, sizeof status, "AUCUN FAVORI - CTRL+D POUR AJOUTER");
+        render_screen();
+        return;
+    }
+    char u[BR_URL_MAX];
+    scopy(u, sizeof u, favs[fav_cycle % fav_n]);
+    fav_cycle++;
+    say_url("browser: favorite open ", u);
+    fetch_url(u, 0);
+}
+
 static void load_fetched(void)
 {
     int r = read_fetched();
+    fetched_is_page = (r == 0);
     if (r != 0) {
         render_html("<html><body><h1>Page indisponible</h1><p>Le fichier /net/fetched n'existe pas. Utilisez Ctrl+L et une adresse locale.</p></body></html>");
         digest = 0;
@@ -1345,17 +2133,75 @@ static void load_fetched(void)
         render_screen();
         return;
     }
+
+    char net[BR_URL_MAX];
+    net[0] = '\0';
+    if (!nav_has_url) {
+        if (wc_net_addr(net, sizeof net) != 0)
+            net[0] = '\0';
+    }
+    const char *display = nav_has_url ? nav_url : net;
+    if (display[0] != '\0') {
+        scopy(current_url, sizeof current_url, display);
+        current_secure = starts(display, "https://");
+    }
+
+    if (nav_youtube) {
+        log_read();
+        char vid[24];
+        scopy(vid, sizeof vid, yt_id);
+        build_youtube_html(page, vid);
+        unsigned hlen = (unsigned)slen(htmlbuf);
+        render_html(htmlbuf);
+        digest = wc_fnv1a(htmlbuf, hlen);
+        plen = hlen;
+        if (display[0] != '\0') {
+            scopy(addr, sizeof addr, display);
+            scopy(current_url, sizeof current_url, display);
+            current_secure = starts(display, "https://");
+            if (nav_push) hist_add(display);
+        }
+        addr_len = slen(addr);
+        addr_edit = 0;
+        page_mode = 1;
+        scopy(status, sizeof status, "PAGE YOUTUBE OEMBED HTTPS");
+        render_screen();
+        log_rendered();
+        {
+            char lb[40];
+            unsigned n = wc_app_str(lb, 0, "browser: links ");
+            n = wc_app_dec(lb, n, link_n);
+            lb[n] = '\n';
+            wc_write(STDOUT_FILENO, lb, n + 1);
+        }
+        say_url("browser: at ", addr);
+        tls[0] = '\0';
+        if (current_secure && wc_net_tls(tls, sizeof tls) != 0)
+            tls[0] = '\0';
+        if (tls[0] != '\0')
+            say_url("browser: tls ", tls);
+        say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+        if (yt_extract(current_url)) {
+            char yl[64];
+            unsigned n = wc_app_str(yl, 0, "browser: youtube video ");
+            n = wc_app_str(yl, n, yt_id);
+            yl[n] = '\n';
+            wc_write(STDOUT_FILENO, yl, n + 1);
+        }
+        render_screen();               /* clean final view after the log lines */
+        return;
+    }
+
     digest = wc_fnv1a(page, plen);
     render_html(page);
     log_read();
 
-    char net[BR_URL_MAX];
-    if (wc_net_addr(net, sizeof net) == 0 && net[0] != '\0') {
-        scopy(addr, sizeof addr, net);
+    if (display[0] != '\0') {
+        scopy(addr, sizeof addr, display);
         addr_len = slen(addr);
-        scopy(current_url, sizeof current_url, net);
-        current_secure = starts(net, "https://");
-        hist_add(net);
+        scopy(current_url, sizeof current_url, display);
+        current_secure = starts(display, "https://");
+        if (nav_push) hist_add(display);
     }
     if (addr[0] == '\0')
         scopy(addr, sizeof addr, "http://10.0.2.2:8080/");
@@ -1363,7 +2209,11 @@ static void load_fetched(void)
 
     addr_edit = 0;
     page_mode = 1;
-    scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
+    yt_extract(current_url);
+    if (yt_id[0] != '\0' && nav_push)
+        scopy(status, sizeof status, "VIDEO YOUTUBE DETECTEE - V");
+    else
+        scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
     render_screen();                  /* the screen rows the test waits for */
     log_rendered();                   /* after the draw, as the old browser did */
     {
@@ -1386,8 +2236,8 @@ static void load_fetched(void)
         n = wc_app_str(yl, n, yt_id);
         yl[n] = '\n';
         wc_write(STDOUT_FILENO, yl, n + 1);
-        scopy(status, sizeof status, "VIDEO YOUTUBE DETECTE");
     }
+    render_screen();                   /* clean final view after the log lines */
 }
 
 static void error_page(const char *msg)
@@ -1406,13 +2256,14 @@ static void error_page(const char *msg)
     scopy(status, sizeof status, msg);
     say_url("browser: fetch failed ", addr);
     render_screen();
+    render_screen();                   /* clean final view after the log line */
 }
 
 static void home_page(void);
 
 static int fetch_url(const char *input, int kind)
 {
-    char full[BR_URL_MAX], path[BR_URL_MAX];
+    char full[BR_URL_MAX], path[BR_URL_MAX], req[BR_URL_MAX + 80];
     int secure = 0;
     int m = map_url(input, full, path, &secure);
     if (m == -3) {
@@ -1429,9 +2280,29 @@ static int fetch_url(const char *input, int kind)
         return -1;
     }
 
+    int is_yt = yt_extract(full);
+    const char *target = full;
+    int req_secure = secure;
+    nav_youtube = 0;
+    if (is_yt) {
+        unsigned n = 0;
+        const char *o = "https://www.youtube.com/oembed?format=json&url=https://youtu.be/";
+        while (*o && n < sizeof req - 1) req[n++] = *o++;
+        for (int i = 0; yt_id[i] && n < sizeof req - 1; i++) req[n++] = yt_id[i];
+        req[n] = '\0';
+        target = req;
+        req_secure = 1;
+        nav_youtube = 1;
+    }
+
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
     current_secure = secure;
+    scopy(nav_url, sizeof nav_url, full);
+    nav_has_url = 1;
+    nav_secure = secure;
+    nav_push = (kind == 0 || kind == 3);
+    img_mode = 0;
     if (kind == 0) say_url("browser: navigate ", full);
     else if (kind == 1) say_url("browser: back ", full);
     else if (kind == 2) say_url("browser: forward ", full);
@@ -1442,38 +2313,28 @@ static int fetch_url(const char *input, int kind)
 
     /* The boot page may still be arriving; wait for it before replacing the
      * file, so a fast click cannot make SYS_FETCH report EBUSY. */
-    unsigned pre = 0;
-    while (wc_net_busy() && pre < 200000) {
-        wc_sched_yield();
-        pre++;
-    }
-    if (wc_net_busy()) {
+    if (!wait_net_idle(200000)) {
+        nav_youtube = 0;
         error_page("Une navigation est deja en cours");
         return -1;
     }
 
-    long r = wc_fetch(full, secure);
+    long r = wc_fetch(target, req_secure);
     if (r < 0) {
+        nav_youtube = 0;
         if (r == -WC_EBUSY) error_page("Une navigation est deja en cours");
         else if (r == -WC_EAGAIN) error_page("Reseau non pret: pas encore de bail DHCP");
         else error_page("Le noyau a refuse la requete");
         return (int)r;
     }
 
-    unsigned spins = 0;
-    while (wc_net_busy() && spins < 200000) {
-        wc_sched_yield();
-        spins++;
-    }
-    if (wc_net_busy()) {
+    if (!wait_net_idle(4000000)) {
+        nav_youtube = 0;
         error_page("Delai reseau depasse");
         return -1;
     }
 
-    scopy(current_url, sizeof current_url, full);
     load_fetched();
-    if (kind == 0 && addr[0] != '\0')
-        hist_add(addr);
     return 0;
 }
 
@@ -1519,6 +2380,20 @@ static void handle_key(unsigned char c)
         (void)c;
         return;
     }
+    if (img_mode && c == 27) {
+        img_mode = 0;
+        scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
+        render_screen();
+        return;
+    }
+    if (field_active && c == 27) {
+        field_active = 0;
+        field_focus = 0;
+        scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
+        render_html(last_html);
+        render_screen();
+        return;
+    }
     if (c == 27) { esc_state = 1; return; }
     if (c == 17)                       /* Ctrl+Q: close the browser */
         wc_exit(0);
@@ -1555,13 +2430,18 @@ static void handle_key(unsigned char c)
     }
 
     if (field_n > 0 && c == 9) {
-        field_focus = (field_focus + 1) % field_n;
-        scopy(status, sizeof status, "CHAMP ACTIF");
+        if (!field_active) {
+            field_active = 1;
+            field_focus = 0;
+        } else {
+            field_focus = (field_focus + 1) % field_n;
+        }
+        scopy(status, sizeof status, "CHAMP ACTIF - ECHAP POUR SORTIR");
         render_html(last_html);
         render_screen();
         return;
     }
-    if (c == 9 || c == 12 || c == 'g' || c == 'G') {
+    if (c == 9 || c == 12) {
         addr_edit = 1;
         page_mode = 0;
         if (c == 12) {                 /* Ctrl+L starts a fresh address */
@@ -1574,7 +2454,7 @@ static void handle_key(unsigned char c)
         render_screen();
         return;
     }
-    if (field_n > 0) {
+    if (field_active && field_n > 0 && field_focus < field_n) {
         if (c == 8 || c == 127) {
             int f = field_focus;
             int l = slen(field_val[f]);
@@ -1584,30 +2464,36 @@ static void handle_key(unsigned char c)
             return;
         }
         if (c == '\n') {
-            /* submit */
-            char buf[256]; int bn = 0;
-            const char *pfx = "FORMULAIRE ENVOYE: ";
-            while (*pfx && bn < 250) buf[bn++] = *pfx++;
-            for (int i = 0; i < field_n; i++) {
-                if (i) { if (bn < 254) buf[bn++] = ' '; if (bn < 254) buf[bn++] = ','; if (bn < 254) buf[bn++] = ' '; }
-                int j = 0; while (field_name[i][j] && bn < 250) buf[bn++] = field_name[i][j++];
-                if (bn < 254) buf[bn++] = '=';
-                j = 0; while (field_val[i][j] && bn < 250) buf[bn++] = field_val[i][j++];
+            /* Real GET submission: action?nom=valeur&... . */
+            char target[BR_URL_MAX];
+            int tn = 0;
+            const char *base = form_action[0] ? form_action : current_url;
+            int has_q = 0;
+            for (const char *p = base; *p; p++) if (*p == '?') has_q = 1;
+            while (*base && tn < BR_URL_MAX - 1) target[tn++] = *base++;
+            if (tn < BR_URL_MAX - 1) target[tn++] = has_q ? '&' : '?';
+            for (int i = 0; i < field_n && tn < BR_URL_MAX - 8; i++) {
+                if (i && tn < BR_URL_MAX - 2) target[tn++] = '&';
+                for (int j = 0; field_name[i][j] && tn < BR_URL_MAX - 4; j++) {
+                    unsigned char ch = (unsigned char)field_name[i][j];
+                    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') target[tn++] = (char)ch;
+                    else { static const char hx[] = "0123456789ABCDEF";
+                           target[tn++] = '%'; target[tn++] = hx[ch >> 4]; target[tn++] = hx[ch & 15]; }
+                }
+                if (tn < BR_URL_MAX - 2) target[tn++] = '=';
+                for (int j = 0; field_val[i][j] && tn < BR_URL_MAX - 4; j++) {
+                    unsigned char ch = (unsigned char)field_val[i][j];
+                    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') target[tn++] = (char)ch;
+                    else if (ch == ' ') target[tn++] = '+';
+                    else { static const char hx[] = "0123456789ABCDEF";
+                           target[tn++] = '%'; target[tn++] = hx[ch >> 4]; target[tn++] = hx[ch & 15]; }
+                }
             }
-            buf[bn] = '\0';
-            scopy(status, sizeof status, buf);
-            /* also show on a result page */
-            char html[512]; int hn = 0;
-            const char *h = "<html><body><h1>Formulaire envoye</h1><p>";
-            while (*h && hn < 480) html[hn++] = *h++;
-            int i = 0; while (buf[i] && hn < 500) html[hn++] = buf[i++];
-            h = "</p></body></html>";
-            while (*h && hn < 510) html[hn++] = *h++;
-            html[hn] = '\0';
-            render_html(html);
-            render_screen();
-            /* serial */
-            say_url("browser: form ", buf);
+            target[tn] = '\0';
+            say_url("browser: form ", target);
+            fetch_url(target, 0);
             return;
         }
         if (c == '0') {
@@ -1629,14 +2515,40 @@ static void handle_key(unsigned char c)
             return;
         }
     }
+    if (img_mode) {
+        if (c == 'i' || c == 'I') { image_toggle(); return; }
+        img_mode = 0;
+    }
+    if (c == 4) { fav_add_current(); return; }
+    if (c == 'f' || c == 'F') { fav_next(); return; }
+    if (c == 'd' || c == 'D') { download_current(); return; }
+    if (c == 'i' || c == 'I') { image_toggle(); return; }
+    if (c == 'v' || c == 'V') {
+        if (video_url[0] != '\0') {
+            play_video_url(video_url);
+        } else if (yt_extract(current_url)) {
+            scopy(status, sizeof status, "YOUTUBE: FLUX DIRECT INDISPONIBLE");
+            render_screen();
+        } else {
+            scopy(status, sizeof status, "AUCUNE VIDEO DANS LA PAGE");
+            render_screen();
+        }
+        return;
+    }
     if (c == 'r' || c == 'R') {
         fetch_url(current_url[0] ? current_url : addr, 3);
         return;
     }
     if (c >= '1' && c <= '9') {
         int which = c - '1';
-        if (which < link_n)
-            fetch_url(links[which], 0);
+        if (which < link_n) {
+            if (has_video_ext(links[which]))
+                play_video_url(links[which]);
+            else if (has_download_ext(links[which]))
+                download_url(links[which]);
+            else
+                fetch_url(links[which], 0);
+        }
         return;
     }
     if (c == 'h' || c == 'H') {
@@ -1650,9 +2562,9 @@ static void home_page(void)
 {
     render_html("<html><head><style>h1{text-align:center;color:#38bdf8}p{color:#f8fafc}a{color:#38bdf8}</style></head>"
                 "<body><h1>WindClone Edge</h1>"
-                "<p>Navigateur du systeme. Il lit de vraies pages HTML servies sur 10.0.2.2:8080 (http) et 10.0.2.2:8443 (https).</p>"
+                "<p>Navigateur du systeme. Il lit de vraies pages HTML en HTTP et en HTTPS: serveur local, GitHub, YouTube et le web public.</p>"
                 "<p>Ctrl+L pour saisir une adresse, Entree pour charger. Tab bascule entre la page et la barre. R actualise. Fleches gauche/droite: precedent/suivant.</p>"
-                "<p>Les liens sont numerotes; tapez leur numero. Le reseau ne joint que l'hote local de QEMU: une adresse publique est refusee clairement.</p>"
+                "<p>I affiche l'image de la page, V ouvre la video detectee dans le lecteur, D telecharge le fichier, Ctrl+D ajoute un favori, F ouvre le favori suivant.</p>"
                 "<hr><p><a href=\"/second.html\">Ouvrir la page de demonstration</a></p></body></html>");
     digest = wc_fnv1a(page, 0);
     tags = 1;
@@ -1677,6 +2589,14 @@ void _start(int argc, char **argv)
     link_n = 0;
     scroll = 0;
     status[0] = '\0';
+    last_html[0] = '\0';
+    nav_has_url = 0;
+    nav_youtube = 0;
+    nav_push = 1;
+    img_loaded = 0;
+    img_mode = 0;
+    fav_cycle = 0;
+    fav_load();
 
     if (argc > 1 && argv[1] != 0 && argv[1][0] != '\0') {
         char a[BR_URL_MAX];
@@ -1688,6 +2608,9 @@ void _start(int argc, char **argv)
             /* A page the shell already fetched is the honest first screen;
              * load_fetched() logs the read/rendered contract exactly once. */
             plen = 0;
+            nav_has_url = 0;
+            nav_youtube = 0;
+            nav_push = 1;
             load_fetched();
         } else {
             home_page();

@@ -49,7 +49,7 @@ enum { NET_OFF, NET_ARP, NET_PING, NET_DHCP, NET_HTTP, NET_TLS, NET_DONE, NET_DN
 static int      req_busy;
 static int      req_pending;
 static int      req_secure;
-static char     req_url[64];
+static char     req_url[128];
 static char     req_dest[64];
 static char     req_host[64];
 static int      req_port;
@@ -60,7 +60,7 @@ static int      req_dns_done;
 /* The address bar's text, built here so it can name the scheme. "http://" or
  * "https://" plus host:port plus the path - one record of what the machine
  * asked for, kept after the transfer so a window opened later still shows it. */
-static char     last_addr[112];
+static char     last_addr[168];
 
 static int      state;
 static uint8_t  our_mac[6];

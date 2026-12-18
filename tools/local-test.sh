@@ -889,7 +889,7 @@ run_desktop_parallel() {
   [ "${#batch[@]}" -eq 0 ] || run_desktop_batch "${batch[@]}"
 }
 
-WEB_SCENARIOS="chrome net pkg browser tls"
+WEB_SCENARIOS="chrome net pkg browser tls vidplaytest browsertest"
 run_desktop_parallel
 
 echo '==> web scenarios (sequential: shared port 8080)'

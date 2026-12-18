@@ -69,16 +69,16 @@ jobs:
         timeout-minutes: 20
         run: |
           python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -5 || true
-          python3 tools/vidframes.py 8080 8 64 48 > /tmp/vidframes.log 2>&1 &
-          VIDPID=$!
-          sleep 1
           python3 tools/qemu-desktop.py windclone.iso youtubeshot > /tmp/shot-youtube.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso githubshot > /tmp/shot-github.log 2>&1 || true
-          python3 tools/qemu-desktop.py windclone.iso vidplayshot > /tmp/shot-vidplay.log 2>&1 || true
-          kill $VIDPID 2>/dev/null || true
+          # vidplaytest serves demo.mp4 from the harness HTTP server and writes
+          # /tmp/wc-vidplay.png; browsertest writes the rich page and JPEG shots.
+          python3 tools/qemu-desktop.py windclone.iso vidplaytest > /tmp/shot-vidplay.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso browsertest > /tmp/shot-browser.log 2>&1 || true
           echo "=== youtube log ==="; tail -20 /tmp/shot-youtube.log
           echo "=== github log ==="; tail -20 /tmp/shot-github.log
           echo "=== vidplay log ==="; tail -20 /tmp/shot-vidplay.log
+          echo "=== browser log ==="; tail -20 /tmp/shot-browser.log
           ls -la /tmp/wc-*.png 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4

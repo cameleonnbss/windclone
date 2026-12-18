@@ -177,6 +177,21 @@
  * a caller-owned buffer. Returns the number of bytes copied (0 if empty). */
 #define SYS_CLIPBOARD_GET 21
 
+/* read_nb(fd, buf, len) — the twenty-second call. The non-blocking sibling of
+ * read(): fd 0 (the keyboard) returns whatever bytes are queued for this
+ * program right now, or 0 when there is none, without sleeping. It is what a
+ * video player uses to poll pause/step/quit while it paints frames. */
+#define SYS_READ_NB 22
+
+/* ticks() — the twenty-third call. Returns the 100 Hz timer tick count, the
+ * clock the video player measures its frames per second against. */
+#define SYS_TICKS 23
+
+/* spawn_win(path, argc, argv) — the twenty-fourth call. Same as spawn(), but
+ * the child also gets a program window owned by the shell/desktop, which is
+ * how the browser opens /bin/vidplay on a video it found in a page. */
+#define SYS_SPAWN_WIN 24
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */
