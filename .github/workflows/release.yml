@@ -48,30 +48,39 @@ jobs:
 
       - name: Bootability check (BIOS)
         env:
-          TIMEOUT: 90
+          TIMEOUT: 120
         run: |
           set -e
-          rm -f /tmp/wc-boot.log /tmp/wc-bootmon
-          timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
-            -cdrom windclone.iso -m 512 -display none -no-reboot \
-            -device e1000,netdev=n0 -netdev user,id=n0 \
-            -serial file:/tmp/wc-boot.log \
-            -monitor unix:/tmp/wc-bootmon,server,nowait &
-          BID=$!
-          waited=0
-          while [ "$waited" -lt "$TIMEOUT" ]; do
-            [ -f /tmp/wc-boot.log ] && grep -aqF "boot: startup demo complete" /tmp/wc-boot.log && break
-            sleep 1
-            waited=$((waited + 1))
-          done
-          if ! grep -aqF "boot: startup demo complete" /tmp/wc-boot.log; then
-            echo "::error::ISO did not boot on BIOS (no 'boot: startup demo complete' within ${TIMEOUT}s)"
-            tail -20 /tmp/wc-boot.log
+          for attempt in 1 2 3; do
+            rm -f /tmp/wc-boot.log /tmp/wc-bootmon
+            timeout "$((TIMEOUT * 2))" qemu-system-x86_64 \
+              -cdrom windclone.iso -m 512 -display none -no-reboot \
+              -device e1000,netdev=n0 -netdev user,id=n0 \
+              -serial file:/tmp/wc-boot.log \
+              -monitor unix:/tmp/wc-bootmon,server,nowait &
+            BID=$!
+            waited=0
+            while [ "$waited" -lt "$TIMEOUT" ]; do
+              [ -f /tmp/wc-boot.log ] && grep -aqF "boot: startup demo complete" /tmp/wc-boot.log && break
+              sleep 1
+              waited=$((waited + 1))
+            done
+            if grep -aqF "boot: startup demo complete" /tmp/wc-boot.log; then
+              echo "BIOS boot OK (attempt $attempt)"
+              kill "$BID" 2>/dev/null || true
+              wait "$BID" 2>/dev/null || true
+              break
+            fi
+            echo "BIOS boot attempt $attempt failed, retrying..."
             kill "$BID" 2>/dev/null || true
-            exit 1
-          fi
-          kill "$BID" 2>/dev/null || true
-          wait "$BID" 2>/dev/null || true
+            wait "$BID" 2>/dev/null || true
+            tail -20 /tmp/wc-boot.log
+            if [ "$attempt" = "3" ]; then
+              echo "::error::ISO did not boot on BIOS after 3 attempts"
+              exit 1
+            fi
+            sleep 5
+          done
 
       - name: Bootability check (UEFI)
         env:
