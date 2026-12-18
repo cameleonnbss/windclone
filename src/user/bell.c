@@ -33,10 +33,30 @@
 #define BELL_WORK   2000000ULL
 #define BELL_NOISE  5
 
+/* Optional first argument: how many rounds to burn. Defaults to the historical
+ * BELL_ROUNDS so /bin/reaper and the kill demo keep their timing, while the
+ * scheduler test can ask for a longer-lived victim (`bell 1200`). */
+static unsigned long bell_rounds(int argc, char **argv)
+{
+    unsigned long v = 0;
+    int any = 0;
+    if (argc > 1) {
+        for (int i = 0; argv[1][i]; i++) {
+            char c = argv[1][i];
+            if (c < '0' || c > '9')
+                break;
+            v = v * 10 + (unsigned long)(c - '0');
+            any = 1;
+            if (v > 1000000)
+                return BELL_ROUNDS;
+        }
+    }
+    return any && v > 0 ? v : BELL_ROUNDS;
+}
+
 void _start(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
+    unsigned long rounds = bell_rounds(argc, argv);
 
     long pid = wc_getpid();
 
@@ -50,7 +70,7 @@ void _start(int argc, char **argv)
     }
 
     volatile unsigned long burn = 0;
-    for (int r = 1; r <= BELL_ROUNDS; r++) {
+    for (unsigned long r = 1; r <= rounds; r++) {
         for (unsigned long i = 0; i < BELL_WORK; i++)
             burn += i;
         if (r > BELL_NOISE)

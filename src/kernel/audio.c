@@ -1,0 +1,245 @@
+/* WindClone — Sound Blaster 16 playback. See audio.h. */
+#include <stdint.h>
+#include <stddef.h>
+
+#include "audio.h"
+#include "io.h"
+#include "pmm.h"
+#include "serial.h"
+#include "timer.h"
+#include "log.h"
+
+#define SB_BASE        0x220
+#define SB_MIXER_ADDR  (SB_BASE + 0x04)
+#define SB_MIXER_DATA  (SB_BASE + 0x05)
+#define SB_DSP_RESET   (SB_BASE + 0x06)
+#define SB_DSP_READ    (SB_BASE + 0x0A)
+#define SB_DSP_WRITE   (SB_BASE + 0x0C)   /* write status (read) / data (write) */
+#define SB_DSP_WSTATUS (SB_BASE + 0x0C)
+#define SB_DSP_RSTATUS (SB_BASE + 0x0E)
+
+#define DMA_MASK       0x0A
+#define DMA_CLEAR_FF   0x0C
+#define DMA_MODE       0x0B
+#define DMA_CH1_ADDR   0x02
+#define DMA_CH1_COUNT  0x03
+#define DMA_CH1_PAGE   0x83
+
+#define SAMPLE_RATE    22050u
+#define CHUNK_BYTES    4096u
+#define SB_VOLUME_MASK 0xFFFF
+
+static int present;
+static unsigned version_major, version_minor;
+
+static void short_delay(void)
+{
+    for (volatile int i = 0; i < 1000; i++)
+        (void)inb(0x80);
+}
+
+static int mixer_write(uint8_t reg, uint8_t val)
+{
+    for (int i = 0; i < 100000; i++)
+        if ((inb(SB_MIXER_ADDR) & 0x80) == 0)
+            break;
+    outb(SB_MIXER_ADDR, reg);
+    outb(SB_MIXER_DATA, val);
+    return 0;
+}
+
+static int dsp_write(uint8_t v)
+{
+    for (int i = 0; i < 200000; i++) {
+        if ((inb(SB_DSP_WSTATUS) & 0x80) == 0) {
+            outb(SB_DSP_WRITE, v);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int dsp_read(uint8_t *out)
+{
+    for (int i = 0; i < 200000; i++) {
+        if (inb(SB_DSP_RSTATUS) & 0x80) {
+            *out = inb(SB_DSP_READ);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int dsp_reset(void)
+{
+    outb(SB_DSP_RESET, 1);
+    short_delay();
+    outb(SB_DSP_RESET, 0);
+    /* The DSP answers a reset with one 0xAA byte; the read status bit says
+     * when it has landed. A missing card leaves the bus at 0xFF and never
+     * sets it (or returns a different byte), which is the honest "absent". */
+    for (int i = 0; i < 200000; i++) {
+        if (inb(SB_DSP_RSTATUS) & 0x80) {
+            uint8_t v = inb(SB_DSP_READ);
+            if (v == 0xAA)
+                return 0;
+            return -1;
+        }
+    }
+    return -1;
+}
+
+int audio_init(void)
+{
+    present = 0;
+    if (dsp_reset() != 0) {
+        serial_write("audio: no Sound Blaster 16 at 0x220 - sound disabled\n");
+        return -1;
+    }
+    /* Ask the DSP its version. Some clones ignore 0xE1, so a timeout is not
+     * fatal; the reset signature was already the presence proof. */
+    version_major = version_minor = 0;
+    if (dsp_write(0xE1) == 0) {
+        uint8_t a = 0, b = 0;
+        if (dsp_read(&a) == 0 && dsp_read(&b) == 0) {
+            version_major = a;
+            version_minor = b;
+        }
+    }
+    /* Master and voice volumes: 0xFF is the loudest setting (0 attenuation). */
+    mixer_write(0x22, 0xFF);
+    mixer_write(0x04, 0xFF);
+    mixer_write(0x0E, 0x00);
+    present = 1;
+    serial_write("audio: SB16 DSP ready at 0x220, version ");
+    serial_write_dec(version_major);
+    serial_write(".");
+    serial_write_dec(version_minor);
+    serial_write(", mixer 0x22=0xFF 0x04=0xFF\n");
+    klog("audio: SB16 DSP %u.%u ready at 0x220 - 8-bit mono %u Hz",
+         version_major, version_minor, SAMPLE_RATE);
+    return 0;
+}
+
+int audio_present(void)
+{
+    return present;
+}
+
+/* Program 8237 channel 1 for one 8-bit single-cycle playback block in the
+ * low 16 MiB and start the DSP. */
+static int start_chunk(uint64_t phys, uint32_t n)
+{
+    if (phys + n > 0x1000000ULL || n == 0 || n > CHUNK_BYTES)
+        return -1;
+    uint32_t count = n - 1;
+    outb(DMA_MASK, 0x05);               /* mask channel 1 while programming */
+    outb(DMA_CLEAR_FF, 0x00);           /* reset low/high flip-flop         */
+    outb(DMA_MODE, 0x49);               /* ch1, single, memory -> device    */
+    outb(DMA_CH1_ADDR, (uint8_t)(phys & 0xFF));
+    outb(DMA_CH1_ADDR, (uint8_t)((phys >> 8) & 0xFF));
+    outb(DMA_CH1_PAGE, (uint8_t)((phys >> 16) & 0xFF));
+    outb(DMA_CH1_COUNT, (uint8_t)(count & 0xFF));
+    outb(DMA_CH1_COUNT, (uint8_t)((count >> 8) & 0xFF));
+    outb(DMA_MASK, 0x01);               /* unmask channel 1                 */
+
+    __asm__ volatile("wbinvd" ::: "memory");
+    if (dsp_write(0x14) != 0 ||         /* single-cycle 8-bit DMA playback  */
+        dsp_write((uint8_t)(count & 0xFF)) != 0 ||
+        dsp_write((uint8_t)((count >> 8) & 0xFF)) != 0) {
+        outb(DMA_MASK, 0x05);
+        return -1;
+    }
+    return 0;
+}
+
+static void wait_ms(unsigned ms)
+{
+    uint64_t ticks = (uint64_t)(ms / 10u) + (ms % 10u ? 1u : 0u);
+    if (ticks == 0)
+        ticks = 1;
+    uint64_t start = timer_ticks();
+    while (timer_ticks() - start < ticks)
+        __asm__ volatile("pause");
+}
+
+int audio_beep(unsigned hz, unsigned ms)
+{
+    if (!present)
+        return -1;
+    if (hz < 40)
+        hz = 40;
+    if (hz > 8000)
+        hz = 8000;
+    if (ms < 20)
+        ms = 20;
+    if (ms > 3000)
+        ms = 3000;
+
+    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
+    if (phys == 0) {
+        serial_write("audio: no low DMA frame under 16 MiB\n");
+        return -1;
+    }
+    uint8_t *buf = (uint8_t *)pmm_phys_to_virt(phys);
+    for (uint32_t i = 0; i < CHUNK_BYTES; i++)
+        buf[i] = 0x80;
+
+    if (dsp_write(0xD1) != 0) {         /* speaker on */
+        pmm_free_frame(phys);
+        return -1;
+    }
+    if (dsp_write(0x41) != 0 ||         /* set output sample rate */
+        dsp_write((uint8_t)(SAMPLE_RATE >> 8)) != 0 ||
+        dsp_write((uint8_t)(SAMPLE_RATE & 0xFF)) != 0) {
+        pmm_free_frame(phys);
+        return -1;
+    }
+
+    uint32_t total = (uint32_t)(((uint64_t)SAMPLE_RATE * ms) / 1000ULL);
+    if (total == 0)
+        total = 1;
+    uint32_t period = SAMPLE_RATE / hz;
+    if (period < 2)
+        period = 2;
+
+    uint32_t sent = 0;
+    uint32_t phase = 0;
+    while (sent < total) {
+        uint32_t n = total - sent;
+        if (n > CHUNK_BYTES)
+            n = CHUNK_BYTES;
+        for (uint32_t i = 0; i < n; i++) {
+            uint8_t s = (phase < period / 2) ? 0xD0 : 0x30;
+            buf[i] = s;
+            phase++;
+            if (phase >= period)
+                phase = 0;
+        }
+        if (start_chunk(phys, n) != 0) {
+            outb(DMA_MASK, 0x05);
+            pmm_free_frame(phys);
+            return -1;
+        }
+        /* Single-cycle DMA stops at terminal count. The PIT is 100 Hz, so wait
+         * the block's playing time plus a small margin before reusing the
+         * same frame for the next block. */
+        unsigned block_ms = (unsigned)(((uint64_t)n * 1000ULL) / SAMPLE_RATE);
+        wait_ms(block_ms + 35);
+        sent += n;
+    }
+    outb(DMA_MASK, 0x05);
+    dsp_write(0xD3);                    /* speaker off */
+    pmm_free_frame(phys);
+
+    serial_write("audio: beep ");
+    serial_write_dec(hz);
+    serial_write(" Hz ");
+    serial_write_dec(ms);
+    serial_write(" ms - ");
+    serial_write_dec(total);
+    serial_write(" samples through SB16 DMA\n");
+    klog("audio: beep %u Hz %u ms done, %u samples (SB16 8-bit mono %u Hz)",
+         hz, ms, (unsigned)total, SAMPLE_RATE);
+    return 0;
+}

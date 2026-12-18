@@ -52,7 +52,11 @@
 #define TXD_IFCS    0x02000000u   /* insert FCS (Ethernet CRC)              */
 #define TXD_RS      0x08000000u   /* report status (write DD back)          */
 
-#define NIC_VIRT  0x11000000ULL   /* where BAR0 is mapped, clear of the FB  */
+/* Map the BAR above the 2 GiB user window, in the kernel half of P4[0]
+ * (384 GiB, next to the heap's preserved branch). A low identity address such
+ * as 0x11000000 would be wiped from every process's private page table, so a
+ * ring-0 network call made on a process's behalf would fault on the MMIO. */
+#define NIC_VIRT  0x6000000000ULL
 #define NIC_PAGES 64u             /* 256 KiB, enough for RA/MTA at 0x5400+  */
 #define RING      8u              /* descriptors per ring                   */
 

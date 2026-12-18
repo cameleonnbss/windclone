@@ -80,4 +80,21 @@ const char *net_last_addr(void);
  * an encrypted connection to point at. */
 const char *net_tls_info(void);
 
+/* --- DHCP lease ---------------------------------------------------------
+ * The DISCOVER/OFFER exchange is only a negotiation. These answer with the
+ * lease actually bound by a server ACK: address, netmask, gateway, DNS server,
+ * lease duration and age in seconds. net_lease_valid() is 0 until the ACK has
+ * arrived (ipconfig shows that honestly instead of a hard-coded address). */
+int          net_lease_valid(void);
+const uint8_t *net_lease_ip(void);
+const uint8_t *net_lease_mask(void);
+const uint8_t *net_lease_gateway(void);
+const uint8_t *net_lease_dns(void);
+const uint8_t *net_lease_server(void);
+uint32_t     net_lease_secs(void);
+uint64_t     net_lease_age_secs(void);
+
+/* Format a four-byte address as a dotted quad into out[16]. */
+void net_ip_str(const uint8_t *a, char out[16]);
+
 #endif

@@ -4,7 +4,7 @@
 # for a fixed duration, so the before/after speedup can be measured honestly.
 if [ "${1:-}" = "--fake" ]; then
   echo "fake mode: 80 scenarios, 2s each, groups of 4"
-  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools"
+  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair ahci audio"
   python3 - "$DESKTOP_SCENARIOS" <<'PYEOF'
 import sys, time
 scs = sys.argv[1].split()
@@ -856,7 +856,7 @@ echo '    ok: two-stage MBR loaded stage-2'
 #    that minimise / restore / close / reopen really happened — no display,
 #    no screenshots, no eyeballs. tools/qemu-desktop.py does the driving.
 echo '==> desktop scenarios (parallel, 4 at a time)'
-DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools"
+DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair ahci audio"
 
 run_desktop_batch() {
   local pids=() sc fail=0
@@ -889,7 +889,7 @@ run_desktop_parallel() {
   [ "${#batch[@]}" -eq 0 ] || run_desktop_batch "${batch[@]}"
 }
 
-WEB_SCENARIOS="chrome net pkg browser tls vidplaytest browsertest"
+WEB_SCENARIOS="chrome net netcache pkg browser tls vidplaytest browsertest"
 run_desktop_parallel
 
 echo '==> web scenarios (sequential: shared port 8080)'

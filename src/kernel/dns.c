@@ -28,6 +28,88 @@ static int failed;
 static uint64_t last_send;
 static int tries;
 static uint16_t tid = 0xD35u;
+static uint32_t last_ttl;
+
+/* Small TTL cache: names are compared case-insensitively, an entry expires
+ * when its TTL has elapsed since the response landed, and a lookup hit never
+ * touches the network. */
+#define DNS_CACHE_MAX 12
+struct dns_cache_entry {
+    char     name[128];
+    uint8_t  ip[4];
+    uint32_t ttl_secs;
+    uint64_t expire_tick;
+    int      used;
+};
+static struct dns_cache_entry cache[DNS_CACHE_MAX];
+static unsigned cache_rr;
+
+static char lower_ch(char c)
+{
+    return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+
+static int name_eq_ci(const char *a, const char *b)
+{
+    while (*a && *b) {
+        if (lower_ch(*a) != lower_ch(*b)) return 0;
+        a++; b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static void cache_name(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    while (src[i] && i + 1 < cap) { dst[i] = lower_ch(src[i]); i++; }
+    dst[i] = '\0';
+}
+
+static int cache_lookup(const char *name, uint8_t out[4], uint32_t *ttl_left)
+{
+    uint64_t now = timer_ticks();
+    for (int i = 0; i < DNS_CACHE_MAX; i++) {
+        if (!cache[i].used) continue;
+        if (!name_eq_ci(cache[i].name, name)) continue;
+        if (now < cache[i].expire_tick) {
+            for (int k = 0; k < 4; k++) out[k] = cache[i].ip[k];
+            if (ttl_left) *ttl_left = (uint32_t)((cache[i].expire_tick - now) / 100);
+            return 1;
+        }
+        cache[i].used = 0;
+    }
+    return 0;
+}
+
+static void cache_store(const char *name, const uint8_t ip[4], uint32_t ttl)
+{
+    if (ttl == 0) return;
+    int slot = -1;
+    for (int i = 0; i < DNS_CACHE_MAX; i++) {
+        if (cache[i].used && name_eq_ci(cache[i].name, name)) { slot = i; break; }
+    }
+    if (slot < 0) {
+        for (int i = 0; i < DNS_CACHE_MAX; i++)
+            if (!cache[i].used) { slot = i; break; }
+    }
+    if (slot < 0) {
+        slot = (int)(cache_rr++ % DNS_CACHE_MAX);
+    }
+    cache_name(cache[slot].name, (int)sizeof cache[slot].name, name);
+    for (int k = 0; k < 4; k++) cache[slot].ip[k] = ip[k];
+    cache[slot].ttl_secs = ttl;
+    cache[slot].expire_tick = timer_ticks() + (uint64_t)ttl * 100ULL;
+    cache[slot].used = 1;
+    char s[16];
+    net_ip_str(ip, s);
+    serial_write("dns: cache store ");
+    serial_write(cache[slot].name);
+    serial_write(" -> ");
+    serial_write(s);
+    serial_write(" ttl ");
+    serial_write_dec((uint64_t)ttl);
+    serial_write("s\n");
+}
 
 static void put16(uint8_t *p, uint16_t v) { p[0]=(uint8_t)(v>>8); p[1]=(uint8_t)v; }
 static uint16_t get16(const uint8_t *p){ return (uint16_t)(((uint16_t)p[0]<<8)|p[1]); }
@@ -200,12 +282,15 @@ static int parse_response(const uint8_t *frame, int flen)
         if (pos < 0 || pos + 10 > dnslen) return 0;
         uint16_t type = get16(dns + pos); pos += 2;
         uint16_t cls = get16(dns + pos); pos += 2;
-        pos += 4; /* ttl */
+        uint32_t rec_ttl = ((uint32_t)dns[pos] << 24) | ((uint32_t)dns[pos + 1] << 16) |
+                           ((uint32_t)dns[pos + 2] << 8) | dns[pos + 3];
+        pos += 4;
         uint16_t rdlen = get16(dns + pos); pos += 2;
         if (pos + rdlen > dnslen) return 0;
         if (type == 1 && cls == 1 && rdlen == 4) {
             for (int i = 0; i < 4; i++) result_ip[i] = dns[pos + i];
             have_result = 1;
+            last_ttl = rec_ttl;
             return 1;
         }
         pos += rdlen;
@@ -220,6 +305,9 @@ void dns_init(void)
     failed = 0;
     tries = 0;
     last_send = 0;
+    last_ttl = 0;
+    cache_rr = 0;
+    for (int i = 0; i < DNS_CACHE_MAX; i++) cache[i].used = 0;
 }
 
 int dns_resolve(const char *name)
@@ -233,6 +321,26 @@ int dns_resolve(const char *name)
     failed = 0;
     tries = 0;
     last_send = 0;
+    uint8_t cached[4];
+    uint32_t left = 0;
+    if (cache_lookup(qname, cached, &left)) {
+        char s[16];
+        net_ip_str(cached, s);
+        for (int k = 0; k < 4; k++) result_ip[k] = cached[k];
+        have_result = 1;
+        state = DNS_DONE;
+        serial_write("dns: cache hit ");
+        serial_write(qname);
+        serial_write(" -> ");
+        serial_write(s);
+        serial_write(" ttl ");
+        serial_write_dec((uint64_t)left);
+        serial_write("s\n");
+        return 1;
+    }
+    serial_write("dns: cache miss ");
+    serial_write(qname);
+    serial_write("\n");
     state = DNS_QUERY;
     tid++;
     if (tid == 0) tid = 1;
@@ -247,7 +355,7 @@ void dns_visit(void)
         if ((unsigned)tries >= MAX_TRIES) {
             state = DNS_FAIL;
             failed = 1;
-            serial_write("dns: resolution failed\\n");
+            serial_write("dns: resolution failed\n");
             return;
         }
         if (last_send == 0 || timer_ticks() - last_send >= RETRY_TICKS) {
@@ -287,7 +395,8 @@ void dns_visit(void)
                 serial_write(qname);
                 serial_write(" -> ");
                 serial_write(s);
-                serial_write("\\n");
+                serial_write("\n");
+                cache_store(qname, result_ip, last_ttl);
                 return;
             }
         }

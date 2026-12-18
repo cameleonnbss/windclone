@@ -27,6 +27,7 @@
 #include "log.h"
 #include "pci.h"
 #include "e1000.h"
+#include "audio.h"
 #include "net.h"
 #include "dns.h"
 #include "rand.h"
@@ -558,6 +559,7 @@ void kmain(void)
      * found, its BAR mapped, and its rings stood up before anything can talk to
      * it. A polled driver, so there is no IRQ plumbing to arm. */
     e1000_init();
+    audio_init();
     net_init();
     dns_init();
     /* The TLS client needs random bytes for its ClientHello and its ephemeral

@@ -324,8 +324,12 @@ void irq_handler(struct regs *r)
      * Returns 0 (no-op) unless the scheduler is live and another process is
      * runnable; when it returns non-zero, iretq in irq_common resumes the other
      * process. */
-    if (irq == 0)
-        proc_timer_preempt((struct syscall_frame *)r);
+    if (irq == 0) {
+        if (proc_kstack_check_current((struct syscall_frame *)r))
+            proc_fault_exit((struct syscall_frame *)r, SIGSEGV, 0, 0);
+        else
+            proc_timer_preempt((struct syscall_frame *)r);
+    }
 }
 
 /* --- init --------------------------------------------------------------- */

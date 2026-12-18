@@ -4400,6 +4400,369 @@ def scenario_actions(sc, mon, W, H):
         if "errlog: [" in read_log()[start:end]:
             raise SystemExit("errlog clear left entries in the journal")
 
+    elif sc == "stacks":
+        # Per-task kernel stacks + overflow detection + crash isolation:
+        #   * KSTACK proves bell and the shell live on distinct 16 KiB stacks
+        #     with a live high-water mark and an intact guard canary;
+        #   * /bin/deep blows the user stack on purpose -> #PF ring 3, SIGSEGV,
+        #     no "THIS LINE MUST NOT APPEAR", machine keeps running;
+        #   * KSTACKFAULT flips a live task's kernel-stack canary -> the timer
+        #     guard notices, logs STACK OVERFLOW, kills only that task.
+        mon.click(tx + tw - 60, ty + TITLE_H // 2)
+        sm = re.search(r"proc: shell is pid (\d+)", read_log())
+        if not sm:
+            raise SystemExit("the boot log never named the shell pid")
+        shell_pid = sm.group(1)
+
+        start = len(read_log())
+        mon.type_fast("bell 1200\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/bell as pid (\d+)")
+        bpid = m.group(1)
+        wait_serial_after(end, r"shell: bell started, pid %s \(running\)" % bpid)
+
+        start = len(read_log())
+        mon.type_fast("kstack\n")
+        end, _ = wait_serial_after(start, r"shell: kstack \d+ shown, 0 overflow")
+        listing = read_log()[start:end]
+        rows = {}
+        for r in re.finditer(
+                r"kstack: pid (\d+) name (\S+) base (0x[0-9a-f]+) top "
+                r"(0x[0-9a-f]+) peak (\d+) overflow (\d+) guard=(ok|BAD)",
+                listing):
+            rows[int(r.group(1))] = r
+        if int(bpid) not in rows or int(shell_pid) not in rows:
+            raise SystemExit("kstack did not report both shell and bell: %r" % listing)
+        b, sh = rows[int(bpid)], rows[int(shell_pid)]
+        if b.group(2) != "bell" or sh.group(2) not in ("shell", "windclone-shell"):
+            raise SystemExit("kstack names are wrong: %s / %s" % (b.group(2), sh.group(2)))
+        if b.group(3).lower() == sh.group(3).lower():
+            raise SystemExit("bell and shell share one kernel stack base %s" % b.group(3))
+        for who, r in (("bell", b), ("shell", sh)):
+            lo, hi = int(r.group(3), 16), int(r.group(4), 16)
+            if hi - lo != 16384:
+                raise SystemExit("%s kernel stack is %d bytes, want 16384" % (who, hi - lo))
+            if int(r.group(6)) != 0 or r.group(7) != "ok":
+                raise SystemExit("%s kernel stack guard is not clean: %s" % (who, r.group(0)))
+        if int(b.group(5)) <= 0:
+            raise SystemExit("bell kernel stack high-water mark stayed 0 while running")
+
+        # /bin/deep: user stack grows into the guard page -> #PF ring 3.
+        start = len(read_log())
+        mon.type_fast("deep\n")
+        end, dm = wait_serial_after(start, r"proc: spawned /bin/deep as pid (\d+)")
+        dpid = dm.group(1)
+        end, _ = wait_serial_after(
+            end, r"\[deep\] recursing until the user stack guard page", timeout=20)
+        end, _ = wait_serial_after(
+            end, r"proc: pid %s /bin/deep faulted at 0x[0-9a-f]+, rip "
+                 r"0x[0-9a-f]+ - killed with signal 11 \(code -11\)" % dpid,
+            timeout=20)
+        end, _ = wait_serial_after(
+            end, r"shell: deep exited with -11", timeout=20)
+        if "[deep] THIS LINE MUST NOT APPEAR" in read_log():
+            raise SystemExit("deep returned from the recursion that was meant to fault")
+
+        # Bell is still alive and listed after the neighbour died.
+        start = len(read_log())
+        mon.type_fast("tasklist\n")
+        end, _ = wait_serial_after(start, r"shell: tasklist 2 processes")
+        if not re.search(r"tasklist: bell\s+%s\s+%s\s+" % (bpid, shell_pid),
+                         read_log()[start:end]):
+            raise SystemExit("bell vanished after deep faulted")
+        if "tasklist: deep" in read_log()[start:end]:
+            raise SystemExit("the faulted deep process is still in tasklist")
+
+        # Inject a kernel-stack guard corruption into bell; the real timer
+        # check must notice, kill only bell and leave the shell usable.
+        start = len(read_log())
+        mon.type_fast("kstackfault %s\n" % bpid)
+        end, _ = wait_serial_after(start, r"shell: kstackfault pid %s injected" % bpid)
+        end, _ = wait_serial_after(
+            end, r"proc: STACK OVERFLOW pid %s \(/bin/bell\) kernel stack guard corrupted" % bpid,
+            timeout=15)
+        end, _ = wait_serial_after(
+            end, r"proc: stack overflow detected - task killed, machine keeps running",
+            timeout=15)
+        end, _ = wait_serial_after(
+            end, r"proc: pid %s /bin/bell faulted at 0x[0-9a-f]+, rip 0x[0-9a-f]+ "
+                 r"- killed with signal 11 \(code -11\)" % bpid, timeout=15)
+        wait_serial_after(
+            end, r"wm: program window pid %s finished code -11" % bpid, timeout=15)
+
+        start = len(read_log())
+        mon.type_fast("kstack\n")
+        end, _ = wait_serial_after(start, r"shell: kstack \d+ shown, 0 overflow")
+        if not re.search(r"kstack: pid %s name (?:shell|windclone-shell) .* guard=ok"
+                         % shell_pid, read_log()[start:end]):
+            raise SystemExit("shell kernel stack guard is not ok after the overflow test")
+
+        start = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(start, r"shell: echo exited with 0")
+
+    elif sc == "schedfair":
+        # Fair weighted scheduler + CPU accounting + task manager:
+        #   * two equal-weight compute-bound bells get comparable CPU deltas;
+        #   * RENICE -5 on one gives it a visibly larger share (weight 13 vs 8);
+        #   * TASK Managers rows log each pid with its CPU ticks, priority, memory
+        #     and kernel-stack peak, then its End action kills a bell while the
+        #     shell (protected) survives.
+        mon.click(tx + tw - 60, ty + TITLE_H // 2)
+        sm = re.search(r"proc: shell is pid (\d+)", read_log())
+        if not sm:
+            raise SystemExit("the boot log never named the shell pid")
+        shell_pid = sm.group(1)
+        pids = []
+        for _ in range(2):
+            start = len(read_log())
+            mon.type_fast("bell 1200\n")
+            end, m = wait_serial_after(start, r"proc: spawned /bin/bell as pid (\d+)")
+            pid = m.group(1)
+            pids.append(pid)
+            wait_serial_after(end, r"shell: bell started, pid %s \(running\)" % pid)
+
+        def wait_guest_ticks(delta):
+            """Wait until the guest's own 100 Hz clock advanced by delta ticks.
+
+             * A host sleep can be cut short by a busy CI runner (the guest gets
+             * fewer ticks), so fairness deltas are measured against the kernel's
+             * uptime rows rather than wall time.
+             """
+            text = read_log()
+            seen = re.findall(r"uptime: \d+s \(ticks (\d+)\)", text)
+            if not seen:
+                raise SystemExit("no uptime tick row to pace the scheduler test")
+            target = int(seen[-1]) + delta
+            deadline = time.time() + 25
+            while time.time() < deadline:
+                seen = re.findall(r"uptime: \d+s \(ticks (\d+)\)", read_log())
+                if seen and int(seen[-1]) >= target:
+                    return
+                time.sleep(0.1)
+            raise SystemExit("guest clock did not advance %d ticks" % delta)
+
+        def read_ticks():
+            mark = len(read_log())
+            mon.type_fast("tasklist\n")
+            end, _ = wait_serial_after(mark, r"shell: tasklist 3 processes")
+            body = read_log()[mark:end]
+            out = {}
+            for pid in pids:
+                mm = re.search(
+                    r"tasklist: bell\s+%s\s+%s\s+(?:actif|pret|bloque)\s+"
+                    r"\d+K\s+(\d+)t" % (pid, shell_pid), body)
+                if not mm:
+                    raise SystemExit(
+                        "tasklist did not show bell pid %s with CPU ticks: %r"
+                        % (pid, body))
+                out[pid] = int(mm.group(1))
+            return out
+
+        t0 = read_ticks()
+        wait_guest_ticks(100)
+        t1 = read_ticks()
+        equal_a = t1[pids[0]] - t0[pids[0]]
+        equal_b = t1[pids[1]] - t0[pids[1]]
+        if equal_a <= 0 or equal_b <= 0:
+            raise SystemExit("a bell made no CPU progress: %d / %d ticks"
+                             % (equal_a, equal_b))
+        lo, hi = sorted((equal_a, equal_b))
+        if lo * 2 < hi:
+            raise SystemExit("equal-weight bells were unfair: %d vs %d ticks"
+                             % (equal_a, equal_b))
+
+        start = len(read_log())
+        mon.type_fast("renice %s -5\n" % pids[0])
+        wait_serial_after(start, r"shell: renice pid %s priority -5" % pids[0])
+        wait_guest_ticks(100)
+        t2 = read_ticks()
+        nice_a = t2[pids[0]] - t1[pids[0]]
+        nice_b = t2[pids[1]] - t1[pids[1]]
+        if nice_a <= nice_b:
+            raise SystemExit(
+                "renice -5 did not buy more CPU: nice bell %d ticks vs other %d"
+                % (nice_a, nice_b))
+
+        start = len(read_log())
+        mon.type_fast("taskmgr\n")
+        end, _ = wait_serial_after(start, r"taskmgr: opened")
+        wait_serial_after(start, r"taskmgr: listed 3 tasks", timeout=10)
+        wait_serial_after(
+            start, r"taskmgr: row pid %s name bell cpu \d+ prio -5 mem \d+K "
+                   r"kstack \d+/16384 ok" % pids[0], timeout=10)
+        wait_serial_after(
+            start, r"taskmgr: row pid %s name bell cpu \d+ prio 0 mem \d+K "
+                   r"kstack \d+/16384 ok" % pids[1], timeout=10)
+        rows = re.findall(
+            r"taskmgr: row pid (\d+) name bell cpu (\d+) prio (-?\d+)",
+            read_log()[start:])
+        cpus = {}
+        for pid, cpu, prio in rows:
+            cpus[int(pid)] = max(cpus.get(int(pid), 0), int(cpu))
+        for pid in pids:
+            if cpus.get(int(pid), 0) <= 0:
+                raise SystemExit("taskmgr reported no CPU time for bell pid %s" % pid)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-taskmgr-cpu.png")
+
+        mark = len(read_log())
+        mon.key("ret")
+        end, km = wait_serial_after(mark, r"taskmgr: killed window (\d+)")
+        killed = km.group(1)
+        if killed not in pids:
+            raise SystemExit("taskmgr killed pid %s, not one of the bells %s"
+                             % (killed, pids))
+        wait_serial_after(end, r"taskmgr: window gone", timeout=10)
+        mark = len(read_log())
+        mon.key("esc")
+        time.sleep(0.8)
+        wait_serial_after(mark, r"taskmgr: closed", timeout=10)
+
+        other = pids[1] if killed == pids[0] else pids[0]
+        start = len(read_log())
+        mon.type_fast("taskkill /pid %s\n" % other)
+        wait_serial_after(start, r"shell: taskkill killed pid %s" % other, timeout=10)
+        wait_serial_after(
+            start, r"wm: program window pid %s finished code -9" % other, timeout=10)
+        start = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(start, r"shell: echo exited with 0", timeout=10)
+
+    elif sc == "ahci":
+        # AHCI/SATA disk: the controller is driven through its own DMA command
+        # list and bounce page, registered as ATA slot 4, mounted as FAT16 D:,
+        # read, written, copied and checked on the host image after shutdown.
+        wait_serial(
+            r"ahci: SATA disk on port \d+ model \"[^\"]+\" sectors=65536 "
+            r"lba48=\d - registered as ata slot 4")
+        wait_serial(r"\[ata\] slot ahci0: .*\(AHCI\)")
+        wait_serial(r"vol: D: FAT16 \"AHCI16\" 33554432 bytes")
+        mon.click(tx + tw - 60, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("volumes\n")
+        end, _ = wait_serial_after(
+            start, r"shell: volume D: FAT16 \"AHCI16\" total=33554432 "
+                   r"free=\d+ ata=4", timeout=20)
+        wait_serial_after(
+            end, r"shell: ata 4 ahci0 model=[^\n]+ sectors=65536 lba48=\d",
+            timeout=10)
+
+        start = len(read_log())
+        mon.type_fast("dir D:/\n")
+        wait_serial_after(start, r"shell: dir D:/ shows 1 entries, 16 bytes",
+                          timeout=15)
+        start = len(read_log())
+        mon.type_fast("type D:/FROM16.TXT\n")
+        end, _ = wait_serial_after(
+            start, r"shell: type D:/FROM16.TXT \(16 bytes\)", timeout=15)
+        wait_serial_after(start, r"hello from ahci", timeout=10)
+
+        start = len(read_log())
+        mon.type_fast("echo ahci write ok > D:/WRITE.TXT\n")
+        wait_serial_after(start, r"shell: redirect closed fd \d+", timeout=15)
+        start = len(read_log())
+        mon.type_fast("type D:/WRITE.TXT\n")
+        wait_serial_after(start, r"ahci write ok", timeout=15)
+        start = len(read_log())
+        mon.type_fast("copy D:/FROM16.TXT D:/COPY.TXT\n")
+        wait_serial_after(start, r"shell: copy exited with 0", timeout=15)
+        # /bin/echo is shadowed by the FAT-aware shell echo builtin when a FAT
+        # volume is mounted, so the host-visible business is re-listed here:
+        # three files (FROM16, WRITE, COPY) with 46 bytes total prove the
+        # prompt, FAT driver and AHCI data path all survived the copy.
+        start = len(read_log())
+        mon.type_fast("dir D:/\n")
+        wait_serial_after(start, r"shell: dir D:/ shows 3 entries, 46 bytes",
+                          timeout=10)
+
+    elif sc == "audio":
+        # SB16 sound: QEMU attaches a WAV capture backend, the kernel driver
+        # initialises the DSP and plays a 440 Hz beep through the 8237 DMA
+        # channel; the host checks the written WAV for real, non-silent PCM.
+        wait_serial(r"audio: SB16 DSP ready at 0x220, version \d+\.\d+")
+        mon.click(tx + tw - 60, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("beep 440 400\n")
+        end, _ = wait_serial_after(
+            start, r"audio: beep 440 Hz 400 ms - \d+ samples through SB16 DMA",
+            timeout=20)
+        wait_serial_after(
+            end, r"audio: beep 440 Hz 400 ms done, \d+ samples", timeout=20)
+        wait_serial_after(start, r"shell: beep ok 440 Hz 400 ms", timeout=10)
+        time.sleep(0.5)
+        start = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(start, r"shell: echo exited with 0", timeout=10)
+
+    elif sc == "netcache":
+        # DHCP full handshake + lease, real IPCONFIG from the lease, then DNS
+        # resolution with a TTL cache: the first lookup misses and stores the
+        # answer with its TTL, the second hits the cache with no wire query.
+        o = wait_serial(
+            r"dhcp: offer (\d+\.\d+\.\d+\.\d+) from 10\.0\.2\.2 "
+            r"- lease understood")
+        lease = o.group(1)
+        if lease == "0.0.0.0":
+            raise SystemExit("DHCP offer carried 0.0.0.0")
+        wait_serial(r"dhcp: request %s from 10\.0\.2\.2" % re.escape(lease))
+        a = wait_serial(
+            r"dhcp: ack %s from 10\.0\.2\.2 - lease bound (\d+) s"
+            % re.escape(lease))
+        bound = int(a.group(1))
+        if bound <= 0:
+            raise SystemExit("DHCP ACK carried a zero lease time")
+        wait_serial(r"dhcp: netmask 255\.255\.255\.0 gateway 10\.0\.2\.2 "
+                    r"dns 10\.0\.2\.3")
+
+        mon.click(tx + tw - 60, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("ipconfig\n")
+        end, im = wait_serial_after(
+            start, r"shell: ipconfig ip (\d+\.\d+\.\d+\.\d+) mask "
+                   r"(\d+\.\d+\.\d+\.\d+) gw (\d+\.\d+\.\d+\.\d+) "
+                   r"server (\d+\.\d+\.\d+\.\d+) dns "
+                   r"(\d+\.\d+\.\d+\.\d+) lease (\d+)s", timeout=15)
+        if (im.group(1) != lease or im.group(2) != "255.255.255.0" or
+                im.group(3) != "10.0.2.2" or im.group(5) != "10.0.2.3"):
+            raise SystemExit("ipconfig disagrees with the DHCP lease: %s"
+                             % im.group(0))
+        shown_lease = int(im.group(6))
+        if shown_lease <= 0 or shown_lease > bound:
+            raise SystemExit("ipconfig lease %ds outside (0, %d]" % (shown_lease, bound))
+
+        start = len(read_log())
+        mon.type_fast("dns example.com\n")
+        end, r1 = wait_serial_after(
+            start, r"dns: resolved example\.com -> (\d+\.\d+\.\d+\.\d+)",
+            timeout=30)
+        ip = r1.group(1)
+        if ip == "0.0.0.0":
+            raise SystemExit("DNS resolved example.com to 0.0.0.0")
+        end, cs = wait_serial_after(
+            end, r"dns: cache store example\.com -> %s ttl (\d+)s"
+                 % re.escape(ip), timeout=5)
+        ttl = int(cs.group(1))
+        if ttl <= 0:
+            raise SystemExit("DNS cache stored a zero TTL")
+
+        start = len(read_log())
+        mon.type_fast("dns example.com\n")
+        end, hit = wait_serial_after(
+            start, r"dns: cache hit example\.com -> (\d+\.\d+\.\d+\.\d+) "
+                   r"ttl (\d+)s", timeout=15)
+        if hit.group(1) != ip:
+            raise SystemExit("cache hit returned %s, first answer was %s"
+                             % (hit.group(1), ip))
+        left = int(hit.group(2))
+        if left <= 0 or left > ttl:
+            raise SystemExit("cache hit TTL %ds outside (0, %d]" % (left, ttl))
+        second = read_log()[start:end]
+        if "dns: cache miss" in second or "dns: resolved" in second:
+            raise SystemExit("second lookup talked to the network instead of the cache")
+        start = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(start, r"shell: echo exited with 0", timeout=10)
+
     elif sc == "proctools":
         # v0.1.184: process management from the prompt. Launch /bin/bell (a
         # compute-bound program that never yields and never exits on its own),
@@ -7510,7 +7873,91 @@ MARKERS = {
                   "shell: powershell exit mode"],
     "batrun":    ["wm: explorer opened", "wm: explorer bat demo",
                   "shell: batch ran"],
+    "stacks":    ["shell: kstack", "guard=ok", "/bin/deep faulted at",
+                  "shell: deep exited with -11", "proc: STACK OVERFLOW",
+                  "proc: stack overflow detected - task killed, machine keeps running",
+                  "shell: echo exited with 0"],
+    "schedfair": ["shell: renice pid", "taskmgr: opened", "taskmgr: row pid",
+                  "taskmgr: killed window", "taskmgr: closed",
+                  "shell: taskkill killed pid", "shell: echo exited with 0"],
+    "ahci":      ["ahci: SATA disk on port", "registered as ata slot 4",
+                  "[ata] slot ahci0", "vol: D: FAT16 \"AHCI16\"",
+                  "shell: volume D: FAT16 \"AHCI16\"",
+                  "shell: dir D:/ shows 1 entries", "hello from ahci",
+                  "ahci write ok", "shell: copy exited with 0"],
+    "audio":     ["audio: SB16 DSP ready at 0x220",
+                  "audio: beep 440 Hz 400 ms -",
+                  "audio: beep 440 Hz 400 ms done",
+                  "shell: beep ok 440 Hz 400 ms",
+                  "shell: echo exited with 0"],
+    "netcache":  ["dhcp: request", "dhcp: ack", "dhcp: netmask",
+                  "shell: ipconfig ip", "dns: cache miss example.com",
+                  "dns: resolved example.com", "dns: cache store example.com",
+                  "dns: cache hit example.com", "shell: echo exited with 0"],
 }
+
+
+def host_tool(*names):
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    raise SystemExit("missing host tool: %s (install dosfstools/mtools)" %
+                     " / ".join(names))
+
+
+def make_ahci_image(path):
+    """Fresh 32 MiB FAT16 superfloppy carrying FROM16.TXT for the AHCI test."""
+    mkfs = host_tool("mkfs.fat", "mkfs.vfat")
+    mcopy = host_tool("mcopy")
+    with open(path, "wb") as fh:
+        fh.truncate(32 * 1024 * 1024)
+    subprocess.run([mkfs, "-F", "16", "-n", "AHCI16", path], check=True,
+                   stdout=subprocess.DEVNULL)
+    src = path + ".src"
+    with open(src, "wb") as fh:
+        fh.write(b"hello from ahci\n")
+    subprocess.run([mcopy, "-o", "-i", path, src, "::/FROM16.TXT"], check=True)
+    os.remove(src)
+
+
+def verify_ahci_image(path):
+    """Host-side proof that AHCI reads AND writes really reached the image."""
+    mcopy = host_tool("mcopy")
+
+    def read_file(name):
+        r = subprocess.run([mcopy, "-i", path, "::/" + name, "-"],
+                           capture_output=True)
+        if r.returncode != 0:
+            raise SystemExit("ahci host check: %s missing from image: %s"
+                             % (name, r.stderr.decode(errors="replace")))
+        return r.stdout
+
+    if read_file("FROM16.TXT").strip() != b"hello from ahci":
+        raise SystemExit("ahci host check: FROM16.TXT changed in the image")
+    if read_file("WRITE.TXT").strip() != b"ahci write ok":
+        raise SystemExit("ahci host check: WRITE.TXT was not persisted")
+    if read_file("COPY.TXT").strip() != b"hello from ahci":
+        raise SystemExit("ahci host check: COPY.TXT was not persisted")
+
+
+def verify_audio_wav(path):
+    """Host-side proof the SB16 played real PCM into QEMU's WAV backend."""
+    if not os.path.exists(path):
+        raise SystemExit("audio host check: %s was never created" % path)
+    data = open(path, "rb").read()
+    if len(data) < 44 + 2000:
+        raise SystemExit("audio host check: wav too short (%d bytes)" % len(data))
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise SystemExit("audio host check: not a RIFF/WAVE file")
+    pos = data.find(b"data", 12)
+    payload = data[pos + 8:] if pos >= 0 else data[44:]
+    if len(payload) < 2000:
+        raise SystemExit("audio host check: wav has only %d PCM bytes" % len(payload))
+    sample = payload[:min(len(payload), 40000)]
+    if len(set(sample)) <= 2:
+        raise SystemExit("audio host check: PCM is silent/constant (%r)"
+                         % sorted(set(sample))[:8])
 
 
 def main():
@@ -7526,11 +7973,23 @@ def main():
     # host becomes the peer the kernel handshakes with and GETs from. Serving a
     # known page (a fixed word we can look for) keeps the claim honest: the test
     # passes only if the kernel completes a TCP handshake and reads a 200 back.
+    ahci_img = None
+    if sc == "ahci":
+        ahci_img = "/tmp/wc-ahci.img"
+        if os.path.exists(ahci_img):
+            os.remove(ahci_img)
+        make_ahci_image(ahci_img)
+    audio_wav = None
+    if sc == "audio":
+        audio_wav = "/tmp/wc-audio.wav"
+        if os.path.exists(audio_wav):
+            os.remove(audio_wav)
+
     web = None
     tlsweb = None
     webdir = None
-    if sc in ("net", "pkg", "browser", "tls", "vidplaytest", "browsertest",
-              "vidplayshot", "githubshot", "youtubeshot"):
+    if sc in ("net", "netcache", "pkg", "browser", "tls", "vidplaytest",
+              "browsertest", "vidplayshot", "githubshot", "youtubeshot"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -7564,13 +8023,24 @@ def main():
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
 
+    qemu_extra = []
+    if sc == "ahci":
+        # -boot d keeps SeaBIOS on the CD: with an AHCI disk attached the BIOS
+        # would otherwise try the blank FAT disk first and stall before the ISO.
+        qemu_extra += ["-boot", "d",
+                       "-drive", "if=none,id=ahcidisk,file=%s,format=raw" % ahci_img,
+                       "-device", "ich9-ahci,id=ahci",
+                       "-device", "ide-hd,drive=ahcidisk,bus=ahci.0"]
+    elif sc == "audio":
+        qemu_extra += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
+                       "-device", "sb16,audiodev=snd0"]
     proc = subprocess.Popen(
         ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
          "-rtc", "base=2026-08-21T05:37:13,clock=vm",
          "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
          "-no-reboot", "-serial", "file:%s" % LOG,
          "-monitor", "unix:%s,server,nowait" % MON,
-         "-qmp", "unix:%s,server,nowait" % QMP],
+         "-qmp", "unix:%s,server,nowait" % QMP] + qemu_extra,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     mon = None
 
@@ -7658,6 +8128,13 @@ def main():
     if missing:
         raise SystemExit("scenario %s: missing %s\n--- serial tail ---\n%s"
                          % (sc, missing, "\n".join(text.splitlines()[-14:])))
+    if sc == "audio":
+        verify_audio_wav(audio_wav)
+        print("    ok: audio wav capture %d bytes, non-silent PCM"
+              % os.path.getsize(audio_wav))
+    elif sc == "ahci":
+        verify_ahci_image(ahci_img)
+        print("    ok: ahci host image persisted FROM16.TXT, WRITE.TXT, COPY.TXT")
     print("    ok: %s -> %s" % (sc, " | ".join(MARKERS[sc])))
 
 

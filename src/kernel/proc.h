@@ -73,6 +73,10 @@
 #define PROC_NAME_MAX    24
 #define PROC_PAGES_MAX   (ELF_MAX_PAGES + 8)   /* image + the four stack pages */
 #define PROC_TABLES_MAX  24     /* P4 + PDPT + PD + per-2MiB page tables */
+#define PROC_KSTACK_SIZE (16 * 1024)   /* private kernel stack per task */
+#define PROC_KSTACK_GUARD 64            /* canary bytes at the stack bottom */
+#define PROC_PRIO_MIN    (-5)
+#define PROC_PRIO_MAX    7
 
 enum proc_state {
     PROC_FREE = 0,    /* slot unused                                       */
@@ -143,6 +147,12 @@ struct proc {
                                      * without this the report is a line per key —
                                      * noise that hides the one fact it states.   */
     char     name[PROC_NAME_MAX];
+    uint64_t cpu_ticks;          /* 100 Hz ticks charged to this task        */
+    uint64_t vruntime;           /* weighted fair-scheduler virtual time   */
+    uint32_t kstack_peak;        /* high-water mark, bytes below top        */
+    int      kstack_overflow;    /* canary corrupted by a kernel stack smash */
+    uint64_t kstack_base;        /* guard bytes at the bottom of the stack  */
+    uint64_t kstack_top;         /* initial RSP0 for ring 3 -> ring 0       */
 };
 
 /* Load `path` into a fresh address space, set up its stack and command line,
@@ -327,6 +337,12 @@ struct proc_info {
     int      state;
     int      parent;             /* pid that owns this slot, 0 = none      */
     uint64_t mem_bytes;          /* image pages * 4096 (+ page tables)      */
+    int      priority;
+    uint64_t cpu_ticks;          /* 100 Hz ticks charged to this task      */
+    uint32_t kstack_peak;        /* bytes of private kernel stack used     */
+    int      kstack_overflow;    /* 1 when the stack canary was smashed    */
+    uint64_t kstack_base;
+    uint64_t kstack_top;
 };
 
 /* Fill `out` with every live process (FREE slots excluded), up to `cap`.
@@ -343,5 +359,23 @@ int  proc_live_count(void);
  * interrupted context is not ring 3, or no other process is runnable, it is a
  * no-op and returns 0 — the same process simply continues. */
 int  proc_timer_preempt(struct syscall_frame *f);
+
+/* Per-task kernel stack safety. Called on ring 3 entry/exit paths and on the
+ * timer tick; samples the high-water mark and verifies the 64-byte canary at
+ * the bottom of the task's private 16 KiB kernel stack. Returns 1 when the
+ * guard is corrupted (and logs the overflow once); the caller then kills the
+ * current task through proc_fault_exit() so one stack smash cannot halt the
+ * machine. */
+int  proc_kstack_check_current(struct syscall_frame *f);
+
+/* Test hook: corrupt the guard canary of a live user task's kernel stack so
+ * the next tick/syscall exercises the real overflow-detection path. Returns 0
+ * when a task was corrupted, -1 when the pid is not a killable user task. */
+int  proc_kstack_corrupt(int pid);
+
+/* Change a live task's scheduler priority (-5..7, lower number runs first).
+ * Returns 0, -WC_ESRCH for an unknown/zombie pid, -WC_EPERM for the kernel
+ * shell slot, -WC_EINVAL for an out-of-range priority. */
+int  proc_set_priority(int pid, int priority);
 
 #endif

@@ -4910,8 +4910,14 @@ void desktop_frame(void)
                                          pw->w - 2, pw->h - TITLE_H - 1);
         }
     }
-    if (taskmgr_active())
+    if (taskmgr_active()) {
         taskmgr_frame(mx, my, left);
+        /* The lone-Esc timeout inside taskmgr_frame() flips it inactive from
+         * here rather than from the key handler, so close its window on this
+         * same frame or it would stay focused and swallow the next keystrokes. */
+        if (!taskmgr_active() && wins[WIN_TASKMGR].open)
+            close_window(WIN_TASKMGR);
+    }
 
     if (dragging) {
         struct window *w = &wins[drag_win];

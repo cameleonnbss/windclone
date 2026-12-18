@@ -143,9 +143,21 @@ void gdt_init(void)
     serial_write("gdt: our own table live, ring-3 selectors + TSS ready\n");
 }
 
+uint64_t gdt_boot_stack_top(void)
+{
+    return (uint64_t)(uintptr_t)(kernel_irq_stack + sizeof kernel_irq_stack);
+}
+
 uint64_t gdt_irq_stack_top(void)
 {
     return tss.rsp0;
+}
+
+void gdt_set_irq_stack_top(uint64_t top)
+{
+    tss.rsp0 = top;
+    /* Keep the compiler from caching tss.rsp0 across a later ring-3 entry. */
+    __asm__ volatile("" ::: "memory");
 }
 
 /* --- audit of the table that is currently loaded ---------------------- */

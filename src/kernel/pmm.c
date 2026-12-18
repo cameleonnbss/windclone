@@ -120,6 +120,20 @@ uint64_t pmm_alloc_frame(void)
     return 0;                             /* out of memory */
 }
 
+uint64_t pmm_alloc_frame_below(uint64_t max_phys)
+{
+    uint64_t limit = max_phys / FRAME_SIZE;
+    if (limit > top_frame)
+        limit = top_frame;
+    for (uint64_t f = 1; f < limit; f++) {
+        if (!is_used(f)) {
+            set_used(f);
+            return f * FRAME_SIZE;
+        }
+    }
+    return 0;
+}
+
 void pmm_free_frame(uint64_t phys)
 {
     if (phys == 0)

@@ -17,6 +17,7 @@
 #include "keyboard.h"    /* the ring a program's read(0) drains */
 #include "shell.h"       /* shell_set_errorlevel: cmd's %ERRORLEVEL% is the code */
 #include "log.h"         /* kerror: fault journal entries */
+#include "gdt.h"         /* per-task RSP0 (kernel stack per TSS) */
 
 void panic(const char *why);
 
@@ -42,6 +43,12 @@ extern void user_exit_to_kernel(void) __attribute__((noreturn));
 #define PROC_PRIO_DEFAULT 0
 
 static struct proc table[PROC_MAX];
+/* One private 16 KiB kernel stack per table slot. The CPU loads a task's stack
+ * top from TSS.RSP0 on every ring 3 -> ring 0 transition, so two tasks never
+ * share a kernel stack, and the bottom 64 bytes hold a canary checked on every
+ * syscall and timer tick. */
+static uint8_t kstacks[PROC_MAX][PROC_KSTACK_SIZE] __attribute__((aligned(4096)));
+#define VRUN_SCALE 1024ULL
 static int next_pid = 1;
 static int current = -1;    /* index into table of the running process */
 static int rr;              /* round-robin cursor: next index to try */
@@ -234,19 +241,146 @@ static int user_write_ok(uint64_t addr, uint64_t len)
     return 1;
 }
 
-/* The next process to run: lowest priority number wins; among equals, the one
- * at or after the round-robin cursor, wrapping. -1 when nothing is READY. */
+static uint64_t kstack_magic(int slot)
+{
+    return 0x57C1C0DE5A5A0000ULL ^ ((uint64_t)(slot + 1) * 0x9E3779B97F4A7C15ULL);
+}
+
+/* Bind a slot to its private kernel stack and re-arm the guard canary. */
+static void kstack_bind(struct proc *p, int slot)
+{
+    p->kstack_base = (uint64_t)(uintptr_t)kstacks[slot];
+    p->kstack_top  = p->kstack_base + PROC_KSTACK_SIZE;
+    p->kstack_peak = 0;
+    p->kstack_overflow = 0;
+    uint64_t magic = kstack_magic(slot);
+    for (int i = 0; i < PROC_KSTACK_GUARD / 8; i++)
+        ((uint64_t *)(uintptr_t)p->kstack_base)[i] = magic;
+}
+
+static int proc_prio_clamp(int priority)
+{
+    if (priority < PROC_PRIO_MIN) return PROC_PRIO_MIN;
+    if (priority > PROC_PRIO_MAX) return PROC_PRIO_MAX;
+    return priority;
+}
+
+/* Weighted fair share: priority 0 weighs 8, -5 weighs 13, +7 weighs 1. */
+static uint64_t proc_weight(int priority)
+{
+    return (uint64_t)(8 - proc_prio_clamp(priority));
+}
+
+/* Lowest virtual runtime among runnable tasks, or 0 when none is runnable. A
+ * task that wakes up starts at this value instead of carrying old credit. */
+static uint64_t sched_min_vtime(void)
+{
+    int found = 0;
+    uint64_t best = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (table[i].state != PROC_READY && table[i].state != PROC_RUNNING)
+            continue;
+        if (!found || table[i].vruntime < best) {
+            best = table[i].vruntime;
+            found = 1;
+        }
+    }
+    return found ? best : 0;
+}
+
+/* The next process to run: weighted fair scheduling (smallest virtual runtime
+ * wins, ties broken by the round-robin cursor), so a low priority number is
+ * stronger but can never starve the others. -1 when nothing is READY. */
 static int pick_ready(int from)
 {
-    int best = -1, best_prio = 1 << 30;
+    int best = -1;
+    uint64_t best_v = 0;
     for (int k = 0; k < PROC_MAX; k++) {
         int i = (from + k) % PROC_MAX;
-        if (table[i].state == PROC_READY && table[i].priority < best_prio) {
-            best_prio = table[i].priority;
+        if (table[i].state != PROC_READY)
+            continue;
+        if (best < 0 || table[i].vruntime < best_v) {
             best = i;
+            best_v = table[i].vruntime;
         }
     }
     return best;
+}
+
+/* Check the running task's kernel stack high-water mark and canary. Called at
+ * syscall entry and on the timer tick. Returns 1 once the guard is smashed (and
+ * writes the overflow report once); the caller kills the task with SIGSEGV. */
+int proc_kstack_check_current(struct syscall_frame *f)
+{
+    if (!sched_active || current < 0)
+        return 0;
+    if (f != NULL && (f->cs & 3) != 3)
+        return 0;
+    struct proc *p = &table[current];
+    if (p->kstack_base == 0 || p->state == PROC_KERNEL)
+        return 0;
+
+    uint64_t rsp;
+    __asm__ volatile("mov %%rsp, %0" : "=r"(rsp));
+    int bad = 0;
+    if (rsp < p->kstack_base + PROC_KSTACK_GUARD || rsp > p->kstack_top) {
+        bad = 1;
+        if (p->kstack_peak < PROC_KSTACK_SIZE - PROC_KSTACK_GUARD)
+            p->kstack_peak = PROC_KSTACK_SIZE - PROC_KSTACK_GUARD;
+    } else {
+        uint64_t used = p->kstack_top - rsp;
+        if (used > p->kstack_peak)
+            p->kstack_peak = used > PROC_KSTACK_SIZE ? PROC_KSTACK_SIZE : (uint32_t)used;
+    }
+    uint64_t magic = kstack_magic(current);
+    for (int i = 0; i < PROC_KSTACK_GUARD / 8; i++) {
+        if (((const uint64_t *)(uintptr_t)p->kstack_base)[i] != magic) {
+            bad = 1;
+            break;
+        }
+    }
+    if (!bad)
+        return 0;
+
+    if (!p->kstack_overflow) {
+        p->kstack_overflow = 1;
+        serial_write("proc: STACK OVERFLOW pid ");
+        serial_write_dec((uint64_t)p->pid);
+        serial_write(" (");
+        serial_write(p->name);
+        serial_write(") kernel stack guard corrupted peak ");
+        serial_write_dec((uint64_t)p->kstack_peak);
+        serial_write(" / ");
+        serial_write_dec((uint64_t)PROC_KSTACK_SIZE);
+        serial_write(" bytes\n");
+        kerror("STACK OVERFLOW pid %d (%s) kernel stack guard corrupted peak %u/%u",
+               p->pid, p->name, (unsigned)p->kstack_peak,
+               (unsigned)PROC_KSTACK_SIZE);
+        serial_write("proc: stack overflow detected - task killed, machine keeps running\n");
+    }
+    return 1;
+}
+
+int proc_kstack_corrupt(int pid)
+{
+    if (pid <= 0 || pid == proc_shell_pid())
+        return -1;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state == PROC_FREE || p->pid != pid || p->state == PROC_KERNEL)
+            continue;
+        if (p->kstack_base == 0)
+            return -1;
+        uint64_t *guard = (uint64_t *)(uintptr_t)p->kstack_base;
+        guard[0] ^= 0xFFFFFFFFFFFFFFFFULL;
+        serial_write("proc: injected kernel stack guard corruption pid ");
+        serial_write_dec((uint64_t)p->pid);
+        serial_write(" (");
+        serial_write(p->name);
+        serial_write(")\n");
+        return 0;
+    }
+    return -1;
 }
 
 /* --- creation --------------------------------------------------------- */
@@ -266,9 +400,10 @@ int proc_create(const char *path, int argc, const char *const *argv,
     }
 
     struct proc *p = NULL;
+    int slot = -1;
     for (int i = 0; i < PROC_MAX; i++)
-        if (table[i].state == PROC_FREE) { p = &table[i]; break; }
-    if (p == NULL) {
+        if (table[i].state == PROC_FREE) { p = &table[i]; slot = i; break; }
+    if (p == NULL || slot < 0) {
         serial_write("proc: no free process slot\n");
         return -1;
     }
@@ -352,10 +487,13 @@ int proc_create(const char *path, int argc, const char *const *argv,
     p->in_ready = 0;
     p->in_reported = 0;
 
-    p->priority = priority;
+    kstack_bind(p, slot);
+    p->priority = proc_prio_clamp(priority);
+    p->cpu_ticks = 0;
     p->exit_code = 0;
     p->pid = next_pid++;
     p->state = PROC_READY;
+    p->vruntime = sched_min_vtime();
     name_copy(p->name, path);
 
     serial_write("proc: spawned ");
@@ -404,8 +542,10 @@ int proc_shell_start(void)
             continue;
         struct proc *p = &table[i];
         memset(p, 0, sizeof *p);
+        kstack_bind(p, i);
         p->pid = next_pid++;          /* 1, because the shell is claimed first */
         p->state = PROC_KERNEL;
+        p->priority = PROC_PRIO_DEFAULT;
         name_copy(p->name, "shell");
         shell_pid = p->pid;
         serial_write("proc: shell is pid ");
@@ -532,7 +672,9 @@ static void wake_parent(int c, int code)
         if (pp->state == PROC_BLOCKED && pp->blocked_on == BLOCK_CHILD &&
             !pp->wake_pending) {
             int pid = cc->pid;
+            uint64_t v = sched_min_vtime();
             pp->state = PROC_READY;
+            pp->vruntime = v;
             pp->ctx.rax = (uint64_t)pid;
             pp->wake_code = code;
             pp->wake_pending = 1;
@@ -686,6 +828,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         current = n;
         q->state = PROC_RUNNING;
         rr = (n + 1) % PROC_MAX;
+        gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
         paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
         paging_switch(q->cr3);
         *f = q->ctx;
@@ -739,6 +882,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
     if (mode == SWITCH_EXIT)
         proc_free_space(&table[c]);
     current = -1;
+    gdt_set_irq_stack_top(gdt_boot_stack_top());
     user_exit_to_kernel();
 }
 
@@ -776,6 +920,8 @@ int proc_timer_preempt(struct syscall_frame *f)
     int c = current;
     table[c].ctx = *f;
     table[c].state = PROC_READY;
+    table[c].cpu_ticks++;
+    table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
 
     /* The budget check here is what makes the release true for a process that
      * never calls sched_yield: the tick is its only hand-off point, so once the
@@ -797,6 +943,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     current = n;
     q->state = PROC_RUNNING;
     rr = (n + 1) % PROC_MAX;
+    gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
     paging_switch(q->cr3);
     *f = q->ctx;
@@ -1035,6 +1182,7 @@ void proc_input_wake(int pid)
             return;
         p->blocked_on = BLOCK_NONE;
         p->in_ready = 1;
+        p->vruntime = sched_min_vtime();
         p->state = PROC_READY;
         return;
     }
@@ -1125,6 +1273,7 @@ int proc_current_pid(void)
 {
     return current >= 0 ? table[current].pid : 0;
 }
+
 
 /* Is this pid still one the scheduler would run? A window asks this once a
  * frame to notice the moment its program stopped. EXITED (a zombie awaiting a
@@ -1243,6 +1392,7 @@ void proc_run_all(void)
     rr = (first + 1) % PROC_MAX;
 
     struct proc *p = &table[first];
+    gdt_set_irq_stack_top(p->kstack_top ? p->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
     paging_switch(p->cr3);
     usermode_enter(p->ctx.rip, p->ctx.user_rsp, p->ctx.rdi, p->ctx.rsi);
@@ -1250,6 +1400,7 @@ void proc_run_all(void)
     /* Reached only when the last process exited and unwound here. */
     sched_active = 0;
     current = -1;
+    gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     proc_table_sweep();
     serial_write("sched: all processes exited\n");
@@ -1280,6 +1431,7 @@ static const char *proc_basename(const char *name)
 static void sched_unwind_to_idle(int free_idx)
 {
     current = -1;
+    gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     if (free_idx >= 0)
         proc_free_space(&table[free_idx]);
@@ -1370,6 +1522,12 @@ int proc_list(struct proc_info *out, int cap)
         }
         out[n].mem_bytes = (uint64_t)table[i].npages * 4096ULL +
                            (uint64_t)table[i].ntables * 4096ULL;
+        out[n].priority = table[i].priority;
+        out[n].cpu_ticks = table[i].cpu_ticks;
+        out[n].kstack_peak = table[i].kstack_peak;
+        out[n].kstack_overflow = table[i].kstack_overflow;
+        out[n].kstack_base = table[i].kstack_base;
+        out[n].kstack_top = table[i].kstack_top;
         n++;
     }
     return n;
@@ -1436,6 +1594,7 @@ void proc_sched_visit(void)
     p->state = PROC_RUNNING;
     rr = (first + 1) % PROC_MAX;
 
+    gdt_set_irq_stack_top(p->kstack_top ? p->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
     paging_switch(p->cr3);
     /* The answer a woken process is owed has to be written here too, not only on
@@ -1456,6 +1615,7 @@ void proc_sched_visit(void)
     sched_active = 0;
     sched_idle_driven = 0;
     current = -1;
+    gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
     proc_reap_live();
 }
@@ -1506,6 +1666,44 @@ int proc_kill_kernel(int pid, const char *who)
         table[t].name[0] = '\0';
     }
     return 0;
+}
+
+int proc_set_priority(int pid, int priority)
+{
+    if (priority < PROC_PRIO_MIN || priority > PROC_PRIO_MAX)
+        return WC_EINVAL;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state == PROC_FREE || p->pid != pid)
+            continue;
+        if (p->state == PROC_KERNEL)
+            return WC_EPERM;
+        if (p->state == PROC_EXITED)
+            return WC_ESRCH;
+        int old = p->priority;
+        p->priority = priority;
+        /* Re-base virtual time at the fair minimum so a priority change neither
+         * rewards nor punishes with saved credit. */
+        uint64_t v = 0;
+        int found = 0;
+        for (int k = 0; k < PROC_MAX; k++) {
+            if (&table[k] == p) continue;
+            if (table[k].state != PROC_READY && table[k].state != PROC_RUNNING) continue;
+            if (!found || table[k].vruntime < v) { v = table[k].vruntime; found = 1; }
+        }
+        p->vruntime = found ? v : p->vruntime;
+        serial_write("proc: pid ");
+        serial_write_dec((uint64_t)p->pid);
+        serial_write(" priority ");
+        serial_write_signed((int64_t)old);
+        serial_write(" -> ");
+        serial_write_signed((int64_t)priority);
+        serial_write(" weight ");
+        serial_write_dec(proc_weight(priority));
+        serial_write("/8\n");
+        return 0;
+    }
+    return WC_ESRCH;
 }
 
 int proc_kill_from_kernel(int pid)

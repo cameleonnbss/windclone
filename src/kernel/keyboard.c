@@ -606,7 +606,7 @@ static void keyboard_decode(uint8_t sc)
      * Holding Ctrl is the proof that the byte below 32 was *asked for*: nothing
      * else in these tables can produce one, so a stray control code from an
      * unknown scancode still stops here instead of reaching a document. */
-    if (c < 32 && c != '\n' && c != '\b' && c != '\t' && !ctrl_down)
+    if (c < 32 && c != '\n' && c != '\b' && c != '\t' && c != 27 && !ctrl_down)
         return;
 
     kb_enqueue(c);

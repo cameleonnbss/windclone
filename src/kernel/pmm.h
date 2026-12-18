@@ -32,6 +32,12 @@ void pmm_init(struct limine_memmap_response *memmap,
  * (Frame 0 is never handed out, so 0 is a safe failure sentinel.) */
 uint64_t pmm_alloc_frame(void);
 
+/* Allocate one frame whose physical address is below max_phys (must be a
+ * multiple of FRAME_SIZE and within managed RAM). Scans upward, so it finds
+ * the low memory legacy ISA DMA devices (SB16's 16 MiB window) need. Returns
+ * 0 when no such frame is free. */
+uint64_t pmm_alloc_frame_below(uint64_t max_phys);
+
 /* Return a frame obtained from pmm_alloc_frame(). No-op on 0. */
 void pmm_free_frame(uint64_t phys);
 

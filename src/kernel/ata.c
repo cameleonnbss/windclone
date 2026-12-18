@@ -1,5 +1,6 @@
 /* WindClone — ATA PIO driver. See ata.h. */
 #include "ata.h"
+#include "ahci.h"
 #include "serial.h"
 #include "io.h"
 #include "string.h"
@@ -192,10 +193,10 @@ void ata_init(void)
     memset(slots, 0, sizeof slots);
     static const char *const names[ATA_MAX_DEV] = {
         "primary master", "primary slave",
-        "secondary master", "secondary slave"
+        "secondary master", "secondary slave", "ahci0"
     };
 
-    for (int s = 0; s < ATA_MAX_DEV; s++) {
+    for (int s = 0; s < 4; s++) {
         struct ata_slot *d = &slots[s];
         d->channel = s / 2;
         d->slave = s % 2;
@@ -215,12 +216,28 @@ void ata_init(void)
             serial_write(": absent\n");
         }
     }
+
+    /* Slot 4 is the AHCI/SATA disk when the machine has one. The driver fills
+     * the same ata_dev_info shape, so disk.c and FAT treat it like any disk. */
+    ahci_init();
+    if (ahci_present()) {
+        ahci_get_info(&slots[4].info);
+        serial_write("[ata] slot ahci0: ");
+        serial_write(slots[4].info.model[0] ? slots[4].info.model : "SATA disk");
+        serial_write(", sectors=");
+        ata_print_u64(slots[4].info.sectors);
+        serial_write(" (AHCI)\n");
+    } else {
+        serial_write("[ata] ahci0: absent\n");
+    }
 }
 
 int ata_dev_present(int slot)
 {
     if (slot < 0 || slot >= ATA_MAX_DEV)
         return 0;
+    if (slot == 4)
+        return ahci_present();
     return slots[slot].info.present;
 }
 
@@ -228,6 +245,8 @@ const struct ata_dev_info *ata_dev(int slot)
 {
     if (slot < 0 || slot >= ATA_MAX_DEV)
         return NULL;
+    if (slot == 4)
+        return ahci_present() ? &slots[4].info : NULL;
     return &slots[slot].info;
 }
 
@@ -235,6 +254,8 @@ uint64_t ata_dev_sectors(int slot)
 {
     if (slot < 0 || slot >= ATA_MAX_DEV)
         return 0;
+    if (slot == 4)
+        return ahci_sectors();
     return slots[slot].info.sectors;
 }
 
@@ -242,7 +263,7 @@ const char *ata_dev_slot_name(int slot)
 {
     static const char *const names[ATA_MAX_DEV] = {
         "primary master", "primary slave",
-        "secondary master", "secondary slave"
+        "secondary master", "secondary slave", "ahci0"
     };
     if (slot < 0 || slot >= ATA_MAX_DEV)
         return "none";
@@ -351,6 +372,8 @@ static int ata_rw_chunk(struct ata_slot *d, uint64_t lba, uint32_t count,
 
 int ata_dev_flush(int slot)
 {
+    if (slot == 4)
+        return ahci_flush();
     if (slot < 0 || slot >= ATA_MAX_DEV || !slots[slot].info.present)
         return -1;
     struct ata_slot *d = &slots[slot];
@@ -367,6 +390,11 @@ int ata_dev_flush(int slot)
 
 static int ata_rw_dev(int slot, uint64_t lba, uint32_t count, void *buf, int write)
 {
+    if (slot == 4) {
+        if (write)
+            return ahci_write(lba, count, buf);
+        return ahci_read(lba, count, buf);
+    }
     if (slot < 0 || slot >= ATA_MAX_DEV || !slots[slot].info.present)
         return -1;
     struct ata_slot *d = &slots[slot];

@@ -407,6 +407,13 @@ static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
 
 void syscall_handler(struct syscall_frame *f)
 {
+    /* Every ring-3 syscall is a chance to notice a smashed kernel stack before
+     * returning to the task that smashed it. One task is killed; the others
+     * and the machine continue. */
+    if (proc_kstack_check_current(f)) {
+        proc_fault_exit(f, SIGSEGV, 0, 0);
+        return;
+    }
     switch (f->rax) {
     case SYS_WRITE:
         f->rax = (uint64_t)sys_write(f->rdi, f->rsi, f->rdx);

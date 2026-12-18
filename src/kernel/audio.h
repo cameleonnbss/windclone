@@ -1,0 +1,25 @@
+/* WindClone — simple Sound Blaster 16 PCM playback driver.
+ *
+ * The SB16 is a port-I/O card with an 8-bit ISA DMA channel, so it works in
+ * QEMU with no PCI BAR and no interrupt handler: the driver resets the DSP,
+ * opens the mixer, feeds unsigned 8-bit mono samples through 8237 channel 1
+ * (one low 4 KiB frame per chunk) and polls the PIT tick count between chunks.
+ * The low frame comes from pmm_alloc_frame_below(), because the 8237 page
+ * register can only address the first 16 MiB.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#ifndef WINDCLONE_AUDIO_H
+#define WINDCLONE_AUDIO_H
+
+/* Probe the DSP at 0x220 and open the mixer. Safe to call once at boot when no
+ * card exists: it logs that sound stays disabled and returns -1. */
+int audio_init(void);
+
+int audio_present(void);
+
+/* Play a square-wave beep for `ms` milliseconds. Returns 0 when the samples
+ * were handed to the card, -1 when no SB16 is present or DMA setup failed. */
+int audio_beep(unsigned hz, unsigned ms);
+
+#endif

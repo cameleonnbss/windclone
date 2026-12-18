@@ -39,6 +39,7 @@
 #include "power.h"
 #include "desktop.h"
 #include "net.h"
+#include "audio.h"
 #include "dns.h"
 #include "rtc.h"
 #include "pe.h"
@@ -1173,6 +1174,7 @@ static void cmd_help(void)
     put_line("  TREE [CHEMIN]  ARBORESCENCE");
     put_line("  IPCONFIG       RESEAU SIMULE");
     put_line("  PING <HOTE>    TEST RESEAU SIMULE");
+    put_line("  BEEP [HZ] [MS] JOUE UN BIP VIA SOUND BLASTER 16");
     put_line("  ABOUT          VERSION ET UPTIME");
     put_line("  CLEAR          EFFACE L'ECRAN");
     put_line("  BAT <NOM>      EXECUTE /TMP/<NOM>.BAT");
@@ -1190,8 +1192,11 @@ static void cmd_help(void)
     put_line("  REN <A> <B>    RENOMME UN FICHIER ECRIVABLE");
     put_line("  MOVE <A> <B>   DEPLACE (ECRASE LA DESTINATION, COMME CMD)");
     put_line("  START <PROG>   LANCE UN PROGRAMME /BIN OU UN FICHIER");
-    put_line("  TASKLIST       LISTE TOUS LES PROCESSUS (PID, PPID, ETAT, MEM)");
+    put_line("  TASKLIST       LISTE TOUS LES PROCESSUS (PID, PPID, ETAT, MEM, CPU)");
     put_line("  TASKKILL /PID N TERMINE UN PROCESSUS");
+    put_line("  RENICE PID PRIO  PRIORITE -5..7 (PLUS PETIT = PLUS FORT)");
+    put_line("  KSTACK [PID]   PILES NOYAU PAR TACHE (BASE, SOMMET, PIC, CANARI)");
+    put_line("  KSTACKFAULT PID  TEST: CORROMPT LE CANARI, LE NOYAU TUE LA TACHE");
     put_line("  DMESG          RELIT LE JOURNAL DE DEMARRAGE DU NOYAU");
     put_line("  ERRLOG [CLEAR] LIT OU VIDE LE JOURNAL D'ERREURS NOYAU");
     put_line("  SETLOCAL       SAUVEGARDE ENV + DOSSIER COURANT");
@@ -2701,6 +2706,9 @@ static void cmd_copy(int argc, const char *const *argv);
 static void cmd_start(int argc, const char *const *argv);
 static void cmd_tasklist(void);
 static void cmd_taskkill(int argc, const char *const *argv);
+static void cmd_renice(int argc, const char *const *argv);
+static void cmd_kstack(int argc, const char *const *argv);
+static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_dmesg(int argc, const char *const *argv);
 static void cmd_errlog(int argc, const char *const *argv);
 static void cmd_color(int argc, const char *const *argv);
@@ -2710,6 +2718,7 @@ static void cmd_tree(int argc, const char *const *argv);
 static void cmd_ipconfig(int argc, const char *const *argv);
 static void cmd_ping(int argc, const char *const *argv);
 static void cmd_dns(int argc, const char *const *argv);
+static void cmd_beep(int argc, const char *const *argv);
 static int  do_setlocal(const char *work, const char *who);
 static void cmd_volumes(void)
 {
@@ -2848,10 +2857,18 @@ static void run_line(char *line, int len, const char *origin)
         cmd_ping(argc, argv);
     else if (ci_equal(argv[0], "dns"))
         cmd_dns(argc, argv);
+    else if (ci_equal(argv[0], "beep"))
+        cmd_beep(argc, argv);
     else if (ci_equal(argv[0], "start"))
         cmd_start(argc, argv);
     else if (ci_equal(argv[0], "tasklist") || ci_equal(argv[0], "ps"))
         cmd_tasklist();
+    else if (ci_equal(argv[0], "renice") || ci_equal(argv[0], "prio"))
+        cmd_renice(argc, argv);
+    else if (ci_equal(argv[0], "kstack"))
+        cmd_kstack(argc, argv);
+    else if (ci_equal(argv[0], "kstackfault"))
+        cmd_kstackfault(argc, argv);
     else if (ci_equal(argv[0], "taskkill") || ci_equal(argv[0], "kill"))
         cmd_taskkill(argc, argv);
     else if (ci_equal(argv[0], "dmesg"))
@@ -4353,8 +4370,8 @@ static void cmd_tasklist(void)
     int count = proc_list(list, PROC_MAX);
     char row[SHELL_COLS + 1];
 
-    put_line("NOM                  PID PPID ETAT    MEM");
-    put_line("--------------------------------------------");
+    put_line("NOM                  PID PPID ETAT    MEM  CPU");
+    put_line("------------------------------------------------");
     for (int i = 0; i < count; i++) {
         const char *nm = list[i].name;
         if (strcmp(nm, "shell") == 0)
@@ -4373,7 +4390,10 @@ static void cmd_tasklist(void)
         n = tl_add(row, n, " ", (int)sizeof row);
         n = tl_dec(row, n, (unsigned long)(list[i].mem_bytes / 1024),
                    (int)sizeof row);
-        n = tl_add(row, n, "K", (int)sizeof row);
+        n = tl_add(row, n, "K ", (int)sizeof row);
+        n = tl_dec(row, n, (unsigned long)list[i].cpu_ticks,
+                   (int)sizeof row);
+        n = tl_add(row, n, "t", (int)sizeof row);
         put_line(row);
         serial_write("tasklist: ");
         serial_write(row);
@@ -4437,6 +4457,150 @@ static void cmd_taskkill(int argc, const char *const *argv)
     serial_write_signed((int64_t)r);
     serial_write("\n");
     shell_set_errorlevel(1);
+}
+
+/* Parse a signed decimal priority for RENICE. */
+static int shell_parse_int(const char *s, int *out)
+{
+    int sign = 1, v = 0, any = 0;
+    if (*s == '-') { sign = -1; s++; }
+    else if (*s == '+') s++;
+    while (*s >= '0' && *s <= '9') {
+        v = v * 10 + (*s - '0');
+        any = 1;
+        s++;
+    }
+    if (!any || *s != '\0')
+        return -1;
+    *out = sign * v;
+    return 0;
+}
+
+static void cmd_renice(int argc, const char *const *argv)
+{
+    if (argc < 3) {
+        put_line("USAGE: RENICE <PID> <PRIORITE -5..7>");
+        return;
+    }
+    unsigned long pid = shell_ulong(argv[1]);
+    int prio = 0;
+    if (pid == 0 || shell_parse_int(argv[2], &prio) != 0 ||
+        prio < PROC_PRIO_MIN || prio > PROC_PRIO_MAX) {
+        put_line("RENICE: PID OU PRIORITE INVALIDE (-5..7).");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int r = proc_set_priority((int)pid, prio);
+    if (r == 0) {
+        char msg[SHELL_COLS + 1];
+        int n = 0;
+        n = tl_add(msg, n, "RENICE: PID ", (int)sizeof msg);
+        n = tl_dec(msg, n, pid, (int)sizeof msg);
+        n = tl_add(msg, n, " PRIORITE ", (int)sizeof msg);
+        if (prio < 0) { n = tl_add(msg, n, "-", (int)sizeof msg); n = tl_dec(msg, n, (unsigned long)(-prio), (int)sizeof msg); }
+        else n = tl_dec(msg, n, (unsigned long)prio, (int)sizeof msg);
+        put_line(msg);
+        serial_write("shell: renice pid ");
+        serial_write_dec(pid);
+        serial_write(" priority ");
+        serial_write_signed((int64_t)prio);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    put_line("RENICE: PROCESSUS INTROUVABLE OU PRIORITE REFUSEE.");
+    serial_write("shell: renice refused - rc ");
+    serial_write_signed((int64_t)r);
+    serial_write("\n");
+    shell_set_errorlevel(1);
+}
+
+/* KSTACK shows the per-task kernel stacks: base, top, high-water peak and
+ * whether the bottom canary still holds. One line per task on the serial port
+ * makes the separation and the no-overflow claim testable. */
+static void cmd_kstack(int argc, const char *const *argv)
+{
+    struct proc_info list[PROC_MAX];
+    int count = proc_list(list, PROC_MAX);
+    int want = -1;
+    if (argc > 1)
+        want = (int)shell_ulong(argv[1]);
+    put_line("PID NOM                  BASE         SOMMET       PIC   CANARI");
+    int shown = 0, bad = 0;
+    for (int i = 0; i < count; i++) {
+        if (want >= 0 && list[i].pid != want)
+            continue;
+        char row[SHELL_COLS + 1];
+        int n = 0;
+        n = tl_dec(row, n, (unsigned long)list[i].pid, (int)sizeof row);
+        n = tl_add(row, n, " ", (int)sizeof row);
+        for (int k = 0; list[i].name[k] && n < 25; k++)
+            row[n++] = list[i].name[k];
+        while (n < 25) row[n++] = ' ';
+        row[n] = '\0';
+        n = tl_add(row, n, "0x", (int)sizeof row);
+        /* hex helper: base and top are kernel pointers, printed with serial for
+         * the log and a compact 12-digit hex here. */
+        uint64_t vals[2] = { list[i].kstack_base, list[i].kstack_top };
+        for (int v = 0; v < 2; v++) {
+            for (int d = 11; d >= 0; d--) {
+                unsigned nib = (unsigned)((vals[v] >> (d * 4)) & 0xF);
+                row[n++] = (char)(nib < 10 ? '0' + nib : 'a' + nib - 10);
+            }
+            row[n++] = ' ';
+        }
+        n = tl_dec(row, n, (unsigned long)list[i].kstack_peak, (int)sizeof row);
+        n = tl_add(row, n, list[i].kstack_overflow ? "  OVERFLOW" : "  ok",
+                   (int)sizeof row);
+        put_line(row);
+        serial_write("kstack: pid ");
+        serial_write_dec((uint64_t)list[i].pid);
+        serial_write(" name ");
+        serial_write(list[i].name);
+        serial_write(" base ");
+        serial_write_hex(list[i].kstack_base);
+        serial_write(" top ");
+        serial_write_hex(list[i].kstack_top);
+        serial_write(" peak ");
+        serial_write_dec((uint64_t)list[i].kstack_peak);
+        serial_write(" overflow ");
+        serial_write_dec((uint64_t)list[i].kstack_overflow);
+        serial_write(list[i].kstack_base && list[i].kstack_top &&
+                      list[i].kstack_top > list[i].kstack_base &&
+                      !list[i].kstack_overflow ? " guard=ok\n" : " guard=BAD\n");
+        shown++;
+        if (list[i].kstack_overflow)
+            bad++;
+    }
+    serial_write("shell: kstack ");
+    serial_write_dec((uint64_t)shown);
+    serial_write(" shown, ");
+    serial_write_dec((uint64_t)bad);
+    serial_write(" overflow\n");
+    shell_set_errorlevel(bad ? 1 : 0);
+}
+
+static void cmd_kstackfault(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        put_line("USAGE: KSTACKFAULT <PID>");
+        shell_set_errorlevel(1);
+        return;
+    }
+    unsigned long pid = shell_ulong(argv[1]);
+    if (pid == 0 || proc_kstack_corrupt((int)pid) != 0) {
+        put_line("KSTACKFAULT: TACHE UTILISATEUR INTROUVABLE.");
+        serial_write("shell: kstackfault refused pid ");
+        serial_write_dec(pid);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    put_line("KSTACKFAULT: CANARI CORROMPU - LE NOYAU DOIT TUER LA TACHE.");
+    serial_write("shell: kstackfault pid ");
+    serial_write_dec(pid);
+    serial_write(" injected\n");
+    shell_set_errorlevel(0);
 }
 
 /* DMESG prints the retained boot log ring, oldest first, on the screen and on
@@ -4635,9 +4799,59 @@ static void cmd_ipconfig(int argc, const char *const *argv)
     put_line("Configuration IP de Windows");
     put_line("");
     put_line("Carte Ethernet Ethernet0 :");
-    put_line("   Adresse IPv4. . . . . . . . . . . . . . : 192.168.1.42");
-    put_line("   Masque de sous-reseau . . . . . . . . . : 255.255.255.0");
-    put_line("   Passerelle par defaut. . . . . . . . . . : 192.168.1.1");
+    if (!net_lease_valid()) {
+        put_line("   Aucun bail DHCP : adresse non configuree");
+        put_line("   Media. . . . . . . . . . . . . . . . . : deconnecte");
+        serial_write("shell: ipconfig no dhcp lease\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    char ip[16], mask[16], gw[16], dns[16], srv[16], line[SHELL_COLS + 1];
+    net_ip_str(net_lease_ip(), ip);
+    net_ip_str(net_lease_mask(), mask);
+    net_ip_str(net_lease_gateway(), gw);
+    net_ip_str(net_lease_dns(), dns);
+    net_ip_str(net_lease_server(), srv);
+    int n;
+    n = tl_add(line, 0, "   Adresse IPv4. . . . . . . . . . . . . . : ", (int)sizeof line);
+    tl_add(line, n, ip, (int)sizeof line); put_line(line);
+    n = tl_add(line, 0, "   Masque de sous-reseau . . . . . . . . . : ", (int)sizeof line);
+    tl_add(line, n, mask, (int)sizeof line); put_line(line);
+    n = tl_add(line, 0, "   Passerelle par defaut. . . . . . . . . . : ", (int)sizeof line);
+    tl_add(line, n, gw, (int)sizeof line); put_line(line);
+    n = tl_add(line, 0, "   Serveur DHCP . . . . . . . . . . . . . . : ", (int)sizeof line);
+    tl_add(line, n, srv, (int)sizeof line); put_line(line);
+    n = tl_add(line, 0, "   Serveur DNS. . . . . . . . . . . . . . . : ", (int)sizeof line);
+    tl_add(line, n, dns, (int)sizeof line); put_line(line);
+    n = tl_add(line, 0, "   Bail obtenu (secondes) . . . . . . . . . : ", (int)sizeof line);
+    char num[24]; int ni = 0;
+    uint64_t v = net_lease_secs();
+    if (v == 0) num[ni++] = '0';
+    else { char t[24]; int ti = 0; while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; } while (ti > 0) num[ni++] = t[--ti]; }
+    num[ni] = '\0';
+    n = tl_add(line, n, num, (int)sizeof line);
+    n = tl_add(line, n, " (ecoule ", (int)sizeof line);
+    v = net_lease_age_secs();
+    ni = 0;
+    if (v == 0) num[ni++] = '0';
+    else { char t[24]; int ti = 0; while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; } while (ti > 0) num[ni++] = t[--ti]; }
+    num[ni] = '\0';
+    n = tl_add(line, n, num, (int)sizeof line);
+    tl_add(line, n, " s)", (int)sizeof line); put_line(line);
+    serial_write("shell: ipconfig ip ");
+    serial_write(ip);
+    serial_write(" mask ");
+    serial_write(mask);
+    serial_write(" gw ");
+    serial_write(gw);
+    serial_write(" server ");
+    serial_write(srv);
+    serial_write(" dns ");
+    serial_write(dns);
+    serial_write(" lease ");
+    serial_write_dec((uint64_t)net_lease_secs());
+    serial_write("s\n");
+    shell_set_errorlevel(0);
 }
 
 static void cmd_ping(int argc, const char *const *argv)
@@ -4670,6 +4884,34 @@ static void cmd_dns(int argc, const char *const *argv)
         return;
     }
     put_line("DNS: RESOLUTION EN COURS - VOIR LE JOURNAL SERIE");
+}
+
+static void cmd_beep(int argc, const char *const *argv)
+{
+    unsigned hz = 440, ms = 300;
+    int v;
+    if (argc > 1 && shell_parse_int(argv[1], &v) == 0 && v > 0)
+        hz = (unsigned)v;
+    if (argc > 2 && shell_parse_int(argv[2], &v) == 0 && v > 0)
+        ms = (unsigned)v;
+    if (!audio_present()) {
+        put_line("BEEP: AUCUNE CARTE SONORE SB16 DETECTEE.");
+        serial_write("shell: beep refused - audio absent\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (audio_beep(hz, ms) != 0) {
+        put_line("BEEP: ECHEC DU PILOTE AUDIO.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    put_line("BEEP: OK");
+    serial_write("shell: beep ok ");
+    serial_write_dec(hz);
+    serial_write(" Hz ");
+    serial_write_dec(ms);
+    serial_write(" ms\n");
+    shell_set_errorlevel(0);
 }
 
 static int do_setlocal(const char *work, const char *who)

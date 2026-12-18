@@ -43,6 +43,34 @@ static void log_listing(void) {
     serial_write(" tasks\n");
 }
 
+/* One machine-readable row per process whenever the list is reloaded, so a
+ * headless test can prove CPU ticks, priority and stack high-water marks reach
+ * the Task Manager's own snapshot (proc_list) without OCR. */
+static void log_rows(void) {
+    for (int i = 0; i < tm_count; i++) {
+        serial_write("taskmgr: row pid ");
+        putnum((uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid));
+        serial_write(" name ");
+        serial_write(tm_procs[i].name);
+        serial_write(" cpu ");
+        putnum(tm_procs[i].cpu_ticks);
+        serial_write(" prio ");
+        if (tm_procs[i].priority < 0) {
+            serial_write("-");
+            putnum((uint64_t)(-tm_procs[i].priority));
+        } else {
+            putnum((uint64_t)tm_procs[i].priority);
+        }
+        serial_write(" mem ");
+        putnum(tm_procs[i].mem_bytes / 1024);
+        serial_write("K kstack ");
+        putnum((uint64_t)tm_procs[i].kstack_peak);
+        serial_write("/");
+        putnum((uint64_t)PROC_KSTACK_SIZE);
+        serial_write(tm_procs[i].kstack_overflow ? " OVERFLOW\n" : " ok\n");
+    }
+}
+
 static void do_refresh(void) {
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count < 0) tm_count = 0;
@@ -51,6 +79,7 @@ static void do_refresh(void) {
     if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
     if (sel < 0) sel = 0;
     print_selected();
+    log_rows();
 }
 
 void taskmgr_open(void) {
@@ -63,6 +92,7 @@ void taskmgr_open(void) {
     serial_write("taskmgr: opened\n");
     log_listing();
     print_selected();
+    log_rows();
 }
 
 int taskmgr_active(void) { return active; }
@@ -113,6 +143,7 @@ static void do_kill_selected(void) {
     if (sel < 0) sel = 0;
     log_listing();
     print_selected();
+    log_rows();
 }
 
 static void list_click(int row) {
@@ -224,6 +255,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
     int cy = y + 70;
     gfx_fill(x + 6, cy - 4, w - 12, 20, gfx_rgb(0xE6, 0xE6, 0xE6));
     gfx_text_ui(x + 12, cy, "Nom", gfx_rgb(0x22, 0x22, 0x22));
+    gfx_text_ui(x + 200, cy, "CPU", gfx_rgb(0x22, 0x22, 0x22));
     gfx_text_ui(x + w / 2 + 8, cy, "PID", gfx_rgb(0x22, 0x22, 0x22));
     gfx_text_ui(x + w / 2 + 70, cy, "État", gfx_rgb(0x22, 0x22, 0x22));
     gfx_text_ui(x + w - 100, cy, "MEM (Ko)", gfx_rgb(0x22, 0x22, 0x22));
@@ -242,6 +274,11 @@ void taskmgr_draw(int x, int y, int w, int h) {
             gfx_fill(x + 6, ry - 2, 3, 18, gfx_rgb(0x00, 0x78, 0xD4));
         }
         gfx_text_ui(x + 14, ry, tm_procs[i].name, gfx_rgb(0x1A, 0x1A, 0x1A));
+        char cb[24]; int cbi = 0; uint64_t cv = tm_procs[i].cpu_ticks;
+        if (cv == 0) cb[cbi++] = '0';
+        else { char r[24]; int ri = 0; while (cv > 0) { r[ri++] = '0' + cv % 10; cv /= 10; } while (ri > 0) cb[cbi++] = r[--ri]; }
+        cb[cbi] = '\0';
+        gfx_text_ui(x + 200, ry, cb, gfx_rgb(0x1A, 0x1A, 0x1A));
         char pb[16]; int pbi = 0;
         uint64_t pv = (uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid);
         if (pv == 0) pb[pbi++] = '0'; else { char r[16]; int ri = 0; while (pv > 0) { r[ri++] = '0' + pv % 10; pv /= 10; } while (ri > 0) pb[pbi++] = r[--ri]; }

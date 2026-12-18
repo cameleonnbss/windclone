@@ -37,7 +37,7 @@ static const uint8_t GW_IP[4]  = { 10, 0, 2, 2 };
  * offer is the answer to OUR discover and not some other boot's leftover. */
 #define DHCP_XID 0x0dc1a7e5u
 
-enum { NET_OFF, NET_ARP, NET_PING, NET_DHCP, NET_HTTP, NET_TLS, NET_DONE, NET_DNS };
+enum { NET_OFF, NET_ARP, NET_PING, NET_DHCP, NET_DHCP_REQ, NET_HTTP, NET_TLS, NET_DONE, NET_DNS };
 
 /* A navigation the shell asked for, in the three states that matter to a test:
  * `req_busy` is set the moment a request is accepted and cleared by the pump
@@ -66,6 +66,14 @@ static int      state;
 static uint8_t  our_mac[6];
 static uint8_t  gw_mac[6];
 static uint8_t  lease_ip[4];
+static uint8_t  lease_mask[4] = { 255, 255, 255, 0 };
+static uint8_t  lease_gw[4]   = { 10, 0, 2, 2 };
+static uint8_t  lease_dns[4]  = { 10, 0, 2, 3 };
+static uint8_t  lease_server[4] = { 10, 0, 2, 2 };
+static uint8_t  offered_ip[4];
+static uint32_t lease_secs;
+static uint64_t lease_obtained;
+static int      lease_valid;
 static uint64_t last_send;
 static int      tries;
 static int      seq;
@@ -98,7 +106,7 @@ static uint32_t get32(const uint8_t *p)
 }
 
 /* Render a dotted-quad so the log can name the address the server offered. */
-static void ip_str(const uint8_t *a, char out[16])
+void net_ip_str(const uint8_t *a, char out[16])
 {
     int pos = 0;
     for (int i = 0; i < 4; i++) {
@@ -111,6 +119,11 @@ static void ip_str(const uint8_t *a, char out[16])
         for (int j = 0; j < t; j++) out[pos++] = tmp[j];
         out[pos++] = (i == 3) ? '\0' : '.';
     }
+}
+
+static void ip_str(const uint8_t *a, char out[16])
+{
+    net_ip_str(a, out);
 }
 
 /* The Internet checksum: one's complement of 16-bit words, one's complement
@@ -283,37 +296,127 @@ static int build_dhcp_discover(uint8_t *f)
     return 14 + ip_total;
 }
 
-/* A DHCPOFFER answering our discover? Keys on UDP-to-client, BOOTREPLY, our
- * transaction id, the magic cookie, and the message-type option being OFFER (2);
- * on success reports the address (yiaddr) the server is holding out for us. */
-static int dhcp_offer(const uint8_t *f, int n, uint8_t out_ip[4])
+/* Build a DHCPREQUEST asking for the address the server offered. Same BOOTP
+ * envelope as DISCOVER, with message type 3 plus option 50 (requested IP) and
+ * option 54 (server identifier). */
+static int build_dhcp_request(uint8_t *f, const uint8_t req_ip[4],
+                              const uint8_t server_ip[4])
+{
+    const int OPTS = 20;
+    const int dhcp_len = 240 + OPTS;
+    const int udp_len  = 8 + dhcp_len;
+    const int ip_total = 20 + udp_len;
+
+    for (int i = 0; i < 6; i++)  f[i] = 0xFF;
+    for (int i = 0; i < 6; i++)  f[6 + i] = our_mac[i];
+    f[12] = 0x08; f[13] = 0x00;
+
+    f[14] = 0x45; f[15] = 0x00;
+    put16(&f[16], (uint16_t)ip_total);
+    put16(&f[18], 0x0000);
+    put16(&f[20], 0x0000);
+    f[22] = 64; f[23] = 17;
+    put16(&f[24], 0x0000);
+    for (int i = 0; i < 4; i++) { f[26 + i] = 0x00; f[30 + i] = 0xFF; }
+    put16(&f[24], cksum(&f[14], 20));
+
+    put16(&f[34], 68);
+    put16(&f[36], 67);
+    put16(&f[38], (uint16_t)udp_len);
+    put16(&f[40], 0x0000);
+
+    uint8_t *d = &f[42];
+    for (int i = 0; i < 240; i++) d[i] = 0x00;
+    d[0] = 1; d[1] = 1; d[2] = 6;
+    put32(&d[4], DHCP_XID);
+    put16(&d[10], 0x8000);
+    for (int i = 0; i < 6; i++) d[28 + i] = our_mac[i];
+    d[236] = 0x63; d[237] = 0x82; d[238] = 0x53; d[239] = 0x63;
+    int o = 240;
+    d[o++] = 53; d[o++] = 1; d[o++] = 3;           /* Message Type: REQUEST  */
+    d[o++] = 50; d[o++] = 4;                       /* Requested IP address   */
+    for (int i = 0; i < 4; i++) d[o++] = req_ip[i];
+    d[o++] = 54; d[o++] = 4;                       /* Server identifier      */
+    for (int i = 0; i < 4; i++) d[o++] = server_ip[i];
+    d[o++] = 55; d[o++] = 2; d[o++] = 1; d[o++] = 3; /* Subnet, router       */
+    d[o++] = 255;                                  /* End                    */
+
+    put16(&f[40], udp_cksum(&f[14], &f[34], udp_len));
+    return 14 + ip_total;
+}
+
+/* Parse a DHCP reply answering our transaction and require the given message
+ * type (2 = OFFER, 5 = ACK). Extracts yiaddr plus options 1 (netmask), 3
+ * (router), 51 (lease time) and 54 (server identifier). */
+static int dhcp_parse_reply(const uint8_t *f, int n, int want_type,
+                            uint8_t out_ip[4], uint8_t out_mask[4],
+                            uint8_t out_gw[4], uint8_t out_server[4],
+                            uint32_t *out_lease)
 {
     if (n < 14 + 20 + 8 + 240) return 0;
-    if (!(f[12] == 0x08 && f[13] == 0x00)) return 0;   /* IPv4      */
-    if (f[23] != 17) return 0;                          /* UDP       */
+    if (!(f[12] == 0x08 && f[13] == 0x00)) return 0;
+    if (f[23] != 17) return 0;
     int ihl = (f[14] & 0x0F) * 4;
+    if (ihl < 20) return 0;
     const uint8_t *u = f + 14 + ihl;
     if ((int)(u - f) + 8 + 240 > n) return 0;
-    if (((u[2] << 8) | u[3]) != 68) return 0;           /* to client */
+    if (((u[2] << 8) | u[3]) != 68) return 0;
     const uint8_t *d = u + 8;
-    if (d[0] != 2) return 0;                            /* BOOTREPLY */
-    if (get32(&d[4]) != DHCP_XID) return 0;            /* our xid   */
+    if (d[0] != 2) return 0;
+    if (get32(&d[4]) != DHCP_XID) return 0;
     if (!(d[236] == 0x63 && d[237] == 0x82 && d[238] == 0x53 && d[239] == 0x63))
-        return 0;                                       /* cookie    */
+        return 0;
     int dl = n - (int)(d - f);
+    int seen_type = 0, seen_ip = 0;
+    for (int i = 0; i < 4; i++) {
+        out_ip[i] = d[16 + i];
+        out_mask[i] = 255; out_gw[i] = 0; out_server[i] = 0;
+    }
+    out_mask[3] = 0;
+    for (int i = 0; i < 4; i++) out_gw[i] = GW_IP[i];
+    for (int i = 0; i < 4; i++) out_server[i] = GW_IP[i];
+    *out_lease = 3600;
     for (int i = 240; i + 1 < dl; ) {
         int opt = d[i];
         if (opt == 255) break;
         if (opt == 0) { i++; continue; }
         int ol = d[i + 1];
-        if (opt == 53 && i + 2 < dl && d[i + 2] == 2) {  /* OFFER     */
-            out_ip[0] = d[16]; out_ip[1] = d[17];
-            out_ip[2] = d[18]; out_ip[3] = d[19];        /* yiaddr    */
-            return 1;
+        if (i + 2 + ol > dl) break;
+        const uint8_t *v = &d[i + 2];
+        if (opt == 53 && ol == 1) {
+            seen_type = (v[0] == want_type);
+        } else if (opt == 50 && ol == 4) {
+            seen_ip = 1;
+        } else if (opt == 1 && ol == 4) {
+            for (int k = 0; k < 4; k++) out_mask[k] = v[k];
+        } else if (opt == 3 && ol >= 4) {
+            for (int k = 0; k < 4; k++) out_gw[k] = v[k];
+        } else if (opt == 54 && ol == 4) {
+            for (int k = 0; k < 4; k++) out_server[k] = v[k];
+        } else if (opt == 51 && ol == 4) {
+            *out_lease = get32(v);
         }
         i += 2 + ol;
     }
-    return 0;
+    (void)seen_ip;
+    return seen_type;
+}
+
+/* A DHCPOFFER answering our discover? Keys on UDP-to-client, BOOTREPLY, our
+ * transaction id, the magic cookie, and the message-type option being OFFER (2);
+ * on success reports the address (yiaddr) the server is holding out for us. */
+static int dhcp_offer(const uint8_t *f, int n, uint8_t out_ip[4])
+{
+    uint8_t mask[4], gw[4], srv[4];
+    uint32_t lease = 0;
+    return dhcp_parse_reply(f, n, 2, out_ip, mask, gw, srv, &lease);
+}
+
+static int dhcp_ack(const uint8_t *f, int n, uint8_t out_ip[4],
+                    uint8_t out_mask[4], uint8_t out_gw[4],
+                    uint8_t out_srv[4], uint32_t *out_lease)
+{
+    return dhcp_parse_reply(f, n, 5, out_ip, out_mask, out_gw, out_srv, out_lease);
 }
 
 void net_init(void)
@@ -332,6 +435,17 @@ void net_init(void)
     req_pending = 0;
     req_dns_pending = 0;
     req_dns_done = 0;
+    lease_valid = 0;
+    lease_secs = 0;
+    lease_obtained = 0;
+    for (int i = 0; i < 4; i++) {
+        lease_ip[i] = 0;
+        lease_mask[i] = (i == 3) ? 0 : 255;
+        lease_gw[i] = GW_IP[i];
+        lease_dns[i] = (i == 3) ? 3 : GW_IP[i];
+        lease_server[i] = GW_IP[i];
+        offered_ip[i] = 0;
+    }
     last_addr[0] = '\0';
     klog("net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000");
 }
@@ -595,7 +709,8 @@ void net_visit(void)
         return;
     }
 
-    if (state != NET_ARP && state != NET_PING && state != NET_DHCP)
+    if (state != NET_ARP && state != NET_PING && state != NET_DHCP &&
+        state != NET_DHCP_REQ)
         return;
 
     uint8_t buf[340];
@@ -632,7 +747,31 @@ void net_visit(void)
                 char s[16];
                 ip_str(ip, s);
                 klog("dhcp: offer %s from 10.0.2.2 - lease understood", s);
-                for (int i = 0; i < 4; i++) lease_ip[i] = ip[i];
+                for (int i = 0; i < 4; i++) offered_ip[i] = ip[i];
+                state = NET_DHCP_REQ;
+                tries = 0;
+                last_send = 0;
+                return;
+            }
+        }
+        if (state == NET_DHCP_REQ) {
+            uint8_t ip[4], mask[4], gw[4], srv[4];
+            uint32_t lease = 0;
+            if (dhcp_ack(buf, n, ip, mask, gw, srv, &lease)) {
+                char s[16], ms[16], gs[16], ss[16];
+                ip_str(ip, s); ip_str(mask, ms); ip_str(gw, gs); ip_str(srv, ss);
+                for (int k = 0; k < 4; k++) {
+                    lease_ip[k] = ip[k];
+                    lease_mask[k] = mask[k];
+                    lease_gw[k] = gw[k];
+                    lease_server[k] = srv[k];
+                }
+                lease_secs = lease;
+                lease_obtained = timer_ticks();
+                lease_valid = 1;
+                klog("dhcp: ack %s from 10.0.2.2 - lease bound %u s", s,
+                     (unsigned)lease_secs);
+                klog("dhcp: netmask %s gateway %s dns 10.0.2.3", ms, gs);
                 set_addr(0, "10.0.2.2", 8080, "/");
                 http_start(lease_ip, GW_IP, gw_mac, "10.0.2.2", 8080, "/", "net/fetched");
                 state = NET_HTTP;
@@ -657,10 +796,16 @@ void net_visit(void)
             if (tries == 0)
                 klog("icmp: echo request to 10.0.2.2 (seq 0)");
             len = build_echo(buf, seq++);
-        } else {
+        } else if (state == NET_DHCP) {
             if (tries == 0)
                 klog("dhcp: discover broadcast");
             len = build_dhcp_discover(buf);
+        } else {
+            char s[16];
+            ip_str(offered_ip, s);
+            if (tries == 0)
+                klog("dhcp: request %s from 10.0.2.2", s);
+            len = build_dhcp_request(buf, offered_ip, GW_IP);
         }
         if (e1000_tx(buf, len) < 0) {
             klog("net: frame %d not sent - card refused it", tries + 1);
@@ -680,4 +825,17 @@ int net_resolved(void)
 void net_gateway_mac(uint8_t out[6])
 {
     for (int i = 0; i < 6; i++) out[i] = gw_mac[i];
+}
+
+int net_lease_valid(void) { return lease_valid; }
+const uint8_t *net_lease_ip(void) { return lease_ip; }
+const uint8_t *net_lease_mask(void) { return lease_mask; }
+const uint8_t *net_lease_gateway(void) { return lease_gw; }
+const uint8_t *net_lease_dns(void) { return lease_dns; }
+const uint8_t *net_lease_server(void) { return lease_server; }
+uint32_t net_lease_secs(void) { return lease_secs; }
+uint64_t net_lease_age_secs(void)
+{
+    if (!lease_valid) return 0;
+    return (timer_ticks() - lease_obtained) / 100;
 }

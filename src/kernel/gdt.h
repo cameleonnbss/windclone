@@ -19,9 +19,12 @@
 void gdt_init(void);     /* install our GDT + TSS, then verify CS */
 void gdt_report(void);   /* dump the live GDT + selectors to serial */
 
-/* The stack the CPU switches to on an interrupt taken from ring 3.
- * Set by gdt_init(); read by the userland entry code, which re-points it
- * at a per-process stack when there is more than one process. */
+/* The stack the CPU switches to on an interrupt taken from ring 3. gdt_init()
+ * points RSP0 at the boot IRQ stack; the scheduler re-points it at each task's
+ * private kernel stack before entering ring 3, and restores the boot stack on
+ * the way back to the idle loop. */
+uint64_t gdt_boot_stack_top(void);
 uint64_t gdt_irq_stack_top(void);
+void     gdt_set_irq_stack_top(uint64_t top);
 
 #endif
