@@ -11,6 +11,7 @@
 
 void settings_draw(int x, int y, int w, int h);
 void settings_load(void);
+int settings_is_first_boot(void);
 int  settings_click(int x, int y, int w, int h, int mx, int my);
 int  settings_typing(void);
 int  settings_key(int ch);
@@ -25,6 +26,7 @@ const char *settings_account_name(void);
 
 /* Volume 0..100: applies to the compositor and is written to /settings.ini. */
 void settings_set_volume(int v);
+void settings_set_name(const char *name);
 int  settings_volume(void);
 
 #endif

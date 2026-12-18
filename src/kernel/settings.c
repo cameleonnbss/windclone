@@ -555,6 +555,10 @@ static void settings_save(void)
     serial_write("settings: saved\n");
 }
 
+static int settings_first_boot = 0;
+
+int settings_is_first_boot(void) { return settings_first_boot; }
+
 void settings_load(void)
 {
     setting_wall = 1;
@@ -597,6 +601,7 @@ void settings_load(void)
     }
     if (have == 0) {
         serial_write("settings: no settings file\n");
+        settings_first_boot = 1;
         /* apply defaults already set */
         desktop_wall_set(setting_wall);
         desktop_accent_set(setting_accent);
@@ -918,6 +923,18 @@ void settings_set_volume(int v)
     setting_volume = v;
     desktop_volume_set(v);
     settings_save();
+}
+
+void settings_set_name(const char *name)
+{
+    int i = 0;
+    while (name[i] && i < 31) { setting_name[i] = name[i]; i++; }
+    setting_name[i] = '\0';
+    settings_ensure_profile(setting_name);
+    settings_save();
+    serial_write("settings: name set to ");
+    serial_write(setting_name);
+    serial_write("\n");
 }
 
 int settings_volume(void)

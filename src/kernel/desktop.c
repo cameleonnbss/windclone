@@ -242,8 +242,13 @@ static int qs_open, power_open, prev_qs_open, prev_power_open;
 static void perform_menu_action(int action);
 static int trash_count(void);
 static int login_active = 1;
+static int oobe_active = 0;
+static char oobe_name[32] = "user";
+static int oobe_name_len = 4;
+
 static int install_active = 0;
 static void login_key(int ch);
+static void oobe_key(int ch);
 static void login_lock(void);
 static int painted_once;
 static int menu_paint_slide;   /* last slide a motion frame painted (px left) */
@@ -2700,6 +2705,12 @@ int desktop_typing(void)
 
 int desktop_key_char(int ch)
 {
+    /* OOBE owns the keyboard on first boot. */
+    if (oobe_active) {
+        oobe_key(ch);
+        return 1;
+    }
+
     /* The sign-in screen owns the keyboard before any window does. */
     if (login_active) {
         login_key(ch);
@@ -5135,6 +5146,110 @@ static void login_key(int ch)
     }
 }
 
+static void oobe_key(int ch)
+{
+    if (ch == '\n' || ch == '\r') {
+        /* validate and save */
+        if (oobe_name_len == 0) {
+            const char *d = "user";
+            int i = 0;
+            while (d[i]) { oobe_name[i] = d[i]; i++; }
+            oobe_name[i] = '\0';
+            oobe_name_len = i;
+        }
+        oobe_name[oobe_name_len] = '\0';
+        /* update settings */
+        extern void settings_set_name(const char *name);
+        settings_set_name(oobe_name);
+        /* create user dir */
+        char path[64];
+        int pi = 0;
+        const char *prefix = "/Users/";
+        while (*prefix) path[pi++] = *prefix++;
+        for (int i = 0; oobe_name[i]; i++) path[pi++] = oobe_name[i];
+        path[pi] = '\0';
+        vfs_mkdir(path);
+        /* transition to login */
+        oobe_active = 0;
+        login_active = 1;
+        painted_once = 0;
+        serial_write("wm: oobe complete user=");
+        serial_write(oobe_name);
+        serial_write("\n");
+        return;
+    }
+    if (ch == '\b' || ch == 127) {
+        if (oobe_name_len > 0) {
+            oobe_name_len--;
+            oobe_name[oobe_name_len] = '\0';
+        }
+        painted_once = 0;
+        return;
+    }
+    if (oobe_name_len < 30 && ch >= 32 && ch < 127) {
+        oobe_name[oobe_name_len++] = (char)ch;
+        oobe_name[oobe_name_len] = '\0';
+        painted_once = 0;
+    }
+}
+
+static void draw_oobe(int W, int H)
+{
+    /* Blue background */
+    for (int band = 0; band < 12; band++) {
+        int by = band * H / 12;
+        int bh = H / 12 + 1;
+        gfx_fill(0, by, W, bh, gfx_rgb(0x00, 0x78, 0xD4));
+    }
+
+    /* White card in center */
+    int card_w = 480, card_h = 320;
+    int cx = (W - card_w) / 2;
+    int cy = (H - card_h) / 2;
+    if (cx < 0) cx = 0;
+    if (cy < 0) cy = 0;
+
+    /* Shadow */
+    gfx_blend_rect(cx + 6, cy + 8, card_w, card_h, C_BLACK, 64);
+
+    /* Card background */
+    gfx_round_rect(cx, cy, card_w, card_h, 12, C_WHITE);
+
+    /* Title */
+    gfx_text_ui_bold(cx + 40, cy + 40, "Qui va utiliser cet appareil ?", gfx_rgb(0x00, 0x00, 0x00));
+
+    /* Subtitle */
+    gfx_text_ui(cx + 40, cy + 70, "Entrez un nom pour votre compte.", gfx_rgb(0x50, 0x50, 0x50));
+
+    /* Input field */
+    int ix = cx + 40, iy = cy + 110, iw = card_w - 80, ih = 40;
+    gfx_fill(ix, iy, iw, ih, gfx_rgb(0xF0, 0xF0, 0xF0));
+    gfx_frame(ix, iy, iw, ih, gfx_rgb(0x00, 0x78, 0xD4));
+    gfx_text_ui(ix + 8, iy + 12, oobe_name, gfx_rgb(0x00, 0x00, 0x00));
+
+    /* Cursor */
+    int tw = gfx_text_ui_width(oobe_name);
+    gfx_fill(ix + 8 + tw, iy + 8, 2, 24, gfx_rgb(0x00, 0x00, 0x00));
+
+    /* Hint */
+    gfx_text_ui(cx + 40, cy + 170, "Nom par defaut : user. Appuyez sur Entree pour continuer.", gfx_rgb(0x80, 0x80, 0x80));
+
+    /* Button */
+    int bx = cx + card_w - 160, by = cy + card_h - 60, bw = 120, bh = 36;
+    gfx_round_rect(bx, by, bw, bh, 6, gfx_rgb(0x00, 0x78, 0xD4));
+    gfx_text_ui_bold(bx + 20, by + 10, "Suivant", C_WHITE);
+}
+
+void desktop_oobe_activate(void)
+{
+    oobe_active = 1;
+    login_active = 0;
+    oobe_name_len = 4;
+    oobe_name[0] = 'u'; oobe_name[1] = 's'; oobe_name[2] = 'e'; oobe_name[3] = 'r'; oobe_name[4] = '\0';
+    painted_once = 0;
+    serial_write("wm: oobe activated\n");
+}
+
 static void draw_login(int W, int H)
 {
     int mx = mouse_x();
@@ -5692,7 +5807,11 @@ void desktop_frame(void)
         }
     }
     if (login_active) {
-        draw_login(W, H);
+        if (oobe_active) {
+            draw_oobe(W, H);
+        } else {
+            draw_login(W, H);
+        }
         draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full)
             gfx_flip();

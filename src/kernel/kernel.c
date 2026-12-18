@@ -533,6 +533,9 @@ void kmain(void)
         fat16_init();
         desktop_account_load();
         settings_load();
+        if (settings_is_first_boot()) {
+            desktop_oobe_activate();
+        }
     } else {
         serial_write("initrd: no tar module found - ISO built without "
                      "build/initrd.tar?\n");

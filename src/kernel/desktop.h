@@ -110,3 +110,5 @@ int  desktop_typing(void);
 int  desktop_key_char(int ch);
 
 #endif
+
+void desktop_oobe_activate(void);
