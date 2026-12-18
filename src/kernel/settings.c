@@ -127,9 +127,9 @@ static void page_system(int x, int y, int w, int h)
     row(x + 22, y + 244, w - 44, tr("graphics"), "Logicielle (framebuffer)");
     serial_write("sysinfo: gpu logiciel\n");
 
-    gfx_text_ui_bold(x, y + 280, "Spécifications de l'appareil", C_INK_S);
-    gfx_text_ui(x, y + 304, "Aucun disque dur : le système démarre du DVD.", C_MUTED_S);
-    gfx_text_ui(x, y + 324, "Les fichiers sont en mémoire et disparaissent à l'arrêt.", C_MUTED_S);
+    gfx_text_ui_bold(x, y + 280, tr("specifications_de_lappareil"), C_INK_S);
+    gfx_text_ui(x, y + 304, tr("aucun_disque_dur__le_systeme_demarre_du_dvd"), C_MUTED_S);
+    gfx_text_ui(x, y + 324, tr("les_fichiers_sont_en_memoire_et_disparaissent_a_larret"), C_MUTED_S);
 
     /* Resolution (read-only: fixed by the bootloader). */
     int ry = y + 340;
@@ -212,7 +212,7 @@ static void page_system(int x, int y, int w, int h)
 static void page_personalisation(int x, int y, int w, int h, int mx, int my)
 {
     (void)h;
-    heading(x, y, tr("personalization"), "Fond d'écran, couleur et effets");
+    heading(x, y, tr("personalization"), tr("fond_decran_couleur_et_effets"));
 
     gfx_text_ui_bold(x, y + 64, tr("wallpaper"), C_INK_S);
     int tw = (w - 24) / 3;
@@ -260,7 +260,7 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
 
     int ey = ay + 80;
     gfx_text_ui_bold(x, ey, "Effets", C_INK_S);
-    gfx_text_ui(x, ey + 24, "Animations des fenêtres et des menus", C_MUTED_S);
+    gfx_text_ui(x, ey + 24, tr("animations_des_fenetres_et_des_menus"), C_MUTED_S);
     int tgx = x + w - 52, tgy = ey + 18;
     gfx_round_rect(tgx, tgy, 44, 24, 12, ui_anim ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(tgx + (ui_anim ? 22 : 2), tgy + 2, 20, 20, 10, C_WHITE_S);
@@ -283,7 +283,7 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
 static void page_apps(int x, int y, int w, int h)
 {
     (void)h;
-    heading(x, y, "Applications", "Programmes et fonctionnalités");
+    heading(x, y, "Applications", tr("programmes_et_fonctionnalites"));
 
     struct wc_dirent de;
     int count = 0;
@@ -294,7 +294,7 @@ static void page_apps(int x, int y, int w, int h)
 
     char line[48];
     int o = 0;
-    const char *p = "Programmes installés : ";
+    const char *p = tr("programmes_installes__");
     while (*p) line[o++] = *p++;
     if (count >= 10) line[o++] = (char)('0' + (count / 10) % 10);
     line[o++] = (char)('0' + count % 10);
@@ -319,7 +319,7 @@ static void page_apps(int x, int y, int w, int h)
         gfx_text_ui(x + 50, ry + 3, apps[i].name, C_INK_S);
     }
 
-    gfx_text_ui_bold(x, y + 344, "Applications par défaut", C_INK_S);
+    gfx_text_ui_bold(x, y + 344, tr("applications_par_defaut"), C_INK_S);
     gfx_text_ui(x, y + 368, "Navigateur : WindClone Browser", C_MUTED_S);
     gfx_text_ui(x, y + 388, "Messagerie : invite de commandes", C_MUTED_S);
 }
@@ -334,15 +334,15 @@ static void page_accounts(int x, int y, int w, int h)
     gfx_text_ui_bold(x + 92, y + 88, setting_name, C_INK_S);
     gfx_text_ui(x + 92, y + 108, "Compte local", C_MUTED_S);
     gfx_text_ui(x + 92, y + 128,
-                desktop_account_has_password() ? "Mot de passe défini (session)" :
+                desktop_account_has_password() ? tr("mot_de_passe_defini_session") :
                                                  "Aucun mot de passe", C_MUTED_S);
     gfx_text_ui(x, y + 208,
-                desktop_account_azerty() ? "Clavier : Français (AZERTY)" :
+                desktop_account_azerty() ? tr("clavier__francais_azerty") :
                                            "Clavier : English (QWERTY)", C_MUTED_S);
     gfx_text_ui(x, y + 230,
                 "Compte et mot de passe vivent en RAM tant qu'aucun disque", C_MUTED_S);
     gfx_text_ui(x, y + 248,
-                "persistant n'est branché : un redémarrage les oublie.", C_MUTED_S);
+                tr("persistant_nest_branche__un_redemarrage_les_oublie"), C_MUTED_S);
 
     gfx_text_ui_bold(x, y + 270, tr("account_name"), C_INK_S);
     /* Editable field. */
@@ -355,7 +355,7 @@ static void page_accounts(int x, int y, int w, int h)
         int cxp = fx + 8 + gfx_text_ui_width(shown);
         gfx_fill(cxp, fy + 4, 1, fh - 8, C_INK_S);
     }
-    gfx_text_ui(x, y + 322, name_editing ? "Tapez le nom, Entrée pour valider, Échap pour annuler" :
+    gfx_text_ui(x, y + 322, name_editing ? tr("tapez_le_nom_entree_pour_valider_echap_pour_annuler") :
                                             "Cliquez sur le champ pour modifier", C_MUTED_S);
     gfx_round_rect(x, y + 348, 160, 30, 4, C_ACCENT_S);
     gfx_text_ui(x + (160 - gfx_text_ui_width(name_editing ? "Valider" : "Changer le nom")) / 2, y + 356,
@@ -365,25 +365,25 @@ static void page_accounts(int x, int y, int w, int h)
 static void page_network(int x, int y, int w, int h)
 {
     (void)h;
-    heading(x, y, "Réseau et Internet", "État de la connexion");
+    heading(x, y, tr("reseau_et_internet"), "État de la connexion");
     card(x, y + 64, w, 150);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 48), 48, x + 22, y + 84);
-    gfx_text_ui_bold(x + 86, y + 88, "Connecté", C_INK_S);
-    gfx_text_ui(x + 86, y + 110, "Ethernet - WindClone réseau", C_MUTED_S);
+    gfx_text_ui_bold(x + 86, y + 88, tr("connecte"), C_INK_S);
+    gfx_text_ui(x + 86, y + 110, tr("ethernet__windclone_reseau"), C_MUTED_S);
     gfx_text_ui(x + 86, y + 132, "10.0.2.15", C_MUTED_S);
     gfx_text_ui(x + 86, y + 154, "E1000, TCP/IP et TLS actifs", C_MUTED_S);
-    gfx_text_ui(x, y + 238, "Les paramètres réseau ne sont pas modifiables ici.", C_MUTED_S);
+    gfx_text_ui(x, y + 238, tr("les_parametres_reseau_ne_sont_pas_modifiables_ici"), C_MUTED_S);
 }
 
 static void page_updates(int x, int y, int w, int h)
 {
     (void)h;
-    heading(x, y, "Windows Update", "Mises à jour du système");
+    heading(x, y, "Windows Update", tr("mises_a_jour_du_systeme"));
     card(x, y + 64, w, 130);
     gfx_round_rect(x + 20, y + 84, 44, 44, 22, gfx_rgb(0xDF, 0xF6, 0xDD));
     gfx_text_ui_bold(x + 30, y + 96, "OK", gfx_rgb(0x10, 0x7C, 0x10));
-    gfx_text_ui_bold(x + 82, y + 86, "Vous êtes à jour", C_INK_S);
-    gfx_text_ui(x + 82, y + 108, "Dernière vérification : aujourd'hui", C_MUTED_S);
+    gfx_text_ui_bold(x + 82, y + 86, tr("vous_etes_a_jour"), C_INK_S);
+    gfx_text_ui(x + 82, y + 108, tr("derniere_verification__aujourdhui"), C_MUTED_S);
     gfx_text_ui(x + 82, y + 130, "WindClone " WC_VERSION, C_MUTED_S);
     gfx_round_rect(x + 82, y + 152, 150, 30, 4, gfx_rgb(0x00, 0x67, 0xC0));
     gfx_text_ui(x + 82 + (150 - gfx_text_ui_width("Rechercher")) / 2,

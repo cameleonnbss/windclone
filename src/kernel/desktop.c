@@ -1288,7 +1288,7 @@ static void draw_status_content(const struct window *w)
     icon_draw(WC_ICON_PC, tx, ty, 48);
     gfx_text_ui_big(tx + 62, ty - 2, "WindClone", C_INK);
     gfx_text_ui(tx + 62, ty + 26, "Version " WC_VERSION, C_MUTED);
-    gfx_text_ui(tx + 62, ty + 44, "Système x86_64, écrit de zéro", C_MUTED);
+    gfx_text_ui(tx + 62, ty + 44, tr("systeme_x86_64_ecrit_de_zero"), C_MUTED);
 
     ty += 70;
     gfx_fill(tx, ty, w->w - 48, 1, C_CHROME_EDGE);
@@ -1298,7 +1298,7 @@ static void draw_status_content(const struct window *w)
     gfx_text_ui(tx, ty, "Processeur", C_MUTED);
     gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width("x86_64"), ty, "x86_64", C_INK);
     ty += 22;
-    gfx_text_ui(tx, ty, "Mémoire vive", C_MUTED);
+    gfx_text_ui(tx, ty, tr("memoire_vive"), C_MUTED);
     gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width("512 Mo"), ty, "512 Mo", C_INK);
     ty += 22;
     gfx_text_ui(tx, ty, "Version du noyau", C_MUTED);
@@ -1312,7 +1312,7 @@ static void draw_status_content(const struct window *w)
     gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width("RAM, initrd"), ty,
                 "RAM, initrd", C_INK);
     ty += 26;
-    gfx_text_ui(tx, ty, "Fenêtres, fichiers et programmes sont réels.", C_MUTED);
+    gfx_text_ui(tx, ty, tr("fenetres_fichiers_et_programmes_sont_reels"), C_MUTED);
 }
 
 /* Direct children of /Corbeille. The window is a view of the real bin, not a
@@ -1347,14 +1347,14 @@ static void draw_trash_content(const struct window *w)
         gfx_text_ui(tx + 62, ty + 28, "Votre corbeille est vide", C_MUTED);
     } else {
         gfx_text_ui(tx + 62, ty + 28,
-                    n == 1 ? "1 élément" : "Éléments dans la corbeille", C_MUTED);
+                    n == 1 ? tr("k_1_element") : tr("elements_dans_la_corbeille"), C_MUTED);
     }
 
     ty += 84;
     gfx_fill(tx, ty, w->w - 48, 1, C_CHROME_EDGE);
     if (n == 0) {
-        gfx_text_ui(tx, ty + 18, "Les éléments supprimés dans l'Explorateur", C_INK);
-        gfx_text_ui(tx, ty + 38, "arrivent ici avant d'être effacés.", C_INK);
+        gfx_text_ui(tx, ty + 18, tr("les_elements_supprimes_dans_lexplorateur"), C_INK);
+        gfx_text_ui(tx, ty + 38, tr("arrivent_ici_avant_detre_effaces"), C_INK);
     } else {
         int shown = 0;
         for (uint64_t i = 0; i < 160 && shown < 4; i++) {
@@ -1373,7 +1373,7 @@ static void draw_trash_content(const struct window *w)
         }
         gfx_text_ui(tx, ty + 96, "Ouvrez l'Explorateur pour vider la Corbeille.", C_MUTED);
     }
-    gfx_text_ui(tx, ty + 120, "RAM : la Corbeille ne survit pas à l'arrêt.", C_MUTED);
+    gfx_text_ui(tx, ty + 120, tr("ram__la_corbeille_ne_survit_pas_a_larret"), C_MUTED);
 }
 
 /* `front` is passed in rather than derived from the pointer, because an
@@ -1500,7 +1500,7 @@ static void draw_switcher(int W, int H)
     gfx_round_rect(x + 1, y + 1, SW_W - 2, ph - 2,
                    WIN_RADIUS - 1, C_BODY);
 
-    gfx_text_ui(x + 16, y + SW_PAD - 3, "Fenêtres", C_MUTED);
+    gfx_text_ui(x + 16, y + SW_PAD - 3, tr("fenetres"), C_MUTED);
 
     for (int i = first; i < first + rows; i++) {
         struct window *w = &wins[sw_ids[i]];
@@ -1821,8 +1821,8 @@ static void draw_calendar(int W, int H)
     gfx_round_rect(x + 15, y + 37, CAL_W - 30, 62, 5, C_WHITE);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 24), 24, x + 24, y + 44);
     gfx_text_ui_bold(x + 56, y + 44, "Bienvenue dans WindClone", C_INK);
-    gfx_text_ui(x + 56, y + 62, "Ouvrez l'Explorateur pour gérer", C_MUTED);
-    gfx_text_ui(x + 56, y + 78, "vos fichiers. Tout est en mémoire.", C_MUTED);
+    gfx_text_ui(x + 56, y + 62, tr("ouvrez_lexplorateur_pour_gerer"), C_MUTED);
+    gfx_text_ui(x + 56, y + 78, tr("vos_fichiers_tout_est_en_memoire"), C_MUTED);
     gfx_text_ui(x + CAL_W - 40, y + 44, "1", C_MUTED);
 
     gfx_fill(x + 12, y + 116, CAL_W - 24, 1, C_CHROME_EDGE);
@@ -1953,7 +1953,7 @@ static const char *ctx_label(int row)
         case 0: return "Ouvrir";
         case 1: return "Copier";
         case 2: return "Supprimer";
-        default: return "Propriétés";
+        default: return tr("proprietes");
         }
     }
     if (ctx_kind == CTX_TITLE) {
@@ -1961,7 +1961,7 @@ static const char *ctx_label(int row)
             return (wins[ctx_win].max || wins[ctx_win].snap)
                    ? "Restaurer" : "AGRANDIR";
         if (row == 1)
-            return "Réduire";
+            return tr("reduire");
         return "FERMER";
     }
 
@@ -1969,7 +1969,7 @@ static const char *ctx_label(int row)
     case 0:  return "Actualiser";
     case 1:  return "Nouveau dossier";
     case 2:  return "Affichage";
-    case 3:  return "Paramètres d'affichage";
+    case 3:  return tr("parametres_daffichage");
     default: return "";
     }
 }
@@ -2406,7 +2406,7 @@ static void search_rebuild(void)
             search_result_icon[i] = WC_ICON_SETTINGS;
             int j = 0; while (pages[p][j] && j < 47) { search_result_name[i][j] = pages[p][j]; j++; }
             search_result_name[i][j] = '\0';
-            const char *t = "Réglages";
+            const char *t = tr("reglages");
             j = 0; while (t[j] && j < 47) { search_result_sub[i][j] = t[j]; j++; }
             search_result_sub[i][j] = '\0';
             search_result_kind[i] = 2;
@@ -2446,7 +2446,7 @@ static void draw_run(int W, int H)
     gfx_round_rect(x + 1, y + 1, RUN_W - 2, RUN_H - 2,
                    WIN_RADIUS - 1, C_BODY);
 
-    gfx_text_ui(x + 18, y + 10, "Exécuter", C_INK);
+    gfx_text_ui(x + 18, y + 10, tr("executer"), C_INK);
     gfx_text_ui(x + 18, y + 42, "Ouvrir :", C_MUTED);
 
     gfx_fill(x + 18, y + 56, RUN_W - 36, 22, C_WHITE);
@@ -3159,7 +3159,7 @@ static void perform_menu_action(int action)
     anim_menu_start = 0;
     switch (action) {
     case SM_ACT_PROGRAM:
-        notif_push("Démarrer", p[0] ? p : "programme");
+        notif_push(tr("demarrer"), p[0] ? p : "programme");
         if (p[0] == '\0')
             break;
         if (p[0] == 'c' && p[1] == 'a' && p[2] == 'l' && p[3] == 'c' && p[4] == '\0') {
@@ -3304,9 +3304,9 @@ static void draw_quicksettings(int W, int H)
     gfx_round_rect(x + 1, y + 1, QS_W - 2, QS_H - 2, 7, gfx_rgb(0xF6, 0xF7, 0xF9));
     gfx_blend_rect(x + 1, y + 1, QS_W - 2, QS_H - 2, gfx_rgb(0xFB, 0xFC, 0xFE), 220);
 
-    gfx_text_ui_bold(x + 18, y + 14, "Réglages rapides", C_INK);
-    gfx_text_ui(x + QS_W - 18 - gfx_text_ui_width("Paramètres") - 20,
-                y + 14, "Paramètres", C_MUTED);
+    gfx_text_ui_bold(x + 18, y + 14, tr("reglages_rapides"), C_INK);
+    gfx_text_ui(x + QS_W - 18 - gfx_text_ui_width(tr("parametres")) - 20,
+                y + 14, tr("parametres"), C_MUTED);
 
     static const char *const names[6] = {
         "Wi-Fi", "Bluetooth", "Mode avion",
@@ -3332,7 +3332,7 @@ static void draw_quicksettings(int W, int H)
 
     /* Brightness and volume: real sliders, 0..100, changed by a click. */
     int sy = y + 44 + 2 * QS_TILE_H + QS_GAP + 22;
-    gfx_text_ui(x + 18, sy, "Luminosité", C_INK);
+    gfx_text_ui(x + 18, sy, tr("luminosite"), C_INK);
     gfx_round_rect(x + 18, sy + 20, QS_W - 36, 6, 3, gfx_rgb(0xD6, 0xD6, 0xD6));
     gfx_round_rect(x + 18, sy + 20, (QS_W - 36) * qs_bright / 100, 6, 3, C_ACCENT);
     gfx_round_rect(x + 18 + (QS_W - 36) * qs_bright / 100 - 7, sy + 15, 14, 14, 7,
@@ -3359,7 +3359,7 @@ static void draw_quicksettings(int W, int H)
                        x + 18, fy + 4, C_INK);
     gfx_text_ui(x + 42, fy + 5, "88 %", C_INK);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_SETTINGS, 16), 16, x + QS_W - 112, fy + 4);
-    gfx_text_ui(x + QS_W - 88, fy + 5, "Paramètres", C_INK);
+    gfx_text_ui(x + QS_W - 88, fy + 5, tr("parametres"), C_INK);
 }
 
 static int qs_click(int mx, int my, int W, int H)
@@ -3446,7 +3446,7 @@ static void draw_power_menu(int W, int H)
     gfx_blend_rect(x + 6, y + 8, POWER_W, POWER_H, C_BLACK, 40);
     gfx_round_rect(x, y, POWER_W, POWER_H, 8, C_CHROME_EDGE);
     gfx_round_rect(x + 1, y + 1, POWER_W - 2, POWER_H - 2, 7, C_WHITE);
-    gfx_text_ui_bold(x + 14, y + 10, "Arrêter", C_MUTED);
+    gfx_text_ui_bold(x + 14, y + 10, tr("arreter"), C_MUTED);
 
     int rows[3] = { y + 34, y + 68, y + 102 };
     static const char *const labels[3] = { "Verrouiller", "Redémarrer", "Éteindre" };
@@ -3953,8 +3953,8 @@ static void layout(void)
 
     wins[WIN_SETTINGS].w = 820;  wins[WIN_SETTINGS].h = 560;
     wins[WIN_SETTINGS].x = 90;   wins[WIN_SETTINGS].y = 56;
-    wins[WIN_SETTINGS].title = "Paramètres";
-    wins[WIN_SETTINGS].task  = "Paramètres";
+    wins[WIN_SETTINGS].title = tr("parametres");
+    wins[WIN_SETTINGS].task  = tr("parametres");
     wins[WIN_SETTINGS].kind  = WIN_SETTINGS;
     wins[WIN_SETTINGS].open  = 0;
 
@@ -3981,8 +3981,8 @@ static void layout(void)
 
     wins[WIN_TASKMGR].w = 600;  wins[WIN_TASKMGR].h = 460;
     wins[WIN_TASKMGR].x = 170;  wins[WIN_TASKMGR].y = 90;
-    wins[WIN_TASKMGR].title = "Gestionnaire des tâches";
-    wins[WIN_TASKMGR].task  = "Gestionnaire des tâches";
+    wins[WIN_TASKMGR].title = tr("gestionnaire_des_taches");
+    wins[WIN_TASKMGR].task  = tr("gestionnaire_des_taches");
     wins[WIN_TASKMGR].kind  = WIN_TASKMGR;
     wins[WIN_TASKMGR].open  = 0;
 
@@ -4818,7 +4818,7 @@ static void draw_login(int W, int H)
     gfx_round_rect(x + 40, y + 64, 64, 64, 32, gfx_rgb(0xE8, 0xF1, 0xFB));
     gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 48), 48, x + 48, y + 72);
     gfx_text_ui_bold(x + 122, y + 70,
-                     login_locked ? "Session verrouillée" : "Connexion", C_INK);
+                     login_locked ? tr("session_verrouillee") : "Connexion", C_INK);
     gfx_text_ui(x + 122, y + 92, "Utilisateur  -  compte local", C_MUTED);
     if (login_delete_mode == 2) {
         gfx_text_ui(x + 40, y + 306, "Taper OUI pour supprimer le compte", gfx_rgb(0xC4,0x2B,0x1C));
@@ -4863,7 +4863,7 @@ static void draw_login(int W, int H)
     }
     gfx_text_ui(x + 122, y + 112,
                 login_locked ? "Entrez votre mot de passe pour reprendre." :
-                "Premier démarrage : choisissez le clavier et un mot de passe.",
+                tr("premier_demarrage__choisissez_le_clavier_et_un_mot_de_passe"),
                 C_MUTED);
 
     gfx_text_ui(x + 40, y + 138, "Disposition du clavier", C_INK);
@@ -4873,8 +4873,8 @@ static void draw_login(int W, int H)
                    login_azerty ? C_ACCENT : (ah ? C_HOVER : gfx_rgb(0xF5, 0xF5, 0xF5)));
     gfx_round_rect(x + 322, y + 156, 266, 38, 5,
                    !login_azerty ? C_ACCENT : (qh ? C_HOVER : gfx_rgb(0xF5, 0xF5, 0xF5)));
-    gfx_text_ui(x + 40 + (266 - gfx_text_ui_width("Français (AZERTY)")) / 2,
-                y + 168, "Français (AZERTY)",
+    gfx_text_ui(x + 40 + (266 - gfx_text_ui_width(tr("francais_azerty"))) / 2,
+                y + 168, tr("francais_azerty"),
                 login_azerty ? C_WHITE : C_INK);
     gfx_text_ui(x + 322 + (266 - gfx_text_ui_width("English (QWERTY)")) / 2,
                 y + 168, "English (QWERTY)",
@@ -4899,7 +4899,7 @@ static void draw_login(int W, int H)
                     gfx_rgb(0xC4, 0x2B, 0x1C));
     else
         gfx_text_ui(x + 40, y + 306,
-                    login_locked ? "Le mot de passe est vérifié sur cet écran." :
+                    login_locked ? tr("le_mot_de_passe_est_verifie_sur_cet_ecran") :
                     "Laissez vide pour ouvrir une session sans mot de passe.", C_MUTED);
     }
 
@@ -4907,14 +4907,14 @@ static void draw_login(int W, int H)
              my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24;
     gfx_round_rect(x + LOGIN_W - 220, y + LOGIN_H - 62, 180, 38, 5,
                    bh ? C_ACCENT_DEEP : C_ACCENT);
-    const char *label = login_locked ? "Déverrouiller" : "Se connecter";
+    const char *label = login_locked ? tr("deverrouiller") : "Se connecter";
     gfx_text_ui(x + LOGIN_W - 220 + (180 - gfx_text_ui_width(label)) / 2,
                 y + LOGIN_H - 50, label, C_WHITE);
 
     gfx_text_ui(x + 40, y + LOGIN_H - 42,
-                "Entrée : se connecter   -   Tab : changer le clavier", C_MUTED);
+                tr("entree__se_connecter______tab__changer_le_clavier"), C_MUTED);
     gfx_text_ui(x + 40, y + LOGIN_H - 22,
-                "Compte en mémoire vive : un disque persistant n'est pas encore branché.",
+                tr("compte_en_memoire_vive__un_disque_persistant_nest_pas_encore_branche"),
                 C_MUTED);
 }
 

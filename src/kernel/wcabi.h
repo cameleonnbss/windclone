@@ -204,6 +204,9 @@
  * Returns 0 when the samples reached the card, negative when absent. */
 #define SYS_AUDIO_TONE 27
 
+/* lang() — returns 0 for French, 1 for English. */
+#define SYS_LANG 28
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */

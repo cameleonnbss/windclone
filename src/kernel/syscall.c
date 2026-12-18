@@ -38,6 +38,7 @@
 #include "idt.h"
 #include "serial.h"
 #include "audio.h"
+#include "i18n.h"
 #include "string.h"
 #include "net.h"
 #include "rtc.h"
@@ -550,6 +551,10 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_WM_FULLSCREEN:
         f->rax = (uint64_t)desktop_toggle_fullscreen((int)proc_current_pid());
+        break;
+
+    case SYS_LANG:
+        f->rax = (uint64_t)i18n_get_lang();
         break;
 
     case SYS_AUDIO_TONE: {

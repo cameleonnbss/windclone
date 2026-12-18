@@ -73,6 +73,11 @@ static inline long wc_read(long fd, void *buf, unsigned long len)
     return wc_call3(SYS_READ, fd, (long)buf, (long)len);
 }
 
+static inline long wc_lang(void)
+{
+    return wc_call1(SYS_LANG, 0);
+}
+
 static inline long wc_open(const char *path)
 {
     return wc_call1(SYS_OPEN, (long)path);

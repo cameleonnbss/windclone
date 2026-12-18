@@ -403,7 +403,7 @@ static void draw(void)
      * document says so here, in the row a person reads first, because the
      * alternative is a file that looks complete. */
     f_begin();
-    f_add("NOTEPAD - ");
+    f_add((wc_lang() ? "NOTEPAD - " : "BLOC-NOTES - "));
     f_add(path);
     if (truncated)
         f_add(dirty ? "  (TRONQUE MODIFIE)" : "  (TRONQUE)");
@@ -480,7 +480,7 @@ static void draw(void)
     f_end();
 
     f_begin();
-    f_add("S:ECRIRE Y:SOUS O:OUVRIR Q:QUITTER ");
+    f_add((wc_lang() ? "S:SAVE Y:AS O:OPEN Q:QUIT " : "S:ECRIRE Y:SOUS O:OUVRIR Q:QUITTER "));
     f_add(enc_name(enc));
     f_end();
 
@@ -1227,7 +1227,7 @@ static void dialog_open_file(long pid)
         return;
     }
     if (!path_exists(target)) {
-        msg_set("Fichier introuvable");
+        msg_set((wc_lang() ? "File not found" : "Fichier introuvable"));
         say_pid(wc_app_str(line, 0, "note: open missing"), pid);
         return;
     }
@@ -1393,21 +1393,21 @@ static void draw_dialog(void)
     f_addc('\f');
 
     f_begin();
-    f_add(dlg_kind == DLG_OPEN ? "NOTEPAD - OUVRIR" :
-          dlg_kind == DLG_SAVEAS ? "NOTEPAD - ENREGISTRER SOUS" :
-          dlg_kind == DLG_DISCARD ? "NOTEPAD - MODIFICATIONS" :
-          "NOTEPAD - CONFIRMER");
+    f_add(dlg_kind == DLG_OPEN ? (wc_lang() ? "NOTEPAD - OPEN" : "BLOC-NOTES - OUVRIR") :
+          dlg_kind == DLG_SAVEAS ? (wc_lang() ? "NOTEPAD - SAVE AS" : "BLOC-NOTES - ENREGISTRER SOUS") :
+          dlg_kind == DLG_DISCARD ? (wc_lang() ? "NOTEPAD - CHANGES" : "BLOC-NOTES - MODIFICATIONS") :
+          (wc_lang() ? "NOTEPAD - CONFIRM" : "BLOC-NOTES - CONFIRMER"));
     f_end();
     f_begin();
     f_end();
 
     if (dlg_kind == DLG_CONFIRM || dlg_kind == DLG_DISCARD) {
         f_begin();
-        f_add(dlg_kind == DLG_CONFIRM ? "CE FICHIER EXISTE DEJA :" :
+        f_add(dlg_kind == DLG_CONFIRM ? (wc_lang() ? "FILE ALREADY EXISTS:" : "CE FICHIER EXISTE DEJA :") :
               "MODIFICATIONS NON ENREGISTREES :");
         f_end();
         f_begin();
-        f_add(dlg_kind == DLG_CONFIRM ? pending_path : "Ouvrir un autre fichier ?");
+        f_add(dlg_kind == DLG_CONFIRM ? pending_path : (wc_lang() ? "Open another file?" : "Ouvrir un autre fichier ?"));
         f_end();
         f_begin();
         f_end();
@@ -1440,7 +1440,7 @@ static void draw_dialog(void)
     f_begin();
     f_end();
     f_begin();
-    f_add("FICHIERS DE /TMP");
+    f_add((wc_lang() ? "FILES IN /TMP" : "FICHIERS DE /TMP"));
     f_end();
 
     for (int i = 0; i < NOTE_LIST_MAX; i++) {
@@ -1460,7 +1460,7 @@ static void draw_dialog(void)
     f_begin();
     f_end();
     f_begin();
-    f_add("CTRL+S ECRIRE  CTRL+Y SOUS  CTRL+O OUVRIR  CTRL+Q");
+    f_add((wc_lang() ? "CTRL+S SAVE  CTRL+Y AS  CTRL+O OPEN  CTRL+Q" : "CTRL+S ECRIRE  CTRL+Y SOUS  CTRL+O OUVRIR  CTRL+Q"));
     f_end();
     wc_write(STDOUT_FILENO, frame, fn);
 }

@@ -245,7 +245,7 @@ static void equals(void)
     if (op == 0) { shown = b; entry_len = 0; has_dot = 0; entry[0]='\0'; return; }
     r = apply(acc, op, b);
     if (error) {
-        wc_puts("calc: division par zero\n");
+        wc_puts((wc_lang() ? "calc: division by zero\n" : "calc: division par zero\n"));
     } else {
         log_op(acc, op, b, r);
         char line[80]; int n = 0;
@@ -303,7 +303,7 @@ static void do_func(char f)
         default: r = v; break;
     }
     if (error) {
-        wc_puts("calc: erreur\n");
+        wc_puts((wc_lang() ? "calc: error\n" : "calc: erreur\n"));
         reset();
         return;
     }
@@ -317,8 +317,8 @@ static void paint(void)
 {
     char num[40];
     if (error) {
-        wc_puts("\f\n        CALCULATRICE\n\n");
-        wc_puts("   Impossible de diviser par zero\n\n");
+        wc_puts((wc_lang() ? "\f\n        CALCULATOR\n\n" : "\f\n        CALCULATRICE\n\n"));
+        wc_puts((wc_lang() ? "   Cannot divide by zero\n\n" : "   Impossible de diviser par zero\n\n"));
         /* fall through to show keys */
     } else {
         if (entry_len > 0) {
@@ -339,13 +339,13 @@ static void paint(void)
     wc_puts("     4   5   6   -    (i)nverse (n)eg\n");
     wc_puts("     1   2   3   *    (%)         (p)i\n");
     wc_puts("     0   .   =   /    (e)xp   (l)n (L)og\n");
-    wc_puts("\n     C  EFFACER   Q  QUITTER   H  HIST\n");
+    wc_puts((wc_lang() ? "\n     C  CLEAR   Q  QUIT   H  HIST\n" : "\n     C  EFFACER   Q  QUITTER   H  HIST\n"));
     if (sci) {
         wc_puts("     MODE SCIENTIFIQUE (S)in (C)os (T)an\n");
     } else {
-        wc_puts("     (S) MODE SCIENTIFIQUE\n");
+        wc_puts((wc_lang() ? "     (S) SCIENTIFIC MODE\n" : "     (S) MODE SCIENTIFIQUE\n"));
     }
-    wc_puts("   HISTORIQUE :\n");
+    wc_puts((wc_lang() ? "   HISTORY:\n" : "   HISTORIQUE :\n"));
     if (hist_n == 0) wc_puts("   (vide)\n");
     for (int i = 0; i < hist_n; i++) {
         wc_puts("   "); wc_puts(hist[i]); wc_puts("\n");
@@ -405,12 +405,12 @@ void _start(long argc, char **argv)
 {
     (void)argc; (void)argv;
     reset();
-    wc_puts("calc: ready\n");
+    wc_puts((wc_lang() ? "calc: ready\n" : "calc: pret\n"));
     paint();
     for (;;) {
         char c = 0;
         if (wc_read(0, &c, 1) <= 0) continue;
-        if (!handle(c)) { wc_puts("calc: bye\n"); wc_exit(0); }
+        if (!handle(c)) { wc_puts((wc_lang() ? "calc: bye\n" : "calc: au revoir\n")); wc_exit(0); }
         paint();
     }
 }

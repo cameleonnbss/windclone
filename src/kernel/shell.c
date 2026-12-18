@@ -22,6 +22,7 @@
 #include "shell.h"
 #include "settings.h"
 #include "gfx.h"
+#include "i18n.h"
 #include "kmalloc.h"
 #include "usermode.h"
 #include "proc.h"

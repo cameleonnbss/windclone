@@ -234,7 +234,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
     gfx_fill(barx, bary, usedw, barh, gfx_rgb(0x00, 0x78, 0xD4));
     gfx_frame(barx, bary, barw, barh, gfx_rgb(0x80, 0x80, 0x80));
     char membuf[64]; int mi = 0;
-    const char *lab = "Mémoire : ";
+    const char *lab = tr("memoire__");
     for (int i = 0; lab[i]; i++) membuf[mi++] = lab[i];
     uint64_t usedmb = (used * 4096) / (1024 * 1024);
     uint64_t totalmb = (total * 4096) / (1024 * 1024);
@@ -285,10 +285,10 @@ void taskmgr_draw(int x, int y, int w, int h) {
         if (pv == 0) pb[pbi++] = '0'; else { char r[16]; int ri = 0; while (pv > 0) { r[ri++] = '0' + pv % 10; pv /= 10; } while (ri > 0) pb[pbi++] = r[--ri]; }
         pb[pbi] = '\0';
         gfx_text_ui(x + w / 2 + 8, ry, pb, gfx_rgb(0x1A, 0x1A, 0x1A));
-        const char *st = (tm_procs[i].state == PROC_READY) ? "Prêt" :
+        const char *st = (tm_procs[i].state == PROC_READY) ? tr("pret") :
                          (tm_procs[i].state == PROC_RUNNING) ? "Actif" :
-                         (tm_procs[i].state == PROC_BLOCKED) ? "Bloqué" :
-                         (tm_procs[i].state == PROC_EXITED) ? "Terminé" : "Noyau";
+                         (tm_procs[i].state == PROC_BLOCKED) ? tr("bloque") :
+                         (tm_procs[i].state == PROC_EXITED) ? tr("termine") : "Noyau";
         gfx_text_ui(x + w / 2 + 70, ry, st, gfx_rgb(0x1A, 0x1A, 0x1A));
         char tb[24]; int tbi = 0; uint64_t tv = tm_procs[i].mem_bytes / 1024;
         if (tv == 0) tb[tbi++] = '0'; else { char r[24]; int ri = 0; while (tv > 0) { r[ri++] = '0' + tv % 10; tv /= 10; } while (ri > 0) tb[tbi++] = r[--ri]; }
@@ -304,5 +304,5 @@ void taskmgr_draw(int x, int y, int w, int h) {
     gfx_fill(x + 112, by, 96, 26, gfx_rgb(0xC4, 0x2B, 0x1C));
     gfx_frame(x + 112, by, 96, 26, gfx_rgb(0x80, 0x1A, 0x12));
     gfx_text_ui(x + 124, by + 7, "Terminer", gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_text_ui(x + 218, by + 7, "Entrée=terminer  Échap=fermer", gfx_rgb(0x66, 0x66, 0x66));
+    gfx_text_ui(x + 218, by + 7, tr("entreeterminer__echapfermer"), gfx_rgb(0x66, 0x66, 0x66));
 }

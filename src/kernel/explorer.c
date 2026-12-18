@@ -594,9 +594,9 @@ static void ex_scan(void)
                 }
                 }
                 if (ex_count == 0) {
-                    ex_status_set("Aucun fichier trouvé");
+                    ex_status_set(tr("aucun_fichier_trouve"));
                 } else {
-                    ex_status_set("Fichiers trouvés");
+                    ex_status_set(tr("fichiers_trouves"));
                 }
             } else {
                 ex_status_set(tr("not_found"));
@@ -609,7 +609,7 @@ static void ex_scan(void)
             return;
         }
         ex_count = 0;
-        ex_status_set("Réseau : entrez une URL dans la barre d'adresse");
+        ex_status_set(tr("reseau__entrez_une_url_dans_la_barre_dadresse"));
         return;
     }
     struct wc_dirent de;
@@ -774,7 +774,7 @@ static void ex_open_file(const char *full)
         url[ui] = 0;
         ex_net_fetching = 1;
         net_start_fetch(url, "tmp/downloaded");
-        ex_status_set("Téléchargement...");
+        ex_status_set(tr("telechargement"));
         return;
     }
 
@@ -807,7 +807,7 @@ static void ex_open_file(const char *full)
             const char *verb = ""; (void)verb;
             shell_exec_line(base);
             serial_write("wm: explorer exec "); serial_write(base); serial_write("\n");
-            ex_status_set("Application lancée");
+            ex_status_set(tr("application_lancee"));
             return;
         }
         ex_status_set("Fichier .exe Windows non pris en charge ici");
@@ -928,25 +928,25 @@ static void ex_dialog_commit(void)
     if (ex_dlg == 1) {
         int64_t r = vfs_mkdir(full);
         if (r == 0) {
-            ex_status_set("Dossier créé");
+            ex_status_set(tr("dossier_cree"));
             klog("wm: explorer mkdir %s", full);
             ex_scan();
         } else {
-            ex_status_set(r == WC_EEXIST ? "Ce nom existe déjà" :
-                          r == WC_ENOSPC ? "Mémoire pleine" :
-                          "Création impossible");
+            ex_status_set(r == WC_EEXIST ? tr("ce_nom_existe_deja") :
+                          r == WC_ENOSPC ? tr("memoire_pleine") :
+                          tr("creation_impossible"));
             klog("wm: explorer mkdir refused %d", (int)r);
         }
     } else if (ex_dlg == 2 && ex_sel >= 0) {
         ex_join(target, (int)sizeof target, ex_path, ex_input);
         int64_t r = vfs_rename(ex_rows[ex_sel].full, target);
         if (r == 0) {
-            ex_status_set("Renommé");
+            ex_status_set(tr("renomme"));
             klog("wm: explorer rename %s -> %s", ex_rows[ex_sel].full, target);
             ex_scan();
         } else {
-            ex_status_set(r == WC_EPERM ? "Élément protégé" :
-                          r == WC_EEXIST ? "Ce nom existe déjà" :
+            ex_status_set(r == WC_EPERM ? tr("element_protege") :
+                          r == WC_EEXIST ? tr("ce_nom_existe_deja") :
                           r == WC_EBUSY ? "Fichier en cours d'utilisation" :
                           "Renommage impossible");
             klog("wm: explorer rename refused %d", (int)r);
@@ -963,7 +963,7 @@ static void ex_new_folder(void)
 static void ex_rename(void)
 {
     if (ex_sel < 0) {
-        ex_status_set("Sélectionnez un élément");
+        ex_status_set(tr("selectionnez_un_element"));
         return;
     }
     ex_dlg_open(2);
@@ -972,17 +972,17 @@ static void ex_rename(void)
 static void ex_copy_selected(int cut)
 {
     if (ex_sel < 0) {
-        ex_status_set("Sélectionnez un élément");
+        ex_status_set(tr("selectionnez_un_element"));
         return;
     }
     if (cut && !vfs_writable(ex_rows[ex_sel].full)) {
-        ex_status_set("Fichier système : copie seule");
+        ex_status_set(tr("fichier_systeme__copie_seule"));
         klog("wm: explorer cut refused system file");
         return;
     }
     ex_copy(ex_clip, (int)sizeof ex_clip, ex_rows[ex_sel].full);
     ex_clip_mode = cut ? 2 : 1;
-    ex_status_set(cut ? "Couper : prêt à coller" : "Copier : prêt à coller");
+    ex_status_set(cut ? tr("couper__pret_a_coller") : tr("copier__pret_a_coller"));
     klog(cut ? "wm: explorer cut %s" : "wm: explorer copy %s", ex_clip);
 }
 
@@ -1001,14 +1001,14 @@ static void ex_paste(void)
         int64_t r = vfs_rename(ex_clip, dst);
         if (r == 0) {
             klog("wm: explorer paste %s -> %s", ex_clip, dst);
-            ex_status_set("Déplacé");
+            ex_status_set(tr("deplace"));
             ex_clip_mode = 0;
             ex_scan();
             return;
         }
-        ex_status_set(r == WC_EPERM ? "Fichier système : copie seule" :
-                      r == WC_EBUSY ? "Élément en cours d'utilisation" :
-                      "Déplacement impossible");
+        ex_status_set(r == WC_EPERM ? tr("fichier_systeme__copie_seule") :
+                      r == WC_EBUSY ? tr("element_en_cours_dutilisation") :
+                      tr("deplacement_impossible"));
         klog("wm: explorer paste refused %d", (int)r);
         return;
     }
@@ -1017,9 +1017,9 @@ static void ex_paste(void)
     uint64_t bytes = 0;
     int64_t r = vfs_copy_path(ex_clip, dst, &files, &bytes);
     if (r < 0) {
-        ex_status_set(r == WC_ENOSPC ? "Mémoire pleine" :
-                      r == WC_EPERM ? "Élément protégé" :
-                      r == WC_EINVAL ? "Copie dans lui-même refusée" :
+        ex_status_set(r == WC_ENOSPC ? tr("memoire_pleine") :
+                      r == WC_EPERM ? tr("element_protege") :
+                      r == WC_EINVAL ? tr("copie_dans_luimeme_refusee") :
                       "Copie impossible");
         klog("wm: explorer paste refused %d", (int)r);
         return;
@@ -1036,7 +1036,7 @@ static void ex_paste(void)
     serial_write_dec(bytes);
     serial_write(" bytes\n");
     klog("wm: explorer paste ok");
-    ex_status_set(vfs_isdir(dst) == 1 ? "Dossier copié" : "Copié");
+    ex_status_set(vfs_isdir(dst) == 1 ? tr("dossier_copie") : tr("copie"));
     ex_scan();
 }
 
@@ -1064,7 +1064,7 @@ static void ex_delete_now(void)
         nsel = 1;
     }
     if (nsel == 0) {
-        ex_status_set("Sélectionnez un élément");
+        ex_status_set(tr("selectionnez_un_element"));
         return;
     }
     /* Windows moves a delete to the Recycle Bin. Only inside the bin does
@@ -1086,13 +1086,13 @@ static void ex_delete_now(void)
         if (r == 0) {
             klog("wm: explorer delete %s", paths[k]);
         } else {
-            ex_status_set(r == WC_EPERM ? "Fichier système : suppression impossible" :
-                          r == WC_EBUSY ? "Dossier non vide ou fichier utilisé" :
+            ex_status_set(r == WC_EPERM ? tr("fichier_systeme__suppression_impossible") :
+                          r == WC_EBUSY ? tr("dossier_non_vide_ou_fichier_utilise") :
                           "Suppression impossible");
             klog("wm: explorer delete refused %d", (int)r);
         }
     }
-    ex_status_set("Supprimé");
+    ex_status_set(tr("supprime"));
     for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
     ex_sel = -1;
     ex_sel_anchor = -1;
@@ -1104,7 +1104,7 @@ static void ex_delete(void)
     int has = (ex_has_selection());
     if (!has) { for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { has = 1; break; } }
     if (!has) {
-        ex_status_set("Sélectionnez un élément");
+        ex_status_set(tr("selectionnez_un_element"));
         return;
     }
     /* Recycle (move to bin) is immediate, like Windows. Only a permanent
@@ -1116,7 +1116,7 @@ static void ex_delete(void)
     ex_confirming = 1;
     ex_confirm_len = 0;
     ex_confirm_buf[0] = '\0';
-    ex_status_set("Taper OUI puis Entrée pour confirmer");
+    ex_status_set(tr("taper_oui_puis_entree_pour_confirmer"));
     klog("wm: explorer delete confirm");
 }
 
@@ -1141,9 +1141,9 @@ static void ex_recycle(const char *src)
         int fr = fat_delete_tree(ffi, frel);
         if (fr == FAT_OK) {
             klog("wm: explorer delete %s", src);
-            ex_status_set("Supprimé");
+            ex_status_set(tr("supprime"));
         } else {
-            ex_status_set(fr == FAT_EBUSY ? "Dossier non vide ou fichier utilisé" :
+            ex_status_set(fr == FAT_EBUSY ? tr("dossier_non_vide_ou_fichier_utilise") :
                           "Suppression impossible");
             klog("wm: explorer delete refused %d", fr);
         }
@@ -1151,7 +1151,7 @@ static void ex_recycle(const char *src)
         return;
     }
     if (!vfs_writable(src)) {
-        ex_status_set("Fichier système : non supprimable");
+        ex_status_set(tr("fichier_systeme__non_supprimable"));
         klog("wm: explorer recycle refused system file");
         return;
     }
@@ -1166,8 +1166,8 @@ static void ex_recycle(const char *src)
     ex_unique(dst, (int)sizeof dst, tr("recycle_bin"), ex_base(src));
     int64_t r = vfs_rename(src, dst);
     if (r < 0) {
-        ex_status_set(r == WC_EBUSY ? "Élément en cours d'utilisation" :
-                      "Mise à la corbeille impossible");
+        ex_status_set(r == WC_EBUSY ? tr("element_en_cours_dutilisation") :
+                      tr("mise_a_la_corbeille_impossible"));
         klog("wm: explorer recycle refused %d", (int)r);
         return;
     }
@@ -1186,7 +1186,7 @@ static void ex_recycle(const char *src)
     serial_write(" -> ");
     serial_write(dst);
     serial_write("\n");
-    ex_status_set("Placé dans la Corbeille");
+    ex_status_set(tr("place_dans_la_corbeille"));
     ex_sel = -1;
     ex_scan();
 }
@@ -1237,7 +1237,7 @@ static void ex_restore_one(const char *trashpath)
     }
     int64_t r = vfs_rename(trashpath, orig);
     if (r < 0) {
-        ex_status_set(r == WC_EEXIST ? "Un fichier existe déjà à la destination" :
+        ex_status_set(r == WC_EEXIST ? tr("un_fichier_existe_deja_a_la_destination") :
                       "Restauration impossible");
         klog("wm: explorer restore refused %d", (int)r);
         return;
@@ -1248,13 +1248,13 @@ static void ex_restore_one(const char *trashpath)
     serial_write(" -> ");
     serial_write(orig);
     serial_write("\n");
-    ex_status_set("Restauré");
+    ex_status_set(tr("restaure"));
 }
 
 static void ex_restore_selected(void)
 {
     if (ex_sel < 0) {
-        ex_status_set("Sélectionnez un élément");
+        ex_status_set(tr("selectionnez_un_element"));
         return;
     }
     char path[128];
@@ -1288,7 +1288,7 @@ static void ex_restore_all(void)
     }
     ex_sel = -1;
     ex_scan();
-    ex_status_set("Tout restauré");
+    ex_status_set(tr("tout_restaure"));
 }
 
 static int ex_row_count(void)
@@ -1314,7 +1314,7 @@ static void ex_empty_trash(void)
         vfs_remove(p);
     }
     ex_scan();
-    ex_status_set("Corbeille vidée");
+    ex_status_set(tr("corbeille_videe"));
 }
 
 static void ex_move_into(const char *src, const char *folder)
@@ -1328,12 +1328,12 @@ static void ex_move_into(const char *src, const char *folder)
     if (slash) *slash = '\0';
     else parent[0] = '\0';
     if (strcmp(parent, folder) == 0) {
-        ex_status_set("Déplacement annulé");
+        ex_status_set(tr("deplacement_annule"));
         klog("wm: explorer drop same folder");
         return;
     }
     if (!vfs_writable(src)) {
-        ex_status_set("Fichier système : lecture seule");
+        ex_status_set(tr("fichier_systeme__lecture_seule"));
         klog("wm: explorer drop refused system file");
         return;
     }
@@ -1346,9 +1346,9 @@ static void ex_move_into(const char *src, const char *folder)
     ex_unique(dst, (int)sizeof dst, folder, ex_base(src));
     int64_t r = vfs_rename(src, dst);
     if (r < 0) {
-        ex_status_set(r == WC_EEXIST ? "Ce nom existe déjà" :
-                      r == WC_EBUSY ? "Élément en cours d'utilisation" :
-                      "Déplacement impossible");
+        ex_status_set(r == WC_EEXIST ? tr("ce_nom_existe_deja") :
+                      r == WC_EBUSY ? tr("element_en_cours_dutilisation") :
+                      tr("deplacement_impossible"));
         klog("wm: explorer drop refused %d", (int)r);
         return;
     }
@@ -1357,7 +1357,7 @@ static void ex_move_into(const char *src, const char *folder)
     serial_write(" -> ");
     serial_write(dst);
     serial_write("\n");
-    ex_status_set("Déplacé");
+    ex_status_set(tr("deplace"));
     ex_scan();
 }
 
@@ -1439,7 +1439,7 @@ static void ex_fav_toggle(void)
         for (int i = idx; i < ex_fav_n - 1; i++)
             ex_copy(ex_favs[i], (int)sizeof ex_favs[0], ex_favs[i + 1]);
         ex_fav_n--;
-        ex_status_set("Retiré des favoris");
+        ex_status_set(tr("retire_des_favoris"));
     } else {
         if (ex_fav_n >= 16) {
             ex_status_set("Trop de favoris");
@@ -1447,7 +1447,7 @@ static void ex_fav_toggle(void)
         }
         ex_copy(ex_favs[ex_fav_n], (int)sizeof ex_favs[0], ex_path);
         ex_fav_n++;
-        ex_status_set("Ajouté aux favoris");
+        ex_status_set(tr("ajoute_aux_favoris"));
     }
     ex_favs_save();
 }
@@ -1460,7 +1460,7 @@ static void ex_fav_remove(int idx)
         ex_copy(ex_favs[i], (int)sizeof ex_favs[0], ex_favs[i + 1]);
     ex_fav_n--;
     ex_favs_save();
-    ex_status_set("Favori supprimé");
+    ex_status_set(tr("favori_supprime"));
 }
 
 static void ex_release_drag(int mx, int my)
@@ -1488,7 +1488,7 @@ static void ex_release_drag(int mx, int my)
         else if (idx >= 6 && idx < 6 + ex_fav_n)
             ex_move_into(ex_drag_src, ex_favs[idx - 6]);
         else {
-            ex_status_set("Déplacement annulé");
+            ex_status_set(tr("deplacement_annule"));
             klog("wm: explorer drop cancelled");
         }
     } else if (mx >= ex_win_x + EX_SIDE_W && mx < ex_win_x + ex_win_w &&
@@ -1522,7 +1522,7 @@ static void ex_release_drag(int mx, int my)
         /* Empty area inside the window (below list, etc.): current folder. */
         ex_move_into(ex_drag_src, ex_path);
     } else {
-        ex_status_set("Déplacement annulé");
+        ex_status_set(tr("deplacement_annule"));
         klog("wm: explorer drop cancelled");
     }
 
@@ -1698,6 +1698,17 @@ static void ex_address_commit(void)
     /* HTTP URL: fetch it. */
     if (strncmp(ex_addr, "http", 4) == 0) {
         ex_copy(ex_net_url, (int)sizeof ex_net_url, ex_addr);
+        /* Normalize: add trailing slash if no file extension in last segment */
+        int len = ex_len(ex_net_url);
+        int has_dot = 0;
+        for (int i = len - 1; i >= 0; i--) {
+            if (ex_net_url[i] == '/') break;
+            if (ex_net_url[i] == '.') { has_dot = 1; break; }
+        }
+        if (!has_dot && len > 0 && ex_net_url[len-1] != '/' && len < 126) {
+            ex_net_url[len] = '/';
+            ex_net_url[len+1] = 0;
+        }
         ex_net_fetching = 1;
         ex_net_done = 0;
         ex_addr_edit = 0;
@@ -1785,7 +1796,7 @@ static void ex_draw_dialog(int x, int y, int w, int h, int mx, int my)
     int chot = mx >= cx && mx < cx + 84 && my >= by && my < by + 30;
     gfx_round_rect(okx, by, 88, 30, 4,
                    okhot ? gfx_rgb(0x00, 0x67, 0xC0) : C_ACCENT_CHROME);
-    gfx_text_ui(okx + (88 - gfx_text_ui_width("Créer")) / 2, by + 8, "Créer",
+    gfx_text_ui(okx + (88 - gfx_text_ui_width(tr("creer"))) / 2, by + 8, tr("creer"),
                 C_WHITE_CHROME);
     gfx_round_rect(cx, by, 84, 30, 4,
                    chot ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0xF3, 0xF3, 0xF3));
@@ -1826,7 +1837,7 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(px + 1, py + 1, pw - 2, ph - 2, 7, C_WHITE_CHROME);
     gfx_blit_argb(wc_icon_pixels(ex_props_dir ? WC_ICON_FOLDER : WC_ICON_FILE_GENERIC, 24),
                   24, px + 18, py + 14);
-    gfx_text_ui_bold(px + 50, py + 18, "Propriétés", C_INK_CHROME);
+    gfx_text_ui_bold(px + 50, py + 18, tr("proprietes"), C_INK_CHROME);
     int ry = py + 58;
     gfx_text_ui(px + 20, ry, "Nom", C_MUTED_CHROME);
     gfx_text_ui_ellipsis(px + 130, ry, ex_props_name, pw - 150, C_INK_CHROME);
@@ -1858,7 +1869,7 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
     }
     ry += 26;
     gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
-    gfx_text_ui(px + 130, ry, ex_props_writable ? "Lecture / écriture" : "Lecture seule",
+    gfx_text_ui(px + 130, ry, ex_props_writable ? tr("lecture__ecriture") : "Lecture seule",
                 C_INK_CHROME);
     gfx_round_rect(px + pw - 112, py + ph - 44, 92, 28, 4, C_ACCENT_CHROME);
     gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width("OK")) / 2,
@@ -2121,7 +2132,7 @@ void explorer_draw(int x, int y, int w, int h)
      * until a disk exists this banner is the honest equivalent of that warning. */
     const char *status = ex_status;
     if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, tr("ready")) == 0)
-        status = "RAM volatile : ce dossier sera vidé au redémarrage";
+        status = tr("ram_volatile__ce_dossier_sera_vide_au_redemarrage");
     {
         /* A warning or an error in the status line carries the Windows badge
          * that means it, so the message is not only a colour change. */
@@ -2129,7 +2140,7 @@ void explorer_draw(int x, int y, int w, int h)
         if (status != ex_status)
             badge = WC_ICON_WARNING;
         else if (ex_contains(status, "introuvable") ||
-                 ex_contains(status, "annulé"))
+                 ex_contains(status, tr("annule")))
             badge = WC_ICON_ERROR;
         if (badge != WC_ICON_COUNT)
             gfx_blit_argb(wc_icon_pixels(badge, 16), 16, cx0 + 12, sy + 6);
@@ -2144,7 +2155,7 @@ void explorer_draw(int x, int y, int w, int h)
     else { int m=n; char r[12]; int rt=0; while(m>0){r[rt++]='0'+m%10;m/=10;} while(rt>0) tmp[ti++]=r[--rt]; }
     tmp[ti]='\0';
     for(int i=0;tmp[i];i++) cnt[ci++]=tmp[i];
-    const char *suf = " éléments";
+    const char *suf = tr("_elements");
     for(int i=0;suf[i];i++) cnt[ci++]=suf[i];
     int selc = 0;
     for (int i = 0; i < ex_count; i++) if (ex_selected[i]) selc++;
@@ -2282,7 +2293,7 @@ void explorer_draw(int x, int y, int w, int h)
         gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
         gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
         gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-        const char *items[9] = { "Ouvrir", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), "Propriétés", tr("new_folder"), "Actualiser" };
+        const char *items[9] = { "Ouvrir", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Actualiser" };
         for (int i = 0; i < 9; i++) {
             int iy = y + myr + 4 + i * item_h;
             gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
@@ -2333,7 +2344,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             klog("wm: explorer context new folder");
         } else {
             ex_scan();
-            ex_status_set("Actualisé");
+            ex_status_set(tr("actualise"));
             klog("wm: explorer context refresh");
         }
         ex_ctx = 0;
@@ -2404,7 +2415,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 else { int t = cnt; char tmp[8]; int ti = 0; while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; } while (ti > 0) num[ni++] = tmp[--ti]; }
                 num[ni] = '\0';
                 for (int i = 0; num[i] && o < 56; i++) msg[o++] = num[i];
-                const char *suf = " éléments)";
+                const char *suf = tr("_elements");
                 for (int i = 0; suf[i] && o < 62; i++) msg[o++] = suf[i];
                 msg[o] = '\0';
                 ex_status_set(msg);
@@ -2725,7 +2736,7 @@ int explorer_key(int ch)
             ex_drag_armed = 0;
             ex_dragging = 0;
             ex_drag_src[0] = '\0';
-            ex_status_set("Déplacement annulé");
+            ex_status_set(tr("deplacement_annule"));
             klog("wm: explorer drag cancelled by esc");
             return 1;
         }
@@ -2779,7 +2790,7 @@ int explorer_key(int ch)
         if (ch == 27) {
             ex_confirming = 0;
             ex_emptying = 0;
-            ex_status_set("Annulé");
+            ex_status_set(tr("annule"));
             klog("wm: explorer delete cancelled");
             return 1;
         }
@@ -2797,7 +2808,7 @@ int explorer_key(int ch)
                 }
             } else {
                 ex_confirming = 0;
-                ex_status_set("Annulé");
+                ex_status_set(tr("annule"));
                 klog("wm: explorer delete cancelled");
             }
             return 1;
@@ -2846,7 +2857,7 @@ int explorer_key(int ch)
             else { int t = cnt; char tmp[8]; int ti = 0; while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; } while (ti > 0) num[ni++] = tmp[--ti]; }
             num[ni] = '\0';
             for (int i = 0; num[i] && o < 56; i++) msg[o++] = num[i];
-            const char *suf = " éléments)";
+            const char *suf = tr("_elements");
             for (int i = 0; suf[i] && o < 62; i++) msg[o++] = suf[i];
             msg[o] = '\0';
             ex_status_set(msg);
