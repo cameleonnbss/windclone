@@ -856,6 +856,13 @@ static void ex_open_file(const char *full)
         serial_write(full);
         serial_write("\n");
         return;
+    } else if (ex_ends_with(full, ".rtf")) {
+        desktop_open_wordpad(full);
+        ex_status_set(tr("wordpad_title"));
+        serial_write("wm: explorer wordpad ");
+        serial_write(full);
+        serial_write("\n");
+        return;
     } else if (ex_ends_with(full, ".bmp") || ex_ends_with(full, ".png") ||
                ex_ends_with(full, ".jpg") || ex_ends_with(full, ".jpeg")) {
         /* Open in the real Photos window. */

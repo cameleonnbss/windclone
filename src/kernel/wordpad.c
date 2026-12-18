@@ -1,0 +1,729 @@
+/* WindClone — WordPad.
+ *
+ * A real text editor window: typing, selection (Shift+arrows, Ctrl+A),
+ * clipboard (Ctrl+C/X/V), word wrap toggle, visible caret, open .txt/.rtf,
+ * save .txt and save simple RTF ({\rtf1\ansi ... \par ...}).
+ */
+#include <stdint.h>
+#include <stddef.h>
+#include "wordpad.h"
+#include "gfx.h"
+#include "i18n.h"
+#include "serial.h"
+#include "string.h"
+#include "vfs.h"
+#include "keyboard.h"
+#include "timer.h"
+
+#define WP_MAX 8192
+#define WP_LINES 1024
+
+static int active;
+static char buf[WP_MAX];
+static int len;
+static int caret;
+static int sel_anchor = -1;
+static int wrap = 1;
+static int dirty;
+static int has_file;
+static char filename[128];
+static char clip[2048];
+static int clip_len;
+static int scroll;
+static char status[128];
+
+static int vstart[WP_LINES];
+static int vlen[WP_LINES];
+static int vcount;
+static int vcols = 80;
+
+static int dl;                 /* 0 none, 1 save, 2 open */
+static char dlg_path[128];
+static int dlg_len;
+static int dlg_mode;           /* for save: 0 txt, 1 rtf */
+static int esc_state;
+static int esc_tick;
+static int esc_p1, esc_p2, esc_semi;
+
+static int prefix_w(char *s, int n)
+{
+    char save = s[n];
+    s[n] = '\0';
+    int w = gfx_text_ui_width(s);
+    s[n] = save;
+    return w;
+}
+
+static void wcopy(char *d, int cap, const char *s)
+{
+    int i = 0;
+    while (s && s[i] && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
+
+static void slog(const char *tag, int v)
+{
+    serial_write("wordpad: ");
+    serial_write(tag);
+    serial_write(" ");
+    serial_write_dec((uint64_t)(v < 0 ? 0 : v));
+    serial_write("\n");
+}
+
+static void log_path(const char *tag, const char *p, int n)
+{
+    serial_write("wordpad: ");
+    serial_write(tag);
+    serial_write(" ");
+    serial_write(p);
+    serial_write(" (");
+    serial_write_dec((uint64_t)n);
+    serial_write(" bytes)\n");
+}
+
+static void rebuild(void)
+{
+    int cols = vcols;
+    if (cols < 8) cols = 8;
+    if (!wrap) cols = 100000;
+    vcount = 0;
+    int i = 0;
+    while (i <= len && vcount < WP_LINES) {
+        vstart[vcount] = i;
+        int end = i;
+        int col = 0;
+        while (end < len && buf[end] != '\n' && col < cols) {
+            end++; col++;
+        }
+        /* Prefer breaking at the last space when wrapping a long line. */
+        if (wrap && end < len && buf[end] != '\n' && cols > 4) {
+            int brk = end;
+            while (brk > i && buf[brk] != ' ') brk--;
+            if (brk > i) { end = brk; }
+        }
+        vlen[vcount] = end - i;
+        vcount++;
+        if (end < len && buf[end] == '\n') end++;
+        if (end == i) end++;
+        i = end;
+        if (!wrap && i <= len && vcount >= WP_LINES) break;
+    }
+    if (vcount == 0) { vstart[0] = 0; vlen[0] = 0; vcount = 1; }
+}
+
+static int has_sel(void) { return sel_anchor >= 0 && sel_anchor != caret; }
+static int sel_lo(void) { return sel_anchor < caret ? sel_anchor : caret; }
+static int sel_hi(void) { return sel_anchor < caret ? caret : sel_anchor; }
+
+static int delete_sel(void)
+{
+    if (!has_sel()) return 0;
+    int s = sel_lo(), e = sel_hi(), n = e - s;
+    for (int i = e; i <= len; i++) buf[i - n] = buf[i];
+    len -= n; caret = s; sel_anchor = -1; dirty = 1;
+    return n;
+}
+
+static void insert_ch(char c)
+{
+    if (has_sel()) delete_sel();
+    if (len + 1 >= WP_MAX) return;
+    for (int i = len; i > caret; i--) buf[i] = buf[i - 1];
+    buf[caret++] = c; len++; buf[len] = '\0'; dirty = 1;
+}
+
+static int vs_line_of_caret(void)
+{
+    int k = 0;
+    for (int i = 0; i < vcount; i++)
+        if (vstart[i] <= caret && (caret <= vstart[i] + vlen[i] || i == vcount - 1)) k = i;
+    return k;
+}
+
+static void move_vert(int dir)
+{
+    rebuild();
+    int idx = vs_line_of_caret();
+    int t = idx + dir;
+    if (t < 0) t = 0;
+    if (t >= vcount) t = vcount - 1;
+    int col = caret - vstart[idx];
+    if (col > vlen[t]) col = vlen[t];
+    caret = vstart[t] + col;
+    if (caret > len) caret = len;
+}
+
+static void move_home(void)
+{
+    while (caret > 0 && buf[caret - 1] != '\n') caret--;
+}
+static void move_end(void)
+{
+    while (caret < len && buf[caret] != '\n') caret++;
+}
+
+static int write_all(const char *path, const char *data, int n)
+{
+    int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return -1;
+    int64_t w = vfs_write(fd, data, (uint64_t)n);
+    vfs_close((int)fd);
+    return (w == n) ? 0 : -1;
+}
+
+static int ends_ci(const char *s, const char *suf)
+{
+    int ls = (int)strlen(s), lu = (int)strlen(suf);
+    if (lu > ls) return 0;
+    for (int i = 0; i < lu; i++) {
+        char a = s[ls - lu + i], b = suf[i];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+/* Build a simple RTF document from the plain text. */
+static int build_rtf(char *out, int cap)
+{
+    static const char hdr[] = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\fs24 ";
+    int o = 0;
+    for (int i = 0; hdr[i] && o < cap - 8; i++) out[o++] = hdr[i];
+    for (int i = 0; i < len && o < cap - 8; i++) {
+        char c = buf[i];
+        if (c == '\n') {
+            out[o++] = '\\'; out[o++] = 'p'; out[o++] = 'a'; out[o++] = 'r';
+            out[o++] = '\n';
+        } else if (c == '\\' || c == '{' || c == '}') {
+            out[o++] = '\\'; out[o++] = c;
+        } else if (c == '\r') {
+            continue;
+        } else {
+            out[o++] = c;
+        }
+    }
+    out[o++] = '}';
+    out[o] = '\0';
+    return o;
+}
+
+static void save_to(const char *path, int rtf)
+{
+    char target[160];
+    int n = 0;
+    for (int i = 0; path[i] && n < 150; i++) target[n++] = path[i];
+    target[n] = '\0';
+    if (!rtf && !ends_ci(target, ".rtf") && !ends_ci(target, ".txt")) {
+        const char *ext = ".txt";
+        for (int i = 0; ext[i] && n < 158; i++) target[n++] = ext[i];
+        target[n] = '\0';
+    }
+    int r;
+    if (ends_ci(target, ".rtf")) {
+        static char rb[WP_MAX * 2 + 256];
+        int rn = build_rtf(rb, (int)sizeof rb);
+        r = write_all(target, rb, rn);
+        if (r == 0) {
+            log_path("saved", target, rn);
+            serial_write("wordpad: format rtf\n");
+        }
+    } else {
+        r = write_all(target, buf, len);
+        if (r == 0) log_path("saved", target, len);
+    }
+    if (r != 0) {
+        serial_write("wordpad: save failed ");
+        serial_write(target);
+        serial_write("\n");
+        wcopy(status, (int)sizeof status, tr("wordpad_save_failed"));
+        return;
+    }
+    wcopy(filename, sizeof filename, target);
+    has_file = 1;
+    dirty = 0;
+    wcopy(status, (int)sizeof status, tr("wordpad_saved"));
+}
+
+/* Decode the simple RTF subset we write: groups, \par, escaped punctuation. */
+static int load_rtf(const char *data, int n)
+{
+    int o = 0, i = 0, skip = 0;
+    while (i < n && o < WP_MAX - 1) {
+        char c = data[i];
+        if (c == '{') {
+            i++;
+            /* Skip the font table group completely. */
+            if (i + 8 < n && data[i] == '\\' && data[i + 1] == 'f' &&
+                data[i + 2] == 'o' && data[i + 3] == 'n' && data[i + 4] == 't') {
+                int depth = 1;
+                while (i < n && depth > 0) {
+                    if (data[i] == '{') depth++;
+                    else if (data[i] == '}') depth--;
+                    i++;
+                }
+            }
+            continue;
+        }
+        if (c == '}') { i++; continue; }
+        if (c == '\\') {
+            i++;
+            if (i >= n) break;
+            char nx = data[i];
+            if (nx == '\\' || nx == '{' || nx == '}') {
+                buf[o++] = nx; i++;
+            } else if (nx == '\n' || nx == '\r') {
+                buf[o++] = '\n'; i++;
+            } else if ((nx >= 'a' && nx <= 'z') || (nx >= 'A' && nx <= 'Z')) {
+                char word[24]; int wl = 0;
+                while (i < n && ((data[i] >= 'a' && data[i] <= 'z') ||
+                                 (data[i] >= 'A' && data[i] <= 'Z')) && wl < 23)
+                    word[wl++] = data[i++];
+                word[wl] = '\0';
+                while (i < n && data[i] >= '0' && data[i] <= '9') i++;
+                if (i < n && data[i] == ' ') i++;
+                if (strcmp(word, "par") == 0 || strcmp(word, "line") == 0) {
+                    if (o < WP_MAX - 1) buf[o++] = '\n';
+                } else if (strcmp(word, "tab") == 0) {
+                    if (o < WP_MAX - 1) buf[o++] = '\t';
+                }
+            } else {
+                i++;
+            }
+            continue;
+        }
+        if (c == '\r') { i++; continue; }
+        if (c == '\n') { i++; continue; }
+        buf[o++] = c;
+        i++;
+    }
+    (void)skip;
+    buf[o] = '\0';
+    return o;
+}
+
+static void open_path(const char *path)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0) {
+        serial_write("wordpad: open failed ");
+        serial_write(path);
+        serial_write("\n");
+        wcopy(status, (int)sizeof status, tr("wordpad_open_failed"));
+        return;
+    }
+    static char tmp[WP_MAX * 2];
+    int n = 0;
+    for (;;) {
+        if (n >= (int)sizeof tmp - 1) break;
+        int64_t r = vfs_read((int)fd, tmp + n, (uint64_t)(sizeof tmp - 1 - n));
+        if (r <= 0) break;
+        n += (int)r;
+    }
+    vfs_close((int)fd);
+    tmp[n] = '\0';
+    /* UTF-16LE with BOM is converted to plain text. */
+    if (n >= 2 && (unsigned char)tmp[0] == 0xFF && (unsigned char)tmp[1] == 0xFE) {
+        int o = 0;
+        for (int i = 2; i + 1 < n && o < WP_MAX - 1; i += 2) {
+            unsigned ch = (unsigned char)tmp[i] | ((unsigned char)tmp[i + 1] << 8);
+            buf[o++] = (ch < 128) ? (char)ch : '?';
+        }
+        len = o; buf[len] = '\0';
+    } else if (ends_ci(path, ".rtf") || (n > 5 && tmp[0] == '{' && tmp[1] == '\\' &&
+               tmp[2] == 'r' && tmp[3] == 't' && tmp[4] == 'f')) {
+        len = load_rtf(tmp, n);
+    } else {
+        len = n < WP_MAX - 1 ? n : WP_MAX - 1;
+        for (int i = 0; i < len; i++) buf[i] = tmp[i];
+        buf[len] = '\0';
+    }
+    caret = 0;
+    sel_anchor = -1;
+    scroll = 0;
+    dirty = 0;
+    has_file = 1;
+    wcopy(filename, sizeof filename, path);
+    rebuild();
+    serial_write("wordpad: opened ");
+    serial_write(path);
+    serial_write(" ");
+    serial_write_dec((uint64_t)len);
+    serial_write(" chars\n");
+    wcopy(status, (int)sizeof status, tr("wordpad_ready"));
+    serial_write("wordpad: caret 0\n");
+}
+
+void wordpad_open(const char *path)
+{
+    active = 1;
+    len = 0; caret = 0; sel_anchor = -1; wrap = 1; dirty = 0; has_file = 0;
+    filename[0] = '\0';
+    clip_len = 0;
+    scroll = 0;
+    dl = 0;
+    esc_state = 0;
+    buf[0] = '\0';
+    wcopy(status, (int)sizeof status, tr("wordpad_ready"));
+    if (path && path[0]) open_path(path);
+    else {
+        rebuild();
+        serial_write("wordpad: opened new\n");
+    }
+}
+
+int wordpad_active(void) { return active; }
+void wordpad_close(void)
+{
+    if (!active) return;
+    active = 0;
+    serial_write("wordpad: closed\n");
+}
+
+static void dlg_open(int mode)
+{
+    dl = mode;
+    dlg_mode = mode == 1 ? 0 : 0;
+    dlg_path[0] = '\0';
+    dlg_len = 0;
+    if (mode == 1 && filename[0]) {
+        wcopy(dlg_path, sizeof dlg_path, filename);
+        dlg_len = (int)strlen(dlg_path);
+    }
+    serial_write(mode == 1 ? "wordpad: save dialog\n" : "wordpad: open dialog\n");
+}
+
+static void dlg_accept(void)
+{
+    if (dlg_len == 0) { dl = 0; return; }
+    char target[160];
+    wcopy(target, sizeof target, dlg_path);
+    if (dl == 1) {
+        int rtf = ends_ci(target, ".rtf") || dlg_mode == 1;
+        save_to(target, rtf);
+    } else {
+        open_path(target);
+    }
+    dl = 0;
+}
+
+static void copy_selection(void)
+{
+    if (!has_sel()) { serial_write("wordpad: copied 0\n"); return; }
+    int s = sel_lo(), e = sel_hi();
+    clip_len = e - s;
+    if (clip_len > (int)sizeof clip) clip_len = (int)sizeof clip;
+    for (int i = 0; i < clip_len; i++) clip[i] = buf[s + i];
+    slog("copied", clip_len);
+}
+
+static void paste_clip(void)
+{
+    if (clip_len <= 0) { serial_write("wordpad: pasted 0\n"); return; }
+    if (has_sel()) delete_sel();
+    int n = clip_len;
+    if (len + n >= WP_MAX) n = WP_MAX - 1 - len;
+    if (n <= 0) return;
+    for (int i = len; i >= caret; i--) buf[i + n] = buf[i];
+    for (int i = 0; i < n; i++) buf[caret + i] = clip[i];
+    len += n; caret += n; buf[len] = '\0'; dirty = 1;
+    slog("pasted", n);
+}
+
+static void log_sel(void)
+{
+    if (has_sel()) {
+        serial_write("wordpad: selection ");
+        serial_write_dec((uint64_t)sel_lo());
+        serial_write("-");
+        serial_write_dec((uint64_t)sel_hi());
+        serial_write("\n");
+    } else {
+        slog("caret", caret);
+    }
+}
+
+void wordpad_key(int ch)
+{
+    if (!active) return;
+    if (esc_state == 1 && (unsigned)(timer_ticks() - (unsigned)esc_tick) > 40) {
+        esc_state = 0;
+        if (dl) dl = 0;
+    }
+    if (dl) {
+        if (ch == 27) { dl = 0; return; }
+        if (ch == '\n') { dlg_accept(); return; }
+        if (ch == '\b') { if (dlg_len > 0) dlg_path[--dlg_len] = '\0'; return; }
+        if (ch >= 32 && ch < 127 && dlg_len < 120) {
+            dlg_path[dlg_len++] = (char)ch;
+            dlg_path[dlg_len] = '\0';
+        }
+        return;
+    }
+    /* Escape sequences: arrows, Home/End, Delete */
+    if (esc_state == 1) {
+        if (ch == '[') { esc_state = 2; esc_p1 = esc_p2 = esc_semi = 0; return; }
+        esc_state = 0;
+        if (ch == 27) { sel_anchor = -1; return; }
+    } else if (esc_state == 2) {
+        if (ch >= '0' && ch <= '9') {
+            if (esc_semi) esc_p2 = esc_p2 * 10 + (ch - '0');
+            else esc_p1 = esc_p1 * 10 + (ch - '0');
+            return;
+        }
+        if (ch == ';') { esc_semi = 1; return; }
+        esc_state = 0;
+        int shift = esc_semi && (esc_p2 == 2 || esc_p2 == 4); /* xterm: 1;2C */
+        if (shift) { if (sel_anchor < 0) sel_anchor = caret; }
+        else sel_anchor = -1;
+        rebuild();
+        if (ch == 'A') move_vert(-1);
+        else if (ch == 'B') move_vert(1);
+        else if (ch == 'C') { if (caret < len) caret++; }
+        else if (ch == 'D') { if (caret > 0) caret--; }
+        else if (ch == 'H') move_home();
+        else if (ch == 'F') move_end();
+        else if (ch == '~') {
+            if (caret < len) {
+                for (int i = caret; i < len; i++) buf[i] = buf[i + 1];
+                len--; dirty = 1;
+            }
+        }
+        log_sel();
+        return;
+    }
+    if (ch == 27) { esc_state = 1; esc_tick = (int)timer_ticks(); return; }
+    /* Control characters from keyboard driver: 1=A,3=C,22=V,24=X,19=S,15=O */
+    if (ch == 1) { /* Ctrl+A */
+        sel_anchor = 0; caret = len;
+        log_sel();
+        return;
+    }
+    if (ch == 3) { copy_selection(); return; }  /* Ctrl+C */
+    if (ch == 24) {                            /* Ctrl+X */
+        if (has_sel()) {
+            copy_selection();
+            int n = delete_sel();
+            slog("cut", n);
+            rebuild();
+        } else serial_write("wordpad: cut 0\n");
+        return;
+    }
+    if (ch == 22) { paste_clip(); rebuild(); return; } /* Ctrl+V */
+    if (ch == 19) { /* Ctrl+S */
+        if (has_file) save_to(filename, ends_ci(filename, ".rtf"));
+        else dlg_open(1);
+        return;
+    }
+    if (ch == 15) { dlg_open(2); return; }     /* Ctrl+O */
+    if (ch == 8 || ch == 127) {
+        if (has_sel()) {
+            int n = delete_sel();
+            slog("deleted selection", n);
+        } else if (ch == 8) {
+            if (caret > 0) {
+                caret--;
+                for (int i = caret; i < len; i++) buf[i] = buf[i + 1];
+                len--; dirty = 1;
+            }
+        } else if (caret < len) {
+            for (int i = caret; i < len; i++) buf[i] = buf[i + 1];
+            len--; dirty = 1;
+        }
+        rebuild(); slog("caret", caret);
+        return;
+    }
+    if (ch == '\n' || ch == '\r') { insert_ch('\n'); rebuild(); slog("caret", caret); return; }
+    if (ch == '\t') { insert_ch(' '); insert_ch(' '); insert_ch(' '); insert_ch(' '); rebuild(); return; }
+    if (ch >= 32 && ch < 127) {
+        insert_ch((char)ch);
+        rebuild();
+        slog("caret", caret);
+    }
+}
+
+void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
+{
+    if (!active) return;
+    (void)wh;
+    if (dl) {
+        /* Dialog centred: OK and Cancel buttons. */
+        int dw = 420, dh = 150;
+        int dx = wx + (ww - dw) / 2, dy = wy + 120;
+        int by = dy + dh - 38;
+        if (my >= by && my < by + 26) {
+            if (mx >= dx + dw - 200 && mx < dx + dw - 110) { dlg_accept(); return; }
+            if (mx >= dx + dw - 100 && mx < dx + dw - 12) { dl = 0; return; }
+        }
+        return;
+    }
+    if (my >= wy + 8 && my < wy + 38) {
+        int bx = wx + 10;
+        if (mx >= bx && mx < bx + 78) {
+            len = 0; caret = 0; sel_anchor = -1; dirty = 0; has_file = 0;
+            filename[0] = '\0'; buf[0] = '\0'; scroll = 0;
+            rebuild();
+            serial_write("wordpad: new\n");
+            return;
+        }
+        bx += 84;
+        if (mx >= bx && mx < bx + 78) { dlg_open(2); return; }
+        bx += 84;
+        if (mx >= bx && mx < bx + 88) {
+            if (has_file) save_to(filename, ends_ci(filename, ".rtf")); else dlg_open(1);
+            return;
+        }
+        bx += 94;
+        if (mx >= bx && mx < bx + 74) {
+            char target[160];
+            int n = 0;
+            if (has_file) {
+                wcopy(target, sizeof target, filename);
+                n = (int)strlen(target);
+            } else {
+                const char *def = "docs/document";
+                while (*def) target[n++] = *def++;
+                target[n] = '\0';
+            }
+            /* Force the .rtf extension. */
+            int dot = -1;
+            for (int i = 0; i < n; i++) if (target[i] == '.') dot = i;
+            if (dot >= 0) n = dot;
+            const char *ext = ".rtf";
+            for (int i = 0; ext[i]; i++) target[n++] = ext[i];
+            target[n] = '\0';
+            save_to(target, 1);
+            return;
+        }
+        bx += 80;
+        if (mx >= bx && mx < bx + 94) {
+            wrap = !wrap;
+            rebuild();
+            serial_write(wrap ? "wordpad: wrap on\n" : "wordpad: wrap off\n");
+            wcopy(status, (int)sizeof status, wrap ? tr("wordpad_wrap_on") : tr("wordpad_wrap_off"));
+            return;
+        }
+    }
+    /* Click in text area moves the caret to the nearest visual line. */
+    int ty = wy + 52;
+    if (my >= ty && mx >= wx + 12 && mx < wx + ww - 12) {
+        rebuild();
+        int row = scroll + (my - ty) / 16;
+        if (row < 0) row = 0;
+        if (row >= vcount) row = vcount - 1;
+        int col = (mx - wx - 16) / 7;
+        if (col < 0) col = 0;
+        if (col > vlen[row]) col = vlen[row];
+        caret = vstart[row] + col;
+        if (caret > len) caret = len;
+        sel_anchor = -1;
+        slog("caret", caret);
+    }
+}
+
+void wordpad_draw(int x, int y, int w, int h)
+{
+    if (!active) return;
+    int newcols = (w - 28) / 7;
+    if (newcols < 8) newcols = 8;
+    if (newcols != vcols) {
+        vcols = newcols;
+        rebuild();
+    }
+    gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
+    /* Toolbar */
+    gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
+    gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    struct { int bx, bw; const char *label; } btns[] = {
+        { 10, 78, tr("wordpad_new") },
+        { 94, 78, tr("wordpad_open") },
+        { 178, 88, tr("wordpad_save") },
+        { 272, 74, tr("wordpad_rtf") },
+        { 352, 94, wrap ? tr("wordpad_unwrap") : tr("wordpad_wrap") },
+    };
+    for (int i = 0; i < 5; i++) {
+        if (btns[i].bx + 20 > w) break;
+        int bw = btns[i].bw;
+        if (btns[i].bx + bw > w - 6) bw = w - 6 - btns[i].bx;
+        gfx_fill(x + btns[i].bx, y + 8, bw, 30, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + btns[i].bx, y + 8, bw, 30, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + btns[i].bx + 7, y + 15, btns[i].label, gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+
+    int ax = x + 10, ay = y + 52, aw = w - 20, ah = h - 52 - 30;
+    if (aw < 1) aw = 1;
+    if (ah < 1) ah = 1;
+    gfx_fill(ax, ay, aw, ah, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_frame(ax, ay, aw, ah, gfx_rgb(0xC8, 0xCC, 0xD2));
+    rebuild();
+    int lines_per_page = (ah - 12) / 16;
+    if (lines_per_page < 1) lines_per_page = 1;
+    int cl = vs_line_of_caret();
+    if (cl < scroll) scroll = cl;
+    if (cl >= scroll + lines_per_page) scroll = cl - lines_per_page + 1;
+    if (scroll < 0) scroll = 0;
+    int slo = has_sel() ? sel_lo() : -1, shi = has_sel() ? sel_hi() : -1;
+    for (int r = 0; r < lines_per_page && scroll + r < vcount; r++) {
+        int li = scroll + r;
+        int s = vstart[li], l = vlen[li];
+        int ly = ay + 6 + r * 16;
+        if (l > 0) {
+            char tmp[512];
+            int n = l < 511 ? l : 511;
+            for (int i = 0; i < n; i++) tmp[i] = (buf[s + i] == '\t') ? ' ' : buf[s + i];
+            tmp[n] = '\0';
+            if (slo >= 0 && shi > slo && s < shi && s + l > slo) {
+                int hs = slo > s ? slo - s : 0;
+                int he = shi < s + l ? shi - s : l;
+                int x0 = ax + 8 + prefix_w(tmp, hs);
+                int x1 = ax + 8 + prefix_w(tmp, he);
+                gfx_fill(x0, ly - 2, x1 - x0, 15, gfx_rgb(0xCC, 0xE4, 0xF7));
+            }
+            gfx_text_ui(ax + 8, ly, tmp, gfx_rgb(0x1A, 0x1A, 0x1A));
+        }
+        if (cl == li) {
+            int col = caret - s;
+            if (col < 0) col = 0;
+            if (col > l) col = l;
+            char tmp2[512];
+            int n = col < 511 ? col : 511;
+            for (int i = 0; i < n; i++) tmp2[i] = buf[s + i] == '\t' ? ' ' : buf[s + i];
+            tmp2[n] = '\0';
+            int cx = ax + 8 + prefix_w(tmp2, n);
+            gfx_fill(cx, ly - 1, 1, 14, gfx_rgb(0x00, 0x00, 0x00));
+        }
+    }
+
+    /* Status bar */
+    gfx_fill(x, y + h - 30, w, 30, gfx_rgb(0xE9, 0xEC, 0xF0));
+    gfx_fill(x, y + h - 30, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    char line[160]; int n = 0;
+    const char *fn = has_file ? filename : tr("wordpad_untitled");
+    for (int i = 0; fn[i] && n < 90; i++) line[n++] = fn[i];
+    if (dirty) { line[n++] = ' '; line[n++] = '*'; }
+    line[n] = '\0';
+    gfx_text_ui(ax + 2, y + h - 22, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_text_ui(ax + aw - 150, y + h - 22, status, gfx_rgb(0x5C, 0x5C, 0x5C));
+
+    /* Dialog */
+    if (dl) {
+        int dw = 420, dh = 150;
+        int dx = x + (w - dw) / 2, dy = y + 120;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 50);
+        gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF6, 0xF7, 0xF9));
+        gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
+        gfx_text_ui_bold(dx + 14, dy + 12, dl == 1 ? tr("wordpad_save_as") : tr("wordpad_open_title"),
+                         gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui(dx + 14, dy + 38, tr("wordpad_path"), gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_fill(dx + 14, dy + 58, dw - 28, 24, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(dx + 14, dy + 58, dw - 28, 24, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(dx + 20, dy + 63, dlg_path, gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_fill(dx + 20 + gfx_text_ui_width(dlg_path), dy + 62, 1, 15, gfx_rgb(0x1A, 0x1A, 0x1A));
+        int by = dy + dh - 38;
+        gfx_fill(dx + dw - 200, by, 90, 26, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(dx + dw - 188, by + 5, tr("ok"), gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(dx + dw - 100, by, 88, 26, gfx_rgb(0xEA, 0xEA, 0xEA));
+        gfx_frame(dx + dw - 100, by, 88, 26, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(dx + dw - 84, by + 5, tr("cancel"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+}
