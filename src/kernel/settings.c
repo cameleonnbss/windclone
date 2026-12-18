@@ -578,6 +578,7 @@ void settings_load(void)
     if (!fat16_present())
         serial_write("settings: warning: no FAT disk, using RAM store\n");
     int64_t fd = vfs_open("/settings.ini");
+    int from_settings_ini = (fd >= 0);
     if (fd < 0) fd = vfs_open("/etc/reglages.ini");
     if (fd >= 0) {
         while (have < 511) {
@@ -587,20 +588,26 @@ void settings_load(void)
         }
         buf[have] = '\0';
         vfs_close(fd);
-        if (have > 0)
+        if (have > 0) {
             serial_write("settings: loaded\n");
+        }
     }
+    int from_fat = 0;
     if (have == 0 && fat_volume_count() > 0) {
         int r = fat_read_file(0, "/settings.ini", buf, 511, (uint32_t *)&have);
         if (r == FAT_OK && have > 0) {
             buf[have] = '\0';
             serial_write("settings: loaded (fat)\n");
+            from_fat = 1;
         } else {
             have = 0;
         }
     }
     if (have == 0) {
         serial_write("settings: no settings file\n");
+        settings_first_boot = 1;
+    } else if (!from_settings_ini && !from_fat) {
+        serial_write("settings: using initrd default, first boot\n");
         settings_first_boot = 1;
         /* apply defaults already set */
         desktop_wall_set(setting_wall);

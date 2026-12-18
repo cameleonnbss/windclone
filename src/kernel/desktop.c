@@ -2698,7 +2698,7 @@ int desktop_typing(void)
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER);
-    return gfx_ready() && (login_active || run_open || search_open || explorer_typing() ||
+    return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || install_active ||
                            app);
 }
