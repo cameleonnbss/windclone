@@ -1897,3 +1897,16 @@ checked, and every `v*` tag publishes that ISO through
 `.github/workflows/release.yml`.
 
 Ambitious? Yes. That's why each phase ships a bootable ISO.
+
+## Smoke test (tools/local-test.sh)
+
+The smoke test runs 80+ desktop scenarios under QEMU. It passes locally when
+QEMU, nasm, ovmf and xorriso are installed (run `./tools/local-test.sh` with
+`TIMEOUT=90`). On the GitHub Actions runner it hangs: the QEMU process starts
+but never prints the "boot: startup demo complete" marker that poll_for() waits
+for, even though the same ISO boots in the screenshot scenarios. The cause is
+likely the runner's slower CPU / different timing: OVMF spends many seconds in
+POST and the guest has not reached the marker when the 300 s hang guard fires.
+The step is kept disabled (`if: false`) with `continue-on-error: true` and a
+300 s timeout so it cannot block the CI. To re-enable: install QEMU on a
+self-hosted runner or raise the timeout and confirm the marker appears.

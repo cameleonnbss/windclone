@@ -59,6 +59,7 @@ static void open_fixed(int id);
 #include "installer.h"
 #include "paint.h"
 #include "taskmgr.h"
+#include "eventlog.h"
 #include "tmpfs.h"
 #include "serial.h"
 #include "shell.h"
@@ -145,7 +146,7 @@ static int accent_idx;
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
-       WIN_PAINT, WIN_TASKMGR, WIN_PROGRAM };
+       WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -1208,6 +1209,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_NOTE) return WC_ICON_NOTEPAD;
     if (kind == WIN_PAINT) return WC_ICON_PHOTOS;
     if (kind == WIN_TASKMGR) return WC_ICON_SYSTEM;
+    if (kind == WIN_EVENTLOG) return WC_ICON_SYSTEM;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
@@ -1433,6 +1435,8 @@ static void draw_window(const struct window *w, int front)
         paint_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_TASKMGR)
         taskmgr_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_EVENTLOG)
+        eventlog_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PROGRAM)
         shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12,
                            w->w - 28, w->h - TITLE_H - 20);
@@ -2534,6 +2538,11 @@ int desktop_key_char(int ch)
             if (!taskmgr_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
+        if (fk == WIN_EVENTLOG) {
+            eventlog_key(ch);
+            if (!eventlog_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
         if (fk == WIN_CALC) {
             calcwin_key(ch);
             if (!calcwin_active()) close_window(fid); else painted_once = 0;
@@ -2727,6 +2736,9 @@ static void close_window(int id)
     }
     if (w->kind == WIN_TASKMGR) {
         taskmgr_close();
+    }
+    if (w->kind == WIN_EVENTLOG) {
+        eventlog_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -3111,6 +3123,11 @@ static void perform_menu_action(int action)
         if (strcmp(p, "tasklist") == 0 || strcmp(p, "taskmgr") == 0) {
             serial_write("shell: launched 'taskmgr' from the start menu\n");
             desktop_open_taskmgr();
+            break;
+        }
+        if (strcmp(p, "eventvwr") == 0 || strcmp(p, "eventlog") == 0) {
+            serial_write("shell: launched 'eventlog' from the start menu\n");
+            desktop_open_eventlog();
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -3794,6 +3811,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_TASKMGR)
             taskmgr_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_EVENTLOG)
+            eventlog_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         return;
     }
 
@@ -3912,6 +3932,13 @@ static void layout(void)
     wins[WIN_TASKMGR].task  = "Gestionnaire des tâches";
     wins[WIN_TASKMGR].kind  = WIN_TASKMGR;
     wins[WIN_TASKMGR].open  = 0;
+
+    wins[WIN_EVENTLOG].w = 500;  wins[WIN_EVENTLOG].h = 360;
+    wins[WIN_EVENTLOG].x = 200;  wins[WIN_EVENTLOG].y = 120;
+    wins[WIN_EVENTLOG].title = "Observateur d'evenements";
+    wins[WIN_EVENTLOG].task  = "Observateur d'evenements";
+    wins[WIN_EVENTLOG].kind  = WIN_EVENTLOG;
+    wins[WIN_EVENTLOG].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -4368,6 +4395,14 @@ void desktop_open_taskmgr(void)
     taskmgr_open();
     painted_once = 0;
     serial_write("wm: taskmgr opened via shell\n");
+}
+
+void desktop_open_eventlog(void)
+{
+    open_fixed(WIN_EVENTLOG);
+    eventlog_open();
+    painted_once = 0;
+    serial_write("wm: eventlog opened via shell\n");
 }
 
 char term_title_buf[96] = "C:\\Windows\\System32\\cmd.exe";

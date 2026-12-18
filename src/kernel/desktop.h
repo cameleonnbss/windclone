@@ -68,6 +68,7 @@ void desktop_open_installer(void);
 void desktop_open_paint(void);
 void desktop_open_note(const char *path);
 void desktop_open_taskmgr(void);
+void desktop_open_eventlog(void);
 void desktop_set_term_title(const char *t);
 int  desktop_task_count(void);
 int  desktop_task_info(int idx, int *out_id, char *name, int namesz,
