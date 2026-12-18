@@ -1264,9 +1264,10 @@ static const struct {
     { 28,  "Ordinateur",  WIN_STATUS,   0 },
     { 108, "Explorateur", WIN_EXPLORER, 1 },
     { 188, "Paramètres",  WIN_SETTINGS, 1 },
-    { 268, "Corbeille",   WIN_TRASH,    0 },
+    { 268, "Navigateur",  WIN_PROGRAM,  1 },
+    { 348, "Corbeille",   WIN_TRASH,    0 },
 };
-static int icon_removed[4];
+static int icon_removed[5];
 static int sel_icon = -1;
 static int last_icon_idx = -1;
 static uint64_t last_icon_click;
@@ -2158,6 +2159,11 @@ static void notif_push(const char *t, const char *x)
     toast_until = timer_ticks() + 400;
 }
 
+void desktop_notify(const char *title, const char *text)
+{
+    notif_push(title, text);
+}
+
 static void notif_clear(void)
 {
     notif_count = 0;
@@ -2608,9 +2614,13 @@ int desktop_key_char(int ch)
         if (!icon_removed[i]) {
             struct window *w = &wins[icons[i].win];
             w->open = 1; w->min = 0; w->anim_min = 0;
-            if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
+            if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS || w->kind == WIN_PROGRAM)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
-                                                    : "wm: settings opened\n");
+                          : w->kind == WIN_SETTINGS ? "wm: settings opened\n"
+                          : "wm: browser opened\n");
+            if (icons[i].label[0] == 'N') { /* Navigateur */
+                shell_exec_line("browser");
+            }
             w->anim_open = anim_clock(); w->paint_slide = ANIM_TRAVEL;
             raise_window(icons[i].win);
             klog("wm: %s opened from icon", icons[i].label);
@@ -3641,6 +3651,16 @@ static void handle_press(int mx, int my, int W, int H)
         /* The tray has two targets: the icons open quick settings, the clock
          * opens the notification and calendar flyout. Both are checked before
          * the start button, which does not reach this far right. */
+        /* Bell icon (W-122) opens notifications */
+        if (mx >= W - 130 && mx < W - 108) {
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (qs_open) { qs_open = 0; }
+            notif_open = !notif_open;
+            painted_once = 0;
+            klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
+            return;
+        }
         if (mx >= W - 240 && mx < W - 216) {
             if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
             if (cal_open) cal_close_panel();

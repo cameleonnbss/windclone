@@ -461,6 +461,7 @@ static void ex_scan(void)
             /* Fetch done: parse /net/fetched */
             ex_net_fetching = 0;
             ex_net_done = 1;
+            desktop_notify("Téléchargement", "Fichier téléchargé");
             if (ex_net_open_pending) {
                 ex_net_open_pending = 0;
                 /* Open the downloaded file based on extension */
