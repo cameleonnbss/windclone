@@ -255,8 +255,8 @@ def main():
     proc4, W4, H4, m4 = boot(iso, disk2, LOG4, MON4, QMP4)
     wait_serial(LOG4, r"boot: startup demo complete", 90)
     txt4 = open(LOG4, errors="replace").read()
-    if "shell: user Florian" not in txt4:
-        print("FAIL: corrupt settings did not fall back to Florian", file=sys.stderr)
+    if "shell: user user" not in txt4:
+        print("FAIL: corrupt settings did not fall back to user", file=sys.stderr)
         print(txt4[-500:], file=sys.stderr)
         sys.exit(1)
     qemu_quit(MON4, proc4.pid)

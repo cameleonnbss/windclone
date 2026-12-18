@@ -65,6 +65,9 @@ typedef struct
     u32 deblockingFilterControlPresentFlag;
     u32 constrainedIntraPredFlag;
     u32 redundantPicCntPresentFlag;
+    u32 entropyCodingModeFlag;
+    u32 weightedPredFlag;
+    u32 weightedBipredIdc;
 } picParamSet_t;
 
 /*------------------------------------------------------------------------------

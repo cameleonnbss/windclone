@@ -4544,8 +4544,8 @@ static void login_load_accounts(void)
         }
     }
     if (login_account_count == 0) {
-        /* default Florian account */
-        const char *nm = "Florian";
+        /* default user account */
+        const char *nm = "user";
         int j = 0; while (nm[j]) { login_account_names[0][j] = nm[j]; j++; }
         login_account_names[0][j] = '\0';
         login_account_avatars[0] = 0;
@@ -4687,9 +4687,9 @@ void desktop_account_load(void)
 {
     /* migrate legacy single account if needed */
     if (tmpfs_lookup("etc/accounts") < 0 && tmpfs_lookup("etc/password") >= 0) {
-        /* build a Florian account from legacy password */
+        /* build a user account from legacy password */
         login_account_count = 1;
-        const char *nm = "Florian";
+        const char *nm = "user";
         int j = 0; while (nm[j]) { login_account_names[0][j] = nm[j]; j++; }
         login_account_names[0][j] = '\0';
         login_account_avatars[0] = 0;

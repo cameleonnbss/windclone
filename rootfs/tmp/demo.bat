@@ -1,6 +1,6 @@
 @echo off
 echo Script de demonstration
-set NOM=Florian
+set NOM=user
 echo Bonjour %NOM%
 echo fichier cree > /tmp/demo-bat.txt
 type /tmp/demo-bat.txt

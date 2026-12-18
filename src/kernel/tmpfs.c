@@ -41,9 +41,9 @@ void tmpfs_set_user(const char *name)
     int i = 0;
     if (name) while (name[i] && i < 31) { current_user[i] = name[i]; i++; }
     current_user[i] = '\0';
-    /* Migration: the first time Florian logs in, tag any shared user-folder
+    /* Migration: the first time user logs in, tag any shared user-folder
      * entries (docs/tmp/src/$Recycle.Bin and their children) as his. */
-    if (current_user[0] != '\0' && strcmp(current_user, "Florian") == 0 && !tmpfs_migrated) {
+    if (current_user[0] != '\0' && strcmp(current_user, "user") == 0 && !tmpfs_migrated) {
         for (int j = 0; j < TMPFS_MAX_FILES; j++) {
             if (!pool[j].used) continue;
             if (pool[j].owner[0] != '\0') continue; /* already owned */

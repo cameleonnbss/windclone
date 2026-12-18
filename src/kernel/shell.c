@@ -5757,7 +5757,7 @@ static void cmd_powershell_raw(const char *rest)
         ps_mode = 1;
         term_bg_color = 0x012456;
         term_fg_color = 0xC0C0C0;
-        desktop_set_term_title("Administrateur : Windows PowerShell");
+        desktop_set_term_title("Windows PowerShell");
         surf_clear(&term);
         put_line("Windows PowerShell - WindClone");
         put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
@@ -5792,7 +5792,7 @@ static void cmd_powershell_raw(const char *rest)
         ps_mode = 1;
         term_bg_color = 0x012456;
         term_fg_color = 0xC0C0C0;
-        desktop_set_term_title("Administrateur : Windows PowerShell");
+        desktop_set_term_title("Windows PowerShell");
         surf_clear(&term);
         put_line("Windows PowerShell - WindClone");
         put_line("Tapez Get-Help, puis exit pour revenir a cmd.");

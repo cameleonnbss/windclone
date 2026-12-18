@@ -313,11 +313,50 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
     if (tmp != HANTRO_OK)
         return(tmp);
     pSliceHeader->sliceQpDelta = itmp;
+    pSliceHeader->cabacInitIdc = 0;
+    if (pPicParamSet->entropyCodingModeFlag && !IS_I_SLICE(pSliceHeader->sliceType)) {
+        tmp = h264bsdGetBits(pStrmData, 2);
+        if (tmp == END_OF_STREAM) return(HANTRO_NOK);
+        pSliceHeader->cabacInitIdc = tmp;
+    }
     itmp += (i32)pPicParamSet->picInitQp;
     if ( (itmp < 0) || (itmp > 51) )
     {
         EPRINT("slice_qp_delta");
         return(HANTRO_NOK);
+    }
+
+    /* Weighted prediction params for P slices */
+    if (pPicParamSet->weightedPredFlag && IS_P_SLICE(pSliceHeader->sliceType)) {
+        u32 value2;
+        tmp = h264bsdDecodeExpGolombUnsigned(pStrmData, &value);
+        if (tmp != HANTRO_OK) return(tmp);
+        tmp = h264bsdDecodeExpGolombUnsigned(pStrmData, &value2);
+        if (tmp != HANTRO_OK) return(tmp);
+        for (u32 wi = 0; wi < pSliceHeader->numRefIdxL0Active; wi++) {
+            tmp = h264bsdGetBits(pStrmData, 1);
+            if (tmp == END_OF_STREAM) return(HANTRO_NOK);
+            if (tmp) {
+                i32 w, o;
+                tmp = h264bsdDecodeExpGolombSigned(pStrmData, &w);
+                if (tmp != HANTRO_OK) return(tmp);
+                tmp = h264bsdDecodeExpGolombSigned(pStrmData, &o);
+                if (tmp != HANTRO_OK) return(tmp);
+            }
+            tmp = h264bsdGetBits(pStrmData, 1);
+            if (tmp == END_OF_STREAM) return(HANTRO_NOK);
+            if (tmp) {
+                    i32 w1, w2, o1, o2;
+                    tmp = h264bsdDecodeExpGolombSigned(pStrmData, &w1);
+                    if (tmp != HANTRO_OK) return(tmp);
+                    tmp = h264bsdDecodeExpGolombSigned(pStrmData, &w2);
+                    if (tmp != HANTRO_OK) return(tmp);
+                    tmp = h264bsdDecodeExpGolombSigned(pStrmData, &o1);
+                    if (tmp != HANTRO_OK) return(tmp);
+                    tmp = h264bsdDecodeExpGolombSigned(pStrmData, &o2);
+                    if (tmp != HANTRO_OK) return(tmp);
+                }
+        }
     }
 
     if (pPicParamSet->deblockingFilterControlPresentFlag)

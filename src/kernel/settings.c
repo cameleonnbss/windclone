@@ -49,7 +49,7 @@ static int setting_theme = 0;   /* 0 clair, 1 sombre */
 static int setting_size = 0;    /* 0 normal, 1 grand */
 static int setting_volume = 54; /* 0..100 */
 static long setting_offset = 0;  /* RTC adjustment, seconds */
-static char setting_name[32] = "Florian";
+static char setting_name[32] = "user";
 static int setting_lang = 0;   /* 0 français, 1 anglais */
 static int  name_editing = 0;
 static char name_buf[32];
@@ -565,7 +565,7 @@ void settings_load(void)
     setting_volume = 54;
     setting_offset = 0;
     int i = 0;
-    const char *d = "Florian";
+    const char *d = "user";
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
     setting_name[i] = '\0';
 
@@ -907,7 +907,7 @@ void settings_open_page(int p)
 
 const char *settings_account_name(void)
 {
-    if (setting_name[0] == '\0') return "Florian";
+    if (setting_name[0] == '\0') return "user";
     return setting_name;
 }
 

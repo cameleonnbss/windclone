@@ -120,6 +120,7 @@ typedef struct
     u32 numRefIdxActiveOverrideFlag;
     u32 numRefIdxL0Active;
     i32 sliceQpDelta;
+    u32 cabacInitIdc;
     u32 disableDeblockingFilterIdc;
     i32 sliceAlphaC0Offset;
     i32 sliceBetaOffset;

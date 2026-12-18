@@ -7403,12 +7403,12 @@ def scenario_actions(sc, mon, W, H):
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         mon.type_text("md demo\n")
-        wait_serial(r"shell: md Users/Florian/demo")
+        wait_serial(r"shell: md Users/user/demo")
         mon.type_text("dir\n")
         wait_serial(r"shell: dir .* shows")
         mon.shot("/tmp/wc-shellmd.png")
         mon.type_text("rd demo\n")
-        wait_serial(r"shell: rd Users/Florian/demo")
+        wait_serial(r"shell: rd Users/user/demo")
 
     elif sc == "pwshdisk":
         tw = min(TERM_W, W - 40)
@@ -8139,13 +8139,13 @@ MARKERS = {
     "proctools": ["tasklist: bell", "tasklist: windclone-shell",
                   "proc: killed pid", "shell: taskkill killed pid",
                   "finished code -9", "shell: tasklist 1 processes"],
-    "shellmd":  ["shell: md Users/Florian/demo", "shell: dir",
-                 "shell: rd Users/Florian/demo"],
+    "shellmd":  ["shell: md Users/user/demo", "shell: dir",
+                 "shell: rd Users/user/demo"],
     "color0a":  ["shell: color default", "shell: color 0A"],
     "copytype": ["copy: wrote", "shell: type /tmp/copy.txt",
                  "#define ANSWER 42"],
     "pwshdisk":  ["shell: powershell mode", "shell: powershell New-Item",
-                  "shell: powershell exit mode", "shell: dir Users/Florian shows"],
+                  "shell: powershell exit mode", "shell: dir Users/user shows"],
     "sharedcwd": ["shell: cd C:\\docs", "shell: powershell mode",
                   "shell: powershell exit mode"],
     "batrun":    ["wm: explorer opened", "wm: explorer bat demo",

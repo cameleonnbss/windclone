@@ -123,8 +123,10 @@ u32 h264bsdDecodePicParamSet(strmData_t *pStrmData, picParamSet_t *pPicParamSet)
         return(HANTRO_NOK);
     }
 
-    /* entropy_coding_mode_flag: allow CABAC (Main profile) */
+    /* entropy_coding_mode_flag */
     tmp = h264bsdGetBits(pStrmData, 1);
+    if (tmp == END_OF_STREAM) return(HANTRO_NOK);
+    pPicParamSet->entropyCodingModeFlag = tmp;
 
     tmp = h264bsdGetBits(pStrmData, 1);
     if (tmp == END_OF_STREAM)
@@ -257,38 +259,15 @@ u32 h264bsdDecodePicParamSet(strmData_t *pStrmData, picParamSet_t *pPicParamSet)
         return(HANTRO_NOK);
     }
 
-    /* weighted_pred_flag, allow Main profile */
+    /* weighted_pred_flag */
     tmp = h264bsdGetBits(pStrmData, 1);
-    if (tmp)
-    {
-        u32 luma_denom, chroma_denom;
-        h264bsdDecodeExpGolombUnsigned(pStrmData, &luma_denom);
-        h264bsdDecodeExpGolombUnsigned(pStrmData, &chroma_denom);
-        for (u32 i = 0; i < pPicParamSet->numRefIdxL0Active; i++)
-        {
-            u32 flag = h264bsdGetBits(pStrmData, 1);
-            if (flag)
-            {
-                i32 w, o;
-                h264bsdDecodeExpGolombSigned(pStrmData, &w);
-                h264bsdDecodeExpGolombSigned(pStrmData, &o);
-            }
-            flag = h264bsdGetBits(pStrmData, 1);
-            if (flag)
-            {
-                for (int j = 0; j < 2; j++)
-                {
-                    i32 w, o;
-                    h264bsdDecodeExpGolombSigned(pStrmData, &w);
-                    h264bsdDecodeExpGolombSigned(pStrmData, &o);
-                }
-            }
-        }
-    }
+    if (tmp == END_OF_STREAM) return(HANTRO_NOK);
+    pPicParamSet->weightedPredFlag = tmp;
 
     /* weighted_bipred_idc */
     tmp = h264bsdGetBits(pStrmData, 2);
-    /* allow any value for Main profile */
+    if (tmp == END_OF_STREAM) return(HANTRO_NOK);
+    pPicParamSet->weightedBipredIdc = tmp;
 
     /* pic_init_qp_minus26 */
     tmp = h264bsdDecodeExpGolombSigned(pStrmData, &itmp);

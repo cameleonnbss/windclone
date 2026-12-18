@@ -245,8 +245,8 @@ def main():
     mark = len(read_log(LOG1))
     m.click(595, 413)                          # account name field
     wait_serial(LOG1, r"settings: editing account name", 30, after=mark)
-    m.type_text("FlorianPC\n")
-    wait_serial(LOG1, r"settings: account name FlorianPC", 30, after=mark)
+    m.type_text("userPC\n")
+    wait_serial(LOG1, r"settings: account name userPC", 30, after=mark)
     wait_serial(LOG1, r"settings: saved", 30, after=mark)
     m.shot("/tmp/wc-app-settings.png")
 
@@ -257,7 +257,7 @@ def main():
     proc2, W2, H2, m2 = boot(iso, disk, LOG2, MON2, QMP2)
     txt = read_log(LOG2)
     for need in ("settings: loaded", "settings: clock offset 3600",
-                 "wm: volume ", "shell: user FlorianPC"):
+                 "wm: volume ", "shell: user userPC"):
         if need not in txt:
             raise SystemExit("settings did not persist: missing %r\n%s"
                              % (need, txt[-1500:]))
