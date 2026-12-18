@@ -76,6 +76,13 @@ jobs:
           # /tmp/wc-vidplay.png; browsertest writes the rich page and JPEG shots.
           python3 tools/qemu-desktop.py windclone.iso vidplaytest > /tmp/shot-vidplay.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso browsertest > /tmp/shot-browser.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso vidplayhd > /tmp/shot-vidplayhd.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso vidplaybig > /tmp/shot-vidplaybig.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso vidplayh264 > /tmp/shot-vidplayh264.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso browserfeatures > /tmp/shot-bfeat.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso browserlarge > /tmp/shot-blarge.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso browsertabs > /tmp/shot-btabs.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso youtubelocal > /tmp/shot-ytlocal.log 2>&1 || true
           echo "=== youtube log ==="; tail -20 /tmp/shot-youtube.log
           echo "=== github log ==="; tail -20 /tmp/shot-github.log
           echo "=== vidplay log ==="; tail -20 /tmp/shot-vidplay.log
@@ -97,6 +104,16 @@ jobs:
           # favorites and video handoff to /bin/vidplay.
           python3 tools/qemu-desktop.py windclone.iso vidplaytest
           python3 tools/qemu-desktop.py windclone.iso browsertest
+          # New in 0.1.191: 30 fps MP4, 640x480 frames, H.264 baseline
+          # I-frames, CSS/forms/cookies, >128 KiB reader pagination, tabs,
+          # and YouTube-like stream resolution launching vidplay.
+          python3 tools/qemu-desktop.py windclone.iso vidplayhd
+          python3 tools/qemu-desktop.py windclone.iso vidplaybig
+          python3 tools/qemu-desktop.py windclone.iso vidplayh264
+          python3 tools/qemu-desktop.py windclone.iso browserfeatures
+          python3 tools/qemu-desktop.py windclone.iso browserlarge
+          python3 tools/qemu-desktop.py windclone.iso browsertabs
+          python3 tools/qemu-desktop.py windclone.iso youtubelocal
           # Real HTTPS pages reached by the kernel TLS stack.
           python3 tools/qemu-desktop.py windclone.iso githubshot
           python3 tools/qemu-desktop.py windclone.iso youtubeshot

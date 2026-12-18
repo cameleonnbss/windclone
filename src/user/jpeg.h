@@ -24,8 +24,10 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define JPEG_MAX_W 128
-#define JPEG_MAX_H 96
+#define JPEG_SRC_MAX_W 1280   /* largest coded JPEG accepted (downscaled) */
+#define JPEG_SRC_MAX_H 720
+#define JPEG_MAX_W 640        /* largest RGB24 output the surfaces can paint */
+#define JPEG_MAX_H 480
 
 /* Return codes: 0 = decoded, negative = refused. */
 #define JPEG_OK          0
@@ -54,7 +56,7 @@ static uint16_t jpg_qt[4][64];
 static uint8_t  jpg_qtok[4];
 static struct jpg_huff jpg_hdc[4], jpg_hac[4];
 static uint8_t  jpg_hdc_ok[4], jpg_hac_ok[4];
-static uint8_t  jpg_planes[3][JPEG_MAX_W * JPEG_MAX_H];
+static uint8_t  jpg_planes[3][JPEG_SRC_MAX_W * JPEG_SRC_MAX_H];
 
 static int jpg_ncomp, jpg_w, jpg_h, jpg_maxh, jpg_maxv;
 static int jpg_mcu_w, jpg_mcu_h, jpg_mcu_cols, jpg_mcu_rows;
@@ -237,7 +239,7 @@ static int jpg_parse_sof(const uint8_t *seg, int slen)
     int n = seg[5];
     if (w < 1 || h < 1)
         return JPEG_ERR_FORMAT;
-    if (w > JPEG_MAX_W || h > JPEG_MAX_H)
+    if (w > JPEG_SRC_MAX_W || h > JPEG_SRC_MAX_H)
         return JPEG_ERR_BIG;
     if (n < 1 || n > 3 || slen < 6 + 3 * n)
         return JPEG_ERR_UNSUP;
@@ -272,8 +274,8 @@ static int jpg_parse_sof(const uint8_t *seg, int slen)
         c->pw = jpg_mcu_cols * c->h * 8;
         c->ph = jpg_mcu_rows * c->v * 8;
         c->stride = c->pw;
-        if (c->pw > JPEG_MAX_W || c->ph > JPEG_MAX_H
-            || c->pw * c->ph > JPEG_MAX_W * JPEG_MAX_H)
+        if (c->pw > JPEG_SRC_MAX_W || c->ph > JPEG_SRC_MAX_H
+            || c->pw * c->ph > JPEG_SRC_MAX_W * JPEG_SRC_MAX_H)
             return JPEG_ERR_BIG;
     }
     return 0;
@@ -495,8 +497,8 @@ static void jpg_ycbcr_to_rgb(uint8_t y, uint8_t cb, uint8_t cr,
 }
 
 /* Decode one baseline JPEG image. Returns 0 and fills *ow and *oh, or negative. */
-static int jpeg_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
-                       int *ow, int *oh)
+static int jpeg_decode_ex(const uint8_t *data, int len, uint8_t *out,
+                          int outcap, int maxw, int maxh, int *ow, int *oh)
 {
     if (ow) *ow = 0;
     if (oh) *oh = 0;
@@ -568,17 +570,36 @@ static int jpeg_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
                 return r;
             if (jpg_w < 1 || jpg_h < 1)
                 return JPEG_ERR_FORMAT;
-            if (outcap < jpg_w * jpg_h * 3)
+            /* Fit the decoded picture into the caller's output box by
+             * nearest-neighbour sampling while converting. A 1280x720 photo
+             * becomes 640x360 instead of overrunning the surface raster. */
+            int dw = jpg_w, dh = jpg_h;
+            if (maxw < 1) maxw = JPEG_MAX_W;
+            if (maxh < 1) maxh = JPEG_MAX_H;
+            if (dw > maxw || dh > maxh) {
+                if ((long long)dw * maxh >= (long long)dh * maxw) {
+                    dh = (int)((long long)dh * maxw / dw);
+                    if (dh < 1) dh = 1;
+                    dw = maxw;
+                } else {
+                    dw = (int)((long long)dw * maxh / dh);
+                    if (dw < 1) dw = 1;
+                    dh = maxh;
+                }
+            }
+            if (outcap < dw * dh * 3)
                 return JPEG_ERR_CAP;
 
             uint8_t *dst = out;
             if (jpg_ncomp == 1) {
                 struct jpg_comp *y = &jpg_c[0];
-                for (int yy = 0; yy < jpg_h; yy++) {
-                    for (int xx = 0; xx < jpg_w; xx++) {
-                        int sx = xx * y->h / jpg_maxh;
-                        int sy = yy * y->v / jpg_maxv;
-                        uint8_t v = jpg_planes[0][sy * y->stride + sx];
+                for (int yy = 0; yy < dh; yy++) {
+                    int sy = (int)((long long)yy * jpg_h / dh);
+                    int py = sy * y->v / jpg_maxv;
+                    for (int xx = 0; xx < dw; xx++) {
+                        int sx = (int)((long long)xx * jpg_w / dw);
+                        int px = sx * y->h / jpg_maxh;
+                        uint8_t v = jpg_planes[0][py * y->stride + px];
                         dst[0] = v; dst[1] = v; dst[2] = v;
                         dst += 3;
                     }
@@ -587,14 +608,16 @@ static int jpeg_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
                 struct jpg_comp *cy = &jpg_c[0];
                 struct jpg_comp *cb = &jpg_c[1];
                 struct jpg_comp *cr = &jpg_c[2];
-                for (int yy = 0; yy < jpg_h; yy++) {
-                    for (int xx = 0; xx < jpg_w; xx++) {
-                        int ysx = xx * cy->h / jpg_maxh;
-                        int ysy = yy * cy->v / jpg_maxv;
-                        int bsx = xx * cb->h / jpg_maxh;
-                        int bsy = yy * cb->v / jpg_maxv;
-                        int rsx = xx * cr->h / jpg_maxh;
-                        int rsy = yy * cr->v / jpg_maxv;
+                for (int yy = 0; yy < dh; yy++) {
+                    int sy = (int)((long long)yy * jpg_h / dh);
+                    int ysy = sy * cy->v / jpg_maxv;
+                    int bsy = sy * cb->v / jpg_maxv;
+                    int rsy = sy * cr->v / jpg_maxv;
+                    for (int xx = 0; xx < dw; xx++) {
+                        int sx = (int)((long long)xx * jpg_w / dw);
+                        int ysx = sx * cy->h / jpg_maxh;
+                        int bsx = sx * cb->h / jpg_maxh;
+                        int rsx = sx * cr->h / jpg_maxh;
                         uint8_t yv = jpg_planes[0][ysy * cy->stride + ysx];
                         uint8_t bv = jpg_planes[1][bsy * cb->stride + bsx];
                         uint8_t rv = jpg_planes[2][rsy * cr->stride + rsx];
@@ -603,14 +626,21 @@ static int jpeg_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
                     }
                 }
             }
-            if (ow) *ow = jpg_w;
-            if (oh) *oh = jpg_h;
+            if (ow) *ow = dw;
+            if (oh) *oh = dh;
             return JPEG_OK;
         }
         if (r != 0)
             return r;
     }
     return JPEG_ERR_FORMAT;
+}
+
+/* Decode with the full 640x480 output ceiling. */
+static int jpeg_decode(const uint8_t *data, int len, uint8_t *out, int outcap,
+                       int *ow, int *oh)
+{
+    return jpeg_decode_ex(data, len, out, outcap, JPEG_MAX_W, JPEG_MAX_H, ow, oh);
 }
 
 #endif

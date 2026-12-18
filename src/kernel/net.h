@@ -67,6 +67,10 @@ int net_start_fetch(const char *url, const char *dest);
  * difference is which protocol owns the connection afterwards. */
 int net_start_https(const char *url, const char *dest);
 
+/* POST a form body (up to 2048 bytes) to the same destinations. */
+int net_start_post(const char *url, const char *dest, const char *body, int len);
+int net_start_https_post(const char *url, const char *dest, const char *body, int len);
+
 /* 1 while a fetch the shell asked for is still running. */
 int net_fetch_busy(void);
 

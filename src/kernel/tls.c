@@ -67,10 +67,10 @@
 #include "string.h"
 
 #define TLS_PORT     8443
-#define RAW_MAX      147456     /* bytes read from TCP, records not yet parsed */
+#define RAW_MAX      655360     /* bytes read from TCP, records not yet parsed */
 #define HS_MAX       32768      /* handshake payload, messages may be split     */
 #define TR_MAX       32768      /* transcript: every handshake message          */
-#define APP_MAX      131072     /* decrypted response                           */
+#define APP_MAX      524288     /* decrypted response                           */
 #define REC_MAX      1200       /* a record we build                            */
 
 enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
@@ -101,6 +101,8 @@ static int      settled;
 static char     url[128];
 static char     dest[64];
 static char     host[64];
+static char     post_body[2048];
+static int      post_len;
 static char     cert_cn[48];
 static char     cert_issuer[48];
 static char     cert_until[12];
@@ -617,24 +619,36 @@ static int build_client_hello(uint8_t *b, int cap)
     return n;
 }
 
-static void build_get(uint8_t *b, int cap)
+static int build_request(uint8_t *b, int cap)
 {
-    static const char h1[] = "GET ";
-    static const char h2[] = " HTTP/1.0\r\nHost: ";
-    static const char h3[] = "\r\n\r\n";
     int n = 0;
-
-    for (int i = 0; h1[i] != '\0' && n + 1 < cap; i++)
-        b[n++] = (uint8_t)h1[i];
+    const char *m = post_len > 0 ? "POST " : "GET ";
+    while (*m && n + 1 < cap) b[n++] = (uint8_t)*m++;
     for (int i = 0; url[i] != '\0' && n + 1 < cap; i++)
         b[n++] = (uint8_t)url[i];
-    for (int i = 0; h2[i] != '\0' && n + 1 < cap; i++)
-        b[n++] = (uint8_t)h2[i];
-    for (int i = 0; host[i] != '\0' && n + 1 < cap; i++)
-        b[n++] = (uint8_t)host[i];
-    for (int i = 0; h3[i] != '\0' && n + 1 < cap; i++)
-        b[n++] = (uint8_t)h3[i];
+    static const char h2[] = " HTTP/1.0\r\nHost: ";
+    for (int i = 0; h2[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)h2[i];
+    for (int i = 0; host[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)host[i];
+    static const char hct[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
+    if (post_len > 0) {
+        for (int i = 0; hct[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hct[i];
+        char rev[12]; int rp = 0, v = post_len;
+        if (v == 0) rev[rp++] = '0';
+        while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+        for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) b[n++] = (uint8_t)rev[i];
+    }
+    const char *ck = http_cookie_header();
+    if (ck != 0 && ck[0] != '\0') {
+        static const char hc[] = "\r\nCookie: ";
+        for (int i = 0; hc[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hc[i];
+        for (int i = 0; ck[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)ck[i];
+    }
+    static const char h3[] = "\r\n\r\n";
+    for (int i = 0; h3[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)h3[i];
+    if (post_len > 0)
+        for (int i = 0; i < post_len && n + 1 < cap; i++) b[n++] = (uint8_t)post_body[i];
     b[n] = '\0';
+    return n;
 }
 
 static int send_client_flight(void)
@@ -977,11 +991,18 @@ static int tls_port;
 
 void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                const uint8_t *gw_mac, const char *h, int port,
-               const char *u, const char *d)
+               const char *u, const char *d,
+               const char *post, int plen)
 {
     int n = 0;
     int hp = 0;
 
+    post_len = 0;
+    if (post != 0 && plen > 0) {
+        if (plen > 2048) plen = 2048;
+        for (int i = 0; i < plen; i++) post_body[i] = post[i];
+        post_len = plen;
+    }
     tstate = TLS_HELLO;
     hello_sent = get_sent = peer_closed = 0;
     enc_read = enc_write = 0;
@@ -1117,15 +1138,23 @@ int tls_visit(void)
         return 1;
 
     if (tstate == TLS_APP && !get_sent && tcp_connected()) {
-        uint8_t req[384];
-        build_get(req, (int)sizeof req);
-        if (send_record(23, req, (int)strlen((const char *)req)) < 0) {
-            fail("the GET could not be sent");
-            return 1;
+        uint8_t req[2560];
+        int rlen = build_request(req, (int)sizeof req);
+        for (int off = 0; off < rlen; ) {
+            int chunk = rlen - off;
+            if (chunk > 1000) chunk = 1000;
+            if (send_record(23, req + off, chunk) < 0) {
+                fail("the request could not be sent");
+                return 1;
+            }
+            off += chunk;
         }
         get_sent = 1;
         make_summary();
-        klog("https: GET %s sent inside the encrypted records", url);
+        if (post_len > 0)
+            klog("https: POST %s sent inside the encrypted records", url);
+        else
+            klog("https: GET %s sent inside the encrypted records", url);
     }
 
     if (tstate == TLS_APP) {

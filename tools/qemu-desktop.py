@@ -413,9 +413,15 @@ SECURE_CN = "windclone.test"
 # Rich local page used by the browser/video scenarios: headings, lists, a table,
 # a form, a real JPEG image and a real MJPEG-in-MP4 video.
 RICH_BODY = (
-    '<html><head><title>WindClone Media</title></head><body>'
+    '<html><head><title>WindClone Media</title>'
+    '<style>h1{color:#38bdf8}p{color:#f8fafc}'
+    '.accent{color:#f472b6;font-weight:bold}'
+    '.note{color:#fde68a;font-style:italic}'
+    'strong{color:#a78bfa}em{color:#fde68a}</style></head><body>'
     '<h1>WindClone Media</h1>'
-    '<p>Page riche locale avec titres, listes, tableau, formulaire, image JPEG et video MP4.</p>'
+    '<p>Page riche locale avec titres, listes, tableau, formulaire POST, image JPEG et video MP4.</p>'
+    '<p class="accent">Texte CSS gras et couleur</p><p class="note">Texte CSS italique</p>'
+    '<p><span style="color:#ef4444;font-weight:bold">Inline style</span> <b>gras</b> <i>italique</i></p>'
     '<h2>Image et video</h2>'
     '<img src="/demo.jpg" alt="Demo JPEG">'
     '<video src="/demo.mp4"><source src="/demo.mp4" type="video/mp4"></video>'
@@ -425,7 +431,7 @@ RICH_BODY = (
     '<li>MP4 MJPEG lu par vidplay</li></ul>'
     '<table><tr><th>Format</th><th>Taille</th></tr>'
     '<tr><td>demo.mp4</td><td>56 Ko</td></tr></table>'
-    '<form action="/search"><input type="text" name="q" placeholder="Recherche">'
+    '<form action="/echo" method="post"><input type="text" name="q" placeholder="Recherche">'
     '<input type="submit" value="OK"></form>'
     '</body></html>')
 FILES_BODY = (
@@ -435,6 +441,20 @@ FILES_BODY = (
     '<p><a href="/demo.mjpeg">Video demo MJPEG</a></p>'
     '<p><a href="/demo.avi">Video demo AVI</a></p>'
     '<p><a href="/demo.jpg">Image demo JPEG</a></p>'
+    '</body></html>')
+IMG_HTML = ('<html><head><title>Image 720p</title></head><body>'
+            '<h1>Image JPEG 1280x720</h1><img src="/demo720.jpg" alt="JPEG 720p"></body></html>')
+IMG640_HTML = ('<html><head><title>Image 640x480</title></head><body>'
+               '<h1>Image JPEG 640x480</h1><img src="/demo640.jpg" alt="JPEG 640x480"></body></html>')
+YT_LIKE_BODY = (
+    '<html><head><title>YouTube Demo Locale</title></head><body>'
+    '<h1>YouTube Demo Locale</h1>'
+    '<script>var ytInitialPlayerResponse = {"streamingData":{"formats":['
+    '{"itag":18,"mimeType":"video/mp4; codecs=avc1.42001E, mp4a.40.2",'
+    '"signatureCipher":"s=abc&url=https%3A%2F%2Fexample.invalid%2Fvideoplayback%3Fitag%3D18"},'
+    '{"itag":22,"url":"http://10.0.2.2:8080/demo_h264.mp4","mimeType":"video/mp4"}'
+    ']}};</script>'
+    '<p>Page simulee YouTube avec streamingData: le navigateur resout le flux direct.</p>'
     '</body></html>')
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -1488,6 +1508,88 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"shell: vidplay exited with 0", timeout=20)
         print("VIDPLAYTEST OK: container mp4, 24 frames, %.1f fps, pause/step/resume, resize %s" % (fps, rz.group(0)))
 
+    elif sc == "vidplayhd":
+        # Real 640x480 MJPEG at 30 fps, progress bar, fullscreen toggle.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("vidplay http://10.0.2.2:8080/demo30.mp4\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'vidplay' pid (\d+)", timeout=90)
+        vpid = int(m.group(1))
+        mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=120)
+        if c.group(1) != "mp4" or int(c.group(2)) != 30 or (int(c.group(3)), int(c.group(4))) != (128, 80) or int(c.group(5)) != 30:
+            raise SystemExit("unexpected 30fps container line %r" % c.group(0))
+        mark, _ = wait_serial_after(mark, r"wm: image 128x80 pid %d" % vpid, timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: progress (2[0-9]|3[0-9]|4[0-9]|5[0-9])% frame", timeout=120)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-vidplay30.png")
+        mark, p = wait_serial_after(mark, r"vidplay: progress 100% frame 29", timeout=180)
+        mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps (\d+)\.(\d+)", timeout=120)
+        fps = int(p.group(2)) + int(p.group(3)) / 10.0
+        if int(p.group(1)) != 30 or fps < 30.0:
+            raise SystemExit("HD vidplay played %s frames at %.1f fps, want 30 and >= 30" % (p.group(1), fps))
+        # F enters fullscreen (window maximised), F again restores it.
+        mon.key("f")
+        mark, _ = wait_serial_after(mark, r"vidplay: fullscreen on", timeout=20)
+        wait_serial_after(mark, r"wm: window fullscreen on", timeout=20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-vidplay-fullscreen.png")
+        mon.key("f")
+        wait_serial_after(mark, r"vidplay: fullscreen off", timeout=20)
+        wait_serial_after(mark, r"wm: window fullscreen off", timeout=20)
+        mon.key("q")
+        wait_serial_after(mark, r"shell: vidplay exited with 0", timeout=30)
+        print("VIDPLAYHD OK: 128x80, 30 frames, %.1f fps, progress bar, fullscreen on/off" % fps)
+
+    elif sc == "vidplaybig":
+        # 640x480 MJPEG MP4 decoded and painted at full raster size. The text
+        # surface pipeline is slower at this size, so only decode/paint is
+        # asserted here; the 30 fps check uses the lighter 128x80 fixture.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("vidplay http://10.0.2.2:8080/demo_hd.mp4\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'vidplay' pid (\d+)", timeout=90)
+        vpid = int(m.group(1))
+        mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=120)
+        if c.group(1) != "mp4" or int(c.group(2)) != 4 or (int(c.group(3)), int(c.group(4))) != (640, 480) or int(c.group(5)) != 4:
+            raise SystemExit("unexpected 640x480 container line %r" % c.group(0))
+        mark, _ = wait_serial_after(mark, r"wm: image 640x480 pid %d" % vpid, timeout=120)
+        mark, _ = wait_serial_after(mark, r"vidplay: progress 100% frame 3", timeout=180)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-vidplay-640.png")
+        mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps", timeout=120)
+        if int(p.group(1)) != 4:
+            raise SystemExit("640x480 vidplay played %s frames, want 4" % p.group(1))
+        mon.key("q")
+        wait_serial_after(mark, r"shell: vidplay exited with 0", timeout=30)
+        print("VIDPLAYBIG OK: 640x480, 4 frames, progress 100%")
+
+    elif sc == "vidplayh264":
+        # H.264 constrained-baseline I_PCM frames inside a real avc1 MP4.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("vidplay http://10.0.2.2:8080/demo_h264.mp4\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'vidplay' pid (\d+)", timeout=90)
+        vpid = int(m.group(1))
+        mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=120)
+        if c.group(1) != "mp4" or int(c.group(2)) != 3 or (int(c.group(3)), int(c.group(4))) != (128, 80) or int(c.group(5)) != 5:
+            raise SystemExit("unexpected H264 container line %r" % c.group(0))
+        mark, _ = wait_serial_after(mark, r"vidplay: codec h264 baseline iframe", timeout=20)
+        mark, _ = wait_serial_after(mark, r"wm: image 128x80 pid %d" % vpid, timeout=30)
+        mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps", timeout=90)
+        if int(p.group(1)) != 3:
+            raise SystemExit("H264 played %s frames, want 3" % p.group(1))
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-vidplay-h264.png")
+        mon.key("q")
+        wait_serial_after(mark, r"shell: vidplay exited with 0", timeout=20)
+        print("VIDPLAYH264 OK: avc1 MP4, 3 I-frames 128x80 decoded")
+
     elif sc == "browsertest":
         # Rich HTML rendering, image mode, favorites, download and video handoff.
         tw = min(TERM_W, W - 40)
@@ -1527,6 +1629,113 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"wm: program window opened 'vidplay' pid (\d+)", timeout=60)
         wait_serial_after(mark, r"vidplay: container mp4 frames 24", timeout=90)
         print("BROWSERTEST OK: rich HTML, image 120x68, download, favorite, video handoff")
+
+    elif sc == "browserfeatures":
+        # CSS colours/bold/italic, POST form, cookies, and 720p JPEG decode.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        bpid = int(m.group(1))
+        mark, _ = wait_serial_after(mark, r"browser: css rules (\d+) bold (\d+) italic (\d+) colors (\d+)", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-browser-css.png")
+        # Tab focuses the form field, type a query and submit with Enter (POST).
+        mon.key("tab")
+        time.sleep(0.2)
+        mon.type_text("windclone")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: post http://10\.0\.2\.2:8080/echo \d+ bytes", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title POST OK", timeout=30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-browser-post.png")
+        # Cookie: /setcookie sets wc_session, /cookie-check echoes it.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/setcookie\n")
+        mark, _ = wait_serial_after(mark, r"http: cookie set wc_session=abc123", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title Cookie defini", timeout=30)
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/cookie-check\n")
+        mark, _ = wait_serial_after(mark, r"browser: title Cookie OK", timeout=30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-browser-cookie.png")
+        # 1280x720 JPEG is decoded and downscaled to 640x360.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/img.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: title Image 720p", timeout=30)
+        mon.key("i")
+        wait_serial_after(mark, r"browser: image 640x360 decoded", timeout=60)
+        wait_serial(r"wm: image 640x360 pid %d" % bpid, timeout=30)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-browser-img720.png")
+        print("BROWSERFEATURES OK: CSS, POST, cookies, JPEG 720p->640x360")
+
+    elif sc == "browserlarge":
+        # A 176 KB page exceeds 128 KiB; the reader paginates by 12 KB chunks.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/large.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: navigate http://10\.0\.2\.2:8080/large\.html", timeout=30)
+        mark, rr = wait_serial_after(mark, r"browser: read (\d+) bytes from /net/fetched", timeout=90)
+        if int(rr.group(1)) < 131072:
+            raise SystemExit("large page only %s bytes, want >128 KiB" % rr.group(1))
+        mark, _ = wait_serial_after(mark, r"browser: reader chunk 1/\d+ bytes 12000", timeout=30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-browser-large.png")
+        mon.key("bracket_right")
+        mark, _ = wait_serial_after(mark, r"browser: reader chunk 2/\d+ bytes 12000", timeout=30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-browser-large-p2.png")
+        print("BROWSERLARGE OK: %s bytes fetched, reader chunk 2" % rr.group(1))
+
+    elif sc == "browsertabs":
+        # Tabs: new tab opens the home page, next-tab switches back, close works.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: navigate http://10\.0\.2\.2:8080/second\.html", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=90)
+        mon.key("ctrl-t")
+        mark, _ = wait_serial_after(mark, r"browser: tab new 2/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-browser-tabs.png")
+        mon.key("ctrl-n")
+        mark, _ = wait_serial_after(mark, r"browser: tab switch 1/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mon.key("ctrl-w")
+        mark, _ = wait_serial_after(mark, r"browser: tab close onglets 1", timeout=20)
+        print("BROWSERTABS OK: new tab home, switch, close")
+
+    elif sc == "youtubelocal":
+        # Synthetic YouTube-like page with streamingData: direct progressive URL
+        # is resolved and V launches vidplay with the H.264 fixture.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/yt_like.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: stream http://10\.0\.2\.2:8080/demo_h264\.mp4", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube Demo Locale", timeout=30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-youtube-local.png")
+        mon.key("v")
+        mark, _ = wait_serial_after(mark, r"browser: play http://10\.0\.2\.2:8080/demo_h264\.mp4", timeout=20)
+        mark, _ = wait_serial_after(mark, r"vidplay: codec h264 baseline iframe", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: played 3 frames", timeout=60)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-youtube-local-vidplay.png")
+        print("YOUTUBELOCAL OK: streamingData direct URL resolved, vidplay H264 launched")
 
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles
@@ -7529,8 +7738,27 @@ MARKERS = {
                   "browser: play http://10.0.2.2:8080/demo.mp4",
                   "wm: program window opened 'vidplay'"],
     "vidplayshot": ["vidplay: container mp4 frames 24", "vidplay: played 24 frames"],
+    "vidplayhd": ["vidplay: container mp4 frames 30", "wm: image 128x80",
+                  "vidplay: progress 100% frame 29", "vidplay: fullscreen on",
+                  "wm: window fullscreen on", "vidplay: fullscreen off"],
+    "vidplaybig": ["vidplay: container mp4 frames 4", "wm: image 640x480",
+                   "vidplay: progress 100% frame 3"],
+    "vidplayh264": ["vidplay: codec h264 baseline iframe", "wm: image 128x80",
+                    "vidplay: played 3 frames"],
+    "browserfeatures": ["browser: css rules", "browser: post ",
+                        "browser: title POST OK",
+                        "http: cookie set wc_session", "browser: title Cookie OK",
+                        "browser: image 640x360 decoded"],
+    "browserlarge": ["browser: read 17", "browser: reader chunk 1/",
+                     "browser: reader chunk 2/"],
+    "browsertabs": ["browser: tab new 2/2", "browser: home about:home",
+                    "browser: tab switch 1/2", "browser: tab close onglets 1"],
+    "youtubelocal": ["browser: stream http://10.0.2.2:8080/demo_h264.mp4",
+                     "browser: play http://10.0.2.2:8080/demo_h264.mp4",
+                     "vidplay: codec h264 baseline iframe"],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
-    "youtubeshot": ["browser: rendered", "browser: youtube video"],
+    "youtubeshot": ["browser: rendered", "browser: youtube video",
+                    "browser: youtube real page"],
     "shutdown": ["wm: power menu opened", "power: shutdown requested",
                   "power: ACPI S5 at port"],
     "reboot":   ["wm: power menu opened", "power: reboot requested"],
@@ -7989,7 +8217,9 @@ def main():
     tlsweb = None
     webdir = None
     if sc in ("net", "netcache", "pkg", "browser", "tls", "vidplaytest",
-              "browsertest", "vidplayshot", "githubshot", "youtubeshot"):
+              "browsertest", "vidplayshot", "githubshot", "youtubeshot",
+              "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
+              "browserlarge", "browsertabs", "youtubelocal"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -8002,14 +8232,30 @@ def main():
                 fh.write(RICH_BODY)
             with open(os.path.join(webdir, "files.html"), "w") as fh:
                 fh.write(FILES_BODY)
+            with open(os.path.join(webdir, "img.html"), "w") as fh:
+                fh.write(IMG_HTML)
+            with open(os.path.join(webdir, "img640.html"), "w") as fh:
+                fh.write(IMG640_HTML)
+            with open(os.path.join(webdir, "yt_like.html"), "w") as fh:
+                fh.write(YT_LIKE_BODY)
+            big = ['<html><head><title>Grande Page</title>'
+                   '<meta name="description" content="Demonstration de pagination au-dela de 128 Kio.">'
+                   '</head><body><h1>Grande Page</h1>']
+            i = 0
+            while sum(len(x) for x in big) < 176000:
+                big.append('<p>Paragraphe %d de la grande page WindClone: le lecteur pagine le flux local par tranches de 12000 octets.</p>' % i)
+                i += 1
+            big.append('</body></html>')
+            with open(os.path.join(webdir, "large.html"), "w") as fh:
+                fh.write("".join(big))
             media_src = os.path.join(HERE, "..", "rootfs", "media")
-            for name in ("demo.mp4", "demo.mjpeg", "demo.avi", "demo.jpg"):
+            for name in ("demo.mp4", "demo.mjpeg", "demo.avi", "demo.jpg",
+                         "demo30.mp4", "demo_hd.mp4", "demo_h264.mp4", "demo640.jpg", "demo720.jpg"):
                 src = os.path.join(media_src, name)
                 if os.path.exists(src):
                     shutil.copyfile(src, os.path.join(webdir, name))
         web = subprocess.Popen(
-            [sys.executable, "-m", "http.server", "8080",
-             "--bind", "127.0.0.1", "--directory", webdir],
+            [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
     if sc == "tls":

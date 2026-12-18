@@ -38,9 +38,7 @@
 #define TMPFS_MAX_FILES  64     /* files in the store: enough for a real folder
                                   * tree and a recursive copy of it */
 #define TMPFS_NAME_MAX   64     /* per file, NUL-terminated, no leading '/' */
-#define TMPFS_FILE_MAX   131072 /* bytes per file: big enough for a fetched
-                                  * HTML page or a short MJPEG video; 8 MiB of
-                                  * .bss in total */
+#define TMPFS_FILE_MAX   524288 /* bytes per file: large HTML pages and HD video */
 
 /* Zero the pool. Called from vfs_init(), before any path lookup can happen. */
 void tmpfs_init(void);

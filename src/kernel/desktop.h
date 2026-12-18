@@ -33,6 +33,11 @@ int desktop_wants_frame(void);
  * from the shell's launch path, never from an IRQ. */
 void wm_open_program(int slot, int pid);
 
+/* Toggle fullscreen for the live program window owned by `pid`: maximise it
+ * when normal, restore its saved geometry when already maximised. Returns 1
+ * (fullscreen on), 0 (restored) or -1 when no such window exists. */
+int desktop_toggle_fullscreen(int pid);
+
 /* The pid of the program whose window is on top, or 0 when the keyboard belongs
  * to the console. The idle loop asks this for every keystroke: a program that has
  * claimed the keyboard (by calling read(0)) keeps receiving keys only while this

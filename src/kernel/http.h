@@ -17,7 +17,13 @@
  * a dotted quad). Either url/dest may be NULL for the defaults. */
 void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                 const uint8_t *gw_mac, const char *host, int port,
-                const char *url, const char *dest);
+                const char *url, const char *dest,
+                const char *post, int postlen);
+
+/* Cookie jar shared by HTTP and HTTPS: one name=value pair learned from the
+ * latest Set-Cookie header and sent back on every later request. */
+const char *http_cookie_header(void);
+void http_cookie_observe(const uint8_t *resp, int len);
 
 /* Advance the fetch once. Returns 1 when it is over (stored or failed). */
 int http_visit(void);

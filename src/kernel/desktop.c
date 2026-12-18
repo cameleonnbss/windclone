@@ -384,6 +384,21 @@ static void set_maximised(struct window *w, int on, int W, int H)
     }
 }
 
+int desktop_toggle_fullscreen(int pid)
+{
+    int W = gfx_width(), H = gfx_height();
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        struct window *w = &wins[i];
+        if (!w->open || w->kind != WIN_PROGRAM || w->pid != pid)
+            continue;
+        int on = !w->max;
+        set_maximised(w, on, W, H);
+        klog(on ? "wm: window fullscreen on" : "wm: window fullscreen off");
+        return on;
+    }
+    return -1;
+}
+
 /* Which tile a pointer in (mx,my) means: left/right edge for a half, and a top
  * or bottom end of that edge for a quarter. 0 when the pointer is in open
  * space. This is the one place the edge and corner rules live; the drop and

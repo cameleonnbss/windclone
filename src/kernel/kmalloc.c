@@ -14,7 +14,7 @@ void panic(const char *why);
  * virtual 0 (NULL trap), from the kernel at -2 GiB and from whatever
  * range the HHDM occupies. */
 #define HEAP_BASE        0x4000000000ULL
-#define HEAP_MAX_SIZE    (16ULL * 1024 * 1024)   /* virtual reservation */
+#define HEAP_MAX_SIZE    (64ULL * 1024 * 1024)   /* virtual reservation */
 #define HEAP_GROW_STEP   (64ULL * 1024)          /* map in 64 KiB units */
 
 #define BLOCK_MAGIC      0x5743484BU             /* "WCHEK" */

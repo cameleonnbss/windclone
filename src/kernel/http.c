@@ -31,7 +31,7 @@
 #include "string.h"
 
 #define HTTP_PORT     8080      /* the harness http.server on the host loopback */
-#define RESP_MAX      131072    /* the whole response, headers and body         */
+#define RESP_MAX      524288    /* the whole response, headers and body         */
 #define FETCH_NAME    "net/fetched"
 #define SETTLE_LIMIT  16u       /* idle visits before we call a response done   */
 #define URL_MAX       128
@@ -62,26 +62,72 @@ static void copy_str(char *dst, int cap, const char *src, const char *dflt)
     dst[n] = '\0';
 }
 
-/* The one request line this client knows, built around the asked-for path. It
- * is HTTP/1.0 on purpose: the peer closes after its response, so a FIN is the
- * honest end of the body and the client does not have to guess. */
-static int build_get(uint8_t *out, int cap)
-{
-    static const char h1[] = "GET ";
-    static const char h2[] = " HTTP/1.0\r\nHost: ";
-    static const char h3[] = "\r\n\r\n";
-    int n = 0;
+/* Request builder: GET, or POST with a form body when post_len > 0. Every
+ * request carries the cookie jar when it has a value, and POST announces its
+ * content type and length so Python's handler can read the body. */
+static char post_body[2048];
+static int post_len;
+static char cookie_jar[192];
 
-    for (unsigned i = 0; h1[i] != '\0' && n + 1 < cap; i++)
-        out[n++] = (uint8_t)h1[i];
-    for (unsigned i = 0; url[i] != '\0' && n + 1 < cap; i++)
-        out[n++] = (uint8_t)url[i];
-    for (unsigned i = 0; h2[i] != '\0' && n + 1 < cap; i++)
-        out[n++] = (uint8_t)h2[i];
-    for (unsigned i = 0; host[i] != '\0' && n + 1 < cap; i++)
-        out[n++] = (uint8_t)host[i];
-    for (unsigned i = 0; h3[i] != '\0' && n + 1 < cap; i++)
-        out[n++] = (uint8_t)h3[i];
+const char *http_cookie_header(void) { return cookie_jar; }
+
+void http_cookie_observe(const uint8_t *r, int n)
+{
+    static const char key[] = "set-cookie:";
+    for (int i = 0; i + 11 < n; i++) {
+        int k = 0;
+        while (k < 11) {
+            uint8_t c = r[i + k];
+            if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
+            if (c != (uint8_t)key[k]) break;
+            k++;
+        }
+        if (k != 11) continue;
+        int j = i + 11;
+        while (j < n && (r[j] == ' ' || r[j] == '\t')) j++;
+        int v = 0;
+        while (j < n && r[j] != ';' && r[j] != '\r' && r[j] != '\n'
+               && r[j] != ' ' && v < (int)sizeof cookie_jar - 1)
+            cookie_jar[v++] = (char)r[j++];
+        cookie_jar[v] = '\0';
+        if (v > 0) {
+            serial_write("http: cookie set ");
+            serial_write(cookie_jar);
+            serial_write("\n");
+            klog("http: cookie set %s", cookie_jar);
+        }
+        return;
+    }
+}
+
+static int build_request(uint8_t *out, int cap)
+{
+    int n = 0;
+    const char *m = post_len > 0 ? "POST " : "GET ";
+    while (*m && n + 1 < cap) out[n++] = (uint8_t)*m++;
+    for (int i = 0; url[i] && n + 1 < cap; i++) out[n++] = (uint8_t)url[i];
+    static const char h2[] = " HTTP/1.0\r\nHost: ";
+    for (int i = 0; h2[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h2[i];
+    for (int i = 0; host[i] && n + 1 < cap; i++) out[n++] = (uint8_t)host[i];
+    static const char hct[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
+    if (post_len > 0) {
+        for (int i = 0; hct[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hct[i];
+        char num[12]; int np = 0, v = post_len;
+        if (v == 0) num[np++] = '0';
+        char rev[12]; int rp = 0;
+        while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+        for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) out[n++] = (uint8_t)rev[i];
+        (void)num; (void)np;
+    }
+    if (cookie_jar[0] != '\0') {
+        static const char hc[] = "\r\nCookie: ";
+        for (int i = 0; hc[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hc[i];
+        for (int i = 0; cookie_jar[i] && n + 1 < cap; i++) out[n++] = (uint8_t)cookie_jar[i];
+    }
+    static const char h3[] = "\r\n\r\n";
+    for (int i = 0; h3[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h3[i];
+    if (post_len > 0)
+        for (int i = 0; i < post_len && n + 1 < cap; i++) out[n++] = (uint8_t)post_body[i];
     return n;
 }
 
@@ -89,10 +135,17 @@ static int http_port;
 
 void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                 const uint8_t *mac, const char *h, int port,
-                const char *u, const char *d)
+                const char *u, const char *d,
+                const char *post, int plen)
 {
     int pos = 0;
 
+    post_len = 0;
+    if (post != 0 && plen > 0 && plen <= (int)sizeof post_body) {
+        if (plen > 2048) plen = 2048;
+        for (int i = 0; i < plen; i++) post_body[i] = post[i];
+        post_len = plen;
+    }
     copy_str(url, (int)sizeof url, u, "/");
     copy_str(dest, (int)sizeof dest, d, FETCH_NAME);
     http_port = port > 0 ? port : HTTP_PORT;
@@ -184,6 +237,7 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
 
     if (blen < 0)
         blen = 0;
+    http_cookie_observe(r, n);
 
     int idx = tmpfs_lookup(name);
     if (idx < 0)
@@ -267,8 +321,8 @@ int http_visit(void)
     }
 
     if (!req_sent && tcp_connected()) {
-        uint8_t req[384];
-        int rlen = build_get(req, (int)sizeof req);
+        uint8_t req[2560];
+        int rlen = build_request(req, (int)sizeof req);
         int sent = tcp_send(req, rlen);
         if (sent != rlen) {
             serial_write("http: the request did not fit the send queue\n");
@@ -276,7 +330,10 @@ int http_visit(void)
             return 1;
         }
         req_sent = 1;
-        klog("http: GET %s sent, awaiting response", url);
+        if (post_len > 0)
+            klog("http: POST %s sent, awaiting response", url);
+        else
+            klog("http: GET %s sent, awaiting response", url);
         return 0;
     }
 

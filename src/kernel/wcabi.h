@@ -192,6 +192,14 @@
  * how the browser opens /bin/vidplay on a video it found in a page. */
 #define SYS_SPAWN_WIN 24
 
+/* POST navigation: url, secure, body pointer, body length. The kernel keeps a
+ * copy of the form body (max 2048 bytes) until the request is sent. */
+#define SYS_FETCH_POST 25
+
+/* Toggle fullscreen (maximise/restore) for the calling program's window.
+ * Returns 1 when fullscreen is now on, 0 when restored, negative on error. */
+#define SYS_WM_FULLSCREEN 26
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */

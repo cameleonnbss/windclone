@@ -1,0 +1,299 @@
+/* WindClone — minimal H.264 baseline I-picture decoder.
+ *
+ * Supports constrained-baseline intra frames only: I_PCM macroblocks (raw
+ * 4:2:0 samples) and Intra16x16 macroblocks with no coded residual.  No
+ * P/B frames, no CAVLC residual decoding, no CABAC, no High profile.  It is
+ * the first rung above MJPEG: enough to parse a real MP4 avc1 track and paint
+ * I-frames, not a general H.264 decoder.
+ */
+#ifndef WINDCLONE_H264_IFRAME_H
+#define WINDCLONE_H264_IFRAME_H
+#include <stdint.h>
+#include <stddef.h>
+
+#define H264_MAX_W 640
+#define H264_MAX_H 480
+
+static uint8_t h264_y[H264_MAX_W * H264_MAX_H];
+static uint8_t h264_cb[(H264_MAX_W / 2) * (H264_MAX_H / 2)];
+static uint8_t h264_cr[(H264_MAX_W / 2) * (H264_MAX_H / 2)];
+static int h264_w, h264_h, h264_mbw, h264_mbh;
+static int h264_log2_fn = 4, h264_log2_poc = 4, h264_poc_type = 0;
+static int h264_frame_mbs_only = 1;
+static int h264_pps_deblock;
+static int h264_have_sps, h264_have_pps;
+static int h264_decoded;
+
+struct h264_br { const uint8_t *p; int n; int bit; int err; };
+
+static int h264_u(struct h264_br *b, int n)
+{
+    int v = 0;
+    for (int i = 0; i < n; i++) {
+        if (b->bit >= b->n * 8) { b->err = 1; return 0; }
+        v = (v << 1) | ((b->p[b->bit >> 3] >> (7 - (b->bit & 7))) & 1);
+        b->bit++;
+    }
+    return v;
+}
+
+static int h264_ue(struct h264_br *b)
+{
+    int z = 0;
+    while (!b->err && z < 24 && h264_u(b, 1) == 0) z++;
+    if (z == 0) return 0;
+    return ((1 << z) - 1) + h264_u(b, z);
+}
+
+static int h264_se(struct h264_br *b)
+{
+    int c = h264_ue(b);
+    return (c & 1) ? (c + 1) / 2 : -(c / 2);
+}
+
+static int h264_unalias(const uint8_t *src, int len, uint8_t *dst, int cap)
+{
+    int n = 0, zeros = 0;
+    for (int i = 0; i < len && n < cap; i++) {
+        uint8_t c = src[i];
+        if (zeros >= 2 && c == 3) { zeros = 0; continue; }
+        dst[n++] = c;
+        if (c == 0) zeros++; else zeros = 0;
+    }
+    return n;
+}
+
+static int h264_parse_sps(const uint8_t *buf, int len)
+{
+    uint8_t rb[256];
+    int n = h264_unalias(buf, len, rb, sizeof rb);
+    if (n < 4) return -1;
+    struct h264_br b = { rb, n, 0, 0 };
+    int profile = h264_u(&b, 8);
+    if (profile != 66 && profile != 77 && profile != 88) return -1;
+    h264_u(&b, 8);                       /* constraint flags + reserved */
+    h264_u(&b, 8);                       /* level_idc */
+    h264_ue(&b);                         /* sps id */
+    if (profile == 100 || profile == 110 || profile == 122 || profile == 244) {
+        int chroma = h264_ue(&b);
+        if (chroma == 3) h264_u(&b, 1);
+        h264_ue(&b); h264_ue(&b); h264_u(&b, 1);
+        if (h264_u(&b, 1)) {
+            int last = 8, next;
+            for (int i = 0; i < (chroma != 3 ? 8 : 12); i++) {
+                next = h264_ue(&b);
+                if (next) break;
+            }
+            (void)last;
+        }
+    }
+    h264_log2_fn = h264_ue(&b) + 4;
+    h264_poc_type = h264_ue(&b);
+    if (h264_poc_type == 0) h264_log2_poc = h264_ue(&b) + 4;
+    else if (h264_poc_type == 1) {
+        h264_u(&b, 1); h264_se(&b); h264_se(&b);
+        int ne = h264_ue(&b);
+        for (int i = 0; i < ne; i++) h264_se(&b);
+    }
+    h264_ue(&b);                         /* max_num_ref_frames */
+    h264_u(&b, 1);                       /* gaps_in_frame_num_allowed */
+    h264_mbw = h264_ue(&b) + 1;
+    h264_mbh = h264_ue(&b) + 1;
+    h264_frame_mbs_only = h264_u(&b, 1);
+    if (!h264_frame_mbs_only) h264_u(&b, 1);
+    h264_u(&b, 1);                       /* direct_8x8_inference */
+    int crop = h264_u(&b, 1);
+    int cl = 0, cr = 0, ct = 0, cbf = 0;
+    if (crop) { cl = h264_ue(&b); cr = h264_ue(&b); ct = h264_ue(&b); cbf = h264_ue(&b); }
+    if (b.err) return -1;
+    int w = h264_mbw * 16, h = h264_mbh * 16 * (2 - h264_frame_mbs_only);
+    w -= (cl + cr) * 2;
+    h -= (ct + cbf) * 2 * (2 - h264_frame_mbs_only);
+    if (w < 1 || h < 1 || w > H264_MAX_W || h > H264_MAX_H) return -1;
+    h264_w = w; h264_h = h; h264_have_sps = 1;
+    return 0;
+}
+
+static int h264_parse_pps(const uint8_t *buf, int len)
+{
+    uint8_t rb[128];
+    int n = h264_unalias(buf, len, rb, sizeof rb);
+    if (n < 1) return -1;
+    struct h264_br b = { rb, n, 0, 0 };
+    h264_ue(&b); h264_ue(&b);
+    int entropy = h264_u(&b, 1);
+    if (entropy) return -1;              /* CABAC: not supported */
+    h264_u(&b, 1);                       /* bottom_field_pic_order */
+    int groups = h264_ue(&b);
+    if (groups != 0) return -1;
+    h264_ue(&b); h264_ue(&b);
+    h264_u(&b, 1); h264_u(&b, 1);
+    h264_se(&b); h264_se(&b); h264_se(&b);
+    h264_pps_deblock = h264_u(&b, 1);
+    h264_u(&b, 1); h264_u(&b, 1);
+    if (b.err) return -1;
+    h264_have_pps = 1;
+    return 0;
+}
+
+/* Intra 16x16 prediction with no residual, enough for flat / simple frames. */
+static void h264_intra16(int mbx, int mby, int mode)
+{
+    int x0 = mbx * 16, y0 = mby * 16;
+    int top_y = 128, left_y = 128;
+    if (mby > 0) {
+        int s = 0; for (int x = 0; x < 16; x++) s += h264_y[(y0 - 1) * H264_MAX_W + x0 + x];
+        top_y = s / 16;
+    }
+    if (mbx > 0) {
+        int s = 0; for (int y = 0; y < 16; y++) s += h264_y[(y0 + y) * H264_MAX_W + x0 - 1];
+        left_y = s / 16;
+    }
+    int v = mode == 0 ? top_y : mode == 1 ? left_y : (top_y + left_y + 1) / 2;
+    if (!h264_have_sps) return;
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            h264_y[(y0 + y) * H264_MAX_W + x0 + x] = (uint8_t)v;
+    int cx0 = mbx * 8, cy0 = mby * 8;
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++) {
+            h264_cb[(cy0 + y) * (H264_MAX_W / 2) + cx0 + x] = 128;
+            h264_cr[(cy0 + y) * (H264_MAX_W / 2) + cx0 + x] = 128;
+        }
+}
+
+static int h264_parse_slice(const uint8_t *buf, int len, int nal_type, int ref_idc)
+{
+    if (!h264_have_sps || !h264_have_pps) return -1;
+    static uint8_t rb[32768];
+    int n = h264_unalias(buf, len, rb, sizeof rb);
+    if (n < 2) return -1;
+    struct h264_br b = { rb, n, 0, 0 };
+    int first_mb = h264_ue(&b);
+    int stype = h264_ue(&b) % 5;
+    if (first_mb != 0 || stype != 2) return -2;   /* I slices only */
+    h264_ue(&b);                                  /* pps id */
+    h264_u(&b, h264_log2_fn);                     /* frame_num */
+    if (!h264_frame_mbs_only) h264_u(&b, 1);
+    if (nal_type == 5) h264_ue(&b);               /* idr_pic_id */
+    if (h264_poc_type == 0) h264_u(&b, h264_log2_poc);
+    else if (h264_poc_type == 1) {
+        h264_u(&b, 1); h264_se(&b); h264_se(&b);
+    }
+    if (ref_idc != 0) {
+        if (nal_type == 5) h264_u(&b, 2);
+        else { if (h264_u(&b, 1)) { /* adaptive marking: unsupported */ return -2; } }
+    }
+    h264_se(&b);                                  /* slice_qp_delta */
+    if (h264_pps_deblock) {
+        int didc = h264_ue(&b);
+        if (didc != 1) { h264_se(&b); h264_se(&b); }
+    }
+    if (b.err) return -1;
+    int total = h264_mbw * h264_mbh;
+    for (int mb = 0; mb < total; mb++) {
+        int mbt = h264_ue(&b);
+        if (b.err) return -1;
+        int mbx = mb % h264_mbw, mby = mb / h264_mbw;
+        if (mbt == 25) {                          /* I_PCM */
+            while (b.bit & 7) {
+                if (b.bit >= b.n * 8) return -1;
+                b.bit++;
+            }
+            int pos = b.bit >> 3;
+            if (pos + 256 + 64 + 64 > b.n) return -1;
+            int y0 = mby * 16, x0 = mbx * 16;
+            for (int yy = 0; yy < 16; yy++)
+                for (int xx = 0; xx < 16; xx++)
+                    h264_y[(y0 + yy) * H264_MAX_W + x0 + xx] = rb[pos + yy * 16 + xx];
+            pos += 256;
+            int cy0 = mby * 8, cx0 = mbx * 8;
+            for (int yy = 0; yy < 8; yy++)
+                for (int xx = 0; xx < 8; xx++) {
+                    h264_cb[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] = rb[pos + yy * 8 + xx];
+                    h264_cr[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] = rb[pos + 64 + yy * 8 + xx];
+                }
+            b.bit = (pos + 128) << 3;
+        } else if (mbt >= 1 && mbt <= 24) {
+            int pred = (mbt - 1) % 4;
+            int cbp_chroma = ((mbt - 1) / 4) % 3;
+            int cbp_luma = ((mbt - 1) / 12) * 15;
+            if (cbp_luma != 0 || cbp_chroma != 0) return -2;
+            h264_intra16(mbx, mby, pred);
+        } else {
+            return -2;
+        }
+    }
+    h264_decoded = 1;
+    return 0;
+}
+
+static int h264_parse_nal(const uint8_t *nal, int len)
+{
+    if (len < 2) return -1;
+    int type = nal[0] & 31;
+    int ref_idc = (nal[0] >> 5) & 3;
+    if (type == 7) return h264_parse_sps(nal + 1, len - 1);
+    if (type == 8) return h264_parse_pps(nal + 1, len - 1);
+    if (type == 5 || type == 1) return h264_parse_slice(nal + 1, len - 1, type, ref_idc);
+    if (type == 6 || type == 9) return 0;     /* SEI / AUD: skip */
+    return -2;
+}
+
+/* Decode one length-prefixed avc sample. Returns 0 and output dimensions. */
+static int h264_decode_frame(const uint8_t *data, int len, int nal_len_size,
+                             uint8_t *out, int outcap, int maxw, int maxh,
+                             int *ow, int *oh)
+{
+    if (ow) *ow = 0;
+    if (oh) *oh = 0;
+    if (nal_len_size < 1 || nal_len_size > 4) nal_len_size = 4;
+    h264_decoded = 0;
+    int pos = 0;
+    while (pos + nal_len_size <= len) {
+        uint32_t nl = 0;
+        for (int i = 0; i < nal_len_size; i++) nl = (nl << 8) | data[pos + i];
+        pos += nal_len_size;
+        if (nl == 0 || pos + (int)nl > len) break;
+        h264_parse_nal(data + pos, (int)nl);
+        pos += (int)nl;
+    }
+    if (!h264_decoded || !h264_have_sps) return -1;
+    int dw = h264_w, dh = h264_h;
+    if (maxw < 1) maxw = H264_MAX_W;
+    if (maxh < 1) maxh = H264_MAX_H;
+    if (dw > maxw || dh > maxh) {
+        if ((long long)dw * maxh >= (long long)dh * maxw) {
+            dh = (int)((long long)dh * maxw / dw); if (dh < 1) dh = 1; dw = maxw;
+        } else {
+            dw = (int)((long long)dw * maxh / dh); if (dw < 1) dw = 1; dh = maxh;
+        }
+    }
+    if (outcap < dw * dh * 3) return -2;
+    int cw = H264_MAX_W / 2;
+    uint8_t *dst = out;
+    for (int yy = 0; yy < dh; yy++) {
+        int sy = (int)((long long)yy * h264_h / dh);
+        for (int xx = 0; xx < dw; xx++) {
+            int sx = (int)((long long)xx * h264_w / dw);
+            int y = h264_y[sy * H264_MAX_W + sx];
+            int cb = (int)h264_cb[(sy / 2) * cw + sx / 2] - 128;
+            int cr = (int)h264_cr[(sy / 2) * cw + sx / 2] - 128;
+            int r = y + ((91881 * cr) >> 16);
+            int g = y - ((22554 * cb + 46802 * cr) >> 16);
+            int b = y + ((116130 * cb) >> 16);
+            if (r < 0) r = 0;
+            if (r > 255) r = 255;
+            if (g < 0) g = 0;
+            if (g > 255) g = 255;
+            if (b < 0) b = 0;
+            if (b > 255) b = 255;
+            dst[0] = (uint8_t)r; dst[1] = (uint8_t)g; dst[2] = (uint8_t)b;
+            dst += 3;
+        }
+    }
+    if (ow) *ow = dw;
+    if (oh) *oh = dh;
+    return 0;
+}
+#endif

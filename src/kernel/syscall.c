@@ -251,6 +251,30 @@ static int64_t sys_net_tls(uint64_t buf, uint64_t len)
  * like its result; the VFS refuses to remove a file another descriptor still
  * holds, which is the honest answer to a second browser. The request itself is
  * pumped by net_visit() from the idle loop while the caller yields. */
+static int64_t sys_fetch_post(uint64_t upath, uint64_t secure,
+                              uint64_t ubody, uint64_t blen)
+{
+    char path[USER_PATH_MAX], body[2049];
+    if (secure > 1 || blen > 2048)
+        return WC_EINVAL;
+    int64_t n = copy_user_path(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (blen == 0 || !user_ptr_ok(ubody, blen, 0))
+        return WC_EFAULT;
+    for (uint64_t i = 0; i < blen; i++)
+        body[i] = ((const char *)(uintptr_t)ubody)[i];
+    body[blen] = '\0';
+    if (net_fetch_busy())
+        return WC_EBUSY;
+    int64_t gone = vfs_remove("net/fetched");
+    if (gone < 0 && gone != WC_ENOENT)
+        return gone;
+    int queued = secure ? net_start_https_post(path, "net/fetched", body, (int)blen)
+                        : net_start_post(path, "net/fetched", body, (int)blen);
+    return queued ? 0 : WC_EAGAIN;
+}
+
 static int64_t sys_fetch(uint64_t upath, uint64_t secure)
 {
     char path[USER_PATH_MAX];
@@ -517,6 +541,14 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_FETCH:
         f->rax = (uint64_t)sys_fetch(f->rdi, f->rsi);
+        break;
+
+    case SYS_FETCH_POST:
+        f->rax = (uint64_t)sys_fetch_post(f->rdi, f->rsi, f->rdx, f->r10);
+        break;
+
+    case SYS_WM_FULLSCREEN:
+        f->rax = (uint64_t)desktop_toggle_fullscreen((int)proc_current_pid());
         break;
 
     case SYS_NET_BUSY:

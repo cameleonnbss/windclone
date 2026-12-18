@@ -84,8 +84,8 @@ static int  ps_mode;
  * 256 KiB image, and the pixel bytes are read straight off the write the way the
  * text path already reads its glyphs — same context, same user pages. */
 #define RASTER_ESC    0x1E
-#define RASTER_MAX_W  192
-#define RASTER_MAX_H  128
+#define RASTER_MAX_W  640
+#define RASTER_MAX_H  480
 
 /* One row of the grid, and the colour each of its cells was painted in. The
  * attribute is a palette index and not an RGB: 17x62 cells per window, six
@@ -122,11 +122,11 @@ struct surface {
     int      rw, rh;                     /* picture dimensions, in pixels      */
     int      rcnt;                       /* pixels stored so far               */
     int      rwant;                      /* w*h: the record is done at rcnt     */
-    int      rstage;                     /* 0 none, 1 saw RS (next is 'R'),
-                                          * 3 reading the 4 hex digits,
-                                          * 4 collecting pixel bytes            */
-    char     rhex[8];                    /* the WW HH header, half-parsed       */
+    int      rstage;                     /* 0 none, 1 saw RS, 3 reading hex
+                                          * digits, 4 collecting pixel bytes    */
+    char     rhex[12];                   /* WW HH header, half-parsed           */
     int      rhn;                        /* hex digits collected so far         */
+    int      rwide;                      /* 1 with 'S' (8 hex digits: 16-bit W,H) */
     uint8_t  rpix[3];                    /* an RGB24 pixel being assembled      */
     int      rpixn;                      /* bytes of rpix filled so far         */
     int      saw_image;                  /* 1 = a whole picture just landed; the
@@ -207,7 +207,7 @@ static void surf_clear(struct surface *s)
     }
     s->rinc_w = s->rinc_h = 0;
     s->rw = s->rh = s->rcnt = s->rwant = 0;
-    s->rstage = s->rhn = s->rpixn = 0;
+    s->rstage = s->rhn = s->rpixn = s->rwide = 0;
     s->saw_image = 0;
 
     for (int r = 0; r < SHELL_ROWS; r++) {
@@ -1382,9 +1382,17 @@ static int raster_feed(struct surface *s, char c)
             return 1;
         }
         s->rhex[s->rhn++] = (char)v;
-        if (s->rhn == 4) {
-            int w = (unsigned char)s->rhex[0] * 16 + (unsigned char)s->rhex[1];
-            int h = (unsigned char)s->rhex[2] * 16 + (unsigned char)s->rhex[3];
+        if (s->rhn == (s->rwide ? 8 : 4)) {
+            int w, h;
+            if (s->rwide) {
+                w = (((unsigned char)s->rhex[0] * 16 + (unsigned char)s->rhex[1]) * 16
+                     + (unsigned char)s->rhex[2]) * 16 + (unsigned char)s->rhex[3];
+                h = (((unsigned char)s->rhex[4] * 16 + (unsigned char)s->rhex[5]) * 16
+                     + (unsigned char)s->rhex[6]) * 16 + (unsigned char)s->rhex[7];
+            } else {
+                w = (unsigned char)s->rhex[0] * 16 + (unsigned char)s->rhex[1];
+                h = (unsigned char)s->rhex[2] * 16 + (unsigned char)s->rhex[3];
+            }
             s->rhn = 0;
             if (w < 1 || h < 1 || w > RASTER_MAX_W || h > RASTER_MAX_H) {
                 s->rstage = 0;             /* empty or too big: refuse */
@@ -1410,7 +1418,9 @@ static int raster_feed(struct surface *s, char c)
         return 1;
     }
     if (s->rstage == 1) {
-        s->rstage = (c == 'R') ? 3 : 0;    /* only RS 'R' opens a record */
+        if (c == 'S') { s->rwide = 1; s->rstage = 3; }
+        else if (c == 'R') { s->rwide = 0; s->rstage = 3; }
+        else s->rstage = 0;
         return 1;                          /* RS and its follower are no glyphs */
     }
     if (c == RASTER_ESC) {
@@ -1426,6 +1436,32 @@ static int raster_feed(struct surface *s, char c)
 static void surf_write(struct surface *s, const char *data, uint64_t len)
 {
     for (uint64_t i = 0; i < len; i++) {
+        /* Bulk pixel path: while a raster record is open, consume whole RGB
+         * triples straight from the write buffer instead of paying the text
+         * state machine for every byte. This is what lets a 640x480 frame
+         * arrive in one syscall without 900k parser steps. */
+        if (s->rstage == 4 && s->rpixn == 0 && s->rincoming != NULL) {
+            const unsigned char *p = (const unsigned char *)data + i;
+            uint64_t left = len - i;
+            while (left >= 3 && s->rcnt < s->rwant) {
+                s->rincoming[s->rcnt++] = ((uint32_t)p[0] << 16)
+                                        | ((uint32_t)p[1] << 8) | p[2];
+                p += 3; left -= 3;
+            }
+            i = len - left - 1;             /* loop ++ lands on the next byte */
+            if (s->rcnt >= s->rwant) {
+                if (s->raster != NULL) kfree(s->raster);
+                s->raster = s->rincoming;
+                s->rincoming = NULL;
+                s->rw = s->rinc_w;
+                s->rh = s->rinc_h;
+                s->rstage = 0;
+                s->saw_image = 1;
+                s->dirty = 1;
+            }
+            if (left == 0) return;
+            continue;
+        }
         char c = data[i];
         if (raster_feed(s, c))
             continue;

@@ -56,6 +56,8 @@ static int      req_port;
 static uint8_t  req_dst_ip[4];
 static int      req_dns_pending;
 static int      req_dns_done;
+static char     req_post[2048];
+static int      req_post_len;
 
 /* The address bar's text, built here so it can name the scheme. "http://" or
  * "https://" plus host:port plus the path - one record of what the machine
@@ -559,7 +561,8 @@ static void parse_target(const char *in, int *secure)
     (void)secure;
 }
 
-static int queue_request(int secure, const char *url, const char *dest)
+static int queue_request(int secure, const char *url, const char *dest,
+                         const char *post, int postlen)
 {
     /* Nothing to build a frame with until the lease arrived: the client has no
      * source address and no gateway MAC, and sending a SYN built from guesses
@@ -578,6 +581,12 @@ static int queue_request(int secure, const char *url, const char *dest)
 
     copy_req(req_dest, (int)sizeof req_dest,
              (dest == 0 || dest[0] == '\0') ? "net/fetched" : dest);
+    req_post_len = 0;
+    if (post != 0 && postlen > 0) {
+        if (postlen > (int)sizeof req_post) postlen = (int)sizeof req_post;
+        for (int i = 0; i < postlen; i++) req_post[i] = post[i];
+        req_post_len = postlen;
+    }
     req_busy = 1;
     req_pending = 1;
     return 1;
@@ -585,12 +594,23 @@ static int queue_request(int secure, const char *url, const char *dest)
 
 int net_start_fetch(const char *url, const char *dest)
 {
-    return queue_request(0, url, dest);
+    return queue_request(0, url, dest, 0, 0);
 }
 
 int net_start_https(const char *url, const char *dest)
 {
-    return queue_request(1, url, dest);
+    return queue_request(1, url, dest, 0, 0);
+}
+
+int net_start_post(const char *url, const char *dest, const char *body, int len)
+{
+    return queue_request(0, url, dest, body, len);
+}
+
+int net_start_https_post(const char *url, const char *dest,
+                         const char *body, int len)
+{
+    return queue_request(1, url, dest, body, len);
 }
 
 int net_fetch_busy(void)
@@ -699,13 +719,16 @@ void net_visit(void)
         req_pending = 0;
         req_dns_done = 0;
         set_addr(req_secure, req_host, req_port, req_url);
+        const char *pb = req_post_len > 0 ? req_post : 0;
+        int pl = req_post_len;
         if (req_secure) {
-            tls_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest);
+            tls_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest, pb, pl);
             state = NET_TLS;
         } else {
-            http_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest);
+            http_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest, pb, pl);
             state = NET_HTTP;
         }
+        req_post_len = 0;
         return;
     }
 
@@ -773,7 +796,7 @@ void net_visit(void)
                      (unsigned)lease_secs);
                 klog("dhcp: netmask %s gateway %s dns 10.0.2.3", ms, gs);
                 set_addr(0, "10.0.2.2", 8080, "/");
-                http_start(lease_ip, GW_IP, gw_mac, "10.0.2.2", 8080, "/", "net/fetched");
+                http_start(lease_ip, GW_IP, gw_mac, "10.0.2.2", 8080, "/", "net/fetched", 0, 0);
                 state = NET_HTTP;
                 return;
             }

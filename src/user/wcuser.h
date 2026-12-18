@@ -158,6 +158,31 @@ static inline long wc_fetch(const char *url, long secure)
     return wc_call2(SYS_FETCH, (long)url, secure ? 1 : 0);
 }
 
+static inline long wc_call4(long nr, long a0, long a1, long a2, long a3)
+{
+    register long r10 __asm__("r10") = a3;
+    long ret;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(nr), "D"(a0), "S"(a1), "d"(a2), "r"(r10)
+                     : "memory");
+    return ret;
+}
+
+/* POST a form body through the kernel HTTP/TLS client. */
+static inline long wc_fetch_post(const char *url, long secure,
+                                 const char *body, unsigned long len)
+{
+    return wc_call4(SYS_FETCH_POST, (long)url, secure ? 1 : 0,
+                    (long)body, (long)len);
+}
+
+/* Fullscreen for this program's window: 1 on, 0 restored, <0 no window. */
+static inline long wc_wm_fullscreen(void)
+{
+    return wc_call1(SYS_WM_FULLSCREEN, 0);
+}
+
 static inline long wc_net_busy(void)
 {
     return wc_call1(SYS_NET_BUSY, 0);

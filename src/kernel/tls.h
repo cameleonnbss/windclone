@@ -12,7 +12,8 @@
  * hostname check. Non-blocking. */
 void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                const uint8_t *gw_mac, const char *host, int port,
-               const char *url, const char *dest);
+               const char *url, const char *dest,
+               const char *post, int postlen);
 
 /* Advance the handshake or the transfer once. Returns 1 when it is over
  * (stored or failed). */
