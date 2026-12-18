@@ -1504,6 +1504,9 @@ void h264bsdFlushDpb(dpbStorage_t *dpb)
     /* don't do anything if buffer not reserved */
     if (dpb->buffer)
     {
+        u32 i;
+        for (i = 0; i <= dpb->dpbSize; i++)
+            dpb->buffer[i].toBeDisplayed = HANTRO_TRUE;
         dpb->flushed = 1;
         /* output all pictures */
         while (OutputPicture(dpb) == HANTRO_OK)
