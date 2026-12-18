@@ -27,8 +27,10 @@ utilisable tous les jours. La version 0.1.182 est publiée ; le projet reste en
 | **Bureau** — fond, icônes, barre des tâches et fenêtres. | **Fond d'écran** — l'image par défaut, redimensionnée sans déformation. |
 | ![Explorateur avec volet latéral, barre d'adresse et liste de fichiers](docs/screenshots/explorer.png) | ![Opérations fichiers : nouveau dossier, copier, coller, renommer](docs/screenshots/fileops.png) |
 | **Explorateur** — volet latéral, barre d'adresse et vrais fichiers. | **Opérations fichiers** — création, copie, collage et renommage. |
-| ![Navigateur intégré affichant une page HTML locale](docs/screenshots/browser.png) | |
-| **Navigateur** — HTTP/HTTPS, barre d'URL, précédent/suivant/actualiser et un sous-ensemble HTML/CSS. | |
+| ![Navigateur intégré affichant une page HTML locale](docs/screenshots/browser.png) | ![Navigateur intégré affichant YouTube](docs/screenshots/wc-youtube.png) |
+| **Navigateur** — HTTP/HTTPS, barre d'URL, précédent/suivant/actualiser et un sous-ensemble HTML/CSS. | **Navigateur** — page YouTube chargée en HTTPS avec lecteur vidéo. |
+| ![Navigateur intégré affichant GitHub](docs/screenshots/wc-github.png) | ![vidplay lisant un flux BMP cyclique](docs/screenshots/wc-vidplay.png) |
+| **Navigateur** — page GitHub chargée en HTTPS. | **vidplay** — images BMP cycliques téléchargées en HTTP et affichées. |
 | ![Menu Démarrer avec les applications épinglées et la recherche](docs/screenshots/start-menu.png) | ![Paramètres avec le fond, la couleur d'accentuation et les animations](docs/screenshots/settings.png) |
 | **Menu Démarrer** — applications épinglées, recherche et alimentation. | **Paramètres** — six pages et options appliquées en direct. |
 | ![Centre de notifications et calendrier](docs/screenshots/notifications.png) | ![Réglages rapides avec interrupteurs, luminosité et volume](docs/screenshots/quick-settings.png) |

@@ -26,8 +26,10 @@ until the first stable 1.0.
 | **Desktop** — wallpaper, icons, taskbar and open windows. | **Wallpaper** — the default background, scaled without distortion. |
 | ![File Explorer with sidebar, address bar and file list](docs/screenshots/explorer.png) | ![File operations: new folder, copy, paste and rename](docs/screenshots/fileops.png) |
 | **Explorer** — sidebar, address bar and real file list. | **File operations** — folder creation, copy, paste and rename. |
-| ![Built-in browser showing a local HTML page](docs/screenshots/browser.png) | |
-| **Browser** — HTTP/HTTPS, URL bar, back/forward/reload, HTML/CSS subset, YouTube video detection. | |
+| ![Built-in browser showing a local HTML page](docs/screenshots/browser.png) | ![Built-in browser showing YouTube](docs/screenshots/wc-youtube.png) |
+| **Browser** — HTTP/HTTPS, URL bar, back/forward/reload, HTML/CSS subset, YouTube video detection. | **Browser** — YouTube page loaded over HTTPS with video player. |
+| ![Built-in browser showing GitHub](docs/screenshots/wc-github.png) | ![vidplay playing a cycling BMP stream](docs/screenshots/wc-vidplay.png) |
+| **Browser** — GitHub page loaded over HTTPS. | **vidplay** — cycling BMP frames fetched over HTTP and displayed. |
 | ![Start menu with pinned applications and search](docs/screenshots/start-menu.png) | ![Settings with wallpaper, accent colour and animation controls](docs/screenshots/settings.png) |
 | **Start menu** — pinned apps, live search and power controls. | **Settings** — six pages with live desktop options. |
 | ![Notification centre and calendar flyout](docs/screenshots/notifications.png) | ![Quick settings with toggles, brightness and volume](docs/screenshots/quick-settings.png) |
