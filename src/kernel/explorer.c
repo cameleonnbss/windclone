@@ -1533,6 +1533,25 @@ static void ex_release_drag(int mx, int my)
                my >= ex_win_y && my < ex_win_y + ex_win_h) {
         /* Empty area inside the window (below list, etc.): current folder. */
         ex_move_into(ex_drag_src, ex_path);
+    } else if (mx < ex_win_x || mx >= ex_win_x + ex_win_w ||
+               my < ex_win_y || my >= ex_win_y + ex_win_h) {
+        /* Drop outside the explorer window: open in the appropriate viewer. */
+        if (ex_ends_with(ex_drag_src, ".txt") || ex_ends_with(ex_drag_src, ".md") ||
+            ex_ends_with(ex_drag_src, ".bat")) {
+            desktop_open_note(ex_drag_src);
+            ex_status_set("Ouvert");
+            klog("wm: explorer dnd open note %s", ex_drag_src);
+        } else if (ex_ends_with(ex_drag_src, ".bmp") || ex_ends_with(ex_drag_src, ".png") ||
+                   ex_ends_with(ex_drag_src, ".jpg") || ex_ends_with(ex_drag_src, ".jpeg")) {
+            char cmd[160]; int ci = 0;
+            const char *v = "imgview /"; while (*v) cmd[ci++] = *v++;
+            for (int i = 0; ex_drag_src[i]; i++) cmd[ci++] = ex_drag_src[i];
+            cmd[ci] = 0;
+            shell_exec_line(cmd);
+            klog("wm: explorer dnd open image %s", ex_drag_src);
+        } else {
+            klog("wm: explorer drop outside (no handler) %s", ex_drag_src);
+        }
     } else {
         ex_status_set(tr("deplacement_annule"));
         klog("wm: explorer drop cancelled");

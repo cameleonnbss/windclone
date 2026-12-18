@@ -199,6 +199,8 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS,
                                 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
+static char drag_file[128];
+static int drag_file_active = 0;
 static int drag_armed, drag_arm_x, drag_arm_y;
 static int resizing, resize_win, resize_mask, resize_changed;
 static int prev_left;
@@ -4973,6 +4975,35 @@ void desktop_frame(void)
                  wins[resize_win].w, wins[resize_win].h);
         if (dragging && !resizing)
             snap_now = try_snap(drag_win, mx, my, W, H);
+        /* Drag-and-drop: if a file was being dragged, open it in the target app */
+        if (drag_file_active) {
+            drag_file_active = 0;
+            /* Find which window is under the cursor */
+            int target = -1;
+            for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+                struct window *tw = &wins[i];
+                if (!tw->open || tw->min) continue;
+                if (mx >= tw->x && mx < tw->x + tw->w && my >= tw->y && my < tw->y + tw->h) {
+                    target = i;
+                    break;
+                }
+            }
+            if (target == WIN_NOTE) {
+                desktop_open_note(drag_file);
+                klog("wm: dnd open note %s", drag_file);
+            } else if (target == WIN_PAINT) {
+                /* Paint doesn't have open_note; use shell */
+                char cmd[160]; int ci = 0;
+                const char *v = "paint"; while (*v) cmd[ci++] = *v++;
+                cmd[ci] = 0;
+                shell_exec_line(cmd);
+                klog("wm: dnd open paint %s", drag_file);
+            } else if (target == -1 || target == 0) {
+                /* Desktop: log the drop */
+                klog("wm: dnd drop on desktop %s", drag_file);
+            }
+            drag_file[0] = 0;
+        }
         dragging = 0;
         resizing = 0;
         resize_mask = 0;
