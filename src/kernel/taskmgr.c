@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include "taskmgr.h"
 #include "desktop.h"
+#include "i18n.h"
 #include "gfx.h"
 #include "mouse.h"
 #include "serial.h"
@@ -222,7 +223,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
         if (sel < 0) sel = 0;
     }
     gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
-    gfx_text_ui_bold(x + 10, y + 8, "Gestionnaire des tâches", gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_text_ui_bold(x + 10, y + 8, tr("taskmgr"), gfx_rgb(0x1A, 0x1A, 0x1A));
 
     uint64_t total = pmm_total_frames();
     uint64_t freef = pmm_free_frames();
@@ -254,11 +255,11 @@ void taskmgr_draw(int x, int y, int w, int h) {
 
     int cy = y + 70;
     gfx_fill(x + 6, cy - 4, w - 12, 20, gfx_rgb(0xE6, 0xE6, 0xE6));
-    gfx_text_ui(x + 12, cy, "Nom", gfx_rgb(0x22, 0x22, 0x22));
-    gfx_text_ui(x + 200, cy, "CPU", gfx_rgb(0x22, 0x22, 0x22));
+    gfx_text_ui(x + 12, cy, tr("process"), gfx_rgb(0x22, 0x22, 0x22));
+    gfx_text_ui(x + 200, cy, tr("cpu"), gfx_rgb(0x22, 0x22, 0x22));
     gfx_text_ui(x + w / 2 + 8, cy, "PID", gfx_rgb(0x22, 0x22, 0x22));
     gfx_text_ui(x + w / 2 + 70, cy, "État", gfx_rgb(0x22, 0x22, 0x22));
-    gfx_text_ui(x + w - 100, cy, "MEM (Ko)", gfx_rgb(0x22, 0x22, 0x22));
+    gfx_text_ui(x + w - 100, cy, tr("memory_col"), gfx_rgb(0x22, 0x22, 0x22));
 
     int ly = y + 86;
     int by = y + h - 36;
@@ -295,7 +296,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
         gfx_text_ui(x + w - 100, ry, tb, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
     if (tm_count == 0)
-        gfx_text_ui(x + 14, ly, "(aucun processus)", gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + 14, ly, tr("none"), gfx_rgb(0x80, 0x80, 0x80));
 
     gfx_fill(x + 8, by, 96, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
     gfx_frame(x + 8, by, 96, 26, gfx_rgb(0x80, 0x80, 0x80));

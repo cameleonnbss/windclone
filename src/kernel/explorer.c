@@ -24,6 +24,8 @@
 #include "vfs.h"
 #include "vfs.h"
 #include "desktop.h"
+#include "net.h"
+#include "i18n.h"
 #include "keyboard.h"
 
 /* Explorer's own copy of the shell palette. They are the same colours the
@@ -53,6 +55,9 @@ struct ex_row {
 };
 
 static char ex_path[96] = "docs";
+static char ex_net_url[128] = "";
+static int  ex_net_fetching = 0;
+static int  ex_net_done = 0;
 static char ex_clip[96];        /* source path of a pending copy or cut */
 static int  ex_clip_mode;       /* 0 none, 1 copy, 2 cut */
 static int  ex_sel;             /* row index, -1 none */
@@ -446,6 +451,74 @@ static void ex_unique(char *out, int cap, const char *base, const char *name)
 static void ex_scan(void)
 {
     if (strcmp(ex_path, "net") == 0) {
+        if (ex_net_fetching) {
+            ex_count = 0;
+            if (net_fetch_busy()) {
+                ex_status_set("Chargement...");
+                return;
+            }
+            /* Fetch done: parse /net/fetched */
+            ex_net_fetching = 0;
+            ex_net_done = 1;
+            /* Try to read the fetched file */
+            int64_t fd = vfs_open("net/fetched");
+            if (fd >= 0) {
+                char buf[4096];
+                int have = 0;
+                while (have < 4095) {
+                    int64_t got = vfs_read(fd, buf + have, 4095 - have);
+                    if (got <= 0) break;
+                    have += (int)got;
+                }
+                buf[have] = 0;
+                vfs_close(fd);
+                /* Parse <a href="..."> links */
+                ex_count = 0;
+                const char *p = buf;
+                while (*p && ex_count < EX_MAX) {
+                    const char *a = NULL;
+                    for (const char *q = p; *q; q++) { if (q[0]=='<' && q[1]=='a' && q[2]==' ') { a = q; break; } }
+                    if (!a) break;
+                    const char *h = NULL;
+                    if (a) for (const char *q = a; *q; q++) { if (q[0]=='h' && q[1]=='r' && q[2]=='e' && q[3]=='f' && q[4]=='=') { h = q; break; } }
+                    if (!h) { p = a + 3; continue; }
+                    h += 5;
+                    if (*h == '"') h++;
+                    char url[128];
+                    int ui = 0;
+                    while (*h && *h != '"' && *h != '>' && *h != ' ' && ui < 127) {
+                        url[ui++] = *h++;
+                    }
+                    url[ui] = 0;
+                    /* Skip directory entries (ending in /) and parent */
+                    if (ui > 0 && url[0] != '#' && strcmp(url, "../") != 0) {
+                        struct ex_row *r = &ex_rows[ex_count++];
+                        /* basename */
+                        const char *b = url;
+                        for (const char *c = url; *c; c++) if (*c == '/') b = c + 1;
+                        if (b[0] == 0) b = url;
+                        ex_copy(r->name, (int)sizeof r->name, b);
+                        ex_copy(r->full, (int)sizeof r->full, url);
+                        r->size = 0;
+                        r->dir = (url[ui-1] == '/') ? 1 : 0;
+                    }
+                    p = h;
+                }
+                if (ex_count == 0) {
+                    ex_status_set("Aucun fichier trouvé");
+                } else {
+                    ex_status_set("Fichiers trouvés");
+                }
+            } else {
+                ex_status_set(tr("not_found"));
+            }
+            return;
+        }
+        if (ex_net_url[0]) {
+            ex_count = 0;
+            ex_status_set("Entrez une URL dans la barre d'adresse");
+            return;
+        }
         ex_count = 0;
         ex_status_set("Réseau : entrez une URL dans la barre d'adresse");
         return;
@@ -487,10 +560,10 @@ static void ex_scan(void)
             r->size = 0;
             r->dir = 1;
         }
-        if (vfs_isdir("Corbeille") == 1) {
+        if (vfs_isdir(tr("recycle_bin")) == 1) {
             struct ex_row *r = &ex_rows[n++];
-            ex_copy(r->name, (int)sizeof r->name, "Corbeille");
-            ex_copy(r->full, (int)sizeof r->full, "Corbeille");
+            ex_copy(r->name, (int)sizeof r->name, tr("recycle_bin"));
+            ex_copy(r->full, (int)sizeof r->full, tr("recycle_bin"));
             r->size = 0;
             r->dir = 1;
         }
@@ -599,6 +672,22 @@ static void ex_open_file(const char *full)
     int n = 0;
 
     klog("wm: explorer open %s", full);
+
+    /* Network file: download to /Téléchargements. */
+    if (strcmp(ex_path, "net") == 0 && strncmp(full, "http", 4) != 0) {
+        /* full is a relative path from the listing; build absolute URL */
+        char url[256];
+        int ui = 0;
+        for (int i = 0; ex_net_url[i] && ui < 200; i++) url[ui++] = ex_net_url[i];
+        /* ensure trailing slash */
+        if (ui > 0 && url[ui-1] != '/') url[ui++] = '/';
+        for (int i = 0; full[i] && ui < 254; i++) url[ui++] = full[i];
+        url[ui] = 0;
+        ex_net_fetching = 1;
+        net_start_fetch(url, "tmp/downloaded");
+        ex_status_set("Téléchargement...");
+        return;
+    }
 
     if (ex_has_prefix(full, "bin/")) {
         shell_exec_line(full + 4);
@@ -728,7 +817,7 @@ static void ex_dlg_open(int kind)
     ex_input[0] = '\0';
     ex_input_fresh = 1;
     if (kind == 1) {
-        ex_copy(ex_input, (int)sizeof ex_input, "Nouveau dossier");
+        ex_copy(ex_input, (int)sizeof ex_input, tr("new_folder"));
         ex_input_len = ex_len(ex_input);
     } else if (kind == 2 && ex_sel >= 0) {
         ex_copy(ex_input, (int)sizeof ex_input, ex_rows[ex_sel].name);
@@ -891,7 +980,7 @@ static void ex_delete_now(void)
     }
     /* Windows moves a delete to the Recycle Bin. Only inside the bin does
      * Supprimer remove the bytes for good. */
-    if (strcmp(ex_path, "Corbeille") != 0) {
+    if (strcmp(ex_path, tr("recycle_bin")) != 0) {
         for (int k = 0; k < nsel; k++)
             ex_recycle(paths[k]);
         for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
@@ -931,7 +1020,7 @@ static void ex_delete(void)
     }
     /* Recycle (move to bin) is immediate, like Windows. Only a permanent
      * delete inside the Recycle Bin asks for an explicit OUI. */
-    if (strcmp(ex_path, "Corbeille") != 0) {
+    if (strcmp(ex_path, tr("recycle_bin")) != 0) {
         ex_delete_now();
         return;
     }
@@ -977,15 +1066,15 @@ static void ex_recycle(const char *src)
         klog("wm: explorer recycle refused system file");
         return;
     }
-    if (vfs_isdir("Corbeille") != 1) {
-        int64_t made = vfs_mkdir("Corbeille");
+    if (vfs_isdir(tr("recycle_bin")) != 1) {
+        int64_t made = vfs_mkdir(tr("recycle_bin"));
         if (made < 0 && made != WC_EEXIST) {
             ex_status_set("Corbeille indisponible");
             return;
         }
     }
     char dst[128];
-    ex_unique(dst, (int)sizeof dst, "Corbeille", ex_base(src));
+    ex_unique(dst, (int)sizeof dst, tr("recycle_bin"), ex_base(src));
     int64_t r = vfs_rename(src, dst);
     if (r < 0) {
         ex_status_set(r == WC_EBUSY ? "Élément en cours d'utilisation" :
@@ -1376,20 +1465,20 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
     gfx_fill(x + EX_SIDE_W - 1, y, 1, h, gfx_rgb(0xE5, 0xE5, 0xE5));
 
     static const struct {
-        const char *label;
+        const char *key;
         const char *path;
         enum wc_icon icon;
     } nav[] = {
-        { "Documents",       "docs", WC_ICON_DOCUMENTS },
-        { "Téléchargements", "tmp",  WC_ICON_DOWNLOAD  },
-        { "Images",          "src",  WC_ICON_PICTURES  },
-        { "Programmes",      "bin",  WC_ICON_FILE_EXE  },
-        { "Configuration",   "etc",  WC_ICON_SETTINGS  },
-        { "Corbeille",       "Corbeille", WC_ICON_TRASH },
-        { "Réseau",          "net",  WC_ICON_DRIVE     },
+        { "documents",       "docs", WC_ICON_DOCUMENTS },
+        { "downloads", "tmp",  WC_ICON_DOWNLOAD  },
+        { "pictures",          "src",  WC_ICON_PICTURES  },
+        { "programs",      "bin",  WC_ICON_FILE_EXE  },
+        { "config",   "etc",  WC_ICON_SETTINGS  },
+        { "recycle_bin",       "Corbeille", WC_ICON_TRASH },
+        { "network",          "net",  WC_ICON_DRIVE     },
     };
 
-    gfx_text_ui_bold(x + 16, y + 14, "Accès rapide", C_MUTED_CHROME);
+    gfx_text_ui_bold(x + 16, y + 14, tr("quick_access"), C_MUTED_CHROME);
     for (int i = 0; i < 7; i++) {
         int ry = y + 40 + i * 34;
         int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 32;
@@ -1401,14 +1490,14 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
         gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 16, ry + 8);
         /* The rail is 184 px: a folder name longer than that is cut, not run
          * over the pane border. */
-        gfx_text_ui_ellipsis(x + 42, ry + 8, nav[i].label, EX_SIDE_W - 52,
+        gfx_text_ui_ellipsis(x + 42, ry + 8, tr(nav[i].key), EX_SIDE_W - 52,
                              C_INK_CHROME);
         if (active)
             gfx_fill(x + 8, ry + 6, 3, 20, C_ACCENT_CHROME);
     }
 
     int drive_hdr_y = y + 40 + 6 * 34 + 20;
-    gfx_text_ui_bold(x + 16, drive_hdr_y, "Lecteurs", C_MUTED_CHROME);
+    gfx_text_ui_bold(x + 16, drive_hdr_y, tr("drives"), C_MUTED_CHROME);
     int drive0 = drive_hdr_y + 22;
     int nv = volume_count();
     if (nv > 5) nv = 5;
@@ -1442,7 +1531,7 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
     /* With several drives the rail can run out of height: do not draw the
      * favorites header on top of the status bar. */
     if (fav_header_y + 18 <= y + h - EX_STATUS) {
-        gfx_text_ui_bold(x + 16, fav_header_y, "Favoris", C_MUTED_CHROME);
+        gfx_text_ui_bold(x + 16, fav_header_y, tr("favorites"), C_MUTED_CHROME);
         for (int i = 0; i < ex_fav_n; i++) {
             int ry = fav_header_y + 20 + i * 26;
             int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 24;
@@ -1460,7 +1549,7 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
             gfx_text_ui(x + EX_SIDE_W - 24, ry + 4, "x", C_MUTED_CHROME);
         }
         if (ex_fav_n == 0) {
-            gfx_text_ui(x + 16, fav_header_y + 20, "(aucun)", C_MUTED_CHROME);
+            gfx_text_ui(x + 16, fav_header_y + 20, tr("none"), C_MUTED_CHROME);
         }
     }
 }
@@ -1517,6 +1606,18 @@ static void ex_address_begin(void)
 
 static void ex_address_commit(void)
 {
+    /* HTTP URL: fetch it. */
+    if (strncmp(ex_addr, "http", 4) == 0) {
+        ex_copy(ex_net_url, (int)sizeof ex_net_url, ex_addr);
+        ex_net_fetching = 1;
+        ex_net_done = 0;
+        ex_addr_edit = 0;
+        net_start_fetch(ex_net_url, "net/fetched");
+        ex_path[0] = 'n'; ex_path[1] = 'e'; ex_path[2] = 't'; ex_path[3] = 0;
+        ex_status_set("Chargement...");
+        klog("wm: explorer fetch %s", ex_net_url);
+        return;
+    }
     char parsed[96];
     ex_parse_path(ex_addr, parsed, (int)sizeof parsed);
     if (parsed[0] == '\0' || ex_is_dir(parsed)) {
@@ -1542,7 +1643,7 @@ static void ex_address_commit(void)
         ex_sel = -1;
         ex_page = 0;
         ex_addr_edit = 0;
-        ex_status_set("Prêt");
+        ex_status_set(tr("ready"));
         serial_write("wm: explorer address ");
         serial_write(ex_path[0] ? ex_path : "C:\\");
         serial_write("\n");
@@ -1555,7 +1656,7 @@ static void ex_address_commit(void)
         ex_addr_edit = 0;
         ex_open_file(parsed);
     } else {
-        ex_status_set("Chemin introuvable");
+        ex_status_set(tr("not_found"));
         klog("wm: explorer address refused %s", parsed);
     }
 }
@@ -1575,7 +1676,7 @@ static void ex_draw_dialog(int x, int y, int w, int h, int mx, int my)
                    C_WHITE_CHROME);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_INFO, 16), 16, ex_dlg_x + 20, ex_dlg_y + 13);
     gfx_text_ui_bold(ex_dlg_x + 42, ex_dlg_y + 16,
-                     ex_dlg == 1 ? "Nouveau dossier" : "Renommer", C_INK_CHROME);
+                     ex_dlg == 1 ? tr("new_folder") : tr("rename"), C_INK_CHROME);
     gfx_text_ui(ex_dlg_x + 20, ex_dlg_y + 40,
                 ex_dlg == 1 ? "Nom du dossier" : "Nouveau nom", C_MUTED_CHROME);
 
@@ -1692,18 +1793,18 @@ void explorer_draw(int x, int y, int w, int h)
      * still shows a useful number of files. */
     gfx_fill(x, y, w, EX_CMD_H, C_WHITE_CHROME);
     int bx = x + 12;
-    ex_draw_button(bx, y + 7, 128, 30, "Nouveau dossier", WC_ICON_ADD, 1, mx, my);
+    ex_draw_button(bx, y + 7, 128, 30, tr("new_folder"), WC_ICON_ADD, 1, mx, my);
     bx += 136;
-    ex_draw_button(bx, y + 7, 84, 30, "Copier", WC_ICON_COPY, ex_has_selection(), mx, my);
+    ex_draw_button(bx, y + 7, 84, 30, tr("copy"), WC_ICON_COPY, ex_has_selection(), mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 7, 84, 30, "Couper", WC_ICON_CUT, ex_has_selection(), mx, my);
+    ex_draw_button(bx, y + 7, 84, 30, tr("cut"), WC_ICON_CUT, ex_has_selection(), mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 7, 84, 30, "Coller", WC_ICON_COPY, ex_clip_mode != 0, mx, my);
+    ex_draw_button(bx, y + 7, 84, 30, tr("paste"), WC_ICON_COPY, ex_clip_mode != 0, mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 7, 100, 30, "Renommer", WC_ICON_RENAME, ex_has_selection(), mx, my);
+    ex_draw_button(bx, y + 7, 100, 30, tr("rename"), WC_ICON_RENAME, ex_has_selection(), mx, my);
     bx += 104;
-    ex_draw_button(bx, y + 7, 100, 30, "Supprimer", WC_ICON_DELETE, ex_has_selection(), mx, my);
-    if (strcmp(ex_path, "Corbeille") == 0) {
+    ex_draw_button(bx, y + 7, 100, 30, tr("delete"), WC_ICON_DELETE, ex_has_selection(), mx, my);
+    if (strcmp(ex_path, tr("recycle_bin")) == 0) {
         bx += 104;
         ex_draw_button(bx, y + 7, 100, 30, "Restaurer", WC_ICON_COPY, ex_has_selection(), mx, my);
         bx += 104;
@@ -1930,7 +2031,7 @@ void explorer_draw(int x, int y, int w, int h)
      * reboot would otherwise be a surprise; Windows' %TEMP% is recoverable, and
      * until a disk exists this banner is the honest equivalent of that warning. */
     const char *status = ex_status;
-    if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, "Prêt") == 0)
+    if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, tr("ready")) == 0)
         status = "RAM volatile : ce dossier sera vidé au redémarrage";
     {
         /* A warning or an error in the status line carries the Windows badge
@@ -2092,7 +2193,7 @@ void explorer_draw(int x, int y, int w, int h)
         gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
         gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
         gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-        const char *items[9] = { "Ouvrir", "Copier", "Couper", "Coller", "Renommer", "Supprimer", "Propriétés", "Nouveau dossier", "Actualiser" };
+        const char *items[9] = { "Ouvrir", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), "Propriétés", tr("new_folder"), "Actualiser" };
         for (int i = 0; i < 9; i++) {
             int iy = y + myr + 4 + i * item_h;
             gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
@@ -2197,7 +2298,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         if (mx >= bx && mx < bx + 100) { ex_rename(); return 1; }
         bx += 104;
         if (mx >= bx && mx < bx + 100) { ex_delete(); return 1; }
-        if (strcmp(ex_path, "Corbeille") == 0) {
+        if (strcmp(ex_path, tr("recycle_bin")) == 0) {
             bx += 104;
             if (mx >= bx && mx < bx + 100 && ex_has_selection()) { ex_restore_selected(); klog("wm: explorer restore btn"); return 1; }
             bx += 104;
@@ -2283,7 +2384,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             ex_filter[0] = '\0';
             ex_filter_len = 0;
             ex_scan();
-            ex_status_set("Prêt");
+            ex_status_set(tr("ready"));
             klog("wm: explorer search cleared");
             return 1;
         }
@@ -2349,7 +2450,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     }
                     ex_sel = -1;
                     ex_page = 0;
-                    ex_status_set("Prêt");
+                    ex_status_set(tr("ready"));
                     klog("wm: explorer drive %c: %s %s %u bytes, %u free",
                          v.letter, v.label, v.fstype,
                          (unsigned)v.total_bytes, (unsigned)v.free_bytes);
@@ -2376,7 +2477,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 ex_copy(ex_path, (int)sizeof ex_path, ex_favs[i]);
                 ex_sel = -1;
                 ex_page = 0;
-                ex_status_set("Prêt");
+                ex_status_set(tr("ready"));
                 serial_write("wm: explorer fav ");
                 serial_write(ex_path);
                 serial_write("\n");
@@ -2543,7 +2644,7 @@ int explorer_key(int ch)
     if (ex_addr_edit && !ex_dlg) {
         if (ch == 27) {
             ex_addr_edit = 0;
-            ex_status_set("Prêt");
+            ex_status_set(tr("ready"));
             klog("wm: explorer address cancelled");
             return 1;
         }
@@ -2575,7 +2676,7 @@ int explorer_key(int ch)
     }
 
     if (ex_search_edit) {
-        if (ch == 27) { ex_search_edit = 0; ex_filter[0]='\0'; ex_filter_len=0; ex_scan(); ex_status_set("Prêt"); return 1; }
+        if (ch == 27) { ex_search_edit = 0; ex_filter[0]='\0'; ex_filter_len=0; ex_scan(); ex_status_set(tr("ready")); return 1; }
         if (ch == '\n') { ex_search_edit = 0; return 1; }
         if (ch == '\b') { if (ex_filter_len > 0) { ex_filter_len--; ex_filter[ex_filter_len]='\0'; } ex_scan(); return 1; }
         if (ch >= 32 && ch < 127 && ex_filter_len < 63) {
@@ -2625,7 +2726,7 @@ int explorer_key(int ch)
     }
 
     /* Trash shortcuts, only while browsing the bin. */
-    if (strcmp(ex_path, "Corbeille") == 0 && !ex_confirming && !ex_addr_edit) {
+    if (strcmp(ex_path, tr("recycle_bin")) == 0 && !ex_confirming && !ex_addr_edit) {
         if (ch == 'r' || ch == 'R') {
             ex_restore_selected();
             klog("wm: explorer restore selected");
@@ -2709,7 +2810,7 @@ void explorer_open_at(const char *path)
     ex_page = 0;
     ex_clip_mode = 0;
     ex_dlg = 0;
-    ex_status_set("Prêt");
+    ex_status_set(tr("ready"));
     klog("wm: explorer tab %s", ex_tab_name());
 }
 

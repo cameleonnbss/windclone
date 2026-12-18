@@ -36,6 +36,7 @@
  */
 #include <stdint.h>
 #include "desktop.h"
+#include "i18n.h"
 #include "sha256.h"
 #include "disk.h"
 

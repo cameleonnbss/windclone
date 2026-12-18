@@ -98,9 +98,10 @@ jobs:
           if-no-files-found: ignore
 
       - name: Video, image and real-site acceptance
-        if: false
-        timeout-minutes: 5
+        timeout-minutes: 2
         continue-on-error: true
+        run: |
+          timeout 90 python3 tools/qemu-desktop.py windclone.iso browsertest 2>&1 | tail -10 || true
         run: |
           # Deterministic local-network checks: real MP4 fetched over HTTP,
           # 24 fps playback, pause/step/resize, JPEG image mode, download,

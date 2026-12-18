@@ -1,7 +1,7 @@
 /* WindClone — the start menu. See startmenu.h.
  *
  * Layout follows Windows 11: a search field, a pinned grid of apps, a
- * recommended section, "Toutes les applications", and a footer with the user
+ * recommended section, tr("all_apps"), and a footer with the user
  * and the power button. The list of programs is still read from /bin on every
  * open, so a program added to the initrd appears here without an edit.
  *
@@ -11,6 +11,7 @@
 
 #include "gfx.h"
 #include "icons.h"
+#include "i18n.h"
 #include "log.h"
 #include "mouse.h"
 #include "serial.h"
@@ -92,7 +93,7 @@ static void capitalise(const char *src, char *dst, int cap);
 
 /* Kernel diagnostics and test fixtures live in /bin because the boot demos
  * and the test suite spawn them, but they are not applications a person
- * launches from the Start menu. Hiding them keeps "Toutes les applications"
+ * launches from the Start menu. Hiding them keeps tr("all_apps")
  * a list of real apps; they still work from the terminal. */
 static int is_demo_tool(const char *n)
 {
@@ -816,17 +817,17 @@ void startmenu_draw(int W, int H, int slide)
         gfx_text_ui(left + 52, top + 20, query, C_INK_M);
         gfx_fill(left + 52 + gfx_text_ui_width(query), top + 19, 1, 15, C_INK_M);
     } else {
-        gfx_text_ui(left + 52, top + 20, "Rechercher", C_MUTED_M);
+        gfx_text_ui(left + 52, top + 20, tr("search"), C_MUTED_M);
     }
-    gfx_text_ui(left + MENU_W - 54, top + 20, "Entrée", C_MUTED_M);
+    gfx_text_ui(left + MENU_W - 54, top + 20, tr("enter"), C_MUTED_M);
 
     if (view_all || query_len > 0) {
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_LEFT, 16), 16,
                            left + 18, top + MENU_HEADER + 7, C_INK_M);
         gfx_text_ui(left + 34, top + MENU_HEADER + 10,
                     query_len > 0 ? "Recherche" : "Retour", C_INK_M);
-        gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width("Applications"),
-                    top + MENU_HEADER + 10, "Applications", C_MUTED_M);
+        gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width(tr("applications")),
+                    top + MENU_HEADER + 10, tr("applications"), C_MUTED_M);
 
         int rows = count_matches();
         int per = (rows + 1) / 2;
@@ -859,11 +860,11 @@ void startmenu_draw(int W, int H, int slide)
         gfx_fill(left + 10, sy - 4, MENU_W - 20, 1, C_BORDER_M);
         if (mx >= left + 6 && mx < left + MENU_W - 6 && my >= sy && my < sy + 34)
             gfx_round_rect(left + 6, sy, MENU_W - 12, 34, 4, C_HOVER_M);
-        gfx_text_ui(left + 18, sy + 10, "Afficher le bureau", C_INK_M);
+        gfx_text_ui(left + 18, sy + 10, tr("show_desktop"), C_INK_M);
         gfx_blit_argb(wc_icon_pixels(WC_ICON_DESKTOP, 16), 16,
                       left + MENU_W - 32, sy + 9);
     } else {
-        gfx_text_ui_bold(left + 20, top + MENU_HEADER + 4, "Épinglé", C_INK_M);
+        gfx_text_ui_bold(left + 20, top + MENU_HEADER + 4, tr("pinned"), C_INK_M);
         for (int i = 0; i < PIN_N; i++) {
             int tx = pin_x(left, i), ty = pin_y(top, i);
             int hot = mx >= tx && mx < tx + MENU_PIN_W &&
@@ -889,7 +890,7 @@ void startmenu_draw(int W, int H, int slide)
 
         int ry = top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
                  (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28;
-        gfx_text_ui_bold(left + 20, ry - 20, "Recommandé", C_INK_M);
+        gfx_text_ui_bold(left + 20, ry - 20, tr("recommended"), C_INK_M);
         static const char *const rec[] = { "Documents", "Téléchargements" };
         static const enum wc_icon ric[] = { WC_ICON_DOCUMENTS, WC_ICON_DOWNLOAD };
         for (int i = 0; i < 2; i++) {
@@ -908,7 +909,7 @@ void startmenu_draw(int W, int H, int slide)
         if (hot)
             gfx_round_rect(left + 8, by, MENU_W - 16, 34, 4, C_HOVER_M);
         gfx_blit_argb(wc_icon_pixels(WC_ICON_EXPLORER, 16), 16, left + 18, by + 9);
-        gfx_text_ui(left + 42, by + 10, "Toutes les applications", C_INK_M);
+        gfx_text_ui(left + 42, by + 10, tr("all_apps"), C_INK_M);
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_RIGHT, 16), 16,
                            left + MENU_W - 34, by + 9, C_MUTED_M);
     }
@@ -925,7 +926,7 @@ void startmenu_draw(int W, int H, int slide)
                    my >= fy + 7 && my < fy + 41;
     if (show_hot)
         gfx_round_rect(left + MENU_W - 238, fy + 7, 178, 34, 4, C_HOVER_M);
-    gfx_text_ui(left + MENU_W - 224, fy + 17, "Afficher le bureau", C_INK_M);
+    gfx_text_ui(left + MENU_W - 224, fy + 17, tr("show_desktop"), C_INK_M);
 
     int pw_hot = mx >= left + MENU_W - 56 && my >= fy + 7;
     if (pw_hot)
@@ -941,14 +942,14 @@ void startmenu_draw(int W, int H, int slide)
         gfx_blur_rect(cx, cy, 230, ch);
         gfx_round_rect(cx, cy, 230, ch, 6, C_BORDER_M);
         gfx_round_rect(cx + 1, cy + 1, 228, ch - 2, 5, C_WHITE_M);
-        gfx_text_ui(cx + 12, cy + 6, "Ouvrir", C_INK_M);
+        gfx_text_ui(cx + 12, cy + 6, tr("open"), C_INK_M);
         int y = cy + 24;
         if (show_pin) {
-            gfx_text_ui(cx + 12, y + 6, ctx_pinned ? "Désépingler du menu Démarrer" : "Épingler au menu Démarrer", C_INK_M);
+            gfx_text_ui(cx + 12, y + 6, ctx_pinned ? tr("unpin") : tr("pin"), C_INK_M);
             y += 24;
         }
         gfx_fill(cx + 8, y + 2, 214, 1, C_BORDER_M);
         y += 8;
-        gfx_text_ui(cx + 12, y + 6, "Ouvrir l'emplacement du fichier", C_INK_M);
+        gfx_text_ui(cx + 12, y + 6, tr("open_location"), C_INK_M);
     }
 }

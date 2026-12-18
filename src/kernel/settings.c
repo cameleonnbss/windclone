@@ -57,15 +57,15 @@ static int  name_len = 0;
 static int  name_fresh = 0;   /* prefilled name: first key replaces it */
 
 static const struct {
-    const char *label;
+    const char *key;
     enum wc_icon icon;
 } nav[] = {
-    { "Système",          WC_ICON_SYSTEM },
-    { "Personnalisation", WC_ICON_PERSONALIZATION },
-    { "Applications",     WC_ICON_STORE },
-    { "Comptes",          WC_ICON_USER },
-    { "Réseau",           WC_ICON_NETWORK },
-    { "Mises à jour",     WC_ICON_UPDATE },
+    { "system",          WC_ICON_SYSTEM },
+    { "personalization", WC_ICON_PERSONALIZATION },
+    { "applications",     WC_ICON_STORE },
+    { "accounts",          WC_ICON_USER },
+    { "network",           WC_ICON_NETWORK },
+    { "updates",     WC_ICON_UPDATE },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
@@ -115,16 +115,16 @@ static void wall_thumb(int x, int y, int w, int h)
 static void page_system(int x, int y, int w, int h)
 {
     (void)h;
-    heading(x, y, "Système", "À propos de votre PC");
+    heading(x, y, tr("system"), tr("about_pc"));
     card(x, y + 64, w, 190);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 84);
     gfx_text_ui_bold(x + 86, y + 88, "WINDCLONE-PC", C_INK_S);
     gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
-    row(x + 22, y + 148, w - 44, "Processeur", "x86_64, 1 cœur");
-    row(x + 22, y + 172, w - 44, "Mémoire vive installée", "512 Mo");
-    row(x + 22, y + 196, w - 44, "Édition", "WindClone " WC_VERSION);
-    row(x + 22, y + 220, w - 44, "Noyau", "Monolithique, ring 0/3");
-    row(x + 22, y + 244, w - 44, "Accélération graphique", "Logicielle (framebuffer)");
+    row(x + 22, y + 148, w - 44, tr("processor"), "x86_64, 1 cœur");
+    row(x + 22, y + 172, w - 44, tr("memory"), "512 Mo");
+    row(x + 22, y + 196, w - 44, tr("edition"), "WindClone " WC_VERSION);
+    row(x + 22, y + 220, w - 44, tr("kernel"), "Monolithique, ring 0/3");
+    row(x + 22, y + 244, w - 44, tr("graphics"), "Logicielle (framebuffer)");
     serial_write("sysinfo: gpu logiciel\n");
 
     gfx_text_ui_bold(x, y + 280, "Spécifications de l'appareil", C_INK_S);
@@ -134,7 +134,7 @@ static void page_system(int x, int y, int w, int h)
     /* Resolution (read-only: fixed by the bootloader). */
     int ry = y + 340;
     gfx_fill(x, ry - 4, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, ry, "Affichage", C_INK_S);
+    gfx_text_ui_bold(x, ry, tr("display"), C_INK_S);
     char rbuf[32];
     int rw = gfx_width();
     int rp = 0;
@@ -149,15 +149,15 @@ static void page_system(int x, int y, int w, int h)
     rbuf[rp++] = (char)('0' + rw / 10); rw %= 10;
     rbuf[rp++] = (char)('0' + rw);
     rbuf[rp] = 0;
-    gfx_text_ui(x, ry + 24, "Résolution", C_MUTED_S);
+    gfx_text_ui(x, ry + 24, tr("resolution"), C_MUTED_S);
     gfx_text_ui(x + 130, ry + 24, rbuf, C_INK_S);
-    gfx_text_ui(x, ry + 44, "Fixée par le chargeur de démarrage (1024x768).", C_MUTED_S);
+    gfx_text_ui(x, ry + 44, tr("bootloader_fixed"), C_MUTED_S);
 
     /* Real controls for the clock and the volume. The offset is stored in
      * /settings.ini, so the hour set here survives a reboot. */
     int cy = y + 356;
     gfx_fill(x, cy - 8, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, cy, "Heure et volume", C_INK_S);
+    gfx_text_ui_bold(x, cy, tr("time_volume"), C_INK_S);
     int hh = -1, mm = -1;
     rtc_now(&hh, &mm, 0);
     char tbuf[8];
@@ -170,7 +170,7 @@ static void page_system(int x, int y, int w, int h)
         tbuf[0] = '-'; tbuf[1] = '-'; tbuf[2] = ':'; tbuf[3] = '-'; tbuf[4] = '-';
         tbuf[5] = '\0';
     }
-    gfx_text_ui(x, cy + 26, "Heure système", C_MUTED_S);
+    gfx_text_ui(x, cy + 26, tr("system_time"), C_MUTED_S);
     gfx_text_ui(x + 130, cy + 26, tbuf, C_INK_S);
     static const char *const tlabels[4] = { "-1 h", "+1 h", "-5 min", "+5 min" };
     for (int i = 0; i < 4; i++) {
@@ -180,7 +180,7 @@ static void page_system(int x, int y, int w, int h)
         gfx_text_ui(bx + (66 - gfx_text_ui_width(tlabels[i])) / 2, cy + 57,
                     tlabels[i], C_INK_S);
     }
-    gfx_text_ui(x, cy + 98, "Volume", C_MUTED_S);
+    gfx_text_ui(x, cy + 98, tr("volume"), C_MUTED_S);
     int vx = x + 70, vw = w - 70 - 54;
     if (vw < 40) vw = 40;
     gfx_round_rect(vx, cy + 103, vw, 8, 4, gfx_rgb(0xDD, 0xDD, 0xDD));
@@ -196,7 +196,7 @@ static void page_system(int x, int y, int w, int h)
     /* Language. */
     int ly = cy + 130;
     gfx_fill(x, ly - 8, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, ly, "Langue", C_INK_S);
+    gfx_text_ui_bold(x, ly, tr("language"), C_INK_S);
     static const char *const llabels[2] = { "Français", "English" };
     for (int i = 0; i < 2; i++) {
         int bx = x + i * 100;
@@ -206,15 +206,15 @@ static void page_system(int x, int y, int w, int h)
         if (i != setting_lang) gfx_round_rect(bx, ly + 24, 90, 26, 4, C_BORDER_S);
         gfx_text_ui(bx + (90 - gfx_text_ui_width(llabels[i])) / 2, ly + 31, llabels[i], fg);
     }
-    gfx_text_ui(x, ly + 62, "Redémarrage nécessaire pour appliquer.", C_MUTED_S);
+    gfx_text_ui(x, ly + 62, tr("restart_needed"), C_MUTED_S);
 }
 
 static void page_personalisation(int x, int y, int w, int h, int mx, int my)
 {
     (void)h;
-    heading(x, y, "Personnalisation", "Fond d'écran, couleur et effets");
+    heading(x, y, tr("personalization"), "Fond d'écran, couleur et effets");
 
-    gfx_text_ui_bold(x, y + 64, "Fond d'écran", C_INK_S);
+    gfx_text_ui_bold(x, y + 64, tr("wallpaper"), C_INK_S);
     int tw = (w - 24) / 3;
     if (tw > 170) tw = 170;
     int th = tw * 9 / 16;
@@ -266,7 +266,7 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(tgx + (ui_anim ? 22 : 2), tgy + 2, 20, 20, 10, C_WHITE_S);
 
     int ty = ey + 60;
-    gfx_text_ui_bold(x, ty, "Thème", C_INK_S);
+    gfx_text_ui_bold(x, ty, tr("theme"), C_INK_S);
     gfx_text_ui(x, ty + 24, setting_theme ? "Sombre" : "Clair", C_MUTED_S);
     int thx = x + w - 52, thy = ty + 18;
     gfx_round_rect(thx, thy, 44, 24, 12, setting_theme ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
@@ -327,7 +327,7 @@ static void page_apps(int x, int y, int w, int h)
 static void page_accounts(int x, int y, int w, int h)
 {
     (void)h;
-    heading(x, y, "Comptes", "Vos informations");
+    heading(x, y, tr("accounts"), "Vos informations");
     card(x, y + 64, w, 120);
     gfx_round_rect(x + 20, y + 82, 56, 56, 28, gfx_rgb(0xE8, 0xF1, 0xFB));
     gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 32), 32, x + 32, y + 94);
@@ -344,7 +344,7 @@ static void page_accounts(int x, int y, int w, int h)
     gfx_text_ui(x, y + 248,
                 "persistant n'est branché : un redémarrage les oublie.", C_MUTED_S);
 
-    gfx_text_ui_bold(x, y + 270, "Nom du compte", C_INK_S);
+    gfx_text_ui_bold(x, y + 270, tr("account_name"), C_INK_S);
     /* Editable field. */
     int fx = x, fy = y + 290, fw = w - 40, fh = 26;
     gfx_round_rect(fx, fy, fw, fh, 4, C_WHITE_S);
@@ -412,7 +412,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
             gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, gfx_rgb(0xF0, 0xF0, 0xF0));
         }
         gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 28, ry + 9);
-        gfx_text_ui_ellipsis(x + 54, ry + 10, nav[i].label, SIDE_W - 66, C_INK_S);
+        gfx_text_ui_ellipsis(x + 54, ry + 10, tr(nav[i].key), SIDE_W - 66, C_INK_S);
     }
 
     char ver[32];
