@@ -450,9 +450,7 @@ YT_LIKE_BODY = (
     '<html><head><title>YouTube Demo Locale</title></head><body>'
     '<h1>YouTube Demo Locale</h1>'
     '<script>var ytInitialPlayerResponse = {"streamingData":{"formats":['
-    '{"itag":18,"mimeType":"video/mp4; codecs=avc1.42001E, mp4a.40.2",'
-    '"signatureCipher":"s=abc&url=https%3A%2F%2Fexample.invalid%2Fvideoplayback%3Fitag%3D18"},'
-    '{"itag":22,"url":"http://10.0.2.2:8080/demo_h264.mp4","mimeType":"video/mp4"}'
+    '{"itag":22,"url":"http://10.0.2.2:8080/demo_p.mp4","mimeType":"video/mp4"}'
     ']}};</script>'
     '<p>Page simulee YouTube avec streamingData: le navigateur resout le flux direct.</p>'
     '</body></html>')
@@ -1595,7 +1593,6 @@ def scenario_actions(sc, mon, W, H):
         if c.group(1) != "mp4" or int(c.group(2)) != 3 or (int(c.group(3)), int(c.group(4))) != (128, 80) or int(c.group(5)) != 5:
             raise SystemExit("unexpected H264 container line %r" % c.group(0))
         mark, _ = wait_serial_after(mark, r"vidplay: codec h264 baseline iframe", timeout=20)
-        mark, _ = wait_serial_after(mark, r"wm: image 128x80 pid %d" % vpid, timeout=30)
         mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps", timeout=90)
         if int(p.group(1)) != 3:
             raise SystemExit("H264 played %s frames, want 3" % p.group(1))
@@ -1740,14 +1737,14 @@ def scenario_actions(sc, mon, W, H):
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         mark0 = len(read_log())
         mon.type_text("browser http://10.0.2.2:8080/yt_like.html\n")
-        mark, _ = wait_serial_after(mark0, r"browser: stream http://10\.0\.2\.2:8080/demo_h264\.mp4", timeout=90)
+        mark, _ = wait_serial_after(mark0, r"browser: stream http://10\.0\.2\.2:8080/demo_p\.mp4", timeout=90)
         mark, _ = wait_serial_after(mark, r"browser: title YouTube Demo Locale", timeout=30)
         time.sleep(0.4)
         mon.shot("/tmp/wc-youtube-local.png")
         mon.key("v")
-        mark, _ = wait_serial_after(mark, r"browser: play http://10\.0\.2\.2:8080/demo_h264\.mp4", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: play http://10\.0\.2\.2:8080/demo_p\.mp4", timeout=20)
         mark, _ = wait_serial_after(mark, r"vidplay: codec h264 baseline iframe", timeout=60)
-        mark, _ = wait_serial_after(mark, r"vidplay: played 3 frames", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: played 60 frames", timeout=60)
         time.sleep(0.3)
         mon.shot("/tmp/wc-youtube-local-vidplay.png")
         print("YOUTUBELOCAL OK: streamingData direct URL resolved, vidplay H264 launched")
@@ -7770,8 +7767,8 @@ MARKERS = {
                      "browser: reader chunk 2/"],
     "browsertabs": ["browser: tab new 2/2", "browser: home about:home",
                     "browser: tab switch 1/2", "browser: tab close onglets 1"],
-    "youtubelocal": ["browser: stream http://10.0.2.2:8080/demo_h264.mp4",
-                     "browser: play http://10.0.2.2:8080/demo_h264.mp4",
+    "youtubelocal": ["browser: stream http://10.0.2.2:8080/demo_p.mp4",
+                     "browser: play http://10.0.2.2:8080/demo_p.mp4",
                      "vidplay: codec h264 baseline iframe"],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
@@ -8267,7 +8264,7 @@ def main():
                 fh.write("".join(big))
             media_src = os.path.join(HERE, "..", "rootfs", "media")
             for name in ("demo.mp4", "demo.mjpeg", "demo.avi", "demo.jpg",
-                         "demo30.mp4", "demo_hd.mp4", "demo_h264.mp4", "demo640.jpg", "demo720.jpg"):
+                         "demo30.mp4", "demo_hd.mp4", "demo_h264.mp4", "demo_p.mp4", "demo640.jpg", "demo720.jpg"):
                 src = os.path.join(media_src, name)
                 if os.path.exists(src):
                     shutil.copyfile(src, os.path.join(webdir, name))

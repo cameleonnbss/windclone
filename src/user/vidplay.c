@@ -25,7 +25,7 @@
  */
 #include "wcstr.h"
 #include "jpeg.h"
-#include "h264_iframe.h"
+#include "h264bsd_all.c"
 
 #define VIDEO_FILE_MAX  524288
 #define VIDEO_PATH_MAX  160
@@ -44,6 +44,8 @@ static char     file[VIDEO_FILE_MAX];
 static unsigned long flen;
 static unsigned char rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
 static int h264_nal_len = H264_NAL_LEN;
+static unsigned char sps_pps_buf[1024];
+static int sps_pps_len = 0;
 static int v_h264;
 static struct vframe vframes[VID_FRAMES_MAX];
 static int      vframe_n;
@@ -425,12 +427,57 @@ static void mp4_parse_stbl(const unsigned char *base, unsigned long p,
                 for (int i = 0; i < 4; i++)
                     mp4_codec_seen[i] = mtrk.codec[i];
                 mp4_codec_seen[4] = '\0';
-                /* avcC lives after the 78-byte VisualSampleEntry. */
-                unsigned long av = off + 8 + 78;
+                /* Search for avcC box within the stsd payload. */
+                unsigned long av = 0;
+                for (unsigned long scan = off; scan + 8 <= pay + plen; scan++) {
+                    if (fourcc_is((uint32_t)be32(base + scan + 4), "avcC")) {
+                        uint32_t bsz2 = (uint32_t)be32(base + scan);
+                        if (bsz2 >= 8 && scan + bsz2 <= pay + plen) {
+                            av = scan;
+                            break;
+                        }
+                    }
+                }
+                if (av == 0) av = off + 78; /* fallback */
                 if (av + 8 <= pay + plen) {
                     uint32_t bsz = (uint32_t)be32(base + av);
                     if (bsz >= 8 && av + bsz <= pay + plen && fourcc_is((uint32_t)be32(base + av + 4), "avcC") && bsz >= 12) {
                         h264_nal_len = (base[av + 12] & 3) + 1;
+                        /* Extract SPS/PPS from avcC for h264bsd */
+                        unsigned long avcc = av + 8;
+                        unsigned long avcc_end = av + bsz;
+                        /* skip 6 bytes: version, profile, compat, level, nal_len, num_sps */
+                        unsigned long p = avcc + 6;
+                        int num_sps = base[avcc + 5] & 0x1F;
+                        sps_pps_len = 0;
+                        for (int si = 0; si < num_sps && p + 2 <= avcc_end; si++) {
+                            unsigned int sl = ((unsigned int)base[p] << 8) | base[p+1];
+                            p += 2;
+                            if (p + sl <= avcc_end && sps_pps_len + 4 + (int)sl < (int)sizeof(sps_pps_buf)) {
+                                sps_pps_buf[sps_pps_len++] = 0;
+                                sps_pps_buf[sps_pps_len++] = 0;
+                                sps_pps_buf[sps_pps_len++] = 0;
+                                sps_pps_buf[sps_pps_len++] = 1;
+                                for (unsigned int k = 0; k < sl; k++) sps_pps_buf[sps_pps_len++] = base[p + k];
+                            }
+                            p += sl;
+                        }
+                        if (p < avcc_end) {
+                            int num_pps = base[p];
+                            p++;
+                            for (int pi = 0; pi < num_pps && p + 2 <= avcc_end; pi++) {
+                                unsigned int pl = ((unsigned int)base[p] << 8) | base[p+1];
+                                p += 2;
+                                if (p + pl <= avcc_end && sps_pps_len + 4 + (int)pl < (int)sizeof(sps_pps_buf)) {
+                                    sps_pps_buf[sps_pps_len++] = 0;
+                                    sps_pps_buf[sps_pps_len++] = 0;
+                                    sps_pps_buf[sps_pps_len++] = 0;
+                                    sps_pps_buf[sps_pps_len++] = 1;
+                                    for (unsigned int k = 0; k < pl; k++) sps_pps_buf[sps_pps_len++] = base[p + k];
+                                }
+                                p += pl;
+                            }
+                        }
                     }
                 }
             }
@@ -620,6 +667,164 @@ static int parse_mp4(void)
 }
 
 /* --- playback ----------------------------------------------------------- */
+static storage_t h264_storage;
+static int h264_storage_init = 0;
+static unsigned char annexb_buf[VIDEO_FILE_MAX + 4096];
+static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_size,
+                               unsigned char *out, int outcap, int maxw, int maxh,
+                               int *ow, int *oh)
+{
+    if (ow) *ow = 0;
+    if (oh) *oh = 0;
+    if (nal_len_size < 1 || nal_len_size > 4) nal_len_size = 4;
+
+    /* Convert AVC (length-prefixed) to annexb */
+    int pos = 0;
+    int ab_pos = 0;
+    /* Prepend SPS/PPS from avcC */
+    for (int i = 0; i < sps_pps_len && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
+        annexb_buf[ab_pos++] = sps_pps_buf[i];
+    }
+    int first = 0;
+    while (pos + nal_len_size <= len) {
+        unsigned int nl = 0;
+        for (int i = 0; i < nal_len_size; i++) nl = (nl << 8) | data[pos + i];
+        pos += nal_len_size;
+        if (nl == 0 || pos + (int)nl > len) break;
+        /* Write start code */
+        if (first) {
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 1;
+            first = 0;
+        } else {
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 1;
+        }
+        for (unsigned int i = 0; i < nl && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
+            annexb_buf[ab_pos++] = data[pos + i];
+        }
+        pos += (int)nl;
+    }
+    if (ab_pos == 0) return -1;
+
+    /* Init storage on first use */
+    if (!h264_storage_init) {
+        h264bsdInitStorage(&h264_storage);
+        h264bsdInit(&h264_storage, 0); /* noOutputReordering */
+        h264_storage_init = 1;
+    }
+
+    /* Decode: feed NALs one at a time */
+    u32 picId = 0;
+    u32 numErrMbs = 0;
+    int got_picture = 0;
+    u8 *yuv = 0;
+    u32 isIdr = 0;
+    u32 ret = H264BSD_RDY;
+
+    /* Reset read position */
+    unsigned char *bufptr = annexb_buf;
+    int remaining = ab_pos;
+    for (int nal_iter = 0; nal_iter < 64 && remaining > 0; nal_iter++) {
+        u32 readBytes = 0;
+        ret = h264bsdDecode(&h264_storage, bufptr, (u32)remaining, 0, &readBytes);
+        if (ret == H264BSD_ERROR || ret == H264BSD_PARAM_SET_ERROR) break;
+        /* Advance buffer */
+        if (readBytes > 0 && readBytes <= (u32)remaining) {
+            bufptr += readBytes;
+            remaining -= (int)readBytes;
+        } else if (ret == H264BSD_HDRS_RDY) {
+            /* pending activation: don't advance, retry same buffer */
+        } else {
+            /* consumed whole buffer or unknown; stop */
+            remaining = 0;
+        }
+        /* Check for output picture */
+        yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
+        if (yuv) { got_picture = 1; break; }
+        if (ret == H264BSD_PIC_RDY) {
+            yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
+            if (yuv) { got_picture = 1; break; }
+        }
+    }
+    /* Final attempt to get picture */
+    if (!got_picture) {
+        yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
+        if (yuv) got_picture = 1;
+    }
+
+    if (!got_picture || !yuv) return -1;
+
+    u32 w = h264bsdPicWidth(&h264_storage) * 16;
+    u32 h = h264bsdPicHeight(&h264_storage) * 16;
+    if (w == 0 || h == 0) return -1;
+
+    /* Convert YUV420 to RGB */
+    int dw = (int)w, dh = (int)h;
+    if (maxw > 0 && dw > maxw) { dh = dh * maxw / dw; dw = maxw; }
+    if (maxh > 0 && dh > maxh) { dw = dw * maxh / dh; dh = maxh; }
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+
+    unsigned char *dst = out;
+    int cw = (int)w / 2;
+    if (dw == (int)w && dh == (int)h) {
+        /* Fast path: no scaling */
+        int chroma_stride = cw;
+        for (int yy = 0; yy < dh; yy++) {
+            int sy = yy;
+            unsigned char *yrow = (unsigned char *)yuv + sy * (int)w;
+            unsigned char *urow = (unsigned char *)yuv + (int)w * (int)h + (sy/2) * chroma_stride;
+            unsigned char *vrow = (unsigned char *)yuv + (int)w * (int)h + (int)w*(int)h/4 + (sy/2) * chroma_stride;
+            for (int xx = 0; xx < dw; xx++) {
+                int y = yrow[xx];
+                int u = urow[xx/2] - 128;
+                int v = vrow[xx/2] - 128;
+                int yv = y - 16;
+                if (yv < 0) yv = 0;
+                int r = (76284 * yv + 104595 * v) >> 16;
+                int g = (76284 * yv - 25690 * u - 53281 * v) >> 16;
+                int b = (76284 * yv + 132186 * u) >> 16;
+                if (r < 0) r = 0; else if (r > 255) r = 255;
+                if (g < 0) g = 0; else if (g > 255) g = 255;
+                if (b < 0) b = 0; else if (b > 255) b = 255;
+                dst[0] = (unsigned char)r; dst[1] = (unsigned char)g; dst[2] = (unsigned char)b;
+                dst += 3;
+            }
+        }
+    } else {
+        for (int yy = 0; yy < dh; yy++) {
+            int sy = yy * (int)h / dh;
+            for (int xx = 0; xx < dw; xx++) {
+                int sx = xx * (int)w / dw;
+                int y = yuv[sy * (int)w + sx];
+                int u = yuv[(int)w * (int)h + (sy/2) * cw + sx/2] - 128;
+                int v = yuv[(int)w * (int)h + (int)w*(int)h/4 + (sy/2) * cw + sx/2] - 128;
+                int yv = y - 16;
+                if (yv < 0) yv = 0;
+                int r = (76284 * yv + 104595 * v) >> 16;
+                int g = (76284 * yv - 25690 * u - 53281 * v) >> 16;
+                int b = (76284 * yv + 132186 * u) >> 16;
+                if (r < 0) r = 0; else if (r > 255) r = 255;
+                if (g < 0) g = 0; else if (g > 255) g = 255;
+                if (b < 0) b = 0; else if (b > 255) b = 255;
+                dst[0] = (unsigned char)r; dst[1] = (unsigned char)g; dst[2] = (unsigned char)b;
+                dst += 3;
+            }
+        }
+    }
+    if (ow) *ow = dw;
+    if (oh) *oh = dh;
+    return 0;
+}
+
+/* Alias for compatibility */
+#define h264_decode_frame h264bsd_decode_frame
+
 static int decode_frame(int idx)
 {
     int w = 0, h = 0;
@@ -639,9 +844,17 @@ static int decode_frame(int idx)
         n = app_dec(logline, n, (unsigned long)idx, sizeof logline);
         n = app_str(logline, n, " code ", sizeof logline);
         if (r < 0) { logline[n++] = '-'; r = -r; }
-        logline[n] = (char)('0' + (r % 10));
-        logline[n + 1] = '\0';
-        logline_emit(n + 1);
+        /* print full number */
+        {
+            char tmp[12]; int ti = 0;
+            unsigned v = (unsigned)r;
+            if (v == 0) tmp[ti++] = '0';
+            else { int t = ti; while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } /* reverse */ 
+                int lo = t, hi = ti - 1; while (lo < hi) { char c = tmp[lo]; tmp[lo] = tmp[hi]; tmp[hi] = c; lo++; hi--; } }
+            for (int i = 0; i < ti && n < sizeof logline - 1; i++) logline[n++] = tmp[i];
+        }
+        logline[n] = '\0';
+        logline_emit(n);
         return -1;
     }
     if (v_w == 0) {
@@ -803,7 +1016,6 @@ void _start(int argc, char **argv)
                 draw_status(frame, paused);
                 redraw = 0;
             }
-            emit_raster(v_w, v_h);
             step_pending = 0;
             {
                 int pct = vframe_n > 1 ? (frame * 100) / (vframe_n - 1) : 100;
@@ -835,6 +1047,7 @@ void _start(int argc, char **argv)
                 first_pass = 0;
                 redraw = 1;
             }
+            if (!first_pass || frame == vframe_n - 1) emit_raster(v_w, v_h);
         }
         if (paused && step_pending)
             continue;                    /* step was just shown, stay paused */

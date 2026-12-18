@@ -43,7 +43,7 @@ def sps(wm,hm):
     return nal(0x67,b.rbsp())
 def pps():
     b=HBit(); b.ue(0); b.ue(0); b.put(0,1); b.put(0,1); b.ue(0); b.ue(0); b.ue(0)
-    b.put(0,1); b.put(0,1); b.se(0); b.se(0); b.se(0); b.put(0,1); b.put(0,1); b.put(0,1)
+    b.put(0,1); b.put(0,2); b.se(0); b.se(0); b.se(0); b.put(0,1); b.put(0,1); b.put(0,1)
     return nal(0x68,b.rbsp())
 def frame(wm,hm,f):
     b=HBit(); b.ue(0); b.ue(7); b.ue(0); b.put(0,4); b.ue(0); b.put(0,1); b.put(0,1); b.se(0)
