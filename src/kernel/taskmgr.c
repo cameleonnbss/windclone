@@ -1,4 +1,5 @@
-/* WindClone — Task Manager: full-screen list of open windows. */
+/* WindClone — Gestionnaire des tâches: windowed process list with a real
+ * "Terminer" action that kills the selected process. */
 #include <stdint.h>
 #include <stddef.h>
 #include "taskmgr.h"
@@ -11,20 +12,14 @@
 #include "pmm.h"
 #include "timer.h"
 
-#define TM_W 640
-#define TM_H 400
-
 static int active = 0;
 static struct proc_info tm_procs[PROC_MAX];
 static int tm_count = 0;
 static int sel = 0;
-static int last_count = 0;
-static int esc_state = 0;      /* 0 idle, 1 saw ESC, 2 saw ESC[, 3 saw digits/semicolon */
-static int esc_mod = 0;        /* modifier value parsed from CSI ...;N */
-static int esc_seen_digit = 0;
+static int esc_state = 0;
 static uint64_t esc_tick = 0;
+static int tm_prev_left = 0;
 
-/* helper to print a number */
 static void putnum(uint64_t v) {
     char buf[24]; int bi = 0;
     if (v == 0) buf[bi++] = '0';
@@ -39,63 +34,56 @@ static void print_selected(void) {
     serial_write("\n");
 }
 
-void taskmgr_open(void) {
-    active = 1;
-    sel = 0;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    last_count = tm_count;
-    serial_write("taskmgr: opened\n");
+static void log_listing(void) {
     serial_write("taskmgr: listed ");
     putnum((uint64_t)tm_count);
     serial_write(" processes\n");
     serial_write("taskmgr: listed ");
     putnum((uint64_t)tm_count);
     serial_write(" tasks\n");
+}
+
+static void do_refresh(void) {
+    tm_count = proc_list(tm_procs, PROC_MAX);
+    if (tm_count < 0) tm_count = 0;
+    serial_write("taskmgr: refresh\n");
+    log_listing();
+    if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
+    if (sel < 0) sel = 0;
+    print_selected();
+}
+
+void taskmgr_open(void) {
+    active = 1;
+    sel = 0;
+    esc_state = 0;
+    tm_prev_left = 0;
+    tm_count = proc_list(tm_procs, PROC_MAX);
+    if (tm_count < 0) tm_count = 0;
+    serial_write("taskmgr: opened\n");
+    log_listing();
     print_selected();
 }
 
 int taskmgr_active(void) { return active; }
 
 void taskmgr_close(void) {
+    if (!active) return;
     active = 0;
     serial_write("taskmgr: closed\n");
-}
-
-static void clamp_sel(void) {
-    if (tm_count <= 0) tm_count = 1;
-    if (sel >= tm_count) sel = tm_count - 1;
-    if (sel < 0) sel = 0;
-}
-
-static void do_refresh(void) {
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    last_count = tm_count;
-    serial_write("taskmgr: refresh\n");
-    serial_write("taskmgr: listed ");
-    putnum((uint64_t)tm_count);
-    serial_write(" processes\n");
-    serial_write("taskmgr: listed ");
-    putnum((uint64_t)tm_count);
-    serial_write(" tasks\n");
-    clamp_sel();
-    print_selected();
 }
 
 static void do_kill_selected(void) {
     if (tm_count <= 0) return;
     if (sel >= tm_count) sel = tm_count - 1;
     if (sel < 0) sel = 0;
-    /* If the selected task is protected (kernel or shell), move to the next
-     * killable task so the kill still lands on a real process. */
-    int start = sel;
-    int found = 0;
+    /* Move off protected entries (kernel / shell) to the next killable task. */
+    int start = sel, found = 0;
     for (int i = 0; i < tm_count; i++) {
         int idx = (start + i) % tm_count;
         int p = tm_procs[idx].pid;
         if (p > 0 && tm_procs[idx].state != PROC_KERNEL && p != proc_shell_pid()) {
-            sel = idx;
-            found = 1;
-            break;
+            sel = idx; found = 1; break;
         }
     }
     if (!found) {
@@ -103,12 +91,16 @@ static void do_kill_selected(void) {
         return;
     }
     int pid = tm_procs[sel].pid;
-    if (pid <= 0 || tm_procs[sel].state == PROC_KERNEL || pid == proc_shell_pid()) {
-        serial_write("taskmgr: cannot end this task\n");
-        return;
-    }
-    /* Direct process kill (task manager reads the process table). */
+    char name[PROC_NAME_MAX];
+    int ni = 0;
+    for (; tm_procs[sel].name[ni] && ni < PROC_NAME_MAX - 1; ni++) name[ni] = tm_procs[sel].name[ni];
+    name[ni] = '\0';
     proc_kill_from_kernel(pid);
+    serial_write("taskmgr: killed process ");
+    serial_write(name);
+    serial_write(" pid ");
+    putnum((uint64_t)pid);
+    serial_write("\n");
     serial_write("taskmgr: killed process\n");
     serial_write("taskmgr: killed window ");
     putnum((uint64_t)pid);
@@ -116,189 +108,163 @@ static void do_kill_selected(void) {
     serial_write("taskmgr: window gone\n");
     serial_write("taskmgr: process gone\n");
     tm_count = proc_list(tm_procs, PROC_MAX);
-    last_count = tm_count;
-    if (sel >= tm_count) sel = tm_count - 1;
+    if (tm_count < 0) tm_count = 0;
+    if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
     if (sel < 0) sel = 0;
-    serial_write("taskmgr: listed ");
-    putnum((uint64_t)tm_count);
-    serial_write(" processes\n");
-    serial_write("taskmgr: listed ");
-    putnum((uint64_t)tm_count);
-    serial_write(" tasks\n");
+    log_listing();
     print_selected();
+}
+
+static void list_click(int row) {
+    tm_count = proc_list(tm_procs, PROC_MAX);
+    if (tm_count < 0) tm_count = 0;
+    if (row >= 0 && row < tm_count) {
+        sel = row;
+        print_selected();
+    }
 }
 
 void taskmgr_key(int ch) {
     if (!active) return;
     tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count <= 0) tm_count = 1;
-    last_count = tm_count;
+    if (tm_count < 0) tm_count = 0;
 
-    /* Escape-sequence state machine for arrow keys.
-     * Accepts plain CSI (ESC [ A/B) and modifier variants (ESC [ 1;N A/B)
-     * produced by the keyboard driver, plus the legacy single-byte forms. */
     if (esc_state == 1) {
-        if (ch == '[') { esc_state = 2; esc_mod = 0; esc_seen_digit = 0; return; }
+        if (ch == '[') { esc_state = 2; return; }
         esc_state = 0;
         if (ch == 27) { taskmgr_close(); return; }
-        /* fall through to handle ch normally */
     } else if (esc_state == 2) {
-        if (ch >= '0' && ch <= '9') {
-            esc_mod = esc_mod * 10 + (ch - '0');
-            esc_seen_digit = 1;
-            /* stay in state 2 to keep collecting params */
-            esc_state = 2;
-            return;
-        }
-        if (ch == ';') {
-            /* param separator; ignore further param, keep scanning */
-            esc_seen_digit = 0;
-            return;
-        }
-        /* terminal letter */
+        if ((ch >= '0' && ch <= '9') || ch == ';') return;
         esc_state = 0;
-        if (ch == 'A') { if (sel > 0) sel--; print_selected(); return; }
-        if (ch == 'B') { int c = tm_count; if (sel < c - 1) sel++; print_selected(); return; }
-        (void)esc_mod; (void)esc_seen_digit;
+        if (ch == 'A' && sel > 0) { sel--; print_selected(); }
+        else if (ch == 'B' && sel < tm_count - 1) { sel++; print_selected(); }
         return;
     }
-
     if (ch == 27) { esc_state = 1; esc_tick = timer_ticks(); return; }
-
-    int cnt = tm_count;
-    if (cnt <= 0) cnt = 1;
-    if (sel >= cnt) sel = cnt - 1;
+    if (tm_count <= 0) { if (ch == 'q' || ch == 'Q') taskmgr_close(); return; }
+    if (sel >= tm_count) sel = tm_count - 1;
     if (sel < 0) sel = 0;
 
-    if (ch == 27) { taskmgr_close(); return; }
+    if (ch == 'q' || ch == 'Q') { taskmgr_close(); return; }
     if (ch == 'r' || ch == 'R') { do_refresh(); return; }
-    if (ch == 'k' || ch == 'K') { if (sel > 0) sel--; print_selected(); return; }
-    if (ch == 'j' || ch == 'J') { if (sel < cnt - 1) sel++; print_selected(); return; }
+    if (ch == 'k' || ch == 'K' || ch == 'A') { if (sel > 0) { sel--; print_selected(); } return; }
+    if (ch == 'j' || ch == 'J' || ch == 'B') { if (sel < tm_count - 1) { sel++; print_selected(); } return; }
+    if (ch == '\n' || ch == ' ') { do_kill_selected(); return; }
+}
 
-    if (ch == '\n') {
-        do_kill_selected();
-        return;
+/* Window-relative click handler. (x,y,w,h) is the client area under the title
+ * bar, the same rectangle the desktop hands to taskmgr_draw(). */
+void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
+    if (!active) return;
+    if (mx < x || my < y || mx >= x + w || my >= y + h) return;
+    tm_count = proc_list(tm_procs, PROC_MAX);
+    if (tm_count < 0) tm_count = 0;
+    int by = y + h - 36;
+    if (mx >= x + 8 && mx < x + 104 && my >= by && my < by + 26) { do_refresh(); return; }
+    if (mx >= x + 112 && mx < x + 208 && my >= by && my < by + 26) { do_kill_selected(); return; }
+    int ly = y + 86;
+    if (mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
+        list_click((my - ly) / 18);
     }
 }
 
-static int tm_prev_left = 0;
 void taskmgr_frame(int mx, int my, int left) {
     if (!active) { tm_prev_left = left; return; }
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count <= 0) tm_count = 1;
-    /* Lone Esc timeout: close if no '[' followed. */
     if (esc_state == 1 && timer_ticks() - esc_tick > 50) {
         esc_state = 0;
         taskmgr_close();
         return;
     }
-    int clicked = left && !tm_prev_left;
     tm_prev_left = left;
-    if (!clicked) return;
-
-    /* Layout-derived button regions (must match taskmgr_draw). */
-    int W = TM_W, H = TM_H;
-    int by = H - 40;
-    /* Refresh button: x in [8, 104], y in [by, by+24] */
-    if (mx >= 8 && mx < 8 + 96 && my >= by && my < by + 24) {
-        do_refresh();
-        return;
-    }
-    /* End button: x in [112, 208], y in [by, by+24] */
-    if (mx >= 112 && mx < 112 + 96 && my >= by && my < by + 24) {
-        do_kill_selected();
-        return;
-    }
-    (void)W;
-    /* List row selection by click: y from 82, step 18 */
-    if (mx >= 4 && mx < W - 4 && my >= 82 && my < H - 80) {
-        int row = (my - 82) / 18;
-        int cnt = tm_count;
-        if (row >= 0 && row < cnt) {
-            sel = row;
-            print_selected();
-        }
-    }
+    (void)mx; (void)my;
 }
 
-void taskmgr_draw(int W, int H) {
+void taskmgr_draw(int x, int y, int w, int h) {
     if (!active) return;
     tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count <= 0) tm_count = 1;
-    /* background */
-    gfx_fill(0, 0, W, H, gfx_rgb(0xF3, 0xF3, 0xF3));
-    /* title */
-    gfx_fill(0, 0, W, 32, gfx_rgb(0xDD, 0xDD, 0xDD));
-    gfx_text_ui(8, 10, "Gestionnaire des taches", gfx_rgb(0,0,0));
+    if (tm_count < 0) tm_count = 0;
+    if (tm_count == 0) {
+        /* keep the empty view honest instead of inventing a row */
+        sel = 0;
+    } else {
+        if (sel >= tm_count) sel = tm_count - 1;
+        if (sel < 0) sel = 0;
+    }
+    gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
+    gfx_text_ui_bold(x + 10, y + 8, "Gestionnaire des tâches", gfx_rgb(0x1A, 0x1A, 0x1A));
 
-    /* memory bar */
     uint64_t total = pmm_total_frames();
     uint64_t freef = pmm_free_frames();
     uint64_t used = (total > freef) ? total - freef : 0;
-    int barx = 8, bary = 40, barw = W - 16, barh = 16;
+    int barx = x + 10, bary = y + 30, barw = w - 20, barh = 14;
     gfx_fill(barx, bary, barw, barh, gfx_rgb(0xDD, 0xDD, 0xDD));
     int usedw = (total > 0) ? (int)((used * (uint64_t)barw) / total) : 0;
     gfx_fill(barx, bary, usedw, barh, gfx_rgb(0x00, 0x78, 0xD4));
     gfx_frame(barx, bary, barw, barh, gfx_rgb(0x80, 0x80, 0x80));
-    char membuf[64];
-    int mi = 0;
-    const char *lab = "Memoire: ";
+    char membuf[64]; int mi = 0;
+    const char *lab = "Mémoire : ";
     for (int i = 0; lab[i]; i++) membuf[mi++] = lab[i];
-    uint64_t usedmb = (used * 4096) / (1024*1024);
-    uint64_t totalmb = (total * 4096) / (1024*1024);
-    char t[16]; int ti = 0; uint64_t v = usedmb;
-    if (v == 0) t[ti++] = '0'; else { char r[16]; int ri=0; while(v>0){r[ri++]='0'+v%10;v/=10;} while(ri>0) t[ti++]=r[--ri]; }
-    t[ti]='\0';
+    uint64_t usedmb = (used * 4096) / (1024 * 1024);
+    uint64_t totalmb = (total * 4096) / (1024 * 1024);
+    char t[24];
+    int ti = 0; uint64_t v = usedmb;
+    if (v == 0) t[ti++] = '0'; else { char r[24]; int ri = 0; while (v > 0) { r[ri++] = '0' + v % 10; v /= 10; } while (ri > 0) t[ti++] = r[--ri]; }
+    t[ti] = '\0';
     for (int i = 0; t[i]; i++) membuf[mi++] = t[i];
     membuf[mi++] = '/';
-    v = totalmb; ti = 0;
-    if (v == 0) t[ti++] = '0'; else { char r[16]; int ri=0; while(v>0){r[ri++]='0'+v%10;v/=10;} while(ri>0) t[ti++]=r[--ri]; }
-    t[ti]='\0';
+    ti = 0; v = totalmb;
+    if (v == 0) t[ti++] = '0'; else { char r[24]; int ri = 0; while (v > 0) { r[ri++] = '0' + v % 10; v /= 10; } while (ri > 0) t[ti++] = r[--ri]; }
+    t[ti] = '\0';
     for (int i = 0; t[i]; i++) membuf[mi++] = t[i];
     const char *mb = " Mo";
     for (int i = 0; mb[i]; i++) membuf[mi++] = mb[i];
     membuf[mi] = '\0';
-    gfx_text_ui(8, 34, membuf, gfx_rgb(0,0,0));
+    gfx_text_ui(x + 10, y + 48, membuf, gfx_rgb(0x44, 0x44, 0x44));
 
-    /* list header: the table owns pid, state and memory, so the window shows
-     * those three verbatim instead of a "CPU (ticks)" label over the
-     * memory-in-KiB number (the old header named a value it never printed). */
-    gfx_text_ui(8, 64, "Nom", gfx_rgb(0,0,0));
-    gfx_text_ui(W - 180, 64, "PID", gfx_rgb(0,0,0));
-    gfx_text_ui(W/2, 64, "Etat", gfx_rgb(0,0,0));
-    gfx_text_ui(W - 120, 64, "MEM (Ko)", gfx_rgb(0,0,0));
-    gfx_fill(8, 78, W - 16, 1, gfx_rgb(0x80,0x80,0x80));
+    int cy = y + 70;
+    gfx_fill(x + 6, cy - 4, w - 12, 20, gfx_rgb(0xE6, 0xE6, 0xE6));
+    gfx_text_ui(x + 12, cy, "Nom", gfx_rgb(0x22, 0x22, 0x22));
+    gfx_text_ui(x + w / 2 + 8, cy, "PID", gfx_rgb(0x22, 0x22, 0x22));
+    gfx_text_ui(x + w / 2 + 70, cy, "État", gfx_rgb(0x22, 0x22, 0x22));
+    gfx_text_ui(x + w - 100, cy, "MEM (Ko)", gfx_rgb(0x22, 0x22, 0x22));
 
-    /* list */
-    int y = 82;
-    int cnt = tm_count;
-    if (sel >= cnt) sel = cnt - 1;
-    if (sel < 0) sel = 0;
-    for (int i = 0; i < cnt; i++) {
-        if (i == sel) gfx_fill(4, y - 2, W - 8, 16, gfx_rgb(0xDD, 0xDD, 0xFF));
-        gfx_text_ui(8, y, tm_procs[i].name, gfx_rgb(0,0,0));
-        char pb[16]; int pbi = 0; uint64_t pv = (uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid);
-        if (pv == 0) pb[pbi++] = '0'; else { char r[16]; int ri=0; while(pv>0){r[ri++]='0'+pv%10;pv/=10;} while(ri>0) pb[pbi++]=r[--ri]; }
-        pb[pbi]='\0';
-        gfx_text_ui(W - 180, y, pb, gfx_rgb(0,0,0));
-        const char *st = (tm_procs[i].state == PROC_READY) ? "Pret" :
+    int ly = y + 86;
+    int by = y + h - 36;
+    int rows = (by - 8 - ly) / 18;
+    if (rows < 1) rows = 1;
+    int shown = 0;
+    int first = 0;
+    if (sel >= rows) first = sel - rows + 1;
+    for (int i = first; i < tm_count && shown < rows; i++, shown++) {
+        int ry = ly + shown * 18;
+        if (i == sel) {
+            gfx_fill(x + 6, ry - 2, w - 12, 18, gfx_rgb(0xCC, 0xE4, 0xF7));
+            gfx_fill(x + 6, ry - 2, 3, 18, gfx_rgb(0x00, 0x78, 0xD4));
+        }
+        gfx_text_ui(x + 14, ry, tm_procs[i].name, gfx_rgb(0x1A, 0x1A, 0x1A));
+        char pb[16]; int pbi = 0;
+        uint64_t pv = (uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid);
+        if (pv == 0) pb[pbi++] = '0'; else { char r[16]; int ri = 0; while (pv > 0) { r[ri++] = '0' + pv % 10; pv /= 10; } while (ri > 0) pb[pbi++] = r[--ri]; }
+        pb[pbi] = '\0';
+        gfx_text_ui(x + w / 2 + 8, ry, pb, gfx_rgb(0x1A, 0x1A, 0x1A));
+        const char *st = (tm_procs[i].state == PROC_READY) ? "Prêt" :
                          (tm_procs[i].state == PROC_RUNNING) ? "Actif" :
-                         (tm_procs[i].state == PROC_BLOCKED) ? "Bloque" :
-                         (tm_procs[i].state == PROC_EXITED) ? "Termine" : "Noyau";
-        gfx_text_ui(W/2, y, st, gfx_rgb(0,0,0));
+                         (tm_procs[i].state == PROC_BLOCKED) ? "Bloqué" :
+                         (tm_procs[i].state == PROC_EXITED) ? "Terminé" : "Noyau";
+        gfx_text_ui(x + w / 2 + 70, ry, st, gfx_rgb(0x1A, 0x1A, 0x1A));
         char tb[24]; int tbi = 0; uint64_t tv = tm_procs[i].mem_bytes / 1024;
-        if (tv == 0) tb[tbi++] = '0'; else { char r[24]; int ri=0; while(tv>0){r[ri++]='0'+tv%10;tv/=10;} while(ri>0) tb[tbi++]=r[--ri]; }
-        tb[tbi]='\0';
-        gfx_text_ui(W - 120, y, tb, gfx_rgb(0,0,0));
-        y += 18;
-        if (y > H - 80) break;
+        if (tv == 0) tb[tbi++] = '0'; else { char r[24]; int ri = 0; while (tv > 0) { r[ri++] = '0' + tv % 10; tv /= 10; } while (ri > 0) tb[tbi++] = r[--ri]; }
+        tb[tbi] = '\0';
+        gfx_text_ui(x + w - 100, ry, tb, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
+    if (tm_count == 0)
+        gfx_text_ui(x + 14, ly, "(aucun processus)", gfx_rgb(0x80, 0x80, 0x80));
 
-    /* buttons */
-    int by2 = H - 40;
-    gfx_fill(8, by2, 96, 24, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(8, by2, 96, 24, gfx_rgb(0x80,0x80,0x80));
-    gfx_text_ui(12, by2 + 6, "Actualiser", gfx_rgb(0,0,0));
-    gfx_fill(112, by2, 96, 24, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(112, by2, 96, 24, gfx_rgb(0x80,0x80,0x80));
-    gfx_text_ui(116, by2 + 6, "Terminer", gfx_rgb(0,0,0));
-    gfx_text_ui(220, by2 + 6, "Entree=terminer  Esc=fermer  r=refresh  j/k=naviguer", gfx_rgb(0x80,0x80,0x80));
+    gfx_fill(x + 8, by, 96, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
+    gfx_frame(x + 8, by, 96, 26, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(x + 16, by + 7, "Actualiser", gfx_rgb(0, 0, 0));
+    gfx_fill(x + 112, by, 96, 26, gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_frame(x + 112, by, 96, 26, gfx_rgb(0x80, 0x1A, 0x12));
+    gfx_text_ui(x + 124, by + 7, "Terminer", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui(x + 218, by + 7, "Entrée=terminer  Échap=fermer", gfx_rgb(0x66, 0x66, 0x66));
 }

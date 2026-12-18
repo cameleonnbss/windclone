@@ -670,15 +670,14 @@ void kmain(void)
              * decides, which is what takes the keys away from a program the user
              * clicked past. Either way the routed pid must be the claiming pid. */
             int target = gfx_up ? desktop_key_pid() : keyboard_owner();
-            if (target > 0) {
-                /* The focused window's program gets the keys. When focus moves
-                 * between two live programs, follow it instead of dropping the
-                 * keystroke: a polling reader (vidplay's read_nb) never calls
-                 * read(0) to claim the keyboard, so the desktop focus is the
-                 * honest owner. The previous reader stays blocked and wakes on
-                 * its next key when focus returns to it. */
-                if (keyboard_owner() != target)
-                    keyboard_own(target);
+            /* On the desktop a program gets the keys only when its window is
+             * on top AND it has asked for input (read(0), or read_nb(0) for a
+             * polling reader like vidplay, which claims the keyboard in
+             * proc_input_nonblock). A compute-bound program such as bell opens
+             * a focused window but never reads stdin, so typing must still
+             * reach the shell prompt behind it. On the text console there is
+             * no focus to consult and the claimed owner stands by itself. */
+            if (target > 0 && (!gfx_up || keyboard_owner() == target)) {
                 if (keyboard_push(ch)) {
                     proc_input_wake(target);
                     continue;

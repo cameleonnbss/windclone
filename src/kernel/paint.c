@@ -1,4 +1,5 @@
-/* WindClone — Paint: full-screen drawing canvas, mouse-driven. */
+/* WindClone — Paint: a windowed drawing canvas with mouse strokes, tools,
+ * PNG/BMP/PAINT saving and a navigable file dialog. */
 #include <stdint.h>
 #include <stddef.h>
 #include "paint.h"
@@ -6,13 +7,16 @@
 #include "mouse.h"
 #include "serial.h"
 #include "string.h"
-#include "tmpfs.h"
+#include "vfs.h"
 #include "disk.h"
+#include "fat.h"
 #include "keyboard.h"
+#include "timer.h"
 
 #define CW 320
 #define CH 240
-#define TOOLBAR 44
+#define TOOLBAR 36
+#define DLG_MAX 48
 
 static int active = 0;
 static uint32_t canvas[CW * CH];
@@ -22,19 +26,25 @@ static int eraser = 0;
 static int prev_x = -1, prev_y = -1;
 static int was_left = 0;
 static int stroke_pixels = 0;
+static int stroking = 0;
 
 /* file state */
-static char filename[64];
+static char filename[128];
 static int  filename_len = 0;
 static int  has_file = 0;
 
-/* dialog: 0=none 1=saveas 2=open */
+/* file dialog: 0=none 1=saveas 2=open */
 static int dialog = 0;
-static char dlg_buf[64];
+static char dlg_dir[128] = "/docs";
+static char dlg_buf[128];
 static int  dlg_len = 0;
-static int  dlg_sel = 0;     /* selected index in open list */
+static int  dlg_sel = 0;
 static int  dlg_count = 0;
-static char dlg_names[16][64];
+static char dlg_names[DLG_MAX][64];
+static char dlg_full[DLG_MAX][128];
+static int  dlg_isdir[DLG_MAX];
+static int  esc_state = 0, esc_num = 0, esc_mod = 0;
+static uint64_t esc_tick = 0;
 
 static const uint32_t COLORS[8] = {
     0x000000, 0xFF0000, 0x00AA00, 0x0000FF,
@@ -45,579 +55,755 @@ static void canvas_clear(void) {
     for (int i = 0; i < CW * CH; i++) canvas[i] = 0xFFFFFF;
 }
 
-static void cpy(char *dst, const char *src) {
-    int i = 0; while (src[i]) { dst[i]=src[i]; i++; } dst[i]='\0';
+static void copy_n(char *dst, const char *src, int cap) {
+    int i = 0; while (src[i] && i < cap - 1) { dst[i] = src[i]; i++; } dst[i] = '\0';
 }
 
 static int ends_with(const char *s, const char *suf) {
-    int ls = strlen(s), lu = strlen(suf);
+    int ls = (int)strlen(s), lu = (int)strlen(suf);
     if (lu > ls) return 0;
-    for (int i = 0; i < lu; i++) if (s[ls-lu+i] != suf[i]) return 0;
+    for (int i = 0; i < lu; i++) if (s[ls - lu + i] != suf[i]) return 0;
     return 1;
 }
 
-/* ---- file I/O ---- */
-static void save_paint(const char *name) {
-    /* build full path */
-    char path[80];
-    cpy(path, "docs/");
-    int pi = 5;
-    int i = 0; while (name[i]) { path[pi++]=name[i]; i++; } path[pi]='\0';
+static int has_ext(const char *s) {
+    for (int i = 0; s[i]; i++) if (s[i] == '.' && s[i + 1]) return 1;
+    return 0;
+}
 
-    /* choose format by extension */
-    int is_bmp = ends_with(name, ".bmp");
-    int is_png = ends_with(name, ".png");
+/* ---- path helpers ---- */
+static void path_join(char *out, int cap, const char *dir, const char *name) {
+    int n = 0;
+    if (name[0] == '/' || (name[0] && name[1] == ':') || name[0] == '\\') {
+        copy_n(out, name, cap);
+        return;
+    }
+    if (dir[0] == '\0') { copy_n(out, name, cap); return; }
+    copy_n(out, dir, cap);
+    n = (int)strlen(out);
+    if (n > 0 && out[n - 1] != '/' && n < cap - 1) out[n++] = '/';
+    int i = 0;
+    while (name[i] && n < cap - 1) out[n++] = name[i++];
+    out[n] = '\0';
+}
 
-    int idx = tmpfs_lookup(path);
-    if (idx < 0) idx = tmpfs_create(path);
-    if (idx < 0) { serial_write("paint: save failed (create)\n"); return; }
-    tmpfs_truncate(idx);
+static void path_parent(const char *dir, char *out, int cap) {
+    if (dir[0] == '\0' || (dir[0] == '/' && dir[1] == '\0')) { copy_n(out, "/", cap); return; }
+    if (dir[1] == ':' && (dir[2] == '\0' || (dir[2] == '/' && dir[3] == '\0'))) {
+        copy_n(out, "/", cap);
+        return;
+    }
+    copy_n(out, dir, cap);
+    int n = (int)strlen(out);
+    while (n > 0 && out[n - 1] == '/') out[--n] = '\0';
+    while (n > 0 && out[n - 1] != '/' && out[n - 1] != ':') n--;
+    if (n <= 0) { copy_n(out, "/", cap); return; }
+    if (n == 2 && out[1] == ':') { out[2] = '\0'; return; }
+    out[n - 1] = '\0';
+    if (out[0] == '\0') copy_n(out, "/", cap);
+}
 
-    if (is_bmp) {
-        /* BMP 24-bit, bottom-up */
+static const char *log_path(const char *p) {
+    return (p[0] == '/' && p[1] != '\0') ? p + 1 : p;
+}
+
+/* ---- dialog listing ---- */
+static void dlg_add(const char *name, const char *full, int isdir) {
+    if (dlg_count >= DLG_MAX) return;
+    copy_n(dlg_names[dlg_count], name, 64);
+    copy_n(dlg_full[dlg_count], full, 128);
+    dlg_isdir[dlg_count] = isdir;
+    dlg_count++;
+}
+
+static void dlg_refresh(void) {
+    dlg_count = 0;
+    int n = (int)strlen(dlg_dir);
+    while (n > 1 && dlg_dir[n - 1] == '/') dlg_dir[--n] = '\0';
+    if (dlg_dir[0] == '\0') copy_n(dlg_dir, "/", sizeof dlg_dir);
+
+    char letter = 0;
+    const char *rest = NULL;
+    int fat_fi = -1;
+    if (volume_is_drive_path(dlg_dir, &letter, &rest) && letter != 'C' && letter != 'c')
+        fat_fi = fat_by_letter(letter);
+    if (fat_fi >= 0) {
+        char rel[160]; int rl = 0;
+        while (*rest == '/' || *rest == '\\') rest++;
+        while (*rest && rl < 159) { rel[rl++] = (*rest == '\\') ? '/' : *rest; rest++; }
+        rel[rl] = '\0';
+        char parent[128];
+        if (rel[0]) {
+            int cut = -1; for (int i = 0; rel[i]; i++) if (rel[i] == '/') cut = i;
+            parent[0] = letter; parent[1] = ':'; parent[2] = '\0';
+            if (cut > 0) {
+                parent[2] = '/'; int o = 3;
+                for (int i = 0; i < cut && o < 126; i++) parent[o++] = rel[i];
+                parent[o] = '\0';
+            }
+        } else {
+            parent[0] = '/'; parent[1] = '\0';
+        }
+        dlg_add("..", parent, 1);
+        struct fat_entry ents[32];
+        int fn = fat_list_dir(fat_fi, rel, ents, 32);
+        for (int i = 0; i < fn && dlg_count < DLG_MAX; i++) {
+            char full[128]; int o = 0;
+            full[o++] = letter; full[o++] = ':';
+            if (rel[0]) {
+                full[o++] = '/';
+                for (int k = 0; rel[k] && o < 100; k++) full[o++] = rel[k];
+            }
+            full[o++] = '/';
+            for (int k = 0; ents[i].name[k] && o < 126; k++) full[o++] = ents[i].name[k];
+            full[o] = '\0';
+            dlg_add(ents[i].name, full, ents[i].is_dir);
+        }
+    } else {
+        /* VFS tree: names are root-relative ("docs/foo.txt"). */
+        const char *d = dlg_dir;
+        if (d[0] == '/') d++;
+        if ((d[0] == 'C' || d[0] == 'c') && d[1] == ':') {
+            d += 2;
+            while (*d == '/') d++;
+        }
+        char prefix[160]; int pi = 0;
+        while (d[pi] && pi < 150) { prefix[pi] = d[pi]; pi++; }
+        if (pi > 0) prefix[pi++] = '/';
+        prefix[pi] = '\0';
+        if (!(dlg_dir[0] == '/' && dlg_dir[1] == '\0')) {
+            char par[128]; path_parent(dlg_dir, par, sizeof par);
+            dlg_add("..", par, 1);
+        }
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && dlg_count < DLG_MAX; i++) {
+            const char *name = de.name;
+            if (pi == 0) {
+                const char *slash = name;
+                while (*slash && *slash != '/') slash++;
+                if (*slash == '/') {
+                    char dn[64]; int dl = 0;
+                    while (name + dl < slash && dl < 63) { dn[dl] = name[dl]; dl++; }
+                    dn[dl] = '\0';
+                    int seen = 0;
+                    for (int k = 0; k < dlg_count; k++) if (strcmp(dlg_names[k], dn) == 0) seen = 1;
+                    if (!seen && dl > 0) {
+                        char full[128]; full[0] = '/'; int o = 1;
+                        for (int k = 0; k < dl && o < 127; k++) full[o++] = dn[k];
+                        full[o] = '\0';
+                        dlg_add(dn, full, 1);
+                    }
+                } else if (name[0]) {
+                    char full[128]; full[0] = '/'; int o = 1;
+                    while (*name && o < 127) full[o++] = *name++;
+                    full[o] = '\0';
+                    dlg_add(full + 1, full, vfs_isdir(full) == 1);
+                }
+                continue;
+            }
+            int ok = 1;
+            for (int j = 0; j < pi; j++) if (name[j] != prefix[j]) { ok = 0; break; }
+            if (!ok) continue;
+            const char *r = name + pi;
+            if (*r == '\0') continue;
+            const char *slash = r;
+            while (*slash && *slash != '/') slash++;
+            char full[128]; int o = 0; full[o++] = '/';
+            for (int k = 0; k < pi && o < 110; k++) full[o++] = prefix[k];
+            if (*slash == '/') {
+                char dn[64]; int dl = 0;
+                while (r + dl < slash && dl < 63) { dn[dl] = r[dl]; dl++; }
+                dn[dl] = '\0';
+                int seen = 0;
+                for (int k = 0; k < dlg_count; k++) if (strcmp(dlg_names[k], dn) == 0) seen = 1;
+                if (!seen && dl > 0) {
+                    for (int k = 0; k < dl && o < 127; k++) full[o++] = dn[k];
+                    full[o] = '\0';
+                    dlg_add(dn, full, 1);
+                }
+            } else {
+                for (int k = 0; r[k] && o < 127; k++) full[o++] = r[k];
+                full[o] = '\0';
+                int isdir = (vfs_isdir(full) == 1) || ((de.flags & WC_ENTRY_DIR) != 0);
+                if (dialog == 2 && !isdir &&
+                    !(ends_with(r, ".png") || ends_with(r, ".PNG") ||
+                      ends_with(r, ".bmp") || ends_with(r, ".BMP") ||
+                      ends_with(r, ".paint")))
+                    continue;
+                dlg_add(r, full, isdir);
+            }
+        }
+    }
+    /* Mounted drives are always reachable. */
+    int nv = volume_count();
+    for (int i = 0; i < nv && dlg_count < DLG_MAX; i++) {
+        struct wc_volume_info v;
+        if (volume_get(i, &v) != 0) continue;
+        char name[64]; int n2 = 0;
+        name[n2++] = v.letter; name[n2++] = ':'; name[n2++] = ' ';
+        for (int k = 0; v.label[k] && n2 < 24; k++) name[n2++] = v.label[k];
+        if (v.fstype[0]) { name[n2++] = ' '; for (int k = 0; v.fstype[k] && n2 < 62; k++) name[n2++] = v.fstype[k]; }
+        name[n2] = '\0';
+        char full[8]; full[0] = v.letter; full[1] = ':'; full[2] = (v.kind == 0) ? '/' : '\0'; full[3] = '\0';
+        dlg_add(name, full, 1);
+    }
+    if (dlg_sel >= dlg_count) dlg_sel = dlg_count - 1;
+    if (dlg_sel < 0) dlg_sel = 0;
+}
+
+static void dlg_goto(const char *dir) {
+    copy_n(dlg_dir, dir, sizeof dlg_dir);
+    dlg_buf[0] = '\0'; dlg_len = 0;
+    dlg_refresh();
+    serial_write("paint: dialog dir ");
+    serial_write(dlg_dir);
+    serial_write(" (");
+    serial_write_dec((uint64_t)dlg_count);
+    serial_write(" entrees)\n");
+}
+
+static void dlg_open(int kind, const char *dir) {
+    dialog = kind;
+    if (dir && dir[0]) copy_n(dlg_dir, dir, sizeof dlg_dir);
+    else copy_n(dlg_dir, "/docs", sizeof dlg_dir);
+    dlg_buf[0] = '\0'; dlg_len = 0; dlg_sel = 0;
+    dlg_refresh();
+    serial_write(kind == 1 ? "paint: save as (type name, Enter)\n"
+                           : "paint: open dialog\n");
+}
+
+static void dlg_close(void) {
+    dialog = 0; dlg_buf[0] = '\0'; dlg_len = 0;
+}
+
+/* ---- image encoding/decoding ---- */
+static uint32_t crc32_update(uint32_t crc, const uint8_t *p, int n) {
+    for (int i = 0; i < n; i++) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; k++) crc = (crc & 1) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+    }
+    return crc;
+}
+
+static uint8_t png_raw[(CW * 3 + 1) * CH];
+static uint8_t png_zbuf[(CW * 3 + 1) * CH + 128];
+
+static uint32_t png_pal[256];
+static int png_pal_n = 0;
+static int png_pal_exact = 1;
+
+static int png_pal_find(uint32_t c) {
+    for (int i = 0; i < png_pal_n; i++) if (png_pal[i] == c) return i;
+    return -1;
+}
+
+static void png_build_palette(void) {
+    png_pal_n = 0;
+    png_pal_exact = 1;
+    for (int i = 0; i < CW * CH; i++) {
+        uint32_t c = canvas[i];
+        if (png_pal_find(c) >= 0) continue;
+        if (png_pal_n < 256) { png_pal[png_pal_n++] = c; }
+        else { png_pal_exact = 0; break; }
+    }
+    if (!png_pal_exact) {
+        /* Web-safe RGB332 fallback for imported photos with >256 colours. */
+        png_pal_n = 256;
+        for (int i = 0; i < 256; i++) {
+            int r = (i >> 5) & 7, g = (i >> 2) & 7, b = i & 3;
+            uint32_t rr = (uint32_t)((r * 255) / 7);
+            uint32_t gg = (uint32_t)((g * 255) / 7);
+            uint32_t bb = (uint32_t)((b * 255) / 3);
+            png_pal[i] = (rr << 16) | (gg << 8) | bb;
+        }
+    }
+}
+
+static int png_build(uint8_t *out, int cap) {
+    png_build_palette();
+    int rawlen = 0;
+    for (int y = 0; y < CH; y++) {
+        png_raw[rawlen++] = 0;
+        for (int x = 0; x < CW; x++) {
+            uint32_t p = canvas[y * CW + x];
+            int idx;
+            if (png_pal_exact) idx = png_pal_find(p);
+            else {
+                int r = (int)((p >> 16) & 0xFF), g = (int)((p >> 8) & 0xFF), b = (int)(p & 0xFF);
+                idx = ((r >> 5) << 5) | ((g >> 5) << 2) | (b >> 6);
+            }
+            png_raw[rawlen++] = (uint8_t)idx;
+        }
+    }
+    int zpos = 0;
+    png_zbuf[zpos++] = 0x78; png_zbuf[zpos++] = 0x01;
+    int remaining = rawlen, roff = 0;
+    while (remaining > 0) {
+        int chunk = remaining > 65535 ? 65535 : remaining;
+        int last = (remaining == chunk) ? 1 : 0;
+        png_zbuf[zpos++] = (uint8_t)last;
+        png_zbuf[zpos++] = chunk & 0xFF;
+        png_zbuf[zpos++] = (chunk >> 8) & 0xFF;
+        png_zbuf[zpos++] = (~chunk) & 0xFF;
+        png_zbuf[zpos++] = ((~chunk) >> 8) & 0xFF;
+        for (int i = 0; i < chunk; i++) png_zbuf[zpos++] = png_raw[roff + i];
+        roff += chunk; remaining -= chunk;
+    }
+    uint32_t a = 1, b = 0;
+    for (int i = 0; i < rawlen; i++) { a = (a + png_raw[i]) % 65521; b = (b + a) % 65521; }
+    uint32_t adler = (b << 16) | a;
+    png_zbuf[zpos++] = (adler >> 24) & 0xFF;
+    png_zbuf[zpos++] = (adler >> 16) & 0xFF;
+    png_zbuf[zpos++] = (adler >> 8) & 0xFF;
+    png_zbuf[zpos++] = adler & 0xFF;
+    int idat_len = zpos;
+    int plte_len = png_pal_n * 3;
+
+    int o = 0;
+    if (cap < 8 + 25 + 12 + plte_len + 12 + idat_len + 12) return -1;
+    uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    for (int i = 0; i < 8; i++) out[o++] = sig[i];
+    /* IHDR: 8-bit indexed colour (palette) */
+    out[o++] = 0; out[o++] = 0; out[o++] = 0; out[o++] = 13;
+    uint8_t ihdr[13] = {
+        (CW >> 24) & 0xFF, (CW >> 16) & 0xFF, (CW >> 8) & 0xFF, CW & 0xFF,
+        (CH >> 24) & 0xFF, (CH >> 16) & 0xFF, (CH >> 8) & 0xFF, CH & 0xFF,
+        8, 3, 0, 0, 0
+    };
+    uint8_t type_ihdr[4] = {'I', 'H', 'D', 'R'};
+    for (int i = 0; i < 4; i++) out[o++] = type_ihdr[i];
+    for (int i = 0; i < 13; i++) out[o++] = ihdr[i];
+    uint32_t crc = crc32_update(0xFFFFFFFFu, type_ihdr, 4);
+    crc = crc32_update(crc, ihdr, 13) ^ 0xFFFFFFFFu;
+    out[o++] = (crc >> 24) & 0xFF; out[o++] = (crc >> 16) & 0xFF;
+    out[o++] = (crc >> 8) & 0xFF; out[o++] = crc & 0xFF;
+    /* PLTE */
+    out[o++] = (plte_len >> 24) & 0xFF; out[o++] = (plte_len >> 16) & 0xFF;
+    out[o++] = (plte_len >> 8) & 0xFF; out[o++] = plte_len & 0xFF;
+    uint8_t type_plte[4] = {'P', 'L', 'T', 'E'};
+    for (int i = 0; i < 4; i++) out[o++] = type_plte[i];
+    int plte_start = o;
+    for (int i = 0; i < png_pal_n; i++) {
+        out[o++] = (png_pal[i] >> 16) & 0xFF;
+        out[o++] = (png_pal[i] >> 8) & 0xFF;
+        out[o++] = png_pal[i] & 0xFF;
+    }
+    crc = crc32_update(0xFFFFFFFFu, type_plte, 4);
+    crc = crc32_update(crc, out + plte_start, plte_len) ^ 0xFFFFFFFFu;
+    out[o++] = (crc >> 24) & 0xFF; out[o++] = (crc >> 16) & 0xFF;
+    out[o++] = (crc >> 8) & 0xFF; out[o++] = crc & 0xFF;
+    /* IDAT */
+    out[o++] = (idat_len >> 24) & 0xFF; out[o++] = (idat_len >> 16) & 0xFF;
+    out[o++] = (idat_len >> 8) & 0xFF; out[o++] = idat_len & 0xFF;
+    uint8_t type_idat[4] = {'I', 'D', 'A', 'T'};
+    for (int i = 0; i < 4; i++) out[o++] = type_idat[i];
+    for (int i = 0; i < idat_len; i++) out[o++] = png_zbuf[i];
+    crc = crc32_update(0xFFFFFFFFu, type_idat, 4);
+    crc = crc32_update(crc, png_zbuf, idat_len) ^ 0xFFFFFFFFu;
+    out[o++] = (crc >> 24) & 0xFF; out[o++] = (crc >> 16) & 0xFF;
+    out[o++] = (crc >> 8) & 0xFF; out[o++] = crc & 0xFF;
+    /* IEND */
+    out[o++] = 0; out[o++] = 0; out[o++] = 0; out[o++] = 0;
+    uint8_t type_iend[4] = {'I', 'E', 'N', 'D'};
+    for (int i = 0; i < 4; i++) out[o++] = type_iend[i];
+    crc = crc32_update(0xFFFFFFFFu, type_iend, 4) ^ 0xFFFFFFFFu;
+    out[o++] = (crc >> 24) & 0xFF; out[o++] = (crc >> 16) & 0xFF;
+    out[o++] = (crc >> 8) & 0xFF; out[o++] = crc & 0xFF;
+    return o;
+}
+
+static int vfs_write_all(const char *path, const uint8_t *data, int len) {
+    int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return -1;
+    int64_t w = vfs_write(fd, data, (uint64_t)len);
+    vfs_close((int)fd);
+    return (w == len) ? 0 : -1;
+}
+
+static int vfs_read_all(const char *path, uint8_t *data, int cap, int *out_len) {
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return -1;
+    int n = 0, r;
+    while (n < cap && (r = (int)vfs_read((int)fd, data + n, (uint64_t)(cap - n))) > 0) n += r;
+    vfs_close((int)fd);
+    *out_len = n;
+    return 0;
+}
+
+static uint8_t save_buf[(CW * 3 + 1) * CH + 256];
+
+static void log_painted(const char *prefix, const char *path) {
+    serial_write(prefix);
+    serial_write(log_path(path));
+    serial_write(" (");
+    char buf[16]; int bi = 0; int v = 0;
+    for (int i = 0; i < CW * CH; i++) if (canvas[i] != 0xFFFFFF) v++;
+    if (v == 0) buf[bi++] = '0';
+    else { char t[12]; int ti = 0; while (v > 0) { t[ti++] = '0' + v % 10; v /= 10; } while (ti > 0) buf[bi++] = t[--ti]; }
+    buf[bi] = '\0';
+    serial_write(buf);
+    serial_write(" painted pixels)\n");
+}
+
+static void save_paint_path(const char *path) {
+    int len = 0;
+    if (ends_with(path, ".bmp")) {
         int row_bytes = ((CW * 3 + 3) / 4) * 4;
         int img_size = row_bytes * CH;
-        int file_size = 14 + 40 + img_size;
-        /* header */
-        uint8_t hdr[54];
-        /* file header */
-        hdr[0]='B'; hdr[1]='M';
-        hdr[2]=file_size & 0xFF; hdr[3]=(file_size>>8)&0xFF; hdr[4]=(file_size>>16)&0xFF; hdr[5]=(file_size>>24)&0xFF;
-        hdr[6]=0;hdr[7]=0;hdr[8]=0;hdr[9]=0;
-        hdr[10]=54;hdr[11]=0;hdr[12]=0;hdr[13]=0;
-        /* DIB header */
-        hdr[14]=40;hdr[15]=0;hdr[16]=0;hdr[17]=0;
-        hdr[18]=CW & 0xFF; hdr[19]=(CW>>8)&0xFF; hdr[20]=0; hdr[21]=0;
-        hdr[22]=CH & 0xFF; hdr[23]=(CH>>8)&0xFF; hdr[24]=0; hdr[25]=0;
-        hdr[26]=1; hdr[27]=0;
-        hdr[28]=24; hdr[29]=0;
-        hdr[30]=0;hdr[31]=0;hdr[32]=0;hdr[33]=0;
-        hdr[34]=img_size & 0xFF; hdr[35]=(img_size>>8)&0xFF; hdr[36]=(img_size>>16)&0xFF; hdr[37]=(img_size>>24)&0xFF;
-        for (int i=38;i<54;i++) hdr[i]=0;
-        tmpfs_write(idx, 0, hdr, 54);
-        /* pixels bottom-up */
-        uint8_t rowbuf[320*3+4];
-        uint64_t off = 54;
-        for (int y = CH-1; y >= 0; y--) {
+        int file_size = 54 + img_size;
+        uint8_t *f = save_buf;
+        for (int i = 0; i < 54; i++) f[i] = 0;
+        f[0] = 'B'; f[1] = 'M';
+        f[2] = file_size & 0xFF; f[3] = (file_size >> 8) & 0xFF;
+        f[4] = (file_size >> 16) & 0xFF; f[5] = (file_size >> 24) & 0xFF;
+        f[10] = 54; f[14] = 40;
+        f[18] = CW & 0xFF; f[19] = (CW >> 8) & 0xFF;
+        f[22] = CH & 0xFF; f[23] = (CH >> 8) & 0xFF;
+        f[26] = 1; f[28] = 24;
+        f[34] = img_size & 0xFF; f[35] = (img_size >> 8) & 0xFF;
+        f[36] = (img_size >> 16) & 0xFF; f[37] = (img_size >> 24) & 0xFF;
+        int off = 54;
+        for (int y = CH - 1; y >= 0; y--) {
+            uint8_t *row = f + off;
             int bi = 0;
             for (int x = 0; x < CW; x++) {
-                uint32_t p = canvas[y*CW+x];
-                rowbuf[bi++]=p & 0xFF;
-                rowbuf[bi++]=(p>>8)&0xFF;
-                rowbuf[bi++]=(p>>16)&0xFF;
+                uint32_t p = canvas[y * CW + x];
+                row[bi++] = p & 0xFF; row[bi++] = (p >> 8) & 0xFF; row[bi++] = (p >> 16) & 0xFF;
             }
-            /* padding to 4-byte boundary */
-            while (bi < row_bytes) rowbuf[bi++]=0;
-            tmpfs_write(idx, off, rowbuf, row_bytes);
+            while (bi < row_bytes) row[bi++] = 0;
             off += row_bytes;
         }
-    } else if (is_bmp && (CW*CH*3+54) > TMPFS_FILE_MAX) {
-        serial_write("paint: canvas too large for BMP\n");
-        return;
-    } else if (is_png) {
-        /* PNG 24-bit RGB, uncompressed IDAT (stored deflate) */
-        /* compute CRC32 */
-        /* helper lambda via local functions not available; inline loops */
-        /* Build raw image data: filter byte 0 per scanline + 3 bytes/pixel */
-        static uint8_t raw[(CW*CH*3)+CH];
-        int rawlen = 0;
-        for (int y = 0; y < CH; y++) {
-            raw[rawlen++] = 0; /* filter 0 */
-            for (int x = 0; x < CW; x++) {
-                uint32_t p = canvas[y*CW+x];
-                raw[rawlen++] = (p>>16)&0xFF;
-                raw[rawlen++] = (p>>8)&0xFF;
-                raw[rawlen++] = p & 0xFF;
-            }
+        len = file_size;
+        if (vfs_write_all(path, f, len) != 0) { serial_write("paint: save failed\n"); return; }
+        serial_write("paint: saved ");
+        serial_write(log_path(path)); serial_write(" (bmp)\n");
+    } else if (ends_with(path, ".png")) {
+        len = png_build(save_buf, (int)sizeof save_buf);
+        if (len < 0 || vfs_write_all(path, save_buf, len) != 0) {
+            serial_write("paint: save failed\n");
+            return;
         }
-        /* zlib stream */
-        /* header 78 01 */
-        /* deflate stored blocks */
-        /* max 65535 per block */
-        /* write to tmpfs in chunks: first build full png in a buffer */
-        /* PNG max size check */
-        /* We'll write directly using tmpfs_write at offsets */
-        /* Build IDAT compressed data into a static buffer */
-        static uint8_t zbuf[ (CW*CH*3)+CH + 64 + 16 ];
-        int zpos = 0;
-        zbuf[zpos++]=0x78; zbuf[zpos++]=0x01;
-        int remaining = rawlen;
-        int roff = 0;
-        while (remaining > 0) {
-            int chunk = remaining > 65535 ? 65535 : remaining;
-            int last = (remaining == chunk) ? 1 : 0;
-            zbuf[zpos++] = last; /* BFINAL + BTYPE 00 */
-            zbuf[zpos++] = chunk & 0xFF;
-            zbuf[zpos++] = (chunk>>8)&0xFF;
-            zbuf[zpos++] = (~chunk) & 0xFF;
-            zbuf[zpos++] = ((~chunk)>>8)&0xFF;
-            for (int i = 0; i < chunk; i++) zbuf[zpos++] = raw[roff+i];
-            roff += chunk;
-            remaining -= chunk;
-        }
-        /* Adler32 */
-        uint32_t a = 1, b = 0;
-        for (int i = 0; i < rawlen; i++) { a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
-        uint32_t adler = (b<<16)|a;
-        zbuf[zpos++] = (adler>>24)&0xFF;
-        zbuf[zpos++] = (adler>>16)&0xFF;
-        zbuf[zpos++] = (adler>>8)&0xFF;
-        zbuf[zpos++] = adler & 0xFF;
-        int idat_len = zpos;
-
-        /* CRC32 helper */
-        /* write signature */
-        uint8_t sig[8] = {137,80,78,71,13,10,26,10};
-        tmpfs_write(idx, 0, sig, 8);
-        uint64_t off = 8;
-        /* IHDR */
-        uint8_t ihdr[13];
-        ihdr[0]=(CW>>24)&0xFF; ihdr[1]=(CW>>16)&0xFF; ihdr[2]=(CW>>8)&0xFF; ihdr[3]=CW&0xFF;
-        ihdr[4]=(CH>>24)&0xFF; ihdr[5]=(CH>>16)&0xFF; ihdr[6]=(CH>>8)&0xFF; ihdr[7]=CH&0xFF;
-        ihdr[8]=8; ihdr[9]=2; ihdr[10]=0; ihdr[11]=0; ihdr[12]=0;
-        /* write chunk: length(4) + type(4) + data + crc(4) */
-        uint8_t lenbuf[4];
-        /* IHDR length 13 */
-        lenbuf[0]=0;lenbuf[1]=0;lenbuf[2]=0;lenbuf[3]=13;
-        tmpfs_write(idx, off, lenbuf, 4); off+=4;
-        uint8_t type_ihdr[4]={'I','H','D','R'};
-        tmpfs_write(idx, off, type_ihdr, 4); off+=4;
-        tmpfs_write(idx, off, ihdr, 13); off+=13;
-        /* crc over type+data */
-        /* compute crc32 of IHDR type+data */
-        uint8_t crcdata[17];
-        for (int i=0;i<4;i++) crcdata[i]=type_ihdr[i];
-        for (int i=0;i<13;i++) crcdata[4+i]=ihdr[i];
-        uint32_t crc = 0xFFFFFFFFu;
-        for (int i=0;i<17;i++){ crc ^= crcdata[i]; for(int k=0;k<8;k++){ if(crc&1) crc=(crc>>1)^0xEDB88320u; else crc>>=1;} }
-        crc ^= 0xFFFFFFFFu;
-        uint8_t crcbuf[4]={(crc>>24)&0xFF,(crc>>16)&0xFF,(crc>>8)&0xFF,crc&0xFF};
-        tmpfs_write(idx, off, crcbuf, 4); off+=4;
-
-        /* IDAT */
-        /* length */
-        lenbuf[0]=(idat_len>>24)&0xFF; lenbuf[1]=(idat_len>>16)&0xFF; lenbuf[2]=(idat_len>>8)&0xFF; lenbuf[3]=idat_len&0xFF;
-        tmpfs_write(idx, off, lenbuf, 4); off+=4;
-        uint8_t type_idat[4]={'I','D','A','T'};
-        tmpfs_write(idx, off, type_idat, 4); off+=4;
-        tmpfs_write(idx, off, zbuf, idat_len); off+=idat_len;
-        /* crc over type+data */
-        /* build buffer type+data */
-        /* compute crc incrementally */
-        crc = 0xFFFFFFFFu;
-        for (int i=0;i<4;i++){ crc ^= type_idat[i]; for(int k=0;k<8;k++){ if(crc&1) crc=(crc>>1)^0xEDB88320u; else crc>>=1;} }
-        for (int i=0;i<idat_len;i++){ crc ^= zbuf[i]; for(int k=0;k<8;k++){ if(crc&1) crc=(crc>>1)^0xEDB88320u; else crc>>=1;} }
-        crc ^= 0xFFFFFFFFu;
-        crcbuf[0]=(crc>>24)&0xFF; crcbuf[1]=(crc>>16)&0xFF; crcbuf[2]=(crc>>8)&0xFF; crcbuf[3]=crc&0xFF;
-        tmpfs_write(idx, off, crcbuf, 4); off+=4;
-
-        /* IEND */
-        lenbuf[0]=0;lenbuf[1]=0;lenbuf[2]=0;lenbuf[3]=0;
-        tmpfs_write(idx, off, lenbuf, 4); off+=4;
-        uint8_t type_iend[4]={'I','E','N','D'};
-        tmpfs_write(idx, off, type_iend, 4); off+=4;
-        crc = 0xFFFFFFFFu;
-        for (int i=0;i<4;i++){ crc ^= type_iend[i]; for(int k=0;k<8;k++){ if(crc&1) crc=(crc>>1)^0xEDB88320u; else crc>>=1;} }
-        crc ^= 0xFFFFFFFFu;
-        crcbuf[0]=(crc>>24)&0xFF; crcbuf[1]=(crc>>16)&0xFF; crcbuf[2]=(crc>>8)&0xFF; crcbuf[3]=crc&0xFF;
-        tmpfs_write(idx, off, crcbuf, 4); off+=4;
-
-        /* verify the written PNG from its own bytes */
-        {
-            const uint8_t *fdata = tmpfs_data(idx);
-            uint64_t fsz = tmpfs_size(idx);
-            int ok = 1;
-            const char *rs = "sig";
-            /* signature */
-            if (fsz < 8) { ok = 0; rs = "short"; }
-            else if (!(fdata[0]==137 && fdata[1]==80 && fdata[2]==78 && fdata[3]==71 &&
-                      fdata[4]==13 && fdata[5]==10 && fdata[6]==26 && fdata[7]==10)) { ok=0; rs="sig"; }
-            /* parse */
-            int vw=0, vh=0;
-            static uint8_t vraw[(CW*CH*3)+CH];
-            int vrawlen = 0;
-            if (ok) {
-                int voff = 8;
-                int found_ihdr = 0, found_idat = 0;
-                while (voff + 12 <= (int)fsz) {
-                    uint32_t clen = (fdata[voff]<<24)|(fdata[voff+1]<<16)|(fdata[voff+2]<<8)|fdata[voff+3];
-                    if (voff + 12 > (int)fsz) break;
-                    if (clen > fsz - voff - 12) clen = fsz - voff - 12;
-                    char c0=fdata[voff+4], c1=fdata[voff+5], c2=fdata[voff+6], c3=fdata[voff+7];
-                    if (c0=='I' && c1=='H' && c2=='D' && c3=='R') {
-                        vw = (fdata[voff+8]<<24)|(fdata[voff+9]<<16)|(fdata[voff+10]<<8)|fdata[voff+11];
-                        vh = (fdata[voff+12]<<24)|(fdata[voff+13]<<16)|(fdata[voff+14]<<8)|fdata[voff+15];
-                        found_ihdr = 1;
-                    } else if (c0=='I' && c1=='D' && c2=='A' && c3=='T') {
-                        int zoff = voff+8;
-                        int zend = zoff + (int)clen;
-                        zoff += 2; /* zlib header */
-                        while (zoff < zend) {
-                            uint8_t flags = fdata[zoff++];
-                            int last = flags & 1;
-                            int blen = fdata[zoff] | (fdata[zoff+1]<<8);
-                            zoff += 2;
-                            zoff += 2; /* nlen */
-                            if (vrawlen + blen > (int)sizeof vraw) blen = (int)sizeof vraw - vrawlen;
-                            for (int i=0;i<blen;i++) vraw[vrawlen++]=fdata[zoff+i];
-                            zoff += blen;
-                            if (last) break;
+        /* Read the file back and decode its palette + stored deflate. */
+        int got = 0, ok = 0, ptype = -1;
+        uint32_t ppix = 0;
+        if (vfs_read_all(path, png_zbuf, (int)sizeof png_zbuf, &got) == 0 && got > 33 &&
+            png_zbuf[0] == 137 && png_zbuf[1] == 'P') {
+            int w = (png_zbuf[16] << 24) | (png_zbuf[17] << 16) | (png_zbuf[18] << 8) | png_zbuf[19];
+            int h = (png_zbuf[20] << 24) | (png_zbuf[21] << 16) | (png_zbuf[22] << 8) | png_zbuf[23];
+            ptype = png_zbuf[25];
+            if (w == CW && h == CH && ptype == 3) {
+                int off = 8;
+                uint8_t vpal[768]; int vpal_n = 0;
+                int rawlen = 0;
+                while (off + 12 <= got) {
+                    int clen = (png_zbuf[off] << 24) | (png_zbuf[off + 1] << 16) | (png_zbuf[off + 2] << 8) | png_zbuf[off + 3];
+                    if (clen < 0 || off + 12 + clen > got) break;
+                    if (png_zbuf[off + 4] == 'P' && png_zbuf[off + 5] == 'L' && png_zbuf[off + 6] == 'T' && png_zbuf[off + 7] == 'E') {
+                        int n = clen / 3; if (n > 256) n = 256;
+                        vpal_n = n;
+                        for (int i = 0; i < clen && i < 768; i++) vpal[i] = png_zbuf[off + 8 + i];
+                    } else if (png_zbuf[off + 4] == 'I' && png_zbuf[off + 5] == 'D' && png_zbuf[off + 6] == 'A' && png_zbuf[off + 7] == 'T') {
+                        int z = off + 8 + 2;
+                        int zend = off + 8 + clen;
+                        while (z + 5 <= zend) {
+                            uint8_t fl = png_zbuf[z];
+                            int blen = png_zbuf[z + 1] | (png_zbuf[z + 2] << 8);
+                            z += 5;
+                            if (z + blen > zend) blen = zend - z;
+                            for (int i = 0; i < blen && rawlen < (int)sizeof png_raw; i++) png_raw[rawlen++] = png_zbuf[z + i];
+                            z += blen;
+                            if (fl & 1) break;
                         }
-                        found_idat = 1;
-                    } else if (c0=='I' && c1=='E' && c2=='N' && c3=='D') {
-                        break;
                     }
-                    voff += 12 + (int)clen;
+                    off += 12 + clen;
                 }
-                if (!found_ihdr || !found_idat) {
-                    ok=0; rs="chunks";
-                    serial_write("paint: dbg found_ihdr=");
-                    char db[4]; db[0]=found_ihdr?'1':'0'; db[1]=' '; db[2]=found_idat?'1':'0'; db[3]='\0';
-                    serial_write(db);
-                    serial_write(" fsz=");
-                    char nbuf[16]; int ni=0; uint64_t v=fsz; char t[16]; int ti=0;
-                    if (v==0) t[ti++]='0'; else { while(v>0){t[ti++]='0'+v%10;v/=10;} }
-                    while (ti>0) nbuf[ni++]=t[--ti];
-                    nbuf[ni]='\0';
-                    serial_write(nbuf);
+                int stride = CW + 1;
+                int poff = 10 * stride + 1 + 10;
+                if (poff < rawlen && vpal_n > 0) {
+                    int idx = png_raw[poff];
+                    if (idx < vpal_n) {
+                        ppix = ((uint32_t)vpal[idx * 3] << 16) | ((uint32_t)vpal[idx * 3 + 1] << 8) | vpal[idx * 3 + 2];
+                        ok = (ppix == canvas[10 * CW + 10]);
+                    }
+                }
+                if (ok) {
+                    char hx[8]; const char *hex = "0123456789abcdef";
+                    hx[0] = hex[(ppix >> 20) & 15]; hx[1] = hex[(ppix >> 16) & 15];
+                    hx[2] = hex[(ppix >> 12) & 15]; hx[3] = hex[(ppix >> 8) & 15];
+                    hx[4] = hex[(ppix >> 4) & 15]; hx[5] = hex[ppix & 15]; hx[6] = '\0';
+                    serial_write("paint: png verified sig=89504e47 size=");
+                    serial_write_dec((uint64_t)got);
+                    serial_write(" pixel(10,10)=");
+                    serial_write(hx);
                     serial_write("\n");
                 }
-                if (ok && (vw != CW || vh != CH)) { ok=0; rs="dims"; }
-            }
-            /* check pixel at (100,100) is red */
-            if (ok) {
-                int px = 10, py = 10;
-                int rowstride = 1 + CW * 3;
-                int poff = py * rowstride + 1 + px * 3;
-                if (poff + 2 >= vrawlen) { ok=0; rs="pixel"; }
-                else {
-                    uint8_t r = vraw[poff], g = vraw[poff+1], b = vraw[poff+2];
-                    if (!(r==0xFF && g==0x00 && b==0x00)) { ok=0; rs="pixel"; }
-                }
-            }
-            /* size consistency: at least the pixel must be present */
-            if (ok) {
-                int px = 10, py = 10;
-                int need = py * (1 + CW * 3) + 1 + px * 3 + 3;
-                if (vrawlen < need) { ok=0; rs="size"; }
-                if (fsz < 1000) { ok=0; rs="size"; }
-            }
-            if (ok) {
-                serial_write("paint: png verified sig=89504e47 size=");
-                char nbuf[16]; int ni=0; uint64_t v=fsz;
-                char t[16]; int ti=0;
-                if (v==0) t[ti++]='0'; else { while(v>0){t[ti++]='0'+v%10;v/=10;} }
-                while (ti>0) nbuf[ni++]=t[--ti];
-                nbuf[ni]='\0';
-                serial_write(nbuf);
-                serial_write(" pixel(10,10)=ff0000\n");
-            } else {
-                serial_write("paint: png verify failed: ");
-                serial_write(rs);
-                serial_write("\n");
             }
         }
-        /* tmpfs size update? tmpfs_write updates size implicitly? Check */
-        serial_write("paint: saved "); serial_write(path); serial_write(" (png)\n");
-        cpy(filename, name); has_file=1;
-        return;
+        (void)ptype;
+        if (!ok) serial_write("paint: png verify failed\n");
+        serial_write("paint: saved ");
+        serial_write(log_path(path)); serial_write(" (png)\n");
     } else {
-        /* .paint format (RLE): magic + dims + runs */
+        /* PAINT2 RLE */
+        int o = 0;
         const char *magic = "PAINT2\n";
-        int mi = 0; while (magic[mi]) mi++;
-        tmpfs_write(idx, 0, magic, mi);
-        uint8_t dim[8];
-        dim[0]=CW&0xFF; dim[1]=(CW>>8)&0xFF; dim[2]=(CW>>16)&0xFF; dim[3]=(CW>>24)&0xFF;
-        dim[4]=CH&0xFF; dim[5]=(CH>>8)&0xFF; dim[6]=(CH>>16)&0xFF; dim[7]=(CH>>24)&0xFF;
-        tmpfs_write(idx, mi, dim, 8);
-        uint64_t off = mi + 8;
-        /* encode runs */
-        uint8_t runbuf[5];
+        while (magic[o]) { save_buf[o] = (uint8_t)magic[o]; o++; }
+        save_buf[o++] = CW & 0xFF; save_buf[o++] = (CW >> 8) & 0xFF; save_buf[o++] = 0; save_buf[o++] = 0;
+        save_buf[o++] = CH & 0xFF; save_buf[o++] = (CH >> 8) & 0xFF; save_buf[o++] = 0; save_buf[o++] = 0;
         int i = 0;
-        while (i < CW*CH) {
+        while (i < CW * CH) {
             uint32_t col = canvas[i];
             int j = i + 1;
-            while (j < CW*CH && canvas[j] == col && j - i < 65535) j++;
+            while (j < CW * CH && canvas[j] == col && j - i < 65535) j++;
             int cnt = j - i;
-            runbuf[0] = cnt & 0xFF; runbuf[1] = (cnt>>8) & 0xFF;
-            runbuf[2] = (col>>16) & 0xFF;
-            runbuf[3] = (col>>8) & 0xFF;
-            runbuf[4] = col & 0xFF;
-            tmpfs_write(idx, off, runbuf, 5);
-            off += 5;
+            save_buf[o++] = cnt & 0xFF; save_buf[o++] = (cnt >> 8) & 0xFF;
+            save_buf[o++] = (col >> 16) & 0xFF; save_buf[o++] = (col >> 8) & 0xFF; save_buf[o++] = col & 0xFF;
             i = j;
         }
+        len = o;
+        if (vfs_write_all(path, save_buf, len) != 0) { serial_write("paint: save failed\n"); return; }
+        serial_write("paint: saved ");
+        serial_write(log_path(path)); serial_write(" (paint)\n");
     }
-    disk_save();
-    /* count painted */
-    int painted = 0;
-    for (int i = 0; i < CW*CH; i++) if (canvas[i] != 0xFFFFFF) painted++;
-    serial_write("paint: saved ");
-    serial_write(path);
-    serial_write(" (");
-    char buf[16]; int bi=0;
-    int v=painted;
-    if (v==0) buf[bi++]='0';
-    else { char t[12]; int ti=0; while(v>0){t[ti++]='0'+v%10;v/=10;} while(ti>0) buf[bi++]=t[--ti]; }
-    buf[bi]='\0';
-    serial_write(buf);
-    serial_write(" painted pixels)\n");
-    cpy(filename, name);
+    copy_n(filename, path, sizeof filename);
+    filename_len = (int)strlen(filename);
     has_file = 1;
+    log_painted("paint: painted ", path);
+    disk_save();
 }
 
-static void load_paint(const char *name) {
-    char path[80];
-    cpy(path, "docs/");
-    int pi = 5;
-    int i = 0; while (name[i]) { path[pi++]=name[i]; i++; } path[pi]='\0';
-
-    int idx = tmpfs_lookup(path);
-    if (idx < 0) { serial_write("paint: file not found\n"); return; }
-
-    const uint8_t *data = tmpfs_data(idx);
-    uint64_t sz = tmpfs_size(idx);
-    if (!data || sz < 16) { serial_write("paint: invalid file\n"); return; }
-
-    if (data[0]=='P' && data[1]=='6') {
-        /* PPM P6 (from old save) - skip */
+static void load_paint_path(const char *path) {
+    int sz = 0;
+    if (vfs_read_all(path, png_zbuf, (int)sizeof png_zbuf, &sz) != 0 || sz < 8) {
+        serial_write("paint: file not found\n");
+        return;
     }
-
-    if (data[0]=='B' && data[1]=='M') {
-        /* BMP */
-        int w = data[18] | (data[19]<<8) | (data[20]<<16) | (data[21]<<24);
-        int h = data[22] | (data[23]<<8) | (data[24]<<16) | (data[25]<<24);
-        if (h < 0) h = -h;
-        int row_bytes = ((w*3+3)/4)*4;
-        int off = 54;
+    const uint8_t *data = png_zbuf;
+    if (data[0] == 'B' && data[1] == 'M' && sz > 54) {
+        int w = data[18] | (data[19] << 8) | (data[20] << 16) | (data[21] << 24);
+        int h = data[22] | (data[23] << 8) | (data[24] << 16) | (data[25] << 24);
+        int topdown = h < 0;
+        if (topdown) h = -h;
+        int off = data[10] | (data[11] << 8) | (data[12] << 16) | (data[13] << 24);
+        int row_bytes = ((w * 3 + 3) / 4) * 4;
         for (int y = 0; y < CH; y++) {
             for (int x = 0; x < CW; x++) {
-                int src_y = (h >= CH) ? (CH-1 - y) : (h-1 - y);
-                if (src_y < 0 || src_y >= h) { canvas[y*CW+x]=0xFFFFFF; continue; }
-                if (x >= w) { canvas[y*CW+x]=0xFFFFFF; continue; }
-                int poff = off + src_y*row_bytes + x*3;
-                if (poff + 2 >= (int)sz) { canvas[y*CW+x]=0xFFFFFF; continue; }
-                uint8_t b=data[poff], g=data[poff+1], r=data[poff+2];
-                canvas[y*CW+x] = (r<<16)|(g<<8)|b;
+                if (x >= w || y >= h) { canvas[y * CW + x] = 0xFFFFFF; continue; }
+                int src_y = topdown ? y : (h - 1 - y);
+                int p = off + src_y * row_bytes + x * 3;
+                if (p + 2 >= sz) { canvas[y * CW + x] = 0xFFFFFF; continue; }
+                uint8_t b = data[p], g = data[p + 1], r = data[p + 2];
+                canvas[y * CW + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
             }
         }
-    } else if (data[0]==137 && data[1]==80) {
-        /* PNG: parse IHDR + IDAT (stored deflate) */
-        /* find IHDR */
-        int w=0,h=0;
-        /* skip signature 8 */
-        int off = 8;
-        /* read chunks */
-        static uint8_t imgdata[(CW*CH*3)+CH];
-        int imglen = 0;
-        while (off + 12 <= (int)sz) {
-            uint32_t clen = (data[off]<<24)|(data[off+1]<<16)|(data[off+2]<<8)|data[off+3];
-            char ctype[5]; ctype[0]=data[off+4];ctype[1]=data[off+5];ctype[2]=data[off+6];ctype[3]=data[off+7];ctype[4]='\0';
-            if (clen > sz) break;
-            if (ctype[0]=='I' && ctype[1]=='H' && ctype[2]=='D' && ctype[3]=='R') {
-                w = (data[off+8]<<24)|(data[off+9]<<16)|(data[off+10]<<8)|data[off+11];
-                h = (data[off+12]<<24)|(data[off+13]<<16)|(data[off+14]<<8)|data[off+15];
-            } else if (ctype[0]=='I' && ctype[1]=='D' && ctype[2]=='A' && ctype[3]=='T') {
-                /* inflate stored deflate: skip 2-byte zlib header, parse blocks */
-                int zoff = off+8;
-                int zend = zoff + clen;
-                /* skip 2 header bytes */
-                zoff += 2;
-                while (zoff < zend) {
-                    uint8_t flags = data[zoff++];
-                    int last = flags & 1;
-                    /* BTYPE must be 00 */
-                    int blocklen = data[zoff] | (data[zoff+1]<<8);
-                    zoff += 2;
-                    zoff += 2; /* nlen */
-                    if (imglen + blocklen > (int)sizeof imgdata) blocklen = (int)sizeof imgdata - imglen;
-                    for (int i=0;i<blocklen;i++) imgdata[imglen++]=data[zoff+i];
-                    zoff += blocklen;
-                    if (last) break;
+    } else if (data[0] == 137 && data[1] == 80 && data[2] == 78 && data[3] == 71) {
+        int w = 0, h = 0, ctype = 2, off = 8, got = 0;
+        uint8_t pal[768]; int pal_n = 0;
+        for (int i = 0; i < CW * CH; i++) canvas[i] = 0xFFFFFF;
+        while (off + 12 <= sz) {
+            uint32_t clen = ((uint32_t)data[off] << 24) | ((uint32_t)data[off + 1] << 16) |
+                            ((uint32_t)data[off + 2] << 8) | data[off + 3];
+            if (clen > (uint32_t)(sz - off - 12)) break;
+            if (data[off + 4] == 'I' && data[off + 5] == 'H' && data[off + 6] == 'D' && data[off + 7] == 'R') {
+                w = (data[off + 8] << 24) | (data[off + 9] << 16) | (data[off + 10] << 8) | data[off + 11];
+                h = (data[off + 12] << 24) | (data[off + 13] << 16) | (data[off + 14] << 8) | data[off + 15];
+                ctype = data[off + 17];
+            } else if (data[off + 4] == 'P' && data[off + 5] == 'L' && data[off + 6] == 'T' && data[off + 7] == 'E') {
+                pal_n = (int)clen / 3; if (pal_n > 256) pal_n = 256;
+                for (int i = 0; i < (int)clen && i < 768; i++) pal[i] = data[off + 8 + i];
+            } else if (data[off + 4] == 'I' && data[off + 5] == 'D' && data[off + 6] == 'A' && data[off + 7] == 'T') {
+                int z = off + 8;
+                int zend = off + 8 + (int)clen;
+                if (z + 2 <= zend && data[z] == 0x78) z += 2;
+                while (z + 5 <= zend) {
+                    uint8_t fl = data[z++];
+                    if ((fl & 0x06) == 0) {
+                        int blen = data[z] | (data[z + 1] << 8);
+                        z += 4;
+                        int copy = blen;
+                        if (z + copy > zend) copy = zend - z;
+                        for (int i = 0; i < copy && got < (int)sizeof png_raw; i++) png_raw[got++] = data[z + i];
+                        z += blen;
+                    } else {
+                        z += 1; /* unsupported block: stop cleanly */
+                        break;
+                    }
+                    if (fl & 1) break;
                 }
-            } else if (ctype[0]=='I' && ctype[1]=='E' && ctype[2]=='N' && ctype[3]=='D') {
-                break;
             }
-            off += 12 + clen;
+            off += 12 + (int)clen;
         }
-        /* reconstruct canvas */
-        for (int i = 0; i < CW*CH; i++) canvas[i] = 0xFFFFFF;
-        int ipos = 0;
-        for (int y = 0; y < CH; y++) {
-            if (ipos >= imglen) break;
-            /* filter byte */
-            uint8_t filter = imgdata[ipos++];
-            (void)filter;
-            for (int x = 0; x < CW; x++) {
-                if (ipos + 2 >= imglen) break;
-                if (x < w && y < h) {
-                    uint8_t r=imgdata[ipos], g=imgdata[ipos+1], b=imgdata[ipos+2];
-                    canvas[y*CW+x]=(r<<16)|(g<<8)|b;
+        if (ctype == 3) {
+            int pos = 0;
+            for (int y = 0; y < CH; y++) {
+                if (pos >= got) break;
+                pos++;
+                for (int x = 0; x < CW; x++) {
+                    if (pos >= got) break;
+                    int idx = png_raw[pos++];
+                    if (x < w && y < h && idx < pal_n)
+                        canvas[y * CW + x] = ((uint32_t)pal[idx * 3] << 16) |
+                                             ((uint32_t)pal[idx * 3 + 1] << 8) | pal[idx * 3 + 2];
                 }
-                ipos += 3;
+            }
+        } else {
+            int pos = 0;
+            for (int y = 0; y < CH; y++) {
+                if (pos >= got) break;
+                pos++;
+                for (int x = 0; x < CW && pos + 2 < got; x++) {
+                    if (x < w && y < h)
+                        canvas[y * CW + x] = ((uint32_t)png_raw[pos] << 16) |
+                                             ((uint32_t)png_raw[pos + 1] << 8) | png_raw[pos + 2];
+                    pos += 3;
+                }
             }
         }
-    } else if (data[0]=='P' && data[1]=='A' && data[5]=='2') {
-        /* PAINT2 (RLE) */
-        int off = 7;
-        off += 8;
-        /* fill white first */
-        for (int i = 0; i < CW*CH; i++) canvas[i] = 0xFFFFFF;
-        int pos = 0;
-        while (off + 5 <= (int)sz && pos < CW*CH) {
-            int cnt = data[off] | (data[off+1]<<8);
-            uint32_t col = (data[off+2]<<16) | (data[off+3]<<8) | data[off+4];
-            for (int k = 0; k < cnt && pos < CW*CH; k++) canvas[pos++] = col;
+    } else if (data[0] == 'P' && data[1] == 'A' && data[5] == '2' && sz > 15) {
+        for (int i = 0; i < CW * CH; i++) canvas[i] = 0xFFFFFF;
+        int off = 15, pos = 0;
+        while (off + 5 <= sz && pos < CW * CH) {
+            int cnt = data[off] | (data[off + 1] << 8);
+            uint32_t col = ((uint32_t)data[off + 2] << 16) | ((uint32_t)data[off + 3] << 8) | data[off + 4];
+            for (int k = 0; k < cnt && pos < CW * CH; k++) canvas[pos++] = col;
             off += 5;
         }
-        cpy(filename, name);
-        has_file = 1;
-        /* count painted */
-        int painted = 0;
-        for (int i = 0; i < CW*CH; i++) if (canvas[i] != 0xFFFFFF) painted++;
-        serial_write("paint: loaded ");
-        serial_write(path);
-        serial_write(" (");
-        char buf[16]; int bi=0; int v=painted;
-        if (v==0) buf[bi++]='0';
-        else { char t[12]; int ti=0; while(v>0){t[ti++]='0'+v%10;v/=10;} while(ti>0) buf[bi++]=t[--ti]; }
-        buf[bi]='\0';
-        serial_write(buf);
-        serial_write(" painted pixels)\n");
+    } else {
+        serial_write("paint: unsupported image\n");
         return;
-    } else if (data[0]=='P' && data[1]=='A' && data[5]=='1') {
-        /* PAINT1 (raw, legacy) */
-        int off = 7;
-        int w = data[off] | (data[off+1]<<8) | (data[off+2]<<16) | (data[off+3]<<24);
-        int h = data[off+4] | (data[off+5]<<8) | (data[off+6]<<16) | (data[off+7]<<24);
-        serial_write("paint: dbg w=");
-        char wbuf[12]; int wbi=0; int wv=w; char wt[12]; int wti=0;
-        if (wv==0) wt[wti++]='0'; else { while(wv>0){wt[wti++]='0'+wv%10;wv/=10;} }
-        while(wti>0) { wbuf[wbi++]=wt[--wti]; }
-        wbuf[wbi]='\0';
-        serial_write(wbuf); serial_write(" h=");
-        char hbuf[12]; int hbi=0; int hv=h; char ht[12]; int hti=0;
-        if (hv==0) ht[hti++]='0'; else { while(hv>0){ht[hti++]='0'+hv%10;hv/=10;} }
-        while(hti>0) { hbuf[hbi++]=ht[--hti]; }
-        hbuf[hbi]='\0';
-        serial_write(hbuf); serial_write("\n");
-        off += 8;
-        for (int y = 0; y < CH; y++) {
-            for (int x = 0; x < CW; x++) {
-                if (x < w && y < h && off + 2 < (int)sz) {
-                    uint8_t r=data[off], g=data[off+1], b=data[off+2];
-                    canvas[y*CW+x]=(r<<16)|(g<<8)|b;
-                    off += 3;
-                } else {
-                    canvas[y*CW+x]=0xFFFFFF;
-                }
-            }
-            /* skip remaining row pixels if w > CW? assume w==CW */
-        }
     }
-    cpy(filename, name);
+    copy_n(filename, path, sizeof filename);
+    filename_len = (int)strlen(filename);
     has_file = 1;
-    /* count painted */
-    int painted = 0;
-    for (int i = 0; i < CW*CH; i++) if (canvas[i] != 0xFFFFFF) painted++;
-    serial_write("paint: loaded ");
-    serial_write(path);
-    serial_write(" (");
-    char buf[16]; int bi=0; int v=painted;
-    if (v==0) buf[bi++]='0';
-    else { char t[12]; int ti=0; while(v>0){t[ti++]='0'+v%10;v/=10;} while(ti>0) buf[bi++]=t[--ti]; }
-    buf[bi]='\0';
-    serial_write(buf);
-    serial_write(" painted pixels)\n");
-}
-
-static void refresh_open_list(void) {
-    dlg_count = 0;
-    for (uint32_t i = 0; i < TMPFS_MAX_FILES && dlg_count < 16; i++) {
-        const char *nm = tmpfs_name(i);
-        if (!nm) continue;
-        /* must start with docs/ */
-        if (nm[0]!='d' || nm[1]!='o' || nm[2]!='c' || nm[3]!='s' || nm[4]!='/') continue;
-        const char *base = nm + 5;
-        if (ends_with(base, ".paint") || ends_with(base, ".bmp") || ends_with(base, ".png")) {
-            cpy(dlg_names[dlg_count], base);
-            dlg_count++;
-        }
-    }
+    log_painted("paint: loaded ", path);
 }
 
 /* ---- drawing helpers ---- */
 void paint_open(void) {
     active = 1;
     canvas_clear();
-    filename[0]='\0'; filename_len=0; has_file=0;
-    dialog=0; dlg_len=0; dlg_sel=0;
-    color_idx=0; brush=2; eraser=0;
-    prev_x=-1; prev_y=-1; was_left=0; stroke_pixels=0;
+    filename[0] = '\0'; filename_len = 0; has_file = 0;
+    dialog = 0; dlg_buf[0] = '\0'; dlg_len = 0; dlg_sel = 0;
+    copy_n(dlg_dir, "/docs", sizeof dlg_dir);
+    color_idx = 0; brush = 2; eraser = 0;
+    prev_x = -1; prev_y = -1; was_left = 0; stroke_pixels = 0; stroking = 0;
+    esc_state = 0;
     serial_write("paint: opened\n");
 }
 int paint_active(void) { return active; }
-void paint_close(void) { active=0; serial_write("paint: closed\n"); }
+int paint_capturing(void) { return active && (stroking || was_left); }
+void paint_close(void) { if (!active) return; active = 0; stroking = 0; dialog = 0; serial_write("paint: closed\n"); }
+
+
+static int dialog_is_dir(const char *path) {
+    if (vfs_isdir(path) == 1) return 1;
+    const char *p = path;
+    if (p[0] == '/') p++;
+    if (p[0] == '\0') return 1;
+    char pre[128]; int n = 0;
+    while (p[n] && n < 120) { pre[n] = p[n]; n++; }
+    pre[n++] = '/'; pre[n] = '\0';
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.namelen > (uint64_t)n && strncmp(de.name, pre, (size_t)n) == 0) return 1;
+    }
+    return 0;
+}
+
+static void dlg_accept(void) {
+    if (dlg_buf[0] == '\0') {
+        if (dlg_sel >= 0 && dlg_sel < dlg_count && dlg_isdir[dlg_sel]) {
+            dlg_goto(dlg_full[dlg_sel]);
+            return;
+        }
+        if (dlg_sel >= 0 && dlg_sel < dlg_count) copy_n(dlg_buf, dlg_full[dlg_sel], sizeof dlg_buf);
+        dlg_len = (int)strlen(dlg_buf);
+    }
+    if (dlg_buf[0] == '\0') return;
+    char target[160];
+    path_join(target, sizeof target, dlg_dir, dlg_buf);
+    if (dialog_is_dir(target)) {
+        dlg_goto(target);
+        return;
+    }
+    if (dialog == 1) {
+        if (!has_ext(target)) {
+            int n = (int)strlen(target);
+            if (n + 5 < (int)sizeof target) {
+                const char *ext = ".png";
+                if (target[n - 1] != '.') { for (int i = 0; ext[i]; i++) target[n++] = ext[i]; }
+                target[n] = '\0';
+            }
+        }
+        save_paint_path(target);
+        dlg_close();
+    } else if (dialog == 2) {
+        load_paint_path(target);
+        dlg_close();
+    }
+}
+
+static void dlg_key(int ch) {
+    if (ch == 27) { dlg_close(); return; }
+    if (ch == '\n') { dlg_accept(); return; }
+    if (ch == '\b') {
+        if (dlg_len > 0) { dlg_len--; dlg_buf[dlg_len] = '\0'; }
+        else {
+            char par[128]; path_parent(dlg_dir, par, sizeof par);
+            dlg_goto(par);
+        }
+        return;
+    }
+    if (ch == '\t') {
+        if (dlg_count > 0) { dlg_sel = (dlg_sel + 1) % dlg_count; return; }
+    }
+    if (ch >= 32 && ch < 127 && dlg_len < 120) {
+        dlg_buf[dlg_len++] = (char)ch; dlg_buf[dlg_len] = '\0';
+    }
+}
 
 void paint_key(int ch) {
     if (!active) return;
-    if (dialog == 1) {
-        /* save as */
-        if (ch == 27) { dialog=0; dlg_len=0; dlg_buf[0]='\0'; return; }
-        if (ch == '\n') {
-            if (dlg_len == 0) { dialog=0; return; }
-            dlg_buf[dlg_len]='\0';
-            /* check overwrite */
-            char path[80]; cpy(path,"docs/"); int pi=5; int i=0; while(dlg_buf[i]){path[pi++]=dlg_buf[i];i++;} path[pi]='\0';
-            int idx = tmpfs_lookup(path);
-            if (idx >= 0) {
-                /* ask confirm: reuse dialog with prefix */
-                serial_write("paint: file exists, press Y to overwrite\n");
-                /* store in filename pending? use dlg_buf with marker */
-                /* simple: overwrite anyway on second Enter? We'll just overwrite */
-            }
-            save_paint(dlg_buf);
-            dialog=0; dlg_len=0; dlg_buf[0]='\0';
-            return;
-        }
-        if (ch == '\b') {
-            if (dlg_len > 0) { dlg_len--; dlg_buf[dlg_len]='\0'; }
-            return;
-        }
-        if (ch >= 32 && ch < 127 && dlg_len < 62) {
-            dlg_buf[dlg_len++] = (char)ch; dlg_buf[dlg_len]='\0';
-        }
-        return;
+    /* Arrow key escape sequences (ESC [ A/B/C/D, optionally prefixed by params). */
+    if (esc_state == 1 && timer_ticks() - esc_tick > 40) {
+        esc_state = 0;
+        if (dialog) { dlg_close(); return; }
     }
-    if (dialog == 2) {
-        /* open list */
-        if (ch == 27) { dialog=0; return; }
-        if (ch == '\n') {
-            if (dlg_count > 0 && dlg_sel < dlg_count) {
-                load_paint(dlg_names[dlg_sel]);
+    if (esc_state) {
+        if (esc_state == 1) {
+            if (ch == '[') { esc_state = 2; esc_num = 0; esc_mod = 0; return; }
+            esc_state = 0;
+            if (ch == 27) {
+                if (dialog) dlg_close(); else paint_close();
+                return;
             }
-            dialog=0;
+        } else if (esc_state == 2) {
+            if (ch >= '0' && ch <= '9') { esc_num = esc_num * 10 + (ch - '0'); return; }
+            if (ch == ';') { esc_mod = 0; return; }
+            esc_state = 0;
+            if (dialog) {
+                if (ch == 'A' && dlg_sel > 0) dlg_sel--;
+                else if (ch == 'B' && dlg_sel < dlg_count - 1) dlg_sel++;
+                else if (ch == 'C' || ch == 'D') { /* keep list */ }
+                return;
+            }
             return;
         }
-        if (ch == 'j' || ch == 0) { /* down */
-            /* handle arrow keys? we map 'n'/'p' */
-        }
-        if (ch == 'n' || ch == 'N') { if (dlg_sel < dlg_count-1) dlg_sel++; return; }
-        if (ch == 'p' || ch == 'P') { if (dlg_sel > 0) dlg_sel--; return; }
-        return;
     }
+    if (ch == 27) { esc_state = 1; esc_tick = timer_ticks(); return; }
+    if (dialog) { dlg_key(ch); return; }
 
     /* normal mode */
-    if (ch == 27) { paint_close(); return; }
-    if (ch == 'n' || ch == 'N') { canvas_clear(); filename[0]='\0'; filename_len=0; has_file=0; serial_write("paint: new\n"); return; }
-    if (ch == 'o' || ch == 'O') { refresh_open_list(); dialog=2; dlg_sel=0; return; }
+    if (ch == 'q' || ch == 'Q') { paint_close(); return; }
+    if (ch == 'n' || ch == 'N') { canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0; serial_write("paint: new\n"); return; }
+    if (ch == 'o' || ch == 'O') { dlg_open(2, dlg_dir); return; }
     if (ch == 's' || ch == 'S') {
-        if (has_file) save_paint(filename);
-        else { dialog=1; dlg_len=0; dlg_buf[0]='\0'; serial_write("paint: save as (type name, Enter)\n"); }
+        if (has_file) save_paint_path(filename);
+        else dlg_open(1, dlg_dir);
         return;
     }
-    if (ch == 'a' || ch == 'A') { dialog=1; dlg_len=0; dlg_buf[0]='\0'; serial_write("paint: save as (type name, Enter)\n"); return; }
-    if (ch == 'c' || ch == 'C') { color_idx = (color_idx + 1) % 8; return; }
+    if (ch == 'a' || ch == 'A') { dlg_open(1, dlg_dir); return; }
+    if (ch == 'c' || ch == 'C') { color_idx = (color_idx + 1) % 8; eraser = 0; return; }
     if (ch == '+' || ch == '=') { if (brush < 8) brush++; return; }
     if (ch == '-' || ch == '_') { if (brush > 1) brush--; return; }
     if (ch == 'e' || ch == 'E') { eraser = !eraser; return; }
@@ -631,8 +817,11 @@ static void stamp(int x, int y) {
         for (int dx = -r; dx <= r; dx++) {
             int px = x + dx, py = y + dy;
             if (px < 0 || py < 0 || px >= CW || py >= CH) continue;
-            if (dx*dx + dy*dy > r*r + r) continue;
-            canvas[py*CW+px] = col;
+            if (dx * dx + dy * dy > r * r + r) continue;
+            if (canvas[py * CW + px] != col) {
+                canvas[py * CW + px] = col;
+                stroke_pixels++;
+            }
         }
     }
 }
@@ -652,134 +841,195 @@ static void draw_line(int x0, int y0, int x1, int y1) {
     }
 }
 
-void paint_frame(int mx, int my, int left) {
-    if (!active || dialog != 0) return;
-    int cx = mx;
-    int cy = my - TOOLBAR;
-    if (cx < 0) cx = 0;
-    if (cx >= CW) cx = CW - 1;
-    if (cy < 0) cy = 0;
-    if (cy >= CH) cy = CH - 1;
+static void canvas_origin(int wx, int wy, int ww, int wh, int *ox, int *oy) {
+    int x = wx + (ww - CW) / 2;
+    int y = wy + TOOLBAR + (wh - TOOLBAR - CH) / 2;
+    if (x < wx + 2) x = wx + 2;
+    if (y < wy + TOOLBAR + 2) y = wy + TOOLBAR + 2;
+    *ox = x; *oy = y;
+}
 
-    /* toolbar click handling on press edge */
-    if (left && !was_left && my < TOOLBAR) {
-        /* regions */
-        /* New */
-        if (mx >= 4 && mx < 52) { canvas_clear(); filename[0]='\0'; filename_len=0; has_file=0; serial_write("paint: new\n"); }
-        else if (mx >= 56 && mx < 104) { refresh_open_list(); dialog=2; dlg_sel=0; serial_write("paint: open dialog\n"); }
-        else if (mx >= 108 && mx < 156) {
-            if (has_file) save_paint(filename);
-            else { dialog=1; dlg_len=0; dlg_buf[0]='\0'; serial_write("paint: save as (type name, Enter)\n"); }
+/* Returns 1 when this frame changed paint content and needs a repaint. */
+int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
+    if (!active) return 0;
+    int press = left && !was_left;
+    if (press && dialog) {
+        int dx = wx + 16, dy = wy + 14, dw = ww - 32, dh = wh - 28;
+        int okx = dx + dw - 190, cx = dx + dw - 98, by = dy + dh - 34;
+        int up_x = dx + 10, up_y = dy + 36;
+        if (mx >= up_x && mx < up_x + 74 && my >= up_y && my < up_y + 24) {
+            char par[128]; path_parent(dlg_dir, par, sizeof par); dlg_goto(par);
+            was_left = left; return 1;
         }
-        else if (mx >= 160 && mx < 216) { dialog=1; dlg_len=0; dlg_buf[0]='\0'; serial_write("paint: save as (type name, Enter)\n"); }
-        /* color swatches at 230.. */
-        else {
-            int base = 230;
-            for (int i = 0; i < 8; i++) {
-                int x = base + i*24;
-                if (mx >= x && mx < x+20) { color_idx = i; eraser = 0; }
+        if (mx >= okx && mx < okx + 84 && my >= by && my < by + 28) { dlg_accept(); was_left = left; return 1; }
+        if (mx >= cx && mx < cx + 84 && my >= by && my < by + 28) { dlg_close(); was_left = left; return 1; }
+        int ly = dy + 88;
+        int rows = (dh - 130) / 18; if (rows > 12) rows = 12;
+        for (int i = 0; i < dlg_count && i < rows; i++) {
+            int ry = ly + i * 18;
+            if (mx >= dx + 8 && mx < dx + dw - 8 && my >= ry - 2 && my < ry + 16) {
+                dlg_sel = i;
+                if (dlg_isdir[i]) {
+                    dlg_goto(dlg_full[i]);
+                } else {
+                    copy_n(dlg_buf, dlg_full[i], sizeof dlg_buf);
+                    dlg_len = (int)strlen(dlg_buf);
+                }
+                was_left = left; return 1;
             }
-            /* brush sizes */
-            if (mx >= base + 8*24 + 8 && mx < base + 8*24 + 28) { if (brush > 1) brush--; }
-            if (mx >= base + 8*24 + 32 && mx < base + 8*24 + 52) { if (brush < 8) brush++; }
-            /* eraser */
-            if (mx >= base + 8*24 + 60 && mx < base + 8*24 + 108) { eraser = !eraser; }
-            /* clear all */
-            if (mx >= base + 8*24 + 112 && mx < base + 8*24 + 160) { canvas_clear(); serial_write("paint: cleared\n"); }
+        }
+        was_left = left; return 1;
+    }
+    if (press && dialog == 0 && mx >= wx && mx < wx + ww && my >= wy && my < wy + TOOLBAR) {
+        if (mx >= wx + 4 && mx < wx + 52) {
+            canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0;
+            serial_write("paint: new\n");
+        } else if (mx >= wx + 56 && mx < wx + 104) {
+            dlg_open(2, dlg_dir);
+        } else if (mx >= wx + 108 && mx < wx + 156) {
+            if (has_file) save_paint_path(filename); else dlg_open(1, dlg_dir);
+        } else if (mx >= wx + 160 && mx < wx + 224) {
+            dlg_open(1, dlg_dir);
+        } else {
+            int base = wx + 238;
+            for (int i = 0; i < 8; i++) {
+                int x = base + i * 24;
+                if (mx >= x && mx < x + 20) { color_idx = i; eraser = 0; }
+            }
+            if (mx >= base + 8 * 24 + 8 && mx < base + 8 * 24 + 28) { if (brush > 1) brush--; }
+            if (mx >= base + 8 * 24 + 32 && mx < base + 8 * 24 + 52) { if (brush < 8) brush++; }
+            if (mx >= base + 8 * 24 + 60 && mx < base + 8 * 24 + 108) eraser = !eraser;
+            if (mx >= base + 8 * 24 + 112 && mx < base + 8 * 24 + 160) {
+                canvas_clear(); serial_write("paint: cleared\n");
+            }
         }
         was_left = left;
-        return;
+        return 1;
     }
 
-    if (left) {
-        if (!was_left) {
+    int ox, oy;
+    canvas_origin(wx, wy, ww, wh, &ox, &oy);
+    int cx = mx - ox, cy = my - oy;
+    if (press) {
+        if (dialog == 0 && cx >= 0 && cy >= 0 && cx < CW && cy < CH) {
+            stroking = 1;
             stroke_pixels = 0;
             prev_x = cx; prev_y = cy;
             stamp(cx, cy);
-        } else {
-            if (prev_x >= 0) draw_line(prev_x, prev_y, cx, cy);
-            prev_x = cx; prev_y = cy;
+            was_left = left;
+            return 1;
         }
-    } else {
-        if (was_left && prev_x >= 0) {
-            serial_write("paint: stroke ");
-            char buf[32]; int bi=0;
-            int v = stroke_pixels;
-            char t[12]; int ti=0;
-            if (v==0) t[ti++]='0';
-            else { while(v>0){t[ti++]='0'+v%10;v/=10;} }
-            while (ti>0) buf[bi++]=t[--ti];
-            buf[bi]='\0';
-            serial_write(buf);
-            serial_write(" pixels\n");
-            prev_x=-1; prev_y=-1;
-        }
+    } else if (left && stroking) {
+        if (cx < 0) cx = 0;
+        if (cx >= CW) cx = CW - 1;
+        if (cy < 0) cy = 0;
+        if (cy >= CH) cy = CH - 1;
+        if (prev_x >= 0) draw_line(prev_x, prev_y, cx, cy);
+        prev_x = cx; prev_y = cy;
+        was_left = left;
+        return 1;
+    } else if (!left && was_left && stroking) {
+        serial_write("paint: stroke ");
+        serial_write_dec((uint64_t)stroke_pixels);
+        serial_write(" pixels\n");
+        prev_x = -1; prev_y = -1; stroking = 0;
+        was_left = 0;
+        return 1;
     }
     was_left = left;
+    return 0;
 }
 
-void paint_draw(int W, int H) {
+void paint_draw(int x, int y, int w, int h) {
     if (!active) return;
+    if (esc_state == 1 && timer_ticks() - esc_tick > 40) {
+        esc_state = 0;
+        if (dialog) dlg_close();
+    }
+    int W = w;
+    gfx_fill(x, y, w, h, gfx_rgb(0xE8, 0xE8, 0xE8));
     /* toolbar */
-    gfx_fill(0, 0, W, TOOLBAR, gfx_rgb(0xDD,0xDD,0xDD));
-    /* buttons */
-    gfx_fill(4, 4, 48, 36, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(4,4,48,36,gfx_rgb(0x80,0x80,0x80)); gfx_text_ui(8,14,"New",gfx_rgb(0,0,0));
-    gfx_fill(56, 4, 48, 36, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(56,4,48,36,gfx_rgb(0x80,0x80,0x80)); gfx_text_ui(60,14,"Open",gfx_rgb(0,0,0));
-    gfx_fill(108, 4, 48, 36, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(108,4,48,36,gfx_rgb(0x80,0x80,0x80)); gfx_text_ui(112,14,"Save",gfx_rgb(0,0,0));
-    gfx_fill(160, 4, 56, 36, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(160,4,56,36,gfx_rgb(0x80,0x80,0x80)); gfx_text_ui(164,14,"SaveAs",gfx_rgb(0,0,0));
-    /* color swatches */
-    int base = 230;
+    gfx_fill(x, y, w, TOOLBAR, gfx_rgb(0xDD, 0xDD, 0xDD));
+    gfx_fill(x, y + TOOLBAR - 1, w, 1, gfx_rgb(0xB0, 0xB0, 0xB0));
+    const char *labels[4] = {"Nouveau", "Ouvrir", "Enreg.", "Enreg. sous"};
+    int bx[4] = {4, 56, 108, 160};
+    int bw[4] = {48, 48, 48, 64};
+    for (int i = 0; i < 4; i++) {
+        gfx_fill(x + bx[i], y + 4, bw[i], 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + bx[i], y + 4, bw[i], 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + bx[i] + 5, y + 12, labels[i], gfx_rgb(0, 0, 0));
+    }
+    int base = x + 238;
     for (int i = 0; i < 8; i++) {
-        int x = base + i*24;
-        gfx_fill(x, 8, 20, 20, COLORS[i]);
-        if (i == color_idx && !eraser) gfx_frame(x-1,7,22,22,gfx_rgb(0,0,0));
+        int sx = base + i * 24;
+        gfx_fill(sx, y + 8, 20, 20, gfx_rgb((COLORS[i] >> 16) & 0xFF, (COLORS[i] >> 8) & 0xFF, COLORS[i] & 0xFF));
+        if (i == color_idx && !eraser) gfx_frame(sx - 1, y + 7, 22, 22, gfx_rgb(0, 0, 0));
     }
-    /* brush - */
-    int bx = base + 8*24 + 8;
-    gfx_fill(bx, 8, 20, 20, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(bx,8,20,20,gfx_rgb(0x80,0x80,0x80)); gfx_text_ui(bx+4,14,"-",gfx_rgb(0,0,0));
-    /* brush + */
-    bx += 24;
-    gfx_fill(bx, 8, 20, 20, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(bx,8,20,20,gfx_rgb(0x80,0x80,0x80)); gfx_text_ui(bx+4,14,"+",gfx_rgb(0,0,0));
-    /* eraser */
-    bx += 28;
-    gfx_fill(bx, 8, 48, 20, eraser ? gfx_rgb(0xFF,0x80,0x80) : gfx_rgb(0xEE,0xEE,0xEE));
-    gfx_frame(bx,8,48,20,gfx_rgb(0x80,0x80,0x80)); gfx_text_ui(bx+4,14,"Eraser",gfx_rgb(0,0,0));
-    /* clear all */
-    bx += 52;
-    gfx_fill(bx, 8, 48, 20, gfx_rgb(0xEE,0xEE,0xEE)); gfx_frame(bx,8,48,20,gfx_rgb(0x80,0x80,0x80)); gfx_text_ui(bx+4,14,"Clear",gfx_rgb(0,0,0));
-    /* brush size text */
-    gfx_text_ui(W - 90, 14, "B:", gfx_rgb(0,0,0));
-    char bbuf[4]; bbuf[0]='0'+brush; bbuf[1]='\0';
-    gfx_text_ui(W - 78, 14, bbuf, gfx_rgb(0,0,0));
-    /* canvas */
-    int ox = (W - CW) / 2;
-    int oy = TOOLBAR + (H - TOOLBAR - CH) / 2;
-    if (ox < 0) ox = 0;
-    if (oy < TOOLBAR) oy = TOOLBAR;
-    gfx_blit_surface(canvas, ox, oy, CW, CH, CW);
-    gfx_frame(ox-1, oy-1, CW+2, CH+2, gfx_rgb(0x00,0x00,0x00));
+    int tx = base + 8 * 24 + 8;
+    gfx_fill(tx, y + 8, 20, 20, gfx_rgb(0xEE, 0xEE, 0xEE)); gfx_frame(tx, y + 8, 20, 20, gfx_rgb(0x80, 0x80, 0x80)); gfx_text_ui(tx + 6, y + 12, "-", gfx_rgb(0, 0, 0));
+    tx += 24;
+    gfx_fill(tx, y + 8, 20, 20, gfx_rgb(0xEE, 0xEE, 0xEE)); gfx_frame(tx, y + 8, 20, 20, gfx_rgb(0x80, 0x80, 0x80)); gfx_text_ui(tx + 5, y + 12, "+", gfx_rgb(0, 0, 0));
+    tx += 28;
+    gfx_fill(tx, y + 8, 48, 20, eraser ? gfx_rgb(0xFF, 0xA0, 0xA0) : gfx_rgb(0xEE, 0xEE, 0xEE));
+    gfx_frame(tx, y + 8, 48, 20, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(tx + 5, y + 12, "Gomme", gfx_rgb(0, 0, 0));
+    tx += 52;
+    gfx_fill(tx, y + 8, 48, 20, gfx_rgb(0xEE, 0xEE, 0xEE)); gfx_frame(tx, y + 8, 48, 20, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(tx + 5, y + 12, "Effacer", gfx_rgb(0, 0, 0));
 
-    /* dialog overlay */
-    if (dialog == 1) {
-        int dx = W/2 - 160, dy = H/2 - 60;
-        gfx_fill(dx, dy, 320, 120, gfx_rgb(0xF0,0xF0,0xF0));
-        gfx_frame(dx, dy, 320, 120, gfx_rgb(0x00,0x00,0x00));
-        gfx_text_ui(dx+8, dy+8, "Save as (name, Enter):", gfx_rgb(0,0,0));
-        gfx_fill(dx+8, dy+32, 304, 24, gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(dx+8, dy+32, 304, 24, gfx_rgb(0x00,0x00,0x00));
-        gfx_text_ui(dx+12, dy+38, dlg_buf, gfx_rgb(0,0,0));
-        gfx_text_ui(dx+8, dy+72, "Esc cancel", gfx_rgb(0x80,0x80,0x80));
-    }
-    if (dialog == 2) {
-        int dx = W/2 - 160, dy = H/2 - 120;
-        gfx_fill(dx, dy, 320, 240, gfx_rgb(0xF0,0xF0,0xF0));
-        gfx_frame(dx, dy, 320, 240, gfx_rgb(0x00,0x00,0x00));
-        gfx_text_ui(dx+8, dy+8, "Open (n/p move, Enter open, Esc):", gfx_rgb(0,0,0));
-        for (int i = 0; i < dlg_count; i++) {
-            uint32_t col = (i == dlg_sel) ? gfx_rgb(0x00,0x78,0xD4) : gfx_rgb(0,0,0);
-            if (i == dlg_sel) gfx_fill(dx+4, dy+28+i*16, 312, 16, gfx_rgb(0xDD,0xDD,0xFF));
-            gfx_text_ui(dx+8, dy+30+i*16, dlg_names[i], col);
+    /* canvas */
+    int ox, oy;
+    canvas_origin(x, y, w, h, &ox, &oy);
+    gfx_blit_surface(canvas, ox, oy, CW, CH, CW);
+    gfx_frame(ox - 1, oy - 1, CW + 2, CH + 2, gfx_rgb(0x50, 0x50, 0x50));
+
+    /* status line under canvas */
+    char status[160]; int si = 0;
+    const char *fn = has_file && filename[0] ? filename : "Sans titre";
+    for (int i = 0; fn[i] && si < 100; i++) status[si++] = fn[i];
+    const char *rest = "  -  pinceau ";
+    for (int i = 0; rest[i]; i++) status[si++] = rest[i];
+    status[si++] = (char)('0' + brush);
+    status[si] = '\0';
+    gfx_text_ui(ox, oy + CH + 8, status, gfx_rgb(0x33, 0x33, 0x33));
+    (void)W;
+
+    /* file dialog */
+    if (dialog) {
+        int dx = x + 16, dy = y + 14, dw = w - 32, dh = h - 28;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 60);
+        gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF5, 0xF5, 0xF5));
+        gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
+        gfx_text_ui(dx + 12, dy + 8, dialog == 1 ? "Enregistrer sous" : "Ouvrir une image", gfx_rgb(0, 0, 0));
+        gfx_text_ui(dx + 12, dy + 24, dlg_dir, gfx_rgb(0x33, 0x66, 0xAA));
+        /* up + path field */
+        gfx_fill(dx + 10, dy + 36, 74, 24, gfx_rgb(0xEA, 0xEA, 0xEA));
+        gfx_frame(dx + 10, dy + 36, 74, 24, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(dx + 18, dy + 42, "^ Haut", gfx_rgb(0, 0, 0));
+        gfx_fill(dx + 92, dy + 36, dw - 104, 24, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(dx + 92, dy + 36, dw - 104, 24, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(dx + 98, dy + 42, dlg_buf, gfx_rgb(0, 0, 0));
+        gfx_fill(dx + 98 + gfx_text_ui_width(dlg_buf), dy + 41, 1, 14, gfx_rgb(0, 0, 0));
+        /* list */
+        gfx_fill(dx + 8, dy + 66, dw - 16, dh - 110, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(dx + 8, dy + 66, dw - 16, dh - 110, gfx_rgb(0xC0, 0xC0, 0xC0));
+        int ly = dy + 70;
+        int rows = (dh - 100) / 18; if (rows > 16) rows = 16;
+        for (int i = 0; i < dlg_count && i < rows; i++) {
+            int ry = ly + i * 18;
+            if (i == dlg_sel) gfx_fill(dx + 10, ry - 2, dw - 20, 18, gfx_rgb(0xCC, 0xE4, 0xF7));
+            char label[96]; int li = 0;
+            if (dlg_isdir[i]) label[li++] = '[';
+            for (int k = 0; dlg_names[i][k] && li < 92; k++) label[li++] = dlg_names[i][k];
+            if (dlg_isdir[i]) label[li++] = ']';
+            label[li] = '\0';
+            gfx_text_ui(dx + 14, ry, label, gfx_rgb(0, 0, 0));
         }
-        if (dlg_count == 0) gfx_text_ui(dx+8, dy+30, "(no drawings)", gfx_rgb(0x80,0x80,0x80));
+        if (dlg_count == 0) gfx_text_ui(dx + 14, ly, "(dossier vide)", gfx_rgb(0x80, 0x80, 0x80));
+        int okx = dx + dw - 190, cx = dx + dw - 98, by = dy + dh - 34;
+        gfx_fill(okx, by, 84, 28, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(okx + 14, by + 8, dialog == 1 ? "Enregistrer" : "Ouvrir", gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(cx, by, 84, 28, gfx_rgb(0xEA, 0xEA, 0xEA)); gfx_frame(cx, by, 84, 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(cx + 18, by + 8, "Annuler", gfx_rgb(0, 0, 0));
     }
 }

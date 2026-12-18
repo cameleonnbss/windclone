@@ -1241,7 +1241,9 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"paint: opened")
         mon.key("c")                      # color 0 -> 1 (red)
         time.sleep(0.2)
-        mon.click(10, 10 + 44)             # paint a red dot at canvas (10,10)
+        # Paint is a real window at (150,70,640,500); client at (151,102,638,467),
+        # canvas 320x240 centred below the 36 px toolbar: origin (310,233).
+        mon.click(320, 243)                # canvas (10,10)
         wait_serial(r"paint: stroke \d+ pixels")
         mon.key("s")                      # save (save-as dialog)
         wait_serial(r"paint: save as \(type name, Enter\)")

@@ -145,7 +145,7 @@ static int accent_idx;
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
-       WIN_PROGRAM };
+       WIN_PAINT, WIN_TASKMGR, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -164,7 +164,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        7
+#define WIN_FIXED        9
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -194,7 +194,7 @@ static struct window wins[WIN_TOTAL];
 
 static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS,
-                                5, 6, 7, 8, 9, 10, 11, 12 };  /* back -> front */
+                                5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_armed, drag_arm_x, drag_arm_y;
 static int resizing, resize_win, resize_mask, resize_changed;
@@ -1206,6 +1206,8 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_EXPLORER) return WC_ICON_EXPLORER;
     if (kind == WIN_CALC) return WC_ICON_CALC;
     if (kind == WIN_NOTE) return WC_ICON_NOTEPAD;
+    if (kind == WIN_PAINT) return WC_ICON_PHOTOS;
+    if (kind == WIN_TASKMGR) return WC_ICON_SYSTEM;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
@@ -1427,6 +1429,10 @@ static void draw_window(const struct window *w, int front)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
         notewin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_PAINT)
+        paint_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_TASKMGR)
+        taskmgr_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PROGRAM)
         shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12,
                            w->w - 28, w->h - TITLE_H - 20);
@@ -2485,10 +2491,12 @@ static void draw_search(int W, int H)
 
 int desktop_typing(void)
 {
+    int f = focused();
+    int fk = f >= 0 ? wins[f].kind : -1;
+    int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT || fk == WIN_TASKMGR);
     return gfx_ready() && (login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || install_active ||
-                           paint_active() || taskmgr_active() || calcwin_active() ||
-                           notewin_active());
+                           app);
 }
 
 int desktop_key_char(int ch)
@@ -2503,16 +2511,6 @@ int desktop_key_char(int ch)
         if (!installer_active()) { install_active = 0; painted_once = 0; }
         return 1;
     }
-    if (paint_active()) {
-        paint_key(ch);
-        if (!paint_active()) { painted_once = 0; }
-        return 1;
-    }
-    if (taskmgr_active()) {
-        taskmgr_key(ch);
-        if (!taskmgr_active()) { painted_once = 0; }
-        return 1;
-    }
 
     /* A name dialog and the start menu's search field are line editors too,
      * and they are checked before the Run box because at most one of them is
@@ -2523,13 +2521,29 @@ int desktop_key_char(int ch)
     if (settings_typing())
         return settings_key(ch);
 
-    if (focused() >= 0 && wins[focused()].kind == WIN_CALC) {
-        calcwin_key(ch);
-        return 1;
-    }
-    if (focused() >= 0 && wins[focused()].kind == WIN_NOTE) {
-        notewin_key(ch);
-        return 1;
+    {
+        int fid = focused();
+        int fk = fid >= 0 ? wins[fid].kind : -1;
+        if (fk == WIN_PAINT) {
+            paint_key(ch);
+            if (!paint_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_TASKMGR) {
+            taskmgr_key(ch);
+            if (!taskmgr_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_CALC) {
+            calcwin_key(ch);
+            if (!calcwin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_NOTE) {
+            notewin_key(ch);
+            if (!notewin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
     }
 
     if (startmenu_is_open()) {
@@ -2707,6 +2721,12 @@ static void close_window(int id)
     }
     if (w->kind == WIN_NOTE) {
         notewin_close();
+    }
+    if (w->kind == WIN_PAINT) {
+        paint_close();
+    }
+    if (w->kind == WIN_TASKMGR) {
+        taskmgr_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -3086,6 +3106,11 @@ static void perform_menu_action(int action)
         if (p[0] == 'n' && p[1] == 'o' && p[2] == 't' && p[3] == 'e' && p[4] == '\0') {
             serial_write("shell: launched 'note' from the start menu\n");
             desktop_open_note(NULL);
+            break;
+        }
+        if (strcmp(p, "tasklist") == 0 || strcmp(p, "taskmgr") == 0) {
+            serial_write("shell: launched 'taskmgr' from the start menu\n");
+            desktop_open_taskmgr();
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -3766,6 +3791,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_NOTE)
             notewin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_TASKMGR)
+            taskmgr_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         return;
     }
 
@@ -3870,6 +3898,20 @@ static void layout(void)
     wins[WIN_NOTE].task  = "Bloc-notes";
     wins[WIN_NOTE].kind  = WIN_NOTE;
     wins[WIN_NOTE].open  = 0;
+
+    wins[WIN_PAINT].w = 640;  wins[WIN_PAINT].h = 500;
+    wins[WIN_PAINT].x = 150;  wins[WIN_PAINT].y = 70;
+    wins[WIN_PAINT].title = "Paint";
+    wins[WIN_PAINT].task  = "Paint";
+    wins[WIN_PAINT].kind  = WIN_PAINT;
+    wins[WIN_PAINT].open  = 0;
+
+    wins[WIN_TASKMGR].w = 600;  wins[WIN_TASKMGR].h = 460;
+    wins[WIN_TASKMGR].x = 170;  wins[WIN_TASKMGR].y = 90;
+    wins[WIN_TASKMGR].title = "Gestionnaire des tâches";
+    wins[WIN_TASKMGR].task  = "Gestionnaire des tâches";
+    wins[WIN_TASKMGR].kind  = WIN_TASKMGR;
+    wins[WIN_TASKMGR].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -4306,6 +4348,7 @@ void desktop_open_installer(void)
 
 void desktop_open_paint(void)
 {
+    open_fixed(WIN_PAINT);
     paint_open();
     painted_once = 0;
     serial_write("wm: paint opened via shell\n");
@@ -4321,6 +4364,7 @@ void desktop_open_note(const char *path)
 
 void desktop_open_taskmgr(void)
 {
+    open_fixed(WIN_TASKMGR);
     taskmgr_open();
     painted_once = 0;
     serial_write("wm: taskmgr opened via shell\n");
@@ -4847,12 +4891,27 @@ void desktop_frame(void)
         resize_changed = 0;
     }
 
-    if (paint_active()) {
-        paint_frame(mx, my, left);
+    int paint_changed = 0;
+    int top_at_mouse = -1;
+    for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+        int id = order[i];
+        struct window *tw = &wins[id];
+        if (!tw->open || tw->min) continue;
+        if (mx >= tw->x && mx < tw->x + tw->w && my >= tw->y && my < tw->y + tw->h) {
+            top_at_mouse = id;
+            break;
+        }
     }
-    if (taskmgr_active()) {
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        struct window *pw = &wins[i];
+        if (pw->open && !pw->min && pw->kind == WIN_PAINT &&
+            (top_at_mouse == i || (focused() == i && paint_capturing()))) {
+            paint_changed |= paint_frame(mx, my, left, pw->x + 1, pw->y + TITLE_H,
+                                         pw->w - 2, pw->h - TITLE_H - 1);
+        }
+    }
+    if (taskmgr_active())
         taskmgr_frame(mx, my, left);
-    }
 
     if (dragging) {
         struct window *w = &wins[drag_win];
@@ -4911,7 +4970,6 @@ void desktop_frame(void)
     if (press)
         login_active ? login_press(mx, my, W, H) :
     install_active ? (void)0 :
-    taskmgr_active() ? (void)0 :
     handle_press(mx, my, W, H);
     if (right_press && !login_active)
         handle_right_press(mx, my, W, H);
@@ -4928,6 +4986,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || dragging || resizing || snap_now
+                  || paint_changed || mouse_left()
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (power_open != prev_power_open)
@@ -4966,7 +5025,7 @@ void desktop_frame(void)
      * it hovered, the terminal body if its text moved, and each program window
      * whose own output changed. A running program used to force a full-screen
      * flip; now it dirties only its window's rect. */
-    int full = !painted_once || structural || motion || login_active || paint_active() || taskmgr_active();
+    int full = !painted_once || structural || motion || login_active;
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -5157,26 +5216,6 @@ void desktop_frame(void)
     }
     if (install_active) {
         installer_draw(W, H);
-        draw_cursor(mx, my, cursor_shape_id(cur_mask));
-        if (full)
-            gfx_flip();
-        prev_mx = mx;
-        prev_my = my;
-        painted_once = 1;
-        return;
-    }
-    if (paint_active()) {
-        paint_draw(W, H);
-        draw_cursor(mx, my, cursor_shape_id(cur_mask));
-        if (full)
-            gfx_flip();
-        prev_mx = mx;
-        prev_my = my;
-        painted_once = 1;
-        return;
-    }
-    if (taskmgr_active()) {
-        taskmgr_draw(W, H);
         draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full)
             gfx_flip();

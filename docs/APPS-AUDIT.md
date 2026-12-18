@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.185)
+# Audit des applications WindClone (0.1.189)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -9,10 +9,10 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 | Programme | Rôle | État |
 |-----------|------|------|
 | `calc` | Calculatrice en ligne de commande | Vraie appli (évaluateur) |
-| `calcwin` (fenêtre noyau) | Calculatrice graphique | Vraie appli — corrigée : `^`, `1/x`, virgule fixe sans débordement, saisie après `=` |
+| `calcwin` (fenêtre noyau) | Calculatrice graphique | Vraie appli — clavier complet (chiffres, opérateurs, Entrée, Retour arrière, `c` effacer, `s` scientifique, `h` historique, `e`, `p`, `q`/Échap pour fermer) |
 | `note` | Bloc-notes en ligne de commande | Vraie appli |
-| `notewin` (fenêtre noyau) | Bloc-notes graphique | Vraie appli — Nouveau/Ouvrir/Enregistrer/Save As fiabilisés, journal d'ouverture |
-| `explorer` (fenêtre noyau) | Explorateur de fichiers | Vraie appli — propriétés ajoutées, ouverture PNG/JPEG vers Photos |
+| `notewin` (fenêtre noyau) | Bloc-notes graphique | Vraie appli — sélection (Shift+flèches, Ctrl+A), couper/copier/coller (Ctrl+C/X/V), flèches/Home/End/PageUp/PageDown/Suppr, dialogue Ouvrir/Enregistrer navigable dans les dossiers et volumes |
+| `explorer` (fenêtre noyau) | Explorateur de fichiers | Vraie appli — propriétés, ouverture PNG/JPEG vers Photos, menu contextuel clic droit à 9 entrées (Ouvrir, Copier, Coller, Renommer, Supprimer, Propriétés, Nouveau dossier, Actualiser) |
 | `settings` (fenêtre noyau) | Paramètres | Vraie appli — fond, thème, compte renommable, heure (décalage RTC), volume, persistance |
 | `shell` / `cmd.exe` (noyau) | Terminal et interpréteur de commandes | Vraie appli — commandes fichiers, réseau, scripts, processus |
 | `imgview` | Visionneuse d'images | Vraie appli — réécrite : BMP, PNG, JPEG, redimensionnement |
@@ -31,39 +31,65 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   À propos, Installateur, Paint), section « Toutes les applications » alimentée
   par `/bin`, noms d'affichage lisibles, compte utilisateur réel dans le pied.
 - **Bureau** : icônes Ordinateur (À propos), Explorateur, Paramètres, Corbeille.
+- **Paint** (`WIN_PAINT`) : fenêtre déplaçable/redimensionnable avec canevas
+  320×240, dessin au pinceau et à la gomme à la souris (glisser réel, trait
+  continu, compteur de pixels), 8 couleurs, taille ±, Effacer, Nouveau,
+  Ouvrir, Enregistrer, Enregistrer sous. Le dialogue de fichiers est navigable
+  (dossiers VFS, racine, volumes FAT, `^ Remonter`, saisie de chemin).
+  Enregistrement PAINT2, BMP et PNG **palette indexée** vérifié (signature
+  PNG, taille, pixel relu) ; lecture PNG palette/RGB, BMP et PAINT2.
+- **Gestionnaire des tâches** (`WIN_TASKMGR`) : fenêtre réelle listant les
+  processus du noyau (Nom, PID, État, mémoire), barre d'occupation mémoire,
+  sélection d'une ligne au clic, boutons Actualiser et Terminer — Terminer tue
+  réellement le processus sélectionné (`SIGKILL`, la fenêtre du programme
+  enregistre le code -9). Lancé par la tuile du menu Démarrer.
 - **Boîte Exécuter**, **paramètres rapides** (volume synchronisé avec
-  `/settings.ini`), **gestionnaire des tâches**, **Paint**, **Installateur**,
-  **Corbeille**, **À propos** : fenêtres réelles avec déplacer, réduire,
-  agrandir, fermer.
+  `/settings.ini`), **Installateur**, **Corbeille**, **À propos** : fenêtres
+  réelles avec déplacer, réduire, agrandir, fermer.
 
-## 3. Corrections de cette version
+## 3. Corrections de cette version (0.1.189)
 
-1. **Bloc-notes** : Enregistrer sous applique toujours le chemin saisi et
-   préremplit le nom courant (Ctrl+Y) ; l'ouverture d'un fichier journalise
-   le chemin et le nombre d'octets.
-2. **Calculatrice** : arithmétique à virgule fixe binaire (plus de
-   débordement sur `427*6`), puissance entière `^`, `1/x` corrigé, un chiffre
-   après `=` démarre un nouveau calcul, un opérateur continue avec le résultat.
-3. **Explorateur** : boîte de dialogue Propriétés (nom, type, emplacement,
-   chemin, taille, attributs) ; double-clic `.png/.jpg/.jpeg` ouvre Photos.
-4. **Paramètres** : heure ajustable (-1 h / +1 h / -5 min / +5 min) via
-   décalage RTC persisté (`decalage=`), volume persistant (`volume=`),
-   renommage du compte « Florian » persisté et affiché partout.
-5. **Photos** : nouveau décodeur BMP 24/32 bits, PNG (gris, palette, RGB,
-   RGBA, gris+alpha) et JPEG baseline (IDCT entier, sans libgcc), réduction
-   nearest-neighbor au-delà de 128x80. Limite d'image ELF portée à 1,5 Mio
-   pour ses tampons de décodage.
-6. **Menu Démarrer** : 13 outils de démonstration masqués, épingles réduites
-   à 12 pour éviter le débordement.
-7. **Images d'exemple** : `rootfs/src/logo.png` et `rootfs/src/photo.jpg`.
+1. **Paint** : ancien overlay plein écran remplacé par une vraie fenêtre WM
+   avec dessin souris, outils, couleurs, dialogue Ouvrir/Enregistrer navigable
+   et sauvegarde PNG palette valide sous la limite tmpfs.
+2. **Gestionnaire des tâches** : ancien overlay remplacé par une fenêtre WM
+   interactive, liste rafraîchie depuis la table des processus du noyau,
+   fermeture réelle d'un processus par clic ligne + Terminer.
+3. **Bloc-notes** : sélection au clavier (Shift+flèches, Ctrl+A, surlignage
+   bleu), presse-papiers (Ctrl+C/X/V), suppression de sélection (Suppr),
+   déplacement flèches/Home/End/PageUp/PageDown, dialogue Ouvrir/Enregistrer
+   complet avec navigation dans les dossiers VFS et volumes FAT, `^ Remonter`,
+   clic sur dossier/fichier, préremplissage Ctrl+Y.
+4. **Calculatrice** : pilotage clavier complet (chiffres, `.` `,` `+ - * / % ^`,
+   Entrée/`=`, Retour arrière, Échap), raccourcis `s` scientifique, `h`
+   historique, `c` effacer, `e`/`p` constantes, `q` fermeture réelle.
+5. **Explorateur** : menu contextuel clic droit complété à 9 entrées avec
+   « Nouveau dossier » et « Actualiser », hauteur ajustée.
+6. **Routage clavier** : une fenêtre de programme ne reçoit les frappes que si
+   son processus a demandé l'entrée (`read(0)` ou `read_nb(0)`), sinon le shell
+   garde le clavier (corrige la saisie pendant qu'un programme de calcul comme
+   `bell` tourne dans sa fenêtre).
+7. Rappels 0.1.185 conservés : calculatrice virgule fixe/`^`/`1/x`, propriétés
+   Explorateur, réglages Paramètres persistants, décodeurs Photos BMP/PNG/JPEG,
+   menus Démarrer allégés.
 
 ## 4. Tests et captures
 
-- `tools/apps-test.py` : test QEMU de bout en bout — Photos PNG/JPEG, lecteur
-  de texte, calculatrice (`12+30`, `7*6`), Bloc-notes (créer, enregistrer,
-  rouvrir, modifier, réenregistrer), Explorateur (propriétés), Paramètres
-  (thème, heure, volume, renommage), puis redémarrage sur le même disque pour
-  vérifier la persistance.
-- Captures dans `shots/apps/` : calculatrice, bloc-notes, explorateur,
-  propriétés, paramètres, photos, lecteur de texte.
-- `tools/local-test.sh` lance ce test après `settings-persist.py`.
+- `tools/apps-test.py` : Photos PNG/JPEG, lecteur de texte, calculatrice,
+  Bloc-notes (créer/enregistrer/rouvrir/modifier), Explorateur (propriétés),
+  Paramètres (thème/heure/volume/renommage) + redémarrage persistant.
+- `tools/apps2-test.py` (nouveau, QEMU de bout en bout) : Paint (trait souris,
+  choix couleur, Enregistrer sous, PNG vérifié, dialogue Ouvrir + `^ Remonter`
+  + Annuler, relecture d'un fichier), Gestionnaire des tâches (lancement de
+  `keys`, liste de 2 processus, sélection ligne 1, Terminer -> code -9),
+  Bloc-notes (Ctrl+A, Shift+flèches, Ctrl+C/V/X, Home/flèches/Suppr, dialogue
+  `^ Remonter`, sauvegarde `/tmp/notes2.txt`, réouverture 26 octets),
+  Calculatrice (clavier scientifique/historique/effacer, `12+30=42`,
+  `7*6=42`, `q` ferme), Explorateur (menu contextuel 9 entrées, Actualiser,
+  Nouveau dossier `DossierTest`).
+- Captures dans `shots/apps/` : `wc-app-paint.png`,
+  `wc-app-taskmgr.png`, `wc-app-notepad-select.png`, `wc-app-filedlg.png`,
+  `wc-app-calc-keyboard.png`, `wc-app-explorer-context.png` (en plus des
+  captures 0.1.185 existantes).
+- `tools/local-test.sh` lance `apps-test.py` puis `apps2-test.py` ; le workflow
+  CI téléverse `/tmp/wc-*.png` (dont les captures `wc-app2-*.png`).

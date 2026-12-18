@@ -1036,6 +1036,11 @@ python3 tools/apps-test.py windclone.iso /tmp/wc-apps-disk.img \
     || fail "applications test failed"
 echo '    ok: applications work and their settings persist across reboot'
 
+echo '==> applications 2: Paint, Gestionnaire des taches, Bloc-notes, Calculatrice, Explorateur'
+python3 tools/apps2-test.py windclone.iso /tmp/wc-app2-disk.img \
+    || fail "applications 2 test failed"
+echo '    ok: Paint, Gestionnaire des taches, selection Bloc-notes, clavier Calculatrice, menu contextuel'
+
 echo '==> all local smoke tests passed'
 
 echo '==> crash coherence: partial write does not break boot'

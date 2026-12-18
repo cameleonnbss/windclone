@@ -1007,6 +1007,13 @@ void proc_input_nonblock(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
         return;
     }
     struct proc *p = &table[current];
+    /* A polling reader (vidplay's read_nb loop) never blocks in read(0), but
+     * it still has to ask for the keyboard so the idle loop routes focused
+     * keystrokes to it instead of the shell. Claiming here is the non-blocking
+     * counterpart of proc_input_read()'s claim; keyboard_own() ignores a claim
+     * by the current owner, so the common path costs one compare. */
+    if (keyboard_owner() != p->pid)
+        keyboard_own(p->pid);
     int n = keyboard_pop(p->pid, (void *)(uintptr_t)ubuf,
                          (int)(len > 4096ULL ? 4096ULL : len));
     f->rax = n > 0 ? (uint64_t)n : 0;

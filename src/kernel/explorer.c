@@ -2082,12 +2082,12 @@ void explorer_draw(int x, int y, int w, int h)
         int myr = ex_ctx_y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 7 + 8;
+        int menu_h = item_h * 9 + 8;
         gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
         gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
         gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-        const char *items[7] = { "Ouvrir", "Copier", "Couper", "Coller", "Renommer", "Supprimer", "Propriétés" };
-        for (int i = 0; i < 7; i++) {
+        const char *items[9] = { "Ouvrir", "Copier", "Couper", "Coller", "Renommer", "Supprimer", "Propriétés", "Nouveau dossier", "Actualiser" };
+        for (int i = 0; i < 9; i++) {
             int iy = y + myr + 4 + i * item_h;
             gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
         }
@@ -2101,7 +2101,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         int myr = my - y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 7 + 8;
+        int menu_h = item_h * 9 + 8;
         if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
             myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
             ex_ctx = 0;
@@ -2109,7 +2109,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
         int item = (myr - ex_ctx_y - 4) / item_h;
         if (item < 0) item = 0;
-        if (item > 6) item = 6;
+        if (item > 8) item = 8;
         ex_sel = ex_ctx_idx;
         if (item == 0) {
             ex_enter(ex_ctx_idx);
@@ -2129,9 +2129,16 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         } else if (item == 5) {
             ex_delete();
             klog("wm: explorer context delete");
-        } else {
+        } else if (item == 6) {
             ex_props_open(ex_ctx_idx);
             klog("wm: explorer context properties");
+        } else if (item == 7) {
+            ex_new_folder();
+            klog("wm: explorer context new folder");
+        } else {
+            ex_scan();
+            ex_status_set("Actualisé");
+            klog("wm: explorer context refresh");
         }
         ex_ctx = 0;
         return 1;
@@ -2742,7 +2749,7 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     ex_ctx_x = mx - x;
     ex_ctx_y = my - y;
     if (ex_ctx_x + 160 > w) ex_ctx_x = w - 164;
-    if (ex_ctx_y + (22 * 7 + 8) > h) ex_ctx_y = h - (22 * 7 + 12);
+    if (ex_ctx_y + (22 * 9 + 8) > h) ex_ctx_y = h - (22 * 9 + 12);
     if (ex_ctx_x < 0) ex_ctx_x = 0;
     if (ex_ctx_y < 0) ex_ctx_y = 0;
     ex_ctx = 1;

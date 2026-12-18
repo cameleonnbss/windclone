@@ -296,11 +296,24 @@ static void handle_label(const char *lab){
 
 void calcwin_open(void){ active=1; clear_all(); sci=0; hist_open=0; serial_write("calc: ready\n"); }
 int calcwin_active(void){ return active; }
-void calcwin_close(void){ active=0; }
+void calcwin_close(void){ if(!active) return; active=0; serial_write("calc: closed\n"); }
 
 void calcwin_key(int ch){
     if(!active) return;
-    if(ch=='q'||ch=='Q'||ch==3){ active=0; return; }
+    if(ch=='q'||ch=='Q'||ch==17){ calcwin_close(); return; }
+    if(ch=='s'||ch=='S'){
+        sci=!sci;
+        serial_write(sci?"calc: mode scientifique\n":"calc: mode standard\n");
+        return;
+    }
+    if(ch=='h'||ch=='H'){
+        hist_open=!hist_open;
+        serial_write(hist_open?"calc: historique ouvert\n":"calc: historique ferme\n");
+        return;
+    }
+    if(ch=='c'||ch=='C'){ clear_all(); serial_write("calc: cleared\n"); return; }
+    if(ch=='e'||ch=='E'){ handle_label("e"); return; }
+    if(ch=='p'||ch=='P'){ handle_label("pi"); return; }
     if(ch>='0'&&ch<='9'){ char s[2]={ch,0}; handle_label(s); return; }
     if(ch=='.'){ handle_label("."); return; }
     if(ch=='+'||ch=='-'||ch=='*'||ch=='/'){ char s[2]={ch,0}; handle_label(s); return; }
@@ -309,7 +322,7 @@ void calcwin_key(int ch){
     if(ch=='('||ch==')'){ char s[2]={ch,0}; handle_label(s); return; }
     if(ch=='\n'||ch=='='){ handle_label("="); return; }
     if(ch=='\b'){ handle_label("DEL"); return; }
-    if(ch==27){ clear_all(); return; }
+    if(ch==27){ clear_all(); serial_write("calc: cleared\n"); return; }
 }
 
 /* button geometry */
@@ -378,6 +391,8 @@ void calcwin_draw(int x,int y,int w,int h){
     gfx_text_ui(x+14,y+14, sci?"Sci: ON":"Standard", gfx_rgb(0,0,0));
     gfx_fill(x+w-60,y+8,52,22,gfx_rgb(0xE0,0xE0,0xE0));
     gfx_text_ui(x+w-54,y+14,"Hist", gfx_rgb(0,0,0));
+    gfx_text_ui(x+14,y+40,"Clavier : 0-9 . + - * / ^ ( )  Entree =", gfx_rgb(0x88,0x88,0x88));
+    gfx_text_ui(x+14,y+54,"s: scientifique  h: historique  c: effacer  q: fermer", gfx_rgb(0x88,0x88,0x88));
     /* grid */
     int nr=nrows(), nc=ncols();
     for(int r=0;r<nr;r++){

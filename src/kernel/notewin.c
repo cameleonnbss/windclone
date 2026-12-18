@@ -29,7 +29,12 @@ static int vcols = 40;
 static unsigned caret_show_until = 0;
 static int find_match = -1;
 static int esc_state = 0;
-static int esc_mod = 0;
+static int esc_p1 = 0, esc_p2 = 0, esc_semi = 0;
+static uint64_t esc_tick = 0;
+static int sel_anchor = -1;
+static char clip[1024];
+static int clip_len = 0;
+static int page_lines = 18;
 
 /* dialogs */
 enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_CLOSE, DLG_FIND, DLG_REPLACE };
@@ -41,6 +46,7 @@ static char dlg_entry_name[16][64];
 static char dlg_entry_full[16][128];
 static int dlg_entry_dir[16];
 static int dlg_count = 0;
+static int dlg_sel = 0;
 static char find_text[64];
 static int find_len = 0;
 static char repl_text[64];
@@ -49,6 +55,7 @@ static int find_focus = 0; /* 0=find,1=replace */
 
 static void reset_doc(void){
     buf_len=0; buf[0]='\0'; caret=0; scroll=0; dirty=0;
+    sel_anchor=-1; find_match=-1;
 }
 
 static void rebuild_vlines(int w){
@@ -102,17 +109,51 @@ static void ensure_visible(int winh){
     if(scroll<0) scroll=0;
 }
 
+static int sel_start(void){
+    if(sel_anchor<0) return -1;
+    int a=sel_anchor, c=caret;
+    if(a>c){ int t=a; a=c; c=t; }
+    return a;
+}
+static int sel_end(void){
+    if(sel_anchor<0) return -1;
+    int a=sel_anchor, c=caret;
+    if(a>c){ int t=a; a=c; c=t; }
+    return c;
+}
+static int has_sel(void){
+    return sel_anchor>=0 && sel_anchor!=caret;
+}
+static int delete_selection_raw(void){
+    if(!has_sel()) return 0;
+    int s=sel_start(), e=sel_end();
+    int n=e-s;
+    for(int i=e;i<=buf_len;i++) buf[i-n]=buf[i];
+    buf_len-=n; caret=s; sel_anchor=-1; dirty=1;
+    return n;
+}
+static void log_sel(const char *tag){
+    serial_write("notewin: ");
+    serial_write(tag);
+    serial_write(" ");
+    serial_write_dec((uint64_t)caret);
+    serial_write("\n");
+}
+
 static void insert_char(char c){
+    if(has_sel()) delete_selection_raw();
     if(buf_len+1>=BUF_MAX) return;
     for(int i=buf_len;i>caret;i--) buf[i]=buf[i-1];
     buf[caret++]=c; buf_len++; buf[buf_len]='\0'; dirty=1;
 }
 
 static void backspace(void){
+    if(has_sel()){ int n=delete_selection_raw(); serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)n); serial_write("\n"); return; }
     if(caret>0){ caret--; for(int i=caret;i<buf_len;i++) buf[i]=buf[i+1]; buf_len--; buf[buf_len]='\0'; dirty=1; }
 }
 
 static void delete_char(void){
+    if(has_sel()){ int n=delete_selection_raw(); serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)n); serial_write("\n"); return; }
     if(caret<buf_len){ for(int i=caret;i<buf_len;i++) buf[i]=buf[i+1]; buf_len--; buf[buf_len]='\0'; dirty=1; }
 }
 
@@ -158,21 +199,34 @@ static void dlg_join(char *out, int cap, const char *dir, const char *name){
     int n=0;
     for(int i=0; dir[i] && n<cap-1; i++) out[n++]=dir[i];
     if(n>0 && out[n-1]!='/' && out[n-1]!=':' && n<cap-1) out[n++]='/';
-    if(n>0 && out[n-1]==':' && n<cap-1) out[n++]='/'; // "D:" + name -> "D:/name"
+    if(n>0 && out[n-1]==':' && n<cap-1) out[n++]='/';
     for(int i=0; name[i] && n<cap-1; i++) out[n++]=name[i];
     out[n]='\0';
 }
 
+static void dlg_parent(const char *dir, char *out, int cap){
+    if(dir[0]=='\0' || (dir[0]=='/' && dir[1]=='\0')){ out[0]='/'; out[1]='\0'; return; }
+    if(dir[1]==':' && (dir[2]=='\0' || (dir[2]=='/' && dir[3]=='\0'))){ out[0]='/'; out[1]='\0'; return; }
+    int n=0; while(dir[n] && n<cap-1){ out[n]=dir[n]; n++; }
+    out[n]='\0';
+    while(n>1 && out[n-1]=='/') out[--n]='\0';
+    while(n>0 && out[n-1]!='/' && out[n-1]!=':') n--;
+    if(n<=0){ out[0]='/'; out[1]='\0'; return; }
+    if(n==2 && out[1]==':'){ out[2]='\0'; return; }
+    out[n-1]='\0';
+    if(out[0]=='\0'){ out[0]='/'; out[1]='\0'; }
+}
+
 static void dlg_refresh(void){
-    dlg_count=0;
+    dlg_count=0; dlg_sel=0;
     for(int i=0;i<16;i++){ dlg_entry_name[i][0]='\0'; dlg_entry_full[i][0]='\0'; dlg_entry_dir[i]=0; }
     int plen=0; while(dlg_dir[plen]) plen++;
-    /* strip trailing slash, except a root slash */
     while(plen>1 && dlg_dir[plen-1]=='/'){ dlg_dir[--plen]='\0'; }
+    if(dlg_dir[0]=='\0'){ dlg_dir[0]='/'; dlg_dir[1]='\0'; plen=1; }
 
     char letter; const char *rest;
     int fat_fi = -1;
-    if(volume_is_drive_path(dlg_dir, &letter, &rest) && letter != 'C'){
+    if(volume_is_drive_path(dlg_dir, &letter, &rest) && letter != 'C' && letter != 'c'){
         fat_fi = fat_by_letter(letter);
     }
     if(fat_fi >= 0){
@@ -180,49 +234,79 @@ static void dlg_refresh(void){
         while(*rest=='/' || *rest=='\\') rest++;
         while(*rest && rl<159){ rel[rl++]=(*rest=='\\')?'/':*rest; rest++; }
         rel[rl]='\0';
-        /* parent entry */
-        char parent[128];
-        if(rel[0]){
-            int cut=-1; for(int i=0; rel[i]; i++) if(rel[i]=='/') cut=i;
-            parent[0]=letter; parent[1]=':'; parent[2]='\0';
-            if(cut>0){ parent[2]='/'; int o=3; for(int i=0;i<cut && o<126;i++) parent[o++]=rel[i]; parent[o]='\0'; }
-        } else {
-            parent[0]='/'; parent[1]='\0';
-        }
+        char parent[128]; dlg_parent(dlg_dir, parent, sizeof parent);
         dlg_add_entry("..", parent, 1);
         struct fat_entry ents[16];
         int fn = fat_list_dir(fat_fi, rel, ents, 16);
         for(int i=0; i<fn && dlg_count<16; i++){
-            char full[128];
-            int o=0; full[o++]=letter; full[o++]=':';
-            if(rel[0]){ full[o++]='/'; for(int k=0; rel[k] && o<100; k++) full[o++]=rel[k]; }
-            full[o++]='/'; // we place slash before name below
-            /* rebuild cleanly: drive: + /rel + /name */
-            o=2;
+            char full[128]; int o=0;
+            full[o++]=letter; full[o++]=':';
             if(rel[0]){ full[o++]='/'; for(int k=0; rel[k] && o<110; k++) full[o++]=rel[k]; }
             full[o++]='/'; for(int k=0; ents[i].name[k] && o<126; k++) full[o++]=ents[i].name[k];
             full[o]='\0';
             dlg_add_entry(ents[i].name, full, ents[i].is_dir);
         }
     } else {
+        /* VFS directories: root-relative names without a leading slash. */
+        const char *d = dlg_dir;
+        if(d[0]=='/') d++;
+        if(d[0]=='C' || d[0]=='c'){ if(d[1]==':' ){ d+=2; while(*d=='/') d++; } }
         char prefix[160]; int pi=0;
-        for(int i=0;dlg_dir[i]&&pi<158;i++) prefix[pi++]=dlg_dir[i];
-        prefix[pi++]='/'; prefix[pi]='\0';
-        int plenp=pi;
+        while(d[pi] && pi<150){ prefix[pi]=d[pi]; pi++; }
+        if(pi>0){ prefix[pi++]='/'; }
+        prefix[pi]='\0';
+        if(!(dlg_dir[0]=='/' && dlg_dir[1]=='\0')){
+            char par[128]; dlg_parent(dlg_dir, par, sizeof par);
+            dlg_add_entry("..", par, 1);
+        }
         struct wc_dirent de;
         for(uint64_t i=0; vfs_dirent(i,&de)==0 && dlg_count<16; i++){
-            if(de.namelen <= (uint64_t)plenp) continue;
-            int ok=1;
-            for(int j=0;j<plenp;j++) if(de.name[j]!=prefix[j]){ok=0;break;}
-            if(!ok) continue;
-            const char *r = de.name + plenp;
-            int nested=0;
-            for(const char *p=r; *p; p++) if(*p=='/'){nested=1;break;}
-            if(nested) continue;
-            if(*r=='\0') continue;
-            dlg_add_entry(r, de.name, (de.flags & WC_ENTRY_DIR) ? 1 : 0);
+            const char *name=de.name;
+            if(pi==0){
+                const char *slash=name; while(*slash && *slash!='/') slash++;
+                if(*slash=='/') {
+                    char dn[64]; int dl=0;
+                    while(name+dl<slash && dl<63){ dn[dl]=name[dl]; dl++; }
+                    dn[dl]='\0';
+                    int seen=0;
+                    for(int k=0;k<dlg_count;k++) if(strcmp(dlg_entry_name[k],dn)==0) seen=1;
+                    if(!seen && dl>0){
+                        char full[128]; full[0]='/'; int o=1;
+                        for(int k=0;k<dl && o<127;k++) full[o++]=dn[k];
+                        full[o]='\0';
+                        dlg_add_entry(dn, full, 1);
+                    }
+                }
+            } else {
+                int ok=1;
+                for(int j=0;j<pi;j++) if(name[j]!=prefix[j]){ ok=0; break; }
+                if(!ok) continue;
+                const char *r=name+pi;
+                if(*r=='\0') continue;
+                const char *slash=r; while(*slash && *slash!='/') slash++;
+                if(*slash=='/'){
+                    char dn[64]; int dl=0;
+                    while(r+dl<slash && dl<63){ dn[dl]=r[dl]; dl++; }
+                    dn[dl]='\0';
+                    int seen=0;
+                    for(int k=0;k<dlg_count;k++) if(strcmp(dlg_entry_name[k],dn)==0) seen=1;
+                    if(!seen && dl>0){
+                        char full[128]; int o=0; full[o++]='/';
+                        for(int k=0;k<pi && o<120;k++) full[o++]=prefix[k];
+                        for(int k=0;k<dl && o<127;k++) full[o++]=dn[k];
+                        full[o]='\0';
+                        dlg_add_entry(dn, full, 1);
+                    }
+                } else {
+                    char full[128]; int o=0; full[o++]='/';
+                    for(int k=0;k<pi && o<120;k++) full[o++]=prefix[k];
+                    for(int k=0; r[k] && o<127;k++) full[o++]=r[k];
+                    full[o]='\0';
+                    int isdir = (vfs_isdir(full)==1) || ((de.flags & WC_ENTRY_DIR)!=0);
+                    dlg_add_entry(r, full, isdir);
+                }
+            }
         }
-        if(dlg_dir[0]=='\0' || (dlg_dir[0]=='/' && dlg_dir[1]=='\0')) dlg_count=0;
     }
 
     /* Mounted drives/volumes are always reachable from the dialog. */
@@ -238,6 +322,31 @@ static void dlg_refresh(void){
         char full[8]; full[0]=v.letter; full[1]=':'; full[2]=(v.kind==0)?'/':'\0'; full[3]='\0';
         dlg_add_entry(name, full, 1);
     }
+}
+
+static void log_dlg_dir(void){
+    serial_write("wm: notewin dialog ");
+    serial_write(dlg_dir);
+    serial_write(" ");
+    serial_write_dec((uint64_t)dlg_count);
+    serial_write(" entries\n");
+}
+
+static void dlg_goto(const char *dir){
+    int i=0;
+    if(dir[0]=='C' || dir[0]=='c'){ if(dir[1]==':'){ if(dir[2]=='\0' || dir[2]=='/'){ dlg_dir[0]='/'; dlg_dir[1]='\0'; i=1; } } }
+    if(!i){ i=0; while(dir[i] && i<127){ dlg_dir[i]=dir[i]; i++; } dlg_dir[i]='\0'; }
+    dlg_path[0]='\0'; dlg_len=0;
+    dlg_refresh();
+    log_dlg_dir();
+}
+
+static void open_dialog(int kind,const char *dir){
+    dlg=kind; dlg_path[0]='\0'; dlg_len=0;
+    dlg_dir[0]='/'; dlg_dir[1]='\0';
+    if(dir && dir[0]){ int i=0; while(dir[i] && i<127){ dlg_dir[i]=dir[i]; i++; } dlg_dir[i]='\0'; }
+    dlg_refresh();
+    log_dlg_dir();
 }
 
 static void do_new(void){ reset_doc(); has_file=0; filename[0]='\0'; }
@@ -300,7 +409,7 @@ void notewin_open(const char *path){
 }
 
 int notewin_active(void){ return active; }
-void notewin_close(void){ active=0; }
+void notewin_close(void){ if(!active) return; active=0; dlg=DLG_NONE; sel_anchor=-1; }
 int notewin_request_close(void){ if(dirty){ dlg=DLG_CLOSE; return 1; } active=0; return 0; }
 
 /* find */
@@ -355,62 +464,214 @@ static void do_replace_all(void){
     caret=0;
 }
 
-void notewin_key(int ch){
-    if(!active) return;
-    caret_show_until = (unsigned)timer_ticks() + 500;
-    /* escape sequences for arrows/home/end */
-    if(esc_state==1){
-        if(ch=='['){ esc_state=2; esc_mod=0; return; }
+static void esc_timeout_check(void){
+    if(esc_state==1 && timer_ticks()-esc_tick > 40){
         esc_state=0;
-        if(ch==27){ if(dlg==DLG_NONE){ } return; }
-    } else if(esc_state==2){
-        if(ch>='0'&&ch<='9'){ esc_mod=esc_mod*10+(ch-'0'); return; }
-        if(ch==';'){ return; }
-        esc_state=0;
-        if(ch=='A') move_up();
-        else if(ch=='B') move_down();
-        else if(ch=='C') move_right();
-        else if(ch=='D') move_left();
-        else if(ch=='H') move_home();
-        else if(ch=='F') move_end();
+        if(dlg!=DLG_NONE) dlg=DLG_NONE;
+        else if(has_sel()){ sel_anchor=-1; serial_write("notewin: selection cleared\n"); }
+    }
+}
+
+
+static int dialog_is_dir(const char *path){
+    if(vfs_isdir(path)==1) return 1;
+    const char *p=path;
+    if(p[0]=='/') p++;
+    if(p[0]=='\0') return 1;
+    char pre[128]; int n=0;
+    while(p[n] && n<120){ pre[n]=p[n]; n++; }
+    pre[n++]='/'; pre[n]='\0';
+    struct wc_dirent de;
+    for(uint64_t i=0; vfs_dirent(i,&de)==0; i++){
+        if(de.namelen>(uint64_t)n && strncmp(de.name,pre,(size_t)n)==0) return 1;
+    }
+    return 0;
+}
+
+static void dlg_accept(void){
+    if(dlg_path[0]=='\0'){
+        if(dlg_sel>=0 && dlg_sel<dlg_count){
+            if(dlg_entry_dir[dlg_sel]){ dlg_goto(dlg_entry_full[dlg_sel]); return; }
+            int j=0; while(dlg_entry_full[dlg_sel][j] && j<127){ dlg_path[j]=dlg_entry_full[dlg_sel][j]; j++; }
+            dlg_path[j]='\0'; dlg_len=j;
+        }
+    }
+    if(dlg_path[0]=='\0') return;
+    char target[128];
+    int absolute = (dlg_path[0]=='/' || dlg_path[0]=='\\' || dlg_path[1]==':');
+    if(absolute){ int i=0; while(dlg_path[i] && i<127){ target[i]=dlg_path[i]; i++; } target[i]='\0'; }
+    else dlg_join(target, (int)sizeof target, dlg_dir, dlg_path);
+    if((target[0]=='C' || target[0]=='c') && target[1]==':' &&
+       (target[2]=='\0' || (target[2]=='/' && target[3]=='\0'))){
+        dlg_goto("/"); return;
+    }
+    if(dialog_is_dir(target)){
+        dlg_goto(target); return;
+    }
+    serial_write("wm: notewin dialog accept ");
+    serial_write(target);
+    serial_write("\n");
+    if(dlg==DLG_OPEN) do_open_path(target);
+    else { set_filename(target); do_save(); }
+    dlg=DLG_NONE;
+}
+
+static void dlg_select_row(int row){
+    if(row<0 || row>=dlg_count) return;
+    dlg_sel=row;
+    if(dlg_entry_dir[row]){ dlg_path[0]='\0'; dlg_len=0; }
+    else {
+        int j=0; while(dlg_entry_full[row][j] && j<127){ dlg_path[j]=dlg_entry_full[row][j]; j++; }
+        dlg_path[j]='\0'; dlg_len=j;
+    }
+}
+
+static void do_copy(void){
+    if(!has_sel()){
+        serial_write("notewin: copied 0\n");
         return;
     }
-    if(ch==27){ esc_state=1; return; }
+    int s=sel_start(), e=sel_end();
+    int n=e-s; if(n>1024) n=1024;
+    for(int i=0;i<n;i++) clip[i]=buf[s+i];
+    clip_len=n;
+    serial_write("notewin: copied ");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
+}
+static void do_cut(void){
+    if(!has_sel()){ serial_write("notewin: cut 0\n"); return; }
+    do_copy();
+    int n=delete_selection_raw();
+    serial_write("notewin: cut ");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
+}
+static void do_paste(void){
+    if(clip_len<=0){ serial_write("notewin: pasted 0\n"); return; }
+    if(has_sel()) delete_selection_raw();
+    int n=clip_len;
+    if(buf_len+n>=BUF_MAX) n=BUF_MAX-1-buf_len;
+    if(n<=0) return;
+    for(int i=buf_len;i>=caret;i--) buf[i+n]=buf[i];
+    for(int i=0;i<n;i++) buf[caret+i]=clip[i];
+    buf_len+=n; caret+=n; buf[buf_len]='\0'; dirty=1;
+    serial_write("notewin: pasted ");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
+}
+
+static void log_selection_state(void){
+    if(has_sel()){
+        serial_write("notewin: selection ");
+        serial_write_dec((uint64_t)sel_start());
+        serial_write("-");
+        serial_write_dec((uint64_t)sel_end());
+        serial_write("\n");
+    } else {
+        serial_write("notewin: selection none\n");
+    }
+}
+
+static void nav_key(int which,int shift){
+    if(shift){ if(sel_anchor<0) sel_anchor=caret; }
+    else sel_anchor=-1;
+    if(which==0) move_up();
+    else if(which==1) move_down();
+    else if(which==2) move_left();
+    else if(which==3) move_right();
+    else if(which==4) move_home();
+    else if(which==5) move_end();
+    if(shift) log_selection_state();
+    else { log_sel("caret"); }
+}
+
+static void page_move(int dir){
+    if(vcount==0) rebuild_vlines(600);
+    int idx=0;
+    for(int k=0;k<vcount;k++) if(vstart[k]<=caret && caret<=vstart[k]+vlen[k]) idx=k;
+    int t=idx+dir*page_lines;
+    if(t<0) t=0;
+    if(t>=vcount) t=vcount-1;
+    int col=caret-vstart[idx];
+    if(col>vlen[t]) col=vlen[t];
+    caret=vstart[t]+col;
+    if(caret>buf_len) caret=buf_len;
+    sel_anchor=-1;
+    log_sel("caret");
+}
+
+void notewin_key(int ch){
+    if(!active) return;
+    esc_timeout_check();
+    caret_show_until = (unsigned)timer_ticks() + 500;
+    /* escape sequences: arrows, Home/End, Delete, PageUp/PageDown */
+    if(esc_state==1){
+        if(ch=='['){ esc_state=2; esc_p1=0; esc_p2=0; esc_semi=0; return; }
+        esc_state=0;
+        if(ch==27){
+            if(dlg!=DLG_NONE){ dlg=DLG_NONE; return; }
+            if(has_sel()){ sel_anchor=-1; serial_write("notewin: selection cleared\n"); }
+            return;
+        }
+    } else if(esc_state==2){
+        if(ch>='0'&&ch<='9'){
+            if(esc_semi) esc_p2=esc_p2*10+(ch-'0');
+            else esc_p1=esc_p1*10+(ch-'0');
+            return;
+        }
+        if(ch==';'){ esc_semi=1; esc_p2=0; return; }
+        esc_state=0;
+        int shift = esc_semi && esc_p2>0 && (((esc_p2-1)&1)!=0);
+        if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
+            if(ch=='A'){ if(dlg_sel>0) dlg_select_row(dlg_sel-1); }
+            else if(ch=='B'){ if(dlg_sel<dlg_count-1) dlg_select_row(dlg_sel+1); }
+            else if(ch=='H'){ if(dlg_count>0) dlg_select_row(0); }
+            else if(ch=='F'){ if(dlg_count>0) dlg_select_row(dlg_count-1); }
+            return;
+        }
+        if(ch=='A') nav_key(0,shift);
+        else if(ch=='B') nav_key(1,shift);
+        else if(ch=='C') nav_key(3,shift);
+        else if(ch=='D') nav_key(2,shift);
+        else if(ch=='H') nav_key(4,shift);
+        else if(ch=='F') nav_key(5,shift);
+        else if(ch=='~'){
+            int code=esc_p1;
+            if(code==3){ delete_char(); }
+            else if(code==5){ page_move(-1); }
+            else if(code==6){ page_move(1); }
+            else if(code==1||code==7) nav_key(4,shift);
+            else if(code==4||code==8) nav_key(5,shift);
+        }
+        return;
+    }
+    if(ch==27){ esc_state=1; esc_tick=timer_ticks(); return; }
+
     if(dlg==DLG_CLOSE){
-        if(ch=='y'||ch=='Y'||ch=='\n'){ /* save */ if(has_file) do_save(); dlg=DLG_NONE; notewin_close(); return; }
+        if(ch=='y'||ch=='Y'||ch=='\n'){ if(has_file) do_save(); dlg=DLG_NONE; notewin_close(); return; }
         if(ch=='n'||ch=='N'){ dlg=DLG_NONE; notewin_close(); return; }
         if(ch==27){ dlg=DLG_NONE; return; }
         return;
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
         if(ch==27){ dlg=DLG_NONE; return; }
-        if(ch=='\n' || (ch==19 && dlg==DLG_SAVEAS)){
-            if(dlg_path[0]=='\0'){ if(ch==19) return; dlg=DLG_NONE; return; }
-            char target[128];
-            int absolute = (dlg_path[0]=='/' || dlg_path[0]=='\\' || dlg_path[1]==':');
-            if(absolute){ int i=0; while(dlg_path[i] && i<127){ target[i]=dlg_path[i]; i++; } target[i]='\0'; }
-            else dlg_join(target, (int)sizeof target, dlg_dir, dlg_path);
-            if((target[0]=='C' || target[0]=='c') && target[1]==':'){
-                dlg_dir[0]='/'; dlg_dir[1]='\0'; dlg_path[0]='\0'; dlg_len=0; dlg_refresh(); return;
-            }
-            if(vfs_isdir(target)==1){
-                int i=0; while(target[i] && i<127){ dlg_dir[i]=target[i]; i++; } dlg_dir[i]='\0';
-                dlg_path[0]='\0'; dlg_len=0; dlg_refresh(); return;
-            }
-            if(dlg==DLG_OPEN) do_open_path(target);
-            else { set_filename(target); do_save(); }
-            dlg=DLG_NONE;
+        if(ch=='\n' || (ch==19 && dlg==DLG_SAVEAS)){ dlg_accept(); return; }
+        if(ch=='\b'){
+            if(dlg_len>0){ dlg_len--; dlg_path[dlg_len]='\0'; }
+            else { char par[128]; dlg_parent(dlg_dir, par, sizeof par); dlg_goto(par); }
             return;
         }
-        if(ch=='\b'){ if(dlg_len>0){dlg_len--;dlg_path[dlg_len]='\0';} return; }
-        if(ch>=32&&ch<127 && dlg_len<127){ dlg_path[dlg_len++]=ch; dlg_path[dlg_len]='\0'; }
+        if(ch>=32 && ch<127 && dlg_len<127){
+            dlg_path[dlg_len++]=(char)ch;
+            dlg_path[dlg_len]='\0';
+        }
         return;
     }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
         if(ch==27){ dlg=DLG_NONE; return; }
         if(ch=='\n'){ if(dlg==DLG_FIND) do_find(); else do_replace_one(); dlg=DLG_NONE; return; }
         if((ch=='a'||ch=='A') && dlg==DLG_REPLACE){ do_replace_all(); dlg=DLG_NONE; return; }
-        /* simple: route to find field */
         if(find_focus==0){
             if(ch=='\b'){ if(find_len>0){find_len--;find_text[find_len]='\0';} }
             else if(ch>=32&&ch<127 && find_len<63){ find_text[find_len++]=ch; find_text[find_len]='\0'; }
@@ -421,19 +682,45 @@ void notewin_key(int ch){
         if(ch=='\t') find_focus = find_focus?0:1;
         return;
     }
-    /* Ctrl shortcuts */
-    if(ch==1){ /* Ctrl+A */ caret=0; /* select all not impl; move to start */ return; }
+    /* Ctrl shortcuts (keyboard driver sends 1..26) */
+    if(ch==1){ /* Ctrl+A select all */
+        if(buf_len>0){ sel_anchor=0; caret=buf_len; }
+        else sel_anchor=-1;
+        serial_write("notewin: selected all ");
+        serial_write_dec((uint64_t)buf_len);
+        serial_write("\n");
+        return;
+    }
+    if(ch==3){ /* Ctrl+C copy */
+        do_copy(); return;
+    }
+    if(ch==24){ /* Ctrl+X cut */
+        do_cut(); return;
+    }
+    if(ch==22){ /* Ctrl+V paste */
+        do_paste(); return;
+    }
     if(ch==14){ /* Ctrl+N new */ do_new(); return; }
-    if(ch==15){ /* Ctrl+O open */ dlg=DLG_OPEN; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); return; }
-    if(ch==19){ /* Ctrl+S save */ if(!has_file){ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; } else do_save(); return; }
-    if(ch==25){ /* Ctrl+Y save as */ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0;
-        if (has_file) { int k=0; while(filename[k] && k<127){ dlg_path[k]=filename[k]; k++; } dlg_path[k]='\0'; dlg_len=k; }
-        dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); return; }
+    if(ch==15){ /* Ctrl+O open */ open_dialog(DLG_OPEN,"/"); return; }
+    if(ch==19){ /* Ctrl+S save */
+        if(!has_file){ open_dialog(DLG_SAVEAS,"/tmp"); }
+        else do_save();
+        return;
+    }
+    if(ch==25){ /* Ctrl+Y save as */
+        char prevfile[128]; int pl=0;
+        if(has_file){ while(filename[pl] && pl<127){ prevfile[pl]=filename[pl]; pl++; } }
+        prevfile[pl]='\0';
+        open_dialog(DLG_SAVEAS,"/tmp");
+        if(has_file && pl>0){
+            int k=0; while(prevfile[k] && k<127){ dlg_path[k]=prevfile[k]; k++; }
+            dlg_path[k]='\0'; dlg_len=k;
+        }
+        return;
+    }
     if(ch==6){ /* Ctrl+F find */ dlg=DLG_FIND; find_focus=0; return; }
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; return; }
     if(ch==17){ /* Ctrl+Q quit */ if(dirty) dlg=DLG_CLOSE; else notewin_close(); return; }
-    /* arrows via escape handled in desktop? We receive raw ch; desktop routes raw keys. 
-       We'll handle common: 1=home? Already. Use direct chars for arrows not available; skip. */
     if(ch=='\b'){ backspace(); return; }
     if(ch==127){ delete_char(); return; }
     if(ch=='\n'){ insert_char('\n'); return; }
@@ -455,8 +742,8 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
             int lw = gfx_text_ui_width(labels[i])+12;
             if(mx>=x && mx<x+lw){ 
                 if(i==0) do_new();
-                else if(i==1){ dlg=DLG_OPEN; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); }
-                else if(i==2){ if(!has_file){ dlg=DLG_SAVEAS; dlg_path[0]='\0'; dlg_len=0; dlg_dir[0]='/'; dlg_dir[1]='t'; dlg_dir[2]='m'; dlg_dir[3]='p'; dlg_dir[4]='\0'; dlg_refresh(); } else do_save(); }
+                else if(i==1){ open_dialog(DLG_OPEN,"/"); }
+                else if(i==2){ if(!has_file){ open_dialog(DLG_SAVEAS,"/tmp"); } else do_save(); }
                 else if(i==3){ dlg=DLG_FIND; find_focus=0; }
                 else if(i==4){ dlg=DLG_REPLACE; find_focus=0; }
                 else if(i==5){ wrap=!wrap; }
@@ -467,22 +754,27 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         }
         return;
     }
-    /* dialog list clicks */
+    /* dialog buttons and list clicks */
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
-        int dx=wx+10, dy=wy+30, dw=ww-20;
-        int ly=dy+56;
-        for(int i=0;i<dlg_count;i++){
+        int dx=wx+10, dy=wy+30, dw=ww-20, dh=wh-40;
+        if(mx>=dx+8 && mx<dx+8+84 && my>=dy+52 && my<dy+52+22){
+            char par[128]; dlg_parent(dlg_dir, par, sizeof par); dlg_goto(par);
+            return;
+        }
+        int by=dy+dh-28;
+        int okx=dx+dw-176, cx=dx+dw-88;
+        if(mx>=okx && mx<okx+82 && my>=by && my<by+22){ dlg_accept(); return; }
+        if(mx>=cx && mx<cx+82 && my>=by && my<by+22){ dlg=DLG_NONE; return; }
+        int ly=dy+80;
+        int maxrows=(dh-80-34)/14; if(maxrows<1) maxrows=1;
+        for(int i=0;i<dlg_count && i<maxrows;i++){
             int ry=ly+i*14;
             if(mx>=dx+8 && mx<dx+dw-8 && my>=ry && my<ry+14){
-                /* build full path */
-                int j=0; while(dlg_entry_full[i][j]&&j<127){dlg_path[j]=dlg_entry_full[i][j];j++;} dlg_path[j]='\0'; dlg_len=j;
+                dlg_select_row(i);
                 if(dlg_entry_dir[i]){
-                    /* enter folder or drive/volume */
-                    const char *t = dlg_entry_full[i];
-                    if((t[0]=='C' || t[0]=='c') && t[1]==':'){ dlg_dir[0]='/'; dlg_dir[1]='\0'; }
-                    else { int _k=0; while(t[_k] && _k<127){ dlg_dir[_k]=t[_k]; _k++; } dlg_dir[_k]='\0'; }
-                    dlg_path[0]='\0'; dlg_len=0;
-                    dlg_refresh();
+                    if((dlg_entry_full[i][0]=='C' || dlg_entry_full[i][0]=='c') && dlg_entry_full[i][1]==':'){
+                        dlg_goto("/");
+                    } else dlg_goto(dlg_entry_full[i]);
                 }
                 return;
             }
@@ -509,11 +801,13 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     }
     caret = vstart[clicked_vline] + col;
     if(caret > buf_len) caret = buf_len;
+    sel_anchor = -1;
     caret_show_until = (unsigned)timer_ticks() + 500;
 }
 
 void notewin_draw(int x,int y,int w,int h){
     if(!active) return;
+    esc_timeout_check();
     gfx_fill(x,y,w,h,gfx_rgb(0xF5,0xF5,0xF5));
     /* title bar handled by window manager; draw menu bar */
     int by=y+2;
@@ -537,6 +831,8 @@ void notewin_draw(int x,int y,int w,int h){
     int yy=ty+2;
     int drawn=0;
     int show_caret = (timer_ticks() < caret_show_until) || ((timer_ticks()/40)%2==0);
+    int sel_s = sel_start(), sel_e = sel_end();
+    int has_s = sel_anchor>=0 && sel_anchor!=caret;
     for(int vi=scroll; vi<vcount && drawn<lines_per_page; vi++){
         int start=vstart[vi];
         int len=vlen[vi];
@@ -546,9 +842,11 @@ void notewin_draw(int x,int y,int w,int h){
             char c=buf[idx];
             /* highlight find match */
             int ismatch = (find_match>=0 && idx>=find_match && idx<find_match+find_len);
+            int insel = has_s && idx>=sel_s && idx<sel_e;
             char s[2]={c>=32?c:' ',0};
             int cw = gfx_text_ui_width(s);
-            if(ismatch){ gfx_fill(xx,yy,cw,line_h,gfx_rgb(0xFF,0xEB,0x3B)); }
+            if(insel){ gfx_fill(xx,yy,cw,line_h,gfx_rgb(0x99,0xC8,0xF0)); }
+            else if(ismatch){ gfx_fill(xx,yy,cw,line_h,gfx_rgb(0xFF,0xEB,0x3B)); }
             if(c>=32) gfx_text_ui(xx,yy,s,gfx_rgb(0,0,0));
             xx+=cw;
         }
@@ -578,25 +876,43 @@ void notewin_draw(int x,int y,int w,int h){
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
         int dx=x+10, dy=y+30, dw=w-20, dh=h-40;
-        gfx_fill(dx,dy,dw,dh,gfx_rgb(0xEE,0xEE,0xEE));
-        gfx_frame(dx,dy,dw,dh,gfx_rgb(0,0,0));
+        gfx_fill(dx,dy,dw,dh,gfx_rgb(0xF5,0xF5,0xF5));
+        gfx_frame(dx,dy,dw,dh,gfx_rgb(0x40,0x40,0x40));
         gfx_text_ui(dx+8,dy+8, dlg==DLG_OPEN?"Ouvrir":"Enregistrer sous", gfx_rgb(0,0,0));
-        gfx_text_ui(dx+120,dy+8,dlg_dir,gfx_rgb(0x55,0x55,0x55));
+        gfx_text_ui(dx+150,dy+8,dlg_dir,gfx_rgb(0x00,0x60,0xC0));
         /* path field */
-        gfx_fill(dx+8,dy+30,dw-16,20,gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(dx+8,dy+30,dw-16,20,gfx_rgb(0,0,0));
-        gfx_text_ui(dx+12,dy+32,dlg_path,gfx_rgb(0,0,0));
+        gfx_fill(dx+8,dy+28,dw-16,20,gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(dx+8,dy+28,dw-16,20,gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(dx+12,dy+31,dlg_path,gfx_rgb(0,0,0));
+        gfx_fill(dx+12+gfx_text_ui_width(dlg_path),dy+30,1,16,gfx_rgb(0,0,0));
+        /* Remonter button */
+        gfx_fill(dx+8,dy+52,84,22,gfx_rgb(0xEA,0xEA,0xEA));
+        gfx_frame(dx+8,dy+52,84,22,gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(dx+16,dy+57,"^ Remonter",gfx_rgb(0,0,0));
+        gfx_text_ui(dx+100,dy+57,"Dossiers et fichiers :",gfx_rgb(0x66,0x66,0x66));
         /* file list */
-        int ly=dy+56;
-        for(int i=0;i<dlg_count && i<12;i++){
+        int ly=dy+80;
+        int maxrows=(dh-80-34)/14; if(maxrows<1) maxrows=1;
+        gfx_fill(dx+6,ly-2,dw-12,maxrows*14+4,gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(dx+6,ly-2,dw-12,maxrows*14+4,gfx_rgb(0xC0,0xC0,0xC0));
+        for(int i=0;i<dlg_count && i<maxrows;i++){
+            int ry=ly+i*14;
+            if(i==dlg_sel) gfx_fill(dx+8,ry-1,dw-16,14,gfx_rgb(0xCC,0xE4,0xF7));
             char label[80]; int li=0;
             if(dlg_entry_dir[i]){ label[li++]='['; }
-            for(int k=0;dlg_entry_name[i][k]&&li<78;k++) label[li++]=dlg_entry_name[i][k];
+            for(int k=0;dlg_entry_name[i][k]&&li<76;k++) label[li++]=dlg_entry_name[i][k];
             if(dlg_entry_dir[i]){ label[li++]=']'; }
             label[li]='\0';
-            gfx_text_ui(dx+8,ly+i*14,label,gfx_rgb(0,0,0));
+            gfx_text_ui(dx+12,ry,label,gfx_rgb(0,0,0));
         }
-        gfx_text_ui(dx+8,dy+dh-20,"Entree: valider  Esc: annuler",gfx_rgb(0,0,0));
+        if(dlg_count==0) gfx_text_ui(dx+12,ly,"(dossier vide)",gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(dx+8,dy+dh-20,"Entree: valider  Fleches: choisir  Retour arriere: parent  Esc: annuler",gfx_rgb(0x66,0x66,0x66));
+        int by=dy+dh-28;
+        int okx=dx+dw-176, cx=dx+dw-88;
+        gfx_fill(okx,by,82,22,gfx_rgb(0x00,0x78,0xD4));
+        gfx_text_ui(okx+12,by+5,dlg==DLG_OPEN?"Ouvrir":"Enregistrer",gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_fill(cx,by,82,22,gfx_rgb(0xEA,0xEA,0xEA)); gfx_frame(cx,by,82,22,gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(cx+16,by+5,"Annuler",gfx_rgb(0,0,0));
     }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
         int dx=x+10, dy=y+30, dw=w-20, dh=120;

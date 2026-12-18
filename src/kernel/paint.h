@@ -1,12 +1,13 @@
-/* WindClone — Paint: full-screen drawing canvas. */
+/* WindClone — Paint: windowed drawing canvas. */
 #ifndef PAINT_H
 #define PAINT_H
 
 void paint_open(void);
 int  paint_active(void);
+int  paint_capturing(void);
 void paint_close(void);
 void paint_key(int ch);
-void paint_frame(int mx, int my, int left);
-void paint_draw(int W, int H);
+int  paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh);
+void paint_draw(int x, int y, int w, int h);
 
 #endif
