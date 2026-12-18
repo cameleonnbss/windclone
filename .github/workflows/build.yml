@@ -67,7 +67,7 @@ jobs:
 
       - name: Capture screenshots
         if: always()
-        timeout-minutes: 20
+        timeout-minutes: 35
         run: |
           python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -5 || true
           python3 tools/qemu-desktop.py windclone.iso youtubeshot > /tmp/shot-youtube.log 2>&1 || true
