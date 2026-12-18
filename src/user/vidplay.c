@@ -28,7 +28,7 @@
 #include "h264bsd_all.c"
 
 #define VIDEO_FILE_MAX  524288
-#define VIDEO_PATH_MAX  160
+#define VIDEO_PATH_MAX  2048
 #define NET_FETCHED     "/net/fetched"
 #define DEFAULT_URL     "http://10.0.2.2:8080/demo.mp4"
 #define RASTER_ESC      0x1E
@@ -234,27 +234,40 @@ static int wait_net_idle(void)
 
 static int fetch_video(const char *u)
 {
-    if (wait_net_idle() != 0)
-        return -1;
-    long r = wc_fetch(u, is_https_url(u) ? 1 : 0);
-    if (r < 0)
-        return (int)r;
-    if (wait_net_idle() != 0)
-        return -1;
-    long fd = wc_open(NET_FETCHED);
-    if (fd < 0)
-        return -1;
-    flen = 0;
-    while (flen < VIDEO_FILE_MAX) {
-        unsigned long want = VIDEO_FILE_MAX - flen;
-        if (want > 4000) want = 4000;
-        long got = wc_read(fd, file + flen, want);
-        if (got < 0) { wc_close(fd); return -1; }
-        if (got == 0) break;
-        flen += (unsigned long)got;
+    const char *cur = u;
+    for (int redir = 0; redir < 5; redir++) {
+        if (wait_net_idle() != 0)
+            return -1;
+        long r = wc_fetch(cur, is_https_url(cur) ? 1 : 0);
+        if (r < 0)
+            return (int)r;
+        if (wait_net_idle() != 0)
+            return -1;
+        long fd = wc_open(NET_FETCHED);
+        if (fd < 0)
+            return -1;
+        flen = 0;
+        while (flen < VIDEO_FILE_MAX) {
+            unsigned long want = VIDEO_FILE_MAX - flen;
+            if (want > 4000) want = 4000;
+            long got = wc_read(fd, file + flen, want);
+            if (got < 0) { wc_close(fd); return -1; }
+            if (got == 0) break;
+            flen += (unsigned long)got;
+        }
+        wc_close(fd);
+        /* check for redirect: if file starts with http, it's a redirect URL */
+        if (flen > 4 && (file[0] == 'h' && file[1] == 't' && file[2] == 't' && file[3] == 'p')) {
+            /* null-terminate */
+            if (flen < VIDEO_FILE_MAX) file[flen] = '\0';
+            else file[VIDEO_FILE_MAX - 1] = '\0';
+            cur = (const char *)file;
+            flen = 0;
+            continue;
+        }
+        return 0;
     }
-    wc_close(fd);
-    return 0;
+    return -1;
 }
 
 static int load_local(const char *path)
@@ -443,8 +456,8 @@ static void mp4_parse_stbl(const unsigned char *base, unsigned long p,
                     uint32_t bsz = (uint32_t)be32(base + av);
                     if (bsz >= 8 && av + bsz <= pay + plen && fourcc_is((uint32_t)be32(base + av + 4), "avcC") && bsz >= 12) {
                         h264_nal_len = (base[av + 12] & 3) + 1;
-                        /* Extract SPS/PPS from avcC for h264bsd */
                         unsigned long avcc = av + 8;
+                        /* Extract SPS/PPS from avcC for h264bsd */
                         unsigned long avcc_end = av + bsz;
                         /* skip 6 bytes: version, profile, compat, level, nal_len, num_sps */
                         unsigned long p = avcc + 6;

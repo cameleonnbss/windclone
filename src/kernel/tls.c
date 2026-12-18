@@ -98,7 +98,7 @@ static uint8_t  app[APP_MAX];
 static int      app_len;
 static int      settled;
 
-static char     url[128];
+static char     url[2048];
 static char     dest[64];
 static char     host[64];
 static char     post_body[2048];

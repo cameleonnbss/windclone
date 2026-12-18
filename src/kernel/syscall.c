@@ -53,7 +53,7 @@ extern void syscall_stub(void);
  * as long as a name may be. Both caps exist so the address check below can
  * stay a short loop instead of a scan of the whole requested range. */
 #define USER_BUF_MAX  4096ULL
-#define USER_PATH_MAX 128
+#define USER_PATH_MAX 2048
 
 /* Shared clipboard (kernel-owned, survives process exit). */
 static char clip_buf[4096];

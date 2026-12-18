@@ -49,7 +49,7 @@ enum { NET_OFF, NET_ARP, NET_PING, NET_DHCP, NET_DHCP_REQ, NET_HTTP, NET_TLS, NE
 static int      req_busy;
 static int      req_pending;
 static int      req_secure;
-static char     req_url[128];
+static char     req_url[2048];
 static char     req_dest[64];
 static char     req_host[64];
 static int      req_port;
@@ -538,7 +538,7 @@ static void parse_target(const char *in, int *secure)
             copy_req(req_url, (int)sizeof req_url, p);
             if (req_url[0] != '/') {
                 /* prepend slash */
-                char tmp[64];
+                char tmp[2048];
                 tmp[0] = '/';
                 copy_req(tmp + 1, (int)sizeof tmp - 1, req_url);
                 copy_req(req_url, (int)sizeof req_url, tmp);

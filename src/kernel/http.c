@@ -34,7 +34,7 @@
 #define RESP_MAX      524288    /* the whole response, headers and body         */
 #define FETCH_NAME    "net/fetched"
 #define SETTLE_LIMIT  16u       /* idle visits before we call a response done   */
-#define URL_MAX       128
+#define URL_MAX       2048
 #define NAME_MAX      64
 
 enum { H_IDLE, H_REQ, H_DONE, H_FAILED };
@@ -300,6 +300,43 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         blen = dechunked_len;
     }
 
+    /* Follow redirect: if 301/302, store the Location header value instead of body */
+    int status = http_status(r, n);
+    if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && body > 0) {
+        /* find Location header */
+        static const char key[] = "location:";
+        int loc_start = -1, loc_end = -1;
+        for (int i = 0; i + 9 < body; i++) {
+            int k = 0;
+            while (k < 9) {
+                uint8_t c = r[i + k];
+                if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
+                if (c != (uint8_t)key[k]) break;
+                k++;
+            }
+            if (k == 9) {
+                int j = i + 9;
+                while (j < body && (r[j] == ' ' || r[j] == '\t')) j++;
+                loc_start = j;
+                while (j < body && r[j] != '\r' && r[j] != '\n') j++;
+                loc_end = j;
+                break;
+            }
+        }
+        if (loc_start >= 0 && loc_end > loc_start) {
+            int llen = loc_end - loc_start;
+            if (llen > 0 && llen < (int)sizeof(dechunked)) {
+                for (int i = 0; i < llen; i++) dechunked[i] = r[loc_start + i];
+                dechunked[llen] = '\0';
+                blen = llen;
+                dechunked_len = llen;
+                serial_write(secure ? "https: redirect to " : "http: redirect to ");
+                serial_write((const char *)dechunked);
+                serial_write("\n");
+            }
+        }
+    }
+
     int idx = tmpfs_lookup(name);
     if (idx < 0)
         idx = tmpfs_create(name);
@@ -308,7 +345,7 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         return;
     }
     tmpfs_truncate(idx);
-    const uint8_t *write_ptr = (http_is_chunked(r, body) && dechunked_len > 0) ? dechunked : (r + body);
+    const uint8_t *write_ptr = (dechunked_len > 0) ? dechunked : (r + body);
     int64_t wrote = tmpfs_write(idx, 0, write_ptr, (uint64_t)blen);
 
     serial_write(secure ? "https: stored " : "http: stored ");

@@ -45,7 +45,7 @@
  * buffers SHELL_COLS-1 characters anyway, so this is the practical ceiling, not
  * an unbounded one. */
 #define USER_ARG_MAX     16
-#define USER_ARGV_BYTES  224
+#define USER_ARGV_BYTES  2048
 
 /* Returns 0 when the program ran to exit(), negative on a load failure.
  * `exit_code` receives what the program passed to exit().

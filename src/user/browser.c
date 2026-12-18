@@ -2633,9 +2633,9 @@ static int fetch_url(const char *input, int kind)
                                     l++;
                                     unsigned start = l;
                                     while (l < rn && page[l] != '"') l++;
-                                    if (l - start > 20 && l - start < BR_URL_MAX - 1) {
+                                    if (l - start > 20 && l - start < YT_URL_MAX - 1) {
                                         unsigned m = 0;
-                                        for (unsigned t = start; t < l && m < BR_URL_MAX - 1; t++) found_url[m++] = page[t];
+                                        for (unsigned t = start; t < l && m < YT_URL_MAX - 1; t++) found_url[m++] = page[t];
                                         found_url[m] = '\0';
                                         found_itag = itag;
                                         break;
