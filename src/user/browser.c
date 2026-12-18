@@ -2609,34 +2609,46 @@ static int fetch_url(const char *input, int kind)
             unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
             page[rn] = '\0';
             /* Look for a direct url field in streamingData */
-            const char *u = 0;
-            /* First pass: find any url in the response */
-            for (unsigned i = 0; i + 6 < rn; i++) {
-                if (page[i] == '"' && page[i+1] == 'u' && page[i+2] == 'r' && page[i+3] == 'l' && page[i+4] == '"' && page[i+5] == ':') {
-                    /* skip to quote */
-                    unsigned j = i + 6;
-                    while (j < rn && (page[j] == ' ')) j++;
-                    if (j < rn && page[j] == '"') {
+            char found_url[BR_URL_MAX];
+            found_url[0] = '\0';
+            int found_itag = 0;
+            for (int prefer = 0; prefer < 3 && found_url[0] == '\0'; prefer++) {
+                int target_itag = (prefer == 0) ? 18 : (prefer == 1) ? 22 : 0;
+                for (unsigned i = 0; i + 20 < rn; i++) {
+                    if (page[i] == '"' && page[i+1] == 'i' && page[i+2] == 't' && page[i+3] == 'a' && page[i+4] == 'g' && page[i+5] == '"') {
+                        unsigned j = i + 6;
+                        while (j < rn && page[j] != ':') j++;
                         j++;
-                        unsigned start = j;
-                        while (j < rn && page[j] != '"') j++;
-                        if (j - start > 20 && j - start < BR_URL_MAX - 1) {
-                            /* check if preceded by itag 18 or 22 */
-                            /* simple: take first url found */
-                            if (u == 0) {
-                                /* copy */
-                                static char tmp[BR_URL_MAX];
-                                unsigned k = 0;
-                                for (unsigned t = start; t < j && k < BR_URL_MAX - 1; t++) tmp[k++] = page[t];
-                                tmp[k] = '\0';
-                                /* unescape \/ */
-                                /* store */
-                                scopy(yt_stream, sizeof yt_stream, tmp);
-                                u = yt_stream;
+                        while (j < rn && page[j] == ' ') j++;
+                        int itag = 0;
+                        while (j < rn && page[j] >= '0' && page[j] <= '9') { itag = itag * 10 + (page[j] - '0'); j++; }
+                        if (target_itag != 0 && itag != target_itag) continue;
+                        if (target_itag == 0 && found_itag != 0) continue;
+                        for (unsigned k = j; k + 6 < rn && k < j + 2000; k++) {
+                            if (page[k] == '"' && page[k+1] == 'u' && page[k+2] == 'r' && page[k+3] == 'l' && page[k+4] == '"' && page[k+5] == ':') {
+                                unsigned l = k + 6;
+                                while (l < rn && page[l] == ' ') l++;
+                                if (l < rn && page[l] == '"') {
+                                    l++;
+                                    unsigned start = l;
+                                    while (l < rn && page[l] != '"') l++;
+                                    if (l - start > 20 && l - start < BR_URL_MAX - 1) {
+                                        unsigned m = 0;
+                                        for (unsigned t = start; t < l && m < BR_URL_MAX - 1; t++) found_url[m++] = page[t];
+                                        found_url[m] = '\0';
+                                        found_itag = itag;
+                                        break;
+                                    }
+                                }
                             }
                         }
+                        if (found_url[0]) break;
                     }
                 }
+                if (found_url[0]) break;
+            }
+            if (found_url[0]) {
+                scopy(yt_stream, sizeof yt_stream, found_url);
             }
             if (yt_stream[0]) {
                 say_url("browser: innertube stream ", yt_stream);

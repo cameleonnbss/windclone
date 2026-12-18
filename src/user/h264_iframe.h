@@ -176,11 +176,155 @@ static int h264_parse_slice(const uint8_t *buf, int len, int nal_type, int ref_i
     int first_mb = h264_ue(&b);
     int stype = h264_ue(&b) % 5;
     if (first_mb != 0) return -2;
-    /* P slice: if we have a reference, copy it (all-skip P-frame). */
+    /* P slice handling: parse mb_type, motion vectors, motion compensation. */
     if (stype == 0) {
         if (!h264_have_ref) return -2;
-        for (int i = 0; i < H264_MAX_W * H264_MAX_H; i++) h264_y[i] = h264_ref_y[i];
-        for (int i = 0; i < (H264_MAX_W / 2) * (H264_MAX_H / 2); i++) { h264_cb[i] = h264_ref_cb[i]; h264_cr[i] = h264_ref_cr[i]; }
+        /* Parse P-slice header (simplified). */
+        h264_ue(&b);                                  /* pps id */
+        h264_u(&b, h264_log2_fn);                     /* frame_num */
+        if (!h264_frame_mbs_only) h264_u(&b, 1);
+        if (h264_poc_type == 0) h264_u(&b, h264_log2_poc);
+        /* ref_pic_list_modification (simplified: assume not present) */
+        /* dec_ref_pic_marking */
+        if (ref_idc != 0) {
+            if (h264_u(&b, 1)) { /* adaptive: unsupported */ return -2; }
+        }
+        h264_se(&b);                                  /* slice_qp_delta */
+        if (h264_pps_deblock) {
+            int didc = h264_ue(&b);
+            if (didc != 1) { h264_se(&b); h264_se(&b); }
+        }
+        if (b.err) return -1;
+
+        /* num_ref_idx_active_minus1 */
+        /* Parse macroblocks. */
+        int total = h264_mbw * h264_mbh;
+        int mb_skip_run = 0;
+        int mb = 0;
+        while (mb < total) {
+            /* If skip run pending, handle skip. */
+            if (mb_skip_run == 0) {
+                mb_skip_run = h264_ue(&b);
+                if (b.err) return -1;
+                if (mb_skip_run == 0) {
+                    /* Parse mb_type. */
+                    int mb_type = h264_ue(&b);
+                    if (b.err) return -1;
+                    int mbx = mb % h264_mbw, mby = mb / h264_mbw;
+                    int x0 = mbx * 16, y0 = mby * 16;
+                    int cx0 = mbx * 8, cy0 = mby * 8;
+
+                    if (mb_type == 0) {
+                        /* P_L0_16x16: parse motion vector. */
+                        int mvd_x = h264_se(&b);
+                        int mvd_y = h264_se(&b);
+                        if (b.err) return -1;
+                        /* Simple: use mvd as full mv (no prediction for simplicity). */
+                        int mv_x = mvd_x;
+                        int mv_y = mvd_y;
+                        /* Motion compensation: copy 16x16 from reference. */
+                        int rx = x0 + mv_x;
+                        int ry = y0 + mv_y;
+                        if (rx < 0) rx = 0;
+                        if (ry < 0) ry = 0;
+                        if (rx + 16 > h264_w) rx = h264_w - 16;
+                        if (ry + 16 > h264_h) ry = h264_h - 16;
+                        for (int yy = 0; yy < 16; yy++)
+                            for (int xx = 0; xx < 16; xx++) {
+                                int sy = ry + yy;
+                                int sx = rx + xx;
+                                if (sy >= h264_h) sy = h264_h - 1;
+                                if (sx >= h264_w) sx = h264_w - 1;
+                                h264_y[(y0 + yy) * H264_MAX_W + x0 + xx] =
+                                    h264_ref_y[sy * H264_MAX_W + sx];
+                            }
+                        for (int yy = 0; yy < 8; yy++)
+                            for (int xx = 0; xx < 8; xx++) {
+                                int sy = (ry + yy * 2) / 2;
+                                int sx = (rx + xx * 2) / 2;
+                                if (sy >= h264_h / 2) sy = h264_h / 2 - 1;
+                                if (sx >= h264_w / 2) sx = h264_w / 2 - 1;
+                                h264_cb[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] =
+                                    h264_ref_cb[sy * (H264_MAX_W / 2) + sx];
+                                h264_cr[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] =
+                                    h264_ref_cr[sy * (H264_MAX_W / 2) + sx];
+                            }
+                    } else if (mb_type >= 5 && mb_type <= 8) {
+                        /* I_16x16 in P slice: intra prediction. */
+                        int pred = (mb_type - 5) % 4;
+                        h264_intra16(mbx, mby, pred);
+                    } else if (mb_type == 25) {
+                        /* I_PCM */
+                        while (b.bit & 7) {
+                            if (b.bit >= b.n * 8) return -1;
+                            b.bit++;
+                        }
+                        int pos = b.bit >> 3;
+                        if (pos + 256 + 64 + 64 > b.n) return -1;
+                        for (int yy = 0; yy < 16; yy++)
+                            for (int xx = 0; xx < 16; xx++)
+                                h264_y[(y0 + yy) * H264_MAX_W + x0 + xx] = rb[pos + yy * 16 + xx];
+                        pos += 256;
+                        for (int yy = 0; yy < 8; yy++)
+                            for (int xx = 0; xx < 8; xx++) {
+                                h264_cb[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] = rb[pos + yy * 8 + xx];
+                                h264_cr[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] = rb[pos + 64 + yy * 8 + xx];
+                            }
+                        b.bit = (pos + 128) << 3;
+                    } else {
+                        /* Unknown mb_type: skip (copy reference). */
+                        for (int yy = 0; yy < 16; yy++)
+                            for (int xx = 0; xx < 16; xx++) {
+                                int sy = y0 + yy;
+                                int sx = x0 + xx;
+                                if (sy >= h264_h) sy = h264_h - 1;
+                                if (sx >= h264_w) sx = h264_w - 1;
+                                h264_y[(y0 + yy) * H264_MAX_W + x0 + xx] =
+                                    h264_ref_y[sy * H264_MAX_W + sx];
+                            }
+                        for (int yy = 0; yy < 8; yy++)
+                            for (int xx = 0; xx < 8; xx++) {
+                                h264_cb[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] =
+                                    h264_ref_cb[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx];
+                                h264_cr[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] =
+                                    h264_ref_cr[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx];
+                            }
+                    }
+                    mb++;
+                    continue;
+                }
+            }
+            /* Skip macroblock: copy reference. */
+            {
+                int mbx = mb % h264_mbw, mby = mb / h264_mbw;
+                int x0 = mbx * 16, y0 = mby * 16;
+                int cx0 = mbx * 8, cy0 = mby * 8;
+                for (int yy = 0; yy < 16; yy++)
+                    for (int xx = 0; xx < 16; xx++) {
+                        int sy = y0 + yy;
+                        int sx = x0 + xx;
+                        if (sy >= h264_h) sy = h264_h - 1;
+                        if (sx >= h264_w) sx = h264_w - 1;
+                        h264_y[(y0 + yy) * H264_MAX_W + x0 + xx] =
+                            h264_ref_y[sy * H264_MAX_W + sx];
+                    }
+                for (int yy = 0; yy < 8; yy++)
+                    for (int xx = 0; xx < 8; xx++) {
+                        h264_cb[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] =
+                            h264_ref_cb[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx];
+                        h264_cr[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx] =
+                            h264_ref_cr[(cy0 + yy) * (H264_MAX_W / 2) + cx0 + xx];
+                    }
+            }
+            mb++;
+            mb_skip_run--;
+            if (mb_skip_run < 0) mb_skip_run = 0;
+        }
+
+        /* Save reference frame. */
+        for (int i = 0; i < H264_MAX_W * H264_MAX_H; i++) h264_ref_y[i] = h264_y[i];
+        for (int i = 0; i < (H264_MAX_W / 2) * (H264_MAX_H / 2); i++) { h264_ref_cb[i] = h264_cb[i]; h264_ref_cr[i] = h264_cr[i]; }
+        h264_have_ref = 1;
         h264_decoded = 1;
         return 0;
     }
