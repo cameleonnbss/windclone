@@ -21,6 +21,7 @@
  */
 #include "wcstr.h"
 #include "jpeg.h"
+#include "vidplay_embed.c"
 
 #define BR_PAGE_MAX    196608
 #define BR_LINE_MAX    160
@@ -2994,10 +2995,30 @@ static void handle_key(unsigned char c)
     if (c == 'd' || c == 'D') { download_current(); return; }
     if (c == 'i' || c == 'I') { image_toggle(); return; }
     if (c == 'v' || c == 'V') {
+        char vurl[YT_URL_MAX];
+        vurl[0] = '\0';
         if (video_url[0] != '\0') {
-            play_video_url(video_url);
+            scopy(vurl, sizeof vurl, video_url);
+        } else if (yt_stream[0] != '\0') {
+            scopy(vurl, sizeof vurl, yt_stream);
         } else if (yt_extract(current_url)) {
-            scopy(status, sizeof status, "YOUTUBE: FLUX DIRECT INDISPONIBLE");
+            /* construct youtube watch url from yt_id */
+            unsigned n = 0;
+            const char *p = "https://www.youtube.com/watch?v=";
+            while (*p && n < sizeof vurl - 1) vurl[n++] = *p++;
+            for (int i = 0; yt_id[i] && n < sizeof vurl - 1; i++) vurl[n++] = yt_id[i];
+            vurl[n] = '\0';
+        }
+        if (vurl[0] != '\0') {
+            char pname[] = "vidplay";
+            char *av[3];
+            av[0] = pname;
+            av[1] = vurl;
+            av[2] = 0;
+            scopy(status, sizeof status, "LECTEUR VIDEO INTEGRE");
+            render_screen();
+            vidplay_main(2, av);
+            /* return to browser after vidplay exits */
             render_screen();
         } else {
             scopy(status, sizeof status, "AUCUNE VIDEO DANS LA PAGE");

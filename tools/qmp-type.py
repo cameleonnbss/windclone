@@ -64,16 +64,16 @@ def type_text(sock_path, text, delay=0.05):
             send_key(s, 'ret', delay)
             continue
         if ch in SHIFT_CHARS and ch.isalpha():
-            if not shift_down:
-                s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'shift'}]}}).encode() + b'\n')
-                time.sleep(0.02)
-                shift_down = True
             qcode = ASCII_TO_QCODE.get(ch.lower(), None)
             if qcode:
-                send_key(s, qcode, delay)
-            s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'shift'}]}}).encode() + b'\n')
-            time.sleep(0.02)
-            shift_down = False
+                # Send shift+letter in one command to keep shift held
+                s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'shift'}, {'type': 'qcode', 'data': qcode}]}}).encode() + b'\n')
+                time.sleep(delay)
+            continue
+        if ch == '?':
+            # Shift + slash in one command
+            s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'shift'}, {'type': 'qcode', 'data': 'slash'}]}}).encode() + b'\n')
+            time.sleep(delay)
             continue
         qcode = ASCII_TO_QCODE.get(ch, None)
         if qcode:

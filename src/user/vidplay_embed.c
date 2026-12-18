@@ -1,0 +1,1146 @@
+/* WindClone — /bin/vidplay: a real video player for the program window.
+ *
+ * It downloads a video file through the kernel's HTTP/TLS client (or opens a
+ * local path), recognises Motion-JPEG video in raw JPEG streams, AVI and MP4
+ * containers, decodes each frame with the shared integer JPEG decoder
+ * (jpeg.h), and paints the RGB24 frame through the kernel raster channel.
+ * The kernel scales the picture to the window, so resizing the window zooms
+ * the video; playback is paced against the 100 Hz tick counter.
+ *
+ * Controls while the window is focused:
+ *   Space / P    pause or resume
+ *   Left / Right previous / next frame (pauses and steps)
+ *   R            restart from frame 0
+ *   Q / Ctrl+C   quit
+ *
+ * Log lines (stable, used by the QEMU scenarios):
+ *   vidplay: url <url|path>
+ *   vidplay: fetched <bytes> bytes
+ *   vidplay: container <raw|avi|mp4> frames <n> size <W>x<H> fps <f>
+ *   vidplay: first frame digest 0x<8 hex>
+ *   vidplay: played <n> frames, fps <x.y>
+ *   vidplay: paused at frame <i> / resumed / step frame <i>
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include "wcstr.h"
+#include "jpeg.h"
+#include "h264bsd_all.c"
+
+#define VIDEO_FILE_MAX  524288
+#define VIDEO_PATH_MAX  2048
+#define NET_FETCHED     "/net/fetched"
+#define DEFAULT_URL     "http://10.0.2.2:8080/demo.mp4"
+#define RASTER_ESC      0x1E
+#define VID_FRAMES_MAX  96
+#define H264_NAL_LEN    4
+
+struct vframe {
+    uint32_t off;
+    uint32_t size;
+};
+
+static char     file[VIDEO_FILE_MAX];
+static unsigned long flen;
+static unsigned char rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
+static int h264_nal_len = H264_NAL_LEN;
+static unsigned char sps_pps_buf[1024];
+static int sps_pps_len = 0;
+static int v_h264;
+static struct vframe vframes[VID_FRAMES_MAX];
+static int      vframe_n;
+static int      v_fps = 24;
+static int      v_w, v_h;
+static const char *v_kind = "raw";
+static char     url[VIDEO_PATH_MAX];
+static char     logline[160];
+static char     textbuf[512];
+
+/* --- small helpers ------------------------------------------------------ */
+static unsigned app_str(char *out, unsigned n, const char *s, unsigned cap)
+{
+    while (*s && n + 1 < cap) out[n++] = *s++;
+    return n;
+}
+
+static unsigned vp_app_dec(char *out, unsigned n, unsigned long v, unsigned cap)
+{
+    char d[24]; unsigned k = 0;
+    if (v == 0) d[k++] = '0';
+    while (v > 0 && k < sizeof d) { d[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0 && n + 1 < cap) out[n++] = d[--k];
+    return n;
+}
+
+static void logline_emit(unsigned n)
+{
+    logline[n] = '\n';
+    wc_write(STDOUT_FILENO, logline, n + 1);
+}
+
+static void log_str(const char *a, const char *b)
+{
+    unsigned n = app_str(logline, 0, a, sizeof logline);
+    n = app_str(logline, n, b, sizeof logline);
+    logline_emit(n);
+}
+
+static void log_num(const char *a, unsigned long v, const char *b)
+{
+    unsigned n = app_str(logline, 0, a, sizeof logline);
+    n = vp_app_dec(logline, n, v, sizeof logline);
+    n = app_str(logline, n, b, sizeof logline);
+    logline_emit(n);
+}
+
+static char vp_hexdig(unsigned v)
+{
+    static const char d[] = "0123456789abcdef";
+    return d[v & 0xF];
+}
+
+static unsigned long be32(const unsigned char *p)
+{
+    return ((unsigned long)p[0] << 24) | ((unsigned long)p[1] << 16) |
+           ((unsigned long)p[2] << 8) | (unsigned long)p[3];
+}
+
+static unsigned long le32u(const unsigned char *p)
+{
+    return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+           ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+}
+
+static int starts_url(const char *u)
+{
+    const char *h = "http://", *s = "https://";
+    int i;
+    for (i = 0; h[i]; i++) if (u[i] != h[i]) break;
+    if (h[i] == '\0') return 1;
+    for (i = 0; s[i]; i++) if (u[i] != s[i]) break;
+    return s[i] == '\0';
+}
+
+static int is_https_url(const char *u)
+{
+    return u[0] == 'h' && u[1] == 't' && u[2] == 't' && u[3] == 'p' &&
+           u[4] == 's' && u[5] == ':';
+}
+
+/* --- window output ------------------------------------------------------ */
+static void emit(const char *p, unsigned long n)
+{
+    while (n > 0) {
+        unsigned long part = n > 4095 ? 4095 : n;
+        long got = wc_write(STDOUT_FILENO, p, part);
+        if (got <= 0) break;
+        p += (unsigned long)got;
+        n -= (unsigned long)got;
+    }
+}
+
+static int v_fullscreen;
+static int v_last_progress = -1;
+
+static unsigned app_time(char *out, unsigned n, unsigned long secs, unsigned cap)
+{
+    unsigned long m = secs / 60, ss = secs % 60;
+    if (m >= 100) m = 99;
+    if (m >= 10) out[n++] = (char)('0' + (m / 10) % 10);
+    out[n++] = (char)('0' + m % 10);
+    out[n++] = ':';
+    out[n++] = (char)('0' + (ss / 10) % 10);
+    out[n++] = (char)('0' + ss % 10);
+    (void)cap;
+    return n;
+}
+
+static void draw_status(int frame, int paused)
+{
+    unsigned n = 0;
+    const char *name = url;
+    for (const char *q = url; *q; q++)
+        if (*q == '/' && q[1] != '\0') name = q + 1;
+    int pct = vframe_n > 1 ? (frame * 100) / (vframe_n - 1) : 100;
+    int fill = vframe_n > 0 ? (frame * 16) / vframe_n : 16;
+    if (fill > 16) fill = 16;
+    unsigned long elapsed = (unsigned long)frame / (unsigned long)(v_fps > 0 ? v_fps : 1);
+    unsigned long total = (unsigned long)(vframe_n > 0 ? vframe_n - 1 : 0) /
+                          (unsigned long)(v_fps > 0 ? v_fps : 1);
+    textbuf[n++] = '\f';
+    textbuf[n++] = '\n';
+    textbuf[n++] = 0x1C; textbuf[n++] = '1';
+    n = app_str(textbuf, n, "WINCLONE VIDEO  ", sizeof textbuf - 8);
+    for (unsigned i = 0; name[i] && i < 24 && n + 1 < sizeof textbuf - 8; i++)
+        textbuf[n++] = (name[i] >= 'a' && name[i] <= 'z')
+                     ? (char)(name[i] - 32) : name[i];
+    if (paused) n = app_str(textbuf, n, "  [PAUSE]", sizeof textbuf - 8);
+    if (v_fullscreen) n = app_str(textbuf, n, "  [PLEIN ECRAN]", sizeof textbuf - 8);
+    textbuf[n++] = '\n';
+    textbuf[n++] = 0x1C; textbuf[n++] = '6';
+    textbuf[n++] = '[';
+    for (int i = 0; i < 16; i++) textbuf[n++] = i < fill ? '#' : '-';
+    textbuf[n++] = ']';
+    textbuf[n++] = ' ';
+    n = vp_app_dec(textbuf, n, (unsigned long)pct, sizeof textbuf - 8);
+    textbuf[n++] = '%';
+    textbuf[n++] = ' ';
+    n = app_time(textbuf, n, elapsed, sizeof textbuf - 8);
+    textbuf[n++] = '/';
+    n = app_time(textbuf, n, total, sizeof textbuf - 8);
+    textbuf[n++] = ' ';
+    textbuf[n++] = 0x1C; textbuf[n++] = '7';
+    n = app_str(textbuf, n, "F ", sizeof textbuf - 8);
+    if (frame < 10) textbuf[n++] = '0';
+    n = vp_app_dec(textbuf, n, (unsigned long)frame, sizeof textbuf - 8);
+    textbuf[n++] = '/'; n = vp_app_dec(textbuf, n, (unsigned long)vframe_n, sizeof textbuf - 8);
+    textbuf[n++] = ' '; n = vp_app_dec(textbuf, n, (unsigned long)v_fps, sizeof textbuf - 8);
+    n = app_str(textbuf, n, "i/s  ESPACE PAUSE  F PLEIN ECRAN  Q QUITTER", sizeof textbuf - 8);
+    textbuf[n++] = '\n';
+    emit(textbuf, n);
+}
+
+static void vp_emit_raster(int w, int h)
+{
+    char hdr[10];
+    unsigned hn;
+    if (w > 255 || h > 255) {
+        hdr[0] = (char)RASTER_ESC; hdr[1] = 'S';
+        hdr[2] = vp_hexdig((unsigned)w >> 12); hdr[3] = vp_hexdig((unsigned)w >> 8);
+        hdr[4] = vp_hexdig((unsigned)w >> 4);  hdr[5] = vp_hexdig((unsigned)w);
+        hdr[6] = vp_hexdig((unsigned)h >> 12); hdr[7] = vp_hexdig((unsigned)h >> 8);
+        hdr[8] = vp_hexdig((unsigned)h >> 4);  hdr[9] = vp_hexdig((unsigned)h);
+        hn = 10;
+    } else {
+        hdr[0] = (char)RASTER_ESC; hdr[1] = 'R';
+        hdr[2] = vp_hexdig((unsigned)w >> 4); hdr[3] = vp_hexdig((unsigned)w);
+        hdr[4] = vp_hexdig((unsigned)h >> 4); hdr[5] = vp_hexdig((unsigned)h);
+        hn = 6;
+    }
+    emit(hdr, hn);
+    emit((const char *)rgb, (unsigned long)w * (unsigned long)h * 3UL);
+}
+
+/* --- fetching ----------------------------------------------------------- */
+static int vp_wait_net_idle(void)
+{
+    unsigned long spins = 0;
+    while (wc_net_busy() && spins < 2000000UL) {
+        wc_sched_yield();
+        spins++;
+    }
+    return wc_net_busy() ? -1 : 0;
+}
+
+static int fetch_video(const char *u)
+{
+    const char *cur = u;
+    for (int redir = 0; redir < 5; redir++) {
+        if (vp_wait_net_idle() != 0)
+            return -1;
+        long r = wc_fetch(cur, is_https_url(cur) ? 1 : 0);
+        if (r < 0)
+            return (int)r;
+        if (vp_wait_net_idle() != 0)
+            return -1;
+        long fd = wc_open(NET_FETCHED);
+        if (fd < 0)
+            return -1;
+        flen = 0;
+        while (flen < VIDEO_FILE_MAX) {
+            unsigned long want = VIDEO_FILE_MAX - flen;
+            if (want > 4000) want = 4000;
+            long got = wc_read(fd, file + flen, want);
+            if (got < 0) { wc_close(fd); return -1; }
+            if (got == 0) break;
+            flen += (unsigned long)got;
+        }
+        wc_close(fd);
+        /* check for redirect: if file starts with http, it's a redirect URL */
+        if (flen > 4 && (file[0] == 'h' && file[1] == 't' && file[2] == 't' && file[3] == 'p')) {
+            /* null-terminate */
+            if (flen < VIDEO_FILE_MAX) file[flen] = '\0';
+            else file[VIDEO_FILE_MAX - 1] = '\0';
+            cur = (const char *)file;
+            flen = 0;
+            continue;
+        }
+        return 0;
+    }
+    return -1;
+}
+
+static int load_local(const char *path)
+{
+    long fd = wc_open(path);
+    if (fd < 0)
+        return -1;
+    flen = 0;
+    while (flen < VIDEO_FILE_MAX) {
+        unsigned long want = VIDEO_FILE_MAX - flen;
+        if (want > 4000) want = 4000;
+        long got = wc_read(fd, file + flen, want);
+        if (got < 0) { wc_close(fd); return -1; }
+        if (got == 0) break;
+        flen += (unsigned long)got;
+    }
+    wc_close(fd);
+    return 0;
+}
+
+/* --- raw concatenated JPEG frames --------------------------------------- */
+static int scan_raw_jpeg(void)
+{
+    unsigned long pos = 0;
+    int n = 0;
+    while (pos + 2 <= flen && n < VID_FRAMES_MAX) {
+        unsigned long s = pos;
+        while (s + 1 < flen && !(file[s] == (char)0xFF && file[s + 1] == (char)0xD8))
+            s++;
+        if (s + 1 >= flen) break;
+        unsigned long e = s + 2;
+        while (e + 1 < flen && !(file[e] == (char)0xFF && file[e + 1] == (char)0xD9))
+            e++;
+        if (e + 1 >= flen) break;
+        vframes[n].off = (uint32_t)s;
+        vframes[n].size = (uint32_t)(e + 2 - s);
+        n++;
+        pos = e + 2;
+    }
+    vframe_n = n;
+    v_kind = "raw";
+    return n > 0 ? 0 : -1;
+}
+
+/* --- AVI (RIFF) --------------------------------------------------------- */
+static int parse_avi(void)
+{
+    if (flen < 12 || file[0] != 'R' || file[1] != 'I' || file[2] != 'F' ||
+        file[3] != 'F' || file[8] != 'A' || file[9] != 'V' || file[10] != 'I')
+        return -1;
+    unsigned long pos = 12;
+    int n = 0;
+    int fps_num = 0, fps_den = 0;
+    while (pos + 8 <= flen) {
+        const unsigned char *ch = (const unsigned char *)file + pos;
+        unsigned long sz = le32u(ch + 4);
+        if (pos + 8 + sz > flen) sz = flen - pos - 8;
+        if (ch[0] == 'L' && ch[1] == 'I' && ch[2] == 'S' && ch[3] == 'T'
+            && sz >= 4) {
+            if (ch[8] == 'm' && ch[9] == 'o' && ch[10] == 'v' && ch[11] == 'i') {
+                unsigned long mp = pos + 12, mend = pos + 8 + sz;
+                while (mp + 8 <= mend && n < VID_FRAMES_MAX) {
+                    const unsigned char *mc = (const unsigned char *)file + mp;
+                    unsigned long msz = le32u(mc + 4);
+                    if (mp + 8 + msz > mend) msz = mend - mp - 8;
+                    int audio = (mc[0] == '0' && mc[1] == '1') ||
+                                (mc[0] == 'w' && mc[1] == 'b');
+                    if (!audio && msz >= 4 && mc[8] == 0xFF && mc[9] == 0xD8) {
+                        vframes[n].off = (uint32_t)(mp + 8);
+                        vframes[n].size = (uint32_t)msz;
+                        n++;
+                    }
+                    mp += 8 + msz + (msz & 1UL);
+                }
+            } else if (ch[8] == 's' && ch[9] == 't' && ch[10] == 'r'
+                       && ch[11] == 'h' && sz >= 32) {
+                const unsigned char *h = ch + 8;
+                if (h[0] == 'v' && h[1] == 'i' && h[2] == 'd' && h[3] == 's') {
+                    unsigned long scale = le32u(h + 20);
+                    unsigned long rate = le32u(h + 24);
+                    if (scale > 0 && rate > 0 && rate < 1000) {
+                        fps_num = (int)rate;
+                        fps_den = (int)scale;
+                    }
+                }
+            }
+        }
+        pos += 8 + sz + (sz & 1UL);
+    }
+    vframe_n = n;
+    v_kind = "avi";
+    if (fps_num > 0 && fps_den > 0) {
+        v_fps = (fps_num + fps_den / 2) / fps_den;
+        if (v_fps < 1) v_fps = 1;
+        if (v_fps > 60) v_fps = 60;
+    }
+    return n > 0 ? 0 : -1;
+}
+
+/* --- MP4 (ISO BMFF, Motion-JPEG sample entries) ------------------------- */
+#define MP4_STSC_MAX 64
+struct mp4_track {
+    uint32_t timescale;
+    int      video;
+    char     codec[5];
+    uint32_t sample_size;
+    uint32_t sample_count;
+    int      stsz_ok;
+    uint32_t sizes[VID_FRAMES_MAX];
+    int      nsz;
+    struct { uint32_t first_chunk, spc; } stsc[MP4_STSC_MAX];
+    int      nstsc;
+    uint32_t stco[VID_FRAMES_MAX];
+    int      nstco;
+    int      stco_ok;
+    uint32_t stts_delta;
+    int      stts_ok;
+};
+
+static struct mp4_track mtrk;
+static char mp4_codec_seen[8];
+
+static int box_next(const unsigned char *base, unsigned long *pos, unsigned long end,
+                    uint32_t *type, unsigned long *payload, unsigned long *plen)
+{
+    if (*pos + 8 > end)
+        return 0;
+    uint64_t sz = be32(base + *pos);
+    uint32_t typ = (uint32_t)be32(base + *pos + 4);
+    unsigned long hdr = 8;
+    if (sz == 1) {
+        if (*pos + 16 > end) return 0;
+        sz = ((uint64_t)be32(base + *pos + 8) << 32) | be32(base + *pos + 12);
+        hdr = 16;
+    } else if (sz == 0) {
+        sz = end - *pos;
+    }
+    if (sz < hdr || (uint64_t)*pos + sz > (uint64_t)end)
+        return 0;
+    *type = typ;
+    *payload = *pos + hdr;
+    *plen = (unsigned long)sz - hdr;
+    *pos += (unsigned long)sz;
+    return 1;
+}
+
+static int fourcc_is(uint32_t t, const char *s)
+{
+    return ((t >> 24) & 0xFF) == (unsigned char)s[0] &&
+           ((t >> 16) & 0xFF) == (unsigned char)s[1] &&
+           ((t >> 8) & 0xFF) == (unsigned char)s[2] &&
+           (t & 0xFF) == (unsigned char)s[3];
+}
+
+static void mp4_parse_stbl(const unsigned char *base, unsigned long p,
+                           unsigned long end)
+{
+    uint32_t typ;
+    unsigned long pay, plen;
+    while (box_next(base, &p, end, &typ, &pay, &plen)) {
+        if (fourcc_is(typ, "stsd") && plen >= 16) {
+            unsigned long off = pay + 8;
+            if (off + 8 <= pay + plen) {
+                uint32_t fmt = (uint32_t)be32(base + off + 4);
+                mtrk.codec[0] = (char)((fmt >> 24) & 0xFF);
+                mtrk.codec[1] = (char)((fmt >> 16) & 0xFF);
+                mtrk.codec[2] = (char)((fmt >> 8) & 0xFF);
+                mtrk.codec[3] = (char)(fmt & 0xFF);
+                mtrk.codec[4] = '\0';
+                for (int i = 0; i < 4; i++)
+                    mp4_codec_seen[i] = mtrk.codec[i];
+                mp4_codec_seen[4] = '\0';
+                /* Search for avcC box within the stsd payload. */
+                unsigned long av = 0;
+                for (unsigned long scan = off; scan + 8 <= pay + plen; scan++) {
+                    if (fourcc_is((uint32_t)be32(base + scan + 4), "avcC")) {
+                        uint32_t bsz2 = (uint32_t)be32(base + scan);
+                        if (bsz2 >= 8 && scan + bsz2 <= pay + plen) {
+                            av = scan;
+                            break;
+                        }
+                    }
+                }
+                if (av == 0) av = off + 78; /* fallback */
+                if (av + 8 <= pay + plen) {
+                    uint32_t bsz = (uint32_t)be32(base + av);
+                    if (bsz >= 8 && av + bsz <= pay + plen && fourcc_is((uint32_t)be32(base + av + 4), "avcC") && bsz >= 12) {
+                        h264_nal_len = (base[av + 12] & 3) + 1;
+                        unsigned long avcc = av + 8;
+                        /* Extract SPS/PPS from avcC for h264bsd */
+                        unsigned long avcc_end = av + bsz;
+                        /* skip 6 bytes: version, profile, compat, level, nal_len, num_sps */
+                        unsigned long p = avcc + 6;
+                        int num_sps = base[avcc + 5] & 0x1F;
+                        sps_pps_len = 0;
+                        for (int si = 0; si < num_sps && p + 2 <= avcc_end; si++) {
+                            unsigned int sl = ((unsigned int)base[p] << 8) | base[p+1];
+                            p += 2;
+                            if (p + sl <= avcc_end && sps_pps_len + 4 + (int)sl < (int)sizeof(sps_pps_buf)) {
+                                sps_pps_buf[sps_pps_len++] = 0;
+                                sps_pps_buf[sps_pps_len++] = 0;
+                                sps_pps_buf[sps_pps_len++] = 0;
+                                sps_pps_buf[sps_pps_len++] = 1;
+                                for (unsigned int k = 0; k < sl; k++) sps_pps_buf[sps_pps_len++] = base[p + k];
+                            }
+                            p += sl;
+                        }
+                        if (p < avcc_end) {
+                            int num_pps = base[p];
+                            p++;
+                            for (int pi = 0; pi < num_pps && p + 2 <= avcc_end; pi++) {
+                                unsigned int pl = ((unsigned int)base[p] << 8) | base[p+1];
+                                p += 2;
+                                if (p + pl <= avcc_end && sps_pps_len + 4 + (int)pl < (int)sizeof(sps_pps_buf)) {
+                                    sps_pps_buf[sps_pps_len++] = 0;
+                                    sps_pps_buf[sps_pps_len++] = 0;
+                                    sps_pps_buf[sps_pps_len++] = 0;
+                                    sps_pps_buf[sps_pps_len++] = 1;
+                                    for (unsigned int k = 0; k < pl; k++) sps_pps_buf[sps_pps_len++] = base[p + k];
+                                }
+                                p += pl;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (fourcc_is(typ, "stts") && plen >= 16) {
+            uint32_t cnt = (uint32_t)be32(base + pay + 4);
+            if (cnt > 0) {
+                mtrk.stts_delta = (uint32_t)be32(base + pay + 12);
+                if (mtrk.stts_delta) mtrk.stts_ok = 1;
+            }
+        } else if (fourcc_is(typ, "stsz") && plen >= 12) {
+            mtrk.sample_size = (uint32_t)be32(base + pay + 4);
+            mtrk.sample_count = (uint32_t)be32(base + pay + 8);
+            mtrk.stsz_ok = 1;
+            mtrk.nsz = 0;
+            if (mtrk.sample_size == 0) {
+                unsigned long off = pay + 12;
+                while (mtrk.nsz < VID_FRAMES_MAX && (uint32_t)mtrk.nsz < mtrk.sample_count
+                       && off + 4 <= pay + plen) {
+                    mtrk.sizes[mtrk.nsz++] = (uint32_t)be32(base + off);
+                    off += 4;
+                }
+            }
+        } else if (fourcc_is(typ, "stsc") && plen >= 8) {
+            uint32_t cnt = (uint32_t)be32(base + pay + 4);
+            mtrk.nstsc = 0;
+            unsigned long off = pay + 8;
+            while (mtrk.nstsc < MP4_STSC_MAX && (uint32_t)mtrk.nstsc < cnt
+                   && off + 12 <= pay + plen) {
+                mtrk.stsc[mtrk.nstsc].first_chunk = (uint32_t)be32(base + off);
+                mtrk.stsc[mtrk.nstsc].spc = (uint32_t)be32(base + off + 4);
+                mtrk.nstsc++;
+                off += 12;
+            }
+        } else if (fourcc_is(typ, "stco") && plen >= 8) {
+            uint32_t cnt = (uint32_t)be32(base + pay + 4);
+            mtrk.nstco = 0;
+            unsigned long off = pay + 8;
+            while (mtrk.nstco < VID_FRAMES_MAX && (uint32_t)mtrk.nstco < cnt
+                   && off + 4 <= pay + plen) {
+                mtrk.stco[mtrk.nstco++] = (uint32_t)be32(base + off);
+                off += 4;
+            }
+            mtrk.stco_ok = 1;
+        } else if (fourcc_is(typ, "co64") && plen >= 8) {
+            uint32_t cnt = (uint32_t)be32(base + pay + 4);
+            mtrk.nstco = 0;
+            unsigned long off = pay + 8;
+            while (mtrk.nstco < VID_FRAMES_MAX && (uint32_t)mtrk.nstco < cnt
+                   && off + 8 <= pay + plen) {
+                unsigned long v = be32(base + off);
+                if (v > 0x7FFFFFFFUL) break;
+                mtrk.stco[mtrk.nstco++] = (uint32_t)v;
+                off += 8;
+            }
+            mtrk.stco_ok = 1;
+        }
+    }
+}
+
+static void mp4_parse_minf(const unsigned char *base, unsigned long p,
+                           unsigned long end)
+{
+    uint32_t typ;
+    unsigned long pay, plen;
+    while (box_next(base, &p, end, &typ, &pay, &plen)) {
+        if (fourcc_is(typ, "stbl"))
+            mp4_parse_stbl(base, pay, pay + plen);
+    }
+}
+
+static void mp4_parse_mdia(const unsigned char *base, unsigned long p,
+                           unsigned long end)
+{
+    uint32_t typ;
+    unsigned long pay, plen;
+    while (box_next(base, &p, end, &typ, &pay, &plen)) {
+        if (fourcc_is(typ, "mdhd") && plen >= 16) {
+            int ver = base[pay];
+            if (ver == 1 && plen >= 24)
+                mtrk.timescale = (uint32_t)be32(base + pay + 20);
+            else
+                mtrk.timescale = (uint32_t)be32(base + pay + 12);
+        } else if (fourcc_is(typ, "hdlr") && plen >= 12) {
+            uint32_t ht = (uint32_t)be32(base + pay + 8);
+            if (fourcc_is(ht, "vide"))
+                mtrk.video = 1;
+        } else if (fourcc_is(typ, "minf")) {
+            mp4_parse_minf(base, pay, pay + plen);
+        }
+    }
+}
+
+static void mp4_parse_trak(const unsigned char *base, unsigned long p,
+                           unsigned long end)
+{
+    uint32_t typ;
+    unsigned long pay, plen;
+    while (box_next(base, &p, end, &typ, &pay, &plen)) {
+        if (fourcc_is(typ, "mdia"))
+            mp4_parse_mdia(base, pay, pay + plen);
+    }
+}
+
+static int mp4_build_frames(void)
+{
+    if (!mtrk.stco_ok || !mtrk.stsz_ok || mtrk.nstsc < 1)
+        return -1;
+    if (mtrk.stsc[0].first_chunk > 1)
+        return -1;
+    int n = 0;
+    uint32_t total = mtrk.sample_count;
+    if (mtrk.sample_size != 0) {
+        if (total > VID_FRAMES_MAX) total = VID_FRAMES_MAX;
+        for (uint32_t i = 0; i < total; i++)
+            mtrk.sizes[i] = mtrk.sample_size;
+        mtrk.nsz = (int)total;
+    }
+    int is_h264 = (mtrk.codec[0] == 'a' && mtrk.codec[1] == 'v' && mtrk.codec[2] == 'c');
+    uint32_t sample = 0;
+    for (int c = 0; c < mtrk.nstco && n < VID_FRAMES_MAX; c++) {
+        uint32_t chunk_no = (uint32_t)c + 1;
+        uint32_t spc = 0;
+        for (int e = 0; e < mtrk.nstsc; e++) {
+            if (mtrk.stsc[e].first_chunk <= chunk_no)
+                spc = mtrk.stsc[e].spc;
+            else
+                break;
+        }
+        uint32_t off = mtrk.stco[c];
+        for (uint32_t j = 0; j < spc && n < VID_FRAMES_MAX; j++) {
+            if (sample >= total || sample >= (uint32_t)mtrk.nsz)
+                break;
+            uint32_t sz = mtrk.sizes[sample];
+            if ((unsigned long)off + sz > flen || sz < 4)
+                break;
+            if (!is_h264 && ((unsigned char)file[off] != 0xFF
+                || (unsigned char)file[off + 1] != 0xD8))
+                break;
+            vframes[n].off = off;
+            vframes[n].size = sz;
+            n++;
+            off += sz;
+            sample++;
+        }
+    }
+    vframe_n = n;
+    v_h264 = is_h264;
+    v_kind = "mp4";
+    if (mtrk.timescale && mtrk.stts_ok && mtrk.stts_delta) {
+        v_fps = (int)((mtrk.timescale + mtrk.stts_delta / 2) / mtrk.stts_delta);
+        if (v_fps < 1) v_fps = 1;
+        if (v_fps > 60) v_fps = 60;
+    }
+    return n > 0 ? 0 : -1;
+}
+
+static int parse_mp4(void)
+{
+    const unsigned char *base = (const unsigned char *)file;
+    unsigned long p = 0;
+    uint32_t typ;
+    unsigned long pay, plen;
+    int found = 0;
+    while (box_next(base, &p, flen, &typ, &pay, &plen)) {
+        if (!fourcc_is(typ, "moov"))
+            continue;
+        unsigned long q = pay, qend = pay + plen;
+        unsigned long pay2, plen2;
+        uint32_t typ2;
+        while (box_next(base, &q, qend, &typ2, &pay2, &plen2)) {
+            if (!fourcc_is(typ2, "trak"))
+                continue;
+            for (int i = 0; i < (int)sizeof mtrk; i++)
+                ((unsigned char *)&mtrk)[i] = 0;
+            mtrk.codec[0] = '\0';
+            mp4_parse_trak(base, pay2, pay2 + plen2);
+            if (!mtrk.video)
+                continue;
+            found = 1;
+            if (mp4_build_frames() == 0)
+                return 0;
+        }
+    }
+    if (found)
+        return -2;
+    return -1;
+}
+
+/* --- playback ----------------------------------------------------------- */
+static storage_t h264_storage;
+static int h264_storage_init = 0;
+static unsigned char annexb_buf[VIDEO_FILE_MAX + 4096];
+static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_size,
+                               unsigned char *out, int outcap, int maxw, int maxh,
+                               int *ow, int *oh)
+{
+    if (ow) *ow = 0;
+    if (oh) *oh = 0;
+    if (nal_len_size < 1 || nal_len_size > 4) nal_len_size = 4;
+
+    /* Convert AVC (length-prefixed) to annexb */
+    int pos = 0;
+    int ab_pos = 0;
+    /* Prepend SPS/PPS from avcC */
+    for (int i = 0; i < sps_pps_len && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
+        annexb_buf[ab_pos++] = sps_pps_buf[i];
+    }
+    int first = 0;
+    while (pos + nal_len_size <= len) {
+        unsigned int nl = 0;
+        for (int i = 0; i < nal_len_size; i++) nl = (nl << 8) | data[pos + i];
+        pos += nal_len_size;
+        if (nl == 0 || pos + (int)nl > len) break;
+        /* Write start code */
+        if (first) {
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 1;
+            first = 0;
+        } else {
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 0;
+            annexb_buf[ab_pos++] = 1;
+        }
+        for (unsigned int i = 0; i < nl && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
+            annexb_buf[ab_pos++] = data[pos + i];
+        }
+        pos += (int)nl;
+    }
+    if (ab_pos == 0) return -1;
+
+    /* Init storage on first use */
+    if (!h264_storage_init) {
+        h264bsdInitStorage(&h264_storage);
+        h264bsdInit(&h264_storage, 0); /* noOutputReordering */
+        h264_storage_init = 1;
+    }
+
+    /* Decode: feed NALs one at a time */
+    u32 picId = 0;
+    u32 numErrMbs = 0;
+    int got_picture = 0;
+    u8 *yuv = 0;
+    u32 isIdr = 0;
+    u32 ret = H264BSD_RDY;
+
+    /* Reset read position */
+    unsigned char *bufptr = annexb_buf;
+    int remaining = ab_pos;
+    for (int nal_iter = 0; nal_iter < 64 && remaining > 0; nal_iter++) {
+        u32 readBytes = 0;
+        ret = h264bsdDecode(&h264_storage, bufptr, (u32)remaining, 0, &readBytes);
+        if (ret == H264BSD_ERROR || ret == H264BSD_PARAM_SET_ERROR) break;
+        /* Advance buffer */
+        if (readBytes > 0 && readBytes <= (u32)remaining) {
+            bufptr += readBytes;
+            remaining -= (int)readBytes;
+        } else if (ret == H264BSD_HDRS_RDY) {
+            /* pending activation: don't advance, retry same buffer */
+        } else {
+            /* consumed whole buffer or unknown; stop */
+            remaining = 0;
+        }
+        /* Check for output picture */
+        yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
+        if (yuv) { got_picture = 1; break; }
+        if (ret == H264BSD_PIC_RDY) {
+            yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
+            if (yuv) { got_picture = 1; break; }
+        }
+    }
+    /* Final attempt to get picture */
+    if (!got_picture) {
+        h264bsdFlushDpb(h264_storage.dpb);
+        yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
+        if (yuv) got_picture = 1;
+    }
+
+    if (!got_picture || !yuv) {
+        return -1;
+    }
+
+    u32 w = h264bsdPicWidth(&h264_storage) * 16;
+    u32 h = h264bsdPicHeight(&h264_storage) * 16;
+    if (w == 0 || h == 0) return -1;
+
+    /* Convert YUV420 to RGB */
+    int dw = (int)w, dh = (int)h;
+    if (maxw > 0 && dw > maxw) { dh = dh * maxw / dw; dw = maxw; }
+    if (maxh > 0 && dh > maxh) { dw = dw * maxh / dh; dh = maxh; }
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+
+    unsigned char *dst = out;
+    int cw = (int)w / 2;
+    if (dw == (int)w && dh == (int)h) {
+        /* Fast path: no scaling */
+        int chroma_stride = cw;
+        for (int yy = 0; yy < dh; yy++) {
+            int sy = yy;
+            unsigned char *yrow = (unsigned char *)yuv + sy * (int)w;
+            unsigned char *urow = (unsigned char *)yuv + (int)w * (int)h + (sy/2) * chroma_stride;
+            unsigned char *vrow = (unsigned char *)yuv + (int)w * (int)h + (int)w*(int)h/4 + (sy/2) * chroma_stride;
+            for (int xx = 0; xx < dw; xx++) {
+                int y = yrow[xx];
+                int u = urow[xx/2] - 128;
+                int v = vrow[xx/2] - 128;
+                int yv = y - 16;
+                if (yv < 0) yv = 0;
+                int r = (76284 * yv + 104595 * v) >> 16;
+                int g = (76284 * yv - 25690 * u - 53281 * v) >> 16;
+                int b = (76284 * yv + 132186 * u) >> 16;
+                if (r < 0) r = 0; else if (r > 255) r = 255;
+                if (g < 0) g = 0; else if (g > 255) g = 255;
+                if (b < 0) b = 0; else if (b > 255) b = 255;
+                dst[0] = (unsigned char)r; dst[1] = (unsigned char)g; dst[2] = (unsigned char)b;
+                dst += 3;
+            }
+        }
+    } else {
+        for (int yy = 0; yy < dh; yy++) {
+            int sy = yy * (int)h / dh;
+            for (int xx = 0; xx < dw; xx++) {
+                int sx = xx * (int)w / dw;
+                int y = yuv[sy * (int)w + sx];
+                int u = yuv[(int)w * (int)h + (sy/2) * cw + sx/2] - 128;
+                int v = yuv[(int)w * (int)h + (int)w*(int)h/4 + (sy/2) * cw + sx/2] - 128;
+                int yv = y - 16;
+                if (yv < 0) yv = 0;
+                int r = (76284 * yv + 104595 * v) >> 16;
+                int g = (76284 * yv - 25690 * u - 53281 * v) >> 16;
+                int b = (76284 * yv + 132186 * u) >> 16;
+                if (r < 0) r = 0; else if (r > 255) r = 255;
+                if (g < 0) g = 0; else if (g > 255) g = 255;
+                if (b < 0) b = 0; else if (b > 255) b = 255;
+                dst[0] = (unsigned char)r; dst[1] = (unsigned char)g; dst[2] = (unsigned char)b;
+                dst += 3;
+            }
+        }
+    }
+    if (ow) *ow = dw;
+    if (oh) *oh = dh;
+    return 0;
+}
+
+/* Alias for compatibility */
+#define h264_decode_frame h264bsd_decode_frame
+
+static int decode_frame(int idx)
+{
+    int w = 0, h = 0;
+    if (idx < 0 || idx >= vframe_n)
+        return -1;
+    int r;
+    if (v_h264)
+        r = h264_decode_frame((const unsigned char *)file + vframes[idx].off,
+                              (int)vframes[idx].size, h264_nal_len, rgb,
+                              (int)sizeof rgb, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
+    else
+        r = jpeg_decode((const unsigned char *)file + vframes[idx].off,
+                        (int)vframes[idx].size, rgb, (int)sizeof rgb, &w, &h);
+    if (r != JPEG_OK) {
+        unsigned n = app_str(logline, 0, "vidplay: decode failed frame ",
+                             sizeof logline);
+        n = vp_app_dec(logline, n, (unsigned long)idx, sizeof logline);
+        n = app_str(logline, n, " code ", sizeof logline);
+        if (r < 0) { logline[n++] = '-'; r = -r; }
+        /* print full number */
+        {
+            char tmp[12]; int ti = 0;
+            unsigned v = (unsigned)r;
+            if (v == 0) tmp[ti++] = '0';
+            else { int t = ti; while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } /* reverse */ 
+                int lo = t, hi = ti - 1; while (lo < hi) { char c = tmp[lo]; tmp[lo] = tmp[hi]; tmp[hi] = c; lo++; hi--; } }
+            for (int i = 0; i < ti && n < sizeof logline - 1; i++) logline[n++] = tmp[i];
+        }
+        logline[n] = '\0';
+        logline_emit(n);
+        return -1;
+    }
+    if (v_w == 0) {
+        v_w = w;
+        v_h = h;
+    }
+    return 0;
+}
+
+#define ACT_NONE   0
+#define ACT_QUIT   1
+#define ACT_PAUSE  2
+#define ACT_FWD    3
+#define ACT_BACK   4
+#define ACT_RESTART 5
+#define ACT_FULLSCREEN 6
+
+static int poll_action(void)
+{
+    static int esc;
+    unsigned char buf[32];
+    long got = wc_read_nb(0, buf, sizeof buf);
+    int act = ACT_NONE;
+    if (got <= 0)
+        return ACT_NONE;
+    for (long i = 0; i < got; i++) {
+        unsigned char c = buf[i];
+        if (esc == 1) {
+            if (c == '[') { esc = 2; continue; }
+            esc = 0;
+        } else if (esc == 2) {
+            if (c == 'A' || c == 'B' || c == 'C' || c == 'D') {
+                if (c == 'C') act = ACT_FWD;
+                else if (c == 'D') act = ACT_BACK;
+                esc = 0;
+                continue;
+            }
+            if ((c >= '0' && c <= '9') || c == ';')
+                continue;
+            esc = 0;
+        }
+        if (c == 27) { esc = 1; continue; }
+        if (c == 3 || c == 'q' || c == 'Q')
+            act = ACT_QUIT;
+        else if (c == ' ' || c == 'p' || c == 'P')
+            act = ACT_PAUSE;
+        else if (c == 'n' || c == 'N')
+            act = ACT_FWD;
+        else if (c == 'r' || c == 'R')
+            act = ACT_RESTART;
+        else if (c == 'f' || c == 'F')
+            act = ACT_FULLSCREEN;
+    }
+    return act;
+}
+
+static unsigned long fnv1a(const unsigned char *p, unsigned long n)
+{
+    unsigned long h = 2166136261UL;
+    for (unsigned long i = 0; i < n; i++) {
+        h ^= p[i];
+        h = (h * 16777619UL) & 0xFFFFFFFFUL;
+    }
+    return h;
+}
+
+void vidplay_main(int argc, char **argv)
+{
+    const char *u = (argc >= 2 && argv[1] && argv[1][0]) ? argv[1] : DEFAULT_URL;
+    unsigned i = 0;
+    while (u[i] && i < VIDEO_PATH_MAX - 1) { url[i] = u[i]; i++; }
+    url[i] = '\0';
+
+    log_str("vidplay: url ", url);
+
+    int is_url = starts_url(url);
+    int fr = is_url ? fetch_video(url) : load_local(url);
+    if (fr != 0) {
+        log_num("vidplay: fetch failed (", (unsigned long)(fr < 0 ? -fr : fr), ")");
+        wc_exit(1);
+    }
+    log_num("vidplay: fetched ", flen, " bytes");
+
+    int ok = -1;
+    if (flen >= 12 && file[4] == 'f' && file[5] == 't' && file[6] == 'y'
+        && file[7] == 'p') {
+        ok = parse_mp4();
+        if (ok == -2) {
+            unsigned n = app_str(logline, 0, "vidplay: unsupported codec ",
+                                 sizeof logline);
+            n = app_str(logline, n, mp4_codec_seen[0] ? mp4_codec_seen : "?",
+                        sizeof logline);
+            n = app_str(logline, n, " (MJPEG or H.264 I-frame only)", sizeof logline);
+            logline_emit(n);
+            log_str("vidplay: container mp4 has no decodable frames", "");
+            wc_exit(2);
+        }
+    } else if (flen >= 12 && file[0] == 'R' && file[1] == 'I' &&
+               file[2] == 'F' && file[3] == 'F') {
+        ok = parse_avi();
+    }
+    if (ok != 0)
+        ok = scan_raw_jpeg();
+    if (ok != 0 || vframe_n < 1) {
+        log_str("vidplay: container unknown (no JPEG frames)", "");
+        wc_exit(2);
+    }
+
+    /* Probe the first frame for dimensions before announcing the container. */
+    if (decode_frame(0) != 0) {
+        log_str("vidplay: first frame decode failed", "");
+        wc_exit(2);
+    }
+
+    {
+        unsigned n = app_str(logline, 0, "vidplay: container ", sizeof logline);
+        n = app_str(logline, n, v_kind, sizeof logline);
+        n = app_str(logline, n, " frames ", sizeof logline);
+        n = vp_app_dec(logline, n, (unsigned long)vframe_n, sizeof logline);
+        n = app_str(logline, n, " size ", sizeof logline);
+        n = vp_app_dec(logline, n, (unsigned long)v_w, sizeof logline);
+        logline[n++] = 'x';
+        n = vp_app_dec(logline, n, (unsigned long)v_h, sizeof logline);
+        n = app_str(logline, n, " fps ", sizeof logline);
+        n = vp_app_dec(logline, n, (unsigned long)v_fps, sizeof logline);
+        logline_emit(n);
+    }
+    if (v_h264)
+        log_str("vidplay: codec h264 baseline iframe", "");
+    {
+        unsigned long d = fnv1a(rgb, (unsigned long)v_w * (unsigned long)v_h * 3UL);
+        unsigned n = app_str(logline, 0, "vidplay: first frame digest 0x",
+                             sizeof logline);
+        for (int sh = 28; sh >= 0; sh -= 4)
+            logline[n++] = vp_hexdig((unsigned)(d >> sh));
+        logline_emit(n);
+    }
+
+    {
+        long ar = wc_audio_tone(440, 150);
+        if (ar == 0)
+            log_str("vidplay: audio tone 440 Hz 150 ms (bande-son synthetique SB16)", "");
+        else
+            log_str("vidplay: audio absent (SB16 indisponible)", "");
+    }
+
+    int frame = 0, paused = 0, redraw = 1, step_pending = 1;
+    int running = 1, first_pass = 1;
+    unsigned long start = wc_ticks();
+    unsigned long seq = 0;
+
+    while (running) {
+        if (!paused || step_pending) {
+            if (decode_frame(frame) != 0) {
+                log_str("vidplay: stopping on decode error", "");
+                break;
+            }
+            if (redraw) {
+                draw_status(frame, paused);
+                redraw = 0;
+            }
+            step_pending = 0;
+            {
+                int pct = vframe_n > 1 ? (frame * 100) / (vframe_n - 1) : 100;
+                if (pct / 10 != v_last_progress) {
+                    v_last_progress = pct / 10;
+                    unsigned n = app_str(logline, 0, "vidplay: progress ", sizeof logline);
+                    n = vp_app_dec(logline, n, (unsigned long)pct, sizeof logline);
+                    n = app_str(logline, n, "% frame ", sizeof logline);
+                    n = vp_app_dec(logline, n, (unsigned long)frame, sizeof logline);
+                    logline_emit(n);
+                }
+            }
+            if (first_pass && frame == vframe_n - 1) {
+                unsigned long now = wc_ticks();
+                unsigned long dt = now - start;
+                unsigned long frames = (unsigned long)vframe_n;
+                unsigned long tenths;
+                if (frames > 1 && dt > 0)
+                    tenths = ((frames - 1) * 1000UL) / dt;
+                else
+                    tenths = (unsigned long)v_fps * 10UL;
+                unsigned n = app_str(logline, 0, "vidplay: played ", sizeof logline);
+                n = vp_app_dec(logline, n, frames, sizeof logline);
+                n = app_str(logline, n, " frames, fps ", sizeof logline);
+                n = vp_app_dec(logline, n, tenths / 10UL, sizeof logline);
+                logline[n++] = '.';
+                logline[n++] = (char)('0' + (tenths % 10UL));
+                logline_emit(n);
+                first_pass = 0;
+                redraw = 1;
+            }
+            if (!first_pass || frame == vframe_n - 1) vp_emit_raster(v_w, v_h);
+        }
+        if (paused && step_pending)
+            continue;                    /* step was just shown, stay paused */
+
+        int act = poll_action();
+        if (act == ACT_QUIT) {
+            running = 0;
+            break;
+        }
+        if (act == ACT_PAUSE) {
+            paused = !paused;
+            if (paused) {
+                unsigned n = app_str(logline, 0, "vidplay: paused at frame ",
+                                     sizeof logline);
+                n = vp_app_dec(logline, n, (unsigned long)frame, sizeof logline);
+                logline_emit(n);
+                step_pending = 1;      /* repaint the current frame as PAUSE */
+            } else {
+                log_str("vidplay: resumed", "");
+                start = wc_ticks();    /* do not race to catch up after a pause */
+                seq = 0;
+            }
+            redraw = 1;
+            continue;
+        }
+        if (act == ACT_FWD || act == ACT_BACK) {
+            if (!paused) {
+                paused = 1;
+                log_num("vidplay: paused at frame ", (unsigned long)frame, "");
+            }
+            if (act == ACT_FWD)
+                frame = (frame + 1) % vframe_n;
+            else
+                frame = (frame - 1 + vframe_n) % vframe_n;
+            step_pending = 1;
+            redraw = 1;
+            log_num("vidplay: step frame ", (unsigned long)frame, "");
+            continue;
+        }
+        if (act == ACT_RESTART) {
+            frame = 0;
+            seq = 0;
+            start = wc_ticks();
+            first_pass = 1;
+            redraw = 1;
+            step_pending = 1;
+            log_str("vidplay: restart", "");
+            continue;
+        }
+        if (act == ACT_FULLSCREEN) {
+            long fs = wc_wm_fullscreen();
+            v_fullscreen = (fs == 1);
+            if (fs == 1) log_str("vidplay: fullscreen on", "");
+            else if (fs == 0) log_str("vidplay: fullscreen off", "");
+            else log_str("vidplay: fullscreen unavailable", "");
+            redraw = 1;
+            step_pending = paused ? 1 : 0;
+            continue;
+        }
+        if (paused) {
+            wc_sched_yield();
+            continue;
+        }
+        unsigned long now = wc_ticks();
+        unsigned long target = start + ((seq + 1UL) * 100UL) / (unsigned long)v_fps;
+        if (now >= target) {
+            seq++;
+            frame++;
+            if (frame >= vframe_n) {
+                frame = 0;
+                redraw = 1;
+            }
+            continue;
+        }
+        wc_sched_yield();
+    }
+
+    log_str("vidplay: quit", "");
+    wc_exit(0);
+}

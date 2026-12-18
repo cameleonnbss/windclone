@@ -3004,6 +3004,9 @@ int desktop_key_char(int ch)
             } else if (line[0] == 'p' && line[1] == 'd' && line[2] == 'f' && line[3] == '\0') {
                 serial_write("shell: running 'pdf' from the prompt\n");
                 desktop_open_pdf("/docs/demo.pdf");
+            } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
+                serial_write("shell: running 'browser' from the prompt\n");
+                shell_exec_line("browser");
             } else {
                 shell_exec_line(line);
             }
