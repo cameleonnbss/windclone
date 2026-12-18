@@ -1001,6 +1001,24 @@ poll_for /tmp/wc-persist2.log "boot: startup demo complete" "$TIMEOUT" \
 # proves persistence is that the saved file is back in the index and readable.
 grep -aqF "disk_load: file /tmp/persist.txt" /tmp/wc-persist2.log \
     || { echo "FAIL: persistence — attendu 'disk_load: file /tmp/persist.txt' dans le log de boot 2"; tail -200 /tmp/wc-persist2.log; fail "persistence: saved file not restored"; }
+# Log in (Tab selects the layout, Enter opens the session) before typing:
+# otherwise the keys would be captured by the password field of the login
+# screen and the shell would never run `cat`.
+python3 - /tmp/wc-persist2mon tab ret <<'PYEOF2'
+import socket, time, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+time.sleep(0.2); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+sleep 4
 # read it back through the shell to check its contents
 python3 - /tmp/wc-persist2mon <<'PYEOF2'
 import socket, time
