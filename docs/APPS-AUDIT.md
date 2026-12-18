@@ -27,9 +27,10 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 ## 2. Fenêtres et lanceurs du noyau
 
 - **Menu Démarrer** : 12 tuiles épinglées (Calculatrice, Explorateur, Paramètres,
-  Terminal, Corbeille, Bloc-notes, Navigateur, Photos, Gestionnaire des tâches,
-  À propos, Installateur, Paint), section « Toutes les applications » alimentée
-  par `/bin`, noms d'affichage lisibles, compte utilisateur réel dans le pied.
+  Lecteur multimédia, Corbeille, Bloc-notes, Navigateur, Photos, Gestionnaire
+  des tâches, WordPad, Météo, Paint), section « Toutes les applications »
+  alimentée par `/bin`, noms d'affichage lisibles, compte utilisateur réel dans
+  le pied.
 - **Bureau** : icônes Ordinateur (À propos), Explorateur, Paramètres, Corbeille.
 - **Paint** (`WIN_PAINT`) : fenêtre déplaçable/redimensionnable avec canevas
   320×240, dessin au pinceau et à la gomme à la souris (glisser réel, trait
@@ -38,6 +39,26 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   (dossiers VFS, racine, volumes FAT, `^ Remonter`, saisie de chemin).
   Enregistrement PAINT2, BMP et PNG **palette indexée** vérifié (signature
   PNG, taille, pixel relu) ; lecture PNG palette/RGB, BMP et PAINT2.
+  Outils : pinceau, ligne, rectangle, cercle, pot de peinture (remplissage
+  par diffusion), gomme, palette 8 couleurs, taille ±, annuler (4 niveaux),
+  Effacer. Raccourcis 1-5, `e`, `u`.
+- **Lecteur multimédia** (`WIN_MEDIA`) : liste `Musique/` et `Vidéos/`,
+  métadonnées réelles (taille, format, fréquence, canaux, durée ms), lecture
+  des WAV PCM sur SB16 (DMA 8 bits mono), Lire/Précédent/Suivant.
+- **Photos** (`WIN_PHOTOS`) : visionneuse BMP/PNG/JPEG réelle, navigation
+  précédent/suivant dans le dossier, zoom 50–200 %, rotation 90°, diaporama,
+  panneau d'informations (chemin, dimensions, format, taille), ouverte depuis
+  le menu Démarrer et l'Explorateur (ouvrir ou glisser-déposer).
+- **WordPad** (`WIN_WORDPAD`) : saisie, sélection (Shift+flèches, Ctrl+A),
+  copier/couper/coller, curseur visible, retour à la ligne, ouverture et
+  enregistrement `.txt` et RTF simple (`{\rtf1...\par...}`).
+- **Horloge** : horloge analogique dessinée dans la zone de notification
+  (aiguilles heure/minute/seconde depuis la RTC), panneau date/jour/heure
+  avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser, 100 Hz).
+- **Météo** (`WIN_WEATHER`) : requête HTTPS réelle via la pile TLS du noyau
+  (Open-Meteo JSON), température, vent, humidité, conditions WMO et
+  prévisions 3 jours ; état hors ligne clair (pas de réseau, occupé, délai,
+  réponse illisible) avec bouton Réessayer.
 - **Gestionnaire des tâches** (`WIN_TASKMGR`) : fenêtre réelle listant les
   processus du noyau (Nom, PID, État, mémoire), barre d'occupation mémoire,
   sélection d'une ligne au clic, boutons Actualiser et Terminer — Terminer tue
@@ -91,5 +112,12 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `wc-app-taskmgr.png`, `wc-app-notepad-select.png`, `wc-app-filedlg.png`,
   `wc-app-calc-keyboard.png`, `wc-app-explorer-context.png` (en plus des
   captures 0.1.185 existantes).
-- `tools/local-test.sh` lance `apps-test.py` puis `apps2-test.py` ; le workflow
-  CI téléverse `/tmp/wc-*.png` (dont les captures `wc-app2-*.png`).
+- `tools/apps3-test.py` (nouveau, QEMU de bout en bout, sans carte réseau) :
+  métadonnées réelles du lecteur multimédia, visionneuse Photos (BMP/PNG/JPEG,
+  zoom, rotation, infos, diaporama), WordPad (saisie, sélection, copier/coller,
+  `.txt` et `.rtf`), horloge + chronomètre, Météo hors ligne, Paint
+  (rectangle/ligne/cercle, pot, annuler, PNG), recherche Explorateur
+  insensible à la casse avec compteur de résultats.
+- `tools/local-test.sh` lance `apps-test.py`, `apps2-test.py` puis
+  `apps3-test.py` ; le workflow CI téléverse `/tmp/wc-*.png` (dont les
+  captures `wc-app3-*.png`).

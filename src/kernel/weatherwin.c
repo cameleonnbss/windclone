@@ -1,0 +1,518 @@
+/* WindClone — Météo.
+ *
+ * A real network weather window: it fetches an Open-Meteo JSON forecast over
+ * the kernel's HTTPS stack (net_start_https, DNS + TLS 1.2), parses current
+ * conditions (temperature, wind, humidity, WMO code) and three daily cards
+ * (date, min, max, condition), and stays honest offline: no lease, refused
+ * request, timeout or a bad body all produce a clear offline state with a
+ * working Retry button. The URL can be overridden with a "weather.url" file
+ * in the VFS, which is how the test harness points it at a local TLS server.
+ */
+#include <stdint.h>
+#include <stddef.h>
+#include "weatherwin.h"
+#include "gfx.h"
+#include "icons.h"
+#include "i18n.h"
+#include "serial.h"
+#include "string.h"
+#include "vfs.h"
+#include "timer.h"
+#include "net.h"
+
+#define WX_DEFAULT_URL \
+    "https://api.open-meteo.com/v1/forecast?latitude=50.6292&longitude=3.0573" \
+    "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code" \
+    "&daily=temperature_2m_max,temperature_2m_min,weather_code" \
+    "&timezone=Europe%2FParis&forecast_days=3"
+
+#define WX_DEST "net/weather.json"
+
+static int active;
+static int state;                 /* 0 idle 1 fetching 2 ready 3 offline */
+static char url[384];
+static uint64_t fetch_t0;
+static int fetch_done_logged;
+
+static char w_temp[12];
+static char w_wind[12];
+static char w_hum[12];
+static int  w_code;
+static int  w_days;
+static char d_date[3][12];
+static char d_max[3][12];
+static char d_min[3][12];
+static int  d_code[3];
+static char w_updated[16];
+static char w_source[24];
+static char w_error[96];
+static char status[128];
+static int w_dirty = 1;
+
+static void wcopy(char *d, int cap, const char *s)
+{
+    int i = 0;
+    while (s && s[i] && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
+
+static void strip(char *s)
+{
+    int n = (int)strlen(s);
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\r' || s[n - 1] == '\n' ||
+                     s[n - 1] == '\t')) s[--n] = '\0';
+    int i = 0;
+    while (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') i++;
+    if (i) {
+        int j = 0;
+        while (s[i]) s[j++] = s[i++];
+        s[j] = '\0';
+    }
+}
+
+static int read_small(const char *path, char *buf, int cap)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return -1;
+    int n = 0;
+    for (;;) {
+        if (n >= cap - 1) break;
+        int64_t r = vfs_read((int)fd, buf + n, (uint64_t)(cap - 1 - n));
+        if (r <= 0) break;
+        n += (int)r;
+    }
+    vfs_close((int)fd);
+    buf[n] = '\0';
+    return n;
+}
+
+static void load_url(void)
+{
+    static char tmp[512];
+    int n = read_small("weather.url", tmp, (int)sizeof tmp);
+    if (n > 0) {
+        strip(tmp);
+        if (tmp[0]) {
+            wcopy(url, sizeof url, tmp);
+            serial_write("weather: local url ");
+            serial_write(url);
+            serial_write("\n");
+            return;
+        }
+    }
+    wcopy(url, sizeof url, WX_DEFAULT_URL);
+}
+
+/* --- tiny JSON field extraction (Open-Meteo shape only) ---------------- */
+static const char *find_sub(const char *hay, const char *needle, const char *end)
+{
+    int nl = (int)strlen(needle);
+    for (const char *p = hay; p < end && *p; p++) {
+        if (p + nl > end) break;
+        int k = 0;
+        while (k < nl && p[k] == needle[k]) k++;
+        if (k == nl) return p;
+    }
+    return 0;
+}
+
+static int token_after(const char *obj, const char *end, const char *key,
+                       char *out, int cap)
+{
+    char pat[64];
+    int n = 0;
+    while (key[n] && n < 50) { pat[n] = key[n]; n++; }
+    pat[n++] = '"'; pat[n++] = ':'; pat[n] = '\0';
+    const char *p = find_sub(obj, pat, end);
+    if (!p) return 0;
+    p += n;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    int o = 0;
+    if (*p == '"') {
+        p++;
+        while (p < end && *p != '"' && o < cap - 1) out[o++] = *p++;
+    } else {
+        while (p < end && *p != ',' && *p != '}' && *p != ']' &&
+               *p != ' ' && *p != '\n' && *p != '\r' && o < cap - 1)
+            out[o++] = *p++;
+    }
+    out[o] = '\0';
+    return o > 0;
+}
+
+static int array_after(const char *obj, const char *end, const char *key,
+                       char out[][12], int rows, int is_string)
+{
+    char pat[48];
+    int n = 0;
+    while (key[n] && n < 36) { pat[n] = key[n]; n++; }
+    pat[n++] = '"'; pat[n++] = ':'; pat[n++] = '['; pat[n] = '\0';
+    const char *p = find_sub(obj, pat, end);
+    if (!p) return 0;
+    p += n;
+    int got = 0;
+    while (p < end && got < rows) {
+        while (p < end && (*p == ' ' || *p == ',' || *p == '\n' || *p == '\r' ||
+                           *p == '\t')) p++;
+        if (p >= end || *p == ']') break;
+        int o = 0;
+        if (*p == '"') {
+            p++;
+            while (p < end && *p != '"' && o < 11) out[got][o++] = *p++;
+            if (p < end && *p == '"') p++;
+        } else {
+            while (p < end && *p != ',' && *p != ']' && *p != ' ' &&
+                   o < 11) out[got][o++] = *p++;
+        }
+        out[got][o] = '\0';
+        if (o == 0) break;
+        got++;
+        if (!is_string) continue;
+    }
+    return got;
+}
+
+static int parse_weather(const char *js, int len)
+{
+    const char *end = js + len;
+    const char *cur = find_sub(js, "\"current\":{", end);
+    const char *daily = find_sub(js, "\"daily\":{", end);
+    if (!cur || !daily) return 0;
+    const char *cur_end = daily;
+    if (!token_after(cur, cur_end, "temperature_2m", w_temp, sizeof w_temp)) return 0;
+    if (!token_after(cur, cur_end, "relative_humidity_2m", w_hum, sizeof w_hum)) w_hum[0] = '\0';
+    if (!token_after(cur, cur_end, "wind_speed_10m", w_wind, sizeof w_wind)) w_wind[0] = '\0';
+    char codebuf[8];
+    if (!token_after(cur, cur_end, "weather_code", codebuf, sizeof codebuf)) codebuf[0] = '\0';
+    w_code = 0;
+    for (const char *p = codebuf; *p; p++)
+        if (*p >= '0' && *p <= '9') w_code = w_code * 10 + (*p - '0');
+    token_after(cur, cur_end, "time", w_updated, sizeof w_updated);
+
+    w_days = array_after(daily, end, "time", d_date, 3, 1);
+    int nmax = array_after(daily, end, "temperature_2m_max", d_max, 3, 0);
+    int nmin = array_after(daily, end, "temperature_2m_min", d_min, 3, 0);
+    w_days = w_days < nmax ? w_days : nmax;
+    w_days = w_days < nmin ? w_days : nmin;
+    if (w_days < 1) return 0;
+    return 1;
+}
+
+/* The WMO weather code parser needs integers, so do that array separately. */
+static int parse_codes(const char *js, int len)
+{
+    const char *end = js + len;
+    const char *daily = find_sub(js, "\"daily\":{", end);
+    if (!daily) return 0;
+    char pat[] = "\"weather_code\":[";
+    const char *p = find_sub(daily, pat, end);
+    if (!p) return 0;
+    p += (int)strlen(pat);
+    int got = 0;
+    while (p < end && got < 3) {
+        while (p < end && (*p == ' ' || *p == ',')) p++;
+        if (p >= end || *p == ']') break;
+        int v = 0, any = 0;
+        while (p < end && *p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; any = 1; }
+        if (!any) break;
+        d_code[got++] = v;
+    }
+    return got;
+}
+
+static const char *code_text(int c)
+{
+    if (c == 0) return tr("weather_clear");
+    if (c == 1 || c == 2) return tr("weather_partly");
+    if (c == 3) return tr("weather_overcast");
+    if (c == 45 || c == 48) return tr("weather_fog");
+    if (c >= 51 && c <= 57) return tr("weather_drizzle");
+    if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return tr("weather_rain");
+    if ((c >= 71 && c <= 77) || c == 85 || c == 86) return tr("weather_snow");
+    if (c >= 95) return tr("weather_thunder");
+    return tr("weather_unknown");
+}
+
+static int parse_file(void)
+{
+    static char body[8192];
+    int n = read_small(WX_DEST, body, (int)sizeof body);
+    if (n <= 0) return 0;
+    if (!parse_weather(body, n)) return 0;
+    parse_codes(body, n);
+    return 1;
+}
+
+static void set_offline(const char *why, const char *detail)
+{
+    state = 3;
+    wcopy(w_error, sizeof w_error, tr(why));
+    wcopy(status, sizeof status, tr("weather_offline"));
+    serial_write("weather: offline ");
+    serial_write(why);
+    if (detail && detail[0]) {
+        serial_write(" ");
+        serial_write(detail);
+    }
+    serial_write("\n");
+    w_dirty = 1;
+}
+
+static void start_fetch(void)
+{
+    if (!net_resolved()) {
+        set_offline("weather_offline_net", "");
+        return;
+    }
+    if (net_fetch_busy()) {
+        set_offline("weather_offline_busy", "");
+        return;
+    }
+    if (!net_start_https(url, WX_DEST)) {
+        set_offline("weather_offline_busy", "");
+        return;
+    }
+    state = 1;
+    fetch_t0 = timer_ticks();
+    fetch_done_logged = 0;
+    wcopy(status, sizeof status, tr("weather_loading"));
+    serial_write("weather: fetch ");
+    serial_write(url);
+    serial_write("\n");
+    w_dirty = 1;
+}
+
+void weatherwin_open(void)
+{
+    active = 1;
+    state = 0;
+    w_days = 0;
+    w_temp[0] = w_wind[0] = w_hum[0] = w_error[0] = '\0';
+    wcopy(w_source, sizeof w_source, "Open-Meteo");
+    load_url();
+    w_dirty = 1;
+    serial_write("weather: opened\n");
+    start_fetch();
+}
+
+int weatherwin_active(void) { return active; }
+int weatherwin_wants_frame(void) { return active && state == 1; }
+
+void weatherwin_close(void)
+{
+    if (!active) return;
+    active = 0;
+    serial_write("weather: closed\n");
+}
+
+int weatherwin_tick(void)
+{
+    if (!active || state != 1) return 0;
+    int t = (int)timer_ticks();
+    if (net_fetch_busy()) {
+        if (t - (int)fetch_t0 > 4500) {
+            set_offline("weather_offline_timeout", "");
+            return 1;
+        }
+        return 0;
+    }
+    if (parse_file()) {
+        state = 2;
+        wcopy(status, sizeof status, tr("weather_updated"));
+        w_dirty = 1;
+        serial_write("weather: data temp=");
+        serial_write(w_temp);
+        serial_write(" wind=");
+        serial_write(w_wind);
+        serial_write(" hum=");
+        serial_write(w_hum);
+        serial_write(" code=");
+        serial_write_dec((uint64_t)w_code);
+        serial_write(" days=");
+        serial_write_dec((uint64_t)w_days);
+        serial_write("\n");
+        for (int i = 0; i < w_days; i++) {
+            serial_write("weather: forecast ");
+            serial_write_dec((uint64_t)i);
+            serial_write(" ");
+            serial_write(d_date[i]);
+            serial_write(" min=");
+            serial_write(d_min[i]);
+            serial_write(" max=");
+            serial_write(d_max[i]);
+            serial_write(" code=");
+            serial_write_dec((uint64_t)d_code[i]);
+            serial_write("\n");
+        }
+        w_dirty = 0;
+        return 1;
+    }
+    set_offline("weather_offline_data", "");
+    return 1;
+}
+
+void weatherwin_key(int ch)
+{
+    if (!active) return;
+    if (ch == 'q' || ch == 'Q' || ch == 27) { weatherwin_close(); return; }
+    if (ch == 'r' || ch == 'R' || ch == '\n') {
+        serial_write("weather: refresh\n");
+        w_dirty = 1;
+        start_fetch();
+    }
+}
+
+void weatherwin_click(int mx, int my, int wx, int wy, int ww, int wh)
+{
+    if (!active) return;
+    (void)wh;
+    /* Refresh button: top right of the toolbar/header. */
+    if (my >= wy + 10 && my < wy + 44 && mx >= wx + ww - 136 && mx < wx + ww - 12) {
+        serial_write("weather: refresh\n");
+        start_fetch();
+        return;
+    }
+    if (state == 3 && my >= wy + 136 + 90 && my < wy + 136 + 124 &&
+        mx >= wx + 80 && mx < wx + 210) {
+        serial_write("weather: retry\n");
+        start_fetch();
+    }
+}
+
+static void draw_forecast_card(int x, int y, int w, int h, int i)
+{
+    gfx_round_rect(x, y, w, h, 8, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_frame(x, y, w, h, gfx_rgb(0xD4, 0xDB, 0xE3));
+    /* Date, shortened to the day/month part when the ISO date is there. */
+    const char *date = d_date[i];
+    char day[16];
+    if (strlen(date) >= 10) {
+        day[0] = date[8]; day[1] = date[9]; day[2] = '/';
+        day[3] = date[5]; day[4] = date[6]; day[5] = '\0';
+    } else wcopy(day, sizeof day, date);
+    gfx_text_ui_bold(x + 14, y + 12, day, gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_text_ui(x + 14, y + 36, code_text(d_code[i]), gfx_rgb(0x5C, 0x5C, 0x5C));
+    char line[32];
+    int n = 0;
+    line[n++] = 'm'; line[n++] = 'i'; line[n++] = 'n'; line[n++] = ' ';
+    for (const char *p = d_min[i]; *p && n < 28; p++) line[n++] = *p;
+    line[n] = '\0';
+    gfx_text_ui(x + 14, y + h - 46, line, gfx_rgb(0x5C, 0x5C, 0x5C));
+    n = 0;
+    line[n++] = 'm'; line[n++] = 'a'; line[n++] = 'x'; line[n++] = ' ';
+    for (const char *p = d_max[i]; *p && n < 28; p++) line[n++] = *p;
+    line[n] = '\0';
+    gfx_text_ui(x + 14, y + h - 26, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+}
+
+void weatherwin_draw(int x, int y, int w, int h)
+{
+    if (!active) return;
+    (void)w_dirty;
+    gfx_fill(x, y, w, h, gfx_rgb(0xEE, 0xF3, 0xF9));
+    /* Header with gradient sky feel. */
+    gfx_gradient_v(x, y, w, 120, gfx_rgb(0x2B, 0x7C, 0xD1), gfx_rgb(0x7F, 0xB9, 0xEE));
+    gfx_text_ui_bold(x + 20, y + 16, tr("weather_title"), gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui(x + 20, y + 40, tr("weather_city"), gfx_rgb(0xE8, 0xF2, 0xFF));
+    /* Refresh button. */
+    gfx_round_rect(x + w - 136, y + 10, 124, 34, 6, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui(x + w - 128, y + 20, tr("weather_refresh"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 32), 32, x + w - 170, y + 12);
+
+    if (state == 2) {
+        /* Big temperature and conditions. */
+        char tbuf[24];
+        int n = 0;
+        for (const char *p = w_temp; *p && n < 14; p++) tbuf[n++] = *p;
+        tbuf[n++] = ' '; tbuf[n++] = (char)0xC2; tbuf[n++] = (char)0xB0; tbuf[n++] = 'C';
+        tbuf[n] = '\0';
+        gfx_text_ui_big(x + 24, y + 68, tbuf, gfx_rgb(0xFF, 0xFF, 0xFF));
+    } else {
+        gfx_text_ui(x + 24, y + 78, state == 1 ? tr("weather_loading") : tr("weather_offline"),
+                    gfx_rgb(0xFF, 0xFF, 0xFF));
+    }
+
+    int cy = y + 136;
+    if (state == 2) {
+        gfx_text_ui_bold(x + 24, cy, code_text(w_code), gfx_rgb(0x1A, 0x1A, 0x1A));
+        cy += 26;
+        char line[64];
+        int n = 0;
+        const char *l1 = tr("weather_wind");
+        for (int i = 0; l1[i] && n < 40; i++) line[n++] = l1[i];
+        line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
+        for (const char *p = w_wind; *p && n < 56; p++) line[n++] = *p;
+        line[n++] = ' '; line[n++] = 'k'; line[n++] = 'm'; line[n++] = '/'; line[n++] = 'h';
+        line[n] = '\0';
+        gfx_text_ui(x + 24, cy, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+        cy += 22;
+        n = 0;
+        const char *l2 = tr("weather_humidity");
+        for (int i = 0; l2[i] && n < 40; i++) line[n++] = l2[i];
+        line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
+        for (const char *p = w_hum; *p && n < 56; p++) line[n++] = *p;
+        line[n++] = ' '; line[n++] = '%';
+        line[n] = '\0';
+        gfx_text_ui(x + 24, cy, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+        cy += 24;
+        /* Source / update line. */
+        n = 0;
+        const char *src = tr("weather_source");
+        for (int i = 0; src[i] && n < 30; i++) line[n++] = src[i];
+        line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
+        for (const char *p = w_source; *p && n < 50; p++) line[n++] = *p;
+        line[n] = '\0';
+        gfx_text_ui(x + 24, cy, line, gfx_rgb(0x5C, 0x5C, 0x5C));
+        if (w_updated[0]) {
+            char up[24];
+            int un = 0;
+            up[un++] = 'm'; up[un++] = 'a'; up[un++] = 'j'; up[un++] = ' ';
+            for (int i = 0; w_updated[i] && un < 22; i++) up[un++] = w_updated[i];
+            up[un] = '\0';
+            gfx_text_ui_ellipsis(x + w - 24 - gfx_text_ui_width(up), cy, up, 170,
+                                 gfx_rgb(0x5C, 0x5C, 0x5C));
+        }
+
+        /* Three-day forecast heading and cards. */
+        int fy = y + 264;
+        gfx_text_ui_bold(x + 24, fy, tr("weather_forecast"), gfx_rgb(0x1A, 0x1A, 0x1A));
+        int cw = (w - 48 - 2 * 14) / 3;
+        if (cw > 230) cw = 230;
+        for (int i = 0; i < w_days && i < 3; i++)
+            draw_forecast_card(x + 24 + i * (cw + 14), fy + 28, cw, 130, i);
+    } else if (state == 3) {
+        gfx_round_rect(x + 24, cy, w - 48, 130, 8, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(x + 24, cy, w - 48, 130, gfx_rgb(0xD4, 0xDB, 0xE3));
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_WARNING, 32), 32, x + 40, cy + 18);
+        gfx_text_ui_bold(x + 84, cy + 18, tr("weather_offline"), gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui_ellipsis(x + 84, cy + 44, w_error[0] ? w_error : tr("weather_offline_net"),
+                             w - 140, gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(x + 84, cy + 68, tr("weather_offline_hint"), gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_round_rect(x + 84, cy + 92, 120, 28, 5, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(x + 96, cy + 98, tr("weather_retry"), gfx_rgb(0xFF, 0xFF, 0xFF));
+    } else {
+        gfx_text_ui(x + 24, cy, tr("weather_loading"), gfx_rgb(0x5C, 0x5C, 0x5C));
+        for (int i = 0; i < 3; i++) {
+            int dot = (int)((timer_ticks() / 25 + i) % 4);
+            int dx = x + 24 + i * 16;
+            if (dot > 0) gfx_fill(dx, cy + 28, 8, 8, gfx_rgb(0x2B, 0x7C, 0xD1));
+        }
+    }
+
+    /* Footer: TLS summary when available. */
+    const char *tls = net_tls_info();
+    char foot[160];
+    int n = 0;
+    const char *st = tr("weather_status");
+    for (int i = 0; st[i] && n < 30; i++) foot[n++] = st[i];
+    foot[n++] = ' '; foot[n++] = ':'; foot[n++] = ' ';
+    for (int i = 0; status[i] && n < 90; i++) foot[n++] = status[i];
+    if (tls && tls[0]) {
+        foot[n++] = ' '; foot[n++] = '|'; foot[n++] = ' ';
+        for (int i = 0; tls[i] && n < 156; i++) foot[n++] = tls[i];
+    }
+    foot[n] = '\0';
+    gfx_fill(x, y + h - 34, w, 34, gfx_rgb(0xE2, 0xE9, 0xF2));
+    gfx_fill(x, y + h - 34, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_text_ui_ellipsis(x + 14, y + h - 24, foot, w - 28, gfx_rgb(0x3A, 0x3A, 0x3A));
+}

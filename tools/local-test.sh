@@ -1059,6 +1059,11 @@ python3 tools/apps2-test.py windclone.iso /tmp/wc-app2-disk.img \
     || fail "applications 2 test failed"
 echo '    ok: Paint, Gestionnaire des taches, selection Bloc-notes, clavier Calculatrice, menu contextuel'
 
+echo '==> applications 3: Media, Photos, WordPad, Horloge, Meteo hors ligne, Paint, Recherche'
+python3 tools/apps3-test.py windclone.iso /tmp/wc-app3-disk.img \
+    || fail "applications 3 test failed"
+echo '    ok: Media, Photos, WordPad, Horloge/chrono, Meteo hors ligne, Paint formes/pot/annuler, recherche Explorateur'
+
 echo '==> all local smoke tests passed'
 
 echo '==> crash coherence: partial write does not break boot'

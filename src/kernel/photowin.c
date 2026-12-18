@@ -638,28 +638,17 @@ void photowin_draw(int x, int y, int w, int h)
         const char *lab = tr("photos_dims");
         for (int i = 0; lab[i] && n < 30; i++) line[n++] = lab[i];
         line[n++] = ' ';
-        for (int k = 10000; k > 0; k /= 10) {
-            if (img_w >= k || k == 1) line[n++] = (char)('0' + (img_w / k) % 10);
-            if (img_w >= k) { /* emit all lower digits in this pass below */ }
-        }
-        /* Emit the two dimensions cleanly without leading zeros. */
-        n -= 0;
-        {
-            char tbuf[12]; int tl = 0, v = img_w;
-            if (v == 0) tbuf[tl++] = '0';
-            while (v > 0) { tbuf[tl++] = (char)('0' + v % 10); v /= 10; }
-            /* The loop above wrote nothing permanent; rebuild from scratch. */
-            n = 0;
-            for (int i = 0; lab[i] && n < 30; i++) line[n++] = lab[i];
-            line[n++] = ' ';
-            while (tl > 0) line[n++] = tbuf[--tl];
-            line[n++] = 'x';
-            tl = 0; v = img_h;
-            if (v == 0) tbuf[tl++] = '0';
-            while (v > 0) { tbuf[tl++] = (char)('0' + v % 10); v /= 10; }
-            while (tl > 0) line[n++] = tbuf[--tl];
-            line[n] = '\0';
-        }
+        char tbuf[12];
+        int tl = 0, v = img_w;
+        if (v == 0) tbuf[tl++] = '0';
+        while (v > 0) { tbuf[tl++] = (char)('0' + v % 10); v /= 10; }
+        while (tl > 0) line[n++] = tbuf[--tl];
+        line[n++] = 'x';
+        tl = 0; v = img_h;
+        if (v == 0) tbuf[tl++] = '0';
+        while (v > 0) { tbuf[tl++] = (char)('0' + v % 10); v /= 10; }
+        while (tl > 0) line[n++] = tbuf[--tl];
+        line[n] = '\0';
         gfx_text_ui(ix + 12, iy + 56, line, gfx_rgb(0x1A, 0x1A, 0x1A));
         n = 0;
         const char *fl = tr("photos_format");

@@ -475,6 +475,14 @@ static void esc_timeout_check(void){
 
 static int dialog_is_dir(const char *path){
     if(vfs_isdir(path)==1) return 1;
+    /* Implicit VFS folders stay folders even while empty (a fresh /tmp has no
+     * dirent yet, but typing its name in the dialog must still navigate). */
+    if(strcmp(path,"/tmp")==0 || strcmp(path,"tmp")==0 ||
+       strcmp(path,"/docs")==0 || strcmp(path,"docs")==0 ||
+       strcmp(path,"/src")==0 || strcmp(path,"src")==0 ||
+       strcmp(path,"/bin")==0 || strcmp(path,"bin")==0 ||
+       strcmp(path,"/etc")==0 || strcmp(path,"etc")==0 ||
+       strcmp(path,"/net")==0 || strcmp(path,"net")==0) return 1;
     const char *p=path;
     if(p[0]=='/') p++;
     if(p[0]=='\0') return 1;
