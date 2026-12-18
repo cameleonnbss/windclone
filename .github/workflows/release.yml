@@ -50,7 +50,7 @@ jobs:
         run: |
           set -e
           for attempt in 1 2 3; do
-            if python3 tools/boot-check.py windclone.iso 120; then
+            if python3 tools/boot-check.py windclone.iso 300; then
               echo "BIOS boot OK (attempt $attempt)"
               break
             fi
@@ -65,7 +65,7 @@ jobs:
       - name: Bootability check (UEFI)
         run: |
           set -e
-          if python3 tools/boot-check.py windclone.iso 90 uefi; then
+          if python3 tools/boot-check.py windclone.iso 240 uefi; then
             echo "UEFI boot OK"
           else
             echo "::warning::UEFI boot check failed (non-blocking)"

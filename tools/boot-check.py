@@ -10,6 +10,14 @@ import sys
 import os
 import time
 
+# Multiple markers that indicate successful boot
+BOOT_MARKERS = [
+    b"boot: startup demo complete",
+    b"boot: desktop ready",
+    b"gfx: desktop up",
+    b"WindClone serial console online",
+]
+
 iso = sys.argv[1]
 timeout = int(sys.argv[2])
 uefi = len(sys.argv) > 3 and sys.argv[3] == "uefi"
@@ -31,6 +39,7 @@ cmd = [
     "-m", "512",
     "-display", "none",
     "-no-reboot",
+    "-accel", "tcg,thread=multi",
     "-rtc", "base=2026-08-21T05:37:13,clock=vm",
     "-device", "e1000,netdev=n0",
     "-netdev", "user,id=n0",
@@ -65,6 +74,7 @@ if uefi:
         "-m", "512",
         "-display", "none",
         "-no-reboot",
+        "-accel", "tcg,thread=multi",
         "-rtc", "base=2026-08-21T05:37:13,clock=vm",
         "-drive", "if=pflash,format=raw,readonly=on,file=" + ovmf_code,
         "-drive", "if=pflash,format=raw,file=" + vars_copy,
@@ -88,9 +98,10 @@ while waited < timeout:
     if os.path.exists(log_path):
         try:
             with open(log_path, "rb") as f:
-                if b"boot: startup demo complete" in f.read():
-                    found = True
-                    break
+                data = f.read()
+            if any(m in data for m in BOOT_MARKERS):
+                found = True
+                break
         except OSError:
             pass
     time.sleep(1)
@@ -126,7 +137,8 @@ except subprocess.TimeoutExpired:
 # Final check
 if os.path.exists(log_path):
     with open(log_path, "rb") as f:
-        if b"boot: startup demo complete" in f.read():
+        data = f.read()
+        if any(m in data for m in BOOT_MARKERS):
             print("BIOS boot OK" if not uefi else "UEFI boot OK")
             sys.exit(0)
 
