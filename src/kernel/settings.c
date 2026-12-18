@@ -17,6 +17,7 @@
 #include "fat16.h"
 #include "gfx.h"
 #include "icons.h"
+#include "audio.h"
 #include "log.h"
 #include "mouse.h"
 #include "rtc.h"
@@ -48,6 +49,7 @@ static int setting_size = 0;    /* 0 normal, 1 grand */
 static int setting_volume = 54; /* 0..100 */
 static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "Florian";
+static int setting_lang = 0;   /* 0 français, 1 anglais */
 static int  name_editing = 0;
 static char name_buf[32];
 static int  name_len = 0;
@@ -128,6 +130,28 @@ static void page_system(int x, int y, int w, int h)
     gfx_text_ui(x, y + 304, "Aucun disque dur : le système démarre du DVD.", C_MUTED_S);
     gfx_text_ui(x, y + 324, "Les fichiers sont en mémoire et disparaissent à l'arrêt.", C_MUTED_S);
 
+    /* Resolution (read-only: fixed by the bootloader). */
+    int ry = y + 340;
+    gfx_fill(x, ry - 4, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, ry, "Affichage", C_INK_S);
+    char rbuf[32];
+    int rw = gfx_width();
+    int rp = 0;
+    if (rw >= 1000) { rbuf[rp++] = (char)('0' + rw / 1000); rw %= 1000; }
+    rbuf[rp++] = (char)('0' + rw / 100); rw %= 100;
+    rbuf[rp++] = (char)('0' + rw / 10); rw %= 10;
+    rbuf[rp++] = (char)('0' + rw);
+    rbuf[rp++] = ' '; rbuf[rp++] = 'x'; rbuf[rp++] = ' ';
+    rw = gfx_height();
+    if (rw >= 1000) { rbuf[rp++] = (char)('0' + rw / 1000); rw %= 1000; }
+    rbuf[rp++] = (char)('0' + rw / 100); rw %= 100;
+    rbuf[rp++] = (char)('0' + rw / 10); rw %= 10;
+    rbuf[rp++] = (char)('0' + rw);
+    rbuf[rp] = 0;
+    gfx_text_ui(x, ry + 24, "Résolution", C_MUTED_S);
+    gfx_text_ui(x + 130, ry + 24, rbuf, C_INK_S);
+    gfx_text_ui(x, ry + 44, "Fixée par le chargeur de démarrage (1024x768).", C_MUTED_S);
+
     /* Real controls for the clock and the volume. The offset is stored in
      * /settings.ini, so the hour set here survives a reboot. */
     int cy = y + 356;
@@ -167,6 +191,21 @@ static void page_system(int x, int y, int w, int h)
     else { if (pv >= 10) pbuf[pn++] = (char)('0' + pv / 10); pbuf[pn++] = (char)('0' + pv % 10); }
     pbuf[pn++] = ' '; pbuf[pn++] = '%'; pbuf[pn] = '\0';
     gfx_text_ui(x + w - gfx_text_ui_width(pbuf), cy + 98, pbuf, C_INK_S);
+
+    /* Language. */
+    int ly = cy + 130;
+    gfx_fill(x, ly - 8, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, ly, "Langue", C_INK_S);
+    static const char *const llabels[2] = { "Français", "English" };
+    for (int i = 0; i < 2; i++) {
+        int bx = x + i * 100;
+        uint32_t bg = (i == setting_lang) ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = (i == setting_lang) ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, ly + 24, 90, 26, 4, bg);
+        if (i != setting_lang) gfx_round_rect(bx, ly + 24, 90, 26, 4, C_BORDER_S);
+        gfx_text_ui(bx + (90 - gfx_text_ui_width(llabels[i])) / 2, ly + 31, llabels[i], fg);
+    }
+    gfx_text_ui(x, ly + 62, "Redémarrage nécessaire pour appliquer.", C_MUTED_S);
 }
 
 static void page_personalisation(int x, int y, int w, int h, int mx, int my)

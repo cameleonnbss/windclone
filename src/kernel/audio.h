@@ -27,4 +27,7 @@ int audio_beep(unsigned hz, unsigned ms);
  * at most one 4 KiB frame is held until the next call. */
 int audio_tone(unsigned hz, unsigned ms);
 
+/* Set mixer master + voice volume (0..100). */
+void audio_set_volume(int pct);
+
 #endif

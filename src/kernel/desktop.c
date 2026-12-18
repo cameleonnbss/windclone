@@ -59,6 +59,7 @@ static void open_fixed(int id);
 #include "installer.h"
 #include "paint.h"
 #include "taskmgr.h"
+#include "audio.h"
 #include "eventlog.h"
 #include "tmpfs.h"
 #include "serial.h"
@@ -3136,6 +3137,7 @@ static void toggle_show_desktop(void)
 static void open_fixed(int id)
 {
     struct window *w = &wins[id];
+    if (audio_present()) audio_beep(880, 40);
     w->open = 1;
     w->min = 0;
     w->anim_min = 0;

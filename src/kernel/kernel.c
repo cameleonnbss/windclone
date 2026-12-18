@@ -560,6 +560,7 @@ void kmain(void)
      * it. A polled driver, so there is no IRQ plumbing to arm. */
     e1000_init();
     audio_init();
+    if (audio_present()) audio_beep(660, 120);
     net_init();
     dns_init();
     /* The TLS client needs random bytes for its ClientHello and its ephemeral

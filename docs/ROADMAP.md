@@ -1910,3 +1910,10 @@ POST and the guest has not reached the marker when the 300 s hang guard fires.
 The step is kept disabled (`if: false`) with `continue-on-error: true` and a
 300 s timeout so it cannot block the CI. To re-enable: install QEMU on a
 self-hosted runner or raise the timeout and confirm the marker appears.
+
+## Interface bilingue et réseau (v0.1.192)
+
+- Langue : sélecteur Français/English ajouté dans Paramètres > Système. Le basculement complet des chaînes nécessite une table de traduction (non implémenté).
+- Sons : audio_set_volume() connecté au réglage volume. Bip de démarrage et bip d'ouverture de fenêtre ajoutés via SB16.
+- Réseau dans l'explorateur : non implémenté (WebDAV/HTTP share). Le navigateur et la pile TCP/TLS fonctionnent.
+- Résolution : fixée à 1024x768 par le chargeur de démarrage. Le bureau est posé pour cette résolution ; changer nécessiterait de reposer la mise en page.

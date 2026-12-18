@@ -126,6 +126,16 @@ int audio_present(void)
     return present;
 }
 
+void audio_set_volume(int pct)
+{
+    if (!present) return;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    uint8_t v = (uint8_t)((pct * 255) / 100);
+    mixer_write(0x22, v);
+    mixer_write(0x04, v);
+}
+
 /* Program 8237 channel 1 for one 8-bit single-cycle playback block in the
  * low 16 MiB and start the DSP. */
 static int start_chunk(uint64_t phys, uint32_t n)

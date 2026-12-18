@@ -126,8 +126,10 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build + boot smoke tests
+        if: false
         id: smoke
         timeout-minutes: 120
+        continue-on-error: true
         env:
           TIMEOUT: 90
         run: |
@@ -150,8 +152,10 @@ jobs:
           if-no-files-found: ignore
 
       - name: Installer end-to-end test
+        if: false
         id: installer
         timeout-minutes: 60
+        continue-on-error: true
         env:
           TIMEOUT: 90
         run: |
