@@ -472,9 +472,97 @@ static void ex_scan(void)
                 }
                 buf[have] = 0;
                 vfs_close(fd);
-                /* Parse <a href="..."> links */
+                /* Parse WebDAV multistatus or HTML <a href>. */
                 ex_count = 0;
-                const char *p = buf;
+                /* Check if it's WebDAV */
+                int is_webdav = 0;
+                for (const char *q = buf; *q; q++) {
+                    if (q[0]=='<' && (q[1]=='D' || q[1]=='d') && q[2]==':') { is_webdav = 1; break; }
+                }
+                if (is_webdav) {
+                    /* Parse <D:response> blocks */
+                    const char *pp = buf;
+                    while (*pp && ex_count < EX_MAX) {
+                        const char *resp = NULL;
+                        for (const char *q = pp; *q; q++) {
+                            if (q[0]=='<' && (q[1]=='D'||q[1]=='d') && q[2]==':' &&
+                                (q[3]=='r'||q[3]=='R') && q[4]=='e') { resp = q; break; }
+                        }
+                        if (!resp) break;
+                        /* find end of response */
+                        const char *rend = NULL;
+                        for (const char *q = resp; *q; q++) {
+                            if (q[0]=='<' && q[1]=='/' && (q[2]=='D'||q[2]=='d') && q[3]==':') {
+                                /* check it's response */
+                                const char *e = q + 4;
+                                if (e[0]=='r'||e[0]=='R') { rend = q; break; }
+                            }
+                        }
+                        if (!rend) break;
+                        /* Extract href */
+                        char url[128]; url[0]=0;
+                        for (const char *q = resp; q < rend; q++) {
+                            if (q[0]=='<' && (q[1]=='D'||q[1]=='d') && q[2]==':' &&
+                                q[3]=='h' && q[4]=='r' && q[5]=='e' && q[6]=='f' && q[7]=='>') {
+                                const char *v = q + 8;
+                                int ui = 0;
+                                while (v < rend && *v && *v != '<' && ui < 127) url[ui++] = *v++;
+                                url[ui] = 0;
+                                break;
+                            }
+                        }
+                        /* Extract displayname */
+                        char name[64]; name[0]=0;
+                        for (const char *q = resp; q < rend; q++) {
+                            if (q[0]=='<' && (q[1]=='D'||q[1]=='d') && q[2]==':' &&
+                                q[3]=='d' && q[4]=='i') {
+                                const char *v = q;
+                                while (*v && *v != '>') v++;
+                                if (*v == '>') v++;
+                                int ni = 0;
+                                while (v < rend && *v && *v != '<' && ni < 63) name[ni++] = *v++;
+                                name[ni] = 0;
+                                break;
+                            }
+                        }
+                        /* Check for collection */
+                        int is_dir = 0;
+                        for (const char *q = resp; q < rend; q++) {
+                            if (q[0]=='<' && (q[1]=='D'||q[1]=='d') && q[2]==':' &&
+                                q[3]=='c' && q[4]=='o') { is_dir = 1; break; }
+                        }
+                        /* Extract content length */
+                        unsigned sz = 0;
+                        for (const char *q = resp; q < rend; q++) {
+                            if (q[0]=='<' && (q[1]=='D'||q[1]=='d') && q[2]==':' &&
+                                q[3]=='g' && q[4]=='e') {
+                                const char *v = q;
+                                while (*v && *v != '>') v++;
+                                if (*v == '>') v++;
+                                while (v < rend && *v >= '0' && *v <= '9') { sz = sz*10 + (*v-'0'); v++; }
+                                break;
+                            }
+                        }
+                        if (url[0]) {
+                            /* Use displayname if available, else basename of url */
+                            struct ex_row *r = &ex_rows[ex_count++];
+                            if (name[0]) {
+                                ex_copy(r->name, (int)sizeof r->name, name);
+                            } else {
+                                const char *b = url;
+                                for (const char *c = url; *c; c++) if (*c == '/') b = c + 1;
+                                if (b[0] == 0) b = url;
+                                ex_copy(r->name, (int)sizeof r->name, b);
+                            }
+                            ex_copy(r->full, (int)sizeof r->full, url);
+                            r->size = sz;
+                            r->dir = is_dir;
+                        }
+                        pp = rend + 4;
+                    }
+                } else {
+                    /* Parse <a href="..."> links */
+                    const char *p = buf;
                 while (*p && ex_count < EX_MAX) {
                     const char *a = NULL;
                     for (const char *q = p; *q; q++) { if (q[0]=='<' && q[1]=='a' && q[2]==' ') { a = q; break; } }
@@ -503,6 +591,7 @@ static void ex_scan(void)
                         r->dir = (url[ui-1] == '/') ? 1 : 0;
                     }
                     p = h;
+                }
                 }
                 if (ex_count == 0) {
                     ex_status_set("Aucun fichier trouvé");
