@@ -307,3 +307,55 @@ int audio_beep(unsigned hz, unsigned ms)
          hz, ms, (unsigned)total, SAMPLE_RATE);
     return 0;
 }
+
+int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate)
+{
+    if (!present || samples == 0 || len == 0)
+        return -1;
+    if (rate < 4000) rate = 4000;
+    if (rate > 44100) rate = 44100;
+    if (async_phys != 0) {
+        /* A queued async tone owns the DMA channel; wait for it to finish. */
+        wait_ms(220);
+    }
+    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
+    if (phys == 0)
+        return -1;
+    uint8_t *buf = (uint8_t *)pmm_phys_to_virt(phys);
+    if (dsp_write(0xD1) != 0) {
+        pmm_free_frame(phys);
+        return -1;
+    }
+    if (dsp_write(0x41) != 0 ||
+        dsp_write((uint8_t)(rate >> 8)) != 0 ||
+        dsp_write((uint8_t)(rate & 0xFF)) != 0) {
+        pmm_free_frame(phys);
+        return -1;
+    }
+    unsigned sent = 0;
+    while (sent < len) {
+        unsigned n = len - sent;
+        if (n > CHUNK_BYTES)
+            n = CHUNK_BYTES;
+        for (unsigned i = 0; i < n; i++)
+            buf[i] = samples[sent + i];
+        if (start_chunk(phys, n) != 0) {
+            outb(DMA_MASK, 0x05);
+            pmm_free_frame(phys);
+            return -1;
+        }
+        unsigned block_ms = (unsigned)(((uint64_t)n * 1000ULL) / rate);
+        wait_ms(block_ms + 25);
+        sent += n;
+    }
+    outb(DMA_MASK, 0x05);
+    dsp_write(0xD3);
+    pmm_free_frame(phys);
+    serial_write("audio: pcm ");
+    serial_write_dec(len);
+    serial_write(" samples @ ");
+    serial_write_dec(rate);
+    serial_write(" Hz through SB16 DMA\n");
+    klog("audio: pcm %u samples @ %u Hz done (SB16 8-bit mono)", len, rate);
+    return (int)len;
+}

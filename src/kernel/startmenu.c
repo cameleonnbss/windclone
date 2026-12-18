@@ -50,7 +50,7 @@ static const struct pin {
     { "Calculatrice", WC_ICON_CALC,     SM_ACT_PROGRAM,  "calc" },
     { "Explorateur",  WC_ICON_EXPLORER, SM_ACT_EXPLORER, "docs" },
     { "Paramètres",   WC_ICON_SETTINGS, SM_ACT_SETTINGS, "1" },
-    { "Terminal",     WC_ICON_TERMINAL, SM_ACT_TERMINAL, NULL },
+    { "Lecteur multimédia", WC_ICON_FILE_VIDEO, SM_ACT_PROGRAM, "media" },
     { "Corbeille",    WC_ICON_TRASH,    SM_ACT_TRASH,    NULL },
     { "Bloc-notes",   WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "note" },
     { "Navigateur",   WC_ICON_BROWSER,  SM_ACT_PROGRAM,  "browser" },
@@ -113,6 +113,7 @@ static const char *display_name(const char *name, char *buf, int cap)
 {
     static const struct { const char *bin; const char *label; } names[] = {
         { "calc", "Calculatrice" }, { "note", "Bloc-notes" },
+        { "media", "Lecteur multimédia" },
         { "view", "Lecteur de texte" }, { "imgview", "Photos" },
         { "browser", "Navigateur" }, { "unzip", "Décompresseur" },
         { "find", "Rechercher" }, { "fc", "Comparer" },
@@ -751,6 +752,7 @@ static enum wc_icon program_icon(const char *name)
         enum wc_icon icon;
     } table[] = {
         { "calc",     WC_ICON_CALC },
+        { "media",    WC_ICON_FILE_VIDEO },
         { "note",     WC_ICON_NOTEPAD },
         { "browser",  WC_ICON_BROWSER },
         { "imgview",  WC_ICON_FILE_IMAGE },
