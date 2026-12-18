@@ -35,6 +35,7 @@
 ------------------------------------------------------------------------------*/
 
 #include "h264bsd_slice_data.h"
+#include "h264bsd_cabac.h"
 #include "h264bsd_util.h"
 #include "h264bsd_vlc.h"
 
@@ -99,6 +100,8 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
     u32 mbCount;
     i32 qpY;
     macroblockLayer_t *mbLayer;
+    cabacDec_t cabac;
+    u32 use_cabac;
 
 /* Code */
 
@@ -128,6 +131,12 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
     /* initial quantization parameter for the slice is obtained as the sum of
      * initial QP for the picture and sliceQpDelta for the current slice */
     qpY = (i32)pStorage->activePps->picInitQp + pSliceHeader->sliceQpDelta;
+
+    use_cabac = pStorage->activePps->entropyCodingModeFlag;
+    if (use_cabac) {
+        h264bsdCabacInit(&cabac, pStrmData, (u32)qpY,
+            pSliceHeader->cabacInitIdc, pSliceHeader->sliceType);
+    }
     do
     {
         /* primary picture and already decoded macroblock -> error */
@@ -140,7 +149,7 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
         SetMbParams(pStorage->mb + currMbAddr, pSliceHeader,
             pStorage->slice->sliceId, pStorage->activePps->chromaQpIndexOffset);
 
-        if (!IS_I_SLICE(pSliceHeader->sliceType))
+        if (!IS_I_SLICE(pSliceHeader->sliceType) && !use_cabac)
         {
             if (!prevSkipped)
             {
@@ -172,9 +181,15 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
         else
         {
             prevSkipped = HANTRO_FALSE;
-            tmp = h264bsdDecodeMacroblockLayer(pStrmData, mbLayer,
-                pStorage->mb + currMbAddr, pSliceHeader->sliceType,
-                pSliceHeader->numRefIdxL0Active);
+            if (use_cabac) {
+                tmp = h264bsdDecodeMacroblockLayerCabac(pStrmData, mbLayer,
+                    pStorage->mb + currMbAddr, pSliceHeader->sliceType,
+                    pSliceHeader->numRefIdxL0Active, &cabac);
+            } else {
+                tmp = h264bsdDecodeMacroblockLayer(pStrmData, mbLayer,
+                    pStorage->mb + currMbAddr, pSliceHeader->sliceType,
+                    pSliceHeader->numRefIdxL0Active);
+            }
             if (tmp != HANTRO_OK)
             {
                 EPRINT("macroblock_layer");
@@ -199,16 +214,21 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
         /* keep on processing as long as there is stream data left or
          * processing of macroblocks to be skipped based on the last skipRun is
          * not finished */
-        moreMbs = (h264bsdMoreRbspData(pStrmData) || skipRun) ?
-                                        HANTRO_TRUE : HANTRO_FALSE;
+        if (use_cabac) {
+            u32 nextAddr = h264bsdNextMbAddress(pStorage->sliceGroupMap,
+                pStorage->picSizeInMbs, currMbAddr);
+            moreMbs = (nextAddr != 0) ? HANTRO_TRUE : HANTRO_FALSE;
+            currMbAddr = nextAddr;
+        } else {
+            moreMbs = (h264bsdMoreRbspData(pStrmData) || skipRun) ?
+                                            HANTRO_TRUE : HANTRO_FALSE;
+        }
 
         /* lastMbAddr is only updated for intra slices (all macroblocks of
          * inter slices will be lost in case of an error) */
         if (IS_I_SLICE(pSliceHeader->sliceType))
             pStorage->slice->lastMbAddr = currMbAddr;
 
-        currMbAddr = h264bsdNextMbAddress(pStorage->sliceGroupMap,
-            pStorage->picSizeInMbs, currMbAddr);
         /* data left in the buffer but no more macroblocks for current slice
          * group -> error */
         if (moreMbs && !currMbAddr)

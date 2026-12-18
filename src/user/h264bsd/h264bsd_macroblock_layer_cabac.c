@@ -209,7 +209,7 @@ u32 h264bsdDecodeMacroblockLayerCabac(strmData_t *pStrmData,
                 r++;
                 if (r >= 32) break;
             }
-            pMbLayer->mbPred.refIdxL0[0] = r;
+            pMbLayer->mbPred.refIdxL0[0] = 0;
 
             /* mvd x */
             u32 base = 40;

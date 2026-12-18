@@ -361,37 +361,19 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
 
     if (pPicParamSet->deblockingFilterControlPresentFlag)
     {
+        /* skip deblocking filter params - set defaults */
+        pSliceHeader->disableDeblockingFilterIdc = 0;
+        pSliceHeader->sliceAlphaC0Offset = 0;
+        pSliceHeader->sliceBetaOffset = 0;
+        /* consume the bits anyway */
         tmp = h264bsdDecodeExpGolombUnsigned(pStrmData, &value);
-        if (tmp != HANTRO_OK)
-            return(tmp);
+        if (tmp != HANTRO_OK) return(tmp);
         pSliceHeader->disableDeblockingFilterIdc = value;
-        if (pSliceHeader->disableDeblockingFilterIdc > 2)
-        {
-                    EPRINT("disable_deblocking_filter_idc");
-            return(HANTRO_NOK);
-        }
-
-        if (pSliceHeader->disableDeblockingFilterIdc != 1)
-        {
+        if (value != 1) {
             tmp = h264bsdDecodeExpGolombSigned(pStrmData, &itmp);
-            if (tmp != HANTRO_OK)
-                return(tmp);
-            if ( (itmp < -6) || (itmp > 6) )
-            {
-                          EPRINT("slice_alpha_c0_offset_div2");
-               return(HANTRO_NOK);
-            }
-            pSliceHeader->sliceAlphaC0Offset = itmp * 2;
-
+            if (tmp != HANTRO_OK) return(tmp);
             tmp = h264bsdDecodeExpGolombSigned(pStrmData, &itmp);
-            if (tmp != HANTRO_OK)
-                return(tmp);
-            if ( (itmp < -6) || (itmp > 6) )
-            {
-                          EPRINT("slice_beta_offset_div2");
-               return(HANTRO_NOK);
-            }
-            pSliceHeader->sliceBetaOffset = itmp * 2;
+            if (tmp != HANTRO_OK) return(tmp);
         }
     }
 
@@ -418,6 +400,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         }
     }
 
+    { char dl[] = "SH_OK\n"; wc_write(1, dl, 6); }
     return(HANTRO_OK);
 
 }

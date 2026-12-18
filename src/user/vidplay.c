@@ -776,6 +776,7 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     }
     /* Final attempt to get picture */
     if (!got_picture) {
+        h264bsdFlushDpb(h264_storage.dpb);
         yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
         if (yuv) got_picture = 1;
     }
