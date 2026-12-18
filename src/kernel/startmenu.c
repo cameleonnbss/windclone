@@ -57,7 +57,7 @@ static const struct pin {
     { "Photos",       WC_ICON_PHOTOS,   SM_ACT_PROGRAM,  "imgview" },
     { "Gestionnaire des tâches", WC_ICON_INFO, SM_ACT_PROGRAM, "tasklist" },
     { "WordPad",      WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "wordpad" },
-    { "Installateur", WC_ICON_STORE,     SM_ACT_INSTALLER, NULL },
+    { "Météo",        WC_ICON_NETWORK_GLOBE, SM_ACT_PROGRAM, "weather" },
     { "Paint",        WC_ICON_PHOTOS,    SM_ACT_PAINT,     NULL },
 };
 #define PIN_N ((int)(sizeof pins / sizeof pins[0]))
@@ -114,7 +114,7 @@ static const char *display_name(const char *name, char *buf, int cap)
     static const struct { const char *bin; const char *label; } names[] = {
         { "calc", "Calculatrice" }, { "note", "Bloc-notes" },
         { "media", "Lecteur multimédia" },
-        { "wordpad", "WordPad" }, { "view", "Lecteur de texte" }, { "imgview", "Photos" },
+        { "wordpad", "WordPad" }, { "weather", "Météo" }, { "view", "Lecteur de texte" }, { "imgview", "Photos" },
         { "browser", "Navigateur" }, { "unzip", "Décompresseur" },
         { "find", "Rechercher" }, { "fc", "Comparer" },
         { "ls", "Liste des fichiers" }, { "cat", "Afficher" },
@@ -757,6 +757,7 @@ static enum wc_icon program_icon(const char *name)
         { "browser",  WC_ICON_BROWSER },
         { "imgview",  WC_ICON_FILE_IMAGE },
         { "wordpad",  WC_ICON_NOTEPAD },
+        { "weather",  WC_ICON_NETWORK_GLOBE },
         { "view",     WC_ICON_FILE_TEXT },
         { "cat",      WC_ICON_FILE_TEXT },
         { "ls",       WC_ICON_FOLDER },
