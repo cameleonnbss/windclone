@@ -3030,6 +3030,41 @@ void desktop_key(int ev)
         cycle_wallpaper(W, H);
         break;
 
+    case WC_SYS_COPY:
+        serial_write("wm: shortcut Ctrl+C\n");
+        if (focused() == WIN_EXPLORER) explorer_copy();
+        break;
+
+    case WC_SYS_PASTE:
+        serial_write("wm: shortcut Ctrl+V\n");
+        if (focused() == WIN_EXPLORER) explorer_paste();
+        break;
+
+    case WC_SYS_CUT:
+        serial_write("wm: shortcut Ctrl+X\n");
+        if (focused() == WIN_EXPLORER) explorer_cut();
+        break;
+
+    case WC_SYS_RENAME:
+        serial_write("wm: shortcut F2\n");
+        if (focused() == WIN_EXPLORER) explorer_rename_selected();
+        break;
+
+    case WC_SYS_DELETE:
+        serial_write("wm: shortcut Delete\n");
+        if (focused() == WIN_EXPLORER) explorer_delete_selected();
+        break;
+
+    case WC_SYS_ESCAPE:
+        if (run_open) { run_close(); break; }
+        if (ctx_open) { ctx_close(); break; }
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; break; }
+        {
+            int id = focused();
+            if (id >= 0) close_window(id);
+        }
+        break;
+
     default:
         break;
     }

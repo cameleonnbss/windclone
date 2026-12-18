@@ -27,4 +27,12 @@ int explorer_key(int ch);
  * way the old tab strip did, so the serial contract stays readable. */
 void explorer_open_at(const char *path);
 
+/* Public wrappers for desktop keyboard shortcuts. */
+int  explorer_active(void);
+void explorer_copy(void);
+void explorer_cut(void);
+void explorer_paste(void);
+void explorer_rename_selected(void);
+void explorer_delete_selected(void);
+
 #endif

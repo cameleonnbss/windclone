@@ -575,6 +575,36 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_HELP);
         return;
     }
+    /* Ctrl+C: copy. */
+    if (base == 0x2E && ctrl_down && !alt_down && !win_down) {
+        sys_push(WC_SYS_COPY);
+        return;
+    }
+    /* Ctrl+V: paste. */
+    if (base == 0x2F && ctrl_down && !alt_down && !win_down) {
+        sys_push(WC_SYS_PASTE);
+        return;
+    }
+    /* Ctrl+X: cut. */
+    if (base == 0x2D && ctrl_down && !alt_down && !win_down) {
+        sys_push(WC_SYS_CUT);
+        return;
+    }
+    /* F2: rename. */
+    if (base == 0x3C && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        sys_push(WC_SYS_RENAME);
+        return;
+    }
+    /* Delete: move to recycle bin. */
+    if (base == 0x53 && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        sys_push(WC_SYS_DELETE);
+        return;
+    }
+    /* Escape: close dialog / cancel. */
+    if (base == 0x01 && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        sys_push(WC_SYS_ESCAPE);
+        return;
+    }
 
     char c = shift_down ? map_shift[base] : map_plain[base];
     if (kb_azerty) {

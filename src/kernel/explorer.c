@@ -2761,3 +2761,12 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     serial_write("\n");
     return 1;
 }
+
+/* --- public wrappers for desktop keyboard shortcuts --------------------- */
+int explorer_active(void) { return 1; }
+
+void explorer_copy(void) { ex_copy_selected(0); }
+void explorer_cut(void) { ex_copy_selected(1); }
+void explorer_paste(void) { ex_paste(); }
+void explorer_rename_selected(void) { ex_rename(); }
+void explorer_delete_selected(void) { ex_delete(); }
