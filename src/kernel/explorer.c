@@ -749,6 +749,13 @@ static void ex_scan(void)
     }
 
     ex_count = n;
+    if (ex_filter_len > 0) {
+        serial_write("wm: explorer search \"");
+        serial_write(ex_filter);
+        serial_write("\" ");
+        serial_write_dec((uint64_t)n);
+        serial_write(" results\n");
+    }
     if (ex_sel >= ex_count)
         ex_sel = -1;
     for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
@@ -2084,7 +2091,7 @@ void explorer_draw(int x, int y, int w, int h)
     if (ex_filter_len > 0 || ex_search_edit)
         gfx_text_ui(cx0 + cw - 162, ay + 8, ex_filter_len > 0 ? ex_filter : "|", C_INK_CHROME);
     else
-        gfx_text_ui(cx0 + cw - 162, ay + 8, "Rechercher", C_MUTED_CHROME);
+        gfx_text_ui(cx0 + cw - 162, ay + 8, tr("search"), C_MUTED_CHROME);
     if (ex_filter_len > 0)
         gfx_text_ui(cx0 + cw - 22, ay + 8, "x", C_MUTED_CHROME);
 
@@ -2174,14 +2181,34 @@ void explorer_draw(int x, int y, int w, int h)
     /* /tmp is a real RAM store. Say so on the one folder where losing bytes at
      * reboot would otherwise be a surprise; Windows' %TEMP% is recoverable, and
      * until a disk exists this banner is the honest equivalent of that warning. */
+    char sres[160];
     const char *status = ex_status;
-    if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, tr("ready")) == 0)
+    if (ex_filter_len > 0) {
+        int ri = 0;
+        const char *pfx = tr("search_results_prefix");
+        for (int i = 0; pfx[i] && ri < 122; i++) sres[ri++] = pfx[i];
+        sres[ri++] = ' '; sres[ri++] = '"'; sres[ri++] = '\'';
+        for (int i = 0; ex_filter[i] && ri < 122; i++) sres[ri++] = ex_filter[i];
+        sres[ri++] = '\''; sres[ri++] = '"'; sres[ri++] = ' '; sres[ri++] = ':'; sres[ri++] = ' ';
+        int n2 = ex_count;
+        char tmp2[12]; int t2 = 0;
+        if (n2 == 0) tmp2[t2++] = '0';
+        else { char r2[12]; int rt2 = 0; while (n2 > 0) { r2[rt2++] = (char)('0' + n2 % 10); n2 /= 10; } while (rt2 > 0) tmp2[t2++] = r2[--rt2]; }
+        for (int i = 0; i < t2 && ri < 126; i++) sres[ri++] = tmp2[i];
+        sres[ri++] = ' ';
+        const char *sfx = tr("search_results_suffix");
+        for (int i = 0; sfx[i] && ri < 158; i++) sres[ri++] = sfx[i];
+        sres[ri] = '\0';
+        status = sres;
+    } else if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, tr("ready")) == 0)
         status = tr("ram_volatile__ce_dossier_sera_vide_au_redemarrage");
     {
         /* A warning or an error in the status line carries the Windows badge
          * that means it, so the message is not only a colour change. */
         enum wc_icon badge = WC_ICON_COUNT;
-        if (status != ex_status)
+        if (ex_filter_len > 0)
+            badge = WC_ICON_SEARCH;
+        else if (status != ex_status)
             badge = WC_ICON_WARNING;
         else if (ex_contains(status, "introuvable") ||
                  ex_contains(status, tr("annule")))
@@ -2189,7 +2216,7 @@ void explorer_draw(int x, int y, int w, int h)
         if (badge != WC_ICON_COUNT)
             gfx_blit_argb(wc_icon_pixels(badge, 16), 16, cx0 + 12, sy + 6);
         gfx_text_ui(cx0 + (badge != WC_ICON_COUNT ? 32 : 12), sy + 7, status,
-                    status == ex_status ? C_MUTED_CHROME : gfx_rgb(0xB0, 0x4A, 0x00));
+                    (ex_filter_len == 0 && status != ex_status) ? gfx_rgb(0xB0, 0x4A, 0x00) : C_MUTED_CHROME);
     }
     /* count */
     char cnt[32]; int ci=0;

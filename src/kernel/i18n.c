@@ -220,6 +220,8 @@ static const entry_t table[] = {
     { "dossier_systeme_suppression_impossible", "DOSSIER SYSTEME: SUPPRESSION IMPOSSIBLE.", "SYSTEM FOLDER: CANNOT DELETE." },
     { "beep_aucune_carte_sonore_sb16_detectee", "BEEP: AUCUNE CARTE SONORE SB16 DETECTEE.", "BEEP: NO SB16 SOUND CARD DETECTED." },
     { "copie_de_dossier_utilisez_lexplorateur", "COPIE DE DOSSIER: UTILISEZ L'EXPLORATEUR.", "FOLDER COPY: USE EXPLORER." },
+    { "search_results_prefix", "Résultats pour", "Results for" },
+    { "search_results_suffix", "résultat(s)", "result(s)" },
     { "paint_tool_pencil", "Pinceau", "Pencil" },
     { "paint_tool_line", "Ligne", "Line" },
     { "paint_tool_rect", "Rectangle", "Rectangle" },
