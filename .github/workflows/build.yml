@@ -88,6 +88,18 @@ jobs:
           path: /tmp/wc-*.png
           if-no-files-found: ignore
 
+      - name: Video, image and real-site acceptance
+        timeout-minutes: 30
+        run: |
+          # Deterministic local-network checks: real MP4 fetched over HTTP,
+          # 24 fps playback, pause/step/resize, JPEG image mode, download,
+          # favorites and video handoff to /bin/vidplay.
+          python3 tools/qemu-desktop.py windclone.iso vidplaytest
+          python3 tools/qemu-desktop.py windclone.iso browsertest
+          # Real HTTPS pages reached by the kernel TLS stack.
+          python3 tools/qemu-desktop.py windclone.iso githubshot
+          python3 tools/qemu-desktop.py windclone.iso youtubeshot
+
       - name: Build educational MBR image
         run: make mbr
 
