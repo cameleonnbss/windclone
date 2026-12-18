@@ -870,6 +870,20 @@ static void ex_open_file(const char *full)
         serial_write(full);
         serial_write("\n");
         return;
+    } else if (ex_ends_with(full, ".pdf")) {
+        desktop_open_media();
+        ex_status_set("Visionneuse PDF ouverte");
+        serial_write("wm: explorer pdf ");
+        serial_write(full);
+        serial_write("\n");
+        return;
+    } else if (ex_ends_with(full, ".wav")) {
+        desktop_open_media();
+        ex_status_set("Magnetophone ouvert");
+        serial_write("wm: explorer wav ");
+        serial_write(full);
+        serial_write("\n");
+        return;
     } else if (ex_ends_with(full, ".bmp") || ex_ends_with(full, ".png") ||
                ex_ends_with(full, ".jpg") || ex_ends_with(full, ".jpeg")) {
         /* Open in the real Photos window. */
