@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 /* Provide malloc/free using a static bump allocator. */
-#define H264BSD_HEAP_SIZE (1 * 1024 * 1024)
+#define H264BSD_HEAP_SIZE (4 * 1024 * 1024)
 static unsigned char h264bsd_heap[H264BSD_HEAP_SIZE];
 static unsigned long h264bsd_heap_pos = 0;
 

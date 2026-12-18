@@ -745,6 +745,16 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     for (int nal_iter = 0; nal_iter < 64 && remaining > 0; nal_iter++) {
         u32 readBytes = 0;
         ret = h264bsdDecode(&h264_storage, bufptr, (u32)remaining, 0, &readBytes);
+        {
+            char pl[100]; unsigned pn = 0;
+            pn = app_str(pl, pn, "vidplay: h264 ret=", sizeof pl);
+            pn = app_dec(pl, pn, (unsigned long)ret, sizeof pl);
+            pn = app_str(pl, pn, " read=", sizeof pl);
+            pn = app_dec(pl, pn, (unsigned long)readBytes, sizeof pl);
+            pn = app_str(pl, pn, " nal=", sizeof pl);
+            if (remaining >= 5) pn = app_dec(pl, pn, (unsigned long)bufptr[4] & 0x1F, sizeof pl);
+            pl[pn] = '\n'; wc_write(1, pl, pn + 1);
+        }
         if (ret == H264BSD_ERROR || ret == H264BSD_PARAM_SET_ERROR) break;
         /* Advance buffer */
         if (readBytes > 0 && readBytes <= (u32)remaining) {
@@ -770,7 +780,9 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
         if (yuv) got_picture = 1;
     }
 
-    if (!got_picture || !yuv) return -1;
+    if (!got_picture || !yuv) {
+        return -1;
+    }
 
     u32 w = h264bsdPicWidth(&h264_storage) * 16;
     u32 h = h264bsdPicHeight(&h264_storage) * 16;

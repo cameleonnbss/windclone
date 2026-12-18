@@ -1450,6 +1450,41 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-youtube.png")
         print("YOUTUBESHOT OK: title=%s" % title)
 
+    elif sc == "youtubeplay":
+        # Real YouTube: resolve stream via InnerTube ANDROID_VR, play in vidplay.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
+        time.sleep(0.3)
+        mon.type_text("browser")
+        time.sleep(0.3)
+        mon.key("ret")
+        wait_serial(r"wm: run 'browser'")
+        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=60)
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/watch", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=180)
+        mark, _ = wait_serial_after(mark, r"browser: youtube video dQw4w9WgXcQ", timeout=30)
+        time.sleep(3.0)
+        mon.key("v")
+        mark, _ = wait_serial_after(mark, r"browser: play ", timeout=20)
+        # Wait for first frame decode
+        try:
+            mark, _ = wait_serial_after(mark, r"vidplay: codec ", timeout=60)
+        except Exception:
+            pass
+        time.sleep(2.0)
+        mon.shot("/tmp/wc-youtube-play-1.png")
+        time.sleep(4.0)
+        mon.shot("/tmp/wc-youtube-play-2.png")
+        time.sleep(4.0)
+        mon.shot("/tmp/wc-youtube-play-3.png")
+        print("YOUTUBEPLAY DONE")
+
     elif sc == "vidplayshot":
         # Run vidplay with its default URL (demo.mp4 on the harness HTTP server)
         # and capture the player while it reads the fetched video.

@@ -123,7 +123,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
     pSliceHeader->firstMbInSlice = value;
     if (value >= picSizeInMbs)
     {
-        EPRINT("first_mb_in_slice");
+            EPRINT("first_mb_in_slice");
         return(HANTRO_NOK);
     }
 
@@ -138,7 +138,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
            IS_IDR_NAL_UNIT(pNalUnit) ||
            !pSeqParamSet->numRefFrames ) )
     {
-        EPRINT("slice_type");
+            EPRINT("slice_type");
         return(HANTRO_NOK);
     }
 
@@ -148,7 +148,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
     pSliceHeader->picParameterSetId = value;
     if (pSliceHeader->picParameterSetId != pPicParamSet->picParameterSetId)
     {
-        EPRINT("pic_parameter_set_id");
+            EPRINT("pic_parameter_set_id");
         return(HANTRO_NOK);
     }
 
@@ -163,7 +163,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         return(HANTRO_NOK);
     if (IS_IDR_NAL_UNIT(pNalUnit) && tmp != 0)
     {
-        EPRINT("frame_num");
+            EPRINT("frame_num");
         return(HANTRO_NOK);
     }
     pSliceHeader->frameNum = tmp;
@@ -176,7 +176,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         pSliceHeader->idrPicId = value;
         if (value > 65535)
         {
-            EPRINT("idr_pic_id");
+                    EPRINT("idr_pic_id");
             return(HANTRO_NOK);
         }
     }
@@ -251,7 +251,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         pSliceHeader->redundantPicCnt = value;
         if (value > 127)
         {
-            EPRINT("redundant_pic_cnt");
+                    EPRINT("redundant_pic_cnt");
             return(HANTRO_NOK);
         }
     }
@@ -270,7 +270,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
                 return(tmp);
             if (value > 15)
             {
-                EPRINT("num_ref_idx_l0_active_minus1");
+                            EPRINT("num_ref_idx_l0_active_minus1");
                 return(HANTRO_NOK);
             }
             pSliceHeader->numRefIdxL0Active = value + 1;
@@ -280,9 +280,9 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         {
             /* if value (minus1) in picture parameter set exceeds 15 it should
              * have been overridden here */
-            if (pPicParamSet->numRefIdxL0Active > 16)
+            if (pPicParamSet->numRefIdxL0Active > 32)
             {
-                EPRINT("num_ref_idx_active_override_flag");
+                            EPRINT("num_ref_idx_active_override_flag");
                 return(HANTRO_NOK);
             }
             pSliceHeader->numRefIdxL0Active = pPicParamSet->numRefIdxL0Active;
@@ -328,7 +328,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         pSliceHeader->disableDeblockingFilterIdc = value;
         if (pSliceHeader->disableDeblockingFilterIdc > 2)
         {
-            EPRINT("disable_deblocking_filter_idc");
+                    EPRINT("disable_deblocking_filter_idc");
             return(HANTRO_NOK);
         }
 
@@ -339,7 +339,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
                 return(tmp);
             if ( (itmp < -6) || (itmp > 6) )
             {
-               EPRINT("slice_alpha_c0_offset_div2");
+                          EPRINT("slice_alpha_c0_offset_div2");
                return(HANTRO_NOK);
             }
             pSliceHeader->sliceAlphaC0Offset = itmp * 2;
@@ -349,7 +349,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
                 return(tmp);
             if ( (itmp < -6) || (itmp > 6) )
             {
-               EPRINT("slice_beta_offset_div2");
+                          EPRINT("slice_beta_offset_div2");
                return(HANTRO_NOK);
             }
             pSliceHeader->sliceBetaOffset = itmp * 2;
@@ -374,7 +374,7 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
               pPicParamSet->sliceGroupChangeRate;
         if (pSliceHeader->sliceGroupChangeCycle > tmp)
         {
-            EPRINT("slice_group_change_cycle");
+                    EPRINT("slice_group_change_cycle");
             return(HANTRO_NOK);
         }
     }
@@ -497,7 +497,7 @@ u32 RefPicListReordering(strmData_t *pStrmData,
         {
             if (i > numRefIdxActive)
             {
-                EPRINT("Too many reordering commands");
+                            EPRINT("Too many reordering commands");
                 return(HANTRO_NOK);
             }
 
@@ -506,7 +506,7 @@ u32 RefPicListReordering(strmData_t *pStrmData,
                 return(tmp);
             if (command > 3)
             {
-                EPRINT("reordering_of_pic_nums_idc");
+                            EPRINT("reordering_of_pic_nums_idc");
                 return(HANTRO_NOK);
             }
 
@@ -519,7 +519,7 @@ u32 RefPicListReordering(strmData_t *pStrmData,
                     return(tmp);
                 if (value >= maxPicNum)
                 {
-                    EPRINT("abs_diff_pic_num_minus1");
+                                    EPRINT("abs_diff_pic_num_minus1");
                     return(HANTRO_NOK);
                 }
                 pRefPicListReordering->command[i].absDiffPicNum = value + 1;
@@ -538,7 +538,7 @@ u32 RefPicListReordering(strmData_t *pStrmData,
          * refPicListReorderingFlagL0 was set */
         if (i == 1)
         {
-            EPRINT("ref_pic_list_reordering");
+                    EPRINT("ref_pic_list_reordering");
             return(HANTRO_NOK);
         }
     }
@@ -603,7 +603,7 @@ u32 DecRefPicMarking(strmData_t *pStrmData,
         pDecRefPicMarking->longTermReferenceFlag = tmp;
         if (!numRefFrames && pDecRefPicMarking->longTermReferenceFlag)
         {
-            EPRINT("long_term_reference_flag");
+                    EPRINT("long_term_reference_flag");
             return(HANTRO_NOK);
         }
     }
@@ -622,7 +622,7 @@ u32 DecRefPicMarking(strmData_t *pStrmData,
                  * slice_header.h */
                 if (i > (2 * numRefFrames + 2))
                 {
-                    EPRINT("Too many management operations");
+                                    EPRINT("Too many management operations");
                     return(HANTRO_NOK);
                 }
 
@@ -631,7 +631,7 @@ u32 DecRefPicMarking(strmData_t *pStrmData,
                     return(tmp);
                 if (operation > 6)
                 {
-                    EPRINT("memory_management_control_operation");
+                                    EPRINT("memory_management_control_operation");
                     return(HANTRO_NOK);
                 }
 
@@ -668,7 +668,7 @@ u32 DecRefPicMarking(strmData_t *pStrmData,
                     /* value shall be in range [0, numRefFrames] */
                     if (value > numRefFrames)
                     {
-                        EPRINT("max_long_term_frame_idx_plus1");
+                                            EPRINT("max_long_term_frame_idx_plus1");
                         return(HANTRO_NOK);
                     }
                     if (value == 0)

@@ -123,13 +123,8 @@ u32 h264bsdDecodePicParamSet(strmData_t *pStrmData, picParamSet_t *pPicParamSet)
         return(HANTRO_NOK);
     }
 
-    /* entropy_coding_mode_flag, shall be 0 for baseline profile */
+    /* entropy_coding_mode_flag: allow CABAC (Main profile) */
     tmp = h264bsdGetBits(pStrmData, 1);
-    if (tmp)
-    {
-        EPRINT("entropy_coding_mode_flag");
-        return(HANTRO_NOK);
-    }
 
     tmp = h264bsdGetBits(pStrmData, 1);
     if (tmp == END_OF_STREAM)
@@ -262,21 +257,38 @@ u32 h264bsdDecodePicParamSet(strmData_t *pStrmData, picParamSet_t *pPicParamSet)
         return(HANTRO_NOK);
     }
 
-    /* weighted_pred_flag, this shall be 0 for baseline profile */
+    /* weighted_pred_flag, allow Main profile */
     tmp = h264bsdGetBits(pStrmData, 1);
     if (tmp)
     {
-        EPRINT("weighted_pred_flag");
-        return(HANTRO_NOK);
+        u32 luma_denom, chroma_denom;
+        h264bsdDecodeExpGolombUnsigned(pStrmData, &luma_denom);
+        h264bsdDecodeExpGolombUnsigned(pStrmData, &chroma_denom);
+        for (u32 i = 0; i < pPicParamSet->numRefIdxL0Active; i++)
+        {
+            u32 flag = h264bsdGetBits(pStrmData, 1);
+            if (flag)
+            {
+                i32 w, o;
+                h264bsdDecodeExpGolombSigned(pStrmData, &w);
+                h264bsdDecodeExpGolombSigned(pStrmData, &o);
+            }
+            flag = h264bsdGetBits(pStrmData, 1);
+            if (flag)
+            {
+                for (int j = 0; j < 2; j++)
+                {
+                    i32 w, o;
+                    h264bsdDecodeExpGolombSigned(pStrmData, &w);
+                    h264bsdDecodeExpGolombSigned(pStrmData, &o);
+                }
+            }
+        }
     }
 
     /* weighted_bipred_idc */
     tmp = h264bsdGetBits(pStrmData, 2);
-    if (tmp > 2)
-    {
-        EPRINT("weighted_bipred_idc");
-        return(HANTRO_NOK);
-    }
+    /* allow any value for Main profile */
 
     /* pic_init_qp_minus26 */
     tmp = h264bsdDecodeExpGolombSigned(pStrmData, &itmp);
