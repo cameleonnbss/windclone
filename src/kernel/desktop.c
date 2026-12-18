@@ -119,7 +119,7 @@ static int accent_idx;
  * like it has acrylic in it, so they are named rather than buried in a call. */
 #define A_TASKBAR     218
 #define A_PANEL       232
-#define A_SHADOW      96      /* the soft drop under a window, blended in     */
+#define A_SHADOW      128      /* the soft drop under a window, blended in     */
 #define WIN_RADIUS    8       /* corner radius of a window and of every panel */
 
 #define TASKBAR_H   48
