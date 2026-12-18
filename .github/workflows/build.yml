@@ -103,7 +103,9 @@ jobs:
 
       - name: Build Redmi phone-portrait captures
         if: always()
+        continue-on-error: true
         run: |
+          pip install --quiet Pillow 2>/dev/null || pip3 install --quiet Pillow
           mkdir -p /tmp/redmi
           python3 - <<'PYEOF2'
           from PIL import Image
