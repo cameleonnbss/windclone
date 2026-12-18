@@ -4,13 +4,13 @@
 Usage:
   python3 tools/qmp-type.py <text> [socket_path]
   python3 tools/qmp-type.py --key <qcode> [socket_path]
+  python3 tools/qmp-type.py --ctrl <letter> [socket_path]
 """
 import socket
 import json
 import sys
 import time
 
-# ASCII -> qcode mapping for QMP send-key
 ASCII_TO_QCODE = {
     'a': 'a', 'b': 'b', 'c': 'c', 'd': 'd', 'e': 'e', 'f': 'f',
     'g': 'g', 'h': 'h', 'i': 'i', 'j': 'j', 'k': 'k', 'l': 'l',
@@ -32,11 +32,7 @@ ASCII_TO_QCODE = {
 
 SHIFT_CHARS = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}|:"<>?~')
 
-def send_key(s, qcode, delay=0.05):
-    s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': qcode}]}}).encode() + b'\n')
-    time.sleep(delay)
-
-def type_text(sock_path, text, delay=0.05):
+def qmp_connect(sock_path):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(5)
     s.connect(sock_path)
@@ -44,22 +40,37 @@ def type_text(sock_path, text, delay=0.05):
     s.sendall(json.dumps({'execute': 'qmp_capabilities'}).encode() + b'\n')
     time.sleep(0.3)
     data = s.recv(4096)
+    return s
 
+def send_key(s, qcode, delay=0.05):
+    s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': qcode}]}}).encode() + b'\n')
+    time.sleep(delay)
+
+def send_ctrl(s, letter, delay=0.1):
+    # Send ctrl down first
+    s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'ctrl'}]}}).encode() + b'\n')
+    time.sleep(0.05)
+    s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'ctrl'}, {'type': 'qcode', 'data': letter}]}}).encode() + b'\n')
+    time.sleep(delay)
+    # Release ctrl
+    s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'ctrl'}]}}).encode() + b'\n')
+    time.sleep(0.05)
+
+def type_text(sock_path, text, delay=0.05):
+    s = qmp_connect(sock_path)
     shift_down = False
     for ch in text:
         if ch == '\n':
             send_key(s, 'ret', delay)
             continue
         if ch in SHIFT_CHARS and ch.isalpha():
-            # Need shift
             if not shift_down:
-                s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'shift'}], 'hold-time': 1000}}).encode() + b'\n')
+                s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'shift'}]}}).encode() + b'\n')
                 time.sleep(0.02)
                 shift_down = True
             qcode = ASCII_TO_QCODE.get(ch.lower(), None)
             if qcode:
                 send_key(s, qcode, delay)
-            # Release shift after char
             s.sendall(json.dumps({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': 'shift'}]}}).encode() + b'\n')
             time.sleep(0.02)
             shift_down = False
@@ -69,30 +80,27 @@ def type_text(sock_path, text, delay=0.05):
             send_key(s, qcode, delay)
         else:
             print(f"WARNING: no qcode for '{ch}'", file=sys.stderr)
-
     s.close()
 
 def send_single_key(sock_path, qcode):
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(5)
-    s.connect(sock_path)
-    data = s.recv(4096)
-    s.sendall(json.dumps({'execute': 'qmp_capabilities'}).encode() + b'\n')
-    time.sleep(0.3)
-    data = s.recv(4096)
+    s = qmp_connect(sock_path)
     send_key(s, qcode, 0.1)
     s.close()
 
 if __name__ == '__main__':
     sock = "/tmp/wc-qmp.sock"
+    if '--socket' in sys.argv:
+        sock = sys.argv[sys.argv.index('--socket') + 1]
     if '--key' in sys.argv:
         idx = sys.argv.index('--key')
         qcode = sys.argv[idx + 1]
-        if '--socket' in sys.argv:
-            sock = sys.argv[sys.argv.index('--socket') + 1]
         send_single_key(sock, qcode)
+    elif '--ctrl' in sys.argv:
+        idx = sys.argv.index('--ctrl')
+        letter = sys.argv[idx + 1]
+        s = qmp_connect(sock)
+        send_ctrl(s, letter)
+        s.close()
     else:
         text = sys.argv[1]
-        if '--socket' in sys.argv:
-            sock = sys.argv[sys.argv.index('--socket') + 1]
         type_text(sock, text)
