@@ -596,6 +596,11 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_CUT);
         return;
     }
+    /* Ctrl+N: new folder in Explorer. */
+    if (base == 0x31 && ctrl_down && !alt_down && !win_down) {
+        sys_push(WC_SYS_NEWFOLDER);
+        return;
+    }
     /* F2: rename. */
     if (base == 0x3C && !ctrl_down && !alt_down && !shift_down && !win_down) {
         sys_push(WC_SYS_RENAME);

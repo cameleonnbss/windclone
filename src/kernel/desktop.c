@@ -62,6 +62,7 @@ static void open_fixed(int id);
 #include "taskmgr.h"
 #include "mediawin.h"
 #include "photowin.h"
+#include "pdfwin.h"
 #include "wordpad.h"
 #include "weatherwin.h"
 #include "audio.h"
@@ -152,7 +153,7 @@ static int accent_idx;
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
-       WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_WORDPAD, WIN_WEATHER, WIN_PROGRAM };
+       WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -171,7 +172,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        14
+#define WIN_FIXED        15
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -202,7 +203,7 @@ static struct window wins[WIN_TOTAL];
 static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
                                 WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA,
-                                WIN_PHOTOS, WIN_WORDPAD, WIN_WEATHER, 14, 15, 16, 17, 18, 19 };  /* back -> front */
+                                WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, 15, 16, 17, 18, 19 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static char drag_file[128];
 static int drag_file_active = 0;
@@ -1250,6 +1251,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_EVENTLOG) return WC_ICON_SYSTEM;
     if (kind == WIN_MEDIA) return WC_ICON_FILE_VIDEO;
     if (kind == WIN_PHOTOS) return WC_ICON_PHOTOS;
+    if (kind == WIN_PDF) return WC_ICON_DOCUMENTS;
     if (kind == WIN_WORDPAD) return WC_ICON_NOTEPAD;
     if (kind == WIN_WEATHER) return WC_ICON_NETWORK_GLOBE;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
@@ -1484,6 +1486,8 @@ static void draw_window(const struct window *w, int front)
         mediawin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PHOTOS)
         photowin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_PDF)
+        pdfwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_WORDPAD)
         wordpad_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_WEATHER)
@@ -2834,6 +2838,11 @@ int desktop_key_char(int ch)
             if (!photowin_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
+        if (fk == WIN_PDF) {
+            pdfwin_key(ch);
+            if (!pdfwin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
         if (fk == WIN_WORDPAD) {
             wordpad_key(ch);
             if (!wordpad_active()) close_window(fid); else painted_once = 0;
@@ -2989,6 +2998,12 @@ int desktop_key_char(int ch)
             } else if (line[0] == 'n' && line[1] == 'o' && line[2] == 't' && line[3] == 'e' && line[4] == '\0') {
                 serial_write("shell: running 'note' from the prompt\n");
                 desktop_open_note(NULL);
+            } else if (line[0] == 'm' && line[1] == 'e' && line[2] == 'd' && line[3] == 'i' && line[4] == 'a' && line[5] == '\0') {
+                serial_write("shell: running 'media' from the prompt\n");
+                desktop_open_media();
+            } else if (line[0] == 'p' && line[1] == 'd' && line[2] == 'f' && line[3] == '\0') {
+                serial_write("shell: running 'pdf' from the prompt\n");
+                desktop_open_pdf("/docs/demo.pdf");
             } else {
                 shell_exec_line(line);
             }
@@ -3045,6 +3060,9 @@ static void close_window(int id)
     }
     if (w->kind == WIN_PHOTOS) {
         photowin_close();
+    }
+    if (w->kind == WIN_PDF) {
+        pdfwin_close();
     }
     if (w->kind == WIN_WORDPAD) {
         wordpad_close();
@@ -3390,6 +3408,11 @@ void desktop_key(int ev)
     case WC_SYS_DELETE:
         serial_write("wm: shortcut Delete\n");
         if (focused() == WIN_EXPLORER) explorer_delete_selected();
+        break;
+
+    case WC_SYS_NEWFOLDER:
+        serial_write("wm: shortcut Ctrl+N new folder\n");
+        if (focused() == WIN_EXPLORER) explorer_new_folder();
         break;
 
     case WC_SYS_ESCAPE:
@@ -4297,6 +4320,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_PHOTOS)
             photowin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                            w->h - TITLE_H - 1);
+        else if (w->kind == WIN_PDF)
+            pdfwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                         w->h - TITLE_H - 1);
         else if (w->kind == WIN_WORDPAD)
             wordpad_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
@@ -4442,6 +4468,12 @@ static void layout(void)
     wins[WIN_PHOTOS].task  = tr("photos_title");
     wins[WIN_PHOTOS].kind  = WIN_PHOTOS;
     wins[WIN_PHOTOS].open  = 0;
+    wins[WIN_PDF].w = 700;  wins[WIN_PDF].h = 520;
+    wins[WIN_PDF].x = 130;  wins[WIN_PDF].y = 70;
+    wins[WIN_PDF].title = "Visionneuse PDF";
+    wins[WIN_PDF].task  = "Visionneuse PDF";
+    wins[WIN_PDF].kind  = WIN_PDF;
+    wins[WIN_PDF].open  = 0;
 
     wins[WIN_WORDPAD].w = 760;  wins[WIN_WORDPAD].h = 560;
     wins[WIN_WORDPAD].x = 100;  wins[WIN_WORDPAD].y = 55;
@@ -4920,6 +4952,14 @@ void desktop_open_photo(const char *path)
     photowin_open(path);
     painted_once = 0;
     serial_write("wm: photos opened via shell\n");
+}
+
+void desktop_open_pdf(const char *path)
+{
+    open_fixed(WIN_PDF);
+    pdfwin_open(path);
+    painted_once = 0;
+    serial_write("wm: pdf opened via shell\n");
 }
 
 void desktop_open_wordpad(const char *path)

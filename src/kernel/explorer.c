@@ -871,7 +871,7 @@ static void ex_open_file(const char *full)
         serial_write("\n");
         return;
     } else if (ex_ends_with(full, ".pdf")) {
-        desktop_open_media();
+        desktop_open_pdf(full);
         ex_status_set("Visionneuse PDF ouverte");
         serial_write("wm: explorer pdf ");
         serial_write(full);
@@ -3062,3 +3062,4 @@ void explorer_cut(void) { ex_copy_selected(1); }
 void explorer_paste(void) { ex_paste(); }
 void explorer_rename_selected(void) { ex_rename(); }
 void explorer_delete_selected(void) { ex_delete(); }
+void explorer_new_folder(void) { ex_new_folder(); }

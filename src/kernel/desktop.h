@@ -73,6 +73,7 @@ void desktop_open_installer(void);
 void desktop_open_paint(void);
 void desktop_open_media(void);
 void desktop_open_photo(const char *path);
+void desktop_open_pdf(const char *path);
 void desktop_open_wordpad(const char *path);
 void desktop_open_weather(void);
 void desktop_open_note(const char *path);

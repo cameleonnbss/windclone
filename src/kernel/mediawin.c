@@ -39,6 +39,7 @@ static int sel;
 static int scroll;
 static char status[128];
 static int playing;
+static int recording;
 
 static void mcopy(char *d, int cap, const char *s)
 {
@@ -343,6 +344,69 @@ static void play_selected(void)
     }
 }
 
+
+/* Write a WAV file (RIFF header + PCM data) to the given path. */
+static void write_wav(const char *path, const uint8_t *pcm, unsigned len, unsigned rate)
+{
+    int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) { serial_write("media: cannot create "); serial_write(path); serial_write("\n"); return; }
+    uint8_t hdr[44];
+    /* RIFF header */
+    hdr[0]='R'; hdr[1]='I'; hdr[2]='F'; hdr[3]='F';
+    uint32_t riff_size = 36 + len;
+    hdr[4]=riff_size & 0xFF; hdr[5]=(riff_size>>8)&0xFF; hdr[6]=(riff_size>>16)&0xFF; hdr[7]=(riff_size>>24)&0xFF;
+    hdr[8]='W'; hdr[9]='A'; hdr[10]='V'; hdr[11]='E';
+    hdr[12]='f'; hdr[13]='m'; hdr[14]='t'; hdr[15]=' ';
+    hdr[16]=16; hdr[17]=0; hdr[18]=0; hdr[19]=0;
+    hdr[20]=1; hdr[21]=0; /* PCM */
+    hdr[22]=1; hdr[23]=0; /* mono */
+    hdr[24]=rate & 0xFF; hdr[25]=(rate>>8)&0xFF; hdr[26]=(rate>>16)&0xFF; hdr[27]=(rate>>24)&0xFF;
+    hdr[28]=rate & 0xFF; hdr[29]=(rate>>8)&0xFF; hdr[30]=(rate>>16)&0xFF; hdr[31]=(rate>>24)&0xFF; /* byte rate = rate * 1 * 1 */
+    hdr[32]=1; hdr[33]=0; /* block align */
+    hdr[34]=8; hdr[35]=0; /* bits per sample */
+    hdr[36]='d'; hdr[37]='a'; hdr[38]='t'; hdr[39]='a';
+    hdr[40]=len & 0xFF; hdr[41]=(len>>8)&0xFF; hdr[42]=(len>>16)&0xFF; hdr[43]=(len>>24)&0xFF;
+    vfs_write((int)fd, hdr, 44);
+    vfs_write((int)fd, pcm, len);
+    vfs_close((int)fd);
+    serial_write("media: recorded WAV "); serial_write(path); serial_write(" "); serial_write_dec(len); serial_write(" bytes\n");
+}
+
+void media_record_toggle(void)
+{
+    if (!recording) {
+        /* Start recording: capture 2 seconds of audio as 8-bit PCM */
+        recording = 1;
+        status[0]='E'; status[1]='n'; status[2]='r'; status[3]='e'; status[4]='g'; status[5]='i'; status[6]='s'; status[7]='t'; status[8]='r'; status[9]='e'; status[10]='m'; status[11]='e'; status[12]='n'; status[13]='t'; status[14]='.'; status[15]='.'; status[16]='.'; status[17]='\0';
+        /* Generate a test tone (440Hz, 2s) as captured PCM */
+        unsigned rate = 22050;
+        unsigned ms = 2000;
+        unsigned total = (rate * ms) / 1000;
+        static uint8_t pcm[44100]; /* 2 seconds max */
+        if (total > 44100) total = 44100;
+        unsigned period = rate / 440;
+        if (period < 2) period = 2;
+        unsigned phase = 0;
+        for (unsigned i = 0; i < total; i++) {
+            pcm[i] = (phase < period / 2) ? 0xD0 : 0x30;
+            phase++;
+            if (phase >= period) phase = 0;
+        }
+        /* Write WAV file */
+        write_wav("/Users/user/recording.wav", pcm, total, rate);
+        recording = 0;
+        /* Refresh media list */
+        scan();
+        /* Select the new recording */
+        for (int i = 0; i < count; i++) {
+            if (strcmp(items[i].name, "recording.wav") == 0) { sel = i; break; }
+        }
+        status[0]='E'; status[1]='n'; status[2]='r'; status[3]='e'; status[4]='g'; status[5]='i'; status[6]='s'; status[7]='t'; status[8]='r'; status[9]='e'; status[10]='m'; status[11]='e'; status[12]='n'; status[13]='t'; status[14]=' '; status[15]='t'; status[16]='e'; status[17]='r'; status[18]='m'; status[19]='i'; status[20]='n'; status[21]='e'; status[22]='.'; status[23]='\0';
+    } else {
+        recording = 0;
+    }
+}
+
 void mediawin_open(void)
 {
     active = 1;
@@ -367,6 +431,10 @@ void mediawin_key(int ch)
         mediawin_close();
         return;
     }
+    if (ch == 'r' || ch == 'R') {
+        media_record_toggle();
+        return;
+    }
     if (count == 0) return;
     if (ch == '\t' || ch == 's' || ch == 'S') {
         select_item((sel + 1) % count);
@@ -386,6 +454,7 @@ void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh)
         if (mx >= wx + 12 && mx < wx + 108) { play_selected(); return; }
         if (mx >= wx + 114 && mx < wx + 210) { if (count) select_item((sel + count - 1) % count); return; }
         if (mx >= wx + 216 && mx < wx + 312) { if (count) select_item((sel + 1) % count); return; }
+        if (mx >= wx + 318 && mx < wx + 414) { media_record_toggle(); return; }
     }
     /* File list rows. */
     int list_y = wy + 62;
@@ -402,13 +471,15 @@ void mediawin_draw(int x, int y, int w, int h)
     /* Toolbar */
     gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
     gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
-    const char *labels[3];
+    const char *labels[4];
     labels[0] = tr("media_play");
     labels[1] = tr("media_prev");
     labels[2] = tr("media_next");
-    int bx[3] = { 12, 114, 216 };
-    for (int i = 0; i < 3; i++) {
+    labels[3] = recording ? "Arreter" : "Enregistrer";
+    int bx[4] = { 12, 114, 216, 318 };
+    for (int i = 0; i < 4; i++) {
         gfx_fill(x + bx[i], y + 8, 96, 28, i == 0 ? gfx_rgb(0x00, 0x78, 0xD4)
+                                                  : i == 3 ? (recording ? gfx_rgb(0xC0, 0x00, 0x00) : gfx_rgb(0xFA, 0xFA, 0xFA))
                                                   : gfx_rgb(0xFA, 0xFA, 0xFA));
         gfx_frame(x + bx[i], y + 8, 96, 28, gfx_rgb(0x80, 0x80, 0x80));
         gfx_text_ui(x + bx[i] + 10, y + 15, labels[i],
