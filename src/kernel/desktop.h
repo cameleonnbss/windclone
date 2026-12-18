@@ -72,6 +72,7 @@ void desktop_account_load(void);
 void desktop_open_installer(void);
 void desktop_open_paint(void);
 void desktop_open_media(void);
+void desktop_open_photo(const char *path);
 void desktop_open_note(const char *path);
 void desktop_notify(const char *title, const char *text);
 void desktop_open_taskmgr(void);
