@@ -239,12 +239,13 @@ static int laid_out;
 static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int qs_open, power_open, prev_qs_open, prev_power_open;
+static int tv_open, prev_tv_open;
 static void perform_menu_action(int action);
 static int trash_count(void);
 static int login_active = 1;
 static int oobe_active = 0;
-static char oobe_name[32] = "user";
-static int oobe_name_len = 4;
+static char oobe_name[32] = "";
+static int oobe_name_len = 0;
 
 static int install_active = 0;
 static void login_key(int ch);
@@ -1574,7 +1575,7 @@ static int taskbar_open_count(void)
 static int taskbar_group_x(int W)
 {
     int n = taskbar_open_count();
-    int group = TB_BTN * (n + 1) + TB_GAP * n;
+    int group = TB_BTN * (n + 2) + TB_GAP * (n + 1);
     int x = (W - group) / 2;
     if (x < 8) x = 8;
 
@@ -1722,6 +1723,61 @@ static void draw_chrono(int x, int y, int w)
                 by + 5, tr("clock_reset"), C_INK);
 }
 
+static void draw_taskview(int W, int H)
+{
+    if (!tv_open) return;
+
+    /* Dark overlay */
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 128);
+
+    /* Title */
+    gfx_text_ui_big(W / 2 - 60, 20, "Vue des taches", C_WHITE);
+
+    /* Window thumbnails */
+    int n = 0;
+    int ids[WIN_TOTAL];
+    for (int i = 0; i < WIN_TOTAL; i++)
+        if (wins[i].open && !wins[i].min)
+            ids[n++] = i;
+
+    if (n == 0) {
+        gfx_text_ui(W / 2 - 80, H / 2, "Aucune fenetre ouverte", C_WHITE);
+        return;
+    }
+
+    int cols = n > 3 ? 3 : n;
+    int thumb_w = (W - 80) / cols;
+    int thumb_h = thumb_w * 3 / 4;
+    if (thumb_h > 240) thumb_h = 240;
+    int gap = 20;
+    int total_w = cols * (thumb_w + gap) - gap;
+    int start_x = (W - total_w) / 2;
+    int start_y = 80;
+
+    for (int i = 0; i < n; i++) {
+        int col = i % cols;
+        int row = i / cols;
+        int tx = start_x + col * (thumb_w + gap);
+        int ty = start_y + row * (thumb_h + 40);
+
+        struct window *w = &wins[ids[i]];
+        int hot = mouse_x() >= tx && mouse_x() < tx + thumb_w &&
+                  mouse_y() >= ty && mouse_y() < ty + thumb_h;
+
+        /* Shadow */
+        gfx_blend_rect(tx + 4, ty + 6, thumb_w, thumb_h, C_BLACK, 64);
+        /* Window body */
+        gfx_round_rect(tx, ty, thumb_w, thumb_h, 8, hot ? C_ACCENT : C_CHROME_EDGE);
+        gfx_round_rect(tx + 1, ty + 1, thumb_w - 2, thumb_h - 2, 7, C_BODY);
+        /* Title bar */
+        gfx_round_rect(tx + 1, ty + 1, thumb_w - 2, 24, 7, C_TASKBAR);
+        gfx_text_ui_ellipsis(tx + 8, ty + 6, w->title, thumb_w - 16, C_INK);
+        /* Icon */
+        gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16),
+                      16, tx + 4, ty + 4);
+    }
+}
+
 static void draw_taskbar(int W, int H)
 {
     int y = H - TASKBAR_H;
@@ -1741,6 +1797,15 @@ static void draw_taskbar(int W, int H)
     if (startmenu_is_open() || start_hot)
         gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
     draw_logo(x + 12, y + 14, 9, 2, C_ACCENT_DEEP);
+    x += TB_BTN + TB_GAP;
+
+    /* Task View button. */
+    int tv_hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
+    if (tv_open || tv_hot)
+        gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
+    /* Draw two overlapping rectangles as Task View icon. */
+    gfx_round_rect(x + 12, y + 12, 12, 10, 2, C_INK);
+    gfx_round_rect(x + 16, y + 16, 12, 10, 2, gfx_rgb(0x8A, 0x97, 0xA8));
     x += TB_BTN + TB_GAP;
 
     for (int id = 0; id < WIN_TOTAL; id++) {
@@ -2797,6 +2862,11 @@ int desktop_key_char(int ch)
         notif_close();
         return 1;
     }
+    if (tv_open && ch == 27) {
+        tv_open = 0;
+        painted_once = 0;
+        return 1;
+    }
     if (toast_open && ch == 27) {
         toast_open = 0;
         painted_once = 0;
@@ -3336,7 +3406,10 @@ static int task_button_at(int mx, int my, int W, int H)
         return -2;
     int x = taskbar_group_x(W);
     if (mx >= x && mx < x + TB_BTN)
-        return -1;
+        return -1;  /* Start button */
+    x += TB_BTN + TB_GAP;
+    if (mx >= x && mx < x + TB_BTN)
+        return -3;  /* Task View button */
     x += TB_BTN + TB_GAP;
     for (int id = 0; id < WIN_TOTAL; id++) {
         if (!wins[id].open)
@@ -3857,6 +3930,42 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
+    /* Task View owns the press while open. */
+    if (tv_open) {
+        int n = 0;
+        int ids[WIN_TOTAL];
+        for (int i = 0; i < WIN_TOTAL; i++)
+            if (wins[i].open && !wins[i].min)
+                ids[n++] = i;
+
+        int cols = n > 3 ? 3 : n;
+        int thumb_w = (W - 80) / cols;
+        int thumb_h = thumb_w * 3 / 4;
+        if (thumb_h > 240) thumb_h = 240;
+        int gap = 20;
+        int total_w = cols * (thumb_w + gap) - gap;
+        int start_x = (W - total_w) / 2;
+        int start_y = 80;
+
+        for (int i = 0; i < n; i++) {
+            int col = i % cols;
+            int row = i / cols;
+            int tx = start_x + col * (thumb_w + gap);
+            int ty = start_y + row * (thumb_h + 40);
+            if (mx >= tx && mx < tx + thumb_w && my >= ty && my < ty + thumb_h) {
+                raise_window(ids[i]);
+                tv_open = 0;
+                painted_once = 0;
+                klog("wm: task view selected window");
+                return;
+            }
+        }
+        /* Click outside closes Task View. */
+        tv_open = 0;
+        painted_once = 0;
+        return;
+    }
+
     /* The quick settings and power flyouts own the press the same way. */
     if (qs_open) {
         qs_click(mx, my, W, H);
@@ -3958,6 +4067,16 @@ static void handle_press(int mx, int my, int W, int H)
             return;
         }
         int id = task_button_at(mx, my, W, H);
+        if (id == -3) {
+            /* Task View button. */
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) { power_open = 0; klog("wm: power menu closed"); }
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            tv_open = !tv_open;
+            painted_once = 0;
+            klog(tv_open ? "wm: task view opened" : "wm: task view closed");
+            return;
+        }
         if (id == -1) {
             /* Scanned on the way in, not cached from boot: the menu is the
              * archive as it is now, so a program added to the initrd appears
@@ -5225,10 +5344,14 @@ static void draw_oobe(int W, int H)
     int ix = cx + 40, iy = cy + 110, iw = card_w - 80, ih = 40;
     gfx_fill(ix, iy, iw, ih, gfx_rgb(0xF0, 0xF0, 0xF0));
     gfx_frame(ix, iy, iw, ih, gfx_rgb(0x00, 0x78, 0xD4));
-    gfx_text_ui(ix + 8, iy + 12, oobe_name, gfx_rgb(0x00, 0x00, 0x00));
+    if (oobe_name_len == 0) {
+        gfx_text_ui(ix + 8, iy + 12, "user", gfx_rgb(0xA0, 0xA0, 0xA0));
+    } else {
+        gfx_text_ui(ix + 8, iy + 12, oobe_name, gfx_rgb(0x00, 0x00, 0x00));
+    }
 
     /* Cursor */
-    int tw = gfx_text_ui_width(oobe_name);
+    int tw = (oobe_name_len == 0) ? 0 : gfx_text_ui_width(oobe_name);
     gfx_fill(ix + 8 + tw, iy + 8, 2, 24, gfx_rgb(0x00, 0x00, 0x00));
 
     /* Hint */
@@ -5244,8 +5367,8 @@ void desktop_oobe_activate(void)
 {
     oobe_active = 1;
     login_active = 0;
-    oobe_name_len = 4;
-    oobe_name[0] = 'u'; oobe_name[1] = 's'; oobe_name[2] = 'e'; oobe_name[3] = 'r'; oobe_name[4] = '\0';
+    oobe_name_len = 0;
+    oobe_name[0] = '\0';
     painted_once = 0;
     serial_write("wm: oobe activated\n");
 }
@@ -5584,6 +5707,7 @@ void desktop_frame(void)
                   || paint_changed || photo_tick || weather_tick || mouse_left()
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
+                  || (tv_open != prev_tv_open)
                   || (power_open != prev_power_open)
                   || (cal_open != prev_cal_open)
                   || (run_open != prev_run_open)
@@ -5834,6 +5958,8 @@ void desktop_frame(void)
         draw_calendar(W, H);           /* the flyout hangs above the bar    */
     if (qs_open)
         draw_quicksettings(W, H);
+    if (tv_open)
+        draw_taskview(W, H);
     if (power_open)
         draw_power_menu(W, H);
     if (motion)
@@ -5931,6 +6057,7 @@ void desktop_frame(void)
     prev_my = my;
     prev_menu_open = startmenu_is_open();
     prev_qs_open = qs_open;
+    prev_tv_open = tv_open;
     prev_power_open = power_open;
     prev_cal_open = cal_open;
     prev_run_open = run_open;
