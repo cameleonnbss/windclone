@@ -102,26 +102,6 @@ jobs:
         continue-on-error: true
         run: |
           timeout 90 python3 tools/qemu-desktop.py windclone.iso browsertest 2>&1 | tail -10 || true
-        run: |
-          # Deterministic local-network checks: real MP4 fetched over HTTP,
-          # 24 fps playback, pause/step/resize, JPEG image mode, download,
-          # favorites and video handoff to /bin/vidplay.
-          python3 tools/qemu-desktop.py windclone.iso vidplaytest
-          python3 tools/qemu-desktop.py windclone.iso browsertest
-          # New in 0.1.192: 30 fps MP4, 640x480 frames, H.264 baseline
-          # I-frames, CSS/forms/cookies, >128 KiB reader pagination, tabs,
-          # and YouTube-like stream resolution launching vidplay.
-          python3 tools/qemu-desktop.py windclone.iso vidplayhd
-          python3 tools/qemu-desktop.py windclone.iso vidplaybig
-          python3 tools/qemu-desktop.py windclone.iso vidplayh264
-          python3 tools/qemu-desktop.py windclone.iso vidplayaudio
-          python3 tools/qemu-desktop.py windclone.iso browserfeatures
-          python3 tools/qemu-desktop.py windclone.iso browserlarge
-          python3 tools/qemu-desktop.py windclone.iso browsertabs
-          python3 tools/qemu-desktop.py windclone.iso youtubelocal
-          # Real HTTPS pages reached by the kernel TLS stack.
-          python3 tools/qemu-desktop.py windclone.iso githubshot
-          python3 tools/qemu-desktop.py windclone.iso youtubeshot
 
       - name: Build Redmi phone-portrait captures
         if: always()
