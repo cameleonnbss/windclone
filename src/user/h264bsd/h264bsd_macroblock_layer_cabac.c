@@ -196,6 +196,25 @@ u32 h264bsdDecodeMacroblockLayerCabac(strmData_t *pStrmData,
 
     partMode = h264bsdMbPartPredMode(pMbLayer->mbType);
 
+    /* intra4x4PredMode parsing for I_4x4 (CABAC) */
+    if (partMode == PRED_MODE_INTRA4x4) {
+        u32 blk;
+        for (blk = 0; blk < 16; blk++) {
+            u32 flag = h264bsdCabacDecodeBin(cabac, 68);
+            if (flag) {
+                pMbLayer->mbPred.prevIntra4x4PredModeFlag[blk] = HANTRO_TRUE;
+            } else {
+                u32 rem = 0;
+                u32 j;
+                pMbLayer->mbPred.prevIntra4x4PredModeFlag[blk] = HANTRO_FALSE;
+                for (j = 0; j < 3; j++) {
+                    rem |= h264bsdCabacDecodeBypass(cabac) << j;
+                }
+                pMbLayer->mbPred.remIntra4x4PredMode[blk] = rem;
+            }
+        }
+    }
+
     if (partMode == PRED_MODE_INTER) {
         if (h264bsdNumMbPart(pMbLayer->mbType) == 4) {
             /* sub_mb_pred - simplified */
