@@ -30,4 +30,9 @@ int audio_tone(unsigned hz, unsigned ms);
 /* Set mixer master + voice volume (0..100). */
 void audio_set_volume(int pct);
 
+/* Play unsigned 8-bit mono PCM (0x80 = silence) at `rate` Hz through the SB16
+ * DMA channel, synchronously. Returns the number of samples handed to the
+ * card, or -1 when no SB16 is present or DMA setup failed. */
+int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate);
+
 #endif

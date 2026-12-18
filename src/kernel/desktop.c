@@ -60,6 +60,9 @@ static void open_fixed(int id);
 #include "installer.h"
 #include "paint.h"
 #include "taskmgr.h"
+#include "mediawin.h"
+#include "photowin.h"
+#include "wordpad.h"
 #include "audio.h"
 #include "eventlog.h"
 #include "tmpfs.h"
@@ -148,7 +151,7 @@ static int accent_idx;
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
-       WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_PROGRAM };
+       WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_WORDPAD, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -167,7 +170,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        9
+#define WIN_FIXED        13
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -196,8 +199,9 @@ static struct window wins[WIN_TOTAL];
  * primitives as every other window, further down this file. */
 
 static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
-                                WIN_EXPLORER, WIN_SETTINGS,
-                                5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };  /* back -> front */
+                                WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
+                                WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA,
+                                WIN_PHOTOS, WIN_WORDPAD, 13, 14, 15, 16, 17, 18 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static char drag_file[128];
 static int drag_file_active = 0;
@@ -1154,6 +1158,8 @@ int desktop_wants_frame(void)
         return 0;
     if (anim_live())
         return 1;
+    if (photowin_wants_frame())
+        return 1;
     if (wall == NULL)
         return 0;
     return wall_phase_now() != wall_painted_phase;
@@ -1229,6 +1235,9 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_PAINT) return WC_ICON_PHOTOS;
     if (kind == WIN_TASKMGR) return WC_ICON_SYSTEM;
     if (kind == WIN_EVENTLOG) return WC_ICON_SYSTEM;
+    if (kind == WIN_MEDIA) return WC_ICON_FILE_VIDEO;
+    if (kind == WIN_PHOTOS) return WC_ICON_PHOTOS;
+    if (kind == WIN_WORDPAD) return WC_ICON_NOTEPAD;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
@@ -1457,6 +1466,12 @@ static void draw_window(const struct window *w, int front)
         taskmgr_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_EVENTLOG)
         eventlog_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_MEDIA)
+        mediawin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_PHOTOS)
+        photowin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_WORDPAD)
+        wordpad_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PROGRAM)
         shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12,
                            w->w - 28, w->h - TITLE_H - 20);
@@ -2522,7 +2537,9 @@ int desktop_typing(void)
 {
     int f = focused();
     int fk = f >= 0 ? wins[f].kind : -1;
-    int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT || fk == WIN_TASKMGR);
+    int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
+               fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
+               fk == WIN_WORDPAD);
     return gfx_ready() && (login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || install_active ||
                            app);
@@ -2576,6 +2593,21 @@ int desktop_key_char(int ch)
         if (fk == WIN_NOTE) {
             notewin_key(ch);
             if (!notewin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_MEDIA) {
+            mediawin_key(ch);
+            if (!mediawin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_PHOTOS) {
+            photowin_key(ch);
+            if (!photowin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_WORDPAD) {
+            wordpad_key(ch);
+            if (!wordpad_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
     }
@@ -2768,6 +2800,15 @@ static void close_window(int id)
     }
     if (w->kind == WIN_EVENTLOG) {
         eventlog_close();
+    }
+    if (w->kind == WIN_MEDIA) {
+        mediawin_close();
+    }
+    if (w->kind == WIN_PHOTOS) {
+        photowin_close();
+    }
+    if (w->kind == WIN_WORDPAD) {
+        wordpad_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -3062,16 +3103,28 @@ void desktop_key(int ev)
     case WC_SYS_COPY:
         serial_write("wm: shortcut Ctrl+C\n");
         if (focused() == WIN_EXPLORER) explorer_copy();
+        else {
+            int fid = focused();
+            if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(3); painted_once = 0; }
+        }
         break;
 
     case WC_SYS_PASTE:
         serial_write("wm: shortcut Ctrl+V\n");
         if (focused() == WIN_EXPLORER) explorer_paste();
+        else {
+            int fid = focused();
+            if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(22); painted_once = 0; }
+        }
         break;
 
     case WC_SYS_CUT:
         serial_write("wm: shortcut Ctrl+X\n");
         if (focused() == WIN_EXPLORER) explorer_cut();
+        else {
+            int fid = focused();
+            if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(24); painted_once = 0; }
+        }
         break;
 
     case WC_SYS_RENAME:
@@ -3183,6 +3236,21 @@ static void perform_menu_action(int action)
         if (p[0] == 'n' && p[1] == 'o' && p[2] == 't' && p[3] == 'e' && p[4] == '\0') {
             serial_write("shell: launched 'note' from the start menu\n");
             desktop_open_note(NULL);
+            break;
+        }
+        if (strcmp(p, "media") == 0) {
+            serial_write("shell: launched 'media' from the start menu\n");
+            desktop_open_media();
+            break;
+        }
+        if (strcmp(p, "imgview") == 0) {
+            serial_write("shell: launched 'imgview' from the start menu\n");
+            desktop_open_photo(NULL);
+            break;
+        }
+        if (strcmp(p, "wordpad") == 0) {
+            serial_write("shell: launched 'wordpad' from the start menu\n");
+            desktop_open_wordpad(NULL);
             break;
         }
         if (strcmp(p, "tasklist") == 0 || strcmp(p, "taskmgr") == 0) {
@@ -3889,6 +3957,15 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_EVENTLOG)
             eventlog_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_MEDIA)
+            mediawin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_PHOTOS)
+            photowin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_WORDPAD)
+            wordpad_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         return;
     }
 
@@ -4014,6 +4091,27 @@ static void layout(void)
     wins[WIN_EVENTLOG].task  = "Observateur d'evenements";
     wins[WIN_EVENTLOG].kind  = WIN_EVENTLOG;
     wins[WIN_EVENTLOG].open  = 0;
+
+    wins[WIN_MEDIA].w = 620;  wins[WIN_MEDIA].h = 460;
+    wins[WIN_MEDIA].x = 160;  wins[WIN_MEDIA].y = 80;
+    wins[WIN_MEDIA].title = tr("media_title");
+    wins[WIN_MEDIA].task  = tr("media_title");
+    wins[WIN_MEDIA].kind  = WIN_MEDIA;
+    wins[WIN_MEDIA].open  = 0;
+
+    wins[WIN_PHOTOS].w = 760;  wins[WIN_PHOTOS].h = 560;
+    wins[WIN_PHOTOS].x = 110;  wins[WIN_PHOTOS].y = 60;
+    wins[WIN_PHOTOS].title = tr("photos_title");
+    wins[WIN_PHOTOS].task  = tr("photos_title");
+    wins[WIN_PHOTOS].kind  = WIN_PHOTOS;
+    wins[WIN_PHOTOS].open  = 0;
+
+    wins[WIN_WORDPAD].w = 760;  wins[WIN_WORDPAD].h = 560;
+    wins[WIN_WORDPAD].x = 100;  wins[WIN_WORDPAD].y = 55;
+    wins[WIN_WORDPAD].title = tr("wordpad_title");
+    wins[WIN_WORDPAD].task  = tr("wordpad_title");
+    wins[WIN_WORDPAD].kind  = WIN_WORDPAD;
+    wins[WIN_WORDPAD].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -4462,6 +4560,30 @@ void desktop_open_note(const char *path)
     notewin_open(path);
     painted_once = 0;
     serial_write("wm: note opened via shell\n");
+}
+
+void desktop_open_media(void)
+{
+    open_fixed(WIN_MEDIA);
+    mediawin_open();
+    painted_once = 0;
+    serial_write("wm: media opened via shell\n");
+}
+
+void desktop_open_photo(const char *path)
+{
+    open_fixed(WIN_PHOTOS);
+    photowin_open(path);
+    painted_once = 0;
+    serial_write("wm: photos opened via shell\n");
+}
+
+void desktop_open_wordpad(const char *path)
+{
+    open_fixed(WIN_WORDPAD);
+    wordpad_open(path);
+    painted_once = 0;
+    serial_write("wm: wordpad opened via shell\n");
 }
 
 void desktop_open_taskmgr(void)
@@ -5122,6 +5244,7 @@ void desktop_frame(void)
     /* After the press, because the click is what starts a menu or a window
      * transition: this frame must already know it is structural. */
     int anim = anim_live();
+    int photo_tick = photowin_tick();
 
     /* Two kinds of structural frame, kept apart on purpose. An event frame is
      * a click, a drag, the menu opening, the terminal or a program writing:
@@ -5131,7 +5254,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || dragging || resizing || snap_now
-                  || paint_changed || mouse_left()
+                  || paint_changed || photo_tick || mouse_left()
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (power_open != prev_power_open)

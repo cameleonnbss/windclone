@@ -856,6 +856,22 @@ static void ex_open_file(const char *full)
         serial_write(full);
         serial_write("\n");
         return;
+    } else if (ex_ends_with(full, ".rtf")) {
+        desktop_open_wordpad(full);
+        ex_status_set(tr("wordpad_title"));
+        serial_write("wm: explorer wordpad ");
+        serial_write(full);
+        serial_write("\n");
+        return;
+    } else if (ex_ends_with(full, ".bmp") || ex_ends_with(full, ".png") ||
+               ex_ends_with(full, ".jpg") || ex_ends_with(full, ".jpeg")) {
+        /* Open in the real Photos window. */
+        desktop_open_photo(full);
+        ex_status_set(tr("photos_title"));
+        serial_write("wm: explorer photos ");
+        serial_write(full);
+        serial_write("\n");
+        return;
     } else if (ex_ends_with(full, ".zip")) {
         const char *u = "unzip /";
         while (*u) cmd[n++] = *u++;
@@ -1544,11 +1560,7 @@ static void ex_release_drag(int mx, int my)
             klog("wm: explorer dnd open note %s", ex_drag_src);
         } else if (ex_ends_with(ex_drag_src, ".bmp") || ex_ends_with(ex_drag_src, ".png") ||
                    ex_ends_with(ex_drag_src, ".jpg") || ex_ends_with(ex_drag_src, ".jpeg")) {
-            char cmd[160]; int ci = 0;
-            const char *v = "imgview /"; while (*v) cmd[ci++] = *v++;
-            for (int i = 0; ex_drag_src[i]; i++) cmd[ci++] = ex_drag_src[i];
-            cmd[ci] = 0;
-            shell_exec_line(cmd);
+            desktop_open_photo(ex_drag_src);
             klog("wm: explorer dnd open image %s", ex_drag_src);
         } else {
             klog("wm: explorer drop outside (no handler) %s", ex_drag_src);

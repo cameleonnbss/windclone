@@ -1,0 +1,12 @@
+/* WindClone — Lecteur multimédia: audio WAV PCM sur SB16 et métadonnées réelles. */
+#ifndef MEDIAWIN_H
+#define MEDIAWIN_H
+
+void mediawin_open(void);
+int  mediawin_active(void);
+void mediawin_close(void);
+void mediawin_draw(int x, int y, int w, int h);
+void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh);
+void mediawin_key(int ch);
+
+#endif

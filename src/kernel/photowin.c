@@ -1,0 +1,692 @@
+/* WindClone — Photos: a real image viewer in a window.
+ *
+ * Decodes BMP (24/32-bit), PNG (8-bit gray/RGB/palette/alpha through the
+ * shared inflate.h) and baseline JPEG (through the shared jpeg.h decoder),
+ * lists the images of the opened folder, and offers previous/next navigation,
+ * zoom, 90 degree rotation, a slideshow and a real file information panel.
+ */
+#include <stdint.h>
+#include <stddef.h>
+#include "photowin.h"
+#include "gfx.h"
+#include "icons.h"
+#include "i18n.h"
+#include "serial.h"
+#include "string.h"
+#include "vfs.h"
+#include "timer.h"
+
+#include "../user/inflate.h"
+#include "../user/jpeg.h"
+
+#define P_MAX      40
+#define P_NAME     64
+#define P_PATH     96
+#define P_MAXW     640
+#define P_MAXH     480
+#define P_FILE_MAX 160000
+#define P_RAW_MAX  (P_MAXH * (1 + P_MAXW * 4) + 4096)
+
+struct p_item {
+    char name[P_NAME];
+    char path[P_PATH];
+    uint32_t size;
+    int fmt;                    /* 0 bmp 1 png 2 jpg */
+};
+
+static int active;
+static struct p_item items[P_MAX];
+static int count;
+static int sel;
+static char dir[P_PATH];
+static char info_path[P_PATH];
+
+static uint8_t filedata[P_FILE_MAX];
+static uint8_t rgb[P_MAXW * P_MAXH * 3];
+static uint32_t view[P_MAXW * P_MAXH];
+static uint8_t idat[P_FILE_MAX];
+static uint8_t raw[P_RAW_MAX];
+static uint8_t plte[256 * 3];
+static int plte_n;
+
+static int img_w, img_h, img_fmt;
+static int have_image;
+static int zoom_idx = 2;
+static int rot = 0;
+static int view_w, view_h, view_dirty = 1;
+static int info_open;
+static int slideshow;
+static uint64_t slide_next;
+static int scrolled;
+static char status[192];
+static const int zooms[] = { 50, 75, 100, 150, 200 };
+
+static void pcopy(char *d, int cap, const char *s)
+{
+    int i = 0;
+    while (s && s[i] && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
+
+static void pappend(const char *s)
+{
+    int n = (int)strlen(status);
+    while (s && *s && n < (int)sizeof status - 1) status[n++] = *s++;
+    status[n] = '\0';
+}
+
+static void pnum(unsigned v)
+{
+    char t[12]; int n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v > 0 && n < 11) { t[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n > 0) { char c[2] = { t[--n], '\0' }; pappend(c); }
+}
+
+static int ends_ci(const char *s, const char *suf)
+{
+    int ls = (int)strlen(s), lu = (int)strlen(suf);
+    if (lu > ls) return 0;
+    for (int i = 0; i < lu; i++) {
+        char a = s[ls - lu + i], b = suf[i];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+static const char *fmt_name(int f)
+{
+    return f == 0 ? "BMP" : f == 1 ? "PNG" : "JPEG";
+}
+
+static uint32_t rd_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint32_t rd_be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | p[3];
+}
+
+static int read_file(const char *path, uint8_t *buf, int cap, int *out)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return -1;
+    int n = 0;
+    for (;;) {
+        if (n >= cap) { vfs_close((int)fd); return -1; }
+        int64_t r = vfs_read((int)fd, buf + n, (uint64_t)(cap - n));
+        if (r <= 0) break;
+        n += (int)r;
+    }
+    vfs_close((int)fd);
+    *out = n;
+    return 0;
+}
+
+/* --- BMP ---------------------------------------------------------------- */
+static int decode_bmp(const uint8_t *d, int len)
+{
+    if (len < 54 || d[0] != 'B' || d[1] != 'M') return 0;
+    int off = (int)rd_le32(d + 10);
+    int w = (int)rd_le32(d + 18);
+    int h = (int)rd_le32(d + 22);
+    int bpp = d[28] | (d[29] << 8);
+    int topdown = h < 0;
+    if (topdown) h = -h;
+    if (w < 1 || h < 1 || w > P_MAXW || h > P_MAXH) return 0;
+    if (bpp != 24 && bpp != 32) return 0;
+    int row = ((w * (bpp / 8) + 3) / 4) * 4;
+    if (off < 0 || off + row * h > len) return 0;
+    for (int y = 0; y < h; y++) {
+        int sy = topdown ? y : (h - 1 - y);
+        const uint8_t *s = d + off + sy * row;
+        for (int x = 0; x < w; x++) {
+            const uint8_t *p = s + x * (bpp / 8);
+            uint8_t *o = &rgb[((size_t)y * w + x) * 3];
+            o[0] = p[2]; o[1] = p[1]; o[2] = p[0];
+        }
+    }
+    return w * 65536 + h;
+}
+
+/* --- PNG ---------------------------------------------------------------- */
+static uint8_t paeth(uint8_t a, uint8_t b, uint8_t c)
+{
+    int p = (int)a + (int)b - (int)c;
+    int pa = p >= a ? p - a : a - p;
+    int pb = p >= b ? p - b : b - p;
+    int pc = p >= c ? p - c : c - p;
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+}
+
+static int decode_png(const uint8_t *d, int len)
+{
+    uint32_t pos = 8;
+    int w = 0, h = 0, depth = 0, ctype = -1, interlace = 0, have = 0;
+    int idn = 0;
+    plte_n = 0;
+    while (pos + 12 <= (uint32_t)len) {
+        uint32_t clen = rd_be32(d + pos);
+        const uint8_t *type = d + pos + 4;
+        const uint8_t *data = d + pos + 8;
+        if (clen > (uint32_t)(len - (int)pos - 12)) return 0;
+        if (type[0] == 'I' && type[1] == 'H' && type[2] == 'D' && type[3] == 'R') {
+            if (clen < 13) return 0;
+            w = (int)rd_be32(data);
+            h = (int)rd_be32(data + 4);
+            depth = data[8];
+            ctype = data[9];
+            interlace = data[12];
+            have = 1;
+        } else if (type[0] == 'P' && type[1] == 'L' && type[2] == 'T' && type[3] == 'E') {
+            plte_n = (int)clen / 3;
+            if (plte_n > 256) plte_n = 256;
+            for (int i = 0; i < plte_n * 3; i++) plte[i] = data[i];
+        } else if (type[0] == 'I' && type[1] == 'D' && type[2] == 'A' && type[3] == 'T') {
+            for (uint32_t i = 0; i < clen && idn < (int)sizeof idat; i++)
+                idat[idn++] = data[i];
+        } else if (type[0] == 'I' && type[1] == 'E' && type[2] == 'N' && type[3] == 'D') {
+            break;
+        }
+        pos += 12 + clen;
+    }
+    if (!have || w < 1 || h < 1 || w > P_MAXW || h > P_MAXH || interlace != 0 || idn == 0)
+        return 0;
+    if (depth != 8) return 0;
+    if (ctype != 0 && ctype != 2 && ctype != 3 && ctype != 4 && ctype != 6) return 0;
+    int channels = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : 4;
+    unsigned stride = (unsigned)w * (unsigned)channels;
+    unsigned need = (unsigned)h * (stride + 1u);
+    if (need > sizeof raw) return 0;
+    if (idn < 6 || (idat[0] & 0x0F) != 8 || (((unsigned)idat[0] << 8) | idat[1]) % 31 != 0)
+        return 0;
+    unsigned long produced = 0;
+    int err = inflate_bytes(idat + 2, (unsigned long)(idn - 6), raw, sizeof raw, &produced);
+    if (err != INFLATE_OK || produced < need) return 0;
+    uint8_t *prev = 0;
+    unsigned long rp = 0;
+    int bpp = channels;
+    for (int y = 0; y < h; y++) {
+        unsigned ft = raw[rp++];
+        uint8_t *cur = &raw[rp];
+        rp += stride;
+        for (unsigned i = 0; i < stride; i++) {
+            uint8_t a = i >= (unsigned)bpp ? cur[i - bpp] : 0;
+            uint8_t b = prev ? prev[i] : 0;
+            uint8_t c = (prev && i >= (unsigned)bpp) ? prev[i - bpp] : 0;
+            switch (ft) {
+            case 0: break;
+            case 1: cur[i] = (uint8_t)(cur[i] + a); break;
+            case 2: cur[i] = (uint8_t)(cur[i] + b); break;
+            case 3: cur[i] = (uint8_t)(cur[i] + ((a + b) >> 1)); break;
+            case 4: cur[i] = (uint8_t)(cur[i] + paeth(a, b, c)); break;
+            default: return 0;
+            }
+        }
+        for (int x = 0; x < w; x++) {
+            const uint8_t *p = &cur[x * channels];
+            uint8_t r = 0, g = 0, bl = 0;
+            if (ctype == 0 || ctype == 4) r = g = bl = p[0];
+            else if (ctype == 2 || ctype == 6) { r = p[0]; g = p[1]; bl = p[2]; }
+            else {
+                int idx = p[0];
+                if (idx < plte_n) { r = plte[idx * 3]; g = plte[idx * 3 + 1]; bl = plte[idx * 3 + 2]; }
+            }
+            uint8_t *o = &rgb[((size_t)y * w + x) * 3];
+            o[0] = r; o[1] = g; o[2] = bl;
+        }
+        prev = cur;
+    }
+    return w * 65536 + h;
+}
+
+/* --- JPEG --------------------------------------------------------------- */
+static int decode_jpg(const uint8_t *d, int len)
+{
+    int w = 0, h = 0;
+    int r = jpeg_decode(d, len, rgb, (int)sizeof rgb, &w, &h);
+    if (r != JPEG_OK || w < 1 || h < 1) return 0;
+    return w * 65536 + h;
+}
+
+/* --- list and load ------------------------------------------------------ */
+static int cmp_item(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static void split_dir(const char *path, char *out, int cap, char *base, int bcap)
+{
+    const char *slash = 0;
+    for (const char *p = path; *p; p++) if (*p == '/') slash = p;
+    if (slash) {
+        int n = (int)(slash - path);
+        if (n >= cap) n = cap - 1;
+        for (int i = 0; i < n; i++) out[i] = path[i];
+        out[n] = '\0';
+        pcopy(base, bcap, slash + 1);
+    } else {
+        out[0] = '\0';
+        pcopy(base, bcap, path);
+    }
+}
+
+static void scan_dir(void)
+{
+    count = 0;
+    char prefix[P_PATH];
+    int pl = (int)strlen(dir);
+    if (pl > 0) {
+        for (int i = 0; i < pl; i++) prefix[i] = dir[i];
+        prefix[pl] = '/';
+        prefix[pl + 1] = '\0';
+        pl++;
+    } else prefix[0] = '\0';
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && count < P_MAX; i++) {
+        if ((de.flags & WC_ENTRY_DIR) != 0) continue;
+        const char *n = de.name;
+        if (pl > 0) {
+            int ok = 1;
+            for (int k = 0; k < pl; k++) if (n[k] != prefix[k]) { ok = 0; break; }
+            if (!ok) continue;
+        }
+        const char *rest = n + pl;
+        if (!*rest) continue;
+        int nested = 0;
+        for (const char *p = rest; *p; p++) if (*p == '/') nested = 1;
+        if (nested) continue;
+        int fmt = -1;
+        if (ends_ci(rest, ".bmp")) fmt = 0;
+        else if (ends_ci(rest, ".png")) fmt = 1;
+        else if (ends_ci(rest, ".jpg") || ends_ci(rest, ".jpeg")) fmt = 2;
+        if (fmt < 0) continue;
+        struct p_item *it = &items[count];
+        memset(it, 0, sizeof *it);
+        pcopy(it->name, P_NAME, rest);
+        pcopy(it->path, P_PATH, n);
+        it->size = (uint32_t)de.size;
+        it->fmt = fmt;
+        count++;
+    }
+    for (int i = 0; i < count; i++)
+        for (int j = i + 1; j < count; j++)
+            if (cmp_item(items[i].name, items[j].name) > 0) {
+                struct p_item t = items[i]; items[i] = items[j]; items[j] = t;
+            }
+}
+
+static void build_status(void)
+{
+    status[0] = '\0';
+    if (sel < 0 || sel >= count) { pappend(tr("photos_empty")); return; }
+    struct p_item *it = &items[sel];
+    pappend(it->name);
+    pappend("  ");
+    pnum((unsigned)img_w); pappend("x"); pnum((unsigned)img_h);
+    pappend("  "); pappend(fmt_name(img_fmt));
+    pappend("  "); pnum(it->size); pappend(" "); pappend(tr("photos_bytes"));
+    pappend("  "); pnum((unsigned)(sel + 1)); pappend("/"); pnum((unsigned)count);
+    pappend("  "); pappend(tr("photos_zoom")); pappend(" "); pnum((unsigned)zooms[zoom_idx]);
+    pappend("%  "); pappend(tr("photos_rot")); pappend(" "); pnum((unsigned)rot);
+}
+
+static int load_current(void)
+{
+    have_image = 0;
+    img_w = img_h = 0;
+    img_fmt = 0;
+    if (sel < 0 || sel >= count) { build_status(); view_dirty = 1; return 0; }
+    struct p_item *it = &items[sel];
+    int len = 0;
+    if (read_file(it->path, filedata, P_FILE_MAX, &len) != 0) {
+        serial_write("photo: cannot read "); serial_write(it->path); serial_write("\n");
+        build_status();
+        return 0;
+    }
+    int dims = 0;
+    if (it->fmt == 0) dims = decode_bmp(filedata, len);
+    else if (it->fmt == 1) dims = decode_png(filedata, len);
+    else dims = decode_jpg(filedata, len);
+    if (dims > 0) {
+        img_w = dims / 65536;
+        img_h = dims % 65536;
+        img_fmt = it->fmt;
+        have_image = 1;
+    } else {
+        serial_write("photo: decode failed "); serial_write(it->path); serial_write("\n");
+    }
+    pcopy(info_path, P_PATH, it->path);
+    view_dirty = 1;
+    build_status();
+    serial_write("photo: show ");
+    serial_write(it->path);
+    serial_write(" ");
+    serial_write_dec((uint64_t)img_w);
+    serial_write("x");
+    serial_write_dec((uint64_t)img_h);
+    serial_write(" ");
+    serial_write(fmt_name(img_fmt));
+    serial_write(" ");
+    serial_write_dec(it->size);
+    serial_write(" bytes zoom ");
+    serial_write_dec((uint64_t)zooms[zoom_idx]);
+    serial_write("% rot ");
+    serial_write_dec((uint64_t)rot);
+    serial_write(have_image ? "\n" : " failed\n");
+    return have_image;
+}
+
+static void rebuild_view(void)
+{
+    view_dirty = 0;
+    if (!have_image) { view_w = view_h = 0; return; }
+    int bw = (rot & 1) ? img_h : img_w;
+    int bh = (rot & 1) ? img_w : img_h;
+    int sw = bw * zooms[zoom_idx] / 100;
+    int sh = bh * zooms[zoom_idx] / 100;
+    if (sw < 1) sw = 1;
+    if (sh < 1) sh = 1;
+    if (sw > P_MAXW) sw = P_MAXW;
+    if (sh > P_MAXH) sh = P_MAXH;
+    view_w = sw;
+    view_h = sh;
+    for (int y = 0; y < sh; y++) {
+        int sy = y * bh / sh;
+        for (int x = 0; x < sw; x++) {
+            int sx = x * bw / sw;
+            int ox, oy;
+            if (rot == 0) { ox = sx; oy = sy; }
+            else if (rot == 90) { ox = sy; oy = img_h - 1 - sx; }
+            else if (rot == 180) { ox = img_w - 1 - sx; oy = img_h - 1 - sy; }
+            else { ox = img_w - 1 - sy; oy = sx; }
+            const uint8_t *p = &rgb[((size_t)oy * img_w + ox) * 3];
+            view[y * sw + x] = ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+        }
+    }
+}
+
+static void show_index(int i, const char *why)
+{
+    if (count == 0) return;
+    if (i < 0) i = count - 1;
+    if (i >= count) i = 0;
+    sel = i;
+    serial_write("photo: ");
+    serial_write(why);
+    serial_write(" ");
+    serial_write_dec((uint64_t)sel);
+    serial_write("\n");
+    load_current();
+    if (slideshow) slide_next = timer_ticks() + 300;
+}
+
+void photowin_open(const char *path)
+{
+    active = 1;
+    count = 0;
+    sel = 0;
+    have_image = 0;
+    info_open = 0;
+    slideshow = 0;
+    rot = 0;
+    zoom_idx = 2;
+    view_dirty = 1;
+    scrolled = 0;
+    pcopy(dir, sizeof dir, "src");
+    char want[P_NAME];
+    want[0] = '\0';
+    if (path && path[0]) {
+        char clean[P_PATH];
+        const char *p = path;
+        if (p[0] == '/' || p[0] == '\\') p++;
+        pcopy(clean, sizeof clean, p);
+        split_dir(clean, dir, sizeof dir, want, sizeof want);
+        if (dir[0] == '\0') pcopy(dir, sizeof dir, "");
+    }
+    scan_dir();
+    if (want[0]) {
+        int found = -1;
+        for (int i = 0; i < count; i++)
+            if (strcmp(items[i].name, want) == 0) { found = i; break; }
+        if (found >= 0) sel = found;
+    }
+    serial_write("photo: opened ");
+    serial_write(dir[0] ? dir : "(racine)");
+    serial_write(" ");
+    serial_write_dec((uint64_t)count);
+    serial_write(" images\n");
+    load_current();
+}
+
+int photowin_active(void) { return active; }
+int photowin_wants_frame(void) { return active && slideshow; }
+void photowin_close(void)
+{
+    if (!active) return;
+    active = 0;
+    slideshow = 0;
+    serial_write("photo: closed\n");
+}
+
+int photowin_tick(void)
+{
+    if (!active || !slideshow || count <= 1) return 0;
+    uint64_t now = timer_ticks();
+    if (now < slide_next) return 0;
+    slide_next = now + 300;
+    show_index(sel + 1, "slideshow next");
+    return 1;
+}
+
+static void toggle_slideshow(void)
+{
+    slideshow = !slideshow;
+    if (slideshow) {
+        slide_next = timer_ticks() + 300;
+        serial_write("photo: slideshow on\n");
+    } else {
+        serial_write("photo: slideshow off\n");
+    }
+}
+
+void photowin_key(int ch)
+{
+    if (!active) return;
+    if (ch == 'q' || ch == 'Q' || ch == 27) { photowin_close(); return; }
+    if (count == 0) return;
+    if (ch == '\t' || ch == 's' || ch == 'S') { show_index(sel + 1, "next"); return; }
+    if (ch == '\b' || ch == 'z' || ch == 'Z') { show_index(sel - 1, "prev"); return; }
+    if (ch == '+' || ch == '=') {
+        if (zoom_idx < 4) zoom_idx++;
+        view_dirty = 1; build_status();
+        serial_write("photo: zoom "); serial_write_dec((uint64_t)zooms[zoom_idx]); serial_write("\n");
+        return;
+    }
+    if (ch == '-' || ch == '_') {
+        if (zoom_idx > 0) zoom_idx--;
+        view_dirty = 1; build_status();
+        serial_write("photo: zoom "); serial_write_dec((uint64_t)zooms[zoom_idx]); serial_write("\n");
+        return;
+    }
+    if (ch == 'r' || ch == 'R') {
+        rot = (rot + 90) % 360;
+        view_dirty = 1; build_status();
+        serial_write("photo: rotate "); serial_write_dec((uint64_t)rot); serial_write("\n");
+        return;
+    }
+    if (ch == ' ' || ch == 'd' || ch == 'D') { toggle_slideshow(); return; }
+    if (ch == 'i' || ch == 'I') {
+        info_open = !info_open;
+        serial_write("photo: info "); serial_write(info_path); serial_write("\n");
+        return;
+    }
+}
+
+void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
+{
+    (void)wh;
+    if (!active) return;
+    if (my >= wy + 8 && my < wy + 34) {
+        int bx = wx + 12;
+        if (mx >= bx && mx < bx + 92) { if (count) show_index(sel - 1, "prev"); return; }
+        bx += 98;
+        if (mx >= bx && mx < bx + 92) { if (count) show_index(sel + 1, "next"); return; }
+        bx += 98;
+        if (mx >= bx && mx < bx + 44) {
+            if (zoom_idx > 0) zoom_idx--;
+            view_dirty = 1; build_status();
+            serial_write("photo: zoom "); serial_write_dec((uint64_t)zooms[zoom_idx]); serial_write("\n");
+            return;
+        }
+        bx += 50;
+        if (mx >= bx && mx < bx + 44) {
+            if (zoom_idx < 4) zoom_idx++;
+            view_dirty = 1; build_status();
+            serial_write("photo: zoom "); serial_write_dec((uint64_t)zooms[zoom_idx]); serial_write("\n");
+            return;
+        }
+        bx += 50;
+        if (mx >= bx && mx < bx + 92) {
+            rot = (rot + 90) % 360;
+            view_dirty = 1; build_status();
+            serial_write("photo: rotate "); serial_write_dec((uint64_t)rot); serial_write("\n");
+            return;
+        }
+        bx += 98;
+        if (mx >= bx && mx < bx + 110) { toggle_slideshow(); return; }
+        bx += 116;
+        if (mx >= bx && mx < bx + 76) {
+            info_open = !info_open;
+            serial_write("photo: info "); serial_write(info_path); serial_write("\n");
+            return;
+        }
+    }
+    /* Click the bottom image thumbnails? Click lower area scrolls to next. */
+    if (my >= wy + 52 && my < wy + 52 + 28 && mx >= wx + 12 && mx < wx + ww - 12) {
+        scrolled = !scrolled;
+    }
+}
+
+void photowin_draw(int x, int y, int w, int h)
+{
+    if (!active) return;
+    gfx_fill(x, y, w, h, gfx_rgb(0x20, 0x24, 0x2A));
+    /* Toolbar */
+    gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
+    gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    struct { int bx, bw; const char *label; int primary; } btns[] = {
+        { 12, 92, tr("photos_prev"), 0 },
+        { 110, 92, tr("photos_next"), 0 },
+        { 208, 44, "-", 0 },
+        { 258, 44, "+", 0 },
+        { 308, 92, tr("photos_rotate"), 0 },
+        { 406, 110, tr("photos_slideshow"), 0 },
+        { 522, 76, tr("photos_info"), 0 },
+    };
+    for (int i = 0; i < 7; i++) {
+        if (btns[i].bx >= w) break;
+        int bw = btns[i].bw;
+        if (btns[i].bx + bw > w - 10) bw = w - 10 - btns[i].bx;
+        if (bw < 20) continue;
+        gfx_fill(x + btns[i].bx, y + 8, bw, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + btns[i].bx, y + 8, bw, 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + btns[i].bx + 8, y + 15, btns[i].label, gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    if (slideshow)
+        gfx_text_ui(x + w - 96, y + 15, tr("photos_on"), gfx_rgb(0x10, 0x7C, 0x10));
+
+    /* Picture area */
+    int ax = x + 12, ay = y + 54, aw = w - 24, ah = h - 54 - 38;
+    if (aw < 1) aw = 1;
+    if (ah < 1) ah = 1;
+    gfx_fill(ax, ay, aw, ah, gfx_rgb(0x14, 0x17, 0x1C));
+    if (view_dirty) rebuild_view();
+    if (have_image && view_w > 0 && view_h > 0) {
+        int dw = view_w, dh = view_h;
+        if (dw > aw) { dh = dh * aw / dw; dw = aw; }
+        if (dh > ah) { dw = dw * ah / dh; dh = ah; }
+        if (dw < 1) dw = 1;
+        if (dh < 1) dh = 1;
+        int dx = ax + (aw - dw) / 2;
+        int dy = ay + (ah - dh) / 2;
+        if (dw == view_w && dh == view_h)
+            gfx_blit_surface(view, dx, dy, view_w, view_h, view_w);
+        else
+            gfx_blit_surface_scaled(view, view_w, view_h, dx, dy, dw, dh);
+    } else {
+        gfx_text_ui(ax + 16, ay + 16, tr("photos_empty"), gfx_rgb(0xC0, 0xC0, 0xC0));
+    }
+
+    /* Info overlay */
+    if (info_open) {
+        int ix = ax + 12, iy = ay + 12, iw = w - 60 < 360 ? w - 60 : 360, ih = 128;
+        if (iw < 180) iw = 180;
+        gfx_fill(ix, iy, iw, ih, gfx_rgb(0xF6, 0xF7, 0xF9));
+        gfx_frame(ix, iy, iw, ih, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui_bold(ix + 12, iy + 10, tr("photos_info_title"), gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui_ellipsis(ix + 12, iy + 34, info_path, iw - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+        char line[64]; int n = 0;
+        const char *lab = tr("photos_dims");
+        for (int i = 0; lab[i] && n < 30; i++) line[n++] = lab[i];
+        line[n++] = ' ';
+        for (int k = 10000; k > 0; k /= 10) {
+            if (img_w >= k || k == 1) line[n++] = (char)('0' + (img_w / k) % 10);
+            if (img_w >= k) { /* emit all lower digits in this pass below */ }
+        }
+        /* Emit the two dimensions cleanly without leading zeros. */
+        n -= 0;
+        {
+            char tbuf[12]; int tl = 0, v = img_w;
+            if (v == 0) tbuf[tl++] = '0';
+            while (v > 0) { tbuf[tl++] = (char)('0' + v % 10); v /= 10; }
+            /* The loop above wrote nothing permanent; rebuild from scratch. */
+            n = 0;
+            for (int i = 0; lab[i] && n < 30; i++) line[n++] = lab[i];
+            line[n++] = ' ';
+            while (tl > 0) line[n++] = tbuf[--tl];
+            line[n++] = 'x';
+            tl = 0; v = img_h;
+            if (v == 0) tbuf[tl++] = '0';
+            while (v > 0) { tbuf[tl++] = (char)('0' + v % 10); v /= 10; }
+            while (tl > 0) line[n++] = tbuf[--tl];
+            line[n] = '\0';
+        }
+        gfx_text_ui(ix + 12, iy + 56, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+        n = 0;
+        const char *fl = tr("photos_format");
+        for (int i = 0; fl[i] && n < 24; i++) line[n++] = fl[i];
+        line[n++] = ' ';
+        for (const char *p = fmt_name(img_fmt); *p && n < 50; p++) line[n++] = *p;
+        line[n] = '\0';
+        gfx_text_ui(ix + 12, iy + 76, line, gfx_rgb(0x5C, 0x5C, 0x5C));
+        if (sel >= 0 && sel < count) {
+            n = 0;
+            const char *sl = tr("photos_size");
+            for (int i = 0; sl[i] && n < 24; i++) line[n++] = sl[i];
+            line[n++] = ' ';
+            unsigned v = items[sel].size;
+            char tmp[12]; int t = 0;
+            if (v == 0) tmp[t++] = '0';
+            while (v > 0 && t < 11) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+            while (t > 0 && n < 52) line[n++] = tmp[--t];
+            line[n++] = ' '; line[n++] = 'o'; line[n++] = 'c'; line[n++] = 't';
+            line[n++] = 's'; line[n] = '\0';
+            gfx_text_ui(ix + 12, iy + 96, line, gfx_rgb(0x5C, 0x5C, 0x5C));
+        }
+    }
+
+    /* Status bar */
+    gfx_fill(x, y + h - 38, w, 38, gfx_rgb(0xE9, 0xEC, 0xF0));
+    gfx_fill(x, y + h - 38, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_text_ui_ellipsis(x + 12, y + h - 28, status, w - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+    (void)scrolled;
+}
