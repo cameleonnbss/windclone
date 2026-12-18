@@ -3267,6 +3267,7 @@ void desktop_key(int ev)
         else {
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(3); painted_once = 0; }
+            else if (fid >= 0 && wins[fid].kind == WIN_NOTE) { notewin_key(3); painted_once = 0; }
         }
         break;
 
@@ -3276,6 +3277,7 @@ void desktop_key(int ev)
         else {
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(22); painted_once = 0; }
+            else if (fid >= 0 && wins[fid].kind == WIN_NOTE) { notewin_key(22); painted_once = 0; }
         }
         break;
 
@@ -3285,6 +3287,7 @@ void desktop_key(int ev)
         else {
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(24); painted_once = 0; }
+            else if (fid >= 0 && wins[fid].kind == WIN_NOTE) { notewin_key(24); painted_once = 0; }
         }
         break;
 
