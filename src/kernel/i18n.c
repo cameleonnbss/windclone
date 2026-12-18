@@ -209,6 +209,17 @@ static const entry_t table[] = {
     { "element_en_cours_dutilisation", "Élément en cours d'utilisation", "Item in use" },
     { "element_protege", "Élément protégé", "Protected item" },
     { "elements_dans_la_corbeille", "Éléments dans la corbeille", "Items in Recycle Bin" },
+    { "commandes", "COMMANDES:", "COMMANDS:" },
+    { "commande_inconnue_tape_help", "COMMANDE INCONNUE. TAPE HELP.", "UNKNOWN COMMAND. TYPE HELP." },
+    { "ce_dossier_existe_deja", "CE DOSSIER EXISTE DEJA.", "FOLDER ALREADY EXISTS." },
+    { "k_1_fichiers_copies", "1 FICHIER(S) COPIE(S).", "1 FILE(S) COPIED." },
+    { "acces_refuse_fichier_systeme", "ACCES REFUSE: FICHIER SYSTEME.", "ACCESS DENIED: SYSTEM FILE." },
+    { "copie_impossible", "COPIE IMPOSSIBLE.", "COPY FAILED." },
+    { "dossier_cree", "DOSSIER CREE.", "FOLDER CREATED." },
+    { "dossier_supprime", "DOSSIER SUPPRIME.", "FOLDER DELETED." },
+    { "dossier_systeme_suppression_impossible", "DOSSIER SYSTEME: SUPPRESSION IMPOSSIBLE.", "SYSTEM FOLDER: CANNOT DELETE." },
+    { "beep_aucune_carte_sonore_sb16_detectee", "BEEP: AUCUNE CARTE SONORE SB16 DETECTEE.", "BEEP: NO SB16 SOUND CARD DETECTED." },
+    { "copie_de_dossier_utilisez_lexplorateur", "COPIE DE DOSSIER: UTILISEZ L'EXPLORATEUR.", "FOLDER COPY: USE EXPLORER." },
     { NULL, NULL, NULL }
 };
 

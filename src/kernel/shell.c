@@ -1167,7 +1167,7 @@ static int pipeline_run(char *line, int len)
 
 static void cmd_help(void)
 {
-    put_line("COMMANDES:");
+    put_line(tr("commandes"));
     put_line("  HELP           CETTE LISTE");
     put_line("  COLOR [AB]     COULEUR (EX: COLOR 0A)");
     put_line("  TITLE <T>      TITRE DE LA FENETRE");
@@ -1911,7 +1911,7 @@ static int launch(int argc, const char *const *argv,
     path[n] = '\0';
 
     if (!vfs_exists(path)) {
-        put_line("COMMANDE INCONNUE. TAPE HELP.");
+        put_line(tr("commande_inconnue_tape_help"));
         serial_write("shell: no program ");
         serial_write(path);
         serial_write("\n");
@@ -4008,7 +4008,7 @@ static void cmd_md(int argc, const char *const *argv)
         for (int i = 0; argv[1][i] && fi < 94; i++) full[fi++] = argv[1][i];
         full[fi] = '\0';
         if (fat16_mkdir_p(full) == 0) {
-            put_line("DOSSIER CREE.");
+            put_line(tr("dossier_cree"));
             serial_write("shell: md ");
             serial_write(full);
             serial_write("\n");
@@ -4029,13 +4029,13 @@ static void cmd_md(int argc, const char *const *argv)
      * directory look like a failure. */
     int64_t r = vfs_mkdir(path);
     if (r >= 0) {
-        put_line("DOSSIER CREE.");
+        put_line(tr("dossier_cree"));
         serial_write("shell: md ");
         serial_write(path);
         serial_write("\n");
         shell_set_errorlevel(0);
     } else {
-        put_line(r == WC_EEXIST ? "CE DOSSIER EXISTE DEJA." :
+        put_line(r == WC_EEXIST ? tr("ce_dossier_existe_deja") :
                  "IMPOSSIBLE DE CREER LE DOSSIER.");
         serial_write("shell: md refused ");
         serial_write(path);
@@ -4145,14 +4145,14 @@ static void cmd_rd(int argc, const char *const *argv)
     }
     int64_t r = vfs_remove(path);
     if (r == 0) {
-        put_line("DOSSIER SUPPRIME.");
+        put_line(tr("dossier_supprime"));
         serial_write("shell: rd ");
         serial_write(path);
         serial_write("\n");
         shell_set_errorlevel(0);
     } else {
         put_line(r == WC_EBUSY ? "LE DOSSIER N'EST PAS VIDE." :
-                 r == WC_EPERM ? "DOSSIER SYSTEME: SUPPRESSION IMPOSSIBLE." :
+                 r == WC_EPERM ? tr("dossier_systeme_suppression_impossible") :
                  "IMPOSSIBLE DE SUPPRIMER LE DOSSIER.");
         serial_write("shell: rd refused ");
         serial_write(path);
@@ -4234,10 +4234,10 @@ cmd_copy(int argc, const char *const *argv)
             return;
         }
         if (fat16_write_file_p(to[0] ? to : ta, buf, got) == 0) {
-            put_line("1 FICHIER(S) COPIE(S).");
+            put_line(tr("k_1_fichiers_copies"));
             shell_set_errorlevel(0);
         } else {
-            put_line("COPIE IMPOSSIBLE.");
+            put_line(tr("copie_impossible"));
             shell_set_errorlevel(1);
         }
         return;
@@ -4258,7 +4258,7 @@ cmd_copy(int argc, const char *const *argv)
         to[nt] = ta[nt], nt++;
     to[nt] = '\0';
     if (shell_is_dir(from)) {
-        put_line("COPIE DE DOSSIER: UTILISEZ L'EXPLORATEUR.");
+        put_line(tr("copie_de_dossier_utilisez_lexplorateur"));
         serial_write("shell: copy refused directory ");
         serial_write(from);
         serial_write("\n");
@@ -4284,12 +4284,12 @@ cmd_copy(int argc, const char *const *argv)
 
     int64_t r = shell_copy_file(from, to);
     if (r == 0) {
-        put_line("1 FICHIER(S) COPIE(S).");
+        put_line(tr("k_1_fichiers_copies"));
         shell_set_errorlevel(0);
     } else {
-        put_line(r == WC_EPERM ? "ACCES REFUSE: FICHIER SYSTEME." :
+        put_line(r == WC_EPERM ? tr("acces_refuse_fichier_systeme") :
                  r == WC_ENOENT ? "FICHIER SOURCE INTROUVABLE." :
-                 "COPIE IMPOSSIBLE.");
+                 tr("copie_impossible"));
         serial_write("shell: copy refused ");
         serial_write(from);
         serial_write(" -> ");
@@ -4932,7 +4932,7 @@ static void cmd_beep(int argc, const char *const *argv)
     if (argc > 2 && shell_parse_int(argv[2], &v) == 0 && v > 0)
         ms = (unsigned)v;
     if (!audio_present()) {
-        put_line("BEEP: AUCUNE CARTE SONORE SB16 DETECTEE.");
+        put_line(tr("beep_aucune_carte_sonore_sb16_detectee"));
         serial_write("shell: beep refused - audio absent\n");
         shell_set_errorlevel(1);
         return;

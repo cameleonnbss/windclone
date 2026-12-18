@@ -58,6 +58,7 @@ static char ex_path[96] = "docs";
 static char ex_net_url[128] = "";
 static int  ex_net_fetching = 0;
 static int  ex_net_done = 0;
+static int  ex_net_open_pending = 0;
 static char ex_clip[96];        /* source path of a pending copy or cut */
 static int  ex_clip_mode;       /* 0 none, 1 copy, 2 cut */
 static int  ex_sel;             /* row index, -1 none */
@@ -460,6 +461,16 @@ static void ex_scan(void)
             /* Fetch done: parse /net/fetched */
             ex_net_fetching = 0;
             ex_net_done = 1;
+            if (ex_net_open_pending) {
+                ex_net_open_pending = 0;
+                /* Open the downloaded file based on extension */
+                if (ex_ends_with("tmp/downloaded", ".txt")) {
+                    desktop_open_note("tmp/downloaded");
+                } else {
+                    /* view image/text via shell */
+                    shell_exec_line("view /tmp/downloaded");
+                }
+            }
             /* Try to read the fetched file */
             int64_t fd = vfs_open("net/fetched");
             if (fd >= 0) {
@@ -773,6 +784,7 @@ static void ex_open_file(const char *full)
         for (int i = 0; full[i] && ui < 254; i++) url[ui++] = full[i];
         url[ui] = 0;
         ex_net_fetching = 1;
+        ex_net_open_pending = 1;
         net_start_fetch(url, "tmp/downloaded");
         ex_status_set(tr("telechargement"));
         return;
