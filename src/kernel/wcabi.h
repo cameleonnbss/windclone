@@ -207,6 +207,11 @@
 /* lang() — returns 0 for French, 1 for English. */
 #define SYS_LANG 28
 
+/* Play unsigned 8-bit mono PCM (0x80 = silence) at `rate` Hz through the SB16.
+ * rdi = pointer to samples, rsi = length in bytes, rdx = sample rate.
+ * Returns number of samples played, or -1 on error. */
+#define SYS_AUDIO_PCM 29
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */

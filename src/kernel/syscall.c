@@ -557,6 +557,15 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)i18n_get_lang();
         break;
 
+    case SYS_AUDIO_PCM: {
+        unsigned char *samples = (unsigned char *)f->rdi;
+        unsigned len = (unsigned)f->rsi;
+        unsigned rate = (unsigned)f->rdx;
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        f->rax = (uint64_t)(long)audio_play_pcm(samples, len, rate);
+        break;
+    }
+
     case SYS_AUDIO_TONE: {
         unsigned hz = (unsigned)f->rdi, ms = (unsigned)f->rsi;
         if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }

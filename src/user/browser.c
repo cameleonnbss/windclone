@@ -2021,7 +2021,7 @@ static void build_youtube_html(const char *json, const char *vid)
     if (yt_stream[0]) {
         n = h_app(htmlbuf, n, "<p>FLUX DIRECT RESOLU: ", sizeof htmlbuf);
         n = h_app_esc(htmlbuf, n, yt_stream, sizeof htmlbuf);
-        n = h_app(htmlbuf, n, "</p><p>Appuyez sur V pour lancer vidplay.</p>", sizeof htmlbuf);
+        n = h_app(htmlbuf, n, "</p><p>Appuyez sur Entree pour lire la video.</p>", sizeof htmlbuf);
     } else {
         n = h_app(htmlbuf, n, "<p>Flux YouTube: signatureCipher ou page tronquee; dechiffrement JavaScript absent. V signale le blocage.</p>", sizeof htmlbuf);
     }
@@ -2386,7 +2386,7 @@ static void load_fetched(void)
         if (yt_stream[0] != '\0') scopy(video_url, sizeof video_url, yt_stream);
         scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
         scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "YouTube");
-        scopy(status, sizeof status, yt_stream[0] ? "YOUTUBE FLUX RESOLU - V" : "YOUTUBE: PAGE REELLE + OEMBED");
+        scopy(status, sizeof status, yt_stream[0] ? "YOUTUBE: Entree pour lire" : "YOUTUBE: PAGE REELLE + OEMBED");
         render_screen();
         log_styles();
         log_rendered();
@@ -2449,7 +2449,7 @@ static void load_fetched(void)
         rs[rn] = '\0';
         scopy(status, sizeof status, rs);
     } else if (video_url[0] != '\0')
-        scopy(status, sizeof status, "FLUX VIDEO RESOLU - V");
+        scopy(status, sizeof status, "VIDEO RESOLUE - Entree pour lire");
     else if (yt_id[0] != '\0' && nav_push)
         scopy(status, sizeof status, "VIDEO YOUTUBE DETECTEE - V");
     else
@@ -2994,6 +2994,14 @@ static void handle_key(unsigned char c)
     if (c == 'f' || c == 'F') { fav_next(); return; }
     if (c == 'd' || c == 'D') { download_current(); return; }
     if (c == 'i' || c == 'I') { image_toggle(); return; }
+    if (c == 13 || c == '\r' || c == '\n') {
+        /* Enter on a YouTube page with resolved stream launches the player */
+        if (yt_stream[0] != '\0' || video_url[0] != '\0') {
+            c = 'v';
+        } else {
+            return;
+        }
+    }
     if (c == 'v' || c == 'V') {
         char vurl[YT_URL_MAX];
         vurl[0] = '\0';
@@ -3058,7 +3066,7 @@ static void home_page(void)
                 "<p>Navigateur du systeme: HTML, CSS couleur, <span class=\"accent\">gras</span>, "
                 "<span class=\"note\">italique</span>, formulaires GET/POST, cookies, onglets et pages volumineuses.</p>"
                 "<p>Ctrl+L adresse, Entree charger, Tab page/adresse, Ctrl+T nouvel onglet, Ctrl+N onglet suivant, Ctrl+W fermer.</p>"
-                "<p>I affiche l'image (JPEG jusqu'a 1280x720), V ouvre la video ou le flux resolu dans vidplay, D telecharge, Ctrl+D favori, F suivant.</p>"
+                "<p>I affiche l'image (JPEG jusqu'a 1280x720), Entree lit la video ou le flux resolu, D telecharge, Ctrl+D favori, F suivant.</p>"
                 "<hr><p><a href=\"/rich.html\">Page riche CSS et formulaire POST</a></p>"
                 "<p><a href=\"/large.html\">Grande page plus de 128 Kio</a></p>"
                 "<p><a href=\"/setcookie\">Test cookies</a></p>"

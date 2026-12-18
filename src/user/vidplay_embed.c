@@ -1010,9 +1010,9 @@ void vidplay_main(int argc, char **argv)
     }
 
     {
-        long ar = wc_audio_tone(440, 150);
+        long ar = wc_audio_tone(440, 500);
         if (ar == 0)
-            log_str("vidplay: audio tone 440 Hz 150 ms (bande-son synthetique SB16)", "");
+            log_str("vidplay: audio tone 440 Hz 500 ms (SB16)", "");
         else
             log_str("vidplay: audio absent (SB16 indisponible)", "");
     }
