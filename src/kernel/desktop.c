@@ -5903,11 +5903,34 @@ void desktop_frame(void)
         gfx_round_rect(x, y, NOTIF_W, h, 8, C_WHITE);
         gfx_frame(x, y, NOTIF_W, h, C_CHROME_EDGE);
         gfx_text_ui_bold(x + 12, y + 8, "Notifications", C_INK);
+        /* Date line under the title. */
+        int nd, nmo, nyr;
+        rtc_date(&nd, &nmo, &nyr);
+        char datebuf[32];
+        const char *months[] = {"janv.", "fevr.", "mars", "avr.", "mai", "juin",
+                                "juil.", "aout", "sept.", "oct.", "nov.", "dec."};
+        if (nmo >= 1 && nmo <= 12) {
+            int pos = 0;
+            /* day */
+            if (nd >= 10) datebuf[pos++] = '0' + nd / 10;
+            datebuf[pos++] = '0' + nd % 10;
+            datebuf[pos++] = ' ';
+            const char *mn = months[nmo - 1];
+            for (int k = 0; mn[k]; k++) datebuf[pos++] = mn[k];
+            datebuf[pos++] = ' ';
+            /* year */
+            int yy = nyr % 100;
+            datebuf[pos++] = '2'; datebuf[pos++] = '0';
+            datebuf[pos++] = '0' + yy / 10;
+            datebuf[pos++] = '0' + yy % 10;
+            datebuf[pos] = '\0';
+            gfx_text_ui(x + 12, y + 24, datebuf, C_MUTED);
+        }
         if (notif_count == 0) {
-            gfx_text_ui(x + 12, y + 32, "Aucune notification", C_MUTED);
+            gfx_text_ui(x + 12, y + 44, "Aucune notification", C_MUTED);
         } else {
             for (int i = 0; i < notif_count; i++) {
-                int ry = y + 30 + i * NOTIF_ROW;
+                int ry = y + 42 + i * NOTIF_ROW;
                 gfx_text_ui_bold(x + 12, ry, notif_title[i], C_INK);
                 gfx_text_ui(x + 12, ry + 16, notif_text[i], C_MUTED);
             }
