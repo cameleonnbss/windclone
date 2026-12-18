@@ -17,6 +17,7 @@
 #include "fat16.h"
 #include "gfx.h"
 #include "icons.h"
+#include "i18n.h"
 #include "audio.h"
 #include "log.h"
 #include "mouse.h"
@@ -530,6 +531,8 @@ static void settings_save(void)
     settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\nvolume=");
     settings_append_int(buf, &p, setting_volume);
+    settings_append(buf, &p, "\nlang=");
+    settings_append_int(buf, &p, setting_lang);
     settings_append(buf, &p, "\ndecalage=");
     settings_append_int(buf, &p, rtc_get_offset());
     settings_append(buf, &p, "\n");
@@ -639,6 +642,10 @@ void settings_load(void)
                 q += 7; setting_volume = 0;
                 while (*q >= '0' && *q <= '9') { setting_volume = setting_volume * 10 + (*q - '0'); q++; }
                 if (setting_volume > 100) setting_volume = 100;
+            } else if (strncmp(q, "lang=", 5) == 0) {
+                q += 5; setting_lang = 0;
+                while (*q >= '0' && *q <= '9') { setting_lang = setting_lang * 10 + (*q - '0'); q++; }
+                if (setting_lang > 1) setting_lang = 1;
             } else if (strncmp(q, "decalage=", 9) == 0) {
                 int neg = 0;
                 q += 9;
@@ -657,6 +664,7 @@ void settings_load(void)
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
     desktop_volume_set(setting_volume);
+    i18n_set_lang(setting_lang);
     rtc_set_offset(setting_offset);
     settings_ensure_profile(setting_name);
     serial_write("settings: clock offset ");
@@ -778,6 +786,18 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             settings_set_volume(v);
             serial_write("settings: volume set\n");
             return 1;
+        }
+        /* Language selector. */
+        int ly = cy + 130;
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + i * 100;
+            if (mx >= bx && mx < bx + 90 && my >= ly + 24 && my < ly + 50) {
+                setting_lang = i;
+                i18n_set_lang(i);
+                settings_save();
+                serial_write("settings: lang set\n");
+                return 1;
+            }
         }
     }
 

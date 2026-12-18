@@ -445,6 +445,11 @@ static void ex_unique(char *out, int cap, const char *base, const char *name)
  * seek back, but a hundred names cost nothing. */
 static void ex_scan(void)
 {
+    if (strcmp(ex_path, "net") == 0) {
+        ex_count = 0;
+        ex_status_set("Réseau : entrez une URL dans la barre d'adresse");
+        return;
+    }
     struct wc_dirent de;
     int n = 0;
     const int plen = ex_len(ex_path);
@@ -1381,10 +1386,11 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
         { "Programmes",      "bin",  WC_ICON_FILE_EXE  },
         { "Configuration",   "etc",  WC_ICON_SETTINGS  },
         { "Corbeille",       "Corbeille", WC_ICON_TRASH },
+        { "Réseau",          "net",  WC_ICON_DRIVE     },
     };
 
     gfx_text_ui_bold(x + 16, y + 14, "Accès rapide", C_MUTED_CHROME);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         int ry = y + 40 + i * 34;
         int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 32;
         int active = strcmp(ex_path, nav[i].path) == 0;
