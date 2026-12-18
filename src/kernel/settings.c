@@ -593,14 +593,18 @@ void settings_load(void)
         }
     }
     int from_fat = 0;
-    if (have == 0 && fat_volume_count() > 0) {
-        int r = fat_read_file(0, "/settings.ini", buf, 511, (uint32_t *)&have);
-        if (r == FAT_OK && have > 0) {
-            buf[have] = '\0';
-            serial_write("settings: loaded (fat)\n");
+    if (fat_volume_count() > 0) {
+        uint32_t fat_have = 0;
+        char fat_buf[512];
+        int r = fat_read_file(0, "/settings.ini", fat_buf, 511, &fat_have);
+        if (r >= 0 && fat_have > 0) {
+            fat_buf[fat_have] = '\0';
+            /* FAT settings override initrd default */
+            for (int i = 0; i <= (int)fat_have; i++) buf[i] = fat_buf[i];
+            have = (int)fat_have;
             from_fat = 1;
-        } else {
-            have = 0;
+            from_settings_ini = 0;
+            serial_write("settings: loaded (fat)\n");
         }
     }
     if (have == 0) {
