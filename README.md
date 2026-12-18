@@ -50,6 +50,10 @@ are not mock-ups.
 | **Explorer** — sidebar, address bar and file list. | **Settings** — wallpaper, accent and animations. |
 | ![Terminal / PowerShell in phone portrait](docs/screenshots/redmi-terminal.png) | ![Browser showing YouTube in phone portrait](docs/screenshots/redmi-browser.png) |
 | **Terminal** — PowerShell mode and cmdlets. | **Browser** — YouTube page with video player and title. |
+| ![GitHub in phone portrait](docs/screenshots/redmi/github.png) | ![vidplay playing real video in phone portrait](docs/screenshots/redmi/vidplay.png) |
+| **Browser** — GitHub page over HTTPS. | **vidplay** — real MP4 video decoded and displayed. |
+| ![File operations in phone portrait](docs/screenshots/redmi/fileops.png) | ![Settings in phone portrait](docs/screenshots/redmi/settings.png) |
+| **File ops** — copy, paste, rename. | **Settings** — wallpaper, accent, animations. |
 
 ## What works
 

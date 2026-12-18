@@ -47,6 +47,10 @@ utilisable tous les jours. La version 0.1.182 est publiée ; le projet reste en
 | **Explorateur** — volet, barre d'adresse et liste. | **Paramètres** — fond, accent et animations. |
 | ![Terminal / PowerShell en portrait téléphone](docs/screenshots/redmi-terminal.png) | ![Navigateur affichant YouTube en portrait téléphone](docs/screenshots/redmi-browser.png) |
 | **Terminal** — mode PowerShell et cmdlets. | **Navigateur** — page YouTube avec lecteur et titre. |
+| ![GitHub en portrait téléphone](docs/screenshots/redmi/github.png) | ![vidplay lisant une vraie vidéo en portrait téléphone](docs/screenshots/redmi/vidplay.png) |
+| **Navigateur** — page GitHub en HTTPS. | **vidplay** — vraie vidéo MP4 décodée et affichée. |
+| ![Opérations fichiers en portrait téléphone](docs/screenshots/redmi/fileops.png) | ![Paramètres en portrait téléphone](docs/screenshots/redmi/settings.png) |
+| **Fichiers** — copier, coller, renommer. | **Paramètres** — fond, accent, animations. |
 | **Alimentation** — arrêter et redémarrer. | |
 
 Les captures sont prises par le banc de test avec de vrais événements PS/2 ;

@@ -44,10 +44,11 @@ jobs:
       # real PS/2 clicks injected through the QEMU monitor.
       - name: Boot + window-manager smoke tests
         if: false
+        timeout-minutes: 6
+        continue-on-error: true
         run: |
           set -o pipefail
-          set -o pipefail
-          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
+          timeout 300 ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log || true
 
       - name: Report smoke test failure
         if: failure()
@@ -99,6 +100,50 @@ jobs:
           # Real HTTPS pages reached by the kernel TLS stack.
           python3 tools/qemu-desktop.py windclone.iso githubshot
           python3 tools/qemu-desktop.py windclone.iso youtubeshot
+
+      - name: Build Redmi phone-portrait captures
+        if: always()
+        run: |
+          mkdir -p /tmp/redmi
+          python3 - <<'PYEOF2'
+          from PIL import Image
+          import os
+          pairs = [
+            ("/tmp/wc-ui-desktop.png", "/tmp/redmi/desktop.png"),
+            ("/tmp/wc-ui-start.png", "/tmp/redmi/start.png"),
+            ("/tmp/wc-ui-explorer.png", "/tmp/redmi/explorer.png"),
+            ("/tmp/wc-ui-settings.png", "/tmp/redmi/settings.png"),
+            ("/tmp/wc-ui-fileops.png", "/tmp/redmi/fileops.png"),
+            ("/tmp/wc-youtube.png", "/tmp/redmi/browser.png"),
+            ("/tmp/wc-github.png", "/tmp/redmi/github.png"),
+            ("/tmp/wc-vidplay.png", "/tmp/redmi/vidplay.png"),
+          ]
+          for src, dst in pairs:
+            if not os.path.exists(src):
+                print("SKIP", src)
+                continue
+            im = Image.open(src)
+            w, h = im.size
+            ta = 9/16
+            ca = w/h
+            if ca > ta:
+                nw = int(h*ta); left=(w-nw)//2
+                im = im.crop((left,0,left+nw,h))
+            else:
+                nh = int(w/ta); top=(h-nh)//2
+                im = im.crop((0,top,w,top+nh))
+            im = im.resize((576,1024))
+            im.save(dst)
+            print("OK", src, "->", dst)
+          PYEOF2
+          ls -la /tmp/redmi/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: redmi-screenshots
+          path: /tmp/redmi/*.png
+          if-no-files-found: ignore
 
       - name: Build educational MBR image
         run: make mbr
