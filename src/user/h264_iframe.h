@@ -15,6 +15,10 @@
 #define H264_MAX_H 480
 
 static uint8_t h264_y[H264_MAX_W * H264_MAX_H];
+static uint8_t h264_ref_y[H264_MAX_W * H264_MAX_H];
+static uint8_t h264_ref_cb[(H264_MAX_W / 2) * (H264_MAX_H / 2)];
+static uint8_t h264_ref_cr[(H264_MAX_W / 2) * (H264_MAX_H / 2)];
+static int h264_have_ref = 0;
 static uint8_t h264_cb[(H264_MAX_W / 2) * (H264_MAX_H / 2)];
 static uint8_t h264_cr[(H264_MAX_W / 2) * (H264_MAX_H / 2)];
 static int h264_w, h264_h, h264_mbw, h264_mbh;
@@ -171,7 +175,16 @@ static int h264_parse_slice(const uint8_t *buf, int len, int nal_type, int ref_i
     struct h264_br b = { rb, n, 0, 0 };
     int first_mb = h264_ue(&b);
     int stype = h264_ue(&b) % 5;
-    if (first_mb != 0 || stype != 2) return -2;   /* I slices only */
+    if (first_mb != 0) return -2;
+    /* P slice: if we have a reference, copy it (all-skip P-frame). */
+    if (stype == 0) {
+        if (!h264_have_ref) return -2;
+        for (int i = 0; i < H264_MAX_W * H264_MAX_H; i++) h264_y[i] = h264_ref_y[i];
+        for (int i = 0; i < (H264_MAX_W / 2) * (H264_MAX_H / 2); i++) { h264_cb[i] = h264_ref_cb[i]; h264_cr[i] = h264_ref_cr[i]; }
+        h264_decoded = 1;
+        return 0;
+    }
+    if (stype != 2) return -2;   /* I slices only */
     h264_ue(&b);                                  /* pps id */
     h264_u(&b, h264_log2_fn);                     /* frame_num */
     if (!h264_frame_mbs_only) h264_u(&b, 1);
@@ -224,6 +237,10 @@ static int h264_parse_slice(const uint8_t *buf, int len, int nal_type, int ref_i
             return -2;
         }
     }
+    /* Save reference frame for P-skip. */
+    for (int i = 0; i < H264_MAX_W * H264_MAX_H; i++) h264_ref_y[i] = h264_y[i];
+    for (int i = 0; i < (H264_MAX_W / 2) * (H264_MAX_H / 2); i++) { h264_ref_cb[i] = h264_cb[i]; h264_ref_cr[i] = h264_cr[i]; }
+    h264_have_ref = 1;
     h264_decoded = 1;
     return 0;
 }

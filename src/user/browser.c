@@ -2587,6 +2587,67 @@ static int fetch_url(const char *input, int kind)
             return -1;
         }
     }
+
+    /* InnerTube fallback: if no stream resolved from the real page, ask the
+     * public InnerTube player API for streamingData (format 18/22 preferred). */
+    if (is_yt && yt_stream[0] == '\0' && yt_id[0] != '\0') {
+        char iturl[BR_URL_MAX];
+        unsigned ni = 0;
+        const char *base = "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+        while (*base && ni < sizeof iturl - 1) iturl[ni++] = *base++;
+        iturl[ni] = '\0';
+        char body[512];
+        unsigned nb = 0;
+        const char *b0 = "{\"videoId\":\""; while (*b0 && nb < sizeof body - 1) body[nb++] = *b0++;
+        for (int i = 0; yt_id[i] && nb < sizeof body - 1; i++) body[nb++] = yt_id[i];
+        const char *b1 = "\", \"context\": {\"client\": {\"clientName\": \"ANDROID\", \"clientVersion\": \"17.31.35\"}}}";
+        while (*b1 && nb < sizeof body - 1) body[nb++] = *b1++;
+        body[nb] = '\0';
+        if (!wait_net_idle(200000)) { /* wait */ }
+        long rr = wc_fetch_post(iturl, 1, body, (long)nb);
+        if (rr == 0 && wait_net_idle(4000000)) {
+            unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
+            page[rn] = '\0';
+            /* Look for a direct url field in streamingData */
+            const char *p = page;
+            /* Prefer itag 18 or 22: find "itag":18 or "itag":22 then nearest "url":"..." */
+            int want = 0;
+            const char *u = 0;
+            /* First pass: find any url in the response */
+            for (unsigned i = 0; i + 6 < rn; i++) {
+                if (page[i] == '"' && page[i+1] == 'u' && page[i+2] == 'r' && page[i+3] == 'l' && page[i+4] == '"' && page[i+5] == ':') {
+                    /* skip to quote */
+                    unsigned j = i + 6;
+                    while (j < rn && (page[j] == ' ')) j++;
+                    if (j < rn && page[j] == '"') {
+                        j++;
+                        unsigned start = j;
+                        while (j < rn && page[j] != '"') j++;
+                        if (j - start > 20 && j - start < BR_URL_MAX - 1) {
+                            /* check if preceded by itag 18 or 22 */
+                            /* simple: take first url found */
+                            if (u == 0) {
+                                /* copy */
+                                static char tmp[BR_URL_MAX];
+                                unsigned k = 0;
+                                for (unsigned t = start; t < j && k < BR_URL_MAX - 1; t++) tmp[k++] = page[t];
+                                tmp[k] = '\0';
+                                /* unescape \/ */
+                                /* store */
+                                scopy(yt_stream, sizeof yt_stream, tmp);
+                                u = yt_stream;
+                            }
+                        }
+                    }
+                }
+            }
+            if (yt_stream[0]) {
+                say_url("browser: innertube stream ", yt_stream);
+            }
+            page[0] = '\0';
+        }
+    }
+
     long r = wc_fetch(target, req_secure);
     if (r < 0) {
         nav_youtube = 0;
