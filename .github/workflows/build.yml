@@ -105,7 +105,7 @@ jobs:
           # favorites and video handoff to /bin/vidplay.
           python3 tools/qemu-desktop.py windclone.iso vidplaytest
           python3 tools/qemu-desktop.py windclone.iso browsertest
-          # New in 0.1.191: 30 fps MP4, 640x480 frames, H.264 baseline
+          # New in 0.1.192: 30 fps MP4, 640x480 frames, H.264 baseline
           # I-frames, CSS/forms/cookies, >128 KiB reader pagination, tabs,
           # and YouTube-like stream resolution launching vidplay.
           python3 tools/qemu-desktop.py windclone.iso vidplayhd
