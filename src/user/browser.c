@@ -28,6 +28,7 @@
 #define BR_ROWS        17
 #define BR_BODY        10
 #define BR_URL_MAX     128
+#define YT_URL_MAX     2048
 #define BR_TITLE_MAX   80
 #define BR_LINK_MAX    9
 #define BR_HIST_MAX    12
@@ -103,8 +104,8 @@ static int hist_n, hist_pos;
 static char favs[BR_FAV_MAX][BR_URL_MAX];
 static int fav_n;
 static char first_img_url[BR_URL_MAX];
-static char video_url[BR_URL_MAX];
-static char yt_stream[BR_URL_MAX];
+static char video_url[YT_URL_MAX];
+static char yt_stream[YT_URL_MAX];
 static unsigned long yt_real_bytes;
 static int yt_real_ok;
 static char form_action[BR_URL_MAX];
@@ -2600,7 +2601,7 @@ static int fetch_url(const char *input, int kind)
         unsigned nb = 0;
         const char *b0 = "{\"videoId\":\""; while (*b0 && nb < sizeof body - 1) body[nb++] = *b0++;
         for (int i = 0; yt_id[i] && nb < sizeof body - 1; i++) body[nb++] = yt_id[i];
-        const char *b1 = "\", \"context\": {\"client\": {\"clientName\": \"ANDROID\", \"clientVersion\": \"17.31.35\"}}}";
+        const char *b1 = "\", \"context\": {\"client\": {\"clientName\": \"ANDROID_VR\", \"clientVersion\": \"1.53.29\"}}}";
         while (*b1 && nb < sizeof body - 1) body[nb++] = *b1++;
         body[nb] = '\0';
         if (!wait_net_idle(200000)) { /* wait */ }
@@ -2609,7 +2610,7 @@ static int fetch_url(const char *input, int kind)
             unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
             page[rn] = '\0';
             /* Look for a direct url field in streamingData */
-            char found_url[BR_URL_MAX];
+            static char found_url[YT_URL_MAX];
             found_url[0] = '\0';
             int found_itag = 0;
             for (int prefer = 0; prefer < 3 && found_url[0] == '\0'; prefer++) {

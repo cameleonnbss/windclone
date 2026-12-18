@@ -109,7 +109,9 @@ static int build_request(uint8_t *out, int cap)
     static const char h2[] = " HTTP/1.0\r\nHost: ";
     for (int i = 0; h2[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] && n + 1 < cap; i++) out[n++] = (uint8_t)host[i];
-    static const char hct[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
+    static const char hct_form[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
+    static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
+    const char *hct = (post_len > 0 && post_body[0] == '{') ? hct_json : hct_form;
     if (post_len > 0) {
         for (int i = 0; hct[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hct[i];
         char num[12]; int np = 0, v = post_len;
@@ -231,6 +233,31 @@ int http_body_start(const uint8_t *r, int n)
  * `secure` only chooses the word in the log line: the bytes are the same bytes,
  * and a reader of the log should be able to tell which protocol installed them
  * without cross-referencing another line. */
+/* Check if the response headers indicate chunked transfer encoding. */
+static int http_is_chunked(const uint8_t *r, int body)
+{
+    /* Search headers (before body) for Transfer-Encoding: chunked */
+    static const char key[] = "transfer-encoding:";
+    for (int i = 0; i + 18 < body; i++) {
+        int k = 0;
+        while (k < 18) {
+            uint8_t c = r[i + k];
+            if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
+            if (c != (uint8_t)key[k]) break;
+            k++;
+        }
+        if (k == 18) {
+            int j = i + 18;
+            while (j < body && (r[j] == ' ' || r[j] == '\t')) j++;
+            /* check for "chunked" */
+            if (j + 7 <= body && (r[j]=='c' || r[j]=='C') && (r[j+1]=='h' || r[j+1]=='H')) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
 {
     int blen = n - body;
@@ -238,6 +265,40 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
     if (blen < 0)
         blen = 0;
     http_cookie_observe(r, n);
+
+    /* De-chunk if Transfer-Encoding: chunked */
+    static uint8_t dechunked[RESP_MAX];
+    int dechunked_len = 0;
+    if (http_is_chunked(r, body) && blen > 0) {
+        const uint8_t *p = r + body;
+        const uint8_t *end = p + blen;
+        while (p < end) {
+            /* read chunk size (hex) */
+            int sz = 0;
+            int hexdigits = 0;
+            while (p < end && *p != '\r' && *p != '\n') {
+                uint8_t c = *p++;
+                if (c >= '0' && c <= '9') sz = sz * 16 + (c - '0');
+                else if (c >= 'a' && c <= 'f') sz = sz * 16 + (c - 'a' + 10);
+                else if (c >= 'A' && c <= 'F') sz = sz * 16 + (c - 'A' + 10);
+                else break;
+                hexdigits++;
+            }
+            if (hexdigits == 0) break;
+            /* skip to end of chunk size line */
+            while (p < end && *p != '\n') p++;
+            if (p < end) p++; /* skip \n */
+            if (sz == 0) break; /* last chunk */
+            if (dechunked_len + sz > (int)sizeof(dechunked)) sz = (int)sizeof(dechunked) - dechunked_len;
+            for (int i = 0; i < sz && p < end && dechunked_len < (int)sizeof(dechunked); i++) {
+                dechunked[dechunked_len++] = *p++;
+            }
+            /* skip trailing \r\n */
+            if (p < end && *p == '\r') p++;
+            if (p < end && *p == '\n') p++;
+        }
+        blen = dechunked_len;
+    }
 
     int idx = tmpfs_lookup(name);
     if (idx < 0)
@@ -247,7 +308,8 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         return;
     }
     tmpfs_truncate(idx);
-    int64_t wrote = tmpfs_write(idx, 0, r + body, (uint64_t)blen);
+    const uint8_t *write_ptr = (http_is_chunked(r, body) && dechunked_len > 0) ? dechunked : (r + body);
+    int64_t wrote = tmpfs_write(idx, 0, write_ptr, (uint64_t)blen);
 
     serial_write(secure ? "https: stored " : "http: stored ");
     {

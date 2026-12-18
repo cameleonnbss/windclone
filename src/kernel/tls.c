@@ -629,7 +629,9 @@ static int build_request(uint8_t *b, int cap)
     static const char h2[] = " HTTP/1.0\r\nHost: ";
     for (int i = 0; h2[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)host[i];
-    static const char hct[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
+    static const char hct_form[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
+    static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
+    const char *hct = (post_len > 0 && post_body[0] == '{') ? hct_json : hct_form;
     if (post_len > 0) {
         for (int i = 0; hct[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hct[i];
         char rev[12]; int rp = 0, v = post_len;
