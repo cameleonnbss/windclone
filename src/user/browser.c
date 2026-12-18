@@ -2609,9 +2609,6 @@ static int fetch_url(const char *input, int kind)
             unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
             page[rn] = '\0';
             /* Look for a direct url field in streamingData */
-            const char *p = page;
-            /* Prefer itag 18 or 22: find "itag":18 or "itag":22 then nearest "url":"..." */
-            int want = 0;
             const char *u = 0;
             /* First pass: find any url in the response */
             for (unsigned i = 0; i + 6 < rn; i++) {
