@@ -37,6 +37,7 @@
 #include "paging.h"
 #include "idt.h"
 #include "serial.h"
+#include "audio.h"
 #include "string.h"
 #include "net.h"
 #include "rtc.h"
@@ -550,6 +551,17 @@ void syscall_handler(struct syscall_frame *f)
     case SYS_WM_FULLSCREEN:
         f->rax = (uint64_t)desktop_toggle_fullscreen((int)proc_current_pid());
         break;
+
+    case SYS_AUDIO_TONE: {
+        unsigned hz = (unsigned)f->rdi, ms = (unsigned)f->rsi;
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        if (hz < 40) hz = 40;
+        if (hz > 8000) hz = 8000;
+        if (ms < 20) ms = 20;
+        if (ms > 1000) ms = 1000;
+        f->rax = (uint64_t)(long)audio_tone(hz, ms);
+        break;
+    }
 
     case SYS_NET_BUSY:
         f->rax = (uint64_t)(net_fetch_busy() ? 1 : 0);

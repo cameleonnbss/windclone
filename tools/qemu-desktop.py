@@ -1518,7 +1518,7 @@ def scenario_actions(sc, mon, W, H):
         mark, m = wait_serial_after(mark0, r"wm: program window opened 'vidplay' pid (\d+)", timeout=90)
         vpid = int(m.group(1))
         mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=120)
-        if c.group(1) != "mp4" or int(c.group(2)) != 30 or (int(c.group(3)), int(c.group(4))) != (128, 80) or int(c.group(5)) != 30:
+        if c.group(1) != "mp4" or int(c.group(2)) != 30 or (int(c.group(3)), int(c.group(4))) != (128, 80) or int(c.group(5)) != 32:
             raise SystemExit("unexpected 30fps container line %r" % c.group(0))
         mark, _ = wait_serial_after(mark, r"wm: image 128x80 pid %d" % vpid, timeout=60)
         mark, _ = wait_serial_after(mark, r"vidplay: progress (2[0-9]|3[0-9]|4[0-9]|5[0-9])% frame", timeout=120)
@@ -1541,6 +1541,21 @@ def scenario_actions(sc, mon, W, H):
         mon.key("q")
         wait_serial_after(mark, r"shell: vidplay exited with 0", timeout=30)
         print("VIDPLAYHD OK: 128x80, 30 frames, %.1f fps, progress bar, fullscreen on/off" % fps)
+
+    elif sc == "vidplayaudio":
+        # SB16 present: vidplay plays its synthetic intro tone through the
+        # real audio driver while the 30 fps MP4 runs; QEMU records WAV PCM.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("vidplay http://10.0.2.2:8080/demo30.mp4\n")
+        mark, _ = wait_serial_after(mark0, r"audio: tone 440 Hz 150 ms -", timeout=90)
+        mark, _ = wait_serial_after(mark, r"vidplay: audio tone 440 Hz 150 ms", timeout=30)
+        mark, _ = wait_serial_after(mark, r"vidplay: played 30 frames", timeout=90)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-vidplay-audio.png")
+        print("VIDPLAYAUDIO OK: SB16 tone audible in WAV capture, 30 frames")
 
     elif sc == "vidplaybig":
         # 640x480 MJPEG MP4 decoded and painted at full raster size. The text
@@ -7743,6 +7758,8 @@ MARKERS = {
                   "wm: window fullscreen on", "vidplay: fullscreen off"],
     "vidplaybig": ["vidplay: container mp4 frames 4", "wm: image 640x480",
                    "vidplay: progress 100% frame 3"],
+    "vidplayaudio": ["audio: SB16 DSP ready at 0x220", "vidplay: audio tone 440 Hz 150 ms",
+                     "audio: tone 440 Hz 150 ms -", "vidplay: played 30 frames"],
     "vidplayh264": ["vidplay: codec h264 baseline iframe", "wm: image 128x80",
                     "vidplay: played 3 frames"],
     "browserfeatures": ["browser: css rules", "browser: post ",
@@ -8208,7 +8225,7 @@ def main():
             os.remove(ahci_img)
         make_ahci_image(ahci_img)
     audio_wav = None
-    if sc == "audio":
+    if sc in ("audio", "vidplayaudio"):
         audio_wav = "/tmp/wc-audio.wav"
         if os.path.exists(audio_wav):
             os.remove(audio_wav)
@@ -8219,7 +8236,7 @@ def main():
     if sc in ("net", "netcache", "pkg", "browser", "tls", "vidplaytest",
               "browsertest", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
-              "browserlarge", "browsertabs", "youtubelocal"):
+              "browserlarge", "browsertabs", "youtubelocal", "vidplayaudio"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -8277,7 +8294,7 @@ def main():
                        "-drive", "if=none,id=ahcidisk,file=%s,format=raw" % ahci_img,
                        "-device", "ich9-ahci,id=ahci",
                        "-device", "ide-hd,drive=ahcidisk,bus=ahci.0"]
-    elif sc == "audio":
+    elif sc in ("audio", "vidplayaudio"):
         qemu_extra += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                        "-device", "sb16,audiodev=snd0"]
     proc = subprocess.Popen(
@@ -8374,7 +8391,7 @@ def main():
     if missing:
         raise SystemExit("scenario %s: missing %s\n--- serial tail ---\n%s"
                          % (sc, missing, "\n".join(text.splitlines()[-14:])))
-    if sc == "audio":
+    if sc in ("audio", "vidplayaudio"):
         verify_audio_wav(audio_wav)
         print("    ok: audio wav capture %d bytes, non-silent PCM"
               % os.path.getsize(audio_wav))

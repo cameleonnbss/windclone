@@ -22,4 +22,9 @@ int audio_present(void);
  * were handed to the card, -1 when no SB16 is present or DMA setup failed. */
 int audio_beep(unsigned hz, unsigned ms);
 
+/* Start a short tone on the SB16 DMA channel without waiting for it to
+ * finish. Safe from a syscall context where timer interrupts cannot be polled;
+ * at most one 4 KiB frame is held until the next call. */
+int audio_tone(unsigned hz, unsigned ms);
+
 #endif

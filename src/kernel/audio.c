@@ -163,6 +163,60 @@ static void wait_ms(unsigned ms)
         __asm__ volatile("pause");
 }
 
+static uint64_t async_phys;
+
+int audio_tone(unsigned hz, unsigned ms)
+{
+    if (!present)
+        return -1;
+    if (hz < 40) hz = 40;
+    if (hz > 8000) hz = 8000;
+    if (ms < 20) ms = 20;
+    if (ms > 185) ms = 185;            /* one 4 KiB DMA block ~185 ms */
+    if (async_phys != 0) {
+        outb(DMA_MASK, 0x05);
+        pmm_free_frame(async_phys);
+        async_phys = 0;
+    }
+    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
+    if (phys == 0) return -1;
+    uint8_t *buf = (uint8_t *)pmm_phys_to_virt(phys);
+    for (uint32_t i = 0; i < CHUNK_BYTES; i++) buf[i] = 0x80;
+    if (dsp_write(0xD1) != 0) { pmm_free_frame(phys); return -1; }
+    if (dsp_write(0x41) != 0 ||
+        dsp_write((uint8_t)(SAMPLE_RATE >> 8)) != 0 ||
+        dsp_write((uint8_t)(SAMPLE_RATE & 0xFF)) != 0) {
+        pmm_free_frame(phys);
+        return -1;
+    }
+    uint32_t total = (uint32_t)(((uint64_t)SAMPLE_RATE * ms) / 1000ULL);
+    if (total == 0) total = 1;
+    if (total > CHUNK_BYTES) total = CHUNK_BYTES;
+    uint32_t period = SAMPLE_RATE / hz;
+    if (period < 2) period = 2;
+    uint32_t phase = 0;
+    for (uint32_t i = 0; i < total; i++) {
+        buf[i] = (phase < period / 2) ? 0xD0 : 0x30;
+        phase++;
+        if (phase >= period) phase = 0;
+    }
+    if (start_chunk(phys, total) != 0) {
+        outb(DMA_MASK, 0x05);
+        pmm_free_frame(phys);
+        return -1;
+    }
+    async_phys = phys;
+    serial_write("audio: tone ");
+    serial_write_dec(hz);
+    serial_write(" Hz ");
+    serial_write_dec(ms);
+    serial_write(" ms - ");
+    serial_write_dec(total);
+    serial_write(" samples through SB16 DMA (async)\n");
+    klog("audio: tone %u Hz %u ms started, %u samples async SB16 DMA", hz, ms, (unsigned)total);
+    return 0;
+}
+
 int audio_beep(unsigned hz, unsigned ms)
 {
     if (!present)

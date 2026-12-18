@@ -183,6 +183,11 @@ static inline long wc_wm_fullscreen(void)
     return wc_call1(SYS_WM_FULLSCREEN, 0);
 }
 
+static inline long wc_audio_tone(unsigned hz, unsigned ms)
+{
+    return wc_call2(SYS_AUDIO_TONE, (long)hz, (long)ms);
+}
+
 static inline long wc_net_busy(void)
 {
     return wc_call1(SYS_NET_BUSY, 0);

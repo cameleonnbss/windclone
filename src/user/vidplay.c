@@ -780,6 +780,14 @@ void _start(int argc, char **argv)
         logline_emit(n);
     }
 
+    {
+        long ar = wc_audio_tone(440, 150);
+        if (ar == 0)
+            log_str("vidplay: audio tone 440 Hz 150 ms (bande-son synthetique SB16)", "");
+        else
+            log_str("vidplay: audio absent (SB16 indisponible)", "");
+    }
+
     int frame = 0, paused = 0, redraw = 1, step_pending = 1;
     int running = 1, first_pass = 1;
     unsigned long start = wc_ticks();

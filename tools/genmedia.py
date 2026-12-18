@@ -136,7 +136,7 @@ def main():
     j720 = make_jpeg(1280,720, lambda x,y: pattern(x,y,0))
     open(os.path.join(MEDIA,'demo720.jpg'),'wb').write(j720)
     frames=[make_jpeg(128,80, lambda x,y,f=f: pattern(x,y,f)) for f in range(30)]
-    mp4=make_mp4(frames,30,128,80)
+    mp4=make_mp4(frames,32,128,80)
     open(os.path.join(MEDIA,'demo30.mp4'),'wb').write(mp4)
     hdframes=[make_jpeg(640,480, lambda x,y,f=f: pattern(x,y,f)) for f in range(4)]
     hdmp4=make_mp4(hdframes,4,640,480)

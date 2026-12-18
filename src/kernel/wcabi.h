@@ -200,6 +200,10 @@
  * Returns 1 when fullscreen is now on, 0 when restored, negative on error. */
 #define SYS_WM_FULLSCREEN 26
 
+/* Play a short square-wave tone through the Sound Blaster 16 (hz, ms).
+ * Returns 0 when the samples reached the card, negative when absent. */
+#define SYS_AUDIO_TONE 27
+
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
     int32_t day, month, year2;      /* day 1..31, month 1..12, two-digit year */
