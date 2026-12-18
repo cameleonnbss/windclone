@@ -1152,6 +1152,8 @@ static int anim_live(void)
 /* The idle loop asks this instead of guessing: a phase the last frame did not
  * draw, or a transition with ticks left to play, is a reason a desktop with no
  * input still needs a frame. */
+static int clock_wants_frame(void);
+
 int desktop_wants_frame(void)
 {
     if (!gfx_ready() || !laid_out)
@@ -1159,6 +1161,8 @@ int desktop_wants_frame(void)
     if (anim_live())
         return 1;
     if (photowin_wants_frame())
+        return 1;
+    if (clock_wants_frame())
         return 1;
     if (wall == NULL)
         return 0;
@@ -1577,6 +1581,136 @@ static int taskbar_group_x(int W)
     return x;
 }
 
+/* --- analog clock and stopwatch (daily-life app) -----------------------
+ * The notification area carries a live analog clock drawn from the RTC, and
+ * the clock flyout adds its stopwatch. No libm: the 60 direction vectors are
+ * an integer table (scale 1024), so the hands are exact on the soft-float
+ * kernel too. */
+static const short clk_sin[60] = {
+    0, 107, 213, 316, 416, 512, 602, 685, 761, 828, 887, 935, 974, 1002, 1018, 1024,
+    1018, 1002, 974, 935, 887, 828, 761, 685, 602, 512, 416, 316, 213, 107, 0, -107,
+    -213, -316, -416, -512, -602, -685, -761, -828, -887, -935, -974, -1002, -1018, -1024,
+    -1018, -1002, -974, -935, -887, -828, -761, -685, -602, -512, -416, -316, -213, -107
+};
+static const short clk_cos[60] = {
+    1024, 1018, 1002, 974, 935, 887, 828, 761, 685, 602, 512, 416, 316, 213, 107, 0,
+    -107, -213, -316, -416, -512, -602, -685, -761, -828, -887, -935, -974, -1002, -1018,
+    -1024, -1018, -1002, -974, -935, -887, -828, -761, -685, -602, -512, -416, -316, -213, -107,
+    0, 107, 213, 316, 416, 512, 602, 685, 761, 828, 887, 935, 974, 1002, 1018
+};
+
+static void clk_disc(int cx, int cy, int r, uint32_t rgb)
+{
+    for (int dy = -r; dy <= r; dy++)
+        for (int dx = -r; dx <= r; dx++)
+            if (dx * dx + dy * dy <= r * r) gfx_pixel(cx + dx, cy + dy, rgb);
+}
+
+static void clk_line(int x0, int y0, int x1, int y1, uint32_t rgb)
+{
+    int dx = x1 - x0, dy = y1 - y0;
+    int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    int err = dx - dy;
+    for (;;) {
+        gfx_pixel(x0, y0, rgb);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx) { err += dx; y0 += sy; }
+    }
+}
+
+static void draw_analog_clock(int cx, int cy, int r, int hh, int mm, int ss)
+{
+    clk_disc(cx, cy, r, C_ACCENT_DEEP);
+    clk_disc(cx, cy, r - 1, gfx_rgb(0xFB, 0xFC, 0xFE));
+    /* Heavier marks at 12, 3, 6 and 9. */
+    for (int k = 0; k < 12; k++) {
+        int idx = k * 5;
+        int px = cx + clk_sin[idx] * (r - 3) / 1024;
+        int py = cy - clk_cos[idx] * (r - 3) / 1024;
+        gfx_pixel(px, py, (k % 3 == 0) ? C_INK : C_MUTED);
+    }
+    if (hh < 0 || mm < 0) return;
+    if (ss < 0) ss = 0;
+    if (hh > 12) hh -= 12;
+    int hi = ((hh * 5) + mm / 12) % 60;
+    int mi = mm % 60;
+    int si = ss % 60;
+    clk_line(cx, cy, cx + clk_sin[hi] * (r * 50 / 100) / 1024,
+             cy - clk_cos[hi] * (r * 50 / 100) / 1024, C_INK);
+    clk_line(cx, cy, cx + clk_sin[mi] * (r * 72 / 100) / 1024,
+             cy - clk_cos[mi] * (r * 72 / 100) / 1024, C_INK);
+    clk_line(cx, cy, cx + clk_sin[si] * (r * 80 / 100) / 1024,
+             cy - clk_cos[si] * (r * 80 / 100) / 1024, gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_pixel(cx, cy, C_INK);
+}
+
+static int chrono_running;
+static uint64_t chrono_accum;
+static uint64_t chrono_t0;
+static uint64_t chrono_last_paint;
+
+static uint64_t chrono_ticks_now(void)
+{
+    return chrono_accum + (chrono_running ? timer_ticks() - chrono_t0 : 0);
+}
+
+static void chrono_toggle(void)
+{
+    if (chrono_running) {
+        chrono_accum += timer_ticks() - chrono_t0;
+        chrono_running = 0;
+        serial_write("clock: chrono stop ");
+        serial_write_dec(chrono_accum);
+        serial_write(" cs\n");
+    } else {
+        chrono_t0 = timer_ticks();
+        chrono_last_paint = chrono_t0;
+        chrono_running = 1;
+        serial_write("clock: chrono start\n");
+    }
+}
+
+static int cal_open;
+static int clock_wants_frame(void)
+{
+    return cal_open && chrono_running;
+}
+
+static void chrono_reset(void)
+{
+    chrono_accum = 0;
+    if (chrono_running) chrono_t0 = timer_ticks();
+    serial_write("clock: chrono reset\n");
+}
+
+static void draw_chrono(int x, int y, int w)
+{
+    gfx_text_ui_bold(x, y, tr("clock_chrono"), C_INK);
+    uint64_t t = chrono_ticks_now();
+    unsigned cs = (unsigned)(t % 100);
+    unsigned sec = (unsigned)((t / 100) % 60);
+    unsigned min = (unsigned)((t / 6000) % 100);
+    char tm[12];
+    tm[0] = (char)('0' + min / 10); tm[1] = (char)('0' + min % 10); tm[2] = ':';
+    tm[3] = (char)('0' + sec / 10); tm[4] = (char)('0' + sec % 10); tm[5] = '.';
+    tm[6] = (char)('0' + cs / 10); tm[7] = (char)('0' + cs % 10); tm[8] = '\0';
+    gfx_text_ui_big(x, y + 18, tm, C_INK);
+    gfx_text_ui(x + w - gfx_text_ui_width(chrono_running ? tr("clock_stop") : tr("clock_start")),
+                y + 4, chrono_running ? tr("clock_stop") : tr("clock_start"), C_MUTED);
+    int by = y + 54;
+    gfx_round_rect(x, by, 104, 26, 5, chrono_running ? gfx_rgb(0xC4, 0x2B, 0x1C) : C_ACCENT_DEEP);
+    gfx_text_ui(x + (104 - gfx_text_ui_width(chrono_running ? tr("clock_stop") : tr("clock_start"))) / 2,
+                by + 5, chrono_running ? tr("clock_stop") : tr("clock_start"), C_WHITE);
+    gfx_round_rect(x + 112, by, 82, 26, 5, gfx_rgb(0xEA, 0xEA, 0xEA));
+    gfx_frame(x + 112, by, 82, 26, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(x + 112 + (82 - gfx_text_ui_width(tr("clock_reset"))) / 2,
+                by + 5, tr("clock_reset"), C_INK);
+}
+
 static void draw_taskbar(int W, int H)
 {
     int y = H - TASKBAR_H;
@@ -1650,8 +1784,9 @@ static void draw_taskbar(int W, int H)
      * the day the desktop was written. When the chip does not answer the tray
      * shows dashes - a clock with nothing behind it is not allowed to invent
      * 12:00 and wear it as if it were the hour. */
-    int hh, mm;
-    rtc_now(&hh, &mm, 0);
+    int hh, mm, ss0;
+    rtc_now(&hh, &mm, &ss0);
+    draw_analog_clock(W - 86, y + 24, 12, hh, mm, ss0);
     char clk[6];
     if (hh >= 0 && mm >= 0) {
         clk[0] = (char)('0' + hh / 10); clk[1] = (char)('0' + hh % 10);
@@ -1702,7 +1837,7 @@ static void draw_taskbar(int W, int H)
  * because a shortcut acts somewhere else on the desktop.
  */
 #define CAL_W     300        /* a notification card above a 7-column month */
-#define CAL_H     420
+#define CAL_H     520        /* clock, stopwatch and the 7-column month        */
 #define CAL_GAP   2          /* air between the panel and the taskbar        */
 #define CAL_CELL  38
 #define CAL_ROW   32
@@ -1781,6 +1916,13 @@ static void cal_open_panel(void)
     serial_write_dec((uint64_t)cal_col(year, mo, 1));
     serial_write(", today ");
     serial_write_dec((uint64_t)d);
+    serial_write("\n");
+    int hh, mm, ss;
+    rtc_now(&hh, &mm, &ss);
+    serial_write("clock: panel ");
+    serial_write_dec((uint64_t)hh); serial_write(":");
+    serial_write_dec((uint64_t)mm); serial_write(":");
+    serial_write_dec((uint64_t)ss);
     serial_write("\n");
 }
 
@@ -1893,11 +2035,16 @@ static void draw_calendar(int W, int H)
 
     gfx_fill(x + 12, y + 192, CAL_W - 24, 1, C_CHROME_EDGE);
 
+    /* Stopwatch: a real counter driven by timer_ticks (100 Hz). */
+    draw_chrono(x + 16, y + 202, CAL_W - 32);
+
+    gfx_fill(x + 12, y + 288, CAL_W - 24, 1, C_CHROME_EDGE);
+
     int gx = x + (CAL_W - 7 * CAL_CELL) / 2;
     for (int c = 0; c < 7; c++)
         gfx_text_ui(gx + c * CAL_CELL +
                      (CAL_CELL - gfx_text_ui_width(cal_days[c])) / 2,
-                 y + 202, cal_days[c], C_MUTED);
+                 y + 298, cal_days[c], C_MUTED);
 
     if (!has_date)
         return;
@@ -1907,7 +2054,7 @@ static void draw_calendar(int W, int H)
     for (int day = 1; day <= days; day++) {
         int idx = col + day - 1;
         int cx = gx + (idx % 7) * CAL_CELL;
-        int cy = y + 220 + (idx / 7) * CAL_ROW;
+        int cy = y + 316 + (idx / 7) * CAL_ROW;
 
         if (day == d) {
             gfx_round_rect(cx + 3, cy + 2, CAL_CELL - 6, 27, 4, C_ACCENT_DEEP);
@@ -3693,9 +3840,33 @@ static void handle_press(int mx, int my, int W, int H)
      * one exception - it closes the panel it opened, because a second click
      * there means "never mind". */
     if (cal_open) {
+        int cx, cy;
+        cal_rect(W, H, &cx, &cy);
+        if (cal_at(mx, my, W, H)) {
+            /* Stopwatch controls: Start/Stop and Reset. */
+            if (my >= cy + 256 && my < cy + 282) {
+                if (mx >= cx + 16 && mx < cx + 120) {
+                    chrono_toggle();
+                    painted_once = 0;
+                    return;
+                }
+                if (mx >= cx + 128 && mx < cx + 210) {
+                    chrono_reset();
+                    painted_once = 0;
+                    return;
+                }
+            }
+            if (mx >= cx + 14 && mx < cx + CAL_W - 14 &&
+                my >= cy + 238 && my < cy + 258) {
+                /* Clicking the stopwatch display also toggles it. */
+                chrono_toggle();
+                painted_once = 0;
+            }
+            return;
+        }
         if (cal_clock_at(mx, my, W, H) || !cal_at(mx, my, W, H))
             cal_close_panel();
-        return;                        /* inside the panel: nothing to choose */
+        return;
     }
 
     /* The start menu owns the press while it is open. A click inside is the
@@ -5334,6 +5505,13 @@ void desktop_frame(void)
                 int cx, cy;
                 cal_rect(W, H, &cx, &cy);
                 dmg_add(W, H, cx, cy, CAL_W, CAL_H);
+            }
+            if (chrono_running && timer_ticks() - chrono_last_paint >= 5) {
+                int cx, cy;
+                chrono_last_paint = timer_ticks();
+                cal_rect(W, H, &cx, &cy);
+                dmg_add(W, H, cx + 8, cy + 194, CAL_W - 16, 100);
+                dmg_add(W, H, W - 94, H - TASKBAR_H + 8, 30, 32);
             }
         }
 
