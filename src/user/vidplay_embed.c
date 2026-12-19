@@ -28,7 +28,7 @@
 #include "h264bsd_all.c"
 #include "audio_aac.c"
 
-#define VIDEO_FILE_MAX  524288
+#define VIDEO_FILE_MAX  4194304
 #define VIDEO_PATH_MAX  2048
 #define NET_FETCHED     "/net/fetched"
 #define DEFAULT_URL     "http://10.0.2.2:8080/demo.mp4"

@@ -102,7 +102,7 @@ _Static_assert(__builtin_offsetof(struct elf64_ehdr, e_phnum) == 56, "e_phnum at
 
 /* Ceilings a hand-edited file cannot exceed without being rejected. */
 #define ELF_MAX_SEGMENTS 16
-#define ELF_MAX_PAGES    3072    // 12 MiB
+#define ELF_MAX_PAGES    8192    // 32 MiB
 
 /* One page of a loaded image, kept so the owner can free it later. The shell
  * path frees the previous program before loading the next (one address
