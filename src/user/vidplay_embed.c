@@ -1109,7 +1109,7 @@ void vidplay_main(int argc, char **argv)
             long total_samples = 0;
             long rms_sum = 0;
             int n_decoded = 0;
-            for (int ai = 0; ai < atrk.n && ai < 4; ai++) {
+            for (int ai = 0; ai < atrk.n; ai++) {
                 unsigned char *abuf = (unsigned char *)&file[atrk.off[ai]];
                 int abytes = (int)atrk.sz[ai];
                 int n = aac_decode_frame(&aac_dec, abuf, abytes, pcm_out, 4096);
@@ -1143,6 +1143,17 @@ void vidplay_main(int argc, char **argv)
                 unsigned n = app_str(logline, 0, "vidplay: audio RMS ", sizeof logline);
                 n = vp_app_dec(logline, n, (unsigned long)rms, sizeof logline);
                 logline_emit(n);
+                /* Duration comparison */
+                if (atrk.timescale > 0 && atrk.stts_delta > 0) {
+                    unsigned long audio_ms = (unsigned long)atrk.n * 1000UL / (atrk.timescale / (atrk.stts_delta > 0 ? atrk.stts_delta : 1));
+                    unsigned long video_ms = (unsigned long)vframe_n * 1000UL / (v_fps > 0 ? v_fps : 25);
+                    n = app_str(logline, 0, "vidplay: audio ", sizeof logline);
+                    n = vp_app_dec(logline, n, audio_ms, sizeof logline);
+                    n = app_str(logline, n, "ms vs video ", sizeof logline);
+                    n = vp_app_dec(logline, n, video_ms, sizeof logline);
+                    n = app_str(logline, n, "ms", sizeof logline);
+                    logline_emit(n);
+                }
             }
             aac_free(&aac_dec);
         } else if (!atrk_ok) {
