@@ -1010,11 +1010,14 @@ void _start(int argc, char **argv)
     }
 
     {
-        long ar = wc_audio_tone(440, 500);
-        if (ar == 0)
-            log_str("vidplay: audio tone 440 Hz 500 ms (SB16)", "");
+        static int16_t pcm16[2048];
+        for (int i = 0; i < 2048; i++)
+            pcm16[i] = (int16_t)(16000 * ((i / 18) % 2 ? 1 : -1));
+        long ar = wc_audio_pcm16(pcm16, 2048, 22050);
+        if (ar > 0)
+            log_str("vidplay: audio PCM16 2048 samples 22050 Hz (SB16 ch5)", "");
         else
-            log_str("vidplay: audio absent (SB16 indisponible)", "");
+            log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
     }
 
     int frame = 0, paused = 0, redraw = 1, step_pending = 1;

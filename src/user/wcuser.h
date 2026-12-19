@@ -198,6 +198,11 @@ static inline long wc_audio_pcm(const void *samples, unsigned len, unsigned rate
     return wc_call3(SYS_AUDIO_PCM, (long)samples, (long)len, (long)rate);
 }
 
+static inline long wc_audio_pcm16(const void *samples, unsigned len, unsigned rate)
+{
+    return wc_call3(SYS_AUDIO_PCM16, (long)samples, (long)len, (long)rate);
+}
+
 static inline long wc_net_busy(void)
 {
     return wc_call1(SYS_NET_BUSY, 0);

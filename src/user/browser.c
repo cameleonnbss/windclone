@@ -1653,7 +1653,10 @@ static void render_screen(void)
         f_num((unsigned)img_w);
         f_add("x");
         f_num((unsigned)img_h);
-        f_add("  I RETOUR  D TELECHARGER");
+        if (yt_stream[0] != '\0' || video_url[0] != '\0')
+            f_add("  ENTREE LIRE  I RETOUR  D DL");
+        else
+            f_add("  I RETOUR  D TELECHARGER");
         f_ch('\n');
         wc_write(STDOUT_FILENO, frame, fn);
         emit_raster();
@@ -2018,6 +2021,9 @@ static void build_youtube_html(const char *json, const char *vid)
     n = h_app(htmlbuf, n, "</p><p>Video ID: ", sizeof htmlbuf);
     n = h_app_esc(htmlbuf, n, vid, sizeof htmlbuf);
     n = h_app(htmlbuf, n, "</p><hr><p>Page reelle youtube.com tentee; titre et auteur lus par oEmbed HTTPS.</p>", sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "<p><img src=\"http://img.youtube.com/vi/", sizeof htmlbuf);
+    n = h_app(htmlbuf, n, vid, sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "/hqdefault.jpg\" alt=\"Miniature YouTube\"></p>", sizeof htmlbuf);
     if (yt_stream[0]) {
         n = h_app(htmlbuf, n, "<p>FLUX DIRECT RESOLU: ", sizeof htmlbuf);
         n = h_app_esc(htmlbuf, n, yt_stream, sizeof htmlbuf);
@@ -2384,9 +2390,23 @@ static void load_fetched(void)
         addr_edit = 0;
         page_mode = 1;
         if (yt_stream[0] != '\0') scopy(video_url, sizeof video_url, yt_stream);
+        /* Auto-load YouTube thumbnail as facade image */
+        if (first_img_url[0] != '\0' && !img_loaded) {
+            int r = fetch_sync(first_img_url);
+            if (r == 0) {
+                fetched_is_page = 0;
+                unsigned long fl = read_net_into(img_file, sizeof img_file);
+                int w = 0, h = 0;
+                int jr = jpeg_decode(img_file, (int)fl, img_rgb, (int)sizeof img_rgb, &w, &h);
+                if (jr == 0) {
+                    img_w = w; img_h = h; img_loaded = 1;
+                    scopy(img_src, sizeof img_src, first_img_url);
+                }
+            }
+        }
         scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
         scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "YouTube");
-        scopy(status, sizeof status, yt_stream[0] ? "YOUTUBE: Entree pour lire" : "YOUTUBE: PAGE REELLE + OEMBED");
+        scopy(status, sizeof status, yt_stream[0] ? "YOUTUBE: Entree lire  I miniature" : "YOUTUBE: PAGE REELLE + OEMBED");
         render_screen();
         log_styles();
         log_rendered();
@@ -2852,7 +2872,11 @@ static void handle_key(unsigned char c)
     if (c == 14 && tab_count > 1) { tab_switch((tab_idx + 1) % tab_count); return; }
     if (c == 16 && tab_count > 1) { tab_switch((tab_idx + tab_count - 1) % tab_count); return; }
 
-    if (addr_edit) {
+    /* Enter on YouTube page with resolved stream launches player even in address mode */
+    if ((c == 13 || c == '\r' || c == '\n') && (yt_stream[0] != '\0' || video_url[0] != '\0')) {
+        c = 'v';
+        /* fall through to vidplay handling below */
+    } else if (addr_edit) {
         if (c == '\n') {
             if (addr_len > 0)
                 fetch_url(addr, 0);

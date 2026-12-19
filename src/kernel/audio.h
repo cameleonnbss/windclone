@@ -35,4 +35,16 @@ void audio_set_volume(int pct);
  * card, or -1 when no SB16 is present or DMA setup failed. */
 int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate);
 
+/* Play signed 16-bit mono PCM at `rate` Hz through SB16 channel 5 (16-bit
+ * DMA), synchronously. Returns samples played or -1. */
+int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate);
+
+/* Play signed 16-bit mono PCM at `rate` Hz through SB16 channel 5 (16-bit
+ * DMA), synchronously. Returns samples played or -1. */
+int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate);
+
+/* Play signed 16-bit mono PCM at `rate` Hz through SB16 channel 5 (16-bit
+ * DMA), synchronously. Returns samples played or -1. */
+int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate);
+
 #endif

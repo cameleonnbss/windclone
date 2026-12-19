@@ -25,6 +25,14 @@
 #define DMA_CH1_COUNT  0x03
 #define DMA_CH1_PAGE   0x83
 
+/* 16-bit DMA channel 5 (SB16 high channel) */
+#define DMA_CH5_ADDR   0xC4
+#define DMA_CH5_COUNT  0xC6
+#define DMA_CH5_PAGE   0x8B
+#define DMA_MASK16     0xD4
+#define DMA_CLEAR_FF16 0xD8
+#define DMA_MODE16     0xD6
+
 #define SAMPLE_RATE    22050u
 #define CHUNK_BYTES    4096u
 #define SB_VOLUME_MASK 0xFFFF
@@ -158,6 +166,34 @@ static int start_chunk(uint64_t phys, uint32_t n)
         dsp_write((uint8_t)(count & 0xFF)) != 0 ||
         dsp_write((uint8_t)((count >> 8) & 0xFF)) != 0) {
         outb(DMA_MASK, 0x05);
+        return -1;
+    }
+    return 0;
+}
+
+/* Program 8237 channel 5 for one 16-bit single-cycle playback block. */
+static int start_chunk16(uint64_t phys, uint32_t nwords)
+{
+    if (phys + nwords * 2 > 0x1000000ULL || nwords == 0 || nwords > CHUNK_BYTES / 2)
+        return -1;
+    /* 16-bit DMA requires word-aligned address and even count */
+    if (phys & 1) return -1;
+    uint32_t count = nwords - 1;
+    outb(DMA_MASK16, 0x05);             /* mask channel 5 while programming */
+    outb(DMA_CLEAR_FF16, 0x00);         /* reset low/high flip-flop         */
+    outb(DMA_MODE16, 0x49);             /* ch5, single, memory -> device    */
+    outb(DMA_CH5_ADDR, (uint8_t)((phys >> 1) & 0xFF));
+    outb(DMA_CH5_ADDR, (uint8_t)(((phys >> 1) >> 8) & 0xFF));
+    outb(DMA_CH5_PAGE, (uint8_t)((phys >> 16) & 0xFF));
+    outb(DMA_CH5_COUNT, (uint8_t)(count & 0xFF));
+    outb(DMA_CH5_COUNT, (uint8_t)((count >> 8) & 0xFF));
+    outb(DMA_MASK16, 0x01);             /* unmask channel 5                 */
+
+    __asm__ volatile("wbinvd" ::: "memory");
+    if (dsp_write(0x91) != 0 ||         /* 16-bit single-cycle DMA playback */
+        dsp_write((uint8_t)(count & 0xFF)) != 0 ||
+        dsp_write((uint8_t)((count >> 8) & 0xFF)) != 0) {
+        outb(DMA_MASK16, 0x05);
         return -1;
     }
     return 0;
@@ -357,5 +393,56 @@ int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate)
     serial_write_dec(rate);
     serial_write(" Hz through SB16 DMA\n");
     klog("audio: pcm %u samples @ %u Hz done (SB16 8-bit mono)", len, rate);
+    return (int)len;
+}
+
+int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate)
+{
+    if (!present || samples == 0 || len == 0)
+        return -1;
+    if (rate < 4000) rate = 4000;
+    if (rate > 44100) rate = 44100;
+    if (async_phys != 0) {
+        outb(DMA_MASK, 0x05);
+        pmm_free_frame(async_phys);
+        async_phys = 0;
+    }
+    /* 16-bit DMA needs a frame in the low 16 MiB, word-aligned */
+    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
+    if (phys == 0) return -1;
+    if (phys & 1) { phys += 2; }  /* align (waste 2 bytes, fine) */
+    int16_t *buf = (int16_t *)pmm_phys_to_virt(phys);
+    /* Set 16-bit sample rate */
+    if (dsp_write(0xD1) != 0) { pmm_free_frame(phys); return -1; }
+    if (dsp_write(0x42) != 0 ||         /* set 16-bit output sample rate */
+        dsp_write((uint8_t)(rate >> 8)) != 0 ||
+        dsp_write((uint8_t)(rate & 0xFF)) != 0) {
+        pmm_free_frame(phys);
+        return -1;
+    }
+    unsigned sent = 0;
+    while (sent < len) {
+        unsigned n = len - sent;
+        if (n > CHUNK_BYTES / 2) n = CHUNK_BYTES / 2;
+        for (unsigned i = 0; i < n; i++)
+            buf[i] = samples[sent + i];
+        if (start_chunk16(phys, n) != 0) {
+            outb(DMA_MASK16, 0x05);
+            pmm_free_frame(phys);
+            return -1;
+        }
+        unsigned block_ms = (unsigned)(((uint64_t)n * 1000ULL) / rate);
+        wait_ms(block_ms + 25);
+        sent += n;
+    }
+    outb(DMA_MASK16, 0x05);
+    dsp_write(0xD3);                    /* speaker off */
+    pmm_free_frame(phys);
+    serial_write("audio: pcm16 ");
+    serial_write_dec(len);
+    serial_write(" samples @ ");
+    serial_write_dec(rate);
+    serial_write(" Hz through SB16 16-bit DMA\n");
+    klog("audio: pcm16 %u samples @ %u Hz done (SB16 16-bit stereo)", len, rate);
     return (int)len;
 }

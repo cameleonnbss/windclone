@@ -2888,6 +2888,7 @@ int desktop_key_char(int ch)
         return 1;
     }
 
+    /* Don't consume Enter for desktop icon when a window is open */
     if (sel_icon >= 0 && ch == '\n' && !ctx_open && !notif_open &&
         !startmenu_is_open() && !run_open) {
         int i = sel_icon;
@@ -2900,6 +2901,7 @@ int desktop_key_char(int ch)
                           : "wm: browser opened\n");
             if (icons[i].label[0] == 'N') { /* Navigateur */
                 shell_exec_line("browser");
+                sel_icon = -1;
             }
             w->anim_open = anim_clock(); w->paint_slide = ANIM_TRAVEL;
             raise_window(icons[i].win);

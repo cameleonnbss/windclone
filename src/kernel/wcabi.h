@@ -211,6 +211,9 @@
  * rdi = pointer to samples, rsi = length in bytes, rdx = sample rate.
  * Returns number of samples played, or -1 on error. */
 #define SYS_AUDIO_PCM 29
+#define SYS_AUDIO_PCM16 30
+#define SYS_AUDIO_PCM16 30
+#define SYS_AUDIO_PCM16 30
 
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */
