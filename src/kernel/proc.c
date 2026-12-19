@@ -508,8 +508,14 @@ int proc_create(const char *path, int argc, const char *const *argv,
     p->cpu_ticks = 0;
     p->exit_code = 0;
     p->pid = next_pid++;
+    /* Sample the runnable set BEFORE publishing the new task as READY. The
+     * previous order included the slot itself with its stale (zero) vruntime,
+     * so every newborn started at 0 and monopolised the CPU until it caught
+     * up with the existing tasks — a long-running hog lost most of its share
+     * right after a normal process was spawned. */
+    uint64_t born_vtime = sched_min_vtime();
     p->state = PROC_READY;
-    p->vruntime = sched_min_vtime();
+    p->vruntime = born_vtime;
     name_copy(p->name, path);
 
     serial_write("proc: spawned ");
@@ -808,6 +814,14 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
     } else {
         table[c].state = PROC_READY;
         table[c].ctx.rax = 0;      /* sched_yield() returns 0 when resumed */
+        /* A voluntary yield hands back the rest of its quantum, so charge a
+         * quantum of virtual time just like a timer preemption would. Without
+         * this a process that yields between short bursts never raises its
+         * vruntime and can monopolise an equal-priority peer — seen when the
+         * reaper's three yields kept selecting the reaper instead of letting
+         * the bell run, and when a worker that yields each step starved hogs. */
+        if (mode == SWITCH_YIELD)
+            table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
     }
 
     /* The trilogy's last edge, and the kill's: a child that dies while its

@@ -367,6 +367,15 @@ int desktop_explorer_focused(void)
     return focused() == WIN_EXPLORER;
 }
 
+int desktop_ctrl_shortcut_owned(void)
+{
+    int id = focused();
+    if (id < 0)
+        return 0;
+    int k = wins[id].kind;
+    return k == WIN_EXPLORER || k == WIN_WORDPAD || k == WIN_NOTE;
+}
+
 int desktop_key_pid(void)
 {
     int id = focused();

@@ -582,20 +582,13 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_HELP);
         return;
     }
-    /* Ctrl+C: copy. */
-    if (base == 0x2E && ctrl_down && !alt_down && !win_down) {
-        sys_push(WC_SYS_COPY);
-        return;
-    }
-    /* Ctrl+V: paste. */
-    if (base == 0x2F && ctrl_down && !alt_down && !win_down) {
-        sys_push(WC_SYS_PASTE);
-        return;
-    }
-    /* Ctrl+X: cut. */
-    if (base == 0x2D && ctrl_down && !alt_down && !win_down) {
-        sys_push(WC_SYS_CUT);
-        return;
+    /* Ctrl+C/V/X belong to the built-in editors and Explorer; everywhere else
+     * (a program window, the terminal) they stay control bytes so the focused
+     * program can copy/paste and the console can paste or interrupt itself. */
+    if (ctrl_down && !alt_down && !win_down && desktop_ctrl_shortcut_owned()) {
+        if (base == 0x2E) { sys_push(WC_SYS_COPY); return; }
+        if (base == 0x2F) { sys_push(WC_SYS_PASTE); return; }
+        if (base == 0x2D) { sys_push(WC_SYS_CUT); return; }
     }
     /* Ctrl+N: new folder in Explorer only. Elsewhere (the browser's
      * next-tab chord) the control byte must reach the focused program. */
