@@ -113,7 +113,13 @@ int  desktop_key_char(int ch);
 /* True when the focused window is File Explorer. The keyboard driver claims
  * Ctrl+N as "new folder" only there, so the browser's next-tab chord reaches
  * the focused program as a control byte. */
-int  desktop_explorer_focused(void);
+int desktop_explorer_focused(void);
+
+/* True when the focused window is a built-in editor or Explorer that consumes
+ * Ctrl+C/V/X as desktop shortcuts. A live program window or the terminal gets
+ * the control bytes instead, so a program can copy/paste for itself and the
+ * console can implement its own interrupt/paste policy. */
+int desktop_ctrl_shortcut_owned(void);
 
 #endif
 

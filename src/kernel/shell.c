@@ -8208,9 +8208,22 @@ void shell_key(int c)
         term.dirty = 1;
         return;
     }
-    if (c == 22) {   /* Ctrl+V : paste from the shared clipboard */
+    if (c == 3 || c == 22) {
+        /* Console policy: Ctrl+V pastes from the shared clipboard. Ctrl+C
+         * pastes the same clipboard when it holds text, and interrupts the
+         * current input line when it is empty. The control byte only reaches
+         * this function for the console; programs and built-in editors handle
+         * their own Ctrl+C/V/X. */
         char buf[4096];
         int got = clipboard_get_kernel(buf, sizeof buf - 1);
+        if (c == 3 && got <= 0) {
+            input_len = 0;
+            input_pos = 0;
+            input[0] = '\0';
+            serial_write("shell: interrupted\n");
+            term.dirty = 1;
+            return;
+        }
         int n = 0;
         for (int i = 0; i < got && input_len < SHELL_COLS - 1; i++) {
             char ch = buf[i];

@@ -1,11 +1,12 @@
 /* WindClone — /bin/hog: an image larger than the per-process memory budget.
  *
  * Its 33 MiB BSS asks the loader for more pages than PROC_MEM_LIMIT_PAGES
- * allows (3080 pages including the stack, 12320 KiB). It is linked above the
- * user stack window (linkers/hog.ld) so the request is refused by the page
- * budget and not earlier by the stack-collision fence. The kernel must refuse
- * to build the process without crashing, keep the shell alive, and leave the
- * failed slot free. The print below must never execute.
+ * allows (8200 pages including the stack, 32800 KiB, following the 32 MiB
+ * ELF ceiling of v0.1.254). It is linked above the user stack window
+ * (linkers/hog.ld) so the request is refused by the page budget and not
+ * earlier by the stack-collision fence. The kernel must refuse to build the
+ * process without crashing, keep the shell alive, and leave the failed slot
+ * free. The print below must never execute.
  *
  * SPDX-License-Identifier: MIT
  */

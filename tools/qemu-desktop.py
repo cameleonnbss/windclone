@@ -1295,10 +1295,15 @@ def scenario_actions(sc, mon, W, H):
                 raise SystemExit("keystrokes leaked to the command line: %s" % leak)
 
     elif sc == "cmdpaste":
-        # Ctrl+V at the shell prompt: a Notepad copy lands in the shared
-        # clipboard, then Ctrl+V folds it into the input line and Enter runs it.
+        # Console Ctrl+C policy: with an empty clipboard it interrupts the
+        # prompt; after a Notepad copy it pastes into the line. Ctrl+C inside
+        # the program window must reach the program, not the global shortcut.
+        mon.key("ctrl-c")
+        wait_serial(r"shell: interrupted")
         mon.type_text("note\n")
         wait_serial(r"wm: program window opened 'note' pid (\d+)")
+        wait_serial(r"note: editing")
+        time.sleep(0.2)
         mon.type_text("echo BONJOUR")
         mon.key("ctrl-c")
         wait_serial(r"note: copied")
@@ -1306,7 +1311,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"note: quit with 12 unsaved bytes")
         wait_serial(r"shell: note exited with 7")
 
-        mon.key("ctrl-v")
+        mon.key("ctrl-c")
         wait_serial(r"shell: pasted 'echo BONJOUR' \(\d+ bytes\)")
         mon.key("ret")
         wait_serial(r"shell: running 'echo' from the prompt")
@@ -4913,6 +4918,187 @@ def scenario_actions(sc, mon, W, H):
         mon.type_fast("echo alive\n")
         wait_serial_after(start, r"shell: echo exited with 0")
 
+    elif sc == "multitask":
+        # Real preemption and isolation while the machine is under load:
+        #   * two same-priority cpuhogs spin forever with no yield and get
+        #     comparable CPU shares (fairness is measured on the guest clock);
+        #   * an ordinary mtworker keeps printing numbered steps while both
+        #     hogs burn the CPU and the shell still answers commands;
+        #   * fault segfaults in ring 3 without taking the shell down;
+        #   * mblock sleeps in wait() (visible as `bloque` in tasklist) while
+        #     the worker and the shell keep advancing, then wakes with code 0.
+        mon.click(tx + tw - 60, ty + TITLE_H // 2)
+        sm = re.search(r"proc: shell is pid (\d+)", read_log())
+        if not sm:
+            raise SystemExit("the boot log never named the shell pid")
+        shell_pid = sm.group(1)
+
+        hogs = []
+        for _ in range(2):
+            start = len(read_log())
+            mon.type_fast("cpuhog\n")
+            end, m = wait_serial_after(
+                start, r"proc: spawned /bin/cpuhog as pid (\d+)")
+            pid = m.group(1)
+            hogs.append(pid)
+            end, _ = wait_serial_after(
+                end, r"shell: cpuhog started, pid %s \(running\)" % pid)
+            wait_serial_after(end, r"\[cpuhog\] start pid %s" % pid)
+
+        def wait_guest_ticks(delta):
+            """Wait for the guest's own 100 Hz clock so CPU shares are measured
+            over the same guest time even when the host runner is loaded."""
+            text = read_log()
+            seen = re.findall(r"uptime: \d+s \(ticks (\d+)\)", text)
+            if not seen:
+                raise SystemExit("no uptime tick row to pace the multitask test")
+            target = int(seen[-1]) + delta
+            deadline = time.time() + 25
+            while time.time() < deadline:
+                seen = re.findall(r"uptime: \d+s \(ticks (\d+)\)", read_log())
+                if seen and int(seen[-1]) >= target:
+                    return
+                time.sleep(0.1)
+            raise SystemExit("guest clock did not advance %d ticks" % delta)
+
+        def read_hog_ticks():
+            mark = len(read_log())
+            mon.type_fast("tasklist\n")
+            end, _ = wait_serial_after(mark, r"shell: tasklist \d+ processes")
+            body = read_log()[mark:end]
+            out = {}
+            for pid in hogs:
+                mm = re.search(
+                    r"tasklist:\s+cpuhog\s+%s\s+%s\s+(?:actif|pret|bloque)\s+"
+                    r"\d+K\s+(\d+)t" % (pid, shell_pid), body)
+                if not mm:
+                    raise SystemExit(
+                        "tasklist did not show cpuhog pid %s with CPU ticks: %r"
+                        % (pid, body))
+                out[pid] = int(mm.group(1))
+            return out
+
+        t0 = read_hog_ticks()
+        wait_guest_ticks(80)
+        t1 = read_hog_ticks()
+        fair_a = t1[hogs[0]] - t0[hogs[0]]
+        fair_b = t1[hogs[1]] - t0[hogs[1]]
+        if fair_a <= 0 or fair_b <= 0:
+            raise SystemExit("a cpuhog made no CPU progress: %d / %d ticks"
+                             % (fair_a, fair_b))
+        lo, hi = sorted((fair_a, fair_b))
+        if lo * 100 < hi * 80:
+            raise SystemExit(
+                "same-priority cpuhogs were unfair: %d vs %d ticks over 80 "
+                "guest ticks" % (fair_a, fair_b))
+
+        # Start the ordinary worker; it must advance while the two hogs burn.
+        wstart = len(read_log())
+        mon.type_fast("mtworker\n")
+        wend, wm = wait_serial_after(
+            wstart, r"proc: spawned /bin/mtworker as pid (\d+)")
+        wpid = wm.group(1)
+        wait_serial_after(wend, r"shell: mtworker started, pid %s \(running\)" % wpid)
+        wait_serial_after(wstart, r"\[mtworker\] step 2 pid %s" % wpid, timeout=20)
+
+        def worker_step():
+            steps = [int(x) for x in re.findall(
+                r"\[mtworker\] step (\d+) pid %s" % wpid, read_log())]
+            return max(steps) if steps else 0
+
+        step_before = worker_step()
+        wait_guest_ticks(40)
+        step_after = worker_step()
+        if step_after <= step_before:
+            raise SystemExit(
+                "mtworker stalled while cpuhogs were runnable: step %d -> %d"
+                % (step_before, step_after))
+
+        # The shell must stay responsive under the same CPU load.
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=10)
+
+        # A segfaulting program dies alone; the shell and the worker survive.
+        step_pre_fault = worker_step()
+        start = len(read_log())
+        mon.type_fast("fault\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/fault as pid (\d+)")
+        fpid = m.group(1)
+        end, _ = wait_serial_after(
+            end, r"CPU EXCEPTION: page fault \(ring 3\)", timeout=15)
+        end, _ = wait_serial_after(
+            end, r"proc: pid %s /bin/fault faulted at 0x1007fff4e, rip "
+                 r"0x[0-9a-f]+ - killed with signal 11 \(code -11\)" % fpid,
+            timeout=15)
+        end, _ = wait_serial_after(
+            end, r"the fault belongs to one program - the machine keeps running",
+            timeout=15)
+        end, _ = wait_serial_after(
+            end, r"shell: fault exited with -11", timeout=15)
+        if "[fault] THIS LINE MUST NOT APPEAR" in read_log():
+            raise SystemExit("fault survived the segfault")
+        mark = len(read_log())
+        mon.type_fast("echo afterfault\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=10)
+        step_post_fault = worker_step()
+        if step_post_fault <= step_pre_fault:
+            raise SystemExit(
+                "mtworker did not advance across the fault: step %d -> %d"
+                % (step_pre_fault, step_post_fault))
+
+        # A blocking wait(): mblock is visibly `bloque` in tasklist while the
+        # worker advances and the shell still runs commands, then wakes.
+        start = len(read_log())
+        mon.type_fast("mblock\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/mblock as pid (\d+)")
+        bpid = m.group(1)
+        end, _ = wait_serial_after(
+            end, r"shell: mblock started, pid %s \(running\)" % bpid)
+        end, _ = wait_serial_after(end, r"\[mblock\] waiting pid \d+", timeout=15)
+        step_pre_block = worker_step()
+
+        mark = len(read_log())
+        mon.type_fast("tasklist\n")
+        end, _ = wait_serial_after(mark, r"shell: tasklist \d+ processes")
+        body = read_log()[mark:end]
+        if not re.search(
+                r"tasklist:\s+mblock\s+%s\s+%s\s+bloque\s+\d+K\s+\d+t"
+                % (bpid, shell_pid), body):
+            raise SystemExit(
+                "mblock pid %s was not blocked in tasklist: %r" % (bpid, body))
+
+        mark = len(read_log())
+        mon.type_fast("echo whileblocked\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=10)
+        step_during_block = worker_step()
+        if step_during_block <= step_pre_block:
+            raise SystemExit(
+                "mtworker did not advance while mblock was blocked: step %d -> %d"
+                % (step_pre_block, step_during_block))
+
+        end, _ = wait_serial_after(
+            end, r"\[mblock\] woke pid \d+ code 0", timeout=30)
+        end, _ = wait_serial_after(
+            end, r"shell: mblock exited with 0", timeout=15)
+        wait_serial(r"\[mtworker\] done", timeout=30)
+        wait_serial(r"shell: mtworker exited with 0", timeout=30)
+
+        # Kill the infinite loops; the shell and the worker keep running.
+        for pid in hogs:
+            start = len(read_log())
+            mon.type_fast("taskkill /pid %s\n" % pid)
+            end, _ = wait_serial_after(
+                start, r"shell: taskkill killed pid %s" % pid, timeout=10)
+            wait_serial_after(
+                end, r"wm: program window pid %s finished code -9" % pid,
+                timeout=10)
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=10)
+        print("    multitask CPU share over 80 guest ticks: cpuhog %s=%d ticks, "
+              "cpuhog %s=%d ticks" % (hogs[0], fair_a, hogs[1], fair_b))
+
     elif sc == "schedfair":
         # Fair weighted scheduler + CPU accounting + task manager:
         #   * two equal-weight compute-bound bells get comparable CPU deltas;
@@ -5153,7 +5339,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "procinfo":
         # SYS_PROC_INFO reports this process's pid/ppid/pages/limits/cpu. The
         # ppid must be the shell pid the kernel logged at boot, pages must fit
-        # the 8200-page cap and the CPU budget must be 6000 ticks.
+        # the 8200-page (32 MiB ELF + stack) cap and the CPU budget must be 6000 ticks.
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         start = len(read_log())
         mon.type_text("procinfo\n")
@@ -7766,7 +7952,8 @@ MARKERS = {
     # the marker only says a real /docs name reached the shell.
     "deleteoui": ["wm: explorer recycle docs/commandes (2).txt",
                   "wm: explorer delete confirmed", "wm: explorer delete cancelled"],
-    "cmdpaste":  ["note: copied", "shell: note exited with 7",
+    "cmdpaste":  ["shell: interrupted", "note: copied",
+                  "shell: note exited with 7",
                   "shell: pasted 'echo BONJOUR' (12 bytes)",
                   "shell: running 'echo' from the prompt"],
     "keyroute": ["wm: program window opened 'note'",
@@ -8409,6 +8596,16 @@ MARKERS = {
                   "CPU EXCEPTION: divide error (ring 3)",
                   "shell: fault exited with -11",
                   "shell: fault exited with -8"],
+    # v0.1.255: timer preemption under infinite CPU hogs, crash isolation and a
+    # blocking wait(), with an ordinary worker advancing throughout.
+    "multitask": ["[cpuhog] start pid", "[mtworker] step",
+                  "[mblock] waiting pid", "[mblock] woke pid",
+                  "CPU EXCEPTION: page fault (ring 3)",
+                  "the fault belongs to one program - the machine keeps running",
+                  "shell: fault exited with -11",
+                  "shell: mblock exited with 0",
+                  "shell: mtworker exited with 0",
+                  "shell: taskkill killed pid"],
     # v0.1.184: the error journal and the boot-log reader, plus process tools
     # reading the scheduler table and killing from the kernel shell.
     "errlog":    ["errlog: [1] ", "errlog: [2] ", "shell: errlog 1 errors",
