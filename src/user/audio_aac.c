@@ -37,7 +37,8 @@ int aac_decode_frame(aac_decoder_t *dec,
     int bytesLeft = in_len;
     int n = AACDecode(hAac, &buf, &bytesLeft, out);
 
-    if (n <= 0) return -1;
+    /* AACDecode returns 0 on success, negative on error */
+    if (n < 0) return -1;
 
     AACFrameInfo info;
     AACGetLastFrameInfo(hAac, &info);

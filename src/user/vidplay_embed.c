@@ -1128,6 +1128,7 @@ void vidplay_main(int argc, char **argv)
         if (atrk_ok && aac_init(&aac_dec, 44100, 2) == 0) {
             log_str("vidplay: AAC-LC decoder initialized (44100 Hz, stereo)", "");
             static int16_t pcm_out[4096];
+            static int16_t pcm_all[1 << 17]; /* 128K samples */
             long total_samples = 0;
             long rms_sum = 0;
             int n_decoded = 0;
@@ -1137,14 +1138,19 @@ void vidplay_main(int argc, char **argv)
                 int n = aac_decode_frame(&aac_dec, abuf, abytes, pcm_out, 4096);
                 if (n > 0) {
                     n_decoded++;
+                    /* collect PCM into large buffer */
+                    for (int i = 0; i < n && (total_samples + i) < (1 << 17); i++)
+                        pcm_all[total_samples + i] = pcm_out[i];
                     total_samples += n;
                     for (int i = 0; i < n; i++) {
                         long v = pcm_out[i];
                         rms_sum += v * v;
                     }
-                    /* Play PCM on SB16 */
-                    wc_audio_pcm16(pcm_out, n, 44100);
                 }
+            }
+            /* Start async (non-blocking) playback */
+            if (total_samples > 0) {
+                wc_audio_pcm16_async(pcm_all, (unsigned)total_samples, 44100);
             }
             /* Log results */
             {
@@ -1183,8 +1189,8 @@ void vidplay_main(int argc, char **argv)
             static int16_t pcm16[2048];
             for (int i = 0; i < 2048; i++)
                 pcm16[i] = (int16_t)(16000 * ((i / 18) % 2 ? 1 : -1));
-            long ar = wc_audio_pcm16(pcm16, 2048, 22050);
-            if (ar > 0)
+            long ar = wc_audio_pcm16_async(pcm16, 2048, 22050);
+            if (ar >= 0)
                 log_str("vidplay: audio PCM16 2048 samples 22050 Hz (SB16 ch5)", "");
             else
                 log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
@@ -1209,6 +1215,7 @@ void vidplay_main(int argc, char **argv)
                 redraw = 0;
             }
             step_pending = 0;
+            wc_audio_pcm16_poll(); /* advance async audio */
             {
                 int pct = vframe_n > 1 ? (frame * 100) / (vframe_n - 1) : 100;
                 if (pct / 10 != v_last_progress) {

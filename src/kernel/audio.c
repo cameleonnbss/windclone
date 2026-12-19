@@ -211,6 +211,14 @@ static void wait_ms(unsigned ms)
 
 static uint64_t async_phys;
 
+/* Async PCM16 playback state */
+static const int16_t *pcm16_async_samples;
+static unsigned pcm16_async_len;
+static unsigned pcm16_async_rate;
+static unsigned pcm16_async_pos;
+static unsigned pcm16_async_chunk_start_tick;
+static int pcm16_async_playing;
+
 int audio_tone(unsigned hz, unsigned ms)
 {
     if (!present)
@@ -445,4 +453,99 @@ int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate)
     serial_write(" Hz through SB16 16-bit DMA\n");
     klog("audio: pcm16 %u samples @ %u Hz done (SB16 16-bit stereo)", len, rate);
     return (int)len;
+}
+
+/* Async (non-blocking) PCM16 playback.
+ * Starts the first 4 KiB chunk via SB16 16-bit DMA and returns immediately.
+ * Caller must call audio_pcm16_poll() periodically to advance chunks. */
+int audio_play_pcm16_async(const int16_t *samples, unsigned len, unsigned rate)
+{
+    if (!present || samples == 0 || len == 0)
+        return -1;
+    if (rate < 4000) rate = 4000;
+    if (rate > 44100) rate = 44100;
+    /* Stop any previous async playback */
+    if (pcm16_async_playing) {
+        outb(DMA_MASK16, 0x05);
+        if (async_phys != 0) { pmm_free_frame(async_phys); async_phys = 0; }
+        pcm16_async_playing = 0;
+    }
+    if (async_phys != 0) {
+        outb(DMA_MASK16, 0x05);
+        pmm_free_frame(async_phys);
+        async_phys = 0;
+    }
+    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
+    if (phys == 0) return -1;
+    if (phys & 1) { phys += 2; }
+    pcm16_async_samples = samples;
+    pcm16_async_len = len;
+    pcm16_async_rate = rate;
+    pcm16_async_pos = 0;
+    async_phys = phys;
+
+    /* Set 16-bit sample rate */
+    if (dsp_write(0xD1) != 0) { pmm_free_frame(phys); async_phys = 0; return -1; }
+    if (dsp_write(0x42) != 0 ||
+        dsp_write((uint8_t)(rate >> 8)) != 0 ||
+        dsp_write((uint8_t)(rate & 0xFF)) != 0) {
+        pmm_free_frame(phys); async_phys = 0; return -1;
+    }
+
+    /* Start first chunk */
+    int16_t *buf = (int16_t *)pmm_phys_to_virt(phys);
+    unsigned n = len;
+    if (n > CHUNK_BYTES / 2) n = CHUNK_BYTES / 2;
+    for (unsigned i = 0; i < n; i++)
+        buf[i] = samples[i];
+    if (start_chunk16(phys, n) != 0) {
+        outb(DMA_MASK16, 0x05);
+        pmm_free_frame(phys); async_phys = 0; return -1;
+    }
+    pcm16_async_pos = n;
+    pcm16_async_chunk_start_tick = (unsigned)timer_ticks();
+    pcm16_async_playing = 1;
+    klog("audio: pcm16 async %u samples @ %u Hz started", len, rate);
+    return 0;
+}
+
+/* Poll async PCM16 playback. Returns 1 if still playing, 0 if done. */
+int audio_pcm16_poll(void)
+{
+    if (!pcm16_async_playing) return 0;
+    /* Check if current chunk duration has elapsed */
+    unsigned chunk_samples = pcm16_async_pos > 0 ? (pcm16_async_pos > (CHUNK_BYTES / 2) ? (CHUNK_BYTES / 2) : pcm16_async_pos) : 0;
+    /* simpler: compute chunk size from pos delta */
+    /* chunk samples = min(CHUNK_BYTES/2, remaining at start) -- recompute */
+    unsigned elapsed_ticks = (unsigned)timer_ticks() - pcm16_async_chunk_start_tick;
+    unsigned chunk_ms = (chunk_samples * 1000U) / pcm16_async_rate;
+    unsigned chunk_ticks = (chunk_ms * 100U) / 1000U;
+    if (chunk_ticks < 1) chunk_ticks = 1;
+    if (elapsed_ticks < chunk_ticks) return 1; /* still playing */
+
+    /* Current chunk done. Start next chunk or finish. */
+    if (pcm16_async_pos >= pcm16_async_len) {
+        /* All done */
+        outb(DMA_MASK16, 0x05);
+        dsp_write(0xD3);
+        if (async_phys != 0) { pmm_free_frame(async_phys); async_phys = 0; }
+        pcm16_async_playing = 0;
+        klog("audio: pcm16 async done");
+        return 0;
+    }
+    /* Start next chunk */
+    int16_t *buf = (int16_t *)pmm_phys_to_virt(async_phys);
+    unsigned n = pcm16_async_len - pcm16_async_pos;
+    if (n > CHUNK_BYTES / 2) n = CHUNK_BYTES / 2;
+    for (unsigned i = 0; i < n; i++)
+        buf[i] = pcm16_async_samples[pcm16_async_pos + i];
+    if (start_chunk16(async_phys, n) != 0) {
+        outb(DMA_MASK16, 0x05);
+        if (async_phys != 0) { pmm_free_frame(async_phys); async_phys = 0; }
+        pcm16_async_playing = 0;
+        return 0;
+    }
+    pcm16_async_pos += n;
+    pcm16_async_chunk_start_tick = (unsigned)timer_ticks();
+    return 1;
 }

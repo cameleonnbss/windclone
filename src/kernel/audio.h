@@ -39,12 +39,10 @@ int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate);
  * DMA), synchronously. Returns samples played or -1. */
 int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate);
 
-/* Play signed 16-bit mono PCM at `rate` Hz through SB16 channel 5 (16-bit
- * DMA), synchronously. Returns samples played or -1. */
-int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate);
+/* Start async (non-blocking) 16-bit PCM playback. Returns 0 on success. */
+int audio_play_pcm16_async(const int16_t *samples, unsigned len, unsigned rate);
 
-/* Play signed 16-bit mono PCM at `rate` Hz through SB16 channel 5 (16-bit
- * DMA), synchronously. Returns samples played or -1. */
-int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate);
+/* Poll async playback. Returns 1 if still playing, 0 if done. */
+int audio_pcm16_poll(void);
 
 #endif

@@ -212,8 +212,8 @@
  * Returns number of samples played, or -1 on error. */
 #define SYS_AUDIO_PCM 29
 #define SYS_AUDIO_PCM16 30
-#define SYS_AUDIO_PCM16 30
-#define SYS_AUDIO_PCM16 30
+#define SYS_AUDIO_PCM16_ASYNC 31
+#define SYS_AUDIO_PCM16_POLL 32
 
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */

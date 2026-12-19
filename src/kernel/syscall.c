@@ -575,6 +575,21 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_AUDIO_PCM16_ASYNC: {
+        int16_t *samples = (int16_t *)f->rdi;
+        unsigned len = (unsigned)f->rsi;
+        unsigned rate = (unsigned)f->rdx;
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        f->rax = (uint64_t)(long)audio_play_pcm16_async(samples, len, rate);
+        break;
+    }
+
+    case SYS_AUDIO_PCM16_POLL: {
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        f->rax = (uint64_t)(long)audio_pcm16_poll();
+        break;
+    }
+
     case SYS_AUDIO_TONE: {
         unsigned hz = (unsigned)f->rdi, ms = (unsigned)f->rsi;
         if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
