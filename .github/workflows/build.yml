@@ -46,7 +46,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set -o pipefail
-          timeout 720 ./tools/local-test.sh --ci-core 2>&1 | tee /tmp/windclone-smoke.log
+          timeout 720 env TIMEOUT=180 ./tools/local-test.sh --ci-core 2>&1 | tee /tmp/windclone-smoke.log
 
       - name: Report smoke test failure
         if: failure()
@@ -65,7 +65,7 @@ jobs:
 
       - name: Capture screenshots
         if: always()
-        timeout-minutes: 5
+        timeout-minutes: 10
         continue-on-error: true
         run: |
           python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -5 || true

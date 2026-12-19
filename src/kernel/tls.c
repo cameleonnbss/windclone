@@ -57,6 +57,7 @@
 #include "tls.h"
 #include "tcp.h"
 #include "http.h"
+#include "tmpfs.h"
 #include "sha256.h"
 #include "aes.h"
 #include "bignum.h"
@@ -97,6 +98,12 @@ static int      tr_len;
 static uint8_t  app[APP_MAX];
 static int      app_len;
 static int      settled;
+
+/* Streaming state */
+static int      tls_stream_idx = -1;
+static int      tls_stream_body_start = -1;
+static int      tls_stream_written = 0;
+static int      tls_stream_chunked = 0;
 
 static char     url[2048];
 static char     dest[64];
@@ -957,6 +964,29 @@ static int process_records(void)
             }
             memcpy(app + app_len, plain, (size_t)n);
             app_len += n;
+            /* Streaming: write body chunks to VFS */
+            if (tls_stream_body_start < 0) {
+                int b = http_body_start(app, app_len);
+                if (b >= 0) {
+                    tls_stream_body_start = b;
+                    tls_stream_chunked = http_is_chunked(app, b);
+                    if (!tls_stream_chunked) {
+                        int idx = tmpfs_lookup(dest);
+                        if (idx < 0) idx = tmpfs_create(dest);
+                        if (idx >= 0) { tmpfs_truncate(idx); tls_stream_idx = idx; }
+                    }
+                }
+            }
+            if (tls_stream_body_start >= 0 && tls_stream_idx >= 0 && !tls_stream_chunked) {
+                int body_avail = app_len - tls_stream_body_start;
+                if (body_avail > tls_stream_written) {
+                    int nb = body_avail - tls_stream_written;
+                    tmpfs_write(tls_stream_idx, (uint64_t)tls_stream_written,
+                                app + tls_stream_body_start + tls_stream_written,
+                                (uint64_t)nb);
+                    tls_stream_written += nb;
+                }
+            }
         } else {
             return fail("the server sent a record type this client does not know");
         }
@@ -1010,6 +1040,10 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     enc_read = enc_write = 0;
     client_seq = server_seq = 0;
     raw_len = hs_len = tr_len = app_len = settled = 0;
+    tls_stream_idx = -1;
+    tls_stream_body_start = -1;
+    tls_stream_written = 0;
+    tls_stream_chunked = 0;
     cert_nlen = cert_elen = 0;
     cert_host_ok = 0;
     cert_seen = 0;
@@ -1168,9 +1202,27 @@ int tls_visit(void)
             && (complete || peer_closed || app_len >= APP_MAX - 2048
                 || (clen < 0 && settled >= 4000))) {
             klog("https: status %d, %d bytes read - %s", status, app_len, url);
-            http_store(app, app_len, body, dest, 1);
+            if (tls_stream_idx >= 0 && !tls_stream_chunked) {
+                http_cookie_observe(app, app_len);
+                if (tls_stream_body_start >= 0) {
+                    int ba = app_len - tls_stream_body_start;
+                    if (ba > tls_stream_written) {
+                        int nb = ba - tls_stream_written;
+                        tmpfs_write(tls_stream_idx, (uint64_t)tls_stream_written,
+                                    app + tls_stream_body_start + tls_stream_written,
+                                    (uint64_t)nb);
+                        tls_stream_written += nb;
+                    }
+                }
+            } else {
+                http_store(app, app_len, body, dest, 1);
+            }
             tcp_close();
             tstate = TLS_DONE;
+            tls_stream_idx = -1;
+            tls_stream_body_start = -1;
+            tls_stream_written = 0;
+            tls_stream_chunked = 0;
             return 1;
         }
     }
@@ -1185,8 +1237,24 @@ int tls_visit(void)
             if (body >= 0) {
                 klog("https: status %d, %d bytes read - %s",
                      http_status(app, app_len), app_len, url);
-                http_store(app, app_len, body, dest, 1);
+                if (tls_stream_idx >= 0 && !tls_stream_chunked) {
+                    http_cookie_observe(app, app_len);
+                    int ba = app_len - tls_stream_body_start;
+                    if (ba > tls_stream_written && tls_stream_body_start >= 0) {
+                        int nb = ba - tls_stream_written;
+                        tmpfs_write(tls_stream_idx, (uint64_t)tls_stream_written,
+                                    app + tls_stream_body_start + tls_stream_written,
+                                    (uint64_t)nb);
+                        tls_stream_written += nb;
+                    }
+                } else {
+                    http_store(app, app_len, body, dest, 1);
+                }
                 tstate = TLS_DONE;
+                tls_stream_idx = -1;
+                tls_stream_body_start = -1;
+                tls_stream_written = 0;
+                tls_stream_chunked = 0;
             }
         }
         tcp_close();

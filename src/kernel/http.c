@@ -45,6 +45,12 @@ static int      resp_len;
 static int      settled;
 static int      req_sent;
 
+/* Streaming state: write body chunks to VFS as they arrive */
+static int      stream_idx = -1;       /* tmpfs slot for the streaming file */
+static int      stream_body_start = -1; /* offset in resp[] where body begins */
+static int      stream_written = 0;     /* body bytes already written to VFS */
+static int      stream_chunked = 0;     /* 1 if response is chunked (no stream) */
+
 static char     url[URL_MAX];
 static char     dest[NAME_MAX];
 static char     host[64];
@@ -263,6 +269,10 @@ void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     settled = 0;
     req_sent = 0;
     hstate = H_REQ;
+    stream_idx = -1;
+    stream_body_start = -1;
+    stream_written = 0;
+    stream_chunked = 0;
 
     tcp_connect(src_ip, dst_ip, mac, http_port);
 
@@ -318,7 +328,7 @@ int http_body_start(const uint8_t *r, int n)
  * and a reader of the log should be able to tell which protocol installed them
  * without cross-referencing another line. */
 /* Check if the response headers indicate chunked transfer encoding. */
-static int http_is_chunked(const uint8_t *r, int body)
+int http_is_chunked(const uint8_t *r, int body)
 {
     /* Search headers (before body) for Transfer-Encoding: chunked */
     static const char key[] = "transfer-encoding:";
@@ -528,9 +538,37 @@ int http_visit(void)
     if (!req_sent)
         return 0;
 
-    if (got_data)
+    /* Streaming: write body chunks to VFS as they arrive */
+    if (got_data) {
+        if (stream_body_start < 0) {
+            int b = http_body_start(resp, resp_len);
+            if (b >= 0) {
+                stream_body_start = b;
+                stream_chunked = http_is_chunked(resp, b);
+                if (!stream_chunked) {
+                    /* Create VFS file for streaming */
+                    int idx = tmpfs_lookup(dest);
+                    if (idx < 0)
+                        idx = tmpfs_create(dest);
+                    if (idx >= 0) {
+                        tmpfs_truncate(idx);
+                        stream_idx = idx;
+                    }
+                }
+            }
+        }
+        if (stream_body_start >= 0 && stream_idx >= 0 && !stream_chunked) {
+            int body_avail = resp_len - stream_body_start;
+            if (body_avail > stream_written) {
+                int new_bytes = body_avail - stream_written;
+                tmpfs_write(stream_idx, (uint64_t)stream_written,
+                            resp + stream_body_start + stream_written,
+                            (uint64_t)new_bytes);
+                stream_written += new_bytes;
+            }
+        }
         settled = 0;
-    else if (resp_len > 0)
+    } else if (resp_len > 0)
         settled++;
 
     int status = http_status(resp, resp_len);
@@ -543,9 +581,67 @@ int http_visit(void)
             || (clen < 0 && settled >= (int)SETTLE_LIMIT))) {
         klog("http: status %d, %d bytes read - first web fetch over tcp: %s",
              status, resp_len, url);
-        http_store(resp, resp_len, body, dest, 0);
+        /* If streamed (non-chunked), body already in VFS; handle cookies/redirect */
+        if (stream_idx >= 0 && !stream_chunked) {
+            http_cookie_observe(resp, resp_len);
+            /* Final write of any remaining bytes */
+            if (stream_body_start >= 0) {
+                int body_avail = resp_len - stream_body_start;
+                if (body_avail > stream_written) {
+                    int new_bytes = body_avail - stream_written;
+                    tmpfs_write(stream_idx, (uint64_t)stream_written,
+                                resp + stream_body_start + stream_written,
+                                (uint64_t)new_bytes);
+                    stream_written += new_bytes;
+                }
+            }
+            /* Check redirect */
+            int is_redir = (status == 301 || status == 302 || status == 303 ||
+                            status == 307 || status == 308);
+            if (is_redir && body > 0) {
+                /* Overwrite file with redirect URL */
+                tmpfs_truncate(stream_idx);
+                /* find Location header */
+                static const char key[] = "location:";
+                for (int i = 0; i + 9 < body; i++) {
+                    int k = 0;
+                    while (k < 9) {
+                        uint8_t c = resp[i + k];
+                        if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
+                        if (c != (uint8_t)key[k]) break;
+                        k++;
+                    }
+                    if (k == 9) {
+                        int j = i + 9;
+                        while (j < body && (resp[j] == ' ' || resp[j] == '\t')) j++;
+                        int ls = j;
+                        while (j < body && resp[j] != '\r' && resp[j] != '\n') j++;
+                        int le = j;
+                        if (le > ls) {
+                            char rbuf[URL_MAX];
+                            int rl = le - ls;
+                            if (rl >= URL_MAX) rl = URL_MAX - 1;
+                            for (int x = 0; x < rl; x++) rbuf[x] = (char)resp[ls + x];
+                            rbuf[rl] = '\0';
+                            tmpfs_write(stream_idx, 0, rbuf, (uint64_t)rl);
+                            for (int x = 0; x < rl; x++) redirect_to[x] = rbuf[x];
+                            redirect_to[rl] = '\0';
+                            redirect_pending = 1;
+                        }
+                        break;
+                    }
+                }
+            }
+        } else {
+            http_store(resp, resp_len, body, dest, 0);
+        }
         tcp_close();
         hstate = H_DONE;
+        /* reset streaming state */
+        stream_idx = -1;
+        stream_body_start = -1;
+        stream_written = 0;
+        stream_chunked = 0;
         return 1;
     }
 

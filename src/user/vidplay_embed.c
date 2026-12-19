@@ -251,13 +251,27 @@ static int fetch_video(const char *u)
         if (fd < 0)
             return -1;
         flen = 0;
+        /* Streaming read: poll for available data while download is in progress */
         while (flen < VIDEO_FILE_MAX) {
             unsigned long want = VIDEO_FILE_MAX - flen;
             if (want > 4000) want = 4000;
             long got = wc_read(fd, file + flen, want);
             if (got < 0) { wc_close(fd); return -1; }
-            if (got == 0) break;
-            flen += (unsigned long)got;
+            if (got > 0) {
+                flen += (unsigned long)got;
+                continue;
+            }
+            /* No data available right now; check if download is complete */
+            if (!wc_net_busy()) {
+                /* Final read attempt */
+                got = wc_read(fd, file + flen, want);
+                if (got > 0) {
+                    flen += (unsigned long)got;
+                    continue;
+                }
+                break; /* EOF */
+            }
+            wc_sched_yield(); /* let kernel pump network */
         }
         wc_close(fd);
         /* check for redirect: if file starts with http, it's a redirect URL */

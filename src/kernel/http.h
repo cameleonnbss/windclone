@@ -41,6 +41,7 @@ int http_status(const uint8_t *resp, int len);
 
 /* Index one past the header terminator, or -1 while the headers are partial. */
 int http_body_start(const uint8_t *resp, int len);
+int http_is_chunked(const uint8_t *r, int body);
 
 /* Store resp[body..len) under `name`. `secure` only picks the protocol word in
  * the log line ("http:" or "https:"). */
