@@ -248,20 +248,25 @@ u32 h264bsdDecodeSeqParamSet(strmData_t *pStrmData, seqParamSet_t *pSeqParamSet)
         return(tmp);
     pSeqParamSet->picHeightInMbs = value + 1;
 
-    /* frame_mbs_only_flag, shall be 1 for baseline profile */
+    /* frame_mbs_only_flag: accept 0 or 1 */
     tmp = h264bsdGetBits(pStrmData, 1);
     if (tmp == END_OF_STREAM)
         return(HANTRO_NOK);
     if (!tmp)
     {
-        EPRINT("frame_mbs_only_flag");
-        return(HANTRO_NOK);
+        /* mb_adaptive_frame_field_flag */
+        tmp = h264bsdGetBits(pStrmData, 1);
+        if (tmp == END_OF_STREAM)
+            return(HANTRO_NOK);
+        /* skip direct_8x8 (not present for interlaced); set to 1 */
     }
-
-    /* direct_8x8_inference_flag */
-    tmp = h264bsdGetBits(pStrmData, 1);
-    if (tmp == END_OF_STREAM)
-        return(HANTRO_NOK);
+    else
+    {
+        /* direct_8x8_inference_flag */
+        tmp = h264bsdGetBits(pStrmData, 1);
+        if (tmp == END_OF_STREAM)
+            return(HANTRO_NOK);
+    }
 
     tmp = h264bsdGetBits(pStrmData, 1);
     if (tmp == END_OF_STREAM)

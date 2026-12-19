@@ -708,6 +708,11 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
         for (int i = 0; i < nal_len_size; i++) nl = (nl << 8) | data[pos + i];
         pos += nal_len_size;
         if (nl == 0 || pos + (int)nl > len) break;
+        /* Skip SPS/PPS in sample (already prepended from avcC with padding) */
+        if (nl > 0 && (data[pos] & 0x1f) >= 7 && (data[pos] & 0x1f) <= 8) {
+            pos += (int)nl;
+            continue;
+        }
         /* Write start code */
         if (first) {
             annexb_buf[ab_pos++] = 0;

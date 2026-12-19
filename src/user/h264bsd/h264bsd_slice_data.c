@@ -220,8 +220,15 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
             moreMbs = (nextAddr != 0) ? HANTRO_TRUE : HANTRO_FALSE;
             currMbAddr = nextAddr;
         } else {
-            moreMbs = (h264bsdMoreRbspData(pStrmData) || skipRun) ?
-                                            HANTRO_TRUE : HANTRO_FALSE;
+            u32 nextAddr = h264bsdNextMbAddress(pStorage->sliceGroupMap,
+                pStorage->picSizeInMbs, currMbAddr);
+            if (nextAddr == 0 && !skipRun) {
+                moreMbs = HANTRO_FALSE;
+            } else {
+                moreMbs = (h264bsdMoreRbspData(pStrmData) || skipRun) ?
+                                                HANTRO_TRUE : HANTRO_FALSE;
+            }
+            currMbAddr = nextAddr;
         }
 
         /* lastMbAddr is only updated for intra slices (all macroblocks of
@@ -230,11 +237,10 @@ u32 h264bsdDecodeSliceData(strmData_t *pStrmData, storage_t *pStorage,
             pStorage->slice->lastMbAddr = currMbAddr;
 
         /* data left in the buffer but no more macroblocks for current slice
-         * group -> error */
+         * group -> treat as end of slice (trailing/padding bits) */
         if (moreMbs && !currMbAddr)
         {
-            EPRINT("Next mb address");
-            return(HANTRO_NOK);
+            moreMbs = HANTRO_FALSE;
         }
 
     } while (moreMbs);

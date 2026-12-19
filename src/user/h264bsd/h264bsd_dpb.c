@@ -659,7 +659,7 @@ u32 h264bsdMarkDecRefPic(
     dpb->lastContainsMmco5 = HANTRO_FALSE;
     status = HANTRO_OK;
 
-    toBeDisplayed = dpb->noReordering ? HANTRO_FALSE : HANTRO_TRUE;
+    toBeDisplayed = HANTRO_TRUE;
 
     /* non-reference picture, stored for display reordering purposes */
     if (mark == NULL)
@@ -684,7 +684,7 @@ u32 h264bsdMarkDecRefPic(
         Mmcop5(dpb);
         /* if noOutputOfPriorPicsFlag was set -> the pictures preceding the
          * IDR picture shall not be output -> set output buffer empty */
-        if (mark->noOutputOfPriorPicsFlag || dpb->noReordering)
+        if (mark->noOutputOfPriorPicsFlag)
         {
             dpb->numOut = 0;
             dpb->outIndex = 0;
@@ -1431,9 +1431,6 @@ u32 OutputPicture(dpbStorage_t *dpb)
 /* Code */
 
     ASSERT(dpb);
-
-    if (dpb->noReordering)
-        return(HANTRO_NOK);
 
     tmp = FindSmallestPicOrderCnt(dpb);
 
