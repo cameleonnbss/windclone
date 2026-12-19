@@ -754,7 +754,7 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     for (int nal_iter = 0; nal_iter < 64 && remaining > 0; nal_iter++) {
         u32 readBytes = 0;
         ret = h264bsdDecode(&h264_storage, bufptr, (u32)remaining, 0, &readBytes);
-        if (ret == H264BSD_ERROR || ret == H264BSD_PARAM_SET_ERROR) break;
+        if (ret == H264BSD_PARAM_SET_ERROR) break;
         /* Advance buffer */
         if (readBytes > 0 && readBytes <= (u32)remaining) {
             bufptr += readBytes;
