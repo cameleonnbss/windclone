@@ -1528,7 +1528,7 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: youtube video dQw4w9WgXcQ", timeout=30)
         time.sleep(3.0)
         mon.key("v")
-        mark, _ = wait_serial_after(mark, r"browser: play ", timeout=20)
+        mark, _ = wait_serial_after(mark, r"vidplay: url ", timeout=20)
         # Wait for first frame decode
         try:
             mark, _ = wait_serial_after(mark, r"vidplay: codec ", timeout=60)

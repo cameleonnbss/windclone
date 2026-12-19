@@ -970,7 +970,11 @@ static int process_records(void)
                 if (b >= 0) {
                     tls_stream_body_start = b;
                     tls_stream_chunked = http_is_chunked(app, b);
-                    if (!tls_stream_chunked) {
+                    int st = http_status(app, app_len);
+                    if (st >= 300 && st < 400) {
+                        /* Redirect: don't stream, use http_store for Location header */
+                        tls_stream_idx = -1;
+                    } else if (!tls_stream_chunked) {
                         int idx = tmpfs_lookup(dest);
                         if (idx < 0) idx = tmpfs_create(dest);
                         if (idx >= 0) { tmpfs_truncate(idx); tls_stream_idx = idx; }
@@ -1202,7 +1206,7 @@ int tls_visit(void)
             && (complete || peer_closed || app_len >= APP_MAX - 2048
                 || (clen < 0 && settled >= 4000))) {
             klog("https: status %d, %d bytes read - %s", status, app_len, url);
-            if (tls_stream_idx >= 0 && !tls_stream_chunked) {
+            if (tls_stream_idx >= 0 && !tls_stream_chunked && !(status >= 300 && status < 400)) {
                 http_cookie_observe(app, app_len);
                 if (tls_stream_body_start >= 0) {
                     int ba = app_len - tls_stream_body_start;
@@ -1237,7 +1241,7 @@ int tls_visit(void)
             if (body >= 0) {
                 klog("https: status %d, %d bytes read - %s",
                      http_status(app, app_len), app_len, url);
-                if (tls_stream_idx >= 0 && !tls_stream_chunked) {
+                if (tls_stream_idx >= 0 && !tls_stream_chunked && !(http_status(app, app_len) >= 300 && http_status(app, app_len) < 400)) {
                     http_cookie_observe(app, app_len);
                     int ba = app_len - tls_stream_body_start;
                     if (ba > tls_stream_written && tls_stream_body_start >= 0) {
