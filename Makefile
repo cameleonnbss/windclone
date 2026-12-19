@@ -32,7 +32,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc
+USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
 # -mno-sse... : keep gcc from emitting SSE/AVX. At boot time CR4/XMM state
@@ -123,6 +123,13 @@ build/%.o: src/user/%.c $(USER_HDRS)
 
 build/%: build/%.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ $<
+
+# hog is the memory-limit test: it links above the user stack so its 13 MiB
+# BSS reaches the loader's per-process page cap rather than the stack fence.
+build/hog: build/hog.o linkers/hog.ld
+	$(CC) -T linkers/hog.ld -nostdlib -static -no-pie \
+	    -z max-page-size=0x1000 -z noexecstack \
+	    -Wl,--build-id=none -Wl,-s -o $@ $<
 
 # Without this make treats build/<name>.o as a throwaway intermediate and
 # deletes it after linking, so every build recompiles every program and

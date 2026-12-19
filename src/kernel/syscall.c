@@ -99,14 +99,64 @@ static int user_ptr_ok(uint64_t addr, uint64_t len, int writable)
     return 1;
 }
 
+/* Controlled copies across the ring-3 boundary. Every buffer that crosses the
+ * syscall border passes through one of these: the pages are checked with
+ * user_ptr_ok() chunk by chunk, and the kernel itself only ever reads or
+ * writes its own bounce buffer. Zero-copy is not worth a fault in ring 0. */
+static uint8_t sys_bounce[USER_BUF_MAX];
+static uint8_t sys_audio_bounce[AUDIO_PCM_MAX * 2] __attribute__((aligned(8)));
+static uint8_t sys_wav_bounce[AUDIO_WAV_MAX];
+
+static int copy_from_user_buf(void *dst, uint64_t uaddr, uint64_t len)
+{
+    uint8_t *d = (uint8_t *)dst;
+    uint64_t done = 0;
+    if (len == 0)
+        return 1;
+    if (!user_range_ok(uaddr, len))
+        return 0;
+    while (done < len) {
+        uint64_t chunk = 0x1000ULL - ((uaddr + done) & 0xFFFULL);
+        if (chunk > len - done)
+            chunk = len - done;
+        if (!user_ptr_ok(uaddr + done, chunk, 0))
+            return 0;
+        memcpy(d + done, (const void *)(uintptr_t)(uaddr + done), (size_t)chunk);
+        done += chunk;
+    }
+    return 1;
+}
+
+static int copy_to_user_buf(uint64_t uaddr, const void *src, uint64_t len)
+{
+    const uint8_t *s = (const uint8_t *)src;
+    uint64_t done = 0;
+    if (len == 0)
+        return 1;
+    if (!user_range_ok(uaddr, len))
+        return 0;
+    while (done < len) {
+        uint64_t chunk = 0x1000ULL - ((uaddr + done) & 0xFFFULL);
+        if (chunk > len - done)
+            chunk = len - done;
+        if (!user_ptr_ok(uaddr + done, chunk, 1))
+            return 0;
+        memcpy((void *)(uintptr_t)(uaddr + done), s + done, (size_t)chunk);
+        done += chunk;
+    }
+    return 1;
+}
+
 /* write(fd, buf, len) */
 static int64_t sys_write(uint64_t fd, uint64_t buf, uint64_t len)
 {
     if (len > USER_BUF_MAX)
         len = USER_BUF_MAX;
-    if (!user_ptr_ok(buf, len, 0))
+    if (len == 0)
+        return vfs_write((int)fd, "", 0);
+    if (!copy_from_user_buf(sys_bounce, buf, len))
         return WC_EFAULT;
-    return vfs_write((int)fd, (const void *)(uintptr_t)buf, len);
+    return vfs_write((int)fd, sys_bounce, len);
 }
 
 /* read(fd, buf, len) — buf must be writable, which is the whole reason
@@ -115,9 +165,14 @@ static int64_t sys_read(uint64_t fd, uint64_t buf, uint64_t len)
 {
     if (len > USER_BUF_MAX)
         len = USER_BUF_MAX;
+    if (len == 0)
+        return 0;
     if (!user_ptr_ok(buf, len, 1))
         return WC_EFAULT;
-    return vfs_read((int)fd, (void *)(uintptr_t)buf, len);
+    int64_t n = vfs_read((int)fd, sys_bounce, len);
+    if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
+        return WC_EFAULT;
+    return n;
 }
 
 /* open(path) — copy the name out first, then resolve it.
@@ -472,7 +527,11 @@ void syscall_handler(struct syscall_frame *f)
              * all. Outside a pipeline `shell_pipe_bound()` is 0 and this is
              * exactly the keyboard path it always was. */
             if (shell_pipe_bound()) {
-                f->rax = shell_pipe_read((void *)(uintptr_t)f->rsi, rn);
+                int64_t n = shell_pipe_read(sys_bounce, rn);
+                if (n > 0 && !copy_to_user_buf(f->rsi, sys_bounce, (uint64_t)n))
+                    f->rax = (uint64_t)WC_EFAULT;
+                else
+                    f->rax = (uint64_t)n;
                 break;
             }
             /* And a `<` line's file, from v0.1.63: the same bytes-on-fd-0
@@ -480,7 +539,11 @@ void syscall_handler(struct syscall_frame *f)
              * receives a pipe must keep receiving it (`sort < a | find x`).
              * Outside both the keyboard path below is untouched. */
             if (shell_input_bound()) {
-                f->rax = shell_input_read((void *)(uintptr_t)f->rsi, rn);
+                int64_t n = shell_input_read(sys_bounce, rn);
+                if (n > 0 && !copy_to_user_buf(f->rsi, sys_bounce, (uint64_t)n))
+                    f->rax = (uint64_t)WC_EFAULT;
+                else
+                    f->rax = (uint64_t)n;
                 break;
             }
             proc_input_read(f, f->rsi, rn);
@@ -558,29 +621,51 @@ void syscall_handler(struct syscall_frame *f)
         break;
 
     case SYS_AUDIO_PCM: {
-        unsigned char *samples = (unsigned char *)f->rdi;
-        unsigned len = (unsigned)f->rsi;
-        unsigned rate = (unsigned)f->rdx;
+        uint64_t len = f->rsi, rate = f->rdx;
+        if (len == 0 || len > AUDIO_PCM_MAX ||
+            rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX ||
+            !copy_from_user_buf(sys_audio_bounce, f->rdi, len)) {
+            f->rax = (uint64_t)(long)WC_EFAULT;
+            break;
+        }
         if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
-        f->rax = (uint64_t)(long)audio_play_pcm(samples, len, rate);
+        int r = audio_play_pcm(sys_audio_bounce, (unsigned)len, (unsigned)rate);
+        f->rax = (uint64_t)(long)(r < 0 ? -1 : r);
         break;
     }
 
     case SYS_AUDIO_PCM16: {
-        int16_t *samples = (int16_t *)f->rdi;
-        unsigned len = (unsigned)f->rsi;
-        unsigned rate = (unsigned)f->rdx;
+        uint64_t len = f->rsi, rate = f->rdx;
+        if (len == 0 || len > AUDIO_PCM_MAX ||
+            rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX ||
+            !copy_from_user_buf(sys_audio_bounce, f->rdi, len * 2)) {
+            f->rax = (uint64_t)(long)WC_EFAULT;
+            break;
+        }
         if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
-        f->rax = (uint64_t)(long)audio_play_pcm16(samples, len, rate);
+        int r = audio_play_pcm16((const int16_t *)(const void *)sys_audio_bounce,
+                                 (unsigned)len, (unsigned)rate);
+        f->rax = (uint64_t)(long)(r < 0 ? -1 : r);
         break;
     }
 
     case SYS_AUDIO_PCM16_ASYNC: {
-        int16_t *samples = (int16_t *)f->rdi;
-        unsigned len = (unsigned)f->rsi;
-        unsigned rate = (unsigned)f->rdx;
+        uint64_t len = f->rsi, rate = f->rdx;
+        if (len == 0 || rate < AUDIO_RATE_MIN || rate > 44100) {
+            f->rax = (uint64_t)(long)-1;
+            break;
+        }
+        if (len > AUDIO_PCM_MAX)
+            len = AUDIO_PCM_MAX;
+        if (!copy_from_user_buf(sys_audio_bounce, f->rdi, len * 2)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
         if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
-        f->rax = (uint64_t)(long)audio_play_pcm16_async(samples, len, rate);
+        int r = audio_play_pcm16_async(
+            (const int16_t *)(const void *)sys_audio_bounce,
+            (unsigned)len, (unsigned)rate);
+        f->rax = (uint64_t)(long)(r < 0 ? -1 : r);
         break;
     }
 
@@ -601,16 +686,128 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_AUDIO_INFO: {
+        if (!user_ptr_ok(f->rdi, sizeof(struct wc_audio_info), 1)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        struct wc_audio_info ai;
+        int p = 0, pl = 0, rate = 0, vol = 0;
+        uint64_t total = 0, pos = 0;
+        audio_get_info(&p, &pl, &rate, &vol, &total, &pos);
+        memset(&ai, 0, sizeof ai);
+        ai.present = p;
+        ai.playing = pl;
+        ai.rate = rate;
+        ai.volume = vol;
+        ai.total = total;
+        ai.position = pos;
+        f->rax = copy_to_user_buf(f->rdi, &ai, sizeof ai) ? 0 : (uint64_t)WC_EFAULT;
+        break;
+    }
+
+    case SYS_AUDIO_STOP:
+        audio_stop();
+        f->rax = 0;
+        break;
+
+    case SYS_AUDIO_PLAY_WAV: {
+        uint64_t len = f->rsi;
+        if (len < 12 || len > AUDIO_WAV_MAX) {
+            f->rax = (uint64_t)WC_EINVAL;
+            break;
+        }
+        if (!copy_from_user_buf(sys_wav_bounce, f->rdi, len)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        if (!audio_present()) { f->rax = (uint64_t)WC_ENOSYS; break; }
+        f->rax = audio_queue_wav(sys_wav_bounce, (uint32_t)len) == 0
+                 ? 0 : (uint64_t)WC_EINVAL;
+        break;
+    }
+
+    case SYS_AUDIO_BEEP: {
+        if (!audio_present()) { f->rax = (uint64_t)WC_ENOSYS; break; }
+        f->rax = audio_queue_beep((unsigned)f->rdi, (unsigned)f->rsi) == 0
+                 ? 0 : (uint64_t)WC_EAGAIN;
+        break;
+    }
+
+    case SYS_UDP_OPEN: {
+        if (f->rdi > 65535) { f->rax = (uint64_t)WC_EINVAL; break; }
+        f->rax = (uint64_t)net_udp_open((uint16_t)f->rdi, proc_current_pid());
+        break;
+    }
+
+    case SYS_UDP_SEND: {
+        struct wc_udp_msg msg;
+        if (!copy_from_user_buf(&msg, f->rsi, sizeof msg)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        if (msg.len == 0 || msg.len > 512 || msg.dst_port == 0) {
+            f->rax = (uint64_t)WC_EINVAL;
+            break;
+        }
+        if (!copy_from_user_buf(sys_bounce, msg.buf, msg.len)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        f->rax = (uint64_t)net_udp_send((int)f->rdi, proc_current_pid(),
+                                        msg.dst_ip, msg.dst_port,
+                                        sys_bounce, (uint32_t)msg.len);
+        break;
+    }
+
+    case SYS_UDP_RECV: {
+        uint64_t cap = f->rdx > 512 ? 512 : f->rdx;
+        if (cap == 0 || !user_ptr_ok(f->rsi, cap, 1)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        uint32_t sip = 0;
+        uint16_t sport = 0;
+        int r = net_udp_recv((int)f->rdi, proc_current_pid(), sys_bounce,
+                             (uint32_t)cap, &sip, &sport);
+        if (r > 0 && !copy_to_user_buf(f->rsi, sys_bounce, (uint64_t)r))
+            r = WC_EFAULT;
+        if (r >= 0 && f->r10 != 0) {
+            struct wc_udp_addr from;
+            from.ip = sip;
+            from.port = sport;
+            from.reserved = 0;
+            if (!copy_to_user_buf(f->r10, &from, sizeof from))
+                r = WC_EFAULT;
+        }
+        f->rax = (uint64_t)(long)r;
+        break;
+    }
+
+    case SYS_UDP_CLOSE:
+        f->rax = (uint64_t)net_udp_close((int)f->rdi, proc_current_pid());
+        break;
+
+    case SYS_PROC_INFO: {
+        struct wc_proc_info pi;
+        if (!user_ptr_ok(f->rsi, sizeof pi, 1)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        int r = proc_get_info((int)f->rdi, &pi);
+        if (r == 0 && !copy_to_user_buf(f->rsi, &pi, sizeof pi))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(long)r;
+        break;
+    }
+
     case SYS_NET_BUSY:
         f->rax = (uint64_t)(net_fetch_busy() ? 1 : 0);
         break;
 
     case SYS_CLIPBOARD_SET: {
         uint64_t n = f->rdx > 4096 ? 4096 : f->rdx;
-        if (n == 0 || !user_ptr_ok(f->rsi, n, 0)) { f->rax = 0; break; }
-        /* read user buffer */
-        for (uint64_t i = 0; i < n; i++)
-            clip_buf[i] = ((char *)(uintptr_t)f->rsi)[i];
+        if (n == 0 || !copy_from_user_buf(clip_buf, f->rsi, n)) { f->rax = 0; break; }
         clip_len = (int)n;
         serial_write("clipboard: set ");
         serial_write_dec((uint64_t)clip_len);
@@ -623,11 +820,7 @@ void syscall_handler(struct syscall_frame *f)
         uint64_t cap = f->rdx > 4096 ? 4096 : f->rdx;
         if (cap == 0 || !user_ptr_ok(f->rsi, cap, 1)) { f->rax = 0; break; }
         int tocopy = clip_len < (int)cap ? clip_len : (int)cap;
-        for (int i = 0; i < tocopy; i++)
-            ((char *)(uintptr_t)f->rsi)[i] = clip_buf[i];
-        if (tocopy < clip_len) {
-            /* buffer too small: return 0? keep simple */
-        }
+        if (!copy_to_user_buf(f->rsi, clip_buf, (uint64_t)tocopy)) { f->rax = 0; break; }
         serial_write("clipboard: pasted ");
         serial_write_dec((uint64_t)tocopy);
         serial_write(" bytes\n");

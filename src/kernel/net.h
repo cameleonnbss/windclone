@@ -101,4 +101,20 @@ uint64_t     net_lease_age_secs(void);
 /* Format a four-byte address as a dotted quad into out[16]. */
 void net_ip_str(const uint8_t *a, char out[16]);
 
+/* --- UDP sockets --------------------------------------------------------
+ * A small datagram layer beside TCP: up to six concurrent bound sockets, each
+ * with its own receive queue. The idle loop pumps the card and delivers
+ * datagrams by destination port, so every socket sees only its own traffic.
+ * Addresses are packed big-endian (10.0.2.2 == 0x0a000202u). A socket belongs
+ * to the pid that opened it; net_udp_release_pid() closes every socket a dead
+ * process left behind. */
+#define NET_UDP_SOCKS 6
+int  net_udp_open(uint16_t port, int pid);
+int  net_udp_close(int sock, int pid);
+int  net_udp_send(int sock, int pid, uint32_t dst_ip, uint16_t dst_port,
+                  const uint8_t *data, uint32_t len);
+int  net_udp_recv(int sock, int pid, uint8_t *out, uint32_t cap,
+                  uint32_t *src_ip, uint16_t *src_port);
+void net_udp_release_pid(int pid);
+
 #endif

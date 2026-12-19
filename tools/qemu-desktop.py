@@ -255,6 +255,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 
@@ -1632,19 +1633,23 @@ def scenario_actions(sc, mon, W, H):
         print("VIDPLAYHD OK: 128x80, 30 frames, %.1f fps, progress bar, fullscreen on/off" % fps)
 
     elif sc == "vidplayaudio":
-        # SB16 present: vidplay plays its synthetic intro tone through the
-        # real audio driver while the 30 fps MP4 runs; QEMU records WAV PCM.
+        # SB16 present: vidplay queues its 2048-sample PCM16 buffer through the
+        # asynchronous audio engine while the 30 fps MP4 runs; QEMU records the
+        # SB16 output to WAV and the host checks the PCM is non-silent.
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         mark0 = len(read_log())
         mon.type_text("vidplay http://10.0.2.2:8080/demo30.mp4\n")
-        mark, _ = wait_serial_after(mark0, r"audio: tone 440 Hz 150 ms -", timeout=90)
-        mark, _ = wait_serial_after(mark, r"vidplay: audio tone 440 Hz 150 ms", timeout=30)
+        mark, _ = wait_serial_after(
+            mark0, r"audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA \(async\)",
+            timeout=90)
+        mark, _ = wait_serial_after(
+            mark, r"vidplay: audio PCM16 2048 samples 22050 Hz", timeout=30)
         mark, _ = wait_serial_after(mark, r"vidplay: played 30 frames", timeout=90)
         time.sleep(0.3)
         mon.shot("/tmp/wc-vidplay-audio.png")
-        print("VIDPLAYAUDIO OK: SB16 tone audible in WAV capture, 30 frames")
+        print("VIDPLAYAUDIO OK: async PCM16 audible in WAV capture, 30 frames")
 
     elif sc == "vidplaybig":
         # 640x480 MJPEG MP4 decoded and painted at full raster size. The text
@@ -5084,6 +5089,120 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(start, r"shell: dir D:/ shows 3 entries, 46 bytes",
                           timeout=10)
 
+    elif sc == "soundapi":
+        # Full user-facing audio ABI: info, WAV queue/playback, raw PCM queue +
+        # stop, signed PCM16 (vidplay path), hostile pointers and async beep.
+        # QEMU records the SB16 output to WAV, checked for non-silent PCM below.
+        wait_serial(r"audio: SB16 DSP ready at 0x220, version \d+\.\d+")
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_text("audiotest\n")
+        m, _ = wait_serial_after(start,
+            r"audiotest: info ret 0 present 1 volume \d+", timeout=20)
+        m, _ = wait_serial_after(m, r"audiotest: wav queued bytes -> 8864", timeout=10)
+        m, _ = wait_serial_after(m, r"audiotest: wav play result -> 0", timeout=10)
+        m, _ = wait_serial_after(m, r"audiotest: playing seen -> 1", timeout=15)
+        m, _ = wait_serial_after(m, r"audiotest: finished -> 0", timeout=15)
+        m, _ = wait_serial_after(m, r"audiotest: raw queued -> 6000", timeout=10)
+        m, _ = wait_serial_after(m, r"audiotest: raw stop -> 0", timeout=10)
+        m, _ = wait_serial_after(m, r"audiotest: pcm16 result -> 2048", timeout=10)
+        m, _ = wait_serial_after(m, r"audiotest: bad pcm ptr -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"audiotest: bad wav ptr -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"audiotest: bad info ptr -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"audiotest: beep result -> 0", timeout=10)
+        wait_serial_after(m, r"shell: audiotest exited with 0", timeout=15)
+        time.sleep(0.2)
+        print("SOUNDAPI OK: info/WAV/PCM/stop/PCM16/badptr/beep passed")
+
+    elif sc == "security":
+        # Hostile pointers from ring 3 must come back as -EFAULT, then a direct
+        # read of kernel memory must kill only badptr with SIGSEGV. An image
+        # larger than the per-process budget (hog, 16 MiB BSS) must be refused
+        # without leaking frames or taking the shell down.
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_text("badptr\n")
+        m, _ = wait_serial_after(start, r"badptr: probing syscall borders", timeout=15)
+        m, _ = wait_serial_after(m, r"badptr: write NULL -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: open unmapped -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: clipboard NULL -> 0", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: udp recv bad -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: audio info bad -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: proc info bad -> -14", timeout=10)
+        m, _ = wait_serial_after(
+            m, r"proc: pid \d+ /bin/badptr faulted at 0x[0-9a-f]+, rip 0x[0-9a-f]+ - "
+               r"killed with signal 11 \(code -11\)", timeout=15)
+        m, _ = wait_serial_after(m, r"shell: badptr exited with -11", timeout=15)
+        time.sleep(0.2)
+        start = len(read_log())
+        mon.type_text("hog\n")
+        m, _ = wait_serial_after(m,
+            r"elf: image needs more pages than the loader allows", timeout=20)
+        m, _ = wait_serial_after(m,
+            r"proc: /bin/hog exceeds the per-process memory limit \(12320 KiB\) "
+            r"or is not a valid ELF", timeout=15)
+        m, _ = wait_serial_after(m, r"proc: failed to build /bin/hog", timeout=10)
+        m, _ = wait_serial_after(m, r"shell: failed to run /bin/hog", timeout=10)
+        time.sleep(0.2)
+        mon.type_text("echo alive\n")
+        m, _ = wait_serial_after(m, r"shell: echo exited with 0", timeout=15)
+        text = read_log()
+        if "THIS LINE MUST NOT APPEAR" in text:
+            raise SystemExit("security: a guard line executed")
+        print("SECURITY OK: badptr -EFAULT then SIGSEGV, hog refused, shell alive")
+
+    elif sc == "procinfo":
+        # SYS_PROC_INFO reports this process's pid/ppid/pages/limits/cpu. The
+        # ppid must be the shell pid the kernel logged at boot, pages must fit
+        # the 3080-page cap and the CPU budget must be 6000 ticks.
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_text("procinfo\n")
+        m, f = wait_serial_after(start,
+            r"procinfo: self ret 0 pid (\d+) ppid (\d+) pages (\d+) limit (\d+)",
+            timeout=20)
+        pid, ppid, pages, limit = (int(x) for x in f.groups())
+        whole = read_log()
+        sh = re.search(r"proc: shell is pid (\d+)", whole)
+        if not sh or int(sh.group(1)) != ppid:
+            raise SystemExit("procinfo: ppid %d is not the shell pid (%s)"
+                             % (ppid, sh.group(1) if sh else "missing"))
+        if pages <= 0 or limit != 3080 or pages > limit:
+            raise SystemExit("procinfo: bad page accounting %d/%d" % (pages, limit))
+        m, f = wait_serial_after(m,
+            r"procinfo: cpu ticks (\d+) limit (\d+) prio (-?\d+) kstack (\d+)/(\d+)",
+            timeout=10)
+        ticks, climit, prio, kpeak, ksize = (int(x) for x in f.groups())
+        if climit != 6000 or ticks > climit or ksize != 16384 or kpeak > ksize:
+            raise SystemExit("procinfo: bad limits ticks %d/%d kstack %d/%d"
+                             % (ticks, climit, kpeak, ksize))
+        m, _ = wait_serial_after(m, r"procinfo: bad out -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"procinfo: missing pid -> -3", timeout=10)
+        m, _ = wait_serial_after(m, r"procinfo: done", timeout=10)
+        wait_serial_after(m, r"shell: procinfo exited with 0", timeout=15)
+        print("PROCINFO OK: pid %d ppid %d pages %d/%d cpu %d/%d"
+              % (pid, ppid, pages, limit, ticks, climit))
+
+    elif sc == "udp":
+        # Four sockets opened by udptest send distinct datagrams to the host
+        # echo server at 10.0.2.2:9099; each reply must arrive on its own
+        # socket with its own payload, proving per-port demultiplexing.
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_text("udptest\n")
+        m, _ = wait_serial_after(start, r"udptest: open socket 0 id \d+", timeout=15)
+        cursor = start
+        for i in range(4):
+            cursor, _ = wait_serial_after(
+                cursor, r"udp: socket %d bound port \d+ pid \d+" % i, timeout=10)
+        m, _ = wait_serial_after(m, r"udptest: send socket 3 result 12", timeout=10)
+        for i in range(4):
+            m, _ = wait_serial_after(
+                m, r"udptest: recv socket %d bytes \d+" % i, timeout=20)
+        m, _ = wait_serial_after(m, r"udptest: 4 concurrent sockets ok", timeout=20)
+        wait_serial_after(m, r"shell: udptest exited with 0", timeout=15)
+        print("UDP OK: 4 concurrent sockets echoed and demultiplexed")
+
     elif sc == "audio":
         # SB16 sound: QEMU attaches a WAV capture backend, the kernel driver
         # initialises the DSP and plays a 440 Hz beep through the 8237 DMA
@@ -7943,8 +8062,10 @@ MARKERS = {
                   "wm: window fullscreen on", "vidplay: fullscreen off"],
     "vidplaybig": ["vidplay: container mp4 frames 4", "wm: image 640x480",
                    "vidplay: progress 100% frame 3"],
-    "vidplayaudio": ["audio: SB16 DSP ready at 0x220", "vidplay: audio tone 440 Hz 150 ms",
-                     "audio: tone 440 Hz 150 ms -", "vidplay: played 30 frames"],
+    "vidplayaudio": ["audio: SB16 DSP ready at 0x220",
+                     "audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA (async)",
+                     "vidplay: audio PCM16 2048 samples 22050 Hz",
+                     "vidplay: played 30 frames"],
     "vidplayh264": ["vidplay: codec h264 baseline iframe", "wm: image 128x80",
                     "vidplay: played 3 frames"],
     "browserfeatures": ["browser: css rules", "browser: post ",
@@ -8325,6 +8446,56 @@ MARKERS = {
                   "audio: beep 440 Hz 400 ms done",
                   "shell: beep ok 440 Hz 400 ms",
                   "shell: echo exited with 0"],
+    "soundapi":  ["audio: SB16 DSP ready at 0x220",
+                  "audio: wav 8864 bytes, 11025 Hz, 1 ch, 8-bit -> 8820 PCM samples queued",
+                  "audiotest: info ret 0 present 1",
+                  "audiotest: wav queued bytes -> 8864",
+                  "audiotest: wav play result -> 0",
+                  "audiotest: playing seen -> 1",
+                  "audiotest: finished -> 0",
+                  "audiotest: raw queued -> 6000",
+                  "audiotest: raw stop -> 0",
+                  "audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA (async)",
+                  "audiotest: pcm16 result -> 2048",
+                  "audiotest: bad pcm ptr -> -14",
+                  "audiotest: beep result -> 0",
+                  "shell: audiotest exited with 0"],
+    "security":  ["badptr: probing syscall borders",
+                  "badptr: write NULL -> -14",
+                  "badptr: write kernel -> -14",
+                  "badptr: open unmapped -> -14",
+                  "badptr: rtc kernel -> -14",
+                  "badptr: dirent kernel -> -14",
+                  "badptr: clipboard NULL -> 0",
+                  "badptr: udp recv bad -> -14",
+                  "badptr: audio info bad -> -14",
+                  "badptr: audio wav bad -> -14",
+                  "badptr: proc info bad -> -14",
+                  "killed with signal 11 (code -11)",
+                  "shell: badptr exited with -11",
+                  "elf: image needs more pages than the loader allows",
+                  "proc: /bin/hog exceeds the per-process memory limit (12320 KiB) or is not a valid ELF",
+                  "proc: failed to build /bin/hog",
+                  "shell: failed to run /bin/hog",
+                  "shell: echo exited with 0"],
+    "procinfo":  ["procinfo: self ret 0 pid ",
+                  "procinfo: cpu ticks ",
+                  "procinfo: bad out -> -14",
+                  "procinfo: missing pid -> -3",
+                  "procinfo: done",
+                  "shell: procinfo exited with 0"],
+    "udp":       ["udptest: open socket 0 id",
+                  "udp: socket 0 bound port",
+                  "udp: socket 3 bound port",
+                  "udptest: send socket 3 result 12",
+                  "udp: sent 12 bytes socket 0",
+                  "udptest: recv socket 0 bytes 12",
+                  "udptest: match socket 0",
+                  "udptest: from port 9099",
+                  "udptest: from ip 167772674",
+                  "udp: socket 0 closed port",
+                  "udptest: 4 concurrent sockets ok",
+                  "shell: udptest exited with 0"],
     "netcache":  ["dhcp: request", "dhcp: ack", "dhcp: netmask",
                   "shell: ipconfig ip", "dns: cache miss example.com",
                   "dns: resolved example.com", "dns: cache store example.com",
@@ -8415,7 +8586,7 @@ def main():
             os.remove(ahci_img)
         make_ahci_image(ahci_img)
     audio_wav = None
-    if sc in ("audio", "vidplayaudio"):
+    if sc in ("audio", "soundapi", "vidplayaudio"):
         audio_wav = "/tmp/wc-audio.wav"
         if os.path.exists(audio_wav):
             os.remove(audio_wav)
@@ -8488,9 +8659,37 @@ def main():
                        "-drive", "if=none,id=ahcidisk,file=%s,format=raw" % ahci_img,
                        "-device", "ich9-ahci,id=ahci",
                        "-device", "ide-hd,drive=ahcidisk,bus=ahci.0"]
-    elif sc in ("audio", "vidplayaudio"):
+    elif sc in ("audio", "soundapi", "vidplayaudio"):
         qemu_extra += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                        "-device", "sb16,audiodev=snd0"]
+    # Host-side UDP echo peer for the `udp` scenario: the guest reaches the
+    # host loopback (127.0.0.1) through SLIRP as 10.0.2.2. Each datagram is
+    # returned unchanged so udptest can match payloads per socket.
+    udp_stop = None
+    udp_sock = None
+    udp_thread = None
+    if sc == "udp":
+        udp_stop = threading.Event()
+        udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        udp_sock.bind(("127.0.0.1", 9099))
+        udp_sock.settimeout(0.2)
+        def _udp_echo():
+            while not udp_stop.is_set():
+                try:
+                    data, addr = udp_sock.recvfrom(2048)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                if not data:
+                    continue
+                try:
+                    udp_sock.sendto(data, addr)
+                except OSError:
+                    break
+        udp_thread = threading.Thread(target=_udp_echo, daemon=True)
+        udp_thread.start()
     proc = subprocess.Popen(
         ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
          "-rtc", "base=2026-08-21T05:37:13,clock=vm",
@@ -8585,13 +8784,19 @@ def main():
                 web.kill()
         if webdir is not None:
             shutil.rmtree(webdir, ignore_errors=True)
+        if udp_stop is not None:
+            udp_stop.set()
+        if udp_thread is not None:
+            udp_thread.join(timeout=2)
+        if udp_sock is not None:
+            udp_sock.close()
 
     text = open(LOG, errors="replace").read()
     missing = [w for w in MARKERS[sc] if w not in text]
     if missing:
         raise SystemExit("scenario %s: missing %s\n--- serial tail ---\n%s"
                          % (sc, missing, "\n".join(text.splitlines()[-14:])))
-    if sc in ("audio", "vidplayaudio"):
+    if sc in ("audio", "soundapi", "vidplayaudio"):
         verify_audio_wav(audio_wav)
         print("    ok: audio wav capture %d bytes, non-silent PCM"
               % os.path.getsize(audio_wav))

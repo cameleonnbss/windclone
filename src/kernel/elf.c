@@ -224,6 +224,12 @@ static int fill_segment(int fd, const struct elf64_phdr *ph,
 
         uint64_t phys = paging_translate(va);
         if (phys == 0) {
+            /* Check the leaf budget BEFORE taking a frame: rejecting after the
+             * allocation left an unrecorded mapped frame behind on a full image. */
+            if (*count >= cap) {
+                reject("image needs more pages than the loader allows", va);
+                return -1;
+            }
             phys = pmm_alloc_frame();
             if (phys == 0) {
                 reject("out of physical frames while mapping the image", va);

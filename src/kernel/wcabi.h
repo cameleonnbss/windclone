@@ -209,11 +209,63 @@
 
 /* Play unsigned 8-bit mono PCM (0x80 = silence) at `rate` Hz through the SB16.
  * rdi = pointer to samples, rsi = length in bytes, rdx = sample rate.
- * Returns number of samples played, or -1 on error. */
+ * Samples are copied into the kernel queue and played asynchronously by the
+ * idle loop; returns the sample count accepted, or -1 on error. */
 #define SYS_AUDIO_PCM 29
+/* Play signed 16-bit mono PCM at `rate` Hz; same async contract, len is the
+ * number of 16-bit samples. */
 #define SYS_AUDIO_PCM16 30
-#define SYS_AUDIO_PCM16_ASYNC 31
-#define SYS_AUDIO_PCM16_POLL 32
+#define SYS_AUDIO_PCM16_ASYNC 31   /* (samples, len, rate) async 16-bit PCM    */
+#define SYS_AUDIO_PCM16_POLL  32   /* () 1 still playing, 0 done, -1 absent    */
+
+/* v0.1.247: audio control/WAV output, UDP sockets and process statistics. */
+#define SYS_AUDIO_INFO     33   /* (struct wc_audio_info *out)               */
+#define SYS_AUDIO_STOP     34   /* () stop asynchronous playback             */
+#define SYS_AUDIO_PLAY_WAV 35   /* (buf, len) RIFF/WAVE PCM buffer           */
+#define SYS_AUDIO_BEEP     36   /* (hz, ms) short asynchronous beep          */
+#define SYS_UDP_OPEN       37   /* (port) -> socket slot, 0 = ephemeral      */
+#define SYS_UDP_SEND       38   /* (sock, struct wc_udp_msg *msg)            */
+#define SYS_UDP_RECV       39   /* (sock, buf, cap, struct wc_udp_addr *from) */
+#define SYS_UDP_CLOSE      40   /* (sock)                                    */
+#define SYS_PROC_INFO      41   /* (pid, struct wc_proc_info *out), 0 = self */
+
+struct wc_audio_info {
+    int32_t  present;
+    int32_t  playing;
+    int32_t  rate;
+    int32_t  volume;
+    uint32_t reserved;
+    uint64_t total;
+    uint64_t position;
+};
+
+struct wc_udp_addr {
+    uint32_t ip;                    /* packed big-endian: 10.0.2.2 = 0x0a000202 */
+    uint16_t port;
+    uint16_t reserved;
+};
+
+struct wc_udp_msg {
+    uint32_t dst_ip;
+    uint16_t dst_port;
+    uint16_t reserved;
+    uint64_t buf;
+    uint64_t len;
+};
+
+struct wc_proc_info {
+    int32_t  pid;
+    int32_t  ppid;
+    int32_t  state;                 /* enum proc_state value (2 = READY/RUNNING) */
+    int32_t  priority;
+    uint32_t reserved;
+    uint32_t kstack_peak;           /* kernel stack high-water mark, bytes       */
+    uint64_t pages;                 /* image + stack leaf frames mapped          */
+    uint64_t pages_limit;           /* PROC_MEM_LIMIT_PAGES                      */
+    uint64_t cpu_ticks;             /* 100 Hz ticks charged to this task         */
+    uint64_t cpu_limit;             /* PROC_CPU_LIMIT_TICKS                      */
+    uint64_t kstack_size;           /* PROC_KSTACK_SIZE                          */
+};
 
 struct wc_rtc {
     int32_t hour, minute, second;   /* 24-hour, decoded by the driver   */

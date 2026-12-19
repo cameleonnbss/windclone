@@ -213,6 +213,66 @@ static inline long wc_audio_pcm16_poll(void)
     return wc_call1(SYS_AUDIO_PCM16_POLL, 0);
 }
 
+/* v0.1.247: audio control/WAV playback, UDP sockets and process statistics. */
+static inline long wc_audio_info(struct wc_audio_info *out)
+{
+    return wc_call1(SYS_AUDIO_INFO, (long)out);
+}
+
+static inline long wc_audio_play(const void *pcm, unsigned long len,
+                                 unsigned long rate)
+{
+    return wc_call3(SYS_AUDIO_PCM, (long)pcm, (long)len, (long)rate);
+}
+
+static inline long wc_audio_play_wav(const void *wav, unsigned long len)
+{
+    return wc_call2(SYS_AUDIO_PLAY_WAV, (long)wav, (long)len);
+}
+
+static inline long wc_audio_stop(void)
+{
+    return wc_call1(SYS_AUDIO_STOP, 0);
+}
+
+static inline long wc_audio_beep(unsigned hz, unsigned ms)
+{
+    return wc_call2(SYS_AUDIO_BEEP, (long)hz, (long)ms);
+}
+
+static inline long wc_udp_open(unsigned port)
+{
+    return wc_call1(SYS_UDP_OPEN, (long)port);
+}
+
+static inline long wc_udp_send(long sock, unsigned dst_ip, unsigned dst_port,
+                               const void *buf, unsigned long len)
+{
+    struct wc_udp_msg m;
+    m.dst_ip = dst_ip;
+    m.dst_port = (uint16_t)dst_port;
+    m.reserved = 0;
+    m.buf = (uint64_t)(unsigned long)buf;
+    m.len = (uint64_t)len;
+    return wc_call2(SYS_UDP_SEND, sock, (long)&m);
+}
+
+static inline long wc_udp_recv(long sock, void *buf, unsigned long cap,
+                               struct wc_udp_addr *from)
+{
+    return wc_call4(SYS_UDP_RECV, sock, (long)buf, (long)cap, (long)from);
+}
+
+static inline long wc_udp_close(long sock)
+{
+    return wc_call1(SYS_UDP_CLOSE, sock);
+}
+
+static inline long wc_proc_info(long pid, struct wc_proc_info *out)
+{
+    return wc_call2(SYS_PROC_INFO, pid, (long)out);
+}
+
 static inline long wc_net_busy(void)
 {
     return wc_call1(SYS_NET_BUSY, 0);

@@ -18,6 +18,7 @@
 #include "shell.h"       /* shell_set_errorlevel: cmd's %ERRORLEVEL% is the code */
 #include "log.h"         /* kerror: fault journal entries */
 #include "gdt.h"         /* per-task RSP0 (kernel stack per TSS) */
+#include "net.h"         /* net_udp_release_pid: close sockets owned by a dead pid */
 
 void panic(const char *why);
 
@@ -154,14 +155,17 @@ static int proc_setup_stack(struct proc *p, int argc,
     uint64_t pages = USER_STACK_SIZE / 4096;
     for (uint64_t i = 0; i < pages; i++) {
         uint64_t va = USER_STACK_TOP - (i + 1) * 4096;
+        if (p->npages >= PROC_MEM_LIMIT_PAGES)
+            return -1;
         uint64_t phys = pmm_alloc_frame();
         if (phys == 0) {
             serial_write("proc: out of frames while building the stack\n");
             return -1;
         }
+        /* A fresh frame can hold a dead task's leftovers; zero every stack
+         * page before a single argument byte is written. */
+        memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
         paging_map_page(va, phys, PTE_WRITE | PTE_USER);
-        if (p->npages >= PROC_PAGES_MAX)
-            return -1;
         p->pages[p->npages].va = va;
         p->pages[p->npages].phys = phys;
         p->pages[p->npages].writable = 1;
@@ -214,6 +218,10 @@ static int proc_setup_stack(struct proc *p, int argc,
  * CR3 — every caller switches away first. */
 static void proc_free_space(struct proc *p)
 {
+    /* Sockets are per-pid resources: a dead program must not leave a bound UDP
+     * port behind. The release is a no-op for the shell and for pids with none. */
+    if (p->pid > 0)
+        net_udp_release_pid(p->pid);
     for (unsigned i = 0; i < p->npages; i++)
         if (p->pages[i].phys != 0)
             pmm_free_frame(p->pages[i].phys);
@@ -431,7 +439,10 @@ int proc_create(const char *path, int argc, const char *const *argv,
     struct elf_report rep;
     uint64_t rsp = 0;
     int rc = -1;
-    if (elf_load_pages((int)fd, &rep, p->pages, PROC_PAGES_MAX,
+    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096);
+    unsigned image_cap = PROC_MEM_LIMIT_PAGES > stack_pages
+                       ? PROC_MEM_LIMIT_PAGES - stack_pages : 0;
+    if (elf_load_pages((int)fd, &rep, p->pages, image_cap,
                        &p->npages) == 0 &&
         proc_setup_stack(p, argc, argv, &rsp) == 0) {
         rc = 0;
@@ -445,6 +456,11 @@ int proc_create(const char *path, int argc, const char *const *argv,
         /* A partial build owns nothing yet worth keeping: give back every frame
          * the failed load allocated and free the slot. */
         proc_free_space(p);
+        serial_write("proc: ");
+        serial_write(path);
+        serial_write(" exceeds the per-process memory limit (");
+        serial_write_dec((uint64_t)PROC_MEM_LIMIT_PAGES * 4);
+        serial_write(" KiB) or is not a valid ELF\n");
         serial_write("proc: failed to build ");
         serial_write(path);
         serial_write("\n");
@@ -923,6 +939,23 @@ int proc_timer_preempt(struct syscall_frame *f)
     table[c].cpu_ticks++;
     table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
 
+    /* The CPU budget: a runaway compute loop is charged one tick per timer
+     * interrupt it survives. Once it crosses the per-task cap it is retired
+     * through the ordinary exit arm with -SIGKILL, so its parent reaps it and
+     * the machine keeps running. */
+    if (table[c].cpu_ticks >= PROC_CPU_LIMIT_TICKS) {
+        serial_write("proc: pid ");
+        serial_write_dec((uint64_t)table[c].pid);
+        serial_write(" exceeded the per-process CPU limit (");
+        serial_write_dec((uint64_t)PROC_CPU_LIMIT_TICKS);
+        serial_write(" ticks) - killed\n");
+        kerror("proc: pid %d (%s) exceeded CPU limit %llu ticks",
+               table[c].pid, table[c].name,
+               (unsigned long long)table[c].cpu_ticks);
+        sched_switch(f, SWITCH_EXIT, -SIGKILL);
+        return 1;
+    }
+
     /* The budget check here is what makes the release true for a process that
      * never calls sched_yield: the tick is its only hand-off point, so once the
      * visit has spent its slices the CPU goes back to the idle loop — leaving
@@ -1272,6 +1305,39 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
 int proc_current_pid(void)
 {
     return current >= 0 ? table[current].pid : 0;
+}
+
+int proc_get_info(int pid, struct wc_proc_info *out)
+{
+    if (out == 0)
+        return WC_EINVAL;
+    int slot = -1;
+    if (pid == 0) {
+        if (current >= 0 && table[current].state != PROC_FREE)
+            slot = current;
+    } else {
+        for (int i = 0; i < PROC_MAX; i++) {
+            if (table[i].state != PROC_FREE && table[i].pid == pid) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0)
+        return WC_ESRCH;
+    struct proc *p = &table[slot];
+    memset(out, 0, sizeof *out);
+    out->pid = p->pid;
+    out->ppid = p->parent;
+    out->state = p->state;
+    out->priority = p->priority;
+    out->kstack_peak = p->kstack_peak;
+    out->pages = p->npages;
+    out->pages_limit = PROC_MEM_LIMIT_PAGES;
+    out->cpu_ticks = p->cpu_ticks;
+    out->cpu_limit = PROC_CPU_LIMIT_TICKS;
+    out->kstack_size = PROC_KSTACK_SIZE;
+    return 0;
 }
 
 

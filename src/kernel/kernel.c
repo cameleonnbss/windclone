@@ -614,6 +614,10 @@ void kmain(void)
          * resend on a cadence, and never block the desktop on it. */
         net_visit();
         dns_visit();
+        /* The SB16 DMA engine is fed from the idle loop too: a queued PCM or
+         * WAV track advances a 4 KiB block at a time while ring-3 programs run
+         * and the compositor paints. No syscall ever waits for the card. */
+        audio_pump();
 
         /* Input-driven redraw: the drivers only queue state, the idle loop
          * decides when to repaint. It has to happen on every wake-up, not

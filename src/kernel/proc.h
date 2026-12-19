@@ -77,6 +77,13 @@
 #define PROC_KSTACK_GUARD 64            /* canary bytes at the stack bottom */
 #define PROC_PRIO_MIN    (-5)
 #define PROC_PRIO_MAX    7
+/* Per-process resource limits. The memory budget is the same ceiling the ELF
+ * loader enforces (image + stack pages, 12 MiB max so large programs such as
+ * vidplay still fit); the CPU budget is 6000 ticks (60 s at 100 Hz) and is
+ * charged by the timer to a task that actually runs. Crossing it ends only
+ * that task with -SIGKILL; the 8 process slots are the global cap. */
+#define PROC_MEM_LIMIT_PAGES  PROC_PAGES_MAX
+#define PROC_CPU_LIMIT_TICKS  6000
 
 enum proc_state {
     PROC_FREE = 0,    /* slot unused                                       */
@@ -253,6 +260,13 @@ void proc_input_wake(int pid);
  * which has no table entry; a program the desktop shell starts now has one, so
  * it answers with a real pid. */
 int  proc_current_pid(void);
+
+/* Syscall-facing process snapshot (SYS_PROC_INFO): fills `out` with the pid's
+ * pid/ppid/state/priority, page accounting, CPU ticks charged and the limits
+ * that apply. pid 0 means the calling process. Returns 0, -WC_ESRCH for an
+ * unknown/free pid, or -WC_EINVAL for a null output buffer. */
+struct wc_proc_info;
+int  proc_get_info(int pid, struct wc_proc_info *out);
 
 /* Is `pid` still a process the scheduler would run (READY/RUNNING/BLOCKED)? Used
  * by a program's window to notice, once a frame, that the process it was born for
