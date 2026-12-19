@@ -391,6 +391,32 @@ struct mp4_track {
 static struct mp4_track mtrk;
 static char mp4_codec_seen[8];
 
+/* Audio track */
+#define AUD_FRAMES_MAX 2048
+struct aud_track {
+    uint32_t timescale;
+    int      audio;
+    char     codec[5];
+    uint32_t sample_size;
+    uint32_t sample_count;
+    int      stsz_ok;
+    uint32_t sizes[AUD_FRAMES_MAX];
+    int      nsz;
+    struct { uint32_t first_chunk, spc; } stsc[MP4_STSC_MAX];
+    int      nstsc;
+    uint32_t stco[AUD_FRAMES_MAX];
+    int      nstco;
+    int      stco_ok;
+    uint32_t stts_delta;
+    int      stts_ok;
+    /* extracted samples */
+    uint32_t off[AUD_FRAMES_MAX];
+    uint32_t sz[AUD_FRAMES_MAX];
+    int      n;
+};
+static struct aud_track atrk;
+static int atrk_ok = 0;
+
 static int box_next(const unsigned char *base, unsigned long *pos, unsigned long end,
                     uint32_t *type, unsigned long *payload, unsigned long *plen)
 {
@@ -578,6 +604,8 @@ static void mp4_parse_mdia(const unsigned char *base, unsigned long p,
             uint32_t ht = (uint32_t)be32(base + pay + 8);
             if (fourcc_is(ht, "vide"))
                 mtrk.video = 1;
+            if (fourcc_is(ht, "soun"))
+                mtrk.video = 0;
         } else if (fourcc_is(typ, "minf")) {
             mp4_parse_minf(base, pay, pay + plen);
         }
@@ -668,8 +696,70 @@ static int parse_mp4(void)
                 ((unsigned char *)&mtrk)[i] = 0;
             mtrk.codec[0] = '\0';
             mp4_parse_trak(base, pay2, pay2 + plen2);
-            if (!mtrk.video)
+            if (!mtrk.video) {
+                /* Audio track: save to atrk */
+                /* Copy mtrk data to atrk */
+                atrk.timescale = mtrk.timescale;
+                atrk.audio = 1;
+                for (int i = 0; i < 5; i++) atrk.codec[i] = mtrk.codec[i];
+                atrk.sample_size = mtrk.sample_size;
+                atrk.sample_count = mtrk.sample_count;
+                atrk.stsz_ok = mtrk.stsz_ok;
+                atrk.nsz = mtrk.nsz;
+                for (int i = 0; i < mtrk.nsz && i < AUD_FRAMES_MAX; i++)
+                    atrk.sizes[i] = mtrk.sizes[i];
+                atrk.nstsc = mtrk.nstsc;
+                for (int i = 0; i < mtrk.nstsc && i < MP4_STSC_MAX; i++) {
+                    atrk.stsc[i].first_chunk = mtrk.stsc[i].first_chunk;
+                    atrk.stsc[i].spc = mtrk.stsc[i].spc;
+                }
+                atrk.nstco = mtrk.nstco;
+                for (int i = 0; i < mtrk.nstco && i < AUD_FRAMES_MAX; i++)
+                    atrk.stco[i] = mtrk.stco[i];
+                atrk.stco_ok = mtrk.stco_ok;
+                atrk.stts_delta = mtrk.stts_delta;
+                atrk.stts_ok = mtrk.stts_ok;
+                /* Build audio samples */
+                if (atrk.stco_ok && atrk.stsz_ok && atrk.nstsc >= 1) {
+                    uint32_t total = atrk.sample_count;
+                    if (atrk.sample_size != 0) {
+                        if (total > AUD_FRAMES_MAX) total = AUD_FRAMES_MAX;
+                        for (uint32_t i = 0; i < total; i++)
+                            atrk.sizes[i] = atrk.sample_size;
+                        atrk.nsz = (int)total;
+                    }
+                    atrk.n = 0;
+                    uint32_t sample = 0;
+                    for (int c = 0; c < atrk.nstco && atrk.n < AUD_FRAMES_MAX; c++) {
+                        uint32_t chunk_no = (uint32_t)c + 1;
+                        uint32_t spc = 0;
+                        for (int e = 0; e < atrk.nstsc; e++) {
+                            if (atrk.stsc[e].first_chunk <= chunk_no)
+                                spc = atrk.stsc[e].spc;
+                            else
+                                break;
+                        }
+                        uint32_t off = atrk.stco[c];
+                        for (uint32_t j = 0; j < spc && atrk.n < AUD_FRAMES_MAX; j++) {
+                            if (sample >= total || sample >= (uint32_t)atrk.nsz)
+                                break;
+                            uint32_t sz = atrk.sizes[sample];
+                            if ((unsigned long)off + sz > flen || sz < 4)
+                                break;
+                            atrk.off[atrk.n] = off;
+                            atrk.sz[atrk.n] = sz;
+                            atrk.n++;
+                            off += sz;
+                            sample++;
+                        }
+                    }
+                    if (atrk.n > 0) {
+                        atrk_ok = 1;
+                        log_str("vidplay: audio track found", "");
+                    }
+                }
                 continue;
+            }
             found = 1;
             if (mp4_build_frames() == 0)
                 return 0;
@@ -1011,25 +1101,62 @@ void vidplay_main(int argc, char **argv)
     }
 
     {
-        /* Test 16-bit PCM on SB16 channel 5 */
-        static int16_t pcm16[2048];
-        for (int i = 0; i < 2048; i++)
-            pcm16[i] = (int16_t)(16000 * ((i / 18) % 2 ? 1 : -1));
-        long ar = wc_audio_pcm16(pcm16, 2048, 22050);
-        if (ar > 0)
-            log_str("vidplay: audio PCM16 2048 samples 22050 Hz (SB16 ch5)", "");
-        else
-            log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
-
-        /* AAC-LC decoder test */
-        {
-            aac_decoder_t aac_dec;
-            if (aac_init(&aac_dec, 44100, 2) == 0) {
-                log_str("vidplay: AAC-LC decoder initialized (44100 Hz, stereo)", "");
-                aac_free(&aac_dec);
-            } else {
-                log_str("vidplay: AAC-LC decoder init failed", "");
+        /* Decode audio track with Helix AAC and play PCM on SB16 */
+        aac_decoder_t aac_dec;
+        if (atrk_ok && aac_init(&aac_dec, 44100, 2) == 0) {
+            log_str("vidplay: AAC-LC decoder initialized (44100 Hz, stereo)", "");
+            static int16_t pcm_out[4096];
+            long total_samples = 0;
+            long rms_sum = 0;
+            int n_decoded = 0;
+            for (int ai = 0; ai < atrk.n && ai < 4; ai++) {
+                unsigned char *abuf = (unsigned char *)&file[atrk.off[ai]];
+                int abytes = (int)atrk.sz[ai];
+                int n = aac_decode_frame(&aac_dec, abuf, abytes, pcm_out, 4096);
+                if (n > 0) {
+                    n_decoded++;
+                    total_samples += n;
+                    for (int i = 0; i < n; i++) {
+                        long v = pcm_out[i];
+                        rms_sum += v * v;
+                    }
+                    /* Play PCM on SB16 */
+                    wc_audio_pcm16(pcm_out, n, 44100);
+                }
             }
+            /* Log results */
+            {
+                unsigned n = app_str(logline, 0, "vidplay: audio decoded ", sizeof logline);
+                n = vp_app_dec(logline, n, (unsigned long)n_decoded, sizeof logline);
+                n = app_str(logline, n, " frames, ", sizeof logline);
+                n = vp_app_dec(logline, n, (unsigned long)total_samples, sizeof logline);
+                n = app_str(logline, n, " samples", sizeof logline);
+                logline_emit(n);
+            }
+            if (total_samples > 0) {
+                long rms = 0;
+                /* integer sqrt approximation */
+                long val = rms_sum / total_samples;
+                long r = val;
+                for (int i = 0; i < 10; i++) r = (r + val / (r > 0 ? r : 1)) / 2;
+                rms = r;
+                unsigned n = app_str(logline, 0, "vidplay: audio RMS ", sizeof logline);
+                n = vp_app_dec(logline, n, (unsigned long)rms, sizeof logline);
+                logline_emit(n);
+            }
+            aac_free(&aac_dec);
+        } else if (!atrk_ok) {
+            /* Fallback: test tone */
+            static int16_t pcm16[2048];
+            for (int i = 0; i < 2048; i++)
+                pcm16[i] = (int16_t)(16000 * ((i / 18) % 2 ? 1 : -1));
+            long ar = wc_audio_pcm16(pcm16, 2048, 22050);
+            if (ar > 0)
+                log_str("vidplay: audio PCM16 2048 samples 22050 Hz (SB16 ch5)", "");
+            else
+                log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
+        } else {
+            log_str("vidplay: AAC-LC decoder init failed", "");
         }
     }
 
