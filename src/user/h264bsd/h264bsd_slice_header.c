@@ -400,7 +400,6 @@ u32 h264bsdDecodeSliceHeader(strmData_t *pStrmData, sliceHeader_t *pSliceHeader,
         }
     }
 
-    { char dl[] = "SH_OK\n"; wc_write(1, dl, 6); }
     return(HANTRO_OK);
 
 }
