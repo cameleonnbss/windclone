@@ -1030,7 +1030,29 @@ static unsigned long fnv1a(const unsigned char *p, unsigned long n)
 
 void vidplay_main(int argc, char **argv)
 {
-    const char *u = (argc >= 2 && argv[1] && argv[1][0]) ? argv[1] : DEFAULT_URL;
+    char vplay_url[VIDEO_PATH_MAX];
+    vplay_url[0] = '\0';
+    const char *u = (argc >= 2 && argv[1] && argv[1][0]) ? argv[1] : 0;
+    if (!u) {
+        /* Try reading URL from /VPLAY.TXT on disk (deterministic test hook) */
+        long fd = wc_open("/VPLAY.TXT");
+        if (fd >= 0) {
+            long got = wc_read(fd, vplay_url, sizeof(vplay_url) - 1);
+            wc_close(fd);
+            if (got > 0) {
+                vplay_url[got] = '\0';
+                /* trim whitespace/newline */
+                for (int i = 0; vplay_url[i]; i++) {
+                    if (vplay_url[i] == '\n' || vplay_url[i] == '\r' || vplay_url[i] == ' ') {
+                        vplay_url[i] = '\0';
+                        break;
+                    }
+                }
+                if (vplay_url[0]) u = vplay_url;
+            }
+        }
+        if (!u) u = DEFAULT_URL;
+    }
     unsigned i = 0;
     while (u[i] && i < VIDEO_PATH_MAX - 1) { url[i] = u[i]; i++; }
     url[i] = '\0';
