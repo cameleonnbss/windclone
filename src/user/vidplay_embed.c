@@ -26,6 +26,7 @@
 #include "wcstr.h"
 #include "jpeg.h"
 #include "h264bsd_all.c"
+#include "audio_aac.c"
 
 #define VIDEO_FILE_MAX  524288
 #define VIDEO_PATH_MAX  2048
@@ -1019,6 +1020,17 @@ void vidplay_main(int argc, char **argv)
             log_str("vidplay: audio PCM16 2048 samples 22050 Hz (SB16 ch5)", "");
         else
             log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
+
+        /* AAC-LC decoder test */
+        {
+            aac_decoder_t aac_dec;
+            if (aac_init(&aac_dec, 44100, 2) == 0) {
+                log_str("vidplay: AAC-LC decoder initialized (44100 Hz, stereo)", "");
+                aac_free(&aac_dec);
+            } else {
+                log_str("vidplay: AAC-LC decoder init failed", "");
+            }
+        }
     }
 
     int frame = 0, paused = 0, redraw = 1, step_pending = 1;
