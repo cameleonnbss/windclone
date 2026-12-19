@@ -281,10 +281,18 @@ static int fetch_video(const char *u)
                 }
                 /* Check if moov is available */
                 if (flen >= 32) {
-                    for (unsigned long i = 0; i + 4 <= flen; i++) {
+                    for (unsigned long i = 4; i + 4 <= flen; i++) {
                         if (file[i] == 'm' && file[i+1] == 'o' &&
                             file[i+2] == 'o' && file[i+3] == 'v') {
-                            return 0;
+                            /* Read box size from i-4 */
+                            unsigned long box_sz = ((unsigned long)(unsigned char)file[i-4] << 24) |
+                                                  ((unsigned long)(unsigned char)file[i-3] << 16) |
+                                                  ((unsigned long)(unsigned char)file[i-2] << 8) |
+                                                  ((unsigned long)(unsigned char)file[i-1]);
+                            if (box_sz < 8 || box_sz > VIDEO_FILE_MAX) box_sz = 0;
+                            if (box_sz == 0 || flen >= i + box_sz - 4) {
+                                return 0; /* full moov box available */
+                            }
                         }
                     }
                 }
