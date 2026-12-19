@@ -472,6 +472,10 @@ static void mp4_parse_stbl(const unsigned char *base, unsigned long p,
                                 sps_pps_buf[sps_pps_len++] = 0;
                                 sps_pps_buf[sps_pps_len++] = 1;
                                 for (unsigned int k = 0; k < sl; k++) sps_pps_buf[sps_pps_len++] = base[p + k];
+                                /* Pad short SPS with a zero byte so h264bsd (which reads
+                                   direct_8x8_inference_flag unconditionally) does not
+                                   overrun the NAL buffer. */
+                                if (sl < 8) sps_pps_buf[sps_pps_len++] = 0;
                             }
                             p += sl;
                         }
