@@ -196,7 +196,7 @@ static void draw_status(int frame, int paused)
     n = vp_app_dec(textbuf, n, (unsigned long)frame, sizeof textbuf - 8);
     textbuf[n++] = '/'; n = vp_app_dec(textbuf, n, (unsigned long)vframe_n, sizeof textbuf - 8);
     textbuf[n++] = ' '; n = vp_app_dec(textbuf, n, (unsigned long)v_fps, sizeof textbuf - 8);
-    n = app_str(textbuf, n, "i/s  ESPACE PAUSE  F PLEIN ECRAN  Q QUITTER", sizeof textbuf - 8);
+    n = app_str(textbuf, n, "i/s  ESPACE PAUSE  R RETOUR  F PLEIN ECRAN  Q QUITTER", sizeof textbuf - 8);
     textbuf[n++] = '\n';
     emit(textbuf, n);
 }
@@ -761,10 +761,12 @@ static int parse_mp4(void)
                 continue;
             }
             found = 1;
-            if (mp4_build_frames() == 0)
-                return 0;
+            mp4_build_frames();
+            /* Don't return yet: continue to find audio traks */
         }
     }
+    if (vframe_n > 0)
+        return 0;
     if (found)
         return -2;
     return -1;
@@ -1125,17 +1127,29 @@ void vidplay_main(int argc, char **argv)
     {
         /* Decode audio track with Helix AAC and play PCM on SB16 */
         aac_decoder_t aac_dec;
-        if (atrk_ok && aac_init(&aac_dec, 44100, 2) == 0) {
-            log_str("vidplay: AAC-LC decoder initialized (44100 Hz, stereo)", "");
+        if (atrk_ok && aac_init(&aac_dec, 44100, 1) == 0) {
+            log_str("vidplay: AAC-LC decoder initialized (44100 Hz, mono)", "");
             static int16_t pcm_out[4096];
             static int16_t pcm_all[1 << 17]; /* 128K samples */
             long total_samples = 0;
             long rms_sum = 0;
             int n_decoded = 0;
+            static unsigned char adts_buf[4096];
             for (int ai = 0; ai < atrk.n; ai++) {
                 unsigned char *abuf = (unsigned char *)&file[atrk.off[ai]];
                 int abytes = (int)atrk.sz[ai];
-                int n = aac_decode_frame(&aac_dec, abuf, abytes, pcm_out, 4096);
+                /* Wrap raw AAC in ADTS header for Helix decoder */
+                int frame_len = 7 + abytes;
+                adts_buf[0] = 0xFF;
+                adts_buf[1] = 0xF1;
+                adts_buf[2] = (1 << 6) | (4 << 2) | (1 >> 2);
+                adts_buf[3] = ((1 & 3) << 6) | ((frame_len >> 11) & 0x03);
+                adts_buf[4] = (frame_len >> 3) & 0xFF;
+                adts_buf[5] = ((frame_len & 7) << 5) | 0x1F;
+                adts_buf[6] = 0xFC;
+                for (int i = 0; i < abytes && i < 4089; i++)
+                    adts_buf[7 + i] = abuf[i];
+                int n = aac_decode_frame(&aac_dec, adts_buf, 7 + abytes, pcm_out, 4096);
                 if (n > 0) {
                     n_decoded++;
                     /* collect PCM into large buffer */
