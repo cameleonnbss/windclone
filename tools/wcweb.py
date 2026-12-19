@@ -33,6 +33,50 @@ class Handler(SimpleHTTPRequestHandler):
                     % (title, title, html.escape(ck or "(vide)")))
             self._send(200, body)
             return
+        if path == "/session-set":
+            body = ('<html><head><title>Session definie</title></head><body>'
+                    '<h1>Session definie</h1><p>Deux cookies: wc_session et wc_theme.</p>'
+                    '</body></html>')
+            self._send(200, body, extra=[
+                ("Set-Cookie", "wc_session=abc123; Path=/"),
+                ("Set-Cookie", "wc_theme=dark; Path=/"),
+            ])
+            return
+        if path == "/session-update":
+            body = ('<html><head><title>Session mise a jour</title></head><body>'
+                    '<h1>Session mise a jour</h1><p>wc_theme remplace sans perdre wc_session.</p>'
+                    '</body></html>')
+            self._send(200, body, extra=[
+                ("Set-Cookie", "wc_theme=light; Path=/"),
+            ])
+            return
+        if path == "/session-check":
+            ck = self.headers.get("Cookie", "")
+            ok = ("wc_session=abc123" in ck and "wc_theme=light" in ck
+                  and "wc_theme=dark" not in ck)
+            title = "Session multi OK" if ok else "Session incomplete"
+            body = ('<html><head><title>%s</title></head><body><h1>%s</h1>'
+                    '<p>Cookie recu: %s</p></body></html>'
+                    % (title, title, html.escape(ck or "(vide)")))
+            self._send(200, body)
+            return
+        if path == "/session-check-redir":
+            ck = self.headers.get("Cookie", "")
+            ok = ("wc_session=abc123" in ck and "wc_theme=light" in ck
+                  and "wc_redir=1" in ck)
+            title = "Session redirection OK" if ok else "Session redirection incomplete"
+            body = ('<html><head><title>%s</title></head><body><h1>%s</h1>'
+                    '<p>Cookie recu: %s</p></body></html>'
+                    % (title, title, html.escape(ck or "(vide)")))
+            self._send(200, body)
+            return
+        if path == "/go-real":
+            self.send_response(302)
+            self.send_header("Location", "/real.html")
+            self.send_header("Set-Cookie", "wc_redir=1; Path=/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if path == "/post":
             q = urllib.parse.urlparse(self.path).query
             body = self._form_body(q)

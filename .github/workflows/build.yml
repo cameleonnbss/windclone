@@ -82,6 +82,7 @@ jobs:
           python3 tools/qemu-desktop.py windclone.iso vidplayh264 > /tmp/shot-vidplayh264.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso vidplayaudio > /tmp/shot-vidplayaudio.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso browserfeatures > /tmp/shot-bfeat.log 2>&1 || true
+          python3 tools/qemu-desktop.py windclone.iso browserreal > /tmp/shot-breal.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso browserlarge > /tmp/shot-blarge.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso browsertabs > /tmp/shot-btabs.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso youtubelocal > /tmp/shot-ytlocal.log 2>&1 || true

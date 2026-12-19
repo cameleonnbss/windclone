@@ -58,6 +58,7 @@ static int      req_dns_pending;
 static int      req_dns_done;
 static char     req_post[2048];
 static int      req_post_len;
+static int      req_redirects;
 
 /* The address bar's text, built here so it can name the scheme. "http://" or
  * "https://" plus host:port plus the path - one record of what the machine
@@ -561,6 +562,76 @@ static void parse_target(const char *in, int *secure)
     (void)secure;
 }
 
+/* Resolve a 3xx Location against the request that produced it and arm the
+ * same destination file for one more fetch. Absolute URLs may change host,
+ * port or scheme; a leading slash keeps the current origin; a relative path
+ * resolves against the directory of the current URL. Five hops is the cap. */
+static int follow_redirect(const char *loc)
+{
+    char target[2048];
+    int sec = req_secure;
+    int len = 0;
+
+    while (*loc == ' ' || *loc == '\t') loc++;
+    len = (int)strlen(loc);
+    while (len > 0 && (loc[len - 1] == '\r' || loc[len - 1] == '\n' ||
+                       loc[len - 1] == ' ' || loc[len - 1] == '\t'))
+        len--;
+    if (len <= 0 || len >= (int)sizeof target)
+        return 0;
+    if (req_redirects >= 5) {
+        klog("net: redirect limit reached at %s", req_url);
+        return 0;
+    }
+
+    if ((len >= 7 && strncmp(loc, "http://", 7) == 0) ||
+        (len >= 8 && strncmp(loc, "https://", 8) == 0)) {
+        for (int i = 0; i < len; i++) target[i] = loc[i];
+        target[len] = '\0';
+        parse_target(target, &sec);
+        req_secure = sec;
+    } else if (len >= 2 && loc[0] == '/' && loc[1] == '/') {
+        const char *sch = req_secure ? "https:" : "http:";
+        int n = 0;
+        while (sch[n]) { target[n] = sch[n]; n++; }
+        for (int i = 0; i < len && n + 1 < (int)sizeof target; i++)
+            target[n++] = loc[i];
+        target[n] = '\0';
+        parse_target(target, &sec);
+        req_secure = sec;
+    } else if (loc[0] == '/') {
+        if (len >= (int)sizeof req_url)
+            return 0;
+        for (int i = 0; i < len; i++) req_url[i] = loc[i];
+        req_url[len] = '\0';
+    } else {
+        int base = 0;
+        int saw_slash = 0;
+        for (int i = 0; i < len; i++) {
+            if (loc[i] == '/') saw_slash = 1;
+            else if (loc[i] == ':' && !saw_slash && i < 12)
+                return 0; /* unsupported scheme */
+        }
+        for (int i = 0; req_url[i]; i++)
+            if (req_url[i] == '/') base = i + 1;
+        if (base + len >= (int)sizeof req_url)
+            return 0;
+        for (int i = 0; i < base; i++) target[i] = req_url[i];
+        for (int i = 0; i < len; i++) target[base + i] = loc[i];
+        target[base + len] = '\0';
+        for (int i = 0; target[i]; i++) req_url[i] = target[i];
+        req_url[base + len] = '\0';
+    }
+
+    req_redirects++;
+    req_post_len = 0;
+    req_dns_done = 0;
+    req_dns_pending = 0;
+    req_pending = 1;
+    klog("net: following redirect to %s", req_url);
+    return 1;
+}
+
 static int queue_request(int secure, const char *url, const char *dest,
                          const char *post, int postlen)
 {
@@ -574,6 +645,8 @@ static int queue_request(int secure, const char *url, const char *dest,
     if (strlen(url) >= sizeof req_url * 2)  /* allow full URLs */
         return 0;
 
+    req_redirects = 0;
+    http_clear_redirect();
     req_secure = secure;
     req_dns_pending = 0;
     req_dns_done = 0;
@@ -635,16 +708,26 @@ void net_visit(void)
     if (state == NET_HTTP) {
         tcp_visit();                 /* the transport moves its own packets */
         if (http_visit()) {
+            char loc[2048];
             state = NET_DONE;
-            req_busy = 0;
+            if (http_take_redirect(loc, (int)sizeof loc) && follow_redirect(loc)) {
+                /* req_busy stays set: the pump will take the next hop. */
+            } else {
+                req_busy = 0;
+            }
         }
         return;
     }
     if (state == NET_TLS) {
         tcp_visit();
         if (tls_visit()) {
+            char loc[2048];
             state = NET_DONE;
-            req_busy = 0;
+            if (http_take_redirect(loc, (int)sizeof loc) && follow_redirect(loc)) {
+                /* req_busy stays set: the pump will take the next hop. */
+            } else {
+                req_busy = 0;
+            }
         }
         return;
     }

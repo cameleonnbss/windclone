@@ -110,6 +110,11 @@ void desktop_key(int ev);
 int  desktop_typing(void);
 int  desktop_key_char(int ch);
 
+/* True when the focused window is File Explorer. The keyboard driver claims
+ * Ctrl+N as "new folder" only there, so the browser's next-tab chord reaches
+ * the focused program as a control byte. */
+int  desktop_explorer_focused(void);
+
 #endif
 
 void desktop_oobe_activate(void);

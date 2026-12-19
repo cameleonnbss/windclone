@@ -889,7 +889,7 @@ run_desktop_parallel() {
   [ "${#batch[@]}" -eq 0 ] || run_desktop_batch "${batch[@]}"
 }
 
-WEB_SCENARIOS="chrome net netcache pkg browser tls vidplaytest browsertest vidplayhd vidplaybig vidplayh264 vidplayaudio browserfeatures browserlarge browsertabs youtubelocal"
+WEB_SCENARIOS="chrome net netcache pkg browser tls vidplaytest browsertest vidplayhd vidplaybig vidplayh264 vidplayaudio browserfeatures browserreal browserlarge browsertabs youtubelocal"
 run_desktop_parallel
 
 echo '==> web scenarios (sequential: shared port 8080)'

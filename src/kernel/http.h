@@ -20,10 +20,17 @@ void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                 const char *url, const char *dest,
                 const char *post, int postlen);
 
-/* Cookie jar shared by HTTP and HTTPS: one name=value pair learned from the
- * latest Set-Cookie header and sent back on every later request. */
+/* Cookie jar shared by HTTP and HTTPS: name=value pairs learned from every
+ * Set-Cookie header (same-name updates replace, up to eight cookies) and sent
+ * back as one Cookie header on every later request. */
 const char *http_cookie_header(void);
 void http_cookie_observe(const uint8_t *resp, int len);
+
+/* Redirect hand-off from http_store() to the network pump: the latest 3xx
+ * Location header is kept here so net.c can resolve it and issue the next
+ * request without the caller seeing the intermediate body. */
+int http_take_redirect(char *out, int cap);
+void http_clear_redirect(void);
 
 /* Advance the fetch once. Returns 1 when it is over (stored or failed). */
 int http_visit(void);

@@ -37,6 +37,10 @@
 #define JPEG_ERR_BIG     (-4)
 #define JPEG_ERR_CAP     (-5)
 
+/* jpeg_decode_ex() also accepts PNG: real pages use PNG <img> as often as
+ * JPEG, and browser.c has one image entry point. */
+#include "png.h"
+
 struct jpg_huff {
     uint8_t  counts[17];
     uint8_t  vals[256];
@@ -504,6 +508,10 @@ static int jpeg_decode_ex(const uint8_t *data, int len, uint8_t *out,
     if (oh) *oh = 0;
     if (data == NULL || len < 4 || out == NULL)
         return JPEG_ERR_FORMAT;
+    if (len >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' &&
+        data[3] == 'G' && data[4] == 0x0D && data[5] == 0x0A &&
+        data[6] == 0x1A && data[7] == 0x0A)
+        return png_decode(data, len, out, outcap, maxw, maxh, ow, oh);
     if (data[0] != 0xFF || data[1] != 0xD8)
         return JPEG_ERR_FORMAT;
 
