@@ -67,14 +67,77 @@ static void copy_str(char *dst, int cap, const char *src, const char *dflt)
  * content type and length so Python's handler can read the body. */
 static char post_body[2048];
 static int post_len;
-static char cookie_jar[192];
 
-const char *http_cookie_header(void) { return cookie_jar; }
+/* Cookie jar: real pages set several names in one response (session, theme,
+ * consent, ...), and replace one value without dropping the others. Each pair
+ * is name=value with same-name replacement, capped at eight cookies so the
+ * Cookie request header still fits the kernel's 2.5 KiB request buffer. */
+#define COOKIE_MAX       8
+#define COOKIE_PAIR_MAX  100
+static char cookie_pairs[COOKIE_MAX][COOKIE_PAIR_MAX];
+static int  cookie_n;
+static char cookie_header[COOKIE_MAX * (COOKIE_PAIR_MAX + 2) + 1];
+
+static void cookie_rebuild(void)
+{
+    int n = 0;
+    for (int i = 0; i < cookie_n; i++) {
+        if (i > 0 && n + 2 < (int)sizeof cookie_header) {
+            cookie_header[n++] = ';';
+            cookie_header[n++] = ' ';
+        }
+        for (int j = 0; cookie_pairs[i][j] && n + 1 < (int)sizeof cookie_header; j++)
+            cookie_header[n++] = cookie_pairs[i][j];
+    }
+    cookie_header[n] = '\0';
+}
+
+static void cookie_store(char *pair)
+{
+    int v = 0;
+    while (pair[v]) v++;
+    while (v > 0 && (pair[v - 1] == ' ' || pair[v - 1] == '\t'))
+        pair[--v] = '\0';
+    if (v == 0)
+        return;
+    int name_len = 0;
+    while (name_len < v && pair[name_len] != '=') name_len++;
+    int slot = -1;
+    for (int i = 0; i < cookie_n; i++) {
+        int k = 0;
+        while (k < name_len && cookie_pairs[i][k] == pair[k]) k++;
+        if (k == name_len &&
+            (cookie_pairs[i][k] == '\0' || cookie_pairs[i][k] == '=')) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0 && cookie_n < COOKIE_MAX)
+        slot = cookie_n++;
+    if (slot >= 0) {
+        int j = 0;
+        while (pair[j] && j < COOKIE_PAIR_MAX - 1) {
+            cookie_pairs[slot][j] = pair[j];
+            j++;
+        }
+        cookie_pairs[slot][j] = '\0';
+    }
+    cookie_rebuild();
+    serial_write("http: cookie set ");
+    serial_write(pair);
+    serial_write("\n");
+    klog("http: cookie set %s", pair);
+}
+
+const char *http_cookie_header(void) { return cookie_header; }
 
 void http_cookie_observe(const uint8_t *r, int n)
 {
     static const char key[] = "set-cookie:";
-    for (int i = 0; i + 11 < n; i++) {
+    int body = http_body_start(r, n);
+    int limit = body > 0 && body <= n ? body : n;
+    for (int i = 0; i + 11 < limit; i++) {
+        if (i > 0 && r[i - 1] != '\n') continue;
         int k = 0;
         while (k < 11) {
             uint8_t c = r[i + k];
@@ -84,20 +147,40 @@ void http_cookie_observe(const uint8_t *r, int n)
         }
         if (k != 11) continue;
         int j = i + 11;
-        while (j < n && (r[j] == ' ' || r[j] == '\t')) j++;
+        while (j < limit && (r[j] == ' ' || r[j] == '\t')) j++;
+        char pair[COOKIE_PAIR_MAX];
         int v = 0;
-        while (j < n && r[j] != ';' && r[j] != '\r' && r[j] != '\n'
-               && r[j] != ' ' && v < (int)sizeof cookie_jar - 1)
-            cookie_jar[v++] = (char)r[j++];
-        cookie_jar[v] = '\0';
-        if (v > 0) {
-            serial_write("http: cookie set ");
-            serial_write(cookie_jar);
-            serial_write("\n");
-            klog("http: cookie set %s", cookie_jar);
-        }
-        return;
+        while (j < limit && r[j] != ';' && r[j] != '\r' && r[j] != '\n'
+               && r[j] != ' ' && v < (int)sizeof pair - 1)
+            pair[v++] = (char)r[j++];
+        pair[v] = '\0';
+        cookie_store(pair);
+        i = j;
     }
+}
+
+/* The last redirect Location seen by http_store(), for net.c to follow. */
+static char redirect_to[URL_MAX];
+static int redirect_pending;
+
+int http_take_redirect(char *out, int cap)
+{
+    if (!redirect_pending || cap < 1)
+        return 0;
+    redirect_pending = 0;
+    int i = 0;
+    while (redirect_to[i] && i + 1 < cap) {
+        out[i] = redirect_to[i];
+        i++;
+    }
+    out[i] = '\0';
+    return i > 0;
+}
+
+void http_clear_redirect(void)
+{
+    redirect_pending = 0;
+    redirect_to[0] = '\0';
 }
 
 static int build_request(uint8_t *out, int cap)
@@ -121,10 +204,11 @@ static int build_request(uint8_t *out, int cap)
         for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) out[n++] = (uint8_t)rev[i];
         (void)num; (void)np;
     }
-    if (cookie_jar[0] != '\0') {
+    const char *ck = http_cookie_header();
+    if (ck != 0 && ck[0] != '\0') {
         static const char hc[] = "\r\nCookie: ";
         for (int i = 0; hc[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hc[i];
-        for (int i = 0; cookie_jar[i] && n + 1 < cap; i++) out[n++] = (uint8_t)cookie_jar[i];
+        for (int i = 0; ck[i] && n + 1 < cap; i++) out[n++] = (uint8_t)ck[i];
     }
     static const char h3[] = "\r\n\r\n";
     for (int i = 0; h3[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h3[i];
@@ -330,6 +414,11 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
                 dechunked[llen] = '\0';
                 blen = llen;
                 dechunked_len = llen;
+                if (llen < URL_MAX) {
+                    for (int i = 0; i < llen; i++) redirect_to[i] = (char)r[loc_start + i];
+                    redirect_to[llen] = '\0';
+                    redirect_pending = 1;
+                }
                 serial_write(secure ? "https: redirect to " : "http: redirect to ");
                 serial_write((const char *)dechunked);
                 serial_write("\n");

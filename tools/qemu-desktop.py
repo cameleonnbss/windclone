@@ -256,6 +256,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 MON = os.environ.get("WM_MON", "/tmp/wc-wmmon")
 LOG = os.environ.get("WM_LOG", "/tmp/wc-wm.log")
@@ -446,6 +447,61 @@ IMG_HTML = ('<html><head><title>Image 720p</title></head><body>'
             '<h1>Image JPEG 1280x720</h1><img src="/demo720.jpg" alt="JPEG 720p"></body></html>')
 IMG640_HTML = ('<html><head><title>Image 640x480</title></head><body>'
                '<h1>Image JPEG 640x480</h1><img src="/demo640.jpg" alt="JPEG 640x480"></body></html>')
+# Real-page fixture: redirect target with a PNG image, links and a POST form.
+REAL_BODY = (
+    '<html><head><title>Page reelle</title>'
+    '<style>h1{color:#0ea5e9}p{color:#e2e8f0}'
+    '.ok{color:#22c55e;font-weight:bold}</style></head><body>'
+    '<h1>Page reelle WindClone</h1>'
+    '<p class="ok">Redirection suivie, cookies multiples et image PNG.</p>'
+    '<img src="/real.png" alt="Paysage PNG">'
+    '<p><a href="/real.html">Lien page reelle</a></p>'
+    '<form action="/echo" method="post"><input type="text" name="q" placeholder="Recherche">'
+    '<input type="submit" value="OK"></form>'
+    '</body></html>')
+
+
+def write_real_png(path):
+    """A 480x320 RGB PNG (tiles, sun, hills) small enough for the 64 KiB fetch cap."""
+    w, h = 480, 320
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        for x in range(w):
+            r, g, b = 10 + x * 35 // w, 30 + y * 70 // h, 70 + y * 120 // h
+            if 36 <= x < 164 and 36 <= y < 164:
+                if 36 <= x < 96 and 36 <= y < 96:
+                    r, g, b = 242, 80, 34
+                elif 104 <= x < 164 and 36 <= y < 96:
+                    r, g, b = 127, 186, 0
+                elif 36 <= x < 96 and 104 <= y < 164:
+                    r, g, b = 0, 164, 239
+                elif 104 <= x < 164 and 104 <= y < 164:
+                    r, g, b = 255, 185, 0
+                else:
+                    r, g, b = 15, 25, 45
+            dx, dy = x - 380, y - 96
+            if dx * dx + dy * dy <= 42 * 42:
+                r, g, b = 255, 214, 64
+            t = x % 240
+            hill = 245 - (60 - abs(t - 120) // 2)
+            if y >= hill:
+                r, g, b = 30 + x * 20 // w, 120 + (y - hill) // 2, 70
+            if 190 <= x < 310 and 54 <= y < 70:
+                r, g, b = 240, 246, 255
+            rows += bytes((r, g, b))
+
+    def chunk(tag, data):
+        return (struct.pack('>I', len(data)) + tag + data +
+                struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    blob = (b'\x89PNG\r\n\x1a\n' +
+            chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress(bytes(rows), 9)) +
+            chunk(b'IEND', b''))
+    with open(path, 'wb') as fh:
+        fh.write(blob)
+    return len(blob)
 YT_LIKE_BODY = (
     '<html><head><title>YouTube Demo Locale</title></head><body>'
     '<h1>YouTube Demo Locale</h1>'
@@ -1722,6 +1778,96 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.8)
         mon.shot("/tmp/wc-browser-img720.png")
         print("BROWSERFEATURES OK: CSS, POST, cookies, JPEG 720p->640x360")
+
+    elif sc == "browserreal":
+        # Real-page pass: multiple cookies with replacement, history back/forward,
+        # 302 redirect to a page with a PNG image, download, favorite, POST form,
+        # and tabs -- all without editing browser.c.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/session-set\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        bpid = int(m.group(1))
+        mark, _ = wait_serial_after(mark, r"http: cookie set wc_session=abc123", timeout=30)
+        mark, _ = wait_serial_after(mark, r"http: cookie set wc_theme=dark", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title Session definie", timeout=30)
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/session-update\n")
+        mark, _ = wait_serial_after(mark, r"http: cookie set wc_theme=light", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title Session mise a jour", timeout=30)
+        # History back/forward: Left/Right reach browser.c as ESC [ D / C.
+        mon.key("left")
+        mark, _ = wait_serial_after(mark, r"browser: back http://10\.0\.2\.2:8080/session-set", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title Session definie", timeout=30)
+        mon.key("right")
+        mark, _ = wait_serial_after(mark, r"browser: forward http://10\.0\.2\.2:8080/session-update", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title Session mise a jour", timeout=30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-history.png")
+        # Both cookies survive replacement of one name.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/session-check\n")
+        mark, _ = wait_serial_after(mark, r"browser: title Session multi OK", timeout=30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-session.png")
+        # 302 redirect: the kernel follows /go-real -> /real.html and keeps
+        # the cookie set on the redirect response.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/go-real\n")
+        mark, _ = wait_serial_after(mark, r"http: cookie set wc_redir=1", timeout=30)
+        mark, _ = wait_serial_after(mark, r"http: redirect to /real\.html", timeout=30)
+        mark, _ = wait_serial_after(mark, r"net: following redirect to /real\.html", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title Page reelle", timeout=45)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-browser-real.png")
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/session-check-redir\n")
+        mark, _ = wait_serial_after(mark, r"browser: title Session redirection OK", timeout=30)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-browser-cookie-redir.png")
+        # Direct real page for download, favorite, POST form and PNG image.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/real.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: title Page reelle", timeout=30)
+        mon.key("d")
+        mark, _ = wait_serial_after(mark, r"browser: downloaded \d+ bytes to /tmp/real\.html", timeout=20)
+        mon.qmp.chord("ctrl-d")
+        mark, _ = wait_serial_after(mark, r"browser: favorite http://10\.0\.2\.2:8080/real\.html", timeout=20)
+        # Form POST: Tab focuses the text input; the echoed page shows Cookie.
+        mon.key("tab")
+        time.sleep(0.2)
+        mon.type_text("png cookie")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: post http://10\.0\.2\.2:8080/echo \d+ bytes", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title POST OK", timeout=30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-realform.png")
+        # F reopens the real page, I decodes its PNG (previously JPEG only).
+        mon.key("f")
+        mark, _ = wait_serial_after(mark, r"browser: favorite open http://10\.0\.2\.2:8080/real\.html", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title Page reelle", timeout=30)
+        mon.key("i")
+        mark, _ = wait_serial_after(mark, r"browser: image 480x320 decoded", timeout=30)
+        wait_serial(r"wm: image 480x320 pid %d" % bpid, timeout=30)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-browser-png.png")
+        # Tabs: new tab opens home, next-tab returns to the real page.
+        mon.key("ctrl-t")
+        mark, _ = wait_serial_after(mark, r"browser: tab new 2/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-realtabs.png")
+        mon.key("ctrl-n")
+        mark, _ = wait_serial_after(mark, r"browser: tab switch 1/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/real\.html", timeout=30)
+        print("BROWSERREAL OK: multi-cookies, redirect, history, download, favorite, POST, PNG 480x320, tabs")
 
     elif sc == "browserlarge":
         # A 176 KB page exceeds 128 KiB; the reader paginates by 12 KB chunks.
@@ -7805,6 +7951,11 @@ MARKERS = {
                         "browser: title POST OK",
                         "http: cookie set wc_session", "browser: title Cookie OK",
                         "browser: image 640x360 decoded"],
+    "browserreal": ["http: cookie set wc_session=", "http: cookie set wc_theme=light",
+                    "browser: title Session multi OK",
+                    "http: redirect to /real.html", "net: following redirect to /real.html",
+                    "browser: title Page reelle", "browser: image 480x320 decoded",
+                    "browser: favorite open http://10.0.2.2:8080/real.html"],
     "browserlarge": ["browser: read 17", "browser: reader chunk 1/",
                      "browser: reader chunk 2/"],
     "browsertabs": ["browser: tab new 2/2", "browser: home about:home",
@@ -8275,7 +8426,8 @@ def main():
     if sc in ("net", "netcache", "pkg", "browser", "tls", "vidplaytest",
               "browsertest", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
-              "browserlarge", "browsertabs", "youtubelocal", "vidplayaudio"):
+              "browserlarge", "browsertabs", "youtubelocal", "vidplayaudio",
+              "browserreal"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -8292,6 +8444,9 @@ def main():
                 fh.write(IMG_HTML)
             with open(os.path.join(webdir, "img640.html"), "w") as fh:
                 fh.write(IMG640_HTML)
+            with open(os.path.join(webdir, "real.html"), "w") as fh:
+                fh.write(REAL_BODY)
+            write_real_png(os.path.join(webdir, "real.png"))
             with open(os.path.join(webdir, "yt_like.html"), "w") as fh:
                 fh.write(YT_LIKE_BODY)
             big = ['<html><head><title>Grande Page</title>'
@@ -8370,6 +8525,12 @@ def main():
         # Sign-in is a real screen, not a screenshot: every scenario except
         # the login test opens the password-less session the way a user does.
         if sc != "login":
+            # First boot on a fresh ISO shows OOBE (default name "user"):
+            # press Enter once, as a user does, before the sign-in screen.
+            if ("wm: oobe activated" in read_log()
+                    and "wm: oobe complete" not in read_log()):
+                mon.key("ret")
+                wait_serial(r"wm: oobe complete")
             wait_serial(r"wm: login ready")
             # The suite types US positions, so it picks QWERTY first, exactly
             # as a user would. The login scenario exercises AZERTY itself.

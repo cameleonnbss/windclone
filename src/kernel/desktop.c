@@ -362,6 +362,11 @@ static int focused(void)
  * "on top" in any sense a user would accept, and the fixed windows (status,
  * trash, terminal) have no process to type to: every one of those answers 0,
  * which is the console, which is the prompt. */
+int desktop_explorer_focused(void)
+{
+    return focused() == WIN_EXPLORER;
+}
+
 int desktop_key_pid(void)
 {
     int id = focused();

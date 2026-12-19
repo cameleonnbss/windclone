@@ -23,6 +23,7 @@
 #include <stddef.h>
 
 #include "keyboard.h"
+#include "desktop.h"
 #include "io.h"
 #include "idt.h"
 #include "log.h"
@@ -596,8 +597,10 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_CUT);
         return;
     }
-    /* Ctrl+N: new folder in Explorer. */
-    if (base == 0x31 && ctrl_down && !alt_down && !win_down) {
+    /* Ctrl+N: new folder in Explorer only. Elsewhere (the browser's
+     * next-tab chord) the control byte must reach the focused program. */
+    if (base == 0x31 && ctrl_down && !alt_down && !win_down
+        && desktop_explorer_focused()) {
         sys_push(WC_SYS_NEWFOLDER);
         return;
     }
