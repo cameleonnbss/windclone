@@ -721,3 +721,8 @@ int audio_pcm16_poll(void)
 {
     return pcm_active ? 1 : 0;
 }
+
+int audio_pcm16_pos(void)
+{
+    return (int)pcm_pos;
+}

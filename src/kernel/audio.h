@@ -43,6 +43,7 @@ int audio_play_pcm16_async(const int16_t *samples, unsigned len, unsigned rate);
 
 /* Poll async playback. Returns 1 if still playing, 0 if done. */
 int audio_pcm16_poll(void);
+int audio_pcm16_pos(void);
 
 /* Queue 8-bit unsigned mono PCM at `rate` for asynchronous playback through
  * audio_pump(). Stops any previous track first. Returns 0 or -1. */
