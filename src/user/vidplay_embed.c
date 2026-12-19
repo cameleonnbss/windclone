@@ -47,6 +47,9 @@ static unsigned char rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
 static int h264_nal_len = H264_NAL_LEN;
 static unsigned char sps_pps_buf[1024];
 static int sps_pps_len = 0;
+static int sps_pps_nal_off[8];
+static int sps_pps_nal_sz[8];
+static int sps_pps_nal_cnt = 0;
 static int v_h264;
 static struct vframe vframes[VID_FRAMES_MAX];
 static int      vframe_n;
@@ -490,15 +493,25 @@ static void mp4_parse_stbl(const unsigned char *base, unsigned long p,
                         unsigned long p = avcc + 6;
                         int num_sps = base[avcc + 5] & 0x1F;
                         sps_pps_len = 0;
+                        sps_pps_nal_cnt = 0;
                         for (int si = 0; si < num_sps && p + 2 <= avcc_end; si++) {
                             unsigned int sl = ((unsigned int)base[p] << 8) | base[p+1];
                             p += 2;
-                            if (p + sl <= avcc_end && sps_pps_len + 4 + (int)sl < (int)sizeof(sps_pps_buf)) {
+                            /* Pad short SPS with a zero byte so h264bsd (which
+                             * reads direct_8x8_inference_flag unconditionally)
+                             * does not overrun the NAL buffer. */
+                            unsigned int sl_pad = sl;
+                            if (sl < 8) sl_pad = sl + 1;
+                            if (p + sl <= avcc_end && sps_pps_len + 4 + (int)sl_pad < (int)sizeof(sps_pps_buf)) {
+                                sps_pps_nal_off[sps_pps_nal_cnt] = sps_pps_len;
+                                sps_pps_nal_sz[sps_pps_nal_cnt] = 4 + (int)sl_pad;
+                                sps_pps_nal_cnt++;
                                 sps_pps_buf[sps_pps_len++] = 0;
                                 sps_pps_buf[sps_pps_len++] = 0;
                                 sps_pps_buf[sps_pps_len++] = 0;
                                 sps_pps_buf[sps_pps_len++] = 1;
                                 for (unsigned int k = 0; k < sl; k++) sps_pps_buf[sps_pps_len++] = base[p + k];
+                                if (sl_pad > sl) sps_pps_buf[sps_pps_len++] = 0;
                             }
                             p += sl;
                         }
@@ -509,6 +522,9 @@ static void mp4_parse_stbl(const unsigned char *base, unsigned long p,
                                 unsigned int pl = ((unsigned int)base[p] << 8) | base[p+1];
                                 p += 2;
                                 if (p + pl <= avcc_end && sps_pps_len + 4 + (int)pl < (int)sizeof(sps_pps_buf)) {
+                                    sps_pps_nal_off[sps_pps_nal_cnt] = sps_pps_len;
+                                    sps_pps_nal_sz[sps_pps_nal_cnt] = 4 + (int)pl;
+                                    sps_pps_nal_cnt++;
                                     sps_pps_buf[sps_pps_len++] = 0;
                                     sps_pps_buf[sps_pps_len++] = 0;
                                     sps_pps_buf[sps_pps_len++] = 0;
@@ -787,29 +803,42 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     /* Convert AVC (length-prefixed) to annexb */
     int pos = 0;
     int ab_pos = 0;
-    /* Prepend SPS/PPS from avcC */
-    for (int i = 0; i < sps_pps_len && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
-        annexb_buf[ab_pos++] = sps_pps_buf[i];
+    /* Track NAL start offsets in annexb_buf */
+    int nal_offsets[64];
+    int nal_sizes[64];
+    int nal_count = 0;
+
+    /* Prepend SPS/PPS from avcC (track as NALs) */
+    for (int si = 0; si < sps_pps_nal_cnt && nal_count < 63; si++) {
+        nal_offsets[nal_count] = ab_pos;
+        nal_sizes[nal_count] = sps_pps_nal_sz[si];
+        nal_count++;
+        for (int i = 0; i < sps_pps_nal_sz[si] && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
+            annexb_buf[ab_pos++] = sps_pps_buf[sps_pps_nal_off[si] + i];
+        }
     }
-    int first = 0;
+
+    /* Frame NALs from AVC data (skip SPS/PPS duplicates) */
     while (pos + nal_len_size <= len) {
         unsigned int nl = 0;
         for (int i = 0; i < nal_len_size; i++) nl = (nl << 8) | data[pos + i];
         pos += nal_len_size;
         if (nl == 0 || pos + (int)nl > len) break;
-        /* Write start code */
-        if (first) {
-            annexb_buf[ab_pos++] = 0;
-            annexb_buf[ab_pos++] = 0;
-            annexb_buf[ab_pos++] = 0;
-            annexb_buf[ab_pos++] = 1;
-            first = 0;
-        } else {
-            annexb_buf[ab_pos++] = 0;
-            annexb_buf[ab_pos++] = 0;
-            annexb_buf[ab_pos++] = 0;
-            annexb_buf[ab_pos++] = 1;
+        /* skip SPS (type 7) and PPS (type 8) - already have from avcC */
+        int nal_type = data[pos] & 0x1F;
+        if (nal_type == 7 || nal_type == 8) {
+            pos += (int)nl;
+            continue;
         }
+        nal_offsets[nal_count] = ab_pos;
+        nal_sizes[nal_count] = 4 + (int)nl;
+        nal_count++;
+        if (nal_count >= 63) break;
+        /* Write start code */
+        annexb_buf[ab_pos++] = 0;
+        annexb_buf[ab_pos++] = 0;
+        annexb_buf[ab_pos++] = 0;
+        annexb_buf[ab_pos++] = 1;
         for (unsigned int i = 0; i < nl && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
             annexb_buf[ab_pos++] = data[pos + i];
         }
@@ -820,7 +849,7 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     /* Init storage on first use */
     if (!h264_storage_init) {
         h264bsdInitStorage(&h264_storage);
-        h264bsdInit(&h264_storage, 0); /* noOutputReordering */
+        h264bsdInit(&h264_storage, 1); /* noOutputReordering */
         h264_storage_init = 1;
     }
 
@@ -833,22 +862,14 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     u32 ret = H264BSD_RDY;
 
     /* Reset read position */
-    unsigned char *bufptr = annexb_buf;
-    int remaining = ab_pos;
-    for (int nal_iter = 0; nal_iter < 64 && remaining > 0; nal_iter++) {
+    for (int nal_iter = 0; nal_iter < nal_count && nal_iter < 64; nal_iter++) {
         u32 readBytes = 0;
-        ret = h264bsdDecode(&h264_storage, bufptr, (u32)remaining, 0, &readBytes);
-        if (ret == H264BSD_ERROR || ret == H264BSD_PARAM_SET_ERROR) break;
-        /* Advance buffer */
-        if (readBytes > 0 && readBytes <= (u32)remaining) {
-            bufptr += readBytes;
-            remaining -= (int)readBytes;
-        } else if (ret == H264BSD_HDRS_RDY) {
-            /* pending activation: don't advance, retry same buffer */
-        } else {
-            /* consumed whole buffer or unknown; stop */
-            remaining = 0;
-        }
+        int nal_start = nal_offsets[nal_iter];
+        int nal_len = nal_sizes[nal_iter];
+        if (nal_len <= 0) continue;
+        ret = h264bsdDecode(&h264_storage, &annexb_buf[nal_start], (u32)nal_len, 0, &readBytes);
+        if (ret == H264BSD_ERROR) { log_str("h264: ERROR", ""); break; }
+        if (ret == H264BSD_PARAM_SET_ERROR) { log_str("h264: PARAM_SET_ERROR", ""); break; }
         /* Check for output picture */
         yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
         if (yuv) { got_picture = 1; break; }
