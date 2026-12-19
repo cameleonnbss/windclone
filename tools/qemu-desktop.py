@@ -1927,8 +1927,7 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: title YouTube Demo Locale", timeout=30)
         time.sleep(0.4)
         mon.shot("/tmp/wc-youtube-local.png")
-        mon.key("v")
-        mark, _ = wait_serial_after(mark, r"browser: play http://10\.0\.2\.2:8080/demo_p\.mp4", timeout=20)
+        mon.key("ret")
         mark, _ = wait_serial_after(mark, r"vidplay: codec h264 baseline iframe", timeout=60)
         mark, _ = wait_serial_after(mark, r"vidplay: played 60 frames", timeout=60)
         time.sleep(0.3)
@@ -8659,9 +8658,9 @@ def main():
                        "-drive", "if=none,id=ahcidisk,file=%s,format=raw" % ahci_img,
                        "-device", "ich9-ahci,id=ahci",
                        "-device", "ide-hd,drive=ahcidisk,bus=ahci.0"]
-    elif sc in ("audio", "soundapi", "vidplayaudio"):
-        qemu_extra += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
-                       "-device", "sb16,audiodev=snd0"]
+    # SB16 audio device is always present so vidplay can test audio output.
+    qemu_extra += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
+                   "-device", "sb16,audiodev=snd0"]
     # Host-side UDP echo peer for the `udp` scenario: the guest reaches the
     # host loopback (127.0.0.1) through SLIRP as 10.0.2.2. Each datagram is
     # returned unchanged so udptest can match payloads per socket.

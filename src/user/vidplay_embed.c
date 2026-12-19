@@ -849,11 +849,11 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     /* Init storage on first use */
     if (!h264_storage_init) {
         h264bsdInitStorage(&h264_storage);
-        h264bsdInit(&h264_storage, 1); /* noOutputReordering */
+        h264bsdInit(&h264_storage, 0); /* noOutputReordering */
         h264_storage_init = 1;
     }
 
-    /* Decode: feed NALs one at a time */
+    /* Decode: feed entire annexb buffer with readBytes tracking */
     u32 picId = 0;
     u32 numErrMbs = 0;
     int got_picture = 0;
@@ -861,15 +861,22 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     u32 isIdr = 0;
     u32 ret = H264BSD_RDY;
 
-    /* Reset read position */
-    for (int nal_iter = 0; nal_iter < nal_count && nal_iter < 64; nal_iter++) {
+    unsigned char *bufptr = annexb_buf;
+    int remaining = ab_pos;
+    for (int nal_iter = 0; nal_iter < 64 && remaining > 0; nal_iter++) {
         u32 readBytes = 0;
-        int nal_start = nal_offsets[nal_iter];
-        int nal_len = nal_sizes[nal_iter];
-        if (nal_len <= 0) continue;
-        ret = h264bsdDecode(&h264_storage, &annexb_buf[nal_start], (u32)nal_len, 0, &readBytes);
-        if (ret == H264BSD_ERROR) { log_str("h264: ERROR", ""); break; }
-        if (ret == H264BSD_PARAM_SET_ERROR) { log_str("h264: PARAM_SET_ERROR", ""); break; }
+        ret = h264bsdDecode(&h264_storage, bufptr, (u32)remaining, 0, &readBytes);
+        if (ret == H264BSD_PARAM_SET_ERROR) break;
+        /* Advance buffer */
+        if (readBytes > 0 && readBytes <= (u32)remaining) {
+            bufptr += readBytes;
+            remaining -= (int)readBytes;
+        } else if (ret == H264BSD_HDRS_RDY) {
+            /* pending activation: don't advance, retry same buffer */
+        } else {
+            /* consumed whole buffer or unknown; stop */
+            remaining = 0;
+        }
         /* Check for output picture */
         yuv = h264bsdNextOutputPicture(&h264_storage, &picId, &isIdr, &numErrMbs);
         if (yuv) { got_picture = 1; break; }
