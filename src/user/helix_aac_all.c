@@ -1,0 +1,28 @@
+/* Amalgamated Helix AAC decoder for freestanding userland. */
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+
+#define USE_DEFAULT_STDLIB
+#include "helix_aac/aaccommon.h"
+
+#include "helix_aac/buffers.c"
+#include "helix_aac/bitstream.c"
+#include "helix_aac/aactabs.c"
+#include "helix_aac/hufftabs.c"
+#include "helix_aac/trigtabs.c"
+#include "helix_aac/imdct.c"
+#include "helix_aac/dct4.c"
+#include "helix_aac/fft.c"
+#include "helix_aac/dequant.c"
+#include "helix_aac/tns.c"
+#include "helix_aac/pns.c"
+#include "helix_aac/noiseless.c"
+#include "helix_aac/stproc.c"
+#include "helix_aac/decelmnt.c"
+#include "helix_aac/filefmt.c"
+#include "helix_aac/huffman.c"
+#include "helix_aac/aacdec.c"

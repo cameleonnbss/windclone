@@ -9,6 +9,7 @@
 static unsigned char h264bsd_heap[H264BSD_HEAP_SIZE];
 static unsigned long h264bsd_heap_pos = 0;
 
+static void *malloc(size_t size) __attribute__((used));
 static void *malloc(size_t size) {
     if (size == 0) return 0;
     /* align to 8 */
@@ -19,6 +20,7 @@ static void *malloc(size_t size) {
     return p;
 }
 
+static void free(void *p) __attribute__((used));
 static void free(void *p) { (void)p; /* bump allocator, no free */ }
 
 static void *calloc(size_t n, size_t size) {
@@ -37,6 +39,7 @@ static void *realloc(void *p, size_t size) { (void)p;
 }
 
 /* memcpy/memset/memmove as manual implementations */
+static void *memcpy(void *dst, const void *src, size_t n) __attribute__((used));
 static void *memcpy(void *dst, const void *src, size_t n) {
     unsigned char *d = dst;
     const unsigned char *s = src;
@@ -52,6 +55,7 @@ static void *memcpy(void *dst, const void *src, size_t n) {
     return dst;
 }
 
+static void *memset(void *dst, int c, size_t n) __attribute__((used));
 static void *memset(void *dst, int c, size_t n) {
     unsigned char *d = dst;
     unsigned int ci = (unsigned char)c;
@@ -66,6 +70,7 @@ static void *memset(void *dst, int c, size_t n) {
     return dst;
 }
 
+static void *memmove(void *dst, const void *src, size_t n) __attribute__((used));
 static void *memmove(void *dst, const void *src, size_t n) {
     unsigned char *d = dst;
     const unsigned char *s = src;
