@@ -13,6 +13,7 @@
 #include <stddef.h>
 
 #include "net.h"
+#include "wcabi.h"     /* WC_EBADF / WC_EPERM / WC_EAGAIN for UDP sockets */
 #include "tcp.h"
 #include "http.h"
 #include "tls.h"
@@ -422,6 +423,270 @@ static int dhcp_ack(const uint8_t *f, int n, uint8_t out_ip[4],
     return dhcp_parse_reply(f, n, 5, out_ip, out_mask, out_gw, out_srv, out_lease);
 }
 
+/* --- UDP sockets ------------------------------------------------------- */
+
+#define UDP_RXQ         4
+#define UDP_DGRAM_MAX   512
+#define UDP_PAYLOAD_MAX 512
+
+struct udp_dgram {
+    uint32_t src_ip;
+    uint16_t src_port;
+    uint16_t len;
+    uint8_t  data[UDP_DGRAM_MAX];
+};
+
+struct udp_sock {
+    int      used;
+    int      pid;
+    uint16_t port;
+    unsigned rx_head;
+    unsigned rx_count;
+    struct udp_dgram rx[UDP_RXQ];
+};
+
+static struct udp_sock usocks[NET_UDP_SOCKS];
+static uint16_t udp_ephemeral = 49152;
+
+static const uint8_t *udp_ip_bytes(uint32_t ip, uint8_t out[4])
+{
+    out[0] = (uint8_t)(ip >> 24);
+    out[1] = (uint8_t)(ip >> 16);
+    out[2] = (uint8_t)(ip >> 8);
+    out[3] = (uint8_t)ip;
+    return out;
+}
+
+static int udp_port_used(uint16_t port)
+{
+    for (int i = 0; i < NET_UDP_SOCKS; i++)
+        if (usocks[i].used && usocks[i].port == port)
+            return 1;
+    return 0;
+}
+
+int net_udp_open(uint16_t port, int pid)
+{
+    int slot = -1;
+    for (int i = 0; i < NET_UDP_SOCKS; i++)
+        if (!usocks[i].used) { slot = i; break; }
+    if (slot < 0)
+        return WC_EMFILE;
+    if (port == 0) {
+        for (int tries = 0; tries < 16384; tries++) {
+            uint16_t p = udp_ephemeral++;
+            if (udp_ephemeral < 49152)
+                udp_ephemeral = 49152;
+            if (!udp_port_used(p)) { port = p; break; }
+        }
+        if (port == 0)
+            return WC_EAGAIN;
+    } else if (udp_port_used(port)) {
+        return WC_EBUSY;
+    }
+    struct udp_sock *u = &usocks[slot];
+    memset(u, 0, sizeof *u);
+    u->used = 1;
+    u->pid = pid;
+    u->port = port;
+    serial_write("udp: socket ");
+    serial_write_dec((uint64_t)slot);
+    serial_write(" bound port ");
+    serial_write_dec(port);
+    serial_write(" pid ");
+    serial_write_dec((uint64_t)(pid < 0 ? 0 : pid));
+    serial_write("\n");
+    return slot;
+}
+
+int net_udp_close(int sock, int pid)
+{
+    if (sock < 0 || sock >= NET_UDP_SOCKS || !usocks[sock].used)
+        return WC_EBADF;
+    if (usocks[sock].pid != pid)
+        return WC_EPERM;
+    serial_write("udp: socket ");
+    serial_write_dec((uint64_t)sock);
+    serial_write(" closed port ");
+    serial_write_dec(usocks[sock].port);
+    serial_write("\n");
+    usocks[sock].used = 0;
+    return 0;
+}
+
+void net_udp_release_pid(int pid)
+{
+    if (pid <= 0)
+        return;
+    for (int i = 0; i < NET_UDP_SOCKS; i++) {
+        if (!usocks[i].used || usocks[i].pid != pid)
+            continue;
+        serial_write("udp: socket ");
+        serial_write_dec((uint64_t)i);
+        serial_write(" released with pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write(" port ");
+        serial_write_dec(usocks[i].port);
+        serial_write("\n");
+        usocks[i].used = 0;
+    }
+}
+
+int net_udp_send(int sock, int pid, uint32_t dst_ip, uint16_t dst_port,
+                 const uint8_t *data, uint32_t len)
+{
+    if (sock < 0 || sock >= NET_UDP_SOCKS || !usocks[sock].used)
+        return WC_EBADF;
+    if (usocks[sock].pid != pid)
+        return WC_EPERM;
+    if (data == 0 || len == 0 || len > UDP_PAYLOAD_MAX || dst_port == 0)
+        return WC_EINVAL;
+    if (state != NET_DONE || !lease_valid)
+        return WC_EAGAIN;
+
+    uint8_t f[14 + 20 + 8 + UDP_PAYLOAD_MAX];
+    const int udp_len = 8 + (int)len;
+    const int ip_total = 20 + udp_len;
+    uint8_t dip[4];
+    udp_ip_bytes(dst_ip, dip);
+
+    for (int i = 0; i < 6; i++) f[i] = gw_mac[i];
+    for (int i = 0; i < 6; i++) f[6 + i] = our_mac[i];
+    f[12] = 0x08; f[13] = 0x00;
+
+    uint8_t *ip = f + 14;
+    memset(ip, 0, 20);
+    ip[0] = 0x45;
+    put16(ip + 2, (uint16_t)ip_total);
+    put16(ip + 4, (uint16_t)(0x2000 + (seq++ & 0x0FFF)));
+    ip[8] = 64;
+    ip[9] = 17;
+    for (int i = 0; i < 4; i++) { ip[12 + i] = lease_ip[i]; ip[16 + i] = dip[i]; }
+    put16(ip + 10, cksum(ip, 20));
+
+    uint8_t *udp = ip + 20;
+    put16(udp + 0, usocks[sock].port);
+    put16(udp + 2, dst_port);
+    put16(udp + 4, (uint16_t)udp_len);
+    put16(udp + 6, 0);
+    memcpy(udp + 8, data, len);
+    uint16_t uck = udp_cksum(ip, udp, udp_len);
+    put16(udp + 6, uck ? uck : 0xFFFF);
+
+    int sent = e1000_tx(f, 14 + ip_total);
+    if (sent < 0)
+        return WC_EAGAIN;
+    char ds[16];
+    net_ip_str(dip, ds);
+    serial_write("udp: sent ");
+    serial_write_dec(len);
+    serial_write(" bytes socket ");
+    serial_write_dec((uint64_t)sock);
+    serial_write(" port ");
+    serial_write_dec(usocks[sock].port);
+    serial_write(" -> ");
+    serial_write(ds);
+    serial_write(":");
+    serial_write_dec(dst_port);
+    serial_write("\n");
+    return (int)len;
+}
+
+/* Drain up to four received frames and route UDP datagrams to the socket bound
+ * to their destination port. Called only when no navigation or DNS lookup owns
+ * the network pump, so TCP traffic is never stolen from tcp_visit(). */
+static void udp_poll(void)
+{
+    uint8_t f[1600];
+    for (int drained = 0; drained < 4; drained++) {
+        int n = e1000_rx(f, (int)sizeof f);
+        if (n <= 0)
+            break;
+        if (n < 14 + 20 + 8)
+            continue;
+        if (f[12] != 0x08 || f[13] != 0x00)
+            continue;
+        const uint8_t *ip = f + 14;
+        if ((ip[0] >> 4) != 4)
+            continue;
+        int ihl = (ip[0] & 0x0F) * 4;
+        if (ihl < 20 || n < 14 + ihl + 8)
+            continue;
+        if (ip[9] != 17)
+            continue;
+        int total = (int)(((uint16_t)ip[2] << 8) | ip[3]);
+        if (total < ihl + 8 || 14 + total > n)
+            continue;
+        const uint8_t *udp = ip + ihl;
+        int ulen = (int)(((uint16_t)udp[4] << 8) | udp[5]);
+        if (ulen < 8 || ihl + ulen > total)
+            continue;
+        uint16_t sport = (uint16_t)((udp[0] << 8) | udp[1]);
+        uint16_t dport = (uint16_t)((udp[2] << 8) | udp[3]);
+        int plen = ulen - 8;
+        if (plen > UDP_DGRAM_MAX)
+            plen = UDP_DGRAM_MAX;
+        int match = -1;
+        for (int i = 0; i < NET_UDP_SOCKS; i++)
+            if (usocks[i].used && usocks[i].port == dport) { match = i; break; }
+        if (match < 0)
+            continue;                 /* not ours: DHCP/DNS/other traffic */
+        struct udp_sock *u = &usocks[match];
+        uint32_t sip = ((uint32_t)ip[12] << 24) | ((uint32_t)ip[13] << 16) |
+                       ((uint32_t)ip[14] << 8) | ip[15];
+        unsigned idx;
+        if (u->rx_count >= UDP_RXQ) {
+            idx = u->rx_head;
+            u->rx_head = (u->rx_head + 1) % UDP_RXQ;
+        } else {
+            idx = (u->rx_head + u->rx_count) % UDP_RXQ;
+            u->rx_count++;
+        }
+        struct udp_dgram *d = &u->rx[idx];
+        d->src_ip = sip;
+        d->src_port = sport;
+        d->len = (uint16_t)plen;
+        if (plen > 0)
+            memcpy(d->data, udp + 8, (size_t)plen);
+        char ss[16];
+        uint8_t sb[4]; udp_ip_bytes(sip, sb); net_ip_str(sb, ss);
+        serial_write("udp: rx socket ");
+        serial_write_dec((uint64_t)match);
+        serial_write(" port ");
+        serial_write_dec(dport);
+        serial_write(" from ");
+        serial_write(ss);
+        serial_write(":");
+        serial_write_dec(sport);
+        serial_write(" ");
+        serial_write_dec((uint64_t)plen);
+        serial_write(" bytes\n");
+    }
+}
+
+int net_udp_recv(int sock, int pid, uint8_t *out, uint32_t cap,
+                 uint32_t *src_ip, uint16_t *src_port)
+{
+    if (sock < 0 || sock >= NET_UDP_SOCKS || !usocks[sock].used)
+        return WC_EBADF;
+    if (usocks[sock].pid != pid)
+        return WC_EPERM;
+    if (out == 0 || cap == 0)
+        return WC_EINVAL;
+    struct udp_sock *u = &usocks[sock];
+    if (u->rx_count == 0)
+        return WC_EAGAIN;
+    struct udp_dgram *d = &u->rx[u->rx_head];
+    uint32_t n = d->len < cap ? d->len : cap;
+    if (n > 0)
+        memcpy(out, d->data, n);
+    if (src_ip) *src_ip = d->src_ip;
+    if (src_port) *src_port = d->src_port;
+    u->rx_head = (u->rx_head + 1) % UDP_RXQ;
+    u->rx_count--;
+    return (int)n;
+}
+
 void net_init(void)
 {
     if (e1000_present() != 0) {
@@ -429,6 +694,8 @@ void net_init(void)
         state = NET_OFF;
         return;
     }
+    memset(usocks, 0, sizeof usocks);
+    udp_ephemeral = 49152;
     e1000_mac(our_mac);
     state = NET_ARP;
     tries = 0;
@@ -812,6 +1079,14 @@ void net_visit(void)
             state = NET_HTTP;
         }
         req_post_len = 0;
+        return;
+    }
+
+    /* The lease is bound and no navigation or DNS query owns the pump: this is
+     * where bound UDP sockets receive their datagrams. */
+    if (state == NET_DONE) {
+        if (!req_busy && !req_pending && !dns_busy())
+            udp_poll();
         return;
     }
 

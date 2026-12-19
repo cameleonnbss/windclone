@@ -72,6 +72,8 @@ static int map_stack(void)
                 return -1;
             }
         }
+        /* Never let a recycled stack frame leak a previous program's bytes. */
+        memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
         paging_map_page(va, phys, PTE_WRITE | PTE_USER);
     }
     return 0;

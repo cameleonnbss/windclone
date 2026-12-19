@@ -43,12 +43,10 @@ jobs:
       # boot under OVMF, the two-stage MBR, and the window manager driven by
       # real PS/2 clicks injected through the QEMU monitor.
       - name: Boot + window-manager smoke tests
-        if: false
-        timeout-minutes: 6
-        continue-on-error: true
+        timeout-minutes: 15
         run: |
           set -o pipefail
-          timeout 300 ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log || true
+          timeout 720 ./tools/local-test.sh --ci-core 2>&1 | tee /tmp/windclone-smoke.log
 
       - name: Report smoke test failure
         if: failure()

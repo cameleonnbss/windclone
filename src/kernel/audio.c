@@ -1,4 +1,13 @@
-/* WindClone — Sound Blaster 16 playback. See audio.h. */
+/* WindClone — Sound Blaster 16 playback. See audio.h.
+ *
+ * One permanent low-16MiB DMA frame and one queued PCM track: begin_track()
+ * programs the DSP rate and starts the first 4 KiB single-cycle block;
+ * audio_pump() (idle loop) feeds the following blocks as their playback time
+ * elapses. A syscall only copies samples into the queue and returns, so user
+ * programs keep running while the card plays.
+ *
+ * SPDX-License-Identifier: MIT
+ */
 #include <stdint.h>
 #include <stddef.h>
 
@@ -14,7 +23,7 @@
 #define SB_MIXER_DATA  (SB_BASE + 0x05)
 #define SB_DSP_RESET   (SB_BASE + 0x06)
 #define SB_DSP_READ    (SB_BASE + 0x0A)
-#define SB_DSP_WRITE   (SB_BASE + 0x0C)   /* write status (read) / data (write) */
+#define SB_DSP_WRITE   (SB_BASE + 0x0C)
 #define SB_DSP_WSTATUS (SB_BASE + 0x0C)
 #define SB_DSP_RSTATUS (SB_BASE + 0x0E)
 
@@ -25,20 +34,25 @@
 #define DMA_CH1_COUNT  0x03
 #define DMA_CH1_PAGE   0x83
 
-/* 16-bit DMA channel 5 (SB16 high channel) */
-#define DMA_CH5_ADDR   0xC4
-#define DMA_CH5_COUNT  0xC6
-#define DMA_CH5_PAGE   0x8B
-#define DMA_MASK16     0xD4
-#define DMA_CLEAR_FF16 0xD8
-#define DMA_MODE16     0xD6
-
-#define SAMPLE_RATE    22050u
+#define BEEP_RATE      22050u
 #define CHUNK_BYTES    4096u
-#define SB_VOLUME_MASK 0xFFFF
 
 static int present;
 static unsigned version_major, version_minor;
+
+/* One permanent low-16MiB DMA frame and the queued PCM track. The 8237 page
+ * register can only address the first 16 MiB, so this frame must live there. */
+static uint64_t dma_phys;
+static uint8_t *dma_buf;
+static uint8_t  pcm[AUDIO_PCM_MAX];
+static int      pcm_active;
+static uint32_t pcm_rate;
+static uint32_t pcm_total;
+static uint32_t pcm_pos;          /* bytes handed to the DSP so far */
+static uint64_t pcm_chunk_end;    /* tick at which the current block ends */
+static int      volume_pct = 54;
+static int      mixer_applied = -1;
+static int      ui_sounds = 1;
 
 static void short_delay(void)
 {
@@ -83,9 +97,6 @@ static int dsp_reset(void)
     outb(SB_DSP_RESET, 1);
     short_delay();
     outb(SB_DSP_RESET, 0);
-    /* The DSP answers a reset with one 0xAA byte; the read status bit says
-     * when it has landed. A missing card leaves the bus at 0xFF and never
-     * sets it (or returns a different byte), which is the honest "absent". */
     for (int i = 0; i < 200000; i++) {
         if (inb(SB_DSP_RSTATUS) & 0x80) {
             uint8_t v = inb(SB_DSP_READ);
@@ -97,15 +108,41 @@ static int dsp_reset(void)
     return -1;
 }
 
+static int ensure_dma(void)
+{
+    if (dma_buf != 0)
+        return 0;
+    dma_phys = pmm_alloc_frame_below(0x1000000ULL);
+    if (dma_phys == 0)
+        return -1;
+    dma_buf = (uint8_t *)(uintptr_t)pmm_phys_to_virt(dma_phys);
+    return 0;
+}
+
+static void put_hex2(char *out, uint8_t v)
+{
+    static const char h[] = "0123456789abcdef";
+    out[0] = h[v >> 4];
+    out[1] = h[v & 0x0F];
+    out[2] = '\0';
+}
+
+static void apply_mixer_volume(void)
+{
+    uint8_t att = (uint8_t)((volume_pct * 255) / 100);
+    mixer_write(0x22, att);
+    mixer_write(0x04, att);
+    mixer_applied = volume_pct;
+}
+
 int audio_init(void)
 {
     present = 0;
+    mixer_applied = -1;
     if (dsp_reset() != 0) {
         serial_write("audio: no Sound Blaster 16 at 0x220 - sound disabled\n");
         return -1;
     }
-    /* Ask the DSP its version. Some clones ignore 0xE1, so a timeout is not
-     * fatal; the reset signature was already the presence proof. */
     version_major = version_minor = 0;
     if (dsp_write(0xE1) == 0) {
         uint8_t a = 0, b = 0;
@@ -114,34 +151,30 @@ int audio_init(void)
             version_minor = b;
         }
     }
-    /* Master and voice volumes: 0xFF is the loudest setting (0 attenuation). */
-    mixer_write(0x22, 0xFF);
-    mixer_write(0x04, 0xFF);
+    /* Open the mixer, then apply the level Settings already loaded. 0xFF is
+     * the loudest (0 attenuation); audio_set_volume() maps 0..100 onto it. */
     mixer_write(0x0E, 0x00);
     present = 1;
+    apply_mixer_volume();
+    char hx[3];
     serial_write("audio: SB16 DSP ready at 0x220, version ");
     serial_write_dec(version_major);
     serial_write(".");
     serial_write_dec(version_minor);
-    serial_write(", mixer 0x22=0xFF 0x04=0xFF\n");
-    klog("audio: SB16 DSP %u.%u ready at 0x220 - 8-bit mono %u Hz",
-         version_major, version_minor, SAMPLE_RATE);
+    serial_write(", mixer 0x22=0x");
+    put_hex2(hx, (uint8_t)((volume_pct * 255) / 100));
+    serial_write(hx);
+    serial_write(" 0x04=0x");
+    serial_write(hx);
+    serial_write("\n");
+    klog("audio: SB16 DSP %u.%u ready at 0x220 - 8-bit mono up to %u Hz, volume %d%%",
+         version_major, version_minor, (unsigned)AUDIO_RATE_MAX, volume_pct);
     return 0;
 }
 
 int audio_present(void)
 {
     return present;
-}
-
-void audio_set_volume(int pct)
-{
-    if (!present) return;
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    uint8_t v = (uint8_t)((pct * 255) / 100);
-    mixer_write(0x22, v);
-    mixer_write(0x04, v);
 }
 
 /* Program 8237 channel 1 for one 8-bit single-cycle playback block in the
@@ -151,15 +184,15 @@ static int start_chunk(uint64_t phys, uint32_t n)
     if (phys + n > 0x1000000ULL || n == 0 || n > CHUNK_BYTES)
         return -1;
     uint32_t count = n - 1;
-    outb(DMA_MASK, 0x05);               /* mask channel 1 while programming */
-    outb(DMA_CLEAR_FF, 0x00);           /* reset low/high flip-flop         */
-    outb(DMA_MODE, 0x49);               /* ch1, single, memory -> device    */
+    outb(DMA_MASK, 0x05);
+    outb(DMA_CLEAR_FF, 0x00);
+    outb(DMA_MODE, 0x49);
     outb(DMA_CH1_ADDR, (uint8_t)(phys & 0xFF));
     outb(DMA_CH1_ADDR, (uint8_t)((phys >> 8) & 0xFF));
     outb(DMA_CH1_PAGE, (uint8_t)((phys >> 16) & 0xFF));
     outb(DMA_CH1_COUNT, (uint8_t)(count & 0xFF));
     outb(DMA_CH1_COUNT, (uint8_t)((count >> 8) & 0xFF));
-    outb(DMA_MASK, 0x01);               /* unmask channel 1                 */
+    outb(DMA_MASK, 0x01);
 
     __asm__ volatile("wbinvd" ::: "memory");
     if (dsp_write(0x14) != 0 ||         /* single-cycle 8-bit DMA playback  */
@@ -171,32 +204,22 @@ static int start_chunk(uint64_t phys, uint32_t n)
     return 0;
 }
 
-/* Program 8237 channel 5 for one 16-bit single-cycle playback block. */
-static int start_chunk16(uint64_t phys, uint32_t nwords)
+static int program_rate(uint32_t rate)
 {
-    if (phys + nwords * 2 > 0x1000000ULL || nwords == 0 || nwords > CHUNK_BYTES / 2)
+    if (dsp_write(0xD1) != 0)           /* speaker on */
         return -1;
-    /* 16-bit DMA requires word-aligned address and even count */
-    if (phys & 1) return -1;
-    uint32_t count = nwords - 1;
-    outb(DMA_MASK16, 0x05);             /* mask channel 5 while programming */
-    outb(DMA_CLEAR_FF16, 0x00);         /* reset low/high flip-flop         */
-    outb(DMA_MODE16, 0x49);             /* ch5, single, memory -> device    */
-    outb(DMA_CH5_ADDR, (uint8_t)((phys >> 1) & 0xFF));
-    outb(DMA_CH5_ADDR, (uint8_t)(((phys >> 1) >> 8) & 0xFF));
-    outb(DMA_CH5_PAGE, (uint8_t)((phys >> 16) & 0xFF));
-    outb(DMA_CH5_COUNT, (uint8_t)(count & 0xFF));
-    outb(DMA_CH5_COUNT, (uint8_t)((count >> 8) & 0xFF));
-    outb(DMA_MASK16, 0x01);             /* unmask channel 5                 */
-
-    __asm__ volatile("wbinvd" ::: "memory");
-    if (dsp_write(0x91) != 0 ||         /* 16-bit single-cycle DMA playback */
-        dsp_write((uint8_t)(count & 0xFF)) != 0 ||
-        dsp_write((uint8_t)((count >> 8) & 0xFF)) != 0) {
-        outb(DMA_MASK16, 0x05);
+    if (dsp_write(0x41) != 0 ||         /* set output sample rate */
+        dsp_write((uint8_t)(rate >> 8)) != 0 ||
+        dsp_write((uint8_t)(rate & 0xFF)) != 0)
         return -1;
-    }
     return 0;
+}
+
+static void halt_engine(void)
+{
+    outb(DMA_MASK, 0x05);
+    dsp_write(0xD3);                    /* speaker off */
+    pcm_active = 0;
 }
 
 static void wait_ms(unsigned ms)
@@ -209,15 +232,263 @@ static void wait_ms(unsigned ms)
         __asm__ volatile("pause");
 }
 
-static uint64_t async_phys;
+/* Hand the next chunk of the queued track to the card. Sets the tick at which
+ * the single-cycle transfer should have finished. */
+static int next_chunk(void)
+{
+    uint32_t n = pcm_total - pcm_pos;
+    if (n > CHUNK_BYTES)
+        n = CHUNK_BYTES;
+    if (n == 0)
+        return -1;
+    for (uint32_t i = 0; i < n; i++)
+        dma_buf[i] = pcm[pcm_pos + i];
+    if (start_chunk(dma_phys, n) != 0)
+        return -1;
+    uint64_t ticks = ((uint64_t)n * 100ULL + pcm_rate - 1) / pcm_rate;
+    if (ticks < 1)
+        ticks = 1;
+    pcm_chunk_end = timer_ticks() + ticks;
+    pcm_pos += n;
+    return 0;
+}
 
-/* Async PCM16 playback state */
-static const int16_t *pcm16_async_samples;
-static unsigned pcm16_async_len;
-static unsigned pcm16_async_rate;
-static unsigned pcm16_async_pos;
-static unsigned pcm16_async_chunk_start_tick;
-static int pcm16_async_playing;
+static int begin_track(uint32_t total, uint32_t rate)
+{
+    if (!present || total == 0 || rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX)
+        return -1;
+    if (ensure_dma() != 0)
+        return -1;
+    halt_engine();
+    if (program_rate(rate) != 0)
+        return -1;
+    pcm_active = 1;
+    pcm_rate = rate;
+    pcm_total = total;
+    pcm_pos = 0;
+    if (next_chunk() != 0) {
+        halt_engine();
+        return -1;
+    }
+    return 0;
+}
+
+static int pcm_args_ok(uint32_t len, uint32_t rate)
+{
+    return present && len > 0 && len <= AUDIO_PCM_MAX &&
+           rate >= AUDIO_RATE_MIN && rate <= AUDIO_RATE_MAX;
+}
+
+int audio_queue_pcm(const uint8_t *src, uint32_t len, uint32_t rate)
+{
+    if (src == 0 || !pcm_args_ok(len, rate))
+        return -1;
+    for (uint32_t i = 0; i < len; i++)
+        pcm[i] = src[i];
+    if (begin_track(len, rate) != 0)
+        return -1;
+    serial_write("audio: pcm start ");
+    serial_write_dec(len);
+    serial_write(" bytes at ");
+    serial_write_dec(rate);
+    serial_write(" Hz through SB16 DMA\n");
+    klog("audio: pcm start %u bytes %u Hz (8-bit mono, async)", len, rate);
+    return 0;
+}
+
+int audio_queue_pcm16(const int16_t *src, uint32_t len, uint32_t rate)
+{
+    if (src == 0 || !present || len == 0 || len > AUDIO_PCM_MAX)
+        return -1;
+    uint32_t step = 1;
+    while (rate / step > AUDIO_RATE_MAX && step < 8)
+        step++;
+    rate /= step;
+    if (rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX)
+        return -1;
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < len; i += step) {
+        int s = ((int)src[i] >> 8) + 128;
+        if (s < 0) s = 0;
+        if (s > 255) s = 255;
+        pcm[out++] = (uint8_t)s;
+    }
+    if (out == 0 || begin_track(out, rate) != 0)
+        return -1;
+    serial_write("audio: pcm start ");
+    serial_write_dec(out);
+    serial_write(" 16-bit samples at ");
+    serial_write_dec(rate);
+    serial_write(" Hz through SB16 DMA (async)\n");
+    klog("audio: pcm16 start %u samples %u Hz -> 8-bit mono (async)", out, rate);
+    return 0;
+}
+
+int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate)
+{
+    if (samples == 0 || len == 0 || len > AUDIO_PCM_MAX ||
+        rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX)
+        return -1;
+    if (!present)
+        return -1;
+    return audio_queue_pcm(samples, len, rate) == 0 ? (int)len : -1;
+}
+
+int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate)
+{
+    if (samples == 0 || len == 0 || len > AUDIO_PCM_MAX ||
+        rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX)
+        return -1;
+    if (!present)
+        return -1;
+    if (audio_queue_pcm16(samples, len, rate) != 0)
+        return -1;
+    serial_write("audio: pcm16 ");
+    serial_write_dec(len);
+    serial_write(" samples @ ");
+    serial_write_dec(rate);
+    serial_write(" Hz through SB16 DMA (async)\n");
+    klog("audio: pcm16 %u samples @ %u Hz queued (async, 8-bit mono)", len, rate);
+    return (int)len;
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint16_t le16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
+
+int audio_queue_wav(const uint8_t *wav, uint32_t len)
+{
+    if (!present || wav == 0 || len < 12 || len > AUDIO_WAV_MAX)
+        return -1;
+    if (wav[0] != 'R' || wav[1] != 'I' || wav[2] != 'F' || wav[3] != 'F' ||
+        wav[8] != 'W' || wav[9] != 'A' || wav[10] != 'V' || wav[11] != 'E')
+        return -1;
+
+    int have_fmt = 0, have_data = 0;
+    uint16_t format = 0, channels = 0, bits = 0;
+    uint32_t rate = 0, data_off = 0, data_len = 0;
+    uint32_t off = 12;
+    while (off + 8 <= len) {
+        const uint8_t *id = wav + off;
+        uint32_t sz = le32(wav + off + 4);
+        uint32_t body = off + 8;
+        if (sz > len - body)
+            sz = len - body;
+        if (id[0] == 'f' && id[1] == 'm' && id[2] == 't' && id[3] == ' ') {
+            if (sz >= 16) {
+                format = le16(wav + body);
+                channels = le16(wav + body + 2);
+                rate = le32(wav + body + 4);
+                bits = le16(wav + body + 14);
+                have_fmt = 1;
+            }
+        } else if (id[0] == 'd' && id[1] == 'a' && id[2] == 't' && id[3] == 'a') {
+            if (!have_data) {
+                data_off = body;
+                data_len = sz;
+                have_data = 1;
+            }
+        }
+        uint32_t step = sz + (sz & 1u);
+        if (step < sz || off + 8 + step < off)
+            break;
+        off += 8 + step;
+    }
+    if (!have_fmt || !have_data)
+        return -1;
+    if (format != 1 || (channels != 1 && channels != 2) ||
+        (bits != 8 && bits != 16) ||
+        rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX || data_len == 0)
+        return -1;
+
+    uint32_t frame = (uint32_t)channels * (bits / 8u);
+    uint32_t frames = data_len / frame;
+    if (frames == 0)
+        return -1;
+    uint32_t out = 0;
+    for (uint32_t f = 0; f < frames && out < AUDIO_PCM_MAX; f++) {
+        const uint8_t *p = wav + data_off + f * frame;
+        int s;
+        if (bits == 16) {
+            int l = (int16_t)le16(p);
+            if (channels == 2) {
+                int r = (int16_t)le16(p + 2);
+                l = (l + r) / 2;
+            }
+            s = (l >> 8) + 128;
+        } else {
+            int l = p[0];
+            if (channels == 2)
+                l = (l + p[1]) / 2;
+            s = l;
+        }
+        if (s < 0) s = 0;
+        if (s > 255) s = 255;
+        pcm[out++] = (uint8_t)s;
+    }
+    if (out == 0)
+        return -1;
+    if (begin_track(out, rate) != 0)
+        return -1;
+    serial_write("audio: wav ");
+    serial_write_dec(len);
+    serial_write(" bytes, ");
+    serial_write_dec(rate);
+    serial_write(" Hz, ");
+    serial_write_dec(channels);
+    serial_write(" ch, ");
+    serial_write_dec(bits);
+    serial_write("-bit -> ");
+    serial_write_dec(out);
+    serial_write(" PCM samples queued\n");
+    klog("audio: wav %u bytes %u Hz %u ch %u-bit -> %u samples",
+         len, rate, (unsigned)channels, (unsigned)bits, out);
+    return 0;
+}
+
+void audio_pump(void)
+{
+    if (!pcm_active)
+        return;
+    if (timer_ticks() < pcm_chunk_end)
+        return;
+    if (pcm_pos < pcm_total) {
+        if (next_chunk() != 0) {
+            halt_engine();
+            serial_write("audio: pcm stopped on DMA error\n");
+        }
+        return;
+    }
+    uint32_t total = pcm_total, rate = pcm_rate;
+    halt_engine();
+    serial_write("audio: pcm done ");
+    serial_write_dec(total);
+    serial_write(" samples at ");
+    serial_write_dec(rate);
+    serial_write(" Hz\n");
+    klog("audio: pcm done %u samples %u Hz", total, rate);
+}
+
+int audio_stop(void)
+{
+    if (!pcm_active)
+        return 0;
+    uint32_t pos = pcm_pos, total = pcm_total;
+    halt_engine();
+    serial_write("audio: pcm stopped at ");
+    serial_write_dec(pos);
+    serial_write("/");
+    serial_write_dec(total);
+    serial_write(" samples\n");
+    return 0;
+}
 
 int audio_tone(unsigned hz, unsigned ms)
 {
@@ -226,40 +497,17 @@ int audio_tone(unsigned hz, unsigned ms)
     if (hz < 40) hz = 40;
     if (hz > 8000) hz = 8000;
     if (ms < 20) ms = 20;
-    if (ms > 185) ms = 185;            /* one 4 KiB DMA block ~185 ms */
-    if (async_phys != 0) {
-        outb(DMA_MASK, 0x05);
-        pmm_free_frame(async_phys);
-        async_phys = 0;
-    }
-    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
-    if (phys == 0) return -1;
-    uint8_t *buf = (uint8_t *)pmm_phys_to_virt(phys);
-    for (uint32_t i = 0; i < CHUNK_BYTES; i++) buf[i] = 0x80;
-    if (dsp_write(0xD1) != 0) { pmm_free_frame(phys); return -1; }
-    if (dsp_write(0x41) != 0 ||
-        dsp_write((uint8_t)(SAMPLE_RATE >> 8)) != 0 ||
-        dsp_write((uint8_t)(SAMPLE_RATE & 0xFF)) != 0) {
-        pmm_free_frame(phys);
-        return -1;
-    }
-    uint32_t total = (uint32_t)(((uint64_t)SAMPLE_RATE * ms) / 1000ULL);
+    if (ms > 3000) ms = 3000;
+    const uint32_t rate = BEEP_RATE;
+    uint32_t total = (uint32_t)(((uint64_t)rate * ms) / 1000ULL);
     if (total == 0) total = 1;
-    if (total > CHUNK_BYTES) total = CHUNK_BYTES;
-    uint32_t period = SAMPLE_RATE / hz;
+    if (total > AUDIO_PCM_MAX) total = AUDIO_PCM_MAX;
+    uint32_t period = rate / hz;
     if (period < 2) period = 2;
-    uint32_t phase = 0;
-    for (uint32_t i = 0; i < total; i++) {
-        buf[i] = (phase < period / 2) ? 0xD0 : 0x30;
-        phase++;
-        if (phase >= period) phase = 0;
-    }
-    if (start_chunk(phys, total) != 0) {
-        outb(DMA_MASK, 0x05);
-        pmm_free_frame(phys);
+    for (uint32_t i = 0; i < total; i++)
+        pcm[i] = ((i % period) < period / 2) ? 0xD0 : 0x30;
+    if (begin_track(total, rate) != 0)
         return -1;
-    }
-    async_phys = phys;
     serial_write("audio: tone ");
     serial_write_dec(hz);
     serial_write(" Hz ");
@@ -267,7 +515,64 @@ int audio_tone(unsigned hz, unsigned ms)
     serial_write(" ms - ");
     serial_write_dec(total);
     serial_write(" samples through SB16 DMA (async)\n");
-    klog("audio: tone %u Hz %u ms started, %u samples async SB16 DMA", hz, ms, (unsigned)total);
+    klog("audio: tone %u Hz %u ms started, %u samples async SB16 DMA",
+         hz, ms, (unsigned)total);
+    return 0;
+}
+
+int audio_queue_beep(unsigned hz, unsigned ms)
+{
+    if (!present)
+        return -1;
+    if (hz < 40) hz = 40;
+    if (hz > 8000) hz = 8000;
+    if (ms < 10) ms = 10;
+    if (ms > 3000) ms = 3000;
+    const uint32_t rate = 11025;
+    uint32_t total = (rate * ms) / 1000u;
+    if (total < 1) total = 1;
+    if (total > AUDIO_PCM_MAX) total = AUDIO_PCM_MAX;
+    uint32_t period = rate / hz;
+    if (period < 2) period = 2;
+    for (uint32_t i = 0; i < total; i++)
+        pcm[i] = ((i % period) < period / 2) ? 0xD0 : 0x30;
+    if (begin_track(total, rate) != 0)
+        return -1;
+    serial_write("audio: beep queued ");
+    serial_write_dec(hz);
+    serial_write(" Hz ");
+    serial_write_dec(ms);
+    serial_write(" ms (");
+    serial_write_dec(total);
+    serial_write(" samples)\n");
+    return 0;
+}
+
+int audio_startup_chime(void)
+{
+    if (!present)
+        return -1;
+    static const unsigned notes[3] = { 523, 659, 784 };
+    static const unsigned durs[3]  = { 70, 70, 130 };
+    const uint32_t rate = 11025;
+    uint32_t at = 0;
+    for (int k = 0; k < 3; k++) {
+        uint32_t n = (rate * durs[k]) / 1000u;
+        uint32_t period = rate / notes[k];
+        for (uint32_t i = 0; i < n && at < AUDIO_PCM_MAX; i++) {
+            uint32_t amp = 0x40;
+            if (i < 120) amp = 0x40 * i / 120;
+            if (i + 180 > n) amp = 0x40 * (n > i ? n - i : 0) / 180;
+            uint8_t hi = (uint8_t)(0x80 + (int)amp);
+            uint8_t lo = (uint8_t)(0x80 - (int)amp);
+            pcm[at++] = ((i % period) < period / 2) ? hi : lo;
+        }
+    }
+    if (at == 0 || begin_track(at, rate) != 0)
+        return -1;
+    serial_write("audio: startup chime 3 notes, ");
+    serial_write_dec(at);
+    serial_write(" samples at 11025 Hz queued\n");
     return 0;
 }
 
@@ -284,61 +589,20 @@ int audio_beep(unsigned hz, unsigned ms)
     if (ms > 3000)
         ms = 3000;
 
-    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
-    if (phys == 0) {
+    if (ensure_dma() != 0) {
         serial_write("audio: no low DMA frame under 16 MiB\n");
         return -1;
     }
-    uint8_t *buf = (uint8_t *)pmm_phys_to_virt(phys);
-    for (uint32_t i = 0; i < CHUNK_BYTES; i++)
-        buf[i] = 0x80;
-
-    if (dsp_write(0xD1) != 0) {         /* speaker on */
-        pmm_free_frame(phys);
+    halt_engine();
+    if (program_rate(BEEP_RATE) != 0)
         return -1;
-    }
-    if (dsp_write(0x41) != 0 ||         /* set output sample rate */
-        dsp_write((uint8_t)(SAMPLE_RATE >> 8)) != 0 ||
-        dsp_write((uint8_t)(SAMPLE_RATE & 0xFF)) != 0) {
-        pmm_free_frame(phys);
-        return -1;
-    }
 
-    uint32_t total = (uint32_t)(((uint64_t)SAMPLE_RATE * ms) / 1000ULL);
+    uint32_t total = (uint32_t)(((uint64_t)BEEP_RATE * ms) / 1000ULL);
     if (total == 0)
         total = 1;
-    uint32_t period = SAMPLE_RATE / hz;
+    uint32_t period = BEEP_RATE / hz;
     if (period < 2)
         period = 2;
-
-    uint32_t sent = 0;
-    uint32_t phase = 0;
-    while (sent < total) {
-        uint32_t n = total - sent;
-        if (n > CHUNK_BYTES)
-            n = CHUNK_BYTES;
-        for (uint32_t i = 0; i < n; i++) {
-            uint8_t s = (phase < period / 2) ? 0xD0 : 0x30;
-            buf[i] = s;
-            phase++;
-            if (phase >= period)
-                phase = 0;
-        }
-        if (start_chunk(phys, n) != 0) {
-            outb(DMA_MASK, 0x05);
-            pmm_free_frame(phys);
-            return -1;
-        }
-        /* Single-cycle DMA stops at terminal count. The PIT is 100 Hz, so wait
-         * the block's playing time plus a small margin before reusing the
-         * same frame for the next block. */
-        unsigned block_ms = (unsigned)(((uint64_t)n * 1000ULL) / SAMPLE_RATE);
-        wait_ms(block_ms + 35);
-        sent += n;
-    }
-    outb(DMA_MASK, 0x05);
-    dsp_write(0xD3);                    /* speaker off */
-    pmm_free_frame(phys);
 
     serial_write("audio: beep ");
     serial_write_dec(hz);
@@ -347,205 +611,113 @@ int audio_beep(unsigned hz, unsigned ms)
     serial_write(" ms - ");
     serial_write_dec(total);
     serial_write(" samples through SB16 DMA\n");
+
+    uint32_t sent = 0;
+    uint32_t phase = 0;
+    while (sent < total) {
+        uint32_t n = total - sent;
+        if (n > CHUNK_BYTES)
+            n = CHUNK_BYTES;
+        for (uint32_t i = 0; i < n; i++) {
+            dma_buf[i] = (phase < period / 2) ? 0xD0 : 0x30;
+            phase++;
+            if (phase >= period)
+                phase = 0;
+        }
+        if (start_chunk(dma_phys, n) != 0) {
+            halt_engine();
+            return -1;
+        }
+        unsigned block_ms = (unsigned)(((uint64_t)n * 1000ULL) / BEEP_RATE);
+        wait_ms(block_ms + 35);
+        sent += n;
+    }
+    halt_engine();
+
     klog("audio: beep %u Hz %u ms done, %u samples (SB16 8-bit mono %u Hz)",
-         hz, ms, (unsigned)total, SAMPLE_RATE);
+         hz, ms, (unsigned)total, (unsigned)BEEP_RATE);
     return 0;
 }
 
-int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate)
+void audio_set_volume(int percent)
 {
-    if (!present || samples == 0 || len == 0)
-        return -1;
-    if (rate < 4000) rate = 4000;
-    if (rate > 44100) rate = 44100;
-    if (async_phys != 0) {
-        /* A queued async tone owns the DMA channel; wait for it to finish. */
-        wait_ms(220);
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    int changed = (percent != volume_pct);
+    volume_pct = percent;
+    if (!present)
+        return;                         /* applied when audio_init() opens the card */
+    if (!changed && mixer_applied == volume_pct)
+        return;
+    apply_mixer_volume();
+    if (changed) {
+        serial_write("audio: mixer volume ");
+        serial_write_dec((unsigned)volume_pct);
+        serial_write("%\n");
+        klog("audio: volume %d%% (mixer 0x22=0x%02x 0x04=0x%02x)",
+             volume_pct, (unsigned)((volume_pct * 255) / 100),
+             (unsigned)((volume_pct * 255) / 100));
     }
-    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
-    if (phys == 0)
-        return -1;
-    uint8_t *buf = (uint8_t *)pmm_phys_to_virt(phys);
-    if (dsp_write(0xD1) != 0) {
-        pmm_free_frame(phys);
-        return -1;
-    }
-    if (dsp_write(0x41) != 0 ||
-        dsp_write((uint8_t)(rate >> 8)) != 0 ||
-        dsp_write((uint8_t)(rate & 0xFF)) != 0) {
-        pmm_free_frame(phys);
-        return -1;
-    }
-    unsigned sent = 0;
-    while (sent < len) {
-        unsigned n = len - sent;
-        if (n > CHUNK_BYTES)
-            n = CHUNK_BYTES;
-        for (unsigned i = 0; i < n; i++)
-            buf[i] = samples[sent + i];
-        if (start_chunk(phys, n) != 0) {
-            outb(DMA_MASK, 0x05);
-            pmm_free_frame(phys);
-            return -1;
-        }
-        unsigned block_ms = (unsigned)(((uint64_t)n * 1000ULL) / rate);
-        wait_ms(block_ms + 25);
-        sent += n;
-    }
-    outb(DMA_MASK, 0x05);
-    dsp_write(0xD3);
-    pmm_free_frame(phys);
-    serial_write("audio: pcm ");
-    serial_write_dec(len);
-    serial_write(" samples @ ");
-    serial_write_dec(rate);
-    serial_write(" Hz through SB16 DMA\n");
-    klog("audio: pcm %u samples @ %u Hz done (SB16 8-bit mono)", len, rate);
-    return (int)len;
 }
 
-int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate)
+int audio_volume(void)
 {
-    if (!present || samples == 0 || len == 0)
-        return -1;
-    if (rate < 4000) rate = 4000;
-    if (rate > 44100) rate = 44100;
-    if (async_phys != 0) {
-        outb(DMA_MASK, 0x05);
-        pmm_free_frame(async_phys);
-        async_phys = 0;
-    }
-    /* 16-bit DMA needs a frame in the low 16 MiB, word-aligned */
-    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
-    if (phys == 0) return -1;
-    if (phys & 1) { phys += 2; }  /* align (waste 2 bytes, fine) */
-    int16_t *buf = (int16_t *)pmm_phys_to_virt(phys);
-    /* Set 16-bit sample rate */
-    if (dsp_write(0xD1) != 0) { pmm_free_frame(phys); return -1; }
-    if (dsp_write(0x42) != 0 ||         /* set 16-bit output sample rate */
-        dsp_write((uint8_t)(rate >> 8)) != 0 ||
-        dsp_write((uint8_t)(rate & 0xFF)) != 0) {
-        pmm_free_frame(phys);
-        return -1;
-    }
-    unsigned sent = 0;
-    while (sent < len) {
-        unsigned n = len - sent;
-        if (n > CHUNK_BYTES / 2) n = CHUNK_BYTES / 2;
-        for (unsigned i = 0; i < n; i++)
-            buf[i] = samples[sent + i];
-        if (start_chunk16(phys, n) != 0) {
-            outb(DMA_MASK16, 0x05);
-            pmm_free_frame(phys);
-            return -1;
-        }
-        unsigned block_ms = (unsigned)(((uint64_t)n * 1000ULL) / rate);
-        wait_ms(block_ms + 25);
-        sent += n;
-    }
-    outb(DMA_MASK16, 0x05);
-    dsp_write(0xD3);                    /* speaker off */
-    pmm_free_frame(phys);
-    serial_write("audio: pcm16 ");
-    serial_write_dec(len);
-    serial_write(" samples @ ");
-    serial_write_dec(rate);
-    serial_write(" Hz through SB16 16-bit DMA\n");
-    klog("audio: pcm16 %u samples @ %u Hz done (SB16 16-bit stereo)", len, rate);
-    return (int)len;
+    return volume_pct;
 }
 
-/* Async (non-blocking) PCM16 playback.
- * Starts the first 4 KiB chunk via SB16 16-bit DMA and returns immediately.
- * Caller must call audio_pcm16_poll() periodically to advance chunks. */
+void audio_get_info(int *p_present, int *p_playing, int *p_rate, int *p_vol,
+                    uint64_t *p_total, uint64_t *p_pos)
+{
+    if (p_present) *p_present = present;
+    if (p_playing) *p_playing = pcm_active ? 1 : 0;
+    if (p_rate)    *p_rate = (int)(pcm_active ? pcm_rate : BEEP_RATE);
+    if (p_vol)     *p_vol = volume_pct;
+    if (p_total)   *p_total = pcm_active ? pcm_total : 0;
+    if (p_pos)     *p_pos = pcm_active ? pcm_pos : 0;
+}
+
+void audio_ui_beep(unsigned hz, unsigned ms)
+{
+    if (!present || !ui_sounds || volume_pct == 0 || pcm_active)
+        return;
+    (void)audio_queue_beep(hz, ms);
+}
+
+void audio_set_ui_enabled(int on)
+{
+    ui_sounds = on ? 1 : 0;
+}
+
+int audio_ui_enabled(void)
+{
+    return ui_sounds;
+}
+
+/* Async (non-blocking) PCM16 playback used by vidplay's AAC track. Samples
+ * are copied into the engine's queue and advanced by audio_pump() from the
+ * idle loop; rates above 22050 Hz (AAC is 44100) are decimated to fit the
+ * 8-bit mono queue. Returns 0 on success. */
 int audio_play_pcm16_async(const int16_t *samples, unsigned len, unsigned rate)
 {
     if (!present || samples == 0 || len == 0)
         return -1;
-    if (rate < 4000) rate = 4000;
+    if (rate < AUDIO_RATE_MIN) rate = AUDIO_RATE_MIN;
     if (rate > 44100) rate = 44100;
-    /* Stop any previous async playback */
-    if (pcm16_async_playing) {
-        outb(DMA_MASK16, 0x05);
-        if (async_phys != 0) { pmm_free_frame(async_phys); async_phys = 0; }
-        pcm16_async_playing = 0;
-    }
-    if (async_phys != 0) {
-        outb(DMA_MASK16, 0x05);
-        pmm_free_frame(async_phys);
-        async_phys = 0;
-    }
-    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
-    if (phys == 0) return -1;
-    if (phys & 1) { phys += 2; }
-    pcm16_async_samples = samples;
-    pcm16_async_len = len;
-    pcm16_async_rate = rate;
-    pcm16_async_pos = 0;
-    async_phys = phys;
-
-    /* Set 16-bit sample rate */
-    if (dsp_write(0xD1) != 0) { pmm_free_frame(phys); async_phys = 0; return -1; }
-    if (dsp_write(0x42) != 0 ||
-        dsp_write((uint8_t)(rate >> 8)) != 0 ||
-        dsp_write((uint8_t)(rate & 0xFF)) != 0) {
-        pmm_free_frame(phys); async_phys = 0; return -1;
-    }
-
-    /* Start first chunk */
-    int16_t *buf = (int16_t *)pmm_phys_to_virt(phys);
-    unsigned n = len;
-    if (n > CHUNK_BYTES / 2) n = CHUNK_BYTES / 2;
-    for (unsigned i = 0; i < n; i++)
-        buf[i] = samples[i];
-    if (start_chunk16(phys, n) != 0) {
-        outb(DMA_MASK16, 0x05);
-        pmm_free_frame(phys); async_phys = 0; return -1;
-    }
-    pcm16_async_pos = n;
-    pcm16_async_chunk_start_tick = (unsigned)timer_ticks();
-    pcm16_async_playing = 1;
+    if (len > AUDIO_PCM_MAX) len = AUDIO_PCM_MAX;
+    if (audio_queue_pcm16(samples, len, rate) != 0)
+        return -1;
+    serial_write("audio: pcm16 ");
+    serial_write_dec(len);
+    serial_write(" samples @ ");
+    serial_write_dec(rate);
+    serial_write(" Hz through SB16 DMA (async)\n");
     klog("audio: pcm16 async %u samples @ %u Hz started", len, rate);
     return 0;
 }
 
-/* Poll async PCM16 playback. Returns 1 if still playing, 0 if done. */
+/* Poll async playback. audio_pump() advances the DMA in the idle loop, so this
+ * only reports whether the queue is still playing (1) or done (0). */
 int audio_pcm16_poll(void)
 {
-    if (!pcm16_async_playing) return 0;
-    /* Check if current chunk duration has elapsed */
-    unsigned chunk_samples = pcm16_async_pos > 0 ? (pcm16_async_pos > (CHUNK_BYTES / 2) ? (CHUNK_BYTES / 2) : pcm16_async_pos) : 0;
-    /* simpler: compute chunk size from pos delta */
-    /* chunk samples = min(CHUNK_BYTES/2, remaining at start) -- recompute */
-    unsigned elapsed_ticks = (unsigned)timer_ticks() - pcm16_async_chunk_start_tick;
-    unsigned chunk_ms = (chunk_samples * 1000U) / pcm16_async_rate;
-    unsigned chunk_ticks = (chunk_ms * 100U) / 1000U;
-    if (chunk_ticks < 1) chunk_ticks = 1;
-    if (elapsed_ticks < chunk_ticks) return 1; /* still playing */
-
-    /* Current chunk done. Start next chunk or finish. */
-    if (pcm16_async_pos >= pcm16_async_len) {
-        /* All done */
-        outb(DMA_MASK16, 0x05);
-        dsp_write(0xD3);
-        if (async_phys != 0) { pmm_free_frame(async_phys); async_phys = 0; }
-        pcm16_async_playing = 0;
-        klog("audio: pcm16 async done");
-        return 0;
-    }
-    /* Start next chunk */
-    int16_t *buf = (int16_t *)pmm_phys_to_virt(async_phys);
-    unsigned n = pcm16_async_len - pcm16_async_pos;
-    if (n > CHUNK_BYTES / 2) n = CHUNK_BYTES / 2;
-    for (unsigned i = 0; i < n; i++)
-        buf[i] = pcm16_async_samples[pcm16_async_pos + i];
-    if (start_chunk16(async_phys, n) != 0) {
-        outb(DMA_MASK16, 0x05);
-        if (async_phys != 0) { pmm_free_frame(async_phys); async_phys = 0; }
-        pcm16_async_playing = 0;
-        return 0;
-    }
-    pcm16_async_pos += n;
-    pcm16_async_chunk_start_tick = (unsigned)timer_ticks();
-    return 1;
+    return pcm_active ? 1 : 0;
 }

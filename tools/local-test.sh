@@ -1,10 +1,17 @@
 #!/bin/bash
+# --ci-core: run the core desktop scenarios only (no web/disk suites), used by
+# the GitHub workflow so the whole run fits its timeout.
+CI_CORE=0
+if [ "${1:-}" = "--ci-core" ]; then
+  CI_CORE=1
+  shift
+fi
 # --fake mode: simulate the 80 desktop scenarios without QEMU, to measure the
 # parallel launcher on a machine that has no QEMU. Each fake scenario sleeps
 # for a fixed duration, so the before/after speedup can be measured honestly.
 if [ "${1:-}" = "--fake" ]; then
   echo "fake mode: 80 scenarios, 2s each, groups of 4"
-  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair ahci audio"
+  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair soundapi security procinfo udp ahci audio"
   python3 - "$DESKTOP_SCENARIOS" <<'PYEOF'
 import sys, time
 scs = sys.argv[1].split()
@@ -248,6 +255,19 @@ BIOPID=$!
 # guess: too short and the words mis-typed into a booting kernel.
 poll_for /tmp/wc-bios.log "boot: startup demo complete" "$TIMEOUT" \
     || fail "BIOS boot never finished its startup demo (deadline ${TIMEOUT}s)"
+# A fresh ISO shows OOBE first (default name "user"): Enter accepts it. The
+# desktop harness does the same before waiting for the sign-in screen.
+if grep -aq "wm: oobe activated" /tmp/wc-bios.log \
+   && ! grep -aq "wm: oobe complete" /tmp/wc-bios.log; then
+    send_keys /tmp/wc-biosmon ret
+    poll_for /tmp/wc-bios.log "wm: oobe complete" "$TIMEOUT" \
+        || fail "BIOS sign-in never completed OOBE (deadline ${TIMEOUT}s)"
+fi
+# The compositor prints this on its first sign-in frame. Sending Tab/Enter
+# before that frame exists lets the shell swallow them instead of the login
+# screen, which then never opens a session.
+poll_for /tmp/wc-bios.log "wm: login ready" "$TIMEOUT" \
+    || fail "BIOS boot never drew the sign-in screen (deadline ${TIMEOUT}s)"
 
 # v0.1.77: the sign-in screen owns the keyboard before the prompt does. Tab
 # picks QWERTY (the layout this unmodified keyboard test has always typed in),
@@ -856,7 +876,7 @@ echo '    ok: two-stage MBR loaded stage-2'
 #    that minimise / restore / close / reopen really happened — no display,
 #    no screenshots, no eyeballs. tools/qemu-desktop.py does the driving.
 echo '==> desktop scenarios (parallel, 4 at a time)'
-DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair ahci audio"
+DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops deleteoui cmdpaste keyroute paintpng snip login explorer2 shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair soundapi security procinfo udp ahci audio"
 
 run_desktop_batch() {
   local pids=() sc fail=0
@@ -888,6 +908,16 @@ run_desktop_parallel() {
   done
   [ "${#batch[@]}" -eq 0 ] || run_desktop_batch "${batch[@]}"
 }
+
+# CI core: only the scenarios the GitHub workflow has time to drive. The web
+# and multi-disk suites below stay in the full local run.
+if [ "$CI_CORE" = "1" ]; then
+  echo '==> CI core scenarios (parallel pairs)'
+  DESKTOP_SCENARIOS="typing fault proctools stacks schedfair security soundapi procinfo udp audio"
+  run_desktop_parallel
+  echo 'CI core scenarios passed'
+  exit 0
+fi
 
 WEB_SCENARIOS="chrome net netcache pkg browser tls vidplaytest browsertest vidplayhd vidplaybig vidplayh264 vidplayaudio browserfeatures browserreal browserlarge browsertabs youtubelocal"
 run_desktop_parallel

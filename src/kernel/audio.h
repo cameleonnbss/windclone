@@ -1,16 +1,22 @@
-/* WindClone — simple Sound Blaster 16 PCM playback driver.
+/* WindClone — Sound Blaster 16 PCM driver and small audio mixer.
  *
- * The SB16 is a port-I/O card with an 8-bit ISA DMA channel, so it works in
- * QEMU with no PCI BAR and no interrupt handler: the driver resets the DSP,
- * opens the mixer, feeds unsigned 8-bit mono samples through 8237 channel 1
- * (one low 4 KiB frame per chunk) and polls the PIT tick count between chunks.
- * The low frame comes from pmm_alloc_frame_below(), because the 8237 page
- * register can only address the first 16 MiB.
+ * The card is driven through 8237 channel 1 in the low 16 MiB. Short square
+ * beeps stay synchronous for the shell and UI; PCM/WAV playback is queued into
+ * a kernel buffer and advanced by audio_pump() from the idle loop, so a video
+ * player can show frames while the track plays. The mixer follows the volume
+ * slider in Settings.
  *
  * SPDX-License-Identifier: MIT
  */
 #ifndef WINDCLONE_AUDIO_H
 #define WINDCLONE_AUDIO_H
+
+#include <stdint.h>
+
+#define AUDIO_PCM_MAX    (96u * 1024u)
+#define AUDIO_WAV_MAX    (64u * 1024u)
+#define AUDIO_RATE_MIN   4000u
+#define AUDIO_RATE_MAX   22050u
 
 /* Probe the DSP at 0x220 and open the mixer. Safe to call once at boot when no
  * card exists: it logs that sound stays disabled and returns -1. */
@@ -18,25 +24,18 @@ int audio_init(void);
 
 int audio_present(void);
 
-/* Play a square-wave beep for `ms` milliseconds. Returns 0 when the samples
- * were handed to the card, -1 when no SB16 is present or DMA setup failed. */
+/* Play a square-wave beep synchronously for `ms` milliseconds. Returns 0 when
+ * the samples reached the card, -1 when no SB16 is present or DMA setup failed. */
 int audio_beep(unsigned hz, unsigned ms);
 
-/* Start a short tone on the SB16 DMA channel without waiting for it to
- * finish. Safe from a syscall context where timer interrupts cannot be polled;
- * at most one 4 KiB frame is held until the next call. */
+/* Queue a short asynchronous square-wave tone (legacy SYS_AUDIO_TONE). Logs
+ * the upstream-compatible "audio: tone ..." line and returns 0 or -1. */
 int audio_tone(unsigned hz, unsigned ms);
 
-/* Set mixer master + voice volume (0..100). */
-void audio_set_volume(int pct);
-
-/* Play unsigned 8-bit mono PCM (0x80 = silence) at `rate` Hz through the SB16
- * DMA channel, synchronously. Returns the number of samples handed to the
- * card, or -1 when no SB16 is present or DMA setup failed. */
+/* Legacy program-facing entry points (SYS_AUDIO_PCM / SYS_AUDIO_PCM16). They
+ * copy into the asynchronous queue and return the number of samples accepted,
+ * or -1 when absent/invalid. Never busy-wait inside a syscall. */
 int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate);
-
-/* Play signed 16-bit mono PCM at `rate` Hz through SB16 channel 5 (16-bit
- * DMA), synchronously. Returns samples played or -1. */
 int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate);
 
 /* Start async (non-blocking) 16-bit PCM playback. Returns 0 on success. */
@@ -44,5 +43,44 @@ int audio_play_pcm16_async(const int16_t *samples, unsigned len, unsigned rate);
 
 /* Poll async playback. Returns 1 if still playing, 0 if done. */
 int audio_pcm16_poll(void);
+
+/* Queue 8-bit unsigned mono PCM at `rate` for asynchronous playback through
+ * audio_pump(). Stops any previous track first. Returns 0 or -1. */
+int audio_queue_pcm(const uint8_t *src, uint32_t len, uint32_t rate);
+
+/* Convert signed 16-bit mono to unsigned 8-bit and queue it asynchronously. */
+int audio_queue_pcm16(const int16_t *src, uint32_t len, uint32_t rate);
+
+/* Queue a short asynchronous square-wave beep (SYS_AUDIO_BEEP and UI sounds).
+ * Never busy-waits, so it is safe from a syscall handler where IF is clear. */
+int audio_queue_beep(unsigned hz, unsigned ms);
+
+/* Parse a RIFF/WAVE PCM buffer (8/16-bit, mono/stereo) and queue it as 8-bit
+ * mono at its own sample rate (4000..22050 Hz). Returns 0 on success, -1 when
+ * the format is unsupported or the buffer is malformed. */
+int audio_queue_wav(const uint8_t *wav, uint32_t len);
+
+/* Advance the asynchronous player. Call from the idle loop. */
+void audio_pump(void);
+
+/* Stop asynchronous playback. Returns 0. */
+int audio_stop(void);
+
+/* Queue the boot chime (three rising notes). Returns 0 or -1 when absent. */
+int audio_startup_chime(void);
+
+/* Master/voice mixer volume 0..100; 0 mutes, 100 is the loudest setting. */
+void audio_set_volume(int percent);
+int  audio_volume(void);
+
+/* Snapshot for SYS_AUDIO_INFO. Any pointer may be NULL. */
+void audio_get_info(int *present, int *playing, int *rate, int *volume,
+                    uint64_t *total, uint64_t *pos);
+
+/* Optional UI sounds: short non-blocking beeps gated by the volume and an
+ * enable switch. Skipped while a PCM track is playing. */
+void audio_ui_beep(unsigned hz, unsigned ms);
+void audio_set_ui_enabled(int on);
+int  audio_ui_enabled(void);
 
 #endif

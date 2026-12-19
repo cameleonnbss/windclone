@@ -1031,6 +1031,7 @@ void desktop_volume_set(int v)
     if (v > 100) v = 100;
     qs_vol = v;
     painted_once = 0;
+    audio_set_volume(qs_vol);
     klog("wm: volume %d", qs_vol);
 }
 
