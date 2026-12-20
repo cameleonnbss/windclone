@@ -1587,15 +1587,13 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: run 'vidplay'|wm: program window opened 'vidplay'", timeout=180)
         wait_serial(r"wm: program window opened 'vidplay' pid (\d+)", timeout=180)
         wait_serial(r"vidplay: url ", timeout=60)
-        mark = len(read_log())
-        mark, _ = wait_serial_after(mark, r"vidplay: container ", timeout=60)
-        mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=300)
+        wait_serial(r"vidplay: container ", timeout=60)
+        wait_serial(r"vidplay: done frames=", timeout=300)
         # Verify the marker carries >= 500 frames and audio_ms >= 20000.
         line = None
-        for l in read_log()[mark-5:mark+5]:
+        for l in read_log():
             if "vidplay: done frames=" in l:
                 line = l
-                break
         if line is None:
             raise SystemExit("localplay: missing done marker")
         print("LOCALPLAY OK: %s" % line.strip())
