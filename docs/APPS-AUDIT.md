@@ -44,7 +44,12 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   Effacer. Raccourcis 1-5, `e`, `u`.
 - **Lecteur multimédia** (`WIN_MEDIA`) : liste `Musique/` et `Vidéos/`,
   métadonnées réelles (taille, format, fréquence, canaux, durée ms), lecture
-  des WAV PCM sur SB16 (DMA 8 bits mono), Lire/Précédent/Suivant.
+  des WAV PCM sur SB16 (DMA 8 bits mono), Lire/Précédent/Suivant. Playlist
+  réelle : Ajouter/Retirer/Vider (boutons ou A/D/C), Boucle ON/OFF (L), Lire la
+  playlist (P ou en-tête), clic sur une piste ; l'ancien bouton Enregistrer qui
+  écrivait une tonalité de test factice est supprimé (le Magnétophone fait la
+  vraie capture). Testé QEMU : ajout de `Musique/bonjour.wav`, boucle, lecture
+  SB16 (`media: played`), retrait.
 - **Photos** (`WIN_PHOTOS`) : visionneuse BMP/PNG/JPEG réelle, navigation
   précédent/suivant dans le dossier, zoom 50–200 %, rotation 90°, diaporama,
   panneau d'informations (chemin, dimensions, format, taille), ouverte depuis

@@ -4,6 +4,9 @@
 Boots the ISO without a network card and drives each app with PS/2 mouse and
 keyboard:
   - Magnétophone: SB16 ADC capture, WAV save, playback.
+  - Visionneuse PDF: text extraction from uncompressed and FlateDecode streams,
+    page navigation.
+  - Lecteur multimédia: playlist add/remove/loop/play.
   - Bloc-notes: tabs (Ctrl+T / Ctrl+W) and search (Ctrl+F).
   - Gestionnaire des tâches: CPU percentage and refresh.
   - Calculatrice: scientific mode and memory (M+/MR/MC).
@@ -163,6 +166,46 @@ def main():
         wait_serial(r"recorder: closed", 20, after=mark)
         time.sleep(0.3)
 
+        # ---------------- Visionneuse PDF: 2 pages, FlateDecode -----------
+        mark = len(read_log())
+        m.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened", 20, after=mark)
+        m.type_text("pdf")
+        m.key("ret")
+        wait_serial(r"wm: run 'pdf'", 20, after=mark)
+        wait_serial(r"pdf: opened /docs/demo\.pdf pages=2 lines=\d+", 20, after=mark)
+        mark = len(read_log())
+        m.key("n")
+        wait_serial(r"pdf: page 2/2", 20, after=mark)
+        time.sleep(0.3)
+        m.shot("/tmp/wc-app4-pdf.png")
+        mark = len(read_log())
+        m.key("q")
+        wait_serial(r"pdf: closed", 20, after=mark)
+        time.sleep(0.3)
+
+        # ---------------- Media player: playlist ---------------------------
+        open_pin(m, W, H, 3, r"media: opened 2 files")
+        mark = len(read_log())
+        m.key("a")
+        wait_serial(r"media: playlist add Musique/bonjour\.wav 1", 20, after=mark)
+        mark = len(read_log())
+        m.key("l")
+        wait_serial(r"media: playlist loop on", 20, after=mark)
+        mark = len(read_log())
+        m.key("p")
+        wait_serial(r"media: playlist play 1 tracks", 20, after=mark)
+        wait_serial(r"media: played Musique/bonjour\.wav", 30, after=mark)
+        time.sleep(0.3)
+        m.shot("/tmp/wc-app4-playlist.png")
+        mark = len(read_log())
+        m.key("d")
+        wait_serial(r"media: playlist remove Musique/bonjour\.wav 0", 20, after=mark)
+        mark = len(read_log())
+        m.key("q")
+        wait_serial(r"media: closed", 20, after=mark)
+        time.sleep(0.3)
+
         # ---------------- Notepad: tabs + search ---------------------------
         open_pin(m, W, H, 5, r"shell: launched 'note' from the start menu")
         time.sleep(0.4)
@@ -221,7 +264,7 @@ def main():
         wait_serial(r"calc: closed", 20, after=mark)
         time.sleep(0.3)
 
-        print("    ok: Magnétophone, onglets/recherche Bloc-notes, CPU Gestionnaire des tâches, mémoire Calculatrice")
+        print("    ok: Magnétophone, Visionneuse PDF, playlist, onglets/recherche, CPU, mémoire calculatrice")
     finally:
         quit(proc, m)
 
