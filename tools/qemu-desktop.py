@@ -2135,7 +2135,7 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("r")                             # Restaurer (raccourci)
         wait_serial(r"wm: explorer restore selected")
         mon.type_text("e")                             # Vider (raccourci)
-        wait_serial(r"wm: explorer delete confirm")
+        wait_serial(r"wm: explorer empty confirm")
         mon.type_text("OUI")
         mon.key("ret")
         wait_serial(r"wm: explorer empty confirmed")

@@ -2882,6 +2882,10 @@ int desktop_key_char(int ch)
             if (!weatherwin_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
+        if (fk == WIN_EXPLORER) {
+            if (ch == 'r' || ch == 'R') { explorer_restore_selected(); painted_once = 0; return 1; }
+            if (ch == 'e' || ch == 'E') { explorer_empty_prompt(); painted_once = 0; return 1; }
+        }
     }
 
     if (startmenu_is_open()) {

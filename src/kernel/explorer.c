@@ -2807,6 +2807,32 @@ int explorer_typing(void)
     return ex_dlg != 0 || ex_addr_edit || ex_search_edit || ex_confirming || ex_props;
 }
 
+static void ex_empty_prompt(void)
+{
+    int cnt = 0;
+    ex_scan();
+    for (int i = 0; i < ex_count; i++)
+        if (!ex_rows[i].dir) cnt++;
+    ex_confirming = 1;
+    ex_emptying = 1;
+    ex_confirm_len = 0;
+    ex_confirm_buf[0] = '\0';
+    char msg[64];
+    const char *base = "Taper OUI pour vider (";
+    int o = 0;
+    for (int i = 0; base[i] && o < 48; i++) msg[o++] = base[i];
+    char num[8]; int ni = 0;
+    if (cnt == 0) num[ni++] = '0';
+    else { int t = cnt; char tmp[8]; int ti = 0; while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; } while (ti > 0) num[ni++] = tmp[--ti]; }
+    num[ni] = '\0';
+    for (int i = 0; num[i] && o < 56; i++) msg[o++] = num[i];
+    const char *suf = tr("_elements");
+    for (int i = 0; suf[i] && o < 62; i++) msg[o++] = suf[i];
+    msg[o] = '\0';
+    ex_status_set(msg);
+    klog("wm: explorer empty confirm");
+}
+
 int explorer_key(int ch)
 {
     if (ex_props) {
@@ -2913,8 +2939,7 @@ int explorer_key(int ch)
     /* Trash shortcuts, only while browsing the bin. */
     if (strcmp(ex_path, tr("recycle_bin")) == 0 && !ex_confirming && !ex_addr_edit) {
         if (ch == 'r' || ch == 'R') {
-            ex_restore_selected();
-            klog("wm: explorer restore selected");
+            explorer_restore_selected();
             return 1;
         }
         if (ch == 'a' || ch == 'A') {
@@ -2923,30 +2948,7 @@ int explorer_key(int ch)
             return 1;
         }
         if (ch == 'e' || ch == 'E') {
-            int cnt = 0;
-            ex_scan();
-            for (int i = 0; i < ex_count; i++)
-                if (!ex_rows[i].dir) cnt++;
-            ex_confirming = 1;
-            ex_emptying = 1;
-            ex_confirm_len = 0;
-            ex_confirm_buf[0] = '\0';
-            char msg[64];
-            /* build status with count */
-            const char *base = "Taper OUI pour vider (";
-            int o = 0;
-            for (int i = 0; base[i] && o < 48; i++) msg[o++] = base[i];
-            /* append count */
-            char num[8]; int ni = 0;
-            if (cnt == 0) num[ni++] = '0';
-            else { int t = cnt; char tmp[8]; int ti = 0; while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; } while (ti > 0) num[ni++] = tmp[--ti]; }
-            num[ni] = '\0';
-            for (int i = 0; num[i] && o < 56; i++) msg[o++] = num[i];
-            const char *suf = tr("_elements");
-            for (int i = 0; suf[i] && o < 62; i++) msg[o++] = suf[i];
-            msg[o] = '\0';
-            ex_status_set(msg);
-            klog("wm: explorer empty confirm");
+            explorer_empty_prompt();
             return 1;
         }
     }
@@ -3063,3 +3065,5 @@ void explorer_paste(void) { ex_paste(); }
 void explorer_rename_selected(void) { ex_rename(); }
 void explorer_delete_selected(void) { ex_delete(); }
 void explorer_new_folder(void) { ex_new_folder(); }
+void explorer_restore_selected(void) { ex_restore_selected(); klog("wm: explorer restore selected"); }
+void explorer_empty_prompt(void) { ex_empty_prompt(); }
