@@ -8335,6 +8335,8 @@ MARKERS = {
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
+    "youtubeplay": ["browser: youtube video", "browser: youtube real page",
+                    "vidplay: url", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "power: shutdown requested",
                   "power: ACPI S5 at port"],
     "reboot":   ["wm: power menu opened", "power: reboot requested"],
