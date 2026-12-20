@@ -84,7 +84,28 @@ jobs:
         if: always()
         with:
           name: youtube-log
-          path: /tmp/shot-youtube.log
+          path: |
+            /tmp/shot-youtube.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
+      - name: YouTube play (real network video)
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          python3 tools/qemu-desktop.py windclone.iso youtubeplay > /tmp/shot-youtubeplay.log 2>&1 || true
+          echo "=== youtubeplay log ==="; cat /tmp/shot-youtubeplay.log
+          echo "=== SERIAL LOG (youtubeplay) ==="
+          cat /tmp/wc-wm.log 2>/dev/null || echo "(no serial log)"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: youtubeplay-log
+          path: |
+            /tmp/shot-youtubeplay.log
+            /tmp/wc-wm.log
           if-no-files-found: ignore
 
       - name: GitHub capture
@@ -273,6 +294,7 @@ jobs:
             ("/tmp/wc-ui-settings.png", "/tmp/redmi/settings.png"),
             ("/tmp/wc-ui-fileops.png", "/tmp/redmi/fileops.png"),
             ("/tmp/wc-youtube.png", "/tmp/redmi/browser.png"),
+            ("/tmp/wc-youtube-play-1.png", "/tmp/redmi/youtubeplay.png"),
             ("/tmp/wc-github.png", "/tmp/redmi/github.png"),
             ("/tmp/wc-vidplay.png", "/tmp/redmi/vidplay.png"),
           ]
