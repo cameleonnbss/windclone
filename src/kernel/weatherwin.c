@@ -20,17 +20,24 @@
 #include "timer.h"
 #include "net.h"
 
-#define WX_DEFAULT_URL \
-    "https://api.open-meteo.com/v1/forecast?latitude=48.8566&longitude=2.3522" \
+#define WX_GEO_BASE \
+    "https://geocoding-api.open-meteo.com/v1/search?name="
+#define WX_FORECAST_BASE \
+    "https://api.open-meteo.com/v1/forecast?latitude="
+#define WX_FORECAST_TAIL \
     "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code" \
     "&daily=temperature_2m_max,temperature_2m_min,weather_code" \
-    "&timezone=Europe%2FParis&forecast_days=3"
+    "&timezone=auto&forecast_days=3"
 
 #define WX_DEST "net/weather.json"
+#define WX_GEO_DEST "net/weather-geo.json"
 
 static int active;
 static int state;                 /* 0 idle 1 fetching 2 ready 3 offline */
 static char url[384];
+static char geo_url[256];
+static char w_city[64];
+static int  use_direct_url;
 static uint64_t fetch_t0;
 static int fetch_done_logged;
 
@@ -86,13 +93,42 @@ static int read_small(const char *path, char *buf, int cap)
     return n;
 }
 
+static int append_str(char *dst, int pos, int cap, const char *src)
+{
+    while (src && *src && pos < cap - 1) dst[pos++] = *src++;
+    dst[pos] = '\0';
+    return pos;
+}
+
+static void build_geo_url(const char *city)
+{
+    int n = append_str(geo_url, 0, sizeof geo_url, WX_GEO_BASE);
+    for (int i = 0; city[i] && n < (int)sizeof geo_url - 16; i++) {
+        unsigned char c = (unsigned char)city[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+            geo_url[n++] = (char)c;
+        } else if (c == ' ') {
+            geo_url[n++] = '%'; geo_url[n++] = '2'; geo_url[n++] = '0';
+        } else {
+            static const char hex[] = "0123456789ABCDEF";
+            geo_url[n++] = '%'; geo_url[n++] = hex[c >> 4]; geo_url[n++] = hex[c & 15];
+        }
+    }
+    append_str(geo_url, n, sizeof geo_url,
+               "&count=1&language=fr&format=json");
+}
+
 static void load_url(void)
 {
     static char tmp[512];
+    use_direct_url = 0;
+    wcopy(w_city, sizeof w_city, "Paris, France");
     int n = read_small("weather.url", tmp, (int)sizeof tmp);
     if (n > 0) {
         strip(tmp);
         if (tmp[0]) {
+            use_direct_url = 1;
             wcopy(url, sizeof url, tmp);
             serial_write("weather: local url ");
             serial_write(url);
@@ -100,7 +136,18 @@ static void load_url(void)
             return;
         }
     }
-    wcopy(url, sizeof url, WX_DEFAULT_URL);
+    n = read_small("weather.city", tmp, (int)sizeof tmp);
+    char city[48];
+    if (n > 0) {
+        strip(tmp);
+        wcopy(city, sizeof city, tmp[0] ? tmp : "Paris");
+    } else {
+        wcopy(city, sizeof city, "Paris");
+    }
+    build_geo_url(city);
+    serial_write("weather: place query ");
+    serial_write(city);
+    serial_write("\n");
 }
 
 /* --- tiny JSON field extraction (Open-Meteo shape only) ---------------- */
@@ -243,6 +290,40 @@ static int parse_file(void)
     return 1;
 }
 
+/* Open-Meteo geocoding response: results[0] carries name, country, lat, lon.
+ * The forecast URL is built from those coordinates and the displayed city is
+ * the name returned by the HTTP service, never a hard-coded label. */
+static int parse_geo_file(void)
+{
+    static char body[4096];
+    int n = read_small(WX_GEO_DEST, body, (int)sizeof body);
+    if (n <= 0) return 0;
+    const char *end = body + n;
+    const char *res = find_sub(body, "\"results\":[", end);
+    if (!res) return 0;
+    char name[40], country[40], lat[24], lon[24];
+    if (!token_after(res, end, "name", name, sizeof name)) return 0;
+    if (!token_after(res, end, "latitude", lat, sizeof lat)) return 0;
+    if (!token_after(res, end, "longitude", lon, sizeof lon)) return 0;
+    country[0] = '\0';
+    token_after(res, end, "country", country, sizeof country);
+    int c = 0;
+    for (int i = 0; name[i] && c < (int)sizeof w_city - 3; i++) w_city[c++] = name[i];
+    if (country[0]) {
+        if (c < (int)sizeof w_city - 2) w_city[c++] = ',';
+        if (c < (int)sizeof w_city - 2) w_city[c++] = ' ';
+        for (int i = 0; country[i] && c < (int)sizeof w_city - 1; i++)
+            w_city[c++] = country[i];
+    }
+    w_city[c] = '\0';
+    int u = append_str(url, 0, sizeof url, WX_FORECAST_BASE);
+    u = append_str(url, u, sizeof url, lat);
+    u = append_str(url, u, sizeof url, "&longitude=");
+    u = append_str(url, u, sizeof url, lon);
+    append_str(url, u, sizeof url, WX_FORECAST_TAIL);
+    return 1;
+}
+
 static void set_offline(const char *why, const char *detail)
 {
     state = 3;
@@ -266,6 +347,21 @@ static void start_fetch(void)
     }
     if (net_fetch_busy()) {
         set_offline("weather_offline_busy", "");
+        return;
+    }
+    if (!use_direct_url) {
+        if (!net_start_https(geo_url, WX_GEO_DEST)) {
+            set_offline("weather_offline_busy", "");
+            return;
+        }
+        state = 4;
+        fetch_t0 = timer_ticks();
+        fetch_done_logged = 0;
+        wcopy(status, sizeof status, tr("weather_loading"));
+        serial_write("weather: fetch ");
+        serial_write(geo_url);
+        serial_write("\n");
+        w_dirty = 1;
         return;
     }
     if (!net_start_https(url, WX_DEST)) {
@@ -296,7 +392,7 @@ void weatherwin_open(void)
 }
 
 int weatherwin_active(void) { return active; }
-int weatherwin_wants_frame(void) { return active && state == 1; }
+int weatherwin_wants_frame(void) { return active && (state == 1 || state == 4); }
 
 void weatherwin_close(void)
 {
@@ -307,7 +403,7 @@ void weatherwin_close(void)
 
 int weatherwin_tick(void)
 {
-    if (!active || state != 1) return 0;
+    if (!active || (state != 1 && state != 4)) return 0;
     int t = (int)timer_ticks();
     if (net_fetch_busy()) {
         if (t - (int)fetch_t0 > 4500) {
@@ -315,6 +411,26 @@ int weatherwin_tick(void)
             return 1;
         }
         return 0;
+    }
+    if (state == 4) {
+        if (!parse_geo_file()) {
+            set_offline("weather_offline_data", "");
+            return 1;
+        }
+        serial_write("weather: place ");
+        serial_write(w_city);
+        serial_write("\n");
+        if (!net_start_https(url, WX_DEST)) {
+            set_offline("weather_offline_busy", "");
+            return 1;
+        }
+        state = 1;
+        fetch_t0 = timer_ticks();
+        serial_write("weather: fetch ");
+        serial_write(url);
+        serial_write("\n");
+        w_dirty = 1;
+        return 1;
     }
     if (parse_file()) {
         state = 2;
@@ -413,7 +529,7 @@ void weatherwin_draw(int x, int y, int w, int h)
     /* Header with gradient sky feel. */
     gfx_gradient_v(x, y, w, 120, gfx_rgb(0x2B, 0x7C, 0xD1), gfx_rgb(0x7F, 0xB9, 0xEE));
     gfx_text_ui_bold(x + 20, y + 16, tr("weather_title"), gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_text_ui(x + 20, y + 40, tr("weather_city"), gfx_rgb(0xE8, 0xF2, 0xFF));
+    gfx_text_ui(x + 20, y + 40, w_city[0] ? w_city : tr("weather_city"), gfx_rgb(0xE8, 0xF2, 0xFF));
     /* Refresh button. */
     gfx_round_rect(x + w - 136, y + 10, 124, 34, 6, gfx_rgb(0xFF, 0xFF, 0xFF));
     gfx_text_ui(x + w - 128, y + 20, tr("weather_refresh"), gfx_rgb(0x1A, 0x1A, 0x1A));

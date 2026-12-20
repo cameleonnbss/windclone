@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.189)
+# Audit des applications WindClone (0.1.301)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -55,10 +55,16 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 - **Horloge** : horloge analogique dessinée dans la zone de notification
   (aiguilles heure/minute/seconde depuis la RTC), panneau date/jour/heure
   avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser, 100 Hz).
-- **Météo** (`WIN_WEATHER`) : requête HTTPS réelle via la pile TLS du noyau
-  (Open-Meteo JSON), température, vent, humidité, conditions WMO et
-  prévisions 3 jours ; état hors ligne clair (pas de réseau, occupé, délai,
-  réponse illisible) avec bouton Réessayer.
+- **Météo** (`WIN_WEATHER`) : deux requêtes HTTPS réelles via la pile TLS du
+  noyau. D'abord l'API de géocodage Open-Meteo renvoie le nom de la ville, le
+  pays et les coordonnées ; ces coordonnées construisent la requête de
+  prévisions `api.open-meteo.com` (température, vent, humidité, conditions WMO,
+  prévisions 3 jours). La ville affichée vient donc de la réponse HTTP, pas
+  d'un libellé codé en dur. `Actualiser` (clic ou touche R) relance les deux
+  requêtes : testé sur l'ISO avec Paris, France / 8,6 °C / vent 12 km/h /
+  humidité 88 % / 3 jours. État hors ligne clair (pas de réseau, occupé, délai,
+  réponse illisible) avec bouton Réessayer. Le fichier `weather.city` choisit
+  la ville recherchée et `weather.url` garde le mode test direct.
 - **Gestionnaire des tâches** (`WIN_TASKMGR`) : fenêtre réelle listant les
   processus du noyau (Nom, PID, État, mémoire), barre d'occupation mémoire,
   sélection d'une ligne au clic, boutons Actualiser et Terminer — Terminer tue
