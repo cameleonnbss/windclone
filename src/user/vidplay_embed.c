@@ -25,10 +25,11 @@
  */
 #include "wcstr.h"
 #include "jpeg.h"
+#include "vidbuf.h"
 #include "h264bsd_all.c"
 #include "audio_aac.c"
 
-#define VIDEO_FILE_MAX  4194304
+#define VIDEO_FILE_MAX  (VIDBUF_HDR_CAP + VIDBUF_RING_CAP)
 #define VIDEO_PATH_MAX  2048
 #define NET_FETCHED     "/net/fetched"
 #define DEFAULT_URL     "http://10.0.2.2:8080/demo.mp4"
@@ -41,7 +42,6 @@ struct vframe {
     uint32_t size;
 };
 
-static char     file[VIDEO_FILE_MAX];
 static unsigned long flen;
 static unsigned long first_frame_bytes = 0;
 static unsigned long last_parse_flen = 0;
@@ -261,23 +261,24 @@ static int fetch_video(const char *u)
         long fd = wc_open(NET_FETCHED);
         if (fd < 0)
             return -1;
+        vb_init();
         flen = 0;
         fetch_fd = fd;
         download_done = 0;
         int got_redirect = 0;
+        static char chunk[4096];
         /* Streaming read: poll for available data. Return as soon as moov is available. */
-        while (flen < VIDEO_FILE_MAX) {
-            unsigned long want = VIDEO_FILE_MAX - flen;
+        while (vb_total < (unsigned long)VIDEO_FILE_MAX) {
+            unsigned long want = (unsigned long)VIDEO_FILE_MAX - vb_total;
             if (want > 4000) want = 4000;
-            long got = wc_read(fd, file + flen, want);
+            long got = wc_read(fd, chunk, want > sizeof chunk ? sizeof chunk : want);
             if (got < 0) { wc_close(fd); fetch_fd = -1; return -1; }
             if (got > 0) {
-                flen += (unsigned long)got;
+                vb_append(chunk, (unsigned long)got);
+                flen = vb_total;
                 /* Check for redirect */
-                if (flen >= 4 && file[0] == 'h' && file[1] == 't' &&
-                    file[2] == 't' && file[3] == 'p') {
-                    if (flen < VIDEO_FILE_MAX) file[flen] = '\0';
-                    else file[VIDEO_FILE_MAX - 1] = '\0';
+                if (vb_total >= 4 && vb_byte(0) == 'h' && vb_byte(1) == 't' &&
+                    vb_byte(2) == 't' && vb_byte(3) == 'p') {
                     /* Need to handle redirect - close and restart */
                     wc_close(fd);
                     fetch_fd = -1;
@@ -285,19 +286,19 @@ static int fetch_video(const char *u)
                     break;
                 }
                 /* Check if moov is available */
-                if (flen >= 32) {
-                    for (unsigned long i = 4; i + 4 <= flen; i++) {
-                        if (file[i] == 'm' && file[i+1] == 'o' &&
-                            file[i+2] == 'o' && file[i+3] == 'v') {
+                if (vb_total >= 32) {
+                    for (unsigned long i = 4; i + 4 <= vb_total; i++) {
+                        if (vb_byte(i) == 'm' && vb_byte(i+1) == 'o' &&
+                            vb_byte(i+2) == 'o' && vb_byte(i+3) == 'v') {
                             /* Read box size from i-4 */
-                            unsigned long box_sz = ((unsigned long)(unsigned char)file[i-4] << 24) |
-                                                  ((unsigned long)(unsigned char)file[i-3] << 16) |
-                                                  ((unsigned long)(unsigned char)file[i-2] << 8) |
-                                                  ((unsigned long)(unsigned char)file[i-1]);
-                            if (box_sz < 8 || box_sz > VIDEO_FILE_MAX) box_sz = 0;
-                            if (box_sz == 0 || flen >= i + box_sz - 4) {
+                            unsigned long box_sz = ((unsigned long)vb_byte(i-4) << 24) |
+                                                  ((unsigned long)vb_byte(i-3) << 16) |
+                                                  ((unsigned long)vb_byte(i-2) << 8) |
+                                                  ((unsigned long)vb_byte(i-1));
+                            if (box_sz < 8 || box_sz > (unsigned long)VIDEO_FILE_MAX) box_sz = 0;
+                            if (box_sz == 0 || vb_total >= i + box_sz - 4) {
                                 if (first_frame_bytes == 0)
-                                    first_frame_bytes = flen;
+                                    first_frame_bytes = vb_total;
                                 return 0; /* full moov box available */
                             }
                         }
@@ -307,9 +308,10 @@ static int fetch_video(const char *u)
             }
             /* No data available right now; check if download is complete */
             if (!wc_net_busy()) {
-                got = wc_read(fd, file + flen, want);
+                got = wc_read(fd, chunk, want > sizeof chunk ? sizeof chunk : want);
                 if (got > 0) {
-                    flen += (unsigned long)got;
+                    vb_append(chunk, (unsigned long)got);
+                    flen = vb_total;
                     continue;
                 }
                 download_done = 1;
@@ -323,10 +325,13 @@ static int fetch_video(const char *u)
         }
         download_done = 1;
         /* check for redirect */
-        if (got_redirect || (flen > 4 && (file[0] == 'h' && file[1] == 't' && file[2] == 't' && file[3] == 'p'))) {
-            if (flen < VIDEO_FILE_MAX) file[flen] = '\0';
-            else file[VIDEO_FILE_MAX - 1] = '\0';
-            cur = (const char *)file;
+        if (got_redirect || (vb_total > 4 && (vb_byte(0) == 'h' && vb_byte(1) == 't' && vb_byte(2) == 't' && vb_byte(3) == 'p'))) {
+            static char redir_url[VIDEO_PATH_MAX];
+            unsigned long rn = vb_total < VIDEO_PATH_MAX - 1 ? vb_total : VIDEO_PATH_MAX - 1;
+            for (unsigned long i = 0; i < rn; i++) redir_url[i] = (char)vb_byte(i);
+            redir_url[rn] = '\0';
+            cur = redir_url;
+            vb_init();
             flen = 0;
             continue;
         }
@@ -340,14 +345,18 @@ static int load_local(const char *path)
     long fd = wc_open(path);
     if (fd < 0)
         return -1;
+    vb_init();
     flen = 0;
-    while (flen < VIDEO_FILE_MAX) {
-        unsigned long want = VIDEO_FILE_MAX - flen;
+    static char chunk[4096];
+    while (vb_total < (unsigned long)VIDEO_FILE_MAX) {
+        unsigned long want = (unsigned long)VIDEO_FILE_MAX - vb_total;
         if (want > 4000) want = 4000;
-        long got = wc_read(fd, file + flen, want);
+        if (want > sizeof chunk) want = sizeof chunk;
+        long got = wc_read(fd, chunk, want);
         if (got < 0) { wc_close(fd); return -1; }
         if (got == 0) break;
-        flen += (unsigned long)got;
+        vb_append(chunk, (unsigned long)got);
+        flen = vb_total;
     }
     wc_close(fd);
     return 0;
@@ -360,11 +369,11 @@ static int scan_raw_jpeg(void)
     int n = 0;
     while (pos + 2 <= flen && n < VID_FRAMES_MAX) {
         unsigned long s = pos;
-        while (s + 1 < flen && !(file[s] == (char)0xFF && file[s + 1] == (char)0xD8))
+        while (s + 1 < flen && !(vb_byte(s) == (unsigned char)0xFF && vb_byte(s + 1) == (unsigned char)0xD8))
             s++;
         if (s + 1 >= flen) break;
         unsigned long e = s + 2;
-        while (e + 1 < flen && !(file[e] == (char)0xFF && file[e + 1] == (char)0xD9))
+        while (e + 1 < flen && !(vb_byte(e) == (unsigned char)0xFF && vb_byte(e + 1) == (unsigned char)0xD9))
             e++;
         if (e + 1 >= flen) break;
         vframes[n].off = (uint32_t)s;
@@ -380,14 +389,15 @@ static int scan_raw_jpeg(void)
 /* --- AVI (RIFF) --------------------------------------------------------- */
 static int parse_avi(void)
 {
-    if (flen < 12 || file[0] != 'R' || file[1] != 'I' || file[2] != 'F' ||
-        file[3] != 'F' || file[8] != 'A' || file[9] != 'V' || file[10] != 'I')
+    if (flen < 12 || vb_byte(0) != 'R' || vb_byte(1) != 'I' || vb_byte(2) != 'F' ||
+        vb_byte(3) != 'F' || vb_byte(8) != 'A' || vb_byte(9) != 'V' || vb_byte(10) != 'I')
         return -1;
     unsigned long pos = 12;
     int n = 0;
     int fps_num = 0, fps_den = 0;
     while (pos + 8 <= flen) {
-        const unsigned char *ch = (const unsigned char *)file + pos;
+        const unsigned char *ch = vb_ptr(pos, 16);
+        if (!ch) break;
         unsigned long sz = le32u(ch + 4);
         if (pos + 8 + sz > flen) sz = flen - pos - 8;
         if (ch[0] == 'L' && ch[1] == 'I' && ch[2] == 'S' && ch[3] == 'T'
@@ -395,7 +405,8 @@ static int parse_avi(void)
             if (ch[8] == 'm' && ch[9] == 'o' && ch[10] == 'v' && ch[11] == 'i') {
                 unsigned long mp = pos + 12, mend = pos + 8 + sz;
                 while (mp + 8 <= mend && n < VID_FRAMES_MAX) {
-                    const unsigned char *mc = (const unsigned char *)file + mp;
+                    const unsigned char *mc = vb_ptr(mp, 16);
+                    if (!mc) break;
                     unsigned long msz = le32u(mc + 4);
                     if (mp + 8 + msz > mend) msz = mend - mp - 8;
                     int audio = (mc[0] == '0' && mc[1] == '1') ||
@@ -732,8 +743,8 @@ static int mp4_build_frames(void)
             uint32_t sz = mtrk.sizes[sample];
             if ((unsigned long)off + sz > flen || sz < 4)
                 break;
-            if (!is_h264 && ((unsigned char)file[off] != 0xFF
-                || (unsigned char)file[off + 1] != 0xD8))
+            if (!is_h264 && ((unsigned char)vb_byte(off) != 0xFF
+                || (unsigned char)vb_byte(off + 1) != 0xD8))
                 break;
             vframes[n].off = off;
             vframes[n].size = sz;
@@ -755,12 +766,12 @@ static int mp4_build_frames(void)
 
 static int parse_mp4(void)
 {
-    const unsigned char *base = (const unsigned char *)file;
+    const unsigned char *base = (const unsigned char *)vb_hdr;
     unsigned long p = 0;
     uint32_t typ;
     unsigned long pay, plen;
     int found = 0;
-    while (box_next(base, &p, flen, &typ, &pay, &plen)) {
+    while (box_next(base, &p, vb_hdr_len, &typ, &pay, &plen)) {
         if (!fourcc_is(typ, "moov"))
             continue;
         unsigned long q = pay, qend = pay + plen;
@@ -1029,12 +1040,20 @@ static int decode_frame(int idx)
     if (idx < 0 || idx >= vframe_n)
         return -1;
     int r;
+    static unsigned char framebuf[65536];
+    const unsigned char *fptr = vb_ptr(vframes[idx].off, vframes[idx].size);
+    if (!fptr) {
+        if (vframes[idx].size > sizeof framebuf) return -1;
+        if (vb_peek(vframes[idx].off, framebuf, vframes[idx].size) != vframes[idx].size)
+            return -1;
+        fptr = framebuf;
+    }
     if (v_h264)
-        r = h264_decode_frame((const unsigned char *)file + vframes[idx].off,
+        r = h264_decode_frame(fptr,
                               (int)vframes[idx].size, h264_nal_len, rgb,
                               (int)sizeof rgb, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
     else
-        r = jpeg_decode((const unsigned char *)file + vframes[idx].off,
+        r = jpeg_decode(fptr,
                         (int)vframes[idx].size, rgb, (int)sizeof rgb, &w, &h);
     if (r != JPEG_OK) {
         unsigned n = app_str(logline, 0, "vidplay: decode failed frame ",
@@ -1162,8 +1181,8 @@ void vidplay_main(int argc, char **argv)
     log_num("vidplay: fetched ", flen, " bytes");
 
     int ok = -1;
-    if (flen >= 12 && file[4] == 'f' && file[5] == 't' && file[6] == 'y'
-        && file[7] == 'p') {
+    if (flen >= 12 && vb_byte(4) == 'f' && vb_byte(5) == 't' && vb_byte(6) == 'y'
+        && vb_byte(7) == 'p') {
         ok = parse_mp4();
         if (ok == -2) {
             unsigned n = app_str(logline, 0, "vidplay: unsupported codec ",
@@ -1175,8 +1194,8 @@ void vidplay_main(int argc, char **argv)
             log_str("vidplay: container mp4 has no decodable frames", "");
             wc_exit(2);
         }
-    } else if (flen >= 12 && file[0] == 'R' && file[1] == 'I' &&
-               file[2] == 'F' && file[3] == 'F') {
+    } else if (flen >= 12 && vb_byte(0) == 'R' && vb_byte(1) == 'I' &&
+               vb_byte(2) == 'F' && vb_byte(3) == 'F') {
         ok = parse_avi();
     }
     if (ok != 0)
@@ -1239,7 +1258,7 @@ void vidplay_main(int argc, char **argv)
             int n_decoded = 0;
             static unsigned char adts_buf[4096];
             for (int ai = 0; ai < atrk.n; ai++) {
-                unsigned char *abuf = (unsigned char *)&file[atrk.off[ai]];
+                unsigned long aoff = atrk.off[ai];
                 int abytes = (int)atrk.sz[ai];
                 /* Wrap raw AAC in ADTS header for Helix decoder */
                 int frame_len = 7 + abytes;
@@ -1264,7 +1283,7 @@ void vidplay_main(int argc, char **argv)
                 adts_buf[5] = ((frame_len & 7) << 5) | 0x1F;
                 adts_buf[6] = 0xFC;
                 for (int i = 0; i < abytes && i < 4089; i++)
-                    adts_buf[7 + i] = abuf[i];
+                    adts_buf[7 + i] = (unsigned char)vb_byte(aoff + (unsigned long)i);
                 int n = aac_decode_frame(&aac_dec, adts_buf, 7 + abytes, pcm_out, 4096);
                 if (n > 0) {
                     n_decoded++;
@@ -1365,8 +1384,8 @@ void vidplay_main(int argc, char **argv)
             download_done = 1;
         /* Discover newly downloaded frames (streaming playback). */
         if (is_url && flen > last_parse_flen + (64UL * 1024UL)) {
-            if (flen >= 12 && file[4] == 'f' && file[5] == 't' && file[6] == 'y'
-                && file[7] == 'p') {
+            if (flen >= 12 && vb_byte(4) == 'f' && vb_byte(5) == 't' && vb_byte(6) == 'y'
+                && vb_byte(7) == 'p') {
                 if (parse_mp4() == 0) { last_parse_flen = flen; }
                 /* Decode AAC once the audio track becomes available. */
                 if (atrk_ok && !audio_decoded) {
@@ -1383,7 +1402,7 @@ void vidplay_main(int argc, char **argv)
                         int n_decoded2 = 0;
                         static unsigned char adts_buf2[4096];
                         for (int ai = 0; ai < atrk.n; ai++) {
-                            unsigned char *abuf = (unsigned char *)&file[atrk.off[ai]];
+                            unsigned long aoff = atrk.off[ai];
                             int abytes = (int)atrk.sz[ai];
                             int frame_len = 7 + abytes;
                             int sr_idx = 4;
@@ -1407,7 +1426,7 @@ void vidplay_main(int argc, char **argv)
                             adts_buf2[5] = ((frame_len & 7) << 5) | 0x1F;
                             adts_buf2[6] = 0xFC;
                             for (int i = 0; i < abytes && i < 4089; i++)
-                                adts_buf2[7 + i] = abuf[i];
+                                adts_buf2[7 + i] = (unsigned char)vb_byte(aoff + (unsigned long)i);
                             int n = aac_decode_frame(&aac_dec2, adts_buf2, 7 + abytes, pcm_out2, 4096);
                             if (n > 0) {
                                 n_decoded2++;
@@ -1665,20 +1684,24 @@ void vidplay_main(int argc, char **argv)
 
 static void poll_download(void)
 {
+    static char chunk[4096];
     if (download_done || fetch_fd < 0) return;
-    while (flen < VIDEO_FILE_MAX) {
-        unsigned long want = VIDEO_FILE_MAX - flen;
+    while (vb_total < (unsigned long)VIDEO_FILE_MAX) {
+        unsigned long want = (unsigned long)VIDEO_FILE_MAX - vb_total;
         if (want > 4000) want = 4000;
-        long got = wc_read(fetch_fd, file + flen, want);
+        if (want > sizeof chunk) want = sizeof chunk;
+        long got = wc_read(fetch_fd, chunk, want);
         if (got < 0) { download_done = 1; return; }
         if (got > 0) {
-            flen += (unsigned long)got;
+            vb_append(chunk, (unsigned long)got);
+            flen = vb_total;
             return;
         }
         if (!wc_net_busy()) {
-            got = wc_read(fetch_fd, file + flen, want);
+            got = wc_read(fetch_fd, chunk, want);
             if (got > 0) {
-                flen += (unsigned long)got;
+                vb_append(chunk, (unsigned long)got);
+                flen = vb_total;
                 return;
             }
             download_done = 1;
