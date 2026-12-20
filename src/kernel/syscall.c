@@ -495,6 +495,9 @@ void syscall_handler(struct syscall_frame *f)
         proc_fault_exit(f, SIGSEGV, 0, 0);
         return;
     }
+    /* Keep the SB16 DMA fed while a ring-3 program runs: pump audio on every
+     * syscall so chunks advance even when the idle loop never gets the CPU. */
+    audio_pump();
     switch (f->rax) {
     case SYS_WRITE:
         f->rax = (uint64_t)sys_write(f->rdi, f->rsi, f->rdx);
