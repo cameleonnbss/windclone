@@ -59,6 +59,7 @@ static struct vframe vframes[VID_FRAMES_MAX];
 static int      vframe_n;
 static int      v_fps = 24;
 static long     audio_total_samples = 0;
+static int      audio_decoded = 0;
 static int      v_w, v_h;
 static const char *v_kind = "raw";
 static char     url[VIDEO_PATH_MAX];
@@ -1326,7 +1327,10 @@ void vidplay_main(int argc, char **argv)
                 pcm16[i] = (int16_t)(16000 * ((i / 441) % 2 ? 1 : -1));
             long ar = wc_audio_pcm16_async(pcm16, (unsigned)nsamples, 22050);
             if (ar >= 0) {
-                audio_total_samples = (long)nsamples;
+                /* Only 524288 samples (1 MiB) fit in AUDIO_PCM_MAX. */
+                long queued = nsamples;
+                if (queued > 524288L) queued = 524288L;
+                audio_total_samples = queued;
                 unsigned n = app_str(logline, 0, "vidplay: audio PCM16 ", sizeof logline);
                 n = vp_app_dec(logline, n, nsamples, sizeof logline);
                 n = app_str(logline, n, " samples 22050 Hz (SB16 ch5, test tone)", sizeof logline);
@@ -1359,6 +1363,71 @@ void vidplay_main(int argc, char **argv)
             if (flen >= 12 && file[4] == 'f' && file[5] == 't' && file[6] == 'y'
                 && file[7] == 'p') {
                 if (parse_mp4() == 0) { last_parse_flen = flen; }
+                /* Decode AAC once the audio track becomes available. */
+                if (atrk_ok && !audio_decoded) {
+                    audio_decoded = 1;
+                    aac_decoder_t aac_dec2;
+                    int aac_rate2 = (atrk.timescale > 0) ? (int)atrk.timescale : 44100;
+                    if (aac_rate2 < 8000 || aac_rate2 > 48000) aac_rate2 = 44100;
+                    if (aac_init(&aac_dec2, aac_rate2, 1) == 0) {
+                        log_str("vidplay: AAC-LC decoder initialized (streaming)", "");
+                        static int16_t pcm_out2[4096];
+                        static int16_t pcm_all2[1 << 17];
+                        long total_samples2 = 0;
+                        long rms_sum2 = 0;
+                        int n_decoded2 = 0;
+                        static unsigned char adts_buf2[4096];
+                        for (int ai = 0; ai < atrk.n; ai++) {
+                            unsigned char *abuf = (unsigned char *)&file[atrk.off[ai]];
+                            int abytes = (int)atrk.sz[ai];
+                            int frame_len = 7 + abytes;
+                            int sr_idx = 4;
+                            if (aac_rate2 >= 96000) sr_idx = 0;
+                            else if (aac_rate2 >= 88200) sr_idx = 1;
+                            else if (aac_rate2 >= 64000) sr_idx = 2;
+                            else if (aac_rate2 >= 48000) sr_idx = 3;
+                            else if (aac_rate2 >= 44100) sr_idx = 4;
+                            else if (aac_rate2 >= 32000) sr_idx = 5;
+                            else if (aac_rate2 >= 24000) sr_idx = 6;
+                            else if (aac_rate2 >= 22050) sr_idx = 7;
+                            else if (aac_rate2 >= 16000) sr_idx = 8;
+                            else if (aac_rate2 >= 12000) sr_idx = 9;
+                            else if (aac_rate2 >= 11025) sr_idx = 10;
+                            else sr_idx = 11;
+                            adts_buf2[0] = 0xFF;
+                            adts_buf2[1] = 0xF1;
+                            adts_buf2[2] = (1 << 6) | (sr_idx << 2) | (1 >> 2);
+                            adts_buf2[3] = ((1 & 3) << 6) | ((frame_len >> 11) & 0x03);
+                            adts_buf2[4] = (frame_len >> 3) & 0xFF;
+                            adts_buf2[5] = ((frame_len & 7) << 5) | 0x1F;
+                            adts_buf2[6] = 0xFC;
+                            for (int i = 0; i < abytes && i < 4089; i++)
+                                adts_buf2[7 + i] = abuf[i];
+                            int n = aac_decode_frame(&aac_dec2, adts_buf2, 7 + abytes, pcm_out2, 4096);
+                            if (n > 0) {
+                                n_decoded2++;
+                                for (int i = 0; i < n && (total_samples2 + i) < (1 << 17); i++)
+                                    pcm_all2[total_samples2 + i] = pcm_out2[i];
+                                total_samples2 += n;
+                                for (int i = 0; i < n; i++) {
+                                    long v = pcm_out2[i];
+                                    rms_sum2 += v * v;
+                                }
+                            }
+                        }
+                        {
+                            unsigned n = app_str(logline, 0, "vidplay: audio decoded ", sizeof logline);
+                            n = vp_app_dec(logline, n, (unsigned long)n_decoded2, sizeof logline);
+                            n = app_str(logline, n, " frames, ", sizeof logline);
+                            n = vp_app_dec(logline, n, (unsigned long)total_samples2, sizeof logline);
+                            n = app_str(logline, n, " samples", sizeof logline);
+                            logline_emit(n);
+                        }
+                        aac_free(&aac_dec2);
+                    } else {
+                        log_str("vidplay: AAC-LC decoder init failed (streaming)", "");
+                    }
+                }
             }
         }
         if (!paused || step_pending) {
