@@ -22,6 +22,7 @@
 #include "string.h"
 #include "timer.h"
 #include "vfs.h"
+#include "state.h"
 #include "vfs.h"
 #include "desktop.h"
 #include "net.h"
@@ -915,6 +916,31 @@ static void ex_open_file(const char *full)
     serial_write("\n");
 }
 
+#define EX_STATE "/explorer.ini"
+static void ex_path_save(void)
+{
+    char buf[160]; int n = 0;
+    const char *k = "path="; while (*k) buf[n++] = *k++;
+    for (int i = 0; ex_path[i] && n < 150; i++) buf[n++] = ex_path[i];
+    buf[n++] = '\n';
+    state_save(EX_STATE, buf, n);
+}
+static int ex_path_restore(void)
+{
+    char buf[160];
+    if (state_load(EX_STATE, buf, (int)sizeof buf) <= 0) return 0;
+    if (strncmp(buf, "path=", 5) != 0) return 0;
+    char p[96]; int n = 0;
+    int i = 5; while (buf[i] && buf[i] != '\n' && buf[i] != '\r' && n < 95) p[n++] = buf[i++];
+    p[n] = '\0';
+    if (n == 0) return 0;
+    ex_copy(ex_path, (int)sizeof ex_path, p);
+    serial_write("wm: explorer restored path ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write("\n");
+    return 1;
+}
+
 static void ex_enter(int row)
 {
     if (row < 0 || row >= ex_count)
@@ -935,6 +961,7 @@ static void ex_enter(int row)
             ex_hist_i = ex_hist_n - 1;
         }
         ex_copy(ex_path, (int)sizeof ex_path, r->full);
+        ex_path_save();
         ex_sel = -1;
         ex_page = 0;
         serial_write("wm: explorer enter ");
@@ -1805,6 +1832,7 @@ static void ex_address_commit(void)
             /* same path: keep current index */
         }
         ex_copy(ex_path, (int)sizeof ex_path, parsed);
+        ex_path_save();
         ex_sel = -1;
         ex_page = 0;
         ex_addr_edit = 0;
@@ -2542,6 +2570,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                         ex_hist_i = ex_hist_n - 1;
                     }
                     ex_copy(ex_path, (int)sizeof ex_path, ex_crumb_path[i]);
+                    ex_path_save();
                     ex_sel = -1;
                     ex_page = 0;
                     serial_write("wm: explorer address ");
@@ -2609,6 +2638,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             int ry = cy + 40 + i * 34;
             if (my >= ry && my < ry + 32) {
                 ex_copy(ex_path, (int)sizeof ex_path, paths[i]);
+                ex_path_save();
                 ex_sel = -1;
                 ex_page = 0;
                 klog("wm: explorer tab %s", ex_tab_name());
@@ -2632,6 +2662,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                         ex_path[0] = '\0';
                     } else {
                         ex_path[0] = v.letter; ex_path[1] = ':'; ex_path[2] = '\0';
+                        ex_path_save();
                     }
                     ex_sel = -1;
                     ex_page = 0;
@@ -2660,6 +2691,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     return 1;
                 }
                 ex_copy(ex_path, (int)sizeof ex_path, ex_favs[i]);
+                ex_path_save();
                 ex_sel = -1;
                 ex_page = 0;
                 ex_status_set(tr("ready"));
@@ -2679,6 +2711,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         if (ex_hist_i > 0) {
             ex_hist_i--;
             ex_copy(ex_path, (int)sizeof ex_path, ex_hist[ex_hist_i]);
+            ex_path_save();
             ex_sel = -1;
             ex_page = 0;
             serial_write("wm: explorer address ");
@@ -2698,6 +2731,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         if (ex_hist_i >= 0 && ex_hist_i < ex_hist_n - 1) {
             ex_hist_i++;
             ex_copy(ex_path, (int)sizeof ex_path, ex_hist[ex_hist_i]);
+            ex_path_save();
             ex_sel = -1;
             ex_page = 0;
             serial_write("wm: explorer address ");
@@ -2992,6 +3026,10 @@ void explorer_open_at(const char *path)
     if (path == NULL || path[0] == '\0')
         return;
     ex_copy(ex_path, (int)sizeof ex_path, path);
+    if (strcmp(path, "docs") == 0)
+        ex_path_restore();
+    else
+        ex_path_save();
     ex_sel = -1;
     ex_page = 0;
     ex_clip_mode = 0;
