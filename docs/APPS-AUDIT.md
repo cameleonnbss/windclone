@@ -9,7 +9,7 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 | Programme | Rôle | État |
 |-----------|------|------|
 | `calc` | Calculatrice en ligne de commande | Vraie appli (évaluateur) |
-| `calcwin` (fenêtre noyau) | Calculatrice graphique | Vraie appli — clavier complet (chiffres, opérateurs, Entrée, Retour arrière, `c` effacer, `s` scientifique, `h` historique, `e`, `p`, `q`/Échap pour fermer) |
+| `calcwin` (fenêtre noyau) | Calculatrice graphique | Vraie appli — clavier complet (chiffres, opérateurs, Entrée, Retour arrière, `c` effacer, `s` scientifique, `h` historique, `e`, `p`, `q`/Échap pour fermer), mémoire M+/MR/MC, historique 20 entrées et expression courante enregistrés dans `/calc.ini` (VFS + repli FAT) : testé QEMU fermeture/réouverture et redémarrage |
 | `note` | Bloc-notes en ligne de commande | Vraie appli |
 | `notewin` (fenêtre noyau) | Bloc-notes graphique | Vraie appli — sélection (Shift+flèches, Ctrl+A), couper/copier/coller (Ctrl+C/X/V), flèches/Home/End/PageUp/PageDown/Suppr, dialogue Ouvrir/Enregistrer navigable dans les dossiers et volumes |
 | `explorer` (fenêtre noyau) | Explorateur de fichiers | Vraie appli — propriétés, ouverture PNG/JPEG vers Photos, menu contextuel clic droit à 9 entrées (Ouvrir, Copier, Coller, Renommer, Supprimer, Propriétés, Nouveau dossier, Actualiser) |

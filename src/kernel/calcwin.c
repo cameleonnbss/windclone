@@ -6,6 +6,7 @@
 #include "mouse.h"
 #include "serial.h"
 #include "string.h"
+#include "state.h"
 
 #define SCALE (1LL << 24)      /* binary fixed point: multiply/divide need no libgcc */
 #define PI    52707179LL
@@ -25,6 +26,80 @@ static char hist[20][256];
 static int hist_n = 0;
 static char mem_expr[128];
 static int mem_set = 0;
+
+#define CALC_STATE "/calc.ini"
+static void calc_append(char *buf, int *n, int cap, const char *s)
+{
+    while (s && *s && *n < cap - 1) buf[(*n)++] = *s++;
+}
+static void calc_append_int(char *buf, int *n, int cap, int v)
+{
+    char t[16]; int ti = 0;
+    if (v == 0) t[ti++] = '0';
+    while (v > 0 && ti < 15) { t[ti++] = (char)('0' + v % 10); v /= 10; }
+    while (ti > 0 && *n < cap - 1) buf[(*n)++] = t[--ti];
+}
+static void calc_save(void)
+{
+    char buf[4096];
+    int n = 0;
+    calc_append(buf, &n, (int)sizeof buf, "sci=");
+    calc_append_int(buf, &n, (int)sizeof buf, sci);
+    calc_append(buf, &n, (int)sizeof buf, "\nmem=");
+    calc_append(buf, &n, (int)sizeof buf, mem_set ? mem_expr : "");
+    calc_append(buf, &n, (int)sizeof buf, "\nexpr=");
+    calc_append(buf, &n, (int)sizeof buf, expr);
+    calc_append(buf, &n, (int)sizeof buf, "\ndisp=");
+    calc_append(buf, &n, (int)sizeof buf, disp);
+    calc_append(buf, &n, (int)sizeof buf, "\n");
+    for (int i = 0; i < hist_n; i++) {
+        calc_append(buf, &n, (int)sizeof buf, "h=");
+        calc_append(buf, &n, (int)sizeof buf, hist[i]);
+        calc_append(buf, &n, (int)sizeof buf, "\n");
+    }
+    if (state_save(CALC_STATE, buf, n) == 0)
+        serial_write("calc: saved state\n");
+}
+static void calc_line(const char *v, char *out, int cap)
+{
+    int i = 0;
+    while (v[i] && v[i] != '\n' && v[i] != '\r' && i < cap - 1) { out[i] = v[i]; i++; }
+    out[i] = '\0';
+}
+static void calc_load(void)
+{
+    char buf[4096];
+    int n = state_load(CALC_STATE, buf, (int)sizeof buf);
+    if (n <= 0) return;
+    hist_n = 0;
+    mem_set = 0; mem_expr[0] = '\0';
+    int p = 0;
+    while (p < n) {
+        int e = p;
+        while (e < n && buf[e] != '\n') e++;
+        char line[512];
+        int len = e - p;
+        if (len > (int)sizeof line - 1) len = (int)sizeof line - 1;
+        for (int i = 0; i < len; i++) line[i] = buf[p + i];
+        line[len] = '\0';
+        if (strncmp(line, "sci=", 4) == 0) sci = (line[4] == '1');
+        else if (strncmp(line, "mem=", 4) == 0) {
+            calc_line(line + 4, mem_expr, (int)sizeof mem_expr);
+            mem_set = mem_expr[0] != '\0';
+        } else if (strncmp(line, "expr=", 5) == 0) {
+            calc_line(line + 5, expr, (int)sizeof expr);
+            expr_len = (int)strlen(expr);
+        } else if (strncmp(line, "disp=", 5) == 0) {
+            calc_line(line + 5, disp, (int)sizeof disp);
+        } else if (strncmp(line, "h=", 2) == 0 && hist_n < 20) {
+            calc_line(line + 2, hist[hist_n], 256);
+            hist_n++;
+        }
+        p = e;
+        while (p < n && (buf[p] == '\n' || buf[p] == '\r')) p++;
+    }
+    serial_write("calc: loaded state\n");
+}
 
 /* use simpler labels */
 static const char *L(int r,int c) {
@@ -238,6 +313,7 @@ static void evaluate(void){
     expr_len=0; int k=0; while(disp[k]&&k<255){expr[k]=disp[k];k++;} expr[k]='\0'; expr_len=k;
     err=0;
     result_shown=1;
+    calc_save();
 }
 
 static void append(const char *s){
@@ -300,6 +376,7 @@ static void mem_store(void){
     int i=0; while(expr[i] && i<127){ mem_expr[i]=expr[i]; i++; } mem_expr[i]='\0';
     mem_set=(i>0);
     serial_write(mem_set?"calc: memoire stockee\n":"calc: memoire vide\n");
+    calc_save();
 }
 static void mem_recall(void){
     if(!mem_set){ serial_write("calc: memoire vide\n"); return; }
@@ -309,17 +386,28 @@ static void mem_recall(void){
 static void mem_clear(void){
     mem_set=0; mem_expr[0]='\0';
     serial_write("calc: memoire effacee\n");
+    calc_save();
 }
 
-void calcwin_open(void){ active=1; clear_all(); sci=0; hist_open=0; mem_set=0; mem_expr[0]='\0'; serial_write("calc: ready\n"); }
+void calcwin_open(void){
+    active=1; clear_all(); hist_open=0;
+    calc_load();
+    serial_write("calc: ready\n");
+}
 int calcwin_active(void){ return active; }
-void calcwin_close(void){ if(!active) return; active=0; serial_write("calc: closed\n"); }
+void calcwin_close(void){
+    if(!active) return;
+    calc_save();
+    active=0;
+    serial_write("calc: closed\n");
+}
 
 void calcwin_key(int ch){
     if(!active) return;
     if(ch=='q'||ch=='Q'||ch==17){ calcwin_close(); return; }
     if(ch=='s'||ch=='S'){
         sci=!sci;
+        calc_save();
         serial_write(sci?"calc: mode scientifique\n":"calc: mode standard\n");
         return;
     }
