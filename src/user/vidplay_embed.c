@@ -1329,7 +1329,17 @@ void vidplay_main(int argc, char **argv)
 
     int first_frame_logged = 0;
     while (running) {
+        static unsigned long stall_flen = 0;
+        static int stall_cnt = 0;
         poll_download();
+        if (flen == stall_flen) {
+            if (stall_cnt < 100000) stall_cnt++;
+        } else {
+            stall_flen = flen;
+            stall_cnt = 0;
+        }
+        if (!download_done && stall_cnt > 20000 && flen > 0)
+            download_done = 1;
         /* Discover newly downloaded frames (streaming playback). */
         if (is_url && flen > last_parse_flen + (64UL * 1024UL)) {
             if (flen >= 12 && file[4] == 'f' && file[5] == 't' && file[6] == 'y'
@@ -1514,13 +1524,18 @@ void vidplay_main(int argc, char **argv)
                 * 22050UL / (unsigned long)(v_fps > 0 ? v_fps : 25);
             int video_finished = download_done && (frame >= vframe_n - 1) &&
                 (vframe_n > 0);
+            unsigned long final_ms;
+            if (video_finished)
+                final_ms = (unsigned long)(vframe_n > 1 ? vframe_n - 1 : 0) * 1000UL /
+                           (unsigned long)(v_fps > 0 ? v_fps : 25);
+            else
+                final_ms = (unsigned long)apos * 1000UL / 22050UL;
             if (apos >= audio_total_samples ||
                 (video_finished && apos >= last_frame_time)) {
                 /* Audio finished: show last frame and exit */
                 frame = vframe_n - 1;
                 redraw = 1;
                 /* Final playback summary. */
-                unsigned long final_ms = (unsigned long)apos * 1000UL / 22050UL;
                 unsigned long drift = final_ms - (unsigned long)(vframe_n - 1) * 1000UL / (unsigned long)v_fps;
                 unsigned n2 = app_str(logline, 0, "vidplay: done frames=", sizeof logline);
                 n2 = vp_app_dec(logline, n2, (unsigned long)vframe_n, sizeof logline);
