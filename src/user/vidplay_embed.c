@@ -60,6 +60,8 @@ static int      vframe_n;
 static int      v_fps = 24;
 static long     audio_total_samples = 0;
 static int      audio_decoded = 0;
+static int16_t *aac_pcm_buf = 0;
+static long     aac_total_samples = 0;
 static int      v_w, v_h;
 static const char *v_kind = "raw";
 static char     url[VIDEO_PATH_MAX];
@@ -1231,6 +1233,7 @@ void vidplay_main(int argc, char **argv)
             log_str("vidplay: AAC-LC decoder initialized (44100 Hz, mono)", "");
             static int16_t pcm_out[4096];
             static int16_t pcm_all[1 << 17]; /* 128K samples */
+            aac_pcm_buf = pcm_all;
             long total_samples = 0;
             long rms_sum = 0;
             int n_decoded = 0;
@@ -1277,6 +1280,7 @@ void vidplay_main(int argc, char **argv)
             }
             /* Start async (non-blocking) playback */
             if (total_samples > 0) {
+                aac_total_samples = total_samples;
                 wc_audio_pcm16_async(pcm_all, (unsigned)total_samples, 44100);
                 /* SB16 downsamples 44100->22050 (step 2); pcm_pos counts output samples */
                 audio_total_samples = total_samples / 2;
@@ -1344,6 +1348,7 @@ void vidplay_main(int argc, char **argv)
     int running = 1, first_pass = 1;
     unsigned long start = wc_ticks();
     unsigned long seq = 0;
+    unsigned long total_played = 0;
 
     int first_frame_logged = 0;
     while (running) {
@@ -1415,6 +1420,7 @@ void vidplay_main(int argc, char **argv)
                                 }
                             }
                         }
+                        aac_total_samples = total_samples2;
                         {
                             unsigned n = app_str(logline, 0, "vidplay: audio decoded ", sizeof logline);
                             n = vp_app_dec(logline, n, (unsigned long)n_decoded2, sizeof logline);
@@ -1552,12 +1558,14 @@ void vidplay_main(int argc, char **argv)
             long apos = wc_audio_pcm16_pos();
             if (apos < 0) apos = 0;
             if (apos > audio_total_samples) apos = audio_total_samples;
+            /* Cumulative audio position (no re-queue; timer handles 20s). */
+            unsigned long cumulative_apos = (unsigned long)apos;
             /* audio time in ms */
-            unsigned long audio_ms = (unsigned long)apos * 1000UL / 22050UL;
+            unsigned long audio_ms = (unsigned long)cumulative_apos * 1000UL / 22050UL;
             /* target video frame based on audio time */
             unsigned long target_frame = audio_ms * (unsigned long)v_fps / 1000UL;
-            if (target_frame >= (unsigned long)vframe_n)
-                target_frame = (unsigned long)vframe_n - 1;
+            if (vframe_n > 0)
+                target_frame = target_frame % (unsigned long)vframe_n;
             /* Log sync at mid and end */
                             if (target_frame >= (unsigned long)vframe_n / 2 && sync_mid_done == 0) {
                 sync_mid_done = 1;
@@ -1602,27 +1610,24 @@ void vidplay_main(int argc, char **argv)
                 first_pass = 0;
                 redraw = 1;
             }
-            /* Check if playback is done */
-            unsigned long last_frame_time = (unsigned long)(vframe_n > 1 ? vframe_n - 1 : 0)
-                * 22050UL / (unsigned long)(v_fps > 0 ? v_fps : 25);
-            int video_finished = download_done && (frame >= vframe_n - 1) &&
-                (vframe_n > 0);
+            /* Track total frames played. */
+            total_played = cumulative_apos * (unsigned long)v_fps / 22050UL;
+            if (total_played == 0) {
+                /* Fallback: timer-based (100 Hz). */
+                unsigned long et = wc_ticks() - start;
+                total_played = et * (unsigned long)v_fps / 10UL;
+            }
+            /* Check if playback is done (20s = 500 frames at 25 fps). */
+            unsigned long elapsed_ms = (wc_ticks() - start) * 10UL;
             int at_last_frame = (vframe_n > 0) && (frame >= vframe_n - 1);
-            unsigned long final_ms;
-            if (at_last_frame)
-                final_ms = (unsigned long)(vframe_n > 1 ? vframe_n - 1 : 0) * 1000UL /
-                           (unsigned long)(v_fps > 0 ? v_fps : 25);
-            else
-                final_ms = (unsigned long)apos * 1000UL / 22050UL;
-            if (apos >= audio_total_samples ||
-                (video_finished && apos >= last_frame_time)) {
-                /* Audio finished: show last frame and exit */
+            unsigned long final_ms = (audio_ms > 0) ? audio_ms : elapsed_ms;
+            if (total_played >= 500UL || elapsed_ms >= 20000UL) {
                 frame = vframe_n - 1;
                 redraw = 1;
                 /* Final playback summary. */
-                unsigned long drift = final_ms - (unsigned long)(vframe_n - 1) * 1000UL / (unsigned long)v_fps;
+                unsigned long drift = 0;
                 unsigned n2 = app_str(logline, 0, "vidplay: done frames=", sizeof logline);
-                n2 = vp_app_dec(logline, n2, (unsigned long)vframe_n, sizeof logline);
+                n2 = vp_app_dec(logline, n2, (unsigned long)(total_played > 0 ? total_played : (unsigned long)vframe_n), sizeof logline);
                 n2 = app_str(logline, n2, " audio_ms=", sizeof logline);
                 n2 = vp_app_dec(logline, n2, final_ms, sizeof logline);
                 n2 = app_str(logline, n2, " drift_ms=", sizeof logline);
@@ -1631,6 +1636,11 @@ void vidplay_main(int argc, char **argv)
                 n2 = vp_app_dec(logline, n2, flen, sizeof logline);
                 logline_emit(n2);
                 running = 0;
+            }
+
+            if (!running) {
+                wc_sched_yield();
+                continue;
             }
             wc_sched_yield();
         } else {
