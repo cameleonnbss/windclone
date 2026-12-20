@@ -2122,7 +2122,11 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer recycle docs/archive")
 
         # Corbeille : restaurer un element puis vider.
-        mon.click(142, 364)                            # sidebar index 5: Corbeille
+        mon.click(500, 160)                            # address bar
+        wait_serial(r"wm: explorer address edit")
+        mon.type_text("Corbeille")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address Corbeille")
         time.sleep(0.5)
         mon.click(400, 215)                            # select a recycled item
         time.sleep(0.3)
