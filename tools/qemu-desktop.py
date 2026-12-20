@@ -2067,11 +2067,11 @@ def scenario_actions(sc, mon, W, H):
         # Calc so the desktop is not in typing mode.
         mon.right_click(task_button_x(2, 4), H - TASKBAR_H + 22)
         wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(2, 4), H - TASKBAR_H + 22 - 5 * 22 + 4)
+        mon.click(task_button_x(2, 4) + 90, H - TASKBAR_H + 22 - 5 * 22 + 4)
         wait_serial(r"wm: taskbar pinned")
         mon.right_click(task_button_x(2, 4), H - TASKBAR_H + 22)
         wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(2, 4), H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
+        mon.click(task_button_x(2, 4) + 90, H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
         wait_serial(r"wm: jumplist action")
         # Third notification from Calc.
         mon.qmp.chord("meta_l-r")
