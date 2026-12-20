@@ -41,7 +41,10 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   PNG, taille, pixel relu) ; lecture PNG palette/RGB, BMP et PAINT2.
   Outils : pinceau, ligne, rectangle, cercle, pot de peinture (remplissage
   par diffusion), gomme, palette 8 couleurs, taille ±, annuler (4 niveaux),
-  Effacer. Raccourcis 1-5, `e`, `u`.
+  Effacer. Raccourcis 1-5, `e`, `u`. À la fermeture, le canevas courant, le
+  fichier d'origine, la couleur, la taille et l'outil sont sauvegardés dans
+  `/paint.autosave` + `/paint.meta` et restaurés à la réouverture et au
+  redémarrage (testé QEMU).
 - **Lecteur multimédia** (`WIN_MEDIA`) : liste `Musique/` et `Vidéos/`,
   métadonnées réelles (taille, format, fréquence, canaux, durée ms), lecture
   des WAV PCM sur SB16 (DMA 8 bits mono), Lire/Précédent/Suivant. Playlist
