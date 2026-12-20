@@ -63,32 +63,138 @@ jobs:
           path: /tmp/windclone-smoke.log
           if-no-files-found: ignore
 
-      - name: Capture screenshots
+      - name: UI desktop capture
         if: always()
-        timeout-minutes: 10
+        timeout-minutes: 3
         continue-on-error: true
         run: |
-          python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -5 || true
+          python3 tools/qemu-desktop.py windclone.iso capture 2>&1 | tail -20 || true
+
+      - name: YouTube capture
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
           python3 tools/qemu-desktop.py windclone.iso youtubeshot > /tmp/shot-youtube.log 2>&1 || true
+          echo "=== youtube log ==="; cat /tmp/shot-youtube.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: youtube-log
+          path: /tmp/shot-youtube.log
+          if-no-files-found: ignore
+
+      - name: GitHub capture
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
           python3 tools/qemu-desktop.py windclone.iso githubshot > /tmp/shot-github.log 2>&1 || true
-          # vidplaytest serves demo.mp4 from the harness HTTP server and writes
-          # /tmp/wc-vidplay.png; browsertest writes the rich page and JPEG shots.
+          echo "=== github log ==="; cat /tmp/shot-github.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: github-log
+          path: /tmp/shot-github.log
+          if-no-files-found: ignore
+
+      - name: Vidplay capture
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
           python3 tools/qemu-desktop.py windclone.iso vidplaytest > /tmp/shot-vidplay.log 2>&1 || true
+          echo "=== FULL VIDPLAY LOG ==="
+          cat /tmp/shot-vidplay.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vidplay-log
+          path: /tmp/shot-vidplay.log
+          if-no-files-found: ignore
+
+      - name: Browser capture
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
           python3 tools/qemu-desktop.py windclone.iso browsertest > /tmp/shot-browser.log 2>&1 || true
+          echo "=== browser log ==="; cat /tmp/shot-browser.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-log
+          path: /tmp/shot-browser.log
+          if-no-files-found: ignore
+
+      - name: Vidplay HD/big/H264/audio capture
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
           python3 tools/qemu-desktop.py windclone.iso vidplayhd > /tmp/shot-vidplayhd.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso vidplaybig > /tmp/shot-vidplaybig.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso vidplayh264 > /tmp/shot-vidplayh264.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso vidplayaudio > /tmp/shot-vidplayaudio.log 2>&1 || true
+          echo "=== vidplayhd log ==="; cat /tmp/shot-vidplayhd.log
+          echo "=== vidplaybig log ==="; cat /tmp/shot-vidplaybig.log
+          echo "=== vidplayh264 log ==="; cat /tmp/shot-vidplayh264.log
+          echo "=== vidplayaudio log ==="; cat /tmp/shot-vidplayaudio.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vidplay-hd-log
+          path: |
+            /tmp/shot-vidplayhd.log
+            /tmp/shot-vidplaybig.log
+            /tmp/shot-vidplayh264.log
+            /tmp/shot-vidplayaudio.log
+          if-no-files-found: ignore
+
+      - name: Browser features/real/large/tabs capture
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
           python3 tools/qemu-desktop.py windclone.iso browserfeatures > /tmp/shot-bfeat.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso browserreal > /tmp/shot-breal.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso browserlarge > /tmp/shot-blarge.log 2>&1 || true
           python3 tools/qemu-desktop.py windclone.iso browsertabs > /tmp/shot-btabs.log 2>&1 || true
+          echo "=== browserfeatures log ==="; cat /tmp/shot-bfeat.log
+          echo "=== browserreal log ==="; cat /tmp/shot-breal.log
+          echo "=== browserlarge log ==="; cat /tmp/shot-blarge.log
+          echo "=== browsertabs log ==="; cat /tmp/shot-btabs.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-features-log
+          path: |
+            /tmp/shot-bfeat.log
+            /tmp/shot-breal.log
+            /tmp/shot-blarge.log
+            /tmp/shot-btabs.log
+          if-no-files-found: ignore
+
+      - name: YouTube local capture
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
           python3 tools/qemu-desktop.py windclone.iso youtubelocal > /tmp/shot-ytlocal.log 2>&1 || true
-          echo "=== youtube log ==="; tail -20 /tmp/shot-youtube.log
-          echo "=== github log ==="; tail -20 /tmp/shot-github.log
-          echo "=== vidplay log ==="; tail -20 /tmp/shot-vidplay.log
-          echo "=== browser log ==="; tail -20 /tmp/shot-browser.log
-          ls -la /tmp/wc-*.png 2>/dev/null || true
+          echo "=== youtubelocal log ==="; cat /tmp/shot-ytlocal.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: youtubelocal-log
+          path: /tmp/shot-ytlocal.log
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         if: always()
