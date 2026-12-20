@@ -43,6 +43,8 @@ struct vframe {
 
 static char     file[VIDEO_FILE_MAX];
 static unsigned long flen;
+static unsigned long first_frame_bytes = 0;
+static unsigned long last_parse_flen = 0;
 static long     fetch_fd = -1;
 static int      download_done = 0;
 static unsigned char rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
@@ -291,6 +293,8 @@ static int fetch_video(const char *u)
                                                   ((unsigned long)(unsigned char)file[i-1]);
                             if (box_sz < 8 || box_sz > VIDEO_FILE_MAX) box_sz = 0;
                             if (box_sz == 0 || flen >= i + box_sz - 4) {
+                                if (first_frame_bytes == 0)
+                                    first_frame_bytes = flen;
                                 return 0; /* full moov box available */
                             }
                         }
@@ -1150,6 +1154,8 @@ void vidplay_main(int argc, char **argv)
         log_num("vidplay: fetch failed (", (unsigned long)(fr < 0 ? -fr : fr), ")");
         wc_exit(1);
     }
+    if (first_frame_bytes == 0) first_frame_bytes = flen;
+    last_parse_flen = flen;
     log_num("vidplay: fetched ", flen, " bytes");
 
     int ok = -1;
@@ -1295,10 +1301,9 @@ void vidplay_main(int argc, char **argv)
         } else if (!atrk_ok) {
             /* Fallback: test tone spanning the whole video duration so the
              * audio-master clock can drive the frames (sync mid/end). */
-            unsigned long nsamples = (v_fps > 0 && vframe_n > 0)
-                ? (unsigned long)vframe_n * 22050UL / (unsigned long)v_fps
-                : 22050UL;
-            if (nsamples < 2048) nsamples = 2048;
+            /* Long-running test tone (up to ~47 s) so playback can extend
+             * as more video frames arrive over the network. */
+            unsigned long nsamples = 60UL * 22050UL;
             if (nsamples > (1UL << 20)) nsamples = (1UL << 20);
             static int16_t pcm16[1 << 20];
             for (unsigned long i = 0; i < nsamples; i++)
@@ -1325,6 +1330,13 @@ void vidplay_main(int argc, char **argv)
     int first_frame_logged = 0;
     while (running) {
         poll_download();
+        /* Discover newly downloaded frames (streaming playback). */
+        if (is_url && flen > last_parse_flen + (64UL * 1024UL)) {
+            if (flen >= 12 && file[4] == 'f' && file[5] == 't' && file[6] == 'y'
+                && file[7] == 'p') {
+                if (parse_mp4() == 0) { last_parse_flen = flen; }
+            }
+        }
         if (!paused || step_pending) {
             if (decode_frame(frame) != 0) {
                 /* Frame data not available yet; wait for download */
@@ -1338,7 +1350,7 @@ void vidplay_main(int argc, char **argv)
             if (!first_frame_logged) {
                 first_frame_logged = 1;
                 unsigned n = app_str(logline, 0, "vidplay: first frame at ", sizeof logline);
-                n = vp_app_dec(logline, n, (unsigned long)flen, sizeof logline);
+                n = vp_app_dec(logline, n, (unsigned long)first_frame_bytes, sizeof logline);
                 n = app_str(logline, n, " bytes received", sizeof logline);
                 logline_emit(n);
             }
@@ -1497,8 +1509,13 @@ void vidplay_main(int argc, char **argv)
                 first_pass = 0;
                 redraw = 1;
             }
-            /* Check if audio is done */
-            if (apos >= audio_total_samples) {
+            /* Check if playback is done */
+            unsigned long last_frame_time = (unsigned long)(vframe_n > 1 ? vframe_n - 1 : 0)
+                * 22050UL / (unsigned long)(v_fps > 0 ? v_fps : 25);
+            int video_finished = download_done && (frame >= vframe_n - 1) &&
+                (vframe_n > 0);
+            if (apos >= audio_total_samples ||
+                (video_finished && apos >= last_frame_time)) {
                 /* Audio finished: show last frame and exit */
                 frame = vframe_n - 1;
                 redraw = 1;

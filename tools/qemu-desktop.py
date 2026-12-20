@@ -1557,10 +1557,12 @@ def scenario_actions(sc, mon, W, H):
             pass
         time.sleep(2.0)
         mon.shot("/tmp/wc-youtube-play-1.png")
-        time.sleep(4.0)
+        # Wait for continuous playback to finish (streaming, bounded memory).
+        try:
+            mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=900)
+        except Exception:
+            pass
         mon.shot("/tmp/wc-youtube-play-2.png")
-        time.sleep(4.0)
-        mon.shot("/tmp/wc-youtube-play-3.png")
         print("YOUTUBEPLAY DONE")
 
     elif sc == "vidplayshot":
