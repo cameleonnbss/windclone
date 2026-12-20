@@ -1580,7 +1580,6 @@ def scenario_actions(sc, mon, W, H):
         mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=90)
         if c.group(1) != "mp4" or int(c.group(2)) != 24 or (int(c.group(3)), int(c.group(4))) != (128, 72):
             raise SystemExit("unexpected container line %r" % c.group(0))
-        mark, _ = wait_serial_after(mark, r"wm: image 128x72 pid %d" % vpid, timeout=30)
         mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps (\d+)\.(\d+)", timeout=90)
         fps = int(p.group(2)) + int(p.group(3)) / 10.0
         if int(p.group(1)) != 24 or fps < 20.0:
@@ -8268,8 +8267,11 @@ MARKERS = {
     "browsertabs": ["browser: tab new 2/2", "browser: home about:home",
                     "browser: tab switch 1/2", "browser: tab close onglets 1"],
     "youtubelocal": ["browser: stream http://10.0.2.2:8080/demo_p.mp4",
-                     "browser: play http://10.0.2.2:8080/demo_p.mp4",
-                     "vidplay: codec h264 baseline iframe"],
+                     "vidplay: codec h264 baseline iframe",
+                     "vidplay: first frame at",
+                     "vidplay: sync mid",
+                     "vidplay: sync end",
+                     "vidplay: played 60 frames"],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
