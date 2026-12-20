@@ -1303,9 +1303,9 @@ void vidplay_main(int argc, char **argv)
              * audio-master clock can drive the frames (sync mid/end). */
             /* Long-running test tone (up to ~47 s) so playback can extend
              * as more video frames arrive over the network. */
-            unsigned long nsamples = 60UL * 22050UL;
-            if (nsamples > (1UL << 20)) nsamples = (1UL << 20);
-            static int16_t pcm16[1 << 20];
+            unsigned long nsamples = 120UL * 22050UL;
+            if (nsamples > (1UL << 22)) nsamples = (1UL << 22);
+            static int16_t pcm16[1 << 22];
             for (unsigned long i = 0; i < nsamples; i++)
                 pcm16[i] = (int16_t)(16000 * ((i / 441) % 2 ? 1 : -1));
             long ar = wc_audio_pcm16_async(pcm16, (unsigned)nsamples, 22050);
@@ -1338,7 +1338,7 @@ void vidplay_main(int argc, char **argv)
             stall_flen = flen;
             stall_cnt = 0;
         }
-        if (!download_done && stall_cnt > 5000 && flen > 0)
+        if (!download_done && stall_cnt > 500000 && flen > 0)
             download_done = 1;
         /* Discover newly downloaded frames (streaming playback). */
         if (is_url && flen > last_parse_flen + (64UL * 1024UL)) {
