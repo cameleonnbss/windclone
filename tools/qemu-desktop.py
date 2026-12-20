@@ -2053,8 +2053,12 @@ def scenario_actions(sc, mon, W, H):
         mon.click(420, 420)                             # outside dismisses
         wait_serial(r"wm: quick settings closed")
     elif sc == "starttask":
-        # Letter groups are logged at boot (wm: menu group). Push three
-        # notifications from three apps: Explorer, Settings, Calc.
+        # Letter groups are emitted when the start menu opens (wm: menu group).
+        mon.click(*start_button())
+        wait_serial(r"wm: start menu opened")
+        mon.click(*start_button())
+        wait_serial(r"wm: start menu closed")
+        # Push three notifications from three apps: Explorer, Settings, Calc.
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # EXPLORATEUR
         wait_serial(r"wm: explorer opened")
         mon.double_click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES
@@ -2063,15 +2067,15 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: run dialog opened")
         mon.type_text("calc\n")
         wait_serial(r"wm: run 'calc'")
-        wait_serial(r"wm: program window opened 'calc'")
+        wait_serial(r"calc: ready")
         # Pin a taskbar button, then use its jumplist.
-        mon.right_click(task_button_x(1, 2), H - TASKBAR_H + 22)
+        mon.right_click(task_button_x(0, 3), H - TASKBAR_H + 22)
         wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(1, 2), H - TASKBAR_H + 22 - 5 * 22 + 4)
+        mon.click(task_button_x(0, 3), H - TASKBAR_H + 22 - 5 * 22 + 4)
         wait_serial(r"wm: taskbar pinned")
-        mon.right_click(task_button_x(1, 2), H - TASKBAR_H + 22)
+        mon.right_click(task_button_x(0, 3), H - TASKBAR_H + 22)
         wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(1, 2), H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
+        mon.click(task_button_x(0, 3), H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
         wait_serial(r"wm: jumplist action")
         # Open notification centre and clear all.
         mon.click(W - 119, H - TASKBAR_H + 8)
