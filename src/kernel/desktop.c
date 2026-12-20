@@ -2798,7 +2798,6 @@ int desktop_typing(void)
 
 int desktop_key_char(int ch)
 {
-    if (ch == 'a' || ch == 'A') klog("wm: dkc a oobe=%d login=%d install=%d typing=%d settings=%d", oobe_active, login_active, install_active, explorer_typing(), settings_typing());
     /* OOBE owns the keyboard on first boot. */
     if (oobe_active) {
         oobe_key(ch);
@@ -2819,10 +2818,8 @@ int desktop_key_char(int ch)
     /* A name dialog and the start menu's search field are line editors too,
      * and they are checked before the Run box because at most one of them is
      * ever open. */
-    if (explorer_typing()) {
-        if (ch >= 32 && ch < 127) klog("wm: typing mode ch=%c", (char)ch);
+    if (explorer_typing())
         return explorer_key(ch);
-    }
 
     if (settings_typing())
         return settings_key(ch);
@@ -2885,11 +2882,7 @@ int desktop_key_char(int ch)
             if (!weatherwin_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
-        if (fk != WIN_EXPLORER) {
-            if (ch >= 32 && ch < 127) klog("wm: NOT explorer focused fid=%d fk=%d ch=%c", fid, fk, (char)ch);
-        }
         if (fk == WIN_EXPLORER) {
-            if (ch >= 32 && ch < 127) klog("wm: explorer dispatch ch=%c fk=%d", (char)ch, fk);
             if (ch == 'r' || ch == 'R') { explorer_restore_selected(); painted_once = 0; return 1; }
             if (ch == 'a' || ch == 'A') { explorer_restore_all(); painted_once = 0; return 1; }
             if (ch == 'e' || ch == 'E') { explorer_empty_prompt(); painted_once = 0; return 1; }

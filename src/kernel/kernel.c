@@ -44,6 +44,7 @@
 #include "proc.h"
 #include "gfx.h"
 #include "desktop.h"
+#include "explorer.h"
 #include "settings.h"
 #include "mouse.h"
 #include "shell.h"
@@ -668,7 +669,12 @@ void kmain(void)
             /* The Run dialog owns the keyboard while it is open: its field is
              * not the prompt and not a program, so it is asked first and a
              * byte it consumes never reaches either of them. */
-            if (gfx_up && desktop_typing()) {
+            /* Explorer trash shortcuts (r/a/e) work even when no field is
+             * being edited, so route those single keys through the desktop. */
+            int explorer_shortcut = (gfx_up && desktop_explorer_focused() && !explorer_typing() &&
+                                    (ch == 'r' || ch == 'R' || ch == 'a' || ch == 'A' ||
+                                     ch == 'e' || ch == 'E'));
+            if (gfx_up && (desktop_typing() || explorer_shortcut)) {
                 desktop_key_char(ch);
                 redraw = 1;
                 continue;
