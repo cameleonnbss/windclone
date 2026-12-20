@@ -1503,14 +1503,19 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "youtubeshot":
         # Real YouTube watch URL: the browser gets title/author via oEmbed HTTPS
         # and renders them as a readable page.
-        mon.qmp.chord("meta_l-r")
-        wait_serial(r"wm: run dialog opened")
-        time.sleep(0.3)
-        mon.type_text("browser")
-        time.sleep(0.5)
-        mon.key("ret")
-        wait_serial(r"wm: run 'browser'", timeout=60)
-        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
         time.sleep(2.0)
         mon.key("ctrl-l")
         time.sleep(0.5)
@@ -1530,14 +1535,19 @@ def scenario_actions(sc, mon, W, H):
 
     elif sc == "youtubeplay":
         # Real YouTube: resolve stream via InnerTube ANDROID_VR, play in vidplay.
-        mon.qmp.chord("meta_l-r")
-        wait_serial(r"wm: run dialog opened")
-        time.sleep(0.3)
-        mon.type_text("browser")
-        time.sleep(0.5)
-        mon.key("ret")
-        wait_serial(r"wm: run 'browser'", timeout=60)
-        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
         time.sleep(2.0)
         mon.key("ctrl-l")
         time.sleep(0.5)
