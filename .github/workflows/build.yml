@@ -108,12 +108,16 @@ jobs:
           python3 tools/qemu-desktop.py windclone.iso vidplaytest > /tmp/shot-vidplay.log 2>&1 || true
           echo "=== FULL VIDPLAY LOG ==="
           cat /tmp/shot-vidplay.log
+          echo "=== SERIAL LOG (vidplay) ==="
+          cat /tmp/wc-wm.log 2>/dev/null || echo "(no serial log)"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: vidplay-log
-          path: /tmp/shot-vidplay.log
+          path: |
+            /tmp/shot-vidplay.log
+            /tmp/wc-wm.log
           if-no-files-found: ignore
 
       - name: Browser capture

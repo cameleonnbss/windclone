@@ -1465,6 +1465,26 @@ void vidplay_main(int argc, char **argv)
                 redraw = 1;
                 step_pending = 1;
             }
+            /* Print 'played' when frame reaches last (once), before audio ends */
+            if (first_pass && frame >= vframe_n - 1) {
+                unsigned long now = wc_ticks();
+                unsigned long dt = now - start;
+                unsigned long frames = (unsigned long)vframe_n;
+                unsigned long tenths;
+                if (frames > 1 && dt > 0)
+                    tenths = ((frames - 1) * 1000UL) / dt;
+                else
+                    tenths = (unsigned long)v_fps * 10UL;
+                unsigned n = app_str(logline, 0, "vidplay: played ", sizeof logline);
+                n = vp_app_dec(logline, n, frames, sizeof logline);
+                n = app_str(logline, n, " frames, fps ", sizeof logline);
+                n = vp_app_dec(logline, n, tenths / 10UL, sizeof logline);
+                logline[n++] = '.';
+                logline[n++] = (char)('0' + (tenths % 10UL));
+                logline_emit(n);
+                first_pass = 0;
+                redraw = 1;
+            }
             /* Check if audio is done */
             if (apos >= audio_total_samples) {
                 /* Audio finished: show last frame and exit */
