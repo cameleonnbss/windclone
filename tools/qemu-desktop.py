@@ -2128,7 +2128,9 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"wm: explorer address Corbeille")
         time.sleep(0.5)
-        mon.click(400, 215)                            # select a recycled item
+        mon.click(400, 210)                            # select a recycled item (try row 0)
+        time.sleep(0.3)
+        mon.click(400, 230)                            # ensure a row is selected
         time.sleep(0.3)
         mon.type_text("r")                             # Restaurer (raccourci)
         wait_serial(r"wm: explorer restore selected")
