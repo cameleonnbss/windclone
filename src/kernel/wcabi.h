@@ -217,6 +217,8 @@
 #define SYS_AUDIO_PCM16 30
 #define SYS_AUDIO_PCM16_ASYNC 31   /* (samples, len, rate) async 16-bit PCM    */
 #define SYS_AUDIO_PCM16_POLL  32   /* () 1 still playing, 0 done, -1 absent    */
+#define SYS_AUDIO_PCM16_POS   42   /* () samples consumed so far (async)        */
+
 
 /* v0.1.247: audio control/WAV output, UDP sockets and process statistics. */
 #define SYS_AUDIO_INFO     33   /* (struct wc_audio_info *out)               */

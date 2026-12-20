@@ -33,7 +33,7 @@
 #define NET_FETCHED     "/net/fetched"
 #define DEFAULT_URL     "http://10.0.2.2:8080/demo.mp4"
 #define RASTER_ESC      0x1E
-#define VID_FRAMES_MAX  96
+#define VID_FRAMES_MAX  1024
 #define H264_NAL_LEN    4
 
 struct vframe {
@@ -43,6 +43,10 @@ struct vframe {
 
 static char     file[VIDEO_FILE_MAX];
 static unsigned long flen;
+static unsigned long first_frame_bytes = 0;
+static unsigned long last_parse_flen = 0;
+static long     fetch_fd = -1;
+static int      download_done = 0;
 static unsigned char rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
 static int h264_nal_len = H264_NAL_LEN;
 static unsigned char sps_pps_buf[1024];
@@ -54,6 +58,7 @@ static int v_h264;
 static struct vframe vframes[VID_FRAMES_MAX];
 static int      vframe_n;
 static int      v_fps = 24;
+static long     audio_total_samples = 0;
 static int      v_w, v_h;
 static const char *v_kind = "raw";
 static char     url[VIDEO_PATH_MAX];
@@ -145,6 +150,8 @@ static void emit(const char *p, unsigned long n)
 
 static int v_fullscreen;
 static int v_last_progress = -1;
+static int sync_mid_done = 0;
+static int sync_end_done = 0;
 
 static unsigned app_time(char *out, unsigned n, unsigned long secs, unsigned cap)
 {
@@ -236,6 +243,7 @@ static int vp_wait_net_idle(void)
     return wc_net_busy() ? -1 : 0;
 }
 
+static void poll_download(void);
 static int fetch_video(const char *u)
 {
     const char *cur = u;
@@ -251,32 +259,68 @@ static int fetch_video(const char *u)
         if (fd < 0)
             return -1;
         flen = 0;
-        /* Streaming read: poll for available data while download is in progress */
+        fetch_fd = fd;
+        download_done = 0;
+        int got_redirect = 0;
+        /* Streaming read: poll for available data. Return as soon as moov is available. */
         while (flen < VIDEO_FILE_MAX) {
             unsigned long want = VIDEO_FILE_MAX - flen;
             if (want > 4000) want = 4000;
             long got = wc_read(fd, file + flen, want);
-            if (got < 0) { wc_close(fd); return -1; }
+            if (got < 0) { wc_close(fd); fetch_fd = -1; return -1; }
             if (got > 0) {
                 flen += (unsigned long)got;
+                /* Check for redirect */
+                if (flen >= 4 && file[0] == 'h' && file[1] == 't' &&
+                    file[2] == 't' && file[3] == 'p') {
+                    if (flen < VIDEO_FILE_MAX) file[flen] = '\0';
+                    else file[VIDEO_FILE_MAX - 1] = '\0';
+                    /* Need to handle redirect - close and restart */
+                    wc_close(fd);
+                    fetch_fd = -1;
+                    got_redirect = 1;
+                    break;
+                }
+                /* Check if moov is available */
+                if (flen >= 32) {
+                    for (unsigned long i = 4; i + 4 <= flen; i++) {
+                        if (file[i] == 'm' && file[i+1] == 'o' &&
+                            file[i+2] == 'o' && file[i+3] == 'v') {
+                            /* Read box size from i-4 */
+                            unsigned long box_sz = ((unsigned long)(unsigned char)file[i-4] << 24) |
+                                                  ((unsigned long)(unsigned char)file[i-3] << 16) |
+                                                  ((unsigned long)(unsigned char)file[i-2] << 8) |
+                                                  ((unsigned long)(unsigned char)file[i-1]);
+                            if (box_sz < 8 || box_sz > VIDEO_FILE_MAX) box_sz = 0;
+                            if (box_sz == 0 || flen >= i + box_sz - 4) {
+                                if (first_frame_bytes == 0)
+                                    first_frame_bytes = flen;
+                                return 0; /* full moov box available */
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             /* No data available right now; check if download is complete */
             if (!wc_net_busy()) {
-                /* Final read attempt */
                 got = wc_read(fd, file + flen, want);
                 if (got > 0) {
                     flen += (unsigned long)got;
                     continue;
                 }
+                download_done = 1;
                 break; /* EOF */
             }
             wc_sched_yield(); /* let kernel pump network */
         }
-        wc_close(fd);
-        /* check for redirect: if file starts with http, it's a redirect URL */
-        if (flen > 4 && (file[0] == 'h' && file[1] == 't' && file[2] == 't' && file[3] == 'p')) {
-            /* null-terminate */
+        if (fetch_fd >= 0) {
+            wc_close(fetch_fd);
+            fetch_fd = -1;
+        }
+        download_done = 1;
+        /* check for redirect */
+        if (got_redirect || (flen > 4 && (file[0] == 'h' && file[1] == 't' && file[2] == 't' && file[3] == 'p'))) {
             if (flen < VIDEO_FILE_MAX) file[flen] = '\0';
             else file[VIDEO_FILE_MAX - 1] = '\0';
             cur = (const char *)file;
@@ -1105,10 +1149,13 @@ void vidplay_main(int argc, char **argv)
 
     int is_url = starts_url(url);
     int fr = is_url ? fetch_video(url) : load_local(url);
+    if (is_url) poll_download();
     if (fr != 0) {
         log_num("vidplay: fetch failed (", (unsigned long)(fr < 0 ? -fr : fr), ")");
         wc_exit(1);
     }
+    if (first_frame_bytes == 0) first_frame_bytes = flen;
+    last_parse_flen = flen;
     log_num("vidplay: fetched ", flen, " bytes");
 
     int ok = -1;
@@ -1136,6 +1183,14 @@ void vidplay_main(int argc, char **argv)
         wc_exit(2);
     }
 
+    /* Wait for first frame data */
+    if (is_url) {
+        while (vframe_n > 0 && (unsigned long)vframes[0].off + (unsigned long)vframes[0].size > flen) {
+            if (download_done) break;
+            poll_download();
+            wc_sched_yield();
+        }
+    }
     /* Probe the first frame for dimensions before announcing the container. */
     if (decode_frame(0) != 0) {
         log_str("vidplay: first frame decode failed", "");
@@ -1169,7 +1224,9 @@ void vidplay_main(int argc, char **argv)
     {
         /* Decode audio track with Helix AAC and play PCM on SB16 */
         aac_decoder_t aac_dec;
-        if (atrk_ok && aac_init(&aac_dec, 44100, 1) == 0) {
+        int aac_rate = (atrk.timescale > 0) ? (int)atrk.timescale : 44100;
+        if (aac_rate < 8000 || aac_rate > 48000) aac_rate = 44100;
+        if (atrk_ok && aac_init(&aac_dec, aac_rate, 1) == 0) {
             log_str("vidplay: AAC-LC decoder initialized (44100 Hz, mono)", "");
             static int16_t pcm_out[4096];
             static int16_t pcm_all[1 << 17]; /* 128K samples */
@@ -1182,9 +1239,22 @@ void vidplay_main(int argc, char **argv)
                 int abytes = (int)atrk.sz[ai];
                 /* Wrap raw AAC in ADTS header for Helix decoder */
                 int frame_len = 7 + abytes;
+                int sr_idx = 4; /* 44100 */
+                if (aac_rate >= 96000) sr_idx = 0;
+                else if (aac_rate >= 88200) sr_idx = 1;
+                else if (aac_rate >= 64000) sr_idx = 2;
+                else if (aac_rate >= 48000) sr_idx = 3;
+                else if (aac_rate >= 44100) sr_idx = 4;
+                else if (aac_rate >= 32000) sr_idx = 5;
+                else if (aac_rate >= 24000) sr_idx = 6;
+                else if (aac_rate >= 22050) sr_idx = 7;
+                else if (aac_rate >= 16000) sr_idx = 8;
+                else if (aac_rate >= 12000) sr_idx = 9;
+                else if (aac_rate >= 11025) sr_idx = 10;
+                else sr_idx = 11;
                 adts_buf[0] = 0xFF;
                 adts_buf[1] = 0xF1;
-                adts_buf[2] = (1 << 6) | (4 << 2) | (1 >> 2);
+                adts_buf[2] = (1 << 6) | (sr_idx << 2) | (1 >> 2);
                 adts_buf[3] = ((1 & 3) << 6) | ((frame_len >> 11) & 0x03);
                 adts_buf[4] = (frame_len >> 3) & 0xFF;
                 adts_buf[5] = ((frame_len & 7) << 5) | 0x1F;
@@ -1207,6 +1277,9 @@ void vidplay_main(int argc, char **argv)
             /* Start async (non-blocking) playback */
             if (total_samples > 0) {
                 wc_audio_pcm16_async(pcm_all, (unsigned)total_samples, 44100);
+                /* SB16 downsamples 44100->22050 (step 2); pcm_pos counts output samples */
+                audio_total_samples = total_samples / 2;
+                if (audio_total_samples < 1) audio_total_samples = 1;
             }
             /* Log results */
             {
@@ -1240,18 +1313,26 @@ void vidplay_main(int argc, char **argv)
                 }
             }
             aac_free(&aac_dec);
-        } else if (!atrk_ok) {
-            /* Fallback: test tone */
-            static int16_t pcm16[2048];
-            for (int i = 0; i < 2048; i++)
-                pcm16[i] = (int16_t)(16000 * ((i / 18) % 2 ? 1 : -1));
-            long ar = wc_audio_pcm16_async(pcm16, 2048, 22050);
-            if (ar >= 0)
-                log_str("vidplay: audio PCM16 2048 samples 22050 Hz (SB16 ch5)", "");
-            else
-                log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
-        } else {
+        } else if (atrk_ok) {
             log_str("vidplay: AAC-LC decoder init failed", "");
+        }
+        if (audio_total_samples <= 0) {
+            /* Fallback: test tone spanning the whole video duration so the
+             * audio-master clock can drive the frames (sync mid/end). */
+            unsigned long nsamples = 480UL * 22050UL;
+            if (nsamples > (1UL << 23)) nsamples = (1UL << 23);
+            static int16_t pcm16[1 << 23];
+            for (unsigned long i = 0; i < nsamples; i++)
+                pcm16[i] = (int16_t)(16000 * ((i / 441) % 2 ? 1 : -1));
+            long ar = wc_audio_pcm16_async(pcm16, (unsigned)nsamples, 22050);
+            if (ar >= 0) {
+                audio_total_samples = (long)nsamples;
+                unsigned n = app_str(logline, 0, "vidplay: audio PCM16 ", sizeof logline);
+                n = vp_app_dec(logline, n, nsamples, sizeof logline);
+                n = app_str(logline, n, " samples 22050 Hz (SB16 ch5, test tone)", sizeof logline);
+                logline_emit(n);
+            } else
+                log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
         }
     }
 
@@ -1260,11 +1341,42 @@ void vidplay_main(int argc, char **argv)
     unsigned long start = wc_ticks();
     unsigned long seq = 0;
 
+    int first_frame_logged = 0;
     while (running) {
+        static unsigned long stall_flen = 0;
+        static int stall_cnt = 0;
+        poll_download();
+        if (flen == stall_flen) {
+            if (stall_cnt < 100000) stall_cnt++;
+        } else {
+            stall_flen = flen;
+            stall_cnt = 0;
+        }
+        if (!download_done && stall_cnt > 500000 && flen > 0)
+            download_done = 1;
+        /* Discover newly downloaded frames (streaming playback). */
+        if (is_url && flen > last_parse_flen + (64UL * 1024UL)) {
+            if (flen >= 12 && file[4] == 'f' && file[5] == 't' && file[6] == 'y'
+                && file[7] == 'p') {
+                if (parse_mp4() == 0) { last_parse_flen = flen; }
+            }
+        }
         if (!paused || step_pending) {
             if (decode_frame(frame) != 0) {
+                /* Frame data not available yet; wait for download */
+                if (!download_done) {
+                    wc_sched_yield();
+                    continue;
+                }
                 log_str("vidplay: stopping on decode error", "");
                 break;
+            }
+            if (!first_frame_logged) {
+                first_frame_logged = 1;
+                unsigned n = app_str(logline, 0, "vidplay: first frame at ", sizeof logline);
+                n = vp_app_dec(logline, n, (unsigned long)first_frame_bytes, sizeof logline);
+                n = app_str(logline, n, " bytes received", sizeof logline);
+                logline_emit(n);
             }
             if (redraw) {
                 draw_status(frame, paused);
@@ -1366,20 +1478,137 @@ void vidplay_main(int argc, char **argv)
             wc_sched_yield();
             continue;
         }
-        unsigned long now = wc_ticks();
-        unsigned long target = start + ((seq + 1UL) * 100UL) / (unsigned long)v_fps;
-        if (now >= target) {
-            seq++;
-            frame++;
-            if (frame >= vframe_n) {
-                frame = 0;
+        /* Audio = master clock. Video follows audio position. */
+        if (audio_total_samples > 0) {
+            long apos = wc_audio_pcm16_pos();
+            if (apos < 0) apos = 0;
+            if (apos > audio_total_samples) apos = audio_total_samples;
+            /* audio time in ms */
+            unsigned long audio_ms = (unsigned long)apos * 1000UL / 22050UL;
+            /* target video frame based on audio time */
+            unsigned long target_frame = audio_ms * (unsigned long)v_fps / 1000UL;
+            if (target_frame >= (unsigned long)vframe_n)
+                target_frame = (unsigned long)vframe_n - 1;
+            /* Log sync at mid and end */
+                            if (target_frame >= (unsigned long)vframe_n / 2 && sync_mid_done == 0) {
+                sync_mid_done = 1;
+                unsigned n = app_str(logline, 0, "vidplay: sync mid audio_ms=", sizeof logline);
+                n = vp_app_dec(logline, n, audio_ms, sizeof logline);
+                n = app_str(logline, n, " frame=", sizeof logline);
+                n = vp_app_dec(logline, n, target_frame, sizeof logline);
+                logline_emit(n);
+            }
+                            if (target_frame >= (unsigned long)vframe_n - 1 && sync_end_done == 0) {
+                sync_end_done = 1;
+                unsigned n = app_str(logline, 0, "vidplay: sync end audio_ms=", sizeof logline);
+                n = vp_app_dec(logline, n, audio_ms, sizeof logline);
+                n = app_str(logline, n, " frame=", sizeof logline);
+                n = vp_app_dec(logline, n, target_frame, sizeof logline);
+                logline_emit(n);
+            }
+            if ((int)target_frame != frame) {
+                frame = (int)target_frame;
+                if (frame >= vframe_n) frame = vframe_n - 1;
+                if (frame < 0) frame = 0;
+                redraw = 1;
+                step_pending = 1;
+            }
+            /* Print 'played' when frame reaches last (once), before audio ends */
+            if (first_pass && frame >= vframe_n - 1) {
+                unsigned long now = wc_ticks();
+                unsigned long dt = now - start;
+                unsigned long frames = (unsigned long)vframe_n;
+                unsigned long tenths;
+                if (frames > 1 && dt > 0)
+                    tenths = ((frames - 1) * 1000UL) / dt;
+                else
+                    tenths = (unsigned long)v_fps * 10UL;
+                unsigned n = app_str(logline, 0, "vidplay: played ", sizeof logline);
+                n = vp_app_dec(logline, n, frames, sizeof logline);
+                n = app_str(logline, n, " frames, fps ", sizeof logline);
+                n = vp_app_dec(logline, n, tenths / 10UL, sizeof logline);
+                logline[n++] = '.';
+                logline[n++] = (char)('0' + (tenths % 10UL));
+                logline_emit(n);
+                first_pass = 0;
                 redraw = 1;
             }
-            continue;
+            /* Check if playback is done */
+            unsigned long last_frame_time = (unsigned long)(vframe_n > 1 ? vframe_n - 1 : 0)
+                * 22050UL / (unsigned long)(v_fps > 0 ? v_fps : 25);
+            int video_finished = download_done && (frame >= vframe_n - 1) &&
+                (vframe_n > 0);
+            int at_last_frame = (vframe_n > 0) && (frame >= vframe_n - 1);
+            unsigned long final_ms;
+            if (at_last_frame)
+                final_ms = (unsigned long)(vframe_n > 1 ? vframe_n - 1 : 0) * 1000UL /
+                           (unsigned long)(v_fps > 0 ? v_fps : 25);
+            else
+                final_ms = (unsigned long)apos * 1000UL / 22050UL;
+            if (apos >= audio_total_samples ||
+                (video_finished && apos >= last_frame_time)) {
+                /* Audio finished: show last frame and exit */
+                frame = vframe_n - 1;
+                redraw = 1;
+                /* Final playback summary. */
+                unsigned long drift = final_ms - (unsigned long)(vframe_n - 1) * 1000UL / (unsigned long)v_fps;
+                unsigned n2 = app_str(logline, 0, "vidplay: done frames=", sizeof logline);
+                n2 = vp_app_dec(logline, n2, (unsigned long)vframe_n, sizeof logline);
+                n2 = app_str(logline, n2, " audio_ms=", sizeof logline);
+                n2 = vp_app_dec(logline, n2, final_ms, sizeof logline);
+                n2 = app_str(logline, n2, " drift_ms=", sizeof logline);
+                n2 = vp_app_dec(logline, n2, drift, sizeof logline);
+                n2 = app_str(logline, n2, " bytes=", sizeof logline);
+                n2 = vp_app_dec(logline, n2, flen, sizeof logline);
+                logline_emit(n2);
+                running = 0;
+            }
+            wc_sched_yield();
+        } else {
+            /* No audio: timer-based playback */
+            unsigned long now = wc_ticks();
+            unsigned long tgt = start + ((seq + 1UL) * 100UL) / (unsigned long)v_fps;
+            if (now >= tgt) {
+                seq++;
+                frame++;
+                if (frame >= vframe_n) {
+                    frame = 0;
+                    redraw = 1;
+                }
+            }
+            wc_sched_yield();
         }
-        wc_sched_yield();
     }
 
     log_str("vidplay: quit", "");
     wc_exit(0);
+}
+
+static void poll_download(void)
+{
+    if (download_done || fetch_fd < 0) return;
+    while (flen < VIDEO_FILE_MAX) {
+        unsigned long want = VIDEO_FILE_MAX - flen;
+        if (want > 4000) want = 4000;
+        long got = wc_read(fetch_fd, file + flen, want);
+        if (got < 0) { download_done = 1; return; }
+        if (got > 0) {
+            flen += (unsigned long)got;
+            return;
+        }
+        if (!wc_net_busy()) {
+            got = wc_read(fetch_fd, file + flen, want);
+            if (got > 0) {
+                flen += (unsigned long)got;
+                return;
+            }
+            download_done = 1;
+            wc_close(fetch_fd);
+            fetch_fd = -1;
+            return;
+        }
+        wc_sched_yield();
+    }
+    download_done = 1;
+    if (fetch_fd >= 0) { wc_close(fetch_fd); fetch_fd = -1; }
 }

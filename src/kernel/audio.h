@@ -13,7 +13,7 @@
 
 #include <stdint.h>
 
-#define AUDIO_PCM_MAX    (96u * 1024u)
+#define AUDIO_PCM_MAX    (1024u * 1024u)
 #define AUDIO_WAV_MAX    (64u * 1024u)
 #define AUDIO_RATE_MIN   4000u
 #define AUDIO_RATE_MAX   22050u
@@ -46,6 +46,7 @@ int audio_play_pcm16_async(const int16_t *samples, unsigned len, unsigned rate);
 
 /* Poll async playback. Returns 1 if still playing, 0 if done. */
 int audio_pcm16_poll(void);
+int audio_pcm16_pos(void);
 
 /* Queue 8-bit unsigned mono PCM at `rate` for asynchronous playback through
  * audio_pump(). Stops any previous track first. Returns 0 or -1. */

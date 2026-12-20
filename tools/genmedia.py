@@ -102,7 +102,7 @@ def pattern(x,y,frame=0,shift=0):
 def box(tag, data): return struct.pack('>I',len(data)+8)+tag+data
 def full(tag, data): return struct.pack('>I',1)+tag+struct.pack('>Q',len(data)+16)+data
 
-def make_mp4(frames, fps, w, h):
+def make_mp4(frames, fps, w, h, faststart=False):
     ftyp = box(b'ftyp', b'isom\x00\x00\x02\x00isomiso2mp41')
     mdat_payload=b''.join(frames)
     mdat_size=8+len(mdat_payload)
@@ -127,6 +127,18 @@ def make_mp4(frames, fps, w, h):
     trak = box(b'trak', tkhd+mdia)
     mvhd = full(b'mvhd', struct.pack('>IIII',0,0,scale,n*delta)+b'\x00\x00\x00\x00'+b'\x00'*80+struct.pack('>I',0x00010000))
     moov = box(b'moov', mvhd+trak)
+    if faststart:
+        # moov before mdat: data_off points past ftyp+moov+mdat_hdr
+        data_off = len(ftyp) + len(moov) + 8
+        # rebuild stco with correct offset
+        stco = box(b'stco', struct.pack('>III',0,1,data_off))
+        stbl = box(b'stbl', stsd+stts+stsc+stsz+stco)
+        minf = box(b'minf', vmhd+dinf+stbl)
+        mdia = box(b'mdia', mdhd+hdlr+minf)
+        trak = box(b'trak', tkhd+mdia)
+        mvhd = full(b'mvhd', struct.pack('>IIII',0,0,scale,n*delta)+b'\x00\x00\x00\x00'+b'\x00'*80+struct.pack('>I',0x00010000))
+        moov = box(b'moov', mvhd+trak)
+        return ftyp+moov+mdat_hdr+mdat_payload
     return ftyp+mdat_hdr+mdat_payload+moov
 
 def main():
@@ -141,7 +153,15 @@ def main():
     hdframes=[make_jpeg(640,480, lambda x,y,f=f: pattern(x,y,f)) for f in range(4)]
     hdmp4=make_mp4(hdframes,4,640,480)
     open(os.path.join(MEDIA,'demo_hd.mp4'),'wb').write(hdmp4)
-    print('demo640.jpg',len(j640),'demo720.jpg',len(j720),'demo30.mp4',len(mp4),'demo_hd.mp4',len(hdmp4))
+    # Longer continuous-playback fixture (10 s @ 30 fps)
+    longframes=[make_jpeg(320,240, lambda x,y,f=f: pattern(x,y,f)) for f in range(600)]
+    longmp4=make_mp4(longframes,30,320,240)
+    open(os.path.join(MEDIA,'demo_long.mp4'),'wb').write(longmp4)
+    # Faststart (moov at head) fixture for early-decode validation
+    fastframes=[make_jpeg(128,80, lambda x,y,f=f: pattern(x,y,f)) for f in range(30)]
+    fastmp4=make_mp4(fastframes,30,128,80,faststart=True)
+    open(os.path.join(MEDIA,'demo_fast.mp4'),'wb').write(fastmp4)
+    print('demo640.jpg',len(j640),'demo720.jpg',len(j720),'demo30.mp4',len(mp4),'demo_hd.mp4',len(hdmp4),'demo_long.mp4',len(longmp4),'demo_fast.mp4',len(fastmp4))
 
 if __name__=='__main__':
     main()

@@ -919,7 +919,7 @@ if [ "$CI_CORE" = "1" ]; then
   exit 0
 fi
 
-WEB_SCENARIOS="chrome net netcache pkg browser tls vidplaytest browsertest vidplayhd vidplaybig vidplayh264 vidplayaudio browserfeatures browserreal browserlarge browsertabs youtubelocal"
+WEB_SCENARIOS="chrome net netcache pkg browser tls vidplaytest browsertest vidplayhd vidplaybig vidplayh264 vidplayaudio browserfeatures browserreal browserlarge browsertabs youtubelocal youtubelong youtubefast"
 run_desktop_parallel
 
 echo '==> web scenarios (sequential: shared port 8080)'

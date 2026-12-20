@@ -675,6 +675,12 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_AUDIO_PCM16_POS: {
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        f->rax = (uint64_t)(long)audio_pcm16_pos();
+        break;
+    }
+
     case SYS_AUDIO_TONE: {
         unsigned hz = (unsigned)f->rdi, ms = (unsigned)f->rsi;
         if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }

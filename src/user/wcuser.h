@@ -213,6 +213,11 @@ static inline long wc_audio_pcm16_poll(void)
     return wc_call1(SYS_AUDIO_PCM16_POLL, 0);
 }
 
+static inline long wc_audio_pcm16_pos(void)
+{
+    return wc_call1(SYS_AUDIO_PCM16_POS, 0);
+}
+
 /* v0.1.247: audio control/WAV playback, UDP sockets and process statistics. */
 static inline long wc_audio_info(struct wc_audio_info *out)
 {

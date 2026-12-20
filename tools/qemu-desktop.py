@@ -511,6 +511,22 @@ YT_LIKE_BODY = (
     ']}};</script>'
     '<p>Page simulee YouTube avec streamingData: le navigateur resout le flux direct.</p>'
     '</body></html>')
+YT_LONG_BODY = (
+    '<html><head><title>YouTube Demo Long</title></head><body>'
+    '<h1>YouTube Demo Long</h1>'
+    '<script>var ytInitialPlayerResponse = {"streamingData":{"formats":['
+    '{"itag":22,"url":"http://10.0.2.2:8080/demo_long.mp4","mimeType":"video/mp4"}'
+    ']}};</script>'
+    '<p>Lecture continue avec son, audio = horloge maitresse.</p>'
+    '</body></html>')
+YT_FAST_BODY = (
+    '<html><head><title>YouTube Demo Fast</title></head><body>'
+    '<h1>YouTube Demo Fast</h1>'
+    '<script>var ytInitialPlayerResponse = {"streamingData":{"formats":['
+    '{"itag":22,"url":"http://10.0.2.2:8080/demo_fast.mp4","mimeType":"video/mp4"}'
+    ']}};</script>'
+    '<p>Decodage anticipe: moov en tete.</p>'
+    '</body></html>')
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -1488,17 +1504,22 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "youtubeshot":
         # Real YouTube watch URL: the browser gets title/author via oEmbed HTTPS
         # and renders them as a readable page.
-        mon.qmp.chord("meta_l-r")
-        wait_serial(r"wm: run dialog opened")
-        time.sleep(0.3)
-        mon.type_text("browser")
-        time.sleep(0.3)
-        mon.key("ret")
-        wait_serial(r"wm: run 'browser'")
-        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=60)
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
         time.sleep(2.0)
         mon.key("ctrl-l")
-        time.sleep(0.3)
+        time.sleep(0.5)
         mark = len(read_log())
         mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         mon.key("ret")
@@ -1515,17 +1536,22 @@ def scenario_actions(sc, mon, W, H):
 
     elif sc == "youtubeplay":
         # Real YouTube: resolve stream via InnerTube ANDROID_VR, play in vidplay.
-        mon.qmp.chord("meta_l-r")
-        wait_serial(r"wm: run dialog opened")
-        time.sleep(0.3)
-        mon.type_text("browser")
-        time.sleep(0.3)
-        mon.key("ret")
-        wait_serial(r"wm: run 'browser'")
-        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=60)
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
         time.sleep(2.0)
         mon.key("ctrl-l")
-        time.sleep(0.3)
+        time.sleep(0.5)
         mark = len(read_log())
         mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         mon.key("ret")
@@ -1542,10 +1568,12 @@ def scenario_actions(sc, mon, W, H):
             pass
         time.sleep(2.0)
         mon.shot("/tmp/wc-youtube-play-1.png")
-        time.sleep(4.0)
+        # Wait for continuous playback to finish (streaming, bounded memory).
+        try:
+            mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=900)
+        except Exception:
+            pass
         mon.shot("/tmp/wc-youtube-play-2.png")
-        time.sleep(4.0)
-        mon.shot("/tmp/wc-youtube-play-3.png")
         print("YOUTUBEPLAY DONE")
 
     elif sc == "vidplayshot":
@@ -1653,7 +1681,7 @@ def scenario_actions(sc, mon, W, H):
             mark0, r"audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA \(async\)",
             timeout=90)
         mark, _ = wait_serial_after(
-            mark, r"vidplay: audio PCM16 2048 samples 22050 Hz", timeout=30)
+            mark, r"vidplay: audio PCM16 \d+ samples 22050 Hz", timeout=30)
         mark, _ = wait_serial_after(mark, r"vidplay: played 30 frames", timeout=90)
         time.sleep(0.3)
         mon.shot("/tmp/wc-vidplay-audio.png")
@@ -1954,6 +1982,42 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.3)
         mon.shot("/tmp/wc-youtube-local-vidplay.png")
         print("YOUTUBELOCAL OK: streamingData direct URL resolved, vidplay H264 launched")
+
+    elif sc == "youtubelong":
+        # Continuous playback in browser (long video) with sound, audio = master.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/yt_long.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: stream http://10\.0\.2\.2:8080/demo_long\.mp4", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube Demo Long", timeout=30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-youtube-long.png")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"vidplay: first frame at", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=300)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-youtube-long-vidplay.png")
+        print("YOUTUBELONG OK: continuous playback completed")
+
+    elif sc == "youtubefast":
+        # Early decode in browser with moov at head (faststart): first frame before end.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/yt_fast.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: stream http://10\.0\.2\.2:8080/demo_fast\.mp4", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube Demo Fast", timeout=30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-youtube-fast.png")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"vidplay: first frame at", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=60)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-youtube-fast-vidplay.png")
+        print("YOUTUBEFAST OK: early decode with faststart")
 
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles
@@ -8268,7 +8332,7 @@ MARKERS = {
                    "vidplay: progress 100% frame 3"],
     "vidplayaudio": ["audio: SB16 DSP ready at 0x220",
                      "audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA (async)",
-                     "vidplay: audio PCM16 2048 samples 22050 Hz",
+                     "vidplay: audio PCM16",
                      "vidplay: played 30 frames"],
     "vidplayh264": ["vidplay: codec h264 baseline iframe", "wm: image 128x80",
                     "vidplay: played 3 frames"],
@@ -8287,10 +8351,24 @@ MARKERS = {
                     "browser: tab switch 1/2", "browser: tab close onglets 1"],
     "youtubelocal": ["browser: stream http://10.0.2.2:8080/demo_p.mp4",
                      "vidplay: url http://10.0.2.2:8080/demo_p.mp4",
-                     "vidplay: codec h264 baseline iframe"],
+                     "vidplay: codec h264 baseline iframe",
+                     "vidplay: first frame at",
+                     "vidplay: sync mid",
+                     "vidplay: sync end",
+                     "vidplay: played 60 frames"],
+    "youtubelong": ["browser: stream http://10.0.2.2:8080/demo_long.mp4",
+                    "vidplay: first frame at",
+                    "vidplay: sync mid",
+                    "vidplay: sync end",
+                    "vidplay: done frames="],
+    "youtubefast": ["browser: stream http://10.0.2.2:8080/demo_fast.mp4",
+                    "vidplay: first frame at",
+                    "vidplay: done frames="],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
+    "youtubeplay": ["browser: youtube video", "browser: youtube real page",
+                    "vidplay: url", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "power: shutdown requested",
                   "power: ACPI S5 at port"],
     "reboot":   ["wm: power menu opened", "power: reboot requested"],
@@ -8811,7 +8889,7 @@ def main():
     if sc in ("net", "netcache", "pkg", "browser", "tls", "vidplaytest",
               "browsertest", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
-              "browserlarge", "browsertabs", "youtubelocal", "vidplayaudio",
+              "browserlarge", "browsertabs", "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
@@ -8834,6 +8912,10 @@ def main():
             write_real_png(os.path.join(webdir, "real.png"))
             with open(os.path.join(webdir, "yt_like.html"), "w") as fh:
                 fh.write(YT_LIKE_BODY)
+            with open(os.path.join(webdir, "yt_long.html"), "w") as fh:
+                fh.write(YT_LONG_BODY)
+            with open(os.path.join(webdir, "yt_fast.html"), "w") as fh:
+                fh.write(YT_FAST_BODY)
             big = ['<html><head><title>Grande Page</title>'
                    '<meta name="description" content="Demonstration de pagination au-dela de 128 Kio.">'
                    '</head><body><h1>Grande Page</h1>']
@@ -8846,7 +8928,7 @@ def main():
                 fh.write("".join(big))
             media_src = os.path.join(HERE, "..", "rootfs", "media")
             for name in ("demo.mp4", "demo.mjpeg", "demo.avi", "demo.jpg",
-                         "demo30.mp4", "demo_hd.mp4", "demo_h264.mp4", "demo_p.mp4", "demo640.jpg", "demo720.jpg"):
+                         "demo30.mp4", "demo_hd.mp4", "demo_h264.mp4", "demo_p.mp4", "demo_long.mp4", "demo_fast.mp4", "demo640.jpg", "demo720.jpg"):
                 src = os.path.join(media_src, name)
                 if os.path.exists(src):
                     shutil.copyfile(src, os.path.join(webdir, name))

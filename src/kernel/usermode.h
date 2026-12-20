@@ -21,7 +21,7 @@
 #include <stdint.h>
 
 #define USER_BASE        0x400000ULL                    /* 4 MiB  */
-#define USER_STACK_TOP   0x2000000ULL                   /* 16 MiB */
+#define USER_STACK_TOP   0x8000000ULL                   /* 128 MiB */
 #define USER_STACK_SIZE  0x4000ULL                      /* 16 KiB */
 #define USER_STACK_BOTTOM (USER_STACK_TOP - USER_STACK_SIZE)
 

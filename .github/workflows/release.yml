@@ -144,13 +144,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          # Releases below 1.0 are beta: mark them as prerelease per the
+          # project versioning rule.
+          case "$TAG" in v0.*) PRERELEASE="--prerelease" ;; *) PRERELEASE="" ;; esac
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               "windclone-${TAG}.iso" SHA256SUMS --clobber
+            if [ -n "$PRERELEASE" ]; then gh release edit "$TAG" --prerelease; fi
           else
             gh release create "$TAG" \
               "windclone-${TAG}.iso" SHA256SUMS \
               --title "WindClone ${TAG}" \
-              --generate-notes
+              --generate-notes $PRERELEASE
           fi
 

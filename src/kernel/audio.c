@@ -49,6 +49,7 @@ static int      pcm_active;
 static uint32_t pcm_rate;
 static uint32_t pcm_total;
 static uint32_t pcm_pos;          /* bytes handed to the DSP so far */
+static uint64_t pcm_start_tick;   /* timer tick when playback began */
 static uint64_t pcm_chunk_end;    /* tick at which the current block ends */
 static int      volume_pct = 54;
 static int      mixer_applied = -1;
@@ -266,6 +267,7 @@ static int begin_track(uint32_t total, uint32_t rate)
     pcm_rate = rate;
     pcm_total = total;
     pcm_pos = 0;
+    pcm_start_tick = timer_ticks();
     if (next_chunk() != 0) {
         halt_engine();
         return -1;
@@ -769,4 +771,17 @@ int audio_record_pcm(uint8_t *out, unsigned max, unsigned rate, unsigned ms)
     serial_write(" Hz through SB16 ADC\n");
     klog("audio: recorded %u samples @ %u Hz (SB16 8-bit mono ADC)", total, rate);
     return (int)total;
+}
+
+int audio_pcm16_pos(void)
+{
+    if (!pcm_active)
+        return (int)pcm_total; /* finished: report full length */
+    /* Time-based position: smooth master clock, no chunk jumps. */
+    uint64_t elapsed = timer_ticks() - pcm_start_tick;
+    /* timer_ticks is 100 Hz */
+    uint64_t played = (elapsed * (uint64_t)pcm_rate) / 100ULL;
+    if (played > pcm_pos) played = pcm_pos; /* never ahead of handed data */
+    if (played > pcm_total) played = pcm_total;
+    return (int)played;
 }

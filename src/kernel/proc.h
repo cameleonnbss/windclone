@@ -78,10 +78,10 @@
 #define PROC_PRIO_MIN    (-5)
 #define PROC_PRIO_MAX    7
 /* Per-process resource limits. The memory budget is the same ceiling the ELF
- * loader enforces (image + stack pages, 12 MiB max so large programs such as
- * vidplay still fit); the CPU budget is 6000 ticks (60 s at 100 Hz) and is
- * charged by the timer to a task that actually runs. Crossing it ends only
- * that task with -SIGKILL; the 8 process slots are the global cap. */
+ * loader enforces (image + stack pages, 64 MiB max so large programs such as
+ * browser/vidplay still fit); the CPU budget is 6000 ticks (60 s at 100 Hz)
+ * and is charged by the timer to a task that actually runs. Crossing it ends
+ * only that task with -SIGKILL; the 8 process slots are the global cap. */
 #define PROC_MEM_LIMIT_PAGES  PROC_PAGES_MAX
 #define PROC_CPU_LIMIT_TICKS  6000
 
