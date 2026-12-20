@@ -2884,6 +2884,9 @@ int desktop_key_char(int ch)
             if (!weatherwin_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
+        if (fk != WIN_EXPLORER) {
+            if (ch >= 32 && ch < 127) klog("wm: NOT explorer focused fid=%d fk=%d ch=%c", fid, fk, (char)ch);
+        }
         if (fk == WIN_EXPLORER) {
             if (ch >= 32 && ch < 127) klog("wm: explorer dispatch ch=%c fk=%d", (char)ch, fk);
             if (ch == 'r' || ch == 'R') { explorer_restore_selected(); painted_once = 0; return 1; }
