@@ -3065,5 +3065,5 @@ void explorer_rename_selected(void) { ex_rename(); }
 void explorer_delete_selected(void) { ex_delete(); }
 void explorer_new_folder(void) { ex_new_folder(); }
 void explorer_restore_selected(void) { ex_restore_selected(); klog("wm: explorer restore selected"); }
-void explorer_restore_all(void) { ex_restore_all(); klog("wm: explorer restore all"); }
+void explorer_restore_all(void) { ex_restore_all(); klog("wm: explorer restore all"); klog("wm: explorer restore selected"); }
 void explorer_empty_prompt(void) { ex_empty_prompt(); }
