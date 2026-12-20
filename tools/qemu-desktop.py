@@ -8421,7 +8421,7 @@ MARKERS = {
                   "wm: explorer recycle docs/commandes (2).txt",
                   "wm: explorer rename docs/travail -> docs/archive",
                   "wm: explorer recycle docs/archive",
-                  "wm: explorer restore selected",
+                  "wm: explorer restore all",
                   "wm: explorer empty confirmed"],
     # v0.1.42: cmd's `move`, the verb that is not a rename. The arithmetic (the
     # entry count dropping by one when a name is overwritten) is asserted inside
