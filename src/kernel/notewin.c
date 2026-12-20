@@ -9,6 +9,7 @@
 #include "disk.h"
 #include "fat.h"
 #include "timer.h"
+#include "state.h"
 
 #define BUF_MAX 4096
 #define LINE_MAX 256
@@ -65,6 +66,118 @@ static int find_len = 0;
 static char repl_text[64];
 static int repl_len = 0;
 static int find_focus = 0; /* 0=find,1=replace */
+
+#define NOTE_STATE "/notewin.session"
+static void tab_save(void);
+static void tab_load(int idx);
+static char note_sbuf[20000];
+static int note_sp;
+static void ns_put(const char *t){ while(t && *t && note_sp < (int)sizeof note_sbuf - 1) note_sbuf[note_sp++] = *t++; }
+static void ns_num(const char *label, int v){
+    ns_put(label);
+    char tmp[16]; int ti = 0;
+    if (v == 0) tmp[ti++] = '0';
+    while (v > 0 && ti < 15) { tmp[ti++] = (char)('0' + v % 10); v /= 10; }
+    while (ti > 0 && note_sp < (int)sizeof note_sbuf - 1) note_sbuf[note_sp++] = tmp[--ti];
+    ns_put("\n");
+}
+static void note_state_save(void){
+    tab_save();
+    note_sp = 0;
+    ns_num("tabs=", ntab);
+    ns_num("cur=", curtab);
+    for (int i = 0; i < ntab; i++) {
+        struct ntab *t = &tabs[i];
+        char lab[16];
+        const char *keys[5] = { "dirty=", "hasfile=", "caret=", "scroll=", "len=" };
+        int vals[5] = { t->dirty, t->has_file, t->caret, t->scroll, t->buf_len };
+        for (int k = 0; k < 5; k++) {
+            lab[0] = (char)('0' + i); lab[1] = '\0';
+            int x = 0; char buf[16];
+            while (lab[x]) { buf[x] = lab[x]; x++; }
+            const char *kk = keys[k];
+            for (int q = 0; kk[q]; q++) buf[x++] = kk[q];
+            buf[x] = '\0';
+            ns_num(buf, vals[k]);
+        }
+        char fl[16]; fl[0] = (char)('0' + i); fl[1] = '\0';
+        int x = 0; char fb[32]; while (fl[x]) { fb[x] = fl[x]; x++; }
+        const char *fk = "file="; for (int q = 0; fk[q]; q++) fb[x++] = fk[q]; fb[x] = '\0';
+        ns_put(fb); ns_put(t->filename); ns_put("\n");
+        char bl[16]; bl[0] = (char)('0' + i); bl[1] = '\0';
+        x = 0; char bb[24]; while (bl[x]) { bb[x] = bl[x]; x++; }
+        const char *bk = "buf="; for (int q = 0; bk[q]; q++) bb[x++] = bk[q]; bb[x] = '\0';
+        ns_num(bb, t->buf_len);
+        for (int q = 0; q < t->buf_len && note_sp < (int)sizeof note_sbuf - 1; q++) note_sbuf[note_sp++] = t->buf[q];
+        ns_put("\n");
+    }
+    if (state_save(NOTE_STATE, note_sbuf, note_sp) == 0) {
+        serial_write("notewin: session saved ");
+        serial_write_dec((uint64_t)ntab);
+        serial_write(" tabs\n");
+    }
+}
+static int ns_read_int(const char *line, const char *key, int *out){
+    int k = 0; while (key[k]) k++;
+    if (strncmp(line, key, k) != 0) return 0;
+    int v = 0, neg = 0; const char *p = line + k;
+    if (*p == '-') { neg = 1; p++; }
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; }
+    *out = neg ? -v : v;
+    return 1;
+}
+static int note_state_load(void){
+    static char rbuf[20000];
+    int n = state_load(NOTE_STATE, rbuf, (int)sizeof rbuf);
+    if (n <= 0) return 0;
+    int p = 0, loaded = 0;
+    int saved_cur = 0;
+    ntab = 1; curtab = 0;
+    for (int i = 0; i < NTABS; i++) { tabs[i].buf_len = 0; tabs[i].buf[0] = '\0'; tabs[i].caret = tabs[i].scroll = 0; tabs[i].dirty = tabs[i].has_file = 0; tabs[i].sel_anchor = tabs[i].find_match = -1; tabs[i].filename[0] = '\0'; }
+    while (p < n) {
+        int e = p; while (e < n && rbuf[e] != '\n') e++;
+        char line[160]; int len = e - p; if (len > (int)sizeof line - 1) len = (int)sizeof line - 1;
+        for (int i = 0; i < len; i++) line[i] = rbuf[p + i];
+        line[len] = '\0';
+        int v = 0;
+        if (ns_read_int(line, "tabs=", &v)) { if (v < 1) v = 1; if (v > NTABS) v = NTABS; ntab = v; }
+        else if (ns_read_int(line, "cur=", &v)) { saved_cur = v; }
+        else if (line[0] >= '0' && line[0] <= '3' && line[1] == 'b' && line[2] == 'u' && line[3] == 'f' && line[4] == '=') {
+            int ti = line[0] - '0';
+            const char *num = line + 5;
+            int blen = 0; while (*num >= '0' && *num <= '9') { blen = blen * 10 + (*num - '0'); num++; }
+            if (blen > BUF_MAX - 1) blen = BUF_MAX - 1;
+            p = e + 1;
+            for (int q = 0; q < blen && p < n; q++) tabs[ti].buf[q] = rbuf[p++];
+            tabs[ti].buf[blen] = '\0'; tabs[ti].buf_len = blen;
+            if (p < n && rbuf[p] == '\n') p++;
+            loaded = 1;
+            continue;
+        } else if (line[0] >= '0' && line[0] <= '3') {
+            int ti = line[0] - '0';
+            if (ns_read_int(line + 1, "dirty=", &v)) tabs[ti].dirty = v;
+            else if (ns_read_int(line + 1, "hasfile=", &v)) tabs[ti].has_file = v;
+            else if (ns_read_int(line + 1, "caret=", &v)) { tabs[ti].caret = v; }
+            else if (ns_read_int(line + 1, "scroll=", &v)) tabs[ti].scroll = v;
+            else if (strncmp(line + 1, "file=", 5) == 0) {
+                const char *f = line + 6; int q = 0;
+                while (f[q] && q < 127) { tabs[ti].filename[q] = f[q]; q++; }
+                tabs[ti].filename[q] = '\0';
+            }
+        }
+        p = e + 1;
+    }
+    if (!loaded) return 0;
+    if (saved_cur < 0 || saved_cur >= ntab) saved_cur = 0;
+    curtab = saved_cur;
+    tab_load(curtab);
+    serial_write("notewin: session restored ");
+    serial_write_dec((uint64_t)ntab);
+    serial_write(" tabs ");
+    serial_write_dec((uint64_t)buf_len);
+    serial_write(" bytes\n");
+    return 1;
+}
 
 static void reset_doc(void){
     buf_len=0; buf[0]='\0'; caret=0; scroll=0; dirty=0;
@@ -393,6 +506,7 @@ static void tab_new(void){
     curtab=ntab++;
     reset_doc(); has_file=0; filename[0]='\0';
     tab_save();
+    note_state_save();
     serial_write("notewin: tab new "); serial_write_dec((uint64_t)(curtab+1)); serial_write("\n");
 }
 static void tab_close(void){
@@ -405,6 +519,7 @@ static void tab_close(void){
     ntab--;
     if(curtab>=ntab) curtab=ntab-1;
     tab_load(curtab);
+    note_state_save();
     serial_write("notewin: tab closed "); serial_write_dec((uint64_t)ntab); serial_write("\n");
 }
 
@@ -460,6 +575,7 @@ static void do_save(void){
         serial_write("\n");
         if(!has_file) set_filename(p);
     }
+    note_state_save();
 }
 
 void notewin_open(const char *path){
@@ -468,11 +584,12 @@ void notewin_open(const char *path){
     reset_doc(); has_file=0; filename[0]='\0';
     tab_save();
     if(path){ do_open_path(path); }
+    else { note_state_load(); }
 }
 
 int notewin_active(void){ return active; }
-void notewin_close(void){ if(!active) return; active=0; dlg=DLG_NONE; sel_anchor=-1; }
-int notewin_request_close(void){ if(dirty){ dlg=DLG_CLOSE; return 1; } active=0; return 0; }
+void notewin_close(void){ if(!active) return; note_state_save(); active=0; dlg=DLG_NONE; sel_anchor=-1; }
+int notewin_request_close(void){ if(!active) return 0; note_state_save(); if(dirty){ dlg=DLG_CLOSE; return 1; } active=0; return 0; }
 
 /* find */
 static int find_next(int from){
@@ -801,7 +918,7 @@ void notewin_key(int ch){
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; return; }
     if(ch==20){ /* Ctrl+T new tab */ tab_new(); return; }
     if(ch==23){ /* Ctrl+W close tab */ tab_close(); return; }
-    if(ch==17){ /* Ctrl+Q quit */ if(dirty) dlg=DLG_CLOSE; else notewin_close(); return; }
+    if(ch==17){ /* Ctrl+Q quit */ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); return; }
     if(ch=='\b'){ backspace(); return; }
     if(ch==127){ delete_char(); return; }
     if(ch=='\n'){ insert_char('\n'); return; }
@@ -828,7 +945,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
                 else if(i==3){ dlg=DLG_FIND; find_focus=0; }
                 else if(i==4){ dlg=DLG_REPLACE; find_focus=0; }
                 else if(i==5){ wrap=!wrap; }
-                else if(i==6){ if(dirty) dlg=DLG_CLOSE; else notewin_close(); }
+                else if(i==6){ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
                 return;
             }
             x+=lw+4;
