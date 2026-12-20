@@ -1454,7 +1454,7 @@ void vidplay_main(int argc, char **argv)
             if (target_frame >= (unsigned long)vframe_n)
                 target_frame = (unsigned long)vframe_n - 1;
             /* Log sync at mid and end */
-                            if (target_frame == (unsigned long)vframe_n / 2 && sync_mid_done == 0) {
+                            if (target_frame >= (unsigned long)vframe_n / 2 && sync_mid_done == 0) {
                 sync_mid_done = 1;
                 unsigned n = app_str(logline, 0, "vidplay: sync mid audio_ms=", sizeof logline);
                 n = vp_app_dec(logline, n, audio_ms, sizeof logline);
@@ -1462,7 +1462,7 @@ void vidplay_main(int argc, char **argv)
                 n = vp_app_dec(logline, n, target_frame, sizeof logline);
                 logline_emit(n);
             }
-                            if (target_frame == (unsigned long)vframe_n - 1 && sync_end_done == 0) {
+                            if (target_frame >= (unsigned long)vframe_n - 1 && sync_end_done == 0) {
                 sync_end_done = 1;
                 unsigned n = app_str(logline, 0, "vidplay: sync end audio_ms=", sizeof logline);
                 n = vp_app_dec(logline, n, audio_ms, sizeof logline);
