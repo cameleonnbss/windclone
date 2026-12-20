@@ -671,7 +671,7 @@ void kmain(void)
              * byte it consumes never reaches either of them. */
             /* Explorer trash shortcuts (r/a/e) work even when no field is
              * being edited, so route those single keys through the desktop. */
-            int explorer_shortcut = (gfx_up && desktop_explorer_focused() && !explorer_typing() &&
+            int explorer_shortcut = (gfx_up && !desktop_typing() && desktop_explorer_focused() && !explorer_typing() &&
                                     (ch == 'r' || ch == 'R' || ch == 'a' || ch == 'A' ||
                                      ch == 'e' || ch == 'E'));
             if (gfx_up && (desktop_typing() || explorer_shortcut)) {

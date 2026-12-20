@@ -1206,11 +1206,7 @@ def scenario_actions(sc, mon, W, H):
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
         time.sleep(1.0)
-        for ch in "calc":
-            mon.key(ch)
-            time.sleep(0.5)
-        mon.key("ret")
-        time.sleep(0.5)
+        mon.type_text("calc\n")
         wait_serial(r"wm: run 'calc'")
         wait_serial(r"shell: running 'calc' from the prompt")
         wait_serial(r"calc: ready")
