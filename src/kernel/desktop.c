@@ -199,6 +199,8 @@ struct window {
 
 static struct window wins[WIN_TOTAL];
 static int notif_count = 0;
+static int notif_open = 0;
+static uint64_t notif_last_push = 0;
 static int tb_ctx_open = 0;
 static int tb_ctx_id = -1;
 static int tb_ctx_x = 0, tb_ctx_y = 0;
@@ -1894,6 +1896,11 @@ static void draw_taskbar(int W, int H)
     /* notification bell */
     const uint32_t *bellpx = wc_icon_pixels(WC_ICON_INFO, 16);
     gfx_blit_argb_tint(bellpx, 16, batx + 24, ty, C_INK);
+    if (notif_count > 0 && !notif_open && (timer_ticks() - notif_last_push) > 1500) {
+        notif_count = 0;
+        painted_once = 0;
+        klog("wm: notifications cleared");
+    }
     if (notif_count > 0) {
         int bx = batx + 24 + 10, by = ty - 2;
         gfx_fill(bx, by, 12, 12, gfx_rgb(0xE8, 0x11, 0x23));
@@ -2311,7 +2318,7 @@ static void cycle_wallpaper(int W, int H)
     wall_set(wall_style == 3 ? 1 : wall_style + 1, W, H);
 }
 
-static void notif_push(const char *t, const char *x);
+static void notif_push(const char *t, const char *x, int icon);
 
 static void ctx_act(int row, int W, int H)
 {
@@ -2413,7 +2420,6 @@ static void draw_ctx(void)
 #define NOTIF_MAX 8
 #define NOTIF_W   300
 #define NOTIF_ROW 40
-static int notif_open;
 static char notif_title[NOTIF_MAX][32];
 
 /* toast */
@@ -2422,8 +2428,9 @@ static char toast_title[32];
 static char toast_text[64];
 static uint64_t toast_until;
 static char notif_text[NOTIF_MAX][64];
+static int  notif_icon[NOTIF_MAX];
 
-static void notif_push(const char *t, const char *x)
+static void notif_push(const char *t, const char *x, int icon)
 {
     if (notif_count < NOTIF_MAX)
         notif_count++;
@@ -2434,6 +2441,7 @@ static void notif_push(const char *t, const char *x)
         notif_title[i][j] = '\0';
         for (j = 0; j < 63 && notif_text[i-1][j]; j++) notif_text[i][j] = notif_text[i-1][j];
         notif_text[i][j] = '\0';
+        notif_icon[i] = notif_icon[i-1];
     }
     int j = 0;
     while (t && t[j] && j < 31) { notif_title[0][j] = t[j]; j++; }
@@ -2441,6 +2449,8 @@ static void notif_push(const char *t, const char *x)
     j = 0;
     while (x && x[j] && j < 63) { notif_text[0][j] = x[j]; j++; }
     notif_text[0][j] = '\0';
+    notif_icon[0] = icon;
+    notif_last_push = timer_ticks();
     painted_once = 0;
     klog("wm: notification pushed %s", t ? t : "");
 
@@ -2455,9 +2465,9 @@ static void notif_push(const char *t, const char *x)
     toast_until = timer_ticks() + 400;
 }
 
-void desktop_notify(const char *title, const char *text)
+void desktop_notify(const char *title, const char *text, int icon)
 {
-    notif_push(title, text);
+    notif_push(title, text, icon);
 }
 
 static void notif_clear(void)
@@ -2824,6 +2834,34 @@ int desktop_run_is_open(void)
     return run_open;
 }
 
+int desktop_program_winid(const char *prog)
+{
+    if (!prog) return -1;
+    if (prog[0]=='c' && prog[1]=='a' && prog[2]=='l' && prog[3]=='c' && prog[4]=='\0') return WIN_CALC;
+    if (strcmp(prog, "note") == 0) return WIN_NOTE;
+    if (strcmp(prog, "media") == 0) return WIN_MEDIA;
+    if (strcmp(prog, "imgview") == 0) return WIN_PHOTOS;
+    if (strcmp(prog, "wordpad") == 0) return WIN_WORDPAD;
+    if (strcmp(prog, "weather") == 0) return WIN_WEATHER;
+    if (strcmp(prog, "recorder") == 0) return WIN_RECORDER;
+    if (strcmp(prog, "browser") == 0) return WIN_PROGRAM;
+    if (strcmp(prog, "tasklist") == 0) return WIN_TASKMGR;
+    return -1;
+}
+
+void desktop_taskbar_pin(int id, int on)
+{
+    if (id < 0 || id >= WIN_TOTAL) return;
+    tb_pinned[id] = on ? 1 : 0;
+    klog(on ? "wm: taskbar pinned" : "wm: taskbar unpinned");
+}
+
+int desktop_taskbar_is_pinned(int id)
+{
+    if (id < 0 || id >= WIN_TOTAL) return 0;
+    return tb_pinned[id];
+}
+
 int desktop_typing(void)
 {
     int f = focused();
@@ -2974,8 +3012,8 @@ int desktop_key_char(int ch)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
                           : w->kind == WIN_SETTINGS ? "wm: settings opened\n"
                           : "wm: browser opened\n");
-            if (w->kind == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte");
-            if (w->kind == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte");
+            if (w->kind == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
+            if (w->kind == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
             if (icons[i].label[0] == 'N') { /* Navigateur */
                 shell_exec_line("browser");
                 sel_icon = -1;
@@ -3606,9 +3644,9 @@ static void open_fixed(int id)
     w->opened_tick = timer_ticks();
     raise_window(id);
     klog("wm: window opened from a panel");
-    if (id == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte");
-    if (id == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte");
-    if (id == WIN_CALC) desktop_notify("Calculatrice", "Fenetre ouverte");
+    if (id == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
+    if (id == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
+    if (id == WIN_CALC) desktop_notify("Calculatrice", "Fenetre ouverte", WIN_CALC);
 }
 
 static void perform_menu_action(int action)
@@ -3621,7 +3659,8 @@ static void perform_menu_action(int action)
     anim_menu_start = 0;
     switch (action) {
     case SM_ACT_PROGRAM:
-        notif_push(tr("demarrer"), p[0] ? p : "programme");
+        notif_push(tr("demarrer"), p[0] ? p : "programme", -1);
+        /* icon resolved below */
         if (p[0] == '\0')
             break;
         if (p[0] == 'c' && p[1] == 'a' && p[2] == 'l' && p[3] == 'c' && p[4] == '\0') {
@@ -4502,8 +4541,8 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
                                                     : "wm: settings opened\n");
-            if (w->kind == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte");
-            if (w->kind == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte");
+            if (w->kind == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
+            if (w->kind == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
             w->anim_min = 0;
             w->anim_open = anim_clock();
             w->paint_slide = ANIM_TRAVEL;
@@ -6165,8 +6204,12 @@ void desktop_frame(void)
         } else {
             for (int i = 0; i < notif_count; i++) {
                 int ry = y + 42 + i * NOTIF_ROW;
-                gfx_text_ui_bold(x + 12, ry, notif_title[i], C_INK);
-                gfx_text_ui(x + 12, ry + 16, notif_text[i], C_MUTED);
+                if (notif_icon[i] >= 0 && notif_icon[i] < WIN_TOTAL) {
+                    gfx_blit_argb(wc_icon_pixels(window_icon_for(wins[notif_icon[i]].title, wins[notif_icon[i]].kind), 16), 16,
+                                  x + 12, ry);
+                }
+                gfx_text_ui_bold(x + 32, ry, notif_title[i], C_INK);
+                gfx_text_ui(x + 32, ry + 16, notif_text[i], C_MUTED);
             }
             /* Tout effacer */
             int by = y + h - 28;

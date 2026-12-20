@@ -78,7 +78,7 @@ void desktop_open_pdf(const char *path);
 void desktop_open_wordpad(const char *path);
 void desktop_open_weather(void);
 void desktop_open_note(const char *path);
-void desktop_notify(const char *title, const char *text);
+void desktop_notify(const char *title, const char *text, int icon);
 void desktop_open_taskmgr(void);
 void desktop_open_eventlog(void);
 void desktop_set_term_title(const char *t);
@@ -109,6 +109,9 @@ void desktop_key(int ev);
  * command path, Escape closes the box, Backspace edits. 1 = the character was
  * consumed here; 0 = no dialog is open and the caller keeps its old route. */
 int  desktop_typing(void);
+int  desktop_program_winid(const char *prog);
+void desktop_taskbar_pin(int id, int on);
+int  desktop_taskbar_is_pinned(int id);
 int  desktop_run_is_open(void);
 int  desktop_key_char(int ch);
 

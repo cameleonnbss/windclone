@@ -20,6 +20,7 @@
 #include "vfs.h"
 #include "disk.h"
 #include "settings.h"
+#include "desktop.h"
 
 #define C_INK_M     gfx_rgb(0x1A, 0x1A, 0x1A)
 #define C_MUTED_M   gfx_rgb(0x5C, 0x5C, 0x5C)
@@ -75,6 +76,8 @@ static int  ctx_x = 0, ctx_y = 0;
 static int  ctx_action = SM_ACT_NONE;
 static char ctx_payload[MENU_NAME_MAX];
 static int  ctx_pinned = 0;
+static int  ctx_tb = 0;
+static int  ctx_tb_pinned = 0;
 static int  open_flag;
 static int  view_all;            /* 0 pinned, 1 the two-column list    */
 static char query[32];
@@ -455,6 +458,8 @@ int startmenu_right_click(int mx, int my, int W, int H)
             ctx_pinned = (i < PIN_N) ? 1 : 1; /* static+extra are pinned */
             /* Determine if currently pinned as extra. */
             ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (i < PIN_N);
+            ctx_tb = (desktop_program_winid(ctx_payload) >= 0);
+            ctx_tb_pinned = ctx_tb && desktop_taskbar_is_pinned(desktop_program_winid(ctx_payload));
             ctx_x = mx; ctx_y = my;
             if (ctx_x + 230 > left + MENU_W) ctx_x = left + MENU_W - 230;
             if (ctx_y + 100 > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - 100;
@@ -483,6 +488,8 @@ int startmenu_right_click(int mx, int my, int W, int H)
                     while (nm[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = nm[j]; j++; }
                     ctx_payload[j] = '\0';
                     ctx_pinned = (extra_pin_index(ctx_payload) >= 0);
+                    ctx_tb = (desktop_program_winid(ctx_payload) >= 0);
+                    ctx_tb_pinned = ctx_tb && desktop_taskbar_is_pinned(desktop_program_winid(ctx_payload));
                     ctx_x = mx; ctx_y = my;
                     if (ctx_x + 230 > left + MENU_W) ctx_x = left + MENU_W - 230;
                     if (ctx_y + 100 > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - 100;
@@ -578,7 +585,7 @@ int startmenu_click(int mx, int my, int W, int H)
 {
     if (ctx_open) {
         int show_pin = (ctx_action == SM_ACT_PROGRAM);
-        int ch = show_pin ? 92 : 68;
+        int ch = (show_pin ? 92 : 68) + (ctx_tb ? 24 : 0);
         if (mx >= ctx_x && mx < ctx_x + 230 && my >= ctx_y && my < ctx_y + ch) {
             int item = (my - ctx_y - 4) / 24;
             if (item == 0) {
@@ -604,8 +611,19 @@ int startmenu_click(int mx, int my, int W, int H)
                 ctx_open = 0;
                 return SM_ACT_CONSUMED;
             }
+            /* taskbar pin item index */
+            int tb_item = show_pin ? (ctx_tb ? 2 : -1) : (ctx_tb ? 1 : -1);
+            if (ctx_tb && item == tb_item) {
+                int wid = desktop_program_winid(ctx_payload);
+                if (wid >= 0) {
+                    desktop_taskbar_pin(wid, !ctx_tb_pinned);
+                    ctx_tb_pinned = !ctx_tb_pinned;
+                }
+                ctx_open = 0;
+                return SM_ACT_CONSUMED;
+            }
             /* location item (last) */
-            int loc_item = show_pin ? 2 : 1;
+            int loc_item = show_pin ? (ctx_tb ? 3 : 2) : (ctx_tb ? 2 : 1);
             if (item == loc_item) {
                 ctx_open = 0;
                 choose(SM_ACT_EXPLORER, "bin");
@@ -958,7 +976,7 @@ void startmenu_draw(int W, int H, int slide)
     /* Right-click context menu. */
     if (ctx_open) {
         int show_pin = (ctx_action == SM_ACT_PROGRAM);
-        int ch = show_pin ? 92 : 68;
+        int ch = (show_pin ? 92 : 68) + (ctx_tb ? 24 : 0);
         int cx = ctx_x, cy = ctx_y;
         gfx_blur_rect(cx, cy, 230, ch);
         gfx_round_rect(cx, cy, 230, ch, 6, C_BORDER_M);
@@ -967,6 +985,10 @@ void startmenu_draw(int W, int H, int slide)
         int y = cy + 24;
         if (show_pin) {
             gfx_text_ui(cx + 12, y + 6, ctx_pinned ? tr("unpin") : tr("pin"), C_INK_M);
+            y += 24;
+        }
+        if (ctx_tb) {
+            gfx_text_ui(cx + 12, y + 6, ctx_tb_pinned ? "Detacher de la barre" : "Epingler a la barre", C_INK_M);
             y += 24;
         }
         gfx_fill(cx + 8, y + 2, 214, 1, C_BORDER_M);
