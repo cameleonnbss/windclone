@@ -311,6 +311,14 @@ static const entry_t table[] = {
     { "recorder_saved", "Enregistre dans /tmp/enregistrement.wav", "Saved to /tmp/enregistrement.wav" },
     { "recorder_save_failed", "Echec de la sauvegarde", "Save failed" },
     { "recorder_no_sound", "Aucune entree audio SB16", "No SB16 audio input" },
+    { "pdf_title", "Visionneuse PDF", "PDF Viewer" },
+    { "pdf_prev", "Précédent", "Previous" },
+    { "pdf_next", "Suivant", "Next" },
+    { "pdf_page", "Page", "Page" },
+    { "pdf_open_failed", "Impossible d'ouvrir le PDF", "Cannot open the PDF" },
+    { "pdf_invalid", "Fichier PDF invalide", "Invalid PDF file" },
+    { "pdf_no_text", "Aucun texte extractible dans ce PDF", "No extractable text in this PDF" },
+    { "pdf_hint", "N/P ou Espace : changer de page  -  Q : fermer", "N/P or Space: change page  -  Q: close" },
     { "media_no_sound", "Aucune carte son SB16", "No SB16 sound card" },
     { NULL, NULL, NULL }
 };

@@ -74,6 +74,15 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `/settings.ini`), **Installateur**, **Corbeille**, **À propos** : fenêtres
   réelles avec déplacer, réduire, agrandir, fermer.
 
+- **Visionneuse PDF** (`WIN_PDF`) : lecture d'un PDF du VFS, extraction du
+  texte des flux non compressés et `FlateDecode` (en-tête zlib retiré puis
+  `inflate.h`), découpage en pages et lignes depuis les opérateurs texte,
+  affichage de la page courante avec navigation Précédent/Suivant, N/P/Espace
+  et clavier N/P. Testé sur l'ISO avec `/docs/demo.pdf` (2 pages, 7 lignes,
+  page 2 compressée FlateDecode lue et affichée), boutons et clavier vérifiés.
+  Un PDF sans texte extractible affiche un message clair au lieu d'inventer une
+  page.
+
 ## 3. Corrections de cette version (0.1.189)
 
 1. **Paint** : ancien overlay plein écran remplacé par une vraie fenêtre WM
