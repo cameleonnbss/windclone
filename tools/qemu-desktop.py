@@ -2059,10 +2059,10 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer opened")
         mon.double_click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES
         wait_serial(r"wm: settings opened")
-        mon.key("meta_r")
+        mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
-        mon.type_text("calc")
-        mon.key("enter")
+        mon.type_text("calc\n")
+        wait_serial(r"wm: run 'calc'")
         wait_serial(r"wm: program window opened 'calc'")
         # Pin a taskbar button, then use its jumplist.
         mon.right_click(task_button_x(1, 2), H - TASKBAR_H + 22)
