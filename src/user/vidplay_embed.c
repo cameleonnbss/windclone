@@ -1299,8 +1299,8 @@ void vidplay_main(int argc, char **argv)
                 ? (unsigned long)vframe_n * 22050UL / (unsigned long)v_fps
                 : 22050UL;
             if (nsamples < 2048) nsamples = 2048;
-            if (nsamples > (1UL << 17)) nsamples = (1UL << 17);
-            static int16_t pcm16[1 << 17];
+            if (nsamples > (1UL << 20)) nsamples = (1UL << 20);
+            static int16_t pcm16[1 << 20];
             for (unsigned long i = 0; i < nsamples; i++)
                 pcm16[i] = (int16_t)(16000 * ((i / 441) % 2 ? 1 : -1));
             long ar = wc_audio_pcm16_async(pcm16, (unsigned)nsamples, 22050);

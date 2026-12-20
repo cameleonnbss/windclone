@@ -13,7 +13,7 @@
 
 #include <stdint.h>
 
-#define AUDIO_PCM_MAX    (96u * 1024u)
+#define AUDIO_PCM_MAX    (1024u * 1024u)
 #define AUDIO_WAV_MAX    (64u * 1024u)
 #define AUDIO_RATE_MIN   4000u
 #define AUDIO_RATE_MAX   22050u
