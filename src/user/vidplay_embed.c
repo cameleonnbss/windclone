@@ -1338,7 +1338,7 @@ void vidplay_main(int argc, char **argv)
             stall_flen = flen;
             stall_cnt = 0;
         }
-        if (!download_done && stall_cnt > 20000 && flen > 0)
+        if (!download_done && stall_cnt > 5000 && flen > 0)
             download_done = 1;
         /* Discover newly downloaded frames (streaming playback). */
         if (is_url && flen > last_parse_flen + (64UL * 1024UL)) {
@@ -1524,8 +1524,9 @@ void vidplay_main(int argc, char **argv)
                 * 22050UL / (unsigned long)(v_fps > 0 ? v_fps : 25);
             int video_finished = download_done && (frame >= vframe_n - 1) &&
                 (vframe_n > 0);
+            int at_last_frame = (vframe_n > 0) && (frame >= vframe_n - 1);
             unsigned long final_ms;
-            if (video_finished)
+            if (at_last_frame)
                 final_ms = (unsigned long)(vframe_n > 1 ? vframe_n - 1 : 0) * 1000UL /
                            (unsigned long)(v_fps > 0 ? v_fps : 25);
             else
