@@ -115,6 +115,42 @@ jobs:
             /tmp/wc-wm.log
           if-no-files-found: ignore
 
+      - name: Local play (embedded video, 20s)
+        timeout-minutes: 6
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso localplay > /tmp/shot-localplay.log 2>&1
+          echo "=== localplay log ==="; cat /tmp/shot-localplay.log
+          echo "=== SERIAL LOG (localplay) ==="
+          grep -a "vidplay: done frames=" /tmp/wc-wm.log
+          # Hard gate: require the 20s marker with >= 500 frames.
+          python3 - <<'PY'
+          import re
+          txt = open('/tmp/wc-wm.log', 'rb').read().decode('latin-1', 'replace')
+          m = re.search(r'vidplay: done frames=(\d+) audio_ms=(\d+) drift_ms=(\d+)', txt)
+          if not m:
+              raise SystemExit('FAIL: missing vidplay: done frames= marker')
+          frames, audio_ms, drift = int(m.group(1)), int(m.group(2)), int(m.group(3))
+          print('frames=%d audio_ms=%d drift_ms=%d' % (frames, audio_ms, drift))
+          if frames < 500:
+              raise SystemExit('FAIL: frames %d < 500' % frames)
+          if audio_ms < 20000:
+              raise SystemExit('FAIL: audio_ms %d < 20000' % audio_ms)
+          if drift > 500:
+              raise SystemExit('FAIL: drift_ms %d > 500' % drift)
+          print('LOCALPLAY OK')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: localplay-log
+          path: |
+            /tmp/shot-localplay.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
       - name: GitHub capture
         if: always()
         timeout-minutes: 3

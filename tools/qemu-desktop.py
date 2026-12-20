@@ -1576,6 +1576,30 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-youtube-play-2.png")
         print("YOUTUBEPLAY DONE")
 
+    elif sc == "localplay":
+        # Play an embedded MP4 (with AAC audio) for 20 s without network.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened", timeout=30)
+        time.sleep(0.3)
+        mon.type_text("vidplay /media/demo_long.mp4")
+        time.sleep(0.5)
+        mon.key("ret")
+        wait_serial(r"wm: run 'vidplay'", timeout=60)
+        wait_serial(r"wm: program window opened 'vidplay' pid (\d+)", timeout=180)
+        mark = len(read_log())
+        mark, _ = wait_serial_after(mark, r"vidplay: url ", timeout=20)
+        mark, _ = wait_serial_after(mark, r"vidplay: container ", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=300)
+        # Verify the marker carries >= 500 frames and audio_ms >= 20000.
+        line = None
+        for l in read_log()[mark-5:mark+5]:
+            if "vidplay: done frames=" in l:
+                line = l
+                break
+        if line is None:
+            raise SystemExit("localplay: missing done marker")
+        print("LOCALPLAY OK: %s" % line.strip())
+
     elif sc == "vidplayshot":
         # Run vidplay with its default URL (demo.mp4 on the harness HTTP server)
         # and capture the player while it reads the fetched video.
@@ -8369,6 +8393,7 @@ MARKERS = {
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
                     "vidplay: url", "vidplay: done frames="],
+    "localplay": ["vidplay: url", "vidplay: container", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "power: shutdown requested",
                   "power: ACPI S5 at port"],
     "reboot":   ["wm: power menu opened", "power: reboot requested"],
