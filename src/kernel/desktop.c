@@ -2798,6 +2798,7 @@ int desktop_typing(void)
 
 int desktop_key_char(int ch)
 {
+    if (ch == 'a' || ch == 'A') klog("wm: dkc a oobe=%d login=%d install=%d typing=%d settings=%d", oobe_active, login_active, install_active, explorer_typing(), settings_typing());
     /* OOBE owns the keyboard on first boot. */
     if (oobe_active) {
         oobe_key(ch);
