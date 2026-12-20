@@ -60,7 +60,9 @@ jobs:
         if: always()
         with:
           name: smoke-test-log
-          path: /tmp/windclone-smoke.log
+          path: |
+            /tmp/windclone-smoke.log
+            /tmp/wc-bios.log
           if-no-files-found: ignore
 
       - name: UI desktop capture
@@ -201,6 +203,44 @@ jobs:
           name: youtubelocal-log
           path: |
             /tmp/shot-ytlocal.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
+      - name: YouTube long (continuous) capture
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          python3 tools/qemu-desktop.py windclone.iso youtubelong > /tmp/shot-ytlong.log 2>&1 || true
+          echo "=== youtubelong log ==="; cat /tmp/shot-ytlong.log
+          echo "=== SERIAL LOG (youtubelong) ==="
+          cat /tmp/wc-wm.log 2>/dev/null || echo "(no serial log)"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: youtubelong-log
+          path: |
+            /tmp/shot-ytlong.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
+      - name: YouTube faststart (early decode) capture
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          python3 tools/qemu-desktop.py windclone.iso youtubefast > /tmp/shot-ytfast.log 2>&1 || true
+          echo "=== youtubefast log ==="; cat /tmp/shot-ytfast.log
+          echo "=== SERIAL LOG (youtubefast) ==="
+          cat /tmp/wc-wm.log 2>/dev/null || echo "(no serial log)"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: youtubefast-log
+          path: |
+            /tmp/shot-ytfast.log
             /tmp/wc-wm.log
           if-no-files-found: ignore
 

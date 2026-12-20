@@ -1502,6 +1502,18 @@ void vidplay_main(int argc, char **argv)
                 /* Audio finished: show last frame and exit */
                 frame = vframe_n - 1;
                 redraw = 1;
+                /* Final playback summary. */
+                unsigned long final_ms = (unsigned long)apos * 1000UL / 22050UL;
+                unsigned long drift = final_ms - (unsigned long)(vframe_n - 1) * 1000UL / (unsigned long)v_fps;
+                unsigned n2 = app_str(logline, 0, "vidplay: done frames=", sizeof logline);
+                n2 = vp_app_dec(logline, n2, (unsigned long)vframe_n, sizeof logline);
+                n2 = app_str(logline, n2, " audio_ms=", sizeof logline);
+                n2 = vp_app_dec(logline, n2, final_ms, sizeof logline);
+                n2 = app_str(logline, n2, " drift_ms=", sizeof logline);
+                n2 = vp_app_dec(logline, n2, drift, sizeof logline);
+                n2 = app_str(logline, n2, " bytes=", sizeof logline);
+                n2 = vp_app_dec(logline, n2, flen, sizeof logline);
+                logline_emit(n2);
                 running = 0;
             }
             wc_sched_yield();

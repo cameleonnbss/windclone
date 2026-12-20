@@ -1938,6 +1938,37 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-youtube-local-vidplay.png")
         print("YOUTUBELOCAL OK: streamingData direct URL resolved, vidplay H264 launched")
 
+    elif sc == "youtubelong":
+        # Continuous playback (long video) with sound, audio = master clock.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        # Use yt_like.html but point at demo_long.mp4 via a custom page? 
+        # Instead, navigate browser to a page that streams demo_long.mp4.
+        # We reuse yt_like.html pattern by typing the URL directly is not possible;
+        # so we open the browser on yt_like.html (which points to demo_p.mp4).
+        # For a longer video we instead launch vidplay directly on demo_long.mp4.
+        mon.type_text("vidplay http://10.0.2.2:8080/demo_long.mp4\n")
+        mark, _ = wait_serial_after(mark0, r"vidplay: codec", timeout=120)
+        mark, _ = wait_serial_after(mark, r"vidplay: played 300 frames", timeout=180)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-youtube-long.png")
+        print("YOUTUBELONG OK: continuous playback completed")
+
+    elif sc == "youtubefast":
+        # Early decode with moov at head (faststart): first frame before end.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("vidplay http://10.0.2.2:8080/demo_fast.mp4\n")
+        mark, _ = wait_serial_after(mark0, r"vidplay: first frame at", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: played 30 frames", timeout=60)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-youtube-fast.png")
+        print("YOUTUBEFAST OK: early decode with faststart")
+
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles
         # are live, and a slider click lands on the value under the pointer.
@@ -8272,6 +8303,13 @@ MARKERS = {
                      "vidplay: sync mid",
                      "vidplay: sync end",
                      "vidplay: played 60 frames"],
+    "youtubelong": ["vidplay: codec",
+                    "vidplay: first frame at",
+                    "vidplay: sync mid",
+                    "vidplay: sync end",
+                    "vidplay: played 300 frames"],
+    "youtubefast": ["vidplay: first frame at",
+                    "vidplay: played 30 frames"],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
@@ -8795,7 +8833,7 @@ def main():
     if sc in ("net", "netcache", "pkg", "browser", "tls", "vidplaytest",
               "browsertest", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
-              "browserlarge", "browsertabs", "youtubelocal", "vidplayaudio",
+              "browserlarge", "browsertabs", "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
@@ -8830,7 +8868,7 @@ def main():
                 fh.write("".join(big))
             media_src = os.path.join(HERE, "..", "rootfs", "media")
             for name in ("demo.mp4", "demo.mjpeg", "demo.avi", "demo.jpg",
-                         "demo30.mp4", "demo_hd.mp4", "demo_h264.mp4", "demo_p.mp4", "demo640.jpg", "demo720.jpg"):
+                         "demo30.mp4", "demo_hd.mp4", "demo_h264.mp4", "demo_p.mp4", "demo_long.mp4", "demo_fast.mp4", "demo640.jpg", "demo720.jpg"):
                 src = os.path.join(media_src, name)
                 if os.path.exists(src):
                     shutil.copyfile(src, os.path.join(webdir, name))

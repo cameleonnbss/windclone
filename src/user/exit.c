@@ -37,6 +37,8 @@ void _start(int argc, char **argv)
     n = wc_app_dec(line, n, (unsigned long)(pid < 0 ? 0 : pid));
     n = wc_app_str(line, n, "\n");
     wc_write(STDOUT_FILENO, line, n);
+    /* Let the line reach the serial console before the process exits. */
+    wc_sched_yield();
 
     wc_exit((int)code);
 }
