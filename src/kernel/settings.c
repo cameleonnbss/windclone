@@ -340,9 +340,9 @@ static void page_accounts(int x, int y, int w, int h)
                 desktop_account_azerty() ? tr("clavier__francais_azerty") :
                                            "Clavier : English (QWERTY)", C_MUTED_S);
     gfx_text_ui(x, y + 230,
-                "Compte et mot de passe vivent en RAM tant qu'aucun disque", C_MUTED_S);
+                "Le nom du compte est enregistre dans /settings.ini (persistant)", C_MUTED_S);
     gfx_text_ui(x, y + 248,
-                tr("persistant_nest_branche__un_redemarrage_les_oublie"), C_MUTED_S);
+                "Le mot de passe reste en RAM : il est oublie au redemarrage", C_MUTED_S);
 
     gfx_text_ui_bold(x, y + 270, tr("account_name"), C_INK_S);
     /* Editable field. */
