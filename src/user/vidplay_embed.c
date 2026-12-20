@@ -1639,8 +1639,8 @@ void vidplay_main(int argc, char **argv)
             /* Check if playback is done (20s = 500 frames at 25 fps). */
             unsigned long elapsed_ms = (wc_ticks() - start) * 10UL;
             int at_last_frame = (vframe_n > 0) && (frame >= vframe_n - 1);
-            unsigned long final_ms = (audio_ms > 0) ? audio_ms : elapsed_ms;
-            if (final_ms >= 20000UL || elapsed_ms >= 20000UL) {
+            unsigned long final_ms = (audio_ms > elapsed_ms) ? audio_ms : elapsed_ms;
+            if (elapsed_ms >= 20000UL) {
                 frame = vframe_n - 1;
                 redraw = 1;
                 /* Final playback summary. */
