@@ -33,7 +33,7 @@
 #define NET_FETCHED     "/net/fetched"
 #define DEFAULT_URL     "http://10.0.2.2:8080/demo.mp4"
 #define RASTER_ESC      0x1E
-#define VID_FRAMES_MAX  96
+#define VID_FRAMES_MAX  1024
 #define H264_NAL_LEN    4
 
 struct vframe {
