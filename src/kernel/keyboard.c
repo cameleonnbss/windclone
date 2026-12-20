@@ -542,6 +542,7 @@ static void keyboard_decode(uint8_t sc)
     if (base == 0x20 && win_down) {
         sys_push(WC_SYS_DESKTOP);
         win_chord = 1;
+        win_down = 0;
         return;
     }
     /* Win+R opens the Run dialog. The letter never reaches a line editor or a
@@ -550,30 +551,35 @@ static void keyboard_decode(uint8_t sc)
     if (base == 0x13 && win_down) {
         sys_push(WC_SYS_RUN);
         win_chord = 1;
+        win_down = 0;
         return;
     }
     /* Win+L locks the session. The L never reaches a document. */
     if (base == 0x26 && win_down) {
         sys_push(WC_SYS_LOCK);
         win_chord = 1;
+        win_down = 0;
         return;
     }
     /* Win+E opens File Explorer. */
     if (base == 0x12 && win_down) {
         sys_push(WC_SYS_EXPLORER);
         win_chord = 1;
+        win_down = 0;
         return;
     }
     /* Win+S opens global search. */
     if (base == 0x1F && win_down) {
         sys_push(WC_SYS_SEARCH);
         win_chord = 1;
+        win_down = 0;
         return;
     }
     /* Win+Tab opens Task View. */
     if (base == 0x0F && win_down) {
         sys_push(WC_SYS_TASKVIEW);
         win_chord = 1;
+        win_down = 0;
         return;
     }
     /* F1 opens the help/cheatsheet: the command list comes from the same

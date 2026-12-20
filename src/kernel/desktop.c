@@ -3045,10 +3045,8 @@ int desktop_key_char(int ch)
         return 1;
     }
 
-    if (!run_open) {
-        klog("wm: run closed, dropping '%c'", ch);
+    if (!run_open)
         return 0;
-    }
 
     if (ch == 27) {
         run_close();
