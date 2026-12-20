@@ -511,6 +511,22 @@ YT_LIKE_BODY = (
     ']}};</script>'
     '<p>Page simulee YouTube avec streamingData: le navigateur resout le flux direct.</p>'
     '</body></html>')
+YT_LONG_BODY = (
+    '<html><head><title>YouTube Demo Long</title></head><body>'
+    '<h1>YouTube Demo Long</h1>'
+    '<script>var ytInitialPlayerResponse = {"streamingData":{"formats":['
+    '{"itag":22,"url":"http://10.0.2.2:8080/demo_long.mp4","mimeType":"video/mp4"}'
+    ']}};</script>'
+    '<p>Lecture continue avec son, audio = horloge maitresse.</p>'
+    '</body></html>')
+YT_FAST_BODY = (
+    '<html><head><title>YouTube Demo Fast</title></head><body>'
+    '<h1>YouTube Demo Fast</h1>'
+    '<script>var ytInitialPlayerResponse = {"streamingData":{"formats":['
+    '{"itag":22,"url":"http://10.0.2.2:8080/demo_fast.mp4","mimeType":"video/mp4"}'
+    ']}};</script>'
+    '<p>Decodage anticipe: moov en tete.</p>'
+    '</body></html>')
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -1939,34 +1955,39 @@ def scenario_actions(sc, mon, W, H):
         print("YOUTUBELOCAL OK: streamingData direct URL resolved, vidplay H264 launched")
 
     elif sc == "youtubelong":
-        # Continuous playback (long video) with sound, audio = master clock.
+        # Continuous playback in browser (long video) with sound, audio = master.
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         mark0 = len(read_log())
-        # Use yt_like.html but point at demo_long.mp4 via a custom page? 
-        # Instead, navigate browser to a page that streams demo_long.mp4.
-        # We reuse yt_like.html pattern by typing the URL directly is not possible;
-        # so we open the browser on yt_like.html (which points to demo_p.mp4).
-        # For a longer video we instead launch vidplay directly on demo_long.mp4.
-        mon.type_text("vidplay http://10.0.2.2:8080/demo_long.mp4\n")
-        mark, _ = wait_serial_after(mark0, r"vidplay: codec", timeout=120)
-        mark, _ = wait_serial_after(mark, r"vidplay: played 300 frames", timeout=180)
-        time.sleep(0.3)
+        mon.type_text("browser http://10.0.2.2:8080/yt_long.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: stream http://10\.0\.2\.2:8080/demo_long\.mp4", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube Demo Long", timeout=30)
+        time.sleep(0.4)
         mon.shot("/tmp/wc-youtube-long.png")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"vidplay: codec", timeout=120)
+        mark, _ = wait_serial_after(mark, r"vidplay: played 600 frames", timeout=300)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-youtube-long-vidplay.png")
         print("YOUTUBELONG OK: continuous playback completed")
 
     elif sc == "youtubefast":
-        # Early decode with moov at head (faststart): first frame before end.
+        # Early decode in browser with moov at head (faststart): first frame before end.
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         mark0 = len(read_log())
-        mon.type_text("vidplay http://10.0.2.2:8080/demo_fast.mp4\n")
-        mark, _ = wait_serial_after(mark0, r"vidplay: first frame at", timeout=60)
+        mon.type_text("browser http://10.0.2.2:8080/yt_fast.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: stream http://10\.0\.2\.2:8080/demo_fast\.mp4", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube Demo Fast", timeout=30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-youtube-fast.png")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"vidplay: first frame at", timeout=60)
         mark, _ = wait_serial_after(mark, r"vidplay: played 30 frames", timeout=60)
         time.sleep(0.3)
-        mon.shot("/tmp/wc-youtube-fast.png")
+        mon.shot("/tmp/wc-youtube-fast-vidplay.png")
         print("YOUTUBEFAST OK: early decode with faststart")
 
     elif sc == "quicksettings":
@@ -8303,12 +8324,14 @@ MARKERS = {
                      "vidplay: sync mid",
                      "vidplay: sync end",
                      "vidplay: played 60 frames"],
-    "youtubelong": ["vidplay: codec",
+    "youtubelong": ["browser: stream http://10.0.2.2:8080/demo_long.mp4",
+                    "vidplay: codec",
                     "vidplay: first frame at",
                     "vidplay: sync mid",
                     "vidplay: sync end",
-                    "vidplay: played 300 frames"],
-    "youtubefast": ["vidplay: first frame at",
+                    "vidplay: played 600 frames"],
+    "youtubefast": ["browser: stream http://10.0.2.2:8080/demo_fast.mp4",
+                    "vidplay: first frame at",
                     "vidplay: played 30 frames"],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
@@ -8856,6 +8879,10 @@ def main():
             write_real_png(os.path.join(webdir, "real.png"))
             with open(os.path.join(webdir, "yt_like.html"), "w") as fh:
                 fh.write(YT_LIKE_BODY)
+            with open(os.path.join(webdir, "yt_long.html"), "w") as fh:
+                fh.write(YT_LONG_BODY)
+            with open(os.path.join(webdir, "yt_fast.html"), "w") as fh:
+                fh.write(YT_FAST_BODY)
             big = ['<html><head><title>Grande Page</title>'
                    '<meta name="description" content="Demonstration de pagination au-dela de 128 Kio.">'
                    '</head><body><h1>Grande Page</h1>']

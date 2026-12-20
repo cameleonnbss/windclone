@@ -154,7 +154,7 @@ def main():
     hdmp4=make_mp4(hdframes,4,640,480)
     open(os.path.join(MEDIA,'demo_hd.mp4'),'wb').write(hdmp4)
     # Longer continuous-playback fixture (10 s @ 30 fps)
-    longframes=[make_jpeg(320,240, lambda x,y,f=f: pattern(x,y,f)) for f in range(300)]
+    longframes=[make_jpeg(320,240, lambda x,y,f=f: pattern(x,y,f)) for f in range(600)]
     longmp4=make_mp4(longframes,30,320,240)
     open(os.path.join(MEDIA,'demo_long.mp4'),'wb').write(longmp4)
     # Faststart (moov at head) fixture for early-decode validation
