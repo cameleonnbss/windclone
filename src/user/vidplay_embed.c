@@ -1298,14 +1298,15 @@ void vidplay_main(int argc, char **argv)
                 }
             }
             aac_free(&aac_dec);
-        } else if (!atrk_ok) {
+        } else if (atrk_ok) {
+            log_str("vidplay: AAC-LC decoder init failed", "");
+        }
+        if (audio_total_samples <= 0) {
             /* Fallback: test tone spanning the whole video duration so the
              * audio-master clock can drive the frames (sync mid/end). */
-            /* Long-running test tone (up to ~47 s) so playback can extend
-             * as more video frames arrive over the network. */
-            unsigned long nsamples = 120UL * 22050UL;
-            if (nsamples > (1UL << 22)) nsamples = (1UL << 22);
-            static int16_t pcm16[1 << 22];
+            unsigned long nsamples = 480UL * 22050UL;
+            if (nsamples > (1UL << 23)) nsamples = (1UL << 23);
+            static int16_t pcm16[1 << 23];
             for (unsigned long i = 0; i < nsamples; i++)
                 pcm16[i] = (int16_t)(16000 * ((i / 441) % 2 ? 1 : -1));
             long ar = wc_audio_pcm16_async(pcm16, (unsigned)nsamples, 22050);
@@ -1317,8 +1318,6 @@ void vidplay_main(int argc, char **argv)
                 logline_emit(n);
             } else
                 log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
-        } else {
-            log_str("vidplay: AAC-LC decoder init failed", "");
         }
     }
 
