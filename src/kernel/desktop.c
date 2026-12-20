@@ -3973,8 +3973,9 @@ static int power_click(int mx, int my, int W, int H)
 static void handle_press(int mx, int my, int W, int H)
 {
     if (tb_ctx_open) {
-        /* jumplist popup: 5 items, 22px each */
-        int x = tb_ctx_x, y = tb_ctx_y;
+        /* jumplist popup: 5 items, 22px each, drawn above the button */
+        int x = tb_ctx_x, y = tb_ctx_y - 5 * 22;
+        if (y < 4) y = 4;
         if (mx >= x && mx < x + 180 && my >= y && my < y + 5 * 22) {
             int item = (my - y) / 22;
             if (item == 0) {
