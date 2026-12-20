@@ -539,7 +539,7 @@ static void keyboard_decode(uint8_t sc)
      * letter is consumed like the Tab above: a desktop toggle must not leave
      * a 'd' in a command line or in a document. `win_chord` is what keeps the
      * Win release at the end of the chord from also toggling the start menu. */
-    if (base == 0x20 && win_down) {
+    if (base == 0x20 && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_DESKTOP);
         win_chord = 1;
         win_down = 0;
@@ -548,35 +548,35 @@ static void keyboard_decode(uint8_t sc)
     /* Win+R opens the Run dialog. The letter never reaches a line editor or a
      * program: the chord is a desktop command, and `win_chord` keeps the Win
      * release at its end from toggling the start menu as well. */
-    if (base == 0x13 && win_down) {
+    if (base == 0x13 && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_RUN);
         win_chord = 1;
         win_down = 0;
         return;
     }
     /* Win+L locks the session. The L never reaches a document. */
-    if (base == 0x26 && win_down) {
+    if (base == 0x26 && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_LOCK);
         win_chord = 1;
         win_down = 0;
         return;
     }
     /* Win+E opens File Explorer. */
-    if (base == 0x12 && win_down) {
+    if (base == 0x12 && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_EXPLORER);
         win_chord = 1;
         win_down = 0;
         return;
     }
     /* Win+S opens global search. */
-    if (base == 0x1F && win_down) {
+    if (base == 0x1F && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_SEARCH);
         win_chord = 1;
         win_down = 0;
         return;
     }
     /* Win+Tab opens Task View. */
-    if (base == 0x0F && win_down) {
+    if (base == 0x0F && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_TASKVIEW);
         win_chord = 1;
         win_down = 0;

@@ -1205,8 +1205,12 @@ def scenario_actions(sc, mon, W, H):
         # forced repaint.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
-        time.sleep(1.0)
-        mon.type_text("calc\n")
+        time.sleep(2.0)
+        for ch in "calc":
+            mon.qmp.chord(ch)
+            time.sleep(0.5)
+        mon.qmp.chord("ret")
+        time.sleep(0.5)
         wait_serial(r"wm: run 'calc'")
         wait_serial(r"shell: running 'calc' from the prompt")
         wait_serial(r"calc: ready")

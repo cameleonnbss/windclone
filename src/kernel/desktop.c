@@ -2819,6 +2819,11 @@ static void draw_search(int W, int H)
     gfx_text_ui(x + 18, y + SEARCH_H - 18, "HAUT/BAS - ENTREE OUVRE - ECHAP FERME", C_MUTED);
 }
 
+int desktop_run_is_open(void)
+{
+    return run_open;
+}
+
 int desktop_typing(void)
 {
     int f = focused();

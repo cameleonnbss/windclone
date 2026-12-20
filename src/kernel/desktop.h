@@ -109,6 +109,7 @@ void desktop_key(int ev);
  * command path, Escape closes the box, Backspace edits. 1 = the character was
  * consumed here; 0 = no dialog is open and the caller keeps its old route. */
 int  desktop_typing(void);
+int  desktop_run_is_open(void);
 int  desktop_key_char(int ch);
 
 /* True when the focused window is File Explorer. The keyboard driver claims
