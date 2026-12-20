@@ -5384,7 +5384,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "security":
         # Hostile pointers from ring 3 must come back as -EFAULT, then a direct
         # read of kernel memory must kill only badptr with SIGSEGV. An image
-        # larger than the per-process budget (hog, 33 MiB BSS) must be refused
+        # larger than the per-process budget (hog, 66 MiB BSS) must be refused
         # without leaking frames or taking the shell down.
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         start = len(read_log())
@@ -5406,7 +5406,7 @@ def scenario_actions(sc, mon, W, H):
         m, _ = wait_serial_after(m,
             r"elf: image needs more pages than the loader allows", timeout=20)
         m, _ = wait_serial_after(m,
-            r"proc: /bin/hog exceeds the per-process memory limit \(32800 KiB\) "
+            r"proc: /bin/hog exceeds the per-process memory limit \(65568 KiB\) "
             r"or is not a valid ELF", timeout=15)
         m, _ = wait_serial_after(m, r"proc: failed to build /bin/hog", timeout=10)
         m, _ = wait_serial_after(m, r"shell: failed to run /bin/hog", timeout=10)
@@ -5421,7 +5421,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "procinfo":
         # SYS_PROC_INFO reports this process's pid/ppid/pages/limits/cpu. The
         # ppid must be the shell pid the kernel logged at boot, pages must fit
-        # the 8200-page (32 MiB ELF + stack) cap and the CPU budget must be 6000 ticks.
+        # the 16392-page (64 MiB ELF + stack) cap and the CPU budget must be 6000 ticks.
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         start = len(read_log())
         mon.type_text("procinfo\n")
@@ -5434,7 +5434,7 @@ def scenario_actions(sc, mon, W, H):
         if not sh or int(sh.group(1)) != ppid:
             raise SystemExit("procinfo: ppid %d is not the shell pid (%s)"
                              % (ppid, sh.group(1) if sh else "missing"))
-        if pages <= 0 or limit != 8200 or pages > limit:
+        if pages <= 0 or limit != 16392 or pages > limit:
             raise SystemExit("procinfo: bad page accounting %d/%d" % (pages, limit))
         m, f = wait_serial_after(m,
             r"procinfo: cpu ticks (\d+) limit (\d+) prio (-?\d+) kstack (\d+)/(\d+)",
@@ -8766,7 +8766,7 @@ MARKERS = {
                   "killed with signal 11 (code -11)",
                   "shell: badptr exited with -11",
                   "elf: image needs more pages than the loader allows",
-                  "proc: /bin/hog exceeds the per-process memory limit (32800 KiB) or is not a valid ELF",
+                  "proc: /bin/hog exceeds the per-process memory limit (65568 KiB) or is not a valid ELF",
                   "proc: failed to build /bin/hog",
                   "shell: failed to run /bin/hog",
                   "shell: echo exited with 0"],
