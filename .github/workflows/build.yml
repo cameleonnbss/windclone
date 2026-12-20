@@ -203,7 +203,6 @@ jobs:
             /tmp/shot-ytlocal.log
             /tmp/wc-wm.log
           if-no-files-found: ignore
-          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         if: always()
