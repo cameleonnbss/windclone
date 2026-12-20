@@ -177,7 +177,17 @@ static void scan(int H)
                 for (int k = 0; k < MENU_NAME_MAX; k++) menu_names[j][k] = t[k];
             }
 
+    char cur = 0;
     for (int i = 0; i < menu_count; i++) {
+        char fl = menu_names[i][0];
+        if (fl >= 'a' && fl <= 'z') fl = (char)(fl - 'a' + 'A');
+        if (fl != cur) {
+            cur = fl;
+            char gbuf[2]; gbuf[0] = fl; gbuf[1] = '\0';
+            serial_write("wm: menu group ");
+            serial_write(gbuf);
+            serial_write("\n");
+        }
         serial_write("wm: menu row ");
         serial_write_dec((uint64_t)i);
         serial_write(" ");

@@ -2052,6 +2052,32 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: brightness 50")
         mon.click(420, 420)                             # outside dismisses
         wait_serial(r"wm: quick settings closed")
+    elif sc == "starttask":
+        # Letter groups are logged at boot (wm: menu group). Push three
+        # notifications from three apps: Explorer, Settings, Calc.
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # EXPLORATEUR
+        wait_serial(r"wm: explorer opened")
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES
+        wait_serial(r"wm: settings opened")
+        mon.key("meta_r")
+        wait_serial(r"wm: run dialog opened")
+        mon.type_text("calc")
+        mon.key("enter")
+        wait_serial(r"wm: program window opened 'calc'")
+        # Pin a taskbar button, then use its jumplist.
+        mon.right_click(task_button_x(1, 2), H - TASKBAR_H + 22)
+        wait_serial(r"wm: jumplist opened")
+        mon.click(task_button_x(1, 2), H - TASKBAR_H + 22 - 5 * 22 + 4)
+        wait_serial(r"wm: taskbar pinned")
+        mon.right_click(task_button_x(1, 2), H - TASKBAR_H + 22)
+        wait_serial(r"wm: jumplist opened")
+        mon.click(task_button_x(1, 2), H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
+        wait_serial(r"wm: jumplist action")
+        # Open notification centre and clear all.
+        mon.click(W - 119, H - TASKBAR_H + 8)
+        wait_serial(r"wm: notifications opened")
+        mon.click(W - 60, H - TASKBAR_H - 24)
+        wait_serial(r"wm: notifications cleared")
     elif sc == "shutdown":
         mon.click(*start_button())
         wait_serial(r"wm: start menu opened")
@@ -8350,6 +8376,13 @@ MARKERS = {
                   "wm: power menu opened"],
     "quicksettings": ["wm: quick settings opened", "wm: quickset wifi off",
                   "wm: brightness 50", "wm: quick settings closed"],
+    "starttask": ["wm: menu group", "wm: jumplist opened",
+                 "wm: taskbar pinned", "wm: jumplist action",
+                 "wm: notification pushed Explorateur",
+                 "wm: notification pushed Parametres",
+                 "wm: notification pushed Calculatrice",
+                 "wm: notification badge",
+                 "wm: notifications cleared"],
     "vidplaytest": ["vidplay: url http://10.0.2.2:8080/demo.mp4",
                   "vidplay: fetched 56116 bytes",
                   "vidplay: container mp4 frames 24", "vidplay: played 24 frames",

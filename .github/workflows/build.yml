@@ -250,6 +250,40 @@ jobs:
             /tmp/wc-wm.log
           if-no-files-found: ignore
 
+      - name: Start menu / taskbar / notifications (starttask)
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso starttask > /tmp/shot-starttask.log 2>&1
+          echo "=== starttask log ==="; cat /tmp/shot-starttask.log
+          python3 - <<'PY'
+          try:
+              txt = open('/tmp/wc-wm.log','rb').read().decode('latin-1','replace')
+          except FileNotFoundError:
+              txt = open('/tmp/shot-starttask.log','rb').read().decode('latin-1','replace')
+          need = ["wm: menu group", "wm: jumplist opened",
+                  "wm: taskbar pinned", "wm: jumplist action",
+                  "wm: notification pushed Explorateur",
+                  "wm: notification pushed Parametres",
+                  "wm: notification pushed Calculatrice",
+                  "wm: notification badge",
+                  "wm: notifications cleared"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          print('STARTTASK OK')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: starttask-log
+          path: |
+            /tmp/shot-starttask.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
       - name: GitHub capture
         if: always()
         timeout-minutes: 3

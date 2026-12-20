@@ -198,6 +198,11 @@ struct window {
 };
 
 static struct window wins[WIN_TOTAL];
+static int notif_count = 0;
+static int tb_ctx_open = 0;
+static int tb_ctx_id = -1;
+static int tb_ctx_x = 0, tb_ctx_y = 0;
+static int tb_pinned[WIN_TOTAL];
 
 /* The two shell windows added in v0.1.74; their bodies are drawn with the same
  * primitives as every other window, further down this file. */
@@ -1835,6 +1840,19 @@ static void draw_taskbar(int W, int H)
     gfx_round_rect(x + 16, y + 16, 12, 10, 2, gfx_rgb(0x8A, 0x97, 0xA8));
     x += TB_BTN + TB_GAP;
 
+    /* Pinned (closed) apps stay on the bar. */
+    for (int id = 0; id < WIN_TOTAL; id++) {
+        if (!tb_pinned[id] || wins[id].open)
+            continue;
+        int hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
+        if (hot)
+            gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
+        gfx_blit_argb(wc_icon_pixels(window_icon_for(wins[id].title, wins[id].kind), 24), 24,
+                      x + 10, y + 10);
+        gfx_round_rect(x + TB_BTN / 2 - 2, y + TASKBAR_H - 4, 4, 3, 2, gfx_rgb(0x99, 0x99, 0x99));
+        x += TB_BTN + TB_GAP;
+    }
+
     for (int id = 0; id < WIN_TOTAL; id++) {
         struct window *w = &wins[id];
         if (!w->open)
@@ -1876,6 +1894,19 @@ static void draw_taskbar(int W, int H)
     /* notification bell */
     const uint32_t *bellpx = wc_icon_pixels(WC_ICON_INFO, 16);
     gfx_blit_argb_tint(bellpx, 16, batx + 24, ty, C_INK);
+    if (notif_count > 0) {
+        int bx = batx + 24 + 10, by = ty - 2;
+        gfx_fill(bx, by, 12, 12, gfx_rgb(0xE8, 0x11, 0x23));
+        char nbuf[4]; int ni = 0;
+        int v = notif_count;
+        if (v > 9) v = 9;
+        if (v >= 10) { nbuf[ni++] = '1'; nbuf[ni++] = '0'; }
+        else { nbuf[ni++] = (char)('0' + v); }
+        nbuf[ni] = '\0';
+        gfx_text_ui(bx + 3, by + 1, nbuf, C_WHITE);
+        static int badge_logged;
+        if (!badge_logged) { badge_logged = 1; klog("wm: notification badge"); }
+    }
     if (qs_open) {
         gfx_round_rect(W - 216, y + 8, 128, TASKBAR_H - 16, 5, C_HOVER);
         gfx_blit_argb_tint(netpx, 16, netx, ty, C_INK);
@@ -2383,7 +2414,6 @@ static void draw_ctx(void)
 #define NOTIF_W   300
 #define NOTIF_ROW 40
 static int notif_open;
-static int notif_count;
 static char notif_title[NOTIF_MAX][32];
 
 /* toast */
@@ -2412,7 +2442,7 @@ static void notif_push(const char *t, const char *x)
     while (x && x[j] && j < 63) { notif_text[0][j] = x[j]; j++; }
     notif_text[0][j] = '\0';
     painted_once = 0;
-    klog("wm: notification pushed");
+    klog("wm: notification pushed %s", t ? t : "");
 
     /* toast */
     toast_open = 1;
@@ -2497,10 +2527,14 @@ static void handle_right_press(int mx, int my, int W, int H)
     if (my >= H - TASKBAR_H) {
         int tid = task_button_at(mx, my, W, H);
         if (tid >= 0) {
-            close_window(tid);
-            serial_write("wm: taskbar close ");
-            serial_write_dec((uint64_t)tid);
-            serial_write("\n");
+            tb_ctx_open = 1;
+            tb_ctx_id = tid;
+            tb_ctx_x = mx;
+            tb_ctx_y = my;
+            if (tb_ctx_x + 180 > W) tb_ctx_x = W - 180;
+            if (tb_ctx_y - 80 < 0) tb_ctx_y = 80;
+            painted_once = 0;
+            klog("wm: jumplist opened");
             return;
         }
     }
@@ -3504,6 +3538,13 @@ static int task_button_at(int mx, int my, int W, int H)
         return -3;  /* Task View button */
     x += TB_BTN + TB_GAP;
     for (int id = 0; id < WIN_TOTAL; id++) {
+        if (!tb_pinned[id] || wins[id].open)
+            continue;
+        if (mx >= x && mx < x + TB_BTN)
+            return id;
+        x += TB_BTN + TB_GAP;
+    }
+    for (int id = 0; id < WIN_TOTAL; id++) {
         if (!wins[id].open)
             continue;
         if (mx >= x && mx < x + TB_BTN)
@@ -3552,6 +3593,9 @@ static void open_fixed(int id)
     w->opened_tick = timer_ticks();
     raise_window(id);
     klog("wm: window opened from a panel");
+    if (id == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte");
+    if (id == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte");
+    if (id == WIN_CALC) desktop_notify("Calculatrice", "Fenetre ouverte");
 }
 
 static void perform_menu_action(int action)
@@ -3926,6 +3970,28 @@ static int power_click(int mx, int my, int W, int H)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
+    if (tb_ctx_open) {
+        /* jumplist popup: 5 items, 22px each */
+        int x = tb_ctx_x, y = tb_ctx_y;
+        if (mx >= x && mx < x + 180 && my >= y && my < y + 5 * 22) {
+            int item = (my - y) / 22;
+            if (item == 0) {
+                /* pin/unpin */
+                if (tb_pinned[tb_ctx_id]) { tb_pinned[tb_ctx_id] = 0; klog("wm: taskbar unpinned"); }
+                else { tb_pinned[tb_ctx_id] = 1; klog("wm: taskbar pinned"); }
+            } else if (item == 1) {
+                /* jumplist action: open the window */
+                wins[tb_ctx_id].open = 1; wins[tb_ctx_id].min = 0; raise_window(tb_ctx_id);
+                klog("wm: jumplist action");
+            } else if (item == 2) {
+                close_window(tb_ctx_id);
+                klog("wm: taskbar close");
+            }
+        }
+        tb_ctx_open = 0;
+        painted_once = 0;
+        return;
+    }
     /* (diagnostic removed) */
     /* The Run dialog is modal in the one sense that matters: a click outside
      * it dismisses it and goes no further, so a half-typed command cannot be
@@ -4191,6 +4257,13 @@ static void handle_press(int mx, int my, int W, int H)
         }
         if (id < 0)
             return;
+        if (!wins[id].open) {
+            wins[id].open = 1; wins[id].min = 0;
+            wins[id].anim_open = anim_clock(); wins[id].paint_slide = ANIM_TRAVEL;
+            raise_window(id);
+            klog("wm: window opened from taskbar");
+            return;
+        }
         if (wins[id].min) {
             wins[id].min = 0;
             wins[id].anim_min = 0;
@@ -6029,6 +6102,17 @@ void desktop_frame(void)
     }
 
     draw_taskbar(W, H);
+    if (tb_ctx_open) {
+        int x = tb_ctx_x, y = tb_ctx_y - 5 * 22;
+        if (y < 4) y = 4;
+        gfx_round_rect(x, y, 180, 5 * 22, 6, C_WHITE);
+        gfx_frame(x, y, 180, 5 * 22, C_CHROME_EDGE);
+        const char *items[5] = { tb_pinned[tb_ctx_id] ? "Desepingler" : "Epingler",
+                                 "Ouvrir", "Fermer", "", "" };
+        for (int i = 0; i < 3; i++) {
+            gfx_text_ui(x + 8, y + i * 22 + 4, items[i], C_INK);
+        }
+    }
     if (notif_open) {
         int x = W - NOTIF_W - 8;
         int h = notif_count > 0 ? notif_count * NOTIF_ROW + 40 : 60;
