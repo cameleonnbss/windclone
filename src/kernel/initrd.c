@@ -28,7 +28,7 @@
 #include "serial.h"
 
 #define TAR_BLOCK        512u
-#define INITRD_MAX_FILES 128u
+#define INITRD_MAX_FILES 256u
 
 struct tar_header {
     char name[100];

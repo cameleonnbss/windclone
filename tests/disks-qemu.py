@@ -54,6 +54,12 @@ def start_vm(iso, work, tag, d16, d32, dmbr, shot=None):
     W, H = int(m.group(1)), int(m.group(2))
     mon = qd.Monitor(monp)
     mon.qmp = qd.Qmp(qmpp)
+    # First boot on a fresh ISO shows OOBE (default name "user"): press
+    # Enter once, as a user does, before the sign-in screen.
+    if ("wm: oobe activated" in qd.read_log()
+            and "wm: oobe complete" not in qd.read_log()):
+        mon.key("ret")
+        qd.wait_serial(r"wm: oobe complete")
     qd.wait_serial(r"wm: login ready")
     lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
     mon.click(lx + 455, ly + 175)
@@ -131,13 +137,13 @@ def boot1(iso, work, d16, d32, dmbr):
         run(mon, "volumes", r"shell: volume D: FAT16 \"WIN16\" total=67108864 free=\d+ ata=0")
         wait(r"shell: volume E: FAT32 \"WIN32\" total=100663296 free=\d+ ata=1")
         wait(r"shell: volume F: FAT12 \"WIN12\" total=2097152 free=\d+ ata=3")
-        wait(r"shell: volume C: WindClone \"WindClone\" total=2621440 free=\d+ ata=-1")
+        wait(r"shell: volume C: WindClone \"WindClone\" total=33554432 free=\d+ ata=-1")
         wait(r"shell: ata 0 primary master model=QEMU HARDDISK sectors=131072 lba48=0")
         wait(r"shell: ata 1 primary slave model=QEMU HARDDISK sectors=196608 lba48=0")
         wait(r"shell: ata 3 secondary slave model=QEMU HARDDISK sectors=6144 lba48=0")
 
         # Correct volume, exact size and content on each filesystem.
-        run(mon, "dir D:/", r"shell: dir D:/ shows 1 entries, 17 bytes")
+        run(mon, "dir D:/", r"shell: dir D:/ shows 2 entries, 123 bytes")
         run(mon, "type D:/FROM16.TXT", r"shell: type D:/FROM16.TXT \(17 bytes\)")
         wait(r"hello from fat16")
         run(mon, "dir E:/", r"shell: dir E:/ shows 2 entries, 36 bytes")
@@ -175,7 +181,7 @@ def boot1(iso, work, d16, d32, dmbr):
         wait(r"wm: explorer opened")
         mon.click(150, 464)                      # D: WIN16 in the sidebar
         wait(r"wm: explorer drive D: WIN16 FAT16 67108864 bytes")
-        wait(r"wm: explorer rows 2")
+        wait(r"wm: explorer rows 3")
         mon.click(150, 118)                      # Nouveau dossier
         wait(r"wm: explorer dialog new folder")
         fast_type(mon, "UIFOLDER")
@@ -225,7 +231,7 @@ def boot2(iso, work, d16, d32, dmbr):
         run(mon, "volumes", r"shell: volume D: FAT16 \"WIN16\" total=67108864 free=\d+ ata=0")
         wait(r"shell: volume E: FAT32 \"WIN32\" total=100663296 free=\d+ ata=1")
         wait(r"shell: volume F: FAT12 \"WIN12\" total=2097152 free=\d+ ata=3")
-        run(mon, "dir D:/", r"shell: dir D:/ shows 4 entries, 51 bytes")
+        run(mon, "dir D:/", r"shell: dir D:/ shows 5 entries, 157 bytes")
         run(mon, "dir D:/UIFOLDER", r"shell: dir D:/UIFOLDER shows 0 entries, 0 bytes")
         run(mon, "type D:/BACK.TXT", r"shell: type D:/BACK.TXT \(17 bytes\)")
         wait(r"hello from fat16")

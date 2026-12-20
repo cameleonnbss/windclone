@@ -36,6 +36,9 @@ int audio_tone(unsigned hz, unsigned ms);
  * copy into the asynchronous queue and return the number of samples accepted,
  * or -1 when absent/invalid. Never busy-wait inside a syscall. */
 int audio_play_pcm(const uint8_t *samples, unsigned len, unsigned rate);
+
+/* Capture unsigned 8-bit mono PCM from the SB16 ADC through 8237 channel 1. */
+int audio_record_pcm(uint8_t *out, unsigned max, unsigned rate, unsigned ms);
 int audio_play_pcm16(const int16_t *samples, unsigned len, unsigned rate);
 
 /* Start async (non-blocking) 16-bit PCM playback. Returns 0 on success. */

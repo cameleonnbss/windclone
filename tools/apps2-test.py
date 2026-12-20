@@ -75,9 +75,12 @@ def boot(iso, disk):
     txt = read_log()
     mm = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
     W, H = int(mm.group(1)), int(mm.group(2))
-    wait_serial(r"wm: login ready", 120)
     m = qd.Monitor(MON)
     m.qmp = qd.Qmp(QMP)
+    if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
+        m.key("ret")
+        wait_serial(r"wm: oobe complete", 30)
+    wait_serial(r"wm: login ready", 120)
     lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
     m.click(lx + 455, ly + 175)
     wait_serial(r"wm: login layout qwerty", 30)
@@ -169,8 +172,8 @@ def main():
     m.key("o")
     wait_serial(r"paint: open dialog", 30, after=mark)
     time.sleep(0.3)
-    # /docs list: row 0 is "..", row 1 is demo.png (only image there).
-    m.click(420, 229)
+    # Reopened at /, type the file path: robust to extra files in /docs.
+    m.type_text("/docs/demo.png")
     m.key("ret")
     wait_serial(r"paint: loaded docs/demo\.png \(\d+ painted pixels\)", 30, after=mark)
     # Close Paint with the title-bar button before the next app.

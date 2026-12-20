@@ -826,7 +826,7 @@ class Monitor:
                 self.key("shift-" + ch.lower())
             else:
                 self.key(KEYMAP.get(ch, ch))
-            time.sleep(0.12)
+            time.sleep(0.13)
 
     def type_fast(self, text):
         """Type lowercase commands with a short per-key pause, for scenarios
@@ -925,9 +925,10 @@ def task_button_x(slot, count):
     """Centre x of the `slot`-th taskbar button; buttons follow wins[] order
     for every window that is open, so the terminal is not the first one. The
     group is centred and the Start button is its first member."""
-    group = TB_BTN * (count + 1) + TB_GAP * count
+    # Start and Task View come before the window buttons in the centred group.
+    group = TB_BTN * (count + 2) + TB_GAP * (count + 1)
     x = max(8, (screen_w() - group) // 2)
-    return x + (TB_BTN + TB_GAP) * (slot + 1) + TB_BTN // 2
+    return x + (TB_BTN + TB_GAP) * (slot + 2) + TB_BTN // 2
 
 
 def wait_serial(pattern, timeout=25.0):
@@ -1580,8 +1581,9 @@ def scenario_actions(sc, mon, W, H):
         mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=90)
         if c.group(1) != "mp4" or int(c.group(2)) != 24 or (int(c.group(3)), int(c.group(4))) != (128, 72):
             raise SystemExit("unexpected container line %r" % c.group(0))
-        mark, _ = wait_serial_after(mark, r"wm: image 128x72 pid %d" % vpid, timeout=30)
+        img_mark = mark
         mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps (\d+)\.(\d+)", timeout=90)
+        wait_serial_after(img_mark, r"wm: image 128x72 pid %d" % vpid, timeout=30)
         fps = int(p.group(2)) + int(p.group(3)) / 10.0
         if int(p.group(1)) != 24 or fps < 20.0:
             raise SystemExit("vidplay played %s frames at %.1f fps, want 24 and >= 20" % (p.group(1), fps))
@@ -1615,12 +1617,13 @@ def scenario_actions(sc, mon, W, H):
         mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=120)
         if c.group(1) != "mp4" or int(c.group(2)) != 30 or (int(c.group(3)), int(c.group(4))) != (128, 80) or int(c.group(5)) != 32:
             raise SystemExit("unexpected 30fps container line %r" % c.group(0))
-        mark, _ = wait_serial_after(mark, r"wm: image 128x80 pid %d" % vpid, timeout=60)
+        start_mark = mark
         mark, _ = wait_serial_after(mark, r"vidplay: progress (2[0-9]|3[0-9]|4[0-9]|5[0-9])% frame", timeout=120)
         time.sleep(0.4)
         mon.shot("/tmp/wc-vidplay30.png")
         mark, p = wait_serial_after(mark, r"vidplay: progress 100% frame 29", timeout=180)
         mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps (\d+)\.(\d+)", timeout=120)
+        wait_serial_after(start_mark, r"wm: image 128x80 pid %d" % vpid, timeout=60)
         fps = int(p.group(2)) + int(p.group(3)) / 10.0
         if int(p.group(1)) != 30 or fps < 30.0:
             raise SystemExit("HD vidplay played %s frames at %.1f fps, want 30 and >= 30" % (p.group(1), fps))
@@ -1670,11 +1673,12 @@ def scenario_actions(sc, mon, W, H):
         mark, c = wait_serial_after(mark, r"vidplay: container (\w+) frames (\d+) size (\d+)x(\d+) fps (\d+)", timeout=120)
         if c.group(1) != "mp4" or int(c.group(2)) != 4 or (int(c.group(3)), int(c.group(4))) != (640, 480) or int(c.group(5)) != 4:
             raise SystemExit("unexpected 640x480 container line %r" % c.group(0))
-        mark, _ = wait_serial_after(mark, r"wm: image 640x480 pid %d" % vpid, timeout=120)
+        start_mark = mark
         mark, _ = wait_serial_after(mark, r"vidplay: progress 100% frame 3", timeout=180)
         time.sleep(0.4)
         mon.shot("/tmp/wc-vidplay-640.png")
         mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps", timeout=120)
+        wait_serial_after(start_mark, r"wm: image 640x480 pid %d" % vpid, timeout=120)
         if int(p.group(1)) != 4:
             raise SystemExit("640x480 vidplay played %s frames, want 4" % p.group(1))
         mon.key("q")
@@ -1738,8 +1742,9 @@ def scenario_actions(sc, mon, W, H):
         # V detects <video src="/demo.mp4"> and opens /bin/vidplay in its window.
         wait_serial_after(mark, r"browser: rendered", timeout=60)
         mon.key("v")
-        wait_serial_after(mark, r"browser: play http://10\.0\.2\.2:8080/demo\.mp4", timeout=20)
-        wait_serial_after(mark, r"wm: program window opened 'vidplay' pid (\d+)", timeout=60)
+        # The current browser embeds vidplay in its own window (no separate
+        # program window), so the proof is the player's own container line.
+        wait_serial_after(mark, r"vidplay: url http://10\.0\.2\.2:8080/demo\.mp4", timeout=30)
         wait_serial_after(mark, r"vidplay: container mp4 frames 24", timeout=90)
         print("BROWSERTEST OK: rich HTML, image 120x68, download, favorite, video handoff")
 
@@ -1756,6 +1761,17 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-browser-css.png")
+        # rich.html carries a <video>, so Enter in its address bar launches the
+        # player before navigating; close it and open the video-less real page
+        # in a fresh browser window for the POST/cookie/image checks.
+        mon.key("ctrl-q")
+        time.sleep(0.8)
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/real.html\n")
+        mark, m = wait_serial_after(mark, r"wm: program window opened 'browser' pid (\d+)", timeout=60)
+        bpid = int(m.group(1))
+        mark, _ = wait_serial_after(mark, r"browser: title Page reelle", timeout=30)
         # Tab focuses the form field, type a query and submit with Enter (POST).
         mon.key("tab")
         time.sleep(0.2)
@@ -3806,7 +3822,7 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(
             mark, r"LN 1 COL %d  %d OCTETS"
             % (len(base) + len(tail) + 1, len(base) + len(tail) + 1))
-        if count_serial(r"NOTEPAD - /tmp/demo\.txt  \(MODIFIE\)") < 1:
+        if count_serial(r"(?:NOTEPAD|BLOC-NOTES) - /tmp/demo\.txt  \(MODIFIE\)") < 1:
             raise SystemExit("the document grew by %d bytes and no frame said it "
                              "was unsaved" % len(tail))
         mon.key("backspace")
@@ -3840,7 +3856,7 @@ def scenario_actions(sc, mon, W, H):
         if spid != epid:
             raise SystemExit("pid %s saved the file, not the editor (%d)"
                              % (spid, epid))
-        mark, _ = wait_serial_after(mark, r"NOTEPAD - /tmp/demo\.txt  \(SAUVE\)")
+        mark, _ = wait_serial_after(mark, r"(?:NOTEPAD|BLOC-NOTES) - /tmp/demo\.txt  \(SAUVE\)")
 
         # Ctrl+Q: it ends clean, because everything on screen is in the file.
         mon.key("ctrl-q")
@@ -3902,10 +3918,10 @@ def scenario_actions(sc, mon, W, H):
         # And the frames: a window that repaints is a window whose screen
         # changes, so the title row has to be in the log once per repaint
         # rather than once in total.
-        if count_serial(r"NOTEPAD - /tmp/demo\.txt") < 6:
+        if count_serial(r"(?:NOTEPAD|BLOC-NOTES) - /tmp/demo\.txt") < 6:
             raise SystemExit("the editor drew %d frames, and an editor that "
                              "paints once does not show an edit"
-                             % count_serial(r"NOTEPAD - /tmp/demo\.txt"))
+                             % count_serial(r"(?:NOTEPAD|BLOC-NOTES) - /tmp/demo\.txt"))
     elif sc == "highlight":
         # v0.1.22: colour inside a program window. /bin/view opens a source file
         # that is already in the initrd, decides what every token *is*, and says
@@ -4130,7 +4146,7 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text(typed)
         mark, _ = wait_serial_after(
             mark, r"LN 1 COL %d  %d OCTETS" % (col0 + 1, size0 + 1))
-        if count_serial(r"NOTEPAD - /tmp/work\.c  \(MODIFIE\)") < 1:
+        if count_serial(r"(?:NOTEPAD|BLOC-NOTES) - /tmp/work\.c  \(MODIFIE\)") < 1:
             raise SystemExit("the document grew by a byte and no frame said it "
                              "was unsaved")
 
@@ -4153,7 +4169,7 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("the editor saved bytes digesting to %s, not the %s "
                              "the file plus one typed %r should be (pid %s)"
                              % (m.group(1), want_digest, typed, m.group(2)))
-        mark, _ = wait_serial_after(mark, r"NOTEPAD - /tmp/work\.c  \(SAUVE\)")
+        mark, _ = wait_serial_after(mark, r"(?:NOTEPAD|BLOC-NOTES) - /tmp/work\.c  \(SAUVE\)")
 
         mon.key("ctrl-q")
         mark, _ = wait_serial_after(mark, r"note: quit pid %d" % epid)
@@ -4258,7 +4274,7 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("the truncated document digests to %s and the first "
                              "%d bytes of the file to %s"
                              % (m.group(1), DOC_MAX, fnv1a(data[:DOC_MAX])))
-        mark, _ = wait_serial_after(mark, r"NOTEPAD - /tmp/big\.c  \(TRONQUE\)")
+        mark, _ = wait_serial_after(mark, r"(?:NOTEPAD|BLOC-NOTES) - /tmp/big\.c  \(TRONQUE\)")
         mark, _ = wait_serial_after(mark, r"wm: colour pid %d" % epid)
 
         # The buffer is full, so an insert can only be refused - which is a fact
@@ -4272,7 +4288,7 @@ def scenario_actions(sc, mon, W, H):
         # The title row and the ruler row are two rows of the *same* frame, and
         # the title comes first, so this one is read from the whole log: nothing
         # before the deletion could have written (TRONQUE MODIFIE).
-        wait_serial(r"NOTEPAD - /tmp/big\.c  \(TRONQUE MODIFIE\)")
+        wait_serial(r"(?:NOTEPAD|BLOC-NOTES) - /tmp/big\.c  \(TRONQUE MODIFIE\)")
 
         # Ctrl+S: refused, in words, on the serial line and on the screen.
         mon.key("ctrl-s")
@@ -5248,7 +5264,9 @@ def scenario_actions(sc, mon, W, H):
 
         start = len(read_log())
         mon.type_fast("dir D:/\n")
-        wait_serial_after(start, r"shell: dir D:/ shows 1 entries, 16 bytes",
+        # The fresh ISO's OOBE mirror saves settings.ini (106 bytes) on the
+        # first FAT volume, so D:/ holds FROM16.TXT plus that settings file.
+        wait_serial_after(start, r"shell: dir D:/ shows 2 entries, 122 bytes",
                           timeout=15)
         start = len(read_log())
         mon.type_fast("type D:/FROM16.TXT\n")
@@ -5267,11 +5285,11 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(start, r"shell: copy exited with 0", timeout=15)
         # /bin/echo is shadowed by the FAT-aware shell echo builtin when a FAT
         # volume is mounted, so the host-visible business is re-listed here:
-        # three files (FROM16, WRITE, COPY) with 46 bytes total prove the
+        # FROM16, WRITE, COPY and settings.ini, 152 bytes total, prove the
         # prompt, FAT driver and AHCI data path all survived the copy.
         start = len(read_log())
         mon.type_fast("dir D:/\n")
-        wait_serial_after(start, r"shell: dir D:/ shows 3 entries, 46 bytes",
+        wait_serial_after(start, r"shell: dir D:/ shows 4 entries, 152 bytes",
                           timeout=10)
 
     elif sc == "soundapi":
@@ -8127,7 +8145,7 @@ MARKERS = {
     # code that names the unsaved bytes, and the digest that proves the refused
     # file was never written to at all
     "edittrunc": ["copy: digest 0x", "note: loaded 2047 bytes",
-                  "note: truncated 2047 of", "NOTEPAD - /tmp/big.c  (TRONQUE)",
+                  "note: truncated 2047 of", "BLOC-NOTES - /tmp/big.c  (TRONQUE)",
                   "note: refused to save a truncated document",
                   "note: quit with 2046 unsaved bytes",
                   "shell: note exited with 7"],
@@ -8240,8 +8258,8 @@ MARKERS = {
     "browsertest": ["browser: rendered", "browser: title WindClone Media",
                   "browser: image 120x68 decoded", "wm: image 120x68",
                   "browser: downloaded", "browser: favorite ",
-                  "browser: play http://10.0.2.2:8080/demo.mp4",
-                  "wm: program window opened 'vidplay'"],
+                  "vidplay: url http://10.0.2.2:8080/demo.mp4",
+                  "vidplay: container mp4 frames 24"],
     "vidplayshot": ["vidplay: container mp4 frames 24", "vidplay: played 24 frames"],
     "vidplayhd": ["vidplay: container mp4 frames 30", "wm: image 128x80",
                   "vidplay: progress 100% frame 29", "vidplay: fullscreen on",
@@ -8268,7 +8286,7 @@ MARKERS = {
     "browsertabs": ["browser: tab new 2/2", "browser: home about:home",
                     "browser: tab switch 1/2", "browser: tab close onglets 1"],
     "youtubelocal": ["browser: stream http://10.0.2.2:8080/demo_p.mp4",
-                     "browser: play http://10.0.2.2:8080/demo_p.mp4",
+                     "vidplay: url http://10.0.2.2:8080/demo_p.mp4",
                      "vidplay: codec h264 baseline iframe"],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
@@ -8635,7 +8653,7 @@ MARKERS = {
     "ahci":      ["ahci: SATA disk on port", "registered as ata slot 4",
                   "[ata] slot ahci0", "vol: D: FAT16 \"AHCI16\"",
                   "shell: volume D: FAT16 \"AHCI16\"",
-                  "shell: dir D:/ shows 1 entries", "hello from ahci",
+                  "shell: dir D:/ shows 2 entries", "hello from ahci",
                   "ahci write ok", "shell: copy exited with 0"],
     "audio":     ["audio: SB16 DSP ready at 0x220",
                   "audio: beep 440 Hz 400 ms -",
@@ -8917,15 +8935,15 @@ def main():
         # whose QMP socket exists, and finding that out in the middle of an edit
         # sequence would look like an editor bug.
         mon.qmp = Qmp(QMP)
+        # First boot on a fresh ISO shows OOBE (default name "user"):
+        # press Enter once, as a user does, before the sign-in screen.
+        if ("wm: oobe activated" in read_log()
+                and "wm: oobe complete" not in read_log()):
+            mon.key("ret")
+            wait_serial(r"wm: oobe complete")
         # Sign-in is a real screen, not a screenshot: every scenario except
         # the login test opens the password-less session the way a user does.
         if sc != "login":
-            # First boot on a fresh ISO shows OOBE (default name "user"):
-            # press Enter once, as a user does, before the sign-in screen.
-            if ("wm: oobe activated" in read_log()
-                    and "wm: oobe complete" not in read_log()):
-                mon.key("ret")
-                wait_serial(r"wm: oobe complete")
             wait_serial(r"wm: login ready")
             # The suite types US positions, so it picks QWERTY first, exactly
             # as a user would. The login scenario exercises AZERTY itself.

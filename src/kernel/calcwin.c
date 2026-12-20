@@ -23,6 +23,8 @@ static char disp[128];   /* result display */
 static int err = 0;
 static char hist[20][256];
 static int hist_n = 0;
+static char mem_expr[128];
+static int mem_set = 0;
 
 /* use simpler labels */
 static const char *L(int r,int c) {
@@ -294,7 +296,22 @@ static void handle_label(const char *lab){
     append(lab);
 }
 
-void calcwin_open(void){ active=1; clear_all(); sci=0; hist_open=0; serial_write("calc: ready\n"); }
+static void mem_store(void){
+    int i=0; while(expr[i] && i<127){ mem_expr[i]=expr[i]; i++; } mem_expr[i]='\0';
+    mem_set=(i>0);
+    serial_write(mem_set?"calc: memoire stockee\n":"calc: memoire vide\n");
+}
+static void mem_recall(void){
+    if(!mem_set){ serial_write("calc: memoire vide\n"); return; }
+    append(mem_expr);
+    serial_write("calc: memoire rappelee\n");
+}
+static void mem_clear(void){
+    mem_set=0; mem_expr[0]='\0';
+    serial_write("calc: memoire effacee\n");
+}
+
+void calcwin_open(void){ active=1; clear_all(); sci=0; hist_open=0; mem_set=0; mem_expr[0]='\0'; serial_write("calc: ready\n"); }
 int calcwin_active(void){ return active; }
 void calcwin_close(void){ if(!active) return; active=0; serial_write("calc: closed\n"); }
 
@@ -312,6 +329,9 @@ void calcwin_key(int ch){
         return;
     }
     if(ch=='c'||ch=='C'){ clear_all(); serial_write("calc: cleared\n"); return; }
+    if(ch=='m'||ch=='M'){ mem_store(); return; }
+    if(ch=='r'||ch=='R'){ mem_recall(); return; }
+    if(ch=='n'||ch=='N'){ mem_clear(); return; }
     if(ch=='e'||ch=='E'){ handle_label("e"); return; }
     if(ch=='p'||ch=='P'){ handle_label("pi"); return; }
     if(ch>='0'&&ch<='9'){ char s[2]={ch,0}; handle_label(s); return; }
@@ -345,6 +365,12 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     /* sci toggle */
     int sx=wx+8, sy=wy+8, sw=90, sh=22;
     if(mx>=sx&&mx<sx+sw&&my>=sy&&my<sy+sh){ sci=!sci; return; }
+    /* memory buttons: M+, MR, MC */
+    if(my>=sy&&my<sy+sh){
+        if(mx>=wx+104&&mx<wx+148){ mem_store(); return; }
+        if(mx>=wx+152&&mx<wx+196){ mem_recall(); return; }
+        if(mx>=wx+200&&mx<wx+244){ mem_clear(); return; }
+    }
     /* history panel clicks */
     if(hist_open){
         int px=wx+ww/2+6, py=wy+ (wh/3)+6;
@@ -391,6 +417,12 @@ void calcwin_draw(int x,int y,int w,int h){
     gfx_text_ui(x+14,y+14, sci?"Sci: ON":"Standard", gfx_rgb(0,0,0));
     gfx_fill(x+w-60,y+8,52,22,gfx_rgb(0xE0,0xE0,0xE0));
     gfx_text_ui(x+w-54,y+14,"Hist", gfx_rgb(0,0,0));
+    gfx_fill(x+104,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
+    gfx_text_ui(x+110,y+14,"M+", gfx_rgb(0,0,0));
+    gfx_fill(x+152,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
+    gfx_text_ui(x+158,y+14,"MR", gfx_rgb(0,0,0));
+    gfx_fill(x+200,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
+    gfx_text_ui(x+206,y+14,"MC", gfx_rgb(0,0,0));
     gfx_text_ui(x+14,y+40,"Clavier : 0-9 . + - * / ^ ( )  Entree =", gfx_rgb(0x88,0x88,0x88));
     gfx_text_ui(x+14,y+54,"s: scientifique  h: historique  c: effacer  q: fermer", gfx_rgb(0x88,0x88,0x88));
     /* grid */

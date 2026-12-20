@@ -352,6 +352,26 @@ int http_is_chunked(const uint8_t *r, int body)
     return 0;
 }
 
+static void http_log_stored(int wrote, const char *name, int secure)
+{
+    serial_write(secure ? "https: stored " : "http: stored ");
+    {
+        char num[16], rev[16];
+        int np = 0, v = wrote < 0 ? 0 : wrote;
+        if (v == 0) rev[np++] = '0';
+        while (v > 0 && np < 15) { rev[np++] = (char)('0' + v % 10); v /= 10; }
+        for (int i = 0; i < np; i++)
+            num[i] = rev[np - 1 - i];
+        num[np] = '\0';
+        serial_write(num);
+    }
+    serial_write(" body bytes into /");
+    serial_write(name);
+    serial_write(secure
+                 ? " - a page installed from https\n"
+                 : " - a page installed from http\n");
+}
+
 void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
 {
     int blen = n - body;
@@ -447,22 +467,7 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
     const uint8_t *write_ptr = (dechunked_len > 0) ? dechunked : (r + body);
     int64_t wrote = tmpfs_write(idx, 0, write_ptr, (uint64_t)blen);
 
-    serial_write(secure ? "https: stored " : "http: stored ");
-    {
-        char num[16], rev[16];
-        int np = 0, v = (int)(wrote < 0 ? 0 : wrote);
-        if (v == 0) rev[np++] = '0';
-        while (v > 0 && np < 15) { rev[np++] = (char)('0' + v % 10); v /= 10; }
-        for (int i = 0; i < np; i++)
-            num[i] = rev[np - 1 - i];
-        num[np] = '\0';
-        serial_write(num);
-    }
-    serial_write(" body bytes into /");
-    serial_write(name);
-    serial_write(secure
-                 ? " - a page installed from https\n"
-                 : " - a page installed from http\n");
+    http_log_stored((int)wrote, name, secure);
 }
 
 /* Parse a Content-Length header (case-insensitive) in the response head. -1
@@ -627,10 +632,16 @@ int http_visit(void)
                             for (int x = 0; x < rl; x++) redirect_to[x] = rbuf[x];
                             redirect_to[rl] = '\0';
                             redirect_pending = 1;
+                            serial_write("http: redirect to ");
+                            serial_write(rbuf);
+                            serial_write("\n");
+                            http_log_stored(rl, dest, 0);
                         }
                         break;
                     }
                 }
+            } else {
+                http_log_stored((int)stream_written, dest, 0);
             }
         } else {
             http_store(resp, resp_len, body, dest, 0);

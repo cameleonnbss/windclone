@@ -76,9 +76,12 @@ def boot(iso, disk):
     txt = read_log()
     mm = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
     W, H = int(mm.group(1)), int(mm.group(2))
-    wait_serial(r"wm: login ready", 120)
     m = qd.Monitor(MON)
     m.qmp = qd.Qmp(QMP)
+    if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
+        m.key("ret")
+        wait_serial(r"wm: oobe complete", 30)
+    wait_serial(r"wm: login ready", 120)
     lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
     m.click(lx + 455, ly + 175)
     wait_serial(r"wm: login layout qwerty", 30)

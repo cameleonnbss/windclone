@@ -721,3 +721,52 @@ int audio_pcm16_poll(void)
 {
     return pcm_active ? 1 : 0;
 }
+
+int audio_record_pcm(uint8_t *out, unsigned max, unsigned rate, unsigned ms)
+{
+    if (!present || out == 0 || max == 0)
+        return -1;
+    if (rate < 4000) rate = 4000;
+    if (rate > 44100) rate = 44100;
+    uint64_t phys = pmm_alloc_frame_below(0x1000000ULL);
+    if (phys == 0)
+        return -1;
+    uint8_t *buf = (uint8_t *)pmm_phys_to_virt(phys);
+    for (uint32_t i = 0; i < CHUNK_BYTES; i++) buf[i] = 0x80;
+    unsigned total = (unsigned)(((uint64_t)rate * ms) / 1000ULL);
+    if (total == 0) total = 1;
+    if (total > max) total = max;
+    if (total > CHUNK_BYTES) total = CHUNK_BYTES;
+    uint32_t count = total - 1;
+    outb(DMA_MASK, 0x05);
+    outb(DMA_CLEAR_FF, 0x00);
+    outb(DMA_MODE, 0x45);               /* ch1, single, device -> memory    */
+    outb(DMA_CH1_ADDR, (uint8_t)(phys & 0xFF));
+    outb(DMA_CH1_ADDR, (uint8_t)((phys >> 8) & 0xFF));
+    outb(DMA_CH1_PAGE, (uint8_t)((phys >> 16) & 0xFF));
+    outb(DMA_CH1_COUNT, (uint8_t)(count & 0xFF));
+    outb(DMA_CH1_COUNT, (uint8_t)((count >> 8) & 0xFF));
+    outb(DMA_MASK, 0x01);
+    if (dsp_write(0x41) != 0 ||
+        dsp_write((uint8_t)(rate >> 8)) != 0 ||
+        dsp_write((uint8_t)(rate & 0xFF)) != 0 ||
+        dsp_write(0x24) != 0 ||         /* 8-bit single-cycle ADC input    */
+        dsp_write((uint8_t)(count & 0xFF)) != 0 ||
+        dsp_write((uint8_t)((count >> 8) & 0xFF)) != 0) {
+        outb(DMA_MASK, 0x05);
+        pmm_free_frame(phys);
+        return -1;
+    }
+    unsigned block_ms = (unsigned)(((uint64_t)total * 1000ULL) / rate);
+    wait_ms(block_ms + 35);
+    outb(DMA_MASK, 0x05);
+    for (unsigned i = 0; i < total; i++) out[i] = buf[i];
+    pmm_free_frame(phys);
+    serial_write("audio: recorded ");
+    serial_write_dec(total);
+    serial_write(" samples @ ");
+    serial_write_dec(rate);
+    serial_write(" Hz through SB16 ADC\n");
+    klog("audio: recorded %u samples @ %u Hz (SB16 8-bit mono ADC)", total, rate);
+    return (int)total;
+}

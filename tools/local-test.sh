@@ -901,7 +901,7 @@ run_desktop_parallel() {
   local batch=()
   for sc in $DESKTOP_SCENARIOS; do
     batch+=("$sc")
-    if [ "${#batch[@]}" -ge 2 ]; then
+    if [ "${#batch[@]}" -ge 4 ]; then
       run_desktop_batch "${batch[@]}"
       batch=()
     fi
@@ -946,6 +946,24 @@ timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
 P1=$!
 poll_for /tmp/wc-persist1.log "boot: startup demo complete" "$TIMEOUT" \
     || fail "persistence boot 1 never finished its startup demo"
+python3 - /tmp/wc-persist1mon ret <<'PYEOF2'
+import socket, time, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+time.sleep(0.2); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+poll_for /tmp/wc-persist1.log "wm: oobe complete" "$TIMEOUT" \
+    || fail "persistence boot 1 OOBE did not complete"
+poll_for /tmp/wc-persist1.log "wm: login ready" "$TIMEOUT" \
+    || fail "persistence boot 1 login never ready"
 python3 - /tmp/wc-persist1mon tab ret <<'PYEOF2'
 import socket, time, sys
 s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
@@ -1026,6 +1044,26 @@ timeout "$((TIMEOUT * 3))" qemu-system-x86_64 \
 P2=$!
 poll_for /tmp/wc-persist2.log "boot: startup demo complete" "$TIMEOUT" \
     || fail "persistence boot 2 never finished its startup demo"
+if grep -aqF "wm: oobe activated" /tmp/wc-persist2.log && ! grep -aqF "wm: oobe complete" /tmp/wc-persist2.log; then
+    python3 - /tmp/wc-persist2mon ret <<'PYEOF2'
+import socket, time, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+time.sleep(0.2); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+    poll_for /tmp/wc-persist2.log "wm: oobe complete" "$TIMEOUT" \
+        || fail "persistence boot 2 OOBE did not complete"
+fi
+poll_for /tmp/wc-persist2.log "wm: login ready" "$TIMEOUT" \
+    || fail "persistence boot 2 login never ready"
 # The disk restores the whole tmpfs store (the saved file plus the profile
 # readme.txt created at boot), so the total count is not the proof. What
 # proves persistence is that the saved file is back in the index and readable.
@@ -1093,6 +1131,11 @@ echo '==> applications 3: Media, Photos, WordPad, Horloge, Meteo hors ligne, Pai
 python3 tools/apps3-test.py windclone.iso /tmp/wc-app3-disk.img \
     || fail "applications 3 test failed"
 echo '    ok: Media, Photos, WordPad, Horloge/chrono, Meteo hors ligne, Paint formes/pot/annuler, recherche Explorateur'
+
+echo '==> applications 4: Magnetophone, onglets/recherche, CPU, memoire calculatrice'
+python3 tools/apps4-test.py windclone.iso /tmp/wc-app4-disk.img \
+    || fail "applications 4 test failed"
+echo '    ok: Magnetophone, onglets/recherche Bloc-notes, CPU Gestionnaire des taches, memoire Calculatrice'
 
 echo '==> all local smoke tests passed'
 

@@ -78,6 +78,7 @@ enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
        TLS_APP, TLS_DONE, TLS_FAIL };
 
 static int      tstate;
+static int      tls_cipher;
 static int      hello_sent, get_sent, peer_closed;
 
 static uint8_t  client_random[32];
@@ -592,7 +593,7 @@ static int build_client_hello(uint8_t *b, int cap)
     wc_rand_bytes(client_random, 32);
     memcpy(b + n, client_random, 32);          n += 32;
     b[n++] = 0;                                /* no session id */
-    put16(b + n, 2); put16(b + n + 2, 0xC02F); n += 4;
+    put16(b + n, 4); put16(b + n + 2, 0xC02F); put16(b + n + 4, 0xC02B); n += 6;
     b[n++] = 1; b[n++] = 0;                    /* compression: null */
 
     ext_pos = n;
@@ -617,9 +618,10 @@ static int build_client_hello(uint8_t *b, int cap)
     put16(b + n, 11); put16(b + n + 2, 2);     /* ec_point_formats    */
     b[n + 4] = 1; b[n + 5] = 0;                /* uncompressed        */
     n += 6;
-    put16(b + n, 13); put16(b + n + 2, 4);     /* signature_algorithms */
-    put16(b + n + 4, 2); put16(b + n + 6, 0x0401); /* rsa_pkcs1_sha256 */
-    n += 8;
+    put16(b + n, 13); put16(b + n + 2, 6);     /* signature_algorithms */
+    put16(b + n + 4, 4); put16(b + n + 6, 0x0401); /* rsa_pkcs1_sha256 */
+    put16(b + n + 8, 0x0403);                  /* ecdsa_secp256r1_sha256 */
+    n += 10;
     put16(b + ext_pos, (uint16_t)(n - ext_start));
 
     put24(b + 1, (uint32_t)(n - 4));
@@ -721,7 +723,10 @@ static int handle_handshake(int type, const uint8_t *body, int len,
         if (memcmp(vd, body, 12) != 0)
             return fail("server finished did not verify - keys differ");
         tstate = TLS_APP;
-        klog("tls: handshake complete - TLS1.2 ECDHE-RSA-AES128-GCM-SHA256");
+        if (tls_cipher == 0xC02B)
+            klog("tls: handshake complete - TLS1.2 ECDHE-ECDSA-AES128-GCM-SHA256");
+        else
+            klog("tls: handshake complete - TLS1.2 ECDHE-RSA-AES128-GCM-SHA256");
         klog("tls: WARNING: certificate chain is not checked against a CA store");
         return 0;
     }
@@ -741,9 +746,13 @@ static int handle_handshake(int type, const uint8_t *body, int len,
         if (len < 35 + sid + 3)
             return fail("server hello truncated");
         cs = get16(body + 35 + sid);
-        if (cs != 0xC02F)
-            return fail("server refused TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
-        klog("tls: server hello - cipher 0xc02f, TLS 1.2");
+        if (cs != 0xC02F && cs != 0xC02B)
+            return fail("server refused TLS_ECDHE_RSA/ECDSA_WITH_AES_128_GCM_SHA256");
+        tls_cipher = cs;
+        if (cs == 0xC02F)
+            klog("tls: server hello - cipher 0xc02f, TLS 1.2");
+        else
+            klog("tls: server hello - cipher 0xc02b, TLS 1.2");
         return 0;
     }
 
@@ -1116,7 +1125,7 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
         serial_write(num);
     }
     serial_write(url);
-    serial_write(" - tls 1.2, ecdhe-rsa-aes128-gcm-sha256\n");
+    serial_write(" - tls 1.2, ecdhe-rsa/ecdsa-aes128-gcm-sha256\n");
 }
 
 const char *tls_summary(void)
@@ -1127,6 +1136,21 @@ const char *tls_summary(void)
 int tls_active(void)
 {
     return tstate == TLS_APP || tstate == TLS_DONE;
+}
+
+static void tls_log_stored(int wrote, const char *name)
+{
+    serial_write("https: stored ");
+    char num[16], rev[16];
+    int np = 0, v = wrote < 0 ? 0 : wrote;
+    if (v == 0) rev[np++] = '0';
+    while (v > 0 && np < 15) { rev[np++] = (char)('0' + v % 10); v /= 10; }
+    for (int i = 0; i < np; i++) num[i] = rev[np - 1 - i];
+    num[np] = '\0';
+    serial_write(num);
+    serial_write(" body bytes into /");
+    serial_write(name);
+    serial_write(" - a page installed from https\n");
 }
 
 int tls_visit(void)
@@ -1144,7 +1168,7 @@ int tls_visit(void)
             return 1;
         }
         hello_sent = 1;
-        klog("tls: client hello sent - one cipher suite, p-256, rsa-sha256");
+        klog("tls: client hello sent - rsa/ecdsa cipher suites, p-256, rsa/ecdsa-sha256");
     }
 
     int got = 0;
@@ -1218,6 +1242,7 @@ int tls_visit(void)
                         tls_stream_written += nb;
                     }
                 }
+                tls_log_stored((int)tls_stream_written, dest);
             } else {
                 http_store(app, app_len, body, dest, 1);
             }
@@ -1251,6 +1276,7 @@ int tls_visit(void)
                                     (uint64_t)nb);
                         tls_stream_written += nb;
                     }
+                    tls_log_stored((int)tls_stream_written, dest);
                 } else {
                     http_store(app, app_len, body, dest, 1);
                 }

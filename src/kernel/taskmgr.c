@@ -20,6 +20,47 @@ static int sel = 0;
 static int esc_state = 0;
 static uint64_t esc_tick = 0;
 static int tm_prev_left = 0;
+static uint64_t prev_ticks[PROC_MAX];
+static int prev_pid[PROC_MAX];
+static int prev_n = 0;
+static int cpu_pct[PROC_MAX];
+static uint64_t prev_total_ticks = 0;
+static uint64_t prev_sample_tick = 0;
+static int total_cpu_pct = 0;
+
+static void sample_cpu(void)
+{
+    uint64_t now = timer_ticks();
+    uint64_t dt = now - prev_sample_tick;
+    if (dt == 0) return;
+    uint64_t total = 0;
+    for (int i = 0; i < tm_count; i++) {
+        uint64_t ct = tm_procs[i].cpu_ticks;
+        total += ct;
+        int pct = 0;
+        for (int k = 0; k < prev_n; k++) {
+            if (prev_pid[k] == tm_procs[i].pid) {
+                uint64_t d = ct > prev_ticks[k] ? ct - prev_ticks[k] : 0;
+                pct = (int)((d * 100ULL) / dt);
+                break;
+            }
+        }
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        cpu_pct[i] = pct;
+    }
+    uint64_t dtotal = total > prev_total_ticks ? total - prev_total_ticks : 0;
+    total_cpu_pct = (int)((dtotal * 100ULL) / dt);
+    if (total_cpu_pct < 0) total_cpu_pct = 0;
+    if (total_cpu_pct > 100) total_cpu_pct = 100;
+    prev_n = tm_count;
+    for (int i = 0; i < tm_count && i < PROC_MAX; i++) {
+        prev_pid[i] = tm_procs[i].pid;
+        prev_ticks[i] = tm_procs[i].cpu_ticks;
+    }
+    prev_total_ticks = total;
+    prev_sample_tick = now;
+}
 
 static void putnum(uint64_t v) {
     char buf[24]; int bi = 0;
@@ -75,7 +116,11 @@ static void log_rows(void) {
 static void do_refresh(void) {
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count < 0) tm_count = 0;
+    sample_cpu();
     serial_write("taskmgr: refresh\n");
+    serial_write("taskmgr: cpu total ");
+    putnum((uint64_t)total_cpu_pct);
+    serial_write("%\n");
     log_listing();
     if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
     if (sel < 0) sel = 0;
@@ -90,6 +135,14 @@ void taskmgr_open(void) {
     tm_prev_left = 0;
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count < 0) tm_count = 0;
+    prev_n = 0; prev_total_ticks = 0; prev_sample_tick = timer_ticks();
+    for (int i = 0; i < tm_count; i++) {
+        prev_pid[i] = tm_procs[i].pid;
+        prev_ticks[i] = tm_procs[i].cpu_ticks;
+        cpu_pct[i] = 0;
+    }
+    prev_n = tm_count;
+    total_cpu_pct = 0;
     serial_write("taskmgr: opened\n");
     log_listing();
     print_selected();
@@ -209,6 +262,18 @@ void taskmgr_frame(int mx, int my, int left) {
     }
     tm_prev_left = left;
     (void)mx; (void)my;
+    if (timer_ticks() - prev_sample_tick >= 100) {
+        tm_count = proc_list(tm_procs, PROC_MAX);
+        if (tm_count < 0) tm_count = 0;
+        if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
+        if (sel < 0) sel = 0;
+        sample_cpu();
+    }
+}
+
+int taskmgr_wants_frame(void)
+{
+    return active && (timer_ticks() - prev_sample_tick >= 100);
 }
 
 void taskmgr_draw(int x, int y, int w, int h) {
@@ -252,6 +317,20 @@ void taskmgr_draw(int x, int y, int w, int h) {
     for (int i = 0; mb[i]; i++) membuf[mi++] = mb[i];
     membuf[mi] = '\0';
     gfx_text_ui(x + 10, y + 48, membuf, gfx_rgb(0x44, 0x44, 0x44));
+    {
+        char cpub[32]; int ci = 0;
+        const char *cl = tr("cpu");
+        for (int i = 0; cl[i] && ci < 16; i++) cpub[ci++] = cl[i];
+        cpub[ci++] = ' '; cpub[ci++] = ':';
+        cpub[ci++] = ' ';
+        int v = total_cpu_pct;
+        char t2[8]; int ti2 = 0;
+        if (v == 0) t2[ti2++] = '0';
+        while (v > 0 && ti2 < 7) { t2[ti2++] = (char)('0' + v % 10); v /= 10; }
+        while (ti2 > 0 && ci < 28) cpub[ci++] = t2[--ti2];
+        cpub[ci++] = '%'; cpub[ci] = '\0';
+        gfx_text_ui(x + w - 120, y + 48, cpub, gfx_rgb(0x44, 0x44, 0x44));
+    }
 
     int cy = y + 70;
     gfx_fill(x + 6, cy - 4, w - 12, 20, gfx_rgb(0xE6, 0xE6, 0xE6));
@@ -275,10 +354,10 @@ void taskmgr_draw(int x, int y, int w, int h) {
             gfx_fill(x + 6, ry - 2, 3, 18, gfx_rgb(0x00, 0x78, 0xD4));
         }
         gfx_text_ui(x + 14, ry, tm_procs[i].name, gfx_rgb(0x1A, 0x1A, 0x1A));
-        char cb[24]; int cbi = 0; uint64_t cv = tm_procs[i].cpu_ticks;
+        char cb[24]; int cbi = 0; int cv = cpu_pct[i];
         if (cv == 0) cb[cbi++] = '0';
-        else { char r[24]; int ri = 0; while (cv > 0) { r[ri++] = '0' + cv % 10; cv /= 10; } while (ri > 0) cb[cbi++] = r[--ri]; }
-        cb[cbi] = '\0';
+        else { char r[12]; int ri = 0; while (cv > 0) { r[ri++] = '0' + cv % 10; cv /= 10; } while (ri > 0) cb[cbi++] = r[--ri]; }
+        cb[cbi++] = '%'; cb[cbi] = '\0';
         gfx_text_ui(x + 200, ry, cb, gfx_rgb(0x1A, 0x1A, 0x1A));
         char pb[16]; int pbi = 0;
         uint64_t pv = (uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid);

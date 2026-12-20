@@ -51,7 +51,7 @@ static const struct pin {
     { "Explorateur",  WC_ICON_EXPLORER, SM_ACT_EXPLORER, "docs" },
     { "Paramètres",   WC_ICON_SETTINGS, SM_ACT_SETTINGS, "1" },
     { "Lecteur multimédia", WC_ICON_FILE_VIDEO, SM_ACT_PROGRAM, "media" },
-    { "Corbeille",    WC_ICON_TRASH,    SM_ACT_TRASH,    NULL },
+    { "Magnétophone", WC_ICON_FILE_AUDIO, SM_ACT_PROGRAM, "recorder" },
     { "Bloc-notes",   WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "note" },
     { "Navigateur",   WC_ICON_BROWSER,  SM_ACT_PROGRAM,  "browser" },
     { "Photos",       WC_ICON_PHOTOS,   SM_ACT_PROGRAM,  "imgview" },
@@ -115,6 +115,7 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "calc", "Calculatrice" }, { "note", "Bloc-notes" },
         { "media", "Lecteur multimédia" },
         { "wordpad", "WordPad" }, { "weather", "Météo" }, { "view", "Lecteur de texte" }, { "imgview", "Photos" },
+        { "recorder", "Magnétophone" }, { "pdf", "Visionneuse PDF" },
         { "browser", "Navigateur" }, { "unzip", "Décompresseur" },
         { "find", "Rechercher" }, { "fc", "Comparer" },
         { "ls", "Liste des fichiers" }, { "cat", "Afficher" },
@@ -758,6 +759,8 @@ static enum wc_icon program_icon(const char *name)
         { "imgview",  WC_ICON_FILE_IMAGE },
         { "wordpad",  WC_ICON_NOTEPAD },
         { "weather",  WC_ICON_NETWORK_GLOBE },
+        { "recorder", WC_ICON_FILE_AUDIO },
+        { "pdf",      WC_ICON_FILE_DOC },
         { "view",     WC_ICON_FILE_TEXT },
         { "cat",      WC_ICON_FILE_TEXT },
         { "ls",       WC_ICON_FOLDER },
@@ -873,8 +876,11 @@ void startmenu_draw(int W, int H, int slide)
             int tx = pin_x(left, i), ty = pin_y(top, i);
             int hot = mx >= tx && mx < tx + MENU_PIN_W &&
                       my >= ty && my < ty + MENU_PIN_H;
+            const char *plab = pins[i].label;
+            if (pins[i].payload && strcmp(pins[i].payload, "recorder") == 0)
+                plab = tr("recorder_title");
             draw_tile(tx, ty, MENU_PIN_W, MENU_PIN_H, hot,
-                      pins[i].label, pins[i].icon);
+                      plab, pins[i].icon);
             /* Pin indicator. */
             gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
                                tx + MENU_PIN_W - 22, ty + 6, C_ACCENT_M);

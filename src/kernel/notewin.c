@@ -36,6 +36,19 @@ static char clip[1024];
 static int clip_len = 0;
 static int page_lines = 18;
 
+/* Multi-document tabs: the active document lives in the globals above and is
+ * snapshotted into tabs[curtab] whenever the user switches, opens or closes a
+ * tab. Four tabs keep the static footprint small (4 x 4 KiB). */
+#define NTABS 4
+struct ntab {
+    char buf[BUF_MAX];
+    int buf_len, caret, scroll, dirty, has_file, sel_anchor, find_match;
+    char filename[128];
+};
+static struct ntab tabs[NTABS];
+static int ntab = 1;
+static int curtab = 0;
+
 /* dialogs */
 enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_CLOSE, DLG_FIND, DLG_REPLACE };
 static int dlg = DLG_NONE;
@@ -55,7 +68,7 @@ static int find_focus = 0; /* 0=find,1=replace */
 
 static void reset_doc(void){
     buf_len=0; buf[0]='\0'; caret=0; scroll=0; dirty=0;
-    sel_anchor=-1; find_match=-1;
+    sel_anchor=-1; find_match=-1; vcount=0;
 }
 
 static void rebuild_vlines(int w){
@@ -349,7 +362,53 @@ static void open_dialog(int kind,const char *dir){
     log_dlg_dir();
 }
 
-static void do_new(void){ reset_doc(); has_file=0; filename[0]='\0'; }
+static void tab_save(void){
+    if(curtab<0 || curtab>=NTABS) return;
+    struct ntab *t=&tabs[curtab];
+    int i=0; while(i<buf_len && i<BUF_MAX-1){ t->buf[i]=buf[i]; i++; } t->buf[i]='\0';
+    t->buf_len=buf_len; t->caret=caret; t->scroll=scroll; t->dirty=dirty;
+    t->has_file=has_file; t->sel_anchor=sel_anchor; t->find_match=find_match;
+    i=0; while(filename[i] && i<127){ t->filename[i]=filename[i]; i++; } t->filename[i]='\0';
+}
+static void tab_load(int idx){
+    if(idx<0 || idx>=ntab) return;
+    struct ntab *t=&tabs[idx];
+    int i=0; while(t->buf[i] && i<BUF_MAX-1){ buf[i]=t->buf[i]; i++; } buf[i]='\0';
+    buf_len=t->buf_len; caret=t->caret; scroll=t->scroll; dirty=t->dirty;
+    has_file=t->has_file; sel_anchor=t->sel_anchor; find_match=t->find_match;
+    vcount=0;
+    i=0; while(t->filename[i] && i<127){ filename[i]=t->filename[i]; i++; } filename[i]='\0';
+}
+static void tab_switch(int idx){
+    if(idx<0 || idx>=ntab || idx==curtab) return;
+    tab_save(); curtab=idx; tab_load(curtab);
+    serial_write("notewin: tab switch "); serial_write_dec((uint64_t)(curtab+1)); serial_write("\n");
+}
+static void tab_new(void){
+    tab_save();
+    if(ntab>=NTABS){
+        serial_write("notewin: tab limit\n");
+        return;
+    }
+    curtab=ntab++;
+    reset_doc(); has_file=0; filename[0]='\0';
+    tab_save();
+    serial_write("notewin: tab new "); serial_write_dec((uint64_t)(curtab+1)); serial_write("\n");
+}
+static void tab_close(void){
+    if(ntab<=1){
+        reset_doc(); has_file=0; filename[0]='\0'; tab_save();
+        serial_write("notewin: tab cleared 1\n");
+        return;
+    }
+    for(int i=curtab;i<ntab-1;i++) tabs[i]=tabs[i+1];
+    ntab--;
+    if(curtab>=ntab) curtab=ntab-1;
+    tab_load(curtab);
+    serial_write("notewin: tab closed "); serial_write_dec((uint64_t)ntab); serial_write("\n");
+}
+
+static void do_new(void){ reset_doc(); has_file=0; filename[0]='\0'; tab_save(); }
 static void do_open_path(const char *p){
     /* read file via vfs */
     int fd = vfs_open(p);
@@ -362,6 +421,7 @@ static void do_open_path(const char *p){
     reset_doc();
     int i=0; while(tmp[i]&&i<BUF_MAX-1){ buf[i]=tmp[i]; i++; } buf[i]='\0'; buf_len=i; caret=0; dirty=0;
     set_filename(p); has_file=1;
+    tab_save();
     serial_write("wm: notewin opened ");
     serial_write(p);
     serial_write(" ");
@@ -404,7 +464,9 @@ static void do_save(void){
 
 void notewin_open(const char *path){
     active=1;
-    reset_doc();
+    ntab=1; curtab=0;
+    reset_doc(); has_file=0; filename[0]='\0';
+    tab_save();
     if(path){ do_open_path(path); }
 }
 
@@ -424,9 +486,17 @@ static int find_next(int from){
 }
 
 static void do_find(void){
+    if(find_len==0){ find_match=-1; serial_write("notewin: find none\n"); return; }
     int pos = find_next(caret);
-    if(pos>=0){ caret=pos; find_match=pos; }
-    else find_match=-1;
+    if(pos<0 && caret>0) pos = find_next(0);
+    if(pos>=0){
+        caret=pos; find_match=pos;
+        serial_write("notewin: find "); serial_write(find_text);
+        serial_write(" at "); serial_write_dec((uint64_t)pos); serial_write("\n");
+    } else {
+        find_match=-1;
+        serial_write("notewin: find none\n");
+    }
 }
 
 static void do_replace_one(void){
@@ -727,7 +797,10 @@ void notewin_key(int ch){
         return;
     }
     if(ch==6){ /* Ctrl+F find */ dlg=DLG_FIND; find_focus=0; return; }
+    if(ch==7){ /* Ctrl+G find next */ do_find(); return; }
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; return; }
+    if(ch==20){ /* Ctrl+T new tab */ tab_new(); return; }
+    if(ch==23){ /* Ctrl+W close tab */ tab_close(); return; }
     if(ch==17){ /* Ctrl+Q quit */ if(dirty) dlg=DLG_CLOSE; else notewin_close(); return; }
     if(ch=='\b'){ backspace(); return; }
     if(ch==127){ delete_char(); return; }
@@ -790,10 +863,17 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         return;
     }
 
+    /* tab bar click */
+    if(my >= wy+24 && my < wy+46){
+        int tw = (ww-8)/4; if(tw<60) tw=60;
+        int ti = (mx-(wx+4))/tw;
+        if(ti>=0 && ti<ntab) tab_switch(ti);
+        return;
+    }
     /* text area click -> place caret */
     rebuild_vlines(ww-8);
     int line_h=14;
-    int y0 = wy+28;
+    int y0 = wy+50;
     int clicked_vline = (my - y0)/line_h + scroll;
     if(clicked_vline<0) clicked_vline=0;
     if(clicked_vline >= vcount) clicked_vline = vcount-1;
@@ -828,8 +908,25 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_text_ui(bx+4,by+4,labels[i],gfx_rgb(0,0,0));
         bx+=lw+4;
     }
+    /* tab bar */
+    {
+        int tw=(w-8)/4; if(tw<60) tw=60;
+        for(int i=0;i<ntab;i++){
+            int tx0=x+4+i*tw;
+            int active_tab=(i==curtab);
+            gfx_fill(tx0,y+24,tw-2,22,active_tab?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0xD8,0xD8,0xD8));
+            gfx_frame(tx0,y+24,tw-2,22,gfx_rgb(0xB0,0xB0,0xB0));
+            char tl[32]; int ti=0;
+            const char *pre="Doc ";
+            for(int k=0;pre[k];k++) tl[ti++]=pre[k];
+            tl[ti++]=(char)('1'+i);
+            if(i==curtab && dirty) tl[ti++]='*';
+            tl[ti]='\0';
+            gfx_text_ui(tx0+6,y+29,tl,gfx_rgb(0,0,0));
+        }
+    }
     /* text area */
-    int tx=x+4, ty=y+28, tw=w-8, th=h-32;
+    int tx=x+4, ty=y+50, tw=w-8, th=h-54;
     gfx_fill(tx,ty,tw,th,gfx_rgb(0xFF,0xFF,0xFF));
     gfx_frame(tx,ty,tw,th,gfx_rgb(0xC0,0xC0,0xC0));
     int line_h=14;

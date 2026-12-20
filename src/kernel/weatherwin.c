@@ -21,7 +21,7 @@
 #include "net.h"
 
 #define WX_DEFAULT_URL \
-    "https://api.open-meteo.com/v1/forecast?latitude=50.6292&longitude=3.0573" \
+    "https://api.open-meteo.com/v1/forecast?latitude=48.8566&longitude=2.3522" \
     "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code" \
     "&daily=temperature_2m_max,temperature_2m_min,weather_code" \
     "&timezone=Europe%2FParis&forecast_days=3"

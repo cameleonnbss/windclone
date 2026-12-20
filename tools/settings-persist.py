@@ -42,10 +42,20 @@ def wait_desktop(log, timeout=90):
             return
     raise SystemExit("desktop never came up (%s)" % log)
 
-def login(mon, qmp, W, H):
+def login(mon, qmp, W, H, log):
     m = qd.Monitor(mon)
     m.qmp = qd.Qmp(qmp)
-    # wait for login ready via log not here; caller ensures
+    # First boot on a fresh ISO shows OOBE (default name "user"): press Enter.
+    if "wm: oobe activated" in open(log, errors="replace").read():
+        m.key("ret")
+        for _ in range(60):
+            time.sleep(0.5)
+            if "wm: oobe complete" in open(log, errors="replace").read():
+                break
+    for _ in range(120):
+        time.sleep(0.5)
+        if "wm: login ready" in open(log, errors="replace").read():
+            break
     lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
     m.click(lx + 455, ly + 175)
     time.sleep(0.5)
@@ -61,12 +71,7 @@ def boot(iso, disk, log, mon, qmp):
     if not mm:
         raise SystemExit("no framebuffer size")
     W, H = int(mm.group(1)), int(mm.group(2))
-    # wait login ready
-    for _ in range(120):
-        time.sleep(0.5)
-        if "wm: login ready" in open(log, errors="replace").read():
-            break
-    m = login(mon, qmp, W, H)
+    m = login(mon, qmp, W, H, log)
     # wait session
     for _ in range(120):
         time.sleep(0.5)
