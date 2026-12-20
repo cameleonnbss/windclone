@@ -2818,8 +2818,10 @@ int desktop_key_char(int ch)
     /* A name dialog and the start menu's search field are line editors too,
      * and they are checked before the Run box because at most one of them is
      * ever open. */
-    if (explorer_typing())
+    if (explorer_typing()) {
+        if (ch >= 32 && ch < 127) klog("wm: typing mode ch=%c", (char)ch);
         return explorer_key(ch);
+    }
 
     if (settings_typing())
         return settings_key(ch);
@@ -2883,6 +2885,7 @@ int desktop_key_char(int ch)
             return 1;
         }
         if (fk == WIN_EXPLORER) {
+            if (ch >= 32 && ch < 127) klog("wm: explorer dispatch ch=%c fk=%d", (char)ch, fk);
             if (ch == 'r' || ch == 'R') { explorer_restore_selected(); painted_once = 0; return 1; }
             if (ch == 'a' || ch == 'A') { explorer_restore_all(); painted_once = 0; return 1; }
             if (ch == 'e' || ch == 'E') { explorer_empty_prompt(); painted_once = 0; return 1; }
