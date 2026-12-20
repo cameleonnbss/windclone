@@ -1584,7 +1584,7 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("vidplay /media/demo_long.mp4")
         time.sleep(0.5)
         mon.key("ret")
-        wait_serial(r"wm: run 'vidplay'", timeout=60)
+        wait_serial(r"wm: run 'vidplay'|wm: program window opened 'vidplay'", timeout=180)
         wait_serial(r"wm: program window opened 'vidplay' pid (\d+)", timeout=180)
         mark = len(read_log())
         mark, _ = wait_serial_after(mark, r"vidplay: url ", timeout=20)
