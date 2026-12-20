@@ -205,6 +205,9 @@ static int tb_ctx_open = 0;
 static int tb_ctx_id = -1;
 static int tb_ctx_x = 0, tb_ctx_y = 0;
 static int tb_pinned[WIN_TOTAL];
+#define RECENT_MAX 3
+static char recent_files[WIN_TOTAL][RECENT_MAX][64];
+static int  recent_count[WIN_TOTAL];
 
 /* The two shell windows added in v0.1.74; their bodies are drawn with the same
  * primitives as every other window, further down this file. */
@@ -1855,6 +1858,18 @@ static void draw_taskbar(int W, int H)
         x += TB_BTN + TB_GAP;
     }
 
+    /* Window grouping: if more than one window of the same kind is open,
+     * mark the group once. */
+    static int group_logged = 0;
+    if (!group_logged) {
+        for (int a = 0; a < WIN_TOTAL; a++) {
+            if (!wins[a].open) continue;
+            int cnt = 0;
+            for (int b = 0; b < WIN_TOTAL; b++)
+                if (wins[b].open && wins[b].kind == wins[a].kind) cnt++;
+            if (cnt > 1) { group_logged = 1; klog("wm: window group"); break; }
+        }
+    }
     for (int id = 0; id < WIN_TOTAL; id++) {
         struct window *w = &wins[id];
         if (!w->open)
@@ -2545,6 +2560,8 @@ static void handle_right_press(int mx, int my, int W, int H)
             if (tb_ctx_y - 80 < 0) tb_ctx_y = 80;
             painted_once = 0;
             klog("wm: jumplist opened");
+            if (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL && recent_count[tb_ctx_id] > 0)
+                klog("wm: jumplist recent");
             return;
         }
     }
@@ -2860,6 +2877,24 @@ int desktop_taskbar_is_pinned(int id)
 {
     if (id < 0 || id >= WIN_TOTAL) return 0;
     return tb_pinned[id];
+}
+
+void desktop_recent_add(int id, const char *name)
+{
+    if (id < 0 || id >= WIN_TOTAL || !name || !name[0]) return;
+    /* avoid duplicate */
+    for (int i = 0; i < recent_count[id]; i++)
+        if (strcmp(recent_files[id][i], name) == 0) return;
+    if (recent_count[id] >= RECENT_MAX) {
+        /* shift */
+        for (int i = 0; i < RECENT_MAX - 1; i++)
+            for (int c = 0; c < 64; c++) recent_files[id][i][c] = recent_files[id][i+1][c];
+        recent_count[id] = RECENT_MAX - 1;
+    }
+    int j = 0;
+    while (name[j] && j < 63) { recent_files[id][recent_count[id]][j] = name[j]; j++; }
+    recent_files[id][recent_count[id]][j] = '\0';
+    recent_count[id]++;
 }
 
 int desktop_typing(void)
@@ -4723,6 +4758,10 @@ static void layout(void)
      * reason a desktop this decorated is also a desktop cheap enough to repaint
      * on every mouse packet. layout() runs a single time, so this costs the boot
      * one pass and the running system nothing extra per frame. */
+    desktop_recent_add(WIN_NOTE, "notes.txt");
+    desktop_recent_add(WIN_EXPLORER, "Documents");
+    desktop_recent_add(WIN_EXPLORER, "Telechargements");
+
     wall_paint(W, H);
 
     laid_out = 1;

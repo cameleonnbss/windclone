@@ -112,6 +112,7 @@ int  desktop_typing(void);
 int  desktop_program_winid(const char *prog);
 void desktop_taskbar_pin(int id, int on);
 int  desktop_taskbar_is_pinned(int id);
+void desktop_recent_add(int id, const char *name);
 int  desktop_run_is_open(void);
 int  desktop_key_char(int ch);
 
