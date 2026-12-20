@@ -1224,7 +1224,9 @@ void vidplay_main(int argc, char **argv)
     {
         /* Decode audio track with Helix AAC and play PCM on SB16 */
         aac_decoder_t aac_dec;
-        if (atrk_ok && aac_init(&aac_dec, 44100, 1) == 0) {
+        int aac_rate = (atrk.timescale > 0) ? (int)atrk.timescale : 44100;
+        if (aac_rate < 8000 || aac_rate > 48000) aac_rate = 44100;
+        if (atrk_ok && aac_init(&aac_dec, aac_rate, 1) == 0) {
             log_str("vidplay: AAC-LC decoder initialized (44100 Hz, mono)", "");
             static int16_t pcm_out[4096];
             static int16_t pcm_all[1 << 17]; /* 128K samples */
@@ -1237,9 +1239,22 @@ void vidplay_main(int argc, char **argv)
                 int abytes = (int)atrk.sz[ai];
                 /* Wrap raw AAC in ADTS header for Helix decoder */
                 int frame_len = 7 + abytes;
+                int sr_idx = 4; /* 44100 */
+                if (aac_rate >= 96000) sr_idx = 0;
+                else if (aac_rate >= 88200) sr_idx = 1;
+                else if (aac_rate >= 64000) sr_idx = 2;
+                else if (aac_rate >= 48000) sr_idx = 3;
+                else if (aac_rate >= 44100) sr_idx = 4;
+                else if (aac_rate >= 32000) sr_idx = 5;
+                else if (aac_rate >= 24000) sr_idx = 6;
+                else if (aac_rate >= 22050) sr_idx = 7;
+                else if (aac_rate >= 16000) sr_idx = 8;
+                else if (aac_rate >= 12000) sr_idx = 9;
+                else if (aac_rate >= 11025) sr_idx = 10;
+                else sr_idx = 11;
                 adts_buf[0] = 0xFF;
                 adts_buf[1] = 0xF1;
-                adts_buf[2] = (1 << 6) | (4 << 2) | (1 >> 2);
+                adts_buf[2] = (1 << 6) | (sr_idx << 2) | (1 >> 2);
                 adts_buf[3] = ((1 & 3) << 6) | ((frame_len >> 11) & 0x03);
                 adts_buf[4] = (frame_len >> 3) & 0xFF;
                 adts_buf[5] = ((frame_len & 7) << 5) | 0x1F;

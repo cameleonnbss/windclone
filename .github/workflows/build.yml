@@ -94,7 +94,13 @@ jobs:
         timeout-minutes: 15
         continue-on-error: true
         run: |
-          python3 tools/qemu-desktop.py windclone.iso youtubeplay > /tmp/shot-youtubeplay.log 2>&1 || true
+          for attempt in 1 2; do
+            rm -f /tmp/wc-wm.log
+            python3 tools/qemu-desktop.py windclone.iso youtubeplay > /tmp/shot-youtubeplay.log 2>&1 && break
+            echo "=== youtubeplay attempt $attempt failed, retrying ==="
+            cat /tmp/shot-youtubeplay.log
+            sleep 10
+          done
           echo "=== youtubeplay log ==="; cat /tmp/shot-youtubeplay.log
           echo "=== SERIAL LOG (youtubeplay) ==="
           cat /tmp/wc-wm.log 2>/dev/null || echo "(no serial log)"
