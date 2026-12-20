@@ -2063,20 +2063,22 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer opened")
         mon.double_click(ICON_X + ICON_W // 2, 188 + 30)      # PARAMETRES
         wait_serial(r"wm: settings opened")
+        # Pin a taskbar button (Explorer), then use its jumplist. Done before
+        # Calc so the desktop is not in typing mode.
+        mon.right_click(task_button_x(2, 4), H - TASKBAR_H + 22)
+        wait_serial(r"wm: jumplist opened")
+        mon.click(task_button_x(2, 4), H - TASKBAR_H + 22 - 5 * 22 + 4)
+        wait_serial(r"wm: taskbar pinned")
+        mon.right_click(task_button_x(2, 4), H - TASKBAR_H + 22)
+        wait_serial(r"wm: jumplist opened")
+        mon.click(task_button_x(2, 4), H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
+        wait_serial(r"wm: jumplist action")
+        # Third notification from Calc.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened")
         mon.type_text("calc\n")
         wait_serial(r"wm: run 'calc'")
         wait_serial(r"calc: ready")
-        # Pin a taskbar button, then use its jumplist.
-        mon.right_click(task_button_x(2, 5), H - TASKBAR_H + 22)
-        wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(2, 5), H - TASKBAR_H + 22 - 5 * 22 + 4)
-        wait_serial(r"wm: taskbar pinned")
-        mon.right_click(task_button_x(2, 5), H - TASKBAR_H + 22)
-        wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(2, 5), H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
-        wait_serial(r"wm: jumplist action")
         # Open notification centre and clear all.
         mon.click(W - 119, H - TASKBAR_H + 8)
         wait_serial(r"wm: notifications opened")
