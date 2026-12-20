@@ -2969,6 +2969,8 @@ int desktop_key_char(int ch)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
                           : w->kind == WIN_SETTINGS ? "wm: settings opened\n"
                           : "wm: browser opened\n");
+            if (w->kind == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte");
+            if (w->kind == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte");
             if (icons[i].label[0] == 'N') { /* Navigateur */
                 shell_exec_line("browser");
                 sel_icon = -1;
@@ -4488,6 +4490,8 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
                                                     : "wm: settings opened\n");
+            if (w->kind == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte");
+            if (w->kind == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte");
             w->anim_min = 0;
             w->anim_open = anim_clock();
             w->paint_slide = ANIM_TRAVEL;

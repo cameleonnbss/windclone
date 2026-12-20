@@ -2069,13 +2069,13 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: run 'calc'")
         wait_serial(r"calc: ready")
         # Pin a taskbar button, then use its jumplist.
-        mon.right_click(task_button_x(0, 3), H - TASKBAR_H + 22)
+        mon.right_click(task_button_x(2, 5), H - TASKBAR_H + 22)
         wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(0, 3), H - TASKBAR_H + 22 - 5 * 22 + 4)
+        mon.click(task_button_x(2, 5), H - TASKBAR_H + 22 - 5 * 22 + 4)
         wait_serial(r"wm: taskbar pinned")
-        mon.right_click(task_button_x(0, 3), H - TASKBAR_H + 22)
+        mon.right_click(task_button_x(2, 5), H - TASKBAR_H + 22)
         wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(0, 3), H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
+        mon.click(task_button_x(2, 5), H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
         wait_serial(r"wm: jumplist action")
         # Open notification centre and clear all.
         mon.click(W - 119, H - TASKBAR_H + 8)
