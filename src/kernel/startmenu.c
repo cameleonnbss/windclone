@@ -449,6 +449,7 @@ int startmenu_right_click(int mx, int my, int W, int H)
             if (ctx_x + 230 > left + MENU_W) ctx_x = left + MENU_W - 230;
             if (ctx_y + 100 > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - 100;
             ctx_open = 1;
+            klog("wm: start menu context menu");
             return 1;
         }
     }

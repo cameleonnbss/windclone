@@ -2412,6 +2412,7 @@ static void notif_push(const char *t, const char *x)
     while (x && x[j] && j < 63) { notif_text[0][j] = x[j]; j++; }
     notif_text[0][j] = '\0';
     painted_once = 0;
+    klog("wm: notification pushed");
 
     /* toast */
     toast_open = 1;
@@ -2433,6 +2434,7 @@ static void notif_clear(void)
 {
     notif_count = 0;
     painted_once = 0;
+    klog("wm: notifications cleared");
 }
 
 static void notif_close(void)
@@ -3842,6 +3844,7 @@ static int qs_click(int mx, int my, int W, int H)
         if (v < 0) v = 0;
         if (v > 100) v = 100;
         settings_set_volume(v);
+        klog("wm: volume %d", v);
         return 1;
     }
     return 1;
@@ -4202,6 +4205,7 @@ static void handle_press(int mx, int my, int W, int H)
             klog("wm: window minimised");
         } else {
             raise_window(id);
+            klog("wm: taskbar raised");
         }
         return;
     }
