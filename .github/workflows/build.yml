@@ -151,6 +151,105 @@ jobs:
             /tmp/wc-wm.log
           if-no-files-found: ignore
 
+      - name: File ops (deleteoui)
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso deleteoui > /tmp/shot-deleteoui.log 2>&1
+          echo "=== deleteoui log ==="; cat /tmp/shot-deleteoui.log
+          python3 - <<'PY'
+          import re
+          try:
+              txt = open('/tmp/wc-wm.log','rb').read().decode('latin-1','replace')
+          except FileNotFoundError:
+              txt = open('/tmp/shot-deleteoui.log','rb').read().decode('latin-1','replace')
+          need = ["wm: explorer recycle docs/commandes (2).txt",
+                  "wm: explorer delete confirmed", "wm: explorer delete cancelled"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          print('DELETEOUI OK')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deleteoui-log
+          path: |
+            /tmp/shot-deleteoui.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
+      - name: File ops (shellui)
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso shellui > /tmp/shot-shellui.log 2>&1
+          echo "=== shellui log ==="; cat /tmp/shot-shellui.log
+          python3 - <<'PY'
+          try:
+              txt = open('/tmp/wc-wm.log','rb').read().decode('latin-1','replace')
+          except FileNotFoundError:
+              txt = open('/tmp/shot-shellui.log','rb').read().decode('latin-1','replace')
+          need = ["wm: explorer opened", "wm: explorer tab DOCS",
+                  "wm: explorer notewin docs/", "wm: notewin saved tmp/",
+                  "wm: settings opened", "wm: wallpaper style 2",
+                  "wm: accent 3", "wm: animations off"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          print('SHELLUI OK')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shellui-log
+          path: |
+            /tmp/shot-shellui.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
+      - name: File ops (fileops)
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso fileops > /tmp/shot-fileops.log 2>&1
+          echo "=== fileops log ==="; cat /tmp/shot-fileops.log
+          python3 - <<'PY'
+          try:
+              txt = open('/tmp/wc-wm.log','rb').read().decode('latin-1','replace')
+          except FileNotFoundError:
+              txt = open('/tmp/shot-fileops.log','rb').read().decode('latin-1','replace')
+          need = ["wm: explorer opened", "wm: explorer mkdir docs/travail",
+                  "wm: explorer copy docs/commandes.txt",
+                  "wm: explorer enter docs/travail",
+                  "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
+                  "wm: explorer cut docs/travail/commandes.txt",
+                  "wm: explorer address docs",
+                  "wm: explorer recycle docs/commandes (2).txt",
+                  "wm: explorer rename docs/travail -> docs/archive",
+                  "wm: explorer recycle docs/archive",
+                  "wm: explorer restore selected",
+                  "wm: explorer empty confirmed"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          print('FILEOPS OK')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fileops-log
+          path: |
+            /tmp/shot-fileops.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
       - name: GitHub capture
         if: always()
         timeout-minutes: 3

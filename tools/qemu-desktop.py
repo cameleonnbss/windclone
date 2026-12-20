@@ -2114,7 +2114,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer recycle docs/commandes \(2\).txt")
 
         mon.click(400, 215)                            # the folder is row 0
-        mon.click(563, 118)                            # Renommer
+        mon.key("f2")                                  # Renommer via raccourci F2
         wait_serial(r"wm: explorer dialog rename")
         mon.type_text("archive")
         mon.key("ret")
@@ -2122,6 +2122,19 @@ def scenario_actions(sc, mon, W, H):
         mon.click(400, 215)
         mon.click(667, 118)                            # delete the empty folder
         wait_serial(r"wm: explorer recycle docs/archive")
+
+        # Corbeille : restaurer un element puis vider.
+        mon.click(142, 364)                            # sidebar index 5: Corbeille
+        time.sleep(0.5)
+        mon.click(400, 215)                            # select a recycled item
+        time.sleep(0.3)
+        mon.type_text("r")                             # Restaurer (raccourci)
+        wait_serial(r"wm: explorer restore selected")
+        mon.type_text("e")                             # Vider (raccourci)
+        wait_serial(r"wm: explorer delete confirm")
+        mon.type_text("OUI")
+        mon.key("ret")
+        wait_serial(r"wm: explorer empty confirmed")
 
     elif sc == "explorer2":
         # Recursive copy of a real folder tree, Windows-style address bar,
@@ -8407,7 +8420,9 @@ MARKERS = {
                   "wm: explorer address docs",
                   "wm: explorer recycle docs/commandes (2).txt",
                   "wm: explorer rename docs/travail -> docs/archive",
-                  "wm: explorer recycle docs/archive"],
+                  "wm: explorer recycle docs/archive",
+                  "wm: explorer restore selected",
+                  "wm: explorer empty confirmed"],
     # v0.1.42: cmd's `move`, the verb that is not a rename. The arithmetic (the
     # entry count dropping by one when a name is overwritten) is asserted inside
     # the scenario; these are the lines the claim turns on - a plain move, the
