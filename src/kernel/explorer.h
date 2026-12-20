@@ -36,6 +36,7 @@ void explorer_rename_selected(void);
 void explorer_delete_selected(void);
 void explorer_new_folder(void);
 void explorer_restore_selected(void);
+void explorer_restore_all(void);
 void explorer_empty_prompt(void);
 
 #endif

@@ -2884,6 +2884,7 @@ int desktop_key_char(int ch)
         }
         if (fk == WIN_EXPLORER) {
             if (ch == 'r' || ch == 'R') { explorer_restore_selected(); painted_once = 0; return 1; }
+            if (ch == 'a' || ch == 'A') { explorer_restore_all(); painted_once = 0; return 1; }
             if (ch == 'e' || ch == 'E') { explorer_empty_prompt(); painted_once = 0; return 1; }
         }
     }
