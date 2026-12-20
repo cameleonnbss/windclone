@@ -1204,6 +1204,8 @@ int desktop_wants_frame(void)
         return 1;
     if (taskmgr_wants_frame())
         return 1;
+    if (eventlog_wants_frame())
+        return 1;
     if (wall == NULL)
         return 0;
     return wall_phase_now() != wall_painted_phase;
@@ -2904,7 +2906,7 @@ int desktop_typing(void)
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
-               fk == WIN_PDF);
+               fk == WIN_PDF || fk == WIN_EVENTLOG);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || install_active ||
                            app);
@@ -3162,6 +3164,9 @@ int desktop_key_char(int ch)
             } else if (line[0] == 'p' && line[1] == 'd' && line[2] == 'f' && line[3] == '\0') {
                 serial_write("shell: running 'pdf' from the prompt\n");
                 desktop_open_pdf("/docs/demo.pdf");
+            } else if (strcmp(line, "eventlog") == 0 || strcmp(line, "eventvwr") == 0) {
+                serial_write("shell: running 'eventlog' from the prompt\n");
+                desktop_open_eventlog();
             } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
                 serial_write("shell: running 'browser' from the prompt\n");
                 shell_exec_line("browser");

@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.301)
+# Audit des applications WindClone (0.1.302)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -79,6 +79,14 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `/settings.ini`), **Installateur**, **Corbeille**, **À propos** : fenêtres
   réelles avec déplacer, réduire, agrandir, fermer.
 
+- **Observateur d'événements** (`WIN_EVENTLOG`, commande `eventlog` ou
+  `eventvwr` dans Exécuter) : fenêtre réelle qui lit l'anneau de journal du
+  noyau (`log_copy_line`) et affiche les événements du démarrage, des
+  pilotes, du WM, du shell et des applications, avec mise à jour automatique
+  quand de nouveaux messages arrivent. Champ Filtrer (saisie clavier, F ou
+  clic), boutons Haut/Bas/Dernier/Effacer, défilement P/N/D, barre de
+  défilement et compteur de lignes réelles. Testé QEMU : 44 entrées réelles,
+  filtre `wm:` puis 6/6 lignes, défilement, effacement, fermeture Q.
 - **Visionneuse PDF** (`WIN_PDF`) : lecture d'un PDF du VFS, extraction du
   texte des flux non compressés et `FlateDecode` (en-tête zlib retiré puis
   `inflate.h`), découpage en pages et lignes depuis les opérateurs texte,
@@ -138,6 +146,11 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `.txt` et `.rtf`), horloge + chronomètre, Météo hors ligne, Paint
   (rectangle/ligne/cercle, pot, annuler, PNG), recherche Explorateur
   insensible à la casse avec compteur de résultats.
+- `tools/apps4-test.py` (QEMU, sans réseau) : Magnétophone (capture SB16,
+  WAV, lecture), Visionneuse PDF (pages=2, FlateDecode, navigation N/P),
+  Lecteur multimédia (playlist ajout/boucle/lecture/retrait), onglets et
+  recherche du Bloc-notes, pourcentage CPU du Gestionnaire des tâches,
+  mémoire de la Calculatrice.
 - `tools/local-test.sh` lance `apps-test.py`, `apps2-test.py` puis
   `apps3-test.py` ; le workflow CI téléverse `/tmp/wc-*.png` (dont les
   captures `wc-app3-*.png`).
