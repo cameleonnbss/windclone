@@ -1591,7 +1591,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"vidplay: done frames=", timeout=300)
         # Verify the marker carries >= 500 frames and audio_ms >= 20000.
         line = None
-        for l in read_log():
+        for l in read_log().splitlines():
             if "vidplay: done frames=" in l:
                 line = l
         if line is None:
