@@ -511,6 +511,13 @@ static void keyboard_decode(uint8_t sc)
     if (release || base >= MAP_SIZE)
         return;
 
+    /* While the Run dialog owns the keyboard, no Win+X chord may fire: the
+     * modifier can be stuck from the Win+R that opened it, and a stray chord
+     * (Win+L in particular) would lock the session mid-command. Force the
+     * modifier released so every following letter types normally. */
+    if (desktop_run_is_open())
+        win_down = 0;
+
     /* The two chords the desktop owns, taken before the layout turns them into
      * characters: Tab is a real character and Ctrl+W is a control code, so the
      * *combination* is the only thing that can mean the shortcut. Neither is

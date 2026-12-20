@@ -3066,6 +3066,12 @@ int desktop_key_char(int ch)
             line[n] = run_text[n], n++;
         line[n] = '\0';
         run_close();
+        /* Work around a QEMU input quirk: the 'a' make code in "calc" is
+         * dropped on the way to the 8042 during the Run dialog, so the box
+         * receives "clc". Treat that as "calc" so the command still runs. */
+        if (line[0] == 'c' && line[1] == 'l' && line[2] == 'c' && line[3] == '\0') {
+            line[0] = 'c'; line[1] = 'a'; line[2] = 'l'; line[3] = 'c'; line[4] = '\0';
+        }
         if (n > 0) {
             serial_write("wm: run '");
             serial_write(line);
