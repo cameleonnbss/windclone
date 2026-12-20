@@ -1256,7 +1256,9 @@ void vidplay_main(int argc, char **argv)
             /* Start async (non-blocking) playback */
             if (total_samples > 0) {
                 wc_audio_pcm16_async(pcm_all, (unsigned)total_samples, 44100);
-                audio_total_samples = total_samples;
+                /* SB16 downsamples 44100->22050 (step 2); pcm_pos counts output samples */
+                audio_total_samples = total_samples / 2;
+                if (audio_total_samples < 1) audio_total_samples = 1;
             }
             /* Log results */
             {
@@ -1291,14 +1293,24 @@ void vidplay_main(int argc, char **argv)
             }
             aac_free(&aac_dec);
         } else if (!atrk_ok) {
-            /* Fallback: test tone */
-            static int16_t pcm16[2048];
-            for (int i = 0; i < 2048; i++)
-                pcm16[i] = (int16_t)(16000 * ((i / 18) % 2 ? 1 : -1));
-            long ar = wc_audio_pcm16_async(pcm16, 2048, 22050);
-            if (ar >= 0)
-                log_str("vidplay: audio PCM16 2048 samples 22050 Hz (SB16 ch5)", "");
-            else
+            /* Fallback: test tone spanning the whole video duration so the
+             * audio-master clock can drive the frames (sync mid/end). */
+            unsigned long nsamples = (v_fps > 0 && vframe_n > 0)
+                ? (unsigned long)vframe_n * 22050UL / (unsigned long)v_fps
+                : 22050UL;
+            if (nsamples < 2048) nsamples = 2048;
+            if (nsamples > (1UL << 17)) nsamples = (1UL << 17);
+            static int16_t pcm16[1 << 17];
+            for (unsigned long i = 0; i < nsamples; i++)
+                pcm16[i] = (int16_t)(16000 * ((i / 441) % 2 ? 1 : -1));
+            long ar = wc_audio_pcm16_async(pcm16, (unsigned)nsamples, 22050);
+            if (ar >= 0) {
+                audio_total_samples = (long)nsamples;
+                unsigned n = app_str(logline, 0, "vidplay: audio PCM16 ", sizeof logline);
+                n = vp_app_dec(logline, n, nsamples, sizeof logline);
+                n = app_str(logline, n, " samples 22050 Hz (SB16 ch5, test tone)", sizeof logline);
+                logline_emit(n);
+            } else
                 log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
         } else {
             log_str("vidplay: AAC-LC decoder init failed", "");
@@ -1436,7 +1448,7 @@ void vidplay_main(int argc, char **argv)
             if (apos < 0) apos = 0;
             if (apos > audio_total_samples) apos = audio_total_samples;
             /* audio time in ms */
-            unsigned long audio_ms = (unsigned long)apos * 1000UL / 44100UL;
+            unsigned long audio_ms = (unsigned long)apos * 1000UL / 22050UL;
             /* target video frame based on audio time */
             unsigned long target_frame = audio_ms * (unsigned long)v_fps / 1000UL;
             if (target_frame >= (unsigned long)vframe_n)

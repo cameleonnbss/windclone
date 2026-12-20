@@ -1650,7 +1650,7 @@ def scenario_actions(sc, mon, W, H):
             mark0, r"audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA \(async\)",
             timeout=90)
         mark, _ = wait_serial_after(
-            mark, r"vidplay: audio PCM16 2048 samples 22050 Hz", timeout=30)
+            mark, r"vidplay: audio PCM16 \d+ samples 22050 Hz", timeout=30)
         mark, _ = wait_serial_after(mark, r"vidplay: played 30 frames", timeout=90)
         time.sleep(0.3)
         mon.shot("/tmp/wc-vidplay-audio.png")
@@ -8250,7 +8250,7 @@ MARKERS = {
                    "vidplay: progress 100% frame 3"],
     "vidplayaudio": ["audio: SB16 DSP ready at 0x220",
                      "audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA (async)",
-                     "vidplay: audio PCM16 2048 samples 22050 Hz",
+                     "vidplay: audio PCM16",
                      "vidplay: played 30 frames"],
     "vidplayh264": ["vidplay: codec h264 baseline iframe", "wm: image 128x80",
                     "vidplay: played 3 frames"],
