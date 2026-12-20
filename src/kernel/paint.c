@@ -8,6 +8,7 @@
 #include "serial.h"
 #include "string.h"
 #include "vfs.h"
+#include "state.h"
 #include "disk.h"
 #include "fat.h"
 #include "keyboard.h"
@@ -735,6 +736,57 @@ static void load_paint_path(const char *path) {
     log_painted("paint: loaded ", path);
 }
 
+#define PAINT_AUTOSAVE "/paint.autosave"
+#define PAINT_META "/paint.meta"
+static void paint_meta_save(void) {
+    char buf[512]; int n = 0;
+    const char *pre = "file="; for (int i = 0; pre[i]; i++) buf[n++] = pre[i];
+    for (int i = 0; filename[i] && n < 400; i++) buf[n++] = filename[i];
+    const char *m = "\nhasfile="; for (int i = 0; m[i]; i++) buf[n++] = m[i];
+    buf[n++] = has_file ? '1' : '0';
+    const char *k = "\ncolor="; for (int i = 0; k[i]; i++) buf[n++] = k[i];
+    buf[n++] = (char)('0' + color_idx);
+    const char *b = "\nbrush="; for (int i = 0; b[i]; i++) buf[n++] = b[i];
+    buf[n++] = (char)('0' + brush);
+    const char *t = "\ntool="; for (int i = 0; t[i]; i++) buf[n++] = t[i];
+    buf[n++] = (char)('0' + tool);
+    buf[n++] = '\n';
+    state_save(PAINT_META, buf, n);
+}
+static void paint_autosave(void) {
+    save_paint_path(PAINT_AUTOSAVE);
+    paint_meta_save();
+    serial_write("paint: autosaved\n");
+}
+static void paint_restore(void) {
+    char buf[512];
+    if (state_load(PAINT_META, buf, (int)sizeof buf) <= 0) return;
+    if (vfs_exists(PAINT_AUTOSAVE)) {
+        load_paint_path(PAINT_AUTOSAVE);
+        char savedname[128]; int sl = 0, save_has = 0;
+        for (int i = 0; i < (int)sizeof savedname - 1; i++) savedname[i] = '\0';
+        int p = 0;
+        while (buf[p]) {
+            int e = p; while (buf[e] && buf[e] != '\n') e++;
+            char line[160]; int l = e - p; if (l > 159) l = 159;
+            for (int i = 0; i < l; i++) line[i] = buf[p + i];
+            line[l] = '\0';
+            if (strncmp(line, "file=", 5) == 0) {
+                sl = 0; while (line[5 + sl] && sl < 127) { savedname[sl] = line[5 + sl]; sl++; }
+                savedname[sl] = '\0';
+            } else if (strncmp(line, "hasfile=", 8) == 0) save_has = (line[8] == '1');
+            else if (strncmp(line, "color=", 6) == 0) { int c = line[6] - '0'; if (c >= 0 && c < 8) color_idx = c; }
+            else if (strncmp(line, "brush=", 6) == 0) { int b = line[6] - '0'; if (b >= 1 && b <= 8) brush = b; }
+            else if (strncmp(line, "tool=", 5) == 0) { int t = line[5] - '0'; if (t >= 0 && t <= 4) tool = t; }
+            p = e; if (buf[p] == '\n') p++;
+        }
+        copy_n(filename, savedname, sizeof filename);
+        filename_len = (int)strlen(filename);
+        has_file = save_has;
+        log_painted("paint: restored autosave ", PAINT_AUTOSAVE);
+    }
+}
+
 /* ---- drawing helpers ---- */
 void paint_open(void) {
     active = 1;
@@ -746,11 +798,12 @@ void paint_open(void) {
     undo_n = 0;
     prev_x = -1; prev_y = -1; was_left = 0; stroke_pixels = 0; stroking = 0;
     esc_state = 0;
+    paint_restore();
     serial_write("paint: opened\n");
 }
 int paint_active(void) { return active; }
 int paint_capturing(void) { return active && (stroking || was_left); }
-void paint_close(void) { if (!active) return; active = 0; stroking = 0; dialog = 0; serial_write("paint: closed\n"); }
+void paint_close(void) { if (!active) return; paint_autosave(); active = 0; stroking = 0; dialog = 0; serial_write("paint: closed\n"); }
 
 
 static int dialog_is_dir(const char *path) {

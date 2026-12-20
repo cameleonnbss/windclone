@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.301)
+# Audit des applications WindClone (0.1.302)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -9,10 +9,10 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 | Programme | Rôle | État |
 |-----------|------|------|
 | `calc` | Calculatrice en ligne de commande | Vraie appli (évaluateur) |
-| `calcwin` (fenêtre noyau) | Calculatrice graphique | Vraie appli — clavier complet (chiffres, opérateurs, Entrée, Retour arrière, `c` effacer, `s` scientifique, `h` historique, `e`, `p`, `q`/Échap pour fermer) |
+| `calcwin` (fenêtre noyau) | Calculatrice graphique | Vraie appli — clavier complet (chiffres, opérateurs, Entrée, Retour arrière, `c` effacer, `s` scientifique, `h` historique, `e`, `p`, `q`/Échap pour fermer), mémoire M+/MR/MC, historique 20 entrées et expression courante enregistrés dans `/calc.ini` (VFS + repli FAT) : testé QEMU fermeture/réouverture et redémarrage |
 | `note` | Bloc-notes en ligne de commande | Vraie appli |
-| `notewin` (fenêtre noyau) | Bloc-notes graphique | Vraie appli — sélection (Shift+flèches, Ctrl+A), couper/copier/coller (Ctrl+C/X/V), flèches/Home/End/PageUp/PageDown/Suppr, dialogue Ouvrir/Enregistrer navigable dans les dossiers et volumes |
-| `explorer` (fenêtre noyau) | Explorateur de fichiers | Vraie appli — propriétés, ouverture PNG/JPEG vers Photos, menu contextuel clic droit à 9 entrées (Ouvrir, Copier, Coller, Renommer, Supprimer, Propriétés, Nouveau dossier, Actualiser) |
+| `notewin` (fenêtre noyau) | Bloc-notes graphique | Vraie appli — sélection (Shift+flèches, Ctrl+A), couper/copier/coller (Ctrl+C/X/V), flèches/Home/End/PageUp/PageDown/Suppr, dialogue Ouvrir/Enregistrer navigable dans les dossiers et volumes ; session complète (4 onglets, contenu, curseur, noms de fichiers, onglet actif) sauvegardée dans `/notewin.session` et restaurée à la fermeture/réouverture et au redémarrage ; corrigé : N dans le dialogue de fermeture ferme réellement la fenêtre |
+| `explorer` (fenêtre noyau) | Explorateur de fichiers | Vraie appli — propriétés, ouverture PNG/JPEG vers Photos, menu contextuel clic droit à 9 entrées (Ouvrir, Copier, Coller, Renommer, Supprimer, Propriétés, Nouveau dossier, Actualiser) ; dernier dossier mémorisé dans `/explorer.ini` et rouvert à la réouverture/au redémarrage (testé QEMU) |
 | `settings` (fenêtre noyau) | Paramètres | Vraie appli — fond, thème, compte renommable, heure (décalage RTC), volume, persistance |
 | `shell` / `cmd.exe` (noyau) | Terminal et interpréteur de commandes | Vraie appli — commandes fichiers, réseau, scripts, processus |
 | `imgview` | Visionneuse d'images | Vraie appli — réécrite : BMP, PNG, JPEG, redimensionnement |
@@ -41,10 +41,18 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   PNG, taille, pixel relu) ; lecture PNG palette/RGB, BMP et PAINT2.
   Outils : pinceau, ligne, rectangle, cercle, pot de peinture (remplissage
   par diffusion), gomme, palette 8 couleurs, taille ±, annuler (4 niveaux),
-  Effacer. Raccourcis 1-5, `e`, `u`.
+  Effacer. Raccourcis 1-5, `e`, `u`. À la fermeture, le canevas courant, le
+  fichier d'origine, la couleur, la taille et l'outil sont sauvegardés dans
+  `/paint.autosave` + `/paint.meta` et restaurés à la réouverture et au
+  redémarrage (testé QEMU).
 - **Lecteur multimédia** (`WIN_MEDIA`) : liste `Musique/` et `Vidéos/`,
   métadonnées réelles (taille, format, fréquence, canaux, durée ms), lecture
-  des WAV PCM sur SB16 (DMA 8 bits mono), Lire/Précédent/Suivant.
+  des WAV PCM sur SB16 (DMA 8 bits mono), Lire/Précédent/Suivant. Playlist
+  réelle : Ajouter/Retirer/Vider (boutons ou A/D/C), Boucle ON/OFF (L), Lire la
+  playlist (P ou en-tête), clic sur une piste ; l'ancien bouton Enregistrer qui
+  écrivait une tonalité de test factice est supprimé (le Magnétophone fait la
+  vraie capture). Testé QEMU : ajout de `Musique/bonjour.wav`, boucle, lecture
+  SB16 (`media: played`), retrait.
 - **Photos** (`WIN_PHOTOS`) : visionneuse BMP/PNG/JPEG réelle, navigation
   précédent/suivant dans le dossier, zoom 50–200 %, rotation 90°, diaporama,
   panneau d'informations (chemin, dimensions, format, taille), ouverte depuis
@@ -74,6 +82,14 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `/settings.ini`), **Installateur**, **Corbeille**, **À propos** : fenêtres
   réelles avec déplacer, réduire, agrandir, fermer.
 
+- **Observateur d'événements** (`WIN_EVENTLOG`, commande `eventlog` ou
+  `eventvwr` dans Exécuter) : fenêtre réelle qui lit l'anneau de journal du
+  noyau (`log_copy_line`) et affiche les événements du démarrage, des
+  pilotes, du WM, du shell et des applications, avec mise à jour automatique
+  quand de nouveaux messages arrivent. Champ Filtrer (saisie clavier, F ou
+  clic), boutons Haut/Bas/Dernier/Effacer, défilement P/N/D, barre de
+  défilement et compteur de lignes réelles. Testé QEMU : 44 entrées réelles,
+  filtre `wm:` puis 6/6 lignes, défilement, effacement, fermeture Q.
 - **Visionneuse PDF** (`WIN_PDF`) : lecture d'un PDF du VFS, extraction du
   texte des flux non compressés et `FlateDecode` (en-tête zlib retiré puis
   `inflate.h`), découpage en pages et lignes depuis les opérateurs texte,
@@ -133,6 +149,11 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `.txt` et `.rtf`), horloge + chronomètre, Météo hors ligne, Paint
   (rectangle/ligne/cercle, pot, annuler, PNG), recherche Explorateur
   insensible à la casse avec compteur de résultats.
+- `tools/apps4-test.py` (QEMU, sans réseau) : Magnétophone (capture SB16,
+  WAV, lecture), Visionneuse PDF (pages=2, FlateDecode, navigation N/P),
+  Lecteur multimédia (playlist ajout/boucle/lecture/retrait), onglets et
+  recherche du Bloc-notes, pourcentage CPU du Gestionnaire des tâches,
+  mémoire de la Calculatrice.
 - `tools/local-test.sh` lance `apps-test.py`, `apps2-test.py` puis
   `apps3-test.py` ; le workflow CI téléverse `/tmp/wc-*.png` (dont les
   captures `wc-app3-*.png`).
