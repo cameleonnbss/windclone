@@ -777,6 +777,9 @@ static void ex_fmt_size(unsigned v, char *out)
     out[o++] = ' '; out[o++] = 'o'; out[o++] = '\0';
 }
 
+static void ex_ext_of(const char *path, char *out, int cap);
+static int ex_assoc_load(const char *ext);
+static void ex_assoc_save(const char *ext, int idx);
 static void ex_open_file(const char *full)
 {
     char cmd[128];
@@ -856,6 +859,22 @@ static void ex_open_file(const char *full)
         serial_write(base);
         serial_write("\n");
         return;
+    }
+
+    /* Persisted "Ouvrir avec" choice. */
+    {
+        char ext[16]; ex_ext_of(full, ext, sizeof ext);
+        int a = ex_assoc_load(ext);
+        if (a >= 0 && a <= 4) {
+            const char *f = full;
+            if (a == 0) { desktop_open_note(f); ex_status_set("Bloc-notes ouvert"); }
+            else if (a == 1) { desktop_open_wordpad(f); ex_status_set("WordPad ouvert"); }
+            else if (a == 2) { desktop_open_photo(f); ex_status_set("Photos ouvert"); }
+            else if (a == 3) { desktop_open_media(f); ex_status_set("Lecteur ouvert"); }
+            else if (a == 4) { desktop_open_pdf(f); ex_status_set("PDF ouvert"); }
+            serial_write("wm: explorer openwith assoc\n");
+            return;
+        }
     }
 
     if (ex_ends_with(full, ".txt")) {
@@ -1113,6 +1132,85 @@ static void ex_open_with(int idx)
     ex_openwith = 1;
     ex_status_set("Choisir une application");
     klog("wm: explorer open with %s", ex_openwith_file);
+}
+
+static void ex_ext_of(const char *path, char *out, int cap)
+{
+    int i = 0, last = -1;
+    while (path[i]) { if (path[i] == '.') last = i; i++; }
+    out[0] = '\0';
+    if (last < 0) return;
+    int j = 0;
+    for (int k = last; path[k] && j < cap - 1; k++) out[j++] = path[k];
+    out[j] = '\0';
+}
+
+static int ex_assoc_load(const char *ext)
+{
+    char buf[1024]; int len = state_load("/assoc.ini", buf, sizeof buf);
+    if (len < 0) return -1;
+    buf[len] = '\0';
+    char line[64]; int li = 0, i = 0;
+    while (1) {
+        if (buf[i] == '\n' || buf[i] == '\0') {
+            line[li] = '\0';
+            /* parse ext=idx */
+            char *eq = 0; for (int k = 0; line[k]; k++) if (line[k] == '=') { eq = &line[k]; break; }
+            if (eq) {
+                *eq = '\0';
+                if (strcmp(line, ext) == 0) {
+                    int idx = 0; for (char *q = eq + 1; *q >= '0' && *q <= '9'; q++) idx = idx*10 + (*q - '0');
+                    return idx;
+                }
+            }
+            li = 0;
+            if (buf[i] == '\0') break;
+            i++;
+            continue;
+        }
+        if (li < 63) line[li++] = buf[i];
+        i++;
+    }
+    return -1;
+}
+
+static void ex_assoc_save(const char *ext, int idx)
+{
+    char buf[1024]; int len = state_load("/assoc.ini", buf, sizeof buf);
+    char out[1024]; int on = 0;
+    if (len >= 0) {
+        buf[len] = '\0';
+        /* copy lines except matching ext */
+        char line[64]; int li = 0, i = 0;
+        while (1) {
+            if (buf[i] == '\n' || buf[i] == '\0') {
+                line[li] = '\0';
+                char *eq = 0; for (int k = 0; line[k]; k++) if (line[k] == '=') { eq = &line[k]; break; }
+                int skip = 0;
+                if (eq) { *eq = '\0'; if (strcmp(line, ext) == 0) skip = 1; *eq = '='; }
+                if (!skip && line[0]) {
+                    for (int k = 0; line[k]; k++) out[on++] = line[k];
+                    out[on++] = '\n';
+                }
+                li = 0;
+                if (buf[i] == '\0') break;
+                i++;
+                continue;
+            }
+            if (li < 63) line[li++] = buf[i];
+            i++;
+        }
+    }
+    /* append new */
+    for (int k = 0; ext[k]; k++) out[on++] = ext[k];
+    out[on++] = '=';
+    char num[8]; int ni = 0, v = idx;
+    if (v == 0) num[ni++] = '0'; else { char t[8]; int tn=0; while (v) { t[tn++] = (char)('0' + v%10); v/=10; } while (tn) num[ni++] = t[--tn]; }
+    num[ni] = '\0';
+    for (int k = 0; num[k]; k++) out[on++] = num[k];
+    out[on++] = '\n';
+    out[on] = '\0';
+    state_save("/assoc.ini", out, on);
 }
 
 static void ex_rename(void)
@@ -2724,6 +2822,8 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 if (i == 5) { ex_status_set("Annule"); return 1; }
                 /* launch appropriate app */
                 const char *f = ex_openwith_file;
+                char ext[16]; ex_ext_of(f, ext, sizeof ext);
+                ex_assoc_save(ext, i);
                 if (i == 0) { desktop_open_note(f); ex_status_set("Bloc-notes ouvert"); }
                 else if (i == 1) { desktop_open_wordpad(f); ex_status_set("WordPad ouvert"); }
                 else if (i == 2) { desktop_open_photo(f); ex_status_set("Photos ouvert"); }

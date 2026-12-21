@@ -265,7 +265,9 @@ static int laid_out;
 static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int qs_open, power_open, prev_qs_open, prev_power_open;
+static int secure_open = 0;
 static int power_confirm = 0; /* 0 none, 1 reboot, 2 shutdown */
+static int shutdown_box = 0; /* Alt+F4 on desktop */
 static int tv_open, prev_tv_open;
 static void perform_menu_action(int action);
 static int trash_count(void);
@@ -3791,6 +3793,8 @@ void desktop_recent_add(int id, const char *name)
 }
 
 int desktop_power_confirm_active(void) { return power_confirm != 0; }
+int desktop_secure_open_active(void) { return secure_open != 0; }
+int desktop_shutdown_box_active(void) { return shutdown_box != 0; }
 int desktop_typing(void)
 {
     int f = focused();
@@ -3806,6 +3810,16 @@ int desktop_typing(void)
 
 int desktop_key_char(int ch)
 {
+    if (shutdown_box) {
+        if (ch == 27) { shutdown_box = 0; painted_once = 0; return 1; }
+        if (ch == 'a' || ch == 'A') { shutdown_box = 0; painted_once = 0; power_shutdown(); }
+        if (ch == 'r' || ch == 'R') { shutdown_box = 0; painted_once = 0; power_reboot(); }
+        return 1;
+    }
+    if (secure_open) {
+        if (ch == 27) { secure_open = 0; painted_once = 0; return 1; }
+        return 1;
+    }
     if (power_confirm) {
         if (ch == 'y' || ch == 'Y' || ch == 'o' || ch == 'O') {
             int mode = power_confirm;
@@ -4607,6 +4621,12 @@ void desktop_key(int ev)
         shell_exec_line("help");
         break;
 
+    case WC_SYS_SECURE:
+        secure_open = 1;
+        painted_once = 0;
+        serial_write("wm: secure screen opened\n");
+        break;
+
     case WC_SYS_REFRESH:
         serial_write("wm: refresh\n");
         if (wins[WIN_EXPLORER].open && !wins[WIN_EXPLORER].min) {
@@ -4630,7 +4650,9 @@ void desktop_key(int ev)
         {
             int id = focused();
             if (id < 0) {
-                klog("wm: alt-f4 with no window");
+                shutdown_box = 1;
+                painted_once = 0;
+                klog("wm: shutdown box opened\n");
                 break;
             }
             serial_write("wm: shortcut Alt+F4 '");
@@ -5164,6 +5186,36 @@ static void draw_power_confirm(int W, int H)
     gfx_text_ui(bx + 34, by + 8, "Non", C_INK);
 }
 
+static void draw_secure(int W, int H)
+{
+    gfx_fill(0, 0, W, H, gfx_rgb(0x1F, 0x1F, 0x1F));
+    gfx_text_ui_bold(W/2 - 60, 80, "Windows Security", C_WHITE);
+    const char *opts[3] = { "Verrouiller", "Gestionnaire des taches", "Annuler" };
+    int bx = W/2 - 120, by = 200;
+    for (int i = 0; i < 3; i++) {
+        gfx_fill(bx, by + i*60, 240, 44, C_HOVER);
+        gfx_round_rect(bx, by + i*60, 240, 44, 6, C_CHROME_EDGE);
+        gfx_text_ui(bx + 20, by + i*60 + 14, opts[i], C_INK);
+    }
+}
+
+static void draw_shutdown_box(int W, int H)
+{
+    int dw = 320, dh = 160;
+    int dx = (W - dw)/2, dy = (H - dh)/2;
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 100);
+    gfx_fill(dx, dy, dw, dh, C_WHITE);
+    gfx_round_rect(dx, dy, dw, dh, 8, C_CHROME_EDGE);
+    gfx_text_ui_bold(dx + 20, dy + 16, "Arrêter l'ordinateur", C_INK);
+    const char *opts[3] = { "Arrêter", "Redémarrer", "Annuler" };
+    for (int i = 0; i < 3; i++) {
+        int bx = dx + 20, by = dy + 50 + i*34;
+        gfx_fill(bx, by, dw - 40, 28, C_HOVER);
+        gfx_round_rect(bx, by, dw - 40, 28, 4, C_CHROME_EDGE);
+        gfx_text_ui(bx + 12, by + 6, opts[i], C_INK);
+    }
+}
+
 static void draw_power_menu(int W, int H)
 {
     int x, y;
@@ -5227,6 +5279,34 @@ static int power_click(int mx, int my, int W, int H)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
+    if (shutdown_box) {
+        int dw = 320, dh = 160;
+        int dx = (W - dw)/2, dy = (H - dh)/2;
+        for (int i = 0; i < 3; i++) {
+            int bx = dx + 20, by = dy + 50 + i*34;
+            if (mx >= bx && mx < bx + dw - 40 && my >= by && my < by + 28) {
+                if (i == 0) power_shutdown();
+                else if (i == 1) power_reboot();
+                shutdown_box = 0;
+                painted_once = 0;
+                return;
+            }
+        }
+        return;
+    }
+    if (secure_open) {
+        int bx = W/2 - 120, by = 200;
+        for (int i = 0; i < 3; i++) {
+            if (mx >= bx && mx < bx + 240 && my >= by + i*60 && my < by + i*60 + 44) {
+                if (i == 0) { login_lock(); }
+                else if (i == 1) { desktop_open_taskmgr(); }
+                secure_open = 0;
+                painted_once = 0;
+                return;
+            }
+        }
+        return;
+    }
     if (power_confirm) {
         int dw = 360, dh = 130;
         int dx = (W - dw) / 2, dy = (H - dh) / 2;
@@ -7861,6 +7941,10 @@ void desktop_frame(void)
         draw_power_menu(W, H);
     if (power_confirm)
         draw_power_confirm(W, H);
+    if (secure_open)
+        draw_secure(W, H);
+    if (shutdown_box)
+        draw_shutdown_box(W, H);
     if (motion)
         menu_paint_slide = menu_slide();
     if (startmenu_is_open())

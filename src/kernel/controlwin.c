@@ -101,7 +101,7 @@ static const char *const ids[8] = {
 static const char *const actions[8] = {
     "Basculer le theme", "Changer le fond", "Volume +10",
     "Activer / desactiver", "Ajouter 1 heure", "Renommer le compte",
-    "Basculer les animations", "Verifier les mises a jour"
+    "Options par defaut", "Verifier les mises a jour"
 };
 
 static void s_write(const char *s) { serial_write(s); }
@@ -133,16 +133,6 @@ static void cp_log_page(void)
         s_write("\n");
     }
 }
-static int count_bin(void)
-{
-    int n = 0;
-    for (uint64_t i = 0;; i++) {
-        struct wc_dirent de;
-        if (vfs_dirent(i, &de) < 0) break;
-        if (de.namelen > 4 && strncmp(de.name, "bin/", 4) == 0 && de.namelen > 4) n++;
-    }
-    return n;
-}
 static void cp_action(void)
 {
     if (!uac_pending_exec && (page == 0 || page == 5)) {
@@ -166,7 +156,7 @@ static void cp_action(void)
     }
     else if (page == 4) settings_adjust_time(3600);
     else if (page == 5) { settings_cycle_name(); s_line("control: account", settings_account_name()); }
-    else if (page == 6) settings_toggle_anim();
+    else if (page == 6) serial_write("control: default apps shown\n");
     else if (page == 7) settings_check_updates();
 }
 
@@ -486,12 +476,21 @@ void controlwin_draw(int x, int y, int w, int h)
         put_line(cx, ly + 28, "Profil", "/Users", gfx_rgb(0x1A, 0x1A, 0x1A));
         put_line(cx, ly + 56, "Type", "Compte local", gfx_rgb(0x1A, 0x1A, 0x1A));
     } else if (page == 6) {
-        buf[0] = '\0';
-        int n = count_bin();
-        int bn = 0; char t[8]; if (!n) t[bn++] = '0'; while (n) { t[bn++] = (char)('0' + n % 10); n /= 10; }
-        int k = 0; while (bn) buf[k++] = t[--bn]; buf[k] = '\0';
-        put_line(cx, ly, "Programmes dans /bin", buf, gfx_rgb(0x1A, 0x1A, 0x1A));
-        put_line(cx, ly + 28, "Animations", settings_anim() ? "actives" : "desactivees", gfx_rgb(0x1A, 0x1A, 0x1A));
+        /* List real programs in /bin. */
+        int row = 0;
+        for (uint64_t i = 0; ; i++) {
+            struct wc_dirent de;
+            if (vfs_dirent(i, &de) < 0) break;
+            if (de.namelen < 5 || strncmp(de.name, "bin/", 4) != 0) continue;
+            char name[32]; int ni = 0;
+            const char *p = de.name + 4;
+            while (*p && ni < 31) name[ni++] = *p++;
+            name[ni] = '\0';
+            gfx_text_ui(cx, ly + row * 18, name, gfx_rgb(0x1A, 0x1A, 0x1A));
+            row++;
+            if (row > 12) break;
+        }
+        gfx_text_ui(cx, ly + 14 * 18, "Options par defaut : voir /assoc.ini", gfx_rgb(0x66, 0x66, 0x66));
     } else {
         put_line(cx, ly, "Version installee", WC_VERSION, gfx_rgb(0x1A, 0x1A, 0x1A));
         if (settings_upd_hour() >= 0) {

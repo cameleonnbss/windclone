@@ -644,6 +644,11 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_REFRESH);
         return;
     }
+    /* Ctrl+Alt+Del: secure screen. */
+    if (base == 0x53 && ctrl_down && alt_down && !shift_down && !win_down) {
+        sys_push(WC_SYS_SECURE);
+        return;
+    }
     /* Delete: move to recycle bin. */
     if (base == 0x53 && !ctrl_down && !alt_down && !shift_down && !win_down) {
         sys_push(WC_SYS_DELETE);
