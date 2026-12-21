@@ -2888,7 +2888,7 @@ static int ctx_rows(void)
         return 4;
     if (ctx_kind == CTX_DESKTOP)
         return 8;
-    return 3;
+    return 5;
 }
 
 static int ctx_height(void)
@@ -2907,12 +2907,14 @@ static const char *ctx_label(int row)
         }
     }
     if (ctx_kind == CTX_TITLE) {
-        if (row == 0)
-            return (wins[ctx_win].max || wins[ctx_win].snap)
-                   ? "Restaurer" : "AGRANDIR";
-        if (row == 1)
-            return tr("reduire");
-        return "FERMER";
+        switch (row) {
+        case 0: return "Deplacer";
+        case 1: return "Taille";
+        case 2: return tr("reduire");
+        case 3: return (wins[ctx_win].max || wins[ctx_win].snap)
+                       ? "Restaurer" : "AGRANDIR";
+        default: return "FERMER";
+        }
     }
 
     switch (row) {
@@ -3085,6 +3087,28 @@ static void ctx_act(int row, int W, int H)
 
     struct window *w = &wins[id];
     if (row == 0) {
+        /* Deplacer: arm a drag so the window follows the cursor. */
+        drag_armed = 0;
+        dragging = 1;
+        drag_win = id;
+        grab_dx = (w->w / 2);
+        grab_dy = (TITLE_H / 2);
+        w->x = mouse_x() - grab_dx;
+        w->y = mouse_y() - grab_dy;
+        clamp_to_desktop(w, W, H);
+        klog("wm: window move started");
+    } else if (row == 1) {
+        /* Taille: arm a resize on the bottom-right corner. */
+        resizing = 1;
+        resize_win = id;
+        resize_mask = RS_RIGHT | RS_BOTTOM;
+        klog("wm: window resize started");
+    } else if (row == 2) {
+        w->min = 1;
+        w->anim_min = anim_clock();
+        w->paint_close = 0;
+        klog("wm: window minimised");
+    } else if (row == 3) {
         if (w->max) {
             set_maximised(w, 0, W, H);
         } else if (w->snap) {
@@ -3094,11 +3118,6 @@ static void ctx_act(int row, int W, int H)
         } else {
             set_maximised(w, 1, W, H);
         }
-    } else if (row == 1) {
-        w->min = 1;
-        w->anim_min = anim_clock();
-        w->paint_close = 0;
-        klog("wm: window minimised");
     } else {
         close_window(id);
     }
@@ -4435,6 +4454,21 @@ void desktop_key(int ev)
             serial_write(wins[id].title);
             serial_write("'\n");
             close_window(id);
+        }
+        break;
+
+    case WC_SYS_MENU:
+        serial_write("wm: shortcut alt-space\n");
+        {
+            int id = focused();
+            if (id < 0) break;
+            ctx_kind = CTX_TITLE;
+            ctx_win = id;
+            ctx_x = wins[id].x;
+            ctx_y = wins[id].y;
+            ctx_open = 1;
+            ctx_place(ctx_x, ctx_y, W, H);
+            painted_once = 0;
         }
         break;
 

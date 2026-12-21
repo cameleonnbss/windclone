@@ -543,6 +543,11 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_CLOSE);
         return;
     }
+    /* Alt+Space opens the window system menu. */
+    if (base == 0x39 && alt_down) {
+        sys_push(WC_SYS_MENU);
+        return;
+    }
     /* Ctrl+Esc opens the start menu. */
     if (base == 0x01 && ctrl_down && !alt_down && !win_down) {
         sys_push(WC_SYS_CTRL_ESC);
