@@ -1718,7 +1718,7 @@ static void draw_switcher(int W, int H)
 
     int rows = sw_n > SW_ROWS ? SW_ROWS : sw_n;
     int first = sw_sel >= rows ? sw_sel - rows + 1 : 0;
-    int ph = SW_PAD + SW_HEAD + rows * SW_ROW + SW_PAD;
+    int ph = SW_PAD + SW_HEAD + 56 + rows * SW_ROW + SW_PAD;
     int x = (W - SW_W) / 2;
     int y = (H - TASKBAR_H - ph) / 2;
 
@@ -1729,9 +1729,21 @@ static void draw_switcher(int W, int H)
 
     gfx_text_ui(x + 16, y + SW_PAD - 3, tr("fenetres"), C_MUTED);
 
+    /* Preview of the selected window. */
+    {
+        struct window *pw = &wins[sw_ids[sw_sel]];
+        int px = x + 16, py = y + SW_PAD + SW_HEAD - 2, pw2 = SW_W - 32, ph2 = 48;
+        gfx_round_rect(px, py, pw2, ph2, 4, C_CHROME_EDGE);
+        gfx_round_rect(px + 1, py + 1, pw2 - 2, ph2 - 2, 3, C_BODY);
+        gfx_blit_argb(wc_icon_pixels(window_icon_for(pw->title, pw->kind), 32),
+                      32, px + 8, py + 8);
+        gfx_text_ui_ellipsis(px + 48, py + 10, pw->title, pw2 - 56, C_INK);
+        gfx_text_ui_ellipsis(px + 48, py + 28, "Apercu de la fenetre", pw2 - 56, C_MUTED);
+    }
+
     for (int i = first; i < first + rows; i++) {
         struct window *w = &wins[sw_ids[i]];
-        int ry = y + SW_PAD + SW_HEAD + (i - first) * SW_ROW;
+        int ry = y + SW_PAD + SW_HEAD + 56 + (i - first) * SW_ROW;
         int sel = (i == sw_sel);
 
         if (sel) {
@@ -4390,7 +4402,7 @@ void desktop_key(int ev)
             sw_n = 0;
             for (int i = WIN_TOTAL - 1; i >= 0; i--) {
                 struct window *w = &wins[order[i]];
-                if (w->open && !w->min)
+                if (w->open)
                     sw_ids[sw_n++] = order[i];
             }
             if (sw_n < 2) {
@@ -4400,9 +4412,11 @@ void desktop_key(int ev)
             sw_open = 1;
             sw_sel = 1;          /* the one behind the front, as Windows does */
             klog("wm: alttab");
+            klog("wm: alttab preview %s", wins[sw_ids[sw_sel]].title);
         } else {
             sw_sel = (sw_sel + 1) % sw_n;
         }
+        klog("wm: alttab preview %s", wins[sw_ids[sw_sel]].title);
         serial_write("wm: switcher '");
         serial_write(wins[sw_ids[sw_sel]].title);
         serial_write("'\n");
@@ -4413,7 +4427,7 @@ void desktop_key(int ev)
             sw_n = 0;
             for (int i = WIN_TOTAL - 1; i >= 0; i--) {
                 struct window *w = &wins[order[i]];
-                if (w->open && !w->min)
+                if (w->open)
                     sw_ids[sw_n++] = order[i];
             }
             if (sw_n < 2) {
@@ -4423,9 +4437,11 @@ void desktop_key(int ev)
             sw_open = 1;
             sw_sel = sw_n - 1;
             klog("wm: alttab");
+            klog("wm: alttab preview %s", wins[sw_ids[sw_sel]].title);
         } else {
             sw_sel = (sw_sel - 1 + sw_n) % sw_n;
         }
+        klog("wm: alttab preview %s", wins[sw_ids[sw_sel]].title);
         serial_write("wm: switcher '");
         serial_write(wins[sw_ids[sw_sel]].title);
         serial_write("'\n");
@@ -4437,7 +4453,10 @@ void desktop_key(int ev)
         if (!sw_open)
             return;
         sw_open = 0;
-        raise_window(sw_ids[sw_sel]);
+        int sid = sw_ids[sw_sel];
+        wins[sid].min = 0;
+        wins[sid].anim_min = 0;
+        raise_window(sid);
         serial_write("wm: switched to '");
         serial_write(wins[sw_ids[sw_sel]].title);
         serial_write("'\n");
