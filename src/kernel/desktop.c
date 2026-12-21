@@ -289,6 +289,7 @@ static int laid_out;
 static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int qs_open, power_open, prev_qs_open, prev_power_open;
+static int night_light = 0;
 static int secure_open = 0;
 static int power_confirm = 0; /* 0 none, 1 reboot, 2 shutdown */
 static int shutdown_box = 0; /* Alt+F4 on desktop */
@@ -5618,7 +5619,7 @@ static void perform_menu_action(int action)
 
 /* --- quick settings and power (v0.1.76) ------------------------------- */
 #define QS_W      360
-#define QS_H      384
+#define QS_H      460
 #define QS_GAP    8
 #define QS_TILE_W 104
 #define QS_TILE_H 62
@@ -5677,20 +5678,24 @@ static void draw_quicksettings(int W, int H)
     gfx_text_ui(x + QS_W - 18 - gfx_text_ui_width(tr("parametres")) - 20,
                 y + 14, tr("parametres"), C_MUTED);
 
-    static const char *const names[6] = {
+    static const char *const names[7] = {
         "Wi-Fi", "Bluetooth", "Mode avion",
-        "Économiseur", "Accessibilité", "Projeter"
+        "Économiseur", "Accessibilité", "Projeter",
+        "Veilleuse"
     };
-    static const char *const states[6] = {
-        "Connecté", "Inactif", "Inactif", "Inactif", "Inactif", "Inactif"
+    static const char *const states[7] = {
+        "Connecté", "Inactif", "Inactif", "Inactif", "Inactif", "Inactif",
+        "Inactif"
     };
-    static const enum wc_icon icons[6] = {
+    static const enum wc_icon icons[7] = {
         WC_ICON_WIFI, WC_ICON_BLUETOOTH, WC_ICON_AIRPLANE,
-        WC_ICON_SCREENSAVER, WC_ICON_ACCESSIBILITY, WC_ICON_PROJECT
+        WC_ICON_SCREENSAVER, WC_ICON_ACCESSIBILITY, WC_ICON_PROJECT,
+        WC_ICON_PERSONALIZATION
     };
-    int on[6] = { qs_wifi, qs_bt, qs_air, qs_saver, qs_access, qs_project };
+    int on[7] = { qs_wifi, qs_bt, qs_air, qs_saver, qs_access, qs_project,
+                  night_light };
 
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         int col = i % 3, row = i / 3;
         int tx = x + 16 + col * (QS_TILE_W + QS_GAP);
         int ty = y + 44 + row * (QS_TILE_H + QS_GAP);
@@ -5700,7 +5705,7 @@ static void draw_quicksettings(int W, int H)
     }
 
     /* Brightness and volume: real sliders, 0..100, changed by a click. */
-    int sy = y + 44 + 2 * QS_TILE_H + QS_GAP + 22;
+    int sy = y + 44 + 3 * QS_TILE_H + QS_GAP + 22;
     gfx_text_ui(x + 18, sy, "Luminosite (non disponible)", C_MUTED);
     gfx_round_rect(x + 18, sy + 20, QS_W - 36, 6, 3, gfx_rgb(0xD6, 0xD6, 0xD6));
     gfx_round_rect(x + 18, sy + 20, (QS_W - 36) * qs_bright / 100, 6, 3, C_ACCENT);
@@ -5757,8 +5762,9 @@ static int qs_click(int mx, int my, int W, int H)
         return 1;
     }
 
-    int on[6] = { qs_wifi, qs_bt, qs_air, qs_saver, qs_access, qs_project };
-    for (int i = 0; i < 6; i++) {
+    int on[7] = { qs_wifi, qs_bt, qs_air, qs_saver, qs_access, qs_project,
+                  night_light };
+    for (int i = 0; i < 7; i++) {
         int col = i % 3, row = i / 3;
         int tx = x + 16 + col * (QS_TILE_W + QS_GAP);
         int ty = y + 44 + row * (QS_TILE_H + QS_GAP);
@@ -5766,15 +5772,17 @@ static int qs_click(int mx, int my, int W, int H)
             on[i] = !on[i];
             qs_wifi = on[0]; qs_bt = on[1]; qs_air = on[2];
             qs_saver = on[3]; qs_access = on[4]; qs_project = on[5];
-            static const char *const names[6] = {
-                "wifi", "bluetooth", "airplane", "saver", "accessibility", "project"
+            night_light = on[6];
+            static const char *const names[7] = {
+                "wifi", "bluetooth", "airplane", "saver", "accessibility", "project",
+                "nightlight"
             };
             klog("wm: quickset %s %s", names[i], on[i] ? "on" : "off");
             return 1;
         }
     }
 
-    int sy = y + 44 + 2 * QS_TILE_H + QS_GAP + 22;
+    int sy = y + 44 + 3 * QS_TILE_H + QS_GAP + 22;
     if (my >= sy + 8 && my < sy + 34 && mx >= x + 18 && mx < x + QS_W - 18) {
         qs_bright = (mx - x - 18) * 100 / (QS_W - 36);
         if (qs_bright < 0) qs_bright = 0;
@@ -9037,6 +9045,8 @@ void desktop_frame(void)
     if (ctx_open)
         draw_ctx();                    /* the second button's menu              */
     draw_switcher(W, H);               /* and the switcher above everything */
+    if (night_light)
+        gfx_blend_rect(0, 0, W, H, gfx_rgb(0xFF, 0xC8, 0x64), 60);
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
 
     /* Retire the transitions that have played their last tick, after the frame
