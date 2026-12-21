@@ -155,6 +155,36 @@ jobs:
             /tmp/wc-wm.log
           if-no-files-found: ignore
 
+      - name: Trash desk (trashdesk)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso trashdesk > /tmp/shot-trashdesk.log 2>&1
+          echo "=== trashdesk log ==="; cat /tmp/shot-trashdesk.log
+          echo "=== SERIAL LOG (trashdesk) ==="
+          grep -aE "desk: file created|trash: file listed|desk: file restored" /tmp/wc-wm.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-wm.log', 'rb').read().decode('latin-1', 'replace')
+          for m in ("desk: file created", "trash: file listed", "desk: file restored"):
+              if m not in txt:
+                  print('::error title=trashdesk::missing ' + m)
+                  tail = txt.strip().splitlines()[-20:]
+                  print('::error title=trashdesk-tail::' + ' | '.join(tail))
+                  raise SystemExit('FAIL: missing ' + m)
+          print('TRASHDESK OK')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trashdesk-log
+          path: |
+            /tmp/shot-trashdesk.log
+            /tmp/wc-wm.log
+          if-no-files-found: ignore
+
       - name: File ops (deleteoui)
         timeout-minutes: 5
         continue-on-error: true

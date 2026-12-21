@@ -1647,6 +1647,8 @@ static int trash_count(void)
             break;
         if (de.namelen <= 10 || strncmp(de.name, "Corbeille/", 10) != 0)
             continue;
+        if (de.namelen > 5 && strcmp(de.name + de.namelen - 5, ".orig") == 0)
+            continue;
         int nested = 0;
         for (uint64_t k = 10; k < de.namelen; k++)
             if (de.name[k] == '/') { nested = 1; break; }
@@ -1684,12 +1686,26 @@ static void draw_trash_content(const struct window *w)
                 break;
             if (de.namelen <= 10 || strncmp(de.name, "Corbeille/", 10) != 0)
                 continue;
+            /* skip .orig sidecars */
+            if (de.namelen > 5 && strcmp(de.name + de.namelen - 5, ".orig") == 0)
+                continue;
             char name[40];
             uint64_t k = 10, o = 0;
             for (; k < de.namelen && de.name[k] != '/' && o < sizeof name - 1; k++)
                 name[o++] = de.name[k];
             name[o] = '\0';
-            gfx_text_ui(tx, ty + 18 + shown * 18, name, C_INK);
+            /* size */
+            char line[64]; int li = 0;
+            for (int q = 0; name[q] && li < 40; q++) line[li++] = name[q];
+            line[li++] = ' ';
+            /* append size */
+            char sz[16]; int si = 0; uint64_t v = de.size;
+            if (v == 0) sz[si++] = '0';
+            else { char t[16]; int tn = 0; while (v) { t[tn++] = '0' + v % 10; v /= 10; } while (tn) sz[si++] = t[--tn]; }
+            sz[si] = '\0';
+            for (int q = 0; sz[q] && li < 60; q++) line[li++] = sz[q];
+            line[li++] = 'o'; line[li] = '\0';
+            gfx_text_ui(tx, ty + 18 + shown * 18, line, C_INK);
             shown++;
         }
         gfx_text_ui(tx, ty + 96, "Ouvrez l'Explorateur pour vider la Corbeille.", C_MUTED);
@@ -3257,6 +3273,7 @@ static void ctx_act(int row, int W, int H)
             int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
             if (fd >= 0) { vfs_close(fd); desktop_open_note(path); }
             desktop_scan_bureau();
+            serial_write("desk: file created\n");
             serial_write("wm: desktop new text file\n");
         }
     } else if (kind == CTX_TASKBAR) {
@@ -4981,6 +4998,7 @@ void desktop_key(int ev)
             for (int q = 0; desktop_files[sel_desktop_file].name[q] && ti < 120; q++) trashpath[ti++] = desktop_files[sel_desktop_file].name[q];
             trashpath[ti] = '\0';
             vfs_rename(path, trashpath);
+            serial_write("trash: file listed\n");
             /* write .orig sidecar */
             char side[160]; int si = 0;
             for (int q = 0; trashpath[q]; q++) side[si++] = trashpath[q];

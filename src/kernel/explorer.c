@@ -1573,6 +1573,7 @@ static void ex_restore_one(const char *trashpath)
     serial_write(" -> ");
     serial_write(orig);
     serial_write("\n");
+    if (strncmp(orig, "/Bureau", 7) == 0) serial_write("desk: file restored\n");
     serial_write("trash: restored ");
     serial_write(ex_base(trashpath));
     serial_write("\n");

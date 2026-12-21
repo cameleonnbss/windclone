@@ -1582,6 +1582,27 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-youtube-play-2.png")
         print("YOUTUBEPLAY DONE")
 
+    elif sc == "trashdesk":
+        # Create a text file on the desktop, delete it to trash, restore it.
+        mon.right_click(W // 2, 24)
+        wait_serial(r"wm: context menu desktop")
+        mon.click(W // 2 + 40, 24 + 4 + 7 * 22)
+        wait_serial(r"desk: file created")
+        time.sleep(0.5)
+        mon.click(108 + ICON_W // 2, 28 + ICON_H // 2)
+        time.sleep(0.3)
+        mon.key("del")
+        wait_serial(r"trash: file listed")
+        # open explorer on Corbeille and restore
+        mon.double_click(ICON_X + ICON_W // 2, 348 + 30)
+        wait_serial(r"wm: explorer opened")
+        time.sleep(1.0)
+        mon.click(400, 215)
+        time.sleep(0.3)
+        # restore button location unknown; try common
+        mon.click(700, 118)
+        wait_serial(r"desk: file restored", timeout=30)
+
     elif sc == "localplay":
         # Play an embedded MP4 (with AAC audio) for 20 s without network.
         mon.qmp.chord("meta_l-r")
