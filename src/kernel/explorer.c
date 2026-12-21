@@ -2481,10 +2481,54 @@ void explorer_draw(int x, int y, int w, int h)
             gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
         }
     }
+
+    /* Windows-style confirm dialog for delete / empty trash. */
+    if (ex_confirming) {
+        int dw = 360, dh = 150;
+        int dx = x + (w - dw) / 2;
+        int dy = y + (h - dh) / 2;
+        gfx_blend_rect(x, y, w, h, C_BLACK_CHROME, 90);
+        gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE_CHROME);
+        gfx_frame(dx, dy, dw, dh, C_BORDER_CHROME);
+        gfx_text_ui_bold(dx + 16, dy + 16,
+            ex_emptying ? "Vider la corbeille ?" : "Voulez-vous vraiment supprimer ?",
+            C_BLACK_CHROME);
+        gfx_text_ui(dx + 16, dy + 44, "Cette action peut etre annulee depuis la corbeille.", C_MUTED_CHROME);
+        int by = dy + dh - 42;
+        int obx = dx + dw - 176;
+        gfx_round_rect(obx, by, 80, 30, 4, C_ACCENT_CHROME);
+        gfx_text_ui(obx + 26, by + 8, "Oui", C_WHITE_CHROME);
+        int nbx = dx + dw - 88;
+        gfx_round_rect(nbx, by, 80, 30, 4, gfx_rgb(0xE5, 0xE5, 0xE5));
+        gfx_frame(nbx, by, 80, 30, C_BORDER_CHROME);
+        gfx_text_ui(nbx + 26, by + 8, "Non", C_BLACK_CHROME);
+    }
 }
 
 int explorer_click(int x, int y, int w, int h, int mx, int my)
 {
+    if (ex_confirming) {
+        int dw = 360, dh = 150;
+        int dx = x + (w - dw) / 2;
+        int dy = y + (h - dh) / 2;
+        int by = dy + dh - 42;
+        int obx = dx + dw - 176;
+        int nbx = dx + dw - 88;
+        if (mx >= obx && mx < obx + 80 && my >= by && my < by + 30) {
+            ex_confirming = 0;
+            if (ex_emptying) { ex_emptying = 0; ex_empty_trash(); klog("wm: explorer empty confirmed"); }
+            else { ex_delete_now(); klog("wm: explorer delete confirmed"); }
+            return 1;
+        }
+        if (mx >= nbx && mx < nbx + 80 && my >= by && my < by + 30) {
+            ex_confirming = 0;
+            ex_emptying = 0;
+            ex_status_set(tr("annule"));
+            klog("wm: explorer delete cancelled");
+            return 1;
+        }
+        return 1;
+    }
     if (ex_ctx) {
         int mxr = mx - x;
         int myr = my - y;
@@ -3015,29 +3059,22 @@ int explorer_key(int ch)
     }
 
     if (ex_confirming) {
-        if (ch == 27) {
+        if (ch == 27 || ch == 'n' || ch == 'N') {
             ex_confirming = 0;
             ex_emptying = 0;
             ex_status_set(tr("annule"));
             klog("wm: explorer delete cancelled");
             return 1;
         }
-        if (ch == '\n') {
-            ex_confirm_buf[ex_confirm_len] = '\0';
-            if (strcmp(ex_confirm_buf, "OUI") == 0) {
-                ex_confirming = 0;
-                if (ex_emptying) {
-                    ex_emptying = 0;
-                    ex_empty_trash();
-                    klog("wm: explorer empty confirmed");
-                } else {
-                    ex_delete_now();
-                    klog("wm: explorer delete confirmed");
-                }
+        if (ch == '\n' || ch == 'o' || ch == 'O' || ch == 'y' || ch == 'Y') {
+            ex_confirming = 0;
+            if (ex_emptying) {
+                ex_emptying = 0;
+                ex_empty_trash();
+                klog("wm: explorer empty confirmed");
             } else {
-                ex_confirming = 0;
-                ex_status_set(tr("annule"));
-                klog("wm: explorer delete cancelled");
+                ex_delete_now();
+                klog("wm: explorer delete confirmed");
             }
             return 1;
         }
