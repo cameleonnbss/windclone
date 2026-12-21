@@ -675,7 +675,8 @@ void kmain(void)
             int explorer_shortcut = (gfx_up && !desktop_typing() && desktop_explorer_focused() && !explorer_typing() &&
                                     (ch == 'r' || ch == 'R' || ch == 'a' || ch == 'A' ||
                                      ch == 'e' || ch == 'E'));
-            if (gfx_up && (desktop_typing() || explorer_shortcut)) {
+            int power_confirm_active = desktop_power_confirm_active();
+            if (gfx_up && (desktop_typing() || explorer_shortcut || power_confirm_active)) {
                 desktop_key_char(ch);
                 redraw = 1;
                 continue;

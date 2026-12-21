@@ -120,6 +120,7 @@ void desktop_key(int ev);
  * command path, Escape closes the box, Backspace edits. 1 = the character was
  * consumed here; 0 = no dialog is open and the caller keeps its old route. */
 int  desktop_typing(void);
+int  desktop_power_confirm_active(void);
 int  desktop_program_winid(const char *prog);
 void desktop_taskbar_pin(int id, int on);
 int  desktop_taskbar_is_pinned(int id);

@@ -265,6 +265,7 @@ static int laid_out;
 static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int qs_open, power_open, prev_qs_open, prev_power_open;
+static int power_confirm = 0; /* 0 none, 1 reboot, 2 shutdown */
 static int tv_open, prev_tv_open;
 static void perform_menu_action(int action);
 static int trash_count(void);
@@ -3787,6 +3788,7 @@ void desktop_recent_add(int id, const char *name)
     recent_count[id]++;
 }
 
+int desktop_power_confirm_active(void) { return power_confirm != 0; }
 int desktop_typing(void)
 {
     int f = focused();
@@ -3802,6 +3804,24 @@ int desktop_typing(void)
 
 int desktop_key_char(int ch)
 {
+    if (power_confirm) {
+        if (ch == 'y' || ch == 'Y' || ch == 'o' || ch == 'O') {
+            int mode = power_confirm;
+            power_confirm = 0;
+            painted_once = 0;
+            gfx_fill(0, 0, 1024, 768, C_BLACK);
+            gfx_text_ui(480, 360, "WindClone", C_WHITE);
+            gfx_text_ui(450, 390, "Arret en cours...", C_WHITE);
+            if (mode == 2) power_shutdown(); else power_reboot();
+            return 1;
+        }
+        if (ch == 'n' || ch == 'N' || ch == 27) {
+            power_confirm = 0;
+            painted_once = 0;
+            return 1;
+        }
+        return 1;
+    }
     /* OOBE owns the keyboard on first boot. */
     if (oobe_active) {
         oobe_key(ch);
@@ -5122,6 +5142,26 @@ static int power_at(int mx, int my, int W, int H)
     return mx >= x && mx < x + POWER_W && my >= y && my < y + POWER_H;
 }
 
+static void draw_power_confirm(int W, int H)
+{
+    int dw = 360, dh = 130;
+    int dx = (W - dw) / 2, dy = (H - dh) / 2;
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 120);
+    gfx_fill(dx, dy, dw, dh, C_WHITE);
+    gfx_round_rect(dx, dy, dw, dh, 8, C_CHROME_EDGE);
+    const char *msg = (power_confirm == 2) ? "Voulez-vous eteindre l'ordinateur ?" : "Voulez-vous redemarrer ?";
+    gfx_text_ui_bold(dx + 20, dy + 20, msg, C_INK);
+    /* Oui button */
+    int bx = dx + 40, by = dy + 70;
+    gfx_fill(bx, by, 100, 32, C_ACCENT);
+    gfx_text_ui(bx + 36, by + 8, "Oui", C_WHITE);
+    /* Non button */
+    bx = dx + 200;
+    gfx_fill(bx, by, 100, 32, C_HOVER);
+    gfx_round_rect(bx, by, 100, 32, 4, C_CHROME_EDGE);
+    gfx_text_ui(bx + 34, by + 8, "Non", C_INK);
+}
+
 static void draw_power_menu(int W, int H)
 {
     int x, y;
@@ -5164,13 +5204,17 @@ static int power_click(int mx, int my, int W, int H)
         return 1;
     }
     if (my >= y + 68 && my < y + 98) {
-        klog("wm: power reboot");
-        power_reboot();
+        power_open = 0;
+        power_confirm = 1;
+        painted_once = 0;
+        klog("wm: power reboot confirm");
         return 1;
     }
     if (my >= y + 102 && my < y + 132) {
-        klog("wm: power shutdown");
-        power_shutdown();
+        power_open = 0;
+        power_confirm = 2;
+        painted_once = 0;
+        klog("wm: power shutdown confirm");
         return 1;
     }
     return 1;
@@ -5181,6 +5225,32 @@ static int power_click(int mx, int my, int W, int H)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
+    if (power_confirm) {
+        int dw = 360, dh = 130;
+        int dx = (W - dw) / 2, dy = (H - dh) / 2;
+        int by = dy + 70;
+        /* Oui */
+        if (mx >= dx + 40 && mx < dx + 140 && my >= by && my < by + 32) {
+            int mode = power_confirm;
+            power_confirm = 0;
+            painted_once = 0;
+            /* shutdown screen */
+            gfx_fill(0, 0, W, H, C_BLACK);
+            /* logo placeholder text */
+            gfx_text_ui(W/2 - 40, H/2 - 20, "WindClone", C_WHITE);
+            gfx_text_ui(W/2 - 60, H/2 + 10, "Arret en cours...", C_WHITE);
+            /* flush not needed; call power */
+            if (mode == 2) power_shutdown(); else power_reboot();
+            return;
+        }
+        /* Non */
+        if (mx >= dx + 200 && mx < dx + 300 && my >= by && my < by + 32) {
+            power_confirm = 0;
+            painted_once = 0;
+            return;
+        }
+        return;
+    }
     if (tb_ctx_open) {
         int pinned = desktop_taskbar_is_pinned(tb_ctx_id);
         int nitems = pinned ? 4 : 3;
@@ -7787,6 +7857,8 @@ void desktop_frame(void)
         draw_taskview(W, H);
     if (power_open)
         draw_power_menu(W, H);
+    if (power_confirm)
+        draw_power_confirm(W, H);
     if (motion)
         menu_paint_slide = menu_slide();
     if (startmenu_is_open())
