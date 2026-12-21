@@ -22,6 +22,10 @@
 static int active;
 static char buf[WP_MAX];
 static int len;
+static uint8_t wp_fmt[WP_MAX];
+static uint8_t wp_size[WP_MAX];
+static uint8_t cur_fmt = 0;
+static uint8_t cur_size = 1;
 static int caret;
 static int sel_anchor = -1;
 static int wrap = 1;
@@ -128,8 +132,8 @@ static void insert_ch(char c)
 {
     if (has_sel()) delete_sel();
     if (len + 1 >= WP_MAX) return;
-    for (int i = len; i > caret; i--) buf[i] = buf[i - 1];
-    buf[caret++] = c; len++; buf[len] = '\0'; dirty = 1;
+    for (int i = len; i > caret; i--) { buf[i] = buf[i - 1]; wp_fmt[i] = wp_fmt[i-1]; wp_size[i] = wp_size[i-1]; }
+    buf[caret] = c; wp_fmt[caret] = cur_fmt; wp_size[caret] = cur_size; caret++; len++; buf[len] = '\0'; dirty = 1;
 }
 
 static int vs_line_of_caret(void)
@@ -190,7 +194,28 @@ static int build_rtf(char *out, int cap)
     static const char hdr[] = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\fs24 ";
     int o = 0;
     for (int i = 0; hdr[i] && o < cap - 8; i++) out[o++] = hdr[i];
+    uint8_t curf = 0, curs = 1;
     for (int i = 0; i < len && o < cap - 8; i++) {
+        /* emit format changes */
+        if (wp_fmt[i] != curf) {
+            curf = wp_fmt[i];
+            if (curf & 1) { out[o++]='\\'; out[o++]='b'; }
+            else { out[o++]='\\'; out[o++]='b'; out[o++]='0'; }
+            if (curf & 2) { out[o++]='\\'; out[o++]='i'; }
+            else { out[o++]='\\'; out[o++]='i'; out[o++]='0'; }
+            if (curf & 4) { out[o++]='\\'; out[o++]='u'; out[o++]='l'; }
+            else { out[o++]='\\'; out[o++]='u'; out[o++]='l'; out[o++]='0'; }
+        }
+        if (wp_size[i] != curs) {
+            curs = wp_size[i];
+            int fs = (curs==0)?16:(curs==2)?32:24;
+            out[o++]='\\'; out[o++]='f'; out[o++]='s';
+            char num[8]; int ni=0, v=fs;
+            if (v==0) num[ni++]='0'; else { char t[8]; int tn=0; while(v){t[tn++]=(char)('0'+v%10);v/=10;} while(tn) num[ni++]=t[--tn]; }
+            num[ni]='\0';
+            for (int k=0; num[k] && o<cap-8; k++) out[o++]=num[k];
+            out[o++]=' ';
+        }
         char c = buf[i];
         if (c == '\n') {
             out[o++] = '\\'; out[o++] = 'p'; out[o++] = 'a'; out[o++] = 'r';
@@ -612,6 +637,36 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
             return;
         }
     }
+    /* Format toolbar clicks. */
+    if (my >= wy + 8 && my < wy + 38 && mx >= wx + 470) {
+        int rel = mx - (wx + 470);
+        if (rel < 102) {
+            int idx = rel / 34;
+            if (idx >= 0 && idx < 3) {
+                cur_fmt ^= (1 << idx);
+                /* apply to selection if any */
+                if (has_sel()) {
+                    int lo = sel_lo(), hi = sel_hi();
+                    for (int i = lo; i < hi; i++) wp_fmt[i] ^= (1 << idx);
+                    dirty = 1;
+                }
+                serial_write("wordpad: fmt toggle\n");
+                return;
+            }
+        } else if (rel >= 120 && rel < 210) {
+            int idx = (rel - 120) / 30;
+            if (idx >= 0 && idx < 3) {
+                cur_size = idx;
+                if (has_sel()) {
+                    int lo = sel_lo(), hi = sel_hi();
+                    for (int i = lo; i < hi; i++) wp_size[i] = cur_size;
+                    dirty = 1;
+                }
+                serial_write("wordpad: size change\n");
+                return;
+            }
+        }
+    }
     /* Click in text area moves the caret to the nearest visual line. */
     int ty = wy + 52;
     if (my >= ty && mx >= wx + 12 && mx < wx + ww - 12) {
@@ -656,6 +711,25 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_fill(x + btns[i].bx, y + 8, bw, 30, gfx_rgb(0xFA, 0xFA, 0xFA));
         gfx_frame(x + btns[i].bx, y + 8, bw, 30, gfx_rgb(0x80, 0x80, 0x80));
         gfx_text_ui(x + btns[i].bx + 7, y + 15, btns[i].label, gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    /* Format toolbar: Bold/Italic/Underline + size. */
+    int fx = x + 470;
+    const char *fmtlabels[3] = { "G", "I", "S" };
+    for (int i = 0; i < 3; i++) {
+        uint32_t bg = (cur_fmt & (1<<i)) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
+        uint32_t fg = (cur_fmt & (1<<i)) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
+        gfx_fill(fx + i*34, y+8, 30, 30, bg);
+        gfx_frame(fx + i*34, y+8, 30, 30, gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(fx + i*34 + 10, y+15, fmtlabels[i], fg);
+    }
+    /* size selector */
+    const char *sizes[3] = { "P", "M", "G" };
+    for (int i = 0; i < 3; i++) {
+        uint32_t bg = (cur_size == i) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
+        uint32_t fg = (cur_size == i) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
+        gfx_fill(fx + 120 + i*30, y+8, 26, 30, bg);
+        gfx_frame(fx + 120 + i*30, y+8, 26, 30, gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(fx + 120 + i*30 + 8, y+15, sizes[i], fg);
     }
 
     int ax = x + 10, ay = y + 52, aw = w - 20, ah = h - 52 - 30;
