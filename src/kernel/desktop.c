@@ -5275,10 +5275,11 @@ static void handle_press(int mx, int my, int W, int H)
                 return;
             }
         }
-        /* click on a notification removes it; alarm rows offer snooze 5/10 */
+        /* click on a notification removes it and opens the related app; alarm rows offer snooze 5/10 */
         if (mx >= x && mx < x + NOTIF_W && my >= y + 30 && my < y + 30 + notif_count * NOTIF_ROW) {
             int row = (my - (y + 30)) / NOTIF_ROW;
             if (row >= 0 && row < notif_count) {
+                int nicon = notif_icon[row];
                 int ry = y + 42 + row * NOTIF_ROW;
                 int aidx = notif_alarm[row];
                 if (aidx >= 0) {
@@ -5301,6 +5302,13 @@ static void handle_press(int mx, int my, int W, int H)
                 notif_count--;
                 notif_alarm[notif_count] = -1;
                 painted_once = 0;
+                /* open the related app */
+                if (nicon >= 0 && nicon < WIN_TOTAL) {
+                    wins[nicon].open = 1;
+                    wins[nicon].min = 0;
+                    raise_window(nicon);
+                    serial_write("wm: notification opened app\n");
+                }
             }
             return;
         }
