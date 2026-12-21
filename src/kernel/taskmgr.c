@@ -29,6 +29,13 @@ static uint64_t prev_total_ticks = 0;
 static uint64_t prev_sample_tick = 0;
 static int total_cpu_pct = 0;
 static int tm_saved_pid = -1;
+enum { TM_TAB_PROC = 0, TM_TAB_START = 1, TM_TAB_PERF = 2 };
+static int tab = TM_TAB_PROC;
+#define TM_HIST 48
+static int cpu_hist[TM_HIST];
+static int free_hist[TM_HIST];
+static int hist_n = 0;
+static int hist_head = 0;
 static void taskmgr_save(void)
 {
     char buf[48]; int n = 0;
@@ -56,6 +63,78 @@ static int taskmgr_load_pid(void)
 }
 
 
+static void putnum(uint64_t v);
+
+static int free_pct_now(void)
+{
+    uint64_t total = pmm_total_frames();
+    uint64_t freef = pmm_free_frames();
+    if (total == 0) return 0;
+    return (int)((freef * 100ULL) / total);
+}
+
+static void hist_push(void)
+{
+    cpu_hist[hist_head] = total_cpu_pct;
+    free_hist[hist_head] = free_pct_now();
+    hist_head = (hist_head + 1) % TM_HIST;
+    if (hist_n < TM_HIST) hist_n++;
+}
+
+static const char *state_ascii(int st)
+{
+    if (st == PROC_READY) return "ready";
+    if (st == PROC_RUNNING) return "running";
+    if (st == PROC_BLOCKED) return "blocked";
+    if (st == PROC_EXITED) return "exited";
+    if (st == PROC_KERNEL) return "kernel";
+    return "unknown";
+}
+
+static void log_perf(const char *tag)
+{
+    uint64_t total = pmm_total_frames();
+    uint64_t freef = pmm_free_frames();
+    uint64_t used = (total > freef) ? total - freef : 0;
+    serial_write("taskmgr: perf ");
+    serial_write(tag);
+    serial_write(" cpu=");
+    putnum((uint64_t)total_cpu_pct);
+    serial_write("% free=");
+    putnum((freef * 4096ULL) / (1024ULL * 1024ULL));
+    serial_write("MB used=");
+    putnum((used * 4096ULL) / (1024ULL * 1024ULL));
+    serial_write("MB total=");
+    putnum((total * 4096ULL) / (1024ULL * 1024ULL));
+    serial_write("MB hist=");
+    putnum((uint64_t)hist_n);
+    serial_write("\n");
+}
+
+static int startup_entry(int i)
+{
+    return tm_procs[i].parent == 0 || tm_procs[i].state == PROC_KERNEL;
+}
+
+static void log_startup(void)
+{
+    int n = 0;
+    for (int i = 0; i < tm_count; i++) if (startup_entry(i)) n++;
+    serial_write("taskmgr: startup ");
+    putnum((uint64_t)n);
+    serial_write(" entries\n");
+    for (int i = 0; i < tm_count; i++) {
+        if (!startup_entry(i)) continue;
+        serial_write("taskmgr: startup_row pid ");
+        putnum((uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid));
+        serial_write(" name ");
+        serial_write(tm_procs[i].name);
+        serial_write(" state ");
+        serial_write(state_ascii(tm_procs[i].state));
+        serial_write("\n");
+    }
+}
+
 static void sample_cpu(void)
 {
     uint64_t now = timer_ticks();
@@ -81,6 +160,8 @@ static void sample_cpu(void)
     total_cpu_pct = (int)((dtotal * 100ULL) / dt);
     if (total_cpu_pct < 0) total_cpu_pct = 0;
     if (total_cpu_pct > 100) total_cpu_pct = 100;
+    hist_push();
+    if (tab == TM_TAB_PERF) log_perf("sample");
     prev_n = tm_count;
     for (int i = 0; i < tm_count && i < PROC_MAX; i++) {
         prev_pid[i] = tm_procs[i].pid;
@@ -150,14 +231,30 @@ static void do_refresh(void) {
     putnum((uint64_t)total_cpu_pct);
     serial_write("%\n");
     log_listing();
+    if (tab == TM_TAB_PERF) log_perf("refresh");
+    if (tab == TM_TAB_START) log_startup();
     if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
     if (sel < 0) sel = 0;
     print_selected();
     log_rows();
 }
 
+static void set_tab(int t)
+{
+    if (t < 0 || t > 2) return;
+    tab = t;
+    tm_count = proc_list(tm_procs, PROC_MAX);
+    if (tm_count < 0) tm_count = 0;
+    serial_write("taskmgr: tab ");
+    serial_write(tab == TM_TAB_PROC ? "process" : tab == TM_TAB_START ? "startup" : "performance");
+    serial_write("\n");
+    if (tab == TM_TAB_PERF) log_perf("tab");
+    if (tab == TM_TAB_START) log_startup();
+}
+
 void taskmgr_open(void) {
     active = 1;
+    tab = TM_TAB_PROC;
     sel = 0;
     esc_state = 0;
     tm_prev_left = 0;
@@ -171,6 +268,9 @@ void taskmgr_open(void) {
     }
     prev_n = tm_count;
     total_cpu_pct = 0;
+    hist_n = 0; hist_head = 0;
+    cpu_hist[0] = 0; free_hist[0] = free_pct_now();
+    hist_n = 1; hist_head = 1;
     {
         int want = taskmgr_load_pid();
         if (want >= 0) {
@@ -201,6 +301,7 @@ void taskmgr_close(void) {
 }
 
 static void do_kill_selected(void) {
+    if (tab != TM_TAB_PROC) return;
     if (tm_count <= 0) return;
     if (sel >= tm_count) sel = tm_count - 1;
     if (sel < 0) sel = 0;
@@ -272,6 +373,10 @@ void taskmgr_key(int ch) {
         return;
     }
     if (ch == 27) { esc_state = 1; esc_tick = timer_ticks(); return; }
+    if (ch == 't' || ch == 'T') { set_tab((tab + 1) % 3); return; }
+    if (ch == '1') { set_tab(TM_TAB_PROC); return; }
+    if (ch == '2') { set_tab(TM_TAB_START); return; }
+    if (ch == '3') { set_tab(TM_TAB_PERF); return; }
     if (tm_count <= 0) { if (ch == 'q' || ch == 'Q') taskmgr_close(); return; }
     if (sel >= tm_count) sel = tm_count - 1;
     if (sel < 0) sel = 0;
@@ -290,11 +395,16 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
     if (mx < x || my < y || mx >= x + w || my >= y + h) return;
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count < 0) tm_count = 0;
+    if (my >= y + 6 && my < y + 31) {
+        if (mx >= x + 206 && mx < x + 302) { set_tab(TM_TAB_PROC); return; }
+        if (mx >= x + 306 && mx < x + 402) { set_tab(TM_TAB_START); return; }
+        if (mx >= x + 406 && mx < x + 532) { set_tab(TM_TAB_PERF); return; }
+    }
     int by = y + h - 36;
     if (mx >= x + 8 && mx < x + 104 && my >= by && my < by + 26) { do_refresh(); return; }
     if (mx >= x + 112 && mx < x + 208 && my >= by && my < by + 26) { do_kill_selected(); return; }
     int ly = y + 86;
-    if (mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
+    if (tab == TM_TAB_PROC && mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
         list_click((my - ly) / 18);
     }
 }
@@ -322,6 +432,39 @@ int taskmgr_wants_frame(void)
     return active && (timer_ticks() - prev_sample_tick >= 100);
 }
 
+static void draw_tab(int x, int y, int w, int h, int id, const char *label)
+{
+    (void)w; (void)h;
+    int tx = x + (id == 0 ? 206 : id == 1 ? 306 : 406);
+    int tw = id == 2 ? 126 : 96;
+    int on = (tab == id);
+    gfx_fill(tx, y + 7, tw, 24, on ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0xDD, 0xDD, 0xDD));
+    gfx_frame(tx, y + 7, tw, 24, on ? gfx_rgb(0x00, 0x78, 0xD4) : gfx_rgb(0x99, 0x99, 0x99));
+    gfx_text_ui(tx + 8, y + 13, label, gfx_rgb(0x1A, 0x1A, 0x1A));
+}
+
+static void draw_curve(int x0, int y0, int gw, int gh, const int *hist, uint32_t color)
+{
+    if (hist_n <= 0) return;
+    int prev_x = -1, prev_y = -1;
+    for (int i = 0; i < hist_n; i++) {
+        int idx = (hist_head - hist_n + i + TM_HIST * 4) % TM_HIST;
+        int v = hist[idx];
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        int px = x0 + (hist_n > 1 ? (i * (gw - 2)) / (hist_n - 1) : 0);
+        int py = y0 + gh - 2 - (v * (gh - 4)) / 100;
+        if (prev_x >= 0) {
+            int a = prev_y < py ? prev_y : py;
+            int b = prev_y > py ? prev_y : py;
+            if (px > prev_x) gfx_fill(prev_x, a, px - prev_x + 1, b - a + 1, color);
+            else gfx_fill(prev_x, a, 2, b - a + 1, color);
+        }
+        gfx_fill(px, py, 2, 2, color);
+        prev_x = px; prev_y = py;
+    }
+}
+
 void taskmgr_draw(int x, int y, int w, int h) {
     if (!active) return;
     tm_count = proc_list(tm_procs, PROC_MAX);
@@ -335,6 +478,9 @@ void taskmgr_draw(int x, int y, int w, int h) {
     }
     gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
     gfx_text_ui_bold(x + 10, y + 8, tr("taskmgr"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    draw_tab(x, y, w, h, TM_TAB_PROC, "Processus");
+    draw_tab(x, y, w, h, TM_TAB_START, "Démarrage");
+    draw_tab(x, y, w, h, TM_TAB_PERF, "Performances");
 
     uint64_t total = pmm_total_frames();
     uint64_t freef = pmm_free_frames();
@@ -359,8 +505,15 @@ void taskmgr_draw(int x, int y, int w, int h) {
     if (v == 0) t[ti++] = '0'; else { char r[24]; int ri = 0; while (v > 0) { r[ri++] = '0' + v % 10; v /= 10; } while (ri > 0) t[ti++] = r[--ri]; }
     t[ti] = '\0';
     for (int i = 0; t[i]; i++) membuf[mi++] = t[i];
-    const char *mb = " Mo";
-    for (int i = 0; mb[i]; i++) membuf[mi++] = mb[i];
+    const char *mb = " Mo | Libre ";
+    for (int i = 0; mb[i] && mi < 60; i++) membuf[mi++] = mb[i];
+    uint64_t freemb = (freef * 4096) / (1024 * 1024);
+    ti = 0; v = freemb;
+    if (v == 0) t[ti++] = '0'; else { char r[24]; int ri = 0; while (v > 0) { r[ri++] = '0' + v % 10; v /= 10; } while (ri > 0) t[ti++] = r[--ri]; }
+    t[ti] = '\0';
+    for (int i = 0; t[i] && mi < 76; i++) membuf[mi++] = t[i];
+    const char *mb2 = " Mo";
+    for (int i = 0; mb2[i] && mi < 80; i++) membuf[mi++] = mb2[i];
     membuf[mi] = '\0';
     gfx_text_ui(x + 10, y + 48, membuf, gfx_rgb(0x44, 0x44, 0x44));
     {
@@ -379,6 +532,67 @@ void taskmgr_draw(int x, int y, int w, int h) {
     }
 
     int cy = y + 70;
+    int by = y + h - 36;
+    if (tab == TM_TAB_START) {
+        gfx_fill(x + 6, cy - 4, w - 12, 20, gfx_rgb(0xE6, 0xE6, 0xE6));
+        gfx_text_ui(x + 12, cy, "Élément de démarrage", gfx_rgb(0x22, 0x22, 0x22));
+        gfx_text_ui(x + w / 2 + 8, cy, "PID", gfx_rgb(0x22, 0x22, 0x22));
+        gfx_text_ui(x + w / 2 + 70, cy, "État", gfx_rgb(0x22, 0x22, 0x22));
+        int ly = y + 86;
+        int rows = (by - 8 - ly) / 18;
+        if (rows < 1) rows = 1;
+        int shown = 0;
+        for (int i = 0; i < tm_count && shown < rows; i++) {
+            if (!startup_entry(i)) continue;
+            int ry = ly + shown * 18;
+            gfx_text_ui(x + 14, ry, tm_procs[i].name, gfx_rgb(0x1A, 0x1A, 0x1A));
+            char pb[16]; int pbi = 0;
+            uint64_t pv = (uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid);
+            if (pv == 0) pb[pbi++] = '0'; else { char r[16]; int ri = 0; while (pv > 0) { r[ri++] = '0' + pv % 10; pv /= 10; } while (ri > 0) pb[pbi++] = r[--ri]; }
+            pb[pbi] = '\0';
+            gfx_text_ui(x + w / 2 + 8, ry, pb, gfx_rgb(0x1A, 0x1A, 0x1A));
+            const char *st = (tm_procs[i].state == PROC_READY) ? tr("pret") :
+                             (tm_procs[i].state == PROC_RUNNING) ? "Actif" :
+                             (tm_procs[i].state == PROC_BLOCKED) ? tr("bloque") :
+                             (tm_procs[i].state == PROC_EXITED) ? tr("termine") : "Noyau";
+            gfx_text_ui(x + w / 2 + 70, ry, st, gfx_rgb(0x1A, 0x1A, 0x1A));
+            shown++;
+        }
+        if (shown == 0)
+            gfx_text_ui(x + 14, ly, "Aucun élément de démarrage", gfx_rgb(0x80, 0x80, 0x80));
+    } else if (tab == TM_TAB_PERF) {
+        char line[96]; int ln = 0;
+        const char *pp = "CPU : ";
+        for (int i = 0; pp[i]; i++) line[ln++] = pp[i];
+        int cv = total_cpu_pct; char t2[8]; int ti2 = 0;
+        if (cv == 0) t2[ti2++] = '0';
+        while (cv > 0 && ti2 < 7) { t2[ti2++] = (char)('0' + cv % 10); cv /= 10; }
+        while (ti2 > 0 && ln < 80) line[ln++] = t2[--ti2];
+        line[ln++] = '%';
+        const char *fp = "   Mémoire libre : ";
+        for (int i = 0; fp[i] && ln < 82; i++) line[ln++] = fp[i];
+        uint64_t freemb2 = (freef * 4096) / (1024 * 1024);
+        char tf[24]; int tfi = 0; uint64_t fv = freemb2;
+        if (fv == 0) tf[tfi++] = '0'; else { char r[24]; int ri = 0; while (fv > 0) { r[ri++] = '0' + fv % 10; fv /= 10; } while (ri > 0) tf[tfi++] = r[--ri]; }
+        for (int i = 0; i < tfi && ln < 90; i++) line[ln++] = tf[i];
+        const char *mo = " Mo";
+        for (int i = 0; mo[i] && ln < 93; i++) line[ln++] = mo[i];
+        line[ln] = '\0';
+        gfx_text_ui_bold(x + 12, cy, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+        int gx = x + 12, gy = cy + 24, gw = w - 24, gh = by - 12 - gy;
+        if (gh < 60) gh = 60;
+        gfx_fill(gx, gy, gw, gh, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(gx, gy, gw, gh, gfx_rgb(0x99, 0x99, 0x99));
+        for (int k = 1; k < 4; k++) {
+            int ly2 = gy + (gh * k) / 4;
+            gfx_fill(gx + 1, ly2, gw - 2, 1, gfx_rgb(0xE6, 0xE6, 0xE6));
+        }
+        draw_curve(gx + 2, gy + 2, gw - 4, gh - 4, free_hist, gfx_rgb(0x2E, 0x9E, 0x44));
+        draw_curve(gx + 2, gy + 2, gw - 4, gh - 4, cpu_hist, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(gx + 8, gy + 6, "CPU", gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(gx + 48, gy + 6, "Mémoire libre", gfx_rgb(0x2E, 0x9E, 0x44));
+        gfx_text_ui(gx + 8, gy + 20, "0-100 %", gfx_rgb(0x80, 0x80, 0x80));
+    } else {
     gfx_fill(x + 6, cy - 4, w - 12, 20, gfx_rgb(0xE6, 0xE6, 0xE6));
     gfx_text_ui(x + 12, cy, tr("process"), gfx_rgb(0x22, 0x22, 0x22));
     gfx_text_ui(x + 200, cy, tr("cpu"), gfx_rgb(0x22, 0x22, 0x22));
@@ -387,7 +601,6 @@ void taskmgr_draw(int x, int y, int w, int h) {
     gfx_text_ui(x + w - 100, cy, tr("memory_col"), gfx_rgb(0x22, 0x22, 0x22));
 
     int ly = y + 86;
-    int by = y + h - 36;
     int rows = (by - 8 - ly) / 18;
     if (rows < 1) rows = 1;
     int shown = 0;
@@ -422,6 +635,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
     }
     if (tm_count == 0)
         gfx_text_ui(x + 14, ly, tr("none"), gfx_rgb(0x80, 0x80, 0x80));
+    }
 
     gfx_fill(x + 8, by, 96, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
     gfx_frame(x + 8, by, 96, 26, gfx_rgb(0x80, 0x80, 0x80));

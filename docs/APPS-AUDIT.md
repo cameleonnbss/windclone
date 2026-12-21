@@ -137,13 +137,22 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `/tmp/enregistrement.wav` (VFS + disque/FAT via `state_save`) ; à la
   réouverture et après redémarrage, le dernier enregistrement est rechargé et
   réécoutable (testé QEMU avec SB16).
-- **Gestionnaire des tâches** (`WIN_TASKMGR`) : fenêtre réelle listant les
-  processus du noyau (Nom, PID, État, mémoire), barre d'occupation mémoire,
-  sélection d'une ligne au clic, boutons Actualiser et Terminer — Terminer tue
-  réellement le processus sélectionné (`SIGKILL`, la fenêtre du programme
-  enregistre le code -9). La ligne sélectionnée (PID) est mémorisée dans
-  `/taskmgr.ini` et restaurée à la réouverture/au redémarrage si le processus
-  existe encore (testé QEMU). Lancé par la tuile du menu Démarrer.
+- **Gestionnaire des tâches** (`WIN_TASKMGR`) : trois onglets cliquables
+  (`Processus`, `Démarrage`, `Performances` ; touches `t`/`1`/`2`/`3`).
+  **Processus** : liste réelle des processus du noyau (`proc_list` : nom, PID,
+  état, CPU par processus, mémoire), barre d'occupation mémoire, sélection au
+  clic, boutons Actualiser et Terminer — Terminer tue réellement le processus
+  sélectionné (`SIGKILL`, code -9 journalisé). **Démarrage** : entrées réelles
+  de démarrage issues de la table des processus (PID parent 0 ou tâches noyau,
+  nom/PID/état, journal `taskmgr: startup_row …`). **Performances** : CPU total
+  (%) et mémoire libre/occupée/totale mesurés en direct toutes les secondes
+  (`taskmgr: perf sample cpu=…% free=…MB used=…MB total=…MB hist=N`), avec une
+  petite courbe CPU (bleue) et mémoire libre (verte) mise à jour sur 48
+  échantillons ; clic sur Actualiser relance aussi une mesure. La ligne
+  sélectionnée (PID) est mémorisée dans `/taskmgr.ini` et restaurée à la
+  réouverture/au redémarrage si le processus existe encore. Testé QEMU :
+  lignes processus réelles, onglet Démarrage (1 entrée noyau réelle), onglet
+  Performances avec historique qui progresse 10→11→12 et captures.
 - **Boîte Exécuter**, **paramètres rapides** (volume synchronisé avec
   `/settings.ini`), **Installateur**, **Corbeille**, **À propos** : fenêtres
   réelles avec déplacer, réduire, agrandir, fermer.
