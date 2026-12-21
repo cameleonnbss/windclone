@@ -5831,6 +5831,23 @@ static void handle_press(int mx, int my, int W, int H)
         uint64_t now = timer_ticks();
         if (sel_icon == i && (now - last_icon_click) < 80) {
             /* double-click: launch */
+            if (icons[i].win == WIN_STATUS) {
+                /* Ce PC: open Explorer at the root. */
+                explorer_open_at("");
+                wins[WIN_EXPLORER].open = 1;
+                wins[WIN_EXPLORER].min = 0;
+                wins[WIN_EXPLORER].anim_min = 0;
+                wins[WIN_EXPLORER].anim_open = anim_clock();
+                wins[WIN_EXPLORER].paint_slide = ANIM_TRAVEL;
+                raise_window(WIN_EXPLORER);
+                klog("wm: Ce PC opened in explorer\n");
+                serial_write("wm: explorer opened\n");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
             struct window *w = &wins[icons[i].win];
             w->open = 1;
             w->min = 0;
