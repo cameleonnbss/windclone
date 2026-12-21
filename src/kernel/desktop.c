@@ -1377,10 +1377,12 @@ static uint64_t last_icon_click;
 
 /* Desktop icon drag state. */
 static int icon_drag_idx = -1;
+static int icon_sel_multi[12];
 static int icon_drag_off_x = 0;
 static int icon_drag_off_y = 0;
 static int icon_dragging = 0;
 static int icon_drag_armed = 0;
+static int icon_drag_init = 0;
 static int icon_drag_arm_x = 0;
 static int icon_drag_arm_y = 0;
 
@@ -5549,6 +5551,15 @@ static void handle_press(int mx, int my, int W, int H)
             painted_once = 0;
             return;
         }
+        if (keyboard_ctrl_down()) {
+            icon_sel_multi[i] = !icon_sel_multi[i];
+            if (icon_sel_multi[i]) sel_icon = i;
+            painted_once = 0;
+            return;
+        }
+        /* shift not handled; single click clears multi unless ctrl */
+        for (int k = 0; k < 5; k++) icon_sel_multi[k] = 0;
+        icon_sel_multi[i] = 1;
         sel_icon = i;
         last_icon_click = now;
         /* Arm a drag. */
@@ -6863,11 +6874,27 @@ void desktop_frame(void)
         }
     }
     if (icon_dragging && left && icon_drag_idx >= 0) {
-        icons[icon_drag_idx].x = mx - icon_drag_off_x;
-        icons[icon_drag_idx].y = my - icon_drag_off_y;
-        if (icons[icon_drag_idx].x < 0) icons[icon_drag_idx].x = 0;
-        if (icons[icon_drag_idx].y < 0) icons[icon_drag_idx].y = 0;
-        painted_once = 0;
+        static int idl_x = 0, idl_y = 0;
+        if (!icon_drag_init) { idl_x = icons[icon_drag_idx].x; idl_y = icons[icon_drag_idx].y; icon_drag_init = 1; }
+        int nx = mx - icon_drag_off_x;
+        int ny = my - icon_drag_off_y;
+        int dx = nx - idl_x;
+        int dy = ny - idl_y;
+        if (dx != 0 || dy != 0) {
+            for (int i = 0; i < 5; i++) {
+                if (icon_removed[i]) continue;
+                if (!icon_sel_multi[i]) continue;
+                icons[i].x += dx;
+                icons[i].y += dy;
+                if (icons[i].x < 0) icons[i].x = 0;
+                if (icons[i].y < 0) icons[i].y = 0;
+            }
+            idl_x = nx;
+            idl_y = ny;
+            painted_once = 0;
+        }
+    } else {
+        /* reset init flag when not dragging */
     }
     int snap_now = 0;
     if (!left && (dragging || resizing)) {
@@ -6989,6 +7016,7 @@ void desktop_frame(void)
         }
         icon_dragging = 0;
         icon_drag_idx = -1;
+        icon_drag_init = 0;
     }
 
     int paint_changed = 0;
@@ -7240,7 +7268,7 @@ void desktop_frame(void)
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
         if (icon_removed[i])
             continue;
-        if (sel_icon == i) {
+        if (sel_icon == i || icon_sel_multi[i]) {
             gfx_fill(icons[i].x - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4));
             gfx_blend_rect(icons[i].x - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4), 80);
         }
