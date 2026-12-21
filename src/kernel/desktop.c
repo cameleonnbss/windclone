@@ -1495,10 +1495,14 @@ static int desktop_sort_mode = 0;
 int desktop_icon_size = 1; /* 0 small,1 medium,2 large */ /* 0 manual,1 name,2 type,3 date */
 static int sel_icon = -1;
 static int sel_desktop_file = -1;
+static int desktop_file_sel[DESKTOP_FILE_MAX];
 static char desk_clip_path[128];
 static int desk_clip_cut = 0;
 static int desk_clip_valid = 0;
 static int desk_cut_idx = -1;
+static int desk_clip_n = 0;
+static int desk_clip_idx[DESKTOP_FILE_MAX];
+static char desk_clip_names[DESKTOP_FILE_MAX][64];
 static int desktop_file_renaming = 0;
 static int desktop_file_rename_idx = -1;
 static char desktop_file_rename_buf[64];
@@ -1508,6 +1512,8 @@ static uint64_t last_icon_click;
 /* Desktop icon drag state. */
 static int icon_drag_idx = -1;
 static int desktop_file_drag_idx = -1;
+static int rubber_active = 0;
+static int rubber_x0, rubber_y0, rubber_x1, rubber_y1;
 static int desktop_file_drag_armed = 0;
 static int desktop_file_dragging = 0;
 static int desktop_file_drag_arm_x = 0;
@@ -3298,21 +3304,26 @@ static void ctx_act(int row, int W, int H)
             /* Coller */
             if (!desk_clip_valid) return;
             const char *dest = "/Bureau";
-            const char *base = desk_clip_path;
-            const char *p = desk_clip_path;
-            while (*p) { if (*p == '/') base = p + 1; p++; }
-            char dst[256]; int di = 0;
-            for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
-            if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
-            for (int q = 0; base[q] && di < 240; q++) dst[di++] = base[q];
-            dst[di] = '\0';
-            if (desk_clip_cut) {
-                vfs_rename(desk_clip_path, dst);
-                desk_clip_valid = 0;
-                desk_cut_idx = -1;
-            } else {
-                unsigned f; uint64_t b; vfs_copy_path(desk_clip_path, dst, &f, &b);
+            int n = desk_clip_n > 0 ? desk_clip_n : 1;
+            for (int k = 0; k < n; k++) {
+                const char *name = (desk_clip_n > 0) ? desk_clip_names[k] : (desk_clip_path + 8);
+                char src[128]; int si = 0;
+                const char *root = "/Bureau/";
+                for (int q = 0; root[q]; q++) src[si++] = root[q];
+                for (int q = 0; name[q] && si < 120; q++) src[si++] = name[q];
+                src[si] = '\0';
+                char dst[256]; int di = 0;
+                for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
+                if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
+                for (int q = 0; name[q] && di < 240; q++) dst[di++] = name[q];
+                dst[di] = '\0';
+                if (desk_clip_cut) {
+                    vfs_rename(src, dst);
+                } else {
+                    unsigned f; uint64_t b; vfs_copy_path(src, dst, &f, &b);
+                }
             }
+            if (desk_clip_cut) { desk_clip_valid = 0; desk_cut_idx = -1; }
             desktop_scan_bureau();
             serial_write("desk: paste\n");
             painted_once = 0;
@@ -5020,10 +5031,23 @@ void desktop_key(int ev)
         serial_write("wm: shortcut Ctrl+C\n");
         if (focused() == WIN_EXPLORER) explorer_copy();
         else if (sel_desktop_file >= 0 && focused() < 0) {
+            /* build list of selected files (or single) */
+            desk_clip_n = 0;
+            int anysel = 0;
+            for (int i = 0; i < desktop_file_count; i++) if (desktop_file_sel[i]) { desk_clip_idx[desk_clip_n++] = i; anysel = 1; }
+            if (!anysel && sel_desktop_file >= 0) { desk_clip_idx[desk_clip_n++] = sel_desktop_file; }
+            for (int k = 0; k < desk_clip_n; k++) {
+                int i = desk_clip_idx[k];
+                int q = 0;
+                while (desktop_files[i].name[q] && q < 63) { desk_clip_names[k][q] = desktop_files[i].name[q]; q++; }
+                desk_clip_names[k][q] = '\0';
+            }
+            /* store first path for single compat */
+            int first = desk_clip_idx[0];
             int pi = 0;
             const char *root = "/Bureau/";
             for (int q = 0; root[q]; q++) desk_clip_path[pi++] = root[q];
-            for (int q = 0; desktop_files[sel_desktop_file].name[q] && pi < 120; q++) desk_clip_path[pi++] = desktop_files[sel_desktop_file].name[q];
+            for (int q = 0; desktop_files[first].name[q] && pi < 120; q++) desk_clip_path[pi++] = desktop_files[first].name[q];
             desk_clip_path[pi] = '\0';
             desk_clip_cut = 0;
             desk_clip_valid = 1;
@@ -5045,24 +5069,32 @@ void desktop_key(int ev)
         serial_write("wm: shortcut Ctrl+V\n");
         if (focused() == WIN_EXPLORER) explorer_paste();
         else if (desk_clip_valid && focused() < 0) {
-            const char *dest = (focused() == WIN_EXPLORER) ? explorer_current_path() : "/Bureau";
-            /* basename of clip path */
-            const char *base = desk_clip_path;
-            const char *p = desk_clip_path;
-            while (*p) { if (*p == '/') base = p + 1; p++; }
-            char dst[256]; int di = 0;
-            for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
-            if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
-            for (int q = 0; base[q] && di < 240; q++) dst[di++] = base[q];
-            dst[di] = '\0';
+            const char *dest = "/Bureau";
+            int n = desk_clip_n > 0 ? desk_clip_n : 1;
+            for (int k = 0; k < n; k++) {
+                const char *name = (desk_clip_n > 0) ? desk_clip_names[k] : (desk_clip_path + 8);
+                /* src path */
+                char src[128]; int si = 0;
+                const char *root = "/Bureau/";
+                for (int q = 0; root[q]; q++) src[si++] = root[q];
+                for (int q = 0; name[q] && si < 120; q++) src[si++] = name[q];
+                src[si] = '\0';
+                char dst[256]; int di = 0;
+                for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
+                if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
+                for (int q = 0; name[q] && di < 240; q++) dst[di++] = name[q];
+                dst[di] = '\0';
+                if (desk_clip_cut) {
+                    vfs_rename(src, dst);
+                } else {
+                    unsigned f; uint64_t b; vfs_copy_path(src, dst, &f, &b);
+                }
+            }
             if (desk_clip_cut) {
-                vfs_rename(desk_clip_path, dst);
                 desk_clip_valid = 0;
                 desk_cut_idx = -1;
-                desktop_scan_bureau();
-            } else {
-                unsigned f; uint64_t b; vfs_copy_path(desk_clip_path, dst, &f, &b);
             }
+            desktop_scan_bureau();
             serial_write("desk: paste\n");
             painted_once = 0;
         }
@@ -5130,7 +5162,37 @@ void desktop_key(int ev)
     case WC_SYS_DELETE:
         serial_write("wm: shortcut Delete\n");
         if (focused() == WIN_EXPLORER) explorer_delete_selected();
-        else if (sel_desktop_file >= 0) {
+        else if (sel_desktop_file >= 0 || 1) {
+            int anysel = 0;
+            for (int i = 0; i < desktop_file_count; i++) if (desktop_file_sel[i]) anysel = 1;
+            if (anysel) {
+                for (int i = 0; i < desktop_file_count; i++) {
+                    if (!desktop_file_sel[i]) continue;
+                    char path[128]; int pi = 0;
+                    const char *root = "/Bureau/";
+                    for (int q = 0; root[q]; q++) path[pi++] = root[q];
+                    for (int q = 0; desktop_files[i].name[q] && pi < 120; q++) path[pi++] = desktop_files[i].name[q];
+                    path[pi] = '\0';
+                    char trashpath[128]; int ti = 0;
+                    const char *tr = "/Corbeille/";
+                    for (int q = 0; tr[q]; q++) trashpath[ti++] = tr[q];
+                    for (int q = 0; desktop_files[i].name[q] && ti < 120; q++) trashpath[ti++] = desktop_files[i].name[q];
+                    trashpath[ti] = '\0';
+                    vfs_rename(path, trashpath);
+                    char side[160]; int si = 0;
+                    for (int q = 0; trashpath[q]; q++) side[si++] = trashpath[q];
+                    const char *ext = ".orig";
+                    for (int q = 0; ext[q]; q++) side[si++] = ext[q];
+                    side[si] = '\0';
+                    int64_t fd = vfs_open_flags(side, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+                    if (fd >= 0) { vfs_write(fd, path, pi); vfs_close(fd); }
+                }
+                desktop_scan_bureau();
+                for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
+                painted_once = 0;
+                return;
+            }
+            if (sel_desktop_file < 0) { painted_once = 0; return; }
             /* send to trash */
             char path[128]; int pi = 0;
             const char *root = "/Bureau/";
@@ -6411,7 +6473,12 @@ static void handle_press(int mx, int my, int W, int H)
         int fy = desktop_files[i].y;
         if (mx < fx || mx >= fx + ICON_W || my < fy || my >= fy + ICON_H)
             continue;
-        /* single click: select (reuse sel_icon = -2 marker? use a separate) */
+        if (keyboard_ctrl_down()) {
+            desktop_file_sel[i] = !desktop_file_sel[i];
+            painted_once = 0;
+            return;
+        }
+        /* single click: select */
         uint64_t now = timer_ticks();
         static uint64_t last_file_click;
         static int last_file_idx = -1;
@@ -6517,9 +6584,17 @@ static void handle_press(int mx, int my, int W, int H)
         painted_once = 0;
         return;
     }
-    /* click on empty desktop deselects */
+    /* click on empty desktop: start rubber band or deselect */
     if (my < H - TASKBAR_H) {
-        sel_icon = -1;
+        if (!keyboard_ctrl_down()) {
+            sel_icon = -1;
+            sel_desktop_file = -1;
+            for (int k = 0; k < 5; k++) icon_sel_multi[k] = 0;
+            for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
+            rubber_active = 1;
+            rubber_x0 = rubber_x1 = mx;
+            rubber_y0 = rubber_y1 = my;
+        }
         icon_drag_armed = 0;
         icon_drag_idx = -1;
     }
@@ -7834,6 +7909,31 @@ void desktop_frame(void)
     int press = mouse_take_press() || (left && !prev_left);
     int right_press = mouse_take_right_press();
     prev_left = left;
+    if (rubber_active) {
+        int mx = mouse_x(), my = mouse_y();
+        rubber_x1 = mx; rubber_y1 = my;
+        if (!left) {
+            /* finalize selection */
+            int rx0 = rubber_x0 < rubber_x1 ? rubber_x0 : rubber_x1;
+            int ry0 = rubber_y0 < rubber_y1 ? rubber_y0 : rubber_y1;
+            int rx1 = rubber_x0 > rubber_x1 ? rubber_x0 : rubber_x1;
+            int ry1 = rubber_y0 > rubber_y1 ? rubber_y0 : rubber_y1;
+            for (int i = 0; i < 5; i++) {
+                if (icon_removed[i]) continue;
+                if (icons[i].x + ICON_W > rx0 && icons[i].x < rx1 &&
+                    icons[i].y + ICON_H > ry0 && icons[i].y < ry1)
+                    icon_sel_multi[i] = 1;
+            }
+            for (int i = 0; i < desktop_file_count; i++) {
+                int fx = desktop_files[i].x, fy = desktop_files[i].y;
+                if (fx + ICON_W > rx0 && fx < rx1 && fy + ICON_H > ry0 && fy < ry1)
+                    desktop_file_sel[i] = 1;
+            }
+            rubber_active = 0;
+            painted_once = 0;
+        }
+        painted_once = 0;
+    }
 
     /* Release closes whichever gesture was live. A resize logs its final
      * geometry once - and only if the size actually changed, so a stray grab
@@ -8346,6 +8446,9 @@ void desktop_frame(void)
     for (int i = 0; i < desktop_file_count; i++) {
         int fx = desktop_files[i].x;
         int fy = desktop_files[i].y;
+        if (desktop_file_sel[i]) {
+            gfx_blend_rect(fx - 4, fy - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00,0x78,0xD4), 80);
+        }
         int isz = (desktop_icon_size == 0) ? 32 : (desktop_icon_size == 2) ? 56 : 44;
         int ic = desktop_file_icon(desktop_files[i].name, desktop_files[i].is_dir);
         icon_draw(ic, fx + 4, fy, isz);
@@ -8367,6 +8470,14 @@ void desktop_frame(void)
         }
     }
 
+    if (rubber_active) {
+        int rx0 = rubber_x0 < rubber_x1 ? rubber_x0 : rubber_x1;
+        int ry0 = rubber_y0 < rubber_y1 ? rubber_y0 : rubber_y1;
+        int rw = (rubber_x0 > rubber_x1 ? rubber_x0 : rubber_x1) - rx0;
+        int rh = (rubber_y0 > rubber_y1 ? rubber_y0 : rubber_y1) - ry0;
+        gfx_blend_rect(rx0, ry0, rw, rh, gfx_rgb(0x00,0x78,0xD4), 60);
+        gfx_frame(rx0, ry0, rw, rh, gfx_rgb(0x00,0x78,0xD4));
+    }
     /* The snap ghost goes under the dragged window, so it reads as a place the
      * window would fill rather than as a tint on top of it. */
     if (prev_snap_preview) {
