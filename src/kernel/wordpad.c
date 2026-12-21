@@ -373,6 +373,7 @@ void wordpad_open(const char *path)
 }
 
 int wordpad_active(void) { return active; }
+int wordpad_request_close(void) { if (!active) return 0; if (dirty) { dl = 3; return 1; } active = 0; return 0; }
 void wordpad_close(void)
 {
     if (!active) return;
@@ -450,6 +451,12 @@ void wordpad_key(int ch)
     if (esc_state == 1 && (unsigned)(timer_ticks() - (unsigned)esc_tick) > 40) {
         esc_state = 0;
         if (dl) dl = 0;
+    }
+    if (dl == 3) {
+        if (ch == 'y' || ch == 'Y') { if (has_file) save_to(filename, ends_ci(filename, ".rtf")); dl = 0; active = 0; return; }
+        if (ch == 'n' || ch == 'N') { dl = 0; active = 0; return; }
+        if (ch == 27) { dl = 0; return; }
+        return;
     }
     if (dl) {
         if (ch == 27) { dl = 0; return; }
@@ -726,5 +733,14 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_fill(dx + dw - 100, by, 88, 26, gfx_rgb(0xEA, 0xEA, 0xEA));
         gfx_frame(dx + dw - 100, by, 88, 26, gfx_rgb(0x80, 0x80, 0x80));
         gfx_text_ui(dx + dw - 84, by + 5, tr("cancel"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    if (dl == 3) {
+        int dw = 360, dh = 110;
+        int dx = x + (w - dw) / 2, dy = y + (h - dh) / 2;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 80);
+        gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF6, 0xF7, 0xF9));
+        gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
+        gfx_text_ui(dx + 14, dy + 12, "Enregistrer les modifications ?", gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui(dx + 14, dy + 40, "Y: Enregistrer  N: Ne pas  Esc: Annuler", gfx_rgb(0x5C, 0x5C, 0x5C));
     }
 }

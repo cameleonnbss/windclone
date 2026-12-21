@@ -4241,6 +4241,9 @@ static void close_window(int id)
     if (w->kind == WIN_NOTE) {
         if (notewin_request_close()) return;
     }
+    if (w->kind == WIN_WORDPAD) {
+        if (wordpad_request_close()) { painted_once = 0; return; }
+    }
     if (w->kind == WIN_CALC) {
         calcwin_close();
     }
