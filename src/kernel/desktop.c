@@ -1320,32 +1320,80 @@ static void draw_window_icon(int id, int x, int y, int s)
  * arrow is the real emblem ICO from the pack, over the tile's lower-left
  * corner, the position the shell uses. Ordinateur and Corbeille are shell
  * namespaces, not shortcuts, so they carry none. */
-static const struct {
+static struct {
+    int x;
     int y;
     const char *label;
     int win;
     int link;
 } icons[] = {
-    { 28,  "Ordinateur",  WIN_STATUS,   0 },
-    { 108, "Explorateur", WIN_EXPLORER, 1 },
-    { 188, "Paramètres",  WIN_SETTINGS, 1 },
-    { 268, "Navigateur",  WIN_PROGRAM,  1 },
-    { 348, "Corbeille",   WIN_TRASH,    0 },
+    { 28, 28,  "Ordinateur",  WIN_STATUS,   0 },
+    { 28, 108, "Explorateur", WIN_EXPLORER, 1 },
+    { 28, 188, "Paramètres",  WIN_SETTINGS, 1 },
+    { 28, 268, "Navigateur",  WIN_PROGRAM,  1 },
+    { 28, 348, "Corbeille",   WIN_TRASH,    0 },
 };
 static int icon_removed[5];
 static int sel_icon = -1;
-static int last_icon_idx = -1;
 static uint64_t last_icon_click;
 
-static void draw_icon(const char *label, int win, int y, int link)
+/* Desktop icon drag state. */
+static int icon_drag_idx = -1;
+static int icon_drag_off_x = 0;
+static int icon_drag_off_y = 0;
+static int icon_dragging = 0;
+static int icon_drag_armed = 0;
+static int icon_drag_arm_x = 0;
+static int icon_drag_arm_y = 0;
+
+static void draw_icon(int x, const char *label, int win, int y, int link)
 {
-    draw_window_icon(win, ICON_X + 4, y, 44);
+    draw_window_icon(win, x + 4, y, 44);
     if (link)
         gfx_blit_argb(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
-                      ICON_X + 4, y + 44 - 16);
-    int tx = ICON_X + ICON_W / 2 - gfx_text_ui_width(label) / 2;
+                      x + 4, y + 44 - 16);
+    int tx = x + ICON_W / 2 - gfx_text_ui_width(label) / 2;
     gfx_text_ui(tx + 1, y + 51, label, gfx_rgb(0x00, 0x00, 0x00));
     gfx_text_ui(tx, y + 50, label, C_WHITE);
+}
+
+static void desktop_load_layout(void)
+{
+    int fd = vfs_open("/desktop.ini");
+    if (fd < 0) return;
+    char buf[512]; int n = 0;
+    int r;
+    while ((r = vfs_read(fd, buf + n, (int)sizeof buf - 1 - n)) > 0 && n < (int)sizeof buf - 2) n += r;
+    buf[n] = '\0';
+    vfs_close(fd);
+    /* parse lines: label=x,y */
+    char *p = buf;
+    while (*p) {
+        /* read label */
+        char name[32]; int ni = 0;
+        while (*p && *p != '=' && *p != '\n' && ni < 31) name[ni++] = *p++;
+        name[ni] = '\0';
+        if (*p == '=') p++;
+        /* read x */
+        int x = 0;
+        while (*p >= '0' && *p <= '9') { x = x * 10 + (*p - '0'); p++; }
+        if (*p == ',') p++;
+        int y = 0;
+        while (*p >= '0' && *p <= '9') { y = y * 10 + (*p - '0'); p++; }
+        while (*p && *p != '\n') p++;
+        if (*p == '\n') p++;
+        /* apply to matching icon */
+        for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
+            if (icon_removed[i]) continue;
+            /* match label */
+            int match = 1;
+            for (int q = 0; ; q++) {
+                if (name[q] != icons[i].label[q]) { match = 0; break; }
+                if (name[q] == '\0') break;
+            }
+            if (match) { icons[i].x = x; icons[i].y = y; }
+        }
+    }
 }
 
 static void draw_status_content(const struct window *w)
@@ -2372,7 +2420,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP)
-        return 4;
+        return 5;
     return 3;
 }
 
@@ -2402,9 +2450,10 @@ static const char *ctx_label(int row)
 
     switch (row) {
     case 0:  return "Actualiser";
-    case 1:  return "Nouveau dossier";
-    case 2:  return "Affichage";
-    case 3:  return tr("parametres_daffichage");
+    case 1:  return "Aligner les icones";
+    case 2:  return "Nouveau dossier";
+    case 3:  return "Affichage";
+    case 4:  return tr("parametres_daffichage");
     default: return "";
     }
 }
@@ -2460,15 +2509,54 @@ static void ctx_act(int row, int W, int H)
         if (row == 0) {
             painted_once = 0;
             serial_write("wm: desktop refreshed\n");
+            /* Actualiser: reload layout from disk without touching positions. */
+            desktop_load_layout();
+            painted_once = 0;
         } else if (row == 1) {
+            /* Aligner les icones: snap all to 8px grid columns. */
+            int gx = 28;
+            for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
+                if (icon_removed[i]) continue;
+                icons[i].x = gx;
+                icons[i].y = (icons[i].y / 80) * 80;
+                if (icons[i].y < 28) icons[i].y = 28;
+                gx += 88;
+                if (gx > 200) { gx = 28; }
+            }
+            /* persist */
+            int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (fd >= 0) {
+                for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
+                    if (icon_removed[j]) continue;
+                    char buf[64]; int bi = 0;
+                    const char *lab = icons[j].label;
+                    for (int q = 0; lab[q] && bi < 50; q++) buf[bi++] = lab[q];
+                    buf[bi++] = '=';
+                    char tmp[16]; int ti = 0; int v = icons[j].x;
+                    if (v == 0) tmp[ti++] = '0';
+                    else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
+                    while (ti > 0) buf[bi++] = tmp[--ti];
+                    buf[bi++] = ',';
+                    v = icons[j].y; ti = 0;
+                    if (v == 0) tmp[ti++] = '0';
+                    else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
+                    while (ti > 0) buf[bi++] = tmp[--ti];
+                    buf[bi++] = '\n';
+                    vfs_write(fd, buf, bi);
+                }
+                vfs_close(fd);
+            }
+            serial_write("desktop: icons aligned\n");
+            painted_once = 0;
+        } else if (row == 2) {
             /* Nouveau dossier: open explorer and create a folder. */
             for (int w = 0; w < WIN_TOTAL; w++)
                 if (wins[w].kind == WIN_EXPLORER) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
             serial_write("wm: desktop new folder\n");
-        } else if (row == 2) {
+        } else if (row == 3) {
             cycle_wallpaper(W, H);
             serial_write("wm: desktop display cycled\n");
-        } else if (row == 3) {
+        } else if (row == 4) {
             for (int w = 0; w < WIN_TOTAL; w++)
                 if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
             settings_open_page(1);
@@ -2684,7 +2772,7 @@ static void handle_right_press(int mx, int my, int W, int H)
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
         if (icon_removed[i])
             continue;
-        if (mx >= ICON_X && mx < ICON_X + ICON_W &&
+        if (mx >= icons[i].x && mx < icons[i].x + ICON_W &&
             my >= icons[i].y && my < icons[i].y + ICON_H) {
             icon_idx = i;
             break;
@@ -4718,15 +4806,16 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
-    /* Desktop icons: select on single click, launch on double click. */
+    /* Desktop icons: select on single click, launch on double click, drag to move. */
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
         if (icon_removed[i])
             continue;
-        if (mx < ICON_X || mx >= ICON_X + ICON_W ||
+        if (mx < icons[i].x || mx >= icons[i].x + ICON_W ||
             my < icons[i].y || my >= icons[i].y + ICON_H)
             continue;
         uint64_t now = timer_ticks();
         if (sel_icon == i && (now - last_icon_click) < 80) {
+            /* double-click: launch */
             struct window *w = &wins[icons[i].win];
             w->open = 1;
             w->min = 0;
@@ -4741,19 +4830,30 @@ static void handle_press(int mx, int my, int W, int H)
             raise_window(icons[i].win);
             klog("wm: %s opened from icon", icons[i].label);
             klog("wm: window opened from icon");
-            last_icon_idx = -1;
             sel_icon = -1;
-        } else {
-            sel_icon = i;
-            last_icon_idx = i;
-            last_icon_click = now;
+            icon_drag_armed = 0;
+            icon_drag_idx = -1;
+            painted_once = 0;
+            return;
         }
+        sel_icon = i;
+        last_icon_click = now;
+        /* Arm a drag. */
+        icon_drag_armed = 1;
+        icon_drag_idx = i;
+        icon_drag_arm_x = mx;
+        icon_drag_arm_y = my;
+        icon_drag_off_x = mx - icons[i].x;
+        icon_drag_off_y = my - icons[i].y;
         painted_once = 0;
         return;
     }
     /* click on empty desktop deselects */
-    if (my < H - TASKBAR_H)
+    if (my < H - TASKBAR_H) {
         sel_icon = -1;
+        icon_drag_armed = 0;
+        icon_drag_idx = -1;
+    }
     painted_once = 0;
 }
 
@@ -4761,6 +4861,7 @@ static void handle_press(int mx, int my, int W, int H)
 
 static void layout(void)
 {
+    if (!laid_out) desktop_load_layout();
     int W = gfx_width();
     int H = gfx_height();
 
@@ -6029,6 +6130,23 @@ void desktop_frame(void)
             drag_armed = 0;
         }
     }
+    /* Desktop icon drag promotion. */
+    if (icon_drag_armed) {
+        if (!left) {
+            icon_drag_armed = 0;
+            icon_drag_idx = -1;
+        } else if (mx != icon_drag_arm_x || my != icon_drag_arm_y) {
+            icon_dragging = 1;
+            icon_drag_armed = 0;
+        }
+    }
+    if (icon_dragging && left && icon_drag_idx >= 0) {
+        icons[icon_drag_idx].x = mx - icon_drag_off_x;
+        icons[icon_drag_idx].y = my - icon_drag_off_y;
+        if (icons[icon_drag_idx].x < 0) icons[icon_drag_idx].x = 0;
+        if (icons[icon_drag_idx].y < 0) icons[icon_drag_idx].y = 0;
+        painted_once = 0;
+    }
     int snap_now = 0;
     if (!left && (dragging || resizing)) {
         if (resizing && resize_changed)
@@ -6069,6 +6187,49 @@ void desktop_frame(void)
         resizing = 0;
         resize_mask = 0;
         resize_changed = 0;
+    }
+    /* Desktop icon drag release: snap to 8px grid, save layout, log. */
+    if (icon_dragging && !left && icon_drag_idx >= 0) {
+        int i = icon_drag_idx;
+        icons[i].x = (icons[i].x / 8) * 8;
+        icons[i].y = (icons[i].y / 8) * 8;
+        if (icons[i].x < 0) icons[i].x = 0;
+        if (icons[i].y < 0) icons[i].y = 0;
+        serial_write("wm: desktop icon moved x=");
+        serial_write_dec((uint64_t)icons[i].x);
+        serial_write(" y=");
+        serial_write_dec((uint64_t)icons[i].y);
+        serial_write("\n");
+        /* persist */
+        /* write all positions to /desktop.ini */
+        int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd >= 0) {
+            for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
+                if (icon_removed[j]) continue;
+                char buf[64]; int bi = 0;
+                const char *lab = icons[j].label;
+                /* name=x,y */
+                for (int q = 0; lab[q] && bi < 50; q++) buf[bi++] = lab[q];
+                buf[bi++] = '=';
+                /* x */
+                char tmp[16]; int ti = 0; int v = icons[j].x;
+                if (v == 0) tmp[ti++] = '0';
+                else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
+                while (ti > 0) buf[bi++] = tmp[--ti];
+                buf[bi++] = ',';
+                v = icons[j].y;
+                ti = 0;
+                if (v == 0) tmp[ti++] = '0';
+                else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
+                while (ti > 0) buf[bi++] = tmp[--ti];
+                buf[bi++] = '\n';
+                vfs_write(fd, buf, bi);
+            }
+            vfs_close(fd);
+            serial_write("desktop: layout saved\n");
+        }
+        icon_dragging = 0;
+        icon_drag_idx = -1;
     }
 
     int paint_changed = 0;
@@ -6320,10 +6481,10 @@ void desktop_frame(void)
         if (icon_removed[i])
             continue;
         if (sel_icon == i) {
-            gfx_fill(ICON_X - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4));
-            gfx_blend_rect(ICON_X - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4), 80);
+            gfx_fill(icons[i].x - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4));
+            gfx_blend_rect(icons[i].x - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4), 80);
         }
-        draw_icon(icons[i].label, icons[i].win, icons[i].y, icons[i].link);
+        draw_icon(icons[i].x, icons[i].label, icons[i].win, icons[i].y, icons[i].link);
     }
 
     /* The snap ghost goes under the dragged window, so it reads as a place the
