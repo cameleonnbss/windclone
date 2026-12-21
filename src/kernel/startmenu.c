@@ -635,7 +635,8 @@ int startmenu_click(int mx, int my, int W, int H)
 {
     if (ctx_open) {
         int show_pin = (ctx_action == SM_ACT_PROGRAM);
-        int ch = (show_pin ? 92 : 68) + (ctx_tb ? 24 : 0);
+        int is_extra = show_pin && extra_pin_index(ctx_payload) >= 0;
+        int ch = (show_pin ? 92 : 68) + (ctx_tb ? 24 : 0) + (is_extra ? 48 : 0);
         if (mx >= ctx_x && mx < ctx_x + 230 && my >= ctx_y && my < ctx_y + ch) {
             int item = (my - ctx_y - 4) / 24;
             if (item == 0) {
@@ -681,8 +682,50 @@ int startmenu_click(int mx, int my, int W, int H)
                 ctx_open = 0;
                 return SM_ACT_CONSUMED;
             }
+            /* move items for extra pins */
+            /* compute move up/down indices */
+            int move_up = -1, move_down = -1;
+            if (is_extra) {
+                int idx = extra_pin_index(ctx_payload);
+                if (idx > 0) move_up = (ctx_tb ? 3 : 2);
+                if (idx >= 0 && idx < extra_pin_n - 1) move_down = move_up + (move_up >= 0 ? 1 : 0) + (move_up < 0 ? 0 : 0);
+            }
+            /* simpler: sequential */
+            move_up = -1; move_down = -1;
+            if (is_extra) {
+                int idx = extra_pin_index(ctx_payload);
+                int base = show_pin ? (ctx_tb ? 3 : 2) : 2;
+                if (idx > 0) move_up = base;
+                if (idx < extra_pin_n - 1) move_down = (move_up >= 0) ? base + 1 : base;
+            }
+            if (move_up >= 0 && item == move_up) {
+                int idx = extra_pin_index(ctx_payload);
+                if (idx > 0) {
+                    char tmp[MENU_NAME_MAX];
+                    for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx-1][c];
+                    for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx-1][c] = extra_pins[idx][c];
+                    for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
+                    extra_pins_save();
+                    serial_write("start: pinned reordered\n");
+                }
+                ctx_open = 0;
+                return SM_ACT_CONSUMED;
+            }
+            if (move_down >= 0 && item == move_down) {
+                int idx = extra_pin_index(ctx_payload);
+                if (idx >= 0 && idx < extra_pin_n - 1) {
+                    char tmp[MENU_NAME_MAX];
+                    for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx+1][c];
+                    for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx+1][c] = extra_pins[idx][c];
+                    for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
+                    extra_pins_save();
+                    serial_write("start: pinned reordered\n");
+                }
+                ctx_open = 0;
+                return SM_ACT_CONSUMED;
+            }
             /* location item (last) */
-            int loc_item = show_pin ? (ctx_tb ? 3 : 2) : (ctx_tb ? 2 : 1);
+            int loc_item = show_pin ? (ctx_tb ? (is_extra ? 5 : 3) : (is_extra ? 4 : 2)) : (ctx_tb ? 2 : 1);
             if (item == loc_item) {
                 ctx_open = 0;
                 choose(SM_ACT_EXPLORER, "bin");
@@ -1089,7 +1132,8 @@ void startmenu_draw(int W, int H, int slide)
     /* Right-click context menu. */
     if (ctx_open) {
         int show_pin = (ctx_action == SM_ACT_PROGRAM);
-        int ch = (show_pin ? 92 : 68) + (ctx_tb ? 24 : 0);
+        int is_extra = show_pin && extra_pin_index(ctx_payload) >= 0;
+        int ch = (show_pin ? 92 : 68) + (ctx_tb ? 24 : 0) + (is_extra ? 48 : 0);
         int cx = ctx_x, cy = ctx_y;
         gfx_blur_rect(cx, cy, 230, ch);
         gfx_round_rect(cx, cy, 230, ch, 6, C_BORDER_M);
@@ -1102,6 +1146,12 @@ void startmenu_draw(int W, int H, int slide)
         }
         if (ctx_tb) {
             gfx_text_ui(cx + 12, y + 6, ctx_tb_pinned ? "Detacher de la barre" : "Epingler a la barre", C_INK_M);
+            y += 24;
+        }
+        if (is_extra) {
+            gfx_text_ui(cx + 12, y + 6, "Monter", C_INK_M);
+            y += 24;
+            gfx_text_ui(cx + 12, y + 6, "Descendre", C_INK_M);
             y += 24;
         }
         gfx_fill(cx + 8, y + 2, 214, 1, C_BORDER_M);
