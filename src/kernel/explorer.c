@@ -994,6 +994,8 @@ static int ex_path_restore(void)
     return 1;
 }
 
+static void ex_restore_one(const char *trashpath);
+
 static void ex_enter(int row)
 {
     if (row < 0 || row >= ex_count)
@@ -1024,6 +1026,11 @@ static void ex_enter(int row)
         serial_write("wm: explorer rows ");
         serial_write_dec((uint64_t)ex_count);
         serial_write("\n");
+        return;
+    }
+    if (strcmp(ex_path, tr("recycle_bin")) == 0) {
+        ex_restore_one(r->full);
+        ex_scan();
         return;
     }
     ex_open_file(r->full);
@@ -1562,7 +1569,47 @@ static void ex_restore_one(const char *trashpath)
         else ex_copy(cur, (int)sizeof cur, comp);
         if (vfs_isdir(cur) != 1) vfs_mkdir(cur);
     }
-    int64_t r = vfs_rename(trashpath, orig);
+    char dest[128];
+    ex_copy(dest, (int)sizeof dest, orig);
+    int64_t r = vfs_rename(trashpath, dest);
+    if (r == WC_EEXIST) {
+        /* find slash and dot */
+        int slash = -1, dot = -1;
+        for (int i = 0; dest[i]; i++) {
+            if (dest[i] == '/') slash = i;
+            if (dest[i] == '.') dot = i;
+        }
+        if (dot < slash) dot = -1;
+        char dirpart[128]; char base[64]; char ext[16];
+        if (slash >= 0) { ex_copy(dirpart, (int)sizeof dirpart, dest); dirpart[slash+1] = '\0'; }
+        else { dirpart[0] = '\0'; }
+        int bi = 0; int start = slash + 1; int end = (dot > slash) ? dot : (int)ex_len(dest);
+        for (int i = start; i < end && bi < 63; i++) base[bi++] = dest[i];
+        base[bi] = '\0';
+        ext[0] = '\0';
+        if (dot > slash) {
+            int ei = 0;
+            for (int i = dot; dest[i] && ei < 15; i++) ext[ei++] = dest[i];
+            ext[ei] = '\0';
+        }
+        for (int n = 2; n <= 99; n++) {
+            char cand[128]; int ci = 0;
+            for (int q = 0; dirpart[q]; q++) cand[ci++] = dirpart[q];
+            for (int q = 0; base[q]; q++) cand[ci++] = base[q];
+            cand[ci++] = ' '; cand[ci++] = '(';
+            char num[8]; int ni = 0, t = n; char tmp[8]; int ti = 0;
+            while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; }
+            while (ti > 0) num[ni++] = tmp[--ti];
+            num[ni] = '\0';
+            for (int q = 0; num[q]; q++) cand[ci++] = num[q];
+            cand[ci++] = ')';
+            for (int q = 0; ext[q]; q++) cand[ci++] = ext[q];
+            cand[ci] = '\0';
+            r = vfs_rename(trashpath, cand);
+            if (r >= 0) { ex_copy(dest, (int)sizeof dest, cand); break; }
+            if (r != WC_EEXIST) break;
+        }
+    }
     if (r < 0) {
         ex_status_set(r == WC_EEXIST ? tr("un_fichier_existe_deja_a_la_destination") :
                       "Restauration impossible");
@@ -1573,24 +1620,36 @@ static void ex_restore_one(const char *trashpath)
     serial_write("wm: explorer restore ");
     serial_write(trashpath);
     serial_write(" -> ");
-    serial_write(orig);
+    serial_write(dest);
     serial_write("\n");
-    if (strncmp(orig, "/Bureau", 7) == 0) serial_write("desk: file restored\n");
+    if (strncmp(dest, "/Bureau", 7) == 0) serial_write("desk: file restored\n");
     serial_write("trash: restored ");
-    serial_write(ex_base(trashpath));
+    serial_write(dest);
     serial_write("\n");
     ex_status_set(tr("restaure"));
 }
 
 static void ex_restore_selected(void)
 {
-    if (ex_sel < 0) {
+    /* collect selected indices */
+    int any = 0;
+    for (int i = 0; i < ex_count; i++) if (ex_selected[i]) any = 1;
+    if (!any) {
+        if (ex_sel >= 0) { ex_selected[ex_sel] = 1; any = 1; }
+    }
+    if (!any) {
         ex_status_set(tr("selectionnez_un_element"));
         return;
     }
-    char path[128];
-    ex_copy(path, (int)sizeof path, ex_rows[ex_sel].full);
-    ex_restore_one(path);
+    /* restore in reverse order to keep indices valid */
+    for (int i = ex_count - 1; i >= 0; i--) {
+        if (ex_selected[i]) {
+            char path[128];
+            ex_copy(path, (int)sizeof path, ex_rows[i].full);
+            ex_restore_one(path);
+        }
+    }
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
     ex_sel = -1;
     ex_scan();
 }
