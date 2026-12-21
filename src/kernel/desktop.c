@@ -3697,6 +3697,9 @@ static void ctx_act(int row, int W, int H)
         w->anim_min = anim_clock();
         w->paint_close = 0;
         klog("wm: window minimised");
+        serial_write("wm: min start tick ");
+        serial_write_dec(w->anim_min);
+        serial_write("\n");
     } else if (row == 3) {
         if (w->max) {
             set_maximised(w, 0, W, H);
@@ -6245,6 +6248,9 @@ static void handle_press(int mx, int my, int W, int H)
                 wins[tb_ctx_id].min = 1;
                 wins[tb_ctx_id].anim_min = anim_clock();
                 serial_write("wm: task button minimize\n");
+                serial_write("wm: min start tick ");
+                serial_write_dec(wins[tb_ctx_id].anim_min);
+                serial_write("\n");
             } else if (item == 2) {
                 close_window(tb_ctx_id);
                 serial_write("wm: task button close\n");
@@ -6715,6 +6721,9 @@ static void handle_press(int mx, int my, int W, int H)
             wins[id].anim_min = anim_clock();
             wins[id].paint_close = 0;
             klog("wm: window minimised");
+            serial_write("wm: min start tick ");
+            serial_write_dec(wins[id].anim_min);
+            serial_write("\n");
         } else {
             raise_window(id);
             klog("wm: taskbar raised");
@@ -6784,6 +6793,9 @@ static void handle_press(int mx, int my, int W, int H)
             w->anim_min = anim_clock();
             w->paint_close = 0;
             klog("wm: window minimised");
+            serial_write("wm: min start tick ");
+            serial_write_dec(w->anim_min);
+            serial_write("\n");
             return;
         case BTN_MAX:
             set_maximised(w, !w->max, W, H);

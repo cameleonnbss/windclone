@@ -2396,6 +2396,36 @@ def scenario_actions(sc, mon, W, H):
         mon.click(161, 160)
         wait_serial(r"wm: explorer address tmp")
 
+    elif sc == "exselect":
+        # Ctrl+clic, Maj+clic, Ctrl+A on real rows, plus the address bar:
+        # a valid path, an unknown one, and the back button.
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.click(400, 215)                            # row 0: commandes.txt
+        wait_serial(r"wm: explorer select commandes.txt")
+        mon.key("ctrl-a")
+        wait_serial(r"wm: explorer select all")
+        mon.click(400, 215)                            # reset to single
+        wait_serial(r"wm: explorer select commandes.txt")
+        mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "ctrl"}}}])
+        mon.click(400, 241)                            # Ctrl+click row 1
+        mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "ctrl"}}}])
+        wait_serial(r"wm: explorer select demo.pdf")
+        mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "shift"}}}])
+        mon.click(400, 267)                            # Shift+click row 2
+        mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "shift"}}}])
+        wait_serial(r"wm: explorer select donnees.csv")
+        mon.click(400, 160)                            # address bar: valid path
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp")
+        mon.click(400, 160)                            # address bar: unknown path
+        mon.type_text("C:/nope")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address refused nope")
+        mon.click(125, 160)                            # back
+        wait_serial(r"wm: explorer address docs")
+
     elif sc == "navdetails":
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
@@ -8488,6 +8518,12 @@ MARKERS = {
     "navback":   ["wm: explorer opened", "wm: explorer address docs",
                    "wm: explorer address tmp", "wm: explorer address docs",
                    "wm: explorer address tmp"],
+    "exselect":  ["wm: explorer opened", "wm: explorer select all",
+                   "wm: explorer select commandes.txt",
+                   "wm: explorer select demo.pdf",
+                   "wm: explorer select donnees.csv",
+                   "wm: explorer address tmp",
+                   "wm: explorer address refused nope"],
     "navdetails":["wm: explorer opened", "wm: explorer sort name desc",
                    "wm: explorer sort name asc"],
     "ctxcopy":   ["wm: explorer opened", "wm: explorer context menu",
