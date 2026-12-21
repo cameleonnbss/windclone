@@ -920,9 +920,10 @@ static void ex_open_file(const char *full)
         serial_write(full);
         serial_write("\n");
         return;
-    } else if (ex_ends_with(full, ".wav") || ex_ends_with(full, ".avi") ||
-               ex_ends_with(full, ".mp4") || ex_ends_with(full, ".mkv") ||
-               ex_ends_with(full, ".mov") || ex_ends_with(full, ".mpg")) {
+    } else if (ex_ends_with(full, ".wav") || ex_ends_with(full, ".mp3") ||
+               ex_ends_with(full, ".avi") || ex_ends_with(full, ".mp4") ||
+               ex_ends_with(full, ".mkv") || ex_ends_with(full, ".mov") ||
+               ex_ends_with(full, ".mpg") || ex_ends_with(full, ".ogg")) {
         desktop_open_media(full);
         ex_status_set("Lecteur multimedia ouvert");
         serial_write("wm: explorer media ");

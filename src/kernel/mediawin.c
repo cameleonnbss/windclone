@@ -566,6 +566,32 @@ void mediawin_open(const char *path)
             while (*ip) { if (*ip == '/') ib = ip + 1; ip++; }
             if (strcmp(ib, base) == 0) { found = i; break; }
         }
+        if (found < 0 && count < M_MAX) {
+            /* Add the file directly so any folder works, not only Musique/Videos. */
+            struct wc_dirent de;
+            int64_t fd = vfs_open(path);
+            uint32_t sz = 0;
+            if (fd >= 0) { vfs_close((int)fd); }
+            /* size via dirent scan */
+            for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+                if (strcmp(de.name, path) == 0 || strcmp(de.name, base) == 0) { sz = (uint32_t)de.size; break; }
+            }
+            struct m_item *it = &items[count];
+            memset(it, 0, sizeof *it);
+            mcopy(it->name, M_NAME, base);
+            mcopy(it->path, M_PATH, path);
+            it->size = sz;
+            if (ends_ci(base, ".wav")) {
+                it->kind = 0;
+                wav_meta(path, sz, it, 0, 0);
+            } else if (ends_ci(base, ".mp3") || ends_ci(base, ".ogg") || ends_ci(base, ".flac")) {
+                it->kind = 1;
+            } else {
+                it->kind = 2;
+            }
+            found = count;
+            count++;
+        }
         if (found >= 0) { select_item(found); play_item(found); }
         else if (count > 0) select_item(0);
     } else if (count > 0) select_item(0);
