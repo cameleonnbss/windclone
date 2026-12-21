@@ -16,16 +16,18 @@
 #include "keyboard.h"
 #include "timer.h"
 
-#define WP_MAX 8192
-#define WP_LINES 1024
+#define WP_MAX 65536
+#define WP_LINES 65536
 
 static int active;
 static char buf[WP_MAX];
 static int len;
 static uint8_t wp_fmt[WP_MAX];
 static uint8_t wp_size[WP_MAX];
+static uint8_t wp_align[WP_MAX];
 static uint8_t cur_fmt = 0;
 static uint8_t cur_size = 1;
+static uint8_t cur_align = 0;
 static int caret;
 static int sel_anchor = -1;
 static int wrap = 1;
@@ -124,6 +126,7 @@ static int delete_sel(void)
     if (!has_sel()) return 0;
     int s = sel_lo(), e = sel_hi(), n = e - s;
     for (int i = e; i <= len; i++) buf[i - n] = buf[i];
+    for (int i = e; i <= len; i++) { wp_fmt[i - n] = wp_fmt[i]; wp_size[i - n] = wp_size[i]; wp_align[i - n] = wp_align[i]; }
     len -= n; caret = s; sel_anchor = -1; dirty = 1;
     return n;
 }
@@ -132,8 +135,8 @@ static void insert_ch(char c)
 {
     if (has_sel()) delete_sel();
     if (len + 1 >= WP_MAX) return;
-    for (int i = len; i > caret; i--) { buf[i] = buf[i - 1]; wp_fmt[i] = wp_fmt[i-1]; wp_size[i] = wp_size[i-1]; }
-    buf[caret] = c; wp_fmt[caret] = cur_fmt; wp_size[caret] = cur_size; caret++; len++; buf[len] = '\0'; dirty = 1;
+    for (int i = len; i > caret; i--) { buf[i] = buf[i - 1]; wp_fmt[i] = wp_fmt[i-1]; wp_size[i] = wp_size[i-1]; wp_align[i] = wp_align[i-1]; }
+    buf[caret] = c; wp_fmt[caret] = cur_fmt; wp_size[caret] = cur_size; wp_align[caret] = cur_align; caret++; len++; buf[len] = '\0'; dirty = 1;
 }
 
 static int vs_line_of_caret(void)
@@ -194,17 +197,28 @@ static int build_rtf(char *out, int cap)
     static const char hdr[] = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\fs24 ";
     int o = 0;
     for (int i = 0; hdr[i] && o < cap - 8; i++) out[o++] = hdr[i];
-    uint8_t curf = 0, curs = 1;
+    uint8_t curf = 0, curs = 1, cura = 0;
+    int para_start = 1;
     for (int i = 0; i < len && o < cap - 8; i++) {
+        /* emit alignment at the start of each paragraph */
+        if (para_start && buf[i] != '\n') {
+            if (wp_align[i] != cura) {
+                cura = wp_align[i];
+                if (cura == 1) { out[o++]='\\'; out[o++]='q'; out[o++]='c'; out[o++]=' '; }
+                else if (cura == 2) { out[o++]='\\'; out[o++]='q'; out[o++]='r'; out[o++]=' '; }
+                else { out[o++]='\\'; out[o++]='q'; out[o++]='l'; out[o++]=' '; }
+            }
+            para_start = 0;
+        }
         /* emit format changes */
         if (wp_fmt[i] != curf) {
             curf = wp_fmt[i];
-            if (curf & 1) { out[o++]='\\'; out[o++]='b'; }
-            else { out[o++]='\\'; out[o++]='b'; out[o++]='0'; }
-            if (curf & 2) { out[o++]='\\'; out[o++]='i'; }
-            else { out[o++]='\\'; out[o++]='i'; out[o++]='0'; }
-            if (curf & 4) { out[o++]='\\'; out[o++]='u'; out[o++]='l'; }
-            else { out[o++]='\\'; out[o++]='u'; out[o++]='l'; out[o++]='0'; }
+            if (curf & 1) { out[o++]='\\'; out[o++]='b'; out[o++]=' '; }
+            else { out[o++]='\\'; out[o++]='b'; out[o++]='0'; out[o++]=' '; }
+            if (curf & 2) { out[o++]='\\'; out[o++]='i'; out[o++]=' '; }
+            else { out[o++]='\\'; out[o++]='i'; out[o++]='0'; out[o++]=' '; }
+            if (curf & 4) { out[o++]='\\'; out[o++]='u'; out[o++]='l'; out[o++]=' '; }
+            else { out[o++]='\\'; out[o++]='u'; out[o++]='l'; out[o++]='0'; out[o++]=' '; }
         }
         if (wp_size[i] != curs) {
             curs = wp_size[i];
@@ -220,6 +234,7 @@ static int build_rtf(char *out, int cap)
         if (c == '\n') {
             out[o++] = '\\'; out[o++] = 'p'; out[o++] = 'a'; out[o++] = 'r';
             out[o++] = '\n';
+            para_start = 1;
         } else if (c == '\\' || c == '{' || c == '}') {
             out[o++] = '\\'; out[o++] = c;
         } else if (c == '\r') {
@@ -273,10 +288,11 @@ static void save_to(const char *path, int rtf)
 /* Decode the simple RTF subset we write: groups, \par, escaped punctuation. */
 static int load_rtf(const char *data, int n)
 {
-    int o = 0, i = 0, skip = 0;
+    uint8_t cfmt = 0, csize = 1, calign = 0;
+    int o = 0, i = 0;
     while (i < n && o < WP_MAX - 1) {
-        char c = data[i];
-        if (c == '{') {
+        char ch = data[i];
+        if (ch == '{') {
             i++;
             /* Skip the font table group completely. */
             if (i + 8 < n && data[i] == '\\' && data[i + 1] == 'f' &&
@@ -290,39 +306,66 @@ static int load_rtf(const char *data, int n)
             }
             continue;
         }
-        if (c == '}') { i++; continue; }
-        if (c == '\\') {
+        if (ch == '}') { i++; continue; }
+        if (ch == '\\') {
             i++;
             if (i >= n) break;
             char nx = data[i];
             if (nx == '\\' || nx == '{' || nx == '}') {
-                buf[o++] = nx; i++;
+                buf[o] = nx; wp_fmt[o] = cfmt; wp_size[o] = csize; wp_align[o] = calign; o++;
+                i++;
             } else if (nx == '\n' || nx == '\r') {
-                buf[o++] = '\n'; i++;
+                buf[o] = '\n'; wp_fmt[o] = cfmt; wp_size[o] = csize; wp_align[o] = calign; o++;
+                i++;
             } else if ((nx >= 'a' && nx <= 'z') || (nx >= 'A' && nx <= 'Z')) {
                 char word[24]; int wl = 0;
                 while (i < n && ((data[i] >= 'a' && data[i] <= 'z') ||
                                  (data[i] >= 'A' && data[i] <= 'Z')) && wl < 23)
                     word[wl++] = data[i++];
                 word[wl] = '\0';
-                while (i < n && data[i] >= '0' && data[i] <= '9') i++;
+                /* parse optional numeric argument */
+                int val = 0, has = 0;
+                while (i < n && data[i] >= '0' && data[i] <= '9') { has = 1; val = val * 10 + (data[i] - '0'); i++; }
                 if (i < n && data[i] == ' ') i++;
                 if (strcmp(word, "par") == 0 || strcmp(word, "line") == 0) {
-                    if (o < WP_MAX - 1) buf[o++] = '\n';
+                    if (o < WP_MAX - 1) { buf[o] = '\n'; wp_fmt[o] = cfmt; wp_size[o] = csize; wp_align[o] = calign; o++; }
                 } else if (strcmp(word, "tab") == 0) {
-                    if (o < WP_MAX - 1) buf[o++] = '\t';
+                    if (o < WP_MAX - 1) { buf[o] = '\t'; wp_fmt[o] = cfmt; wp_size[o] = csize; wp_align[o] = calign; o++; }
+                } else if (strcmp(word, "b") == 0) {
+                    if (has && val == 0) cfmt &= ~1; else cfmt |= 1;
+                } else if (strcmp(word, "b0") == 0) {
+                    cfmt &= ~1;
+                } else if (strcmp(word, "i") == 0) {
+                    if (has && val == 0) cfmt &= ~2; else cfmt |= 2;
+                } else if (strcmp(word, "i0") == 0) {
+                    cfmt &= ~2;
+                } else if (strcmp(word, "ul") == 0) {
+                    if (has && val == 0) cfmt &= ~4; else cfmt |= 4;
+                } else if (strcmp(word, "ul0") == 0) {
+                    cfmt &= ~4;
+                } else if (strcmp(word, "fs") == 0 && has) {
+                    if (val <= 16) csize = 0;
+                    else if (val >= 32) csize = 2;
+                    else csize = 1;
+                } else if (strcmp(word, "ql") == 0) {
+                    calign = 0;
+                } else if (strcmp(word, "qc") == 0) {
+                    calign = 1;
+                } else if (strcmp(word, "qr") == 0) {
+                    calign = 2;
+                } else if (strcmp(word, "qj") == 0) {
+                    calign = 0;
                 }
             } else {
                 i++;
             }
             continue;
         }
-        if (c == '\r') { i++; continue; }
-        if (c == '\n') { i++; continue; }
-        buf[o++] = c;
+        if (ch == '\r') { i++; continue; }
+        if (ch == '\n') { i++; continue; }
+        buf[o] = ch; wp_fmt[o] = cfmt; wp_size[o] = csize; wp_align[o] = calign; o++;
         i++;
     }
-    (void)skip;
     buf[o] = '\0';
     return o;
 }
@@ -383,6 +426,7 @@ void wordpad_open(const char *path)
 {
     active = 1;
     len = 0; caret = 0; sel_anchor = -1; wrap = 1; dirty = 0; has_file = 0;
+    cur_fmt = 0; cur_size = 1; cur_align = 0;
     filename[0] = '\0';
     wc_clip_len = 0;
     scroll = 0;
@@ -453,7 +497,8 @@ static void paste_clip(void)
     if (len + n >= WP_MAX) n = WP_MAX - 1 - len;
     if (n <= 0) return;
     for (int i = len; i >= caret; i--) buf[i + n] = buf[i];
-    for (int i = 0; i < n; i++) buf[caret + i] = wc_clip[i];
+    for (int i = len; i >= caret; i--) { wp_fmt[i + n] = wp_fmt[i]; wp_size[i + n] = wp_size[i]; wp_align[i + n] = wp_align[i]; }
+    for (int i = 0; i < n; i++) { buf[caret + i] = wc_clip[i]; wp_fmt[caret + i] = cur_fmt; wp_size[caret + i] = cur_size; wp_align[caret + i] = cur_align; }
     len += n; caret += n; buf[len] = '\0'; dirty = 1;
     slog("pasted", n);
 }
@@ -520,6 +565,7 @@ void wordpad_key(int ch)
         else if (ch == '~') {
             if (caret < len) {
                 for (int i = caret; i < len; i++) buf[i] = buf[i + 1];
+                for (int i = caret; i < len; i++) { wp_fmt[i] = wp_fmt[i+1]; wp_size[i] = wp_size[i+1]; wp_align[i] = wp_align[i+1]; }
                 len--; dirty = 1;
             }
         }
@@ -558,10 +604,12 @@ void wordpad_key(int ch)
             if (caret > 0) {
                 caret--;
                 for (int i = caret; i < len; i++) buf[i] = buf[i + 1];
+                for (int i = caret; i < len; i++) { wp_fmt[i] = wp_fmt[i+1]; wp_size[i] = wp_size[i+1]; wp_align[i] = wp_align[i+1]; }
                 len--; dirty = 1;
             }
         } else if (caret < len) {
             for (int i = caret; i < len; i++) buf[i] = buf[i + 1];
+            for (int i = caret; i < len; i++) { wp_fmt[i] = wp_fmt[i+1]; wp_size[i] = wp_size[i+1]; wp_align[i] = wp_align[i+1]; }
             len--; dirty = 1;
         }
         rebuild(); slog("caret", caret);
@@ -595,6 +643,7 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
         int bx = wx + 10;
         if (mx >= bx && mx < bx + 78) {
             len = 0; caret = 0; sel_anchor = -1; dirty = 0; has_file = 0;
+            cur_fmt = 0; cur_size = 1; cur_align = 0;
             filename[0] = '\0'; buf[0] = '\0'; scroll = 0;
             rebuild();
             serial_write("wordpad: new\n");
@@ -666,6 +715,24 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
                 serial_write("wordpad: size change\n");
                 return;
             }
+        } else if (rel >= 220 && rel < 310) {
+            int idx = (rel - 220) / 30;
+            if (idx >= 0 && idx < 3) {
+                cur_align = idx;
+                if (has_sel()) {
+                    int lo = sel_lo(), hi = sel_hi();
+                    for (int i = lo; i < hi; i++) wp_align[i] = cur_align;
+                } else {
+                    /* apply to the current paragraph */
+                    int start = caret, end = caret;
+                    while (start > 0 && buf[start - 1] != '\n') start--;
+                    while (end < len && buf[end] != '\n') end++;
+                    for (int i = start; i < end; i++) wp_align[i] = cur_align;
+                }
+                dirty = 1;
+                serial_write("wordpad: align change\n");
+                return;
+            }
         }
     }
     /* Click in text area moves the caret to the nearest visual line. */
@@ -732,6 +799,15 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_frame(fx + 120 + i*30, y+8, 26, 30, gfx_rgb(0x80,0x80,0x80));
         gfx_text_ui(fx + 120 + i*30 + 8, y+15, sizes[i], fg);
     }
+    /* align selector */
+    const char *aligns[3] = { "G", "C", "D" };
+    for (int i = 0; i < 3; i++) {
+        uint32_t bg = (cur_align == i) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
+        uint32_t fg = (cur_align == i) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
+        gfx_fill(fx + 220 + i*30, y+8, 26, 30, bg);
+        gfx_frame(fx + 220 + i*30, y+8, 26, 30, gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(fx + 220 + i*30 + 8, y+15, aligns[i], fg);
+    }
 
     int ax = x + 10, ay = y + 52, aw = w - 20, ah = h - 52 - 30;
     if (aw < 1) aw = 1;
@@ -755,14 +831,20 @@ void wordpad_draw(int x, int y, int w, int h)
             int n = l < 511 ? l : 511;
             for (int i = 0; i < n; i++) tmp[i] = (buf[s + i] == '\t') ? ' ' : buf[s + i];
             tmp[n] = '\0';
+            int align = (s < len) ? wp_align[s] : 0;
+            int tw = prefix_w(tmp, n);
+            int tx = ax + 8;
+            if (align == 1 && tw < aw - 16) tx = ax + (aw - tw) / 2;
+            else if (align == 2 && tw < aw - 16) tx = ax + aw - tw - 8;
+            if (tx < ax + 8) tx = ax + 8;
             if (slo >= 0 && shi > slo && s < shi && s + l > slo) {
                 int hs = slo > s ? slo - s : 0;
                 int he = shi < s + l ? shi - s : l;
-                int x0 = ax + 8 + prefix_w(tmp, hs);
-                int x1 = ax + 8 + prefix_w(tmp, he);
+                int x0 = tx + prefix_w(tmp, hs);
+                int x1 = tx + prefix_w(tmp, he);
                 gfx_fill(x0, ly - 2, x1 - x0, 15, gfx_rgb(0xCC, 0xE4, 0xF7));
             }
-            gfx_text_ui(ax + 8, ly, tmp, gfx_rgb(0x1A, 0x1A, 0x1A));
+            gfx_text_ui(tx, ly, tmp, gfx_rgb(0x1A, 0x1A, 0x1A));
         }
         if (cl == li) {
             int col = caret - s;
@@ -772,7 +854,18 @@ void wordpad_draw(int x, int y, int w, int h)
             int n = col < 511 ? col : 511;
             for (int i = 0; i < n; i++) tmp2[i] = buf[s + i] == '\t' ? ' ' : buf[s + i];
             tmp2[n] = '\0';
-            int cx = ax + 8 + prefix_w(tmp2, n);
+            int align = (s < len) ? wp_align[s] : 0;
+            int tx = ax + 8;
+            /* recompute full line width for alignment */
+            char full[512];
+            int fn = l < 511 ? l : 511;
+            for (int i = 0; i < fn; i++) full[i] = (buf[s+i]=='\t')?' ':buf[s+i];
+            full[fn]='\0';
+            int fw = prefix_w(full, fn);
+            if (align == 1 && fw < aw - 16) tx = ax + (aw - fw) / 2;
+            else if (align == 2 && fw < aw - 16) tx = ax + aw - fw - 8;
+            if (tx < ax + 8) tx = ax + 8;
+            int cx = tx + prefix_w(tmp2, n);
             gfx_fill(cx, ly - 1, 1, 14, gfx_rgb(0x00, 0x00, 0x00));
         }
     }
