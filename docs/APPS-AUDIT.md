@@ -127,11 +127,26 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   pays et les coordonnées ; ces coordonnées construisent la requête de
   prévisions `api.open-meteo.com` (température, vent, humidité, conditions WMO,
   prévisions 3 jours). La ville affichée vient donc de la réponse HTTP, pas
-  d'un libellé codé en dur. `Actualiser` (clic ou touche R) relance les deux
-  requêtes : testé sur l'ISO avec Paris, France / 8,6 °C / vent 12 km/h /
-  humidité 88 % / 3 jours. État hors ligne clair (pas de réseau, occupé, délai,
-  réponse illisible) avec bouton Réessayer. Le fichier `weather.city` choisit
-  la ville recherchée et `weather.url` garde le mode test direct.
+  d'un libellé codé en dur. **Multi-villes** : jusqu'à 5 villes enregistrées
+  dans `/weather.ini` (`active=…`, `city=…`), barre « Villes » en bas avec
+  pastilles cliquables, boutons Ajouter/Supprimer et touches J/K pour basculer
+  sans recharger l'application (`weather: active <ville>`, `weather: place
+  query <ville>`, nouvel appel géocodage + prévisions). **Ajout par recherche
+  de nom** : touche A ou bouton Ajouter, saisie du nom, Entrée ajoute/sélectionne
+  la ville et lance la recherche de géocodage réelle (`weather: add <nom>`,
+  `weather: cities N active=<nom>`, `weather: place query <nom>`) ; **suppression**
+  de la ville active par D ou bouton Supprimer (`weather: delete <nom>`) avec
+  bascule automatique vers la ville voisine ou liste vide propre. La ville
+  active est sauvegardée à chaque changement dans `/weather.ini` et rechargée à
+  la réouverture (testé : Paris par défaut, ajout Lyon par touche et Marseille
+  par bouton, bascule par clic sur pastille, suppression de Lyon puis de
+  Marseille, réouverture sur Lyon active avec 2 villes). `Actualiser` (clic ou
+  touche R) relance les deux requêtes : testé sur l'ISO avec Paris, France /
+  8,6 °C / vent 12 km/h / humidité 88 % / 3 jours. État hors ligne clair (pas de
+  réseau, occupé, délai, réponse illisible) avec bouton Réessayer. Le fichier
+  `weather.city` amorce la première ville et `weather.url` garde le mode test
+  direct ; limite : 5 villes maximum, la recherche ajoute la ville saisie et
+  laisse le géocodage Open-Meteo résoudre le libellé affiché.
 - **Magnétophone** (`WIN_RECORDER`) : capture PCM 8 bits mono 8 kHz depuis la
   SB16 par blocs (tick noyau), forme d'onde, lecture, enregistrement WAV réel
   dans `/tmp` (VFS + disque/FAT via `state_save`) ; à la réouverture le

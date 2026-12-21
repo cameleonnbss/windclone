@@ -19,6 +19,7 @@
 #include "vfs.h"
 #include "timer.h"
 #include "net.h"
+#include "state.h"
 
 #define WX_GEO_BASE \
     "https://geocoding-api.open-meteo.com/v1/search?name="
@@ -55,6 +56,16 @@ static char w_source[24];
 static char w_error[96];
 static char status[128];
 static int w_dirty = 1;
+
+#define WX_FAV_MAX 5
+static char fav[WX_FAV_MAX][48];
+static int  fav_n;
+static int  fav_active;
+static int  search_active;
+static char search_buf[48];
+static int  search_len;
+static void start_fetch(void);
+static void switch_fav(int idx);
 
 static void wcopy(char *d, int cap, const char *s)
 {
@@ -119,11 +130,106 @@ static void build_geo_url(const char *city)
                "&count=1&language=fr&format=json");
 }
 
+static int fav_find(const char *name)
+{
+    for (int i = 0; i < fav_n; i++)
+        if (strcmp(fav[i], name) == 0) return i;
+    return -1;
+}
+
+static void fav_save(void)
+{
+    char buf[768];
+    int n = 0;
+    const char *ap = "active=";
+    for (int i = 0; ap[i] && n < 760; i++) buf[n++] = ap[i];
+    if (fav_n > 0 && fav_active >= 0 && fav_active < fav_n) {
+        for (int i = 0; fav[fav_active][i] && n < 760; i++) buf[n++] = fav[fav_active][i];
+    }
+    buf[n++] = '\n';
+    for (int k = 0; k < fav_n; k++) {
+        const char *cp = "city=";
+        for (int i = 0; cp[i] && n < 760; i++) buf[n++] = cp[i];
+        for (int i = 0; fav[k][i] && n < 760; i++) buf[n++] = fav[k][i];
+        buf[n++] = '\n';
+    }
+    state_save("/weather.ini", buf, n);
+}
+
+static void fav_log(void)
+{
+    serial_write("weather: cities ");
+    serial_write_dec((uint64_t)fav_n);
+    serial_write(" active=");
+    if (fav_n > 0 && fav_active >= 0 && fav_active < fav_n) serial_write(fav[fav_active]);
+    else serial_write("-");
+    serial_write("\n");
+}
+
+static void fav_add_raw(const char *name)
+{
+    if (fav_n >= WX_FAV_MAX || !name || !name[0]) return;
+    char t[48]; int n = 0;
+    for (int i = 0; name[i] && n < 47; i++) {
+        char c = name[i];
+        if (c == '\r' || c == '\n' || c == '\t') continue;
+        t[n++] = c;
+    }
+    t[n] = '\0';
+    while (n > 0 && t[n - 1] == ' ') t[--n] = '\0';
+    int i = 0; while (t[i] == ' ') i++;
+    if (!t[i]) return;
+    if (fav_find(t + i) >= 0) return;
+    wcopy(fav[fav_n], (int)sizeof fav[fav_n], t + i);
+    fav_n++;
+}
+
+static void fav_load(void)
+{
+    char buf[512];
+    char active[48]; active[0] = '\0';
+    fav_n = 0; fav_active = 0;
+    int n = state_load("/weather.ini", buf, (int)sizeof buf);
+    if (n > 0) {
+        int p = 0;
+        while (p < n) {
+            int e = p;
+            while (e < n && buf[e] != '\n') e++;
+            char line[64]; int len = e - p;
+            if (len > 62) len = 62;
+            for (int i = 0; i < len; i++) line[i] = buf[p + i];
+            line[len] = '\0';
+            if (strncmp(line, "active=", 7) == 0) wcopy(active, (int)sizeof active, line + 7);
+            else if (strncmp(line, "city=", 5) == 0) fav_add_raw(line + 5);
+            p = e;
+            while (p < n && (buf[p] == '\n' || buf[p] == '\r')) p++;
+        }
+    }
+    if (fav_n == 0) {
+        static char tmp[128];
+        int got = read_small("weather.city", tmp, (int)sizeof tmp);
+        if (got > 0) {
+            strip(tmp);
+            fav_add_raw(tmp[0] ? tmp : "Paris");
+        } else {
+            fav_add_raw("Paris");
+        }
+    }
+    if (active[0]) {
+        int f = fav_find(active);
+        if (f >= 0) fav_active = f;
+    }
+    if (fav_active < 0 || fav_active >= fav_n) fav_active = 0;
+}
+
 static void load_url(void)
 {
     static char tmp[512];
     use_direct_url = 0;
-    wcopy(w_city, sizeof w_city, "Paris, France");
+    if (fav_n > 0 && fav_active >= 0 && fav_active < fav_n)
+        wcopy(w_city, sizeof w_city, fav[fav_active]);
+    else
+        wcopy(w_city, sizeof w_city, "Paris, France");
     int n = read_small("weather.url", tmp, (int)sizeof tmp);
     if (n > 0) {
         strip(tmp);
@@ -136,14 +242,11 @@ static void load_url(void)
             return;
         }
     }
-    n = read_small("weather.city", tmp, (int)sizeof tmp);
     char city[48];
-    if (n > 0) {
-        strip(tmp);
-        wcopy(city, sizeof city, tmp[0] ? tmp : "Paris");
-    } else {
+    if (fav_n > 0 && fav_active >= 0 && fav_active < fav_n)
+        wcopy(city, sizeof city, fav[fav_active]);
+    else
         wcopy(city, sizeof city, "Paris");
-    }
     build_geo_url(city);
     serial_write("weather: place query ");
     serial_write(city);
@@ -324,6 +427,99 @@ static int parse_geo_file(void)
     return 1;
 }
 
+static void clear_weather_data(void)
+{
+    w_days = 0;
+    w_temp[0] = w_wind[0] = w_hum[0] = w_error[0] = '\0';
+    w_code = 0;
+    w_updated[0] = '\0';
+}
+
+static void switch_fav(int idx)
+{
+    if (idx < 0 || idx >= fav_n) return;
+    fav_active = idx;
+    fav_save();
+    serial_write("weather: active ");
+    serial_write(fav[fav_active]);
+    serial_write("\n");
+    fav_log();
+    clear_weather_data();
+    state = 0;
+    wcopy(w_city, sizeof w_city, fav[fav_active]);
+    w_dirty = 1;
+    load_url();
+    start_fetch();
+}
+
+static void delete_active_fav(void)
+{
+    if (fav_n <= 0) {
+        serial_write("weather: no city to delete\n");
+        return;
+    }
+    char removed[48];
+    wcopy(removed, (int)sizeof removed, fav[fav_active]);
+    serial_write("weather: delete ");
+    serial_write(removed);
+    serial_write("\n");
+    for (int i = fav_active; i < fav_n - 1; i++)
+        wcopy(fav[i], (int)sizeof fav[i], fav[i + 1]);
+    fav_n--;
+    if (fav_n == 0) {
+        fav_active = 0;
+        w_city[0] = '\0';
+        clear_weather_data();
+        state = 0;
+        status[0] = '\0';
+        fav_save();
+        fav_log();
+        w_dirty = 1;
+        return;
+    }
+    if (fav_active >= fav_n) fav_active = fav_n - 1;
+    fav_save();
+    switch_fav(fav_active);
+}
+
+static void begin_search(void)
+{
+    search_active = 1;
+    search_len = 0;
+    search_buf[0] = '\0';
+    serial_write("weather: add prompt\n");
+    w_dirty = 1;
+}
+
+static void apply_search(void)
+{
+    char name[48]; int n = 0;
+    while (search_len > 0 && search_buf[search_len - 1] == ' ') search_len--;
+    int i = 0; while (i < search_len && search_buf[i] == ' ') i++;
+    for (; i < search_len && n < 47; i++) name[n++] = search_buf[i];
+    name[n] = '\0';
+    search_active = 0;
+    if (!name[0]) {
+        serial_write("weather: add cancelled\n");
+        return;
+    }
+    int f = fav_find(name);
+    if (f >= 0) {
+        switch_fav(f);
+        return;
+    }
+    if (fav_n >= WX_FAV_MAX) {
+        serial_write("weather: cities full\n");
+        return;
+    }
+    fav_add_raw(name);
+    f = fav_find(name);
+    serial_write("weather: add ");
+    serial_write(name);
+    serial_write("\n");
+    if (f >= 0) switch_fav(f);
+}
+
 static void set_offline(const char *why, const char *detail)
 {
     state = 3;
@@ -385,9 +581,12 @@ void weatherwin_open(void)
     w_days = 0;
     w_temp[0] = w_wind[0] = w_hum[0] = w_error[0] = '\0';
     wcopy(w_source, sizeof w_source, "Open-Meteo");
+    search_active = 0; search_len = 0; search_buf[0] = '\0';
+    fav_load();
     load_url();
     w_dirty = 1;
     serial_write("weather: opened\n");
+    fav_log();
     start_fetch();
 }
 
@@ -470,7 +669,34 @@ int weatherwin_tick(void)
 void weatherwin_key(int ch)
 {
     if (!active) return;
+    if (search_active) {
+        if (ch == '\n') { apply_search(); return; }
+        if (ch == 27) {
+            search_active = 0;
+            serial_write("weather: add cancelled\n");
+            return;
+        }
+        if (ch == '\b' || ch == 127) {
+            if (search_len > 0) search_buf[--search_len] = '\0';
+            return;
+        }
+        if (ch >= 32 && ch < 127 && search_len < 40) {
+            search_buf[search_len++] = (char)ch;
+            search_buf[search_len] = '\0';
+        }
+        return;
+    }
     if (ch == 'q' || ch == 'Q' || ch == 27) { weatherwin_close(); return; }
+    if (ch == 'a' || ch == 'A') { begin_search(); return; }
+    if (ch == 'd' || ch == 'D') { delete_active_fav(); return; }
+    if (ch == 'j' || ch == 'J') {
+        if (fav_n > 1) switch_fav((fav_active + 1) % fav_n);
+        return;
+    }
+    if (ch == 'k' || ch == 'K') {
+        if (fav_n > 1) switch_fav((fav_active + fav_n - 1) % fav_n);
+        return;
+    }
     if (ch == 'r' || ch == 'R' || ch == '\n') {
         serial_write("weather: refresh\n");
         w_dirty = 1;
@@ -492,6 +718,18 @@ void weatherwin_click(int mx, int my, int wx, int wy, int ww, int wh)
         mx >= wx + 80 && mx < wx + 210) {
         serial_write("weather: retry\n");
         start_fetch();
+        return;
+    }
+    if (!search_active) {
+        int by = wy + wh - 64;
+        if (my >= by && my < by + 30) {
+            for (int i = 0; i < fav_n; i++) {
+                int cx = wx + 50 + i * 96;
+                if (mx >= cx && mx < cx + 92) { switch_fav(i); return; }
+            }
+            if (mx >= wx + ww - 176 && mx < wx + ww - 94) { begin_search(); return; }
+            if (mx >= wx + ww - 88 && mx < wx + ww - 8) { delete_active_fav(); return; }
+        }
     }
 }
 
@@ -612,6 +850,37 @@ void weatherwin_draw(int x, int y, int w, int h)
             int dot = (int)((timer_ticks() / 25 + i) % 4);
             int dx = x + 24 + i * 16;
             if (dot > 0) gfx_fill(dx, cy + 28, 8, 8, gfx_rgb(0x2B, 0x7C, 0xD1));
+        }
+    }
+
+    /* Saved cities bar above the footer. */
+    {
+        int by = y + h - 64;
+        gfx_fill(x + 8, by, w - 16, 28, gfx_rgb(0xE2, 0xE9, 0xF2));
+        gfx_frame(x + 8, by, w - 16, 28, gfx_rgb(0xC8, 0xCC, 0xD2));
+        if (search_active) {
+            char q[96]; int qn = 0;
+            const char *pre = "Rechercher une ville : ";
+            while (pre[qn] && qn < 80) { q[qn] = pre[qn]; qn++; }
+            for (int i = 0; i < search_len && qn < 92; i++) q[qn++] = search_buf[i];
+            q[qn++] = '_'; q[qn] = '\0';
+            gfx_text_ui_ellipsis(x + 14, by + 8, q, w - 28, gfx_rgb(0x1A, 0x1A, 0x1A));
+        } else {
+            gfx_text_ui(x + 14, by + 8, "Villes", gfx_rgb(0x3A, 0x3A, 0x3A));
+            for (int i = 0; i < fav_n && i < WX_FAV_MAX; i++) {
+                int cx = x + 50 + i * 96;
+                int on = (i == fav_active);
+                gfx_round_rect(cx, by + 2, 92, 24, 4, on ? gfx_rgb(0x2B, 0x7C, 0xD1) : gfx_rgb(0xFF, 0xFF, 0xFF));
+                gfx_frame(cx, by + 2, 92, 24, gfx_rgb(0x80, 0x80, 0x80));
+                gfx_text_ui_ellipsis(cx + 6, by + 8, fav[i], 80,
+                                     on ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A));
+            }
+            gfx_round_rect(x + w - 176, by + 2, 82, 24, 4, gfx_rgb(0xFA, 0xFA, 0xFA));
+            gfx_frame(x + w - 176, by + 2, 82, 24, gfx_rgb(0x80, 0x80, 0x80));
+            gfx_text_ui(x + w - 168, by + 8, "Ajouter", gfx_rgb(0x1A, 0x1A, 0x1A));
+            gfx_round_rect(x + w - 88, by + 2, 80, 24, 4, gfx_rgb(0xC4, 0x2B, 0x1C));
+            gfx_frame(x + w - 88, by + 2, 80, 24, gfx_rgb(0x80, 0x1A, 0x12));
+            gfx_text_ui(x + w - 78, by + 8, "Supprimer", gfx_rgb(0xFF, 0xFF, 0xFF));
         }
     }
 
