@@ -3285,6 +3285,8 @@ static void notif_push(const char *t, const char *x, int icon)
     notif_icon[0] = icon;
     notif_last_push = timer_ticks();
     painted_once = 0;
+    if (notif_count == 1)
+        klog("wm: notification badge");
     klog("wm: notification pushed %s", t ? t : "");
     if (notif_count > 1) {
         serial_write("wm: notifications stacked ");
