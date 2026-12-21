@@ -2870,6 +2870,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_cd(argc, argv);
     else if (ci_equal(argv[0], "md") || ci_equal(argv[0], "mkdir"))
         cmd_md(argc, argv);
+    else if (ci_equal(argv[0], "copy") || ci_equal(argv[0], "cp"))
+        cmd_copy(argc, argv);
     else if (ci_equal(argv[0], "rd") || ci_equal(argv[0], "rmdir"))
         cmd_rd(argc, argv);
     else if (ci_equal(argv[0], "del") || ci_equal(argv[0], "erase"))
