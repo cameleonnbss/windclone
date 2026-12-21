@@ -2929,7 +2929,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 6;
     if (ctx_kind == CTX_DESKTOP)
-        return 8;
+        return 9;
     if (ctx_kind == CTX_TASKBAR)
         return 5;
     return 5;
@@ -2974,7 +2974,8 @@ static const char *ctx_label(int row)
 
     switch (row) {
     case 0:  return "Actualiser";
-    case 1:  return "Trier par (Nom/Type/Date)";
+    case 1:  return "Aligner les icones";
+    case 8:  return "Trier par (Nom/Type/Date)";
     case 2:  return "Nouveau dossier";
     case 3:  return "Affichage";
     case 4:  return tr("parametres_daffichage");
@@ -3040,6 +3041,19 @@ static void ctx_act(int row, int W, int H)
             desktop_load_layout();
             painted_once = 0;
         } else if (row == 1) {
+            /* Aligner les icones: snap all to grid. */
+            int gx = 28;
+            for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
+                if (icon_removed[i]) continue;
+                icons[i].x = gx;
+                icons[i].y = (icons[i].y / 80) * 80;
+                if (icons[i].y < 28) icons[i].y = 28;
+                gx += 88;
+                if (gx > 200) { gx = 28; }
+            }
+            painted_once = 0;
+            serial_write("wm: desktop aligned\n");
+        } else if (row == 8) {
             /* Trier par: cycle Nom/Type/Date, reorder in grid. */
             desktop_sort_mode = (desktop_sort_mode + 1) % 4;
             /* simple bubble sort by label (name) for mode 1 */
