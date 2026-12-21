@@ -2376,7 +2376,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP)
-        return 4;
+        return 6;
     return 3;
 }
 
@@ -2409,6 +2409,8 @@ static const char *ctx_label(int row)
     case 1:  return "Nouveau dossier";
     case 2:  return "Affichage";
     case 3:  return tr("parametres_daffichage");
+    case 4:  return "Panneau de configuration";
+    case 5:  return "Editeur de registre";
     default: return "";
     }
 }
@@ -2477,6 +2479,14 @@ static void ctx_act(int row, int W, int H)
                 if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
             settings_open_page(1);
             serial_write("wm: desktop display settings\n");
+        } else if (row == 4) {
+            open_fixed(WIN_CONTROL);
+            controlwin_open();
+            serial_write("wm: desktop control opened\n");
+        } else if (row == 5) {
+            open_fixed(WIN_REGEDIT);
+            regedit_open();
+            serial_write("wm: desktop regedit opened\n");
         }
     } else if (kind == CTX_ICON) {
         int idx = ctx_icon;
@@ -2981,6 +2991,8 @@ int desktop_program_winid(const char *prog)
     if (strcmp(prog, "recorder") == 0) return WIN_RECORDER;
     if (strcmp(prog, "browser") == 0) return WIN_PROGRAM;
     if (strcmp(prog, "tasklist") == 0) return WIN_TASKMGR;
+    if (strcmp(prog, "control") == 0 || strcmp(prog, "panneau") == 0) return WIN_CONTROL;
+    if (strcmp(prog, "regedit") == 0 || strcmp(prog, "reg") == 0) return WIN_REGEDIT;
     return -1;
 }
 
@@ -3893,6 +3905,18 @@ static void perform_menu_action(int action)
         if (strcmp(p, "eventvwr") == 0 || strcmp(p, "eventlog") == 0) {
             serial_write("shell: launched 'eventlog' from the start menu\n");
             desktop_open_eventlog();
+            break;
+        }
+        if (strcmp(p, "control") == 0 || strcmp(p, "panneau") == 0) {
+            serial_write("shell: launched 'control' from the start menu\n");
+            open_fixed(WIN_CONTROL);
+            controlwin_open();
+            break;
+        }
+        if (strcmp(p, "regedit") == 0 || strcmp(p, "reg") == 0) {
+            serial_write("shell: launched 'regedit' from the start menu\n");
+            open_fixed(WIN_REGEDIT);
+            regedit_open();
             break;
         }
         wins[WIN_TERM].open = 1;

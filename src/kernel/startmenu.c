@@ -125,6 +125,7 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "echo", "Écho" }, { "sort", "Trier" },
         { "where", "Où est" }, { "date", "Date" }, { "time", "Heure" },
         { "pkg", "Paquets" }, { "copy", "Copier" },
+        { "control", "Panneau de configuration" }, { "regedit", "Éditeur de registre" },
         { "certutil", "Certificats" }, { "whoami", "Utilisateur" },
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
@@ -170,6 +171,10 @@ static void scan(int H)
             menu_names[menu_count][k] = base[k];
         menu_count++;
     }
+
+    /* Kernel windows that are real apps but are not /bin programs. */
+    if (menu_count < room) { const char *v = "control"; int k = 0; while (v[k] && k < MENU_NAME_MAX) { menu_names[menu_count][k] = v[k]; k++; } menu_names[menu_count][MENU_NAME_MAX - 1] = '\0'; menu_count++; }
+    if (menu_count < room) { const char *v = "regedit"; int k = 0; while (v[k] && k < MENU_NAME_MAX) { menu_names[menu_count][k] = v[k]; k++; } menu_names[menu_count][MENU_NAME_MAX - 1] = '\0'; menu_count++; }
 
     for (int i = 0; i < menu_count; i++)
         for (int j = i + 1; j < menu_count; j++)
@@ -801,6 +806,8 @@ static enum wc_icon program_icon(const char *name)
         { "time",     WC_ICON_CLOCK },
         { "whoami",   WC_ICON_USER },
         { "pkg",      WC_ICON_STORE },
+        { "control",  WC_ICON_SETTINGS },
+        { "regedit",  WC_ICON_FILE_GENERIC },
     };
 
     for (int i = 0; i < (int)(sizeof table / sizeof table[0]); i++) {
