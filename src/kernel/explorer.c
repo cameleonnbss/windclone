@@ -2238,6 +2238,9 @@ static void ex_address_commit(void)
         ex_addr_edit = 0;
         ex_open_file(parsed);
     } else {
+        ex_addr_edit = 0;
+        ex_display_path(ex_path, ex_addr, (int)sizeof ex_addr);
+        ex_addr_len = ex_len(ex_addr);
         ex_status_set(tr("not_found"));
         klog("wm: explorer address refused %s", parsed);
     }
