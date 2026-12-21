@@ -2580,6 +2580,9 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     serial_write("wm: explorer rows ");
                     serial_write_dec((uint64_t)ex_count);
                     serial_write("\n");
+                    serial_write("explorer: breadcrumb ");
+                    serial_write(ex_path);
+                    serial_write("\n");
                     return 1;
                 }
             }
@@ -2645,6 +2648,9 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 serial_write("wm: explorer tab ");
                 serial_write(ex_tab_name());
                 serial_write("\n");
+                serial_write("explorer: nav pane select ");
+                serial_write(paths[i]);
+                serial_write("\n");
                 return 1;
             }
         }
@@ -2673,6 +2679,9 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     ex_scan();
                     serial_write("wm: explorer rows ");
                     serial_write_dec((uint64_t)ex_count);
+                    serial_write("\n");
+                    serial_write("explorer: nav pane select ");
+                    serial_write(v.kind == 0 ? "Ce PC" : "drive");
                     serial_write("\n");
                     return 1;
                 }
@@ -2721,6 +2730,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             serial_write("wm: explorer rows ");
             serial_write_dec((uint64_t)ex_count);
             serial_write("\n");
+            serial_write("explorer: back\n");
         }
         return 1;
     }
@@ -2741,6 +2751,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             serial_write("wm: explorer rows ");
             serial_write_dec((uint64_t)ex_count);
             serial_write("\n");
+            serial_write("explorer: forward\n");
         }
         return 1;
     }
@@ -2967,6 +2978,29 @@ int explorer_key(int ch)
             ex_confirm_buf[ex_confirm_len++] = (char)ch;
             ex_confirm_buf[ex_confirm_len] = '\0';
         }
+        return 1;
+    }
+
+    /* Esc goes up to parent folder. */
+    if (ch == 27 && !ex_addr_edit && !ex_search_edit && !ex_confirming && !ex_dlg) {
+        char parent[96];
+        ex_copy(parent, (int)sizeof parent, ex_path);
+        /* strip trailing slash */
+        int len = 0; while (parent[len]) len++;
+        /* find last '/' */
+        int slash = -1;
+        for (int i = 0; i < len; i++) if (parent[i] == '/') slash = i;
+        if (slash >= 0) {
+            parent[slash] = '\0';
+        } else {
+            parent[0] = '\0';
+        }
+        ex_copy(ex_path, (int)sizeof ex_path, parent);
+        ex_path_save();
+        ex_sel = -1;
+        ex_page = 0;
+        ex_scan();
+        serial_write("explorer: up\n");
         return 1;
     }
 
