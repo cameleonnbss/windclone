@@ -731,6 +731,7 @@ static void do_copy(void){
     for(int i=0;i<n;i++) wc_clip[i]=buf[s+i];
     wc_clip[n]='\0';
     wc_clip_len=n;
+    desktop_clipboard_history_push(wc_clip, wc_clip_len);
     serial_write("notewin: copied ");
     serial_write_dec((uint64_t)n);
     serial_write("\n");

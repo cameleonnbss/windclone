@@ -92,6 +92,7 @@ enum {
     WC_SYS_NEWFOLDER,    /* Ctrl+N: create new folder in Explorer          */
     WC_SYS_ESCAPE,       /* Escape: close dialog / cancel                  */
     WC_SYS_SECURE,       /* Ctrl+Alt+Del: secure screen                    */
+    WC_SYS_CLIPBOARD_HISTORY, /* Win+V: clipboard history panel               */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

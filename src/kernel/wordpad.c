@@ -441,6 +441,7 @@ static void copy_selection(void)
     if (wc_clip_len > 2047) wc_clip_len = 2047;
     for (int i = 0; i < wc_clip_len; i++) wc_clip[i] = buf[s + i];
     wc_clip[wc_clip_len] = '\0';
+    desktop_clipboard_history_push(wc_clip, wc_clip_len);
     slog("copied", wc_clip_len);
 }
 

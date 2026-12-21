@@ -265,6 +265,13 @@ static int snap_layout_win = -1;
 static int snap_layout_x = 0, snap_layout_y = 0;
 static uint64_t snap_layout_hover_tick = 0;
 static int snap_layout_hover_win = -1;
+
+/* Clipboard history (Win+V). */
+#define CLIP_HIST_N 8
+static char clip_hist[CLIP_HIST_N][2048];
+static int  clip_hist_len[CLIP_HIST_N];
+static int  clip_hist_count = 0;
+static int  clip_hist_open = 0;
 static int prev_cursor_mask;   /* last border mask the cursor showed (for the edge) */
 static int laid_out;
 
@@ -4347,6 +4354,11 @@ int desktop_key_char(int ch)
         painted_once = 0;
         return 1;
     }
+    if (clip_hist_open && ch == 27) {
+        clip_hist_open = 0;
+        painted_once = 0;
+        return 1;
+    }
 
     if (desktop_file_renaming) {
         if (ch == 27) { desktop_file_renaming = 0; painted_once = 0; return 1; }
@@ -4784,6 +4796,28 @@ static void snap_key_window(int id, int key, int W, int H)
  * is also why these take no mouse state: a shortcut is valid wherever the
  * pointer happens to be, which is the point of a shortcut.
  */
+void desktop_clipboard_history_push(const char *text, int len)
+{
+    if (!text || len <= 0) return;
+    if (len > 2047) len = 2047;
+    /* dedup: if identical to top entry, skip */
+    if (clip_hist_count > 0 && clip_hist_len[0] == len) {
+        int same = 1;
+        for (int i = 0; i < len; i++) if (clip_hist[0][i] != text[i]) { same = 0; break; }
+        if (same) return;
+    }
+    /* shift */
+    for (int i = CLIP_HIST_N - 1; i > 0; i--) {
+        clip_hist_len[i] = clip_hist_len[i-1];
+        for (int j = 0; j < clip_hist_len[i]; j++) clip_hist[i][j] = clip_hist[i-1][j];
+        clip_hist[i][clip_hist_len[i]] = '\0';
+    }
+    clip_hist_len[0] = len;
+    for (int i = 0; i < len; i++) clip_hist[0][i] = text[i];
+    clip_hist[0][len] = '\0';
+    if (clip_hist_count < CLIP_HIST_N) clip_hist_count++;
+}
+
 void desktop_key(int ev)
 {
     if (!gfx_ready())
@@ -4986,6 +5020,12 @@ void desktop_key(int ev)
             search_close();
         else
             search_open_box();
+        break;
+
+    case WC_SYS_CLIPBOARD_HISTORY:
+        serial_write("wm: shortcut Win+V\n");
+        clip_hist_open = !clip_hist_open;
+        painted_once = 0;
         break;
 
     case WC_SYS_TASKVIEW:
@@ -5856,6 +5896,26 @@ static void handle_press(int mx, int my, int W, int H)
         }
         snap_layout_open = 0;
         snap_layout_win = -1;
+        painted_once = 0;
+        return;
+    }
+    if (clip_hist_open) {
+        int x = W - 320, y = 60;
+        if (x < 4) x = 4;
+        int h = 40 + clip_hist_count * 30;
+        if (h < 70) h = 70;
+        /* click on an entry: copy it to wc_clip and close */
+        if (mx >= x && mx < x + 300 && my >= y && my < y + h) {
+            int idx = (my - (y + 30)) / 30;
+            if (idx >= 0 && idx < clip_hist_count) {
+                wc_clip_len = clip_hist_len[idx];
+                if (wc_clip_len > 2047) wc_clip_len = 2047;
+                for (int i = 0; i < wc_clip_len; i++) wc_clip[i] = clip_hist[idx][i];
+                wc_clip[wc_clip_len] = '\0';
+                serial_write("wm: clipboard history paste\n");
+            }
+        }
+        clip_hist_open = 0;
         painted_once = 0;
         return;
     }
@@ -8684,6 +8744,33 @@ void desktop_frame(void)
                 gfx_round_rect(zx + 1, zy + 1, cw - 2, ch - 2, 3, hot ? C_ACCENT_DEEP : C_BODY);
                 gfx_text_ui(zx + (cw - gfx_text_ui_width(labels[r*2+c]))/2,
                             zy + ch/2 - 4, labels[r*2+c], hot ? C_WHITE : C_INK);
+            }
+        }
+    }
+    if (clip_hist_open) {
+        int x = W - 320, y = 60;
+        if (x < 4) x = 4;
+        int h = 40 + clip_hist_count * 30;
+        if (h < 70) h = 70;
+        gfx_round_rect(x, y, 300, h, 8, C_WHITE);
+        gfx_frame(x, y, 300, h, C_CHROME_EDGE);
+        gfx_text_ui_bold(x + 10, y + 8, "Presse-papiers", C_INK);
+        if (clip_hist_count == 0) {
+            gfx_text_ui(x + 10, y + 32, "(vide)", C_MUTED);
+        } else {
+            for (int i = 0; i < clip_hist_count; i++) {
+                int ry = y + 30 + i * 30;
+                int hot = mx >= x + 6 && mx < x + 294 && my >= ry && my < ry + 26;
+                gfx_round_rect(x + 6, ry, 288, 26, 4, hot ? C_HOVER : C_BODY);
+                char buf[40];
+                int bi = 0;
+                for (int j = 0; j < clip_hist_len[i] && bi < 38; j++) {
+                    char ch = clip_hist[i][j];
+                    if (ch == '\n' || ch == '\r') ch = ' ';
+                    buf[bi++] = ch;
+                }
+                buf[bi] = '\0';
+                gfx_text_ui(x + 10, ry + 6, buf, C_INK);
             }
         }
     }

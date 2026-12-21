@@ -597,6 +597,13 @@ static void keyboard_decode(uint8_t sc)
         win_down = 0;
         return;
     }
+    /* Win+V opens the clipboard history. */
+    if (base == 0x2F && win_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_CLIPBOARD_HISTORY);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
     /* Win+Tab opens Task View. */
     if (base == 0x0F && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_TASKVIEW);
