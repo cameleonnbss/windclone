@@ -1531,13 +1531,15 @@ static int icon_drag_arm_y = 0;
 
 static void draw_icon(int x, const char *label, int win, int y, int link)
 {
-    draw_window_icon(win, x + 4, y, 44);
+    int isz = (desktop_icon_size == 0) ? 32 : (desktop_icon_size == 2) ? 56 : 44;
+    draw_window_icon(win, x + 4, y, isz);
     if (link)
         gfx_blit_argb(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
-                      x + 4, y + 44 - 16);
+                                             x + 4, y + isz - 16);
     int tx = x + ICON_W / 2 - gfx_text_ui_width(label) / 2;
-    gfx_text_ui(tx + 1, y + 51, label, gfx_rgb(0x00, 0x00, 0x00));
-    gfx_text_ui(tx, y + 50, label, C_WHITE);
+    int ly = y + isz + 6;
+    gfx_text_ui(tx + 1, ly + 1, label, gfx_rgb(0x00, 0x00, 0x00));
+    gfx_text_ui(tx, ly, label, C_WHITE);
 }
 
 static void desktop_persist_layout(void)
@@ -3247,18 +3249,46 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
         } else if (row == 2) {
             vfs_mkdir("/Bureau");
-            /* find unique name */
-            char name[64]; int ni = 0;
-            const char *base = "Nouveau dossier";
-            for (int q = 0; base[q]; q++) name[ni++] = base[q];
-            name[ni] = '\0';
-            char path[128]; int pi = 0;
-            const char *root = "/Bureau/";
-            for (int q = 0; root[q]; q++) path[pi++] = root[q];
-            for (int q = 0; name[q] && pi < 120; q++) path[pi++] = name[q];
-            path[pi] = '\0';
-            vfs_mkdir(path);
+            char name[64];
+            /* unique name */
+            int attempt = 0;
+            for (;;) {
+                int ni = 0;
+                const char *base = "Nouveau dossier";
+                for (int q = 0; base[q]; q++) name[ni++] = base[q];
+                if (attempt > 0) {
+                    name[ni++] = ' '; name[ni++] = '(';
+                    char t[8]; int ti = 0; int v = attempt + 1;
+                    if (v == 0) t[ti++] = '0'; else { while (v) { t[ti++] = '0' + v % 10; v /= 10; } }
+                    while (ti > 0) name[ni++] = t[--ti];
+                    name[ni++] = ')';
+                }
+                name[ni] = '\0';
+                char path[128]; int pi = 0;
+                const char *root = "/Bureau/";
+                for (int q = 0; root[q]; q++) path[pi++] = root[q];
+                for (int q = 0; name[q] && pi < 120; q++) path[pi++] = name[q];
+                path[pi] = '\0';
+                if (vfs_open(path) < 0) {
+                    vfs_mkdir(path);
+                    break;
+                }
+                attempt++;
+            }
             desktop_scan_bureau();
+            /* find index */
+            for (int i = 0; i < desktop_file_count; i++) {
+                if (strcmp(desktop_files[i].name, name) == 0) {
+                    desktop_file_renaming = 1;
+                    desktop_file_rename_idx = i;
+                    int k = 0;
+                    while (name[k] && k < 63) { desktop_file_rename_buf[k] = name[k]; k++; }
+                    desktop_file_rename_buf[k] = '\0';
+                    desktop_file_rename_len = k;
+                    sel_desktop_file = i;
+                    break;
+                }
+            }
             serial_write("wm: desktop new folder\n");
         } else if (row == 3) {
             desktop_icon_size = (desktop_icon_size + 1) % 3;
@@ -3300,18 +3330,48 @@ static void ctx_act(int row, int W, int H)
             regedit_open();
             serial_write("wm: desktop regedit opened\n");
         } else if (row == 7) {
-            /* create a new text file on desktop */
-            /* ensure /Bureau exists */
             vfs_mkdir("/Bureau");
-            const char *name = "Nouveau document texte.txt";
-            char path[128]; int pi = 0;
-            const char *root = "/Bureau/";
-            for (int q = 0; root[q]; q++) path[pi++] = root[q];
-            for (int q = 0; name[q] && pi < 120; q++) path[pi++] = name[q];
-            path[pi] = '\0';
-            int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-            if (fd >= 0) { vfs_close(fd); desktop_open_note(path); }
+            char name[64];
+            int attempt = 0;
+            for (;;) {
+                int ni = 0;
+                const char *base = "Nouveau document texte";
+                for (int q = 0; base[q]; q++) name[ni++] = base[q];
+                if (attempt > 0) {
+                    name[ni++] = ' '; name[ni++] = '(';
+                    char t[8]; int ti = 0; int v = attempt + 1;
+                    if (v == 0) t[ti++] = '0'; else { while (v) { t[ti++] = '0' + v % 10; v /= 10; } }
+                    while (ti > 0) name[ni++] = t[--ti];
+                    name[ni++] = ')';
+                }
+                /* .txt */
+                name[ni++] = '.'; name[ni++] = 't'; name[ni++] = 'x'; name[ni++] = 't';
+                name[ni] = '\0';
+                char path[128]; int pi = 0;
+                const char *root = "/Bureau/";
+                for (int q = 0; root[q]; q++) path[pi++] = root[q];
+                for (int q = 0; name[q] && pi < 120; q++) path[pi++] = name[q];
+                path[pi] = '\0';
+                if (vfs_open(path) < 0) {
+                    int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+                    if (fd >= 0) { vfs_close(fd); desktop_open_note(path); }
+                    break;
+                }
+                attempt++;
+            }
             desktop_scan_bureau();
+            for (int i = 0; i < desktop_file_count; i++) {
+                if (strcmp(desktop_files[i].name, name) == 0) {
+                    desktop_file_renaming = 1;
+                    desktop_file_rename_idx = i;
+                    int k = 0;
+                    while (name[k] && k < 63) { desktop_file_rename_buf[k] = name[k]; k++; }
+                    desktop_file_rename_buf[k] = '\0';
+                    desktop_file_rename_len = k;
+                    sel_desktop_file = i;
+                    break;
+                }
+            }
             serial_write("desk: file created\n");
             serial_write("wm: desktop new text file\n");
         }
@@ -8299,9 +8359,11 @@ void desktop_frame(void)
             gfx_frame(rx, ry, ICON_W + 8, 18, gfx_rgb(0x00, 0x78, 0xD4));
             gfx_text_ui(rx + 4, ry + 2, desktop_file_rename_buf, gfx_rgb(0x00, 0x00, 0x00));
         } else {
+            int isz = (desktop_icon_size == 0) ? 32 : (desktop_icon_size == 2) ? 56 : 44;
             int tx = fx + ICON_W / 2 - gfx_text_ui_width(desktop_files[i].name) / 2;
-            gfx_text_ui(tx + 1, fy + 51, desktop_files[i].name, gfx_rgb(0x00, 0x00, 0x00));
-            gfx_text_ui(tx, fy + 50, desktop_files[i].name, C_WHITE);
+            int ly = fy + isz + 6;
+            gfx_text_ui(tx + 1, ly + 1, desktop_files[i].name, gfx_rgb(0x00, 0x00, 0x00));
+            gfx_text_ui(tx, ly, desktop_files[i].name, C_WHITE);
         }
     }
 
