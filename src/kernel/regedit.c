@@ -43,6 +43,9 @@ static char path_buf[128];
 static int path_len = 0;
 static char raw[4096];
 static char wbuf[4096];
+static int search_mode = 0;
+static char search_buf[64];
+static int search_len = 0;
 
 static void cpyn(char *d, int cap, const char *s)
 {
@@ -54,6 +57,16 @@ static void catn(char *d, int *n, int cap, const char *s)
 {
     for (int i = 0; s && s[i] && *n < cap - 1; i++) d[(*n)++] = s[i];
     d[*n] = '\0';
+}
+static int contains(const char *hay, const char *needle)
+{
+    if (!needle || !needle[0]) return 1;
+    for (int i = 0; hay[i]; i++) {
+        int j = 0;
+        while (needle[j] && hay[i+j] == needle[j]) j++;
+        if (!needle[j]) return 1;
+    }
+    return 0;
 }
 static int ceq(const char *a, const char *b)
 {
@@ -708,6 +721,31 @@ void regedit_close(void)
 void regedit_key(int ch)
 {
     if (!active) return;
+    if (search_mode) {
+        if (ch == 27) { search_mode = 0; search_len = 0; search_buf[0] = '\0'; return; }
+        if (ch == '\n') {
+            /* search */
+            int count = 0, first = -1;
+            for (int i = 0; i < nkeys; i++) {
+                int match = 0;
+                if (search_buf[0] && contains(keys[i].name, search_buf)) match = 1;
+                for (int v = 0; v < keys[i].nval; v++)
+                    if (search_buf[0] && (contains(keys[i].vals[v].key, search_buf) || contains(keys[i].vals[v].val, search_buf))) match = 1;
+                if (match) { count++; if (first < 0) first = i; }
+            }
+            if (first >= 0) { sel_key = first; clamp_sel(); }
+            serial_write("regedit: search ");
+            serial_write(search_buf);
+            serial_write(" results ");
+            serial_write_dec((uint64_t)count);
+            serial_write("\n");
+            search_mode = 0;
+            return;
+        }
+        if (ch == '\b' || ch == 127) { if (search_len > 0) { search_len--; search_buf[search_len] = '\0'; } return; }
+        if (ch >= 32 && ch < 127 && search_len < 63) { search_buf[search_len++] = (char)ch; search_buf[search_len] = '\0'; }
+        return;
+    }
     if (mode == 1 || mode == 2) {
         if (ch == 27) { mode = 0; return; }
         if (ch == '\n') {
@@ -755,6 +793,7 @@ void regedit_key(int ch)
     if (ch == '/' || ch == 'g' || ch == 'G') { begin_path(); return; }
     if (ch == 'o' || ch == 'O') { regedit_export(); return; }
     if (ch == 'i' || ch == 'I') { regedit_import(); return; }
+    if (ch == 's' || ch == 'S') { search_mode = 1; search_len = 0; search_buf[0] = '\0'; serial_write("regedit: search mode\n"); return; }
 }
 void regedit_click(int mx, int my, int x, int y, int w, int h)
 {

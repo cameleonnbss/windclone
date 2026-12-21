@@ -5061,7 +5061,7 @@ static void draw_quicksettings(int W, int H)
 
     /* Brightness and volume: real sliders, 0..100, changed by a click. */
     int sy = y + 44 + 2 * QS_TILE_H + QS_GAP + 22;
-    gfx_text_ui(x + 18, sy, tr("luminosite"), C_INK);
+    gfx_text_ui(x + 18, sy, "Luminosite (non disponible)", C_MUTED);
     gfx_round_rect(x + 18, sy + 20, QS_W - 36, 6, 3, gfx_rgb(0xD6, 0xD6, 0xD6));
     gfx_round_rect(x + 18, sy + 20, (QS_W - 36) * qs_bright / 100, 6, 3, C_ACCENT);
     gfx_round_rect(x + 18 + (QS_W - 36) * qs_bright / 100 - 7, sy + 15, 14, 14, 7,
@@ -5081,6 +5081,11 @@ static void draw_quicksettings(int W, int H)
                    C_ACCENT_DEEP);
     gfx_round_rect(x + 18 + (QS_W - 36) * qs_vol / 100 - 6, sy + 16, 12, 12, 6,
                    C_WHITE);
+
+    int ty2 = sy + 40;
+    gfx_text_ui(x + 18, ty2, settings_sound() ? "Son : actif" : "Son : muet", C_INK);
+    gfx_text_ui(x + 18, ty2 + 18, ui_theme ? "Theme : sombre" : "Theme : clair", C_INK);
+    gfx_text_ui(x + 18, ty2 + 36, settings_net_dhcp() ? "Reseau : DHCP" : "Reseau : manuel", C_INK);
 
     int fy = y + QS_H - 42;
     gfx_fill(x + 12, fy - 8, QS_W - 24, 1, C_CHROME_EDGE);
@@ -5145,6 +5150,12 @@ static int qs_click(int mx, int my, int W, int H)
         settings_set_volume(v);
         klog("wm: volume %d", v);
         return 1;
+    }
+    int ty2 = (y + 44 + 2 * QS_TILE_H + QS_GAP + 22) + 56 + 40;
+    if (mx >= x + 18 && mx < x + QS_W - 18) {
+        if (my >= ty2 && my < ty2 + 16) { settings_set_sound(!settings_sound()); audio_set_ui_enabled(settings_sound()); klog("wm: quickset sound %s", settings_sound() ? "on" : "off"); return 1; }
+        if (my >= ty2 + 18 && my < ty2 + 34) { settings_toggle_theme(); klog("wm: quickset theme"); return 1; }
+        if (my >= ty2 + 36 && my < ty2 + 52) { settings_net_apply(settings_net_dhcp() ? 0 : 1, settings_net_ip(), settings_net_mask(), settings_net_gw(), settings_net_dns()); klog("wm: quickset network"); return 1; }
     }
     return 1;
 }
