@@ -493,14 +493,9 @@ void controlwin_draw(int x, int y, int w, int h)
         gfx_text_ui(cx, ly + 14 * 18, "Options par defaut : voir /assoc.ini", gfx_rgb(0x66, 0x66, 0x66));
     } else {
         put_line(cx, ly, "Version installee", WC_VERSION, gfx_rgb(0x1A, 0x1A, 0x1A));
-        if (settings_upd_hour() >= 0) {
-            buf[0] = (char)('0' + settings_upd_hour() / 10); buf[1] = (char)('0' + settings_upd_hour() % 10); buf[2] = ':';
-            buf[3] = (char)('0' + settings_upd_minute() / 10); buf[4] = (char)('0' + settings_upd_minute() % 10); buf[5] = '\0';
-            put_line(cx, ly + 28, "Derniere verification", buf, gfx_rgb(0x1A, 0x1A, 0x1A));
-        } else {
-            put_line(cx, ly + 28, "Derniere verification", "jamais", gfx_rgb(0x1A, 0x1A, 0x1A));
-        }
-        put_line(cx, ly + 56, "Etat", "A jour", gfx_rgb(0x10, 0x7C, 0x10));
+        put_line(cx, ly + 28, "Derniere version", "inconnue (pas de client HTTPS)", gfx_rgb(0x66, 0x66, 0x66));
+        put_line(cx, ly + 56, "Etat", "Reseau non disponible", gfx_rgb(0x99, 0x66, 0x00));
+        put_line(cx, ly + 84, "Lien", "github.com/cameleonnbss/windclone", gfx_rgb(0x00, 0x67, 0xC0));
     }
     gfx_round_rect(cx, y + 342, 240, 36, 5, gfx_rgb(0x00, 0x67, 0xC0));
     gfx_text_ui(cx + (240 - gfx_text_ui_width(actions[page])) / 2, y + 354,

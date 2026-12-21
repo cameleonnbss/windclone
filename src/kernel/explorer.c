@@ -453,6 +453,21 @@ static void ex_unique(char *out, int cap, const char *base, const char *name)
  * seek back, but a hundred names cost nothing. */
 static void ex_scan(void)
 {
+    if (ex_path[0] == '\0' && !ex_net_fetching) {
+        static int logged = 0;
+        if (!logged && volume_count() > 1) {
+            for (int i = 0; i < volume_count(); i++) {
+                struct wc_volume_info v;
+                if (volume_get(i, &v) == 0 && v.kind != 0) {
+                    serial_write("wm: removable disk ");
+                    char lc[2] = { v.letter, '\0' };
+                    serial_write(lc);
+                    serial_write("\n");
+                }
+            }
+            logged = 1;
+        }
+    }
     if (strcmp(ex_path, "net") == 0) {
         if (ex_net_fetching) {
             ex_count = 0;

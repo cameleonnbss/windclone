@@ -2930,7 +2930,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_DESKTOP)
         return 8;
     if (ctx_kind == CTX_TASKBAR)
-        return 3;
+        return 5;
     return 5;
 }
 
@@ -2955,7 +2955,9 @@ static const char *ctx_label(int row)
         switch (row) {
         case 0: return "Gestionnaire des taches";
         case 1: return "Parametres de la barre des taches";
-        default: return "Afficher le bureau";
+        case 2: return "Afficher le bureau";
+        case 3: return "Afficher cote a cote";
+        default: return "Empiler les fenetres";
         }
     }
     if (ctx_kind == CTX_TITLE) {
@@ -3112,11 +3114,37 @@ static void ctx_act(int row, int W, int H)
         } else if (row == 1) {
             open_fixed(WIN_SETTINGS);
             klog("wm: taskbar settings");
-        } else {
-            /* show desktop: minimize all */
+        } else if (row == 2) {
             for (int i = 0; i < WIN_TOTAL; i++)
                 if (wins[i].open && !wins[i].min) wins[i].min = 1;
             klog("wm: taskbar show desktop");
+        } else if (row == 3) {
+            int n = 0, ids[WIN_TOTAL];
+            for (int i = 0; i < WIN_TOTAL; i++) if (wins[i].open && !wins[i].min) ids[n++] = i;
+            int cols = n > 1 ? 2 : 1;
+            int rows = (n + cols - 1) / cols;
+            int w = W / cols, h = (H - TASKBAR_H) / rows;
+            for (int i = 0; i < n; i++) {
+                int r = i / cols, c = i % cols;
+                wins[ids[i]].x = c * w;
+                wins[ids[i]].y = r * h;
+                wins[ids[i]].w = w;
+                wins[ids[i]].h = h;
+                wins[ids[i]].max = 0; wins[ids[i]].snap = 0;
+            }
+            klog("wm: taskbar side by side");
+        } else {
+            int n = 0, ids[WIN_TOTAL];
+            for (int i = 0; i < WIN_TOTAL; i++) if (wins[i].open && !wins[i].min) ids[n++] = i;
+            for (int i = 0; i < n; i++) {
+                wins[ids[i]].x = 40 + i * 24;
+                wins[ids[i]].y = 40 + i * 24;
+                wins[ids[i]].w = W - 120;
+                wins[ids[i]].h = H - TASKBAR_H - 80;
+                wins[ids[i]].max = 0; wins[ids[i]].snap = 0;
+                raise_window(ids[i]);
+            }
+            klog("wm: taskbar stack");
         }
         painted_once = 0;
         return;
