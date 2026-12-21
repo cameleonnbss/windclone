@@ -133,10 +133,28 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   réponse illisible) avec bouton Réessayer. Le fichier `weather.city` choisit
   la ville recherchée et `weather.url` garde le mode test direct.
 - **Magnétophone** (`WIN_RECORDER`) : capture PCM 8 bits mono 8 kHz depuis la
-  SB16, forme d'onde, lecture, enregistrement WAV réel dans
-  `/tmp/enregistrement.wav` (VFS + disque/FAT via `state_save`) ; à la
-  réouverture et après redémarrage, le dernier enregistrement est rechargé et
-  réécoutable (testé QEMU avec SB16).
+  SB16 par blocs (tick noyau), forme d'onde, lecture, enregistrement WAV réel
+  dans `/tmp` (VFS + disque/FAT via `state_save`) ; à la réouverture le
+  dernier enregistrement est rechargé et réécoutable. **Pause/reprise** réelle :
+  bouton Pause (ou touche A/Espace) suspend la capture entre deux blocs puis la
+  reprend sans perdre les échantillons déjà pris (`recorder: recording pause
+  3200 samples`, `recording resume 3200 samples`) ; la lecture se met aussi en
+  pause/reprise au curseur courant (`recorder: pause 4960/16000 samples`,
+  `resume 4960/16000 samples`, puis `played` à la fin). **Liste des
+  enregistrements** : volet droit listant les WAV réels de `/tmp` (sélection
+  par clic ou J/K, chargement et lecture du fichier sélectionné ; les nouveaux
+  enregistrements prennent `/tmp/enregistrement.wav` puis
+  `enregistrement_2.wav`, etc.). **Renommage après coup** : touche N ou bouton
+  Renommer, saisie du nouveau nom (suffixe `.wav` ajouté si absent), renommage
+  réel du fichier (`state_rename`, `vfs_rename` + `disk_save`) journalisé
+  `recorder: rename /tmp/enregistrement_2.wav -> /tmp/…wav`. **Suppression avec
+  confirmation** : touche D ou bouton Supprimer, boîte « Supprimer cet
+  enregistrement ? » (O/Entrée valide, N/Échap annule), suppression réelle du
+  WAV (`state_remove`) et mise à jour de la liste (`recorder: delete …`,
+  `recorder: files N`). Testé QEMU avec SB16 : pause/reprise capture (3200
+  échantillons), 2 enregistrements sauvegardés, pause/reprise lecture, renommage
+  réel, suppression annulée puis confirmée. `audio.c` : `wait_ms` fait `hlt`
+  quand les interruptions sont ouvertes pour que l'interface reste réactive.
 - **Gestionnaire des tâches** (`WIN_TASKMGR`) : trois onglets cliquables
   (`Processus`, `Démarrage`, `Performances` ; touches `t`/`1`/`2`/`3`).
   **Processus** : liste réelle des processus du noyau (`proc_list` : nom, PID,

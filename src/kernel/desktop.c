@@ -1247,6 +1247,8 @@ int desktop_wants_frame(void)
         return 1;
     if (taskmgr_wants_frame())
         return 1;
+    if (recorder_wants_frame())
+        return 1;
     if (eventlog_wants_frame())
         return 1;
     if (wall == NULL)
@@ -7232,6 +7234,7 @@ void desktop_frame(void)
     int photo_tick = photowin_tick();
     int media_tick = mediawin_tick();
     int weather_tick = weatherwin_tick();
+    int rec_tick = recorder_tick();
 
     /* Two kinds of structural frame, kept apart on purpose. An event frame is
      * a click, a drag, the menu opening, the terminal or a program writing:
@@ -7241,7 +7244,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || dragging || resizing || snap_now
-                  || paint_changed || photo_tick || media_tick || weather_tick
+                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (tv_open != prev_tv_open)

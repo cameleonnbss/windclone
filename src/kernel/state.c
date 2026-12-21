@@ -73,3 +73,22 @@ int state_save(const char *path, const char *data, int len)
     }
     return 0;
 }
+
+int state_remove(const char *path)
+{
+    if (!path || !path[0]) return -1;
+    if (vfs_remove(path) < 0) return -1;
+    disk_save();
+    if (!disk_present() && fat_volume_count() > 0)
+        fat_delete(0, path);
+    return 0;
+}
+
+int state_rename(const char *from, const char *to)
+{
+    if (!from || !to || !from[0] || !to[0]) return -1;
+    if (vfs_exists(to)) return -1;
+    if (vfs_rename(from, to) < 0) return -1;
+    disk_save();
+    return 0;
+}

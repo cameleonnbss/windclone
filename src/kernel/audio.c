@@ -229,8 +229,14 @@ static void wait_ms(unsigned ms)
     if (ticks == 0)
         ticks = 1;
     uint64_t start = timer_ticks();
-    while (timer_ticks() - start < ticks)
-        __asm__ volatile("pause");
+    while (timer_ticks() - start < ticks) {
+        unsigned long flags;
+        __asm__ volatile("pushfq; pop %0" : "=r"(flags));
+        if (flags & 0x200UL)
+            __asm__ volatile("hlt");
+        else
+            __asm__ volatile("pause");
+    }
 }
 
 /* Hand the next chunk of the queued track to the card. Sets the tick at which
