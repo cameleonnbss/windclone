@@ -1084,6 +1084,7 @@ static void ex_dialog_commit(void)
         if (r == 0) {
             ex_status_set(tr("dossier_cree"));
             klog("wm: explorer mkdir %s", full);
+            disk_save();
             ex_scan();
         } else {
             ex_status_set(r == WC_EEXIST ? tr("ce_nom_existe_deja") :
@@ -1120,6 +1121,7 @@ static void ex_dialog_commit(void)
             vfs_close(fd);
             ex_status_set("Fichier cree");
             klog("wm: explorer new text file %s", full);
+            disk_save();
             ex_scan();
             /* open in notepad */
             extern void desktop_open_note(const char *path);
@@ -1137,6 +1139,7 @@ static void ex_dialog_commit(void)
             ex_undo_type = 1;
             ex_copy(ex_undo_a, (int)sizeof ex_undo_a, ex_rows[ex_sel].full);
             ex_copy(ex_undo_b, (int)sizeof ex_undo_b, target);
+            disk_save();
             ex_scan();
         } else {
             ex_status_set(r == WC_EPERM ? tr("element_protege") :
@@ -1291,6 +1294,7 @@ static void ex_paste(void)
             klog("wm: explorer paste %s -> %s", ex_clip, dst);
             ex_status_set(tr("deplace"));
             ex_clip_mode = 0;
+            disk_save();
             ex_scan();
             return;
         }
@@ -1325,6 +1329,7 @@ static void ex_paste(void)
     serial_write(" bytes\n");
     klog("wm: explorer paste ok");
     ex_status_set(vfs_isdir(dst) == 1 ? tr("dossier_copie") : tr("copie"));
+    disk_save();
     ex_scan();
 }
 
@@ -1530,6 +1535,7 @@ static void ex_recycle(const char *src)
     ex_copy(ex_undo_b, (int)sizeof ex_undo_b, dst);
     ex_status_set(tr("place_dans_la_corbeille"));
     ex_sel = -1;
+    disk_save();
     ex_scan();
 }
 
@@ -1625,6 +1631,7 @@ static void ex_restore_one(const char *trashpath)
         return;
     }
     vfs_remove(side);
+    disk_save();
     serial_write("wm: explorer restore ");
     serial_write(trashpath);
     serial_write(" -> ");

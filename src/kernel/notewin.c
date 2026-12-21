@@ -981,6 +981,7 @@ static void dlg_new_folder(void){
     int64_t r = vfs_mkdir(full);
     if(r==0){
         serial_write("wm: notewin mkdir "); serial_write(full); serial_write("\n");
+        disk_save();
         dlg_goto(dlg_dir);
     } else {
         serial_write("wm: notewin mkdir fail\n");
