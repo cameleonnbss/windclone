@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.302)
+# Audit des applications WindClone (0.1.304)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -169,12 +169,18 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `wc-app-taskmgr.png`, `wc-app-notepad-select.png`, `wc-app-filedlg.png`,
   `wc-app-calc-keyboard.png`, `wc-app-explorer-context.png` (en plus des
   captures 0.1.185 existantes).
-- `tools/apps3-test.py` (nouveau, QEMU de bout en bout, sans carte réseau) :
-  métadonnées réelles du lecteur multimédia, visionneuse Photos (BMP/PNG/JPEG,
-  zoom, rotation, infos, diaporama), WordPad (saisie, sélection, copier/coller,
-  `.txt` et `.rtf`), horloge + chronomètre, Météo hors ligne, Paint
+- `tools/apps3-test.py` (QEMU de bout en bout, **VM réseau** avec carte e1000
+  et `-netdev user,id=n0` comme les autres suites) : métadonnées réelles du
+  lecteur multimédia (`media: meta`), visionneuse Photos (BMP/PNG/JPEG, zoom,
+  rotation, infos, diaporama), WordPad (saisie, sélection, copier/coller,
+  `.txt` et `.rtf`), horloge + chronomètre, Météo sur réseau (vraie requête
+  HTTPS/JSON : dernier passage `weather: place Paris, France`, `weather: data
+  temp=8.6 wind=8.5 hum=88 code=3 days=3` + 3 prévisions ; le scénario accepte
+  aussi un état hors ligne propre `weather_offline_*`), Paint
   (rectangle/ligne/cercle, pot, annuler, PNG), recherche Explorateur
-  insensible à la casse avec compteur de résultats.
+  insensible à la casse avec compteur de résultats (`LOGO` 2 résultats,
+  `LOGOZZ` 0 résultat). Dernier passage complet sur `windclone.iso`
+  v0.1.304 : OK, 7 captures `/tmp/wc-app3-*.png`.
 - `tools/apps4-test.py` (QEMU, sans réseau) : Magnétophone (capture SB16,
   WAV, lecture), Visionneuse PDF (pages=2, FlateDecode, navigation N/P),
   Lecteur multimédia (playlist ajout/boucle/lecture/retrait), onglets et
