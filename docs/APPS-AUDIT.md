@@ -66,20 +66,22 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   notification (aiguilles heure/minute/seconde depuis la RTC), panneau
   date/jour/heure avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser,
   100 Hz). Carte Alarmes multi-alarmes réelle (jusqu'à 8 alarmes, 3 visibles à
-  la fois) : saisie clavier directe de l'heure (4 chiffres HHMM, ex. 0750),
-  nom facultatif (touche N ou champ nom), activation/arrêt et suppression par
-  alarme (boutons ou statut/x de chaque ligne, touches A/D, Tab pour changer
-  d'alarme, + pour ajouter), état complet dans `/clock.ini` (VFS + FAT).
-  Déclenchement vérifié chaque seconde par le noyau, chaque alarme active ayant
-  sa propre date/heure de dernier déclenchement (`clock: alarm HH:MM triggered
-  name=...`, bip 880 Hz + notification) ; testé QEMU le 21/12 : deux alarmes
-  créées (00:57 « Reveil » active, 03:51 « Bureau » active), troisième ajoutée
-  puis supprimée, déclenchement réel à la minute avec `audio: beep queued
-  880 Hz 300 ms` et `wm: notification pushed Horloge`, WAV SB16 écrit, puis
-  redémarrage : `clock: alarms loaded 2` et les deux noms/heures/états
-  retrouvés ; limite : 8 alarmes max, pas de répétition hebdomadaire ni de
-  snooze, une alarme déjà déclenchée dans la minute peut resonner après un
-  redémarrage immédiat dans la même minute.
+  la fois) : saisie clavier directe de l'heure (4 chiffres HHMM), nom
+  facultatif (touche N ou champ nom), activation/arrêt et suppression par
+  alarme (boutons ou statut/x des lignes, touches A/D, Tab, +), jours de
+  répétition hebdomadaire L M M J V S D cliquables par alarme, boutons snooze
+  « 5 min » et « 10 min » dans la notification d'alarme, état complet dans
+  `/clock.ini` (heures, jours, nom, activation, dernière minute déclenchée
+  `.last=`, report `.snooze=` en date+heure absolue). Le déclenchement vérifie
+  le jour sélectionné et mémorise la dernière minute déclenchée : pas de second
+  déclenchement après un redémarrage immédiat dans la même minute. Testé QEMU
+  le 21/12 : bascule du jour courant (masque 127→126→127) et persistance après
+  redémarrage, alarme réglée à la minute suivante, déclenchement réel avec
+  `clock: alarm HH:MM triggered`, bip 880 Hz + notification, clic sur
+  « 5 min » → `clock: alarm snooze 5 01:24`, redémarrage immédiat : aucun
+  nouveau déclenchement de la même minute ; limite : 8 alarmes max, snooze
+  planifié sur une seule échéance (pas de snooze répété), le second rappel
+  10 min n'a pas été attendu en QEMU (même chemin que 5 min).
 - **Météo** (`WIN_WEATHER`) : deux requêtes HTTPS réelles via la pile TLS du
   noyau. D'abord l'API de géocodage Open-Meteo renvoie le nom de la ville, le
   pays et les coordonnées ; ces coordonnées construisent la requête de
