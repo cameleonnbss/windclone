@@ -76,7 +76,7 @@ int  desktop_account_azerty(void);
 void desktop_account_load(void);
 void desktop_open_installer(void);
 void desktop_open_paint(void);
-void desktop_open_media(void);
+void desktop_open_media(const char *path);
 void desktop_open_photo(const char *path);
 void desktop_open_recorder(void);
 void desktop_open_pdf(const char *path);

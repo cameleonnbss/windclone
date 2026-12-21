@@ -3987,7 +3987,7 @@ int desktop_key_char(int ch)
                 desktop_open_note(NULL);
             } else if (line[0] == 'm' && line[1] == 'e' && line[2] == 'd' && line[3] == 'i' && line[4] == 'a' && line[5] == '\0') {
                 serial_write("shell: running 'media' from the prompt\n");
-                desktop_open_media();
+                desktop_open_media(NULL);
             } else if (line[0] == 'p' && line[1] == 'd' && line[2] == 'f' && line[3] == '\0') {
                 serial_write("shell: running 'pdf' from the prompt\n");
                 desktop_open_pdf("/docs/demo.pdf");
@@ -4662,7 +4662,7 @@ static void perform_menu_action(int action)
         }
         if (strcmp(p, "media") == 0) {
             serial_write("shell: launched 'media' from the start menu\n");
-            desktop_open_media();
+            desktop_open_media(NULL);
             break;
         }
         if (strcmp(p, "imgview") == 0) {
@@ -5362,6 +5362,13 @@ static void handle_press(int mx, int my, int W, int H)
             notif_open = !notif_open;
             painted_once = 0;
             klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
+            return;
+        }
+        if (mx >= W - 198 && mx < W - 182) {
+            /* Network tray icon: open the control panel network page. */
+            open_fixed(WIN_CONTROL);
+            controlwin_open_page(3);
+            klog("wm: network panel opened");
             return;
         }
         if (mx >= W - 216 && mx < W - 104) {
@@ -6290,10 +6297,10 @@ void desktop_open_note(const char *path)
     serial_write("wm: note opened via shell\n");
 }
 
-void desktop_open_media(void)
+void desktop_open_media(const char *path)
 {
     open_fixed(WIN_MEDIA);
-    mediawin_open();
+    mediawin_open(path);
     painted_once = 0;
     serial_write("wm: media opened via shell\n");
 }

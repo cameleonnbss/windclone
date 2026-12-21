@@ -541,7 +541,7 @@ static void pl_play(void)
     }
 }
 
-void mediawin_open(void)
+void mediawin_open(const char *path)
 {
     active = 1;
     sel = 0;
@@ -554,7 +554,21 @@ void mediawin_open(void)
     serial_write("media: opened ");
     serial_write_dec((uint64_t)count);
     serial_write(" files\n");
-    if (count > 0) select_item(0);
+    if (path && path[0]) {
+        /* find item whose path ends with the given file name */
+        const char *base = path;
+        const char *p = path;
+        while (*p) { if (*p == '/') base = p + 1; p++; }
+        int found = -1;
+        for (int i = 0; i < count; i++) {
+            const char *ip = items[i].path;
+            const char *ib = ip;
+            while (*ip) { if (*ip == '/') ib = ip + 1; ip++; }
+            if (strcmp(ib, base) == 0) { found = i; break; }
+        }
+        if (found >= 0) { select_item(found); play_item(found); }
+        else if (count > 0) select_item(0);
+    } else if (count > 0) select_item(0);
 }
 
 int mediawin_active(void) { return active; }

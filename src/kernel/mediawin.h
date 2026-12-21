@@ -2,7 +2,7 @@
 #ifndef MEDIAWIN_H
 #define MEDIAWIN_H
 
-void mediawin_open(void);
+void mediawin_open(const char *path);
 int  mediawin_active(void);
 void mediawin_close(void);
 void mediawin_draw(int x, int y, int w, int h);

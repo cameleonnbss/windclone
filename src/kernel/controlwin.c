@@ -176,6 +176,15 @@ void controlwin_open(void)
     s_write("control: opened\n");
     cp_log_page();
 }
+void controlwin_open_page(int p)
+{
+    active = 1;
+    page = p;
+    net_edit_field = -1;
+    net_err_set = 0;
+    s_write("control: opened page\n");
+    cp_log_page();
+}
 int controlwin_active(void) { return active; }
 void controlwin_close(void)
 {

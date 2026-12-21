@@ -878,10 +878,12 @@ static void ex_open_file(const char *full)
         serial_write(full);
         serial_write("\n");
         return;
-    } else if (ex_ends_with(full, ".wav")) {
-        desktop_open_media();
-        ex_status_set("Magnetophone ouvert");
-        serial_write("wm: explorer wav ");
+    } else if (ex_ends_with(full, ".wav") || ex_ends_with(full, ".avi") ||
+               ex_ends_with(full, ".mp4") || ex_ends_with(full, ".mkv") ||
+               ex_ends_with(full, ".mov") || ex_ends_with(full, ".mpg")) {
+        desktop_open_media(full);
+        ex_status_set("Lecteur multimedia ouvert");
+        serial_write("wm: explorer media ");
         serial_write(full);
         serial_write("\n");
         return;
@@ -977,6 +979,8 @@ static void ex_enter(int row)
 }
 
 static int ex_undo_type = 0; /* 0 none,1 rename,2 move,3 recycle */
+static int ex_openwith = 0;
+static char ex_openwith_file[128];
 static char ex_undo_a[128];
 static char ex_undo_b[128];
 
@@ -1087,6 +1091,15 @@ static void ex_new_folder(void)
 static void ex_new_text_file(void)
 {
     ex_dlg_open(3);
+}
+
+static void ex_open_with(int idx)
+{
+    if (idx < 0 || idx >= ex_count) return;
+    ex_copy(ex_openwith_file, (int)sizeof ex_openwith_file, ex_rows[idx].full);
+    ex_openwith = 1;
+    ex_status_set("Choisir une application");
+    klog("wm: explorer open with %s", ex_openwith_file);
 }
 
 static void ex_rename(void)
@@ -2605,14 +2618,30 @@ void explorer_draw(int x, int y, int w, int h)
         int myr = ex_ctx_y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 10 + 8;
+        int menu_h = item_h * 11 + 8;
         gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
         gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
         gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-        const char *items[10] = { "Ouvrir", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Actualiser" };
-        for (int i = 0; i < 10; i++) {
+        const char *items[11] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Actualiser" };
+        for (int i = 0; i < 11; i++) {
             int iy = y + myr + 4 + i * item_h;
             gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
+        }
+    }
+
+    /* Open-with popup. */
+    if (ex_openwith) {
+        const char *apps[6] = { "Bloc-notes", "WordPad", "Photos", "Lecteur multimedia", "Visionneuse PDF", "Annuler" };
+        int dw = 220, dh = 6 * 24 + 16;
+        int dx = x + (w - dw) / 2;
+        int dy = y + (h - dh) / 2;
+        gfx_blend_rect(x, y, w, h, C_BLACK_CHROME, 90);
+        gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE_CHROME);
+        gfx_frame(dx, dy, dw, dh, C_BORDER_CHROME);
+        gfx_text_ui_bold(dx + 12, dy + 10, "Ouvrir avec", C_INK_CHROME);
+        for (int i = 0; i < 6; i++) {
+            int iy = dy + 30 + i * 24;
+            gfx_text_ui(dx + 16, iy + 4, apps[i], C_INK_CHROME);
         }
     }
 
@@ -2663,12 +2692,36 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
         return 1;
     }
+    if (ex_openwith) {
+        int dw = 220, dh = 6 * 24 + 16;
+        int dx = x + (w - dw) / 2;
+        int dy = y + (h - dh) / 2;
+        for (int i = 0; i < 6; i++) {
+            int iy = dy + 30 + i * 24;
+            if (mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 22) {
+                ex_openwith = 0;
+                if (i == 5) { ex_status_set("Annule"); return 1; }
+                /* launch appropriate app */
+                const char *f = ex_openwith_file;
+                if (i == 0) { desktop_open_note(f); ex_status_set("Bloc-notes ouvert"); }
+                else if (i == 1) { desktop_open_wordpad(f); ex_status_set("WordPad ouvert"); }
+                else if (i == 2) { desktop_open_photo(f); ex_status_set("Photos ouvert"); }
+                else if (i == 3) { desktop_open_media(f); ex_status_set("Lecteur ouvert"); }
+                else if (i == 4) { desktop_open_pdf(f); ex_status_set("PDF ouvert"); }
+                return 1;
+            }
+        }
+        /* click outside closes */
+        ex_openwith = 0;
+        ex_status_set("Annule");
+        return 1;
+    }
     if (ex_ctx) {
         int mxr = mx - x;
         int myr = my - y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 10 + 8;
+        int menu_h = item_h * 11 + 8;
         if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
             myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
             ex_ctx = 0;
@@ -2676,33 +2729,36 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
         int item = (myr - ex_ctx_y - 4) / item_h;
         if (item < 0) item = 0;
-        if (item > 8) item = 8;
+        if (item > 10) item = 10;
         ex_sel = ex_ctx_idx;
         if (item == 0) {
             ex_enter(ex_ctx_idx);
             klog("wm: explorer context open");
         } else if (item == 1) {
+            ex_open_with(ex_ctx_idx);
+            klog("wm: explorer context open with");
+        } else if (item == 2) {
             ex_copy_selected(0);
             klog("wm: explorer context copy");
-        } else if (item == 2) {
+        } else if (item == 3) {
             ex_copy_selected(1);
             klog("wm: explorer context cut");
-        } else if (item == 3) {
+        } else if (item == 4) {
             ex_paste();
             klog("wm: explorer context paste");
-        } else if (item == 4) {
+        } else if (item == 5) {
             ex_rename();
             klog("wm: explorer context rename");
-        } else if (item == 5) {
+        } else if (item == 6) {
             ex_delete();
             klog("wm: explorer context delete");
-        } else if (item == 6) {
+        } else if (item == 7) {
             ex_props_open(ex_ctx_idx);
             klog("wm: explorer context properties");
-        } else if (item == 7) {
+        } else if (item == 8) {
             ex_new_folder();
             klog("wm: explorer context new folder");
-        } else if (item == 8) {
+        } else if (item == 9) {
             ex_new_text_file();
             klog("wm: explorer context new text file");
         } else {
