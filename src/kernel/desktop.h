@@ -16,6 +16,7 @@
 #define WINDCLONE_DESKTOP_H
 
 void desktop_frame(void);
+void desktop_tick(void);
 
 /* True when the desktop has motion of its own to show — the wallpaper's phase
  * has moved since the last frame. The idle loop ORs this into its redraw

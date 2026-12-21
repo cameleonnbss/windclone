@@ -727,6 +727,7 @@ void kmain(void)
         uint64_t ticks = timer_ticks();
         if (ticks >= last_second + 100) {
             last_second = ticks;
+            if (gfx_up) desktop_tick();
             serial_write("uptime: ");
             serial_write_dec(last_second / 100);
             serial_write("s (ticks ");

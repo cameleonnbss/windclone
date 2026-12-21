@@ -60,9 +60,13 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 - **WordPad** (`WIN_WORDPAD`) : saisie, sélection (Shift+flèches, Ctrl+A),
   copier/couper/coller, curseur visible, retour à la ligne, ouverture et
   enregistrement `.txt` et RTF simple (`{\rtf1...\par...}`).
-- **Horloge** : horloge analogique dessinée dans la zone de notification
-  (aiguilles heure/minute/seconde depuis la RTC), panneau date/jour/heure
-  avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser, 100 Hz).
+- **Horloge / Alarmes** : horloge analogique dessinée dans la zone de
+  notification (aiguilles heure/minute/seconde depuis la RTC), panneau
+  date/jour/heure avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser,
+  100 Hz). Carte Alarmes réelle : heure/minutes réglables (H-/H+/M-/M+),
+  activation/arrêt, heure et état persistés dans `/clock.ini` (VFS + FAT),
+  déclenchement vérifié chaque seconde par le noyau (`clock: alarm HH:MM
+  triggered`, bip + notification) ; testé QEMU clic, disque et redémarrage.
 - **Météo** (`WIN_WEATHER`) : deux requêtes HTTPS réelles via la pile TLS du
   noyau. D'abord l'API de géocodage Open-Meteo renvoie le nom de la ville, le
   pays et les coordonnées ; ces coordonnées construisent la requête de
