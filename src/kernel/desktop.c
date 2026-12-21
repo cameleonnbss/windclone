@@ -5925,6 +5925,7 @@ static void login_attempt(void)
     tmpfs_set_user(login_account_names[login_sel_account]);
     painted_once = 0;
     login_locked = 0;
+    serial_write("wm: unlocked\n");
     login_err = 0;
     login_pw_len = 0;
     login_pw[0] = '\0';
@@ -6181,6 +6182,7 @@ static void login_lock(void)
     login_pw_len = 0;
     login_pw[0] = '\0';
     serial_write("wm: login locked\n");
+    serial_write("wm: locked\n");
     klog("wm: session locked");
 }
 
