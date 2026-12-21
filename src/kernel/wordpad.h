@@ -3,6 +3,7 @@
 #define WORDPAD_H
 
 void wordpad_open(const char *path);
+void wordpad_find_next(void);
 int  wordpad_active(void);
 void wordpad_close(void);
 int wordpad_request_close(void);

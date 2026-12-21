@@ -44,6 +44,11 @@ static int vcount;
 static int vcols = 80;
 
 static int dl;                 /* 0 none, 1 save, 2 open */
+static int fdlg;               /* 0 none, 1 find, 2 replace */
+static char find_text[64]; static int find_len = 0;
+static char repl_text[64]; static int repl_len = 0;
+static int find_focus = 0;     /* 0 find, 1 replace */
+static int find_match = -1;
 static char dlg_path[128];
 static int dlg_len;
 static int dlg_mode;           /* for save: 0 txt, 1 rtf */
@@ -516,9 +521,91 @@ static void log_sel(void)
     }
 }
 
+/* find helpers */
+static int find_next_wp(int from)
+{
+    if (find_len == 0) return -1;
+    for (int i = from; i + find_len <= len; i++) {
+        int ok = 1;
+        for (int j = 0; j < find_len; j++) if (buf[i + j] != find_text[j]) { ok = 0; break; }
+        if (ok) return i;
+    }
+    return -1;
+}
+
+static void do_find_wp(void)
+{
+    if (find_len == 0) { find_match = -1; serial_write("wordpad: find none\n"); return; }
+    int start = caret;
+    if (find_match >= 0 && caret <= find_match + find_len) start = find_match + 1;
+    int pos = find_next_wp(start);
+    if (pos < 0 && start > 0) pos = find_next_wp(0);
+    if (pos >= 0) {
+        caret = pos; find_match = pos;
+        serial_write("wordpad: find "); serial_write(find_text);
+        serial_write(" at "); serial_write_dec((uint64_t)pos); serial_write("\n");
+    } else {
+        find_match = -1;
+        serial_write("wordpad: find none\n");
+    }
+    rebuild();
+}
+
+void wordpad_find_next(void) { if (active) do_find_wp(); }
+
+static void do_replace_one_wp(void)
+{
+    if (find_len == 0) return;
+    int pos = find_next_wp(caret);
+    if (pos < 0) { serial_write("wordpad: find none\n"); return; }
+    sel_anchor = pos; caret = pos + find_len;
+    delete_sel();
+    for (int i = 0; i < repl_len; i++) insert_ch(repl_text[i]);
+    caret = pos + repl_len;
+    find_match = pos;
+    dirty = 1;
+    rebuild();
+    serial_write("wordpad: replaced 1\n");
+}
+
+static void do_replace_all_wp(void)
+{
+    int pos = 0;
+    int count = 0;
+    while ((pos = find_next_wp(pos)) >= 0) {
+        sel_anchor = pos; caret = pos + find_len;
+        delete_sel();
+        for (int i = 0; i < repl_len; i++) insert_ch(repl_text[i]);
+        pos = pos + (repl_len > 0 ? repl_len : 1);
+        count++;
+        if (count > 1000) break;
+    }
+    caret = 0; sel_anchor = -1;
+    dirty = 1;
+    rebuild();
+    serial_write("wordpad: replaced all\n");
+}
+
 void wordpad_key(int ch)
 {
     if (!active) return;
+    if (fdlg) {
+        if (ch == 27) { fdlg = 0; return; }
+        if (ch == '\n') {
+            if (fdlg == 1) do_find_wp(); else do_replace_one_wp();
+            fdlg = 0; return;
+        }
+        if ((ch == 'a' || ch == 'A') && fdlg == 2) { do_replace_all_wp(); fdlg = 0; return; }
+        if (find_focus == 0) {
+            if (ch == '\b') { if (find_len > 0) { find_len--; find_text[find_len] = '\0'; } }
+            else if (ch >= 32 && ch < 127 && find_len < 63) { find_text[find_len++] = (char)ch; find_text[find_len] = '\0'; }
+        } else {
+            if (ch == '\b') { if (repl_len > 0) { repl_len--; repl_text[repl_len] = '\0'; } }
+            else if (ch >= 32 && ch < 127 && repl_len < 63) { repl_text[repl_len++] = (char)ch; repl_text[repl_len] = '\0'; }
+        }
+        if (ch == '\t') find_focus = find_focus ? 0 : 1;
+        return;
+    }
     if (esc_state == 1 && (unsigned)(timer_ticks() - (unsigned)esc_tick) > 40) {
         esc_state = 0;
         if (dl) dl = 0;
@@ -596,6 +683,9 @@ void wordpad_key(int ch)
         return;
     }
     if (ch == 15) { dlg_open(2); return; }     /* Ctrl+O */
+    if (ch == 6) { fdlg = 1; find_focus = 0; return; }   /* Ctrl+F find */
+    if (ch == 7) { do_find_wp(); return; }              /* Ctrl+G find next */
+    if (ch == 8) { fdlg = 2; find_focus = 0; return; }   /* Ctrl+H replace */
     if (ch == 8 || ch == 127) {
         if (has_sel()) {
             int n = delete_sel();
@@ -901,6 +991,25 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_fill(dx + dw - 100, by, 88, 26, gfx_rgb(0xEA, 0xEA, 0xEA));
         gfx_frame(dx + dw - 100, by, 88, 26, gfx_rgb(0x80, 0x80, 0x80));
         gfx_text_ui(dx + dw - 84, by + 5, tr("cancel"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    if (fdlg) {
+        int dw = 420, dh = fdlg == 2 ? 150 : 120;
+        int dx = x + (w - dw) / 2, dy = y + 120;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 50);
+        gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF6, 0xF7, 0xF9));
+        gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
+        gfx_text_ui_bold(dx + 14, dy + 12, fdlg == 1 ? "Rechercher" : "Remplacer", gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui(dx + 14, dy + 32, "Chercher:", gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_fill(dx + 90, dy + 30, dw - 104, 20, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(dx + 90, dy + 30, dw - 104, 20, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(dx + 94, dy + 33, find_text, gfx_rgb(0x1A, 0x1A, 0x1A));
+        if (fdlg == 2) {
+            gfx_text_ui(dx + 14, dy + 58, "Remplacer:", gfx_rgb(0x5C, 0x5C, 0x5C));
+            gfx_fill(dx + 90, dy + 56, dw - 104, 20, gfx_rgb(0xFF, 0xFF, 0xFF));
+            gfx_frame(dx + 90, dy + 56, dw - 104, 20, gfx_rgb(0x00, 0x78, 0xD4));
+            gfx_text_ui(dx + 94, dy + 59, repl_text, gfx_rgb(0x1A, 0x1A, 0x1A));
+        }
+        gfx_text_ui(dx + 14, dy + dh - 18, "Entree: OK  Tab: champ  Esc: annuler", gfx_rgb(0x5C, 0x5C, 0x5C));
     }
     if (dl == 3) {
         int dw = 360, dh = 110;

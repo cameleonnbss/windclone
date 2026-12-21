@@ -5215,6 +5215,8 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_SEARCH:
+        if (notewin_active()) { notewin_find_next(); break; }
+        if (wordpad_active()) { wordpad_find_next(); break; }
         serial_write("wm: shortcut Win+S\n");
         if (search_open)
             search_close();

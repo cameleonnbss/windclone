@@ -863,8 +863,10 @@ static int find_next(int from){
 
 static void do_find(void){
     if(find_len==0){ find_match=-1; serial_write("notewin: find none\n"); return; }
-    int pos = find_next(caret);
-    if(pos<0 && caret>0) pos = find_next(0);
+    int start = caret;
+    if (find_match >= 0 && caret <= find_match + find_len) start = find_match + 1;
+    int pos = find_next(start);
+    if(pos<0 && start>0) pos = find_next(0);
     if(pos>=0){
         caret=pos; find_match=pos;
         serial_write("notewin: find "); serial_write(find_text);
@@ -874,6 +876,8 @@ static void do_find(void){
         serial_write("notewin: find none\n");
     }
 }
+
+void notewin_find_next(void){ if(active) do_find(); }
 
 static void do_replace_one(void){
     if(find_len==0) return;
@@ -896,6 +900,7 @@ static void do_replace_one(void){
     for(int j=0;j<repl_len;j++) buf[pos+j]=repl_text[j];
     buf_len += delta; buf[buf_len]='\0';
     caret = pos + repl_len;
+    find_match = pos;
     dirty=1;
     /* record inserted */
     push_undo(OP_INS, pos, repl_text, repl_len);
@@ -906,7 +911,6 @@ static void do_replace_all(void){
     char *oldbuf = kmalloc(oldlen + 1);
     if (!oldbuf) { serial_write("notewin: out of memory\n"); return; }
     for (int i = 0; i <= oldlen; i++) oldbuf[i] = buf[i];
-    for (int i = 0; i <= buf_len; i++) oldbuf[i] = buf[i];
     int pos = 0;
     while ((pos = find_next(pos)) >= 0) {
         int delta = repl_len - find_len;
