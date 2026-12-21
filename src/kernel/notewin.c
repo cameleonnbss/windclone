@@ -67,6 +67,11 @@ static char repl_text[64];
 static int repl_len = 0;
 static int find_focus = 0; /* 0=find,1=replace */
 
+#define UNDO_MAX 32
+typedef struct { char buf[BUF_MAX]; int buf_len, caret, sel_anchor; } snap_t;
+static snap_t hist[UNDO_MAX+1];
+static int hist_n = 1, hist_cur = 0;
+
 #define NOTE_STATE "/notewin.session"
 static void tab_save(void);
 static void tab_load(int idx);
@@ -179,9 +184,45 @@ static int note_state_load(void){
     return 1;
 }
 
+static void hist_reset(void);
 static void reset_doc(void){
     buf_len=0; buf[0]='\0'; caret=0; scroll=0; dirty=0;
     sel_anchor=-1; find_match=-1; vcount=0;
+    hist_reset();
+}
+
+static void hist_reset(void){
+    hist[0].buf_len = buf_len; hist[0].caret = caret; hist[0].sel_anchor = sel_anchor;
+    for(int i=0;i<=buf_len;i++) hist[0].buf[i]=buf[i];
+    hist_n = 1; hist_cur = 0;
+}
+static void record_state(void){
+    if(hist_cur < hist_n - 1) hist_n = hist_cur + 1;
+    if(hist_n == UNDO_MAX + 1){
+        for(int i=1;i<=UNDO_MAX;i++) hist[i-1]=hist[i];
+        hist_cur--; hist_n--;
+    }
+    hist_cur++;
+    hist[hist_cur].buf_len = buf_len; hist[hist_cur].caret = caret; hist[hist_cur].sel_anchor = sel_anchor;
+    for(int i=0;i<=buf_len;i++) hist[hist_cur].buf[i]=buf[i];
+    hist_n = hist_cur + 1;
+}
+static void restore_state(snap_t *s){
+    buf_len = s->buf_len; caret = s->caret; sel_anchor = s->sel_anchor;
+    for(int i=0;i<=buf_len;i++) buf[i]=s->buf[i];
+    dirty=1; vcount=0;
+}
+static void do_undo(void){
+    if(hist_cur <= 0){ serial_write("notewin: nothing to undo\n"); return; }
+    hist_cur--;
+    restore_state(&hist[hist_cur]);
+    serial_write("notewin: undo\n");
+}
+static void do_redo(void){
+    if(hist_cur >= hist_n - 1){ serial_write("notewin: nothing to redo\n"); return; }
+    hist_cur++;
+    restore_state(&hist[hist_cur]);
+    serial_write("notewin: redo\n");
 }
 
 static void rebuild_vlines(int w){
@@ -267,6 +308,7 @@ static void log_sel(const char *tag){
 }
 
 static void insert_char(char c){
+    record_state();
     if(has_sel()) delete_selection_raw();
     if(buf_len+1>=BUF_MAX) return;
     for(int i=buf_len;i>caret;i--) buf[i]=buf[i-1];
@@ -274,11 +316,13 @@ static void insert_char(char c){
 }
 
 static void backspace(void){
+    record_state();
     if(has_sel()){ int n=delete_selection_raw(); serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)n); serial_write("\n"); return; }
     if(caret>0){ caret--; for(int i=caret;i<buf_len;i++) buf[i]=buf[i+1]; buf_len--; buf[buf_len]='\0'; dirty=1; }
 }
 
 static void delete_char(void){
+    record_state();
     if(has_sel()){ int n=delete_selection_raw(); serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)n); serial_write("\n"); return; }
     if(caret<buf_len){ for(int i=caret;i<buf_len;i++) buf[i]=buf[i+1]; buf_len--; buf[buf_len]='\0'; dirty=1; }
 }
@@ -490,6 +534,7 @@ static void tab_load(int idx){
     buf_len=t->buf_len; caret=t->caret; scroll=t->scroll; dirty=t->dirty;
     has_file=t->has_file; sel_anchor=t->sel_anchor; find_match=t->find_match;
     vcount=0;
+    hist_reset();
     i=0; while(t->filename[i] && i<127){ filename[i]=t->filename[i]; i++; } filename[i]='\0';
 }
 static void tab_switch(int idx){
@@ -535,6 +580,7 @@ static void do_open_path(const char *p){
     tmp[n]='\0';
     reset_doc();
     int i=0; while(tmp[i]&&i<BUF_MAX-1){ buf[i]=tmp[i]; i++; } buf[i]='\0'; buf_len=i; caret=0; dirty=0;
+    hist_reset();
     set_filename(p); has_file=1;
     tab_save();
     serial_write("wm: notewin opened ");
@@ -620,6 +666,7 @@ static void do_replace_one(void){
     if(find_len==0) return;
     int pos = find_next(caret);
     if(pos<0) return;
+    record_state();
     /* replace */
     int delta = repl_len - find_len;
     if(buf_len + delta >= BUF_MAX) return;
@@ -636,6 +683,7 @@ static void do_replace_one(void){
 }
 
 static void do_replace_all(void){
+    record_state();
     int pos=0;
     while((pos=find_next(pos))>=0){
         /* replace at pos */
@@ -738,6 +786,7 @@ static void do_copy(void){
 }
 static void do_cut(void){
     if(!has_sel()){ serial_write("notewin: cut 0\n"); return; }
+    record_state();
     do_copy();
     int n=delete_selection_raw();
     serial_write("notewin: cut ");
@@ -746,6 +795,7 @@ static void do_cut(void){
 }
 static void do_paste(void){
     if(wc_clip_len<=0){ serial_write("notewin: pasted 0\n"); return; }
+    record_state();
     if(has_sel()) delete_selection_raw();
     int n=wc_clip_len;
     if(buf_len+n>=BUF_MAX) n=BUF_MAX-1-buf_len;
@@ -904,16 +954,11 @@ void notewin_key(int ch){
         else do_save();
         return;
     }
-    if(ch==25){ /* Ctrl+Y save as */
-        char prevfile[128]; int pl=0;
-        if(has_file){ while(filename[pl] && pl<127){ prevfile[pl]=filename[pl]; pl++; } }
-        prevfile[pl]='\0';
-        open_dialog(DLG_SAVEAS,"/tmp");
-        if(has_file && pl>0){
-            int k=0; while(prevfile[k] && k<127){ dlg_path[k]=prevfile[k]; k++; }
-            dlg_path[k]='\0'; dlg_len=k;
-        }
-        return;
+    if(ch==26){ /* Ctrl+Z undo */
+        do_undo(); return;
+    }
+    if(ch==25){ /* Ctrl+Y redo */
+        do_redo(); return;
     }
     if(ch==6){ /* Ctrl+F find */ dlg=DLG_FIND; find_focus=0; return; }
     if(ch==7){ /* Ctrl+G find next */ do_find(); return; }
@@ -935,7 +980,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     if(my >= wy && my < wy+24){
         /* button regions */
         int bx=wx+4;
-        const char* labels[] = {"Nouveau","Ouvrir","Enregistrer","Rechercher","Remplacer","Retour","Fermer"};
+        const char* labels[] = {"Nouveau","Ouvrir","Enregistrer","Enreg.sous","Annuler","Retablir","Rechercher","Remplacer","Retour","Fermer"};
         /* simple: click position maps to button by width */
         int x=bx;
         for(int i=0;i<7;i++){
@@ -944,10 +989,22 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
                 if(i==0) do_new();
                 else if(i==1){ open_dialog(DLG_OPEN,"/"); }
                 else if(i==2){ if(!has_file){ open_dialog(DLG_SAVEAS,"/tmp"); } else do_save(); }
-                else if(i==3){ dlg=DLG_FIND; find_focus=0; }
-                else if(i==4){ dlg=DLG_REPLACE; find_focus=0; }
-                else if(i==5){ wrap=!wrap; }
-                else if(i==6){ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
+                else if(i==3){
+                    char prevfile[128]; int pl=0;
+                    if(has_file){ while(filename[pl] && pl<127){ prevfile[pl]=filename[pl]; pl++; } }
+                    prevfile[pl]='\0';
+                    open_dialog(DLG_SAVEAS,"/tmp");
+                    if(has_file && pl>0){
+                        int k=0; while(prevfile[k] && k<127){ dlg_path[k]=prevfile[k]; k++; }
+                        dlg_path[k]='\0'; dlg_len=k;
+                    }
+                }
+                else if(i==4){ do_undo(); }
+                else if(i==5){ do_redo(); }
+                else if(i==6){ dlg=DLG_FIND; find_focus=0; }
+                else if(i==7){ dlg=DLG_REPLACE; find_focus=0; }
+                else if(i==8){ wrap=!wrap; }
+                else if(i==9){ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
                 return;
             }
             x+=lw+4;
