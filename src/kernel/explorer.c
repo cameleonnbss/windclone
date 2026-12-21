@@ -985,6 +985,9 @@ static void ex_dlg_open(int kind)
     if (kind == 1) {
         ex_copy(ex_input, (int)sizeof ex_input, tr("new_folder"));
         ex_input_len = ex_len(ex_input);
+    } else if (kind == 3) {
+        ex_copy(ex_input, (int)sizeof ex_input, "Nouveau document texte.txt");
+        ex_input_len = ex_len(ex_input);
     } else if (kind == 2 && ex_sel >= 0) {
         ex_copy(ex_input, (int)sizeof ex_input, ex_rows[ex_sel].name);
         ex_input_len = ex_len(ex_input);
@@ -1014,6 +1017,43 @@ static void ex_dialog_commit(void)
                           tr("creation_impossible"));
             klog("wm: explorer mkdir refused %d", (int)r);
         }
+    } else if (ex_dlg == 3) {
+        /* number the file if it already exists */
+        if (vfs_exists(full)) {
+            char base[96]; ex_copy(base, (int)sizeof base, ex_input);
+            /* strip .txt */
+            int bl = ex_len(base);
+            if (bl > 4 && base[bl-4]=='.' && base[bl-3]=='t' && base[bl-2]=='x' && base[bl-1]=='t') base[bl-4]='\0';
+            for (int n = 2; n < 100; n++) {
+                char cand[128];
+                /* build base (n).txt */
+                int ci = 0;
+                for (int q = 0; base[q] && ci < 100; q++) cand[ci++] = base[q];
+                cand[ci++] = ' ';
+                cand[ci++] = '(';
+                if (n >= 10) cand[ci++] = (char)('0' + n / 10);
+                cand[ci++] = (char)('0' + n % 10);
+                cand[ci++] = ')';
+                const char *ext = ".txt";
+                for (int q = 0; ext[q]; q++) cand[ci++] = ext[q];
+                cand[ci] = '\0';
+                ex_join(full, (int)sizeof full, ex_path, cand);
+                if (!vfs_exists(full)) break;
+            }
+        }
+        int64_t fd = vfs_open_flags(full, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd >= 0) {
+            vfs_close(fd);
+            ex_status_set("Fichier cree");
+            klog("wm: explorer new text file %s", full);
+            ex_scan();
+            /* open in notepad */
+            extern void desktop_open_note(const char *path);
+            desktop_open_note(full);
+        } else {
+            ex_status_set("Creation impossible");
+            klog("wm: explorer new text file refused");
+        }
     } else if (ex_dlg == 2 && ex_sel >= 0) {
         ex_join(target, (int)sizeof target, ex_path, ex_input);
         int64_t r = vfs_rename(ex_rows[ex_sel].full, target);
@@ -1035,6 +1075,11 @@ static void ex_dialog_commit(void)
 static void ex_new_folder(void)
 {
     ex_dlg_open(1);
+}
+
+static void ex_new_text_file(void)
+{
+    ex_dlg_open(3);
 }
 
 static void ex_rename(void)
@@ -2500,12 +2545,12 @@ void explorer_draw(int x, int y, int w, int h)
         int myr = ex_ctx_y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 9 + 8;
+        int menu_h = item_h * 10 + 8;
         gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
         gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
         gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-        const char *items[9] = { "Ouvrir", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Actualiser" };
-        for (int i = 0; i < 9; i++) {
+        const char *items[10] = { "Ouvrir", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Actualiser" };
+        for (int i = 0; i < 10; i++) {
             int iy = y + myr + 4 + i * item_h;
             gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
         }
@@ -2563,7 +2608,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         int myr = my - y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 9 + 8;
+        int menu_h = item_h * 10 + 8;
         if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
             myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
             ex_ctx = 0;
@@ -2597,6 +2642,9 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         } else if (item == 7) {
             ex_new_folder();
             klog("wm: explorer context new folder");
+        } else if (item == 8) {
+            ex_new_text_file();
+            klog("wm: explorer context new text file");
         } else {
             ex_scan();
             ex_status_set(tr("actualise"));

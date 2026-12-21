@@ -2887,7 +2887,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP)
-        return 7;
+        return 8;
     return 3;
 }
 
@@ -2923,6 +2923,7 @@ static const char *ctx_label(int row)
     case 4:  return tr("parametres_daffichage");
     case 5:  return "Panneau de configuration";
     case 6:  return "Editeur de registre";
+    case 7:  return "Nouveau document texte";
     default: return "";
     }
 }
@@ -3038,6 +3039,17 @@ static void ctx_act(int row, int W, int H)
             open_fixed(WIN_REGEDIT);
             regedit_open();
             serial_write("wm: desktop regedit opened\n");
+        } else if (row == 7) {
+            /* create a new text file on desktop */
+            const char *name = "Nouveau document texte.txt";
+            char path[64]; int pi = 0;
+            const char *root = "/";
+            for (int q = 0; root[q]; q++) path[pi++] = root[q];
+            for (int q = 0; name[q] && pi < 60; q++) path[pi++] = name[q];
+            path[pi] = '\0';
+            int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (fd >= 0) { vfs_close(fd); desktop_open_note(path); }
+            serial_write("wm: desktop new text file\n");
         }
     } else if (kind == CTX_ICON) {
         int idx = ctx_icon;
