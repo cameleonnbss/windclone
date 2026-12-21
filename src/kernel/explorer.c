@@ -2567,6 +2567,27 @@ void explorer_draw(int x, int y, int w, int h)
         sres[ri] = '\0';
         status = sres;
     } else {
+        int selcount = 0, selidx = -1;
+        for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { selcount++; selidx = i; }
+        if (selcount == 1 && selidx >= 0) {
+            static char sbuf[160];
+            int ri = 0;
+            for (int i = 0; ex_rows[selidx].name[i] && ri < 60; i++) sbuf[ri++] = ex_rows[selidx].name[i];
+            sbuf[ri++] = ' '; sbuf[ri++] = '-'; sbuf[ri++] = ' ';
+            if (ex_rows[selidx].dir) {
+                const char *d = "Dossier";
+                for (int i = 0; d[i]; i++) sbuf[ri++] = d[i];
+            } else {
+                char sz[24]; ex_fmt_size(ex_rows[selidx].size, sz);
+                for (int i = 0; sz[i]; i++) sbuf[ri++] = sz[i];
+                sbuf[ri++] = ' '; sbuf[ri++] = '-'; sbuf[ri++] = ' ';
+                /* date not stored; show type */
+                const char *t = ex_ends_with(ex_rows[selidx].full, ".txt") ? "Document texte" : "Fichier";
+                for (int i = 0; t[i]; i++) sbuf[ri++] = t[i];
+            }
+            sbuf[ri] = '\0';
+            status = sbuf;
+        } else {
         /* Status bar: item count + free space. */
         static char stbuf[128];
         int ri = 0;
@@ -2593,6 +2614,7 @@ void explorer_draw(int x, int y, int w, int h)
         }
         stbuf[ri] = '\0';
         status = stbuf;
+        }
     }
     if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, tr("ready")) == 0)
         status = tr("ram_volatile__ce_dossier_sera_vide_au_redemarrage");
