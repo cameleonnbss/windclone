@@ -93,6 +93,9 @@ enum {
     WC_SYS_ESCAPE,       /* Escape: close dialog / cancel                  */
     WC_SYS_SECURE,       /* Ctrl+Alt+Del: secure screen                    */
     WC_SYS_CLIPBOARD_HISTORY, /* Win+V: clipboard history panel               */
+    WC_SYS_NEWDESKTOP,   /* Win+Ctrl+D: new virtual desktop                */
+    WC_SYS_PREVDESKTOP,  /* Win+Ctrl+Left: previous virtual desktop        */
+    WC_SYS_NEXTDESKTOP,  /* Win+Ctrl+Right: next virtual desktop           */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

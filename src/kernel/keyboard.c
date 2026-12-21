@@ -611,6 +611,26 @@ static void keyboard_decode(uint8_t sc)
         win_down = 0;
         return;
     }
+    /* Win+Ctrl+D creates a new virtual desktop. */
+    if (base == 0x20 && win_down && ctrl_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_NEWDESKTOP);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
+    /* Win+Ctrl+Left/Right switches virtual desktop. */
+    if (base == 0x4B && win_down && ctrl_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_PREVDESKTOP);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
+    if (base == 0x4D && win_down && ctrl_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_NEXTDESKTOP);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
     /* F1 opens the help/cheatsheet: the command list comes from the same
      * dispatch the prompt uses, so it cannot drift from what really runs. */
     if (base == 0x3B && !ctrl_down && !alt_down && !shift_down && !win_down) {

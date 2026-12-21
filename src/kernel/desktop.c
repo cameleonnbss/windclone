@@ -199,6 +199,7 @@ struct window {
     int snap;                  /* SNAP_*: tiled by a drag to a screen edge */
     int slot;                  /* program surface id, or -1 for a fixed window */
     int pid;                   /* the launched program's pid (window marker) */
+    int desktop;               /* virtual desktop index, -1 = all desktops    */
     uint64_t anim_open;        /* tick the open transition began, 0 = settled  */
     uint64_t opened_tick;      /* tick the window was opened (for task mgr)    */
     int paint_slide;           /* last slide a motion frame painted (px down)  */
@@ -272,6 +273,11 @@ static char clip_hist[CLIP_HIST_N][2048];
 static int  clip_hist_len[CLIP_HIST_N];
 static int  clip_hist_count = 0;
 static int  clip_hist_open = 0;
+
+/* Virtual desktops. */
+#define VDESK_MAX 4
+static int current_desktop = 0;
+static int desktop_count = 1;
 static int prev_cursor_mask;   /* last border mask the cursor showed (for the edge) */
 static int laid_out;
 
@@ -386,7 +392,7 @@ static int focused(void)
 {
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         struct window *w = &wins[order[i]];
-        if (w->open && !w->min)
+        if (w->open && !w->min && (w->desktop == -1 || w->desktop == current_desktop))
             return order[i];
     }
     return -1;
@@ -796,7 +802,7 @@ static int hover_resize_edge(int mx, int my)
 {
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         struct window *w = &wins[order[i]];
-        if (!w->open || w->min)
+        if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
             continue;
         if (mx < w->x || mx >= w->x + w->w || my < w->y || my >= w->y + w->h)
             continue;
@@ -2091,15 +2097,44 @@ static void draw_taskview(int W, int H)
     /* Title */
     gfx_text_ui_big(W / 2 - 60, 20, "Vue des taches", C_WHITE);
 
+    /* Desktop switcher at top. */
+    int dthumb_w = 120, dthumb_h = 70, dgap = 12;
+    int dtotal = desktop_count + 1; /* +1 for "new desktop" */
+    int dstart_x = (W - (dtotal * (dthumb_w + dgap) - dgap)) / 2;
+    if (dstart_x < 10) dstart_x = 10;
+    int dy = 60;
+    for (int d = 0; d < desktop_count; d++) {
+        int dx = dstart_x + d * (dthumb_w + dgap);
+        int hot = mouse_x() >= dx && mouse_x() < dx + dthumb_w &&
+                  mouse_y() >= dy && mouse_y() < dy + dthumb_h;
+        gfx_round_rect(dx, dy, dthumb_w, dthumb_h, 6,
+                       d == current_desktop ? C_ACCENT : (hot ? C_HOVER : C_CHROME_EDGE));
+        gfx_round_rect(dx + 1, dy + 1, dthumb_w - 2, dthumb_h - 2, 5, C_BODY);
+        char lbl[12]; lbl[0] = 'B'; lbl[1] = 'u'; lbl[2] = 'r'; lbl[3] = 'e'; lbl[4] = 'a'; lbl[5] = 'u'; lbl[6] = ' ';
+        lbl[7] = (char)('1' + d); lbl[8] = '\0';
+        gfx_text_ui(dx + 8, dy + dthumb_h - 16, lbl, d == current_desktop ? C_WHITE : C_INK);
+    }
+    /* New desktop button */
+    {
+        int dx = dstart_x + desktop_count * (dthumb_w + dgap);
+        int hot = mouse_x() >= dx && mouse_x() < dx + dthumb_w &&
+                  mouse_y() >= dy && mouse_y() < dy + dthumb_h;
+        gfx_round_rect(dx, dy, dthumb_w, dthumb_h, 6, hot ? C_HOVER : C_CHROME_EDGE);
+        gfx_round_rect(dx + 1, dy + 1, dthumb_w - 2, dthumb_h - 2, 5, C_BODY);
+        gfx_text_ui(dx + (dthumb_w - gfx_text_ui_width("+ Nouveau")) / 2,
+                    dy + dthumb_h / 2 - 4, "+ Nouveau", C_INK);
+    }
+
     /* Window thumbnails */
     int n = 0;
     int ids[WIN_TOTAL];
     for (int i = 0; i < WIN_TOTAL; i++)
-        if (wins[i].open && !wins[i].min)
+        if (wins[i].open && !wins[i].min &&
+            (wins[i].desktop == -1 || wins[i].desktop == current_desktop))
             ids[n++] = i;
 
     if (n == 0) {
-        gfx_text_ui(W / 2 - 80, H / 2, "Aucune fenetre ouverte", C_WHITE);
+        gfx_text_ui(W / 2 - 80, H / 2 + 40, "Aucune fenetre ouverte", C_WHITE);
         return;
     }
 
@@ -3685,7 +3720,7 @@ static void handle_right_press(int mx, int my, int W, int H)
     int id = -1;
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         struct window *w = &wins[order[i]];
-        if (!w->open || w->min)
+        if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
             continue;
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + w->h)
@@ -5028,6 +5063,29 @@ void desktop_key(int ev)
         painted_once = 0;
         break;
 
+    case WC_SYS_NEWDESKTOP:
+        if (desktop_count < VDESK_MAX) {
+            desktop_count++;
+            current_desktop = desktop_count - 1;
+            serial_write("wm: virtual desktop created\n");
+        }
+        painted_once = 0;
+        break;
+
+    case WC_SYS_PREVDESKTOP:
+        if (current_desktop > 0) current_desktop--;
+        else current_desktop = desktop_count - 1;
+        serial_write("wm: virtual desktop prev\n");
+        painted_once = 0;
+        break;
+
+    case WC_SYS_NEXTDESKTOP:
+        if (current_desktop < desktop_count - 1) current_desktop++;
+        else current_desktop = 0;
+        serial_write("wm: virtual desktop next\n");
+        painted_once = 0;
+        break;
+
     case WC_SYS_TASKVIEW:
         serial_write("wm: shortcut Win+Tab\n");
         if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
@@ -5401,6 +5459,7 @@ static void open_fixed(int id)
     w->anim_open = anim_clock();
     w->paint_slide = ANIM_TRAVEL;
     w->opened_tick = timer_ticks();
+    if (w->kind != WIN_PROGRAM) w->desktop = -1;
     raise_window(id);
     klog("wm: window opened from a panel");
     if (id == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
@@ -6134,6 +6193,37 @@ static void handle_press(int mx, int my, int W, int H)
 
     /* Task View owns the press while open. */
     if (tv_open) {
+        /* Desktop switcher click. */
+        int dthumb_w = 120, dthumb_h = 70, dgap = 12;
+        int dtotal = desktop_count + 1;
+        int dstart_x = (W - (dtotal * (dthumb_w + dgap) - dgap)) / 2;
+        if (dstart_x < 10) dstart_x = 10;
+        int dy = 60;
+        for (int d = 0; d < desktop_count; d++) {
+            int dx = dstart_x + d * (dthumb_w + dgap);
+            if (mx >= dx && mx < dx + dthumb_w && my >= dy && my < dy + dthumb_h) {
+                current_desktop = d;
+                tv_open = 0;
+                painted_once = 0;
+                serial_write("wm: virtual desktop switched\n");
+                return;
+            }
+        }
+        /* New desktop button. */
+        {
+            int dx = dstart_x + desktop_count * (dthumb_w + dgap);
+            if (mx >= dx && mx < dx + dthumb_w && my >= dy && my < dy + dthumb_h) {
+                if (desktop_count < VDESK_MAX) {
+                    desktop_count++;
+                    current_desktop = desktop_count - 1;
+                    serial_write("wm: virtual desktop created\n");
+                }
+                tv_open = 0;
+                painted_once = 0;
+                return;
+            }
+        }
+
         int n = 0;
         int ids[WIN_TOTAL];
         for (int i = 0; i < WIN_TOTAL; i++)
@@ -6388,6 +6478,8 @@ static void handle_press(int mx, int my, int W, int H)
         }
         if (id < 0)
             return;
+        if (wins[id].desktop != -1 && wins[id].desktop != current_desktop)
+            current_desktop = wins[id].desktop;
         if (!wins[id].open) {
             wins[id].open = 1; wins[id].min = 0;
             wins[id].anim_open = anim_clock(); wins[id].paint_slide = ANIM_TRAVEL;
@@ -6419,7 +6511,7 @@ static void handle_press(int mx, int my, int W, int H)
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         int id = order[i];
         struct window *w = &wins[id];
-        if (!w->open || w->min)
+        if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
             continue;
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + TITLE_H)
@@ -6550,7 +6642,7 @@ static void handle_press(int mx, int my, int W, int H)
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         int id = order[i];
         struct window *w = &wins[id];
-        if (!w->open || w->min)
+        if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
             continue;
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + w->h)
@@ -6915,6 +7007,7 @@ static void layout(void)
         wins[i].snap = SNAP_NONE;
         wins[i].anim_min = 0;
         wins[i].paint_close = 0;
+        wins[i].desktop = (wins[i].kind == WIN_PROGRAM) ? 0 : -1;
     }
 
     /* Paint the wallpaper once into its own surface, now that the screen size
@@ -6982,6 +7075,7 @@ void wm_open_program(int slot, int pid)
     w->kind  = WIN_PROGRAM;
     w->slot  = slot;
     w->pid   = pid;
+    w->desktop = current_desktop;
     w->open  = 1;
     w->min   = 0;
     w->max   = 0;
@@ -8132,7 +8226,7 @@ void desktop_frame(void)
         int drop_explorer = -1;
         for (int w = WIN_TOTAL - 1; w >= 0; w--) {
             struct window *tw = &wins[w];
-            if (!tw->open || tw->min || tw->kind != WIN_EXPLORER) continue;
+            if (!tw->open || tw->min || (tw->desktop != -1 && tw->desktop != current_desktop) || tw->kind != WIN_EXPLORER) continue;
             if (mx >= tw->x && mx < tw->x + tw->w && my >= tw->y && my < tw->y + tw->h) { drop_explorer = w; break; }
         }
         if (drop_explorer >= 0) {
@@ -8251,7 +8345,7 @@ void desktop_frame(void)
             int target = -1;
             for (int i = WIN_TOTAL - 1; i >= 0; i--) {
                 struct window *tw = &wins[i];
-                if (!tw->open || tw->min) continue;
+                if (!tw->open || tw->min || (tw->desktop != -1 && tw->desktop != current_desktop)) continue;
                 if (mx >= tw->x && mx < tw->x + tw->w && my >= tw->y && my < tw->y + tw->h) {
                     target = i;
                     break;
@@ -8370,7 +8464,7 @@ void desktop_frame(void)
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         int id = order[i];
         struct window *tw = &wins[id];
-        if (!tw->open || tw->min) continue;
+        if (!tw->open || tw->min || (tw->desktop != -1 && tw->desktop != current_desktop)) continue;
         if (mx >= tw->x && mx < tw->x + tw->w && my >= tw->y && my < tw->y + tw->h) {
             top_at_mouse = id;
             break;
@@ -8526,7 +8620,7 @@ void desktop_frame(void)
          * hover highlight would otherwise paint over a stale button. */
         for (int i = 0; i < WIN_TOTAL; i++) {
             struct window *w = &wins[i];
-            if (!w->open || w->min)
+            if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
                 continue;
             int over_new = mx >= w->x && mx < w->x + w->w &&
                            my >= w->y && my < w->y + TITLE_H;
@@ -8676,6 +8770,8 @@ void desktop_frame(void)
     for (int i = 0; i < WIN_TOTAL; i++) {
         struct window *w = &wins[order[i]];
         if (!w->open)
+            continue;
+        if (w->desktop != -1 && w->desktop != current_desktop)
             continue;
         if (w->min) {
             /* A minimised window is still painted while its slide is running:
