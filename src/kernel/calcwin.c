@@ -140,6 +140,7 @@ static long long parse_expr(void);
 static long long parse_term(void);
 static long long parse_factor(void);
 static long long parse_primary(void);
+static int is_op_char(char c);
 
 /* We'll implement properly below via series on rad. */
 /* Given complexity, implement trig with a simpler Taylor using factorial table. */
@@ -262,7 +263,14 @@ static long long parse_term(void){
         while(*pp==' ')pp++;
         if(*pp=='*'){ pp++; long long b=parse_factor(); v=fmul(v,b); }
         else if(*pp=='/'){ pp++; long long b=parse_factor(); if(b==0){perr=1;return 0;} v=fdiv(v,b); }
-        else if(*pp=='%'){ pp++; long long b=parse_factor(); v=fmul(v,b)/100; }
+        else if(*pp=='%'){ pp++; while(*pp==' ') pp++;
+            if (*pp == '\0' || *pp == ')' || is_op_char(*pp)) {
+                v = fdiv(v, 100*SCALE);
+            } else {
+                long long b = parse_factor();
+                v = fmul(v, b) / 100;
+            }
+        }
         else break;
     }
     return v;
@@ -363,12 +371,48 @@ static void backspace(void){ if(expr_len>0){ expr_len--; expr[expr_len]='\0'; } 
 
 static void clear_all(void){ expr_len=0; expr[0]='\0'; disp[0]='\0'; err=0; result_shown=0; }
 
+static int is_op_char(char c){ return c=='+'||c=='-'||c=='*'||c=='/'||c=='%'||c=='^'; }
+
+static void clear_entry(void)
+{
+    if (expr_len == 0) { disp[0]='\0'; err=0; result_shown=0; return; }
+    /* Drop the last parenthesised group if the entry is one. */
+    if (expr[expr_len-1] == ')') {
+        int depth = 0, j = expr_len - 1;
+        for (; j >= 0; j--) {
+            if (expr[j] == ')') depth++;
+            else if (expr[j] == '(') { depth--; if (depth == 0) break; }
+        }
+        if (j >= 0) { expr_len = j; expr[expr_len] = '\0'; disp[0]='\0'; err=0; result_shown=0; return; }
+    }
+    /* Find the last top-level operator; keep it, drop the trailing number. */
+    int lastop = -1;
+    int depth = 0;
+    for (int k = 0; k < expr_len; k++) {
+        if (expr[k] == '(') depth++;
+        else if (expr[k] == ')') depth--;
+        else if (depth == 0 && is_op_char(expr[k])) {
+            if (k > 0 && expr[k-1] != '(' && !is_op_char(expr[k-1])) lastop = k;
+        }
+    }
+    if (lastop >= 0) {
+        expr_len = lastop + 1;
+        expr[expr_len] = '\0';
+    } else {
+        expr_len = 0;
+        expr[0] = '\0';
+    }
+    disp[0] = '\0';
+    err = 0;
+    result_shown = 0;
+}
+
 static void do_func_token(const char *tok){ append(tok); append("("); }
 
 /* button action */
 static void handle_label(const char *lab){
-    if(strcmp(lab,"C")==0){ clear_all(); return; }
-    if(strcmp(lab,"CE")==0){ clear_all(); return; }
+    if(strcmp(lab,"C")==0){ clear_all(); serial_write("calc: cleared\n"); return; }
+    if(strcmp(lab,"CE")==0){ clear_entry(); serial_write("calc: cleared\n"); return; }
     if(strcmp(lab,"DEL")==0){ backspace(); return; }
     if(strcmp(lab,"=")==0){ evaluate(); return; }
     /* After '=', a digit or dot begins a new calculation; operators continue
@@ -376,10 +420,46 @@ static void handle_label(const char *lab){
     if(result_shown && ((lab[0]>='0'&&lab[0]<='9')||lab[0]=='.')){
         expr_len=0; expr[0]='\0'; disp[0]='\0'; result_shown=0;
     }
-    if(strcmp(lab,"+/-")==0){ /* negate current expr by wrapping */ 
-        /* prepend - if not present */
-        if(expr_len>0 && expr[0]!='-'){ char t[256]; t[0]='-'; for(int i=0;i<expr_len;i++) t[i+1]=expr[i]; t[expr_len+1]='\0'; { int _i=0; while(t[_i]){ expr[_i]=t[_i]; _i++; } expr[_i]='\0'; } expr_len++; } 
-        else if(expr_len>0 && expr[0]=='-'){ memmove(expr,expr+1,expr_len); expr_len--; expr[expr_len]='\0'; }
+    if(strcmp(lab,"+/-")==0){
+        if (expr_len == 0) { append("-"); return; }
+        /* If expr ends with an operator or '(', start a negative entry. */
+        char last = expr[expr_len-1];
+        if (is_op_char(last) || last == '(') { append("-"); return; }
+        /* Toggle sign of the last parenthesised group. */
+        if (last == ')') {
+            int depth = 0, j = expr_len - 1;
+            for (; j >= 0; j--) {
+                if (expr[j] == ')') depth++;
+                else if (expr[j] == '(') { depth--; if (depth == 0) break; }
+            }
+            if (j >= 0 && (j == 0 || is_op_char(expr[j-1]) || expr[j-1] == '(')) {
+                /* prepend '-' before the group */
+                for (int k = expr_len; k >= j; k--) expr[k+1] = expr[k];
+                expr[j] = '-';
+                expr_len++;
+                expr[expr_len] = '\0';
+                return;
+            }
+            /* fall through: toggle last number */
+        }
+        /* Find start of the last number. */
+        int start = expr_len;
+        while (start > 0) {
+            char c = expr[start-1];
+            if ((c >= '0' && c <= '9') || c == '.') start--;
+            else break;
+        }
+        if (start > 0 && expr[start-1] == '-' && (start == 1 || expr[start-2] == '(' || is_op_char(expr[start-2]))) {
+            memmove(expr + start - 1, expr + start, expr_len - start + 1);
+            expr_len--;
+            expr[expr_len] = '\0';
+        } else {
+            for (int k = expr_len; k >= start; k--) expr[k+1] = expr[k];
+            expr[start] = '-';
+            expr_len++;
+            expr[expr_len] = '\0';
+        }
+        result_shown = 0;
         return;
     }
     if(strcmp(lab,"%")==0){ append("%"); return; }
@@ -396,7 +476,40 @@ static void handle_label(const char *lab){
         t[ti++]='('; for(int i=0;i<expr_len&&ti<240;i++) t[ti++]=expr[i]; t[ti++]=')'; t[ti++]='*'; t[ti++]='('; for(int i=0;i<expr_len&&ti<240;i++) t[ti++]=expr[i]; t[ti++]=')'; t[ti]='\0';
         { int _i=0; while(t[_i]){ expr[_i]=t[_i]; _i++; } expr[_i]='\0'; expr_len=ti; } return;
     }
-    if(strcmp(lab,"sqrt")==0){ do_func_token("sqrt"); return; }
+    if(strcmp(lab,"sqrt")==0){
+        if (expr_len == 0) { append("sqrt(0)"); return; }
+        char last = expr[expr_len-1];
+        if (is_op_char(last) || last == '(') { append("sqrt("); return; }
+        char tmp[256]; int ti = 0;
+        if (last == ')') {
+            int depth = 0, j = expr_len - 1;
+            for (; j >= 0; j--) {
+                if (expr[j] == ')') depth++;
+                else if (expr[j] == '(') { depth--; if (depth == 0) break; }
+            }
+            if (j < 0) { append("sqrt("); return; }
+            for (int k = 0; k < j; k++) tmp[ti++] = expr[k];
+            const char *f = "sqrt("; for (int k = 0; f[k]; k++) tmp[ti++] = f[k];
+            for (int k = j; k < expr_len; k++) tmp[ti++] = expr[k];
+            tmp[ti++] = ')'; tmp[ti] = '\0';
+        } else {
+            int start = expr_len;
+            while (start > 0) {
+                char c = expr[start-1];
+                if ((c >= '0' && c <= '9') || c == '.') start--;
+                else break;
+            }
+            if (start > 0 && expr[start-1] == '-' && (start == 1 || expr[start-2] == '(' || is_op_char(expr[start-2]))) start--;
+            for (int k = 0; k < start; k++) tmp[ti++] = expr[k];
+            const char *f = "sqrt("; for (int k = 0; f[k]; k++) tmp[ti++] = f[k];
+            for (int k = start; k < expr_len; k++) tmp[ti++] = expr[k];
+            tmp[ti++] = ')'; tmp[ti] = '\0';
+        }
+        /* copy back */
+        int i = 0; while (tmp[i] && i < 255) { expr[i] = tmp[i]; i++; }
+        expr[i] = '\0'; expr_len = i;
+        return;
+    }
     if(strcmp(lab,"sin")==0){ do_func_token("sin"); return; }
     if(strcmp(lab,"cos")==0){ do_func_token("cos"); return; }
     if(strcmp(lab,"tan")==0){ do_func_token("tan"); return; }
