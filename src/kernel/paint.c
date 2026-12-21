@@ -907,6 +907,11 @@ void paint_open(void) {
     paint_restore();
     serial_write("paint: opened\n");
 }
+void paint_open_file(const char *path) {
+    paint_open();
+    if (path && path[0])
+        load_paint_path(path);
+}
 int paint_active(void) { return active; }
 int paint_capturing(void) { return active && (stroking || was_left); }
 void paint_close(void) { if (!active) return; paint_autosave(); active = 0; stroking = 0; dialog = 0; text_edit = 0; sel_dragging = 0; serial_write("paint: closed\n"); }

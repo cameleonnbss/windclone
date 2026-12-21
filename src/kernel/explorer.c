@@ -929,8 +929,15 @@ static void ex_open_file(const char *full)
         serial_write(full);
         serial_write("\n");
         return;
-    } else if (ex_ends_with(full, ".bmp") || ex_ends_with(full, ".png") ||
-               ex_ends_with(full, ".jpg") || ex_ends_with(full, ".jpeg")) {
+    } else if (ex_ends_with(full, ".bmp") || ex_ends_with(full, ".png")) {
+        /* Open in Paint, which loads the image. */
+        desktop_open_paint(full);
+        ex_status_set("Paint ouvert");
+        serial_write("wm: explorer paint ");
+        serial_write(full);
+        serial_write("\n");
+        return;
+    } else if (ex_ends_with(full, ".jpg") || ex_ends_with(full, ".jpeg")) {
         /* Open in the real Photos window. */
         desktop_open_photo(full);
         ex_status_set(tr("photos_title"));

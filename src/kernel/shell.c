@@ -2951,7 +2951,7 @@ static void run_line(char *line, int len, const char *origin)
         put_line("installer: opened");
     }
     else if (ci_equal(argv[0], "paint")) {
-        desktop_open_paint();
+        desktop_open_paint(NULL);
         put_line("paint: opened");
     }
     else if (ci_equal(argv[0], "snip") || ci_equal(argv[0], "snipping")) {

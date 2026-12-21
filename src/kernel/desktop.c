@@ -5721,7 +5721,7 @@ static void perform_menu_action(int action)
         klog("wm: installer opened");
         break;
     case SM_ACT_PAINT:
-        desktop_open_paint();
+        desktop_open_paint(NULL);
         klog("wm: paint opened");
         break;
     case SM_ACT_TERMINAL:
@@ -7604,10 +7604,13 @@ void desktop_open_installer(void)
     serial_write("wm: installer opened via shell\n");
 }
 
-void desktop_open_paint(void)
+void desktop_open_paint(const char *path)
 {
     open_fixed(WIN_PAINT);
-    paint_open();
+    if (path && path[0])
+        paint_open_file(path);
+    else
+        paint_open();
     painted_once = 0;
     serial_write("wm: paint opened via shell\n");
 }

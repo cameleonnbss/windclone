@@ -3,6 +3,7 @@
 #define PAINT_H
 
 void paint_open(void);
+void paint_open_file(const char *path);
 int  paint_active(void);
 int  paint_capturing(void);
 void paint_close(void);
