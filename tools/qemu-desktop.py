@@ -1599,8 +1599,7 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(1.0)
         mon.click(400, 215)
         time.sleep(0.3)
-        # restore button location unknown; try common
-        mon.click(700, 118)
+        mon.click(770, 118)
         wait_serial(r"desk: file restored", timeout=30)
 
     elif sc == "localplay":
