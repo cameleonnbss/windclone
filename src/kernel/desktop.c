@@ -272,6 +272,8 @@ static int login_active = 1;
 static int oobe_active = 0;
 static char oobe_name[32] = "";
 static int oobe_name_len = 0;
+static int oobe_lang = 1;   /* 0 fr, 1 en */
+static int oobe_theme = 0;  /* 0 light, 1 dark */
 
 static int install_active = 0;
 static void login_key(int ch);
@@ -6855,6 +6857,14 @@ static void oobe_key(int ch)
         /* update settings */
         extern void settings_set_name(const char *name);
         settings_set_name(oobe_name);
+        /* language */
+        extern void settings_toggle_lang(void);
+        extern int settings_lang(void);
+        while (settings_lang() != oobe_lang) settings_toggle_lang();
+        /* theme */
+        extern void settings_toggle_theme(void);
+        extern int desktop_theme(void);
+        while (desktop_theme() != oobe_theme) settings_toggle_theme();
         /* create user dir */
         char path[64];
         int pi = 0;
@@ -6863,15 +6873,18 @@ static void oobe_key(int ch)
         for (int i = 0; oobe_name[i]; i++) path[pi++] = oobe_name[i];
         path[pi] = '\0';
         vfs_mkdir(path);
-        /* transition to login */
+        /* transition to desktop */
         oobe_active = 0;
-        login_active = 1;
+        login_active = 0;
         painted_once = 0;
         serial_write("wm: oobe complete user=");
         serial_write(oobe_name);
         serial_write("\n");
         return;
     }
+    if (ch == 'f' || ch == 'F') { oobe_lang = 0; painted_once = 0; return; }
+    if (ch == 'e' || ch == 'E') { oobe_lang = 1; painted_once = 0; return; }
+    if (ch == 't' || ch == 'T') { oobe_theme = oobe_theme ? 0 : 1; painted_once = 0; return; }
     if (ch == '\b' || ch == 127) {
         if (oobe_name_len > 0) {
             oobe_name_len--;
@@ -6929,13 +6942,19 @@ static void draw_oobe(int W, int H)
     int tw = (oobe_name_len == 0) ? 0 : gfx_text_ui_width(oobe_name);
     gfx_fill(ix + 8 + tw, iy + 8, 2, 24, gfx_rgb(0x00, 0x00, 0x00));
 
+    /* Language */
+    gfx_text_ui(cx + 40, cy + 170, "Langue : F=francais  E=english", gfx_rgb(0x50, 0x50, 0x50));
+    gfx_text_ui_bold(cx + 260, cy + 170, oobe_lang ? "English" : "Francais", gfx_rgb(0x00, 0x78, 0xD4));
+    /* Theme */
+    gfx_text_ui(cx + 40, cy + 195, "Theme : T pour basculer", gfx_rgb(0x50, 0x50, 0x50));
+    gfx_text_ui_bold(cx + 260, cy + 195, oobe_theme ? "sombre" : "clair", gfx_rgb(0x00, 0x78, 0xD4));
     /* Hint */
-    gfx_text_ui(cx + 40, cy + 170, "Nom par defaut : user. Appuyez sur Entree pour continuer.", gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(cx + 40, cy + 225, "Nom par defaut : user. Entree = Terminer.", gfx_rgb(0x80, 0x80, 0x80));
 
     /* Button */
     int bx = cx + card_w - 160, by = cy + card_h - 60, bw = 120, bh = 36;
     gfx_round_rect(bx, by, bw, bh, 6, gfx_rgb(0x00, 0x78, 0xD4));
-    gfx_text_ui_bold(bx + 20, by + 10, "Suivant", C_WHITE);
+    gfx_text_ui_bold(bx + 12, by + 10, "Terminer", C_WHITE);
 }
 
 void desktop_oobe_activate(void)
