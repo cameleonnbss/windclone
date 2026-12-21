@@ -2289,6 +2289,80 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
                 py + ph - 36, "Fermer", C_WHITE_CHROME);
 }
 
+#define EX_THUMB 24
+static char   ex_thumb_path[32][96];
+static uint32_t ex_thumb_px[32][EX_THUMB * EX_THUMB];
+static int8_t ex_thumb_ok[32];
+static int    ex_thumb_n = 0;
+
+static uint32_t ex_rd_le32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1]<<8) | ((uint32_t)p[2]<<16) | ((uint32_t)p[3]<<24); }
+
+/* Decode a .bmp into a EX_THUMB x EX_THUMB thumbnail. Returns 1 on success. */
+static int ex_decode_thumb(const char *path, uint32_t *out)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return 0;
+    static uint8_t buf[256 * 1024];
+    int have = 0;
+    while (have < (int)sizeof buf) {
+        int64_t got = vfs_read(fd, buf + have, (int)sizeof buf - have);
+        if (got <= 0) break;
+        have += (int)got;
+    }
+    vfs_close(fd);
+    if (have < 54) return 0;
+    if (buf[0] != 'B' || buf[1] != 'M') return 0;
+    uint32_t off = ex_rd_le32(buf + 10);
+    int w = (int)ex_rd_le32(buf + 18);
+    int h = (int)ex_rd_le32(buf + 22);
+    int bpp = buf[28] | (buf[29] << 8);
+    int topdown = h < 0;
+    if (topdown) h = -h;
+    if (w < 1 || h < 1 || w > 4096 || h > 4096) return 0;
+    if (bpp != 24 && bpp != 32) return 0;
+    int row = ((w * (bpp / 8) + 3) / 4) * 4;
+    if ((int)off + row * h > have) return 0;
+    for (int ty = 0; ty < EX_THUMB; ty++) {
+        for (int tx = 0; tx < EX_THUMB; tx++) {
+            int sx = tx * w / EX_THUMB;
+            int sy = ty * h / EX_THUMB;
+            int srcrow = topdown ? sy : (h - 1 - sy);
+            const uint8_t *p = buf + off + srcrow * row + sx * (bpp / 8);
+            uint8_t b = p[0], g = p[1], r = p[2];
+            out[ty * EX_THUMB + tx] = (0xFFu << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+        }
+    }
+    return 1;
+}
+
+/* Get thumbnail pixels (EX_THUMB^2) for path, or NULL on failure. Cached. */
+static const uint32_t *ex_thumb_get(const char *path)
+{
+    for (int i = 0; i < ex_thumb_n; i++) {
+        if (strcmp(ex_thumb_path[i], path) == 0) {
+            if (ex_thumb_ok[i]) return ex_thumb_px[i];
+            return 0;
+        }
+    }
+    if (ex_thumb_n >= 32) {
+        /* evict oldest */
+        for (int i = 1; i < 32; i++) {
+            ex_copy(ex_thumb_path[i-1], 96, ex_thumb_path[i]);
+            ex_thumb_ok[i-1] = ex_thumb_ok[i];
+            for (int k = 0; k < EX_THUMB*EX_THUMB; k++) ex_thumb_px[i-1][k] = ex_thumb_px[i][k];
+        }
+        ex_thumb_n = 31;
+    }
+    int slot = ex_thumb_n++;
+    ex_copy(ex_thumb_path[slot], 96, path);
+    ex_thumb_ok[slot] = ex_decode_thumb(path, ex_thumb_px[slot]) ? 1 : -1;
+    if (ex_thumb_ok[slot] == 1) {
+        serial_write("explorer: thumbnail drawn\n");
+        return ex_thumb_px[slot];
+    }
+    return 0;
+}
+
 void explorer_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -2557,7 +2631,16 @@ void explorer_draw(int x, int y, int w, int h)
                           ex_ends_with(ex_rows[i].full, ".bat")
                            ? WC_ICON_FILE_TEXT : WC_ICON_FILE_DOC;
         int isz = ex_view == 0 ? 12 : ex_view == 2 ? 24 : 16;
-        gfx_blit_argb(wc_icon_pixels(ic, isz), isz, cx0 + 20, ry + (EX_ROW_H - isz) / 2);
+        if (ex_view == 2 && ex_ends_with(ex_rows[i].full, ".bmp")) {
+            const uint32_t *th = ex_thumb_get(ex_rows[i].full);
+            if (th) {
+                gfx_blit_argb(th, EX_THUMB, cx0 + 20 - (EX_THUMB - isz)/2, ry + (EX_ROW_H - EX_THUMB) / 2);
+            } else {
+                gfx_blit_argb(wc_icon_pixels(ic, isz), isz, cx0 + 20, ry + (EX_ROW_H - isz) / 2);
+            }
+        } else {
+            gfx_blit_argb(wc_icon_pixels(ic, isz), isz, cx0 + 20, ry + (EX_ROW_H - isz) / 2);
+        }
         /* A name longer than the column is cut with three dots instead of
          * running into the Type column: overlapping text is unreadable at
          * every resolution, and renaming a file is not the fix for it. */
