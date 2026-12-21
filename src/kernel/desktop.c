@@ -730,6 +730,19 @@ static int resize_edge_at(const struct window *w, int mx, int my)
     return m;
 }
 
+static const char *resize_edge_name(int m)
+{
+    if ((m & RS_LEFT) && (m & RS_TOP))     return "haut-gauche";
+    if ((m & RS_RIGHT) && (m & RS_TOP))    return "haut-droite";
+    if ((m & RS_LEFT) && (m & RS_BOTTOM))  return "bas-gauche";
+    if ((m & RS_RIGHT) && (m & RS_BOTTOM)) return "bas-droite";
+    if (m & RS_LEFT)   return "gauche";
+    if (m & RS_RIGHT)  return "droite";
+    if (m & RS_TOP)    return "haut";
+    if (m & RS_BOTTOM) return "bas";
+    return "bord";
+}
+
 /* Which border, if any, is the pointer hovering? Walk front to back and let the
  * frontmost *visible* window that contains the point decide — the same window a
  * click would act on, so the cursor promises exactly what the click delivers. A
@@ -5220,6 +5233,9 @@ static void handle_press(int mx, int my, int W, int H)
             resize_win = id;
             resize_mask = m;
             resize_changed = 0;
+            serial_write("wm: resize start ");
+            serial_write(resize_edge_name(m));
+            serial_write("\n");
             return;
         }
         switch (title_button_at(w, mx, my)) {
@@ -5323,6 +5339,9 @@ static void handle_press(int mx, int my, int W, int H)
             resize_win = id;
             resize_mask = edge;
             resize_changed = 0;
+            serial_write("wm: resize start ");
+            serial_write(resize_edge_name(edge));
+            serial_write("\n");
             return;
         }
         /* A click inside the body belongs to the app before it belongs to the
@@ -6723,9 +6742,15 @@ void desktop_frame(void)
     }
     int snap_now = 0;
     if (!left && (dragging || resizing)) {
-        if (resizing && resize_changed)
+        if (resizing && resize_changed) {
             klog("wm: window resized %dx%d",
                  wins[resize_win].w, wins[resize_win].h);
+            serial_write("wm: resize end w=");
+            serial_write_dec((uint64_t)wins[resize_win].w);
+            serial_write(" h=");
+            serial_write_dec((uint64_t)wins[resize_win].h);
+            serial_write("\n");
+        }
         if (dragging && !resizing)
             snap_now = try_snap(drag_win, mx, my, W, H);
         /* Drag-and-drop: if a file was being dragged, open it in the target app */
