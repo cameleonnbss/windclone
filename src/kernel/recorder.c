@@ -14,6 +14,7 @@
 #include "string.h"
 #include "vfs.h"
 #include "audio.h"
+#include "state.h"
 
 #define REC_RATE 8000u
 #define REC_MS   2000u
@@ -25,6 +26,7 @@ static unsigned pcm_len;
 static int playing;
 static char status[128];
 static char saved_path[96];
+static char wav_buf[44 + REC_MAX];
 
 static void scopy(char *d, int cap, const char *s)
 {
@@ -132,15 +134,13 @@ static void do_save(void)
     put_le32(hdr + 24, REC_RATE); put_le32(hdr + 28, REC_RATE);
     put_le16(hdr + 32, 1); put_le16(hdr + 34, 8);
     memcpy(hdr + 36, "data", 4); put_le32(hdr + 40, data);
-    int fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (fd < 0) {
+    memcpy(wav_buf, hdr, 44);
+    memcpy(wav_buf + 44, pcm, pcm_len);
+    if (state_save(path, wav_buf, (int)(44 + pcm_len)) != 0) {
         scopy(status, (int)sizeof status, tr("recorder_save_failed"));
         serial_write("recorder: save failed\n");
         return;
     }
-    vfs_write(fd, hdr, 44);
-    vfs_write(fd, pcm, pcm_len);
-    vfs_close(fd);
     scopy(saved_path, (int)sizeof saved_path, path);
     serial_write("recorder: saved ");
     serial_write(path);
@@ -157,6 +157,35 @@ void recorder_open(void)
     playing = 0;
     status[0] = '\0';
     saved_path[0] = '\0';
+    {
+        const char *path = "/tmp/enregistrement.wav";
+        int got = state_load(path, wav_buf, (int)sizeof wav_buf);
+        if (got > 44 && wav_buf[0] == 'R' && wav_buf[1] == 'I' &&
+            wav_buf[2] == 'F' && wav_buf[3] == 'F' &&
+            wav_buf[8] == 'W' && wav_buf[9] == 'A' && wav_buf[10] == 'V' &&
+            wav_buf[11] == 'E') {
+            unsigned dlen = (unsigned)(got - 44);
+            if (dlen > REC_MAX) dlen = REC_MAX;
+            memcpy(pcm, wav_buf + 44, dlen);
+            pcm_len = dlen;
+            scopy(saved_path, (int)sizeof saved_path, path);
+            scopy(status, (int)sizeof status, tr("recorder_recorded"));
+            int k = (int)strlen(status);
+            status[k++] = ' ';
+            snum(status, (int)sizeof status, &k, pcm_len / REC_RATE);
+            status[k++] = '.';
+            unsigned ms = (pcm_len % REC_RATE) * 1000u / REC_RATE;
+            if (ms < 100) status[k++] = '0';
+            if (ms < 10) status[k++] = '0';
+            snum(status, (int)sizeof status, &k, ms);
+            status[k++] = ' '; status[k++] = 's'; status[k] = '\0';
+            serial_write("recorder: loaded ");
+            serial_write(path);
+            serial_write(" ");
+            serial_write_dec(pcm_len);
+            serial_write(" samples\n");
+        }
+    }
     serial_write("recorder: opened\n");
 }
 

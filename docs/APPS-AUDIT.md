@@ -73,6 +73,11 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   humidité 88 % / 3 jours. État hors ligne clair (pas de réseau, occupé, délai,
   réponse illisible) avec bouton Réessayer. Le fichier `weather.city` choisit
   la ville recherchée et `weather.url` garde le mode test direct.
+- **Magnétophone** (`WIN_RECORDER`) : capture PCM 8 bits mono 8 kHz depuis la
+  SB16, forme d'onde, lecture, enregistrement WAV réel dans
+  `/tmp/enregistrement.wav` (VFS + disque/FAT via `state_save`) ; à la
+  réouverture et après redémarrage, le dernier enregistrement est rechargé et
+  réécoutable (testé QEMU avec SB16).
 - **Gestionnaire des tâches** (`WIN_TASKMGR`) : fenêtre réelle listant les
   processus du noyau (Nom, PID, État, mémoire), barre d'occupation mémoire,
   sélection d'une ligne au clic, boutons Actualiser et Terminer — Terminer tue
