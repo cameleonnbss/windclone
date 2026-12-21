@@ -500,6 +500,10 @@ static int try_snap(int id, int mx, int my, int W, int H)
     w->snap = zone;
 
     klog("wm: snapped %d %dx%d at %d,%d", w->snap, w->w, w->h, w->x, w->y);
+    const char *sn = (w->snap == SNAP_LEFT) ? "gauche" :
+                     (w->snap == SNAP_RIGHT) ? "droite" :
+                     (w->snap == SNAP_TL || w->snap == SNAP_TR) ? "max" : "normal";
+    klog("wm: snap %s", sn);
     return 1;
 }
 
@@ -3429,6 +3433,10 @@ static void snap_key_window(int id, int key, int W, int H)
     snap_rect(zone, W, H, &w->x, &w->y, &w->w, &w->h);
     w->snap = zone;
     klog("wm: snapped %d %dx%d at %d,%d", w->snap, w->w, w->h, w->x, w->y);
+    const char *sn = (w->snap == SNAP_LEFT) ? "gauche" :
+                     (w->snap == SNAP_RIGHT) ? "droite" :
+                     (w->snap == SNAP_TL || w->snap == SNAP_TR) ? "max" : "normal";
+    klog("wm: snap %s", sn);
 }
 
 /* --- system keys ------------------------------------------------------- */
