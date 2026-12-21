@@ -66,6 +66,18 @@ static const struct pin {
 static char menu_names[MENU_MAX][MENU_NAME_MAX];
 static int  menu_count, menu_hidden;
 
+/* Settings pages reachable from start search. */
+static const char *start_settings[] = {
+    "reseau", "affichage", "son", "personalisation", "comptes", "applications",
+};
+#define START_SETTINGS_N ((int)(sizeof start_settings / sizeof start_settings[0]))
+
+/* Recent files (seeded). */
+static const char *start_recent[] = {
+    "notes.txt", "image.png", "rapport.pdf",
+};
+#define START_RECENT_N ((int)(sizeof start_recent / sizeof start_recent[0]))
+
 /* Extra apps the user pinned (per account, persisted). */
 static char extra_pins[MENU_MAX][MENU_NAME_MAX];
 static int  extra_pin_n = 0;
@@ -207,6 +219,9 @@ static void scan(int H)
     serial_write(", hidden ");
     serial_write_dec((uint64_t)menu_hidden);
     serial_write("\n");
+    serial_write("start: list ");
+    serial_write_dec((uint64_t)menu_count);
+    serial_write(" apps\n");
 }
 
 static int ci_char(char c)
@@ -247,6 +262,36 @@ static int match_at(int idx)
             return i;
     }
     return -1;
+}
+
+static int count_settings_matches(void)
+{
+    if (query_len == 0) return 0;
+    int n = 0;
+    for (int i = 0; i < START_SETTINGS_N; i++) {
+        int hit = 1;
+        for (int k = 0; k < query_len; k++) {
+            char c = (k < (int)strlen(start_settings[i])) ? start_settings[i][k] : '\0';
+            if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
+        }
+        if (hit) n++;
+    }
+    return n;
+}
+
+static int count_recent_matches(void)
+{
+    if (query_len == 0) return 0;
+    int n = 0;
+    for (int i = 0; i < START_RECENT_N; i++) {
+        int hit = 1;
+        for (int k = 0; k < query_len; k++) {
+            char c = (k < (int)strlen(start_recent[i])) ? start_recent[i][k] : '\0';
+            if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
+        }
+        if (hit) n++;
+    }
+    return n;
 }
 
 int startmenu_height(int W, int H)
@@ -748,6 +793,15 @@ int startmenu_key(int ch)
             query_len--;
             query[query_len] = '\0';
             klog("wm: menu search %s", query);
+            serial_write("start: search ");
+            serial_write(query);
+            serial_write(" apps=");
+            serial_write_dec((uint64_t)count_matches());
+            serial_write(" settings=");
+            serial_write_dec((uint64_t)count_settings_matches());
+            serial_write(" recent=");
+            serial_write_dec((uint64_t)count_recent_matches());
+            serial_write("\n");
         }
         return 1;
     }
@@ -760,6 +814,40 @@ int startmenu_key(int ch)
                 serial_write("wm: menu enter ");
                 serial_write(menu_names[which]);
                 serial_write("\n");
+                serial_write("start: launch ");
+                serial_write(menu_names[which]);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        /* Settings search. */
+        for (int i = 0; i < START_SETTINGS_N; i++) {
+            int hit = 1;
+            for (int k = 0; k < query_len; k++) {
+                char c = (k < (int)strlen(start_settings[i])) ? start_settings[i][k] : '\0';
+                if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
+            }
+            if (hit && query_len > 0) {
+                choose(SM_ACT_SETTINGS, "1");
+                serial_write("start: settings ");
+                serial_write(start_settings[i]);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        /* Recent files search. */
+        for (int i = 0; i < START_RECENT_N; i++) {
+            int hit = 1;
+            for (int k = 0; k < query_len; k++) {
+                char c = (k < (int)strlen(start_recent[i])) ? start_recent[i][k] : '\0';
+                if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
+            }
+            if (hit && query_len > 0) {
+                choose(SM_ACT_EXPLORER, "docs");
+                serial_write("start: recent ");
+                serial_write(start_recent[i]);
+                serial_write("\n");
+                return 1;
             }
         }
         return 1;
@@ -770,6 +858,15 @@ int startmenu_key(int ch)
         if (query[query_len - 1] >= 'A' && query[query_len - 1] <= 'Z')
             query[query_len - 1] = (char)(query[query_len - 1] - 'A' + 'a');
         klog("wm: menu search %s", query);
+        serial_write("start: search ");
+        serial_write(query);
+        serial_write(" apps=");
+        serial_write_dec((uint64_t)count_matches());
+        serial_write(" settings=");
+        serial_write_dec((uint64_t)count_settings_matches());
+        serial_write(" recent=");
+        serial_write_dec((uint64_t)count_recent_matches());
+        serial_write("\n");
         return 1;
     }
     return 1;
