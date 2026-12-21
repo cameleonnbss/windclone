@@ -1111,22 +1111,45 @@ static void shape_circle(int x0, int y0, int x1, int y1) {
     int cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     int rx = (x1 > x0 ? x1 - x0 : x0 - x1) / 2;
     int ry = (y1 > y0 ? y1 - y0 : y0 - y1) / 2;
-    if (rx > ry) rx = ry;
     if (rx < 1) rx = 1;
-    /* Midpoint circle, stamped with the current brush. */
-    int x = rx, y = 0, err = 1 - rx;
-    while (x >= y) {
+    if (ry < 1) ry = 1;
+    /* Midpoint ellipse, stamped with the current brush. */
+    long long a2 = (long long)rx * rx;
+    long long b2 = (long long)ry * ry;
+    int x = 0, y = ry;
+    /* Region 1 */
+    long long d1 = b2 - a2 * ry + a2 / 4;
+    while (2 * (long long)x * b2 < 2 * (long long)y * a2) {
         stamp(cx + x, cy + y);
-        stamp(cx + y, cy + x);
-        stamp(cx - y, cy + x);
         stamp(cx - x, cy + y);
-        stamp(cx - x, cy - y);
-        stamp(cx - y, cy - x);
-        stamp(cx + y, cy - x);
         stamp(cx + x, cy - y);
-        y++;
-        if (err < 0) err += 2 * y + 1;
-        else { x--; err += 2 * (y - x) + 1; }
+        stamp(cx - x, cy - y);
+        if (d1 < 0) {
+            x++;
+            d1 += 2 * (long long)b2 * x + b2;
+        } else {
+            x++; y--;
+            d1 += 2 * (long long)b2 * x - 2 * (long long)a2 * y + b2;
+        }
+    }
+    /* Region 2 */
+    /* scale to avoid fractions: use 4*p2 */
+    long long P2 = (long long)b2 * (2 * x + 1) * (2 * x + 1) +
+                   4 * (long long)a2 * (y - 1) * (y - 1) - 4 * (long long)a2 * b2;
+    while (y >= 0) {
+        stamp(cx + x, cy + y);
+        stamp(cx - x, cy + y);
+        stamp(cx + x, cy - y);
+        stamp(cx - x, cy - y);
+        if (P2 > 0) {
+            y--;
+            P2 -= 4 * (long long)a2 * (2 * y - 1);
+        } else {
+            x++;
+            y--;
+            P2 += 4 * (long long)b2 * (2 * x + 1) - 4 * (long long)a2 * (2 * y - 1);
+        }
+        if (x > rx) break;
     }
 }
 
