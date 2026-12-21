@@ -920,10 +920,21 @@ static void ex_open_file(const char *full)
         serial_write(full);
         serial_write("\n");
         return;
-    } else if (ex_ends_with(full, ".wav") || ex_ends_with(full, ".mp3") ||
-               ex_ends_with(full, ".avi") || ex_ends_with(full, ".mp4") ||
+    } else if (ex_ends_with(full, ".avi") || ex_ends_with(full, ".mp4") ||
                ex_ends_with(full, ".mkv") || ex_ends_with(full, ".mov") ||
-               ex_ends_with(full, ".mpg") || ex_ends_with(full, ".ogg")) {
+               ex_ends_with(full, ".mpg") || ex_ends_with(full, ".mjpeg")) {
+        char cmd[256]; int n = 0;
+        const char *v = "vidplay /"; while (*v) cmd[n++] = *v++;
+        for (const char *p = full; *p && n < 250; p++) cmd[n++] = *p;
+        cmd[n] = '\0';
+        shell_exec_line(cmd);
+        ex_status_set("Lecteur video ouvert");
+        serial_write("wm: explorer vidplay ");
+        serial_write(cmd);
+        serial_write("\n");
+        return;
+    } else if (ex_ends_with(full, ".wav") || ex_ends_with(full, ".mp3") ||
+               ex_ends_with(full, ".ogg") || ex_ends_with(full, ".flac")) {
         desktop_open_media(full);
         ex_status_set("Lecteur multimedia ouvert");
         serial_write("wm: explorer media ");
