@@ -2870,7 +2870,7 @@ static void draw_calendar(int W, int H)
 #define CTX_ROW    22
 #define CTX_PAD    4
 
-enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON };
+enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR };
 
 static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon;
@@ -2892,6 +2892,8 @@ static int ctx_rows(void)
         return 4;
     if (ctx_kind == CTX_DESKTOP)
         return 8;
+    if (ctx_kind == CTX_TASKBAR)
+        return 2;
     return 5;
 }
 
@@ -2908,6 +2910,12 @@ static const char *ctx_label(int row)
         case 1: return "Copier";
         case 2: return "Supprimer";
         default: return tr("proprietes");
+        }
+    }
+    if (ctx_kind == CTX_TASKBAR) {
+        switch (row) {
+        case 0: return "Afficher cote a cote";
+        default: return "Empiler les fenetres";
         }
     }
     if (ctx_kind == CTX_TITLE) {
@@ -3057,6 +3065,39 @@ static void ctx_act(int row, int W, int H)
             if (fd >= 0) { vfs_close(fd); desktop_open_note(path); }
             serial_write("wm: desktop new text file\n");
         }
+    } else if (kind == CTX_TASKBAR) {
+        if (row == 0) {
+            /* side by side */
+            int n = 0, ids[WIN_TOTAL];
+            for (int i = 0; i < WIN_TOTAL; i++) if (wins[i].open && !wins[i].min) ids[n++] = i;
+            int cols = n > 1 ? 2 : 1;
+            int rows = (n + cols - 1) / cols;
+            int w = W / cols, h = (H - TASKBAR_H) / rows;
+            for (int i = 0; i < n; i++) {
+                int r = i / cols, c = i % cols;
+                wins[ids[i]].x = c * w;
+                wins[ids[i]].y = r * h;
+                wins[ids[i]].w = w;
+                wins[ids[i]].h = h;
+                wins[ids[i]].max = 0; wins[ids[i]].snap = 0;
+            }
+            klog("wm: taskbar side by side");
+        } else {
+            /* stack */
+            int n = 0, ids[WIN_TOTAL];
+            for (int i = 0; i < WIN_TOTAL; i++) if (wins[i].open && !wins[i].min) ids[n++] = i;
+            for (int i = 0; i < n; i++) {
+                wins[ids[i]].x = 40 + i * 24;
+                wins[ids[i]].y = 40 + i * 24;
+                wins[ids[i]].w = W - 120;
+                wins[ids[i]].h = H - TASKBAR_H - 80;
+                wins[ids[i]].max = 0; wins[ids[i]].snap = 0;
+                raise_window(ids[i]);
+            }
+            klog("wm: taskbar stack");
+        }
+        painted_once = 0;
+        return;
     } else if (kind == CTX_ICON) {
         int idx = ctx_icon;
         if (row == 0) {
@@ -3295,6 +3336,16 @@ static void handle_right_press(int mx, int my, int W, int H)
                 klog("wm: jumplist recent");
             return;
         }
+        /* empty taskbar area: window arrangement menu */
+        ctx_kind = CTX_TASKBAR;
+        ctx_win = -1;
+        ctx_x = mx;
+        ctx_y = my - 2 * 22;
+        ctx_open = 1;
+        ctx_place(ctx_x, ctx_y, W, H);
+        painted_once = 0;
+        klog("wm: taskbar context opened");
+        return;
     }
 
     int icon_idx = -1;
