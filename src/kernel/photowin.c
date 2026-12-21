@@ -32,6 +32,7 @@ struct p_item {
     char path[P_PATH];
     uint32_t size;
     int fmt;                    /* 0 bmp 1 png 2 jpg */
+    uint64_t mtime;             /* real ustar modification time, 0 unknown */
 };
 
 static int active;
@@ -60,6 +61,14 @@ static uint64_t slide_next;
 static int scrolled;
 static char status[192];
 static const int zooms[] = { 50, 75, 100, 150, 200 };
+static int sort_mode;          /* 0 name, 1 date (newest first) */
+static int slide_idx = 2;
+static const int slide_secs[] = { 1, 2, 3, 5, 10 };
+static char meta_desc[128];
+static char meta_date[32];
+static unsigned bmp_bpp, bmp_dib, bmp_comp;
+static unsigned png_depth, png_ctype;
+static unsigned jpg_bits, jpg_comp;
 
 static void pcopy(char *d, int cap, const char *s)
 {
@@ -136,6 +145,9 @@ static int decode_bmp(const uint8_t *d, int len)
     int w = (int)rd_le32(d + 18);
     int h = (int)rd_le32(d + 22);
     int bpp = d[28] | (d[29] << 8);
+    bmp_bpp = (unsigned)bpp;
+    bmp_dib = rd_le32(d + 14);
+    bmp_comp = rd_le32(d + 30);
     int topdown = h < 0;
     if (topdown) h = -h;
     if (w < 1 || h < 1 || w > P_MAXW || h > P_MAXH) return 0;
@@ -184,6 +196,8 @@ static int decode_png(const uint8_t *d, int len)
             depth = data[8];
             ctype = data[9];
             interlace = data[12];
+            png_depth = (unsigned)depth;
+            png_ctype = (unsigned)ctype;
             have = 1;
         } else if (type[0] == 'P' && type[1] == 'L' && type[2] == 'T' && type[3] == 'E') {
             plte_n = (int)clen / 3;
@@ -256,11 +270,93 @@ static int decode_jpg(const uint8_t *d, int len)
     return w * 65536 + h;
 }
 
+static void jpeg_meta_parse(const uint8_t *d, int len)
+{
+    jpg_bits = 0; jpg_comp = 0;
+    if (len < 4 || d[0] != 0xFF || d[1] != 0xD8) return;
+    int i = 2;
+    while (i + 4 < len) {
+        if (d[i] != 0xFF) { i++; continue; }
+        uint8_t m = d[i + 1];
+        if (m == 0xFF) { i++; continue; }
+        if (m == 0xD9 || m == 0xDA) break;
+        int seg = (d[i + 2] << 8) | d[i + 3];
+        if (seg < 2) break;
+        if ((m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) ||
+            (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF)) {
+            if (i + 9 < len) {
+                jpg_bits = d[i + 4];
+                jpg_comp = d[i + 9];
+            }
+            break;
+        }
+        i += 2 + seg;
+    }
+}
+
+static void fmt_date(uint64_t t, char *out, int cap)
+{
+    if (t == 0) { pcopy(out, cap, "date inconnue"); return; }
+    uint64_t days = t / 86400ULL;
+    int z = (int)days + 719468;
+    int era = (z >= 0 ? z : z - 146096) / 146097;
+    int doe = z - era * 146097;
+    int yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int y = yoe + era * 400;
+    int doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int mp = (5 * doy + 2) / 153;
+    int dd = doy - (153 * mp + 2) / 5 + 1;
+    int mm = mp + (mp < 10 ? 3 : -9);
+    y += (mm <= 2);
+    char buf[24]; int n = 0;
+    buf[n++] = (char)('0' + (y / 1000) % 10);
+    buf[n++] = (char)('0' + (y / 100) % 10);
+    buf[n++] = (char)('0' + (y / 10) % 10);
+    buf[n++] = (char)('0' + y % 10);
+    buf[n++] = '-';
+    buf[n++] = (char)('0' + (mm / 10) % 10);
+    buf[n++] = (char)('0' + mm % 10);
+    buf[n++] = '-';
+    buf[n++] = (char)('0' + (dd / 10) % 10);
+    buf[n++] = (char)('0' + dd % 10);
+    buf[n] = '\0';
+    pcopy(out, cap, buf);
+}
+
 /* --- list and load ------------------------------------------------------ */
 static int cmp_item(const char *a, const char *b)
 {
     while (*a && *a == *b) { a++; b++; }
     return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static int item_before(const struct p_item *a, const struct p_item *b)
+{
+    if (sort_mode == 1) {
+        if (a->mtime != b->mtime) return a->mtime > b->mtime;
+    }
+    return cmp_item(a->name, b->name) < 0;
+}
+
+static void sort_items(void)
+{
+    for (int i = 0; i < count; i++)
+        for (int j = i + 1; j < count; j++)
+            if (item_before(&items[j], &items[i])) {
+                struct p_item t = items[i]; items[i] = items[j]; items[j] = t;
+            }
+}
+
+static void log_sort(const char *why)
+{
+    serial_write("photo: sort ");
+    serial_write(why);
+    serial_write(" ");
+    for (int i = 0; i < count; i++) {
+        if (i) serial_write(",");
+        serial_write(items[i].name);
+    }
+    serial_write("\n");
 }
 
 static void split_dir(const char *path, char *out, int cap, char *base, int bcap)
@@ -315,13 +411,10 @@ static void scan_dir(void)
         pcopy(it->path, P_PATH, n);
         it->size = (uint32_t)de.size;
         it->fmt = fmt;
+        it->mtime = vfs_mtime(n);
         count++;
     }
-    for (int i = 0; i < count; i++)
-        for (int j = i + 1; j < count; j++)
-            if (cmp_item(items[i].name, items[j].name) > 0) {
-                struct p_item t = items[i]; items[i] = items[j]; items[j] = t;
-            }
+    sort_items();
 }
 
 static void build_status(void)
@@ -337,6 +430,48 @@ static void build_status(void)
     pappend("  "); pnum((unsigned)(sel + 1)); pappend("/"); pnum((unsigned)count);
     pappend("  "); pappend(tr("photos_zoom")); pappend(" "); pnum((unsigned)zooms[zoom_idx]);
     pappend("%  "); pappend(tr("photos_rot")); pappend(" "); pnum((unsigned)rot);
+    pappend("  "); pappend(sort_mode ? "Tri date" : "Tri nom");
+    pappend("  Int "); pnum((unsigned)slide_secs[slide_idx]); pappend("s");
+}
+
+static int load_current(void);
+static void toggle_sort(void)
+{
+    if (count <= 1) { serial_write("photo: sort single\n"); return; }
+    char keep[P_PATH]; keep[0] = '\0';
+    if (sel >= 0 && sel < count) pcopy(keep, sizeof keep, items[sel].path);
+    sort_mode = !sort_mode;
+    sort_items();
+    if (keep[0]) {
+        for (int i = 0; i < count; i++)
+            if (strcmp(items[i].path, keep) == 0) { sel = i; break; }
+    }
+    load_current();
+    build_status();
+    log_sort(sort_mode ? "date" : "name");
+}
+
+static void interval_step(int d)
+{
+    int z = slide_idx + d;
+    if (z < 0) z = 0;
+    if (z > 4) z = 4;
+    slide_idx = z;
+    if (slideshow) slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
+    serial_write("photo: interval ");
+    serial_write_dec((uint64_t)slide_secs[slide_idx]);
+    serial_write("s\n");
+    build_status();
+}
+
+static void interval_cycle(void)
+{
+    slide_idx = (slide_idx + 1) % 5;
+    if (slideshow) slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
+    serial_write("photo: interval ");
+    serial_write_dec((uint64_t)slide_secs[slide_idx]);
+    serial_write("s\n");
+    build_status();
 }
 
 static int load_current(void)
@@ -355,7 +490,7 @@ static int load_current(void)
     int dims = 0;
     if (it->fmt == 0) dims = decode_bmp(filedata, len);
     else if (it->fmt == 1) dims = decode_png(filedata, len);
-    else dims = decode_jpg(filedata, len);
+    else { jpeg_meta_parse(filedata, len); dims = decode_jpg(filedata, len); }
     if (dims > 0) {
         img_w = dims / 65536;
         img_h = dims % 65536;
@@ -364,6 +499,61 @@ static int load_current(void)
     } else {
         serial_write("photo: decode failed "); serial_write(it->path); serial_write("\n");
     }
+    meta_desc[0] = '\0';
+    if (have_image) {
+        char b[112]; int n = 0;
+        if (it->fmt == 0) {
+            const char *pre = "BMP ";
+            while (*pre) b[n++] = *pre++;
+            char t[12]; int tl = 0; unsigned v = bmp_bpp;
+            if (v == 0) t[tl++] = '0';
+            while (v > 0) { t[tl++] = (char)('0' + v % 10); v /= 10; }
+            while (tl > 0) b[n++] = t[--tl];
+            const char *rest = " bits, DIB ";
+            while (*rest) b[n++] = *rest++;
+            tl = 0; v = bmp_dib;
+            if (v == 0) t[tl++] = '0';
+            while (v > 0 && tl < 11) { t[tl++] = (char)('0' + v % 10); v /= 10; }
+            while (tl > 0) b[n++] = t[--tl];
+            const char *rc = ", compression ";
+            while (*rc) b[n++] = *rc++;
+            tl = 0; v = bmp_comp;
+            if (v == 0) t[tl++] = '0';
+            while (v > 0 && tl < 11) { t[tl++] = (char)('0' + v % 10); v /= 10; }
+            while (tl > 0) b[n++] = t[--tl];
+        } else if (it->fmt == 1) {
+            const char *pre = "PNG ";
+            while (*pre) b[n++] = *pre++;
+            if (png_depth >= 10) b[n++] = (char)('0' + (png_depth / 10) % 10);
+            b[n++] = (char)('0' + png_depth % 10);
+            const char *rest = " bits, type ";
+            while (*rest) b[n++] = *rest++;
+            if (png_ctype >= 10) b[n++] = (char)('0' + (png_ctype / 10) % 10);
+            b[n++] = (char)('0' + png_ctype % 10);
+            const char *pal = ", palette ";
+            while (*pal) b[n++] = *pal++;
+            char tmp[12]; int ti = 0; unsigned v = (unsigned)plte_n;
+            if (v == 0) tmp[ti++] = '0';
+            while (v > 0 && ti < 11) { tmp[ti++] = (char)('0' + v % 10); v /= 10; }
+            while (ti > 0) b[n++] = tmp[--ti];
+        } else {
+            const char *pre = "JPEG ";
+            while (*pre) b[n++] = *pre++;
+            char t[12]; int tl = 0; unsigned v = jpg_bits ? jpg_bits : 8;
+            while (v > 0) { t[tl++] = (char)('0' + v % 10); v /= 10; }
+            while (tl > 0) b[n++] = t[--tl];
+            const char *rest = " bits, ";
+            while (*rest) b[n++] = *rest++;
+            tl = 0; v = jpg_comp ? jpg_comp : 3;
+            while (v > 0) { t[tl++] = (char)('0' + v % 10); v /= 10; }
+            while (tl > 0) b[n++] = t[--tl];
+            const char *co = " composantes";
+            while (*co) b[n++] = *co++;
+        }
+        b[n] = '\0';
+        pcopy(meta_desc, (int)sizeof meta_desc, b);
+    }
+    fmt_date(it->mtime, meta_date, (int)sizeof meta_date);
     pcopy(info_path, P_PATH, it->path);
     view_dirty = 1;
     build_status();
@@ -382,6 +572,17 @@ static int load_current(void)
     serial_write("% rot ");
     serial_write_dec((uint64_t)rot);
     serial_write(have_image ? "\n" : " failed\n");
+    serial_write("photo: meta ");
+    serial_write(it->path);
+    serial_write(" ");
+    serial_write(meta_desc[0] ? meta_desc : fmt_name(img_fmt));
+    serial_write(" size=");
+    serial_write_dec(it->size);
+    serial_write(" date=");
+    serial_write(meta_date);
+    serial_write(" mtime=");
+    serial_write_dec(it->mtime);
+    serial_write("\n");
     return have_image;
 }
 
@@ -426,7 +627,7 @@ static void show_index(int i, const char *why)
     serial_write_dec((uint64_t)sel);
     serial_write("\n");
     load_current();
-    if (slideshow) slide_next = timer_ticks() + 300;
+    if (slideshow) slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
 }
 
 void photowin_open(const char *path)
@@ -439,6 +640,10 @@ void photowin_open(const char *path)
     slideshow = 0;
     rot = 0;
     zoom_idx = 2;
+    sort_mode = 0;
+    slide_idx = 2;
+    meta_desc[0] = '\0';
+    meta_date[0] = '\0';
     view_dirty = 1;
     scrolled = 0;
     pcopy(dir, sizeof dir, "src");
@@ -482,7 +687,7 @@ int photowin_tick(void)
     if (!active || !slideshow || count <= 1) return 0;
     uint64_t now = timer_ticks();
     if (now < slide_next) return 0;
-    slide_next = now + 300;
+    slide_next = now + (uint64_t)slide_secs[slide_idx] * 100ULL;
     show_index(sel + 1, "slideshow next");
     return 1;
 }
@@ -491,7 +696,7 @@ static void toggle_slideshow(void)
 {
     slideshow = !slideshow;
     if (slideshow) {
-        slide_next = timer_ticks() + 300;
+        slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
         serial_write("photo: slideshow on\n");
     } else {
         serial_write("photo: slideshow off\n");
@@ -529,6 +734,10 @@ void photowin_key(int ch)
         serial_write("photo: info "); serial_write(info_path); serial_write("\n");
         return;
     }
+    if (ch == 'o' || ch == 'O') { toggle_sort(); return; }
+    if (ch == '[' || ch == ',') { interval_step(-1); return; }
+    if (ch == ']' || ch == '.') { interval_step(1); return; }
+    if (ch == 'c' || ch == 'C') { interval_cycle(); return; }
 }
 
 void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
@@ -570,6 +779,10 @@ void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
             return;
         }
     }
+    if (my >= wy + 8 && my < wy + 34) {
+        if (mx >= wx + 604 && mx < wx + 682) { toggle_sort(); return; }
+        if (mx >= wx + 690 && mx < wx + 754) { interval_cycle(); return; }
+    }
     /* Click the bottom image thumbnails? Click lower area scrolls to next. */
     if (my >= wy + 52 && my < wy + 52 + 28 && mx >= wx + 12 && mx < wx + ww - 12) {
         scrolled = !scrolled;
@@ -603,6 +816,24 @@ void photowin_draw(int x, int y, int w, int h)
     }
     if (slideshow)
         gfx_text_ui(x + w - 96, y + 15, tr("photos_on"), gfx_rgb(0x10, 0x7C, 0x10));
+    if (w >= 610) {
+        gfx_fill(x + 604, y + 8, 76, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + 604, y + 8, 76, 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + 610, y + 15, sort_mode ? "Tri: Date" : "Tri: Nom", gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    if (w >= 756) {
+        char ib[16]; int n = 0;
+        const char *pre = "Int ";
+        while (*pre) ib[n++] = *pre++;
+        char t[4]; int tl = 0; int v = slide_secs[slide_idx];
+        if (v >= 10) { t[tl++] = (char)('0' + (v / 10) % 10); v %= 10; }
+        t[tl++] = (char)('0' + v % 10);
+        while (tl > 0) ib[n++] = t[--tl];
+        ib[n++] = 's'; ib[n] = '\0';
+        gfx_fill(x + 690, y + 8, 64, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + 690, y + 8, 64, 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + 698, y + 15, ib, gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
 
     /* Picture area */
     int ax = x + 12, ay = y + 54, aw = w - 24, ah = h - 54 - 38;
@@ -628,7 +859,7 @@ void photowin_draw(int x, int y, int w, int h)
 
     /* Info overlay */
     if (info_open) {
-        int ix = ax + 12, iy = ay + 12, iw = w - 60 < 360 ? w - 60 : 360, ih = 128;
+        int ix = ax + 12, iy = ay + 12, iw = w - 60 < 420 ? w - 60 : 420, ih = 168;
         if (iw < 180) iw = 180;
         gfx_fill(ix, iy, iw, ih, gfx_rgb(0xF6, 0xF7, 0xF9));
         gfx_frame(ix, iy, iw, ih, gfx_rgb(0x80, 0x80, 0x80));
@@ -671,6 +902,14 @@ void photowin_draw(int x, int y, int w, int h)
             line[n++] = 's'; line[n] = '\0';
             gfx_text_ui(ix + 12, iy + 96, line, gfx_rgb(0x5C, 0x5C, 0x5C));
         }
+        if (meta_desc[0])
+            gfx_text_ui_ellipsis(ix + 12, iy + 116, meta_desc, iw - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+        char dl[64]; int dn = 0;
+        const char *dpre = "Date : ";
+        while (*dpre) dl[dn++] = *dpre++;
+        for (int i = 0; meta_date[i] && dn < 60; i++) dl[dn++] = meta_date[i];
+        dl[dn] = '\0';
+        gfx_text_ui(ix + 12, iy + 136, dl, gfx_rgb(0x5C, 0x5C, 0x5C));
     }
 
     /* Status bar */
