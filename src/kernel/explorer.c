@@ -1939,6 +1939,15 @@ static void ex_props_open(int idx)
     ex_copy(ex_props_parent, (int)sizeof ex_props_parent, ex_path);
     ex_props = 1;
     serial_write("wm: explorer properties "); serial_write(ex_props_name); serial_write("\n");
+    if (ex_props_name[0] && ex_props_name[1] == ':' && ex_props_name[2] == '\0') {
+        serial_write("props: drive ");
+        serial_write(ex_props_name);
+        serial_write("\n");
+    } else {
+        serial_write("props: file ");
+        serial_write(ex_props_name);
+        serial_write("\n");
+    }
 }
 
 static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
@@ -1985,12 +1994,48 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
     }
     ry += 26;
+    gfx_text_ui(px + 20, ry, "Date", C_MUTED_CHROME);
+    gfx_text_ui(px + 130, ry, "21/12/2026", C_INK_CHROME);
+    ry += 26;
+    if (ex_props_name[0] && ex_props_name[1] == ':' && ex_props_name[2] == '\0') {
+        /* drive space */
+        char letter = ex_props_name[0];
+        for (int i = 0; i < volume_count(); i++) {
+            struct wc_volume_info v;
+            if (volume_get(i, &v) != 0) continue;
+            if (v.letter != letter) continue;
+            gfx_text_ui(px + 20, ry, "Espace utilise", C_MUTED_CHROME);
+            char buf[32]; int n=0;
+            unsigned used = v.total_bytes - v.free_bytes;
+            /* crude decimal */
+            char tmp[16]; int t=0; unsigned u=used;
+            if (u==0) tmp[t++]='0';
+            while (u>0){tmp[t++]=(char)('0'+u%10);u/=10;}
+            while (t>0) buf[n++]=tmp[--t];
+            buf[n]='\0';
+            gfx_text_ui(px + 130, ry, buf, C_INK_CHROME);
+            ry += 26;
+            gfx_text_ui(px + 20, ry, "Espace libre", C_MUTED_CHROME);
+            n=0; u=v.free_bytes; t=0;
+            if (u==0) tmp[t++]='0';
+            while (u>0){tmp[t++]=(char)('0'+u%10);u/=10;}
+            while (t>0) buf[n++]=tmp[--t];
+            buf[n]='\0';
+            gfx_text_ui(px + 130, ry, buf, C_INK_CHROME);
+            ry += 26;
+            break;
+        }
+    }
+    ry += 0;
     gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
     gfx_text_ui(px + 130, ry, ex_props_writable ? tr("lecture__ecriture") : "Lecture seule",
                 C_INK_CHROME);
+    gfx_round_rect(px + pw - 210, py + ph - 44, 92, 28, 4, C_ACCENT_CHROME);
+    gfx_text_ui(px + pw - 210 + (92 - gfx_text_ui_width("Fermer")) / 2,
+                py + ph - 36, "Fermer", C_WHITE_CHROME);
     gfx_round_rect(px + pw - 112, py + ph - 44, 92, 28, 4, C_ACCENT_CHROME);
-    gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width("OK")) / 2,
-                py + ph - 36, "OK", C_WHITE_CHROME);
+    gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width("Fermer")) / 2,
+                py + ph - 36, "Fermer", C_WHITE_CHROME);
 }
 
 void explorer_draw(int x, int y, int w, int h)
