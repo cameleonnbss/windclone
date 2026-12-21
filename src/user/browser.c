@@ -37,10 +37,12 @@
 #define BR_CSS_MAX     16
 #define BR_LAST_MAX    BR_PAGE_MAX
 #define BR_FAV_MAX     8
+#define BR_RECENT_MAX  12
+#define BR_INI_MAX     6144
 #define BR_IMG_FILE_MAX 65536
 #define BR_READER_CHUNK 12000
 #define BR_TAB_MAX     4
-#define BR_FAV_PATH    "/tmp/favorites.txt"
+#define BR_INI_PATH    "/browser.ini"
 
 #define INK_TEXT       1
 #define INK_LINK       2
@@ -106,7 +108,13 @@ static int hist_n[BR_TAB_MAX], hist_pos[BR_TAB_MAX];
 /* Favorites, links found in the current document, and the optional picture
  * shown by the image mode. */
 static char favs[BR_FAV_MAX][BR_URL_MAX];
+static char fav_title[BR_FAV_MAX][BR_TITLE_MAX];
 static int fav_n;
+static char recent_url[BR_RECENT_MAX][BR_URL_MAX];
+static char recent_title[BR_RECENT_MAX][BR_TITLE_MAX];
+static int recent_n;
+static char inibuf[BR_INI_MAX];
+static char homebuf[BR_INI_MAX];
 static char first_img_url[BR_URL_MAX];
 static char video_url[YT_URL_MAX];
 static char yt_stream[YT_URL_MAX];
@@ -2336,48 +2344,155 @@ static void play_video_url(const char *url)
     render_screen();
 }
 
-static char favbuf[1024];
 static int fav_cycle;
+
+/* Titles come from arbitrary pages; keep one line per field in the INI. */
+static void clean_title(char *dst, int cap, const char *src)
+{
+    int k = 0;
+    if (src != 0) {
+        while (*src && k < cap - 1) {
+            char c = *src++;
+            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+            dst[k++] = c;
+        }
+    }
+    dst[k] = '\0';
+}
+
+static int ini_put(char *b, int n, int cap, const char *s)
+{
+    while (*s && n < cap - 1) b[n++] = *s++;
+    b[n] = '\0';
+    return n;
+}
+
+static int ini_put_val(char *b, int n, int cap, const char *s)
+{
+    while (*s && n < cap - 1) {
+        char c = *s++;
+        if (c == '\n' || c == '\r') c = ' ';
+        b[n++] = c;
+    }
+    b[n] = '\0';
+    return n;
+}
+
+/* Persist bookmarks and the recent-sites list in one file. The VFS flushes
+ * tmpfs to disk at shutdown, so the next boot reads the same state. */
+static void ini_save(void)
+{
+    int n = 0;
+    n = ini_put(inibuf, n, BR_INI_MAX, "# WindClone browser state\n[bookmarks]\n");
+    for (int i = 0; i < fav_n; i++) {
+        n = ini_put(inibuf, n, BR_INI_MAX, "url=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, favs[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\ntitle=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, fav_title[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+    }
+    n = ini_put(inibuf, n, BR_INI_MAX, "[history]\n");
+    for (int i = 0; i < recent_n; i++) {
+        n = ini_put(inibuf, n, BR_INI_MAX, "url=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, recent_url[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\ntitle=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, recent_title[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+    }
+    long fd = wc_open_flags(BR_INI_PATH, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    if (n > 0) wc_write(fd, inibuf, (unsigned long)n);
+    wc_close(fd);
+}
+
+static void ini_load(void)
+{
+    fav_n = 0;
+    recent_n = 0;
+    long fd = wc_open(BR_INI_PATH);
+    if (fd < 0) return;
+    unsigned n = 0;
+    for (;;) {
+        long got = wc_read(fd, inibuf + n, sizeof inibuf - n - 1);
+        if (got <= 0) break;
+        n += (unsigned)got;
+        if (n >= sizeof inibuf - 1) break;
+    }
+    wc_close(fd);
+    inibuf[n] = '\0';
+    const char *p = inibuf;
+    char line[BR_URL_MAX + 8];
+    int section = 0, last = -1;
+    while (*p) {
+        int li = 0;
+        while (*p && *p != '\n' && *p != '\r' && li < (int)sizeof line - 1)
+            line[li++] = *p++;
+        line[li] = '\0';
+        while (*p && *p != '\n') p++;
+        if (*p == '\n') p++;
+        while (line[0] == ' ' || line[0] == '\t') {
+            for (int k = 0; line[k]; k++) line[k] = line[k + 1];
+        }
+        if (line[0] == '[') {
+            if (starts(line, "[bookmarks]")) section = 1;
+            else if (starts(line, "[history]")) section = 2;
+            else section = 0;
+            last = -1;
+            continue;
+        }
+        if (section == 1) {
+            if (starts(line, "url=")) {
+                if (fav_n < BR_FAV_MAX && line[4] != '\0') {
+                    scopy(favs[fav_n], BR_URL_MAX, line + 4);
+                    fav_title[fav_n][0] = '\0';
+                    last = fav_n;
+                    fav_n++;
+                } else {
+                    last = -1;
+                }
+            } else if (starts(line, "title=") && last >= 0) {
+                scopy(fav_title[last], BR_TITLE_MAX, line + 6);
+            }
+        } else if (section == 2) {
+            if (starts(line, "url=")) {
+                if (recent_n < BR_RECENT_MAX && line[4] != '\0') {
+                    scopy(recent_url[recent_n], BR_URL_MAX, line + 4);
+                    recent_title[recent_n][0] = '\0';
+                    last = recent_n;
+                    recent_n++;
+                } else {
+                    last = -1;
+                }
+            } else if (starts(line, "title=") && last >= 0) {
+                scopy(recent_title[last], BR_TITLE_MAX, line + 6);
+            }
+        }
+    }
+}
 
 static void fav_load(void)
 {
-    fav_n = 0;
-    long fd = wc_open(BR_FAV_PATH);
-    if (fd < 0) return;
-    char b[1024];
-    unsigned n = 0;
-    for (;;) {
-        long got = wc_read(fd, b + n, sizeof b - n);
-        if (got <= 0) break;
-        n += (unsigned)got;
-        if (n >= sizeof b - 1) break;
-    }
-    wc_close(fd);
-    b[n] = '\0';
-    const char *p = b;
-    while (*p && fav_n < BR_FAV_MAX) {
-        while (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') p++;
-        if (!*p) break;
-        int k = 0;
-        while (*p && *p != '\n' && *p != '\r' && k < BR_URL_MAX - 1)
-            favs[fav_n][k++] = *p++;
-        favs[fav_n][k] = '\0';
-        if (k > 0) fav_n++;
-        while (*p && *p != '\n') p++;
-    }
-    (void)favbuf;
+    ini_load();
 }
 
-static void fav_save(void)
+static void recent_add(const char *url, const char *ttl)
 {
-    long fd = wc_open_flags(BR_FAV_PATH, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (fd < 0) return;
-    for (int i = 0; i < fav_n; i++) {
-        int l = slen(favs[i]);
-        wc_write(fd, favs[i], (unsigned long)l);
-        wc_write(fd, "\n", 1);
+    if (url[0] == '\0') return;
+    int idx = -1;
+    for (int i = 0; i < recent_n; i++) {
+        if (seq(recent_url[i], url)) { idx = i; break; }
     }
-    wc_close(fd);
+    if (idx < 0) {
+        if (recent_n < BR_RECENT_MAX) recent_n++;
+        idx = recent_n - 1;
+    }
+    for (int i = idx; i > 0; i--) {
+        scopy(recent_url[i], BR_URL_MAX, recent_url[i - 1]);
+        scopy(recent_title[i], BR_TITLE_MAX, recent_title[i - 1]);
+    }
+    scopy(recent_url[0], BR_URL_MAX, url);
+    clean_title(recent_title[0], BR_TITLE_MAX, ttl);
+    ini_save();
 }
 
 static int fav_find(const char *url)
@@ -2405,8 +2520,9 @@ static void fav_add_current(void)
         return;
     }
     scopy(favs[fav_n], BR_URL_MAX, current_url);
+    clean_title(fav_title[fav_n], BR_TITLE_MAX, title[0] ? title : current_url);
     fav_n++;
-    fav_save();
+    ini_save();
     say_url("browser: favorite ", current_url);
     scopy(status, sizeof status, "FAVORI AJOUTE - F POUR OUVRIR");
     render_screen();
@@ -2488,6 +2604,8 @@ static void load_fetched(void)
         }
         scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
         scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "YouTube");
+        if (display[0] != '\0')
+            recent_add(display, title[0] ? title : "YouTube");
         scopy(status, sizeof status, yt_stream[0] ? "YOUTUBE: Entree lire  I miniature" : "YOUTUBE: PAGE REELLE + OEMBED");
         render_screen();
         log_styles();
@@ -2537,6 +2655,7 @@ static void load_fetched(void)
             scopy(hist_title[tab_idx][hist_pos[tab_idx]], BR_TITLE_MAX, title);
         scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
         scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "Sans titre");
+        recent_add(display, title[0] ? title : "Sans titre");
     }
     if (addr[0] == '\0')
         scopy(addr, sizeof addr, "http://10.0.2.2:8080/");
@@ -3245,20 +3364,62 @@ static void handle_key(unsigned char c)
 
 /* --- start ------------------------------------------------------------ */
 
+static int home_esc(char *b, int n, int cap, const char *s)
+{
+    while (*s && n < cap - 1) {
+        if (*s == '&') n = ini_put(b, n, cap, "&amp;");
+        else if (*s == '<') n = ini_put(b, n, cap, "&lt;");
+        else if (*s == '>') n = ini_put(b, n, cap, "&gt;");
+        else if (*s == '"') n = ini_put(b, n, cap, "&quot;");
+        else { b[n++] = *s; b[n] = '\0'; }
+        s++;
+    }
+    return n;
+}
+
 static void home_page(void)
 {
-    render_html("<html><head><style>h1{text-align:center;color:#38bdf8}"
-                "p{color:#f8fafc}.accent{color:#f472b6;font-weight:bold}"
-                ".note{color:#fde68a;font-style:italic}a{color:#38bdf8}</style></head>"
-                "<body><h1>WindClone Edge</h1>"
-                "<p>Navigateur du systeme: HTML, CSS couleur, <span class=\"accent\">gras</span>, "
-                "<span class=\"note\">italique</span>, formulaires GET/POST, cookies, onglets et pages volumineuses.</p>"
-                "<p>Ctrl+L adresse, Entree charger, Tab page/adresse, Ctrl+T nouvel onglet, Ctrl+N onglet suivant, Ctrl+W fermer.</p>"
-                "<p>I affiche l'image (JPEG jusqu'a 1280x720), Entree lit la video ou le flux resolu, D telecharge, Ctrl+D favori, F suivant.</p>"
-                "<hr><p><a href=\"/rich.html\">Page riche CSS et formulaire POST</a></p>"
-                "<p><a href=\"/large.html\">Grande page plus de 128 Kio</a></p>"
-                "<p><a href=\"/setcookie\">Test cookies</a></p>"
-                "<p><a href=\"/yt_like.html\">YouTube locale: resolution de flux</a></p></body></html>");
+    int n = 0;
+    n = ini_put(homebuf, n, BR_INI_MAX,
+        "<html><head><style>h1{text-align:center;color:#38bdf8}"
+        "p{color:#f8fafc}.accent{color:#f472b6;font-weight:bold}"
+        ".note{color:#fde68a;font-style:italic}a{color:#38bdf8}</style></head>"
+        "<body><h1>WindClone Edge</h1>"
+        "<p>Navigateur du systeme: HTML, CSS couleur, <span class=\"accent\">gras</span>, "
+        "<span class=\"note\">italique</span>, formulaires GET/POST, cookies, onglets et pages volumineuses.</p>"
+        "<p>Ctrl+L adresse, Entree charger, Tab page/adresse, Ctrl+T nouvel onglet, Ctrl+N onglet suivant, Ctrl+W fermer.</p>"
+        "<p>I affiche l'image (JPEG jusqu'a 1280x720), Entree lit la video ou le flux resolu, D telecharge, Ctrl+D favori, F suivant.</p>");
+    n = ini_put(homebuf, n, BR_INI_MAX, "<h2>Signets</h2>");
+    if (fav_n == 0) {
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucun signet - Ctrl+D pour ajouter la page.</p>");
+    } else {
+        n = ini_put(homebuf, n, BR_INI_MAX, "<ul>");
+        for (int i = 0; i < fav_n; i++) {
+            n = ini_put(homebuf, n, BR_INI_MAX, "<li><a href=\"");
+            n = home_esc(homebuf, n, BR_INI_MAX, favs[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "\">");
+            n = home_esc(homebuf, n, BR_INI_MAX, fav_title[i][0] ? fav_title[i] : favs[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "</a></li>");
+        }
+        n = ini_put(homebuf, n, BR_INI_MAX, "</ul>");
+    }
+    n = ini_put(homebuf, n, BR_INI_MAX, "<h2>Derniers sites visites</h2>");
+    if (recent_n == 0) {
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucun site visite pour le moment.</p>");
+    } else {
+        n = ini_put(homebuf, n, BR_INI_MAX, "<ul>");
+        for (int i = 0; i < recent_n; i++) {
+            n = ini_put(homebuf, n, BR_INI_MAX, "<li><a href=\"");
+            n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "\">");
+            n = home_esc(homebuf, n, BR_INI_MAX,
+                         recent_title[i][0] ? recent_title[i] : recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "</a></li>");
+        }
+        n = ini_put(homebuf, n, BR_INI_MAX, "</ul>");
+    }
+    n = ini_put(homebuf, n, BR_INI_MAX, "</body></html>");
+    render_html(homebuf);
     digest = wc_fnv1a(page, 0);
     tags = 1;
     scopy(addr, sizeof addr, "about:home");
@@ -3273,6 +3434,10 @@ static void home_page(void)
     scopy(tab_title[tab_idx], BR_TITLE_MAX, "Accueil");
     scopy(status, sizeof status, "ACCUEIL - CTRL+L POUR UNE ADRESSE");
     say_url("browser: home ", "about:home");
+    for (int i = 0; i < fav_n; i++)
+        say_url("browser: bookmark ", favs[i]);
+    for (int i = 0; i < recent_n; i++)
+        say_url("browser: recent ", recent_url[i]);
     render_screen();
 }
 
