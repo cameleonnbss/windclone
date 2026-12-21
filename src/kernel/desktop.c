@@ -3953,6 +3953,9 @@ int desktop_key_char(int ch)
             if (ch == 'r' || ch == 'R') { explorer_restore_selected(); painted_once = 0; return 1; }
             if (ch == 'a' || ch == 'A') { explorer_restore_all(); painted_once = 0; return 1; }
             if (ch == 'e' || ch == 'E') { explorer_empty_prompt(); painted_once = 0; return 1; }
+            if (ch == 1) { explorer_select_all(); painted_once = 0; return 1; } /* Ctrl+A */
+            if (ch == 14) { explorer_new_folder(); painted_once = 0; return 1; } /* Ctrl+N (Ctrl+Shift+N) */
+            if (ch == 8 || ch == 127) { explorer_go_parent(); painted_once = 0; return 1; } /* Backspace */
         }
     }
 

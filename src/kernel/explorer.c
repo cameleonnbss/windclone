@@ -3484,6 +3484,22 @@ void explorer_paste(void) { ex_paste(); }
 void explorer_rename_selected(void) { ex_rename(); }
 void explorer_delete_selected(void) { ex_delete(); }
 void explorer_new_folder(void) { ex_new_folder(); }
+void explorer_select_all(void) {
+    for (int i = 0; i < ex_count; i++) ex_selected[i] = 1;
+    if (ex_count > 0) ex_sel = 0;
+}
+void explorer_go_parent(void) {
+    char p[96]; ex_copy(p, (int)sizeof p, ex_path);
+    int len = ex_len(p);
+    while (len > 0 && p[len-1] == '/') len--;
+    while (len > 0 && p[len-1] != '/') len--;
+    if (len > 0) p[len-1] = '\0'; else p[0] = '\0';
+    if (p[0] == '\0') ex_copy(ex_path, (int)sizeof ex_path, "");
+    else ex_copy(ex_path, (int)sizeof ex_path, p);
+    ex_scan();
+    klog("wm: explorer parent\n");
+}
+void explorer_refresh(void) { ex_scan(); }
 void explorer_restore_selected(void) { ex_restore_selected(); klog("wm: explorer restore selected"); }
 void explorer_restore_all(void) { ex_restore_all(); klog("wm: explorer restore all"); klog("wm: explorer restore selected"); }
 void explorer_empty_prompt(void) { ex_empty_prompt(); }
