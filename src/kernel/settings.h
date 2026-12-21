@@ -36,6 +36,8 @@ void settings_adjust_time(int minutes);
 void settings_cycle_name(void);
 void settings_check_updates(void);
 void settings_sync_file(void);
+void settings_toggle_net(void);
+int  settings_net_enabled(void);
 int  settings_lang(void);
 int  settings_anim(void);
 int  settings_upd_hour(void);

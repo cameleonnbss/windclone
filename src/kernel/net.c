@@ -67,6 +67,7 @@ static int      req_redirects;
 static char     last_addr[168];
 
 static int      state;
+static int      net_enabled = 1;
 static uint8_t  our_mac[6];
 static uint8_t  gw_mac[6];
 static uint8_t  lease_ip[4];
@@ -687,6 +688,19 @@ int net_udp_recv(int sock, int pid, uint8_t *out, uint32_t cap,
     return (int)n;
 }
 
+int net_card_enabled(void) { return net_enabled; }
+void net_set_enabled(int on)
+{
+    on = on ? 1 : 0;
+    if (on == net_enabled) return;
+    net_enabled = on;
+    serial_write(on ? "net: card enabled\n" : "net: card disabled\n");
+    if (on) {
+        last_send = 0;
+        if (state == NET_ARP) tries = 0;
+    }
+}
+
 void net_init(void)
 {
     if (e1000_present() != 0) {
@@ -718,6 +732,8 @@ void net_init(void)
     }
     last_addr[0] = '\0';
     klog("net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000");
+    if (!net_enabled)
+        serial_write("net: card disabled by settings - pump stays off\n");
 }
 
 /* A bounded copy of one half of a navigation request. The caller is the shell,
@@ -902,6 +918,7 @@ static int follow_redirect(const char *loc)
 static int queue_request(int secure, const char *url, const char *dest,
                          const char *post, int postlen)
 {
+    if (!net_enabled) return 0;
     /* Nothing to build a frame with until the lease arrived: the client has no
      * source address and no gateway MAC, and sending a SYN built from guesses
      * would be a connection that cannot be the one it claims to be. */
@@ -970,6 +987,7 @@ const char *net_tls_info(void)
 
 void net_visit(void)
 {
+    if (!net_enabled) return;
     /* Once the lease is in hand a protocol owns the connection: it drains and
      * retransmits on its own cadence, so hand it the loop and step back. */
     if (state == NET_HTTP) {

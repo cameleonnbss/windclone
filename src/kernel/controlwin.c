@@ -5,6 +5,7 @@
 #include "controlwin.h"
 #include "desktop.h"
 #include "settings.h"
+#include "net.h"
 #include "gfx.h"
 #include "rtc.h"
 #include "pmm.h"
@@ -29,7 +30,7 @@ static const char *const ids[8] = {
 };
 static const char *const actions[8] = {
     "Basculer le theme", "Changer le fond", "Volume +10",
-    "Basculer la langue", "Ajouter 1 heure", "Renommer le compte",
+    "Activer / desactiver", "Ajouter 1 heure", "Renommer le compte",
     "Basculer les animations", "Verifier les mises a jour"
 };
 
@@ -42,6 +43,20 @@ static void s_line(const char *label, const char *val)
 static void cp_log_action(void)
 {
     s_write("control: action "); s_write(ids[page]); s_write("\n");
+}
+static void cp_log_page(void)
+{
+    s_write("control: page "); s_write(ids[page]); s_write("\n");
+    if (page == 3) {
+        s_write("control: net ");
+        s_write(settings_net_enabled() ? "actif" : "desactive");
+        s_write(" ip=");
+        if (!settings_net_enabled()) s_write("desactivee");
+        else if (net_lease_valid()) {
+            char ip[16]; net_ip_str(net_lease_ip(), ip); s_write(ip);
+        } else s_write("non attribuee");
+        s_write("\n");
+    }
 }
 static int count_bin(void)
 {
@@ -63,7 +78,11 @@ static void cp_action(void)
         if (v > 100) v = 0;
         settings_set_volume(v);
         serial_write("control: volume "); s_num((uint64_t)v); s_write("%\n");
-    } else if (page == 3) settings_toggle_lang();
+    } else if (page == 3) {
+        settings_toggle_net();
+        serial_write("control: network ");
+        s_write(settings_net_enabled() ? "on\n" : "off\n");
+    }
     else if (page == 4) settings_adjust_time(3600);
     else if (page == 5) { settings_cycle_name(); s_line("control: account", settings_account_name()); }
     else if (page == 6) settings_toggle_anim();
@@ -75,7 +94,7 @@ void controlwin_open(void)
     active = 1;
     page = 0;
     s_write("control: opened\n");
-    s_write("control: page systeme\n");
+    cp_log_page();
 }
 int controlwin_active(void) { return active; }
 void controlwin_close(void)
@@ -94,7 +113,7 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
             int ry = y + 54 + i * 42;
             if (my >= ry && my < ry + 38) {
                 page = i;
-                s_write("control: page "); s_write(ids[i]); s_write("\n");
+                cp_log_page();
                 return;
             }
         }
@@ -111,7 +130,7 @@ void controlwin_key(int ch)
     if (ch == 'q' || ch == 'Q' || ch == 27) { controlwin_close(); return; }
     if (ch >= '1' && ch <= '8') {
         page = ch - '1';
-        s_write("control: page "); s_write(ids[page]); s_write("\n");
+        cp_log_page();
         return;
     }
     if (ch == 'a' || ch == 'A' || ch == '\n' || ch == ' ') cp_action();
@@ -180,9 +199,27 @@ void controlwin_draw(int x, int y, int w, int h)
         put_line(cx, ly, "Volume", buf, gfx_rgb(0x1A, 0x1A, 0x1A));
         put_line(cx, ly + 28, "Peripherique", "SB16 / sortie audio", gfx_rgb(0x1A, 0x1A, 0x1A));
     } else if (page == 3) {
-        put_line(cx, ly, "Interface", "Ethernet", gfx_rgb(0x1A, 0x1A, 0x1A));
-        put_line(cx, ly + 28, "Adresse IP", "10.0.2.15", gfx_rgb(0x1A, 0x1A, 0x1A));
-        put_line(cx, ly + 56, "Langue", settings_lang() ? "English" : "Francais", gfx_rgb(0x1A, 0x1A, 0x1A));
+        int net_on = settings_net_enabled();
+        put_line(cx, ly, "Interface", "Ethernet e1000", gfx_rgb(0x1A, 0x1A, 0x1A));
+        put_line(cx, ly + 28, "Etat", net_on ? "Connectee" : "Desactivee",
+                 net_on ? gfx_rgb(0x10, 0x7C, 0x10) : gfx_rgb(0xB0, 0x20, 0x20));
+        if (!net_on) {
+            put_line(cx, ly + 56, "Adresse IP", "desactivee", gfx_rgb(0x66, 0x66, 0x66));
+            put_line(cx, ly + 84, "Passerelle", "-", gfx_rgb(0x66, 0x66, 0x66));
+            put_line(cx, ly + 112, "DNS", "-", gfx_rgb(0x66, 0x66, 0x66));
+        } else if (net_lease_valid()) {
+            char ip[16], gw[16], dns[16];
+            net_ip_str(net_lease_ip(), ip);
+            net_ip_str(net_lease_gateway(), gw);
+            net_ip_str(net_lease_dns(), dns);
+            put_line(cx, ly + 56, "Adresse IP", ip, gfx_rgb(0x1A, 0x1A, 0x1A));
+            put_line(cx, ly + 84, "Passerelle", gw, gfx_rgb(0x1A, 0x1A, 0x1A));
+            put_line(cx, ly + 112, "DNS", dns, gfx_rgb(0x1A, 0x1A, 0x1A));
+        } else {
+            put_line(cx, ly + 56, "Adresse IP", "attente DHCP", gfx_rgb(0xB0, 0x60, 0x00));
+            put_line(cx, ly + 84, "Passerelle", "-", gfx_rgb(0x66, 0x66, 0x66));
+            put_line(cx, ly + 112, "DNS", "-", gfx_rgb(0x66, 0x66, 0x66));
+        }
     } else if (page == 4) {
         int d = 0, mo = 0, yr = 0, hh = 0, mm = 0, ss = 0;
         rtc_today(&d, &mo, &yr); rtc_now(&hh, &mm, &ss);
