@@ -741,10 +741,16 @@ static int mp4_build_frames(void)
             if (sample >= total || sample >= (uint32_t)mtrk.nsz)
                 break;
             uint32_t sz = mtrk.sizes[sample];
-            if ((unsigned long)off + sz > flen || sz < 4)
+            if (sz < 4 || (unsigned long)off + (unsigned long)sz > (unsigned long)VIDEO_FILE_MAX ||
+                (unsigned long)off + (unsigned long)sz < (unsigned long)off)
                 break;
-            if (!is_h264 && ((unsigned char)vb_byte(off) != 0xFF
-                || (unsigned char)vb_byte(off + 1) != 0xD8))
+            /* Do not drop frames whose payload is not downloaded yet: the
+             * container line must announce the whole sample table (for
+             * example 24 frames on the faststart demo.mp4).  decode_frame()
+             * waits until each frame's bytes have arrived. */
+            if (!is_h264 && (unsigned long)off + 2 <= flen &&
+                ((unsigned char)vb_byte(off) != 0xFF ||
+                 (unsigned char)vb_byte(off + 1) != 0xD8))
                 break;
             vframes[n].off = off;
             vframes[n].size = sz;

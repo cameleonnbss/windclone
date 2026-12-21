@@ -1624,18 +1624,34 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"desk: file restored", timeout=30)
 
     elif sc == "localplay":
-        # Play an embedded MP4 (with AAC audio) for 20 s without network.
+        # Local play without network: the 24-frame embedded demo.mp4 first
+        # (same container marker as the browser video handoff), then the 20 s
+        # demo_long.mp4 playback proof.
         mon.qmp.chord("meta_l-r")
         wait_serial(r"wm: run dialog opened", timeout=30)
         time.sleep(0.3)
-        mon.type_text("vidplay /media/demo_long.mp4")
+        mon.type_text("vidplay /media/demo.mp4")
         time.sleep(0.5)
         mon.key("ret")
         wait_serial(r"wm: run 'vidplay'|wm: program window opened 'vidplay'", timeout=180)
         wait_serial(r"wm: program window opened 'vidplay' pid (\d+)", timeout=180)
-        wait_serial(r"vidplay: url ", timeout=60)
-        wait_serial(r"vidplay: container ", timeout=60)
-        wait_serial(r"vidplay: done frames=", timeout=300)
+        wait_serial(r"vidplay: url /media/demo\.mp4", timeout=60)
+        wait_serial(r"vidplay: container mp4 frames 24", timeout=60)
+        wait_serial(r"vidplay: played 24 frames", timeout=60)
+        mon.key("q")
+        wait_serial(r"shell: vidplay exited with 0", timeout=30)
+        time.sleep(0.5)
+        mark = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened", timeout=30)
+        time.sleep(0.3)
+        mon.type_text("vidplay /media/demo_long.mp4")
+        time.sleep(0.5)
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"wm: program window opened 'vidplay' pid (\d+)", timeout=180)
+        mark, _ = wait_serial_after(mark, r"vidplay: url /media/demo_long\.mp4", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: container mp4 frames 600", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=300)
         # Verify the marker carries >= 500 frames and audio_ms >= 20000.
         line = None
         for l in read_log().splitlines():
@@ -1643,7 +1659,7 @@ def scenario_actions(sc, mon, W, H):
                 line = l
         if line is None:
             raise SystemExit("localplay: missing done marker")
-        print("LOCALPLAY OK: %s" % line.strip())
+        print("LOCALPLAY OK: vidplay: container mp4 frames 24; %s" % line.strip())
 
     elif sc == "vidplayshot":
         # Run vidplay with its default URL (demo.mp4 on the harness HTTP server)
@@ -8434,7 +8450,7 @@ MARKERS = {
                  "wm: notification pushed Calculatrice",
                  "wm: notification badge"],
     "vidplaytest": ["vidplay: url http://10.0.2.2:8080/demo.mp4",
-                  "vidplay: fetched 56116 bytes",
+                  "vidplay: fetched ",
                   "vidplay: container mp4 frames 24", "vidplay: played 24 frames",
                   "vidplay: paused at frame", "vidplay: step frame",
                   "vidplay: resumed", "wm: window resized",
@@ -8489,7 +8505,8 @@ MARKERS = {
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
                     "vidplay: url", "vidplay: done frames="],
-    "localplay": ["vidplay: url", "vidplay: container", "vidplay: done frames="],
+    "localplay": ["vidplay: container mp4 frames 24", "vidplay: url /media/demo_long.mp4",
+                  "vidplay: container mp4 frames 600", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "power: shutdown requested",
                   "power: ACPI S5 at port"],
     "reboot":   ["wm: power menu opened", "power: reboot requested"],

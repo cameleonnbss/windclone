@@ -117,18 +117,26 @@ jobs:
 
       - name: Local play (embedded video, 20s)
         timeout-minutes: 6
-        continue-on-error: true
         run: |
           set -o pipefail
           rm -f /tmp/wc-wm.log
-          python3 tools/qemu-desktop.py windclone.iso localplay > /tmp/shot-localplay.log 2>&1
+          python3 tools/qemu-desktop.py windclone.iso localplay > /tmp/shot-localplay.log 2>&1 || true
           echo "=== localplay log ==="; cat /tmp/shot-localplay.log
           echo "=== SERIAL LOG (localplay) ==="
-          grep -a "vidplay: done frames=" /tmp/wc-wm.log
-          # Hard gate: require the 20s marker with >= 500 frames.
+          grep -aE "vidplay: container mp4 frames 24|vidplay: done frames=" /tmp/wc-wm.log || true
+          # Hard gate: require the embedded 24-frame marker and the 20s marker
+          # with >= 500 frames, audio_ms >= 20000 and drift <= 500.
           python3 - <<'PY'
-          import re
-          txt = open('/tmp/wc-wm.log', 'rb').read().decode('latin-1', 'replace')
+          import re, os
+          path = '/tmp/wc-wm.log'
+          if not os.path.exists(path):
+              raise SystemExit('FAIL: missing serial log /tmp/wc-wm.log')
+          txt = open(path, 'rb').read().decode('latin-1', 'replace')
+          if 'vidplay: container mp4 frames 24' not in txt:
+              print('::error title=vidplay::missing vidplay: container mp4 frames 24')
+              tail = txt.strip().splitlines()[-20:]
+              print('::error title=vidplay-tail::' + ' | '.join(tail))
+              raise SystemExit('FAIL: missing vidplay: container mp4 frames 24 marker')
           m = re.search(r'vidplay: done frames=(\d+) audio_ms=(\d+) drift_ms=(\d+)', txt)
           if not m:
               print('::error title=vidplay::missing vidplay: done frames=')
