@@ -504,6 +504,15 @@ jobs:
       - name: Build educational MBR image
         run: make mbr
 
+      - name: WM audit (wm-audit-test)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso fileops > /tmp/shot-wmaudit.log 2>&1 || true
+          python3 tools/wm-audit-test.py /tmp/wc-wm.log || true
+
       - name: Real HTTPS check (example.com, github.com)
         continue-on-error: true
         run: |
