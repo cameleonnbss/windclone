@@ -136,6 +136,10 @@ int64_t vfs_copy_path(const char *from, const char *to,
  * asked, in the same order open() uses. */
 int vfs_exists(const char *path);
 
+/* Real modification time (Unix seconds, from the ustar header) for an archive
+ * file, 0 when the path is not in the read-only archive. */
+uint64_t vfs_mtime(const char *path);
+
 /* Is this path owned by the writable store? The archive is read-only, and the
  * Explorer needs that answer to refuse a cut without refusing a copy. */
 int vfs_writable(const char *path);

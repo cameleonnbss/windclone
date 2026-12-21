@@ -79,9 +79,26 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   par `F` avec sortie par `F` et par bouton. Limite : le décodage vidéo reste
   dans `vidplay` (cette fenêtre ne lit que les WAV PCM).
 - **Photos** (`WIN_PHOTOS`) : visionneuse BMP/PNG/JPEG réelle, navigation
-  précédent/suivant dans le dossier, zoom 50–200 %, rotation 90°, diaporama,
-  panneau d'informations (chemin, dimensions, format, taille), ouverte depuis
-  le menu Démarrer et l'Explorateur (ouvrir ou glisser-déposer).
+  précédent/suivant dans le dossier, zoom 50–200 %, rotation 90°, panneau
+  d'informations (chemin, dimensions, format, taille), ouverte depuis le menu
+  Démarrer et l'Explorateur (ouvrir ou glisser-déposer). **Diaporama à
+  intervalle réglable** : 1/2/3/5/10 s (défaut 3 s), touches `[`/`]`, `,`/`.`
+  ou `C` pour cycler, bouton « Int Ns » cliquable ; le délai réel entre images
+  utilise l'intervalle choisi (`photo: interval 1s`, puis `photo: slideshow
+  next 0/1`). **Tri par nom ou par date** : touche `O` ou bouton « Tri:
+  Nom/Date » ; la date vient du vrai mtime ustar du fichier dans l'initrd
+  (`vfs_mtime`, exposition ajoutée à `initrd`/`vfs`), tri date décroissant avec
+  repli sur le nom à égalité, entrée sélectionnée conservée et ordre journalisé
+  (`photo: sort date logo.bmp,logo.png,photo.jpg`). **Métadonnées réelles**
+  affichées dans le panneau Infos et journalisées (`photo: meta …`) :
+  dimensions, format, taille, date réelle, et détails lus dans l'en-tête du
+  fichier — BMP bits/DIB/compression (`BMP 24 bits, DIB 40, compression 0`),
+  PNG profondeur/type/palette (`PNG 8 bits, type 2, palette 0`), JPEG
+  bits/composantes (`JPEG 8 bits, 3 composantes`). Testé QEMU : métadonnées des
+  3 images, bascule Tri Nom/Date par touche et clic, intervalle 3→5→10→1 s par
+  touche et clic, diaporama réellement avancé à 1 s (`slideshow next 0` puis
+  `next 1`). Limite : les 3 images livrées ont le même mtime d'archive, donc
+  le tri date retombe sur l'ordre par nom tant que les dates sont égales.
 - **WordPad** (`WIN_WORDPAD`) : saisie, sélection (Shift+flèches, Ctrl+A),
   copier/couper/coller, curseur visible, retour à la ligne, ouverture et
   enregistrement `.txt` et RTF simple (`{\rtf1...\par...}`).

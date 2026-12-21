@@ -26,6 +26,7 @@ struct initrd_file {
     char           name[INITRD_NAME_MAX];  /* no leading '/', NUL-terminated */
     const uint8_t *data;                   /* points into the module itself */
     uint64_t       size;
+    uint64_t       mtime;                  /* tar header mtime (Unix seconds) */
 };
 
 /* Parse the first boot module. 0 = archive mounted, -1 = no module (or

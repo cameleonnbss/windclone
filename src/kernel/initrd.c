@@ -202,6 +202,9 @@ int initrd_init(void)
             if (f->name[0] != '\0') {
                 f->data = base + data_off;
                 f->size = size;
+                uint64_t mt = 0;
+                if (parse_octal(h->mtime, sizeof h->mtime, &mt) != 0) mt = 0;
+                f->mtime = mt;
                 file_count++;
             }
         }

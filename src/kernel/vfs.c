@@ -499,6 +499,21 @@ int vfs_exists(const char *path)
  * hidden. Names longer than WC_NAME_MAX are truncated rather than refused: a
  * 100-byte name is legal in a tar and `ls` showing the first 63 characters of it
  * beats failing the whole listing over cosmetics. */
+uint64_t vfs_mtime(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    if (route_path(path, scratch, sizeof scratch, &rpath, &fatvol) < 0)
+        return 0;
+    if (fatvol >= 0)
+        return 0;
+    const struct initrd_file *f = initrd_find(rpath);
+    return f ? f->mtime : 0;
+}
+
 int64_t vfs_dirent(uint64_t index, struct wc_dirent *out)
 {
     if (out == NULL)
