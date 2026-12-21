@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include "notewin.h"
 #include "desktop.h"
+#include "kmalloc.h"
 #include "gfx.h"
 #include "serial.h"
 #include "string.h"
@@ -67,10 +68,13 @@ static char repl_text[64];
 static int repl_len = 0;
 static int find_focus = 0; /* 0=find,1=replace */
 
-#define UNDO_MAX 32
-typedef struct { char buf[BUF_MAX]; int buf_len, caret, sel_anchor; } snap_t;
-static snap_t hist[UNDO_MAX+1];
-static int hist_n = 1, hist_cur = 0;
+#define UNDO_MAX 200
+typedef enum { OP_INS, OP_DEL } op_type;
+typedef struct { op_type type; int pos; int len; char *text; uint64_t time; } undo_op;
+static undo_op undo_ops[UNDO_MAX];
+static int undo_count = 0;
+static undo_op redo_ops[UNDO_MAX];
+static int redo_count = 0;
 
 #define NOTE_STATE "/notewin.session"
 static void tab_save(void);
@@ -184,44 +188,163 @@ static int note_state_load(void){
     return 1;
 }
 
-static void hist_reset(void);
+static void undo_reset(void);
 static void reset_doc(void){
     buf_len=0; buf[0]='\0'; caret=0; scroll=0; dirty=0;
     sel_anchor=-1; find_match=-1; vcount=0;
-    hist_reset();
+    undo_reset();
 }
 
-static void hist_reset(void){
-    hist[0].buf_len = buf_len; hist[0].caret = caret; hist[0].sel_anchor = sel_anchor;
-    for(int i=0;i<=buf_len;i++) hist[0].buf[i]=buf[i];
-    hist_n = 1; hist_cur = 0;
+static void undo_reset(void){
+    for (int i = 0; i < undo_count; i++) if (undo_ops[i].text) kfree(undo_ops[i].text);
+    for (int i = 0; i < redo_count; i++) if (redo_ops[i].text) kfree(redo_ops[i].text);
+    undo_count = 0; redo_count = 0;
 }
-static void record_state(void){
-    if(hist_cur < hist_n - 1) hist_n = hist_cur + 1;
-    if(hist_n == UNDO_MAX + 1){
-        for(int i=1;i<=UNDO_MAX;i++) hist[i-1]=hist[i];
-        hist_cur--; hist_n--;
+
+static void push_undo(op_type type, int pos, const char *text, int len){
+    /* clear redo */
+    for (int i = 0; i < redo_count; i++) if (redo_ops[i].text) kfree(redo_ops[i].text);
+    redo_count = 0;
+    /* coalesce */
+    if (undo_count > 0) {
+        undo_op *o = &undo_ops[undo_count - 1];
+        if (o->type == type && (timer_ticks() - o->time) < 50) {
+            if (type == OP_INS && o->pos + o->len == pos) {
+                /* append */
+                char *nt = kmalloc(o->len + len + 1);
+                for (int i = 0; i < o->len; i++) nt[i] = o->text[i];
+                for (int i = 0; i < len; i++) nt[o->len + i] = text[i];
+                nt[o->len + len] = '\0';
+                kfree(o->text);
+                o->text = nt;
+                o->len += len;
+                o->time = timer_ticks();
+                return;
+            }
+            if (type == OP_DEL && o->pos == pos + len) {
+                /* backspace coalesce: new delete is just before */
+                char *nt = kmalloc(o->len + len + 1);
+                for (int i = 0; i < len; i++) nt[i] = text[i];
+                for (int i = 0; i < o->len; i++) nt[len + i] = o->text[i];
+                nt[o->len + len] = '\0';
+                kfree(o->text);
+                o->text = nt;
+                o->pos = pos;
+                o->len += len;
+                o->time = timer_ticks();
+                return;
+            }
+            if (type == OP_DEL && o->pos == pos) {
+                /* forward delete coalesce */
+                char *nt = kmalloc(o->len + len + 1);
+                for (int i = 0; i < o->len; i++) nt[i] = o->text[i];
+                for (int i = 0; i < len; i++) nt[o->len + i] = text[i];
+                nt[o->len + len] = '\0';
+                kfree(o->text);
+                o->text = nt;
+                o->len += len;
+                o->time = timer_ticks();
+                return;
+            }
+        }
     }
-    hist_cur++;
-    hist[hist_cur].buf_len = buf_len; hist[hist_cur].caret = caret; hist[hist_cur].sel_anchor = sel_anchor;
-    for(int i=0;i<=buf_len;i++) hist[hist_cur].buf[i]=buf[i];
-    hist_n = hist_cur + 1;
+    /* new op */
+    if (undo_count == UNDO_MAX) {
+        if (undo_ops[0].text) kfree(undo_ops[0].text);
+        for (int i = 1; i < UNDO_MAX; i++) undo_ops[i - 1] = undo_ops[i];
+        undo_count--;
+    }
+    undo_ops[undo_count].type = type;
+    undo_ops[undo_count].pos = pos;
+    undo_ops[undo_count].len = len;
+    undo_ops[undo_count].time = timer_ticks();
+    undo_ops[undo_count].text = kmalloc(len + 1);
+    for (int i = 0; i < len; i++) undo_ops[undo_count].text[i] = text[i];
+    undo_ops[undo_count].text[len] = '\0';
+    undo_count++;
 }
-static void restore_state(snap_t *s){
-    buf_len = s->buf_len; caret = s->caret; sel_anchor = s->sel_anchor;
-    for(int i=0;i<=buf_len;i++) buf[i]=s->buf[i];
-    dirty=1; vcount=0;
-}
+
 static void do_undo(void){
-    if(hist_cur <= 0){ serial_write("notewin: nothing to undo\n"); return; }
-    hist_cur--;
-    restore_state(&hist[hist_cur]);
+    if (undo_count <= 0){ serial_write("notewin: nothing to undo\n"); return; }
+    undo_count--;
+    undo_op *o = &undo_ops[undo_count];
+    /* push to redo (copy) */
+    if (redo_count == UNDO_MAX) {
+        if (redo_ops[0].text) kfree(redo_ops[0].text);
+        for (int i = 1; i < UNDO_MAX; i++) redo_ops[i - 1] = redo_ops[i];
+        redo_count--;
+    }
+    redo_ops[redo_count].type = o->type;
+    redo_ops[redo_count].pos = o->pos;
+    redo_ops[redo_count].len = o->len;
+    redo_ops[redo_count].time = o->time;
+    redo_ops[redo_count].text = kmalloc(o->len + 1);
+    for (int i = 0; i < o->len; i++) redo_ops[redo_count].text[i] = o->text[i];
+    redo_ops[redo_count].text[o->len] = '\0';
+    redo_count++;
+    /* apply reverse */
+    if (o->type == OP_INS) {
+        /* remove inserted text */
+        for (int i = o->pos; i + o->len <= buf_len; i++) buf[i] = buf[i + o->len];
+        buf_len -= o->len;
+        if (buf_len < 0) buf_len = 0;
+        buf[buf_len] = '\0';
+        caret = o->pos;
+    } else {
+        /* re-insert deleted text */
+        if (buf_len + o->len < BUF_MAX) {
+            for (int i = buf_len; i >= o->pos; i--) buf[i + o->len] = buf[i];
+            for (int i = 0; i < o->len; i++) buf[o->pos + i] = o->text[i];
+            buf_len += o->len;
+            buf[buf_len] = '\0';
+        }
+        caret = o->pos + o->len;
+    }
+    sel_anchor = -1;
+    dirty = 1; vcount = 0;
+    kfree(o->text);
+    o->text = NULL;
     serial_write("notewin: undo\n");
 }
+
 static void do_redo(void){
-    if(hist_cur >= hist_n - 1){ serial_write("notewin: nothing to redo\n"); return; }
-    hist_cur++;
-    restore_state(&hist[hist_cur]);
+    if (redo_count <= 0){ serial_write("notewin: nothing to redo\n"); return; }
+    redo_count--;
+    undo_op *o = &redo_ops[redo_count];
+    /* push back to undo (copy) */
+    if (undo_count == UNDO_MAX) {
+        if (undo_ops[0].text) kfree(undo_ops[0].text);
+        for (int i = 1; i < UNDO_MAX; i++) undo_ops[i - 1] = undo_ops[i];
+        undo_count--;
+    }
+    undo_ops[undo_count].type = o->type;
+    undo_ops[undo_count].pos = o->pos;
+    undo_ops[undo_count].len = o->len;
+    undo_ops[undo_count].time = o->time;
+    undo_ops[undo_count].text = kmalloc(o->len + 1);
+    for (int i = 0; i < o->len; i++) undo_ops[undo_count].text[i] = o->text[i];
+    undo_ops[undo_count].text[o->len] = '\0';
+    undo_count++;
+    /* apply forward */
+    if (o->type == OP_INS) {
+        if (buf_len + o->len < BUF_MAX) {
+            for (int i = buf_len; i >= o->pos; i--) buf[i + o->len] = buf[i];
+            for (int i = 0; i < o->len; i++) buf[o->pos + i] = o->text[i];
+            buf_len += o->len;
+            buf[buf_len] = '\0';
+        }
+        caret = o->pos + o->len;
+    } else {
+        for (int i = o->pos; i + o->len <= buf_len; i++) buf[i] = buf[i + o->len];
+        buf_len -= o->len;
+        if (buf_len < 0) buf_len = 0;
+        buf[buf_len] = '\0';
+        caret = o->pos;
+    }
+    sel_anchor = -1;
+    dirty = 1; vcount = 0;
+    kfree(o->text);
+    o->text = NULL;
     serial_write("notewin: redo\n");
 }
 
@@ -308,23 +431,56 @@ static void log_sel(const char *tag){
 }
 
 static void insert_char(char c){
-    record_state();
-    if(has_sel()) delete_selection_raw();
+    if(has_sel()){
+        int s=sel_start(), e=sel_end(), n=e-s;
+        char tmp[BUF_MAX];
+        for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
+        tmp[n<BUF_MAX?n:BUF_MAX-1]='\0';
+        push_undo(OP_DEL, s, tmp, n);
+        delete_selection_raw();
+    }
     if(buf_len+1>=BUF_MAX) return;
+    char t[2]={c,'\0'};
+    push_undo(OP_INS, caret, t, 1);
     for(int i=buf_len;i>caret;i--) buf[i]=buf[i-1];
     buf[caret++]=c; buf_len++; buf[buf_len]='\0'; dirty=1;
 }
 
 static void backspace(void){
-    record_state();
-    if(has_sel()){ int n=delete_selection_raw(); serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)n); serial_write("\n"); return; }
-    if(caret>0){ caret--; for(int i=caret;i<buf_len;i++) buf[i]=buf[i+1]; buf_len--; buf[buf_len]='\0'; dirty=1; }
+    if(has_sel()){
+        int s=sel_start(), e=sel_end(), n=e-s;
+        char tmp[BUF_MAX];
+        for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
+        tmp[n<BUF_MAX?n:BUF_MAX-1]='\0';
+        push_undo(OP_DEL, s, tmp, n);
+        int nn=delete_selection_raw();
+        serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)nn); serial_write("\n");
+        return;
+    }
+    if(caret>0){
+        char t[2]={buf[caret-1],'\0'};
+        push_undo(OP_DEL, caret-1, t, 1);
+        caret--; for(int i=caret;i<buf_len;i++) buf[i]=buf[i+1]; buf_len--; buf[buf_len]='\0'; dirty=1;
+    }
 }
 
 static void delete_char(void){
-    record_state();
-    if(has_sel()){ int n=delete_selection_raw(); serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)n); serial_write("\n"); return; }
-    if(caret<buf_len){ for(int i=caret;i<buf_len;i++) buf[i]=buf[i+1]; buf_len--; buf[buf_len]='\0'; dirty=1; }
+    if(has_sel()){
+        int s=sel_start(), e=sel_end(), n=e-s;
+        char tmp[BUF_MAX];
+        for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
+        tmp[n<BUF_MAX?n:BUF_MAX-1]='\0';
+        push_undo(OP_DEL, s, tmp, n);
+        int nn=delete_selection_raw();
+        serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)nn); serial_write("\n");
+        return;
+    }
+    if(caret<buf_len){
+        char t[2]={buf[caret],'\0'};
+        push_undo(OP_DEL, caret, t, 1);
+        for(int i=caret;i<buf_len;i++) buf[i]=buf[i+1];
+        buf_len--; buf[buf_len]='\0'; dirty=1;
+    }
 }
 
 static void move_left(void){ if(caret>0) caret--; }
@@ -534,7 +690,7 @@ static void tab_load(int idx){
     buf_len=t->buf_len; caret=t->caret; scroll=t->scroll; dirty=t->dirty;
     has_file=t->has_file; sel_anchor=t->sel_anchor; find_match=t->find_match;
     vcount=0;
-    hist_reset();
+    undo_reset();
     i=0; while(t->filename[i] && i<127){ filename[i]=t->filename[i]; i++; } filename[i]='\0';
 }
 static void tab_switch(int idx){
@@ -580,7 +736,7 @@ static void do_open_path(const char *p){
     tmp[n]='\0';
     reset_doc();
     int i=0; while(tmp[i]&&i<BUF_MAX-1){ buf[i]=tmp[i]; i++; } buf[i]='\0'; buf_len=i; caret=0; dirty=0;
-    hist_reset();
+    undo_reset();
     set_filename(p); has_file=1;
     tab_save();
     serial_write("wm: notewin opened ");
@@ -666,11 +822,14 @@ static void do_replace_one(void){
     if(find_len==0) return;
     int pos = find_next(caret);
     if(pos<0) return;
-    record_state();
+    /* record deleted */
+    char del[BUF_MAX];
+    for(int i=0;i<find_len && i<BUF_MAX-1;i++) del[i]=buf[pos+i];
+    del[find_len<BUF_MAX?find_len:BUF_MAX-1]='\0';
+    push_undo(OP_DEL, pos, del, find_len);
     /* replace */
     int delta = repl_len - find_len;
     if(buf_len + delta >= BUF_MAX) return;
-    /* shift */
     if(delta>0){
         for(int i=buf_len;i>=pos+find_len;i--) buf[i+delta]=buf[i];
     } else if(delta<0){
@@ -680,23 +839,29 @@ static void do_replace_one(void){
     buf_len += delta; buf[buf_len]='\0';
     caret = pos + repl_len;
     dirty=1;
+    /* record inserted */
+    push_undo(OP_INS, pos, repl_text, repl_len);
 }
 
 static void do_replace_all(void){
-    record_state();
-    int pos=0;
-    while((pos=find_next(pos))>=0){
-        /* replace at pos */
+    char oldbuf[BUF_MAX];
+    int oldlen = buf_len;
+    for (int i = 0; i <= buf_len; i++) oldbuf[i] = buf[i];
+    int pos = 0;
+    while ((pos = find_next(pos)) >= 0) {
         int delta = repl_len - find_len;
-        if(buf_len+delta>=BUF_MAX) break;
-        if(delta>0) for(int i=buf_len;i>=pos+find_len;i--) buf[i+delta]=buf[i];
-        else if(delta<0) for(int i=pos+find_len;i<=buf_len;i++) buf[i+delta]=buf[i];
-        for(int j=0;j<repl_len;j++) buf[pos+j]=repl_text[j];
-        buf_len+=delta; buf[buf_len]='\0';
-        pos += repl_len>0?repl_len:1;
-        dirty=1;
+        if (buf_len + delta >= BUF_MAX) break;
+        if (delta > 0) for (int i = buf_len; i >= pos + find_len; i--) buf[i + delta] = buf[i];
+        else if (delta < 0) for (int i = pos + find_len; i <= buf_len; i++) buf[i + delta] = buf[i];
+        for (int j = 0; j < repl_len; j++) buf[pos + j] = repl_text[j];
+        buf_len += delta; buf[buf_len] = '\0';
+        pos += repl_len > 0 ? repl_len : 1;
+        dirty = 1;
     }
-    caret=0;
+    caret = 0;
+    /* record as one delete (old) + one insert (new) */
+    push_undo(OP_DEL, 0, oldbuf, oldlen);
+    push_undo(OP_INS, 0, buf, buf_len);
 }
 
 static void esc_timeout_check(void){
@@ -786,20 +951,34 @@ static void do_copy(void){
 }
 static void do_cut(void){
     if(!has_sel()){ serial_write("notewin: cut 0\n"); return; }
-    record_state();
+    int s=sel_start(), e=sel_end(), n=e-s;
+    char tmp[BUF_MAX];
+    for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
+    tmp[n<BUF_MAX?n:BUF_MAX-1]='\0';
+    push_undo(OP_DEL, s, tmp, n);
     do_copy();
-    int n=delete_selection_raw();
+    int nn=delete_selection_raw();
     serial_write("notewin: cut ");
-    serial_write_dec((uint64_t)n);
+    serial_write_dec((uint64_t)nn);
     serial_write("\n");
 }
 static void do_paste(void){
     if(wc_clip_len<=0){ serial_write("notewin: pasted 0\n"); return; }
-    record_state();
-    if(has_sel()) delete_selection_raw();
+    if(has_sel()){
+        int s=sel_start(), e=sel_end(), nn=e-s;
+        char tmp[BUF_MAX];
+        for(int i=0;i<nn && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
+        tmp[nn<BUF_MAX?nn:BUF_MAX-1]='\0';
+        push_undo(OP_DEL, s, tmp, nn);
+        delete_selection_raw();
+    }
     int n=wc_clip_len;
     if(buf_len+n>=BUF_MAX) n=BUF_MAX-1-buf_len;
     if(n<=0) return;
+    char tmp[BUF_MAX];
+    for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=wc_clip[i];
+    tmp[n]='\0';
+    push_undo(OP_INS, caret, tmp, n);
     for(int i=buf_len;i>=caret;i--) buf[i+n]=buf[i];
     for(int i=0;i<n;i++) buf[caret+i]=wc_clip[i];
     buf_len+=n; caret+=n; buf[buf_len]='\0'; dirty=1;
