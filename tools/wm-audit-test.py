@@ -67,13 +67,13 @@ ok = 0
 ko = 0
 for name, passed in checks:
     if passed:
-        print("OK   " + name)
+        print("AUDIT OK " + name)
         ok += 1
     else:
-        print("KO   " + name)
+        print("AUDIT KO " + name)
         ko += 1
 
 print("")
-print("Bilan: %d OK, %d KO (sur %d)" % (ok, ko, len(checks)))
+print("AUDIT TOTAL ok=%d ko=%d" % (ok, ko))
 # non-blocking
 sys.exit(0)

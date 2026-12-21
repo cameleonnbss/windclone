@@ -511,7 +511,7 @@ jobs:
           set -o pipefail
           rm -f /tmp/wc-wm.log
           python3 tools/qemu-desktop.py windclone.iso fileops > /tmp/shot-wmaudit.log 2>&1 || true
-          python3 tools/wm-audit-test.py /tmp/wc-wm.log || true
+          python3 tools/wm-audit-test.py /tmp/wc-wm.log | tee /tmp/wm-audit-result.log || true
 
       - name: Real HTTPS check (example.com, github.com)
         continue-on-error: true
