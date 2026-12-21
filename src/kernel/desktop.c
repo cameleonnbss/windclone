@@ -273,6 +273,7 @@ static char clip_hist[CLIP_HIST_N][2048];
 static int  clip_hist_len[CLIP_HIST_N];
 static int  clip_hist_count = 0;
 static int  clip_hist_open = 0;
+static int search_open, search_dirty;
 
 /* Virtual desktops. */
 #define VDESK_MAX 4
@@ -2192,6 +2193,16 @@ static void draw_taskbar(int W, int H)
     draw_logo(x + 12, y + 14, 9, 2, C_ACCENT_DEEP);
     x += TB_BTN + TB_GAP;
 
+    /* Search button. */
+    int search_hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
+    if (search_open || search_hot)
+        gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
+    /* Magnifying glass. */
+    gfx_round_rect(x + 13, y + 13, 10, 10, 5, C_INK);
+    gfx_round_rect(x + 15, y + 15, 6, 6, 3, C_TASKBAR);
+    gfx_round_rect(x + 21, y + 21, 6, 2, 1, C_INK);
+    x += TB_BTN + TB_GAP;
+
     /* Task View button. */
     int tv_hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
     if (tv_open || tv_hot)
@@ -3816,7 +3827,6 @@ static char run_hist[RUN_HIST_MAX][RUN_TEXT_MAX];
 static int run_hist_n = 0;
 static int run_hist_pos = -1;
 
-static int search_open, search_dirty;
 static void search_rebuild(void);
 static int search_esc_state = 0;
 static unsigned search_esc_tick = 0;
@@ -5403,6 +5413,9 @@ static int task_button_at(int mx, int my, int W, int H)
         return -1;  /* Start button */
     x += TB_BTN + TB_GAP;
     if (mx >= x && mx < x + TB_BTN)
+        return -4;  /* Search button */
+    x += TB_BTN + TB_GAP;
+    if (mx >= x && mx < x + TB_BTN)
         return -3;  /* Task View button */
     x += TB_BTN + TB_GAP;
     for (int id = 0; id < WIN_TOTAL; id++) {
@@ -6460,6 +6473,16 @@ static void handle_press(int mx, int my, int W, int H)
             tv_open = !tv_open;
             painted_once = 0;
             klog(tv_open ? "wm: task view opened" : "wm: task view closed");
+            return;
+        }
+        if (id == -4) {
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) { power_open = 0; klog("wm: power menu closed"); }
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (tv_open) { tv_open = 0; painted_once = 0; }
+            if (search_open) search_close(); else search_open_box();
+            painted_once = 0;
+            klog(search_open ? "wm: search opened" : "wm: search closed");
             return;
         }
         if (id == -1) {
