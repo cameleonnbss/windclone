@@ -258,6 +258,13 @@ static void close_window(int id);
  * packet - and the release that snaps is still the existing `wm: snapped`
  * line, not a second kind of evidence for the same gesture. */
 static int prev_snap_preview;
+
+/* Snap layouts popup (Windows 11: hover the maximise button). */
+static int snap_layout_open = 0;
+static int snap_layout_win = -1;
+static int snap_layout_x = 0, snap_layout_y = 0;
+static uint64_t snap_layout_hover_tick = 0;
+static int snap_layout_hover_win = -1;
 static int prev_cursor_mask;   /* last border mask the cursor showed (for the edge) */
 static int laid_out;
 
@@ -4334,6 +4341,12 @@ int desktop_key_char(int ch)
         serial_write("wm: alt tab cancel\n");
         return 1;
     }
+    if (snap_layout_open && ch == 27) {
+        snap_layout_open = 0;
+        snap_layout_win = -1;
+        painted_once = 0;
+        return 1;
+    }
 
     if (desktop_file_renaming) {
         if (ch == 27) { desktop_file_renaming = 0; painted_once = 0; return 1; }
@@ -5805,6 +5818,47 @@ static int power_click(int mx, int my, int W, int H)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
+    if (snap_layout_open) {
+        int x = snap_layout_x, y = snap_layout_y;
+        int cw = 88, ch = 60, gap = 8;
+        int sx = x + 12, sy = y + 30;
+        int clicked = -1;
+        for (int r = 0; r < 2 && clicked < 0; r++) {
+            for (int c = 0; c < 2; c++) {
+                int zx = sx + c * (cw + gap);
+                int zy = sy + r * (ch + gap);
+                if (mx >= zx && mx < zx + cw && my >= zy && my < zy + ch) {
+                    clicked = r * 2 + c;
+                    break;
+                }
+            }
+        }
+        if (clicked >= 0) {
+            int id = snap_layout_win;
+            if (id >= 0 && id < WIN_TOTAL && wins[id].open) {
+                int work_h = H - TASKBAR_H;
+                /* zones: 0=TL,1=TR,2=BL,3=BR */
+                int zx = (clicked % 2) * (W/2);
+                int zy = (clicked / 2) * (work_h/2);
+                int zw = W/2;
+                int zh = work_h/2;
+                wins[id].x = zx;
+                wins[id].y = zy;
+                wins[id].w = zw;
+                wins[id].h = zh;
+                wins[id].max = 0;
+                wins[id].snap = 0;
+                raise_window(id);
+                serial_write("wm: snap layout ");
+                serial_write_dec((uint64_t)clicked);
+                serial_write("\n");
+            }
+        }
+        snap_layout_open = 0;
+        snap_layout_win = -1;
+        painted_once = 0;
+        return;
+    }
     if (shutdown_box) {
         int dw = 320, dh = 160;
         int dx = (W - dw)/2, dy = (H - dh)/2;
@@ -8195,6 +8249,44 @@ void desktop_frame(void)
         }
     }
 
+    /* Snap layouts: hovering the maximise button of a window for a short
+     * while opens a popup of snap zones. */
+    {
+        int hover_win = -1;
+        if (!snap_layout_open) {
+            for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+                if (!wins[i].open || wins[i].min) continue;
+                if (title_button_at(&wins[i], mx, my) == BTN_MAX) {
+                    hover_win = i;
+                    break;
+                }
+            }
+        }
+        if (hover_win >= 0) {
+            if (snap_layout_hover_win != hover_win) {
+                snap_layout_hover_win = hover_win;
+                snap_layout_hover_tick = timer_ticks();
+            } else if (!snap_layout_open && (timer_ticks() - snap_layout_hover_tick) > 12) {
+                snap_layout_open = 1;
+                snap_layout_win = hover_win;
+                snap_layout_x = wins[hover_win].x + wins[hover_win].w - 220;
+                if (snap_layout_x < 4) snap_layout_x = 4;
+                snap_layout_y = wins[hover_win].y + TITLE_H + 4;
+                serial_write("wm: snap layout open\n");
+            }
+        } else {
+            snap_layout_hover_win = -1;
+            if (snap_layout_open) {
+                /* close if mouse not over popup */
+                if (mx < snap_layout_x || mx >= snap_layout_x + 200 ||
+                    my < snap_layout_y || my >= snap_layout_y + 160) {
+                    snap_layout_open = 0;
+                    snap_layout_win = -1;
+                }
+            }
+        }
+    }
+
     /* Desktop icon drag release: snap to 8px grid, save layout, log. */
     if (icon_dragging && !left && icon_drag_idx >= 0) {
         int i = icon_drag_idx;
@@ -8573,6 +8665,27 @@ void desktop_frame(void)
         draw_window_icon(tb_thumb_id, tx + 8, ty + 8, 32);
         gfx_text_ui_ellipsis(tx + 48, ty + 12, w->title, 144, C_INK);
         gfx_text_ui(tx + 48, ty + 32, "Apercu", C_MUTED);
+    }
+    if (snap_layout_open && snap_layout_win >= 0 && snap_layout_win < WIN_TOTAL) {
+        int x = snap_layout_x, y = snap_layout_y;
+        gfx_round_rect(x, y, 200, 160, 8, C_WHITE);
+        gfx_frame(x, y, 200, 160, C_CHROME_EDGE);
+        gfx_text_ui_bold(x + 10, y + 8, "Disposition", C_INK);
+        /* 2x2 grid of zones */
+        int cw = 88, ch = 60, gap = 8;
+        int sx = x + 12, sy = y + 30;
+        const char *labels[4] = { "HG", "HD", "BG", "BD" };
+        for (int r = 0; r < 2; r++) {
+            for (int c = 0; c < 2; c++) {
+                int zx = sx + c * (cw + gap);
+                int zy = sy + r * (ch + gap);
+                int hot = mx >= zx && mx < zx + cw && my >= zy && my < zy + ch;
+                gfx_round_rect(zx, zy, cw, ch, 4, hot ? C_ACCENT : C_TASKBAR);
+                gfx_round_rect(zx + 1, zy + 1, cw - 2, ch - 2, 3, hot ? C_ACCENT_DEEP : C_BODY);
+                gfx_text_ui(zx + (cw - gfx_text_ui_width(labels[r*2+c]))/2,
+                            zy + ch/2 - 4, labels[r*2+c], hot ? C_WHITE : C_INK);
+            }
+        }
     }
     if (tb_ctx_open) {
         int pinned = desktop_taskbar_is_pinned(tb_ctx_id);
