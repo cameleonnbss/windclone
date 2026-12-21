@@ -1,8 +1,8 @@
 /* WindClone — Éditeur de registre.
- * Real window over the system configuration store /settings.ini: a tree of
- * keys on the left, values on the right, keyboard editing, key/value add and
- * delete, and a path box. Every change is written to /settings.ini through
- * state_save and applied with settings_load(). */
+ * Real nested registry over /settings.ini: a collapsible key tree on the
+ * left, typed values on the right, keyboard editing and path jump, add/delete
+ * of keys and values. Known settings are written to /settings.ini through
+ * state_save and applied at once with settings_load(). */
 #include <stdint.h>
 #include "regedit.h"
 #include "settings.h"
@@ -11,23 +11,33 @@
 #include "serial.h"
 #include "string.h"
 
-#define RG_MAXSEC 16
-#define RG_MAXVAL 24
-#define RG_W 780
-#define RG_H 520
-#define RG_TREE 220
+#define RG_MAXKEYS 96
+#define RG_MAXVAL  32
+#define RG_TREE    250
+#define RG_W       820
+#define RG_H       520
 
 struct rg_val { char key[32]; char val[64]; };
-struct rg_sec { char name[32]; int n; struct rg_val vals[RG_MAXVAL]; };
+struct rg_key {
+    char name[32];
+    int parent;
+    int expanded;
+    int nval;
+    struct rg_val vals[RG_MAXVAL];
+};
 
 static int active = 0;
-static struct rg_sec secs[RG_MAXSEC];
-static int nsec = 0;
-static int sel_sec = 0, sel_val = 0;
+static struct rg_key keys[RG_MAXKEYS];
+static struct rg_key tmpk[RG_MAXKEYS];
+static int nkeys = 0;
+static int sel_key = 0, sel_val = 0;
+static int vis[RG_MAXKEYS];
+static int nvis = 0;
 static int mode = 0; /* 0 normal, 1 edit value, 2 path input */
+static int esc_state = 0;
 static char edit_buf[96];
 static int edit_len = 0;
-static char path_buf[96];
+static char path_buf[128];
 static int path_len = 0;
 static char raw[4096];
 static char wbuf[4096];
@@ -54,34 +64,96 @@ static int ceq(const char *a, const char *b)
         if (!ca) return 1;
     }
 }
-static int find_sec(const char *name)
+static int find_child(int parent, const char *name)
 {
-    for (int i = 0; i < nsec; i++) if (ceq(secs[i].name, name)) return i;
+    for (int i = 1; i < nkeys; i++)
+        if (keys[i].parent == parent && ceq(keys[i].name, name)) return i;
     return -1;
 }
-static int find_val(int si, const char *key)
+static int find_val(int ki, const char *key)
 {
-    if (si < 0 || si >= nsec) return -1;
-    for (int i = 0; i < secs[si].n; i++) if (ceq(secs[si].vals[i].key, key)) return i;
+    if (ki < 0 || ki >= nkeys) return -1;
+    for (int i = 0; i < keys[ki].nval; i++) if (ceq(keys[ki].vals[i].key, key)) return i;
     return -1;
 }
-static void log_path(const char *what, int si, int vi)
+static int new_key(int parent, const char *name)
 {
+    if (nkeys >= RG_MAXKEYS) { serial_write("regedit: key limit\n"); return -1; }
+    int id = nkeys++;
+    cpyn(keys[id].name, 32, name);
+    keys[id].parent = parent;
+    keys[id].expanded = 1;
+    keys[id].nval = 0;
+    return id;
+}
+static int ensure_path(const char *path)
+{
+    int cur = 0;
+    int i = 0;
+    while (path[i]) {
+        while (path[i] == '\\' || path[i] == '/' || path[i] == ' ') i++;
+        if (!path[i]) break;
+        char comp[32]; int k = 0;
+        while (path[i] && path[i] != '\\' && path[i] != '/' && k < 31) comp[k++] = path[i++];
+        comp[k] = '\0';
+        if (ceq(comp, "ORDINATEUR")) continue;
+        int c = find_child(cur, comp);
+        if (c < 0) c = new_key(cur, comp);
+        if (c < 0) return cur;
+        cur = c;
+    }
+    return cur;
+}
+static int key_path(int ki, char *out, int cap)
+{
+    int chain[64]; int n = 0;
+    int p = ki;
+    while (p >= 0 && n < 64) { chain[n++] = p; p = keys[p].parent; }
+    int len = 0; out[0] = '\0';
+    for (int i = n - 1; i >= 0; i--) {
+        if (len) catn(out, &len, cap, "\\");
+        catn(out, &len, cap, keys[chain[i]].name);
+    }
+    return len;
+}
+static void log_at(const char *what, int ki, int vi)
+{
+    char p[256];
     serial_write("regedit: ");
     serial_write(what);
     serial_write(" ");
-    if (si >= 0 && si < nsec) {
-        serial_write(secs[si].name);
-        if (vi >= 0 && vi < secs[si].n) {
+    if (ki >= 0 && ki < nkeys) {
+        key_path(ki, p, sizeof p);
+        serial_write(p);
+        if (vi >= 0 && vi < keys[ki].nval) {
             serial_write("\\");
-            serial_write(secs[si].vals[vi].key);
+            serial_write(keys[ki].vals[vi].key);
         }
     }
     serial_write("\n");
 }
+static void collect(int ki)
+{
+    if (nvis >= RG_MAXKEYS) return;
+    vis[nvis++] = ki;
+    if (!keys[ki].expanded) return;
+    for (int i = 1; i < nkeys; i++)
+        if (keys[i].parent == ki) collect(i);
+}
+static void rebuild_vis(void)
+{
+    nvis = 0;
+    if (nkeys > 0) collect(0);
+}
+static int has_children(int ki)
+{
+    for (int i = 1; i < nkeys; i++) if (keys[i].parent == ki) return 1;
+    return 0;
+}
 static void load_reg(void)
 {
-    nsec = 0;
+    nkeys = 0;
+    new_key(-1, "ORDINATEUR");
     int got = state_load("/settings.ini", raw, (int)sizeof raw);
     if (got <= 0) {
         settings_sync_file();
@@ -101,27 +173,22 @@ static void load_reg(void)
         for (int i = 0; i < l; i++) line[i] = raw[p + i];
         line[l] = '\0';
         if (line[0] == '[') {
-            char nm[32]; int k = 0;
-            for (int i = 1; i < l && line[i] != ']' && k < 31; i++) nm[k++] = line[i];
+            char nm[96]; int k = 0;
+            for (int i = 1; i < l && line[i] != ']' && k < 95; i++) nm[k++] = line[i];
             nm[k] = '\0';
-            if (k > 0 && nsec < RG_MAXSEC) {
-                cpyn(secs[nsec].name, 32, nm);
-                secs[nsec].n = 0;
-                nsec++;
-                cur = nsec - 1;
-            }
+            if (k > 0) cur = ensure_path(nm);
         } else if (cur >= 0) {
             int eq = -1;
             for (int i = 0; i < l; i++) if (line[i] == '=') { eq = i; break; }
-            if (eq > 0 && secs[cur].n < RG_MAXVAL) {
-                struct rg_val *v = &secs[cur].vals[secs[cur].n];
+            if (eq > 0 && keys[cur].nval < RG_MAXVAL) {
+                struct rg_val *v = &keys[cur].vals[keys[cur].nval];
                 int k = 0;
                 for (int i = 0; i < eq && k < 31; i++) v->key[k++] = line[i];
                 v->key[k] = '\0';
                 k = 0;
                 for (int i = eq + 1; i < l && k < 63; i++) v->val[k++] = line[i];
                 v->val[k] = '\0';
-                secs[cur].n++;
+                keys[cur].nval++;
             }
         }
         p = e;
@@ -129,50 +196,150 @@ static void load_reg(void)
         if (raw[p] == '\n') p++;
     }
 }
+static int is_bool_key(const char *key)
+{
+    static const char *const b[] = { "animations", "upd_found", "actif", "enabled", "bool", "flag" };
+    for (int i = 0; i < (int)(sizeof b / sizeof b[0]); i++) if (ceq(key, b[i])) return 1;
+    return 0;
+}
+static int bool_is_true(const char *v)
+{
+    return ceq(v, "1") || ceq(v, "true") || ceq(v, "oui") || ceq(v, "yes") || ceq(v, "on");
+}
+static int is_number(const char *v)
+{
+    if (!v || !v[0]) return 0;
+    int i = 0;
+    if (v[i] == '-') i++;
+    if (!v[i]) return 0;
+    for (; v[i]; i++) if (v[i] < '0' || v[i] > '9') return 0;
+    return 1;
+}
+/* 0 text, 1 number, 2 boolean */
+static int value_type(const char *key, const char *val)
+{
+    if (is_bool_key(key)) return 2;
+    if (ceq(val, "true") || ceq(val, "false") || ceq(val, "oui") || ceq(val, "non")) return 2;
+    if (is_number(val)) return 1;
+    return 0;
+}
+static const char *type_name(const char *key, const char *val)
+{
+    int t = value_type(key, val);
+    return t == 2 ? "BOOLEEN" : (t == 1 ? "NOMBRE" : "TEXTE");
+}
+static const char *display_val(const char *key, const char *val)
+{
+    if (value_type(key, val) == 2) return bool_is_true(val) ? "OUI" : "NON";
+    return val;
+}
 static void write_reg(void)
 {
-    int n = 0;
-    for (int s = 0; s < nsec; s++) {
-        catn(wbuf, &n, (int)sizeof wbuf, "[");
-        catn(wbuf, &n, (int)sizeof wbuf, secs[s].name);
-        catn(wbuf, &n, (int)sizeof wbuf, "]\n");
-        for (int v = 0; v < secs[s].n; v++) {
-            catn(wbuf, &n, (int)sizeof wbuf, secs[s].vals[v].key);
-            catn(wbuf, &n, (int)sizeof wbuf, "=");
-            catn(wbuf, &n, (int)sizeof wbuf, secs[s].vals[v].val);
-            catn(wbuf, &n, (int)sizeof wbuf, "\n");
+    char p[256]; int n = 0;
+    for (int i = 1; i < nkeys; i++) {
+        key_path(i, p, sizeof p);
+        int len = (int)strlen(p);
+        if (len > 0 && len < 200) {
+            wbuf[n++] = '[';
+            for (int k = 0; p[k] && n < 4090; k++) wbuf[n++] = p[k];
+            wbuf[n++] = ']'; wbuf[n++] = '\n';
+        }
+        for (int v = 0; v < keys[i].nval; v++) {
+            for (int k = 0; keys[i].vals[v].key[k] && n < 4090; k++) wbuf[n++] = keys[i].vals[v].key[k];
+            wbuf[n++] = '=';
+            for (int k = 0; keys[i].vals[v].val[k] && n < 4090; k++) wbuf[n++] = keys[i].vals[v].val[k];
+            wbuf[n++] = '\n';
         }
     }
+    wbuf[n] = '\0';
     int r = state_save("/settings.ini", wbuf, n);
     settings_load();
     serial_write("regedit: saved ");
     serial_write_dec((uint64_t)n);
     serial_write(r == 0 ? " bytes applied\n" : " failed\n");
+    log_at("key", sel_key, keys[sel_key].nval > 0 ? sel_val : -1);
+}
+static int sel_pos(void)
+{
+    for (int i = 0; i < nvis; i++) if (vis[i] == sel_key) return i;
+    return 0;
 }
 static void clamp_sel(void)
 {
-    if (nsec <= 0) { nsec = 0; sel_sec = 0; sel_val = 0; return; }
-    if (sel_sec >= nsec) sel_sec = nsec - 1;
-    if (sel_sec < 0) sel_sec = 0;
-    if (secs[sel_sec].n <= 0) { sel_val = 0; return; }
-    if (sel_val >= secs[sel_sec].n) sel_val = secs[sel_sec].n - 1;
-    if (sel_val < 0) sel_val = 0;
+    rebuild_vis();
+    if (nkeys <= 0) return;
+    int found = 0;
+    for (int i = 0; i < nvis; i++) if (vis[i] == sel_key) { found = 1; break; }
+    if (!found) sel_key = 0;
+    if (sel_key < 0 || sel_key >= nkeys) sel_key = 0;
+    if (keys[sel_key].nval <= 0) sel_val = 0;
+    else {
+        if (sel_val >= keys[sel_key].nval) sel_val = keys[sel_key].nval - 1;
+        if (sel_val < 0) sel_val = 0;
+    }
+}
+static void move_key(int delta)
+{
+    rebuild_vis();
+    int p = sel_pos();
+    int np = p + delta;
+    if (np < 0) np = 0;
+    if (np >= nvis) np = nvis - 1;
+    if (np >= 0 && np < nvis) {
+        sel_key = vis[np];
+        sel_val = 0;
+        clamp_sel();
+        log_at("key", sel_key, keys[sel_key].nval > 0 ? sel_val : -1);
+    }
+}
+static void expand_right(void)
+{
+    if (!has_children(sel_key)) return;
+    if (!keys[sel_key].expanded) {
+        keys[sel_key].expanded = 1;
+        rebuild_vis();
+        log_at("expanded", sel_key, -1);
+    } else {
+        int p = sel_pos();
+        for (int i = p + 1; i < nvis; i++) {
+            if (keys[vis[i]].parent == sel_key) {
+                sel_key = vis[i]; sel_val = 0; clamp_sel();
+                log_at("key", sel_key, keys[sel_key].nval > 0 ? sel_val : -1);
+                break;
+            }
+        }
+    }
+}
+static void collapse_left(void)
+{
+    if (has_children(sel_key) && keys[sel_key].expanded) {
+        keys[sel_key].expanded = 0;
+        rebuild_vis();
+        log_at("collapsed", sel_key, -1);
+    } else if (keys[sel_key].parent >= 0) {
+        sel_key = keys[sel_key].parent;
+        sel_val = 0;
+        clamp_sel();
+        log_at("key", sel_key, keys[sel_key].nval > 0 ? sel_val : -1);
+    }
 }
 static void begin_edit(void)
 {
-    if (nsec <= 0 || secs[sel_sec].n <= 0) return;
-    cpyn(edit_buf, (int)sizeof edit_buf, secs[sel_sec].vals[sel_val].val);
+    if (sel_key <= 0 || keys[sel_key].nval <= 0) return;
+    cpyn(edit_buf, (int)sizeof edit_buf, keys[sel_key].vals[sel_val].val);
     edit_len = (int)strlen(edit_buf);
     mode = 1;
-    log_path("editing", sel_sec, sel_val);
+    log_at("editing", sel_key, sel_val);
 }
 static void commit_edit(void)
 {
-    if (nsec > 0 && secs[sel_sec].n > 0) {
-        cpyn(secs[sel_sec].vals[sel_val].val, 64, edit_buf);
-        log_path("set", sel_sec, sel_val);
+    if (sel_key > 0 && keys[sel_key].nval > 0) {
+        cpyn(keys[sel_key].vals[sel_val].val, 64, edit_buf);
+        log_at("set", sel_key, sel_val);
         serial_write("regedit: value=");
         serial_write(edit_buf);
+        serial_write(" type=");
+        serial_write(type_name(keys[sel_key].vals[sel_val].key, edit_buf));
         serial_write("\n");
         write_reg();
     }
@@ -180,55 +347,78 @@ static void commit_edit(void)
 }
 static void add_value(void)
 {
-    if (nsec <= 0) return;
-    if (secs[sel_sec].n >= RG_MAXVAL) { serial_write("regedit: value limit\n"); return; }
-    char key[32];
-    cpyn(key, 32, "nouvelle");
-    for (int n = 2; find_val(sel_sec, key) >= 0 && n < 99; n++) {
-        key[0] = 'n'; key[1] = 'o'; key[2] = 'u'; key[3] = 'v'; key[4] = 'e'; key[5] = 'l'; key[6] = 'l'; key[7] = 'e';
+    if (sel_key <= 0) { serial_write("regedit: select a subkey first\n"); return; }
+    if (keys[sel_key].nval >= RG_MAXVAL) { serial_write("regedit: value limit\n"); return; }
+    char key[32]; cpyn(key, 32, "nouvelle");
+    for (int n = 2; find_val(sel_key, key) >= 0 && n < 99; n++) {
+        cpyn(key, 32, "nouvelle");
         key[8] = (char)('0' + n / 10); key[9] = (char)('0' + n % 10); key[10] = '\0';
     }
-    int vi = secs[sel_sec].n;
-    cpyn(secs[sel_sec].vals[vi].key, 32, key);
-    secs[sel_sec].vals[vi].val[0] = '\0';
-    secs[sel_sec].n++;
+    int vi = keys[sel_key].nval;
+    cpyn(keys[sel_key].vals[vi].key, 32, key);
+    keys[sel_key].vals[vi].val[0] = '\0';
+    keys[sel_key].nval++;
     sel_val = vi;
-    log_path("added value", sel_sec, sel_val);
+    log_at("added value", sel_key, sel_val);
     write_reg();
     begin_edit();
 }
 static void del_value(void)
 {
-    if (nsec <= 0 || secs[sel_sec].n <= 0) return;
-    log_path("deleted value", sel_sec, sel_val);
-    for (int i = sel_val; i < secs[sel_sec].n - 1; i++) secs[sel_sec].vals[i] = secs[sel_sec].vals[i + 1];
-    secs[sel_sec].n--;
+    if (sel_key <= 0 || keys[sel_key].nval <= 0) return;
+    log_at("deleted value", sel_key, sel_val);
+    for (int i = sel_val; i < keys[sel_key].nval - 1; i++) keys[sel_key].vals[i] = keys[sel_key].vals[i + 1];
+    keys[sel_key].nval--;
     clamp_sel();
     write_reg();
 }
 static void add_key(void)
 {
-    if (nsec >= RG_MAXSEC) { serial_write("regedit: key limit\n"); return; }
-    char nm[32];
-    cpyn(nm, 32, "CLE");
-    for (int n = 1; find_sec(nm) >= 0 && n < 99; n++) {
-        nm[0] = 'C'; nm[1] = 'L'; nm[2] = 'E';
+    int parent = sel_key;
+    char nm[32]; cpyn(nm, 32, "CLE");
+    for (int n = 1; find_child(parent, nm) >= 0 && n < 99; n++) {
+        cpyn(nm, 32, "CLE");
         nm[3] = (char)('0' + n / 10); nm[4] = (char)('0' + n % 10); nm[5] = '\0';
     }
-    cpyn(secs[nsec].name, 32, nm);
-    secs[nsec].n = 0;
-    sel_sec = nsec;
-    sel_val = 0;
-    nsec++;
-    log_path("added key", sel_sec, -1);
+    int id = new_key(parent, nm);
+    if (id < 0) return;
+    keys[parent].expanded = 1;
+    sel_key = id; sel_val = 0;
+    clamp_sel();
+    log_at("added key", sel_key, -1);
     write_reg();
+}
+static void mark_dead(int id, int *dead)
+{
+    dead[id] = 1;
+    for (int i = 1; i < nkeys; i++) if (keys[i].parent == id && !dead[i]) mark_dead(i, dead);
 }
 static void del_key(void)
 {
-    if (nsec <= 0) return;
-    log_path("deleted key", sel_sec, -1);
-    for (int i = sel_sec; i < nsec - 1; i++) secs[i] = secs[i + 1];
-    nsec--;
+    if (sel_key <= 0) { serial_write("regedit: cannot delete root\n"); return; }
+    char p[256]; key_path(sel_key, p, sizeof p);
+    serial_write("regedit: deleted key ");
+    serial_write(p);
+    serial_write("\n");
+    int parent = keys[sel_key].parent;
+    int dead[RG_MAXKEYS];
+    for (int i = 0; i < RG_MAXKEYS; i++) dead[i] = 0;
+    mark_dead(sel_key, dead);
+    int map[RG_MAXKEYS];
+    int nn = 0;
+    for (int i = 0; i < nkeys; i++) {
+        map[i] = -1;
+        if (!dead[i]) {
+            tmpk[nn] = keys[i];
+            map[i] = nn;
+            if (tmpk[nn].parent >= 0) tmpk[nn].parent = map[tmpk[nn].parent];
+            nn++;
+        }
+    }
+    for (int i = 0; i < nn; i++) keys[i] = tmpk[i];
+    nkeys = nn;
+    sel_key = (parent >= 0) ? parent : 0;
+    sel_val = 0;
     clamp_sel();
     write_reg();
 }
@@ -241,59 +431,61 @@ static void begin_path(void)
 }
 static void commit_path(void)
 {
-    char secname[32], valname[32];
-    secname[0] = '\0'; valname[0] = '\0';
-    int part = 0, k = 0;
-    for (int i = 0; path_buf[i]; i++) {
-        char c = path_buf[i];
-        if (c == '\\' || c == '/') { if (part == 0) { secname[k] = '\0'; part = 1; k = 0; } continue; }
-        if (part == 0) { if (k < 31) secname[k++] = c; }
-        else { if (k < 31) valname[k++] = c; }
+    char comps[16][32]; int nc = 0;
+    int i = 0;
+    while (path_buf[i] && nc < 16) {
+        while (path_buf[i] == '\\' || path_buf[i] == '/' || path_buf[i] == ' ') i++;
+        if (!path_buf[i]) break;
+        int k = 0;
+        while (path_buf[i] && path_buf[i] != '\\' && path_buf[i] != '/' && k < 31) comps[nc][k++] = path_buf[i++];
+        comps[nc][k] = '\0';
+        if (k > 0) nc++;
+        if (path_buf[i] == '\\' || path_buf[i] == '/') i++;
     }
-    if (part == 0) { secname[k] = '\0'; valname[0] = '\0'; }
-    else valname[k] = '\0';
-    if (ceq(secname, "ORDINATEUR")) {
-        /* root alone: keep current key, jump home */
-        sel_sec = 0; sel_val = 0;
-        clamp_sel();
+    int start = 0;
+    if (nc > 0 && ceq(comps[0], "ORDINATEUR")) start = 1;
+    if (start >= nc) {
+        sel_key = 0; sel_val = 0; clamp_sel();
         serial_write("regedit: jumped ORDINATEUR\n");
         mode = 0;
         return;
     }
-    int si = find_sec(secname);
-    if (si < 0) {
+    int cur = 0, ci = start, vi = -1;
+    while (ci < nc) {
+        int c = find_child(cur, comps[ci]);
+        if (c >= 0) { cur = c; ci++; continue; }
+        if (ci == nc - 1) {
+            int v = find_val(cur, comps[ci]);
+            if (v >= 0) { vi = v; ci++; break; }
+        }
+        break;
+    }
+    if (ci < nc) {
         serial_write("regedit: jump failed ");
         serial_write(path_buf);
         serial_write("\n");
         mode = 0;
         return;
     }
-    sel_sec = si;
-    sel_val = 0;
-    if (valname[0]) {
-        int vi = find_val(si, valname);
-        if (vi >= 0) sel_val = vi;
-    }
+    sel_key = cur;
+    sel_val = vi >= 0 ? vi : 0;
+    for (int p = keys[cur].parent; p >= 0; p = keys[p].parent) keys[p].expanded = 1;
     clamp_sel();
-    serial_write("regedit: jumped ");
-    serial_write(secs[sel_sec].name);
-    if (valname[0] && find_val(si, valname) >= 0) {
-        serial_write("\\");
-        serial_write(secs[sel_sec].vals[sel_val].key);
-    }
-    serial_write("\n");
+    log_at("jumped", sel_key, vi);
     mode = 0;
 }
 
 void regedit_open(void)
 {
     active = 1;
+    esc_state = 0;
     load_reg();
-    sel_sec = 0; sel_val = 0; mode = 0;
+    sel_key = 0; sel_val = 0; mode = 0;
+    rebuild_vis();
     serial_write("regedit: opened ");
-    serial_write_dec((uint64_t)nsec);
+    serial_write_dec((uint64_t)nkeys);
     serial_write(" keys\n");
-    if (nsec > 0) log_path("key", sel_sec, -1);
+    log_at("key", sel_key, -1);
 }
 int regedit_active(void) { return active; }
 void regedit_close(void)
@@ -320,16 +512,28 @@ void regedit_key(int ch)
         if (ch >= 32 && ch < 127) {
             char *b = (mode == 1) ? edit_buf : path_buf;
             int *l = (mode == 1) ? &edit_len : &path_len;
-            int cap = (mode == 1) ? 96 : 96;
-            if (*l < cap - 1) { b[(*l)++] = (char)ch; b[*l] = '\0'; }
+            if (*l < 95) { b[(*l)++] = (char)ch; b[*l] = '\0'; }
         }
         return;
     }
-    if (ch == 'q' || ch == 'Q' || ch == 27) { regedit_close(); return; }
-    if (ch == 'j' || ch == 'J') { sel_val++; clamp_sel(); log_path("key", sel_sec, sel_val); return; }
-    if (ch == 'k' || ch == 'K') { sel_val--; clamp_sel(); log_path("key", sel_sec, sel_val); return; }
-    if (ch == 'l' || ch == 'L') { sel_sec++; clamp_sel(); log_path("key", sel_sec, -1); return; }
-    if (ch == 'h' || ch == 'H') { sel_sec--; clamp_sel(); log_path("key", sel_sec, -1); return; }
+    if (esc_state == 1) {
+        if (ch == '[') { esc_state = 2; return; }
+        esc_state = 0;
+        if (ch == 27) { regedit_close(); return; }
+    } else if (esc_state == 2) {
+        esc_state = 0;
+        if (ch == 'A') { move_key(-1); return; }
+        if (ch == 'B') { move_key(1); return; }
+        if (ch == 'C') { expand_right(); return; }
+        if (ch == 'D') { collapse_left(); return; }
+        return;
+    }
+    if (ch == 27) { esc_state = 1; return; }
+    if (ch == 'q' || ch == 'Q') { regedit_close(); return; }
+    if (ch == 'j' || ch == 'J') { move_key(1); return; }
+    if (ch == 'k' || ch == 'K') { move_key(-1); return; }
+    if (ch == 'l' || ch == 'L') { expand_right(); return; }
+    if (ch == 'h' || ch == 'H') { collapse_left(); return; }
     if (ch == '\n' || ch == 'e' || ch == 'E') { begin_edit(); return; }
     if (ch == 'n' || ch == 'N' || ch == 'a' || ch == 'A') { add_value(); return; }
     if (ch == 'd' || ch == 'D') { del_value(); return; }
@@ -343,16 +547,21 @@ void regedit_click(int mx, int my, int x, int y, int w, int h)
     if (mx < x || my < y || mx >= x + w || my >= y + h) return;
     if (my < y + 36) { begin_path(); return; }
     if (mx < x + RG_TREE) {
-        if (my >= y + 62) {
-            int idx = (my - (y + 62)) / 26;
-            if (idx >= 0 && idx < nsec) { sel_sec = idx; sel_val = 0; clamp_sel(); log_path("key", sel_sec, -1); }
+        if (my >= y + 44) {
+            int row = (my - (y + 44)) / 24;
+            if (row >= 0 && row < nvis) {
+                sel_key = vis[row]; sel_val = 0;
+                clamp_sel();
+                log_at("key", sel_key, keys[sel_key].nval > 0 ? sel_val : -1);
+            }
         }
         return;
     }
-    if (my >= y + 62 && my < y + h - 46) {
-        int idx = (my - (y + 62)) / 26;
-        if (nsec > 0 && idx >= 0 && idx < secs[sel_sec].n) {
-            sel_val = idx; log_path("key", sel_sec, sel_val);
+    if (my >= y + 64) {
+        int idx = (my - (y + 64)) / 24;
+        if (sel_key > 0 && idx >= 0 && idx < keys[sel_key].nval) {
+            sel_val = idx;
+            log_at("key", sel_key, sel_val);
         }
     }
 }
@@ -361,7 +570,6 @@ static void text(int x, int y, const char *s, uint32_t c) { gfx_text_ui(x, y, s,
 void regedit_draw(int x, int y, int w, int h)
 {
     if (!active) return;
-    (void)w;
     gfx_fill(x, y, w, h, gfx_rgb(0xF6, 0xF7, 0xF9));
     gfx_fill(x, y, w, 36, gfx_rgb(0xE6, 0xE9, 0xEE));
     gfx_fill(x + RG_TREE - 1, y + 36, 1, h - 36, gfx_rgb(0xDD, 0xDD, 0xDD));
@@ -370,47 +578,56 @@ void regedit_draw(int x, int y, int w, int h)
         text(x + 90, y + 11, path_buf, gfx_rgb(0x00, 0x67, 0xC0));
         gfx_fill(x + 90 + gfx_text_ui_width(path_buf), y + 10, 2, 14, gfx_rgb(0x00, 0x67, 0xC0));
     } else {
-        char pth[80]; cpyn(pth, sizeof pth, "ORDINATEUR");
-        if (nsec > 0) {
-            catn(pth, (int[]){ (int)strlen(pth) }, (int)sizeof pth, "\\");
-            cpyn(pth + strlen(pth), (int)sizeof pth - (int)strlen(pth), secs[sel_sec].name);
+        char pth[200]; key_path(sel_key, pth, sizeof pth);
+        if (sel_key > 0 && keys[sel_key].nval > 0 && sel_val >= 0 && sel_val < keys[sel_key].nval) {
+            int l = (int)strlen(pth);
+            catn(pth, &l, (int)sizeof pth, "\\");
+            catn(pth, &l, (int)sizeof pth, keys[sel_key].vals[sel_val].key);
         }
         text(x + 90, y + 11, pth, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
-    text(x + 12, y + 44, "ORDINATEUR", gfx_rgb(0x1A, 0x1A, 0x1A));
-    for (int i = 0; i < nsec; i++) {
-        int ry = y + 62 + i * 26;
-        if (i == sel_sec) gfx_fill(x + 6, ry, RG_TREE - 12, 24, gfx_rgb(0xDC, 0xE9, 0xF8));
-        text(x + 28, ry + 6, secs[i].name, gfx_rgb(0x1A, 0x1A, 0x1A));
+    rebuild_vis();
+    for (int r = 0; r < nvis; r++) {
+        int ki = vis[r];
+        int ry = y + 44 + r * 24;
+        int depth = 0;
+        for (int p = keys[ki].parent; p >= 0; p = keys[p].parent) depth++;
+        if (ki == sel_key) gfx_fill(x + 6, ry, RG_TREE - 12, 22, gfx_rgb(0xDC, 0xE9, 0xF8));
+        int ix = x + 12 + depth * 14;
+        if (has_children(ki)) text(ix, ry + 5, keys[ki].expanded ? "-" : "+", gfx_rgb(0x00, 0x67, 0xC0));
+        text(ix + 14, ry + 5, keys[ki].name, ki == sel_key ? gfx_rgb(0x00, 0x40, 0x80) : gfx_rgb(0x1A, 0x1A, 0x1A));
     }
     int rx = x + RG_TREE + 12;
-    if (nsec > 0) {
-        text(rx, y + 46, secs[sel_sec].name, gfx_rgb(0x00, 0x67, 0xC0));
-        for (int i = 0; i < secs[sel_sec].n; i++) {
-            int ry = y + 62 + i * 26;
-            if (i == sel_val) gfx_fill(x + RG_TREE + 6, ry, w - RG_TREE - 12, 24, gfx_rgb(0xDC, 0xE9, 0xF8));
+    if (sel_key > 0) {
+        char hp[200]; key_path(sel_key, hp, sizeof hp);
+        text(rx, y + 44, hp, gfx_rgb(0x00, 0x67, 0xC0));
+        for (int i = 0; i < keys[sel_key].nval; i++) {
+            int ry = y + 64 + i * 24;
+            if (i == sel_val) gfx_fill(x + RG_TREE + 6, ry, w - RG_TREE - 12, 22, gfx_rgb(0xDC, 0xE9, 0xF8));
             char line[160]; int n = 0;
-            catn(line, &n, sizeof line, secs[sel_sec].vals[i].key);
+            catn(line, &n, sizeof line, keys[sel_key].vals[i].key);
             catn(line, &n, sizeof line, " = ");
-            if (i == sel_val && mode == 1) text(rx, ry + 6, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+            if (i == sel_val && mode == 1) text(rx, ry + 5, line, gfx_rgb(0x1A, 0x1A, 0x1A));
             else {
-                catn(line, &n, sizeof line, secs[sel_sec].vals[i].val);
-                text(rx, ry + 6, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+                catn(line, &n, sizeof line, display_val(keys[sel_key].vals[i].key, keys[sel_key].vals[i].val));
+                text(rx, ry + 5, line, gfx_rgb(0x1A, 0x1A, 0x1A));
             }
+            if (i != sel_val || mode != 1)
+                text(x + w - 90, ry + 5, type_name(keys[sel_key].vals[i].key, keys[sel_key].vals[i].val), gfx_rgb(0x66, 0x66, 0x66));
         }
         if (mode == 1) {
-            int k = 0; char buf[110];
-            for (int i = 0; secs[sel_sec].vals[sel_val].key[i] && k < 100; i++) buf[k++] = secs[sel_sec].vals[sel_val].key[i];
+            int k = 0; char buf[130];
+            for (int i = 0; keys[sel_key].vals[sel_val].key[i] && k < 70; i++) buf[k++] = keys[sel_key].vals[sel_val].key[i];
             buf[k++] = ' '; buf[k++] = '='; buf[k++] = ' ';
-            for (int i = 0; edit_buf[i] && k < 108; i++) buf[k++] = edit_buf[i];
+            for (int i = 0; edit_buf[i] && k < 124; i++) buf[k++] = edit_buf[i];
             buf[k] = '\0';
-            gfx_fill(rx - 4, y + 62 + sel_val * 26, w - RG_TREE - 4, 24, gfx_rgb(0xFF, 0xFF, 0xFF));
-            text(rx, y + 62 + sel_val * 26 + 6, buf, gfx_rgb(0x00, 0x00, 0x00));
-            gfx_fill(rx + gfx_text_ui_width(buf), y + 66 + sel_val * 26, 2, 14, gfx_rgb(0x00, 0x67, 0xC0));
+            gfx_fill(rx - 4, y + 64 + sel_val * 24, w - RG_TREE - 4, 22, gfx_rgb(0xFF, 0xFF, 0xFF));
+            text(rx, y + 64 + sel_val * 24 + 5, buf, gfx_rgb(0x00, 0x00, 0x00));
+            gfx_fill(rx + gfx_text_ui_width(buf), y + 68 + sel_val * 24, 2, 14, gfx_rgb(0x00, 0x67, 0xC0));
         }
     } else {
-        text(rx, y + 46, "Aucune cle", gfx_rgb(0x66, 0x66, 0x66));
+        text(rx, y + 44, "Selectionnez une cle", gfx_rgb(0x66, 0x66, 0x66));
     }
-    text(x + 12, y + h - 28, "J/K valeur  H/L cle  Entree editer  N nouvelle valeur  D suppr  C nouvelle cle  X suppr cle  / chemin  Q fermer",
+    text(x + 12, y + h - 28, "Fleches : arbre (G/D plier/deplier)  Entree : editer  N : nouvelle valeur  D : suppr  C : nouvelle cle  X : suppr cle  / : chemin  Q : fermer",
          gfx_rgb(0x66, 0x66, 0x66));
 }
