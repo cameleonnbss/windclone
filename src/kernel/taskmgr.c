@@ -405,7 +405,11 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
     if (mx >= x + 112 && mx < x + 208 && my >= by && my < by + 26) { do_kill_selected(); return; }
     int ly = y + 86;
     if (tab == TM_TAB_PROC && mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
-        list_click((my - ly) / 18);
+        int rows = (by - 8 - ly) / 18;
+        if (rows < 1) rows = 1;
+        int first = (sel >= rows) ? sel - rows + 1 : 0;
+        if (first < 0) first = 0;
+        list_click(first + (my - ly) / 18);
     }
 }
 
