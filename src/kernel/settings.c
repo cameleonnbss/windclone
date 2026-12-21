@@ -1077,3 +1077,5 @@ int settings_lang(void) { return setting_lang; }
 int settings_anim(void) { return setting_anim; }
 int settings_upd_hour(void) { return setting_upd_h; }
 int settings_upd_minute(void) { return setting_upd_m; }
+
+void settings_sync_file(void) { settings_save(); }
