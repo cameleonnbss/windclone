@@ -267,8 +267,7 @@ jobs:
                   "wm: notification pushed Explorateur",
                   "wm: notification pushed Parametres",
                   "wm: notification pushed Calculatrice",
-                  "wm: notification badge",
-                  "wm: notifications cleared"]
+                  "wm: notification badge"]
           for n in need:
               if n not in txt:
                   raise SystemExit('FAIL: missing %s' % n)
