@@ -1494,6 +1494,10 @@ static void desktop_scan_bureau(void)
 static int desktop_sort_mode = 0; /* 0 manual,1 name,2 type,3 date */
 static int sel_icon = -1;
 static int sel_desktop_file = -1;
+static char desk_clip_path[128];
+static int desk_clip_cut = 0;
+static int desk_clip_valid = 0;
+static int desk_cut_idx = -1;
 static int desktop_file_renaming = 0;
 static int desktop_file_rename_idx = -1;
 static char desktop_file_rename_buf[64];
@@ -4918,6 +4922,17 @@ void desktop_key(int ev)
     case WC_SYS_COPY:
         serial_write("wm: shortcut Ctrl+C\n");
         if (focused() == WIN_EXPLORER) explorer_copy();
+        else if (sel_desktop_file >= 0 && focused() < 0) {
+            int pi = 0;
+            const char *root = "/Bureau/";
+            for (int q = 0; root[q]; q++) desk_clip_path[pi++] = root[q];
+            for (int q = 0; desktop_files[sel_desktop_file].name[q] && pi < 120; q++) desk_clip_path[pi++] = desktop_files[sel_desktop_file].name[q];
+            desk_clip_path[pi] = '\0';
+            desk_clip_cut = 0;
+            desk_clip_valid = 1;
+            serial_write("desk: copy\n");
+            painted_once = 0;
+        }
         else {
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(3); painted_once = 0; }
@@ -4932,6 +4947,28 @@ void desktop_key(int ev)
     case WC_SYS_PASTE:
         serial_write("wm: shortcut Ctrl+V\n");
         if (focused() == WIN_EXPLORER) explorer_paste();
+        else if (desk_clip_valid && focused() < 0) {
+            const char *dest = (focused() == WIN_EXPLORER) ? explorer_current_path() : "/Bureau";
+            /* basename of clip path */
+            const char *base = desk_clip_path;
+            const char *p = desk_clip_path;
+            while (*p) { if (*p == '/') base = p + 1; p++; }
+            char dst[256]; int di = 0;
+            for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
+            if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
+            for (int q = 0; base[q] && di < 240; q++) dst[di++] = base[q];
+            dst[di] = '\0';
+            if (desk_clip_cut) {
+                vfs_rename(desk_clip_path, dst);
+                desk_clip_valid = 0;
+                desk_cut_idx = -1;
+                desktop_scan_bureau();
+            } else {
+                unsigned f; uint64_t b; vfs_copy_path(desk_clip_path, dst, &f, &b);
+            }
+            serial_write("desk: paste\n");
+            painted_once = 0;
+        }
         else {
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(22); painted_once = 0; }
@@ -4948,6 +4985,18 @@ void desktop_key(int ev)
     case WC_SYS_CUT:
         serial_write("wm: shortcut Ctrl+X\n");
         if (focused() == WIN_EXPLORER) explorer_cut();
+        else if (sel_desktop_file >= 0 && focused() < 0) {
+            int pi = 0;
+            const char *root = "/Bureau/";
+            for (int q = 0; root[q]; q++) desk_clip_path[pi++] = root[q];
+            for (int q = 0; desktop_files[sel_desktop_file].name[q] && pi < 120; q++) desk_clip_path[pi++] = desktop_files[sel_desktop_file].name[q];
+            desk_clip_path[pi] = '\0';
+            desk_clip_cut = 1;
+            desk_clip_valid = 1;
+            desk_cut_idx = sel_desktop_file;
+            serial_write("desk: cut\n");
+            painted_once = 0;
+        }
         else {
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(24); painted_once = 0; }
@@ -8202,6 +8251,9 @@ void desktop_frame(void)
         int fy = desktop_files[i].y;
         int ic = desktop_file_icon(desktop_files[i].name, desktop_files[i].is_dir);
         icon_draw(ic, fx + 4, fy, 44);
+        if (desk_cut_idx == i) {
+            gfx_blend_rect(fx + 4, fy, 44, 44, gfx_rgb(0xFF,0xFF,0xFF), 120);
+        }
         if (desktop_file_renaming && desktop_file_rename_idx == i) {
             int rx = fx - 4;
             int ry = fy + ICON_H + 2;
