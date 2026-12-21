@@ -68,6 +68,9 @@ static int  ex_selected[EX_MAX]; /* multi-selection mask */
 static int  ex_sort_asc = 1;    /* 1 ascending, 0 descending */
 static int  ex_sort_col = 0;    /* 0 name, 1 type, 2 size */
 static int  ex_view = 0;        /* 0 details, 1 large icons, 2 list */
+static int  ex_tab_count = 1;
+static int  ex_tab_active = 0;
+static char ex_tab_path[4][128];
 static char ex_filter[64];
 static int  ex_filter_len = 0;
 static int  ex_page;
@@ -453,6 +456,7 @@ static void ex_unique(char *out, int cap, const char *base, const char *name)
  * seek back, but a hundred names cost nothing. */
 static void ex_scan(void)
 {
+    ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
     if (ex_path[0] == '\0' && !ex_net_fetching) {
         static int logged = 0;
         if (!logged && volume_count() > 1) {
@@ -3404,6 +3408,29 @@ int explorer_key(int ch)
     if (ch == 22) { /* Ctrl+V paste */
         ex_paste();
         klog("wm: explorer ctrl-v paste");
+        return 1;
+    }
+    if (ch == 20) { /* Ctrl+T new tab */
+        if (ex_tab_count < 4) {
+            /* sync current */
+            ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
+            ex_tab_count++;
+            ex_tab_active = ex_tab_count - 1;
+            ex_tab_path[ex_tab_active][0] = '\0';
+            ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
+            ex_scan();
+            klog("wm: explorer tab new %d", ex_tab_count);
+        }
+        return 1;
+    }
+    if (ch == 23) { /* Ctrl+W close tab */
+        if (ex_tab_count > 1) {
+            ex_tab_count--;
+            if (ex_tab_active >= ex_tab_count) ex_tab_active = ex_tab_count - 1;
+            ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
+            ex_scan();
+            klog("wm: explorer tab close %d", ex_tab_count);
+        }
         return 1;
     }
     if (ex_props) {

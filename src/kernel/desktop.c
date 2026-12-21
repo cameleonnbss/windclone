@@ -1399,6 +1399,7 @@ static struct {
     { 28, 348, "Corbeille",   WIN_TRASH,    0 },
 };
 static int icon_removed[5];
+static int desktop_sort_mode = 0; /* 0 manual,1 name,2 type,3 date */
 static int sel_icon = -1;
 static uint64_t last_icon_click;
 
@@ -2973,7 +2974,7 @@ static const char *ctx_label(int row)
 
     switch (row) {
     case 0:  return "Actualiser";
-    case 1:  return "Aligner les icones";
+    case 1:  return "Trier par (Nom/Type/Date)";
     case 2:  return "Nouveau dossier";
     case 3:  return "Affichage";
     case 4:  return tr("parametres_daffichage");
@@ -3039,16 +3040,46 @@ static void ctx_act(int row, int W, int H)
             desktop_load_layout();
             painted_once = 0;
         } else if (row == 1) {
-            /* Aligner les icones: snap all to 8px grid columns. */
-            int gx = 28;
-            for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
+            /* Trier par: cycle Nom/Type/Date, reorder in grid. */
+            desktop_sort_mode = (desktop_sort_mode + 1) % 4;
+            /* simple bubble sort by label (name) for mode 1 */
+            int n = sizeof icons / sizeof icons[0];
+            for (int a = 0; a < n; a++) {
+                for (int b = a + 1; b < n; b++) {
+                    if (icon_removed[a] || icon_removed[b]) continue;
+                    int swap = 0;
+                    if (desktop_sort_mode == 1) {
+                        if (strcmp(icons[a].label, icons[b].label) > 0) swap = 1;
+                    } else if (desktop_sort_mode == 2) {
+                        if (icons[a].win > icons[b].win) swap = 1;
+                    } else if (desktop_sort_mode == 3) {
+                        if (a > b) swap = 1;
+                    }
+                    if (swap) {
+                        struct { int x, y; char label[32]; int win, link; } tmp;
+                        tmp.x = icons[a].x; tmp.y = icons[a].y;
+                        for (int k = 0; k < 32; k++) tmp.label[k] = icons[a].label[k];
+                        tmp.win = icons[a].win; tmp.link = icons[a].link;
+                        icons[a].x = icons[b].x; icons[a].y = icons[b].y;
+                        for (int k = 0; k < 32; k++) icons[a].label[k] = icons[b].label[k];
+                        icons[a].win = icons[b].win; icons[a].link = icons[b].link;
+                        icons[b].x = tmp.x; icons[b].y = tmp.y;
+                        for (int k = 0; k < 32; k++) icons[b].label[k] = tmp.label[k];
+                        icons[b].win = tmp.win; icons[b].link = tmp.link;
+                    }
+                }
+            }
+            /* snap to grid */
+            int gx = 28, gy = 28;
+            for (int i = 0; i < n; i++) {
                 if (icon_removed[i]) continue;
                 icons[i].x = gx;
-                icons[i].y = (icons[i].y / 80) * 80;
-                if (icons[i].y < 28) icons[i].y = 28;
-                gx += 88;
-                if (gx > 200) { gx = 28; }
+                icons[i].y = gy;
+                gy += 80;
+                if (gy > 400) { gy = 28; gx += 88; }
             }
+            painted_once = 0;
+            serial_write("wm: desktop sorted\n");
             /* persist */
             int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
             if (fd >= 0) {
