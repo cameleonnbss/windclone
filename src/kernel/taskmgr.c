@@ -12,6 +12,7 @@
 #include "proc.h"
 #include "pmm.h"
 #include "timer.h"
+#include "state.h"
 
 static int active = 0;
 static struct proc_info tm_procs[PROC_MAX];
@@ -27,6 +28,33 @@ static int cpu_pct[PROC_MAX];
 static uint64_t prev_total_ticks = 0;
 static uint64_t prev_sample_tick = 0;
 static int total_cpu_pct = 0;
+static int tm_saved_pid = -1;
+static void taskmgr_save(void)
+{
+    char buf[48]; int n = 0;
+    buf[n++] = 'p'; buf[n++] = 'i'; buf[n++] = 'd'; buf[n++] = '=';
+    int v = tm_saved_pid;
+    if (v < 0) { buf[n++] = '-'; v = -v; }
+    if (v == 0) buf[n++] = '0';
+    else {
+        char t[12]; int ti = 0;
+        while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; }
+        while (ti > 0) buf[n++] = t[--ti];
+    }
+    buf[n++] = '\n';
+    state_save("/taskmgr.ini", buf, n);
+}
+static int taskmgr_load_pid(void)
+{
+    char buf[48];
+    if (state_load("/taskmgr.ini", buf, (int)sizeof buf) <= 0) return -1;
+    if (buf[0] != 'p' || buf[1] != 'i' || buf[2] != 'd' || buf[3] != '=') return -1;
+    int v = 0, neg = 0, i = 4;
+    if (buf[i] == '-') { neg = 1; i++; }
+    while (buf[i] >= '0' && buf[i] <= '9') { v = v * 10 + (buf[i] - '0'); i++; }
+    return neg ? -v : v;
+}
+
 
 static void sample_cpu(void)
 {
@@ -143,6 +171,21 @@ void taskmgr_open(void) {
     }
     prev_n = tm_count;
     total_cpu_pct = 0;
+    {
+        int want = taskmgr_load_pid();
+        if (want >= 0) {
+            for (int i = 0; i < tm_count; i++) {
+                if (tm_procs[i].pid == want) {
+                    sel = i;
+                    serial_write("taskmgr: restored selection pid ");
+                    putnum((uint64_t)want);
+                    serial_write("\n");
+                    break;
+                }
+            }
+        }
+        if (tm_count > 0) tm_saved_pid = tm_procs[sel].pid;
+    }
     serial_write("taskmgr: opened\n");
     log_listing();
     print_selected();
@@ -195,6 +238,7 @@ static void do_kill_selected(void) {
     if (tm_count < 0) tm_count = 0;
     if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
     if (sel < 0) sel = 0;
+    if (tm_count > 0) { tm_saved_pid = tm_procs[sel].pid; taskmgr_save(); }
     log_listing();
     print_selected();
     log_rows();
@@ -205,6 +249,8 @@ static void list_click(int row) {
     if (tm_count < 0) tm_count = 0;
     if (row >= 0 && row < tm_count) {
         sel = row;
+        tm_saved_pid = tm_procs[sel].pid;
+        taskmgr_save();
         print_selected();
     }
 }

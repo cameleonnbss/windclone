@@ -82,7 +82,9 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   processus du noyau (Nom, PID, État, mémoire), barre d'occupation mémoire,
   sélection d'une ligne au clic, boutons Actualiser et Terminer — Terminer tue
   réellement le processus sélectionné (`SIGKILL`, la fenêtre du programme
-  enregistre le code -9). Lancé par la tuile du menu Démarrer.
+  enregistre le code -9). La ligne sélectionnée (PID) est mémorisée dans
+  `/taskmgr.ini` et restaurée à la réouverture/au redémarrage si le processus
+  existe encore (testé QEMU). Lancé par la tuile du menu Démarrer.
 - **Boîte Exécuter**, **paramètres rapides** (volume synchronisé avec
   `/settings.ini`), **Installateur**, **Corbeille**, **À propos** : fenêtres
   réelles avec déplacer, réduire, agrandir, fermer.
