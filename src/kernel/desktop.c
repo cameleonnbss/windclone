@@ -2010,11 +2010,6 @@ static void draw_taskbar(int W, int H)
     /* notification bell */
     const uint32_t *bellpx = wc_icon_pixels(WC_ICON_INFO, 16);
     gfx_blit_argb_tint(bellpx, 16, batx + 24, ty, C_INK);
-    if (notif_count > 0 && !notif_open && (timer_ticks() - notif_last_push) > 1500) {
-        notif_count = 0;
-        painted_once = 0;
-        klog("wm: notifications cleared");
-    }
     if (notif_count > 0) {
         int bx = batx + 24 + 10, by = ty - 2;
         gfx_fill(bx, by, 12, 12, gfx_rgb(0xE8, 0x11, 0x23));
@@ -3327,6 +3322,8 @@ static void uac_request(const char *action, int pending) {
     serial_write("\n");
 }
 
+void desktop_uac_request(const char *action, int pending) { uac_request(action, pending); }
+
 static void run_open_box(void)
 {
     if (startmenu_is_open()) {
@@ -3626,6 +3623,8 @@ int desktop_key_char(int ch)
             if (uac_pending == 1) {
                 open_fixed(WIN_REGEDIT);
                 regedit_open();
+            } else if (uac_pending == 2) {
+                controlwin_uac_accepted();
             }
             uac_pending = 0;
             return 1;

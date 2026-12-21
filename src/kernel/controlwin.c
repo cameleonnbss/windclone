@@ -20,6 +20,8 @@
 
 static int active = 0;
 static int page = 0;
+static int uac_pending_page = -1;
+static int uac_pending_exec = 0;
 static int net_edit_field = -1; /* 0 ip, 1 mask, 2 gw, 3 dns */
 static char net_buf[20];
 static int net_len = 0;
@@ -141,6 +143,11 @@ static int count_bin(void)
 }
 static void cp_action(void)
 {
+    if (!uac_pending_exec && (page == 0 || page == 5)) {
+        uac_pending_page = page;
+        desktop_uac_request("control", 2);
+        return;
+    }
     cp_log_action();
     if (page == 0) settings_toggle_theme();
     else if (page == 1) settings_cycle_wall();
@@ -175,6 +182,17 @@ void controlwin_close(void)
     if (!active) return;
     active = 0;
     s_write("control: closed\n");
+}
+
+void controlwin_uac_accepted(void)
+{
+    if (uac_pending_page < 0) return;
+    int p = uac_pending_page;
+    uac_pending_page = -1;
+    uac_pending_exec = 1;
+    page = p;
+    cp_action();
+    uac_pending_exec = 0;
 }
 
 void controlwin_click(int mx, int my, int x, int y, int w, int h)

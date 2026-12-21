@@ -6,4 +6,5 @@ void controlwin_close(void);
 void controlwin_draw(int x, int y, int w, int h);
 void controlwin_click(int mx, int my, int x, int y, int w, int h);
 void controlwin_key(int ch);
+void controlwin_uac_accepted(void);
 #endif

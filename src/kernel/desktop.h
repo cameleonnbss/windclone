@@ -86,6 +86,7 @@ void desktop_open_note(const char *path);
 void desktop_notify(const char *title, const char *text, int icon);
 void desktop_open_taskmgr(void);
 void desktop_open_eventlog(void);
+void desktop_uac_request(const char *action, int pending);
 void desktop_set_term_title(const char *t);
 int  desktop_task_count(void);
 int  desktop_task_info(int idx, int *out_id, char *name, int namesz,
