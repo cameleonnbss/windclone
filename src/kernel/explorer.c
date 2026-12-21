@@ -683,11 +683,12 @@ static void ex_scan(void)
         const char *rest = de.name + plen + 1;
         if (*rest == '\0')
             continue;
-        /* A name below this folder belongs to a child folder, not here. */
+        /* A name below this folder belongs to a child folder. Skip it in
+         * normal browsing; include it when searching (recursive). */
         int nested = 0;
         for (const char *p = rest; *p != '\0'; p++)
             if (*p == '/') { nested = 1; break; }
-        if (nested)
+        if (nested && ex_filter_len == 0)
             continue;
         if (n >= EX_MAX)
             break;
