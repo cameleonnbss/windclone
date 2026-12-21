@@ -5836,6 +5836,9 @@ static void handle_press(int mx, int my, int W, int H)
             int item = (my - y) / 22;
             if (item == 0) {
                 wins[tb_ctx_id].min = 0; wins[tb_ctx_id].open = 1;
+                wins[tb_ctx_id].anim_min = 0;
+                wins[tb_ctx_id].anim_open = anim_clock();
+                wins[tb_ctx_id].paint_slide = ANIM_TRAVEL;
                 raise_window(tb_ctx_id);
                 serial_write("wm: task button restore\n");
             } else if (item == 1) {
@@ -8500,7 +8503,20 @@ void desktop_frame(void)
             if (w->anim_min == 0 || w->paint_close >= ANIM_TRAVEL)
                 continue;
             struct window shown = *w;
-            shown.y += w->paint_close;
+            int p = w->paint_close;
+            if (p < 0) p = 0;
+            if (p > ANIM_TRAVEL) p = ANIM_TRAVEL;
+            int t1000 = p * 1000 / ANIM_TRAVEL;
+            int tw = w->w * (1000 - t1000) / 1000;
+            int th = w->h * (1000 - t1000) / 1000;
+            if (tw < 8) tw = 8;
+            if (th < 8) th = 8;
+            int tx = w->x + (W / 2 - w->x - tw / 2) * t1000 / 1000;
+            int ty = w->y + (H - TASKBAR_H - w->y - th) * t1000 / 1000;
+            shown.x = tx;
+            shown.y = ty;
+            shown.w = tw;
+            shown.h = th;
             draw_window(&shown, 0);
             continue;
         }
