@@ -651,13 +651,22 @@ int startmenu_click(int mx, int my, int W, int H)
                         for (int c = 0; c < MENU_NAME_MAX; c++)
                             extra_pins[k][c] = extra_pins[k+1][c];
                     extra_pin_n--;
+                    serial_write("start: unpin ");
+                    serial_write(ctx_payload);
+                    serial_write("\n");
                 } else if (extra_pin_n < MENU_MAX) {
                     int j = 0;
                     while (ctx_payload[j] && j < MENU_NAME_MAX - 1) { extra_pins[extra_pin_n][j] = ctx_payload[j]; j++; }
                     extra_pins[extra_pin_n][j] = '\0';
                     extra_pin_n++;
+                    serial_write("start: pin ");
+                    serial_write(ctx_payload);
+                    serial_write("\n");
                 }
                 extra_pins_save();
+                serial_write("start: pinned ");
+                serial_write_dec((uint64_t)extra_pin_n);
+                serial_write("\n");
                 ctx_open = 0;
                 return SM_ACT_CONSUMED;
             }
