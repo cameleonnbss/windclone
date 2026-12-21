@@ -44,7 +44,7 @@
 #define EX_W_MIN   560
 
 #define EX_SIDE_W  184
-#define EX_CMD_H   44
+#define EX_CMD_H   68
 #define EX_ADDR_H  32
 #define EX_STATUS  26
 
@@ -2298,27 +2298,37 @@ void explorer_draw(int x, int y, int w, int h)
     ex_favs_ensure_loaded();
     ex_scan();
 
-    /* Command bar, the way Windows 11 opens a folder: verbs first, then the
-     * address, then the list. The toolbar is one row high so a 760x480 window
-     * still shows a useful number of files. */
-    gfx_fill(x, y, w, EX_CMD_H, C_WHITE_CHROME);
+    /* Tab bar (Windows 11 style). */
+    gfx_fill(x, y, w, 24, gfx_rgb(0xEB, 0xEB, 0xEB));
+    int tabx = x + 4;
+    for (int t = 0; t < ex_tab_count; t++) {
+        int tw = 120;
+        uint32_t bg = (t == ex_tab_active) ? C_WHITE_CHROME : gfx_rgb(0xD8, 0xD8, 0xD8);
+        gfx_round_rect(tabx, y + 2, tw, 20, 4, bg);
+        gfx_text_ui(tabx + 8, y + 7, ex_tab_path[t][0] ? ex_tab_path[t] : "Nouvel onglet", C_INK_CHROME);
+        /* close button */
+        gfx_text_ui(tabx + tw - 14, y + 7, "x", C_MUTED_CHROME);
+        tabx += tw + 4;
+    }
+    /* Command bar. */
+    gfx_fill(x, y + 24, w, EX_CMD_H - 24, C_WHITE_CHROME);
     int bx = x + 12;
-    ex_draw_button(bx, y + 7, 128, 30, tr("new_folder"), WC_ICON_ADD, 1, mx, my);
+    ex_draw_button(bx, y + 27, 128, 30, tr("new_folder"), WC_ICON_ADD, 1, mx, my);
     bx += 136;
-    ex_draw_button(bx, y + 7, 84, 30, tr("copy"), WC_ICON_COPY, ex_has_selection(), mx, my);
+    ex_draw_button(bx, y + 27, 84, 30, tr("copy"), WC_ICON_COPY, ex_has_selection(), mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 7, 84, 30, tr("cut"), WC_ICON_CUT, ex_has_selection(), mx, my);
+    ex_draw_button(bx, y + 27, 84, 30, tr("cut"), WC_ICON_CUT, ex_has_selection(), mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 7, 84, 30, tr("paste"), WC_ICON_COPY, ex_clip_mode != 0, mx, my);
+    ex_draw_button(bx, y + 27, 84, 30, tr("paste"), WC_ICON_COPY, ex_clip_mode != 0, mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 7, 100, 30, tr("rename"), WC_ICON_RENAME, ex_has_selection(), mx, my);
+    ex_draw_button(bx, y + 27, 100, 30, tr("rename"), WC_ICON_RENAME, ex_has_selection(), mx, my);
     bx += 104;
-    ex_draw_button(bx, y + 7, 100, 30, tr("delete"), WC_ICON_DELETE, ex_has_selection(), mx, my);
+    ex_draw_button(bx, y + 27, 100, 30, tr("delete"), WC_ICON_DELETE, ex_has_selection(), mx, my);
     if (strcmp(ex_path, tr("recycle_bin")) == 0) {
         bx += 104;
-        ex_draw_button(bx, y + 7, 100, 30, "Restaurer", WC_ICON_COPY, ex_has_selection(), mx, my);
+        ex_draw_button(bx, y + 27, 100, 30, "Restaurer", WC_ICON_COPY, ex_has_selection(), mx, my);
         bx += 104;
-        ex_draw_button(bx, y + 7, 84, 30, "Vider", WC_ICON_DELETE, ex_count > 0, mx, my);
+        ex_draw_button(bx, y + 27, 84, 30, "Vider", WC_ICON_DELETE, ex_count > 0, mx, my);
     }
     gfx_fill(x, y + EX_CMD_H - 1, w, 1, C_BORDER_CHROME);
 
@@ -2859,6 +2869,42 @@ void explorer_draw(int x, int y, int w, int h)
 
 int explorer_click(int x, int y, int w, int h, int mx, int my)
 {
+    if (my >= y && my < y + 24) {
+        int tabx = x + 4;
+        for (int t = 0; t < ex_tab_count; t++) {
+            int tw = 120;
+            if (mx >= tabx && mx < tabx + tw) {
+                /* close button? */
+                if (mx >= tabx + tw - 16) {
+                    if (ex_tab_count > 1) {
+                        ex_tab_count--;
+                        if (ex_tab_active >= ex_tab_count) ex_tab_active = ex_tab_count - 1;
+                        ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
+                        ex_scan();
+                    }
+                } else {
+                    ex_tab_active = t;
+                    ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
+                    ex_scan();
+                }
+                return 1;
+            }
+            tabx += tw + 4;
+        }
+        /* new tab button */
+        if (mx >= tabx && mx < tabx + 24) {
+            if (ex_tab_count < 4) {
+                ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
+                ex_tab_count++;
+                ex_tab_active = ex_tab_count - 1;
+                ex_tab_path[ex_tab_active][0] = '\0';
+                ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
+                ex_scan();
+            }
+            return 1;
+        }
+        return 1;
+    }
     if (ex_confirming) {
         int dw = 360, dh = 150;
         int dx = x + (w - dw) / 2;
