@@ -48,6 +48,13 @@ void net_init(void);
 int  net_card_enabled(void);
 void net_set_enabled(int on);
 
+/* IPv4 configuration: DHCP (1) or manual fixed IP/mask/gateway/DNS (0).
+ * net_config_set validates every field before touching the live stack and
+ * returns 0 on success, or -1 IP, -2 mask, -3 gateway, -4 DNS. */
+int  net_dhcp_enabled(void);
+int  net_config_set(int dhcp, const char *ip, const char *mask,
+                    const char *gw, const char *dns);
+
 /* Drive the ARP state machine: take any received frames and, on a cadence,
  * (re)send the request. Non-blocking; call from the idle loop every iteration. */
 void net_visit(void);

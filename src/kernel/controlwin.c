@@ -20,6 +20,72 @@
 
 static int active = 0;
 static int page = 0;
+static int net_edit_field = -1; /* 0 ip, 1 mask, 2 gw, 3 dns */
+static char net_buf[20];
+static int net_len = 0;
+static char net_err[48];
+static int net_err_set = 0;
+static void net_copy(char *d, int cap, const char *s)
+{
+    int i = 0;
+    while (s && s[i] && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
+static void net_begin_edit(int f)
+{
+    const char *v = f == 0 ? settings_net_ip() : f == 1 ? settings_net_mask() :
+                    f == 2 ? settings_net_gw() : settings_net_dns();
+    net_copy(net_buf, (int)sizeof net_buf, v);
+    net_len = (int)strlen(net_buf);
+    net_edit_field = f;
+    net_err_set = 0;
+    serial_write("control: net edit ");
+    static const char *const nm[4] = { "ip", "mask", "gw", "dns" };
+    serial_write(nm[f]);
+    serial_write("\n");
+}
+static void net_toggle_mode(void)
+{
+    if (settings_net_dhcp()) {
+        int r = settings_net_apply(0, settings_net_ip(), settings_net_mask(),
+                                   settings_net_gw(), settings_net_dns());
+        if (r < 0) { net_copy(net_err, (int)sizeof net_err, "Configuration invalide"); net_err_set = 1; return; }
+        serial_write("control: network mode manual\n");
+    } else {
+        settings_net_apply(1, settings_net_ip(), settings_net_mask(),
+                           settings_net_gw(), settings_net_dns());
+        serial_write("control: network mode dhcp\n");
+    }
+    net_err_set = 0;
+    net_edit_field = -1;
+}
+static void net_commit_field(void)
+{
+    static const char *const nm[4] = { "ip", "mask", "gw", "dns" };
+    char vals[4][16];
+    net_copy(vals[0], 16, settings_net_ip());
+    net_copy(vals[1], 16, settings_net_mask());
+    net_copy(vals[2], 16, settings_net_gw());
+    net_copy(vals[3], 16, settings_net_dns());
+    if (net_edit_field >= 0 && net_edit_field < 4)
+        net_copy(vals[net_edit_field], 16, net_buf);
+    int r = settings_net_apply(0, vals[0], vals[1], vals[2], vals[3]);
+    if (r < 0) {
+        serial_write("control: net invalid ");
+        serial_write(nm[net_edit_field >= 0 && net_edit_field < 4 ? net_edit_field : 0]);
+        serial_write("\n");
+        net_copy(net_err, (int)sizeof net_err, "Valeur invalide - non appliquee");
+        net_err_set = 1;
+        return;
+    }
+    serial_write("control: net apply ip="); serial_write(vals[0]);
+    serial_write(" mask="); serial_write(vals[1]);
+    serial_write(" gw="); serial_write(vals[2]);
+    serial_write(" dns="); serial_write(vals[3]);
+    serial_write("\n");
+    net_err_set = 0;
+    net_edit_field = -1;
+}
 static const char *const cats[8] = {
     "SYSTEME", "AFFICHAGE", "SON", "RESEAU",
     "DATE ET HEURE", "COMPTES", "APPLICATIONS", "MISE A JOUR"
@@ -50,11 +116,16 @@ static void cp_log_page(void)
     if (page == 3) {
         s_write("control: net ");
         s_write(settings_net_enabled() ? "actif" : "desactive");
+        s_write(settings_net_dhcp() ? " dhcp" : " manuel");
         s_write(" ip=");
         if (!settings_net_enabled()) s_write("desactivee");
         else if (net_lease_valid()) {
             char ip[16]; net_ip_str(net_lease_ip(), ip); s_write(ip);
         } else s_write("non attribuee");
+        s_write(" cfg=");
+        s_write(settings_net_ip()); s_write("/"); s_write(settings_net_mask());
+        s_write(" gw="); s_write(settings_net_gw());
+        s_write(" dns="); s_write(settings_net_dns());
         s_write("\n");
     }
 }
@@ -93,6 +164,8 @@ void controlwin_open(void)
 {
     active = 1;
     page = 0;
+    net_edit_field = -1;
+    net_err_set = 0;
     s_write("control: opened\n");
     cp_log_page();
 }
@@ -120,6 +193,16 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
         return;
     }
     int cx = x + CP_SIDE + 24;
+    if (page == 3) {
+        int ly = y + 72;
+        if (mx >= cx + 165 && mx < cx + 435) {
+            if (my >= ly + 46 && my < ly + 70) { net_toggle_mode(); return; }
+            for (int f = 0; f < 4; f++) {
+                int fyy = ly + 84 + f * 28;
+                if (my >= fyy - 6 && my < fyy + 22) { net_begin_edit(f); return; }
+            }
+        }
+    }
     if (mx >= cx && mx < cx + 240 && my >= y + 342 && my < y + 378)
         cp_action();
 }
@@ -127,11 +210,31 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
 void controlwin_key(int ch)
 {
     if (!active) return;
+    if (net_edit_field >= 0) {
+        if (ch == 27) { net_edit_field = -1; net_err_set = 0; serial_write("control: net edit cancel\n"); return; }
+        if (ch == '\n') { net_commit_field(); return; }
+        if (ch == '\b' || ch == 127) {
+            if (net_len > 0) { net_len--; net_buf[net_len] = '\0'; }
+            return;
+        }
+        if ((ch >= '0' && ch <= '9') || ch == '.') {
+            if (net_len < 15) { net_buf[net_len++] = (char)ch; net_buf[net_len] = '\0'; }
+            return;
+        }
+        return;
+    }
     if (ch == 'q' || ch == 'Q' || ch == 27) { controlwin_close(); return; }
     if (ch >= '1' && ch <= '8') {
         page = ch - '1';
         cp_log_page();
         return;
+    }
+    if (page == 3) {
+        if (ch == 'm' || ch == 'M') { net_toggle_mode(); return; }
+        if (ch == 'i' || ch == 'I') { net_begin_edit(0); return; }
+        if (ch == 's' || ch == 'S') { net_begin_edit(1); return; }
+        if (ch == 'g' || ch == 'G') { net_begin_edit(2); return; }
+        if (ch == 'd' || ch == 'D') { net_begin_edit(3); return; }
     }
     if (ch == 'a' || ch == 'A' || ch == '\n' || ch == ' ') cp_action();
 }
@@ -203,23 +306,41 @@ void controlwin_draw(int x, int y, int w, int h)
         put_line(cx, ly, "Interface", "Ethernet e1000", gfx_rgb(0x1A, 0x1A, 0x1A));
         put_line(cx, ly + 28, "Etat", net_on ? "Connectee" : "Desactivee",
                  net_on ? gfx_rgb(0x10, 0x7C, 0x10) : gfx_rgb(0xB0, 0x20, 0x20));
-        if (!net_on) {
-            put_line(cx, ly + 56, "Adresse IP", "desactivee", gfx_rgb(0x66, 0x66, 0x66));
-            put_line(cx, ly + 84, "Passerelle", "-", gfx_rgb(0x66, 0x66, 0x66));
-            put_line(cx, ly + 112, "DNS", "-", gfx_rgb(0x66, 0x66, 0x66));
-        } else if (net_lease_valid()) {
-            char ip[16], gw[16], dns[16];
-            net_ip_str(net_lease_ip(), ip);
-            net_ip_str(net_lease_gateway(), gw);
-            net_ip_str(net_lease_dns(), dns);
-            put_line(cx, ly + 56, "Adresse IP", ip, gfx_rgb(0x1A, 0x1A, 0x1A));
-            put_line(cx, ly + 84, "Passerelle", gw, gfx_rgb(0x1A, 0x1A, 0x1A));
-            put_line(cx, ly + 112, "DNS", dns, gfx_rgb(0x1A, 0x1A, 0x1A));
-        } else {
-            put_line(cx, ly + 56, "Adresse IP", "attente DHCP", gfx_rgb(0xB0, 0x60, 0x00));
-            put_line(cx, ly + 84, "Passerelle", "-", gfx_rgb(0x66, 0x66, 0x66));
-            put_line(cx, ly + 112, "DNS", "-", gfx_rgb(0x66, 0x66, 0x66));
+        {
+            int mrow = ly + 56;
+            gfx_text_ui_bold(cx, mrow, "Mode", gfx_rgb(0x33, 0x33, 0x33));
+            gfx_round_rect(cx + 170, mrow - 4, 130, 24, 4, gfx_rgb(0xDC, 0xE9, 0xF8));
+            gfx_frame(cx + 170, mrow - 4, 130, 24, gfx_rgb(0x00, 0x67, 0xC0));
+            gfx_text_ui(cx + 180, mrow, settings_net_dhcp() ? "DHCP (auto)" : "Manuel (fixe)", gfx_rgb(0x00, 0x40, 0x80));
+            gfx_text_ui(cx + 310, mrow, "M / clic", gfx_rgb(0x66, 0x66, 0x66));
         }
+        const char *labels[4] = { "Adresse IP", "Masque", "Passerelle", "DNS" };
+        int shown_any = 0;
+        for (int f = 0; f < 4; f++) {
+            int fyy = ly + 84 + f * 28;
+            gfx_text_ui_bold(cx, fyy, labels[f], gfx_rgb(0x33, 0x33, 0x33));
+            int vx = cx + 170, vw = 260;
+            int editing = (net_edit_field == f);
+            gfx_round_rect(vx, fyy - 4, vw, 24, 4, editing ? gfx_rgb(0xE8, 0xF2, 0xFF) : gfx_rgb(0xFF, 0xFF, 0xFF));
+            gfx_frame(vx, fyy - 4, vw, 24, editing ? gfx_rgb(0x00, 0x67, 0xC0) : gfx_rgb(0xDD, 0xDD, 0xDD));
+            const char *v = f == 0 ? settings_net_ip() : f == 1 ? settings_net_mask() :
+                            f == 2 ? settings_net_gw() : settings_net_dns();
+            if (editing) {
+                gfx_text_ui(vx + 8, fyy, net_buf, gfx_rgb(0x1A, 0x1A, 0x1A));
+                gfx_fill(vx + 8 + gfx_text_ui_width(net_buf), fyy - 1, 1, 16, gfx_rgb(0x00, 0x67, 0xC0));
+            } else if (net_on && f == 0 && net_lease_valid()) {
+                char ip[16]; net_ip_str(net_lease_ip(), ip);
+                gfx_text_ui(vx + 8, fyy, settings_net_dhcp() ? ip : v, gfx_rgb(0x1A, 0x1A, 0x1A));
+                if (settings_net_dhcp()) shown_any = 1;
+            } else {
+                gfx_text_ui(vx + 8, fyy, v, net_on ? gfx_rgb(0x1A, 0x1A, 0x1A) : gfx_rgb(0x88, 0x88, 0x88));
+            }
+        }
+        (void)shown_any;
+        if (net_err_set)
+            gfx_text_ui(cx, ly + 200, net_err, gfx_rgb(0xB0, 0x20, 0x20));
+        else
+            gfx_text_ui(cx, ly + 200, "I IP  S masque  G passerelle  D DNS  M mode  Entree applique", gfx_rgb(0x66, 0x66, 0x66));
     } else if (page == 4) {
         int d = 0, mo = 0, yr = 0, hh = 0, mm = 0, ss = 0;
         rtc_today(&d, &mo, &yr); rtc_now(&hh, &mm, &ss);
