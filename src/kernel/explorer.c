@@ -2080,6 +2080,8 @@ void explorer_draw(int x, int y, int w, int h)
 
     int cx0 = x + EX_SIDE_W;
     int cw = w - EX_SIDE_W;
+    int preview_w = (w >= 880) ? 220 : 0;
+    int list_cw = cw - preview_w;
 
     /* Address bar: a back button, the breadcrumb, and a search field drawn as
      * a field because a search that does nothing is not worth a hit test. */
@@ -2215,7 +2217,7 @@ void explorer_draw(int x, int y, int w, int h)
     if (ex_sort_col == 1) gfx_text_ui(cx0 + cw - 162, ly, ex_sort_asc ? "▲" : "▼", C_MUTED_CHROME);
     gfx_text_ui(cx0 + cw - 70, ly, "Taille", C_MUTED_CHROME);
     if (ex_sort_col == 2) gfx_text_ui(cx0 + cw - 28, ly, ex_sort_asc ? "▲" : "▼", C_MUTED_CHROME);
-    gfx_fill(cx0 + 8, ly + 18, cw - 16, 1, C_BORDER_CHROME);
+    gfx_fill(cx0 + 8, ly + 18, list_cw - 16, 1, C_BORDER_CHROME);
 
     int list_y = ly + 22;
     int avail = (cy + ch - EX_STATUS) - list_y;
@@ -2226,10 +2228,10 @@ void explorer_draw(int x, int y, int w, int h)
 
     if (ex_count == 0) {
         gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 48), 48,
-                      cx0 + cw / 2 - 24, list_y + 40);
-        gfx_text_ui(cx0 + cw / 2 - gfx_text_ui_width("Ce dossier est vide") / 2,
+                      cx0 + list_cw / 2 - 24, list_y + 40);
+        gfx_text_ui(cx0 + list_cw / 2 - gfx_text_ui_width("Ce dossier est vide") / 2,
                     list_y + 100, "Ce dossier est vide", C_MUTED_CHROME);
-        gfx_text_ui(cx0 + cw / 2 -
+        gfx_text_ui(cx0 + list_cw / 2 -
                     gfx_text_ui_width("Utilisez Nouveau dossier pour commencer") / 2,
                     list_y + 118, "Utilisez Nouveau dossier pour commencer",
                     C_MUTED_CHROME);
@@ -2244,9 +2246,9 @@ void explorer_draw(int x, int y, int w, int h)
         int ry = list_y + row * EX_ROW_H;
         int hot = mx >= cx0 + 8 && mx < x + w - 8 && my >= ry && my < ry + EX_ROW_H;
         if (ex_selected[i])
-            gfx_round_rect(cx0 + 8, ry, cw - 16, EX_ROW_H, 3, gfx_rgb(0xCC, 0xE4, 0xF7));
+            gfx_round_rect(cx0 + 8, ry, list_cw - 16, EX_ROW_H, 3, gfx_rgb(0xCC, 0xE4, 0xF7));
         else if (hot)
-            gfx_round_rect(cx0 + 8, ry, cw - 16, EX_ROW_H, 3, gfx_rgb(0xF5, 0xF9, 0xFD));
+            gfx_round_rect(cx0 + 8, ry, list_cw - 16, EX_ROW_H, 3, gfx_rgb(0xF5, 0xF9, 0xFD));
 
         enum wc_icon ic = ex_rows[i].dir ? WC_ICON_FOLDER :
                           ex_ends_with(ex_rows[i].full, ".exe")
@@ -2271,9 +2273,9 @@ void explorer_draw(int x, int y, int w, int h)
         /* A name longer than the column is cut with three dots instead of
          * running into the Type column: overlapping text is unreadable at
          * every resolution, and renaming a file is not the fix for it. */
-        gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name, cw - 194 - 48,
+        gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name, list_cw - 194 - 48,
                              C_INK_CHROME);
-        gfx_text_ui(cx0 + cw - 194, ry + 6,
+        gfx_text_ui(cx0 + list_cw - 194, ry + 6,
                     ex_rows[i].dir ? "Dossier de fichiers" :
                     ex_ends_with(ex_rows[i].full, ".exe") ? "Application" :
                     ex_ends_with(ex_rows[i].full, ".bat") ? "Script Windows" :
@@ -2288,7 +2290,7 @@ void explorer_draw(int x, int y, int w, int h)
 
     /* Pager and status line. */
     int sy = y + h - EX_STATUS;
-    gfx_fill(cx0, sy, cw, 1, C_BORDER_CHROME);
+    gfx_fill(cx0, sy, list_cw, 1, C_BORDER_CHROME);
     /* /tmp is a real RAM store. Say so on the one folder where losing bytes at
      * reboot would otherwise be a surprise; Windows' %TEMP% is recoverable, and
      * until a disk exists this banner is the honest equivalent of that warning. */
@@ -2355,7 +2357,7 @@ void explorer_draw(int x, int y, int w, int h)
         for (int i = 0; suf2[i]; i++) cnt[ci++] = suf2[i];
     }
     cnt[ci]='\0';
-    gfx_text_ui(cx0 + cw - gfx_text_ui_width(cnt) - 12, sy + 7, cnt, C_MUTED_CHROME);
+    gfx_text_ui(cx0 + list_cw - gfx_text_ui_width(cnt) - 12, sy + 7, cnt, C_MUTED_CHROME);
     int pages = (ex_count + vis - 1) / vis;
     if (pages < 1) pages = 1;
     if (ex_page >= pages) ex_page = pages - 1;
@@ -2402,7 +2404,7 @@ void explorer_draw(int x, int y, int w, int h)
             int idx = ex_page * vis + row;
             if (idx >= 0 && idx < ex_count && ex_rows[idx].dir &&
                 strcmp(ex_rows[idx].full, ex_drag_src) != 0)
-                gfx_round_rect(cx0 + 8, list_y + row * EX_ROW_H, cw - 16,
+                gfx_round_rect(cx0 + 8, list_y + row * EX_ROW_H, list_cw - 16,
                                EX_ROW_H, 3, gfx_rgb(0xCC, 0xE4, 0xF7));
         }
         /* Highlight sidebar quick-access item under cursor. */
@@ -2459,6 +2461,33 @@ void explorer_draw(int x, int y, int w, int h)
         gfx_round_rect(mx + 12, my + 10, 206, 28, 4, C_ACCENT_CHROME);
         gfx_blit_argb(wc_icon_pixels(gic, 16), 16, mx + 18, my + 14);
         gfx_text_ui(mx + 40, my + 18, ex_base(ex_drag_src), C_INK_CHROME);
+    }
+
+    /* Preview pane on the right when the window is wide enough. */
+    if (preview_w > 0) {
+        int px = cx0 + list_cw;
+        int py = y + EX_CMD_H + 8;
+        int ph = h - EX_CMD_H - 16;
+        gfx_fill(px, py, preview_w, ph, gfx_rgb(0xFA, 0xFB, 0xFD));
+        gfx_fill(px, py, 1, ph, C_BORDER_CHROME);
+        gfx_text_ui_bold(px + 12, py + 12, "Apercu", C_INK_CHROME);
+        int nsel = 0, seli = -1;
+        for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { nsel++; seli = i; }
+        if (nsel == 1 && seli >= 0) {
+            gfx_text_ui_ellipsis(px + 12, py + 40, ex_rows[seli].name, preview_w - 24, C_INK_CHROME);
+            gfx_text_ui(px + 12, py + 62, ex_rows[seli].dir ? "Dossier" : "Fichier", C_MUTED_CHROME);
+            gfx_text_ui(px + 12, py + 84, ex_rows[seli].full, C_MUTED_CHROME);
+        } else if (nsel > 1) {
+            char buf[32]; int bi = 0;
+            char tmp[8]; int ti = 0; int v = nsel;
+            if (v == 0) tmp[ti++] = '0'; else { while (v > 0) { tmp[ti++] = '0' + v % 10; v /= 10; } }
+            while (ti > 0) buf[bi++] = tmp[--ti];
+            buf[bi] = '\0';
+            gfx_text_ui(px + 12, py + 40, buf, C_INK_CHROME);
+            gfx_text_ui(px + 12 + 24, py + 40, "elements selectionnes", C_MUTED_CHROME);
+        } else {
+            gfx_text_ui(px + 12, py + 40, "Aucune selection", C_MUTED_CHROME);
+        }
     }
 
     if (ex_dlg)
