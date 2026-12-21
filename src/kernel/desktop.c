@@ -4974,8 +4974,13 @@ void desktop_key(int ev)
             for (int q = 0; root[q]; q++) path[pi++] = root[q];
             for (int q = 0; desktop_files[sel_desktop_file].name[q] && pi < 120; q++) path[pi++] = desktop_files[sel_desktop_file].name[q];
             path[pi] = '\0';
-            /* move to trash via explorer trash? just remove and rescan */
-            vfs_remove(path);
+            /* move to /Corbeille/ */
+            char trashpath[128]; int ti = 0;
+            const char *tr = "/Corbeille/";
+            for (int q = 0; tr[q]; q++) trashpath[ti++] = tr[q];
+            for (int q = 0; desktop_files[sel_desktop_file].name[q] && ti < 120; q++) trashpath[ti++] = desktop_files[sel_desktop_file].name[q];
+            trashpath[ti] = '\0';
+            vfs_rename(path, trashpath);
             desktop_scan_bureau();
             sel_desktop_file = -1;
             painted_once = 0;
@@ -7696,6 +7701,39 @@ void desktop_frame(void)
     }
     if (desktop_file_dragging && !left && desktop_file_drag_idx >= 0) {
         int idx = desktop_file_drag_idx;
+        /* check if dropped on an explorer window */
+        int drop_explorer = -1;
+        for (int w = WIN_TOTAL - 1; w >= 0; w--) {
+            struct window *tw = &wins[w];
+            if (!tw->open || tw->min || tw->kind != WIN_EXPLORER) continue;
+            if (mx >= tw->x && mx < tw->x + tw->w && my >= tw->y && my < tw->y + tw->h) { drop_explorer = w; break; }
+        }
+        if (drop_explorer >= 0) {
+            const char *dest = explorer_current_path();
+            int ctrl = keyboard_ctrl_down();
+            char src[128]; int si = 0;
+            const char *root = "/Bureau/";
+            for (int q = 0; root[q]; q++) src[si++] = root[q];
+            for (int q = 0; desktop_files[idx].name[q] && si < 120; q++) src[si++] = desktop_files[idx].name[q];
+            src[si] = '\0';
+            char dst[256]; int di = 0;
+            for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
+            if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
+            for (int q = 0; desktop_files[idx].name[q] && di < 240; q++) dst[di++] = desktop_files[idx].name[q];
+            dst[di] = '\0';
+            if (ctrl) {
+                /* copy */
+                unsigned f; uint64_t b; vfs_copy_path(src, dst, &f, &b);
+            } else {
+                /* move */
+                vfs_rename(src, dst);
+                desktop_scan_bureau();
+            }
+            desktop_file_dragging = 0;
+            desktop_file_drag_idx = -1;
+            painted_once = 0;
+            return;
+        }
         /* snap to grid */
         desktop_files[idx].x = (desktop_files[idx].x / 8) * 8;
         desktop_files[idx].y = (desktop_files[idx].y / 8) * 8;

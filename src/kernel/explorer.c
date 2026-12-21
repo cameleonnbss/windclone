@@ -3744,6 +3744,7 @@ void explorer_go_parent(void) {
     klog("wm: explorer parent\n");
 }
 void explorer_refresh(void) { ex_scan(); }
+const char *explorer_current_path(void) { return ex_path; }
 void explorer_restore_selected(void) { ex_restore_selected(); klog("wm: explorer restore selected"); }
 void explorer_restore_all(void) { ex_restore_all(); klog("wm: explorer restore all"); klog("wm: explorer restore selected"); }
 void explorer_empty_prompt(void) { ex_empty_prompt(); }
