@@ -1361,7 +1361,7 @@ static void draw_window_icon(int id, int x, int y, int s)
 static struct {
     int x;
     int y;
-    const char *label;
+    char label[32];
     int win;
     int link;
 } icons[] = {
@@ -1378,6 +1378,10 @@ static uint64_t last_icon_click;
 /* Desktop icon drag state. */
 static int icon_drag_idx = -1;
 static int icon_sel_multi[12];
+static int icon_renaming = 0;
+static int icon_rename_idx = -1;
+static char icon_rename_buf[32];
+static int icon_rename_len = 0;
 static int icon_drag_off_x = 0;
 static int icon_drag_off_y = 0;
 static int icon_dragging = 0;
@@ -1395,6 +1399,33 @@ static void draw_icon(int x, const char *label, int win, int y, int link)
     int tx = x + ICON_W / 2 - gfx_text_ui_width(label) / 2;
     gfx_text_ui(tx + 1, y + 51, label, gfx_rgb(0x00, 0x00, 0x00));
     gfx_text_ui(tx, y + 50, label, C_WHITE);
+}
+
+static void desktop_persist_layout(void)
+{
+    int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
+        if (icon_removed[j]) continue;
+        char buf[64]; int bi = 0;
+        const char *lab = icons[j].label;
+        for (int q = 0; lab[q] && bi < 50; q++) buf[bi++] = lab[q];
+        buf[bi++] = '=';
+        char tmp[16]; int ti = 0; int v = icons[j].x;
+        if (v == 0) tmp[ti++] = '0';
+        else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
+        while (ti > 0) buf[bi++] = tmp[--ti];
+        buf[bi++] = ',';
+        v = icons[j].y;
+        ti = 0;
+        if (v == 0) tmp[ti++] = '0';
+        else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
+        while (ti > 0) buf[bi++] = tmp[--ti];
+        buf[bi++] = '\n';
+        vfs_write(fd, buf, bi);
+    }
+    vfs_close(fd);
+    serial_write("desktop: layout saved\n");
 }
 
 static void desktop_load_layout(void)
@@ -3613,6 +3644,33 @@ int desktop_key_char(int ch)
         login_key(ch);
         return 1;
     }
+    if (icon_renaming) {
+        if (ch == 27) { icon_renaming = 0; icon_rename_idx = -1; painted_once = 0; return 1; }
+        if (ch == '\n') {
+            if (icon_rename_len > 0 && icon_rename_idx >= 0) {
+                int i = 0;
+                while (icon_rename_buf[i] && i < 31) { icons[icon_rename_idx].label[i] = icon_rename_buf[i]; i++; }
+                icons[icon_rename_idx].label[i] = '\0';
+                desktop_persist_layout();
+            }
+            icon_renaming = 0;
+            icon_rename_idx = -1;
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == '\b') {
+            if (icon_rename_len > 0) { icon_rename_len--; icon_rename_buf[icon_rename_len] = '\0'; }
+            painted_once = 0;
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && icon_rename_len < 31) {
+            icon_rename_buf[icon_rename_len++] = (char)ch;
+            icon_rename_buf[icon_rename_len] = '\0';
+            painted_once = 0;
+            return 1;
+        }
+        return 1;
+    }
     if (install_active) {
         installer_key(ch);
         if (!installer_active()) { install_active = 0; painted_once = 0; }
@@ -4419,6 +4477,15 @@ void desktop_key(int ev)
     case WC_SYS_RENAME:
         serial_write("wm: shortcut F2\n");
         if (focused() == WIN_EXPLORER) explorer_rename_selected();
+        else if (sel_icon >= 0 && !icon_renaming) {
+            icon_renaming = 1;
+            icon_rename_idx = sel_icon;
+            int i = 0;
+            while (icons[sel_icon].label[i] && i < 31) { icon_rename_buf[i] = icons[sel_icon].label[i]; i++; }
+            icon_rename_buf[i] = '\0';
+            icon_rename_len = i;
+            painted_once = 0;
+        }
         break;
 
     case WC_SYS_DELETE:
@@ -6986,34 +7053,7 @@ void desktop_frame(void)
         serial_write(" y=");
         serial_write_dec((uint64_t)icons[i].y);
         serial_write("\n");
-        /* persist */
-        /* write all positions to /desktop.ini */
-        int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-        if (fd >= 0) {
-            for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
-                if (icon_removed[j]) continue;
-                char buf[64]; int bi = 0;
-                const char *lab = icons[j].label;
-                /* name=x,y */
-                for (int q = 0; lab[q] && bi < 50; q++) buf[bi++] = lab[q];
-                buf[bi++] = '=';
-                /* x */
-                char tmp[16]; int ti = 0; int v = icons[j].x;
-                if (v == 0) tmp[ti++] = '0';
-                else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-                while (ti > 0) buf[bi++] = tmp[--ti];
-                buf[bi++] = ',';
-                v = icons[j].y;
-                ti = 0;
-                if (v == 0) tmp[ti++] = '0';
-                else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-                while (ti > 0) buf[bi++] = tmp[--ti];
-                buf[bi++] = '\n';
-                vfs_write(fd, buf, bi);
-            }
-            vfs_close(fd);
-            serial_write("desktop: layout saved\n");
-        }
+        desktop_persist_layout();
         icon_dragging = 0;
         icon_drag_idx = -1;
         icon_drag_init = 0;
@@ -7273,6 +7313,14 @@ void desktop_frame(void)
             gfx_blend_rect(icons[i].x - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4), 80);
         }
         draw_icon(icons[i].x, icons[i].label, icons[i].win, icons[i].y, icons[i].link);
+        if (icon_renaming && icon_rename_idx == i) {
+            int fx = icons[i].x - 4;
+            int fy = icons[i].y + ICON_H + 2;
+            gfx_round_rect(fx, fy, ICON_W + 8, 18, 3, gfx_rgb(0xFF, 0xFF, 0xFF));
+            gfx_frame(fx, fy, ICON_W + 8, 18, gfx_rgb(0x00, 0x78, 0xD4));
+            gfx_text_ui(fx + 4, fy + 2, icon_rename_buf, gfx_rgb(0x00, 0x00, 0x00));
+            gfx_fill(fx + 4 + gfx_text_ui_width(icon_rename_buf), fy + 2, 1, 14, gfx_rgb(0x00, 0x78, 0xD4));
+        }
     }
 
     /* The snap ghost goes under the dragged window, so it reads as a place the
