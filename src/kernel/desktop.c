@@ -3698,6 +3698,7 @@ static void handle_right_press(int mx, int my, int W, int H)
             if (tb_ctx_x + 180 > W) tb_ctx_x = W - 180;
             if (tb_ctx_y - 80 < 0) tb_ctx_y = 80;
             painted_once = 0;
+            serial_write("wm: task menu\n");
             klog("wm: jumplist opened");
             if (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL && recent_count[tb_ctx_id] > 0)
                 klog("wm: jumplist recent");

@@ -796,10 +796,11 @@ int startmenu_click(int mx, int my, int W, int H)
     /* Recommended rows: two folders, real and useful. */
     int ry = top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
              (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28;
-    if (my >= ry && my < ry + 64) {
+    if (my >= ry && my < ry + 96) {
         int row = (my - ry) / 32;
         if (row == 0) { choose(SM_ACT_EXPLORER, "docs"); return SM_ACT_EXPLORER; }
         if (row == 1) { choose(SM_ACT_EXPLORER, "tmp"); return SM_ACT_EXPLORER; }
+        if (row == 2) { choose(SM_ACT_EXPLORER, "Corbeille"); return SM_ACT_EXPLORER; }
     }
 
     int by = all_btn_y(top);
@@ -845,7 +846,7 @@ int startmenu_key(int ch)
             query_len--;
             query[query_len] = '\0';
             klog("wm: menu search %s", query);
-            serial_write("start: search ");
+            serial_write("wm: start search ");
             serial_write(query);
             serial_write(" apps=");
             serial_write_dec((uint64_t)count_matches());
@@ -866,7 +867,7 @@ int startmenu_key(int ch)
                 serial_write("wm: menu enter ");
                 serial_write(menu_names[which]);
                 serial_write("\n");
-                serial_write("start: launch ");
+                serial_write("wm: start launch ");
                 serial_write(menu_names[which]);
                 serial_write("\n");
                 return 1;
@@ -910,7 +911,7 @@ int startmenu_key(int ch)
         if (query[query_len - 1] >= 'A' && query[query_len - 1] <= 'Z')
             query[query_len - 1] = (char)(query[query_len - 1] - 'A' + 'a');
         klog("wm: menu search %s", query);
-        serial_write("start: search ");
+        serial_write("wm: start search ");
         serial_write(query);
         serial_write(" apps=");
         serial_write_dec((uint64_t)count_matches());
@@ -1086,9 +1087,9 @@ void startmenu_draw(int W, int H, int slide)
         int ry = top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
                  (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28;
         gfx_text_ui_bold(left + 20, ry - 20, tr("recommended"), C_INK_M);
-        static const char *const rec[] = { "Documents", "Téléchargements" };
-        static const enum wc_icon ric[] = { WC_ICON_DOCUMENTS, WC_ICON_DOWNLOAD };
-        for (int i = 0; i < 2; i++) {
+        static const char *const rec[] = { "Documents", "Téléchargements", "Corbeille" };
+        static const enum wc_icon ric[] = { WC_ICON_DOCUMENTS, WC_ICON_DOWNLOAD, WC_ICON_TRASH };
+        for (int i = 0; i < 3; i++) {
             int rry = ry + i * 32;
             int hot = mx >= left + 12 && mx < left + MENU_W - 12 &&
                       my >= rry && my < rry + 30;
