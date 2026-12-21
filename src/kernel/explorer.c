@@ -40,7 +40,7 @@
 #define C_ACCENT_CHROME gfx_rgb(0x00, 0x78, 0xD4)
 
 #define EX_ROW_H   26
-#define EX_MAX     40
+#define EX_MAX     256
 #define EX_W_MIN   560
 
 #define EX_SIDE_W  184
@@ -457,6 +457,7 @@ static void ex_unique(char *out, int cap, const char *base, const char *name)
  * seek back, but a hundred names cost nothing. */
 static void ex_scan(void)
 {
+    ex_page = 0;
     ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
     if (ex_path[0] == '\0' && !ex_net_fetching) {
         static int logged = 0;
