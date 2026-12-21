@@ -534,6 +534,7 @@ void kmain(void)
         fat16_init();
         desktop_account_load();
         settings_load();
+        desktop_taskbar_load();
         if (settings_is_first_boot()) {
             desktop_oobe_activate();
         }

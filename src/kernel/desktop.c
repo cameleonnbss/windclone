@@ -3720,7 +3720,33 @@ void desktop_taskbar_pin(int id, int on)
 {
     if (id < 0 || id >= WIN_TOTAL) return;
     tb_pinned[id] = on ? 1 : 0;
+    /* persist */
+    char buf[256]; int n = 0;
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (tb_pinned[i]) {
+            const char *k = "pin="; while (*k) buf[n++] = *k++;
+            char d = (char)('0' + i);
+            buf[n++] = d; buf[n++] = '\n';
+        }
+    }
+    state_save("/taskbar.ini", buf, n);
     klog(on ? "wm: taskbar pinned" : "wm: taskbar unpinned");
+}
+
+void desktop_taskbar_load(void)
+{
+    char buf[256];
+    if (state_load("/taskbar.ini", buf, (int)sizeof buf) <= 0) return;
+    char *p = buf;
+    while (*p) {
+        if (strncmp(p, "pin=", 4) == 0) {
+            int id = p[4] - '0';
+            if (id >= 0 && id < WIN_TOTAL) tb_pinned[id] = 1;
+        }
+        while (*p && *p != '\n') p++;
+        if (*p == '\n') p++;
+    }
+    klog("wm: taskbar loaded");
 }
 
 int desktop_taskbar_is_pinned(int id)
@@ -5121,9 +5147,11 @@ static int power_click(int mx, int my, int W, int H)
 static void handle_press(int mx, int my, int W, int H)
 {
     if (tb_ctx_open) {
-        int x = tb_ctx_x, y = tb_ctx_y - 4 * 22;
+        int pinned = desktop_taskbar_is_pinned(tb_ctx_id);
+        int nitems = pinned ? 4 : 3;
+        int x = tb_ctx_x, y = tb_ctx_y - nitems * 22;
         if (y < 4) y = 4;
-        if (mx >= x && mx < x + 180 && my >= y && my < y + 3 * 22) {
+        if (mx >= x && mx < x + 180 && my >= y && my < y + nitems * 22) {
             int item = (my - y) / 22;
             if (item == 0) {
                 wins[tb_ctx_id].min = 0; wins[tb_ctx_id].open = 1;
@@ -5136,6 +5164,9 @@ static void handle_press(int mx, int my, int W, int H)
             } else if (item == 2) {
                 close_window(tb_ctx_id);
                 serial_write("wm: task button close\n");
+            } else if (item == 3 && pinned) {
+                desktop_taskbar_pin(tb_ctx_id, 0);
+                serial_write("wm: taskbar unpinned\n");
             }
         }
         klog("wm: task button menu");
@@ -7553,12 +7584,14 @@ void desktop_frame(void)
         gfx_text_ui(tx + 48, ty + 32, "Apercu", C_MUTED);
     }
     if (tb_ctx_open) {
-        int x = tb_ctx_x, y = tb_ctx_y - 4 * 22;
+        int pinned = desktop_taskbar_is_pinned(tb_ctx_id);
+        int nitems = pinned ? 4 : 3;
+        int x = tb_ctx_x, y = tb_ctx_y - nitems * 22;
         if (y < 4) y = 4;
-        gfx_round_rect(x, y, 180, 3 * 22, 6, C_WHITE);
-        gfx_frame(x, y, 180, 3 * 22, C_CHROME_EDGE);
-        const char *items[3] = { "Restaurer", "Reduire", "Fermer" };
-        for (int i = 0; i < 3; i++) {
+        gfx_round_rect(x, y, 180, nitems * 22, 6, C_WHITE);
+        gfx_frame(x, y, 180, nitems * 22, C_CHROME_EDGE);
+        const char *items[4] = { "Restaurer", "Reduire", "Fermer", "Detacher de la barre" };
+        for (int i = 0; i < nitems; i++) {
             gfx_text_ui(x + 8, y + i * 22 + 4, items[i], C_INK);
         }
     }

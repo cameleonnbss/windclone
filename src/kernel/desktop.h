@@ -17,6 +17,7 @@
 
 void desktop_frame(void);
 void desktop_tick(void);
+void desktop_taskbar_load(void);
 
 /* Shared Windows clipboard (text). */
 extern char wc_clip[2048];

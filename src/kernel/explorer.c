@@ -2638,12 +2638,12 @@ void explorer_draw(int x, int y, int w, int h)
         int myr = ex_ctx_y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 11 + 8;
+        int menu_h = item_h * 12 + 8;
         gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
         gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
         gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-        const char *items[11] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Actualiser" };
-        for (int i = 0; i < 11; i++) {
+        const char *items[12] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser" };
+        for (int i = 0; i < 12; i++) {
             int iy = y + myr + 4 + i * item_h;
             gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
         }
@@ -2741,7 +2741,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         int myr = my - y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 11 + 8;
+        int menu_h = item_h * 12 + 8;
         if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
             myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
             ex_ctx = 0;
@@ -2781,6 +2781,9 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         } else if (item == 9) {
             ex_new_text_file();
             klog("wm: explorer context new text file");
+        } else if (item == 10) {
+            desktop_taskbar_pin(desktop_program_winid("explorer"), 1);
+            klog("wm: taskbar pinned");
         } else {
             ex_scan();
             ex_status_set(tr("actualise"));
