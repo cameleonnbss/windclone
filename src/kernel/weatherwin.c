@@ -210,9 +210,9 @@ static void fav_load(void)
         int got = read_small("weather.city", tmp, (int)sizeof tmp);
         if (got > 0) {
             strip(tmp);
-            fav_add_raw(tmp[0] ? tmp : "Paris");
+            fav_add_raw(tmp[0] ? tmp : "Lille");
         } else {
-            fav_add_raw("Paris");
+            fav_add_raw("Lille");
         }
     }
     if (active[0]) {
@@ -229,7 +229,7 @@ static void load_url(void)
     if (fav_n > 0 && fav_active >= 0 && fav_active < fav_n)
         wcopy(w_city, sizeof w_city, fav[fav_active]);
     else
-        wcopy(w_city, sizeof w_city, "Paris, France");
+        wcopy(w_city, sizeof w_city, "Lille, France");
     int n = read_small("weather.url", tmp, (int)sizeof tmp);
     if (n > 0) {
         strip(tmp);
@@ -246,7 +246,7 @@ static void load_url(void)
     if (fav_n > 0 && fav_active >= 0 && fav_active < fav_n)
         wcopy(city, sizeof city, fav[fav_active]);
     else
-        wcopy(city, sizeof city, "Paris");
+        wcopy(city, sizeof city, "Lille");
     build_geo_url(city);
     serial_write("weather: place query ");
     serial_write(city);
