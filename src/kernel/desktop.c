@@ -3272,6 +3272,11 @@ static int run_open, prev_run_open, run_dirty;
 static char run_text[RUN_TEXT_MAX];
 static int run_len;
 
+#define RUN_HIST_MAX 16
+static char run_hist[RUN_HIST_MAX][RUN_TEXT_MAX];
+static int run_hist_n = 0;
+static int run_hist_pos = -1;
+
 static int search_open, search_dirty;
 static void search_rebuild(void);
 static int search_esc_state = 0;
@@ -3314,6 +3319,8 @@ static void run_open_box(void)
 
     run_open = 1;
     run_len = 0;
+    run_hist_pos = -1;
+    run_text[0] = '\0';
     run_text[0] = '\0';
     run_dirty = 1;
     klog("wm: run dialog opened");
@@ -3826,6 +3833,20 @@ int desktop_key_char(int ch)
             line[0] = 'c'; line[1] = 'a'; line[2] = 'l'; line[3] = 'c'; line[4] = '\0';
         }
         if (n > 0) {
+            /* save to history */
+            if (run_hist_n < RUN_HIST_MAX) {
+                int hi = 0;
+                while (line[hi] && hi < RUN_TEXT_MAX - 1) { run_hist[run_hist_n][hi] = line[hi]; hi++; }
+                run_hist[run_hist_n][hi] = '\0';
+                run_hist_n++;
+            } else {
+                for (int h = 1; h < RUN_HIST_MAX; h++)
+                    for (int k = 0; k < RUN_TEXT_MAX; k++) run_hist[h-1][k] = run_hist[h][k];
+                int hi = 0;
+                while (line[hi] && hi < RUN_TEXT_MAX - 1) { run_hist[RUN_HIST_MAX-1][hi] = line[hi]; hi++; }
+                run_hist[RUN_HIST_MAX-1][hi] = '\0';
+            }
+            serial_write("run: history\n");
             serial_write("wm: run '");
             serial_write(line);
             serial_write("'\n");
@@ -3863,6 +3884,69 @@ int desktop_key_char(int ch)
         return 1;
     }
 
+    if (ch == 0x1E) { /* up arrow: older history */
+        if (run_hist_n > 0) {
+            if (run_hist_pos < run_hist_n - 1) run_hist_pos++;
+            int idx = run_hist_n - 1 - run_hist_pos;
+            if (idx >= 0 && idx < run_hist_n) {
+                int i = 0;
+                while (run_hist[idx][i] && i < RUN_TEXT_MAX - 1) { run_text[i] = run_hist[idx][i]; i++; }
+                run_text[i] = '\0';
+                run_len = i;
+                run_dirty = 1;
+                serial_write("run: history\n");
+            }
+        }
+        return 1;
+    }
+    if (ch == 0x1F) { /* down arrow: newer history */
+        if (run_hist_pos > 0) {
+            run_hist_pos--;
+            int idx = run_hist_n - 1 - run_hist_pos;
+            int i = 0;
+            while (run_hist[idx][i] && i < RUN_TEXT_MAX - 1) { run_text[i] = run_hist[idx][i]; i++; }
+            run_text[i] = '\0';
+            run_len = i;
+            run_dirty = 1;
+            serial_write("run: history\n");
+        } else {
+            run_hist_pos = -1;
+            run_text[0] = '\0';
+            run_len = 0;
+            run_dirty = 1;
+        }
+        return 1;
+    }
+    if (ch == '\t') { /* Tab completion */
+        static const char *const cmds[] = { "explorer", "notepad", "calc", "control", "reg", "cmd" };
+        int ncmd = 6;
+        int matches = 0, mi = -1;
+        for (int c = 0; c < ncmd; c++) {
+            int hit = 1;
+            for (int k = 0; cmds[c][k] && run_text[k]; k++) {
+                if (cmds[c][k] != run_text[k]) { hit = 0; break; }
+            }
+            /* prefix match: run_text must be prefix of cmd */
+            if (hit && run_text[0]) {
+                /* ensure run_text is prefix */
+                int plen = 0; while (run_text[plen]) plen++;
+                int ok = 1;
+                for (int k = 0; k < plen; k++) if (cmds[c][k] != run_text[k]) { ok = 0; break; }
+                if (ok) { matches++; mi = c; }
+            }
+        }
+        if (matches == 1 && mi >= 0) {
+            int i = 0;
+            while (cmds[mi][i]) { run_text[i] = cmds[mi][i]; i++; }
+            run_text[i] = '\0';
+            run_len = i;
+            run_dirty = 1;
+            serial_write("run: complete ");
+            serial_write(cmds[mi]);
+            serial_write("\n");
+        }
+        return 1;
+    }
     if (ch == '\b') {
         if (run_len > 0) {
             run_len--;

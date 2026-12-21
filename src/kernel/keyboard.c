@@ -358,6 +358,11 @@ int keyboard_pop(int pid, void *buf, int len)
  */
 static void kb_extended(uint8_t base)
 {
+    /* When the Run box is open, arrows become history navigation. */
+    if (desktop_run_is_open() && (base == 0x48 || base == 0x50)) {
+        kb_enqueue(base == 0x48 ? (char)0x1E : (char)0x1F);
+        return;
+    }
     /* Map the E0 make code to its CSI final byte and optional numeric
      * parameter. Plain arrows/Home/End use a letter final; Delete/PageUp/
      * PageDown use a number plus '~'. */
