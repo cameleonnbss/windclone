@@ -156,6 +156,7 @@ static void cp_action(void)
         int v = settings_volume() + 10;
         if (v > 100) v = 0;
         settings_set_volume(v);
+        audio_ui_beep(880, 60);
         serial_write("control: volume "); s_num((uint64_t)v); s_write("%\n");
     } else if (page == 3) {
         settings_toggle_net();

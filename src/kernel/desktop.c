@@ -5430,6 +5430,8 @@ static void handle_press(int mx, int my, int W, int H)
             serial_write("wm: tray net\n");
         }
         if (mx >= W - 172 && mx < W - 156) {
+            settings_set_sound(!settings_sound());
+            audio_set_ui_enabled(settings_sound());
             serial_write("wm: tray volume\n");
         }
         /* Bell icon (W-122) opens notifications */
