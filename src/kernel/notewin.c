@@ -14,10 +14,12 @@
 #include "state.h"
 
 #define BUF_MAX 4096
+#define DOC_MAX (4*1024*1024)
 #define LINE_MAX 256
 
 static int active = 0;
-static char buf[BUF_MAX];
+static char *buf = NULL;
+static int buf_cap = 0;
 static int buf_len = 0;
 static int caret = 0;
 static int scroll = 0;
@@ -43,7 +45,8 @@ static int page_lines = 18;
  * tab. Four tabs keep the static footprint small (4 x 4 KiB). */
 #define NTABS 4
 struct ntab {
-    char buf[BUF_MAX];
+    char *buf;
+    int buf_cap;
     int buf_len, caret, scroll, dirty, has_file, sel_anchor, find_match;
     char filename[128];
 };
@@ -142,7 +145,7 @@ static int note_state_load(void){
     int p = 0, loaded = 0;
     int saved_cur = 0;
     ntab = 1; curtab = 0;
-    for (int i = 0; i < NTABS; i++) { tabs[i].buf_len = 0; tabs[i].buf[0] = '\0'; tabs[i].caret = tabs[i].scroll = 0; tabs[i].dirty = tabs[i].has_file = 0; tabs[i].sel_anchor = tabs[i].find_match = -1; tabs[i].filename[0] = '\0'; }
+    for (int i = 0; i < NTABS; i++) { if (tabs[i].buf) kfree(tabs[i].buf); tabs[i].buf = NULL; tabs[i].buf_cap = 0; tabs[i].buf_len = 0; tabs[i].caret = tabs[i].scroll = 0; tabs[i].dirty = tabs[i].has_file = 0; tabs[i].sel_anchor = tabs[i].find_match = -1; tabs[i].filename[0] = '\0'; }
     while (p < n) {
         int e = p; while (e < n && rbuf[e] != '\n') e++;
         char line[160]; int len = e - p; if (len > (int)sizeof line - 1) len = (int)sizeof line - 1;
@@ -155,7 +158,13 @@ static int note_state_load(void){
             int ti = line[0] - '0';
             const char *num = line + 5;
             int blen = 0; while (*num >= '0' && *num <= '9') { blen = blen * 10 + (*num - '0'); num++; }
-            if (blen > BUF_MAX - 1) blen = BUF_MAX - 1;
+            if (blen > DOC_MAX) blen = DOC_MAX;
+            if (!tabs[ti].buf || tabs[ti].buf_cap < blen + 1) {
+                if (tabs[ti].buf) kfree(tabs[ti].buf);
+                tabs[ti].buf_cap = blen + 1 > 4096 ? blen + 1 : 4096;
+                tabs[ti].buf = kmalloc(tabs[ti].buf_cap);
+                if (!tabs[ti].buf) { tabs[ti].buf_cap = 0; blen = 0; }
+            }
             p = e + 1;
             for (int q = 0; q < blen && p < n; q++) tabs[ti].buf[q] = rbuf[p++];
             tabs[ti].buf[blen] = '\0'; tabs[ti].buf_len = blen;
@@ -189,8 +198,36 @@ static int note_state_load(void){
 }
 
 static void undo_reset(void);
+
+static int buf_ensure(int need){
+    if (need < 1) need = 1;
+    if (need <= buf_cap) return 1;
+    if (need > DOC_MAX) return 0;
+    int newcap = buf_cap ? buf_cap : 4096;
+    while (newcap < need) {
+        if (newcap > DOC_MAX / 2) { newcap = DOC_MAX; break; }
+        newcap *= 2;
+    }
+    if (newcap > DOC_MAX) newcap = DOC_MAX;
+    if (newcap < need) return 0;
+    char *nb = kmalloc(newcap);
+    if (!nb) return 0;
+    if (buf) {
+        for (int i = 0; i <= buf_len && i < newcap; i++) nb[i] = buf[i];
+        if (buf_len >= newcap) buf_len = newcap - 1;
+        nb[buf_len] = '\0';
+        kfree(buf);
+    } else {
+        nb[0] = '\0';
+        buf_len = 0;
+    }
+    buf = nb; buf_cap = newcap;
+    return 1;
+}
+
 static void reset_doc(void){
-    buf_len=0; buf[0]='\0'; caret=0; scroll=0; dirty=0;
+    if (!buf) buf_ensure(4096);
+    buf_len=0; if (buf) buf[0]='\0'; caret=0; scroll=0; dirty=0;
     sel_anchor=-1; find_match=-1; vcount=0;
     undo_reset();
 }
@@ -433,13 +470,17 @@ static void log_sel(const char *tag){
 static void insert_char(char c){
     if(has_sel()){
         int s=sel_start(), e=sel_end(), n=e-s;
-        char tmp[BUF_MAX];
-        for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
-        tmp[n<BUF_MAX?n:BUF_MAX-1]='\0';
-        push_undo(OP_DEL, s, tmp, n);
+        char *tmp = kmalloc(n+1);
+        if (tmp){
+            for(int i=0;i<n;i++) tmp[i]=buf[s+i];
+            tmp[n]='\0';
+            push_undo(OP_DEL, s, tmp, n);
+            kfree(tmp);
+        }
         delete_selection_raw();
     }
-    if(buf_len+1>=BUF_MAX) return;
+    if (!buf_ensure(buf_len + 2)) return;
+    if (buf_len + 1 >= DOC_MAX) return;
     char t[2]={c,'\0'};
     push_undo(OP_INS, caret, t, 1);
     for(int i=buf_len;i>caret;i--) buf[i]=buf[i-1];
@@ -449,10 +490,8 @@ static void insert_char(char c){
 static void backspace(void){
     if(has_sel()){
         int s=sel_start(), e=sel_end(), n=e-s;
-        char tmp[BUF_MAX];
-        for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
-        tmp[n<BUF_MAX?n:BUF_MAX-1]='\0';
-        push_undo(OP_DEL, s, tmp, n);
+        char *tmp = kmalloc(n+1);
+        if (tmp){ for(int i=0;i<n;i++) tmp[i]=buf[s+i]; tmp[n]='\0'; push_undo(OP_DEL, s, tmp, n); kfree(tmp); }
         int nn=delete_selection_raw();
         serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)nn); serial_write("\n");
         return;
@@ -467,10 +506,8 @@ static void backspace(void){
 static void delete_char(void){
     if(has_sel()){
         int s=sel_start(), e=sel_end(), n=e-s;
-        char tmp[BUF_MAX];
-        for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
-        tmp[n<BUF_MAX?n:BUF_MAX-1]='\0';
-        push_undo(OP_DEL, s, tmp, n);
+        char *tmp = kmalloc(n+1);
+        if (tmp){ for(int i=0;i<n;i++) tmp[i]=buf[s+i]; tmp[n]='\0'; push_undo(OP_DEL, s, tmp, n); kfree(tmp); }
         int nn=delete_selection_raw();
         serial_write("notewin: deleted selection "); serial_write_dec((uint64_t)nn); serial_write("\n");
         return;
@@ -678,20 +715,27 @@ static void open_dialog(int kind,const char *dir){
 static void tab_save(void){
     if(curtab<0 || curtab>=NTABS) return;
     struct ntab *t=&tabs[curtab];
-    int i=0; while(i<buf_len && i<BUF_MAX-1){ t->buf[i]=buf[i]; i++; } t->buf[i]='\0';
+    if (!t->buf || t->buf_cap < buf_len + 1) {
+        if (t->buf) kfree(t->buf);
+        t->buf_cap = buf_len + 1 > 4096 ? buf_len + 1 : 4096;
+        t->buf = kmalloc(t->buf_cap);
+        if (!t->buf) { t->buf_cap = 0; return; }
+    }
+    for (int i = 0; i <= buf_len; i++) t->buf[i] = buf[i];
     t->buf_len=buf_len; t->caret=caret; t->scroll=scroll; t->dirty=dirty;
     t->has_file=has_file; t->sel_anchor=sel_anchor; t->find_match=find_match;
-    i=0; while(filename[i] && i<127){ t->filename[i]=filename[i]; i++; } t->filename[i]='\0';
+    int i=0; while(filename[i] && i<127){ t->filename[i]=filename[i]; i++; } t->filename[i]='\0';
 }
 static void tab_load(int idx){
     if(idx<0 || idx>=ntab) return;
     struct ntab *t=&tabs[idx];
-    int i=0; while(t->buf[i] && i<BUF_MAX-1){ buf[i]=t->buf[i]; i++; } buf[i]='\0';
+    if (!buf_ensure(t->buf_len + 1)) return;
+    for (int i = 0; i <= t->buf_len; i++) buf[i] = t->buf ? t->buf[i] : 0;
     buf_len=t->buf_len; caret=t->caret; scroll=t->scroll; dirty=t->dirty;
     has_file=t->has_file; sel_anchor=t->sel_anchor; find_match=t->find_match;
     vcount=0;
     undo_reset();
-    i=0; while(t->filename[i] && i<127){ filename[i]=t->filename[i]; i++; } filename[i]='\0';
+    int i=0; while(t->filename[i] && i<127){ filename[i]=t->filename[i]; i++; } filename[i]='\0';
 }
 static void tab_switch(int idx){
     if(idx<0 || idx>=ntab || idx==curtab) return;
@@ -726,23 +770,34 @@ static void tab_close(void){
 
 static void do_new(void){ reset_doc(); has_file=0; filename[0]='\0'; tab_save(); }
 static void do_open_path(const char *p){
-    /* read file via vfs */
     int fd = vfs_open(p);
     if(fd<0) return;
-    char tmp[BUF_MAX]; int n=0;
-    int r;
-    while((r=vfs_read(fd, tmp+n, BUF_MAX-1-n))>0 && n<BUF_MAX-1) n+=r;
-    vfs_close(fd);
-    tmp[n]='\0';
     reset_doc();
-    int i=0; while(tmp[i]&&i<BUF_MAX-1){ buf[i]=tmp[i]; i++; } buf[i]='\0'; buf_len=i; caret=0; dirty=0;
+    char chunk[4096];
+    int total = 0;
+    int too_big = 0;
+    while (1) {
+        int r = vfs_read(fd, chunk, sizeof(chunk));
+        if (r <= 0) break;
+        if (total + r > DOC_MAX) { r = DOC_MAX - total; too_big = 1; }
+        if (r <= 0) { too_big = 1; break; }
+        if (!buf_ensure(total + r + 1)) { too_big = 1; break; }
+        for (int i = 0; i < r; i++) buf[total + i] = chunk[i];
+        total += r;
+        if (too_big) break;
+    }
+    vfs_close(fd);
+    buf_len = total;
+    if (buf && buf_cap > 0) buf[buf_len] = '\0';
+    caret = 0; dirty = 0;
     undo_reset();
-    set_filename(p); has_file=1;
+    if (too_big) serial_write("notewin: file too large, truncated at limit\n");
+    set_filename(p); has_file = 1;
     tab_save();
     serial_write("wm: notewin opened ");
     serial_write(p);
     serial_write(" ");
-    serial_write_dec((uint64_t)n);
+    serial_write_dec((uint64_t)total);
     serial_write(" bytes\n");
 }
 
@@ -829,7 +884,8 @@ static void do_replace_one(void){
     push_undo(OP_DEL, pos, del, find_len);
     /* replace */
     int delta = repl_len - find_len;
-    if(buf_len + delta >= BUF_MAX) return;
+    if (buf_len + delta > DOC_MAX) return;
+    if (!buf_ensure(buf_len + delta + 1)) return;
     if(delta>0){
         for(int i=buf_len;i>=pos+find_len;i--) buf[i+delta]=buf[i];
     } else if(delta<0){
@@ -844,13 +900,16 @@ static void do_replace_one(void){
 }
 
 static void do_replace_all(void){
-    char oldbuf[BUF_MAX];
     int oldlen = buf_len;
+    char *oldbuf = kmalloc(oldlen + 1);
+    if (!oldbuf) { serial_write("notewin: out of memory\n"); return; }
+    for (int i = 0; i <= oldlen; i++) oldbuf[i] = buf[i];
     for (int i = 0; i <= buf_len; i++) oldbuf[i] = buf[i];
     int pos = 0;
     while ((pos = find_next(pos)) >= 0) {
         int delta = repl_len - find_len;
-        if (buf_len + delta >= BUF_MAX) break;
+        if (buf_len + delta > DOC_MAX) break;
+        if (!buf_ensure(buf_len + delta + 1)) break;
         if (delta > 0) for (int i = buf_len; i >= pos + find_len; i--) buf[i + delta] = buf[i];
         else if (delta < 0) for (int i = pos + find_len; i <= buf_len; i++) buf[i + delta] = buf[i];
         for (int j = 0; j < repl_len; j++) buf[pos + j] = repl_text[j];
@@ -862,6 +921,7 @@ static void do_replace_all(void){
     /* record as one delete (old) + one insert (new) */
     push_undo(OP_DEL, 0, oldbuf, oldlen);
     push_undo(OP_INS, 0, buf, buf_len);
+    kfree(oldbuf);
 }
 
 static void esc_timeout_check(void){
@@ -952,10 +1012,8 @@ static void do_copy(void){
 static void do_cut(void){
     if(!has_sel()){ serial_write("notewin: cut 0\n"); return; }
     int s=sel_start(), e=sel_end(), n=e-s;
-    char tmp[BUF_MAX];
-    for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
-    tmp[n<BUF_MAX?n:BUF_MAX-1]='\0';
-    push_undo(OP_DEL, s, tmp, n);
+    char *tmp = kmalloc(n+1);
+    if (tmp){ for(int i=0;i<n;i++) tmp[i]=buf[s+i]; tmp[n]='\0'; push_undo(OP_DEL, s, tmp, n); kfree(tmp); }
     do_copy();
     int nn=delete_selection_raw();
     serial_write("notewin: cut ");
@@ -966,19 +1024,20 @@ static void do_paste(void){
     if(wc_clip_len<=0){ serial_write("notewin: pasted 0\n"); return; }
     if(has_sel()){
         int s=sel_start(), e=sel_end(), nn=e-s;
-        char tmp[BUF_MAX];
-        for(int i=0;i<nn && i<BUF_MAX-1;i++) tmp[i]=buf[s+i];
-        tmp[nn<BUF_MAX?nn:BUF_MAX-1]='\0';
-        push_undo(OP_DEL, s, tmp, nn);
+        char *tmp = kmalloc(nn+1);
+        if (tmp){ for(int i=0;i<nn;i++) tmp[i]=buf[s+i]; tmp[nn]='\0'; push_undo(OP_DEL, s, tmp, nn); kfree(tmp); }
         delete_selection_raw();
     }
     int n=wc_clip_len;
-    if(buf_len+n>=BUF_MAX) n=BUF_MAX-1-buf_len;
+    if (!buf_ensure(buf_len + n + 1)) { serial_write("notewin: out of memory\n"); return; }
+    if (buf_len + n > DOC_MAX) n = DOC_MAX - buf_len;
     if(n<=0) return;
-    char tmp[BUF_MAX];
-    for(int i=0;i<n && i<BUF_MAX-1;i++) tmp[i]=wc_clip[i];
+    char *tmp = kmalloc(n+1);
+    if (!tmp) { serial_write("notewin: out of memory\n"); return; }
+    for(int i=0;i<n;i++) tmp[i]=wc_clip[i];
     tmp[n]='\0';
     push_undo(OP_INS, caret, tmp, n);
+    kfree(tmp);
     for(int i=buf_len;i>=caret;i--) buf[i+n]=buf[i];
     for(int i=0;i<n;i++) buf[caret+i]=wc_clip[i];
     buf_len+=n; caret+=n; buf[buf_len]='\0'; dirty=1;
