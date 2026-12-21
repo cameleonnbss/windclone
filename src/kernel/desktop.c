@@ -1835,13 +1835,18 @@ static void draw_trash_content(const struct window *w)
             char line[64]; int li = 0;
             for (int q = 0; name[q] && li < 40; q++) line[li++] = name[q];
             line[li++] = ' ';
-            /* append size */
-            char sz[16]; int si = 0; uint64_t v = de.size;
-            if (v == 0) sz[si++] = '0';
-            else { char t[16]; int tn = 0; while (v) { t[tn++] = '0' + v % 10; v /= 10; } while (tn) sz[si++] = t[--tn]; }
-            sz[si] = '\0';
-            for (int q = 0; sz[q] && li < 60; q++) line[li++] = sz[q];
-            line[li++] = 'o'; line[li] = '\0';
+            if (de.flags & WC_ENTRY_DIR) {
+                const char *d = "Dossier";
+                for (int q = 0; d[q] && li < 60; q++) line[li++] = d[q];
+            } else {
+                char sz[16]; int si = 0; uint64_t v = de.size;
+                if (v == 0) sz[si++] = '0';
+                else { char t[16]; int tn = 0; while (v) { t[tn++] = '0' + v % 10; v /= 10; } while (tn) sz[si++] = t[--tn]; }
+                sz[si] = '\0';
+                for (int q = 0; sz[q] && li < 60; q++) line[li++] = sz[q];
+                line[li++] = 'o';
+            }
+            line[li] = '\0';
             gfx_text_ui(tx, ty + 18 + shown * 18, line, C_INK);
             shown++;
         }

@@ -714,6 +714,12 @@ static void ex_scan(void)
             if (*p == '/') { nested = 1; break; }
         if (nested && ex_filter_len == 0)
             continue;
+        /* Hide Recycle Bin sidecar files (.orig) from the listing. */
+        if (!nested && strcmp(ex_path, tr("recycle_bin")) == 0) {
+            int rl = ex_len(rest);
+            if (rl > 5 && strcmp(rest + rl - 5, ".orig") == 0)
+                continue;
+        }
         if (n >= EX_MAX)
             break;
 
@@ -1696,11 +1702,8 @@ static void ex_restore_all(void)
         ex_scan();
         if (ex_row_count() <= 0) break;
         /* find first item */
-        int idx = -1;
-        for (int i = 0; i < ex_row_count(); i++) {
-            if (!ex_rows[i].dir) { idx = i; break; }
-        }
-        if (idx < 0) break;
+        int idx = 0;
+        if (ex_row_count() <= 0) break;
         char p[128];
         ex_copy(p, (int)sizeof p, ex_rows[idx].full);
         ex_sel = idx;
@@ -1716,26 +1719,47 @@ static int ex_row_count(void)
     return ex_count;
 }
 
+static void ex_remove_tree(const char *path)
+{
+    /* Remove a trashed item and everything under it, plus its .orig sidecar. */
+    char prefix[128]; int pn = 0;
+    for (const char *p = path; *p && pn < 120; p++) prefix[pn++] = *p;
+    prefix[pn++] = '/'; prefix[pn] = '\0';
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            if (strncmp(de.name, prefix, (size_t)pn) != 0)
+                continue;
+            /* skip the item itself */
+            if (strcmp(de.name, path) == 0)
+                continue;
+            if (vfs_remove(de.name) == 0) { changed = 1; break; }
+        }
+    }
+    char side[140];
+    ex_copy(side, (int)sizeof side, path);
+    ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+    vfs_remove(side);
+    vfs_remove(path);
+}
+
 static void ex_empty_trash(void)
 {
-    /* remove all items + sidecars */
     ex_scan();
-    int nempty = 0;
-    for (int i = 0; i < ex_count; i++) if (!ex_rows[i].dir) nempty++;
-    for (int guard = 0; guard < 128; guard++) {
-        int idx = -1;
-        for (int i = 0; i < ex_count; i++) {
-            if (!ex_rows[i].dir) { idx = i; break; }
-        }
-        if (idx < 0) break;
-        char p[128], side[140];
-        ex_copy(p, (int)sizeof p, ex_rows[idx].full);
-        ex_copy(side, (int)sizeof side, p);
-        ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
-        vfs_remove(side);
-        vfs_remove(p);
+    int nempty = ex_count;
+    /* collect top-level trash items first */
+    char items[EX_MAX][128];
+    int nitems = 0;
+    for (int i = 0; i < ex_count && nitems < EX_MAX; i++) {
+        ex_copy(items[nitems], (int)sizeof items[nitems], ex_rows[i].full);
+        nitems++;
     }
+    for (int k = 0; k < nitems; k++)
+        ex_remove_tree(items[k]);
     ex_scan();
+    disk_save();
     ex_status_set(tr("corbeille_videe"));
     serial_write("trash: emptied ");
     serial_write_dec((uint64_t)nempty);
@@ -3731,10 +3755,8 @@ int explorer_typing(void)
 
 static void ex_empty_prompt(void)
 {
-    int cnt = 0;
     ex_scan();
-    for (int i = 0; i < ex_count; i++)
-        if (!ex_rows[i].dir) cnt++;
+    int cnt = ex_count;
     ex_empty_cnt = cnt;
     ex_confirming = 1;
     ex_emptying = 1;
