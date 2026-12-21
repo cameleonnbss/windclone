@@ -13,7 +13,8 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 | `note` | Bloc-notes en ligne de commande | Vraie appli |
 | `notewin` (fenêtre noyau) | Bloc-notes graphique | Vraie appli — sélection (Shift+flèches, Ctrl+A), couper/copier/coller (Ctrl+C/X/V), flèches/Home/End/PageUp/PageDown/Suppr, dialogue Ouvrir/Enregistrer navigable dans les dossiers et volumes ; session complète (4 onglets, contenu, curseur, noms de fichiers, onglet actif) sauvegardée dans `/notewin.session` et restaurée à la fermeture/réouverture et au redémarrage ; corrigé : N dans le dialogue de fermeture ferme réellement la fenêtre |
 | `explorer` (fenêtre noyau) | Explorateur de fichiers | Vraie appli — propriétés, ouverture PNG/JPEG vers Photos, menu contextuel clic droit à 9 entrées (Ouvrir, Copier, Coller, Renommer, Supprimer, Propriétés, Nouveau dossier, Actualiser) ; dernier dossier mémorisé dans `/explorer.ini` et rouvert à la réouverture/au redémarrage (testé QEMU) |
-| `settings` (fenêtre noyau) | Paramètres | Vraie appli — fond, thème, compte renommable, heure (décalage RTC), volume, persistance |
+| `controlwin` (fenêtre noyau) | Panneau de configuration | Vraie appli — fenêtre `Panneau de configuration` (Exécuter : `control` ou `panneau`) avec 8 catégories cliquables (Système, Affichage, Son, Réseau, Date et heure, Comptes, Applications, Mise à jour), informations réelles (version noyau, RAM, thème, résolution, fond, volume, IP, langue, date/heure, compte, nombre de programmes `/bin`, état mise à jour) et une action réelle par page qui passe par `/settings.ini` (thème, fond, volume +10, langue, +1 h, renommage, animations, vérification MAJ) ; clavier 1-8/A/Q ; testé QEMU clic Son + volume 64→74 après redémarrage |
+| `settings` (fenêtre noyau) | Paramètres | Vraie appli — fond, thème, compte renommable, heure (décalage RTC), volume, langue, persistance ; Windows Update : « Rechercher » effectue une vraie vérification (version noyau, paquet `/updates/update.pkg`), enregistre l'heure et le résultat dans `/settings.ini` et les réaffiche après redémarrage (testé QEMU) |
 | `shell` / `cmd.exe` (noyau) | Terminal et interpréteur de commandes | Vraie appli — commandes fichiers, réseau, scripts, processus |
 | `imgview` | Visionneuse d'images | Vraie appli — réécrite : BMP, PNG, JPEG, redimensionnement |
 | `view` | Lecteur de texte | Vraie appli — pagination, couleurs, Ctrl+Q |
@@ -60,9 +61,16 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 - **WordPad** (`WIN_WORDPAD`) : saisie, sélection (Shift+flèches, Ctrl+A),
   copier/couper/coller, curseur visible, retour à la ligne, ouverture et
   enregistrement `.txt` et RTF simple (`{\rtf1...\par...}`).
-- **Horloge** : horloge analogique dessinée dans la zone de notification
-  (aiguilles heure/minute/seconde depuis la RTC), panneau date/jour/heure
-  avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser, 100 Hz).
+- **Horloge / Alarmes** : horloge analogique dessinée dans la zone de
+  notification (aiguilles heure/minute/seconde depuis la RTC), panneau
+  date/jour/heure avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser,
+  100 Hz). Carte Alarmes réelle : heure/minutes réglables (H-/H+/M-/M+),
+  activation/arrêt, heure et état persistés dans `/clock.ini` (VFS + FAT),
+  déclenchement vérifié chaque seconde par le noyau (`clock: alarm HH:MM
+  triggered`, bip + notification) ; testé QEMU le 21/12 : alarme réglée à la
+  minute suivante, attendue, ligne `clock: alarm 00:23 triggered` + `audio:
+  beep queued 880 Hz 300 ms` + `wm: notification pushed Horloge`, WAV audio
+  SB16 effectivement écrit ; clic, disque et redémarrage vérifiés.
 - **Météo** (`WIN_WEATHER`) : deux requêtes HTTPS réelles via la pile TLS du
   noyau. D'abord l'API de géocodage Open-Meteo renvoie le nom de la ville, le
   pays et les coordonnées ; ces coordonnées construisent la requête de
@@ -73,11 +81,18 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   humidité 88 % / 3 jours. État hors ligne clair (pas de réseau, occupé, délai,
   réponse illisible) avec bouton Réessayer. Le fichier `weather.city` choisit
   la ville recherchée et `weather.url` garde le mode test direct.
+- **Magnétophone** (`WIN_RECORDER`) : capture PCM 8 bits mono 8 kHz depuis la
+  SB16, forme d'onde, lecture, enregistrement WAV réel dans
+  `/tmp/enregistrement.wav` (VFS + disque/FAT via `state_save`) ; à la
+  réouverture et après redémarrage, le dernier enregistrement est rechargé et
+  réécoutable (testé QEMU avec SB16).
 - **Gestionnaire des tâches** (`WIN_TASKMGR`) : fenêtre réelle listant les
   processus du noyau (Nom, PID, État, mémoire), barre d'occupation mémoire,
   sélection d'une ligne au clic, boutons Actualiser et Terminer — Terminer tue
   réellement le processus sélectionné (`SIGKILL`, la fenêtre du programme
-  enregistre le code -9). Lancé par la tuile du menu Démarrer.
+  enregistre le code -9). La ligne sélectionnée (PID) est mémorisée dans
+  `/taskmgr.ini` et restaurée à la réouverture/au redémarrage si le processus
+  existe encore (testé QEMU). Lancé par la tuile du menu Démarrer.
 - **Boîte Exécuter**, **paramètres rapides** (volume synchronisé avec
   `/settings.ini`), **Installateur**, **Corbeille**, **À propos** : fenêtres
   réelles avec déplacer, réduire, agrandir, fermer.

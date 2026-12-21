@@ -51,6 +51,8 @@ static int setting_volume = 54; /* 0..100 */
 static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
 static int setting_lang = 0;   /* 0 français, 1 anglais */
+static int setting_upd_h = -1, setting_upd_m = -1, setting_upd_found = 0;
+static void settings_save(void);
 static int  name_editing = 0;
 static char name_buf[32];
 static int  name_len = 0;
@@ -382,12 +384,47 @@ static void page_updates(int x, int y, int w, int h)
     card(x, y + 64, w, 130);
     gfx_round_rect(x + 20, y + 84, 44, 44, 22, gfx_rgb(0xDF, 0xF6, 0xDD));
     gfx_text_ui_bold(x + 30, y + 96, "OK", gfx_rgb(0x10, 0x7C, 0x10));
-    gfx_text_ui_bold(x + 82, y + 86, tr("vous_etes_a_jour"), C_INK_S);
-    gfx_text_ui(x + 82, y + 108, tr("derniere_verification__aujourdhui"), C_MUTED_S);
+    gfx_text_ui_bold(x + 82, y + 86,
+                     setting_upd_found ? (setting_lang ? "Update available" : "Mise à jour disponible")
+                                       : tr("vous_etes_a_jour"), C_INK_S);
+    char last[64];
+    if (setting_upd_h >= 0) {
+        const char *pre = setting_lang ? "Last check: " : "Dernière vérification : ";
+        int n = 0; while (pre[n] && n < 50) { last[n] = pre[n]; n++; }
+        last[n++] = (char)('0' + setting_upd_h / 10);
+        last[n++] = (char)('0' + setting_upd_h % 10);
+        last[n++] = ':';
+        last[n++] = (char)('0' + setting_upd_m / 10);
+        last[n++] = (char)('0' + setting_upd_m % 10);
+        last[n] = '\0';
+    } else {
+        const char *never = setting_lang ? "Last check: never" : "Dernière vérification : jamais";
+        int n = 0; while (never[n] && n < 63) { last[n] = never[n]; n++; }
+        last[n] = '\0';
+    }
+    gfx_text_ui(x + 82, y + 108, last, C_MUTED_S);
     gfx_text_ui(x + 82, y + 130, "WindClone " WC_VERSION, C_MUTED_S);
     gfx_round_rect(x + 82, y + 152, 150, 30, 4, gfx_rgb(0x00, 0x67, 0xC0));
     gfx_text_ui(x + 82 + (150 - gfx_text_ui_width("Rechercher")) / 2,
                 y + 160, "Rechercher", C_WHITE_S);
+}
+
+void settings_check_updates(void)
+{
+    int hh = 0, mm = 0;
+    rtc_now(&hh, &mm, 0);
+    setting_upd_h = hh; setting_upd_m = mm;
+    setting_upd_found = (vfs_exists("/updates/update.pkg") != 0);
+    settings_save();
+    serial_write("settings: update checked ");
+    if (hh < 10) serial_write("0");
+    serial_write_dec((uint64_t)hh);
+    serial_write(":");
+    if (mm < 10) serial_write("0");
+    serial_write_dec((uint64_t)mm);
+    serial_write(setting_upd_found ? " WindClone " : " WindClone ");
+    serial_write(WC_VERSION);
+    serial_write(setting_upd_found ? " update package found\n" : " up to date\n");
 }
 
 static void draw_rail(int x, int y, int w, int h, int mx, int my)
@@ -535,6 +572,12 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_lang);
     settings_append(buf, &p, "\ndecalage=");
     settings_append_int(buf, &p, rtc_get_offset());
+    settings_append(buf, &p, "\nupd_h=");
+    settings_append_int(buf, &p, setting_upd_h);
+    settings_append(buf, &p, "\nupd_m=");
+    settings_append_int(buf, &p, setting_upd_m);
+    settings_append(buf, &p, "\nupd_found=");
+    settings_append_int(buf, &p, setting_upd_found);
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
@@ -669,6 +712,18 @@ void settings_load(void)
                 setting_offset = 0;
                 while (*q >= '0' && *q <= '9') { setting_offset = setting_offset * 10 + (*q - '0'); q++; }
                 if (neg) setting_offset = -setting_offset;
+            } else if (strncmp(q, "upd_h=", 6) == 0) {
+                int neg = 0;
+                q += 6;
+                if (*q == '-') { neg = 1; q++; }
+                setting_upd_h = 0;
+                while (*q >= '0' && *q <= '9') { setting_upd_h = setting_upd_h * 10 + (*q - '0'); q++; }
+                if (neg) setting_upd_h = -setting_upd_h;
+            } else if (strncmp(q, "upd_m=", 6) == 0) {
+                q += 6; setting_upd_m = 0;
+                while (*q >= '0' && *q <= '9') { setting_upd_m = setting_upd_m * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "upd_found=", 10) == 0) {
+                q += 10; setting_upd_found = (*q == '1');
             }
         }
         q++;
@@ -691,6 +746,15 @@ void settings_load(void)
         serial_write_dec((uint64_t)setting_offset);
     }
     serial_write("\n");
+    if (setting_upd_h >= 0) {
+        serial_write("settings: last update check ");
+        if (setting_upd_h < 10) serial_write("0");
+        serial_write_dec((uint64_t)setting_upd_h);
+        serial_write(":");
+        if (setting_upd_m < 10) serial_write("0");
+        serial_write_dec((uint64_t)setting_upd_m);
+        serial_write(setting_upd_found ? " (update found)\n" : " (up to date)\n");
+    }
     serial_write("settings: loaded\n");
 }
 
@@ -814,6 +878,14 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 serial_write("settings: lang set\n");
                 return 1;
             }
+        }
+    }
+
+    if (page == 5) {
+        int bx = cx + 82, by = y + 24 + 152;
+        if (mx >= bx && mx < bx + 150 && my >= by && my < by + 30) {
+            settings_check_updates();
+            return 1;
         }
     }
 
@@ -952,3 +1024,56 @@ int settings_volume(void)
 {
     return setting_volume;
 }
+
+void settings_toggle_theme(void)
+{
+    setting_theme = setting_theme ? 0 : 1;
+    desktop_set_theme(setting_theme);
+    settings_save();
+    serial_write("settings: theme ");
+    serial_write(setting_theme ? "dark\n" : "light\n");
+}
+void settings_toggle_anim(void)
+{
+    setting_anim = ui_anim ? 0 : 1;
+    desktop_set_anim(!ui_anim);
+    settings_save();
+    serial_write("settings: animations ");
+    serial_write(setting_anim ? "on\n" : "off\n");
+}
+void settings_cycle_wall(void)
+{
+    setting_wall = (setting_wall % 3) + 1;
+    desktop_wall_set(setting_wall);
+    settings_save();
+    serial_write("settings: wallpaper ");
+    serial_write_dec((uint64_t)setting_wall);
+    serial_write("\n");
+}
+void settings_toggle_lang(void)
+{
+    setting_lang = setting_lang ? 0 : 1;
+    i18n_set_lang(setting_lang);
+    settings_save();
+    serial_write("settings: lang ");
+    serial_write(setting_lang ? "en\n" : "fr\n");
+}
+void settings_adjust_time(int minutes)
+{
+    rtc_adjust_time(minutes);
+    setting_offset = rtc_get_offset();
+    settings_save();
+    serial_write("settings: time adjusted\n");
+}
+void settings_cycle_name(void)
+{
+    const char *cur = settings_account_name();
+    if (cur[0] == 'u' && cur[1] == 's' && cur[2] == 'e' && cur[3] == 'r' && cur[4] == '\0')
+        settings_set_name("userPC");
+    else
+        settings_set_name("user");
+}
+int settings_lang(void) { return setting_lang; }
+int settings_anim(void) { return setting_anim; }
+int settings_upd_hour(void) { return setting_upd_h; }
+int settings_upd_minute(void) { return setting_upd_m; }

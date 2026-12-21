@@ -28,5 +28,16 @@ const char *settings_account_name(void);
 void settings_set_volume(int v);
 void settings_set_name(const char *name);
 int  settings_volume(void);
+void settings_toggle_theme(void);
+void settings_toggle_anim(void);
+void settings_cycle_wall(void);
+void settings_toggle_lang(void);
+void settings_adjust_time(int minutes);
+void settings_cycle_name(void);
+void settings_check_updates(void);
+int  settings_lang(void);
+int  settings_anim(void);
+int  settings_upd_hour(void);
+int  settings_upd_minute(void);
 
 #endif
