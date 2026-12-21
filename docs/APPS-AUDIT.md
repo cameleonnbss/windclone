@@ -132,10 +132,19 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   texte des flux non compressés et `FlateDecode` (en-tête zlib retiré puis
   `inflate.h`), découpage en pages et lignes depuis les opérateurs texte,
   affichage de la page courante avec navigation Précédent/Suivant, N/P/Espace
-  et clavier N/P. Testé sur l'ISO avec `/docs/demo.pdf` (2 pages, 7 lignes,
-  page 2 compressée FlateDecode lue et affichée), boutons et clavier vérifiés.
-  Un PDF sans texte extractible affiche un message clair au lieu d'inventer une
-  page.
+  et clavier N/P ; **zoom** 75/100/125/150/200 % (boutons `-`/`+` ou touches
+  `+`/`-`, page rendue dans une surface RAM puis mise à l'échelle réelle),
+  **rotation** 90° par pas (bouton « Pivoter » ou `R`, rotation réelle des
+  pixels de la page : 90/180/270/0), **recherche de texte** (`/`, `F` ou bouton
+  « Rechercher », saisie insensible à la casse, Entrée cherche depuis la page
+  courante avec bouclage, saut vers la page du résultat et surlignage jaune de
+  la ligne : `pdf: search "Page 2" found page 2 line 5` + `pdf: page 2/2`,
+  message propre sans résultat, Échap annule la saisie). Testé sur l'ISO avec
+  `/docs/demo.pdf` (2 pages, 7 lignes, page 2 compressée FlateDecode lue et
+  affichée) : zoom 125→150→125, rotations 90/180/270/0, recherche « Page 2 »
+  saute en page 2 ligne 5, recherche « zzzz » sans résultat, boutons et
+  clavier vérifiés. Un PDF sans texte extractible affiche un message clair au
+  lieu d'inventer une page.
 
 ## 3. Corrections de cette version (0.1.189)
 
