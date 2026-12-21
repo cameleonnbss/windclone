@@ -2604,6 +2604,8 @@ static void cmd_del(int argc, const char *const *argv)
         serial_write(" - ");
         serial_write_dec((uint64_t)files);
         serial_write(" entries left in the file layer\n");
+        disk_save();
+        shell_set_errorlevel(0);
         return;
     }
 
@@ -2643,6 +2645,8 @@ static void cmd_ren(int argc, const char *const *argv)
         serial_write(" -> ");
         serial_write(b);
         serial_write("\n");
+        disk_save();
+        shell_set_errorlevel(0);
         return;
     }
 
@@ -2714,6 +2718,8 @@ static void cmd_move(int argc, const char *const *argv)
         serial_write(" -> ");
         serial_write(to);
         serial_write(replaced ? " (replaced existing)\n" : "\n");
+        disk_save();
+        shell_set_errorlevel(0);
         return;
     }
 
@@ -4035,6 +4041,7 @@ static void cmd_md(int argc, const char *const *argv)
         serial_write("shell: md ");
         serial_write(path);
         serial_write("\n");
+        disk_save();
         shell_set_errorlevel(0);
     } else {
         put_line(r == WC_EEXIST ? tr("ce_dossier_existe_deja") :
@@ -4287,6 +4294,7 @@ cmd_copy(int argc, const char *const *argv)
     int64_t r = shell_copy_file(from, to);
     if (r == 0) {
         put_line(tr("k_1_fichiers_copies"));
+        disk_save();
         shell_set_errorlevel(0);
     } else {
         put_line(r == WC_EPERM ? tr("acces_refuse_fichier_systeme") :
