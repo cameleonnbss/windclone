@@ -3366,6 +3366,7 @@ void desktop_key(int ev)
             }
             sw_open = 1;
             sw_sel = 1;          /* the one behind the front, as Windows does */
+            klog("wm: alttab");
         } else {
             sw_sel = (sw_sel + 1) % sw_n;
         }
@@ -3388,6 +3389,7 @@ void desktop_key(int ev)
             }
             sw_open = 1;
             sw_sel = sw_n - 1;
+            klog("wm: alttab");
         } else {
             sw_sel = (sw_sel - 1 + sw_n) % sw_n;
         }
