@@ -1407,6 +1407,31 @@ static int icon_removed[5];
 static struct { char name[64]; int is_dir; } desktop_files[DESKTOP_FILE_MAX];
 static int desktop_file_count = 0;
 
+static int desktop_file_icon(const char *name, int is_dir)
+{
+    if (is_dir) return WC_ICON_FOLDER;
+    /* extension */
+    const char *dot = NULL;
+    for (const char *p = name; *p; p++) if (*p == '.') dot = p;
+    if (!dot) return WC_ICON_FILE_GENERIC;
+    const char *e = dot + 1;
+    /* text/code */
+    if (!strcmp(e, "txt") || !strcmp(e, "md") || !strcmp(e, "bat") || !strcmp(e, "c") || !strcmp(e, "h")) return WC_ICON_FILE_TEXT;
+    /* image */
+    if (!strcmp(e, "bmp") || !strcmp(e, "png") || !strcmp(e, "jpg") || !strcmp(e, "jpeg") || !strcmp(e, "gif")) return WC_ICON_FILE_IMAGE;
+    /* audio */
+    if (!strcmp(e, "wav") || !strcmp(e, "mp3")) return WC_ICON_FILE_AUDIO;
+    /* video */
+    if (!strcmp(e, "avi") || !strcmp(e, "mp4") || !strcmp(e, "mkv")) return WC_ICON_FILE_VIDEO;
+    /* document */
+    if (!strcmp(e, "pdf") || !strcmp(e, "rtf") || !strcmp(e, "doc")) return WC_ICON_FILE_DOC;
+    /* zip */
+    if (!strcmp(e, "zip") || !strcmp(e, "tar") || !strcmp(e, "gz")) return WC_ICON_FILE_ZIP;
+    /* exe */
+    if (!strcmp(e, "exe")) return WC_ICON_FILE_EXE;
+    return WC_ICON_FILE_GENERIC;
+}
+
 static void desktop_scan_bureau(void)
 {
     desktop_file_count = 0;
@@ -7442,7 +7467,9 @@ void desktop_tick(void)
 void desktop_frame(void)
 {
     static int scanned = 0;
+    static int scan_counter = 0;
     if (!scanned) { desktop_scan_bureau(); scanned = 1; }
+    if (++scan_counter >= 60) { desktop_scan_bureau(); scan_counter = 0; }
     if (!gfx_ready())
         return;
 
@@ -7907,7 +7934,11 @@ void desktop_frame(void)
     for (int i = 0; i < desktop_file_count; i++) {
         int fx = 108 + (i / 4) * 80;
         int fy = 28 + (i % 4) * 80;
-        draw_icon(fx, desktop_files[i].name, WIN_EXPLORER, fy, 0);
+        int ic = desktop_file_icon(desktop_files[i].name, desktop_files[i].is_dir);
+        icon_draw(ic, fx + 4, fy, 44);
+        int tx = fx + ICON_W / 2 - gfx_text_ui_width(desktop_files[i].name) / 2;
+        gfx_text_ui(tx + 1, fy + 51, desktop_files[i].name, gfx_rgb(0x00, 0x00, 0x00));
+        gfx_text_ui(tx, fy + 50, desktop_files[i].name, C_WHITE);
     }
 
     /* The snap ghost goes under the dragged window, so it reads as a place the
