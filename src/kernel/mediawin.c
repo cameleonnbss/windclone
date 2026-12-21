@@ -17,6 +17,7 @@
 #include "string.h"
 #include "vfs.h"
 #include "audio.h"
+#include "helix_mp3/pub/mp3dec.h"
 #include "desktop.h"
 #include "timer.h"
 
@@ -279,6 +280,86 @@ static void select_item(int i)
     log_meta(&items[sel]);
 }
 
+static unsigned char mp3_raw[256 * 1024];
+
+/* Decode an MP3 file (via the embedded fixed-point Helix decoder) into
+ * pcm_buf as 8-bit mono PCM, like the WAV path. Returns 1 on success. */
+static int load_mp3(int idx)
+{
+    if (idx < 0 || idx >= count) return 0;
+    struct m_item *it = &items[idx];
+    if (!ends_ci(it->name, ".mp3")) return 0;
+    if (!audio_present()) {
+        serial_write("media: no SB16 present\n");
+        mcopy(status, (int)sizeof status, tr("media_no_sound"));
+        return 0;
+    }
+    if (pcm_item == idx && pcm_len > 0) return 1;
+    int64_t fd = vfs_open(it->path);
+    if (fd < 0) return 0;
+    int64_t got = vfs_pread((int)fd, mp3_raw, sizeof mp3_raw, 0);
+    vfs_close((int)fd);
+    if (got <= 0) return 0;
+    HMP3Decoder dec = MP3InitDecoder();
+    if (!dec) return 0;
+    const unsigned char *ptr = mp3_raw;
+    size_t bytesLeft = (size_t)got;
+    pcm_len = 0;
+    pcm_rate = 0;
+    unsigned chans = 0;
+    int first = 1;
+    static short outbuf[2304];
+    while (bytesLeft > 0 && pcm_len < sizeof pcm_buf) {
+        int off = MP3FindSyncWord(ptr, (int)bytesLeft);
+        if (off < 0) break;
+        ptr += off;
+        bytesLeft -= (size_t)off;
+        if (bytesLeft == 0) break;
+        int samples = MP3Decode(dec, &ptr, &bytesLeft, outbuf, 0);
+        if (samples <= 0) {
+            ptr++;
+            if (bytesLeft > 0) bytesLeft--;
+            continue;
+        }
+        MP3FrameInfo info;
+        MP3GetLastFrameInfo(dec, &info);
+        if (first) {
+            pcm_rate = (unsigned)info.samprate;
+            chans = (unsigned)info.nChans;
+            if (chans == 0) chans = 1;
+            first = 0;
+        }
+        unsigned frames = (unsigned)samples / chans;
+        for (unsigned f = 0; f < frames && pcm_len < sizeof pcm_buf; f++) {
+            int32_t acc = 0;
+            for (unsigned c = 0; c < chans; c++) acc += outbuf[f * chans + c];
+            int32_t s = acc / (int32_t)chans;
+            int v = (s >> 8) + 128;
+            if (v < 0) v = 0;
+            if (v > 255) v = 255;
+            pcm_buf[pcm_len++] = (uint8_t)v;
+        }
+    }
+    MP3FreeDecoder(dec);
+    if (pcm_len == 0 || pcm_rate == 0) {
+        serial_write("media: mp3 decode failed ");
+        serial_write(it->path);
+        serial_write("\n");
+        status[0] = '\0';
+        mcopy(status, (int)sizeof status, tr("media_not_playable"));
+        return 0;
+    }
+    pcm_item = idx;
+    serial_write("media: mp3 decoded ");
+    serial_write(it->path);
+    serial_write(" ");
+    serial_write_dec(pcm_len);
+    serial_write(" samples @ ");
+    serial_write_dec(pcm_rate);
+    serial_write(" Hz\n");
+    return 1;
+}
+
 /* Decode the WAV into pcm_buf (capped at 64 KiB / 4 s so a big file cannot
  * freeze the desktop). Keeps the decoded samples so the progress bar can seek
  * really by queueing the PCM from the clicked sample onward. */
@@ -286,6 +367,7 @@ static int load_pcm(int idx)
 {
     if (idx < 0 || idx >= count) return 0;
     struct m_item *it = &items[idx];
+    if (ends_ci(it->name, ".mp3")) return load_mp3(idx);
     if (it->kind != 0 || !it->pcm_format || !it->rate || !it->channels || !it->bits) {
         serial_write("media: not a playable wav ");
         serial_write(it->path);
