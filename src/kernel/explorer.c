@@ -2419,7 +2419,7 @@ void explorer_draw(int x, int y, int w, int h)
 
     /* View selector button. */
     int view_x = cx0 + cw - 260;
-    const char *view_labels[3] = { "D", "G", "L" };
+    const char *view_labels[3] = { "P", "M", "G" };
     gfx_round_rect(view_x, ay, 28, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
     gfx_round_rect(view_x, ay, 28, 30, 4, C_BORDER_CHROME);
     gfx_round_rect(view_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
@@ -2506,7 +2506,8 @@ void explorer_draw(int x, int y, int w, int h)
                           ex_ends_with(ex_rows[i].full, ".md") ||
                           ex_ends_with(ex_rows[i].full, ".bat")
                            ? WC_ICON_FILE_TEXT : WC_ICON_FILE_DOC;
-        gfx_blit_argb(wc_icon_pixels(ic, 16), 16, cx0 + 20, ry + 5);
+        int isz = ex_view == 0 ? 12 : ex_view == 2 ? 24 : 16;
+        gfx_blit_argb(wc_icon_pixels(ic, isz), isz, cx0 + 20, ry + (EX_ROW_H - isz) / 2);
         /* A name longer than the column is cut with three dots instead of
          * running into the Type column: overlapping text is unreadable at
          * every resolution, and renaming a file is not the fix for it. */
@@ -2737,11 +2738,11 @@ void explorer_draw(int x, int y, int w, int h)
         int myr = ex_ctx_y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 12 + 8;
+        int menu_h = item_h * 13 + 8;
         gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
         gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
         gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-        const char *items[12] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser" };
+        const char *items[13] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser", "Affichage" };
         for (int i = 0; i < 12; i++) {
             int iy = y + myr + 4 + i * item_h;
             gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_BLACK_CHROME);
@@ -2842,7 +2843,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         int myr = my - y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 12 + 8;
+        int menu_h = item_h * 13 + 8;
         if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
             myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
             ex_ctx = 0;
@@ -2850,7 +2851,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
         int item = (myr - ex_ctx_y - 4) / item_h;
         if (item < 0) item = 0;
-        if (item > 10) item = 10;
+        if (item > 12) item = 12;
         ex_sel = ex_ctx_idx;
         if (item == 0) {
             ex_enter(ex_ctx_idx);
@@ -2885,10 +2886,13 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         } else if (item == 10) {
             desktop_taskbar_pin(desktop_program_winid("explorer"), 1);
             klog("wm: taskbar pinned");
-        } else {
+        } else if (item == 11) {
             ex_scan();
             ex_status_set(tr("actualise"));
             klog("wm: explorer context refresh");
+        } else {
+            ex_view = (ex_view + 1) % 3;
+            klog("wm: explorer icon size %d", ex_view);
         }
         ex_ctx = 0;
         return 1;
@@ -3114,7 +3118,8 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     ex_status_set(tr("ready"));
                     klog("wm: explorer drive %c: %s %s %u bytes, %u free",
                          v.letter, v.label, v.fstype,
-                         (unsigned)v.total_bytes, (unsigned)v.free_bytes);
+                                                   (unsigned)v.total_bytes, (unsigned)v.free_bytes);
+                    if (v.kind != 0) serial_write("wm: removable disk\n");
                     ex_scan();
                     serial_write("wm: explorer rows ");
                     serial_write_dec((uint64_t)ex_count);
