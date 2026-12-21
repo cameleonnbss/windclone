@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.310)
+# Audit des applications WindClone (0.1.317)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -271,7 +271,7 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   (rectangle/ligne/cercle, pot, annuler, PNG), recherche Explorateur
   insensible à la casse avec compteur de résultats (`LOGO` 2 résultats,
   `LOGOZZ` 0 résultat). Dernier passage complet sur `windclone.iso`
-  v0.1.310 : OK, 7 captures `/tmp/wc-app3-*.png`.
+  v0.1.317 : OK, 7 captures `/tmp/wc-app3-*.png`.
 - `tools/apps4-test.py` (QEMU, sans réseau) : Magnétophone (capture SB16,
   WAV, lecture), Visionneuse PDF (pages=2, FlateDecode, navigation N/P),
   Lecteur multimédia (playlist ajout/boucle/lecture/retrait), onglets et
