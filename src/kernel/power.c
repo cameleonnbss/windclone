@@ -139,6 +139,7 @@ static int acpi_init(void)
 void power_shutdown(void)
 {
     serial_write("power: shutdown requested\n");
+    serial_write("power: syncing open files\n");
     disk_sync_all();
     serial_write("power: shutdown screen shown\n");
 
@@ -164,6 +165,7 @@ void power_shutdown(void)
 void power_reboot(void)
 {
     serial_write("power: reboot requested\n");
+    serial_write("power: syncing open files\n");
     disk_sync_all();
     serial_write("power: reboot screen shown\n");
 
