@@ -285,6 +285,90 @@ static void write_reg(void)
     serial_write(r == 0 ? " bytes applied\n" : " failed\n");
     log_at("key", sel_key, keys[sel_key].nval > 0 ? sel_val : -1);
 }
+
+static void export_subtree(int ki, char *buf, int *n, int cap)
+{
+    char p[256]; key_path(ki, p, sizeof p);
+    if (*n < cap - 1) buf[(*n)++] = '[';
+    for (int k = 0; p[k] && *n < cap - 1; k++) buf[(*n)++] = p[k];
+    if (*n < cap - 1) buf[(*n)++] = ']';
+    if (*n < cap - 1) buf[(*n)++] = '\n';
+    for (int v = 0; v < keys[ki].nval; v++) {
+        if (*n < cap - 1) buf[(*n)++] = '"';
+        for (int k = 0; keys[ki].vals[v].key[k] && *n < cap - 1; k++) buf[(*n)++] = keys[ki].vals[v].key[k];
+        if (*n < cap - 1) buf[(*n)++] = '"';
+        if (*n < cap - 1) buf[(*n)++] = '=';
+        if (*n < cap - 1) buf[(*n)++] = '"';
+        for (int k = 0; keys[ki].vals[v].val[k] && *n < cap - 1; k++) buf[(*n)++] = keys[ki].vals[v].val[k];
+        if (*n < cap - 1) buf[(*n)++] = '"';
+        if (*n < cap - 1) buf[(*n)++] = '\n';
+    }
+    if (*n < cap - 1) buf[(*n)++] = '\n';
+    for (int i = 1; i < nkeys; i++)
+        if (keys[i].parent == ki) export_subtree(i, buf, n, cap);
+}
+
+static void regedit_export(void)
+{
+    if (sel_key <= 0) { serial_write("regedit: select a key first\n"); return; }
+    char buf[4096]; int n = 0;
+    const char *h = "Windows Registry Editor Version 5.00\n\n";
+    for (int i = 0; h[i] && n < 4090; i++) buf[n++] = h[i];
+    export_subtree(sel_key, buf, &n, 4090);
+    buf[n] = '\0';
+    int r = state_save("/tmp/regedit.reg", buf, n);
+    serial_write("regedit: exported ");
+    serial_write_dec((uint64_t)n);
+    serial_write(r == 0 ? " bytes\n" : " failed\n");
+}
+
+static void regedit_import(void)
+{
+    char buf[4096]; int len = state_load("/tmp/regedit.reg", buf, sizeof buf);
+    if (len < 0) { serial_write("regedit: import file not found\n"); return; }
+    buf[len] = '\0';
+    int i = 0;
+    int cur = -1;
+    while (buf[i]) {
+        while (buf[i] == '\n' || buf[i] == '\r') i++;
+        if (!buf[i]) break;
+        if (buf[i] == '[') {
+            i++;
+            char path[128]; int pi = 0;
+            while (buf[i] && buf[i] != ']' && pi < 127) path[pi++] = buf[i++];
+            path[pi] = '\0';
+            if (buf[i] == ']') i++;
+            cur = ensure_path(path);
+            while (buf[i] && buf[i] != '\n') i++;
+        } else if (buf[i] == ';' || buf[i] == '#') {
+            while (buf[i] && buf[i] != '\n') i++;
+        } else {
+            char key[32]; int ki = 0;
+            while (buf[i] && buf[i] != '=' && buf[i] != '\n' && ki < 31) {
+                if (buf[i] != '"') key[ki++] = buf[i];
+                i++;
+            }
+            key[ki] = '\0';
+            if (buf[i] == '=') i++;
+            char val[64]; int vi = 0;
+            if (buf[i] == '"') i++;
+            while (buf[i] && buf[i] != '"' && buf[i] != '\n' && vi < 63) val[vi++] = buf[i++];
+            val[vi] = '\0';
+            if (cur >= 0 && key[0]) {
+                int vidx = find_val(cur, key);
+                if (vidx < 0 && keys[cur].nval < RG_MAXVAL) {
+                    vidx = keys[cur].nval++;
+                    cpyn(keys[cur].vals[vidx].key, 32, key);
+                }
+                if (vidx >= 0) cpyn(keys[cur].vals[vidx].val, 64, val);
+            }
+            while (buf[i] && buf[i] != '\n') i++;
+        }
+    }
+    write_reg();
+    serial_write("regedit: imported\n");
+}
+
 static int sel_pos(void)
 {
     for (int i = 0; i < nvis; i++) if (vis[i] == sel_key) return i;
@@ -669,6 +753,8 @@ void regedit_key(int ch)
     if (ch == 'c' || ch == 'C') { add_key(); return; }
     if (ch == 'x' || ch == 'X') { del_key(); return; }
     if (ch == '/' || ch == 'g' || ch == 'G') { begin_path(); return; }
+    if (ch == 'o' || ch == 'O') { regedit_export(); return; }
+    if (ch == 'i' || ch == 'I') { regedit_import(); return; }
 }
 void regedit_click(int mx, int my, int x, int y, int w, int h)
 {
