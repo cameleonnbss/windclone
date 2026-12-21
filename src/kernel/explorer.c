@@ -3818,6 +3818,13 @@ int explorer_key(int ch)
         }
         return 1;
     }
+    if (ch == 1 && !ex_addr_edit && !ex_search_edit && !ex_dlg && !ex_props) { /* Ctrl+A select all */
+        for (int i = 0; i < EX_MAX; i++) ex_selected[i] = (i < ex_count) ? 1 : 0;
+        if (ex_count > 0) { ex_sel = 0; ex_sel_anchor = 0; }
+        else { ex_sel = -1; ex_sel_anchor = -1; }
+        klog("wm: explorer select all");
+        return 1;
+    }
     if (ex_props) {
         if (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r') {
             ex_props = 0;
