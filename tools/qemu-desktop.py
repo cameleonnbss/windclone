@@ -947,6 +947,27 @@ def task_button_x(slot, count):
     return x + (TB_BTN + TB_GAP) * (slot + 2) + TB_BTN // 2
 
 
+def wait_login_or_desktop(mark, timeout=15.0):
+    """After OOBE, tell whether the guest shows the sign-in screen or the
+    desktop. A sign-in flow writes `wm: login ready` while it draws its first
+    frame; an OOBE that opens the desktop directly paints a frame without that
+    line. A frame that stays alone for a full second means desktop."""
+    deadline = time.time() + timeout
+    frame_at = None
+    while time.time() < deadline:
+        text = read_log()[mark:]
+        if "wm: login ready" in text:
+            return "login"
+        if "wm: frame painted" in text or "gfx: flip " in text:
+            if frame_at is None:
+                frame_at = time.time()
+            elif time.time() - frame_at >= 1.0:
+                return "desktop"
+        time.sleep(0.1)
+    raise SystemExit("startup: neither wm: login ready nor a desktop frame after OOBE (%s)"
+                     % LOG)
+
+
 def wait_serial(pattern, timeout=25.0):
     """Poll the serial file until `pattern` matches. A click that opens the
     menu makes the kernel enumerate /bin before it repaints, and the row a
@@ -9121,26 +9142,36 @@ def main():
         mon.qmp = Qmp(QMP)
         # First boot on a fresh ISO shows OOBE (default name "user"):
         # press Enter once, as a user does, before the sign-in screen.
+        oobe_mark = len(read_log())
+        oobe_done = False
         if ("wm: oobe activated" in read_log()
                 and "wm: oobe complete" not in read_log()):
             mon.key("ret")
             wait_serial(r"wm: oobe complete")
+            oobe_done = True
         # Sign-in is a real screen, not a screenshot: every scenario except
         # the login test opens the password-less session the way a user does.
+        # After OOBE, accept both the sign-in screen and the desktop opening
+        # directly (the newer OOBE flow): in the second case there is no
+        # session to open and the scenario starts on the desktop.
         if sc != "login":
-            wait_serial(r"wm: login ready")
-            # The suite types US positions, so it picks QWERTY first, exactly
-            # as a user would. The login scenario exercises AZERTY itself.
-            lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
-            mon.click(lx + 455, ly + 175)
-            wait_serial(r"wm: login layout qwerty")
-            frame_mark = len(read_log())
-            mon.key("ret")
-            wait_serial(r"wm: login session")
-            # The sign-in overlay paints through its own path and does not emit
-            # the compositor's flip row. Wait for the first *desktop* frame, or
-            # a scenario that measures damage starts before any flip exists.
-            wait_serial_after(frame_mark, r"gfx: flip ")
+            login_screen = not oobe_done or wait_login_or_desktop(oobe_mark) == "login"
+            if login_screen:
+                wait_serial(r"wm: login ready")
+                # The suite types US positions, so it picks QWERTY first,
+                # exactly as a user would. The login scenario exercises AZERTY
+                # itself.
+                lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+                mon.click(lx + 455, ly + 175)
+                wait_serial(r"wm: login layout qwerty")
+                frame_mark = len(read_log())
+                mon.key("ret")
+                wait_serial(r"wm: login session")
+                # The sign-in overlay paints through its own path and does not
+                # emit the compositor's flip row. Wait for the first *desktop*
+                # frame, or a scenario that measures damage starts before any
+                # flip exists.
+                wait_serial_after(frame_mark, r"gfx: flip ")
         if sc == "shot":
             tw = min(TERM_W, W - 40)
             tx = W - tw - 48
