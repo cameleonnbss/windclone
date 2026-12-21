@@ -6,6 +6,7 @@
 #include "timer.h"
 #include "desktop.h"
 #include "settings.h"
+#include "state.h"
 #include "audio.h"
 #include "net.h"
 #include "gfx.h"
@@ -25,6 +26,9 @@ static int page = 0;
 static int uac_pending_page = -1;
 static int uac_pending_exec = 0;
 static int net_edit_field = -1; /* 0 ip, 1 mask, 2 gw, 3 dns */
+static int cp_upd_pending = 0;
+static char cp_upd_latest[32];
+static int cp_upd_done = 0;
 static char net_buf[20];
 static int net_len = 0;
 static char net_err[48];
@@ -157,7 +161,7 @@ static void cp_action(void)
     else if (page == 4) settings_adjust_time(3600);
     else if (page == 5) { settings_cycle_name(); s_line("control: account", settings_account_name()); }
     else if (page == 6) serial_write("control: default apps shown\n");
-    else if (page == 7) settings_check_updates();
+    else if (page == 7) { cp_upd_pending = 1; cp_upd_done = 0; cp_upd_latest[0] = '\0'; net_start_fetch("https://api.github.com/repos/cameleonnbss/windclone/releases/latest", "tmp/update.json"); serial_write("control: update check\n"); }
 }
 
 void controlwin_open(void)
@@ -303,6 +307,39 @@ static void put_line(int x, int y, const char *label, const char *val, uint32_t 
 
 void controlwin_draw(int x, int y, int w, int h)
 {
+    if (cp_upd_pending && !net_fetch_busy() && !cp_upd_done) {
+        /* fetch finished; read result */
+        char buf[2048];
+        int len = state_load("tmp/update.json", buf, sizeof buf);
+        if (len > 0) {
+            buf[len] = '\0';
+            /* parse tag_name */
+            /* find tag_name manually */
+            char *p = buf;
+            char *found = 0;
+            while (*p) {
+                if (p[0] == '"' && p[1] == 't' && p[2] == 'a' && p[3] == 'g' &&
+                    p[4] == '_' && p[5] == 'n' && p[6] == 'a' && p[7] == 'm' &&
+                    p[8] == 'e' && p[9] == '"') { found = p; break; }
+                p++;
+            }
+            if (found) {
+                p = found;
+                while (*p && *p != ':') p++;
+                if (*p == ':') {
+                    p++;
+                    while (*p == ' ' || *p == '"') p++;
+                    int i = 0;
+                    while (*p && *p != '"' && *p != ',' && *p != '}' && i < 31) cp_upd_latest[i++] = *p++;
+                    cp_upd_latest[i] = '\0';
+                }
+            }
+            if (cp_upd_latest[0]) cp_upd_done = 1;
+            else cp_upd_pending = 0;
+        } else {
+            cp_upd_pending = 0; /* network failed */
+        }
+    }
     if (!active) return;
     gfx_fill(x, y, w, h, gfx_rgb(0xF6, 0xF7, 0xF9));
     gfx_fill(x, y, CP_SIDE, h, gfx_rgb(0xEE, 0xF1, 0xF5));
@@ -493,8 +530,20 @@ void controlwin_draw(int x, int y, int w, int h)
         gfx_text_ui(cx, ly + 14 * 18, "Options par defaut : voir /assoc.ini", gfx_rgb(0x66, 0x66, 0x66));
     } else {
         put_line(cx, ly, "Version installee", WC_VERSION, gfx_rgb(0x1A, 0x1A, 0x1A));
-        put_line(cx, ly + 28, "Derniere version", "inconnue (pas de client HTTPS)", gfx_rgb(0x66, 0x66, 0x66));
-        put_line(cx, ly + 56, "Etat", "Reseau non disponible", gfx_rgb(0x99, 0x66, 0x00));
+        if (cp_upd_pending && net_fetch_busy()) {
+            put_line(cx, ly + 28, "Derniere version", "chargement...", gfx_rgb(0x66, 0x66, 0x66));
+            put_line(cx, ly + 56, "Etat", "Requete en cours", gfx_rgb(0x99, 0x66, 0x00));
+        } else if (cp_upd_done) {
+            put_line(cx, ly + 28, "Derniere version", cp_upd_latest, gfx_rgb(0x1A, 0x1A, 0x1A));
+            int same = (strcmp(cp_upd_latest, WC_VERSION) == 0);
+            put_line(cx, ly + 56, "Etat", same ? "A jour" : "Nouvelle version disponible", same ? gfx_rgb(0x10, 0x7C, 0x10) : gfx_rgb(0xC0, 0x00, 0x00));
+        } else if (cp_upd_pending) {
+            put_line(cx, ly + 28, "Derniere version", "echec reseau", gfx_rgb(0xC0, 0x00, 0x00));
+            put_line(cx, ly + 56, "Etat", "Reseau non disponible", gfx_rgb(0xC0, 0x00, 0x00));
+        } else {
+            put_line(cx, ly + 28, "Derniere version", "non verifiee", gfx_rgb(0x66, 0x66, 0x66));
+            put_line(cx, ly + 56, "Etat", "Cliquez pour verifier", gfx_rgb(0x66, 0x66, 0x66));
+        }
         put_line(cx, ly + 84, "Lien", "github.com/cameleonnbss/windclone", gfx_rgb(0x00, 0x67, 0xC0));
     }
     gfx_round_rect(cx, y + 342, 240, 36, 5, gfx_rgb(0x00, 0x67, 0xC0));
