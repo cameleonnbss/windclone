@@ -1491,7 +1491,8 @@ static void desktop_scan_bureau(void)
         }
     }
 }
-static int desktop_sort_mode = 0; /* 0 manual,1 name,2 type,3 date */
+static int desktop_sort_mode = 0;
+int desktop_icon_size = 1; /* 0 small,1 medium,2 large */ /* 0 manual,1 name,2 type,3 date */
 static int sel_icon = -1;
 static int sel_desktop_file = -1;
 static char desk_clip_path[128];
@@ -3053,7 +3054,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 6;
     if (ctx_kind == CTX_DESKTOP)
-        return 9;
+        return 10;
     if (ctx_kind == CTX_TASKBAR)
         return 5;
     return 5;
@@ -3106,6 +3107,7 @@ static const char *ctx_label(int row)
     case 5:  return "Panneau de configuration";
     case 6:  return "Editeur de registre";
     case 7:  return "Nouveau document texte";
+    case 9:  return "Coller";
     default: return "";
     }
 }
@@ -3158,12 +3160,12 @@ static void ctx_act(int row, int W, int H)
     ctx_close();
 
     if (kind == CTX_DESKTOP) {
+        if (row == 9 && !desk_clip_valid) { painted_once = 0; return; }
         if (row == 0) {
-            painted_once = 0;
-            serial_write("wm: desktop refreshed\n");
-            /* Actualiser: reload layout from disk without touching positions. */
+            desktop_scan_bureau();
             desktop_load_layout();
             painted_once = 0;
+            serial_write("wm: desktop refreshed\n");
         } else if (row == 1) {
             /* Aligner les icones: snap all to grid. */
             int gx = 28;
@@ -3244,13 +3246,46 @@ static void ctx_act(int row, int W, int H)
             serial_write("desktop: icons aligned\n");
             painted_once = 0;
         } else if (row == 2) {
-            /* Nouveau dossier: open explorer and create a folder. */
-            for (int w = 0; w < WIN_TOTAL; w++)
-                if (wins[w].kind == WIN_EXPLORER) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
+            vfs_mkdir("/Bureau");
+            /* find unique name */
+            char name[64]; int ni = 0;
+            const char *base = "Nouveau dossier";
+            for (int q = 0; base[q]; q++) name[ni++] = base[q];
+            name[ni] = '\0';
+            char path[128]; int pi = 0;
+            const char *root = "/Bureau/";
+            for (int q = 0; root[q]; q++) path[pi++] = root[q];
+            for (int q = 0; name[q] && pi < 120; q++) path[pi++] = name[q];
+            path[pi] = '\0';
+            vfs_mkdir(path);
+            desktop_scan_bureau();
             serial_write("wm: desktop new folder\n");
         } else if (row == 3) {
-            cycle_wallpaper(W, H);
-            serial_write("wm: desktop display cycled\n");
+            desktop_icon_size = (desktop_icon_size + 1) % 3;
+            painted_once = 0;
+            serial_write("wm: desktop display size\n");
+        } else if (row == 9) {
+            /* Coller */
+            if (!desk_clip_valid) return;
+            const char *dest = "/Bureau";
+            const char *base = desk_clip_path;
+            const char *p = desk_clip_path;
+            while (*p) { if (*p == '/') base = p + 1; p++; }
+            char dst[256]; int di = 0;
+            for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
+            if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
+            for (int q = 0; base[q] && di < 240; q++) dst[di++] = base[q];
+            dst[di] = '\0';
+            if (desk_clip_cut) {
+                vfs_rename(desk_clip_path, dst);
+                desk_clip_valid = 0;
+                desk_cut_idx = -1;
+            } else {
+                unsigned f; uint64_t b; vfs_copy_path(desk_clip_path, dst, &f, &b);
+            }
+            desktop_scan_bureau();
+            serial_write("desk: paste\n");
+            painted_once = 0;
         } else if (row == 4) {
             for (int w = 0; w < WIN_TOTAL; w++)
                 if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
@@ -3426,7 +3461,9 @@ static void draw_ctx(void)
         int ry = ctx_y + CTX_PAD + i * CTX_ROW;
         if (i == hot)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
-        gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), C_INK);
+        uint32_t col = C_INK;
+        if (i == 9 && !desk_clip_valid) col = C_MUTED;
+        gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), col);
     }
 }
 
@@ -8249,8 +8286,9 @@ void desktop_frame(void)
     for (int i = 0; i < desktop_file_count; i++) {
         int fx = desktop_files[i].x;
         int fy = desktop_files[i].y;
+        int isz = (desktop_icon_size == 0) ? 32 : (desktop_icon_size == 2) ? 56 : 44;
         int ic = desktop_file_icon(desktop_files[i].name, desktop_files[i].is_dir);
-        icon_draw(ic, fx + 4, fy, 44);
+        icon_draw(ic, fx + 4, fy, isz);
         if (desk_cut_idx == i) {
             gfx_blend_rect(fx + 4, fy, 44, 44, gfx_rgb(0xFF,0xFF,0xFF), 120);
         }

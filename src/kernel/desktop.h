@@ -124,6 +124,7 @@ int  desktop_secure_open_active(void);
 extern int taskbar_at_top;
 extern int taskbar_seconds;
 extern int taskbar_small_icons;
+extern int desktop_icon_size;
 int  desktop_shutdown_box_active(void);
 int  desktop_power_confirm_active(void);
 int  desktop_program_winid(const char *prog);
