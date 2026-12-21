@@ -3146,11 +3146,13 @@ static void ctx_act(int row, int W, int H)
             serial_write("wm: desktop regedit opened\n");
         } else if (row == 7) {
             /* create a new text file on desktop */
+            /* ensure /Bureau exists */
+            vfs_mkdir("/Bureau");
             const char *name = "Nouveau document texte.txt";
-            char path[64]; int pi = 0;
-            const char *root = "/";
+            char path[128]; int pi = 0;
+            const char *root = "/Bureau/";
             for (int q = 0; root[q]; q++) path[pi++] = root[q];
-            for (int q = 0; name[q] && pi < 60; q++) path[pi++] = name[q];
+            for (int q = 0; name[q] && pi < 120; q++) path[pi++] = name[q];
             path[pi] = '\0';
             int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
             if (fd >= 0) { vfs_close(fd); desktop_open_note(path); }
