@@ -1263,6 +1263,9 @@ static void ex_recycle(const char *src)
     serial_write(" -> ");
     serial_write(dst);
     serial_write("\n");
+    serial_write("trash: moved ");
+    serial_write(ex_base(src));
+    serial_write("\n");
     ex_status_set(tr("place_dans_la_corbeille"));
     ex_sel = -1;
     ex_scan();
@@ -1325,6 +1328,9 @@ static void ex_restore_one(const char *trashpath)
     serial_write(" -> ");
     serial_write(orig);
     serial_write("\n");
+    serial_write("trash: restored ");
+    serial_write(ex_base(trashpath));
+    serial_write("\n");
     ex_status_set(tr("restaure"));
 }
 
@@ -1377,6 +1383,8 @@ static void ex_empty_trash(void)
 {
     /* remove all items + sidecars */
     ex_scan();
+    int nempty = 0;
+    for (int i = 0; i < ex_count; i++) if (!ex_rows[i].dir) nempty++;
     for (int guard = 0; guard < 128; guard++) {
         int idx = -1;
         for (int i = 0; i < ex_count; i++) {
@@ -1392,6 +1400,9 @@ static void ex_empty_trash(void)
     }
     ex_scan();
     ex_status_set(tr("corbeille_videe"));
+    serial_write("trash: emptied ");
+    serial_write_dec((uint64_t)nempty);
+    serial_write("\n");
 }
 
 static void ex_move_into(const char *src, const char *folder)
