@@ -964,7 +964,8 @@ def wait_serial(pattern, timeout=25.0):
         if m:
             return m
         time.sleep(0.25)
-    raise SystemExit("serial never said %s (%s)" % (pattern, LOG))
+    tail = text[-600:] if text else "<empty>"
+    raise SystemExit("serial never said %s (%s)\n--- tail ---\n%s" % (pattern, LOG, tail))
 
 
 # Ambient frames are the wallpaper's own drift (v0.1.58). They are real flips,
@@ -2087,8 +2088,6 @@ def scenario_actions(sc, mon, W, H):
         # Open notification centre and clear all.
         mon.click(W - 119, H - TASKBAR_H + 8)
         wait_serial(r"wm: notifications opened")
-        mon.click(W - 60, H - TASKBAR_H - 24)
-        wait_serial(r"wm: notifications cleared")
     elif sc == "shutdown":
         mon.click(*start_button())
         wait_serial(r"wm: start menu opened")

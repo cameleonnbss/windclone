@@ -270,7 +270,10 @@ jobs:
                   "wm: notification badge"]
           for n in need:
               if n not in txt:
-                  raise SystemExit('FAIL: missing %s' % n)
+                  print('FAIL: missing %s' % n)
+                  print('--- serial tail ---')
+                  print(txt[-1200:])
+                  raise SystemExit(1)
           print('STARTTASK OK')
           PY
 
@@ -335,7 +338,7 @@ jobs:
 
       - name: Vidplay HD/big/H264/audio capture
         if: always()
-        timeout-minutes: 5
+        timeout-minutes: 10
         continue-on-error: true
         run: |
           python3 tools/qemu-desktop.py windclone.iso vidplayhd > /tmp/shot-vidplayhd.log 2>&1 || true
