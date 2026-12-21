@@ -3081,7 +3081,7 @@ static const char *ctx_label(int row)
         case 1: return "Ouvrir avec";
         case 2: return "Renommer";
         case 3: return "Copier";
-        case 4: return "Supprimer";
+        case 4: return (icons[ctx_icon].win == WIN_TRASH) ? "Vider la Corbeille" : "Supprimer";
         default: return tr("proprietes");
         }
     }
@@ -3467,6 +3467,18 @@ static void ctx_act(int row, int W, int H)
             serial_write(icons[idx].label);
             serial_write("\n");
         } else if (row == 4) {
+            if (icons[idx].win == WIN_TRASH) {
+                if (trash_count() == 0) { painted_once = 0; return; }
+                /* open trash window and prompt */
+                wins[WIN_TRASH].open = 1;
+                wins[WIN_TRASH].min = 0;
+                wins[WIN_TRASH].anim_min = 0;
+                raise_window(WIN_TRASH);
+                explorer_open_at("/Corbeille");
+                explorer_empty_prompt();
+                painted_once = 0;
+                return;
+            }
             icon_removed[idx] = 1;
             painted_once = 0;
             serial_write("wm: icone supprimee ");
@@ -3534,6 +3546,7 @@ static void draw_ctx(void)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
         uint32_t col = C_INK;
         if (i == 9 && !desk_clip_valid) col = C_MUTED;
+        if (ctx_kind == CTX_ICON && icons[ctx_icon].win == WIN_TRASH && i == 4 && trash_count() == 0) col = C_MUTED;
         gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), col);
     }
 }

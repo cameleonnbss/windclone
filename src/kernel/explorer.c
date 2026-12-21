@@ -1318,6 +1318,7 @@ static int ex_row_count(void);
 
 static int ex_confirming = 0;
 static int ex_emptying = 0;
+static int ex_empty_cnt = 0;
 static char ex_confirm_buf[16];
 static int ex_confirm_len = 0;
 
@@ -2959,7 +2960,22 @@ void explorer_draw(int x, int y, int w, int h)
         gfx_text_ui_bold(dx + 16, dy + 16,
             ex_emptying ? "Vider la corbeille ?" : "Voulez-vous vraiment supprimer ?",
             C_BLACK_CHROME);
-        gfx_text_ui(dx + 16, dy + 44, "Cette action peut etre annulee depuis la corbeille.", C_MUTED_CHROME);
+        if (ex_emptying) {
+            char msg[80]; int o = 0;
+            const char *base = "Voulez-vous vraiment supprimer definitivement ces ";
+            for (int i = 0; base[i] && o < 60; i++) msg[o++] = base[i];
+            char num[8]; int ni = 0, t = ex_empty_cnt;
+            if (t == 0) num[ni++] = '0';
+            else { char tmp[8]; int ti = 0; while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; } while (ti > 0) num[ni++] = tmp[--ti]; }
+            num[ni] = '\0';
+            for (int i = 0; num[i] && o < 70; i++) msg[o++] = num[i];
+            const char *suf = " elements ?";
+            for (int i = 0; suf[i] && o < 78; i++) msg[o++] = suf[i];
+            msg[o] = '\0';
+            gfx_text_ui(dx + 16, dy + 44, msg, C_MUTED_CHROME);
+        } else {
+            gfx_text_ui(dx + 16, dy + 44, "Cette action peut etre annulee depuis la corbeille.", C_MUTED_CHROME);
+        }
         int by = dy + dh - 42;
         int obx = dx + dw - 176;
         gfx_round_rect(obx, by, 80, 30, 4, C_ACCENT_CHROME);
@@ -3546,6 +3562,7 @@ static void ex_empty_prompt(void)
     ex_scan();
     for (int i = 0; i < ex_count; i++)
         if (!ex_rows[i].dir) cnt++;
+    ex_empty_cnt = cnt;
     ex_confirming = 1;
     ex_emptying = 1;
     ex_confirm_len = 0;
@@ -3563,6 +3580,7 @@ static void ex_empty_prompt(void)
     for (int i = 0; suf[i] && o < 62; i++) msg[o++] = suf[i];
     msg[o] = '\0';
     ex_status_set(msg);
+    serial_write("trash: empty prompt\n");
     klog("wm: explorer empty confirm");
 }
 
