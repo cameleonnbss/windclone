@@ -5209,8 +5209,12 @@ static void handle_press(int mx, int my, int W, int H)
             }
             return;
         }
-        if (!notif_at(mx, my, W, H)) {
+        if (!notif_at(mx, my, W, H) && my < H - TASKBAR_H) {
             notif_close();
+            return;
+        }
+        if (my >= H - TASKBAR_H) {
+            /* Taskbar stays usable: do not close the panel. */
             return;
         }
         return;
