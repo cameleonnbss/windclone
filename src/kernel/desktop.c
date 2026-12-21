@@ -3269,6 +3269,9 @@ static void handle_right_press(int mx, int my, int W, int H)
 #define SEARCH_MAX_RESULTS 12
 
 static int run_open, prev_run_open, run_dirty;
+static int uac_open = 0;
+static char uac_action[48] = "";
+static int uac_pending = 0; /* 1 regedit */
 static char run_text[RUN_TEXT_MAX];
 static int run_len;
 
@@ -3306,6 +3309,17 @@ static void run_close(void)
     run_open = 0;
     run_dirty = 0;
     klog("wm: run dialog closed");
+}
+
+static void uac_request(const char *action, int pending) {
+    int i = 0;
+    while (action[i] && i < 47) { uac_action[i] = action[i]; i++; }
+    uac_action[i] = '\0';
+    uac_pending = pending;
+    uac_open = 1;
+    serial_write("uac: prompt ");
+    serial_write(uac_action);
+    serial_write("\n");
 }
 
 static void run_open_box(void)
@@ -3600,6 +3614,25 @@ int desktop_key_char(int ch)
         if (!installer_active()) { install_active = 0; painted_once = 0; }
         return 1;
     }
+    if (uac_open) {
+        if (ch == 'o' || ch == 'O' || ch == 'y' || ch == 'Y' || ch == '\n') {
+            uac_open = 0;
+            serial_write("uac: accepted\n");
+            if (uac_pending == 1) {
+                open_fixed(WIN_REGEDIT);
+                regedit_open();
+            }
+            uac_pending = 0;
+            return 1;
+        }
+        if (ch == 'n' || ch == 'N' || ch == 27) {
+            uac_open = 0;
+            serial_write("uac: denied\n");
+            uac_pending = 0;
+            return 1;
+        }
+        return 1;
+    }
 
     /* A name dialog and the start menu's search field are line editors too,
      * and they are checked before the Run box because at most one of them is
@@ -3872,8 +3905,7 @@ int desktop_key_char(int ch)
                 controlwin_open();
             } else if (strcmp(line, "regedit") == 0 || strcmp(line, "reg") == 0) {
                 serial_write("shell: running 'regedit' from the prompt\n");
-                open_fixed(WIN_REGEDIT);
-                regedit_open();
+                uac_request("regedit", 1);
             } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
                 serial_write("shell: running 'browser' from the prompt\n");
                 shell_exec_line("browser");
@@ -7330,6 +7362,20 @@ void desktop_frame(void)
             gfx_text_ui_bold(tx + 10, ty + 6, toast_title, C_INK);
             gfx_text_ui(tx + 10, ty + 26, toast_text, C_MUTED);
         }
+    }
+    if (uac_open) {
+        gfx_blend_rect(0, 0, W, H, C_BLACK, 80);
+        int pw = 360, ph = 140;
+        int px = (W - pw)/2, py = (H - ph)/2;
+        gfx_round_rect(px, py, pw, ph, 8, C_WHITE);
+        gfx_frame(px, py, pw, ph, C_CHROME_EDGE);
+        gfx_text_ui_bold(px + 20, py + 20, "Controle de compte", C_INK);
+        gfx_text_ui(px + 20, py + 50, uac_action, C_INK);
+        gfx_text_ui(px + 20, py + 74, "Oui (O) / Non (N)", C_MUTED);
+        draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        if (full) gfx_flip();
+        prev_mx = mx; prev_my = my; painted_once = 1;
+        return;
     }
     if (login_active) {
         if (oobe_active) {
