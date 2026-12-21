@@ -12,6 +12,7 @@
 #define PI    52707179LL
 #define E_CONST 45605201LL
 #define LN10  38630967LL
+#define LN2   11629080LL
 
 static int active = 0;
 static int sci = 0;
@@ -26,6 +27,8 @@ static char hist[20][256];
 static int hist_n = 0;
 static char mem_expr[128];
 static int mem_set = 0;
+static long long mem_val = 0;
+static int eval_value(const char *s, long long *out);
 
 #define CALC_STATE "/calc.ini"
 static void calc_append(char *buf, int *n, int cap, const char *s)
@@ -86,6 +89,8 @@ static void calc_load(void)
         else if (strncmp(line, "mem=", 4) == 0) {
             calc_line(line + 4, mem_expr, (int)sizeof mem_expr);
             mem_set = mem_expr[0] != '\0';
+            mem_val = 0;
+            if (mem_set) eval_value(mem_expr, &mem_val);
         } else if (strncmp(line, "expr=", 5) == 0) {
             calc_line(line + 5, expr, (int)sizeof expr);
             expr_len = (int)strlen(expr);
@@ -111,10 +116,11 @@ static const char *L(int r,int c) {
         {"1","2","3","+"},
         {"+/-","0",".","="},
     };
-    static const char *sc[7][4] = {
+    static const char *sc[8][4] = {
         {"sin","cos","tan","log"},
-        {"ln","pi","e","("},
-        {")","x^y","%","CE"},
+        {"ln","sqrt","x^y","+/-"},
+        {"(",")","pi","e"},
+        {"CE","C","DEL","%"},
         {"7","8","9","/"},
         {"4","5","6","*"},
         {"1","2","3","-"},
@@ -124,7 +130,7 @@ static const char *L(int r,int c) {
     return std[r][c];
 }
 
-static int nrows(void) { return sci ? 7 : 6; }
+static int nrows(void) { return sci ? 8 : 6; }
 static int ncols(void) { return 4; }
 
 /* ---- parser ---- */
@@ -176,10 +182,18 @@ static long long t_cos(long long rad){
 }
 static long long t_ln(long long x){
     if(x<=0){ perr=1; return 0; }
+    int k=0;
+    while(x>=2*SCALE){ x/=2; k++; }
+    while(x<SCALE){ x*=2; k--; }
     long long t=fdiv(x-SCALE,x+SCALE);
     long long sum=t; long long tn=t; long long t2=fmul(t,t);
-    for(int i=3;i<30;i+=2){ tn=fmul(tn,t2); long long add=tn/i; if(i%4==3) sum-=add; else sum+=add; }
-    return 2*sum;
+    for(int i=3;i<25;i+=2){ tn=fmul(tn,t2); sum+=tn/i; }
+    return 2*sum + (long long)k*LN2;
+}
+static long long to_rad(long long deg){
+    while(deg > 180*SCALE) deg -= 360*SCALE;
+    while(deg < -180*SCALE) deg += 360*SCALE;
+    return (long long)(((__int128)deg * PI) / ((__int128)180 * SCALE));
 }
 
 static long long parse_number(void){
@@ -204,9 +218,9 @@ static long long parse_primary(void){
     while(*pp==' ') pp++;
     if(*pp=='('){ pp++; long long v=parse_expr(); while(*pp==' ')pp++; if(*pp==')') pp++; return v; }
     /* functions */
-    if(strncmp(pp,"sin",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=a*PI/180; return t_sin(rad); } }
-    if(strncmp(pp,"cos",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=a*PI/180; return t_cos(rad); } }
-    if(strncmp(pp,"tan",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++;                 long long rad=a*PI/180; long long c=t_cos(rad); if(c==0){perr=1;return 0;} return fdiv(t_sin(rad),c); } }
+    if(strncmp(pp,"sin",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; return t_sin(to_rad(a)); } }
+    if(strncmp(pp,"cos",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; return t_cos(to_rad(a)); } }
+    if(strncmp(pp,"tan",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; long long rad=to_rad(a); long long c=t_cos(rad); if(c>-100 && c<100){perr=1;return 0;} return fdiv(t_sin(rad),c); } }
     if(strncmp(pp,"log",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; /* log10 */                 return fdiv(t_ln(a),LN10); } }
     if(strncmp(pp,"ln",2)==0){ pp+=2; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; return t_ln(a); } }
     if(strncmp(pp,"sqrt",4)==0){ pp+=4; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; if(a<0){perr=1;return 0;}                 long long r=0; for(long long b=1LL<<31;b;b>>=1) if((__int128)(r|b)*(r|b)<=(__int128)a*SCALE) r|=b; return r; } }
@@ -228,13 +242,16 @@ static long long parse_factor(void){
         long long e=parse_factor();
         if (e % SCALE != 0) { perr=1; return 0; }
         long long n = e / SCALE;
-        if (n < 0 || n > 64) { perr=1; return 0; }
+        int inv = 0;
+        if (n < 0) { inv = 1; n = -n; }
+        if (n > 64) { perr=1; return 0; }
         long long base = v, r = SCALE;
         while (n > 0) {
             if (n & 1) r = fmul(r, base);
             base = fmul(base, base);
             n >>= 1;
         }
+        if (inv) { if (r == 0) { perr=1; return 0; } r = fdiv(SCALE, r); }
         v = r;
     }
     return v;
@@ -261,6 +278,43 @@ static long long parse_expr(void){
     return v;
 }
 
+static int eval_value(const char *s, long long *out)
+{
+    if (!s || !s[0]) return 0;
+    int saved_err = perr;
+    const char *saved_pp = pp;
+    perr = 0;
+    pp = s;
+    long long r = parse_expr();
+    int ok = (!perr && *pp == '\0');
+    perr = saved_err;
+    pp = saved_pp;
+    if (ok && out) *out = r;
+    return ok;
+}
+
+static void format_fixed(long long r, char *out, int cap)
+{
+    long long v = r;
+    int neg = 0; if (v < 0) { neg = 1; v = -v; }
+    long long ip = v / SCALE; long long fr = v % SCALE;
+    long long dec = (fr * 10000 + SCALE / 2) / SCALE;
+    if (dec >= 10000) { ip++; dec -= 10000; }
+    int n = 0;
+    if (neg && n < cap - 1) out[n++] = '-';
+    char buf[32]; int bi = 0;
+    if (ip == 0) buf[bi++] = '0';
+    else { long long m = ip; char r2[32]; int rt = 0; while (m > 0 && rt < 30) { r2[rt++] = (char)('0' + m % 10); m /= 10; } while (rt > 0 && bi < 30) buf[bi++] = r2[--rt]; }
+    for (int i = 0; i < bi && n < cap - 1; i++) out[n++] = buf[i];
+    char frs[4]; for (int i = 3; i >= 0; i--) { frs[i] = (char)('0' + dec % 10); dec /= 10; }
+    int last = 3; while (last >= 0 && frs[last] == '0') last--;
+    if (last >= 0 && n < cap - 1) {
+        out[n++] = '.';
+        for (int i = 0; i <= last && n < cap - 1; i++) out[n++] = frs[i];
+    }
+    out[n] = '\0';
+}
+
 static void evaluate(void){
     char orig[256]; int oi=0; while(expr[oi]&&oi<255){orig[oi]=expr[oi];oi++;} orig[oi]='\0';
     if(expr_len==0){ return; }
@@ -269,23 +323,8 @@ static void evaluate(void){
     long long r=parse_expr();
     if(perr||*pp){ err=1; return; }
     /* format r */
-    long long v=r;
-    int neg=0; if(v<0){neg=1;v=-v;}
-    long long ip=v/SCALE; long long fr=v%SCALE;
-    char tmp[128]; int n=0;
-    if(neg) tmp[n++]='-';
-    /* int part */
-    char buf[32]; int bi=0;
-    if(ip==0) buf[bi++]='0';
-    else { long long m=ip; char r2[32]; int rt=0; while(m>0){r2[rt++]='0'+m%10;m/=10;} while(rt>0) buf[bi++]=r2[--rt]; }
-    for(int i=0;i<bi;i++) tmp[n++]=buf[i];
-    /* frac trim */
-    long long dec=(fr*10000+SCALE/2)/SCALE;
-    if(dec>=10000) dec=9999;
-    char frs[4]; for(int i=3;i>=0;i--){ frs[i]='0'+dec%10; dec/=10; }
-    int last=3; while(last>=0 && frs[last]=='0') last--;
-    if(last>=0){ tmp[n++]='.'; for(int i=0;i<=last;i++) tmp[n++]=frs[i]; }
-    tmp[n]='\0';
+    char tmp[128];
+    format_fixed(r, tmp, (int)sizeof tmp);
     /* copy to disp */
     int i=0; while(tmp[i]&&i<127){disp[i]=tmp[i];i++;} disp[i]='\0';
     /* print calc: marker for tests */
@@ -372,19 +411,51 @@ static void handle_label(const char *lab){
     append(lab);
 }
 
-static void mem_store(void){
-    int i=0; while(expr[i] && i<127){ mem_expr[i]=expr[i]; i++; } mem_expr[i]='\0';
-    mem_set=(i>0);
-    serial_write(mem_set?"calc: memoire stockee\n":"calc: memoire vide\n");
+static void format_fixed(long long r, char *out, int cap);
+static void mem_store(void)
+{
+    long long v = 0;
+    if (expr_len == 0 || !eval_value(expr, &v)) {
+        serial_write("calc: memoire vide\n");
+        return;
+    }
+    int was = mem_set;
+    if (!was) mem_val = 0;
+    long long res = mem_val + v;
+    if (!was) {
+        int i = 0;
+        while (expr[i] && i < 127) { mem_expr[i] = expr[i]; i++; }
+        mem_expr[i] = '\0';
+    } else {
+        format_fixed(res, mem_expr, (int)sizeof mem_expr);
+    }
+    mem_val = res;
+    mem_set = 1;
+    serial_write("calc: memoire stockee\n");
+    calc_save();
+}
+static void mem_sub(void)
+{
+    long long v = 0;
+    if (expr_len == 0 || !eval_value(expr, &v)) {
+        serial_write("calc: memoire vide\n");
+        return;
+    }
+    if (!mem_set) mem_val = 0;
+    mem_val -= v;
+    mem_set = 1;
+    format_fixed(mem_val, mem_expr, (int)sizeof mem_expr);
+    serial_write("calc: memoire soustraite\n");
     calc_save();
 }
 static void mem_recall(void){
     if(!mem_set){ serial_write("calc: memoire vide\n"); return; }
+    if (result_shown) { expr_len = 0; expr[0] = '\0'; disp[0] = '\0'; result_shown = 0; }
     append(mem_expr);
     serial_write("calc: memoire rappelee\n");
 }
 static void mem_clear(void){
-    mem_set=0; mem_expr[0]='\0';
+    mem_set=0; mem_expr[0]='\0'; mem_val=0;
     serial_write("calc: memoire effacee\n");
     calc_save();
 }
@@ -452,12 +523,13 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     if(mx>=hx&&mx<hx+hw&&my>=hy&&my<hy+hh){ hist_open=!hist_open; return; }
     /* sci toggle */
     int sx=wx+8, sy=wy+8, sw=90, sh=22;
-    if(mx>=sx&&mx<sx+sw&&my>=sy&&my<sy+sh){ sci=!sci; return; }
-    /* memory buttons: M+, MR, MC */
+    if(mx>=sx&&mx<sx+sw&&my>=sy&&my<sy+sh){ sci=!sci; calc_save(); serial_write(sci?"calc: mode scientifique\n":"calc: mode standard\n"); return; }
+    /* memory buttons: M+, M-, MR, MC */
     if(my>=sy&&my<sy+sh){
         if(mx>=wx+104&&mx<wx+148){ mem_store(); return; }
-        if(mx>=wx+152&&mx<wx+196){ mem_recall(); return; }
-        if(mx>=wx+200&&mx<wx+244){ mem_clear(); return; }
+        if(mx>=wx+152&&mx<wx+196){ mem_sub(); return; }
+        if(mx>=wx+200&&mx<wx+244){ mem_recall(); return; }
+        if(mx>=wx+248&&mx<wx+292){ mem_clear(); return; }
     }
     /* history panel clicks */
     if(hist_open){
@@ -502,17 +574,25 @@ void calcwin_draw(int x,int y,int w,int h){
     gfx_text_ui(x+w-12-tw, y+disp_h-28, show, gfx_rgb(0x00,0x00,0x00));
     /* toggles */
     gfx_fill(x+8,y+8,90,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_text_ui(x+14,y+14, sci?"Sci: ON":"Standard", gfx_rgb(0,0,0));
+    gfx_frame(x+8,y+8,90,22,gfx_rgb(0xC0,0xC0,0xC0));
+    gfx_text_ui(x+14,y+14, sci?"Scientifique":"Standard", gfx_rgb(0,0,0));
     gfx_fill(x+w-60,y+8,52,22,gfx_rgb(0xE0,0xE0,0xE0));
+    gfx_frame(x+w-60,y+8,52,22,gfx_rgb(0xC0,0xC0,0xC0));
     gfx_text_ui(x+w-54,y+14,"Hist", gfx_rgb(0,0,0));
     gfx_fill(x+104,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
+    gfx_frame(x+104,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
     gfx_text_ui(x+110,y+14,"M+", gfx_rgb(0,0,0));
     gfx_fill(x+152,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_text_ui(x+158,y+14,"MR", gfx_rgb(0,0,0));
+    gfx_frame(x+152,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
+    gfx_text_ui(x+158,y+14,"M-", gfx_rgb(0,0,0));
     gfx_fill(x+200,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_text_ui(x+206,y+14,"MC", gfx_rgb(0,0,0));
+    gfx_frame(x+200,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
+    gfx_text_ui(x+206,y+14,"MR", gfx_rgb(0,0,0));
+    gfx_fill(x+248,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
+    gfx_frame(x+248,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
+    gfx_text_ui(x+254,y+14,"MC", gfx_rgb(0,0,0));
     gfx_text_ui(x+14,y+40,"Clavier : 0-9 . + - * / ^ ( )  Entree =", gfx_rgb(0x88,0x88,0x88));
-    gfx_text_ui(x+14,y+54,"s: scientifique  h: historique  c: effacer  q: fermer", gfx_rgb(0x88,0x88,0x88));
+    gfx_text_ui(x+14,y+54,"s: Standard/Scientifique  m/r/n: M+/MR/MC  c: effacer  q: fermer", gfx_rgb(0x88,0x88,0x88));
     /* grid */
     int nr=nrows(), nc=ncols();
     for(int r=0;r<nr;r++){
