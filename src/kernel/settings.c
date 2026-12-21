@@ -22,6 +22,7 @@
 #include "log.h"
 #include "mouse.h"
 #include "net.h"
+#include "pmm.h"
 #include "rtc.h"
 #include "settings.h"
 #include "serial.h"
@@ -86,10 +87,10 @@ static const struct {
 } nav[] = {
     { "system",          WC_ICON_SYSTEM },
     { "personalization", WC_ICON_PERSONALIZATION },
-    { "applications",     WC_ICON_STORE },
-    { "accounts",          WC_ICON_USER },
     { "network",           WC_ICON_NETWORK },
-    { "updates",     WC_ICON_UPDATE },
+    { "accounts",          WC_ICON_USER },
+    { "applications",     WC_ICON_STORE },
+    { "about",            WC_ICON_INFO },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
@@ -136,9 +137,11 @@ static void wall_thumb(int x, int y, int w, int h)
     }
 }
 
-static void page_system(int x, int y, int w, int h)
+static void page_system(int x, int y, int w, int h, int mx, int my)
 {
     (void)h;
+    (void)mx;
+    (void)my;
     heading(x, y, tr("system"), tr("about_pc"));
     card(x, y + 64, w, 190);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 84);
@@ -231,6 +234,20 @@ static void page_system(int x, int y, int w, int h)
         gfx_text_ui(bx + (90 - gfx_text_ui_width(llabels[i])) / 2, ly + 31, llabels[i], fg);
     }
     gfx_text_ui(x, ly + 62, tr("restart_needed"), C_MUTED_S);
+
+    /* Desktop icon size. */
+    int iy = ly + 80;
+    gfx_fill(x, iy - 8, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, iy, "Taille des icones du bureau", C_INK_S);
+    static const char *const isz_labels[3] = { "Petites", "Moyennes", "Grandes" };
+    for (int i = 0; i < 3; i++) {
+        int bx = x + i * 110;
+        uint32_t bg = (i == desktop_icon_size) ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = (i == desktop_icon_size) ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, iy + 24, 100, 26, 4, bg);
+        if (i != desktop_icon_size) gfx_round_rect(bx, iy + 24, 100, 26, 4, C_BORDER_S);
+        gfx_text_ui(bx + (100 - gfx_text_ui_width(isz_labels[i])) / 2, iy + 31, isz_labels[i], fg);
+    }
 }
 
 static void page_personalisation(int x, int y, int w, int h, int mx, int my)
@@ -399,37 +416,38 @@ static void page_network(int x, int y, int w, int h)
     gfx_text_ui(x, y + 238, tr("les_parametres_reseau_ne_sont_pas_modifiables_ici"), C_MUTED_S);
 }
 
-static void page_updates(int x, int y, int w, int h)
+static void page_about(int x, int y, int w, int h)
 {
     (void)h;
-    heading(x, y, "Windows Update", tr("mises_a_jour_du_systeme"));
-    card(x, y + 64, w, 130);
-    gfx_round_rect(x + 20, y + 84, 44, 44, 22, gfx_rgb(0xDF, 0xF6, 0xDD));
-    gfx_text_ui_bold(x + 30, y + 96, "OK", gfx_rgb(0x10, 0x7C, 0x10));
-    gfx_text_ui_bold(x + 82, y + 86,
-                     setting_upd_found ? (setting_lang ? "Update available" : "Mise à jour disponible")
-                                       : tr("vous_etes_a_jour"), C_INK_S);
-    char last[64];
-    if (setting_upd_h >= 0) {
-        const char *pre = setting_lang ? "Last check: " : "Dernière vérification : ";
-        int n = 0; while (pre[n] && n < 50) { last[n] = pre[n]; n++; }
-        last[n++] = (char)('0' + setting_upd_h / 10);
-        last[n++] = (char)('0' + setting_upd_h % 10);
-        last[n++] = ':';
-        last[n++] = (char)('0' + setting_upd_m / 10);
-        last[n++] = (char)('0' + setting_upd_m % 10);
-        last[n] = '\0';
-    } else {
-        const char *never = setting_lang ? "Last check: never" : "Dernière vérification : jamais";
-        int n = 0; while (never[n] && n < 63) { last[n] = never[n]; n++; }
-        last[n] = '\0';
-    }
-    gfx_text_ui(x + 82, y + 108, last, C_MUTED_S);
-    gfx_text_ui(x + 82, y + 130, "WindClone " WC_VERSION, C_MUTED_S);
-    gfx_round_rect(x + 82, y + 152, 150, 30, 4, gfx_rgb(0x00, 0x67, 0xC0));
-    gfx_text_ui(x + 82 + (150 - gfx_text_ui_width("Rechercher")) / 2,
-                y + 160, "Rechercher", C_WHITE_S);
+    heading(x, y, "A propos", "Informations sur WindClone");
+    card(x, y + 64, w, 200);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 84);
+    gfx_text_ui_bold(x + 86, y + 88, "WindClone", C_INK_S);
+    gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
+    row(x + 22, y + 148, w - 44, "Nom de l'appareil", "WindClone");
+    row(x + 22, y + 172, w - 44, "Version", WC_VERSION);
+    row(x + 22, y + 196, w - 44, "Compte", "user");
+    uint64_t total = pmm_total_frames();
+    uint64_t freem = pmm_free_frames();
+    uint64_t totmb = (total * 4096) / (1024 * 1024);
+    uint64_t usedmb = ((total > freem ? total - freem : 0) * 4096) / (1024 * 1024);
+    char mbuf[48]; int mn = 0;
+    const char *pre = "RAM utilisee : "; while (pre[mn]) { mbuf[mn] = pre[mn]; mn++; }
+    char t[16]; int ti = 0; uint64_t v = usedmb;
+    if (!v) t[ti++] = '0'; else { char r[16]; int ri = 0; while (v) { r[ri++] = (char)('0' + v % 10); v /= 10; } while (ri) t[ti++] = r[--ri]; }
+    for (int i = 0; i < ti; i++) mbuf[mn++] = t[i];
+    const char *mid = " / "; for (int i = 0; mid[i]; i++) mbuf[mn++] = mid[i];
+    ti = 0; v = totmb;
+    if (!v) t[ti++] = '0'; else { char r[16]; int ri = 0; while (v) { r[ri++] = (char)('0' + v % 10); v /= 10; } while (ri) t[ti++] = r[--ri]; }
+    for (int i = 0; i < ti; i++) mbuf[mn++] = t[i];
+    mbuf[mn++] = ' '; mbuf[mn++] = 'M'; mbuf[mn++] = 'o'; mbuf[mn] = '\0';
+    row(x + 22, y + 220, w - 44, "Memoire", mbuf);
+
+    gfx_round_rect(x, y + 280, 180, 30, 4, C_ACCENT_S);
+    gfx_text_ui(x + (180 - gfx_text_ui_width("Rechercher des mises a jour")) / 2, y + 288,
+                "Rechercher des mises a jour", C_WHITE_S);
 }
+
 
 void settings_check_updates(void)
 {
@@ -588,6 +606,8 @@ static void settings_save(void)
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
     nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\niconsize=");
+    settings_append_int(buf, &p, desktop_icon_size);
     settings_append(buf, &p, "\nvolume=");
     settings_append_int(buf, &p, setting_volume);
     settings_append(buf, &p, "\nsound=");
@@ -754,6 +774,10 @@ void settings_load(void)
             } else if (strncmp(q, "taille=", 7) == 0) {
                 q += 7; setting_size = 0;
                 while (*q >= '0' && *q <= '9') { setting_size = setting_size * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "iconsize=", 9) == 0) {
+                q += 9; desktop_icon_size = 0;
+                while (*q >= '0' && *q <= '9') { desktop_icon_size = desktop_icon_size * 10 + (*q - '0'); q++; }
+                if (desktop_icon_size < 0 || desktop_icon_size > 2) desktop_icon_size = 1;
             } else if (strncmp(q, "volume=", 7) == 0) {
                 q += 7; setting_volume = 0;
                 while (*q >= '0' && *q <= '9') { setting_volume = setting_volume * 10 + (*q - '0'); q++; }
@@ -895,12 +919,12 @@ void settings_draw(int x, int y, int w, int h)
 
     int cx = x + SIDE_W + 28;
     int cw = w - SIDE_W - 56;
-    if (page == 0) page_system(cx, y + 24, cw, h);
+    if (page == 0) page_system(cx, y + 24, cw, h, mx, my);
     else if (page == 1) page_personalisation(cx, y + 24, cw, h, mx, my);
-    else if (page == 2) page_apps(cx, y + 24, cw, h);
+    else if (page == 2) page_network(cx, y + 24, cw, h);
     else if (page == 3) page_accounts(cx, y + 24, cw, h);
-    else if (page == 4) page_network(cx, y + 24, cw, h);
-    else page_updates(cx, y + 24, cw, h);
+    else if (page == 4) page_apps(cx, y + 24, cw, h);
+    else page_about(cx, y + 24, cw, h);
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
@@ -913,6 +937,9 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 page = i;
                 scroll = 0;
                 klog("wm: settings page %d", i);
+                serial_write("settings: page ");
+                serial_write(nav[i].key);
+                serial_write("\n");
                 return 1;
             }
         }
@@ -955,11 +982,24 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 return 1;
             }
         }
+        /* Desktop icon size. */
+        int ciy = cy + 210;
+        for (int i = 0; i < 3; i++) {
+            int cbx = cx + i * 110;
+            if (mx >= cbx && mx < cbx + 100 && my >= ciy + 24 && my < ciy + 50) {
+                desktop_icon_size = i;
+                settings_save();
+                serial_write("settings: icon size ");
+                serial_write_dec((uint64_t)i);
+                serial_write("\n");
+                return 1;
+            }
+        }
     }
 
     if (page == 5) {
-        int bx = cx + 82, by = y + 24 + 152;
-        if (mx >= bx && mx < bx + 150 && my >= by && my < by + 30) {
+        int bx = cx, by = y + 280;
+        if (mx >= bx && mx < bx + 180 && my >= by && my < by + 30) {
             settings_check_updates();
             return 1;
         }
@@ -976,6 +1016,9 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 setting_wall = i + 1;
                 desktop_wall_set(i + 1);
                 settings_save();
+                serial_write("settings: wallpaper ");
+                serial_write_dec((uint64_t)(i + 1));
+                serial_write("\n");
                 return 1;
             }
         }
