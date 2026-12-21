@@ -139,6 +139,9 @@ static char ex_props_parent[96];
 static unsigned ex_props_size;
 static int  ex_props_dir;
 static int  ex_props_writable;
+static int  ex_props_items;
+static unsigned ex_props_total;
+static char ex_props_date[16];
 
 /* The name dialog. One field, two verbs, and the keyboard while it is up. */
 static int  ex_dlg;             /* 0 none, 1 new folder, 2 rename */
@@ -2274,6 +2277,75 @@ static void ex_props_open(int idx)
         ex_props_dir = 1;
         ex_props_writable = 0;
     }
+    /* Folder totals. */
+    ex_props_items = 0;
+    ex_props_total = 0;
+    if (ex_props_dir) {
+        char prefix[128]; int pn = 0;
+        for (const char *p = ex_props_path; *p && pn < 120; p++) prefix[pn++] = *p;
+        if (pn > 0 && prefix[pn-1] != '/') prefix[pn++] = '/';
+        prefix[pn] = '\0';
+        int plen = pn;
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            const char *nm = de.name;
+            /* check prefix */
+            int ok = 1;
+            for (int k = 0; k < plen; k++) {
+                if (nm[k] != prefix[k]) { ok = 0; break; }
+            }
+            if (!ok) continue;
+            const char *rest = nm + plen;
+            if (*rest == '\0') continue;
+            /* immediate child: no slash in rest */
+            int nested = 0;
+            for (const char *r = rest; *r; r++) if (*r == '/') { nested = 1; break; }
+            if (nested) continue;
+            ex_props_items++;
+            ex_props_total += (unsigned)de.size;
+        }
+    } else {
+        ex_props_total = ex_props_size;
+    }
+    /* Modified date. */
+    uint64_t mt = vfs_mtime(ex_props_path);
+    if (mt == 0) {
+        ex_copy(ex_props_date, (int)sizeof ex_props_date, "-");
+    } else {
+        /* Convert Unix seconds to DD/MM/YYYY (UTC). */
+        unsigned days = (unsigned)(mt / 86400ULL);
+        /* algorithm from Howard Hinnant */
+        unsigned z = days + 719468;
+        unsigned era = z / 146097;
+        unsigned doe = z - era * 146097;
+        unsigned yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
+        unsigned y = yoe + era * 400;
+        unsigned doy = doe - (365*yoe + yoe/4 - yoe/100);
+        unsigned mp = (5*doy + 2)/153;
+        unsigned d = doy - (153*mp + 2)/5 + 1;
+        unsigned m = mp < 10 ? mp + 3 : mp - 9;
+        if (m <= 2) y++;
+        char buf[16]; int bi = 0;
+        /* DD */
+        if (d < 10) buf[bi++] = '0';
+        /* simple int to str */
+        char tmp[8]; int ti = 0; unsigned t = d;
+        if (t == 0) tmp[ti++] = '0';
+        while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; }
+        while (ti > 0) buf[bi++] = tmp[--ti];
+        buf[bi++] = '/';
+        ti = 0; t = m;
+        if (t == 0) tmp[ti++] = '0';
+        while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; }
+        while (ti > 0) buf[bi++] = tmp[--ti];
+        buf[bi++] = '/';
+        ti = 0; t = y;
+        if (t == 0) tmp[ti++] = '0';
+        while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; }
+        while (ti > 0) buf[bi++] = tmp[--ti];
+        buf[bi] = '\0';
+        ex_copy(ex_props_date, (int)sizeof ex_props_date, buf);
+    }
     ex_copy(ex_props_parent, (int)sizeof ex_props_parent, ex_path);
     ex_props = 1;
     serial_write("wm: explorer properties "); serial_write(ex_props_name); serial_write("\n");
@@ -2318,7 +2390,22 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
     ry += 26;
     gfx_text_ui(px + 20, ry, "Taille", C_MUTED_CHROME);
     if (ex_props_dir) {
-        gfx_text_ui(px + 130, ry, "-", C_INK_CHROME);
+        char sz[48]; int n = 0;
+        /* item count */
+        char tmp[12]; int t = 0; int v = ex_props_items;
+        if (v == 0) tmp[t++] = '0';
+        while (v > 0) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+        while (t > 0) sz[n++] = tmp[--t];
+        const char *u = " elements, ";
+        for (int i = 0; u[i]; i++) sz[n++] = u[i];
+        v = (int)ex_props_total; t = 0;
+        if (v == 0) tmp[t++] = '0';
+        while (v > 0) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+        while (t > 0) sz[n++] = tmp[--t];
+        const char *u2 = " octets";
+        for (int i = 0; u2[i]; i++) sz[n++] = u2[i];
+        sz[n] = '\0';
+        gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
     } else {
         char sz[24];
         int n = 0, v = (int)ex_props_size;
@@ -2333,7 +2420,7 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
     }
     ry += 26;
     gfx_text_ui(px + 20, ry, "Date", C_MUTED_CHROME);
-    gfx_text_ui(px + 130, ry, "21/12/2026", C_INK_CHROME);
+    gfx_text_ui(px + 130, ry, ex_props_date, C_INK_CHROME);
     ry += 26;
     if (ex_props_name[0] && ex_props_name[1] == ':' && ex_props_name[2] == '\0') {
         /* drive space */
