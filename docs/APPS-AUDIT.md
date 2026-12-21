@@ -13,7 +13,8 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 | `note` | Bloc-notes en ligne de commande | Vraie appli |
 | `notewin` (fenêtre noyau) | Bloc-notes graphique | Vraie appli — sélection (Shift+flèches, Ctrl+A), couper/copier/coller (Ctrl+C/X/V), flèches/Home/End/PageUp/PageDown/Suppr, dialogue Ouvrir/Enregistrer navigable dans les dossiers et volumes ; session complète (4 onglets, contenu, curseur, noms de fichiers, onglet actif) sauvegardée dans `/notewin.session` et restaurée à la fermeture/réouverture et au redémarrage ; corrigé : N dans le dialogue de fermeture ferme réellement la fenêtre |
 | `explorer` (fenêtre noyau) | Explorateur de fichiers | Vraie appli — propriétés, ouverture PNG/JPEG vers Photos, menu contextuel clic droit à 9 entrées (Ouvrir, Copier, Coller, Renommer, Supprimer, Propriétés, Nouveau dossier, Actualiser) ; dernier dossier mémorisé dans `/explorer.ini` et rouvert à la réouverture/au redémarrage (testé QEMU) |
-| `controlwin` (fenêtre noyau) | Panneau de configuration | Vraie appli — fenêtre `Panneau de configuration` (Exécuter : `control` ou `panneau`) avec 8 catégories cliquables (Système, Affichage, Son, Réseau, Date et heure, Comptes, Applications, Mise à jour), informations réelles (version noyau, RAM, thème, résolution, fond, volume, IP, langue, date/heure, compte, nombre de programmes `/bin`, état mise à jour) et une action réelle par page qui passe par `/settings.ini` (thème, fond, volume +10, langue, +1 h, renommage, animations, vérification MAJ) ; clavier 1-8/A/Q ; testé QEMU clic Son + volume 64→74 après redémarrage |
+| `regedit` (fenêtre noyau) | Éditeur de registre | Vraie appli — fenêtre `Editeur de registre` (Exécuter : `regedit` ou `reg`, menu Démarrer, clic droit bureau) : arborescence dépliable à gauche (clés imbriquées jusqu'à 96 clés, 32 valeurs/clé, flèches haut/bas/G/D pour replier/déplier et monter/descendre, Entrée = éditer, N = nouvelle valeur, D = supprimer valeur, C = nouvelle clé, X = supprimer clé et sous-clés, `/` = saut par chemin), valeurs typées affichées TEXTE / NOMBRE / BOOLEEN (OUI/NON), écriture réelle dans `/settings.ini` puis `settings_load()` pour appliquer thème/volume/fond/langue/compte/heure immédiatement ; testé QEMU volume 80 + thème 1 appliqués et persistés après redémarrage, clés imbriquées sur 3 niveaux, valeurs texte/nombre/booléen, repli/dépli aux flèches, suppression valeur/clé/sous-clé ; limite : 96 clés et 32 valeurs par clé (stockage statique), pas de valeurs binaires ni de multi-sélection, les valeurs inconnues sont stockées comme texte/nombre/booléen selon leur contenu |
+| `controlwin` (fenêtre noyau) | Panneau de configuration | Vraie appli — fenêtre `Panneau de configuration` (Exécuter : `control` ou `panneau`, menu Démarrer, clic droit bureau) avec 8 catégories cliquables (Système, Affichage, Son, Réseau, Date et heure, Comptes, Applications, Mise à jour), informations réelles (version noyau, RAM, thème, résolution, fond, volume, état carte réseau + IP/passerelle/DNS issus du bail DHCP réel, date/heure, compte, nombre de programmes `/bin`, état mise à jour) et une action réelle par page qui passe par `/settings.ini` (thème, fond, volume +10, activation/désactivation de la carte réseau, +1 h, renommage, animations, vérification MAJ) ; clavier 1-8/A/Q ; la page Réseau affiche l'état de la carte (`Connectee`/`Desactivee`) et l'IP réelle (ou `attente DHCP`/`non attribuee`), et la bascule coupe/relance réellement la pompe réseau (`net_card_enabled`, `net_visit`, DNS et requêtes refusés carte coupée) avec persistance `[reseau] actif=` dans `/settings.ini` ; testé QEMU clic Son + volume 64→74 après redémarrage, page Réseau avec bail réel `10.0.2.15` puis désactivation (`net: card disabled`, `settings: reseau desactive`), redémarrage carte coupée (`net: card disabled by settings`), page `desactive ip=desactivee`, réactivation (`net: card enabled`, `settings: reseau actif`) |
 | `settings` (fenêtre noyau) | Paramètres | Vraie appli — fond, thème, compte renommable, heure (décalage RTC), volume, langue, persistance ; Windows Update : « Rechercher » effectue une vraie vérification (version noyau, paquet `/updates/update.pkg`), enregistre l'heure et le résultat dans `/settings.ini` et les réaffiche après redémarrage (testé QEMU) |
 | `shell` / `cmd.exe` (noyau) | Terminal et interpréteur de commandes | Vraie appli — commandes fichiers, réseau, scripts, processus |
 | `imgview` | Visionneuse d'images | Vraie appli — réécrite : BMP, PNG, JPEG, redimensionnement |
@@ -64,13 +65,21 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 - **Horloge / Alarmes** : horloge analogique dessinée dans la zone de
   notification (aiguilles heure/minute/seconde depuis la RTC), panneau
   date/jour/heure avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser,
-  100 Hz). Carte Alarmes réelle : heure/minutes réglables (H-/H+/M-/M+),
-  activation/arrêt, heure et état persistés dans `/clock.ini` (VFS + FAT),
-  déclenchement vérifié chaque seconde par le noyau (`clock: alarm HH:MM
-  triggered`, bip + notification) ; testé QEMU le 21/12 : alarme réglée à la
-  minute suivante, attendue, ligne `clock: alarm 00:23 triggered` + `audio:
-  beep queued 880 Hz 300 ms` + `wm: notification pushed Horloge`, WAV audio
-  SB16 effectivement écrit ; clic, disque et redémarrage vérifiés.
+  100 Hz). Carte Alarmes multi-alarmes réelle (jusqu'à 8 alarmes, 3 visibles à
+  la fois) : saisie clavier directe de l'heure (4 chiffres HHMM, ex. 0750),
+  nom facultatif (touche N ou champ nom), activation/arrêt et suppression par
+  alarme (boutons ou statut/x de chaque ligne, touches A/D, Tab pour changer
+  d'alarme, + pour ajouter), état complet dans `/clock.ini` (VFS + FAT).
+  Déclenchement vérifié chaque seconde par le noyau, chaque alarme active ayant
+  sa propre date/heure de dernier déclenchement (`clock: alarm HH:MM triggered
+  name=...`, bip 880 Hz + notification) ; testé QEMU le 21/12 : deux alarmes
+  créées (00:57 « Reveil » active, 03:51 « Bureau » active), troisième ajoutée
+  puis supprimée, déclenchement réel à la minute avec `audio: beep queued
+  880 Hz 300 ms` et `wm: notification pushed Horloge`, WAV SB16 écrit, puis
+  redémarrage : `clock: alarms loaded 2` et les deux noms/heures/états
+  retrouvés ; limite : 8 alarmes max, pas de répétition hebdomadaire ni de
+  snooze, une alarme déjà déclenchée dans la minute peut resonner après un
+  redémarrage immédiat dans la même minute.
 - **Météo** (`WIN_WEATHER`) : deux requêtes HTTPS réelles via la pile TLS du
   noyau. D'abord l'API de géocodage Open-Meteo renvoie le nom de la ville, le
   pays et les coordonnées ; ces coordonnées construisent la requête de

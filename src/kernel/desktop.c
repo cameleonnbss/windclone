@@ -69,6 +69,7 @@ static void open_fixed(int id);
 #include "audio.h"
 #include "eventlog.h"
 #include "controlwin.h"
+#include "regedit.h"
 #include "state.h"
 #include "tmpfs.h"
 #include "serial.h"
@@ -157,7 +158,7 @@ static int accent_idx;
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
-       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_PROGRAM };
+       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -176,7 +177,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        17
+#define WIN_FIXED        18
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -218,7 +219,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
                                 WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA,
                                 WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, WIN_RECORDER,
-                                WIN_CONTROL, 17, 18, 19, 20, 21, 22 };  /* back -> front */
+                                WIN_CONTROL, WIN_REGEDIT, 18, 19, 20, 21, 22, 23 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static char drag_file[128];
 static int drag_file_active = 0;
@@ -1295,6 +1296,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_WEATHER) return WC_ICON_NETWORK_GLOBE;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
     if (kind == WIN_CONTROL) return WC_ICON_SETTINGS;
+    if (kind == WIN_REGEDIT) return WC_ICON_FILE_GENERIC;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -1562,6 +1564,8 @@ static void draw_window(const struct window *w, int front)
         settings_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CONTROL)
         controlwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_REGEDIT)
+        regedit_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -2052,7 +2056,7 @@ static void draw_taskbar(int W, int H)
  * because a shortcut acts somewhere else on the desktop.
  */
 #define CAL_W     300        /* a notification card above a 7-column month */
-#define CAL_H     520        /* clock, stopwatch and the 7-column month        */
+#define CAL_H     644        /* clock, stopwatch and the 7-column month        */
 #define CAL_GAP   2          /* air between the panel and the taskbar        */
 #define CAL_CELL  38
 #define CAL_ROW   32
@@ -2173,91 +2177,329 @@ static int append_text(char *line, int n, int cap, const char *s)
 }
 
 
-/* --- alarm (stored in /clock.ini) -------------------------------------- */
-static int alarm_h = -1, alarm_m = -1, alarm_on = 0;
+/* --- alarms (stored in /clock.ini) ------------------------------------- */
+#define AL_MAX 8
+#define AL_VIS 3
+#define AL_SHIFT 124
+struct alarm_slot { int h, m, on; char name[24]; long last_key; };
+static struct alarm_slot alarms[AL_MAX];
+static int nalarms = 0, alarm_sel = 0;
 static int alarm_loaded = 0;
-static long alarm_last_key = -1;
-static void alarm_save(void)
+static char alarm_type[8];
+static int alarm_typelen = 0;
+static int alarm_name_mode = 0;
+static char alarm_name_buf[24];
+static int alarm_name_len = 0;
+
+static void alarm_name_clamp(char *s)
 {
-    char buf[64]; int n = 0;
-    const char *keys[3] = { "h=", "m=", "on=" };
-    int vals[3] = { alarm_h, alarm_m, alarm_on };
-    for (int k = 0; k < 3; k++) {
-        for (int i = 0; keys[k][i]; i++) buf[n++] = keys[k][i];
-        int v = vals[k];
-        if (v == 0) buf[n++] = '0';
-        else {
-            char t[8]; int ti = 0;
-            while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; }
-            while (ti > 0) buf[n++] = t[--ti];
-        }
-        buf[n++] = '\n';
-    }
-    state_save("/clock.ini", buf, n);
+    int i = 0;
+    while (i < 23 && s[i]) { if ((unsigned char)s[i] < 32) s[i] = ' '; i++; }
+    s[i] = '\0';
 }
-static void alarm_format(char *out, int with_sec)
+static void alarm_format_idx(int idx, char *out)
 {
-    (void)with_sec;
-    out[0] = (char)('0' + alarm_h / 10);
-    out[1] = (char)('0' + alarm_h % 10);
+    int h = idx >= 0 && idx < nalarms ? alarms[idx].h : 0;
+    int m = idx >= 0 && idx < nalarms ? alarms[idx].m : 0;
+    out[0] = (char)('0' + h / 10);
+    out[1] = (char)('0' + h % 10);
     out[2] = ':';
-    out[3] = (char)('0' + alarm_m / 10);
-    out[4] = (char)('0' + alarm_m % 10);
+    out[3] = (char)('0' + m / 10);
+    out[4] = (char)('0' + m % 10);
     out[5] = '\0';
 }
-static void alarm_log_set(void)
+static void alarm_append(char *buf, int *n, int cap, const char *s)
 {
-    char t[8]; alarm_format(t, 0);
+    while (s && *s && *n < cap - 1) buf[(*n)++] = *s++;
+}
+static void alarm_append_int(char *buf, int *n, int cap, int v)
+{
+    char t[8]; int ti = 0;
+    if (v == 0) t[ti++] = '0';
+    else {
+        if (v < 0) { alarm_append(buf, n, cap, "-"); v = -v; }
+        while (v > 0 && ti < 7) { t[ti++] = (char)('0' + v % 10); v /= 10; }
+    }
+    while (ti > 0 && *n < cap - 1) buf[(*n)++] = t[--ti];
+}
+static void alarm_save(void)
+{
+    char buf[640]; int n = 0;
+    alarm_append(buf, &n, (int)sizeof buf, "n=");
+    alarm_append_int(buf, &n, (int)sizeof buf, nalarms);
+    alarm_append(buf, &n, (int)sizeof buf, "\n");
+    for (int i = 0; i < nalarms; i++) {
+        alarm_append_int(buf, &n, (int)sizeof buf, i);
+        alarm_append(buf, &n, (int)sizeof buf, ".h=");
+        alarm_append_int(buf, &n, (int)sizeof buf, alarms[i].h);
+        alarm_append(buf, &n, (int)sizeof buf, "\n");
+        alarm_append_int(buf, &n, (int)sizeof buf, i);
+        alarm_append(buf, &n, (int)sizeof buf, ".m=");
+        alarm_append_int(buf, &n, (int)sizeof buf, alarms[i].m);
+        alarm_append(buf, &n, (int)sizeof buf, "\n");
+        alarm_append_int(buf, &n, (int)sizeof buf, i);
+        alarm_append(buf, &n, (int)sizeof buf, ".on=");
+        alarm_append_int(buf, &n, (int)sizeof buf, alarms[i].on);
+        alarm_append(buf, &n, (int)sizeof buf, "\n");
+        alarm_append_int(buf, &n, (int)sizeof buf, i);
+        alarm_append(buf, &n, (int)sizeof buf, ".name=");
+        alarm_append(buf, &n, (int)sizeof buf, alarms[i].name);
+        alarm_append(buf, &n, (int)sizeof buf, "\n");
+    }
+    state_save("/clock.ini", buf, n);
+    serial_write("clock: alarms saved ");
+    serial_write_dec((uint64_t)nalarms);
+    serial_write("\n");
+}
+static void alarm_log_set(int idx)
+{
+    char t[8]; alarm_format_idx(idx, t);
     serial_write("clock: alarm set ");
     serial_write(t);
-    serial_write(alarm_on ? " on\n" : " off\n");
+    serial_write(idx >= 0 && idx < nalarms && alarms[idx].on ? " on" : " off");
+    if (idx >= 0 && idx < nalarms && alarms[idx].name[0]) {
+        serial_write(" name=");
+        serial_write(alarms[idx].name);
+    }
+    serial_write("\n");
+}
+static int alarm_parse_int(const char *s, int e, int from)
+{
+    int v = 0;
+    for (int i = from; i < e && s[i] >= '0' && s[i] <= '9'; i++) v = v * 10 + (s[i] - '0');
+    return v;
 }
 static void alarm_ensure(void)
 {
     if (alarm_loaded) return;
     alarm_loaded = 1;
-    char buf[64];
+    char buf[640];
     int got = state_load("/clock.ini", buf, (int)sizeof buf);
     if (got > 0) {
-    int p = 0;
-    while (buf[p]) {
-        int e = p; while (buf[e] && buf[e] != '\n') e++;
-        if (buf[p] == 'h' && buf[p+1] == '=') { int v = 0; for (int i = p+2; i < e && buf[i] >= '0' && buf[i] <= '9'; i++) v = v * 10 + (buf[i] - '0'); if (v < 24) alarm_h = v; }
-        else if (buf[p] == 'm' && buf[p+1] == '=') { int v = 0; for (int i = p+2; i < e && buf[i] >= '0' && buf[i] <= '9'; i++) v = v * 10 + (buf[i] - '0'); if (v < 60) alarm_m = v; }
-        else if (buf[p] == 'o' && buf[p+1] == 'n' && buf[p+2] == '=') alarm_on = (p + 3 < e && buf[p+3] == '1');
-        p = e; if (buf[p] == '\n') p++;
+        if (got >= (int)sizeof buf) got = (int)sizeof buf - 1;
+        buf[got] = '\0';
+        int p = 0, maxidx = -1, legacy = 0, lh = -1, lm = -1, lon = 0;
+        while (buf[p]) {
+            int e = p; while (buf[e] && buf[e] != '\n') e++;
+            int len = e - p;
+            if (len > 3 && buf[p] == 'h' && buf[p+1] == '=') { lh = alarm_parse_int(buf, e, p + 2); legacy = 1; }
+            else if (len > 3 && buf[p] == 'm' && buf[p+1] == '=') { lm = alarm_parse_int(buf, e, p + 2); legacy = 1; }
+            else if (len > 4 && buf[p] == 'o' && buf[p+1] == 'n' && buf[p+2] == '=') { lon = alarm_parse_int(buf, e, p + 3) ? 1 : 0; legacy = 1; }
+            else if (len >= 4 && buf[p] >= '0' && buf[p] <= '9' && buf[p+1] == '.') {
+                int idx = buf[p] - '0';
+                if (idx >= 0 && idx < AL_MAX) {
+                    if (idx >= nalarms) {
+                        for (int k = nalarms; k <= idx; k++) {
+                            alarms[k].h = 7; alarms[k].m = 0; alarms[k].on = 0;
+                            alarms[k].name[0] = '\0'; alarms[k].last_key = 0;
+                        }
+                        nalarms = idx + 1;
+                    }
+                    if (len >= 5 && buf[p+2] == 'h' && buf[p+3] == '=') {
+                        int v = alarm_parse_int(buf, e, p + 4);
+                        if (v >= 0 && v < 24) alarms[idx].h = v;
+                    } else if (len >= 5 && buf[p+2] == 'm' && buf[p+3] == '=') {
+                        int v = alarm_parse_int(buf, e, p + 4);
+                        if (v >= 0 && v < 60) alarms[idx].m = v;
+                    } else if (len >= 6 && buf[p+2] == 'o' && buf[p+3] == 'n' && buf[p+4] == '=') {
+                        alarms[idx].on = alarm_parse_int(buf, e, p + 5) ? 1 : 0;
+                    } else if (len >= 8 && buf[p+2] == 'n' && buf[p+3] == 'a' && buf[p+4] == 'm' && buf[p+5] == 'e' && buf[p+6] == '=') {
+                        int k = 0; int from = p + 7;
+                        while (from + k < e && k < 23) { alarms[idx].name[k] = buf[from + k]; k++; }
+                        alarms[idx].name[k] = '\0';
+                        alarm_name_clamp(alarms[idx].name);
+                    }
+                    if (idx > maxidx) maxidx = idx;
+                }
+            }
+            p = e; if (buf[p] == '\n') p++;
+        }
+        if (nalarms == 0 && legacy && lh >= 0 && lh < 24 && lm >= 0 && lm < 60) {
+            nalarms = 1;
+            alarms[0].h = lh; alarms[0].m = lm; alarms[0].on = lon;
+            alarms[0].name[0] = '\0'; alarms[0].last_key = 0;
+        }
+        (void)maxidx;
+        if (nalarms > 0) {
+            serial_write("clock: alarms loaded ");
+            serial_write_dec((uint64_t)nalarms);
+            serial_write("\n");
+        }
     }
-    }
-    if (alarm_h < 0 || alarm_h > 23 || alarm_m < 0 || alarm_m > 59) {
+    if (nalarms == 0) {
         int hh = 7, mm = 0, ss = 0;
         rtc_now(&hh, &mm, &ss);
         if (hh < 0 || hh > 23) hh = 7;
         if (mm < 0 || mm > 59) mm = 0;
-        alarm_h = hh; alarm_m = mm; alarm_on = 0;
+        nalarms = 1;
+        alarms[0].h = hh; alarms[0].m = mm; alarms[0].on = 0;
+        alarms[0].name[0] = '\0'; alarms[0].last_key = 0;
         alarm_save();
     }
+    if (alarm_sel >= nalarms) alarm_sel = nalarms - 1;
+    if (alarm_sel < 0) alarm_sel = 0;
 }
 static void alarm_check(void)
 {
     alarm_ensure();
-    if (!alarm_on) return;
     int hh = -1, mm = -1, ss = -1;
     rtc_now(&hh, &mm, &ss);
     if (hh < 0 || mm < 0) return;
-    if (hh != alarm_h || mm != alarm_m) return;
     int d = 0, mo = 0, yr = 0;
     rtc_today(&d, &mo, &yr);
     long key = (long)yr * 100000000L + (long)mo * 1000000L + (long)d * 10000L + hh * 100L + mm;
-    if (key == alarm_last_key) return;
-    alarm_last_key = key;
-    char t[8]; alarm_format(t, 0);
-    serial_write("clock: alarm ");
-    serial_write(t);
-    serial_write(" triggered\n");
-    audio_ui_beep(880, 300);
-    desktop_notify("Horloge", "Alarme", WC_ICON_CLOCK);
+    for (int i = 0; i < nalarms; i++) {
+        if (!alarms[i].on) continue;
+        if (hh != alarms[i].h || mm != alarms[i].m) continue;
+        if (key == alarms[i].last_key) continue;
+        alarms[i].last_key = key;
+        char t[8]; alarm_format_idx(i, t);
+        serial_write("clock: alarm ");
+        serial_write(t);
+        serial_write(" triggered");
+        if (alarms[i].name[0]) { serial_write(" name="); serial_write(alarms[i].name); }
+        serial_write("\n");
+        audio_ui_beep(880, 300);
+        desktop_notify("Horloge", alarms[i].name[0] ? alarms[i].name : "Alarme", WC_ICON_CLOCK);
+    }
 }
-
+static void alarm_add(void)
+{
+    alarm_ensure();
+    if (nalarms >= AL_MAX) { serial_write("clock: alarm limit\n"); return; }
+    int idx = nalarms++;
+    alarms[idx].h = 7; alarms[idx].m = 0; alarms[idx].on = 0;
+    alarms[idx].name[0] = '\0'; alarms[idx].last_key = 0;
+    alarm_sel = idx; alarm_typelen = 0; alarm_type[0] = '\0'; alarm_name_mode = 0;
+    alarm_save();
+    char t[8]; alarm_format_idx(idx, t);
+    serial_write("clock: alarm added ");
+    serial_write(t);
+    serial_write("\n");
+    alarm_log_set(idx);
+}
+static void alarm_delete(int idx)
+{
+    alarm_ensure();
+    if (idx < 0 || idx >= nalarms) return;
+    char t[8]; alarm_format_idx(idx, t);
+    for (int i = idx; i < nalarms - 1; i++) alarms[i] = alarms[i + 1];
+    nalarms--;
+    if (alarm_sel >= nalarms) alarm_sel = nalarms - 1;
+    if (alarm_sel < 0) alarm_sel = 0;
+    alarm_typelen = 0; alarm_name_mode = 0;
+    alarm_save();
+    serial_write("clock: alarm deleted ");
+    serial_write(t);
+    serial_write(" remaining=");
+    serial_write_dec((uint64_t)nalarms);
+    serial_write("\n");
+}
+static void alarm_toggle(int idx)
+{
+    alarm_ensure();
+    if (idx < 0 || idx >= nalarms) return;
+    alarms[idx].on = !alarms[idx].on;
+    alarms[idx].last_key = 0;
+    alarm_save();
+    alarm_log_set(idx);
+}
+static void alarm_commit_name(void)
+{
+    if (alarm_sel >= 0 && alarm_sel < nalarms) {
+        int k = 0;
+        int len = alarm_name_len; if (len > 23) len = 23;
+        for (; k < len; k++) alarms[alarm_sel].name[k] = alarm_name_buf[k];
+        alarms[alarm_sel].name[k] = '\0';
+        alarm_name_clamp(alarms[alarm_sel].name);
+        alarm_save();
+        serial_write("clock: alarm name ");
+        serial_write(alarms[alarm_sel].name[0] ? alarms[alarm_sel].name : "(vide)");
+        serial_write("\n");
+        alarm_log_set(alarm_sel);
+    }
+    alarm_name_mode = 0;
+}
+static void alarm_commit_typing(int require_len)
+{
+    int len = alarm_typelen;
+    if (len == 0) return;
+    int h = 0, m = 0;
+    if (len == 1) { h = alarm_type[0] - '0'; m = 0; }
+    else if (len == 2) { h = (alarm_type[0] - '0') * 10 + (alarm_type[1] - '0'); m = 0; }
+    else if (len == 3) { h = alarm_type[0] - '0'; m = (alarm_type[1] - '0') * 10 + (alarm_type[2] - '0'); }
+    else { h = (alarm_type[0] - '0') * 10 + (alarm_type[1] - '0'); m = (alarm_type[2] - '0') * 10 + (alarm_type[3] - '0'); }
+    if ((len < require_len) || h < 0 || h > 23 || m < 0 || m > 59) {
+        serial_write("clock: alarm invalid ");
+        for (int i = 0; i < len; i++) serial_write((char[]){ alarm_type[i], 0 });
+        serial_write("\n");
+        if (len >= require_len) { alarm_typelen = 0; alarm_type[0] = '\0'; }
+        return;
+    }
+    alarm_ensure();
+    if (alarm_sel < 0 || alarm_sel >= nalarms) return;
+    alarms[alarm_sel].h = h; alarms[alarm_sel].m = m;
+    alarms[alarm_sel].last_key = 0;
+    alarm_typelen = 0; alarm_type[0] = '\0';
+    alarm_save();
+    alarm_log_set(alarm_sel);
+}
+static void cal_key(int ch)
+{
+    alarm_ensure();
+    if (alarm_name_mode) {
+        if (ch == 27) { alarm_name_mode = 0; painted_once = 0; return; }
+        if (ch == '\n') { alarm_commit_name(); painted_once = 0; return; }
+        if (ch == '\b' || ch == 127) {
+            if (alarm_name_len > 0) alarm_name_len--;
+            alarm_name_buf[alarm_name_len] = '\0';
+            painted_once = 0; return;
+        }
+        if (ch >= 32 && ch < 127 && alarm_name_len < 23) {
+            alarm_name_buf[alarm_name_len++] = (char)ch;
+            alarm_name_buf[alarm_name_len] = '\0';
+            painted_once = 0; return;
+        }
+        return;
+    }
+    if (ch >= '0' && ch <= '9') {
+        if (alarm_sel < 0 || alarm_sel >= nalarms) return;
+        if (alarm_typelen < 4) alarm_type[alarm_typelen++] = (char)ch;
+        if (alarm_typelen == 4) alarm_commit_typing(4);
+        painted_once = 0; return;
+    }
+    if (ch == ':' || ch == ' ') return;
+    if (ch == '\b' || ch == 127) {
+        if (alarm_typelen > 0) { alarm_typelen--; alarm_type[alarm_typelen] = '\0'; painted_once = 0; }
+        return;
+    }
+    if (ch == '\n') { alarm_commit_typing(1); painted_once = 0; return; }
+    if (ch == '\t') {
+        if (nalarms > 0) { alarm_sel = (alarm_sel + 1) % nalarms; alarm_typelen = 0; alarm_name_mode = 0; painted_once = 0; }
+        return;
+    }
+    if (ch == 'n' || ch == 'N') {
+        if (alarm_sel >= 0 && alarm_sel < nalarms) {
+            int k = 0;
+            while (k < 23 && alarms[alarm_sel].name[k]) { alarm_name_buf[k] = alarms[alarm_sel].name[k]; k++; }
+            alarm_name_buf[k] = '\0'; alarm_name_len = k;
+            alarm_name_mode = 1; alarm_typelen = 0;
+            serial_write("clock: alarm edit name\n");
+            painted_once = 0;
+        }
+        return;
+    }
+    if (ch == 'a' || ch == 'A') {
+        if (alarm_sel >= 0) { alarm_toggle(alarm_sel); painted_once = 0; }
+        return;
+    }
+    if (ch == 'd' || ch == 'D') {
+        if (alarm_sel >= 0) { alarm_delete(alarm_sel); painted_once = 0; }
+        return;
+    }
+    if (ch == '+' || ch == '=') { alarm_add(); painted_once = 0; return; }
+    if (ch == 27) { alarm_typelen = 0; cal_close_panel(); return; }
+}
 static void draw_calendar(int W, int H)
 {
     int x, y;
@@ -2278,32 +2520,75 @@ static void draw_calendar(int W, int H)
     gfx_text_ui_bold(x + 16, y + 12, "Notifications", C_INK);
     gfx_text_ui(x + CAL_W - 16 - gfx_text_ui_width("Effacer"), y + 12, "Effacer", C_MUTED);
 
-    gfx_round_rect(x + 14, y + 36, CAL_W - 28, 64, 6, C_WHITE);
-    gfx_round_rect(x + 14, y + 36, CAL_W - 28, 64, 6, C_CHROME_EDGE);
-    gfx_round_rect(x + 15, y + 37, CAL_W - 30, 62, 5, C_WHITE);
+    int cardy = y + 36;
     alarm_ensure();
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_CLOCK, 24), 24, x + 16, y + 40);
-    gfx_text_ui_bold(x + 48, y + 42, "ALARME", C_INK);
-    {
-        char at[8]; alarm_format(at, 0);
-        gfx_text_ui_big(x + 118, y + 40, at, C_INK);
-        gfx_text_ui(x + CAL_W - 70, y + 48, alarm_on ? "ACTIVE" : "ARRET", alarm_on ? C_ACCENT_DEEP : C_MUTED);
-    }
-    {
-        static const char *const bl[4] = { "H-", "H+", "M-", "M+" };
-        for (int i = 0; i < 4; i++) {
-            int bx = x + 16 + i * 48;
-            gfx_round_rect(bx, y + 78, 42, 22, 4, gfx_rgb(0xFF, 0xFF, 0xFF));
-            gfx_frame(bx, y + 78, 42, 22, C_CHROME_EDGE);
-            gfx_text_ui(bx + (42 - gfx_text_ui_width(bl[i])) / 2, y + 82, bl[i], C_INK);
+    gfx_round_rect(x + 14, cardy, CAL_W - 28, 190, 6, C_WHITE);
+    gfx_round_rect(x + 14, cardy, CAL_W - 28, 190, 6, C_CHROME_EDGE);
+    gfx_round_rect(x + 15, cardy + 1, CAL_W - 30, 188, 5, C_WHITE);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_CLOCK, 20), 20, x + 18, cardy + 3);
+    gfx_text_ui_bold(x + 44, cardy + 6, "ALARMES", C_INK);
+    gfx_round_rect(x + CAL_W - 96, cardy + 4, 78, 22, 4, C_ACCENT);
+    gfx_text_ui(x + CAL_W - 96 + (78 - gfx_text_ui_width("AJOUTER")) / 2, cardy + 8, "AJOUTER", C_WHITE);
+    if (nalarms <= 0) {
+        gfx_text_ui(x + 16, cardy + 64, "Aucune alarme - AJOUTER", C_MUTED);
+    } else {
+        if (alarm_sel < 0) alarm_sel = 0;
+        if (alarm_sel >= nalarms) alarm_sel = nalarms - 1;
+        /* selected alarm: direct time field, optional name field, actions */
+        int fx = x + 16, fy = cardy + 34;
+        gfx_round_rect(fx, fy, 84, 28, 4, alarm_typelen ? gfx_rgb(0xE8, 0xF2, 0xFF) : gfx_rgb(0xF4, 0xF6, 0xF9));
+        gfx_frame(fx, fy, 84, 28, alarm_typelen ? C_ACCENT_DEEP : C_CHROME_EDGE);
+        char td[8];
+        if (alarm_typelen > 0) {
+            for (int i = 0; i < 4; i++) td[i] = i < alarm_typelen ? alarm_type[i] : '_';
+            td[4] = '\0';
+            /* show the typed digits with a colon after the hour */
+            char t2[8]; t2[0] = td[0]; t2[1] = td[1]; t2[2] = ':'; t2[3] = td[2]; t2[4] = td[3]; t2[5] = '\0';
+            gfx_text_ui(fx + (84 - gfx_text_ui_width(t2)) / 2, fy + 6, t2, C_INK);
+        } else {
+            alarm_format_idx(alarm_sel, td);
+            gfx_text_ui_big(fx + (84 - gfx_text_ui_width(td)) / 2, fy + 2, td, C_INK);
         }
-        gfx_round_rect(x + 210, y + 78, 74, 22, 4, alarm_on ? gfx_rgb(0x10, 0x7C, 0x10) : gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_frame(x + 210, y + 78, 74, 22, C_CHROME_EDGE);
-        gfx_text_ui(x + 210 + (74 - gfx_text_ui_width(alarm_on ? "ARRETER" : "ACTIVER")) / 2,
-                    y + 82, alarm_on ? "ARRETER" : "ACTIVER", alarm_on ? C_WHITE : C_INK);
+        int nx = x + 108, ny = cardy + 34;
+        gfx_round_rect(nx, ny, 162, 28, 4, alarm_name_mode ? gfx_rgb(0xE8, 0xF2, 0xFF) : gfx_rgb(0xF4, 0xF6, 0xF9));
+        gfx_frame(nx, ny, 162, 28, alarm_name_mode ? C_ACCENT_DEEP : C_CHROME_EDGE);
+        if (alarm_name_mode) {
+            gfx_text_ui(nx + 6, ny + 6, alarm_name_buf, C_INK);
+            gfx_fill(nx + 6 + gfx_text_ui_width(alarm_name_buf), ny + 5, 1, 16, C_ACCENT_DEEP);
+        } else {
+            const char *nm = alarms[alarm_sel].name[0] ? alarms[alarm_sel].name : "(nom facultatif)";
+            gfx_text_ui(nx + 6, ny + 6, nm, alarms[alarm_sel].name[0] ? C_INK : C_MUTED);
+        }
+        int by = cardy + 70;
+        int on = alarms[alarm_sel].on;
+        gfx_round_rect(x + 16, by, 120, 24, 4, on ? gfx_rgb(0x10, 0x7C, 0x10) : gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(x + 16, by, 120, 24, C_CHROME_EDGE);
+        gfx_text_ui(x + 16 + (120 - gfx_text_ui_width(on ? "ARRETER" : "ACTIVER")) / 2, by + 4, on ? "ARRETER" : "ACTIVER", on ? C_WHITE : C_INK);
+        gfx_round_rect(x + 144, by, 126, 24, 4, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(x + 144, by, 126, 24, C_CHROME_EDGE);
+        gfx_text_ui(x + 144 + (126 - gfx_text_ui_width("SUPPRIMER")) / 2, by + 4, "SUPPRIMER", C_INK);
+        /* alarm list: select, status toggle and delete per alarm */
+        int start = 0;
+        if (nalarms > AL_VIS) {
+            start = alarm_sel - AL_VIS / 2;
+            if (start < 0) start = 0;
+            if (start > nalarms - AL_VIS) start = nalarms - AL_VIS;
+        }
+        for (int r = 0; r < AL_VIS && start + r < nalarms; r++) {
+            int ai = start + r;
+            int ry = cardy + 102 + r * 24;
+            if (ai == alarm_sel) gfx_fill(x + 16, ry - 1, CAL_W - 32, 22, gfx_rgb(0xDC, 0xE9, 0xF8));
+            char at[8]; alarm_format_idx(ai, at);
+            gfx_text_ui(x + 22, ry + 4, at, C_INK);
+            char nm[12]; int k = 0;
+            while (k < 10 && alarms[ai].name[k]) { nm[k] = alarms[ai].name[k]; k++; }
+            nm[k] = '\0';
+            gfx_text_ui(x + 72, ry + 4, nm[0] ? nm : "-", C_MUTED);
+            gfx_text_ui(x + CAL_W - 100, ry + 4, alarms[ai].on ? "ON" : "OFF", alarms[ai].on ? gfx_rgb(0x10, 0x7C, 0x10) : C_MUTED);
+            gfx_text_ui(x + CAL_W - 40, ry + 4, "x", C_MUTED);
+        }
     }
-
-    gfx_fill(x + 12, y + 116, CAL_W - 24, 1, C_CHROME_EDGE);
+    gfx_fill(x + 12, y + 116 + AL_SHIFT, CAL_W - 24, 1, C_CHROME_EDGE);
 
     char line[48];
     int n = 0;
@@ -2328,8 +2613,8 @@ static void draw_calendar(int W, int H)
         n = append_text(line, 0, (int)sizeof line, "Pas d'horloge");
     }
     line[n] = '\0';
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_CALENDAR, 16), 16, x + 16, y + 127);
-    gfx_text_ui(x + 40, y + 128, line, C_INK);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_CALENDAR, 16), 16, x + 16, y + (AL_SHIFT + 127));
+    gfx_text_ui(x + 40, y + (AL_SHIFT + 128), line, C_INK);
 
     /* The time, fresh from the chip, large enough to be the thing a user
      * glanced at the tray for. Seconds move, so the panel is damaged on a
@@ -2348,21 +2633,21 @@ static void draw_calendar(int W, int H)
         tm[8] = '\0';
         cal_minute = -1;
     }
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_CLOCK, 16), 16, x + 16, y + 151);
-    gfx_text_ui_big(x + 40, y + 148, tm, C_INK);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_CLOCK, 16), 16, x + 16, y + (AL_SHIFT + 151));
+    gfx_text_ui_big(x + 40, y + (AL_SHIFT + 148), tm, C_INK);
 
-    gfx_fill(x + 12, y + 192, CAL_W - 24, 1, C_CHROME_EDGE);
+    gfx_fill(x + 12, y + (AL_SHIFT + 192), CAL_W - 24, 1, C_CHROME_EDGE);
 
     /* Stopwatch: a real counter driven by timer_ticks (100 Hz). */
-    draw_chrono(x + 16, y + 202, CAL_W - 32);
+    draw_chrono(x + 16, y + (AL_SHIFT + 202), CAL_W - 32);
 
-    gfx_fill(x + 12, y + 288, CAL_W - 24, 1, C_CHROME_EDGE);
+    gfx_fill(x + 12, y + (AL_SHIFT + 288), CAL_W - 24, 1, C_CHROME_EDGE);
 
     int gx = x + (CAL_W - 7 * CAL_CELL) / 2;
     for (int c = 0; c < 7; c++)
         gfx_text_ui(gx + c * CAL_CELL +
                      (CAL_CELL - gfx_text_ui_width(cal_days[c])) / 2,
-                 y + 298, cal_days[c], C_MUTED);
+                 y + (AL_SHIFT + 298), cal_days[c], C_MUTED);
 
     if (!has_date)
         return;
@@ -2372,7 +2657,7 @@ static void draw_calendar(int W, int H)
     for (int day = 1; day <= days; day++) {
         int idx = col + day - 1;
         int cx = gx + (idx % 7) * CAL_CELL;
-        int cy = y + 316 + (idx / 7) * CAL_ROW;
+        int cy = y + (AL_SHIFT + 316) + (idx / 7) * CAL_ROW;
 
         if (day == d) {
             gfx_round_rect(cx + 3, cy + 2, CAL_CELL - 6, 27, 4, C_ACCENT_DEEP);
@@ -2420,7 +2705,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP)
-        return 5;
+        return 7;
     return 3;
 }
 
@@ -2454,6 +2739,8 @@ static const char *ctx_label(int row)
     case 2:  return "Nouveau dossier";
     case 3:  return "Affichage";
     case 4:  return tr("parametres_daffichage");
+    case 5:  return "Panneau de configuration";
+    case 6:  return "Editeur de registre";
     default: return "";
     }
 }
@@ -2561,6 +2848,14 @@ static void ctx_act(int row, int W, int H)
                 if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
             settings_open_page(1);
             serial_write("wm: desktop display settings\n");
+        } else if (row == 5) {
+            open_fixed(WIN_CONTROL);
+            controlwin_open();
+            serial_write("wm: desktop control opened\n");
+        } else if (row == 6) {
+            open_fixed(WIN_REGEDIT);
+            regedit_open();
+            serial_write("wm: desktop regedit opened\n");
         }
     } else if (kind == CTX_ICON) {
         int idx = ctx_icon;
@@ -3065,6 +3360,8 @@ int desktop_program_winid(const char *prog)
     if (strcmp(prog, "recorder") == 0) return WIN_RECORDER;
     if (strcmp(prog, "browser") == 0) return WIN_PROGRAM;
     if (strcmp(prog, "tasklist") == 0) return WIN_TASKMGR;
+    if (strcmp(prog, "control") == 0 || strcmp(prog, "panneau") == 0) return WIN_CONTROL;
+    if (strcmp(prog, "regedit") == 0 || strcmp(prog, "reg") == 0) return WIN_REGEDIT;
     return -1;
 }
 
@@ -3106,9 +3403,9 @@ int desktop_typing(void)
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
-               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL);
+               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
-                           settings_typing() || startmenu_is_open() || install_active ||
+                           settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            app);
 }
 
@@ -3139,6 +3436,11 @@ int desktop_key_char(int ch)
 
     if (settings_typing())
         return settings_key(ch);
+
+    if (cal_open) {
+        cal_key(ch);
+        return 1;
+    }
 
     {
         int fid = focused();
@@ -3201,6 +3503,11 @@ int desktop_key_char(int ch)
         if (fk == WIN_CONTROL) {
             controlwin_key(ch);
             if (!controlwin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_REGEDIT) {
+            regedit_key(ch);
+            if (!regedit_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
         if (fk == WIN_EXPLORER) {
@@ -3376,6 +3683,10 @@ int desktop_key_char(int ch)
                 serial_write("shell: running 'control' from the prompt\n");
                 open_fixed(WIN_CONTROL);
                 controlwin_open();
+            } else if (strcmp(line, "regedit") == 0 || strcmp(line, "reg") == 0) {
+                serial_write("shell: running 'regedit' from the prompt\n");
+                open_fixed(WIN_REGEDIT);
+                regedit_open();
             } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
                 serial_write("shell: running 'browser' from the prompt\n");
                 shell_exec_line("browser");
@@ -3450,6 +3761,9 @@ static void close_window(int id)
     }
     if (w->kind == WIN_CONTROL) {
         controlwin_close();
+    }
+    if (w->kind == WIN_REGEDIT) {
+        regedit_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -3967,6 +4281,18 @@ static void perform_menu_action(int action)
             desktop_open_eventlog();
             break;
         }
+        if (strcmp(p, "control") == 0 || strcmp(p, "panneau") == 0) {
+            serial_write("shell: launched 'control' from the start menu\n");
+            open_fixed(WIN_CONTROL);
+            controlwin_open();
+            break;
+        }
+        if (strcmp(p, "regedit") == 0 || strcmp(p, "reg") == 0) {
+            serial_write("shell: launched 'regedit' from the start menu\n");
+            open_fixed(WIN_REGEDIT);
+            regedit_open();
+            break;
+        }
         wins[WIN_TERM].open = 1;
         wins[WIN_TERM].min = 0;
         raise_window(WIN_TERM);
@@ -4460,27 +4786,76 @@ static void handle_press(int mx, int my, int W, int H)
         int cx, cy;
         cal_rect(W, H, &cx, &cy);
         if (cal_at(mx, my, W, H)) {
-            /* Alarm controls: H-/H+/M-/M+ and on/off. */
-            if (my >= cy + 76 && my < cy + 104) {
-                int changed = 0;
-                if (mx >= cx + 16 && mx < cx + 58) { alarm_h = (alarm_h + 23) % 24; changed = 1; }
-                else if (mx >= cx + 64 && mx < cx + 106) { alarm_h = (alarm_h + 1) % 24; changed = 1; }
-                else if (mx >= cx + 112 && mx < cx + 154) { alarm_m = (alarm_m + 59) % 60; changed = 1; }
-                else if (mx >= cx + 160 && mx < cx + 202) { alarm_m = (alarm_m + 1) % 60; changed = 1; }
-                else if (mx >= cx + 210 && mx < cx + 284) {
-                    alarm_on = !alarm_on;
-                    alarm_last_key = -1;
-                    changed = 1;
-                }
-                if (changed) {
-                    alarm_save();
-                    alarm_log_set();
+            alarm_ensure();
+            int cardy = cy + 36;
+            /* AJOUTER button. */
+            if (mx >= cx + CAL_W - 96 && mx < cx + CAL_W - 18 &&
+                my >= cardy + 4 && my < cardy + 26) {
+                alarm_add();
+                painted_once = 0;
+                return;
+            }
+            if (nalarms > 0 && alarm_sel >= 0 && alarm_sel < nalarms) {
+                /* time field: direct keyboard entry starts here */
+                if (mx >= cx + 16 && mx < cx + 100 && my >= cardy + 34 && my < cardy + 62) {
+                    alarm_typelen = 0; alarm_type[0] = '\0'; alarm_name_mode = 0;
+                    serial_write("clock: alarm time entry\n");
                     painted_once = 0;
                     return;
                 }
+                /* name field */
+                if (mx >= cx + 108 && mx < cx + CAL_W - 16 && my >= cardy + 34 && my < cardy + 62) {
+                    int k = 0;
+                    while (k < 23 && alarms[alarm_sel].name[k]) { alarm_name_buf[k] = alarms[alarm_sel].name[k]; k++; }
+                    alarm_name_buf[k] = '\0'; alarm_name_len = k;
+                    alarm_name_mode = 1; alarm_typelen = 0;
+                    serial_write("clock: alarm edit name\n");
+                    painted_once = 0;
+                    return;
+                }
+                if (my >= cardy + 70 && my < cardy + 94) {
+                    if (mx >= cx + 16 && mx < cx + 136) {
+                        alarm_toggle(alarm_sel);
+                        painted_once = 0;
+                        return;
+                    }
+                    if (mx >= cx + 144 && mx < cx + CAL_W - 16) {
+                        alarm_delete(alarm_sel);
+                        painted_once = 0;
+                        return;
+                    }
+                }
+                /* per-alarm list: select, status toggle, delete */
+                int start = 0;
+                if (nalarms > AL_VIS) {
+                    start = alarm_sel - AL_VIS / 2;
+                    if (start < 0) start = 0;
+                    if (start > nalarms - AL_VIS) start = nalarms - AL_VIS;
+                }
+                for (int r = 0; r < AL_VIS && start + r < nalarms; r++) {
+                    int ai = start + r;
+                    int ry = cardy + 102 + r * 24;
+                    if (my >= ry - 1 && my < ry + 21 && mx >= cx + 16 && mx < cx + CAL_W - 16) {
+                        if (mx >= cx + CAL_W - 104 && mx < cx + CAL_W - 52) {
+                            alarm_toggle(ai);
+                            painted_once = 0;
+                            return;
+                        }
+                        if (mx >= cx + CAL_W - 48 && mx < cx + CAL_W - 16) {
+                            alarm_sel = ai;
+                            alarm_delete(ai);
+                            painted_once = 0;
+                            return;
+                        }
+                        alarm_sel = ai; alarm_typelen = 0; alarm_name_mode = 0;
+                        painted_once = 0;
+                        alarm_log_set(alarm_sel);
+                        return;
+                    }
+                }
             }
             /* Stopwatch controls: Start/Stop and Reset. */
-            if (my >= cy + 256 && my < cy + 282) {
+            if (my >= cy + AL_SHIFT + 256 && my < cy + AL_SHIFT + 282) {
                 if (mx >= cx + 16 && mx < cx + 120) {
                     chrono_toggle();
                     painted_once = 0;
@@ -4493,8 +4868,7 @@ static void handle_press(int mx, int my, int W, int H)
                 }
             }
             if (mx >= cx + 14 && mx < cx + CAL_W - 14 &&
-                my >= cy + 238 && my < cy + 258) {
-                /* Clicking the stopwatch display also toggles it. */
+                my >= cy + AL_SHIFT + 238 && my < cy + AL_SHIFT + 258) {
                 chrono_toggle();
                 painted_once = 0;
             }
@@ -4803,6 +5177,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_CONTROL)
             controlwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                              w->h - TITLE_H - 1);
+        else if (w->kind == WIN_REGEDIT)
+            regedit_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         return;
     }
 
@@ -4991,6 +5368,13 @@ static void layout(void)
     wins[WIN_CONTROL].task  = "Panneau de configuration";
     wins[WIN_CONTROL].kind  = WIN_CONTROL;
     wins[WIN_CONTROL].open  = 0;
+
+    wins[WIN_REGEDIT].w = 780;  wins[WIN_REGEDIT].h = 520;
+    wins[WIN_REGEDIT].x = 120;  wins[WIN_REGEDIT].y = 80;
+    wins[WIN_REGEDIT].title = "Editeur de registre";
+    wins[WIN_REGEDIT].task  = "Editeur de registre";
+    wins[WIN_REGEDIT].kind  = WIN_REGEDIT;
+    wins[WIN_REGEDIT].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -6421,7 +6805,7 @@ void desktop_frame(void)
                 int cx, cy;
                 chrono_last_paint = timer_ticks();
                 cal_rect(W, H, &cx, &cy);
-                dmg_add(W, H, cx + 8, cy + 194, CAL_W - 16, 100);
+                dmg_add(W, H, cx + 8, cy + AL_SHIFT + 194, CAL_W - 16, 100);
                 dmg_add(W, H, W - 94, H - TASKBAR_H + 8, 30, 32);
             }
         }

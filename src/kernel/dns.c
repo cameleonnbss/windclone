@@ -164,6 +164,7 @@ static int build_query(uint8_t *buf)
 
 static int send_query(void)
 {
+    if (!net_card_enabled()) return 0;
     if (!net_resolved()) return 0;
     uint8_t gw_mac[6];
     net_gateway_mac(gw_mac);
@@ -312,6 +313,7 @@ void dns_init(void)
 
 int dns_resolve(const char *name)
 {
+    if (!net_card_enabled()) return 0;
     if (state != DNS_IDLE && state != DNS_DONE && state != DNS_FAIL) return 0;
     if (name == 0 || name[0] == '\0') return 0;
     int i = 0;

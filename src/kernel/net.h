@@ -43,6 +43,11 @@
  * boot right after e1000_init(). */
 void net_init(void);
 
+/* Persistent card switch: when off, net_visit() stops pumping any frame so
+ * DHCP, TCP, UDP and DNS all go quiet; turning it back on resumes. */
+int  net_card_enabled(void);
+void net_set_enabled(int on);
+
 /* Drive the ARP state machine: take any received frames and, on a cadence,
  * (re)send the request. Non-blocking; call from the idle loop every iteration. */
 void net_visit(void);

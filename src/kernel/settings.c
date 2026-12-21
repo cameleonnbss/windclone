@@ -21,6 +21,7 @@
 #include "audio.h"
 #include "log.h"
 #include "mouse.h"
+#include "net.h"
 #include "rtc.h"
 #include "settings.h"
 #include "serial.h"
@@ -51,6 +52,7 @@ static int setting_volume = 54; /* 0..100 */
 static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
 static int setting_lang = 0;   /* 0 français, 1 anglais */
+static int setting_net_enabled = 1; /* carte réseau active */
 static int setting_upd_h = -1, setting_upd_m = -1, setting_upd_found = 0;
 static void settings_save(void);
 static int  name_editing = 0;
@@ -463,7 +465,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
 
 static void settings_append(char *buf, int *p, const char *s)
 {
-    while (*s && *p < 500) buf[(*p)++] = *s++;
+    while (*s && *p < 700) buf[(*p)++] = *s++;
 }
 
 static void settings_ensure_profile(const char *name)
@@ -531,7 +533,7 @@ static void settings_save(void)
     vfs_remove("/settings.tmp");
     int64_t fd = vfs_open_flags("/settings.tmp", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
-    char buf[512];
+    char buf[768];
     int p = 0;
     settings_append(buf, &p, "[utilisateur]\nnom=");
     settings_append(buf, &p, setting_name);
@@ -578,6 +580,8 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_upd_m);
     settings_append(buf, &p, "\nupd_found=");
     settings_append_int(buf, &p, setting_upd_found);
+    settings_append(buf, &p, "\n[reseau]\nactif=");
+    settings_append_int(buf, &p, setting_net_enabled);
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
@@ -611,12 +615,13 @@ void settings_load(void)
     setting_size = 0;
     setting_volume = 54;
     setting_offset = 0;
+    setting_net_enabled = 1;
     int i = 0;
     const char *d = "user";
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
     setting_name[i] = '\0';
 
-    char buf[512];
+    char buf[768];
     int have = 0;
     if (!fat16_present())
         serial_write("settings: warning: no FAT disk, using RAM store\n");
@@ -624,8 +629,8 @@ void settings_load(void)
     int from_settings_ini = (fd >= 0);
     if (fd < 0) fd = vfs_open("/etc/reglages.ini");
     if (fd >= 0) {
-        while (have < 511) {
-            int64_t got = vfs_read(fd, buf + have, 511 - have);
+        while (have < 767) {
+            int64_t got = vfs_read(fd, buf + have, 767 - have);
             if (got <= 0) break;
             have += (int)got;
         }
@@ -638,8 +643,8 @@ void settings_load(void)
     int from_fat = 0;
     if (fat_volume_count() > 0) {
         uint32_t fat_have = 0;
-        char fat_buf[512];
-        int r = fat_read_file(0, "/settings.ini", fat_buf, 511, &fat_have);
+        char fat_buf[768];
+        int r = fat_read_file(0, "/settings.ini", fat_buf, 767, &fat_have);
         if (r >= 0 && fat_have > 0) {
             fat_buf[fat_have] = '\0';
             /* FAT settings override initrd default */
@@ -664,16 +669,22 @@ void settings_load(void)
         desktop_set_ui_scale(setting_size);
         desktop_volume_set(setting_volume);
         rtc_set_offset(0);
+        net_set_enabled(setting_net_enabled);
         settings_ensure_profile(setting_name);
         return;
     }
 
     char *q = buf;
-    int in_user = 0, in_bureau = 0;
+    int in_user = 0, in_bureau = 0, in_reseau = 0;
     while (*q) {
         if (*q == '[') {
             in_user = (strncmp(q, "[compte]", 8) == 0) || (strncmp(q, "[utilisateur]", 13) == 0);
             in_bureau = (strncmp(q, "[bureau]", 8) == 0);
+            in_reseau = (strncmp(q, "[reseau]", 8) == 0);
+        }
+        if ((q == buf || q[-1] == '\n') && in_reseau && strncmp(q, "actif=", 6) == 0) {
+            q += 6;
+            setting_net_enabled = (*q == '1') ? 1 : 0;
         }
         if ((q == buf || q[-1] == '\n') && in_user && strncmp(q, "nom=", 4) == 0) {
             q += 4;
@@ -737,6 +748,7 @@ void settings_load(void)
     desktop_volume_set(setting_volume);
     i18n_set_lang(setting_lang);
     rtc_set_offset(setting_offset);
+    net_set_enabled(setting_net_enabled);
     settings_ensure_profile(setting_name);
     serial_write("settings: clock offset ");
     if (setting_offset < 0) {
@@ -1073,7 +1085,18 @@ void settings_cycle_name(void)
     else
         settings_set_name("user");
 }
+void settings_toggle_net(void)
+{
+    setting_net_enabled = setting_net_enabled ? 0 : 1;
+    net_set_enabled(setting_net_enabled);
+    settings_save();
+    serial_write("settings: reseau ");
+    serial_write(setting_net_enabled ? "actif\n" : "desactive\n");
+}
+int settings_net_enabled(void) { return setting_net_enabled; }
 int settings_lang(void) { return setting_lang; }
 int settings_anim(void) { return setting_anim; }
 int settings_upd_hour(void) { return setting_upd_h; }
 int settings_upd_minute(void) { return setting_upd_m; }
+
+void settings_sync_file(void) { settings_save(); }
