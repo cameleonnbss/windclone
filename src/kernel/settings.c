@@ -49,9 +49,12 @@ static int setting_anim = 1;
 static int setting_theme = 0;   /* 0 clair, 1 sombre */
 static int setting_size = 0;    /* 0 normal, 1 grand */
 static int setting_volume = 54; /* 0..100 */
+static int setting_sound = 1; /* 1 enabled, 0 muted */
 static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
-static int setting_lang = 0;   /* 0 français, 1 anglais */
+static int setting_lang = 1;   /* 0 français, 1 anglais */
+static int setting_ss_min = 5; /* screensaver timeout minutes */
+static int setting_res = 0; /* 0=800x600,1=1024x768,2=1280x720,3=1280x1024 */
 static int setting_net_enabled = 1; /* carte réseau active */
 static int setting_net_dhcp = 1;
 static char setting_net_ip[16] = "10.0.2.15";
@@ -587,6 +590,12 @@ static void settings_save(void)
     settings_append(buf, &p, nbuf);
     settings_append(buf, &p, "\nvolume=");
     settings_append_int(buf, &p, setting_volume);
+    settings_append(buf, &p, "\nsound=");
+    settings_append_int(buf, &p, setting_sound);
+    settings_append(buf, &p, "\nssmin=");
+    settings_append_int(buf, &p, setting_ss_min);
+    settings_append(buf, &p, "\nres=");
+    settings_append_int(buf, &p, setting_res);
     settings_append(buf, &p, "\nlang=");
     settings_append_int(buf, &p, setting_lang);
     settings_append(buf, &p, "\ndecalage=");
@@ -749,6 +758,18 @@ void settings_load(void)
                 q += 7; setting_volume = 0;
                 while (*q >= '0' && *q <= '9') { setting_volume = setting_volume * 10 + (*q - '0'); q++; }
                 if (setting_volume > 100) setting_volume = 100;
+            } else if (strncmp(q, "sound=", 6) == 0) {
+                q += 6; setting_sound = 0;
+                while (*q >= '0' && *q <= '9') { setting_sound = setting_sound * 10 + (*q - '0'); q++; }
+                if (setting_sound > 1) setting_sound = 1;
+            } else if (strncmp(q, "ssmin=", 6) == 0) {
+                q += 6; setting_ss_min = 0;
+                while (*q >= '0' && *q <= '9') { setting_ss_min = setting_ss_min * 10 + (*q - '0'); q++; }
+                if (setting_ss_min != 1 && setting_ss_min != 5 && setting_ss_min != 10) setting_ss_min = 5;
+            } else if (strncmp(q, "res=", 4) == 0) {
+                q += 4; setting_res = 0;
+                while (*q >= '0' && *q <= '9') { setting_res = setting_res * 10 + (*q - '0'); q++; }
+                if (setting_res < 0 || setting_res > 3) setting_res = 0;
             } else if (strncmp(q, "lang=", 5) == 0) {
                 q += 5; setting_lang = 0;
                 while (*q >= '0' && *q <= '9') { setting_lang = setting_lang * 10 + (*q - '0'); q++; }
@@ -783,6 +804,7 @@ void settings_load(void)
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
     desktop_volume_set(setting_volume);
+    audio_set_ui_enabled(setting_sound);
     i18n_set_lang(setting_lang);
     rtc_set_offset(setting_offset);
     net_set_enabled(setting_net_enabled);
@@ -1078,6 +1100,12 @@ int settings_volume(void)
 {
     return setting_volume;
 }
+int settings_sound(void) { return setting_sound; }
+void settings_set_sound(int v) { setting_sound = v ? 1 : 0; settings_save(); }
+int  settings_ss_min(void) { return setting_ss_min; }
+void settings_set_ss_min(int v) { if (v != 1 && v != 5 && v != 10) v = 5; setting_ss_min = v; settings_save(); }
+int  settings_res(void) { return setting_res; }
+void settings_set_res(int v) { if (v < 0 || v > 3) v = 0; setting_res = v; settings_save(); }
 
 void settings_toggle_theme(void)
 {

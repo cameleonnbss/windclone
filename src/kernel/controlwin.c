@@ -5,6 +5,7 @@
 #include "controlwin.h"
 #include "desktop.h"
 #include "settings.h"
+#include "audio.h"
 #include "net.h"
 #include "gfx.h"
 #include "rtc.h"
@@ -220,6 +221,33 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
         return;
     }
     int cx = x + CP_SIDE + 24;
+    if (page == 1) {
+        int ly = y + 72;
+        for (int i = 0; i < 4; i++) {
+            int bx = cx + 170 + i * 90;
+            if (mx >= bx && mx < bx + 80 && my >= ly - 4 && my < ly + 18) {
+                settings_set_res(i);
+                return;
+            }
+        }
+        const int ss_opts[3] = { 1, 5, 10 };
+        for (int i = 0; i < 3; i++) {
+            int bx = cx + 170 + i * 60;
+            if (mx >= bx && mx < bx + 50 && my >= ly + 28 && my < ly + 50) {
+                settings_set_ss_min(ss_opts[i]);
+                return;
+            }
+        }
+    }
+    if (page == 2) {
+        int ly = y + 72;
+        int cbx = cx, cby = ly + 60;
+        if (mx >= cbx && mx < cbx + 18 && my >= cby && my < cby + 18) {
+            settings_set_sound(!settings_sound());
+            audio_set_ui_enabled(settings_sound());
+            return;
+        }
+    }
     if (page == 3) {
         int ly = y + 72;
         if (mx >= cx + 165 && mx < cx + 435) {
@@ -316,7 +344,28 @@ void controlwin_draw(int x, int y, int w, int h)
         res[n++] = 'x';
         v = (uint64_t)gfx_height(); ti = 0; if (!v) t[ti++] = '0'; while (v) { t[ti++] = (char)('0' + v % 10); v /= 10; } while (ti) res[n++] = t[--ti];
         res[n] = '\0';
-        put_line(cx, ly, "Resolution", res, gfx_rgb(0x1A, 0x1A, 0x1A));
+        (void)res;
+        const char *res_opts[4] = { "800x600", "1024x768", "1280x720", "1280x1024" };
+        gfx_text_ui_bold(cx, ly, "Resolution", gfx_rgb(0x33, 0x33, 0x33));
+        for (int i = 0; i < 4; i++) {
+            int bx = cx + 170 + i * 90;
+            uint32_t bg = (i == settings_res()) ? gfx_rgb(0x00, 0x67, 0xC0) : gfx_rgb(0xEE, 0xEE, 0xEE);
+            uint32_t fg = (i == settings_res()) ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A);
+            gfx_round_rect(bx, ly - 4, 80, 22, 4, bg);
+            gfx_text_ui(bx + 6, ly, res_opts[i], fg);
+        }
+        /* screensaver timeout */
+        gfx_text_ui_bold(cx, ly + 32, "Economiseur (min)", gfx_rgb(0x33, 0x33, 0x33));
+        const int ss_opts[3] = { 1, 5, 10 };
+        for (int i = 0; i < 3; i++) {
+            int bx = cx + 170 + i * 60;
+            uint32_t bg = (ss_opts[i] == settings_ss_min()) ? gfx_rgb(0x00, 0x67, 0xC0) : gfx_rgb(0xEE, 0xEE, 0xEE);
+            uint32_t fg = (ss_opts[i] == settings_ss_min()) ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A);
+            char lbl[4]; lbl[0] = (char)('0' + ss_opts[i]); lbl[1] = '\0';
+            if (ss_opts[i] >= 10) { lbl[0] = '1'; lbl[1] = '0'; lbl[2] = '\0'; }
+            gfx_round_rect(bx, ly + 28, 50, 22, 4, bg);
+            gfx_text_ui(bx + 16, ly + 32, lbl, fg);
+        }
         int wall = desktop_wall_style();
         buf[0] = (char)('0' + (wall < 0 ? 0 : (wall % 10))); buf[1] = '\0';
         put_line(cx, ly + 28, "Fond d ecran", buf, gfx_rgb(0x1A, 0x1A, 0x1A));
@@ -328,6 +377,11 @@ void controlwin_draw(int x, int y, int w, int h)
         buf[n++] = '%'; buf[n] = '\0';
         put_line(cx, ly, "Volume", buf, gfx_rgb(0x1A, 0x1A, 0x1A));
         put_line(cx, ly + 28, "Peripherique", "SB16 / sortie audio", gfx_rgb(0x1A, 0x1A, 0x1A));
+        /* mute checkbox */
+        int cbx = cx, cby = ly + 60;
+        gfx_round_rect(cbx, cby, 18, 18, 4, settings_sound() ? gfx_rgb(0x00, 0x67, 0xC0) : gfx_rgb(0xEE, 0xEE, 0xEE));
+        gfx_text_ui(cbx + 24, cby + 2, "Sons systeme", gfx_rgb(0x1A, 0x1A, 0x1A));
+        if (settings_sound()) gfx_text_ui(cbx + 4, cby + 1, "X", gfx_rgb(0xFF, 0xFF, 0xFF));
     } else if (page == 3) {
         int net_on = settings_net_enabled();
         put_line(cx, ly, "Interface", "Ethernet e1000", gfx_rgb(0x1A, 0x1A, 0x1A));

@@ -1379,6 +1379,8 @@ static uint64_t last_icon_click;
 static int icon_drag_idx = -1;
 static int icon_sel_multi[12];
 static int icon_renaming = 0;
+static uint64_t last_input_tick = 0;
+static int screensaver_active = 0;
 static int icon_rename_idx = -1;
 static char icon_rename_buf[32];
 static int icon_rename_len = 0;
@@ -4234,6 +4236,8 @@ void desktop_key(int ev)
 {
     if (!gfx_ready())
         return;
+    last_input_tick = timer_ticks();
+    if (screensaver_active) { screensaver_active = 0; painted_once = 0; return; }
 
     int W = gfx_width();
     int H = gfx_height();
@@ -6946,6 +6950,14 @@ void desktop_frame(void)
     if (!laid_out)
         layout();
 
+    if (screensaver_active) {
+        gfx_fill(0, 0, W, H, gfx_rgb(0x00, 0x00, 0x00));
+        const uint32_t *lp = wc_icon_pixels(WC_ICON_SCREENSAVER, 64);
+        gfx_blit_argb(lp, 64, W/2 - 32, H/2 - 32);
+        painted_once = 1;
+        return;
+    }
+
     /* The phase this frame could draw. It only advances on a motion frame: an
      * event frame freezes it (see `motion` below), because a whole-picture move
      * needs whole-picture damage, and mixing that with a program's output would
@@ -6958,6 +6970,19 @@ void desktop_frame(void)
 
     int mx = mouse_x();
     int my = mouse_y();
+    {
+        static int lmx = -1, lmy = -1;
+        if (mx != lmx || my != lmy) {
+            lmx = mx; lmy = my;
+            last_input_tick = timer_ticks();
+            if (screensaver_active) { screensaver_active = 0; painted_once = 0; }
+        }
+        if (!screensaver_active && last_input_tick != 0) {
+            uint64_t idle = timer_ticks() - last_input_tick;
+            uint64_t thresh = (uint64_t)settings_ss_min() * 60 * 100;
+            if (idle >= thresh) { screensaver_active = 1; painted_once = 0; }
+        }
+    }
     int left = mouse_left();
     /* A click is an edge, not a level, and the edge is latched by the mouse IRQ:
      * the compositor now paints on its own clock (wallpaper and transitions), so
