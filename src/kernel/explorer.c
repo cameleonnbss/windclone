@@ -1407,6 +1407,7 @@ static void ex_empty_trash(void)
 
 static void ex_move_into(const char *src, const char *folder)
 {
+    int copy = keyboard_ctrl_down();
     /* Dropping an item into the folder that already contains it is a no-op. */
     char parent[96];
     ex_copy(parent, (int)sizeof parent, src);
@@ -1432,7 +1433,9 @@ static void ex_move_into(const char *src, const char *folder)
     }
     char dst[128];
     ex_unique(dst, (int)sizeof dst, folder, ex_base(src));
-    int64_t r = vfs_rename(src, dst);
+    int64_t r;
+    if (copy) r = vfs_copy_path(src, dst, NULL, NULL);
+    else r = vfs_rename(src, dst);
     if (r < 0) {
         ex_status_set(r == WC_EEXIST ? tr("ce_nom_existe_deja") :
                       r == WC_EBUSY ? tr("element_en_cours_dutilisation") :
@@ -1445,7 +1448,17 @@ static void ex_move_into(const char *src, const char *folder)
     serial_write(" -> ");
     serial_write(dst);
     serial_write("\n");
-    ex_status_set(tr("deplace"));
+    if (copy) {
+        serial_write("explorer: drop copy ");
+        serial_write(ex_base(src));
+        serial_write("\n");
+        ex_status_set(tr("copie"));
+    } else {
+        serial_write("explorer: drop move ");
+        serial_write(ex_base(src));
+        serial_write("\n");
+        ex_status_set(tr("deplace"));
+    }
     ex_scan();
 }
 
@@ -2830,11 +2843,14 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 ex_sel = idx;
                 ex_sel_anchor = idx;
             }
-            if (!ctrl && !shift) {
+            if (!shift) {
                 ex_drag_armed = 1;
                 ex_drag_dx = mx;
                 ex_drag_dy = my;
                 ex_copy(ex_drag_src, (int)sizeof ex_drag_src, ex_rows[idx].full);
+                serial_write("explorer: drag ");
+                serial_write(ex_rows[idx].name);
+                serial_write("\n");
             }
             klog("wm: explorer select %s", ex_rows[idx].name);
             return 1;
