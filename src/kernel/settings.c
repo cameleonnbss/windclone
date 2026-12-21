@@ -719,6 +719,14 @@ void settings_load(void)
     if (have == 0) {
         serial_write("settings: no settings file\n");
         settings_first_boot = 1;
+        /* Apply the defaults even with no file, so the desktop (wallpaper
+         * included) starts from the same state as a first boot. */
+        desktop_wall_set(setting_wall);
+        desktop_accent_set(setting_accent);
+        desktop_set_anim(setting_anim);
+        desktop_set_theme(setting_theme);
+        desktop_set_ui_scale(setting_size);
+        desktop_volume_set(setting_volume);
     } else if (!from_settings_ini && !from_fat) {
         serial_write("settings: using initrd default, first boot\n");
         settings_first_boot = 1;
