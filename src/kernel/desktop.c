@@ -1403,6 +1403,34 @@ static struct {
     { 28, 348, "Corbeille",   WIN_TRASH,    0 },
 };
 static int icon_removed[5];
+#define DESKTOP_FILE_MAX 32
+static struct { char name[64]; int is_dir; } desktop_files[DESKTOP_FILE_MAX];
+static int desktop_file_count = 0;
+
+static void desktop_scan_bureau(void)
+{
+    desktop_file_count = 0;
+    vfs_mkdir("/Bureau");
+    struct wc_dirent de;
+    uint64_t idx = 0;
+    while (desktop_file_count < DESKTOP_FILE_MAX) {
+        int64_t r = vfs_dirent(idx++, &de);
+        if (r < 0) break;
+        if (de.name[0] == '\0') continue;
+        /* only /Bureau/ entries */
+        const char *prefix = "/Bureau/";
+        int is_bureau = 1;
+        for (int q = 0; prefix[q]; q++) if (de.name[q] != prefix[q]) { is_bureau = 0; break; }
+        if (!is_bureau) continue;
+        /* strip prefix */
+        int pi = 0;
+        for (int q = 8; de.name[q] && pi < 63; q++) desktop_files[desktop_file_count].name[pi++] = de.name[q];
+        desktop_files[desktop_file_count].name[pi] = '\0';
+        if (desktop_files[desktop_file_count].name[0] == '\0') continue;
+        desktop_files[desktop_file_count].is_dir = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
+        desktop_file_count++;
+    }
+}
 static int desktop_sort_mode = 0; /* 0 manual,1 name,2 type,3 date */
 static int sel_icon = -1;
 static uint64_t last_icon_click;
@@ -3156,6 +3184,7 @@ static void ctx_act(int row, int W, int H)
             path[pi] = '\0';
             int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
             if (fd >= 0) { vfs_close(fd); desktop_open_note(path); }
+            desktop_scan_bureau();
             serial_write("wm: desktop new text file\n");
         }
     } else if (kind == CTX_TASKBAR) {
@@ -6046,6 +6075,42 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
+    /* Desktop files from /Bureau. */
+    for (int i = 0; i < desktop_file_count; i++) {
+        int fx = 108 + (i / 4) * 80;
+        int fy = 28 + (i % 4) * 80;
+        if (mx < fx || mx >= fx + ICON_W || my < fy || my >= fy + ICON_H)
+            continue;
+        /* single click: select (reuse sel_icon = -2 marker? use a separate) */
+        uint64_t now = timer_ticks();
+        static uint64_t last_file_click;
+        static int last_file_idx = -1;
+        if (last_file_idx == i && (now - last_file_click) < 80) {
+            /* double click: open */
+            char path[128]; int pi = 0;
+            const char *root = "/Bureau/";
+            for (int q = 0; root[q]; q++) path[pi++] = root[q];
+            for (int q = 0; desktop_files[i].name[q] && pi < 120; q++) path[pi++] = desktop_files[i].name[q];
+            path[pi] = '\0';
+            if (desktop_files[i].is_dir) {
+                explorer_open_at(path);
+                wins[WIN_EXPLORER].open = 1;
+                wins[WIN_EXPLORER].min = 0;
+                raise_window(WIN_EXPLORER);
+            } else {
+                desktop_open_note(path);
+            }
+            last_file_idx = -1;
+            painted_once = 0;
+            return;
+        }
+        last_file_idx = i;
+        last_file_click = now;
+        sel_icon = -1;
+        painted_once = 0;
+        return;
+    }
+
     /* Desktop icons: select on single click, launch on double click, drag to move. */
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
         if (icon_removed[i])
@@ -7376,6 +7441,8 @@ void desktop_tick(void)
 
 void desktop_frame(void)
 {
+    static int scanned = 0;
+    if (!scanned) { desktop_scan_bureau(); scanned = 1; }
     if (!gfx_ready())
         return;
 
@@ -7835,6 +7902,12 @@ void desktop_frame(void)
             gfx_text_ui(fx + 4, fy + 2, icon_rename_buf, gfx_rgb(0x00, 0x00, 0x00));
             gfx_fill(fx + 4 + gfx_text_ui_width(icon_rename_buf), fy + 2, 1, 14, gfx_rgb(0x00, 0x78, 0xD4));
         }
+    }
+    /* Desktop files from /Bureau */
+    for (int i = 0; i < desktop_file_count; i++) {
+        int fx = 108 + (i / 4) * 80;
+        int fy = 28 + (i % 4) * 80;
+        draw_icon(fx, desktop_files[i].name, WIN_EXPLORER, fy, 0);
     }
 
     /* The snap ghost goes under the dragged window, so it reads as a place the
