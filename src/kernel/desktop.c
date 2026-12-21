@@ -6564,6 +6564,7 @@ static void handle_press(int mx, int my, int W, int H)
             settings_set_sound(!settings_sound());
             audio_set_ui_enabled(settings_sound());
             serial_write("wm: tray volume\n");
+            painted_once = 0;
         }
         /* Bell icon (W-122) opens notifications */
         if (mx >= W - 130 && mx < W - 108) {
@@ -6597,6 +6598,7 @@ static void handle_press(int mx, int my, int W, int H)
             anim_menu_start = 0;
             power_open = 0;
             qs_open = !qs_open;
+            painted_once = 0;
             klog(qs_open ? "wm: quick settings opened" : "wm: quick settings closed");
             return;
         }
