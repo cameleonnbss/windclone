@@ -538,6 +538,11 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_CLOSE);
         return;
     }
+    /* Ctrl+Esc opens the start menu. */
+    if (base == 0x01 && ctrl_down && !alt_down && !win_down) {
+        sys_push(WC_SYS_CTRL_ESC);
+        return;
+    }
     if (base == 0x11 && alt_down && ctrl_down) {
         sys_push(WC_SYS_WALLPAPER);
         return;

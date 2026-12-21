@@ -4116,6 +4116,15 @@ void desktop_key(int ev)
         serial_write("\n");
         break;
 
+    case WC_SYS_CTRL_ESC:
+        serial_write("wm: hotkey ctrl-esc\n");
+        if (!startmenu_is_open()) {
+            startmenu_open(W, H);
+            anim_menu_start = anim_clock();
+            menu_paint_slide = ANIM_TRAVEL;
+        }
+        break;
+
     case WC_SYS_DESKTOP:
         /* Win+D: the same action row the start menu offers, reached from the
          * keyboard. One function, so the two entry points cannot disagree
@@ -4127,11 +4136,13 @@ void desktop_key(int ev)
             anim_menu_start = 0;
         }
         serial_write("wm: shortcut Win+D\n");
+        serial_write("wm: hotkey win-d\n");
         toggle_show_desktop();
         break;
 
     case WC_SYS_EXPLORER:
         serial_write("wm: shortcut Win+E\n");
+        serial_write("wm: hotkey win-e\n");
         explorer_open_at("docs");
         break;
 
@@ -4167,6 +4178,7 @@ void desktop_key(int ev)
 
     case WC_SYS_RUN:
         serial_write("wm: shortcut Win+R\n");
+        serial_write("wm: hotkey win-r\n");
         if (run_open)
             run_close();
         else
@@ -4197,6 +4209,7 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_CLOSE:
+        serial_write("wm: hotkey alt-f4\n");
         if (run_open) {
             serial_write("wm: shortcut Alt+F4 run\n");
             run_close();
