@@ -1098,6 +1098,7 @@ static void ex_dialog_commit(void)
 static void ex_new_folder(void)
 {
     ex_dlg_open(1);
+    klog("wm: explorer new folder\n");
 }
 
 static void ex_new_text_file(void)
