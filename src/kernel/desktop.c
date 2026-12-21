@@ -5001,10 +5001,15 @@ void desktop_key(int ev)
 
     switch (ev) {
     case WC_SYS_LOCK:
+        serial_write("wm: shortcut Win+L\n");
+        serial_write("wm: hotkey win-l\n");
         login_lock();
+        painted_once = 0;
         break;
 
     case WC_SYS_ALT_TAB:
+        serial_write("wm: hotkey alt-tab\n");
+        painted_once = 0;
         if (!sw_open) {
             /* Freeze the ring: front to back, visible windows only. Minimised
              * ones are in the taskbar and closed ones do not exist; a switcher
@@ -5227,6 +5232,8 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_SECURE:
+        serial_write("wm: shortcut Ctrl+Alt+Del\n");
+        serial_write("wm: hotkey ctrl-alt-del\n");
         secure_open = 1;
         painted_once = 0;
         serial_write("wm: secure screen opened\n");

@@ -460,6 +460,14 @@ static void keyboard_decode(uint8_t sc)
                 return;
             }
         }
+        /* Ctrl+Alt+Del is the one extended chord the desktop owns: the
+         * Delete key is E0 53, so it never reaches the normal (non-extended)
+         * handler where the other chords are claimed. Claim it here before it
+         * becomes a CSI sequence, or the secure screen never opens. */
+        if ((sc & 0x7F) == 0x53 && ctrl_down && alt_down && !(sc & 0x80)) {
+            sys_push(WC_SYS_SECURE);
+            return;
+        }
         if ((sc & 0x80) == 0)
             kb_extended(sc);
         return;
