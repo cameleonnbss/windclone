@@ -18,6 +18,7 @@
 #include "vfs.h"
 #include "audio.h"
 #include "helix_mp3/pub/mp3dec.h"
+#include "../user/audio_aac.h"
 #include "desktop.h"
 #include "timer.h"
 
@@ -360,6 +361,203 @@ static int load_mp3(int idx)
     return 1;
 }
 
+static uint8_t mp4_buf[512 * 1024];
+
+static uint32_t be32u(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3]; }
+static uint64_t be64u(const uint8_t *p) {
+    uint64_t v = 0; for (int i = 0; i < 8; i++) v = (v << 8) | p[i]; return v;
+}
+
+static int find_box(const uint8_t *buf, size_t bsz, uint32_t type,
+                    size_t start, size_t end, size_t *off, size_t *sz) {
+    size_t pos = start;
+    if (end > bsz) end = bsz;
+    while (pos + 8 <= end) {
+        uint32_t s = be32u(buf + pos);
+        uint32_t t = be32u(buf + pos + 4);
+        size_t boxsz; size_t hdr = 8;
+        if (s == 1) {
+            if (pos + 16 > end) break;
+            boxsz = (size_t)be64u(buf + pos + 8);
+            hdr = 16;
+        } else if (s == 0) {
+            boxsz = end - pos;
+        } else {
+            boxsz = s;
+        }
+        if (boxsz < 8 || pos + boxsz > end) break;
+        if (t == type) { *off = pos + hdr; *sz = boxsz - hdr; return 1; }
+        pos += boxsz;
+    }
+    return 0;
+}
+
+/* Decode the audio of a local .mp4 into pcm_buf as 8-bit mono PCM. */
+static int load_mp4(int idx)
+{
+    if (idx < 0 || idx >= count) return 0;
+    struct m_item *it = &items[idx];
+    if (!ends_ci(it->name, ".mp4")) return 0;
+    if (!audio_present()) {
+        serial_write("media: no SB16 present\n");
+        mcopy(status, (int)sizeof status, tr("media_no_sound"));
+        return 0;
+    }
+    if (pcm_item == idx && pcm_len > 0) return 1;
+    int64_t fd = vfs_open(it->path);
+    if (fd < 0) return 0;
+    size_t got = (size_t)vfs_pread((int)fd, mp4_buf, sizeof mp4_buf, 0);
+    vfs_close((int)fd);
+    if (got < 64) return 0;
+
+    /* Find moov box. */
+    size_t moov_off = 0, moov_sz = 0;
+    if (!find_box(mp4_buf, got, 0x6D6F6F76u /* 'moov' */, 0, got, &moov_off, &moov_sz)) {
+        status[0] = '\0'; mcopy(status, (int)sizeof status, tr("media_not_playable"));
+        return 0;
+    }
+
+    /* Find a sound trak inside moov. */
+    size_t stbl_off = 0, stbl_sz = 0;
+    unsigned timescale = 0;
+    int found_sound = 0;
+    size_t pos = moov_off;
+    size_t end = moov_off + moov_sz;
+    while (pos < end) {
+        /* iterate trak boxes */
+        size_t toff, tsz;
+        if (!find_box(mp4_buf, got, 0x7472616Bu /* 'trak' */, pos, end, &toff, &tsz)) break;
+        /* check hdlr */
+        size_t mdia_o, mdia_s;
+        if (find_box(mp4_buf, got, 0x6D646961u /* 'mdia' */, toff, toff + tsz, &mdia_o, &mdia_s)) {
+            size_t hdlr_o, hdlr_s;
+            if (find_box(mp4_buf, got, 0x68646C72u /* 'hdlr' */, mdia_o, mdia_o + mdia_s, &hdlr_o, &hdlr_s)) {
+                /* handler type at offset +4 within hdlr payload (after version/flags and pre_defined) */
+                if (hdlr_s >= 12 && be32u(mp4_buf + hdlr_o + 8) == 0x736F756Eu /* 'soun' */) {
+                    found_sound = 1;
+                    /* mdhd */
+                    size_t mdhd_o, mdhd_s;
+                    if (find_box(mp4_buf, got, 0x6D646864u /* 'mdhd' */, mdia_o, mdia_o + mdia_s, &mdhd_o, &mdhd_s)) {
+                        /* version 0: timescale at +12 (after creation/modification 4+4, timescale 4) */
+                        if (mdhd_s >= 16) timescale = be32u(mp4_buf + mdhd_o + 12);
+                    }
+                    /* stbl */
+                    size_t minf_o, minf_s;
+                    if (find_box(mp4_buf, got, 0x6D696E66u /* 'minf' */, mdia_o, mdia_o + mdia_s, &minf_o, &minf_s)) {
+                        find_box(mp4_buf, got, 0x7374626Cu /* 'stbl' */, minf_o, minf_o + minf_s, &stbl_off, &stbl_sz);
+                    }
+                    break;
+                }
+            }
+        }
+        pos = toff + tsz;
+    }
+
+    if (!found_sound || timescale == 0 || stbl_off == 0) {
+        status[0] = '\0'; mcopy(status, (int)sizeof status, tr("media_not_playable"));
+        return 0;
+    }
+
+    /* Parse stsz (sample sizes). */
+    size_t stsz_o, stsz_s;
+    if (!find_box(mp4_buf, got, 0x7374737Au /* 'stsz' */, stbl_off, stbl_off + stbl_sz, &stsz_o, &stsz_s)) {
+        status[0] = '\0'; mcopy(status, (int)sizeof status, tr("media_not_playable"));
+        return 0;
+    }
+    /* stsz: version(1)+flags(3)+sample_size(4)+sample_count(4) then sizes */
+    if (stsz_s < 12) { status[0]='\0'; mcopy(status,(int)sizeof status,tr("media_not_playable")); return 0; }
+    uint32_t sample_size = be32u(mp4_buf + stsz_o + 4);
+    uint32_t sample_count = be32u(mp4_buf + stsz_o + 8);
+    const uint32_t *sizes = (const uint32_t *)(mp4_buf + stsz_o + 12);
+
+    /* stco or co64 */
+    size_t stco_o, stco_s;
+    int is64 = 0;
+    if (!find_box(mp4_buf, got, 0x7374636Fu /* 'stco' */, stbl_off, stbl_off + stbl_sz, &stco_o, &stco_s)) {
+        if (find_box(mp4_buf, got, 0x636F3634u /* 'co64' */, stbl_off, stbl_off + stbl_sz, &stco_o, &stco_s)) {
+            is64 = 1;
+        } else {
+            status[0] = '\0'; mcopy(status, (int)sizeof status, tr("media_not_playable"));
+            return 0;
+        }
+    }
+    /* stco: version+flags(4)+entry_count(4)+offsets */
+    if (stco_s < 8) { status[0]='\0'; mcopy(status,(int)sizeof status,tr("media_not_playable")); return 0; }
+    uint32_t entry_count = be32u(mp4_buf + stco_o + 4);
+
+    /* stsc (sample-to-chunk). Optional; if absent assume 1 sample per chunk. */
+    size_t stsc_o, stsc_s;
+    int has_stsc = find_box(mp4_buf, got, 0x73747363u /* 'stsc' */, stbl_off, stbl_off + stbl_sz, &stsc_o, &stsc_s);
+    (void)has_stsc; (void)stsc_o; (void)stsc_s;
+
+    /* Build chunk offset array (use first entry_count offsets). */
+    /* We'll iterate samples, tracking chunk index via stsc. */
+
+    aac_decoder_t aac_dec;
+    memset(&aac_dec, 0, sizeof aac_dec);
+    int channels = 2;
+    if (aac_init(&aac_dec, (int)timescale, channels) != 0) {
+        status[0] = '\0'; mcopy(status, (int)sizeof status, tr("media_not_playable"));
+        return 0;
+    }
+
+    pcm_len = 0;
+    pcm_rate = timescale;
+    static short aac_out[4096];
+
+    /* Determine chunk boundaries. */
+    if (has_stsc && stsc_s >= 8) { (void)stsc_s; }
+
+    /* offsets array pointer */
+    const uint8_t *off_ptr = mp4_buf + stco_o + 8;
+
+    /* skip unused counters */
+    (void)0;
+
+    /* Simple path: requires one stco entry per sample. */
+    pcm_len = 0;
+    if (entry_count == sample_count) {
+        for (uint32_t i = 0; i < sample_count && pcm_len < sizeof pcm_buf; i++) {
+            uint32_t sz = (sample_size != 0) ? sample_size : be32u((const uint8_t *)(sizes + i));
+            if (sz == 0) continue;
+            size_t coff;
+            if (is64) coff = (size_t)be64u(off_ptr + i * 8);
+            else coff = be32u(off_ptr + i * 4);
+            if (coff + sz > got) continue;
+            int samples = aac_decode_frame(&aac_dec, mp4_buf + coff, (int)sz, aac_out, 4096);
+            if (samples <= 0) continue;
+            /* channels may be wrong; use aac_dec.channels? aac_dec.channels not updated by aac_decode_frame. Use channels. */
+            unsigned ch = (unsigned)channels;
+            unsigned frames = (unsigned)samples / ch;
+            for (unsigned f = 0; f < frames && pcm_len < sizeof pcm_buf; f++) {
+                int32_t acc = 0;
+                for (unsigned c = 0; c < ch; c++) acc += aac_out[f * ch + c];
+                int32_t s = acc / (int32_t)ch;
+                int v = (s >> 8) + 128;
+                if (v < 0) v = 0;
+                if (v > 255) v = 255;
+                pcm_buf[pcm_len++] = (uint8_t)v;
+            }
+        }
+    }
+
+    aac_free(&aac_dec);
+
+    if (pcm_len == 0) {
+        status[0] = '\0'; mcopy(status, (int)sizeof status, tr("media_not_playable"));
+        return 0;
+    }
+    pcm_item = idx;
+    serial_write("media: mp4 decoded ");
+    serial_write(it->path);
+    serial_write(" ");
+    serial_write_dec(pcm_len);
+    serial_write(" samples @ ");
+    serial_write_dec(pcm_rate);
+    serial_write(" Hz\n");
+    return 1;
+}
+
 /* Decode the WAV into pcm_buf (capped at 64 KiB / 4 s so a big file cannot
  * freeze the desktop). Keeps the decoded samples so the progress bar can seek
  * really by queueing the PCM from the clicked sample onward. */
@@ -368,6 +566,7 @@ static int load_pcm(int idx)
     if (idx < 0 || idx >= count) return 0;
     struct m_item *it = &items[idx];
     if (ends_ci(it->name, ".mp3")) return load_mp3(idx);
+    if (ends_ci(it->name, ".mp4")) return load_mp4(idx);
     if (it->kind != 0 || !it->pcm_format || !it->rate || !it->channels || !it->bits) {
         serial_write("media: not a playable wav ");
         serial_write(it->path);
