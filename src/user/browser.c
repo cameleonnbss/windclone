@@ -132,6 +132,7 @@ static int img_count;
 
 /* Navigation target prepared by fetch_url() for load_fetched(). */
 static char nav_url[BR_URL_MAX];
+static char nav_prev_addr[BR_URL_MAX];
 static int nav_push, nav_secure, nav_has_url, nav_youtube;
 
 static struct br_line lines[BR_LINE_MAX];
@@ -892,11 +893,11 @@ static void resolve_link(const char *href, char *out)
     out[cut] = '\0';
 }
 
-static int has_video_ext(const char *u)
+static int url_has_ext(const char *u, const char *const *exts, int count)
 {
-    int n = slen(u);
-    const char *exts[4] = {".mp4", ".mjpeg", ".mjpg", ".avi"};
-    for (int k = 0; k < 4; k++) {
+    int n = 0;
+    while (u[n] != '\0' && u[n] != '?' && u[n] != '#') n++;
+    for (int k = 0; k < count; k++) {
         int el = slen(exts[k]);
         if (n >= el) {
             int ok = 1;
@@ -909,6 +910,12 @@ static int has_video_ext(const char *u)
         }
     }
     return 0;
+}
+
+static int has_video_ext(const char *u)
+{
+    static const char *exts[4] = {".mp4", ".mjpeg", ".mjpg", ".avi"};
+    return url_has_ext(u, exts, 4);
 }
 
 static int has_image_ext(const char *u)
@@ -922,21 +929,16 @@ static int has_image_ext(const char *u)
 
 static int has_download_ext(const char *u)
 {
-    int n = slen(u);
-    const char *exts[7] = {".mp4", ".mjpeg", ".mjpg", ".avi", ".zip", ".bin", ".jpg"};
-    for (int k = 0; k < 7; k++) {
-        int el = slen(exts[k]);
-        if (n >= el) {
-            int ok = 1;
-            for (int i = 0; i < el; i++) {
-                char a = u[n - el + i], b = exts[k][i];
-                if (a >= 'A' && a <= 'Z') a += 32;
-                if (a != b) { ok = 0; break; }
-            }
-            if (ok) return 1;
-        }
-    }
-    return 0;
+    static const char *exts[] = {
+        ".mp4", ".mjpeg", ".mjpg", ".avi", ".zip", ".bin", ".jpg",
+        ".jpeg", ".png", ".gif", ".webp", ".bmp", ".ico", ".pdf",
+        ".gz", ".tgz", ".tar", ".7z", ".rar", ".exe", ".msi", ".iso",
+        ".img", ".mp3", ".wav", ".ogg", ".flac", ".doc", ".docx",
+        ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".csv", ".txt",
+        ".json", ".xml", ".woff", ".woff2", ".ttf", ".otf", ".jar",
+        ".apk", ".deb", ".rpm", ".whl", ".sql", ".db"
+    };
+    return url_has_ext(u, exts, (int)(sizeof exts / sizeof exts[0]));
 }
 
 static int type_is(const char *t, const char *w)
@@ -2250,19 +2252,49 @@ static void make_dl_name(const char *url, char *out, int cap)
     out[n] = '\0';
 }
 
-static unsigned long save_fetched_to_tmp(const char *url)
+/* Name + size notification: shown in the status line and logged so the serial
+ * transcript records the same words the user sees. */
+static void download_notify(const char *name, unsigned long total)
 {
-    char name[48], path[64];
+    char sz[24];
+    unsigned sn = app_dec(sz, 0, total, sizeof sz);
+    sz[sn] = '\0';
+    char sb[64];
+    unsigned n = app(sb, 0, "TELECHARGE: ", sizeof sb);
+    unsigned suffix = 2u + sn + 8u;          /* " (" + digits + " octets)" */
+    unsigned room = (sizeof sb - 1 > n + suffix) ? (unsigned)(sizeof sb - 1 - n - suffix) : 0;
+    unsigned k = 0;
+    while (name[k] && k < room) { sb[n++] = name[k++]; }
+    n = app(sb, n, " (", sizeof sb);
+    n = app(sb, n, sz, sizeof sb);
+    n = app(sb, n, " octets)", sizeof sb);
+    sb[n] = '\0';
+    scopy(status, sizeof status, sb);
+    char line[160];
+    n = app(line, 0, "browser: notify ", sizeof line);
+    n = app(line, n, name, sizeof line);
+    n = app(line, n, " ", sizeof line);
+    n = app_dec(line, n, total, sizeof line);
+    n = app(line, n, " octets\n", sizeof line);
+    wc_write(STDOUT_FILENO, line, n);
+}
+
+static unsigned long save_fetched_to_dir(const char *url, const char *dir, int notify)
+{
+    char name[48], path[96];
     make_dl_name(url, name, sizeof name);
     unsigned pn = 0;
-    const char *pfx = "/tmp/";
-    while (*pfx) path[pn++] = *pfx++;
+    while (*dir && pn < sizeof path - 1) path[pn++] = *dir++;
     for (int i = 0; name[i] && pn < sizeof path - 1; i++) path[pn++] = name[i];
     path[pn] = '\0';
     long in = wc_open("/net/fetched");
     if (in < 0) return 0;
     long out = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (out < 0) { wc_close(in); return 0; }
+    if (out < 0) {
+        wc_close(in);
+        scopy(status, sizeof status, "ENREGISTREMENT IMPOSSIBLE");
+        return 0;
+    }
     unsigned long total = 0;
     char buf[1024];
     for (;;) {
@@ -2279,7 +2311,7 @@ static unsigned long save_fetched_to_tmp(const char *url)
     }
     wc_close(in);
     wc_close(out);
-    char line[100];
+    char line[160];
     unsigned n = 0;
     n = app(line, n, "browser: downloaded ", sizeof line);
     n = app_dec(line, n, total, sizeof line);
@@ -2287,8 +2319,29 @@ static unsigned long save_fetched_to_tmp(const char *url)
     n = app(line, n, path, sizeof line);
     line[n] = '\n';
     wc_write(STDOUT_FILENO, line, n + 1);
-    scopy(status, sizeof status, "FICHIER ENREGISTRE DANS /TMP");
+    if (notify)
+        download_notify(name, total);
+    else
+        scopy(status, sizeof status, "FICHIER ENREGISTRE DANS /TMP");
     return total;
+}
+
+static unsigned long save_fetched_to_tmp(const char *url)
+{
+    return save_fetched_to_dir(url, "/tmp/", 0);
+}
+
+/* True when a fetched body looks like an HTML document. The kernel keeps only
+ * the response body (no Content-Type), so unknown URLs are classified by their
+ * first non-space bytes: HTML starts with '<', anything else is a file. */
+static int body_is_html(const unsigned char *b, unsigned long n)
+{
+    if (n == 0) return 1;
+    unsigned long i = 0;
+    if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) i = 3;
+    while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r')) i++;
+    if (i >= n) return 1;
+    return b[i] == '<';
 }
 
 static void download_current(void)
@@ -2323,7 +2376,7 @@ static void download_url(const char *url)
         render_screen();
         return;
     }
-    save_fetched_to_tmp(url);
+    save_fetched_to_dir(url, "/Telechargements/", 1);
     render_screen();
 }
 
@@ -2564,6 +2617,24 @@ static void load_fetched(void)
             net[0] = '\0';
     }
     const char *display = nav_has_url ? nav_url : net;
+
+    /* Unknown extension: a non-HTML body fetched as a page is a file, so save
+     * it in /Telechargements and keep the previous page and its address. */
+    if (!nav_youtube && nav_has_url && display[0] != '\0' &&
+        !body_is_html((const unsigned char *)page, plen)) {
+        save_fetched_to_dir(display, "/Telechargements/", 1);
+        if (nav_prev_addr[0] != '\0') {
+            scopy(addr, sizeof addr, nav_prev_addr);
+            addr_len = slen(addr);
+            current_secure = starts(addr, "https://");
+            addr_edit = starts(addr, "about:home") ? 1 : 0;
+            page_mode = addr_edit ? 0 : 1;
+        }
+        fetched_is_page = 0;
+        render_screen();
+        return;
+    }
+
     if (display[0] != '\0') {
         scopy(current_url, sizeof current_url, display);
         current_secure = starts(display, "https://");
@@ -2781,6 +2852,7 @@ static int fetch_url(const char *input, int kind)
         nav_youtube = 1;
     }
 
+    scopy(nav_prev_addr, sizeof nav_prev_addr, prev_addr);
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
     current_secure = secure;
@@ -2977,6 +3049,7 @@ static int fetch_post(const char *input, const char *body, int blen)
     lb[n++] = '\n';
     wc_write(STDOUT_FILENO, lb, n);
 
+    scopy(nav_prev_addr, sizeof nav_prev_addr, prev_addr);
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
     current_secure = secure;
