@@ -4729,6 +4729,39 @@ int desktop_key_char(int ch)
             } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
                 serial_write("shell: running 'browser' from the prompt\n");
                 shell_exec_line("browser");
+            } else if (strcmp(line, "notepad") == 0 || strcmp(line, "note") == 0) {
+                serial_write("shell: running 'notepad' from the prompt\n");
+                desktop_open_note(NULL);
+            } else if (strcmp(line, "mspaint") == 0 || strcmp(line, "paint") == 0) {
+                serial_write("shell: running 'mspaint' from the prompt\n");
+                desktop_open_paint(NULL);
+            } else if (strcmp(line, "cmd") == 0 || strcmp(line, "command") == 0) {
+                serial_write("shell: running 'cmd' from the prompt\n");
+                open_fixed(WIN_TERM);
+            } else if (strcmp(line, "explorer") == 0) {
+                serial_write("shell: running 'explorer' from the prompt\n");
+                explorer_open_at("");
+                wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+            } else if (vfs_exists(line)) {
+                if (vfs_isdir(line)) {
+                    serial_write("shell: running explorer on path\n");
+                    explorer_open_at(line);
+                    wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+                } else {
+                    const char *dot = NULL;
+                    for (int i = 0; line[i]; i++) if (line[i] == '.') dot = &line[i];
+                    if (dot && (strcmp(dot, ".bmp") == 0 || strcmp(dot, ".png") == 0 || strcmp(dot, ".paint2") == 0 ||
+                                strcmp(dot, ".BMP") == 0 || strcmp(dot, ".PNG") == 0 || strcmp(dot, ".PAINT2") == 0)) {
+                        serial_write("shell: running paint on file\n");
+                        desktop_open_paint(line);
+                    } else if (dot && (strcmp(dot, ".rtf") == 0 || strcmp(dot, ".RTF") == 0)) {
+                        serial_write("shell: running wordpad on file\n");
+                        desktop_open_wordpad(line);
+                    } else {
+                        serial_write("shell: running notepad on file\n");
+                        desktop_open_note(line);
+                    }
+                }
             } else {
                 shell_exec_line(line);
             }
