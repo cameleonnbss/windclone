@@ -65,6 +65,8 @@ static char dlg_entry_full[16][128];
 static int dlg_entry_dir[16];
 static int dlg_count = 0;
 static int dlg_sel = 0;
+static int dlg_overwrite = 0;
+static char dlg_overwrite_target[128];
 static char find_text[64];
 static int find_len = 0;
 static char repl_text[64];
@@ -956,6 +958,35 @@ static int dialog_is_dir(const char *path){
     return 0;
 }
 
+static void dlg_new_folder(void){
+    const char *base = "Nouveau dossier";
+    char name[64]; int ni = 0; while(base[ni] && ni < 63){ name[ni]=base[ni]; ni++; } name[ni]='\0';
+    char full[128];
+    for(int attempt=0; attempt<100; attempt++){
+        if(attempt>0){
+            int j=0; while(base[j] && j<63){ name[j]=base[j]; j++; }
+            name[j]='\0';
+            char suffix[16]; int si=0; suffix[si++]=' '; suffix[si++]='(';
+            int v=attempt+1; char tmp[8]; int ti=0; if(v>=10) tmp[ti++]= (char)('0'+v/10); tmp[ti++]= (char)('0'+v%10); tmp[ti]='\0';
+            for(int k=0; tmp[k] && si<14; k++) suffix[si++]=tmp[k];
+            suffix[si++]=')'; suffix[si]='\0';
+            int ln=0; while(name[ln]) ln++;
+            for(int k=0; suffix[k] && ln<63; k++) name[ln++]=suffix[k];
+            name[ln]='\0';
+        }
+        dlg_join(full, (int)sizeof full, dlg_dir, name);
+        if(!vfs_exists(full)) break;
+    }
+    serial_write("wm: notewin dialog new folder\n");
+    int64_t r = vfs_mkdir(full);
+    if(r==0){
+        serial_write("wm: notewin mkdir "); serial_write(full); serial_write("\n");
+        dlg_goto(dlg_dir);
+    } else {
+        serial_write("wm: notewin mkdir fail\n");
+    }
+}
+
 static void dlg_accept(void){
     if(dlg_path[0]=='\0'){
         if(dlg_sel>=0 && dlg_sel<dlg_count){
@@ -979,9 +1010,17 @@ static void dlg_accept(void){
     serial_write("wm: notewin dialog accept ");
     serial_write(target);
     serial_write("\n");
-    if(dlg==DLG_OPEN) do_open_path(target);
-    else { set_filename(target); do_save(); }
-    dlg=DLG_NONE;
+    if(dlg==DLG_OPEN) { do_open_path(target); dlg=DLG_NONE; }
+    else {
+        if (vfs_exists(target)) {
+            dlg_overwrite = 1;
+            int i=0; while(target[i] && i<127){ dlg_overwrite_target[i]=target[i]; i++; }
+            dlg_overwrite_target[i]='\0';
+            serial_write("wm: notewin overwrite confirm\n");
+            return;
+        }
+        set_filename(target); do_save(); dlg=DLG_NONE;
+    }
 }
 
 static void dlg_select_row(int row){
@@ -1142,6 +1181,18 @@ void notewin_key(int ch){
         return;
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
+        if(dlg_overwrite){
+            if(ch=='y'||ch=='Y'||ch=='o'||ch=='O'||ch=='\n'||ch==19){
+                dlg_overwrite=0;
+                set_filename(dlg_overwrite_target);
+                do_save();
+                dlg=DLG_NONE;
+            } else if(ch=='n'||ch=='N'||ch==27){
+                dlg_overwrite=0;
+            }
+            return;
+        }
+        if(ch==14){ dlg_new_folder(); return; }
         if(ch==27){ dlg=DLG_NONE; return; }
         if(ch=='\n' || (ch==19 && dlg==DLG_SAVEAS)){ dlg_accept(); return; }
         if(ch=='\b'){
@@ -1256,6 +1307,10 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         int dx=wx+10, dy=wy+30, dw=ww-20, dh=wh-40;
         if(mx>=dx+8 && mx<dx+8+84 && my>=dy+52 && my<dy+52+22){
             char par[128]; dlg_parent(dlg_dir, par, sizeof par); dlg_goto(par);
+            return;
+        }
+        if(mx>=dx+96 && mx<dx+96+120 && my>=dy+52 && my<dy+52+22){
+            dlg_new_folder();
             return;
         }
         int by=dy+dh-28;
@@ -1401,6 +1456,7 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_frame(dx,dy,dw,dh,gfx_rgb(0x40,0x40,0x40));
         gfx_text_ui(dx+8,dy+8, dlg==DLG_OPEN?"Ouvrir":"Enregistrer sous", gfx_rgb(0,0,0));
         gfx_text_ui(dx+150,dy+8,dlg_dir,gfx_rgb(0x00,0x60,0xC0));
+        if(dlg_overwrite) gfx_text_ui(dx+8,dy+28+22+4,"Fichier existant. Remplacer ? (O/N)",gfx_rgb(0xC0,0x00,0x00));
         /* path field */
         gfx_fill(dx+8,dy+28,dw-16,20,gfx_rgb(0xFF,0xFF,0xFF));
         gfx_frame(dx+8,dy+28,dw-16,20,gfx_rgb(0x80,0x80,0x80));
@@ -1410,6 +1466,10 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_fill(dx+8,dy+52,84,22,gfx_rgb(0xEA,0xEA,0xEA));
         gfx_frame(dx+8,dy+52,84,22,gfx_rgb(0x80,0x80,0x80));
         gfx_text_ui(dx+16,dy+57,"^ Remonter",gfx_rgb(0,0,0));
+        /* Nouveau dossier button */
+        gfx_fill(dx+96,dy+52,120,22,gfx_rgb(0xEA,0xEA,0xEA));
+        gfx_frame(dx+96,dy+52,120,22,gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(dx+102,dy+57,"Nouveau dossier",gfx_rgb(0,0,0));
         gfx_text_ui(dx+100,dy+57,"Dossiers et fichiers :",gfx_rgb(0x66,0x66,0x66));
         /* file list */
         int ly=dy+80;

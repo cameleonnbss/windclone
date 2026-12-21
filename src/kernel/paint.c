@@ -107,6 +107,8 @@ static int  has_file = 0;
 
 /* file dialog: 0=none 1=saveas 2=open */
 static int dialog = 0;
+static int dlg_overwrite = 0;
+static char dlg_overwrite_target[160];
 static char dlg_dir[128] = "/docs";
 static char dlg_buf[128];
 static int  dlg_len = 0;
@@ -932,6 +934,36 @@ static int dialog_is_dir(const char *path) {
     return 0;
 }
 
+static void dlg_new_folder(void) {
+    const char *base = "Nouveau dossier";
+    char name[64]; int ni = 0; while (base[ni] && ni < 63) { name[ni] = base[ni]; ni++; } name[ni] = '\0';
+    char full[160];
+    for (int attempt = 0; attempt < 100; attempt++) {
+        if (attempt > 0) {
+            int j = 0; while (base[j] && j < 63) { name[j] = base[j]; j++; } name[j] = '\0';
+            char suffix[16]; int si = 0; suffix[si++] = ' '; suffix[si++] = '(';
+            int v = attempt + 1; char tmp[8]; int ti = 0;
+            if (v >= 10) tmp[ti++] = (char)('0' + v / 10);
+            tmp[ti++] = (char)('0' + v % 10); tmp[ti] = '\0';
+            for (int k = 0; tmp[k] && si < 14; k++) suffix[si++] = tmp[k];
+            suffix[si++] = ')'; suffix[si] = '\0';
+            int ln = 0; while (name[ln]) ln++;
+            for (int k = 0; suffix[k] && ln < 63; k++) name[ln++] = suffix[k];
+            name[ln] = '\0';
+        }
+        path_join(full, sizeof full, dlg_dir, name);
+        if (!vfs_exists(full)) break;
+    }
+    serial_write("paint: dialog new folder\n");
+    int64_t r = vfs_mkdir(full);
+    if (r == 0) {
+        serial_write("paint: mkdir "); serial_write(full); serial_write("\n");
+        dlg_goto(dlg_dir);
+    } else {
+        serial_write("paint: mkdir fail\n");
+    }
+}
+
 static void dlg_accept(void) {
     if (dlg_buf[0] == '\0') {
         if (dlg_sel >= 0 && dlg_sel < dlg_count && dlg_isdir[dlg_sel]) {
@@ -957,6 +989,13 @@ static void dlg_accept(void) {
                 target[n] = '\0';
             }
         }
+        if (vfs_exists(target)) {
+            dlg_overwrite = 1;
+            int i = 0; while (target[i] && i < 159) { dlg_overwrite_target[i] = target[i]; i++; }
+            dlg_overwrite_target[i] = '\0';
+            serial_write("paint: overwrite confirm\n");
+            return;
+        }
         save_paint_path(target);
         dlg_close();
     } else if (dialog == 2) {
@@ -966,6 +1005,17 @@ static void dlg_accept(void) {
 }
 
 static void dlg_key(int ch) {
+    if (dlg_overwrite) {
+        if (ch == 'y' || ch == 'Y' || ch == 'o' || ch == 'O' || ch == '\n') {
+            dlg_overwrite = 0;
+            save_paint_path(dlg_overwrite_target);
+            dlg_close();
+        } else if (ch == 'n' || ch == 'N' || ch == 27) {
+            dlg_overwrite = 0;
+        }
+        return;
+    }
+    if (ch == 14) { dlg_new_folder(); return; }
     if (ch == 27) { dlg_close(); return; }
     if (ch == '\n') { dlg_accept(); return; }
     if (ch == '\b') {
