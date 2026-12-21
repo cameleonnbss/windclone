@@ -67,6 +67,7 @@ static int  ex_sel_anchor = -1; /* first selected row for shift-range */
 static int  ex_selected[EX_MAX]; /* multi-selection mask */
 static int  ex_sort_asc = 1;    /* 1 ascending, 0 descending */
 static int  ex_sort_col = 0;    /* 0 name, 1 type, 2 size */
+static int  ex_view = 0;        /* 0 details, 1 large icons, 2 list */
 static char ex_filter[64];
 static int  ex_filter_len = 0;
 static int  ex_page;
@@ -923,7 +924,11 @@ static void ex_path_save(void)
 {
     char buf[160]; int n = 0;
     const char *k = "path="; while (*k) buf[n++] = *k++;
-    for (int i = 0; ex_path[i] && n < 150; i++) buf[n++] = ex_path[i];
+    for (int i = 0; ex_path[i] && n < 140; i++) buf[n++] = ex_path[i];
+    buf[n++] = '\n';
+    /* view */
+    const char *kv = "view="; while (*kv) buf[n++] = *kv++;
+    buf[n++] = (char)('0' + (ex_view < 0 ? 0 : (ex_view > 2 ? 2 : ex_view)));
     buf[n++] = '\n';
     state_save(EX_STATE, buf, n);
 }
@@ -937,6 +942,12 @@ static int ex_path_restore(void)
     p[n] = '\0';
     if (n == 0) return 0;
     ex_copy(ex_path, (int)sizeof ex_path, p);
+    /* view */
+    char *vp = NULL;
+    for (char *q = buf; *q; q++) {
+        if (q[0]=='v' && q[1]=='i' && q[2]=='e' && q[3]=='w' && q[4]=='=') { vp = q; break; }
+    }
+    if (vp) { ex_view = vp[5] - '0'; if (ex_view < 0 || ex_view > 2) ex_view = 0; }
     serial_write("wm: explorer restored path ");
     serial_write(ex_path[0] ? ex_path : "C:\\");
     serial_write("\n");
@@ -2306,6 +2317,14 @@ void explorer_draw(int x, int y, int w, int h)
     if (ex_addr_edit)
         gfx_fill(cx0 + 114 + gfx_text_ui_width(crumb), ay + 7, 1, 15, C_INK_CHROME);
 
+    /* View selector button. */
+    int view_x = cx0 + cw - 260;
+    const char *view_labels[3] = { "D", "G", "L" };
+    gfx_round_rect(view_x, ay, 28, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
+    gfx_round_rect(view_x, ay, 28, 30, 4, C_BORDER_CHROME);
+    gfx_round_rect(view_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
+    gfx_text_ui(view_x + 9, ay + 7, view_labels[ex_view], C_INK_CHROME);
+
     /* Star button: pin/unpin the current folder as a favorite. */
     int star_x = cx0 + cw - 226;
     int star_on = (ex_fav_index(ex_path) >= 0);
@@ -2851,6 +2870,15 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
     if (my >= cy + 8 && my < cy + 38 &&
         mx >= x + w - 226 && mx < x + w - 198) {
         ex_fav_toggle();
+        return 1;
+    }
+    /* View cycle button. */
+    if (my >= cy + 8 && my < cy + 38 &&
+        mx >= x + w - 260 && mx < x + w - 232) {
+        ex_view = (ex_view + 1) % 3;
+        ex_path_save();
+        ex_status_set("Vue changee");
+        klog("wm: explorer view %d", ex_view);
         return 1;
     }
 
