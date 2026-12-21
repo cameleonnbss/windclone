@@ -130,6 +130,9 @@ jobs:
           txt = open('/tmp/wc-wm.log', 'rb').read().decode('latin-1', 'replace')
           m = re.search(r'vidplay: done frames=(\d+) audio_ms=(\d+) drift_ms=(\d+)', txt)
           if not m:
+              print('::error title=vidplay::missing vidplay: done frames=')
+              tail = txt.strip().splitlines()[-20:]
+              print('::error title=vidplay-tail::' + ' | '.join(tail))
               raise SystemExit('FAIL: missing vidplay: done frames= marker')
           frames, audio_ms, drift = int(m.group(1)), int(m.group(2)), int(m.group(3))
           print('frames=%d audio_ms=%d drift_ms=%d' % (frames, audio_ms, drift))
@@ -270,9 +273,9 @@ jobs:
                   "wm: notification badge"]
           for n in need:
               if n not in txt:
-                  print('FAIL: missing %s' % n)
-                  print('--- serial tail ---')
-                  print(txt[-1200:])
+                  print('::error title=starttask::missing %s' % n)
+                  tail = txt.strip().splitlines()[-20:]
+                  print('::error title=starttask-tail::' + ' | '.join(tail))
                   raise SystemExit(1)
           print('STARTTASK OK')
           PY
