@@ -4974,13 +4974,27 @@ void desktop_key(int ev)
             for (int q = 0; root[q]; q++) path[pi++] = root[q];
             for (int q = 0; desktop_files[sel_desktop_file].name[q] && pi < 120; q++) path[pi++] = desktop_files[sel_desktop_file].name[q];
             path[pi] = '\0';
-            /* move to /Corbeille/ */
+            /* move to /Corbeille/ with .orig sidecar */
             char trashpath[128]; int ti = 0;
             const char *tr = "/Corbeille/";
             for (int q = 0; tr[q]; q++) trashpath[ti++] = tr[q];
             for (int q = 0; desktop_files[sel_desktop_file].name[q] && ti < 120; q++) trashpath[ti++] = desktop_files[sel_desktop_file].name[q];
             trashpath[ti] = '\0';
             vfs_rename(path, trashpath);
+            /* write .orig sidecar */
+            char side[160]; int si = 0;
+            for (int q = 0; trashpath[q]; q++) side[si++] = trashpath[q];
+            const char *ext = ".orig";
+            for (int q = 0; ext[q]; q++) side[si++] = ext[q];
+            side[si] = '\0';
+            int64_t fd = vfs_open_flags(side, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (fd >= 0) {
+                /* write original path */
+                const char *orig = path;
+                int oi = 0; while (orig[oi]) oi++;
+                vfs_write(fd, orig, oi);
+                vfs_close(fd);
+            }
             desktop_scan_bureau();
             sel_desktop_file = -1;
             painted_once = 0;
