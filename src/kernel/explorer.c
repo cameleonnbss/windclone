@@ -96,6 +96,7 @@ static int  ex_search_edit;
 static char ex_addr[128];
 static int  ex_addr_len;
 static int  ex_addr_fresh;   /* the current path is selected: typing replaces it */
+static int  ex_recent_open = 0;
 
 /* Navigation history for back/forward. */
 static char ex_hist[16][96];
@@ -2113,6 +2114,7 @@ static void ex_address_commit(void)
         serial_write("wm: explorer address ");
         serial_write(ex_path[0] ? ex_path : "C:\\");
         serial_write("\n");
+        serial_write("explorer: path typed\n");
         ex_scan();
         serial_write("wm: explorer rows ");
         serial_write_dec((uint64_t)ex_count);
@@ -2463,6 +2465,24 @@ void explorer_draw(int x, int y, int w, int h)
     gfx_round_rect(star_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
     gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16, star_x + 6, ay + 7,
                        star_on ? C_ACCENT_CHROME : C_MUTED_CHROME);
+
+    /* Recent paths button (puce). */
+    int rec_x = cx0 + cw - 196;
+    gfx_round_rect(rec_x, ay, 28, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
+    gfx_round_rect(rec_x, ay, 28, 30, 4, C_BORDER_CHROME);
+    gfx_round_rect(rec_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
+    gfx_text_ui(rec_x + 10, ay + 7, "•", C_INK_CHROME);
+    if (ex_recent_open) {
+        int ry = cy + 40;
+        int rw = 170;
+        int rx = cx0 + cw - 260;
+        gfx_round_rect(rx, ry, rw, ex_hist_n * 18 + 4, 4, C_WHITE_CHROME);
+        gfx_round_rect(rx, ry, rw, ex_hist_n * 18 + 4, 4, C_BORDER_CHROME);
+        for (int i = 0; i < ex_hist_n; i++) {
+            char cr[96]; ex_display_path(ex_hist[i], cr, 96);
+            gfx_text_ui(rx + 6, ry + 2 + i * 18, cr, C_INK_CHROME);
+        }
+    }
 
     gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, gfx_rgb(0xFB, 0xFB, 0xFB));
     gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, C_BORDER_CHROME);
@@ -3097,6 +3117,28 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         ex_fav_toggle();
         return 1;
     }
+    /* Recent paths button (puce). */
+    if (my >= cy + 8 && my < cy + 38 &&
+        mx >= x + w - 196 && mx < x + w - 168) {
+        ex_recent_open = !ex_recent_open;
+        return 1;
+    }
+    /* Recent dropdown selection. */
+    if (ex_recent_open && my >= cy + 40 && my < cy + 40 + ex_hist_n * 18 &&
+        mx >= x + w - 260 && mx < x + w - 90) {
+        int idx = (my - (cy + 40)) / 18;
+        if (idx >= 0 && idx < ex_hist_n) {
+            ex_copy(ex_path, (int)sizeof ex_path, ex_hist[idx]);
+            ex_path_save();
+            ex_sel = -1;
+            ex_page = 0;
+            ex_recent_open = 0;
+            ex_scan();
+            serial_write("explorer: recent selected\n");
+            return 1;
+        }
+    }
+    if (ex_recent_open) ex_recent_open = 0;
     /* View cycle button. */
     if (my >= cy + 8 && my < cy + 38 &&
         mx >= x + w - 260 && mx < x + w - 232) {
