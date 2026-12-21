@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "wordpad.h"
+#include "desktop.h"
 #include "gfx.h"
 #include "i18n.h"
 #include "serial.h"
@@ -27,8 +28,7 @@ static int wrap = 1;
 static int dirty;
 static int has_file;
 static char filename[128];
-static char clip[2048];
-static int clip_len;
+
 static int scroll;
 static char status[128];
 
@@ -359,7 +359,7 @@ void wordpad_open(const char *path)
     active = 1;
     len = 0; caret = 0; sel_anchor = -1; wrap = 1; dirty = 0; has_file = 0;
     filename[0] = '\0';
-    clip_len = 0;
+    wc_clip_len = 0;
     scroll = 0;
     dl = 0;
     esc_state = 0;
@@ -411,21 +411,22 @@ static void copy_selection(void)
 {
     if (!has_sel()) { serial_write("wordpad: copied 0\n"); return; }
     int s = sel_lo(), e = sel_hi();
-    clip_len = e - s;
-    if (clip_len > (int)sizeof clip) clip_len = (int)sizeof clip;
-    for (int i = 0; i < clip_len; i++) clip[i] = buf[s + i];
-    slog("copied", clip_len);
+    wc_clip_len = e - s;
+    if (wc_clip_len > 2047) wc_clip_len = 2047;
+    for (int i = 0; i < wc_clip_len; i++) wc_clip[i] = buf[s + i];
+    wc_clip[wc_clip_len] = '\0';
+    slog("copied", wc_clip_len);
 }
 
 static void paste_clip(void)
 {
-    if (clip_len <= 0) { serial_write("wordpad: pasted 0\n"); return; }
+    if (wc_clip_len <= 0) { serial_write("wordpad: pasted 0\n"); return; }
     if (has_sel()) delete_sel();
-    int n = clip_len;
+    int n = wc_clip_len;
     if (len + n >= WP_MAX) n = WP_MAX - 1 - len;
     if (n <= 0) return;
     for (int i = len; i >= caret; i--) buf[i + n] = buf[i];
-    for (int i = 0; i < n; i++) buf[caret + i] = clip[i];
+    for (int i = 0; i < n; i++) buf[caret + i] = wc_clip[i];
     len += n; caret += n; buf[len] = '\0'; dirty = 1;
     slog("pasted", n);
 }

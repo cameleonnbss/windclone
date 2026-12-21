@@ -18,6 +18,10 @@
 void desktop_frame(void);
 void desktop_tick(void);
 
+/* Shared Windows clipboard (text). */
+extern char wc_clip[2048];
+extern int  wc_clip_len;
+
 /* True when the desktop has motion of its own to show — the wallpaper's phase
  * has moved since the last frame. The idle loop ORs this into its redraw
  * decision, so a background that drifts does not need a mouse packet to keep

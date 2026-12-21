@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "notewin.h"
+#include "desktop.h"
 #include "gfx.h"
 #include "serial.h"
 #include "string.h"
@@ -33,8 +34,7 @@ static int esc_state = 0;
 static int esc_p1 = 0, esc_p2 = 0, esc_semi = 0;
 static uint64_t esc_tick = 0;
 static int sel_anchor = -1;
-static char clip[1024];
-static int clip_len = 0;
+
 static int page_lines = 18;
 
 /* Multi-document tabs: the active document lives in the globals above and is
@@ -727,9 +727,10 @@ static void do_copy(void){
         return;
     }
     int s=sel_start(), e=sel_end();
-    int n=e-s; if(n>1024) n=1024;
-    for(int i=0;i<n;i++) clip[i]=buf[s+i];
-    clip_len=n;
+    int n=e-s; if(n>2047) n=2047;
+    for(int i=0;i<n;i++) wc_clip[i]=buf[s+i];
+    wc_clip[n]='\0';
+    wc_clip_len=n;
     serial_write("notewin: copied ");
     serial_write_dec((uint64_t)n);
     serial_write("\n");
@@ -743,13 +744,13 @@ static void do_cut(void){
     serial_write("\n");
 }
 static void do_paste(void){
-    if(clip_len<=0){ serial_write("notewin: pasted 0\n"); return; }
+    if(wc_clip_len<=0){ serial_write("notewin: pasted 0\n"); return; }
     if(has_sel()) delete_selection_raw();
-    int n=clip_len;
+    int n=wc_clip_len;
     if(buf_len+n>=BUF_MAX) n=BUF_MAX-1-buf_len;
     if(n<=0) return;
     for(int i=buf_len;i>=caret;i--) buf[i+n]=buf[i];
-    for(int i=0;i<n;i++) buf[caret+i]=clip[i];
+    for(int i=0;i<n;i++) buf[caret+i]=wc_clip[i];
     buf_len+=n; caret+=n; buf[buf_len]='\0'; dirty=1;
     serial_write("notewin: pasted ");
     serial_write_dec((uint64_t)n);

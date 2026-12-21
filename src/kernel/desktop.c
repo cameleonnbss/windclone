@@ -36,6 +36,9 @@
  */
 #include <stdint.h>
 #include "desktop.h"
+
+char wc_clip[2048] = {0};
+int  wc_clip_len = 0;
 #include "i18n.h"
 #include "sha256.h"
 #include "disk.h"

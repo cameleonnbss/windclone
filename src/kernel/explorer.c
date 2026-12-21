@@ -3221,6 +3221,16 @@ int explorer_key(int ch)
         ex_undo();
         return 1;
     }
+    if (ch == 3) { /* Ctrl+C copy selected file */
+        ex_copy_selected(0);
+        klog("wm: explorer ctrl-c copy");
+        return 1;
+    }
+    if (ch == 22) { /* Ctrl+V paste */
+        ex_paste();
+        klog("wm: explorer ctrl-v paste");
+        return 1;
+    }
     if (ex_props) {
         if (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r') {
             ex_props = 0;
