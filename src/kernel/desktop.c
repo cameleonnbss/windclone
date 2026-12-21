@@ -2889,7 +2889,7 @@ static void ctx_close(void)
 static int ctx_rows(void)
 {
     if (ctx_kind == CTX_ICON)
-        return 4;
+        return 6;
     if (ctx_kind == CTX_DESKTOP)
         return 8;
     if (ctx_kind == CTX_TASKBAR)
@@ -2907,8 +2907,10 @@ static const char *ctx_label(int row)
     if (ctx_kind == CTX_ICON) {
         switch (row) {
         case 0: return "Ouvrir";
-        case 1: return "Copier";
-        case 2: return "Supprimer";
+        case 1: return "Ouvrir avec";
+        case 2: return "Renommer";
+        case 3: return "Copier";
+        case 4: return "Supprimer";
         default: return tr("proprietes");
         }
     }
@@ -3113,10 +3115,31 @@ static void ctx_act(int row, int W, int H)
             serial_write(icons[idx].label);
             serial_write("\n");
         } else if (row == 1) {
-            serial_write("wm: copie ");
+            /* Ouvrir avec: launch the app (icon is an app shortcut) */
+            struct window *w = &wins[icons[idx].win];
+            w->open = 1;
+            w->min = 0;
+            raise_window(icons[idx].win);
+            serial_write("wm: icon open with ");
             serial_write(icons[idx].label);
             serial_write("\n");
         } else if (row == 2) {
+            /* Renommer: start rename input */
+            icon_renaming = 1;
+            icon_rename_idx = idx;
+            int i = 0;
+            while (icons[idx].label[i] && i < 31) { icon_rename_buf[i] = icons[idx].label[i]; i++; }
+            icon_rename_buf[i] = '\0';
+            icon_rename_len = i;
+            painted_once = 0;
+            serial_write("wm: icon rename ");
+            serial_write(icons[idx].label);
+            serial_write("\n");
+        } else if (row == 3) {
+            serial_write("wm: copie ");
+            serial_write(icons[idx].label);
+            serial_write("\n");
+        } else if (row == 4) {
             icon_removed[idx] = 1;
             painted_once = 0;
             serial_write("wm: icone supprimee ");
