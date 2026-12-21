@@ -3505,6 +3505,46 @@ static void tab_close(void)
         home_page();
 }
 
+/* Run the shared video engine inside the browser window and return to the
+ * page when the player closes. vp_embedded tells vidplay_main() not to call
+ * wc_exit() and to use the pointer/control-bar player loop. */
+static void browser_play_inline(const char *vurl)
+{
+    char pname[] = "vidplay";
+    char *av[3];
+    av[0] = pname;
+    av[1] = (char *)vurl;
+    av[2] = 0;
+    scopy(status, sizeof status, "LECTEUR VIDEO INTEGRE");
+    render_screen();
+    vp_embedded = 1;
+    vidplay_main(2, av);
+    vp_embedded = 0;
+    scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
+    render_screen();
+}
+
+static void browser_pointer_click(const struct wc_pointer_info *pi)
+{
+    if (!page_mode || addr_edit || img_mode)
+        return;
+    if (video_url[0] == '\0' && yt_stream[0] == '\0')
+        return;
+    if (pi->click_x < 0 || pi->click_y < 0 ||
+        pi->click_x >= pi->width || pi->click_y >= pi->height)
+        return;
+    char vurl[YT_URL_MAX];
+    vurl[0] = '\0';
+    if (video_url[0] != '\0')
+        scopy(vurl, sizeof vurl, video_url);
+    else
+        scopy(vurl, sizeof vurl, yt_stream);
+    if (vurl[0] == '\0')
+        return;
+    say_url("browser: video click ", vurl);
+    browser_play_inline(vurl);
+}
+
 static void handle_key(unsigned char c)
 {
     if (esc_state == 1) {
@@ -3729,16 +3769,7 @@ static void handle_key(unsigned char c)
             vurl[n] = '\0';
         }
         if (vurl[0] != '\0') {
-            char pname[] = "vidplay";
-            char *av[3];
-            av[0] = pname;
-            av[1] = vurl;
-            av[2] = 0;
-            scopy(status, sizeof status, "LECTEUR VIDEO INTEGRE");
-            render_screen();
-            vidplay_main(2, av);
-            /* return to browser after vidplay exits */
-            render_screen();
+            browser_play_inline(vurl);
         } else {
             scopy(status, sizeof status, "AUCUNE VIDEO DANS LA PAGE");
             render_screen();
@@ -3889,12 +3920,20 @@ void _start(int argc, char **argv)
 
     for (;;) {
         unsigned char c;
-        if (!keyq_pop(&c)) {
-            long got = wc_read(0, &c, 1);
-            if (got <= 0)
-                break;
+        if (keyq_pop(&c)) {
+            handle_key(c);
+            continue;
         }
-        handle_key(c);
+        unsigned char kb[16];
+        long got = wc_read_nb(0, kb, sizeof kb);
+        if (got > 0) {
+            for (long i = 0; i < got; i++)
+                handle_key(kb[i]);
+        }
+        struct wc_pointer_info pi;
+        if (wc_wm_pointer(&pi) == 0 && pi.clicked)
+            browser_pointer_click(&pi);
+        wc_sched_yield();
     }
     wc_exit(0);
 }

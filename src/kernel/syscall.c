@@ -619,6 +619,19 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)desktop_toggle_fullscreen((int)proc_current_pid());
         break;
 
+    case SYS_WM_POINTER: {
+        struct wc_pointer_info pi;
+        if (!user_ptr_ok(f->rdi, sizeof pi, 1)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        int r = desktop_pointer_info((int)proc_current_pid(), &pi);
+        if (r == 0 && !copy_to_user_buf(f->rdi, &pi, sizeof pi))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(long)r;
+        break;
+    }
+
     case SYS_LANG:
         f->rax = (uint64_t)i18n_get_lang();
         break;

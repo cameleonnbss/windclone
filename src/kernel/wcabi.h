@@ -230,6 +230,10 @@
 #define SYS_UDP_RECV       39   /* (sock, buf, cap, struct wc_udp_addr *from) */
 #define SYS_UDP_CLOSE      40   /* (sock)                                    */
 #define SYS_PROC_INFO      41   /* (pid, struct wc_proc_info *out), 0 = self */
+/* Pointer snapshot for the calling program's window: local coordinates in
+ * the window content area, content size, left button, and one-shot click
+ * latch. Returns 0 on success, -WC_ENOENT when no window is bound. */
+#define SYS_WM_POINTER     43   /* (struct wc_pointer_info *out)             */
 
 struct wc_audio_info {
     int32_t  present;
@@ -253,6 +257,16 @@ struct wc_udp_msg {
     uint16_t reserved;
     uint64_t buf;
     uint64_t len;
+};
+
+struct wc_pointer_info {
+    int32_t  x, y;                  /* pointer relative to content area, px     */
+    int32_t  width, height;         /* content area size in px                  */
+    int32_t  left;                  /* left button currently held               */
+    int32_t  clicked;               /* 1 = unconsumed click in the window body  */
+    int32_t  click_x, click_y;      /* that click, in content coordinates       */
+    int32_t  fullscreen;            /* 1 while the window fills the screen      */
+    int32_t  reserved;
 };
 
 struct wc_proc_info {

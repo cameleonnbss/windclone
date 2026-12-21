@@ -1861,6 +1861,67 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"vidplay: container mp4 frames 24", timeout=90)
         print("BROWSERTEST OK: rich HTML, image 120x68, download, favorite, video handoff")
 
+    elif sc == "browservideo":
+        # Firefox-like embedded player: clicking a page with <video> opens the
+        # player, the control bar is clickable, F11 fills the screen and Escape
+        # restores the window, the bar hides after 3 idle seconds and returns
+        # on mouse movement, and a live resize keeps audio and picture synced.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        bpid = int(m.group(1))
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=20)
+        time.sleep(0.6)
+        # Default browser window 640x420 at (150,56): click inside the page,
+        # which contains <video>, so the inline player starts.
+        mon.click(470, 250)
+        mark, _ = wait_serial_after(mark, r"browser: video click http://10\.0\.2\.2:8080/demo\.mp4", timeout=20)
+        mark, _ = wait_serial_after(mark, r"vidplay: url http://10\.0\.2\.2:8080/demo\.mp4", timeout=30)
+        mark, _ = wait_serial_after(mark, r"vidplay: container mp4 frames 24", timeout=90)
+        mark, _ = wait_serial_after(mark, r"video: controls shown", timeout=20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browservideo-controls.png")
+        # Control row: content origin (164,100), yoff=292 -> y=392..402.
+        # PLAY cols 0-6 (x~185), VOL+ cols 29-31 (x~347), MUTE cols 32-37
+        # (x~372), FULL cols 38-43 (x~410).
+        mon.click(185, 397)
+        mark, _ = wait_serial_after(mark, r"video: pause", timeout=10)
+        mon.click(185, 397)
+        mark, _ = wait_serial_after(mark, r"video: play", timeout=10)
+        mon.click(347, 397)
+        mark, _ = wait_serial_after(mark, r"video: volume 80", timeout=10)
+        mon.click(372, 397)
+        mark, _ = wait_serial_after(mark, r"video: mute on", timeout=10)
+        mon.click(372, 397)
+        mark, _ = wait_serial_after(mark, r"video: mute off", timeout=10)
+        # F11 enters fullscreen; Escape only leaves fullscreen, playback stays.
+        mon.key("f11")
+        mark, _ = wait_serial_after(mark, r"wm: window fullscreen on", timeout=20)
+        mark, _ = wait_serial_after(mark, r"video: fullscreen on", timeout=20)
+        mark, _ = wait_serial_after(mark, r"video: resize \d+x\d+ sync audio_ms=\d+ frame=\d+ drift_ms=0", timeout=20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-browservideo-fullscreen.png")
+        mon.key("esc")
+        mark, _ = wait_serial_after(mark, r"wm: window fullscreen off", timeout=20)
+        mark, _ = wait_serial_after(mark, r"video: fullscreen off", timeout=20)
+        # Bar hides after three idle seconds; moving the mouse shows it again.
+        mark, _ = wait_serial_after(mark, r"video: controls hidden", timeout=15)
+        mon.move_to(520, 220)
+        mark, _ = wait_serial_after(mark, r"video: controls shown", timeout=10)
+        # Resize the window by dragging its right border while playing.
+        mon.drag(150 + 640 - 2, 56 + 210, 60, 0)
+        mark, _ = wait_serial_after(mark, r"video: resize \d+x\d+ sync audio_ms=\d+ frame=\d+ drift_ms=0", timeout=20)
+        mark, _ = wait_serial_after(mark, r"wm: window resized (\d+)x(\d+)", timeout=20)
+        # Escape closes the player and returns to the browser page.
+        mon.key("esc")
+        mark, _ = wait_serial_after(mark, r"video: closed", timeout=20)
+        mark, _ = wait_serial_after(mark, r"vidplay: quit", timeout=20)
+        print("BROWSERVIDEO OK: click video, controls, pause/volume/mute, F11 fullscreen, auto-hide, resize sync")
+
     elif sc == "browserfeatures":
         # CSS colours/bold/italic, POST form, cookies, and 720p JPEG decode.
         tw = min(TERM_W, W - 40)
@@ -8460,6 +8521,15 @@ MARKERS = {
                   "browser: downloaded", "browser: favorite ",
                   "vidplay: url http://10.0.2.2:8080/demo.mp4",
                   "vidplay: container mp4 frames 24"],
+    "browservideo": ["browser: video click http://10.0.2.2:8080/demo.mp4",
+                   "vidplay: url http://10.0.2.2:8080/demo.mp4",
+                   "vidplay: container mp4 frames 24", "video: controls shown",
+                   "video: pause", "video: play", "video: volume 80",
+                   "video: mute on", "video: mute off", "video: controls hidden",
+                   "video: fullscreen on", "wm: window fullscreen on",
+                   "video: fullscreen off", "wm: window fullscreen off",
+                   "wm: window resized", "video: resize ", "video: closed",
+                   "vidplay: quit"],
     "vidplayshot": ["vidplay: container mp4 frames 24", "vidplay: played 24 frames"],
     "vidplayhd": ["vidplay: container mp4 frames 30", "wm: image 128x80",
                   "vidplay: progress 100% frame 29", "vidplay: fullscreen on",
@@ -9027,7 +9097,7 @@ def main():
     tlsweb = None
     webdir = None
     if sc in ("net", "netcache", "pkg", "browser", "tls", "vidplaytest",
-              "browsertest", "vidplayshot", "githubshot", "youtubeshot",
+              "browsertest", "browservideo", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
               "browserlarge", "browsertabs", "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal"):

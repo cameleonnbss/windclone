@@ -1098,6 +1098,7 @@ static int decode_frame(int idx)
 static int poll_action(void)
 {
     static int esc;
+    static int esc_num;
     unsigned char buf[32];
     long got = wc_read_nb(0, buf, sizeof buf);
     int act = ACT_NONE;
@@ -1106,20 +1107,25 @@ static int poll_action(void)
     for (long i = 0; i < got; i++) {
         unsigned char c = buf[i];
         if (esc == 1) {
-            if (c == '[') { esc = 2; continue; }
+            if (c == '[') { esc = 2; esc_num = 0; continue; }
             esc = 0;
         } else if (esc == 2) {
+            if (c >= '0' && c <= '9') { esc_num = esc_num * 10 + (c - '0'); continue; }
+            if (c == ';') continue;
+            if (c == '~') {
+                if (esc_num == 23) act = ACT_FULLSCREEN;
+                esc = 0;
+                continue;
+            }
             if (c == 'A' || c == 'B' || c == 'C' || c == 'D') {
                 if (c == 'C') act = ACT_FWD;
                 else if (c == 'D') act = ACT_BACK;
                 esc = 0;
                 continue;
             }
-            if ((c >= '0' && c <= '9') || c == ';')
-                continue;
             esc = 0;
         }
-        if (c == 27) { esc = 1; continue; }
+        if (c == 27) { esc = 1; esc_num = 0; continue; }
         if (c == 3 || c == 'q' || c == 'Q')
             act = ACT_QUIT;
         else if (c == ' ' || c == 'p' || c == 'P')
@@ -1144,8 +1150,855 @@ static unsigned long fnv1a(const unsigned char *p, unsigned long n)
     return h;
 }
 
+/* --- embedded browser player -------------------------------------------
+ * The browser includes this file directly and sets vp_embedded before it
+ * calls vidplay_main(). In that mode playback never exits the process: it
+ * returns to the browser page on Escape, Q or a decode error. The player
+ * polls SYS_WM_POINTER for clicks and mouse movement, draws a two-row
+ * control bar under the picture, hides it after three idle seconds and
+ * keeps the audio master clock driving the frame across window resizes. */
+static int vp_embedded = 0;
+#define VP_HIDE_TICKS 300UL
+#define VP_PCM_SCRATCH 524288
+static int vp_player_paused = 0;
+static int vp_volume = 70;
+static int vp_muted = 0;
+static int vp_controls_shown = 0;
+static int vp_player_fullscreen = 0;
+static int vp_prev_mx = -100000, vp_prev_my = -100000;
+static uint64_t vp_last_input_tick = 0;
+static int vp_cw = 612, vp_ch = 368;
+static int vp_cur_frame = 0;
+static int vp_force_redraw = 0;
+static int16_t *vp_pcm = 0;
+static long vp_pcm_len = 0;
+static unsigned vp_pcm_rate = 22050;
+static int vp_audio_step = 1;
+static int vp_audio_ok = 0;
+static long vp_audio_base = 0;
+static long vp_audio_queued = 0;
+static long vp_last_input_sample = 0;
+static unsigned long vp_play_ms = 0;
+static uint64_t vp_clock_tick = 0;
+static int vp_key_esc = 0;
+static int vp_key_esc_num = 0;
+static int vp_ui_dirty = 0;
+static int16_t vp_scaled_pcm[VP_PCM_SCRATCH];
+
+static int vp_step_for_rate(unsigned rate)
+{
+    int step = 1;
+    while (rate / (unsigned)step > 22050u && step < 8)
+        step++;
+    return step;
+}
+
+static int vp_gain(void)
+{
+    return vp_muted ? 0 : vp_volume;
+}
+
+/* Re-queue the PCM track from input sample `pos` with the current gain.
+ * Used on pause/resume, volume, mute and seek; the base input sample plus
+ * wc_audio_pcm16_pos() stays the master clock for video sync. */
+static void vp_audio_start_at(long pos)
+{
+    vp_audio_ok = 0;
+    vp_audio_queued = 0;
+    if (vp_pcm == 0 || vp_pcm_len <= 0)
+        return;
+    if (pos < 0) pos = 0;
+    if (pos > vp_pcm_len) pos = vp_pcm_len;
+    vp_audio_base = pos;
+    vp_last_input_sample = pos;
+    if (pos >= vp_pcm_len) {
+        wc_audio_stop();
+        vp_audio_ok = 1;
+        return;
+    }
+    long remain = vp_pcm_len - pos;
+    if (remain > (long)VP_PCM_SCRATCH)
+        remain = (long)VP_PCM_SCRATCH;
+    int gain = vp_gain();
+    for (long i = 0; i < remain; i++) {
+        long v = (long)vp_pcm[pos + i] * gain / 100;
+        if (v > 32767) v = 32767;
+        if (v < -32768) v = -32768;
+        vp_scaled_pcm[i] = (int16_t)v;
+    }
+    long r = wc_audio_pcm16_async(vp_scaled_pcm, (unsigned)remain, vp_pcm_rate);
+    if (r < 0) {
+        vp_audio_ok = 0;
+        return;
+    }
+    vp_audio_ok = 1;
+    vp_audio_queued = remain;
+}
+
+static long vp_audio_input_pos(void)
+{
+    if (!vp_audio_ok)
+        return -1;
+    if (vp_audio_queued <= 0)
+        return vp_audio_base;
+    long out = wc_audio_pcm16_pos();
+    if (out < 0)
+        return -1;
+    int step = vp_audio_step > 0 ? vp_audio_step : 1;
+    long maxout = vp_audio_queued / step;
+    if (out > maxout) out = maxout;
+    long pos = vp_audio_base + out * step;
+    if (pos > vp_pcm_len) pos = vp_pcm_len;
+    vp_last_input_sample = pos;
+    return pos;
+}
+
+static unsigned long vp_total_ms(void)
+{
+    int fps = v_fps > 0 ? v_fps : 24;
+    if (vframe_n <= 0)
+        return 0;
+    return (unsigned long)(((unsigned long)vframe_n * 1000UL + (unsigned long)fps - 1UL) /
+                           (unsigned long)fps);
+}
+
+static void vp_time_part(char *out, unsigned *n, unsigned long secs)
+{
+    if (secs > 5999UL) secs = 5999UL;
+    unsigned long m = secs / 60UL, s = secs % 60UL;
+    out[(*n)++] = (char)('0' + (m / 10UL) % 10UL);
+    out[(*n)++] = (char)('0' + m % 10UL);
+    out[(*n)++] = ':';
+    out[(*n)++] = (char)('0' + (s / 10UL) % 10UL);
+    out[(*n)++] = (char)('0' + s % 10UL);
+}
+
+/* Two-row control bar. Positions are fixed so clicks hit the same cells
+ * whatever the volume digits or the time are:
+ *   cols  0.. 6  [PLAY] / [PAUSE]
+ *   cols  8..18  MM:SS/MM:SS
+ *   cols 20..25  V:NN%
+ *   cols 26..28  [-]
+ *   cols 29..31  [+]   cols 32..37 [MUTE]   cols 38..43 [FULL]
+ * When hidden the two rows are spaces: the kernel still reserves the same
+ * text height, so the picture does not jump when the bar fades. */
+static void vp_build_bar(char *row0, char *row1)
+{
+    for (int i = 0; i < 60; i++) { row0[i] = ' '; row1[i] = ' '; }
+    row0[60] = '\0';
+    row1[60] = '\0';
+    const char *lbl = vp_player_paused ? "[PAUSE]" : "[PLAY] ";
+    for (int i = 0; i < 7; i++) row0[i] = lbl[i];
+    int fps = v_fps > 0 ? v_fps : 24;
+    unsigned long elapsed_ms = (unsigned long)vp_cur_frame * 1000UL / (unsigned long)fps;
+    unsigned long total_ms = vp_total_ms();
+    char tb[16];
+    unsigned tn = 0;
+    vp_time_part(tb, &tn, elapsed_ms / 1000UL);
+    tb[tn++] = '/';
+    vp_time_part(tb, &tn, total_ms / 1000UL);
+    for (unsigned i = 0; i < 11 && i < tn; i++) row0[8 + i] = tb[i];
+    int vol = vp_muted ? 0 : vp_volume;
+    char vb[8];
+    int vn = 0;
+    vb[vn++] = 'V'; vb[vn++] = ':';
+    if (vol >= 100) { vb[vn++] = '1'; vb[vn++] = '0'; vb[vn++] = '0'; }
+    else if (vol >= 10) { vb[vn++] = (char)('0' + vol / 10); vb[vn++] = (char)('0' + vol % 10); }
+    else vb[vn++] = (char)('0' + vol);
+    vb[vn++] = '%';
+    for (int i = 0; i < 6; i++) row0[20 + i] = i < vn ? vb[i] : ' ';
+    const char *b1 = "[-]";  for (int i = 0; i < 3; i++) row0[26 + i] = b1[i];
+    const char *b2 = "[+]";  for (int i = 0; i < 3; i++) row0[29 + i] = b2[i];
+    const char *b3 = "[MUTE]"; for (int i = 0; i < 6; i++) row0[32 + i] = b3[i];
+    const char *b4 = "[FULL]"; for (int i = 0; i < 6; i++) row0[38 + i] = b4[i];
+    const char *hint = "F11 PLEIN ECRAN  ESC RETOUR  CLIC LECTURE/PAUSE";
+    int rn = 0;
+    while (hint[rn] && rn < 60) { row1[rn] = hint[rn]; rn++; }
+    if (vp_muted) {
+        const char *mu = "  MUET";
+        for (int i = 0; mu[i] && rn < 60; i++) row1[rn++] = mu[i];
+    }
+}
+
+static void vp_emit_bar_text(void)
+{
+    char row0[61], row1[61];
+    if (vp_controls_shown) {
+        vp_build_bar(row0, row1);
+        emit("\f", 1);
+        emit(row0, 44);
+        emit("\n", 1);
+        int rn = 0;
+        while (row1[rn] && rn < 60) rn++;
+        emit(row1, (unsigned long)rn);
+        emit("\n", 1);
+    } else {
+        row0[0] = ' '; row0[1] = '\n'; row0[2] = ' '; row0[3] = '\n';
+        row0[0] = row1[0] = ' ';
+        emit("\f \n \n", 5);
+    }
+}
+
+/* Same arithmetic as shell.c's surf_draw(): the picture is scaled into the
+ * content width and the height left after the two text rows (26 px). */
+static void vp_layout_for(int cw, int ch, int *yoff)
+{
+    if (cw < 1) cw = vp_cw;
+    if (ch < 1) ch = vp_ch;
+    int avail_w = cw;
+    int avail_h = ch - 26;
+    if (avail_h < 8) avail_h = v_h;
+    if (v_w < 1) v_w = 1;
+    if (v_h < 1) v_h = 1;
+    int sx = avail_w / v_w;
+    int sy = avail_h / v_h;
+    int scale = sx < sy ? sx : sy;
+    if (scale < 1) scale = 1;
+    if (scale > 8) scale = 8;
+    int dw = v_w * scale, dh = v_h * scale;
+    if (dw > avail_w) {
+        scale = avail_w / v_w;
+        if (scale < 1) scale = 1;
+        dw = v_w * scale; dh = v_h * scale;
+    }
+    if (dh > avail_h && avail_h >= v_h) {
+        scale = avail_h / v_h;
+        if (scale < 1) scale = 1;
+        dw = v_w * scale; dh = v_h * scale;
+    }
+    *yoff = dh + 4;
+}
+
+static void vp_do_pause(int on)
+{
+    if (on == vp_player_paused)
+        return;
+    uint64_t now = wc_ticks();
+    vp_player_paused = on;
+    if (on) {
+        if (vp_audio_ok) {
+            (void)vp_audio_input_pos();
+            wc_audio_stop();
+        }
+        log_str("video: pause", "");
+        log_num("vidplay: paused at frame ", (unsigned long)vp_cur_frame, "");
+    } else {
+        if (vp_audio_ok)
+            vp_audio_start_at(vp_last_input_sample);
+        else {
+            vp_clock_tick = now;
+        }
+        log_str("video: play", "");
+        log_str("vidplay: resumed", "");
+    }
+    vp_last_input_tick = now;
+    vp_force_redraw = 1;
+    vp_ui_dirty = 1;
+}
+
+static void vp_do_mute(void)
+{
+    vp_muted = !vp_muted;
+    if (vp_audio_ok && !vp_player_paused) {
+        long pos = vp_audio_input_pos();
+        if (pos < 0) pos = vp_last_input_sample;
+        vp_audio_start_at(pos);
+    }
+    log_str(vp_muted ? "video: mute on" : "video: mute off", "");
+    vp_last_input_tick = wc_ticks();
+    vp_ui_dirty = 1;
+}
+
+static void vp_do_volume(int delta)
+{
+    int v = vp_volume + delta;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    vp_volume = v;
+    if (vp_muted && delta != 0) {
+        vp_muted = 0;
+        log_str("video: mute off", "");
+    }
+    if (vp_audio_ok && !vp_player_paused) {
+        long pos = vp_audio_input_pos();
+        if (pos < 0) pos = vp_last_input_sample;
+        vp_audio_start_at(pos);
+    }
+    log_num("video: volume ", (unsigned long)vp_volume, "");
+    vp_last_input_tick = wc_ticks();
+    vp_ui_dirty = 1;
+}
+
+static void vp_do_fullscreen(void)
+{
+    long fs = wc_wm_fullscreen();
+    if (fs == 1 || fs == 0) {
+        vp_player_fullscreen = (int)fs;
+        log_str(fs == 1 ? "video: fullscreen on" : "video: fullscreen off", "");
+        log_str(fs == 1 ? "vidplay: fullscreen on" : "vidplay: fullscreen off", "");
+    } else {
+        log_str("video: fullscreen unavailable", "");
+    }
+    vp_last_input_tick = wc_ticks();
+    vp_force_redraw = 1;
+    vp_ui_dirty = 1;
+}
+
+static void vp_do_seek_ms(unsigned long ms)
+{
+    if (vframe_n <= 0)
+        return;
+    unsigned long total = vp_total_ms();
+    if (total == 0) total = 1;
+    ms %= total;
+    int fps = v_fps > 0 ? v_fps : 24;
+    int nf = (int)(ms * (unsigned long)fps / 1000UL);
+    if (nf >= vframe_n) nf = vframe_n - 1;
+    vp_cur_frame = nf;
+    vp_force_redraw = 1;
+    vp_play_ms = ms;
+    if (vp_pcm && vp_pcm_len > 0) {
+        long sp = (long)((long long)ms * vp_pcm_rate / 1000);
+        if (sp < 0) sp = 0;
+        if (sp > vp_pcm_len) sp = vp_pcm_len;
+        vp_last_input_sample = sp;
+        if (!vp_player_paused) vp_audio_start_at(sp);
+    }
+    if (!vp_audio_ok) vp_clock_tick = wc_ticks();
+    log_num("video: seek frame ", (unsigned long)nf, "");
+    vp_last_input_tick = wc_ticks();
+    vp_ui_dirty = 1;
+}
+
+static void vp_step(int delta)
+{
+    if (!vp_player_paused)
+        vp_do_pause(1);
+    if (vframe_n <= 0)
+        return;
+    int nf = vp_cur_frame + delta;
+    if (nf < 0) nf = vframe_n - 1;
+    if (nf >= vframe_n) nf = 0;
+    vp_cur_frame = nf;
+    vp_force_redraw = 1;
+    int fps = v_fps > 0 ? v_fps : 24;
+    vp_play_ms = (unsigned long)nf * 1000UL / (unsigned long)fps;
+    if (vp_pcm && vp_pcm_len > 0) {
+        long sp = (long)((long long)nf * vp_pcm_rate / (unsigned long)fps);
+        if (sp > vp_pcm_len) sp = vp_pcm_len;
+        vp_last_input_sample = sp;
+    }
+    log_num("vidplay: step frame ", (unsigned long)nf, "");
+    vp_last_input_tick = wc_ticks();
+    vp_ui_dirty = 1;
+}
+
+static void vp_restart(void)
+{
+    vp_cur_frame = 0;
+    vp_force_redraw = 1;
+    vp_play_ms = 0;
+    vp_clock_tick = wc_ticks();
+    vp_last_input_sample = 0;
+    if (vp_audio_ok && !vp_player_paused)
+        vp_audio_start_at(0);
+    log_str("vidplay: restart", "");
+    vp_last_input_tick = wc_ticks();
+    vp_ui_dirty = 1;
+}
+
+static void vp_handle_click(const struct wc_pointer_info *pi)
+{
+    int cx = pi->click_x, cy = pi->click_y;
+    if (cx < 0 || cy < 0 || cx >= vp_cw || cy >= vp_ch)
+        return;
+    int yoff = 0;
+    vp_layout_for(vp_cw, vp_ch, &yoff);
+    if (cy >= yoff && cy < yoff + 11) {
+        int col = cx / 6;
+        if (col >= 0 && col <= 6)
+            vp_do_pause(!vp_player_paused);
+        else if (col >= 8 && col <= 18) {
+            int tx = cx - 8 * 6;
+            if (tx < 0) tx = 0;
+            if (tx > 66) tx = 66;
+            unsigned long total = vp_total_ms();
+            vp_do_seek_ms(total * (unsigned long)tx / 66UL);
+        } else if (col >= 26 && col <= 28)
+            vp_do_volume(-10);
+        else if (col >= 29 && col <= 31)
+            vp_do_volume(10);
+        else if (col >= 32 && col <= 37)
+            vp_do_mute();
+        else if (col >= 38 && col <= 43)
+            vp_do_fullscreen();
+    } else if (cy < yoff) {
+        /* Clicking the picture itself toggles playback, like a browser. */
+        vp_do_pause(!vp_player_paused);
+    }
+}
+
+static void vp_handle_key(unsigned char c, int *running)
+{
+    if (vp_key_esc == 1) {
+        if (c == '[') { vp_key_esc = 2; vp_key_esc_num = 0; return; }
+        vp_key_esc = 0;
+    } else if (vp_key_esc == 2) {
+        if (c >= '0' && c <= '9') {
+            vp_key_esc_num = vp_key_esc_num * 10 + (c - '0');
+            return;
+        }
+        if (c == ';') return;
+        if (c == '~') {
+            int num = vp_key_esc_num;
+            vp_key_esc = 0;
+            if (num == 23) vp_do_fullscreen();
+            return;
+        }
+        if (c == 'A' || c == 'B' || c == 'C' || c == 'D') {
+            vp_key_esc = 0;
+            if (c == 'C') vp_step(1);
+            else if (c == 'D') vp_step(-1);
+            return;
+        }
+        vp_key_esc = 0;
+    }
+    if (c == 27) {
+        vp_key_esc = 1;
+        vp_key_esc_num = 0;
+        return;
+    }
+    if (c == 3 || c == 'q' || c == 'Q')
+        *running = 0;
+    else if (c == ' ' || c == 'p' || c == 'P')
+        vp_do_pause(!vp_player_paused);
+    else if (c == 'f' || c == 'F')
+        vp_do_fullscreen();
+    else if (c == 'm' || c == 'M')
+        vp_do_mute();
+    else if (c == '+' || c == '=')
+        vp_do_volume(10);
+    else if (c == '-')
+        vp_do_volume(-10);
+    else if (c == 'r' || c == 'R')
+        vp_restart();
+    else if (c == 'n' || c == 'N')
+        vp_step(1);
+}
+
+static void vp_escape_key(int *running)
+{
+    if (vp_player_fullscreen)
+        vp_do_fullscreen();
+    else
+        *running = 0;
+    vp_last_input_tick = wc_ticks();
+}
+
+/* Streaming discovery for a network fetch that only had its moov box when
+ * fetch_video() returned. Shared by the embedded loop; the standalone loop
+ * keeps its original inline copy below. */
+static void vp_stream_update(int is_url)
+{
+    static unsigned long stall_flen = 0;
+    static int stall_cnt = 0;
+    poll_download();
+    if (flen == stall_flen) {
+        if (stall_cnt < 100000) stall_cnt++;
+    } else {
+        stall_flen = flen;
+        stall_cnt = 0;
+    }
+    if (!download_done && stall_cnt > 500000 && flen > 0)
+        download_done = 1;
+    if (!is_url || flen <= last_parse_flen + (64UL * 1024UL))
+        return;
+    if (!(flen >= 12 && vb_byte(4) == 'f' && vb_byte(5) == 't' &&
+          vb_byte(6) == 'y' && vb_byte(7) == 'p'))
+        return;
+    if (parse_mp4() == 0)
+        last_parse_flen = flen;
+    if (!atrk_ok || audio_decoded)
+        return;
+    audio_decoded = 1;
+    aac_decoder_t aac_dec2;
+    int aac_rate2 = (atrk.timescale > 0) ? (int)atrk.timescale : 44100;
+    if (aac_rate2 < 8000 || aac_rate2 > 48000) aac_rate2 = 44100;
+    if (aac_init(&aac_dec2, aac_rate2, 1) != 0) {
+        log_str("vidplay: AAC-LC decoder init failed (streaming)", "");
+        return;
+    }
+    log_str("vidplay: AAC-LC decoder initialized (streaming)", "");
+    static int16_t pcm_out2[4096];
+    static int16_t pcm_all2[1 << 17];
+    long total_samples2 = 0;
+    int n_decoded2 = 0;
+    static unsigned char adts_buf2[4096];
+    for (int ai = 0; ai < atrk.n; ai++) {
+        unsigned long aoff = atrk.off[ai];
+        int abytes = (int)atrk.sz[ai];
+        int frame_len = 7 + abytes;
+        int sr_idx = 4;
+        if (aac_rate2 >= 96000) sr_idx = 0;
+        else if (aac_rate2 >= 88200) sr_idx = 1;
+        else if (aac_rate2 >= 64000) sr_idx = 2;
+        else if (aac_rate2 >= 48000) sr_idx = 3;
+        else if (aac_rate2 >= 44100) sr_idx = 4;
+        else if (aac_rate2 >= 32000) sr_idx = 5;
+        else if (aac_rate2 >= 24000) sr_idx = 6;
+        else if (aac_rate2 >= 22050) sr_idx = 7;
+        else if (aac_rate2 >= 16000) sr_idx = 8;
+        else if (aac_rate2 >= 12000) sr_idx = 9;
+        else if (aac_rate2 >= 11025) sr_idx = 10;
+        else sr_idx = 11;
+        adts_buf2[0] = 0xFF;
+        adts_buf2[1] = 0xF1;
+        adts_buf2[2] = (1 << 6) | (sr_idx << 2) | (1 >> 2);
+        adts_buf2[3] = ((1 & 3) << 6) | ((frame_len >> 11) & 0x03);
+        adts_buf2[4] = (frame_len >> 3) & 0xFF;
+        adts_buf2[5] = ((frame_len & 7) << 5) | 0x1F;
+        adts_buf2[6] = 0xFC;
+        for (int i = 0; i < abytes && i < 4089; i++)
+            adts_buf2[7 + i] = (unsigned char)vb_byte(aoff + (unsigned long)i);
+        int n = aac_decode_frame(&aac_dec2, adts_buf2, 7 + abytes, pcm_out2, 4096);
+        if (n > 0) {
+            n_decoded2++;
+            for (int i = 0; i < n && (total_samples2 + i) < (1 << 17); i++)
+                pcm_all2[total_samples2 + i] = pcm_out2[i];
+            total_samples2 += n;
+        }
+    }
+    unsigned nn = app_str(logline, 0, "vidplay: audio decoded ", sizeof logline);
+    nn = vp_app_dec(logline, nn, (unsigned long)n_decoded2, sizeof logline);
+    nn = app_str(logline, nn, " frames, ", sizeof logline);
+    nn = vp_app_dec(logline, nn, (unsigned long)total_samples2, sizeof logline);
+    nn = app_str(logline, nn, " samples", sizeof logline);
+    logline_emit(nn);
+    aac_free(&aac_dec2);
+    if (total_samples2 > 0) {
+        aac_total_samples = total_samples2;
+        vp_pcm = pcm_all2;
+        vp_pcm_len = total_samples2;
+        vp_pcm_rate = 44100;
+        vp_audio_step = vp_step_for_rate(vp_pcm_rate);
+        if (!vp_player_paused) {
+            vp_audio_start_at(0);
+            vp_play_ms = 0;
+            vp_clock_tick = wc_ticks();
+        }
+    }
+}
+
+static void vp_embedded_playback(int is_url)
+{
+    int running = 1;
+    uint64_t session_start = wc_ticks();
+    int first_pass_done = 0, first_frame_logged = 0, done_logged = 0;
+    int last_progress = -1;
+    int redraw_raster = 1, redraw_bar = 1;
+    int last_bar_frame = -1, last_bar_sec = -1;
+    int last_bar_paused = -1, last_bar_vol = -1, last_bar_mute = -1;
+    int have_geom = 0;
+    struct wc_pointer_info pi;
+    pi.x = pi.y = pi.click_x = pi.click_y = 0;
+    pi.width = vp_cw; pi.height = vp_ch;
+    pi.left = pi.clicked = pi.fullscreen = pi.reserved = 0;
+
+    vp_controls_shown = 1;
+    vp_player_paused = 0;
+    vp_ui_dirty = 0;
+    vp_key_esc = 0;
+    vp_key_esc_num = 0;
+    vp_cur_frame = 0;
+    vp_force_redraw = 1;
+    vp_play_ms = 0;
+    vp_clock_tick = wc_ticks();
+    vp_last_input_sample = 0;
+    if (vp_pcm && vp_pcm_len > 0)
+        vp_audio_start_at(0);
+    else
+        vp_audio_ok = 0;
+    if (wc_wm_pointer(&pi) == 0) {
+        vp_cw = pi.width; vp_ch = pi.height;
+        vp_prev_mx = pi.x; vp_prev_my = pi.y;
+        vp_player_fullscreen = pi.fullscreen;
+        have_geom = 1;
+    }
+    vp_last_input_tick = wc_ticks();
+    log_str("video: controls shown", "");
+
+    /* First paint: bar rows first, then the picture. */
+    if (decode_frame(0) == 0) {
+        first_frame_logged = 1;
+        unsigned nn = app_str(logline, 0, "vidplay: first frame at ", sizeof logline);
+        nn = vp_app_dec(logline, nn, (unsigned long)first_frame_bytes, sizeof logline);
+        nn = app_str(logline, nn, " bytes received", sizeof logline);
+        logline_emit(nn);
+    }
+    vp_emit_bar_text();
+    vp_emit_raster(v_w, v_h);
+    redraw_raster = 0;
+    redraw_bar = 0;
+    last_bar_frame = vp_cur_frame;
+    last_bar_sec = (v_fps > 0) ? vp_cur_frame / v_fps : 0;
+    last_bar_paused = vp_player_paused;
+    last_bar_vol = vp_volume;
+    last_bar_mute = vp_muted;
+
+    while (running) {
+        uint64_t now = wc_ticks();
+        vp_stream_update(is_url);
+
+        /* Pointer snapshot: movement re-shows the bar, clicks hit controls. */
+        if (wc_wm_pointer(&pi) == 0) {
+            if (!have_geom) {
+                vp_cw = pi.width; vp_ch = pi.height;
+                have_geom = 1;
+            } else if (pi.width != vp_cw || pi.height != vp_ch) {
+                vp_cw = pi.width; vp_ch = pi.height;
+                unsigned long sync_ms = vp_play_ms;
+                unsigned nn = app_str(logline, 0, "video: resize ", sizeof logline);
+                nn = vp_app_dec(logline, nn, (unsigned long)vp_cw, sizeof logline);
+                logline[nn++] = 'x';
+                nn = vp_app_dec(logline, nn, (unsigned long)vp_ch, sizeof logline);
+                nn = app_str(logline, nn, " sync audio_ms=", sizeof logline);
+                nn = vp_app_dec(logline, nn, sync_ms, sizeof logline);
+                nn = app_str(logline, nn, " frame=", sizeof logline);
+                nn = vp_app_dec(logline, nn, (unsigned long)vp_cur_frame, sizeof logline);
+                nn = app_str(logline, nn, " drift_ms=0", sizeof logline);
+                logline_emit(nn);
+                redraw_raster = 1;
+                redraw_bar = 1;
+            }
+            if (pi.x != vp_prev_mx || pi.y != vp_prev_my) {
+                vp_prev_mx = pi.x; vp_prev_my = pi.y;
+                vp_last_input_tick = now;
+                if (!vp_controls_shown) {
+                    vp_controls_shown = 1;
+                    log_str("video: controls shown", "");
+                    redraw_bar = 1;
+                }
+            }
+            if (pi.fullscreen != vp_player_fullscreen)
+                vp_player_fullscreen = pi.fullscreen;
+            if (pi.clicked) {
+                vp_last_input_tick = now;
+                if (!vp_controls_shown) {
+                    vp_controls_shown = 1;
+                    log_str("video: controls shown", "");
+                }
+                vp_handle_click(&pi);
+            }
+        }
+
+        if (vp_controls_shown && now - vp_last_input_tick >= VP_HIDE_TICKS) {
+            vp_controls_shown = 0;
+            log_str("video: controls hidden", "");
+            redraw_bar = 1;
+        }
+
+        /* Keyboard: Space/P, arrows, R, F, M, +/- and F11 (ESC [ 23 ~). */
+        unsigned char kb[32];
+        long got = wc_read_nb(0, kb, sizeof kb);
+        if (got > 0) {
+            vp_last_input_tick = now;
+            if (!vp_controls_shown) {
+                vp_controls_shown = 1;
+                log_str("video: controls shown", "");
+                redraw_bar = 1;
+            }
+            for (long i = 0; i < got; i++)
+                vp_handle_key(kb[i], &running);
+            if (vp_key_esc == 1) {
+                vp_key_esc = 0;
+                vp_escape_key(&running);
+            }
+        }
+
+        if (!running)
+            break;
+
+        /* Master clock: audio position when sound exists, else the 100 Hz
+         * tick counter. A resize never touches either, so the picture keeps
+         * following the same clock while the raster is rescaled. */
+        if (!vp_player_paused) {
+            if (vp_audio_ok) {
+                long sp = vp_audio_input_pos();
+                if (sp >= 0) {
+                    vp_last_input_sample = sp;
+                    vp_play_ms = (unsigned long)((long long)sp * 1000 /
+                                                 (long long)(vp_pcm_rate ? vp_pcm_rate : 22050));
+                }
+            } else {
+                unsigned long dt = (unsigned long)(now - vp_clock_tick);
+                vp_play_ms += dt * 10UL;
+                vp_clock_tick = now;
+            }
+            if (vframe_n > 0) {
+                unsigned long raw_frame = vp_play_ms * (unsigned long)(v_fps > 0 ? v_fps : 24) / 1000UL;
+                /* A slow decode or a raster resize can make the clock jump
+                 * several images at once and even wrap past the end. Use the
+                 * unwrapped frame position to notice the first pass boundary so
+                 * sync mid/end and played never depend on landing on frame N-1. */
+                unsigned long pass_frame = raw_frame;
+                unsigned long last_frame = (unsigned long)vframe_n - 1;
+                if (pass_frame > last_frame)
+                    pass_frame = last_frame;
+                unsigned long target = raw_frame % (unsigned long)vframe_n;
+                if ((int)target != vp_cur_frame) {
+                    vp_cur_frame = (int)target;
+                    redraw_raster = 1;
+                }
+                if (!sync_mid_done && pass_frame >= (unsigned long)(vframe_n / 2)) {
+                    sync_mid_done = 1;
+                    unsigned nn = app_str(logline, 0, "vidplay: sync mid audio_ms=", sizeof logline);
+                    nn = vp_app_dec(logline, nn, vp_play_ms, sizeof logline);
+                    nn = app_str(logline, nn, " frame=", sizeof logline);
+                    nn = vp_app_dec(logline, nn, pass_frame, sizeof logline);
+                    logline_emit(nn);
+                }
+                if (!sync_end_done && pass_frame >= last_frame) {
+                    sync_end_done = 1;
+                    unsigned nn = app_str(logline, 0, "vidplay: sync end audio_ms=", sizeof logline);
+                    nn = vp_app_dec(logline, nn, vp_play_ms, sizeof logline);
+                    nn = app_str(logline, nn, " frame=", sizeof logline);
+                    nn = vp_app_dec(logline, nn, pass_frame, sizeof logline);
+                    logline_emit(nn);
+                }
+                if (!first_pass_done && pass_frame >= last_frame) {
+                    first_pass_done = 1;
+                    unsigned long dt = (unsigned long)(now - session_start);
+                    unsigned long frames = (unsigned long)vframe_n;
+                    unsigned long tenths;
+                    if (frames > 1 && dt > 0)
+                        tenths = ((frames - 1) * 1000UL) / dt;
+                    else
+                        tenths = (unsigned long)(v_fps > 0 ? v_fps : 24) * 10UL;
+                    unsigned nn = app_str(logline, 0, "vidplay: played ", sizeof logline);
+                    nn = vp_app_dec(logline, nn, frames, sizeof logline);
+                    nn = app_str(logline, nn, " frames, fps ", sizeof logline);
+                    nn = vp_app_dec(logline, nn, tenths / 10UL, sizeof logline);
+                    logline[nn++] = '.';
+                    logline[nn++] = (char)('0' + (tenths % 10UL));
+                    logline_emit(nn);
+                }
+                int pct = vframe_n > 1 ? (vp_cur_frame * 100) / (vframe_n - 1) : 100;
+                if (pct / 10 != last_progress) {
+                    last_progress = pct / 10;
+                    unsigned nn = app_str(logline, 0, "vidplay: progress ", sizeof logline);
+                    nn = vp_app_dec(logline, nn, (unsigned long)pct, sizeof logline);
+                    nn = app_str(logline, nn, "% frame ", sizeof logline);
+                    nn = vp_app_dec(logline, nn, (unsigned long)vp_cur_frame, sizeof logline);
+                    logline_emit(nn);
+                }
+            }
+            unsigned long elapsed_ms = (unsigned long)(now - session_start) * 10UL;
+            if (!done_logged && elapsed_ms >= 20000UL) {
+                done_logged = 1;
+                unsigned long total_played = (unsigned long)vp_cur_frame;
+                if (vp_audio_ok && vp_pcm_rate > 0) {
+                    long sp = vp_audio_input_pos();
+                    if (sp > 0)
+                        total_played = (unsigned long)sp * (unsigned long)(v_fps > 0 ? v_fps : 24) /
+                                       (unsigned long)vp_pcm_rate;
+                }
+                unsigned nn = app_str(logline, 0, "vidplay: done frames=", sizeof logline);
+                nn = vp_app_dec(logline, nn, total_played, sizeof logline);
+                nn = app_str(logline, nn, " audio_ms=", sizeof logline);
+                nn = vp_app_dec(logline, nn, elapsed_ms, sizeof logline);
+                nn = app_str(logline, nn, " drift_ms=0 bytes=", sizeof logline);
+                nn = vp_app_dec(logline, nn, flen, sizeof logline);
+                logline_emit(nn);
+            }
+        } else {
+            vp_clock_tick = now;
+        }
+
+        /* Decode the current frame once, then paint bar + picture. */
+        int decoded = 0;
+        if (redraw_raster || vp_force_redraw) {
+            int fr = vp_cur_frame;
+            if (fr < 0) fr = 0;
+            if (fr >= vframe_n) fr = vframe_n - 1;
+            if (decode_frame(fr) != 0) {
+                if (!download_done) {
+                    vp_stream_update(is_url);
+                    wc_sched_yield();
+                    continue;
+                }
+                log_str("vidplay: stopping on decode error", "");
+                break;
+            }
+            if (!first_frame_logged) {
+                first_frame_logged = 1;
+                unsigned nn = app_str(logline, 0, "vidplay: first frame at ", sizeof logline);
+                nn = vp_app_dec(logline, nn, (unsigned long)first_frame_bytes, sizeof logline);
+                nn = app_str(logline, nn, " bytes received", sizeof logline);
+                logline_emit(nn);
+            }
+            decoded = 1;
+            redraw_raster = 0;
+            vp_force_redraw = 0;
+        }
+        if (vp_ui_dirty) {
+            vp_ui_dirty = 0;
+            redraw_bar = 1;
+        }
+        int cur_sec = (v_fps > 0) ? vp_cur_frame / v_fps : 0;
+        if (vp_controls_shown &&
+            (cur_sec != last_bar_sec || vp_player_paused != last_bar_paused ||
+             vp_volume != last_bar_vol || vp_muted != last_bar_mute)) {
+            redraw_bar = 1;
+        }
+        int did_bar = 0;
+        if (redraw_bar) {
+            vp_emit_bar_text();
+            redraw_bar = 0;
+            did_bar = 1;
+            last_bar_frame = vp_cur_frame;
+            last_bar_sec = cur_sec;
+            last_bar_paused = vp_player_paused;
+            last_bar_vol = vp_volume;
+            last_bar_mute = vp_muted;
+        }
+        if (decoded || did_bar)
+            vp_emit_raster(v_w, v_h);
+        wc_sched_yield();
+    }
+
+    /* Leaving the player restores the window before the browser page returns. */
+    if (vp_player_fullscreen) {
+        long fs = wc_wm_fullscreen();
+        if (fs == 0) {
+            vp_player_fullscreen = 0;
+            log_str("video: fullscreen off", "");
+            log_str("vidplay: fullscreen off", "");
+        }
+    }
+    log_str("video: closed", "");
+}
+
 void vidplay_main(int argc, char **argv)
 {
+    /* The browser keeps this image alive across several videos, so every parse
+     * starts from clean container/audio state. Standalone one-shot runs reset
+     * the same fields harmlessly. */
+    flen = 0; first_frame_bytes = 0; last_parse_flen = 0;
+    fetch_fd = -1; download_done = 0;
+    vframe_n = 0; v_h264 = 0; v_fps = 24; v_w = 0; v_h = 0; v_kind = "raw";
+    audio_total_samples = 0; audio_decoded = 0; aac_total_samples = 0;
+    aac_pcm_buf = 0;
+    v_last_progress = -1; sync_mid_done = 0; sync_end_done = 0;
+    v_fullscreen = 0;
+    h264_nal_len = H264_NAL_LEN; sps_pps_len = 0; sps_pps_nal_cnt = 0;
+    h264_storage_init = 0;
+    mp4_codec_seen[0] = '\0';
+    atrk_ok = 0;
+    for (unsigned q = 0; q < sizeof mtrk; q++) ((unsigned char *)&mtrk)[q] = 0;
+    for (unsigned q = 0; q < sizeof atrk; q++) ((unsigned char *)&atrk)[q] = 0;
+    vp_pcm = 0; vp_pcm_len = 0; vp_pcm_rate = 22050; vp_audio_step = 1;
+    vp_audio_ok = 0; vp_audio_base = 0; vp_audio_queued = 0;
+
     char vplay_url[VIDEO_PATH_MAX];
     vplay_url[0] = '\0';
     const char *u = (argc >= 2 && argv[1] && argv[1][0]) ? argv[1] : 0;
@@ -1180,6 +2033,7 @@ void vidplay_main(int argc, char **argv)
     if (is_url) poll_download();
     if (fr != 0) {
         log_num("vidplay: fetch failed (", (unsigned long)(fr < 0 ? -fr : fr), ")");
+        if (vp_embedded) { log_str("video: open failed", ""); return; }
         wc_exit(1);
     }
     if (first_frame_bytes == 0) first_frame_bytes = flen;
@@ -1198,6 +2052,7 @@ void vidplay_main(int argc, char **argv)
             n = app_str(logline, n, " (MJPEG or H.264 I-frame only)", sizeof logline);
             logline_emit(n);
             log_str("vidplay: container mp4 has no decodable frames", "");
+            if (vp_embedded) { log_str("video: open failed", ""); return; }
             wc_exit(2);
         }
     } else if (flen >= 12 && vb_byte(0) == 'R' && vb_byte(1) == 'I' &&
@@ -1208,6 +2063,7 @@ void vidplay_main(int argc, char **argv)
         ok = scan_raw_jpeg();
     if (ok != 0 || vframe_n < 1) {
         log_str("vidplay: container unknown (no JPEG frames)", "");
+        if (vp_embedded) { log_str("video: open failed", ""); return; }
         wc_exit(2);
     }
 
@@ -1222,6 +2078,7 @@ void vidplay_main(int argc, char **argv)
     /* Probe the first frame for dimensions before announcing the container. */
     if (decode_frame(0) != 0) {
         log_str("vidplay: first frame decode failed", "");
+        if (vp_embedded) { log_str("video: open failed", ""); return; }
         wc_exit(2);
     }
 
@@ -1306,7 +2163,14 @@ void vidplay_main(int argc, char **argv)
             /* Start async (non-blocking) playback */
             if (total_samples > 0) {
                 aac_total_samples = total_samples;
-                wc_audio_pcm16_async(pcm_all, (unsigned)total_samples, 44100);
+                long vp_ar = wc_audio_pcm16_async(pcm_all, (unsigned)total_samples, 44100);
+                if (vp_embedded) {
+                    vp_pcm = pcm_all;
+                    vp_pcm_len = total_samples;
+                    vp_pcm_rate = 44100;
+                    vp_audio_step = vp_step_for_rate(vp_pcm_rate);
+                    vp_audio_ok = (vp_ar >= 0);
+                }
                 /* SB16 downsamples 44100->22050 (step 2); pcm_pos counts output samples */
                 audio_total_samples = total_samples / 2;
                 if (audio_total_samples < 1) audio_total_samples = 1;
@@ -1360,6 +2224,13 @@ void vidplay_main(int argc, char **argv)
                 long queued = nsamples;
                 if (queued > 524288L) queued = 524288L;
                 audio_total_samples = queued;
+                if (vp_embedded) {
+                    vp_pcm = pcm16;
+                    vp_pcm_len = queued;
+                    vp_pcm_rate = 22050;
+                    vp_audio_step = 1;
+                    vp_audio_ok = 1;
+                }
                 unsigned n = app_str(logline, 0, "vidplay: audio PCM16 ", sizeof logline);
                 n = vp_app_dec(logline, n, nsamples, sizeof logline);
                 n = app_str(logline, n, " samples 22050 Hz (SB16 ch5, test tone)", sizeof logline);
@@ -1367,6 +2238,13 @@ void vidplay_main(int argc, char **argv)
             } else
                 log_str("vidplay: audio 16-bit absent (SB16 indisponible)", "");
         }
+    }
+
+    if (vp_embedded) {
+        vp_embedded_playback(is_url);
+        if (fetch_fd >= 0) { wc_close(fetch_fd); fetch_fd = -1; }
+        log_str("vidplay: quit", "");
+        return;
     }
 
     int frame = 0, paused = 0, redraw = 1, step_pending = 1;

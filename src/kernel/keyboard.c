@@ -510,6 +510,16 @@ static void keyboard_decode(uint8_t sc)
             caps_lock = !caps_lock;
     }
 
+    /* F11 (set-1 make 0x57) is outside the character table on purpose: it is a
+     * desktop shortcut that the focused program receives as the xterm CSI
+     * sequence ESC [ 2 3 ~, so a video player can toggle fullscreen without
+     * stealing a printable key. F12 and higher stay unmapped. */
+    if (!release && base == 0x57 && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        serial_write("wm: function key F11\n");
+        sys_push(WC_SYS_FULLSCREEN);
+        return;
+    }
+
     /* Report only printable makes; releases are proven by the counters
      * (presses must equal releases once a key has completed its cycle,
      * which the local-test sendkey check asserts out-of-band). */

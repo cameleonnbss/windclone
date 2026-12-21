@@ -36,6 +36,7 @@
  */
 #include <stdint.h>
 #include "desktop.h"
+#include "wcabi.h"
 
 char wc_clip[2048] = {0};
 int  wc_clip_len = 0;
@@ -200,6 +201,9 @@ struct window {
     int slot;                  /* program surface id, or -1 for a fixed window */
     int pid;                   /* the launched program's pid (window marker) */
     int desktop;               /* virtual desktop index, -1 = all desktops    */
+    int fullscreen;            /* true fullscreen program window (no chrome) */
+    int fx, fy, fw, fh;        /* geometry saved while fullscreen            */
+    int fs_prev_max;           /* maximised state before entering fullscreen */
     uint64_t anim_open;        /* tick the open transition began, 0 = settled  */
     uint64_t opened_tick;      /* tick the window was opened (for task mgr)    */
     int paint_slide;           /* last slide a motion frame painted (px down)  */
@@ -400,6 +404,15 @@ static int focused(void)
     return -1;
 }
 
+/* True when the focused window is a program in true fullscreen. The taskbar is
+ * hidden and clicks belong to that program alone while this holds. */
+static int fullscreen_program_active(void)
+{
+    int id = focused();
+    return id >= 0 && wins[id].open && !wins[id].min &&
+           wins[id].kind == WIN_PROGRAM && wins[id].fullscreen;
+}
+
 /* Who should the keyboard go to, in the window manager's opinion: the pid of the
  * program whose window is on top, or 0 for the console.
  *
@@ -461,13 +474,51 @@ static void set_maximised(struct window *w, int on, int W, int H)
         w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
         w->x = 0; w->y = taskbar_at_top ? TASKBAR_H : 0; w->w = W; w->h = H - TASKBAR_H;
         w->max = 1;
+        w->fullscreen = 0;
         klog("wm: window maximised");
     } else {
         w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh;
         w->max = 0;
+        w->fullscreen = 0;
         w->snap = SNAP_NONE;
         klog("wm: window restored");
     }
+}
+
+/* Where a program window's content area lives on screen. A normal window has
+ * the same inset the compositor paints with; a fullscreen program drops the
+ * title bar and taskbar and gets the whole screen. The painter, the click
+ * latch and SYS_WM_POINTER all call this one helper so they cannot disagree. */
+static void program_content_rect(const struct window *w, int *x, int *y,
+                                 int *cw, int *ch)
+{
+    if (w->fullscreen) {
+        *x = w->x; *y = w->y; *cw = w->w; *ch = w->h;
+    } else {
+        *x = w->x + 14; *y = w->y + TITLE_H + 12;
+        *cw = w->w - 28; *ch = w->h - TITLE_H - 20;
+        if (*cw < 1) *cw = 1;
+        if (*ch < 1) *ch = 1;
+    }
+}
+
+/* One unconsumed click for the focused program window. A click in the body is
+ * latched here so a polling program (browser, video player) sees it even if
+ * press and release happen between two of its polls. */
+static int prog_click_pid = -1;
+static int prog_click_x, prog_click_y;
+static int prog_click_pending = 0;
+
+static void record_program_click(const struct window *w, int mx, int my)
+{
+    if (w->kind != WIN_PROGRAM || w->pid <= 0)
+        return;
+    int cx, cy, cw, ch;
+    program_content_rect(w, &cx, &cy, &cw, &ch);
+    prog_click_pid = w->pid;
+    prog_click_x = mx - cx;
+    prog_click_y = my - cy;
+    prog_click_pending = 1;
 }
 
 int desktop_toggle_kind_fullscreen(int kind)
@@ -492,12 +543,61 @@ int desktop_toggle_fullscreen(int pid)
         struct window *w = &wins[i];
         if (!w->open || w->kind != WIN_PROGRAM || w->pid != pid)
             continue;
-        int on = !w->max;
-        set_maximised(w, on, W, H);
-        klog(on ? "wm: window fullscreen on" : "wm: window fullscreen off");
+        int on = !w->fullscreen;
+        if (on) {
+            w->fx = w->x; w->fy = w->y; w->fw = w->w; w->fh = w->h;
+            w->fs_prev_max = w->max;
+            w->x = 0; w->y = 0; w->w = W; w->h = H;
+            w->max = 1; w->fullscreen = 1; w->snap = SNAP_NONE;
+            if (!w->fs_prev_max)
+                klog("wm: window maximised");
+            klog("wm: window fullscreen on");
+        } else {
+            w->x = w->fx; w->y = w->fy; w->w = w->fw; w->h = w->fh;
+            w->max = w->fs_prev_max; w->fullscreen = 0; w->snap = SNAP_NONE;
+            klog("wm: window restored");
+            klog("wm: window fullscreen off");
+        }
+        painted_once = 0;
         return on;
     }
     return -1;
+}
+
+int desktop_pointer_info(int pid, struct wc_pointer_info *out)
+{
+    if (out == 0)
+        return WC_EINVAL;
+    int id = -1;
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (wins[i].open && !wins[i].min && wins[i].kind == WIN_PROGRAM &&
+            wins[i].pid == pid) {
+            id = i;
+            break;
+        }
+    }
+    if (id < 0)
+        return WC_ENOENT;
+    struct window *w = &wins[id];
+    int cx, cy, cw, ch;
+    program_content_rect(w, &cx, &cy, &cw, &ch);
+    out->x = mouse_x() - cx;
+    out->y = mouse_y() - cy;
+    out->width = cw;
+    out->height = ch;
+    out->left = mouse_left() ? 1 : 0;
+    out->clicked = 0;
+    out->click_x = 0;
+    out->click_y = 0;
+    out->fullscreen = w->fullscreen ? 1 : 0;
+    out->reserved = 0;
+    if (prog_click_pending && prog_click_pid == pid) {
+        out->clicked = 1;
+        out->click_x = prog_click_x;
+        out->click_y = prog_click_y;
+        prog_click_pending = 0;
+    }
+    return 0;
 }
 
 /* Which tile a pointer in (mx,my) means: left/right edge for a half, and a top
@@ -1762,7 +1862,7 @@ static void draw_window(const struct window *w, int front)
      * has no behind, and the extra pixels would poke into the taskbar. It is a
      * blend, not a navy slab, so it reads as a soft drop over the wallpaper the
      * way an overlapping window does on the desktop people actually use. */
-    if (!w->max)
+    if (!w->max && !w->fullscreen)
         gfx_blend_rect(w->x + 5, w->y + 6, w->w, w->h, C_BLACK, A_SHADOW);
 
     /* Windows 11 corners: a rounded body with a one-pixel edge that follows the
@@ -1774,24 +1874,26 @@ static void draw_window(const struct window *w, int front)
     gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
                    console ? term_bg_color : C_BODY);
-    uint32_t cap_bg = console ? gfx_rgb(0x1B, 0x20, 0x28)
-                     : front ? C_TITLE_HOT : C_TITLE;
-    gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
-                  cap_bg);
+    if (!w->fullscreen) {
+        uint32_t cap_bg = console ? gfx_rgb(0x1B, 0x20, 0x28)
+                         : front ? C_TITLE_HOT : C_TITLE;
+        gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
+                      cap_bg);
 
-    /* Windows 11 captions carry the app's own 16 px icon, then the title at
-     * 12-13 px. The old accent stripe down the left edge is gone: a modern
-     * window marks focus with the caption colour, not a painted rail. */
-    gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
-                  w->x + 12, w->y + 8);
-    /* A long title stops before the first caption button: text under a button
-     * is text nobody can read and a click nobody means. */
-    gfx_text_ui_ellipsis(w->x + 34, w->y + 9, w->title,
-                         w->w - 34 - 3 * BTN_W - 10,
-                         console ? C_WHITE : (front ? C_INK : C_MUTED));
-    for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
-        draw_title_button(w, btn,
-                          title_button_at(w, mx, my) == btn && front);
+        /* Windows 11 captions carry the app's own 16 px icon, then the title at
+         * 12-13 px. The old accent stripe down the left edge is gone: a modern
+         * window marks focus with the caption colour, not a painted rail. */
+        gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
+                      w->x + 12, w->y + 8);
+        /* A long title stops before the first caption button: text under a button
+         * is text nobody can read and a click nobody means. */
+        gfx_text_ui_ellipsis(w->x + 34, w->y + 9, w->title,
+                             w->w - 34 - 3 * BTN_W - 10,
+                             console ? C_WHITE : (front ? C_INK : C_MUTED));
+        for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
+            draw_title_button(w, btn,
+                              title_button_at(w, mx, my) == btn && front);
+    }
 
     /* The body is clipped to the window, not just to the frame's damage box.
      * A program's surface is a 62-column grid and a window can be resized to
@@ -1800,8 +1902,9 @@ static void draw_window(const struct window *w, int front)
      * the body and put back afterwards, so a partial repaint still works. */
     int qx, qy, qw, qh;
     gfx_get_clip(&qx, &qy, &qw, &qh);
-    int bx0 = w->x + 1, by0 = w->y + TITLE_H;
+    int bx0 = w->x + 1, by0 = w->fullscreen ? w->y : w->y + TITLE_H;
     int bx1 = w->x + w->w - 1, by1 = w->y + w->h - 1;
+    if (w->fullscreen) { bx0 = w->x; bx1 = w->x + w->w; }
     if (bx0 < qx) bx0 = qx;
     if (by0 < qy) by0 = qy;
     if (bx1 > qx + qw) bx1 = qx + qw;
@@ -1842,9 +1945,11 @@ static void draw_window(const struct window *w, int front)
         wordpad_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_WEATHER)
         weatherwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
-    else if (w->kind == WIN_PROGRAM)
-        shell_program_draw(w->slot, w->x + 14, w->y + TITLE_H + 12,
-                           w->w - 28, w->h - TITLE_H - 20);
+    else if (w->kind == WIN_PROGRAM) {
+        int px, py, pw, ph;
+        program_content_rect(w, &px, &py, &pw, &ph);
+        shell_program_draw(w->slot, px, py, pw, ph);
+    }
     else
         shell_draw(w->x + 14, w->y + TITLE_H + 12, w->w - 28);
 
@@ -5377,6 +5482,17 @@ void desktop_key(int ev)
         if (focused() == WIN_EXPLORER) explorer_new_folder();
         break;
 
+    case WC_SYS_FULLSCREEN: {
+        int tp = desktop_key_pid();
+        if (tp > 0 && keyboard_owner() == tp) {
+            static const char seq[] = "\x1b[23~";
+            for (int q = 0; q < 5; q++)
+                keyboard_push(seq[q]);
+            proc_input_wake(tp);
+        }
+        break;
+    }
+
     case WC_SYS_ESCAPE:
         if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); break; }
         if (run_open) { run_close(); break; }
@@ -6418,6 +6534,15 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
+    /* A fullscreen program owns the whole screen: its clicks are body clicks,
+     * not taskbar presses and not title-bar drags, because neither is drawn. */
+    if (fullscreen_program_active()) {
+        int fsid = focused();
+        record_program_click(&wins[fsid], mx, my);
+        sel_icon = -1;
+        return;
+    }
+
     if (my >= H - TASKBAR_H) {
         /* The tray has two targets: the icons open quick settings, the clock
          * opens the notification and calendar flyout. Both are checked before
@@ -6543,6 +6668,8 @@ static void handle_press(int mx, int my, int W, int H)
         int id = order[i];
         struct window *w = &wins[id];
         if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
+            continue;
+        if (w->fullscreen)
             continue;
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + TITLE_H)
@@ -6691,6 +6818,8 @@ static void handle_press(int mx, int my, int W, int H)
             serial_write("\n");
             return;
         }
+        if (w->kind == WIN_PROGRAM)
+            record_program_click(w, mx, my);
         /* A click inside the body belongs to the app before it belongs to the
          * window manager: a tab, a row, a wallpaper tile. Only when the app
          * says it did not want the press does the plain raise above stand. */
@@ -7110,6 +7239,8 @@ void wm_open_program(int slot, int pid)
     w->open  = 1;
     w->min   = 0;
     w->max   = 0;
+    w->fullscreen = 0;
+    w->fs_prev_max = 0;
     w->snap  = SNAP_NONE;
     w->anim_open = anim_clock();
     w->paint_slide = ANIM_TRAVEL;   /* the first frame already shows motion */
@@ -8843,7 +8974,8 @@ void desktop_frame(void)
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
 
-    draw_taskbar(W, H);
+    if (!fullscreen_program_active())
+        draw_taskbar(W, H);
     if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
         struct window *w = &wins[tb_thumb_id];
         int tx = tb_thumb_x, ty = tb_thumb_y;

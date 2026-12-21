@@ -39,10 +39,15 @@ int desktop_wants_frame(void);
  * from the shell's launch path, never from an IRQ. */
 void wm_open_program(int slot, int pid);
 
-/* Toggle fullscreen for the live program window owned by `pid`: maximise it
- * when normal, restore its saved geometry when already maximised. Returns 1
- * (fullscreen on), 0 (restored) or -1 when no such window exists. */
+/* Toggle fullscreen for the live program window owned by `pid`: fill the whole
+ * screen when normal, restore its saved geometry when already fullscreen.
+ * Returns 1 (fullscreen on), 0 (restored) or -1 when no such window exists. */
 int desktop_toggle_fullscreen(int pid);
+
+struct wc_pointer_info;
+/* Copy the pointer snapshot for `pid`'s program window into `out`. 0 on
+ * success, -WC_ENOENT when no live window is bound to that pid. */
+int desktop_pointer_info(int pid, struct wc_pointer_info *out);
 
 /* Toggle maximise/restore for a built-in kernel window kind (media player).
  * Returns 1 (maximised), 0 (restored) or -1 when the window is not open. */
