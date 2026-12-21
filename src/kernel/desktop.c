@@ -68,6 +68,7 @@ static void open_fixed(int id);
 #include "recorder.h"
 #include "audio.h"
 #include "eventlog.h"
+#include "controlwin.h"
 #include "state.h"
 #include "tmpfs.h"
 #include "serial.h"
@@ -156,7 +157,7 @@ static int accent_idx;
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
-       WIN_WEATHER, WIN_RECORDER, WIN_PROGRAM };
+       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -175,7 +176,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        16
+#define WIN_FIXED        17
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -217,7 +218,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
                                 WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA,
                                 WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, WIN_RECORDER,
-                                16, 17, 18, 19, 20, 21 };  /* back -> front */
+                                WIN_CONTROL, 17, 18, 19, 20, 21, 22 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static char drag_file[128];
 static int drag_file_active = 0;
@@ -1289,6 +1290,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_WORDPAD) return WC_ICON_NOTEPAD;
     if (kind == WIN_WEATHER) return WC_ICON_NETWORK_GLOBE;
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
+    if (kind == WIN_CONTROL) return WC_ICON_SETTINGS;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -1506,6 +1508,8 @@ static void draw_window(const struct window *w, int front)
         explorer_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_SETTINGS)
         settings_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_CONTROL)
+        controlwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -3009,7 +3013,7 @@ int desktop_typing(void)
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
-               fk == WIN_PDF || fk == WIN_EVENTLOG);
+               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || install_active ||
                            app);
@@ -3099,6 +3103,11 @@ int desktop_key_char(int ch)
         if (fk == WIN_WEATHER) {
             weatherwin_key(ch);
             if (!weatherwin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_CONTROL) {
+            controlwin_key(ch);
+            if (!controlwin_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
         if (fk == WIN_EXPLORER) {
@@ -3270,6 +3279,10 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "eventlog") == 0 || strcmp(line, "eventvwr") == 0) {
                 serial_write("shell: running 'eventlog' from the prompt\n");
                 desktop_open_eventlog();
+            } else if (strcmp(line, "control") == 0 || strcmp(line, "panneau") == 0) {
+                serial_write("shell: running 'control' from the prompt\n");
+                open_fixed(WIN_CONTROL);
+                controlwin_open();
             } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
                 serial_write("shell: running 'browser' from the prompt\n");
                 shell_exec_line("browser");
@@ -3341,6 +3354,9 @@ static void close_window(int id)
     }
     if (w->kind == WIN_WEATHER) {
         weatherwin_close();
+    }
+    if (w->kind == WIN_CONTROL) {
+        controlwin_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -4685,6 +4701,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_WEATHER)
             weatherwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                              w->h - TITLE_H - 1);
+        else if (w->kind == WIN_CONTROL)
+            controlwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                             w->h - TITLE_H - 1);
         return;
     }
 
@@ -4853,6 +4872,13 @@ static void layout(void)
     wins[WIN_WEATHER].task  = tr("weather_title");
     wins[WIN_WEATHER].kind  = WIN_WEATHER;
     wins[WIN_WEATHER].open  = 0;
+
+    wins[WIN_CONTROL].w = 780;  wins[WIN_CONTROL].h = 520;
+    wins[WIN_CONTROL].x = 110;  wins[WIN_CONTROL].y = 70;
+    wins[WIN_CONTROL].title = "Panneau de configuration";
+    wins[WIN_CONTROL].task  = "Panneau de configuration";
+    wins[WIN_CONTROL].kind  = WIN_CONTROL;
+    wins[WIN_CONTROL].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);

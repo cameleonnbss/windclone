@@ -409,7 +409,7 @@ static void page_updates(int x, int y, int w, int h)
                 y + 160, "Rechercher", C_WHITE_S);
 }
 
-static void settings_check_updates(void)
+void settings_check_updates(void)
 {
     int hh = 0, mm = 0;
     rtc_now(&hh, &mm, 0);
@@ -1024,3 +1024,56 @@ int settings_volume(void)
 {
     return setting_volume;
 }
+
+void settings_toggle_theme(void)
+{
+    setting_theme = setting_theme ? 0 : 1;
+    desktop_set_theme(setting_theme);
+    settings_save();
+    serial_write("settings: theme ");
+    serial_write(setting_theme ? "dark\n" : "light\n");
+}
+void settings_toggle_anim(void)
+{
+    setting_anim = ui_anim ? 0 : 1;
+    desktop_set_anim(!ui_anim);
+    settings_save();
+    serial_write("settings: animations ");
+    serial_write(setting_anim ? "on\n" : "off\n");
+}
+void settings_cycle_wall(void)
+{
+    setting_wall = (setting_wall % 3) + 1;
+    desktop_wall_set(setting_wall);
+    settings_save();
+    serial_write("settings: wallpaper ");
+    serial_write_dec((uint64_t)setting_wall);
+    serial_write("\n");
+}
+void settings_toggle_lang(void)
+{
+    setting_lang = setting_lang ? 0 : 1;
+    i18n_set_lang(setting_lang);
+    settings_save();
+    serial_write("settings: lang ");
+    serial_write(setting_lang ? "en\n" : "fr\n");
+}
+void settings_adjust_time(int minutes)
+{
+    rtc_adjust_time(minutes);
+    setting_offset = rtc_get_offset();
+    settings_save();
+    serial_write("settings: time adjusted\n");
+}
+void settings_cycle_name(void)
+{
+    const char *cur = settings_account_name();
+    if (cur[0] == 'u' && cur[1] == 's' && cur[2] == 'e' && cur[3] == 'r' && cur[4] == '\0')
+        settings_set_name("userPC");
+    else
+        settings_set_name("user");
+}
+int settings_lang(void) { return setting_lang; }
+int settings_anim(void) { return setting_anim; }
+int settings_upd_hour(void) { return setting_upd_h; }
+int settings_upd_minute(void) { return setting_upd_m; }
