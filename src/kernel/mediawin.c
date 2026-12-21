@@ -17,6 +17,8 @@
 #include "string.h"
 #include "vfs.h"
 #include "audio.h"
+#include "desktop.h"
+#include "timer.h"
 
 #define M_MAX 48
 #define M_NAME 64
@@ -46,6 +48,15 @@ static int pl[PL_MAX];
 static int pl_n;
 static int pl_sel;
 static int pl_loop;
+static int fs;                 /* fullscreen (maximised) playback view */
+static int track_playing;
+static int track_item;
+static unsigned pcm_len, pcm_rate;
+static int pcm_item;
+static unsigned track_off, track_len;
+static unsigned track_rate;
+static int track_done_logged;
+static uint8_t pcm_buf[65536];
 
 static void mcopy(char *d, int cap, const char *s)
 {
@@ -268,12 +279,12 @@ static void select_item(int i)
     log_meta(&items[sel]);
 }
 
-/* Read and play the selected WAV through the SB16. The file is capped at
- * 128 KiB and playback is capped at 4 seconds so a big file cannot freeze the
- * desktop; the log reports the real file audio length. */
-static void play_item(int idx)
+/* Decode the WAV into pcm_buf (capped at 64 KiB / 4 s so a big file cannot
+ * freeze the desktop). Keeps the decoded samples so the progress bar can seek
+ * really by queueing the PCM from the clicked sample onward. */
+static int load_pcm(int idx)
 {
-    if (idx < 0 || idx >= count) return;
+    if (idx < 0 || idx >= count) return 0;
     struct m_item *it = &items[idx];
     if (it->kind != 0 || !it->pcm_format || !it->rate || !it->channels || !it->bits) {
         serial_write("media: not a playable wav ");
@@ -281,36 +292,36 @@ static void play_item(int idx)
         serial_write("\n");
         status[0] = '\0';
         mcopy(status, (int)sizeof status, tr("media_not_playable"));
-        return;
+        return 0;
     }
     if (!audio_present()) {
         serial_write("media: no SB16 present\n");
         mcopy(status, (int)sizeof status, tr("media_no_sound"));
-        return;
+        return 0;
     }
+    if (pcm_item == idx && pcm_len > 0) return 1;
     uint32_t doff = 0, dlen = 0;
     wav_meta(it->path, it->size, it, &doff, &dlen);
     static uint8_t raw[65536];
-    static uint8_t pcm[65536];
     uint32_t want = dlen;
     if (want > sizeof raw) want = sizeof raw;
     int64_t fd = vfs_open(it->path);
-    if (fd < 0) return;
+    if (fd < 0) return 0;
     int64_t got = vfs_pread((int)fd, raw, want, doff);
     vfs_close((int)fd);
-    if (got <= 0) return;
+    if (got <= 0) return 0;
     unsigned frames = (unsigned)got / ((unsigned)it->channels * ((unsigned)it->bits / 8u));
     unsigned cap_frames = it->rate * 4u;
     if (frames > cap_frames) frames = cap_frames;
     unsigned out = 0;
     if (it->bits == 8) {
-        for (unsigned f = 0; f < frames && out < sizeof pcm; f++) {
+        for (unsigned f = 0; f < frames && out < sizeof pcm_buf; f++) {
             uint32_t acc = 0;
             for (unsigned c = 0; c < it->channels; c++) acc += raw[f * it->channels + c];
-            pcm[out++] = (uint8_t)(acc / it->channels);
+            pcm_buf[out++] = (uint8_t)(acc / it->channels);
         }
     } else if (it->bits == 16) {
-        for (unsigned f = 0; f < frames && out < sizeof pcm; f++) {
+        for (unsigned f = 0; f < frames && out < sizeof pcm_buf; f++) {
             int32_t acc = 0;
             for (unsigned c = 0; c < it->channels; c++) {
                 int16_t s = (int16_t)(raw[(f * it->channels + c) * 2] |
@@ -321,25 +332,34 @@ static void play_item(int idx)
             int v = (s >> 8) + 128;
             if (v < 0) v = 0;
             if (v > 255) v = 255;
-            pcm[out++] = (uint8_t)v;
+            pcm_buf[out++] = (uint8_t)v;
         }
     } else {
         mcopy(status, (int)sizeof status, tr("media_not_playable"));
-        return;
+        return 0;
     }
-    if (out == 0) return;
+    if (out == 0) return 0;
+    pcm_len = out;
+    pcm_rate = it->rate;
+    pcm_item = idx;
+    return 1;
+}
+
+static void start_track(int idx, unsigned off)
+{
+    struct m_item *it = &items[idx];
+    if (off >= pcm_len) off = 0;
+    track_playing = 1;
+    track_item = idx;
+    track_off = off;
+    track_len = pcm_len - off;
+    track_rate = pcm_rate;
+    track_done_logged = 0;
     playing = 1;
-    serial_write("media: play ");
-    serial_write(it->path);
-    serial_write(" ");
-    serial_write_dec(out);
-    serial_write(" samples @ ");
-    serial_write_dec(it->rate);
-    serial_write(" Hz\n");
-    mcopy(status, (int)sizeof status, tr("media_playing"));
-    int r = audio_play_pcm(pcm, out, it->rate);
+    int r = audio_queue_pcm(pcm_buf + off, track_len, track_rate);
     playing = 0;
     if (r < 0) {
+        track_playing = 0;
         serial_write("media: play failed\n");
         mcopy(status, (int)sizeof status, tr("media_no_sound"));
     } else {
@@ -347,6 +367,80 @@ static void play_item(int idx)
         serial_write(it->path);
         serial_write("\n");
         mcopy(status, (int)sizeof status, tr("media_played"));
+    }
+}
+
+static void play_item(int idx)
+{
+    if (idx < 0 || idx >= count) return;
+    struct m_item *it = &items[idx];
+    if (!load_pcm(idx)) return;
+    serial_write("media: play ");
+    serial_write(it->path);
+    serial_write(" ");
+    serial_write_dec(pcm_len);
+    serial_write(" samples @ ");
+    serial_write_dec(pcm_rate);
+    serial_write(" Hz\n");
+    start_track(idx, 0);
+}
+
+static unsigned track_total_ms(void)
+{
+    if (pcm_len && pcm_rate) return (unsigned)(((uint64_t)pcm_len * 1000ULL) / pcm_rate);
+    if (sel >= 0 && sel < count) return items[sel].duration_ms;
+    return 0;
+}
+
+static unsigned track_elapsed_ms(void)
+{
+    if (!track_playing || !track_rate) return 0;
+    int pos = audio_pcm16_pos();
+    if (pos < 0) pos = 0;
+    unsigned done = track_off + (unsigned)pos;
+    if (done > pcm_len) done = pcm_len;
+    return (unsigned)(((uint64_t)done * 1000ULL) / track_rate);
+}
+
+static void seek_bar(int permille)
+{
+    if (permille < 0) permille = 0;
+    if (permille > 1000) permille = 1000;
+    int idx = track_playing ? track_item : sel;
+    if (idx < 0 || idx >= count) return;
+    if (!load_pcm(idx)) return;
+    unsigned off = (unsigned)(((uint64_t)pcm_len * (unsigned)permille) / 1000ULL);
+    if (off >= pcm_len) off = pcm_len > 1 ? pcm_len - 1 : 0;
+    unsigned ms = (unsigned)(((uint64_t)off * 1000ULL) / (pcm_rate ? pcm_rate : 1));
+    serial_write("media: seek ");
+    serial_write_dec((uint64_t)(permille / 10));
+    serial_write("% ");
+    serial_write_dec((uint64_t)ms);
+    serial_write(" ms ");
+    serial_write(items[idx].path);
+    serial_write("\n");
+    sel = idx;
+    describe(sel);
+    start_track(idx, off);
+}
+
+static void volume_step(int delta)
+{
+    int v = audio_volume() + delta;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    audio_set_volume(v);
+    serial_write("media: volume ");
+    serial_write_dec((uint64_t)audio_volume());
+    serial_write("%\n");
+}
+
+static void toggle_fullscreen(void)
+{
+    int r = desktop_toggle_kind_fullscreen(2); /* WIN_MEDIA */
+    if (r >= 0) {
+        fs = r;
+        serial_write(fs ? "media: fullscreen on\n" : "media: fullscreen off\n");
     }
 }
 
@@ -395,6 +489,38 @@ static void pl_toggle_loop(void)
     serial_write(pl_loop ? "media: playlist loop on\n" : "media: playlist loop off\n");
 }
 
+static void pl_select_step(int d)
+{
+    if (pl_n <= 0) return;
+    pl_sel = (pl_sel + d + pl_n) % pl_n;
+    sel = pl[pl_sel];
+    describe(sel);
+    serial_write("media: playlist select ");
+    serial_write(items[sel].path);
+    serial_write(" ");
+    serial_write_dec((uint64_t)pl_sel);
+    serial_write("\n");
+}
+
+static void pl_move(int d)
+{
+    if (pl_n < 2) { serial_write("media: playlist move limit\n"); return; }
+    if (pl_sel < 0 || pl_sel >= pl_n) pl_sel = 0;
+    int j = pl_sel + d;
+    if (j < 0 || j >= pl_n) { serial_write("media: playlist move limit\n"); return; }
+    int t = pl[pl_sel];
+    pl[pl_sel] = pl[j];
+    pl[j] = t;
+    pl_sel = j;
+    sel = pl[pl_sel];
+    describe(sel);
+    serial_write(d < 0 ? "media: playlist move up " : "media: playlist move down ");
+    serial_write(items[sel].path);
+    serial_write(" ");
+    serial_write_dec((uint64_t)pl_sel);
+    serial_write("\n");
+}
+
 static void pl_play(void)
 {
     if (pl_n <= 0) { serial_write("media: playlist empty\n"); return; }
@@ -422,6 +548,7 @@ void mediawin_open(void)
     scroll = 0;
     playing = 0;
     pl_n = 0; pl_sel = 0; pl_loop = 0;
+    fs = 0; track_playing = 0; track_item = -1; pcm_item = -1; pcm_len = 0;
     status[0] = '\0';
     scan();
     serial_write("media: opened ");
@@ -431,7 +558,33 @@ void mediawin_open(void)
 }
 
 int mediawin_active(void) { return active; }
-void mediawin_close(void) { if (active) { active = 0; serial_write("media: closed\n"); } }
+void mediawin_close(void)
+{
+    if (!active) return;
+    active = 0;
+    track_playing = 0;
+    fs = 0;
+    serial_write("media: closed\n");
+}
+
+int mediawin_wants_frame(void) { return active && track_playing; }
+
+int mediawin_tick(void)
+{
+    if (!active || !track_playing) return 0;
+    if (!audio_pcm16_poll()) {
+        track_playing = 0;
+        if (!track_done_logged) {
+            track_done_logged = 1;
+            serial_write("media: playback done ");
+            if (track_item >= 0 && track_item < count) serial_write(items[track_item].path);
+            serial_write("\n");
+            mcopy(status, (int)sizeof status, tr("media_played"));
+        }
+        return 1;
+    }
+    return 1;
+}
 
 void mediawin_key(int ch)
 {
@@ -457,21 +610,64 @@ void mediawin_key(int ch)
         pl_toggle_loop();
     } else if (ch == 'p' || ch == 'P') {
         pl_play();
+    } else if (ch == 'f' || ch == 'F') {
+        toggle_fullscreen();
+    } else if (ch == '+' || ch == '=') {
+        volume_step(5);
+    } else if (ch == '-' || ch == '_') {
+        volume_step(-5);
+    } else if (ch == '[' || ch == 'u' || ch == 'U') {
+        pl_move(-1);
+    } else if (ch == ']' || ch == 'j' || ch == 'J') {
+        pl_move(1);
+    } else if (ch == 'v' || ch == 'V') {
+        pl_select_step(1);
     }
 }
 
 void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh)
 {
     if (!active) return;
-    (void)wh;
-    /* Toolbar buttons: Lire, Précédent, Suivant, Ajouter, Retirer, Vider */
+    /* Progress bar (above the status bar): click seeks in the current track. */
+    int pby = wy + wh - 64;
+    int pbx = wx + 12, pbw = ww - 174;
+    if (pbw < 40) pbw = ww - 24;
+    if (my >= pby - 6 && my < pby + 18 && mx >= pbx && mx < pbx + pbw) {
+        int permille = pbw > 1 ? (int)(((int64_t)(mx - pbx) * 1000) / (pbw - 1)) : 0;
+        seek_bar(permille);
+        return;
+    }
+    /* Volume: minus / track / plus at the right of the progress row. */
+    int vx = wx + ww - 152;
+    if (my >= pby - 6 && my < pby + 18 && mx >= vx) {
+        if (mx < vx + 26) { volume_step(-5); return; }
+        if (mx >= vx + 118) { volume_step(5); return; }
+        int pct = (int)(((int64_t)(mx - (vx + 30)) * 100) / 86);
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        audio_set_volume(pct);
+        serial_write("media: volume ");
+        serial_write_dec((uint64_t)audio_volume());
+        serial_write("%\n");
+        return;
+    }
+    if (fs) {
+        /* Fullscreen: only the exit button in the top-left corner. */
+        if (my >= wy + 8 && my < wy + 34 && mx >= wx + 12 && mx < wx + 152) {
+            toggle_fullscreen();
+            return;
+        }
+        return;
+    }
+    /* Toolbar buttons: Lire, Précédent, Suivant, Ajouter, Retirer, Vider, Plein écran */
     if (my >= wy + 8 && my < wy + 34) {
-        if (mx >= wx + 12 && mx < wx + 108) { play_selected(); return; }
-        if (mx >= wx + 114 && mx < wx + 210) { if (count) select_item((sel + count - 1) % count); return; }
-        if (mx >= wx + 216 && mx < wx + 312) { if (count) select_item((sel + 1) % count); return; }
-        if (mx >= wx + 322 && mx < wx + 410) { pl_add(); return; }
-        if (mx >= wx + 416 && mx < wx + 504) { pl_remove(); return; }
-        if (mx >= wx + 510 && mx < wx + 598) { pl_clear(); return; }
+        if (mx >= wx + 8 && mx < wx + 78) { play_selected(); return; }
+        if (mx >= wx + 82 && mx < wx + 152) { if (count) select_item((sel + count - 1) % count); return; }
+        if (mx >= wx + 156 && mx < wx + 226) { if (count) select_item((sel + 1) % count); return; }
+        if (mx >= wx + 232 && mx < wx + 308) { pl_add(); return; }
+        if (mx >= wx + 312 && mx < wx + 382) { pl_remove(); return; }
+        if (mx >= wx + 386 && mx < wx + 456) { pl_clear(); return; }
+        if (mx >= wx + 462 && mx < wx + 608) { toggle_fullscreen(); return; }
     }
     /* Playlist panel header: play the playlist; loop toggle at the right. */
     int plx = wx + ww - 250;
@@ -483,7 +679,17 @@ void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh)
     /* Playlist rows. */
     if (my >= list_y + 22 && mx >= plx && mx < wx + ww - 12) {
         int row = (my - (list_y + 22)) / 22;
-        if (row >= 0 && row < pl_n) { pl_sel = row; return; }
+        if (row >= 0 && row < pl_n) {
+            pl_sel = row;
+            sel = pl[pl_sel];
+            describe(sel);
+            serial_write("media: playlist select ");
+            serial_write(items[sel].path);
+            serial_write(" ");
+            serial_write_dec((uint64_t)pl_sel);
+            serial_write("\n");
+            return;
+        }
     }
     /* File list rows (left panel). */
     if (my >= list_y && mx >= wx + 12 && mx < plx - 8) {
@@ -492,27 +698,127 @@ void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh)
     }
 }
 
+static void draw_time_ms(char *out, int cap, unsigned ms)
+{
+    int n = 0;
+    unsigned s = ms / 1000u;
+    if (s >= 60) {
+        if (n < cap - 1) out[n++] = (char)('0' + (s / 60) % 10);
+        if (n < cap - 1) out[n++] = ':';
+    }
+    if (n < cap - 1) out[n++] = (char)('0' + (s / 10) % 6);
+    if (n < cap - 1) out[n++] = (char)('0' + s % 10);
+    out[n] = '\0';
+}
+
+static void draw_transport(int x, int y, int w, int h)
+{
+    int pby = y + h - 68;
+    int pbx = x + 12, pbw = w - 174;
+    if (pbw < 40) pbw = w - 24;
+    gfx_fill(pbx, pby, pbw, 10, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_frame(pbx, pby, pbw, 10, gfx_rgb(0x80, 0x80, 0x80));
+    unsigned total = track_total_ms();
+    unsigned elapsed = track_elapsed_ms();
+    int permille = total > 0 ? (int)(((uint64_t)elapsed * 1000ULL) / total) : 0;
+    if (permille > 1000) permille = 1000;
+    if (track_playing && permille > 0 && pbw > 2)
+        gfx_fill(pbx + 1, pby + 1, (pbw - 2) * permille / 1000, 8, gfx_rgb(0x00, 0x78, 0xD4));
+    if (track_playing && pbw > 2) {
+        int hx = pbx + 1 + (pbw - 2) * permille / 1000;
+        if (hx > pbx + 1) hx--;
+        gfx_fill(hx, pby - 2, 3, 14, gfx_rgb(0x00, 0x5A, 0xA0));
+    }
+    char tb[32]; int n = 0;
+    char a[12], b[12];
+    draw_time_ms(a, sizeof a, elapsed);
+    draw_time_ms(b, sizeof b, total);
+    for (int i = 0; a[i] && n < 25; i++) tb[n++] = a[i];
+    if (n < 25) tb[n++] = ' ';
+    if (n < 25) tb[n++] = '/';
+    if (n < 25) tb[n++] = ' ';
+    for (int i = 0; b[i] && n < 30; i++) tb[n++] = b[i];
+    tb[n] = '\0';
+    gfx_text_ui(pbx, pby + 14, tb, gfx_rgb(0x33, 0x33, 0x33));
+    int vx = x + w - 152;
+    gfx_fill(vx, pby - 2, 22, 14, gfx_rgb(0xFA, 0xFA, 0xFA));
+    gfx_frame(vx, pby - 2, 22, 14, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(vx + 8, pby, "-", gfx_rgb(0, 0, 0));
+    gfx_fill(vx + 28, pby + 1, 86, 6, gfx_rgb(0xC8, 0xCC, 0xD2));
+    int vol = audio_volume();
+    gfx_fill(vx + 28, pby + 1, 86 * vol / 100, 6, gfx_rgb(0x00, 0x78, 0xD4));
+    gfx_frame(vx + 28, pby + 1, 86, 6, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_fill(vx + 118, pby - 2, 22, 14, gfx_rgb(0xFA, 0xFA, 0xFA));
+    gfx_frame(vx + 118, pby - 2, 22, 14, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(vx + 125, pby, "+", gfx_rgb(0, 0, 0));
+    char vb[24]; int vn = 0;
+    const char *pre = "Vol ";
+    for (int i = 0; pre[i]; i++) vb[vn++] = pre[i];
+    char num[8];
+    int nl = 0, v = vol;
+    if (v == 0) num[nl++] = '0';
+    while (v > 0) { num[nl++] = (char)('0' + v % 10); v /= 10; }
+    while (nl > 0 && vn < 20) vb[vn++] = num[--nl];
+    if (vn < 22) vb[vn++] = '%';
+    vb[vn] = '\0';
+    gfx_text_ui(vx, pby + 14, vb, gfx_rgb(0x33, 0x33, 0x33));
+}
+
+static void draw_status_bar(int x, int y, int w, int h)
+{
+    gfx_fill(x, y + h - 38, w, 38, gfx_rgb(0xE9, 0xEC, 0xF0));
+    gfx_fill(x, y + h - 38, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_text_ui_ellipsis(x + 12, y + h - 28, status, w - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+}
+
 void mediawin_draw(int x, int y, int w, int h)
 {
     if (!active) return;
+    if (fs) {
+        gfx_fill(x, y, w, h, gfx_rgb(0x10, 0x12, 0x16));
+        gfx_fill(x + 12, y + 8, 140, 26, gfx_rgb(0x2A, 0x30, 0x3A));
+        gfx_frame(x + 12, y + 8, 140, 26, gfx_rgb(0x80, 0x90, 0xA8));
+        gfx_text_ui(x + 20, y + 15, "Quitter plein ecran", gfx_rgb(0xE8, 0xEC, 0xF2));
+        int ci = track_playing ? track_item : sel;
+        if (ci >= 0 && ci < count) {
+            enum wc_icon ic = items[ci].kind == 2 ? WC_ICON_FILE_VIDEO : WC_ICON_FILE_AUDIO;
+            gfx_blit_argb(wc_icon_pixels(ic, 32), 32, x + (w - 32) / 2, y + h / 2 - 92);
+            int tw = gfx_text_ui_width(items[ci].name);
+            gfx_text_ui(x + (w - tw) / 2, y + h / 2 - 44, items[ci].name, gfx_rgb(0xFF, 0xFF, 0xFF));
+            int sw = gfx_text_ui_width(status);
+            if (sw > w - 40) sw = w - 40;
+            gfx_text_ui_ellipsis(x + (w - sw) / 2, y + h / 2 - 18, status, sw, gfx_rgb(0xB8, 0xC4, 0xD6));
+            const char *mode = track_playing ? tr("media_playing") : tr("media_play");
+            int mw = gfx_text_ui_width(mode);
+            gfx_text_ui(x + (w - mw) / 2, y + h / 2 + 14, mode, gfx_rgb(0x60, 0xC8, 0xFF));
+            gfx_text_ui(x + (w - gfx_text_ui_width("F : quitter  |  clic barre = aller a  |  +/- volume")) / 2,
+                        y + h - 96, "F : quitter  |  clic barre = aller a  |  +/- volume", gfx_rgb(0x80, 0x8C, 0xA0));
+        }
+        draw_transport(x, y, w, h);
+        draw_status_bar(x, y, w, h);
+        return;
+    }
     gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
     /* Toolbar */
     gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
     gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
-    const char *labels[6];
+    const char *labels[7];
     labels[0] = tr("media_play");
     labels[1] = tr("media_prev");
     labels[2] = tr("media_next");
     labels[3] = tr("media_add");
     labels[4] = tr("media_remove");
     labels[5] = tr("media_clear");
-    int bx[6] = { 12, 114, 216, 322, 416, 510 };
-    int bw[6] = { 96, 96, 96, 88, 88, 88 };
-    for (int i = 0; i < 6; i++) {
+    labels[6] = "Plein ecran";
+    int bx[7] = { 8, 82, 156, 232, 312, 386, 462 };
+    int bw[7] = { 70, 70, 70, 76, 70, 70, 146 };
+    for (int i = 0; i < 7; i++) {
+        if (x + bx[i] + bw[i] > x + w - 6) bw[i] = x + w - 6 - (x + bx[i]);
+        if (bw[i] < 20) continue;
         gfx_fill(x + bx[i], y + 8, bw[i], 28, i == 0 ? gfx_rgb(0x00, 0x78, 0xD4)
                                                   : gfx_rgb(0xFA, 0xFA, 0xFA));
         gfx_frame(x + bx[i], y + 8, bw[i], 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + bx[i] + 6, y + 15, labels[i],
+        gfx_text_ui(x + bx[i] + 5, y + 15, labels[i],
                     i == 0 ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A));
     }
     if (playing)
@@ -521,7 +827,7 @@ void mediawin_draw(int x, int y, int w, int h)
     /* List (left) and playlist (right) */
     int list_y = y + 62;
     int plx = x + w - 250;
-    int rows = (h - 62 - 44) / 26;
+    int rows = (h - 62 - 84) / 26;
     if (rows < 1) rows = 1;
     if (sel < scroll) scroll = sel;
     if (sel >= scroll + rows) scroll = sel - rows + 1;
@@ -567,8 +873,7 @@ void mediawin_draw(int x, int y, int w, int h)
             gfx_fill(plx + 2, ry, 234, 20, gfx_rgb(0xCC, 0xE4, 0xF7));
         gfx_text_ui_ellipsis(plx + 8, ry + 3, items[pl[r]].name, 220, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
-    /* Metadata status */
-    gfx_fill(x, y + h - 38, w, 38, gfx_rgb(0xE9, 0xEC, 0xF0));
-    gfx_fill(x, y + h - 38, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
-    gfx_text_ui_ellipsis(x + 12, y + h - 28, status, w - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+    /* Transport (clickable seek bar + volume) and metadata status. */
+    draw_transport(x, y, w, h);
+    draw_status_bar(x, y, w, h);
 }

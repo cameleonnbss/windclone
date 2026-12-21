@@ -31,8 +31,8 @@
  * packet - built, checksummed, answered - can too, and the DHCP discover/offer
  * is the first UDP datagram, so the transport header and its pseudo-header
  * checksum get exercised against a real server that hands back a lease. */
-static const uint8_t OUR_IP[4] = { 10, 0, 2, 15 };
-static const uint8_t GW_IP[4]  = { 10, 0, 2, 2 };
+static uint8_t OUR_IP[4] = { 10, 0, 2, 15 };
+static uint8_t GW_IP[4]  = { 10, 0, 2, 2 };
 
 /* A DHCP transaction id is echoed by the server, so matching it proves the
  * offer is the answer to OUR discover and not some other boot's leftover. */
@@ -68,6 +68,12 @@ static char     last_addr[168];
 
 static int      state;
 static int      net_enabled = 1;
+static int      net_inited = 0;
+static int      net_dhcp = 1;
+static uint8_t  cfg_ip[4]   = { 10, 0, 2, 15 };
+static uint8_t  cfg_mask[4] = { 255, 255, 255, 0 };
+static uint8_t  cfg_gw[4]   = { 10, 0, 2, 2 };
+static uint8_t  cfg_dns[4]  = { 10, 0, 2, 3 };
 static uint8_t  our_mac[6];
 static uint8_t  gw_mac[6];
 static uint8_t  lease_ip[4];
@@ -688,6 +694,105 @@ int net_udp_recv(int sock, int pid, uint8_t *out, uint32_t cap,
     return (int)n;
 }
 
+static int parse_ipv4_str(const char *s, uint8_t out[4])
+{
+    if (!s || !s[0]) return 0;
+    int part = 0, v = 0, digits = 0;
+    for (int i = 0;; i++) {
+        char c = s[i];
+        if (c >= '0' && c <= '9') {
+            if (digits >= 3) return 0;
+            v = v * 10 + (c - '0'); digits++;
+            if (v > 255) return 0;
+        } else if (c == '.' || c == '\0') {
+            if (digits == 0 || part >= 4) return 0;
+            out[part++] = (uint8_t)v;
+            v = 0; digits = 0;
+            if (c == '\0') break;
+        } else return 0;
+    }
+    return part == 4;
+}
+static int mask_valid(const uint8_t m[4])
+{
+    uint32_t v = ((uint32_t)m[0] << 24) | ((uint32_t)m[1] << 16) | ((uint32_t)m[2] << 8) | m[3];
+    if (v == 0) return 0;
+    uint32_t inv = ~v;
+    return (inv & (inv + 1)) == 0;
+}
+static void net_apply_active(int log_it)
+{
+    if (net_dhcp) {
+        static const uint8_t dip[4] = { 10, 0, 2, 15 };
+        static const uint8_t dgw[4] = { 10, 0, 2, 2 };
+        for (int i = 0; i < 4; i++) {
+            OUR_IP[i] = dip[i]; GW_IP[i] = dgw[i];
+            lease_ip[i] = 0; lease_mask[i] = (i == 3) ? 0 : 255;
+            lease_gw[i] = dgw[i]; lease_dns[i] = (i == 3) ? 3 : dgw[i];
+            lease_server[i] = dgw[i]; offered_ip[i] = 0;
+        }
+        lease_valid = 0; lease_secs = 0; lease_obtained = 0;
+    } else {
+        for (int i = 0; i < 4; i++) {
+            OUR_IP[i] = cfg_ip[i]; GW_IP[i] = cfg_gw[i];
+            lease_ip[i] = cfg_ip[i]; lease_mask[i] = cfg_mask[i];
+            lease_gw[i] = cfg_gw[i]; lease_dns[i] = cfg_dns[i];
+            lease_server[i] = cfg_gw[i]; offered_ip[i] = 0;
+        }
+        lease_valid = 1; lease_secs = 0; lease_obtained = 0;
+    }
+    for (int i = 0; i < 6; i++) gw_mac[i] = 0;
+    state = NET_ARP;
+    tries = 0; last_send = 0; seq = 0;
+    if (log_it) {
+        if (net_dhcp) {
+            serial_write("net: dhcp mode\n");
+        } else {
+            char s1[16], s2[16], s3[16], s4[16];
+            net_ip_str(lease_ip, s1); net_ip_str(lease_mask, s2);
+            net_ip_str(lease_gw, s3); net_ip_str(lease_dns, s4);
+            serial_write("net: manual config ip="); serial_write(s1);
+            serial_write(" mask="); serial_write(s2);
+            serial_write(" gw="); serial_write(s3);
+            serial_write(" dns="); serial_write(s4);
+            serial_write("\n");
+        }
+    }
+}
+int net_dhcp_enabled(void) { return net_dhcp; }
+int net_config_set(int dhcp, const char *ip, const char *mask,
+                   const char *gw, const char *dns)
+{
+    uint8_t nip[4], nmask[4], ngw[4], ndns[4];
+    if (!dhcp) {
+        if (!parse_ipv4_str(ip, nip)) return -1;
+        if (!parse_ipv4_str(mask, nmask) || !mask_valid(nmask)) return -2;
+        if (!parse_ipv4_str(gw, ngw)) return -3;
+        if (!parse_ipv4_str(dns, ndns)) return -4;
+        int ipzero = (nip[0] | nip[1] | nip[2] | nip[3]) == 0;
+        int ipall = (nip[0] & nip[1] & nip[2] & nip[3]) == 255;
+        int gwzero = (ngw[0] | ngw[1] | ngw[2] | ngw[3]) == 0;
+        int dnszero = (ndns[0] | ndns[1] | ndns[2] | ndns[3]) == 0;
+        if (ipzero || ipall) return -1;
+        if (gwzero) return -3;
+        if (dnszero) return -4;
+        for (int i = 0; i < 4; i++) if (nip[i] == ngw[i] && 1) {
+            int same = 1;
+            for (int k = 0; k < 4; k++) if (nip[k] != ngw[k]) same = 0;
+            if (same) return -3;
+            break;
+        }
+        for (int i = 0; i < 4; i++) if ((nip[i] & nmask[i]) != (ngw[i] & nmask[i])) return -3;
+    }
+    net_dhcp = dhcp ? 1 : 0;
+    if (!dhcp) for (int i = 0; i < 4; i++) {
+        cfg_ip[i] = nip[i]; cfg_mask[i] = nmask[i];
+        cfg_gw[i] = ngw[i]; cfg_dns[i] = ndns[i];
+    }
+    if (net_inited) net_apply_active(1);
+    return 0;
+}
+
 int net_card_enabled(void) { return net_enabled; }
 void net_set_enabled(int on)
 {
@@ -711,25 +816,12 @@ void net_init(void)
     memset(usocks, 0, sizeof usocks);
     udp_ephemeral = 49152;
     e1000_mac(our_mac);
-    state = NET_ARP;
-    tries = 0;
-    seq = 0;
-    last_send = 0;
     req_busy = 0;
     req_pending = 0;
     req_dns_pending = 0;
     req_dns_done = 0;
-    lease_valid = 0;
-    lease_secs = 0;
-    lease_obtained = 0;
-    for (int i = 0; i < 4; i++) {
-        lease_ip[i] = 0;
-        lease_mask[i] = (i == 3) ? 0 : 255;
-        lease_gw[i] = GW_IP[i];
-        lease_dns[i] = (i == 3) ? 3 : GW_IP[i];
-        lease_server[i] = GW_IP[i];
-        offered_ip[i] = 0;
-    }
+    net_inited = 1;
+    net_apply_active(0);
     last_addr[0] = '\0';
     klog("net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000");
     if (!net_enabled)
@@ -1134,7 +1226,11 @@ void net_visit(void)
             if (icmp_echo_reply(buf, n, &ttl)) {
                 klog("icmp: reply from 10.0.2.2: seq %d ttl %d - host reachable",
                      seq - 1, ttl);
-                state = NET_DHCP;                           /* now ask for a lease */
+                if (net_dhcp) {
+                    state = NET_DHCP;                       /* now ask for a lease */
+                } else {
+                    state = NET_DONE;                       /* fixed address is live */
+                }
                 tries = 0;
                 last_send = timer_ticks();
                 return;
@@ -1164,6 +1260,8 @@ void net_visit(void)
                     lease_mask[k] = mask[k];
                     lease_gw[k] = gw[k];
                     lease_server[k] = srv[k];
+                    OUR_IP[k] = ip[k];
+                    GW_IP[k] = gw[k];
                 }
                 lease_secs = lease;
                 lease_obtained = timer_ticks();

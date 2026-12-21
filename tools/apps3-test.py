@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """End-to-end QEMU smoke test for WindClone's third wave of real applications.
 
-Boots the ISO without a network card (so the weather app must stay honestly
-offline) and drives every new productivity app with PS/2 mouse and keyboard:
+Boots the ISO with a real e1000 card on QEMU user-mode networking (the same
+network VM as the other suites) and drives every new productivity app with
+PS/2 mouse and keyboard:
   - Media player: lists Musique/Videos, real WAV/AVI metadata.
   - Photos: BMP/PNG/JPEG navigation, zoom, rotation, info panel, slideshow.
   - WordPad: typing, selection, copy/paste, word wrap, .txt and .rtf save/open.
   - Clock: notification-area analog clock, calendar/clock panel, stopwatch.
-  - Weather: clean offline state with no NIC and no gateway.
+  - Weather: honest result over the network VM (real fetch or clean offline).
   - Paint: rectangle/line/circle shapes, flood fill, undo, PNG save.
   - Explorer: case-insensitive search filter with a result counter.
 Captures screenshots in /tmp/wc-app3-*.png.
@@ -39,7 +40,7 @@ def spawn(iso, disk):
     cmd = ["qemu-system-x86_64", "-cdrom", iso,
            "-drive", "file=%s,format=raw" % disk,
            "-m", "512", "-display", "none", "-no-reboot",
-           "-net", "none",
+           "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
            "-serial", "file:%s" % LOG,
            "-monitor", "unix:%s,server,nowait" % MON,
            "-qmp", "unix:%s,server,nowait" % QMP]
@@ -255,9 +256,9 @@ def main():
     wait_serial(r"wm: calendar closed", 20, after=mark)
     time.sleep(0.3)
 
-    # ---------------- Weather: clean offline state (no NIC) ----------------
+    # ---------------- Weather over the network VM --------------------------
     open_pin(m, W, H, 10, r"weather: opened")
-    wait_serial(r"weather: offline weather_offline_net", 20)
+    wm = wait_serial(r"weather: (offline weather_offline_[a-z]+|data temp=)", 20)
     time.sleep(0.5)
     m.shot("/tmp/wc-app3-weather-offline.png")
     close_window(m, (130, 70, 720, 520))
@@ -330,7 +331,7 @@ def main():
 
     quit(proc, m)
     print("    ok: media metadata, photos viewer, WordPad txt/rtf, clock+chrono, "
-          "weather offline, paint shapes/fill/undo/png, explorer search count")
+          "weather network, paint shapes/fill/undo/png, explorer search count")
 
 
 if __name__ == "__main__":

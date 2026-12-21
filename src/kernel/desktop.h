@@ -39,6 +39,10 @@ void wm_open_program(int slot, int pid);
  * (fullscreen on), 0 (restored) or -1 when no such window exists. */
 int desktop_toggle_fullscreen(int pid);
 
+/* Toggle maximise/restore for a built-in kernel window kind (media player).
+ * Returns 1 (maximised), 0 (restored) or -1 when the window is not open. */
+int desktop_toggle_kind_fullscreen(int kind);
+
 /* The pid of the program whose window is on top, or 0 when the keyboard belongs
  * to the console. The idle loop asks this for every keystroke: a program that has
  * claimed the keyboard (by calling read(0)) keeps receiving keys only while this

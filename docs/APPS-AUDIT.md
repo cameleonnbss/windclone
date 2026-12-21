@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.302)
+# Audit des applications WindClone (0.1.304)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -13,8 +13,8 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 | `note` | Bloc-notes en ligne de commande | Vraie appli |
 | `notewin` (fenêtre noyau) | Bloc-notes graphique | Vraie appli — sélection (Shift+flèches, Ctrl+A), couper/copier/coller (Ctrl+C/X/V), flèches/Home/End/PageUp/PageDown/Suppr, dialogue Ouvrir/Enregistrer navigable dans les dossiers et volumes ; session complète (4 onglets, contenu, curseur, noms de fichiers, onglet actif) sauvegardée dans `/notewin.session` et restaurée à la fermeture/réouverture et au redémarrage ; corrigé : N dans le dialogue de fermeture ferme réellement la fenêtre |
 | `explorer` (fenêtre noyau) | Explorateur de fichiers | Vraie appli — propriétés, ouverture PNG/JPEG vers Photos, menu contextuel clic droit à 9 entrées (Ouvrir, Copier, Coller, Renommer, Supprimer, Propriétés, Nouveau dossier, Actualiser) ; dernier dossier mémorisé dans `/explorer.ini` et rouvert à la réouverture/au redémarrage (testé QEMU) |
-| `regedit` (fenêtre noyau) | Éditeur de registre | Vraie appli — fenêtre `Editeur de registre` (Exécuter : `regedit` ou `reg`, menu Démarrer, clic droit bureau) : arborescence dépliable à gauche (clés imbriquées jusqu'à 96 clés, 32 valeurs/clé, flèches haut/bas/G/D pour replier/déplier et monter/descendre, Entrée = éditer, N = nouvelle valeur, D = supprimer valeur, C = nouvelle clé, X = supprimer clé et sous-clés, `/` = saut par chemin), valeurs typées affichées TEXTE / NOMBRE / BOOLEEN (OUI/NON), écriture réelle dans `/settings.ini` puis `settings_load()` pour appliquer thème/volume/fond/langue/compte/heure immédiatement ; testé QEMU volume 80 + thème 1 appliqués et persistés après redémarrage, clés imbriquées sur 3 niveaux, valeurs texte/nombre/booléen, repli/dépli aux flèches, suppression valeur/clé/sous-clé ; limite : 96 clés et 32 valeurs par clé (stockage statique), pas de valeurs binaires ni de multi-sélection, les valeurs inconnues sont stockées comme texte/nombre/booléen selon leur contenu |
-| `controlwin` (fenêtre noyau) | Panneau de configuration | Vraie appli — fenêtre `Panneau de configuration` (Exécuter : `control` ou `panneau`, menu Démarrer, clic droit bureau) avec 8 catégories cliquables (Système, Affichage, Son, Réseau, Date et heure, Comptes, Applications, Mise à jour), informations réelles (version noyau, RAM, thème, résolution, fond, volume, état carte réseau + IP/passerelle/DNS issus du bail DHCP réel, date/heure, compte, nombre de programmes `/bin`, état mise à jour) et une action réelle par page qui passe par `/settings.ini` (thème, fond, volume +10, activation/désactivation de la carte réseau, +1 h, renommage, animations, vérification MAJ) ; clavier 1-8/A/Q ; la page Réseau affiche l'état de la carte (`Connectee`/`Desactivee`) et l'IP réelle (ou `attente DHCP`/`non attribuee`), et la bascule coupe/relance réellement la pompe réseau (`net_card_enabled`, `net_visit`, DNS et requêtes refusés carte coupée) avec persistance `[reseau] actif=` dans `/settings.ini` ; testé QEMU clic Son + volume 64→74 après redémarrage, page Réseau avec bail réel `10.0.2.15` puis désactivation (`net: card disabled`, `settings: reseau desactive`), redémarrage carte coupée (`net: card disabled by settings`), page `desactive ip=desactivee`, réactivation (`net: card enabled`, `settings: reseau actif`) |
+| `regedit` (fenêtre noyau) | Éditeur de registre | Vraie appli — arborescence (96 clés, 32 valeurs/clé, 5 niveaux, expansion, défilement, clic/clavier, chemin cliquable `G`), création/suppression de clés et valeurs, édition des valeurs TEXTE, NOMBRE (validation), BOOLEEN (OUI/NON) et **BINAIRE hexadécimal** (touche `B` ou valeur `hex:…` ; saisie de chiffres hexa avec espaces acceptée, normalisée en majuscules par paires d'octets, affichage `DE AD BE EF`, type `BINAIRE`, saisie impair/non-hexa refusée avec `regedit: invalid hex` sans écrire) ; **multi-sélection** de valeurs avec Espace (`[x]`, `regedit: marked …`) puis suppression groupée avec `D` (`regedit: deleted N values …`) et masques remis à zéro en changeant de clé ; sauvegarde sur la vraie ruche (`/sys/reg/…`, `settings.ini` synchronisé). Testé QEMU : création de clé/valeurs, binaire `DE AD BE EF` puis `0A1B`, refus de `ZZ`, marquage de 2 valeurs et suppression groupée (`deleted 2 values`), persistance après redémarrage (binaire `hex:0A1B`, texte restant, valeurs supprimées absentes) |
+| `controlwin` (fenêtre noyau) | Panneau de configuration | Vraie appli — fenêtre `Panneau de configuration` (Exécuter : `control` ou `panneau`, menu Démarrer, clic droit bureau) avec 8 catégories cliquables (Système, Affichage, Son, Réseau, Date et heure, Comptes, Applications, Mise à jour), informations réelles (version noyau, RAM, thème, résolution, fond, volume, état carte réseau + IP/passerelle/DNS réels, date/heure, compte, nombre de programmes `/bin`, état mise à jour) et une action réelle par page qui passe par `/settings.ini` ; clavier 1-8/A/Q. Page Réseau : état de la carte (`Connectee`/`Desactivee`), bascule DHCP / manuel (touche M ou clic), édition manuelle des 4 champs IP, masque, passerelle et DNS (touches I/S/G/D ou clic, Entrée applique), validation stricte (octets 0-255, masque contigu, passerelle dans le sous-réseau, IP≠passerelle, DNS non nul) : une saisie invalide est refusée avec `control: net invalid …` et `settings: reseau invalide` sans rien appliquer ni enregistrer ; une saisie valide appelle `net_config_set` qui configure réellement la pile et la carte e1000 (ARP/ICMP/TCP/UDP/DNS utilisent l'IP, le masque, la passerelle et le DNS configurés, re-résolution ARP du gateway) et persiste dans `/settings.ini` (`[reseau] actif, dhcp, ip, mask, gw, dns`) ; bascule DHCP relance une vraie découverte/ACK DHCP. Testé QEMU clic Son + volume 64→74 après redémarrage, page Réseau avec bail réel `10.0.2.15`, refus de `300.1.1.1` sans application, passage manuel `10.0.2.20/255.255.0.0` avec `net: manual config …`, édition des 4 champs, persistance `manuel ip=10.0.2.20` après redémarrage, retour DHCP avec nouveau `dhcp: ack 10.0.2.15` |
 | `settings` (fenêtre noyau) | Paramètres | Vraie appli — fond, thème, compte renommable, heure (décalage RTC), volume, langue, persistance ; Windows Update : « Rechercher » effectue une vraie vérification (version noyau, paquet `/updates/update.pkg`), enregistre l'heure et le résultat dans `/settings.ini` et les réaffiche après redémarrage (testé QEMU) |
 | `shell` / `cmd.exe` (noyau) | Terminal et interpréteur de commandes | Vraie appli — commandes fichiers, réseau, scripts, processus |
 | `imgview` | Visionneuse d'images | Vraie appli — réécrite : BMP, PNG, JPEG, redimensionnement |
@@ -53,8 +53,20 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   réelle : Ajouter/Retirer/Vider (boutons ou A/D/C), Boucle ON/OFF (L), Lire la
   playlist (P ou en-tête), clic sur une piste ; l'ancien bouton Enregistrer qui
   écrivait une tonalité de test factice est supprimé (le Magnétophone fait la
-  vraie capture). Testé QEMU : ajout de `Musique/bonjour.wav`, boucle, lecture
-  SB16 (`media: played`), retrait.
+  vraie capture). **Plein écran** : bouton « Plein ecran » ou touche `F`
+  (fenêtre maximisée par le WM, vue de lecture dédiée avec sortie par `F` ou
+  bouton) ; **barre de progression cliquable** au-dessus de la barre d'état :
+  elle affiche la position réelle (`audio_pcm16_pos`) et un clic queue le PCM
+  depuis l'échantillon cliqué (`media: seek 50% 500 ms …`, reprise réelle) ;
+  **volume** : boutons `-`/`+` et curseur cliquable (0–100 %, passe par
+  `audio_set_volume`, `media: volume 59%`) ou touches `+`/`-` ; **playlist
+  réordonnable au clavier** : `V` sélectionne l'entrée suivante, `U`/`J`
+  (ou `[`/`]`) montent/descendent l'entrée sélectionnée (`media: playlist move
+  up … 0`, `move down … 1`). Testé QEMU avec SB16 : lecture `bonjour.wav`,
+  `playback done`, clic barre à 50 % → `seek 50% 500 ms`, volume 59→64, ajout
+  de 2 pistes, sélection et déplacements haut/bas, plein écran par bouton et
+  par `F` avec sortie par `F` et par bouton. Limite : le décodage vidéo reste
+  dans `vidplay` (cette fenêtre ne lit que les WAV PCM).
 - **Photos** (`WIN_PHOTOS`) : visionneuse BMP/PNG/JPEG réelle, navigation
   précédent/suivant dans le dossier, zoom 50–200 %, rotation 90°, diaporama,
   panneau d'informations (chemin, dimensions, format, taille), ouverte depuis
@@ -66,20 +78,22 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   notification (aiguilles heure/minute/seconde depuis la RTC), panneau
   date/jour/heure avec secondes et chronomètre (Démarrer/Arrêter/Réinitialiser,
   100 Hz). Carte Alarmes multi-alarmes réelle (jusqu'à 8 alarmes, 3 visibles à
-  la fois) : saisie clavier directe de l'heure (4 chiffres HHMM, ex. 0750),
-  nom facultatif (touche N ou champ nom), activation/arrêt et suppression par
-  alarme (boutons ou statut/x de chaque ligne, touches A/D, Tab pour changer
-  d'alarme, + pour ajouter), état complet dans `/clock.ini` (VFS + FAT).
-  Déclenchement vérifié chaque seconde par le noyau, chaque alarme active ayant
-  sa propre date/heure de dernier déclenchement (`clock: alarm HH:MM triggered
-  name=...`, bip 880 Hz + notification) ; testé QEMU le 21/12 : deux alarmes
-  créées (00:57 « Reveil » active, 03:51 « Bureau » active), troisième ajoutée
-  puis supprimée, déclenchement réel à la minute avec `audio: beep queued
-  880 Hz 300 ms` et `wm: notification pushed Horloge`, WAV SB16 écrit, puis
-  redémarrage : `clock: alarms loaded 2` et les deux noms/heures/états
-  retrouvés ; limite : 8 alarmes max, pas de répétition hebdomadaire ni de
-  snooze, une alarme déjà déclenchée dans la minute peut resonner après un
-  redémarrage immédiat dans la même minute.
+  la fois) : saisie clavier directe de l'heure (4 chiffres HHMM), nom
+  facultatif (touche N ou champ nom), activation/arrêt et suppression par
+  alarme (boutons ou statut/x des lignes, touches A/D, Tab, +), jours de
+  répétition hebdomadaire L M M J V S D cliquables par alarme, boutons snooze
+  « 5 min » et « 10 min » dans la notification d'alarme, état complet dans
+  `/clock.ini` (heures, jours, nom, activation, dernière minute déclenchée
+  `.last=`, report `.snooze=` en date+heure absolue). Le déclenchement vérifie
+  le jour sélectionné et mémorise la dernière minute déclenchée : pas de second
+  déclenchement après un redémarrage immédiat dans la même minute. Testé QEMU
+  le 21/12 : bascule du jour courant (masque 127→126→127) et persistance après
+  redémarrage, alarme réglée à la minute suivante, déclenchement réel avec
+  `clock: alarm HH:MM triggered`, bip 880 Hz + notification, clic sur
+  « 5 min » → `clock: alarm snooze 5 01:24`, redémarrage immédiat : aucun
+  nouveau déclenchement de la même minute ; limite : 8 alarmes max, snooze
+  planifié sur une seule échéance (pas de snooze répété), le second rappel
+  10 min n'a pas été attendu en QEMU (même chemin que 5 min).
 - **Météo** (`WIN_WEATHER`) : deux requêtes HTTPS réelles via la pile TLS du
   noyau. D'abord l'API de géocodage Open-Meteo renvoie le nom de la ville, le
   pays et les coordonnées ; ces coordonnées construisent la requête de
@@ -167,12 +181,18 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `wc-app-taskmgr.png`, `wc-app-notepad-select.png`, `wc-app-filedlg.png`,
   `wc-app-calc-keyboard.png`, `wc-app-explorer-context.png` (en plus des
   captures 0.1.185 existantes).
-- `tools/apps3-test.py` (nouveau, QEMU de bout en bout, sans carte réseau) :
-  métadonnées réelles du lecteur multimédia, visionneuse Photos (BMP/PNG/JPEG,
-  zoom, rotation, infos, diaporama), WordPad (saisie, sélection, copier/coller,
-  `.txt` et `.rtf`), horloge + chronomètre, Météo hors ligne, Paint
+- `tools/apps3-test.py` (QEMU de bout en bout, **VM réseau** avec carte e1000
+  et `-netdev user,id=n0` comme les autres suites) : métadonnées réelles du
+  lecteur multimédia (`media: meta`), visionneuse Photos (BMP/PNG/JPEG, zoom,
+  rotation, infos, diaporama), WordPad (saisie, sélection, copier/coller,
+  `.txt` et `.rtf`), horloge + chronomètre, Météo sur réseau (vraie requête
+  HTTPS/JSON : dernier passage `weather: place Paris, France`, `weather: data
+  temp=8.6 wind=8.5 hum=88 code=3 days=3` + 3 prévisions ; le scénario accepte
+  aussi un état hors ligne propre `weather_offline_*`), Paint
   (rectangle/ligne/cercle, pot, annuler, PNG), recherche Explorateur
-  insensible à la casse avec compteur de résultats.
+  insensible à la casse avec compteur de résultats (`LOGO` 2 résultats,
+  `LOGOZZ` 0 résultat). Dernier passage complet sur `windclone.iso`
+  v0.1.304 : OK, 7 captures `/tmp/wc-app3-*.png`.
 - `tools/apps4-test.py` (QEMU, sans réseau) : Magnétophone (capture SB16,
   WAV, lecture), Visionneuse PDF (pages=2, FlateDecode, navigation N/P),
   Lecteur multimédia (playlist ajout/boucle/lecture/retrait), onglets et

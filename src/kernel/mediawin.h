@@ -9,5 +9,7 @@ void mediawin_draw(int x, int y, int w, int h);
 void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh);
 void media_record_toggle(void);
 void mediawin_key(int ch);
+int  mediawin_tick(void);
+int  mediawin_wants_frame(void);
 
 #endif

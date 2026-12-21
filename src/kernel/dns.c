@@ -10,8 +10,7 @@
 #include "serial.h"
 #include "string.h"
 
-static const uint8_t OUR_IP[4] = { 10, 0, 2, 15 };
-static const uint8_t DNS_IP[4] = { 10, 0, 2, 3 };
+
 
 #define DNS_PORT 53
 #define SRC_PORT 12345
@@ -193,8 +192,8 @@ static int send_query(void)
     put16(ip + 4, 0x1234); ip[6]=0; ip[7]=0;
     ip[8] = 64; ip[9] = 17;
     put16(ip + 10, 0);
-    for (int i = 0; i < 4; i++) ip[12 + i] = OUR_IP[i];
-    for (int i = 0; i < 4; i++) ip[16 + i] = DNS_IP[i];
+    for (int i = 0; i < 4; i++) ip[12 + i] = net_lease_ip()[i];
+    for (int i = 0; i < 4; i++) ip[16 + i] = net_lease_dns()[i];
     put16(ip + 10, cksum(ip, 20));
 
     uint8_t *udp = ip + 20;
@@ -206,8 +205,8 @@ static int send_query(void)
     /* UDP checksum with pseudo header */
     uint8_t pseudo[12 + 8 + 256];
     int p = 0;
-    for (int i = 0; i < 4; i++) pseudo[p++] = OUR_IP[i];
-    for (int i = 0; i < 4; i++) pseudo[p++] = DNS_IP[i];
+    for (int i = 0; i < 4; i++) pseudo[p++] = net_lease_ip()[i];
+    for (int i = 0; i < 4; i++) pseudo[p++] = net_lease_dns()[i];
     pseudo[p++] = 0;
     pseudo[p++] = 17;
     put16(pseudo + p, (uint16_t)udplen); p += 2;
@@ -247,7 +246,7 @@ static int parse_response(const uint8_t *frame, int flen)
     if (total < ihl + 8) return 0;
     if (total > flen - 14) total = flen - 14;
     /* check dst ip is us */
-    for (int i = 0; i < 4; i++) if (ip[16 + i] != OUR_IP[i]) return 0; /* src? actually ip+12 src, ip+16 dst */
+    for (int i = 0; i < 4; i++) if (ip[16 + i] != net_lease_ip()[i]) return 0; /* src? actually ip+12 src, ip+16 dst */
     /* Wait: ip+12 = src, ip+16 = dst. We want src DNS, dst us. Fix below. */
     const uint8_t *udp = ip + ihl;
     if (get16(udp + 0) != DNS_PORT) return 0;
@@ -259,7 +258,7 @@ static int parse_response(const uint8_t *frame, int flen)
     if (dnslen < 12) return 0;
 
     /* verify src ip is DNS server */
-    for (int i = 0; i < 4; i++) if (ip[12 + i] != DNS_IP[i]) return 0;
+    for (int i = 0; i < 4; i++) if (ip[12 + i] != net_lease_dns()[i]) return 0;
 
     uint16_t id = get16(dns + 0);
     if (id != tid) return 0;

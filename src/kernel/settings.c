@@ -53,6 +53,23 @@ static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
 static int setting_lang = 0;   /* 0 français, 1 anglais */
 static int setting_net_enabled = 1; /* carte réseau active */
+static int setting_net_dhcp = 1;
+static char setting_net_ip[16] = "10.0.2.15";
+static char setting_net_mask[16] = "255.255.255.0";
+static char setting_net_gw[16] = "10.0.2.2";
+static char setting_net_dns[16] = "10.0.2.3";
+static void set_copy(char *d, const char *s, int cap)
+{
+    int i = 0;
+    while (s && s[i] && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
+static void set_copy_line(char *d, const char *s, int cap)
+{
+    int i = 0;
+    while (s && s[i] && s[i] != '\n' && s[i] != '\r' && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = '\0';
+}
 static int setting_upd_h = -1, setting_upd_m = -1, setting_upd_found = 0;
 static void settings_save(void);
 static int  name_editing = 0;
@@ -465,7 +482,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
 
 static void settings_append(char *buf, int *p, const char *s)
 {
-    while (*s && *p < 700) buf[(*p)++] = *s++;
+    while (*s && *p < 950) buf[(*p)++] = *s++;
 }
 
 static void settings_ensure_profile(const char *name)
@@ -533,7 +550,7 @@ static void settings_save(void)
     vfs_remove("/settings.tmp");
     int64_t fd = vfs_open_flags("/settings.tmp", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
-    char buf[768];
+    char buf[1024];
     int p = 0;
     settings_append(buf, &p, "[utilisateur]\nnom=");
     settings_append(buf, &p, setting_name);
@@ -582,6 +599,16 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_upd_found);
     settings_append(buf, &p, "\n[reseau]\nactif=");
     settings_append_int(buf, &p, setting_net_enabled);
+    settings_append(buf, &p, "\ndhcp=");
+    settings_append_int(buf, &p, setting_net_dhcp);
+    settings_append(buf, &p, "\nip=");
+    settings_append(buf, &p, setting_net_ip);
+    settings_append(buf, &p, "\nmask=");
+    settings_append(buf, &p, setting_net_mask);
+    settings_append(buf, &p, "\ngw=");
+    settings_append(buf, &p, setting_net_gw);
+    settings_append(buf, &p, "\ndns=");
+    settings_append(buf, &p, setting_net_dns);
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
@@ -616,12 +643,17 @@ void settings_load(void)
     setting_volume = 54;
     setting_offset = 0;
     setting_net_enabled = 1;
+    setting_net_dhcp = 1;
+    set_copy(setting_net_ip, "10.0.2.15", 16);
+    set_copy(setting_net_mask, "255.255.255.0", 16);
+    set_copy(setting_net_gw, "10.0.2.2", 16);
+    set_copy(setting_net_dns, "10.0.2.3", 16);
     int i = 0;
     const char *d = "user";
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
     setting_name[i] = '\0';
 
-    char buf[768];
+    char buf[1024];
     int have = 0;
     if (!fat16_present())
         serial_write("settings: warning: no FAT disk, using RAM store\n");
@@ -629,8 +661,8 @@ void settings_load(void)
     int from_settings_ini = (fd >= 0);
     if (fd < 0) fd = vfs_open("/etc/reglages.ini");
     if (fd >= 0) {
-        while (have < 767) {
-            int64_t got = vfs_read(fd, buf + have, 767 - have);
+        while (have < 1023) {
+            int64_t got = vfs_read(fd, buf + have, 1023 - have);
             if (got <= 0) break;
             have += (int)got;
         }
@@ -643,8 +675,8 @@ void settings_load(void)
     int from_fat = 0;
     if (fat_volume_count() > 0) {
         uint32_t fat_have = 0;
-        char fat_buf[768];
-        int r = fat_read_file(0, "/settings.ini", fat_buf, 767, &fat_have);
+        char fat_buf[1024];
+        int r = fat_read_file(0, "/settings.ini", fat_buf, 1023, &fat_have);
         if (r >= 0 && fat_have > 0) {
             fat_buf[fat_have] = '\0';
             /* FAT settings override initrd default */
@@ -670,6 +702,7 @@ void settings_load(void)
         desktop_volume_set(setting_volume);
         rtc_set_offset(0);
         net_set_enabled(setting_net_enabled);
+        net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
         settings_ensure_profile(setting_name);
         return;
     }
@@ -682,9 +715,13 @@ void settings_load(void)
             in_bureau = (strncmp(q, "[bureau]", 8) == 0);
             in_reseau = (strncmp(q, "[reseau]", 8) == 0);
         }
-        if ((q == buf || q[-1] == '\n') && in_reseau && strncmp(q, "actif=", 6) == 0) {
-            q += 6;
-            setting_net_enabled = (*q == '1') ? 1 : 0;
+        if ((q == buf || q[-1] == '\n') && in_reseau) {
+            if (strncmp(q, "actif=", 6) == 0) setting_net_enabled = (q[6] == '1') ? 1 : 0;
+            else if (strncmp(q, "dhcp=", 5) == 0) setting_net_dhcp = (q[5] == '1') ? 1 : 0;
+            else if (strncmp(q, "ip=", 3) == 0) set_copy_line(setting_net_ip, q + 3, 16);
+            else if (strncmp(q, "mask=", 5) == 0) set_copy_line(setting_net_mask, q + 5, 16);
+            else if (strncmp(q, "gw=", 3) == 0) set_copy_line(setting_net_gw, q + 3, 16);
+            else if (strncmp(q, "dns=", 4) == 0) set_copy_line(setting_net_dns, q + 4, 16);
         }
         if ((q == buf || q[-1] == '\n') && in_user && strncmp(q, "nom=", 4) == 0) {
             q += 4;
@@ -749,6 +786,11 @@ void settings_load(void)
     i18n_set_lang(setting_lang);
     rtc_set_offset(setting_offset);
     net_set_enabled(setting_net_enabled);
+    if (net_config_set(setting_net_dhcp, setting_net_ip, setting_net_mask,
+                       setting_net_gw, setting_net_dns) < 0) {
+        setting_net_dhcp = 1;
+        net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
+    }
     settings_ensure_profile(setting_name);
     serial_write("settings: clock offset ");
     if (setting_offset < 0) {
@@ -1094,6 +1136,30 @@ void settings_toggle_net(void)
     serial_write(setting_net_enabled ? "actif\n" : "desactive\n");
 }
 int settings_net_enabled(void) { return setting_net_enabled; }
+int settings_net_dhcp(void) { return setting_net_dhcp; }
+const char *settings_net_ip(void) { return setting_net_ip; }
+const char *settings_net_mask(void) { return setting_net_mask; }
+const char *settings_net_gw(void) { return setting_net_gw; }
+const char *settings_net_dns(void) { return setting_net_dns; }
+int settings_net_apply(int dhcp, const char *ip, const char *mask,
+                       const char *gw, const char *dns)
+{
+    int r = net_config_set(dhcp, ip, mask, gw, dns);
+    if (r < 0) {
+        serial_write("settings: reseau invalide\n");
+        return r;
+    }
+    setting_net_dhcp = dhcp ? 1 : 0;
+    set_copy(setting_net_ip, ip, 16);
+    set_copy(setting_net_mask, mask, 16);
+    set_copy(setting_net_gw, gw, 16);
+    set_copy(setting_net_dns, dns, 16);
+    settings_save();
+    serial_write("settings: reseau mode ");
+    serial_write(setting_net_dhcp ? "dhcp" : "manuel");
+    serial_write("\n");
+    return 0;
+}
 int settings_lang(void) { return setting_lang; }
 int settings_anim(void) { return setting_anim; }
 int settings_upd_hour(void) { return setting_upd_h; }

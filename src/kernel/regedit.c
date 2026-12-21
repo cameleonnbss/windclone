@@ -31,6 +31,8 @@ static struct rg_key keys[RG_MAXKEYS];
 static struct rg_key tmpk[RG_MAXKEYS];
 static int nkeys = 0;
 static int sel_key = 0, sel_val = 0;
+static unsigned int sel_mask = 0;
+static int edit_binary = 0;
 static int vis[RG_MAXKEYS];
 static int nvis = 0;
 static int mode = 0; /* 0 normal, 1 edit value, 2 path input */
@@ -215,9 +217,14 @@ static int is_number(const char *v)
     for (; v[i]; i++) if (v[i] < '0' || v[i] > '9') return 0;
     return 1;
 }
-/* 0 text, 1 number, 2 boolean */
+/* 0 text, 1 number, 2 boolean, 3 binary hex */
+static int is_binary(const char *val)
+{
+    return val && val[0] == 'h' && val[1] == 'e' && val[2] == 'x' && val[3] == ':';
+}
 static int value_type(const char *key, const char *val)
 {
+    if (is_binary(val)) return 3;
     if (is_bool_key(key)) return 2;
     if (ceq(val, "true") || ceq(val, "false") || ceq(val, "oui") || ceq(val, "non")) return 2;
     if (is_number(val)) return 1;
@@ -226,12 +233,31 @@ static int value_type(const char *key, const char *val)
 static const char *type_name(const char *key, const char *val)
 {
     int t = value_type(key, val);
-    return t == 2 ? "BOOLEEN" : (t == 1 ? "NOMBRE" : "TEXTE");
+    return t == 3 ? "BINAIRE" : (t == 2 ? "BOOLEEN" : (t == 1 ? "NOMBRE" : "TEXTE"));
 }
 static const char *display_val(const char *key, const char *val)
 {
+    if (value_type(key, val) == 3) {
+        static char bb[100];
+        const char *h = val + 4;
+        int n = 0;
+        for (int i = 0; h[i] && n < 94; i += 2) {
+            if (i && n < 93) bb[n++] = ' ';
+            bb[n++] = h[i];
+            if (h[i + 1]) bb[n++] = h[i + 1];
+        }
+        bb[n] = '\0';
+        return bb;
+    }
     if (value_type(key, val) == 2) return bool_is_true(val) ? "OUI" : "NON";
     return val;
+}
+static int hex_digit(int c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
 }
 static void write_reg(void)
 {
@@ -264,6 +290,7 @@ static int sel_pos(void)
     for (int i = 0; i < nvis; i++) if (vis[i] == sel_key) return i;
     return 0;
 }
+static void clear_marks(void) { sel_mask = 0; }
 static void clamp_sel(void)
 {
     rebuild_vis();
@@ -286,6 +313,7 @@ static void move_key(int delta)
     if (np < 0) np = 0;
     if (np >= nvis) np = nvis - 1;
     if (np >= 0 && np < nvis) {
+        if (sel_key != vis[np]) clear_marks();
         sel_key = vis[np];
         sel_val = 0;
         clamp_sel();
@@ -326,7 +354,20 @@ static void collapse_left(void)
 static void begin_edit(void)
 {
     if (sel_key <= 0 || keys[sel_key].nval <= 0) return;
-    cpyn(edit_buf, (int)sizeof edit_buf, keys[sel_key].vals[sel_val].val);
+    const char *rawv = keys[sel_key].vals[sel_val].val;
+    edit_binary = is_binary(rawv);
+    if (edit_binary) {
+        /* show the hexadecimal bytes without the hex: store prefix */
+        int n = 0;
+        for (int i = 4; rawv[i] && n < 94; i += 2) {
+            if (i > 4 && n < 93) edit_buf[n++] = ' ';
+            edit_buf[n++] = rawv[i];
+            if (rawv[i + 1]) edit_buf[n++] = rawv[i + 1];
+        }
+        edit_buf[n] = '\0';
+    } else {
+        cpyn(edit_buf, (int)sizeof edit_buf, rawv);
+    }
     edit_len = (int)strlen(edit_buf);
     mode = 1;
     log_at("editing", sel_key, sel_val);
@@ -334,13 +375,48 @@ static void begin_edit(void)
 static void commit_edit(void)
 {
     if (sel_key > 0 && keys[sel_key].nval > 0) {
-        cpyn(keys[sel_key].vals[sel_val].val, 64, edit_buf);
-        log_at("set", sel_key, sel_val);
-        serial_write("regedit: value=");
-        serial_write(edit_buf);
-        serial_write(" type=");
-        serial_write(type_name(keys[sel_key].vals[sel_val].key, edit_buf));
-        serial_write("\n");
+        if (edit_binary) {
+            char hex[80]; int hn = 0; int ok = 1;
+            const char *src = edit_buf;
+            if (src[0] == 'h' && src[1] == 'e' && src[2] == 'x' && src[3] == ':') src += 4;
+            for (int i = 0; src[i]; i++) {
+                char c = src[i];
+                if (c == ' ' || c == ':' || c == '-') continue;
+                if (hex_digit(c) < 0) { ok = 0; break; }
+                if (hn >= 60) { ok = 0; break; }
+                char u = (c >= 'a' && c <= 'f') ? (char)(c - 'a' + 'A') : c;
+                hex[hn++] = u;
+            }
+            if (hn == 0 || (hn & 1) != 0) ok = 0;
+            if (!ok) {
+                serial_write("regedit: invalid hex\n");
+                return;
+            }
+            hex[hn] = '\0';
+            char rawv[68];
+            cpyn(rawv, (int)sizeof rawv, "hex:");
+            cpyn(rawv + 4, (int)sizeof rawv - 4, hex);
+            cpyn(keys[sel_key].vals[sel_val].val, 64, rawv);
+            log_at("set", sel_key, sel_val);
+            serial_write("regedit: value=hex:");
+            serial_write(hex);
+            serial_write(" type=BINAIRE\n");
+        } else {
+            /* typing hex:... in a text value promotes it to a binary value */
+            if (edit_buf[0] == 'h' && edit_buf[1] == 'e' && edit_buf[2] == 'x' && edit_buf[3] == ':') {
+                edit_binary = 1;
+                commit_edit();
+                return;
+            }
+            cpyn(keys[sel_key].vals[sel_val].val, 64, edit_buf);
+            log_at("set", sel_key, sel_val);
+            serial_write("regedit: value=");
+            serial_write(edit_buf);
+            serial_write(" type=");
+            serial_write(type_name(keys[sel_key].vals[sel_val].key, edit_buf));
+            serial_write("\n");
+        }
+        edit_binary = 0;
         write_reg();
     }
     mode = 0;
@@ -363,9 +439,59 @@ static void add_value(void)
     write_reg();
     begin_edit();
 }
+static void add_binary_value(void)
+{
+    if (sel_key <= 0) { serial_write("regedit: select a subkey first\n"); return; }
+    if (keys[sel_key].nval >= RG_MAXVAL) { serial_write("regedit: value limit\n"); return; }
+    char key[32]; cpyn(key, 32, "binaire");
+    for (int n = 2; find_val(sel_key, key) >= 0 && n < 99; n++) {
+        cpyn(key, 32, "binaire");
+        key[7] = (char)('0' + n / 10); key[8] = (char)('0' + n % 10); key[9] = '\0';
+    }
+    int vi = keys[sel_key].nval;
+    cpyn(keys[sel_key].vals[vi].key, 32, key);
+    cpyn(keys[sel_key].vals[vi].val, 64, "hex:00");
+    keys[sel_key].nval++;
+    sel_val = vi;
+    log_at("added binary", sel_key, sel_val);
+    write_reg();
+    begin_edit();
+}
+static void toggle_mark(void)
+{
+    if (sel_key <= 0 || sel_key >= nkeys || keys[sel_key].nval <= 0) return;
+    if (sel_val < 0 || sel_val >= 32 || sel_val >= keys[sel_key].nval) return;
+    sel_mask ^= (1u << sel_val);
+    log_at((sel_mask & (1u << sel_val)) ? "marked" : "unmarked", sel_key, sel_val);
+}
 static void del_value(void)
 {
     if (sel_key <= 0 || keys[sel_key].nval <= 0) return;
+    if (sel_mask) {
+        int n = keys[sel_key].nval;
+        int removed = 0, keep = 0, first = -1;
+        for (int i = 0; i < n; i++) {
+            if (i < 32 && (sel_mask & (1u << i))) {
+                removed++;
+                if (first < 0) first = i;
+                continue;
+            }
+            if (keep != i) keys[sel_key].vals[keep] = keys[sel_key].vals[i];
+            keep++;
+        }
+        keys[sel_key].nval = keep;
+        sel_mask = 0;
+        sel_val = first >= 0 ? first : 0;
+        clamp_sel();
+        char pth[256]; key_path(sel_key, pth, sizeof pth);
+        serial_write("regedit: deleted ");
+        serial_write_dec((uint64_t)removed);
+        serial_write(" values ");
+        serial_write(pth);
+        serial_write("\n");
+        write_reg();
+        return;
+    }
     log_at("deleted value", sel_key, sel_val);
     for (int i = sel_val; i < keys[sel_key].nval - 1; i++) keys[sel_key].vals[i] = keys[sel_key].vals[i + 1];
     keys[sel_key].nval--;
@@ -467,6 +593,7 @@ static void commit_path(void)
         mode = 0;
         return;
     }
+    if (sel_key != cur) clear_marks();
     sel_key = cur;
     sel_val = vi >= 0 ? vi : 0;
     for (int p = keys[cur].parent; p >= 0; p = keys[p].parent) keys[p].expanded = 1;
@@ -536,6 +663,8 @@ void regedit_key(int ch)
     if (ch == 'h' || ch == 'H') { collapse_left(); return; }
     if (ch == '\n' || ch == 'e' || ch == 'E') { begin_edit(); return; }
     if (ch == 'n' || ch == 'N' || ch == 'a' || ch == 'A') { add_value(); return; }
+    if (ch == 'b' || ch == 'B') { add_binary_value(); return; }
+    if (ch == ' ') { toggle_mark(); return; }
     if (ch == 'd' || ch == 'D') { del_value(); return; }
     if (ch == 'c' || ch == 'C') { add_key(); return; }
     if (ch == 'x' || ch == 'X') { del_key(); return; }
@@ -550,6 +679,7 @@ void regedit_click(int mx, int my, int x, int y, int w, int h)
         if (my >= y + 44) {
             int row = (my - (y + 44)) / 24;
             if (row >= 0 && row < nvis) {
+                if (sel_key != vis[row]) clear_marks();
                 sel_key = vis[row]; sel_val = 0;
                 clamp_sel();
                 log_at("key", sel_key, keys[sel_key].nval > 0 ? sel_val : -1);
@@ -605,6 +735,7 @@ void regedit_draw(int x, int y, int w, int h)
             int ry = y + 64 + i * 24;
             if (i == sel_val) gfx_fill(x + RG_TREE + 6, ry, w - RG_TREE - 12, 22, gfx_rgb(0xDC, 0xE9, 0xF8));
             char line[160]; int n = 0;
+            if (i < 32 && (sel_mask & (1u << i))) catn(line, &n, sizeof line, "[x] ");
             catn(line, &n, sizeof line, keys[sel_key].vals[i].key);
             catn(line, &n, sizeof line, " = ");
             if (i == sel_val && mode == 1) text(rx, ry + 5, line, gfx_rgb(0x1A, 0x1A, 0x1A));
@@ -619,6 +750,7 @@ void regedit_draw(int x, int y, int w, int h)
             int k = 0; char buf[130];
             for (int i = 0; keys[sel_key].vals[sel_val].key[i] && k < 70; i++) buf[k++] = keys[sel_key].vals[sel_val].key[i];
             buf[k++] = ' '; buf[k++] = '='; buf[k++] = ' ';
+            if (edit_binary) { buf[k++] = 'h'; buf[k++] = 'e'; buf[k++] = 'x'; buf[k++] = ':'; }
             for (int i = 0; edit_buf[i] && k < 124; i++) buf[k++] = edit_buf[i];
             buf[k] = '\0';
             gfx_fill(rx - 4, y + 64 + sel_val * 24, w - RG_TREE - 4, 22, gfx_rgb(0xFF, 0xFF, 0xFF));
@@ -628,6 +760,6 @@ void regedit_draw(int x, int y, int w, int h)
     } else {
         text(rx, y + 44, "Selectionnez une cle", gfx_rgb(0x66, 0x66, 0x66));
     }
-    text(x + 12, y + h - 28, "Fleches : arbre (G/D plier/deplier)  Entree : editer  N : nouvelle valeur  D : suppr  C : nouvelle cle  X : suppr cle  / : chemin  Q : fermer",
+    text(x + 12, y + h - 28, "Fleches : arbre (G/D plier/deplier)  Entree : editer  N : valeur  B : binaire hex  Espace : marquer  D : suppr (groupe)  C : cle  X : suppr cle  / : chemin  Q : fermer",
          gfx_rgb(0x66, 0x66, 0x66));
 }

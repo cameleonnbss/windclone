@@ -38,6 +38,13 @@ void settings_check_updates(void);
 void settings_sync_file(void);
 void settings_toggle_net(void);
 int  settings_net_enabled(void);
+int  settings_net_dhcp(void);
+const char *settings_net_ip(void);
+const char *settings_net_mask(void);
+const char *settings_net_gw(void);
+const char *settings_net_dns(void);
+int  settings_net_apply(int dhcp, const char *ip, const char *mask,
+                        const char *gw, const char *dns);
 int  settings_lang(void);
 int  settings_anim(void);
 int  settings_upd_hour(void);
