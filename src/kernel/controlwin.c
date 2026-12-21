@@ -92,7 +92,7 @@ static const char *const cats[8] = {
 };
 static const char *const ids[8] = {
     "systeme", "affichage", "son", "reseau",
-    "date", "comptes", "applications", "mise_a_jour"
+    "dateheure", "comptes", "applications", "mise_a_jour"
 };
 static const char *const actions[8] = {
     "Basculer le theme", "Changer le fond", "Volume +10",
