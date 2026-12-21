@@ -2062,6 +2062,7 @@ static void cal_open_panel(void)
 
     cal_open = 1;
     cal_minute = -1;             /* the first frame has every pixel to draw */
+    klog("wm: calendar");
 
     if (!rtc_today(&d, &mo, &year)) {
         /* A dead clock is not a date. Say so once and draw the panel without a
