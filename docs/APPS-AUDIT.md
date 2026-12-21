@@ -43,10 +43,21 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   PNG, taille, pixel relu) ; lecture PNG palette/RGB, BMP et PAINT2.
   Outils : pinceau, ligne, rectangle, cercle, pot de peinture (remplissage
   par diffusion), gomme, palette 8 couleurs, taille ±, annuler (4 niveaux),
-  Effacer. Raccourcis 1-5, `e`, `u`. À la fermeture, le canevas courant, le
+  Effacer ; **sélection rectangulaire** (outil « Selection », touche `6`/`M`
+  ou bouton latéral) tracée à la souris, contour bleu réel, **copier/coller
+  dans le même document** (`Ctrl+C`/`Y` copie les pixels de la zone,
+  `Ctrl+V`/`V` les colle décalés de +8,+8 avec annulation possible et
+  nouvelle sélection, logs `paint: select 71x51 at 15,15`, `paint: copy …`,
+  `paint: paste 71x51 at 23,23`) ; **outil texte** (touche `7`/`T` ou bouton
+  « Texte ») : un clic place le curseur, la saisie s'affiche en direct, Entrée
+  grave la chaîne dans le canevas à la position du clic avec la couleur
+  courante (Échap annule, log `paint: text "Hello 3" at 120,100`).
+  Raccourcis 1-7, `e`, `u`, `Y`/`V`. À la fermeture, le canevas courant, le
   fichier d'origine, la couleur, la taille et l'outil sont sauvegardés dans
   `/paint.autosave` + `/paint.meta` et restaurés à la réouverture et au
-  redémarrage (testé QEMU).
+  redémarrage (testé QEMU). Testé QEMU : rectangle, sélection 71x51, copie,
+  collage 71x51 à 23,23, texte « Hello 3 » au clic (120,100), sauvegarde PNG
+  vérifiée.
 - **Lecteur multimédia** (`WIN_MEDIA`) : liste `Musique/` et `Vidéos/`,
   métadonnées réelles (taille, format, fréquence, canaux, durée ms), lecture
   des WAV PCM sur SB16 (DMA 8 bits mono), Lire/Précédent/Suivant. Playlist
