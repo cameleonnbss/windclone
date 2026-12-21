@@ -2551,7 +2551,35 @@ void explorer_draw(int x, int y, int w, int h)
         for (int i = 0; sfx[i] && ri < 158; i++) sres[ri++] = sfx[i];
         sres[ri] = '\0';
         status = sres;
-    } else if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, tr("ready")) == 0)
+    } else {
+        /* Status bar: item count + free space. */
+        static char stbuf[128];
+        int ri = 0;
+        char num[12]; int ni = 0, v = ex_count;
+        if (v == 0) num[ni++] = '0'; else { char t[12]; int tn=0; while (v) { t[tn++] = (char)('0'+v%10); v/=10; } while (tn) num[ni++] = t[--tn]; }
+        num[ni] = '\0';
+        for (int i = 0; num[i]; i++) stbuf[ri++] = num[i];
+        const char *suf = " elements";
+        for (int i = 0; suf[i]; i++) stbuf[ri++] = suf[i];
+        /* free space of current volume */
+        for (int vi = 0; vi < volume_count(); vi++) {
+            struct wc_volume_info v2;
+            if (volume_get(vi, &v2) == 0 && v2.letter == ex_path[0]) {
+                stbuf[ri++] = ' '; stbuf[ri++] = '-'; stbuf[ri++] = ' ';
+                unsigned mb = (unsigned)(v2.free_bytes / (1024*1024));
+                char m[12]; int mi = 0, mv = (int)mb;
+                if (mv == 0) m[mi++] = '0'; else { char t[12]; int tn=0; while (mv) { t[tn++] = (char)('0'+mv%10); mv/=10; } while (tn) m[mi++] = t[--tn]; }
+                m[mi] = '\0';
+                for (int i = 0; m[i]; i++) stbuf[ri++] = m[i];
+                const char *mbu = " Mo libres";
+                for (int i = 0; mbu[i]; i++) stbuf[ri++] = mbu[i];
+                break;
+            }
+        }
+        stbuf[ri] = '\0';
+        status = stbuf;
+    }
+    if (strcmp(ex_path, "tmp") == 0 && strcmp(ex_status, tr("ready")) == 0)
         status = tr("ram_volatile__ce_dossier_sera_vide_au_redemarrage");
     {
         /* A warning or an error in the status line carries the Windows badge
