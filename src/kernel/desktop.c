@@ -5238,6 +5238,15 @@ void desktop_key(int ev)
         if (ctx_open) { ctx_close(); break; }
         if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; break; }
         {
+            /* A console program that owns the keyboard receives Escape as
+             * byte 27 so it can cancel its own operation (the browser stops
+             * a load); a window that is not reading still closes. */
+            int tp = desktop_key_pid();
+            if (tp > 0 && keyboard_owner() == tp) {
+                keyboard_push(27);
+                proc_input_wake(tp);
+                break;
+            }
             int id = focused();
             if (id >= 0) close_window(id);
         }

@@ -32,7 +32,7 @@
 #define YT_URL_MAX     2048
 #define BR_TITLE_MAX   80
 #define BR_LINK_MAX    9
-#define BR_HIST_MAX    12
+#define BR_HIST_MAX    32
 #define BR_FRAME_MAX   6000
 #define BR_CSS_MAX     16
 #define BR_LAST_MAX    BR_PAGE_MAX
@@ -97,8 +97,11 @@ static int css_bold_n, css_italic_n, css_color_n;
 static unsigned last_html_len;
 static int last_html_trunc;
 
-static char hist[BR_HIST_MAX][BR_URL_MAX];
-static int hist_n, hist_pos;
+/* One back/forward history per tab. The recent-sites list kept in
+ * /browser.ini is separate: it records visits across tabs and restarts. */
+static char hist[BR_TAB_MAX][BR_HIST_MAX][BR_URL_MAX];
+static char hist_title[BR_TAB_MAX][BR_HIST_MAX][BR_TITLE_MAX];
+static int hist_n[BR_TAB_MAX], hist_pos[BR_TAB_MAX];
 
 /* Favorites, links found in the current document, and the optional picture
  * shown by the image mode. */
@@ -223,13 +226,18 @@ static int starts(const char *s, const char *p)
 
 static int map_url(const char *in, char *full, char *path, int *secure)
 {
-    const char *s = in;
+    char clean[BR_URL_MAX];
+    int cl = 0;
+    while (*in == ' ' || *in == '\t' || *in == '\r' || *in == '\n') in++;
+    while (*in != '\0' && cl < BR_URL_MAX - 1) clean[cl++] = *in++;
+    while (cl > 0 && (clean[cl - 1] == ' ' || clean[cl - 1] == '\t' ||
+                      clean[cl - 1] == '\r' || clean[cl - 1] == '\n')) cl--;
+    clean[cl] = '\0';
+    const char *s = clean;
     const char *hh = "http://10.0.2.2:8080";
     const char *hs = "https://10.0.2.2:8443";
     int n = 0;
 
-    while (*s == ' ' || *s == '\t')
-        s++;
     if (*s == '\0')
         return -1;
 
@@ -266,49 +274,46 @@ static int map_url(const char *in, char *full, char *path, int *secure)
         /* External host: pass through to the kernel, which resolves DNS. */
         int sec = starts(s, "https://") ? 1 : 0;
         *secure = sec;
-        /* Build full URL preserving the original host. */
-        scopy(full, BR_URL_MAX, s);
-        /* Extract path for the kernel request. */
         const char *host_start = s + (sec ? 8 : 7);
         const char *path_start = host_start;
-        while (*path_start && *path_start != '/') path_start++;
+        while (*path_start && *path_start != '/' && *path_start != '?' &&
+               *path_start != '#') path_start++;
         if (*path_start == '\0') {
             path[0] = '/'; path[1] = '\0';
-        } else {
+        } else if (*path_start == '/') {
             scopy(path, BR_URL_MAX, path_start);
+        } else {
+            path[0] = '/';
+            int pi = 1;
+            while (*path_start && pi < BR_URL_MAX - 1)
+                path[pi++] = *path_start++;
+            path[pi] = '\0';
         }
-        /* Extract host for display. */
-        char host[BR_URL_MAX];
-        int hi = 0;
-        const char *hp = host_start;
-        while (*hp && *hp != '/' && *hp != ':' && hi < BR_URL_MAX - 1)
-            host[hi++] = *hp++;
-        host[hi] = '\0';
-        /* Rebuild full as scheme://host/path */
         n = 0;
         const char *sch = sec ? "https://" : "http://";
         while (*sch && n < BR_URL_MAX - 1) full[n++] = *sch++;
-        for (int i = 0; host[i] && n < BR_URL_MAX - 1; i++) full[n++] = host[i];
-        /* add port if present */
-        if (*hp == ':') {
-            while (*hp && *hp != '/' && n < BR_URL_MAX - 1) full[n++] = *hp++;
-        }
-        if (path[0] != '/') {
-            full[n++] = '/';
-        }
-        for (int i = 0; path[i] && n < BR_URL_MAX - 1; i++) full[n++] = path[i];
+        for (int i = 0; host_start[i] && host_start + i < path_start &&
+                         n < BR_URL_MAX - 1; i++)
+            full[n++] = host_start[i];
+        for (int i = 0; path[i] && n < BR_URL_MAX - 1; i++)
+            full[n++] = path[i];
         full[n] = '\0';
         return 0;
     } else if (starts(s, "about:home")) {
         return -3;
-    } else if (s[0] != '/' && slen(s) > 3 &&
-               /* contains a dot = likely a domain name */
-               (has_dot(s))) {
-        /* Bare domain: prepend https:// */
+    } else if (s[0] != '/' && slen(s) > 1 &&
+               (has_dot(s) || starts(s, "localhost") ||
+                (s[0] == '[' && has_dot(s)))) {
+        /* Scheme-less address or a bare domain: callers type both
+         * "10.0.2.2:8080/page" and "example.com". Use plain HTTP for a
+         * literal/local host and HTTPS for a named domain. */
         char tmp[BR_URL_MAX];
-        tmp[0] = 'h'; tmp[1] = 't'; tmp[2] = 't'; tmp[3] = 'p'; tmp[4] = 's';
-        tmp[5] = ':'; tmp[6] = '/'; tmp[7] = '/';
-        int ti = 8;
+        int plain = starts(s, "localhost") || starts(s, "127.") ||
+                    starts(s, "10.") || starts(s, "192.168.") ||
+                    starts(s, "172.");
+        const char *scheme = plain ? "http://" : "https://";
+        int ti = 0;
+        while (*scheme && ti < BR_URL_MAX - 1) tmp[ti++] = *scheme++;
         int si = 0;
         while (s[si] != '\0' && ti < BR_URL_MAX - 1) { tmp[ti] = s[si]; ti++; si++; }
         tmp[ti] = '\0';
@@ -343,22 +348,30 @@ static int map_url(const char *in, char *full, char *path, int *secure)
     return 0;
 }
 
-static void hist_add(const char *url)
+static void hist_add(const char *url, const char *ttl)
 {
+    int t = tab_idx;
     if (url[0] == '\0')
         return;
-    if (hist_n > 0 && seq(hist[hist_pos], url))
+    if (hist_pos[t] >= 0 && hist_pos[t] < hist_n[t] &&
+        seq(hist[t][hist_pos[t]], url)) {
+        if (ttl != 0 && ttl[0] != '\0')
+            scopy(hist_title[t][hist_pos[t]], BR_TITLE_MAX, ttl);
         return;
-    if (hist_pos + 1 < hist_n)
-        hist_n = hist_pos + 1;
-    if (hist_n >= BR_HIST_MAX) {
-        for (int i = 1; i < hist_n; i++)
-            scopy(hist[i - 1], BR_URL_MAX, hist[i]);
-        hist_n--;
     }
-    scopy(hist[hist_n], BR_URL_MAX, url);
-    hist_pos = hist_n;
-    hist_n++;
+    if (hist_pos[t] + 1 < hist_n[t])
+        hist_n[t] = hist_pos[t] + 1;
+    if (hist_n[t] >= BR_HIST_MAX) {
+        for (int i = 1; i < hist_n[t]; i++) {
+            scopy(hist[t][i - 1], BR_URL_MAX, hist[t][i]);
+            scopy(hist_title[t][i - 1], BR_TITLE_MAX, hist_title[t][i]);
+        }
+        hist_n[t]--;
+    }
+    scopy(hist[t][hist_n[t]], BR_URL_MAX, url);
+    scopy(hist_title[t][hist_n[t]], BR_TITLE_MAX, (ttl != 0 && ttl[0] != '\0') ? ttl : "");
+    hist_pos[t] = hist_n[t];
+    hist_n[t]++;
 }
 
 /* --- CSS and HTML helpers --------------------------------------------- */
@@ -1685,8 +1698,15 @@ static void render_screen(void)
     }
     f_ch('\n');
 
-    f_ink(INK_TEXT);
-    f_add("[<]  [>]  [R]   ");
+    {
+        int t = tab_idx;
+        f_ink(hist_pos[t] > 0 ? INK_TEXT : INK_DIM);
+        f_add("[<]  ");
+        f_ink(hist_pos[t] + 1 < hist_n[t] ? INK_TEXT : INK_DIM);
+        f_add("[>]  ");
+        f_ink(INK_TEXT);
+        f_add("[R]   ");
+    }
     f_ink(page_mode ? INK_WARN : INK_LINK);
     f_add(page_mode ? "MODE PAGE" : "MODE ADRESSE");
     f_ch('\n');
@@ -1821,14 +1841,76 @@ static void log_read(void)
 
 /* --- network helpers, pictures, downloads, favorites ----------------- */
 
-static int wait_net_idle(unsigned max)
+/* Keys typed while a page is loading are queued: Escape aborts the wait and
+ * goes straight to the screen, while any other key is handled once the load
+ * stops. The kernel request itself cannot be cancelled, so the browser simply
+ * stops waiting for it and discards its result. */
+static unsigned char keyq[8];
+static int keyq_n;
+
+static void keyq_push(unsigned char c)
+{
+    if (keyq_n < (int)sizeof keyq)
+        keyq[keyq_n++] = c;
+}
+
+static int keyq_pop(unsigned char *c)
+{
+    if (keyq_n <= 0)
+        return 0;
+    *c = keyq[0];
+    for (int i = 1; i < keyq_n; i++)
+        keyq[i - 1] = keyq[i];
+    keyq_n--;
+    return 1;
+}
+
+/* 1 when Escape was pressed; an arrow sequence is swallowed as one key. */
+static int load_escape_poll(void)
+{
+    unsigned char c;
+    for (int guard = 0; guard < 8; guard++) {
+        long got = wc_read_nb(0, &c, 1);
+        if (got <= 0)
+            return 0;
+        if (c == 27) {
+            unsigned char b2;
+            long g2 = wc_read_nb(0, &b2, 1);
+            if (g2 > 0 && (b2 == '[' || b2 == 'O')) {
+                unsigned char b3;
+                (void)wc_read_nb(0, &b3, 1);   /* rest of the arrow */
+            } else if (g2 > 0) {
+                keyq_push(b2);
+            }
+            return 1;
+        }
+        keyq_push(c);
+    }
+    return 0;
+}
+
+/* 1 = idle, 0 = timeout, -1 = stopped with Escape when allow_stop is set. */
+static int wait_net_idle_mode(unsigned max, int allow_stop)
 {
     unsigned spins = 0;
+    if (allow_stop && load_escape_poll())
+        return -1;
     while (wc_net_busy() && spins < max) {
         wc_sched_yield();
         spins++;
+        if (allow_stop && (spins & 63u) == 0 && load_escape_poll())
+            return -1;
     }
-    return wc_net_busy() ? 0 : 1;
+    if (!wc_net_busy())
+        return 1;
+    if (allow_stop && load_escape_poll())
+        return -1;
+    return 0;
+}
+
+static int wait_net_idle(unsigned max)
+{
+    return wait_net_idle_mode(max, 0) > 0;
 }
 
 /* One synchronous fetch; 0 on success, -1 if refused, -2 on timeout. */
@@ -2384,7 +2466,7 @@ static void load_fetched(void)
             scopy(addr, sizeof addr, display);
             scopy(current_url, sizeof current_url, display);
             current_secure = starts(display, "https://");
-            if (nav_push) hist_add(display);
+            if (nav_push) hist_add(display, title[0] ? title : "YouTube");
         }
         addr_len = slen(addr);
         addr_edit = 0;
@@ -2448,7 +2530,11 @@ static void load_fetched(void)
         addr_len = slen(addr);
         scopy(current_url, sizeof current_url, display);
         current_secure = starts(display, "https://");
-        if (nav_push) hist_add(display);
+        if (nav_push)
+            hist_add(display, title[0] ? title : "Sans titre");
+        else if (hist_pos[tab_idx] >= 0 && hist_pos[tab_idx] < hist_n[tab_idx] &&
+                 seq(hist[tab_idx][hist_pos[tab_idx]], display) && title[0])
+            scopy(hist_title[tab_idx][hist_pos[tab_idx]], BR_TITLE_MAX, title);
         scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
         scopy(tab_title[tab_idx], BR_TITLE_MAX, title[0] ? title : "Sans titre");
     }
@@ -2521,10 +2607,28 @@ static void error_page(const char *msg)
 
 static void home_page(void);
 
+static void nav_stopped(const char *full, const char *prev_addr)
+{
+    if (current_url[0] != '\0')
+        scopy(addr, sizeof addr, current_url);
+    else
+        scopy(addr, sizeof addr, prev_addr);
+    addr_len = slen(addr);
+    current_secure = starts(addr, "https://");
+    addr_edit = 0;
+    page_mode = 1;
+    fetched_is_page = 0;
+    scopy(status, sizeof status, "CHARGEMENT ARRETE");
+    say_url("browser: stop ", full);
+    render_screen();
+}
+
 static int fetch_url(const char *input, int kind)
 {
     char full[BR_URL_MAX], path[BR_URL_MAX], req[BR_URL_MAX + 80];
+    char prev_addr[BR_URL_MAX];
     int secure = 0;
+    scopy(prev_addr, sizeof prev_addr, addr);
     int m = map_url(input, full, path, &secure);
     if (m == -3) {
         home_page();
@@ -2564,7 +2668,7 @@ static int fetch_url(const char *input, int kind)
     scopy(nav_url, sizeof nav_url, full);
     nav_has_url = 1;
     nav_secure = secure;
-    nav_push = (kind == 0 || kind == 3);
+    nav_push = (kind == 0);
     img_mode = 0;
     if (kind == 0) say_url("browser: navigate ", full);
     else if (kind == 1) say_url("browser: back ", full);
@@ -2576,7 +2680,13 @@ static int fetch_url(const char *input, int kind)
 
     /* The boot page may still be arriving; wait for it before replacing the
      * file, so a fast click cannot make SYS_FETCH report EBUSY. */
-    if (!wait_net_idle(200000)) {
+    int wr = wait_net_idle_mode(200000, 1);
+    if (wr < 0) {
+        nav_youtube = 0;
+        nav_stopped(full, prev_addr);
+        return -1;
+    }
+    if (wr == 0) {
         nav_youtube = 0;
         error_page("Une navigation est deja en cours");
         return -1;
@@ -2589,7 +2699,13 @@ static int fetch_url(const char *input, int kind)
          * the title/author. */
         long rr = wc_fetch(full, 1);
         if (rr == 0) {
-            if (wait_net_idle(4000000)) {
+            int yr = wait_net_idle_mode(4000000, 1);
+            if (yr < 0) {
+                nav_youtube = 0;
+                nav_stopped(full, prev_addr);
+                return -1;
+            }
+            if (yr > 0) {
                 unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
                 page[rn] = '\0';
                 yt_real_bytes = rn;
@@ -2603,7 +2719,13 @@ static int fetch_url(const char *input, int kind)
         } else {
             log_yt_real(0, 0);
         }
-        if (!wait_net_idle(4000000)) {
+        wr = wait_net_idle_mode(4000000, 1);
+        if (wr < 0) {
+            nav_youtube = 0;
+            nav_stopped(full, prev_addr);
+            return -1;
+        }
+        if (wr == 0) {
             nav_youtube = 0;
             error_page("Reseau occupe apres la page YouTube");
             return -1;
@@ -2625,9 +2747,20 @@ static int fetch_url(const char *input, int kind)
         const char *b1 = "\", \"context\": {\"client\": {\"clientName\": \"ANDROID_VR\", \"clientVersion\": \"1.53.29\"}}}";
         while (*b1 && nb < sizeof body - 1) body[nb++] = *b1++;
         body[nb] = '\0';
-        if (!wait_net_idle(200000)) { /* wait */ }
+        wr = wait_net_idle_mode(200000, 1);
+        if (wr < 0) {
+            nav_youtube = 0;
+            nav_stopped(full, prev_addr);
+            return -1;
+        }
         long rr = wc_fetch_post(iturl, 1, body, (long)nb);
-        if (rr == 0 && wait_net_idle(4000000)) {
+        int ir = (rr == 0) ? wait_net_idle_mode(4000000, 1) : 0;
+        if (ir < 0) {
+            nav_youtube = 0;
+            nav_stopped(full, prev_addr);
+            return -1;
+        }
+        if (ir > 0) {
             unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
             page[rn] = '\0';
             /* Look for a direct url field in streamingData */
@@ -2688,7 +2821,13 @@ static int fetch_url(const char *input, int kind)
         return (int)r;
     }
 
-    if (!wait_net_idle(4000000)) {
+    wr = wait_net_idle_mode(4000000, 1);
+    if (wr < 0) {
+        nav_youtube = 0;
+        nav_stopped(full, prev_addr);
+        return -1;
+    }
+    if (wr == 0) {
         nav_youtube = 0;
         error_page("Delai reseau depasse");
         return -1;
@@ -2702,7 +2841,9 @@ static int fetch_url(const char *input, int kind)
 static int fetch_post(const char *input, const char *body, int blen)
 {
     char full[BR_URL_MAX], path[BR_URL_MAX];
+    char prev_addr[BR_URL_MAX];
     int secure = 0;
+    scopy(prev_addr, sizeof prev_addr, addr);
     int m = map_url(input, full, path, &secure);
     if (m != 0) {
         error_page("Action de formulaire invalide");
@@ -2728,7 +2869,12 @@ static int fetch_post(const char *input, const char *body, int blen)
     img_mode = 0;
     scopy(status, sizeof status, "ENVOI POST...");
     render_screen();
-    if (!wait_net_idle(200000)) {
+    int wr = wait_net_idle_mode(200000, 1);
+    if (wr < 0) {
+        nav_stopped(full, prev_addr);
+        return -1;
+    }
+    if (wr == 0) {
         error_page("Une navigation est deja en cours");
         return -1;
     }
@@ -2737,7 +2883,12 @@ static int fetch_post(const char *input, const char *body, int blen)
         error_page("Le noyau a refuse la requete POST");
         return (int)r;
     }
-    if (!wait_net_idle(4000000)) {
+    wr = wait_net_idle_mode(4000000, 1);
+    if (wr < 0) {
+        nav_stopped(full, prev_addr);
+        return -1;
+    }
+    if (wr == 0) {
         error_page("Delai reseau depose");
         return -1;
     }
@@ -2761,6 +2912,7 @@ static void tab_switch(int i)
 {
     if (i < 0 || i >= tab_count || i == tab_idx) return;
     tab_idx = i;
+    img_mode = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab switch ");
     n = wc_app_dec(lb, n, (unsigned long)(tab_idx + 1));
@@ -2785,6 +2937,8 @@ static void tab_new(void)
     tab_idx = tab_count - 1;
     tab_url[tab_idx][0] = '\0';
     tab_title[tab_idx][0] = '\0';
+    hist_n[tab_idx] = 0;
+    hist_pos[tab_idx] = -1;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab new ");
     n = wc_app_dec(lb, n, (unsigned long)(tab_idx + 1));
@@ -2804,11 +2958,19 @@ static void tab_close(void)
     for (int i = tab_idx; i + 1 < tab_count; i++) {
         scopy(tab_url[i], BR_URL_MAX, tab_url[i + 1]);
         scopy(tab_title[i], BR_TITLE_MAX, tab_title[i + 1]);
+        hist_n[i] = hist_n[i + 1];
+        hist_pos[i] = hist_pos[i + 1];
+        for (int h = 0; h < hist_n[i]; h++) {
+            scopy(hist[i][h], BR_URL_MAX, hist[i + 1][h]);
+            scopy(hist_title[i][h], BR_TITLE_MAX, hist_title[i + 1][h]);
+        }
     }
     tab_count--;
     if (tab_idx >= tab_count) tab_idx = tab_count - 1;
     tab_url[tab_count][0] = '\0';
     tab_title[tab_count][0] = '\0';
+    hist_n[tab_count] = 0;
+    hist_pos[tab_count] = -1;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
@@ -2831,13 +2993,17 @@ static void handle_key(unsigned char c)
         esc_state = 0;
         if (!page_mode)
             return;
-        if (c == 'D' && hist_pos > 0) {
-            hist_pos--;
-            fetch_url(hist[hist_pos], 1);
-        } else if (c == 'C' && hist_pos + 1 < hist_n) {
-            hist_pos++;
-            fetch_url(hist[hist_pos], 2);
-        } else if (c == 'A') {
+        {
+            int t = tab_idx;
+            if (c == 'D' && hist_pos[t] > 0) {
+                hist_pos[t]--;
+                fetch_url(hist[t][hist_pos[t]], 1);
+            } else if (c == 'C' && hist_pos[t] + 1 < hist_n[t]) {
+                hist_pos[t]++;
+                fetch_url(hist[t][hist_pos[t]], 2);
+            }
+        }
+        if (c == 'A') {
             if (scroll > 0) scroll--, render_screen();
         } else if (c == 'B') {
             scroll++;
@@ -2872,11 +3038,9 @@ static void handle_key(unsigned char c)
     if (c == 14 && tab_count > 1) { tab_switch((tab_idx + 1) % tab_count); return; }
     if (c == 16 && tab_count > 1) { tab_switch((tab_idx + tab_count - 1) % tab_count); return; }
 
-    /* Enter on YouTube page with resolved stream launches player even in address mode */
-    if ((c == 13 || c == '\r' || c == '\n') && (yt_stream[0] != '\0' || video_url[0] != '\0')) {
-        c = 'v';
-        /* fall through to vidplay handling below */
-    } else if (addr_edit) {
+    /* Address editing and active form fields own Enter. The video shortcut
+     * below only sees Enter once neither the bar nor a field is active. */
+    if (addr_edit) {
         if (c == '\n') {
             if (addr_len > 0)
                 fetch_url(addr, 0);
@@ -3104,6 +3268,8 @@ static void home_page(void)
     addr_edit = 1;
     page_mode = 0;
     tab_url[tab_idx][0] = '\0';
+    hist_n[tab_idx] = 0;
+    hist_pos[tab_idx] = -1;
     scopy(tab_title[tab_idx], BR_TITLE_MAX, "Accueil");
     scopy(status, sizeof status, "ACCUEIL - CTRL+L POUR UNE ADRESSE");
     say_url("browser: home ", "about:home");
@@ -3117,7 +3283,10 @@ void _start(int argc, char **argv)
     addr[0] = '\0';
     title[0] = '\0';
     tls[0] = '\0';
-    hist_n = hist_pos = 0;
+    for (int i = 0; i < BR_TAB_MAX; i++) {
+        hist_n[i] = 0;
+        hist_pos[i] = -1;
+    }
     link_n = 0;
     scroll = 0;
     status[0] = '\0';
@@ -3151,9 +3320,11 @@ void _start(int argc, char **argv)
 
     for (;;) {
         unsigned char c;
-        long got = wc_read(0, &c, 1);
-        if (got <= 0)
-            break;
+        if (!keyq_pop(&c)) {
+            long got = wc_read(0, &c, 1);
+            if (got <= 0)
+                break;
+        }
         handle_key(c);
     }
     wc_exit(0);
