@@ -60,7 +60,7 @@ struct br_line {
 
 struct css_rule {
     char sel[24];
-    int ink, align, margin, bold, italic;
+    int ink, bg, align, margin, bold, italic;
 };
 
 static char page[BR_PAGE_MAX + 1];
@@ -141,6 +141,7 @@ static int last_blank;
 
 static struct css_rule css[BR_CSS_MAX];
 static int css_n;
+static int bg_count;
 
 /* One line being assembled, with one ink per cell. */
 static char cur[BR_COLS + 1];
@@ -148,15 +149,31 @@ static unsigned char cur_ink[BR_COLS];
 static int cur_len;
 static int cur_align;
 static int cur_ink_col = INK_TEXT;
-static char prefix[4];
+static int cur_color = -1;       /* explicit colour, -1 = none inherited */
+static char prefix[24];
 static int prefix_n;
 static int prefix_done;
+static int cur_bg = -1;          /* active simple background ink, -1 = none */
+
+/* Saved formatting for open tags, so nested inline styles and blocks restore
+ * their parent instead of resetting to plain text. */
+#define BR_FMT_MAX 24
+static char fmt_tag[BR_FMT_MAX][12];
+static signed char fmt_color[BR_FMT_MAX];
+static unsigned char fmt_bold[BR_FMT_MAX], fmt_italic[BR_FMT_MAX];
+static unsigned char fmt_align[BR_FMT_MAX];
+static signed char fmt_bg[BR_FMT_MAX];
+static unsigned char fmt_bg_bar[BR_FMT_MAX];
+static int fmt_n;
 
 /* Parser state. */
 static int in_pre, in_style, in_script, in_title;
 static int in_quote, in_list, in_ol;
-static int list_no;
-static int in_table, table_cell;
+#define BR_LIST_MAX 6
+static int list_depth;
+static int list_ol[BR_LIST_MAX];
+static int list_no[BR_LIST_MAX];
+static int in_table, table_cell, table_row_th, table_header_done;
 static int heading;
 static int cur_bold, cur_italic;
 
@@ -429,7 +446,81 @@ static int color_ink(const char *v)
     return -1;
 }
 
-static void decls(const char *s, int n, int *ink, int *align, int *margin,
+/* Map a background colour to one of the eight console inks. Near-white and
+ * near-black values are treated as the page's default background so common
+ * sites such as GitHub do not get a frame around everything. */
+static int rgb_bg_ink(int r, int g, int b)
+{
+    int hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    int lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    if (lo > 190 || hi < 45) return -1;
+    if (hi - lo < 24) return INK_DIM;
+    if (r >= g && r >= b) {
+        if (g > 150 && b < 120) return INK_WARN;
+        return INK_RED;
+    }
+    if (g >= r && g >= b) {
+        if (r > 150 && b < 120) return INK_WARN;
+        return INK_TEXT;                /* ink 0 is the terminal default, not green */
+    }
+    if (r > 140) return INK_TAG;
+    return INK_LINK;
+}
+
+static int bg_ink(const char *v, int vl)
+{
+    char tmp[48];
+    int z = vl < 47 ? vl : 47;
+    for (int i = 0; i < z; i++) tmp[i] = v[i];
+    tmp[z] = '\0';
+    char *s = tmp;
+    while (*s == ' ') s++;
+    if (seq_ci(s, "transparent") || seq_ci(s, "none") || seq_ci(s, "inherit") ||
+        seq_ci(s, "initial") || seq_ci(s, "unset") || starts(s, "var(") ||
+        starts(s, "url("))
+        return -1;
+    if (seq_ci(s, "white")) return -1;
+    if (seq_ci(s, "black")) return -1;
+    if (seq_ci(s, "red")) return INK_RED;
+    if (seq_ci(s, "yellow") || seq_ci(s, "orange")) return INK_WARN;
+    if (seq_ci(s, "cyan") || seq_ci(s, "blue")) return INK_LINK;
+    if (seq_ci(s, "purple") || seq_ci(s, "violet") || seq_ci(s, "magenta") ||
+        seq_ci(s, "pink"))
+        return INK_TAG;
+    if (seq_ci(s, "green") || seq_ci(s, "lime")) return INK_TEXT;
+    if (seq_ci(s, "gray") || seq_ci(s, "grey") || seq_ci(s, "silver")) return INK_DIM;
+    if (starts(s, "rgb(")) {
+        int r = 0, g = 0, b = 0, part = 0;
+        const char *p = s + 4;
+        for (;;) {
+            int val = 0;
+            while (*p == ' ') p++;
+            while (*p >= '0' && *p <= '9') { val = val * 10 + (*p - '0'); p++; }
+            if (part == 0) r = val; else if (part == 1) g = val; else b = val;
+            part++;
+            while (*p == ' ') p++;
+            if (*p == ',') { p++; continue; }
+            break;
+        }
+        if (part >= 3) return rgb_bg_ink(r, g, b);
+        return -1;
+    }
+    if (*s == '#') {
+        int r, g, b;
+        if (hexv(s[1]) >= 0 && hexv(s[2]) >= 0 && hexv(s[3]) >= 0 && s[4] == '\0') {
+            r = hexv(s[1]) * 17; g = hexv(s[2]) * 17; b = hexv(s[3]) * 17;
+        } else if (hexv(s[1]) >= 0 && hexv(s[2]) >= 0 && hexv(s[3]) >= 0 &&
+                   hexv(s[4]) >= 0 && hexv(s[5]) >= 0 && hexv(s[6]) >= 0 && s[7] == '\0') {
+            r = hexv(s[1]) * 16 + hexv(s[2]);
+            g = hexv(s[3]) * 16 + hexv(s[4]);
+            b = hexv(s[5]) * 16 + hexv(s[6]);
+        } else return -1;
+        return rgb_bg_ink(r, g, b);
+    }
+    return -1;
+}
+
+static void decls(const char *s, int n, int *ink, int *bg, int *align, int *margin,
                   int *bold, int *italic)
 {
     int i = 0;
@@ -463,6 +554,30 @@ static void decls(const char *s, int n, int *ink, int *align, int *margin,
             tmp[z] = '\0';
             int c = color_ink(tmp);
             if (c >= 0) *ink = c;
+        } else if ((kl == 16 && seq_ci(k, "background-color")) ||
+                   (kl == 10 && seq_ci(k, "background"))) {
+            const char *v2 = v;
+            int vl2 = vl;
+            while (vl2 > 0 && *v2 == ' ') { v2++; vl2--; }
+            /* For the shorthand, try each space-separated token until one is
+             * a colour; skip url(...) and repeat/position keywords. */
+            int b = -1;
+            if (kl == 10) {
+                char tok[48];
+                int ti = 0;
+                for (int q = 0; q <= vl2 && b < 0; q++) {
+                    char c = q < vl2 ? v2[q] : ' ';
+                    if (c != ' ' && ti < 47) { tok[ti++] = c; continue; }
+                    if (ti > 0) {
+                        tok[ti] = '\0';
+                        b = bg_ink(tok, ti);
+                        ti = 0;
+                    }
+                }
+            } else {
+                b = bg_ink(v2, vl2);
+            }
+            if (b >= 0) *bg = b;
         } else if (kl == 10 && seq_ci(k, "text-align")) {
             if (starts(v, "center")) *align = 1;
             else if (starts(v, "right")) *align = 2;
@@ -491,20 +606,21 @@ static int sel_match(const char *sel, const char *tag, const char *cls,
 }
 
 static void style_apply(const char *tag, const char *cls, const char *id,
-                        const char *inline_style, int *ink, int *align,
+                        const char *inline_style, int *ink, int *bg, int *align,
                         int *margin, int *bold, int *italic)
 {
     for (int i = 0; i < css_n; i++) {
         if (!sel_match(css[i].sel, tag, cls, id))
             continue;
         if (css[i].ink >= 0) *ink = css[i].ink;
+        if (css[i].bg >= 0) *bg = css[i].bg;
         if (css[i].align >= 0) *align = css[i].align;
         if (css[i].margin >= 0) *margin = css[i].margin;
         if (css[i].bold >= 0) *bold = css[i].bold;
         if (css[i].italic >= 0) *italic = css[i].italic;
     }
     if (inline_style[0] != '\0')
-        decls(inline_style, slen(inline_style), ink, align, margin, bold, italic);
+        decls(inline_style, slen(inline_style), ink, bg, align, margin, bold, italic);
 }
 
 static void css_parse(const char *s, int n)
@@ -533,8 +649,8 @@ static void css_parse(const char *s, int n)
             while (x < y && is_space(s[x])) x++;
             while (y > x && is_space(s[y - 1])) y--;
             if (y > x) {
-                int ink = -1, align = -1, margin = -1, bold = -1, italic = -1;
-                decls(s + ds, de - ds, &ink, &align, &margin, &bold, &italic);
+                int ink = -1, bg = -1, align = -1, margin = -1, bold = -1, italic = -1;
+                decls(s + ds, de - ds, &ink, &bg, &align, &margin, &bold, &italic);
                 if (italic > 0) css_italic_n++;
                 if (bold > 0) css_bold_n++;
                 if (ink >= 0) css_color_n++;
@@ -544,6 +660,7 @@ static void css_parse(const char *s, int n)
                     css[css_n].sel[q] = s[x + q];
                 css[css_n].sel[l] = '\0';
                 css[css_n].ink = ink;
+                css[css_n].bg = bg;
                 css[css_n].align = align;
                 css[css_n].margin = margin;
                 css[css_n].bold = bold;
@@ -1002,10 +1119,98 @@ static int yt_extract(const char *url)
     return i > 0;
 }
 
+static int state_ink(void)
+{
+    if (cur_color >= 0) return cur_color;
+    if (cur_italic) return INK_WARN;
+    if (cur_bold) return INK_TAG;
+    return INK_TEXT;
+}
+
+static void sync_ink(void)
+{
+    cur_ink_col = state_ink();
+}
+
+static int tag_is_void(const char *n)
+{
+    return tag_is(n, "br") || tag_is(n, "hr") || tag_is(n, "img") ||
+           tag_is(n, "meta") || tag_is(n, "input") || tag_is(n, "link") ||
+           tag_is(n, "source") || tag_is(n, "wbr") || tag_is(n, "area") ||
+           tag_is(n, "base") || tag_is(n, "col") || tag_is(n, "embed") ||
+           tag_is(n, "param") || tag_is(n, "track");
+}
+
+static int tag_is_block(const char *n)
+{
+    return tag_is(n, "html") || tag_is(n, "head") || tag_is(n, "body") ||
+           tag_is(n, "div") || tag_is(n, "p") || tag_is(n, "section") ||
+           tag_is(n, "article") || tag_is(n, "header") || tag_is(n, "main") ||
+           tag_is(n, "nav") || tag_is(n, "footer") || tag_is(n, "aside") ||
+           tag_is(n, "h1") || tag_is(n, "h2") || tag_is(n, "h3") ||
+           tag_is(n, "h4") || tag_is(n, "h5") || tag_is(n, "h6") ||
+           tag_is(n, "ul") || tag_is(n, "ol") || tag_is(n, "li") ||
+           tag_is(n, "dl") || tag_is(n, "dt") || tag_is(n, "dd") ||
+           tag_is(n, "blockquote") || tag_is(n, "pre") || tag_is(n, "table") ||
+           tag_is(n, "caption") || tag_is(n, "form") || tag_is(n, "figure") ||
+           tag_is(n, "figcaption");
+}
+
+static int tag_is_heading(const char *n)
+{
+    return tag_is(n, "h1") || tag_is(n, "h2") || tag_is(n, "h3") ||
+           tag_is(n, "h4") || tag_is(n, "h5") || tag_is(n, "h6");
+}
+
+static void fmt_push(const char *tag)
+{
+    if (fmt_n >= BR_FMT_MAX) return;
+    scopy(fmt_tag[fmt_n], 12, tag);
+    fmt_color[fmt_n] = (signed char)cur_color;
+    fmt_bold[fmt_n] = (unsigned char)cur_bold;
+    fmt_italic[fmt_n] = (unsigned char)cur_italic;
+    fmt_align[fmt_n] = (unsigned char)cur_align;
+    fmt_bg[fmt_n] = (signed char)cur_bg;
+    fmt_bg_bar[fmt_n] = 0;
+    fmt_n++;
+}
+
+static int fmt_find(const char *tag)
+{
+    for (int i = fmt_n - 1; i >= 0; i--)
+        if (seq_ci(fmt_tag[i], tag)) return i;
+    return -1;
+}
+
+static void fmt_restore(int idx)
+{
+    cur_color = fmt_color[idx];
+    cur_bold = fmt_bold[idx];
+    cur_italic = fmt_italic[idx];
+    cur_align = fmt_align[idx];
+    cur_bg = fmt_bg[idx];
+    fmt_n = idx;
+    sync_ink();
+}
+
+/* A block background is a coloured band. The kernel's 5x7 font has no '='
+ * glyph (unknown characters fall back to a space), so the band is drawn with
+ * two rows of '-', the one full-width stroke the window font really carries. */
+static void bg_band(int ink)
+{
+    int pn = prefix_n;
+    prefix_n = 0;
+    for (int row = 0; row < 2; row++) {
+        for (int i = 0; i < BR_COLS; i++) add_char('-', ink);
+        flush();
+    }
+    prefix_n = pn;
+}
+
 static void open_tag(const char *name, const char *body)
 {
     char cls[24] = "", id[24] = "", href[BR_URL_MAX] = "";
-    char inline_style[120] = "", alt[40] = "";
+    char inline_style[120] = "", alt[40] = "", bgattr[24] = "";
     char src[BR_URL_MAX] = "";
     char resolved[BR_URL_MAX];
     attr(body, "class", cls, sizeof cls);
@@ -1014,33 +1219,76 @@ static void open_tag(const char *name, const char *body)
     attr(body, "style", inline_style, sizeof inline_style);
     attr(body, "alt", alt, sizeof alt);
     attr(body, "src", src, sizeof src);
+    attr(body, "bgcolor", bgattr, sizeof bgattr);
     resolved[0] = '\0';
     if (src[0] != '\0')
         resolve_link(src, resolved);
-    int ink = INK_TEXT, align = 0, margin = 1, bold = 0, italic = 0;
-    style_apply(name, cls, id, inline_style, &ink, &align, &margin, &bold, &italic);
-    cur_bold = 0; cur_italic = 0;
-    if (bold) { cur_bold = 1; cur_ink_col = INK_TAG; }
-    if (italic) { cur_italic = 1; cur_ink_col = INK_WARN; }
-    cur_align = align;
-    cur_ink_col = (bold || italic) ? cur_ink_col : ink;
+    int ink = -1, bg = -1, align = -1, margin = 1, bold = 0, italic = 0;
+    style_apply(name, cls, id, inline_style, &ink, &bg, &align, &margin, &bold, &italic);
+    if (bg < 0 && bgattr[0] != '\0') {
+        int ab = bg_ink(bgattr, slen(bgattr));
+        if (ab >= 0) bg = ab;
+    }
+    int block = tag_is_block(name);
+    int fmt_idx = -1;
+    if (!tag_is_void(name) && !tag_is(name, "doctype")) {
+        fmt_push(name);
+        fmt_idx = fmt_n - 1;
+        if (block) {
+            cur_color = -1; cur_bold = 0; cur_italic = 0; cur_align = 0;
+        }
+        if (ink >= 0) cur_color = ink;
+        if (bold) cur_bold = 1;
+        if (italic) cur_italic = 1;
+        if (align >= 0) cur_align = align;
+    }
+    if (block && bg >= 0) {
+        fmt_bg_bar[fmt_idx] = (unsigned char)(0x80 | (bg + 1));
+        cur_bg = bg;
+        bg_count++;
+        flush();
+        blank();
+        bg_band(bg);
+    } else if (!block && !tag_is_void(name) && !tag_is(name, "doctype") && bg >= 0) {
+        fmt_bg_bar[fmt_idx] = (unsigned char)(bg + 1);
+        cur_bg = bg;
+        bg_count++;
+        add_char('(', bg);
+    }
+    if (tag_is(name, "a")) {
+        if (ink < 0) cur_color = INK_LINK;
+    } else if (tag_is(name, "code") || tag_is(name, "kbd")) {
+        if (ink < 0) cur_color = INK_WARN;
+    } else if (tag_is(name, "strong") || tag_is(name, "b")) {
+        cur_bold = 1;
+    } else if (tag_is(name, "em") || tag_is(name, "i")) {
+        cur_italic = 1;
+    } else if (tag_is(name, "font")) {
+        char fcol[24] = "";
+        attr(body, "color", fcol, sizeof fcol);
+        if (fcol[0] != '\0') {
+            int fc = color_ink(fcol);
+            if (fc >= 0) cur_color = fc;
+        }
+    }
+    sync_ink();
 
-    if (tag_is(name, "h1") || tag_is(name, "h2") || tag_is(name, "h3") ||
-        tag_is(name, "h4") || tag_is(name, "h5") || tag_is(name, "h6")) {
+    if (tag_is_heading(name)) {
         flush();
         blank();
         heading = tag_is(name, "h1") ? 3 : 2;
-        cur_ink_col = INK_TEXT;
-        cur_align = align;
+        cur_bold = 1;
+        sync_ink();
         prefix_n = 0;
     } else if (tag_is(name, "p") || tag_is(name, "div") ||
                tag_is(name, "section") || tag_is(name, "article") ||
                tag_is(name, "header") || tag_is(name, "main") ||
                tag_is(name, "nav") || tag_is(name, "footer") ||
-               tag_is(name, "aside")) {
+               tag_is(name, "aside") || tag_is(name, "figure") ||
+               tag_is(name, "figcaption")) {
         flush();
         if (margin) blank();
-        cur_ink_col = ink;
+        sync_ink();
     } else if (tag_is(name, "br")) {
         flush();
     } else if (tag_is(name, "hr")) {
@@ -1051,29 +1299,58 @@ static void open_tag(const char *name, const char *body)
         blank();
     } else if (tag_is(name, "ul") || tag_is(name, "ol")) {
         flush();
-        in_list = 1;
-        in_ol = tag_is(name, "ol");
-        list_no = 1;
+        if (list_depth == 0) blank();
+        if (list_depth < BR_LIST_MAX) {
+            list_ol[list_depth] = tag_is(name, "ol");
+            list_no[list_depth] = 1;
+            list_depth++;
+        }
+        in_list = list_depth > 0;
+        in_ol = in_list ? list_ol[list_depth - 1] : 0;
     } else if (tag_is(name, "li")) {
         flush();
-        if (in_ol) {
-            prefix[0] = (char)('0' + (list_no % 10));
-            prefix[1] = '.';
-            prefix[2] = ' ';
-            prefix_n = 3;
-            list_no++;
-        } else {
-            prefix[0] = '-'; prefix[1] = ' '; prefix_n = 2;
+        int depth = list_depth > 0 ? list_depth - 1 : 0;
+        int pn = 0;
+        for (int k = 0; k < depth && pn + 4 < (int)sizeof prefix; k++) {
+            prefix[pn++] = ' ';
+            prefix[pn++] = ' ';
         }
-        cur_ink_col = ink;
+        int is_ol = list_depth > 0 && list_ol[list_depth - 1];
+        if (is_ol) {
+            int no = list_no[list_depth - 1]++;
+            char d[8];
+            int dn = 0;
+            if (no <= 0) d[dn++] = '0';
+            while (no > 0 && dn < 7) { d[dn++] = (char)('0' + no % 10); no /= 10; }
+            while (dn > 0 && pn + 3 < (int)sizeof prefix) prefix[pn++] = d[--dn];
+            if (pn + 2 < (int)sizeof prefix) { prefix[pn++] = '.'; prefix[pn++] = ' '; }
+        } else {
+            if (pn + 2 < (int)sizeof prefix) { prefix[pn++] = '-'; prefix[pn++] = ' '; }
+        }
+        prefix_n = pn;
+        sync_ink();
+    } else if (tag_is(name, "dl")) {
+        flush();
+        blank();
+    } else if (tag_is(name, "dt")) {
+        flush();
+        cur_bold = 1;
+        sync_ink();
+    } else if (tag_is(name, "dd")) {
+        flush();
+        prefix[0] = ' '; prefix[1] = ' '; prefix[2] = '-'; prefix[3] = ' ';
+        prefix_n = 4;
+        sync_ink();
     } else if (tag_is(name, "blockquote")) {
         flush();
         in_quote = 1;
         prefix[0] = '>'; prefix[1] = ' '; prefix_n = 2;
+        sync_ink();
     } else if (tag_is(name, "pre")) {
         flush();
         blank();
         in_pre = 1;
+        sync_ink();
     } else if (tag_is(name, "a")) {
         if (href[0] != '\0') {
             char target[BR_URL_MAX];
@@ -1089,17 +1366,18 @@ static void open_tag(const char *name, const char *body)
                 link_n++;
             }
         }
-        cur_ink_col = INK_LINK;
+        sync_ink();
     } else if (tag_is(name, "strong") || tag_is(name, "b")) {
         cur_bold = 1;
-        cur_ink_col = INK_TAG;
+        sync_ink();
     } else if (tag_is(name, "em") || tag_is(name, "i")) {
         cur_italic = 1;
-        cur_ink_col = INK_WARN;
-    } else if (tag_is(name, "span") || tag_is(name, "u") || tag_is(name, "small")) {
-        /* colours and emphasis from style_apply already in cur_ink_col */
+        sync_ink();
+    } else if (tag_is(name, "span") || tag_is(name, "u") || tag_is(name, "small") ||
+               tag_is(name, "mark") || tag_is(name, "s") || tag_is(name, "del")) {
+        sync_ink();
     } else if (tag_is(name, "code") || tag_is(name, "kbd")) {
-        cur_ink_col = INK_WARN;
+        sync_ink();
     } else if (tag_is(name, "img")) {
         img_count++;
         if (resolved[0] != '\0' && first_img_url[0] == '\0')
@@ -1192,17 +1470,35 @@ static void open_tag(const char *name, const char *body)
     } else if (tag_is(name, "table")) {
         flush();
         blank();
+        for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+        flush();
         in_table = 1;
+        table_cell = 0;
+        table_row_th = 0;
+        table_header_done = 0;
+    } else if (tag_is(name, "thead") || tag_is(name, "tbody") || tag_is(name, "tfoot")) {
+        if (table_cell) flush();
+        table_cell = 0;
+        table_row_th = 0;
     } else if (tag_is(name, "caption")) {
         flush();
-        cur_ink_col = INK_WARN;
+        if (cur_color < 0) cur_color = INK_WARN;
+        cur_bold = 1;
+        sync_ink();
     } else if (tag_is(name, "tr")) {
         flush();
         table_cell = 0;
+        table_row_th = 0;
     } else if (tag_is(name, "td") || tag_is(name, "th")) {
-        if (table_cell) add_text(" | ");
+        if (table_cell) add_text(" - ");
         table_cell = 1;
-        cur_ink_col = tag_is(name, "th") ? INK_TEXT : ink;
+        if (tag_is(name, "th")) {
+            cur_bold = 1;
+            table_row_th = 1;
+            sync_ink();
+        } else {
+            sync_ink();
+        }
     } else if (tag_is(name, "title")) {
         in_title = 1;
         title[0] = '\0';
@@ -1216,56 +1512,80 @@ static void open_tag(const char *name, const char *body)
 
 static void close_tag(const char *name)
 {
-    if (tag_is(name, "h1") || tag_is(name, "h2") || tag_is(name, "h3") ||
-        tag_is(name, "h4") || tag_is(name, "h5") || tag_is(name, "h6")) {
+    int idx = fmt_find(name);
+    unsigned char marker = idx >= 0 ? fmt_bg_bar[idx] : 0;
+    if (tag_is_heading(name)) {
         flush();
-        if (heading == 3)
-            for (int i = 0; i < BR_COLS; i++) add_char('=', INK_DIM);
-        else
-            for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+        for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
         flush();
         blank();
         heading = 0;
-        cur_bold = 0; cur_italic = 0;
-        cur_ink_col = INK_TEXT;
+    } else if (tag_is(name, "table")) {
+        flush();
+        for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+        flush();
+        blank();
+        in_table = 0;
+        table_cell = 0;
+        table_row_th = 0;
+        prefix_n = 0;
+    } else if (tag_is(name, "ul") || tag_is(name, "ol")) {
+        flush();
+        if (list_depth > 0) list_depth--;
+        in_list = list_depth > 0;
+        in_ol = in_list ? list_ol[list_depth - 1] : 0;
+        if (list_depth == 0) blank();
+        prefix_n = 0;
     } else if (tag_is(name, "p") || tag_is(name, "div") ||
+               tag_is(name, "section") || tag_is(name, "article") ||
+               tag_is(name, "header") || tag_is(name, "main") ||
                tag_is(name, "nav") || tag_is(name, "footer") ||
                tag_is(name, "aside") || tag_is(name, "caption") ||
                tag_is(name, "blockquote") || tag_is(name, "pre") ||
-               tag_is(name, "ul") || tag_is(name, "ol") ||
-               tag_is(name, "table") || tag_is(name, "tr")) {
+               tag_is(name, "dl") || tag_is(name, "dt") || tag_is(name, "dd") ||
+               tag_is(name, "figure") || tag_is(name, "figcaption")) {
         flush();
         if (tag_is(name, "blockquote")) in_quote = 0;
         if (tag_is(name, "pre")) in_pre = 0;
-        if (tag_is(name, "ul") || tag_is(name, "ol")) in_list = 0;
-        if (tag_is(name, "table")) in_table = 0;
         blank();
-        cur_bold = 0; cur_italic = 0;
-        cur_ink_col = INK_TEXT;
         prefix_n = 0;
     } else if (tag_is(name, "li")) {
         flush();
         prefix_n = 0;
-    } else if (tag_is(name, "a")) {
-        cur_ink_col = INK_TEXT;
-    } else if (tag_is(name, "strong") || tag_is(name, "b")) {
-        cur_bold = 0;
-        cur_ink_col = INK_TEXT;
-    } else if (tag_is(name, "em") || tag_is(name, "i")) {
-        cur_italic = 0;
-        cur_ink_col = INK_TEXT;
-    } else if (tag_is(name, "span") || tag_is(name, "u") || tag_is(name, "small")) {
-        cur_bold = 0; cur_italic = 0; cur_ink_col = INK_TEXT;
-    } else if (tag_is(name, "code") || tag_is(name, "kbd")) {
-        cur_ink_col = INK_TEXT;
+    } else if (tag_is(name, "tr")) {
+        flush();
+        if (table_row_th && !table_header_done) {
+            for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+            flush();
+            table_header_done = 1;
+        }
+        table_cell = 0;
+        table_row_th = 0;
+    } else if (tag_is(name, "thead") || tag_is(name, "tbody") || tag_is(name, "tfoot")) {
+        flush();
+        table_cell = 0;
+        table_row_th = 0;
     } else if (tag_is(name, "title")) {
         in_title = 0;
-    } else if (tag_is(name, "caption")) {
-        cur_ink_col = INK_TEXT;
     } else if (tag_is(name, "style")) {
         in_style = 0;
     } else if (tag_is(name, "script")) {
         in_script = 0;
+    }
+
+    if (marker & 0x80) {
+        blank();
+        bg_band((marker & 0x7F) - 1);
+    } else if (marker) {
+        add_char(')', (marker & 0x7F) - 1);
+    }
+    if (idx >= 0)
+        fmt_restore(idx);
+    else if (tag_is_block(name)) {
+        cur_color = -1;
+        cur_bold = cur_italic = 0;
+        cur_align = 0;
+        sync_ink();
     }
 }
 
@@ -1370,6 +1690,8 @@ static void reader_render(const char *s, unsigned slen_in,
 {
     nlines = 0; last_blank = 0; line_reset();
     link_n = 0; scroll = 0; tags = 2; heading = 0;
+    fmt_n = 0; cur_color = -1; cur_bg = -1; list_depth = 0;
+    cur_bold = cur_italic = 0;
     cur_ink_col = INK_TEXT;
     if (rtitle[0]) {
         heading = 2;
@@ -1455,6 +1777,7 @@ static void render_html(const char *s)
     line_reset();
     css_n = 0;
     css_bold_n = css_italic_n = css_color_n = 0;
+    bg_count = 0;
     int newpage = (last_html[0] == '\0' || !html_same(s, last_html));
     if (newpage) {
         for (int i = 0; i < BR_FIELD_MAX; i++) field_val[i][0] = '\0';
@@ -1468,8 +1791,11 @@ static void render_html(const char *s)
     scroll = 0;
     in_pre = in_style = in_script = in_title = 0;
     in_quote = in_list = in_ol = in_table = table_cell = 0;
+    table_row_th = table_header_done = 0;
+    list_depth = 0; fmt_n = 0;
+    cur_color = -1; cur_bg = -1; cur_align = 0;
     heading = 0;
-    cur_bold = cur_italic = 0;
+    cur_bold = cur_italic = 0; cur_ink_col = INK_TEXT;
     form_post = 0;
     title[0] = '\0';
     tags = 0;
@@ -1836,6 +2162,11 @@ static void log_styles(void)
     n = app_dec(line, n, (unsigned long)css_color_n, sizeof line);
     line[n++] = '\n';
     wc_write(STDOUT_FILENO, line, n);
+    char bl[48];
+    unsigned bn = app(bl, 0, "browser: backgrounds ", sizeof bl);
+    bn = app_dec(bl, bn, (unsigned long)bg_count, sizeof bl);
+    bl[bn++] = '\n';
+    wc_write(STDOUT_FILENO, bl, bn);
 }
 
 static void log_read(void)
