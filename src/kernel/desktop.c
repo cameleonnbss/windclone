@@ -207,6 +207,12 @@ static uint64_t notif_last_push = 0;
 static int tb_ctx_open = 0;
 static int tb_ctx_id = -1;
 static int tb_ctx_x = 0, tb_ctx_y = 0;
+
+/* Taskbar thumbnail on hover. */
+static int tb_thumb_id = -1;
+static int tb_thumb_open = 0;
+static uint64_t tb_thumb_tick = 0;
+static int tb_thumb_x = 0, tb_thumb_y = 0;
 static int tb_pinned[WIN_TOTAL];
 #define RECENT_MAX 3
 static char recent_files[WIN_TOTAL][RECENT_MAX][64];
@@ -4754,24 +4760,24 @@ static int power_click(int mx, int my, int W, int H)
 static void handle_press(int mx, int my, int W, int H)
 {
     if (tb_ctx_open) {
-        /* jumplist popup: 5 items, 22px each, drawn above the button */
-        int x = tb_ctx_x, y = tb_ctx_y - 5 * 22;
+        int x = tb_ctx_x, y = tb_ctx_y - 4 * 22;
         if (y < 4) y = 4;
-        if (mx >= x && mx < x + 180 && my >= y && my < y + 5 * 22) {
+        if (mx >= x && mx < x + 180 && my >= y && my < y + 3 * 22) {
             int item = (my - y) / 22;
             if (item == 0) {
-                /* pin/unpin */
-                if (tb_pinned[tb_ctx_id]) { tb_pinned[tb_ctx_id] = 0; klog("wm: taskbar unpinned"); }
-                else { tb_pinned[tb_ctx_id] = 1; klog("wm: taskbar pinned"); }
+                wins[tb_ctx_id].min = 0; wins[tb_ctx_id].open = 1;
+                raise_window(tb_ctx_id);
+                serial_write("wm: task button restore\n");
             } else if (item == 1) {
-                /* jumplist action: open the window */
-                wins[tb_ctx_id].open = 1; wins[tb_ctx_id].min = 0; raise_window(tb_ctx_id);
-                klog("wm: jumplist action");
+                wins[tb_ctx_id].min = 1;
+                wins[tb_ctx_id].anim_min = anim_clock();
+                serial_write("wm: task button minimize\n");
             } else if (item == 2) {
                 close_window(tb_ctx_id);
-                klog("wm: taskbar close");
+                serial_write("wm: task button close\n");
             }
         }
+        klog("wm: task button menu");
         tb_ctx_open = 0;
         painted_once = 0;
         return;
@@ -6743,6 +6749,37 @@ void desktop_frame(void)
         resize_mask = 0;
         resize_changed = 0;
     }
+    /* Taskbar thumbnail hover tracking. */
+    {
+        int hid = -1;
+        if (!tb_ctx_open && my >= H - TASKBAR_H) {
+            int t = task_button_at(mx, my, W, H);
+            if (t >= 0 && t < WIN_TOTAL && wins[t].open && !wins[t].min)
+                hid = t;
+        }
+        if (hid != tb_thumb_id) {
+            if (tb_thumb_open) {
+                tb_thumb_open = 0;
+                serial_write("wm: thumbnail hide\n");
+            }
+            tb_thumb_id = hid;
+            tb_thumb_tick = timer_ticks();
+        } else if (hid >= 0 && !tb_thumb_open && (timer_ticks() - tb_thumb_tick) > 15) {
+            tb_thumb_open = 1;
+            tb_thumb_x = mx;
+            tb_thumb_y = H - TASKBAR_H - 80;
+            if (tb_thumb_x + 200 > W) tb_thumb_x = W - 200;
+            if (tb_thumb_y < 4) tb_thumb_y = 4;
+            serial_write("wm: thumbnail show ");
+            serial_write(wins[hid].title);
+            serial_write("\n");
+        }
+        if (hid < 0 && tb_thumb_open) {
+            tb_thumb_open = 0;
+            serial_write("wm: thumbnail hide\n");
+        }
+    }
+
     /* Desktop icon drag release: snap to 8px grid, save layout, log. */
     if (icon_dragging && !left && icon_drag_idx >= 0) {
         int i = icon_drag_idx;
@@ -7082,13 +7119,21 @@ void desktop_frame(void)
     }
 
     draw_taskbar(W, H);
+    if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
+        struct window *w = &wins[tb_thumb_id];
+        int tx = tb_thumb_x, ty = tb_thumb_y;
+        gfx_round_rect(tx, ty, 200, 70, 6, C_WHITE);
+        gfx_frame(tx, ty, 200, 70, C_CHROME_EDGE);
+        draw_window_icon(tb_thumb_id, tx + 8, ty + 8, 32);
+        gfx_text_ui_ellipsis(tx + 48, ty + 12, w->title, 144, C_INK);
+        gfx_text_ui(tx + 48, ty + 32, "Apercu", C_MUTED);
+    }
     if (tb_ctx_open) {
-        int x = tb_ctx_x, y = tb_ctx_y - 5 * 22;
+        int x = tb_ctx_x, y = tb_ctx_y - 4 * 22;
         if (y < 4) y = 4;
-        gfx_round_rect(x, y, 180, 5 * 22, 6, C_WHITE);
-        gfx_frame(x, y, 180, 5 * 22, C_CHROME_EDGE);
-        const char *items[5] = { tb_pinned[tb_ctx_id] ? "Desepingler" : "Epingler",
-                                 "Ouvrir", "Fermer", "", "" };
+        gfx_round_rect(x, y, 180, 3 * 22, 6, C_WHITE);
+        gfx_frame(x, y, 180, 3 * 22, C_CHROME_EDGE);
+        const char *items[3] = { "Restaurer", "Reduire", "Fermer" };
         for (int i = 0; i < 3; i++) {
             gfx_text_ui(x + 8, y + i * 22 + 4, items[i], C_INK);
         }
