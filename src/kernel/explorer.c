@@ -976,6 +976,10 @@ static void ex_enter(int row)
     ex_open_file(r->full);
 }
 
+static int ex_undo_type = 0; /* 0 none,1 rename,2 move,3 recycle */
+static char ex_undo_a[128];
+static char ex_undo_b[128];
+
 static void ex_dlg_open(int kind)
 {
     ex_dlg = kind;
@@ -1060,6 +1064,9 @@ static void ex_dialog_commit(void)
         if (r == 0) {
             ex_status_set(tr("renomme"));
             klog("wm: explorer rename %s -> %s", ex_rows[ex_sel].full, target);
+            ex_undo_type = 1;
+            ex_copy(ex_undo_a, (int)sizeof ex_undo_a, ex_rows[ex_sel].full);
+            ex_copy(ex_undo_b, (int)sizeof ex_undo_b, target);
             ex_scan();
         } else {
             ex_status_set(r == WC_EPERM ? tr("element_protege") :
@@ -1169,6 +1176,53 @@ static int ex_confirming = 0;
 static int ex_emptying = 0;
 static char ex_confirm_buf[16];
 static int ex_confirm_len = 0;
+
+static void ex_undo(void)
+{
+    if (ex_undo_type == 0) {
+        ex_status_set("Rien a annuler");
+        return;
+    }
+    if (ex_undo_type == 1) {
+        /* rename: reverse */
+        int64_t r = vfs_rename(ex_undo_b, ex_undo_a);
+        if (r == 0) {
+            ex_status_set("Annule");
+            klog("wm: explorer undo rename %s -> %s", ex_undo_b, ex_undo_a);
+        } else {
+            ex_status_set("Annulation impossible");
+            klog("wm: explorer undo rename refused %d", (int)r);
+        }
+    } else if (ex_undo_type == 2) {
+        /* move: move back */
+        int64_t r = vfs_rename(ex_undo_b, ex_undo_a);
+        if (r == 0) {
+            ex_status_set("Annule");
+            klog("wm: explorer undo move %s -> %s", ex_undo_b, ex_undo_a);
+        } else {
+            ex_status_set("Annulation impossible");
+            klog("wm: explorer undo move refused %d", (int)r);
+        }
+    } else if (ex_undo_type == 3) {
+        /* recycle: restore */
+        /* move from recycle (ex_undo_b) back to original (ex_undo_a) */
+        int64_t r = vfs_rename(ex_undo_b, ex_undo_a);
+        if (r == 0) {
+            /* remove sidecar */
+            char side[140];
+            ex_copy(side, (int)sizeof side, ex_undo_b);
+            ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+            vfs_remove(side);
+            ex_status_set("Annule");
+            klog("wm: explorer undo recycle %s -> %s", ex_undo_b, ex_undo_a);
+        } else {
+            ex_status_set("Annulation impossible");
+            klog("wm: explorer undo recycle refused %d", (int)r);
+        }
+    }
+    ex_undo_type = 0;
+    ex_scan();
+}
 
 static void ex_delete_now(void)
 {
@@ -1311,6 +1365,9 @@ static void ex_recycle(const char *src)
     serial_write("trash: moved ");
     serial_write(ex_base(src));
     serial_write("\n");
+    ex_undo_type = 3;
+    ex_copy(ex_undo_a, (int)sizeof ex_undo_a, src);
+    ex_copy(ex_undo_b, (int)sizeof ex_undo_b, dst);
     ex_status_set(tr("place_dans_la_corbeille"));
     ex_sel = -1;
     ex_scan();
@@ -1502,6 +1559,9 @@ static void ex_move_into(const char *src, const char *folder)
         serial_write("explorer: drop move ");
         serial_write(ex_base(src));
         serial_write("\n");
+        ex_undo_type = 2;
+        ex_copy(ex_undo_a, (int)sizeof ex_undo_a, src);
+        ex_copy(ex_undo_b, (int)sizeof ex_undo_b, dst);
         ex_status_set(tr("deplace"));
     }
     ex_scan();
@@ -3073,6 +3133,10 @@ static void ex_empty_prompt(void)
 
 int explorer_key(int ch)
 {
+    if (ch == 26) { /* Ctrl+Z */
+        ex_undo();
+        return 1;
+    }
     if (ex_props) {
         if (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r') {
             ex_props = 0;
