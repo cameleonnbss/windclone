@@ -82,6 +82,7 @@ enum {
     WC_SYS_CLOSE,        /* Alt+F4: close the focused window              */
     WC_SYS_LOCK,         /* Win+L: lock the session                       */
     WC_SYS_HELP,         /* F1: open the help/cheatsheet                  */
+    WC_SYS_REFRESH,      /* F5: refresh the current view                 */
     WC_SYS_COPY,         /* Ctrl+C: copy selection                        */
     WC_SYS_PASTE,        /* Ctrl+V: paste                                 */
     WC_SYS_CUT,          /* Ctrl+X: cut selection                         */

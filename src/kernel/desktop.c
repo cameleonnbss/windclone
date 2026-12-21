@@ -4585,6 +4585,14 @@ void desktop_key(int ev)
         shell_exec_line("help");
         break;
 
+    case WC_SYS_REFRESH:
+        serial_write("wm: refresh\n");
+        if (wins[WIN_EXPLORER].open && !wins[WIN_EXPLORER].min) {
+            explorer_refresh();
+            painted_once = 0;
+        }
+        break;
+
     case WC_SYS_CLOSE:
         serial_write("wm: hotkey alt-f4\n");
         if (run_open) {

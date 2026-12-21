@@ -607,6 +607,7 @@ static void keyboard_decode(uint8_t sc)
     /* F1 opens the help/cheatsheet: the command list comes from the same
      * dispatch the prompt uses, so it cannot drift from what really runs. */
     if (base == 0x3B && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        serial_write("wm: function key F1\n");
         sys_push(WC_SYS_HELP);
         return;
     }
@@ -627,7 +628,20 @@ static void keyboard_decode(uint8_t sc)
     }
     /* F2: rename. */
     if (base == 0x3C && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        serial_write("wm: function key F2\n");
         sys_push(WC_SYS_RENAME);
+        return;
+    }
+    /* F3: focus search. */
+    if (base == 0x3D && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        serial_write("wm: function key F3\n");
+        sys_push(WC_SYS_SEARCH);
+        return;
+    }
+    /* F5: refresh. */
+    if (base == 0x3F && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        serial_write("wm: function key F5\n");
+        sys_push(WC_SYS_REFRESH);
         return;
     }
     /* Delete: move to recycle bin. */
