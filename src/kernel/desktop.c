@@ -131,6 +131,9 @@ static int accent_idx;
 #define WIN_RADIUS    8       /* corner radius of a window and of every panel */
 
 #define TASKBAR_H   48
+int taskbar_at_top = 0;
+int taskbar_seconds = 0;
+int taskbar_small_icons = 0;
 #define TITLE_H     32
 #define BTN_W       46
 #define BTN_H       32
@@ -424,7 +427,8 @@ static void clamp_to_desktop(struct window *w, int W, int H)
     if (w->x < 0) w->x = 0;
     if (w->y < 0) w->y = 0;
     if (w->x + w->w > W) w->x = W - w->w;
-    if (w->y + w->h > H - TASKBAR_H) w->y = H - TASKBAR_H - w->h;
+    if (!taskbar_at_top && w->y + w->h > H - TASKBAR_H) w->y = H - TASKBAR_H - w->h;
+    if (taskbar_at_top && w->y < TASKBAR_H) w->y = TASKBAR_H;
 }
 
 static void set_maximised(struct window *w, int on, int W, int H)
@@ -433,7 +437,7 @@ static void set_maximised(struct window *w, int on, int W, int H)
         return;
     if (on) {
         w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
-        w->x = 0; w->y = 0; w->w = W; w->h = H - TASKBAR_H;
+        w->x = 0; w->y = taskbar_at_top ? TASKBAR_H : 0; w->w = W; w->h = H - TASKBAR_H;
         w->max = 1;
         klog("wm: window maximised");
     } else {
@@ -535,7 +539,7 @@ static int try_snap(int id, int mx, int my, int W, int H)
     if (zone == SNAP_MAX) {
         if (!w->max) {
             w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
-            w->x = 0; w->y = 0; w->w = W; w->h = H - TASKBAR_H;
+            w->x = 0; w->y = taskbar_at_top ? TASKBAR_H : 0; w->w = W; w->h = H - TASKBAR_H;
             w->max = 1; w->snap = SNAP_NONE;
         }
         klog("wm: snapped %d %dx%d at %d,%d", 9, w->w, w->h, w->x, w->y);
@@ -1991,7 +1995,7 @@ static void draw_taskview(int W, int H)
 
 static void draw_taskbar(int W, int H)
 {
-    int y = H - TASKBAR_H;
+    int y = taskbar_at_top ? 0 : H - TASKBAR_H;
     int mx = mouse_x();
     int my = mouse_y();
 

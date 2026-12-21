@@ -166,6 +166,14 @@ static void cp_action(void)
 
 void controlwin_open(void)
 {
+    /* load taskbar settings */
+    char buf[64]; int len = state_load("/taskbar.ini", buf, sizeof buf);
+    if (len > 0) {
+        buf[len] = '\0';
+        taskbar_seconds = (buf[0] == '1');
+        if (len > 2) taskbar_small_icons = (buf[2] == '1');
+        if (len > 4) taskbar_at_top = (buf[4] == '1');
+    }
     active = 1;
     page = 0;
     net_edit_field = -1;
@@ -242,6 +250,12 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
                 settings_set_ss_min(ss_opts[i]);
                 return;
             }
+        }
+        /* taskbar options toggles */
+        if (mx >= cx && mx < cx + 260) {
+            if (my >= ly + 56 && my < ly + 72) { taskbar_seconds = !taskbar_seconds; char b[8]; b[0]=taskbar_seconds?'1':'0'; b[1]=' '; b[2]=taskbar_small_icons?'1':'0'; b[3]=' '; b[4]=taskbar_at_top?'1':'0'; b[5]='\n'; b[6]='\0'; state_save("/taskbar.ini", b, 6); return; }
+            if (my >= ly + 76 && my < ly + 92) { taskbar_small_icons = !taskbar_small_icons; char b[8]; b[0]=taskbar_seconds?'1':'0'; b[1]=' '; b[2]=taskbar_small_icons?'1':'0'; b[3]=' '; b[4]=taskbar_at_top?'1':'0'; b[5]='\n'; b[6]='\0'; state_save("/taskbar.ini", b, 6); return; }
+            if (my >= ly + 96 && my < ly + 112) { taskbar_at_top = !taskbar_at_top; char b[8]; b[0]=taskbar_seconds?'1':'0'; b[1]=' '; b[2]=taskbar_small_icons?'1':'0'; b[3]=' '; b[4]=taskbar_at_top?'1':'0'; b[5]='\n'; b[6]='\0'; state_save("/taskbar.ini", b, 6); return; }
         }
     }
     if (page == 2) {
@@ -440,6 +454,9 @@ void controlwin_draw(int x, int y, int w, int h)
             gfx_round_rect(bx, ly + 28, 50, 22, 4, bg);
             gfx_text_ui(bx + 16, ly + 32, lbl, fg);
         }
+        gfx_text_ui(cx, ly + 56, taskbar_seconds ? "Secondes horloge : oui" : "Secondes horloge : non", gfx_rgb(0x1A,0x1A,0x1A));
+        gfx_text_ui(cx, ly + 76, taskbar_small_icons ? "Icones : petites" : "Icones : grandes", gfx_rgb(0x1A,0x1A,0x1A));
+        gfx_text_ui(cx, ly + 96, taskbar_at_top ? "Position : haut" : "Position : bas", gfx_rgb(0x1A,0x1A,0x1A));
         int wall = desktop_wall_style();
         buf[0] = (char)('0' + (wall < 0 ? 0 : (wall % 10))); buf[1] = '\0';
         put_line(cx, ly + 28, "Fond d ecran", buf, gfx_rgb(0x1A, 0x1A, 0x1A));

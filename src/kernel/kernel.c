@@ -46,6 +46,7 @@
 #include "desktop.h"
 #include "explorer.h"
 #include "settings.h"
+#include "state.h"
 #include "mouse.h"
 #include "shell.h"
 #include "string.h"
@@ -533,7 +534,9 @@ void kmain(void)
         disk_init();
         fat16_init();
         desktop_account_load();
-        settings_load();
+                 settings_load();
+         /* load taskbar settings */
+         { char b[64]; int len = state_load("/taskbar.ini", b, sizeof b); if (len > 0) { b[len]='\0'; taskbar_seconds = (b[0]=='1'); if (len>2) taskbar_small_icons = (b[2]=='1'); if (len>4) taskbar_at_top = (b[4]=='1'); } }
         desktop_taskbar_load();
         if (settings_is_first_boot()) {
             desktop_oobe_activate();

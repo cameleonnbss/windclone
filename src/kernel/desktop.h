@@ -121,6 +121,9 @@ void desktop_key(int ev);
  * consumed here; 0 = no dialog is open and the caller keeps its old route. */
 int  desktop_typing(void);
 int  desktop_secure_open_active(void);
+extern int taskbar_at_top;
+extern int taskbar_seconds;
+extern int taskbar_small_icons;
 int  desktop_shutdown_box_active(void);
 int  desktop_power_confirm_active(void);
 int  desktop_program_winid(const char *prog);
