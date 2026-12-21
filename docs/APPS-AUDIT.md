@@ -53,8 +53,20 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   réelle : Ajouter/Retirer/Vider (boutons ou A/D/C), Boucle ON/OFF (L), Lire la
   playlist (P ou en-tête), clic sur une piste ; l'ancien bouton Enregistrer qui
   écrivait une tonalité de test factice est supprimé (le Magnétophone fait la
-  vraie capture). Testé QEMU : ajout de `Musique/bonjour.wav`, boucle, lecture
-  SB16 (`media: played`), retrait.
+  vraie capture). **Plein écran** : bouton « Plein ecran » ou touche `F`
+  (fenêtre maximisée par le WM, vue de lecture dédiée avec sortie par `F` ou
+  bouton) ; **barre de progression cliquable** au-dessus de la barre d'état :
+  elle affiche la position réelle (`audio_pcm16_pos`) et un clic queue le PCM
+  depuis l'échantillon cliqué (`media: seek 50% 500 ms …`, reprise réelle) ;
+  **volume** : boutons `-`/`+` et curseur cliquable (0–100 %, passe par
+  `audio_set_volume`, `media: volume 59%`) ou touches `+`/`-` ; **playlist
+  réordonnable au clavier** : `V` sélectionne l'entrée suivante, `U`/`J`
+  (ou `[`/`]`) montent/descendent l'entrée sélectionnée (`media: playlist move
+  up … 0`, `move down … 1`). Testé QEMU avec SB16 : lecture `bonjour.wav`,
+  `playback done`, clic barre à 50 % → `seek 50% 500 ms`, volume 59→64, ajout
+  de 2 pistes, sélection et déplacements haut/bas, plein écran par bouton et
+  par `F` avec sortie par `F` et par bouton. Limite : le décodage vidéo reste
+  dans `vidplay` (cette fenêtre ne lit que les WAV PCM).
 - **Photos** (`WIN_PHOTOS`) : visionneuse BMP/PNG/JPEG réelle, navigation
   précédent/suivant dans le dossier, zoom 50–200 %, rotation 90°, diaporama,
   panneau d'informations (chemin, dimensions, format, taille), ouverte depuis

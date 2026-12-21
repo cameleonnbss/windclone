@@ -430,6 +430,21 @@ static void set_maximised(struct window *w, int on, int W, int H)
     }
 }
 
+int desktop_toggle_kind_fullscreen(int kind)
+{
+    int W = gfx_width(), H = gfx_height();
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        struct window *w = &wins[i];
+        if (!w->open || w->kind != kind)
+            continue;
+        int on = !w->max;
+        set_maximised(w, on, W, H);
+        klog(on ? "wm: window fullscreen on" : "wm: window fullscreen off");
+        return on;
+    }
+    return -1;
+}
+
 int desktop_toggle_fullscreen(int pid)
 {
     int W = gfx_width(), H = gfx_height();
@@ -1204,6 +1219,8 @@ int desktop_wants_frame(void)
     if (anim_live())
         return 1;
     if (photowin_wants_frame())
+        return 1;
+    if (mediawin_wants_frame())
         return 1;
     if (clock_wants_frame())
         return 1;
@@ -6863,6 +6880,7 @@ void desktop_frame(void)
      * transition: this frame must already know it is structural. */
     int anim = anim_live();
     int photo_tick = photowin_tick();
+    int media_tick = mediawin_tick();
     int weather_tick = weatherwin_tick();
 
     /* Two kinds of structural frame, kept apart on purpose. An event frame is
@@ -6873,7 +6891,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || dragging || resizing || snap_now
-                  || paint_changed || photo_tick || weather_tick
+                  || paint_changed || photo_tick || media_tick || weather_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (tv_open != prev_tv_open)
