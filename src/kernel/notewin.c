@@ -996,6 +996,8 @@ static void dlg_select_row(int row){
 
 static void do_copy(void){
     if(!has_sel()){
+        wc_clip_len = 0;
+        wc_clip[0] = '\0';
         serial_write("notewin: copied 0\n");
         return;
     }

@@ -479,7 +479,7 @@ static void dlg_accept(void)
 
 static void copy_selection(void)
 {
-    if (!has_sel()) { serial_write("wordpad: copied 0\n"); return; }
+    if (!has_sel()) { wc_clip_len = 0; wc_clip[0] = '\0'; serial_write("wordpad: copied 0\n"); return; }
     int s = sel_lo(), e = sel_hi();
     wc_clip_len = e - s;
     if (wc_clip_len > 2047) wc_clip_len = 2047;

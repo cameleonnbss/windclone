@@ -56,15 +56,14 @@ extern void syscall_stub(void);
 #define USER_PATH_MAX 2048
 
 /* Shared clipboard (kernel-owned, survives process exit). */
-static char clip_buf[4096];
-static int  clip_len = 0;
 
 /* Kernel-side accessors so the console prompt (shell.c) can read the
  * clipboard without going through the user ABI. */
 int clipboard_get_kernel(char *dst, int cap)
 {
-    int n = clip_len < cap ? clip_len : cap;
-    for (int i = 0; i < n; i++) dst[i] = clip_buf[i];
+    int n = wc_clip_len < cap ? wc_clip_len : cap;
+    if (n > 2047) n = 2047;
+    for (int i = 0; i < n; i++) dst[i] = wc_clip[i];
     return n;
 }
 
@@ -828,21 +827,24 @@ void syscall_handler(struct syscall_frame *f)
         break;
 
     case SYS_CLIPBOARD_SET: {
-        uint64_t n = f->rdx > 4096 ? 4096 : f->rdx;
-        if (n == 0 || !copy_from_user_buf(clip_buf, f->rsi, n)) { f->rax = 0; break; }
-        clip_len = (int)n;
+        uint64_t n = f->rdx > 2047 ? 2047 : f->rdx;
+        if (n == 0) { wc_clip_len = 0; wc_clip[0] = '\0'; f->rax = 0; break; }
+        if (!copy_from_user_buf(wc_clip, f->rsi, n)) { f->rax = 0; break; }
+        wc_clip_len = (int)n;
+        wc_clip[wc_clip_len] = '\0';
+        desktop_clipboard_history_push(wc_clip, wc_clip_len);
         serial_write("clipboard: set ");
-        serial_write_dec((uint64_t)clip_len);
+        serial_write_dec((uint64_t)wc_clip_len);
         serial_write(" bytes\n");
-        f->rax = (uint64_t)clip_len;
+        f->rax = (uint64_t)wc_clip_len;
         break;
     }
 
     case SYS_CLIPBOARD_GET: {
-        uint64_t cap = f->rdx > 4096 ? 4096 : f->rdx;
+        uint64_t cap = f->rdx > 2047 ? 2047 : f->rdx;
         if (cap == 0 || !user_ptr_ok(f->rsi, cap, 1)) { f->rax = 0; break; }
-        int tocopy = clip_len < (int)cap ? clip_len : (int)cap;
-        if (!copy_to_user_buf(f->rsi, clip_buf, (uint64_t)tocopy)) { f->rax = 0; break; }
+        int tocopy = wc_clip_len < (int)cap ? wc_clip_len : (int)cap;
+        if (!copy_to_user_buf(f->rsi, wc_clip, (uint64_t)tocopy)) { f->rax = 0; break; }
         serial_write("clipboard: pasted ");
         serial_write_dec((uint64_t)tocopy);
         serial_write(" bytes\n");
