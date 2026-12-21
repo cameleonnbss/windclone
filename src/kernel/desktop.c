@@ -3124,6 +3124,11 @@ static void notif_push(const char *t, const char *x, int icon)
     notif_last_push = timer_ticks();
     painted_once = 0;
     klog("wm: notification pushed %s", t ? t : "");
+    if (notif_count > 1) {
+        serial_write("wm: notifications stacked ");
+        serial_write_dec((uint64_t)notif_count);
+        serial_write("\n");
+    }
 
     /* toast */
     toast_open = 1;
@@ -5219,6 +5224,13 @@ static void handle_press(int mx, int my, int W, int H)
         /* The tray has two targets: the icons open quick settings, the clock
          * opens the notification and calendar flyout. Both are checked before
          * the start button, which does not reach this far right. */
+        /* Tray icon clicks: log marker. */
+        if (mx >= W - 198 && mx < W - 182) {
+            serial_write("wm: tray net\n");
+        }
+        if (mx >= W - 172 && mx < W - 156) {
+            serial_write("wm: tray volume\n");
+        }
         /* Bell icon (W-122) opens notifications */
         if (mx >= W - 130 && mx < W - 108) {
             if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
