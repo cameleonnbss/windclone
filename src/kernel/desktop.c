@@ -1398,6 +1398,8 @@ int desktop_wants_frame(void)
         return 1;
     if (taskmgr_wants_frame())
         return 1;
+    if (dragging || resizing || drag_armed)
+        return 1;
     if (recorder_wants_frame())
         return 1;
     if (eventlog_wants_frame())
