@@ -171,7 +171,7 @@ enum { CUR_ARROW, CUR_NS, CUR_EW, CUR_NWSE, CUR_NESW };
 /* Where a dragged window snapped to, and what it restores from. 0 is floating;
  * 1/2 are the left/right halves, 3..6 the four corners (top-left, top-right,
  * bottom-left, bottom-right). The pre-snap rect lives in rx/ry/rw/rh. */
-enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR };
+enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNAP_MAX };
 
 /* Three windows are fixed (status, trash, terminal) and live at indices 0..2,
  * their kind equalling their index. Beyond them is a pool of program windows —
@@ -478,9 +478,12 @@ static int zone_at(int mx, int my, int W, int H)
     int work = H - TASKBAR_H;
     int left  = mx <= SNAP_MARGIN;
     int right = mx >= W - SNAP_MARGIN;
-    if (!left && !right)
-        return 0;
     int top = my <= SNAP_MARGIN;
+    if (!left && !right) {
+        /* top edge alone -> maximize */
+        if (top) return SNAP_MAX;
+        return 0;
+    }
     int bot = my >= work - SNAP_MARGIN;
 
     if (top) return left ? SNAP_TL : SNAP_TR;
@@ -499,6 +502,10 @@ static void snap_rect(int zone, int W, int H, int *x, int *y, int *w, int *h)
     int top  = (zone == SNAP_TL || zone == SNAP_TR);
     int bot  = (zone == SNAP_BL || zone == SNAP_BR);
 
+    if (zone == SNAP_MAX) {
+        *x = 0; *y = 0; *w = W; *h = work;
+        return;
+    }
     *x = left ? 0 : W / 2;
     *w = W / 2;
     if (top)      { *y = 0;      *h = work / 2; }
@@ -516,10 +523,20 @@ static int try_snap(int id, int mx, int my, int W, int H)
 {
     struct window *w = &wins[id];
     int zone = zone_at(mx, my, W, H);
-    if (w->max || zone == 0) {
-        w->snap = SNAP_NONE;          /* dropped in open space: it floats */
+    if (zone == 0) {
+        w->snap = SNAP_NONE;
         return 0;
     }
+    if (zone == SNAP_MAX) {
+        if (!w->max) {
+            w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+            w->x = 0; w->y = 0; w->w = W; w->h = H - TASKBAR_H;
+            w->max = 1; w->snap = SNAP_NONE;
+        }
+        klog("wm: snapped %d %dx%d at %d,%d", 9, w->w, w->h, w->x, w->y);
+        return 1;
+    }
+    if (w->max) return 0;
 
     snap_rect(zone, W, H, &w->x, &w->y, &w->w, &w->h);
     w->snap = zone;
