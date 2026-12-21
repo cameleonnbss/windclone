@@ -4331,6 +4331,7 @@ int desktop_key_char(int ch)
         sw_open = 0;
         painted_once = 0;
         serial_write("wm: switcher cancelled\n");
+        serial_write("wm: alt tab cancel\n");
         return 1;
     }
 
@@ -4815,6 +4816,7 @@ void desktop_key(int ev)
             }
             sw_open = 1;
             sw_sel = 1;          /* the one behind the front, as Windows does */
+            serial_write("wm: alt tab open\n");
             klog("wm: alttab");
             klog("wm: alttab preview %s", wins[sw_ids[sw_sel]].title);
         } else {
@@ -4824,6 +4826,9 @@ void desktop_key(int ev)
         serial_write("wm: switcher '");
         serial_write(wins[sw_ids[sw_sel]].title);
         serial_write("'\n");
+        serial_write("wm: alt tab select ");
+        serial_write(wins[sw_ids[sw_sel]].title);
+        serial_write("\n");
         break;
 
     case WC_SYS_ALT_TAB_BACK:
@@ -4840,6 +4845,7 @@ void desktop_key(int ev)
             }
             sw_open = 1;
             sw_sel = sw_n - 1;
+            serial_write("wm: alt tab open\n");
             klog("wm: alttab");
             klog("wm: alttab preview %s", wins[sw_ids[sw_sel]].title);
         } else {
@@ -4849,6 +4855,9 @@ void desktop_key(int ev)
         serial_write("wm: switcher '");
         serial_write(wins[sw_ids[sw_sel]].title);
         serial_write("'\n");
+        serial_write("wm: alt tab select ");
+        serial_write(wins[sw_ids[sw_sel]].title);
+        serial_write("\n");
         break;
 
     case WC_SYS_ALT_UP:
