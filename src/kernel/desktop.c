@@ -6919,8 +6919,13 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_NEWFOLDER:
-        serial_write("wm: shortcut Ctrl+N new folder\n");
+        serial_write("wm: shortcut Ctrl+Shift+N new folder\n");
         if (focused() == WIN_EXPLORER) explorer_new_folder();
+        break;
+
+    case WC_SYS_SAVE_DIRECT:
+        serial_write("wm: shortcut Ctrl+Shift+S save\n");
+        if (focused() == WIN_NOTE) { notewin_save_direct(); painted_once = 0; }
         break;
 
     case WC_SYS_FULLSCREEN: {
@@ -9340,6 +9345,16 @@ void desktop_open_note(const char *path)
     serial_write("wm: note opened via shell\n");
 }
 
+/* Used by the Settings > Applications page to launch an installed program. */
+void desktop_launch_app(const char *name)
+{
+    if (name == NULL || name[0] == '\0') return;
+    serial_write("wm: settings app launch ");
+    serial_write(name);
+    serial_write("\n");
+    launch_program(name);
+}
+
 /* File associations used by desktop double-click (and Enter on a selected
  * file): text opens the Notepad, images open the Photos viewer, and a .bat
  * runs in the shell. Explorer keeps its own open-with table. */
@@ -10197,8 +10212,16 @@ void desktop_frame(void)
     prev_left = left;
     if (wheel != 0) {
         int consumed = 0;
+        struct window *wn = &wins[WIN_NOTE];
+        if (wn->open && !wn->min && focused() == WIN_NOTE &&
+            mx >= wn->x && mx < wn->x + wn->w &&
+            my >= wn->y && my < wn->y + wn->h && keyboard_ctrl_down()) {
+            notewin_wheel(wheel);
+            painted_once = 0;
+            consumed = 1;
+        }
         struct window *we = &wins[WIN_EXPLORER];
-        if (we->open && !we->min && mx >= we->x && mx < we->x + we->w &&
+        if (!consumed && we->open && !we->min && mx >= we->x && mx < we->x + we->w &&
             my >= we->y && my < we->y + we->h) {
             explorer_wheel(we->x + 1, we->y + TITLE_H, we->w - 2,
                            we->h - TITLE_H - 1, mx, my, wheel);

@@ -119,6 +119,7 @@ static const struct {
     { "about",            WC_ICON_INFO },
     { "display",          WC_ICON_PC },
     { "time_language",    WC_ICON_CLOCK },
+    { "sound",            WC_ICON_TRAY_VOLUME },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
@@ -363,48 +364,154 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(tsx + (setting_size ? 22 : 2), tsy + 2, 20, 20, 10, C_WHITE_S);
 }
 
+#define APPS_MAX 96
+static char app_names[APPS_MAX][32];
+static int app_count = 0;
+static int app_page = 0;
+
+static int app_has(const char *name)
+{
+    for (int i = 0; i < app_count; i++)
+        if (strcmp(app_names[i], name) == 0) return 1;
+    return 0;
+}
+
+static void app_add(const char *name)
+{
+    if (app_count >= APPS_MAX || name[0] == '\0' || app_has(name)) return;
+    int i = 0;
+    while (name[i] && i < 31) { app_names[app_count][i] = name[i]; i++; }
+    app_names[app_count][i] = '\0';
+    app_count++;
+}
+
+static void apps_build(void)
+{
+    app_count = 0;
+    char all[APPS_MAX][32]; int nall = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.namelen <= 4 || de.name[0] != 'b' || de.name[1] != 'i' ||
+            de.name[2] != 'n' || de.name[3] != '/')
+            continue;
+        const char *nm = de.name + 4;
+        int ln = 0, ok = 1;
+        while (nm[ln]) {
+            if (nm[ln] == '/' || ln >= 31) { ok = 0; break; }
+            ln++;
+        }
+        if (!ok || ln == 0 || nall >= APPS_MAX) continue;
+        for (int k = 0; k < ln; k++) all[nall][k] = nm[k];
+        all[nall][ln] = '\0';
+        nall++;
+    }
+    static const char *const first[] = {
+        "note", "calc", "browser", "view", "imgview",
+        "audiotest", "vidplay", "pkg", "procinfo"
+    };
+    for (int i = 0; i < (int)(sizeof first / sizeof first[0]); i++)
+        for (int k = 0; k < nall; k++)
+            if (strcmp(all[k], first[i]) == 0) { app_add(all[k]); break; }
+    for (int k = 0; k < nall; k++) app_add(all[k]);
+}
+
+static enum wc_icon app_icon(const char *name)
+{
+    if (strcmp(name, "note") == 0) return WC_ICON_NOTEPAD;
+    if (strcmp(name, "calc") == 0) return WC_ICON_CALC;
+    if (strcmp(name, "browser") == 0) return WC_ICON_BROWSER;
+    if (strcmp(name, "view") == 0 || strcmp(name, "imgview") == 0) return WC_ICON_PHOTOS;
+    if (strcmp(name, "audiotest") == 0) return WC_ICON_FILE_AUDIO;
+    if (strcmp(name, "vidplay") == 0) return WC_ICON_FILE_VIDEO;
+    if (strcmp(name, "pkg") == 0) return WC_ICON_STORE;
+    if (strcmp(name, "ls") == 0 || strcmp(name, "cat") == 0 ||
+        strcmp(name, "find") == 0 || strcmp(name, "grep") == 0) return WC_ICON_TERMINAL;
+    return WC_ICON_FILE_EXE;
+}
+
 static void page_apps(int x, int y, int w, int h)
 {
     (void)h;
+    apps_build();
+    if (app_page < 0) app_page = 0;
+    int pages = (app_count + 25) / 26;
+    if (pages < 1) pages = 1;
+    if (app_page >= pages) app_page = pages - 1;
     heading(x, y, "Applications", tr("programmes_et_fonctionnalites"));
 
-    struct wc_dirent de;
-    int count = 0;
-    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++)
-        if (de.namelen > 4 && de.name[0] == 'b' && de.name[1] == 'i' &&
-            de.name[2] == 'n' && de.name[3] == '/')
-            count++;
-
-    char line[48];
-    int o = 0;
+    char line[64]; int o = 0;
     const char *p = tr("programmes_installes__");
-    while (*p) line[o++] = *p++;
-    if (count >= 10) line[o++] = (char)('0' + (count / 10) % 10);
-    line[o++] = (char)('0' + count % 10);
+    while (*p && o < 56) line[o++] = *p++;
+    char num[12]; int nn = 0;
+    int v = app_count;
+    if (v == 0) num[nn++] = '0';
+    while (v > 0) { num[nn++] = (char)('0' + v % 10); v /= 10; }
+    while (nn > 0 && o < 62) line[o++] = num[--nn];
     line[o] = '\0';
     gfx_text_ui(x, y + 62, line, C_MUTED_S);
 
-    card(x, y + 92, w, 220);
-    static const struct {
-        const char *name;
-        enum wc_icon icon;
-    } apps[] = {
-        { "Calculatrice", WC_ICON_CALC },
-        { "Bloc-notes",   WC_ICON_NOTEPAD },
-        { "Navigateur",   WC_ICON_BROWSER },
-        { "Photos",       WC_ICON_PHOTOS },
-        { "Terminal",     WC_ICON_TERMINAL },
-        { "Explorateur",  WC_ICON_EXPLORER },
-    };
-    for (int i = 0; i < 6; i++) {
-        int ry = y + 106 + i * 34;
-        gfx_blit_argb(wc_icon_pixels(apps[i].icon, 24), 24, x + 16, ry - 2);
-        gfx_text_ui(x + 50, ry + 3, apps[i].name, C_INK_S);
+    card(x, y + 92, w, 360);
+    int colw = (w - 16) / 2;
+    int start = app_page * 26;
+    for (int pos = 0; pos < 26 && start + pos < app_count; pos++) {
+        int idx = start + pos;
+        int col = pos / 13, row = pos % 13;
+        int rx = x + 12 + col * colw;
+        int ry = y + 100 + row * 26;
+        gfx_blit_argb(wc_icon_pixels(app_icon(app_names[idx]), 20), 20, rx, ry - 1);
+        char disp[26]; int dl = 0;
+        while (app_names[idx][dl] && dl < 23) { disp[dl] = app_names[idx][dl]; dl++; }
+        disp[dl] = '\0';
+        gfx_text_ui(rx + 26, ry + 3, disp, C_INK_S);
     }
+    if (app_count == 0) gfx_text_ui(x + 16, y + 104, "(aucun programme)", C_MUTED_S);
 
-    gfx_text_ui_bold(x, y + 344, tr("applications_par_defaut"), C_INK_S);
-    gfx_text_ui(x, y + 368, "Navigateur : WindClone Browser", C_MUTED_S);
-    gfx_text_ui(x, y + 388, "Messagerie : invite de commandes", C_MUTED_S);
+    static const char *const pl = "Precedent";
+    static const char *const nx = "Suivant";
+    gfx_round_rect(x, y + 464, 96, 28, 4, C_CARD_S);
+    gfx_round_rect(x, y + 464, 96, 28, 4, C_BORDER_S);
+    gfx_text_ui(x + (96 - gfx_text_ui_width(pl)) / 2, y + 472, pl, C_INK_S);
+    gfx_round_rect(x + w - 96, y + 464, 96, 28, 4, C_CARD_S);
+    gfx_round_rect(x + w - 96, y + 464, 96, 28, 4, C_BORDER_S);
+    gfx_text_ui(x + w - 96 + (96 - gfx_text_ui_width(nx)) / 2, y + 472, nx, C_INK_S);
+    char pg[24]; int pn = 0;
+    pg[pn++] = 'P'; pg[pn++] = 'a'; pg[pn++] = 'g'; pg[pn++] = 'e'; pg[pn++] = ' ';
+    pg[pn++] = (char)('1' + app_page); pg[pn++] = '/'; pg[pn++] = (char)('0' + pages); pg[pn] = '\0';
+    gfx_text_ui(x + (w - gfx_text_ui_width(pg)) / 2, y + 472, pg, C_MUTED_S);
+}
+
+static void page_sound(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    heading(x, y, tr("sound"), "Volume de sortie et muet");
+    card(x, y + 64, w, 230);
+    gfx_text_ui_bold(x + 20, y + 86, tr("volume"), C_INK_S);
+    int vx = x + 20, vw = w - 40 - 72;
+    if (vw < 60) vw = 60;
+    gfx_round_rect(vx, y + 124, vw, 8, 4, gfx_rgb(0xDD, 0xDD, 0xDD));
+    if (setting_sound)
+        gfx_round_rect(vx, y + 124, vw * setting_volume / 100, 8, 4, C_ACCENT_S);
+    gfx_round_rect(vx + vw * setting_volume / 100 - 6, y + 118, 12, 20, 6, C_ACCENT_S);
+    char pbuf[8]; int pn = 0; int pv = setting_volume;
+    if (pv >= 100) { pbuf[pn++] = '1'; pbuf[pn++] = '0'; pbuf[pn++] = '0'; }
+    else { if (pv >= 10) pbuf[pn++] = (char)('0' + pv / 10); pbuf[pn++] = (char)('0' + pv % 10); }
+    pbuf[pn++] = ' '; pbuf[pn++] = '%'; pbuf[pn] = '\0';
+    gfx_text_ui(x + w - 20 - gfx_text_ui_width(pbuf), y + 118, pbuf, C_INK_S);
+    gfx_text_ui(x + 20, y + 156, setting_sound ? "Sortie audio active" : "Sortie audio coupee (muet)",
+                setting_sound ? C_INK_S : C_ACCENT_S);
+    gfx_text_ui(x + 20, y + 180, "Le volume agit sur le lecteur audio du systeme.", C_MUTED_S);
+    gfx_fill(x + 20, y + 208, w - 40, 1, C_BORDER_S);
+    gfx_text_ui_bold(x + 20, y + 226, "Muet", C_INK_S);
+    gfx_text_ui(x + 20, y + 248, setting_sound ? "Cliquez pour couper le son" : "Cliquez pour retablir le son",
+                C_MUTED_S);
+    int bx = x + w - 52, by = y + 222;
+    gfx_round_rect(bx, by, 28, 28, 4, setting_sound ? C_CARD_S : C_ACCENT_S);
+    gfx_round_rect(bx, by, 28, 28, 4, setting_sound ? C_BORDER_S : C_ACCENT_S);
+    if (!setting_sound) {
+        gfx_fill(bx + 7, by + 8, 3, 12, C_WHITE_S);
+        gfx_fill(bx + 10, by + 12, 3, 8, C_WHITE_S);
+        gfx_fill(bx + 13, by + 10, 3, 12, C_WHITE_S);
+    }
 }
 
 static void page_accounts(int x, int y, int w, int h, int mx, int my)
@@ -1119,8 +1226,11 @@ void settings_load(void)
     desktop_set_anim(setting_anim);
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
-    desktop_volume_set(setting_volume);
+    desktop_volume_set(setting_sound ? setting_volume : 0);
     audio_set_ui_enabled(setting_sound);
+    serial_write("settings: sound volume=");
+    serial_write_dec((uint64_t)setting_volume);
+    serial_write(setting_sound ? " muted=0\n" : " muted=1\n");
     i18n_set_lang(setting_lang);
     rtc_set_offset(setting_offset);
     net_set_enabled(setting_net_enabled);
@@ -1359,7 +1469,8 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 4) page_apps(cx, y + 24, cw, h);
     else if (page == 5) page_about(cx, y + 24, cw, h);
     else if (page == 6) page_display(cx, y + 24, cw, h, mx, my);
-    else page_time_language(cx, y + 24, cw, h, mx, my);
+    else if (page == 7) page_time_language(cx, y + 24, cw, h, mx, my);
+    else page_sound(cx, y + 24, cw, h, mx, my);
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
@@ -1430,6 +1541,57 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 return 1;
             }
         }
+    }
+
+    if (page == 4) {
+        apps_build();
+        int pages = (app_count + 25) / 26; if (pages < 1) pages = 1;
+        if (app_page < 0) app_page = 0;
+        if (app_page >= pages) app_page = pages - 1;
+        int py = y + 24;
+        if (mx >= cx && mx < cx + 96 && my >= py + 464 && my < py + 492) {
+            if (app_page > 0) app_page--;
+            serial_write("settings: app page "); serial_write_dec((uint64_t)app_page); serial_write("\n");
+            return 1;
+        }
+        if (mx >= cx + cw - 96 && mx < cx + cw && my >= py + 464 && my < py + 492) {
+            if (app_page + 1 < pages) app_page++;
+            serial_write("settings: app page "); serial_write_dec((uint64_t)app_page); serial_write("\n");
+            return 1;
+        }
+        int colw = (cw - 16) / 2;
+        int start = app_page * 26;
+        for (int pos = 0; pos < 26 && start + pos < app_count; pos++) {
+            int col = pos / 13, row = pos % 13;
+            int rx = cx + 12 + col * colw;
+            int ry = py + 100 + row * 26;
+            if (mx >= rx && mx < rx + colw - 4 && my >= ry && my < ry + 26) {
+                const char *nm = app_names[start + pos];
+                serial_write("settings: app launch "); serial_write(nm); serial_write("\n");
+                desktop_launch_app(nm);
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    if (page == 8) {
+        int py = y + 24;
+        int vx = cx + 20, vw = cw - 40 - 72; if (vw < 60) vw = 60;
+        if (mx >= vx && mx < vx + vw && my >= py + 112 && my < py + 146) {
+            int v = (mx - vx) * 100 / vw;
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            settings_set_volume(v);
+            serial_write("settings: sound volume "); serial_write_dec((uint64_t)v); serial_write("\n");
+            return 1;
+        }
+        int bx = cx + cw - 52, by = py + 222;
+        if (mx >= bx - 12 && mx < bx + 40 && my >= by - 12 && my < by + 40) {
+            settings_set_sound(!setting_sound);
+            return 1;
+        }
+        return 1;
     }
 
     if (page == 5) {
@@ -1668,7 +1830,7 @@ void settings_set_volume(int v)
     if (v < 0) v = 0;
     if (v > 100) v = 100;
     setting_volume = v;
-    desktop_volume_set(v);
+    desktop_volume_set(setting_sound ? v : 0);
     settings_save();
 }
 
@@ -1694,7 +1856,16 @@ int settings_volume(void)
     return setting_volume;
 }
 int settings_sound(void) { return setting_sound; }
-void settings_set_sound(int v) { setting_sound = v ? 1 : 0; settings_save(); }
+void settings_set_sound(int v)
+{
+    setting_sound = v ? 1 : 0;
+    audio_set_ui_enabled(setting_sound);
+    if (setting_sound) desktop_volume_set(setting_volume);
+    else audio_set_volume(0);
+    settings_save();
+    if (setting_sound) serial_write("settings: sound unmuted\n");
+    else serial_write("settings: sound muted\n");
+}
 int  settings_ss_min(void) { return setting_ss_min; }
 void settings_set_ss_min(int v) { if (v != 1 && v != 5 && v != 10) v = 5; setting_ss_min = v; settings_save(); }
 int  settings_res(void) { return setting_res; }

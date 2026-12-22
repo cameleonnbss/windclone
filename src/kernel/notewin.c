@@ -51,6 +51,56 @@ static int sel_anchor = -1;
 
 static int page_lines = 18;
 
+/* Typeface and zoom for the document. The chosen typeface is stored in the
+ * session file so it survives a reboot like the tabs do. */
+static int font_sel = 0;   /* 0 Selawik, 1 Grande, 2 Gras */
+static int font_menu = 0;
+static int zoom_pct = 100;
+static const int zoom_levels[6] = { 75, 100, 125, 150, 175, 200 };
+static int zoom_idx = 1;
+static const char *const font_names[3] = { "Selawik", "Grande", "Gras" };
+static const char *const note_labels[8] = {
+    "Nouveau", "Ouvrir", "Enregistrer", "Annuler",
+    "Rétablir", "Rechercher", "Police", "Fermer"
+};
+
+static int n_line_h(void)
+{
+    int base = (font_sel == 1) ? 24 : 14;
+    int h = base * zoom_pct / 100;
+    return h < 8 ? 8 : h;
+}
+
+static int n_text_w(const char *s)
+{
+    if (font_sel == 1) return gfx_text_ui_big_scaled_width(s, zoom_pct);
+    if (font_sel == 2) return gfx_text_ui_bold_scaled_width(s, zoom_pct);
+    return gfx_text_ui_scaled_width(s, zoom_pct);
+}
+
+static int n_char_w(char c)
+{
+    char s[2];
+    s[0] = c;
+    s[1] = '\0';
+    return n_text_w(s);
+}
+
+static void n_draw_text(int x, int y, const char *s, uint32_t rgb)
+{
+    if (font_sel == 1) gfx_text_ui_big_scaled(x, y, s, rgb, zoom_pct);
+    else if (font_sel == 2) gfx_text_ui_bold_scaled(x, y, s, rgb, zoom_pct);
+    else gfx_text_ui_scaled(x, y, s, rgb, zoom_pct);
+}
+
+static int note_police_x(int wx)
+{
+    int bx = wx + 4;
+    for (int i = 0; i < 6; i++)
+        bx += gfx_text_ui_width(note_labels[i]) + 12;
+    return bx;
+}
+
 /* Multi-document tabs: the active document lives in the globals above and is
  * snapshotted into tabs[curtab] whenever the user switches, opens or closes a
  * tab. Four tabs keep the static footprint small (4 x 4 KiB). */
@@ -111,6 +161,7 @@ static void note_state_save(void){
     note_sp = 0;
     ns_num("tabs=", ntab);
     ns_num("cur=", curtab);
+    ns_num("font=", font_sel);
     for (int i = 0; i < ntab; i++) {
         struct ntab *t = &tabs[i];
         char lab[16];
@@ -157,6 +208,7 @@ static int note_state_load(void){
     if (n <= 0) return 0;
     int p = 0, loaded = 0;
     int saved_cur = 0;
+    int loaded_font = 0;
     ntab = 1; curtab = 0;
     for (int i = 0; i < NTABS; i++) { if (tabs[i].buf) kfree(tabs[i].buf); tabs[i].buf = NULL; tabs[i].buf_cap = 0; tabs[i].buf_len = 0; tabs[i].caret = tabs[i].scroll = 0; tabs[i].dirty = tabs[i].has_file = 0; tabs[i].sel_anchor = tabs[i].find_match = -1; tabs[i].filename[0] = '\0'; }
     while (p < n) {
@@ -167,6 +219,7 @@ static int note_state_load(void){
         int v = 0;
         if (ns_read_int(line, "tabs=", &v)) { if (v < 1) v = 1; if (v > NTABS) v = NTABS; ntab = v; }
         else if (ns_read_int(line, "cur=", &v)) { saved_cur = v; }
+        else if (ns_read_int(line, "font=", &v)) { if (v < 0 || v > 2) v = 0; font_sel = v; loaded_font = 1; }
         else if (line[0] >= '0' && line[0] <= '3' && line[1] == 'b' && line[2] == 'u' && line[3] == 'f' && line[4] == '=') {
             int ti = line[0] - '0';
             const char *num = line + 5;
@@ -207,6 +260,11 @@ static int note_state_load(void){
     serial_write(" tabs ");
     serial_write_dec((uint64_t)buf_len);
     serial_write(" bytes\n");
+    if (loaded_font) {
+        serial_write("notewin: font restored ");
+        serial_write_dec((uint64_t)font_sel);
+        serial_write("\n");
+    }
     return 1;
 }
 
@@ -342,7 +400,7 @@ static void do_undo(void){
         caret = o->pos;
     } else {
         /* re-insert deleted text */
-        if (buf_len + o->len < BUF_MAX) {
+        if (buf_len + o->len < DOC_MAX && buf_ensure(buf_len + o->len + 1)) {
             for (int i = buf_len; i >= o->pos; i--) buf[i + o->len] = buf[i];
             for (int i = 0; i < o->len; i++) buf[o->pos + i] = o->text[i];
             buf_len += o->len;
@@ -377,7 +435,7 @@ static void do_redo(void){
     undo_count++;
     /* apply forward */
     if (o->type == OP_INS) {
-        if (buf_len + o->len < BUF_MAX) {
+        if (buf_len + o->len < DOC_MAX && buf_ensure(buf_len + o->len + 1)) {
             for (int i = buf_len; i >= o->pos; i--) buf[i + o->len] = buf[i];
             for (int i = 0; i < o->len; i++) buf[o->pos + i] = o->text[i];
             buf_len += o->len;
@@ -399,7 +457,9 @@ static void do_redo(void){
 }
 
 static void rebuild_vlines(int w){
-    vcols = (w - 8) / 8;
+    int cw = n_text_w("a");
+    if(cw < 1) cw = 1;
+    vcols = (w - 8) / cw;
     if(vcols < 4) vcols = 4;
     if(!wrap) vcols = 100000;
     vcount = 0;
@@ -437,7 +497,7 @@ static void set_filename(const char *p){
 }
 
 static void ensure_visible(int winh){
-    int lines_per_page = (winh - 32)/14;
+    int lines_per_page = (winh - 32)/n_line_h();
     if(lines_per_page<1) lines_per_page=1;
     if(vcount==0) rebuild_vlines(600);
     int cl = 0;
@@ -849,9 +909,30 @@ static void do_save(void){
     note_state_save();
 }
 
+void notewin_save_direct(void){
+    if(!active) return;
+    serial_write("notewin: direct save\n");
+    do_save();
+}
+
+void notewin_wheel(int delta){
+    if(!active || delta == 0) return;
+    int ni = zoom_idx + (delta > 0 ? 1 : -1);
+    if(ni < 0) ni = 0;
+    if(ni > 5) ni = 5;
+    if(ni == zoom_idx) return;
+    zoom_idx = ni;
+    zoom_pct = zoom_levels[zoom_idx];
+    vcount = 0;
+    serial_write("notewin: zoom ");
+    serial_write_dec((uint64_t)zoom_pct);
+    serial_write("%\n");
+}
+
 void notewin_open(const char *path){
     active=1;
     ntab=1; curtab=0;
+    font_sel=0; font_menu=0; zoom_idx=1; zoom_pct=100;
     reset_doc(); has_file=0; filename[0]='\0';
     tab_save();
     if(path){ do_open_path(path); }
@@ -1147,6 +1228,10 @@ static void page_move(int dir){
 void notewin_key(int ch){
     if(!active) return;
     esc_timeout_check();
+    if(font_menu){
+        if(ch==27){ font_menu=0; return; }
+        font_menu=0;
+    }
     caret_show_until = (unsigned)timer_ticks() + 500;
     /* escape sequences: arrows, Home/End, Delete, PageUp/PageDown */
     if(esc_state==1){
@@ -1291,34 +1376,36 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     (void)ww;(void)wh;
     if(!active) return;
     /* menu bar buttons at top: y in [wy, wy+24) */
+    if(font_menu){
+        int px=note_police_x(wx), py=wy+26, mw=170;
+        if(mx>=px && mx<px+mw && my>=py && my<py+80){
+            int idx=(my-(py+4))/24;
+            if(idx>=0 && idx<3){
+                font_sel=idx;
+                font_menu=0;
+                vcount=0;
+                serial_write("notewin: font set ");
+                serial_write_dec((uint64_t)font_sel);
+                serial_write("\n");
+                note_state_save();
+            }
+            return;
+        }
+        font_menu=0;
+    }
     if(my >= wy && my < wy+24){
-        /* button regions */
-        int bx=wx+4;
-        const char* labels[] = {"Nouveau","Ouvrir","Enregistrer","Enreg.sous","Annuler","Retablir","Rechercher","Remplacer","Retour","Fermer"};
-        /* simple: click position maps to button by width */
-        int x=bx;
-        for(int i=0;i<7;i++){
-            int lw = gfx_text_ui_width(labels[i])+12;
-            if(mx>=x && mx<x+lw){ 
+        int x=wx+4;
+        for(int i=0;i<8;i++){
+            int lw = gfx_text_ui_width(note_labels[i])+8;
+            if(mx>=x && mx<x+lw){
                 if(i==0) do_new();
                 else if(i==1){ open_dialog(DLG_OPEN,"/"); }
                 else if(i==2){ if(!has_file){ open_dialog(DLG_SAVEAS,"/tmp"); } else do_save(); }
-                else if(i==3){
-                    char prevfile[128]; int pl=0;
-                    if(has_file){ while(filename[pl] && pl<127){ prevfile[pl]=filename[pl]; pl++; } }
-                    prevfile[pl]='\0';
-                    open_dialog(DLG_SAVEAS,"/tmp");
-                    if(has_file && pl>0){
-                        int k=0; while(prevfile[k] && k<127){ dlg_path[k]=prevfile[k]; k++; }
-                        dlg_path[k]='\0'; dlg_len=k;
-                    }
-                }
-                else if(i==4){ do_undo(); }
-                else if(i==5){ do_redo(); }
-                else if(i==6){ dlg=DLG_FIND; find_focus=0; }
-                else if(i==7){ dlg=DLG_REPLACE; find_focus=0; }
-                else if(i==8){ wrap=!wrap; }
-                else if(i==9){ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
+                else if(i==3){ do_undo(); }
+                else if(i==4){ do_redo(); }
+                else if(i==5){ dlg=DLG_FIND; find_focus=0; }
+                else if(i==6){ font_menu=!font_menu; }
+                else if(i==7){ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
                 return;
             }
             x+=lw+4;
@@ -1366,7 +1453,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     }
     /* text area click -> place caret */
     rebuild_vlines(ww-8);
-    int line_h=14;
+    int line_h=n_line_h();
     int y0 = wy+50;
     int clicked_vline = (my - y0)/line_h + scroll;
     if(clicked_vline<0) clicked_vline=0;
@@ -1376,8 +1463,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     int cx = wx+6;
     while(col < vlen[clicked_vline]){
         char ch = buf[vstart[clicked_vline]+col];
-        char s[2]={ch,0};
-        int cw = gfx_text_ui_width(s);
+        int cw = n_char_w(ch);
         if(mx < cx + cw/2) break;
         cx += cw; col++;
     }
@@ -1394,12 +1480,12 @@ void notewin_draw(int x,int y,int w,int h){
     /* title bar handled by window manager; draw menu bar */
     int by=y+2;
     gfx_fill(x,by,w,22,N_BAR);
-    const char* labels[] = {"Nouveau","Ouvrir","Enregistrer","Rechercher","Remplacer","Retour","Fermer"};
     int bx=x+4;
-    for(int i=0;i<7;i++){
-        int lw=gfx_text_ui_width(labels[i])+8;
-        gfx_fill(bx,by+2,lw,18,N_BTN);
-        gfx_text_ui(bx+4,by+4,labels[i],N_INK);
+    for(int i=0;i<8;i++){
+        int lw=gfx_text_ui_width(note_labels[i])+8;
+        uint32_t bg = (i==6 && font_menu) ? N_SEL : N_BTN;
+        gfx_fill(bx,by+2,lw,18,bg);
+        gfx_text_ui(bx+4,by+4,note_labels[i],N_INK);
         bx+=lw+4;
     }
     /* tab bar */
@@ -1423,7 +1509,7 @@ void notewin_draw(int x,int y,int w,int h){
     int tx=x+4, ty=y+50, tw=w-8, th=h-54;
     gfx_fill(tx,ty,tw,th,N_FIELD);
     gfx_frame(tx,ty,tw,th,N_EDGE);
-    int line_h=14;
+    int line_h=n_line_h();
     int lines_per_page = th/line_h;
     rebuild_vlines(tw-4);
     ensure_visible(th);
@@ -1443,10 +1529,10 @@ void notewin_draw(int x,int y,int w,int h){
             int ismatch = (find_match>=0 && idx>=find_match && idx<find_match+find_len);
             int insel = has_s && idx>=sel_s && idx<sel_e;
             char s[2]={c>=32?c:' ',0};
-            int cw = gfx_text_ui_width(s);
+            int cw = n_char_w(c);
             if(insel){ gfx_fill(xx,yy,cw,line_h,gfx_rgb(0x99,0xC8,0xF0)); }
             else if(ismatch){ gfx_fill(xx,yy,cw,line_h,gfx_rgb(0xFF,0xEB,0x3B)); }
-            if(c>=32) gfx_text_ui(xx,yy,s,N_INK);
+            if(c>=32) n_draw_text(xx,yy,s,N_INK);
             xx+=cw;
         }
         /* caret */
@@ -1457,8 +1543,7 @@ void notewin_draw(int x,int y,int w,int h){
             int cx=tx+2;
             for(int k=0;k<caret-start;k++){
                 char c=buf[start+k];
-                char s[2]={c>=32?c:' ',0};
-                cx += gfx_text_ui_width(s);
+                cx += n_char_w(c);
             }
             gfx_fill(cx,yy,2,line_h,N_INK);
         }
@@ -1532,5 +1617,15 @@ void notewin_draw(int x,int y,int w,int h){
             gfx_text_ui(dx+84,dy+50,repl_text,N_INK);
         }
         gfx_text_ui(dx+8,dy+dh-20,"Entree: OK  Tab: champ  Esc: annuler",N_INK);
+    }
+    if(font_menu){
+        int px=note_police_x(x), py=y+26, mw=170, mh=80;
+        gfx_fill(px,py,mw,mh,N_DIALOG);
+        gfx_frame(px,py,mw,mh,N_EDGE);
+        for(int i=0;i<3;i++){
+            int iy=py+4+i*24;
+            if(i==font_sel) gfx_fill(px+2,iy,mw-4,22,N_SEL);
+            gfx_text_ui(px+12,iy+5,font_names[i],N_INK);
+        }
     }
 }

@@ -601,6 +601,11 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_TASKMGR);
         return;
     }
+    /* Ctrl+Shift+S saves the Bloc-notes document directly. */
+    if (base == 0x1F && ctrl_down && shift_down && !alt_down && !win_down) {
+        sys_push(WC_SYS_SAVE_DIRECT);
+        return;
+    }
     /* Ctrl+Esc opens the start menu. */
     if (base == 0x01 && ctrl_down && !alt_down && !win_down) {
         sys_push(WC_SYS_CTRL_ESC);

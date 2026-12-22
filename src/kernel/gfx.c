@@ -734,6 +734,98 @@ int gfx_text_ui_big_width(const char *s)
     return text_atlas_width(s, uifont20_glyphs, uifont20_glyph_count);
 }
 
+static void text_atlas_scaled(int x, int y, const char *s, uint32_t rgb,
+                              const struct ui_glyph *tab, int count,
+                              const uint8_t *bits0, int pct)
+{
+    if (pct < 25) pct = 25;
+    if (pct > 400) pct = 400;
+    int cx = x;
+    for (; *s != '\0'; ) {
+        char cp;
+        s = decode_utf8(s, &cp);
+        const struct ui_glyph *gl = glyph_in(tab, count, (unsigned char)cp);
+        if (gl == NULL) {
+            int adv = (4 * pct + 50) / 100;
+            cx += adv < 1 ? 1 : adv;
+            continue;
+        }
+        for (int row = 0; row < gl->h; row++) {
+            const uint8_t *bits = bits0 + gl->off + row * gl->w;
+            int y0 = y + (gl->oy + row) * pct / 100;
+            int y1 = y + (gl->oy + row + 1) * pct / 100;
+            if (y1 <= y0) y1 = y0 + 1;
+            for (int col = 0; col < gl->w; col++) {
+                int a = bits[col];
+                if (a <= 0) continue;
+                int x0 = cx + (gl->ox + col) * pct / 100;
+                int x1 = cx + (gl->ox + col + 1) * pct / 100;
+                if (x1 <= x0) x1 = x0 + 1;
+                for (int yy = y0; yy < y1; yy++)
+                    for (int xx = x0; xx < x1; xx++)
+                        gfx_blend_pixel(xx, yy, rgb, a);
+            }
+        }
+        int adv = (gl->adv * pct + 50) / 100;
+        cx += adv < 1 ? 1 : adv;
+    }
+}
+
+static int text_atlas_scaled_width(const char *s,
+                                   const struct ui_glyph *tab, int count, int pct)
+{
+    if (pct < 25) pct = 25;
+    if (pct > 400) pct = 400;
+    int w = 0;
+    for (; *s != '\0'; ) {
+        char cp;
+        s = decode_utf8(s, &cp);
+        const struct ui_glyph *gl = glyph_in(tab, count, (unsigned char)cp);
+        int adv = ((gl != NULL ? gl->adv : 4) * pct + 50) / 100;
+        w += adv < 1 ? 1 : adv;
+    }
+    return w;
+}
+
+void gfx_text_ui_scaled(int x, int y, const char *s, uint32_t rgb, int pct)
+{
+    if (pct == 100) { gfx_text_ui(x, y, s, rgb); return; }
+    text_atlas_scaled(x, y, s, rgb, uifont_glyphs, uifont_glyph_count, uifont_bitmap, pct);
+}
+
+int gfx_text_ui_scaled_width(const char *s, int pct)
+{
+    if (pct == 100) return gfx_text_ui_width(s);
+    return text_atlas_scaled_width(s, uifont_glyphs, uifont_glyph_count, pct);
+}
+
+void gfx_text_ui_big_scaled(int x, int y, const char *s, uint32_t rgb, int pct)
+{
+    if (pct == 100) { gfx_text_ui_big(x, y, s, rgb); return; }
+    text_atlas_scaled(x, y, s, rgb, uifont20_glyphs, uifont20_glyph_count, uifont20_bitmap, pct);
+}
+
+int gfx_text_ui_big_scaled_width(const char *s, int pct)
+{
+    if (pct == 100) return gfx_text_ui_big_width(s);
+    return text_atlas_scaled_width(s, uifont20_glyphs, uifont20_glyph_count, pct);
+}
+
+void gfx_text_ui_bold_scaled(int x, int y, const char *s, uint32_t rgb, int pct)
+{
+    gfx_text_ui_scaled(x, y, s, rgb, pct);
+    int dx = (pct + 50) / 100;
+    if (dx < 1) dx = 1;
+    gfx_text_ui_scaled(x + dx, y, s, rgb, pct);
+}
+
+int gfx_text_ui_bold_scaled_width(const char *s, int pct)
+{
+    int dx = (pct + 50) / 100;
+    if (dx < 1) dx = 1;
+    return gfx_text_ui_scaled_width(s, pct) + dx;
+}
+
 /* --- icons ------------------------------------------------------------- */
 void gfx_blit_argb(const uint32_t *px, int size, int x, int y)
 {

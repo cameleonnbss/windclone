@@ -9,5 +9,7 @@ int  notewin_request_close(void); /* 1 if close deferred (dirty) */
 void notewin_draw(int x, int y, int w, int h);
 void notewin_click(int mx, int my, int wx, int wy, int ww, int wh);
 void notewin_key(int ch);
+void notewin_save_direct(void);
+void notewin_wheel(int delta);
 
 #endif

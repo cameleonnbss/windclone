@@ -786,6 +786,12 @@ class Qmp:
                  events=[{"type": "btn",
                           "data": {"down": bool(down), "button": name}}])
 
+    def key_event(self, qcode, down):
+        self.cmd("input-send-event",
+                 events=[{"type": "key",
+                          "data": {"down": bool(down),
+                                   "key": {"type": "qcode", "data": qcode}}}])
+
     def close(self):
         try:
             self.s.close()
@@ -867,6 +873,10 @@ class Monitor:
         time.sleep(0.25)
         self.cmd("mouse_button 0")
         time.sleep(0.25)
+
+    def wheel(self, dz=1):
+        """Wheel notch through HMP mouse_move's optional third argument."""
+        self.cmd("mouse_move 0 0 %d" % int(dz))
 
     def key(self, name):
         """One keystroke on the emulated 8042.
@@ -11523,7 +11533,7 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
@@ -11536,6 +11546,9 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True):
         args += ["-cdrom", iso]
     if disk:
         args += ["-drive", "file=%s,format=raw" % disk]
+    if audio_wav:
+        args += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
+                 "-device", "sb16,audiodev=snd0"]
     args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
              "-serial", "file:%s" % log,
              "-monitor", "unix:%s,server,nowait" % mon_path,
@@ -11868,6 +11881,260 @@ def run_pinbar_scenario(iso, shot=None):
     print("    ok: pinbar -> note survived reboot, launched, and unpin persisted")
 
 
+def _fresh_disk(name):
+    path = "/tmp/wc-%s-scenario.img" % name
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    with open(path, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    return path
+
+
+def run_newfolder_scenario(iso, shot=None):
+    disk = _fresh_disk("newfolder")
+    log, monp, qmpp = ("/tmp/wc-newfolder.log", "/tmp/wc-newfolder-mon", "/tmp/wc-newfolder-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        mon.click(560, 185)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
+        mon.key("ret")
+        _settings_wait(log, r"wm: explorer address tmp", 20)
+        time.sleep(0.4)
+        mon.qmp.chord("ctrl-shift-n")
+        _settings_wait(log, r"wm: shortcut Ctrl\+Shift\+N new folder", 20)
+        _settings_wait(log, r"wm: explorer dialog new folder", 20)
+        mark = _log_size(log)
+        mon.type_text("MonDossier")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-newfolder-dialog.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer mkdir tmp/MonDossier", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-newfolder.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: newfolder -> Ctrl+Shift+N named MonDossier directly in tmp")
+
+
+def run_dragbetween_scenario(iso, shot=None):
+    disk = _fresh_disk("dragbetween")
+    log, monp, qmpp = ("/tmp/wc-dragbetween.log", "/tmp/wc-dragbetween-mon", "/tmp/wc-dragbetween-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        cmds = [
+            ("md /tmp/dragparent\n", r"shell: md tmp/dragparent"),
+            ("md /tmp/dragparent/cible\n", r"shell: md tmp/dragparent/cible"),
+            ("copy /docs/commandes.txt /tmp/dragparent/source.txt\n", r"shell: copied /docs/commandes\.txt -> /tmp/dragparent/source\.txt \(486 bytes\)"),
+        ]
+        for cmd, pat in cmds:
+            mon.type_text(cmd)
+            _settings_wait(log, pat, 20)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        mon.click(560, 185)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/dragparent")
+        mon.key("ret")
+        _settings_wait(log, r"wm: explorer address tmp/dragparent", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-dragbetween-before.png")
+        mark = _log_size(log)
+        # cible is row 0 (folder sorts first), source.txt is row 1.
+        mon.drag(400, 265, 0, -26)
+        _settings_wait_after(log, mark, r"wm: explorer drop tmp/dragparent/source\.txt -> tmp/dragparent/cible/source\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move source\.txt", 20)
+        time.sleep(0.4)
+        mon.double_click(400, 239)
+        _settings_wait(log, r"wm: explorer enter tmp/dragparent/cible", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-dragbetween.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: dragbetween -> commandes.txt dragged from docs into docs/cible")
+
+
+def run_dirprops_scenario(iso, shot=None):
+    disk = _fresh_disk("dirprops")
+    log, monp, qmpp = ("/tmp/wc-dirprops.log", "/tmp/wc-dirprops-mon", "/tmp/wc-dirprops-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        cmds = [
+            ("md /tmp/arbre\n", r"shell: md tmp/arbre"),
+            ("md /tmp/arbre/sous\n", r"shell: md tmp/arbre/sous"),
+            ("copy /docs/commandes.txt /tmp/arbre/a.txt\n", r"shell: copied /docs/commandes\.txt -> /tmp/arbre/a\.txt \(486 bytes\)"),
+            ("copy /docs/commandes.txt /tmp/arbre/sous/b.txt\n", r"shell: copied /docs/commandes\.txt -> /tmp/arbre/sous/b\.txt \(486 bytes\)"),
+        ]
+        for cmd, pat in cmds:
+            mon.type_text(cmd)
+            _settings_wait(log, pat, 20)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        mon.click(560, 185)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
+        mon.key("ret")
+        _settings_wait(log, r"wm: explorer address tmp", 20)
+        time.sleep(0.4)
+        mon.click(400, 239)
+        _settings_wait(log, r"wm: explorer select arbre", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("alt-ret")
+        _settings_wait_after(log, mark, r"wm: explorer properties arbre", 20)
+        _settings_wait_after(log, mark, r"props: general name=arbre type=Dossier de fichiers size=972 items=3 date=.*tabs general details security", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-dirprops.png")
+        mon.click(444, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-dirprops-details.png")
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: dirprops -> arbre shows size=972 items=3 (nested files summed)")
+
+
+def run_notedit_scenario(iso, shot=None):
+    disk = _fresh_disk("notedit")
+    log1, mon1, qmp1 = ("/tmp/wc-notedit-boot1.log", "/tmp/wc-notedit-boot1-mon", "/tmp/wc-notedit-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        mark = _log_size(log1)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log1, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.4)
+        mon.type_text("bonjour")
+        time.sleep(0.4)
+        mon.key("ctrl-z")
+        _settings_wait(log1, r"notewin: undo", 20)
+        mon.key("ctrl-y")
+        _settings_wait(log1, r"notewin: redo", 20)
+        mark = _log_size(log1)
+        mon.key("ctrl-shift-s")
+        _settings_wait_after(log1, mark, r"wm: shortcut Ctrl\+Shift\+S save", 20)
+        _settings_wait_after(log1, mark, r"notewin: direct save", 20)
+        _settings_wait_after(log1, mark, r"wm: notewin saved /?tmp/sans_titre\.txt", 20)
+        time.sleep(0.3)
+        # Ctrl+wheel over the note: zoom 100% -> 125%.
+        mark = _log_size(log1)
+        mon.move_to(400, 300)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.2)
+        mon.wheel(-1)
+        time.sleep(0.4)
+        mon.qmp.key_event("ctrl", False)
+        _settings_wait_after(log1, mark, r"notewin: zoom 125%", 20)
+        time.sleep(0.3)
+        # Police menu: choose Grande (index 1).
+        mon.click(510, 104)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notedit-menu.png")
+        mon.click(540, 154)
+        _settings_wait(log1, r"notewin: font set 1", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-notedit-font.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-notedit-boot2.log", "/tmp/wc-notedit-boot2-mon", "/tmp/wc-notedit-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        mark = _log_size(log2)
+        mon2.qmp.chord("meta_l-r")
+        _settings_wait_after(log2, mark, r"wm: run dialog opened", 20)
+        mon2.type_text("notepad")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"wm: note opened via shell", 20)
+        _settings_wait_after(log2, mark, r"notewin: font restored 1", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-notedit-reboot.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: notedit -> Ctrl+Shift+S saved, Ctrl+Z/Y, Ctrl+wheel 125%, police persisted")
+
+
+def run_apps_scenario(iso, shot=None):
+    disk = _fresh_disk("apps")
+    log, monp, qmpp = ("/tmp/wc-apps.log", "/tmp/wc-apps-mon", "/tmp/wc-apps-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _ui_open_settings_page(mon, log, 4, "applications")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-apps-page1.png")
+        mark = _log_size(log)
+        mon.click(830, 589)
+        _settings_wait_after(log, mark, r"settings: app page 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-apps-page2.png")
+        mark = _log_size(log)
+        mon.click(380, 589)
+        _settings_wait_after(log, mark, r"settings: app page 0", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(420, 224)
+        _settings_wait_after(log, mark, r"settings: app launch note", 20)
+        _settings_wait_after(log, mark, r"wm: settings app launch note", 20)
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-apps-note.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: apps -> dynamic /bin list, page 2, launching note opened Bloc-notes")
+
+
+def run_sound_scenario(iso, shot=None):
+    disk = _fresh_disk("sound")
+    wav = "/tmp/wc-sound.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log, monp, qmpp = ("/tmp/wc-sound.log", "/tmp/wc-sound-mon", "/tmp/wc-sound-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, audio_wav=wav)
+    try:
+        _settings_wait(log, r"audio: SB16 DSP ready", 30)
+        _ui_open_settings_page(mon, log, 8, "sound")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-sound.png")
+        mark = _log_size(log)
+        mon.click(683, 240)
+        _settings_wait_after(log, mark, r"settings: sound volume 74", 20)
+        _settings_wait_after(log, mark, r"audio: mixer volume 74", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-sound-volume.png")
+        mark = _log_size(log)
+        mon.click(843, 348)
+        _settings_wait_after(log, mark, r"settings: sound muted", 20)
+        _settings_wait_after(log, mark, r"audio: mixer volume 0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-sound-muted.png")
+        mark = _log_size(log)
+        mon.click(843, 348)
+        _settings_wait_after(log, mark, r"settings: sound unmuted", 20)
+        _settings_wait_after(log, mark, r"wm: volume 74", 20)
+        _settings_wait_after(log, mark, r"audio: mixer volume 74", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: sound -> volume 74 applied to audio mixer, mute 0 and unmute restored 74")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -11919,6 +12186,17 @@ def main():
     if sc == "pinbar":
         run_pinbar_scenario(iso, shot)
         return
+
+    for name, fn in [
+            ("newfolder", run_newfolder_scenario),
+            ("dragbetween", run_dragbetween_scenario),
+            ("dirprops", run_dirprops_scenario),
+            ("notedit", run_notedit_scenario),
+            ("apps", run_apps_scenario),
+            ("sound", run_sound_scenario)]:
+        if sc == name:
+            fn(iso, shot)
+            return
 
     for f in (LOG, MON, QMP):
         if os.path.exists(f):

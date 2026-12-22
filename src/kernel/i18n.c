@@ -67,6 +67,7 @@ static const entry_t table[] = {
     { "time_volume", "Heure et volume", "Time and volume" },
     { "system_time", "Heure système", "System time" },
     { "volume", "Volume", "Volume" },
+    { "sound", "Son", "Sound" },
     { "language", "Langue", "Language" },
     { "restart_needed", "Redémarrage nécessaire pour appliquer.", "Restart required to apply." },
     { "about_pc", "À propos de votre PC", "About your PC" },

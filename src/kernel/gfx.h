@@ -107,6 +107,15 @@ int  gfx_text_ui_bold_width(const char *s);
 void gfx_text_ui_big(int x, int y, const char *s, uint32_t rgb);
 int  gfx_text_ui_big_width(const char *s);
 
+/* Scaled variants for the Bloc-notes zoom. `pct` is 100 for the normal size;
+ * the glyph atlas is nearest-neighbour scaled so the text really changes size. */
+void gfx_text_ui_scaled(int x, int y, const char *s, uint32_t rgb, int pct);
+int  gfx_text_ui_scaled_width(const char *s, int pct);
+void gfx_text_ui_big_scaled(int x, int y, const char *s, uint32_t rgb, int pct);
+int  gfx_text_ui_big_scaled_width(const char *s, int pct);
+void gfx_text_ui_bold_scaled(int x, int y, const char *s, uint32_t rgb, int pct);
+int  gfx_text_ui_bold_scaled_width(const char *s, int pct);
+
 /* One ARGB icon (0xAARRGGBB, top row first) blended over the composition.
  * The icons come from tools/mkicons.py at 16, 24, 32, 48 or 64 px. */
 void gfx_blit_argb(const uint32_t *px, int size, int x, int y);

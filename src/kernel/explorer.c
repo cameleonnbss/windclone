@@ -2651,10 +2651,10 @@ static void ex_props_open(int idx)
         if (pn > 0 && prefix[pn-1] != '/') prefix[pn++] = '/';
         prefix[pn] = '\0';
         int plen = pn;
+        char seen[96][128]; int seen_n = 0;
         struct wc_dirent de;
         for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
             const char *nm = de.name;
-            /* check prefix */
             int ok = 1;
             for (int k = 0; k < plen; k++) {
                 if (nm[k] != prefix[k]) { ok = 0; break; }
@@ -2662,12 +2662,44 @@ static void ex_props_open(int idx)
             if (!ok) continue;
             const char *rest = nm + plen;
             if (*rest == '\0') continue;
-            /* immediate child: no slash in rest */
-            int nested = 0;
-            for (const char *r = rest; *r; r++) if (*r == '/') { nested = 1; break; }
-            if (nested) continue;
-            ex_props_items++;
-            ex_props_total += (unsigned)de.size;
+            /* Every entry under the prefix adds its real bytes. Folders and
+             * files at every depth add to the item count; intermediate folders
+             * that are only implied by a nested path are counted once too. */
+            int isdir = (de.flags & WC_ENTRY_DIR) != 0;
+            if (!isdir) ex_props_total += (unsigned)de.size;
+            char cur[128]; int cn = plen;
+            for (int k = 0; k < plen && k < 127; k++) cur[k] = prefix[k];
+            const char *seg = rest;
+            while (*seg) {
+                const char *slash = seg;
+                while (*slash && *slash != '/') slash++;
+                for (const char *q = seg; q < slash && cn < 127; q++) cur[cn++] = *q;
+                cur[cn] = '\0';
+                int is_leaf = (*slash == '\0');
+                if (is_leaf) {
+                    ex_props_items++;
+                    if (isdir && seen_n < 96) {
+                        int k = 0; while (cur[k] && k < 127) { seen[seen_n][k] = cur[k]; k++; }
+                        seen[seen_n][k] = '\0';
+                        seen_n++;
+                    }
+                } else {
+                    int found = 0;
+                    for (int s = 0; s < seen_n; s++)
+                        if (strcmp(seen[s], cur) == 0) { found = 1; break; }
+                    if (!found && seen_n < 96) {
+                        int k = 0; while (cur[k] && k < 127) { seen[seen_n][k] = cur[k]; k++; }
+                        seen[seen_n][k] = '\0';
+                        seen_n++;
+                        ex_props_items++;
+                    }
+                    cn++;
+                    cur[cn++] = '/';
+                    cur[cn] = '\0';
+                }
+                if (is_leaf) break;
+                seg = slash + 1;
+            }
         }
     } else {
         ex_props_total = ex_props_size;
@@ -2725,6 +2757,8 @@ static void ex_props_open(int idx)
         serial_write(" type="); serial_write(typebuf);
         serial_write(" size=");
         serial_write_dec((uint64_t)(ex_props_dir ? ex_props_total : ex_props_size));
+        serial_write(" items=");
+        serial_write_dec((uint64_t)ex_props_items);
         serial_write(" date="); serial_write(ex_props_date);
         serial_write(" tabs general details security\n");
     }
@@ -2818,6 +2852,17 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(px + 20, ry, "Taille", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
         ry += 24;
+        if (ex_props_dir) {
+            char cnt[32]; int n = 0;
+            char t2[16]; int t = 0; int v = ex_props_items;
+            if (v == 0) t2[t++] = '0';
+            while (v > 0) { t2[t++] = (char)('0' + v % 10); v /= 10; }
+            while (t > 0) cnt[n++] = t2[--t];
+            cnt[n] = '\0';
+            gfx_text_ui(px + 20, ry, "Éléments", C_MUTED_CHROME);
+            gfx_text_ui(px + 130, ry, cnt, C_INK_CHROME);
+            ry += 24;
+        }
         gfx_text_ui(px + 20, ry, "Date", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, ex_props_date, C_INK_CHROME);
         ry += 24;

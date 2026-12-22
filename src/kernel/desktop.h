@@ -98,6 +98,7 @@ void desktop_open_pdf(const char *path);
 void desktop_open_wordpad(const char *path);
 void desktop_open_weather(void);
 void desktop_open_note(const char *path);
+void desktop_launch_app(const char *name);
 void desktop_open_file(const char *path);
 void desktop_notify(const char *title, const char *text, int icon);
 void desktop_clipboard_history_push(const char *text, int len);
