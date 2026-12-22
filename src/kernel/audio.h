@@ -48,6 +48,10 @@ int audio_play_pcm16_async(const int16_t *samples, unsigned len, unsigned rate);
 int audio_pcm16_poll(void);
 int audio_pcm16_pos(void);
 
+/* Continuous streaming queue: append more PCM16 samples while the previous
+ * block is still playing. Position is monotonic in decoded output samples. */
+int audio_play_pcm16_append(const int16_t *samples, unsigned len, unsigned rate);
+
 /* Queue 8-bit unsigned mono PCM at `rate` for asynchronous playback through
  * audio_pump(). Stops any previous track first. Returns 0 or -1. */
 int audio_queue_pcm(const uint8_t *src, uint32_t len, uint32_t rate);

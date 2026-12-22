@@ -49,6 +49,10 @@ static int      pcm_active;
 static uint32_t pcm_rate;
 static uint32_t pcm_total;
 static uint32_t pcm_pos;          /* bytes handed to the DSP so far */
+static int      pcm_stream_mode;  /* continuous append queue active */
+static int      pcm_waiting;      /* stream queue underrun, waiting for append */
+static uint32_t pcm_base_abs;     /* absolute output index of pcm[0] */
+static uint32_t pcm_start_abs;    /* absolute output index at pcm_start_tick */
 static uint64_t pcm_start_tick;   /* timer tick when playback began */
 static uint64_t pcm_chunk_end;    /* tick at which the current block ends */
 static int      volume_pct = 54;
@@ -270,6 +274,10 @@ static int begin_track(uint32_t total, uint32_t rate)
     if (program_rate(rate) != 0)
         return -1;
     pcm_active = 1;
+    pcm_stream_mode = 0;
+    pcm_waiting = 0;
+    pcm_base_abs = 0;
+    pcm_start_abs = 0;
     pcm_rate = rate;
     pcm_total = total;
     pcm_pos = 0;
@@ -474,6 +482,15 @@ void audio_pump(void)
         }
         return;
     }
+    if (pcm_stream_mode) {
+        if (!pcm_waiting) {
+            pcm_waiting = 1;
+            halt_engine();
+            pcm_start_abs = pcm_base_abs + pcm_pos;
+            pcm_start_tick = timer_ticks();
+        }
+        return;
+    }
     uint32_t total = pcm_total, rate = pcm_rate;
     halt_engine();
     serial_write("audio: pcm done ");
@@ -486,6 +503,13 @@ void audio_pump(void)
 
 int audio_stop(void)
 {
+    if (pcm_stream_mode) {
+        halt_engine();
+        pcm_stream_mode = 0;
+        pcm_waiting = 0;
+        pcm_active = 0;
+        return 0;
+    }
     if (!pcm_active)
         return 0;
     uint32_t pos = pcm_pos, total = pcm_total;
@@ -730,6 +754,81 @@ int audio_pcm16_poll(void)
     return pcm_active ? 1 : 0;
 }
 
+/* Append samples to the continuous stream queue. The first call starts the
+ * card; later calls compact already-handed bytes and append, without a gap. */
+int audio_play_pcm16_append(const int16_t *samples, unsigned len, unsigned rate)
+{
+    if (!present || samples == 0 || len == 0)
+        return -1;
+    if (rate < AUDIO_RATE_MIN) rate = AUDIO_RATE_MIN;
+    if (rate > 44100) rate = 44100;
+    uint32_t step = 1;
+    while (rate / step > AUDIO_RATE_MAX && step < 8)
+        step++;
+    rate /= step;
+    if (rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX)
+        return -1;
+    uint32_t outlen = (len + step - 1) / step;
+    if (outlen > AUDIO_PCM_MAX)
+        outlen = AUDIO_PCM_MAX;
+
+    if (!pcm_stream_mode) {
+        uint32_t at = 0;
+        for (uint32_t i = 0; i < len && at < outlen; i += step) {
+            int s = ((int)samples[i] >> 8) + 128;
+            if (s < 0) s = 0;
+            if (s > 255) s = 255;
+            pcm[at++] = (uint8_t)s;
+        }
+        if (at == 0 || begin_track(at, rate) != 0)
+            return -1;
+        pcm_stream_mode = 1;
+        pcm_waiting = 0;
+        pcm_base_abs = 0;
+        pcm_start_abs = 0;
+        pcm_start_tick = timer_ticks();
+        serial_write("audio: pcm stream start ");
+        serial_write_dec(at);
+        serial_write(" samples at ");
+        serial_write_dec(rate);
+        serial_write(" Hz\n");
+        klog("audio: pcm stream start %u samples @ %u Hz", at, rate);
+        return 0;
+    }
+
+    uint32_t played_now = (uint32_t)audio_pcm16_pos();
+    if (pcm_pos > 0) {
+        uint32_t remain = pcm_total - pcm_pos;
+        for (uint32_t ci = 0; ci < remain; ci++)
+            pcm[ci] = pcm[pcm_pos + ci];
+        pcm_base_abs += pcm_pos;
+        pcm_total = remain;
+        pcm_pos = 0;
+        pcm_start_abs = played_now;
+        pcm_start_tick = timer_ticks();
+    }
+    uint32_t room = AUDIO_PCM_MAX - pcm_total;
+    if (outlen > room) outlen = room;
+    uint32_t at = pcm_total;
+    for (uint32_t i = 0; i < len && outlen > 0; i += step) {
+        int s = ((int)samples[i] >> 8) + 128;
+        if (s < 0) s = 0;
+        if (s > 255) s = 255;
+        pcm[at++] = (uint8_t)s;
+        outlen--;
+    }
+    pcm_total = at;
+    if (pcm_waiting) {
+        pcm_waiting = 0;
+        pcm_active = 1;
+        program_rate(pcm_rate);
+        pcm_start_abs = pcm_base_abs + pcm_pos;
+        pcm_start_tick = timer_ticks();
+        pcm_chunk_end = 0;
+    }
+    return 0;
+}
+
 int audio_record_pcm(uint8_t *out, unsigned max, unsigned rate, unsigned ms)
 {
     if (!present || out == 0 || max == 0)
@@ -781,6 +880,16 @@ int audio_record_pcm(uint8_t *out, unsigned max, unsigned rate, unsigned ms)
 
 int audio_pcm16_pos(void)
 {
+    if (pcm_stream_mode) {
+        if (!pcm_active || pcm_waiting)
+            return (int)(pcm_base_abs + pcm_pos);
+        uint64_t elapsed = timer_ticks() - pcm_start_tick;
+        uint64_t played = (uint64_t)pcm_start_abs +
+                          (elapsed * (uint64_t)pcm_rate) / 100ULL;
+        uint64_t handed = (uint64_t)pcm_base_abs + pcm_pos;
+        if (played > handed) played = handed;
+        return (int)played;
+    }
     if (!pcm_active)
         return (int)pcm_total; /* finished: report full length */
     /* Time-based position: smooth master clock, no chunk jumps. */

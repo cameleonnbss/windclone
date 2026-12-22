@@ -155,6 +155,7 @@ static char form_action[BR_URL_MAX];
 static char meta_desc[300];
 static char og_title[BR_TITLE_MAX];
 static char htmlbuf[4096];
+static int github_clean_mode;
 static unsigned char img_file[BR_IMG_FILE_MAX];
 static unsigned char img_rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
 static int img_w, img_h, img_loaded, img_mode;
@@ -904,8 +905,10 @@ static void line_reset(void)
 
 static void line_push(void)
 {
-    if (nlines >= BR_LINE_MAX)
+    if (nlines >= BR_LINE_MAX) {
+        line_reset();                  /* do not keep overflowing the line buffer */
         return;
+    }
     struct br_line *l = &lines[nlines++];
     l->len = cur_len;
     l->align = cur_align;
@@ -1020,18 +1023,23 @@ static void add_text(const char *s)
 static int parse_tag(const char *s, char *name, int ncap, char *body, int bcap,
                      int *closing, const char **after)
 {
-    int i = 0, n = 0, b = 0;
+    int i = 0, n = 0, b = 0, quote = 0;
     *closing = 0;
     while (s[i] != '\0' && s[i] != '>') {
-        if (s[i] == '/' && i == 1) *closing = 1;
+        if (quote) {
+            if (s[i] == quote) quote = 0;
+        } else if (s[i] == '"' || s[i] == '\'') {
+            quote = s[i];
+        }
         i++;
     }
     if (s[i] != '>')
         return 0;
     *after = s + i + 1;
+    if (s[1] == '/') *closing = 1;
 
     int p = 1;
-    while (s[p] == '/' || s[p] == '!') p++;
+    while (s[p] == '/' || s[p] == '!' || s[p] == '?') p++;
     while (s[p] != '\0' && !is_space(s[p]) && s[p] != '>') {
         if (n < ncap - 1)
             name[n++] = s[p];
@@ -1050,6 +1058,80 @@ static int parse_tag(const char *s, char *name, int ncap, char *body, int bcap,
 static int tag_is(const char *name, const char *want)
 {
     return seq_ci(name, want);
+}
+
+/* Blocks whose contents are never visible page text. */
+static int tag_is_hidden_block(const char *name)
+{
+    return tag_is(name, "script") || tag_is(name, "style") ||
+           tag_is(name, "template") || tag_is(name, "noscript") ||
+           tag_is(name, "svg");
+}
+
+/* Find the closing tag for a hidden element. Raw-text elements (script,
+ * style) end at the first matching close; container elements may nest. */
+static const char *find_hidden_close(const char *p, const char *end,
+                                     const char *name)
+{
+    int nl = slen(name);
+    int nested = !tag_is(name, "script") && !tag_is(name, "style");
+    int depth = 1;
+    while (p < end) {
+        if (*p == '<' && p + 1 < end && p[1] == '!' && p + 2 < end &&
+            p[2] == '-' && p + 3 < end && p[3] == '-') {
+            const char *e = p + 4;
+            while (e + 2 < end && !(e[0] == '-' && e[1] == '-' && e[2] == '>'))
+                e++;
+            p = (e + 2 < end) ? e + 3 : end;
+            continue;
+        }
+        if (*p == '<') {
+            const char *q = p + 1;
+            int closing = 0;
+            if (q < end && *q == '/') { closing = 1; q++; }
+            if (q < end && *q != '!' && *q != '?') {
+                int k = 0;
+                while (k < nl && q + k < end &&
+                       (((unsigned char)q[k]) | 32) ==
+                       (((unsigned char)name[k]) | 32))
+                    k++;
+                if (k == nl && (q + k >= end || q[k] == '>' ||
+                                is_space(q[k]) || q[k] == '/')) {
+                    const char *e = q + k;
+                    int quote = 0;
+                    while (e < end && *e != '>') {
+                        if (quote) { if (*e == quote) quote = 0; }
+                        else if (*e == '"' || *e == '\'') quote = *e;
+                        e++;
+                    }
+                    if (e >= end) return end;
+                    const char *after = e + 1;
+                    if (closing) {
+                        depth--;
+                        if (depth == 0) return p;
+                    } else if (nested && !(e > p + 1 && e[-1] == '/')) {
+                        depth++;
+                    }
+                    p = after;
+                    continue;
+                }
+            }
+        }
+        p++;
+    }
+    return end;
+}
+
+static const char *skip_hidden_element(const char *p, const char *end,
+                                       const char *name)
+{
+    if (p > (const char *)2 && p[-2] == '/')
+        return p;   /* self-closing hidden tag */
+    const char *close = find_hidden_close(p, end, name);
+    if (close >= end)
+        return end;
+    while (close < end && *close != '>') close++;
+    return close < end ? close + 1 : end;
 }
 
 /* Absolute origin (scheme://host[:port]) of the current page, without its
@@ -1781,6 +1863,8 @@ static void head_extract(const char *s, const char *end,
             in_title = 1;
         } else if (tag_is(name, "title") && closing) {
             in_title = 0;
+        } else if (!closing && tag_is_hidden_block(name)) {
+            after = skip_hidden_element(after, end, name);
         } else if (tag_is(name, "meta") && !closing) {
             char prop[32] = "", content[300] = "";
             attr(body, "property", prop, sizeof prop);
@@ -1793,13 +1877,6 @@ static void head_extract(const char *s, const char *end,
                 else if (seq_ci(prop, "og:title") && out_title[0] == '\0')
                     scopy(out_title, tmax, content);
             }
-        } else if (tag_is(name, "script") && !closing) {
-            const char *e = after;
-            while (e < end && *e && !(e[0] == '<' && e[1] == '/' &&
-                                      (e[2] | 32) == 's' && (e[3] | 32) == 'c'))
-                e++;
-            while (e < end && *e && *e != '>') e++;
-            after = (e < end && *e) ? e + 1 : end;
         }
         p = after;
     }
@@ -1857,23 +1934,37 @@ static void reader_render(const char *s, unsigned slen_in,
     unsigned end = off + (unsigned)BR_READER_CHUNK;
     if (end > slen_in) end = slen_in;
     if (off > slen_in) off = slen_in;
-    const char *p = s + off;
+    const char *p = s;
+    const char *start = s + off;
     const char *stop = s + end;
+    const char *page_end = s + slen_in;
     while (p < stop && *p) {
         if (*p == '<') {
+            if (p + 3 < page_end && p[1] == '!' && p[2] == '-' && p[3] == '-') {
+                const char *e = p + 4;
+                while (e + 2 < page_end &&
+                       !(e[0] == '-' && e[1] == '-' && e[2] == '>'))
+                    e++;
+                p = (e + 2 < page_end) ? e + 3 : page_end;
+                continue;
+            }
             char name[20], body[120];
             int closing = 0;
             const char *after = p;
             if (!parse_tag(p, name, sizeof name, body, sizeof body, &closing, &after)) {
+                if (p >= start && p < stop) add_text("<");
                 p++; continue;
             }
-            if (!closing && (tag_is(name, "script") || tag_is(name, "style"))) {
-                const char *e = after;
-                while (e < stop && *e && !(e[0] == '<' && e[1] == '/')) e++;
-                while (e < stop && *e && *e != '>') e++;
-                p = (e < stop && *e) ? e + 1 : after;
+            if (!closing && tag_is_hidden_block(name)) {
+                /* Skip the whole hidden block across chunk boundaries. */
+                p = skip_hidden_element(after, page_end, name);
                 continue;
             }
+            if (closing && tag_is_hidden_block(name)) {
+                p = after;
+                continue;
+            }
+            if (p < start) { p = after; continue; }
             if (tag_is(name, "br")) { flush(); p = after; continue; }
             if (tag_is(name, "li")) { flush(); add_text("- "); p = after; continue; }
             if (tag_is(name, "td") || tag_is(name, "th")) { if (!closing) add_text(" | "); p = after; continue; }
@@ -1889,11 +1980,14 @@ static void reader_render(const char *s, unsigned slen_in,
         unsigned char c = (unsigned char)*p;
         if (c == '&') c = ent(p, &used);
         else if (c >= 0x80) c = (unsigned char)utf8_char(p, &used);
-        if (c == '\r') { p += used; continue; }
-        if (c == '\n' || c == '\t') c = ' ';
-        if (p + used > stop) break;
-        char one[2]; one[0] = (char)c; one[1] = '\0';
-        add_text(one);
+        if (p >= start && p < stop) {
+            if (p + used > stop) break;
+            if (c != '\r') {
+                if (c == '\n' || c == '\t') c = ' ';
+                char one[2]; one[0] = (char)c; one[1] = '\0';
+                add_text(one);
+            }
+        }
         p += used;
     }
     flush();
@@ -1955,7 +2049,8 @@ static void render_html(const char *s)
     og_title[0] = '\0';
     img_count = 0;
     unsigned slen_in = (unsigned)slen(s);
-    if (slen_in > 16000) {
+    const char *rend_end = s + slen_in;
+    if (slen_in > 16000 && !github_clean_mode) {
         char ht[BR_TITLE_MAX] = "", hd[300] = "";
         const char *hend = s + (slen_in > 36000 ? 36000 : slen_in);
         head_extract(s, hend, ht, sizeof ht, hd, sizeof hd);
@@ -2032,26 +2127,20 @@ static void render_html(const char *s)
         }
         tags++;
         if (tag_is(name, "style")) {
-            const char *e = after;
-            while (*e != '\0' && !(e[0] == '<' && e[1] == '/' &&
-                                   (e[2] | 32) == 's' && (e[3] | 32) == 't'))
-                e++;
-            if (*e != '\0') {
-                css_parse(after, (int)(e - after));
-                while (*e != '\0' && *e != '>') e++;
-                p = (*e != '\0') ? e + 1 : e;
+            if (!closing) {
+                const char *e = find_hidden_close(after, rend_end, name);
+                if (e > after) css_parse(after, (int)(e - after));
+                p = skip_hidden_element(after, rend_end, name);
             } else {
                 p = after;
             }
             continue;
         }
-        if (tag_is(name, "script")) {
-            const char *e = after;
-            while (*e != '\0' && !(e[0] == '<' && e[1] == '/' &&
-                                   (e[2] | 32) == 's' && (e[3] | 32) == 'c'))
-                e++;
-            while (*e != '\0' && *e != '>') e++;
-            p = (*e != '\0') ? e + 1 : e;
+        if (tag_is_hidden_block(name)) {
+            if (!closing)
+                p = skip_hidden_element(after, rend_end, name);
+            else
+                p = after;
             continue;
         }
 
@@ -3871,8 +3960,233 @@ static void check_session(const char *url)
     }
 }
 
+/* Plain substring search inside a bounded HTML buffer. */
+static int html_find(const char *s, unsigned n, const char *pat, unsigned from)
+{
+    unsigned pl = (unsigned)slen(pat);
+    if (pl == 0 || from >= n || n - from < pl) return -1;
+    for (unsigned i = from; i + pl <= n; i++)
+        if (seq_n(s + i, pat, (int)pl)) return (int)i;
+    return -1;
+}
+
+static int html_has(const char *s, const char *pat)
+{
+    return html_find(s, (unsigned)slen(s), pat, 0) >= 0;
+}
+
+/* Copy one start tag (quote aware) into a NUL-terminated buffer and return
+ * the offset just past its '>'. */
+static unsigned tag_copy(const char *s, unsigned n, unsigned from,
+                         char *out, unsigned cap)
+{
+    unsigned i = from, o = 0;
+    int quote = 0;
+    while (i < n) {
+        char c = s[i++];
+        if (o + 1 < cap) out[o++] = c;
+        if (quote) { if (c == quote) quote = 0; }
+        else if (c == '"' || c == '\'') quote = c;
+        else if (c == '>') break;
+    }
+    out[o] = '\0';
+    return i;
+}
+
+/* GitHub serves its repository page as a large HTML document whose visible
+ * file table sits after embedded JSON and scripts. Build a small, clean page
+ * with the repository title and the directory/file list so the normal
+ * renderer shows it immediately. */
+static int github_repo_rewrite(char *s, unsigned n, unsigned *newlen)
+{
+    unsigned pos = 0;
+    int found = 0;
+    char ht[BR_TITLE_MAX] = "", hd[300] = "";
+    head_extract(s, s + (n > 36000 ? 36000 : n), ht, sizeof ht, hd, sizeof hd);
+
+    unsigned out = 0;
+    unsigned cap = BR_PAGE_MAX - 96;
+    unsigned src = (unsigned)html_find(s, n, "react-directory-filename-cell", 0);
+    if (src == (unsigned)-1 || src < 20000) return 0;
+    /* Writing into page[] would overwrite unread source if the table starts
+     * early; keep a large safety margin. */
+    unsigned maxout = src - 64;
+    if (maxout > cap) maxout = cap;
+
+    char head[420];
+    unsigned hn = 0;
+    hn = h_app(head, hn, "<html><head><title>", sizeof head);
+    hn = h_app_esc(head, hn, ht[0] ? ht : "GitHub", sizeof head);
+    hn = h_app(head, hn, "</title></head><body><p>", sizeof head);
+    for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
+
+    char last_href[BR_URL_MAX] = "";
+    int entries = 0;
+    while (pos < n && entries < 80) {
+        int m = html_find(s, n, "react-directory-filename-cell", pos);
+        if (m < 0) break;
+        pos = (unsigned)m + 32;
+        int a = html_find(s, n, "<a ", pos);
+        if (a < 0 || (unsigned)a - pos > 500) continue;
+        char tag[480];
+        unsigned after = tag_copy(s, n, (unsigned)a, tag, sizeof tag);
+        char href[BR_URL_MAX] = "", label[160] = "";
+        attr(tag, "href", href, sizeof href);
+        attr(tag, "aria-label", label, sizeof label);
+        if (href[0] != '/' || label[0] == '\0') continue;
+        int ll = slen(label);
+        int isdir = 0;
+        const char *sufdir = ", (Directory)";
+        const char *sufile = ", (File)";
+        if (ll > 13 && seq_n(label + ll - 13, sufdir, 13)) { isdir = 1; label[ll - 13] = '\0'; }
+        else if (ll > 8 && seq_n(label + ll - 8, sufile, 8)) { label[ll - 8] = '\0'; }
+        else continue;
+        if (seq(href, last_href)) continue;
+        scopy(last_href, sizeof last_href, href);
+        if (isdir) {
+            int ln = slen(label);
+            if (ln + 1 < (int)sizeof label) { label[ln++] = '/'; label[ln] = '\0'; }
+        }
+        char link[420];
+        unsigned ln = 0;
+        ln = h_app(link, ln, "<a href=\"", sizeof link);
+        ln = h_app_esc(link, ln, href, sizeof link);
+        ln = h_app(link, ln, "\">", sizeof link);
+        ln = h_app_esc(link, ln, label, sizeof link);
+        ln = h_app(link, ln, "</a> ", sizeof link);
+        if (out + ln + 32 >= maxout) break;
+        for (unsigned i = 0; i < ln; i++) s[out++] = link[i];
+        entries++;
+        pos = after;
+    }
+    if (entries == 0) return 0;
+    const char *tail = "</p></body></html>";
+    for (unsigned i = 0; tail[i] && out + 1 < maxout; i++) s[out++] = tail[i];
+    s[out] = '\0';
+    *newlen = out;
+    return 1;
+}
+
+/* GitHub blob pages include the README inside <article class="markdown-body">.
+ * Render that article directly instead of paginating through embedded JSON. */
+static int github_blob_rewrite(char *s, unsigned n, unsigned *newlen)
+{
+    unsigned pos = 0;
+    int astart = -1;
+    while (1) {
+        int a = html_find(s, n, "<article", pos);
+        if (a < 0) break;
+        char tag[320];
+        unsigned after = tag_copy(s, n, (unsigned)a, tag, sizeof tag);
+        if (html_has(tag, "markdown-body")) { astart = a; break; }
+        pos = after;
+    }
+    if (astart < 0 || (unsigned)astart < 20000) return 0;
+    int aend = html_find(s, n, "</article>", (unsigned)astart);
+    if (aend < 0) return 0;
+    char ht[BR_TITLE_MAX] = "", hd[300] = "";
+    head_extract(s, s + (n > 36000 ? 36000 : n), ht, sizeof ht, hd, sizeof hd);
+    char head[220];
+    unsigned hn = 0;
+    hn = h_app(head, hn, "<html><head><title>", sizeof head);
+    hn = h_app_esc(head, hn, ht[0] ? ht : "GitHub", sizeof head);
+    hn = h_app(head, hn, "</title></head><body>", sizeof head);
+    unsigned out = 0;
+    unsigned maxout = BR_PAGE_MAX - 96;
+    for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
+    const char *ap = s + astart;
+    const char *aendp = s + aend;
+    int anchor_open = 0;
+    while (ap < aendp && *ap) {
+        if (*ap != '<') {
+            if (out + 2 < maxout) s[out++] = *ap;
+            ap++;
+            continue;
+        }
+        if (ap + 3 < aendp && ap[1] == '!' && ap[2] == '-' && ap[3] == '-') {
+            const char *e = ap + 4;
+            while (e + 2 < aendp && !(e[0] == '-' && e[1] == '-' && e[2] == '>')) e++;
+            ap = (e + 2 < aendp) ? e + 3 : aendp;
+            continue;
+        }
+        char name[24], body[200];
+        int closing = 0;
+        const char *after = ap;
+        if (!parse_tag(ap, name, sizeof name, body, sizeof body, &closing, &after) ||
+            after > aendp) {
+            if (out + 5 < maxout) { s[out++] = '&'; s[out++] = 'l'; s[out++] = 't'; s[out++] = ';'; }
+            ap++;
+            continue;
+        }
+        if (!closing && tag_is_hidden_block(name)) {
+            ap = skip_hidden_element(after, aendp, name);
+            continue;
+        }
+        if (closing && tag_is_hidden_block(name)) { ap = after; continue; }
+        if (tag_is(name, "a")) {
+            if (closing) {
+                if (anchor_open) {
+                    const char *cl = "</a>";
+                    for (int i = 0; cl[i] && out + 1 < maxout; i++) s[out++] = cl[i];
+                    anchor_open = 0;
+                }
+            } else {
+                char href[BR_URL_MAX] = "";
+                attr(body, "href", href, sizeof href);
+                if (href[0] != '\0' && href[0] != '#') {
+                    char op[BR_URL_MAX + 20];
+                    unsigned on = 0;
+                    on = h_app(op, on, "<a href=\"", sizeof op);
+                    on = h_app_esc(op, on, href, sizeof op);
+                    on = h_app(op, on, "\">", sizeof op);
+                    if (out + on + 8 < maxout) {
+                        for (unsigned i = 0; i < on; i++) s[out++] = op[i];
+                        anchor_open = 1;
+                    }
+                }
+            }
+            ap = after;
+            continue;
+        }
+        int keep = tag_is(name, "h1") || tag_is(name, "h2") || tag_is(name, "h3") ||
+                   tag_is(name, "h4") || tag_is(name, "h5") || tag_is(name, "h6") ||
+                   tag_is(name, "p") || tag_is(name, "br") || tag_is(name, "li") ||
+                   tag_is(name, "ul") || tag_is(name, "ol") || tag_is(name, "pre") ||
+                   tag_is(name, "code") || tag_is(name, "blockquote") ||
+                   tag_is(name, "strong") || tag_is(name, "b") ||
+                   tag_is(name, "em") || tag_is(name, "i") || tag_is(name, "hr") ||
+                   tag_is(name, "table") || tag_is(name, "tr") ||
+                   tag_is(name, "td") || tag_is(name, "th");
+        if (keep) {
+            if (out + 34 < maxout) {
+                s[out++] = '<';
+                if (closing) s[out++] = '/';
+                for (int i = 0; name[i] && out + 2 < maxout; i++) s[out++] = name[i];
+                s[out++] = '>';
+            }
+        }
+        ap = after;
+    }
+    const char *tail = "</body></html>";
+    for (unsigned i = 0; tail[i] && out + 1 < maxout; i++) s[out++] = tail[i];
+    s[out] = '\0';
+    *newlen = out;
+    return 1;
+}
+
+static int github_clean_page(char *s, unsigned n, unsigned *newlen)
+{
+    int gh = html_find(s, n, "github.com/", 0) >= 0 ||
+             html_find(s, n, "GitHub", 0) >= 0;
+    if (!gh) return 0;
+    if (github_repo_rewrite(s, n, newlen)) return 1;
+    if (github_blob_rewrite(s, n, newlen)) return 1;
+    return 0;
+}
+
 static void load_fetched(void)
 {
+    github_clean_mode = 0;
     if (!fetch_done && !nav_has_url)
         fetch_result();
     int r = read_fetched();
@@ -3916,6 +4230,15 @@ static void load_fetched(void)
         current_secure = starts(display, "https://");
     }
     check_session(display[0] != '\0' ? display : addr);
+
+    if (!nav_youtube && display[0] != '\0') {
+        unsigned glen = 0;
+        if (github_clean_page(page, plen, &glen)) {
+            plen = glen;
+            github_clean_mode = 1;
+            log_str("browser: github clean html", "");
+        }
+    }
 
     if (nav_youtube) {
         log_read();

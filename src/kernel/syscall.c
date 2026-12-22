@@ -368,6 +368,25 @@ static int64_t sys_cookie_session(uint64_t uurl, uint64_t uname, uint64_t ulen)
     return 1;
 }
 
+static int64_t sys_fetch_range(uint64_t upath, uint64_t secure,
+                               uint64_t start, uint64_t end)
+{
+    char path[USER_PATH_MAX];
+    if (secure > 1 || end < start)
+        return WC_EINVAL;
+    int64_t n = copy_user_path(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (net_fetch_busy())
+        return WC_EBUSY;
+    int64_t gone = vfs_remove("net/fetched");
+    if (gone < 0 && gone != WC_ENOENT)
+        return gone;
+    int queued = net_start_range(path, "net/fetched", (int)secure,
+                                 (uint64_t)start, (uint64_t)end);
+    return queued ? 0 : WC_EAGAIN;
+}
+
 static int64_t sys_fetch(uint64_t upath, uint64_t secure)
 {
     char path[USER_PATH_MAX];
@@ -659,6 +678,10 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)sys_fetch(f->rdi, f->rsi);
         break;
 
+    case SYS_FETCH_RANGE:
+        f->rax = (uint64_t)sys_fetch_range(f->rdi, f->rsi, f->rdx, f->r10);
+        break;
+
     case SYS_FETCH_POST:
         f->rax = (uint64_t)sys_fetch_post(f->rdi, f->rsi, f->rdx, f->r10);
         break;
@@ -730,6 +753,26 @@ void syscall_handler(struct syscall_frame *f)
             (const int16_t *)(const void *)sys_audio_bounce,
             (unsigned)len, (unsigned)rate);
         f->rax = (uint64_t)(long)(r < 0 ? -1 : r);
+        break;
+    }
+
+    case SYS_AUDIO_PCM16_APPEND: {
+        uint64_t len = f->rsi, rate = f->rdx;
+        if (len == 0 || rate < AUDIO_RATE_MIN || rate > 44100) {
+            f->rax = (uint64_t)(long)-1;
+            break;
+        }
+        if (len > AUDIO_PCM_MAX)
+            len = AUDIO_PCM_MAX;
+        if (!copy_from_user_buf(sys_audio_bounce, f->rdi, len * 2)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        int r = audio_play_pcm16_append(
+            (const int16_t *)(const void *)sys_audio_bounce,
+            (unsigned)len, (unsigned)rate);
+        f->rax = (uint64_t)(long)r;
         break;
     }
 

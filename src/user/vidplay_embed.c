@@ -70,7 +70,7 @@ static long     aac_total_samples = 0;
 static int      v_w, v_h;
 static const char *v_kind = "raw";
 static char     url[VIDEO_PATH_MAX];
-static char     logline[160];
+static char     logline[256];
 static char     textbuf[512];
 
 /* --- small helpers ------------------------------------------------------ */
@@ -502,6 +502,7 @@ struct aud_track {
 };
 static struct aud_track atrk;
 static int atrk_ok = 0;
+static int mp4_skip_fragments = 0;
 
 static int box_next(const unsigned char *base, unsigned long *pos, unsigned long end,
                     uint32_t *type, unsigned long *payload, unsigned long *plen)
@@ -988,6 +989,8 @@ static int parse_mp4(void)
         }
     }
     if (mp4_frag) {
+        if (mp4_skip_fragments)
+            return (found || atrk.audio) ? 0 : -1;
         int want_video = found != 0;
         int want_audio = atrk.audio != 0 && !want_video;
         /* mtrk was overwritten by the last trak: for audio-only, timescale
@@ -1067,7 +1070,7 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     /* Init storage on first use */
     if (!h264_storage_init) {
         h264bsdInitStorage(&h264_storage);
-        h264bsdInit(&h264_storage, 0); /* noOutputReordering */
+        h264bsdInit(&h264_storage, 1); /* noOutputReordering: show each frame at once */
         h264_storage_init = 1;
     }
 
@@ -1113,6 +1116,10 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     if (!got_picture || !yuv) {
         return -1;
     }
+    /* We take exactly one picture per call: clear the DPB output queue so its
+     * entries are reused instead of overflowing outBuf on the next frame. */
+    h264_storage.dpb->numOut = 0;
+    h264_storage.dpb->outIndex = 0;
 
     u32 w = h264bsdPicWidth(&h264_storage) * 16;
     u32 h = h264bsdPicHeight(&h264_storage) * 16;
@@ -1889,6 +1896,8 @@ static void vp_stream_update(int is_url)
     }
 }
 
+#include "vidplay_stream.h"
+
 static void vp_embedded_playback(int is_url)
 {
     int running = 1;
@@ -2193,6 +2202,7 @@ void vidplay_main(int argc, char **argv)
     v_fullscreen = 0;
     h264_nal_len = H264_NAL_LEN; sps_pps_len = 0; sps_pps_nal_cnt = 0;
     h264_storage_init = 0;
+    mp4_skip_fragments = 0;
     mp4_codec_seen[0] = '\0';
     atrk_ok = 0;
     for (unsigned q = 0; q < sizeof mtrk; q++) ((unsigned char *)&mtrk)[q] = 0;
@@ -2234,6 +2244,17 @@ void vidplay_main(int argc, char **argv)
     log_str("vidplay: url ", url);
 
     int is_url = starts_url(url);
+    if (is_url && audio_u && audio_u[0]) {
+        log_str("vidplay: audio url ", audio_u);
+        int sr = vp_stream_play(url, audio_u);
+        if (sr != 0) {
+            log_str("video: open failed", "");
+            if (vp_embedded) return;
+            wc_exit(1);
+        }
+        log_str("vidplay: quit", "");
+        return;
+    }
     if (is_url && audio_u && audio_u[0]) {
         /* Separate audio stream: fetch it first, decode AAC into shared PCM,
          * then re-use the container buffer for the video-only stream. */
