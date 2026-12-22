@@ -544,6 +544,32 @@ YT_FAST_BODY = (
     ']}};</script>'
     '<p>Decodage anticipe: moov en tete.</p>'
     '</body></html>')
+EXT_JS = (
+    'console.log("js-ext-ok");\n'
+    'document.getElementById("target").textContent = "Paragraphe modifie par JS";\n'
+    'var n = document.createElement("span");\n'
+    'n.textContent = " (ajoute)";\n'
+    'document.getElementById("target").appendChild(n);\n'
+    'document.getElementById("written").innerHTML = "<b>Ecrit par innerHTML</b>";\n'
+    'document.write("<p id=\\"dw\\">Document.write OK</p>");\n'
+    'console.log("js-console-ok " + JSON.stringify({a:1}));\n'
+    'localStorage.setItem("wc_js_key", "valeur-locale");\n'
+    'if (localStorage.getItem("wc_js_key") !== "valeur-locale") throw new Error("localStorage casse");\n'
+    'window.alert("alerte js");\n'
+    'setTimeout(function(){ document.getElementById("written").appendChild(document.createTextNode(" timer-ok")); }, 0);\n'
+    'document.getElementById("ext").textContent = "Script externe OK";\n'
+    'var __m = Object.assign({a:1}, {b:2});\n'
+    'var __arr = Array.from(new Set([1,2,2]));\n'
+    'var __map = new Map(); __map.set("k", "v");\n'
+    'var __url = new URL("/js-echo", location.href);\n'
+    'var __json = JSON.stringify({ok:true});\n'
+    'async function __wcModern() {\n'
+    '  var r = await fetch(__url.pathname);\n'
+    '  var t = await r.text();\n'
+    '  document.getElementById("modern").textContent = "moderne-ok " + __m.b + " " + __arr.join("") + " " + __map.get("k") + " " + __json + " " + t;\n'
+    '}\n'
+    '__wcModern().then(function(){ document.getElementById("modern").appendChild(document.createTextNode(" promesse-ok")); console.log("js-modern-ok " + document.getElementById("modern").textContent); });\n'
+)
 JS_BODY = (
     '<html><head><title>JS WindClone</title>'
     '<style>p{color:#38bdf8}</style></head><body>'
@@ -551,19 +577,9 @@ JS_BODY = (
     '<p id="target">Texte initial</p>'
     '<div id="result">En attente</div>'
     '<div id="written"></div>'
-    '<script>'
-    'document.getElementById("target").textContent = "Paragraphe modifie par JS";'
-    'var n = document.createElement("span");'
-    'n.textContent = " (ajoute)";'
-    'document.getElementById("target").appendChild(n);'
-    'document.getElementById("written").innerHTML = "<b>Ecrit par innerHTML</b>";'
-    'document.write("<p id=\\"dw\\">Document.write OK</p>");'
-    'console.log("js-console-ok " + JSON.stringify({a:1}));'
-    'localStorage.setItem("wc_js_key", "valeur-locale");'
-    'if (localStorage.getItem("wc_js_key") !== "valeur-locale") throw new Error("localStorage casse");'
-    'window.alert("alerte js");'
-    'setTimeout(function(){ document.getElementById("written").appendChild(document.createTextNode(" timer-ok")); }, 0);'
-    '</script>'
+    '<div id="ext">En attente</div>'
+    '<div id="modern">En attente</div>'
+    '<script src="http://10.0.2.2:8081/ext.js"></script>'
     '<script>throw new Error("erreur volontaire browserjs");</script>'
     '<script>'
     'var x = new XMLHttpRequest();'
@@ -2140,9 +2156,11 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("browser http://10.0.2.2:8080/js.html\n")
         mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
         bpid = int(m.group(1))
-        mark, _ = wait_serial_after(mark, r"js: console js-console-ok", timeout=90)
+        mark, _ = wait_serial_after(mark, r"js: console js-ext-ok", timeout=90)
+        mark, _ = wait_serial_after(mark, r"js: console js-console-ok", timeout=30)
         mark, _ = wait_serial_after(mark, r"js: alert alerte js", timeout=30)
-        mark, _ = wait_serial_after(mark, r"js: erreur script 2: Error: erreur volontaire browserjs", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-modern-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: erreur script 2: Error: erreur volontaire browserjs \[http://10\.0\.2\.2:8080/js\.html:[0-9]+\]", timeout=30)
         mark, _ = wait_serial_after(mark, r"js: scripts=3 ok=2 erreurs=1 time=\d+ms", timeout=30)
         mark, _ = wait_serial_after(mark, r"browser: title JS WindClone", timeout=30)
         time.sleep(0.8)
@@ -2150,7 +2168,7 @@ def scenario_actions(sc, mon, W, H):
         if "browser: text " not in txt:
             raise SystemExit("browserjs: no cleaned text log")
         for want in ("Paragraphe modifie par JS (ajoute)", "Ecrit par innerHTML",
-                     "Reponse: reponse-js-ok"):
+                     "Reponse: reponse-js-ok", "Script externe OK", "moderne-ok 2 12 v"):
             if want not in txt:
                 raise SystemExit("browserjs: missing mutated text %r" % want)
         if "secretScriptMarker" in txt:
@@ -2160,10 +2178,24 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ctrl-l")
         time.sleep(0.2)
         mon.type_text("http://10.0.2.2:8080/js.html\n")
-        mark, _ = wait_serial_after(mark, r"js: console js-console-ok", timeout=90)
+        mark, _ = wait_serial_after(mark, r"js: console js-ext-ok", timeout=90)
         mark, _ = wait_serial_after(mark, r"js: erreur script 2: Error: erreur volontaire browserjs", timeout=30)
         mark, _ = wait_serial_after(mark, r"js: scripts=3 ok=2 erreurs=1 time=\d+ms", timeout=30)
-        print("BROWSERJS OK: scripts=3 ok=2 erreurs=1, DOM mutations visible, XHR local, error isolated")
+        # Huge local page (> 512 KiB) delivered gzip-compressed.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/huge.html\n")
+        mark, _ = wait_serial_after(mark, r"http: decoded gzip \d+ -> \d+ bytes", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: read 6\d{5} bytes from /net/fetched", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: title Grande Page 600K", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: status url=http://10\.0\.2\.2:8080/huge\.html code=200 bytes=6\d{5}", timeout=60)
+        # Deflate compressed page.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/deflate.html\n")
+        mark, _ = wait_serial_after(mark, r"http: decoded deflate \d+ -> \d+ bytes", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title Deflate OK", timeout=30)
+        print("BROWSERJS OK: scripts=3 ok=2 erreurs=1, DOM mutations visible, XHR local, external script port 8081, async fetch, gzip 600K and deflate")
 
     elif sc == "browserreal":
         # Real-page pass: multiple cookies with replacement, history back/forward,
@@ -9105,7 +9137,9 @@ MARKERS = {
                         "http: cookie set wc_session", "browser: title Cookie OK",
                         "browser: image 640x360 decoded"],
     "browserjs": ["js: scripts=", "js: erreur script", "browser: title JS WindClone",
-                  "Paragraphe modifie par JS", "Reponse: reponse-js-ok"],
+                  "Paragraphe modifie par JS", "Reponse: reponse-js-ok",
+                  "Script externe OK", "http: decoded gzip", "http: decoded deflate",
+                  "browser: title Grande Page 600K", "browser: title Deflate OK"],
     "browserreal": ["http: cookie set wc_session=", "http: cookie set wc_theme=light",
                     "browser: title Session multi OK",
                     "http: redirect to /real.html", "net: following redirect to /real.html",
@@ -10055,6 +10089,7 @@ def main():
             os.remove(audio_wav)
 
     web = None
+    web2 = None
     tlsweb = None
     webdir = None
     if sc in ("net", "netcache", "pkg", "browser", "tls", "tlscert", "vidplaytest",
@@ -10084,6 +10119,23 @@ def main():
                 fh.write(REAL_BODY)
             with open(os.path.join(webdir, "js.html"), "w") as fh:
                 fh.write(JS_BODY)
+            with open(os.path.join(webdir, "ext.js"), "w") as fh:
+                fh.write(EXT_JS)
+            if sc == "browserjs":
+                huge = ['<html><head><title>Grande Page 600K</title>'
+                        '<meta name="description" content="Page locale de plus de 512 Kio, servie en gzip.">'
+                        '</head><body><h1>Grande Page JS 600K</h1><p>Marqueur grande page.</p>']
+                total = sum(len(x) for x in huge) + 20
+                k = 0
+                while total < 620000:
+                    part = ('<p>Paragraphe %d de la page geante WindClone: au-dela de 512 Kio le navigateur '
+                            'garde toute la page en memoire et le journal donne sa taille reelle.</p>' % k)
+                    huge.append(part)
+                    total += len(part)
+                    k += 1
+                huge.append('</body></html>')
+                with open(os.path.join(webdir, "huge.html"), "w") as fh:
+                    fh.write("".join(huge))
             write_real_png(os.path.join(webdir, "real.png"))
             with open(os.path.join(webdir, "yt_like.html"), "w") as fh:
                 fh.write(YT_LIKE_BODY)
@@ -10110,6 +10162,10 @@ def main():
         web = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if sc == "browserjs":
+            web2 = subprocess.Popen(
+                [sys.executable, os.path.join(HERE, "wcweb.py"), "8081", webdir],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
     if sc in ("tls", "tlscert"):
         # A second server on 8443, pinned to TLS 1.2 and the one suite the
@@ -10267,6 +10323,12 @@ def main():
                 tlsweb.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 tlsweb.kill()
+        if web2 is not None:
+            web2.terminate()
+            try:
+                web2.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                web2.kill()
         if web is not None:
             web.terminate()
             try:

@@ -32,6 +32,7 @@
 #include "log.h"
 #include "serial.h"
 #include "string.h"
+#include "inflate.h"
 
 #define HTTP_PORT     8080      /* the harness http.server on the host loopback */
 #define RESP_MAX      4194304    /* the whole response, headers and body         */
@@ -718,6 +719,8 @@ static int build_request(uint8_t *out, int cap)
     static const char h2[] = " HTTP/1.0\r\nHost: ";
     for (int i = 0; h2[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] && n + 1 < cap; i++) out[n++] = (uint8_t)host[i];
+    static const char hacc[] = "\r\nAccept-Encoding: gzip, deflate";
+    for (int i = 0; hacc[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hacc[i];
     static const char hct_form[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
     static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
     const char *hct = (post_len > 0 && post_body[0] == '{') ? hct_json : hct_form;
@@ -874,6 +877,36 @@ int http_is_chunked(const uint8_t *r, int body)
     return 0;
 }
 
+int http_content_encoding(const uint8_t *r, int body)
+{
+    static const char key[] = "content-encoding:";
+    for (int i = 0; i + 17 < body; i++) {
+        int k = 0;
+        while (k < 17) {
+            uint8_t c = r[i + k];
+            if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
+            if (c != (uint8_t)key[k]) break;
+            k++;
+        }
+        if (k == 17) {
+            int j = i + 17;
+            while (j < body && (r[j] == ' ' || r[j] == '\t')) j++;
+            if (j + 4 <= body &&
+                (r[j] | 32) == 'g' && (r[j + 1] | 32) == 'z' &&
+                (r[j + 2] | 32) == 'i' && (r[j + 3] | 32) == 'p')
+                return 1;
+            if (j + 7 <= body &&
+                (r[j] | 32) == 'd' && (r[j + 1] | 32) == 'e' &&
+                (r[j + 2] | 32) == 'f' && (r[j + 3] | 32) == 'l' &&
+                (r[j + 4] | 32) == 'a' && (r[j + 5] | 32) == 't' &&
+                (r[j + 6] | 32) == 'e')
+                return 2;
+            return 0;
+        }
+    }
+    return 0;
+}
+
 static void http_log_stored(int wrote, const char *name, int secure)
 {
     serial_write(secure ? "https: stored " : "http: stored ");
@@ -892,6 +925,27 @@ static void http_log_stored(int wrote, const char *name, int secure)
     serial_write(secure
                  ? " - a page installed from https\n"
                  : " - a page installed from http\n");
+}
+
+static void write_dec_log(int is_gzip, int before, int after)
+{
+    static const char *pfx[2] = { "http: decoded deflate ", "http: decoded gzip " };
+    serial_write(pfx[is_gzip ? 1 : 0]);
+    char nb[32]; int np = 0, v = before;
+    char rev[24]; int rp = 0;
+    if (v == 0) rev[rp++] = '0';
+    while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+    for (int i = rp - 1; i >= 0; i--) nb[np++] = rev[i];
+    nb[np++] = ' '; nb[np++] = '-'; nb[np++] = '>'; nb[np++] = ' ';
+    int q = 0; v = after; char rv[24];
+    if (v == 0) rv[q++] = '0';
+    while (v > 0) { rv[q++] = (char)('0' + v % 10); v /= 10; }
+    for (int i = q - 1; i >= 0; i--) nb[np++] = rv[i];
+    nb[np++] = ' '; nb[np++] = 'b'; nb[np++] = 'y'; nb[np++] = 't'; nb[np++] = 'e'; nb[np++] = 's';
+    nb[np++] = '\n';
+    /* serial_write takes NUL-terminated strings; terminate and send */
+    nb[np < (int)sizeof nb ? np : (int)sizeof nb - 1] = '\0';
+    serial_write(nb);
 }
 
 void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
@@ -978,6 +1032,21 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         }
     }
 
+    const uint8_t *write_ptr = (dechunked_len > 0) ? dechunked : (r + body);
+    int enc = http_content_encoding(r, body);
+    if (enc && blen > 0) {
+        static uint8_t decoded[RESP_MAX];
+        int dlen = 0;
+        if (inflate_decode(write_ptr, blen, enc, decoded, (int)sizeof decoded,
+                           &dlen) == 0) {
+            write_dec_log(enc == 1 ? 1 : 0, blen, dlen);
+            write_ptr = decoded;
+            blen = dlen;
+        } else {
+            serial_write("http: decompression failed - raw body kept\n");
+        }
+    }
+
     int idx = tmpfs_lookup(name);
     if (idx < 0)
         idx = tmpfs_create(name);
@@ -989,7 +1058,6 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         return;
     }
     tmpfs_truncate(idx);
-    const uint8_t *write_ptr = (dechunked_len > 0) ? dechunked : (r + body);
     int64_t wrote = tmpfs_write(idx, 0, write_ptr, (uint64_t)blen);
     last_code = status;
     last_bytes = (int)(wrote > 0 ? wrote : 0);
@@ -1085,7 +1153,8 @@ int http_visit(void)
             int b = http_body_start(resp, resp_len);
             if (b >= 0) {
                 stream_body_start = b;
-                stream_chunked = http_is_chunked(resp, b);
+                stream_chunked = http_is_chunked(resp, b) ||
+                                 http_content_encoding(resp, b) != 0;
                 if (!stream_chunked) {
                     /* Create VFS file for streaming */
                     int idx = tmpfs_lookup(dest);

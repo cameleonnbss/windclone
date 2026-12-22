@@ -14,6 +14,7 @@
 #include "duk_port.h"
 #include "wcuser.h"
 #include "duktape.h"
+#include "js_prelude.h"
 
 #define JS_NODE_MAX      1024
 #define JS_TAG_MAX       16
@@ -23,7 +24,8 @@
 #define JS_TEXT_MAX      768
 #define JS_SCRIPT_MAX    48
 #define JS_SCRIPT_POOL   262144
-#define JS_NET_MAX       65536
+#define JS_NET_MAX       1048576
+#define JS_XFORM_MAX     1200000
 #define JS_SER_MAX       65536
 #define JS_STACK_MAX     64
 #define JS_TIMEOUT_TICKS 300
@@ -44,8 +46,9 @@ struct js_node {
 struct js_script {
     unsigned off;
     unsigned len;
-    char src[128];
+    char src[512];
     int too_big;
+    int line;
 };
 
 /* DOM, script pool and network buffer live in BSS: no malloc and no heap
@@ -60,6 +63,7 @@ static struct js_script scripts[JS_SCRIPT_MAX];
 static int script_count;
 
 static char netbuf[JS_NET_MAX];
+static char xform_buf[JS_XFORM_MAX];
 static char ser_tmp[JS_SER_MAX];
 static char *ser_out;
 static unsigned ser_cap, ser_len;
@@ -442,6 +446,54 @@ static void attr_escape_append(char *out, unsigned long cap, unsigned long *len,
 
 #define JSEQ(a, b) jseq_ci((a), (b))
 
+/* Browser-like <script type>: only empty, classic JavaScript and module
+ * types are executed. JSON/importmap blocks are data, not code. */
+static int script_type_is_js(const char *s, unsigned long n)
+{
+    unsigned long i = 0;
+    while (i < n) {
+        while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' ||
+                         s[i] == '\r' || s[i] == '/')) i++;
+        if (i >= n) break;
+        char name[32]; unsigned long nl = 0;
+        while (i < n && s[i] != '=' && s[i] != ' ' && s[i] != '\t' &&
+               s[i] != '\n' && s[i] != '\r' && s[i] != '>' && s[i] != '/') {
+            if (nl + 1 < sizeof name) name[nl++] = s[i];
+            i++;
+        }
+        name[nl] = '\0';
+        while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) i++;
+        char val[64]; unsigned long vl = 0;
+        if (i < n && s[i] == '=') {
+            i++;
+            while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) i++;
+            if (i < n && (s[i] == '"' || s[i] == '\'')) {
+                char q = s[i++];
+                while (i < n && s[i] != q && vl + 1 < sizeof val) val[vl++] = s[i++];
+                if (i < n && s[i] == q) i++;
+            } else {
+                while (i < n && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' &&
+                       s[i] != '\r' && s[i] != '>') {
+                    if (vl + 1 < sizeof val) val[vl++] = s[i];
+                    i++;
+                }
+            }
+        }
+        val[vl] = '\0';
+        if (JSEQ(name, "type")) {
+            for (unsigned long k = 0; k < vl; k++)
+                if (val[k] >= 'A' && val[k] <= 'Z') val[k] = (char)(val[k] + 32);
+            if (!vl) return 1;
+            if (jseq_ci(val, "javascript") || jseq_ci(val, "module") ||
+                jseq_ci(val, "text/javascript") || jseq_ci(val, "application/javascript") ||
+                jseq_ci(val, "application/ecmascript") || jseq_ci(val, "text/ecmascript"))
+                return 1;
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* Parse the attributes inside an opening tag. When nid >= 0, fill its id,
  * class and attrs; src_out receives the src attribute if present. */
 static void parse_attrs(int nid, const char *s, unsigned long n,
@@ -647,14 +699,18 @@ static void parse_html(const char *s, unsigned long len, int root)
         i = gt < len ? gt + 1 : len;
 
         if (JSEQ(name, "script")) {
-            char src[128];
+            char src[512];
             parse_attrs(-1, ab, al, src, sizeof src);
             int close = find_close_tag(s, len, i, "script");
             unsigned long end = close >= 0 ? (unsigned long)close : len;
-            if (script_count < JS_SCRIPT_MAX) {
+            if (script_type_is_js(ab, al) && script_count < JS_SCRIPT_MAX) {
                 struct js_script *sc = &scripts[script_count++];
                 jzero(sc, sizeof *sc);
                 jcopy(sc->src, sizeof sc->src, src);
+                int ln = 1;
+                for (unsigned long z = 0; z < i && z < len; z++)
+                    if (s[z] == '\n') ln++;
+                sc->line = ln;
                 unsigned long cl = end - i;
                 if (src[0] == '\0') {
                     if (script_pool_len + cl <= JS_SCRIPT_POOL) {
@@ -1725,9 +1781,10 @@ static int origin_host(const char *u, char *out, unsigned long cap,
     return o > 0;
 }
 
-/* Resolve `rel` against page origin; refuse a different host. */
-static int resolve_same_origin(const char *rel, char *out, unsigned long cap,
-                               int *secure_out)
+/* Resolve `rel` against page URL. same_only refuses a different host (XHR and
+ * fetch); script tags use same_only=0 like a browser loading external JS. */
+static int resolve_url_mode(const char *rel, char *out, unsigned long cap,
+                            int *secure_out, int same_only)
 {
     char bscheme[12], bhost[96], rscheme[12], rhost[96];
     if (!origin_host(base_url, bhost, sizeof bhost, bscheme, sizeof bscheme))
@@ -1738,7 +1795,7 @@ static int resolve_same_origin(const char *rel, char *out, unsigned long cap,
     if (jseq_ci_n(rel, "http://", 7) || jseq_ci_n(rel, "https://", 8)) {
         if (!origin_host(rel, rhost, sizeof rhost, rscheme, sizeof rscheme))
             return 0;
-        if (!JSEQ(rhost, bhost))
+        if (same_only && !JSEQ(rhost, bhost))
             return 0;
         jcopy(out, cap, rel);
         *secure_out = jseq_ci_n(rscheme, "https", 5);
@@ -1756,7 +1813,7 @@ static int resolve_same_origin(const char *rel, char *out, unsigned long cap,
         tmp[bl + 1 + rl] = '\0';
         if (!origin_host(tmp, rhost, sizeof rhost, rscheme, sizeof rscheme))
             return 0;
-        if (!JSEQ(rhost, bhost))
+        if (same_only && !JSEQ(rhost, bhost))
             return 0;
         jcopy(out, cap, tmp);
         *secure_out = jseq_ci_n(rscheme, "https", 5);
@@ -1805,6 +1862,18 @@ static int resolve_same_origin(const char *rel, char *out, unsigned long cap,
     return 1;
 }
 
+static int resolve_same_origin(const char *rel, char *out, unsigned long cap,
+                               int *secure_out)
+{
+    return resolve_url_mode(rel, out, cap, secure_out, 1);
+}
+
+static int resolve_any_url(const char *rel, char *out, unsigned long cap,
+                           int *secure_out)
+{
+    return resolve_url_mode(rel, out, cap, secure_out, 0);
+}
+
 static int wait_idle(unsigned long max)
 {
     unsigned long spins = 0;
@@ -1815,13 +1884,10 @@ static int wait_idle(unsigned long max)
     return !wc_net_busy();
 }
 
-static int fetch_url_raw(const char *method, const char *url, const char *body,
-                         char *out, unsigned long cap)
+static int fetch_url_resolved(const char *method, const char *full,
+                              int secure, const char *body,
+                              char *out, unsigned long cap)
 {
-    char full[256];
-    int secure = 0;
-    if (!resolve_same_origin(url, full, sizeof full, &secure))
-        return 0;
     if (!wait_idle(200000))
         return 0;
     long r;
@@ -1851,6 +1917,31 @@ static int fetch_url_raw(const char *method, const char *url, const char *body,
     return 1;
 }
 
+static int fetch_url_raw(const char *method, const char *url, const char *body,
+                         char *out, unsigned long cap)
+{
+    char full[512];
+    int secure = 0;
+    if (!resolve_same_origin(url, full, sizeof full, &secure))
+        return 0;
+    return fetch_url_resolved(method, full, secure, body, out, cap);
+}
+
+static int fetch_url_any(const char *method, const char *url, const char *body,
+                         char *out, unsigned long cap, char *full_out,
+                         unsigned long full_cap, int *secure_out)
+{
+    char full[512];
+    int secure = 0;
+    if (!resolve_any_url(url, full, sizeof full, &secure))
+        return 0;
+    if (full_out && full_cap)
+        jcopy(full_out, full_cap, full);
+    if (secure_out)
+        *secure_out = secure;
+    return fetch_url_resolved(method, full, secure, body, out, cap);
+}
+
 static duk_ret_t js_host_fetch(duk_context *ctx)
 {
     duk_size_t ml = 0, ul = 0, bl = 0;
@@ -1874,19 +1965,6 @@ static duk_ret_t js_host_fetch(duk_context *ctx)
 }
 
 /* --- environment prelude ------------------------------------------------ */
-
-static const char *js_prelude =
-    "var __wcTimers=[]; var __wcTimerSeq=1;\n"
-    "function setTimeout(fn,ms){var id=__wcTimerSeq++;__wcTimers.push({id:id,fn:fn,interval:false,delay:ms,count:0,cancel:false});return id;}\n"
-    "function setInterval(fn,ms){var id=__wcTimerSeq++;__wcTimers.push({id:id,fn:fn,interval:true,delay:ms,count:0,cancel:false});return id;}\n"
-    "function clearTimeout(id){for(var i=0;i<__wcTimers.length;i++)if(__wcTimers[i].id===id)__wcTimers[i].cancel=true;}\n"
-    "var clearInterval=clearTimeout;\n"
-    "function __wc_pump_timers(){var rounds=0;while(rounds++<4){var ran=false;for(var i=0;i<__wcTimers.length;i++){var t=__wcTimers[i];if(t.cancel||!t.fn)continue;if(t.interval){if(t.count>=3){t.cancel=true;continue;}t.count++;}else t.cancel=true;ran=true;try{if(typeof t.fn==='function')t.fn();else if(typeof t.fn==='string')eval(t.fn);}catch(e){__wc_timer_error(String(e));}}if(!ran)break;}}\n"
-    "function XMLHttpRequest(){this.readyState=0;this.status=0;this.responseText='';this.response='';this.responseType='';this.onreadystatechange=null;this.onload=null;this.onerror=null;this._method='GET';this._url='';this.open=function(m,u,a){this._method=String(m||'GET');this._url=String(u||'');this.readyState=1;};this.setRequestHeader=function(){};this.getResponseHeader=function(){return null;};this.getAllResponseHeaders=function(){return '';};this.addEventListener=function(t,fn){if(t==='load')this.onload=fn;else if(t==='error')this.onerror=fn;else if(t==='readystatechange')this.onreadystatechange=fn;};this.send=function(body){var r=__wc_fetch(this._method,this._url,body==null?'':String(body));this.status=r[0];this.responseText=r[1];this.response=r[1];this.readyState=4;if(typeof this.onreadystatechange==='function'){try{this.onreadystatechange();}catch(e){__wc_timer_error(String(e));}}if(this.status>=200&&this.status<400){if(typeof this.onload==='function'){try{this.onload();}catch(e){__wc_timer_error(String(e));}}}else if(typeof this.onerror==='function'){try{this.onerror();}catch(e){__wc_timer_error(String(e));}}};}\n"
-    "function fetch(url,opts){var m=(opts&&opts.method)||'GET';var b=(opts&&opts.body)||'';var r=__wc_fetch(String(m),String(url),String(b));var resp={ok:r[0]>=200&&r[0]<400,status:r[0],text:function(){return {then:function(cb){return cb(r[1]);}};},json:function(){var v=JSON.parse(r[1]);return {then:function(cb){return cb(v);}};}};return {then:function(cb){return cb(resp);},catch:function(){return this;}};}\n"
-    "var localStorage={_k:['__wc_ls_get','__wc_ls_set'],getItem:function(k){return __wc_ls_get(String(k));},setItem:function(k,v){__wc_ls_set(String(k),String(v));},removeItem:function(k){__wc_ls_remove(String(k));},clear:function(){__wc_ls_clear();},key:function(i){return __wc_ls_key(i);},get length(){return __wc_ls_length();}};\n"
-    "var sessionStorage=localStorage;\n"
-    "function __wc_dummy(){}";
 
 static void install_node_proto(duk_context *ctx)
 {
@@ -2060,6 +2138,8 @@ static void install_globals(duk_context *ctx)
         duk_put_prop_string(ctx, -2, "search");
         duk_push_string(ctx, "");
         duk_put_prop_string(ctx, -2, "hash");
+        duk_push_string(ctx, base_url ? base_url : "");
+        duk_put_prop_string(ctx, -2, "href");
     }
     duk_put_global_string(ctx, "location");
 
@@ -2080,42 +2160,261 @@ static void install_globals(duk_context *ctx)
 
 /* --- script runner ------------------------------------------------------ */
 
-static void log_js_error(int idx, const char *msg)
+static void log_js_error(int idx, const char *msg, const char *src, int line)
 {
-    char line[360];
+    char linebuf[640];
     unsigned long n = 0;
     char num[16];
     unsigned long k = 0;
     if (idx == 0) num[k++] = '0';
     while (idx > 0 && k < sizeof num) { num[k++] = (char)('0' + idx % 10); idx /= 10; }
     const char *p = "js: erreur script ";
-    for (unsigned long i = 0; p[i] && n + 1 < sizeof line; i++) line[n++] = p[i];
-    while (k > 0 && n + 1 < sizeof line) line[n++] = num[--k];
-    if (n + 2 < sizeof line) { line[n++] = ':'; line[n++] = ' '; }
-    for (unsigned long i = 0; msg && msg[i] && n + 1 < sizeof line; i++) {
+    for (unsigned long i = 0; p[i] && n + 1 < sizeof linebuf; i++) linebuf[n++] = p[i];
+    while (k > 0 && n + 1 < sizeof linebuf) linebuf[n++] = num[--k];
+    if (n + 2 < sizeof linebuf) { linebuf[n++] = ':'; linebuf[n++] = ' '; }
+    for (unsigned long i = 0; msg && msg[i] && n + 1 < sizeof linebuf; i++) {
         char c = msg[i];
         if (c == '\n' || c == '\r') c = ' ';
-        line[n++] = c;
+        linebuf[n++] = c;
     }
-    line[n++] = '\n';
-    wc_write(1, line, n);
-    /* keep only the first line/part for readability */
+    if (n + 3 < sizeof linebuf) { linebuf[n++] = ' '; linebuf[n++] = '['; }
+    for (unsigned long i = 0; src && src[i] && n + 1 < sizeof linebuf; i++)
+        linebuf[n++] = src[i];
+    if (n + 1 < sizeof linebuf) linebuf[n++] = ':';
+    char ln[16]; int lk = 0;
+    int v = line;
+    if (v <= 0) ln[lk++] = '0';
+    while (v > 0 && lk < 15) { ln[lk++] = (char)('0' + v % 10); v /= 10; }
+    while (lk > 0 && n + 1 < sizeof linebuf) linebuf[n++] = ln[--lk];
+    if (n + 2 < sizeof linebuf) { linebuf[n++] = ']'; linebuf[n++] = '\n'; }
+    wc_write(1, linebuf, n);
+}
+
+static int has_word(const char *s, unsigned n, const char *w)
+{
+    unsigned wl = (unsigned)jlen(w);
+    if (wl == 0 || n < wl) return 0;
+    for (unsigned i = 0; i + wl <= n; i++) {
+        int ok = 1;
+        for (unsigned k = 0; k < wl; k++)
+            if (s[i + k] != w[k]) { ok = 0; break; }
+        if (!ok) continue;
+        int before = (i == 0) || !((s[i-1] >= 'a' && s[i-1] <= 'z') ||
+                                   (s[i-1] >= 'A' && s[i-1] <= 'Z') ||
+                                   (s[i-1] >= '0' && s[i-1] <= '9') ||
+                                   s[i-1] == '_' || s[i-1] == '$');
+        unsigned e = i + wl;
+        int after = (e >= n) || !((s[e] >= 'a' && s[e] <= 'z') ||
+                                  (s[e] >= 'A' && s[e] <= 'Z') ||
+                                  (s[e] >= '0' && s[e] <= '9') ||
+                                  s[e] == '_' || s[e] == '$');
+        if (before && after) return 1;
+    }
+    return 0;
+}
+
+/* Minimal async/await source rewrite. Our fetch/Promise path is synchronous,
+ * so `await x` can become __wc_await(x), and `async function` becomes a normal
+ * function returning Promise.resolve(). It keeps every newline so reported
+ * line numbers stay meaningful. */
+static int xform_async(const char *in, unsigned len, char *out, unsigned cap,
+                       unsigned *outlen)
+{
+    unsigned o = 0, i = 0;
+    int async_pending = 0, want_body = 0, body_depth = 0;
+    int in_await = 0, await_depth = 0;
+    while (i < len) {
+        char c = in[i];
+        if (c == '"' || c == '\'' || c == '`') {
+            char q = c;
+            if (o + 1 >= cap) return 0;
+            out[o++] = in[i++];
+            while (i < len) {
+                char d = in[i];
+                if (o + 1 >= cap) return 0;
+                out[o++] = d;
+                i++;
+                if (d == '\\' && i < len) {
+                    if (o + 1 >= cap) return 0;
+                    out[o++] = in[i++];
+                    continue;
+                }
+                if (d == q) break;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < len && in[i + 1] == '/') {
+            while (i < len && in[i] != '\n') {
+                if (o + 1 >= cap) return 0;
+                out[o++] = in[i++];
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < len && in[i + 1] == '*') {
+            if (o + 2 >= cap) return 0;
+            out[o++] = in[i++];
+            out[o++] = in[i++];
+            while (i < len) {
+                if (o + 1 >= cap) return 0;
+                out[o++] = in[i++];
+                if (i >= 2 && out[o - 2] == '*' && out[o - 1] == '/') break;
+            }
+            continue;
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$') {
+            unsigned st = i;
+            while (i < len && ((in[i] >= 'a' && in[i] <= 'z') ||
+                               (in[i] >= 'A' && in[i] <= 'Z') ||
+                               (in[i] >= '0' && in[i] <= '9') ||
+                               in[i] == '_' || in[i] == '$'))
+                i++;
+            unsigned wl = i - st;
+            int is_async = (wl == 5 && jseq_ci_n(in + st, "async", 5));
+            int is_await = (wl == 5 && jseq_ci_n(in + st, "await", 5));
+            int is_func = (wl == 8 && jseq_ci_n(in + st, "function", 8));
+            if (is_async) {
+                unsigned j = i;
+                while (j < len && (in[j] == ' ' || in[j] == '\t' || in[j] == '\r' || in[j] == '\n'))
+                    j++;
+                if (j + 8 <= len && jseq_ci_n(in + j, "function", 8) &&
+                    (j + 8 >= len || !((in[j + 8] >= 'a' && in[j + 8] <= 'z') ||
+                                       (in[j + 8] >= 'A' && in[j + 8] <= 'Z') ||
+                                       in[j + 8] == '_' || in[j + 8] == '$'))) {
+                    for (; i < j; i++) {
+                        if (o + 1 >= cap) return 0;
+                        out[o++] = in[i];
+                    }
+                    async_pending = 1;
+                    continue;
+                }
+            }
+            if (is_func && async_pending) {
+                want_body = 1;
+                async_pending = 0;
+            }
+            if (is_await) {
+                const char *ins = "__wc_await(";
+                for (unsigned k = 0; ins[k]; k++) {
+                    if (o + 1 >= cap) return 0;
+                    out[o++] = ins[k];
+                }
+                in_await = 1;
+                await_depth = 0;
+                continue;
+            }
+            for (unsigned k = 0; k < wl; k++) {
+                if (o + 1 >= cap) return 0;
+                out[o++] = in[st + k];
+            }
+            continue;
+        }
+        if (in_await) {
+            if (c == '(' || c == '[' || c == '{') {
+                await_depth++;
+            } else if (c == ')' || c == ']' || c == '}') {
+                if (await_depth == 0) {
+                    if (o + 2 >= cap) return 0;
+                    out[o++] = ')';
+                    out[o++] = c;
+                    i++;
+                    in_await = 0;
+                    continue;
+                }
+                await_depth--;
+            } else if (await_depth == 0 && (c == ';' || c == ',')) {
+                if (o + 2 >= cap) return 0;
+                out[o++] = ')';
+                out[o++] = c;
+                i++;
+                in_await = 0;
+                continue;
+            }
+            if (o + 1 >= cap) return 0;
+            out[o++] = c;
+            i++;
+            continue;
+        }
+        if (want_body && c == '{') {
+            const char *pre = "{var __wc_this=this,__wc_args=arguments;return Promise.resolve().then(function(){return (function(){";
+            for (unsigned k = 0; pre[k]; k++) {
+                if (o + 1 >= cap) return 0;
+                out[o++] = pre[k];
+            }
+            i++;
+            want_body = 0;
+            body_depth = 1;
+            continue;
+        }
+        if (body_depth > 0) {
+            if (c == '{') body_depth++;
+            else if (c == '}') {
+                body_depth--;
+                if (body_depth == 0) {
+                    const char *post = "}).apply(__wc_this,__wc_args);});}";
+                    for (unsigned k = 0; post[k]; k++) {
+                        if (o + 1 >= cap) return 0;
+                        out[o++] = post[k];
+                    }
+                    i++;
+                    continue;
+                }
+            }
+        }
+        if (o + 1 >= cap) return 0;
+        out[o++] = c;
+        i++;
+    }
+    if (o >= cap) return 0;
+    out[o] = '\0';
+    *outlen = o;
+    return 1;
 }
 
 static int eval_script(const char *code, unsigned len, int idx,
-                       unsigned long deadline_page)
+                       unsigned long deadline_page, const char *src_name,
+                       int line_base)
 {
     if (wc_ticks() > deadline_page) {
-        log_js_error(idx, "budget JavaScript de la page depasse");
+        log_js_error(idx, "budget JavaScript de la page depasse", src_name, line_base);
         return 1;
+    }
+    const char *eval_code = code;
+    unsigned eval_len = len;
+    if (has_word(code, len, "async") || has_word(code, len, "await")) {
+        unsigned xl = 0;
+        if (xform_async(code, len, xform_buf, (unsigned)sizeof xform_buf, &xl)) {
+            eval_code = xform_buf;
+            eval_len = xl;
+        }
     }
     unsigned long dl = wc_ticks() + JS_TIMEOUT_TICKS;
     wc_port_set_deadline(dl);
-    int rc = duk_peval_lstring(g_ctx, code, (duk_size_t)len);
+    duk_push_string(g_ctx, src_name ? src_name : "inline");
+    int rc = duk_pcompile_lstring_filename(g_ctx, DUK_COMPILE_EVAL, eval_code,
+                                           (duk_size_t)eval_len);
+    if (rc == 0)
+        rc = duk_pcall(g_ctx, 0);
     wc_port_set_deadline(0);
     if (rc != 0) {
+        duk_idx_t ei = duk_get_top(g_ctx) - 1;
+        int eline = 0;
+        char fbuf[320];
+        fbuf[0] = '\0';
+        duk_get_prop_string(g_ctx, ei, "lineNumber");
+        if (duk_is_number(g_ctx, -1))
+            eline = duk_get_int(g_ctx, -1);
+        duk_pop(g_ctx);
+        duk_get_prop_string(g_ctx, ei, "fileName");
+        if (duk_is_string(g_ctx, -1))
+            jcopy(fbuf, sizeof fbuf, duk_get_string(g_ctx, -1));
+        duk_pop(g_ctx);
         const char *msg = duk_safe_to_string(g_ctx, -1);
-        log_js_error(idx, msg ? msg : "erreur inconnue");
+        int rep_line = eline;
+        if (!fbuf[0])
+            jcopy(fbuf, sizeof fbuf, src_name ? src_name : "inline");
+        if (line_base > 1 && eline > 0)
+            rep_line = line_base + eline - 1;
+        log_js_error(idx, msg ? msg : "erreur inconnue", fbuf, rep_line);
         duk_pop(g_ctx);
         return 1;
     }
@@ -2189,36 +2488,40 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
         struct js_script *sc = &scripts[i];
         const char *code = 0;
         unsigned len = 0;
+        const char *src_name = "inline";
+        int line_base = sc->line > 0 ? sc->line : 1;
         if (sc->src[0]) {
             int secure = 0;
-            char full[256];
-            if (!resolve_same_origin(sc->src, full, sizeof full, &secure)) {
-                log_js_error(i + 1, "script externe hors domaine refuse");
+            char full[512];
+            full[0] = '\0';
+            if (!resolve_any_url(sc->src, full, sizeof full, &secure)) {
+                log_js_error(i + 1, "script externe URL invalide", sc->src, 0);
                 errors++;
                 continue;
             }
-            if (!fetch_url_raw("GET", sc->src, "", netbuf, sizeof netbuf)) {
-                log_js_error(i + 1, "script externe introuvable");
+            if (!fetch_url_any("GET", sc->src, "", netbuf, sizeof netbuf,
+                               full, sizeof full, &secure)) {
+                log_js_error(i + 1, "script externe introuvable", full, 0);
                 errors++;
                 continue;
             }
             len = (unsigned)jlen(netbuf);
-            if (len > 60000) {
-                log_js_error(i + 1, "script externe trop volumineux");
-                errors++;
-                continue;
-            }
             code = netbuf;
+            src_name = full;
+            line_base = 1;
         } else {
             if (sc->too_big) {
-                log_js_error(i + 1, "script trop volumineux");
+                log_js_error(i + 1, "script trop volumineux",
+                             base_url && base_url[0] ? base_url : "inline",
+                             line_base);
                 errors++;
                 continue;
             }
             code = script_pool + sc->off;
             len = sc->len;
+            src_name = base_url && base_url[0] ? base_url : "inline";
         }
-        if (eval_script(code, len, i + 1, page_deadline) == 0)
+        if (eval_script(code, len, i + 1, page_deadline, src_name, line_base) == 0)
             ok++;
         else
             errors++;

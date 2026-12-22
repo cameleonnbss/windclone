@@ -72,7 +72,7 @@
 #define RAW_MAX      655360     /* bytes read from TCP, records not yet parsed */
 #define HS_MAX       32768      /* handshake payload, messages may be split     */
 #define TR_MAX       32768      /* transcript: every handshake message          */
-#define APP_MAX      524288     /* decrypted response                           */
+#define APP_MAX      4194304    /* decrypted response (full pages, not 512 KiB) */
 #define REC_MAX      1200       /* a record we build                            */
 
 enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
@@ -652,6 +652,8 @@ static int build_request(uint8_t *b, int cap)
     static const char h2[] = " HTTP/1.0\r\nHost: ";
     for (int i = 0; h2[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)host[i];
+    static const char hacc[] = "\r\nAccept-Encoding: gzip, deflate";
+    for (int i = 0; hacc[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hacc[i];
     static const char hct_form[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
     static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
     const char *hct = (post_len > 0 && post_body[0] == '{') ? hct_json : hct_form;
@@ -1042,7 +1044,8 @@ static int process_records(void)
                 int b = http_body_start(app, app_len);
                 if (b >= 0) {
                     tls_stream_body_start = b;
-                    tls_stream_chunked = http_is_chunked(app, b);
+                    tls_stream_chunked = http_is_chunked(app, b) ||
+                                         http_content_encoding(app, b) != 0;
                     int st = http_status(app, app_len);
                     if (st >= 300 && st < 400) {
                         /* Redirect: don't stream, use http_store for Location header */

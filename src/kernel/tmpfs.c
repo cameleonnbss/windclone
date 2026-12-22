@@ -26,6 +26,21 @@ struct tfile {
  * text editor's open documents and a couple of scratch files need, and it buys
  * that without a byte of runtime allocation on a syscall path. */
 static struct tfile pool[TMPFS_MAX_FILES];
+/* Full fetched pages live in their own buffer; regular files keep the
+ * per-slot 512 KiB array, so the kernel bss stays bounded. */
+static uint8_t net_big[TMPFS_NET_MAX];
+static int is_net_file(const struct tfile *f)
+{
+    return f && strcmp(f->name, "net/fetched") == 0;
+}
+static uint8_t *file_data(struct tfile *f)
+{
+    return is_net_file(f) ? net_big : f->data;
+}
+static uint64_t file_cap(const struct tfile *f)
+{
+    return is_net_file(f) ? TMPFS_NET_MAX : TMPFS_FILE_MAX;
+}
 static unsigned live;
 static char current_user[32] = "";
 static int tmpfs_migrated = 0;
@@ -301,13 +316,19 @@ const char *tmpfs_name(int idx)
 uint8_t *tmpfs_data(int idx)
 {
     struct tfile *f = slot(idx);
-    return f ? f->data : NULL;
+    return f ? file_data(f) : NULL;
 }
 
 uint64_t tmpfs_size(int idx)
 {
     struct tfile *f = slot(idx);
     return f ? f->size : 0;
+}
+
+uint64_t tmpfs_capacity(int idx)
+{
+    struct tfile *f = slot(idx);
+    return f ? file_cap(f) : 0;
 }
 
 uint32_t tmpfs_gen(int idx)
@@ -349,15 +370,17 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
     /* Clip to capacity, then compute again from the clipped length: writing 9
      * KiB into a 4 KiB file stores 4 KiB and says so, instead of failing the
      * whole call and leaving the program guessing how much landed. */
-    if (off >= TMPFS_FILE_MAX)
+    uint64_t cap = file_cap(f);
+    uint8_t *base = file_data(f);
+    if (off >= cap)
         return 0;
-    uint64_t room = TMPFS_FILE_MAX - off;
+    uint64_t room = cap - off;
     uint64_t n = len < room ? len : room;
 
     if (off > f->size)                      /* the gap a seek-over-EOF leaves */
-        memset(f->data + f->size, 0, (size_t)(off - f->size));
+        memset(base + f->size, 0, (size_t)(off - f->size));
 
-    memcpy(f->data + off, buf, (size_t)n);
+    memcpy(base + off, buf, (size_t)n);
 
     uint64_t end = off + n;
     if (end > f->size)

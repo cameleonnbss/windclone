@@ -38,7 +38,8 @@
 #define TMPFS_MAX_FILES  64    /* files in the store: enough for a real folder
                                   * tree and a recursive copy of it */
 #define TMPFS_NAME_MAX   64     /* per file, NUL-terminated, no leading '/' */
-#define TMPFS_FILE_MAX   524288 /* bytes per file: large HTML pages and HD video */
+#define TMPFS_FILE_MAX   524288 /* bytes per regular file: large HTML pages and HD video */
+#define TMPFS_NET_MAX    4194304 /* /net/fetched can hold a full multi-MiB web page */
 
 /* Zero the pool. Called from vfs_init(), before any path lookup can happen. */
 void tmpfs_init(void);
@@ -97,6 +98,7 @@ unsigned tmpfs_count(void);
 const char *tmpfs_name(int idx);
 uint8_t    *tmpfs_data(int idx);
 uint64_t    tmpfs_size(int idx);
+uint64_t    tmpfs_capacity(int idx);
 void        tmpfs_truncate(int idx);
 
 /* Real modification time (Unix seconds), stamped on create/write and

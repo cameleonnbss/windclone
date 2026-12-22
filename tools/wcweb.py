@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """Small test HTTP server: static files plus cookie, POST echo and rich routes."""
-import functools, html, os, sys, urllib.parse
+import functools, gzip, html, os, sys, urllib.parse, zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
-    def _send(self, code, body, ctype="text/html; charset=utf-8", extra=None):
-        data = body.encode("utf-8")
+    def _send(self, code, body, ctype="text/html; charset=utf-8", extra=None, encoding=None):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        if encoding == "gzip":
+            data = gzip.compress(data)
+        elif encoding == "deflate":
+            data = zlib.compress(data)
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         if extra:
             for k, v in extra:
                 self.send_header(k, v)
@@ -140,6 +146,23 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/js-echo":
             self._send(200, "reponse-js-ok", ctype="text/plain; charset=utf-8")
+            return
+        if path == "/huge.html":
+            fp = os.path.join(self.directory, "huge.html")
+            try:
+                with open(fp, "r", encoding="utf-8") as fh:
+                    body = fh.read()
+            except OSError:
+                body = "<html><body>huge.html absent</body></html>"
+            ae = (self.headers.get("Accept-Encoding") or "").lower()
+            enc = "gzip" if "gzip" in ae else ("deflate" if "deflate" in ae else None)
+            self._send(200, body, encoding=enc)
+            return
+        if path == "/deflate.html":
+            body = ('<html><head><title>Deflate OK</title></head><body>'
+                    '<h1>Deflate OK</h1><p>Page compressee en deflate et decodee.</p>'
+                    '</body></html>')
+            self._send(200, body, encoding="deflate")
             return
         if path == "/post":
             q = urllib.parse.urlparse(self.path).query

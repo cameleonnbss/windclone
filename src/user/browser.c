@@ -24,7 +24,7 @@
 #include "vidplay_embed.c"
 #include "browser_js.h"
 
-#define BR_PAGE_MAX    196608
+#define BR_PAGE_MAX    4194304
 #define BR_LINE_MAX    160
 #define BR_COLS        60
 #define BR_ROWS        17
