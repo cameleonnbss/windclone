@@ -66,6 +66,8 @@ static void open_fixed(int id);
 #include "taskmgr.h"
 #include "mediawin.h"
 #include "photowin.h"
+#include "../user/inflate.h"
+#include "../user/jpeg.h"
 #include "pdfwin.h"
 #include "wordpad.h"
 #include "weatherwin.h"
@@ -1531,6 +1533,20 @@ static int icon_removed[5];
 static struct { char name[64]; int is_dir; int x; int y; int has_pos; } desktop_files[DESKTOP_FILE_MAX];
 static int desktop_file_count = 0;
 
+/* Desktop image thumbnails: decoded once per (path, mtime, icon size) and
+ * reused on every repaint. */
+#define DESK_THUMB_MAX 56
+static char    desk_thumb_path[DESKTOP_FILE_MAX][96];
+static uint64_t desk_thumb_mtime[DESKTOP_FILE_MAX];
+static int     desk_thumb_size[DESKTOP_FILE_MAX];
+static int     desk_thumb_w[DESKTOP_FILE_MAX];
+static int     desk_thumb_h[DESKTOP_FILE_MAX];
+static int8_t  desk_thumb_ok[DESKTOP_FILE_MAX];
+static uint32_t desk_thumb_px[DESKTOP_FILE_MAX][DESK_THUMB_MAX * DESK_THUMB_MAX];
+static int     desk_thumb_n = 0;
+static uint8_t desk_file_buf[256 * 1024];
+static uint8_t desk_rgb_buf[DESK_THUMB_MAX * DESK_THUMB_MAX * 3];
+
 static int desktop_file_icon(const char *name, int is_dir)
 {
     if (is_dir) return WC_ICON_FOLDER;
@@ -1554,6 +1570,136 @@ static int desktop_file_icon(const char *name, int is_dir)
     /* exe */
     if (!strcmp(e, "exe")) return WC_ICON_FILE_EXE;
     return WC_ICON_FILE_GENERIC;
+}
+
+static int desk_is_image_name(const char *name)
+{
+    const char *dot = NULL;
+    for (const char *p = name; *p; p++) if (*p == '.') dot = p;
+    if (!dot) return 0;
+    const char *e = dot + 1;
+    if (!strcmp(e, "bmp") || !strcmp(e, "BMP")) return 1;
+    if (!strcmp(e, "png") || !strcmp(e, "PNG")) return 1;
+    if (!strcmp(e, "jpg") || !strcmp(e, "JPG") || !strcmp(e, "jpeg") || !strcmp(e, "JPEG")) return 1;
+    return 0;
+}
+
+static int desk_decode_thumb(const char *path, int isz, uint32_t *out, int *outw, int *outh)
+{
+    (void)jpeg_decode;
+    int64_t fd = vfs_open(path);
+    if (fd < 0) return 0;
+    int have = 0;
+    while (have < (int)sizeof desk_file_buf) {
+        int64_t got = vfs_read(fd, desk_file_buf + have, (int)sizeof desk_file_buf - have);
+        if (got <= 0) break;
+        have += (int)got;
+    }
+    int too_big = 0;
+    if (have == (int)sizeof desk_file_buf) {
+        uint8_t tmp; if (vfs_read(fd, &tmp, 1) > 0) too_big = 1;
+    }
+    vfs_close(fd);
+    if (too_big || have < 2) return 0;
+
+    /* BMP */
+    if (desk_file_buf[0] == 'B' && desk_file_buf[1] == 'M' && have >= 54) {
+        uint32_t off = (uint32_t)desk_file_buf[10] | ((uint32_t)desk_file_buf[11] << 8) |
+                       ((uint32_t)desk_file_buf[12] << 16) | ((uint32_t)desk_file_buf[13] << 24);
+        int w = (int)((uint32_t)desk_file_buf[18] | ((uint32_t)desk_file_buf[19] << 8) |
+                      ((uint32_t)desk_file_buf[20] << 16) | ((uint32_t)desk_file_buf[21] << 24));
+        int h = (int)((uint32_t)desk_file_buf[22] | ((uint32_t)desk_file_buf[23] << 8) |
+                      ((uint32_t)desk_file_buf[24] << 16) | ((uint32_t)desk_file_buf[25] << 24));
+        int bpp = desk_file_buf[28] | (desk_file_buf[29] << 8);
+        int topdown = h < 0;
+        if (topdown) h = -h;
+        if (w < 1 || h < 1 || w > 4096 || h > 4096) return 0;
+        if (bpp != 24 && bpp != 32) return 0;
+        int row = ((w * (bpp / 8) + 3) / 4) * 4;
+        if ((int)off + row * h > have) return 0;
+        if (off < 54) return 0;
+        int tw, th;
+        if (w >= h) { tw = isz; th = h * isz / w; if (th < 1) th = 1; }
+        else { th = isz; tw = w * isz / h; if (tw < 1) tw = 1; }
+        if (tw > DESK_THUMB_MAX) tw = DESK_THUMB_MAX;
+        if (th > DESK_THUMB_MAX) th = DESK_THUMB_MAX;
+        for (int ty = 0; ty < th; ty++) {
+            for (int tx = 0; tx < tw; tx++) {
+                int sx = tx * w / tw;
+                int sy = ty * h / th;
+                int srcrow = topdown ? sy : (h - 1 - sy);
+                const uint8_t *p = desk_file_buf + off + srcrow * row + sx * (bpp / 8);
+                uint8_t b = p[0], g = p[1], r = p[2];
+                out[ty * tw + tx] = (0xFFu << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+            }
+        }
+        *outw = tw;
+        *outh = th;
+        return 1;
+    }
+
+    /* PNG/JPEG through shared decoder */
+    int w = 0, h = 0;
+    int r = jpeg_decode_ex(desk_file_buf, have, desk_rgb_buf, isz * isz * 3, isz, isz, &w, &h);
+    if (r != JPEG_OK || w < 1 || h < 1) return 0;
+    if (w * h * 3 > (int)sizeof desk_rgb_buf) return 0;
+    for (int i = 0; i < w * h; i++) {
+        out[i] = (0xFFu << 24) | ((uint32_t)desk_rgb_buf[i * 3] << 16) |
+                 ((uint32_t)desk_rgb_buf[i * 3 + 1] << 8) | desk_rgb_buf[i * 3 + 2];
+    }
+    *outw = w;
+    *outh = h;
+    return 1;
+}
+
+static int desk_thumb_get(const char *path, uint64_t mtime, int isz)
+{
+    int slot = -1;
+    for (int i = 0; i < desk_thumb_n; i++) {
+        if (strcmp(desk_thumb_path[i], path) == 0) { slot = i; break; }
+    }
+    if (slot >= 0) {
+        /* cache hit by path+mtime+size */
+        if (desk_thumb_mtime[slot] == mtime && desk_thumb_size[slot] == isz) {
+            return desk_thumb_ok[slot] == 1 ? slot : -1;
+        }
+        /* reuse this slot for new version */
+    } else {
+        if (desk_thumb_n >= DESKTOP_FILE_MAX) {
+            /* evict oldest entry */
+            for (int i = 1; i < DESKTOP_FILE_MAX; i++) {
+                /* move strings */
+                int j = 0;
+                while (desk_thumb_path[i][j] && j < 95) { desk_thumb_path[i-1][j] = desk_thumb_path[i][j]; j++; }
+                desk_thumb_path[i-1][j] = '\0';
+                desk_thumb_mtime[i-1] = desk_thumb_mtime[i];
+                desk_thumb_size[i-1] = desk_thumb_size[i];
+                desk_thumb_w[i-1] = desk_thumb_w[i];
+                desk_thumb_h[i-1] = desk_thumb_h[i];
+                desk_thumb_ok[i-1] = desk_thumb_ok[i];
+                for (int k = 0; k < DESK_THUMB_MAX * DESK_THUMB_MAX; k++)
+                    desk_thumb_px[i-1][k] = desk_thumb_px[i][k];
+            }
+            desk_thumb_n = DESKTOP_FILE_MAX - 1;
+            slot = desk_thumb_n++;
+        } else {
+            slot = desk_thumb_n++;
+        }
+    }
+    /* decode into slot */
+    int j = 0;
+    while (path[j] && j < 95) { desk_thumb_path[slot][j] = path[j]; j++; }
+    desk_thumb_path[slot][j] = '\0';
+    desk_thumb_mtime[slot] = mtime;
+    desk_thumb_size[slot] = isz;
+    desk_thumb_w[slot] = 0;
+    desk_thumb_h[slot] = 0;
+    desk_thumb_ok[slot] = -1;
+    if (desk_decode_thumb(path, isz, desk_thumb_px[slot], &desk_thumb_w[slot], &desk_thumb_h[slot])) {
+        desk_thumb_ok[slot] = 1;
+        return slot;
+    }
+    return -1;
 }
 
 static void desktop_scan_bureau(void)
@@ -8968,8 +9114,28 @@ void desktop_frame(void)
             gfx_blend_rect(fx - 4, fy - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00,0x78,0xD4), 80);
         }
         int isz = (desktop_icon_size == 0) ? 32 : (desktop_icon_size == 2) ? 56 : 44;
-        int ic = desktop_file_icon(desktop_files[i].name, desktop_files[i].is_dir);
-        icon_draw(ic, fx + 4, fy, isz);
+        char fpath[96];
+        int fp = 0;
+        const char *pref = "/Bureau/";
+        for (int q = 0; pref[q]; q++) fpath[fp++] = pref[q];
+        for (int q = 0; desktop_files[i].name[q] && fp < 94; q++) fpath[fp++] = desktop_files[i].name[q];
+        fpath[fp] = '\0';
+        int drew_thumb = 0;
+        if (!desktop_files[i].is_dir && desk_is_image_name(desktop_files[i].name)) {
+            uint64_t mt = vfs_mtime(fpath);
+            int slot = desk_thumb_get(fpath, mt, isz);
+            if (slot >= 0) {
+                int tw = desk_thumb_w[slot], th = desk_thumb_h[slot];
+                int dx = fx + 4 + (isz - tw) / 2;
+                int dy = fy + (isz - th) / 2;
+                gfx_blit_surface(desk_thumb_px[slot], dx, dy, tw, th, tw);
+                drew_thumb = 1;
+            }
+        }
+        if (!drew_thumb) {
+            int ic = desktop_file_icon(desktop_files[i].name, desktop_files[i].is_dir);
+            icon_draw(ic, fx + 4, fy, isz);
+        }
         if (desk_cut_idx == i) {
             gfx_blend_rect(fx + 4, fy, 44, 44, gfx_rgb(0xFF,0xFF,0xFF), 120);
         }
