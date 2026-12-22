@@ -22,14 +22,15 @@
 #define JS_CLS_MAX       96
 #define JS_ATTR_MAX      200
 #define JS_TEXT_MAX      768
-#define JS_SCRIPT_MAX    48
-#define JS_SCRIPT_POOL   262144
-#define JS_NET_MAX       1048576
-#define JS_XFORM_MAX     1200000
+#define JS_SCRIPT_MAX    64
+#define JS_SCRIPT_LIMIT  (2u * 1024u * 1024u)
+#define JS_TOTAL_BUDGET  (24u * 1024u * 1024u)
+#define JS_NET_MAX       (JS_SCRIPT_LIMIT + 16u)
+#define JS_XFORM_MAX     (JS_SCRIPT_LIMIT + 600000u)
 #define JS_SER_MAX       65536
 #define JS_STACK_MAX     64
 #define JS_TIMEOUT_TICKS 300
-#define JS_PAGE_TICKS    1200
+#define JS_PAGE_TICKS    3000
 
 enum { JS_DOC = 9, JS_ELEM = 1, JS_TEXT = 3 };
 
@@ -57,8 +58,6 @@ static struct js_node nodes[JS_NODE_MAX];
 static int node_count;
 static int body_id = -1, head_id = -1, html_id = -1, title_id = -1;
 
-static char script_pool[JS_SCRIPT_POOL];
-static unsigned script_pool_len;
 static struct js_script scripts[JS_SCRIPT_MAX];
 static int script_count;
 
@@ -713,15 +712,11 @@ static void parse_html(const char *s, unsigned long len, int root)
                 sc->line = ln;
                 unsigned long cl = end - i;
                 if (src[0] == '\0') {
-                    if (script_pool_len + cl <= JS_SCRIPT_POOL) {
-                        sc->off = script_pool_len;
-                        sc->len = (unsigned)cl;
-                        for (unsigned long k = 0; k < cl; k++)
-                            script_pool[script_pool_len + k] = s[i + k];
-                        script_pool_len += (unsigned)cl;
-                    } else {
-                        sc->too_big = 1;
-                    }
+                    /* Inline source stays in pagebuf (untouched until all
+                     * scripts finish); no fixed script pool limit. */
+                    sc->off = (unsigned)i;
+                    sc->len = (unsigned)cl;
+                    if (cl > JS_SCRIPT_LIMIT) sc->too_big = 1;
                 }
             }
             if (close >= 0) {
@@ -1884,10 +1879,15 @@ static int wait_idle(unsigned long max)
     return !wc_net_busy();
 }
 
+static unsigned long fetch_total_size;
+static int fetch_too_big;
+
 static int fetch_url_resolved(const char *method, const char *full,
                               int secure, const char *body,
                               char *out, unsigned long cap)
 {
+    fetch_total_size = 0;
+    fetch_too_big = 0;
     if (!wait_idle(200000))
         return 0;
     long r;
@@ -1909,8 +1909,21 @@ static int fetch_url_resolved(const char *method, const char *full,
             break;
         n += (unsigned long)got;
     }
+    fetch_total_size = n;
+    if (n + 1 >= cap) {
+        char probe[256];
+        long more = wc_read(fd, probe, sizeof probe);
+        if (more > 0) {
+            fetch_too_big = 1;
+            fetch_total_size += (unsigned long)more;
+            while ((more = wc_read(fd, probe, sizeof probe)) > 0)
+                fetch_total_size += (unsigned long)more;
+        }
+    }
     wc_close(fd);
-    out[n] = '\0';
+    out[n < cap ? n : cap - 1] = '\0';
+    if (fetch_too_big)
+        return 0;
     struct wc_net_status st;
     if (wc_net_status(&st) == 0 && st.http_code == 0 && !st.ok)
         return 0;
@@ -2190,6 +2203,32 @@ static void log_js_error(int idx, const char *msg, const char *src, int line)
     wc_write(1, linebuf, n);
 }
 
+static unsigned long append_ul(char *b, unsigned long p, unsigned long v)
+{
+    char rev[24]; int k = 0;
+    if (v == 0) rev[k++] = '0';
+    while (v > 0) { rev[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0) b[p++] = rev[--k];
+    return p;
+}
+
+static void log_script_skip(int idx, const char *what, unsigned long size,
+                            const char *limit, const char *src, int line)
+{
+    char msg[640]; unsigned long p = 0;
+    for (unsigned long i = 0; what[i] && p + 1 < sizeof msg; i++) msg[p++] = what[i];
+    const char *t = " taille=";
+    for (unsigned long i = 0; t[i] && p + 1 < sizeof msg; i++) msg[p++] = t[i];
+    p = append_ul(msg, p, size);
+    t = " bytes (limite ";
+    for (unsigned long i = 0; t[i] && p + 1 < sizeof msg; i++) msg[p++] = t[i];
+    for (unsigned long i = 0; limit[i] && p + 1 < sizeof msg; i++) msg[p++] = limit[i];
+    t = ")";
+    for (unsigned long i = 0; t[i] && p + 1 < sizeof msg; i++) msg[p++] = t[i];
+    msg[p] = '\0';
+    log_js_error(idx, msg, src, line);
+}
+
 static int has_word(const char *s, unsigned n, const char *w)
 {
     unsigned wl = (unsigned)jlen(w);
@@ -2428,7 +2467,6 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     unsigned long start = wc_ticks();
     node_count = 0;
     body_id = head_id = html_id = title_id = -1;
-    script_pool_len = 0;
     script_count = 0;
     dom_dirty = 0;
     base_url = url ? url : "";
@@ -2484,6 +2522,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
 
     int ok = 0, errors = 0;
     unsigned long page_deadline = start + JS_PAGE_TICKS;
+    unsigned long js_total = 0;
     for (int i = 0; i < script_count; i++) {
         struct js_script *sc = &scripts[i];
         const char *code = 0;
@@ -2501,7 +2540,11 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
             }
             if (!fetch_url_any("GET", sc->src, "", netbuf, sizeof netbuf,
                                full, sizeof full, &secure)) {
-                log_js_error(i + 1, "script externe introuvable", full, 0);
+                if (fetch_too_big || fetch_total_size > JS_SCRIPT_LIMIT)
+                    log_script_skip(i + 1, "script trop volumineux",
+                                    fetch_total_size, "2 Mio", full, 0);
+                else
+                    log_js_error(i + 1, "script externe introuvable", full, 0);
                 errors++;
                 continue;
             }
@@ -2510,17 +2553,30 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
             src_name = full;
             line_base = 1;
         } else {
-            if (sc->too_big) {
-                log_js_error(i + 1, "script trop volumineux",
-                             base_url && base_url[0] ? base_url : "inline",
-                             line_base);
+            src_name = base_url && base_url[0] ? base_url : "inline";
+            if (sc->too_big || sc->len > JS_SCRIPT_LIMIT) {
+                log_script_skip(i + 1, "script trop volumineux",
+                                (unsigned long)sc->len, "2 Mio",
+                                src_name, line_base);
                 errors++;
                 continue;
             }
-            code = script_pool + sc->off;
+            code = pagebuf + sc->off;
             len = sc->len;
-            src_name = base_url && base_url[0] ? base_url : "inline";
         }
+        if ((unsigned long)len > JS_SCRIPT_LIMIT) {
+            log_script_skip(i + 1, "script trop volumineux",
+                            (unsigned long)len, "2 Mio", src_name, line_base);
+            errors++;
+            continue;
+        }
+        if (js_total + (unsigned long)len > JS_TOTAL_BUDGET) {
+            log_script_skip(i + 1, "budget JavaScript total depasse",
+                            (unsigned long)len, "24 Mio", src_name, line_base);
+            errors++;
+            continue;
+        }
+        js_total += (unsigned long)len;
         if (eval_script(code, len, i + 1, page_deadline, src_name, line_base) == 0)
             ok++;
         else

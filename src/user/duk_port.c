@@ -13,10 +13,11 @@
 
 void *memcpy(void *dst, const void *src, unsigned long n);
 
-#define DUK_HEAP_BYTES (4u * 1024u * 1024u)
+#define DUK_HEAP_BYTES (8u * 1024u * 1024u)
 
 static unsigned char duk_heap[DUK_HEAP_BYTES] __attribute__((aligned(16)));
 static int duk_heap_ready;
+static unsigned long wc_deadline;
 
 struct duk_blk {
     unsigned long size;          /* payload bytes, excluding this header */
@@ -39,6 +40,10 @@ static void duk_heap_init(void)
 void *duk_port_alloc(void *udata, unsigned long size)
 {
     (void)udata;
+    /* Duktape's compile phase does not poll the execution timeout hook; fail
+     * allocations once the per-script deadline passes so a giant script
+     * cannot freeze the browser. */
+    if (wc_deadline && wc_ticks() > wc_deadline) return 0;
     if (!duk_heap_ready)
         duk_heap_init();
     if (size == 0)
@@ -67,6 +72,7 @@ void *duk_port_alloc(void *udata, unsigned long size)
 void *duk_port_realloc(void *udata, void *ptr, unsigned long size)
 {
     (void)udata;
+    if (wc_deadline && wc_ticks() > wc_deadline) return 0;
     if (!ptr)
         return duk_port_alloc(udata, size);
     if (size == 0) {
@@ -367,7 +373,6 @@ int wc_port_sscanf(const char *str, const char *fmt, ...)
 }
 
 /* --- script execution deadline (infinite-loop protection) --------------- */
-static unsigned long wc_deadline;
 
 void wc_port_set_deadline(unsigned long ticks)
 {

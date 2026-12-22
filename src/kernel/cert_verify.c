@@ -399,7 +399,7 @@ int cert_verify_chain(const uint8_t *list, int listlen,
                       char *root_out, int root_cap,
                       char *reason_out, int reason_cap)
 {
-    cert_t chain[8];
+    cert_t chain[16];
     int n = 0, off = 0;
     uint64_t now = rtc_unix_now();
 
@@ -413,7 +413,7 @@ int cert_verify_chain(const uint8_t *list, int listlen,
         }
         int clen = get24(list + off);
         off += 3;
-        if (clen <= 0 || clen > listlen - off || n >= 8) {
+        if (clen <= 0 || clen > listlen - off || n >= 16) {
             copy_str(reason_out, reason_cap, "certificat mal forme");
             return 0;
         }
@@ -482,7 +482,10 @@ int cert_verify_chain(const uint8_t *list, int listlen,
                                  memcmp(top->issuer, rt.subject,
                                         (size_t)top->issuerlen) == 0 &&
                                  verify_cert_sig(top, &rt);
-            if ((same_anchor || issued_by_root) && verify_cert_sig(&rt, &rt)) {
+            /* The trust anchor is local and explicitly trusted, so its own
+             * self-signature is not verified (old roots can use SHA-1 while
+             * all server-chain signatures are still checked with SHA-256/384). */
+            if (same_anchor || issued_by_root) {
                 anchor_label = root_store[j].label;
                 break;
             }

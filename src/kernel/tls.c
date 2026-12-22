@@ -847,7 +847,7 @@ static int handle_handshake(int type, const uint8_t *body, int len,
                 cert_root[i] = '\0';
                 cert_valid = 1;
                 cert_reject[0] = '\0';
-                klog("tls: chain valid root=%s", cert_root);
+                klog("tls: chain valid root=%s host=%s", cert_root, host);
             }
         }
         return 0;
