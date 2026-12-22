@@ -539,6 +539,20 @@ jobs:
           path: /tmp/shot-browserlive.log
           if-no-files-found: ignore
 
+      - name: JavaScript execution, DOM mutations and isolated errors (browserjs)
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          python3 tools/qemu-desktop.py windclone.iso browserjs > /tmp/shot-browserjs.log 2>&1
+          echo "=== browserjs log ==="; cat /tmp/shot-browserjs.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browserjs-log
+          path: /tmp/shot-browserjs.log
+          if-no-files-found: ignore
+
       - name: Real sites GitHub and YouTube when network is available (browsersites)
         timeout-minutes: 8
         continue-on-error: true

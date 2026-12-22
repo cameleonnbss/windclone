@@ -35,6 +35,18 @@ INITRD       := build/initrd.tar
 USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
+# Duktape (vendored, MIT) is the one userland object compiled with SSE2: its C
+# API passes doubles in XMM registers and the engine uses SSE2 arithmetic. The
+# kernel enables SSE at boot and switches FXSAVE state per process.
+DUKCFLAGS := -std=gnu11 -O2 -Wall -Wextra \
+             -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare \
+             -Wno-unused-but-set-variable -Wno-format-truncation \
+             -ffreestanding -fno-pic -fno-pie -mno-red-zone \
+             -msse2 -mfpmath=sse \
+             -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
+             -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
+             -Ivendor/duktape -Isrc/kernel -Isrc/user -MMD -MP
+
 # -mno-sse... : keep gcc from emitting SSE/AVX. At boot time CR4/XMM state
 # is not guaranteed, and -O2 happily vectorises loops (movdqa etc.) which
 # faults before we even have an IDT -> triple fault. Same flags Linux uses.
@@ -121,11 +133,30 @@ build/%.o: src/user/%.c $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(UCFLAGS) -c $< -o $@
 
+build/duktape.o: vendor/duktape/duktape.c vendor/duktape/duktape.h vendor/duktape/duk_config.h
+	@mkdir -p build
+	$(CC) $(DUKCFLAGS) -c $< -o $@
+
+build/browser_js.o: src/user/browser_js.c src/user/browser_js.h src/user/duk_port.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) $(DUKCFLAGS) -c $< -o $@
+
+build/duk_port.o: src/user/duk_port.c src/user/duk_port.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) $(DUKCFLAGS) -c $< -o $@
+
+build/duk_asm.o: src/user/duk_asm.asm
+	@mkdir -p build
+	$(NASM) -f elf64 -o $@ $<
+
 build/%: build/%.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ $<
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o
+
 build/hog: build/hog.o linkers/hog.ld
 	$(CC) -T linkers/hog.ld -nostdlib -static -no-pie \
 	    -z max-page-size=0x1000 -z noexecstack \

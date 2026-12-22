@@ -544,6 +544,35 @@ YT_FAST_BODY = (
     ']}};</script>'
     '<p>Decodage anticipe: moov en tete.</p>'
     '</body></html>')
+JS_BODY = (
+    '<html><head><title>JS WindClone</title>'
+    '<style>p{color:#38bdf8}</style></head><body>'
+    '<h1>JavaScript local</h1>'
+    '<p id="target">Texte initial</p>'
+    '<div id="result">En attente</div>'
+    '<div id="written"></div>'
+    '<script>'
+    'document.getElementById("target").textContent = "Paragraphe modifie par JS";'
+    'var n = document.createElement("span");'
+    'n.textContent = " (ajoute)";'
+    'document.getElementById("target").appendChild(n);'
+    'document.getElementById("written").innerHTML = "<b>Ecrit par innerHTML</b>";'
+    'document.write("<p id=\\"dw\\">Document.write OK</p>");'
+    'console.log("js-console-ok " + JSON.stringify({a:1}));'
+    'localStorage.setItem("wc_js_key", "valeur-locale");'
+    'if (localStorage.getItem("wc_js_key") !== "valeur-locale") throw new Error("localStorage casse");'
+    'window.alert("alerte js");'
+    'setTimeout(function(){ document.getElementById("written").appendChild(document.createTextNode(" timer-ok")); }, 0);'
+    '</script>'
+    '<script>throw new Error("erreur volontaire browserjs");</script>'
+    '<script>'
+    'var x = new XMLHttpRequest();'
+    'x.open("GET", "/js-echo", true);'
+    'x.onreadystatechange = function(){ if (x.readyState === 4) {'
+    'document.getElementById("result").textContent = "Reponse: " + x.responseText; } };'
+    'x.send();'
+    '</script>'
+    '</body></html>')
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -2102,6 +2131,39 @@ def scenario_actions(sc, mon, W, H):
             print("BROWSERSITES: no real site with CERT VALIDE (see lines above)")
         else:
             print("BROWSERSITES OK")
+
+    elif sc == "browserjs":
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/js.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        bpid = int(m.group(1))
+        mark, _ = wait_serial_after(mark, r"js: console js-console-ok", timeout=90)
+        mark, _ = wait_serial_after(mark, r"js: alert alerte js", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: erreur script 2: Error: erreur volontaire browserjs", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: scripts=3 ok=2 erreurs=1 time=\d+ms", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title JS WindClone", timeout=30)
+        time.sleep(0.8)
+        txt = read_log()
+        if "browser: text " not in txt:
+            raise SystemExit("browserjs: no cleaned text log")
+        for want in ("Paragraphe modifie par JS (ajoute)", "Ecrit par innerHTML",
+                     "Reponse: reponse-js-ok"):
+            if want not in txt:
+                raise SystemExit("browserjs: missing mutated text %r" % want)
+        if "secretScriptMarker" in txt:
+            raise SystemExit("browserjs: script source leaked to log")
+        mon.shot("/tmp/wc-browser-js.png")
+        # Page must still be alive after a throwing script: navigate to home.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/js.html\n")
+        mark, _ = wait_serial_after(mark, r"js: console js-console-ok", timeout=90)
+        mark, _ = wait_serial_after(mark, r"js: erreur script 2: Error: erreur volontaire browserjs", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: scripts=3 ok=2 erreurs=1 time=\d+ms", timeout=30)
+        print("BROWSERJS OK: scripts=3 ok=2 erreurs=1, DOM mutations visible, XHR local, error isolated")
 
     elif sc == "browserreal":
         # Real-page pass: multiple cookies with replacement, history back/forward,
@@ -9042,6 +9104,8 @@ MARKERS = {
                         "browser: title POST OK",
                         "http: cookie set wc_session", "browser: title Cookie OK",
                         "browser: image 640x360 decoded"],
+    "browserjs": ["js: scripts=", "js: erreur script", "browser: title JS WindClone",
+                  "Paragraphe modifie par JS", "Reponse: reponse-js-ok"],
     "browserreal": ["http: cookie set wc_session=", "http: cookie set wc_theme=light",
                     "browser: title Session multi OK",
                     "http: redirect to /real.html", "net: following redirect to /real.html",
@@ -9997,7 +10061,7 @@ def main():
               "browsertest", "browservideo", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
               "browserlarge", "browsertabs", "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
-              "browserreal", "browserlive"):
+              "browserreal", "browserlive", "browserjs"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -10018,6 +10082,8 @@ def main():
                 fh.write(IMG640_HTML)
             with open(os.path.join(webdir, "real.html"), "w") as fh:
                 fh.write(REAL_BODY)
+            with open(os.path.join(webdir, "js.html"), "w") as fh:
+                fh.write(JS_BODY)
             write_real_png(os.path.join(webdir, "real.png"))
             with open(os.path.join(webdir, "yt_like.html"), "w") as fh:
                 fh.write(YT_LIKE_BODY)

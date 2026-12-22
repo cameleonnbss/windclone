@@ -43,6 +43,25 @@ extern void user_exit_to_kernel(void) __attribute__((noreturn));
 
 #define PROC_PRIO_DEFAULT 0
 
+static unsigned char fx_template[512] __attribute__((aligned(16)));
+static int fx_template_valid;
+
+static inline void fx_save_area(void *p)
+{
+    __asm__ volatile("fxsave64 (%0)" : : "r"(p) : "memory");
+}
+
+static inline void fx_load_area(const void *p)
+{
+    __asm__ volatile("fxrstor64 (%0)" : : "r"(p) : "memory");
+}
+
+void proc_fx_init(void)
+{
+    fx_save_area(fx_template);
+    fx_template_valid = 1;
+}
+
 static struct proc table[PROC_MAX];
 /* One private 16 KiB kernel stack per table slot. The CPU loads a task's stack
  * top from TSS.RSP0 on every ring 3 -> ring 0 transition, so two tasks never
@@ -194,6 +213,11 @@ static int proc_setup_stack(struct proc *p, int argc,
         return -1;
     sp -= words * 8;
     sp &= ~0xFULL;
+    /* A C function follows the SysV ABI expecting RSP % 16 == 8 at its
+     * entry (as after a call pushed the return address). The old kernel
+     * handed RSP % 16 == 0; harmless without SSE, but Duktape's movaps on
+     * the stack faults #GP when a caller is off by 8. */
+    sp -= 8;
     if (sp < floor)
         return -1;
 
@@ -479,6 +503,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     p->ctx.vector = 0x80;
     p->ctx.rdi = (uint64_t)argc;
     p->ctx.rsi = rsp + 8;
+    p->fx_valid = 0;
 
     /* The reaper link: a process spawned while the scheduler runs belongs to
      * the process that spawned it, so its zombie waits for *that* parent's
@@ -804,6 +829,8 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
 {
     int c = current;
     table[c].ctx = *f;
+    fx_save_area(table[c].fxstate);
+    table[c].fx_valid = 1;
     if (mode == SWITCH_EXIT) {
         table[c].exit_code = code;
         table[c].state = PROC_EXITED;
@@ -861,6 +888,12 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
         gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
         paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
         paging_switch(q->cr3);
+        if (q->fx_valid)
+            fx_load_area(q->fxstate);
+        else if (fx_template_valid) {
+            fx_load_area(fx_template);
+            q->fx_valid = 1;
+        }
         *f = q->ctx;
         wakeup_deliver(q, f);      /* parent's CR3 is live: deliver now */
         return;                    /* stub iretq resumes q */
@@ -949,6 +982,8 @@ int proc_timer_preempt(struct syscall_frame *f)
 
     int c = current;
     table[c].ctx = *f;
+    fx_save_area(table[c].fxstate);
+    table[c].fx_valid = 1;
     table[c].state = PROC_READY;
     table[c].cpu_ticks++;
     table[c].vruntime += VRUN_SCALE / proc_weight(table[c].priority);
@@ -993,6 +1028,12 @@ int proc_timer_preempt(struct syscall_frame *f)
     gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
     paging_switch(q->cr3);
+    if (q->fx_valid)
+        fx_load_area(q->fxstate);
+    else if (fx_template_valid) {
+        fx_load_area(fx_template);
+        q->fx_valid = 1;
+    }
     *f = q->ctx;
     wakeup_deliver(q, f);
     return 1;
@@ -1475,6 +1516,10 @@ void proc_run_all(void)
     gdt_set_irq_stack_top(p->kstack_top ? p->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
     paging_switch(p->cr3);
+    if (fx_template_valid) {
+        fx_load_area(fx_template);
+        p->fx_valid = 1;
+    }
     usermode_enter(p->ctx.rip, p->ctx.user_rsp, p->ctx.rdi, p->ctx.rsi);
 
     /* Reached only when the last process exited and unwound here. */
@@ -1510,6 +1555,11 @@ static const char *proc_basename(const char *name)
  * first because `free_idx`'s page tables cannot be freed while its CR3 is live. */
 static void sched_unwind_to_idle(int free_idx)
 {
+    if (current >= 0 && table[current].state != PROC_FREE &&
+        table[current].state != PROC_KERNEL) {
+        fx_save_area(table[current].fxstate);
+        table[current].fx_valid = 1;
+    }
     current = -1;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     paging_use_kernel();
@@ -1689,6 +1739,12 @@ void proc_sched_visit(void)
      * is the same one for both: deliver wherever a saved frame becomes a running
      * process, not only where a switch chooses one. */
     wakeup_deliver(p, &p->ctx);
+    if (p->fx_valid)
+        fx_load_area(p->fxstate);
+    else if (fx_template_valid) {
+        fx_load_area(fx_template);
+        p->fx_valid = 1;
+    }
     usermode_resume(&p->ctx);
 
     /* Back only when a switch or a preempt handed the CPU home. */

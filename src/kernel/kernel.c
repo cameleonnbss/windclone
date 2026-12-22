@@ -245,6 +245,24 @@ static void heap_selftest(void)
 /* kmain — the kernel entry point (ELF e_entry)                        */
 /* ------------------------------------------------------------------ */
 
+/* Enable x87/SSE for ring 3. The kernel itself is built with -mno-sse; only
+ * the Duktape engine object and its JS glue use SSE2. Each process owns an
+ * FXSAVE area switched by the scheduler (see proc_fx_init / sched_switch). */
+static void cpu_enable_sse(void)
+{
+    uint64_t cr0, cr4;
+    __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+    cr0 &= ~(1ULL << 2);          /* EM = 0: x87/SSE present */
+    cr0 |=  (1ULL << 1);          /* MP = 1 */
+    cr0 &= ~(1ULL << 3);          /* TS = 0 */
+    __asm__ volatile("mov %0, %%cr0" : : "r"(cr0) : "memory");
+    __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+    cr4 |= (1ULL << 9) | (1ULL << 10);  /* OSFXSR | OSXMMEXCPT */
+    __asm__ volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
+    static const unsigned int mxcsr_init = 0x1F80;
+    __asm__ volatile("fninit\n\tldmxcsr %0" : : "m"(mxcsr_init) : "memory");
+}
+
 void kmain(void)
 {
     /* 1. Serial first: it works on BIOS *and* UEFI, and gives us
@@ -342,6 +360,10 @@ void kmain(void)
     syscall_init();
 
     timer_init(100);
+
+    /* SSE state for the freestanding JavaScript engine (Duktape). */
+    cpu_enable_sse();
+    proc_fx_init();
 
     /* 7. Phase 3 - input & devices. PCI first: pure port I/O, no
      *    interrupts needed. Then the 8042 keyboard init arms IRQ1, and

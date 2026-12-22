@@ -138,6 +138,9 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if path == "/js-echo":
+            self._send(200, "reponse-js-ok", ctype="text/plain; charset=utf-8")
+            return
         if path == "/post":
             q = urllib.parse.urlparse(self.path).query
             body = self._form_body(q)

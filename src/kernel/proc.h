@@ -160,6 +160,8 @@ struct proc {
     int      kstack_overflow;    /* canary corrupted by a kernel stack smash */
     uint64_t kstack_base;        /* guard bytes at the bottom of the stack  */
     uint64_t kstack_top;         /* initial RSP0 for ring 3 -> ring 0       */
+    unsigned char fxstate[512] __attribute__((aligned(16))); /* XMM/FPU save area */
+    int      fx_valid;
 };
 
 /* Load `path` into a fresh address space, set up its stack and command line,
@@ -173,6 +175,10 @@ int  proc_create(const char *path, int argc, const char *const *argv,
  * and returns there when the last process calls exit(). A no-op when there is
  * nothing runnable. */
 void proc_run_all(void);
+
+/* Enable the CPU FPU/SSE state and record the clean XMM template used for a
+ * process that has not run yet. Called once from kmain before ring 3. */
+void proc_fx_init(void);
 
 /* Called from the syscall handler when a process gives up the CPU, or exits.
  * These rewrite `f` so the stub's iretq resumes the next process, or unwind

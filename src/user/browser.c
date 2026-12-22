@@ -22,6 +22,7 @@
 #include "wcstr.h"
 #include "jpeg.h"
 #include "vidplay_embed.c"
+#include "browser_js.h"
 
 #define BR_PAGE_MAX    196608
 #define BR_LINE_MAX    160
@@ -720,42 +721,23 @@ static int attr(const char *body, const char *name, char *out, int cap)
 /* UTF-8 to the 5x7 ASCII font, with the common French letters folded. The
  * surface is deliberately ASCII, so an accent is not a different glyph here;
  * dropping the whole character would be worse than folding it. */
+static unsigned char fold_cp(int v);
+
 static int utf8_char(const char *s, int *used)
 {
     unsigned char a = (unsigned char)s[0];
     if (a < 0x80) { *used = 1; return a; }
-    if ((a & 0xE0) == 0xC0) {
-        unsigned char b = (unsigned char)s[1];
-        *used = (b >= 0x80 && b < 0xC0) ? 2 : 1;
-        if (b == 0xA9 || b == 0xA8 || b == 0xAA || b == 0xAB)
-            return 'E';                    /* e acute, e grave, e circumflex, e diaeresis */
-        if (b == 0xA0 || b == 0xA2 || b == 0xA1)
-            return 'A';
-        if (b == 0xA7)
-            return 'C';
-        if (b == 0xB4 || b == 0xB6 || b == 0xB9)
-            return 'O';
-        if (b == 0xAE || b == 0xAF || b == 0xBB)
-            return 'U';
-        if (b == 0xAC)
-            return 'I';
-        /* 0xC5 0x93 is oe, but it is a two-byte sequence too. */
-        return '?';
+    if ((a & 0xE0) == 0xC0 && ((unsigned char)s[1] & 0xC0) == 0x80) {
+        int cp = ((a & 0x1F) << 6) | ((unsigned char)s[1] & 0x3F);
+        *used = 2;
+        return fold_cp(cp);
     }
-    if ((a & 0xF0) == 0xE0) {
-        unsigned char b = (unsigned char)s[1], c = (unsigned char)s[2];
+    if ((a & 0xF0) == 0xE0 && ((unsigned char)s[1] & 0xC0) == 0x80 &&
+        ((unsigned char)s[2] & 0xC0) == 0x80) {
+        int cp = ((a & 0x0F) << 12) | (((unsigned char)s[1] & 0x3F) << 6) |
+                 ((unsigned char)s[2] & 0x3F);
         *used = 3;
-        if (b == 0x82 && c == 0xAC) return 'E';   /* euro */
-        if (b == 0xC3) {
-            if (c == 0xA9 || c == 0xA8 || c == 0xAA || c == 0xAB) return 'E';
-            if (c == 0xA0 || c == 0xA2 || c == 0xA1) return 'A';
-            if (c == 0xA7) return 'C';
-            if (c == 0xB4 || c == 0xB6 || c == 0xB9) return 'O';
-            if (c == 0xAE || c == 0xAF || c == 0xBB) return 'U';
-            if (c == 0xAC || c == 0xAE) return 'I';
-        }
-        if (b == 0xC5 && c == 0x93) return 'O';
-        return '?';
+        return fold_cp(cp);
     }
     *used = 1;
     return '?';
@@ -3400,6 +3382,15 @@ static void load_fetched(void)
         return;
     }
 
+    {
+        /* Run the page's <script> tags against a small DOM. When a script
+         * changes a node, the serialized DOM replaces the raw HTML so the
+         * text surface shows the mutation. */
+        const char *js_url = display[0] != '\0' ? display : current_url;
+        unsigned nlen = br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
+        if (nlen != 0)
+            plen = nlen;
+    }
     digest = wc_fnv1a(page, plen);
     yt_stream[0] = '\0';
     render_html(page);

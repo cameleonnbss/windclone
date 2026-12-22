@@ -116,6 +116,11 @@ static int build_stack(int argc, const char *const *argv, uint64_t *rsp_out)
         return -1;
     sp -= words * 8;
     sp &= ~0xFULL;
+    /* A C function follows the SysV ABI expecting RSP % 16 == 8 at its
+     * entry (as after a call pushed the return address). The old kernel
+     * handed RSP % 16 == 0; harmless without SSE, but Duktape's movaps on
+     * the stack faults #GP when a caller is off by 8. */
+    sp -= 8;
     if (sp < floor)
         return -1;
 

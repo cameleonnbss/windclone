@@ -22,7 +22,7 @@
 
 #define USER_BASE        0x400000ULL                    /* 4 MiB  */
 #define USER_STACK_TOP   0x8000000ULL                   /* 128 MiB */
-#define USER_STACK_SIZE  0x4000ULL                      /* 16 KiB */
+#define USER_STACK_SIZE  0x20000ULL                     /* 128 KiB (JS engine needs room) */
 #define USER_STACK_BOTTOM (USER_STACK_TOP - USER_STACK_SIZE)
 
 /* Ceiling for a program's whole address space. The kernel and the HHDM live
