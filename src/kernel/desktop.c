@@ -222,6 +222,19 @@ static uint64_t notif_last_push = 0;
 static int tb_ctx_open = 0;
 static int tb_ctx_id = -1;
 static int tb_ctx_x = 0, tb_ctx_y = 0;
+#define TB_CTX_W 260
+#define TB_CTX_HDR 26
+#define TB_CTX_ROW 24
+#define TB_CTX_H (TB_CTX_HDR + 2 * TB_CTX_ROW + 6)
+static void tb_ctx_menu_rect(int W, int H, int *x, int *y)
+{
+    int mx = tb_ctx_x, my = tb_ctx_y - TB_CTX_H;
+    if (mx + TB_CTX_W > W) mx = W - TB_CTX_W - 4;
+    if (mx < 4) mx = 4;
+    if (my < 4) my = 4;
+    if (my + TB_CTX_H > H - 4) my = H - 4 - TB_CTX_H;
+    *x = mx; *y = my;
+}
 
 /* Taskbar thumbnail on hover. */
 static int tb_thumb_id = -1;
@@ -272,6 +285,7 @@ static int prev_snap_preview;
 
 /* Snap layouts popup (Windows 11: hover the maximise button). */
 static int snap_layout_open = 0;
+static int snap_layout_pinned = 0;
 static int snap_layout_win = -1;
 static int snap_layout_x = 0, snap_layout_y = 0;
 static uint64_t snap_layout_hover_tick = 0;
@@ -2737,16 +2751,21 @@ static void draw_switcher(int W, int H)
 static int taskbar_open_count(void)
 {
     int n = 0;
-    for (int i = 0; i < WIN_TOTAL; i++)
-        if (wins[i].open)
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (wins[i].open && (wins[i].desktop == -1 || wins[i].desktop == current_desktop))
             n++;
+        else if (tb_pinned[i] && !wins[i].open)
+            n++;
+    }
     return n;
 }
 
 static int taskbar_group_x(int W)
 {
     int n = taskbar_open_count();
-    int group = TB_BTN * (n + 2) + TB_GAP * (n + 1);
+    /* Three fixed buttons (Start, Search, Task View) plus every pinned or
+     * running window button; the whole group is centred as one block. */
+    int group = TB_BTN * (n + 3) + TB_GAP * (n + 2);
     int x = (W - group) / 2;
     if (x < 8) x = 8;
 
@@ -2911,7 +2930,7 @@ static void draw_taskview(int W, int H)
     gfx_blend_rect(0, 0, W, H, C_BLACK, 128);
 
     /* Title */
-    gfx_text_ui_big(W / 2 - 60, 20, "Vue des taches", C_WHITE);
+    gfx_text_ui_big(W / 2 - gfx_text_ui_width("Vue des taches") / 2, 20, "Vue des taches", C_WHITE);
 
     /* Desktop switcher at top. */
     int dthumb_w = 120, dthumb_h = 70, dgap = 12;
@@ -2928,7 +2947,7 @@ static void draw_taskview(int W, int H)
         gfx_round_rect(dx + 1, dy + 1, dthumb_w - 2, dthumb_h - 2, 5, C_BODY);
         char lbl[12]; lbl[0] = 'B'; lbl[1] = 'u'; lbl[2] = 'r'; lbl[3] = 'e'; lbl[4] = 'a'; lbl[5] = 'u'; lbl[6] = ' ';
         lbl[7] = (char)('1' + d); lbl[8] = '\0';
-        gfx_text_ui(dx + 8, dy + dthumb_h - 16, lbl, d == current_desktop ? C_WHITE : C_INK);
+        gfx_text_ui(dx + 8, dy + dthumb_h - 16, lbl, C_INK);
     }
     /* New desktop button */
     {
@@ -2961,7 +2980,7 @@ static void draw_taskview(int W, int H)
     int gap = 20;
     int total_w = cols * (thumb_w + gap) - gap;
     int start_x = (W - total_w) / 2;
-    int start_y = 80;
+    int start_y = 150;
 
     for (int i = 0; i < n; i++) {
         int col = i % cols;
@@ -2984,6 +3003,13 @@ static void draw_taskview(int W, int H)
         /* Icon */
         gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16),
                       16, tx + 4, ty + 4);
+        /* A small preview of the window body inside the thumbnail card. */
+        gfx_round_rect(tx + 8, ty + 30, thumb_w - 16, thumb_h - 38, 4, C_WHITE);
+        gfx_frame(tx + 8, ty + 30, thumb_w - 16, thumb_h - 38, C_CHROME_EDGE);
+        int pw0 = thumb_w > 80 ? 48 : 24;
+        gfx_round_rect(tx + 16, ty + 38, pw0, 8, 2, C_HOVER);
+        gfx_round_rect(tx + 16, ty + 52, thumb_w - 48, 6, 2, C_HOVER);
+        gfx_round_rect(tx + 16, ty + 64, thumb_w - 80, 6, 2, C_HOVER);
     }
 }
 
@@ -3055,6 +3081,8 @@ static void draw_taskbar(int W, int H)
     for (int id = 0; id < WIN_TOTAL; id++) {
         struct window *w = &wins[id];
         if (!w->open)
+            continue;
+        if (w->desktop != -1 && w->desktop != current_desktop)
             continue;
 
         int hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
@@ -4831,6 +4859,13 @@ static void handle_right_press(int mx, int my, int W, int H)
         ctx_close();
         return;
     }
+    if (tb_ctx_open) {
+        tb_ctx_open = 0;
+        painted_once = 0;
+        if (my >= H - TASKBAR_H && task_button_at(mx, my, W, H) >= 0) {
+            /* fall through to reopen on the newly right-clicked button */
+        } else return;
+    }
     if (startmenu_is_open()) {
         if (startmenu_right_click(mx, my, W, H))
             return;
@@ -4866,13 +4901,16 @@ static void handle_right_press(int mx, int my, int W, int H)
             tb_ctx_id = tid;
             tb_ctx_x = mx;
             tb_ctx_y = my;
-            if (tb_ctx_x + 180 > W) tb_ctx_x = W - 180;
-            if (tb_ctx_y - 80 < 0) tb_ctx_y = 80;
+            if (tb_ctx_x + TB_CTX_W > W) tb_ctx_x = W - TB_CTX_W;
+            if (tb_ctx_y - TB_CTX_H < 0) tb_ctx_y = TB_CTX_H;
             painted_once = 0;
             serial_write("wm: task menu\n");
             klog("wm: jumplist opened");
-            if (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL && recent_count[tb_ctx_id] > 0)
-                klog("wm: jumplist recent");
+            if (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
+                klog("wm: jumplist app %s", wins[tb_ctx_id].title);
+                if (recent_count[tb_ctx_id] > 0)
+                    klog("wm: jumplist recent");
+            }
             return;
         }
         /* empty taskbar area: context menu */
@@ -5859,6 +5897,7 @@ int desktop_key_char(int ch)
     }
     if (snap_layout_open && ch == 27) {
         snap_layout_open = 0;
+        snap_layout_pinned = 0;
         snap_layout_win = -1;
         painted_once = 0;
         return 1;
@@ -6364,6 +6403,9 @@ void desktop_key(int ev)
             desktop_count++;
             current_desktop = desktop_count - 1;
             serial_write("wm: virtual desktop created\n");
+            serial_write("wm: virtual desktop current ");
+            serial_write_dec((uint64_t)(current_desktop + 1));
+            serial_write("\n");
         }
         painted_once = 0;
         break;
@@ -6372,6 +6414,9 @@ void desktop_key(int ev)
         if (current_desktop > 0) current_desktop--;
         else current_desktop = desktop_count - 1;
         serial_write("wm: virtual desktop prev\n");
+        serial_write("wm: virtual desktop current ");
+        serial_write_dec((uint64_t)(current_desktop + 1));
+        serial_write("\n");
         painted_once = 0;
         break;
 
@@ -6379,8 +6424,34 @@ void desktop_key(int ev)
         if (current_desktop < desktop_count - 1) current_desktop++;
         else current_desktop = 0;
         serial_write("wm: virtual desktop next\n");
+        serial_write("wm: virtual desktop current ");
+        serial_write_dec((uint64_t)(current_desktop + 1));
+        serial_write("\n");
         painted_once = 0;
         break;
+
+    case WC_SYS_SNAP_LAYOUT: {
+        serial_write("wm: shortcut Win+Z\n");
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        if (tv_open) { tv_open = 0; painted_once = 0; }
+        int id = focused();
+        if (id < 0) {
+            klog("wm: snap layout with no window");
+            break;
+        }
+        snap_layout_open = 1;
+        snap_layout_pinned = 1;
+        snap_layout_win = id;
+        snap_layout_x = wins[id].x + wins[id].w - 220;
+        if (snap_layout_x < 4) snap_layout_x = 4;
+        if (snap_layout_x + 200 > W) snap_layout_x = W - 204;
+        snap_layout_y = wins[id].y + TITLE_H + 4;
+        if (snap_layout_y < 4) snap_layout_y = 4;
+        if (snap_layout_y + 160 > H - TASKBAR_H) snap_layout_y = H - TASKBAR_H - 164;
+        painted_once = 0;
+        klog("wm: snap layout open");
+        break;
+    }
 
     case WC_SYS_TASKVIEW:
         serial_write("wm: shortcut Win+Tab\n");
@@ -6661,7 +6732,7 @@ void desktop_key(int ev)
         else if (qs_open) { qs_open = 0; painted_once = 0; klog("wm: quick settings closed"); }
         else if (power_open) { power_open = 0; painted_once = 0; klog("wm: power menu closed"); }
         else if (search_open) { search_close(); }
-        else if (snap_layout_open) { snap_layout_open = 0; snap_layout_win = -1; painted_once = 0; }
+        else if (snap_layout_open) { snap_layout_open = 0; snap_layout_pinned = 0; snap_layout_win = -1; painted_once = 0; }
         else if (clip_hist_open) { clip_hist_open = 0; painted_once = 0; klog("wm: clipboard history closed"); }
         else if (sw_open) { sw_open = 0; painted_once = 0; serial_write("wm: switcher cancelled\n"); serial_write("wm: alt tab cancel\n"); }
         else if (uac_open) { uac_open = 0; serial_write("uac: denied\n"); painted_once = 0; }
@@ -6723,6 +6794,8 @@ static int task_button_at(int mx, int my, int W, int H)
     for (int id = 0; id < WIN_TOTAL; id++) {
         if (!wins[id].open)
             continue;
+        if (wins[id].desktop != -1 && wins[id].desktop != current_desktop)
+            continue;
         if (mx >= x && mx < x + TB_BTN)
             return id;
         x += TB_BTN + TB_GAP;
@@ -6767,7 +6840,7 @@ static void open_fixed(int id)
     w->anim_open = anim_clock();
     w->paint_slide = ANIM_TRAVEL;
     w->opened_tick = timer_ticks();
-    if (w->kind != WIN_PROGRAM) w->desktop = -1;
+    w->desktop = current_desktop;
     raise_window(id);
     klog("wm: window opened from a panel");
     if (id == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
@@ -7276,24 +7349,41 @@ static void handle_press(int mx, int my, int W, int H)
             int id = snap_layout_win;
             if (id >= 0 && id < WIN_TOTAL && wins[id].open) {
                 int work_h = H - TASKBAR_H;
-                /* zones: 0=TL,1=TR,2=BL,3=BR */
-                int zx = (clicked % 2) * (W/2);
-                int zy = (clicked / 2) * (work_h/2);
-                int zw = W/2;
-                int zh = work_h/2;
-                wins[id].x = zx;
-                wins[id].y = zy;
-                wins[id].w = zw;
-                wins[id].h = zh;
-                wins[id].max = 0;
-                wins[id].snap = 0;
+                struct window *w = &wins[id];
+                if (!w->max && !w->snap) {
+                    w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+                }
+                static const char *const lnames[4] = { "left", "right", "quarter", "full" };
+                if (clicked == 0) {
+                    w->x = 0; w->y = 0; w->w = W / 2; w->h = work_h; w->max = 0;
+                } else if (clicked == 1) {
+                    w->x = W / 2; w->y = 0; w->w = W / 2; w->h = work_h; w->max = 0;
+                } else if (clicked == 2) {
+                    w->x = 0; w->y = 0; w->w = W / 2; w->h = work_h / 2; w->max = 0;
+                } else {
+                    w->x = 0; w->y = 0; w->w = W; w->h = work_h; w->max = 1;
+                }
+                w->snap = 0;
+                w->fullscreen = 0;
                 raise_window(id);
                 serial_write("wm: snap layout ");
                 serial_write_dec((uint64_t)clicked);
                 serial_write("\n");
+                serial_write("wm: snap applied ");
+                serial_write(lnames[clicked]);
+                serial_write(" ");
+                serial_write_dec((uint64_t)w->w);
+                serial_write("x");
+                serial_write_dec((uint64_t)w->h);
+                serial_write(" at ");
+                serial_write_dec((uint64_t)w->x);
+                serial_write(",");
+                serial_write_dec((uint64_t)w->y);
+                serial_write("\n");
             }
         }
         snap_layout_open = 0;
+        snap_layout_pinned = 0;
         snap_layout_win = -1;
         painted_once = 0;
         return;
@@ -7389,32 +7479,20 @@ static void handle_press(int mx, int my, int W, int H)
     }
     if (tb_ctx_open) {
         int pinned = desktop_taskbar_is_pinned(tb_ctx_id);
-        int nitems = pinned ? 4 : 3;
-        int x = tb_ctx_x, y = tb_ctx_y - nitems * 22;
-        if (y < 4) y = 4;
-        if (mx >= x && mx < x + 180 && my >= y && my < y + nitems * 22) {
-            int item = (my - y) / 22;
-            if (item == 0) {
-                wins[tb_ctx_id].min = 0; wins[tb_ctx_id].open = 1;
-                wins[tb_ctx_id].anim_min = 0;
-                wins[tb_ctx_id].anim_open = anim_clock();
-                wins[tb_ctx_id].paint_slide = ANIM_TRAVEL;
-                raise_window(tb_ctx_id);
-                serial_write("wm: task button restore\n");
-            } else if (item == 1) {
-                wins[tb_ctx_id].min = 1;
-                wins[tb_ctx_id].anim_min = anim_clock();
-                serial_write("wm: task button minimize\n");
-                serial_write("wm: min start tick ");
-                serial_write_dec(wins[tb_ctx_id].anim_min);
-                serial_write("\n");
-            } else if (item == 2) {
-                close_window(tb_ctx_id);
-                serial_write("wm: task button close\n");
-            } else if (item == 3 && pinned) {
-                desktop_taskbar_pin(tb_ctx_id, 0);
-                serial_write("wm: taskbar unpinned\n");
-            }
+        int x, y;
+        tb_ctx_menu_rect(W, H, &x, &y);
+        int item = -1;
+        if (mx >= x && mx < x + TB_CTX_W) {
+            int ry = y + TB_CTX_HDR + 2;
+            if (my >= ry && my < ry + TB_CTX_ROW) item = 0;
+            else if (my >= ry + TB_CTX_ROW && my < ry + 2 * TB_CTX_ROW) item = 1;
+        }
+        if (item == 0 && tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
+            desktop_taskbar_pin(tb_ctx_id, !pinned);
+            serial_write(pinned ? "wm: jumplist action unpin\n" : "wm: jumplist action pin\n");
+        } else if (item == 1 && tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) {
+            if (wins[tb_ctx_id].open) close_window(tb_ctx_id);
+            serial_write("wm: jumplist action close\n");
         }
         klog("wm: task button menu");
         tb_ctx_open = 0;
@@ -7566,6 +7644,9 @@ static void handle_press(int mx, int my, int W, int H)
                 tv_open = 0;
                 painted_once = 0;
                 serial_write("wm: virtual desktop switched\n");
+                serial_write("wm: virtual desktop current ");
+                serial_write_dec((uint64_t)(current_desktop + 1));
+                serial_write("\n");
                 return;
             }
         }
@@ -7579,6 +7660,9 @@ static void handle_press(int mx, int my, int W, int H)
                     rubber_armed = 0;
                     rubber_active = 0;
                     serial_write("wm: virtual desktop created\n");
+                    serial_write("wm: virtual desktop current ");
+                    serial_write_dec((uint64_t)(current_desktop + 1));
+                    serial_write("\n");
                 }
                 tv_open = 0;
                 painted_once = 0;
@@ -7589,17 +7673,19 @@ static void handle_press(int mx, int my, int W, int H)
         int n = 0;
         int ids[WIN_TOTAL];
         for (int i = 0; i < WIN_TOTAL; i++)
-            if (wins[i].open && !wins[i].min)
+            if (wins[i].open && !wins[i].min &&
+                (wins[i].desktop == -1 || wins[i].desktop == current_desktop))
                 ids[n++] = i;
 
         int cols = n > 3 ? 3 : n;
+        if (cols < 1) cols = 1;
         int thumb_w = (W - 80) / cols;
         int thumb_h = thumb_w * 3 / 4;
         if (thumb_h > 240) thumb_h = 240;
         int gap = 20;
         int total_w = cols * (thumb_w + gap) - gap;
         int start_x = (W - total_w) / 2;
-        int start_y = 80;
+        int start_y = 150;
 
         for (int i = 0; i < n; i++) {
             int col = i % cols;
@@ -7610,7 +7696,14 @@ static void handle_press(int mx, int my, int W, int H)
                 raise_window(ids[i]);
                 tv_open = 0;
                 painted_once = 0;
+                klog("wm: task view closed");
                 klog("wm: task view selected window");
+                serial_write("wm: task view selected id ");
+                serial_write_dec((uint64_t)ids[i]);
+                serial_write("\n");
+                serial_write("wm: virtual desktop current ");
+                serial_write_dec((uint64_t)(current_desktop + 1));
+                serial_write("\n");
                 return;
             }
         }
@@ -8414,7 +8507,7 @@ static void layout(void)
         wins[i].snap = SNAP_NONE;
         wins[i].anim_min = 0;
         wins[i].paint_close = 0;
-        wins[i].desktop = (wins[i].kind == WIN_PROGRAM) ? 0 : -1;
+        wins[i].desktop = 0;
     }
 
     /* Paint the wallpaper once into its own surface, now that the screen size
@@ -9894,6 +9987,7 @@ void desktop_frame(void)
                 snap_layout_hover_tick = timer_ticks();
             } else if (!snap_layout_open && (timer_ticks() - snap_layout_hover_tick) > 12) {
                 snap_layout_open = 1;
+                snap_layout_pinned = 0;
                 snap_layout_win = hover_win;
                 snap_layout_x = wins[hover_win].x + wins[hover_win].w - 220;
                 if (snap_layout_x < 4) snap_layout_x = 4;
@@ -9902,8 +9996,8 @@ void desktop_frame(void)
             }
         } else {
             snap_layout_hover_win = -1;
-            if (snap_layout_open) {
-                /* close if mouse not over popup */
+            if (snap_layout_open && !snap_layout_pinned) {
+                /* close if mouse not over popup (a keyboard Win+Z popup stays) */
                 if (mx < snap_layout_x || mx >= snap_layout_x + 200 ||
                     my < snap_layout_y || my >= snap_layout_y + 160) {
                     snap_layout_open = 0;
@@ -10348,7 +10442,7 @@ void desktop_frame(void)
         /* 2x2 grid of zones */
         int cw = 88, ch = 60, gap = 8;
         int sx = x + 12, sy = y + 30;
-        const char *labels[4] = { "HG", "HD", "BG", "BD" };
+        const char *labels[4] = { "Gauche", "Droite", "Quart", "Plein" };
         for (int r = 0; r < 2; r++) {
             for (int c = 0; c < 2; c++) {
                 int zx = sx + c * (cw + gap);
@@ -10390,14 +10484,22 @@ void desktop_frame(void)
     }
     if (tb_ctx_open) {
         int pinned = desktop_taskbar_is_pinned(tb_ctx_id);
-        int nitems = pinned ? 4 : 3;
-        int x = tb_ctx_x, y = tb_ctx_y - nitems * 22;
-        if (y < 4) y = 4;
-        gfx_round_rect(x, y, 180, nitems * 22, 6, C_WHITE);
-        gfx_frame(x, y, 180, nitems * 22, C_CHROME_EDGE);
-        const char *items[4] = { "Restaurer", "Reduire", "Fermer", "Detacher de la barre" };
-        for (int i = 0; i < nitems; i++) {
-            gfx_text_ui(x + 8, y + i * 22 + 4, items[i], C_INK);
+        int x, y;
+        tb_ctx_menu_rect(W, H, &x, &y);
+        gfx_round_rect(x, y, TB_CTX_W, TB_CTX_H, 6, C_WHITE);
+        gfx_frame(x, y, TB_CTX_W, TB_CTX_H, C_CHROME_EDGE);
+        const char *title = (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) ? wins[tb_ctx_id].title : "";
+        gfx_text_ui_ellipsis(x + 10, y + 7, title, TB_CTX_W - 20, C_INK);
+        gfx_fill(x + 6, y + TB_CTX_HDR - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);
+        const char *items[2] = {
+            pinned ? "Desepingler de la barre des taches" : "Epingler a la barre des taches",
+            "Fermer la fenetre"
+        };
+        for (int i = 0; i < 2; i++) {
+            int ry = y + TB_CTX_HDR + 2 + i * TB_CTX_ROW;
+            int hot = mx >= x + 4 && mx < x + TB_CTX_W - 4 && my >= ry && my < ry + TB_CTX_ROW;
+            if (hot) gfx_round_rect(x + 4, ry, TB_CTX_W - 8, TB_CTX_ROW, 4, C_HOVER);
+            gfx_text_ui_ellipsis(x + 10, ry + 6, items[i], TB_CTX_W - 20, C_INK);
         }
     }
     if (notif_open) {
