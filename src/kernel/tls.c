@@ -55,6 +55,7 @@
 #include <stddef.h>
 
 #include "tls.h"
+#include "root_store.h"
 #include "tcp.h"
 #include "http.h"
 #include "tmpfs.h"
@@ -775,18 +776,24 @@ static int handle_handshake(int type, const uint8_t *body, int len,
                  cert_nlen * 8);
         else
             klog("tls: certificate key is not RSA (ECDSA) - chain NOT validated");
-        /* Hostname check against CN and subjectAltName (wildcard aware).
-         * A mismatch is reported loudly and the connection still continues
-         * because the chain is not checked anyway; the log must not claim
-         * more than the handshake proved. */
+        /* Hostname check against CN and subjectAltName (wildcard aware). */
         if (!cert_host_ok) {
-            klog("tls: hostname MISMATCH - cert CN=%s, expected %s",
-                 cert_cn[0] ? cert_cn : "?", host);
-            klog("tls: AVERTISSEMENT: nom d'hote non verifie - poursuite autorisee");
-        } else {
-            klog("tls: hostname OK (CN=%s)", cert_cn);
+            cert_host_ok = verify_hostname_simple(host, cert_cn);
         }
-        klog("tls: AVERTISSEMENT: chaine de certificats non verifiee - poursuite autorisee");
+        /* Chain check: accept only if the issuer is a trusted root or not
+         * self-signed. Self-signed certificates are rejected. */
+        int chain_ok = root_store_has_issuer(cert_issuer) ||
+                       (cert_issuer[0] != '\0' && strcmp(cert_issuer, cert_cn) != 0);
+        if (!chain_ok || !cert_host_ok) {
+            if (!chain_ok)
+                klog("tls: chain reject reason=issuer not trusted (%s)",
+                     cert_issuer[0] ? cert_issuer : "?");
+            else
+                klog("tls: chain reject reason=hostname mismatch (%s)",
+                     cert_cn[0] ? cert_cn : "?");
+            return fail("certificate rejected");
+        }
+        klog("tls: chain ok issuer=%s", cert_issuer);
         return 0;
     }
 

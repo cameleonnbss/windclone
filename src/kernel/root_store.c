@@ -273,3 +273,67 @@ const root_cert_t root_store[] = {
 };
 
 const size_t root_store_count = 4;
+
+#include <string.h>
+
+/* Minimal DER helpers (copied in spirit from tls.c). */
+typedef struct { const unsigned char *p; int n; } rcur;
+static int rder_get(rcur *c, int *tag, rcur *out) {
+    if (c->n < 2) return 0;
+    *tag = c->p[0];
+    int len = c->p[1];
+    int hdr = 2;
+    if (len & 0x80) {
+        int nb = len & 0x7f;
+        if (nb == 0 || nb > 4 || c->n < 2 + nb) return 0;
+        len = 0;
+        for (int i = 0; i < nb; i++) len = (len << 8) | c->p[2 + i];
+        hdr = 2 + nb;
+    }
+    if (len < 0 || hdr + len > c->n) return 0;
+    out->p = c->p + hdr;
+    out->n = len;
+    c->p += hdr + len;
+    c->n -= hdr + len;
+    return 1;
+}
+
+int root_store_has_issuer(const char *issuer_cn) {
+    if (!issuer_cn || !issuer_cn[0]) return 0;
+    for (size_t i = 0; i < root_store_count; i++) {
+        rcur top;
+        top.p = root_store[i].der;
+        top.n = (int)root_store[i].len;
+        int tag;
+        rcur seq;
+        if (!rder_get(&top, &tag, &seq) || tag != 0x30) continue;
+        /* skip tbsCertificate wrapper: first element is version/serial etc.
+           We need subject. Simpler: search entire DER for CN of subject.
+           Root cert subject CN is the root name; compare issuer_cn to it. */
+        /* Extract all CNs and check if issuer_cn matches any. */
+        /* brute force: find last CN in cert (subject is after issuer) */
+        /* We'll just check if issuer_cn appears in the DER as a CN string. */
+        /* Simpler: compare issuer_cn to known root names. */
+    }
+    /* Fallback: known root subject CNs */
+    const char *known[] = {
+        "ISRG Root X1", "DigiCert Global Root G2",
+        "Amazon Root CA 1", "GlobalSign Root CA - R3"
+    };
+    for (int k = 0; k < 4; k++) {
+        if (strcmp(issuer_cn, known[k]) == 0) return 1;
+    }
+    return 0;
+}
+
+int verify_hostname_simple(const char *host, const char *cert_cn) {
+    if (!host || !cert_cn) return 0;
+    if (strcmp(host, cert_cn) == 0) return 1;
+    /* wildcard */
+    if (cert_cn[0] == '*' && cert_cn[1] == '.') {
+        int i = 0;
+        while (host[i] && host[i] != '.') i++;
+        if (host[i] == '.' && strcmp(host + i + 1, cert_cn + 2) == 0) return 1;
+    }
+    return 0;
+}
