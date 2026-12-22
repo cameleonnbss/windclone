@@ -4,7 +4,7 @@ Each PNG here is the framebuffer of a QEMU run, captured after real PS/2 mouse
 and keyboard input (the monitor sequence of `tools/qemu-desktop.py`). They are
 not mock-ups.
 
-The 0.1.421 set (beta):
+The 0.1.422 set (beta):
 
 | File | Scenario |
 |---|---|
@@ -18,9 +18,10 @@ The 0.1.421 set (beta):
 | `paint.png` | Paint |
 | `github.png` | Browser showing github.com over HTTPS with a verified certificate |
 | `youtube.png` | Browser showing the YouTube home page with its video grid |
+| `youtube-play.png` | Video player decoding a real YouTube DASH stream (H.264 video, separate AAC audio) |
 
 The account in the captures is the default local account, `user`. All the
 ISO builds boot live from RAM, so no user name from a real person is stored or
 shown.
 
-The captures come from a 1024x768 framebuffer with the beta build `0.1.421`.
+The captures come from a 1024x768 framebuffer with the beta build `0.1.422`.

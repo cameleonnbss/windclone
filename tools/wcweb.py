@@ -37,7 +37,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send(200, body)
                 return
             q = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
-            ok = ((q.get("q") or [""])[0] == "florian"
+            ok = ((q.get("q") or [""])[0] == "user"
                   and (q.get("src") or [""])[0] == "menu")
             title = "Recherche OK" if ok else "Recherche KO"
             body = ('<html><head><title>%s</title></head><body><h1>%s</h1>'
@@ -50,7 +50,7 @@ class Handler(SimpleHTTPRequestHandler):
                     '<h1>Connexion</h1>'
                     '<form method="post" action="/login">'
                     '<input type="hidden" name="form" value="login">'
-                    '<p>Nom: <input type="text" name="username" placeholder="florian"></p>'
+                    '<p>Nom: <input type="text" name="username" placeholder="user"></p>'
                     '<p>Mot de passe: <input type="password" name="password" placeholder="mot de passe"></p>'
                     '<p><input type="submit" value="Se connecter"></p>'
                     '</form></body></html>')
@@ -58,7 +58,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/bienvenue":
             ck = self.headers.get("Cookie", "")
-            if "wc_session=session-florian" not in ck:
+            if "wc_session=session-user" not in ck:
                 body = ('<html><head><title>Acces refuse</title></head><body>'
                         '<h1>Acces refuse</h1><p>Page protegee: aucun cookie de session.</p>'
                         '<p><a href="/login">Se connecter</a></p></body></html>')
@@ -66,9 +66,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             secure_seen = "oui" if "wc_secure=1" in ck else "non"
             scope_seen = "oui" if "wc_scope=ok" in ck else "non"
-            body = ('<html><head><title>Bienvenue Florian</title></head><body>'
-                    '<h1>Bienvenue florian</h1>'
-                    '<p>Utilisateur connecte: florian</p>'
+            body = ('<html><head><title>Bienvenue user</title></head><body>'
+                    '<h1>Bienvenue user</h1>'
+                    '<p>Utilisateur connecte: user</p>'
                     '<p>Cookie recu: %s</p>'
                     '<p>Secure transmis: %s</p><p>Portee recue: %s</p>'
                     '</body></html>'
@@ -77,7 +77,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/scope-check":
             ck = self.headers.get("Cookie", "")
-            ok = ("wc_session=session-florian" in ck and "wc_scope=" not in ck
+            ok = ("wc_session=session-user" in ck and "wc_scope=" not in ck
                   and "wc_secure=" not in ck)
             title = "Portee OK" if ok else "Portee KO"
             body = ('<html><head><title>%s</title></head><body><h1>%s</h1>'
@@ -188,11 +188,11 @@ class Handler(SimpleHTTPRequestHandler):
             user = (q.get("username") or [""])[0]
             pwd = (q.get("password") or [""])[0]
             form = (q.get("form") or [""])[0]
-            if user == "florian" and pwd == "motdepasse" and form == "login":
+            if user == "user" and pwd == "motdepasse" and form == "login":
                 self.send_response(302)
                 self.send_header("Location", "/bienvenue")
                 self.send_header("Set-Cookie",
-                    "wc_session=session-florian; Domain=10.0.2.2; Path=/; "
+                    "wc_session=session-user; Domain=10.0.2.2; Path=/; "
                     "Expires=Tue, 31 Dec 2030 23:59:59 GMT; HttpOnly")
                 self.send_header("Set-Cookie",
                     "wc_secure=1; Domain=10.0.2.2; Path=/; Secure; HttpOnly")

@@ -6,7 +6,7 @@
 
 **A Windows 11-inspired desktop operating system for x86_64, written from scratch in C and assembly.**
 
-[![Status: Beta](https://img.shields.io/badge/status-beta%20%C2%B7%200.1.421-b91c1c?style=flat-square&labelColor=0d1117)](#project-status)
+[![Status: Beta](https://img.shields.io/badge/status-beta%20%C2%B7%200.1.422-b91c1c?style=flat-square&labelColor=0d1117)](#project-status)
 [![Build](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/cameleonnbss/windclone?style=flat-square&labelColor=0d1117&color=b91c1c)](https://github.com/cameleonnbss/windclone/releases)
 [![Last commit](https://img.shields.io/github/last-commit/cameleonnbss/windclone?style=flat-square&labelColor=0d1117&color=b91c1c)](https://github.com/cameleonnbss/windclone/commits/main)
@@ -30,25 +30,30 @@ Windows 11-inspired desktop. The kernel, the window manager, the file layer,
 the networking stack and the applications are ours. No Microsoft source code is
 included.
 
-The project is a **beta**. Version **0.1.421** is the current beta release. It
+The project is a **beta**. Version **0.1.422** is the current beta release. It
 is usable for exploring the desktop, the apps and the real browser, but it is
 not yet a daily driver. The project stays **BETA** until the first stable 1.0.
 
 > [!NOTE]
 > The ISO boots live and keeps user files in RAM. The default local account is
-> `user`. Screenshots in this README were taken from the 0.1.421 ISO in QEMU.
+> `user`. Screenshots in this README were taken from the 0.1.422 ISO in QEMU.
 
-## Highlights in 0.1.421
+## Highlights in 0.1.422
 
 - **A real browser.** WindClone loads real HTTPS pages with verified
   certificates (root CAs are embedded in the image) and decodes gzip/deflate
   responses. Its JavaScript engine is **Duktape 2.7.0**, with a DOM bridge and
   modern web APIs: `Promise`, `fetch`, `async`/`await`, `Map`, `Set`, `URL` and
-  ES modules. Cookies and HTML forms work, including persistent sign-in. The
-  browser has tabs.
+  ES modules, and DOM support for `createElementNS` and SVG attributes.
+  Cookies and HTML forms work, including persistent sign-in. The browser has
+  tabs.
 - **Real web pages.** The **YouTube home page** loads for real in the WindClone
   browser, with its video grid (thumbnails, titles, channels and clickable
   links). **github.com** loads over HTTPS too, with a verified certificate.
+- **Real YouTube playback.** The browser reads YouTube's DASH streams, picks a
+  supported video format and its separate audio format, and hands them to the
+  video player. The player decodes the fMP4/H.264 video and the AAC audio
+  (audio is limited to the first few seconds by the PCM buffer).
 - **Windows desktop.** Real Windows icons, Aero Snap, Alt+Tab, context menus,
   Start search, drag and drop, file copy/cut/paste, Settings, Explorer modes,
   Notepad, Paint, Calculator, Weather, Sound Recorder, video player, Recycle
@@ -68,8 +73,10 @@ not yet a daily driver. The project stays **BETA** until the first stable 1.0.
 | **Notepad** — open and save text files. | **Paint** — drawing canvas and tools. |
 | ![Browser showing github.com over HTTPS with a verified certificate](docs/screenshots/github.png) | ![Browser showing the YouTube home page with its video grid](docs/screenshots/youtube.png) |
 | **Browser** — github.com over HTTPS, certificate verified. | **Browser** — YouTube home page with video grid. |
+| ![Video player decoding a real YouTube DASH stream](docs/screenshots/youtube-play.png) | |
+| **Video player** — real YouTube DASH stream (H.264 video and separate AAC audio). | |
 
-All captures come from the 0.1.421 ISO running in QEMU, driven with real PS/2
+All captures come from the 0.1.422 ISO running in QEMU, driven with real PS/2
 mouse and keyboard input. They are not mock-ups. The local account shown is
 `user`.
 
@@ -87,7 +94,8 @@ mouse and keyboard input. They are not mock-ups. The local account shown is
 | Files | Read-only boot archive plus a writable RAM store. Files are shared between processes. |
 | Processes | Real ring-3 processes, `spawn`, `wait`, `kill`, scheduling and reaping. |
 | Command line | `cmd`-style commands, redirection, pipes and batch files. PowerShell mode covers `Get-ChildItem`, `Get-Process`, `Set-Location`, `New-Item`, `Remove-Item`, `Copy-Item`, `Get-Content`, `Write-Output` and text pipelines. |
-| Browser | Real HTTP and HTTPS fetches, embedded root CAs with certificate verification, gzip/deflate decoding, Duktape 2.7.0 JavaScript with DOM and modern APIs (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, ES modules), cookies, forms with persistent sign-in, tabs, history, editable URL bar and back/forward/reload. |
+| Browser | Real HTTP and HTTPS fetches, embedded root CAs with certificate verification, gzip/deflate decoding, Duktape 2.7.0 JavaScript with DOM and modern APIs (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, ES modules), `createElementNS` and SVG attributes, cookies, forms with persistent sign-in, tabs, history, editable URL bar and back/forward/reload. |
+| YouTube | The home page shows its video grid (thumbnails, titles, channels, clickable links). Real DASH streams are resolved through InnerTube; the video player decodes fMP4/H.264 video and separate AAC audio. |
 | Networking | e1000 NIC, ARP, ICMP, DHCP, DNS, TCP and TLS 1.2 for the browser and shell commands. |
 
 ### Built-in Windows applications
@@ -227,13 +235,15 @@ log, so a pass describes behaviour, not pixels alone.
 
 ## Project status
 
-**Beta.** Version **0.1.421** is a beta release. The system boots, runs programs
+**Beta.** Version **0.1.422** is a beta release. The system boots, runs programs
 and provides a usable graphical shell with a real browser, but it is not ready
 for production or for replacing Windows. The first stable release will be 1.0.
 Until then, interfaces, storage and compatibility may change.
 
 Recent beta milestones:
 
+- **0.1.422** — real YouTube DASH streams (separate fMP4 video and AAC audio)
+  and the SVG DOM API (`createElementNS`, SVG attributes).
 - **0.1.421** — ES modules, larger scripts, UTF-8 safety and a YouTube embedded
   grid fallback.
 - **0.1.42x** — additional root certificates, larger script and page budgets,

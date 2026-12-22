@@ -6,7 +6,7 @@
 
 **Un système d'exploitation de bureau inspiré de Windows 11 pour x86_64, écrit de zéro en C et en assembleur.**
 
-[![Statut : bêta](https://img.shields.io/badge/statut-b%C3%AAta%20%C2%B7%200.1.421-b91c1c?style=flat-square&labelColor=0d1117)](#état-du-projet)
+[![Statut : bêta](https://img.shields.io/badge/statut-b%C3%AAta%20%C2%B7%200.1.422-b91c1c?style=flat-square&labelColor=0d1117)](#état-du-projet)
 [![Compilation](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml)
 [![Version publiée](https://img.shields.io/github/v/release/cameleonnbss/windclone?style=flat-square&labelColor=0d1117&color=b91c1c)](https://github.com/cameleonnbss/windclone/releases)
 [![Dernier commit](https://img.shields.io/github/last-commit/cameleonnbss/windclone?style=flat-square&labelColor=0d1117&color=b91c1c)](https://github.com/cameleonnbss/windclone/commits/main)
@@ -30,7 +30,7 @@ BIOS/UEFI vers un bureau inspiré de Windows 11. Le noyau, le gestionnaire de
 fenêtres, la couche de fichiers, la pile réseau et les applications sont les
 nôtres. Aucun code source Microsoft n'est inclus.
 
-Le projet est en **bêta**. La version **0.1.421** est la version bêta actuelle.
+Le projet est en **bêta**. La version **0.1.422** est la version bêta actuelle.
 Elle permet d'explorer le bureau, les applications et le vrai navigateur, mais
 ce n'est pas encore un système utilisable tous les jours. Le projet reste en
 **BÊTA** jusqu'à la première version stable 1.0.
@@ -38,9 +38,9 @@ ce n'est pas encore un système utilisable tous les jours. Le projet reste en
 > [!NOTE]
 > L'ISO démarre en direct et garde les fichiers utilisateur en RAM. Le compte
 > local par défaut est `user`. Les captures de ce README ont été prises depuis
-> l'ISO 0.1.421 dans QEMU.
+> l'ISO 0.1.422 dans QEMU.
 
-## Nouveautés de la 0.1.421
+## Nouveautés de la 0.1.422
 
 - **Un vrai navigateur.** WindClone charge de vraies pages HTTPS avec des
   certificats vérifiés (les autorités racines sont embarquées dans l'image) et
@@ -71,8 +71,10 @@ ce n'est pas encore un système utilisable tous les jours. Le projet reste en
 | **Bloc-notes** — ouvrir et enregistrer des fichiers texte. | **Paint** — zone de dessin et outils. |
 | ![Navigateur affichant github.com en HTTPS avec un certificat vérifié](docs/screenshots/github.png) | ![Navigateur affichant la page d'accueil YouTube et sa grille de vidéos](docs/screenshots/youtube.png) |
 | **Navigateur** — github.com en HTTPS, certificat vérifié. | **Navigateur** — accueil YouTube et grille de vidéos. |
+| ![Lecteur vidéo décodant un vrai flux DASH YouTube](docs/screenshots/youtube-play.png) | |
+| **Lecteur vidéo** — vrai flux DASH YouTube (vidéo H.264 et audio AAC séparé). | |
 
-Toutes les captures viennent de l'ISO 0.1.421 lancée dans QEMU, pilotée avec de
+Toutes les captures viennent de l'ISO 0.1.422 lancée dans QEMU, pilotée avec de
 vrais événements souris et clavier PS/2. Ce ne sont pas des maquettes. Le compte
 local affiché est `user`.
 
@@ -90,7 +92,8 @@ local affiché est `user`.
 | Fichiers | Archive de démarrage en lecture seule et espace inscriptible en RAM. Les fichiers sont partagés entre les processus. |
 | Processus | Vrais processus en ring 3, `spawn`, `wait`, `kill`, ordonnancement et récupération des codes de sortie. |
 | Ligne de commande | Commandes de type `cmd`, redirections, tubes et fichiers `.bat`. Le mode PowerShell couvre `Get-ChildItem`, `Get-Process`, `Set-Location`, `New-Item`, `Remove-Item`, `Copy-Item`, `Get-Content`, `Write-Output` et les tubes de texte. |
-| Navigateur | Vrais téléchargements HTTP et HTTPS, autorités racines embarquées avec vérification des certificats, décodage gzip/deflate, JavaScript Duktape 2.7.0 avec DOM et API modernes (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, modules ES), cookies, formulaires avec connexion persistante, onglets, historique, barre d'URL modifiable et précédent/suivant/actualiser. |
+| Navigateur | Vrais téléchargements HTTP et HTTPS, autorités racines embarquées avec vérification des certificats, décodage gzip/deflate, JavaScript Duktape 2.7.0 avec DOM et API modernes (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, modules ES), `createElementNS` et attributs SVG, cookies, formulaires avec connexion persistante, onglets, historique, barre d'URL modifiable et précédent/suivant/actualiser. |
+| YouTube | La page d'accueil affiche sa grille de vidéos (vignettes, titres, chaînes, liens cliquables). Les vrais flux DASH sont résolus via InnerTube ; le lecteur vidéo décode la vidéo fMP4/H.264 et l'audio AAC séparé. |
 | Réseau | Carte e1000, ARP, ICMP, DHCP, DNS, TCP et TLS 1.2 pour le navigateur et les commandes du terminal. |
 
 ### Applications Windows intégrées
@@ -239,7 +242,7 @@ succès décrit un comportement, pas seulement des pixels.
 
 ## État du projet
 
-**Bêta.** La version **0.1.421** est une version bêta. Le système démarre,
+**Bêta.** La version **0.1.422** est une version bêta. Le système démarre,
 exécute des programmes et fournit un bureau utilisable avec un vrai navigateur,
 mais il n'est pas prêt pour la production ni pour remplacer Windows. La
 première version stable sera la 1.0. D'ici là, les interfaces, le stockage et la
@@ -247,6 +250,8 @@ compatibilité peuvent changer.
 
 Jalons bêta récents :
 
+- **0.1.422** — vrais flux DASH YouTube (vidéo fMP4 et audio AAC séparés) et
+  API DOM SVG (`createElementNS`, attributs SVG).
 - **0.1.421** — modules ES, scripts plus grands, sécurité UTF-8 et repli sur la
   grille intégrée YouTube.
 - **0.1.42x** — autorités racines supplémentaires, budgets de script et de page
