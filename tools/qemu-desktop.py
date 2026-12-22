@@ -11523,6 +11523,351 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True):
+    """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
+    for f in (log, mon_path, qmp_path):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+    args = ["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot",
+            "-rtc", "base=2026-08-21T05:37:13,clock=vm"]
+    if use_cd:
+        args += ["-cdrom", iso]
+    if disk:
+        args += ["-drive", "file=%s,format=raw" % disk]
+    args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+             "-serial", "file:%s" % log,
+             "-monitor", "unix:%s,server,nowait" % mon_path,
+             "-qmp", "unix:%s,server,nowait" % qmp_path]
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    txt = _settings_wait(log, r"gfx: desktop composited (\d+)x(\d+)", 120)
+    m = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
+    W, H = int(m.group(1)), int(m.group(2))
+    mon = Monitor(mon_path)
+    mon.qmp = Qmp(qmp_path)
+    txt = open(log, errors="replace").read()
+    if "wm: oobe activated" in txt and "wm: oobe complete" not in txt:
+        mon.key("ret")
+        _settings_wait(log, r"wm: oobe complete", 60)
+    login_ready = False
+    deadline = time.time() + 6.0
+    while time.time() < deadline:
+        try:
+            txt = open(log, errors="replace").read()
+        except OSError:
+            txt = ""
+        if "wm: login ready" in txt:
+            login_ready = True
+            break
+        time.sleep(0.25)
+    if login_ready:
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        mon.click(lx + 455, ly + 175)
+        time.sleep(0.4)
+        mon.key("ret")
+        _settings_wait(log, r"wm: login session", 60)
+    time.sleep(0.5)
+    return proc, mon, W, H
+
+
+def _wc_close(proc, mon):
+    _settings_quit(proc, mon)
+
+
+def run_install_scenario(iso, shot=None):
+    """Install Windclone from the live ISO: no-disk refusal first, then a raw
+    write to a blank disk, then boot that disk alone without the CD."""
+    # 1. No disk at all: the screen says so and the live system stays usable.
+    log1, mon1, qmp1 = ("/tmp/wc-install-nodisk.log",
+                        "/tmp/wc-install-nodisk-mon",
+                        "/tmp/wc-install-nodisk-qmp")
+    proc, mon, W, H = _wc_boot(iso, None, log1, mon1, qmp1)
+    try:
+        mon.double_click(ICON_X + ICON_W // 2, 428 + 30)
+        _settings_wait(log1, r"installer: opened", 20)
+        _settings_wait(log1, r"wm: installer opened from icon", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-installer-accueil.png")
+        mon.key("ret")
+        _settings_wait(log1, r"installer: no disk", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-installer-sans-disque.png")
+        mon.key("o")
+        _settings_wait(log1, r"installer: refused, no disk", 20)
+        txt = open(log1, errors="replace").read()
+        if "installer: writing" in txt or "installer: complete" in txt:
+            raise SystemExit("install: no-disk case wrote to a disk")
+        mon.key("esc")
+        _settings_wait(log1, r"installer: closed", 20)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log1, r"wm: explorer opened", 30)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: install -> no disk reported clearly, live desktop still answers")
+
+    # 2. Blank 64 MiB disk: install the base image and reboot from the disk.
+    disk = "/tmp/wc-install-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log2, mon2, qmp2 = ("/tmp/wc-install-boot2.log",
+                        "/tmp/wc-install-boot2-mon",
+                        "/tmp/wc-install-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        mon2.double_click(ICON_X + ICON_W // 2, 428 + 30)
+        _settings_wait(log2, r"installer: opened", 20)
+        _settings_wait(log2, r"installer: payload \d+ bytes", 20)
+        mon2.key("ret")
+        _settings_wait(log2, r"installer: disk found", 20)
+        mon2.key("o")
+        _settings_wait(log2, r"installer: disk confirmed", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-installer-disque.png")
+        mon2.key("ret")
+        _settings_wait(log2, r"installer: installing", 20)
+        _settings_wait(log2, r"installer: verify ok", 180)
+        _settings_wait(log2, r"installer: complete disk=", 30)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-installer-termine.png")
+        if shot:
+            mon2.shot(shot)
+        mon2.key("ret")
+        _settings_wait(log2, r"power: reboot requested", 20)
+    finally:
+        _wc_close(proc2, mon2)
+    base = open(os.path.join(ROOT, "build/windclone-base.iso"), "rb").read()
+    got = open(disk, "rb").read(len(base))
+    if got != base:
+        raise SystemExit("install: disk image differs from build/windclone-base.iso")
+    print("    ok: install -> raw image written and verified on the blank disk")
+
+    # 3. Boot the installed disk alone: no CD, no install payload needed.
+    log3, mon3, qmp3 = ("/tmp/wc-install-boot3.log",
+                        "/tmp/wc-install-boot3-mon",
+                        "/tmp/wc-install-boot3-qmp")
+    proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3, qmp3, use_cd=False)
+    try:
+        _settings_wait(log3, r"boot: startup demo complete", 60)
+        time.sleep(0.5)
+        mon3.shot("/tmp/wc-install-demarrage.png")
+        mon3.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log3, r"wm: explorer opened", 30)
+    finally:
+        _wc_close(proc3, mon3)
+    print("    ok: install -> installed disk boots without the CD")
+
+
+def run_securedesktop_scenario(iso, shot=None):
+    """Ctrl+Alt+Delete opens the 5-entry security screen; each entry does its job."""
+    disk = "/tmp/wc-securedesktop-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log, mon_path, qmp_path = ("/tmp/wc-secure-boot.log",
+                               "/tmp/wc-secure-boot-mon",
+                               "/tmp/wc-secure-boot-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, mon_path, qmp_path)
+    by = H // 2 - 150
+    bx = W // 2
+    def row_xy(i):
+        return bx, by + i * 54 + 22
+    def open_secure():
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-alt-delete")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Alt\+Del", 20)
+        _settings_wait_after(log, mark, r"wm: secure screen opened", 20)
+        time.sleep(0.4)
+        return mark
+    try:
+        open_secure()
+        mon.shot("/tmp/wc-secure-ecran.png")
+        # Annuler: closes and returns to the desktop.
+        mark = _log_size(log)
+        mon.click(*row_xy(3))
+        _settings_wait_after(log, mark, r"wm: secure cancel", 20)
+        # Gestionnaire des taches.
+        open_secure()
+        mark = _log_size(log)
+        mon.click(*row_xy(2))
+        _settings_wait_after(log, mark, r"wm: secure taskmgr", 20)
+        _settings_wait_after(log, mark, r"taskmgr: opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-secure-gestionnaire.png")
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        # Changer d'utilisateur: login screen, sign back in.
+        open_secure()
+        mark = _log_size(log)
+        mon.click(*row_xy(1))
+        _settings_wait_after(log, mark, r"wm: secure switch user", 20)
+        _settings_wait_after(log, mark, r"wm: switch user", 20)
+        _settings_wait_after(log, mark, r"wm: login ready", 20)
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        mon.click(lx + 455, ly + 175)
+        _settings_wait_after(log, mark, r"wm: login layout qwerty", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-secure-changer-utilisateur.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: login session", 30)
+        time.sleep(0.4)
+        # Verrouiller: lock, then unlock with Enter (passwordless account).
+        open_secure()
+        mark = _log_size(log)
+        mon.click(*row_xy(0))
+        _settings_wait_after(log, mark, r"wm: secure lock", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlocked", 30)
+        _settings_wait_after(log, mark, r"wm: login session", 20)
+        time.sleep(0.4)
+        # Arreter: last, because it powers the machine off during the press.
+        open_secure()
+        mark = _log_size(log)
+        ex, ey = row_xy(4)
+        mon.move_to(ex, ey)
+        try:
+            mon.cmd("mouse_button 1")
+        except (BrokenPipeError, OSError):
+            pass
+        _settings_wait_after(log, mark, r"wm: secure shutdown", 20)
+        _settings_wait_after(log, mark, r"power: shutdown requested", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: securedesktop -> cancel, taskmgr, switch user, lock, shutdown")
+
+
+def _start_search_note(mon, log, W, H):
+    txt = open(log, errors="replace").read()
+    xs = re.findall(r"wm: start x (\d+)", txt)
+    gx = int(xs[-1]) if xs else max(8, (W - (TB_BTN * 3 + TB_GAP * 2)) // 2)
+    mon.click(gx + TB_BTN // 2, H - TASKBAR_H + 22)
+    _settings_wait(log, r"wm: start menu opened", 20)
+    mon.type_text("note")
+    txt = _settings_wait(log, r"wm: start search note apps=(\d+) files=(\d+)", 20)
+    m = re.search(r"wm: start search note apps=(\d+) files=(\d+)", txt)
+    apps, files = int(m.group(1)), int(m.group(2))
+    rows = apps + files
+    per = max(1, (rows + 1) // 2)
+    h = MENU_HEADER_H + 34 + per * MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
+    top = H - TASKBAR_H - h - MENU_GAP
+    left = menu_x()
+    rx = left + 10 + MENU_W // 4
+    ry = top + MENU_HEADER_H + 34 + MENU_ITEM_H // 2
+    return left, top, h, rx, ry
+
+
+def _start_ctx_item_xy(W, H, left, top, menu_h, rx, ry, item):
+    ctx_w = 300
+    ctx_h = 4 + 4 * 24 + 4      # open, pin start, pin taskbar, location
+    cx = rx
+    if cx + ctx_w > left + MENU_W:
+        cx = left + MENU_W - ctx_w
+    if cx < left:
+        cx = left
+    cy = ry
+    if cy + ctx_h > top + menu_h:
+        cy = top + menu_h - ctx_h
+    if cy < top:
+        cy = top
+    return cx + ctx_w // 2, cy + 4 + item * 24 + 12
+
+
+def run_pinbar_scenario(iso, shot=None):
+    """Right-click an app in the Start menu, pin it to the taskbar, reboot and
+    check that it is still there and launches; then unpin it and reboot again."""
+    disk = "/tmp/wc-pinbar-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+
+    # Boot 1: pin Bloc-notes (note) from the Start menu search row.
+    log1, mon1, qmp1 = ("/tmp/wc-pinbar-boot1.log",
+                        "/tmp/wc-pinbar-boot1-mon",
+                        "/tmp/wc-pinbar-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        left, top, mh, rx, ry = _start_search_note(mon, log1, W, H)
+        mon.right_click(rx, ry)
+        _settings_wait(log1, r"wm: start menu context menu", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-pinbar-menu.png")
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 2)
+        mon.click(x, y)
+        _settings_wait(log1, r"wm: taskbar app pinned note", 20)
+        _settings_wait(log1, r"wm: taskbar pinned", 20)
+        mon.key("esc")
+        mon.key("esc")
+        _settings_wait(log1, r"wm: start menu closed", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-pinbar-barre.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: pinbar -> pin note from Start menu context menu")
+
+    # Boot 2: pin restored from /taskbar.ini; click it to launch; then unpin.
+    log2, mon2, qmp2 = ("/tmp/wc-pinbar-boot2.log",
+                        "/tmp/wc-pinbar-boot2-mon",
+                        "/tmp/wc-pinbar-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"wm: taskbar app restored note", 30)
+        _settings_wait(log2, r"wm: taskbar loaded", 30)
+        time.sleep(0.6)
+        mon2.shot("/tmp/wc-pinbar-redemarrage.png")
+        m = re.search(r"wm: start x (\d+)", open(log2, errors="replace").read())
+        gx = int(m.group(1)) if m else max(8, (W2 - (TB_BTN * 3 + TB_GAP * 2)) // 2)
+        app_x = gx + (TB_BTN + TB_GAP) * 3 + TB_BTN // 2
+        mon2.click(app_x, H2 - TASKBAR_H + 22)
+        _settings_wait(log2, r"wm: taskbar app launch note", 20)
+        _settings_wait(log2, r"wm: note opened via shell", 20)
+        mon2.key("alt-f4")
+        _settings_wait(log2, r"wm: window closed", 20)
+        time.sleep(0.4)
+        left, top, mh, rx, ry = _start_search_note(mon2, log2, W2, H2)
+        mon2.right_click(rx, ry)
+        _settings_wait(log2, r"wm: start menu context menu", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-pinbar-desepingler-menu.png")
+        x, y = _start_ctx_item_xy(W2, H2, left, top, mh, rx, ry, 2)
+        mon2.click(x, y)
+        _settings_wait(log2, r"wm: taskbar app unpinned note", 20)
+        _settings_wait(log2, r"wm: taskbar unpinned", 20)
+        mon2.key("esc")
+        mon2.key("esc")
+        _settings_wait(log2, r"wm: start menu closed", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-pinbar-desepingle.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+
+    # Boot 3: the unpin persisted too.
+    log3, mon3, qmp3 = ("/tmp/wc-pinbar-boot3.log",
+                        "/tmp/wc-pinbar-boot3-mon",
+                        "/tmp/wc-pinbar-boot3-qmp")
+    proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3, qmp3)
+    try:
+        _settings_wait(log3, r"wm: taskbar loaded", 30)
+        txt3 = open(log3, errors="replace").read()
+        if "wm: taskbar app restored note" in txt3:
+            raise SystemExit("pinbar: unpinned note came back after reboot")
+    finally:
+        _wc_close(proc3, mon3)
+    print("    ok: pinbar -> note survived reboot, launched, and unpin persisted")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -11561,6 +11906,18 @@ def main():
 
     if sc == "network":
         run_network_scenario(iso, shot)
+        return
+
+    if sc == "install":
+        run_install_scenario(iso, shot)
+        return
+
+    if sc == "securedesktop":
+        run_securedesktop_scenario(iso, shot)
+        return
+
+    if sc == "pinbar":
+        run_pinbar_scenario(iso, shot)
         return
 
     for f in (LOG, MON, QMP):

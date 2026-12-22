@@ -469,6 +469,22 @@ static int extra_pin_index(const char *name)
     return -1;
 }
 
+#define CTX_W_M 300
+
+static int ctx_show_pin(void) { return ctx_action == SM_ACT_PROGRAM; }
+static int ctx_show_tb(void) { return ctx_action == SM_ACT_PROGRAM && ctx_payload[0] != '\0'; }
+static int ctx_is_extra(void) { return ctx_show_pin() && extra_pin_index(ctx_payload) >= 0; }
+static int ctx_row_count(void)
+{
+    int n = 1;
+    if (ctx_show_pin()) n++;
+    if (ctx_show_tb()) n++;
+    if (ctx_is_extra()) n += 2;
+    n++;
+    return n;
+}
+static int ctx_height_m(void) { return 4 + ctx_row_count() * 24 + 4; }
+
 void startmenu_open(int W, int H)
 {
     extra_pins_load();
@@ -537,7 +553,7 @@ int startmenu_right_click(int mx, int my, int W, int H)
 {
     /* If the context menu is already open, a right click elsewhere closes it. */
     if (ctx_open) {
-        int cw = 230, ch = ctx_pinned >= 0 ? 92 : 68;
+        int cw = CTX_W_M, ch = ctx_height_m();
         if (mx >= ctx_x && mx < ctx_x + cw && my >= ctx_y && my < ctx_y + ch) {
             /* item click handled by left click path; ignore here */
             return 1;
@@ -550,9 +566,9 @@ int startmenu_right_click(int mx, int my, int W, int H)
     int top = startmenu_top(W, H);
     int left = menu_left(W);
 
-    /* Find target pinned tile. */
+    /* Find target pinned tile (only in the pinned grid, not in search/list). */
     int total_pins = PIN_N + extra_pin_n;
-    for (int i = 0; i < total_pins; i++) {
+    for (int i = 0; i < total_pins && !(view_all || query_len > 0); i++) {
         int tx = pin_x(left, i), ty = pin_y(top, i);
         if (mx >= tx && mx < tx + MENU_PIN_W && my >= ty && my < ty + MENU_PIN_H) {
             int act; const char *pl;
@@ -566,11 +582,14 @@ int startmenu_right_click(int mx, int my, int W, int H)
             ctx_pinned = (i < PIN_N) ? 1 : 1; /* static+extra are pinned */
             /* Determine if currently pinned as extra. */
             ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (i < PIN_N);
-            ctx_tb = (desktop_program_winid(ctx_payload) >= 0);
-            ctx_tb_pinned = ctx_tb && desktop_taskbar_is_pinned(desktop_program_winid(ctx_payload));
+            ctx_tb = (act == SM_ACT_PROGRAM && pl != NULL && pl[0] != '\0');
+            ctx_tb_pinned = ctx_tb && desktop_taskbar_app_is_pinned(pl);
             ctx_x = mx; ctx_y = my;
-            if (ctx_x + 230 > left + MENU_W) ctx_x = left + MENU_W - 230;
-            if (ctx_y + 100 > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - 100;
+            int chh = ctx_height_m();
+            if (ctx_x + CTX_W_M > left + MENU_W) ctx_x = left + MENU_W - CTX_W_M;
+            if (ctx_y + chh > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - chh;
+            if (ctx_x < left) ctx_x = left;
+            if (ctx_y < top) ctx_y = top;
             ctx_open = 1;
             klog("wm: start menu context menu");
             return 1;
@@ -596,12 +615,16 @@ int startmenu_right_click(int mx, int my, int W, int H)
                     while (nm[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = nm[j]; j++; }
                     ctx_payload[j] = '\0';
                     ctx_pinned = (extra_pin_index(ctx_payload) >= 0);
-                    ctx_tb = (desktop_program_winid(ctx_payload) >= 0);
-                    ctx_tb_pinned = ctx_tb && desktop_taskbar_is_pinned(desktop_program_winid(ctx_payload));
+                    ctx_tb = (ctx_payload[0] != '\0');
+                    ctx_tb_pinned = ctx_tb && desktop_taskbar_app_is_pinned(ctx_payload);
                     ctx_x = mx; ctx_y = my;
-                    if (ctx_x + 230 > left + MENU_W) ctx_x = left + MENU_W - 230;
-                    if (ctx_y + 100 > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - 100;
+                    int chh = ctx_height_m();
+                    if (ctx_x + CTX_W_M > left + MENU_W) ctx_x = left + MENU_W - CTX_W_M;
+                    if (ctx_y + chh > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - chh;
+                    if (ctx_x < left) ctx_x = left;
+                    if (ctx_y < top) ctx_y = top;
                     ctx_open = 1;
+                    klog("wm: start menu context menu");
                     return 1;
                 }
             }
@@ -692,18 +715,16 @@ int _unused(int mx, int my, int W, int H)
 int startmenu_click(int mx, int my, int W, int H)
 {
     if (ctx_open) {
-        int show_pin = (ctx_action == SM_ACT_PROGRAM);
-        int is_extra = show_pin && extra_pin_index(ctx_payload) >= 0;
-        int ch = (show_pin ? 92 : 68) + (ctx_tb ? 24 : 0) + (is_extra ? 48 : 0);
-        if (mx >= ctx_x && mx < ctx_x + 230 && my >= ctx_y && my < ctx_y + ch) {
+        int ch = ctx_height_m();
+        if (mx >= ctx_x && mx < ctx_x + CTX_W_M && my >= ctx_y && my < ctx_y + ch) {
             int item = (my - ctx_y - 4) / 24;
-            if (item == 0) {
+            int row = 0;
+            if (item == row++) {
                 ctx_open = 0;
                 choose(ctx_action, ctx_payload);
                 return ctx_action;
             }
-            if (show_pin && item == 1) {
-                /* toggle pin */
+            if (ctx_show_pin() && item == row++) {
                 int idx = extra_pin_index(ctx_payload);
                 if (idx >= 0) {
                     for (int k = idx; k < extra_pin_n - 1; k++)
@@ -729,62 +750,43 @@ int startmenu_click(int mx, int my, int W, int H)
                 ctx_open = 0;
                 return SM_ACT_CONSUMED;
             }
-            /* taskbar pin item index */
-            int tb_item = show_pin ? (ctx_tb ? 2 : -1) : (ctx_tb ? 1 : -1);
-            if (ctx_tb && item == tb_item) {
-                int wid = desktop_program_winid(ctx_payload);
-                if (wid >= 0) {
-                    desktop_taskbar_pin(wid, !ctx_tb_pinned);
-                    ctx_tb_pinned = !ctx_tb_pinned;
-                }
+            if (ctx_show_tb() && item == row++) {
+                desktop_taskbar_app_pin(ctx_payload, !ctx_tb_pinned);
+                ctx_tb_pinned = !ctx_tb_pinned;
                 ctx_open = 0;
                 return SM_ACT_CONSUMED;
             }
-            /* move items for extra pins */
-            /* compute move up/down indices */
-            int move_up = -1, move_down = -1;
-            if (is_extra) {
-                int idx = extra_pin_index(ctx_payload);
-                if (idx > 0) move_up = (ctx_tb ? 3 : 2);
-                if (idx >= 0 && idx < extra_pin_n - 1) move_down = move_up + (move_up >= 0 ? 1 : 0) + (move_up < 0 ? 0 : 0);
-            }
-            /* simpler: sequential */
-            move_up = -1; move_down = -1;
-            if (is_extra) {
-                int idx = extra_pin_index(ctx_payload);
-                int base = show_pin ? (ctx_tb ? 3 : 2) : 2;
-                if (idx > 0) move_up = base;
-                if (idx < extra_pin_n - 1) move_down = (move_up >= 0) ? base + 1 : base;
-            }
-            if (move_up >= 0 && item == move_up) {
-                int idx = extra_pin_index(ctx_payload);
-                if (idx > 0) {
-                    char tmp[MENU_NAME_MAX];
-                    for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx-1][c];
-                    for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx-1][c] = extra_pins[idx][c];
-                    for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
-                    extra_pins_save();
-                    serial_write("start: pinned reordered\n");
+            if (ctx_is_extra()) {
+                if (item == row) {
+                    int idx = extra_pin_index(ctx_payload);
+                    if (idx > 0) {
+                        char tmp[MENU_NAME_MAX];
+                        for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx-1][c];
+                        for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx-1][c] = extra_pins[idx][c];
+                        for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
+                        extra_pins_save();
+                        serial_write("start: pinned reordered\n");
+                    }
+                    ctx_open = 0;
+                    return SM_ACT_CONSUMED;
                 }
-                ctx_open = 0;
-                return SM_ACT_CONSUMED;
-            }
-            if (move_down >= 0 && item == move_down) {
-                int idx = extra_pin_index(ctx_payload);
-                if (idx >= 0 && idx < extra_pin_n - 1) {
-                    char tmp[MENU_NAME_MAX];
-                    for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx+1][c];
-                    for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx+1][c] = extra_pins[idx][c];
-                    for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
-                    extra_pins_save();
-                    serial_write("start: pinned reordered\n");
+                row++;
+                if (item == row) {
+                    int idx = extra_pin_index(ctx_payload);
+                    if (idx >= 0 && idx < extra_pin_n - 1) {
+                        char tmp[MENU_NAME_MAX];
+                        for (int c = 0; c < MENU_NAME_MAX; c++) tmp[c] = extra_pins[idx+1][c];
+                        for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx+1][c] = extra_pins[idx][c];
+                        for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[idx][c] = tmp[c];
+                        extra_pins_save();
+                        serial_write("start: pinned reordered\n");
+                    }
+                    ctx_open = 0;
+                    return SM_ACT_CONSUMED;
                 }
-                ctx_open = 0;
-                return SM_ACT_CONSUMED;
+                row++;
             }
-            /* location item (last) */
-            int loc_item = show_pin ? (ctx_tb ? (is_extra ? 5 : 3) : (is_extra ? 4 : 2)) : (ctx_tb ? 2 : 1);
-            if (item == loc_item) {
+            if (item == row) {
                 ctx_open = 0;
                 choose(SM_ACT_EXPLORER, "bin");
                 return SM_ACT_EXPLORER;
@@ -1240,30 +1242,29 @@ void startmenu_draw(int W, int H, int slide)
 
     /* Right-click context menu. */
     if (ctx_open) {
-        int show_pin = (ctx_action == SM_ACT_PROGRAM);
-        int is_extra = show_pin && extra_pin_index(ctx_payload) >= 0;
-        int ch = (show_pin ? 92 : 68) + (ctx_tb ? 24 : 0) + (is_extra ? 48 : 0);
+        int ch = ctx_height_m();
         int cx = ctx_x, cy = ctx_y;
-        gfx_blur_rect(cx, cy, 230, ch);
-        gfx_round_rect(cx, cy, 230, ch, 6, C_BORDER_M);
-        gfx_round_rect(cx + 1, cy + 1, 228, ch - 2, 5, C_WHITE_M);
-        gfx_text_ui(cx + 12, cy + 6, tr("open"), C_INK_M);
-        int y = cy + 24;
-        if (show_pin) {
+        gfx_blur_rect(cx, cy, CTX_W_M, ch);
+        gfx_round_rect(cx, cy, CTX_W_M, ch, 6, C_BORDER_M);
+        gfx_round_rect(cx + 1, cy + 1, CTX_W_M - 2, ch - 2, 5, C_WHITE_M);
+        int y = cy + 4;
+        gfx_text_ui(cx + 12, y + 6, tr("open"), C_INK_M);
+        y += 24;
+        if (ctx_show_pin()) {
             gfx_text_ui(cx + 12, y + 6, ctx_pinned ? tr("unpin") : tr("pin"), C_INK_M);
             y += 24;
         }
-        if (ctx_tb) {
-            gfx_text_ui(cx + 12, y + 6, ctx_tb_pinned ? "Detacher de la barre" : "Epingler a la barre", C_INK_M);
+        if (ctx_show_tb()) {
+            gfx_text_ui(cx + 12, y + 6, ctx_tb_pinned ? "Désépingler" : "Épingler à la barre des tâches", C_INK_M);
             y += 24;
         }
-        if (is_extra) {
+        if (ctx_is_extra()) {
             gfx_text_ui(cx + 12, y + 6, "Monter", C_INK_M);
             y += 24;
             gfx_text_ui(cx + 12, y + 6, "Descendre", C_INK_M);
             y += 24;
         }
-        gfx_fill(cx + 8, y + 2, 214, 1, C_BORDER_M);
+        gfx_fill(cx + 8, y + 2, CTX_W_M - 16, 1, C_BORDER_M);
         y += 8;
         gfx_text_ui(cx + 12, y + 6, tr("open_location"), C_INK_M);
     }

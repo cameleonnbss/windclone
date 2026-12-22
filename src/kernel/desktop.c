@@ -242,6 +242,11 @@ static int tb_thumb_open = 0;
 static uint64_t tb_thumb_tick = 0;
 static int tb_thumb_x = 0, tb_thumb_y = 0;
 static int tb_pinned[WIN_TOTAL];
+#define TB_APP_MAX 12
+#define TB_APP_NAME_MAX 24
+static char tb_app_pins[TB_APP_MAX][TB_APP_NAME_MAX];
+static int tb_app_pin_n;
+static void launch_program(const char *p);
 #define RECENT_MAX 3
 static char recent_files[WIN_TOTAL][RECENT_MAX][64];
 static int  recent_count[WIN_TOTAL];
@@ -348,6 +353,7 @@ static int install_active = 0;
 static void login_key(int ch);
 static void oobe_key(int ch);
 static void login_lock(void);
+static void login_switch_user(void);
 static int painted_once;
 static int menu_paint_slide;   /* last slide a motion frame painted (px left) */
 
@@ -1521,6 +1527,12 @@ static void icon_draw(enum wc_icon id, int x, int y, int s)
  * index into wins[]. */
 static enum wc_icon window_icon_for(const char *title, int kind)
 {
+    if (name_is(title, "Installer Windclone")) return WC_ICON_DRIVE;
+    if (name_is(title, "media")) return WC_ICON_FILE_VIDEO;
+    if (name_is(title, "recorder")) return WC_ICON_FILE_AUDIO;
+    if (name_is(title, "wordpad")) return WC_ICON_NOTEPAD;
+    if (name_is(title, "weather")) return WC_ICON_NETWORK_GLOBE;
+    if (name_is(title, "tasklist") || name_is(title, "taskmgr")) return WC_ICON_SYSTEM;
     if (kind == WIN_STATUS)   return WC_ICON_PC;
     if (kind == WIN_TRASH)    return trash_count() > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH;
     if (kind == WIN_TERM)     return WC_ICON_TERMINAL;
@@ -1576,8 +1588,26 @@ static struct {
     { 28, 188, "Paramètres",  WIN_SETTINGS, 1 },
     { 28, 268, "Navigateur",  WIN_PROGRAM,  1 },
     { 28, 348, "Corbeille",   WIN_TRASH,    0 },
+    { 28, 428, "Installer Windclone", WIN_PROGRAM, 1 },
 };
-static int icon_removed[5];
+#define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
+static int icon_removed[6];
+
+static int shell_icon_is_installer(int i)
+{
+    return i >= 0 && i < SHELL_ICON_N &&
+           strcmp(icons[i].label, "Installer Windclone") == 0;
+}
+
+static void open_installer_from_icon(int i)
+{
+    (void)i;
+    installer_open();
+    install_active = 1;
+    painted_once = 0;
+    serial_write("wm: installer opened from icon\n");
+    klog("wm: installer opened");
+}
 #define DESKTOP_FILE_MAX 32
 static struct { char name[64]; int is_dir; int x; int y; int has_pos; } desktop_files[DESKTOP_FILE_MAX];
 static int desktop_file_count = 0;
@@ -1908,8 +1938,8 @@ static char icon_rename_buf[32];
 static int icon_rename_len = 0;
 static int icon_drag_off_x = 0;
 static int icon_drag_off_y = 0;
-static int icon_orig_x[5];
-static int icon_orig_y[5];
+static int icon_orig_x[12];
+static int icon_orig_y[12];
 static int icon_dragging = 0;
 static int icon_drag_armed = 0;
 static int icon_drag_init = 0;
@@ -2786,9 +2816,19 @@ static void draw_switcher(int W, int H)
  * centred group, so opening a window shifts the group by half a button - the
  * behaviour the real bar has - and the hit test asks the same helper for the
  * geometry the drawing used, never a second copy of the arithmetic. */
+static int app_pin_fixed_open(const char *prog)
+{
+    int id = desktop_program_winid(prog);
+    if (id < 0 || id == WIN_PROGRAM) return 0;
+    return wins[id].open ? 1 : 0;
+}
+
 static int taskbar_open_count(void)
 {
     int n = 0;
+    for (int i = 0; i < tb_app_pin_n; i++)
+        if (!app_pin_fixed_open(tb_app_pins[i]))
+            n++;
     for (int i = 0; i < WIN_TOTAL; i++) {
         if (wins[i].open && (wins[i].desktop == -1 || wins[i].desktop == current_desktop))
             n++;
@@ -3090,6 +3130,19 @@ static void draw_taskbar(int W, int H)
     gfx_round_rect(x + 12, y + 12, 12, 10, 2, C_INK);
     gfx_round_rect(x + 16, y + 16, 12, 10, 2, gfx_rgb(0x8A, 0x97, 0xA8));
     x += TB_BTN + TB_GAP;
+
+    /* Apps pinned from the Start menu context menu stay on the bar. */
+    for (int pi = 0; pi < tb_app_pin_n; pi++) {
+        if (app_pin_fixed_open(tb_app_pins[pi]))
+            continue;
+        int hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
+        if (hot)
+            gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
+        gfx_blit_argb(wc_icon_pixels(window_icon_for(tb_app_pins[pi], WIN_PROGRAM), 24), 24,
+                      x + 10, y + 10);
+        gfx_round_rect(x + TB_BTN / 2 - 2, y + TASKBAR_H - 4, 4, 3, 2, gfx_rgb(0x99, 0x99, 0x99));
+        x += TB_BTN + TB_GAP;
+    }
 
     /* Pinned (closed) apps stay on the bar. */
     for (int id = 0; id < WIN_TOTAL; id++) {
@@ -4615,6 +4668,12 @@ static void ctx_act(int row, int W, int H)
         return;
     } else if (kind == CTX_ICON) {
         int idx = ctx_icon;
+        if (row == 0 || row == 1) {
+            if (shell_icon_is_installer(idx)) {
+                open_installer_from_icon(idx);
+                return;
+            }
+        }
         if (row == 0) {
             /* Ouvrir */
             struct window *w = &wins[icons[idx].win];
@@ -4893,7 +4952,7 @@ static int notif_at(int mx, int my, int W, int H)
  * a desktop menu that would act on something the user did not point at. */
 static void handle_right_press(int mx, int my, int W, int H)
 {
-    if (!gfx_ready() || desktop_typing())
+    if (!gfx_ready() || (desktop_typing() && !startmenu_is_open()))
         return;
     if (ctx_open) {
         ctx_close();
@@ -4936,7 +4995,7 @@ static void handle_right_press(int mx, int my, int W, int H)
 
     if (my >= H - TASKBAR_H) {
         int tid = task_button_at(mx, my, W, H);
-        if (tid >= 0) {
+        if (tid >= 0 && tid < WIN_TOTAL) {
             tb_ctx_open = 1;
             tb_ctx_id = tid;
             tb_ctx_x = mx;
@@ -5361,32 +5420,112 @@ int desktop_program_winid(const char *prog)
     return -1;
 }
 
+static void taskbar_ini_save(void)
+{
+    char buf[512]; int n = 0;
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (tb_pinned[i] && n < 480) {
+            const char *k = "pin="; while (*k) buf[n++] = *k++;
+            buf[n++] = (char)('0' + i); buf[n++] = '\n';
+        }
+    }
+    for (int i = 0; i < tb_app_pin_n && n < 470; i++) {
+        const char *k = "app="; while (*k) buf[n++] = *k++;
+        for (int j = 0; tb_app_pins[i][j] && n < 508; j++)
+            buf[n++] = tb_app_pins[i][j];
+        buf[n++] = '\n';
+    }
+    state_save("/taskbar.ini", buf, n);
+}
+
 void desktop_taskbar_pin(int id, int on)
 {
     if (id < 0 || id >= WIN_TOTAL) return;
     tb_pinned[id] = on ? 1 : 0;
-    /* persist */
-    char buf[256]; int n = 0;
-    for (int i = 0; i < WIN_TOTAL; i++) {
-        if (tb_pinned[i]) {
-            const char *k = "pin="; while (*k) buf[n++] = *k++;
-            char d = (char)('0' + i);
-            buf[n++] = d; buf[n++] = '\n';
-        }
-    }
-    state_save("/taskbar.ini", buf, n);
+    taskbar_ini_save();
     klog(on ? "wm: taskbar pinned" : "wm: taskbar unpinned");
+}
+
+int desktop_taskbar_app_is_pinned(const char *prog)
+{
+    if (!prog || !prog[0]) return 0;
+    for (int i = 0; i < tb_app_pin_n; i++)
+        if (strcmp(tb_app_pins[i], prog) == 0) return 1;
+    return 0;
+}
+
+void desktop_taskbar_app_pin(const char *prog, int on)
+{
+    if (!prog || !prog[0]) return;
+    int idx = -1;
+    for (int i = 0; i < tb_app_pin_n; i++)
+        if (strcmp(tb_app_pins[i], prog) == 0) { idx = i; break; }
+    if (on) {
+        if (idx >= 0) return;
+        if (tb_app_pin_n >= TB_APP_MAX) return;
+        int j = 0;
+        while (prog[j] && j < TB_APP_NAME_MAX - 1) { tb_app_pins[tb_app_pin_n][j] = prog[j]; j++; }
+        tb_app_pins[tb_app_pin_n][j] = '\0';
+        tb_app_pin_n++;
+        serial_write("wm: taskbar app pinned ");
+        serial_write(prog);
+        serial_write("\n");
+        klog("wm: taskbar pinned");
+    } else {
+        if (idx < 0) return;
+        for (int i = idx; i < tb_app_pin_n - 1; i++)
+            for (int j = 0; j < TB_APP_NAME_MAX; j++)
+                tb_app_pins[i][j] = tb_app_pins[i + 1][j];
+        tb_app_pin_n--;
+        serial_write("wm: taskbar app unpinned ");
+        serial_write(prog);
+        serial_write("\n");
+        klog("wm: taskbar unpinned");
+    }
+    taskbar_ini_save();
+    painted_once = 0;
+}
+
+void desktop_taskbar_app_launch(int idx)
+{
+    if (idx < 0 || idx >= tb_app_pin_n) return;
+    serial_write("wm: taskbar app launch ");
+    serial_write(tb_app_pins[idx]);
+    serial_write("\n");
+    launch_program(tb_app_pins[idx]);
+    painted_once = 0;
 }
 
 void desktop_taskbar_load(void)
 {
-    char buf[256];
-    if (state_load("/taskbar.ini", buf, (int)sizeof buf) <= 0) return;
+    char buf[512];
+    int loaded = state_load("/taskbar.ini", buf, (int)sizeof buf);
+    tb_app_pin_n = 0;
+    if (loaded <= 0) {
+        klog("wm: taskbar loaded");
+        return;
+    }
     char *p = buf;
     while (*p) {
         if (strncmp(p, "pin=", 4) == 0) {
             int id = p[4] - '0';
             if (id >= 0 && id < WIN_TOTAL) tb_pinned[id] = 1;
+        } else if (strncmp(p, "app=", 4) == 0) {
+            if (tb_app_pin_n < TB_APP_MAX) {
+                int j = 0;
+                while (p[4 + j] && p[4 + j] != '\n' && p[4 + j] != '\r' &&
+                       j < TB_APP_NAME_MAX - 1) {
+                    tb_app_pins[tb_app_pin_n][j] = p[4 + j];
+                    j++;
+                }
+                tb_app_pins[tb_app_pin_n][j] = '\0';
+                if (j > 0) {
+                    serial_write("wm: taskbar app restored ");
+                    serial_write(tb_app_pins[tb_app_pin_n]);
+                    serial_write("\n");
+                    tb_app_pin_n++;
+                }
+            }
         }
         while (*p && *p != '\n') p++;
         if (*p == '\n') p++;
@@ -5444,7 +5583,16 @@ int desktop_key_char(int ch)
         return 1;
     }
     if (secure_open) {
-        if (ch == 27) { secure_open = 0; painted_once = 0; return 1; }
+        if (ch == 27 || ch == '4') {
+            secure_open = 0;
+            painted_once = 0;
+            serial_write("wm: secure cancel\n");
+            return 1;
+        }
+        if (ch == '1') { secure_open = 0; serial_write("wm: secure lock\n"); login_lock(); return 1; }
+        if (ch == '2') { secure_open = 0; serial_write("wm: secure switch user\n"); login_switch_user(); return 1; }
+        if (ch == '3') { secure_open = 0; serial_write("wm: secure taskmgr\n"); desktop_open_taskmgr(); return 1; }
+        if (ch == '5') { secure_open = 0; serial_write("wm: secure shutdown\n"); power_shutdown(); return 1; }
         return 1;
     }
     if (power_confirm) {
@@ -5967,6 +6115,11 @@ int desktop_key_char(int ch)
         !startmenu_is_open() && !run_open) {
         int i = sel_icon;
         if (!icon_removed[i]) {
+            if (shell_icon_is_installer(i)) {
+                open_installer_from_icon(i);
+                sel_icon = -1;
+                return 1;
+            }
             struct window *w = &wins[icons[i].win];
             if (w->kind == WIN_EXPLORER) explorer_open_at("docs");
             w->open = 1; w->min = 0; w->anim_min = 0;
@@ -6239,6 +6392,21 @@ void desktop_key(int ev)
         return;                /* the lock screen owns every desktop chord */
     if (fileclip_modal())
         return;                /* an overwrite prompt or progress window owns input */
+    if (install_active) {
+        if (ev == WC_SYS_ESCAPE) {
+            installer_key(27);
+            if (!installer_active()) { install_active = 0; painted_once = 0; }
+        }
+        return;
+    }
+    if (secure_open) {
+        if (ev == WC_SYS_ESCAPE) {
+            secure_open = 0;
+            painted_once = 0;
+            serial_write("wm: secure cancel\n");
+        }
+        return;
+    }
 
     switch (ev) {
     case WC_SYS_LOCK:
@@ -6833,6 +7001,13 @@ static int task_button_at(int mx, int my, int W, int H)
     if (mx >= x && mx < x + TB_BTN)
         return -3;  /* Task View button */
     x += TB_BTN + TB_GAP;
+    for (int pi = 0; pi < tb_app_pin_n; pi++) {
+        if (app_pin_fixed_open(tb_app_pins[pi]))
+            continue;
+        if (mx >= x && mx < x + TB_BTN)
+            return WIN_TOTAL + pi;
+        x += TB_BTN + TB_GAP;
+    }
     for (int id = 0; id < WIN_TOTAL; id++) {
         if (!tb_pinned[id] || wins[id].open)
             continue;
@@ -6895,6 +7070,53 @@ static void open_fixed(int id)
     if (id == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
     if (id == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
     if (id == WIN_CALC) desktop_notify("Calculatrice", "Fenetre ouverte", WIN_CALC);
+}
+
+/* Shared launcher for the Start menu and pinned taskbar apps. */
+static void launch_program(const char *p)
+{
+    if (!p || !p[0]) return;
+    if (p[0] == 'c' && p[1] == 'a' && p[2] == 'l' && p[3] == 'c' && p[4] == '\0') {
+        serial_write("shell: launched 'calc' from the start menu\n");
+        open_fixed(WIN_CALC);
+        calcwin_open();
+        return;
+    }
+    if (p[0] == 'n' && p[1] == 'o' && p[2] == 't' && p[3] == 'e' && p[4] == '\0') {
+        serial_write("shell: launched 'note' from the start menu\n");
+        desktop_open_note(NULL);
+        return;
+    }
+    if (strcmp(p, "media") == 0) { desktop_open_media(NULL); return; }
+    if (strcmp(p, "imgview") == 0) { desktop_open_photo(NULL); return; }
+    if (strcmp(p, "wordpad") == 0) { desktop_open_wordpad(NULL); return; }
+    if (strcmp(p, "weather") == 0) { desktop_open_weather(); return; }
+    if (strcmp(p, "recorder") == 0) { desktop_open_recorder(); return; }
+    if (strcmp(p, "tasklist") == 0 || strcmp(p, "taskmgr") == 0) { desktop_open_taskmgr(); return; }
+    if (strcmp(p, "eventvwr") == 0 || strcmp(p, "eventlog") == 0) { desktop_open_eventlog(); return; }
+    if (strcmp(p, "control") == 0 || strcmp(p, "panneau") == 0) {
+        open_fixed(WIN_CONTROL); controlwin_open(); return;
+    }
+    if (strcmp(p, "regedit") == 0 || strcmp(p, "reg") == 0) {
+        open_fixed(WIN_REGEDIT); regedit_open(); return;
+    }
+    if (strcmp(p, "browser") == 0) {
+        shell_exec_line("browser");
+        klog("wm: taskbar launched %s", p);
+        return;
+    }
+    wins[WIN_TERM].open = 1;
+    wins[WIN_TERM].min = 0;
+    raise_window(WIN_TERM);
+    char bpath[64];
+    int bi = 0;
+    const char *pre = "/bin/";
+    for (int i = 0; pre[i] != '\0'; i++) bpath[bi++] = pre[i];
+    for (int i = 0; p[i] != '\0' && bi < 63; i++) bpath[bi++] = p[i];
+    bpath[bi] = '\0';
+    if (!vfs_exists(bpath)) shell_exec_line(p);
+    else shell_launch(p);
+    klog("wm: taskbar launched %s", p);
 }
 
 static void perform_menu_action(int action)
@@ -7286,17 +7508,39 @@ static void draw_power_confirm(int W, int H)
     gfx_text_ui(bx + 34, by + 8, "Non", C_INK);
 }
 
+#define SECURE_BTN_W 340
+#define SECURE_ROW_H 44
+#define SECURE_STEP  54
+#define SECURE_ROWS  5
+
+static void secure_layout(int W, int H, int *bx, int *by)
+{
+    *bx = W / 2 - SECURE_BTN_W / 2;
+    *by = H / 2 - 150;
+}
+
 static void draw_secure(int W, int H)
 {
     gfx_fill(0, 0, W, H, gfx_rgb(0x1F, 0x1F, 0x1F));
-    gfx_text_ui_bold(W/2 - 60, 80, "Windows Security", C_WHITE);
-    const char *opts[3] = { "Verrouiller", "Gestionnaire des taches", "Annuler" };
-    int bx = W/2 - 120, by = 200;
-    for (int i = 0; i < 3; i++) {
-        gfx_fill(bx, by + i*60, 240, 44, C_HOVER);
-        gfx_round_rect(bx, by + i*60, 240, 44, 6, C_CHROME_EDGE);
-        gfx_text_ui(bx + 20, by + i*60 + 14, opts[i], C_INK);
+    const char *title = "Sécurité WindClone";
+    gfx_text_ui_bold(W / 2 - gfx_text_ui_width(title) / 2, 80, title, C_WHITE);
+    const char *sub = "Ctrl+Alt+Suppr";
+    gfx_text_ui(W / 2 - gfx_text_ui_width(sub) / 2, 108, sub, gfx_rgb(0xA8, 0xA8, 0xA8));
+    static const char *const opts[SECURE_ROWS] = {
+        "Verrouiller", "Changer d'utilisateur", "Gestionnaire des tâches",
+        "Annuler", "Arrêter"
+    };
+    int bx, by;
+    secure_layout(W, H, &bx, &by);
+    int mx = mouse_x(), my = mouse_y();
+    for (int i = 0; i < SECURE_ROWS; i++) {
+        int ry = by + i * SECURE_STEP;
+        int hot = mx >= bx && mx < bx + SECURE_BTN_W && my >= ry && my < ry + SECURE_ROW_H;
+        gfx_round_rect(bx, ry, SECURE_BTN_W, SECURE_ROW_H, 6, hot ? gfx_rgb(0x00, 0x5F, 0xB8) : C_HOVER);
+        gfx_text_ui(bx + 20, ry + 14, opts[i], hot ? C_WHITE : C_INK);
     }
+    gfx_text_ui(W / 2 - gfx_text_ui_width("Échap = annuler") / 2, by + SECURE_ROWS * SECURE_STEP + 16,
+                "Échap = annuler", gfx_rgb(0xA8, 0xA8, 0xA8));
 }
 
 static void draw_shutdown_box(int W, int H)
@@ -7495,14 +7739,31 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
     if (secure_open) {
-        int bx = W/2 - 120, by = 200;
-        for (int i = 0; i < 3; i++) {
-            if (mx >= bx && mx < bx + 240 && my >= by + i*60 && my < by + i*60 + 44) {
-                if (i == 0) { login_lock(); }
-                else if (i == 1) { desktop_open_taskmgr(); }
-                secure_open = 0;
-                painted_once = 0;
-                return;
+        int bx, by;
+        secure_layout(W, H, &bx, &by);
+        if (mx >= bx && mx < bx + SECURE_BTN_W) {
+            for (int i = 0; i < SECURE_ROWS; i++) {
+                int ry = by + i * SECURE_STEP;
+                if (my >= ry && my < ry + SECURE_ROW_H) {
+                    secure_open = 0;
+                    painted_once = 0;
+                    if (i == 0) {
+                        serial_write("wm: secure lock\n");
+                        login_lock();
+                    } else if (i == 1) {
+                        serial_write("wm: secure switch user\n");
+                        login_switch_user();
+                    } else if (i == 2) {
+                        serial_write("wm: secure taskmgr\n");
+                        desktop_open_taskmgr();
+                    } else if (i == 3) {
+                        serial_write("wm: secure cancel\n");
+                    } else {
+                        serial_write("wm: secure shutdown\n");
+                        power_shutdown();
+                    }
+                    return;
+                }
             }
         }
         return;
@@ -7974,6 +8235,13 @@ static void handle_press(int mx, int my, int W, int H)
             return;
         }
         int id = task_button_at(mx, my, W, H);
+        if (id >= WIN_TOTAL) {
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) { power_open = 0; klog("wm: power menu closed"); }
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            desktop_taskbar_app_launch(id - WIN_TOTAL);
+            return;
+        }
         if (id == -3) {
             /* Task View button. */
             if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
@@ -8322,6 +8590,13 @@ static void handle_press(int mx, int my, int W, int H)
         uint64_t now = timer_ticks();
         if (sel_icon == i && (now - last_icon_click) < 80) {
             /* double-click: launch */
+            if (shell_icon_is_installer(i)) {
+                open_installer_from_icon(i);
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                return;
+            }
             if (icons[i].win == WIN_STATUS) {
                 /* Ce PC: open Explorer at the root. */
                 explorer_open_at("");
@@ -8369,7 +8644,7 @@ static void handle_press(int mx, int my, int W, int H)
             return;
         }
         /* shift not handled; single click clears multi unless ctrl */
-        for (int k = 0; k < 5; k++) icon_sel_multi[k] = 0;
+        for (int k = 0; k < SHELL_ICON_N; k++) icon_sel_multi[k] = 0;
         icon_sel_multi[i] = 1;
         sel_icon = i;
         last_icon_click = now;
@@ -8388,7 +8663,7 @@ static void handle_press(int mx, int my, int W, int H)
         if (!keyboard_ctrl_down()) {
             sel_icon = -1;
             sel_desktop_file = -1;
-            for (int k = 0; k < 5; k++) icon_sel_multi[k] = 0;
+            for (int k = 0; k < SHELL_ICON_N; k++) icon_sel_multi[k] = 0;
             for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
             rubber_armed = 1;
             rubber_active = 0;
@@ -9293,6 +9568,27 @@ static void login_lock(void)
     klog("wm: session locked");
 }
 
+static void login_switch_user(void)
+{
+    login_active = 1;
+    login_locked = 0;
+    login_err = 0;
+    login_pw_len = 0;
+    login_pw[0] = '\0';
+    login_logged = 0;
+    run_open = 0;
+    search_open = 0;
+    ctx_close();
+    cal_close_panel();
+    qs_open = 0;
+    power_open = 0;
+    clip_hist_open = 0;
+    desk_props_open = 0;
+    painted_once = 0;
+    serial_write("wm: switch user\n");
+    klog("wm: switch user");
+}
+
 static void login_press(int mx, int my, int W, int H)
 {
     int x, y;
@@ -9953,7 +10249,7 @@ void desktop_frame(void)
             int ry0 = rubber_y0 < rubber_y1 ? rubber_y0 : rubber_y1;
             int rx1 = rubber_x0 > rubber_x1 ? rubber_x0 : rubber_x1;
             int ry1 = rubber_y0 > rubber_y1 ? rubber_y0 : rubber_y1;
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < SHELL_ICON_N; i++) {
                 if (icon_removed[i]) continue;
                 if (icons[i].x + ICON_W > rx0 && icons[i].x < rx1 &&
                     icons[i].y + ICON_H > ry0 && icons[i].y < ry1)
@@ -10022,7 +10318,7 @@ void desktop_frame(void)
             icon_drag_armed = 0;
             icon_drag_idx = -1;
         } else if (mx != icon_drag_arm_x || my != icon_drag_arm_y) {
-            for (int k = 0; k < 5; k++) {
+            for (int k = 0; k < SHELL_ICON_N; k++) {
                 icon_orig_x[k] = icons[k].x;
                 icon_orig_y[k] = icons[k].y;
             }
@@ -10225,7 +10521,7 @@ void desktop_frame(void)
         int maxy = H - TASKBAR_H - ICON_H;
         if (maxx < 0) maxx = 0;
         if (maxy < 0) maxy = 0;
-        for (int k = 0; k < 5; k++) {
+        for (int k = 0; k < SHELL_ICON_N; k++) {
             if (icon_removed[k] || !icon_sel_multi[k]) continue;
             int tx = icon_orig_x[k] + dx;
             int ty = icon_orig_y[k] + dy;

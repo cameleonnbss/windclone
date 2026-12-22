@@ -378,6 +378,14 @@ int disk_present(void) { return disk_ok; }
 int disk_ata_count(void) { return ata_disk_count(); }
 int disk_data_slot(void) { return data_slot; }
 
+void disk_detach_for_install(void)
+{
+    disk_ok = 0;
+    data_slot = -1;
+    blank_slot = -1;
+    serial_write("disk: detached after raw install (persistence disabled)\n");
+}
+
 void disk_format(void)
 {
     int slot = data_slot;

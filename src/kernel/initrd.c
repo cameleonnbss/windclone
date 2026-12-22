@@ -256,3 +256,35 @@ uint64_t initrd_module_size(void)
 {
     return module_bytes;
 }
+
+/* The installer payload is the extra Limine module boot():/boot/install.img.
+ * Return its raw bytes and size; 0 / NULL when the live ISO has no payload
+ * (for example when the installer runs from an installed disk). */
+const uint8_t *initrd_install_image(uint64_t *size_out)
+{
+    if (size_out != NULL)
+        *size_out = 0;
+    if (module_request.response == NULL)
+        return NULL;
+    for (uint64_t i = 0; i < module_request.response->module_count; i++) {
+        const struct limine_file *mod = module_request.response->modules[i];
+        if (mod == NULL || mod->address == NULL || mod->path == NULL)
+            continue;
+        const char *p = mod->path;
+        const char *tail = "install.img";
+        size_t tl = 11;
+        size_t pl = 0;
+        while (p[pl] != '\0') pl++;
+        if (pl < tl)
+            continue;
+        int same = 1;
+        for (size_t k = 0; k < tl; k++)
+            if (p[pl - tl + k] != tail[k]) { same = 0; break; }
+        if (!same)
+            continue;
+        if (size_out != NULL)
+            *size_out = mod->size;
+        return (const uint8_t *)mod->address;
+    }
+    return NULL;
+}

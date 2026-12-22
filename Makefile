@@ -179,7 +179,7 @@ initrd: build/initrd.tar
 
 iso: windclone.iso
 
-windclone.iso: build/kernel.elf $(INITRD) limine.conf \
+windclone.iso: build/kernel.elf $(INITRD) limine.conf tools/build-iso.sh \
                limine/limine-bios-cd.bin limine/limine-uefi-cd.bin \
                limine/limine-bios.sys \
                limine/BOOTX64.EFI limine/BOOTIA32.EFI

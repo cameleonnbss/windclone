@@ -45,5 +45,8 @@ int  volume_is_drive_path(const char *path, char *letter, const char **rest);
 
 int  disk_ata_count(void);
 int  disk_data_slot(void);
+/* Forget the mounted data disk after the installer wrote a raw image over it,
+ * so a later sync or shutdown cannot put the store header back over sector 0. */
+void disk_detach_for_install(void);
 
 #endif
