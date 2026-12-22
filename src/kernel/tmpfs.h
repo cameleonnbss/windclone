@@ -101,6 +101,10 @@ uint64_t    tmpfs_size(int idx);
 uint64_t    tmpfs_capacity(int idx);
 void        tmpfs_truncate(int idx);
 
+/* Set or clear the owning account of an entry. "" makes it shared/system; the
+ * owner is persisted in the disk index so isolation survives a reboot. */
+void        tmpfs_set_owner(int idx, const char *owner);
+
 /* Real modification time (Unix seconds), stamped on create/write and
  * restored by a copy so the destination keeps the source's date. */
 uint64_t    tmpfs_mtime(int idx);

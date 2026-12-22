@@ -344,6 +344,22 @@ void tmpfs_truncate(int idx)
         f->size = 0;
 }
 
+const char *tmpfs_owner(int idx)
+{
+    struct tfile *f = slot(idx);
+    return f ? f->owner : NULL;
+}
+
+void tmpfs_set_owner(int idx, const char *owner)
+{
+    struct tfile *f = slot(idx);
+    if (!f)
+        return;
+    int k = 0;
+    if (owner) while (owner[k] && k < 31) { f->owner[k] = owner[k]; k++; }
+    f->owner[k] = '\0';
+}
+
 uint64_t tmpfs_mtime(int idx)
 {
     const struct tfile *f = slot(idx);

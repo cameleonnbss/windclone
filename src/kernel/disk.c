@@ -245,6 +245,11 @@ void disk_init(void)
         if (isdir) idx = tmpfs_mkdir(name);
         else idx = tmpfs_create(name);
         if (idx < 0) continue;
+        char owner[32];
+        memcpy(owner, e + 84, 31);
+        owner[31] = '\0';
+        if (owner[0] != '\0')
+            tmpfs_set_owner(idx, owner);
         serial_write("disk_load: file /");
         serial_write(name);
         serial_write("\n");
@@ -298,6 +303,15 @@ void disk_save(void)
         put_u64(e + 64, sz);
         e[72] = isdir;
         put_u64(e + 76, data_used);
+        /* Persist the owner (empty = shared) in the unused tail of the index
+         * entry so per-account isolation survives a reboot. */
+        extern const char *tmpfs_owner(int idx);
+        const char *own = tmpfs_owner(i);
+        if (own) {
+            size_t ol = strlen(own);
+            if (ol > 31) ol = 31;
+            memcpy(e + 84, own, ol);
+        }
 
         if (!isdir && sz > 0) {
             uint8_t *d = tmpfs_data(i);

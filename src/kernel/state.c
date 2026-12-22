@@ -10,6 +10,7 @@
 #include "serial.h"
 #include "string.h"
 #include "vfs.h"
+#include "tmpfs.h"
 
 int state_load(const char *path, char *buf, int cap)
 {
@@ -65,6 +66,17 @@ int state_save(const char *path, const char *data, int len)
         if (len > 0) vfs_write(fd, data, (uint64_t)len);
         vfs_close(fd);
         vfs_remove(tmp);
+    }
+    /* Global state files stay shared (owner ""), while files under /Users/
+     * keep the current account as their owner for per-user isolation. */
+    if (strncmp(path, "/Users/", 7) != 0) {
+        char flat[96]; int fi = 0;
+        const char *pp = path;
+        while (*pp == '/') pp++;
+        while (*pp && fi < 94) flat[fi++] = *pp++;
+        flat[fi] = '\0';
+        int idx = tmpfs_lookup(flat);
+        if (idx >= 0) tmpfs_set_owner(idx, "");
     }
     disk_save();
     if (!disk_present() && fat_volume_count() > 0) {

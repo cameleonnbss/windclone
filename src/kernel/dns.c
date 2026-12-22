@@ -193,7 +193,7 @@ static int send_query(void)
     ip[8] = 64; ip[9] = 17;
     put16(ip + 10, 0);
     for (int i = 0; i < 4; i++) ip[12 + i] = net_lease_ip()[i];
-    for (int i = 0; i < 4; i++) ip[16 + i] = net_lease_dns()[i];
+    for (int i = 0; i < 4; i++) ip[16 + i] = net_dns_server()[i];
     put16(ip + 10, cksum(ip, 20));
 
     uint8_t *udp = ip + 20;
@@ -206,7 +206,7 @@ static int send_query(void)
     uint8_t pseudo[12 + 8 + 256];
     int p = 0;
     for (int i = 0; i < 4; i++) pseudo[p++] = net_lease_ip()[i];
-    for (int i = 0; i < 4; i++) pseudo[p++] = net_lease_dns()[i];
+    for (int i = 0; i < 4; i++) pseudo[p++] = net_dns_server()[i];
     pseudo[p++] = 0;
     pseudo[p++] = 17;
     put16(pseudo + p, (uint16_t)udplen); p += 2;
@@ -258,7 +258,7 @@ static int parse_response(const uint8_t *frame, int flen)
     if (dnslen < 12) return 0;
 
     /* verify src ip is DNS server */
-    for (int i = 0; i < 4; i++) if (ip[12 + i] != net_lease_dns()[i]) return 0;
+    for (int i = 0; i < 4; i++) if (ip[12 + i] != net_dns_server()[i]) return 0;
 
     uint16_t id = get16(dns + 0);
     if (id != tid) return 0;

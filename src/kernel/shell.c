@@ -51,6 +51,7 @@
 #define SHELL_CWD_MAX 72
 
 static char shell_cwd[SHELL_CWD_MAX];
+static char shell_user[32];
 static char fat_cwd_path[96];
 static uint16_t fat_cwd_cluster = 0;
 static int shell_path(const char *in, char *out, int cap);
@@ -4867,7 +4868,7 @@ static void cmd_ipconfig(int argc, const char *const *argv)
     net_ip_str(net_lease_ip(), ip);
     net_ip_str(net_lease_mask(), mask);
     net_ip_str(net_lease_gateway(), gw);
-    net_ip_str(net_lease_dns(), dns);
+    net_ip_str(net_dns_server(), dns);
     net_ip_str(net_lease_server(), srv);
     int n;
     n = tl_add(line, 0, "   Adresse IPv4. . . . . . . . . . . . . . : ", (int)sizeof line);
@@ -8002,12 +8003,26 @@ int shell_exec_line(const char *line)
 
 /* --- public ------------------------------------------------------------ */
 
+void shell_set_user(const char *name)
+{
+    int i = 0;
+    if (name) while (name[i] && i < 31) { shell_user[i] = name[i]; i++; }
+    shell_user[i] = '\0';
+    int ci = 0;
+    const char *pre = "Users/";
+    for (; pre[ci] != '\0' && ci < SHELL_CWD_MAX - 1; ci++) shell_cwd[ci] = pre[ci];
+    for (int k = 0; shell_user[k] != '\0' && ci < SHELL_CWD_MAX - 1; k++) shell_cwd[ci++] = shell_user[k];
+    shell_cwd[ci] = '\0';
+    serial_write("shell: user ");
+    serial_write(shell_user);
+    serial_write("\n");
+}
+
 void shell_init(void)
 {
     surf_clear(&term);
     shell_cwd[0] = '\0';
     /* Utilisateur par defaut: compte des Reglages (modifiable). */
-    static char shell_user[32];
     const char *defu = settings_account_name();
     int ui = 0;
     for (; defu[ui] != '\0' && ui < 31; ui++) shell_user[ui] = defu[ui];

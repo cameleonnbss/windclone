@@ -86,6 +86,7 @@ void desktop_volume_set(int v);
  * reboot until a writable disk exists. */
 int  desktop_account_has_password(void);
 void desktop_account_set_name(const char *name);
+int  desktop_account_add(const char *name, const char *password);
 int  desktop_account_azerty(void);
 void desktop_account_load(void);
 void desktop_open_installer(void);

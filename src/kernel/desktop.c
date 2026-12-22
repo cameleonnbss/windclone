@@ -2523,6 +2523,13 @@ static int trash_count(void)
         if (!nested)
             n++;
     }
+    static int last_n = -1;
+    if (n != last_n) {
+        last_n = n;
+        serial_write("trash: window count ");
+        serial_write_dec((uint64_t)n);
+        serial_write("\n");
+    }
     return n;
 }
 
@@ -5961,6 +5968,7 @@ int desktop_key_char(int ch)
         int i = sel_icon;
         if (!icon_removed[i]) {
             struct window *w = &wins[icons[i].win];
+            if (w->kind == WIN_EXPLORER) explorer_open_at("docs");
             w->open = 1; w->min = 0; w->anim_min = 0;
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS || w->kind == WIN_PROGRAM)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
@@ -8334,6 +8342,7 @@ static void handle_press(int mx, int my, int W, int H)
                 return;
             }
             struct window *w = &wins[icons[i].win];
+            if (w->kind == WIN_EXPLORER) explorer_open_at("docs");
             w->open = 1;
             w->min = 0;
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
@@ -8811,7 +8820,11 @@ static void login_save_accounts(void)
     buf[o] = '\0';
     int idx = tmpfs_lookup("etc/accounts");
     if (idx < 0) idx = tmpfs_create("etc/accounts");
-    if (idx >= 0) { tmpfs_truncate(idx); tmpfs_write(idx, 0, buf, (uint64_t)o); }
+    if (idx >= 0) {
+        tmpfs_set_owner(idx, "");
+        tmpfs_truncate(idx);
+        tmpfs_write(idx, 0, buf, (uint64_t)o);
+    }
     disk_sync_all();
 }
 
@@ -8845,28 +8858,24 @@ static void login_attempt(void)
     }
     login_lockout_until = 0;
 
-    if (login_locked) {
-        if (login_has_pw) {
-            uint8_t h[32];
-            login_hash_of(login_pw, login_pw_len, h);
-            if (memcmp(h, login_hash, 32) != 0) {
-                login_fail_count++;
-                login_err = 1;
-                login_pw_len = 0;
-                login_pw[0] = '\0';
-                klog("wm: login refused");
-                if (login_fail_count >= 3) {
-                    login_lockout_until = timer_ticks() + 3000;
-                    login_fail_count = 0;
-                    klog("wm: login 30s lockout");
-                }
-                return;
+    if (login_has_pw) {
+        uint8_t h[32];
+        login_hash_of(login_pw, login_pw_len, h);
+        if (memcmp(h, login_hash, 32) != 0) {
+            login_fail_count++;
+            login_err = 1;
+            login_pw_len = 0;
+            login_pw[0] = '\0';
+            klog("wm: login refused");
+            if (login_fail_count >= 3) {
+                login_lockout_until = timer_ticks() + 3000;
+                login_fail_count = 0;
+                klog("wm: login 30s lockout");
             }
-            login_fail_count = 0;
+            return;
         }
-        /* A locked account without a password resumes with Enter (empty) or
-         * with any typed text; it must never set a password on unlock. */
-    } else if (login_pw_len > 0) {
+        login_fail_count = 0;
+    } else if (!login_locked && login_pw_len > 0) {
         if (!login_has_salt) {
             for (int i = 0; i < 16; i++) login_salt[i] = (uint8_t)(timer_ticks() + i * 37);
             login_has_salt = 1;
@@ -8876,9 +8885,14 @@ static void login_attempt(void)
         login_sync_to_account(login_sel_account);
         login_save_accounts();
     }
+    /* A locked account without a password resumes with Enter (empty) or
+     * with any typed text; it must never set a password on unlock. */
 
     login_active = 0;
-    tmpfs_set_user(login_account_names[login_sel_account]);
+    const char *acct = login_account_names[login_sel_account];
+    tmpfs_set_user(acct);
+    settings_set_name(acct);
+    shell_set_user(acct);
     painted_once = 0;
     login_locked = 0;
     serial_write("wm: unlocked\n");
@@ -8909,6 +8923,56 @@ void desktop_account_set_name(const char *name)
     while (name[j] && j < 31) { login_account_names[i][j] = name[j]; j++; }
     login_account_names[i][j] = '\0';
     login_save_accounts();
+}
+
+int desktop_account_add(const char *name, const char *password)
+{
+    if (!name || !name[0]) return -1;
+    int nl = 0;
+    while (name[nl]) {
+        char c = name[nl];
+        if (nl >= 31) return -1;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
+            return -1;
+        nl++;
+    }
+    for (int i = 0; i < login_account_count; i++) {
+        int same = 1;
+        for (int k = 0; k <= nl; k++) {
+            char a = login_account_names[i][k];
+            char b = name[k];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) { same = 0; break; }
+        }
+        if (same) return -2;
+    }
+    if (login_account_count >= MAX_ACCOUNTS) return -3;
+    int i = login_account_count++;
+    int j = 0;
+    while (name[j] && j < 31) { login_account_names[i][j] = name[j]; j++; }
+    login_account_names[i][j] = '\0';
+    login_account_avatars[i] = 0;
+    for (int k = 0; k < 16; k++)
+        login_account_salt[i][k] = (uint8_t)(timer_ticks() + (uint64_t)i * 53 + (uint64_t)k * 37 + (unsigned char)name[0] * 7);
+    login_account_has_salt[i] = 1;
+    sha256_ctx c;
+    sha256_init(&c);
+    sha256_update(&c, login_account_salt[i], 16);
+    const char *pw = password ? password : "";
+    int pl = 0;
+    while (pw[pl]) pl++;
+    if (pl > 0) sha256_update(&c, pw, (size_t)pl);
+    sha256_final(&c, login_account_hash[i]);
+    login_account_has_pw[i] = pl > 0 ? 1 : 0;
+    login_save_accounts();
+    settings_ensure_account_profile(name);
+    serial_write("wm: account added ");
+    serial_write(name);
+    serial_write(" password=");
+    serial_write(login_account_has_pw[i] ? "1\n" : "0\n");
+    return 0;
 }
 
 int desktop_account_azerty(void)
@@ -9251,16 +9315,26 @@ static void login_press(int mx, int my, int W, int H)
             return;
         }
     }
-    /* Account list: click to select. */
-    for (int i = 0; i < login_account_count; i++) {
-        int ry = y + 60 + i * 24;
-        if (mx >= x + 40 && mx < x + LOGIN_W - 40 && my >= ry && my < ry + 22) {
-            login_sel_account = i;
-            login_sync_from_account(i);
-            login_pw_len = 0; login_pw[0] = '\0';
-            login_err = 0;
-            klog("wm: login selected account");
-            return;
+    /* Account list: click a chip to select. */
+    {
+        int n = login_account_count > 0 ? login_account_count : 1;
+        int chipw = (LOGIN_W - 80) / n;
+        if (chipw > 110) chipw = 110;
+        for (int i = 0; i < login_account_count; i++) {
+            int rx = x + 40 + i * chipw;
+            int ry = y + 106;
+            if (mx >= rx && mx < rx + chipw && my >= ry && my < ry + 24) {
+                login_sel_account = i;
+                login_sync_from_account(i);
+                login_pw_len = 0; login_pw[0] = '\0';
+                login_err = 0;
+                klog("wm: login selected account");
+                serial_write("wm: login selected ");
+                serial_write(login_account_names[i]);
+                serial_write("\n");
+                painted_once = 0;
+                return;
+            }
         }
     }
     if (login_create_mode == 2) {
@@ -9312,7 +9386,7 @@ static void login_press(int mx, int my, int W, int H)
         klog("wm: login create account");
         return;
     }
-    if (mx >= x + 40 && mx < x + LOGIN_W - 40 && my >= y + 258 && my < y + 296)
+    if (mx >= x + 40 && mx < x + LOGIN_W - 40 && my >= y + 234 && my < y + 278)
         return;                    /* the password field owns its clicks */
     if (mx >= x + LOGIN_W - 220 && mx < x + LOGIN_W - 40 &&
         my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24) {
@@ -9481,9 +9555,12 @@ static void oobe_key(int ch)
             oobe_name_len = i;
         }
         oobe_name[oobe_name_len] = '\0';
-        /* update settings */
+        /* update settings and make this account the live session */
         extern void settings_set_name(const char *name);
         settings_set_name(oobe_name);
+        desktop_account_set_name(oobe_name);
+        tmpfs_set_user(oobe_name);
+        shell_set_user(oobe_name);
         /* language */
         extern void settings_toggle_lang(void);
         extern int settings_lang(void);
@@ -9505,6 +9582,9 @@ static void oobe_key(int ch)
         login_active = 0;
         painted_once = 0;
         serial_write("wm: oobe complete user=");
+        serial_write(oobe_name);
+        serial_write("\n");
+        serial_write("wm: oobe session user=");
         serial_write(oobe_name);
         serial_write("\n");
         return;
@@ -9606,6 +9686,12 @@ static void draw_login(int W, int H)
         login_layout_set = 1;
     }
     if (!login_logged) {
+        serial_write("wm: login accounts");
+        for (int i = 0; i < login_account_count; i++) {
+            serial_write(i == 0 ? " " : ",");
+            serial_write(login_account_names[i]);
+        }
+        serial_write("\n");
         serial_write("wm: login ready\n");
         login_logged = 1;
     }
@@ -9646,14 +9732,20 @@ static void draw_login(int W, int H)
         gfx_text_ui(x + 40, y + 306, "Taper OUI pour supprimer le compte", gfx_rgb(0xC4,0x2B,0x1C));
     }
 
-    /* Account list. */
-    for (int i = 0; i < login_account_count; i++) {
-        int ry = y + 120 + i * 24;
-        uint32_t bg = (i == login_sel_account) ? gfx_rgb(0xDC,0xE9,0xF8) : C_BODY;
-        gfx_fill(x + 40, ry, LOGIN_W - 80, 20, bg);
-        int av = login_account_avatars[i] % WC_ICON_COUNT;
-        gfx_blit_argb(wc_icon_pixels((enum wc_icon)av, 16), 16, x + 44, ry + 2);
-        gfx_text_ui(x + 64, ry + 4, login_account_names[i], C_INK);
+    /* Account list: one row of selectable chips. */
+    {
+        int n = login_account_count > 0 ? login_account_count : 1;
+        int chipw = (LOGIN_W - 80) / n;
+        if (chipw > 110) chipw = 110;
+        for (int i = 0; i < login_account_count; i++) {
+            int rx = x + 40 + i * chipw;
+            int ry = y + 106;
+            uint32_t bg = (i == login_sel_account) ? gfx_rgb(0xDC,0xE9,0xF8) : gfx_rgb(0xF5,0xF5,0xF5);
+            gfx_round_rect(rx + 2, ry, chipw - 4, 24, 4, bg);
+            int av = login_account_avatars[i] % WC_ICON_COUNT;
+            gfx_blit_argb(wc_icon_pixels((enum wc_icon)av, 16), 16, rx + 6, ry + 4);
+            gfx_text_ui_ellipsis(rx + 24, ry + 6, login_account_names[i], chipw - 28, C_INK);
+        }
     }
     if (login_create_mode == 2) {
         int cols = 6, rows = 4, cell = 48;
@@ -9683,11 +9775,6 @@ static void draw_login(int W, int H)
     gfx_round_rect(x + 40, y + LOGIN_H - 62, 160, 30, 5, gfx_rgb(0x00,0x78,0xD4));
     gfx_text_ui(x + 52, y + LOGIN_H - 54, "+ Nouveau compte", C_WHITE);
     }
-    gfx_text_ui(x + 122, y + 112,
-                login_locked ? "Entrez votre mot de passe pour reprendre." :
-                tr("premier_demarrage__choisissez_le_clavier_et_un_mot_de_passe"),
-                C_MUTED);
-
     gfx_text_ui(x + 40, y + 138, "Disposition du clavier", C_INK);
     int ah = mx >= x + 40 && mx < x + 306 && my >= y + 156 && my < y + 194;
     int qh = mx >= x + 322 && mx < x + 588 && my >= y + 156 && my < y + 194;

@@ -809,6 +809,14 @@ static void ex_scan(void)
             r->mtime = vfs_mtime(r->full);
             r->dir = 1;
         }
+        if (vfs_isdir("Users") == 1) {
+            struct ex_row *r = &ex_rows[n++];
+            ex_copy(r->name, (int)sizeof r->name, "Users");
+            ex_copy(r->full, (int)sizeof r->full, "Users");
+            r->size = 0;
+            r->mtime = vfs_mtime(r->full);
+            r->dir = 1;
+        }
         if (vfs_isdir(tr("recycle_bin")) == 1) {
             struct ex_row *r = &ex_rows[n++];
             ex_copy(r->name, (int)sizeof r->name, tr("recycle_bin"));
@@ -1756,6 +1764,21 @@ static int ex_is_under(const char *parent, const char *child)
     return n > 0 && strncmp(parent, child, (size_t)n) == 0 && child[n] == '/';
 }
 
+static int ex_trash_count(void)
+{
+    int n = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.namelen <= 10 || strncmp(de.name, "Corbeille/", 10) != 0) continue;
+        if (de.namelen > 5 && strcmp(de.name + de.namelen - 5, ".orig") == 0) continue;
+        int nested = 0;
+        for (uint64_t k = 10; k < de.namelen; k++)
+            if (de.name[k] == '/') { nested = 1; break; }
+        if (!nested) n++;
+    }
+    return n;
+}
+
 static int ex_recycle(const char *src)
 {
     /* A FAT volume is not the C: store: there is no cross-volume Recycle Bin
@@ -1816,6 +1839,9 @@ static int ex_recycle(const char *src)
     serial_write("\n");
     serial_write("trash: moved ");
     serial_write(ex_base(src));
+    serial_write("\n");
+    serial_write("trash: count ");
+    serial_write_dec((uint64_t)ex_trash_count());
     serial_write("\n");
     ex_undo_type = 3;
     ex_copy(ex_undo_a, (int)sizeof ex_undo_a, src);
@@ -1955,6 +1981,9 @@ static void ex_restore_selected(void)
     for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
     ex_sel = -1;
     ex_scan();
+    serial_write("trash: count ");
+    serial_write_dec((uint64_t)ex_trash_count());
+    serial_write("\n");
 }
 
 static void ex_restore_all(void)
@@ -1978,6 +2007,9 @@ static void ex_restore_all(void)
     }
     ex_sel = -1;
     ex_scan();
+    serial_write("trash: count ");
+    serial_write_dec((uint64_t)ex_trash_count());
+    serial_write("\n");
     ex_status_set(tr("tout_restaure"));
 }
 
@@ -2030,6 +2062,9 @@ static void ex_empty_trash(void)
     ex_status_set(tr("corbeille_videe"));
     serial_write("trash: emptied ");
     serial_write_dec((uint64_t)nempty);
+    serial_write("\n");
+    serial_write("trash: count ");
+    serial_write_dec((uint64_t)ex_trash_count());
     serial_write("\n");
 }
 

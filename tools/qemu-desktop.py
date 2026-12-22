@@ -11172,6 +11172,357 @@ def run_iconpersist_scenario(iso, shot=None):
     print("    ok: iconpersist -> Parametres moved to 224,336 and restored after reboot")
 
 
+def _settings_wait_after(log, mark, pattern, timeout=60.0):
+    rx = re.compile(pattern)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            data = open(log, "rb").read()[mark:].decode(errors="replace")
+        except OSError:
+            data = ""
+        m = rx.search(data)
+        if m:
+            return mark + m.end(), m
+        time.sleep(0.25)
+    raise SystemExit("settings scenario: serial never said %s after byte %d (%s)"
+                     % (pattern, mark, log))
+
+
+def _log_size(log):
+    try:
+        return os.path.getsize(log)
+    except OSError:
+        return 0
+
+
+def _ui_term_type(mon, W, H, text):
+    tw = min(TERM_W, W - 40)
+    tx = W - tw - 48
+    ty = H - TASKBAR_H - TERM_H - 60
+    mon.click(tx + tw // 2, ty + TITLE_H // 2)
+    time.sleep(0.3)
+    mon.type_text(text)
+
+
+def _ui_open_settings_page(mon, log, page_index, key):
+    mon.right_click(512, 24)
+    _settings_wait(log, r"wm: context menu desktop", 30)
+    mon.click(512 + 40, 24 + 4 + 4 * 22 + 11)
+    _settings_wait(log, r"wm: desktop display settings", 30)
+    time.sleep(0.3)
+    mon.click(191, 88 + 104 + page_index * 40 + 15)
+    _settings_wait(log, r"settings: page " + key, 30)
+    time.sleep(0.3)
+
+
+def _ui_add_account(mon, log, name, password=None):
+    mon.click(430, 540)                     # name field
+    _settings_wait(log, r"settings: editing new account name", 20)
+    mon.type_text(name)
+    if password:
+        mon.click(430, 570)                 # password field
+        _settings_wait(log, r"settings: editing new account password", 20)
+        mon.type_text(password)
+    mon.click(390, 604)                     # Ajouter un compte button
+    _settings_wait(log, r"settings: account added " + name, 20)
+
+
+def run_accounts_scenario(iso, shot=None):
+    """Add two accounts from Paramètres on a data disk, reboot, and require the
+    sign-in screen to list them and accept bob's password."""
+    disk = "/tmp/wc-accounts-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-accounts-boot1.log",
+                        "/tmp/wc-accounts-boot1-mon",
+                        "/tmp/wc-accounts-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _ui_open_settings_page(mon, log1, 3, "accounts")
+        _ui_add_account(mon, log1, "bob", "secret")
+        _settings_wait(log1, r"wm: account added bob password=1", 20)
+        _settings_wait(log1, r"profile: /users/bob", 20)
+        _ui_add_account(mon, log1, "visiteur")
+        _settings_wait(log1, r"wm: account added visiteur password=0", 20)
+        _settings_wait(log1, r"profile: /users/visiteur", 20)
+        _settings_wait(log1, r"settings: saved", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-accounts-ajout.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-accounts-boot2.log",
+                        "/tmp/wc-accounts-boot2-mon",
+                        "/tmp/wc-accounts-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"disk_load: file /etc/accounts", 30)
+        _settings_wait(log2, r"wm: login ready", 60)
+        txt2 = open(log2, errors="replace").read()
+        if "wm: login accounts user,bob,visiteur" not in txt2:
+            raise SystemExit("accounts reboot: account list missing")
+        if "wm: login session user=user" not in txt2:
+            raise SystemExit("accounts reboot: default session did not open")
+        # Show the sign-in screen again to capture the listed accounts.
+        mon2.qmp.chord("meta_l-l")
+        _settings_wait(log2, r"wm: login locked", 30)
+        _settings_wait(log2, r"wm: login account user", 10)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-login-multi.png")
+        lx, ly = max(0, (W2 - 640) // 2), max(0, (H2 - 460) // 2)
+        m = _log_size(log2)
+        mon2.click(lx + 40 + 110 + 55, ly + 106 + 12)   # chip bob
+        m, _ = _settings_wait_after(log2, m, r"wm: login selected bob", 20)
+        mon2.type_text("bad")
+        mon2.key("ret")
+        _settings_wait(log2, r"wm: login refused", 20)
+        m = _log_size(log2)
+        mon2.type_text("secret")
+        mon2.key("ret")
+        m, _ = _settings_wait_after(log2, m, r"wm: login session layout=\w+ password=1", 20)
+        m, _ = _settings_wait_after(log2, m, r"wm: login session user=bob", 20)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: accounts -> bob/visiteur added and listed, password checked after reboot")
+
+
+def run_loginmulti_scenario(iso, shot=None):
+    """Two accounts with isolated files: Win+L returns to the same account
+    with its password, and neither account sees the other's files."""
+    disk = "/tmp/wc-loginmulti-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-loginmulti-boot1.log",
+                        "/tmp/wc-loginmulti-boot1-mon",
+                        "/tmp/wc-loginmulti-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _ui_open_settings_page(mon, log1, 3, "accounts")
+        _ui_add_account(mon, log1, "bob", "secret")
+        _settings_wait(log1, r"wm: account added bob password=1", 20)
+        _ui_term_type(mon, W, H, "echo userdocs > /docs/useronly.txt\n")
+        _settings_wait(log1, r"shell: echo exited with 0", 30)
+        _ui_term_type(mon, W, H, "echo priveuser > /Users/user/prive.txt\n")
+        _settings_wait(log1, r"shell: echo exited with 0", 30)
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        # Lock from user, choose bob, refuse a bad password, then accept.
+        mon.qmp.chord("meta_l-l")
+        _settings_wait(log1, r"wm: login locked", 20)
+        m = _log_size(log1)
+        mon.click(lx + 455, ly + 175)            # English (QWERTY)
+        m, _ = _settings_wait_after(log1, m, r"wm: login layout qwerty", 20)
+        mon.click(lx + 40 + 110 + 55, ly + 106 + 12)
+        m, _ = _settings_wait_after(log1, m, r"wm: login selected bob", 20)
+        mon.type_text("mauvais")
+        mon.key("ret")
+        _settings_wait(log1, r"wm: login refused", 20)
+        if "wm: login session user=bob" in open(log1, errors="replace").read():
+            raise SystemExit("loginmulti: wrong password opened bob")
+        m = _log_size(log1)
+        mon.type_text("secret")
+        mon.key("ret")
+        m, _ = _settings_wait_after(log1, m, r"wm: login session layout=\w+ password=1", 20)
+        m, _ = _settings_wait_after(log1, m, r"wm: login session user=bob", 20)
+        # Bob must not see user's files, then creates his own.
+        _ui_term_type(mon, W, H, "type /docs/useronly.txt\n")
+        _settings_wait(log1, r"shell: type no such file /docs/useronly.txt", 20)
+        _ui_term_type(mon, W, H, "type /Users/user/prive.txt\n")
+        _settings_wait(log1, r"shell: type no such file /Users/user/prive.txt", 20)
+        _ui_term_type(mon, W, H, "echo bobdocs > /docs/bobonly.txt\n")
+        _settings_wait(log1, r"shell: echo exited with 0", 20)
+        _ui_term_type(mon, W, H, "echo privebob > /Users/bob/prive.txt\n")
+        _settings_wait(log1, r"shell: echo exited with 0", 20)
+        # Win+L on bob, then the same account with its password.
+        m = _log_size(log1)
+        mon.qmp.chord("meta_l-l")
+        m, _ = _settings_wait_after(log1, m, r"wm: login locked", 20)
+        m, _ = _settings_wait_after(log1, m, r"wm: login account bob", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-loginmulti-verrou.png")
+        m = _log_size(log1)
+        mon.type_text("secret")
+        mon.key("ret")
+        m, _ = _settings_wait_after(log1, m, r"wm: login session layout=\w+ password=1", 20)
+        m, _ = _settings_wait_after(log1, m, r"wm: login session user=bob", 20)
+        # Switch back to user: bob's files stay invisible.
+        m = _log_size(log1)
+        mon.qmp.chord("meta_l-l")
+        m, _ = _settings_wait_after(log1, m, r"wm: login locked", 20)
+        mon.click(lx + 40 + 55, ly + 106 + 12)
+        _settings_wait(log1, r"wm: login selected user", 20)
+        m = _log_size(log1)
+        mon.key("ret")
+        m, _ = _settings_wait_after(log1, m, r"wm: login session layout=\w+ password=0", 20)
+        m, _ = _settings_wait_after(log1, m, r"wm: login session user=user", 20)
+        _ui_term_type(mon, W, H, "type /docs/useronly.txt\n")
+        _settings_wait(log1, r"shell: type /docs/useronly.txt \(", 20)
+        _ui_term_type(mon, W, H, "type /docs/bobonly.txt\n")
+        _settings_wait(log1, r"shell: type no such file /docs/bobonly.txt", 20)
+        _ui_term_type(mon, W, H, "type /Users/bob/prive.txt\n")
+        _settings_wait(log1, r"shell: type no such file /Users/bob/prive.txt", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: loginmulti -> accounts listed, password checked, Win+L same account, files isolated")
+
+
+def run_trashrestore_scenario(iso, shot=None):
+    """Delete a document, restore it to docs, delete it again and empty the
+    bin: the trash counter and the files must match after each action."""
+    disk = "/tmp/wc-trashrestore-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-trashrestore-boot1.log",
+                        "/tmp/wc-trashrestore-boot1-mon",
+                        "/tmp/wc-trashrestore-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _ui_term_type(mon, W, H, "echo trashme > /docs/trashme.txt\n")
+        _settings_wait(log1, r"shell: echo exited with 0", 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log1, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mon.click(400, 369)                     # row 5: trashme.txt
+        _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
+        mon.click(667, 138)
+        _settings_wait(log1, r"wm: explorer recycle docs/trashme.txt -> Corbeille/trashme.txt", 20)
+        _settings_wait(log1, r"trash: moved trashme.txt", 10)
+        _settings_wait(log1, r"trash: count 1", 10)
+        mon.click(142, 279)                     # Corbeille sidebar
+        _settings_wait(log1, r"wm: explorer address Corbeille", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-trash-un.png")
+        mon.click(400, 239)
+        _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
+        mon.click(771, 138)                     # Restaurer
+        _settings_wait(log1, r"wm: explorer restore btn", 20)
+        _settings_wait(log1, r"wm: explorer restore Corbeille/trashme.txt -> docs/trashme.txt", 20)
+        _settings_wait(log1, r"trash: restored docs/trashme.txt", 10)
+        _settings_wait(log1, r"trash: count 0", 10)
+        mon.click(142, 309)                     # Documents sidebar
+        _settings_wait(log1, r"explorer: nav pane select Documents", 20)
+        _settings_wait(log1, r"wm: explorer rows 6", 20)
+        time.sleep(0.4)
+        mon.click(400, 369)
+        _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
+        mon.click(667, 138)
+        _settings_wait(log1, r"wm: explorer recycle docs/trashme.txt -> Corbeille/trashme.txt", 20)
+        _settings_wait(log1, r"trash: count 1", 10)
+        mon.click(142, 279)
+        _settings_wait(log1, r"wm: explorer address Corbeille", 20)
+        time.sleep(0.4)
+        mon.type_text("e")
+        _settings_wait(log1, r"trash: empty prompt", 20)
+        _settings_wait(log1, r"wm: explorer empty confirm", 20)
+        mon.type_text("OUI")
+        mon.key("ret")
+        _settings_wait(log1, r"wm: explorer empty confirmed", 20)
+        _settings_wait(log1, r"trash: emptied 1", 10)
+        _settings_wait(log1, r"trash: count 0", 10)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-trash-vide.png")
+        mon.click(142, 309)                     # Documents sidebar
+        _settings_wait(log1, r"explorer: nav pane select Documents", 20)
+        _settings_wait(log1, r"wm: explorer rows 5", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: trashrestore -> restore to docs, count 1/0, empty removes file for good")
+
+
+def run_network_scenario(iso, shot=None):
+    """Manual DNS field + Test button in Paramètres, then the browser loads a
+    local page after the change."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-network-")
+    with open(os.path.join(webdir, "index.html"), "w") as fh:
+        fh.write(PAGE_BODY)
+    with open(os.path.join(webdir, "reseau.html"), "w") as fh:
+        fh.write("<html><head><title>Reseau OK</title></head>"
+                 "<body><p>page chargee apres changement DNS</p></body></html>\n")
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = "/tmp/wc-network-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-network-boot1.log",
+                        "/tmp/wc-network-boot1-mon",
+                        "/tmp/wc-network-boot1-qmp")
+    try:
+        proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+        try:
+            _settings_wait(log1, r"dhcp: ack .*lease bound", 60)
+            _settings_wait(log1, r"http: status 200", 60)
+            _ui_open_settings_page(mon, log1, 2, "network")
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-network-page.png")
+            mon.click(500, 388)                 # DNS manual field
+            _settings_wait(log1, r"settings: editing dns", 20)
+            mon.type_text("10.0.2.3")
+            mon.key("ret")
+            _settings_wait(log1, r"net: dns manual 10.0.2.3", 20)
+            _settings_wait(log1, r"settings: dns manuel 10.0.2.3", 20)
+            _settings_wait(log1, r"settings: saved", 20)
+            mon.click(600, 430)                 # Tester la connexion
+            _settings_wait(log1, r"settings: network test ip=", 20)
+            _settings_wait(log1, r"settings: network test started", 20)
+            _settings_wait(log1, r"settings: network test ok code=200", 60)
+            _ui_term_type(mon, W, H, "ipconfig\n")
+            _settings_wait(log1, r"shell: ipconfig ip .* dns 10\.0\.2\.3", 20)
+            _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/reseau.html\n")
+            _settings_wait(log1, r"wm: program window opened 'browser' pid \d+", 60)
+            _settings_wait(log1, r"http: status 200, \d+ bytes read - first web fetch over tcp: /reseau.html", 60)
+            _settings_wait(log1, r"browser: title Reseau OK", 60)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-network-browser.png")
+            if shot:
+                mon.shot(shot)
+        finally:
+            _settings_quit(proc, mon)
+        time.sleep(0.5)
+        log2, mon2, qmp2 = ("/tmp/wc-network-boot2.log",
+                            "/tmp/wc-network-boot2-mon",
+                            "/tmp/wc-network-boot2-qmp")
+        proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+        try:
+            _settings_wait(log2, r"settings: loaded", 60)
+            txt2 = open(log2, errors="replace").read()
+            if "net: dns manual 10.0.2.3" not in txt2:
+                raise SystemExit("network reboot: manual DNS was not restored")
+        finally:
+            _settings_quit(proc2, mon2)
+    finally:
+        web.terminate()
+        try:
+            web.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            web.kill()
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -11194,6 +11545,22 @@ def main():
 
     if sc == "theme":
         run_theme_scenario(iso, shot)
+        return
+
+    if sc == "accounts":
+        run_accounts_scenario(iso, shot)
+        return
+
+    if sc == "loginmulti":
+        run_loginmulti_scenario(iso, shot)
+        return
+
+    if sc == "trashrestore":
+        run_trashrestore_scenario(iso, shot)
+        return
+
+    if sc == "network":
+        run_network_scenario(iso, shot)
         return
 
     for f in (LOG, MON, QMP):

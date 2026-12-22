@@ -18,6 +18,7 @@
 
 /* Seed the banner and the first prompt. */
 void shell_init(void);
+void shell_set_user(const char *name);
 
 /* Feed one key from keyboard_take_char(). */
 void shell_key(int c);

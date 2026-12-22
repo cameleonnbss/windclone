@@ -164,6 +164,8 @@ static uint8_t  lease_ip[4];
 static uint8_t  lease_mask[4] = { 255, 255, 255, 0 };
 static uint8_t  lease_gw[4]   = { 10, 0, 2, 2 };
 static uint8_t  lease_dns[4]  = { 10, 0, 2, 3 };
+static uint8_t  manual_dns[4];
+static int      manual_dns_set;
 static uint8_t  lease_server[4] = { 10, 0, 2, 2 };
 static uint8_t  offered_ip[4];
 static uint32_t lease_secs;
@@ -875,6 +877,31 @@ int net_config_set(int dhcp, const char *ip, const char *mask,
     }
     if (net_inited) net_apply_active(1);
     return 0;
+}
+
+int net_set_dns_manual(const char *dns)
+{
+    if (!dns || dns[0] == '\0') {
+        manual_dns_set = 0;
+        serial_write("net: dns auto\n");
+        return 0;
+    }
+    uint8_t d[4];
+    if (!parse_ipv4_str(dns, d)) {
+        serial_write("net: dns invalid\n");
+        return -1;
+    }
+    for (int i = 0; i < 4; i++) manual_dns[i] = d[i];
+    manual_dns_set = 1;
+    serial_write("net: dns manual ");
+    serial_write(dns);
+    serial_write("\n");
+    return 0;
+}
+
+const uint8_t *net_dns_server(void)
+{
+    return manual_dns_set ? manual_dns : lease_dns;
 }
 
 int net_card_enabled(void) { return net_enabled; }

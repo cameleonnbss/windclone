@@ -22,6 +22,7 @@
 #include "log.h"
 #include "mouse.h"
 #include "net.h"
+#include "http.h"
 #include "pmm.h"
 #include "rtc.h"
 #include "settings.h"
@@ -30,6 +31,7 @@
 #include "vfs.h"
 #include "wcabi.h"
 #include "string.h"
+#include "tmpfs.h"
 #include "wallpaper_data.h"
 
 #define C_INK_S      (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A))
@@ -48,6 +50,24 @@
 
 static int page = 1;
 static int scroll;              /* unused today, kept for long pages */
+
+/* Add-account form on the Accounts page. */
+static char add_name[32];
+static char add_pw[32];
+static int add_name_len;
+static int add_pw_len;
+static int add_focus;           /* 0 none, 1 name, 2 password */
+static char add_status[64];
+
+/* Manual DNS field on the Network page. */
+static int dns_edit;
+static char dns_buf[16];
+static int dns_len;
+static int net_test_active;
+static char net_test_status[40];
+
+static void set_copy(char *dst, const char *src, int cap);
+static void settings_save(void);
 
 static int setting_wall = 1;
 static int setting_accent = 0;
@@ -387,9 +407,9 @@ static void page_apps(int x, int y, int w, int h)
     gfx_text_ui(x, y + 388, "Messagerie : invite de commandes", C_MUTED_S);
 }
 
-static void page_accounts(int x, int y, int w, int h)
+static void page_accounts(int x, int y, int w, int h, int mx, int my)
 {
-    (void)h;
+    (void)h; (void)mx; (void)my;
     heading(x, y, tr("accounts"), "Vos informations");
     card(x, y + 64, w, 120);
     gfx_round_rect(x + 20, y + 82, 56, 56, 28, gfx_rgb(0xE8, 0xF1, 0xFB));
@@ -423,19 +443,122 @@ static void page_accounts(int x, int y, int w, int h)
     gfx_round_rect(x, y + 348, 160, 30, 4, C_ACCENT_S);
     gfx_text_ui(x + (160 - gfx_text_ui_width(name_editing ? "Valider" : "Changer le nom")) / 2, y + 356,
                 name_editing ? "Valider" : "Changer le nom", C_WHITE_S);
+
+    /* Add-account form: name plus optional password. */
+    gfx_text_ui_bold(x, y + 392, "Ajouter un compte", C_INK_S);
+    int nfx = x, nfy = y + 416, nfw = w - 40, nfh = 24;
+    gfx_round_rect(nfx, nfy, nfw, nfh, 4, C_FIELD_S);
+    gfx_round_rect(nfx, nfy, nfw, nfh, 4, add_focus == 1 ? C_ACCENT_S : C_BORDER_S);
+    if (add_name_len > 0) gfx_text_ui(nfx + 8, nfy + 5, add_name, C_INK_S);
+    else gfx_text_ui(nfx + 8, nfy + 5, "Nom du compte", C_MUTED_S);
+    if (add_focus == 1) gfx_fill(nfx + 8 + gfx_text_ui_width(add_name), nfy + 3, 1, nfh - 6, C_INK_S);
+    int pfx = x, pfy = y + 446, pfw = w - 40, pfh = 24;
+    gfx_round_rect(pfx, pfy, pfw, pfh, 4, C_FIELD_S);
+    gfx_round_rect(pfx, pfy, pfw, pfh, 4, add_focus == 2 ? C_ACCENT_S : C_BORDER_S);
+    if (add_focus == 2) {
+        char mask[40]; int i = 0;
+        while (i < add_pw_len && i < 39) { mask[i] = '*'; i++; }
+        mask[i] = '\0';
+        gfx_text_ui(pfx + 8, pfy + 5, mask, C_INK_S);
+        gfx_fill(pfx + 8 + gfx_text_ui_width(mask), pfy + 3, 1, pfh - 6, C_INK_S);
+    } else if (add_pw_len > 0) {
+        char mask[40]; int i = 0;
+        while (i < add_pw_len && i < 39) { mask[i] = '*'; i++; }
+        mask[i] = '\0';
+        gfx_text_ui(pfx + 8, pfy + 5, mask, C_INK_S);
+    } else {
+        gfx_text_ui(pfx + 8, pfy + 5, "Mot de passe (facultatif)", C_MUTED_S);
+    }
+    gfx_round_rect(x, y + 478, 160, 28, 4, C_ACCENT_S);
+    gfx_text_ui(x + (160 - gfx_text_ui_width("Ajouter un compte")) / 2, y + 505 - 20,
+                "Ajouter un compte", C_WHITE_S);
+    if (add_status[0]) gfx_text_ui(x + 172, y + 484, add_status, C_MUTED_S);
 }
 
-static void page_network(int x, int y, int w, int h)
+static void ip_to_str(const uint8_t *a, char *out)
 {
-    (void)h;
+    int o = 0;
+    for (int i = 0; i < 4; i++) {
+        int v = a[i];
+        char tmp[4]; int ti = 0;
+        if (v == 0) tmp[ti++] = '0';
+        else { while (v > 0) { tmp[ti++] = (char)('0' + v % 10); v /= 10; } }
+        while (ti > 0) out[o++] = tmp[--ti];
+        if (i < 3) out[o++] = '.';
+    }
+    out[o] = '\0';
+}
+
+static void settings_net_poll(void)
+{
+    if (!net_test_active) return;
+    if (net_fetch_busy()) return;
+    net_test_active = 0;
+    int code = http_last_code();
+    if (code >= 200 && code < 400) {
+        const char *s = "Connexion OK";
+        int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
+        net_test_status[i] = '\0';
+        serial_write("settings: network test ok code=");
+        serial_write_dec((uint64_t)code);
+        serial_write("\n");
+    } else {
+        const char *s = "Echec de la connexion";
+        int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
+        net_test_status[i] = '\0';
+        serial_write("settings: network test failed code=");
+        serial_write_dec((uint64_t)code);
+        serial_write("\n");
+    }
+}
+
+static void page_network(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    settings_net_poll();
     heading(x, y, tr("reseau_et_internet"), "État de la connexion");
-    card(x, y + 64, w, 150);
+    card(x, y + 64, w, 156);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 48), 48, x + 22, y + 84);
-    gfx_text_ui_bold(x + 86, y + 88, tr("connecte"), C_INK_S);
-    gfx_text_ui(x + 86, y + 110, tr("ethernet__windclone_reseau"), C_MUTED_S);
-    gfx_text_ui(x + 86, y + 132, "10.0.2.15", C_MUTED_S);
-    gfx_text_ui(x + 86, y + 154, "E1000, TCP/IP et TLS actifs", C_MUTED_S);
-    gfx_text_ui(x, y + 238, tr("les_parametres_reseau_ne_sont_pas_modifiables_ici"), C_MUTED_S);
+    gfx_text_ui_bold(x + 86, y + 84, tr("connecte"), C_INK_S);
+    gfx_text_ui(x + 86, y + 104, tr("ethernet__windclone_reseau"), C_MUTED_S);
+    char ip[16] = "-", gw[16] = "-", dns[16] = "-";
+    if (net_lease_valid()) {
+        ip_to_str(net_lease_ip(), ip);
+        ip_to_str(net_lease_gateway(), gw);
+        ip_to_str(net_dns_server(), dns);
+    } else {
+        set_copy(ip, setting_net_ip, 16);
+        set_copy(gw, setting_net_gw, 16);
+        set_copy(dns, setting_net_dns, 16);
+    }
+    int ry = y + 84;
+    gfx_text_ui(x + w - 250, ry, "Adresse IP", C_MUTED_S);
+    gfx_text_ui_bold(x + w - 150, ry, ip, C_INK_S);
+    ry += 24;
+    gfx_text_ui(x + w - 250, ry, "Passerelle", C_MUTED_S);
+    gfx_text_ui_bold(x + w - 150, ry, gw, C_INK_S);
+    ry += 24;
+    gfx_text_ui(x + w - 250, ry, "DNS", C_MUTED_S);
+    gfx_text_ui_bold(x + w - 150, ry, dns, C_INK_S);
+
+    gfx_text_ui_bold(x, y + 236, "DNS manuel", C_INK_S);
+    gfx_text_ui(x + 110, y + 238, "Laisser vide pour revenir au DNS DHCP", C_MUTED_S);
+    int fx = x, fy = y + 262, fw = w - 40, fh = 28;
+    gfx_round_rect(fx, fy, fw, fh, 4, C_FIELD_S);
+    gfx_round_rect(fx, fy, fw, fh, 4, dns_edit ? C_ACCENT_S : C_BORDER_S);
+    const char *shown = dns_edit ? dns_buf : setting_net_dns;
+    gfx_text_ui(fx + 8, fy + 7, shown, C_INK_S);
+    if (dns_edit) gfx_fill(fx + 8 + gfx_text_ui_width(shown), fy + 5, 1, fh - 10, C_INK_S);
+    gfx_round_rect(x, y + 304, 170, 32, 4, C_ACCENT_S);
+    gfx_text_ui(x + (170 - gfx_text_ui_width("Appliquer le DNS")) / 2, y + 313,
+                "Appliquer le DNS", C_WHITE_S);
+    gfx_round_rect(x + 182, y + 304, 200, 32, 4, C_ACCENT_S);
+    gfx_text_ui(x + 182 + (200 - gfx_text_ui_width("Tester la connexion")) / 2, y + 313,
+                "Tester la connexion", C_WHITE_S);
+    if (net_test_status[0])
+        gfx_text_ui(x, y + 350, net_test_status, C_MUTED_S);
+    else if (dns_edit)
+        gfx_text_ui(x, y + 350, "Entree pour appliquer - Echap pour annuler", C_MUTED_S);
 }
 
 static void page_display(int x, int y, int w, int h, int mx, int my)
@@ -634,6 +757,8 @@ static void settings_ensure_profile(const char *name)
     /* Make sure the Users root and this user's folder exist in the writable
      * store. Names are flat in tmpfs, so a slash is just part of the name. */
     vfs_mkdir("/Users");
+    int uidx = tmpfs_lookup("Users");
+    if (uidx >= 0) tmpfs_set_owner(uidx, "");
     char path[64];
     int pi = 0;
     const char *prefix = "/Users/";
@@ -641,6 +766,15 @@ static void settings_ensure_profile(const char *name)
     for (int i = 0; name[i] && pi < 60; i++) path[pi++] = name[i];
     path[pi] = '\0';
     vfs_mkdir(path);
+    char flat[64];
+    {
+        int k = 0;
+        for (int i = 0; path[i] && k < 62; i++)
+            if (path[i] != '/') flat[k++] = path[i];
+        flat[k] = '\0';
+    }
+    int didx = tmpfs_lookup(flat);
+    if (didx >= 0) tmpfs_set_owner(didx, name);
 
     /* A small welcome file makes the profile visible in Explorer. */
     char file[80];
@@ -659,6 +793,14 @@ static void settings_ensure_profile(const char *name)
         buf[bi++] = '.'; buf[bi++] = '\n'; buf[bi] = '\0';
         vfs_write(fd, buf, (uint64_t)bi);
         vfs_close(fd);
+    }
+    {
+        char rflat[80]; int rk = 0;
+        for (int i = 0; file[i] && rk < 78; i++)
+            if (file[i] != '/') rflat[rk++] = file[i];
+        rflat[rk] = '\0';
+        int ridx = tmpfs_lookup(rflat);
+        if (ridx >= 0) tmpfs_set_owner(ridx, name);
     }
     serial_write("profile: /users/");
     serial_write(name);
@@ -767,6 +909,8 @@ static void settings_save(void)
     vfs_close(fd);
     vfs_remove("/settings.ini");
     vfs_rename("/settings.tmp", "/settings.ini");
+    int sidx = tmpfs_lookup("settings.ini");
+    if (sidx >= 0) tmpfs_set_owner(sidx, "");
     disk_save();
     /* No WindClone data disk: mirror settings on the first FAT volume so a
      * plain FAT disk still keeps the account name across reboots. */
@@ -985,7 +1129,10 @@ void settings_load(void)
         setting_net_dhcp = 1;
         net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
     }
-    settings_ensure_profile(setting_name);
+    if (net_set_dns_manual(setting_net_dns) < 0) net_set_dns_manual("");
+    /* Do not recreate /Users here: before sign-in current_user is empty and
+     * an owner-visible profile would be duplicated. OOBE and sign-in call
+     * settings_set_name(), which creates it with the right owner. */
     serial_write("settings: clock offset ");
     if (setting_offset < 0) {
         serial_write("-");
@@ -1019,13 +1166,138 @@ void settings_load(void)
     serial_write("settings: loaded\n");
 }
 
+static void settings_dns_commit(void)
+{
+    dns_buf[dns_len] = '\0';
+    if (net_set_dns_manual(dns_buf) < 0) {
+        serial_write("settings: dns invalide\n");
+        return;
+    }
+    set_copy(setting_net_dns, dns_buf, 16);
+    settings_save();
+    serial_write("settings: dns manuel ");
+    serial_write(dns_buf[0] ? dns_buf : "auto");
+    serial_write("\n");
+    dns_edit = 0;
+}
+
+static void settings_net_test(void)
+{
+    if (dns_edit) settings_dns_commit();
+    net_test_status[0] = '\0';
+    char ip[16] = "-", gw[16] = "-", dns[16] = "-";
+    if (net_lease_valid()) {
+        ip_to_str(net_lease_ip(), ip);
+        ip_to_str(net_lease_gateway(), gw);
+        ip_to_str(net_dns_server(), dns);
+    }
+    serial_write("settings: network test ip=");
+    serial_write(ip);
+    serial_write(" gw=");
+    serial_write(gw);
+    serial_write(" dns=");
+    serial_write(dns);
+    serial_write("\n");
+    if (!net_resolved() || !net_start_fetch("/", "net/test")) {
+        const char *s = "Echec de la connexion";
+        int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
+        net_test_status[i] = '\0';
+        serial_write("settings: network test failed\n");
+        return;
+    }
+    net_test_active = 1;
+    const char *s = "Test en cours...";
+    int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
+    net_test_status[i] = '\0';
+    serial_write("settings: network test started\n");
+}
+
+static void settings_add_submit(void)
+{
+    add_name[add_name_len] = '\0';
+    add_pw[add_pw_len] = '\0';
+    if (add_name_len == 0) {
+        const char *s = "Nom requis";
+        int i = 0; while (s[i] && i < 63) { add_status[i] = s[i]; i++; }
+        add_status[i] = '\0';
+        serial_write("settings: account add refused empty\n");
+        return;
+    }
+    int r = desktop_account_add(add_name, add_pw);
+    if (r == 0) {
+        const char *s = "Compte ajoute";
+        int i = 0; while (s[i] && i < 63) { add_status[i] = s[i]; i++; }
+        add_status[i] = '\0';
+        serial_write("settings: account added ");
+        serial_write(add_name);
+        serial_write("\n");
+        add_name_len = 0; add_name[0] = '\0';
+        add_pw_len = 0; add_pw[0] = '\0';
+        add_focus = 0;
+    } else {
+        const char *s = r == -2 ? "Ce compte existe deja" : r == -3 ? "Compte refuse" : "Erreur";
+        int i = 0; while (s[i] && i < 63) { add_status[i] = s[i]; i++; }
+        add_status[i] = '\0';
+        serial_write("settings: account add refused ");
+        serial_write_dec((uint64_t)(-r));
+        serial_write("\n");
+    }
+}
+
 int settings_typing(void)
 {
-    return name_editing;
+    return name_editing || add_focus != 0 || dns_edit;
 }
 
 int settings_key(int ch)
 {
+    if (dns_edit) {
+        if (ch == 27) {
+            dns_edit = 0;
+            serial_write("settings: dns edit cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            settings_dns_commit();
+            return 1;
+        }
+        if (ch == '\b') {
+            if (dns_len > 0) dns_buf[--dns_len] = '\0';
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && dns_len < (int)sizeof dns_buf - 1) {
+            dns_buf[dns_len++] = (char)ch;
+            dns_buf[dns_len] = '\0';
+        }
+        return 1;
+    }
+    if (add_focus != 0) {
+        char *buf = add_focus == 1 ? add_name : add_pw;
+        int *len = add_focus == 1 ? &add_name_len : &add_pw_len;
+        int cap = 31;
+        if (ch == 27) {
+            add_focus = 0;
+            serial_write("settings: account add cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            if (add_focus == 1 && add_name_len > 0) {
+                add_focus = 2;
+            } else {
+                settings_add_submit();
+            }
+            return 1;
+        }
+        if (ch == '\b') {
+            if (*len > 0) buf[--(*len)] = '\0';
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && *len < cap) {
+            buf[(*len)++] = (char)ch;
+            buf[*len] = '\0';
+        }
+        return 1;
+    }
     if (!name_editing) return 0;
     if (ch == 27) { /* cancel */
         name_editing = 0;
@@ -1082,8 +1354,8 @@ void settings_draw(int x, int y, int w, int h)
     int cw = w - SIDE_W - 56;
     if (page == 0) page_system(cx, y + 24, cw, h, mx, my);
     else if (page == 1) page_personalisation(cx, y + 24, cw, h, mx, my);
-    else if (page == 2) page_network(cx, y + 24, cw, h);
-    else if (page == 3) page_accounts(cx, y + 24, cw, h);
+    else if (page == 2) page_network(cx, y + 24, cw, h, mx, my);
+    else if (page == 3) page_accounts(cx, y + 24, cw, h, mx, my);
     else if (page == 4) page_apps(cx, y + 24, cw, h);
     else if (page == 5) page_about(cx, y + 24, cw, h);
     else if (page == 6) page_display(cx, y + 24, cw, h, mx, my);
@@ -1283,7 +1555,57 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         }
     }
 
+    if (page == 2) {
+        int py = y + 24;
+        int fx = cx, fy = py + 262, fw = cw - 40, fh = 28;
+        if (mx >= fx && mx < fx + fw && my >= fy && my < fy + fh) {
+            dns_edit = 1;
+            dns_len = 0;
+            dns_buf[0] = '\0';
+            net_test_status[0] = '\0';
+            serial_write("settings: editing dns\n");
+            return 1;
+        }
+        int ay = py + 304;
+        if (mx >= cx && mx < cx + 170 && my >= ay && my < ay + 32) {
+            if (dns_edit) settings_dns_commit();
+            else {
+                net_set_dns_manual(setting_net_dns);
+                settings_save();
+                serial_write("settings: dns manuel ");
+                serial_write(setting_net_dns[0] ? setting_net_dns : "auto");
+                serial_write("\n");
+            }
+            return 1;
+        }
+        if (mx >= cx + 182 && mx < cx + 382 && my >= ay && my < ay + 32) {
+            settings_net_test();
+            return 1;
+        }
+        return 1;
+    }
+
     if (page == 3) {
+        int py = y + 24;
+        int nfx = cx, nfy = py + 416, nfw = cw - 40, nfh = 24;
+        if (mx >= nfx && mx < nfx + nfw && my >= nfy && my < nfy + nfh) {
+            add_focus = 1;
+            add_status[0] = '\0';
+            serial_write("settings: editing new account name\n");
+            return 1;
+        }
+        int pfx = cx, pfy = py + 446;
+        if (mx >= pfx && mx < pfx + nfw && my >= pfy && my < pfy + nfh) {
+            add_focus = 2;
+            add_status[0] = '\0';
+            serial_write("settings: editing new account password\n");
+            return 1;
+        }
+        int aby = py + 478;
+        if (mx >= cx && mx < cx + 160 && my >= aby && my < aby + 28) {
+            settings_add_submit();
+            return 1;
+        }
         int fx = cx, fy = y + 24 + 290, fw = cw - 40, fh = 26;
         if (mx >= fx && mx < fx + fw && my >= fy && my < fy + fh) {
             /* Enter edit mode. */
@@ -1348,6 +1670,11 @@ void settings_set_volume(int v)
     setting_volume = v;
     desktop_volume_set(v);
     settings_save();
+}
+
+void settings_ensure_account_profile(const char *name)
+{
+    settings_ensure_profile(name);
 }
 
 void settings_set_name(const char *name)
@@ -1458,6 +1785,7 @@ int settings_net_apply(int dhcp, const char *ip, const char *mask,
     set_copy(setting_net_mask, mask, 16);
     set_copy(setting_net_gw, gw, 16);
     set_copy(setting_net_dns, dns, 16);
+    if (net_set_dns_manual(dns) < 0) net_set_dns_manual("");
     settings_save();
     serial_write("settings: reseau mode ");
     serial_write(setting_net_dhcp ? "dhcp" : "manuel");

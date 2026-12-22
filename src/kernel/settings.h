@@ -27,6 +27,7 @@ const char *settings_account_name(void);
 /* Volume 0..100: applies to the compositor and is written to /settings.ini. */
 void settings_set_volume(int v);
 void settings_set_name(const char *name);
+void settings_ensure_account_profile(const char *name);
 int  settings_volume(void);
 int  settings_sound(void);
 void settings_set_sound(int v);

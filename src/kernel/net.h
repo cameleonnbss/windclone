@@ -115,6 +115,9 @@ const uint8_t *net_lease_ip(void);
 const uint8_t *net_lease_mask(void);
 const uint8_t *net_lease_gateway(void);
 const uint8_t *net_lease_dns(void);
+/* Manual DNS override (DHCP stays active). Empty/NULL returns to DHCP DNS. */
+int  net_set_dns_manual(const char *dns);
+const uint8_t *net_dns_server(void);
 const uint8_t *net_lease_server(void);
 uint32_t     net_lease_secs(void);
 uint64_t     net_lease_age_secs(void);
