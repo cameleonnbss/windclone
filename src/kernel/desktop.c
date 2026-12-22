@@ -1830,11 +1830,450 @@ static char icon_rename_buf[32];
 static int icon_rename_len = 0;
 static int icon_drag_off_x = 0;
 static int icon_drag_off_y = 0;
+static int icon_orig_x[5];
+static int icon_orig_y[5];
 static int icon_dragging = 0;
 static int icon_drag_armed = 0;
 static int icon_drag_init = 0;
 static int icon_drag_arm_x = 0;
 static int icon_drag_arm_y = 0;
+
+/* --- shared drag and drop (desktop icons, desktop files, Explorer) --------
+ * desktop_frame owns the pointer drag loop across surfaces. A drop target is
+ * resolved once from the topmost window / icon under the cursor, highlighted
+ * while hovered, and executed on release. Ctrl turns a move into a copy. */
+enum { DND_T_NONE = 0, DND_T_FOLDER, DND_T_TRASH, DND_T_INVALID };
+enum { DND_R_NONE = 0, DND_R_FILE, DND_R_SELF, DND_R_SYSTEM, DND_R_NOTFOLDER, DND_R_WINDOW };
+struct dnd_hit {
+    int kind;
+    int valid;
+    int reason;
+    char folder[128];
+    int hx, hy, hw, hh;
+};
+
+static void dnd_copy(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    while (src && src[i] && i < cap - 1) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+
+static const char *dnd_skip_slash(const char *p)
+{
+    while (*p == '/') p++;
+    return p;
+}
+
+static int dnd_path_same(const char *a, const char *b)
+{
+    return strcmp(dnd_skip_slash(a), dnd_skip_slash(b)) == 0;
+}
+
+static int dnd_path_under(const char *parent, const char *child)
+{
+    parent = dnd_skip_slash(parent);
+    child = dnd_skip_slash(child);
+    int n = (int)strlen(parent);
+    return n > 0 && strncmp(child, parent, (size_t)n) == 0 && child[n] == '/';
+}
+
+static int dnd_folder_ok(const char *folder)
+{
+    if (folder[0] == '\0') return 1;
+    if (vfs_isdir(folder) == 1) return 1;
+    const char *f = dnd_skip_slash(folder);
+    return strcmp(f, "docs") == 0 || strcmp(f, "tmp") == 0 ||
+           strcmp(f, "src") == 0 || strcmp(f, "bin") == 0 ||
+           strcmp(f, "etc") == 0 || strcmp(f, "net") == 0 ||
+           strcmp(f, "Corbeille") == 0;
+}
+
+static void dnd_validate_folder(const char *src, struct dnd_hit *t, int copy)
+{
+    t->valid = 1;
+    t->reason = DND_R_NONE;
+    if (dnd_path_same(src, t->folder) || dnd_path_under(src, t->folder)) {
+        t->valid = 0; t->reason = DND_R_SELF; return;
+    }
+    if (!copy && !vfs_writable(src)) {
+        t->valid = 0; t->reason = DND_R_SYSTEM; return;
+    }
+    if (!dnd_folder_ok(t->folder)) {
+        t->valid = 0; t->reason = DND_R_NOTFOLDER; return;
+    }
+}
+
+static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dnd_hit *t)
+{
+    t->kind = DND_T_NONE;
+    t->valid = 1;
+    t->reason = DND_R_NONE;
+    t->folder[0] = '\0';
+    t->hx = t->hy = t->hw = t->hh = 0;
+    /* Built-in shell icons only move freely on the desktop. */
+    if (src_kind == 0) return;
+
+    int copy = keyboard_ctrl_down();
+    int top = -1;
+    for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+        int id = order[i];
+        struct window *w = &wins[id];
+        if (!w->open || w->min) continue;
+        if (w->desktop != -1 && w->desktop != current_desktop) continue;
+        if (mx >= w->x && mx < w->x + w->w &&
+            my >= w->y && my < w->y + w->h) { top = id; break; }
+    }
+    if (top >= 0) {
+        struct window *w = &wins[top];
+        if (w->kind == WIN_EXPLORER) {
+            int cx = w->x + 1, cy = w->y + TITLE_H;
+            int cw = w->w - 2, ch = w->h - TITLE_H - 1;
+            if (my < cy) {
+                dnd_copy(t->folder, (int)sizeof t->folder, explorer_current_path());
+                t->kind = DND_T_FOLDER;
+                t->hx = cx; t->hy = cy; t->hw = cw; t->hh = ch;
+                if (dnd_path_same(t->folder, "Corbeille")) {
+                    t->kind = DND_T_TRASH;
+                    t->valid = vfs_writable(src);
+                    if (!t->valid) t->reason = DND_R_SYSTEM;
+                } else {
+                    dnd_validate_folder(src, t, copy);
+                }
+                return;
+            }
+            char folder[128];
+            int hx = 0, hy = 0, hw = 0, hh = 0;
+            int status = explorer_drop_target(cx, cy, cw, ch, mx, my, src,
+                                              folder, (int)sizeof folder,
+                                              &hx, &hy, &hw, &hh);
+            t->hx = hx; t->hy = hy; t->hw = hw; t->hh = hh;
+            if (status == 2) {
+                dnd_copy(t->folder, (int)sizeof t->folder, folder);
+                t->kind = DND_T_INVALID;
+                t->valid = 0;
+                t->reason = DND_R_FILE;
+                return;
+            }
+            if (status == 1) {
+                dnd_copy(t->folder, (int)sizeof t->folder, folder);
+                if (dnd_path_same(folder, "Corbeille")) {
+                    t->kind = DND_T_TRASH;
+                    t->valid = vfs_writable(src);
+                    if (!t->valid) t->reason = DND_R_SYSTEM;
+                } else {
+                    t->kind = DND_T_FOLDER;
+                    dnd_validate_folder(src, t, copy);
+                }
+                return;
+            }
+            dnd_copy(t->folder, (int)sizeof t->folder, explorer_current_path());
+            t->kind = DND_T_FOLDER;
+            t->hx = cx; t->hy = cy; t->hw = cw; t->hh = ch;
+            dnd_validate_folder(src, t, copy);
+            return;
+        }
+        /* Another window is not a folder target. */
+        t->kind = DND_T_INVALID;
+        t->valid = 0;
+        t->reason = DND_R_WINDOW;
+        t->hx = w->x + 1; t->hy = w->y + TITLE_H;
+        t->hw = w->w - 2; t->hh = w->h - TITLE_H - 1;
+        return;
+    }
+
+    /* Desktop shell icons: Corbeille accepts files, the others refuse them. */
+    for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
+        if (icon_removed[i]) continue;
+        if (mx < icons[i].x || mx >= icons[i].x + ICON_W ||
+            my < icons[i].y || my >= icons[i].y + ICON_H) continue;
+        t->hx = icons[i].x - 4; t->hy = icons[i].y - 4;
+        t->hw = ICON_W + 8; t->hh = ICON_H + 8;
+        if (icons[i].win == WIN_TRASH) {
+            t->kind = DND_T_TRASH;
+            t->valid = vfs_writable(src);
+            if (!t->valid) t->reason = DND_R_SYSTEM;
+        } else {
+            t->kind = DND_T_INVALID;
+            t->valid = 0;
+            t->reason = DND_R_WINDOW;
+        }
+        return;
+    }
+
+    /* Desktop files and folders. */
+    for (int i = 0; i < desktop_file_count; i++) {
+        int fx = desktop_files[i].x, fy = desktop_files[i].y;
+        if (mx < fx || mx >= fx + ICON_W || my < fy || my >= fy + ICON_H)
+            continue;
+        t->hx = fx - 4; t->hy = fy - 4; t->hw = ICON_W + 8; t->hh = ICON_H + 8;
+        if (src_kind == 1 && desktop_file_dragging && i == desktop_file_drag_idx) {
+            if (desktop_files[i].is_dir) {
+                t->kind = DND_T_INVALID;
+                t->valid = 0;
+                t->reason = DND_R_SELF;
+            } else {
+                t->kind = DND_T_NONE;  /* file back on itself: free reposition */
+            }
+            return;
+        }
+        if (desktop_files[i].is_dir) {
+            int n = 0;
+            const char *pref = "/Bureau/";
+            for (int q = 0; pref[q]; q++) t->folder[n++] = pref[q];
+            for (int q = 0; desktop_files[i].name[q] && n < 126; q++)
+                t->folder[n++] = desktop_files[i].name[q];
+            t->folder[n] = '\0';
+            t->kind = DND_T_FOLDER;
+            dnd_validate_folder(src, t, copy);
+        } else {
+            int n = 0;
+            const char *pref = "/Bureau/";
+            for (int q = 0; pref[q]; q++) t->folder[n++] = pref[q];
+            for (int q = 0; desktop_files[i].name[q] && n < 126; q++)
+                t->folder[n++] = desktop_files[i].name[q];
+            t->folder[n] = '\0';
+            t->kind = DND_T_INVALID;
+            t->valid = 0;
+            t->reason = DND_R_FILE;
+        }
+        return;
+    }
+
+    /* Empty desktop: Explorer files land in /Bureau, desktop icons stay put. */
+    if (src_kind == 2) {
+        dnd_copy(t->folder, (int)sizeof t->folder, "/Bureau");
+        t->kind = DND_T_FOLDER;
+        dnd_validate_folder(src, t, copy);
+        t->hx = t->hy = t->hw = t->hh = 0;
+    }
+}
+
+static void dnd_refuse(const char *src, struct dnd_hit *t)
+{
+    if (t->reason == DND_R_FILE) {
+        klog("wm: explorer drop refused onto file %s", src);
+        explorer_drop_message("Impossible : deposer sur un fichier");
+    } else if (t->reason == DND_R_SELF) {
+        klog("wm: explorer drop refused into itself");
+        explorer_drop_message("Impossible : dossier dans lui-meme ou sous-dossier");
+    } else if (t->reason == DND_R_SYSTEM) {
+        klog("wm: explorer drop refused system file");
+        explorer_drop_message(tr("fichier_systeme__lecture_seule"));
+    } else if (t->reason == DND_R_WINDOW) {
+        klog("wm: explorer drop refused onto window %s", src);
+        explorer_drop_message("Depot impossible sur cet element");
+    } else {
+        klog("wm: explorer drop refused not folder %s", src);
+        explorer_drop_message("Depot impossible");
+    }
+}
+
+static void dnd_execute(const char *src, int src_kind, int mx, int my)
+{
+    struct dnd_hit t;
+    dnd_resolve(mx, my, src, src_kind, &t);
+    if (t.kind == DND_T_NONE) return;
+    if (!t.valid) {
+        dnd_refuse(src, &t);
+        return;
+    }
+    if (t.kind == DND_T_TRASH) {
+        if (explorer_drop_recycle(src)) desktop_scan_bureau();
+        return;
+    }
+    if (t.kind == DND_T_FOLDER) {
+        int copy = keyboard_ctrl_down();
+        if (explorer_drop_move(src, t.folder, copy)) desktop_scan_bureau();
+        return;
+    }
+}
+
+/* Save one desktop file position to /desktop.ini, keeping the other lines. */
+static void desk_save_file_pos(int idx)
+{
+    char buf[2048]; int bi = 0;
+    char ini[2048]; int ilen = state_load("/desktop.ini", ini, sizeof ini);
+    if (ilen > 0) {
+        ini[ilen] = '\0';
+        char *p = ini;
+        while (*p) {
+            char line[128]; int li = 0;
+            while (*p && *p != '\n' && li < 127) line[li++] = *p++;
+            line[li] = '\0';
+            if (*p == '\n') p++;
+            char nm[64]; int ni = 0;
+            while (line[ni] && line[ni] != '=' && ni < 63) { nm[ni] = line[ni]; ni++; }
+            nm[ni] = '\0';
+            if (strcmp(nm, desktop_files[idx].name) == 0) continue;
+            for (int q = 0; line[q] && bi < 2000; q++) buf[bi++] = line[q];
+            buf[bi++] = '\n';
+        }
+    }
+    const char *nm = desktop_files[idx].name;
+    for (int q = 0; nm[q] && bi < 2000; q++) buf[bi++] = nm[q];
+    buf[bi++] = '=';
+    char tmp[16]; int ti = 0; int v = desktop_files[idx].x;
+    if (v == 0) tmp[ti++] = '0'; else { while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } }
+    while (ti > 0) buf[bi++] = tmp[--ti];
+    buf[bi++] = ',';
+    v = desktop_files[idx].y; ti = 0;
+    if (v == 0) tmp[ti++] = '0'; else { while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } }
+    while (ti > 0) buf[bi++] = tmp[--ti];
+    buf[bi++] = '\n';
+    buf[bi] = '\0';
+    state_save("/desktop.ini", buf, bi);
+}
+
+static void dnd_finish_file_drag(int idx, int mx, int my, int W, int H)
+{
+    if (idx < 0 || idx >= desktop_file_count) return;
+    char src[128]; int n = 0;
+    const char *pref = "/Bureau/";
+    for (int q = 0; pref[q]; q++) src[n++] = pref[q];
+    for (int q = 0; desktop_files[idx].name[q] && n < 126; q++)
+        src[n++] = desktop_files[idx].name[q];
+    src[n] = '\0';
+    struct dnd_hit t;
+    dnd_resolve(mx, my, src, 1, &t);
+    if (t.kind != DND_T_NONE) {
+        dnd_execute(src, 1, mx, my);
+        return;
+    }
+    int nx = mx - desktop_file_drag_off_x;
+    int ny = my - desktop_file_drag_off_y;
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    if (nx > W - ICON_W) nx = W - ICON_W;
+    int maxy = H - TASKBAR_H - ICON_H;
+    if (maxy < 0) maxy = 0;
+    if (ny > maxy) ny = maxy;
+    nx = (nx / 8) * 8;
+    ny = (ny / 8) * 8;
+    desktop_files[idx].x = nx;
+    desktop_files[idx].y = ny;
+    desk_save_file_pos(idx);
+    serial_write("wm: desktop file moved ");
+    serial_write(desktop_files[idx].name);
+    serial_write(" x=");
+    serial_write_dec((uint64_t)nx);
+    serial_write(" y=");
+    serial_write_dec((uint64_t)ny);
+    serial_write("\n");
+}
+
+static void dnd_finish_explorer_drag(int mx, int my)
+{
+    const char *src = explorer_dnd_source();
+    if (src[0] == '\0') return;
+    dnd_execute(src, 2, mx, my);
+    explorer_dnd_cancel();
+}
+
+/* Returns 1 when a file/icon drag is live, fills source details for the ghost
+ * and Cursor badge. src_kind: 0 builtin icon, 1 desktop file, 2 Explorer. */
+static int dnd_active_info(int *src_kind, int *builtin_idx, char *src, int srccap,
+                           char *label, int labcap, enum wc_icon *ic)
+{
+    *src_kind = -1;
+    *builtin_idx = -1;
+    src[0] = '\0';
+    label[0] = '\0';
+    if (icon_dragging && icon_drag_idx >= 0 &&
+        icon_drag_idx < (int)(sizeof icons / sizeof icons[0])) {
+        *src_kind = 0;
+        *builtin_idx = icon_drag_idx;
+        dnd_copy(label, labcap, icons[icon_drag_idx].label);
+        *ic = window_icon_for(icons[icon_drag_idx].label, icons[icon_drag_idx].win);
+        return 1;
+    }
+    if (desktop_file_dragging && desktop_file_drag_idx >= 0 &&
+        desktop_file_drag_idx < desktop_file_count) {
+        int idx = desktop_file_drag_idx;
+        *src_kind = 1;
+        int n = 0;
+        const char *pref = "/Bureau/";
+        for (int q = 0; pref[q] && n < srccap - 1; q++) src[n++] = pref[q];
+        for (int q = 0; desktop_files[idx].name[q] && n < srccap - 1; q++)
+            src[n++] = desktop_files[idx].name[q];
+        src[n] = '\0';
+        dnd_copy(label, labcap, desktop_files[idx].name);
+        *ic = desktop_file_icon(label, desktop_files[idx].is_dir);
+        return 1;
+    }
+    if (explorer_dnd_active()) {
+        *src_kind = 2;
+        dnd_copy(src, srccap, explorer_dnd_source());
+        const char *b = src;
+        for (const char *p = src; *p; p++) if (*p == '/') b = p + 1;
+        dnd_copy(label, labcap, b[0] ? b : src);
+        int is_dir = vfs_isdir(src) == 1;
+        const char *f = dnd_skip_slash(src);
+        if (!strcmp(f, "docs") || !strcmp(f, "tmp") || !strcmp(f, "src") ||
+            !strcmp(f, "bin") || !strcmp(f, "etc") || !strcmp(f, "Corbeille"))
+            is_dir = 1;
+        *ic = desktop_file_icon(label, is_dir);
+        return 1;
+    }
+    return 0;
+}
+
+static void dnd_draw_overlay(int mx, int my, int W, int H)
+{
+    (void)W; (void)H;
+    int src_kind, bidx;
+    char src[128], label[64];
+    enum wc_icon ic = WC_ICON_FILE_GENERIC;
+    if (!dnd_active_info(&src_kind, &bidx, src, (int)sizeof src,
+                         label, (int)sizeof label, &ic))
+        return;
+    struct dnd_hit t;
+    t.kind = DND_T_NONE; t.valid = 1; t.reason = DND_R_NONE;
+    t.folder[0] = '\0'; t.hx = t.hy = t.hw = t.hh = 0;
+    if (src_kind != 0)
+        dnd_resolve(mx, my, src, src_kind, &t);
+    if (t.kind != DND_T_NONE && t.hw > 0 && t.hh > 0) {
+        uint32_t col = t.valid ? gfx_rgb(0x00, 0x78, 0xD4) : gfx_rgb(0xC4, 0x2B, 0x1C);
+        gfx_blend_rect(t.hx, t.hy, t.hw, t.hh, col, 55);
+        gfx_frame(t.hx, t.hy, t.hw, t.hh, col);
+    }
+    int gx = mx + 14, gy = my + 12;
+    uint32_t edge = (t.kind != DND_T_NONE && !t.valid)
+                    ? gfx_rgb(0xC4, 0x2B, 0x1C) : gfx_rgb(0x00, 0x78, 0xD4);
+    gfx_blend_rect(gx, gy, 190, 32, gfx_rgb(0xFF, 0xFF, 0xFF), 225);
+    gfx_round_rect(gx, gy, 190, 32, 5, edge);
+    gfx_round_rect(gx + 1, gy + 1, 188, 30, 4, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_blit_argb(wc_icon_pixels(ic, 20), 20, gx + 6, gy + 6);
+    gfx_text_ui_ellipsis(gx + 32, gy + 10, label, 150, gfx_rgb(0x1A, 0x1A, 0x1A));
+}
+
+static void dnd_draw_cursor_badge(int mx, int my)
+{
+    int src_kind, bidx;
+    char src[128], label[64];
+    enum wc_icon ic = WC_ICON_FILE_GENERIC;
+    if (!dnd_active_info(&src_kind, &bidx, src, (int)sizeof src,
+                         label, (int)sizeof label, &ic))
+        return;
+    struct dnd_hit t;
+    t.kind = DND_T_NONE; t.valid = 1; t.reason = DND_R_NONE;
+    t.folder[0] = '\0'; t.hx = t.hy = t.hw = t.hh = 0;
+    if (src_kind != 0)
+        dnd_resolve(mx, my, src, src_kind, &t);
+    int valid = 1;
+    if (src_kind != 0 && t.kind != DND_T_NONE)
+        valid = t.valid ? 1 : 0;
+    uint32_t bg = valid ? gfx_rgb(0x00, 0x78, 0xD4) : gfx_rgb(0xC4, 0x2B, 0x1C);
+    int bx = mx + 13, by = my + 12;
+    gfx_fill(bx, by, 11, 11, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_fill(bx + 1, by + 1, 9, 9, bg);
+    if (valid) {
+        gfx_fill(bx + 5, by + 2, 1, 7, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(bx + 2, by + 5, 7, 1, gfx_rgb(0xFF, 0xFF, 0xFF));
+    } else {
+        gfx_fill(bx + 2, by + 5, 7, 1, gfx_rgb(0xFF, 0xFF, 0xFF));
+    }
+}
 
 static void draw_icon(int x, const char *label, int win, int y, int link)
 {
@@ -8682,6 +9121,10 @@ void desktop_frame(void)
             icon_drag_armed = 0;
             icon_drag_idx = -1;
         } else if (mx != icon_drag_arm_x || my != icon_drag_arm_y) {
+            for (int k = 0; k < 5; k++) {
+                icon_orig_x[k] = icons[k].x;
+                icon_orig_y[k] = icons[k].y;
+            }
             icon_dragging = 1;
             icon_drag_armed = 0;
         }
@@ -8696,117 +9139,40 @@ void desktop_frame(void)
             desktop_file_drag_armed = 0;
         }
     }
+    /* Explorer file drag promotion and release. */
+    {
+        int edx = 0, edy = 0;
+        if (explorer_dnd_armed(&edx, &edy)) {
+            if (!left) {
+                explorer_dnd_cancel();
+            } else {
+                int adx = mx - edx; if (adx < 0) adx = -adx;
+                int ady = my - edy; if (ady < 0) ady = -ady;
+                if (adx > 6 || ady > 6) {
+                    explorer_dnd_start();
+                    painted_once = 0;
+                }
+            }
+        }
+        if (explorer_dnd_active() && !left) {
+            dnd_finish_explorer_drag(mx, my);
+            painted_once = 0;
+        }
+    }
     if (desktop_file_dragging && left && desktop_file_drag_idx >= 0) {
-        int idx = desktop_file_drag_idx;
-        desktop_files[idx].x = mx - desktop_file_drag_off_x;
-        desktop_files[idx].y = my - desktop_file_drag_off_y;
+        /* The ghost follows the pointer, the real icon stays put until drop. */
         painted_once = 0;
-        return;
     }
     if (desktop_file_dragging && !left && desktop_file_drag_idx >= 0) {
         int idx = desktop_file_drag_idx;
-        /* check if dropped on an explorer window */
-        int drop_explorer = -1;
-        for (int w = WIN_TOTAL - 1; w >= 0; w--) {
-            struct window *tw = &wins[w];
-            if (!tw->open || tw->min || (tw->desktop != -1 && tw->desktop != current_desktop) || tw->kind != WIN_EXPLORER) continue;
-            if (mx >= tw->x && mx < tw->x + tw->w && my >= tw->y && my < tw->y + tw->h) { drop_explorer = w; break; }
-        }
-        if (drop_explorer >= 0) {
-            const char *dest = explorer_current_path();
-            int ctrl = keyboard_ctrl_down();
-            char src[128]; int si = 0;
-            const char *root = "/Bureau/";
-            for (int q = 0; root[q]; q++) src[si++] = root[q];
-            for (int q = 0; desktop_files[idx].name[q] && si < 120; q++) src[si++] = desktop_files[idx].name[q];
-            src[si] = '\0';
-            char dst[256]; int di = 0;
-            for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
-            if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
-            for (int q = 0; desktop_files[idx].name[q] && di < 240; q++) dst[di++] = desktop_files[idx].name[q];
-            dst[di] = '\0';
-            if (ctrl) {
-                /* copy */
-                unsigned f; uint64_t b; vfs_copy_path(src, dst, &f, &b);
-            } else {
-                /* move */
-                vfs_rename(src, dst);
-                desktop_scan_bureau();
-            }
-            desktop_file_dragging = 0;
-            desktop_file_drag_idx = -1;
-            painted_once = 0;
-            return;
-        }
-        /* snap to grid */
-        desktop_files[idx].x = (desktop_files[idx].x / 8) * 8;
-        desktop_files[idx].y = (desktop_files[idx].y / 8) * 8;
-        if (desktop_files[idx].x < 0) desktop_files[idx].x = 0;
-        if (desktop_files[idx].y < 0) desktop_files[idx].y = 0;
-        /* persist */
-        /* rewrite /desktop.ini: append/update this file's position */
-        char buf[2048]; int bi = 0;
-        /* load existing */
-        char ini[2048]; int ilen = state_load("/desktop.ini", ini, sizeof ini);
-        if (ilen > 0) {
-            ini[ilen] = '\0';
-            /* copy all lines except this file */
-            char *p = ini;
-            while (*p) {
-                char line[128]; int li = 0;
-                while (*p && *p != '\n' && li < 127) line[li++] = *p++;
-                line[li] = '\0';
-                if (*p == '\n') p++;
-                /* check if this line is for our file */
-                char nm[64]; int ni = 0;
-                while (line[ni] && line[ni] != '=' && ni < 63) { nm[ni] = line[ni]; ni++; }
-                nm[ni] = '\0';
-                if (strcmp(nm, desktop_files[idx].name) == 0) continue;
-                for (int q = 0; line[q] && bi < 2000; q++) buf[bi++] = line[q];
-                buf[bi++] = '\n';
-            }
-        }
-        /* append this file */
-        const char *nm = desktop_files[idx].name;
-        for (int q = 0; nm[q] && bi < 2000; q++) buf[bi++] = nm[q];
-        buf[bi++] = '=';
-        char tmp[16]; int ti = 0; int v = desktop_files[idx].x;
-        if (v == 0) tmp[ti++] = '0'; else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-        while (ti > 0) buf[bi++] = tmp[--ti];
-        buf[bi++] = ',';
-        v = desktop_files[idx].y; ti = 0;
-        if (v == 0) tmp[ti++] = '0'; else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-        while (ti > 0) buf[bi++] = tmp[--ti];
-        buf[bi++] = '\n';
-        buf[bi] = '\0';
-        state_save("/desktop.ini", buf, bi);
+        dnd_finish_file_drag(idx, mx, my, W, H);
         desktop_file_dragging = 0;
         desktop_file_drag_idx = -1;
         painted_once = 0;
-        return;
     }
     if (icon_dragging && left && icon_drag_idx >= 0) {
-        static int idl_x = 0, idl_y = 0;
-        if (!icon_drag_init) { idl_x = icons[icon_drag_idx].x; idl_y = icons[icon_drag_idx].y; icon_drag_init = 1; }
-        int nx = mx - icon_drag_off_x;
-        int ny = my - icon_drag_off_y;
-        int dx = nx - idl_x;
-        int dy = ny - idl_y;
-        if (dx != 0 || dy != 0) {
-            for (int i = 0; i < 5; i++) {
-                if (icon_removed[i]) continue;
-                if (!icon_sel_multi[i]) continue;
-                icons[i].x += dx;
-                icons[i].y += dy;
-                if (icons[i].x < 0) icons[i].x = 0;
-                if (icons[i].y < 0) icons[i].y = 0;
-            }
-            idl_x = nx;
-            idl_y = ny;
-            painted_once = 0;
-        }
-    } else {
-        /* reset init flag when not dragging */
+        /* The ghost follows the pointer; positions are applied on release. */
+        painted_once = 0;
     }
     int snap_now = 0;
     if (!left && (dragging || resizing)) {
@@ -8945,13 +9311,31 @@ void desktop_frame(void)
         }
     }
 
-    /* Desktop icon drag release: snap to 8px grid, save layout, log. */
+    /* Desktop icon drag release: apply the delta from the original positions,
+     * clamp to the desktop area, snap the grabbed icon to 8px, save layout. */
     if (icon_dragging && !left && icon_drag_idx >= 0) {
         int i = icon_drag_idx;
+        int nx = mx - icon_drag_off_x;
+        int ny = my - icon_drag_off_y;
+        int dx = nx - icon_orig_x[i];
+        int dy = ny - icon_orig_y[i];
+        int maxx = W - ICON_W;
+        int maxy = H - TASKBAR_H - ICON_H;
+        if (maxx < 0) maxx = 0;
+        if (maxy < 0) maxy = 0;
+        for (int k = 0; k < 5; k++) {
+            if (icon_removed[k] || !icon_sel_multi[k]) continue;
+            int tx = icon_orig_x[k] + dx;
+            int ty = icon_orig_y[k] + dy;
+            if (tx < 0) tx = 0;
+            if (ty < 0) ty = 0;
+            if (tx > maxx) tx = maxx;
+            if (ty > maxy) ty = maxy;
+            icons[k].x = tx;
+            icons[k].y = ty;
+        }
         icons[i].x = (icons[i].x / 8) * 8;
         icons[i].y = (icons[i].y / 8) * 8;
-        if (icons[i].x < 0) icons[i].x = 0;
-        if (icons[i].y < 0) icons[i].y = 0;
         serial_write("wm: desktop icon moved x=");
         serial_write_dec((uint64_t)icons[i].x);
         serial_write(" y=");
@@ -8961,6 +9345,8 @@ void desktop_frame(void)
         icon_dragging = 0;
         icon_drag_idx = -1;
         icon_drag_init = 0;
+    } else if (explorer_dnd_active() && left) {
+        painted_once = 0;
     }
 
     int paint_changed = 0;
@@ -9548,7 +9934,9 @@ void desktop_frame(void)
     fileclip_draw(W, H);               /* overwrite prompt or progress window */
     if (night_light)
         gfx_blend_rect(0, 0, W, H, gfx_rgb(0xFF, 0xC8, 0x64), 60);
+    dnd_draw_overlay(mx, my, W, H);
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
+    dnd_draw_cursor_badge(mx, my);
 
     /* Retire the transitions that have played their last tick, after the frame
      * that shows their final position has been composed. Only a motion frame

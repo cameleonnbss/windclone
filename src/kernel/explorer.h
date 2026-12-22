@@ -47,4 +47,20 @@ void explorer_empty_prompt(void);
  * updates the status line and rescans so counters and rows are current. */
 void explorer_paste_result(int ok, int cut, int cancelled);
 
+/* Drag and drop: the desktop owns the pointer drag loop and asks the Explorer
+ * for its source, the drop target under the cursor and the drop execution. */
+int  explorer_dnd_armed(int *dx, int *dy);
+void explorer_dnd_start(void);
+int  explorer_dnd_active(void);
+const char *explorer_dnd_source(void);
+void explorer_dnd_cancel(void);
+/* Resolve the target inside an Explorer client rectangle. status: 0 none,
+ * 1 valid folder candidate, 2 invalid non-folder row. Fills folder and rect. */
+int explorer_drop_target(int x, int y, int w, int h, int mx, int my,
+                         const char *src, char *folder, int foldcap,
+                         int *hx, int *hy, int *hw, int *hh);
+int explorer_drop_move(const char *src, const char *folder, int copy);
+int explorer_drop_recycle(const char *src);
+void explorer_drop_message(const char *msg);
+
 #endif

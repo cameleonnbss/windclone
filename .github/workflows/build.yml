@@ -333,12 +333,41 @@ jobs:
           print('FILECLIP OK')
           PY
 
+      - name: Drag and drop (dragdrop)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso dragdrop > /tmp/shot-dragdrop.log 2>&1
+          echo "=== dragdrop log ==="; cat /tmp/shot-dragdrop.log
+          python3 - <<'PY'
+          try:
+              txt = open('/tmp/wc-wm.log','rb').read().decode('latin-1','replace')
+          except FileNotFoundError:
+              txt = open('/tmp/shot-dragdrop.log','rb').read().decode('latin-1','replace')
+          need = ["wm: desktop icon moved x=704 y=88",
+                  "wm: explorer drop /Bureau/dragdrop.txt -> /Bureau/cible/dragdrop.txt",
+                  "explorer: drop move dragdrop.txt",
+                  "wm: explorer recycle /Bureau/jeter.txt -> Corbeille/jeter.txt",
+                  "trash: moved jeter.txt",
+                  "wm: desktop file moved garde.txt x=192 y=456",
+                  "wm: explorer drop refused onto file /Bureau/garde.txt"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          if "trash: moved garde.txt" in txt:
+              raise SystemExit('FAIL: a drop beside the Recycle Bin deleted garde.txt')
+          print('DRAGDROP OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: fileops-log
           path: |
             /tmp/shot-fileops.log
+            /tmp/shot-dragdrop.log
             /tmp/wc-wm.log
           if-no-files-found: ignore
 

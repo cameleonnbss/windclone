@@ -2394,6 +2394,45 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer address tmp/cible/sous - Copie")
         wait_serial(r"wm: explorer rows 2")
 
+    elif sc == "dragdrop":
+        # Full desktop drag and drop: move a shell icon freely, drop a desktop
+        # file into a desktop folder, recycle a file on the Recycle Bin, drop
+        # beside the bin (must not delete), then a refused file-on-file drop
+        # that must leave the desktop untouched.
+        mon.drag(54, 298, 676, -178)          # Navigateur icon -> empty desktop (730,120)
+        wait_serial(r"wm: desktop icon moved x=704 y=88")
+
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        mon.type_text("md /Bureau/cible\n")
+        wait_serial(r"shell: md Bureau/cible")
+        for name in ("dragdrop", "jeter", "garde", "autre"):
+            mon.type_text("copy /docs/commandes.txt /Bureau/%s.txt\n" % name)
+            wait_serial(r"copy: wrote 486 bytes to /Bureau/%s\.txt" % name)
+        time.sleep(2.5)                       # desktop rescan picks the new files
+
+        mon.drag(134, 145, 0, -80)            # dragdrop.txt (slot 1) -> cible (slot 0)
+        wait_serial(r"wm: explorer drop /Bureau/dragdrop\.txt -> /Bureau/cible/dragdrop\.txt")
+        wait_serial(r"explorer: drop move dragdrop\.txt")
+
+        mon.drag(134, 145, -80, 240)          # jeter.txt (slot 1 now) -> Corbeille
+        wait_serial(r"wm: explorer recycle /Bureau/jeter\.txt -> Corbeille/jeter\.txt")
+        wait_serial(r"trash: moved jeter\.txt")
+
+        mon.drag(134, 145, 86, 355)           # garde.txt beside the bin: stays
+        wait_serial(r"wm: desktop file moved garde\.txt x=192 y=456")
+        if "trash: moved garde.txt" in read_log():
+            raise SystemExit("a drop beside the Recycle Bin deleted garde.txt")
+
+        mark = len(read_log())
+        mon.drag(218, 493, -84, -268)         # garde.txt -> autre.txt: refused
+        wait_serial_after(mark, r"wm: explorer drop refused onto file /Bureau/garde\.txt")
+        time.sleep(0.3)
+        after = read_log()[mark:]
+        if ("wm: desktop file moved" in after or
+            "wm: explorer drop /Bureau/garde" in after or
+            "trash: moved garde" in after):
+            raise SystemExit("a refused file-on-file drop changed the desktop")
+
     elif sc == "explorer2":
         # Recursive copy of a real folder tree, Windows-style address bar,
         # drag to a folder and drag to the Recycle Bin. The twelve files are
@@ -2449,7 +2488,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer rows 13")
 
         # Drag the first file out of the window, onto the desktop Recycle Bin.
-        mon.drag(400, 241, -346, 59)          # f01 (below the sous folder) to the bin
+        mon.drag(400, 241, -346, 129)         # f01 (below the sous folder) to the bin
         wait_serial(r"wm: explorer recycle tmp/gros - Copie/f01\.txt -> Corbeille/f01\.txt")
 
         # Back to the parent: drag the copied folder onto the empty folder.
@@ -8787,6 +8826,13 @@ MARKERS = {
                   "wm: login layout azerty", "wm: login session layout=azerty password=1",
                   "wm: login locked", "wm: login refused",
                   "wm: login session layout=azerty password=1"],
+    "dragdrop": ["wm: desktop icon moved x=704 y=88",
+                 "wm: explorer drop /Bureau/dragdrop.txt -> /Bureau/cible/dragdrop.txt",
+                 "explorer: drop move dragdrop.txt",
+                 "wm: explorer recycle /Bureau/jeter.txt -> Corbeille/jeter.txt",
+                 "trash: moved jeter.txt",
+                 "wm: desktop file moved garde.txt x=192 y=456",
+                 "wm: explorer drop refused onto file /Bureau/garde.txt"],
     "explorer2": ["wm: explorer address docs", "wm: explorer address tmp",
                   "wm: explorer mkdir tmp/cible", "wm: explorer copy tmp/gros",
                   "wm: explorer paste tmp/gros -> tmp/gros - Copie",
