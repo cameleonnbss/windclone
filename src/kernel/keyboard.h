@@ -88,6 +88,7 @@ enum {
     WC_SYS_CUT,          /* Ctrl+X: cut selection                         */
     WC_SYS_RENAME,       /* F2: rename selected item                      */
     WC_SYS_MENU,         /* Alt+Space: window system menu                 */
+    WC_SYS_PROPERTIES,   /* Alt+Enter: properties of the selected item    */
     WC_SYS_DELETE,       /* Delete: move to recycle bin                   */
     WC_SYS_NEWFOLDER,    /* Ctrl+N: create new folder in Explorer          */
         WC_SYS_ESCAPE,       /* Escape: close dialog / cancel                 */

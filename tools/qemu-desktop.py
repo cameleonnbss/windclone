@@ -1191,18 +1191,33 @@ def scenario_actions(sc, mon, W, H):
         for _ in range(5):
             mon.key("backspace")
         # QEMU types US positions; on AZERTY the same positions spell the
-        # password "azerty", which is the point of the layout test.
+        # password "azerty", which is the point of the layout test. The
+        # user account has no password on a fresh ISO: Win+L resumes with
+        # the typed text and must not turn it into a password.
         mon.type_text("qwerty")
+        mark = len(read_log())
         mon.key("ret")
-        wait_serial(r"wm: login session layout=azerty password=1")
+        wait_serial_after(mark, r"wm: unlocked")
+        wait_serial_after(mark, r"wm: login session layout=azerty password=0")
+        wait_serial_after(mark, r"wm: login session user=user")
+        # Lock again and resume with an empty password.
+        mark = len(read_log())
         mon.key("meta_l-l")
-        wait_serial(r"wm: login locked")
+        wait_serial_after(mark, r"wm: login locked")
+        wait_serial_after(mark, r"wm: login account user")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: unlocked")
+        wait_serial_after(mark, r"wm: login session layout=azerty password=0")
+        # Lock again and resume with typed text; still no password is set.
+        mark = len(read_log())
+        mon.key("meta_l-l")
+        wait_serial_after(mark, r"wm: login locked")
         mon.type_text("nope")
         mon.key("ret")
-        wait_serial(r"wm: login refused")
-        mon.type_text("qwerty")
-        mon.key("ret")
-        wait_serial(r"wm: login session layout=azerty password=1")
+        wait_serial_after(mark, r"wm: unlocked")
+        seg = read_log()[mark:]
+        if "wm: login refused" in seg or "password=1" in seg:
+            raise SystemExit("a password-less unlock changed the account")
 
     elif sc == "shell77":
         mon.click(tx + 80, ty + TITLE_H + 40)
@@ -2489,12 +2504,164 @@ def scenario_actions(sc, mon, W, H):
         # are live, and a slider click lands on the value under the pointer.
         mon.click(W - 160, H - TASKBAR_H + 24)
         wait_serial(r"wm: quick settings opened")
-        mon.click(W - 304, H - 365)                     # Wi-Fi tile
+        mon.click(W - 304, H - 442)                     # Wi-Fi tile
         wait_serial(r"wm: quickset wifi off")
         mon.click(W - 192, H - 223)                     # brightness ~50 %
         wait_serial(r"wm: brightness 50")
         mon.click(420, 420)                             # outside dismisses
         wait_serial(r"wm: quick settings closed")
+    elif sc == "trayvol":
+        # Volume tray icon opens quick settings with a real 0..100 slider and
+        # a mute toggle that flips both settings and the audio output.
+        mark = len(read_log())
+        mon.click(W - 170, H - TASKBAR_H + 24)      # volume icon
+        wait_serial_after(mark, r"wm: tray volume")
+        wait_serial_after(mark, r"wm: quick settings opened")
+        mon.click(W - 192, H - 179)                 # volume slider ~50 %
+        wait_serial_after(mark, r"wm: volume 50")
+        mon.click(W - 46, H - 192)                  # mute button
+        wait_serial_after(mark, r"wm: mute on")
+        wait_serial_after(mark, r"wm: quickset sound off")
+        mon.click(W - 46, H - 192)                  # unmute
+        wait_serial_after(mark, r"wm: mute off")
+        wait_serial_after(mark, r"wm: quickset sound on")
+        mon.click(420, 420)
+        wait_serial_after(mark, r"wm: quick settings closed")
+
+    elif sc == "traynet":
+        # Network tray icon reports the live state and opens the network page.
+        mark = len(read_log())
+        mon.click(W - 200, H - TASKBAR_H + 24)      # network icon
+        wait_serial_after(mark, r"wm: tray net connected")
+        wait_serial_after(mark, r"wm: network panel opened")
+
+    elif sc == "winrun":
+        # Win+R runs notepad, explorer, cmd and a file path; an unknown
+        # command shows a clear error and leaves the box open until Esc.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
+        mark = len(read_log())
+        mon.type_text("notepad")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: run 'notepad'")
+        wait_serial_after(mark, r"shell: running 'notepad' from the prompt")
+        wait_serial_after(mark, r"wm: note opened via shell")
+        for cmd, pat in (("explorer", r"shell: running 'explorer' from the prompt"),
+                         ("cmd", r"shell: running 'cmd' from the prompt")):
+            mon.qmp.chord("meta_l-r")
+            wait_serial_after(mark, r"wm: run dialog opened")
+            mon.type_text(cmd)
+            mon.key("ret")
+            wait_serial_after(mark, r"wm: run '%s'" % cmd)
+            wait_serial_after(mark, pat)
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened")
+        mon.type_text("/docs/lisez-moi.txt")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: run '/docs/lisez-moi\.txt'")
+        wait_serial_after(mark, r"shell: running notepad on file")
+        mark2 = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark2, r"wm: run dialog opened")
+        mon.type_text("inconnu")
+        mon.key("ret")
+        wait_serial_after(mark2, r"wm: run error not found 'inconnu'")
+        time.sleep(0.4)
+        if "wm: run 'inconnu'" in read_log()[mark2:]:
+            raise SystemExit("an unknown command was launched")
+        mon.key("esc")
+        wait_serial_after(mark2, r"wm: run dialog closed")
+
+    elif sc == "winlock":
+        # Win+L locks to the user account; Enter with an empty password and
+        # with typed text both resume the password-less session.
+        mon.key("meta_l-l")
+        wait_serial(r"wm: login locked")
+        wait_serial(r"wm: login account user")
+        mark = len(read_log())
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: unlocked")
+        wait_serial_after(mark, r"wm: login session user=user")
+        wait_serial_after(mark, r"password=0")
+        mark = len(read_log())
+        mon.key("meta_l-l")
+        wait_serial_after(mark, r"wm: login locked")
+        wait_serial_after(mark, r"wm: login account user")
+        mon.type_text("abc")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: unlocked")
+        wait_serial_after(mark, r"wm: login session user=user")
+        seg = read_log()[mark:]
+        if "password=1" in seg or "wm: login refused" in seg:
+            raise SystemExit("unlocking without a password altered the account")
+
+    elif sc == "cliphist":
+        # Win+V lists the last copied texts and clicking one pastes it back.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
+        mark = len(read_log())
+        mon.type_text("notepad")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: note opened via shell")
+        time.sleep(0.3)
+        mon.type_text("bonjour")
+        time.sleep(0.2)
+        mon.key("ctrl-a")
+        wait_serial_after(mark, r"notewin: selected all")
+        mon.key("ctrl-c")
+        wait_serial_after(mark, r"notewin: copied 7")
+        mon.type_text("second")
+        time.sleep(0.2)
+        mon.key("ctrl-a")
+        mon.key("ctrl-c")
+        wait_serial_after(mark, r"notewin: copied 6")
+        mark2 = len(read_log())
+        mon.key("meta_l-v")
+        wait_serial_after(mark2, r"wm: clipboard history opened entries=2")
+        mon.click(W - 280, 132)                    # second entry: bonjour
+        wait_serial_after(mark2, r"wm: clipboard history pick 1 chars=7")
+        wait_serial_after(mark2, r"wm: clipboard history paste")
+        wait_serial_after(mark2, r"notewin: pasted 7")
+        wait_serial_after(mark2, r"wm: clipboard history closed")
+
+    elif sc == "altprops":
+        # Alt+Enter opens a tabbed Properties modal on a selected desktop
+        # file and on a selected Explorer file, with name, type, size, date.
+        mon.click(493, 104)                        # close the About window
+        time.sleep(0.3)
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        mon.type_text("copy /docs/commandes.txt /Bureau/propsd.txt\n")
+        wait_serial(r"shell: copied /docs/commandes\.txt -> /Bureau/propsd\.txt \(486 bytes\)")
+        mon.right_click(700, 150)
+        wait_serial(r"wm: context menu desktop")
+        mark = len(read_log())
+        mon.click(740, 165)
+        wait_serial_after(mark, r"wm: desktop refreshed")
+        mon.click(134, 54)                         # select propsd.txt
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.key("alt-ret")
+        wait_serial_after(mark, r"wm: shortcut Alt\+Entree")
+        wait_serial_after(mark, r"wm: desktop properties propsd\.txt")
+        wait_serial_after(mark, r"props: general name=propsd\.txt .*tabs general details security")
+        mon.click(480, 254)                        # Details tab
+        wait_serial_after(mark, r"wm: desktop properties tab details")
+        mon.key("esc")
+        wait_serial_after(mark, r"wm: desktop properties closed")
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.click(400, 239)                        # select commandes.txt
+        wait_serial(r"wm: explorer select commandes\.txt")
+        mark = len(read_log())
+        mon.key("alt-ret")
+        wait_serial_after(mark, r"wm: shortcut Alt\+Entree")
+        wait_serial_after(mark, r"wm: explorer properties commandes\.txt")
+        wait_serial_after(mark, r"props: general name=commandes\.txt .*tabs general details security")
+        mon.click(444, 214)                        # Details tab
+        wait_serial_after(mark, r"wm: explorer properties tab details")
+        mon.click(500, 400)                        # closes the modal
+        wait_serial_after(mark, r"wm: explorer properties closed")
+
     elif sc == "starttask":
         # Letter groups are emitted when the start menu opens (wm: menu group).
         mon.click(*start_button())
@@ -3646,7 +3813,7 @@ def scenario_actions(sc, mon, W, H):
 
         # A click on the empty desktop dismisses it. The click stops at the
         # flyout: it must not also act on whatever is underneath.
-        mon.click(W - 90, 120)
+        mon.click(300, 120)
         wait_serial_after(mark, r"wm: calendar closed\n")
 
         # The clock toggles: the same click closes what it opened.
@@ -9159,9 +9326,9 @@ MARKERS = {
                   "shell: powershell Get-Process rows", "shell: powershell out bonjour",
                   "shell: powershell exit mode"],
     "login":    ["wm: login ready", "wm: login layout qwerty",
-                  "wm: login layout azerty", "wm: login session layout=azerty password=1",
-                  "wm: login locked", "wm: login refused",
-                  "wm: login session layout=azerty password=1"],
+                  "wm: login layout azerty", "wm: login session layout=azerty password=0",
+                  "wm: login locked", "wm: unlocked",
+                  "wm: login session user=user"],
     "settings": ["wm: desktop display settings", "settings: icon size 2",
                  "settings: accent 2", "settings: time format 12",
                  "settings: values iconsize=2 timeformat=12 accent=2"],
@@ -9213,6 +9380,30 @@ MARKERS = {
                   "wm: settings opened", "wm: start menu opened",
                   "wm: calendar opened", "wm: quick settings opened",
                   "wm: power menu opened"],
+    "trayvol": ["wm: tray volume", "wm: quick settings opened", "wm: volume 50",
+                "wm: mute on", "wm: quickset sound off", "wm: mute off",
+                "wm: quickset sound on", "wm: quick settings closed"],
+    "traynet": ["wm: tray net connected", "wm: network panel opened"],
+    "winrun": ["wm: run dialog opened", "wm: run 'notepad'",
+               "shell: running 'notepad' from the prompt",
+               "wm: run 'explorer'", "shell: running 'explorer' from the prompt",
+               "wm: run 'cmd'", "shell: running 'cmd' from the prompt",
+               "wm: run '/docs/lisez-moi.txt'", "shell: running notepad on file",
+               "wm: run error not found 'inconnu'", "wm: run dialog closed"],
+    "winlock": ["wm: login locked", "wm: login account user", "wm: unlocked",
+                "wm: login session user=user", "password=0"],
+    "cliphist": ["wm: clipboard history opened", "notewin: copied 7",
+                 "wm: clipboard history pick 1 chars=7",
+                 "wm: clipboard history paste", "notewin: pasted 7",
+                 "wm: clipboard history closed"],
+    "altprops": ["wm: shortcut Alt+Entree", "wm: desktop properties propsd.txt",
+                 "props: general name=propsd.txt",
+                 "wm: desktop properties tab details",
+                 "wm: desktop properties closed",
+                 "wm: explorer properties commandes.txt",
+                 "props: general name=commandes.txt",
+                 "wm: explorer properties tab details",
+                 "wm: explorer properties closed"],
     "quicksettings": ["wm: quick settings opened", "wm: quickset wifi off",
                   "wm: brightness 50", "wm: quick settings closed"],
     "starttask": ["wm: menu group", "wm: jumplist opened",
@@ -10446,6 +10637,13 @@ def main():
         # After OOBE, accept both the sign-in screen and the desktop opening
         # directly (the newer OOBE flow): in the second case there is no
         # session to open and the scenario starts on the desktop.
+        if sc == "login":
+            # A fresh ISO completes OOBE straight to the desktop; lock the
+            # session once so the login scenario starts on the user screen.
+            time.sleep(0.3)
+            if "wm: login ready" not in read_log():
+                mon.key("meta_l-l")
+                wait_serial(r"wm: login locked")
         if sc != "login":
             login_screen = not oobe_done or wait_login_or_desktop(oobe_mark) == "login"
             if login_screen:

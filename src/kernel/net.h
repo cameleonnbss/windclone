@@ -46,6 +46,7 @@ void net_init(void);
 /* Persistent card switch: when off, net_visit() stops pumping any frame so
  * DHCP, TCP, UDP and DNS all go quiet; turning it back on resumes. */
 int  net_card_enabled(void);
+int  net_link_up(void);
 void net_set_enabled(int on);
 
 /* IPv4 configuration: DHCP (1) or manual fixed IP/mask/gateway/DNS (0).

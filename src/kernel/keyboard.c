@@ -562,6 +562,12 @@ static void keyboard_decode(uint8_t sc)
             sys_push(WC_SYS_ALT_TAB);
         return;
     }
+    /* Alt+Enter opens the Properties window for the selected item. Consume
+     * the chord so the Enter does not also open or insert a newline. */
+    if (base == 0x1C && alt_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_PROPERTIES);
+        return;
+    }
     /* Alt+F4 closes the focused window - the other chord every user of the
      * desktop this one follows tries without being told. F4 has no printable
      * spelling in the layout table, so consuming the chord here costs nothing
