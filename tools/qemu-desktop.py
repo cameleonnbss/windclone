@@ -9799,6 +9799,160 @@ def run_explorerview_scenario(iso, shot=None):
     print("    ok: explorerview -> size sort asc/desc, Liste persisted across reboot")
 
 
+def run_browsercookies_scenario(iso, shot=None):
+    """Local login server: protected page refused without cookie, POST login
+    sets attributed cookies and redirects 302 to /bienvenue, address bar and
+    back/forward follow the session, then a second boot on the same disk shows
+    /bienvenue directly from /Users/user/cookies.txt."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-login-")
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = "/tmp/wc-browsercookies.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-browsercookies-boot1.log",
+                        "/tmp/wc-browsercookies-boot1-mon",
+                        "/tmp/wc-browsercookies-boot1-qmp")
+    try:
+        proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+        try:
+            time.sleep(0.8)
+            tw = min(TERM_W, W - 40)
+            tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            mark = len(open(log1, errors="replace").read())
+            mon.type_text("browser http://10.0.2.2:8080/bienvenue\n")
+            _settings_wait(log1, r"wm: program window opened 'browser' pid \d+", 90)
+            _settings_wait(log1, r"http: status 401, \d+ bytes read - first web fetch over tcp: /bienvenue", 60)
+            _settings_wait(log1, r"browser: fetch failed url=http://10\.0\.2\.2:8080/bienvenue stage=HTTP code=401", 60)
+            _settings_wait(log1, r"browser: title Echec HTTP", 60)
+            if "Bienvenue Florian" in open(log1, errors="replace").read():
+                raise SystemExit("browsercookies: protected page welcomed a visitor without cookie")
+            # GET form: hidden field plus text field, urlencoded in the query.
+            mon.key("ctrl-l")
+            time.sleep(0.3)
+            mon.type_text("http://10.0.2.2:8080/recherche\n")
+            _settings_wait(log1, r"browser: title Formulaire GET", 30)
+            mon.key("tab")
+            time.sleep(0.2)
+            mon.type_text("florian")
+            mon.key("ret")
+            _settings_wait(log1, r"browser: form http://10\.0\.2\.2:8080/recherche\?src=menu&q=florian", 30)
+            _settings_wait(log1, r"browser: title Recherche OK", 30)
+            # Go to /login, fill username and password, submit with Enter.
+            mon.key("ctrl-l")
+            time.sleep(0.3)
+            mon.type_text("http://10.0.2.2:8080/login\n")
+            _settings_wait(log1, r"browser: title Connexion", 30)
+            _settings_wait(log1, r"browser: session absente url=http://10\.0\.2\.2:8080/login", 30)
+            time.sleep(0.3)
+            mon.key("tab")
+            time.sleep(0.2)
+            mon.type_text("florian")
+            mon.key("tab")
+            time.sleep(0.2)
+            mon.type_text("motdepasse")
+            mon.key("ret")
+            _settings_wait(log1, r"browser: post http://10\.0\.2\.2:8080/login \d+ bytes", 30)
+            _settings_wait(log1, r"http: cookie set wc_session=session-florian", 30)
+            _settings_wait(log1, r"http: cookie stored name=wc_session domain=10\.0\.2\.2 path=/ expires=[1-9]\d* secure=0 httponly=1 hostonly=0", 30)
+            _settings_wait(log1, r"http: cookie stored name=wc_secure domain=10\.0\.2\.2 path=/ expires=0 secure=1 httponly=1 hostonly=0", 30)
+            _settings_wait(log1, r"http: cookie stored name=wc_scope domain=10\.0\.2\.2 path=/bienvenue expires=0 secure=0 httponly=1 hostonly=0", 30)
+            _settings_wait(log1, r"http: redirect to /bienvenue", 30)
+            _settings_wait(log1, r"net: following redirect to /bienvenue", 30)
+            _settings_wait(log1, r"browser: title Bienvenue Florian", 45)
+            _settings_wait(log1, r"browser: at http://10\.0\.2\.2:8080/bienvenue", 30)
+            _settings_wait(log1, r"browser: session connecte cookie=wc_session", 30)
+            _settings_wait(log1, r"http: cookie secure refuse en clair wc_secure", 30)
+            _settings_wait(log1, r"Utilisateur connecte: florian", 30)
+            txt1 = open(log1, errors="replace").read()
+            if "Secure transmis: non" not in txt1:
+                raise SystemExit("browsercookies: secure cookie reached the HTTP page")
+            if "Mot de passe:" not in txt1 or "**********" not in txt1:
+                raise SystemExit("browsercookies: password field was not masked")
+            if "Portee recue: oui" not in txt1:
+                raise SystemExit("browsercookies: /bienvenue did not receive its path cookie")
+            time.sleep(0.5)
+            mon.shot("/tmp/wc-browser-login.png")
+            # Back returns to the preceding /login page; forward returns to /bienvenue.
+            mon.key("left")
+            _settings_wait(log1, r"browser: back http://10\.0\.2\.2:8080/login", 30)
+            _settings_wait(log1, r"browser: title Connexion", 30)
+            mon.key("right")
+            _settings_wait(log1, r"browser: forward http://10\.0\.2\.2:8080/bienvenue", 30)
+            _settings_wait(log1, r"browser: title Bienvenue Florian", 30)
+            _settings_wait(log1, r"browser: at http://10\.0\.2\.2:8080/bienvenue", 30)
+            # /scope-check is outside /bienvenue: wc_scope and wc_secure must not be sent.
+            mon.key("ctrl-l")
+            time.sleep(0.3)
+            mon.type_text("http://10.0.2.2:8080/scope-check\n")
+            _settings_wait(log1, r"browser: title Portee OK", 30)
+            _settings_wait(log1, r"browser: at http://10\.0\.2\.2:8080/scope-check", 30)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-browser-cookie-scope.png")
+        finally:
+            _settings_quit(proc, mon)
+    finally:
+        web.terminate()
+        try:
+            web.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            web.kill()
+        shutil.rmtree(webdir, ignore_errors=True)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-browsercookies-boot2.log",
+                        "/tmp/wc-browsercookies-boot2-mon",
+                        "/tmp/wc-browsercookies-boot2-qmp")
+    webdir2 = tempfile.mkdtemp(prefix="wcweb-login2-")
+    web2 = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir2],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    try:
+        proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+        try:
+            time.sleep(0.8)
+            tw = min(TERM_W, W2 - 40)
+            tx, ty = W2 - tw - 48, H2 - TASKBAR_H - TERM_H - 60
+            mon2.click(tx + tw // 2, ty + TITLE_H // 2)
+            mon2.type_text("browser http://10.0.2.2:8080/bienvenue\n")
+            _settings_wait(log2, r"disk_load: file /Users/user/cookies.txt", 30)
+            _settings_wait(log2, r"http: cookies loaded /Users/user/cookies\.txt 3", 30)
+            _settings_wait(log2, r"browser: title Bienvenue Florian", 60)
+            _settings_wait(log2, r"browser: at http://10\.0\.2\.2:8080/bienvenue", 30)
+            _settings_wait(log2, r"browser: session connecte cookie=wc_session", 30)
+            _settings_wait(log2, r"Utilisateur connecte: florian", 30)
+            txt2 = open(log2, errors="replace").read()
+            if "Echec HTTP" in txt2 or "Acces refuse" in txt2:
+                raise SystemExit("browsercookies reboot: protected page refused after reboot")
+            if "Secure transmis: non" not in txt2:
+                raise SystemExit("browsercookies reboot: secure cookie reached the HTTP page")
+            if not os.path.exists(disk):
+                raise SystemExit("browsercookies reboot: data disk missing")
+            if shot:
+                time.sleep(0.5)
+                mon2.shot(shot)
+            time.sleep(0.5)
+            mon2.shot("/tmp/wc-browser-cookie-persist.png")
+        finally:
+            _settings_quit(proc2, mon2)
+    finally:
+        web2.terminate()
+        try:
+            web2.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            web2.kill()
+        shutil.rmtree(webdir2, ignore_errors=True)
+    print("    ok: browsercookies -> login form, GET/POST, cookies attributes, 302 /bienvenue, secure refused in clear, session/back/scope, persistence after reboot")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -9809,6 +9963,10 @@ def main():
 
     if sc == "explorerview":
         run_explorerview_scenario(iso, shot)
+        return
+
+    if sc == "browsercookies":
+        run_browsercookies_scenario(iso, shot)
         return
 
     for f in (LOG, MON, QMP):

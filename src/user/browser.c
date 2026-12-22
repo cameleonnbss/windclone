@@ -101,6 +101,15 @@ static char tab_url[BR_TAB_MAX][BR_URL_MAX];
 static char tab_title[BR_TAB_MAX][BR_TITLE_MAX];
 static int tab_count = 1, tab_idx;
 static int form_post;
+#define BR_HIDDEN_MAX 8
+static char field_submit_name[24];
+static char field_submit_value[40];
+static char hidden_name[BR_HIDDEN_MAX][24];
+static char hidden_val[BR_HIDDEN_MAX][40];
+static int hidden_n;
+static int field_password[BR_FIELD_MAX];
+static int session_connected;
+static char session_cookie[32];
 static int css_bold_n, css_italic_n, css_color_n;
 static unsigned last_html_len;
 static int last_html_trunc;
@@ -1523,36 +1532,53 @@ static void open_tag(const char *name, const char *body)
         attr(body, "action", action, sizeof action);
         attr(body, "method", meth, sizeof meth);
         form_post = starts(meth, "post") || starts(meth, "POST");
+        hidden_n = 0;
+        field_submit_name[0] = '\0';
+        field_submit_value[0] = '\0';
         if (action[0] != '\0')
             resolve_link(action, form_action);
         else
             scopy(form_action, sizeof form_action, current_url);
     } else if (tag_is(name, "input")) {
-        char type[16] = "text", iname[24] = "", ph[40] = "";
+        char type[16] = "text", iname[24] = "", ph[40] = "", ival[40] = "";
         attr(body, "type", type, sizeof type);
         attr(body, "name", iname, sizeof iname);
         attr(body, "placeholder", ph, sizeof ph);
+        attr(body, "value", ival, sizeof ival);
         if (type_is(type, "hidden")) {
-            /* hidden inputs carry state, not UI */
+            if (iname[0] && hidden_n < BR_HIDDEN_MAX) {
+                scopy(hidden_name[hidden_n], 24, iname);
+                scopy(hidden_val[hidden_n], BR_FIELD_VAL, ival);
+                hidden_n++;
+            }
         } else if (type_is(type, "submit") || type_is(type, "button")) {
+            if (iname[0] && field_submit_name[0] == '\0') {
+                scopy(field_submit_name, 24, iname);
+                scopy(field_submit_value, BR_FIELD_VAL, ival[0] ? ival : "Submit");
+            }
             add_char('[', INK_LINK);
-            add_text("Submit");
+            add_text(ival[0] ? ival : "Submit");
             add_char(']', INK_LINK);
             add_char(' ', INK_LINK);
         } else if (type_is(type, "reset")) {
             add_char('[', INK_WARN);
-            add_text("Reset");
+            add_text(ival[0] ? ival : "Reset");
             add_char(']', INK_WARN);
             add_char(' ', INK_WARN);
         } else {
             if (field_n < BR_FIELD_MAX) {
                 int fi = field_n;
                 scopy(field_name[fi], 24, iname[0] ? iname : "field");
-                if (field_val[fi][0] == '\0') field_val[fi][0] = '\0';
+                field_password[fi] = type_is(type, "password");
+                if (ival[0] != '\0' && field_val[fi][0] == '\0')
+                    scopy(field_val[fi], BR_FIELD_VAL, ival);
                 add_char('[', fi == field_focus ? INK_LINK : INK_DIM);
                 if (field_val[fi][0]) {
                     int k = 0;
-                    while (field_val[fi][k] && k < 12) { add_char(field_val[fi][k], INK_TEXT); k++; }
+                    while (field_val[fi][k] && k < 12) {
+                        add_char(field_password[fi] ? '*' : field_val[fi][k], INK_TEXT);
+                        k++;
+                    }
                     while (k < 12) { add_char(' ', INK_DIM); k++; }
                 } else if (ph[0] != '\0') {
                     int k = 0;
@@ -1567,10 +1593,16 @@ static void open_tag(const char *name, const char *body)
             }
         }
     } else if (tag_is(name, "button")) {
+        char btype[16] = "", bname[24] = "", bval[40] = "";
+        attr(body, "type", btype, sizeof btype);
+        attr(body, "name", bname, sizeof bname);
+        attr(body, "value", bval, sizeof bval);
+        if ((btype[0] == '\0' || type_is(btype, "submit")) && bname[0] &&
+            field_submit_name[0] == '\0') {
+            scopy(field_submit_name, 24, bname);
+            scopy(field_submit_value, BR_FIELD_VAL, bval);
+        }
         add_char('[', INK_LINK);
-        add_text("Button");
-        add_char(']', INK_LINK);
-        add_char(' ', INK_LINK);
     } else if (tag_is(name, "table")) {
         flush();
         blank();
@@ -1669,6 +1701,9 @@ static void close_tag(const char *name)
         flush();
         table_cell = 0;
         table_row_th = 0;
+    } else if (tag_is(name, "button")) {
+        add_char(']', INK_LINK);
+        add_char(' ', INK_LINK);
     } else if (tag_is(name, "title")) {
         in_title = 0;
     } else if (tag_is(name, "style")) {
@@ -1884,9 +1919,15 @@ static void render_html(const char *s)
     bg_count = 0;
     int newpage = (last_html[0] == '\0' || !html_same(s, last_html));
     if (newpage) {
-        for (int i = 0; i < BR_FIELD_MAX; i++) field_val[i][0] = '\0';
+        for (int i = 0; i < BR_FIELD_MAX; i++) {
+            field_val[i][0] = '\0';
+            field_password[i] = 0;
+        }
         field_focus = 0;
         field_active = 0;
+        hidden_n = 0;
+        field_submit_name[0] = '\0';
+        field_submit_value[0] = '\0';
         reader_chunk = 0;
         reader_chunks = 0;
     }
@@ -3231,6 +3272,19 @@ static void fav_next(void)
     fetch_url(u, 0);
 }
 
+static void check_session(const char *url)
+{
+    session_connected = 0;
+    session_cookie[0] = '\0';
+    if (url != 0 && url[0] != '\0' &&
+        wc_cookie_session(url, session_cookie, sizeof session_cookie) == 1) {
+        session_connected = 1;
+        say_url("browser: session connecte cookie=", session_cookie);
+    } else {
+        say_url("browser: session absente url=", url ? url : "");
+    }
+}
+
 static void load_fetched(void)
 {
     if (!fetch_done && !nav_has_url)
@@ -3275,6 +3329,7 @@ static void load_fetched(void)
         scopy(current_url, sizeof current_url, display);
         current_secure = starts(display, "https://");
     }
+    check_session(display[0] != '\0' ? display : addr);
 
     if (nav_youtube) {
         log_read();
@@ -3387,6 +3442,8 @@ static void load_fetched(void)
         scopy(status, sizeof status, "VIDEO RESOLUE - Entree pour lire");
     else if (yt_id[0] != '\0' && nav_push)
         scopy(status, sizeof status, "VIDEO YOUTUBE DETECTEE - V");
+    else if (session_connected)
+        scopy(status, sizeof status, "CONNECTE - PAGE CHARGEE - TAB POUR ADRESSE");
     else
         scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
     render_screen();                  /* the screen rows the test waits for */
@@ -3728,6 +3785,16 @@ static int fetch_url(const char *input, int kind)
         return -1;
     }
 
+    {
+        char fin[BR_URL_MAX];
+        if (wc_net_addr(fin, sizeof fin) == 0 && fin[0] != '\0') {
+            scopy(nav_url, sizeof nav_url, fin);
+            scopy(addr, sizeof addr, fin);
+            addr_len = slen(addr);
+            current_secure = starts(fin, "https://");
+            nav_secure = current_secure;
+        }
+    }
     fetch_result();
     if (fetch_done && !fetch_ok) {
         nav_youtube = 0;
@@ -3793,6 +3860,16 @@ static int fetch_post(const char *input, const char *body, int blen)
     if (wr == 0) {
         error_page("Delai reseau depose");
         return -1;
+    }
+    {
+        char fin[BR_URL_MAX];
+        if (wc_net_addr(fin, sizeof fin) == 0 && fin[0] != '\0') {
+            scopy(nav_url, sizeof nav_url, fin);
+            scopy(addr, sizeof addr, fin);
+            addr_len = slen(addr);
+            current_secure = starts(fin, "https://");
+            nav_secure = current_secure;
+        }
     }
     fetch_result();
     if (fetch_done && !fetch_ok) {
@@ -3929,6 +4006,60 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
     browser_play_inline(vurl);
 }
 
+/* Build the application/x-www-form-urlencoded body (hidden fields, visible
+ * fields, then the submit button when it has a name) and send it by GET or
+ * POST according to the form's method. */
+static void form_add_field(char *enc, int *en, int cap, const char *name,
+                           const char *val)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    if (*en > 0 && *en < cap - 12) enc[(*en)++] = '&';
+    for (int j = 0; name[j] && *en < cap - 8; j++) {
+        unsigned char ch = (unsigned char)name[j];
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') enc[(*en)++] = (char)ch;
+        else { enc[(*en)++] = '%'; enc[(*en)++] = hx[ch >> 4]; enc[(*en)++] = hx[ch & 15]; }
+    }
+    if (*en < cap - 1) enc[(*en)++] = '=';
+    for (int j = 0; val[j] && *en < cap - 8; j++) {
+        unsigned char ch = (unsigned char)val[j];
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') enc[(*en)++] = (char)ch;
+        else if (ch == ' ') enc[(*en)++] = '+';
+        else { enc[(*en)++] = '%'; enc[(*en)++] = hx[ch >> 4]; enc[(*en)++] = hx[ch & 15]; }
+    }
+    enc[*en] = '\0';
+}
+
+static void submit_form(void)
+{
+    const char *base = form_action[0] ? form_action : current_url;
+    char enc[1024];
+    int en = 0;
+    enc[0] = '\0';
+    for (int i = 0; i < hidden_n; i++)
+        form_add_field(enc, &en, (int)sizeof enc, hidden_name[i], hidden_val[i]);
+    for (int i = 0; i < field_n; i++)
+        form_add_field(enc, &en, (int)sizeof enc, field_name[i], field_val[i]);
+    if (field_submit_name[0] != '\0')
+        form_add_field(enc, &en, (int)sizeof enc, field_submit_name, field_submit_value);
+    if (form_post) {
+        fetch_post(base, enc, en);
+        return;
+    }
+    char target[BR_URL_MAX];
+    int tn = 0;
+    int has_q = 0;
+    for (const char *p = base; *p; p++) if (*p == '?') has_q = 1;
+    const char *bp = base;
+    while (*bp && tn < BR_URL_MAX - 1) target[tn++] = *bp++;
+    if (tn < BR_URL_MAX - 1) target[tn++] = has_q ? '&' : '?';
+    for (int i = 0; enc[i] && tn < BR_URL_MAX - 2; i++) target[tn++] = enc[i];
+    target[tn] = '\0';
+    say_url("browser: form ", target);
+    fetch_url(target, 0);
+}
+
 static void handle_key(unsigned char c)
 {
     if (esc_state == 1) {
@@ -4018,6 +4149,10 @@ static void handle_key(unsigned char c)
         return;
     }
 
+    if (c == '\n' && page_mode && field_n > 0 && !field_active) {
+        submit_form();
+        return;
+    }
     if (field_n > 0 && c == 9) {
         if (!field_active) {
             field_active = 1;
@@ -4053,44 +4188,7 @@ static void handle_key(unsigned char c)
             return;
         }
         if (c == '\n') {
-            const char *base = form_action[0] ? form_action : current_url;
-            char enc[640];
-            int en = 0;
-            for (int i = 0; i < field_n && en < (int)sizeof enc - 12; i++) {
-                if (i) enc[en++] = '&';
-                for (int j = 0; field_name[i][j] && en < (int)sizeof enc - 8; j++) {
-                    unsigned char ch = (unsigned char)field_name[i][j];
-                    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') enc[en++] = (char)ch;
-                    else { static const char hx[] = "0123456789ABCDEF";
-                           enc[en++] = '%'; enc[en++] = hx[ch >> 4]; enc[en++] = hx[ch & 15]; }
-                }
-                enc[en++] = '=';
-                for (int j = 0; field_val[i][j] && en < (int)sizeof enc - 8; j++) {
-                    unsigned char ch = (unsigned char)field_val[i][j];
-                    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') enc[en++] = (char)ch;
-                    else if (ch == ' ') enc[en++] = '+';
-                    else { static const char hx[] = "0123456789ABCDEF";
-                           enc[en++] = '%'; enc[en++] = hx[ch >> 4]; enc[en++] = hx[ch & 15]; }
-                }
-            }
-            enc[en] = '\0';
-            if (form_post) {
-                fetch_post(base, enc, en);
-                return;
-            }
-            char target[BR_URL_MAX];
-            int tn = 0;
-            int has_q = 0;
-            for (const char *p = base; *p; p++) if (*p == '?') has_q = 1;
-            const char *bp = base;
-            while (*bp && tn < BR_URL_MAX - 1) target[tn++] = *bp++;
-            if (tn < BR_URL_MAX - 1) target[tn++] = has_q ? '&' : '?';
-            for (int i = 0; enc[i] && tn < BR_URL_MAX - 2; i++) target[tn++] = enc[i];
-            target[tn] = '\0';
-            say_url("browser: form ", target);
-            fetch_url(target, 0);
+            submit_form();
             return;
         }
         if (c == '0') {

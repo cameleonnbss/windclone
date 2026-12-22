@@ -206,6 +206,13 @@ static inline long wc_net_status(struct wc_net_status *out)
     return wc_call1(SYS_NET_STATUS, (long)out);
 }
 
+/* 1 when a valid session cookie applies to this URL, 0 otherwise. */
+static inline long wc_cookie_session(const char *url, char *name,
+                                     unsigned long len)
+{
+    return wc_call3(SYS_COOKIE_SESSION, (long)url, (long)name, (long)len);
+}
+
 static inline long wc_audio_tone(unsigned hz, unsigned ms)
 {
     return wc_call2(SYS_AUDIO_TONE, (long)hz, (long)ms);

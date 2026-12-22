@@ -1176,6 +1176,7 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
         }
         host[hp] = '\0';
     }
+    http_cookie_context(host, url, 1);
 
     if (ecp256_keygen(eph_priv, eph_pub) != 0) {
         fail("could not generate an ephemeral p-256 key");

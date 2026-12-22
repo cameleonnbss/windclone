@@ -20,11 +20,14 @@ void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                 const char *url, const char *dest,
                 const char *post, int postlen);
 
-/* Cookie jar shared by HTTP and HTTPS: name=value pairs learned from every
- * Set-Cookie header (same-name updates replace, up to eight cookies) and sent
- * back as one Cookie header on every later request. */
+/* Cookie jar shared by HTTP and HTTPS: structured cookies (name, value,
+ * domain, path, expiry, Secure, HttpOnly) learned from Set-Cookie headers,
+ * persisted per user in /Users/<user>/cookies.txt and filtered by host, path
+ * and scheme on every request. */
+void http_cookie_context(const char *host, const char *path, int secure);
 const char *http_cookie_header(void);
 void http_cookie_observe(const uint8_t *resp, int len);
+int http_cookie_session(const char *url, char *name, int cap);
 
 /* Redirect hand-off from http_store() to the network pump: the latest 3xx
  * Location header is kept here so net.c can resolve it and issue the next

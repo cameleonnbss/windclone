@@ -239,6 +239,9 @@
  * the read. Returns 0 when no window or nothing pending. Kept separate from
  * wc_pointer_info so older programs keep their smaller struct layout. */
 #define SYS_WM_WHEEL       45   /* () -> signed wheel delta                  */
+/* Session cookie check for a URL: returns 1 when a valid session cookie
+ * applies to it, 0 otherwise. Copies the cookie name into `name` when given. */
+#define SYS_COOKIE_SESSION 46   /* (url, name, namelen) -> 1/0/-err         */
 
 /* Structured result of the last kernel fetch: final URL status with HTTP code,
  * received body bytes, duration, certificate state and the failed stage.

@@ -27,6 +27,8 @@
 #include "wcabi.h"
 #include "tcp.h"
 #include "tmpfs.h"
+#include "state.h"
+#include "rtc.h"
 #include "log.h"
 #include "serial.h"
 #include "string.h"
@@ -115,72 +117,497 @@ static void copy_str(char *dst, int cap, const char *src, const char *dflt)
 static char post_body[2048];
 static int post_len;
 
-/* Cookie jar: real pages set several names in one response (session, theme,
- * consent, ...), and replace one value without dropping the others. Each pair
- * is name=value with same-name replacement, capped at eight cookies so the
- * Cookie request header still fits the kernel's 2.5 KiB request buffer. */
-#define COOKIE_MAX       8
-#define COOKIE_PAIR_MAX  100
-static char cookie_pairs[COOKIE_MAX][COOKIE_PAIR_MAX];
-static int  cookie_n;
-static char cookie_header[COOKIE_MAX * (COOKIE_PAIR_MAX + 2) + 1];
+/* Cookie jar: full RFC-style attributes (name, value, domain, path, expiry,
+ * Secure, HttpOnly) stored per domain and filtered on every request by host,
+ * path and scheme. It is persisted in /Users/<user>/cookies.txt, one file per
+ * user, through state_save() so the data disk keeps it across a reboot. */
+#define COOKIE_MAX        12
+#define COOKIE_NAME_MAX   32
+#define COOKIE_VAL_MAX    96
+#define COOKIE_DOMAIN_MAX 64
+#define COOKIE_PATH_MAX   48
+#define COOKIE_LINE_MAX   520
+#define COOKIE_FILE_MAX   6144
 
-static void cookie_rebuild(void)
+struct cookie {
+    char name[COOKIE_NAME_MAX];
+    char value[COOKIE_VAL_MAX];
+    char domain[COOKIE_DOMAIN_MAX];
+    char path[COOKIE_PATH_MAX];
+    uint64_t expires;            /* Unix seconds, 0 = session cookie */
+    int secure;
+    int httponly;
+    int host_only;
+};
+static struct cookie cookies[COOKIE_MAX];
+static int cookie_n;
+static char cookie_header[COOKIE_MAX * (COOKIE_NAME_MAX + COOKIE_VAL_MAX + 3) + 1];
+static char cookie_user[32];
+static int cookie_loaded;
+static char cookie_req_host[64];
+static char cookie_req_path[128] = "/";
+static int cookie_req_secure;
+
+static int ck_lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+static int ck_ci_eq(const char *a, const char *b)
 {
+    while (*a && *b) {
+        if (ck_lower((unsigned char)*a) != ck_lower((unsigned char)*b)) return 0;
+        a++; b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+static void ck_copy(char *dst, int cap, const char *src, int n)
+{
+    int i = 0;
+    while (i < n && i + 1 < cap && src[i]) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+static void ck_copy_lower(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    while (src[i] && i + 1 < cap) {
+        dst[i] = (char)ck_lower((unsigned char)src[i]);
+        i++;
+    }
+    dst[i] = '\0';
+}
+static void serial_ck_u64(uint64_t v)
+{
+    char rev[24]; int n = 0;
+    if (v == 0) rev[n++] = '0';
+    while (v > 0 && n < 23) { rev[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n > 0) {
+        char b[2]; b[0] = rev[--n]; b[1] = '\0';
+        serial_write(b);
+    }
+}
+
+static void cookie_file_path(char *out, int cap)
+{
+    const char *u = tmpfs_current_user();
     int n = 0;
+    const char *p = "/Users/";
+    while (*p && n + 1 < cap) out[n++] = *p++;
+    if (u && u[0]) {
+        int i = 0;
+        while (u[i] && n + 16 < cap) out[n++] = u[i++];
+        const char *s = "/cookies.txt";
+        while (*s && n + 1 < cap) out[n++] = *s++;
+    } else {
+        const char *s = "user/cookies.txt";
+        while (*s && n + 1 < cap) out[n++] = *s++;
+    }
+    out[n] = '\0';
+}
+
+static int cookie_expired(const struct cookie *c)
+{
+    if (c->expires == 0) return 0;
+    uint64_t now = rtc_unix_now();
+    return now > 0 && c->expires <= now;
+}
+
+static void cookie_save(void)
+{
+    char buf[COOKIE_FILE_MAX];
+    int n = 0;
+    const char *ver = "# WindClone cookies v1\n";
+    while (*ver && n < (int)sizeof buf - 1) buf[n++] = *ver++;
     for (int i = 0; i < cookie_n; i++) {
-        if (i > 0 && n + 2 < (int)sizeof cookie_header) {
+        struct cookie *c = &cookies[i];
+        if (cookie_expired(c)) continue;
+        const char *parts[8];
+        char num1[24];
+        parts[0] = c->name; parts[1] = c->value;
+        parts[2] = c->domain; parts[3] = c->path;
+        int p = 0; uint64_t v = c->expires;
+        char rev[24]; int rn = 0;
+        if (v == 0) rev[rn++] = '0';
+        while (v > 0 && rn < 23) { rev[rn++] = (char)('0' + v % 10); v /= 10; }
+        while (rn > 0 && p < 23) num1[p++] = rev[--rn];
+        num1[p] = '\0';
+        parts[4] = num1;
+        parts[5] = c->secure ? "1" : "0";
+        parts[6] = c->httponly ? "1" : "0";
+        parts[7] = c->host_only ? "1" : "0";
+        for (int k = 0; k < 8; k++) {
+            if (k > 0 && n < (int)sizeof buf - 1) buf[n++] = '\t';
+            const char *s = parts[k];
+            while (*s && n < (int)sizeof buf - 2) buf[n++] = *s++;
+        }
+        if (n < (int)sizeof buf - 1) buf[n++] = '\n';
+    }
+    char path[96];
+    cookie_file_path(path, (int)sizeof path);
+    state_save(path, buf, n);
+    serial_write("http: cookies saved ");
+    serial_write(path);
+    serial_write(" ");
+    serial_ck_u64((uint64_t)cookie_n);
+    serial_write("\n");
+}
+
+static void cookie_load(void)
+{
+    cookie_n = 0;
+    char path[96];
+    cookie_file_path(path, (int)sizeof path);
+    static char buf[COOKIE_FILE_MAX];
+    int got = state_load(path, buf, (int)sizeof buf);
+    if (got > 0) {
+        const char *p = buf;
+        while (*p) {
+            char line[COOKIE_LINE_MAX];
+            int li = 0;
+            while (*p && *p != '\n' && *p != '\r' && li < (int)sizeof line - 1)
+                line[li++] = *p++;
+            line[li] = '\0';
+            while (*p && *p != '\n') p++;
+            if (*p == '\n') p++;
+            if (line[0] == '#' || line[0] == '\0') continue;
+            char *f[8]; int nf = 0; int start = 0;
+            for (int i = 0; ; i++) {
+                if (line[i] == '\t' || line[i] == '\0') {
+                    if (nf < 8) f[nf++] = &line[start];
+                    if (line[i] == '\0') break;
+                    line[i] = '\0';
+                    start = i + 1;
+                }
+            }
+            if (nf < 8 || f[0][0] == '\0' || f[2][0] == '\0') continue;
+            if (cookie_n >= COOKIE_MAX) break;
+            struct cookie *c = &cookies[cookie_n];
+            ck_copy(c->name, sizeof c->name, f[0], (int)strlen(f[0]));
+            ck_copy(c->value, sizeof c->value, f[1], (int)strlen(f[1]));
+            ck_copy_lower(c->domain, sizeof c->domain, f[2]);
+            ck_copy(c->path, sizeof c->path, f[3], (int)strlen(f[3]));
+            if (c->path[0] != '/') c->path[0] = '\0';
+            uint64_t ex = 0;
+            for (int i = 0; f[4][i] >= '0' && f[4][i] <= '9'; i++) ex = ex * 10 + (uint64_t)(f[4][i] - '0');
+            c->expires = ex;
+            c->secure = f[5][0] == '1';
+            c->httponly = f[6][0] == '1';
+            c->host_only = f[7][0] == '1';
+            if (!cookie_expired(c)) cookie_n++;
+        }
+    }
+    cookie_loaded = 1;
+    if (got > 0) {
+        serial_write("http: cookies loaded ");
+        serial_write(path);
+        serial_write(" ");
+        serial_ck_u64((uint64_t)cookie_n);
+        serial_write("\n");
+    }
+}
+
+static void cookie_ensure_user(void)
+{
+    const char *u = tmpfs_current_user();
+    char cur[32]; int n = 0;
+    if (u) while (u[n] && n < 31) { cur[n] = u[n]; n++; }
+    cur[n] = '\0';
+    if (cookie_loaded && strcmp(cur, cookie_user) == 0) return;
+    int i = 0;
+    while (cur[i]) { cookie_user[i] = cur[i]; i++; }
+    cookie_user[i] = '\0';
+    cookie_load();
+}
+
+void http_cookie_context(const char *h, const char *path, int secure)
+{
+    cookie_ensure_user();
+    ck_copy_lower(cookie_req_host, (int)sizeof cookie_req_host, h ? h : "");
+    if (path == 0 || path[0] != '/') {
+        cookie_req_path[0] = '/';
+        cookie_req_path[1] = '\0';
+    } else {
+        int i = 0;
+        while (path[i] && i + 1 < (int)sizeof cookie_req_path) {
+            cookie_req_path[i] = path[i];
+            i++;
+        }
+        cookie_req_path[i] = '\0';
+    }
+    cookie_req_secure = secure ? 1 : 0;
+}
+
+static int cookie_domain_match(const struct cookie *c, const char *host)
+{
+    if (ck_ci_eq(c->domain, host)) return 1;
+    if (c->host_only) return 0;
+    int hl = (int)strlen(host), dl = (int)strlen(c->domain);
+    if (hl <= dl || host[hl - dl - 1] != '.') return 0;
+    for (int i = 0; i < dl; i++)
+        if (ck_lower((unsigned char)host[hl - dl + i]) != ck_lower((unsigned char)c->domain[i]))
+            return 0;
+    return 1;
+}
+
+static int cookie_path_match(const struct cookie *c, const char *path)
+{
+    int cl = (int)strlen(c->path);
+    if (cl == 0) return 1;
+    if (strncmp(path, c->path, (size_t)cl) != 0) return 0;
+    if (cl == 1 && c->path[0] == '/') return 1;
+    return path[cl] == '\0' || path[cl] == '/' || c->path[cl - 1] == '/';
+}
+
+const char *http_cookie_header(void)
+{
+    cookie_ensure_user();
+    int n = 0;
+    for (int i = 0; i < cookie_n && i < COOKIE_MAX; i++) {
+        struct cookie *c = &cookies[i];
+        if (cookie_expired(c)) continue;
+        if (!cookie_domain_match(c, cookie_req_host)) continue;
+        if (!cookie_path_match(c, cookie_req_path)) continue;
+        if (c->secure && !cookie_req_secure) {
+            serial_write("http: cookie secure refuse en clair ");
+            serial_write(c->name);
+            serial_write(" domain=");
+            serial_write(c->domain);
+            serial_write("\n");
+            continue;
+        }
+        if (n > 0 && n + 2 < (int)sizeof cookie_header) {
             cookie_header[n++] = ';';
             cookie_header[n++] = ' ';
         }
-        for (int j = 0; cookie_pairs[i][j] && n + 1 < (int)sizeof cookie_header; j++)
-            cookie_header[n++] = cookie_pairs[i][j];
+        const char *s = c->name;
+        while (*s && n + 1 < (int)sizeof cookie_header) cookie_header[n++] = *s++;
+        if (n + 1 < (int)sizeof cookie_header) cookie_header[n++] = '=';
+        s = c->value;
+        while (*s && n + 1 < (int)sizeof cookie_header) cookie_header[n++] = *s++;
     }
     cookie_header[n] = '\0';
+    return cookie_header;
 }
 
-static void cookie_store(char *pair)
+static int cookie_parse_int(const char **pp)
 {
-    int v = 0;
-    while (pair[v]) v++;
-    while (v > 0 && (pair[v - 1] == ' ' || pair[v - 1] == '\t'))
-        pair[--v] = '\0';
-    if (v == 0)
+    const char *p = *pp;
+    while (*p == ' ' || *p == '\t') p++;
+    int v = 0, any = 0;
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; any = 1; }
+    if (!any) return -1;
+    *pp = p;
+    return v;
+}
+
+/* Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm). */
+static int64_t cookie_days_from_civil(int y, int m, int d)
+{
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int yoe = y - (int)(era * 400);
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (int64_t)doe - 719468;
+}
+
+static uint64_t cookie_parse_date(const char *s)
+{
+    static const char *mons[] = {"jan","feb","mar","apr","may","jun",
+                                 "jul","aug","sep","oct","nov","dec"};
+    const char *p = s;
+    while (*p && *p != ',') p++;
+    if (*p == ',') p++;
+    int day = cookie_parse_int(&p);
+    if (day < 1) return 0;
+    while (*p == ' ' || *p == '\t') p++;
+    int mon = 0;
+    for (int i = 0; i < 12; i++) {
+        if (ck_lower((unsigned char)p[0]) == mons[i][0] &&
+            ck_lower((unsigned char)p[1]) == mons[i][1] &&
+            ck_lower((unsigned char)p[2]) == mons[i][2]) { mon = i + 1; break; }
+    }
+    if (mon == 0) return 0;
+    while (*p && *p != ' ' && *p != '\t') p++;
+    int year = cookie_parse_int(&p);
+    if (year < 100) year += (year < 70) ? 2000 : 1900;
+    if (year < 1970) return 0;
+    while (*p == ' ' || *p == '\t') p++;
+    int hh = cookie_parse_int(&p);
+    if (*p == ':') p++; else return 0;
+    int mm = cookie_parse_int(&p);
+    if (*p == ':') p++; else return 0;
+    int ss = cookie_parse_int(&p);
+    if (hh < 0 || mm < 0 || ss < 0) return 0;
+    int64_t days = cookie_days_from_civil(year, mon, day);
+    return (uint64_t)(days * 86400 + hh * 3600 + mm * 60 + ss);
+}
+
+static void cookie_default_path(const char *req, char *out, int cap)
+{
+    int last = -1;
+    for (int i = 0; req[i]; i++) if (req[i] == '/') last = i;
+    if (last <= 0) {
+        ck_copy(out, cap, "/", 1);
         return;
-    int name_len = 0;
-    while (name_len < v && pair[name_len] != '=') name_len++;
+    }
+    int n = last;
+    if (n >= cap) n = cap - 1;
+    for (int i = 0; i < n; i++) out[i] = req[i];
+    out[n] = '\0';
+}
+
+static void cookie_delete(struct cookie *c)
+{
+    int idx = (int)(c - cookies);
+    if (idx < 0 || idx >= cookie_n) return;
+    for (int i = idx; i + 1 < cookie_n; i++) cookies[i] = cookies[i + 1];
+    cookie_n--;
+}
+
+static void cookie_store_line(const char *line_in)
+{
+    char line[COOKIE_LINE_MAX];
+    ck_copy(line, (int)sizeof line, line_in, (int)strlen(line_in));
+    char *semi = line;
+    while (*semi && *semi != ';') semi++;
+    char *attrs = *semi ? semi + 1 : semi;
+    if (*semi) *semi = '\0';
+    char *p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    char *eq = p;
+    while (*eq && *eq != '=') eq++;
+    if (*eq != '=') return;
+    *eq = '\0';
+    char *name = p;
+    char *val = eq + 1;
+    while (*name == ' ' || *name == '\t') name++;
+    int nl = (int)strlen(name);
+    while (nl > 0 && (name[nl - 1] == ' ' || name[nl - 1] == '\t')) name[--nl] = '\0';
+    if (nl == 0) return;
+
+    struct cookie c;
+    memset(&c, 0, sizeof c);
+    ck_copy(c.name, (int)sizeof c.name, name, nl);
+    ck_copy(c.value, (int)sizeof c.value, val, (int)strlen(val));
+    ck_copy_lower(c.domain, (int)sizeof c.domain, cookie_req_host);
+    cookie_default_path(cookie_req_path, c.path, (int)sizeof c.path);
+    c.host_only = 1;
+    int max_age_given = 0, max_age = 0;
+    uint64_t expires_attr = 0;
+
+    char *a = attrs;
+    while (*a) {
+        char *end = a;
+        while (*end && *end != ';') end++;
+        char *next = *end ? end + 1 : end;
+        if (*end) *end = '\0';
+        while (*a == ' ' || *a == '\t') a++;
+        int al = (int)strlen(a);
+        while (al > 0 && (a[al - 1] == ' ' || a[al - 1] == '\t')) a[--al] = '\0';
+        if (al > 0) {
+            char *av = a;
+            while (*av && *av != '=') av++;
+            if (*av == '=') { *av = '\0'; av++; }
+            else av = 0;
+            if (ck_ci_eq(a, "domain") && av) {
+                while (*av == ' ' || *av == '\t') av++;
+                while (*av == '.') av++;
+                if (*av) {
+                    char dom[COOKIE_DOMAIN_MAX];
+                    ck_copy_lower(dom, (int)sizeof dom, av);
+                    int dl = (int)strlen(dom), hl = (int)strlen(cookie_req_host);
+                    int ok = ck_ci_eq(dom, cookie_req_host);
+                    if (!ok && hl > dl && cookie_req_host[hl - dl - 1] == '.' &&
+                        ck_ci_eq(cookie_req_host + hl - dl, dom)) ok = 1;
+                    if (ok && dl > 0 && dom[0] != '.') {
+                        ck_copy(c.domain, (int)sizeof c.domain, dom, dl);
+                        c.host_only = 0;
+                    } else {
+                        serial_write("http: cookie refused domain=");
+                        serial_write(dom);
+                        serial_write("\n");
+                        return;
+                    }
+                }
+            } else if (ck_ci_eq(a, "path") && av && av[0] == '/') {
+                ck_copy(c.path, (int)sizeof c.path, av, (int)strlen(av));
+            } else if (ck_ci_eq(a, "expires") && av) {
+                uint64_t e = cookie_parse_date(av);
+                if (e > 0) expires_attr = e;
+            } else if (ck_ci_eq(a, "max-age") && av) {
+                int sign = 1;
+                while (*av == ' ' || *av == '\t') av++;
+                if (*av == '-') { sign = -1; av++; }
+                else if (*av == '+') av++;
+                int v = 0, any = 0;
+                while (*av >= '0' && *av <= '9') { v = v * 10 + (*av - '0'); av++; any = 1; }
+                if (any) { max_age_given = 1; max_age = sign * v; }
+            } else if (ck_ci_eq(a, "secure")) {
+                c.secure = 1;
+            } else if (ck_ci_eq(a, "httponly")) {
+                c.httponly = 1;
+            }
+        }
+        a = next;
+    }
+
+    uint64_t now = rtc_unix_now();
+    if (max_age_given) {
+        if (max_age <= 0) c.expires = 1;
+        else c.expires = now + (uint64_t)max_age;
+    } else if (expires_attr > 0) {
+        c.expires = expires_attr;
+    }
+
     int slot = -1;
     for (int i = 0; i < cookie_n; i++) {
-        int k = 0;
-        while (k < name_len && cookie_pairs[i][k] == pair[k]) k++;
-        if (k == name_len &&
-            (cookie_pairs[i][k] == '\0' || cookie_pairs[i][k] == '=')) {
-            slot = i;
-            break;
+        if (ck_ci_eq(cookies[i].name, c.name) &&
+            ck_ci_eq(cookies[i].domain, c.domain) &&
+            strcmp(cookies[i].path, c.path) == 0) { slot = i; break; }
+    }
+    int expired_now = (c.expires != 0 && now > 0 && c.expires <= now);
+    if (expired_now) {
+        if (slot >= 0) cookie_delete(&cookies[slot]);
+        serial_write("http: cookie expire ");
+        serial_write(c.name);
+        serial_write("\n");
+        cookie_save();
+        return;
+    }
+    if (slot < 0) {
+        if (cookie_n < COOKIE_MAX) slot = cookie_n++;
+        else {
+            for (int i = 1; i < COOKIE_MAX; i++) cookies[i - 1] = cookies[i];
+            slot = COOKIE_MAX - 1;
         }
     }
-    if (slot < 0 && cookie_n < COOKIE_MAX)
-        slot = cookie_n++;
-    if (slot >= 0) {
-        int j = 0;
-        while (pair[j] && j < COOKIE_PAIR_MAX - 1) {
-            cookie_pairs[slot][j] = pair[j];
-            j++;
-        }
-        cookie_pairs[slot][j] = '\0';
-    }
-    cookie_rebuild();
+    cookies[slot] = c;
     serial_write("http: cookie set ");
-    serial_write(pair);
+    serial_write(c.name);
+    serial_write("=");
+    serial_write(c.value);
     serial_write("\n");
-    klog("http: cookie set %s", pair);
+    serial_write("http: cookie stored name=");
+    serial_write(c.name);
+    serial_write(" domain=");
+    serial_write(c.domain);
+    serial_write(" path=");
+    serial_write(c.path);
+    serial_write(" expires=");
+    serial_ck_u64(c.expires);
+    serial_write(" secure=");
+    serial_ck_u64((uint64_t)c.secure);
+    serial_write(" httponly=");
+    serial_ck_u64((uint64_t)c.httponly);
+    serial_write(" hostonly=");
+    serial_ck_u64((uint64_t)c.host_only);
+    serial_write("\n");
+    cookie_save();
+    klog("http: cookie set %s=%s domain=%s secure=%d httponly=%d",
+         c.name, c.value, c.domain, c.secure, c.httponly);
 }
-
-const char *http_cookie_header(void) { return cookie_header; }
 
 void http_cookie_observe(const uint8_t *r, int n)
 {
     static const char key[] = "set-cookie:";
+    cookie_ensure_user();
     int body = http_body_start(r, n);
     int limit = body > 0 && body <= n ? body : n;
     for (int i = 0; i + 11 < limit; i++) {
@@ -195,15 +622,67 @@ void http_cookie_observe(const uint8_t *r, int n)
         if (k != 11) continue;
         int j = i + 11;
         while (j < limit && (r[j] == ' ' || r[j] == '\t')) j++;
-        char pair[COOKIE_PAIR_MAX];
+        char line[COOKIE_LINE_MAX];
         int v = 0;
-        while (j < limit && r[j] != ';' && r[j] != '\r' && r[j] != '\n'
-               && r[j] != ' ' && v < (int)sizeof pair - 1)
-            pair[v++] = (char)r[j++];
-        pair[v] = '\0';
-        cookie_store(pair);
+        while (j < limit && r[j] != '\r' && r[j] != '\n' && v < (int)sizeof line - 1)
+            line[v++] = (char)r[j++];
+        line[v] = '\0';
+        cookie_store_line(line);
         i = j;
     }
+}
+
+/* Returns 1 when a non-expired session cookie applies to `url`, and copies its
+ * name into `name`. The browser uses this to show the connected state. */
+int http_cookie_session(const char *url, char *name, int cap)
+{
+    cookie_ensure_user();
+    if (url == 0) return 0;
+    const char *p = url;
+    int secure = 0;
+    if (strncmp(p, "https://", 8) == 0) { secure = 1; p += 8; }
+    else if (strncmp(p, "http://", 7) == 0) { p += 7; }
+    char h[64]; int hn = 0;
+    while (*p && *p != '/' && *p != ':' && *p != '?' && *p != '#' && hn < (int)sizeof h - 1)
+        h[hn++] = *p++;
+    h[hn] = '\0';
+    while (*p && *p != '/' && *p != '?' && *p != '#') p++;
+    char path[128];
+    if (*p == '/') {
+        int pn = 0;
+        while (p[pn] && p[pn] != '?' && p[pn] != '#' && pn < (int)sizeof path - 1)
+            path[pn] = p[pn], pn++;
+        path[pn] = '\0';
+    } else {
+        path[0] = '/'; path[1] = '\0';
+    }
+    char host[64];
+    ck_copy_lower(host, (int)sizeof host, h);
+    for (int i = 0; i < cookie_n; i++) {
+        struct cookie *c = &cookies[i];
+        if (cookie_expired(c)) continue;
+        if (c->secure && !secure) continue;
+        if (!cookie_domain_match(c, host)) continue;
+        if (!cookie_path_match(c, path)) continue;
+        int is_sess = 0;
+        int nlen = (int)strlen(c->name);
+        for (int q = 0; q + 7 <= nlen; q++) {
+            if (ck_lower((unsigned char)c->name[q]) == 's' &&
+                ck_lower((unsigned char)c->name[q + 1]) == 'e' &&
+                ck_lower((unsigned char)c->name[q + 2]) == 's' &&
+                ck_lower((unsigned char)c->name[q + 3]) == 's' &&
+                ck_lower((unsigned char)c->name[q + 4]) == 'i' &&
+                ck_lower((unsigned char)c->name[q + 5]) == 'o' &&
+                ck_lower((unsigned char)c->name[q + 6]) == 'n') { is_sess = 1; break; }
+        }
+        if (!is_sess && (ck_ci_eq(c->name, "sid") || ck_ci_eq(c->name, "auth") ||
+                         ck_ci_eq(c->name, "token") || ck_ci_eq(c->name, "connecte")))
+            is_sess = 1;
+        if (!is_sess) continue;
+        if (name && cap > 0) ck_copy(name, cap, c->name, (int)strlen(c->name));
+        return 1;
+    }
+    return 0;
 }
 
 /* The last redirect Location seen by http_store(), for net.c to follow. */
@@ -305,6 +784,7 @@ void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
         }
         host[pos] = '\0';
     }
+    http_cookie_context(host, url, 0);
 
     resp_len = 0;
     settled = 0;

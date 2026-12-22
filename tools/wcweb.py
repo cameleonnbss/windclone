@@ -17,7 +17,68 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def do_GET(self):
-        path = urllib.parse.urlparse(self.path).path
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if path == "/recherche":
+            if not parsed.query:
+                body = ('<html><head><title>Formulaire GET</title></head><body>'
+                        '<h1>Recherche</h1>'
+                        '<form method="get" action="/recherche">'
+                        '<input type="hidden" name="src" value="menu">'
+                        '<input type="text" name="q" placeholder="terme">'
+                        '<input type="submit" value="Chercher">'
+                        '</form></body></html>')
+                self._send(200, body)
+                return
+            q = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+            ok = ((q.get("q") or [""])[0] == "florian"
+                  and (q.get("src") or [""])[0] == "menu")
+            title = "Recherche OK" if ok else "Recherche KO"
+            body = ('<html><head><title>%s</title></head><body><h1>%s</h1>'
+                    '<p>Requete: %s</p></body></html>'
+                    % (title, title, html.escape(parsed.query)))
+            self._send(200, body)
+            return
+        if path == "/login":
+            body = ('<html><head><title>Connexion</title></head><body>'
+                    '<h1>Connexion</h1>'
+                    '<form method="post" action="/login">'
+                    '<input type="hidden" name="form" value="login">'
+                    '<p>Nom: <input type="text" name="username" placeholder="florian"></p>'
+                    '<p>Mot de passe: <input type="password" name="password" placeholder="mot de passe"></p>'
+                    '<p><input type="submit" value="Se connecter"></p>'
+                    '</form></body></html>')
+            self._send(200, body)
+            return
+        if path == "/bienvenue":
+            ck = self.headers.get("Cookie", "")
+            if "wc_session=session-florian" not in ck:
+                body = ('<html><head><title>Acces refuse</title></head><body>'
+                        '<h1>Acces refuse</h1><p>Page protegee: aucun cookie de session.</p>'
+                        '<p><a href="/login">Se connecter</a></p></body></html>')
+                self._send(401, body)
+                return
+            secure_seen = "oui" if "wc_secure=1" in ck else "non"
+            scope_seen = "oui" if "wc_scope=ok" in ck else "non"
+            body = ('<html><head><title>Bienvenue Florian</title></head><body>'
+                    '<h1>Bienvenue florian</h1>'
+                    '<p>Utilisateur connecte: florian</p>'
+                    '<p>Cookie recu: %s</p>'
+                    '<p>Secure transmis: %s</p><p>Portee recue: %s</p>'
+                    '</body></html>'
+                    % (html.escape(ck), secure_seen, scope_seen))
+            self._send(200, body)
+            return
+        if path == "/scope-check":
+            ck = self.headers.get("Cookie", "")
+            ok = ("wc_session=session-florian" in ck and "wc_scope=" not in ck
+                  and "wc_secure=" not in ck)
+            title = "Portee OK" if ok else "Portee KO"
+            body = ('<html><head><title>%s</title></head><body><h1>%s</h1>'
+                    '<p>Cookie recu: %s</p></body></html>'
+                    % (title, title, html.escape(ck or "(vide)")))
+            self._send(200, body)
+            return
         if path == "/setcookie":
             body = ('<html><head><title>Cookie defini</title></head><body>'
                     '<h1>Cookie defini</h1><p>Set-Cookie: wc_session=abc123; Path=/</p>'
@@ -96,6 +157,29 @@ class Handler(SimpleHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         n = int(self.headers.get("Content-Length", "0") or "0")
         raw = self.rfile.read(n).decode("utf-8", "replace")
+        if path == "/login":
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True)
+            user = (q.get("username") or [""])[0]
+            pwd = (q.get("password") or [""])[0]
+            form = (q.get("form") or [""])[0]
+            if user == "florian" and pwd == "motdepasse" and form == "login":
+                self.send_response(302)
+                self.send_header("Location", "/bienvenue")
+                self.send_header("Set-Cookie",
+                    "wc_session=session-florian; Domain=10.0.2.2; Path=/; "
+                    "Expires=Tue, 31 Dec 2030 23:59:59 GMT; HttpOnly")
+                self.send_header("Set-Cookie",
+                    "wc_secure=1; Domain=10.0.2.2; Path=/; Secure; HttpOnly")
+                self.send_header("Set-Cookie",
+                    "wc_scope=ok; Domain=10.0.2.2; Path=/bienvenue; HttpOnly")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = ('<html><head><title>Connexion refusee</title></head><body>'
+                    '<h1>Connexion refusee</h1><p>Identifiants invalides.</p>'
+                    '<p><a href="/login">Reessayer</a></p></body></html>')
+            self._send(200, body)
+            return
         if path in ("/post", "/echo", "/search"):
             self._send(200, self._form_body(raw))
             return

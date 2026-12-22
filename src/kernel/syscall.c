@@ -41,6 +41,7 @@
 #include "i18n.h"
 #include "string.h"
 #include "net.h"
+#include "http.h"
 #include "rtc.h"
 #include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
 #include "log.h"      /* unknown syscalls land in the error journal */
@@ -342,6 +343,31 @@ static int64_t sys_fetch_post(uint64_t upath, uint64_t secure,
     return queued ? 0 : WC_EAGAIN;
 }
 
+static int64_t sys_cookie_session(uint64_t uurl, uint64_t uname, uint64_t ulen)
+{
+    char url[256];
+    int64_t n = copy_user_path(uurl, url, sizeof url);
+    if (n < 0)
+        return n;
+    if (ulen == 0)
+        return 0;
+    if (ulen > 64)
+        ulen = 64;
+    char name[64];
+    name[0] = '\0';
+    int r = http_cookie_session(url, name, (int)sizeof name);
+    if (r <= 0)
+        return 0;
+    uint64_t l = 0;
+    while (name[l] && l + 1 < ulen) { l++; }
+    if (name[l] != '\0') return WC_ERANGE;
+    if (!user_ptr_ok(uname, l + 1, 1))
+        return WC_EFAULT;
+    if (!copy_to_user_buf(uname, name, l + 1))
+        return WC_EFAULT;
+    return 1;
+}
+
 static int64_t sys_fetch(uint64_t upath, uint64_t secure)
 {
     char path[USER_PATH_MAX];
@@ -623,6 +649,10 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_WM_WHEEL:
         f->rax = (uint64_t)(long)desktop_wheel_take((int)proc_current_pid());
+        break;
+
+    case SYS_COOKIE_SESSION:
+        f->rax = (uint64_t)sys_cookie_session(f->rdi, f->rsi, f->rdx);
         break;
 
     case SYS_FETCH:
