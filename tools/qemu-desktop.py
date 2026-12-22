@@ -3397,6 +3397,59 @@ def scenario_actions(sc, mon, W, H):
         want = (SNAP_TR, W // 2, work // 2, W // 2, 0)
         if s != want:
             raise SystemExit("top-right snap %r, want %r" % (s, want))
+    elif sc == "snaprestore":
+        # Aero Snap end to end: left half, right half, top maximize, then restore.
+        sx, sy = 116, 88
+        work = H - TASKBAR_H
+        mon.click(sx + 40, sy + TITLE_H + 40)  # raise the status window
+        # Left snap.
+        gx, gy = sx + 40, sy + TITLE_H // 2
+        mon.move_to(gx, gy)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mark = len(read_log())
+        mon.move_rel(6 - gx, H // 2 - gy)
+        wait_serial_after(mark, r"wm: snap preview 1\n")
+        mon.cmd("mouse_button 0")
+        time.sleep(0.5)
+        s = last_snap()
+        want = (1, W // 2, work, 0, 0)
+        if s != want:
+            raise SystemExit("left snap %r, want %r" % (s, want))
+        # Right snap.
+        gx, gy = 40, TITLE_H // 2
+        mon.move_to(gx, gy)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mark = len(read_log())
+        mon.move_rel((W - 6) - gx, H // 2 - gy)
+        wait_serial_after(mark, r"wm: snap preview 2\n")
+        mon.cmd("mouse_button 0")
+        time.sleep(0.5)
+        s = last_snap()
+        want = (2, W // 2, work, W // 2, 0)
+        if s != want:
+            raise SystemExit("right snap %r, want %r" % (s, want))
+        # Top edge: maximize.
+        gx, gy = W * 3 // 4, TITLE_H // 2
+        mon.move_to(gx, gy)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mark = len(read_log())
+        mon.move_rel(W // 2 - gx, 6 - gy)
+        wait_serial_after(mark, r"wm: snap preview 7\n")
+        mon.cmd("mouse_button 0")
+        time.sleep(0.5)
+        wait_serial_after(0, r"wm: snapped 9 ")
+        # Restore by dragging the title down into open space.
+        gx, gy = W // 2, TITLE_H // 2
+        mon.move_to(gx, gy)
+        mark = len(read_log())
+        mon.cmd("mouse_button 1")
+        wait_serial_after(mark, r"wm: window restored\n")
+        mon.move_rel(0, H // 2 - gy)
+        mon.cmd("mouse_button 0")
+        time.sleep(0.5)
     elif sc == "filewrite":
         # v0.1.18: the writable half of the file layer, driven from a real
         # keyboard. One process writes a note and dies; a *second* process,
@@ -8337,6 +8390,7 @@ MARKERS = {
     # the half/quarter geometry is asserted in the scenario against the rect the
     # kernel logged; this marker is what a snap turns on
     "snap":      ["wm: snapped"],
+    "snaprestore": ["wm: snapped", "wm: window restored"],
     # the byte counts, the pid boundary and the note's own text between the
     # reader's two lines are all asserted in the scenario; these markers are the
     # three steps that claim rests on - a write that landed, a read that came

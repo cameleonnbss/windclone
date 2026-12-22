@@ -240,6 +240,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, WIN_RECORDER,
                                 WIN_CONTROL, WIN_REGEDIT, 18, 19, 20, 21, 22, 23 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
+static int drag_restore = 0;
 static char drag_file[128];
 static int drag_file_active = 0;
 static int drag_armed, drag_arm_x, drag_arm_y;
@@ -6264,6 +6265,7 @@ static void handle_press(int mx, int my, int W, int H)
 {
     rubber_armed = 0;
     rubber_active = 0;
+    drag_restore = 0;
     if (snap_layout_open) {
         int x = snap_layout_x, y = snap_layout_y;
         int cw = 88, ch = 60, gap = 8;
@@ -6993,16 +6995,46 @@ static void handle_press(int mx, int my, int W, int H)
         dbl_tick = click_tick;
         dbl_x = mx;
         dbl_y = my;
-        if (w->max)
-            return;                     /* a maximised window does not drag */
-        /* Remember where to restore if this drag ends in a snap — but keep the
-         * existing rect when the window is already snapped, so grabbing a tiled
-         * title detaches it and a later snap still restores to the original
-         * floating spot, not to the tiled size. */
-        if (!w->snap) {
-            w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+        if (w->max) {
+            /* Dragging a maximised title restores it first, the way Windows
+             * does, so the gesture can continue as a normal drag. */
+            int rw = w->rw, rh = w->rh;
+            if (rw < MIN_W) rw = MIN_W;
+            if (rh < MIN_H) rh = MIN_H;
+            w->max = 0;
+            w->snap = SNAP_NONE;
+            w->w = rw;
+            w->h = rh;
+            w->x = mx - rw / 2;
+            w->y = my - (TITLE_H / 2);
+            clamp_to_desktop(w, W, H);
+            grab_dx = mx - w->x;
+            grab_dy = my - w->y;
+            drag_restore = 0;
+            serial_write("wm: window restored\n");
+            serial_write("wm: title rect ");
+            serial_write_dec((uint64_t)w->x);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->y);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->w);
+            serial_write(",");
+            serial_write_dec((uint64_t)w->h);
+            serial_write("\n");
+        } else {
+            /* Remember whether this drag started from a snapped tile, so the
+             * release can restore the original rect when it lands in open
+             * space. A floating window keeps its size. */
+            drag_restore = (w->snap != SNAP_NONE);
+            /* Remember where to restore if this drag ends in a snap — but keep
+             * the existing rect when the window is already snapped, so grabbing
+             * a tiled title detaches it and a later snap still restores to where
+             * the window really came from. */
+            if (!w->snap) {
+                w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+            }
+            w->snap = SNAP_NONE;
         }
-        w->snap = SNAP_NONE;
         /* Arm the drag but do not start it yet: a title-bar click that never
          * moves must not drag (and must not move the window), so the second
          * press of a double-click still lands on the title bar. The drag starts
@@ -7011,8 +7043,10 @@ static void handle_press(int mx, int my, int W, int H)
         drag_arm_x = mx;
         drag_arm_y = my;
         drag_win = id;
-        grab_dx = mx - w->x;
-        grab_dy = my - w->y;
+        if (!w->max) {
+            grab_dx = mx - w->x;
+            grab_dy = my - w->y;
+        }
         return;
     }
 
@@ -8745,8 +8779,29 @@ void desktop_frame(void)
             serial_write_dec((uint64_t)wins[resize_win].h);
             serial_write("\n");
         }
-        if (dragging && !resizing)
+        if (dragging && !resizing) {
+            int zone = zone_at(mx, my, W, H);
             snap_now = try_snap(drag_win, mx, my, W, H);
+            if (zone == 0 && drag_restore) {
+                struct window *dw = &wins[drag_win];
+                dw->x = dw->rx; dw->y = dw->ry; dw->w = dw->rw; dw->h = dw->rh;
+                clamp_to_desktop(dw, W, H);
+                dw->snap = SNAP_NONE;
+                dw->max = 0;
+                serial_write("wm: window restored\n");
+                serial_write("wm: title rect ");
+                serial_write_dec((uint64_t)dw->x);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->y);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->w);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->h);
+                serial_write("\n");
+                snap_now = 1;
+            }
+            drag_restore = 0;
+        }
         /* Drag-and-drop: if a file was being dragged, open it in the target app */
         if (drag_file_active) {
             drag_file_active = 0;
