@@ -2855,6 +2855,19 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"wm: switcher '")
         alt_down(False)
         wait_serial_after(mark, r"wm: switched to '")
+    elif sc == "ctxmenu":
+        mon.right_click(W // 2, 24)
+        wait_serial(r"wm: context menu desktop")
+        mon.click(W // 2 + 40, 24 + 4 + 2 * 22 + 11)   # Nouveau dossier
+        wait_serial(r"wm: desktop new folder")
+        mon.type_text("DossierTest")
+        mon.key("ret")
+        time.sleep(0.5)
+        # Send it to the trash through the file's own context menu.
+        mon.right_click(108 + 40, 28 + 40)
+        wait_serial(r"wm: context menu desktop")
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 4 * 22 + 11)  # Supprimer
+        wait_serial(r"wm: desktop file deleted DossierTest")
     elif sc == "win":
         # v0.1.69: the Windows key, from the keyboard only. The serial lines are
         # the proof (opened with the real row count, then closed); the two
@@ -8446,6 +8459,8 @@ MARKERS = {
     # the half/quarter geometry is asserted in the scenario against the rect the
     # kernel logged; this marker is what a snap turns on
     "snap":      ["wm: snapped"],
+    "ctxmenu":   ["wm: context menu desktop", "wm: desktop new folder",
+                  "wm: desktop file deleted"],
     "alttab":    ["wm: switcher", "wm: switched to", "wm: switcher cancelled"],
     "snaprestore": ["wm: snapped", "wm: window restored"],
     # the byte counts, the pid boundary and the note's own text between the

@@ -3371,10 +3371,10 @@ static void draw_calendar(int W, int H)
 #define CTX_ROW    22
 #define CTX_PAD    4
 
-enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR };
+enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE };
 
 static int ctx_open, prev_ctx_open;
-static int ctx_kind, ctx_win, ctx_icon;
+static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
 static int ctx_x, ctx_y;
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
@@ -3390,6 +3390,8 @@ static void ctx_close(void)
 static int ctx_rows(void)
 {
     if (ctx_kind == CTX_ICON)
+        return 6;
+    if (ctx_kind == CTX_DESKTOP_FILE)
         return 6;
     if (ctx_kind == CTX_DESKTOP)
         return 10;
@@ -3412,6 +3414,16 @@ static const char *ctx_label(int row)
         case 2: return "Renommer";
         case 3: return "Copier";
         case 4: return (icons[ctx_icon].win == WIN_TRASH) ? "Vider la Corbeille" : "Supprimer";
+        default: return tr("proprietes");
+        }
+    }
+    if (ctx_kind == CTX_DESKTOP_FILE) {
+        switch (row) {
+        case 0: return "Ouvrir";
+        case 1: return "Renommer";
+        case 2: return "Copier";
+        case 3: return "Couper";
+        case 4: return "Supprimer";
         default: return tr("proprietes");
         }
     }
@@ -3822,6 +3834,68 @@ static void ctx_act(int row, int W, int H)
         return;
     }
 
+    if (kind == CTX_DESKTOP_FILE) {
+        int idx = ctx_desktop_file;
+        char path[128]; int pi = 0;
+        const char *root = "/Bureau/";
+        for (int q = 0; root[q]; q++) path[pi++] = root[q];
+        for (int q = 0; desktop_files[idx].name[q] && pi < 120; q++) path[pi++] = desktop_files[idx].name[q];
+        path[pi] = '\0';
+        if (row == 0) {
+            /* Ouvrir */
+            wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+            explorer_open_at(path);
+            serial_write("wm: desktop file opened ");
+            serial_write(desktop_files[idx].name);
+            serial_write("\n");
+        } else if (row == 1) {
+            /* Renommer */
+            desktop_file_renaming = 1;
+            desktop_file_rename_idx = idx;
+            int k = 0;
+            while (desktop_files[idx].name[k] && k < 63) { desktop_file_rename_buf[k] = desktop_files[idx].name[k]; k++; }
+            desktop_file_rename_buf[k] = '\0';
+            desktop_file_rename_len = k;
+            sel_desktop_file = idx;
+            painted_once = 0;
+            serial_write("wm: desktop file rename ");
+            serial_write(desktop_files[idx].name);
+            serial_write("\n");
+        } else if (row == 2) {
+            /* Copier */
+            desk_clip_n = 1;
+            desk_clip_idx[0] = idx;
+            int q = 0; while (desktop_files[idx].name[q] && q < 63) { desk_clip_names[0][q] = desktop_files[idx].name[q]; q++; }
+            desk_clip_names[0][q] = '\0';
+            desk_clip_cut = 0;
+            desk_clip_valid = 1;
+            serial_write("desk: copy\n");
+            painted_once = 0;
+        } else if (row == 3) {
+            /* Couper */
+            desk_clip_n = 1;
+            desk_clip_idx[0] = idx;
+            int q = 0; while (desktop_files[idx].name[q] && q < 63) { desk_clip_names[0][q] = desktop_files[idx].name[q]; q++; }
+            desk_clip_names[0][q] = '\0';
+            desk_clip_cut = 1;
+            desk_clip_valid = 1;
+            painted_once = 0;
+        } else if (row == 4) {
+            /* Supprimer */
+            serial_write("wm: desktop file deleted ");
+            serial_write(desktop_files[idx].name);
+            serial_write("\n");
+            vfs_remove(path);
+            desktop_scan_bureau();
+            painted_once = 0;
+        } else {
+            serial_write("wm: proprietes ");
+            serial_write(desktop_files[idx].name);
+            serial_write("\n");
+        }
+        return;
+    }
+
     struct window *w = &wins[id];
     if (row == 0) {
         /* Deplacer: arm a drag so the window follows the cursor. */
@@ -4059,7 +4133,19 @@ static void handle_right_press(int mx, int my, int W, int H)
             break;
         }
     }
-    if (icon_idx >= 0) {
+    int df_idx = -1;
+    for (int i = 0; i < desktop_file_count; i++) {
+        if (mx >= desktop_files[i].x && mx < desktop_files[i].x + 80 &&
+            my >= desktop_files[i].y && my < desktop_files[i].y + 80) {
+            df_idx = i;
+            break;
+        }
+    }
+    if (df_idx >= 0) {
+        ctx_kind = CTX_DESKTOP_FILE;
+        ctx_desktop_file = df_idx;
+        ctx_win = -1;
+    } else if (icon_idx >= 0) {
         ctx_kind = CTX_ICON;
         ctx_icon = icon_idx;
         ctx_win = icons[icon_idx].win;
