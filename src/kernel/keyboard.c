@@ -460,6 +460,15 @@ static void keyboard_decode(uint8_t sc)
                 return;
             }
         }
+        /* Delete in Explorer moves the selected file to the Recycle Bin. The
+         * physical Delete key is E0 53, so claim it here before it becomes the
+         * CSI 3~ sequence used by text fields and programs. */
+        if ((sc & 0x7F) == 0x53 && !ctrl_down && !alt_down && !shift_down &&
+            !win_down && !(sc & 0x80) && desktop_explorer_focused() &&
+            !desktop_typing()) {
+            sys_push(WC_SYS_DELETE);
+            return;
+        }
         /* Ctrl+Alt+Del is the one extended chord the desktop owns: the
          * Delete key is E0 53, so it never reaches the normal (non-extended)
          * handler where the other chords are claimed. Claim it here before it
@@ -700,7 +709,8 @@ static void keyboard_decode(uint8_t sc)
         return;
     }
     /* Escape: close dialog / cancel. */
-    if (base == 0x01 && !ctrl_down && !alt_down && !shift_down && !win_down) {
+    if (base == 0x01 && !ctrl_down && !shift_down && !win_down) {
+        /* Alt held: Escape cancels the Alt+Tab switcher. */
         sys_push(WC_SYS_ESCAPE);
         return;
     }

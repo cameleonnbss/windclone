@@ -4596,8 +4596,10 @@ void explorer_rename_selected(void) { ex_rename(); }
 void explorer_delete_selected(void) { ex_delete(); }
 void explorer_new_folder(void) { ex_new_folder(); }
 void explorer_select_all(void) {
-    for (int i = 0; i < ex_count; i++) ex_selected[i] = 1;
-    if (ex_count > 0) ex_sel = 0;
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = (i < ex_count) ? 1 : 0;
+    if (ex_count > 0) { ex_sel = 0; ex_sel_anchor = 0; }
+    else { ex_sel = -1; ex_sel_anchor = -1; }
+    klog("wm: explorer select all");
 }
 void explorer_go_parent(void) {
     char p[96]; ex_copy(p, (int)sizeof p, ex_path);
