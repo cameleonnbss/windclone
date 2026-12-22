@@ -54,6 +54,7 @@ static int setting_sound = 1; /* 1 enabled, 0 muted */
 static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
 static int setting_lang = 1;   /* 0 français, 1 anglais */
+static int setting_time24 = 1; /* 1 = 24 h, 0 = 12 h (AM/PM) */
 static int setting_ss_min = 5; /* screensaver timeout minutes */
 static int setting_res = 0; /* 0=800x600,1=1024x768,2=1280x720,3=1280x1024 */
 static int setting_net_enabled = 1; /* carte réseau active */
@@ -91,6 +92,8 @@ static const struct {
     { "accounts",          WC_ICON_USER },
     { "applications",     WC_ICON_STORE },
     { "about",            WC_ICON_INFO },
+    { "display",          WC_ICON_PC },
+    { "time_language",    WC_ICON_CLOCK },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
@@ -299,6 +302,20 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
         gfx_round_rect(cx - 11, cy - 11, 22, 22, 11, col);
     }
 
+    /* Desktop icon size: 32, 44 or 56 px (index 0, 1, 2). */
+    gfx_text_ui_bold(x + 220, ay, "Taille des icones", C_INK_S);
+    static const char *const isz_px[3] = { "32", "44", "56" };
+    for (int i = 0; i < 3; i++) {
+        int bx = x + 220 + i * 78;
+        int by = ay + 30;
+        uint32_t bg = (i == desktop_icon_size) ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = (i == desktop_icon_size) ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 70, 28, 4, bg);
+        if (i != desktop_icon_size) gfx_round_rect(bx, by, 70, 28, 4, C_BORDER_S);
+        gfx_text_ui(bx + (70 - gfx_text_ui_width(isz_px[i])) / 2, by + 7,
+                    isz_px[i], fg);
+    }
+
     int ey = ay + 80;
     gfx_text_ui_bold(x, ey, "Effets", C_INK_S);
     gfx_text_ui(x, ey + 24, tr("animations_des_fenetres_et_des_menus"), C_MUTED_S);
@@ -416,17 +433,116 @@ static void page_network(int x, int y, int w, int h)
     gfx_text_ui(x, y + 238, tr("les_parametres_reseau_ne_sont_pas_modifiables_ici"), C_MUTED_S);
 }
 
+static void page_display(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    heading(x, y, tr("display"), "Resolution et densite appliquees au bureau");
+
+    char rbuf[24]; int rp = 0;
+    int rw = gfx_width();
+    char tmp[8]; int ti = 0;
+    if (rw == 0) tmp[ti++] = '0';
+    else { while (rw > 0) { tmp[ti++] = (char)('0' + rw % 10); rw /= 10; } }
+    while (ti > 0) rbuf[rp++] = tmp[--ti];
+    rbuf[rp++] = ' '; rbuf[rp++] = 'x'; rbuf[rp++] = ' ';
+    rw = gfx_height(); ti = 0;
+    if (rw == 0) tmp[ti++] = '0';
+    else { while (rw > 0) { tmp[ti++] = (char)('0' + rw % 10); rw /= 10; } }
+    while (ti > 0) rbuf[rp++] = tmp[--ti];
+    rbuf[rp] = '\0';
+
+    card(x, y + 64, w, 110);
+    row(x + 22, y + 88, w - 44, "Resolution fournie par le systeme", rbuf);
+    row(x + 22, y + 118, w - 44, "Densite active",
+        setting_size ? "Grande" : "Normale");
+
+    gfx_text_ui_bold(x, y + 204, "Densite de l'interface", C_INK_S);
+    gfx_text_ui(x, y + 228,
+                "Le changement s'applique tout de suite au bureau", C_MUTED_S);
+    static const char *const dlabels[2] = { "Normale", "Grande" };
+    for (int i = 0; i < 2; i++) {
+        int bx = x + i * 150, by = y + 256;
+        uint32_t bg = (i == setting_size) ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = (i == setting_size) ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 136, 32, 4, bg);
+        if (i != setting_size) gfx_round_rect(bx, by, 136, 32, 4, C_BORDER_S);
+        gfx_text_ui(bx + (136 - gfx_text_ui_width(dlabels[i])) / 2, by + 9,
+                    dlabels[i], fg);
+    }
+    gfx_text_ui(x, y + 304,
+                setting_size ? "Densite active : Grande" : "Densite active : Normale",
+                C_MUTED_S);
+}
+
+static void page_time_language(int x, int y, int w, int h, int mx, int my)
+{
+    (void)w; (void)h; (void)mx; (void)my;
+    heading(x, y, tr("time_language"), "Format de l'heure et langue d'affichage");
+
+    gfx_text_ui_bold(x, y + 64, "Format de l'heure", C_INK_S);
+    static const char *const tlabels[2] = { "24 h", "12 h" };
+    for (int i = 0; i < 2; i++) {
+        int bx = x + i * 124, by = y + 92;
+        int sel = (i == 0) ? setting_time24 : !setting_time24;
+        uint32_t bg = sel ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = sel ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 110, 30, 4, bg);
+        if (!sel) gfx_round_rect(bx, by, 110, 30, 4, C_BORDER_S);
+        gfx_text_ui(bx + (110 - gfx_text_ui_width(tlabels[i])) / 2, by + 8,
+                    tlabels[i], fg);
+    }
+    int hh = 0, mm = 0, ss = 0;
+    rtc_now(&hh, &mm, &ss);
+    char pv[24]; int pn = 0;
+    if (hh >= 0 && mm >= 0) {
+        int dh = hh, pm = 0;
+        if (!setting_time24) {
+            pm = hh >= 12;
+            dh = hh % 12;
+            if (dh == 0) dh = 12;
+        }
+        const char *pre = "Apercu : ";
+        for (int i = 0; pre[i]; i++) pv[pn++] = pre[i];
+        pv[pn++] = (char)('0' + dh / 10); pv[pn++] = (char)('0' + dh % 10);
+        pv[pn++] = ':';
+        pv[pn++] = (char)('0' + mm / 10); pv[pn++] = (char)('0' + mm % 10);
+        if (!setting_time24) {
+            pv[pn++] = ' '; pv[pn++] = pm ? 'P' : 'A'; pv[pn++] = 'M';
+        }
+    } else {
+        const char *pre = "Apercu : --:--";
+        for (int i = 0; pre[i]; i++) pv[pn++] = pre[i];
+    }
+    pv[pn] = '\0';
+    gfx_text_ui(x, y + 136, pv, C_MUTED_S);
+
+    gfx_text_ui_bold(x, y + 176, tr("language"), C_INK_S);
+    static const char *const llabels[2] = { "Français", "English" };
+    for (int i = 0; i < 2; i++) {
+        int bx = x + i * 132, by = y + 204;
+        uint32_t bg = (i == setting_lang) ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = (i == setting_lang) ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 120, 30, 4, bg);
+        if (i != setting_lang) gfx_round_rect(bx, by, 120, 30, 4, C_BORDER_S);
+        gfx_text_ui(bx + (120 - gfx_text_ui_width(llabels[i])) / 2, by + 8,
+                    llabels[i], fg);
+    }
+    gfx_text_ui(x, y + 252, "La langue s'applique tout de suite a l'interface.",
+                C_MUTED_S);
+}
+
 static void page_about(int x, int y, int w, int h)
 {
     (void)h;
     heading(x, y, "A propos", "Informations sur WindClone");
-    card(x, y + 64, w, 200);
+    card(x, y + 64, w, 240);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 84);
     gfx_text_ui_bold(x + 86, y + 88, "WindClone", C_INK_S);
     gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
-    row(x + 22, y + 148, w - 44, "Nom de l'appareil", "WindClone");
-    row(x + 22, y + 172, w - 44, "Version", WC_VERSION);
-    row(x + 22, y + 196, w - 44, "Compte", "user");
+    row(x + 22, y + 148, w - 44, "Nom de l'utilisateur", setting_name);
+    row(x + 22, y + 172, w - 44, "Nom du systeme", "WindClone");
+    row(x + 22, y + 196, w - 44, "Version", WC_VERSION);
+    row(x + 22, y + 220, w - 44, "Architecture", "x86_64");
     uint64_t total = pmm_total_frames();
     uint64_t freem = pmm_free_frames();
     uint64_t totmb = (total * 4096) / (1024 * 1024);
@@ -441,10 +557,10 @@ static void page_about(int x, int y, int w, int h)
     if (!v) t[ti++] = '0'; else { char r[16]; int ri = 0; while (v) { r[ri++] = (char)('0' + v % 10); v /= 10; } while (ri) t[ti++] = r[--ri]; }
     for (int i = 0; i < ti; i++) mbuf[mn++] = t[i];
     mbuf[mn++] = ' '; mbuf[mn++] = 'M'; mbuf[mn++] = 'o'; mbuf[mn] = '\0';
-    row(x + 22, y + 220, w - 44, "Memoire", mbuf);
+    row(x + 22, y + 244, w - 44, "Memoire", mbuf);
 
-    gfx_round_rect(x, y + 280, 180, 30, 4, C_ACCENT_S);
-    gfx_text_ui(x + (180 - gfx_text_ui_width("Rechercher des mises a jour")) / 2, y + 288,
+    gfx_round_rect(x, y + 300, 180, 30, 4, C_ACCENT_S);
+    gfx_text_ui(x + (180 - gfx_text_ui_width("Rechercher des mises a jour")) / 2, y + 308,
                 "Rechercher des mises a jour", C_WHITE_S);
 }
 
@@ -618,6 +734,8 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_res);
     settings_append(buf, &p, "\nlang=");
     settings_append_int(buf, &p, setting_lang);
+    settings_append(buf, &p, "\nheure=");
+    settings_append_int(buf, &p, setting_time24 ? 24 : 12);
     settings_append(buf, &p, "\ndecalage=");
     settings_append_int(buf, &p, rtc_get_offset());
     settings_append(buf, &p, "\nupd_h=");
@@ -670,6 +788,9 @@ void settings_load(void)
     setting_theme = 0;
     setting_size = 0;
     setting_volume = 54;
+    setting_sound = 1;
+    setting_lang = 1;
+    setting_time24 = 1;
     setting_offset = 0;
     setting_net_enabled = 1;
     setting_net_dhcp = 1;
@@ -683,6 +804,7 @@ void settings_load(void)
     setting_name[i] = '\0';
 
     char buf[1024];
+    buf[0] = '\0';
     int have = 0;
     if (!fat16_present())
         serial_write("settings: warning: no FAT disk, using RAM store\n");
@@ -741,6 +863,15 @@ void settings_load(void)
         net_set_enabled(setting_net_enabled);
         net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
         settings_ensure_profile(setting_name);
+        serial_write("settings: values iconsize=");
+        serial_write_dec((uint64_t)desktop_icon_size);
+        serial_write(" timeformat=");
+        serial_write_dec((uint64_t)(setting_time24 ? 24 : 12));
+        serial_write(" accent=");
+        serial_write_dec((uint64_t)setting_accent);
+        serial_write(" lang=");
+        serial_write_dec((uint64_t)setting_lang);
+        serial_write("\n");
         return;
     }
 
@@ -806,6 +937,10 @@ void settings_load(void)
                 q += 5; setting_lang = 0;
                 while (*q >= '0' && *q <= '9') { setting_lang = setting_lang * 10 + (*q - '0'); q++; }
                 if (setting_lang > 1) setting_lang = 1;
+            } else if (strncmp(q, "heure=", 6) == 0) {
+                q += 6; int tv = 0;
+                while (*q >= '0' && *q <= '9') { tv = tv * 10 + (*q - '0'); q++; }
+                setting_time24 = (tv == 12) ? 0 : 1;
             } else if (strncmp(q, "decalage=", 9) == 0) {
                 int neg = 0;
                 q += 9;
@@ -863,6 +998,15 @@ void settings_load(void)
         serial_write_dec((uint64_t)setting_upd_m);
         serial_write(setting_upd_found ? " (update found)\n" : " (up to date)\n");
     }
+    serial_write("settings: values iconsize=");
+    serial_write_dec((uint64_t)desktop_icon_size);
+    serial_write(" timeformat=");
+    serial_write_dec((uint64_t)(setting_time24 ? 24 : 12));
+    serial_write(" accent=");
+    serial_write_dec((uint64_t)setting_accent);
+    serial_write(" lang=");
+    serial_write_dec((uint64_t)setting_lang);
+    serial_write("\n");
     serial_write("settings: loaded\n");
 }
 
@@ -932,7 +1076,9 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 2) page_network(cx, y + 24, cw, h);
     else if (page == 3) page_accounts(cx, y + 24, cw, h);
     else if (page == 4) page_apps(cx, y + 24, cw, h);
-    else page_about(cx, y + 24, cw, h);
+    else if (page == 5) page_about(cx, y + 24, cw, h);
+    else if (page == 6) page_display(cx, y + 24, cw, h, mx, my);
+    else page_time_language(cx, y + 24, cw, h, mx, my);
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
@@ -1006,7 +1152,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     }
 
     if (page == 5) {
-        int bx = cx, by = y + 280;
+        int bx = cx, by = y + 300;
         if (mx >= bx && mx < bx + 180 && my >= by && my < by + 30) {
             settings_check_updates();
             return 1;
@@ -1038,6 +1184,22 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 setting_accent = i;
                 desktop_accent_set(i);
                 settings_save();
+                serial_write("settings: accent ");
+                serial_write_dec((uint64_t)i);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        /* Desktop icon size buttons (32 / 44 / 56 px). */
+        for (int i = 0; i < 3; i++) {
+            int ibx = cx + 220 + i * 78;
+            int iby = ay + 30;
+            if (mx >= ibx && mx < ibx + 70 && my >= iby && my < iby + 28) {
+                desktop_icon_size = i;
+                settings_save();
+                serial_write("settings: icon size ");
+                serial_write_dec((uint64_t)i);
+                serial_write("\n");
                 return 1;
             }
         }
@@ -1065,6 +1227,50 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             serial_write("settings: size ");
             serial_write(setting_size ? "large\n" : "normal\n");
             return 1;
+        }
+    }
+
+    if (page == 6) {
+        int by = y + 24 + 256;
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + i * 150;
+            if (mx >= bx && mx < bx + 136 && my >= by && my < by + 32) {
+                setting_size = i;
+                desktop_set_ui_scale(i);
+                settings_save();
+                serial_write("settings: display density ");
+                serial_write(i ? "large\n" : "normal\n");
+                serial_write("settings: size ");
+                serial_write(i ? "large\n" : "normal\n");
+                return 1;
+            }
+        }
+    }
+
+    if (page == 7) {
+        int fy = y + 24 + 92;
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + i * 124;
+            if (mx >= bx && mx < bx + 110 && my >= fy && my < fy + 30) {
+                setting_time24 = (i == 0) ? 1 : 0;
+                settings_save();
+                serial_write("settings: time format ");
+                serial_write(setting_time24 ? "24\n" : "12\n");
+                return 1;
+            }
+        }
+        int ly = y + 24 + 204;
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + i * 132;
+            if (mx >= bx && mx < bx + 120 && my >= ly && my < ly + 30) {
+                setting_lang = i;
+                i18n_set_lang(i);
+                settings_save();
+                serial_write("settings: lang set\n");
+                serial_write("settings: lang ");
+                serial_write(i ? "en\n" : "fr\n");
+                return 1;
+            }
         }
     }
 
@@ -1240,6 +1446,13 @@ int settings_net_apply(int dhcp, const char *ip, const char *mask,
     return 0;
 }
 int settings_lang(void) { return setting_lang; }
+int settings_time_24(void) { return setting_time24; }
+void settings_set_time_24(int on) {
+    setting_time24 = on ? 1 : 0;
+    settings_save();
+    serial_write("settings: time format ");
+    serial_write(setting_time24 ? "24\n" : "12\n");
+}
 int settings_anim(void) { return setting_anim; }
 int settings_upd_hour(void) { return setting_upd_h; }
 int settings_upd_minute(void) { return setting_upd_m; }

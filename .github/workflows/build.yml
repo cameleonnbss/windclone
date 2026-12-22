@@ -361,6 +361,34 @@ jobs:
           print('DRAGDROP OK')
           PY
 
+      - name: Settings app and persistence (settings)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/qemu-desktop.py windclone.iso settings > /tmp/shot-settings.log 2>&1
+          echo "=== settings log ==="; cat /tmp/shot-settings.log
+          python3 - <<'PY'
+          try:
+              one = open('/tmp/wc-settings-boot1.log','rb').read().decode('latin-1','replace')
+              two = open('/tmp/wc-settings-boot2.log','rb').read().decode('latin-1','replace')
+          except FileNotFoundError:
+              one = two = open('/tmp/shot-settings.log','rb').read().decode('latin-1','replace')
+          need1 = ["wm: context menu desktop", "wm: desktop display settings",
+                   "settings: icon size 2", "settings: accent 2",
+                   "settings: page time_language", "settings: time format 12"]
+          for n in need1:
+              if n not in one:
+                  raise SystemExit('FAIL: boot1 missing %s' % n)
+          need2 = ["settings: loaded",
+                   "settings: values iconsize=2 timeformat=12 accent=2",
+                   "wm: accent 3"]
+          for n in need2:
+              if n not in two:
+                  raise SystemExit('FAIL: boot2 missing %s' % n)
+          print('SETTINGS OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -368,6 +396,9 @@ jobs:
           path: |
             /tmp/shot-fileops.log
             /tmp/shot-dragdrop.log
+            /tmp/shot-settings.log
+            /tmp/wc-settings-boot1.log
+            /tmp/wc-settings-boot2.log
             /tmp/wc-wm.log
           if-no-files-found: ignore
 

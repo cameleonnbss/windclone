@@ -52,6 +52,8 @@ const char *settings_net_dns(void);
 int  settings_net_apply(int dhcp, const char *ip, const char *mask,
                         const char *gw, const char *dns);
 int  settings_lang(void);
+int  settings_time_24(void);
+void settings_set_time_24(int on);
 int  settings_anim(void);
 int  settings_upd_hour(void);
 int  settings_upd_minute(void);

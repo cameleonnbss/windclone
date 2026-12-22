@@ -70,6 +70,9 @@ static int  menu_count, menu_hidden;
 static const char *start_settings[] = {
     "reseau", "affichage", "son", "personalisation", "comptes", "applications",
 };
+static const char *start_settings_page[] = {
+    "2", "6", "0", "1", "3", "4",
+};
 #define START_SETTINGS_N ((int)(sizeof start_settings / sizeof start_settings[0]))
 
 /* Recent files (seeded). */
@@ -881,7 +884,7 @@ int startmenu_key(int ch)
                 if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
             }
             if (hit && query_len > 0) {
-                choose(SM_ACT_SETTINGS, "1");
+                choose(SM_ACT_SETTINGS, start_settings_page[i]);
                 serial_write("start: settings ");
                 serial_write(start_settings[i]);
                 serial_write("\n");

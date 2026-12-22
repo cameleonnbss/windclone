@@ -8826,6 +8826,9 @@ MARKERS = {
                   "wm: login layout azerty", "wm: login session layout=azerty password=1",
                   "wm: login locked", "wm: login refused",
                   "wm: login session layout=azerty password=1"],
+    "settings": ["wm: desktop display settings", "settings: icon size 2",
+                 "settings: accent 2", "settings: time format 12",
+                 "settings: values iconsize=2 timeformat=12 accent=2"],
     "dragdrop": ["wm: desktop icon moved x=704 y=88",
                  "wm: explorer drop /Bureau/dragdrop.txt -> /Bureau/cible/dragdrop.txt",
                  "explorer: drop move dragdrop.txt",
@@ -9462,9 +9465,149 @@ def verify_audio_wav(path):
                          % sorted(set(sample))[:8])
 
 
+def _settings_wait(log, pattern, timeout=90.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            txt = open(log, errors="replace").read()
+        except OSError:
+            txt = ""
+        if re.search(pattern, txt):
+            return txt
+        time.sleep(0.25)
+    raise SystemExit("settings scenario: serial never said %s (%s)" % (pattern, log))
+
+
+def _settings_quit(proc, mon):
+    try:
+        if mon.qmp is not None:
+            mon.qmp.cmd("quit")
+    except Exception:
+        pass
+    try:
+        mon.close()
+        if mon.qmp is not None:
+            mon.qmp.close()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def _settings_boot(iso, disk, log, mon_path, qmp_path):
+    for f in (log, mon_path, qmp_path):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+    proc = subprocess.Popen(
+        ["qemu-system-x86_64", "-cdrom", iso, "-m", "512",
+         "-display", "none", "-no-reboot",
+         "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+         "-drive", "file=%s,format=raw" % disk,
+         "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+         "-serial", "file:%s" % log,
+         "-monitor", "unix:%s,server,nowait" % mon_path,
+         "-qmp", "unix:%s,server,nowait" % qmp_path],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    txt = _settings_wait(log, r"gfx: desktop composited (\d+)x(\d+)", 120)
+    m = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
+    W, H = int(m.group(1)), int(m.group(2))
+    mon = Monitor(mon_path)
+    mon.qmp = Qmp(qmp_path)
+    txt = open(log, errors="replace").read()
+    if "wm: oobe activated" in txt and "wm: oobe complete" not in txt:
+        mon.key("ret")
+        _settings_wait(log, r"wm: oobe complete", 60)
+    # After OOBE the flow either shows a sign-in screen or opens the desktop
+    # directly; accept both, exactly like main().
+    login_ready = False
+    deadline = time.time() + 6.0
+    while time.time() < deadline:
+        try:
+            txt = open(log, errors="replace").read()
+        except OSError:
+            txt = ""
+        if "wm: login ready" in txt:
+            login_ready = True
+            break
+        time.sleep(0.25)
+    if login_ready:
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        mon.click(lx + 455, ly + 175)
+        time.sleep(0.4)
+        mon.key("ret")
+        _settings_wait(log, r"wm: login session", 60)
+    time.sleep(0.5)
+    return proc, mon, W, H
+
+
+def run_settings_scenario(iso, shot=None):
+    disk = "/tmp/wc-settings-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-settings-boot1.log",
+                        "/tmp/wc-settings-boot1-mon",
+                        "/tmp/wc-settings-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        # Desktop context menu -> Personnaliser opens the Personalisation page.
+        mon.right_click(W // 2, 24)
+        _settings_wait(log1, r"wm: context menu desktop", 30)
+        mon.click(W // 2 + 40, 24 + 4 + 4 * 22 + 11)
+        _settings_wait(log1, r"wm: desktop display settings", 30)
+        # Icon size 56 px (index 2), then purple accent (index 2).
+        mon.click(758, 381)
+        _settings_wait(log1, r"settings: icon size 2", 30)
+        mon.click(445, 373)
+        _settings_wait(log1, r"settings: accent 2", 30)
+        # Heure et langue -> 12 h.
+        mon.click(205, 490)
+        _settings_wait(log1, r"settings: page time_language", 30)
+        mon.click(526, 219)
+        _settings_wait(log1, r"settings: time format 12", 30)
+        time.sleep(0.5)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-settings-boot2.log",
+                        "/tmp/wc-settings-boot2-mon",
+                        "/tmp/wc-settings-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        txt2 = open(log2, errors="replace").read()
+        need = ["settings: loaded",
+                "settings: values iconsize=2 timeformat=12 accent=2",
+                "wm: accent 3"]
+        for n in need:
+            if n not in txt2:
+                raise SystemExit("settings reboot: missing %s" % n)
+        if shot:
+            time.sleep(0.5)
+            mon2.shot(shot)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: settings -> icon size 2, timeformat 12, accent 2 persisted across reboot")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
+
+    if sc == "settings":
+        run_settings_scenario(iso, shot)
+        return
 
     for f in (LOG, MON, QMP):
         if os.path.exists(f):

@@ -3043,15 +3043,25 @@ static void draw_taskbar(int W, int H)
     int hh, mm, ss0;
     rtc_now(&hh, &mm, &ss0);
     draw_analog_clock(W - 86, y + 24, 12, hh, mm, ss0);
-    char clk[6];
+    char clk[12];
+    int cn = 0;
     if (hh >= 0 && mm >= 0) {
-        clk[0] = (char)('0' + hh / 10); clk[1] = (char)('0' + hh % 10);
-        clk[2] = ':';
-        clk[3] = (char)('0' + mm / 10); clk[4] = (char)('0' + mm % 10);
+        int dh = hh, pm = 0;
+        if (!settings_time_24()) {
+            pm = hh >= 12;
+            dh = hh % 12;
+            if (dh == 0) dh = 12;
+        }
+        clk[cn++] = (char)('0' + dh / 10); clk[cn++] = (char)('0' + dh % 10);
+        clk[cn++] = ':';
+        clk[cn++] = (char)('0' + mm / 10); clk[cn++] = (char)('0' + mm % 10);
+        if (!settings_time_24()) {
+            clk[cn++] = ' '; clk[cn++] = pm ? 'P' : 'A'; clk[cn++] = 'M';
+        }
     } else {
-        clk[0] = clk[1] = clk[3] = clk[4] = '-'; clk[2] = ':';
+        clk[cn++] = '-'; clk[cn++] = '-'; clk[cn++] = ':'; clk[cn++] = '-'; clk[cn++] = '-';
     }
-    clk[5] = '\0';
+    clk[cn] = '\0';
     int clock_x = W - 12 - gfx_text_ui_width(clk);
     gfx_text_ui(clock_x, y + 4, clk, C_INK);
 
@@ -3776,11 +3786,22 @@ static void draw_calendar(int W, int H)
      * minute change rather than left frozen at the minute it opened. */
     int hh, mm, ss;
     rtc_now(&hh, &mm, &ss);
-    char tm[10];
+    char tm[16];
+    int tn = 0;
     if (hh >= 0 && mm >= 0 && ss >= 0) {
-        tm[0] = (char)('0' + hh / 10); tm[1] = (char)('0' + hh % 10); tm[2] = ':';
-        tm[3] = (char)('0' + mm / 10); tm[4] = (char)('0' + mm % 10); tm[5] = ':';
-        tm[6] = (char)('0' + ss / 10); tm[7] = (char)('0' + ss % 10); tm[8] = '\0';
+        int dh = hh, pm = 0;
+        if (!settings_time_24()) {
+            pm = hh >= 12;
+            dh = hh % 12;
+            if (dh == 0) dh = 12;
+        }
+        tm[tn++] = (char)('0' + dh / 10); tm[tn++] = (char)('0' + dh % 10); tm[tn++] = ':';
+        tm[tn++] = (char)('0' + mm / 10); tm[tn++] = (char)('0' + mm % 10); tm[tn++] = ':';
+        tm[tn++] = (char)('0' + ss / 10); tm[tn++] = (char)('0' + ss % 10);
+        if (!settings_time_24()) {
+            tm[tn++] = ' '; tm[tn++] = pm ? 'P' : 'A'; tm[tn++] = 'M';
+        }
+        tm[tn] = '\0';
         cal_minute = hh * 60 + mm;
     } else {
         for (int i = 0; i < 8; i++) tm[i] = '-';
