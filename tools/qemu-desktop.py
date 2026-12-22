@@ -1568,10 +1568,12 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer opened")
 
         # DOCS is the live tab, and the first row comes from the VFS; opening
-        # it proves the list is files and not five drawn labels.
-        mon.click(140, 196)
+        # it proves the list is files and not five drawn labels. Geometry:
+        # window (100,64), client y=96, EX_CMD_H=68, nav rows start at y=204
+        # (Documents is row 3, centre y=308); details row 0 centre is y=247.
+        mon.click(140, 308)
         wait_serial(r"wm: explorer tab DOCS")
-        mon.double_click(400, 215)
+        mon.double_click(400, 247)
         wait_serial(r"wm: explorer notewin docs/")
         mon.type_text("windclone")
         mon.key("ctrl-s")
@@ -2928,8 +2930,12 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: start menu opened")
         mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))  # power button
         wait_serial(r"wm: power menu opened")
+        mon.click(W - 117, H - TASKBAR_H - 33)      # Éteindre
+        wait_serial(r"wm: power shutdown confirm")
         try:
-            mon.click(W - 117, H - TASKBAR_H - 33)      # Éteindre
+            # Oui in the confirmation dialog: centred 360x130 box, Oui at
+            # dx+40..140, dy+70..102.
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)
         except BrokenPipeError:
             pass                                        # S5 already removed power
         wait_serial(r"power: shutdown requested")
@@ -2939,8 +2945,10 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: start menu opened")
         mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
         wait_serial(r"wm: power menu opened")
+        mon.click(W - 117, H - TASKBAR_H - 67)      # Redémarrer
+        wait_serial(r"wm: power reboot confirm")
         try:
-            mon.click(W - 117, H - TASKBAR_H - 67)      # Redémarrer
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)  # Oui
         except BrokenPipeError:
             pass                                        # the reset already landed
         wait_serial(r"power: reboot requested")
@@ -3810,7 +3818,9 @@ def scenario_actions(sc, mon, W, H):
 
         mark = len(read_log())
         mon.key("meta_l")
-        want = len(user_programs())
+        # The Makefile USER_BINS list plus the two kernel windows the scan adds
+        # as real apps (Panneau de configuration and Editeur de registre).
+        want = len(user_programs()) + 2
         _, m = wait_serial_after(
             mark, r"wm: start menu opened, (\d+) programs")
         opened_n = int(m.group(1))
@@ -3822,7 +3832,7 @@ def scenario_actions(sc, mon, W, H):
         rows_n, hidden_n = int(mr.group(1)), int(mr.group(2))
         if rows_n + hidden_n != want:
             raise SystemExit("menu accounts for %d programs (%d rows + %d hidden), "
-                             "but the Makefile lists %d"
+                             "but the Makefile lists %d plus 2 kernel apps"
                              % (rows_n + hidden_n, rows_n, hidden_n, want))
         if opened_n != rows_n:
             raise SystemExit("menu opened with %d programs but listed %d rows"
@@ -5386,7 +5396,7 @@ def scenario_actions(sc, mon, W, H):
         # The archive holds the specimen and the editor only reads /tmp, so the
         # crossing has to happen first, and it happens in a process the shell
         # launched from a line typed at the prompt.
-        mon.type_text("copy /src/hello.c /tmp/work.c\n")
+        mon.type_text("run copy /src/hello.c /tmp/work.c\n")
         m = wait_serial(r"wm: program window opened 'copy' pid (\d+)")
         cpid = int(m.group(1))
         m = wait_serial(r"copy: read (\d+) bytes from /src/hello\.c pid (\d+)")
@@ -5513,7 +5523,7 @@ def scenario_actions(sc, mon, W, H):
         # read the saved file out of the store again and digest it. Same bytes,
         # same number, and a count that a copy of the *original* would not give.
         mark = len(read_log())
-        mon.type_text("copy /tmp/work.c /tmp/work2.c\n")
+        mon.type_text("run copy /tmp/work.c /tmp/work2.c\n")
         mark, m = wait_serial_after(mark,
                                     r"copy: read (\d+) bytes from /tmp/work\.c "
                                     r"pid (\d+)")
@@ -5566,7 +5576,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
 
         mark = len(read_log())
-        mon.type_text("copy /src/big.c /tmp/big.c\n")
+        mon.type_text("run copy /src/big.c /tmp/big.c\n")
         mark, m = wait_serial_after(mark,
                                     r"copy: read (\d+) bytes from /src/big\.c "
                                     r"pid (\d+)")
@@ -5643,7 +5653,7 @@ def scenario_actions(sc, mon, W, H):
         # ever opened it, which is the only proof that the refusal was a refusal
         # and not a save that forgot to say it happened.
         mark = len(read_log())
-        mon.type_text("copy /tmp/big.c /tmp/big2.c\n")
+        mon.type_text("run copy /tmp/big.c /tmp/big2.c\n")
         mark, m = wait_serial_after(mark,
                                     r"copy: read (\d+) bytes from /tmp/big\.c "
                                     r"pid (\d+)")
@@ -6602,7 +6612,7 @@ def scenario_actions(sc, mon, W, H):
         mon.type_fast("type D:/WRITE.TXT\n")
         wait_serial_after(start, r"ahci write ok", timeout=15)
         start = len(read_log())
-        mon.type_fast("copy D:/FROM16.TXT D:/COPY.TXT\n")
+        mon.type_fast("run copy D:/FROM16.TXT D:/COPY.TXT\n")
         wait_serial_after(start, r"shell: copy exited with 0", timeout=15)
         # /bin/echo is shadowed by the FAT-aware shell echo builtin when a FAT
         # volume is mounted, so the host-visible business is re-listed here:
@@ -6882,7 +6892,7 @@ def scenario_actions(sc, mon, W, H):
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
-        mon.type_text("copy /src/hello.c /tmp/dst1\n")
+        mon.type_text("run copy /src/hello.c /tmp/dst1\n")
         wait_serial(r"copy: wrote \d+ bytes to /tmp/dst1")
         wait_serial(r"shell: copy exited with 0")
 
@@ -6948,11 +6958,11 @@ def scenario_actions(sc, mon, W, H):
         # would have to synthesise — a path a real user types is not the thing
         # under test here, the store's behaviour is.
         base = len(read_log())
-        mon.type_text("copy /src/hello.c /tmp/mv1\n")
+        mon.type_text("run copy /src/hello.c /tmp/mv1\n")
         base, _ = wait_serial_after(base, r"copy: wrote \d+ bytes to /tmp/mv1")
         base, _ = wait_serial_after(base, r"shell: copy exited with 0")
         base = len(read_log())
-        mon.type_text("copy /src/hello.c /tmp/mv2\n")
+        mon.type_text("run copy /src/hello.c /tmp/mv2\n")
         base, _ = wait_serial_after(base, r"copy: wrote \d+ bytes to /tmp/mv2")
         base, _ = wait_serial_after(base, r"shell: copy exited with 0")
 
@@ -7031,7 +7041,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
 
         base = len(read_log())
-        mon.type_text("copy /src/hello.c /tmp/fca\n")
+        mon.type_text("run copy /src/hello.c /tmp/fca\n")
         base, m = wait_serial_after(base,
                                     r"copy: digest 0x([0-9a-f]{8}) pid")
         if m.group(1) != want:
@@ -8751,7 +8761,7 @@ def scenario_actions(sc, mon, W, H):
             """Copy a shipped specimen into /tmp and check the byte count."""
             raw = spec(tree)
             mark = len(read_log())
-            mon.type_text("copy %s /tmp/%s.bat\n" % (guest, name))
+            mon.type_text("run copy %s /tmp/%s.bat\n" % (guest, name))
             mark, m = wait_serial_after(
                 mark, r"copy: wrote (\d+) bytes to /tmp/%s\.bat" % name)
             if int(m.group(1)) != len(raw):
@@ -9111,7 +9121,7 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("no nested deflated member to read back")
         want = next(fnv1a(d) for n, m, d in safe if n == nested)
         mark = len(read_log())
-        mon.type_text("copy /tmp/%s /tmp/verify\n" % nested)
+        mon.type_text("run copy /tmp/%s /tmp/verify\n" % nested)
         mark, m = wait_serial_after(mark, r"copy: digest 0x([0-9a-f]{8}) pid")
         if m.group(1) != want:
             raise SystemExit("%s read back through the store digests to %s and "
@@ -9260,11 +9270,109 @@ def scenario_actions(sc, mon, W, H):
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
-        mon.type_text("copy /src/hello.c /tmp/copy.txt\n")
+        mon.type_text("run copy /src/hello.c /tmp/copy.txt\n")
         wait_serial(r"copy: wrote")
         mon.type_text("type /tmp/copy.txt\n")
         wait_serial(r"shell: type /tmp/copy.txt")
         wait_serial(r"#define ANSWER 42")
+
+    elif sc == "assoc":
+        # File associations on the desktop: notes.txt -> Notepad, image.png ->
+        # Photos viewer, script.bat -> shell batch execution. The kernel logs
+        # each desktop file's grid position, so the test clicks by name.
+        # Close the boot "A propos" window that covers the file column.
+        mark = len(read_log())
+        mon.click(493, 104)
+        wait_serial_after(mark, r"wm: window closed")
+        mn = wait_serial(r"wm: bureau file notes\.txt at (\d+),(\d+)")
+        nx, ny = int(mn.group(1)), int(mn.group(2))
+        mi = wait_serial(r"wm: bureau file image\.png at (\d+),(\d+)")
+        ix, iy = int(mi.group(1)), int(mi.group(2))
+        ms = wait_serial(r"wm: bureau file script\.bat at (\d+),(\d+)")
+        sx, sy = int(ms.group(1)), int(ms.group(2))
+
+        mark = len(read_log())
+        mon.double_click(nx + 26, ny + 30)
+        wait_serial_after(mark, r"wm: assoc txt note /Bureau/notes\.txt")
+        wait_serial_after(mark, r"wm: notewin opened /Bureau/notes\.txt \d+ bytes")
+        mon.key("alt-f4")
+        wait_serial_after(mark, r"wm: window closed")
+
+        mark = len(read_log())
+        mon.double_click(ix + 26, iy + 30)
+        wait_serial_after(mark, r"wm: assoc image viewer /Bureau/image\.png")
+        wait_serial_after(mark, r"photo: opened Bureau \d+ images")
+        mon.key("alt-f4")
+        wait_serial_after(mark, r"wm: window closed")
+
+        mark = len(read_log())
+        mon.double_click(sx + 26, sy + 30)
+        wait_serial_after(mark, r"wm: assoc bat shell /Bureau/script\.bat")
+        wait_serial_after(mark, r"shell: batch file /Bureau/script\.bat \(\d+ bytes\)")
+        wait_serial_after(mark, r"shell: batch ran \d+ commands from /Bureau/script\.bat")
+
+    elif sc == "taskmgr":
+        # Ctrl+Shift+Esc opens the task manager with the live process list.
+        mark = len(read_log())
+        mon.key("ctrl-shift-esc")
+        wait_serial_after(mark, r"wm: shortcut Ctrl\+Shift\+Esc")
+        wait_serial_after(mark, r"wm: taskmgr opened via shell")
+        wait_serial_after(mark, r"taskmgr: opened")
+        wait_serial_after(mark, r"taskmgr: row pid \d+ name \w+ cpu \d+ prio -?\d+ mem \d+K ")
+        if count_serial(r"taskmgr: listed \d+ processes") < 1:
+            raise SystemExit("taskmgr listed no processes")
+
+    elif sc == "endtask":
+        # Start calc as a real program window, open Task Manager with
+        # Ctrl+Shift+Esc, select calc's row, click Fin de tâche, and prove the
+        # window closes while Task Manager and the desktop stay responsive.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
+        mark = len(read_log())
+        mon.type_text("calc\n")
+        mark, cm = wait_serial_after(
+            mark, r"wm: program window opened 'calc' pid (\d+)")
+        cpid = int(cm.group(1))
+        wait_serial_after(mark, r"wm: screen cleared pid %d" % cpid)
+
+        mark = len(read_log())
+        mon.key("ctrl-shift-esc")
+        wait_serial_after(mark, r"wm: shortcut Ctrl\+Shift\+Esc")
+        wait_serial_after(mark, r"taskmgr: opened")
+        time.sleep(0.3)
+        body = read_log()[mark:]
+        rows = re.findall(r"taskmgr: row pid (\d+) name (\w+)", body)
+        idx = next((i for i, (p, n) in enumerate(rows)
+                    if int(p) == cpid and n == "calc"), None)
+        if idx is None:
+            raise SystemExit("taskmgr did not list calc pid %d: %r" % (cpid, rows))
+        # Task Manager geometry: window (170,90,600,460), title 32; client
+        # origin (171,122), rows start at client y+86, each row 18 px; the
+        # Fin de tâche button is client x+112..224 at y+h-36.
+        cx, cy = 171, 122
+        mon.click(cx + 100, cy + 86 + idx * 18 + 9)
+        wait_serial(r"taskmgr: selected %d" % idx)
+        mon.click(cx + 168, cy + 427 - 36 + 13)
+        wait_serial(r"taskmgr: killed process calc pid %d" % cpid)
+        wait_serial(r"wm: program window closed 'calc' pid %d" % cpid)
+        wait_serial(r"wm: window closed")
+        wait_serial(r"taskmgr: window gone")
+
+        # Task Manager is still alive: click Actualiser and see its refresh.
+        mark = len(read_log())
+        mon.click(cx + 56, cy + 427 - 36 + 13)
+        wait_serial_after(mark, r"taskmgr: refresh")
+        # Close Task Manager, then prove the desktop/taskbar still answer.
+        mark = len(read_log())
+        mon.click(*title_button((170, 90, 600, 460), 2))
+        wait_serial_after(mark, r"taskmgr: closed")
+        mark = len(read_log())
+        mon.click(*start_button())
+        wait_serial_after(mark, r"wm: start menu opened")
+        mark = len(read_log())
+        mon.click(*start_button())
+        wait_serial_after(mark, r"wm: start menu closed")
 
     else:
         raise SystemExit("unknown scenario: %s" % sc)
@@ -9749,9 +9857,24 @@ MARKERS = {
                     "vidplay: url", "vidplay: done frames="],
     "localplay": ["vidplay: container mp4 frames 24", "vidplay: url /media/demo_long.mp4",
                   "vidplay: container mp4 frames 600", "vidplay: done frames="],
-    "shutdown": ["wm: power menu opened", "power: shutdown requested",
-                  "power: ACPI S5 at port"],
-    "reboot":   ["wm: power menu opened", "power: reboot requested"],
+    "shutdown": ["wm: power menu opened", "wm: power shutdown confirm",
+                  "power: shutdown requested", "power: ACPI S5 at port"],
+    "reboot":   ["wm: power menu opened", "wm: power reboot confirm",
+                  "power: reboot requested"],
+    "assoc":    ["wm: assoc txt note /Bureau/notes.txt",
+                  "wm: notewin opened /Bureau/notes.txt",
+                  "wm: assoc image viewer /Bureau/image.png",
+                  "photo: opened Bureau",
+                  "wm: assoc bat shell /Bureau/script.bat",
+                  "shell: batch file /Bureau/script.bat",
+                  "shell: batch ran"],
+    "taskmgr":  ["wm: shortcut Ctrl+Shift+Esc", "wm: taskmgr opened via shell",
+                  "taskmgr: opened", "taskmgr: row pid"],
+    "endtask":  ["wm: shortcut Ctrl+Shift+Esc", "taskmgr: opened",
+                  "taskmgr: selected", "taskmgr: killed process calc pid",
+                  "wm: program window closed 'calc' pid", "wm: window closed",
+                  "taskmgr: window gone", "taskmgr: refresh", "taskmgr: closed",
+                  "wm: start menu opened", "wm: start menu closed"],
     # The Explorer gestures: every line is emitted by explorer.c after a real
     # PS/2 click, and a missing one fails the scenario before it is reported.
     "fileops":   ["wm: explorer opened", "wm: explorer mkdir docs/travail",

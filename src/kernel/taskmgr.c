@@ -324,6 +324,7 @@ static void do_kill_selected(void) {
     for (; tm_procs[sel].name[ni] && ni < PROC_NAME_MAX - 1; ni++) name[ni] = tm_procs[sel].name[ni];
     name[ni] = '\0';
     proc_kill_from_kernel(pid);
+    desktop_close_program_pid(pid);
     serial_write("taskmgr: killed process ");
     serial_write(name);
     serial_write(" pid ");
@@ -402,7 +403,7 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
     }
     int by = y + h - 36;
     if (mx >= x + 8 && mx < x + 104 && my >= by && my < by + 26) { do_refresh(); return; }
-    if (mx >= x + 112 && mx < x + 208 && my >= by && my < by + 26) { do_kill_selected(); return; }
+    if (mx >= x + 112 && mx < x + 224 && my >= by && my < by + 26) { do_kill_selected(); return; }
     int ly = y + 86;
     if (tab == TM_TAB_PROC && mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
         int rows = (by - 8 - ly) / 18;
@@ -644,8 +645,8 @@ void taskmgr_draw(int x, int y, int w, int h) {
     gfx_fill(x + 8, by, 96, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
     gfx_frame(x + 8, by, 96, 26, gfx_rgb(0x80, 0x80, 0x80));
     gfx_text_ui(x + 16, by + 7, "Actualiser", gfx_rgb(0, 0, 0));
-    gfx_fill(x + 112, by, 96, 26, gfx_rgb(0xC4, 0x2B, 0x1C));
-    gfx_frame(x + 112, by, 96, 26, gfx_rgb(0x80, 0x1A, 0x12));
-    gfx_text_ui(x + 124, by + 7, "Terminer", gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_text_ui(x + 218, by + 7, tr("entreeterminer__echapfermer"), gfx_rgb(0x66, 0x66, 0x66));
+    gfx_fill(x + 112, by, 112, 26, gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_frame(x + 112, by, 112, 26, gfx_rgb(0x80, 0x1A, 0x12));
+    gfx_text_ui(x + 120, by + 7, "Fin de tâche", gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_text_ui(x + 232, by + 7, tr("entreeterminer__echapfermer"), gfx_rgb(0x66, 0x66, 0x66));
 }

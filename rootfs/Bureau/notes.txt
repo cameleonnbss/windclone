@@ -1,0 +1,2 @@
+Bonjour WindClone
+Fichier de test des associations.

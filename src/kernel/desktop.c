@@ -1817,6 +1817,30 @@ static void desktop_scan_bureau(void)
             desktop_files[i].y = 28 + (slot % 4) * 80;
         }
     }
+    {
+        /* One line per file only when the listing changes, so a test can
+         * click a named desktop file without guessing the archive order. */
+        static unsigned long last_sig;
+        unsigned long sig = (unsigned long)desktop_file_count * 131UL;
+        for (int i = 0; i < desktop_file_count; i++) {
+            const char *n = desktop_files[i].name;
+            for (int k = 0; n[k] != '\0'; k++) sig = sig * 33UL + (unsigned char)n[k];
+            sig = sig * 33UL + (unsigned long)desktop_files[i].x;
+            sig = sig * 33UL + (unsigned long)desktop_files[i].y;
+        }
+        if (sig != last_sig) {
+            last_sig = sig;
+            for (int i = 0; i < desktop_file_count; i++) {
+                serial_write("wm: bureau file ");
+                serial_write(desktop_files[i].name);
+                serial_write(" at ");
+                serial_write_dec((uint64_t)desktop_files[i].x);
+                serial_write(",");
+                serial_write_dec((uint64_t)desktop_files[i].y);
+                serial_write("\n");
+            }
+        }
+    }
 }
 static int desktop_sort_mode = 0;
 int desktop_icon_size = 1; /* 0 small,1 medium,2 large */ /* 0 manual,1 name,2 type,3 date */
@@ -5923,7 +5947,7 @@ int desktop_key_char(int ch)
             explorer_open_at(path);
             wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
         } else {
-            desktop_open_note(path);
+            desktop_open_file(path);
         }
         sel_desktop_file = -1;
         painted_once = 0;
@@ -6315,6 +6339,14 @@ void desktop_key(int ev)
         serial_write("wm: anim menu start tick ");
         serial_write_dec(anim_menu_start);
         serial_write("\n");
+        break;
+
+    case WC_SYS_TASKMGR:
+        serial_write("wm: shortcut Ctrl+Shift+Esc\n");
+        if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+        if (power_open) { power_open = 0; klog("wm: power menu closed"); }
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        desktop_open_taskmgr();
         break;
 
     case WC_SYS_CTRL_ESC:
@@ -8242,7 +8274,7 @@ static void handle_press(int mx, int my, int W, int H)
                 wins[WIN_EXPLORER].min = 0;
                 raise_window(WIN_EXPLORER);
             } else {
-                desktop_open_note(path);
+                desktop_open_file(path);
             }
             last_file_idx = -1;
             painted_once = 0;
@@ -8284,6 +8316,8 @@ static void handle_press(int mx, int my, int W, int H)
                 raise_window(WIN_EXPLORER);
                 klog("wm: Ce PC opened in explorer\n");
                 serial_write("wm: explorer opened\n");
+                klog("wm: Ordinateur opened from icon");
+                klog("wm: window opened from icon");
                 sel_icon = -1;
                 icon_drag_armed = 0;
                 icon_drag_idx = -1;
@@ -8958,6 +8992,56 @@ void desktop_open_note(const char *path)
     serial_write("wm: note opened via shell\n");
 }
 
+/* File associations used by desktop double-click (and Enter on a selected
+ * file): text opens the Notepad, images open the Photos viewer, and a .bat
+ * runs in the shell. Explorer keeps its own open-with table. */
+void desktop_open_file(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return;
+    const char *base = path;
+    for (const char *p = path; *p != '\0'; p++)
+        if (*p == '/' || *p == '\\')
+            base = p + 1;
+    const char *dot = NULL;
+    for (const char *p = base; *p != '\0'; p++)
+        if (*p == '.')
+            dot = p;
+    char ext[8];
+    int el = 0;
+    if (dot != NULL) {
+        for (const char *p = dot + 1; *p != '\0' && el < 7; p++) {
+            char c = *p;
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            ext[el++] = c;
+        }
+    }
+    ext[el] = '\0';
+    serial_write("wm: assoc file ");
+    serial_write(path);
+    serial_write("\n");
+    if (strcmp(ext, "bat") == 0) {
+        serial_write("wm: assoc bat shell ");
+        serial_write(path);
+        serial_write("\n");
+        open_fixed(WIN_TERM);
+        shell_run_bat_file(path);
+    } else if (strcmp(ext, "png") == 0 || strcmp(ext, "bmp") == 0 ||
+               strcmp(ext, "jpg") == 0 || strcmp(ext, "jpeg") == 0 ||
+               strcmp(ext, "gif") == 0) {
+        serial_write("wm: assoc image viewer ");
+        serial_write(path);
+        serial_write("\n");
+        desktop_open_photo(path);
+    } else {
+        serial_write("wm: assoc txt note ");
+        serial_write(path);
+        serial_write("\n");
+        desktop_open_note(path);
+    }
+    painted_once = 0;
+}
+
 void desktop_open_media(const char *path)
 {
     open_fixed(WIN_MEDIA);
@@ -9070,6 +9154,25 @@ int desktop_task_info(int idx, int *out_id, char *name, int namesz,
         n++;
     }
     return -1;
+}
+
+/* Close the program window bound to `pid` after Task Manager kills it, so the
+ * screen is freed at once and the focused window/repaint state drops it. */
+int desktop_close_program_pid(int pid)
+{
+    if (pid <= 0)
+        return 0;
+    for (int i = WIN_FIXED; i < WIN_TOTAL; i++) {
+        if (!wins[i].open || wins[i].kind != WIN_PROGRAM || wins[i].pid != pid)
+            continue;
+        close_window(i);
+        painted_once = 0;
+        serial_write("taskmgr: window closed pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write("\n");
+        return 1;
+    }
+    return 0;
 }
 
 void desktop_task_kill(int id)

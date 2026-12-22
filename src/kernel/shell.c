@@ -2860,6 +2860,13 @@ static void run_line(char *line, int len, const char *origin)
         return;                       /* nothing but spaces */
     if (ci_equal(argv[0], "help"))
         cmd_help();
+    else if (ci_equal(argv[0], "run")) {
+        if (argc < 2) {
+            put_line("USAGE: RUN <PROGRAMME>");
+            return;
+        }
+        launch(argc - 1, argv + 1, "running", "from the prompt");
+    }
     else if (ci_equal(argv[0], "about"))
         cmd_about();
     else if (ci_equal(argv[0], "clear") || ci_equal(argv[0], "cls"))
@@ -7755,6 +7762,47 @@ static void cmd_bat(int argc, const char *const *argv)
     serial_write(" bytes)\n");
 
     bat_run_text(path, bat_pool[0], argv[1], argc - 2, argv + 2, 0);
+}
+
+/* Run a .bat file from any path, used by the desktop file association. */
+int shell_run_bat_file(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return -1;
+    if (!vfs_exists(path)) {
+        serial_write("shell: no batch file ");
+        serial_write(path);
+        serial_write("\n");
+        return -1;
+    }
+    int have = bat_load(path, bat_pool[0], BAT_MAX);
+    if (have < 0) {
+        serial_write("shell: no batch file ");
+        serial_write(path);
+        serial_write("\n");
+        return -1;
+    }
+    serial_write("shell: batch file ");
+    serial_write(path);
+    serial_write(" (");
+    serial_write_dec((uint64_t)have);
+    serial_write(" bytes)\n");
+    char name[BAT_NAME_MAX];
+    const char *base = shell_base(path);
+    int ni = 0;
+    while (base[ni] != '\0' && base[ni] != '.' && ni < BAT_NAME_MAX - 1) {
+        name[ni] = base[ni];
+        ni++;
+    }
+    name[ni] = '\0';
+    if (ni == 0) {
+        name[0] = 'b';
+        name[1] = 'a';
+        name[2] = 't';
+        name[3] = '\0';
+    }
+    bat_run_text(path, bat_pool[0], name, 0, NULL, 0);
+    return 0;
 }
 
 /* One resolved prompt line: FOR first (it is a loop, not a command), then

@@ -97,6 +97,7 @@ void desktop_open_pdf(const char *path);
 void desktop_open_wordpad(const char *path);
 void desktop_open_weather(void);
 void desktop_open_note(const char *path);
+void desktop_open_file(const char *path);
 void desktop_notify(const char *title, const char *text, int icon);
 void desktop_clipboard_history_push(const char *text, int len);
 void desktop_open_taskmgr(void);
@@ -107,6 +108,7 @@ int  desktop_task_count(void);
 int  desktop_task_info(int idx, int *out_id, char *name, int namesz,
                       int *out_state, uint64_t *out_ticks);
 void desktop_task_kill(int id);
+int  desktop_close_program_pid(int pid);
 
 /* Read by Parametres' animation switch. */
 extern int ui_anim;

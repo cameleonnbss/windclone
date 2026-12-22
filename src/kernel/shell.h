@@ -81,6 +81,9 @@ int  shell_program_exit_code(int slot);
 /* Paint a program's surface into a window body (no prompt, no cursor). */
 void shell_program_draw(int slot, int x, int y, int width, int height);
 
+/* Run a .bat file from any path (desktop file association). */
+int  shell_run_bat_file(const char *path);
+
 /* Non-zero when any program surface changed since it was last painted, so a
  * running program repaints the desktop on its own — exactly as the terminal does. */
 int  shell_program_dirty_any(void);

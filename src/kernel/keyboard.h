@@ -69,6 +69,7 @@ enum {
     WC_SYS_ALT_UP,       /* Alt released: commit the switcher's choice   */
     WC_SYS_WIN,          /* Windows key released: toggle the start menu  */
     WC_SYS_CTRL_ESC,     /* Ctrl+Esc: open the start menu                 */
+    WC_SYS_TASKMGR,      /* Ctrl+Shift+Esc: open Task Manager             */
     WC_SYS_WALLPAPER,    /* Ctrl+Alt+W: cycle the desktop background     */
     WC_SYS_DESKTOP,      /* Win+D: hide every window, or bring them back */
     WC_SYS_EXPLORER,     /* Win+E: open File Explorer                    */
