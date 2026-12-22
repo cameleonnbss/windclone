@@ -209,17 +209,6 @@ void gfx_frame(int x, int y, int w, int h, uint32_t rgb)
     gfx_fill(x + w - 1, y, 1, h, rgb);
 }
 
-/* What the composition currently holds at this pixel. Reading is allowed
- * because the back buffer is plain RAM: a blend that works on the framebuffer
- * directly would be reading uncached MMIO, which is slow but still correct, so
- * the no-back-buffer path degrades instead of breaking. */
-static uint32_t gfx_at(int x, int y)
-{
-    if (tgt != NULL)
-        return tgt[(uint32_t)y * (uint32_t)tgt_stride + (uint32_t)x];
-    return fb[(uint32_t)y * stride_px + (uint32_t)x];
-}
-
 uint32_t gfx_read_pixel(int x, int y)
 {
     if (fb == NULL || x < 0 || y < 0 || x >= gfx_width() || y >= gfx_height())
@@ -245,8 +234,11 @@ void gfx_blend_rect(int x, int y, int w, int h, uint32_t rgb, int alpha)
     int y1 = y + h > cl_y1 ? cl_y1 : y + h;
 
     for (int row = y0; row < y1; row++) {
+        uint32_t *line = tgt != NULL
+            ? tgt + (uint32_t)row * (uint32_t)tgt_stride
+            : (uint32_t *)fb + (uint32_t)row * stride_px;
         for (int col = x0; col < x1; col++) {
-            uint32_t d = gfx_at(col, row);
+            uint32_t d = line[col];
             int dr = (int)((d >> 16) & 0xFF);
             int dg = (int)((d >> 8) & 0xFF);
             int db = (int)(d & 0xFF);
@@ -255,7 +247,7 @@ void gfx_blend_rect(int x, int y, int w, int h, uint32_t rgb, int alpha)
             int r = (dr * (255 - alpha) + sr * alpha + 127) / 255;
             int g = (dg * (255 - alpha) + sg * alpha + 127) / 255;
             int b = (db * (255 - alpha) + sb * alpha + 127) / 255;
-            gfx_pixel(col, row, gfx_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b));
+            line[col] = gfx_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b);
         }
     }
 }
@@ -327,9 +319,13 @@ void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int strid
     int y1 = y + h > cl_y1 ? cl_y1 : y + h;
 
     for (int row = y0; row < y1; row++) {
-        const uint32_t *s = src + (uint32_t)(row - y) * (uint32_t)stride;
+        const uint32_t *s = src + (uint32_t)(row - y) * (uint32_t)stride
+                          + (uint32_t)(x0 - x);
+        uint32_t *d = tgt != NULL
+            ? tgt + (uint32_t)row * (uint32_t)tgt_stride
+            : (uint32_t *)fb + (uint32_t)row * stride_px;
         for (int col = x0; col < x1; col++)
-            gfx_pixel(col, row, s[col - x]);
+            d[col] = *s++;
     }
 }
 
@@ -347,6 +343,38 @@ void gfx_blit_surface_scaled(const uint32_t *src, int w, int h,
         return;
 
     int sxs = x0 - dx, sys = y0 - dy;
+    /* Video frames and icons are often upscaled by an exact integer factor
+     * (128x72 -> 512x288). Replicating each source pixel beats recomputing
+     * the fixed-point index for every output pixel, which matters under the
+     * emulated CPU where the compositor is the frame cost. */
+    if (dw % w == 0 && dh % h == 0) {
+        int scale_x = dw / w, scale_y = dh / h;
+        if (scale_x >= 1 && scale_x <= 16 && scale_y >= 1 && scale_y <= 16) {
+            for (int row = y0; row < y1; row++) {
+                const uint32_t *s = src + (size_t)((row - dy) / scale_y) * (size_t)w;
+                uint32_t *d = tgt != NULL
+                    ? tgt + (uint32_t)row * (uint32_t)tgt_stride
+                    : (uint32_t *)fb + (uint32_t)row * stride_px;
+                int col = x0;
+                int ix = (x0 - dx) / scale_x;
+                int rem = scale_x - ((x0 - dx) % scale_x);
+                while (col < x1) {
+                    uint32_t p = s[ix++];
+                    int run = rem;
+                    if (col + run > x1) run = x1 - col;
+                    rem = scale_x;
+                    if (scale_x == 4 && col + 4 <= x1) {
+                        d[col] = p; d[col + 1] = p; d[col + 2] = p; d[col + 3] = p;
+                        col += 4;
+                        continue;
+                    }
+                    while (run-- > 0)
+                        d[col++] = p;
+                }
+            }
+            return;
+        }
+    }
     uint32_t xstep = (uint32_t)(((uint64_t)w << 16) / (uint64_t)dw);
     uint32_t ystep = (uint32_t)(((uint64_t)h << 16) / (uint64_t)dh);
     uint32_t sy = (uint32_t)sys * ystep;
@@ -375,8 +403,11 @@ void gfx_blit_surface_rect(const uint32_t *src, int stride,
     for (int row = y0; row < y1; row++) {
         const uint32_t *s = src + (uint32_t)(sy + (row - dy)) * (uint32_t)stride
                           + (uint32_t)(sx + (x0 - dx));
+        uint32_t *d = tgt != NULL
+            ? tgt + (uint32_t)row * (uint32_t)tgt_stride
+            : (uint32_t *)fb + (uint32_t)row * stride_px;
         for (int col = x0; col < x1; col++)
-            gfx_pixel(col, row, *s++);
+            d[col] = *s++;
     }
 }
 

@@ -14,8 +14,8 @@
  *
  * Keys: Ctrl+L edits the address; Enter navigates; Tab switches page/address;
  * Left/Right are Back/Forward in page mode; Up/Down scroll; R reloads; 1..9
- * opens a numbered link. The [<] [>] [R] row is the visible state of those
- * shortcuts, not a mouse target: this ABI has no mouse call.
+ * opens a numbered link; Ctrl+T/Ctrl+W open and close tabs; Ctrl+Tab cycles.
+ * The tab band, [<] [>] [R] buttons and address bar are clickable targets.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -120,6 +120,33 @@ static int last_html_trunc;
 static char hist[BR_TAB_MAX][BR_HIST_MAX][BR_URL_MAX];
 static char hist_title[BR_TAB_MAX][BR_HIST_MAX][BR_TITLE_MAX];
 static int hist_n[BR_TAB_MAX], hist_pos[BR_TAB_MAX];
+
+/* Complete page state kept per tab so switching tabs shows the page already
+ * loaded instead of fetching it again.  The HTML copy is bounded; larger
+ * pages still keep their rendered lines and address. */
+#define BR_TAB_HTML_SAVE 2048
+#define BR_TAB_LINES_SAVE 128
+struct br_tab_store {
+    char title[BR_TITLE_MAX];
+    char addr[BR_URL_MAX];
+    int  addr_len;
+    char url[BR_URL_MAX];
+    char status[64];
+    int  page_mode, addr_edit, scroll, nlines, link_n;
+    int  current_secure;
+    struct br_line lines[BR_TAB_LINES_SAVE];
+    char links[BR_LINK_MAX][BR_URL_MAX];
+    unsigned long digest;
+    unsigned tags;
+    char last_html[BR_TAB_HTML_SAVE];
+    unsigned last_html_len;
+    int last_html_trunc;
+    char first_img_url[BR_URL_MAX];
+    char video_url[YT_URL_MAX];
+    char yt_stream[YT_URL_MAX];
+};
+static struct br_tab_store tab_store[BR_TAB_MAX];
+static int tab_saved[BR_TAB_MAX];
 
 /* Favorites, links found in the current document, and the optional picture
  * shown by the image mode. */
@@ -2261,19 +2288,28 @@ static void render_screen(void)
 
     fn = 0;
     f_ch('\f');
-    f_ink(INK_TAG);
-    f_add("WINDCLONE EDGE");
-    f_ink(INK_DIM);
-    f_add("  TAB ");
-    f_num((unsigned)(tab_idx + 1));
-    f_ch('/');
-    f_num((unsigned)tab_count);
-    if (title[0] != '\0') {
-        f_ink(INK_DIM);
-        f_add("  ");
-        char tt[32];
-        clip_copy(tt, sizeof tt, title, 28);
-        f_add(tt);
+    /* Visible tab band: four 15-column slots, each showing the page title of
+     * one tab and a marker on the active tab.  A click in row 0 selects the
+     * slot under the pointer (see browser_pointer_click). */
+    for (int t = 0; t < BR_TAB_MAX; t++) {
+        if (t < tab_count) {
+            const char *tt = tab_title[t][0] != '\0' ? tab_title[t] : "Sans titre";
+            f_ink(t == tab_idx ? INK_WARN : INK_TAG);
+            char slot[16];
+            int sn = 0;
+            slot[sn++] = '[';
+            slot[sn++] = (char)('1' + t);
+            slot[sn++] = (t == tab_idx) ? '*' : ' ';
+            for (int j = 0; j < 10 && tt[j] != '\0'; j++)
+                slot[sn++] = tt[j];
+            while (sn < 14) slot[sn++] = ' ';
+            slot[sn++] = ']';
+            slot[sn] = '\0';
+            f_add(slot);
+        } else {
+            f_ink(INK_DIM);
+            f_add("               ");
+        }
     }
     f_ch('\n');
 
@@ -4850,9 +4886,111 @@ static void addr_insert(char c)
     }
 }
 
+static void tab_save(void)
+{
+    int t = tab_idx;
+    struct br_tab_store *st = &tab_store[t];
+    scopy(st->title, BR_TITLE_MAX, tab_title[t]);
+    scopy(st->addr, BR_URL_MAX, addr);
+    st->addr_len = addr_len;
+    scopy(st->url, BR_URL_MAX, current_url);
+    scopy(st->status, 64, status);
+    st->page_mode = page_mode;
+    st->addr_edit = addr_edit;
+    st->scroll = scroll;
+    st->nlines = nlines > BR_TAB_LINES_SAVE ? BR_TAB_LINES_SAVE : nlines;
+    st->link_n = link_n;
+    st->current_secure = current_secure;
+    for (int i = 0; i < nlines && i < BR_TAB_LINES_SAVE; i++)
+        st->lines[i] = lines[i];
+    for (int i = 0; i < link_n && i < BR_LINK_MAX; i++)
+        scopy(st->links[i], BR_URL_MAX, links[i]);
+    st->digest = digest;
+    st->tags = tags;
+    if (last_html_len > 0 && last_html_len < BR_TAB_HTML_SAVE) {
+        for (unsigned i = 0; i < last_html_len; i++)
+            st->last_html[i] = last_html[i];
+        st->last_html[last_html_len] = '\0';
+        st->last_html_len = last_html_len;
+        st->last_html_trunc = last_html_trunc;
+    } else {
+        st->last_html[0] = '\0';
+        st->last_html_len = 0;
+        st->last_html_trunc = 0;
+    }
+    scopy(st->first_img_url, BR_URL_MAX, first_img_url);
+    scopy(st->video_url, YT_URL_MAX, video_url);
+    scopy(st->yt_stream, YT_URL_MAX, yt_stream);
+    tab_saved[t] = 1;
+}
+
+static void tab_restore_state(int t)
+{
+    struct br_tab_store *st = &tab_store[t];
+    scopy(title, BR_TITLE_MAX, st->title);
+    scopy(tab_title[t], BR_TITLE_MAX, st->title);
+    scopy(addr, BR_URL_MAX, st->addr);
+    addr_len = st->addr_len;
+    scopy(tab_url[t], BR_URL_MAX, st->url);
+    scopy(current_url, BR_URL_MAX, st->url);
+    scopy(status, sizeof status, st->status);
+    page_mode = st->page_mode;
+    addr_edit = st->addr_edit;
+    scroll = st->scroll;
+    nlines = st->nlines;
+    link_n = st->link_n;
+    current_secure = st->current_secure;
+    for (int i = 0; i < nlines && i < BR_TAB_LINES_SAVE; i++)
+        lines[i] = st->lines[i];
+    for (int i = 0; i < link_n && i < BR_LINK_MAX; i++)
+        scopy(links[i], BR_URL_MAX, st->links[i]);
+    digest = st->digest;
+    tags = st->tags;
+    if (st->last_html_len > 0 && st->last_html_len < BR_TAB_HTML_SAVE) {
+        for (unsigned i = 0; i < st->last_html_len; i++)
+            last_html[i] = st->last_html[i];
+        last_html[st->last_html_len] = '\0';
+        last_html_len = st->last_html_len;
+        last_html_trunc = st->last_html_trunc;
+    } else {
+        last_html[0] = '\0';
+        last_html_len = 0;
+        last_html_trunc = 0;
+    }
+    scopy(first_img_url, BR_URL_MAX, st->first_img_url);
+    scopy(video_url, YT_URL_MAX, st->video_url);
+    scopy(yt_stream, YT_URL_MAX, st->yt_stream);
+    yt_audio_url[0] = '\0';
+    img_mode = 0;
+    img_loaded = 0;
+    render_screen();
+    say_url("browser: tab restore ", addr[0] != '\0' ? addr : "about:home");
+    say_url("browser: at ", addr[0] != '\0' ? addr : "about:home");
+    say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+}
+
+static void hist_back(void)
+{
+    int t = tab_idx;
+    if (hist_pos[t] > 0) {
+        hist_pos[t]--;
+        fetch_url(hist[t][hist_pos[t]], 1);
+    }
+}
+
+static void hist_forward(void)
+{
+    int t = tab_idx;
+    if (hist_pos[t] + 1 < hist_n[t]) {
+        hist_pos[t]++;
+        fetch_url(hist[t][hist_pos[t]], 2);
+    }
+}
+
 static void tab_switch(int i)
 {
     if (i < 0 || i >= tab_count || i == tab_idx) return;
+    tab_save();
     tab_idx = i;
     img_mode = 0;
     char lb[64];
@@ -4862,8 +5000,8 @@ static void tab_switch(int i)
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
     lb[n++] = '\n';
     wc_write(STDOUT_FILENO, lb, n);
-    if (tab_url[tab_idx][0] != '\0')
-        fetch_url(tab_url[tab_idx], 3);
+    if (tab_saved[i])
+        tab_restore_state(i);
     else
         home_page();
 }
@@ -4875,8 +5013,10 @@ static void tab_new(void)
         render_screen();
         return;
     }
+    tab_save();
     tab_count++;
     tab_idx = tab_count - 1;
+    tab_saved[tab_idx] = 0;
     tab_url[tab_idx][0] = '\0';
     tab_title[tab_idx][0] = '\0';
     hist_n[tab_idx] = 0;
@@ -4889,6 +5029,7 @@ static void tab_new(void)
     lb[n++] = '\n';
     wc_write(STDOUT_FILENO, lb, n);
     home_page();
+    tab_saved[tab_idx] = 1;
 }
 
 static void tab_close(void)
@@ -4906,6 +5047,8 @@ static void tab_close(void)
             scopy(hist[i][h], BR_URL_MAX, hist[i + 1][h]);
             scopy(hist_title[i][h], BR_TITLE_MAX, hist_title[i + 1][h]);
         }
+        tab_store[i] = tab_store[i + 1];
+        tab_saved[i] = tab_saved[i + 1];
     }
     tab_count--;
     if (tab_idx >= tab_count) tab_idx = tab_count - 1;
@@ -4913,12 +5056,15 @@ static void tab_close(void)
     tab_title[tab_count][0] = '\0';
     hist_n[tab_count] = 0;
     hist_pos[tab_count] = -1;
+    tab_saved[tab_count] = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
     lb[n++] = '\n';
     wc_write(STDOUT_FILENO, lb, n);
-    if (tab_url[tab_idx][0] != '\0')
+    if (tab_saved[tab_idx])
+        tab_restore_state(tab_idx);
+    else if (tab_url[tab_idx][0] != '\0')
         fetch_url(tab_url[tab_idx], 3);
     else
         home_page();
@@ -4952,12 +5098,43 @@ static void browser_play_inline(const char *vurl, const char *aurl)
 
 static void browser_pointer_click(const struct wc_pointer_info *pi)
 {
+    if (pi->click_x < 0 || pi->click_y < 0 ||
+        pi->click_x >= pi->width || pi->click_y >= pi->height)
+        return;
+    int row = pi->click_y / 11;
+    int col = pi->click_x / 6;
+    if (!img_mode) {
+        /* Row 0 is the tab band: four 15-column slots. */
+        if (row == 0) {
+            int t = col / 15;
+            if (t >= 0 && t < tab_count && t != tab_idx)
+                tab_switch(t);
+            return;
+        }
+        /* Row 1 carries [<] [>] [R], one five-column button each. */
+        if (row == 1) {
+            if (col >= 0 && col < 5) { hist_back(); return; }
+            if (col >= 5 && col < 10) { hist_forward(); return; }
+            if (col >= 10 && col < 15) {
+                fetch_url(current_url[0] ? current_url : addr, 3);
+                return;
+            }
+        }
+        /* Row 2 is the address bar: clicking starts a fresh typed address. */
+        if (row == 2) {
+            addr_edit = 1;
+            page_mode = 0;
+            addr_len = 0;
+            addr[0] = '\0';
+            scopy(status, sizeof status, "MODE ADRESSE - ENTREE POUR CHARGER");
+            log_str("browser: address click", "");
+            render_screen();
+            return;
+        }
+    }
     if (!page_mode || addr_edit || img_mode)
         return;
     if (video_url[0] == '\0' && yt_stream[0] == '\0')
-        return;
-    if (pi->click_x < 0 || pi->click_y < 0 ||
-        pi->click_x >= pi->width || pi->click_y >= pi->height)
         return;
     char vurl[YT_URL_MAX];
     vurl[0] = '\0';
@@ -5036,16 +5213,8 @@ static void handle_key(unsigned char c)
         esc_state = 0;
         if (!page_mode)
             return;
-        {
-            int t = tab_idx;
-            if (c == 'D' && hist_pos[t] > 0) {
-                hist_pos[t]--;
-                fetch_url(hist[t][hist_pos[t]], 1);
-            } else if (c == 'C' && hist_pos[t] + 1 < hist_n[t]) {
-                hist_pos[t]++;
-                fetch_url(hist[t][hist_pos[t]], 2);
-            }
-        }
+        if (c == 'D') hist_back();
+        else if (c == 'C') hist_forward();
         if (c == 'A') {
             if (scroll > 0) scroll--, render_screen();
         } else if (c == 'B') {
@@ -5078,7 +5247,7 @@ static void handle_key(unsigned char c)
         wc_exit(0);
     if (c == 20) { tab_new(); return; }          /* Ctrl+T */
     if (c == 23) { tab_close(); return; }        /* Ctrl+W */
-    if (c == 14 && tab_count > 1) { tab_switch((tab_idx + 1) % tab_count); return; }
+    if ((c == 14 || c == 15) && tab_count > 1) { tab_switch((tab_idx + 1) % tab_count); return; }
     if (c == 16 && tab_count > 1) { tab_switch((tab_idx + tab_count - 1) % tab_count); return; }
 
     /* Address editing and active form fields own Enter. The video shortcut
@@ -5269,7 +5438,7 @@ static void home_page(void)
         "<body><h1>WindClone Edge</h1>"
         "<p>Navigateur du systeme: HTML, CSS couleur, <span class=\"accent\">gras</span>, "
         "<span class=\"note\">italique</span>, formulaires GET/POST, cookies, onglets et pages volumineuses.</p>"
-        "<p>Ctrl+L adresse, Entree charger, Tab page/adresse, Ctrl+T nouvel onglet, Ctrl+N onglet suivant, Ctrl+W fermer.</p>"
+        "<p>Ctrl+L ou clic adresse, Entree charger, Tab page/adresse, Ctrl+T nouvel onglet, Ctrl+Tab onglet suivant, Ctrl+W fermer.</p>"
         "<p>I affiche l'image (JPEG jusqu'a 1280x720), Entree lit la video ou le flux resolu, D telecharge, Ctrl+D favori, F suivant.</p>");
     n = ini_put(homebuf, n, BR_INI_MAX, "<h2>Signets</h2>");
     if (fav_n == 0) {
@@ -5302,10 +5471,11 @@ static void home_page(void)
     }
     n = ini_put(homebuf, n, BR_INI_MAX, "</body></html>");
     render_html(homebuf);
+    scopy(title, sizeof title, "Accueil");
     digest = wc_fnv1a(page, 0);
     tags = 1;
-    scopy(addr, sizeof addr, "about:home");
-    addr_len = slen(addr);
+    addr[0] = '\0';
+    addr_len = 0;
     current_url[0] = '\0';
     current_secure = 0;
     addr_edit = 1;
@@ -5333,6 +5503,7 @@ void _start(int argc, char **argv)
     for (int i = 0; i < BR_TAB_MAX; i++) {
         hist_n[i] = 0;
         hist_pos[i] = -1;
+        tab_saved[i] = 0;
     }
     link_n = 0;
     scroll = 0;

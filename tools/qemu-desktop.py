@@ -1932,16 +1932,16 @@ def scenario_actions(sc, mon, W, H):
         print("VIDPLAYHD OK: 128x80, 30 frames, %.1f fps, progress bar, fullscreen on/off" % fps)
 
     elif sc == "vidplayaudio":
-        # SB16 present: vidplay queues its 2048-sample PCM16 buffer through the
-        # asynchronous audio engine while the 30 fps MP4 runs; QEMU records the
-        # SB16 output to WAV and the host checks the PCM is non-silent.
+        # SB16 present: vidplay queues its test-tone PCM16 buffer (524288
+        # samples, the whole 30 fps clip) through the asynchronous audio engine
+        # while the MP4 runs; QEMU records the output to WAV and checks it.
         tw = min(TERM_W, W - 40)
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         mark0 = len(read_log())
         mon.type_text("vidplay http://10.0.2.2:8080/demo30.mp4\n")
         mark, _ = wait_serial_after(
-            mark0, r"audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA \(async\)",
+            mark0, r"audio: pcm16 524288 samples @ 22050 Hz through SB16 DMA \(async\)",
             timeout=90)
         mark, _ = wait_serial_after(
             mark, r"vidplay: audio PCM16 \d+ samples 22050 Hz", timeout=30)
@@ -2444,6 +2444,102 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: tab close onglets 1", timeout=20)
         print("BROWSERTABS OK: new tab home, switch, close")
 
+    elif sc == "tabs":
+        # Tab band: Ctrl+T, typed address, click on a tab, Ctrl+Tab, Ctrl+W.
+        # Each tab keeps its page when another tab is selected.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        mon.key("ctrl-t")
+        mark, _ = wait_serial_after(mark, r"browser: tab new 2/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: navigate http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        time.sleep(0.3)
+        # Click the first tab slot in the tab band: window at (150,56), content
+        # origin (164,100), cell 6x11, slot 0 center column 7.
+        mon.click(206, 105)
+        mark, _ = wait_serial_after(mark, r"browser: tab switch 1/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=20)
+        mon.key("ctrl-tab")
+        mark, _ = wait_serial_after(mark, r"browser: tab switch 2/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/second\.html", timeout=20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-tabs.png")
+        mon.key("ctrl-w")
+        mark, _ = wait_serial_after(mark, r"browser: tab close onglets 1", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        print("TABS OK: Ctrl+T/W, click tab band, Ctrl+Tab, page kept per tab")
+
+    elif sc == "navbar":
+        # Address bar click + typed URL + Enter; [<] [>] [R] buttons clickable.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        # Click row 2 (address bar) and type an address at the keyboard.
+        mon.click(300, 127)
+        mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: navigate http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        # Back button row 1, columns 0-4 (column 2); Forward columns 5-9 (7);
+        # Reload columns 10-14 (12).
+        mon.click(178, 116)
+        mark, _ = wait_serial_after(mark, r"browser: back http://10\.0\.2\.2:8080/rich\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
+        mon.click(206, 116)
+        mark, _ = wait_serial_after(mark, r"browser: forward http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mon.click(236, 116)
+        mark, _ = wait_serial_after(mark, r"browser: reload http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-navbar.png")
+        print("NAVBAR OK: click address bar + type URL, back/forward/reload buttons")
+
+    elif sc == "history":
+        # Session history stays per tab: pages visited in tab 1 are still
+        # reachable with Back/Forward after visiting another tab and returning.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        mon.click(300, 127)
+        mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mon.key("ctrl-t")
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/rich\.html", timeout=60)
+        # Ctrl+Tab returns to the second tab (tab 2 -> tab 1 in the ring).
+        mark = len(read_log())
+        mon.key("ctrl-tab")
+        mark, _ = wait_serial_after(mark, r"browser: tab switch 1/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/second\.html", timeout=20)
+        # Back/Forward use the history kept with this tab.
+        mon.click(178, 116)
+        mark, _ = wait_serial_after(mark, r"browser: back http://10\.0\.2\.2:8080/rich\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
+        mon.click(206, 116)
+        mark, _ = wait_serial_after(mark, r"browser: forward http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        # Click slot 2 (second tab) in the band: its own page is restored.
+        mon.click(296, 105)
+        mark, _ = wait_serial_after(mark, r"browser: tab switch 2/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-history.png")
+        print("HISTORY OK: per-tab history survives tab switch, back/forward restore pages")
+
     elif sc == "youtubelocal":
         # Synthetic YouTube-like page with streamingData: direct progressive URL
         # is resolved and V launches vidplay with the H.264 fixture.
@@ -2498,6 +2594,35 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.3)
         mon.shot("/tmp/wc-youtube-fast-vidplay.png")
         print("YOUTUBEFAST OK: early decode with faststart")
+
+    elif sc == "ytstream":
+        # Real YouTube DASH stream over Range requests with audio; wait for a
+        # stats line beyond 30 s with images and audio samples, then finish.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened", timeout=30)
+        time.sleep(0.3)
+        mon.type_text("browser")
+        time.sleep(0.3)
+        mon.key("ret")
+        wait_serial(r"wm: run 'browser'", timeout=30)
+        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=60)
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/watch", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: audio stream ", timeout=300)
+        time.sleep(2.0)
+        mon.key("v")
+        mark, _ = wait_serial_after(mark, r"vidplay: stream on-demand range mode", timeout=60)
+        mark, m = wait_serial_after(mark, r"vidplay: stream stats pos_ms=(3[0-9]{4}|[4-9][0-9]{4}) .*images=[1-9]\d* .*audio_samples=[1-9]\d*", timeout=900)
+        mon.shot("/tmp/wc-yt-stream.png")
+        time.sleep(1.0)
+        mon.key("q")
+        mark, f = wait_serial_after(mark, r"vidplay: stream final .*", timeout=60)
+        print("YTSTREAM OK: " + m.group(0) + " | " + f.group(0))
 
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles
@@ -9445,7 +9570,7 @@ MARKERS = {
     "vidplaybig": ["vidplay: container mp4 frames 4", "wm: image 640x480",
                    "vidplay: progress 100% frame 3"],
     "vidplayaudio": ["audio: SB16 DSP ready at 0x220",
-                     "audio: pcm16 2048 samples @ 22050 Hz through SB16 DMA (async)",
+                     "audio: pcm16 524288 samples @ 22050 Hz through SB16 DMA (async)",
                      "vidplay: audio PCM16",
                      "vidplay: played 30 frames"],
     "vidplayh264": ["vidplay: codec h264 baseline iframe", "wm: image 128x80",
@@ -9467,6 +9592,19 @@ MARKERS = {
                      "browser: reader chunk 2/"],
     "browsertabs": ["browser: tab new 2/2", "browser: home about:home",
                     "browser: tab switch 1/2", "browser: tab close onglets 1"],
+    "tabs": ["browser: tab new 2/2", "browser: tab restore http://10.0.2.2:8080/rich.html",
+             "browser: tab switch 2/2",
+             "browser: tab restore http://10.0.2.2:8080/second.html",
+             "browser: tab close onglets 1"],
+    "navbar": ["browser: address click",
+               "browser: navigate http://10.0.2.2:8080/second.html",
+               "browser: back http://10.0.2.2:8080/rich.html",
+               "browser: forward http://10.0.2.2:8080/second.html",
+               "browser: reload http://10.0.2.2:8080/second.html"],
+    "history": ["browser: tab restore http://10.0.2.2:8080/second.html",
+                "browser: back http://10.0.2.2:8080/rich.html",
+                "browser: forward http://10.0.2.2:8080/second.html",
+                "browser: tab restore http://10.0.2.2:8080/rich.html"],
     "youtubelocal": ["browser: stream http://10.0.2.2:8080/demo_p.mp4",
                      "vidplay: url http://10.0.2.2:8080/demo_p.mp4",
                      "vidplay: codec h264 baseline iframe",
@@ -9479,6 +9617,7 @@ MARKERS = {
                     "vidplay: sync mid",
                     "vidplay: sync end",
                     "vidplay: done frames="],
+    "ytstream": ["vidplay: stream on-demand range mode", "vidplay: stream final"],
     "youtubefast": ["browser: stream http://10.0.2.2:8080/demo_fast.mp4",
                     "vidplay: first frame at",
                     "vidplay: done frames="],
@@ -10460,7 +10599,8 @@ def main():
     if sc in ("net", "netcache", "pkg", "browser", "tls", "tlscert", "vidplaytest",
               "browsertest", "browservideo", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
-              "browserlarge", "browsertabs", "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
+              "browserlarge", "browsertabs", "tabs", "navbar", "history",
+              "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal", "browserlive", "browserjs"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
@@ -10558,6 +10698,8 @@ def main():
                        "-device", "ich9-ahci,id=ahci",
                        "-device", "ide-hd,drive=ahcidisk,bus=ahci.0"]
     # SB16 audio device is always present so vidplay can test audio output.
+    if audio_wav is None:
+        audio_wav = "/tmp/wc-audio.wav"
     qemu_extra += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                    "-device", "sb16,audiodev=snd0"]
     # Host-side UDP echo peer for the `udp` scenario: the guest reaches the
@@ -10590,7 +10732,7 @@ def main():
         udp_thread.start()
     rtc_base = "2026-08-21T05:37:13"
     if sc in ("browsersites", "browserhttps", "browserca", "https_real",
-              "githubshot", "youtubeshot", "tls", "tlscert"):
+              "githubshot", "youtubeshot", "tls", "tlscert", "ytstream"):
         rtc_base = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     proc = subprocess.Popen(
         ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",

@@ -562,6 +562,12 @@ static void keyboard_decode(uint8_t sc)
             sys_push(WC_SYS_ALT_TAB);
         return;
     }
+    /* Ctrl+Tab / Ctrl+Shift+Tab reach the focused program as control bytes:
+     * 15 next and 16 previous, the same bytes Ctrl+P uses for previous. */
+    if (base == 0x0F && ctrl_down && !alt_down && !win_down) {
+        kb_enqueue(shift_down ? 16 : 15);
+        return;
+    }
     /* Alt+Enter opens the Properties window for the selected item. Consume
      * the chord so the Enter does not also open or insert a newline. */
     if (base == 0x1C && alt_down && !desktop_run_is_open()) {

@@ -2562,8 +2562,15 @@ static void draw_window(const struct window *w, int front)
      * has no behind, and the extra pixels would poke into the taskbar. It is a
      * blend, not a navy slab, so it reads as a soft drop over the wallpaper the
      * way an overlapping window does on the desktop people actually use. */
-    if (!w->max && !w->fullscreen)
-        gfx_blend_rect(w->x + 5, w->y + 6, w->w, w->h, C_BLACK, A_SHADOW);
+    if (!w->max && !w->fullscreen) {
+        int cx, cy, cw, ch;
+        gfx_get_clip(&cx, &cy, &cw, &ch);
+        /* A partial repaint of just this window clips the shadow to the
+         * body that is painted over it right away; skip the full-area blend. */
+        if (!(cx >= w->x && cy >= w->y && cx + cw <= w->x + w->w &&
+              cy + ch <= w->y + w->h))
+            gfx_blend_rect(w->x + 5, w->y + 6, w->w, w->h, C_BLACK, A_SHADOW);
+    }
 
     /* Windows 11 corners: a rounded body with a one-pixel edge that follows the
      * round, and a title strip whose top corners match. A maximised window gets
