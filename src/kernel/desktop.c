@@ -1783,6 +1783,7 @@ static uint64_t last_icon_click;
 static int icon_drag_idx = -1;
 static int desktop_file_drag_idx = -1;
 static int rubber_active = 0;
+static int rubber_armed = 0;
 static int rubber_x0, rubber_y0, rubber_x1, rubber_y1;
 static int desktop_file_drag_armed = 0;
 static int desktop_file_dragging = 0;
@@ -6261,6 +6262,8 @@ static int power_click(int mx, int my, int W, int H)
  * icons. */
 static void handle_press(int mx, int my, int W, int H)
 {
+    rubber_armed = 0;
+    rubber_active = 0;
     if (snap_layout_open) {
         int x = snap_layout_x, y = snap_layout_y;
         int cw = 88, ch = 60, gap = 8;
@@ -6550,6 +6553,8 @@ static void handle_press(int mx, int my, int W, int H)
             int dx = dstart_x + d * (dthumb_w + dgap);
             if (mx >= dx && mx < dx + dthumb_w && my >= dy && my < dy + dthumb_h) {
                 current_desktop = d;
+                rubber_armed = 0;
+                rubber_active = 0;
                 tv_open = 0;
                 painted_once = 0;
                 serial_write("wm: virtual desktop switched\n");
@@ -6563,6 +6568,8 @@ static void handle_press(int mx, int my, int W, int H)
                 if (desktop_count < VDESK_MAX) {
                     desktop_count++;
                     current_desktop = desktop_count - 1;
+                    rubber_armed = 0;
+                    rubber_active = 0;
                     serial_write("wm: virtual desktop created\n");
                 }
                 tv_open = 0;
@@ -7210,7 +7217,8 @@ static void handle_press(int mx, int my, int W, int H)
             sel_desktop_file = -1;
             for (int k = 0; k < 5; k++) icon_sel_multi[k] = 0;
             for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
-            rubber_active = 1;
+            rubber_armed = 1;
+            rubber_active = 0;
             rubber_x0 = rubber_x1 = mx;
             rubber_y0 = rubber_y1 = my;
         }
@@ -8535,6 +8543,24 @@ void desktop_frame(void)
     int press = mouse_take_press() || (left && !prev_left);
     int right_press = mouse_take_right_press();
     prev_left = left;
+    if (rubber_armed) {
+        if (!left) {
+            rubber_armed = 0;
+            painted_once = 0;
+        } else {
+            int dx = mx - rubber_x0;
+            int dy = my - rubber_y0;
+            if (dx < 0) dx = -dx;
+            if (dy < 0) dy = -dy;
+            if (dx >= 4 || dy >= 4) {
+                rubber_armed = 0;
+                rubber_active = 1;
+                rubber_x1 = mx;
+                rubber_y1 = my;
+                painted_once = 0;
+            }
+        }
+    }
     if (rubber_active) {
         int mx = mouse_x(), my = mouse_y();
         rubber_x1 = mx; rubber_y1 = my;
