@@ -6,7 +6,7 @@
 
 **A Windows 11-inspired desktop operating system for x86_64, written from scratch in C and assembly.**
 
-[![Status: Beta](https://img.shields.io/badge/status-beta%20%C2%B7%200.1.422-b91c1c?style=flat-square&labelColor=0d1117)](#project-status)
+[![Status: Beta](https://img.shields.io/badge/status-beta%20%C2%B7%200.1.430-b91c1c?style=flat-square&labelColor=0d1117)](#project-status)
 [![Build](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/cameleonnbss/windclone?style=flat-square&labelColor=0d1117&color=b91c1c)](https://github.com/cameleonnbss/windclone/releases)
 [![Last commit](https://img.shields.io/github/last-commit/cameleonnbss/windclone?style=flat-square&labelColor=0d1117&color=b91c1c)](https://github.com/cameleonnbss/windclone/commits/main)
@@ -30,36 +30,59 @@ Windows 11-inspired desktop. The kernel, the window manager, the file layer,
 the networking stack and the applications are ours. No Microsoft source code is
 included.
 
-The project is a **beta**. Version **0.1.422** is the current beta release. It
-is usable for exploring the desktop, the apps and the real browser, but it is
-not yet a daily driver. The project stays **BETA** until the first stable 1.0.
+The project is a **beta**. Version **0.1.430** is the current beta release. It
+is usable for exploring the desktop, the apps, the real browser and a disk
+installation, but it is not yet a daily driver. The project stays **BETA**
+until the first stable 1.0.
 
 > [!NOTE]
-> The ISO boots live and keeps user files in RAM. The default local account is
-> `user`. Screenshots in this README were taken from the 0.1.422 ISO in QEMU.
+> The ISO boots live and keeps user files in RAM when no disk is attached. The
+> default local account is `user`. Screenshots in this README were taken from
+> beta builds from 0.1.42x up to 0.1.430 in QEMU.
 
-## Highlights in 0.1.422
+## Highlights in 0.1.430
 
+- **Install to disk.** The "Installer WindClone" desktop icon opens a
+  full-screen installer that writes the system image to an ATA/AHCI disk,
+  verifies it and reports completion. The installed disk boots without the CD.
+  On a machine with no disk, the installer explains that no disk is detected.
+- **Several user accounts.** Settings > Comptes adds accounts with an optional
+  password. The sign-in screen lists every account, and Ctrl+Alt+Suppr opens a
+  security screen to lock the session, switch user, open Task Manager, restart
+  or shut down. Each account has its own files; the account name is saved in
+  `/settings.ini`.
 - **A real browser.** WindClone loads real HTTPS pages with verified
   certificates (root CAs are embedded in the image) and decodes gzip/deflate
   responses. Its JavaScript engine is **Duktape 2.7.0**, with a DOM bridge and
   modern web APIs: `Promise`, `fetch`, `async`/`await`, `Map`, `Set`, `URL` and
   ES modules, and DOM support for `createElementNS` and SVG attributes.
   Cookies and HTML forms work, including persistent sign-in. The browser has
-  tabs.
-- **Real web pages.** The **YouTube home page** loads for real in the WindClone
-  browser, with its video grid (thumbnails, titles, channels and clickable
-  links). **github.com** loads over HTTPS too, with a verified certificate.
-- **Real YouTube playback.** The browser reads YouTube's DASH streams, picks a
-  supported video format and its separate audio format, and hands them to the
-  video player. The player decodes the fMP4/H.264 video and the AAC audio
-  (audio is limited to the first few seconds by the PCM buffer).
-- **Windows desktop.** Real Windows icons, Aero Snap, Alt+Tab, context menus,
-  Start search, drag and drop, file copy/cut/paste, Settings, Explorer modes,
-  Notepad, Paint, Calculator, Weather, Sound Recorder, video player, Recycle
-  Bin and PowerShell.
+  tabs, a favorites bar, a downloads list, find in page (`Ctrl+F`) and page
+  zoom (`Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`).
+- **Real web pages and video.** The YouTube home page loads with its video
+  grid, and github.com loads over HTTPS with a verified certificate. The video
+  player reads YouTube DASH streams, decodes fMP4/H.264 video and separate AAC
+  audio.
+- **Light and dark themes.** Settings > Personnalisation switches between the
+  light and dark themes. The theme and the wallpaper persist across reboots.
+- **Taskbar pinning.** "Épingler à la barre des tâches" in the Start menu and
+  Explorer context menus pins apps to the bar, with an unpin command and a
+  persisted list.
+- **Task Manager with tabs.** Processus, Performances and Démarrage tabs show
+  live processes, CPU/memory graphs and startup entries.
+- **Better Explorer and Notepad.** Explorer creates folders, drags items
+  between folders, shows folder Properties (Général, Détails, Sécurité) and
+  searches files. Notepad has a font menu (Selawik, Grande, Gras), zoom
+  (75–200%), undo/redo and Save As dialogs. Paint uses the same Save As dialog.
+- **Recycle Bin, network and sound.** The Recycle Bin restores selected items
+  or all of them and empties with a counter. Settings > Réseau sets a manual
+  DNS server and applies it to the stack and the browser. Settings >
+  Applications lists installed programs, and Settings > Son has a volume
+  slider and a mute button.
 
 ## Screenshots
+
+### Desktop and main applications
 
 | | |
 |---|---|
@@ -76,42 +99,96 @@ not yet a daily driver. The project stays **BETA** until the first stable 1.0.
 | ![Video player decoding a real YouTube DASH stream](docs/screenshots/youtube-play.png) | |
 | **Video player** — real YouTube DASH stream (H.264 video and separate AAC audio). | |
 
-All captures come from the 0.1.422 ISO running in QEMU, driven with real PS/2
-mouse and keyboard input. They are not mock-ups. The local account shown is
-`user`.
+### Installer, accounts and security
+
+| | |
+|---|---|
+| ![Installer screen reporting that no disk is detected](docs/screenshots/installer-sans-disque.png) | ![Installer screen listing the selected target disk](docs/screenshots/installer-disque.png) |
+| **Installer** — reports when no ATA/AHCI disk is found. | **Installer** — choose the target disk and start the installation. |
+| ![Installer screen reporting that installation is complete](docs/screenshots/installer-termine.png) | ![Ctrl+Alt+Suppr security screen with lock, switch user, task manager and power choices](docs/screenshots/securite-ecran.png) |
+| **Installer** — installation complete; the disk boots without the CD. | **Security screen** — `Ctrl+Alt+Suppr` menu. |
+| ![Settings Accounts page with the local user and the add-account form](docs/screenshots/comptes-ajouter.png) | ![Sign-in screen with the user, bob and visiteur accounts](docs/screenshots/connexion-multi.png) |
+| **Accounts** — add an account with an optional password. | **Sign-in** — account list for several users. |
+| ![Locked session for the bob account](docs/screenshots/connexion-verrou.png) | |
+| **Locked session** — switch back to the `bob` account. | |
+
+### Dark theme, Task Manager and taskbar
+
+| | |
+|---|---|
+| ![Settings with the dark theme](docs/screenshots/theme-sombre.png) | ![Start menu shown over the dark theme](docs/screenshots/theme-menu-sombre.png) |
+| **Dark theme** — Settings > Personnalisation. | **Dark theme** — Start menu. |
+| ![Explorer with the dark theme](docs/screenshots/theme-explorateur-sombre.png) | ![Task Manager on the Processus tab](docs/screenshots/securite-gestionnaire.png) |
+| **Dark theme** — Explorer. | **Task Manager** — Processus tab. |
+| ![Task Manager on the Performances tab](docs/screenshots/taches-performances.png) | ![Task Manager on the Démarrage tab](docs/screenshots/taches-demarrage.png) |
+| **Task Manager** — Performances tab. | **Task Manager** — Démarrage tab. |
+| ![Start menu context menu with the pin-to-taskbar command](docs/screenshots/epingler-menu.png) | ![Start menu context menu with the unpin command](docs/screenshots/desepingler-menu.png) |
+| **Taskbar pinning** — pin an app from the Start menu. | **Taskbar pinning** — unpin it again. |
+| ![Quick settings panel with the volume slider](docs/screenshots/barre-volume.png) | ![Calendar and clock flyout](docs/screenshots/barre-calendrier.png) |
+| **Taskbar** — quick settings and volume. | **Taskbar** — calendar and clock. |
+
+### Explorer, dialogs, Recycle Bin, network and Settings
+
+| | |
+|---|---|
+| ![Explorer with the new folder created in the file list](docs/screenshots/explorateur-nouveau-dossier.png) | ![Dialog asking for the new folder name](docs/screenshots/explorateur-nouveau-dossier-dialogue.png) |
+| **Explorer** — new folder. | **Explorer** — new folder name dialog. |
+| ![Folder Properties dialog on the Général tab](docs/screenshots/explorateur-proprietes-dossier.png) | ![Notepad Save As dialog](docs/screenshots/dialogue-bloc-notes-enregistrer.png) |
+| **Explorer** — folder Properties (Général, Détails, Sécurité). | **Notepad** — Save As dialog. |
+| ![Paint Save As dialog](docs/screenshots/dialogue-paint-enregistrer.png) | ![Recycle Bin with a selected item and the Restore command](docs/screenshots/corbeille-restaurer.png) |
+| **Paint** — Save As dialog. | **Recycle Bin** — restore a selected item. |
+| ![Empty Recycle Bin after emptying it](docs/screenshots/corbeille-vide.png) | ![Settings Network page with the manual DNS field](docs/screenshots/reseau-parametres.png) |
+| **Recycle Bin** — empty state. | **Network** — manual DNS in Settings > Réseau. |
+| ![Browser page loaded after applying the manual DNS](docs/screenshots/reseau-navigateur.png) | ![Notepad with a larger font and zoom](docs/screenshots/bloc-notes-police-zoom.png) |
+| **Browser** — page loaded after the manual DNS change. | **Notepad** — font and zoom. |
+| ![Notepad with the Police menu open](docs/screenshots/bloc-notes-zoom-menu-police.png) | ![Settings Applications page listing installed programs](docs/screenshots/parametres-applications.png) |
+| **Notepad** — Police menu (Selawik, Grande, Gras). | **Settings** — Applications page. |
+| ![Settings Sound page with the volume slider](docs/screenshots/parametres-son.png) | ![Settings Sound page with mute enabled](docs/screenshots/parametres-son-muet.png) |
+| **Settings** — Son, volume slider. | **Settings** — Son, mute. |
+
+All captures come from beta builds (0.1.42x up to 0.1.430) running in QEMU,
+driven with real PS/2 mouse and keyboard input. They are not mock-ups. The
+local accounts shown are `user`, `bob` and `visiteur`.
 
 ## What works
 
 | Area | Status in the beta |
 |---|---|
 | Boot | Hybrid BIOS and UEFI ISO built by Limine. Tested in QEMU with BIOS and OVMF. |
-| Desktop | Composed framebuffer, Bloom wallpaper, real Windows icons, taskbar, tray, rounded windows, shadows and acrylic-style panels. |
-| Windows | Open, close, minimise, maximise, resize, move, focus, Alt+Tab, context menus, Aero Snap by mouse and by `Win+Arrow`. |
-| Start menu | Pinned applications, live search, launch with Enter, full `/bin` list and power menu. |
-| Explorer | Navigate folders, create a folder, copy, cut, paste, rename, delete, open files, recursive folder copy, drag and drop to a folder or the Recycle Bin, a real Recycle Bin, Explorer modes, context menu and an editable Windows-style address bar. |
-| Settings | Wallpaper, accent colour and animation controls, with live preview. |
+| Installer | Full-screen installer from the desktop icon: detects ATA/AHCI disks, reports when there is no disk, writes `boot/install.img` raw to the target disk and verifies it. The installed disk boots without the CD. |
+| Accounts | Several local accounts with an optional password, account list on the sign-in screen, session lock, switch user and per-account files. The account name is stored in `/settings.ini`. |
+| Security screen | `Ctrl+Alt+Suppr` opens the secure screen: lock, switch user, Task Manager, cancel and power options. |
+| Desktop | Composed framebuffer, Bloom wallpaper, real Windows icons, taskbar, tray, rounded windows, shadows and acrylic-style panels. Light and dark themes persist across reboots. |
+| Windows | Open, close, minimise, maximise, resize, move, focus, Alt+Tab, context menus, Aero Snap by mouse and by `Win+Arrow`, Task View, virtual desktops and `Win+Z` layouts. |
+| Start menu | Pinned applications, live search, launch with Enter, full `/bin` list, context menu and power menu. |
+| Taskbar | Pinned and running apps, app pinning from the Start menu and Explorer with a persisted list, unpin, jumplist, quick settings, notification tray, calendar and clock, volume slider. |
+| Task Manager | Tabs for processes (Processus), CPU/memory graphs (Performances) and startup entries (Démarrage). |
+| Explorer | Navigate folders, create a folder with a name dialog, copy, cut, paste, rename, delete, open files, recursive folder copy, drag and drop to a folder or the Recycle Bin, file search, folder Properties (Général, Détails, Sécurité), file associations and "Ouvrir avec", Explorer modes, context menu and an editable Windows-style address bar. |
+| Recycle Bin | Real recycle store with restore of selected items or all items and empty with a counter. |
+| Settings | Wallpaper, accent colour and animation controls, light/dark theme, Network page with manual DNS and connection test, Accounts page with add-account form, Applications page with the installed program list, Sound page with volume and mute, time and language, About. |
 | Panels | Quick settings, notification centre, calendar and power menu. |
 | Files | Read-only boot archive plus a writable RAM store. Files are shared between processes. |
 | Processes | Real ring-3 processes, `spawn`, `wait`, `kill`, scheduling and reaping. |
 | Command line | `cmd`-style commands, redirection, pipes and batch files. PowerShell mode covers `Get-ChildItem`, `Get-Process`, `Set-Location`, `New-Item`, `Remove-Item`, `Copy-Item`, `Get-Content`, `Write-Output` and text pipelines. |
-| Browser | Real HTTP and HTTPS fetches, embedded root CAs with certificate verification, gzip/deflate decoding, Duktape 2.7.0 JavaScript with DOM and modern APIs (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, ES modules), `createElementNS` and SVG attributes, cookies, forms with persistent sign-in, tabs, history, editable URL bar and back/forward/reload. |
+| Browser | Real HTTP and HTTPS fetches, embedded root CAs with certificate verification, gzip/deflate decoding, Duktape 2.7.0 JavaScript with DOM and modern APIs (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, ES modules), `createElementNS` and SVG attributes, cookies, forms with persistent sign-in, tabs, favorites bar, downloads list, find in page (`Ctrl+F`), page zoom, history, editable URL bar and back/forward/reload. |
 | YouTube | The home page shows its video grid (thumbnails, titles, channels, clickable links). Real DASH streams are resolved through InnerTube; the video player decodes fMP4/H.264 video and separate AAC audio. |
-| Networking | e1000 NIC, ARP, ICMP, DHCP, DNS, TCP and TLS 1.2 for the browser and shell commands. |
+| Networking | e1000 NIC, ARP, ICMP, DHCP, DNS with a manual DNS server in Settings, TCP and TLS 1.2 for the browser and shell commands. |
 
 ### Built-in Windows applications
 
 | Application | What it does |
 |---|---|
-| **Explorer** | File browsing, copy/cut/paste, rename, delete, drag and drop, Recycle Bin, address bar and modes. |
-| **Notepad** | Open and save any extension, Save As dialog, overwrite confirmation and UTF-8 / UTF-16LE / ANSI encodings. |
-| **Paint** | Drawing canvas with shapes, fill, colour tools and image open/save. |
+| **Explorer** | File browsing, new folder, copy/cut/paste, rename, delete, drag and drop between folders, file search, Properties, Recycle Bin, address bar and modes. |
+| **Notepad** | Open and save any extension, Save As dialog, overwrite confirmation, UTF-8 / UTF-16LE / ANSI encodings, font choice (Selawik, Grande, Gras), zoom (75–200%) and undo/redo. |
+| **Paint** | Drawing canvas with shapes, fill, colour tools, image open/save and a Save As dialog. |
+| **Task Manager** | Processus, Performances and Démarrage tabs. |
 | **Calculator** | Standard and keyboard calculator with memory. |
 | **Weather** | Weather panel fed by the network stack. |
 | **Sound Recorder** | Records audio through the emulated SB16 sound card. |
 | **Video player** | Plays MP4/MJPEG/H.264 streams with on-screen controls. |
-| **Recycle Bin** | Real recycle store with restore and empty. |
+| **Recycle Bin** | Real recycle store with restore of selected items or all items, and empty with a counter. |
 | **PowerShell** | PowerShell mode in the terminal with cmdlets and text pipelines. |
-| **Settings** | Wallpaper, accent colour and animations. |
+| **Settings** | Wallpaper, accent colour, themes, Network (manual DNS), Accounts, Applications, Sound, time and language. |
 
 Everything above runs on the kernel's own memory manager, page tables,
 interrupt controller, scheduler and system-call boundary. There is no Linux
@@ -121,14 +198,18 @@ kernel and no Windows subsystem underneath.
 
 WindClone is honest about what it does not do yet:
 
-- **No installer and no persistent disk yet.** The ISO boots live and keeps
-  user files in RAM. A reboot starts a clean system, including the account and
-  the password. Save important files outside the machine. Persistent storage is
-  the next milestone.
+- **Storage is still evolving.** The installer writes the system image to an
+  ATA/AHCI disk, verifies it and erases the target disk in the process. There
+  is no partition editor, no upgrade path and no recovery console. A live boot
+  keeps user files in RAM. Small settings files, including the account name,
+  are saved to a WindClone persistent store when a data disk is available;
+  passwords, files in RAM and the Recycle Bin do not survive a reboot of a live
+  session.
 - **No GPU acceleration.** The compositor draws into a linear framebuffer with
   the CPU. The result is smooth on QEMU at 1024×768, but it is not a 3D stack.
 - **Limited hardware support.** The tested target is QEMU with PS/2 input, an
-  e1000 NIC and a linear framebuffer. Real hardware support is still narrow.
+  e1000 NIC and a linear framebuffer. ATA and AHCI disks are supported by the
+  installer. Real hardware support is still narrow.
 - **The browser is not Chromium.** It has a real TLS stack, a real JavaScript
   engine and a DOM, and it renders real sites such as github.com and the
   YouTube home page. Complex web apps, full CSS layout and every modern web API
@@ -169,8 +250,9 @@ cd windclone
 make -j"$(nproc)"
 ```
 
-The result is `windclone.iso`, a hybrid image that boots from CD or USB on
-BIOS and UEFI machines.
+The result is `windclone.iso`. For 0.1.430 it is **29 057 024 bytes**
+(about 27.7 MiB): a hybrid image that boots from CD or USB on BIOS and UEFI
+machines and also carries the installer payload (`boot/install.img`).
 
 ### Run in QEMU
 
@@ -193,6 +275,14 @@ qemu-system-x86_64 -cdrom windclone.iso -m 512 \
   -drive if=pflash,format=raw,file=/tmp/windclone-vars.fd
 ```
 
+To try the installer, add an empty disk and boot the ISO:
+
+```bash
+qemu-img create -f raw /tmp/windclone-disk.img 64M
+qemu-system-x86_64 -cdrom windclone.iso -boot d -m 512 \
+  -drive file=/tmp/windclone-disk.img,format=raw,if=ide
+```
+
 ### Write the ISO to a USB stick
 
 > This erases the target device. Check the device name twice.
@@ -204,18 +294,34 @@ sudo dd if=windclone.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ## Use
 
 - Click an icon or a taskbar button to open or focus a window.
-- Double-click a folder or file in Explorer to open it.
-- Right-click the desktop or a file for the context menu.
-- At the sign-in screen, choose AZERTY or QWERTY with a click or Tab. The
-  password is optional. `Win+L` locks the session again.
+- Double-click a folder or file in Explorer to open it. Right-click the
+  desktop or a file for the context menu.
+- Double-click "Installer WindClone" to install the system to a disk. The
+  installer asks for confirmation and warns that the target disk will be
+  erased.
+- At the sign-in screen, choose an account, pick AZERTY or QWERTY with a click
+  or Tab, and type the optional password. `Win+L` locks the session again.
+  `Ctrl+Alt+Suppr` opens the security screen.
+- In Settings > Comptes, add an account with a name and an optional password.
 - Use the Start button, or the Windows key, to open the Start menu and search.
 - `Win+R` opens Run. `Win+D` shows the desktop. `Alt+Tab` switches windows.
 - `Alt+F4` closes the focused window. `Win+Left/Right/Up/Down` snaps it, or drag
-  a window to a screen edge for Aero Snap.
-- In Explorer, drag a file or folder onto a folder to move it, or onto the
-  desktop Recycle Bin icon. `Supprimer` also moves to the Recycle Bin.
-- In the browser, `Ctrl+L` focuses the URL bar, `Ctrl+T` opens a tab and
-  `Ctrl+W` closes it.
+  a window to a screen edge for Aero Snap. `Win+Tab` opens Task View.
+- Right-click an app in the Start menu or Explorer to pin it to the taskbar or
+  unpin it.
+- In Explorer, create a folder with "Nouveau dossier", drag a file or folder
+  onto another folder to move it, or onto the desktop Recycle Bin icon.
+  `Supprimer` moves to the Recycle Bin; right-click an item for Properties or
+  Alt+Enter. In the Recycle Bin, restore selected items or all items, or empty
+  it.
+- In the browser, `Ctrl+L` focuses the URL bar, `Ctrl+T` opens a tab, `Ctrl+W`
+  closes it and `Ctrl+Tab` cycles tabs. `Ctrl+F` finds text in the page;
+  `Ctrl+Plus`, `Ctrl+Minus` and `Ctrl+0` zoom the page. Favorites and downloads
+  are in the toolbar.
+- In Notepad, the Police menu chooses Selawik, Grande or Gras. Zoom changes the
+  text size from 75% to 200%. Annuler and Rétablir undo and redo edits.
+- In Settings, switch light/dark theme and wallpaper in Personnalisation, set a
+  manual DNS server in Réseau, or adjust volume and mute in Son.
 - Type `help` in the terminal to list commands.
 
 ## Tests
@@ -235,27 +341,39 @@ log, so a pass describes behaviour, not pixels alone.
 
 ## Project status
 
-**Beta.** Version **0.1.422** is a beta release. The system boots, runs programs
-and provides a usable graphical shell with a real browser, but it is not ready
-for production or for replacing Windows. The first stable release will be 1.0.
-Until then, interfaces, storage and compatibility may change.
+**Beta.** Version **0.1.430** is a beta release. The system boots, runs programs
+and provides a usable graphical shell with a real browser and a disk installer,
+but it is not ready for production or for replacing Windows. The first stable
+release will be 1.0. Until then, interfaces, storage and compatibility may
+change.
 
 Recent beta milestones:
 
+- **0.1.430** — Explorer (new folder, drag between folders, folder Properties),
+  Notepad (font, zoom, undo/redo), Settings Applications and Sound pages.
+- **0.1.429** — installer to disk, Ctrl+Alt+Suppr security screen, taskbar
+  pinning.
+- **0.1.428** — multiple user accounts, Recycle Bin restore and empty, Network
+  page with manual DNS.
+- **0.1.427** — favorites bar, downloads list, find in page (`Ctrl+F`) and zoom,
+  Task Manager tabs, persistent theme and wallpaper, file search.
+- **0.1.426** — file associations, Task Manager and repaired test scenarios.
+- **0.1.425** — taskbar jumplist, Task View, virtual desktops and `Win+Z`.
+- **0.1.424** — notification tray, `Win+R/L/V` shortcuts and `Alt+Enter`
+  Properties.
+- **0.1.423** — Windows shortcuts and gestures, Explorer test harness and drag
+  and drop.
 - **0.1.422** — real YouTube DASH streams (separate fMP4 video and AAC audio)
   and the SVG DOM API (`createElementNS`, SVG attributes).
 - **0.1.421** — ES modules, larger scripts, UTF-8 safety and a YouTube embedded
   grid fallback.
 - **0.1.42x** — additional root certificates, larger script and page budgets,
-  performance timing in the browser.
-- **0.1.42x** — gzip/deflate decoding, larger pages, cross-origin scripts and
-  modern JavaScript APIs.
-- **0.1.42x** — JavaScript execution with Duktape and the DOM bridge.
-- **0.1.42x** — forms, cookie jar and session persistence.
+  performance timing in the browser, gzip/deflate decoding and modern
+  JavaScript APIs.
 
 Planned work, in rough order:
 
-1. Persistent writable storage and an installer.
+1. More storage options: partition choice, upgrades and recovery.
 2. Better hardware coverage: storage, input, display and more network cards.
 3. A stronger browser engine with broader HTML/CSS layout support.
 4. More complete PowerShell cmdlets and object pipelines.
@@ -274,6 +392,7 @@ This roadmap is a direction, not a promise of dates.
 | `rootfs/` | Files packed into the initrd: docs, samples and configuration. |
 | `tools/` | Build, asset, QEMU and test scripts. |
 | `docs/` | Screenshots, wallpaper, roadmap and contribution notes. |
+| `captures/` | Raw QEMU captures for the latest beta features. |
 | `limine/` | Bootloader binaries fetched by `tools/fetch-limine.sh`. |
 
 ## Contributing

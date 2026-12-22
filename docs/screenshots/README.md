@@ -4,7 +4,7 @@ Each PNG here is the framebuffer of a QEMU run, captured after real PS/2 mouse
 and keyboard input (the monitor sequence of `tools/qemu-desktop.py`). They are
 not mock-ups.
 
-The 0.1.422 set (beta):
+The 0.1.430 set (beta):
 
 | File | Scenario |
 |---|---|
@@ -19,9 +19,41 @@ The 0.1.422 set (beta):
 | `github.png` | Browser showing github.com over HTTPS with a verified certificate |
 | `youtube.png` | Browser showing the YouTube home page with its video grid |
 | `youtube-play.png` | Video player decoding a real YouTube DASH stream (H.264 video, separate AAC audio) |
+| `installer-sans-disque.png` | Installer: no ATA/AHCI disk detected |
+| `installer-disque.png` | Installer: choosing the target disk |
+| `installer-termine.png` | Installer: installation complete, disk boots without the CD |
+| `securite-ecran.png` | Ctrl+Alt+Suppr security screen |
+| `comptes-ajouter.png` | Settings > Comptes with the add-account form |
+| `connexion-multi.png` | Sign-in screen with several accounts (user, bob, visiteur) |
+| `connexion-verrou.png` | Locked session for the bob account |
+| `theme-sombre.png` | Settings with the dark theme |
+| `theme-menu-sombre.png` | Start menu with the dark theme |
+| `theme-explorateur-sombre.png` | Explorer with the dark theme |
+| `securite-gestionnaire.png` | Task Manager, Processus tab |
+| `taches-performances.png` | Task Manager, Performances tab |
+| `taches-demarrage.png` | Task Manager, Démarrage tab |
+| `epingler-menu.png` | Start menu context menu with "Épingler à la barre des tâches" |
+| `desepingler-menu.png` | Start menu context menu with "Désépingler" |
+| `barre-volume.png` | Quick settings panel with the volume slider |
+| `barre-calendrier.png` | Calendar and clock flyout |
+| `explorateur-nouveau-dossier.png` | Explorer with a newly created folder |
+| `explorateur-nouveau-dossier-dialogue.png` | New folder name dialog |
+| `explorateur-proprietes-dossier.png` | Folder Properties dialog (Général tab) |
+| `dialogue-bloc-notes-enregistrer.png` | Notepad Save As dialog |
+| `dialogue-paint-enregistrer.png` | Paint Save As dialog |
+| `corbeille-restaurer.png` | Recycle Bin with a selected item and the Restore command |
+| `corbeille-vide.png` | Recycle Bin after emptying |
+| `reseau-parametres.png` | Settings > Réseau with the manual DNS field |
+| `reseau-navigateur.png` | Browser page loaded after applying the manual DNS |
+| `bloc-notes-police-zoom.png` | Notepad with a larger font and zoom |
+| `bloc-notes-zoom-menu-police.png` | Notepad with the Police menu open |
+| `parametres-applications.png` | Settings > Applications (installed programs) |
+| `parametres-son.png` | Settings > Son with the volume slider |
+| `parametres-son-muet.png` | Settings > Son with mute enabled |
 
-The account in the captures is the default local account, `user`. All the
-ISO builds boot live from RAM, so no user name from a real person is stored or
-shown.
+The account names in the captures are the default local account `user` and the
+test accounts `bob` and `visiteur`. No user name from a real person is stored
+or shown.
 
-The captures come from a 1024x768 framebuffer with the beta build `0.1.422`.
+The captures come from a 1024x768 framebuffer with beta builds from 0.1.42x up
+to `0.1.430`. The source captures are kept in `captures/`.
