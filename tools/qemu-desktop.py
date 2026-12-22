@@ -1437,6 +1437,106 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"shell: running 'echo' from the prompt")
 
+    elif sc == "dialogs":
+        # Real Notepad and Paint Open/Save dialogs, writing /docs files to
+        # the data disk, then opening them again and showing them in Explorer.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
+        mark = len(read_log())
+        mon.type_text("notepad")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: note opened via shell")
+        time.sleep(0.4)
+        mon.type_text("bonjour monde")
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.key("ctrl-s")
+        wait_serial_after(mark, r"wm: notewin dialog /tmp \d+ entries")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-dialog-bloc-notes.png")
+        mon.type_text("/docs/dialogue.txt")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: notewin dialog accept /docs/dialogue\.txt")
+        wait_serial_after(mark, r"disk_save: file /docs/dialogue\.txt")
+        wait_serial_after(mark, r"disk_save: done")
+        wait_serial_after(mark, r"wm: notewin saved /docs/dialogue\.txt")
+
+        mark = len(read_log())
+        mon.key("ctrl-o")
+        wait_serial_after(mark, r"wm: notewin dialog / \d+ entries")
+        time.sleep(0.3)
+        mon.type_text("/docs/dialogue.txt")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: notewin dialog accept /docs/dialogue\.txt")
+        wait_serial_after(mark, r"wm: notewin opened /docs/dialogue\.txt 13 bytes")
+
+        mon.qmp.chord("meta_l-r")
+        wait_serial_after(mark, r"wm: run dialog opened")
+        mark = len(read_log())
+        mon.type_text("paint")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: paint opened via shell")
+        wait_serial_after(mark, r"paint: opened")
+        time.sleep(0.3)
+        mon.click(320, 243)
+        wait_serial_after(mark, r"paint: stroke \d+ pixels")
+        mon.key("s")
+        wait_serial_after(mark, r"paint: save as \(type name, Enter\)")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-dialog-paint.png")
+        mon.type_text("/docs/dialogue.png")
+        mon.key("ret")
+        wait_serial_after(mark, r"paint: dialog accept /docs/dialogue\.png")
+        wait_serial_after(mark, r"disk_save: file /docs/dialogue\.png")
+        wait_serial_after(mark, r"disk_save: done")
+        wait_serial_after(mark, r"paint: saved docs/dialogue\.png \(png\)")
+
+        mark = len(read_log())
+        mon.key("o")
+        wait_serial_after(mark, r"paint: open dialog")
+        time.sleep(0.3)
+        mon.type_text("dialogue.png")
+        mon.key("ret")
+        wait_serial_after(mark, r"paint: dialog accept /docs/dialogue\.png")
+        wait_serial_after(mark, r"paint: loaded docs/dialogue\.png")
+
+        mark = len(read_log())
+        mon.key("meta_l-e")
+        wait_serial_after(mark, r"wm: shortcut Win\+E")
+        wait_serial_after(mark, r"wm: explorer tab DOCS")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-dialog-explorateur.png")
+
+    elif sc == "startfile":
+        # Start-menu search finds a non-recent VFS file by name and opens it
+        # with its associated program (text -> Notepad, image -> Photos).
+        mon.qmp.chord("meta_l")
+        wait_serial(r"wm: start menu opened")
+        mark = len(read_log())
+        mon.type_text("lisez")
+        wait_serial_after(mark, r"wm: start search lisez apps=\d+ files=\d+")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-recherche-fichier.png")
+        mark = len(read_log())
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: start file /docs/lisez-moi\.txt")
+        wait_serial_after(mark, r"wm: assoc txt note /docs/lisez-moi\.txt")
+        wait_serial_after(mark, r"wm: notewin opened /docs/lisez-moi\.txt \d+ bytes")
+
+        mon.qmp.chord("meta_l")
+        wait_serial_after(mark, r"wm: start menu opened")
+        mark = len(read_log())
+        mon.type_text("image")
+        wait_serial_after(mark, r"wm: start search image apps=\d+ files=\d+")
+        body = read_log()[mark:]
+        fm = re.search(r"wm: start search image apps=\d+ files=(\d+)", body)
+        if not fm or int(fm.group(1)) < 1:
+            raise SystemExit("startfile: no VFS file matched image: %r" % body[-300:])
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: start file /Bureau/image\.png")
+        wait_serial_after(mark, r"wm: assoc image viewer /Bureau/image\.png")
+        wait_serial_after(mark, r"photo: opened Bureau \d+ images")
+
     elif sc == "paintpng":
         mon.type_text("paint\n")
         wait_serial(r"paint: opened")
@@ -9322,6 +9422,43 @@ def scenario_actions(sc, mon, W, H):
         if count_serial(r"taskmgr: listed \d+ processes") < 1:
             raise SystemExit("taskmgr listed no processes")
 
+    elif sc == "taskperf":
+        # Task Manager tabs: Processus, Performances (memory, process count,
+        # uptime), Démarrage read-only, and the disabled end-task button.
+        mark = len(read_log())
+        mon.key("ctrl-shift-esc")
+        wait_serial_after(mark, r"wm: shortcut Ctrl\+Shift\+Esc")
+        wait_serial_after(mark, r"wm: taskmgr opened via shell")
+        wait_serial_after(mark, r"taskmgr: opened")
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.click(640, 140)                    # Performances tab
+        wait_serial_after(mark, r"taskmgr: tab performance")
+        wait_serial_after(mark, r"taskmgr: perf tab .*procs=\d+ uptime=\d+s")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taches-performances.png")
+        mark = len(read_log())
+        mon.click(525, 140)                    # Démarrage tab
+        wait_serial_after(mark, r"taskmgr: tab startup")
+        wait_serial_after(mark, r"taskmgr: startup \d+ entries")
+        wait_serial_after(mark, r"taskmgr: startup_row pid \d+ name \w+ state \w+")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taches-demarrage.png")
+        mark = len(read_log())
+        mon.click(339, 526)                    # Fin de tâche (disabled here)
+        wait_serial_after(mark, r"taskmgr: cannot end this task")
+        if "taskmgr: killed" in read_log()[mark:]:
+            raise SystemExit("taskperf: end task killed a process on Démarrage")
+        mark = len(read_log())
+        mon.click(425, 140)                    # Processus tab
+        wait_serial_after(mark, r"taskmgr: tab process")
+        mon.click(227, 526)                    # Actualiser
+        wait_serial_after(mark, r"taskmgr: refresh")
+        wait_serial_after(mark, r"taskmgr: row pid \d+ name \w+")
+        mark = len(read_log())
+        mon.click(*title_button((170, 90, 600, 460), 2))
+        wait_serial_after(mark, r"taskmgr: closed")
+
     elif sc == "endtask":
         # Start calc as a real program window, open Task Manager with
         # Ctrl+Shift+Esc, select calc's row, click Fin de tâche, and prove the
@@ -9496,6 +9633,30 @@ MARKERS = {
     "browserhttp": ["http: status 200", "browser: title WindClone Media",
                    "http: status 404"],
     "winsearch": ["wm: start menu opened", "wm: start launch", "start: recent"],
+    "dialogs": ["wm: notewin dialog accept /docs/dialogue.txt",
+                "disk_save: file /docs/dialogue.txt", "disk_save: done",
+                "wm: notewin saved /docs/dialogue.txt",
+                "wm: notewin opened /docs/dialogue.txt 13 bytes",
+                "paint: dialog accept /docs/dialogue.png",
+                "disk_save: file /docs/dialogue.png",
+                "paint: saved docs/dialogue.png (png)",
+                "paint: loaded docs/dialogue.png",
+                "wm: explorer tab DOCS"],
+    "taskperf": ["wm: shortcut Ctrl+Shift+Esc", "taskmgr: opened",
+                 "taskmgr: tab performance", "taskmgr: perf tab ",
+                 "taskmgr: tab startup", "taskmgr: startup ",
+                 "taskmgr: startup_row pid ", "taskmgr: cannot end this task",
+                 "taskmgr: tab process", "taskmgr: refresh",
+                 "taskmgr: closed"],
+    "startfile": ["wm: start search lisez apps=", "wm: start file /docs/lisez-moi.txt",
+                  "wm: assoc txt note /docs/lisez-moi.txt",
+                  "wm: notewin opened /docs/lisez-moi.txt",
+                  "wm: start search image apps=",
+                  "wm: start file /Bureau/image.png",
+                  "wm: assoc image viewer /Bureau/image.png",
+                  "photo: opened Bureau"],
+    "theme": ["wm: wallpaper style 2", "settings: theme dark", "wm: theme dark",
+              "settings: values ", "theme=dark wall=2"],
     "ctxmenu":   ["wm: context menu desktop", "wm: desktop new folder",
                   "wm: desktop file deleted"],
     "alttab":    ["wm: switcher", "wm: switched to", "wm: switcher cancelled"],
@@ -10752,6 +10913,72 @@ def run_browsercookies_scenario(iso, shot=None):
     print("    ok: browsercookies -> login form, GET/POST, cookies attributes, 302 /bienvenue, secure refused in clear, session/back/scope, persistence after reboot")
 
 
+def run_theme_scenario(iso, shot=None):
+    """Choose dark theme and wallpaper 2 in Paramètres on a data disk,
+    reboot, and require both to come back from /settings.ini."""
+    disk = "/tmp/wc-theme-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-theme-boot1.log",
+                        "/tmp/wc-theme-boot1-mon",
+                        "/tmp/wc-theme-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        mon.right_click(W // 2, 24)
+        _settings_wait(log1, r"wm: context menu desktop", 30)
+        mon.click(W // 2 + 40, 24 + 4 + 4 * 22 + 11)
+        _settings_wait(log1, r"wm: desktop display settings", 30)
+        time.sleep(0.4)
+        mon.click(614, 250)                    # wallpaper Aurore (style 2)
+        _settings_wait(log1, r"settings: wallpaper 2", 30)
+        _settings_wait(log1, r"wm: wallpaper style 2", 30)
+        mon.click(851, 507)                    # theme toggle -> dark
+        _settings_wait(log1, r"settings: theme dark", 30)
+        _settings_wait(log1, r"wm: theme dark", 30)
+        _settings_wait(log1, r"settings: saved", 30)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-theme-sombre.png")
+        mon.qmp.chord("meta_l")
+        _settings_wait(log1, r"wm: start menu opened", 30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-theme-menu.png")
+        mon.key("esc")
+        _settings_wait(log1, r"wm: start menu closed", 30)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait(log1, r"wm: shortcut Win\+E", 30)
+        _settings_wait(log1, r"wm: explorer tab DOCS", 30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-theme-explorateur.png")
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-theme-boot2.log",
+                        "/tmp/wc-theme-boot2-mon",
+                        "/tmp/wc-theme-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: loaded", 60)
+        _settings_wait(log2, r"wm: wallpaper style 2", 60)
+        _settings_wait(log2, r"wm: theme dark", 60)
+        txt2 = open(log2, errors="replace").read()
+        need = ["settings: values ", "theme=dark wall=2"]
+        for n in need:
+            if n not in txt2:
+                raise SystemExit("theme reboot: missing %s" % n)
+        time.sleep(0.6)
+        mon2.shot("/tmp/wc-theme-apres-reboot.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: theme -> dark theme and wallpaper 2 persisted across reboot")
+
+
 def run_iconpersist_scenario(iso, shot=None):
     """Drag a shell icon on a fresh data disk, reboot, and require the saved
     position to come back from /desktop.ini on the second boot."""
@@ -10815,6 +11042,10 @@ def main():
         run_browsercookies_scenario(iso, shot)
         return
 
+    if sc == "theme":
+        run_theme_scenario(iso, shot)
+        return
+
     for f in (LOG, MON, QMP):
         if os.path.exists(f):
             os.remove(f)
@@ -10830,6 +11061,13 @@ def main():
         if os.path.exists(ahci_img):
             os.remove(ahci_img)
         make_ahci_image(ahci_img)
+    dialogs_disk = None
+    if sc == "dialogs":
+        dialogs_disk = "/tmp/wc-dialogs.img"
+        if os.path.exists(dialogs_disk):
+            os.remove(dialogs_disk)
+        with open(dialogs_disk, "wb") as fh:
+            fh.truncate(64 * 1024 * 1024)
     audio_wav = None
     if sc in ("audio", "soundapi", "vidplayaudio"):
         audio_wav = "/tmp/wc-audio.wav"
@@ -10934,6 +11172,8 @@ def main():
         time.sleep(1.0)
 
     qemu_extra = []
+    if dialogs_disk:
+        qemu_extra += ["-drive", "file=%s,format=raw" % dialogs_disk]
     if sc == "ahci":
         # -boot d keeps SeaBIOS on the CD: with an AHCI disk attached the BIOS
         # would otherwise try the blank FAT disk first and stall before the ISO.

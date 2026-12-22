@@ -4371,7 +4371,9 @@ static void ctx_place(int mx, int my, int W, int H)
  * the picture a shortcut shows and the picture a click shows cannot differ. */
 static void cycle_wallpaper(int W, int H)
 {
-    wall_set(wall_style == 3 ? 1 : wall_style + 1, W, H);
+    int next = wall_style == 3 ? 1 : wall_style + 1;
+    wall_set(next, W, H);
+    settings_store_wall(next);
 }
 
 static void notif_push(const char *t, const char *x, int icon);
@@ -6977,6 +6979,13 @@ static void perform_menu_action(int action)
             shell_launch(p);
             klog("wm: start launched %s", p);
         }
+        break;
+    case SM_ACT_FILE:
+        serial_write("wm: start opened file ");
+        serial_write(p);
+        serial_write("\n");
+        desktop_open_file(p);
+        klog("wm: start file %s", p);
         break;
     case SM_ACT_EXPLORER:
         open_fixed(WIN_EXPLORER);

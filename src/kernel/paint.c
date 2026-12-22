@@ -14,6 +14,17 @@
 #include "keyboard.h"
 #include "timer.h"
 #include "i18n.h"
+#include "desktop.h"
+
+#define P_BG      (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xE8, 0xE8, 0xE8))
+#define P_TOOLBAR (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xDD, 0xDD, 0xDD))
+#define P_BTN     (desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xFA, 0xFA, 0xFA))
+#define P_INK     (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x00, 0x00, 0x00))
+#define P_MUTED   (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x60, 0x60, 0x60))
+#define P_EDGE    (desktop_theme() ? gfx_rgb(0x4A, 0x4A, 0x4A) : gfx_rgb(0x80, 0x80, 0x80))
+#define P_FIELD   (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF))
+#define P_DIALOG  (desktop_theme() ? gfx_rgb(0x28, 0x28, 0x28) : gfx_rgb(0xF5, 0xF5, 0xF5))
+#define P_SEL     (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xCC, 0xE4, 0xF7))
 
 #define CW 320
 #define CH 240
@@ -981,6 +992,9 @@ static void dlg_accept(void) {
         dlg_goto(target);
         return;
     }
+    serial_write("paint: dialog accept ");
+    serial_write(target);
+    serial_write("\n");
     if (dialog == 1) {
         if (!has_ext(target)) {
             int n = (int)strlen(target);
@@ -1239,8 +1253,8 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         }
         if (mx >= okx && mx < okx + 84 && my >= by && my < by + 28) { dlg_accept(); was_left = left; return 1; }
         if (mx >= cx && mx < cx + 84 && my >= by && my < by + 28) { dlg_close(); was_left = left; return 1; }
-        int ly = dy + 88;
-        int rows = (dh - 130) / 18; if (rows > 12) rows = 12;
+        int ly = dy + 70;
+        int rows = (dh - 100) / 18; if (rows > 16) rows = 16;
         for (int i = 0; i < dlg_count && i < rows; i++) {
             int ry = ly + i * 18;
             if (mx >= dx + 8 && mx < dx + dw - 8 && my >= ry - 2 && my < ry + 16) {
@@ -1405,17 +1419,17 @@ void paint_draw(int x, int y, int w, int h) {
         if (dialog) dlg_close();
     }
     int W = w;
-    gfx_fill(x, y, w, h, gfx_rgb(0xE8, 0xE8, 0xE8));
+    gfx_fill(x, y, w, h, P_BG);
     /* toolbar */
-    gfx_fill(x, y, w, TOOLBAR, gfx_rgb(0xDD, 0xDD, 0xDD));
-    gfx_fill(x, y + TOOLBAR - 1, w, 1, gfx_rgb(0xB0, 0xB0, 0xB0));
+    gfx_fill(x, y, w, TOOLBAR, P_TOOLBAR);
+    gfx_fill(x, y + TOOLBAR - 1, w, 1, P_EDGE);
     const char *labels[4] = {"Nouveau", "Ouvrir", "Enreg.", "Enreg. sous"};
     int bx[4] = {4, 56, 108, 160};
     int bw[4] = {48, 48, 48, 64};
     for (int i = 0; i < 4; i++) {
-        gfx_fill(x + bx[i], y + 4, bw[i], 28, gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(x + bx[i], y + 4, bw[i], 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + bx[i] + 5, y + 12, labels[i], gfx_rgb(0, 0, 0));
+        gfx_fill(x + bx[i], y + 4, bw[i], 28, P_BTN);
+        gfx_frame(x + bx[i], y + 4, bw[i], 28, P_EDGE);
+        gfx_text_ui(x + bx[i] + 5, y + 12, labels[i], P_INK);
     }
     int base = x + 238;
     for (int i = 0; i < 8; i++) {
@@ -1424,16 +1438,16 @@ void paint_draw(int x, int y, int w, int h) {
         if (i == color_idx && !eraser) gfx_frame(sx - 1, y + 7, 22, 22, gfx_rgb(0, 0, 0));
     }
     int tx = base + 8 * 24 + 8;
-    gfx_fill(tx, y + 8, 20, 20, gfx_rgb(0xEE, 0xEE, 0xEE)); gfx_frame(tx, y + 8, 20, 20, gfx_rgb(0x80, 0x80, 0x80)); gfx_text_ui(tx + 6, y + 12, "-", gfx_rgb(0, 0, 0));
+    gfx_fill(tx, y + 8, 20, 20, P_BTN); gfx_frame(tx, y + 8, 20, 20, P_EDGE); gfx_text_ui(tx + 6, y + 12, "-", P_INK);
     tx += 24;
-    gfx_fill(tx, y + 8, 20, 20, gfx_rgb(0xEE, 0xEE, 0xEE)); gfx_frame(tx, y + 8, 20, 20, gfx_rgb(0x80, 0x80, 0x80)); gfx_text_ui(tx + 5, y + 12, "+", gfx_rgb(0, 0, 0));
+    gfx_fill(tx, y + 8, 20, 20, P_BTN); gfx_frame(tx, y + 8, 20, 20, P_EDGE); gfx_text_ui(tx + 5, y + 12, "+", P_INK);
     tx += 28;
-    gfx_fill(tx, y + 8, 48, 20, eraser ? gfx_rgb(0xFF, 0xA0, 0xA0) : gfx_rgb(0xEE, 0xEE, 0xEE));
-    gfx_frame(tx, y + 8, 48, 20, gfx_rgb(0x80, 0x80, 0x80));
-    gfx_text_ui(tx + 5, y + 12, "Gomme", gfx_rgb(0, 0, 0));
+    gfx_fill(tx, y + 8, 48, 20, eraser ? gfx_rgb(0xFF, 0xA0, 0xA0) : P_BTN);
+    gfx_frame(tx, y + 8, 48, 20, P_EDGE);
+    gfx_text_ui(tx + 5, y + 12, "Gomme", P_INK);
     tx += 52;
-    gfx_fill(tx, y + 8, 48, 20, gfx_rgb(0xEE, 0xEE, 0xEE)); gfx_frame(tx, y + 8, 48, 20, gfx_rgb(0x80, 0x80, 0x80));
-    gfx_text_ui(tx + 5, y + 12, "Effacer", gfx_rgb(0, 0, 0));
+    gfx_fill(tx, y + 8, 48, 20, P_BTN); gfx_frame(tx, y + 8, 48, 20, P_EDGE);
+    gfx_text_ui(tx + 5, y + 12, "Effacer", P_INK);
 
     /* left tool sidebar */
     const char *tlabels[9] = { tr("paint_tool_pencil"), tr("paint_tool_line"),
@@ -1445,11 +1459,11 @@ void paint_draw(int x, int y, int w, int h) {
         int ty = tby + i * 32;
         int sel = (i < 5 && tool == i && !eraser) || (i == 5 && eraser && tool == 0) ||
                   (i == 7 && tool == 5) || (i == 8 && tool == 6);
-        gfx_fill(tbx, ty, 96, 28, sel ? gfx_rgb(0xCC, 0xE4, 0xF7) : gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(tbx, ty, 96, 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(tbx + 8, ty + 8, tlabels[i], gfx_rgb(0, 0, 0));
+        gfx_fill(tbx, ty, 96, 28, sel ? P_SEL : P_BTN);
+        gfx_frame(tbx, ty, 96, 28, P_EDGE);
+        gfx_text_ui(tbx + 8, ty + 8, tlabels[i], P_INK);
     }
-    gfx_text_ui(tbx, tby + 9 * 32 + 4, "1-7 E U  Y/V", gfx_rgb(0x60, 0x60, 0x60));
+    gfx_text_ui(tbx, tby + 9 * 32 + 4, "1-7 E U  Y/V", P_MUTED);
 
     /* canvas */
     int ox, oy;
@@ -1479,45 +1493,45 @@ void paint_draw(int x, int y, int w, int h) {
     status[si++] = ' ';
     status[si++] = (char)('0' + brush);
     status[si] = '\0';
-    gfx_text_ui(ox, oy + CH + 8, status, gfx_rgb(0x33, 0x33, 0x33));
+    gfx_text_ui(ox, oy + CH + 8, status, P_INK);
     (void)W;
 
     /* file dialog */
     if (dialog) {
         int dx = x + 16, dy = y + 14, dw = w - 32, dh = h - 28;
         gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 60);
-        gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF5, 0xF5, 0xF5));
-        gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
-        gfx_text_ui(dx + 12, dy + 8, dialog == 1 ? "Enregistrer sous" : "Ouvrir une image", gfx_rgb(0, 0, 0));
-        gfx_text_ui(dx + 12, dy + 24, dlg_dir, gfx_rgb(0x33, 0x66, 0xAA));
+        gfx_fill(dx, dy, dw, dh, P_DIALOG);
+        gfx_frame(dx, dy, dw, dh, P_EDGE);
+        gfx_text_ui(dx + 12, dy + 8, dialog == 1 ? "Enregistrer sous" : "Ouvrir", P_INK);
+        gfx_text_ui(dx + 12, dy + 24, dlg_dir, gfx_rgb(0x00, 0x78, 0xD4));
         /* up + path field */
-        gfx_fill(dx + 10, dy + 36, 74, 24, gfx_rgb(0xEA, 0xEA, 0xEA));
-        gfx_frame(dx + 10, dy + 36, 74, 24, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(dx + 18, dy + 42, "^ Haut", gfx_rgb(0, 0, 0));
-        gfx_fill(dx + 92, dy + 36, dw - 104, 24, gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_frame(dx + 92, dy + 36, dw - 104, 24, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(dx + 98, dy + 42, dlg_buf, gfx_rgb(0, 0, 0));
-        gfx_fill(dx + 98 + gfx_text_ui_width(dlg_buf), dy + 41, 1, 14, gfx_rgb(0, 0, 0));
+        gfx_fill(dx + 10, dy + 36, 74, 24, P_BTN);
+        gfx_frame(dx + 10, dy + 36, 74, 24, P_EDGE);
+        gfx_text_ui(dx + 18, dy + 42, "^ Haut", P_INK);
+        gfx_fill(dx + 92, dy + 36, dw - 104, 24, P_FIELD);
+        gfx_frame(dx + 92, dy + 36, dw - 104, 24, P_EDGE);
+        gfx_text_ui(dx + 98, dy + 42, dlg_buf, P_INK);
+        gfx_fill(dx + 98 + gfx_text_ui_width(dlg_buf), dy + 41, 1, 14, P_INK);
         /* list */
-        gfx_fill(dx + 8, dy + 66, dw - 16, dh - 110, gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_frame(dx + 8, dy + 66, dw - 16, dh - 110, gfx_rgb(0xC0, 0xC0, 0xC0));
+        gfx_fill(dx + 8, dy + 66, dw - 16, dh - 110, P_FIELD);
+        gfx_frame(dx + 8, dy + 66, dw - 16, dh - 110, P_EDGE);
         int ly = dy + 70;
         int rows = (dh - 100) / 18; if (rows > 16) rows = 16;
         for (int i = 0; i < dlg_count && i < rows; i++) {
             int ry = ly + i * 18;
-            if (i == dlg_sel) gfx_fill(dx + 10, ry - 2, dw - 20, 18, gfx_rgb(0xCC, 0xE4, 0xF7));
+            if (i == dlg_sel) gfx_fill(dx + 10, ry - 2, dw - 20, 18, P_SEL);
             char label[96]; int li = 0;
             if (dlg_isdir[i]) label[li++] = '[';
             for (int k = 0; dlg_names[i][k] && li < 92; k++) label[li++] = dlg_names[i][k];
             if (dlg_isdir[i]) label[li++] = ']';
             label[li] = '\0';
-            gfx_text_ui(dx + 14, ry, label, gfx_rgb(0, 0, 0));
+            gfx_text_ui(dx + 14, ry, label, P_INK);
         }
-        if (dlg_count == 0) gfx_text_ui(dx + 14, ly, "(dossier vide)", gfx_rgb(0x80, 0x80, 0x80));
+        if (dlg_count == 0) gfx_text_ui(dx + 14, ly, "(dossier vide)", P_MUTED);
         int okx = dx + dw - 190, cx = dx + dw - 98, by = dy + dh - 34;
         gfx_fill(okx, by, 84, 28, gfx_rgb(0x00, 0x78, 0xD4));
         gfx_text_ui(okx + 14, by + 8, dialog == 1 ? "Enregistrer" : "Ouvrir", gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_fill(cx, by, 84, 28, gfx_rgb(0xEA, 0xEA, 0xEA)); gfx_frame(cx, by, 84, 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(cx + 18, by + 8, "Annuler", gfx_rgb(0, 0, 0));
+        gfx_fill(cx, by, 84, 28, P_BTN); gfx_frame(cx, by, 84, 28, P_EDGE);
+        gfx_text_ui(cx + 18, by + 8, "Annuler", P_INK);
     }
 }

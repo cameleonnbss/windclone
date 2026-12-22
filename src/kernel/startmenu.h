@@ -12,6 +12,7 @@ enum sm_action {
     SM_ACT_NONE = 0,       /* outside, or nothing chosen                  */
     SM_ACT_CONSUMED,       /* a click the panel used, no action follows   */
     SM_ACT_PROGRAM,        /* payload: /bin name                          */
+    SM_ACT_FILE,           /* payload: full path to open by association   */
     SM_ACT_EXPLORER,       /* payload: path to open                       */
     SM_ACT_SETTINGS,       /* payload: page number as text                */
     SM_ACT_TERMINAL,

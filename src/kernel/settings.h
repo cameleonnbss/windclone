@@ -37,6 +37,7 @@ void settings_set_res(int v);
 void settings_toggle_theme(void);
 void settings_toggle_anim(void);
 void settings_cycle_wall(void);
+void settings_store_wall(int style);
 void settings_toggle_lang(void);
 void settings_adjust_time(int minutes);
 void settings_cycle_name(void);

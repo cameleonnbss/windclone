@@ -32,12 +32,17 @@
 #include "string.h"
 #include "wallpaper_data.h"
 
-#define C_INK_S      gfx_rgb(0x1A, 0x1A, 0x1A)
-#define C_MUTED_S    gfx_rgb(0x5C, 0x5C, 0x5C)
-#define C_BORDER_S   gfx_rgb(0xE0, 0xE0, 0xE0)
+#define C_INK_S      (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A))
+#define C_MUTED_S    (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C))
+#define C_BORDER_S   (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0))
 #define C_WHITE_S    gfx_rgb(0xFF, 0xFF, 0xFF)
 #define C_ACCENT_S   gfx_rgb(0x00, 0x78, 0xD4)
-#define C_CARD_S     gfx_rgb(0xFA, 0xFA, 0xFA)
+#define C_CARD_S     (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xFA, 0xFA, 0xFA))
+#define C_BG_S       (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF))
+#define C_SIDE_S     (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xF7, 0xF7, 0xF7))
+#define C_HOVER_S    (desktop_theme() ? gfx_rgb(0x33, 0x33, 0x33) : gfx_rgb(0xED, 0xED, 0xED))
+#define C_HOT_S      (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xF0, 0xF0, 0xF0))
+#define C_FIELD_S    (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF))
 
 #define SIDE_W  228
 
@@ -405,7 +410,7 @@ static void page_accounts(int x, int y, int w, int h)
     gfx_text_ui_bold(x, y + 270, tr("account_name"), C_INK_S);
     /* Editable field. */
     int fx = x, fy = y + 290, fw = w - 40, fh = 26;
-    gfx_round_rect(fx, fy, fw, fh, 4, C_WHITE_S);
+    gfx_round_rect(fx, fy, fw, fh, 4, C_FIELD_S);
     gfx_round_rect(fx, fy, fw, fh, 4, name_editing ? C_ACCENT_S : C_BORDER_S);
     const char *shown = name_editing ? name_buf : setting_name;
     gfx_text_ui(fx + 8, fy + 6, shown, C_INK_S);
@@ -586,7 +591,7 @@ void settings_check_updates(void)
 static void draw_rail(int x, int y, int w, int h, int mx, int my)
 {
     (void)w;
-    gfx_fill(x, y, SIDE_W, h, gfx_rgb(0xF7, 0xF7, 0xF7));
+    gfx_fill(x, y, SIDE_W, h, C_SIDE_S);
     gfx_fill(x + SIDE_W - 1, y, 1, h, C_BORDER_S);
 
     gfx_round_rect(x + 14, y + 12, 44, 44, 22, gfx_rgb(0xE8, 0xF1, 0xFB));
@@ -600,9 +605,9 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
         int active = i == page;
         if (active) {
             gfx_round_rect(x + 8, ry, 4, 20, 2, C_ACCENT_S);
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, gfx_rgb(0xED, 0xED, 0xED));
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOVER_S);
         } else if (hot) {
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, gfx_rgb(0xF0, 0xF0, 0xF0));
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOT_S);
         }
         gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 28, ry + 9);
         gfx_text_ui_ellipsis(x + 54, ry + 10, tr(nav[i].key), SIDE_W - 66, C_INK_S);
@@ -1006,6 +1011,10 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_accent);
     serial_write(" lang=");
     serial_write_dec((uint64_t)setting_lang);
+    serial_write(" theme=");
+    serial_write(setting_theme ? "dark" : "light");
+    serial_write(" wall=");
+    serial_write_dec((uint64_t)setting_wall);
     serial_write("\n");
     serial_write("settings: loaded\n");
 }
@@ -1066,7 +1075,7 @@ void settings_draw(int x, int y, int w, int h)
     int mx = mouse_x();
     int my = mouse_y();
 
-    gfx_fill(x, y, w, h, C_WHITE_S);
+    gfx_fill(x, y, w, h, C_BG_S);
     draw_rail(x, y, w, h, mx, my);
 
     int cx = x + SIDE_W + 28;
@@ -1384,6 +1393,16 @@ void settings_cycle_wall(void)
 {
     setting_wall = (setting_wall % 3) + 1;
     desktop_wall_set(setting_wall);
+    settings_save();
+    serial_write("settings: wallpaper ");
+    serial_write_dec((uint64_t)setting_wall);
+    serial_write("\n");
+}
+void settings_store_wall(int style)
+{
+    if (style < 1) style = 1;
+    if (style > 3) style = 3;
+    setting_wall = style;
     settings_save();
     serial_write("settings: wallpaper ");
     serial_write_dec((uint64_t)setting_wall);

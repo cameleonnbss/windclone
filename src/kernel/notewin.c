@@ -13,6 +13,17 @@
 #include "timer.h"
 #include "state.h"
 
+#define N_BG     (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF5, 0xF5, 0xF5))
+#define N_BAR    (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xEE, 0xEE, 0xEE))
+#define N_BTN    (desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xDD, 0xDD, 0xDD))
+#define N_FIELD  (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF))
+#define N_INK    (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x00, 0x00, 0x00))
+#define N_MUTED  (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x66, 0x66, 0x66))
+#define N_EDGE   (desktop_theme() ? gfx_rgb(0x4A, 0x4A, 0x4A) : gfx_rgb(0x80, 0x80, 0x80))
+#define N_DIALOG (desktop_theme() ? gfx_rgb(0x28, 0x28, 0x28) : gfx_rgb(0xF5, 0xF5, 0xF5))
+#define N_SEL    (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xCC, 0xE4, 0xF7))
+#define N_TAB    (desktop_theme() ? gfx_rgb(0x33, 0x33, 0x33) : gfx_rgb(0xD8, 0xD8, 0xD8))
+
 #define BUF_MAX 4096
 #define DOC_MAX (4*1024*1024)
 #define LINE_MAX 256
@@ -829,6 +840,7 @@ static void do_save(void){
         vfs_write(fd, buf, buf_len);
         vfs_close(fd);
         dirty=0;
+        disk_save();
         serial_write("wm: notewin saved ");
         serial_write(p);
         serial_write("\n");
@@ -1378,16 +1390,16 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
 void notewin_draw(int x,int y,int w,int h){
     if(!active) return;
     esc_timeout_check();
-    gfx_fill(x,y,w,h,gfx_rgb(0xF5,0xF5,0xF5));
+    gfx_fill(x,y,w,h,N_BG);
     /* title bar handled by window manager; draw menu bar */
     int by=y+2;
-    gfx_fill(x,by,w,22,gfx_rgb(0xEE,0xEE,0xEE));
+    gfx_fill(x,by,w,22,N_BAR);
     const char* labels[] = {"Nouveau","Ouvrir","Enregistrer","Rechercher","Remplacer","Retour","Fermer"};
     int bx=x+4;
     for(int i=0;i<7;i++){
         int lw=gfx_text_ui_width(labels[i])+8;
-        gfx_fill(bx,by+2,lw,18,gfx_rgb(0xDD,0xDD,0xDD));
-        gfx_text_ui(bx+4,by+4,labels[i],gfx_rgb(0,0,0));
+        gfx_fill(bx,by+2,lw,18,N_BTN);
+        gfx_text_ui(bx+4,by+4,labels[i],N_INK);
         bx+=lw+4;
     }
     /* tab bar */
@@ -1396,21 +1408,21 @@ void notewin_draw(int x,int y,int w,int h){
         for(int i=0;i<ntab;i++){
             int tx0=x+4+i*tw;
             int active_tab=(i==curtab);
-            gfx_fill(tx0,y+24,tw-2,22,active_tab?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0xD8,0xD8,0xD8));
-            gfx_frame(tx0,y+24,tw-2,22,gfx_rgb(0xB0,0xB0,0xB0));
+            gfx_fill(tx0,y+24,tw-2,22,active_tab?N_FIELD:N_TAB);
+            gfx_frame(tx0,y+24,tw-2,22,N_EDGE);
             char tl[32]; int ti=0;
             const char *pre="Doc ";
             for(int k=0;pre[k];k++) tl[ti++]=pre[k];
             tl[ti++]=(char)('1'+i);
             if(i==curtab && dirty) tl[ti++]='*';
             tl[ti]='\0';
-            gfx_text_ui(tx0+6,y+29,tl,gfx_rgb(0,0,0));
+            gfx_text_ui(tx0+6,y+29,tl,N_INK);
         }
     }
     /* text area */
     int tx=x+4, ty=y+50, tw=w-8, th=h-54;
-    gfx_fill(tx,ty,tw,th,gfx_rgb(0xFF,0xFF,0xFF));
-    gfx_frame(tx,ty,tw,th,gfx_rgb(0xC0,0xC0,0xC0));
+    gfx_fill(tx,ty,tw,th,N_FIELD);
+    gfx_frame(tx,ty,tw,th,N_EDGE);
     int line_h=14;
     int lines_per_page = th/line_h;
     rebuild_vlines(tw-4);
@@ -1434,7 +1446,7 @@ void notewin_draw(int x,int y,int w,int h){
             int cw = gfx_text_ui_width(s);
             if(insel){ gfx_fill(xx,yy,cw,line_h,gfx_rgb(0x99,0xC8,0xF0)); }
             else if(ismatch){ gfx_fill(xx,yy,cw,line_h,gfx_rgb(0xFF,0xEB,0x3B)); }
-            if(c>=32) gfx_text_ui(xx,yy,s,gfx_rgb(0,0,0));
+            if(c>=32) gfx_text_ui(xx,yy,s,N_INK);
             xx+=cw;
         }
         /* caret */
@@ -1448,7 +1460,7 @@ void notewin_draw(int x,int y,int w,int h){
                 char s[2]={c>=32?c:' ',0};
                 cx += gfx_text_ui_width(s);
             }
-            gfx_fill(cx,yy,2,line_h,gfx_rgb(0,0,0));
+            gfx_fill(cx,yy,2,line_h,N_INK);
         }
         yy+=line_h; drawn++;
     }
@@ -1456,69 +1468,69 @@ void notewin_draw(int x,int y,int w,int h){
     /* dialogs */
     if(dlg==DLG_CLOSE){
         int dx=x+w/4, dy=y+h/3, dw=w/2, dh=80;
-        gfx_fill(dx,dy,dw,dh,gfx_rgb(0xEE,0xEE,0xEE));
-        gfx_frame(dx,dy,dw,dh,gfx_rgb(0,0,0));
-        gfx_text_ui(dx+8,dy+8,"Enregistrer les modifications ?",gfx_rgb(0,0,0));
-        gfx_text_ui(dx+8,dy+32,"Y: Enregistrer  N: Ne pas  Esc: Annuler",gfx_rgb(0,0,0));
+        gfx_fill(dx,dy,dw,dh,N_DIALOG);
+        gfx_frame(dx,dy,dw,dh,N_EDGE);
+        gfx_text_ui(dx+8,dy+8,"Enregistrer les modifications ?",N_INK);
+        gfx_text_ui(dx+8,dy+32,"Y: Enregistrer  N: Ne pas  Esc: Annuler",N_INK);
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
         int dx=x+10, dy=y+30, dw=w-20, dh=h-40;
-        gfx_fill(dx,dy,dw,dh,gfx_rgb(0xF5,0xF5,0xF5));
-        gfx_frame(dx,dy,dw,dh,gfx_rgb(0x40,0x40,0x40));
-        gfx_text_ui(dx+8,dy+8, dlg==DLG_OPEN?"Ouvrir":"Enregistrer sous", gfx_rgb(0,0,0));
-        gfx_text_ui(dx+150,dy+8,dlg_dir,gfx_rgb(0x00,0x60,0xC0));
+        gfx_fill(dx,dy,dw,dh,N_DIALOG);
+        gfx_frame(dx,dy,dw,dh,N_EDGE);
+        gfx_text_ui(dx+8,dy+8, dlg==DLG_OPEN?"Ouvrir":"Enregistrer sous", N_INK);
+        gfx_text_ui(dx+150,dy+8,dlg_dir,gfx_rgb(0x00,0x78,0xD4));
         if(dlg_overwrite) gfx_text_ui(dx+8,dy+28+22+4,"Fichier existant. Remplacer ? (O/N)",gfx_rgb(0xC0,0x00,0x00));
         /* path field */
-        gfx_fill(dx+8,dy+28,dw-16,20,gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(dx+8,dy+28,dw-16,20,gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(dx+12,dy+31,dlg_path,gfx_rgb(0,0,0));
-        gfx_fill(dx+12+gfx_text_ui_width(dlg_path),dy+30,1,16,gfx_rgb(0,0,0));
+        gfx_fill(dx+8,dy+28,dw-16,20,N_FIELD);
+        gfx_frame(dx+8,dy+28,dw-16,20,N_EDGE);
+        gfx_text_ui(dx+12,dy+31,dlg_path,N_INK);
+        gfx_fill(dx+12+gfx_text_ui_width(dlg_path),dy+30,1,16,N_INK);
         /* Remonter button */
-        gfx_fill(dx+8,dy+52,84,22,gfx_rgb(0xEA,0xEA,0xEA));
-        gfx_frame(dx+8,dy+52,84,22,gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(dx+16,dy+57,"^ Remonter",gfx_rgb(0,0,0));
+        gfx_fill(dx+8,dy+52,84,22,N_BTN);
+        gfx_frame(dx+8,dy+52,84,22,N_EDGE);
+        gfx_text_ui(dx+16,dy+57,"^ Remonter",N_INK);
         /* Nouveau dossier button */
-        gfx_fill(dx+96,dy+52,120,22,gfx_rgb(0xEA,0xEA,0xEA));
-        gfx_frame(dx+96,dy+52,120,22,gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(dx+102,dy+57,"Nouveau dossier",gfx_rgb(0,0,0));
-        gfx_text_ui(dx+100,dy+57,"Dossiers et fichiers :",gfx_rgb(0x66,0x66,0x66));
+        gfx_fill(dx+96,dy+52,120,22,N_BTN);
+        gfx_frame(dx+96,dy+52,120,22,N_EDGE);
+        gfx_text_ui(dx+102,dy+57,"Nouveau dossier",N_INK);
+        gfx_text_ui(dx+100,dy+57,"Dossiers et fichiers :",N_MUTED);
         /* file list */
         int ly=dy+80;
         int maxrows=(dh-80-34)/14; if(maxrows<1) maxrows=1;
-        gfx_fill(dx+6,ly-2,dw-12,maxrows*14+4,gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(dx+6,ly-2,dw-12,maxrows*14+4,gfx_rgb(0xC0,0xC0,0xC0));
+        gfx_fill(dx+6,ly-2,dw-12,maxrows*14+4,N_FIELD);
+        gfx_frame(dx+6,ly-2,dw-12,maxrows*14+4,N_EDGE);
         for(int i=0;i<dlg_count && i<maxrows;i++){
             int ry=ly+i*14;
-            if(i==dlg_sel) gfx_fill(dx+8,ry-1,dw-16,14,gfx_rgb(0xCC,0xE4,0xF7));
+            if(i==dlg_sel) gfx_fill(dx+8,ry-1,dw-16,14,N_SEL);
             char label[80]; int li=0;
             if(dlg_entry_dir[i]){ label[li++]='['; }
             for(int k=0;dlg_entry_name[i][k]&&li<76;k++) label[li++]=dlg_entry_name[i][k];
             if(dlg_entry_dir[i]){ label[li++]=']'; }
             label[li]='\0';
-            gfx_text_ui(dx+12,ry,label,gfx_rgb(0,0,0));
+            gfx_text_ui(dx+12,ry,label,N_INK);
         }
-        if(dlg_count==0) gfx_text_ui(dx+12,ly,"(dossier vide)",gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(dx+8,dy+dh-20,"Entree: valider  Fleches: choisir  Retour arriere: parent  Esc: annuler",gfx_rgb(0x66,0x66,0x66));
+        if(dlg_count==0) gfx_text_ui(dx+12,ly,"(dossier vide)",N_MUTED);
+        gfx_text_ui(dx+8,dy+dh-20,"Entree: valider  Fleches: choisir  Retour arriere: parent  Esc: annuler",N_MUTED);
         int by=dy+dh-28;
         int okx=dx+dw-176, cx=dx+dw-88;
         gfx_fill(okx,by,82,22,gfx_rgb(0x00,0x78,0xD4));
         gfx_text_ui(okx+12,by+5,dlg==DLG_OPEN?"Ouvrir":"Enregistrer",gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_fill(cx,by,82,22,gfx_rgb(0xEA,0xEA,0xEA)); gfx_frame(cx,by,82,22,gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(cx+16,by+5,"Annuler",gfx_rgb(0,0,0));
+        gfx_fill(cx,by,82,22,N_BTN); gfx_frame(cx,by,82,22,N_EDGE);
+        gfx_text_ui(cx+16,by+5,"Annuler",N_INK);
     }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
         int dx=x+10, dy=y+30, dw=w-20, dh=120;
-        gfx_fill(dx,dy,dw,dh,gfx_rgb(0xEE,0xEE,0xEE));
-        gfx_frame(dx,dy,dw,dh,gfx_rgb(0,0,0));
-        gfx_text_ui(dx+8,dy+8, dlg==DLG_FIND?"Rechercher":"Remplacer", gfx_rgb(0,0,0));
-        gfx_text_ui(dx+8,dy+28,"Chercher:",gfx_rgb(0,0,0));
-        gfx_fill(dx+80,dy+26,dw-90,18,gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_text_ui(dx+84,dy+28,find_text,gfx_rgb(0,0,0));
+        gfx_fill(dx,dy,dw,dh,N_DIALOG);
+        gfx_frame(dx,dy,dw,dh,N_EDGE);
+        gfx_text_ui(dx+8,dy+8, dlg==DLG_FIND?"Rechercher":"Remplacer", N_INK);
+        gfx_text_ui(dx+8,dy+28,"Chercher:",N_INK);
+        gfx_fill(dx+80,dy+26,dw-90,18,N_FIELD);
+        gfx_text_ui(dx+84,dy+28,find_text,N_INK);
         if(dlg==DLG_REPLACE){
-            gfx_text_ui(dx+8,dy+50,"Remplacer:",gfx_rgb(0,0,0));
-            gfx_fill(dx+80,dy+48,dw-90,18,gfx_rgb(0xFF,0xFF,0xFF));
-            gfx_text_ui(dx+84,dy+50,repl_text,gfx_rgb(0,0,0));
+            gfx_text_ui(dx+8,dy+50,"Remplacer:",N_INK);
+            gfx_fill(dx+80,dy+48,dw-90,18,N_FIELD);
+            gfx_text_ui(dx+84,dy+50,repl_text,N_INK);
         }
-        gfx_text_ui(dx+8,dy+dh-20,"Entree: OK  Tab: champ  Esc: annuler",gfx_rgb(0,0,0));
+        gfx_text_ui(dx+8,dy+dh-20,"Entree: OK  Tab: champ  Esc: annuler",N_INK);
     }
 }
