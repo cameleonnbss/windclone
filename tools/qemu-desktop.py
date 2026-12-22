@@ -1442,6 +1442,107 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("snip\n")
         wait_serial(r"snip: png sig=89504e47 size=\d+ saved docs/snip.png \(png\)")
 
+    elif sc == "winshortcuts":
+        # v0.1.422: the Windows gestures and shortcuts of this round, each
+        # driven through the emulated 8042 and checked against the kernel's
+        # own serial lines: Win+E, Notepad's unsaved-close confirmation from
+        # Alt+F4 (Esc cancels it, N discards), Ctrl+A, F2 rename, Delete to
+        # the Recycle Bin, Esc closing the Start menu, Win+D, free desktop
+        # icon drag with 8 px grid snap, and the layout written to disk.
+        mon.key("meta_l-e")
+        wait_serial(r"wm: shortcut Win\+E")
+        wait_serial(r"wm: explorer tab DOCS")
+        time.sleep(0.4)
+
+        # Explorer window is at (100,64); the details list starts at y=234,
+        # so row 0 (commandes.txt) has its centre at (400,247).
+        mon.double_click(400, 239)
+        wait_serial(r"wm: explorer notewin docs/commandes\.txt")
+        wait_serial(r"wm: notewin opened docs/commandes\.txt")
+        time.sleep(0.3)
+        mon.type_text("zz")
+        time.sleep(0.2)
+        mon.key("alt-f4")
+        wait_serial(r"wm: shortcut Alt\+F4 'Bloc-notes'")
+        wait_serial(r"notewin: close confirm")
+        # Esc closes the confirmation without closing the editor.
+        mark = len(read_log())
+        mon.key("esc")
+        wait_serial_after(mark, r"notewin: close cancel")
+        time.sleep(0.3)
+        if r"wm: window closed" in read_log()[mark:]:
+            raise SystemExit("Esc cancelled the dialog but also closed Bloc-notes")
+        # Alt+F4 again, then N discards and closes the window.
+        mon.key("alt-f4")
+        wait_serial_after(mark, r"notewin: close confirm")
+        mark = len(read_log())
+        mon.key("n")
+        wait_serial_after(mark, r"notewin: close discard")
+        wait_serial_after(mark, r"wm: window closed")
+
+        # Back to Explorer: copy a writable copy of commandes.txt there (the
+        # archived original cannot be renamed), then select all, rename the
+        # copy with F2 and send it to the Recycle Bin with Delete.
+        mon.click(400, 239)
+        wait_serial(r"wm: explorer select commandes\.txt")
+        mark = len(read_log())
+        mon.key("ctrl-c")
+        wait_serial_after(mark, r"wm: explorer copy docs/commandes\.txt")
+        mark = len(read_log())
+        mon.key("ctrl-v")
+        wait_serial_after(mark, r"wm: explorer paste docs/commandes\.txt -> docs/commandes - Copie\.txt")
+        # The copy sorts before the original: row 0 is "commandes - Copie.txt".
+        time.sleep(0.4)
+        mon.click(400, 239)
+        wait_serial(r"wm: explorer select commandes - Copie\.txt")
+        mark = len(read_log())
+        mon.key("ctrl-a")
+        wait_serial_after(mark, r"wm: explorer select all")
+        mon.click(400, 239)
+        wait_serial_after(mark, r"wm: explorer select commandes - Copie\.txt")
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.key("f2")
+        wait_serial_after(mark, r"wm: explorer dialog rename")
+        mon.type_text("wsdel.txt")
+        mon.key("ret")
+        wait_serial_after(mark, r"wm: explorer rename docs/commandes - Copie\.txt -> docs/wsdel\.txt")
+        # The renamed copy sorts last among the six docs rows (row 5).
+        time.sleep(0.4)
+        mon.click(400, 369)
+        wait_serial(r"wm: explorer select wsdel\.txt")
+        mark = len(read_log())
+        mon.key("delete")
+        wait_serial_after(mark, r"wm: explorer recycle docs/wsdel\.txt -> Corbeille/wsdel\.txt")
+
+        # Esc closes menus: the Start menu, then the Run box.
+        mon.key("meta_l")
+        wait_serial(r"wm: start menu opened")
+        mark = len(read_log())
+        mon.key("esc")
+        wait_serial_after(mark, r"wm: start menu closed")
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened")
+        mark = len(read_log())
+        mon.key("esc")
+        wait_serial_after(mark, r"wm: run dialog closed")
+
+        # Win+D hides every window, a second chord restores them.
+        mark = len(read_log())
+        mon.key("meta_l-d")
+        wait_serial_after(mark, r"wm: shortcut Win\+D")
+        wait_serial_after(mark, r"wm: show desktop")
+        mark = len(read_log())
+        mon.key("meta_l-d")
+        wait_serial_after(mark, r"wm: windows restored")
+
+        # Drag Parametres (28,188) to (254,368): the release snaps its top-left
+        # corner to the 8 px grid at (224,336) and saves /desktop.ini.
+        mark = len(read_log())
+        mon.drag(54, 218, 200, 150)
+        wait_serial_after(mark, r"wm: desktop icon moved x=224 y=336")
+        wait_serial_after(mark, r"desktop: layout saved")
+
     elif sc == "shellui":
         # v0.1.74: the two shell windows. Both open from the desktop icon, both
         # hit-test their own body, and everything they change writes a line to
@@ -2528,7 +2629,7 @@ def scenario_actions(sc, mon, W, H):
                                ("donnees.csv", "/tmp/source/sous/trois.csv", 132),
                                ("notes.md", "/tmp/source/sous/quatre.md", 341)):
             mon.type_text("copy /docs/%s %s\n" % (src, dst))
-            wait_serial(r"copy: wrote %d bytes to %s" % (size, re.escape(dst)))
+            wait_serial(r"shell: copied /docs/%s -> %s \(%d bytes\)" % (src, re.escape(dst), size))
 
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
@@ -2625,7 +2726,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"shell: md Bureau/cible")
         for name in ("dragdrop", "jeter", "garde", "autre"):
             mon.type_text("copy /docs/commandes.txt /Bureau/%s.txt\n" % name)
-            wait_serial(r"copy: wrote 486 bytes to /Bureau/%s\.txt" % name)
+            wait_serial(r"shell: copied /docs/commandes\.txt -> /Bureau/%s\.txt \(486 bytes\)" % name)
         time.sleep(2.5)                       # desktop rescan picks the new files
 
         mon.drag(134, 145, 0, -80)            # dragdrop.txt (slot 1) -> cible (slot 0)
@@ -2664,12 +2765,12 @@ def scenario_actions(sc, mon, W, H):
         # and waited for, so this measures the copy, not the keyboard ring.
         for i in range(1, 13):
             mon.type_text("copy /docs/commandes.txt /tmp/gros/f%02d.txt\n" % i)
-            wait_serial(r"copy: wrote \d+ bytes to /tmp/gros/f%02d\.txt" % i)
+            wait_serial(r"shell: copied /docs/commandes\.txt -> /tmp/gros/f%02d\.txt \(\d+ bytes\)" % i)
         mon.type_text("md /tmp/gros/sous\n")
         wait_serial(r"shell: md tmp/gros/sous")
         for name in ("s01", "s02"):
             mon.type_text("copy /docs/commandes.txt /tmp/gros/sous/%s.txt\n" % name)
-            wait_serial(r"copy: wrote \d+ bytes to /tmp/gros/sous/%s\.txt" % name)
+            wait_serial(r"shell: copied /docs/commandes\.txt -> /tmp/gros/sous/%s\.txt \(\d+ bytes\)" % name)
 
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
@@ -2762,18 +2863,18 @@ def scenario_actions(sc, mon, W, H):
         # a valid path, an unknown one, and the back button.
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        mon.click(400, 215)                            # row 0: commandes.txt
+        mon.click(400, 239)                            # row 0: commandes.txt
         wait_serial(r"wm: explorer select commandes.txt")
         mon.key("ctrl-a")
         wait_serial(r"wm: explorer select all")
-        mon.click(400, 215)                            # reset to single
+        mon.click(400, 239)                            # reset to single
         wait_serial(r"wm: explorer select commandes.txt")
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "ctrl"}}}])
-        mon.click(400, 241)                            # Ctrl+click row 1
+        mon.click(400, 265)                            # Ctrl+click row 1
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "ctrl"}}}])
         wait_serial(r"wm: explorer select demo.pdf")
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "shift"}}}])
-        mon.click(400, 267)                            # Shift+click row 2
+        mon.click(400, 291)                            # Shift+click row 2
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "shift"}}}])
         wait_serial(r"wm: explorer select donnees.csv")
         mon.click(400, 160)                            # address bar: valid path
@@ -3924,8 +4025,8 @@ def scenario_actions(sc, mon, W, H):
         mon.move_to(gx, gy)
         mark = len(read_log())
         mon.cmd("mouse_button 1")
-        wait_serial_after(mark, r"wm: window restored\n")
         mon.move_rel(0, H // 2 - gy)
+        wait_serial_after(mark, r"wm: window restored\n")
         mon.cmd("mouse_button 0")
         time.sleep(0.5)
     elif sc == "filewrite":
@@ -8787,6 +8888,16 @@ MARKERS = {
     "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
+    "winshortcuts": ["wm: shortcut Win+E", "notewin: close confirm",
+                    "notewin: close cancel", "notewin: close discard",
+                    "wm: explorer select all",
+                    "wm: explorer copy docs/commandes.txt",
+                    "wm: explorer rename docs/commandes - Copie.txt -> docs/wsdel.txt",
+                    "wm: explorer recycle docs/wsdel.txt -> Corbeille/wsdel.txt",
+                    "wm: start menu closed", "wm: run dialog closed",
+                    "wm: shortcut Win+D", "wm: show desktop",
+                    "wm: desktop icon moved x=224 y=336",
+                    "desktop: layout saved"],
     "shellui":   ["wm: explorer opened", "wm: explorer tab DOCS",
                   "wm: explorer notewin docs/", "wm: notewin saved tmp/",
                   "wm: settings opened",
@@ -10051,12 +10162,59 @@ def run_browsercookies_scenario(iso, shot=None):
     print("    ok: browsercookies -> login form, GET/POST, cookies attributes, 302 /bienvenue, secure refused in clear, session/back/scope, persistence after reboot")
 
 
+def run_iconpersist_scenario(iso, shot=None):
+    """Drag a shell icon on a fresh data disk, reboot, and require the saved
+    position to come back from /desktop.ini on the second boot."""
+    disk = "/tmp/wc-iconpersist.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-iconpersist-boot1.log",
+                        "/tmp/wc-iconpersist-boot1-mon",
+                        "/tmp/wc-iconpersist-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        time.sleep(0.5)
+        mon.drag(54, 218, 200, 150)
+        _settings_wait(log1, r"wm: desktop icon moved x=224 y=336", 30)
+        _settings_wait(log1, r"desktop: layout saved", 30)
+        time.sleep(0.8)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-iconpersist-boot2.log",
+                        "/tmp/wc-iconpersist-boot2-mon",
+                        "/tmp/wc-iconpersist-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        txt2 = open(log2, errors="replace").read()
+        if "desktop: layout loaded Paramètres 224,336" not in txt2:
+            raise SystemExit("iconpersist reboot: saved icon position missing: %r"
+                             % txt2[-500:])
+        if "desktop: layout restored" not in txt2:
+            raise SystemExit("iconpersist reboot: layout was not restored")
+        if shot:
+            time.sleep(0.5)
+            mon2.shot(shot)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: iconpersist -> Parametres moved to 224,336 and restored after reboot")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
 
     if sc == "settings":
         run_settings_scenario(iso, shot)
+        return
+
+    if sc == "iconpersist":
+        run_iconpersist_scenario(iso, shot)
         return
 
     if sc == "explorerview":

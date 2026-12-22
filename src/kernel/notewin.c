@@ -848,7 +848,7 @@ void notewin_open(const char *path){
 
 int notewin_active(void){ return active; }
 void notewin_close(void){ if(!active) return; note_state_save(); active=0; dlg=DLG_NONE; sel_anchor=-1; }
-int notewin_request_close(void){ if(!active) return 0; note_state_save(); if(dirty){ dlg=DLG_CLOSE; return 1; } active=0; return 0; }
+int notewin_request_close(void){ if(!active) return 0; note_state_save(); if(dirty){ dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; } active=0; return 0; }
 
 /* find */
 static int find_next(int from){
@@ -1177,12 +1177,18 @@ void notewin_key(int ch){
         }
         return;
     }
-    if(ch==27){ esc_state=1; esc_tick=timer_ticks(); return; }
+    if(ch==27){
+        /* A single Escape cancels an open dialog at once; only inside the
+         * document does it start a CSI key sequence. */
+        if(dlg==DLG_CLOSE){ serial_write("notewin: close cancel\n"); dlg=DLG_NONE; return; }
+        if(dlg==DLG_OPEN||dlg==DLG_SAVEAS||dlg==DLG_FIND||dlg==DLG_REPLACE){ dlg=DLG_NONE; return; }
+        esc_state=1; esc_tick=timer_ticks(); return;
+    }
 
     if(dlg==DLG_CLOSE){
-        if(ch=='y'||ch=='Y'||ch=='\n'){ if(has_file) do_save(); dlg=DLG_NONE; notewin_close(); return; }
-        if(ch=='n'||ch=='N'){ dlg=DLG_NONE; notewin_close(); return; }
-        if(ch==27){ dlg=DLG_NONE; return; }
+        if(ch=='y'||ch=='Y'||ch=='\n'){ serial_write("notewin: close save\n"); do_save(); dlg=DLG_NONE; notewin_close(); return; }
+        if(ch=='n'||ch=='N'){ serial_write("notewin: close discard\n"); dlg=DLG_NONE; notewin_close(); return; }
+        if(ch==27){ serial_write("notewin: close cancel\n"); dlg=DLG_NONE; return; }
         return;
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){

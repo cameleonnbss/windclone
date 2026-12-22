@@ -242,6 +242,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_CONTROL, WIN_REGEDIT, 18, 19, 20, 21, 22, 23 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
+static int drag_was_max = 0;   /* press on a maximised title; restore on move */
 static char drag_file[128];
 static int drag_file_active = 0;
 static int drag_armed, drag_arm_x, drag_arm_y;
@@ -1728,14 +1729,17 @@ static void desktop_scan_bureau(void)
         int64_t r = vfs_dirent(idx++, &de);
         if (r < 0) break;
         if (de.name[0] == '\0') continue;
-        /* only /Bureau/ entries */
-        const char *prefix = "/Bureau/";
+        /* Only Bureau entries. The tmpfs store keeps names without a
+         * leading slash ("Bureau/x"), the archive uses "/Bureau/x". */
+        const char *prefix = "Bureau/";
+        int q0 = 0;
+        if (de.name[0] == '/') q0 = 1;
         int is_bureau = 1;
-        for (int q = 0; prefix[q]; q++) if (de.name[q] != prefix[q]) { is_bureau = 0; break; }
+        for (int q = 0; prefix[q]; q++) if (de.name[q0 + q] != prefix[q]) { is_bureau = 0; break; }
         if (!is_bureau) continue;
         /* strip prefix */
         int pi = 0;
-        for (int q = 8; de.name[q] && pi < 63; q++) desktop_files[desktop_file_count].name[pi++] = de.name[q];
+        for (int q = q0 + 7; de.name[q] && pi < 63; q++) desktop_files[desktop_file_count].name[pi++] = de.name[q];
         desktop_files[desktop_file_count].name[pi] = '\0';
         if (desktop_files[desktop_file_count].name[0] == '\0') continue;
         desktop_files[desktop_file_count].is_dir = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
@@ -1819,6 +1823,7 @@ static int desktop_file_renaming = 0;
 static int desktop_file_rename_idx = -1;
 static char desktop_file_rename_buf[64];
 static int desktop_file_rename_len = 0;
+static int desktop_file_rename_fresh = 0;
 static uint64_t last_icon_click;
 
 /* Desktop icon drag state. */
@@ -2300,43 +2305,70 @@ static void draw_icon(int x, const char *label, int win, int y, int link)
     gfx_text_ui(tx, ly, label, C_WHITE);
 }
 
+/* /desktop.ini is shared by the shell icons and the files in /Bureau/: each
+ * line is name=x,y. Saving one group keeps the other group's lines, and the
+ * write goes through state_save() so the layout survives a reboot on the
+ * persistent data disk, exactly like settings and per-folder Explorer state. */
+static int layout_name_is_shell(const char *name, int n)
+{
+    for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
+        int q = 0;
+        while (q < n && q < 31 && icons[j].label[q] == name[q]) q++;
+        if (q == n && icons[j].label[q] == '\0') return 1;
+    }
+    return 0;
+}
+
 static void desktop_persist_layout(void)
 {
-    int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (fd < 0) return;
+    char buf[2048]; int bi = 0;
+    char ini[2048]; int ilen = state_load("/desktop.ini", ini, (int)sizeof ini);
+    if (ilen > 0) {
+        ini[ilen] = '\0';
+        char *p = ini;
+        while (*p) {
+            char line[160]; int li = 0;
+            while (*p && *p != '\n' && li < 159) line[li++] = *p++;
+            line[li] = '\0';
+            if (*p == '\n') p++;
+            char nm[32]; int ni = 0;
+            while (line[ni] && line[ni] != '=' && ni < 31) { nm[ni] = line[ni]; ni++; }
+            nm[ni] = '\0';
+            if (layout_name_is_shell(nm, ni)) continue;
+            for (int q = 0; line[q] && bi < 2040; q++) buf[bi++] = line[q];
+            if (bi < 2040) buf[bi++] = '\n';
+        }
+    }
     for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
         if (icon_removed[j]) continue;
-        char buf[64]; int bi = 0;
         const char *lab = icons[j].label;
-        for (int q = 0; lab[q] && bi < 50; q++) buf[bi++] = lab[q];
-        buf[bi++] = '=';
+        for (int q = 0; lab[q] && bi < 2040; q++) buf[bi++] = lab[q];
+        if (bi < 2040) buf[bi++] = '=';
         char tmp[16]; int ti = 0; int v = icons[j].x;
+        if (v < 0) v = 0;
         if (v == 0) tmp[ti++] = '0';
-        else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-        while (ti > 0) buf[bi++] = tmp[--ti];
-        buf[bi++] = ',';
-        v = icons[j].y;
-        ti = 0;
+        else { while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } }
+        while (ti > 0 && bi < 2040) buf[bi++] = tmp[--ti];
+        if (bi < 2040) buf[bi++] = ',';
+        v = icons[j].y; ti = 0;
+        if (v < 0) v = 0;
         if (v == 0) tmp[ti++] = '0';
-        else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-        while (ti > 0) buf[bi++] = tmp[--ti];
-        buf[bi++] = '\n';
-        vfs_write(fd, buf, bi);
+        else { while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } }
+        while (ti > 0 && bi < 2040) buf[bi++] = tmp[--ti];
+        if (bi < 2040) buf[bi++] = '\n';
     }
-    vfs_close(fd);
+    state_save("/desktop.ini", buf, bi);
     serial_write("desktop: layout saved\n");
 }
 
 static void desktop_load_layout(void)
 {
-    int fd = vfs_open("/desktop.ini");
-    if (fd < 0) return;
-    char buf[512]; int n = 0;
-    int r;
-    while ((r = vfs_read(fd, buf + n, (int)sizeof buf - 1 - n)) > 0 && n < (int)sizeof buf - 2) n += r;
+    char buf[2048];
+    int n = state_load("/desktop.ini", buf, (int)sizeof buf);
+    if (n <= 0) return;
     buf[n] = '\0';
-    vfs_close(fd);
     /* parse lines: label=x,y */
+    int applied = 0;
     char *p = buf;
     while (*p) {
         /* read label */
@@ -2355,15 +2387,25 @@ static void desktop_load_layout(void)
         /* apply to matching icon */
         for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
             if (icon_removed[i]) continue;
-            /* match label */
             int match = 1;
             for (int q = 0; ; q++) {
                 if (name[q] != icons[i].label[q]) { match = 0; break; }
                 if (name[q] == '\0') break;
             }
-            if (match) { icons[i].x = x; icons[i].y = y; }
+            if (match) {
+                icons[i].x = x; icons[i].y = y;
+                applied++;
+                serial_write("desktop: layout loaded ");
+                serial_write(icons[i].label);
+                serial_write(" ");
+                serial_write_dec((uint64_t)x);
+                serial_write(",");
+                serial_write_dec((uint64_t)y);
+                serial_write("\n");
+            }
         }
     }
+    if (applied) serial_write("desktop: layout restored\n");
 }
 
 static void draw_status_content(const struct window *w)
@@ -4071,29 +4113,7 @@ static void ctx_act(int row, int W, int H)
             }
             painted_once = 0;
             serial_write("wm: desktop sorted\n");
-            /* persist */
-            int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-            if (fd >= 0) {
-                for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
-                    if (icon_removed[j]) continue;
-                    char buf[64]; int bi = 0;
-                    const char *lab = icons[j].label;
-                    for (int q = 0; lab[q] && bi < 50; q++) buf[bi++] = lab[q];
-                    buf[bi++] = '=';
-                    char tmp[16]; int ti = 0; int v = icons[j].x;
-                    if (v == 0) tmp[ti++] = '0';
-                    else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-                    while (ti > 0) buf[bi++] = tmp[--ti];
-                    buf[bi++] = ',';
-                    v = icons[j].y; ti = 0;
-                    if (v == 0) tmp[ti++] = '0';
-                    else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-                    while (ti > 0) buf[bi++] = tmp[--ti];
-                    buf[bi++] = '\n';
-                    vfs_write(fd, buf, bi);
-                }
-                vfs_close(fd);
-            }
+            desktop_persist_layout();
             serial_write("desktop: icons aligned\n");
             painted_once = 0;
         } else if (row == 2) {
@@ -4129,6 +4149,7 @@ static void ctx_act(int row, int W, int H)
             for (int i = 0; i < desktop_file_count; i++) {
                 if (strcmp(desktop_files[i].name, name) == 0) {
                     desktop_file_renaming = 1;
+                    desktop_file_rename_fresh = 1;
                     desktop_file_rename_idx = i;
                     int k = 0;
                     while (name[k] && k < 63) { desktop_file_rename_buf[k] = name[k]; k++; }
@@ -4197,6 +4218,7 @@ static void ctx_act(int row, int W, int H)
             for (int i = 0; i < desktop_file_count; i++) {
                 if (strcmp(desktop_files[i].name, name) == 0) {
                     desktop_file_renaming = 1;
+                    desktop_file_rename_fresh = 1;
                     desktop_file_rename_idx = i;
                     int k = 0;
                     while (name[k] && k < 63) { desktop_file_rename_buf[k] = name[k]; k++; }
@@ -4209,6 +4231,7 @@ static void ctx_act(int row, int W, int H)
             serial_write("desk: file created\n");
             serial_write("wm: desktop new text file\n");
         }
+        return;
     } else if (kind == CTX_TASKBAR) {
         if (row == 0) {
             desktop_open_taskmgr();
@@ -4997,6 +5020,7 @@ int desktop_typing(void)
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
+                           icon_renaming || desktop_file_renaming ||
                            fileclip_modal() || app);
 }
 
@@ -5071,6 +5095,47 @@ int desktop_key_char(int ch)
         }
         return 1;
     }
+    if (desktop_file_renaming) {
+        if (ch == 27) { desktop_file_renaming = 0; desktop_file_rename_fresh = 0; painted_once = 0; return 1; }
+        if (ch == '\n') {
+            /* commit rename */
+            int idx = desktop_file_rename_idx;
+            char oldpath[128], newpath[128]; int pi = 0;
+            const char *root = "/Bureau/";
+            for (int q = 0; root[q]; q++) oldpath[pi] = root[q], newpath[pi] = root[q], pi++;
+            /* fix: build separately */
+            /* rebuild paths */
+            int o = 0; for (int q = 0; root[q]; q++) oldpath[o++] = root[q];
+            for (int q = 0; desktop_files[idx].name[q]; q++) oldpath[o++] = desktop_files[idx].name[q];
+            oldpath[o] = '\0';
+            int n = 0; for (int q = 0; root[q]; q++) newpath[n++] = root[q];
+            for (int q = 0; desktop_file_rename_buf[q]; q++) newpath[n++] = desktop_file_rename_buf[q];
+            newpath[n] = '\0';
+            vfs_rename(oldpath, newpath);
+            desktop_scan_bureau();
+            desktop_file_renaming = 0;
+            desktop_file_rename_fresh = 0;
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == 8 || ch == 127) {
+            if (desktop_file_rename_len > 0) { desktop_file_rename_len--; desktop_file_rename_buf[desktop_file_rename_len] = '\0'; }
+            painted_once = 0;
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && desktop_file_rename_len < 62) {
+            if (desktop_file_rename_fresh) {
+                desktop_file_rename_fresh = 0;
+                desktop_file_rename_len = 0;
+                desktop_file_rename_buf[0] = '\0';
+            }
+            desktop_file_rename_buf[desktop_file_rename_len++] = (char)ch;
+            desktop_file_rename_buf[desktop_file_rename_len] = '\0';
+            painted_once = 0;
+            return 1;
+        }
+        return 1;
+    }
     if (install_active) {
         installer_key(ch);
         if (!installer_active()) { install_active = 0; painted_once = 0; }
@@ -5109,6 +5174,14 @@ int desktop_key_char(int ch)
 
     if (cal_open) {
         cal_key(ch);
+        return 1;
+    }
+
+    if (startmenu_is_open()) {
+        startmenu_key(ch);
+        int action = startmenu_take_action();
+        if (action > SM_ACT_CONSUMED)
+            perform_menu_action(action);
         return 1;
     }
 
@@ -5190,14 +5263,6 @@ int desktop_key_char(int ch)
         }
     }
 
-    if (startmenu_is_open()) {
-        startmenu_key(ch);
-        int action = startmenu_take_action();
-        if (action > SM_ACT_CONSUMED)
-            perform_menu_action(action);
-        return 1;
-    }
-
     if (ctx_open && ch == 27) {
         ctx_close();
         return 1;
@@ -5235,41 +5300,6 @@ int desktop_key_char(int ch)
         return 1;
     }
 
-    if (desktop_file_renaming) {
-        if (ch == 27) { desktop_file_renaming = 0; painted_once = 0; return 1; }
-        if (ch == '\n') {
-            /* commit rename */
-            int idx = desktop_file_rename_idx;
-            char oldpath[128], newpath[128]; int pi = 0;
-            const char *root = "/Bureau/";
-            for (int q = 0; root[q]; q++) oldpath[pi] = root[q], newpath[pi] = root[q], pi++;
-            /* fix: build separately */
-            /* rebuild paths */
-            int o = 0; for (int q = 0; root[q]; q++) oldpath[o++] = root[q];
-            for (int q = 0; desktop_files[idx].name[q]; q++) oldpath[o++] = desktop_files[idx].name[q];
-            oldpath[o] = '\0';
-            int n = 0; for (int q = 0; root[q]; q++) newpath[n++] = root[q];
-            for (int q = 0; desktop_file_rename_buf[q]; q++) newpath[n++] = desktop_file_rename_buf[q];
-            newpath[n] = '\0';
-            vfs_rename(oldpath, newpath);
-            desktop_scan_bureau();
-            desktop_file_renaming = 0;
-            painted_once = 0;
-            return 1;
-        }
-        if (ch == 8 || ch == 127) {
-            if (desktop_file_rename_len > 0) { desktop_file_rename_len--; desktop_file_rename_buf[desktop_file_rename_len] = '\0'; }
-            painted_once = 0;
-            return 1;
-        }
-        if (ch >= 32 && ch < 127 && desktop_file_rename_len < 62) {
-            desktop_file_rename_buf[desktop_file_rename_len++] = (char)ch;
-            desktop_file_rename_buf[desktop_file_rename_len] = '\0';
-            painted_once = 0;
-            return 1;
-        }
-        return 1;
-    }
     /* Desktop file: Enter opens */
     if (sel_desktop_file >= 0 && ch == '\n' && !ctx_open && !notif_open &&
         !startmenu_is_open() && !run_open) {
@@ -5571,8 +5601,9 @@ static void close_window(int id)
     struct window *w = &wins[id];
 
     dbl_id = -1;
+    drag_was_max = 0;
     if (w->kind == WIN_NOTE) {
-        if (notewin_request_close()) return;
+        if (notewin_request_close()) { painted_once = 0; return; }
     }
     if (w->kind == WIN_WORDPAD) {
         if (wordpad_request_close()) { painted_once = 0; return; }
@@ -5887,7 +5918,9 @@ void desktop_key(int ev)
     case WC_SYS_EXPLORER:
         serial_write("wm: shortcut Win+E\n");
         serial_write("wm: hotkey win-e\n");
+        open_fixed(WIN_EXPLORER);
         explorer_open_at("docs");
+        serial_write("wm: explorer opened\n");
         break;
 
     case WC_SYS_SNAP_LEFT:
@@ -6205,12 +6238,35 @@ void desktop_key(int ev)
         break;
     }
 
-    case WC_SYS_ESCAPE:
-        if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); break; }
-        if (run_open) { run_close(); break; }
-        if (ctx_open) { ctx_close(); break; }
-        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; break; }
+    case WC_SYS_ESCAPE: {
+        /* Escape closes the topmost menu or flyout first, the way Windows
+         * does. The calendar is already dismissed at the top of this
+         * function for every event, so it is not repeated here. */
+        int closed = 1;
+        if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
+        else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
+        else if (run_open) { run_close(); }
+        else if (ctx_open) { ctx_close(); }
+        else if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        else if (notif_open) { notif_close(); klog("wm: notifications closed"); }
+        else if (qs_open) { qs_open = 0; painted_once = 0; klog("wm: quick settings closed"); }
+        else if (power_open) { power_open = 0; painted_once = 0; klog("wm: power menu closed"); }
+        else if (search_open) { search_close(); }
+        else if (snap_layout_open) { snap_layout_open = 0; snap_layout_win = -1; painted_once = 0; }
+        else if (clip_hist_open) { clip_hist_open = 0; painted_once = 0; }
+        else if (sw_open) { sw_open = 0; painted_once = 0; serial_write("wm: switcher cancelled\n"); serial_write("wm: alt tab cancel\n"); }
+        else if (uac_open) { uac_open = 0; serial_write("uac: denied\n"); painted_once = 0; }
+        else closed = 0;
+        if (closed) break;
         {
+            int fid = focused();
+            int fk = fid >= 0 ? wins[fid].kind : -1;
+            /* Editors own Escape: it cancels a dialog, a selection or a
+             * rectangle instead of closing the document. */
+            if (fk == WIN_NOTE) { notewin_key(27); painted_once = 0; break; }
+            if (fk == WIN_WORDPAD) { wordpad_key(27); painted_once = 0; break; }
+            if (fk == WIN_EXPLORER) { explorer_key(27); painted_once = 0; break; }
+            if (toast_open) { toast_open = 0; painted_once = 0; break; }
             /* A console program that owns the keyboard receives Escape as
              * byte 27 so it can cancel its own operation (the browser stops
              * a load); a window that is not reading still closes. */
@@ -6224,6 +6280,7 @@ void desktop_key(int ev)
             if (id >= 0) close_window(id);
         }
         break;
+    }
 
     default:
         break;
@@ -7499,32 +7556,13 @@ static void handle_press(int mx, int my, int W, int H)
         dbl_x = mx;
         dbl_y = my;
         if (w->max) {
-            /* Dragging a maximised title restores it first, the way Windows
-             * does, so the gesture can continue as a normal drag. */
-            int rw = w->rw, rh = w->rh;
-            if (rw < MIN_W) rw = MIN_W;
-            if (rh < MIN_H) rh = MIN_H;
-            w->max = 0;
-            w->snap = SNAP_NONE;
-            w->w = rw;
-            w->h = rh;
-            w->x = mx - rw / 2;
-            w->y = my - (TITLE_H / 2);
-            clamp_to_desktop(w, W, H);
-            grab_dx = mx - w->x;
-            grab_dy = my - w->y;
+            /* A maximised title restores only when the drag actually moves,
+             * not on the press: wait for the second press of a double-click
+             * to see the same title bar and restore through set_maximised(). */
+            drag_was_max = 1;
             drag_restore = 0;
-            serial_write("wm: window restored\n");
-            serial_write("wm: title rect ");
-            serial_write_dec((uint64_t)w->x);
-            serial_write(",");
-            serial_write_dec((uint64_t)w->y);
-            serial_write(",");
-            serial_write_dec((uint64_t)w->w);
-            serial_write(",");
-            serial_write_dec((uint64_t)w->h);
-            serial_write("\n");
         } else {
+            drag_was_max = 0;
             /* Remember whether this drag started from a snapped tile, so the
              * release can restore the original rect when it lands in open
              * space. A floating window keeps its size. */
@@ -9171,9 +9209,40 @@ void desktop_frame(void)
         if (!left) {
             drag_armed = 0;
             drag_win = -1;
+            drag_was_max = 0;
         } else if (mx != drag_arm_x || my != drag_arm_y) {
             dragging = 1;
             drag_armed = 0;
+            if (drag_was_max && drag_win >= 0) {
+                /* Dragging a maximised title restores it first, the way
+                 * Windows does, and the same drag can then snap it again. */
+                struct window *dw = &wins[drag_win];
+                int rw = dw->rw, rh = dw->rh;
+                if (rw < MIN_W) rw = MIN_W;
+                if (rh < MIN_H) rh = MIN_H;
+                dw->max = 0;
+                dw->snap = SNAP_NONE;
+                dw->w = rw;
+                dw->h = rh;
+                dw->x = drag_arm_x - rw / 2;
+                dw->y = drag_arm_y - TITLE_H / 2;
+                clamp_to_desktop(dw, W, H);
+                grab_dx = drag_arm_x - dw->x;
+                grab_dy = drag_arm_y - dw->y;
+                drag_restore = 0;
+                drag_was_max = 0;
+                serial_write("wm: window restored\n");
+                serial_write("wm: title rect ");
+                serial_write_dec((uint64_t)dw->x);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->y);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->w);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->h);
+                serial_write("\n");
+            }
+            drag_was_max = 0;
         }
     }
     /* Desktop icon drag promotion. */
@@ -9392,11 +9461,10 @@ void desktop_frame(void)
             if (ty < 0) ty = 0;
             if (tx > maxx) tx = maxx;
             if (ty > maxy) ty = maxy;
-            icons[k].x = tx;
-            icons[k].y = ty;
+            /* Grid snap for every icon in the dragged selection. */
+            icons[k].x = (tx / 8) * 8;
+            icons[k].y = (ty / 8) * 8;
         }
-        icons[i].x = (icons[i].x / 8) * 8;
-        icons[i].y = (icons[i].y / 8) * 8;
         serial_write("wm: desktop icon moved x=");
         serial_write_dec((uint64_t)icons[i].x);
         serial_write(" y=");
