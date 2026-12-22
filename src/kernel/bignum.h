@@ -17,10 +17,10 @@
 
 #include <stdint.h>
 
-/* 64 * 32 = 2048 bits. A 4096-bit key would need 128 limbs and a caller that
- * checked; refusing is honest, and tls.c refuses a certificate whose modulus
- * does not fit rather than verifying half of it. */
-#define BN_LIMBS 64
+/* 128 * 32 = 4096 bits: enough for RSA-2048 and RSA-4096 roots, and for the
+ * scalar arithmetic of ECDSA P-256/P-384. Wider keys are refused rather than
+ * verified half-way. */
+#define BN_LIMBS 128
 
 /* Little-endian limbs: w[0] holds the least significant 32 bits, exactly the
  * order the arithmetic wants. `n` is the number of limbs in use, so a 256-bit

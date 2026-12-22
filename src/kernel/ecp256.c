@@ -21,6 +21,7 @@
 #include <stddef.h>
 
 #include "ecp256.h"
+#include "bignum.h"
 #include "string.h"
 
 /* --- 1. the curve ------------------------------------------------------- */
@@ -587,4 +588,70 @@ int ecp256_shared(const uint8_t priv[32], const uint8_t peer[65],
     fe_from_mont(&sx, &sx);
     fe_to_be(x_out, &sx);
     return 0;
+}
+
+/* ECDSA verification over P-256. The scalar arithmetic uses the kernel's
+ * bignum module modulo the group order n; the point multiplication reuses the
+ * same Jacobian code as ECDH. The digest is exactly 256 bits, so it is used
+ * directly as z. Public keys and signatures are untrusted input: r and s must
+ * be in [1, n-1], the point must be on the curve, and R must not be infinity. */
+static const uint8_t N256_BE[32] = {
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84,
+    0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51
+};
+static const uint8_t NM2_256_BE[32] = {
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84,
+    0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x4f
+};
+
+int ecp256_verify(const uint8_t pub[65], const uint8_t hash[32],
+                  const uint8_t r[32], const uint8_t s[32])
+{
+    static bn bnN, bnNm2, bnr, bns, bnm2e, bnw, bnu1, bnu2, bnx;
+    uint8_t u1b[32], u2b[32], xb[32];
+    fe x, y, xm, ym, sx, sy;
+    pt g, q, r1, r2, sum;
+
+    if (pub[0] != 0x04)
+        return 0;
+    fe_from_be(&x, pub + 1);
+    fe_from_be(&y, pub + 33);
+    if (fe_cmp(&x, &P) >= 0 || fe_cmp(&y, &P) >= 0)
+        return 0;
+    fe_to_mont(&xm, &x);
+    fe_to_mont(&ym, &y);
+    if (!point_on_curve(&xm, &ym))
+        return 0;
+
+    if (bn_from_be(&bnN, N256_BE, 32) < 0) return 0;
+    if (bn_from_be(&bnNm2, NM2_256_BE, 32) < 0) return 0;
+    if (bn_from_be(&bnr, r, 32) < 0) return 0;
+    if (bn_from_be(&bns, s, 32) < 0) return 0;
+    if (bn_is_zero(&bnr) || bn_is_zero(&bns)) return 0;
+    if (bn_cmp(&bnr, &bnN) >= 0 || bn_cmp(&bns, &bnN) >= 0) return 0;
+
+    bn_modpow(&bnw, &bns, &bnNm2, &bnN);       /* s^-1 mod n */
+    if (bn_from_be(&bnm2e, hash, 32) < 0) return 0;
+    bn_modmul(&bnu1, &bnm2e, &bnw, &bnN);
+    bn_modmul(&bnu2, &bnr, &bnw, &bnN);
+    bn_to_be(&bnu1, u1b, 32);
+    bn_to_be(&bnu2, u2b, 32);
+
+    g.x = GX_MONT; g.y = GY_MONT; g.z = ONE_MONT;
+    q.x = xm; q.y = ym; q.z = ONE_MONT;
+    pt_mul(&r1, &g, u1b);
+    pt_mul(&r2, &q, u2b);
+    pt_add(&sum, &r1, &r2);
+    if (pt_affine(&sum, &sx, &sy) != 0)
+        return 0;
+    fe_from_mont(&sx, &sx);
+    fe_to_be(xb, &sx);
+    if (bn_from_be(&bnx, xb, 32) < 0) return 0;
+    if (bn_cmp(&bnx, &bnN) >= 0)
+        bn_sub(&bnx, &bnx, &bnN);
+    return bn_cmp(&bnx, &bnr) == 0;
 }

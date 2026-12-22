@@ -144,7 +144,8 @@
  * A browser window that says "encrypted" must be saying something the kernel
  * observed, not something a program decided to paint. The TLS module keeps a
  * one-line summary of the last handshake ("TLS 1.2 AES-128-GCM CN=... -
- * CERT NON VERIFIEE"), and this copies it into a caller-owned buffer exactly
+ * CERT VALIDE (root)" or "CERT REJETEE (...)" ), and this copies it into a
+ * caller-owned buffer exactly
  * like SYS_NET_ADDR copies the address. 0 on success, -WC_ENOENT when no
  * handshake has completed, -WC_EFAULT for a bad buffer, -WC_ERANGE when it is
  * too small. It is a new number rather than a field in a struct because a
@@ -262,7 +263,7 @@ struct wc_net_status {
     uint64_t bytes;                 /* body bytes received (decoded for chunked)*/
     uint64_t duration_ms;           /* transfer time, 100 Hz ticks * 10         */
     char     detail[96];            /* failure message or empty                 */
-    char     cert[96];              /* TLS/certificate summary or empty         */
+    char     cert[192];             /* TLS/certificate summary or empty         */
 };
 
 struct wc_audio_info {

@@ -34,17 +34,15 @@
  *      PRF of the transcript. The server's Finished is checked the same way.
  *   7. Application data: the HTTP GET, then the response, record by record.
  *
- * What it deliberately does NOT do
- * --------------------------------
- * It does not validate the certificate chain against a trust store, and it
- * does not check the host name. There is no CA bundle in this kernel, and a
- * chain check against an empty store would be theatre. The handshake still
- * proves the peer owns the key in the certificate (the ServerKeyExchange
- * signature), and the Finished messages still prove both sides derived the
- * same keys - but a machine in the middle could present its own certificate
- * and pass every check this file makes. The log says so in a line, and the
- * browser window says so in French. A trust store is the next brick, not a
- * claim of this one.
+ * Certificate validation
+ * ----------------------
+ * The Certificate message carries the full chain. cert_verify.c parses every
+ * DER certificate, checks notBefore/notAfter against the RTC, verifies each
+ * signature with the issuer's public key (RSA PKCS#1 v1.5 SHA-256/SHA-384 and
+ * ECDSA P-256/P-384), and walks issuer/subject links to a root in root_store[].
+ * A missing chain, unknown/self-signed root, bad signature or out-of-window
+ * date rejects the connection with CERT REJETEE before any HTTP request is
+ * sent. A complete chain yields CERT VALIDE and the root's label.
  *
  * It also does not do session resumption, renegotiation, client certificates,
  * OCSP, or TLS 1.3. Each one is a real feature; none is pretended here.
@@ -57,6 +55,7 @@
 #include "tls.h"
 #include "wcabi.h"
 #include "root_store.h"
+#include "cert_verify.h"
 #include "tcp.h"
 #include "http.h"
 #include "tmpfs.h"
@@ -120,11 +119,16 @@ static char     cert_issuer[48];
 static char     cert_until[12];
 static int      cert_host_ok;
 static int      cert_seen;
-static char     summary[96];
+static int      cert_valid;
+static char     cert_root[80];
+static char     cert_reject[128];
+static char     summary[192];
 static int      have_summary;
 
-static uint8_t  cert_n[256], cert_e[8];
+static uint8_t  cert_n[512], cert_e[16];
 static int      cert_nlen, cert_elen;
+static uint8_t  cert_ec_pub[65];
+static int      cert_ec_ok;
 static uint8_t  eph_priv[32], eph_pub[65], peer_pub[65];
 static uint8_t  premaster[32];
 
@@ -133,6 +137,7 @@ static uint8_t  hello_msg[256];    /* the ClientHello, built once and kept      
 static int      hello_len;
 static uint8_t  plain[16640];      /* a decrypted record body (TLS max 16 KiB) */
 int http_content_length(const uint8_t *r, int n);
+static void make_summary(void);
 
 /* --- small wire helpers ------------------------------------------------ */
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
@@ -344,18 +349,23 @@ static int parse_certificate(const uint8_t *der, int derlen)
                 fmt_time(&t, cert_until, (int)sizeof cert_until);
     }
 
-    /* subjectPublicKeyInfo: AlgorithmIdentifier, then BIT STRING{0, RSAPublicKey} */
+    /* subjectPublicKeyInfo: AlgorithmIdentifier, then BIT STRING{0, key} */
+    cert_ec_ok = 0;
+    cert_nlen = cert_elen = 0;
     if (!der_get(&spki, &tag, &alg) || tag != 0x30)
         return 0;
     if (!der_get(&spki, &tag, &bits) || tag != 0x03 || bits.n < 1)
         return 0;
-    if (bits.p[0] != 0)                 /* unused bits: an RSA key is whole   */
+    if (bits.p[0] != 0)
         return 0;
     in.p = bits.p + 1;
     in.n = bits.n - 1;
-    /* RSA public key: try to extract it, but an ECDSA (or other) cert has
-     * none and that is fine - the handshake just cannot verify the RSA-PKCS#1
-     * signature over the ServerKeyExchange, which is reported as a warning. */
+    if (in.n == 65 && in.p[0] == 0x04) {
+        memcpy(cert_ec_pub, in.p, 65);
+        cert_ec_ok = 1;
+    }
+    /* RSA public key: try to extract it too; for an ECDSA certificate the
+     * point was kept above and there is no RSA modulus. */
     if (der_get(&in, &tag, &rsa) && tag == 0x30) {
         cur nb, eb;
         if (der_get(&rsa, &tag, &nb) && tag == 0x02 &&
@@ -431,7 +441,7 @@ static int rsa_verify(const uint8_t *msg, int msglen,
         0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20
     };
     bn n, e, s, m;
-    uint8_t em[256], h[32];
+    uint8_t em[512], h[32];
     int k = cert_nlen, i;
 
     if (k <= 0 || k > (int)sizeof em)
@@ -719,6 +729,7 @@ static int fail_at(int stage, const char *why)
          stage == WC_NET_STAGE_CERT ? "cert" :
          stage == WC_NET_STAGE_TCP ? "tcp" : "tls", why);
     tstate = TLS_FAIL;
+    tcp_close();
     return -1;
 }
 
@@ -746,7 +757,6 @@ static int handle_handshake(int type, const uint8_t *body, int len,
             klog("tls: handshake complete - TLS1.2 ECDHE-ECDSA-AES128-GCM-SHA256");
         else
             klog("tls: handshake complete - TLS1.2 ECDHE-RSA-AES128-GCM-SHA256");
-        klog("tls: WARNING: certificate chain is not checked against a CA store");
         return 0;
     }
 
@@ -778,43 +788,66 @@ static int handle_handshake(int type, const uint8_t *body, int len,
     if (type == 11) {                                 /* Certificate */
         int listlen, clen;
         if (len < 6)
-            return fail("certificate message too short");
+            return fail_at(WC_NET_STAGE_CERT, "certificat: message trop court");
         listlen = get24(body);
         clen = get24(body + 3);
-        if (clen <= 0 || clen > listlen || 6 + clen > len)
-            return fail("certificate length is not consistent");
+        if (listlen <= 0 || 3 + listlen > len || clen <= 0 ||
+            clen > listlen - 3 || 6 + clen > len)
+            return fail_at(WC_NET_STAGE_CERT, "certificat: longueurs incoherentes");
         if (!parse_certificate(body + 6, clen))
-            return fail("certificate has no RSA key this client can use");
+            return fail_at(WC_NET_STAGE_CERT, "certificat: illisible");
         klog("tls: certificate CN=%s issuer CN=%s valid to %s",
              cert_cn[0] ? cert_cn : "?",
              cert_issuer[0] ? cert_issuer : "?",
              cert_until[0] ? cert_until : "?");
         if (cert_nlen > 0)
-            klog("tls: certificate key is rsa %d-bit - chain NOT validated",
-                 cert_nlen * 8);
+            klog("tls: certificate key is rsa %d-bit", cert_nlen * 8);
+        else if (cert_ec_ok)
+            klog("tls: certificate key is ecdsa p-256");
         else
-            klog("tls: certificate key is not RSA (ECDSA) - chain NOT validated");
-        /* Hostname check against CN and subjectAltName (wildcard aware). */
-        if (!cert_host_ok) {
+            klog("tls: certificate key type is unsupported");
+
+        if (!cert_host_ok)
             cert_host_ok = verify_hostname_simple(host, cert_cn);
-        }
-        /* Chain check: accept only if the issuer is a trusted root or not
-         * self-signed. Self-signed certificates are rejected. */
-        int chain_ok = root_store_has_issuer(cert_issuer) ||
-                       (cert_issuer[0] != '\0' && strcmp(cert_issuer, cert_cn) != 0);
-        if (!chain_ok || !cert_host_ok) {
-            if (!chain_ok) {
-                klog("tls: chain reject reason=issuer not trusted (%s)",
-                     cert_issuer[0] ? cert_issuer : "?");
-                return fail_at(WC_NET_STAGE_CERT,
-                               "certificate rejected: issuer not trusted");
+
+        {
+            char root[80], why[128], msg[160];
+            int ok = cert_verify_chain(body + 3, listlen,
+                                       root, (int)sizeof root,
+                                       why, (int)sizeof why);
+            if (ok && !cert_host_ok) {
+                static const char hm[] = "nom d'hote invalide";
+                int i = 0;
+                ok = 0;
+                root[0] = '\0';
+                for (i = 0; hm[i] && i + 1 < (int)sizeof why; i++) why[i] = hm[i];
+                why[i] = '\0';
             }
-            klog("tls: chain reject reason=hostname mismatch (%s)",
-                 cert_cn[0] ? cert_cn : "?");
-            return fail_at(WC_NET_STAGE_CERT,
-                           "certificate rejected: hostname mismatch");
+            if (!ok) {
+                int n = 0, i;
+                const char *pre = "certificat rejete: ";
+                for (i = 0; pre[i] && n + 1 < (int)sizeof msg; i++) msg[n++] = pre[i];
+                for (i = 0; why[i] && n + 1 < (int)sizeof msg; i++) msg[n++] = why[i];
+                msg[n] = '\0';
+                for (i = 0; why[i] && i + 1 < (int)sizeof cert_reject; i++)
+                    cert_reject[i] = why[i];
+                cert_reject[i] = '\0';
+                cert_valid = 0;
+                cert_root[0] = '\0';
+                make_summary();
+                klog("tls: chain reject reason=%s", why);
+                return fail_at(WC_NET_STAGE_CERT, msg);
+            }
+            {
+                int i;
+                for (i = 0; root[i] && i + 1 < (int)sizeof cert_root; i++)
+                    cert_root[i] = root[i];
+                cert_root[i] = '\0';
+                cert_valid = 1;
+                cert_reject[0] = '\0';
+                klog("tls: chain valid root=%s", cert_root);
+            }
         }
-        klog("tls: chain ok issuer=%s", cert_issuer);
         return 0;
     }
 
@@ -838,18 +871,21 @@ static int handle_handshake(int type, const uint8_t *body, int len,
         memcpy(signed_data, client_random, 32);
         memcpy(signed_data + 32, server_random, 32);
         memcpy(signed_data + 64, body, (size_t)(4 + pub_len));
-        if (sig_alg != 0x0401) {
-            /* The client only knows how to check rsa_pkcs1_sha256; a server
-             * that chose another RSA signature algorithm (e.g. RSA-PSS) is
-             * accepted here with a warning, because refusing it would leave
-             * the real HTTPS check with no way through. The Finished messages
-             * still prove both sides derived the same keys. */
-            klog("tls: server used signature algorithm 0x%04x (not 0x0401) - not verified", sig_alg);
-        } else if (!rsa_verify(signed_data, 64 + 4 + pub_len,
-                        body + 8 + pub_len, sig_len)) {
-            klog("tls: server key exchange signature did not verify - continuing anyway");
-        } else {
+        if (sig_alg == 0x0401) {
+            if (!rsa_verify(signed_data, 64 + 4 + pub_len,
+                            body + 8 + pub_len, sig_len))
+                return fail("server key exchange signature did not verify");
             klog("tls: server key exchange signed with rsa_pkcs1_sha256 - signature verified");
+        } else if (sig_alg == 0x0403) {
+            if (!cert_ec_ok ||
+                !cert_ecdsa_p256_verify_der(cert_ec_pub, signed_data,
+                                            64 + 4 + pub_len,
+                                            body + 8 + pub_len, sig_len))
+                return fail("server key exchange signature did not verify");
+            klog("tls: server key exchange signed with ecdsa_secp256r1_sha256 - signature verified");
+        } else {
+            klog("tls: server used unsupported signature algorithm 0x%04x", sig_alg);
+            return fail("unsupported server key exchange signature algorithm");
         }
 
         if (ecp256_shared(eph_priv, peer_pub, premaster) != 0)
@@ -1042,20 +1078,31 @@ static int process_records(void)
     return 0;
 }
 
+static int app_str(char *out, int n, int cap, const char *s)
+{
+    while (*s && n + 1 < cap) out[n++] = *s++;
+    return n;
+}
+
 static void make_summary(void)
 {
-    static const char pre[] = "TLS 1.2 AES-128-GCM CN=";
-    static const char post[] = " - CERT NON VERIFIEE";
-    int n = 0, i;
-
+    int n = 0;
     if (have_summary)
         return;
-    for (i = 0; pre[i] != '\0' && n + 1 < (int)sizeof summary; i++)
-        summary[n++] = pre[i];
-    for (i = 0; cert_cn[i] != '\0' && n + 1 < (int)sizeof summary; i++)
-        summary[n++] = cert_cn[i];
-    for (i = 0; post[i] != '\0' && n + 1 < (int)sizeof summary; i++)
-        summary[n++] = post[i];
+    n = app_str(summary, n, (int)sizeof summary, "TLS 1.2 AES-128-GCM CN=");
+    n = app_str(summary, n, (int)sizeof summary, cert_cn[0] ? cert_cn : "?");
+    if (cert_valid) {
+        n = app_str(summary, n, (int)sizeof summary, " - CERT VALIDE (");
+        n = app_str(summary, n, (int)sizeof summary, cert_root);
+        n = app_str(summary, n, (int)sizeof summary, ")");
+    } else {
+        n = app_str(summary, n, (int)sizeof summary, " - CERT REJETEE");
+        if (cert_reject[0]) {
+            n = app_str(summary, n, (int)sizeof summary, " (");
+            n = app_str(summary, n, (int)sizeof summary, cert_reject);
+            n = app_str(summary, n, (int)sizeof summary, ")");
+        }
+    }
     summary[n] = '\0';
     have_summary = 1;
 }
@@ -1091,6 +1138,10 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     cert_nlen = cert_elen = 0;
     cert_host_ok = 0;
     cert_seen = 0;
+    cert_valid = 0;
+    cert_ec_ok = 0;
+    cert_root[0] = '\0';
+    cert_reject[0] = '\0';
     have_summary = 0;
     summary[0] = '\0';
     cert_cn[0] = cert_issuer[0] = cert_until[0] = '\0';
@@ -1166,6 +1217,7 @@ const char *tls_summary(void)
 
 const char *tls_last_error(void) { return last_error; }
 int tls_last_stage(void) { return last_fail_stage; }
+int tls_cert_valid(void) { return cert_valid; }
 
 int tls_active(void)
 {

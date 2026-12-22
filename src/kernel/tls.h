@@ -20,8 +20,12 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
 int tls_visit(void);
 
 /* The negotiation summary a program may show - "TLS 1.2 AES-128-GCM
- * CN=host - CERT NON VERIFIEE" - or NULL before a handshake completed. */
+ * CN=host - CERT VALIDE (root label)" or with CERT REJETEE and the reason,
+ * or NULL before the certificate message was processed. */
 const char *tls_summary(void);
+
+/* 1 when the certificate chain, dates and host name all verified. */
+int tls_cert_valid(void);
 
 /* 1 once the handshake finished (the connection is encrypted). */
 int tls_active(void);

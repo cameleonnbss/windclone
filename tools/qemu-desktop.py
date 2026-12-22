@@ -246,6 +246,7 @@ Scenarios (each one asserts the serial markers the kernel prints):
 Exit status 0 = every step did what the serial log says it did.
 SPDX-License-Identifier: MIT
 """
+import datetime
 import json
 import os
 import re
@@ -2081,7 +2082,9 @@ def scenario_actions(sc, mon, W, H):
             got = None
             while time.time() < deadline:
                 chunk = read_log()[mark:]
-                m = re.search(r"browser: (?:url=|fetch failed url=)" + re.escape(url) + r"[^\r\n]*", chunk)
+                m = re.search(r"browser: status url=" + re.escape(url) + r"[^\r\n]*", chunk)
+                if not m:
+                    m = re.search(r"browser: fetch failed url=" + re.escape(url) + r"[^\r\n]*", chunk)
                 if m:
                     got = m.group(0)
                     break
@@ -2095,8 +2098,8 @@ def scenario_actions(sc, mon, W, H):
             print("REAL SITE %s => %s" % (url, got))
             results.append(got)
             time.sleep(1.0)
-        if not any("browser: url=" in r for r in results):
-            print("BROWSERSITES: no real site loaded (see stage lines above)")
+        if not any("CERT VALIDE" in r for r in results):
+            print("BROWSERSITES: no real site with CERT VALIDE (see lines above)")
         else:
             print("BROWSERSITES OK")
 
@@ -5215,17 +5218,12 @@ def scenario_actions(sc, mon, W, H):
         if a.group(1) != "http://10.0.2.2:8080/second.html":
             raise SystemExit("the address bar showed %s, not the address the "
                              "kernel put on the wire" % a.group(1))
-    elif sc == "tls":
-        # v0.1.67: the encrypted half of the web. The boot page arrived over
-        # plaintext HTTP on 8080; this scenario asks the same machine for a
-        # different page on 8443, where tools/tls-server.py speaks TLS 1.2 and
-        # nothing else. Every marker is the kernel's own account of a real
-        # handshake: the suite the server chose, the certificate it presented,
-        # the signature over the key exchange, and the Finished both sides
-        # derived. A client that skipped the handshake and printed the lines
-        # would still fail the digest check at the end - the stored bytes are
-        # compared with the page the TLS server served, and that body exists
-        # nowhere in the plaintext pages.
+    elif sc in ("tls", "tlscert"):
+        # v0.1.68: a self-signed certificate must be rejected by the chain
+        # validator. The kernel completes the TLS record exchange only up to the
+        # Certificate message, refuses it with a reason, and never sends the
+        # HTTP GET. The TLS server's request log stays empty. `tls` checks the
+        # shell path; `tlscert` checks the browser's red warning page.
         s = wait_serial(r"http: stored (\d+) body bytes into /net/fetched")
         if int(s.group(1)) != len(PAGE_BODY):
             raise SystemExit("the boot fetch stored %s bytes, not the %d-byte "
@@ -5235,83 +5233,78 @@ def scenario_actions(sc, mon, W, H):
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)   # raise the terminal
         mark = len(read_log())
-        mon.type_text("https /secure.html\n")
 
-        mark, _ = wait_serial_after(
-            mark, r"shell: https /secure\.html - navigating over tls")
-        mark, _ = wait_serial_after(
-            mark, r"tls: connecting to 10\.0\.2\.2:8443/secure\.html")
-        mark, _ = wait_serial_after(mark, r"tls: client hello sent")
-        mark, _ = wait_serial_after(
-            mark, r"tls: server hello - cipher 0xc02f, TLS 1\.2")
-        mark, c = wait_serial_after(
-            mark, r"tls: certificate CN=(\S+) issuer CN=(\S+) valid to "
-                  r"(\d{4}-\d{2}-\d{2})")
-        if c.group(1) != SECURE_CN or c.group(2) != SECURE_CN:
-            raise SystemExit("the handshake named CN=%s/%s, not the certificate "
-                             "the TLS server loaded (%s)"
-                             % (c.group(1), c.group(2), SECURE_CN))
-        if c.group(3) <= "2026-12-10":
-            raise SystemExit("the certificate the guest read expires %s - the "
-                             "harness served an expired or wrong certificate"
-                             % c.group(3))
-        mark, _ = wait_serial_after(
-            mark, r"tls: server key exchange signed with rsa_pkcs1_sha256 "
-                  r"- signature verified")
-        mark, _ = wait_serial_after(
-            mark, r"tls: handshake complete - "
-                  r"TLS1\.2 ECDHE-RSA-AES128-GCM-SHA256")
-        # The limit is part of the release: this client proves the peer owns
-        # its key, not that a CA vouches for it. The line that says so must be
-        # there, or the browser's "encrypted" would be read as "trusted".
-        mark, _ = wait_serial_after(
-            mark, r"tls: WARNING: certificate chain is not checked against "
-                  r"a CA store")
-        mark, h = wait_serial_after(
-            mark, r"https: status (\d+), (\d+) bytes read - /secure\.html")
-        status, nbytes = int(h.group(1)), int(h.group(2))
-        if not (100 <= status <= 599):
-            raise SystemExit("bogus https status %d" % status)
-        if nbytes <= len(SECURE_BODY):
-            raise SystemExit("https read %s bytes, fewer than the %d-byte body"
-                             " - the response was truncated"
-                             % (nbytes, len(SECURE_BODY)))
-        mark, st = wait_serial_after(
-            mark, r"https: stored (\d+) body bytes into /net/fetched")
-        if int(st.group(1)) != len(SECURE_BODY):
-            raise SystemExit("https stored %s bytes where the TLS server holds "
-                             "%d - the decrypted body is not the page"
-                             % (st.group(1), len(SECURE_BODY)))
-        want = fnv1a(SECURE_BODY.encode())
-        if want in (fnv1a(PAGE_BODY.encode()), fnv1a(SECOND_BODY.encode())):
-            raise SystemExit("the encrypted page digests like a plaintext one - "
-                             "this test could not tell them apart")
-
-        mon.type_text("browser\n")
-        mark, m = wait_serial_after(
-            mark, r"wm: program window opened 'browser' pid (\d+)")
-        ppid = int(m.group(1))
-        mark, rb = wait_serial_after(
-            mark, r"browser: read (\d+) bytes from /net/fetched pid (\d+)")
-        if int(rb.group(1)) != len(SECURE_BODY) or int(rb.group(2)) != ppid:
-            raise SystemExit("the browser read %s bytes on pid %s, not the %d "
-                             "stored for its window %d"
-                             % (rb.group(1), rb.group(2), len(SECURE_BODY), ppid))
-        mark, d = wait_serial_after(
-            mark, r"browser: rendered (\d+) bytes, (\d+) tags, "
-                  r"digest 0x([0-9a-f]{8})")
-        if d.group(3) != want:
-            raise SystemExit("the browser painted 0x%s and the TLS server's "
-                             "page digests to 0x%s" % (d.group(3), want))
-        mark, a = wait_serial_after(mark, r"browser: at (\S+)")
-        if a.group(1) != "https://10.0.2.2:8443/secure.html":
-            raise SystemExit("the address bar showed %s, not the https address "
-                             "the kernel put on the wire" % a.group(1))
-        mark, ti = wait_serial_after(mark, r"browser: tls (.+)")
-        if not ti.group(1).startswith("TLS 1.2 AES-128-GCM CN=" + SECURE_CN):
-            raise SystemExit("the browser's security line read %r, not the "
-                             "kernel's TLS summary for this handshake"
-                             % ti.group(1))
+        if sc == "tls":
+            mon.type_text("https /secure.html\n")
+            mark, _ = wait_serial_after(
+                mark, r"shell: https /secure\.html - navigating over tls")
+            mark, _ = wait_serial_after(
+                mark, r"tls: connecting to 10\.0\.2\.2:8443/secure\.html")
+            mark, _ = wait_serial_after(mark, r"tls: client hello sent")
+            mark, _ = wait_serial_after(
+                mark, r"tls: server hello - cipher 0xc02f, TLS 1\.2")
+            mark, c = wait_serial_after(
+                mark, r"tls: certificate CN=(\S+) issuer CN=(\S+) valid to "
+                      r"(\d{4}-\d{2}-\d{2})")
+            if c.group(1) != SECURE_CN or c.group(2) != SECURE_CN:
+                raise SystemExit("the handshake named CN=%s/%s, not the "
+                                 "certificate the TLS server loaded (%s)"
+                                 % (c.group(1), c.group(2), SECURE_CN))
+            mark, _ = wait_serial_after(
+                mark, r"tls: chain reject reason=certificat auto-signe: "
+                      r"racine absente de la table")
+            mark, _ = wait_serial_after(
+                mark, r"tls: error stage=cert detail=certificat rejete: "
+                      r"certificat auto-signe: racine absente de la table")
+            mark, _ = wait_serial_after(
+                mark, r"net: fetch failed stage=cert .*detail=certificat rejete")
+            if re.search(r"https: status \d+", read_log()[mark:]):
+                raise SystemExit("a self-signed certificate unexpectedly got an "
+                                 "HTTP status")
+            if re.search(r"https: GET /secure\.html sent", read_log()):
+                raise SystemExit("an HTTP request was sent after certificate "
+                                 "rejection")
+            if os.path.exists("/tmp/wc-tls-requests.log"):
+                reqs = open("/tmp/wc-tls-requests.log").read().strip()
+                if reqs:
+                    raise SystemExit("the TLS server received HTTP requests "
+                                     "after certificate rejection: %r" % reqs)
+            print("TLS CERT REJECT OK: self-signed certificate refused, no HTTP "
+                  "request")
+        else:
+            mon.type_text("browser\n")
+            mark, m = wait_serial_after(
+                mark, r"wm: program window opened 'browser' pid (\d+)",
+                timeout=90)
+            mon.key("ctrl-l")
+            time.sleep(0.3)
+            mark = len(read_log())
+            mon.type_text("https://10.0.2.2:8443/secure.html\n")
+            mark, _ = wait_serial_after(
+                mark, r"browser: navigate https://10\.0\.2\.2:8443/secure\.html",
+                timeout=30)
+            mark, _ = wait_serial_after(mark, r"browser: title CERT REJETEE",
+                                        timeout=120)
+            mark, _ = wait_serial_after(
+                mark, r"browser: fetch failed url=https://10\.0\.2\.2:8443/"
+                      r"secure\.html stage=CERTIFICAT .*detail=certificat "
+                      r"rejete: certificat auto-signe: racine absente de la table",
+                timeout=30)
+            seen = read_log()
+            if SECURE_BODY in seen or "windclone-encrypted-page" in seen:
+                raise SystemExit("the rejected TLS server's page body appeared "
+                                 "in the serial log")
+            if re.search(r"https: status \d+", seen):
+                raise SystemExit("a self-signed certificate unexpectedly got an "
+                                 "HTTP status")
+            if os.path.exists("/tmp/wc-tls-requests.log"):
+                reqs = open("/tmp/wc-tls-requests.log").read().strip()
+                if reqs:
+                    raise SystemExit("the TLS server received HTTP requests "
+                                     "after certificate rejection: %r" % reqs)
+            mon.shot("/tmp/wc-cert-reject.png")
+            print("TLS CERT BROWSER OK: red CERT REJETEE page, no page data, "
+                  "no HTTP request")
     elif sc == "https_real":
         # Real HTTPS check against the public internet (example.com, github.com).
         # Reuses the login sequence and the terminal raise from the other
@@ -8914,13 +8907,14 @@ MARKERS = {
                   "tls: connecting to 10.0.2.2:8443", "tls: client hello sent",
                   "tls: server hello - cipher 0xc02f",
                   "tls: certificate CN=windclone.test",
-                  "signature verified",
-                  "tls: handshake complete - TLS1.2 ECDHE-RSA-AES128-GCM-SHA256",
-                  "tls: WARNING: certificate chain is not checked",
-                  "https: stored", "into /net/fetched",
-                  "wm: program window opened 'browser'",
-                  "browser: at https://10.0.2.2:8443/secure.html",
-                  "browser: tls TLS 1.2 AES-128-GCM CN=windclone.test"],
+                  "tls: chain reject reason=certificat auto-signe",
+                  "tls: error stage=cert detail=certificat rejete",
+                  "net: fetch failed stage=cert"],
+    "tlscert":   ["tls: chain reject reason=certificat auto-signe",
+                  "tls: error stage=cert detail=certificat rejete",
+                  "browser: title CERT REJETEE",
+                  "browser: fetch failed url=https://10.0.2.2:8443/secure.html stage=CERTIFICAT",
+                  "CERT REJETEE"],
     "https_real": ["shell: https https://example.com/", "shell: https https://github.com/",
                   "https: status 2"],
     "browser":   ["shell: fetch /second.html", "tcp: connecting to 10.0.2.2:8080",
@@ -9841,7 +9835,7 @@ def main():
     web = None
     tlsweb = None
     webdir = None
-    if sc in ("net", "netcache", "pkg", "browser", "tls", "vidplaytest",
+    if sc in ("net", "netcache", "pkg", "browser", "tls", "tlscert", "vidplaytest",
               "browsertest", "browservideo", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
               "browserlarge", "browsertabs", "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
@@ -9893,14 +9887,20 @@ def main():
             [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
-    if sc == "tls":
+    if sc in ("tls", "tlscert"):
         # A second server on 8443, pinned to TLS 1.2 and the one suite the
-        # kernel implements. If this fails to start the scenario times out on
-        # the first handshake marker rather than passing on a stale log.
+        # kernel implements. Its certificate is self-signed, so the kernel must
+        # reject the chain before any HTTP request is sent. The request log
+        # proves the server received no GET.
+        try:
+            os.remove("/tmp/wc-tls-requests.log")
+        except OSError:
+            pass
         tlsweb = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "tls-server.py"), "8443",
              webdir, os.path.join(HERE, "tls", "server.crt"),
-             os.path.join(HERE, "tls", "server.key")],
+             os.path.join(HERE, "tls", "server.key"),
+             "/tmp/wc-tls-requests.log"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
 
@@ -9943,9 +9943,13 @@ def main():
                     break
         udp_thread = threading.Thread(target=_udp_echo, daemon=True)
         udp_thread.start()
+    rtc_base = "2026-08-21T05:37:13"
+    if sc in ("browsersites", "browserhttps", "browserca", "https_real",
+              "githubshot", "youtubeshot", "tls", "tlscert"):
+        rtc_base = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     proc = subprocess.Popen(
         ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
-         "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+         "-rtc", "base=%s,clock=vm" % rtc_base,
          "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
          "-no-reboot", "-serial", "file:%s" % LOG,
          "-monitor", "unix:%s,server,nowait" % MON,

@@ -83,7 +83,7 @@ static int current_secure;
  * and written to the verifiable browser: url=... / fetch failed logs. */
 static int fetch_done, fetch_ok, fetch_stage, fetch_code, fetch_cert_accepted;
 static unsigned long fetch_bytes, fetch_ms;
-static char fetch_detail[96], fetch_cert[96];
+static char fetch_detail[96], fetch_cert[192];
 
 static char links[BR_LINK_MAX][BR_URL_MAX];
 static int link_n;
@@ -2198,7 +2198,7 @@ static void render_screen(void)
             clip_copy(t, sizeof t, tls, 42);
             in = app(ind, in, t, sizeof ind);
         } else if (current_secure) {
-            in = app(ind, in, "HTTPS  CHIFFRE (CERT NON VERIFIE)", sizeof ind);
+            in = app(ind, in, "HTTPS  CHIFFRE", sizeof ind);
         } else {
             in = app(ind, in, "HTTP   10.0.2.2:8080", sizeof ind);
         }
@@ -2321,31 +2321,38 @@ static void fetch_result(void)
 }
 
 /* Compact certificate badge for the one-line status indicator. */
+static const char *find_sub(const char *h, const char *needle)
+{
+    for (; *h; h++) {
+        int i = 0;
+        while (needle[i] && h[i] == needle[i]) i++;
+        if (!needle[i]) return h;
+    }
+    return 0;
+}
+
 static void cert_badge(char *out, int cap)
 {
     if (!current_secure) {
         scopy(out, cap, "SANS CERTIFICAT");
         return;
     }
-    const char *cn = 0;
-    for (const char *p = fetch_cert; *p; p++) {
-        if (p[0] == 'C' && p[1] == 'N' && p[2] == '=') { cn = p; break; }
+    const char *v = find_sub(fetch_cert, "CERT VALIDE");
+    if (v != 0 && fetch_cert_accepted) {
+        scopy(out, cap, v);
+        return;
     }
-    if (cn != 0 && cn[3] != '\0') {
-        int n = 0;
-        while (cn[n] && cn[n] != ' ' && cn[n] != '-' && n < cap - 1)
-            n++;
-        for (int i = 0; i < n; i++) out[i] = cn[i];
-        out[n] = '\0';
-        if (n + 14 < cap)
-            scopy(out + n, cap - n, " NON VERIFIEE");
-    } else if (fetch_cert[0] != '\0') {
-        scopy(out, cap, "CERT NON VERIFIEE");
-    } else if (fetch_stage == WC_NET_STAGE_CERT) {
-        scopy(out, cap, "CERT REJETE");
-    } else {
-        scopy(out, cap, "CERT NON VERIFIEE");
+    if (find_sub(fetch_cert, "CERT REJETEE") != 0 ||
+        fetch_stage == WC_NET_STAGE_CERT) {
+        scopy(out, cap, "CERT REJETEE");
+        return;
     }
+    if (fetch_cert[0] != '\0') {
+        v = find_sub(fetch_cert, "CERT ");
+        scopy(out, cap, v != 0 ? v : "CERT EN ATTENTE");
+        return;
+    }
+    scopy(out, cap, "CERT EN ATTENTE");
 }
 
 static void log_fetch_success(const char *url)
@@ -2424,7 +2431,7 @@ static void log_cleaned_text(void)
 
 static void log_fetch_failure(const char *url)
 {
-    char line[360];
+    char line[560];
     unsigned n = app(line, 0, "browser: fetch failed url=", sizeof line);
     n = app(line, n, url, sizeof line);
     n = app(line, n, " stage=", sizeof line);
@@ -2437,6 +2444,10 @@ static void log_fetch_failure(const char *url)
     n = app_dec(line, n, fetch_ms, sizeof line);
     n = app(line, n, "ms detail=", sizeof line);
     n = app(line, n, fetch_detail[0] ? fetch_detail : "inconnu", sizeof line);
+    if (current_secure && fetch_cert[0] != '\0') {
+        n = app(line, n, " cert=", sizeof line);
+        n = app(line, n, fetch_cert, sizeof line);
+    }
     line[n] = '\n';
     wc_write(STDOUT_FILENO, line, n + 1);
 }
@@ -3431,48 +3442,57 @@ static void error_page(const char *msg)
  * by the kernel, and the last fetch counters instead of pretending loaded. */
 static void net_error_page(const char *url)
 {
-    char h[760];
-    int n = 0;
-    const char *a = "<html><head><title>Echec ";
-    while (*a && n < 700) h[n++] = *a++;
-    a = stage_label(fetch_stage);
-    while (*a && n < 700) h[n++] = *a++;
-    a = "</title></head><body><h1>Chargement impossible</h1><p>Etape manquante: ";
-    while (*a && n < 700) h[n++] = *a++;
-    a = stage_label(fetch_stage);
-    while (*a && n < 700) h[n++] = *a++;
-    a = "</p><p>Adresse: ";
-    while (*a && n < 700) h[n++] = *a++;
-    for (int i = 0; url[i] && n < 700; i++) h[n++] = url[i];
-    a = "</p><p>Detail: ";
-    while (*a && n < 700) h[n++] = *a++;
-    const char *d = fetch_detail[0] ? fetch_detail : "erreur reseau inconnue";
-    while (*d && n < 700) h[n++] = *d++;
-    a = "</p><p>Code HTTP: ";
-    while (*a && n < 700) h[n++] = *a++;
-    n = (int)app_dec(h, (unsigned)n, (unsigned long)fetch_code, 700);
-    a = "  Taille: ";
-    while (*a && n < 700) h[n++] = *a++;
-    n = (int)app_dec(h, (unsigned)n, fetch_bytes, 700);
-    a = " octets  Duree: ";
-    while (*a && n < 700) h[n++] = *a++;
-    n = (int)app_dec(h, (unsigned)n, fetch_ms, 700);
-    a = " ms</p><p>Ctrl+L pour corriger l'adresse.</p></body></html>";
-    while (*a && n < 759) h[n++] = *a++;
-    h[n] = '\0';
+    char h[1100];
+    unsigned n = 0;
+    int cert_fail = fetch_stage == WC_NET_STAGE_CERT;
+
+    if (cert_fail) {
+        n = app(h, n, "<html><head><title>CERT REJETEE</title></head>"
+                      "<body bgcolor=\"#ff6666\"><h1>CERTIFICAT REJETE</h1>"
+                      "<p>Connexion refusee: le certificat n'a pas ete valide.</p>"
+                      "<p>Motif: ", sizeof h);
+        n = app(h, n, fetch_detail[0] ? fetch_detail : "motif inconnu", sizeof h);
+        n = app(h, n, "</p><p>Adresse: ", sizeof h);
+        n = app(h, n, url, sizeof h);
+        n = app(h, n, "</p><p>Aucune requete HTTP n'a ete envoyee.</p>"
+                      "<p>Ctrl+L pour corriger l'adresse.</p></body></html>", sizeof h);
+    } else {
+        n = app(h, n, "<html><head><title>Echec ", sizeof h);
+        n = app(h, n, stage_label(fetch_stage), sizeof h);
+        n = app(h, n, "</title></head><body><h1>Chargement impossible</h1>"
+                      "<p>Etape manquante: ", sizeof h);
+        n = app(h, n, stage_label(fetch_stage), sizeof h);
+        n = app(h, n, "</p><p>Adresse: ", sizeof h);
+        n = app(h, n, url, sizeof h);
+        n = app(h, n, "</p><p>Detail: ", sizeof h);
+        n = app(h, n, fetch_detail[0] ? fetch_detail : "erreur reseau inconnue", sizeof h);
+        n = app(h, n, "</p><p>Code HTTP: ", sizeof h);
+        n = app_dec(h, n, (unsigned long)fetch_code, sizeof h);
+        n = app(h, n, "  Taille: ", sizeof h);
+        n = app_dec(h, n, fetch_bytes, sizeof h);
+        n = app(h, n, " octets  Duree: ", sizeof h);
+        n = app_dec(h, n, fetch_ms, sizeof h);
+        n = app(h, n, " ms</p><p>Ctrl+L pour corriger l'adresse.</p></body></html>", sizeof h);
+    }
+    h[n < sizeof h ? n : sizeof h - 1] = '\0';
     render_html(h);
     digest = wc_fnv1a(page, 0);
     tags = 1;
-    say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
-    char st[64];
-    unsigned sn = app(st, 0, "ECHEC ", sizeof st);
-    sn = app(st, sn, stage_label(fetch_stage), sizeof st);
-    if (fetch_code > 0) {
-        sn = app(st, sn, " ", sizeof st);
-        sn = app_dec(st, sn, (unsigned long)fetch_code, sizeof st);
+    if (cert_fail) {
+        say_url("browser: title ", "CERT REJETEE");
+        scopy(status, sizeof status, "CERT REJETEE");
+    } else {
+        say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+        char st[64];
+        unsigned sn = app(st, 0, "ECHEC ", sizeof st);
+        sn = app(st, sn, stage_label(fetch_stage), sizeof st);
+        if (fetch_code > 0) {
+            sn = app(st, sn, " ", sizeof st);
+            sn = app_dec(st, sn, (unsigned long)fetch_code, sizeof st);
+        }
+        st[sn] = '\0';
+        scopy(status, sizeof status, st);
     }
-    st[sn] = '\0';
-    scopy(status, sizeof status, st);
     say_url("browser: fetch failed ", addr);
     log_fetch_failure(url);
     render_screen();

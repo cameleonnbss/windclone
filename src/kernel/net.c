@@ -71,7 +71,7 @@ static char     last_addr[168];
 static int      st_done, st_ok, st_stage, st_code, st_secure, st_cert_ok;
 static uint64_t st_bytes, st_start, st_end, st_duration_ms;
 static char     st_detail[96];
-static char     st_cert[96];
+static char     st_cert[192];
 
 static void st_copy(char *dst, int cap, const char *src)
 {
@@ -107,6 +107,7 @@ static void st_finish(int ok, int stage, int code, const char *detail)
         st_copy(st_detail, (int)sizeof st_detail, detail);
         const char *ts = req_secure ? tls_summary() : (const char *)0;
         st_copy(st_cert, (int)sizeof st_cert, ts);
+        st_cert_ok = 0;
         serial_write("net: fetch failed stage=");
         serial_write(st_stage_name(stage));
         serial_write(" code=");
@@ -123,7 +124,7 @@ static void st_finish(int ok, int stage, int code, const char *detail)
         st_cert_ok = 0;
         if (ts != 0) {
             st_copy(st_cert, (int)sizeof st_cert, ts);
-            st_cert_ok = 1;
+            st_cert_ok = tls_cert_valid();
         }
     }
 }

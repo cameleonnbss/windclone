@@ -64,4 +64,10 @@ int ecp256_keygen(uint8_t priv[32], uint8_t pub[65]);
 int ecp256_shared(const uint8_t priv[32], const uint8_t peer[65],
                   uint8_t x_out[32]);
 
+/* Verify an ECDSA signature over a 32-byte SHA-256 digest. `pub` is the
+ * uncompressed point 0x04 || X || Y (65 bytes); r and s are big-endian
+ * 32-byte scalars. Returns 1 when valid, 0 otherwise. */
+int ecp256_verify(const uint8_t pub[65], const uint8_t hash[32],
+                  const uint8_t r[32], const uint8_t s[32]);
+
 #endif
