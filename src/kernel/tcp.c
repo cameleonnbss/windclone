@@ -146,7 +146,7 @@ static int build(uint8_t *f, uint8_t flags, uint32_t seq, uint32_t ack,
     {
         int w = RX_MAX - rx_len;
         if (w < 0) w = 0;
-        if (w > RX_MAX) w = RX_MAX;
+        if (w > OUR_WINDOW) w = OUR_WINDOW; /* keep bursts inside the ring */
         put16(&t[14], (uint16_t)w);
     }
     put16(&t[16], 0x0000);                             /* checksum slot      */
@@ -252,6 +252,9 @@ int tcp_send(const uint8_t *data, int len)
  * -1 when the peer has closed and the buffer is empty, -2 when the connection
  * failed. A closed connection still hands back the bytes that arrived before
  * the FIN: the last segment often carries the end of a page. */
+static void send_ack(void);
+static void send_ack_quiet(void);
+
 int tcp_read(uint8_t *out, int cap)
 {
     if (cap <= 0 || out == 0)
@@ -263,6 +266,8 @@ int tcp_read(uint8_t *out, int cap)
         }
         rx_head = (rx_head + n) % RX_MAX;
         rx_len -= n;
+        if (rx_len == 0 && tcp_state == TCPC_ESTAB && !fin_rcvd)
+            send_ack_quiet();          /* reopen the advertised window */
         return n;
     }
     if (tcp_state == TCPC_FAILED)
@@ -278,6 +283,13 @@ void tcp_close(void)
     if (tcp_state == TCPC_SYN_SENT || tcp_state == TCPC_ESTAB)
         tcp_state = TCPC_CLOSING;
     fin_wanted = 1;
+}
+
+static void send_ack_quiet(void)
+{
+    uint8_t f[64];
+    int len = build(f, 0x10, snd_nxt, rcv_nxt, 0, 0);
+    e1000_tx(f, len < 60 ? 60 : len);
 }
 
 static void send_ack(void)
@@ -352,14 +364,14 @@ static void handle_segment(const uint8_t *f, int n)
             send_ack();
         } else if (seq == rcv_nxt) {
             int room = RX_MAX - rx_len;
-            int take = plen < room ? plen : room;
-            /* A full ring means we keep the bytes we have and leave rcv_nxt
-             * where it is; our unchanged ACK asks the peer to send them again
-             * after the reader has caught up. */
-            for (int i = 0; i < take; i++)
-                rxbuf[(rx_head + rx_len + i) % RX_MAX] = pl[i];
-            rx_len += take;
-            rcv_nxt += (uint32_t)take;
+            if (plen <= room) {
+                for (int i = 0; i < plen; i++)
+                    rxbuf[(rx_head + rx_len + i) % RX_MAX] = pl[i];
+                rx_len += plen;
+                rcv_nxt += (uint32_t)plen;
+            }
+            /* If the segment does not fit, keep rcv_nxt unchanged and let
+             * the peer retransmit it once the reader has drained the ring. */
             send_ack();
         }
         /* An out-of-order segment is dropped on purpose: the peer will
@@ -367,12 +379,13 @@ static void handle_segment(const uint8_t *f, int n)
     }
 
     if (flags & 0x01) {                 /* FIN: the peer will send no more    */
-        if (seq + (uint32_t)plen == rcv_nxt)
+        if (seq + (uint32_t)plen == rcv_nxt) {
             rcv_nxt++;
-        fin_rcvd = 1;
-        send_ack();
-        if (tcp_state == TCPC_CLOSING || fin_sent)
-            tcp_state = TCPC_CLOSED;
+            fin_rcvd = 1;
+            send_ack();
+            if (tcp_state == TCPC_CLOSING || fin_sent)
+                tcp_state = TCPC_CLOSED;
+        }
     }
 }
 

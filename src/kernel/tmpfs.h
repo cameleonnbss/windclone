@@ -39,7 +39,7 @@
                                   * tree and a recursive copy of it */
 #define TMPFS_NAME_MAX   64     /* per file, NUL-terminated, no leading '/' */
 #define TMPFS_FILE_MAX   524288 /* bytes per regular file: large HTML pages and HD video */
-#define TMPFS_NET_MAX    4194304 /* /net/fetched can hold a full multi-MiB web page */
+#define TMPFS_NET_MAX    8454144 /* /net/fetched holds pages and 8 MiB scripts */
 
 /* Zero the pool. Called from vfs_init(), before any path lookup can happen. */
 void tmpfs_init(void);

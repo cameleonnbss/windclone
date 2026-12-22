@@ -72,7 +72,7 @@
 #define RAW_MAX      655360     /* bytes read from TCP, records not yet parsed */
 #define HS_MAX       32768      /* handshake payload, messages may be split     */
 #define TR_MAX       32768      /* transcript: every handshake message          */
-#define APP_MAX      4194304    /* decrypted response (full pages, not 512 KiB) */
+#define APP_MAX      8454144    /* decrypted response (8 MiB+ scripts/pages) */
 #define REC_MAX      1200       /* a record we build                            */
 
 enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,

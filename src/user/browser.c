@@ -220,6 +220,13 @@ static int seq(const char *a, const char *b)
     return *a == *b;
 }
 
+static int seq_n(const char *a, const char *b, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (a[i] != b[i]) return 0;
+    return 1;
+}
+
 static int seq_ci(const char *a, const char *b)
 {
     while (*a != '\0' && *b != '\0') {
@@ -2677,6 +2684,193 @@ static unsigned h_app_esc(char *out, unsigned n, const char *s, unsigned cap)
     return n;
 }
 
+static int yt_mem_find(const char *h, unsigned start, unsigned end,
+                       const char *pat, unsigned *pos)
+{
+    unsigned pl = (unsigned)slen(pat);
+    if (pl == 0 || end < start || end - start < pl) return 0;
+    for (unsigned i = start; i + pl <= end; i++) {
+        int ok = 1;
+        for (unsigned k = 0; k < pl; k++)
+            if (h[i + k] != pat[k]) { ok = 0; break; }
+        if (ok) { *pos = i; return 1; }
+    }
+    return 0;
+}
+
+/* Parse a JSON string starting at the opening quote h[q] inside [q, end). */
+static int yt_json_at(const char *h, unsigned end, unsigned q, char *out,
+                      unsigned cap)
+{
+    unsigned o = 0;
+    if (cap == 0 || q >= end || h[q] != '"') return 0;
+    unsigned i = q + 1;
+    while (i < end && h[i] != '"') {
+        unsigned char c = (unsigned char)h[i];
+        if (c == '\\' && i + 1 < end) {
+            char e = h[i + 1];
+            i += 2;
+            if (e == 'n' || e == 'r' || e == 't') e = ' ';
+            else if (e == 'b' || e == 'f') continue;
+            else if (e == 'u' && i + 4 <= end) {
+                unsigned cp = 0;
+                for (int k = 0; k < 4; k++) {
+                    char d = h[i + k];
+                    cp <<= 4;
+                    if (d >= '0' && d <= '9') cp |= (unsigned)(d - '0');
+                    else if (d >= 'a' && d <= 'f') cp |= (unsigned)(d - 'a' + 10);
+                    else if (d >= 'A' && d <= 'F') cp |= (unsigned)(d - 'A' + 10);
+                    else { cp = '?'; break; }
+                }
+                i += 4;
+                if (cp >= 0x80 && cp <= 0x7FF) {
+                    if (o + 2 < cap) {
+                        out[o++] = (char)(0xC0 | (cp >> 6));
+                        out[o++] = (char)(0x80 | (cp & 63));
+                    }
+                } else if (cp >= 0x800 && cp <= 0xFFFF) {
+                    if (o + 3 < cap) {
+                        out[o++] = (char)(0xE0 | (cp >> 12));
+                        out[o++] = (char)(0x80 | ((cp >> 6) & 63));
+                        out[o++] = (char)(0x80 | (cp & 63));
+                    }
+                } else if (o + 1 < cap)
+                    out[o++] = (char)(cp < 0x80 ? cp : '?');
+                continue;
+            } else if (e != '"' && e != '\\' && e != '/') e = ' ';
+            if (o + 1 < cap) out[o++] = (unsigned char)e < 0x20 ? ' ' : e;
+            continue;
+        }
+        if (i + 1 < end && c == '"') break;
+        if (o + 1 < cap) out[o++] = c >= 0x20 ? (char)c : ' ';
+        i++;
+    }
+    out[o] = '\0';
+    return i < end && h[i] == '"';
+}
+
+static int yt_field_near(const char *h, unsigned start, unsigned end,
+                         const char *pat, char *out, unsigned cap)
+{
+    unsigned pos = 0;
+    unsigned pl = (unsigned)slen(pat);
+    if (pl == 0) return 0;
+    if (!yt_mem_find(h, start, end, pat, &pos)) return 0;
+    return yt_json_at(h, end, pos + pl - 1, out, cap);
+}
+
+static int yt_valid_id(const char *id)
+{
+    unsigned n = (unsigned)slen(id);
+    if (n != 11) return 0;
+    for (unsigned i = 0; i < n; i++) {
+        char c = id[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+/* Build a clickable grid (thumbnails, titles, channels, /watch?v= links)
+ * from YouTube's embedded ytInitialData JSON. Returns 1 when written. */
+static int build_youtube_embedded(const char *h, unsigned n)
+{
+    unsigned rs = 0, re = n;
+    unsigned mi = 0;
+    if (yt_mem_find(h, 0, n, "ytInitialData", &mi)) {
+        rs = mi;
+        unsigned se = 0;
+        if (yt_mem_find(h, rs, n, "</script>", &se)) re = se;
+    }
+    static const char *markers[4] = {
+        "\"videoRenderer\":{", "\"gridVideoRenderer\":{",
+        "\"compactVideoRenderer\":{", "\"playlistVideoRenderer\":{"
+    };
+    static const char *titles[5] = {
+        "\"title\":{\"runs\":[{\"text\":\"",
+        "\"title\":{\"simpleText\":\"",
+        "\"title\":{\"content\":\"",
+        "\"headline\":{\"simpleText\":\"",
+        "\"headline\":{\"runs\":[{\"text\":\""
+    };
+    static const char *chans[7] = {
+        "\"ownerText\":{\"runs\":[{\"text\":\"",
+        "\"longBylineText\":{\"runs\":[{\"text\":\"",
+        "\"shortBylineText\":{\"runs\":[{\"text\":\"",
+        "\"channelName\":{\"simpleText\":\"",
+        "\"channelName\":{\"content\":\"",
+        "\"channelName\":\"",
+        "\"metadataParts\":[{\"text\":{\"content\":\""
+    };
+    char ids[9][12];
+    int count = 0;
+    unsigned o = 0;
+    for (int mk = 0; mk < 4 && count < 9; mk++) {
+        unsigned p = rs;
+        while (count < 9) {
+            unsigned pos = 0;
+            if (!yt_mem_find(h, p, re, markers[mk], &pos)) break;
+            unsigned ml = (unsigned)slen(markers[mk]);
+            unsigned lim = pos + 6000;
+            if (lim > re) lim = re;
+            unsigned vp = 0;
+            char id[16]; id[0] = '\0';
+            if (yt_mem_find(h, pos, lim, "\"videoId\":\"", &vp)) {
+                unsigned is = vp + 11, ie = is;
+                while (ie < lim && ie - is < 12 && h[ie] != '"' && h[ie] != '\\') ie++;
+                unsigned il = ie - is;
+                if (il < sizeof id) {
+                    for (unsigned k = 0; k < il; k++) id[k] = h[is + k];
+                    id[il] = '\0';
+                }
+            }
+            p = pos + ml;
+            if (!yt_valid_id(id)) continue;
+            int dup = 0;
+            for (int k = 0; k < count; k++)
+                if (seq(ids[k], id)) { dup = 1; break; }
+            if (dup) continue;
+            unsigned ie = pos + 40;
+            {
+                unsigned vp2 = 0;
+                if (yt_mem_find(h, pos, lim, "\"videoId\":\"", &vp2))
+                    ie = vp2 + 11 + (unsigned)slen(id);
+            }
+            unsigned ce = ie + 5000;
+            if (ce > re) ce = re;
+            char title[160] = "", chan[96] = "";
+            for (int k = 0; k < 5 && !title[0]; k++)
+                yt_field_near(h, ie, ce, titles[k], title, sizeof title);
+            if (!title[0]) continue;
+            for (int k = 0; k < 7 && !chan[0]; k++)
+                yt_field_near(h, ie, ce, chans[k], chan, sizeof chan);
+            if (!chan[0]) {
+                if (mk == 0) continue;
+                scopy(chan, sizeof chan, "YouTube");
+            }
+            scopy(ids[count], sizeof ids[count], id);
+            count++;
+            if (count == 1) {
+                o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1><p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
+            }
+            o = h_app(htmlbuf, o, "<p><a href=\"/watch?v=", sizeof htmlbuf);
+            o = h_app(htmlbuf, o, id, sizeof htmlbuf);
+            o = h_app(htmlbuf, o, "\"><img src=\"https://i.ytimg.com/vi/", sizeof htmlbuf);
+            o = h_app(htmlbuf, o, id, sizeof htmlbuf);
+            o = h_app(htmlbuf, o, "/hqdefault.jpg\" alt=\"Miniature\">", sizeof htmlbuf);
+            o = h_app_esc(htmlbuf, o, title, sizeof htmlbuf);
+            o = h_app(htmlbuf, o, "</a> - Chaine: ", sizeof htmlbuf);
+            o = h_app_esc(htmlbuf, o, chan, sizeof htmlbuf);
+            o = h_app(htmlbuf, o, "</p>", sizeof htmlbuf);
+        }
+    }
+    if (count == 0) return 0;
+    o = h_app(htmlbuf, o, "</body></html>", sizeof htmlbuf);
+    (void)o;
+    return 1;
+}
+
 /* Look for a directly playable progressive URL in raw page HTML/JSON
  * ("streamingData" style). Returns 1 when a stream was copied to dst. */
 static int stream_scan_url(const char *h, unsigned n, char *dst, int cap)
@@ -2746,7 +2940,29 @@ static void resolve_stream_from_html(const char *h, unsigned n)
 {
     char u[BR_URL_MAX];
     u[0] = '\0';
-    if (stream_scan_url(h, n, u, sizeof u)) {
+    unsigned pi = 0, pstart = 0, pend = n;
+    if (yt_mem_find(h, 0, n, "ytInitialPlayerResponse = {", &pi) ||
+        yt_mem_find(h, 0, n, "\"ytInitialPlayerResponse\":{", &pi)) {
+        pstart = pi;
+        unsigned se = 0;
+        if (yt_mem_find(h, pstart, n, "</script>", &se)) pend = se;
+        {
+            const char *em = "browser: embedded ytInitialPlayerResponse\n";
+            wc_write(STDOUT_FILENO, em, (unsigned)slen(em));
+        }
+    }
+    int found = 0;
+    if (pstart < pend && stream_scan_url(h + pstart, pend - pstart, u, sizeof u)) {
+        found = 1;
+        if (pstart > 0) {
+            /* stream_scan_url only prints signatureCipher warning when missing;
+             * direct URL found, copy it below. */
+        }
+    } else if (pstart > 0) {
+        u[0] = '\0';
+        found = stream_scan_url(h, n, u, sizeof u);
+    }
+    if (found) {
         if (video_url[0] == '\0') scopy(video_url, sizeof video_url, u);
         scopy(yt_stream, sizeof yt_stream, u);
         say_url("browser: stream ", u);
@@ -3387,9 +3603,51 @@ static void load_fetched(void)
          * changes a node, the serialized DOM replaces the raw HTML so the
          * text surface shows the mutation. */
         const char *js_url = display[0] != '\0' ? display : current_url;
+        int yt_fb = 0;
+        if (js_url && (starts(js_url, "https://www.youtube.com") ||
+                       starts(js_url, "https://youtube.com") ||
+                       starts(js_url, "http://www.youtube.com") ||
+                       starts(js_url, "http://youtube.com")) &&
+            !starts(js_url, "https://www.youtube.com/watch") &&
+            !starts(js_url, "https://youtube.com/watch")) {
+            yt_fb = build_youtube_embedded(page, plen);
+            if (!yt_fb &&
+                fetch_sync("https://www.youtube.com/results?search_query=trending") == 0) {
+                unsigned long sl = read_net_into((unsigned char *)last_html, BR_LAST_MAX);
+                last_html[sl] = '\0';
+                if (sl > 1000)
+                    yt_fb = build_youtube_embedded(last_html, (unsigned)sl);
+            }
+        }
         unsigned nlen = br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
         if (nlen != 0)
             plen = nlen;
+        if (yt_fb) {
+            /* Use the embedded-data grid when JS did not build watch links. */
+            int has_links = 0;
+            unsigned hl = (unsigned)slen(htmlbuf);
+            for (unsigned z = 0; z + 17 < hl; z++) {
+                if (seq_n(htmlbuf + z, "/watch?v=", 9)) { has_links = 1; break; }
+            }
+            (void)has_links;
+            int page_links = 0;
+            for (unsigned z = 0; z + 1 < plen; z++) {
+                if (page[z] == '<' && (page[z+1] == 'a' || page[z+1] == 'A')) {
+                    unsigned lim = z + 160;
+                    if (lim > plen) lim = plen;
+                    for (unsigned k = z + 2; k + 9 <= lim; k++) {
+                        if (seq_n(page + k, "/watch?v=", 9)) { page_links = 1; break; }
+                        if (page[k] == '>') break;
+                    }
+                }
+                if (page_links) break;
+            }
+            if (!page_links && hl > 0 && hl <= BR_PAGE_MAX) {
+                for (unsigned z = 0; z < hl; z++) page[z] = htmlbuf[z];
+                page[hl] = '\0';
+                plen = hl;
+            }
+        }
     }
     digest = wc_fnv1a(page, plen);
     yt_stream[0] = '\0';

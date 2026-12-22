@@ -35,7 +35,7 @@
 #include "inflate.h"
 
 #define HTTP_PORT     8080      /* the harness http.server on the host loopback */
-#define RESP_MAX      4194304    /* the whole response, headers and body         */
+#define RESP_MAX      8454144    /* the whole response, headers and body (8 MiB+) */
 #define FETCH_NAME    "net/fetched"
 #define SETTLE_LIMIT  16u       /* idle visits before we call a response done   */
 #define URL_MAX       2048

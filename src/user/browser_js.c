@@ -23,14 +23,17 @@
 #define JS_ATTR_MAX      200
 #define JS_TEXT_MAX      768
 #define JS_SCRIPT_MAX    64
-#define JS_SCRIPT_LIMIT  (2u * 1024u * 1024u)
-#define JS_TOTAL_BUDGET  (24u * 1024u * 1024u)
+#define JS_SCRIPT_LIMIT  (8u * 1024u * 1024u)
+#define JS_TOTAL_BUDGET  (32u * 1024u * 1024u)
 #define JS_NET_MAX       (JS_SCRIPT_LIMIT + 16u)
-#define JS_XFORM_MAX     (JS_SCRIPT_LIMIT + 600000u)
-#define JS_SER_MAX       65536
+#define JS_XFORM_MAX     (JS_SCRIPT_LIMIT + 64u)
+#define JS_SER_MAX       32768
+#define MOD_URL_MAX      256
+#define MOD_IMPORT_MAX   12
+#define MOD_VISIT_MAX    20
 #define JS_STACK_MAX     64
 #define JS_TIMEOUT_TICKS 300
-#define JS_PAGE_TICKS    3000
+#define JS_PAGE_TICKS    5000
 
 enum { JS_DOC = 9, JS_ELEM = 1, JS_TEXT = 3 };
 
@@ -50,6 +53,7 @@ struct js_script {
     char src[512];
     int too_big;
     int line;
+    int is_module;
 };
 
 /* DOM, script pool and network buffer live in BSS: no malloc and no heap
@@ -63,6 +67,7 @@ static int script_count;
 
 static char netbuf[JS_NET_MAX];
 static char xform_buf[JS_XFORM_MAX];
+static char module_buf[JS_SCRIPT_LIMIT + 16u];
 static char ser_tmp[JS_SER_MAX];
 static char *ser_out;
 static unsigned ser_cap, ser_len;
@@ -483,7 +488,9 @@ static int script_type_is_js(const char *s, unsigned long n)
             for (unsigned long k = 0; k < vl; k++)
                 if (val[k] >= 'A' && val[k] <= 'Z') val[k] = (char)(val[k] + 32);
             if (!vl) return 1;
-            if (jseq_ci(val, "javascript") || jseq_ci(val, "module") ||
+            if (jseq_ci(val, "module"))
+                return 2;
+            if (jseq_ci(val, "javascript") ||
                 jseq_ci(val, "text/javascript") || jseq_ci(val, "application/javascript") ||
                 jseq_ci(val, "application/ecmascript") || jseq_ci(val, "text/ecmascript"))
                 return 1;
@@ -702,10 +709,12 @@ static void parse_html(const char *s, unsigned long len, int root)
             parse_attrs(-1, ab, al, src, sizeof src);
             int close = find_close_tag(s, len, i, "script");
             unsigned long end = close >= 0 ? (unsigned long)close : len;
-            if (script_type_is_js(ab, al) && script_count < JS_SCRIPT_MAX) {
+            int stype = script_type_is_js(ab, al);
+            if (stype && script_count < JS_SCRIPT_MAX) {
                 struct js_script *sc = &scripts[script_count++];
                 jzero(sc, sizeof *sc);
                 jcopy(sc->src, sizeof sc->src, src);
+                sc->is_module = (stype == 2);
                 int ln = 1;
                 for (unsigned long z = 0; z < i && z < len; z++)
                     if (s[z] == '\n') ln++;
@@ -1863,10 +1872,47 @@ static int resolve_same_origin(const char *rel, char *out, unsigned long cap,
     return resolve_url_mode(rel, out, cap, secure_out, 1);
 }
 
+static void url_norm_dots(char *url)
+{
+    char *p = url;
+    while (*p && *p != ':') p++;
+    if (p[0] == ':' && p[1] == '/' && p[2] == '/') p += 3;
+    while (*p && *p != '/') p++;
+    if (!*p) return;
+    for (;;) {
+        int changed = 0;
+        for (char *q = p; *q; q++) {
+            if (q[0] == '/' && q[1] == '.' && q[2] == '/') {
+                for (char *r = q; ; r++) {
+                    *r = r[2];
+                    if (!*r) break;
+                }
+                changed = 1;
+                break;
+            }
+            if (q[0] == '/' && q[1] == '.' && q[2] == '.' && q[3] == '/') {
+                char *seg = q;
+                while (seg > p && seg[-1] != '/') seg--;
+                if (seg > p) {
+                    for (char *r = seg; ; r++) {
+                        *r = r[3];
+                        if (!*r) break;
+                    }
+                    changed = 1;
+                    break;
+                }
+            }
+        }
+        if (!changed) break;
+    }
+}
+
 static int resolve_any_url(const char *rel, char *out, unsigned long cap,
                            int *secure_out)
 {
-    return resolve_url_mode(rel, out, cap, secure_out, 0);
+    int r = resolve_url_mode(rel, out, cap, secure_out, 0);
+    if (r) url_norm_dots(out);
+    return r;
 }
 
 static int wait_idle(unsigned long max)
@@ -2252,6 +2298,37 @@ static int has_word(const char *s, unsigned n, const char *w)
     return 0;
 }
 
+/* Validate one UTF-8 sequence at s[i] (i < n). Returns its length, or 0 if
+ * invalid (overlong, surrogate, out of range, truncated). */
+static int utf8_seq_len(const char *s, unsigned n, unsigned i)
+{
+    unsigned char c = (unsigned char)s[i];
+    if (c < 0x80) return 1;
+    if (c >= 0xC2 && c <= 0xDF) {
+        if (i + 1 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80) return 2;
+        return 0;
+    }
+    if (c >= 0xE0 && c <= 0xEF) {
+        if (i + 2 >= n) return 0;
+        unsigned char a = (unsigned char)s[i + 1], b = (unsigned char)s[i + 2];
+        if ((a & 0xC0) != 0x80 || (b & 0xC0) != 0x80) return 0;
+        unsigned cp = ((unsigned)(c & 15) << 12) | ((unsigned)(a & 63) << 6) | (b & 63);
+        if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+        return 3;
+    }
+    if (c >= 0xF0 && c <= 0xF4) {
+        if (i + 3 >= n) return 0;
+        unsigned char a = (unsigned char)s[i + 1], b = (unsigned char)s[i + 2];
+        unsigned char d = (unsigned char)s[i + 3];
+        if ((a & 0xC0) != 0x80 || (b & 0xC0) != 0x80 || (d & 0xC0) != 0x80) return 0;
+        unsigned cp = ((unsigned)(c & 7) << 18) | ((unsigned)(a & 63) << 12) |
+                      ((unsigned)(b & 63) << 6) | (d & 63);
+        if (cp < 0x10000 || cp > 0x10FFFF) return 0;
+        return 4;
+    }
+    return 0;
+}
+
 /* Minimal async/await source rewrite. Our fetch/Promise path is synchronous,
  * so `await x` can become __wc_await(x), and `async function` becomes a normal
  * function returning Promise.resolve(). It keeps every newline so reported
@@ -2262,8 +2339,30 @@ static int xform_async(const char *in, unsigned len, char *out, unsigned cap,
     unsigned o = 0, i = 0;
     int async_pending = 0, want_body = 0, body_depth = 0;
     int in_await = 0, await_depth = 0;
+    if (len >= 3 && (unsigned char)in[0] == 0xEF && (unsigned char)in[1] == 0xBB &&
+        (unsigned char)in[2] == 0xBF)
+        i = 3;                          /* strip UTF-8 BOM */
     while (i < len) {
         char c = in[i];
+        if ((unsigned char)c >= 0x80 || c == 0) {
+            if (c == 0) {
+                if (o + 1 >= cap) return 0;
+                out[o++] = ' ';
+                i++;
+                continue;
+            }
+            int ul = utf8_seq_len(in, len, i);
+            if (ul > 0) {
+                if (o + (unsigned)ul + 1 >= cap) return 0;
+                for (int k = 0; k < ul; k++) out[o++] = in[i + (unsigned)k];
+                i += (unsigned)ul;
+            } else {
+                if (o + 1 >= cap) return 0;
+                out[o++] = '?';
+                i++;
+            }
+            continue;
+        }
         if (c == '"' || c == '\'' || c == '`') {
             char q = c;
             if (o + 1 >= cap) return 0;
@@ -2409,6 +2508,314 @@ static int xform_async(const char *in, unsigned len, char *out, unsigned cap,
     return 1;
 }
 
+static int mod_is_relative(const char *s)
+{
+    if (!s || !s[0]) return 0;
+    if (s[0] == '/') return 1;
+    if (s[0] == '.' && (s[1] == '/' || (s[1] == '.' && s[2] == '/'))) return 1;
+    if (jseq_ci_n(s, "http://", 7) || jseq_ci_n(s, "https://", 8)) return 1;
+    return 0;
+}
+
+static unsigned long mod_copy(char *out, unsigned long o, unsigned long cap,
+                              const char *src, unsigned long n)
+{
+    for (unsigned long i = 0; i < n && o + 1 < cap; i++) {
+        if (src[i] == '\n') out[o++] = '\n';
+    }
+    return o;
+}
+
+static int mod_add_import(const char *spec);
+static int eval_script(const char *code, unsigned len, int idx,
+                       unsigned long deadline_page, const char *src_name,
+                       int line_base);
+
+/* Remove ES module import/export syntax while preserving line breaks.
+ * Relative/absolute import specifiers are collected when collect != 0. */
+static unsigned long module_strip(const char *in, unsigned long len, char *out,
+                                  unsigned long cap, int collect)
+{
+    unsigned long o = 0, i = 0;
+    while (i < len) {
+        unsigned char c = (unsigned char)in[i];
+        if (c == '"' || c == '\'' || c == '`') {
+            char q = (char)c;
+            if (o + 1 >= cap) break;
+            out[o++] = in[i++];
+            while (i < len) {
+                char d = in[i];
+                if (o + 1 >= cap) break;
+                out[o++] = d;
+                i++;
+                if (d == '\\' && i < len) {
+                    if (o + 1 >= cap) break;
+                    out[o++] = in[i++];
+                    continue;
+                }
+                if (d == q) break;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < len && in[i + 1] == '/') {
+            while (i < len && in[i] != '\n') {
+                if (o + 1 >= cap) break;
+                out[o++] = in[i++];
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < len && in[i + 1] == '*') {
+            if (o + 2 >= cap) break;
+            out[o++] = in[i++]; out[o++] = in[i++];
+            while (i < len) {
+                if (o + 1 >= cap) break;
+                out[o++] = in[i++];
+                if (i >= 2 && out[o - 2] == '*' && out[o - 1] == '/') break;
+            }
+            continue;
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$') {
+            unsigned long st = i;
+            while (i < len && ((in[i] >= 'a' && in[i] <= 'z') ||
+                               (in[i] >= 'A' && in[i] <= 'Z') ||
+                               (in[i] >= '0' && in[i] <= '9') ||
+                               in[i] == '_' || in[i] == '$'))
+                i++;
+            unsigned long wl = i - st;
+            int is_import = (wl == 6 && in[st] == 'i' && in[st+1] == 'm' &&
+                             in[st+2] == 'p' && in[st+3] == 'o' && in[st+4] == 'r' &&
+                             in[st+5] == 't');
+            int is_export = (wl == 6 && in[st] == 'e' && in[st+1] == 'x' &&
+                             in[st+2] == 'p' && in[st+3] == 'o' && in[st+4] == 'r' &&
+                             in[st+5] == 't');
+            if (is_import) {
+                unsigned long p = i;
+                while (p < len && (in[p] == ' ' || in[p] == '\t' || in[p] == '\r' ||
+                                   in[p] == '\n')) p++;
+                if (p < len && (in[p] == '(' || in[p] == '.')) {
+                    for (unsigned long z = st; z < i && o + 1 < cap; z++) out[o++] = in[z];
+                    continue;
+                }
+                char spec[256]; unsigned long sl = 0;
+                int have = 0;
+                unsigned long q = p;
+                int depth = 0;
+                while (q < len) {
+                    char d = in[q];
+                    if (d == '"' || d == '\'') {
+                        char qq = d; q++;
+                        sl = 0;
+                        while (q < len && in[q] != qq) {
+                            if (sl + 1 < sizeof spec) spec[sl++] = in[q];
+                            q++;
+                        }
+                        if (q < len && in[q] == qq) q++;
+                        spec[sl] = '\0';
+                        have = 1;
+                        break;
+                    }
+                    if (d == '{' || d == '(' || d == '[') depth++;
+                    else if ((d == '}' || d == ')' || d == ']') && depth > 0) depth--;
+                    if ((d == ';' || d == '\n') && depth == 0) break;
+                    q++;
+                }
+                if (!have) {
+                    for (unsigned long z = st; z < i && o + 1 < cap; z++) out[o++] = in[z];
+                    continue;
+                }
+                unsigned long e = q;
+                depth = 0;
+                while (e < len) {
+                    char d = in[e];
+                    if (d == '"' || d == '\'') {
+                        char qq = d; e++;
+                        while (e < len && in[e] != qq) {
+                            if (in[e] == '\\' && e + 1 < len) e++;
+                            e++;
+                        }
+                        if (e < len) e++;
+                        continue;
+                    }
+                    if (d == '{' || d == '(' || d == '[') depth++;
+                    else if ((d == '}' || d == ')' || d == ']') && depth > 0) depth--;
+                    if ((d == ';' || d == '\n') && depth == 0) { if (d == ';') e++; break; }
+                    e++;
+                }
+                if (collect && mod_is_relative(spec))
+                    mod_add_import(spec);
+                if (o + 1 < cap) out[o++] = ';';
+                o = mod_copy(out, o, cap, in + st, e - st);
+                i = e;
+                continue;
+            }
+            if (is_export) {
+                unsigned long p = i;
+                while (p < len && (in[p] == ' ' || in[p] == '\t' || in[p] == '\r' ||
+                                   in[p] == '\n')) p++;
+                if (p + 1 < len && in[p] == '{') {
+                    unsigned long q = p + 1; int depth = 1;
+                    while (q < len && depth > 0) {
+                        char d = in[q];
+                        if (d == '"' || d == '\'') {
+                            char qq = d; q++;
+                            while (q < len && in[q] != qq) {
+                                if (in[q] == '\\' && q + 1 < len) q++;
+                                q++;
+                            }
+                            if (q < len) q++;
+                            continue;
+                        }
+                        if (d == '{') depth++;
+                        else if (d == '}') depth--;
+                        q++;
+                    }
+                    char spec[256]; spec[0] = '\0';
+                    unsigned long e = q;
+                    while (e < len && (in[e] == ' ' || in[e] == '\t' || in[e] == '\r')) e++;
+                    if (e + 4 <= len && in[e] == 'f' && in[e+1] == 'r' && in[e+2] == 'o' && in[e+3] == 'm') {
+                        e += 4;
+                        while (e < len && (in[e] == ' ' || in[e] == '\t')) e++;
+                        if (e < len && (in[e] == '"' || in[e] == '\'')) {
+                            char qq = in[e++]; unsigned long sl = 0;
+                            while (e < len && in[e] != qq) {
+                                if (sl + 1 < sizeof spec) spec[sl++] = in[e];
+                                e++;
+                            }
+                            if (e < len) e++;
+                            spec[sl] = '\0';
+                        }
+                    }
+                    while (e < len && in[e] != ';' && in[e] != '\n') e++;
+                    if (e < len && in[e] == ';') e++;
+                    if (collect && mod_is_relative(spec))
+                        mod_add_import(spec);
+                    if (o + 1 < cap) out[o++] = ';';
+                    o = mod_copy(out, o, cap, in + st, e - st);
+                    i = e;
+                    continue;
+                }
+                if (p + 1 < len && in[p] == '*') {
+                    unsigned long e = p;
+                    char spec[256]; spec[0] = '\0';
+                    while (e < len && in[e] != ';' && in[e] != '\n') {
+                        if (in[e] == '"' || in[e] == '\'') {
+                            char qq = in[e++]; unsigned long sl = 0;
+                            while (e < len && in[e] != qq) {
+                                if (sl + 1 < sizeof spec) spec[sl++] = in[e];
+                                e++;
+                            }
+                            if (e < len) e++;
+                            spec[sl] = '\0';
+                            break;
+                        }
+                        e++;
+                    }
+                    while (e < len && in[e] != ';' && in[e] != '\n') e++;
+                    if (e < len && in[e] == ';') e++;
+                    if (collect && mod_is_relative(spec))
+                        mod_add_import(spec);
+                    if (o + 1 < cap) out[o++] = ';';
+                    o = mod_copy(out, o, cap, in + st, e - st);
+                    i = e;
+                    continue;
+                }
+                if (p + 7 <= len && in[p] == 'd' && in[p+1] == 'e' && in[p+2] == 'f' &&
+                    in[p+3] == 'a' && in[p+4] == 'u' && in[p+5] == 'l' && in[p+6] == 't') {
+                    p += 7;
+                    while (p < len && (in[p] == ' ' || in[p] == '\t' || in[p] == '\r' ||
+                                       in[p] == '\n')) p++;
+                    i = p;
+                    continue;
+                }
+                i = p;
+                continue;
+            }
+            for (unsigned long z = st; z < i && o + 1 < cap; z++) out[o++] = in[z];
+            continue;
+        }
+        if (o + 1 >= cap) break;
+        out[o++] = in[i++];
+    }
+    if (o < cap) out[o] = '\0';
+    else out[cap - 1] = '\0';
+    return o;
+}
+
+static char mod_imports[MOD_IMPORT_MAX][MOD_URL_MAX];
+static int mod_import_count;
+static char mod_visited[MOD_VISIT_MAX][MOD_URL_MAX];
+static int mod_visited_count;
+
+static int mod_add_import(const char *spec)
+{
+    if (!spec || !spec[0] || mod_import_count >= MOD_IMPORT_MAX) return 0;
+    jcopy(mod_imports[mod_import_count], MOD_URL_MAX, spec);
+    mod_import_count++;
+    return 1;
+}
+
+static int mod_visited_add(const char *url)
+{
+    if (!url || !url[0]) return 0;
+    char u[MOD_URL_MAX];
+    jcopy(u, sizeof u, url);
+    for (int i = 0; i < mod_visited_count; i++)
+        if (jseq_ci(mod_visited[i], u)) return 0;
+    if (mod_visited_count >= MOD_VISIT_MAX) return 0;
+    jcopy(mod_visited[mod_visited_count++], MOD_URL_MAX, u);
+    return 1;
+}
+
+static int run_module_source(const char *source, unsigned len, const char *base,
+                             int idx, unsigned long page_deadline,
+                             const char *src_name, int line_base)
+{
+    if (len > JS_SCRIPT_LIMIT) {
+        log_script_skip(idx, "script trop volumineux", (unsigned long)len,
+                        "8 Mio", src_name, line_base);
+        return 1;
+    }
+    if (wc_ticks() > page_deadline) {
+        log_js_error(idx, "budget JavaScript de la page depasse", src_name, line_base);
+        return 1;
+    }
+    mod_import_count = 0;
+    unsigned long slen = module_strip(source, len, module_buf, sizeof module_buf, 1);
+    for (int n = 0; n < mod_import_count; n++) {
+        if (wc_ticks() > page_deadline) {
+            log_js_error(idx, "budget JavaScript de la page depasse", src_name, line_base);
+            return 1;
+        }
+        char full[512]; int secure = 0;
+        const char *old = base_url;
+        base_url = base && base[0] ? base : old;
+        int rok = resolve_any_url(mod_imports[n], full, sizeof full, &secure);
+        base_url = old;
+        if (!rok) {
+            log_js_error(idx, "module import URL invalide", mod_imports[n], 0);
+            continue;
+        }
+        if (!mod_visited_add(full)) continue;
+        if (!fetch_url_resolved("GET", full, secure, "", netbuf, sizeof netbuf)) {
+            if (fetch_too_big || fetch_total_size > JS_SCRIPT_LIMIT)
+                log_script_skip(idx, "module trop volumineux", fetch_total_size,
+                                "8 Mio", full, 0);
+            else
+                log_js_error(idx, "module import introuvable", full, 0);
+            continue;
+        }
+        unsigned dlen = (unsigned)jlen(netbuf);
+        if (dlen > JS_SCRIPT_LIMIT) continue;
+        /* Strip dependency syntax in place; netbuf is no longer needed by
+         * the parent because the parent lives in module_buf. */
+        unsigned dl = (unsigned)module_strip(netbuf, dlen, netbuf, sizeof netbuf, 0);
+        netbuf[dl] = '\0';
+        eval_script(netbuf, dl, idx, page_deadline, full, 1);
+    }
+    return eval_script(module_buf, (unsigned)slen, idx, page_deadline,
+                       src_name, line_base);
+}
+
 static int eval_script(const char *code, unsigned len, int idx,
                        unsigned long deadline_page, const char *src_name,
                        int line_base)
@@ -2419,8 +2826,10 @@ static int eval_script(const char *code, unsigned len, int idx,
     }
     const char *eval_code = code;
     unsigned eval_len = len;
-    if (has_word(code, len, "async") || has_word(code, len, "await")) {
+    {
         unsigned xl = 0;
+        /* Always copy through the transform: strips BOM/NUL and repairs
+         * invalid UTF-8 even when no async/await appears. */
         if (xform_async(code, len, xform_buf, (unsigned)sizeof xform_buf, &xl)) {
             eval_code = xform_buf;
             eval_len = xl;
@@ -2542,7 +2951,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                                full, sizeof full, &secure)) {
                 if (fetch_too_big || fetch_total_size > JS_SCRIPT_LIMIT)
                     log_script_skip(i + 1, "script trop volumineux",
-                                    fetch_total_size, "2 Mio", full, 0);
+                                    fetch_total_size, "8 Mio", full, 0);
                 else
                     log_js_error(i + 1, "script externe introuvable", full, 0);
                 errors++;
@@ -2566,24 +2975,37 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
         }
         if ((unsigned long)len > JS_SCRIPT_LIMIT) {
             log_script_skip(i + 1, "script trop volumineux",
-                            (unsigned long)len, "2 Mio", src_name, line_base);
+                            (unsigned long)len, "8 Mio", src_name, line_base);
             errors++;
             continue;
         }
         if (js_total + (unsigned long)len > JS_TOTAL_BUDGET) {
             log_script_skip(i + 1, "budget JavaScript total depasse",
-                            (unsigned long)len, "24 Mio", src_name, line_base);
+                            (unsigned long)len, "32 Mio", src_name, line_base);
             errors++;
             continue;
         }
         js_total += (unsigned long)len;
-        if (eval_script(code, len, i + 1, page_deadline, src_name, line_base) == 0)
+        int er;
+        if (sc->is_module) {
+            mod_visited_count = 0;
+            const char *mb = sc->src[0] ? src_name :
+                             (base_url && base_url[0] ? base_url : "");
+            mod_visited_add(mb);
+            er = run_module_source(code, len, mb, i + 1, page_deadline,
+                                   src_name, line_base);
+        } else {
+            er = eval_script(code, len, i + 1, page_deadline, src_name, line_base);
+        }
+        if (er == 0)
             ok++;
         else
             errors++;
     }
 
-    /* Run timers queued by the scripts, catching timer errors separately. */
+    /* Run timers queued by the scripts, catching timer errors separately.
+     * Keep them under the same page deadline so stuck timers cannot stall. */
+    wc_port_set_deadline(page_deadline);
     if (duk_peval_string(ctx, "__wc_pump_timers()") != 0) {
         const char *msg = duk_safe_to_string(ctx, -1);
         js_log_line("js: erreur timer: ", msg ? msg : "?");
@@ -2591,6 +3013,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     } else {
         duk_pop(ctx);
     }
+    wc_port_set_deadline(0);
 
     unsigned long ms = (wc_ticks() - start) * 10UL;
     char stats[128];
