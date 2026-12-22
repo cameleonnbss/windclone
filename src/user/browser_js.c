@@ -39,6 +39,7 @@ enum { JS_DOC = 9, JS_ELEM = 1, JS_TEXT = 3 };
 
 struct js_node {
     unsigned char type;
+    unsigned char svg;      /* element created in the SVG namespace */
     char tag[JS_TAG_MAX];
     char id[JS_ID_MAX];
     char cls[JS_CLS_MAX];
@@ -1326,6 +1327,67 @@ static duk_ret_t js_get_nodeType(duk_context *ctx)
     return 1;
 }
 
+static duk_ret_t js_get_namespaceURI(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    if (nid >= 0 && nodes[nid].svg)
+        duk_push_string(ctx, "http://www.w3.org/2000/svg");
+    else
+        duk_push_string(ctx, "http://www.w3.org/1999/xhtml");
+    return 1;
+}
+
+/* Generic reflected attribute accessors used by the SVG/common attributes. */
+static duk_ret_t js_attr_get_named(duk_context *ctx, const char *name)
+{
+    int nid = this_nid(ctx);
+    char val[256];
+    if (nid >= 0 && node_get_attr(nid, name, val, sizeof val))
+        duk_push_string(ctx, val);
+    else
+        duk_push_string(ctx, "");
+    return 1;
+}
+
+static duk_ret_t js_attr_set_named(duk_context *ctx, const char *name)
+{
+    int nid = this_nid(ctx);
+    duk_size_t l = 0;
+    const char *s = duk_safe_to_lstring(ctx, 0, &l);
+    (void)l;
+    if (nid >= 0)
+        node_set_attr(nid, name, s);
+    return 0;
+}
+
+#define SVG_ATTR_PROP(fn, attr) \
+    static duk_ret_t js_get_##fn(duk_context *ctx) { return js_attr_get_named(ctx, attr); } \
+    static duk_ret_t js_set_##fn(duk_context *ctx) { return js_attr_set_named(ctx, attr); }
+SVG_ATTR_PROP(viewBox, "viewBox")
+SVG_ATTR_PROP(width, "width")
+SVG_ATTR_PROP(height, "height")
+SVG_ATTR_PROP(x, "x")
+SVG_ATTR_PROP(y, "y")
+SVG_ATTR_PROP(x1, "x1")
+SVG_ATTR_PROP(y1, "y1")
+SVG_ATTR_PROP(x2, "x2")
+SVG_ATTR_PROP(y2, "y2")
+SVG_ATTR_PROP(cx, "cx")
+SVG_ATTR_PROP(cy, "cy")
+SVG_ATTR_PROP(r, "r")
+SVG_ATTR_PROP(rx, "rx")
+SVG_ATTR_PROP(ry, "ry")
+SVG_ATTR_PROP(d, "d")
+SVG_ATTR_PROP(fill, "fill")
+SVG_ATTR_PROP(stroke, "stroke")
+SVG_ATTR_PROP(strokeWidth, "stroke-width")
+SVG_ATTR_PROP(href, "href")
+SVG_ATTR_PROP(xmlns, "xmlns")
+SVG_ATTR_PROP(transform, "transform")
+SVG_ATTR_PROP(opacity, "opacity")
+SVG_ATTR_PROP(points, "points")
+SVG_ATTR_PROP(preserveAspectRatio, "preserveAspectRatio")
+
 static duk_ret_t js_get_id(duk_context *ctx)
 {
     int nid = this_nid(ctx);
@@ -1507,6 +1569,19 @@ static duk_ret_t js_getElementById(duk_context *ctx)
     return 1;
 }
 
+static int js_tag_is_svg(const char *t)
+{
+    static const char *names[] = {
+        "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline",
+        "polygon", "defs", "use", "symbol", "clippath", "mask", "pattern",
+        "lineargradient", "radialgradient", "stop", "text", "tspan", "title",
+        "desc", "marker", "animate", "view", "image", "switch", "foreignobject"
+    };
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (JSEQ(t, names[i])) return 1;
+    return 0;
+}
+
 static duk_ret_t js_doc_createElement(duk_context *ctx)
 {
     duk_size_t l = 0;
@@ -1520,6 +1595,42 @@ static duk_ret_t js_doc_createElement(duk_context *ctx)
     }
     low[n] = '\0';
     int id = new_node(JS_ELEM, low);
+    if (id >= 0 && js_tag_is_svg(low)) nodes[id].svg = 1;
+    push_null_or_node(ctx, id);
+    return 1;
+}
+
+static duk_ret_t js_doc_createElementNS(duk_context *ctx)
+{
+    duk_size_t nl = 0, tl = 0;
+    const char *ns = duk_safe_to_lstring(ctx, 0, &nl);
+    const char *tag = duk_safe_to_lstring(ctx, 1, &tl);
+    (void)nl;
+    /* Accept the standard SVG namespace and a null/undefined namespace with
+     * a plain SVG tag name (common in lightweight SVG helpers). */
+    int svg = 0;
+    for (unsigned long i = 0; ns[i]; i++) {
+        if ((ns[i] == 's' || ns[i] == 'S') &&
+            (ns[i+1] == 'v' || ns[i+1] == 'V') &&
+            (ns[i+2] == 'g' || ns[i+2] == 'G')) { svg = 1; break; }
+    }
+    if (tag[0] == 's' && tag[1] == 'v' && tag[2] == 'g' && tag[3] == ':') {
+        tag += 4; tl -= 4;
+    }
+    if (tag[0] == 'x' && tag[1] == 'm' && tag[2] == 'l' && tag[3] == 'n' && tag[4] == 's' && tag[5] == ':') {
+        tag += 6; tl -= 6;
+    }
+    char low[JS_TAG_MAX];
+    unsigned long n = tl < sizeof low - 1 ? (unsigned long)tl : sizeof low - 1;
+    for (unsigned long i = 0; i < n; i++) {
+        char c = tag[i];
+        if (c >= 'A' && c <= 'Z') c += 32;
+        low[i] = c;
+    }
+    low[n] = '\0';
+    int id = new_node(JS_ELEM, low);
+    if (!svg && js_tag_is_svg(low)) svg = 1;
+    if (id >= 0 && svg) nodes[id].svg = 1;
     push_null_or_node(ctx, id);
     return 1;
 }
@@ -2052,6 +2163,31 @@ static void install_node_proto(duk_context *ctx)
         {"tagName", js_get_tagName, 0},
         {"nodeName", js_get_tagName, 0},
         {"nodeType", js_get_nodeType, 0},
+        {"namespaceURI", js_get_namespaceURI, 0},
+        {"viewBox", js_get_viewBox, js_set_viewBox},
+        {"width", js_get_width, js_set_width},
+        {"height", js_get_height, js_set_height},
+        {"x", js_get_x, js_set_x},
+        {"y", js_get_y, js_set_y},
+        {"x1", js_get_x1, js_set_x1},
+        {"y1", js_get_y1, js_set_y1},
+        {"x2", js_get_x2, js_set_x2},
+        {"y2", js_get_y2, js_set_y2},
+        {"cx", js_get_cx, js_set_cx},
+        {"cy", js_get_cy, js_set_cy},
+        {"r", js_get_r, js_set_r},
+        {"rx", js_get_rx, js_set_rx},
+        {"ry", js_get_ry, js_set_ry},
+        {"d", js_get_d, js_set_d},
+        {"fill", js_get_fill, js_set_fill},
+        {"stroke", js_get_stroke, js_set_stroke},
+        {"strokeWidth", js_get_strokeWidth, js_set_strokeWidth},
+        {"href", js_get_href, js_set_href},
+        {"xmlns", js_get_xmlns, js_set_xmlns},
+        {"transform", js_get_transform, js_set_transform},
+        {"opacity", js_get_opacity, js_set_opacity},
+        {"points", js_get_points, js_set_points},
+        {"preserveAspectRatio", js_get_preserveAspectRatio, js_set_preserveAspectRatio},
         {"id", js_get_id, js_set_id},
         {"className", js_get_className, js_set_className},
         {"parentNode", js_get_parentNode, 0},
@@ -2119,6 +2255,8 @@ static void install_globals(duk_context *ctx)
     duk_put_prop_string(ctx, -2, "getElementById");
     duk_push_c_function(ctx, js_doc_createElement, 1);
     duk_put_prop_string(ctx, -2, "createElement");
+    duk_push_c_function(ctx, js_doc_createElementNS, 2);
+    duk_put_prop_string(ctx, -2, "createElementNS");
     duk_push_c_function(ctx, js_doc_createTextNode, 1);
     duk_put_prop_string(ctx, -2, "createTextNode");
     duk_push_c_function(ctx, js_querySelector, 1);

@@ -61,6 +61,11 @@ static int      v_fps = 24;
 static long     audio_total_samples = 0;
 static int      audio_decoded = 0;
 static int16_t *aac_pcm_buf = 0;
+/* Shared PCM storage for AAC (in-file or separate audio stream). */
+static int16_t  vp_aac_pcm[1 << 17];
+static long     sep_pcm_len = 0;
+static int      sep_pcm_rate = 44100;
+static int      sep_pcm_ready = 0;
 static long     aac_total_samples = 0;
 static int      v_w, v_h;
 static const char *v_kind = "raw";
@@ -88,6 +93,12 @@ static void logline_emit(unsigned n)
 {
     logline[n] = '\n';
     wc_write(STDOUT_FILENO, logline, n + 1);
+}
+
+static int vp_same(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
 }
 
 static void log_str(const char *a, const char *b)
@@ -770,13 +781,129 @@ static int mp4_build_frames(void)
     return n > 0 ? 0 : -1;
 }
 
+/* Fragmented MP4 (YouTube DASH): moov has mvex and empty stbl tables; the
+ * samples live in moof/traf/trun boxes followed by mdat. Build vframes (or
+ * atrk for audio-only) from the fragments available in the cached header. */
+static int mp4_parse_fragments(const unsigned char *base, unsigned long end,
+                               int want_video, int want_audio, uint32_t timescale)
+{
+    unsigned long p = 0, moof_pos = 0;
+    uint32_t typ;
+    unsigned long pay, plen;
+    int added = 0, fps_set = 0;
+    while (box_next(base, &p, end, &typ, &pay, &plen)) {
+        if (fourcc_is(typ, "moof")) {
+            moof_pos = pay - 8;
+            unsigned long q = pay, qend = pay + plen;
+            while (box_next(base, &q, qend, &typ, &pay, &plen)) {
+                if (!fourcc_is(typ, "traf")) continue;
+                unsigned long r = pay, rend = pay + plen;
+                unsigned long tpay, tlen;
+                uint32_t ttyp;
+                uint32_t def_dur = 0, def_sz = 0, def_flags = 0;
+                unsigned long data_base = moof_pos;
+                /* Init segment gives default sample duration when the trun
+                 * omits per-sample durations (tfhd default). */
+                while (box_next(base, &r, rend, &ttyp, &tpay, &tlen)) {
+                    if (fourcc_is(ttyp, "tfhd") && tlen >= 8) {
+                        uint32_t fl = (uint32_t)be32(base + tpay) & 0xFFFFFFU;
+                        unsigned long s = tpay + 8; /* version/flags + track_ID */
+                        if (fl & 0x000001U) {
+                            if (s + 8 <= tpay + tlen) {
+                                data_base = ((unsigned long)be32(base + s) << 32) |
+                                            (unsigned long)be32(base + s + 4);
+                            }
+                            s += 8;
+                        }
+                        if (fl & 0x000002U) s += 4;
+                        if (fl & 0x000008U) {
+                            if (s + 4 <= tpay + tlen) def_dur = (uint32_t)be32(base + s);
+                            s += 4;
+                        }
+                        if (fl & 0x000010U) {
+                            if (s + 4 <= tpay + tlen) def_sz = (uint32_t)be32(base + s);
+                            s += 4;
+                        }
+                        if (fl & 0x000020U) {
+                            if (s + 4 <= tpay + tlen) def_flags = (uint32_t)be32(base + s);
+                            s += 4;
+                        }
+                    } else if (fourcc_is(ttyp, "trun") && tlen >= 8) {
+                        uint32_t fl = (uint32_t)be32(base + tpay) & 0xFFFFFFU;
+                        unsigned long s = tpay + 4;
+                        uint32_t cnt = (uint32_t)be32(base + s); s += 4;
+                        long doff = 0;
+                        if (fl & 0x000001U) {
+                            if (s + 4 > tpay + tlen) break;
+                            doff = (long)(int32_t)(uint32_t)be32(base + s); s += 4;
+                        }
+                        if (fl & 0x000004U) s += 4;
+                        unsigned long off = doff ? (unsigned long)((long)moof_pos + doff) : data_base;
+                        for (uint32_t i = 0; i < cnt; i++) {
+                            uint32_t dur = def_dur, sz = def_sz;
+                            if (fl & 0x000100U) {
+                                if (s + 4 > tpay + tlen) break;
+                                dur = (uint32_t)be32(base + s); s += 4;
+                            }
+                            if (fl & 0x000200U) {
+                                if (s + 4 > tpay + tlen) break;
+                                sz = (uint32_t)be32(base + s); s += 4;
+                            }
+                            if (fl & 0x000400U) s += 4;
+                            if (fl & 0x000800U) s += 4;
+                            if (want_video) {
+                                if (vframe_n < VID_FRAMES_MAX && sz >= 4 &&
+                                    off + sz <= end && off + sz > off) {
+                                    vframes[vframe_n].off = (uint32_t)off;
+                                    vframes[vframe_n].size = sz;
+                                    vframe_n++;
+                                    added = 1;
+                                }
+                                if (!fps_set && dur > 0 && timescale > 0) {
+                                    v_fps = (int)((timescale + dur / 2) / dur);
+                                    if (v_fps < 1) v_fps = 1;
+                                    if (v_fps > 60) v_fps = 60;
+                                    fps_set = 1;
+                                }
+                            } else if (want_audio) {
+                                if (atrk.n < AUD_FRAMES_MAX && sz >= 4 &&
+                                    off + sz <= end && off + sz > off) {
+                                    atrk.off[atrk.n] = (uint32_t)off;
+                                    atrk.sz[atrk.n] = sz;
+                                    atrk.n++;
+                                    added = 1;
+                                }
+                                if (atrk.stts_delta == 0 && dur > 0) {
+                                    atrk.stts_delta = dur;
+                                    atrk.stts_ok = 1;
+                                }
+                            }
+                            off += sz;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (added && want_video) {
+        v_h264 = (mtrk.codec[0] == 'a' && mtrk.codec[1] == 'v' &&
+                  mtrk.codec[2] == 'c');
+        v_kind = "mp4";
+    }
+    if (added && want_audio)
+        atrk_ok = 1;
+    return added;
+}
+
 static int parse_mp4(void)
 {
     const unsigned char *base = (const unsigned char *)vb_hdr;
+    vframe_n = 0;
+    atrk.n = 0;
     unsigned long p = 0;
     uint32_t typ;
     unsigned long pay, plen;
-    int found = 0;
+    int found = 0, mp4_frag = 0;
     while (box_next(base, &p, vb_hdr_len, &typ, &pay, &plen)) {
         if (!fourcc_is(typ, "moov"))
             continue;
@@ -784,6 +911,7 @@ static int parse_mp4(void)
         unsigned long pay2, plen2;
         uint32_t typ2;
         while (box_next(base, &q, qend, &typ2, &pay2, &plen2)) {
+            if (fourcc_is(typ2, "mvex")) { mp4_frag = 1; continue; }
             if (!fourcc_is(typ2, "trak"))
                 continue;
             for (int i = 0; i < (int)sizeof mtrk; i++)
@@ -858,6 +986,18 @@ static int parse_mp4(void)
             mp4_build_frames();
             /* Don't return yet: continue to find audio traks */
         }
+    }
+    if (mp4_frag) {
+        int want_video = found != 0;
+        int want_audio = atrk.audio != 0 && !want_video;
+        /* mtrk was overwritten by the last trak: for audio-only, timescale
+         * is in atrk; for video-only, in mtrk. */
+        uint32_t ts = want_audio ? atrk.timescale : mtrk.timescale;
+        mp4_parse_fragments(base, vb_hdr_len, want_video, want_audio, ts);
+        if (want_video && vframe_n > 0) return 0;
+        if (want_audio && atrk_ok) return 0;
+        if (want_video) return -2;
+        return -1;
     }
     if (vframe_n > 0)
         return 0;
@@ -1598,6 +1738,67 @@ static void vp_escape_key(int *running)
 /* Streaming discovery for a network fetch that only had its moov box when
  * fetch_video() returned. Shared by the embedded loop; the standalone loop
  * keeps its original inline copy below. */
+/* Decode every AAC sample of atrk into pcm (interleaved mono). Returns the
+ * number of samples written, or 0. Used by the separate audio stream path. */
+static long vp_decode_atrk_pcm(int16_t *pcm, long cap, int rate,
+                               int *frames_out, long *rms_out)
+{
+    aac_decoder_t aac_dec;
+    if (frames_out) *frames_out = 0;
+    if (rms_out) *rms_out = 0;
+    if (!atrk_ok || !atrk_ok || atrk.n <= 0) return 0;
+    if (rate < 8000 || rate > 48000) rate = 44100;
+    if (aac_init(&aac_dec, rate, 1) != 0) return 0;
+    static int16_t pcm_out[4096];
+    static unsigned char adts_buf[4096];
+    long total = 0;
+    long rms_sum = 0;
+    int n_decoded = 0;
+    for (int ai = 0; ai < atrk.n; ai++) {
+        unsigned long aoff = atrk.off[ai];
+        int abytes = (int)atrk.sz[ai];
+        int frame_len = 7 + abytes;
+        int sr_idx = 4;
+        if (rate >= 96000) sr_idx = 0;
+        else if (rate >= 88200) sr_idx = 1;
+        else if (rate >= 64000) sr_idx = 2;
+        else if (rate >= 48000) sr_idx = 3;
+        else if (rate >= 44100) sr_idx = 4;
+        else if (rate >= 32000) sr_idx = 5;
+        else if (rate >= 24000) sr_idx = 6;
+        else if (rate >= 22050) sr_idx = 7;
+        else if (rate >= 16000) sr_idx = 8;
+        else if (rate >= 12000) sr_idx = 9;
+        else if (rate >= 11025) sr_idx = 10;
+        else sr_idx = 11;
+        adts_buf[0] = 0xFF;
+        adts_buf[1] = 0xF1;
+        adts_buf[2] = (1 << 6) | (sr_idx << 2) | (1 >> 2);
+        adts_buf[3] = ((1 & 3) << 6) | ((frame_len >> 11) & 0x03);
+        adts_buf[4] = (frame_len >> 3) & 0xFF;
+        adts_buf[5] = ((frame_len & 7) << 5) | 0x1F;
+        adts_buf[6] = 0xFC;
+        for (int i = 0; i < abytes && i < 4089; i++)
+            adts_buf[7 + i] = (unsigned char)vb_byte(aoff + (unsigned long)i);
+        int n = aac_decode_frame(&aac_dec, adts_buf, 7 + abytes, pcm_out, 4096);
+        if (n > 0) {
+            n_decoded++;
+            for (int i = 0; i < n && total + i < cap; i++)
+                pcm[total + i] = pcm_out[i];
+            for (int i = 0; i < n && total + i < cap; i++) {
+                long v = pcm_out[i];
+                rms_sum += v * v;
+            }
+            if (total + n > cap) total = cap;
+            else total += n;
+        }
+    }
+    aac_free(&aac_dec);
+    if (frames_out) *frames_out = n_decoded;
+    if (rms_out) *rms_out = rms_sum;
+    return total;
+}
+
 static void vp_stream_update(int is_url)
 {
     static unsigned long stall_flen = 0;
@@ -1630,7 +1831,6 @@ static void vp_stream_update(int is_url)
     }
     log_str("vidplay: AAC-LC decoder initialized (streaming)", "");
     static int16_t pcm_out2[4096];
-    static int16_t pcm_all2[1 << 17];
     long total_samples2 = 0;
     int n_decoded2 = 0;
     static unsigned char adts_buf2[4096];
@@ -1664,7 +1864,7 @@ static void vp_stream_update(int is_url)
         if (n > 0) {
             n_decoded2++;
             for (int i = 0; i < n && (total_samples2 + i) < (1 << 17); i++)
-                pcm_all2[total_samples2 + i] = pcm_out2[i];
+                vp_aac_pcm[total_samples2 + i] = pcm_out2[i];
             total_samples2 += n;
         }
     }
@@ -1677,7 +1877,7 @@ static void vp_stream_update(int is_url)
     aac_free(&aac_dec2);
     if (total_samples2 > 0) {
         aac_total_samples = total_samples2;
-        vp_pcm = pcm_all2;
+        vp_pcm = vp_aac_pcm;
         vp_pcm_len = total_samples2;
         vp_pcm_rate = 44100;
         vp_audio_step = vp_step_for_rate(vp_pcm_rate);
@@ -1988,6 +2188,7 @@ void vidplay_main(int argc, char **argv)
     vframe_n = 0; v_h264 = 0; v_fps = 24; v_w = 0; v_h = 0; v_kind = "raw";
     audio_total_samples = 0; audio_decoded = 0; aac_total_samples = 0;
     aac_pcm_buf = 0;
+    sep_pcm_len = 0; sep_pcm_rate = 44100; sep_pcm_ready = 0;
     v_last_progress = -1; sync_mid_done = 0; sync_end_done = 0;
     v_fullscreen = 0;
     h264_nal_len = H264_NAL_LEN; sps_pps_len = 0; sps_pps_nal_cnt = 0;
@@ -2022,6 +2223,10 @@ void vidplay_main(int argc, char **argv)
         }
         if (!u) u = DEFAULT_URL;
     }
+    const char *audio_u = 0;
+    if (argc >= 4 && argv[2] && argv[3] && vp_same(argv[2], "--audio"))
+        audio_u = argv[3];
+
     unsigned i = 0;
     while (u[i] && i < VIDEO_PATH_MAX - 1) { url[i] = u[i]; i++; }
     url[i] = '\0';
@@ -2029,6 +2234,59 @@ void vidplay_main(int argc, char **argv)
     log_str("vidplay: url ", url);
 
     int is_url = starts_url(url);
+    if (is_url && audio_u && audio_u[0]) {
+        /* Separate audio stream: fetch it first, decode AAC into shared PCM,
+         * then re-use the container buffer for the video-only stream. */
+        log_str("vidplay: audio url ", audio_u);
+        int afr = fetch_video(audio_u);
+        if (afr != 0) {
+            log_num("vidplay: audio fetch failed (", (unsigned long)(afr < 0 ? -afr : afr), ")");
+        } else {
+            unsigned long guard = 0;
+            while (!download_done && guard < 5000000UL) { poll_download(); wc_sched_yield(); guard++; }
+            struct wc_net_status ast;
+            int acode = 0;
+            if (wc_net_status(&ast) == 0) acode = ast.http_code;
+            {
+                unsigned n = app_str(logline, 0, "vidplay: audio http ", sizeof logline);
+                n = vp_app_dec(logline, n, (unsigned long)acode, sizeof logline);
+                n = app_str(logline, n, " bytes ", sizeof logline);
+                n = vp_app_dec(logline, n, flen, sizeof logline);
+                logline_emit(n);
+            }
+            if (flen >= 12 && vb_byte(4) == 'f' && vb_byte(5) == 't' &&
+                vb_byte(6) == 'y' && vb_byte(7) == 'p')
+                (void)parse_mp4(); /* populates atrk even without a video trak */
+            if (atrk_ok) {
+                int arate = (atrk.timescale > 0) ? (int)atrk.timescale : 44100;
+                int aframes = 0;
+                long arms = 0;
+                long ans = vp_decode_atrk_pcm(vp_aac_pcm, (long)(1 << 17), arate, &aframes, &arms);
+                if (ans > 0) {
+                    sep_pcm_len = ans;
+                    sep_pcm_rate = arate;
+                    sep_pcm_ready = 1;
+                    {
+                        unsigned n = app_str(logline, 0, "vidplay: audio decoded ", sizeof logline);
+                        n = vp_app_dec(logline, n, (unsigned long)aframes, sizeof logline);
+                        n = app_str(logline, n, " frames, ", sizeof logline);
+                        n = vp_app_dec(logline, n, (unsigned long)ans, sizeof logline);
+                        n = app_str(logline, n, " samples (flux separe)", sizeof logline);
+                        logline_emit(n);
+                    }
+                    if (ans >= (long)(1 << 17))
+                        log_str("vidplay: audio limite a 131072 echantillons (~3s), le reste non decode", "");
+                } else {
+                    log_str("vidplay: separate audio decode failed", "");
+                }
+            } else {
+                log_str("vidplay: separate audio: no AAC track", "");
+            }
+        }
+        vb_init(); flen = 0; first_frame_bytes = 0; vframe_n = 0;
+        atrk_ok = 0; atrk.n = 0; download_done = 0; fetch_fd = -1;
+        last_parse_flen = 0; mp4_codec_seen[0] = '\0';
+    }
     int fr = is_url ? fetch_video(url) : load_local(url);
     if (is_url) poll_download();
     if (fr != 0) {
@@ -2038,6 +2296,14 @@ void vidplay_main(int argc, char **argv)
     }
     if (first_frame_bytes == 0) first_frame_bytes = flen;
     last_parse_flen = flen;
+    if (is_url) {
+        struct wc_net_status vst;
+        int vcode = 0;
+        if (wc_net_status(&vst) == 0) vcode = vst.http_code;
+        unsigned n = app_str(logline, 0, "vidplay: http ", sizeof logline);
+        n = vp_app_dec(logline, n, (unsigned long)vcode, sizeof logline);
+        logline_emit(n);
+    }
     log_num("vidplay: fetched ", flen, " bytes");
 
     int ok = -1;
@@ -2106,6 +2372,22 @@ void vidplay_main(int argc, char **argv)
         logline_emit(n);
     }
 
+    if (sep_pcm_ready && sep_pcm_len > 0) {
+        /* Separate audio stream already decoded: start it alongside video. */
+        log_str("vidplay: audio separate stream playing (sync non garantie)", "");
+        long vp_ar = wc_audio_pcm16_async(vp_aac_pcm, (unsigned)sep_pcm_len, sep_pcm_rate);
+        aac_total_samples = sep_pcm_len;
+        audio_decoded = 1;
+        if (vp_embedded) {
+            vp_pcm = vp_aac_pcm;
+            vp_pcm_len = sep_pcm_len;
+            vp_pcm_rate = sep_pcm_rate;
+            vp_audio_step = vp_step_for_rate(vp_pcm_rate);
+            vp_audio_ok = (vp_ar >= 0);
+        }
+        audio_total_samples = sep_pcm_len / 2;
+        if (audio_total_samples < 1) audio_total_samples = 1;
+    }
     {
         /* Decode audio track with Helix AAC and play PCM on SB16 */
         aac_decoder_t aac_dec;
@@ -2114,8 +2396,7 @@ void vidplay_main(int argc, char **argv)
         if (atrk_ok && aac_init(&aac_dec, aac_rate, 1) == 0) {
             log_str("vidplay: AAC-LC decoder initialized (44100 Hz, mono)", "");
             static int16_t pcm_out[4096];
-            static int16_t pcm_all[1 << 17]; /* 128K samples */
-            aac_pcm_buf = pcm_all;
+            aac_pcm_buf = vp_aac_pcm;
             long total_samples = 0;
             long rms_sum = 0;
             int n_decoded = 0;
@@ -2152,7 +2433,7 @@ void vidplay_main(int argc, char **argv)
                     n_decoded++;
                     /* collect PCM into large buffer */
                     for (int i = 0; i < n && (total_samples + i) < (1 << 17); i++)
-                        pcm_all[total_samples + i] = pcm_out[i];
+                        vp_aac_pcm[total_samples + i] = pcm_out[i];
                     total_samples += n;
                     for (int i = 0; i < n; i++) {
                         long v = pcm_out[i];
@@ -2163,9 +2444,9 @@ void vidplay_main(int argc, char **argv)
             /* Start async (non-blocking) playback */
             if (total_samples > 0) {
                 aac_total_samples = total_samples;
-                long vp_ar = wc_audio_pcm16_async(pcm_all, (unsigned)total_samples, 44100);
+                long vp_ar = wc_audio_pcm16_async(vp_aac_pcm, (unsigned)total_samples, 44100);
                 if (vp_embedded) {
-                    vp_pcm = pcm_all;
+                    vp_pcm = vp_aac_pcm;
                     vp_pcm_len = total_samples;
                     vp_pcm_rate = 44100;
                     vp_audio_step = vp_step_for_rate(vp_pcm_rate);
@@ -2280,7 +2561,6 @@ void vidplay_main(int argc, char **argv)
                     if (aac_init(&aac_dec2, aac_rate2, 1) == 0) {
                         log_str("vidplay: AAC-LC decoder initialized (streaming)", "");
                         static int16_t pcm_out2[4096];
-                        static int16_t pcm_all2[1 << 17];
                         long total_samples2 = 0;
                         long rms_sum2 = 0;
                         int n_decoded2 = 0;
@@ -2315,7 +2595,7 @@ void vidplay_main(int argc, char **argv)
                             if (n > 0) {
                                 n_decoded2++;
                                 for (int i = 0; i < n && (total_samples2 + i) < (1 << 17); i++)
-                                    pcm_all2[total_samples2 + i] = pcm_out2[i];
+                                    vp_aac_pcm[total_samples2 + i] = pcm_out2[i];
                                 total_samples2 += n;
                                 for (int i = 0; i < n; i++) {
                                     long v = pcm_out2[i];

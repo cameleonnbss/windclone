@@ -134,8 +134,23 @@ static char homebuf[BR_INI_MAX];
 static char first_img_url[BR_URL_MAX];
 static char video_url[YT_URL_MAX];
 static char yt_stream[YT_URL_MAX];
+static char yt_video_url[YT_URL_MAX];
+static char yt_audio_url[YT_URL_MAX];
 static unsigned long yt_real_bytes;
 static int yt_real_ok;
+static int yt_sel_kind;          /* 0 none, 1 progressif, 2 video+audio separes */
+struct yt_fmt_sel {
+    int valid, itag, w, h, bitrate;
+    long clen;
+    char quality[32];
+    char mime[64];
+    char codecs[96];
+    char url[YT_URL_MAX];
+};
+static struct yt_fmt_sel yt_c_prog, yt_c_av, yt_c_aud;
+static struct yt_fmt_sel yt_sel_v, yt_sel_a;
+static int yt_duration_s;
+#define YT_STREAM_MAX 4600000L /* fits the 4.5 MiB vidplay container buffer */
 static char form_action[BR_URL_MAX];
 static char meta_desc[300];
 static char og_title[BR_TITLE_MAX];
@@ -2936,37 +2951,387 @@ static int stream_scan_url(const char *h, unsigned n, char *dst, int cap)
     return found;
 }
 
+/* --- structured streamingData parser ---------------------------------- */
+
+static int yt_ci_has(const char *hay, const char *needle)
+{
+    unsigned nl = (unsigned)slen(needle);
+    if (nl == 0) return 1;
+    for (unsigned i = 0; hay[i]; i++) {
+        unsigned k = 0;
+        while (k < nl && hay[i + k]) {
+            char a = hay[i + k], b = needle[k];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) break;
+            k++;
+        }
+        if (k == nl) return 1;
+    }
+    return 0;
+}
+
+static int yt_hex_val(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* H.264 profiles the embedded decoder can handle: 0x42 baseline and 0x4D main. */
+static int yt_avc_profile_ok(const char *codecs)
+{
+    if (!codecs[0]) return 1; /* synthetic pages without codecs */
+    for (unsigned i = 0; codecs[i]; i++) {
+        if ((codecs[i] == 'a' || codecs[i] == 'A') &&
+            (codecs[i+1] == 'v' || codecs[i+1] == 'V') &&
+            (codecs[i+2] == 'c' || codecs[i+2] == 'C') &&
+            (codecs[i+3] == '1' || codecs[i+3] == '1') && codecs[i+4] == '.') {
+            int hi = yt_hex_val(codecs[i+5]);
+            int lo = yt_hex_val(codecs[i+6]);
+            if (hi < 0 || lo < 0) return 0;
+            int p = (hi << 4) | lo;
+            return (p == 0x42 || p == 0x4d);
+        }
+    }
+    return 0;
+}
+
+static unsigned yt_j_ws(const char *h, unsigned end, unsigned i)
+{
+    while (i < end && (h[i] == ' ' || h[i] == '\t' || h[i] == '\n' || h[i] == '\r')) i++;
+    return i;
+}
+
+static unsigned yt_j_str_end(const char *h, unsigned end, unsigned i)
+{
+    i++;
+    while (i < end) {
+        if (h[i] == '\\') { i += 2; continue; }
+        if (h[i] == '"') return i + 1;
+        i++;
+    }
+    return end;
+}
+
+static unsigned yt_j_obj_end(const char *h, unsigned end, unsigned i)
+{
+    int depth = 0;
+    while (i < end) {
+        char c = h[i];
+        if (c == '"') { i = yt_j_str_end(h, end, i); continue; }
+        if (c == '{') depth++;
+        else if (c == '}') { depth--; if (depth == 0) return i + 1; }
+        i++;
+    }
+    return end;
+}
+
+static unsigned yt_j_value_end(const char *h, unsigned end, unsigned i)
+{
+    if (i >= end) return end;
+    if (h[i] == '"') return yt_j_str_end(h, end, i);
+    if (h[i] == '{' || h[i] == '[') {
+        char open = h[i], close = h[i] == '{' ? '}' : ']';
+        int depth = 0;
+        while (i < end) {
+            char c = h[i];
+            if (c == '"') { i = yt_j_str_end(h, end, i); continue; }
+            if (c == open) depth++;
+            else if (c == close) { depth--; if (depth == 0) return i + 1; }
+            i++;
+        }
+        return end;
+    }
+    while (i < end && h[i] != ',' && h[i] != ']' && h[i] != '}') i++;
+    return i;
+}
+
+static int yt_obj_str(const char *h, unsigned s, unsigned e, const char *key,
+                      char *out, unsigned cap)
+{
+    unsigned pos = 0;
+    if (cap == 0) return 0;
+    out[0] = '\0';
+    if (!yt_mem_find(h, s, e, key, &pos)) return 0;
+    unsigned i = yt_j_ws(h, e, pos + (unsigned)slen(key));
+    if (i >= e || h[i] != ':') return 0;
+    i = yt_j_ws(h, e, i + 1);
+    if (i >= e || h[i] != '"') return 0;
+    return yt_json_at(h, e, i, out, cap);
+}
+
+static int yt_obj_int(const char *h, unsigned s, unsigned e, const char *key,
+                      int *out)
+{
+    unsigned pos = 0;
+    if (!yt_mem_find(h, s, e, key, &pos)) return 0;
+    unsigned i = yt_j_ws(h, e, pos + (unsigned)slen(key));
+    if (i >= e || h[i] != ':') return 0;
+    i = yt_j_ws(h, e, i + 1);
+    if (i < e && h[i] == '"') i++;
+    int v = 0, any = 0;
+    while (i < e && h[i] >= '0' && h[i] <= '9') { v = v * 10 + (h[i] - '0'); i++; any = 1; }
+    if (!any) return 0;
+    *out = v;
+    return 1;
+}
+
+static void yt_copy_fmt(struct yt_fmt_sel *d, int itag, int w, int h,
+                        int bitrate, long clen, const char *quality, const char *mime,
+                        const char *codecs, const char *url)
+{
+    d->valid = 1;
+    d->itag = itag; d->w = w; d->h = h; d->bitrate = bitrate; d->clen = clen;
+    scopy(d->quality, sizeof d->quality, quality);
+    scopy(d->mime, sizeof d->mime, mime);
+    scopy(d->codecs, sizeof d->codecs, codecs);
+    scopy(d->url, sizeof d->url, url);
+}
+
+static void yt_clear_fmt(struct yt_fmt_sel *d)
+{
+    d->valid = 0; d->itag = 0; d->w = 0; d->h = 0; d->bitrate = 0; d->clen = 0;
+    d->quality[0] = '\0'; d->mime[0] = '\0'; d->codecs[0] = '\0'; d->url[0] = '\0';
+}
+
+static void yt_log_fmt(const char *which, const struct yt_fmt_sel *f, const char *source)
+{
+    char lb[384];
+    unsigned n = 0;
+    n = app(lb, n, "browser: yt format chosen ", sizeof lb);
+    n = app(lb, n, which, sizeof lb);
+    n = app(lb, n, " itag=", sizeof lb);
+    n = app_dec(lb, n, (unsigned long)f->itag, sizeof lb);
+    n = app(lb, n, " mime=", sizeof lb);
+    n = app(lb, n, f->mime, sizeof lb);
+    n = app(lb, n, " codecs=", sizeof lb);
+    n = app(lb, n, f->codecs[0] ? f->codecs : "(absent)", sizeof lb);
+    if (f->quality[0]) {
+        n = app(lb, n, " quality=", sizeof lb);
+        n = app(lb, n, f->quality, sizeof lb);
+    }
+    if (f->w > 0 && f->h > 0) {
+        n = app(lb, n, " size=", sizeof lb);
+        n = app_dec(lb, n, (unsigned long)f->w, sizeof lb);
+        lb[n++] = 'x';
+        n = app_dec(lb, n, (unsigned long)f->h, sizeof lb);
+    }
+    if (f->bitrate > 0) {
+        n = app(lb, n, " bitrate=", sizeof lb);
+        n = app_dec(lb, n, (unsigned long)f->bitrate, sizeof lb);
+    }
+    if (f->clen > 0) {
+        n = app(lb, n, " bytes=", sizeof lb);
+        n = app_dec(lb, n, (unsigned long)f->clen, sizeof lb);
+    }
+    n = app(lb, n, " source=", sizeof lb);
+    n = app(lb, n, source, sizeof lb);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+}
+
+static void yt_note_format(const char *h, unsigned s, unsigned e, int adaptive,
+                           int *cnt, int *urls, int *sigs)
+{
+    char mimefull[160] = "", quality[40] = "", direct[YT_URL_MAX] = "";
+    int itag = 0, w = 0, hh = 0, bitrate = 0, clen_i = 0;
+    yt_obj_str(h, s, e, "\"mimeType\"", mimefull, sizeof mimefull);
+    yt_obj_str(h, s, e, "\"qualityLabel\"", quality, sizeof quality);
+    yt_obj_int(h, s, e, "\"itag\"", &itag);
+    yt_obj_int(h, s, e, "\"width\"", &w);
+    yt_obj_int(h, s, e, "\"height\"", &hh);
+    yt_obj_int(h, s, e, "\"bitrate\"", &bitrate);
+    yt_obj_int(h, s, e, "\"contentLength\"", &clen_i);
+    long clen = clen_i > 0 ? (long)clen_i : 0;
+    int has_url = yt_obj_str(h, s, e, "\"url\"", direct, sizeof direct) &&
+                  (starts(direct, "http://") || starts(direct, "https://"));
+    int has_sig = 0;
+    unsigned p = 0;
+    if (yt_mem_find(h, s, e, "\"signatureCipher\"", &p) ||
+        yt_mem_find(h, s, e, "\"cipher\"", &p)) has_sig = 1;
+    if (adaptive) (*cnt)++; else (*cnt)++;
+    if (has_url) (*urls)++;
+    if (has_sig) (*sigs)++;
+    if (!has_url) return;
+
+    /* Split "video/mp4; codecs=\"avc1..., mp4a...\"" into base mime + codecs. */
+    char mime[64] = "", codecs[96] = "";
+    unsigned ml = 0;
+    while (mimefull[ml] && mimefull[ml] != ';' && ml + 1 < sizeof mime)
+        { mime[ml] = mimefull[ml]; ml++; }
+    mime[ml] = '\0';
+    for (unsigned i = 0; mimefull[i]; i++) {
+        if ((mimefull[i] == 'c' || mimefull[i] == 'C') &&
+            yt_ci_has(mimefull + i, "codecs=\"") &&
+            i + 8 <= (unsigned)slen(mimefull)) {
+            unsigned k = i + 8, o = 0;
+            while (mimefull[k] && mimefull[k] != '"' && o + 1 < sizeof codecs)
+                codecs[o++] = mimefull[k++];
+            codecs[o] = '\0';
+            break;
+        }
+    }
+
+    if (starts(mime, "video/mp4")) {
+        if (!yt_avc_profile_ok(codecs)) return;
+        if (!codecs[0] || yt_ci_has(codecs, "mp4a.40.2")) {
+            /* Progressive streams have no contentLength in some responses:
+             * estimate their byte size from bitrate and video duration. */
+            if (clen == 0 && bitrate > 0 && yt_duration_s > 0)
+                clen = (long)bitrate * (long)yt_duration_s / 8L;
+            if (clen > YT_STREAM_MAX) return;
+            int area = w * hh;
+            int best = yt_c_prog.valid ? yt_c_prog.w * yt_c_prog.h : -1;
+            if (!yt_c_prog.valid || area > best ||
+                (area == best && bitrate > yt_c_prog.bitrate))
+                yt_copy_fmt(&yt_c_prog, itag, w, hh, bitrate, clen, quality, mime, codecs, direct);
+        } else if (w > 0 && hh > 0 && w <= 854 && hh <= 480) {
+            /* Candidate separate video stream; the player only fits small
+             * resolutions in its fixed h264bsd heap and 640x480 RGB surface. */
+            if (clen > YT_STREAM_MAX) return;
+            int area = w * hh;
+            int best = yt_c_av.valid ? yt_c_av.w * yt_c_av.h : -1;
+            if (!yt_c_av.valid || area > best ||
+                (area == best && bitrate > yt_c_av.bitrate))
+                yt_copy_fmt(&yt_c_av, itag, w, hh, bitrate, clen, quality, mime, codecs, direct);
+        }
+    } else if (starts(mime, "audio/mp4")) {
+        if (yt_ci_has(codecs, "mp4a.40.2") && clen <= YT_STREAM_MAX) {
+            if (!yt_c_aud.valid || bitrate > yt_c_aud.bitrate)
+                yt_copy_fmt(&yt_c_aud, itag, 0, 0, bitrate, clen, quality, mime, codecs, direct);
+        }
+    }
+}
+
+static void yt_parse_array(const char *h, unsigned s, unsigned e, const char *key,
+                           int adaptive, int *cnt, int *urls, int *sigs)
+{
+    unsigned pos = 0;
+    if (!yt_mem_find(h, s, e, key, &pos)) return;
+    unsigned i = yt_j_ws(h, e, pos + (unsigned)slen(key));
+    if (i >= e || h[i] != ':') return;
+    i = yt_j_ws(h, e, i + 1);
+    if (i >= e || h[i] != '[') return;
+    i++;
+    while (i < e) {
+        i = yt_j_ws(h, e, i);
+        if (i >= e) break;
+        if (h[i] == ']') break;
+        if (h[i] == ',') { i++; continue; }
+        if (h[i] == '{') {
+            unsigned oe = yt_j_obj_end(h, e, i);
+            yt_note_format(h, i, oe, adaptive, cnt, urls, sigs);
+            i = oe;
+        } else {
+            i = yt_j_value_end(h, e, i);
+            if (i < e) i++;
+        }
+    }
+}
+
+/* Parse streamingData (formats + adaptiveFormats) and select the best format
+ * the player supports. Returns 1 when a playable stream was selected. */
+static int yt_parse_streaming(const char *h, unsigned n, const char *source)
+{
+    yt_clear_fmt(&yt_c_prog); yt_clear_fmt(&yt_c_av); yt_clear_fmt(&yt_c_aud);
+    yt_duration_s = 0;
+    yt_obj_int(h, 0, n, "\"lengthSeconds\"", &yt_duration_s);
+    unsigned sd = 0;
+    if (!yt_mem_find(h, 0, n, "\"streamingData\"", &sd)) {
+        unsigned sigp = 0;
+        if (yt_mem_find(h, 0, n, "\"signatureCipher\"", &sigp)) {
+            const char *m = "browser: yt signatureCipher exige par YouTube (dechiffrement JS absent)\n";
+            wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+        } else if (source[0] == 'i') {
+            const char *m = "browser: yt innertube sans streamingData (verification ou restriction)\n";
+            wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+        }
+        return 0;
+    }
+    unsigned se = n;
+    unsigned script_end = 0;
+    if (yt_mem_find(h, sd, n, "</script>", &script_end)) se = script_end;
+    int nf = 0, na = 0, urls = 0, sigs = 0;
+    yt_parse_array(h, sd, se, "\"formats\"", 0, &nf, &urls, &sigs);
+    yt_parse_array(h, sd, se, "\"adaptiveFormats\"", 1, &na, &urls, &sigs);
+    {
+        char lb[192];
+        unsigned k = app(lb, 0, "browser: yt streamingData source=", sizeof lb);
+        k = app(lb, k, source, sizeof lb);
+        k = app(lb, k, " formats=", sizeof lb);
+        k = app_dec(lb, k, (unsigned long)nf, sizeof lb);
+        k = app(lb, k, " adaptive=", sizeof lb);
+        k = app_dec(lb, k, (unsigned long)na, sizeof lb);
+        k = app(lb, k, " direct=", sizeof lb);
+        k = app_dec(lb, k, (unsigned long)urls, sizeof lb);
+        k = app(lb, k, " signatureCipher=", sizeof lb);
+        k = app_dec(lb, k, (unsigned long)sigs, sizeof lb);
+        lb[k++] = '\n';
+        wc_write(STDOUT_FILENO, lb, k);
+    }
+
+    int have_prog = yt_c_prog.valid;
+    int have_sep = yt_c_av.valid && yt_c_aud.valid;
+    int kind = 0;
+    if (have_prog && have_sep) {
+        int pa = yt_c_prog.w * yt_c_prog.h;
+        int va = yt_c_av.w * yt_c_av.h;
+        kind = (va > pa) ? 2 : 1;
+    } else if (have_sep) {
+        kind = 2;
+    } else if (have_prog) {
+        kind = 1;
+    }
+
+    if (!kind) {
+        if (sigs > 0) {
+            const char *m = "browser: yt signatureCipher exige par YouTube (dechiffrement JS absent)\n";
+            wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+        } else if (urls > 0) {
+            const char *m = "browser: yt aucun format direct supporte (H.264 baseline/main + AAC-LC)\n";
+            wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+        }
+        return 0;
+    }
+
+    if (kind == 1) {
+        yt_sel_kind = 1;
+        yt_sel_v = yt_c_prog;
+        yt_sel_a.valid = 0;
+        scopy(yt_stream, sizeof yt_stream, yt_c_prog.url);
+        scopy(yt_video_url, sizeof yt_video_url, yt_c_prog.url);
+        yt_audio_url[0] = '\0';
+        yt_log_fmt("video+audio", &yt_sel_v, source);
+        say_url("browser: stream ", yt_stream);
+    } else {
+        yt_sel_kind = 2;
+        yt_sel_v = yt_c_av;
+        yt_sel_a = yt_c_aud;
+        scopy(yt_stream, sizeof yt_stream, yt_c_av.url);
+        scopy(yt_video_url, sizeof yt_video_url, yt_c_av.url);
+        scopy(yt_audio_url, sizeof yt_audio_url, yt_c_aud.url);
+        yt_log_fmt("video", &yt_sel_v, source);
+        yt_log_fmt("audio", &yt_sel_a, source);
+        const char *m = "browser: yt flux separes: video + audio lus ensemble; audio limite aux premiers ~3s (tampon PCM), synchronisation non garantie\n";
+        wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+        say_url("browser: stream ", yt_video_url);
+        say_url("browser: audio stream ", yt_audio_url);
+    }
+    return 1;
+}
+
 static void resolve_stream_from_html(const char *h, unsigned n)
 {
-    char u[BR_URL_MAX];
-    u[0] = '\0';
-    unsigned pi = 0, pstart = 0, pend = n;
-    if (yt_mem_find(h, 0, n, "ytInitialPlayerResponse = {", &pi) ||
-        yt_mem_find(h, 0, n, "\"ytInitialPlayerResponse\":{", &pi)) {
-        pstart = pi;
-        unsigned se = 0;
-        if (yt_mem_find(h, pstart, n, "</script>", &se)) pend = se;
-        {
-            const char *em = "browser: embedded ytInitialPlayerResponse\n";
-            wc_write(STDOUT_FILENO, em, (unsigned)slen(em));
-        }
+    unsigned pi = 0;
+    if ((yt_mem_find(h, 0, n, "ytInitialPlayerResponse = {", &pi) ||
+         yt_mem_find(h, 0, n, "\"ytInitialPlayerResponse\":{", &pi)) &&
+        yt_mem_find(h, pi, n, "\"streamingData\"", &pi)) {
+        const char *em = "browser: embedded ytInitialPlayerResponse\n";
+        wc_write(STDOUT_FILENO, em, (unsigned)slen(em));
     }
-    int found = 0;
-    if (pstart < pend && stream_scan_url(h + pstart, pend - pstart, u, sizeof u)) {
-        found = 1;
-        if (pstart > 0) {
-            /* stream_scan_url only prints signatureCipher warning when missing;
-             * direct URL found, copy it below. */
-        }
-    } else if (pstart > 0) {
-        u[0] = '\0';
-        found = stream_scan_url(h, n, u, sizeof u);
-    }
-    if (found) {
-        if (video_url[0] == '\0') scopy(video_url, sizeof video_url, u);
-        scopy(yt_stream, sizeof yt_stream, u);
-        say_url("browser: stream ", u);
-    }
+    yt_parse_streaming(h, n, "page");
 }
 
 /* Build a readable page from YouTube's oEmbed JSON plus any resolved stream. */
@@ -2986,10 +3351,33 @@ static void build_youtube_html(const char *json, const char *vid)
     n = h_app(htmlbuf, n, "</p><p>Video ID: ", sizeof htmlbuf);
     n = h_app_esc(htmlbuf, n, vid, sizeof htmlbuf);
     n = h_app(htmlbuf, n, "</p><hr><p>Page reelle youtube.com tentee; titre et auteur lus par oEmbed HTTPS.</p>", sizeof htmlbuf);
+    if (yt_sel_kind) {
+        n = h_app(htmlbuf, n, "<p>Format retenu: itag=", sizeof htmlbuf);
+        { char nb[16]; unsigned nl = 0; int v = yt_sel_v.itag; if (v == 0) nb[nl++] = '0'; while (v > 0 && nl < sizeof nb) { nb[nl++] = (char)('0' + v % 10); v /= 10; } while (nl > 0 && n + 2 < sizeof htmlbuf) htmlbuf[n++] = nb[--nl]; }
+        n = h_app(htmlbuf, n, " ", sizeof htmlbuf);
+        n = h_app_esc(htmlbuf, n, yt_sel_v.mime, sizeof htmlbuf);
+        n = h_app(htmlbuf, n, " codecs=", sizeof htmlbuf);
+        n = h_app_esc(htmlbuf, n, yt_sel_v.codecs[0] ? yt_sel_v.codecs : "?", sizeof htmlbuf);
+        if (yt_sel_kind == 2) {
+            n = h_app(htmlbuf, n, " + audio itag=", sizeof htmlbuf);
+            { char nb[16]; unsigned nl = 0; int v = yt_sel_a.itag; if (v == 0) nb[nl++] = '0'; while (v > 0 && nl < sizeof nb) { nb[nl++] = (char)('0' + v % 10); v /= 10; } while (nl > 0 && n + 2 < sizeof htmlbuf) htmlbuf[n++] = nb[--nl]; }
+            n = h_app(htmlbuf, n, " (flux separes, audio ~3s max, synchro non garantie)", sizeof htmlbuf);
+        } else {
+            n = h_app(htmlbuf, n, " (progressif video+audio)", sizeof htmlbuf);
+        }
+        n = h_app(htmlbuf, n, "</p>", sizeof htmlbuf);
+    }
     n = h_app(htmlbuf, n, "<p><img src=\"http://img.youtube.com/vi/", sizeof htmlbuf);
     n = h_app(htmlbuf, n, vid, sizeof htmlbuf);
     n = h_app(htmlbuf, n, "/hqdefault.jpg\" alt=\"Miniature YouTube\"></p>", sizeof htmlbuf);
-    if (yt_stream[0]) {
+    if (yt_video_url[0]) {
+        n = h_app(htmlbuf, n, "<p>FLUX DIRECT RESOLU: ", sizeof htmlbuf);
+        n = h_app_esc(htmlbuf, n, yt_video_url, sizeof htmlbuf);
+        if (yt_audio_url[0])
+            n = h_app(htmlbuf, n, "</p><p>Audio separe resolu. Appuyez sur Entree pour lire video + audio.</p>", sizeof htmlbuf);
+        else
+            n = h_app(htmlbuf, n, "</p><p>Appuyez sur Entree pour lire la video.</p>", sizeof htmlbuf);
+    } else if (yt_sel_kind == 0 && yt_stream[0]) {
         n = h_app(htmlbuf, n, "<p>FLUX DIRECT RESOLU: ", sizeof htmlbuf);
         n = h_app_esc(htmlbuf, n, yt_stream, sizeof htmlbuf);
         n = h_app(htmlbuf, n, "</p><p>Appuyez sur Entree pour lire la video.</p>", sizeof htmlbuf);
@@ -3849,9 +4237,18 @@ static int fetch_url(const char *input, int kind)
     int req_secure = secure;
     nav_youtube = 0;
     yt_stream[0] = '\0';
+    yt_video_url[0] = '\0';
+    yt_audio_url[0] = '\0';
+    yt_sel_kind = 0;
+    yt_clear_fmt(&yt_sel_v);
+    yt_clear_fmt(&yt_sel_a);
+    yt_clear_fmt(&yt_c_prog);
+    yt_clear_fmt(&yt_c_av);
+    yt_clear_fmt(&yt_c_aud);
     yt_real_bytes = 0;
     yt_real_ok = 0;
     if (is_yt) {
+        say_url("browser: yt link ", full);
         unsigned n = 0;
         const char *o = "https://www.youtube.com/oembed?format=json&url=https://youtu.be/";
         while (*o && n < sizeof req - 1) req[n++] = *o++;
@@ -3912,7 +4309,23 @@ static int fetch_url(const char *input, int kind)
                 yt_real_bytes = rn;
                 yt_real_ok = 1;
                 log_yt_real(rn, 1);
+                {
+                    struct wc_net_status yst;
+                    int code = 0;
+                    if (wc_net_status(&yst) == 0) code = yst.http_code;
+                    char lb[120];
+                    unsigned k = app(lb, 0, "browser: yt page http=", sizeof lb);
+                    k = app_dec(lb, k, (unsigned long)code, sizeof lb);
+                    k = app(lb, k, " bytes=", sizeof lb);
+                    k = app_dec(lb, k, rn, sizeof lb);
+                    lb[k++] = '\n';
+                    wc_write(STDOUT_FILENO, lb, k);
+                }
                 resolve_stream_from_html(page, (unsigned)rn);
+                if (yt_sel_kind == 0) {
+                    const char *m = "browser: yt page sans flux direct jouable (streamingData absent, restreint ou signatureCipher)\n";
+                    wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+                }
                 page[0] = '\0';
             } else {
                 log_yt_real(0, 0);
@@ -3964,50 +4377,23 @@ static int fetch_url(const char *input, int kind)
         if (ir > 0) {
             unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
             page[rn] = '\0';
-            /* Look for a direct url field in streamingData */
-            static char found_url[YT_URL_MAX];
-            found_url[0] = '\0';
-            int found_itag = 0;
-            for (int prefer = 0; prefer < 3 && found_url[0] == '\0'; prefer++) {
-                int target_itag = (prefer == 0) ? 18 : (prefer == 1) ? 22 : 0;
-                for (unsigned i = 0; i + 20 < rn; i++) {
-                    if (page[i] == '"' && page[i+1] == 'i' && page[i+2] == 't' && page[i+3] == 'a' && page[i+4] == 'g' && page[i+5] == '"') {
-                        unsigned j = i + 6;
-                        while (j < rn && page[j] != ':') j++;
-                        j++;
-                        while (j < rn && page[j] == ' ') j++;
-                        int itag = 0;
-                        while (j < rn && page[j] >= '0' && page[j] <= '9') { itag = itag * 10 + (page[j] - '0'); j++; }
-                        if (target_itag != 0 && itag != target_itag) continue;
-                        if (target_itag == 0 && found_itag != 0) continue;
-                        for (unsigned k = j; k + 6 < rn && k < j + 2000; k++) {
-                            if (page[k] == '"' && page[k+1] == 'u' && page[k+2] == 'r' && page[k+3] == 'l' && page[k+4] == '"' && page[k+5] == ':') {
-                                unsigned l = k + 6;
-                                while (l < rn && page[l] == ' ') l++;
-                                if (l < rn && page[l] == '"') {
-                                    l++;
-                                    unsigned start = l;
-                                    while (l < rn && page[l] != '"') l++;
-                                    if (l - start > 20 && l - start < YT_URL_MAX - 1) {
-                                        unsigned m = 0;
-                                        for (unsigned t = start; t < l && m < YT_URL_MAX - 1; t++) found_url[m++] = page[t];
-                                        found_url[m] = '\0';
-                                        found_itag = itag;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        if (found_url[0]) break;
-                    }
-                }
-                if (found_url[0]) break;
+            {
+                struct wc_net_status ist;
+                int code = 0;
+                if (wc_net_status(&ist) == 0) code = ist.http_code;
+                char lb[120];
+                unsigned k = app(lb, 0, "browser: yt innertube http=", sizeof lb);
+                k = app_dec(lb, k, (unsigned long)code, sizeof lb);
+                k = app(lb, k, " bytes=", sizeof lb);
+                k = app_dec(lb, k, rn, sizeof lb);
+                lb[k++] = '\n';
+                wc_write(STDOUT_FILENO, lb, k);
             }
-            if (found_url[0]) {
-                scopy(yt_stream, sizeof yt_stream, found_url);
-            }
-            if (yt_stream[0]) {
+            if (yt_parse_streaming(page, (unsigned)rn, "innertube") && yt_stream[0])
                 say_url("browser: innertube stream ", yt_stream);
+            else if (yt_stream[0] == '\0') {
+                const char *m = "browser: yt aucun flux jouable (page et InnerTube sans URL directe)\n";
+                wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
             }
             page[0] = '\0';
         }
@@ -4218,17 +4604,24 @@ static void tab_close(void)
 /* Run the shared video engine inside the browser window and return to the
  * page when the player closes. vp_embedded tells vidplay_main() not to call
  * wc_exit() and to use the pointer/control-bar player loop. */
-static void browser_play_inline(const char *vurl)
+static void browser_play_inline(const char *vurl, const char *aurl)
 {
     char pname[] = "vidplay";
-    char *av[3];
+    char aflag[] = "--audio";
+    char *av[5];
+    int ac = 2;
     av[0] = pname;
     av[1] = (char *)vurl;
-    av[2] = 0;
-    scopy(status, sizeof status, "LECTEUR VIDEO INTEGRE");
+    if (aurl && aurl[0]) {
+        av[2] = aflag;
+        av[3] = (char *)aurl;
+        ac = 4;
+    }
+    av[ac] = 0;
+    scopy(status, sizeof status, aurl && aurl[0] ? "LECTEUR VIDEO + AUDIO" : "LECTEUR VIDEO INTEGRE");
     render_screen();
     vp_embedded = 1;
-    vidplay_main(2, av);
+    vidplay_main(ac, av);
     vp_embedded = 0;
     scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
     render_screen();
@@ -4252,7 +4645,7 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
     if (vurl[0] == '\0')
         return;
     say_url("browser: video click ", vurl);
-    browser_play_inline(vurl);
+    browser_play_inline(vurl, yt_audio_url);
 }
 
 /* Build the application/x-www-form-urlencoded body (hidden fields, visible
@@ -4500,7 +4893,7 @@ static void handle_key(unsigned char c)
             vurl[n] = '\0';
         }
         if (vurl[0] != '\0') {
-            browser_play_inline(vurl);
+            browser_play_inline(vurl, yt_audio_url);
         } else {
             scopy(status, sizeof status, "AUCUNE VIDEO DANS LA PAGE");
             render_screen();
