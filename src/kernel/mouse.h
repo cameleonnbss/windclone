@@ -34,6 +34,9 @@ int  mouse_take_press(void);
  * a resize, and so the desktop can tell the two gestures apart by source. */
 int  mouse_take_right_press(void);
 
+/* Consume the wheel delta accumulated since the last frame (positive = up). */
+int  mouse_take_wheel(void);
+
 int  mouse_x(void);
 int  mouse_y(void);
 int  mouse_left(void);      /* left button currently down */

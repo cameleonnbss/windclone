@@ -48,9 +48,11 @@ static volatile int press_pending;
  * quick right-click. */
 static volatile int right_press_pending;
 
-static uint8_t  packet[3];
+static uint8_t  packet[4];
 static int      packet_len;
 static int      initialised;
+static int      wheel_mode;
+static int      wheel_delta;
 
 /* A byte the firmware (or the keyboard) left in the output buffer looks
  * exactly like the answer to our next command, so drain before asking. */
@@ -86,10 +88,24 @@ static void aux_write(uint8_t byte)
     outb(PS2_DATA, byte);
 }
 
-static void aux_read_ack(void)
+static int aux_read_byte(void)
 {
     if (wait_output_full() == 0)
-        (void)inb(PS2_DATA);    /* 0xFA, or the 0xAA self-test on some hosts */
+        return inb(PS2_DATA);
+    return -1;
+}
+
+static void aux_read_ack(void)
+{
+    (void)aux_read_byte();      /* 0xFA, or the 0xAA self-test on some hosts */
+}
+
+static void aux_write_arg(uint8_t cmd, uint8_t arg)
+{
+    aux_write(cmd);
+    aux_read_ack();
+    aux_write(arg);
+    aux_read_ack();
 }
 
 int mouse_init(void)
@@ -132,6 +148,28 @@ int mouse_init(void)
 
     aux_write(0xF6);            /* set defaults: 100 Hz, 3-byte packets */
     aux_read_ack();
+
+    /* IntelliMouse probe: the 200/100/80 sample-rate magic switches a wheel
+     * mouse to 4-byte packets and makes GET ID answer 3 (or 4). Without the
+     * probe a PS/2 wheel is invisible: QEMU still emits button 4/5 events but
+     * the guest only sees a plain 3-byte mouse and no scroll is possible. */
+    aux_write_arg(0xF3, 200);
+    aux_write_arg(0xF3, 100);
+    aux_write_arg(0xF3, 80);
+    aux_write(0xF2);
+    int id = aux_read_byte();
+    if (id == 0xFA)
+        id = aux_read_byte();
+    if (id == 3 || id == 4) {
+        wheel_mode = 1;
+        aux_write_arg(0xF3, 100);
+        serial_write("mouse: IntelliMouse wheel live (4-byte packets)\n");
+    } else {
+        wheel_mode = 0;
+        aux_write(0xF6);
+        aux_read_ack();
+        serial_write("mouse: 3-byte packets (no wheel reported)\n");
+    }
     aux_write(0xF4);            /* enable data reporting */
     aux_read_ack();
 
@@ -161,7 +199,7 @@ void mouse_irq(void)
 
     uint8_t byte = inb(PS2_DATA);
     packet[packet_len++] = byte;
-    if (packet_len < 3)
+    if (packet_len < (wheel_mode ? 4 : 3))
         return;
     packet_len = 0;
 
@@ -171,6 +209,12 @@ void mouse_irq(void)
      * are mid-stream and must resynchronise on the next one. */
     if ((flags & 0x08) == 0)
         return;
+
+    if (wheel_mode) {
+        int w = packet[3] & 0x0F;      /* 4-bit signed wheel delta */
+        if (w & 0x08) w -= 16;
+        wheel_delta += w;
+    }
 
     int dx = (int)packet[1];
     int dy = (int)packet[2];
@@ -241,6 +285,13 @@ int mouse_take_right_press(void)
         return 0;
     right_press_pending = 0;
     return 1;
+}
+
+int mouse_take_wheel(void)
+{
+    int d = wheel_delta;
+    wheel_delta = 0;
+    return d;
 }
 
 int mouse_x(void) { return cursor_x; }

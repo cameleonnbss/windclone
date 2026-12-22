@@ -17,6 +17,9 @@ int explorer_click(int x, int y, int w, int h, int mx, int my);
 /* 1 = the right press belonged to Explorer (opens its context menu). */
 int explorer_right_click(int x, int y, int w, int h, int mx, int my);
 
+/* Mouse wheel over the Explorer window: signed delta, positive = up. */
+void explorer_wheel(int x, int y, int w, int h, int mx, int my, int delta);
+
 /* 1 while the new-folder or rename dialog owns the keyboard. */
 int explorer_typing(void);
 

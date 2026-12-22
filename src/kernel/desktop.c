@@ -9076,7 +9076,17 @@ void desktop_frame(void)
      * raw edge stays as a fallback for the first packet after boot. */
     int press = mouse_take_press() || (left && !prev_left);
     int right_press = mouse_take_right_press();
+    int wheel = mouse_take_wheel();
     prev_left = left;
+    if (wheel != 0) {
+        struct window *we = &wins[WIN_EXPLORER];
+        if (we->open && !we->min && mx >= we->x && mx < we->x + we->w &&
+            my >= we->y && my < we->y + we->h) {
+            explorer_wheel(we->x + 1, we->y + TITLE_H, we->w - 2,
+                           we->h - TITLE_H - 1, mx, my, wheel);
+            painted_once = 0;
+        }
+    }
     if (rubber_armed) {
         if (!left) {
             rubber_armed = 0;

@@ -8829,6 +8829,13 @@ MARKERS = {
     "settings": ["wm: desktop display settings", "settings: icon size 2",
                  "settings: accent 2", "settings: time format 12",
                  "settings: values iconsize=2 timeformat=12 accent=2"],
+    "explorerview": ["wm: explorer restored path docs view 2 sort 3 asc 0",
+                     "wm: explorer view name details", "wm: explorer view name liste",
+                     "wm: explorer order donnees.csv notes.md lisez-moi.txt commandes.txt demo.pdf",
+                     "wm: explorer order demo.pdf commandes.txt lisez-moi.txt notes.md donnees.csv",
+                     "explorer: nav pane select Bureau",
+                     "explorer: nav pane select Dossiers",
+                     "explorer: nav pane select Corbeille"],
     "dragdrop": ["wm: desktop icon moved x=704 y=88",
                  "wm: explorer drop /Bureau/dragdrop.txt -> /Bureau/cible/dragdrop.txt",
                  "explorer: drop move dragdrop.txt",
@@ -9601,12 +9608,86 @@ def run_settings_scenario(iso, shot=None):
     print("    ok: settings -> icon size 2, timeformat 12, accent 2 persisted across reboot")
 
 
+def run_explorerview_scenario(iso, shot=None):
+    disk = "/tmp/wc-explorerview-scenario.img"
+    try:
+        os.remove(disk)
+    except FileNotFoundError:
+        pass
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
+    log1, mon1, qmp1 = ("/tmp/wc-explorerview-boot1.log",
+                        "/tmp/wc-explorerview-boot1-mon",
+                        "/tmp/wc-explorerview-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log1, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Left navigation pane: Bureau, Dossiers, Corbeille, then back to
+        # Documents for the view/sort checks.
+        for row, label, pat in [
+                (0, "Bureau", r"explorer: nav pane select Bureau"),
+                (1, "Dossiers", r"explorer: nav pane select Dossiers"),
+                (2, "Corbeille", r"explorer: nav pane select Corbeille"),
+                (3, "Documents", r"explorer: nav pane select Documents")]:
+            mon.click(120, 164 + 40 + row * 30 + 15)
+            _settings_wait(log1, pat, 20)
+            time.sleep(0.4)
+        # View button cycles Details -> Icones -> Liste -> Details.
+        for want in (1, 2, 0):
+            mon.click(613, 187)
+            _settings_wait(log1, r"wm: explorer view %d" % want, 20)
+            time.sleep(0.3)
+        # Details mode: sort by Size (ascending, then reverse).
+        mon.click(820, 222)
+        _settings_wait(log1, r"wm: explorer sort col 3 asc 1", 20)
+        _settings_wait(log1, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
+        time.sleep(0.3)
+        mon.click(820, 222)
+        _settings_wait(log1, r"wm: explorer sort col 3 asc 0", 20)
+        _settings_wait(log1, r"wm: explorer order demo\.pdf commandes\.txt lisez-moi\.txt notes\.md donnees\.csv", 20)
+        time.sleep(0.3)
+        # Switch to Liste via the view button (Details -> Icones -> Liste).
+        mon.click(613, 187)
+        _settings_wait(log1, r"wm: explorer view 1", 20)
+        time.sleep(0.3)
+        mon.click(613, 187)
+        _settings_wait(log1, r"wm: explorer view 2", 20)
+        time.sleep(0.5)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-explorerview-boot2.log",
+                        "/tmp/wc-explorerview-boot2-mon",
+                        "/tmp/wc-explorerview-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log2, r"wm: explorer opened", 30)
+        _settings_wait(log2, r"wm: explorer restored path docs view 2 sort 3 asc 0", 30)
+        txt2 = open(log2, errors="replace").read()
+        if "wm: explorer restored path docs view 2 sort 3 asc 0" not in txt2:
+            raise SystemExit("explorerview reboot: restored mode missing")
+        if shot:
+            time.sleep(0.5)
+            mon2.shot(shot)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: explorerview -> size sort asc/desc, Liste persisted across reboot")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
 
     if sc == "settings":
         run_settings_scenario(iso, shot)
+        return
+
+    if sc == "explorerview":
+        run_explorerview_scenario(iso, shot)
         return
 
     for f in (LOG, MON, QMP):

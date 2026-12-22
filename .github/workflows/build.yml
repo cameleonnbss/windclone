@@ -57,6 +57,38 @@ jobs:
           tail -60 /tmp/windclone-smoke.log
           tail -50 /tmp/windclone-smoke.log
 
+      - name: Explorer view modes, sorting and persistence (explorerview)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/qemu-desktop.py windclone.iso explorerview > /tmp/shot-explorerview.log 2>&1
+          echo "=== explorerview log ==="; cat /tmp/shot-explorerview.log
+          python3 - <<'PY'
+          try:
+              one = open('/tmp/wc-explorerview-boot1.log','rb').read().decode('latin-1','replace')
+              two = open('/tmp/wc-explorerview-boot2.log','rb').read().decode('latin-1','replace')
+          except FileNotFoundError:
+              one = two = open('/tmp/shot-explorerview.log','rb').read().decode('latin-1','replace')
+          need1 = ["wm: explorer view name details", "wm: explorer view name icones",
+                   "wm: explorer view name liste",
+                   "wm: explorer sort col 3 asc 1",
+                   "wm: explorer order donnees.csv notes.md lisez-moi.txt commandes.txt demo.pdf",
+                   "wm: explorer sort col 3 asc 0",
+                   "wm: explorer order demo.pdf commandes.txt lisez-moi.txt notes.md donnees.csv",
+                   "explorer: nav pane select Bureau",
+                   "explorer: nav pane select Dossiers",
+                   "explorer: nav pane select Corbeille"]
+          for n in need1:
+              if n not in one:
+                  raise SystemExit('FAIL: boot1 missing %s' % n)
+          need2 = ["wm: explorer restored path docs view 2 sort 3 asc 0"]
+          for n in need2:
+              if n not in two:
+                  raise SystemExit('FAIL: boot2 missing %s' % n)
+          print('EXPLORERVIEW OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -399,6 +431,9 @@ jobs:
             /tmp/shot-settings.log
             /tmp/wc-settings-boot1.log
             /tmp/wc-settings-boot2.log
+            /tmp/shot-explorerview.log
+            /tmp/wc-explorerview-boot1.log
+            /tmp/wc-explorerview-boot2.log
             /tmp/wc-wm.log
           if-no-files-found: ignore
 
