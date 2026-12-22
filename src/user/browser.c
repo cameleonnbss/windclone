@@ -44,6 +44,9 @@
 #define BR_READER_CHUNK 12000
 #define BR_TAB_MAX     4
 #define BR_INI_PATH    "/browser.ini"
+#define BR_ZOOM_LEVELS 11
+#define BR_DL_MAX      10
+#define BR_FIND_MAX    40
 
 #define INK_TEXT       1
 #define INK_LINK       2
@@ -102,6 +105,29 @@ static char tab_url[BR_TAB_MAX][BR_URL_MAX];
 static char tab_title[BR_TAB_MAX][BR_TITLE_MAX];
 static int tab_count = 1, tab_idx;
 static int form_post;
+/* Session UI state: favorites bar, downloads list, find-in-page and page zoom. */
+static int page_cols = BR_COLS;
+static int zoom_pct = 100;
+static int fav_bar = 1;
+static int dl_open, dl_sel, dl_n;
+static char dl_name[BR_DL_MAX][48];
+static char dl_path[BR_DL_MAX][96];
+static unsigned long dl_size[BR_DL_MAX];
+static int find_open, find_len, find_count, find_idx;
+static char find_query[BR_FIND_MAX];
+static int find_line[64], find_col[64], find_lenm[64];
+static const int zoom_levels[BR_ZOOM_LEVELS] = {
+    50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200
+};
+static void fav_toggle_bar(void);
+static void fav_open_idx(int idx);
+static void dl_toggle(void);
+static void dl_scan(void);
+static void dl_open_entry(int idx);
+static void find_open_box(void);
+static void find_close_box(void);
+static void find_reset_silent(void);
+static void zoom_step(int dir);
 #define BR_HIDDEN_MAX 8
 static char field_submit_name[24];
 static char field_submit_value[40];
@@ -967,7 +993,7 @@ static void blank(void)
  * through the previous one. No space in a 60-cell line: hard-wrap it. */
 static void ensure_room(void)
 {
-    if (cur_len < BR_COLS)
+    if (cur_len < page_cols)
         return;
     int sp = -1;
     for (int i = cur_len - 1; i > 0; i--)
@@ -998,7 +1024,7 @@ static void ensure_room(void)
 static void add_char(char c, int ink)
 {
     if (!prefix_done && prefix_n > 0 && cur_len == 0) {
-        for (int i = 0; i < prefix_n && cur_len < BR_COLS; i++) {
+        for (int i = 0; i < prefix_n && cur_len < page_cols; i++) {
             cur[cur_len] = prefix[i];
             cur_ink[cur_len] = (unsigned char)INK_DIM;
             cur_len++;
@@ -1006,7 +1032,7 @@ static void add_char(char c, int ink)
         prefix_done = 1;
     }
     ensure_room();
-    if (cur_len >= BR_COLS)
+    if (cur_len >= page_cols)
         line_push();
     cur[cur_len] = c;
     cur_ink[cur_len] = (unsigned char)ink;
@@ -1427,7 +1453,7 @@ static void bg_band(int ink)
     int pn = prefix_n;
     prefix_n = 0;
     for (int row = 0; row < 2; row++) {
-        for (int i = 0; i < BR_COLS; i++) add_char('-', ink);
+        for (int i = 0; i < page_cols; i++) add_char('-', ink);
         flush();
     }
     prefix_n = pn;
@@ -1520,7 +1546,7 @@ static void open_tag(const char *name, const char *body)
     } else if (tag_is(name, "hr")) {
         flush();
         blank();
-        for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+        for (int i = 0; i < page_cols; i++) add_char('-', INK_DIM);
         flush();
         blank();
     } else if (tag_is(name, "ul") || tag_is(name, "ol")) {
@@ -1719,7 +1745,7 @@ static void open_tag(const char *name, const char *body)
     } else if (tag_is(name, "table")) {
         flush();
         blank();
-        for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+        for (int i = 0; i < page_cols; i++) add_char('-', INK_DIM);
         flush();
         in_table = 1;
         table_cell = 0;
@@ -1765,13 +1791,13 @@ static void close_tag(const char *name)
     unsigned char marker = idx >= 0 ? fmt_bg_bar[idx] : 0;
     if (tag_is_heading(name)) {
         flush();
-        for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+        for (int i = 0; i < page_cols; i++) add_char('-', INK_DIM);
         flush();
         blank();
         heading = 0;
     } else if (tag_is(name, "table")) {
         flush();
-        for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+        for (int i = 0; i < page_cols; i++) add_char('-', INK_DIM);
         flush();
         blank();
         in_table = 0;
@@ -1804,7 +1830,7 @@ static void close_tag(const char *name)
     } else if (tag_is(name, "tr")) {
         flush();
         if (table_row_th && !table_header_done) {
-            for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+            for (int i = 0; i < page_cols; i++) add_char('-', INK_DIM);
             flush();
             table_header_done = 1;
         }
@@ -1943,7 +1969,7 @@ static void reader_render(const char *s, unsigned slen_in,
     if (rtitle[0]) {
         heading = 2;
         add_text(rtitle); flush(); heading = 0;
-        for (int i = 0; i < BR_COLS; i++) add_char('-', INK_DIM);
+        for (int i = 0; i < page_cols; i++) add_char('-', INK_DIM);
         flush(); blank();
     }
     char hdr[80];
@@ -2214,10 +2240,10 @@ static void f_blank(void)
 static void f_body_line(const struct br_line *l)
 {
     int pad = 0;
-    if (l->align == 1 && l->len < BR_COLS)
-        pad = (BR_COLS - l->len) / 2;
-    else if (l->align == 2 && l->len < BR_COLS)
-        pad = BR_COLS - l->len;
+    if (l->align == 1 && l->len < page_cols)
+        pad = (page_cols - l->len) / 2;
+    else if (l->align == 2 && l->len < page_cols)
+        pad = page_cols - l->len;
     for (int i = 0; i < pad; i++)
         f_ch(' ');
     int last = -1;
@@ -2258,6 +2284,66 @@ static unsigned app(char *out, unsigned n, const char *s, unsigned cap);
 static unsigned app_dec(char *out, unsigned n, unsigned long v, unsigned cap);
 static void cert_badge(char *out, int cap);
 static const char *stage_label(int stage);
+
+static void render_fav_bar_row(void)
+{
+    if (fav_n == 0) {
+        f_ink(INK_DIM);
+        f_add("AUCUN FAVORI - CTRL+D POUR AJOUTER");
+        f_ch('\n');
+        return;
+    }
+    for (int t = 0; t < 4; t++) {
+        char slot[16];
+        int sn = 0;
+        if (t < fav_n) {
+            const char *tt = fav_title[t][0] ? fav_title[t] : favs[t];
+            slot[sn++] = '[';
+            slot[sn++] = (char)('1' + t);
+            slot[sn++] = ' ';
+            for (int j = 0; j < 10 && tt[j] != '\0'; j++) slot[sn++] = tt[j];
+            while (sn < 14) slot[sn++] = ' ';
+            slot[sn++] = ']';
+            slot[sn] = '\0';
+            f_ink(INK_LINK);
+        } else {
+            for (int j = 0; j < 15; j++) slot[sn++] = ' ';
+            slot[sn] = '\0';
+            f_ink(INK_DIM);
+        }
+        f_add(slot);
+    }
+    f_ch('\n');
+}
+
+static void render_dl_body(void)
+{
+    if (dl_n == 0) {
+        f_ink(INK_DIM);
+        f_add("AUCUN TELECHARGEMENT");
+        f_ch('\n');
+        for (int r = 1; r < BR_BODY; r++) f_blank();
+        return;
+    }
+    for (int r = 0; r < BR_BODY; r++) {
+        if (r >= dl_n) { f_blank(); continue; }
+        f_ink(r == dl_sel ? INK_WARN : INK_TEXT);
+        char buf[BR_COLS + 1];
+        unsigned bn = 0;
+        bn = app(buf, bn, "[", sizeof buf);
+        bn = app_dec(buf, bn, (unsigned long)(r + 1), sizeof buf);
+        bn = app(buf, bn, "] ", sizeof buf);
+        const char *nm = dl_name[r];
+        for (int j = 0; nm[j] != '\0' && bn < 26; j++) buf[bn++] = nm[j];
+        while (bn < 26) buf[bn++] = ' ';
+        bn = app_dec(buf, bn, dl_size[r], sizeof buf);
+        bn = app(buf, bn, " o ", sizeof buf);
+        bn = app(buf, bn, dl_size[r] > 0 ? "TERMINE" : "VIDE", sizeof buf);
+        buf[bn] = '\0';
+        f_add(buf);
+        f_ch('\n');
+    }
+}
 
 static void render_screen(void)
 {
@@ -2322,6 +2408,14 @@ static void render_screen(void)
         f_ink(INK_TEXT);
         f_add("[R]   ");
     }
+    f_ink(fav_bar ? INK_LINK : INK_DIM);
+    f_add("[F]  ");
+    f_ink(dl_open ? INK_WARN : INK_TEXT);
+    f_add("[D]  ");
+    f_ink(INK_DIM);
+    f_add("Z ");
+    f_num((unsigned)zoom_pct);
+    f_add("% ");
     f_ink(page_mode ? INK_WARN : INK_LINK);
     f_add(page_mode ? "MODE PAGE" : "MODE ADRESSE");
     f_ch('\n');
@@ -2376,30 +2470,222 @@ static void render_screen(void)
         f_add(ind);
     }
     f_ch('\n');
-    for (int i = 0; i < BR_COLS; i++) f_ch('-');
-    f_ch('\n');
+    if (fav_bar)
+        render_fav_bar_row();
+    else {
+        for (int i = 0; i < BR_COLS; i++) f_ch('-');
+        f_ch('\n');
+    }
 
-    for (int r = 0; r < BR_BODY; r++) {
-        int i = scroll + r;
-        if (i < nlines)
-            f_body_line(&lines[i]);
-        else
-            f_blank();
+    if (dl_open) {
+        render_dl_body();
+    } else {
+        for (int r = 0; r < BR_BODY; r++) {
+            int i = scroll + r;
+            if (i < nlines)
+                f_body_line(&lines[i]);
+            else
+                f_blank();
+        }
     }
 
     f_ink(INK_DIM);
-    f_add("CTRL+T/N/W ONGLET  TAB URL  R RELOAD  I IMG  V VIDEO");
+    if (dl_open)
+        f_add("TELECHARGEMENTS: CLIC/ENTREE OUVRIR  J/ECHAP FERMER");
+    else if (find_open)
+        f_add("RECHERCHE: ENTREE SUIVANT  ECHAP FERMER");
+    else
+        f_add("CTRL+T/N/W ONGLET  TAB URL  R RELOAD  I IMG  V VIDEO");
     f_ch('\n');
-    f_ink(current_secure ? INK_LINK : INK_DIM);
-    char s[64];
-    int n = 0;
-    const char *st = status;
-    while (*st != '\0' && n < 56) s[n++] = *st++;
-    s[n] = '\0';
-    f_add(s);
-    f_ch('\n');
+    if (find_open) {
+        f_ink(INK_WARN);
+        f_add("TROUVER: ");
+        f_ink(INK_TEXT);
+        f_add(find_query);
+        f_ch('_');
+        f_ink(INK_DIM);
+        f_add("  ");
+        f_num((unsigned)find_count);
+        f_add(" RESULTAT");
+        if (find_count > 1) f_ch('S');
+        if (find_count > 0) {
+            f_add("  ");
+            f_num((unsigned)(find_idx + 1));
+            f_add("/");
+            f_num((unsigned)find_count);
+        }
+        f_ch('\n');
+    } else {
+        f_ink(current_secure ? INK_LINK : INK_DIM);
+        char s[64];
+        int n = 0;
+        const char *st = status;
+        while (*st != '\0' && n < 56) s[n++] = *st++;
+        s[n] = '\0';
+        f_add(s);
+        f_ch('\n');
+    }
 
     wc_write(STDOUT_FILENO, frame, fn);
+}
+
+/* --- find in page ----------------------------------------------------- */
+
+static char lower_c(char c)
+{
+    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+}
+
+/* Re-render the current HTML, then mark every occurrence of the query. The
+ * current match is red, the other matches yellow; the scroll follows it. */
+static void find_render(void)
+{
+    int sv = scroll;
+    render_html(last_html);
+    scroll = sv;
+    find_count = 0;
+    if (find_len <= 0)
+        return;
+    for (int li = 0; li < nlines; li++) {
+        struct br_line *l = &lines[li];
+        int i = 0;
+        while (i + find_len <= l->len) {
+            int ok = 1;
+            for (int j = 0; j < find_len; j++) {
+                if (lower_c(l->text[i + j]) != lower_c(find_query[j])) { ok = 0; break; }
+            }
+            if (ok) {
+                for (int j = 0; j < find_len; j++) l->ink[i + j] = (unsigned char)INK_WARN;
+                if (find_count < 64) {
+                    find_line[find_count] = li;
+                    find_col[find_count] = i;
+                    find_lenm[find_count] = find_len;
+                    find_count++;
+                }
+                i += find_len;
+            } else {
+                i++;
+            }
+        }
+    }
+    if (find_count <= 0) {
+        find_idx = 0;
+        return;
+    }
+    if (find_idx >= find_count) find_idx = 0;
+    int li = find_line[find_idx], c = find_col[find_idx], ln = find_lenm[find_idx];
+    if (li >= 0 && li < nlines)
+        for (int j = 0; j < ln && c + j < lines[li].len; j++)
+            lines[li].ink[c + j] = (unsigned char)INK_RED;
+    int maxs = nlines - BR_BODY;
+    if (maxs < 0) maxs = 0;
+    int target = li - BR_BODY / 2;
+    if (target < 0) target = 0;
+    if (target > maxs) target = maxs;
+    scroll = target;
+}
+
+static void find_log_query(void)
+{
+    char line[160];
+    unsigned n = app(line, 0, "browser: find query ", sizeof line);
+    n = app(line, n, find_query, sizeof line);
+    n = app(line, n, " matches ", sizeof line);
+    n = app_dec(line, n, (unsigned long)find_count, sizeof line);
+    line[n++] = '\n';
+    wc_write(STDOUT_FILENO, line, n);
+}
+
+static void find_open_box(void)
+{
+    find_open = 1;
+    find_len = 0;
+    find_query[0] = '\0';
+    find_count = 0;
+    find_idx = 0;
+    log_str("browser: find open", "");
+    render_screen();
+}
+
+static void find_close_box(void)
+{
+    if (!find_open)
+        return;
+    int sv = scroll;
+    find_open = 0;
+    find_len = 0;
+    find_query[0] = '\0';
+    find_count = 0;
+    find_idx = 0;
+    render_html(last_html);
+    scroll = sv;
+    log_str("browser: find close", "");
+    render_screen();
+}
+
+static void find_reset_silent(void)
+{
+    find_open = 0;
+    find_len = 0;
+    find_query[0] = '\0';
+    find_count = 0;
+    find_idx = 0;
+}
+
+static void find_next_match(void)
+{
+    if (find_count <= 0) {
+        log_str("browser: find next 0/0", "");
+        return;
+    }
+    find_idx = (find_idx + 1) % find_count;
+    find_render();
+    char line[120];
+    unsigned n = app(line, 0, "browser: find next ", sizeof line);
+    n = app_dec(line, n, (unsigned long)(find_idx + 1), sizeof line);
+    n = app(line, n, "/", sizeof line);
+    n = app_dec(line, n, (unsigned long)find_count, sizeof line);
+    n = app(line, n, " line ", sizeof line);
+    n = app_dec(line, n, (unsigned long)(find_line[find_idx] + 1), sizeof line);
+    line[n++] = '\n';
+    wc_write(STDOUT_FILENO, line, n);
+    render_screen();
+}
+
+/* --- page zoom -------------------------------------------------------- */
+
+static void zoom_step(int dir)
+{
+    if (dir == 0) {
+        zoom_pct = 100;
+    } else {
+        int idx = 5;
+        for (int i = 0; i < BR_ZOOM_LEVELS; i++)
+            if (zoom_levels[i] == zoom_pct) { idx = i; break; }
+        idx += dir;
+        if (idx < 0) idx = 0;
+        if (idx >= BR_ZOOM_LEVELS) idx = BR_ZOOM_LEVELS - 1;
+        zoom_pct = zoom_levels[idx];
+    }
+    page_cols = (BR_COLS * 100) / zoom_pct;
+    if (page_cols > BR_COLS) page_cols = BR_COLS;
+    if (page_cols < 24) page_cols = 24;
+    if (last_html[0] != '\0') {
+        if (find_open && find_len > 0) {
+            find_render();
+        } else {
+            int sv = scroll;
+            render_html(last_html);
+            scroll = sv;
+        }
+    }
+    char line[80];
+    unsigned n = app(line, 0, "browser: zoom ", sizeof line);
+    n = app_dec(line, n, (unsigned long)zoom_pct, sizeof line);
+    line[n++] = '%';
+    line[n++] = '\n';
+    wc_write(STDOUT_FILENO, line, n);
+    render_screen();
 }
 
 /* --- fetch and load --------------------------------------------------- */
@@ -3766,6 +4052,110 @@ static void download_url(const char *url)
     render_screen();
 }
 
+static int str_ends_ci(const char *s, const char *suf)
+{
+    int sl = slen(s), fl = slen(suf);
+    if (fl > sl) return 0;
+    for (int i = 0; i < fl; i++) {
+        if (lower_c(s[sl - fl + i]) != lower_c(suf[i])) return 0;
+    }
+    return 1;
+}
+
+static void dl_scan(void)
+{
+    dl_n = 0;
+    struct wc_dirent de;
+    for (unsigned long i = 0; wc_getdirent(i, &de) == 0; i++) {
+        if (de.flags & WC_ENTRY_DIR) continue;
+        if (!starts(de.name, "Telechargements/")) continue;
+        const char *rest = de.name + 16;
+        if (rest[0] == '\0') continue;
+        int nested = 0;
+        for (const char *q = rest; *q; q++)
+            if (*q == '/') { nested = 1; break; }
+        if (nested) continue;
+        if (dl_n >= BR_DL_MAX) break;
+        scopy(dl_name[dl_n], 48, rest);
+        scopy(dl_path[dl_n], 96, "/");
+        int pl = slen(dl_path[dl_n]);
+        for (int j = 0; de.name[j] && pl < 94; j++) dl_path[dl_n][pl++] = de.name[j];
+        dl_path[dl_n][pl] = '\0';
+        dl_size[dl_n] = (unsigned long)de.size;
+        dl_n++;
+    }
+}
+
+static void dl_log_entry(int i)
+{
+    char line[200];
+    unsigned n = app(line, 0, "browser: download list ", sizeof line);
+    n = app(line, n, dl_name[i], sizeof line);
+    n = app(line, n, " ", sizeof line);
+    n = app_dec(line, n, dl_size[i], sizeof line);
+    n = app(line, n, " ", sizeof line);
+    n = app(line, n, dl_size[i] > 0 ? "TERMINE" : "VIDE", sizeof line);
+    line[n++] = '\n';
+    wc_write(STDOUT_FILENO, line, n);
+}
+
+static void dl_toggle(void)
+{
+    if (dl_open) {
+        dl_open = 0;
+        log_str("browser: downloads panel close", "");
+        render_screen();
+        return;
+    }
+    dl_scan();
+    dl_open = 1;
+    dl_sel = 0;
+    char line[96];
+    unsigned n = app(line, 0, "browser: downloads panel open ", sizeof line);
+    n = app_dec(line, n, (unsigned long)dl_n, sizeof line);
+    line[n++] = '\n';
+    wc_write(STDOUT_FILENO, line, n);
+    for (int i = 0; i < dl_n; i++) dl_log_entry(i);
+    log_str("browser: downloads shown", "");
+    render_screen();
+}
+
+static void dl_open_entry(int idx)
+{
+    if (idx < 0 || idx >= dl_n) return;
+    char p[96];
+    scopy(p, sizeof p, dl_path[idx]);
+    say_url("browser: download open ", p);
+    const char *bin = "/bin/view";
+    if (str_ends_ci(p, ".mp4") || str_ends_ci(p, ".avi") ||
+        str_ends_ci(p, ".mjpeg") || str_ends_ci(p, ".mkv") ||
+        str_ends_ci(p, ".mov") || str_ends_ci(p, ".mpg"))
+        bin = "/bin/vidplay";
+    else if (str_ends_ci(p, ".jpg") || str_ends_ci(p, ".jpeg") ||
+             str_ends_ci(p, ".png") || str_ends_ci(p, ".bmp"))
+        bin = "/bin/imgview";
+    char *av[3];
+    av[0] = (char *)bin;
+    av[1] = p;
+    av[2] = 0;
+    long pid = wc_spawn_window(bin, 2, av);
+    if (pid < 0) {
+        log_str("browser: download open failed", "");
+        scopy(status, sizeof status, "OUVERTURE IMPOSSIBLE");
+        render_screen();
+        return;
+    }
+    char lb[200];
+    unsigned n = app(lb, 0, "browser: download opened ", sizeof lb);
+    n = app(lb, n, p, sizeof lb);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    dl_open = 0;
+    dl_sel = 0;
+    scopy(status, sizeof status, "FICHIER OUVERT");
+    render_screen();
+}
+
 static void play_video_url(const char *url)
 {
     char *av[3];
@@ -3979,6 +4369,23 @@ static void fav_next(void)
     char u[BR_URL_MAX];
     scopy(u, sizeof u, favs[fav_cycle % fav_n]);
     fav_cycle++;
+    say_url("browser: favorite open ", u);
+    fetch_url(u, 0);
+}
+
+static void fav_toggle_bar(void)
+{
+    fav_bar = !fav_bar;
+    log_str("browser: favorites bar ", fav_bar ? "on" : "off");
+    render_screen();
+}
+
+static void fav_open_idx(int idx)
+{
+    if (idx < 0 || idx >= fav_n) return;
+    char u[BR_URL_MAX];
+    scopy(u, sizeof u, favs[idx]);
+    say_url("browser: favorites bar click ", u);
     say_url("browser: favorite open ", u);
     fetch_url(u, 0);
 }
@@ -4576,6 +4983,8 @@ static int fetch_url(const char *input, int kind)
     char prev_addr[BR_URL_MAX];
     int secure = 0;
     scopy(prev_addr, sizeof prev_addr, addr);
+    find_reset_silent();
+    dl_open = 0;
     int m = map_url(input, full, path, &secure);
     if (m == -3) {
         home_page();
@@ -4993,6 +5402,8 @@ static void tab_switch(int i)
     tab_save();
     tab_idx = i;
     img_mode = 0;
+    find_reset_silent();
+    dl_open = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab switch ");
     n = wc_app_dec(lb, n, (unsigned long)(tab_idx + 1));
@@ -5111,7 +5522,7 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
                 tab_switch(t);
             return;
         }
-        /* Row 1 carries [<] [>] [R], one five-column button each. */
+        /* Row 1 carries [<] [>] [R], then [F] favorites and [D] downloads. */
         if (row == 1) {
             if (col >= 0 && col < 5) { hist_back(); return; }
             if (col >= 5 && col < 10) { hist_forward(); return; }
@@ -5119,9 +5530,12 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
                 fetch_url(current_url[0] ? current_url : addr, 3);
                 return;
             }
+            if (col >= 16 && col < 21) { fav_toggle_bar(); return; }
+            if (col >= 21 && col < 26) { dl_toggle(); return; }
         }
         /* Row 2 is the address bar: clicking starts a fresh typed address. */
         if (row == 2) {
+            dl_open = 0;
             addr_edit = 1;
             page_mode = 0;
             addr_len = 0;
@@ -5131,6 +5545,23 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
             render_screen();
             return;
         }
+        /* Row 4 is the favorites bar: four 15-column slots. */
+        if (fav_bar && row == 4) {
+            int t = col / 15;
+            if (t >= 0 && t < 4 && t < fav_n)
+                fav_open_idx(t);
+            return;
+        }
+    }
+    if (dl_open) {
+        if (row >= 5 && row < 5 + BR_BODY) {
+            int idx = row - 5;
+            if (idx >= 0 && idx < dl_n) {
+                dl_sel = idx;
+                dl_open_entry(idx);
+            }
+        }
+        return;
     }
     if (!page_mode || addr_edit || img_mode)
         return;
@@ -5226,6 +5657,50 @@ static void handle_key(unsigned char c)
     if (esc_state == 3) {
         esc_state = 0;
         (void)c;
+        return;
+    }
+    if (c == 6) {                      /* Ctrl+F: find in page */
+        if (!find_open) {
+            dl_open = 0;
+            find_open_box();
+        }
+        return;
+    }
+    if (find_open) {
+        if (c == 27) { find_close_box(); return; }
+        if (c == '\n' || c == '\r') { find_next_match(); return; }
+        if (c == 8 || c == 127) {
+            if (find_len > 0) {
+                find_query[--find_len] = '\0';
+                find_idx = 0;
+                find_render();
+                find_log_query();
+                render_screen();
+            }
+            return;
+        }
+        if (c >= 32 && c < 127) {
+            if (find_len < BR_FIND_MAX - 1) {
+                find_query[find_len++] = (char)c;
+                find_query[find_len] = '\0';
+                find_idx = 0;
+                find_render();
+                find_log_query();
+                render_screen();
+            }
+            return;
+        }
+        return;
+    }
+    if (dl_open) {
+        if (c == 27 || c == 'j' || c == 'J' || c == 'd' || c == 'D') {
+            dl_toggle();
+            return;
+        }
+        if (c == '\n' || c == '\r') {
+            dl_open_entry(dl_sel);
+            return;
+        }
         return;
     }
     if (img_mode && c == 27) {
@@ -5357,9 +5832,14 @@ static void handle_key(unsigned char c)
         if (c == 'i' || c == 'I') { image_toggle(); return; }
         img_mode = 0;
     }
+    if (c == 2) { fav_toggle_bar(); return; }  /* Ctrl+Shift+B */
     if (c == 4) { fav_add_current(); return; }
+    if (c == 29) { zoom_step(1); return; }     /* Ctrl+Plus */
+    if (c == 30) { zoom_step(-1); return; }    /* Ctrl+Moins */
+    if (c == 31) { zoom_step(0); return; }     /* Ctrl+0 */
     if (c == 'f' || c == 'F') { fav_next(); return; }
     if (c == 'd' || c == 'D') { download_current(); return; }
+    if (c == 'j' || c == 'J') { dl_toggle(); return; }
     if (c == 'i' || c == 'I') { image_toggle(); return; }
     if (c == 13 || c == '\r' || c == '\n') {
         /* Enter on a YouTube page with resolved stream launches the player */
@@ -5431,6 +5911,8 @@ static int home_esc(char *b, int n, int cap, const char *s)
 static void home_page(void)
 {
     int n = 0;
+    find_reset_silent();
+    dl_open = 0;
     n = ini_put(homebuf, n, BR_INI_MAX,
         "<html><head><style>h1{text-align:center;color:#38bdf8}"
         "p{color:#f8fafc}.accent{color:#f472b6;font-weight:bold}"

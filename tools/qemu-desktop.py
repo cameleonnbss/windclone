@@ -2642,6 +2642,142 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-browser-history.png")
         print("HISTORY OK: per-tab history survives tab switch, back/forward restore pages")
 
+    elif sc == "favoris":
+        # Ctrl+D adds the page to /browser.ini; one click on the favorites bar
+        # slot reopens it from another page.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        mon.key("ctrl-d")
+        mark, _ = wait_serial_after(mark, r"browser: favorite http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mon.click(300, 127)
+        mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        # Row 4 slot 1 center: column 7 of the first 15-column slot.
+        mon.click(206, 149)
+        mark, _ = wait_serial_after(mark, r"browser: favorites bar click http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: favorite open http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-browser-favoris.png")
+        print("FAVORIS OK: Ctrl+D saved favorite, bar click reopened it")
+
+    elif sc == "barrefavoris":
+        # Ctrl+Shift+B hides/shows the favorites bar; [F] toggles it too.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        mon.key("ctrl-d")
+        mark, _ = wait_serial_after(mark, r"browser: favorite http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mon.key("ctrl-shift-b")
+        mark, _ = wait_serial_after(mark, r"browser: favorites bar off", timeout=20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-browser-barre-off.png")
+        # [F] button row 1, columns 16-20.
+        mon.click(272, 116)
+        mark, _ = wait_serial_after(mark, r"browser: favorites bar on", timeout=20)
+        mon.key("ctrl-shift-b")
+        mark, _ = wait_serial_after(mark, r"browser: favorites bar off", timeout=20)
+        mon.click(272, 116)
+        mark, _ = wait_serial_after(mark, r"browser: favorites bar on", timeout=20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-browser-barre-on.png")
+        print("BARREFAVORIS OK: Ctrl+Shift+B and [F] toggle favorites bar")
+
+    elif sc == "telechargements":
+        # Download a real file from files.html, open the downloads panel with
+        # [D], then open the file from the list (imgview for demo.jpg).
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/files.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title Fichiers", timeout=90)
+        mon.key("4")
+        mark, _ = wait_serial_after(mark, r"browser: downloaded \d+ bytes to /Telechargements/demo\.jpg", timeout=60)
+        mon.click(302, 116)
+        mark, _ = wait_serial_after(mark, r"browser: downloads panel open 1", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: download list demo\.jpg \d+ TERMINE", timeout=20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-telechargements.png")
+        # Click the first download row (body row 1 = line 5, y=160).
+        mon.click(200, 160)
+        mark, _ = wait_serial_after(mark, r"browser: download open /Telechargements/demo\.jpg", timeout=20)
+        mark, _ = wait_serial_after(mark, r"wm: program window opened 'imgview' pid \d+", timeout=30)
+        time.sleep(0.3)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-browser-download-open.png")
+        print("TELECHARGEMENTS OK: real download listed and opened with imgview")
+
+    elif sc == "findpage":
+        # Ctrl+F opens the find box, highlights matches, Enter moves to the
+        # next match and Escape closes it and clears the highlights.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/files.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title Fichiers", timeout=90)
+        mon.key("ctrl-f")
+        mark, _ = wait_serial_after(mark, r"browser: find open", timeout=20)
+        mon.type_text("demo")
+        mark, m = wait_serial_after(mark, r"browser: find query demo matches (\d+)", timeout=30)
+        n = int(m.group(1))
+        if n < 4:
+            raise SystemExit("findpage: expected at least 4 matches, got %d" % n)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-find.png")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: find next 2/\d+ line \d+", timeout=20)
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: find next 3/\d+ line \d+", timeout=20)
+        mon.key("esc")
+        mark, _ = wait_serial_after(mark, r"browser: find close", timeout=20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-browser-find-close.png")
+        print("FINDPAGE OK: Ctrl+F %d matches, Enter next, Escape close" % n)
+
+    elif sc == "zoom":
+        # Ctrl+Plus/Ctrl+Moins change zoom, Ctrl+0 resets to 100 %, and the
+        # level survives a page navigation during the session.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        mon.key("ctrl-shift-equal")
+        mark, _ = wait_serial_after(mark, r"browser: zoom 110%", timeout=20)
+        mon.key("ctrl-shift-equal")
+        mark, _ = wait_serial_after(mark, r"browser: zoom 125%", timeout=20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-zoom-125.png")
+        mon.click(300, 127)
+        mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        # Still at 125 % after navigation: one more Plus goes to 150 %.
+        mon.key("ctrl-shift-equal")
+        mark, _ = wait_serial_after(mark, r"browser: zoom 150%", timeout=20)
+        mon.key("ctrl-minus")
+        mark, _ = wait_serial_after(mark, r"browser: zoom 125%", timeout=20)
+        mon.key("ctrl-0")
+        mark, _ = wait_serial_after(mark, r"browser: zoom 100%", timeout=20)
+        mon.key("ctrl-minus")
+        mark, _ = wait_serial_after(mark, r"browser: zoom 90%", timeout=20)
+        mon.key("ctrl-0")
+        mark, _ = wait_serial_after(mark, r"browser: zoom 100%", timeout=20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-zoom-100.png")
+        print("ZOOM OK: Ctrl+Plus/Moins/0, level kept across navigation")
+
     elif sc == "youtubelocal":
         # Synthetic YouTube-like page with streamingData: direct progressive URL
         # is resolved and V launches vidplay with the H.264 fixture.
@@ -9995,6 +10131,20 @@ MARKERS = {
                 "browser: back http://10.0.2.2:8080/rich.html",
                 "browser: forward http://10.0.2.2:8080/second.html",
                 "browser: tab restore http://10.0.2.2:8080/rich.html"],
+    "favoris": ["browser: favorite http://10.0.2.2:8080/rich.html",
+                "browser: favorites bar click http://10.0.2.2:8080/rich.html",
+                "browser: favorite open http://10.0.2.2:8080/rich.html"],
+    "barrefavoris": ["browser: favorites bar off", "browser: favorites bar on",
+                     "browser: favorites bar off", "browser: favorites bar on"],
+    "telechargements": ["browser: downloaded ",
+                        "browser: downloads panel open 1",
+                        "browser: download list demo.jpg ",
+                        "browser: download open /Telechargements/demo.jpg",
+                        "wm: program window opened 'imgview' pid"],
+    "findpage": ["browser: find open", "browser: find query demo matches ",
+                 "browser: find next 2/", "browser: find close"],
+    "zoom": ["browser: zoom 110%", "browser: zoom 125%", "browser: zoom 150%",
+             "browser: zoom 100%", "browser: zoom 90%"],
     "youtubelocal": ["browser: stream http://10.0.2.2:8080/demo_p.mp4",
                      "vidplay: url http://10.0.2.2:8080/demo_p.mp4",
                      "vidplay: codec h264 baseline iframe",
@@ -11082,6 +11232,7 @@ def main():
               "browsertest", "browservideo", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
               "browserlarge", "browsertabs", "tabs", "navbar", "history",
+              "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal", "browserlive", "browserjs"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")

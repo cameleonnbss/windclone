@@ -537,6 +537,15 @@ static void keyboard_decode(uint8_t sc)
         return;
     }
 
+    /* Browser zoom chords: Ctrl+= / Ctrl++ / keypad+ -> 29, Ctrl+- /
+     * keypad- -> 30, Ctrl+0 / keypad0 -> 31. They are handled before the
+     * printable filter because '=' and keypad keys are not control letters. */
+    if (!release && ctrl_down && !alt_down && !win_down) {
+        if (base == 0x0D || base == 0x4E) { kb_enqueue(29); return; }
+        if (base == 0x0C || base == 0x4A) { kb_enqueue(30); return; }
+        if (base == 0x0B || base == 0x52) { kb_enqueue(31); return; }
+    }
+
     /* Report only printable makes; releases are proven by the counters
      * (presses must equal releases once a key has completed its cycle,
      * which the local-test sendkey check asserts out-of-band). */
