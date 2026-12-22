@@ -2799,6 +2799,62 @@ def scenario_actions(sc, mon, W, H):
         if count_serial(r"wm: switched to '") != 2:
             raise SystemExit("two Alt+Tab chords produced %d switches, want 2"
                              % count_serial(r"wm: switched to '"))
+    elif sc == "alttab":
+        # Alt+Tab: open a third window, step twice while Alt is held, then
+        # release Alt and check the window that becomes active. Then test Esc
+        # and a minimized window.
+        mon.double_click(28 + 22, 28 + 22)
+        wait_serial(r"wm: explorer opened")
+
+        def alt_down(down):
+            mon.qmp.cmd("input-send-event",
+                        events=[{"type": "key",
+                                 "data": {"down": bool(down),
+                                          "key": {"type": "qcode",
+                                                  "data": "alt"}}}])
+            time.sleep(0.1)
+
+        def tap(name):
+            mon.qmp.cmd("input-send-event",
+                        events=[{"type": "key",
+                                 "data": {"down": True,
+                                          "key": {"type": "qcode",
+                                                  "data": name}}}])
+            time.sleep(0.05)
+            mon.qmp.cmd("input-send-event",
+                        events=[{"type": "key",
+                                 "data": {"down": False,
+                                          "key": {"type": "qcode",
+                                                  "data": name}}}])
+            time.sleep(0.1)
+
+        alt_down(True)
+        mark = len(read_log())
+        tap("tab")
+        wait_serial_after(mark, r"wm: switcher '")
+        tap("tab")
+        wait_serial_after(mark, r"wm: switcher '")
+        alt_down(False)
+        wait_serial_after(mark, r"wm: switched to '")
+
+        # Esc cancels the switcher.
+        alt_down(True)
+        mark = len(read_log())
+        tap("tab")
+        wait_serial_after(mark, r"wm: switcher '")
+        tap("esc")
+        wait_serial_after(mark, r"wm: switcher cancelled")
+        alt_down(False)
+
+        # A minimized window chosen through Alt+Tab is restored.
+        mon.key("meta_l-down")
+        time.sleep(0.5)
+        alt_down(True)
+        mark = len(read_log())
+        tap("tab")
+        wait_serial_after(mark, r"wm: switcher '")
+        alt_down(False)
+        wait_serial_after(mark, r"wm: switched to '")
     elif sc == "win":
         # v0.1.69: the Windows key, from the keyboard only. The serial lines are
         # the proof (opened with the real row count, then closed); the two
@@ -8390,6 +8446,7 @@ MARKERS = {
     # the half/quarter geometry is asserted in the scenario against the rect the
     # kernel logged; this marker is what a snap turns on
     "snap":      ["wm: snapped"],
+    "alttab":    ["wm: switcher", "wm: switched to", "wm: switcher cancelled"],
     "snaprestore": ["wm: snapped", "wm: window restored"],
     # the byte counts, the pid boundary and the note's own text between the
     # reader's two lines are all asserted in the scenario; these markers are the
