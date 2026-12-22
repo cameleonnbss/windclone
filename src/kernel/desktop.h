@@ -56,6 +56,7 @@ int desktop_wheel_take(int pid);
 /* Toggle maximise/restore for a built-in kernel window kind (media player).
  * Returns 1 (maximised), 0 (restored) or -1 when the window is not open. */
 int desktop_toggle_kind_fullscreen(int kind);
+int desktop_media_fullscreen_toggle(void);
 
 /* The pid of the program whose window is on top, or 0 when the keyboard belongs
  * to the console. The idle loop asks this for every keystroke: a program that has
@@ -80,6 +81,7 @@ int  desktop_wall_style(void);
 int  desktop_accent_index(void);
 int  desktop_volume(void);
 void desktop_volume_set(int v);
+void desktop_trash_changed(void);
 
 /* Session account facts for Parametres: whether a password was set at the
  * sign-in screen, and which keyboard layout that screen chose. Both reset on

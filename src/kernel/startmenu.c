@@ -41,7 +41,7 @@
 #define MENU_PIN_COLS 4
 #define MENU_PIN_ROWS 3
 #define MENU_ITEM_H  26
-#define MENU_MAX     40
+#define MENU_MAX     64
 #define MENU_NAME_MAX 24
 
 static const struct pin {
@@ -102,7 +102,8 @@ static int  ctx_pinned = 0;
 static int  ctx_tb = 0;
 static int  ctx_tb_pinned = 0;
 static int  open_flag;
-static int  view_all;            /* 0 pinned, 1 the two-column list    */
+static int  view_all;            /* 0 pinned, 1 the all-apps list     */
+static int  result_sel;          /* keyboard selection in results      */
 static char query[32];
 static int  query_len;
 static int  pending;
@@ -117,22 +118,6 @@ static int starts_bin(const char *name)
 static int cmp_name(const char *a, const char *b);
 static void capitalise(const char *src, char *dst, int cap);
 static int count_matches(void);
-
-/* Kernel diagnostics and test fixtures live in /bin because the boot demos
- * and the test suite spawn them, but they are not applications a person
- * launches from the Start menu. Hiding them keeps tr("all_apps")
- * a list of real apps; they still work from the terminal. */
-static int is_demo_tool(const char *n)
-{
-    static const char *const hidden[] = {
-        "tick", "spin", "exit", "waiter", "bell", "reaper", "vanish",
-        "orphan", "nest", "save", "keys", "fault", "motd"
-    };
-    for (int i = 0; i < (int)(sizeof hidden / sizeof hidden[0]); i++)
-        if (cmp_name(n, hidden[i]) == 0)
-            return 1;
-    return 0;
-}
 
 /* A friendly Windows-style label for the all-apps list. The payload stays the
  * /bin name; only what the person reads changes. */
@@ -168,7 +153,7 @@ static int cmp_name(const char *a, const char *b)
 static void scan(int H)
 {
     int room = (H - 48 - MENU_GAP - MENU_HEADER - 34 - 34 - MENU_FOOTER) / MENU_ITEM_H;
-    room *= 2;
+    room *= 3;   /* the all-apps view packs three columns of /bin names */
     if (room > MENU_MAX) room = MENU_MAX;
     if (room < 0) room = 0;
 
@@ -183,10 +168,6 @@ static void scan(int H)
         const char *base = de.name + 4;
         int l = 0;
         while (base[l] != '\0') l++;
-        if (is_demo_tool(base)) {
-            menu_hidden++;
-            continue;
-        }
         if (l >= MENU_NAME_MAX || menu_count >= room) {
             menu_hidden++;
             continue;
@@ -287,6 +268,51 @@ static int result_count(void)
     return count_matches() + (query_len > 0 ? start_file_n : 0);
 }
 
+static int match_at(int idx);
+static void choose(int action, const char *text);
+
+/* Launch one row of the current result list (apps first, then files). */
+static int launch_result(int idx)
+{
+    int app_rows = count_matches();
+    if (idx < 0 || idx >= app_rows + (query_len > 0 ? start_file_n : 0))
+        return 0;
+    if (idx < app_rows) {
+        int which = match_at(idx);
+        if (which < 0) return 0;
+        choose(SM_ACT_PROGRAM, menu_names[which]);
+        serial_write("wm: menu enter ");
+        serial_write(menu_names[which]);
+        serial_write("\n");
+        serial_write("wm: start launch ");
+        serial_write(menu_names[which]);
+        serial_write("\n");
+        return 1;
+    }
+    int fi = idx - app_rows;
+    if (fi < 0 || fi >= start_file_n) return 0;
+    choose(SM_ACT_FILE, start_files[fi]);
+    serial_write("wm: menu enter file ");
+    serial_write(start_files[fi]);
+    serial_write("\n");
+    serial_write("wm: start file ");
+    serial_write(start_files[fi]);
+    serial_write("\n");
+    for (int i = 0; i < START_RECENT_N; i++) {
+        int same = 1;
+        for (int k = 0; ; k++) {
+            if (start_file_names[fi][k] != start_recent[i][k]) { same = 0; break; }
+            if (start_file_names[fi][k] == '\0') break;
+        }
+        if (same) {
+            serial_write("start: recent ");
+            serial_write(start_recent[i]);
+            serial_write("\n");
+        }
+    }
+    return 1;
+}
+
 static int count_matches(void)
 {
     if (query_len == 0)
@@ -357,12 +383,13 @@ int startmenu_height(int W, int H)
     (void)H;
     if (view_all || query_len > 0) {
         int rows = result_count();
-        int per = (rows + 1) / 2;
+        int cols = (view_all && query_len == 0) ? 3 : 2;
+        int per = (rows + cols - 1) / cols;
         if (per < 1) per = 1;
         return MENU_HEADER + 34 + per * MENU_ITEM_H + 8 + 34 + MENU_FOOTER;
     }
     return MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
-           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 2 * 32 + 10 + 34 +
+           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10 + 34 +
            MENU_FOOTER;
 }
 
@@ -392,7 +419,7 @@ static int pin_y(int top, int i)
 static int all_btn_y(int top)
 {
     return top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
-           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 2 * 32 + 10;
+           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10;
 }
 
 static void capitalise(const char *src, char *dst, int cap)
@@ -494,6 +521,7 @@ void startmenu_open(int W, int H)
     query_len = 0;
     query[0] = '\0';
     start_file_n = 0;
+    result_sel = 0;
     pending = 0;
     menu_top_y = startmenu_top(W, H);
     klog("wm: start menu opened, %d programs", menu_count);
@@ -599,13 +627,15 @@ int startmenu_right_click(int mx, int my, int W, int H)
     /* All-apps rows. */
     if (view_all || query_len > 0) {
         int rows = count_matches();
-        int per = (rows + 1) / 2;
+        int cols = (view_all && query_len == 0) ? 3 : 2;
+        int per = (rows + cols - 1) / cols;
         if (per < 1) per = 1;
+        int colw = (MENU_W - 20 - 4 * (cols - 1)) / cols;
         for (int i = 0; i < rows; i++) {
             int col = i / per, row = i % per;
-            int rx = left + 10 + col * (MENU_W / 2 + 4);
+            int rx = left + 10 + col * (colw + 4);
             int ry = top + MENU_HEADER + 34 + row * MENU_ITEM_H;
-            if (mx >= rx - 4 && mx < rx + MENU_W / 2 - 8 &&
+            if (mx >= rx - 4 && mx < rx + colw - 4 &&
                 my >= ry && my < ry + MENU_ITEM_H) {
                 int which = match_at(i);
                 if (which >= 0) {
@@ -807,9 +837,11 @@ int startmenu_click(int mx, int my, int W, int H)
                 if (query_len > 0) {
                     query_len = 0;
                     query[0] = '\0';
+                    result_sel = 0;
                     klog("wm: menu search cleared");
                 } else {
                     view_all = 0;
+                    result_sel = 0;
                     klog("wm: menu view pinned");
                 }
                 return SM_ACT_CONSUMED;
@@ -818,14 +850,19 @@ int startmenu_click(int mx, int my, int W, int H)
         }
         int rows = result_count();
         int app_rows = count_matches();
-        int per = (rows + 1) / 2;
+        int cols = (view_all && query_len == 0) ? 3 : 2;
+        int per = (rows + cols - 1) / cols;
         if (per < 1) per = 1;
-        int col = mx < left + MENU_W / 2 ? 0 : 1;
+        int colw = (MENU_W - 20 - 4 * (cols - 1)) / cols;
+        int col = (mx - (left + 10)) / (colw + 4);
+        if (col < 0) col = 0;
+        if (col >= cols) col = cols - 1;
         int ry = my - (top + MENU_HEADER + 34);
         int row = ry / MENU_ITEM_H;
         if (ry >= 0 && row < per) {
             int idx = col * per + row;
             if (idx < rows) {
+                result_sel = idx;
                 if (idx < app_rows) {
                     int which = match_at(idx);
                     if (which >= 0) {
@@ -878,6 +915,7 @@ int startmenu_click(int mx, int my, int W, int H)
     int by = all_btn_y(top);
     if (my >= by && my < by + 34) {
         view_all = 1;
+        result_sel = 0;
         query_len = 0;
         query[0] = '\0';
         klog("wm: menu view all");
@@ -907,6 +945,7 @@ int startmenu_key(int ch)
         if (query_len > 0) {
             query_len = 0;
             query[0] = '\0';
+            result_sel = 0;
             klog("wm: menu search cleared");
             return 1;
         }
@@ -917,6 +956,7 @@ int startmenu_key(int ch)
         if (query_len > 0) {
             query_len--;
             query[query_len] = '\0';
+            result_sel = 0;
             scan_start_files();
             klog("wm: menu search %s", query);
             serial_write("wm: start search ");
@@ -933,43 +973,32 @@ int startmenu_key(int ch)
         }
         return 1;
     }
-    if (ch == '\n') {
-        int rows = count_matches();
-        if (rows > 0) {
-            int which = match_at(0);
-            if (which >= 0) {
-                choose(SM_ACT_PROGRAM, menu_names[which]);
-                serial_write("wm: menu enter ");
-                serial_write(menu_names[which]);
-                serial_write("\n");
-                serial_write("wm: start launch ");
-                serial_write(menu_names[which]);
-                serial_write("\n");
-                return 1;
+    if (ch == 0x1E || ch == 0x1F) {
+        int total = result_count();
+        if (total > 0) {
+            if (result_sel < 0 || result_sel >= total) result_sel = 0;
+            else if (ch == 0x1E) result_sel = (result_sel + total - 1) % total;
+            else result_sel = (result_sel + 1) % total;
+            int app_rows = count_matches();
+            serial_write("wm: menu select ");
+            serial_write_dec((uint64_t)result_sel);
+            serial_write(" ");
+            if (result_sel < app_rows) {
+                int which = match_at(result_sel);
+                if (which >= 0) serial_write(menu_names[which]);
+            } else {
+                int fi = result_sel - app_rows;
+                if (fi >= 0 && fi < start_file_n) serial_write(start_files[fi]);
             }
+            serial_write("\n");
         }
-        /* Files found on disk. Open each with its associated program. */
-        if (start_file_n > 0) {
-            choose(SM_ACT_FILE, start_files[0]);
-            serial_write("wm: menu enter file ");
-            serial_write(start_files[0]);
-            serial_write("\n");
-            serial_write("wm: start file ");
-            serial_write(start_files[0]);
-            serial_write("\n");
-            for (int i = 0; i < START_RECENT_N; i++) {
-                int same = 1;
-                for (int k = 0; ; k++) {
-                    if (start_file_names[0][k] != start_recent[i][k]) { same = 0; break; }
-                    if (start_file_names[0][k] == '\0') break;
-                }
-                if (same) {
-                    serial_write("start: recent ");
-                    serial_write(start_recent[i]);
-                    serial_write("\n");
-                }
-            }
-            return 1;
+        return 1;
+    }
+    if (ch == '\n') {
+        int total = result_count();
+        if (total > 0) {
+            if (result_sel < 0 || result_sel >= total) result_sel = 0;
+            if (launch_result(result_sel)) return 1;
         }
         /* Settings search. */
         for (int i = 0; i < START_SETTINGS_N; i++) {
@@ -1008,6 +1037,7 @@ int startmenu_key(int ch)
         query[query_len] = '\0';
         if (query[query_len - 1] >= 'A' && query[query_len - 1] <= 'Z')
             query[query_len - 1] = (char)(query[query_len - 1] - 'A' + 'a');
+        result_sel = 0;
         scan_start_files();
         klog("wm: menu search %s", query);
         serial_write("wm: start search ");
@@ -1123,37 +1153,43 @@ void startmenu_draw(int W, int H, int slide)
 
         int rows = result_count();
         int app_rows = count_matches();
-        int per = (rows + 1) / 2;
+        int cols = (view_all && query_len == 0) ? 3 : 2;
+        int per = (rows + cols - 1) / cols;
         if (per < 1) per = 1;
+        int colw = (MENU_W - 20 - 4 * (cols - 1)) / cols;
         for (int i = 0; i < rows; i++) {
             int col = i / per, row = i % per;
-            int rx = left + 10 + col * (MENU_W / 2 + 4);
+            int rx = left + 10 + col * (colw + 4);
             int ry = top + MENU_HEADER + 34 + row * MENU_ITEM_H;
-            int hot = mx >= rx - 4 && mx < rx + MENU_W / 2 - 8 &&
+            int hot = mx >= rx && mx < rx + colw &&
                       my >= ry && my < ry + MENU_ITEM_H;
             if (hot)
-                gfx_round_rect(rx - 4, ry, MENU_W / 2 - 8, MENU_ITEM_H - 1, 4, C_HOVER_M);
+                gfx_round_rect(rx, ry, colw, MENU_ITEM_H - 1, 4, C_HOVER_M);
+            if (i == result_sel)
+                gfx_frame(rx, ry, colw, MENU_ITEM_H - 1, C_ACCENT_M);
             int which = i < app_rows ? match_at(i) : -1;
-            char label[MENU_NAME_MAX];
+            char labelbuf[MENU_NAME_MAX];
+            const char *label = "";
             if (i < app_rows) {
                 if (which >= 0)
-                    display_name(menu_names[which], label, MENU_NAME_MAX);
+                    label = display_name(menu_names[which], labelbuf, MENU_NAME_MAX);
                 else
-                    label[0] = '\0';
+                    labelbuf[0] = '\0';
             } else {
                 int fi = i - app_rows;
                 if (fi >= 0 && fi < start_file_n) {
                     int k = 0;
                     const char *src = start_files[fi];
-                    while (src[k] && k < MENU_NAME_MAX - 1) { label[k] = src[k]; k++; }
-                    label[k] = '\0';
-                } else label[0] = '\0';
+                    while (src[k] && k < MENU_NAME_MAX - 1) { labelbuf[k] = src[k]; k++; }
+                    labelbuf[k] = '\0';
+                    label = labelbuf;
+                } else labelbuf[0] = '\0';
             }
             gfx_blit_argb(wc_icon_pixels(which >= 0
                                          ? program_icon(menu_names[which])
                                          : WC_ICON_FILE_GENERIC, 16),
                           16, rx + 4, ry + 5);
-            gfx_text_ui_ellipsis(rx + 28, ry + 6, label, MENU_W / 2 - 44, C_INK_M);
+            gfx_text_ui_ellipsis(rx + 28, ry + 6, label, colw - 36, C_INK_M);
         }
         if (rows == 0)
             gfx_text_ui(left + 24, top + MENU_HEADER + 56,

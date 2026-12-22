@@ -297,6 +297,8 @@ static const entry_t table[] = {
     { "photos_on", "Diaporama actif", "Slideshow on" },
     { "media_title", "Lecteur multimédia", "Media Player" },
     { "media_play", "Lire", "Play" },
+    { "media_pause", "Pause", "Pause" },
+    { "media_paused", "Lecture en pause", "Paused" },
     { "media_prev", "Précédent", "Previous" },
     { "media_next", "Suivant", "Next" },
     { "media_empty", "Aucun fichier dans Musique ou Vidéos", "No files in Music or Videos" },

@@ -299,7 +299,7 @@ MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 52, 26, 48, 8
 MENU_TILE_H, MENU_GRID_GAP, MENU_BTN_H = 88, 6, 34
 # Pinned view: header + 3 rows of 88 px tiles + recommended + all-apps + footer.
 MENU_PIN_H = (MENU_HEADER_H + 26 + 3 * MENU_TILE_H + 2 * MENU_GRID_GAP
-              + 28 + 64 + 10 + MENU_BTN_H + MENU_FOOTER_H)
+              + 28 + 96 + 10 + MENU_BTN_H + MENU_FOOTER_H)
 # A program window as wm_open_program() cascades it: the first one lands at
 # (150,56) and is PROG_W wide (clamped to W-40), so its close button is where
 # title_button() says for a window at that rect.
@@ -1139,7 +1139,7 @@ def menu_pinned_top(H):
 def menu_all_button_y(H):
     """Centre of "Toutes les applications" in the pinned view."""
     return (menu_pinned_top(H) + MENU_HEADER_H + 26 + 3 * MENU_TILE_H
-            + 2 * MENU_GRID_GAP + 28 + 64 + 10 + MENU_BTN_H // 2)
+            + 2 * MENU_GRID_GAP + 28 + 96 + 10 + MENU_BTN_H // 2)
 
 
 def menu_pinned_show_y(H):
@@ -1158,24 +1158,25 @@ def menu_open_all(mon, W, H):
 def menu_layout(H):
     """(top, rows) of the all-apps list, in the view it is actually in."""
     rows = int(wait_serial(r"wm: menu rows (\d+), hidden (\d+)").group(1))
-    per = (rows + 1) // 2
+    per = (rows + 2) // 3
     height = MENU_HEADER_H + 34 + per * MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
     return H - TASKBAR_H - height - MENU_GAP, rows
 
 
 def menu_row_xy(H, index):
-    """Centre of row `index` in the two-column list."""
+    """Centre of row `index` in the three-column all-apps list."""
     top, rows = menu_layout(H)
-    per = (rows + 1) // 2
+    per = (rows + 2) // 3
     col, row = index // per, index % per
-    x = menu_x() + 10 + col * (MENU_W // 2 + 4) + MENU_W // 4
+    colw = (MENU_W - 20 - 8) // 3
+    x = menu_x() + 10 + col * (colw + 4) + colw // 2
     y = top + MENU_HEADER_H + 34 + row * MENU_ITEM_H + MENU_ITEM_H // 2
     return x, y
 
 
 def menu_show_desktop_y(H):
     top, rows = menu_layout(H)
-    per = (rows + 1) // 2
+    per = (rows + 2) // 3
     return top + MENU_HEADER_H + 34 + per * MENU_ITEM_H + 8 + MENU_BTN_H // 2
 
 
@@ -10881,11 +10882,11 @@ def run_explorerview_scenario(iso, shot=None):
             _settings_wait(log1, r"wm: explorer view %d" % want, 20)
             time.sleep(0.3)
         # Details mode: sort by Size (ascending, then reverse).
-        mon.click(820, 222)
+        mon.click(500, 222)
         _settings_wait(log1, r"wm: explorer sort col 3 asc 1", 20)
         _settings_wait(log1, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
         time.sleep(0.3)
-        mon.click(820, 222)
+        mon.click(500, 222)
         _settings_wait(log1, r"wm: explorer sort col 3 asc 0", 20)
         _settings_wait(log1, r"wm: explorer order demo\.pdf commandes\.txt lisez-moi\.txt notes\.md donnees\.csv", 20)
         time.sleep(0.3)
@@ -12135,6 +12136,286 @@ def run_sound_scenario(iso, shot=None):
     print("    ok: sound -> volume 74 applied to audio mixer, mute 0 and unmute restored 74")
 
 
+def _wc_start_button(log, H):
+    x = 444
+    try:
+        for m in re.finditer(r"wm: start x (\d+)", open(log, errors="replace").read()):
+            x = int(m.group(1))
+    except OSError:
+        pass
+    return x + TB_BTN // 2, H - TASKBAR_H + 22
+
+
+def _wc_clean_desktop(mon, W, H):
+    """Close the boot About window and terminal so a capture shows only the feature."""
+    mon.click(493, 104)                     # About window close
+    time.sleep(0.35)
+    tw = min(TERM_W, W - 40)
+    tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+    mon.click(*title_button((tx, ty, tw, TERM_H), 2))
+    time.sleep(0.35)
+
+
+def run_detailsort_scenario(iso, shot=None):
+    disk = _fresh_disk("detailsort")
+    log, monp, qmpp = ("/tmp/wc-detailsort.log", "/tmp/wc-detailsort-mon", "/tmp/wc-detailsort-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mon.click(140, 308)                     # Documents sidebar
+        _settings_wait(log, r"explorer: nav pane select Documents", 20)
+        _settings_wait(log, r"wm: explorer rows 5", 20)
+        time.sleep(0.4)
+        # Visible columns: Nom | Taille | Type | Date.  Click each header.
+        mark = _log_size(log)
+        mon.click(330, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
+        mark = _log_size(log)
+        mon.click(500, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 20)
+        _settings_wait_after(log, mark, r"wm: explorer order donnees\.csv notes\.md lisez-moi\.txt commandes\.txt demo\.pdf", 20)
+        mark = _log_size(log)
+        mon.click(600, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 2 asc 1", 20)
+        mark = _log_size(log)
+        mon.click(700, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-detailsort.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: detailsort -> Nom/Taille/Type/Date columns, each header sorts")
+
+
+def run_addredit_scenario(iso, shot=None):
+    disk = _fresh_disk("addredit")
+    log, monp, qmpp = ("/tmp/wc-addredit.log", "/tmp/wc-addredit-mon", "/tmp/wc-addredit-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        mon.click(500, 185)
+        _settings_wait(log, r"wm: explorer address edit", 20)
+        mon.type_text("/Users/user/docs")
+        mon.key("ret")
+        _settings_wait(log, r"explorer: path typed", 20)
+        _settings_wait(log, r"wm: explorer address docs", 20)
+        _settings_wait(log, r"wm: explorer rows 5", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-addredit.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-up")
+        _settings_wait_after(log, mark, r"wm: shortcut Alt\+Up", 20)
+        _settings_wait_after(log, mark, r"explorer: up ", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: addredit -> /Users/user/docs opens docs, Alt+Up goes to parent")
+
+
+def run_allprograms_scenario(iso, shot=None):
+    disk = _fresh_disk("allprograms")
+    log, monp, qmpp = ("/tmp/wc-allprograms.log", "/tmp/wc-allprograms-mon", "/tmp/wc-allprograms-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mon.click(*_wc_start_button(log, H))
+        _settings_wait(log, r"wm: start menu opened", 20)
+        _settings_wait(log, r"wm: anim menu done tick", 20)
+        time.sleep(0.2)
+        mon.click(menu_x() + MENU_W // 2, menu_all_button_y(H))
+        _settings_wait(log, r"wm: menu view all", 20)
+        txt = _settings_wait(log, r"wm: menu rows (\d+), hidden (\d+)", 20)
+        names = [m.group(2) for m in re.finditer(r"wm: menu row (\d+) (\w+)", txt)]
+        # Every /bin entry is present, alphabetically sorted (plus control/regedit).
+        bins = "audiotest badptr bell browser calc cat certutil copy cpuhog date deep echo exit fault fc find hello hog hold imgview keys ls mblock motd mtworker nest note orphan pkg procinfo reaper save sort spin tick time udptest unzip vanish vidplay view vptest waiter where whoami".split()
+        missing = [b for b in bins if b not in names]
+        if missing:
+            raise SystemExit("allprograms: /bin entries missing from the list: %r" % missing)
+        if names != sorted(names):
+            raise SystemExit("allprograms: list is not alphabetical: %r" % names[:12])
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-allprograms-list.png")
+        # Back to the pinned view, then keyboard search: two arrows select the
+        # second result and Enter launches it (the selected row, not the first).
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        mon.click(*_wc_start_button(log, H))
+        _settings_wait(log, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.type_text("ca")
+        _settings_wait_after(log, mark, r"wm: start search ca apps=\d+ files=\d+", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("down")
+        _settings_wait_after(log, mark, r"wm: menu select 1 ", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-allprograms-search.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: start launch ", 20)
+        time.sleep(0.5)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: allprograms -> full alphabetical /bin list, search arrows + Enter launch")
+
+
+def run_mediaplay_scenario(iso, shot=None):
+    disk = _fresh_disk("mediaplay")
+    wav = "/tmp/wc-mediaplay.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log, monp, qmpp = ("/tmp/wc-mediaplay.log", "/tmp/wc-mediaplay-mon", "/tmp/wc-mediaplay-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, audio_wav=wav)
+    try:
+        _settings_wait(log, r"audio: SB16 DSP ready", 30)
+        _wc_clean_desktop(mon, W, H)
+        # Set the Settings volume to 74%, then close Settings.
+        _ui_open_settings_page(mon, log, 8, "sound")
+        mark = _log_size(log)
+        mon.click(683, 240)
+        _settings_wait_after(log, mark, r"settings: sound volume 74", 20)
+        _settings_wait_after(log, mark, r"audio: mixer volume 74", 20)
+        _settings_wait(log, r"wm: volume 74", 20)
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.4)
+        # Open the Media Player from Run.  It must pick up the Settings volume.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("media")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: media opened via shell", 20)
+        _settings_wait_after(log, mark, r"media: opened \d+ files", 20)
+        _settings_wait_after(log, mark, r"media: volume 74%", 20)
+        time.sleep(0.4)
+        # Fast click on the Lecture/Pause toolbar button (mouse pre-positioned).
+        mon.move_to(205, 133)
+        def fast_click():
+            mon.qmp.button("left", True)
+            time.sleep(0.03)
+            mon.qmp.button("left", False)
+        mark = _log_size(log)
+        fast_click()
+        _settings_wait_after(log, mark, r"media: play Musique/bonjour\.wav", 20)
+        _settings_wait_after(log, mark, r"media: played Musique/bonjour\.wav", 20)
+        fast_click()
+        _settings_wait_after(log, mark, r"media: pause Musique/bonjour\.wav", 20)
+        time.sleep(0.2)
+        fast_click()
+        _settings_wait_after(log, mark, r"media: resumed Musique/bonjour\.wav", 20)
+        mon.key("spc")              # pause again before seeking
+        _settings_wait_after(log, mark, r"media: pause Musique/bonjour\.wav", 20)
+        # Clickable progress bar: click the middle of the bar (~50%).
+        mark = _log_size(log)
+        mon.click(395, 479)
+        _settings_wait_after(log, mark, r"media: seek 50% \d+ ms Musique/bonjour\.wav", 20)
+        time.sleep(0.25)
+        mon.shot("/tmp/wc-mediaplay.png")
+        # Fullscreen toggles on with F; Escape leaves fullscreen first, then closes.
+        mark = _log_size(log)
+        mon.key("f")
+        _settings_wait_after(log, mark, r"media: fullscreen on", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-mediaplay-fullscreen.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"media: fullscreen off", 20)
+        if r"media: closed" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("mediaplay: first Escape closed the player instead of leaving fullscreen")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"media: closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: mediaplay -> volume 74 applied, seek 50%, Pause/Lecture, F fullscreen, Esc leaves then closes")
+
+
+def run_trashicon_scenario(iso, shot=None):
+    disk = _fresh_disk("trashicon")
+    log, monp, qmpp = ("/tmp/wc-trashicon.log", "/tmp/wc-trashicon-mon", "/tmp/wc-trashicon-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _settings_wait(log, r"trash: icon empty 0", 30)
+        _ui_term_type(mon, W, H, "echo trashme > /docs/trashme.txt\n")
+        _settings_wait(log, r"shell: echo exited with 0", 30)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mon.click(400, 369)                     # row 5: trashme.txt
+        _settings_wait(log, r"wm: explorer select trashme.txt", 20)
+        mark = _log_size(log)
+        mon.click(667, 138)                     # Supprimer (recycle)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/trashme\.txt -> Corbeille/trashme\.txt", 20)
+        _settings_wait_after(log, mark, r"trash: count 1", 20)
+        _settings_wait_after(log, mark, r"trash: icon full 1", 20)
+        # Desktop icon updates immediately: hide windows for the shot.
+        time.sleep(0.4)
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-trashicon-full.png")
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.3)
+        # Restore: count and icon go back to empty without a reboot.
+        mon.click(142, 279)                     # Corbeille sidebar
+        _settings_wait(log, r"wm: explorer address Corbeille", 20)
+        time.sleep(0.4)
+        mon.click(400, 239)
+        _settings_wait(log, r"wm: explorer select trashme.txt", 20)
+        mark = _log_size(log)
+        mon.click(771, 138)                     # Restaurer
+        _settings_wait_after(log, mark, r"wm: explorer restore Corbeille/trashme\.txt -> docs/trashme\.txt", 20)
+        _settings_wait_after(log, mark, r"trash: count 0", 20)
+        _settings_wait_after(log, mark, r"trash: icon empty 0", 20)
+        # Delete again, then empty the bin: icon empty again.
+        mon.click(142, 309)                     # Documents sidebar
+        _settings_wait(log, r"explorer: nav pane select Documents", 20)
+        time.sleep(0.4)
+        mon.click(400, 369)
+        _settings_wait(log, r"wm: explorer select trashme.txt", 20)
+        mark = _log_size(log)
+        mon.click(667, 138)
+        _settings_wait_after(log, mark, r"trash: count 1", 20)
+        _settings_wait_after(log, mark, r"trash: icon full 1", 20)
+        mon.click(142, 279)
+        _settings_wait(log, r"wm: explorer address Corbeille", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("e")
+        _settings_wait_after(log, mark, r"trash: empty prompt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer empty confirm", 20)
+        mon.type_text("OUI")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer empty confirmed", 20)
+        _settings_wait_after(log, mark, r"trash: emptied 1", 20)
+        _settings_wait_after(log, mark, r"trash: count 0", 20)
+        _settings_wait_after(log, mark, r"trash: icon empty 0", 20)
+        time.sleep(0.4)
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-trashicon-empty.png")
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: trashicon -> icon empty/full/empty/empty follows delete, restore, empty")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -12193,7 +12474,12 @@ def main():
             ("dirprops", run_dirprops_scenario),
             ("notedit", run_notedit_scenario),
             ("apps", run_apps_scenario),
-            ("sound", run_sound_scenario)]:
+            ("sound", run_sound_scenario),
+            ("detailsort", run_detailsort_scenario),
+            ("addredit", run_addredit_scenario),
+            ("allprograms", run_allprograms_scenario),
+            ("mediaplay", run_mediaplay_scenario),
+            ("trashicon", run_trashicon_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

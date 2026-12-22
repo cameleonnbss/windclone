@@ -24,6 +24,8 @@
 
 #include "keyboard.h"
 #include "desktop.h"
+#include "startmenu.h"
+#include "explorer.h"
 #include "io.h"
 #include "idt.h"
 #include "log.h"
@@ -361,6 +363,18 @@ static void kb_extended(uint8_t base)
     /* When the Run box is open, arrows become history navigation. */
     if (desktop_run_is_open() && (base == 0x48 || base == 0x50)) {
         kb_enqueue(base == 0x48 ? (char)0x1E : (char)0x1F);
+        return;
+    }
+    /* The Start menu keeps its list under the keyboard: arrows move the
+     * selection instead of pasting a CSI sequence into the search field. */
+    if (startmenu_is_open() && (base == 0x48 || base == 0x50)) {
+        kb_enqueue(base == 0x48 ? (char)0x1E : (char)0x1F);
+        return;
+    }
+    /* Alt+Up in Explorer goes to the parent folder. */
+    if (alt_down && base == 0x48 && desktop_explorer_focused() &&
+        !desktop_typing() && !explorer_typing()) {
+        sys_push(WC_SYS_NAV_UP);
         return;
     }
     /* Map the E0 make code to its CSI final byte and optional numeric

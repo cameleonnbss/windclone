@@ -591,6 +591,11 @@ int desktop_toggle_kind_fullscreen(int kind)
     return -1;
 }
 
+int desktop_media_fullscreen_toggle(void)
+{
+    return desktop_toggle_kind_fullscreen(WIN_MEDIA);
+}
+
 int desktop_toggle_fullscreen(int pid)
 {
     int W = gfx_width(), H = gfx_height();
@@ -1525,6 +1530,9 @@ static void icon_draw(enum wc_icon id, int x, int y, int s)
  * and the start menu. It reads the kind and the title, not the window index,
  * because an animating window is drawn from a shifted copy and a copy has no
  * index into wins[]. */
+static int desktop_trash_icon_count(void);
+void desktop_trash_changed(void);
+
 static enum wc_icon window_icon_for(const char *title, int kind)
 {
     if (name_is(title, "Installer Windclone")) return WC_ICON_DRIVE;
@@ -1534,7 +1542,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (name_is(title, "weather")) return WC_ICON_NETWORK_GLOBE;
     if (name_is(title, "tasklist") || name_is(title, "taskmgr")) return WC_ICON_SYSTEM;
     if (kind == WIN_STATUS)   return WC_ICON_PC;
-    if (kind == WIN_TRASH)    return trash_count() > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH;
+    if (kind == WIN_TRASH)    return desktop_trash_icon_count() > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH;
     if (kind == WIN_TERM)     return WC_ICON_TERMINAL;
     if (kind == WIN_EXPLORER) return WC_ICON_EXPLORER;
     if (kind == WIN_CALC) return WC_ICON_CALC;
@@ -2561,6 +2569,26 @@ static int trash_count(void)
         serial_write("\n");
     }
     return n;
+}
+
+static int desktop_trash_icon_last = -1;
+static int desktop_trash_icon_count(void)
+{
+    int n = trash_count();
+    if (n != desktop_trash_icon_last) {
+        desktop_trash_icon_last = n;
+        serial_write("trash: icon ");
+        serial_write(n > 0 ? "full " : "empty ");
+        serial_write_dec((uint64_t)n);
+        serial_write("\n");
+    }
+    return n;
+}
+
+void desktop_trash_changed(void)
+{
+    painted_once = 0;
+    desktop_trash_icon_count();
 }
 
 static void draw_trash_content(const struct window *w)
@@ -6481,6 +6509,14 @@ void desktop_key(int ev)
         serial_write("\n");
         break;
 
+    case WC_SYS_NAV_UP:
+        serial_write("wm: shortcut Alt+Up\n");
+        if (focused() == WIN_EXPLORER) {
+            explorer_go_parent();
+            painted_once = 0;
+        }
+        break;
+
     case WC_SYS_ALT_UP:
         /* Only a release that ends an open switcher does anything: Alt on its
          * own is a modifier, not a command, and must stay silent. */
@@ -6967,6 +7003,11 @@ void desktop_key(int ev)
              * rectangle instead of closing the document. */
             if (fk == WIN_NOTE) { notewin_key(27); painted_once = 0; break; }
             if (fk == WIN_WORDPAD) { wordpad_key(27); painted_once = 0; break; }
+            if (fk == WIN_MEDIA) {
+                mediawin_key(27);
+                if (!mediawin_active()) close_window(fid); else painted_once = 0;
+                break;
+            }
             if (fk == WIN_EXPLORER) { explorer_key(27); painted_once = 0; break; }
             if (toast_open) { toast_open = 0; painted_once = 0; break; }
             /* A console program that owns the keyboard receives Escape as
