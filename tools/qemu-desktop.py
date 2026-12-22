@@ -2906,6 +2906,16 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"https: status 2\d\d", timeout=120)
         mark, _ = wait_serial_after(mark, r"browser: tls ", timeout=60)
         mark, _ = wait_serial_after(mark, r"browser: title .+", timeout=60)
+    elif sc == "browserca":
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser https://example.com/\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        mark, _ = wait_serial_after(mark, r"https: status 2\d\d", timeout=120)
+        mark, _ = wait_serial_after(mark, r"browser: tls ", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title .+", timeout=60)
     elif sc == "win":
         # v0.1.69: the Windows key, from the keyboard only. The serial lines are
         # the proof (opened with the real row count, then closed); the two
@@ -8497,6 +8507,7 @@ MARKERS = {
     # the half/quarter geometry is asserted in the scenario against the rect the
     # kernel logged; this marker is what a snap turns on
     "snap":      ["wm: snapped"],
+    "browserca": ["https: status 2", "browser: tls", "browser: title"],
     "browserhttps": ["https: status 2", "browser: tls", "browser: title"],
     "browserhttp": ["http: status 200", "browser: title WindClone Media",
                    "http: status 404"],
