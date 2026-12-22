@@ -1314,46 +1314,46 @@ def scenario_actions(sc, mon, W, H):
         # delete it permanently: OUI confirms, 'non' cancels.
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer
         wait_serial(r"wm: explorer opened")
-        mon.click(400, 215)                            # row 0: commandes.txt
+        mon.click(400, 239)                            # row 0: commandes.txt
         wait_serial(r"wm: explorer select commandes.txt")
-        mon.click(291, 118)                            # Copier
+        mon.click(291, 138)                            # Copier
         wait_serial(r"wm: explorer copy docs/commandes.txt")
-        mon.click(467, 118)                            # Coller -> commandes - Copie.txt
+        mon.click(467, 138)                            # Coller -> commandes - Copie.txt
         wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes - Copie.txt")
-        mon.click(400, 215)                            # select the copy (row 0 after sort)
+        mon.click(400, 239)                            # select the copy (row 0 after sort)
         wait_serial(r"wm: explorer select commandes - Copie.txt")
-        mon.click(667, 118)                            # Supprimer (recycle)
+        mon.click(667, 138)                            # Supprimer (recycle)
         wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
 
         # Open the Corbeille via the sidebar (index 5).
-        mon.click(142, 364)
+        mon.click(142, 278)
         time.sleep(0.5)
-        mon.click(400, 215)                            # select recycled file
+        mon.click(400, 239)                            # select recycled file
         time.sleep(0.3)
-        mon.click(667, 118)                            # Supprimer (permanent)
+        mon.click(667, 138)                            # Supprimer (permanent)
         wait_serial(r"wm: explorer delete confirm")
         mon.type_text("OUI")
         mon.key("ret")
         wait_serial(r"wm: explorer delete confirmed")
 
         # Second case: recycle another file, then cancel with 'non'.
-        mon.click(142, 138 + 40 + 0*34 + 16)          # back to Documents sidebar
+        mon.click(142, 308)          # back to Documents sidebar
         time.sleep(0.5)
-        mon.click(400, 241)
+        mon.click(400, 239)
         wait_serial(r"wm: explorer select commandes.txt")
-        mon.click(291, 118)
+        mon.click(291, 138)
         wait_serial(r"wm: explorer copy docs/commandes.txt")
-        mon.click(467, 118)
+        mon.click(467, 138)
         wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes - Copie.txt")
-        mon.click(400, 241)
+        mon.click(400, 239)
         wait_serial(r"wm: explorer select commandes - Copie.txt")
-        mon.click(667, 118)
+        mon.click(667, 138)
         wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
-        mon.click(142, 364)                            # Corbeille
+        mon.click(142, 278)                            # Corbeille
         time.sleep(0.5)
-        mon.click(400, 215)
+        mon.click(400, 239)
         time.sleep(0.3)
-        mon.click(667, 118)
+        mon.click(667, 138)
         wait_serial(r"wm: explorer delete confirm")
         mon.type_text("non")
         mon.key("ret")
@@ -2633,7 +2633,7 @@ def scenario_actions(sc, mon, W, H):
 
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        mon.click(400, 160)
+        mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/source")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp/source")
@@ -2646,7 +2646,9 @@ def scenario_actions(sc, mon, W, H):
         for p in ("tmp/source/sous", "tmp/source/deux.txt", "tmp/source/un.txt"):
             wait_serial_after(mark, r"wm: explorer copy %s" % re.escape(p))
 
-        mon.click(400, 160)
+        mon.click(142, 338)                    # Téléchargements (tmp)
+        time.sleep(0.4)
+        mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp/cible")
@@ -2674,12 +2676,18 @@ def scenario_actions(sc, mon, W, H):
                 raise SystemExit("fileclip: %s date not preserved (%d != %d)" % (path, smt, dmt))
 
         # Verify the copied tree through the Explorer itself.
-        mon.click(400, 160)
+        mon.click(142, 338)
+        time.sleep(0.4)
+        mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible/sous")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp/cible/sous")
         wait_serial(r"wm: explorer rows 2")
-        mon.click(300, 163)                            # Retour
+        mon.click(142, 338)
+        time.sleep(0.4)
+        mon.click(560, 185)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible")
+        mon.key("ret")
         wait_serial(r"wm: explorer address tmp/cible")
         wait_serial(r"wm: explorer rows 3")
 
@@ -2707,7 +2715,9 @@ def scenario_actions(sc, mon, W, H):
             got, smt, dmt = (int(x) for x in m.groups())
             if got != size or smt != dmt:
                 raise SystemExit("fileclip: second paste metadata mismatch for %s" % path)
-        mon.click(400, 160)
+        mon.click(142, 338)
+        time.sleep(0.4)
+        mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible/sous - Copie")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp/cible/sous - Copie")
@@ -2718,6 +2728,8 @@ def scenario_actions(sc, mon, W, H):
         # file into a desktop folder, recycle a file on the Recycle Bin, drop
         # beside the bin (must not delete), then a refused file-on-file drop
         # that must leave the desktop untouched.
+        mon.click(493, 104)                   # close the "À propos" window over the icons
+        time.sleep(0.4)
         mon.drag(54, 298, 676, -178)          # Navigateur icon -> empty desktop (730,120)
         wait_serial(r"wm: desktop icon moved x=704 y=88")
 
@@ -2727,7 +2739,12 @@ def scenario_actions(sc, mon, W, H):
         for name in ("dragdrop", "jeter", "garde", "autre"):
             mon.type_text("copy /docs/commandes.txt /Bureau/%s.txt\n" % name)
             wait_serial(r"shell: copied /docs/commandes\.txt -> /Bureau/%s\.txt \(486 bytes\)" % name)
-        time.sleep(2.5)                       # desktop rescan picks the new files
+        # Force the desktop to rescan /Bureau now (context menu > Actualiser).
+        mon.right_click(700, 150)
+        wait_serial(r"wm: context menu desktop")
+        mark = len(read_log())
+        mon.click(740, 150 + 4 + 11)
+        wait_serial_after(mark, r"wm: desktop refreshed")
 
         mon.drag(134, 145, 0, -80)            # dragdrop.txt (slot 1) -> cible (slot 0)
         wait_serial(r"wm: explorer drop /Bureau/dragdrop\.txt -> /Bureau/cible/dragdrop\.txt")
@@ -2777,48 +2794,47 @@ def scenario_actions(sc, mon, W, H):
 
         # The address bar is a text field now. A Windows path goes in and the
         # store's spelling comes out in the log.
-        mon.click(400, 160)
+        mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Documents")
         mon.key("ret")
         wait_serial(r"wm: explorer address docs")
-        mon.click(400, 160)
+        mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp")
 
-        mon.click(177, 118)                   # Nouveau dossier
+        mon.click(177, 138)                   # Nouveau dossier
         wait_serial(r"wm: explorer dialog new folder")
         mon.type_text("cible")
         mon.key("ret")
         wait_serial(r"wm: explorer mkdir tmp/cible")
 
-        mon.click(400, 241)                   # row 1: gros
+        mon.click(400, 265)                   # row 1: gros
         wait_serial(r"wm: explorer select gros")
-        mon.click(291, 118)                   # Copier
+        mon.click(291, 138)                   # Copier
         wait_serial(r"wm: explorer copy tmp/gros")
-        mon.click(467, 118)                   # Coller
+        mon.click(467, 138)                   # Coller
         wait_serial(r"wm: explorer paste tmp/gros -> tmp/gros - Copie")
         wait_serial(r"wm: explorer copy result 14 files, 6804 bytes")
 
-        mon.click(400, 160)
+        mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/gros - Copie")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp/gros - Copie")
         wait_serial(r"wm: explorer rows 13")
 
         # Drag the first file out of the window, onto the desktop Recycle Bin.
-        mon.drag(400, 241, -346, 129)         # f01 (below the sous folder) to the bin
+        mon.drag(400, 265, -346, 118)         # f01 (below the sous folder) to the bin
         wait_serial(r"wm: explorer recycle tmp/gros - Copie/f01\.txt -> Corbeille/f01\.txt")
 
         # Back to the parent: drag the copied folder onto the empty folder.
-        mon.click(400, 160)
-        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
-        mon.key("ret")
+        mon.click(142, 338)                    # Téléchargements (tmp)
         wait_serial(r"wm: explorer address tmp")
-        mon.drag(400, 267, 0, -52)            # gros - Copie -> cible
+        time.sleep(0.4)
+        mon.drag(400, 291, 0, -52)            # gros - Copie -> cible
         wait_serial(r"wm: explorer drop tmp/gros - Copie -> tmp/cible/gros - Copie")
 
-        mon.click(400, 160)
+        mon.click(560, 185)
         mon.type_text("C:/nope")
         mon.key("ret")
         wait_serial(r"wm: explorer address refused nope")
@@ -2877,15 +2893,15 @@ def scenario_actions(sc, mon, W, H):
         mon.click(400, 291)                            # Shift+click row 2
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "shift"}}}])
         wait_serial(r"wm: explorer select donnees.csv")
-        mon.click(400, 160)                            # address bar: valid path
+        mon.click(560, 185)                            # address bar: valid path
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp")
-        mon.click(400, 160)                            # address bar: unknown path
+        mon.click(560, 185)                            # address bar: unknown path
         mon.type_text("C:/nope")
         mon.key("ret")
         wait_serial(r"wm: explorer address refused nope")
-        mon.click(125, 160)                            # back
+        mon.click(306, 185)                            # back
         wait_serial(r"wm: explorer address docs")
 
     elif sc == "navdetails":
@@ -9302,10 +9318,10 @@ MARKERS = {
                   "wm: explorer empty confirmed"],
     "fileclip": ["shell: md tmp/source", "shell: md tmp/source/sous",
                   "shell: md tmp/cible",
-                  "copy: wrote 486 bytes to /tmp/source/un.txt",
-                  "copy: wrote 403 bytes to /tmp/source/deux.txt",
-                  "copy: wrote 132 bytes to /tmp/source/sous/trois.csv",
-                  "copy: wrote 341 bytes to /tmp/source/sous/quatre.md",
+                  "shell: copied /docs/commandes.txt -> /tmp/source/un.txt (486 bytes)",
+                  "shell: copied /docs/lisez-moi.txt -> /tmp/source/deux.txt (403 bytes)",
+                  "shell: copied /docs/donnees.csv -> /tmp/source/sous/trois.csv (132 bytes)",
+                  "shell: copied /docs/notes.md -> /tmp/source/sous/quatre.md (341 bytes)",
                   "wm: explorer address tmp/source", "wm: explorer rows 3",
                   "wm: explorer select all", "wm: explorer copy tmp/source/sous",
                   "wm: explorer copy tmp/source/deux.txt",

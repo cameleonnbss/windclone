@@ -1742,6 +1742,11 @@ static void desktop_scan_bureau(void)
         for (int q = q0 + 7; de.name[q] && pi < 63; q++) desktop_files[desktop_file_count].name[pi++] = de.name[q];
         desktop_files[desktop_file_count].name[pi] = '\0';
         if (desktop_files[desktop_file_count].name[0] == '\0') continue;
+        /* A file inside a desktop folder is not a desktop icon itself. */
+        int nested = 0;
+        for (int q = 0; desktop_files[desktop_file_count].name[q]; q++)
+            if (desktop_files[desktop_file_count].name[q] == '/') { nested = 1; break; }
+        if (nested) continue;
         desktop_files[desktop_file_count].is_dir = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
         desktop_files[desktop_file_count].has_pos = 0;
         desktop_file_count++;

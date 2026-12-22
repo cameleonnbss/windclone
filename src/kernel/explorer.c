@@ -3817,8 +3817,8 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         ex_address_commit();
     }
 
-    /* Command bar. */
-    if (my >= y + 7 && my < y + 37) {
+    /* Command bar: the buttons are drawn at y+27..y+57. */
+    if (my >= y + 27 && my < y + 57) {
         int bx = x + 12;
         if (mx >= bx && mx < bx + 128) { ex_new_folder(); return 1; }
         bx += 136;
