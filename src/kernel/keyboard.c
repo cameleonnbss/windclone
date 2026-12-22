@@ -643,6 +643,14 @@ static void keyboard_decode(uint8_t sc)
         win_down = 0;
         return;
     }
+    /* Win+Z opens the snap layout picker for the active window. */
+    if (win_down && !ctrl_down && !desktop_run_is_open() &&
+        ((kb_azerty && base == 0x11) || (!kb_azerty && base == 0x2C))) {
+        sys_push(WC_SYS_SNAP_LAYOUT);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
     /* Win+Tab opens Task View. */
     if (base == 0x0F && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_TASKVIEW);

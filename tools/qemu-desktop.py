@@ -1003,10 +1003,10 @@ def task_button_x(slot, count):
     """Centre x of the `slot`-th taskbar button; buttons follow wins[] order
     for every window that is open, so the terminal is not the first one. The
     group is centred and the Start button is its first member."""
-    # Start and Task View come before the window buttons in the centred group.
-    group = TB_BTN * (count + 2) + TB_GAP * (count + 1)
+    # Start, Search and Task View come before the window buttons.
+    group = TB_BTN * (count + 3) + TB_GAP * (count + 2)
     x = max(8, (screen_w() - group) // 2)
-    return x + (TB_BTN + TB_GAP) * (slot + 2) + TB_BTN // 2
+    return x + (TB_BTN + TB_GAP) * (slot + 3) + TB_BTN // 2
 
 
 def wait_login_or_desktop(mark, timeout=15.0):
@@ -1636,20 +1636,20 @@ def scenario_actions(sc, mon, W, H):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
         mon.shot("/tmp/wc-ui-explorer.png")
-        mon.click(177, 118)
+        mon.click(177, 138)
         wait_serial(r"wm: explorer dialog new folder")
         mon.type_text("travail")
         mon.key("ret")
         wait_serial(r"wm: explorer mkdir docs/travail")
-        mon.click(400, 241)
+        mon.click(400, 265)
         wait_serial(r"wm: explorer select commandes.txt")
-        mon.click(291, 118)
+        mon.click(291, 138)
         wait_serial(r"wm: explorer copy docs/commandes.txt")
-        mon.double_click(400, 215)
+        mon.double_click(400, 247)
         wait_serial(r"wm: explorer enter docs/travail")
-        mon.click(467, 118)
+        mon.click(467, 138)
         wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt")
-        mon.click(400, 215)
+        mon.click(400, 247)
         mon.shot("/tmp/wc-ui-fileops.png")
 
         mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
@@ -2787,6 +2787,110 @@ def scenario_actions(sc, mon, W, H):
         mon.click(500, 400)                        # closes the modal
         wait_serial_after(mark, r"wm: explorer properties closed")
 
+    elif sc == "jumplist":
+        # Right click a taskbar button: real jumplist with app title,
+        # pin/unpin and close. Pin Explorer, then reopen and close it.
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer
+        wait_serial(r"wm: explorer opened")
+        count = 3                                              # status, terminal, explorer
+        tb_x = task_button_x(2, count)
+        tb_y = H - TASKBAR_H + 22
+        mark = len(read_log())
+        mon.right_click(tb_x, tb_y)
+        wait_serial_after(mark, r"wm: jumplist opened")
+        wait_serial_after(mark, r"wm: jumplist app Explorateur")
+        mon.click(tb_x + 90, tb_y - 40)
+        wait_serial_after(mark, r"wm: taskbar pinned")
+        wait_serial_after(mark, r"wm: jumplist action pin")
+        mark = len(read_log())
+        mon.right_click(tb_x, tb_y)
+        wait_serial_after(mark, r"wm: jumplist opened")
+        mon.click(tb_x + 90, tb_y - 16)
+        wait_serial_after(mark, r"wm: jumplist action close")
+        wait_serial_after(mark, r"wm: window closed")
+
+    elif sc == "taskview":
+        # Win+Tab opens Task View; click the terminal thumbnail to activate it.
+        mark = len(read_log())
+        mon.key("meta_l-tab")
+        wait_serial_after(mark, r"wm: shortcut Win\+Tab")
+        wait_serial_after(mark, r"wm: task view opened")
+        time.sleep(0.3)
+        # Two windows (status id 0, terminal id 2): 2 columns, thumbs start at
+        # x=30 y=150, each 472x240. Click the second one (terminal).
+        mon.click(758, 270)
+        wait_serial_after(mark, r"wm: task view selected window")
+        wait_serial_after(mark, r"wm: task view selected id 2")
+        wait_serial_after(mark, r"wm: task view closed")
+
+    elif sc == "deskswitch":
+        # Win+Tab -> "Nouveau" creates desktop 2 (empty), then Win+Tab ->
+        # Bureau 1 switches back to desktop 1.
+        mark = len(read_log())
+        mon.key("meta_l-tab")
+        wait_serial_after(mark, r"wm: task view opened")
+        time.sleep(0.3)
+        # desktop switcher: two cards of 120x70 at x=386 and x=518, y=60.
+        mon.click(578, 95)                      # + Nouveau
+        wait_serial_after(mark, r"wm: virtual desktop created")
+        wait_serial_after(mark, r"wm: virtual desktop current 2")
+        wait_serial_after(mark, r"wm: start x 444")   # empty desktop: 3 buttons only
+        mark2 = len(read_log())
+        mon.key("meta_l-tab")
+        wait_serial_after(mark2, r"wm: task view opened")
+        time.sleep(0.3)
+        # three cards at x=320,452,584: click Bureau 1
+        mon.click(380, 95)
+        wait_serial_after(mark2, r"wm: virtual desktop switched")
+        wait_serial_after(mark2, r"wm: virtual desktop current 1")
+        wait_serial_after(mark2, r"wm: start x 398")
+
+    elif sc == "snapz":
+        # Win+Z picks snap layouts for the focused window: left half, right
+        # half, quarter and full.
+        work = H - TASKBAR_H
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)  # raise terminal
+        time.sleep(0.2)
+        def winz_pick(ox, oy, idx):
+            mark = len(read_log())
+            mon.key("meta_l-z")
+            wait_serial_after(mark, r"wm: shortcut Win\+Z")
+            wait_serial_after(mark, r"wm: snap layout open")
+            time.sleep(0.2)
+            sx = ox + 12
+            sy = oy + 30
+            cx = sx + (idx % 2) * 96 + 44
+            cy = sy + (idx // 2) * 68 + 30
+            mon.click(cx, cy)
+            return mark
+
+        # Terminal rect: x=376 y=280 w=600 -> popup x=756 y=316
+        m = winz_pick(756, 316, 0)
+        wait_serial_after(m, r"wm: snap applied left %dx%d at 0,0" % (W // 2, work))
+        # Left half: x=0 y=0 w=512 -> popup x=292 y=36
+        m = winz_pick(292, 36, 1)
+        wait_serial_after(m, r"wm: snap applied right %dx%d at %d,0" % (W // 2, work, W // 2))
+        # Right half: x=512 y=0 w=512 -> popup x=804 y=36
+        m = winz_pick(804, 36, 2)
+        wait_serial_after(m, r"wm: snap applied quarter %dx%d at 0,0" % (W // 2, work // 2))
+        # Quarter: x=0 y=0 w=512 h=360 -> popup x=292 y=36
+        m = winz_pick(292, 36, 3)
+        wait_serial_after(m, r"wm: snap applied full %dx%d at 0,0" % (W, work))
+
+    elif sc == "barcheck":
+        # Visual check captures: taskbar with volume flyout, then calendar.
+        mon.click(W - 170, H - TASKBAR_H + 24)
+        wait_serial(r"wm: tray volume")
+        wait_serial(r"wm: quick settings opened")
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-bar-volume.png")
+        mon.click(420, 420)
+        wait_serial(r"wm: quick settings closed")
+        mon.click(W - 40, H - TASKBAR_H + 22)
+        wait_serial(r"wm: calendar opened")
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-bar-calendar.png")
+
     elif sc == "starttask":
         # Letter groups are emitted when the start menu opens (wm: menu group).
         mon.click(*start_button())
@@ -2800,13 +2904,15 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: settings opened")
         # Pin a taskbar button (Explorer), then use its jumplist. Done before
         # Calc so the desktop is not in typing mode.
-        mon.right_click(task_button_x(2, 4), H - TASKBAR_H + 22)
+        tb_x = task_button_x(2, 4)
+        tb_y = H - TASKBAR_H + 22
+        mon.right_click(tb_x, tb_y)
         wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(2, 4) + 90, H - TASKBAR_H + 22 - 5 * 22 + 4)
+        mon.click(tb_x + 90, tb_y - 40)
         wait_serial(r"wm: taskbar pinned")
-        mon.right_click(task_button_x(2, 4), H - TASKBAR_H + 22)
+        mon.right_click(tb_x, tb_y)
         wait_serial(r"wm: jumplist opened")
-        mon.click(task_button_x(2, 4) + 90, H - TASKBAR_H + 22 - 5 * 22 + 22 + 4)
+        mon.click(tb_x + 90, tb_y - 16)
         wait_serial(r"wm: jumplist action")
         # Third notification from Calc.
         mon.qmp.chord("meta_l-r")
@@ -2846,51 +2952,51 @@ def scenario_actions(sc, mon, W, H):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer desktop icon
         wait_serial(r"wm: explorer opened")
 
-        mon.click(177, 118)                            # Nouveau dossier
+        mon.click(177, 138)                            # Nouveau dossier
         wait_serial(r"wm: explorer dialog new folder")
         mon.type_text("travail")
         mon.key("ret")
         wait_serial(r"wm: explorer mkdir docs/travail")
 
-        mon.click(400, 241)                            # row 1: commandes.txt
+        mon.click(400, 265)                            # row 1: commandes.txt
         wait_serial(r"wm: explorer select commandes.txt")
-        mon.click(291, 118)                            # Copier
+        mon.click(291, 138)                            # Copier
         wait_serial(r"wm: explorer copy docs/commandes.txt")
 
-        mon.double_click(400, 215)                     # enter docs/travail
+        mon.double_click(400, 247)                     # enter docs/travail
         wait_serial(r"wm: explorer enter docs/travail")
-        mon.click(467, 118)                            # Coller
+        mon.click(467, 138)                            # Coller
         wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt")
 
-        mon.click(400, 215)                            # select the pasted file
+        mon.click(400, 247)                            # select the pasted file
         wait_serial(r"wm: explorer select commandes.txt")
-        mon.click(379, 118)                            # Couper
+        mon.click(379, 138)                            # Couper
         wait_serial(r"wm: explorer cut docs/travail/commandes.txt")
-        mon.click(300, 163)                            # Retour (back)
+        mon.click(300, 186)                            # Retour (back)
         wait_serial(r"wm: explorer address docs")
-        mon.click(467, 118)                            # Coller beside the original -> overwrite prompt
+        mon.click(467, 138)                            # Coller beside the original -> overwrite prompt
         wait_serial(r"wm: fileclip conflict docs/travail/commandes.txt -> docs/commandes.txt")
         mon.click(508, 446)                            # Conserver les deux
         wait_serial(r"wm: fileclip conflict keepboth docs/travail/commandes.txt -> docs/commandes - Copie.txt")
         wait_serial(r"wm: explorer paste docs/travail/commandes.txt -> docs/commandes - Copie.txt")
 
-        mon.click(400, 241)                            # second row: the pasted copy
+        mon.click(400, 265)                            # second row: the pasted copy
         wait_serial(r"wm: explorer select commandes - Copie.txt")
-        mon.click(667, 118)                            # Supprimer
+        mon.click(667, 138)                            # Supprimer
         wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
 
-        mon.click(400, 215)                            # the folder is row 0
+        mon.click(400, 247)                            # the folder is row 0
         mon.key("f2")                                  # Renommer via raccourci F2
         wait_serial(r"wm: explorer dialog rename")
         mon.type_text("archive")
         mon.key("ret")
         wait_serial(r"wm: explorer rename docs/travail -> docs/archive")
-        mon.click(400, 215)
-        mon.click(667, 118)                            # delete the empty folder
+        mon.click(400, 247)
+        mon.click(667, 138)                            # delete the empty folder
         wait_serial(r"wm: explorer recycle docs/archive")
 
         # Corbeille : restaurer un element puis vider.
-        mon.click(500, 160)                            # address bar
+        mon.click(500, 185)                            # address bar
         wait_serial(r"wm: explorer address edit")
         mon.type_text("Corbeille")
         mon.key("ret")
@@ -9531,6 +9637,21 @@ MARKERS = {
                  "wm: explorer properties closed"],
     "quicksettings": ["wm: quick settings opened", "wm: quickset wifi off",
                   "wm: brightness 50", "wm: quick settings closed"],
+    "jumplist": ["wm: jumplist opened", "wm: jumplist app Explorateur",
+                 "wm: taskbar pinned", "wm: jumplist action pin",
+                 "wm: jumplist action close", "wm: window closed"],
+    "taskview": ["wm: shortcut Win+Tab", "wm: task view opened",
+                 "wm: task view selected window", "wm: task view selected id 2",
+                 "wm: task view closed"],
+    "deskswitch": ["wm: virtual desktop created", "wm: virtual desktop current 2",
+                   "wm: virtual desktop switched", "wm: virtual desktop current 1"],
+    "snapz": ["wm: shortcut Win+Z", "wm: snap layout open",
+              "wm: snap applied left 512x720 at 0,0",
+              "wm: snap applied right 512x720 at 512,0",
+              "wm: snap applied quarter 512x360 at 0,0",
+              "wm: snap applied full 1024x720 at 0,0"],
+    "barcheck": ["wm: tray volume", "wm: quick settings opened",
+                 "wm: calendar opened"],
     "starttask": ["wm: menu group", "wm: jumplist opened",
                  "wm: taskbar pinned", "wm: jumplist action",
                  "wm: notification pushed Explorateur",
