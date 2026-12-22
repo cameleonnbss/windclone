@@ -273,6 +273,17 @@ static int64_t sys_net_addr(uint64_t buf, uint64_t len)
  * that only asks for an address must keep working when a second string appears,
  * and a caller that asks for the security line must be able to see the refusal
  * (-WC_ENOENT) rather than an empty address bar. */
+static int64_t sys_net_status(uint64_t uout)
+{
+    struct wc_net_status st;
+    if (!user_ptr_ok(uout, sizeof st, 1))
+        return WC_EFAULT;
+    net_status_info(&st);
+    if (!copy_to_user_buf(uout, &st, sizeof st))
+        return WC_EFAULT;
+    return 0;
+}
+
 static int64_t sys_net_tls(uint64_t buf, uint64_t len)
 {
     const char *s = net_tls_info();
@@ -604,6 +615,14 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_NET_TLS:
         f->rax = (uint64_t)sys_net_tls(f->rdi, f->rsi);
+        break;
+
+    case SYS_NET_STATUS:
+        f->rax = (uint64_t)sys_net_status(f->rdi);
+        break;
+
+    case SYS_WM_WHEEL:
+        f->rax = (uint64_t)(long)desktop_wheel_take((int)proc_current_pid());
         break;
 
     case SYS_FETCH:

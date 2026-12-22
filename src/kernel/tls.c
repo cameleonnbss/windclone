@@ -55,6 +55,7 @@
 #include <stddef.h>
 
 #include "tls.h"
+#include "wcabi.h"
 #include "root_store.h"
 #include "tcp.h"
 #include "http.h"
@@ -80,6 +81,8 @@ enum { TLS_IDLE, TLS_HELLO, TLS_WAIT_FLIGHT, TLS_WAIT_FIN,
 
 static int      tstate;
 static int      tls_cipher;
+static int      last_fail_stage;
+static char     last_error[96];
 static int      hello_sent, get_sent, peer_closed;
 
 static uint8_t  client_random[32];
@@ -700,13 +703,28 @@ static int send_client_flight(void)
     return 0;
 }
 
-static int fail(const char *why)
+static int fail_at(int stage, const char *why)
 {
+    int i = 0;
+    last_fail_stage = stage;
+    while (why[i] && i + 1 < (int)sizeof last_error) {
+        last_error[i] = why[i];
+        i++;
+    }
+    last_error[i] = '\0';
     serial_write("tls: ");
     serial_write(why);
     serial_write("\n");
+    klog("tls: error stage=%s detail=%s",
+         stage == WC_NET_STAGE_CERT ? "cert" :
+         stage == WC_NET_STAGE_TCP ? "tcp" : "tls", why);
     tstate = TLS_FAIL;
     return -1;
+}
+
+static int fail(const char *why)
+{
+    return fail_at(WC_NET_STAGE_TLS, why);
 }
 
 /* One complete handshake message from the server. The transcript is appended
@@ -785,13 +803,16 @@ static int handle_handshake(int type, const uint8_t *body, int len,
         int chain_ok = root_store_has_issuer(cert_issuer) ||
                        (cert_issuer[0] != '\0' && strcmp(cert_issuer, cert_cn) != 0);
         if (!chain_ok || !cert_host_ok) {
-            if (!chain_ok)
+            if (!chain_ok) {
                 klog("tls: chain reject reason=issuer not trusted (%s)",
                      cert_issuer[0] ? cert_issuer : "?");
-            else
-                klog("tls: chain reject reason=hostname mismatch (%s)",
-                     cert_cn[0] ? cert_cn : "?");
-            return fail("certificate rejected");
+                return fail_at(WC_NET_STAGE_CERT,
+                               "certificate rejected: issuer not trusted");
+            }
+            klog("tls: chain reject reason=hostname mismatch (%s)",
+                 cert_cn[0] ? cert_cn : "?");
+            return fail_at(WC_NET_STAGE_CERT,
+                           "certificate rejected: hostname mismatch");
         }
         klog("tls: chain ok issuer=%s", cert_issuer);
         return 0;
@@ -1056,6 +1077,9 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
         post_len = plen;
     }
     tstate = TLS_HELLO;
+    last_fail_stage = 0;
+    last_error[0] = '\0';
+    http_reset_result();
     hello_sent = get_sent = peer_closed = 0;
     enc_read = enc_write = 0;
     client_seq = server_seq = 0;
@@ -1140,6 +1164,9 @@ const char *tls_summary(void)
     return have_summary ? summary : (const char *)0;
 }
 
+const char *tls_last_error(void) { return last_error; }
+int tls_last_stage(void) { return last_fail_stage; }
+
 int tls_active(void)
 {
     return tstate == TLS_APP || tstate == TLS_DONE;
@@ -1165,7 +1192,15 @@ int tls_visit(void)
     if (tstate == TLS_DONE || tstate == TLS_FAIL || tstate == TLS_IDLE)
         return 1;
     if (tcp_failed()) {
-        fail("the connection failed before the handshake finished");
+        if (tstate == TLS_APP)
+            fail_at(WC_NET_STAGE_HTTP,
+                    "connection closed before the HTTP response arrived");
+        else if (!tcp_connected())
+            fail_at(WC_NET_STAGE_TCP,
+                    "TCP connection failed before TLS handshake");
+        else
+            fail_at(WC_NET_STAGE_TLS,
+                    "connection failed during TLS handshake");
         return 1;
     }
 
@@ -1250,6 +1285,7 @@ int tls_visit(void)
                     }
                 }
                 tls_log_stored((int)tls_stream_written, dest);
+                http_record_result(status, tls_stream_written);
             } else {
                 http_store(app, app_len, body, dest, 1);
             }
@@ -1284,6 +1320,7 @@ int tls_visit(void)
                         tls_stream_written += nb;
                     }
                     tls_log_stored((int)tls_stream_written, dest);
+                    http_record_result(http_status(app, app_len), tls_stream_written);
                 } else {
                     http_store(app, app_len, body, dest, 1);
                 }

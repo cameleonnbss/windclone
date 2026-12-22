@@ -512,6 +512,18 @@ static void program_content_rect(const struct window *w, int *x, int *y,
 static int prog_click_pid = -1;
 static int prog_click_x, prog_click_y;
 static int prog_click_pending = 0;
+static int prog_wheel_pid = -1;
+static int prog_wheel_pending = 0;
+
+int desktop_wheel_take(int pid)
+{
+    if (prog_wheel_pending == 0 || prog_wheel_pid != pid)
+        return 0;
+    int d = prog_wheel_pending;
+    prog_wheel_pending = 0;
+    prog_wheel_pid = -1;
+    return d;
+}
 
 static void record_program_click(const struct window *w, int mx, int my)
 {
@@ -9079,12 +9091,30 @@ void desktop_frame(void)
     int wheel = mouse_take_wheel();
     prev_left = left;
     if (wheel != 0) {
+        int consumed = 0;
         struct window *we = &wins[WIN_EXPLORER];
         if (we->open && !we->min && mx >= we->x && mx < we->x + we->w &&
             my >= we->y && my < we->y + we->h) {
             explorer_wheel(we->x + 1, we->y + TITLE_H, we->w - 2,
                            we->h - TITLE_H - 1, mx, my, wheel);
             painted_once = 0;
+            consumed = 1;
+        }
+        if (!consumed) {
+            for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+                struct window *w = &wins[order[i]];
+                if (!w->open || w->min || w->kind != WIN_PROGRAM || w->pid <= 0)
+                    continue;
+                if (mx < w->x || mx >= w->x + w->w ||
+                    my < w->y || my >= w->y + w->h)
+                    continue;
+                if (prog_wheel_pid != w->pid) {
+                    prog_wheel_pid = w->pid;
+                    prog_wheel_pending = 0;
+                }
+                prog_wheel_pending += wheel;
+                break;
+            }
         }
     }
     if (rubber_armed) {

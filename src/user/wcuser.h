@@ -194,6 +194,18 @@ static inline long wc_wm_pointer(struct wc_pointer_info *out)
     return wc_call1(SYS_WM_POINTER, (long)out);
 }
 
+/* Wheel delta accumulated for this program's window (positive = up). */
+static inline long wc_wm_wheel(void)
+{
+    return wc_call1(SYS_WM_WHEEL, 0);
+}
+
+/* Structured result of the last kernel fetch. */
+static inline long wc_net_status(struct wc_net_status *out)
+{
+    return wc_call1(SYS_NET_STATUS, (long)out);
+}
+
 static inline long wc_audio_tone(unsigned hz, unsigned ms)
 {
     return wc_call2(SYS_AUDIO_TONE, (long)hz, (long)ms);

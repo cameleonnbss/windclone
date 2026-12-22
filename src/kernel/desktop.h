@@ -49,6 +49,10 @@ struct wc_pointer_info;
  * success, -WC_ENOENT when no live window is bound to that pid. */
 int desktop_pointer_info(int pid, struct wc_pointer_info *out);
 
+/* Consume the wheel delta accumulated for the program window owned by pid.
+ * Positive is up. Returns 0 when no wheel event is pending for that pid. */
+int desktop_wheel_take(int pid);
+
 /* Toggle maximise/restore for a built-in kernel window kind (media player).
  * Returns 1 (maximised), 0 (restored) or -1 when the window is not open. */
 int desktop_toggle_kind_fullscreen(int kind);

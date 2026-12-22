@@ -96,6 +96,10 @@ const char *net_last_addr(void);
  * an encrypted connection to point at. */
 const char *net_tls_info(void);
 
+/* Fill the structured result of the last fetch (SYS_NET_STATUS). */
+struct wc_net_status;
+void net_status_info(struct wc_net_status *out);
+
 /* --- DHCP lease ---------------------------------------------------------
  * The DISCOVER/OFFER exchange is only a negotiation. These answer with the
  * lease actually bound by a server ACK: address, netmask, gateway, DNS server,

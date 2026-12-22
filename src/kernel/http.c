@@ -24,6 +24,7 @@
 #include <stddef.h>
 
 #include "http.h"
+#include "wcabi.h"
 #include "tcp.h"
 #include "tmpfs.h"
 #include "log.h"
@@ -54,6 +55,46 @@ static int      stream_chunked = 0;     /* 1 if response is chunked (no stream) 
 static char     url[URL_MAX];
 static char     dest[NAME_MAX];
 static char     host[64];
+
+/* Result of the last exchange, consumed by net.c for SYS_NET_STATUS. */
+static int      last_code;
+static int      last_bytes;
+static int      last_stage;
+static char     last_error[96];
+
+static void set_fail(int stage, const char *msg)
+{
+    last_stage = stage;
+    last_code = 0;
+    last_bytes = 0;
+    int i = 0;
+    while (msg[i] && i + 1 < (int)sizeof last_error) {
+        last_error[i] = msg[i];
+        i++;
+    }
+    last_error[i] = '\0';
+}
+
+void http_reset_result(void)
+{
+    last_code = 0;
+    last_bytes = 0;
+    last_stage = 0;
+    last_error[0] = '\0';
+}
+
+void http_record_result(int code, int bytes)
+{
+    last_code = code;
+    last_bytes = bytes;
+    last_stage = 0;
+    last_error[0] = '\0';
+}
+
+int http_last_code(void) { return last_code; }
+int http_last_bytes(void) { return last_bytes; }
+int http_last_stage(void) { return last_stage; }
+const char *http_last_error(void) { return last_error; }
 
 static void copy_str(char *dst, int cap, const char *src, const char *dflt)
 {
@@ -268,6 +309,7 @@ void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     resp_len = 0;
     settled = 0;
     req_sent = 0;
+    http_reset_result();
     hstate = H_REQ;
     stream_idx = -1;
     stream_body_start = -1;
@@ -461,11 +503,18 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         idx = tmpfs_create(name);
     if (idx < 0) {
         serial_write("http: store refused the page - no slot for it\n");
+        last_code = status;
+        set_fail(WC_NET_STAGE_HTTP, "stockage impossible: magasin plein");
+        last_code = status;
         return;
     }
     tmpfs_truncate(idx);
     const uint8_t *write_ptr = (dechunked_len > 0) ? dechunked : (r + body);
     int64_t wrote = tmpfs_write(idx, 0, write_ptr, (uint64_t)blen);
+    last_code = status;
+    last_bytes = (int)(wrote > 0 ? wrote : 0);
+    last_stage = 0;
+    last_error[0] = '\0';
 
     http_log_stored((int)wrote, name, secure);
 }
@@ -508,6 +557,12 @@ int http_visit(void)
         return 1;
     if (tcp_failed()) {
         hstate = H_FAILED;
+        if (!last_stage) {
+            if (tcp_connected())
+                set_fail(WC_NET_STAGE_HTTP, "connexion fermee avant la reponse HTTP");
+            else
+                set_fail(WC_NET_STAGE_TCP, "connexion TCP impossible (pas de reponse ou refus)");
+        }
         return 1;
     }
 
@@ -529,6 +584,7 @@ int http_visit(void)
         int sent = tcp_send(req, rlen);
         if (sent != rlen) {
             serial_write("http: the request did not fit the send queue\n");
+            set_fail(WC_NET_STAGE_HTTP, "file d'envoi HTTP pleine");
             hstate = H_FAILED;
             return 1;
         }
@@ -586,6 +642,9 @@ int http_visit(void)
             || (clen < 0 && settled >= (int)SETTLE_LIMIT))) {
         klog("http: status %d, %d bytes read - first web fetch over tcp: %s",
              status, resp_len, url);
+        last_code = status;
+        last_stage = 0;
+        last_error[0] = '\0';
         /* If streamed (non-chunked), body already in VFS; handle cookies/redirect */
         if (stream_idx >= 0 && !stream_chunked) {
             http_cookie_observe(resp, resp_len);
@@ -642,10 +701,12 @@ int http_visit(void)
                 }
             } else {
                 http_log_stored((int)stream_written, dest, 0);
+                last_bytes = stream_written;
             }
         } else {
             http_store(resp, resp_len, body, dest, 0);
         }
+        last_code = status;
         tcp_close();
         hstate = H_DONE;
         /* reset streaming state */

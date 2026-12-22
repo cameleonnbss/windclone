@@ -524,6 +524,39 @@ jobs:
           path: /tmp/shot-browser.log
           if-no-files-found: ignore
 
+      - name: Browser readable text, status, wheel and error stage (browserlive)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/qemu-desktop.py windclone.iso browserlive > /tmp/shot-browserlive.log 2>&1
+          echo "=== browserlive log ==="; cat /tmp/shot-browserlive.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browserlive-log
+          path: /tmp/shot-browserlive.log
+          if-no-files-found: ignore
+
+      - name: Real sites GitHub and YouTube when network is available (browsersites)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          if ! curl -s --max-time 10 https://github.com/ > /dev/null 2>&1; then
+            echo "::warning::Runner has no outbound network access. Skipping real sites check."
+            exit 0
+          fi
+          python3 tools/qemu-desktop.py windclone.iso browsersites > /tmp/shot-browsersites.log 2>&1 || true
+          echo "=== browsersites log ==="; cat /tmp/shot-browsersites.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browsersites-log
+          path: /tmp/shot-browsersites.log
+          if-no-files-found: ignore
+
       - name: Vidplay HD/big/H264/audio capture
         if: always()
         timeout-minutes: 10

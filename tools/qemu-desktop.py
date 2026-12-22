@@ -436,6 +436,22 @@ RICH_BODY = (
     '<form action="/echo" method="post"><input type="text" name="q" placeholder="Recherche">'
     '<input type="submit" value="OK"></form>'
     '</body></html>')
+# Local rich page for the readable-text scenario: entities, script, style,
+# HTML comment, paragraphs and a very long unbroken word to force hard wrap.
+LIVE_BODY = (
+    '<html><head><title>WindClone Lecture</title>'
+    '<style>body{color:#f8fafc}.secretStyleMarker{display:none}</style>'
+    '<script>var secretScriptMarker = "ne-doit-pas-apparaitre"; '
+    'if (1 < 2) { document.write("<p>script</p>"); }</script>'
+    '</head><body>'
+    '<!-- secretCommentMarker ne doit pas apparaitre -->'
+    '<h1>WindClone Lecture</h1>'
+    '<p>Caf&eacute; et cr&egrave;me &amp; l&#39;&eacute;quipe &quot;WindClone&quot; &#8212; l&rsquo;essai.</p>'
+    '<p>Paragraphe lisible: entit&eacute;s d&eacute;cod&eacute;es, balises retir&eacute;es.</p>'
+    '<p>MOTTRESLONG' + 'X' * 120 + ' fin du mot.</p>'
+    + ''.join('<p>Paragraphe %d: le navigateur doit pouvoir defiler ce texte a la molette.</p>' % i
+              for i in range(1, 31)) +
+    '</body></html>')
 FILES_BODY = (
     '<html><head><title>Fichiers</title></head><body>'
     '<h1>Fichiers</h1>'
@@ -1978,6 +1994,111 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.8)
         mon.shot("/tmp/wc-browser-img720.png")
         print("BROWSERFEATURES OK: CSS, POST, cookies, JPEG 720p->640x360")
+
+    elif sc == "browserlive":
+        # Local rich page: entities decoded, script/style/comment stripped,
+        # paragraphs/long word wrapped, status line logged, wheel scroll,
+        # and an HTTP 404 error page that names the HTTP stage.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/live.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        bpid = int(m.group(1))
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Lecture", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: url=http://10\.0\.2\.2:8080/live\.html code=200 bytes=\d+ title=WindClone Lecture", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: status url=http://10\.0\.2\.2:8080/live\.html code=200 bytes=\d+ duration=\d+ms cert=", timeout=30)
+        mark, lm = wait_serial_after(mark, r"browser: layout lines=(\d+) cols=(\d+)", timeout=30)
+        if int(lm.group(1)) <= 17:
+            raise SystemExit("live page did not overflow the body: %s" % lm.group(0))
+        if int(lm.group(2)) > 60:
+            raise SystemExit("live page line wider than 60 cols: %s" % lm.group(0))
+        text_now = read_log()
+        if "browser: text " not in text_now:
+            raise SystemExit("live page logged no cleaned text")
+        if 'Cafe et creme & l\'equipe "WindClone" - l\'essai.' not in text_now:
+            raise SystemExit("entities were not decoded as expected")
+        for hidden in ("secretScriptMarker", "secretStyleMarker", "secretCommentMarker"):
+            if hidden in text_now:
+                raise SystemExit("hidden markup leaked into the log: %s" % hidden)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-browser-live.png")
+        # Wheel down over the browser body must change the scroll offset.
+        mon.move_to(470, 250)
+        time.sleep(0.3)
+        wmark = len(read_log())
+        for _ in range(3):
+            mon.qmp.button("wheel-down", True)
+            time.sleep(0.08)
+            mon.qmp.button("wheel-down", False)
+            time.sleep(0.25)
+        mon.qmp.button("wheel-up", True)
+        time.sleep(0.08)
+        mon.qmp.button("wheel-up", False)
+        time.sleep(0.4)
+        wtext = read_log()[wmark:]
+        if not re.search(r"browser: wheel delta=\d+ down scroll=[1-9]\d*", wtext):
+            raise SystemExit("wheel did not scroll the live page: %r" % wtext[-400:])
+        if not re.search(r"browser: wheel delta=\d+ up scroll=\d+", wtext):
+            raise SystemExit("wheel up was not logged: %r" % wtext[-400:])
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-browser-live-wheel.png")
+        # Missing page: the error page names the HTTP stage and code 404.
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/nope.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: title Echec HTTP", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: fetch failed url=http://10\.0\.2\.2:8080/nope\.html stage=HTTP code=404", timeout=30)
+        print("BROWSERLIVE OK: cleaned entities, wrapping, status, wheel and HTTP error page")
+
+    elif sc == "browsersites":
+        # Real public sites: reports the verifiable browser: url=... log line,
+        # or the exact failed stage if DNS/TCP/TLS/HTTP does not get through.
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
+        time.sleep(2.0)
+        results = []
+        for url in ("https://github.com", "https://youtube.com"):
+            mon.key("ctrl-l")
+            time.sleep(0.4)
+            mark = len(read_log())
+            mon.type_text(url)
+            mon.key("ret")
+            mark, _ = wait_serial_after(mark, r"browser: navigate " + re.escape(url), timeout=30)
+            deadline = time.time() + 150
+            got = None
+            while time.time() < deadline:
+                chunk = read_log()[mark:]
+                m = re.search(r"browser: (?:url=|fetch failed url=)" + re.escape(url) + r"[^\r\n]*", chunk)
+                if m:
+                    got = m.group(0)
+                    break
+                if "browser: title " in chunk and "browser: fetch failed" in chunk:
+                    break
+                time.sleep(0.5)
+            if got is None:
+                lines = [l for l in read_log()[mark:].splitlines()
+                         if l.startswith(("browser:", "net:", "http:", "https:", "tls:", "dns:", "tcp:"))]
+                got = "NO RESULT\n" + "\n".join(lines[-12:])
+            print("REAL SITE %s => %s" % (url, got))
+            results.append(got)
+            time.sleep(1.0)
+        if not any("browser: url=" in r for r in results):
+            print("BROWSERSITES: no real site loaded (see stage lines above)")
+        else:
+            print("BROWSERSITES OK")
 
     elif sc == "browserreal":
         # Real-page pass: multiple cookies with replacement, history back/forward,
@@ -8891,6 +9012,12 @@ MARKERS = {
                   "vidplay: paused at frame", "vidplay: step frame",
                   "vidplay: resumed", "wm: window resized",
                   "shell: vidplay exited with 0"],
+    "browserlive": ["browser: url=http://10.0.2.2:8080/live.html code=200 bytes=",
+                    "browser: title WindClone Lecture", "browser: layout lines=",
+                    "browser: wheel ", "browser: title Echec HTTP",
+                    "browser: fetch failed url=http://10.0.2.2:8080/nope.html stage=HTTP code=404"],
+    "browsersites": ["browser: navigate https://github.com",
+                     "browser: navigate https://youtube.com"],
     "browsertest": ["browser: rendered", "browser: title WindClone Media",
                   "browser: image 120x68 decoded", "wm: image 120x68",
                   "browser: downloaded", "browser: favorite ",
@@ -9718,7 +9845,7 @@ def main():
               "browsertest", "browservideo", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
               "browserlarge", "browsertabs", "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
-              "browserreal"):
+              "browserreal", "browserlive"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -9729,6 +9856,8 @@ def main():
         if sc != "tls":
             with open(os.path.join(webdir, "rich.html"), "w") as fh:
                 fh.write(RICH_BODY)
+            with open(os.path.join(webdir, "live.html"), "w") as fh:
+                fh.write(LIVE_BODY)
             with open(os.path.join(webdir, "files.html"), "w") as fh:
                 fh.write(FILES_BODY)
             with open(os.path.join(webdir, "img.html"), "w") as fh:

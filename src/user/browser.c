@@ -79,6 +79,12 @@ static char current_url[BR_URL_MAX];
 static char yt_id[24];
 static int current_secure;
 
+/* Result of the last kernel fetch (SYS_NET_STATUS), shown in the status row
+ * and written to the verifiable browser: url=... / fetch failed logs. */
+static int fetch_done, fetch_ok, fetch_stage, fetch_code, fetch_cert_accepted;
+static unsigned long fetch_bytes, fetch_ms;
+static char fetch_detail[96], fetch_cert[96];
+
 static char links[BR_LINK_MAX][BR_URL_MAX];
 static int link_n;
 #define BR_FIELD_MAX 8
@@ -746,29 +752,127 @@ static int utf8_char(const char *s, int *used)
     return '?';
 }
 
+/* Fold a Unicode code point to the ASCII cell the text surface can draw. */
+static unsigned char fold_cp(int v)
+{
+    if (v >= 32 && v < 127) return (unsigned char)v;
+    if (v == 9 || v == 10 || v == 13) return ' ';
+    if (v >= 0xC0 && v <= 0xC5) return 'A';
+    if (v >= 0xE0 && v <= 0xE5) return 'a';
+    if (v == 0xC6) return 'A';
+    if (v == 0xE6) return 'a';
+    if (v == 0xC7) return 'C';
+    if (v == 0xE7) return 'c';
+    if (v >= 0xC8 && v <= 0xCB) return 'E';
+    if (v >= 0xE8 && v <= 0xEB) return 'e';
+    if (v >= 0xCC && v <= 0xCF) return 'I';
+    if (v >= 0xEC && v <= 0xEF) return 'i';
+    if (v == 0xD1) return 'N';
+    if (v == 0xF1) return 'n';
+    if (v >= 0xD2 && v <= 0xD6) return 'O';
+    if (v >= 0xF2 && v <= 0xF6) return 'o';
+    if (v == 0xD8) return 'O';
+    if (v == 0xF8) return 'o';
+    if (v >= 0xD9 && v <= 0xDC) return 'U';
+    if (v >= 0xF9 && v <= 0xFC) return 'u';
+    if (v == 0xDD || v == 0x178) return 'Y';
+    if (v == 0xFD || v == 0xFF) return 'y';
+    if (v == 0x152) return 'O';
+    if (v == 0x153) return 'o';
+    if (v == 0x160) return 'S';
+    if (v == 0x161) return 's';
+    if (v == 0x17D || v == 0x17B) return 'Z';
+    if (v == 0x17E || v == 0x17C) return 'z';
+    if (v == 0xA0 || (v >= 0x2000 && v <= 0x200A) || v == 0x202F ||
+        v == 0x205F || v == 0x3000 || v == 0x1680) return ' ';
+    if (v == 0x2013 || v == 0x2014 || v == 0x2212) return '-';
+    if (v == 0x2018 || v == 0x2019 || v == 0x201A || v == 0x201B ||
+        v == 0x2032) return '\'';
+    if (v == 0x201C || v == 0x201D || v == 0x201E || v == 0x201F ||
+        v == 0x00AB || v == 0x00BB) return '"';
+    if (v == 0x2026 || v == 0x00B7) return '.';
+    if (v == 0x2022 || v == 0x25CF) return '*';
+    if (v == 0x20AC) return 'E';
+    if (v == 0x00A3) return 'L';
+    if (v == 0x00A5) return 'Y';
+    if (v == 0x00A9) return 'c';
+    if (v == 0x00AE) return 'R';
+    if (v == 0x2122) return 'T';
+    if (v == 0x00B0 || v == 0x00BA) return 'o';
+    if (v == 0x00D7) return 'x';
+    if (v == 0x00F7) return '/';
+    if (v == 0x00BF || v == 0x00A1) return v == 0x00BF ? '?' : '!';
+    if (v == 0x00A7) return 'S';
+    if (v == 0x00B6) return 'P';
+    if (v == 0x00B1) return '+';
+    if (v == 0x00BD || v == 0x00BC || v == 0x00BE) return '?';
+    if (v == 0x00B2) return '2';
+    if (v == 0x00B3) return '3';
+    return '?';
+}
+
 static unsigned char ent(const char *s, int *used)
 {
-    if (starts(s, "&amp;"))  { *used = 5; return '&'; }
-    if (starts(s, "&lt;"))   { *used = 4; return '<'; }
-    if (starts(s, "&gt;"))   { *used = 4; return '>'; }
-    if (starts(s, "&quot;")) { *used = 6; return '"'; }
-    if (starts(s, "&apos;")) { *used = 6; return '\''; }
-    if (starts(s, "&nbsp;")) { *used = 6; return ' '; }
+    static const struct { const char *name; unsigned char ch; } named[] = {
+        { "&eacute;", 'e' }, { "&egrave;", 'e' }, { "&ecirc;", 'e' },
+        { "&euml;", 'e' },   { "&agrave;", 'a' }, { "&acirc;", 'a' },
+        { "&auml;", 'a' },   { "&aring;", 'a' },  { "&atilde;", 'a' },
+        { "&ccedil;", 'c' }, { "&ograve;", 'o' }, { "&ocirc;", 'o' },
+        { "&ouml;", 'o' },   { "&otilde;", 'o' }, { "&oslash;", 'o' },
+        { "&ugrave;", 'u' }, { "&ucirc;", 'u' },  { "&uuml;", 'u' },
+        { "&igrave;", 'i' }, { "&icirc;", 'i' },  { "&iuml;", 'i' },
+        { "&iacute;", 'i' }, { "&ntilde;", 'n' }, { "&yuml;", 'y' },
+        { "&Eacute;", 'E' }, { "&Egrave;", 'E' }, { "&Ecirc;", 'E' },
+        { "&Euml;", 'E' },   { "&Agrave;", 'A' }, { "&Acirc;", 'A' },
+        { "&Auml;", 'A' },   { "&Ccedil;", 'C' }, { "&Ograve;", 'O' },
+        { "&Ocirc;", 'O' },  { "&Ouml;", 'O' },   { "&Ugrave;", 'U' },
+        { "&Ucirc;", 'U' },  { "&Uuml;", 'U' },   { "&Igrave;", 'I' },
+        { "&Icirc;", 'I' },  { "&Iuml;", 'I' },   { "&Ntilde;", 'N' },
+        { "&Yuml;", 'Y' },   { "&OElig;", 'O' },  { "&oelig;", 'o' },
+        { "&Scaron;", 'S' }, { "&scaron;", 's' }, { "&Zcaron;", 'Z' },
+        { "&zcaron;", 'z' }, { "&laquo;", '"' },  { "&raquo;", '"' },
+        { "&ldquo;", '"' }, { "&rdquo;", '"' },  { "&bdquo;", '"' },
+        { "&lsquo;", '\'' },{ "&rsquo;", '\'' },{ "&sbquo;", '\'' },
+        { "&mdash;", '-' },  { "&ndash;", '-' },  { "&minus;", '-' },
+        { "&hellip;", '.' }, { "&middot;", '.' }, { "&bull;", '*' },
+        { "&copy;", 'c' },   { "&reg;", 'R' },    { "&trade;", 'T' },
+        { "&euro;", 'E' },   { "&pound;", 'L' },  { "&yen;", 'Y' },
+        { "&cent;", 'c' },   { "&deg;", 'o' },    { "&ordm;", 'o' },
+        { "&ordf;", 'a' },   { "&times;", 'x' },  { "&divide;", '/' },
+        { "&plusmn;", '+' }, { "&sup2;", '2' },  { "&sup3;", '3' },
+        { "&frac12;", '?' }, { "&frac14;", '?' }, { "&frac34;", '?' },
+        { "&iexcl;", '!' },  { "&iquest;", '?' }, { "&sect;", 'S' },
+        { "&para;", 'P' },   { "&dagger;", '+' }, { "&permil;", '?' },
+        { "&lsaquo;", '<' }, { "&rsaquo;", '>' }, { "&oline;", '~' },
+        { "&ensp;", ' ' },   { "&emsp;", ' ' },   { "&thinsp;", ' ' },
+        { "&zwnj;", ' ' },   { "&zwj;", ' ' },    { "&lrm;", ' ' },
+        { "&rlm;", ' ' },    { "&shy;", ' ' },
+        { "&amp;", '&' },    { "&lt;", '<' },     { "&gt;", '>' },
+        { "&quot;", '"' },   { "&apos;", '\'' },  { "&nbsp;", ' ' },
+    };
+    for (unsigned i = 0; i < sizeof named / sizeof named[0]; i++) {
+        int k = 0;
+        while (named[i].name[k] && s[k] == named[i].name[k]) k++;
+        if (named[i].name[k] == '\0') {
+            *used = k;
+            return named[i].ch;
+        }
+    }
     if (s[1] == '#') {
-        int v = 0, i = 2, base = 10;
+        int v = 0, i = 2, base = 10, digits = 0;
         if (s[i] == 'x' || s[i] == 'X') { base = 16; i++; }
-        while (s[i] != ';' && i < 12) {
+        while (s[i] != ';' && s[i] != '\0' && i < 12) {
             int d;
             if (s[i] >= '0' && s[i] <= '9') d = s[i] - '0';
             else if (base == 16 && (s[i] | 32) >= 'a' && (s[i] | 32) <= 'f')
                 d = (s[i] | 32) - 'a' + 10;
             else break;
             v = v * base + d;
-            i++;
+            i++; digits++;
         }
-        if (s[i] == ';' && v > 0 && v < 127) {
+        if (s[i] == ';' && digits > 0 && v > 0 && v <= 0x10FFFF) {
             *used = i + 1;
-            return (unsigned char)v;
+            return fold_cp(v);
         }
     }
     *used = 1;
@@ -1989,6 +2093,11 @@ static void f_num(unsigned v)
     f_add(o);
 }
 
+static unsigned app(char *out, unsigned n, const char *s, unsigned cap);
+static unsigned app_dec(char *out, unsigned n, unsigned long v, unsigned cap);
+static void cert_badge(char *out, int cap);
+static const char *stage_label(int stage);
+
 static void render_screen(void)
 {
     if (img_mode && img_loaded) {
@@ -2060,15 +2169,41 @@ static void render_screen(void)
     f_ch('\n');
 
     f_ink(INK_DIM);
-    if (tls[0] != '\0') {
-        f_add("HTTPS  ");
-        char t[44];
-        clip_copy(t, sizeof t, tls, 42);
-        f_add(t);
-    } else if (current_secure) {
-        f_add("HTTPS  CHIFFRE (CERT NON VERIFIE)");
-    } else {
-        f_add("HTTP   10.0.2.2:8080");
+    {
+        char ind[BR_COLS + 1];
+        unsigned in = 0;
+        if (fetch_done) {
+            in = app(ind, in, current_secure ? "HTTPS " : "HTTP ", sizeof ind);
+            if (!fetch_ok) {
+                in = app(ind, in, "ECHEC ", sizeof ind);
+                in = app(ind, in, stage_label(fetch_stage), sizeof ind);
+                if (fetch_code > 0) {
+                    in = app(ind, in, " ", sizeof ind);
+                    in = app_dec(ind, in, (unsigned long)fetch_code, sizeof ind);
+                }
+            } else {
+                in = app_dec(ind, in, (unsigned long)fetch_code, sizeof ind);
+            }
+            in = app(ind, in, " ", sizeof ind);
+            in = app_dec(ind, in, fetch_bytes, sizeof ind);
+            in = app(ind, in, "o ", sizeof ind);
+            in = app_dec(ind, in, fetch_ms, sizeof ind);
+            in = app(ind, in, "ms ", sizeof ind);
+            char cb[40];
+            cert_badge(cb, sizeof cb);
+            in = app(ind, in, cb, sizeof ind);
+        } else if (tls[0] != '\0') {
+            in = app(ind, in, "HTTPS  ", sizeof ind);
+            char t[44];
+            clip_copy(t, sizeof t, tls, 42);
+            in = app(ind, in, t, sizeof ind);
+        } else if (current_secure) {
+            in = app(ind, in, "HTTPS  CHIFFRE (CERT NON VERIFIE)", sizeof ind);
+        } else {
+            in = app(ind, in, "HTTP   10.0.2.2:8080", sizeof ind);
+        }
+        ind[in < BR_COLS ? in : BR_COLS] = '\0';
+        f_add(ind);
     }
     f_ch('\n');
     for (int i = 0; i < BR_COLS; i++) f_ch('-');
@@ -2145,6 +2280,163 @@ static void log_rendered(void)
     static const char hx[] = "0123456789abcdef";
     for (int i = 7; i >= 0 && n + 1 < sizeof line; i--)
         line[n++] = hx[(digest >> (i * 4)) & 0xF];
+    line[n] = '\n';
+    wc_write(STDOUT_FILENO, line, n + 1);
+}
+
+static const char *stage_label(int stage)
+{
+    if (stage == WC_NET_STAGE_DNS) return "DNS";
+    if (stage == WC_NET_STAGE_TCP) return "TCP";
+    if (stage == WC_NET_STAGE_TLS) return "TLS";
+    if (stage == WC_NET_STAGE_CERT) return "CERTIFICAT";
+    if (stage == WC_NET_STAGE_HTTP) return "HTTP";
+    if (stage == WC_NET_STAGE_OK) return "OK";
+    return "RESEAU";
+}
+
+static void fetch_result(void)
+{
+    struct wc_net_status st;
+    fetch_done = 0;
+    fetch_ok = 0;
+    fetch_stage = WC_NET_STAGE_NONE;
+    fetch_code = 0;
+    fetch_bytes = 0;
+    fetch_ms = 0;
+    fetch_cert_accepted = 0;
+    fetch_detail[0] = '\0';
+    fetch_cert[0] = '\0';
+    if (wc_net_status(&st) != 0)
+        return;
+    fetch_done = st.done;
+    fetch_ok = st.ok;
+    fetch_stage = st.stage;
+    fetch_code = st.http_code;
+    fetch_bytes = (unsigned long)st.bytes;
+    fetch_ms = (unsigned long)st.duration_ms;
+    fetch_cert_accepted = st.cert_accepted;
+    scopy(fetch_detail, sizeof fetch_detail, st.detail);
+    scopy(fetch_cert, sizeof fetch_cert, st.cert);
+}
+
+/* Compact certificate badge for the one-line status indicator. */
+static void cert_badge(char *out, int cap)
+{
+    if (!current_secure) {
+        scopy(out, cap, "SANS CERTIFICAT");
+        return;
+    }
+    const char *cn = 0;
+    for (const char *p = fetch_cert; *p; p++) {
+        if (p[0] == 'C' && p[1] == 'N' && p[2] == '=') { cn = p; break; }
+    }
+    if (cn != 0 && cn[3] != '\0') {
+        int n = 0;
+        while (cn[n] && cn[n] != ' ' && cn[n] != '-' && n < cap - 1)
+            n++;
+        for (int i = 0; i < n; i++) out[i] = cn[i];
+        out[n] = '\0';
+        if (n + 14 < cap)
+            scopy(out + n, cap - n, " NON VERIFIEE");
+    } else if (fetch_cert[0] != '\0') {
+        scopy(out, cap, "CERT NON VERIFIEE");
+    } else if (fetch_stage == WC_NET_STAGE_CERT) {
+        scopy(out, cap, "CERT REJETE");
+    } else {
+        scopy(out, cap, "CERT NON VERIFIEE");
+    }
+}
+
+static void log_fetch_success(const char *url)
+{
+    char line[420];
+    unsigned n = app(line, 0, "browser: url=", sizeof line);
+    n = app(line, n, url, sizeof line);
+    n = app(line, n, " code=", sizeof line);
+    n = app_dec(line, n, (unsigned long)fetch_code, sizeof line);
+    n = app(line, n, " bytes=", sizeof line);
+    n = app_dec(line, n, fetch_bytes, sizeof line);
+    n = app(line, n, " title=", sizeof line);
+    n = app(line, n, title[0] ? title : "Sans titre", sizeof line);
+    line[n] = '\n';
+    wc_write(STDOUT_FILENO, line, n + 1);
+
+    char sl[320];
+    unsigned sn = app(sl, 0, "browser: status url=", sizeof sl);
+    sn = app(sl, sn, url, sizeof sl);
+    sn = app(sl, sn, " code=", sizeof sl);
+    sn = app_dec(sl, sn, (unsigned long)fetch_code, sizeof sl);
+    sn = app(sl, sn, " bytes=", sizeof sl);
+    sn = app_dec(sl, sn, fetch_bytes, sizeof sl);
+    sn = app(sl, sn, " duration=", sizeof sl);
+    sn = app_dec(sl, sn, fetch_ms, sizeof sl);
+    sn = app(sl, sn, "ms cert=", sizeof sl);
+    if (current_secure) {
+        sn = app(sl, sn, fetch_cert[0] ? fetch_cert : "non verifie", sizeof sl);
+    } else {
+        sn = app(sl, sn, "aucun (http)", sizeof sl);
+    }
+    sn = app(sl, sn, " stage=", sizeof sl);
+    sn = app(sl, sn, stage_label(fetch_stage), sizeof sl);
+    sl[sn] = '\n';
+    wc_write(STDOUT_FILENO, sl, sn + 1);
+}
+
+static void log_cleaned_text(void)
+{
+    char txt[170];
+    int n = 0;
+    for (int i = 0; i < nlines && n < (int)sizeof txt - 8; i++) {
+        if (lines[i].len <= 0) continue;
+        if (n > 0) txt[n++] = ' ';
+        for (int j = 0; j < lines[i].len && n < (int)sizeof txt - 8; j++) {
+            char c = lines[i].text[j];
+            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+            txt[n++] = c;
+        }
+    }
+    if (n == 0) {
+        scopy(txt, sizeof txt, "(page vide)");
+        n = slen(txt);
+    }
+    if (n >= (int)sizeof txt - 8) {
+        txt[n++] = '.'; txt[n++] = '.'; txt[n++] = '.';
+    }
+    txt[n] = '\0';
+    char line[224];
+    unsigned ln = app(line, 0, "browser: text ", sizeof line);
+    ln = app(line, ln, txt, sizeof line);
+    line[ln] = '\n';
+    wc_write(STDOUT_FILENO, line, ln + 1);
+
+    int maxcol = 0;
+    for (int i = 0; i < nlines; i++)
+        if (lines[i].len > maxcol) maxcol = lines[i].len;
+    char ly[96];
+    unsigned lyn = app(ly, 0, "browser: layout lines=", sizeof ly);
+    lyn = app_dec(ly, lyn, (unsigned long)nlines, sizeof ly);
+    lyn = app(ly, lyn, " cols=", sizeof ly);
+    lyn = app_dec(ly, lyn, (unsigned long)maxcol, sizeof ly);
+    ly[lyn++] = '\n';
+    wc_write(STDOUT_FILENO, ly, lyn);
+}
+
+static void log_fetch_failure(const char *url)
+{
+    char line[360];
+    unsigned n = app(line, 0, "browser: fetch failed url=", sizeof line);
+    n = app(line, n, url, sizeof line);
+    n = app(line, n, " stage=", sizeof line);
+    n = app(line, n, stage_label(fetch_stage), sizeof line);
+    n = app(line, n, " code=", sizeof line);
+    n = app_dec(line, n, (unsigned long)fetch_code, sizeof line);
+    n = app(line, n, " bytes=", sizeof line);
+    n = app_dec(line, n, fetch_bytes, sizeof line);
+    n = app(line, n, " duration=", sizeof line);
+    n = app_dec(line, n, fetch_ms, sizeof line);
+    n = app(line, n, "ms detail=", sizeof line);
+    n = app(line, n, fetch_detail[0] ? fetch_detail : "inconnu", sizeof line);
     line[n] = '\n';
     wc_write(STDOUT_FILENO, line, n + 1);
 }
@@ -2930,6 +3222,8 @@ static void fav_next(void)
 
 static void load_fetched(void)
 {
+    if (!fetch_done && !nav_has_url)
+        fetch_result();
     int r = read_fetched();
     fetched_is_page = (r == 0);
     if (r != 0) {
@@ -3026,6 +3320,9 @@ static void load_fetched(void)
         if (tls[0] != '\0')
             say_url("browser: tls ", tls);
         say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+        if (fetch_done && fetch_ok && fetch_stage == WC_NET_STAGE_OK)
+            log_fetch_success(display[0] ? display : addr);
+        log_cleaned_text();
         if (yt_extract(current_url)) {
             char yl[64];
             unsigned n = wc_app_str(yl, 0, "browser: youtube video ");
@@ -3097,6 +3394,9 @@ static void load_fetched(void)
     if (tls[0] != '\0')
         say_url("browser: tls ", tls);
     say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+    if (fetch_done && fetch_ok && fetch_stage == WC_NET_STAGE_OK)
+        log_fetch_success(display[0] ? display : addr);
+    log_cleaned_text();
     if (yt_extract(current_url)) {
         char yl[64];
         unsigned n = wc_app_str(yl, 0, "browser: youtube video ");
@@ -3122,6 +3422,59 @@ static void error_page(const char *msg)
     tags = 1;
     scopy(status, sizeof status, msg);
     say_url("browser: fetch failed ", addr);
+    render_screen();
+    render_screen();                   /* clean final view after the log line */
+}
+
+/* Error page for a kernel fetch that failed at a known stage. It names the
+ * missing brick (DNS, TCP, TLS, certificate, HTTP), the exact detail returned
+ * by the kernel, and the last fetch counters instead of pretending loaded. */
+static void net_error_page(const char *url)
+{
+    char h[760];
+    int n = 0;
+    const char *a = "<html><head><title>Echec ";
+    while (*a && n < 700) h[n++] = *a++;
+    a = stage_label(fetch_stage);
+    while (*a && n < 700) h[n++] = *a++;
+    a = "</title></head><body><h1>Chargement impossible</h1><p>Etape manquante: ";
+    while (*a && n < 700) h[n++] = *a++;
+    a = stage_label(fetch_stage);
+    while (*a && n < 700) h[n++] = *a++;
+    a = "</p><p>Adresse: ";
+    while (*a && n < 700) h[n++] = *a++;
+    for (int i = 0; url[i] && n < 700; i++) h[n++] = url[i];
+    a = "</p><p>Detail: ";
+    while (*a && n < 700) h[n++] = *a++;
+    const char *d = fetch_detail[0] ? fetch_detail : "erreur reseau inconnue";
+    while (*d && n < 700) h[n++] = *d++;
+    a = "</p><p>Code HTTP: ";
+    while (*a && n < 700) h[n++] = *a++;
+    n = (int)app_dec(h, (unsigned)n, (unsigned long)fetch_code, 700);
+    a = "  Taille: ";
+    while (*a && n < 700) h[n++] = *a++;
+    n = (int)app_dec(h, (unsigned)n, fetch_bytes, 700);
+    a = " octets  Duree: ";
+    while (*a && n < 700) h[n++] = *a++;
+    n = (int)app_dec(h, (unsigned)n, fetch_ms, 700);
+    a = " ms</p><p>Ctrl+L pour corriger l'adresse.</p></body></html>";
+    while (*a && n < 759) h[n++] = *a++;
+    h[n] = '\0';
+    render_html(h);
+    digest = wc_fnv1a(page, 0);
+    tags = 1;
+    say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+    char st[64];
+    unsigned sn = app(st, 0, "ECHEC ", sizeof st);
+    sn = app(st, sn, stage_label(fetch_stage), sizeof st);
+    if (fetch_code > 0) {
+        sn = app(st, sn, " ", sizeof st);
+        sn = app_dec(st, sn, (unsigned long)fetch_code, sizeof st);
+    }
+    st[sn] = '\0';
+    scopy(status, sizeof status, st);
+    say_url("browser: fetch failed ", addr);
+    log_fetch_failure(url);
     render_screen();
     render_screen();                   /* clean final view after the log line */
 }
@@ -3355,6 +3708,12 @@ static int fetch_url(const char *input, int kind)
         return -1;
     }
 
+    fetch_result();
+    if (fetch_done && !fetch_ok) {
+        nav_youtube = 0;
+        net_error_page(full);
+        return -1;
+    }
     load_fetched();
     return 0;
 }
@@ -3413,6 +3772,11 @@ static int fetch_post(const char *input, const char *body, int blen)
     }
     if (wr == 0) {
         error_page("Delai reseau depose");
+        return -1;
+    }
+    fetch_result();
+    if (fetch_done && !fetch_ok) {
+        net_error_page(full);
         return -1;
     }
     load_fetched();
@@ -3933,6 +4297,28 @@ void _start(int argc, char **argv)
         struct wc_pointer_info pi;
         if (wc_wm_pointer(&pi) == 0 && pi.clicked)
             browser_pointer_click(&pi);
+        long wd = wc_wm_wheel();
+        if (wd != 0) {
+            int delta = (int)wd;
+            int before = scroll;
+            if (page_mode && !addr_edit && !img_mode && !field_active) {
+                scroll -= delta * 3;
+                int max_scroll = nlines - BR_BODY;
+                if (max_scroll < 0) max_scroll = 0;
+                if (scroll < 0) scroll = 0;
+                if (scroll > max_scroll) scroll = max_scroll;
+                char wl[96];
+                unsigned wn = app(wl, 0, "browser: wheel delta=", sizeof wl);
+                wn = app_dec(wl, wn, (unsigned long)(delta < 0 ? -delta : delta), sizeof wl);
+                wn = app(wl, wn, delta < 0 ? " down" : " up", sizeof wl);
+                wn = app(wl, wn, " scroll=", sizeof wl);
+                wn = app_dec(wl, wn, (unsigned long)scroll, sizeof wl);
+                wl[wn++] = '\n';
+                wc_write(STDOUT_FILENO, wl, wn);
+                if (scroll != before)
+                    render_screen();
+            }
+        }
         wc_sched_yield();
     }
     wc_exit(0);

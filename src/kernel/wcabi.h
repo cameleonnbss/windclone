@@ -234,6 +234,36 @@
  * the window content area, content size, left button, and one-shot click
  * latch. Returns 0 on success, -WC_ENOENT when no window is bound. */
 #define SYS_WM_POINTER     43   /* (struct wc_pointer_info *out)             */
+/* Wheel delta for the calling program's window (positive = up), consumed by
+ * the read. Returns 0 when no window or nothing pending. Kept separate from
+ * wc_pointer_info so older programs keep their smaller struct layout. */
+#define SYS_WM_WHEEL       45   /* () -> signed wheel delta                  */
+
+/* Structured result of the last kernel fetch: final URL status with HTTP code,
+ * received body bytes, duration, certificate state and the failed stage.
+ * Written into a caller-owned struct (checked like wc_net_tls). */
+#define SYS_NET_STATUS     44   /* (struct wc_net_status *out)               */
+#define WC_NET_STAGE_NONE  0
+#define WC_NET_STAGE_DNS   1
+#define WC_NET_STAGE_TCP   2
+#define WC_NET_STAGE_TLS   3
+#define WC_NET_STAGE_CERT  4
+#define WC_NET_STAGE_HTTP  5
+#define WC_NET_STAGE_OK    6
+
+struct wc_net_status {
+    int32_t  done;                  /* 1 once the request finished              */
+    int32_t  ok;                    /* 1 when a page/body was stored            */
+    int32_t  stage;                 /* failed WC_NET_STAGE_* or OK              */
+    int32_t  http_code;             /* last HTTP status code, 0 if none         */
+    int32_t  secure;                /* 1 for https://                           */
+    int32_t  cert_accepted;         /* 1 when hostname/issuer checks passed     */
+    int32_t  reserved;
+    uint64_t bytes;                 /* body bytes received (decoded for chunked)*/
+    uint64_t duration_ms;           /* transfer time, 100 Hz ticks * 10         */
+    char     detail[96];            /* failure message or empty                 */
+    char     cert[96];              /* TLS/certificate summary or empty         */
+};
 
 struct wc_audio_info {
     int32_t  present;

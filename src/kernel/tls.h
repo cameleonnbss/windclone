@@ -26,4 +26,9 @@ const char *tls_summary(void);
 /* 1 once the handshake finished (the connection is encrypted). */
 int tls_active(void);
 
+/* Failure detail of the last handshake: WC_NET_STAGE_TCP, _TLS or _CERT,
+ * and a short message. Stage 0 means no failure. */
+const char *tls_last_error(void);
+int tls_last_stage(void);
+
 #endif

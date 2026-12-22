@@ -15,6 +15,7 @@
 #include "net.h"
 #include "wcabi.h"     /* WC_EBADF / WC_EPERM / WC_EAGAIN for UDP sockets */
 #include "tcp.h"
+#include "wcabi.h"
 #include "http.h"
 #include "tls.h"
 #include "dns.h"
@@ -65,6 +66,87 @@ static int      req_redirects;
  * "https://" plus host:port plus the path - one record of what the machine
  * asked for, kept after the transfer so a window opened later still shows it. */
 static char     last_addr[168];
+
+/* Structured result of the last fetch, for SYS_NET_STATUS. */
+static int      st_done, st_ok, st_stage, st_code, st_secure, st_cert_ok;
+static uint64_t st_bytes, st_start, st_end, st_duration_ms;
+static char     st_detail[96];
+static char     st_cert[96];
+
+static void st_copy(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    if (src == 0) src = "";
+    while (src[i] && i + 1 < cap) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static const char *st_stage_name(int stage)
+{
+    if (stage == WC_NET_STAGE_DNS) return "dns";
+    if (stage == WC_NET_STAGE_TCP) return "tcp";
+    if (stage == WC_NET_STAGE_TLS) return "tls";
+    if (stage == WC_NET_STAGE_CERT) return "cert";
+    if (stage == WC_NET_STAGE_HTTP) return "http";
+    return "ok";
+}
+
+static void st_finish(int ok, int stage, int code, const char *detail)
+{
+    st_done = 1;
+    st_ok = ok;
+    st_stage = stage;
+    st_code = code;
+    st_secure = req_secure;
+    st_end = timer_ticks();
+    st_duration_ms = (st_end - st_start) * 10;
+    if (!ok) {
+        st_copy(st_detail, (int)sizeof st_detail, detail);
+        const char *ts = req_secure ? tls_summary() : (const char *)0;
+        st_copy(st_cert, (int)sizeof st_cert, ts);
+        serial_write("net: fetch failed stage=");
+        serial_write(st_stage_name(stage));
+        serial_write(" code=");
+        serial_write_dec((uint64_t)code);
+        serial_write(" bytes=");
+        serial_write_dec(st_bytes);
+        serial_write(" detail=");
+        serial_write(st_detail);
+        serial_write("\n");
+    } else {
+        st_detail[0] = '\0';
+        const char *ts = req_secure ? tls_summary() : (const char *)0;
+        st_cert[0] = '\0';
+        st_cert_ok = 0;
+        if (ts != 0) {
+            st_copy(st_cert, (int)sizeof st_cert, ts);
+            st_cert_ok = 1;
+        }
+    }
+}
+
+void net_status_info(struct wc_net_status *out)
+{
+    int i;
+    out->done = st_done;
+    out->ok = st_ok;
+    out->stage = st_stage;
+    out->http_code = st_code;
+    out->secure = st_secure;
+    out->cert_accepted = st_cert_ok;
+    out->reserved = 0;
+    out->bytes = st_bytes;
+    out->duration_ms = st_duration_ms;
+    for (i = 0; i < (int)sizeof out->detail - 1 && st_detail[i]; i++)
+        out->detail[i] = st_detail[i];
+    out->detail[i] = '\0';
+    for (i = 0; i < (int)sizeof out->cert - 1 && st_cert[i]; i++)
+        out->cert[i] = st_cert[i];
+    out->cert[i] = '\0';
+}
 
 static int      state;
 static int      net_enabled = 1;
@@ -1036,6 +1118,17 @@ static int queue_request(int secure, const char *url, const char *dest,
         for (int i = 0; i < postlen; i++) req_post[i] = post[i];
         req_post_len = postlen;
     }
+    st_done = 0;
+    st_ok = 0;
+    st_stage = WC_NET_STAGE_NONE;
+    st_code = 0;
+    st_bytes = 0;
+    st_cert_ok = 0;
+    st_detail[0] = '\0';
+    st_cert[0] = '\0';
+    st_start = timer_ticks();
+    st_end = st_start;
+    st_duration_ms = 0;
     req_busy = 1;
     req_pending = 1;
     return 1;
@@ -1091,6 +1184,22 @@ void net_visit(void)
                 /* req_busy stays set: the pump will take the next hop. */
             } else {
                 req_busy = 0;
+                int code = http_last_code();
+                st_bytes = (uint64_t)http_last_bytes();
+                if (http_last_stage() != 0) {
+                    st_code = code;
+                    st_finish(0, http_last_stage(), code, http_last_error());
+                } else if (code >= 400) {
+                    st_finish(0, WC_NET_STAGE_HTTP, code, "HTTP status >= 400");
+                } else if (code >= 300) {
+                    st_finish(0, WC_NET_STAGE_HTTP, code,
+                              "redirection HTTP non suivie");
+                } else if (code >= 200) {
+                    st_finish(1, WC_NET_STAGE_OK, code, "");
+                } else {
+                    st_finish(0, WC_NET_STAGE_HTTP, code,
+                              "reponse HTTP invalide ou incomplete");
+                }
             }
         }
         return;
@@ -1104,6 +1213,25 @@ void net_visit(void)
                 /* req_busy stays set: the pump will take the next hop. */
             } else {
                 req_busy = 0;
+                int code = http_last_code();
+                st_bytes = (uint64_t)http_last_bytes();
+                if (tls_last_stage() != 0) {
+                    st_code = 0;
+                    st_finish(0, tls_last_stage(), 0, tls_last_error());
+                } else if (http_last_stage() != 0) {
+                    st_code = code;
+                    st_finish(0, http_last_stage(), code, http_last_error());
+                } else if (code >= 400) {
+                    st_finish(0, WC_NET_STAGE_HTTP, code, "HTTP status >= 400");
+                } else if (code >= 300) {
+                    st_finish(0, WC_NET_STAGE_HTTP, code,
+                              "redirection HTTP non suivie");
+                } else if (code >= 200) {
+                    st_finish(1, WC_NET_STAGE_OK, code, "");
+                } else {
+                    st_finish(0, WC_NET_STAGE_HTTP, code,
+                              "reponse HTTP invalide ou incomplete");
+                }
             }
         }
         return;
@@ -1152,6 +1280,8 @@ void net_visit(void)
                     req_pending = 0;
                     req_busy = 0;
                     req_dns_pending = 0;
+                    st_finish(0, WC_NET_STAGE_DNS, 0,
+                              "resolution DNS impossible pour cet hote");
                     return;
                 }
                 if (!dns_done())
@@ -1162,6 +1292,8 @@ void net_visit(void)
                     req_pending = 0;
                     req_busy = 0;
                     req_dns_pending = 0;
+                    st_finish(0, WC_NET_STAGE_DNS, 0,
+                              "DNS n'a retourne aucune adresse");
                     return;
                 }
                 for (int i = 0; i < 4; i++) req_dst_ip[i] = r[i];

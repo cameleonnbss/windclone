@@ -48,4 +48,14 @@ int http_is_chunked(const uint8_t *r, int body);
 void http_store(const uint8_t *resp, int len, int body,
                 const char *name, int secure);
 
+/* Structured result of the last HTTP exchange (plain or through TLS).
+ * stage is WC_NET_STAGE_TCP/HTTP on failure, 0 before a failure; error is a
+ * short English description suitable for logs and the browser's error page. */
+int http_last_code(void);
+int http_last_bytes(void);
+int http_last_stage(void);
+const char *http_last_error(void);
+void http_reset_result(void);
+void http_record_result(int code, int bytes);
+
 #endif
