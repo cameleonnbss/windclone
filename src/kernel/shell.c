@@ -4202,8 +4202,11 @@ static int shell_copy_file(const char *from, const char *to)
         }
         total += (uint64_t)got;
     }
+    uint64_t smt = vfs_mtime(from);
     vfs_close(in);
     vfs_close(out);
+    if (smt != 0)
+        vfs_set_mtime(to, smt);
     serial_write("shell: copied ");
     serial_write(from);
     serial_write(" -> ");

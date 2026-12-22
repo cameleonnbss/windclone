@@ -254,6 +254,27 @@ int rtc_today(int *dd, int *mo, int *year)
     return 1;
 }
 
+uint64_t rtc_unix_now(void)
+{
+    int d, mo, y;
+    if (!rtc_today(&d, &mo, &y))
+        return 0;
+    int hh, mm, ss;
+    rtc_now(&hh, &mm, &ss);
+    if (hh < 0 || mm < 0 || ss < 0)
+        return 0;
+    int yy = y - (mo <= 2 ? 1 : 0);
+    int era = (yy >= 0 ? yy : yy - 399) / 400;
+    int yoe = yy - era * 400;
+    int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    long long days = (long long)era * 146097 + doe - 719468;
+    if (days < 0)
+        return 0;
+    return (uint64_t)days * 86400ULL + (uint64_t)hh * 3600ULL +
+           (uint64_t)mm * 60ULL + (uint64_t)ss;
+}
+
 /* cmd's two dynamic variables, written by the clock itself rather than by
  * whoever asks it. %DATE% and %TIME% are stored nowhere: the shell calls these
  * each time it expands one, so a script that prints the line twice gets two

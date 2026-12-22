@@ -47,6 +47,7 @@ int  wc_clip_len = 0;
 extern char term_title_buf[96];
 extern uint32_t term_bg_color;
 #include "explorer.h"
+#include "fileclip.h"
 #include "calcwin.h"
 #include "notewin.h"
 static void open_fixed(int id);
@@ -1403,6 +1404,8 @@ int desktop_wants_frame(void)
         return 1;
     if (dragging || resizing || drag_armed)
         return 1;
+    if (fileclip_running())
+        return 1;
     if (recorder_wants_frame())
         return 1;
     if (eventlog_wants_frame())
@@ -1767,13 +1770,39 @@ int desktop_icon_size = 1; /* 0 small,1 medium,2 large */ /* 0 manual,1 name,2 t
 static int sel_icon = -1;
 static int sel_desktop_file = -1;
 static int desktop_file_sel[DESKTOP_FILE_MAX];
-static char desk_clip_path[128];
-static int desk_clip_cut = 0;
-static int desk_clip_valid = 0;
-static int desk_cut_idx = -1;
-static int desk_clip_n = 0;
-static int desk_clip_idx[DESKTOP_FILE_MAX];
-static char desk_clip_names[DESKTOP_FILE_MAX][64];
+/* Shared file clipboard: the desktop fills it with one or more /Bureau paths.
+ * The same clipboard the Explorer uses, so Ctrl+C here and Ctrl+V there match. */
+static void desk_fileclip_copy(int cut, int fallback_idx)
+{
+    const char *paths[FILECLIP_MAX];
+    static char storage[FILECLIP_MAX][128];
+    int n = 0;
+    for (int i = 0; i < desktop_file_count && n < FILECLIP_MAX; i++) {
+        if (!desktop_file_sel[i]) continue;
+        int pi = 0;
+        const char *root = "/Bureau/";
+        for (int q = 0; root[q] && pi < 120; q++) storage[n][pi++] = root[q];
+        for (int q = 0; desktop_files[i].name[q] && pi < 126; q++)
+            storage[n][pi++] = desktop_files[i].name[q];
+        storage[n][pi] = '\0';
+        paths[n] = storage[n];
+        n++;
+    }
+    if (n == 0 && fallback_idx >= 0 && fallback_idx < desktop_file_count && n < FILECLIP_MAX) {
+        int pi = 0;
+        const char *root = "/Bureau/";
+        for (int q = 0; root[q] && pi < 120; q++) storage[n][pi++] = root[q];
+        for (int q = 0; desktop_files[fallback_idx].name[q] && pi < 126; q++)
+            storage[n][pi++] = desktop_files[fallback_idx].name[q];
+        storage[n][pi] = '\0';
+        paths[n] = storage[n];
+        n++;
+    }
+    if (n == 0) return;
+    if (fileclip_set(paths, n, cut) != 0) return;
+    serial_write(cut ? "desk: cut\n" : "desk: copy\n");
+    painted_once = 0;
+}
 static int desktop_file_renaming = 0;
 static int desktop_file_rename_idx = -1;
 static char desktop_file_rename_buf[64];
@@ -3510,7 +3539,7 @@ static void ctx_act(int row, int W, int H)
     ctx_close();
 
     if (kind == CTX_DESKTOP) {
-        if (row == 9 && !desk_clip_valid) { painted_once = 0; return; }
+        if (row == 9 && fileclip_count() <= 0) { painted_once = 0; return; }
         if (row == 0) {
             desktop_scan_bureau();
             desktop_load_layout();
@@ -3643,32 +3672,12 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
             serial_write("wm: desktop display size\n");
         } else if (row == 9) {
-            /* Coller */
-            if (!desk_clip_valid) return;
-            const char *dest = "/Bureau";
-            int n = desk_clip_n > 0 ? desk_clip_n : 1;
-            for (int k = 0; k < n; k++) {
-                const char *name = (desk_clip_n > 0) ? desk_clip_names[k] : (desk_clip_path + 8);
-                char src[128]; int si = 0;
-                const char *root = "/Bureau/";
-                for (int q = 0; root[q]; q++) src[si++] = root[q];
-                for (int q = 0; name[q] && si < 120; q++) src[si++] = name[q];
-                src[si] = '\0';
-                char dst[256]; int di = 0;
-                for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
-                if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
-                for (int q = 0; name[q] && di < 240; q++) dst[di++] = name[q];
-                dst[di] = '\0';
-                if (desk_clip_cut) {
-                    vfs_rename(src, dst);
-                } else {
-                    unsigned f; uint64_t b; vfs_copy_path(src, dst, &f, &b);
-                }
+            /* Coller : same engine and clipboard as the Explorer. */
+            if (fileclip_count() <= 0) return;
+            if (fileclip_paste("/Bureau", 0) == 0) {
+                serial_write("desk: paste\n");
+                painted_once = 0;
             }
-            if (desk_clip_cut) { desk_clip_valid = 0; desk_cut_idx = -1; }
-            desktop_scan_bureau();
-            serial_write("desk: paste\n");
-            painted_once = 0;
         } else if (row == 4) {
             for (int w = 0; w < WIN_TOTAL; w++)
                 if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
@@ -3863,23 +3872,10 @@ static void ctx_act(int row, int W, int H)
             serial_write("\n");
         } else if (row == 2) {
             /* Copier */
-            desk_clip_n = 1;
-            desk_clip_idx[0] = idx;
-            int q = 0; while (desktop_files[idx].name[q] && q < 63) { desk_clip_names[0][q] = desktop_files[idx].name[q]; q++; }
-            desk_clip_names[0][q] = '\0';
-            desk_clip_cut = 0;
-            desk_clip_valid = 1;
-            serial_write("desk: copy\n");
-            painted_once = 0;
+            desk_fileclip_copy(0, idx);
         } else if (row == 3) {
             /* Couper */
-            desk_clip_n = 1;
-            desk_clip_idx[0] = idx;
-            int q = 0; while (desktop_files[idx].name[q] && q < 63) { desk_clip_names[0][q] = desktop_files[idx].name[q]; q++; }
-            desk_clip_names[0][q] = '\0';
-            desk_clip_cut = 1;
-            desk_clip_valid = 1;
-            painted_once = 0;
+            desk_fileclip_copy(1, idx);
         } else if (row == 4) {
             /* Supprimer */
             serial_write("wm: desktop file deleted ");
@@ -3952,7 +3948,7 @@ static void draw_ctx(void)
         if (i == hot)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
         uint32_t col = C_INK;
-        if (i == 9 && !desk_clip_valid) col = C_MUTED;
+        if (i == 9 && fileclip_count() <= 0) col = C_MUTED;
         if (ctx_kind == CTX_ICON && icons[ctx_icon].win == WIN_TRASH && i == 4 && trash_count() == 0) col = C_MUTED;
         gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), col);
     }
@@ -4529,7 +4525,7 @@ int desktop_typing(void)
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
-                           app);
+                           fileclip_modal() || app);
 }
 
 int desktop_key_char(int ch)
@@ -4572,6 +4568,9 @@ int desktop_key_char(int ch)
     if (login_active) {
         login_key(ch);
         return 1;
+    }
+    if (fileclip_modal()) {
+        if (fileclip_key(ch)) { painted_once = 0; return 1; }
     }
     if (icon_renaming) {
         if (ch == 27) { icon_renaming = 0; icon_rename_idx = -1; painted_once = 0; return 1; }
@@ -5275,6 +5274,8 @@ void desktop_key(int ev)
 
     if (login_active)
         return;                /* the lock screen owns every desktop chord */
+    if (fileclip_modal())
+        return;                /* an overwrite prompt or progress window owns input */
 
     switch (ev) {
     case WC_SYS_LOCK:
@@ -5575,30 +5576,8 @@ void desktop_key(int ev)
     case WC_SYS_COPY:
         serial_write("wm: shortcut Ctrl+C\n");
         if (focused() == WIN_EXPLORER) explorer_copy();
-        else if (sel_desktop_file >= 0 && focused() < 0) {
-            /* build list of selected files (or single) */
-            desk_clip_n = 0;
-            int anysel = 0;
-            for (int i = 0; i < desktop_file_count; i++) if (desktop_file_sel[i]) { desk_clip_idx[desk_clip_n++] = i; anysel = 1; }
-            if (!anysel && sel_desktop_file >= 0) { desk_clip_idx[desk_clip_n++] = sel_desktop_file; }
-            for (int k = 0; k < desk_clip_n; k++) {
-                int i = desk_clip_idx[k];
-                int q = 0;
-                while (desktop_files[i].name[q] && q < 63) { desk_clip_names[k][q] = desktop_files[i].name[q]; q++; }
-                desk_clip_names[k][q] = '\0';
-            }
-            /* store first path for single compat */
-            int first = desk_clip_idx[0];
-            int pi = 0;
-            const char *root = "/Bureau/";
-            for (int q = 0; root[q]; q++) desk_clip_path[pi++] = root[q];
-            for (int q = 0; desktop_files[first].name[q] && pi < 120; q++) desk_clip_path[pi++] = desktop_files[first].name[q];
-            desk_clip_path[pi] = '\0';
-            desk_clip_cut = 0;
-            desk_clip_valid = 1;
-            serial_write("desk: copy\n");
-            painted_once = 0;
-        }
+        else if (focused() < 0 && (sel_desktop_file >= 0 || desktop_file_count > 0))
+            desk_fileclip_copy(0, sel_desktop_file);
         else {
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(3); painted_once = 0; }
@@ -5613,35 +5592,11 @@ void desktop_key(int ev)
     case WC_SYS_PASTE:
         serial_write("wm: shortcut Ctrl+V\n");
         if (focused() == WIN_EXPLORER) explorer_paste();
-        else if (desk_clip_valid && focused() < 0) {
-            const char *dest = "/Bureau";
-            int n = desk_clip_n > 0 ? desk_clip_n : 1;
-            for (int k = 0; k < n; k++) {
-                const char *name = (desk_clip_n > 0) ? desk_clip_names[k] : (desk_clip_path + 8);
-                /* src path */
-                char src[128]; int si = 0;
-                const char *root = "/Bureau/";
-                for (int q = 0; root[q]; q++) src[si++] = root[q];
-                for (int q = 0; name[q] && si < 120; q++) src[si++] = name[q];
-                src[si] = '\0';
-                char dst[256]; int di = 0;
-                for (int q = 0; dest[q] && di < 200; q++) dst[di++] = dest[q];
-                if (di > 0 && dst[di-1] != '/') dst[di++] = '/';
-                for (int q = 0; name[q] && di < 240; q++) dst[di++] = name[q];
-                dst[di] = '\0';
-                if (desk_clip_cut) {
-                    vfs_rename(src, dst);
-                } else {
-                    unsigned f; uint64_t b; vfs_copy_path(src, dst, &f, &b);
-                }
+        else if (fileclip_count() > 0 && focused() < 0) {
+            if (fileclip_paste("/Bureau", 0) == 0) {
+                serial_write("desk: paste\n");
+                painted_once = 0;
             }
-            if (desk_clip_cut) {
-                desk_clip_valid = 0;
-                desk_cut_idx = -1;
-            }
-            desktop_scan_bureau();
-            serial_write("desk: paste\n");
-            painted_once = 0;
         }
         else {
             int fid = focused();
@@ -5659,18 +5614,8 @@ void desktop_key(int ev)
     case WC_SYS_CUT:
         serial_write("wm: shortcut Ctrl+X\n");
         if (focused() == WIN_EXPLORER) explorer_cut();
-        else if (sel_desktop_file >= 0 && focused() < 0) {
-            int pi = 0;
-            const char *root = "/Bureau/";
-            for (int q = 0; root[q]; q++) desk_clip_path[pi++] = root[q];
-            for (int q = 0; desktop_files[sel_desktop_file].name[q] && pi < 120; q++) desk_clip_path[pi++] = desktop_files[sel_desktop_file].name[q];
-            desk_clip_path[pi] = '\0';
-            desk_clip_cut = 1;
-            desk_clip_valid = 1;
-            desk_cut_idx = sel_desktop_file;
-            serial_write("desk: cut\n");
-            painted_once = 0;
-        }
+        else if (focused() < 0 && (sel_desktop_file >= 0 || desktop_file_count > 0))
+            desk_fileclip_copy(1, sel_desktop_file);
         else {
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(24); painted_once = 0; }
@@ -8621,6 +8566,15 @@ void desktop_frame(void)
     if (!laid_out)
         layout();
 
+    /* The shared file engine advances one queued task per frame and repaints
+     * the progress window; the desktop also rescans /Bureau after a paste. */
+    if (fileclip_tick())
+        painted_once = 0;
+    if (fileclip_take_refresh()) {
+        desktop_scan_bureau();
+        painted_once = 0;
+    }
+
     if (screensaver_active) {
         gfx_fill(0, 0, W, H, gfx_rgb(0x00, 0x00, 0x00));
         const uint32_t *lp = wc_icon_pixels(WC_ICON_SCREENSAVER, 64);
@@ -9091,11 +9045,17 @@ void desktop_frame(void)
         }
     }
 
-    if (press)
-        login_active ? login_press(mx, my, W, H) :
-    install_active ? (void)0 :
-    handle_press(mx, my, W, H);
-    if (right_press && !login_active)
+    if (press) {
+        if (fileclip_modal()) {
+            fileclip_click(mx, my, W, H);
+            painted_once = 0;
+        } else if (login_active) {
+            login_press(mx, my, W, H);
+        } else if (!install_active) {
+            handle_press(mx, my, W, H);
+        }
+    }
+    if (right_press && !login_active && !fileclip_modal())
         handle_right_press(mx, my, W, H);
 
     /* After the press, because the click is what starts a menu or a window
@@ -9303,7 +9263,7 @@ void desktop_frame(void)
             int ic = desktop_file_icon(desktop_files[i].name, desktop_files[i].is_dir);
             icon_draw(ic, fx + 4, fy, isz);
         }
-        if (desk_cut_idx == i) {
+        if (fileclip_is_cut_path(fpath)) {
             gfx_blend_rect(fx + 4, fy, 44, 44, gfx_rgb(0xFF,0xFF,0xFF), 120);
         }
         if (desktop_file_renaming && desktop_file_rename_idx == i) {
@@ -9585,6 +9545,7 @@ void desktop_frame(void)
     if (ctx_open)
         draw_ctx();                    /* the second button's menu              */
     draw_switcher(W, H);               /* and the switcher above everything */
+    fileclip_draw(W, H);               /* overwrite prompt or progress window */
     if (night_light)
         gfx_blend_rect(0, 0, W, H, gfx_rgb(0xFF, 0xC8, 0x64), 60);
     draw_cursor(mx, my, cursor_shape_id(cur_mask));

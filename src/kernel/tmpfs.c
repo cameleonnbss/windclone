@@ -9,6 +9,7 @@
 #include "tmpfs.h"
 #include "wcabi.h"
 #include "string.h"
+#include "rtc.h"
 
 struct tfile {
     int      used;
@@ -17,6 +18,7 @@ struct tfile {
     char     name[TMPFS_NAME_MAX];
     char     owner[32];  /* user that owns this entry; "" = shared/system */
     uint64_t size;
+    uint64_t mtime;      /* Unix seconds: source date kept across a copy */
     uint8_t  data[TMPFS_FILE_MAX];
 };
 
@@ -140,6 +142,7 @@ int tmpfs_create(const char *name)
         while (current_user[k] && k < 31) { pool[i].owner[k] = current_user[k]; k++; }
         pool[i].owner[k] = '\0';
         pool[i].size = 0;
+        pool[i].mtime = rtc_unix_now();
         live++;
         return i;
     }
@@ -320,6 +323,19 @@ void tmpfs_truncate(int idx)
         f->size = 0;
 }
 
+uint64_t tmpfs_mtime(int idx)
+{
+    const struct tfile *f = slot(idx);
+    return f ? f->mtime : 0;
+}
+
+void tmpfs_set_mtime(int idx, uint64_t mtime)
+{
+    struct tfile *f = slot(idx);
+    if (f)
+        f->mtime = mtime;
+}
+
 int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
 {
     struct tfile *f = slot(idx);
@@ -346,6 +362,8 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
     uint64_t end = off + n;
     if (end > f->size)
         f->size = end;
+    if (n > 0)
+        f->mtime = rtc_unix_now();
     return (int64_t)n;
 }
 

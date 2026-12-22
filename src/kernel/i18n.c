@@ -51,6 +51,8 @@ static const entry_t table[] = {
     { "copy", "Copier", "Copy" },
     { "paste", "Coller", "Paste" },
     { "cut", "Couper", "Cut" },
+    { "replace", "Remplacer", "Replace" },
+    { "keep_both", "Conserver les deux", "Keep both" },
     { "rename", "Renommer", "Rename" },
     { "delete", "Supprimer", "Delete" },
     { "network", "Réseau", "Network" },

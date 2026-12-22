@@ -28,6 +28,7 @@
 #include "net.h"
 #include "i18n.h"
 #include "keyboard.h"
+#include "fileclip.h"
 
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
@@ -60,8 +61,6 @@ static char ex_net_url[128] = "";
 static int  ex_net_fetching = 0;
 static int  ex_net_done = 0;
 static int  ex_net_open_pending = 0;
-static char ex_clip[96];        /* source path of a pending copy or cut */
-static int  ex_clip_mode;       /* 0 none, 1 copy, 2 cut */
 static int  ex_sel;             /* row index, -1 none */
 static int  ex_sel_anchor = -1; /* first selected row for shift-range */
 static int  ex_selected[EX_MAX]; /* multi-selection mask */
@@ -791,8 +790,15 @@ static void ex_scan(void)
     }
     if (ex_sel >= ex_count)
         ex_sel = -1;
-    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
-    if (ex_sel >= 0 && ex_sel < ex_count) ex_selected[ex_sel] = 1;
+    /* Keep the multi-selection mask across repaints: a frame must not wipe
+     * the Ctrl+click selection before Ctrl+C reads it. A navigation sets
+     * ex_sel = -1, and that is what clears the mask. */
+    for (int i = ex_count; i < EX_MAX; i++) ex_selected[i] = 0;
+    if (ex_sel < 0) {
+        for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+    } else if (ex_sel < ex_count) {
+        ex_selected[ex_sel] = 1;
+    }
     if (ex_sel < 0) ex_sel_anchor = -1;
     else if (ex_sel_anchor < 0 || ex_sel_anchor >= ex_count) ex_sel_anchor = ex_sel;
 }
@@ -1283,75 +1289,48 @@ static void ex_rename(void)
 
 static void ex_copy_selected(int cut)
 {
-    if (ex_sel < 0) {
+    const char *paths[FILECLIP_MAX];
+    int n = 0;
+    for (int i = 0; i < ex_count && n < FILECLIP_MAX; i++) {
+        if (ex_selected[i])
+            paths[n++] = ex_rows[i].full;
+    }
+    if (n == 0 && ex_sel >= 0 && ex_sel < ex_count)
+        paths[n++] = ex_rows[ex_sel].full;
+    if (n == 0) {
         ex_status_set(tr("selectionnez_un_element"));
         return;
     }
-    if (cut && !vfs_writable(ex_rows[ex_sel].full)) {
-        ex_status_set(tr("fichier_systeme__copie_seule"));
-        klog("wm: explorer cut refused system file");
-        return;
+    if (cut) {
+        for (int i = 0; i < n; i++) {
+            if (!vfs_writable(paths[i])) {
+                ex_status_set(tr("fichier_systeme__copie_seule"));
+                klog("wm: explorer cut refused system file");
+                return;
+            }
+        }
     }
-    ex_copy(ex_clip, (int)sizeof ex_clip, ex_rows[ex_sel].full);
-    ex_clip_mode = cut ? 2 : 1;
+    if (fileclip_set(paths, n, cut) != 0)
+        return;
     ex_status_set(cut ? tr("couper__pret_a_coller") : tr("copier__pret_a_coller"));
-    klog(cut ? "wm: explorer cut %s" : "wm: explorer copy %s", ex_clip);
+    for (int i = 0; i < n; i++)
+        klog(cut ? "wm: explorer cut %s" : "wm: explorer copy %s", paths[i]);
 }
 
 static void ex_paste(void)
 {
-    if (ex_clip_mode == 0 || ex_clip[0] == '\0') {
+    if (fileclip_count() <= 0) {
         ex_status_set("Le presse-papiers est vide");
         return;
     }
-
-    const char *base = ex_base(ex_clip);
-    char dst[128];
-    ex_unique(dst, (int)sizeof dst, ex_path, base);
-
-    if (ex_clip_mode == 2) {
-        int64_t r = vfs_rename(ex_clip, dst);
-        if (r == 0) {
-            klog("wm: explorer paste %s -> %s", ex_clip, dst);
-            ex_status_set(tr("deplace"));
-            ex_clip_mode = 0;
-            disk_save();
-            ex_scan();
-            return;
-        }
-        ex_status_set(r == WC_EPERM ? tr("fichier_systeme__copie_seule") :
-                      r == WC_EBUSY ? tr("element_en_cours_dutilisation") :
-                      tr("deplacement_impossible"));
-        klog("wm: explorer paste refused %d", (int)r);
-        return;
-    }
-
-    unsigned files = 0;
-    uint64_t bytes = 0;
-    int64_t r = vfs_copy_path(ex_clip, dst, &files, &bytes);
+    int64_t r = fileclip_paste(ex_path, 1);
     if (r < 0) {
         ex_status_set(r == WC_ENOSPC ? tr("memoire_pleine") :
                       r == WC_EPERM ? tr("element_protege") :
                       r == WC_EINVAL ? tr("copie_dans_luimeme_refusee") :
                       "Copie impossible");
         klog("wm: explorer paste refused %d", (int)r);
-        return;
     }
-
-    serial_write("wm: explorer paste ");
-    serial_write(ex_clip);
-    serial_write(" -> ");
-    serial_write(dst);
-    serial_write("\n");
-    serial_write("wm: explorer copy result ");
-    serial_write_dec(files);
-    serial_write(" files, ");
-    serial_write_dec(bytes);
-    serial_write(" bytes\n");
-    klog("wm: explorer paste ok");
-    ex_status_set(vfs_isdir(dst) == 1 ? tr("dossier_copie") : tr("copie"));
-    disk_save();
-    ex_scan();
 }
 
 static void ex_recycle(const char *src);
@@ -2597,7 +2576,7 @@ void explorer_draw(int x, int y, int w, int h)
     bx += 88;
     ex_draw_button(bx, y + 27, 84, 30, tr("cut"), WC_ICON_CUT, ex_has_selection(), mx, my);
     bx += 88;
-    ex_draw_button(bx, y + 27, 84, 30, tr("paste"), WC_ICON_COPY, ex_clip_mode != 0, mx, my);
+    ex_draw_button(bx, y + 27, 84, 30, tr("paste"), WC_ICON_COPY, fileclip_count() > 0, mx, my);
     bx += 88;
     ex_draw_button(bx, y + 27, 100, 30, tr("rename"), WC_ICON_RENAME, ex_has_selection(), mx, my);
     bx += 104;
@@ -3793,6 +3772,11 @@ int explorer_key(int ch)
         klog("wm: explorer ctrl-c copy");
         return 1;
     }
+    if (ch == 24) { /* Ctrl+X cut selected files */
+        ex_copy_selected(1);
+        klog("wm: explorer ctrl-x cut");
+        return 1;
+    }
     if (ch == 22) { /* Ctrl+V paste */
         ex_paste();
         klog("wm: explorer ctrl-v paste");
@@ -4007,7 +3991,6 @@ void explorer_open_at(const char *path)
         ex_path_save();
     ex_sel = -1;
     ex_page = 0;
-    ex_clip_mode = 0;
     ex_dlg = 0;
     ex_status_set(tr("ready"));
     klog("wm: explorer tab %s", ex_tab_name());
@@ -4047,10 +4030,14 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
         /* Empty area: still open menu with no selection. */
         idx = -1;
     }
-    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
-    if (idx >= 0) ex_selected[idx] = 1;
+    /* Right-click on a row that is already part of a multi-selection keeps
+     * that selection, so Copier/Couper in the context menu acts on all of it. */
+    if (!(idx >= 0 && ex_selected[idx])) {
+        for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+        if (idx >= 0) ex_selected[idx] = 1;
+        ex_sel_anchor = idx;
+    }
     ex_sel = idx;
-    ex_sel_anchor = idx;
     ex_ctx_idx = idx;
     ex_ctx_x = mx - x;
     ex_ctx_y = my - y;
@@ -4097,3 +4084,13 @@ const char *explorer_current_path(void) { return ex_path; }
 void explorer_restore_selected(void) { ex_restore_selected(); klog("wm: explorer restore selected"); }
 void explorer_restore_all(void) { ex_restore_all(); klog("wm: explorer restore all"); klog("wm: explorer restore selected"); }
 void explorer_empty_prompt(void) { ex_empty_prompt(); }
+void explorer_paste_result(int ok, int cut, int cancelled)
+{
+    if (cancelled)
+        ex_status_set(tr("annule"));
+    else if (ok)
+        ex_status_set(cut ? tr("deplace") : tr("copie"));
+    else
+        ex_status_set("Operation impossible");
+    ex_scan();
+}

@@ -99,6 +99,11 @@ uint8_t    *tmpfs_data(int idx);
 uint64_t    tmpfs_size(int idx);
 void        tmpfs_truncate(int idx);
 
+/* Real modification time (Unix seconds), stamped on create/write and
+ * restored by a copy so the destination keeps the source's date. */
+uint64_t    tmpfs_mtime(int idx);
+void        tmpfs_set_mtime(int idx, uint64_t mtime);
+
 /* The slot's generation: a number that goes up every time that pool entry
  * becomes a *file*, and 0 while it is free. It exists for one reason — a slot
  * index is a position in an array, and a position can be reused by a different

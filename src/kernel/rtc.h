@@ -16,6 +16,8 @@
 #ifndef WINDCLONE_RTC_H
 #define WINDCLONE_RTC_H
 
+#include <stdint.h>
+
 /* Read the chip once, work out how it counts, and put the answer on the serial
  * line. Safe before the framebuffer: ports only, no allocation, no interrupt. */
 void rtc_init(void);
@@ -34,6 +36,10 @@ void rtc_date(int *dd, int *mo, int *yy);
  * rtc_fmt_date() uses (00..69 is 20xx, 70..99 is 19xx). Returns 0 when no chip
  * has ever answered, which a caller must draw as "no date", not as 1970. */
 int rtc_today(int *dd, int *mo, int *year);
+
+/* Seconds since the Unix epoch (1970-01-01 00:00:00 UTC), or 0 when no
+ * clock answered. Used to stamp tmpfs files so a copy keeps the source date. */
+uint64_t rtc_unix_now(void);
 
 /* How many days a month has, and which weekday a date falls on (0 = Sunday ..
  * 6 = Saturday, -1 for a date that is not one). The taskbar's calendar draws a

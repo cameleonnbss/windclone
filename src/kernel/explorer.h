@@ -43,4 +43,8 @@ void explorer_restore_selected(void);
 void explorer_restore_all(void);
 void explorer_empty_prompt(void);
 
+/* Called by the shared file-op engine when a paste finishes or is cancelled:
+ * updates the status line and rescans so counters and rows are current. */
+void explorer_paste_result(int ok, int cut, int cancelled);
+
 #endif

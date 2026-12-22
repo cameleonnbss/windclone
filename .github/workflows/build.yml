@@ -207,7 +207,7 @@ jobs:
               txt = open('/tmp/wc-wm.log','rb').read().decode('latin-1','replace')
           except FileNotFoundError:
               txt = open('/tmp/shot-deleteoui.log','rb').read().decode('latin-1','replace')
-          need = ["wm: explorer recycle docs/commandes (2).txt",
+          need = ["wm: explorer recycle docs/commandes - Copie.txt",
                   "wm: explorer delete confirmed", "wm: explorer delete cancelled"]
           for n in need:
               if n not in txt:
@@ -275,7 +275,9 @@ jobs:
                   "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
                   "wm: explorer cut docs/travail/commandes.txt",
                   "wm: explorer address docs",
-                  "wm: explorer recycle docs/commandes (2).txt",
+                  "wm: fileclip conflict docs/travail/commandes.txt -> docs/commandes.txt",
+                  "wm: fileclip conflict keepboth docs/travail/commandes.txt -> docs/commandes - Copie.txt",
+                  "wm: explorer recycle docs/commandes - Copie.txt",
                   "wm: explorer rename docs/travail -> docs/archive",
                   "wm: explorer recycle docs/archive",
                   "wm: explorer restore selected",
@@ -284,6 +286,51 @@ jobs:
               if n not in txt:
                   raise SystemExit('FAIL: missing %s' % n)
           print('FILEOPS OK')
+          PY
+
+      - name: File clipboard (fileclip)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-wm.log
+          python3 tools/qemu-desktop.py windclone.iso fileclip > /tmp/shot-fileclip.log 2>&1
+          echo "=== fileclip log ==="; cat /tmp/shot-fileclip.log
+          python3 - <<'PY'
+          import re
+          try:
+              txt = open('/tmp/wc-wm.log','rb').read().decode('latin-1','replace')
+          except FileNotFoundError:
+              txt = open('/tmp/shot-fileclip.log','rb').read().decode('latin-1','replace')
+          need = ["wm: explorer select all", "wm: explorer copy tmp/source/sous",
+                  "wm: explorer copy tmp/source/deux.txt",
+                  "wm: explorer copy tmp/source/un.txt",
+                  "wm: fileclip progress show 4 files", "wm: fileclip progress 4/4",
+                  "wm: fileclip meta tmp/cible/un.txt 486 ",
+                  "wm: fileclip meta tmp/cible/deux.txt 403 ",
+                  "wm: fileclip meta tmp/cible/sous/trois.csv 132 ",
+                  "wm: fileclip meta tmp/cible/sous/quatre.md 341 ",
+                  "wm: fileclip done 4 files, 1362 bytes",
+                  "wm: fileclip conflict tmp/source/sous -> tmp/cible/sous",
+                  "wm: fileclip conflict keepboth tmp/source/sous -> tmp/cible/sous - Copie",
+                  "wm: fileclip conflict replace tmp/cible/deux.txt",
+                  "wm: fileclip conflict replace tmp/cible/un.txt"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          for path, size in (("tmp/cible/un.txt", 486),
+                             ("tmp/cible/deux.txt", 403),
+                             ("tmp/cible/sous/trois.csv", 132),
+                             ("tmp/cible/sous/quatre.md", 341),
+                             ("tmp/cible/sous - Copie/trois.csv", 132),
+                             ("tmp/cible/sous - Copie/quatre.md", 341)):
+              m = re.search(r"wm: fileclip meta %s (\d+) (\d+) (\d+)" % re.escape(path), txt)
+              if not m:
+                  raise SystemExit('FAIL: no meta for %s' % path)
+              got, smt, dmt = (int(x) for x in m.groups())
+              if got != size or smt != dmt:
+                  raise SystemExit('FAIL: meta mismatch for %s (%d %d %d)' % (path, got, smt, dmt))
+          print('FILECLIP OK')
           PY
 
       - uses: actions/upload-artifact@v4

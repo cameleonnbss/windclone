@@ -102,6 +102,10 @@ int64_t vfs_size(int fd);
  * -WC_ENAMETOOLONG on a path the store cannot name. */
 int64_t vfs_remove(const char *path);
 
+/* Recursive delete: a file is vfs_remove, a directory removes its whole
+ * subtree first (writable store or FAT volume). Used by replace and cut. */
+int64_t vfs_remove_tree(const char *path);
+
 /* Create a directory in the writable store. -WC_EPERM when the archive owns
  * the name, -WC_EEXIST when either store does, -WC_ENOSPC when the pool is
  * full. A directory has no bytes; it is a name that children use as a prefix. */
@@ -136,9 +140,13 @@ int64_t vfs_copy_path(const char *from, const char *to,
  * asked, in the same order open() uses. */
 int vfs_exists(const char *path);
 
-/* Real modification time (Unix seconds, from the ustar header) for an archive
- * file, 0 when the path is not in the read-only archive. */
+/* Real modification time (Unix seconds) for an archive file (from the ustar
+ * header) or a tmpfs entry, 0 when the path has none. */
 uint64_t vfs_mtime(const char *path);
+
+/* Set the modification time of a tmpfs entry (a no-op for FAT, -WC_EPERM
+ * for a read-only archive name). A copy calls this with the source's value. */
+int64_t vfs_set_mtime(const char *path, uint64_t mtime);
 
 /* Is this path owned by the writable store? The archive is read-only, and the
  * Explorer needs that answer to refuse a cut without refusing a copy. */

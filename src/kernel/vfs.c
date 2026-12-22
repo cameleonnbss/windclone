@@ -511,7 +511,36 @@ uint64_t vfs_mtime(const char *path)
     if (fatvol >= 0)
         return 0;
     const struct initrd_file *f = initrd_find(rpath);
-    return f ? f->mtime : 0;
+    if (f)
+        return f->mtime;
+    char name[TMPFS_NAME_MAX];
+    if (tmpfs_norm(rpath, name, sizeof name) != 0)
+        return 0;
+    int idx = tmpfs_lookup(name);
+    return idx >= 0 ? tmpfs_mtime(idx) : 0;
+}
+
+int64_t vfs_set_mtime(const char *path, uint64_t mtime)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0)
+        return 0;              /* FAT entries keep their own date fields */
+    if (initrd_find(rpath) != NULL)
+        return WC_EPERM;
+    char name[TMPFS_NAME_MAX];
+    rr = tmpfs_norm(rpath, name, sizeof name);
+    if (rr != 0) return rr;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0)
+        return WC_ENOENT;
+    tmpfs_set_mtime(idx, mtime);
+    return 0;
 }
 
 int64_t vfs_dirent(uint64_t index, struct wc_dirent *out)
@@ -764,8 +793,13 @@ static int64_t copy_one_file(const char *from, const char *to,
         total += got;
     }
 
+    uint64_t mt = vfs_mtime(from);
     vfs_close(in);
-    vfs_close(out);
+    int64_t wr = vfs_close(out);
+    if (wr < 0)
+        return wr;
+    if (mt != 0)
+        vfs_set_mtime(to, mt);
     n->files++;
     n->bytes += (uint64_t)total;
     return 0;
@@ -985,6 +1019,22 @@ static int64_t remove_tmpfs_tree(const char *path)
         }
     }
     return vfs_remove(norm);
+}
+
+int64_t vfs_remove_tree(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0) {
+        if (rpath[0] == '\0') return WC_EPERM;
+        return fat_delete_tree(fatvol, rpath);
+    }
+    return remove_tmpfs_tree(path);
 }
 
 int64_t vfs_rename(const char *from, const char *to)

@@ -1256,12 +1256,12 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer select commandes.txt")
         mon.click(291, 118)                            # Copier
         wait_serial(r"wm: explorer copy docs/commandes.txt")
-        mon.click(467, 118)                            # Coller -> commandes (2).txt
-        wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes \(2\).txt")
+        mon.click(467, 118)                            # Coller -> commandes - Copie.txt
+        wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes - Copie.txt")
         mon.click(400, 215)                            # select the copy (row 0 after sort)
-        wait_serial(r"wm: explorer select commandes \(2\).txt")
+        wait_serial(r"wm: explorer select commandes - Copie.txt")
         mon.click(667, 118)                            # Supprimer (recycle)
-        wait_serial(r"wm: explorer recycle docs/commandes \(2\).txt")
+        wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
 
         # Open the Corbeille via the sidebar (index 5).
         mon.click(142, 364)
@@ -1282,11 +1282,11 @@ def scenario_actions(sc, mon, W, H):
         mon.click(291, 118)
         wait_serial(r"wm: explorer copy docs/commandes.txt")
         mon.click(467, 118)
-        wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes \(2\).txt")
+        wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes - Copie.txt")
         mon.click(400, 241)
-        wait_serial(r"wm: explorer select commandes \(2\).txt")
+        wait_serial(r"wm: explorer select commandes - Copie.txt")
         mon.click(667, 118)
-        wait_serial(r"wm: explorer recycle docs/commandes \(2\).txt")
+        wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
         mon.click(142, 364)                            # Corbeille
         time.sleep(0.5)
         mon.click(400, 215)
@@ -2257,13 +2257,16 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer cut docs/travail/commandes.txt")
         mon.click(300, 163)                            # Retour (back)
         wait_serial(r"wm: explorer address docs")
-        mon.click(467, 118)                            # Coller beside the original
-        wait_serial(r"wm: explorer paste docs/travail/commandes.txt -> docs/commandes \(2\).txt")
+        mon.click(467, 118)                            # Coller beside the original -> overwrite prompt
+        wait_serial(r"wm: fileclip conflict docs/travail/commandes.txt -> docs/commandes.txt")
+        mon.click(508, 446)                            # Conserver les deux
+        wait_serial(r"wm: fileclip conflict keepboth docs/travail/commandes.txt -> docs/commandes - Copie.txt")
+        wait_serial(r"wm: explorer paste docs/travail/commandes.txt -> docs/commandes - Copie.txt")
 
         mon.click(400, 241)                            # second row: the pasted copy
-        wait_serial(r"wm: explorer select commandes \(2\).txt")
+        wait_serial(r"wm: explorer select commandes - Copie.txt")
         mon.click(667, 118)                            # Supprimer
-        wait_serial(r"wm: explorer recycle docs/commandes \(2\).txt")
+        wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
 
         mon.click(400, 215)                            # the folder is row 0
         mon.key("f2")                                  # Renommer via raccourci F2
@@ -2289,6 +2292,107 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("OUI")
         mon.key("ret")
         wait_serial(r"wm: explorer empty confirmed")
+
+    elif sc == "fileclip":
+        # Shared file clipboard end to end: create two files and a folder with
+        # two nested files through the shell, copy all three items with Ctrl+C
+        # from the Explorer, paste them into another folder with Ctrl+V, check
+        # the tree/sizes/mtimes, then paste again to trigger overwrite prompts.
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        mon.type_text("md /tmp/source\n")
+        wait_serial(r"shell: md tmp/source")
+        mon.type_text("md /tmp/source/sous\n")
+        wait_serial(r"shell: md tmp/source/sous")
+        mon.type_text("md /tmp/cible\n")
+        wait_serial(r"shell: md tmp/cible")
+        for src, dst, size in (("commandes.txt", "/tmp/source/un.txt", 486),
+                               ("lisez-moi.txt", "/tmp/source/deux.txt", 403),
+                               ("donnees.csv", "/tmp/source/sous/trois.csv", 132),
+                               ("notes.md", "/tmp/source/sous/quatre.md", 341)):
+            mon.type_text("copy /docs/%s %s\n" % (src, dst))
+            wait_serial(r"copy: wrote %d bytes to %s" % (size, re.escape(dst)))
+
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        wait_serial(r"wm: explorer opened")
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/source")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp/source")
+        wait_serial(r"wm: explorer rows 3")
+
+        mon.key("ctrl-a")
+        wait_serial(r"wm: explorer select all")
+        mark = len(read_log())
+        mon.key("ctrl-c")
+        for p in ("tmp/source/sous", "tmp/source/deux.txt", "tmp/source/un.txt"):
+            wait_serial_after(mark, r"wm: explorer copy %s" % re.escape(p))
+
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp/cible")
+        wait_serial(r"wm: explorer rows 0")
+
+        mark = len(read_log())
+        mon.key("ctrl-v")
+        wait_serial_after(mark, r"wm: fileclip done 4 files, 1362 bytes")
+        seg = read_log()[mark:]
+        if "wm: fileclip progress show 4 files" not in seg:
+            raise SystemExit("fileclip: progress window was not announced")
+        if "wm: fileclip progress 4/4" not in seg:
+            raise SystemExit("fileclip: progress never reached 4/4")
+        for path, size in (("tmp/cible/un.txt", 486),
+                           ("tmp/cible/deux.txt", 403),
+                           ("tmp/cible/sous/trois.csv", 132),
+                           ("tmp/cible/sous/quatre.md", 341)):
+            m = re.search(r"wm: fileclip meta %s (\d+) (\d+) (\d+)" % re.escape(path), seg)
+            if not m:
+                raise SystemExit("fileclip: missing meta for %s" % path)
+            got, smt, dmt = (int(x) for x in m.groups())
+            if got != size:
+                raise SystemExit("fileclip: %s is %d bytes, expected %d" % (path, got, size))
+            if smt != dmt:
+                raise SystemExit("fileclip: %s date not preserved (%d != %d)" % (path, smt, dmt))
+
+        # Verify the copied tree through the Explorer itself.
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible/sous")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp/cible/sous")
+        wait_serial(r"wm: explorer rows 2")
+        mon.click(300, 163)                            # Retour
+        wait_serial(r"wm: explorer address tmp/cible")
+        wait_serial(r"wm: explorer rows 3")
+
+        # Paste a second time: three conflicts, resolve keep-both then replace.
+        mark = len(read_log())
+        mon.key("ctrl-v")
+        wait_serial_after(mark, r"wm: fileclip conflict tmp/source/sous -> tmp/cible/sous")
+        mon.click(508, 446)                            # Conserver les deux
+        wait_serial_after(mark, r"wm: fileclip conflict keepboth tmp/source/sous -> tmp/cible/sous - Copie")
+        wait_serial_after(mark, r"wm: fileclip conflict tmp/source/deux.txt -> tmp/cible/deux.txt")
+        mon.click(326, 446)                            # Remplacer
+        wait_serial_after(mark, r"wm: fileclip conflict replace tmp/cible/deux.txt")
+        wait_serial_after(mark, r"wm: fileclip conflict tmp/source/un.txt -> tmp/cible/un.txt")
+        mon.click(326, 446)                            # Remplacer
+        wait_serial_after(mark, r"wm: fileclip conflict replace tmp/cible/un.txt")
+        wait_serial_after(mark, r"wm: fileclip done 4 files, 1362 bytes")
+        seg = read_log()[mark:]
+        for path, size in (("tmp/cible/sous - Copie/trois.csv", 132),
+                           ("tmp/cible/sous - Copie/quatre.md", 341),
+                           ("tmp/cible/deux.txt", 403),
+                           ("tmp/cible/un.txt", 486)):
+            m = re.search(r"wm: fileclip meta %s (\d+) (\d+) (\d+)" % re.escape(path), seg)
+            if not m:
+                raise SystemExit("fileclip: missing second meta for %s" % path)
+            got, smt, dmt = (int(x) for x in m.groups())
+            if got != size or smt != dmt:
+                raise SystemExit("fileclip: second paste metadata mismatch for %s" % path)
+        mon.click(400, 160)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible/sous - Copie")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address tmp/cible/sous - Copie")
+        wait_serial(r"wm: explorer rows 2")
 
     elif sc == "explorer2":
         # Recursive copy of a real folder tree, Windows-style address bar,
@@ -2335,26 +2439,26 @@ def scenario_actions(sc, mon, W, H):
         mon.click(291, 118)                   # Copier
         wait_serial(r"wm: explorer copy tmp/gros")
         mon.click(467, 118)                   # Coller
-        wait_serial(r"wm: explorer paste tmp/gros -> tmp/gros \(2\)")
+        wait_serial(r"wm: explorer paste tmp/gros -> tmp/gros - Copie")
         wait_serial(r"wm: explorer copy result 14 files, 6804 bytes")
 
         mon.click(400, 160)
-        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/gros (2)")
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/gros - Copie")
         mon.key("ret")
-        wait_serial(r"wm: explorer address tmp/gros \(2\)")
+        wait_serial(r"wm: explorer address tmp/gros - Copie")
         wait_serial(r"wm: explorer rows 13")
 
         # Drag the first file out of the window, onto the desktop Recycle Bin.
         mon.drag(400, 241, -346, 59)          # f01 (below the sous folder) to the bin
-        wait_serial(r"wm: explorer recycle tmp/gros \(2\)/f01\.txt -> Corbeille/f01\.txt")
+        wait_serial(r"wm: explorer recycle tmp/gros - Copie/f01\.txt -> Corbeille/f01\.txt")
 
         # Back to the parent: drag the copied folder onto the empty folder.
         mon.click(400, 160)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp")
-        mon.drag(400, 267, 0, -52)            # gros (2) -> cible
-        wait_serial(r"wm: explorer drop tmp/gros \(2\) -> tmp/cible/gros \(2\)")
+        mon.drag(400, 267, 0, -52)            # gros - Copie -> cible
+        wait_serial(r"wm: explorer drop tmp/gros - Copie -> tmp/cible/gros - Copie")
 
         mon.click(400, 160)
         mon.type_text("C:/nope")
@@ -8423,7 +8527,7 @@ MARKERS = {
     # v0.1.74: Explorer and Parametres, from the desktop icons to the state
     # changes they own. The row command is read from the VFS, not asserted:
     # the marker only says a real /docs name reached the shell.
-    "deleteoui": ["wm: explorer recycle docs/commandes (2).txt",
+    "deleteoui": ["wm: explorer recycle docs/commandes - Copie.txt",
                   "wm: explorer delete confirmed", "wm: explorer delete cancelled"],
     "cmdpaste":  ["shell: interrupted", "note: copied",
                   "shell: note exited with 7",
@@ -8685,11 +8789,11 @@ MARKERS = {
                   "wm: login session layout=azerty password=1"],
     "explorer2": ["wm: explorer address docs", "wm: explorer address tmp",
                   "wm: explorer mkdir tmp/cible", "wm: explorer copy tmp/gros",
-                  "wm: explorer paste tmp/gros -> tmp/gros (2)",
+                  "wm: explorer paste tmp/gros -> tmp/gros - Copie",
                   "wm: explorer copy result 14 files, 6804 bytes",
-                  "wm: explorer address tmp/gros (2)", "wm: explorer rows 13",
-                  "wm: explorer recycle tmp/gros (2)/f01.txt -> Corbeille/f01.txt",
-                  "wm: explorer drop tmp/gros (2) -> tmp/cible/gros (2)",
+                  "wm: explorer address tmp/gros - Copie", "wm: explorer rows 13",
+                  "wm: explorer recycle tmp/gros - Copie/f01.txt -> Corbeille/f01.txt",
+                  "wm: explorer drop tmp/gros - Copie -> tmp/cible/gros - Copie",
                   "wm: explorer address refused nope"],
     "navbrowse": ["wm: explorer opened", "wm: explorer address tmp",
                    "wm: explorer mkdir tmp/nav", "wm: explorer address tmp/nav",
@@ -8803,11 +8907,40 @@ MARKERS = {
                   "wm: explorer paste docs/commandes.txt -> docs/travail/commandes.txt",
                   "wm: explorer cut docs/travail/commandes.txt",
                   "wm: explorer address docs",
-                  "wm: explorer recycle docs/commandes (2).txt",
+                  "wm: fileclip conflict docs/travail/commandes.txt -> docs/commandes.txt",
+                  "wm: fileclip conflict keepboth docs/travail/commandes.txt -> docs/commandes - Copie.txt",
+                  "wm: explorer recycle docs/commandes - Copie.txt",
                   "wm: explorer rename docs/travail -> docs/archive",
                   "wm: explorer recycle docs/archive",
                   "wm: explorer restore all",
                   "wm: explorer empty confirmed"],
+    "fileclip": ["shell: md tmp/source", "shell: md tmp/source/sous",
+                  "shell: md tmp/cible",
+                  "copy: wrote 486 bytes to /tmp/source/un.txt",
+                  "copy: wrote 403 bytes to /tmp/source/deux.txt",
+                  "copy: wrote 132 bytes to /tmp/source/sous/trois.csv",
+                  "copy: wrote 341 bytes to /tmp/source/sous/quatre.md",
+                  "wm: explorer address tmp/source", "wm: explorer rows 3",
+                  "wm: explorer select all", "wm: explorer copy tmp/source/sous",
+                  "wm: explorer copy tmp/source/deux.txt",
+                  "wm: explorer copy tmp/source/un.txt",
+                  "wm: explorer address tmp/cible", "wm: explorer rows 0",
+                  "wm: fileclip progress show 4 files", "wm: fileclip progress 4/4",
+                  "wm: fileclip meta tmp/cible/un.txt 486 ",
+                  "wm: fileclip meta tmp/cible/deux.txt 403 ",
+                  "wm: fileclip meta tmp/cible/sous/trois.csv 132 ",
+                  "wm: fileclip meta tmp/cible/sous/quatre.md 341 ",
+                  "wm: fileclip done 4 files, 1362 bytes",
+                  "wm: explorer address tmp/cible/sous", "wm: explorer rows 2",
+                  "wm: explorer address tmp/cible", "wm: explorer rows 3",
+                  "wm: fileclip conflict tmp/source/sous -> tmp/cible/sous",
+                  "wm: fileclip conflict keepboth tmp/source/sous -> tmp/cible/sous - Copie",
+                  "wm: fileclip conflict tmp/source/deux.txt -> tmp/cible/deux.txt",
+                  "wm: fileclip conflict replace tmp/cible/deux.txt",
+                  "wm: fileclip conflict tmp/source/un.txt -> tmp/cible/un.txt",
+                  "wm: fileclip conflict replace tmp/cible/un.txt",
+                  "wm: explorer address tmp/cible/sous - Copie",
+                  "wm: explorer rows 2"],
     # v0.1.42: cmd's `move`, the verb that is not a rename. The arithmetic (the
     # entry count dropping by one when a name is overwritten) is asserted inside
     # the scenario; these are the lines the claim turns on - a plain move, the
