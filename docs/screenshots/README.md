@@ -1,28 +1,27 @@
 # Screenshots
 
-Each PNG here is the framebuffer of a QEMU run, captured by
-`tools/qemu-desktop.py` after real PS/2 mouse and keyboard input. They are not
-mock-ups.
+Each PNG here is the framebuffer of a QEMU run, captured after real PS/2 mouse
+and keyboard input (the monitor sequence of `tools/qemu-desktop.py`). They are
+not mock-ups.
 
-The 0.1.77 set:
+The 0.1.422 set (beta):
 
 | File | Scenario |
 |---|---|
-| `login.png` | First-boot sign-in with AZERTY/QWERTY and the optional password |
-| `desktop.png` | Desktop after sign-in, Bloom wallpaper |
-| `explorer.png` | Explorer with the Windows-style address bar |
-| `fileops.png` | Recursive folder copy and file operations |
-| `browser.png` | Built-in browser showing the local test page |
-| `start-menu.png` | Start menu |
+| `login.png` | Locked session screen with AZERTY/QWERTY and the optional password |
+| `desktop.png` | Desktop after sign-in, Bloom wallpaper, Windows icons and taskbar |
+| `wallpaper.png` | Wallpaper alone, with the windows hidden |
+| `explorer.png` | File Explorer with sidebar, address bar and file list |
+| `start-menu.png` | Start menu with pinned applications and search |
 | `settings.png` | Settings |
-| `quick-settings.png` | Quick settings |
-| `wallpaper.png` | Bloom at the desktop resolution, windows hidden |
-| `redmi-desktop.png` | Desktop, phone portrait 9:16 |
-| `redmi-start.png` | Start menu, phone portrait 9:16 |
-| `redmi-explorer.png` | File Explorer, phone portrait 9:16 |
-| `redmi-settings.png` | Settings, phone portrait 9:16 |
-| `redmi-terminal.png` | Terminal / PowerShell, phone portrait 9:16 |
-| `redmi-browser.png` | Browser showing YouTube, phone portrait 9:16 |
+| `notepad.png` | Notepad |
+| `paint.png` | Paint |
+| `github.png` | Browser showing github.com over HTTPS with a verified certificate |
+| `youtube.png` | Browser showing the YouTube home page with its video grid |
+| `youtube-play.png` | Video player decoding a real YouTube DASH stream (H.264 video, separate AAC audio) |
 
-The old 0.1.76 captures were removed when the assets changed, so no screenshot
-shows the previous generated background or the old icon set.
+The account in the captures is the default local account, `user`. All the
+ISO builds boot live from RAM, so no user name from a real person is stored or
+shown.
+
+The captures come from a 1024x768 framebuffer with the beta build `0.1.422`.

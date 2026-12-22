@@ -143,6 +143,7 @@ static int  ex_props_writable;
 static int  ex_props_items;
 static unsigned ex_props_total;
 static char ex_props_date[16];
+static int  ex_props_tab;   /* 0 general, 1 details, 2 security */
 
 /* The name dialog. One field, two verbs, and the keyboard while it is up. */
 static int  ex_dlg;             /* 0 none, 1 new folder, 2 rename */
@@ -2670,7 +2671,21 @@ static void ex_props_open(int idx)
     }
     ex_copy(ex_props_parent, (int)sizeof ex_props_parent, ex_path);
     ex_props = 1;
+    ex_props_tab = 0;
     serial_write("wm: explorer properties "); serial_write(ex_props_name); serial_write("\n");
+    {
+        char typebuf[40];
+        if (idx >= 0 && idx < ex_count)
+            ex_copy(typebuf, (int)sizeof typebuf, ex_type_label(&ex_rows[idx]));
+        else
+            ex_copy(typebuf, (int)sizeof typebuf, ex_props_dir ? "Dossier de fichiers" : "Fichier");
+        serial_write("props: general name="); serial_write(ex_props_name);
+        serial_write(" type="); serial_write(typebuf);
+        serial_write(" size=");
+        serial_write_dec((uint64_t)(ex_props_dir ? ex_props_total : ex_props_size));
+        serial_write(" date="); serial_write(ex_props_date);
+        serial_write(" tabs general details security\n");
+    }
     if (ex_props_name[0] && ex_props_name[1] == ':' && ex_props_name[2] == '\0') {
         serial_write("props: drive ");
         serial_write(ex_props_name);
@@ -2682,10 +2697,20 @@ static void ex_props_open(int idx)
     }
 }
 
+void explorer_show_properties_selected(void)
+{
+    if (ex_count <= 0 || ex_sel < 0 || ex_sel >= ex_count) {
+        serial_write("wm: explorer properties no selection\n");
+        return;
+    }
+    ex_props_open(ex_sel);
+    serial_write("wm: shortcut Alt+Entree properties\n");
+}
+
 static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
 {
     (void)mx; (void)my;
-    int pw = 440, ph = 250;
+    int pw = 440, ph = 320;
     int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
     if (px < x + 4) px = x + 4;
     if (py < y + 4) py = y + 4;
@@ -2694,92 +2719,104 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(px, py, pw, ph, 8, C_BORDER_CHROME);
     gfx_round_rect(px + 1, py + 1, pw - 2, ph - 2, 7, C_WHITE_CHROME);
     gfx_blit_argb(wc_icon_pixels(ex_props_dir ? WC_ICON_FOLDER : WC_ICON_FILE_GENERIC, 24),
-                  24, px + 18, py + 14);
-    gfx_text_ui_bold(px + 50, py + 18, tr("proprietes"), C_INK_CHROME);
-    int ry = py + 58;
-    gfx_text_ui(px + 20, ry, "Nom", C_MUTED_CHROME);
-    gfx_text_ui_ellipsis(px + 130, ry, ex_props_name, pw - 150, C_INK_CHROME);
-    ry += 26;
-    gfx_text_ui(px + 20, ry, "Type", C_MUTED_CHROME);
-    gfx_text_ui(px + 130, ry, ex_props_dir ? "Dossier de fichiers" : "Fichier", C_INK_CHROME);
-    ry += 26;
-    gfx_text_ui(px + 20, ry, "Emplacement", C_MUTED_CHROME);
-    gfx_text_ui_ellipsis(px + 130, ry, ex_props_parent[0] ? ex_props_parent : "C:\\",
-                         pw - 150, C_INK_CHROME);
-    ry += 26;
-    gfx_text_ui(px + 20, ry, "Chemin", C_MUTED_CHROME);
-    gfx_text_ui_ellipsis(px + 130, ry, ex_props_path, pw - 150, C_INK_CHROME);
-    ry += 26;
-    gfx_text_ui(px + 20, ry, "Taille", C_MUTED_CHROME);
+                  24, px + 18, py + 12);
+    gfx_text_ui_bold(px + 50, py + 16, tr("proprietes"), C_INK_CHROME);
+    /* Tabs: the same three pages a Windows file Properties window offers. */
+    static const char *const tabs[3] = { "Général", "Détails", "Sécurité" };
+    for (int t = 0; t < 3; t++) {
+        int tx = px + 18 + t * 112, ty = py + 42;
+        int on = (ex_props_tab == t);
+        gfx_round_rect(tx, ty, 108, 24, 4, on ? C_ACCENT_CHROME : gfx_rgb(0xF2, 0xF2, 0xF2));
+        gfx_frame(tx, ty, 108, 24, C_BORDER_CHROME);
+        gfx_text_ui(tx + (108 - gfx_text_ui_width(tabs[t])) / 2, ty + 5, tabs[t],
+                    on ? C_WHITE_CHROME : C_INK_CHROME);
+    }
+    int ry = py + 76;
+    char typebuf[40];
+    if (ex_props_dir) ex_copy(typebuf, (int)sizeof typebuf, "Dossier de fichiers");
+    else if (ex_props_name[0] && ex_props_path[0]) {
+        const char *dot = 0;
+        for (const char *q = ex_props_name; *q; q++) if (*q == '.') dot = q;
+        if (dot && (ex_ends_with(dot, ".exe"))) ex_copy(typebuf, (int)sizeof typebuf, "Application");
+        else if (dot && ex_ends_with(dot, ".txt")) ex_copy(typebuf, (int)sizeof typebuf, "Document texte");
+        else if (dot && ex_ends_with(dot, ".md")) ex_copy(typebuf, (int)sizeof typebuf, "Document Markdown");
+        else if (dot && ex_ends_with(dot, ".csv")) ex_copy(typebuf, (int)sizeof typebuf, "Feuille de calcul CSV");
+        else if (dot && ex_ends_with(dot, ".pdf")) ex_copy(typebuf, (int)sizeof typebuf, "Document PDF");
+        else if (dot && ex_ends_with(dot, ".png")) ex_copy(typebuf, (int)sizeof typebuf, "Image");
+        else if (dot && ex_ends_with(dot, ".bmp")) ex_copy(typebuf, (int)sizeof typebuf, "Image");
+        else if (dot && ex_ends_with(dot, ".jpg")) ex_copy(typebuf, (int)sizeof typebuf, "Image");
+        else ex_copy(typebuf, (int)sizeof typebuf, "Fichier");
+    } else ex_copy(typebuf, (int)sizeof typebuf, "Fichier");
+    char sz[48]; int sn = 0;
+    unsigned long long amount = ex_props_dir ? (unsigned long long)ex_props_total
+                                             : (unsigned long long)ex_props_size;
+    char tmp[24]; int ti = 0;
+    if (amount == 0) tmp[ti++] = '0';
+    while (amount > 0) { tmp[ti++] = (char)('0' + amount % 10); amount /= 10; }
+    while (ti > 0) sz[sn++] = tmp[--ti];
     if (ex_props_dir) {
-        char sz[48]; int n = 0;
-        /* item count */
-        char tmp[12]; int t = 0; int v = ex_props_items;
-        if (v == 0) tmp[t++] = '0';
-        while (v > 0) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
-        while (t > 0) sz[n++] = tmp[--t];
-        const char *u = " elements, ";
-        for (int i = 0; u[i]; i++) sz[n++] = u[i];
-        v = (int)ex_props_total; t = 0;
-        if (v == 0) tmp[t++] = '0';
-        while (v > 0) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
-        while (t > 0) sz[n++] = tmp[--t];
-        const char *u2 = " octets";
-        for (int i = 0; u2[i]; i++) sz[n++] = u2[i];
-        sz[n] = '\0';
-        gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
+        const char *u = " octets"; /* item count is on the details tab */
+        for (int i = 0; u[i]; i++) sz[sn++] = u[i];
     } else {
-        char sz[24];
-        int n = 0, v = (int)ex_props_size;
-        char tmp[12]; int t = 0;
-        if (v == 0) tmp[t++] = '0';
-        while (v > 0) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
-        while (t > 0) sz[n++] = tmp[--t];
         const char *u = " octets";
-        for (int i = 0; u[i]; i++) sz[n++] = u[i];
-        sz[n] = '\0';
+        for (int i = 0; u[i]; i++) sz[sn++] = u[i];
+    }
+    sz[sn] = '\0';
+    if (ex_props_tab == 0) {
+        gfx_text_ui(px + 20, ry, "Nom", C_MUTED_CHROME);
+        gfx_text_ui_ellipsis(px + 130, ry, ex_props_name, pw - 150, C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Type", C_MUTED_CHROME);
+        gfx_text_ui_ellipsis(px + 130, ry, typebuf, pw - 150, C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Emplacement", C_MUTED_CHROME);
+        gfx_text_ui_ellipsis(px + 130, ry, ex_props_parent[0] ? ex_props_parent : "C:\\",
+                             pw - 150, C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Taille", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
-    }
-    ry += 26;
-    gfx_text_ui(px + 20, ry, "Date", C_MUTED_CHROME);
-    gfx_text_ui(px + 130, ry, ex_props_date, C_INK_CHROME);
-    ry += 26;
-    if (ex_props_name[0] && ex_props_name[1] == ':' && ex_props_name[2] == '\0') {
-        /* drive space */
-        char letter = ex_props_name[0];
-        for (int i = 0; i < volume_count(); i++) {
-            struct wc_volume_info v;
-            if (volume_get(i, &v) != 0) continue;
-            if (v.letter != letter) continue;
-            gfx_text_ui(px + 20, ry, "Espace utilise", C_MUTED_CHROME);
-            char buf[32]; int n=0;
-            unsigned used = v.total_bytes - v.free_bytes;
-            /* crude decimal */
-            char tmp[16]; int t=0; unsigned u=used;
-            if (u==0) tmp[t++]='0';
-            while (u>0){tmp[t++]=(char)('0'+u%10);u/=10;}
-            while (t>0) buf[n++]=tmp[--t];
-            buf[n]='\0';
-            gfx_text_ui(px + 130, ry, buf, C_INK_CHROME);
-            ry += 26;
-            gfx_text_ui(px + 20, ry, "Espace libre", C_MUTED_CHROME);
-            n=0; u=v.free_bytes; t=0;
-            if (u==0) tmp[t++]='0';
-            while (u>0){tmp[t++]=(char)('0'+u%10);u/=10;}
-            while (t>0) buf[n++]=tmp[--t];
-            buf[n]='\0';
-            gfx_text_ui(px + 130, ry, buf, C_INK_CHROME);
-            ry += 26;
-            break;
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Date", C_MUTED_CHROME);
+        gfx_text_ui(px + 130, ry, ex_props_date, C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
+        gfx_text_ui(px + 130, ry, ex_props_writable ? "Lecture/écriture" : "Lecture seule",
+                    C_INK_CHROME);
+    } else if (ex_props_tab == 1) {
+        gfx_text_ui(px + 20, ry, "Type", C_MUTED_CHROME);
+        gfx_text_ui(px + 130, ry, typebuf, C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Taille", C_MUTED_CHROME);
+        gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
+        ry += 24;
+        if (ex_props_dir) {
+            char cnt[32]; int n = 0;
+            char t2[16]; int t = 0; int v = ex_props_items;
+            if (v == 0) t2[t++] = '0';
+            while (v > 0) { t2[t++] = (char)('0' + v % 10); v /= 10; }
+            while (t > 0) cnt[n++] = t2[--t];
+            const char *u = " elements"; for (int i = 0; u[i]; i++) cnt[n++] = u[i];
+            cnt[n] = '\0';
+            gfx_text_ui(px + 20, ry, "Éléments", C_MUTED_CHROME);
+            gfx_text_ui(px + 130, ry, cnt, C_INK_CHROME);
+            ry += 24;
         }
+        gfx_text_ui(px + 20, ry, "Date", C_MUTED_CHROME);
+        gfx_text_ui(px + 130, ry, ex_props_date, C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Chemin", C_MUTED_CHROME);
+        gfx_text_ui_ellipsis(px + 130, ry, ex_props_path, pw - 150, C_INK_CHROME);
+    } else {
+        gfx_text_ui(px + 20, ry, "Propriétaire", C_MUTED_CHROME);
+        gfx_text_ui(px + 130, ry, tr("utilisateur"), C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Accès", C_MUTED_CHROME);
+        gfx_text_ui(px + 130, ry, ex_props_writable ? "Lecture et écriture" : "Lecture seule",
+                    C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Chemin", C_MUTED_CHROME);
+        gfx_text_ui_ellipsis(px + 130, ry, ex_props_path, pw - 150, C_INK_CHROME);
     }
-    ry += 0;
-    gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
-    gfx_text_ui(px + 130, ry, ex_props_writable ? tr("lecture__ecriture") : "Lecture seule",
-                C_INK_CHROME);
-    gfx_round_rect(px + pw - 210, py + ph - 44, 92, 28, 4, C_ACCENT_CHROME);
-    gfx_text_ui(px + pw - 210 + (92 - gfx_text_ui_width("Fermer")) / 2,
-                py + ph - 36, "Fermer", C_WHITE_CHROME);
     gfx_round_rect(px + pw - 112, py + ph - 44, 92, 28, 4, C_ACCENT_CHROME);
     gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width("Fermer")) / 2,
                 py + ph - 36, "Fermer", C_WHITE_CHROME);
@@ -3785,6 +3822,21 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
     }
 
     if (ex_props) {
+        int pw = 440, ph = 320;
+        int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
+        if (px < x + 4) px = x + 4;
+        if (py < y + 4) py = y + 4;
+        if (mx >= px && mx < px + pw && my >= py && my < py + ph &&
+            my >= py + 42 && my < py + 66) {
+            int tab = (mx - (px + 18)) / 112;
+            if (tab >= 0 && tab < 3) {
+                ex_props_tab = tab;
+                serial_write("wm: explorer properties tab ");
+                serial_write(tab == 0 ? "general" : tab == 1 ? "details" : "security");
+                serial_write("\n");
+                return 1;
+            }
+        }
         ex_props = 0;
         serial_write("wm: explorer properties closed\n");
         return 1;
@@ -3817,8 +3869,8 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         ex_address_commit();
     }
 
-    /* Command bar. */
-    if (my >= y + 7 && my < y + 37) {
+    /* Command bar: the buttons are drawn at y+27..y+57. */
+    if (my >= y + 27 && my < y + 57) {
         int bx = x + 12;
         if (mx >= bx && mx < bx + 128) { ex_new_folder(); return 1; }
         bx += 136;
@@ -4596,8 +4648,10 @@ void explorer_rename_selected(void) { ex_rename(); }
 void explorer_delete_selected(void) { ex_delete(); }
 void explorer_new_folder(void) { ex_new_folder(); }
 void explorer_select_all(void) {
-    for (int i = 0; i < ex_count; i++) ex_selected[i] = 1;
-    if (ex_count > 0) ex_sel = 0;
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = (i < ex_count) ? 1 : 0;
+    if (ex_count > 0) { ex_sel = 0; ex_sel_anchor = 0; }
+    else { ex_sel = -1; ex_sel_anchor = -1; }
+    klog("wm: explorer select all");
 }
 void explorer_go_parent(void) {
     char p[96]; ex_copy(p, (int)sizeof p, ex_path);

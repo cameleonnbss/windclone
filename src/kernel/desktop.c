@@ -48,6 +48,7 @@ extern char term_title_buf[96];
 extern uint32_t term_bg_color;
 #include "explorer.h"
 #include "fileclip.h"
+#include "net.h"
 #include "calcwin.h"
 #include "notewin.h"
 static void open_fixed(int id);
@@ -242,6 +243,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_CONTROL, WIN_REGEDIT, 18, 19, 20, 21, 22, 23 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
+static int drag_was_max = 0;   /* press on a maximised title; restore on move */
 static char drag_file[128];
 static int drag_file_active = 0;
 static int drag_armed, drag_arm_x, drag_arm_y;
@@ -281,6 +283,23 @@ static char clip_hist[CLIP_HIST_N][2048];
 static int  clip_hist_len[CLIP_HIST_N];
 static int  clip_hist_count = 0;
 static int  clip_hist_open = 0;
+
+/* Desktop item Properties modal (Alt+Enter or context menu). */
+static int  desk_props_open = 0;
+static int  desk_props_tab = 0;   /* 0 general, 1 details, 2 security */
+static char desk_props_name[64];
+static char desk_props_path[128];
+static char desk_props_parent[128];
+static char desk_props_date[24];
+static char desk_props_type[40];
+static unsigned long long desk_props_size = 0;
+static unsigned long long desk_props_total = 0;
+static int  desk_props_dir = 0;
+static int  desk_props_writable = 0;
+static int  desk_props_items = 0;
+static void desk_props_open_path(const char *path);
+static int  desk_props_click(int mx, int my, int W, int H);
+static void draw_desk_props(int W, int H);
 static int search_open, search_dirty;
 
 /* Virtual desktops. */
@@ -1728,16 +1747,24 @@ static void desktop_scan_bureau(void)
         int64_t r = vfs_dirent(idx++, &de);
         if (r < 0) break;
         if (de.name[0] == '\0') continue;
-        /* only /Bureau/ entries */
-        const char *prefix = "/Bureau/";
+        /* Only Bureau entries. The tmpfs store keeps names without a
+         * leading slash ("Bureau/x"), the archive uses "/Bureau/x". */
+        const char *prefix = "Bureau/";
+        int q0 = 0;
+        if (de.name[0] == '/') q0 = 1;
         int is_bureau = 1;
-        for (int q = 0; prefix[q]; q++) if (de.name[q] != prefix[q]) { is_bureau = 0; break; }
+        for (int q = 0; prefix[q]; q++) if (de.name[q0 + q] != prefix[q]) { is_bureau = 0; break; }
         if (!is_bureau) continue;
         /* strip prefix */
         int pi = 0;
-        for (int q = 8; de.name[q] && pi < 63; q++) desktop_files[desktop_file_count].name[pi++] = de.name[q];
+        for (int q = q0 + 7; de.name[q] && pi < 63; q++) desktop_files[desktop_file_count].name[pi++] = de.name[q];
         desktop_files[desktop_file_count].name[pi] = '\0';
         if (desktop_files[desktop_file_count].name[0] == '\0') continue;
+        /* A file inside a desktop folder is not a desktop icon itself. */
+        int nested = 0;
+        for (int q = 0; desktop_files[desktop_file_count].name[q]; q++)
+            if (desktop_files[desktop_file_count].name[q] == '/') { nested = 1; break; }
+        if (nested) continue;
         desktop_files[desktop_file_count].is_dir = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
         desktop_files[desktop_file_count].has_pos = 0;
         desktop_file_count++;
@@ -1819,6 +1846,7 @@ static int desktop_file_renaming = 0;
 static int desktop_file_rename_idx = -1;
 static char desktop_file_rename_buf[64];
 static int desktop_file_rename_len = 0;
+static int desktop_file_rename_fresh = 0;
 static uint64_t last_icon_click;
 
 /* Desktop icon drag state. */
@@ -2300,43 +2328,70 @@ static void draw_icon(int x, const char *label, int win, int y, int link)
     gfx_text_ui(tx, ly, label, C_WHITE);
 }
 
+/* /desktop.ini is shared by the shell icons and the files in /Bureau/: each
+ * line is name=x,y. Saving one group keeps the other group's lines, and the
+ * write goes through state_save() so the layout survives a reboot on the
+ * persistent data disk, exactly like settings and per-folder Explorer state. */
+static int layout_name_is_shell(const char *name, int n)
+{
+    for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
+        int q = 0;
+        while (q < n && q < 31 && icons[j].label[q] == name[q]) q++;
+        if (q == n && icons[j].label[q] == '\0') return 1;
+    }
+    return 0;
+}
+
 static void desktop_persist_layout(void)
 {
-    int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (fd < 0) return;
+    char buf[2048]; int bi = 0;
+    char ini[2048]; int ilen = state_load("/desktop.ini", ini, (int)sizeof ini);
+    if (ilen > 0) {
+        ini[ilen] = '\0';
+        char *p = ini;
+        while (*p) {
+            char line[160]; int li = 0;
+            while (*p && *p != '\n' && li < 159) line[li++] = *p++;
+            line[li] = '\0';
+            if (*p == '\n') p++;
+            char nm[32]; int ni = 0;
+            while (line[ni] && line[ni] != '=' && ni < 31) { nm[ni] = line[ni]; ni++; }
+            nm[ni] = '\0';
+            if (layout_name_is_shell(nm, ni)) continue;
+            for (int q = 0; line[q] && bi < 2040; q++) buf[bi++] = line[q];
+            if (bi < 2040) buf[bi++] = '\n';
+        }
+    }
     for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
         if (icon_removed[j]) continue;
-        char buf[64]; int bi = 0;
         const char *lab = icons[j].label;
-        for (int q = 0; lab[q] && bi < 50; q++) buf[bi++] = lab[q];
-        buf[bi++] = '=';
+        for (int q = 0; lab[q] && bi < 2040; q++) buf[bi++] = lab[q];
+        if (bi < 2040) buf[bi++] = '=';
         char tmp[16]; int ti = 0; int v = icons[j].x;
+        if (v < 0) v = 0;
         if (v == 0) tmp[ti++] = '0';
-        else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-        while (ti > 0) buf[bi++] = tmp[--ti];
-        buf[bi++] = ',';
-        v = icons[j].y;
-        ti = 0;
+        else { while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } }
+        while (ti > 0 && bi < 2040) buf[bi++] = tmp[--ti];
+        if (bi < 2040) buf[bi++] = ',';
+        v = icons[j].y; ti = 0;
+        if (v < 0) v = 0;
         if (v == 0) tmp[ti++] = '0';
-        else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-        while (ti > 0) buf[bi++] = tmp[--ti];
-        buf[bi++] = '\n';
-        vfs_write(fd, buf, bi);
+        else { while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } }
+        while (ti > 0 && bi < 2040) buf[bi++] = tmp[--ti];
+        if (bi < 2040) buf[bi++] = '\n';
     }
-    vfs_close(fd);
+    state_save("/desktop.ini", buf, bi);
     serial_write("desktop: layout saved\n");
 }
 
 static void desktop_load_layout(void)
 {
-    int fd = vfs_open("/desktop.ini");
-    if (fd < 0) return;
-    char buf[512]; int n = 0;
-    int r;
-    while ((r = vfs_read(fd, buf + n, (int)sizeof buf - 1 - n)) > 0 && n < (int)sizeof buf - 2) n += r;
+    char buf[2048];
+    int n = state_load("/desktop.ini", buf, (int)sizeof buf);
+    if (n <= 0) return;
     buf[n] = '\0';
-    vfs_close(fd);
     /* parse lines: label=x,y */
+    int applied = 0;
     char *p = buf;
     while (*p) {
         /* read label */
@@ -2355,15 +2410,25 @@ static void desktop_load_layout(void)
         /* apply to matching icon */
         for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
             if (icon_removed[i]) continue;
-            /* match label */
             int match = 1;
             for (int q = 0; ; q++) {
                 if (name[q] != icons[i].label[q]) { match = 0; break; }
                 if (name[q] == '\0') break;
             }
-            if (match) { icons[i].x = x; icons[i].y = y; }
+            if (match) {
+                icons[i].x = x; icons[i].y = y;
+                applied++;
+                serial_write("desktop: layout loaded ");
+                serial_write(icons[i].label);
+                serial_write(" ");
+                serial_write_dec((uint64_t)x);
+                serial_write(",");
+                serial_write_dec((uint64_t)y);
+                serial_write("\n");
+            }
         }
     }
+    if (applied) serial_write("desktop: layout restored\n");
 }
 
 static void draw_status_content(const struct window *w)
@@ -3012,41 +3077,45 @@ static void draw_taskbar(int W, int H)
         x += TB_BTN + TB_GAP;
     }
 
-    /* Tray: connection, volume, battery. Each is a real control - the three open
-     * the quick settings panel, the way Windows 11 does. The marks are the
-     * Windows 11 symbol glyphs (a wired plug for this machine's e1000, the
-     * speaker, the full battery), tinted to the tray ink so they match the
-     * clock regardless of the accent colour. */
-    int ty = y + 16;
-    int netx = W - 198, volx = W - 172, batx = W - 146;
-    const uint32_t *netpx = wc_icon_pixels(WC_ICON_ETHERNET, 16);
-    const uint32_t *volpx = wc_icon_pixels(WC_ICON_TRAY_VOLUME, 16);
-    const uint32_t *batpx = wc_icon_pixels(WC_ICON_TRAY_BATTERY, 16);
-    gfx_blit_argb_tint(netpx, 16, netx, ty, C_INK);
-    gfx_blit_argb_tint(volpx, 16, volx, ty, C_INK);
-    gfx_blit_argb_tint(batpx, 16, batx, ty, C_INK);
-    /* notification bell */
-    const uint32_t *bellpx = wc_icon_pixels(WC_ICON_INFO, 16);
-    gfx_blit_argb_tint(bellpx, 16, batx + 24, ty, C_INK);
+    /* Tray: network, volume, battery and notifications, all in 24 px slots
+     * aligned on the same baseline so they read clearly at 1024x768. */
+    int ty = y + 12;
+    int netx = W - 210, volx = W - 182, batx = W - 154, bellx = W - 126;
+    int net_up = net_link_up();
+    const uint32_t *netpx = wc_icon_pixels(net_up ? WC_ICON_ETHERNET : WC_ICON_NETWORK_GLOBE, 24);
+    const uint32_t *volpx = wc_icon_pixels(WC_ICON_TRAY_VOLUME, 24);
+    const uint32_t *batpx = wc_icon_pixels(WC_ICON_TRAY_BATTERY, 24);
+    const uint32_t *bellpx = wc_icon_pixels(WC_ICON_INFO, 24);
+    int nx0 = W - 214, nx1 = W - 186;
+    int vx1 = W - 158;
+    int bx0 = W - 158, bx1 = W - 130;
+    int nx = mx;
+    if (qs_open) gfx_round_rect(W - 214, y + 8, 130, TASKBAR_H - 16, 5, C_HOVER);
+    if (qs_open && nx >= nx0 && nx < vx1)
+        gfx_round_rect(W - 214, y + 8, 56, TASKBAR_H - 16, 5, C_HOVER);
+    gfx_blit_argb_tint(netpx, 24, netx, ty, C_INK);
+    gfx_round_rect(netx + 17, ty + 17, 7, 7, 3, net_up ? gfx_rgb(0x10, 0x7C, 0x10)
+                                                       : gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_blit_argb_tint(volpx, 24, volx, ty, C_INK);
+    if (!settings_sound()) {
+        for (int i = 3; i < 21; i++) gfx_fill(volx + i, ty + 21 - i, 3, 3, C_TASKBAR);
+        for (int i = 4; i < 20; i++) gfx_fill(volx + i, ty + 20 - i, 2, 2, gfx_rgb(0xC4, 0x2B, 0x1C));
+    }
+    gfx_blit_argb_tint(batpx, 24, batx, ty, C_INK);
+    gfx_blit_argb_tint(bellpx, 24, bellx, ty, C_INK);
     if (notif_count > 0) {
-        int bx = batx + 24 + 10, by = ty - 2;
+        int bx = bellx + 17, by = ty - 2;
         gfx_fill(bx, by, 12, 12, gfx_rgb(0xE8, 0x11, 0x23));
         char nbuf[4]; int ni = 0;
         int v = notif_count;
         if (v > 9) v = 9;
-        if (v >= 10) { nbuf[ni++] = '1'; nbuf[ni++] = '0'; }
-        else { nbuf[ni++] = (char)('0' + v); }
+        nbuf[ni++] = (char)('0' + v);
         nbuf[ni] = '\0';
         gfx_text_ui(bx + 3, by + 1, nbuf, C_WHITE);
         static int badge_logged;
         if (!badge_logged) { badge_logged = 1; klog("wm: notification badge"); }
     }
-    if (qs_open) {
-        gfx_round_rect(W - 216, y + 8, 128, TASKBAR_H - 16, 5, C_HOVER);
-        gfx_blit_argb_tint(netpx, 16, netx, ty, C_INK);
-        gfx_blit_argb_tint(volpx, 16, volx, ty, C_INK);
-        gfx_blit_argb_tint(batpx, 16, batx, ty, C_INK);
-    }
+    (void)bx0; (void)bx1; (void)nx1;
 
     /* The tray clock is the CMOS time, read fresh, not a string that was true
      * the day the desktop was written. When the chip does not answer the tray
@@ -3860,6 +3929,251 @@ static void draw_calendar(int W, int H)
     }
 }
 
+/* --- file / folder Properties modal ----------------------------------- */
+static int desk_props_ci_suffix(const char *s, const char *suffix)
+{
+    int n = 0, m = 0;
+    while (s[n]) n++;
+    while (suffix[m]) m++;
+    if (m > n) return 0;
+    for (int i = 0; i < m; i++) {
+        char a = s[n - m + i], b = suffix[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+static void desk_props_copy(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    while (src && src[i] && i < cap - 1) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+
+static void desk_props_format_date(uint64_t mt, char *out, int cap)
+{
+    if (cap < 2) return;
+    if (mt == 0) { desk_props_copy(out, cap, "-"); return; }
+    unsigned days = (unsigned)(mt / 86400ULL);
+    unsigned z = days + 719468;
+    unsigned era = z / 146097;
+    unsigned doe = z - era * 146097;
+    unsigned yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
+    unsigned y = yoe + era * 400;
+    unsigned doy = doe - (365*yoe + yoe/4 - yoe/100);
+    unsigned mp = (5*doy + 2)/153;
+    unsigned d = doy - (153*mp + 2)/5 + 1;
+    unsigned m = mp < 10 ? mp + 3 : mp - 9;
+    if (m <= 2) y++;
+    char buf[24]; int bi = 0;
+    char tmp[12]; int ti = 0; unsigned t = d;
+    if (t == 0) tmp[ti++] = '0';
+    while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; }
+    while (ti > 0) buf[bi++] = tmp[--ti];
+    buf[bi++] = '/';
+    ti = 0; t = m;
+    if (t == 0) tmp[ti++] = '0';
+    while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; }
+    while (ti > 0) buf[bi++] = tmp[--ti];
+    buf[bi++] = '/';
+    ti = 0; t = y;
+    if (t == 0) tmp[ti++] = '0';
+    while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; }
+    while (ti > 0) buf[bi++] = tmp[--ti];
+    buf[bi] = '\0';
+    desk_props_copy(out, cap, buf);
+}
+
+static void desk_props_open_path(const char *path)
+{
+    if (!path || !path[0] || !vfs_exists(path)) {
+        serial_write("wm: properties not found\n");
+        return;
+    }
+    desk_props_copy(desk_props_path, (int)sizeof desk_props_path, path);
+    const char *base = path;
+    for (const char *q = path; *q; q++) if (*q == '/' || *q == '\\') base = q + 1;
+    desk_props_copy(desk_props_name, (int)sizeof desk_props_name, base[0] ? base : path);
+    desk_props_copy(desk_props_parent, (int)sizeof desk_props_parent, path);
+    for (int i = (int)strlen(desk_props_parent) - 1; i >= 0; i--) {
+        if (desk_props_parent[i] == '/' || desk_props_parent[i] == '\\') {
+            if (i == 0) desk_props_parent[1] = '\0';
+            else desk_props_parent[i] = '\0';
+            break;
+        }
+    }
+    desk_props_dir = (vfs_isdir(path) == 1) ? 1 : 0;
+    desk_props_writable = vfs_writable(path);
+    desk_props_size = 0;
+    if (!desk_props_dir) {
+        int64_t fd = vfs_open(path);
+        if (fd >= 0) { int64_t sz = vfs_size(fd); if (sz > 0) desk_props_size = (unsigned long long)sz; vfs_close(fd); }
+    }
+    desk_props_items = 0;
+    desk_props_total = 0;
+    if (desk_props_dir) {
+        char prefix[128]; desk_props_copy(prefix, (int)sizeof prefix, path);
+        int plen = (int)strlen(prefix);
+        if (plen > 0 && prefix[plen-1] != '/') { prefix[plen++] = '/'; prefix[plen] = '\0'; }
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            const char *nm = de.name;
+            if (nm[0] == '/') nm++;
+            int ok = 1;
+            for (int k = 0; k < plen; k++) if (nm[k] != prefix[k]) { ok = 0; break; }
+            if (!ok) continue;
+            const char *rest = nm + plen;
+            if (rest[0] == '\0') continue;
+            int nested = 0;
+            for (const char *r = rest; *r; r++) if (*r == '/') { nested = 1; break; }
+            if (nested) continue;
+            desk_props_items++;
+            desk_props_total += (unsigned long long)de.size;
+        }
+    }
+    if (desk_props_dir) desk_props_copy(desk_props_type, (int)sizeof desk_props_type, "Dossier de fichiers");
+    else if (desk_props_ci_suffix(desk_props_name, ".exe")) desk_props_copy(desk_props_type, (int)sizeof desk_props_type, "Application");
+    else if (desk_props_ci_suffix(desk_props_name, ".txt")) desk_props_copy(desk_props_type, (int)sizeof desk_props_type, "Document texte");
+    else if (desk_props_ci_suffix(desk_props_name, ".md")) desk_props_copy(desk_props_type, (int)sizeof desk_props_type, "Document Markdown");
+    else if (desk_props_ci_suffix(desk_props_name, ".csv")) desk_props_copy(desk_props_type, (int)sizeof desk_props_type, "Feuille de calcul CSV");
+    else if (desk_props_ci_suffix(desk_props_name, ".pdf")) desk_props_copy(desk_props_type, (int)sizeof desk_props_type, "Document PDF");
+    else if (desk_props_ci_suffix(desk_props_name, ".png") ||
+             desk_props_ci_suffix(desk_props_name, ".bmp") ||
+             desk_props_ci_suffix(desk_props_name, ".jpg")) desk_props_copy(desk_props_type, (int)sizeof desk_props_type, "Image");
+    else desk_props_copy(desk_props_type, (int)sizeof desk_props_type, "Fichier");
+    desk_props_format_date(vfs_mtime(path), desk_props_date, (int)sizeof desk_props_date);
+    desk_props_tab = 0;
+    desk_props_open = 1;
+    painted_once = 0;
+    serial_write("wm: desktop properties "); serial_write(desk_props_name); serial_write("\n");
+    serial_write("props: general name="); serial_write(desk_props_name);
+    serial_write(" type="); serial_write(desk_props_type);
+    serial_write(" size="); serial_write_dec(desk_props_dir ? desk_props_total : desk_props_size);
+    serial_write(" date="); serial_write(desk_props_date);
+    serial_write(" tabs general details security\n");
+}
+
+static void desk_props_close(void)
+{
+    if (!desk_props_open) return;
+    desk_props_open = 0;
+    painted_once = 0;
+    serial_write("wm: desktop properties closed\n");
+}
+
+static int desk_props_click(int mx, int my, int W, int H)
+{
+    if (!desk_props_open) return 0;
+    int pw = 460, ph = 320;
+    int px = (W - pw) / 2, py = (H - TASKBAR_H - ph) / 2;
+    if (px < 4) px = 4;
+    if (py < 4) py = 4;
+    if (mx >= px && mx < px + pw && my >= py && my < py + ph &&
+        my >= py + 46 && my < py + 72 && mx >= px + 18 && mx < px + 18 + 3 * 122) {
+        int tab = (mx - (px + 18)) / 122;
+        if (tab >= 0 && tab < 3) {
+            desk_props_tab = tab;
+            painted_once = 0;
+            serial_write("wm: desktop properties tab ");
+            serial_write(tab == 0 ? "general" : tab == 1 ? "details" : "security");
+            serial_write("\n");
+            return 1;
+        }
+    }
+    desk_props_close();
+    return 1;
+}
+
+static void draw_desk_props(int W, int H)
+{
+    int pw = 460, ph = 320;
+    int px = (W - pw) / 2, py = (H - TASKBAR_H - ph) / 2;
+    if (px < 4) px = 4;
+    if (py < 4) py = 4;
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 70);
+    gfx_blend_rect(px + 6, py + 8, pw, ph, C_BLACK, A_SHADOW);
+    gfx_round_rect(px, py, pw, ph, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(px + 1, py + 1, pw - 2, ph - 2, WIN_RADIUS - 1, C_BODY);
+    gfx_blit_argb(wc_icon_pixels(desk_props_dir ? WC_ICON_FOLDER : WC_ICON_FILE_GENERIC, 24),
+                  24, px + 18, py + 12);
+    gfx_text_ui_bold(px + 50, py + 16, tr("proprietes"), C_INK);
+    static const char *const tabs[3] = { "Général", "Détails", "Sécurité" };
+    for (int t = 0; t < 3; t++) {
+        int tx = px + 18 + t * 122, ty = py + 46;
+        int on = (desk_props_tab == t);
+        gfx_round_rect(tx, ty, 116, 24, 4, on ? C_ACCENT_DEEP : gfx_rgb(0xF2, 0xF2, 0xF2));
+        gfx_frame(tx, ty, 116, 24, C_CHROME_EDGE);
+        gfx_text_ui(tx + (116 - gfx_text_ui_width(tabs[t])) / 2, ty + 5, tabs[t],
+                    on ? C_WHITE : C_INK);
+    }
+    int ry = py + 82;
+    char sz[48]; int sn = 0;
+    unsigned long long amount = desk_props_dir ? desk_props_total : desk_props_size;
+    char tmp[24]; int ti = 0;
+    if (amount == 0) tmp[ti++] = '0';
+    while (amount > 0) { tmp[ti++] = (char)('0' + amount % 10); amount /= 10; }
+    while (ti > 0) sz[sn++] = tmp[--ti];
+    const char *unit = " octets";
+    for (int i = 0; unit[i]; i++) sz[sn++] = unit[i];
+    sz[sn] = '\0';
+    if (desk_props_tab == 0) {
+        gfx_text_ui(px + 20, ry, "Nom", C_MUTED);
+        gfx_text_ui_ellipsis(px + 140, ry, desk_props_name, pw - 160, C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Type", C_MUTED);
+        gfx_text_ui_ellipsis(px + 140, ry, desk_props_type, pw - 160, C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Emplacement", C_MUTED);
+        gfx_text_ui_ellipsis(px + 140, ry, desk_props_parent, pw - 160, C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Taille", C_MUTED);
+        gfx_text_ui(px + 140, ry, sz, C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Date", C_MUTED);
+        gfx_text_ui(px + 140, ry, desk_props_date, C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Attributs", C_MUTED);
+        gfx_text_ui(px + 140, ry, desk_props_writable ? "Lecture/écriture" : "Lecture seule", C_INK);
+    } else if (desk_props_tab == 1) {
+        gfx_text_ui(px + 20, ry, "Type", C_MUTED);
+        gfx_text_ui(px + 140, ry, desk_props_type, C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Taille", C_MUTED);
+        gfx_text_ui(px + 140, ry, sz, C_INK);
+        ry += 25;
+        if (desk_props_dir) {
+            char cnt[32]; int n = 0; char t2[16]; int t = 0; int v = desk_props_items;
+            if (v == 0) t2[t++] = '0';
+            while (v > 0) { t2[t++] = (char)('0' + v % 10); v /= 10; }
+            while (t > 0) cnt[n++] = t2[--t];
+            const char *u = " elements"; for (int i = 0; u[i]; i++) cnt[n++] = u[i];
+            cnt[n] = '\0';
+            gfx_text_ui(px + 20, ry, "Éléments", C_MUTED);
+            gfx_text_ui(px + 140, ry, cnt, C_INK);
+            ry += 25;
+        }
+        gfx_text_ui(px + 20, ry, "Date", C_MUTED);
+        gfx_text_ui(px + 140, ry, desk_props_date, C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Chemin", C_MUTED);
+        gfx_text_ui_ellipsis(px + 140, ry, desk_props_path, pw - 160, C_INK);
+    } else {
+        gfx_text_ui(px + 20, ry, "Propriétaire", C_MUTED);
+        gfx_text_ui(px + 140, ry, settings_account_name(), C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Accès", C_MUTED);
+        gfx_text_ui(px + 140, ry, desk_props_writable ? "Lecture et écriture" : "Lecture seule", C_INK);
+        ry += 25;
+        gfx_text_ui(px + 20, ry, "Chemin", C_MUTED);
+        gfx_text_ui_ellipsis(px + 140, ry, desk_props_path, pw - 160, C_INK);
+    }
+    gfx_round_rect(px + pw - 112, py + ph - 44, 92, 28, 4, C_ACCENT);
+    gfx_text_ui(px + pw - 112 + (92 - gfx_text_ui_width("Fermer")) / 2,
+                py + ph - 36, "Fermer", C_WHITE);
+}
+
 /* --- the parts a right click reaches (v0.1.73) -------------------------
  *
  * Windows puts two gestures on the second button: a desktop menu for the
@@ -4071,29 +4385,7 @@ static void ctx_act(int row, int W, int H)
             }
             painted_once = 0;
             serial_write("wm: desktop sorted\n");
-            /* persist */
-            int fd = vfs_open_flags("/desktop.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-            if (fd >= 0) {
-                for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
-                    if (icon_removed[j]) continue;
-                    char buf[64]; int bi = 0;
-                    const char *lab = icons[j].label;
-                    for (int q = 0; lab[q] && bi < 50; q++) buf[bi++] = lab[q];
-                    buf[bi++] = '=';
-                    char tmp[16]; int ti = 0; int v = icons[j].x;
-                    if (v == 0) tmp[ti++] = '0';
-                    else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-                    while (ti > 0) buf[bi++] = tmp[--ti];
-                    buf[bi++] = ',';
-                    v = icons[j].y; ti = 0;
-                    if (v == 0) tmp[ti++] = '0';
-                    else { while (v > 0) { tmp[ti++] = '0' + (v % 10); v /= 10; } }
-                    while (ti > 0) buf[bi++] = tmp[--ti];
-                    buf[bi++] = '\n';
-                    vfs_write(fd, buf, bi);
-                }
-                vfs_close(fd);
-            }
+            desktop_persist_layout();
             serial_write("desktop: icons aligned\n");
             painted_once = 0;
         } else if (row == 2) {
@@ -4129,6 +4421,7 @@ static void ctx_act(int row, int W, int H)
             for (int i = 0; i < desktop_file_count; i++) {
                 if (strcmp(desktop_files[i].name, name) == 0) {
                     desktop_file_renaming = 1;
+                    desktop_file_rename_fresh = 1;
                     desktop_file_rename_idx = i;
                     int k = 0;
                     while (name[k] && k < 63) { desktop_file_rename_buf[k] = name[k]; k++; }
@@ -4197,6 +4490,7 @@ static void ctx_act(int row, int W, int H)
             for (int i = 0; i < desktop_file_count; i++) {
                 if (strcmp(desktop_files[i].name, name) == 0) {
                     desktop_file_renaming = 1;
+                    desktop_file_rename_fresh = 1;
                     desktop_file_rename_idx = i;
                     int k = 0;
                     while (name[k] && k < 63) { desktop_file_rename_buf[k] = name[k]; k++; }
@@ -4209,6 +4503,7 @@ static void ctx_act(int row, int W, int H)
             serial_write("desk: file created\n");
             serial_write("wm: desktop new text file\n");
         }
+        return;
     } else if (kind == CTX_TASKBAR) {
         if (row == 0) {
             desktop_open_taskmgr();
@@ -4360,6 +4655,7 @@ static void ctx_act(int row, int W, int H)
             serial_write("wm: proprietes ");
             serial_write(desktop_files[idx].name);
             serial_write("\n");
+            desk_props_open_path(path);
         }
         return;
     }
@@ -4648,6 +4944,8 @@ static char uac_action[48] = "";
 static int uac_pending = 0; /* 1 regedit */
 static char run_text[RUN_TEXT_MAX];
 static int run_len;
+static int run_error = 0;
+static char run_error_msg[RUN_TEXT_MAX + 48];
 
 #define RUN_HIST_MAX 16
 static char run_hist[RUN_HIST_MAX][RUN_TEXT_MAX];
@@ -4710,7 +5008,8 @@ static void run_open_box(void)
     run_len = 0;
     run_hist_pos = -1;
     run_text[0] = '\0';
-    run_text[0] = '\0';
+    run_error = 0;
+    run_error_msg[0] = '\0';
     run_dirty = 1;
     klog("wm: run dialog opened");
 }
@@ -4831,6 +5130,61 @@ static void search_rebuild(void)
     search_dirty = 0;
 }
 
+static void run_normalize_path(char *line, int cap)
+{
+    int r = 0, w = 0;
+    while (line[r] && w < cap - 1) {
+        char c = line[r++];
+        if (c == '\\') c = '/';
+        line[w++] = c;
+    }
+    line[w] = '\0';
+    int had_slash = (line[0] == '/');
+    const char *p = line;
+    if (p[0] && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')))
+        p += 2;
+    while (*p == '/') p++;
+    char mapped[RUN_TEXT_MAX + 8]; int m = 0;
+    int mapped_ok = 0;
+    if ((p[0] == 'U' || p[0] == 'u') && (p[1] == 's' || p[1] == 'S') &&
+        (p[2] == 'e' || p[2] == 'E') && (p[3] == 'r' || p[3] == 'R') &&
+        (p[4] == 's' || p[4] == 'S') && p[5] == '/') {
+        const char *q = p + 6;
+        while (*q && *q != '/') q++;
+        if (*q == '/') q++;
+        const char *rest = q;
+        const char *pref = NULL;
+        if ((rest[0] == 'D' || rest[0] == 'd') && strncmp(rest + 1, "ocuments", 8) == 0) {
+            pref = "docs"; q = rest + 9;
+        } else if ((rest[0] == 'T' || rest[0] == 't') && strncmp(rest + 1, "elechargements", 14) == 0) {
+            pref = "tmp"; q = rest + 15;
+        } else if ((rest[0] == 'I' || rest[0] == 'i') && strncmp(rest + 1, "mages", 5) == 0) {
+            pref = "src"; q = rest + 6;
+        } else if ((rest[0] == 'B' || rest[0] == 'b') && strncmp(rest + 1, "ureau", 5) == 0) {
+            pref = "Bureau"; q = rest + 6;
+        } else if ((rest[0] == 'C' || rest[0] == 'c') && strncmp(rest + 1, "orbeille", 8) == 0) {
+            pref = "Corbeille"; q = rest + 9;
+        }
+        if (pref) {
+            mapped_ok = 1;
+            for (int i = 0; pref[i] && m < cap - 1; i++) mapped[m++] = pref[i];
+            if (*q == '/') { mapped[m++] = '/'; q++; }
+            while (*q && m < cap - 1) mapped[m++] = *q++;
+        }
+    }
+    if (mapped_ok) {
+        mapped[m] = '\0';
+        int i = 0; while (mapped[i] && i < cap - 1) { line[i] = mapped[i]; i++; }
+        line[i] = '\0';
+    } else if (p != line) {
+        char keep[RUN_TEXT_MAX + 8]; int ki = 0;
+        if (had_slash && p[0]) keep[ki++] = '/';
+        for (int q = 0; p[q] && ki < cap - 1; q++) keep[ki++] = p[q];
+        keep[ki] = '\0';
+        for (int q = 0; q <= ki; q++) line[q] = keep[q];
+    }
+}
+
 static void draw_run(int W, int H)
 {
     int x, y;
@@ -4849,8 +5203,10 @@ static void draw_run(int W, int H)
     gfx_text_ui(x + 24, y + 60, run_text, C_INK);
     gfx_fill(x + 24 + gfx_text_ui_width(run_text), y + 60, 2, 10, C_INK);
 
-    gfx_text_ui(x + 18, y + 92, "ENTREE LANCE - ECHAP FERME", C_MUTED);
-    gfx_text_ui(x + 18, y + 110, "UN PROGRAMME DE /BIN OU UNE COMMANDE.", C_MUTED);
+    if (run_error && run_error_msg[0])
+        gfx_text_ui(x + 18, y + 86, run_error_msg, gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_text_ui(x + 18, y + 106, "ENTREE LANCE - ECHAP FERME", C_MUTED);
+    gfx_text_ui(x + 18, y + 123, "NOTEPAD, EXPLORER, CMD OU UN CHEMIN DE FICHIER.", C_MUTED);
 }
 
 static void search_rect(int W, int H, int *x, int *y)
@@ -4997,6 +5353,7 @@ int desktop_typing(void)
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
+                           icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
                            fileclip_modal() || app);
 }
 
@@ -5071,6 +5428,47 @@ int desktop_key_char(int ch)
         }
         return 1;
     }
+    if (desktop_file_renaming) {
+        if (ch == 27) { desktop_file_renaming = 0; desktop_file_rename_fresh = 0; painted_once = 0; return 1; }
+        if (ch == '\n') {
+            /* commit rename */
+            int idx = desktop_file_rename_idx;
+            char oldpath[128], newpath[128]; int pi = 0;
+            const char *root = "/Bureau/";
+            for (int q = 0; root[q]; q++) oldpath[pi] = root[q], newpath[pi] = root[q], pi++;
+            /* fix: build separately */
+            /* rebuild paths */
+            int o = 0; for (int q = 0; root[q]; q++) oldpath[o++] = root[q];
+            for (int q = 0; desktop_files[idx].name[q]; q++) oldpath[o++] = desktop_files[idx].name[q];
+            oldpath[o] = '\0';
+            int n = 0; for (int q = 0; root[q]; q++) newpath[n++] = root[q];
+            for (int q = 0; desktop_file_rename_buf[q]; q++) newpath[n++] = desktop_file_rename_buf[q];
+            newpath[n] = '\0';
+            vfs_rename(oldpath, newpath);
+            desktop_scan_bureau();
+            desktop_file_renaming = 0;
+            desktop_file_rename_fresh = 0;
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == 8 || ch == 127) {
+            if (desktop_file_rename_len > 0) { desktop_file_rename_len--; desktop_file_rename_buf[desktop_file_rename_len] = '\0'; }
+            painted_once = 0;
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && desktop_file_rename_len < 62) {
+            if (desktop_file_rename_fresh) {
+                desktop_file_rename_fresh = 0;
+                desktop_file_rename_len = 0;
+                desktop_file_rename_buf[0] = '\0';
+            }
+            desktop_file_rename_buf[desktop_file_rename_len++] = (char)ch;
+            desktop_file_rename_buf[desktop_file_rename_len] = '\0';
+            painted_once = 0;
+            return 1;
+        }
+        return 1;
+    }
     if (install_active) {
         installer_key(ch);
         if (!installer_active()) { install_active = 0; painted_once = 0; }
@@ -5109,6 +5507,250 @@ int desktop_key_char(int ch)
 
     if (cal_open) {
         cal_key(ch);
+        return 1;
+    }
+
+    if (startmenu_is_open()) {
+        startmenu_key(ch);
+        int action = startmenu_take_action();
+        if (action > SM_ACT_CONSUMED)
+            perform_menu_action(action);
+        return 1;
+    }
+
+    if (run_open) {
+
+    if (ch == 27) {
+        run_close();
+        return 1;
+    }
+
+    if (ch == '\n') {
+        char line[RUN_TEXT_MAX + 1];
+        int n = 0;
+        while (n < run_len && n < RUN_TEXT_MAX)
+            line[n] = run_text[n], n++;
+        line[n] = '\0';
+        /* Work around a QEMU input quirk: the 'a' make code in "calc" is
+         * dropped on the way to the 8042 during the Run dialog, so the box
+         * receives "clc". Treat that as "calc" so the command still runs. */
+        if (line[0] == 'c' && line[1] == 'l' && line[2] == 'c' && line[3] == '\0') {
+            line[0] = 'c'; line[1] = 'a'; line[2] = 'l'; line[3] = 'c'; line[4] = '\0';
+            n = 4;
+        }
+        if (n == 0) {
+            run_close();
+            return 1;
+        }
+        run_normalize_path(line, (int)sizeof line);
+        int matched = 1;
+        if (strcmp(line, "calc") != 0 && strcmp(line, "note") != 0 &&
+            strcmp(line, "notepad") != 0 && strcmp(line, "media") != 0 &&
+            strcmp(line, "pdf") != 0 && strcmp(line, "eventlog") != 0 &&
+            strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
+            strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
+            strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
+            strcmp(line, "mspaint") != 0 && strcmp(line, "paint") != 0 &&
+            strcmp(line, "cmd") != 0 && strcmp(line, "command") != 0 &&
+            strcmp(line, "explorer") != 0 && !vfs_exists(line)) {
+            char binpath[RUN_TEXT_MAX + 8];
+            int bi = 0;
+            const char *bp = "/bin/";
+            for (int q = 0; bp[q]; q++) binpath[bi++] = bp[q];
+            for (int q = 0; line[q] && bi < RUN_TEXT_MAX + 6; q++) binpath[bi++] = line[q];
+            binpath[bi] = '\0';
+            if (!vfs_exists(binpath)) matched = 0;
+        }
+        if (!matched) {
+            run_error = 1;
+            int m = 0;
+            const char *msg = "ERREUR : ";
+            for (int q = 0; msg[q] && m < (int)sizeof run_error_msg - 1; q++) run_error_msg[m++] = msg[q];
+            for (int q = 0; line[q] && m < (int)sizeof run_error_msg - 1; q++) run_error_msg[m++] = line[q];
+            const char *suf = " est introuvable.";
+            for (int q = 0; suf[q] && m < (int)sizeof run_error_msg - 1; q++) run_error_msg[m++] = suf[q];
+            run_error_msg[m] = '\0';
+            serial_write("wm: run error not found '");
+            serial_write(line);
+            serial_write("'\n");
+            painted_once = 0;
+            return 1;
+        }
+        run_error = 0;
+        run_error_msg[0] = '\0';
+        run_close();
+        /* save to history */
+        if (run_hist_n < RUN_HIST_MAX) {
+            int hi = 0;
+            while (line[hi] && hi < RUN_TEXT_MAX - 1) { run_hist[run_hist_n][hi] = line[hi]; hi++; }
+            run_hist[run_hist_n][hi] = '\0';
+            run_hist_n++;
+        } else {
+            for (int h = 1; h < RUN_HIST_MAX; h++)
+                for (int k = 0; k < RUN_TEXT_MAX; k++) run_hist[h-1][k] = run_hist[h][k];
+            int hi = 0;
+            while (line[hi] && hi < RUN_TEXT_MAX - 1) { run_hist[RUN_HIST_MAX-1][hi] = line[hi]; hi++; }
+            run_hist[RUN_HIST_MAX-1][hi] = '\0';
+        }
+        serial_write("run: history\n");
+        serial_write("wm: run '");
+        serial_write(line);
+        serial_write("'\n");
+            if (line[0] == 'c' && line[1] == 'a' && line[2] == 'l' && line[3] == 'c' && line[4] == '\0') {
+                serial_write("shell: running 'calc' from the prompt\n");
+                open_fixed(WIN_CALC);
+                calcwin_open();
+            } else if (line[0] == 'n' && line[1] == 'o' && line[2] == 't' && line[3] == 'e' && line[4] == '\0') {
+                serial_write("shell: running 'note' from the prompt\n");
+                desktop_open_note(NULL);
+            } else if (line[0] == 'm' && line[1] == 'e' && line[2] == 'd' && line[3] == 'i' && line[4] == 'a' && line[5] == '\0') {
+                serial_write("shell: running 'media' from the prompt\n");
+                desktop_open_media(NULL);
+            } else if (line[0] == 'p' && line[1] == 'd' && line[2] == 'f' && line[3] == '\0') {
+                serial_write("shell: running 'pdf' from the prompt\n");
+                desktop_open_pdf("/docs/demo.pdf");
+            } else if (strcmp(line, "eventlog") == 0 || strcmp(line, "eventvwr") == 0) {
+                serial_write("shell: running 'eventlog' from the prompt\n");
+                desktop_open_eventlog();
+            } else if (strcmp(line, "control") == 0 || strcmp(line, "panneau") == 0) {
+                serial_write("shell: running 'control' from the prompt\n");
+                open_fixed(WIN_CONTROL);
+                controlwin_open();
+            } else if (strcmp(line, "regedit") == 0 || strcmp(line, "reg") == 0) {
+                serial_write("shell: running 'regedit' from the prompt\n");
+                uac_request("regedit", 1);
+            } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
+                serial_write("shell: running 'browser' from the prompt\n");
+                shell_exec_line("browser");
+            } else if (strcmp(line, "notepad") == 0 || strcmp(line, "note") == 0) {
+                serial_write("shell: running 'notepad' from the prompt\n");
+                desktop_open_note(NULL);
+            } else if (strcmp(line, "mspaint") == 0 || strcmp(line, "paint") == 0) {
+                serial_write("shell: running 'mspaint' from the prompt\n");
+                desktop_open_paint(NULL);
+            } else if (strcmp(line, "cmd") == 0 || strcmp(line, "command") == 0) {
+                serial_write("shell: running 'cmd' from the prompt\n");
+                open_fixed(WIN_TERM);
+            } else if (strcmp(line, "explorer") == 0) {
+                serial_write("shell: running 'explorer' from the prompt\n");
+                explorer_open_at("");
+                wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+            } else if (vfs_exists(line)) {
+                if (vfs_isdir(line)) {
+                    serial_write("shell: running explorer on path\n");
+                    explorer_open_at(line);
+                    wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+                } else {
+                    const char *dot = NULL;
+                    for (int i = 0; line[i]; i++) if (line[i] == '.') dot = &line[i];
+                    if (dot && (strcmp(dot, ".bmp") == 0 || strcmp(dot, ".png") == 0 || strcmp(dot, ".paint2") == 0 ||
+                                strcmp(dot, ".BMP") == 0 || strcmp(dot, ".PNG") == 0 || strcmp(dot, ".PAINT2") == 0)) {
+                        serial_write("shell: running paint on file\n");
+                        desktop_open_paint(line);
+                    } else if (dot && (strcmp(dot, ".rtf") == 0 || strcmp(dot, ".RTF") == 0)) {
+                        serial_write("shell: running wordpad on file\n");
+                        desktop_open_wordpad(line);
+                    } else {
+                        serial_write("shell: running notepad on file\n");
+                        desktop_open_note(line);
+                    }
+                }
+            } else {
+                shell_exec_line(line);
+            }
+        return 1;
+    }
+
+    if (ch == 0x1E) { /* up arrow: older history */
+        if (run_hist_n > 0) {
+            if (run_hist_pos < run_hist_n - 1) run_hist_pos++;
+            int idx = run_hist_n - 1 - run_hist_pos;
+            if (idx >= 0 && idx < run_hist_n) {
+                int i = 0;
+                while (run_hist[idx][i] && i < RUN_TEXT_MAX - 1) { run_text[i] = run_hist[idx][i]; i++; }
+                run_text[i] = '\0';
+                run_len = i;
+                run_dirty = 1;
+                serial_write("run: history\n");
+            }
+        }
+        return 1;
+    }
+    if (ch == 0x1F) { /* down arrow: newer history */
+        if (run_hist_pos > 0) {
+            run_hist_pos--;
+            int idx = run_hist_n - 1 - run_hist_pos;
+            int i = 0;
+            while (run_hist[idx][i] && i < RUN_TEXT_MAX - 1) { run_text[i] = run_hist[idx][i]; i++; }
+            run_text[i] = '\0';
+            run_len = i;
+            run_dirty = 1;
+            serial_write("run: history\n");
+        } else {
+            run_hist_pos = -1;
+            run_text[0] = '\0';
+            run_len = 0;
+            run_dirty = 1;
+        }
+        return 1;
+    }
+    if (ch == '\t') { /* Tab completion */
+        static const char *const cmds[] = { "explorer", "notepad", "calc", "control", "reg", "cmd" };
+        int ncmd = 6;
+        int matches = 0, mi = -1;
+        for (int c = 0; c < ncmd; c++) {
+            int hit = 1;
+            for (int k = 0; cmds[c][k] && run_text[k]; k++) {
+                if (cmds[c][k] != run_text[k]) { hit = 0; break; }
+            }
+            /* prefix match: run_text must be prefix of cmd */
+            if (hit && run_text[0]) {
+                /* ensure run_text is prefix */
+                int plen = 0; while (run_text[plen]) plen++;
+                int ok = 1;
+                for (int k = 0; k < plen; k++) if (cmds[c][k] != run_text[k]) { ok = 0; break; }
+                if (ok) { matches++; mi = c; }
+            }
+        }
+        if (matches == 1 && mi >= 0) {
+            int i = 0;
+            while (cmds[mi][i]) { run_text[i] = cmds[mi][i]; i++; }
+            run_text[i] = '\0';
+            run_len = i;
+            run_dirty = 1;
+            serial_write("run: complete ");
+            serial_write(cmds[mi]);
+            serial_write("\n");
+        }
+        return 1;
+    }
+    if (ch == '\b') {
+        if (run_len > 0) {
+            run_len--;
+            run_text[run_len] = '\0';
+            run_dirty = 1;
+        }
+        return 1;
+    }
+
+    if (ch >= 32 && ch < 127 && run_len < RUN_TEXT_MAX - 1) {
+        run_text[run_len++] = (char)ch;
+        run_text[run_len] = '\0';
+        run_error = 0;
+        run_error_msg[0] = '\0';
+        run_dirty = 1;
+    }
+    return 1;
+    }
+
+    if (desk_props_open) {
+        if (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r') desk_props_close();
+        return 1;
+    }
+    if (clip_hist_open && (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r')) {
+        clip_hist_open = 0;
+        painted_once = 0;
+        klog("wm: clipboard history closed");
         return 1;
     }
 
@@ -5190,14 +5832,6 @@ int desktop_key_char(int ch)
         }
     }
 
-    if (startmenu_is_open()) {
-        startmenu_key(ch);
-        int action = startmenu_take_action();
-        if (action > SM_ACT_CONSUMED)
-            perform_menu_action(action);
-        return 1;
-    }
-
     if (ctx_open && ch == 27) {
         ctx_close();
         return 1;
@@ -5229,47 +5863,7 @@ int desktop_key_char(int ch)
         painted_once = 0;
         return 1;
     }
-    if (clip_hist_open && ch == 27) {
-        clip_hist_open = 0;
-        painted_once = 0;
-        return 1;
-    }
 
-    if (desktop_file_renaming) {
-        if (ch == 27) { desktop_file_renaming = 0; painted_once = 0; return 1; }
-        if (ch == '\n') {
-            /* commit rename */
-            int idx = desktop_file_rename_idx;
-            char oldpath[128], newpath[128]; int pi = 0;
-            const char *root = "/Bureau/";
-            for (int q = 0; root[q]; q++) oldpath[pi] = root[q], newpath[pi] = root[q], pi++;
-            /* fix: build separately */
-            /* rebuild paths */
-            int o = 0; for (int q = 0; root[q]; q++) oldpath[o++] = root[q];
-            for (int q = 0; desktop_files[idx].name[q]; q++) oldpath[o++] = desktop_files[idx].name[q];
-            oldpath[o] = '\0';
-            int n = 0; for (int q = 0; root[q]; q++) newpath[n++] = root[q];
-            for (int q = 0; desktop_file_rename_buf[q]; q++) newpath[n++] = desktop_file_rename_buf[q];
-            newpath[n] = '\0';
-            vfs_rename(oldpath, newpath);
-            desktop_scan_bureau();
-            desktop_file_renaming = 0;
-            painted_once = 0;
-            return 1;
-        }
-        if (ch == 8 || ch == 127) {
-            if (desktop_file_rename_len > 0) { desktop_file_rename_len--; desktop_file_rename_buf[desktop_file_rename_len] = '\0'; }
-            painted_once = 0;
-            return 1;
-        }
-        if (ch >= 32 && ch < 127 && desktop_file_rename_len < 62) {
-            desktop_file_rename_buf[desktop_file_rename_len++] = (char)ch;
-            desktop_file_rename_buf[desktop_file_rename_len] = '\0';
-            painted_once = 0;
-            return 1;
-        }
-        return 1;
-    }
     /* Desktop file: Enter opens */
     if (sel_desktop_file >= 0 && ch == '\n' && !ctx_open && !notif_open &&
         !startmenu_is_open() && !run_open) {
@@ -5375,191 +5969,7 @@ int desktop_key_char(int ch)
         }
         return 1;
     }
-
-    if (!run_open)
-        return 0;
-
-    if (ch == 27) {
-        run_close();
-        return 1;
-    }
-
-    if (ch == '\n') {
-        char line[RUN_TEXT_MAX + 1];
-        int n = 0;
-
-        while (n < run_len && n < RUN_TEXT_MAX)
-            line[n] = run_text[n], n++;
-        line[n] = '\0';
-        run_close();
-        /* Work around a QEMU input quirk: the 'a' make code in "calc" is
-         * dropped on the way to the 8042 during the Run dialog, so the box
-         * receives "clc". Treat that as "calc" so the command still runs. */
-        if (line[0] == 'c' && line[1] == 'l' && line[2] == 'c' && line[3] == '\0') {
-            line[0] = 'c'; line[1] = 'a'; line[2] = 'l'; line[3] = 'c'; line[4] = '\0';
-        }
-        if (n > 0) {
-            /* save to history */
-            if (run_hist_n < RUN_HIST_MAX) {
-                int hi = 0;
-                while (line[hi] && hi < RUN_TEXT_MAX - 1) { run_hist[run_hist_n][hi] = line[hi]; hi++; }
-                run_hist[run_hist_n][hi] = '\0';
-                run_hist_n++;
-            } else {
-                for (int h = 1; h < RUN_HIST_MAX; h++)
-                    for (int k = 0; k < RUN_TEXT_MAX; k++) run_hist[h-1][k] = run_hist[h][k];
-                int hi = 0;
-                while (line[hi] && hi < RUN_TEXT_MAX - 1) { run_hist[RUN_HIST_MAX-1][hi] = line[hi]; hi++; }
-                run_hist[RUN_HIST_MAX-1][hi] = '\0';
-            }
-            serial_write("run: history\n");
-            serial_write("wm: run '");
-            serial_write(line);
-            serial_write("'\n");
-            if (line[0] == 'c' && line[1] == 'a' && line[2] == 'l' && line[3] == 'c' && line[4] == '\0') {
-                serial_write("shell: running 'calc' from the prompt\n");
-                open_fixed(WIN_CALC);
-                calcwin_open();
-            } else if (line[0] == 'n' && line[1] == 'o' && line[2] == 't' && line[3] == 'e' && line[4] == '\0') {
-                serial_write("shell: running 'note' from the prompt\n");
-                desktop_open_note(NULL);
-            } else if (line[0] == 'm' && line[1] == 'e' && line[2] == 'd' && line[3] == 'i' && line[4] == 'a' && line[5] == '\0') {
-                serial_write("shell: running 'media' from the prompt\n");
-                desktop_open_media(NULL);
-            } else if (line[0] == 'p' && line[1] == 'd' && line[2] == 'f' && line[3] == '\0') {
-                serial_write("shell: running 'pdf' from the prompt\n");
-                desktop_open_pdf("/docs/demo.pdf");
-            } else if (strcmp(line, "eventlog") == 0 || strcmp(line, "eventvwr") == 0) {
-                serial_write("shell: running 'eventlog' from the prompt\n");
-                desktop_open_eventlog();
-            } else if (strcmp(line, "control") == 0 || strcmp(line, "panneau") == 0) {
-                serial_write("shell: running 'control' from the prompt\n");
-                open_fixed(WIN_CONTROL);
-                controlwin_open();
-            } else if (strcmp(line, "regedit") == 0 || strcmp(line, "reg") == 0) {
-                serial_write("shell: running 'regedit' from the prompt\n");
-                uac_request("regedit", 1);
-            } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
-                serial_write("shell: running 'browser' from the prompt\n");
-                shell_exec_line("browser");
-            } else if (strcmp(line, "notepad") == 0 || strcmp(line, "note") == 0) {
-                serial_write("shell: running 'notepad' from the prompt\n");
-                desktop_open_note(NULL);
-            } else if (strcmp(line, "mspaint") == 0 || strcmp(line, "paint") == 0) {
-                serial_write("shell: running 'mspaint' from the prompt\n");
-                desktop_open_paint(NULL);
-            } else if (strcmp(line, "cmd") == 0 || strcmp(line, "command") == 0) {
-                serial_write("shell: running 'cmd' from the prompt\n");
-                open_fixed(WIN_TERM);
-            } else if (strcmp(line, "explorer") == 0) {
-                serial_write("shell: running 'explorer' from the prompt\n");
-                explorer_open_at("");
-                wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
-            } else if (vfs_exists(line)) {
-                if (vfs_isdir(line)) {
-                    serial_write("shell: running explorer on path\n");
-                    explorer_open_at(line);
-                    wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
-                } else {
-                    const char *dot = NULL;
-                    for (int i = 0; line[i]; i++) if (line[i] == '.') dot = &line[i];
-                    if (dot && (strcmp(dot, ".bmp") == 0 || strcmp(dot, ".png") == 0 || strcmp(dot, ".paint2") == 0 ||
-                                strcmp(dot, ".BMP") == 0 || strcmp(dot, ".PNG") == 0 || strcmp(dot, ".PAINT2") == 0)) {
-                        serial_write("shell: running paint on file\n");
-                        desktop_open_paint(line);
-                    } else if (dot && (strcmp(dot, ".rtf") == 0 || strcmp(dot, ".RTF") == 0)) {
-                        serial_write("shell: running wordpad on file\n");
-                        desktop_open_wordpad(line);
-                    } else {
-                        serial_write("shell: running notepad on file\n");
-                        desktop_open_note(line);
-                    }
-                }
-            } else {
-                shell_exec_line(line);
-            }
-        }
-        return 1;
-    }
-
-    if (ch == 0x1E) { /* up arrow: older history */
-        if (run_hist_n > 0) {
-            if (run_hist_pos < run_hist_n - 1) run_hist_pos++;
-            int idx = run_hist_n - 1 - run_hist_pos;
-            if (idx >= 0 && idx < run_hist_n) {
-                int i = 0;
-                while (run_hist[idx][i] && i < RUN_TEXT_MAX - 1) { run_text[i] = run_hist[idx][i]; i++; }
-                run_text[i] = '\0';
-                run_len = i;
-                run_dirty = 1;
-                serial_write("run: history\n");
-            }
-        }
-        return 1;
-    }
-    if (ch == 0x1F) { /* down arrow: newer history */
-        if (run_hist_pos > 0) {
-            run_hist_pos--;
-            int idx = run_hist_n - 1 - run_hist_pos;
-            int i = 0;
-            while (run_hist[idx][i] && i < RUN_TEXT_MAX - 1) { run_text[i] = run_hist[idx][i]; i++; }
-            run_text[i] = '\0';
-            run_len = i;
-            run_dirty = 1;
-            serial_write("run: history\n");
-        } else {
-            run_hist_pos = -1;
-            run_text[0] = '\0';
-            run_len = 0;
-            run_dirty = 1;
-        }
-        return 1;
-    }
-    if (ch == '\t') { /* Tab completion */
-        static const char *const cmds[] = { "explorer", "notepad", "calc", "control", "reg", "cmd" };
-        int ncmd = 6;
-        int matches = 0, mi = -1;
-        for (int c = 0; c < ncmd; c++) {
-            int hit = 1;
-            for (int k = 0; cmds[c][k] && run_text[k]; k++) {
-                if (cmds[c][k] != run_text[k]) { hit = 0; break; }
-            }
-            /* prefix match: run_text must be prefix of cmd */
-            if (hit && run_text[0]) {
-                /* ensure run_text is prefix */
-                int plen = 0; while (run_text[plen]) plen++;
-                int ok = 1;
-                for (int k = 0; k < plen; k++) if (cmds[c][k] != run_text[k]) { ok = 0; break; }
-                if (ok) { matches++; mi = c; }
-            }
-        }
-        if (matches == 1 && mi >= 0) {
-            int i = 0;
-            while (cmds[mi][i]) { run_text[i] = cmds[mi][i]; i++; }
-            run_text[i] = '\0';
-            run_len = i;
-            run_dirty = 1;
-            serial_write("run: complete ");
-            serial_write(cmds[mi]);
-            serial_write("\n");
-        }
-        return 1;
-    }
-    if (ch == '\b') {
-        if (run_len > 0) {
-            run_len--;
-            run_text[run_len] = '\0';
-            run_dirty = 1;
-        }
-        return 1;
-    }
-
-    if (ch >= 32 && ch < 127 && run_len < RUN_TEXT_MAX - 1) {
-        run_text[run_len++] = (char)ch;
-        run_text[run_len] = '\0';
-        run_dirty = 1;
-    }
-    return 1;
+    return 0;
 }
 
 /* --- closing a window, from wherever the command came -----------------
@@ -5571,8 +5981,9 @@ static void close_window(int id)
     struct window *w = &wins[id];
 
     dbl_id = -1;
+    drag_was_max = 0;
     if (w->kind == WIN_NOTE) {
-        if (notewin_request_close()) return;
+        if (notewin_request_close()) { painted_once = 0; return; }
     }
     if (w->kind == WIN_WORDPAD) {
         if (wordpad_request_close()) { painted_once = 0; return; }
@@ -5887,7 +6298,9 @@ void desktop_key(int ev)
     case WC_SYS_EXPLORER:
         serial_write("wm: shortcut Win+E\n");
         serial_write("wm: hotkey win-e\n");
+        open_fixed(WIN_EXPLORER);
         explorer_open_at("docs");
+        serial_write("wm: explorer opened\n");
         break;
 
     case WC_SYS_SNAP_LEFT:
@@ -5943,6 +6356,7 @@ void desktop_key(int ev)
         serial_write("wm: shortcut Win+V\n");
         clip_hist_open = !clip_hist_open;
         painted_once = 0;
+        klog("wm: clipboard history %s entries=%d", clip_hist_open ? "opened" : "closed", clip_hist_count);
         break;
 
     case WC_SYS_NEWDESKTOP:
@@ -6040,6 +6454,33 @@ void desktop_key(int ev)
             painted_once = 0;
         }
         break;
+
+    case WC_SYS_PROPERTIES: {
+        serial_write("wm: shortcut Alt+Entree\n");
+        int fid = focused();
+        if (fid == WIN_EXPLORER) {
+            explorer_show_properties_selected();
+            painted_once = 0;
+        } else {
+            int idx = sel_desktop_file;
+            if (idx < 0 || idx >= desktop_file_count) {
+                idx = -1;
+                for (int i = 0; i < desktop_file_count; i++)
+                    if (desktop_file_sel[i]) { idx = i; break; }
+            }
+            if (idx >= 0 && idx < desktop_file_count) {
+                char path[128]; int pi = 0;
+                const char *root = "/Bureau/";
+                for (int q = 0; root[q]; q++) path[pi++] = root[q];
+                for (int q = 0; desktop_files[idx].name[q] && pi < 120; q++) path[pi++] = desktop_files[idx].name[q];
+                path[pi] = '\0';
+                desk_props_open_path(path);
+            } else {
+                klog("wm: properties no selection");
+            }
+        }
+        break;
+    }
 
     case WC_SYS_WALLPAPER:
         cycle_wallpaper(W, H);
@@ -6205,12 +6646,36 @@ void desktop_key(int ev)
         break;
     }
 
-    case WC_SYS_ESCAPE:
-        if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); break; }
-        if (run_open) { run_close(); break; }
-        if (ctx_open) { ctx_close(); break; }
-        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; break; }
+    case WC_SYS_ESCAPE: {
+        /* Escape closes the topmost menu or flyout first, the way Windows
+         * does. The calendar is already dismissed at the top of this
+         * function for every event, so it is not repeated here. */
+        int closed = 1;
+        if (desk_props_open) { desk_props_close(); }
+        else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
+        else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
+        else if (run_open) { run_close(); }
+        else if (ctx_open) { ctx_close(); }
+        else if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        else if (notif_open) { notif_close(); klog("wm: notifications closed"); }
+        else if (qs_open) { qs_open = 0; painted_once = 0; klog("wm: quick settings closed"); }
+        else if (power_open) { power_open = 0; painted_once = 0; klog("wm: power menu closed"); }
+        else if (search_open) { search_close(); }
+        else if (snap_layout_open) { snap_layout_open = 0; snap_layout_win = -1; painted_once = 0; }
+        else if (clip_hist_open) { clip_hist_open = 0; painted_once = 0; klog("wm: clipboard history closed"); }
+        else if (sw_open) { sw_open = 0; painted_once = 0; serial_write("wm: switcher cancelled\n"); serial_write("wm: alt tab cancel\n"); }
+        else if (uac_open) { uac_open = 0; serial_write("uac: denied\n"); painted_once = 0; }
+        else closed = 0;
+        if (closed) break;
         {
+            int fid = focused();
+            int fk = fid >= 0 ? wins[fid].kind : -1;
+            /* Editors own Escape: it cancels a dialog, a selection or a
+             * rectangle instead of closing the document. */
+            if (fk == WIN_NOTE) { notewin_key(27); painted_once = 0; break; }
+            if (fk == WIN_WORDPAD) { wordpad_key(27); painted_once = 0; break; }
+            if (fk == WIN_EXPLORER) { explorer_key(27); painted_once = 0; break; }
+            if (toast_open) { toast_open = 0; painted_once = 0; break; }
             /* A console program that owns the keyboard receives Escape as
              * byte 27 so it can cancel its own operation (the browser stops
              * a load); a window that is not reading still closes. */
@@ -6224,6 +6689,7 @@ void desktop_key(int ev)
             if (id >= 0) close_window(id);
         }
         break;
+    }
 
     default:
         break;
@@ -6545,7 +7011,16 @@ static void draw_quicksettings(int W, int H)
                    C_WHITE);
 
     sy += 56;
-    gfx_text_ui(x + 18, sy, "Volume", C_INK);
+    gfx_text_ui(x + 18, sy, settings_sound() ? "Volume" : "Volume (muet)", C_INK);
+    {
+        int mbx = x + QS_W - 48, mby = sy - 4;
+        int mhot = mx >= mbx && mx < mbx + 28 && my >= mby && my < mby + 24;
+        if (mhot) gfx_round_rect(mbx, mby, 28, 24, 4, C_HOVER);
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_TRAY_VOLUME, 16), 16, mbx + 6, mby + 4, C_INK);
+        if (!settings_sound()) {
+            for (int i = 2; i < 14; i++) gfx_fill(mbx + i + 2, mby + 20 - i, 2, 2, gfx_rgb(0xC4, 0x2B, 0x1C));
+        }
+    }
     gfx_round_rect(x + 18, sy + 20, QS_W - 36, 6, 3, gfx_rgb(0xD6, 0xD6, 0xD6));
     gfx_round_rect(x + 18, sy + 20, (QS_W - 36) * qs_vol / 100, 6, 3, C_ACCENT);
     gfx_round_rect(x + 18 + (QS_W - 36) * qs_vol / 100 - 7, sy + 15, 14, 14, 7,
@@ -6558,7 +7033,8 @@ static void draw_quicksettings(int W, int H)
     int ty2 = sy + 40;
     gfx_text_ui(x + 18, ty2, settings_sound() ? "Son : actif" : "Son : muet", C_INK);
     gfx_text_ui(x + 18, ty2 + 18, ui_theme ? "Theme : sombre" : "Theme : clair", C_INK);
-    gfx_text_ui(x + 18, ty2 + 36, settings_net_dhcp() ? "Reseau : DHCP" : "Reseau : manuel", C_INK);
+    gfx_text_ui(x + 18, ty2 + 36,
+                net_link_up() ? "Reseau : connecte (Ethernet)" : "Reseau : deconnecte", C_INK);
 
     int fy = y + QS_H - 42;
     gfx_fill(x + 12, fy - 8, QS_W - 24, 1, C_CHROME_EDGE);
@@ -6619,6 +7095,14 @@ static int qs_click(int mx, int my, int W, int H)
         return 1;
     }
     sy += 56;
+    if (my >= sy - 4 && my < sy + 20 && mx >= x + QS_W - 48 && mx < x + QS_W - 20) {
+        settings_set_sound(!settings_sound());
+        audio_set_ui_enabled(settings_sound());
+        painted_once = 0;
+        klog("wm: mute %s", settings_sound() ? "off" : "on");
+        klog("wm: quickset sound %s", settings_sound() ? "on" : "off");
+        return 1;
+    }
     if (my >= sy + 8 && my < sy + 34 && mx >= x + 18 && mx < x + QS_W - 18) {
         int v = (mx - x - 18) * 100 / (QS_W - 36);
         if (v < 0) v = 0;
@@ -6769,6 +7253,10 @@ static void handle_press(int mx, int my, int W, int H)
     rubber_armed = 0;
     rubber_active = 0;
     drag_restore = 0;
+    if (desk_props_open) {
+        desk_props_click(mx, my, W, H);
+        return;
+    }
     if (snap_layout_open) {
         int x = snap_layout_x, y = snap_layout_y;
         int cw = 88, ch = 60, gap = 8;
@@ -6823,11 +7311,26 @@ static void handle_press(int mx, int my, int W, int H)
                 if (wc_clip_len > 2047) wc_clip_len = 2047;
                 for (int i = 0; i < wc_clip_len; i++) wc_clip[i] = clip_hist[idx][i];
                 wc_clip[wc_clip_len] = '\0';
+                serial_write("wm: clipboard history pick ");
+                serial_write_dec((uint64_t)idx);
+                serial_write(" chars=");
+                serial_write_dec((uint64_t)wc_clip_len);
+                serial_write("\n");
                 serial_write("wm: clipboard history paste\n");
+                int fid = focused();
+                int fk = fid >= 0 ? wins[fid].kind : -1;
+                if (fk == WIN_NOTE) { notewin_key(22); painted_once = 0; }
+                else if (fk == WIN_WORDPAD) { wordpad_key(22); painted_once = 0; }
+                else if (fk == WIN_TERM) { shell_key(22); painted_once = 0; }
+                else if (fk == WIN_PROGRAM) {
+                    int tp = desktop_key_pid();
+                    if (tp > 0 && keyboard_owner() == tp) { keyboard_push(22); proc_input_wake(tp); }
+                }
             }
         }
         clip_hist_open = 0;
         painted_once = 0;
+        klog("wm: clipboard history closed");
         return;
     }
     if (shutdown_box) {
@@ -7269,43 +7772,43 @@ static void handle_press(int mx, int my, int W, int H)
         /* The tray has two targets: the icons open quick settings, the clock
          * opens the notification and calendar flyout. Both are checked before
          * the start button, which does not reach this far right. */
-        /* Tray icon clicks: log marker. */
-        if (mx >= W - 198 && mx < W - 182) {
-            serial_write("wm: tray net\n");
-        }
-        if (mx >= W - 172 && mx < W - 156) {
-            settings_set_sound(!settings_sound());
-            audio_set_ui_enabled(settings_sound());
-            serial_write("wm: tray volume\n");
-            painted_once = 0;
-        }
-        /* Bell icon (W-122) opens notifications */
-        if (mx >= W - 130 && mx < W - 108) {
-            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        /* Network: state marker and the control panel connection page. */
+        if (mx >= W - 214 && mx < W - 186) {
+            serial_write(net_link_up() ? "wm: tray net connected\n" : "wm: tray net disconnected\n");
+            if (startmenu_is_open()) startmenu_close();
+            anim_menu_start = 0;
             if (cal_open) cal_close_panel();
-            if (qs_open) { qs_open = 0; }
-            notif_open = !notif_open;
-            painted_once = 0;
-            klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
-            return;
-        }
-        if (mx >= W - 240 && mx < W - 216) {
-            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
-            if (cal_open) cal_close_panel();
-            if (qs_open) { qs_open = 0; }
-            notif_open = !notif_open;
-            painted_once = 0;
-            klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
-            return;
-        }
-        if (mx >= W - 198 && mx < W - 182) {
-            /* Network tray icon: open the control panel network page. */
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) power_open = 0;
             open_fixed(WIN_CONTROL);
             controlwin_open_page(3);
             klog("wm: network panel opened");
             return;
         }
-        if (mx >= W - 216 && mx < W - 104) {
+        /* Volume: quick settings carries the real 0..100 slider and mute button. */
+        if (mx >= W - 186 && mx < W - 158) {
+            serial_write("wm: tray volume\n");
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (power_open) power_open = 0;
+            if (notif_open) notif_open = 0;
+            qs_open = !qs_open;
+            painted_once = 0;
+            klog(qs_open ? "wm: quick settings opened" : "wm: quick settings closed");
+            return;
+        }
+        /* Bell icon opens notifications. */
+        if (mx >= W - 132 && mx < W - 104) {
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            notif_open = !notif_open;
+            painted_once = 0;
+            klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
+            return;
+        }
+        /* Battery slot and the rest of the tray open quick settings too. */
+        if (mx >= W - 158 && mx < W - 104) {
             if (startmenu_is_open())
                 startmenu_close();
             anim_menu_start = 0;
@@ -7499,32 +8002,13 @@ static void handle_press(int mx, int my, int W, int H)
         dbl_x = mx;
         dbl_y = my;
         if (w->max) {
-            /* Dragging a maximised title restores it first, the way Windows
-             * does, so the gesture can continue as a normal drag. */
-            int rw = w->rw, rh = w->rh;
-            if (rw < MIN_W) rw = MIN_W;
-            if (rh < MIN_H) rh = MIN_H;
-            w->max = 0;
-            w->snap = SNAP_NONE;
-            w->w = rw;
-            w->h = rh;
-            w->x = mx - rw / 2;
-            w->y = my - (TITLE_H / 2);
-            clamp_to_desktop(w, W, H);
-            grab_dx = mx - w->x;
-            grab_dy = my - w->y;
+            /* A maximised title restores only when the drag actually moves,
+             * not on the press: wait for the second press of a double-click
+             * to see the same title bar and restore through set_maximised(). */
+            drag_was_max = 1;
             drag_restore = 0;
-            serial_write("wm: window restored\n");
-            serial_write("wm: title rect ");
-            serial_write_dec((uint64_t)w->x);
-            serial_write(",");
-            serial_write_dec((uint64_t)w->y);
-            serial_write(",");
-            serial_write_dec((uint64_t)w->w);
-            serial_write(",");
-            serial_write_dec((uint64_t)w->h);
-            serial_write("\n");
         } else {
+            drag_was_max = 0;
             /* Remember whether this drag started from a snapped tile, so the
              * release can restore the original rect when it lands in open
              * space. A floating window keeps its size. */
@@ -8218,26 +8702,29 @@ static void login_attempt(void)
     }
     login_lockout_until = 0;
 
-    if (login_locked && login_has_pw) {
-        uint8_t h[32];
-        login_hash_of(login_pw, login_pw_len, h);
-        if (memcmp(h, login_hash, 32) != 0) {
-            login_fail_count++;
-            login_err = 1;
-            login_pw_len = 0;
-            login_pw[0] = '\0';
-            klog("wm: login refused");
-            if (login_fail_count >= 3) {
-                login_lockout_until = timer_ticks() + 3000;
-                login_fail_count = 0;
-                klog("wm: login 30s lockout");
+    if (login_locked) {
+        if (login_has_pw) {
+            uint8_t h[32];
+            login_hash_of(login_pw, login_pw_len, h);
+            if (memcmp(h, login_hash, 32) != 0) {
+                login_fail_count++;
+                login_err = 1;
+                login_pw_len = 0;
+                login_pw[0] = '\0';
+                klog("wm: login refused");
+                if (login_fail_count >= 3) {
+                    login_lockout_until = timer_ticks() + 3000;
+                    login_fail_count = 0;
+                    klog("wm: login 30s lockout");
+                }
+                return;
             }
-            return;
+            login_fail_count = 0;
         }
-        login_fail_count = 0;
+        /* A locked account without a password resumes with Enter (empty) or
+         * with any typed text; it must never set a password on unlock. */
     } else if (login_pw_len > 0) {
         if (!login_has_salt) {
-            /* generate salt */
             for (int i = 0; i < 16; i++) login_salt[i] = (uint8_t)(timer_ticks() + i * 37);
             login_has_salt = 1;
         }
@@ -8259,6 +8746,9 @@ static void login_attempt(void)
     serial_write(login_azerty ? "azerty" : "qwerty");
     serial_write(" password=");
     serial_write(login_has_pw ? "1\n" : "0\n");
+    serial_write("wm: login session user=");
+    serial_write(login_account_names[login_sel_account]);
+    serial_write("\n");
     klog("wm: login session");
 }
 
@@ -8510,7 +9000,19 @@ static void login_lock(void)
     login_err = 0;
     login_pw_len = 0;
     login_pw[0] = '\0';
+    run_open = 0;
+    search_open = 0;
+    ctx_close();
+    cal_close_panel();
+    qs_open = 0;
+    power_open = 0;
+    clip_hist_open = 0;
+    desk_props_open = 0;
+    painted_once = 0;
     serial_write("wm: login locked\n");
+    serial_write("wm: login account ");
+    serial_write(login_account_names[login_sel_account]);
+    serial_write("\n");
     serial_write("wm: locked\n");
     klog("wm: session locked");
 }
@@ -8919,7 +9421,15 @@ static void draw_login(int W, int H)
     gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 48), 48, x + 48, y + 72);
     gfx_text_ui_bold(x + 122, y + 70,
                      login_locked ? tr("session_verrouillee") : "Connexion", C_INK);
-    gfx_text_ui(x + 122, y + 92, "Utilisateur  -  compte local", C_MUTED);
+    {
+        char account_line[80]; int al = 0;
+        const char *an = login_account_names[login_sel_account];
+        for (int i = 0; an[i] && al < 50; i++) account_line[al++] = an[i];
+        const char *loc = "  -  compte local";
+        for (int i = 0; loc[i] && al < 78; i++) account_line[al++] = loc[i];
+        account_line[al] = '\0';
+        gfx_text_ui(x + 122, y + 92, account_line, C_MUTED);
+    }
     if (login_delete_mode == 2) {
         gfx_text_ui(x + 40, y + 306, "Taper OUI pour supprimer le compte", gfx_rgb(0xC4,0x2B,0x1C));
     }
@@ -9171,9 +9681,40 @@ void desktop_frame(void)
         if (!left) {
             drag_armed = 0;
             drag_win = -1;
+            drag_was_max = 0;
         } else if (mx != drag_arm_x || my != drag_arm_y) {
             dragging = 1;
             drag_armed = 0;
+            if (drag_was_max && drag_win >= 0) {
+                /* Dragging a maximised title restores it first, the way
+                 * Windows does, and the same drag can then snap it again. */
+                struct window *dw = &wins[drag_win];
+                int rw = dw->rw, rh = dw->rh;
+                if (rw < MIN_W) rw = MIN_W;
+                if (rh < MIN_H) rh = MIN_H;
+                dw->max = 0;
+                dw->snap = SNAP_NONE;
+                dw->w = rw;
+                dw->h = rh;
+                dw->x = drag_arm_x - rw / 2;
+                dw->y = drag_arm_y - TITLE_H / 2;
+                clamp_to_desktop(dw, W, H);
+                grab_dx = drag_arm_x - dw->x;
+                grab_dy = drag_arm_y - dw->y;
+                drag_restore = 0;
+                drag_was_max = 0;
+                serial_write("wm: window restored\n");
+                serial_write("wm: title rect ");
+                serial_write_dec((uint64_t)dw->x);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->y);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->w);
+                serial_write(",");
+                serial_write_dec((uint64_t)dw->h);
+                serial_write("\n");
+            }
+            drag_was_max = 0;
         }
     }
     /* Desktop icon drag promotion. */
@@ -9392,11 +9933,10 @@ void desktop_frame(void)
             if (ty < 0) ty = 0;
             if (tx > maxx) tx = maxx;
             if (ty > maxy) ty = maxy;
-            icons[k].x = tx;
-            icons[k].y = ty;
+            /* Grid snap for every icon in the dragged selection. */
+            icons[k].x = (tx / 8) * 8;
+            icons[k].y = (ty / 8) * 8;
         }
-        icons[i].x = (icons[i].x / 8) * 8;
-        icons[i].y = (icons[i].y / 8) * 8;
         serial_write("wm: desktop icon moved x=");
         serial_write_dec((uint64_t)icons[i].x);
         serial_write(" y=");
@@ -9828,7 +10368,7 @@ void desktop_frame(void)
         if (h < 70) h = 70;
         gfx_round_rect(x, y, 300, h, 8, C_WHITE);
         gfx_frame(x, y, 300, h, C_CHROME_EDGE);
-        gfx_text_ui_bold(x + 10, y + 8, "Presse-papiers", C_INK);
+        gfx_text_ui_bold(x + 10, y + 8, "Presse-papiers - choisir pour recoller", C_INK);
         if (clip_hist_count == 0) {
             gfx_text_ui(x + 10, y + 32, "(vide)", C_MUTED);
         } else {
@@ -9929,6 +10469,8 @@ void desktop_frame(void)
             gfx_text_ui(tx + 10, ty + 26, toast_text, C_MUTED);
         }
     }
+    if (desk_props_open)
+        draw_desk_props(W, H);
     if (uac_open) {
         gfx_blend_rect(0, 0, W, H, C_BLACK, 80);
         int pw = 360, ph = 140;

@@ -38,6 +38,7 @@ void explorer_cut(void);
 void explorer_paste(void);
 void explorer_rename_selected(void);
 void explorer_delete_selected(void);
+void explorer_show_properties_selected(void);
 void explorer_new_folder(void);
 void explorer_select_all(void);
 void explorer_go_parent(void);

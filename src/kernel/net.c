@@ -878,6 +878,7 @@ int net_config_set(int dhcp, const char *ip, const char *mask,
 }
 
 int net_card_enabled(void) { return net_enabled; }
+int net_link_up(void) { return net_inited && net_enabled && e1000_present() == 0; }
 void net_set_enabled(int on)
 {
     on = on ? 1 : 0;
