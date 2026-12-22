@@ -4,24 +4,54 @@
 
 #include <stddef.h>
 
-/* Provide malloc/free using a static bump allocator. */
+/* Provide malloc/free using a static heap with a free list so buffers reused
+ * across decoded frames do not exhaust the heap. */
 #define H264BSD_HEAP_SIZE (4 * 1024 * 1024)
 static unsigned char h264bsd_heap[H264BSD_HEAP_SIZE];
 static unsigned long h264bsd_heap_pos = 0;
+struct h264bsd_blk { unsigned long size; struct h264bsd_blk *next; };
+static struct h264bsd_blk *h264bsd_free_list = 0;
+static unsigned long h264bsd_malloc_fails = 0;
 
 static void *malloc(size_t size) __attribute__((used));
 static void *malloc(size_t size) {
     if (size == 0) return 0;
-    /* align to 8 */
     size = (size + 7) & ~7UL;
-    if (h264bsd_heap_pos + size > H264BSD_HEAP_SIZE) return 0;
-    void *p = &h264bsd_heap[h264bsd_heap_pos];
-    h264bsd_heap_pos += size;
-    return p;
+    struct h264bsd_blk **pp = &h264bsd_free_list;
+    while (*pp) {
+        struct h264bsd_blk *b = *pp;
+        if (b->size >= size) {
+            if (b->size >= size + sizeof(struct h264bsd_blk) + 8) {
+                struct h264bsd_blk *rest =
+                    (struct h264bsd_blk *)((unsigned char *)(b + 1) + size);
+                rest->size = b->size - size - sizeof(struct h264bsd_blk);
+                rest->next = b->next;
+                *pp = rest;
+                b->size = size;
+            } else {
+                *pp = b->next;
+            }
+            return (void *)(b + 1);
+        }
+        pp = &b->next;
+    }
+    unsigned long need = sizeof(struct h264bsd_blk) + size;
+    if (h264bsd_heap_pos + need > H264BSD_HEAP_SIZE) { h264bsd_malloc_fails++; return 0; }
+    struct h264bsd_blk *b =
+        (struct h264bsd_blk *)(void *)(h264bsd_heap + h264bsd_heap_pos);
+    b->size = size;
+    b->next = 0;
+    h264bsd_heap_pos += need;
+    return (void *)(b + 1);
 }
 
 static void free(void *p) __attribute__((used));
-static void free(void *p) { (void)p; /* bump allocator, no free */ }
+static void free(void *p) {
+    if (!p) return;
+    struct h264bsd_blk *b = ((struct h264bsd_blk *)p) - 1;
+    b->next = h264bsd_free_list;
+    h264bsd_free_list = b;
+}
 
 static void *calloc(size_t n, size_t size) {
     size_t total = n * size;
@@ -33,10 +63,7 @@ static void *calloc(size_t n, size_t size) {
     return p;
 }
 
-static void *realloc(void *p, size_t size) { (void)p;
-    /* Simplified: allocate new, don't copy (h264bsd doesn't use realloc) */
-    return malloc(size);
-}
+static void *realloc(void *p, size_t size) { (void)p; return malloc(size); }
 
 /* memcpy/memset/memmove as manual implementations */
 static void *memcpy(void *dst, const void *src, size_t n) __attribute__((used));

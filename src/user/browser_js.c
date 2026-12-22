@@ -750,11 +750,35 @@ static void parse_html(const char *s, unsigned long len, int root)
             }
             continue;
         }
+        /* Inert/raw blocks: template and noscript never render their
+         * contents; keep an empty element for DOM presence, not its text. */
+        if (JSEQ(name, "template") || JSEQ(name, "noscript")) {
+            int tid = -1;
+            if (JSEQ(name, "template")) {
+                tid = new_node(JS_ELEM, name);
+                if (tid >= 0) {
+                    parse_attrs(tid, ab, al, 0, 0);
+                    append_child_node(stack[top], tid);
+                }
+            }
+            int close = find_close_tag(s, len, i, name);
+            if (close >= 0) {
+                unsigned long cg = find_tag_end(s, len, (unsigned long)close);
+                i = cg < len ? cg + 1 : len;
+            } else {
+                i = len;
+            }
+            continue;
+        }
 
         int eid = new_node(JS_ELEM, name);
         if (eid < 0)
             continue;
         parse_attrs(eid, ab, al, 0, 0);
+        if (JSEQ(name, "svg") ||
+            (stack[top] >= 0 && stack[top] < node_count &&
+             nodes[stack[top]].type == JS_ELEM && nodes[stack[top]].svg))
+            nodes[eid].svg = 1;
         append_child_node(stack[top], eid);
         if (!selfclose && !is_void_tag(name) && top + 1 < JS_STACK_MAX) {
             stack[++top] = eid;
@@ -1680,6 +1704,28 @@ static duk_ret_t js_querySelectorAll(duk_context *ctx)
     return 1;
 }
 
+/* A script can document.write serialized data. A JSON-looking string is
+ * data, not page text: keep it out of the visible document. */
+static int looks_like_json_text(const char *s, unsigned long n)
+{
+    unsigned long i = 0;
+    if (n >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB &&
+        (unsigned char)s[2] == 0xBF)
+        i = 3;
+    while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
+        i++;
+    if (i >= n || (s[i] != '{' && s[i] != '['))
+        return 0;
+    int quote = 0, colon = 0;
+    for (unsigned long k = i; k < n; k++) {
+        if (s[k] == '"') quote = 1;
+        if (s[k] == ':') colon = 1;
+    }
+    /* Arrays of plain words still have quotes and commas; require an object
+     * colon or a quoted array so ordinary prose in brackets stays visible. */
+    return quote && (colon || s[i] == '[');
+}
+
 static duk_ret_t js_doc_write(duk_context *ctx)
 {
     int top = duk_get_top(ctx);
@@ -1687,6 +1733,8 @@ static duk_ret_t js_doc_write(duk_context *ctx)
     for (int i = 0; i < top; i++) {
         duk_size_t l = 0;
         const char *s = duk_safe_to_lstring(ctx, i, &l);
+        if (looks_like_json_text(s, (unsigned long)l))
+            continue;
         parse_html(s, (unsigned long)l, target);
     }
     dom_dirty = 1;

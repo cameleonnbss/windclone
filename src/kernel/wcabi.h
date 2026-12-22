@@ -242,6 +242,10 @@
 /* Session cookie check for a URL: returns 1 when a valid session cookie
  * applies to it, 0 otherwise. Copies the cookie name into `name` when given. */
 #define SYS_COOKIE_SESSION 46   /* (url, name, namelen) -> 1/0/-err         */
+/* Range GET: asks for bytes [start, end] inclusive into /net/fetched. */
+#define SYS_FETCH_RANGE 47      /* (url, secure, start, end) -> 0/queued or -err */
+/* Append PCM16 samples to the running stream queue (rate 4000..44100). */
+#define SYS_AUDIO_PCM16_APPEND 48 /* (samples, len, rate) -> 0 or -1 */
 
 /* Structured result of the last kernel fetch: final URL status with HTTP code,
  * received body bytes, duration, certificate state and the failed stage.

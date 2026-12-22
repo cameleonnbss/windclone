@@ -117,6 +117,7 @@ static void copy_str(char *dst, int cap, const char *src, const char *dflt)
  * content type and length so Python's handler can read the body. */
 static char post_body[2048];
 static int post_len;
+static uint64_t range_lo, range_hi;
 
 /* Cookie jar: full RFC-style attributes (name, value, domain, path, expiry,
  * Secure, HttpOnly) stored per domain and filtered on every request by host,
@@ -721,6 +722,20 @@ static int build_request(uint8_t *out, int cap)
     for (int i = 0; host[i] && n + 1 < cap; i++) out[n++] = (uint8_t)host[i];
     static const char hacc[] = "\r\nAccept-Encoding: gzip, deflate";
     for (int i = 0; hacc[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hacc[i];
+    if (range_hi > range_lo || range_lo > 0) {
+        static const char hr[] = "\r\nRange: bytes=";
+        for (int i = 0; hr[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hr[i];
+        char rev[24]; int rp;
+        rp = 0; uint64_t lo = range_lo;
+        if (lo == 0) rev[rp++] = '0';
+        while (lo > 0) { rev[rp++] = (char)('0' + lo % 10); lo /= 10; }
+        for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) out[n++] = (uint8_t)rev[i];
+        if (n + 1 < cap) out[n++] = '-';
+        rp = 0; uint64_t hi = range_hi;
+        if (hi == 0) rev[rp++] = '0';
+        while (hi > 0) { rev[rp++] = (char)('0' + hi % 10); hi /= 10; }
+        for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) out[n++] = (uint8_t)rev[i];
+    }
     static const char hct_form[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
     static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
     const char *hct = (post_len > 0 && post_body[0] == '{') ? hct_json : hct_form;
@@ -751,10 +766,13 @@ static int http_port;
 void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                 const uint8_t *mac, const char *h, int port,
                 const char *u, const char *d,
-                const char *post, int plen)
+                const char *post, int plen,
+                uint64_t range_start, uint64_t range_end)
 {
     int pos = 0;
 
+    range_lo = range_start;
+    range_hi = range_end;
     post_len = 0;
     if (post != 0 && plen > 0 && plen <= (int)sizeof post_body) {
         if (plen > 2048) plen = 2048;

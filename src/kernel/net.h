@@ -79,6 +79,10 @@ int net_start_fetch(const char *url, const char *dest);
  * difference is which protocol owns the connection afterwards. */
 int net_start_https(const char *url, const char *dest);
 
+/* Range GET over HTTP or HTTPS: bytes [start, end] inclusive. */
+int net_start_range(const char *url, const char *dest, int secure,
+                    uint64_t start, uint64_t end);
+
 /* POST a form body (up to 2048 bytes) to the same destinations. */
 int net_start_post(const char *url, const char *dest, const char *body, int len);
 int net_start_https_post(const char *url, const char *dest, const char *body, int len);

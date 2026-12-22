@@ -174,6 +174,16 @@ static inline long wc_call4(long nr, long a0, long a1, long a2, long a3)
     return ret;
 }
 
+/* Range GET through the kernel HTTP/TLS client. `start` and `end` are byte
+ * offsets, inclusive. The selected body lands in /net/fetched. */
+static inline long wc_fetch_range(const char *url, long secure,
+                                  unsigned long long start,
+                                  unsigned long long end)
+{
+    return wc_call4(SYS_FETCH_RANGE, (long)url, secure ? 1 : 0,
+                    (long)start, (long)end);
+}
+
 /* POST a form body through the kernel HTTP/TLS client. */
 static inline long wc_fetch_post(const char *url, long secure,
                                  const char *body, unsigned long len)
@@ -231,6 +241,14 @@ static inline long wc_audio_pcm16(const void *samples, unsigned len, unsigned ra
 static inline long wc_audio_pcm16_async(const void *samples, unsigned len, unsigned rate)
 {
     return wc_call3(SYS_AUDIO_PCM16_ASYNC, (long)samples, (long)len, (long)rate);
+}
+
+/* Append samples to the continuous PCM stream queue. Returns 0 on success. */
+static inline long wc_audio_pcm16_append(const void *samples, unsigned len,
+                                         unsigned rate)
+{
+    return wc_call3(SYS_AUDIO_PCM16_APPEND, (long)samples, (long)len,
+                    (long)rate);
 }
 
 static inline long wc_audio_pcm16_poll(void)

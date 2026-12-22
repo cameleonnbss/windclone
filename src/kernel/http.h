@@ -18,7 +18,8 @@
 void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                 const uint8_t *gw_mac, const char *host, int port,
                 const char *url, const char *dest,
-                const char *post, int postlen);
+                const char *post, int postlen,
+                uint64_t range_start, uint64_t range_end);
 
 /* Cookie jar shared by HTTP and HTTPS: structured cookies (name, value,
  * domain, path, expiry, Secure, HttpOnly) learned from Set-Cookie headers,
