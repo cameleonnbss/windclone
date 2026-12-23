@@ -131,6 +131,9 @@ static char setting_weather_city[48] = "Lille";
 static int setting_weather_city_chosen = 0;
 static char sec_last[24];
 static int  sec_files = 0;
+static char upd_last[24];
+static char upd_result[96];
+static int  upd_pending = 0;
 static int  city_editing = 0;
 static char city_buf[48];
 static int  city_len = 0;
@@ -153,14 +156,13 @@ static const struct {
     { "accessibilite",    WC_ICON_SETTINGS },
     { "Confidentialité",  WC_ICON_NETWORK_GLOBE },
     { "securite",         WC_ICON_WARNING },
+    { "mise_a_jour",      WC_ICON_UPDATE },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
 static int nav_y(int y, int i)
 {
-    if (i >= 12)
-        return y + 104 + 11 * 40 + 32 + (i - 12) * 32;
-    return y + 104 + i * 40;
+    return y + 104 + i * 36;
 }
 
 /* A section heading with the Windows 11 spacing: 20 px semibold, muted
@@ -1297,6 +1299,10 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_upd_m);
     settings_append(buf, &p, "\nupd_found=");
     settings_append_int(buf, &p, setting_upd_found);
+    settings_append(buf, &p, "\nupd_last=");
+    settings_append(buf, &p, upd_last);
+    settings_append(buf, &p, "\nupd_result=");
+    settings_append(buf, &p, upd_result);
     settings_append(buf, &p, "\n[reseau]\nactif=");
     settings_append_int(buf, &p, setting_net_enabled);
     settings_append(buf, &p, "\ndhcp=");
@@ -1372,6 +1378,9 @@ void settings_load(void)
     setting_weather_city_chosen = 0;
     sec_last[0] = '\0';
     sec_files = 0;
+    upd_last[0] = '\0';
+    upd_result[0] = '\0';
+    upd_pending = 0;
 
     char buf[2048];
     buf[0] = '\0';
@@ -1439,6 +1448,11 @@ void settings_load(void)
     serial_write(sec_last[0] ? sec_last : "none");
     serial_write(" files=");
     serial_write_dec((uint64_t)sec_files);
+    serial_write("\n");
+    serial_write("settings: update last=");
+    serial_write(upd_last[0] ? upd_last : "none");
+    serial_write(" result=");
+    serial_write(upd_result[0] ? upd_result : "none");
     serial_write("\n");
     serial_write("settings: profile display=");
     serial_write(settings_display_name());
@@ -1583,6 +1597,10 @@ void settings_load(void)
                 while (*q >= '0' && *q <= '9') { setting_upd_m = setting_upd_m * 10 + (*q - '0'); q++; }
             } else if (strncmp(q, "upd_found=", 10) == 0) {
                 q += 10; setting_upd_found = (*q == '1');
+            } else if (strncmp(q, "upd_last=", 9) == 0) {
+                set_copy_line(upd_last, q + 9, (int)sizeof upd_last);
+            } else if (strncmp(q, "upd_result=", 11) == 0) {
+                set_copy_line(upd_result, q + 11, (int)sizeof upd_result);
             }
         }
         q++;
@@ -1644,6 +1662,11 @@ void settings_load(void)
     serial_write(sec_last[0] ? sec_last : "none");
     serial_write(" files=");
     serial_write_dec((uint64_t)sec_files);
+    serial_write("\n");
+    serial_write("settings: update last=");
+    serial_write(upd_last[0] ? upd_last : "none");
+    serial_write(" result=");
+    serial_write(upd_result[0] ? upd_result : "none");
     serial_write("\n");
     serial_write("settings: profile display=");
     serial_write(settings_display_name());
@@ -2085,6 +2108,208 @@ static void security_scan(void)
     serial_write("\n");
     klog("settings: security scan done %d files", files);
 }
+static void upd_stamp_now(char *out, int cap)
+{
+    int hh = -1, mm = -1, dd = 0, mo = 0, yr = 0;
+    rtc_now(&hh, &mm, NULL);
+    if (rtc_today(&dd, &mo, &yr) && hh >= 0 && mm >= 0) {
+        int n = 0;
+        const int vals[5] = { yr, mo, dd, hh, mm };
+        const int wids[5] = { 4, 2, 2, 2, 2 };
+        const char seps[5] = { '-', '-', ' ', ':', 0 };
+        for (int k = 0; k < 5 && n + 6 < cap; k++) {
+            int v = vals[k], w = wids[k];
+            int div = 1;
+            for (int q = 1; q < w; q++) div *= 10;
+            for (int q = 0; q < w; q++) {
+                out[n++] = (char)('0' + (v / div) % 10);
+                div /= 10;
+            }
+            if (seps[k]) out[n++] = seps[k];
+        }
+        out[n] = '\0';
+    } else {
+        set_copy(out, "date inconnue", cap);
+    }
+}
+
+static int upd_extract_ver(const char *buf, char *out, int cap)
+{
+    const char *p = buf;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (strncmp(p, "version=", 8) == 0) p += 8;
+    while (*p == ' ' || *p == '\t' || *p == '=' || *p == ':') p++;
+    int n = 0;
+    while ((*p >= '0' && *p <= '9') || *p == '.') {
+        if (n + 1 < cap) out[n++] = *p;
+        p++;
+    }
+    out[n] = '\0';
+    return n > 0;
+}
+
+static int upd_ver_cmp(const char *a, const char *b)
+{
+    while (*a || *b) {
+        int va = 0, vb = 0;
+        while (*a >= '0' && *a <= '9') { va = va * 10 + (*a - '0'); a++; }
+        while (*b >= '0' && *b <= '9') { vb = vb * 10 + (*b - '0'); b++; }
+        if (va != vb) return va < vb ? -1 : 1;
+        if (*a == '.') a++;
+        if (*b == '.') b++;
+        if (!*a && !*b) break;
+    }
+    return 0;
+}
+
+static void upd_read_url(char *out, int cap)
+{
+    set_copy(out, "http://10.0.2.2:8080/version.txt", cap);
+    int64_t fd = vfs_open("/update.url");
+    if (fd < 0) fd = vfs_open("/maj.url");
+    if (fd < 0) return;
+    char buf[160];
+    int have = 0;
+    while (have < 159) {
+        int64_t got = vfs_read(fd, buf + have, 159 - have);
+        if (got <= 0) break;
+        have += (int)got;
+    }
+    buf[have] = '\0';
+    vfs_close(fd);
+    int i = 0;
+    while (buf[i] == ' ' || buf[i] == '\t') i++;
+    int n = 0;
+    while (buf[i] && buf[i] != '\n' && buf[i] != '\r' && buf[i] != ' ' && n + 1 < cap)
+        out[n++] = buf[i++];
+    out[n] = '\0';
+    if (n == 0) set_copy(out, "http://10.0.2.2:8080/version.txt", cap);
+}
+
+static void settings_update_fail(const char *why, int code)
+{
+    set_copy(upd_result, "Réseau indisponible : vérification impossible", (int)sizeof upd_result);
+    if (upd_last[0] == '\0') upd_stamp_now(upd_last, (int)sizeof upd_last);
+    upd_pending = 0;
+    settings_save();
+    serial_write("settings: update online failed network=unreachable code=");
+    serial_write_dec((uint64_t)(code < 0 ? 0 : code));
+    serial_write(" detail=");
+    serial_write(why ? why : "reseau");
+    serial_write("\n");
+    desktop_request_paint();
+}
+
+static void settings_update_poll(void)
+{
+    if (!upd_pending) return;
+    if (net_fetch_busy()) return;
+    int code = http_last_code();
+    if (code >= 200 && code < 400) {
+        char buf[256];
+        buf[0] = '\0';
+        int64_t fd = vfs_open("/net/updver");
+        if (fd >= 0) {
+            int have = 0;
+            while (have < 255) {
+                int64_t got = vfs_read(fd, buf + have, 255 - have);
+                if (got <= 0) break;
+                have += (int)got;
+            }
+            buf[have] = '\0';
+            vfs_close(fd);
+        }
+        char remote[32];
+        if (!upd_extract_ver(buf, remote, (int)sizeof remote)) {
+            settings_update_fail("fichier de version illisible", code);
+            return;
+        }
+        upd_stamp_now(upd_last, (int)sizeof upd_last);
+        upd_pending = 0;
+        int cmp = upd_ver_cmp(remote, WC_VERSION);
+        if (cmp > 0) {
+            set_copy(upd_result, "Mise à jour disponible : ", (int)sizeof upd_result);
+            int l = 26;
+            for (int i = 0; remote[i] && l + 1 < (int)sizeof upd_result; i++) upd_result[l++] = remote[i];
+            upd_result[l] = '\0';
+            serial_write("settings: update online ok installed=" WC_VERSION " remote=");
+            serial_write(remote);
+            serial_write(" available=1\n");
+        } else if (cmp == 0) {
+            set_copy(upd_result, "WindClone est à jour (" WC_VERSION ")", (int)sizeof upd_result);
+            serial_write("settings: update online ok installed=" WC_VERSION " remote=");
+            serial_write(remote);
+            serial_write(" up_to_date=1\n");
+        } else {
+            set_copy(upd_result, "Version en ligne plus ancienne : ", (int)sizeof upd_result);
+            int l = 33;
+            for (int i = 0; remote[i] && l + 1 < (int)sizeof upd_result; i++) upd_result[l++] = remote[i];
+            upd_result[l] = '\0';
+            serial_write("settings: update online ok installed=" WC_VERSION " remote=");
+            serial_write(remote);
+            serial_write(" newer_installed=1\n");
+        }
+        settings_save();
+        serial_write("settings: update last=");
+        serial_write(upd_last);
+        serial_write(" result=");
+        serial_write(upd_result);
+        serial_write("\n");
+        desktop_request_paint();
+        return;
+    }
+    settings_update_fail(http_last_error(), code);
+}
+
+static void settings_update_start(void)
+{
+    if (upd_pending) return;
+    char url[160];
+    upd_read_url(url, (int)sizeof url);
+    vfs_remove("/net/updver");
+    set_copy(upd_result, "Vérification en cours...", (int)sizeof upd_result);
+    serial_write("settings: update online start ");
+    serial_write(url);
+    serial_write("\n");
+    if (!net_start_fetch(url, "net/updver")) {
+        settings_update_fail("reseau non pret", 0);
+        return;
+    }
+    upd_pending = 1;
+    desktop_request_paint();
+}
+
+void settings_tick(void)
+{
+    settings_update_poll();
+}
+
+static void page_update(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    settings_update_poll();
+    heading(x, y, "Mise à jour", "Version installée et vérification en ligne");
+    card(x, y + 64, w, 144);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_UPDATE, 48), 48, x + 22, y + 84);
+    gfx_text_ui_bold(x + 86, y + 84, "WindClone", C_INK_S);
+    gfx_text_ui(x + 86, y + 106, "Version installée : " WC_VERSION, C_MUTED_S);
+    char lastline[80];
+    int ln = 0;
+    const char *pre = "Dernière vérification : ";
+    for (int i = 0; pre[i]; i++) lastline[ln++] = pre[i];
+    const char *lv = upd_last[0] ? upd_last : "jamais";
+    for (int i = 0; lv[i] && ln < 78; i++) lastline[ln++] = lv[i];
+    lastline[ln] = '\0';
+    gfx_text_ui(x + 86, y + 132, lastline, C_MUTED_S);
+    gfx_text_ui_ellipsis(x + 22, y + 168, upd_result[0] ? upd_result : "Aucune vérification effectuée", w - 44,
+                         upd_result[0] ? C_INK_S : C_MUTED_S);
+    gfx_round_rect(x, y + 244, 270, 36, 5, C_ACCENT_S);
+    gfx_text_ui(x + (270 - gfx_text_ui_width("Vérifier les mises à jour")) / 2, y + 253,
+                "Vérifier les mises à jour", C_WHITE_S);
+    gfx_text_ui(x, y + 300, "Compare la version installée avec le fichier de version en ligne.", C_MUTED_S);
+    gfx_text_ui(x, y + 324, "En cas d'échec réseau, la dernière date de vérification est conservée.", C_MUTED_S);
+}
+
 static void page_security(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
@@ -2139,7 +2364,8 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 9) page_default_apps(cx, y + 24, cw, h, mx, my);
     else if (page == 10) page_access(cx, y + 24, cw, h, mx, my);
     else if (page == 11) page_privacy(cx, y + 24, cw, h, mx, my);
-    else page_security(cx, y + 24, cw, h, mx, my);
+    else if (page == 12) page_security(cx, y + 24, cw, h, mx, my);
+    else page_update(cx, y + 24, cw, h, mx, my);
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
@@ -2335,6 +2561,15 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int bx = cx, by = y + 24 + 316;
         if (mx >= bx && mx < bx + 250 && my >= by && my < by + 36) {
             security_scan();
+            return 1;
+        }
+        return 1;
+    }
+
+    if (page == 13) {
+        int bx = cx, by = y + 24 + 244;
+        if (mx >= bx && mx < bx + 270 && my >= by && my < by + 36) {
+            settings_update_start();
             return 1;
         }
         return 1;

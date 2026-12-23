@@ -25,6 +25,7 @@ enum sm_action {
     SM_ACT_PAINT,
 };
 
+void startmenu_note_launch(const char *name);
 void startmenu_open(int W, int H);
 void startmenu_close(void);
 int  startmenu_is_open(void);

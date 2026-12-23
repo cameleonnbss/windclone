@@ -247,6 +247,8 @@
 /* Append PCM16 samples to the running stream queue (rate 4000..44100). */
 #define SYS_AUDIO_PCM16_APPEND 48 /* (samples, len, rate) -> 0 or -1 */
 #define SYS_DISK_SYNC          49 /* () flush VFS state to the data disk      */
+#define SYS_NET_CANCEL         50 /* () cancel the running fetch              */
+#define SYS_UNLINK             51 /* (path) -> 0 or -err                      */
 
 /* Structured result of the last kernel fetch: final URL status with HTTP code,
  * received body bytes, duration, certificate state and the failed stage.
@@ -272,6 +274,8 @@ struct wc_net_status {
     uint64_t duration_ms;           /* transfer time, 100 Hz ticks * 10         */
     char     detail[96];            /* failure message or empty                 */
     char     cert[192];             /* TLS/certificate summary or empty         */
+    uint64_t total_bytes;           /* announced body size, 0 if unknown        */
+    uint64_t transfer_bytes;        /* live body bytes received so far          */
 };
 
 struct wc_audio_info {

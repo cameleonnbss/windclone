@@ -326,6 +326,16 @@ static inline long wc_net_busy(void)
     return wc_call1(SYS_NET_BUSY, 0);
 }
 
+static inline long wc_net_cancel(void)
+{
+    return wc_call1(SYS_NET_CANCEL, 0);
+}
+
+static inline long wc_remove(const char *path)
+{
+    return wc_call1(SYS_UNLINK, (long)path);
+}
+
 /* Poll the keyboard without sleeping: 0 when no key is waiting. */
 static inline long wc_read_nb(long fd, void *buf, unsigned long len)
 {

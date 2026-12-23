@@ -90,6 +90,7 @@ int net_start_https_post(const char *url, const char *dest, const char *body, in
 
 /* 1 while a fetch the shell asked for is still running. */
 int net_fetch_busy(void);
+void net_cancel_fetch(void);
 
 /* The address of the last fetch as the kernel recorded it, or NULL before the
  * first one. The address bar shows this, so the text is the machine's own answer

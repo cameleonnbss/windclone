@@ -242,6 +242,17 @@ static int64_t sys_close(uint64_t fd)
     return vfs_close((int)fd);
 }
 
+/* unlink(path) — remove one file from the writable store. Used by the browser
+ * to delete the partial file of a cancelled download. */
+static int64_t sys_unlink(uint64_t upath)
+{
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    return vfs_remove(path);
+}
+
 /* net_addr(buf, len) — the browser's address bar, answered from tcp.c's own
  * record of the request that went on the wire. The string is copied byte by
  * byte into a buffer the caller owns, after the pages behind it have been
@@ -674,6 +685,15 @@ void syscall_handler(struct syscall_frame *f)
     case SYS_DISK_SYNC:
         disk_save();
         f->rax = 0;
+        break;
+
+    case SYS_NET_CANCEL:
+        net_cancel_fetch();
+        f->rax = 0;
+        break;
+
+    case SYS_UNLINK:
+        f->rax = (uint64_t)sys_unlink(f->rdi);
         break;
 
     case SYS_COOKIE_SESSION:

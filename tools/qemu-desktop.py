@@ -296,10 +296,10 @@ START_X, START_W = 12, 110
 ICON_X, ICON_W = 28, 52
 MENU_X, MENU_W = START_X, 600
 MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 52, 26, 48, 8
-MENU_TILE_H, MENU_GRID_GAP, MENU_BTN_H = 88, 6, 34
-# Pinned view: header + 3 rows of 88 px tiles + recommended + all-apps + footer.
+MENU_TILE_H, MENU_GRID_GAP, MENU_BTN_H, MENU_FREQ_H = 88, 6, 34, 76
+# Pinned view: header + 3 rows of 88 px tiles + recommended + most used + all-apps + footer.
 MENU_PIN_H = (MENU_HEADER_H + 26 + 3 * MENU_TILE_H + 2 * MENU_GRID_GAP
-              + 28 + 96 + 10 + MENU_BTN_H + MENU_FOOTER_H)
+              + 28 + 96 + 10 + MENU_FREQ_H + MENU_BTN_H + MENU_FOOTER_H)
 # A program window as wm_open_program() cascades it: the first one lands at
 # (150,56) and is PROG_W wide (clamped to W-40), so its close button is where
 # title_button() says for a window at that rect.
@@ -1139,7 +1139,7 @@ def menu_pinned_top(H):
 def menu_all_button_y(H):
     """Centre of "Toutes les applications" in the pinned view."""
     return (menu_pinned_top(H) + MENU_HEADER_H + 26 + 3 * MENU_TILE_H
-            + 2 * MENU_GRID_GAP + 28 + 96 + 10 + MENU_BTN_H // 2)
+            + 2 * MENU_GRID_GAP + 28 + 96 + 10 + MENU_FREQ_H + MENU_BTN_H // 2)
 
 
 def menu_pinned_show_y(H):
@@ -10837,7 +10837,7 @@ def run_settings_scenario(iso, shot=None):
         mon.click(445, 373)
         _settings_wait(log1, r"settings: accent 2", 30)
         # Heure et langue -> 12 h.
-        mon.click(205, 490)
+        mon.click(205, 461)
         _settings_wait(log1, r"settings: page time_language", 30)
         mon.click(526, 219)
         _settings_wait(log1, r"settings: time format 12", 30)
@@ -11237,7 +11237,7 @@ def _ui_open_settings_page(mon, log, page_index, key):
     mon.click(512 + 40, 24 + 4 + 4 * 22 + 11)
     _settings_wait(log, r"wm: desktop display settings", 30)
     time.sleep(0.3)
-    mon.click(191, 88 + 104 + page_index * 40 + 15)
+    mon.click(191, 88 + 104 + page_index * 36 + 17)
     _settings_wait(log, r"settings: page " + key, 30)
     time.sleep(0.3)
 
@@ -12940,7 +12940,7 @@ def run_datelangue_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"wm: desktop display settings", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
-        mon.click(205, 490)
+        mon.click(205, 461)
         _settings_wait_after(log1, mark, r"settings: page time_language", 20)
         mark = _log_size(log1)
         mon.click(526, 219)
@@ -13252,7 +13252,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.438 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.439 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13263,7 +13263,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.438, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.439, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -14050,7 +14050,7 @@ def run_accountphoto_scenario(iso, shot=None):
             time.sleep(0.4)
             # Privacy page: list two browser cookies, then clear them.
             mark = _log_size(log1)
-            mon.click(191, 88 + 104 + 11 * 40 + 15)
+            mon.click(191, 88 + 104 + 11 * 36 + 17)
             _settings_wait_after(log1, mark, r"settings: page Confidentialit", 20)
             time.sleep(0.5)
             mon.shot("/tmp/wc-accountphoto-privacy.png")
@@ -14470,6 +14470,358 @@ def run_securityscan_scenario(iso, shot=None):
     print("    ok: securityscan -> page Securite, protection active, analyse rapide %d fichiers, date et compteur conserves apres redemarrage" % files)
 
 
+
+def run_showdesk_scenario(iso, shot=None):
+    """Thin Show Desktop button at the far right of the taskbar minimises all
+    windows; a second click restores them."""
+    disk = _fresh_disk("showdesk")
+    log, monp, qmpp = ("/tmp/wc-showdesk.log", "/tmp/wc-showdesk-mon", "/tmp/wc-showdesk-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 0, r"shell: launched 'calc' from the start menu")
+        _ui_start_pin(mon, log, W, H, 5, r"shell: launched 'note' from the start menu")
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(W - 5, H - TASKBAR_H // 2)
+        _settings_wait_after(log, mark, r"wm: taskbar show desktop button", 20)
+        _settings_wait_after(log, mark, r"wm: show desktop", 20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-showdesk.png")
+        mark = _log_size(log)
+        mon.click(W - 5, H - TASKBAR_H // 2)
+        _settings_wait_after(log, mark, r"wm: taskbar show desktop button", 20)
+        _settings_wait_after(log, mark, r"wm: windows restored", 20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-showdesk-restore.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: showdesk -> bouton fin a droite, 1er clic reduit toutes les fenetres, 2e clic les restaure")
+
+
+def run_startfreq_scenario(iso, shot=None):
+    """Start menu keeps most-used apps across launches and reboot, shows the
+    most-used section, and the power button opens Lock/Restart/Shutdown."""
+    disk = _fresh_disk("startfreq")
+    log, monp, qmpp = ("/tmp/wc-startfreq.log", "/tmp/wc-startfreq-mon", "/tmp/wc-startfreq-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 0, r"shell: launched 'calc' from the start menu")
+        _settings_wait(log, r"start: freq calc 1", 20)
+        _ui_start_pin(mon, log, W, H, 5, r"shell: launched 'note' from the start menu")
+        _settings_wait(log, r"start: freq note 1", 20)
+        _ui_start_pin(mon, log, W, H, 5, r"shell: launched 'note' from the start menu")
+        _settings_wait(log, r"start: freq note 2", 20)
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-startfreq.png")
+        # Click the first most-used entry (Note, count 2) -> launches and counts 3.
+        top = menu_pinned_top(H)
+        fqy = top + MENU_HEADER_H + 26 + 3 * MENU_TILE_H + 2 * MENU_GRID_GAP + 28 + 96 + 10
+        colw = (MENU_W - 24 - 8) // 2
+        mark = _log_size(log)
+        mon.click(menu_x() + 12 + colw // 2, fqy + 22 + 11)
+        _settings_wait_after(log, mark, r"shell: launched 'note' from the start menu", 20)
+        _settings_wait_after(log, mark, r"start: freq note 3", 20)
+        time.sleep(0.4)
+        # Reopen and click the power button (bottom right of the footer).
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait_after(log, mark, r"wm: power menu opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-startfreq-power.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-startfreq-boot2.log",
+                        "/tmp/wc-startfreq-boot2-mon", "/tmp/wc-startfreq-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        sx, sy = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx, sy)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-startfreq-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: startfreq -> section Les plus utilisees mise a jour (note 3 > calc 1), conservee apres redemarrage, bouton alimentation ouvert")
+
+
+def run_medialist_scenario(iso, shot=None):
+    """Media player playlist holds several files, Prev/Next work, playback
+    advances automatically and the list survives a reboot."""
+    import math, wave
+    webdir = tempfile.mkdtemp(prefix="wcweb-medialist-")
+    with open(os.path.join(webdir, "dl.html"), "w") as fh:
+        fh.write('<html><head><title>Longue piste</title></head><body>'
+                 '<h1>Longue piste</h1><p><a href="/long.wav">Telecharger long.wav</a></p>'
+                 '</body></html>')
+    with wave.open(os.path.join(webdir, "long.wav"), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(1)
+        wf.setframerate(22050)
+        wf.writeframes(bytes((128 + int(40 * math.sin(2 * math.pi * 440 * i / 22050))) & 0xff
+                             for i in range(6 * 22050)))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("medialist")
+    wav = "/tmp/wc-medialist.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log, monp, qmpp = ("/tmp/wc-medialist.log", "/tmp/wc-medialist-mon", "/tmp/wc-medialist-qmp")
+    try:
+        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, audio_wav=wav)
+        try:
+            _settings_wait(log, r"audio: SB16 DSP ready", 30)
+            _wc_clean_desktop(mon, W, H)
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/dl.html\n")
+            _settings_wait_after(log, mark, r"browser: title Longue piste", 60)
+            time.sleep(0.3)
+            mark = _log_size(log)
+            mon.key("1")
+            _settings_wait_after(log, mark, r"browser: download start long\.wav", 30)
+            _settings_wait_after(log, mark, r"browser: downloaded \d+ bytes to /Telechargements/long\.wav", 40)
+            time.sleep(0.4)
+            bx, by = title_button((150, 56, 640, 420), 2)
+            mon.click(bx, by)
+            time.sleep(0.5)
+            # Open a terminal from Run and copy the long track three times.
+            _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+            time.sleep(0.3)
+            for n in (1, 2, 3):
+                mark = _log_size(log)
+                mon.type_text("copy /Telechargements/long.wav /Musique/long%d.wav\n" % n)
+                _settings_wait_after(log, mark, r"shell: copied /Telechargements/long\.wav -> /Musique/long%d\.wav" % n, 30)
+            time.sleep(0.3)
+            tw = min(TERM_W, W - 40)
+            tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+            mon.click(*title_button((tx, ty, tw, TERM_H), 2))
+            time.sleep(0.5)
+            mark = _ui_run_open(mon, log, "media", r"wm: media opened via shell", 30)
+            _settings_wait_after(log, mark, r"media: opened \d+ files", 20)
+            _settings_wait_after(log, mark, r"media: playlist restored 0 tracks", 20)
+            # Add the three long WAV files from the left list.
+            plist = []
+            for r in range(5):
+                mark = _log_size(log)
+                mon.click(250, 187 + r * 26)
+                _, mm = _settings_wait_after(log, mark, r"media: meta (\S+) \d+ bytes", 20)
+                name = mm.group(1)
+                if not name.startswith("Musique/long") or not name.endswith(".wav"):
+                    continue
+                mark = _log_size(log)
+                mon.key("a")
+                _settings_wait_after(log, mark, r"media: playlist add " + re.escape(name), 20)
+                _settings_wait_after(log, mark, r"media: playlist saved \d+", 20)
+                plist.append(name)
+            if len(plist) != 3:
+                raise SystemExit("medialist: expected 3 long WAV tracks, got %r" % plist)
+            p0, p1, p2 = plist
+            mark = _log_size(log)
+            mon.click(250, 187)
+            _settings_wait_after(log, mark, r"media: meta " + re.escape(p0), 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-medialist.png")
+            # Play the playlist: first 6 s track ends and second starts automatically.
+            mark = _log_size(log)
+            mon.click(570, 181)
+            _settings_wait_after(log, mark, r"media: playlist play 3 tracks", 20)
+            _settings_wait_after(log, mark, r"media: play " + re.escape(p0), 20)
+            _settings_wait_after(log, mark, r"media: auto next " + re.escape(p1) + r" 1", 25)
+            _settings_wait_after(log, mark, r"media: play " + re.escape(p1), 20)
+            # Next toolbar button -> third; Prev -> second.
+            mark = _log_size(log)
+            mon.click(352, 133)
+            _settings_wait_after(log, mark, r"media: playlist next " + re.escape(p2) + r" 2", 20)
+            _settings_wait_after(log, mark, r"media: play " + re.escape(p2), 20)
+            mark = _log_size(log)
+            mon.click(278, 133)
+            _settings_wait_after(log, mark, r"media: playlist prev " + re.escape(p1) + r" 1", 20)
+            _settings_wait_after(log, mark, r"media: play " + re.escape(p1), 20)
+            time.sleep(0.3)
+            mark = _log_size(log)
+            mon.key("esc")
+            _settings_wait_after(log, mark, r"media: closed", 20)
+        finally:
+            _wc_close(proc, mon)
+        time.sleep(0.5)
+        log2, mon2, qmp2 = ("/tmp/wc-medialist-boot2.log",
+                            "/tmp/wc-medialist-boot2-mon", "/tmp/wc-medialist-boot2-qmp")
+        proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav)
+        try:
+            _wc_clean_desktop(mon2, W2, H2)
+            mark = _ui_run_open(mon2, log2, "media", r"wm: media opened via shell", 30)
+            _settings_wait_after(log2, mark, r"media: opened \d+ files", 20)
+            _settings_wait_after(log2, mark, r"media: playlist restored 3 tracks", 20)
+            time.sleep(0.5)
+            mon2.shot("/tmp/wc-medialist-reboot.png")
+            if shot:
+                mon2.shot(shot)
+        finally:
+            _wc_close(proc2, mon2)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: medialist -> 3 fichiers, Précédent/Suivant, lecture auto du suivant, liste restauree 3 pistes apres redemarrage")
+
+
+def run_dlprogress_scenario(iso, shot=None):
+    """Browser download shows progress bar + percent + speed in the status row
+    and an Annuler button that cancels and removes the partial file."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-dlprogress-")
+    with open(os.path.join(webdir, "dl.html"), "w") as fh:
+        fh.write('<html><head><title>Telechargement</title></head><body>'
+                 '<h1>Telechargement</h1>'
+                 '<p><a href="/slow.bin">Fichier lent</a></p>'
+                 '<p><a href="/fast.bin">Fichier rapide</a></p></body></html>')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("dlprogress")
+    log, monp, qmpp = ("/tmp/wc-dlprogress.log", "/tmp/wc-dlprogress-mon", "/tmp/wc-dlprogress-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/dl.html\n")
+        _settings_wait_after(log, mark, r"browser: title Telechargement", 60)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("1")
+        _settings_wait_after(log, mark, r"browser: download start slow\.bin", 30)
+        _settings_wait_after(log, mark, r"browser: download progress ([1-9][0-9]?)% \d+ o/s slow\.bin", 30)
+        time.sleep(0.15)
+        mon.shot("/tmp/wc-dlprogress.png")
+        # Click [ANNULER] at row 16, col 55 in the browser content.
+        mark = _log_size(log)
+        mon.click(164 + 55 * 6 + 3, 100 + 16 * 11 + 5)
+        _settings_wait_after(log, mark, r"browser: download cancel click", 20)
+        _settings_wait_after(log, mark, r"browser: download cancelled slow\.bin", 20)
+        _settings_wait_after(log, mark, r"browser: download removed /Telechargements/slow\.bin", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-dlprogress-cancel.png")
+        # A normal download still completes.
+        mark = _log_size(log)
+        mon.key("2")
+        _settings_wait_after(log, mark, r"browser: download start fast\.bin", 30)
+        _settings_wait_after(log, mark, r"browser: downloaded 32768 bytes to /Telechargements/fast\.bin", 30)
+        _settings_wait_after(log, mark, r"browser: download progress 100% \d+ o/s fast\.bin done", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: dlprogress -> barre + pourcentage + vitesse en barre d'etat, Annuler supprime le partiel, telechargement normal termine")
+
+
+def run_updatepage_scenario(iso, shot=None):
+    """Settings Update page shows installed version, last check date, checks an
+    online version file, and shows a clear message when the network fails."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
+    with open(os.path.join(webdir, "version.txt"), "w") as fh:
+        fh.write("0.1.440\n")
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("updatepage")
+    log, monp, qmpp = ("/tmp/wc-updatepage.log", "/tmp/wc-updatepage-mon", "/tmp/wc-updatepage-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18082/version.txt > /update.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-updatepage-before.png")
+        mark = _log_size(log)
+        mon.click(480, 374)
+        _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.439 remote=0\.1\.440 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.440", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-updatepage.png")
+        # Failure: point /update.url to an unreachable port and check again.
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18099/version.txt > /update.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(480, 374)
+        _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18099/version\.txt", 20)
+        _settings_wait_after(log, mark, r"settings: update online failed network=unreachable", 40)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-updatepage-fail.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-updatepage-boot2.log",
+                        "/tmp/wc-updatepage-boot2-mon", "/tmp/wc-updatepage-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: update last=2026-08-21 05:\d{2} result=.*indisponible", 40)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 13, "mise_a_jour")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-updatepage-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: updatepage -> version 0.1.439, date de verification, bouton compare 0.1.440, echec reseau clair et date conservee apres redemarrage")
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -14595,7 +14947,12 @@ def main():
             ("extabs", run_extabs_scenario),
             ("newtabpage", run_newtabpage_scenario),
             ("weathernet", run_weathernet_scenario),
-            ("securityscan", run_securityscan_scenario)]:
+            ("securityscan", run_securityscan_scenario),
+            ("showdesk", run_showdesk_scenario),
+            ("startfreq", run_startfreq_scenario),
+            ("medialist", run_medialist_scenario),
+            ("dlprogress", run_dlprogress_scenario),
+            ("updatepage", run_updatepage_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

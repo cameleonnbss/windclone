@@ -14,8 +14,10 @@
 #include "icons.h"
 #include "i18n.h"
 #include "serial.h"
+#include "log.h"
 #include "string.h"
 #include "vfs.h"
+#include "disk.h"
 #include "audio.h"
 #include "helix_mp3/pub/mp3dec.h"
 #include "../user/audio_aac.h"
@@ -738,6 +740,7 @@ static void volume_step(int delta)
 }
 
 static void play_selected(void);
+static void pl_save(void);
 
 static void toggle_pause(void)
 {
@@ -793,11 +796,15 @@ static void pl_add(void)
     if (sel < 0 || sel >= count) return;
     if (pl_n >= PL_MAX) { serial_write("media: playlist full\n"); return; }
     pl[pl_n++] = sel;
+    pl_save();
     serial_write("media: playlist add ");
     serial_write(items[sel].path);
     serial_write(" ");
     serial_write_dec((uint64_t)pl_n);
     serial_write("\n");
+    serial_write("media: playlist saved ");
+    serial_write_dec((uint64_t)pl_n);
+    serial_write(" tracks\n");
 }
 
 static void pl_remove(void)
@@ -813,11 +820,16 @@ static void pl_remove(void)
     for (int i = pl_sel; i < pl_n - 1; i++) pl[i] = pl[i + 1];
     pl_n--;
     if (pl_sel >= pl_n) pl_sel = pl_n > 0 ? pl_n - 1 : 0;
+    pl_save();
+    serial_write("media: playlist saved ");
+    serial_write_dec((uint64_t)pl_n);
+    serial_write(" tracks\n");
 }
 
 static void pl_clear(void)
 {
     pl_n = 0; pl_sel = 0;
+    pl_save();
     serial_write("media: playlist clear\n");
 }
 
@@ -852,11 +864,15 @@ static void pl_move(int d)
     pl_sel = j;
     sel = pl[pl_sel];
     describe(sel);
+    pl_save();
     serial_write(d < 0 ? "media: playlist move up " : "media: playlist move down ");
     serial_write(items[sel].path);
     serial_write(" ");
     serial_write_dec((uint64_t)pl_sel);
     serial_write("\n");
+    serial_write("media: playlist saved ");
+    serial_write_dec((uint64_t)pl_n);
+    serial_write(" tracks\n");
 }
 
 static void pl_play(void)
@@ -866,17 +882,103 @@ static void pl_play(void)
     serial_write("media: playlist play ");
     serial_write_dec((uint64_t)pl_n);
     serial_write(" tracks\n");
-    int start = pl_sel;
-    for (int pass = 0; pass < (pl_loop ? 2 : 1); pass++) {
-        int from = pass == 0 ? start : 0;
-        int to = pass == 0 ? pl_n : start;
-        for (int i = from; i < to; i++) {
-            pl_sel = i;
-            sel = pl[i];
-            describe(sel);
-            play_item(pl[i]);
-        }
+    if (pl_sel < 0 || pl_sel >= pl_n) pl_sel = 0;
+    sel = pl[pl_sel];
+    describe(sel);
+    play_item(sel);
+}
+
+static void pl_save(void)
+{
+    vfs_remove("mediaplaylist");
+    int64_t fd = vfs_open_flags("mediaplaylist", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    char buf[2048];
+    int p = 0;
+    for (int i = 0; i < pl_n; i++) {
+        int idx = pl[i];
+        if (idx < 0 || idx >= count) continue;
+        const char *s = items[idx].path;
+        for (int j = 0; s[j] && j < M_PATH && p < 2040; j++) buf[p++] = s[j];
+        if (p < 2040) buf[p++] = '\n';
     }
+    buf[p] = '\0';
+    if (p > 0) vfs_write(fd, buf, (uint64_t)p);
+    vfs_close(fd);
+    disk_save();
+}
+
+static void pl_load(void)
+{
+    pl_n = 0;
+    pl_sel = 0;
+    int64_t fd = vfs_open("mediaplaylist");
+    if (fd < 0) {
+        serial_write("media: playlist restored 0 tracks\n");
+        return;
+    }
+    char buf[2048];
+    int have = 0;
+    while (have < 2047) {
+        int64_t got = vfs_read(fd, buf + have, 2047 - have);
+        if (got <= 0) break;
+        have += (int)got;
+    }
+    buf[have] = '\0';
+    vfs_close(fd);
+    char *q = buf;
+    while (*q && pl_n < PL_MAX) {
+        while (*q == '\n' || *q == '\r') q++;
+        if (!*q) break;
+        char line[M_PATH];
+        int li = 0;
+        while (*q && *q != '\n' && *q != '\r' && li < M_PATH - 1) line[li++] = *q++;
+        line[li] = '\0';
+        if (li == 0) continue;
+        const char *base = line;
+        for (int k = 0; line[k]; k++) if (line[k] == '/') base = line + k + 1;
+        int found = -1;
+        for (int i = 0; i < count; i++)
+            if (strcmp(items[i].path, line) == 0) { found = i; break; }
+        if (found < 0) {
+            for (int i = 0; i < count; i++)
+                if (strcmp(items[i].name, base) == 0) { found = i; break; }
+        }
+        if (found >= 0) pl[pl_n++] = found;
+    }
+    serial_write("media: playlist restored ");
+    serial_write_dec((uint64_t)pl_n);
+    serial_write(" tracks\n");
+    klog("media: playlist restored %d tracks", pl_n);
+}
+
+static void pl_skip(int d)
+{
+    if (pl_n > 0) {
+        if (pl_sel < 0 || pl_sel >= pl_n) pl_sel = 0;
+        int j = pl_sel + d;
+        if (j < 0) {
+            if (pl_loop) j = pl_n - 1;
+            else { serial_write("media: playlist prev limit\n"); return; }
+        }
+        if (j >= pl_n) {
+            if (pl_loop) j = 0;
+            else { serial_write("media: playlist next limit\n"); return; }
+        }
+        pl_sel = j;
+        sel = pl[pl_sel];
+        describe(sel);
+        serial_write(d < 0 ? "media: playlist prev " : "media: playlist next ");
+        serial_write(items[sel].path);
+        serial_write(" ");
+        serial_write_dec((uint64_t)pl_sel);
+        serial_write("\n");
+        play_item(sel);
+        return;
+    }
+    if (count <= 0) return;
+    int j = (sel + d + count) % count;
+    select_item(j);
 }
 
 void mediawin_open(const char *path)
@@ -891,6 +993,7 @@ void mediawin_open(const char *path)
     status[0] = '\0';
     audio_set_volume(desktop_volume());
     scan();
+    pl_load();
     serial_write("media: opened ");
     serial_write_dec((uint64_t)count);
     serial_write(" files\n");
@@ -966,6 +1069,26 @@ int mediawin_tick(void)
             if (track_item >= 0 && track_item < count) serial_write(items[track_item].path);
             serial_write("\n");
             mcopy(status, (int)sizeof status, tr("media_played"));
+        }
+        int pi = -1;
+        for (int i = 0; i < pl_n; i++)
+            if (pl[i] == track_item) { pi = i; break; }
+        if (pi >= 0) {
+            int nx = pi + 1;
+            if (nx >= pl_n) nx = pl_loop ? 0 : -1;
+            if (nx >= 0) {
+                pl_sel = nx;
+                sel = pl[nx];
+                describe(sel);
+                serial_write("media: auto next ");
+                serial_write(items[sel].path);
+                serial_write(" ");
+                serial_write_dec((uint64_t)pl_sel);
+                serial_write("\n");
+                klog("media: auto next %s", items[sel].path);
+                play_item(sel);
+                return 1;
+            }
         }
         return 1;
     }
@@ -1055,8 +1178,8 @@ void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh)
     /* Toolbar buttons: Lire, Précédent, Suivant, Ajouter, Retirer, Vider, Plein écran */
     if (my >= wy + 8 && my < wy + 34) {
         if (mx >= wx + 8 && mx < wx + 78) { toggle_pause(); return; }
-        if (mx >= wx + 82 && mx < wx + 152) { if (count) select_item((sel + count - 1) % count); return; }
-        if (mx >= wx + 156 && mx < wx + 226) { if (count) select_item((sel + 1) % count); return; }
+        if (mx >= wx + 82 && mx < wx + 152) { pl_skip(-1); return; }
+        if (mx >= wx + 156 && mx < wx + 226) { pl_skip(1); return; }
         if (mx >= wx + 232 && mx < wx + 308) { pl_add(); return; }
         if (mx >= wx + 312 && mx < wx + 382) { pl_remove(); return; }
         if (mx >= wx + 386 && mx < wx + 456) { pl_clear(); return; }

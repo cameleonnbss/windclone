@@ -64,6 +64,8 @@ static int      last_code;
 static int      last_bytes;
 static int      last_stage;
 static char     last_error[96];
+static int      progress_bytes;
+static int      progress_total;
 
 static void set_fail(int stage, const char *msg)
 {
@@ -84,6 +86,26 @@ void http_reset_result(void)
     last_bytes = 0;
     last_stage = 0;
     last_error[0] = '\0';
+    progress_bytes = 0;
+    progress_total = 0;
+}
+
+void http_reset_progress(void) { progress_bytes = 0; progress_total = 0; }
+int http_progress_bytes(void) { return progress_bytes; }
+int http_progress_total(void) { return progress_total; }
+void http_cancel(void)
+{
+    tcp_close();
+    hstate = H_IDLE;
+    resp_len = 0;
+    settled = 0;
+    req_sent = 0;
+    stream_idx = -1;
+    stream_body_start = -1;
+    stream_written = 0;
+    stream_chunked = 0;
+    progress_bytes = 0;
+    progress_total = 0;
 }
 
 void http_record_result(int code, int bytes)
@@ -1216,6 +1238,8 @@ int http_visit(void)
                 stream_body_start = b;
                 stream_chunked = http_is_chunked(resp, b) ||
                                  http_content_encoding(resp, b) != 0;
+                int cl0 = http_content_length(resp, b);
+                if (cl0 > 0) progress_total = cl0;
                 if (!stream_chunked) {
                     /* Create VFS file for streaming */
                     int idx = tmpfs_lookup(dest);
@@ -1236,6 +1260,7 @@ int http_visit(void)
                             resp + stream_body_start + stream_written,
                             (uint64_t)new_bytes);
                 stream_written += new_bytes;
+                progress_bytes = stream_written;
             }
         }
         settled = 0;
@@ -1268,7 +1293,9 @@ int http_visit(void)
                                 (uint64_t)new_bytes);
                     stream_written += new_bytes;
                 }
+                progress_bytes = stream_written;
             }
+            if (clen > 0) progress_total = clen;
             /* Check redirect */
             int is_redir = (status == 301 || status == 302 || status == 303 ||
                             status == 307 || status == 308);

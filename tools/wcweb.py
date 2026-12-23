@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small test HTTP server: static files plus cookie, POST echo and rich routes."""
-import functools, gzip, html, os, sys, urllib.parse, zlib
+import functools, gzip, html, os, sys, time, urllib.parse, zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 class Handler(SimpleHTTPRequestHandler):
@@ -168,6 +168,24 @@ class Handler(SimpleHTTPRequestHandler):
             q = urllib.parse.urlparse(self.path).query
             body = self._form_body(q)
             self._send(200, body)
+            return
+        if path == "/slow.bin":
+            total = 512 * 1024
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(total))
+            self.end_headers()
+            chunk = b"S" * 4096
+            try:
+                for i in range(0, total, len(chunk)):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+                    time.sleep(0.06)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        if path == "/fast.bin":
+            self._send(200, b"F" * 32768, "application/octet-stream")
             return
         return super().do_GET()
     def _form_body(self, data):

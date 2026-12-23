@@ -142,6 +142,8 @@ void net_status_info(struct wc_net_status *out)
     out->reserved = 0;
     out->bytes = st_bytes;
     out->duration_ms = st_duration_ms;
+    out->total_bytes = (uint64_t)(http_progress_total() > 0 ? http_progress_total() : 0);
+    out->transfer_bytes = (uint64_t)(http_progress_bytes() > 0 ? http_progress_bytes() : 0);
     for (i = 0; i < (int)sizeof out->detail - 1 && st_detail[i]; i++)
         out->detail[i] = st_detail[i];
     out->detail[i] = '\0';
@@ -1135,6 +1137,7 @@ static int queue_request(int secure, const char *url, const char *dest,
         return 0;
 
     req_redirects = 0;
+    http_reset_progress();
     http_clear_redirect();
     req_secure = secure;
     req_dns_pending = 0;
@@ -1198,6 +1201,23 @@ int net_start_range(const char *url, const char *dest, int secure,
 int net_fetch_busy(void)
 {
     return req_busy || req_pending;
+}
+
+void net_cancel_fetch(void)
+{
+    int was = req_busy || req_pending;
+    req_busy = 0;
+    req_pending = 0;
+    req_redirects = 0;
+    uint64_t seen = (uint64_t)(http_progress_bytes() > 0 ? http_progress_bytes() : 0);
+    if (state == NET_HTTP || state == NET_TLS) {
+        http_cancel();
+        state = NET_DONE;
+    }
+    if (was) {
+        st_bytes = seen;
+        st_finish(0, WC_NET_STAGE_HTTP, 0, "telechargement annule");
+    }
 }
 
 const char *net_last_addr(void)

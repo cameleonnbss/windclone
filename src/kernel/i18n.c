@@ -26,6 +26,8 @@ static const entry_t table[] = {
     { "enter", "Entrée", "Enter" },
     { "pinned", "Épinglé", "Pinned" },
     { "recommended", "Recommandé", "Recommended" },
+    { "most_used", "Les plus utilisées", "Most used" },
+    { "mise_a_jour", "Mise à jour", "Update" },
     { "all_apps", "Toutes les applications", "All apps" },
     { "show_desktop", "Afficher le bureau", "Show desktop" },
     { "open", "Ouvrir", "Open" },

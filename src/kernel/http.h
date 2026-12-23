@@ -64,6 +64,10 @@ void http_store(const uint8_t *resp, int len, int body,
  * short English description suitable for logs and the browser's error page. */
 int http_last_code(void);
 int http_last_bytes(void);
+int http_progress_bytes(void);
+int http_progress_total(void);
+void http_reset_progress(void);
+void http_cancel(void);
 int http_last_stage(void);
 const char *http_last_error(void);
 void http_reset_result(void);

@@ -44,6 +44,8 @@
 #define MENU_ITEM_H  26
 #define MENU_MAX     64
 #define MENU_NAME_MAX 24
+#define MENU_FREQ_H   76
+#define FREQ_MAX      16
 
 static const struct pin {
     const char *label;
@@ -93,6 +95,12 @@ static int  start_file_n;
 /* Extra apps the user pinned (per account, persisted). */
 static char extra_pins[MENU_MAX][MENU_NAME_MAX];
 static int  extra_pin_n = 0;
+
+/* Most-used applications: launch counts persisted in /startfreq. */
+static char freq_names[FREQ_MAX][MENU_NAME_MAX];
+static int  freq_counts[FREQ_MAX];
+static int  freq_n = 0;
+static int  freq_loaded = 0;
 
 /* Right-click context menu on a start-menu app. */
 static int  ctx_open = 0;
@@ -390,8 +398,8 @@ int startmenu_height(int W, int H)
         return MENU_HEADER + 34 + per * MENU_ITEM_H + 8 + 34 + MENU_FOOTER;
     }
     return MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
-           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10 + 34 +
-           MENU_FOOTER;
+           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10 +
+           MENU_FREQ_H + 34 + MENU_FOOTER;
 }
 
 int startmenu_top(int W, int H)
@@ -420,7 +428,28 @@ static int pin_y(int top, int i)
 static int all_btn_y(int top)
 {
     return top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
+           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10 +
+           MENU_FREQ_H;
+}
+
+static int freq_y(int top)
+{
+    return top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
            (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10;
+}
+
+static int freq_order(int *order)
+{
+    for (int i = 0; i < freq_n; i++) order[i] = i;
+    for (int i = 0; i < freq_n; i++) {
+        for (int j = i + 1; j < freq_n; j++) {
+            int a = order[i], b = order[j], sw = 0;
+            if (freq_counts[b] > freq_counts[a]) sw = 1;
+            else if (freq_counts[b] == freq_counts[a] && cmp_name(freq_names[b], freq_names[a]) < 0) sw = 1;
+            if (sw) { int t = order[i]; order[i] = order[j]; order[j] = t; }
+        }
+    }
+    return freq_n > 4 ? 4 : freq_n;
 }
 
 static void capitalise(const char *src, char *dst, int cap)
@@ -433,6 +462,101 @@ static void capitalise(const char *src, char *dst, int cap)
     dst[i] = '\0';
     if (dst[0] >= 'a' && dst[0] <= 'z')
         dst[0] = (char)(dst[0] - 'a' + 'A');
+}
+
+static void freq_load(void)
+{
+    if (freq_loaded) return;
+    freq_loaded = 1;
+    freq_n = 0;
+    int64_t fd = vfs_open("startfreq");
+    if (fd < 0) return;
+    char buf[1024];
+    int have = 0;
+    while (have < 1023) {
+        int64_t got = vfs_read(fd, buf + have, 1023 - have);
+        if (got <= 0) break;
+        have += (int)got;
+    }
+    buf[have] = '\0';
+    vfs_close(fd);
+    char *q = buf;
+    while (*q && freq_n < FREQ_MAX) {
+        while (*q == '\n' || *q == '\r' || *q == ' ') q++;
+        if (!*q) break;
+        char line[MENU_NAME_MAX];
+        int li = 0;
+        while (*q && *q != ' ' && *q != '\n' && *q != '\r' && li < MENU_NAME_MAX - 1)
+            line[li++] = *q++;
+        line[li] = '\0';
+        while (*q == ' ') q++;
+        int count = 0;
+        while (*q >= '0' && *q <= '9') { count = count * 10 + (*q - '0'); q++; }
+        while (*q && *q != '\n') q++;
+        if (li > 0) {
+            for (int k = 0; k <= li; k++) freq_names[freq_n][k] = line[k];
+            freq_counts[freq_n] = count > 0 ? count : 1;
+            freq_n++;
+        }
+    }
+}
+
+static void freq_save(void)
+{
+    vfs_remove("startfreq");
+    int64_t fd = vfs_open_flags("startfreq", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    char buf[1024];
+    int p = 0;
+    for (int i = 0; i < freq_n && p < 1000; i++) {
+        for (int j = 0; freq_names[i][j] && p < 1020; j++) buf[p++] = freq_names[i][j];
+        if (p < 1020) buf[p++] = ' ';
+        char tmp[12]; int ti = 0; int v = freq_counts[i];
+        if (v == 0) tmp[ti++] = '0';
+        while (v > 0 && ti < 11) { tmp[ti++] = (char)('0' + v % 10); v /= 10; }
+        while (ti > 0 && p < 1020) buf[p++] = tmp[--ti];
+        if (p < 1020) buf[p++] = '\n';
+    }
+    buf[p] = '\0';
+    if (p > 0) vfs_write(fd, buf, (uint64_t)p);
+    vfs_close(fd);
+    disk_save();
+}
+
+void startmenu_note_launch(const char *name)
+{
+    if (!name || !name[0]) return;
+    freq_load();
+    int idx = -1;
+    for (int i = 0; i < freq_n; i++) {
+        int k = 0;
+        while (freq_names[i][k] == name[k] && name[k] != '\0') k++;
+        if (freq_names[i][k] == name[k]) { idx = i; break; }
+    }
+    if (idx >= 0) {
+        if (freq_counts[idx] < 9999) freq_counts[idx]++;
+    } else if (freq_n < FREQ_MAX) {
+        int k = 0;
+        while (name[k] && k < MENU_NAME_MAX - 1) { freq_names[freq_n][k] = name[k]; k++; }
+        freq_names[freq_n][k] = '\0';
+        freq_counts[freq_n] = 1;
+        idx = freq_n++;
+    } else {
+        int lo = 0;
+        for (int i = 1; i < freq_n; i++) if (freq_counts[i] < freq_counts[lo]) lo = i;
+        int k = 0;
+        while (name[k] && k < MENU_NAME_MAX - 1) { freq_names[lo][k] = name[k]; k++; }
+        freq_names[lo][k] = '\0';
+        freq_counts[lo] = 1;
+        idx = lo;
+    }
+    freq_save();
+    serial_write("start: freq ");
+    serial_write(name);
+    serial_write(" ");
+    serial_write_dec((uint64_t)freq_counts[idx]);
+    serial_write("\n");
+    klog("start: freq %s %d", name, freq_counts[idx]);
 }
 
 static void extra_pins_load(void)
@@ -515,6 +639,7 @@ static int ctx_height_m(void) { return 4 + ctx_row_count() * 24 + 4; }
 
 void startmenu_open(int W, int H)
 {
+    freq_load();
     extra_pins_load();
     scan(H);
     open_flag = 1;
@@ -913,6 +1038,22 @@ int startmenu_click(int mx, int my, int W, int H)
         if (row == 2) { choose(SM_ACT_EXPLORER, "Corbeille"); return SM_ACT_EXPLORER; }
     }
 
+    int fqy = freq_y(top);
+    if (my >= fqy + 22 && my < fqy + 22 + 48 && mx >= left + 12 && mx < left + MENU_W - 12) {
+        int order[FREQ_MAX];
+        int shown = freq_order(order);
+        int colw = (MENU_W - 24 - 8) / 2;
+        int col = (mx - (left + 12)) / (colw + 8);
+        int row = (my - (fqy + 22)) / 24;
+        if (col >= 0 && col < 2 && row >= 0 && row < 2) {
+            int fi = row * 2 + col;
+            if (fi < shown) {
+                choose(SM_ACT_PROGRAM, freq_names[order[fi]]);
+                return SM_ACT_PROGRAM;
+            }
+        }
+    }
+
     int by = all_btn_y(top);
     if (my >= by && my < by + 34) {
         view_all = 1;
@@ -1244,6 +1385,36 @@ void startmenu_draw(int W, int H, int slide)
                 gfx_round_rect(left + 10, rry, MENU_W - 20, 30, 4, C_HOVER_M);
             gfx_blit_argb(wc_icon_pixels(ric[i], 24), 24, left + 18, rry + 3);
             gfx_text_ui(left + 54, rry + 8, rec[i], C_INK_M);
+        }
+
+        int fqy = freq_y(top);
+        gfx_text_ui_bold(left + 20, fqy, tr("most_used"), C_INK_M);
+        if (freq_n == 0) {
+            gfx_text_ui(left + 20, fqy + 24, "Lancez des applications pour les voir ici", C_MUTED_M);
+        } else {
+            int order[FREQ_MAX];
+            int shown = freq_order(order);
+            int colw = (MENU_W - 24 - 8) / 2;
+            for (int fi = 0; fi < shown; fi++) {
+                int col = fi % 2, row = fi / 2;
+                int rx = left + 12 + col * (colw + 8);
+                int ry2 = fqy + 22 + row * 24;
+                int hot = mx >= rx && mx < rx + colw && my >= ry2 && my < ry2 + 22;
+                if (hot)
+                    gfx_round_rect(rx, ry2, colw, 22, 4, C_HOVER_M);
+                const char *fn = freq_names[order[fi]];
+                gfx_blit_argb(wc_icon_pixels(program_icon(fn), 16), 16, rx + 6, ry2 + 3);
+                char label[MENU_NAME_MAX];
+                capitalise(fn, label, MENU_NAME_MAX);
+                gfx_text_ui_ellipsis(rx + 28, ry2 + 5, label, colw - 64, C_INK_M);
+                char cnt[12]; int ci = 0; int v = freq_counts[order[fi]];
+                char rev[12]; int ri = 0;
+                if (v == 0) rev[ri++] = '0';
+                while (v > 0) { rev[ri++] = (char)('0' + v % 10); v /= 10; }
+                while (ri > 0) cnt[ci++] = rev[--ri];
+                cnt[ci] = '\0';
+                gfx_text_ui(rx + colw - 8 - gfx_text_ui_width(cnt), ry2 + 5, cnt, C_MUTED_M);
+            }
         }
 
         int by = all_btn_y(top);

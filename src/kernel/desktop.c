@@ -136,6 +136,7 @@ static int accent_idx;
 #define WIN_RADIUS    8       /* corner radius of a window and of every panel */
 
 #define TASKBAR_H   48
+#define SHOWDESK_W  10
 int taskbar_at_top = 0;
 int taskbar_seconds = 0;
 int taskbar_small_icons = 0;
@@ -3462,6 +3463,11 @@ static void draw_taskbar(int W, int H)
         if (date_x < 0) date_x = 0;
         gfx_text_ui(date_x, y + 20, date, C_MUTED);
     }
+    /* Thin Show desktop button at the far right edge of the taskbar. */
+    if (mx >= W - SHOWDESK_W && mx < W) {
+        gfx_round_rect(W - 8, y + 8, 6, TASKBAR_H - 16, 2, C_HOVER);
+    }
+    gfx_fill(W - 5, y + 14, 2, TASKBAR_H - 28, C_MUTED);
 }
 
 /* --- the taskbar calendar (v0.1.72) ------------------------------------
@@ -3521,7 +3527,7 @@ static int cal_at(int mx, int my, int W, int H)
  * the last thing in the tray is clickable and nothing else is. */
 static int cal_clock_at(int mx, int my, int W, int H)
 {
-    return mx >= W - 104 && mx < W - 6 && my >= H - TASKBAR_H && my < H;
+    return mx >= W - 104 && mx < W - SHOWDESK_W && my >= H - TASKBAR_H && my < H;
 }
 
 /* Which column a day falls in, 0 = Monday. The chip counts Sunday first and
@@ -7314,6 +7320,7 @@ static void open_fixed(int id)
 static void launch_program(const char *p)
 {
     if (!p || !p[0]) return;
+    startmenu_note_launch(p);
     if (p[0] == 'c' && p[1] == 'a' && p[2] == 'l' && p[3] == 'c' && p[4] == '\0') {
         serial_write("shell: launched 'calc' from the start menu\n");
         open_fixed(WIN_CALC);
@@ -7371,6 +7378,7 @@ static void perform_menu_action(int action)
         /* icon resolved below */
         if (p[0] == '\0')
             break;
+        startmenu_note_launch(p);
         if (p[0] == 'c' && p[1] == 'a' && p[2] == 'l' && p[3] == 'c' && p[4] == '\0') {
             serial_write("shell: launched 'calc' from the start menu\n");
             open_fixed(WIN_CALC);
@@ -8119,6 +8127,22 @@ static void handle_press(int mx, int my, int W, int H)
             ctx_act(row, W, H);
         else
             ctx_close();
+        return;
+    }
+
+    /* The thin Show desktop button at the far right of the taskbar toggles
+     * every window between minimised and restored, even when a panel is open. */
+    if (mx >= W - SHOWDESK_W && mx < W && my >= H - TASKBAR_H && my < H) {
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+        if (power_open) { power_open = 0; klog("wm: power menu closed"); }
+        if (cal_open) cal_close_panel();
+        if (tv_open) { tv_open = 0; painted_once = 0; }
+        if (notif_open) notif_close();
+        serial_write("wm: taskbar show desktop button\n");
+        klog("wm: taskbar show desktop button");
+        toggle_show_desktop();
+        painted_once = 0;
         return;
     }
 
@@ -11104,6 +11128,7 @@ void desktop_frame(void)
     int media_tick = mediawin_tick();
     int weather_tick = weatherwin_tick();
     int rec_tick = recorder_tick();
+    settings_tick();
 
     /* Two kinds of structural frame, kept apart on purpose. An event frame is
      * a click, a drag, the menu opening, the terminal or a program writing:

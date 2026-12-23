@@ -36,7 +36,7 @@
 #define BR_HIST_MAX    32
 #define BR_FRAME_MAX   6000
 #define BR_CSS_MAX     16
-#define BR_LAST_MAX    BR_PAGE_MAX
+#define BR_LAST_MAX    (BR_PAGE_MAX - 16384)
 #define BR_FAV_MAX     8
 #define BR_RECENT_MAX  12
 #define BR_INI_MAX     6144
@@ -118,6 +118,15 @@ static char dl_date[BR_DL_MAX][24];
 static char dl_hist_name[BR_DL_MAX][48];
 static char dl_hist_date[BR_DL_MAX][24];
 static int dl_hist_n;
+/* Active download: progress bar in the status row, percent and speed, and a
+ * clickable Annuler button that removes the partial file. */
+static int dl_busy, dl_cancel_req;
+static char dl_current_name[48];
+static unsigned long dl_bytes_now, dl_total_now;
+static int dl_percent_now;
+static unsigned long dl_speed_now;
+static void dl_progress_text(char *out, int cap);
+static int fetch_download(const char *url, const char *dir, int notify);
 static void ini_save(void);
 static void dl_record(const char *name);
 static int find_open, find_len, find_count, find_idx;
@@ -2530,6 +2539,12 @@ static void render_screen(void)
             f_num((unsigned)find_count);
         }
         f_ch('\n');
+    } else if (dl_busy) {
+        f_ink(INK_WARN);
+        char pl[80];
+        dl_progress_text(pl, (int)sizeof pl);
+        f_add(pl);
+        f_ch('\n');
     } else {
         f_ink(current_secure ? INK_LINK : INK_DIM);
         char s[64];
@@ -4033,6 +4048,223 @@ static int body_is_html(const unsigned char *b, unsigned long n)
     return b[i] == '<';
 }
 
+static void dl_progress_text(char *out, int cap)
+{
+    unsigned n = 0;
+    if (n + 14 < (unsigned)cap) out[n++] = '[';
+    int fill = dl_percent_now / 10;
+    if (fill < 0) fill = 0;
+    if (fill > 10) fill = 10;
+    for (int i = 0; i < 10 && n + 2 < (unsigned)cap; i++) out[n++] = (i < fill) ? '#' : '-';
+    if (n + 2 < (unsigned)cap) out[n++] = ']';
+    if (n + 2 < (unsigned)cap) out[n++] = ' ';
+    char num[16]; unsigned nn = app_dec(num, 0, (unsigned long)dl_percent_now, sizeof num);
+    for (unsigned i = 0; i < nn && n + 2 < (unsigned)cap; i++) out[n++] = num[i];
+    if (n + 2 < (unsigned)cap) out[n++] = '%';
+    if (n + 2 < (unsigned)cap) out[n++] = ' ';
+    if (dl_speed_now >= 1024UL) {
+        unsigned long ko = dl_speed_now / 1024UL;
+        nn = app_dec(num, 0, (unsigned long)ko, sizeof num);
+        for (unsigned i = 0; i < nn && n + 8 < (unsigned)cap; i++) out[n++] = num[i];
+        const char *u = "Ko/s";
+        for (int i = 0; u[i] && n + 2 < (unsigned)cap; i++) out[n++] = u[i];
+    } else {
+        nn = app_dec(num, 0, (unsigned long)dl_speed_now, sizeof num);
+        for (unsigned i = 0; i < nn && n + 8 < (unsigned)cap; i++) out[n++] = num[i];
+        const char *u = "o/s";
+        for (int i = 0; u[i] && n + 2 < (unsigned)cap; i++) out[n++] = u[i];
+    }
+    while (n < 50 && n + 1 < (unsigned)cap) out[n++] = ' ';
+    const char *btn = "[ANNULER]";
+    for (int i = 0; btn[i] && n + 1 < (unsigned)cap; i++) out[n++] = btn[i];
+    out[n] = '\0';
+}
+
+static unsigned long dl_copy_new(long out, unsigned long copied)
+{
+    long in = wc_open("/net/fetched");
+    if (in < 0) return 0;
+    char buf[512];
+    unsigned long skip = copied;
+    while (skip > 0) {
+        unsigned long want = skip > sizeof buf ? sizeof buf : skip;
+        long g = wc_read(in, buf, want);
+        if (g <= 0) { wc_close(in); return 0; }
+        skip -= (unsigned long)g;
+    }
+    unsigned long added = 0;
+    for (;;) {
+        long g = wc_read(in, buf, sizeof buf);
+        if (g <= 0) break;
+        long off = 0;
+        while (off < g) {
+            long w = wc_write(out, buf + off, (unsigned long)(g - off));
+            if (w <= 0) break;
+            off += w;
+        }
+        added += (unsigned long)g;
+    }
+    wc_close(in);
+    return added;
+}
+
+static void dl_poll_cancel(void)
+{
+    unsigned char kb[8];
+    long got;
+    while ((got = wc_read_nb(0, kb, sizeof kb)) > 0) {
+        for (long i = 0; i < got; i++) {
+            if (kb[i] == 27 || kb[i] == 'x' || kb[i] == 'X') dl_cancel_req = 1;
+            else keyq_push(kb[i]);
+        }
+    }
+    struct wc_pointer_info pi;
+    if (wc_wm_pointer(&pi) == 0 && pi.clicked) {
+        int row = pi.click_y / 11;
+        int col = pi.click_x / 6;
+        if (row == 16 && col >= 50) {
+            dl_cancel_req = 1;
+            wc_puts("browser: download cancel click\n");
+        }
+    }
+}
+
+/* Fetch one URL to dir + its file name, streaming bytes into the target file
+ * while reporting percent and speed in the status row. Escape, X or a click on
+ * [ANNULER] cancels the transfer and removes the partial file. */
+static int fetch_download(const char *url, const char *dir, int notify)
+{
+    char name[48], path[96];
+    make_dl_name(url, name, sizeof name);
+    unsigned pn = 0;
+    while (*dir && pn < sizeof path - 1) path[pn++] = *dir++;
+    for (int i = 0; name[i] && pn < sizeof path - 1; i++) path[pn++] = name[i];
+    path[pn] = '\0';
+
+    if (!wait_net_idle(200000)) {
+        scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
+        return 0;
+    }
+    long r = wc_fetch(url, starts(url, "https://"));
+    if (r < 0) {
+        scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
+        render_screen();
+        return 0;
+    }
+    long out = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (out < 0) {
+        wc_net_cancel();
+        scopy(status, sizeof status, "ENREGISTREMENT IMPOSSIBLE");
+        render_screen();
+        return 0;
+    }
+
+    dl_busy = 1;
+    dl_cancel_req = 0;
+    scopy(dl_current_name, sizeof dl_current_name, name);
+    unsigned long copied = 0;
+    dl_bytes_now = 0;
+    dl_total_now = 0;
+    dl_percent_now = 0;
+    dl_speed_now = 0;
+    int last_log_pct = -1;
+    unsigned long start = wc_ticks();
+    unsigned long last_pump = start - 10;
+    say_url("browser: download start ", name);
+    render_screen();
+
+    while (wc_net_busy()) {
+        wc_sched_yield();
+        unsigned long now = wc_ticks();
+        if (now - last_pump >= 4) {
+            last_pump = now;
+            copied += dl_copy_new(out, copied);
+            struct wc_net_status st;
+            st.total_bytes = 0;
+            st.transfer_bytes = 0;
+            wc_net_status(&st);
+            if (st.total_bytes > 0) dl_total_now = (unsigned long)st.total_bytes;
+            unsigned long done = (unsigned long)st.transfer_bytes;
+            if (done < copied) done = copied;
+            unsigned long elapsed = now - start;
+            if (elapsed < 1) elapsed = 1;
+            dl_speed_now = done * 100UL / elapsed;
+            dl_bytes_now = done;
+            dl_percent_now = dl_total_now ? (int)((done * 100UL) / dl_total_now) : 0;
+            if (dl_percent_now > 100) dl_percent_now = 100;
+            dl_progress_text(status, (int)sizeof status);
+            if (dl_percent_now != last_log_pct) {
+                last_log_pct = dl_percent_now;
+                char lb[128];
+                unsigned ln = app(lb, 0, "browser: download progress ", sizeof lb);
+                ln = app_dec(lb, ln, (unsigned long)dl_percent_now, sizeof lb);
+                ln = app(lb, ln, "% ", sizeof lb);
+                ln = app_dec(lb, ln, (unsigned long)dl_speed_now, sizeof lb);
+                ln = app(lb, ln, " o/s ", sizeof lb);
+                ln = app(lb, ln, name, sizeof lb);
+                lb[ln++] = '\n';
+                wc_write(STDOUT_FILENO, lb, ln);
+            }
+            render_screen();
+            dl_poll_cancel();
+            if (dl_cancel_req) break;
+            if (now - start > 3000) break;
+        }
+    }
+
+    if (dl_cancel_req || wc_net_busy()) {
+        int cancelled = dl_cancel_req;
+        if (cancelled) wc_net_cancel();
+        wc_close(out);
+        wc_remove(path);
+        wc_remove("/net/fetched");
+        dl_busy = 0;
+        if (cancelled) {
+            say_url("browser: download cancelled ", name);
+            say_url("browser: download removed ", path);
+            wc_puts("browser: download cancelled\n");
+            scopy(status, sizeof status, "TELECHARGEMENT ANNULE");
+        } else {
+            wc_net_cancel();
+            say_url("browser: download failed timeout ", name);
+            scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
+        }
+        render_screen();
+        return 0;
+    }
+
+    copied += dl_copy_new(out, copied);
+    wc_close(out);
+    dl_busy = 0;
+    dl_percent_now = 100;
+    dl_bytes_now = copied;
+    dl_total_now = copied;
+
+    if (notify)
+        dl_record(name);
+    char line[160];
+    unsigned n = 0;
+    n = app(line, n, "browser: downloaded ", sizeof line);
+    n = app_dec(line, n, copied, sizeof line);
+    n = app(line, n, " bytes to ", sizeof line);
+    n = app(line, n, path, sizeof line);
+    line[n++] = '\n';
+    wc_write(STDOUT_FILENO, line, n);
+    char lb[160];
+    unsigned ln = app(lb, 0, "browser: download progress 100% ", sizeof lb);
+    ln = app_dec(lb, ln, (unsigned long)dl_speed_now, sizeof lb);
+    ln = app(lb, ln, " o/s ", sizeof lb);
+    ln = app(lb, ln, name, sizeof lb);
+    ln = app(lb, ln, " done\n", sizeof lb);
+    wc_write(STDOUT_FILENO, lb, ln);
+    if (notify)
+        download_notify(name, copied);
+    else
+        scopy(status, sizeof status, "FICHIER ENREGISTRE DANS /TMP");
+    render_screen();
+    return (int)copied;
+}
+
 static void download_current(void)
 {
     if (current_url[0] == '\0') {
@@ -4040,33 +4272,16 @@ static void download_current(void)
         render_screen();
         return;
     }
-    if (!fetched_is_page) {
-        /* An image or another fetch replaced /net/fetched: get the page back. */
-        scopy(status, sizeof status, "TELECHARGEMENT...");
-        render_screen();
-        if (fetch_sync(current_url) != 0) {
-            scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
-            render_screen();
-            return;
-        }
-        fetched_is_page = 1;
-    }
-    save_fetched_to_tmp(current_url);
+    scopy(status, sizeof status, "TELECHARGEMENT...");
     render_screen();
+    fetch_download(current_url, "/tmp/", 0);
 }
 
 static void download_url(const char *url)
 {
     scopy(status, sizeof status, "TELECHARGEMENT...");
     render_screen();
-    int r = fetch_sync(url);
-    if (r != 0) {
-        scopy(status, sizeof status, "TELECHARGEMENT IMPOSSIBLE");
-        render_screen();
-        return;
-    }
-    save_fetched_to_dir(url, "/Telechargements/", 1);
-    render_screen();
+    fetch_download(url, "/Telechargements/", 1);
 }
 
 static int str_ends_ci(const char *s, const char *suf)
@@ -5616,6 +5831,13 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         return;
     int row = pi->click_y / 11;
     int col = pi->click_x / 6;
+    if (dl_busy) {
+        if (row == 16 && col >= 50) {
+            dl_cancel_req = 1;
+            wc_puts("browser: download cancel click\n");
+        }
+        return;
+    }
     if (!img_mode) {
         /* Row 0 is the tab band: four 15-column slots. */
         if (row == 0) {
