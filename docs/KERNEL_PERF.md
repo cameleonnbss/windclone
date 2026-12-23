@@ -46,3 +46,17 @@ Microbenchmarks (kernel text/render/flip paths):
   `orphan`), including timer preemption waits.
 - Frames average 18 ms under TCG, mostly from the full-screen wallpaper
   blit on the animated phases; a partial repaint of a cursor is much smaller.
+
+## Memory load (0.1.449)
+
+`memload 30` opens and closes 30 program windows through the real launch and
+close path, with a transient 76 KiB surface allocation each cycle:
+
+- heap mapped: 6 496 256 -> 6 430 720 bytes (the tail trim also returned
+  16 previously unused frames)
+- heap live: unchanged after the run
+- free frames: 85 516 -> 85 532 (no frame leak, +16 from the trim)
+- processes left: 0
+
+The heap now coalesces backwards as well as forwards and returns whole free
+pages at the tail of the arena to the frame allocator.

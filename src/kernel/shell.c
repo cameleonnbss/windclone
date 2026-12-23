@@ -27,6 +27,7 @@
 #include "usermode.h"
 #include "proc.h"
 #include "perf.h"
+#include "pmm.h"
 #include "vfs.h"
 #include "keyboard.h"
 #include "serial.h"
@@ -2755,6 +2756,7 @@ static void cmd_renice(int argc, const char *const *argv);
 static void cmd_kstack(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_perf(int argc, const char *const *argv);
+static void cmd_memload(int argc, const char *const *argv);
 static void cmd_dmesg(int argc, const char *const *argv);
 static void cmd_errlog(int argc, const char *const *argv);
 static void cmd_color(int argc, const char *const *argv);
@@ -2926,6 +2928,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_kstackfault(argc, argv);
     else if (ci_equal(argv[0], "perf") || ci_equal(argv[0], "stats"))
         cmd_perf(argc, argv);
+    else if (ci_equal(argv[0], "memload"))
+        cmd_memload(argc, argv);
     else if (ci_equal(argv[0], "taskkill") || ci_equal(argv[0], "kill"))
         cmd_taskkill(argc, argv);
     else if (ci_equal(argv[0], "dmesg"))
@@ -4580,6 +4584,94 @@ static void cmd_renice(int argc, const char *const *argv)
 /* KSTACK shows the per-task kernel stacks: base, top, high-water peak and
  * whether the bottom canary still holds. One line per task on the serial port
  * makes the separation and the no-overflow claim testable. */
+/* Open and close `n` program windows through the same code the desktop uses
+ * (proc_spawn_async + shell_program_open + wm_open_program + close_window),
+ * plus a transient 76 KiB surface allocation per cycle. The start and done
+ * rows carry the heap and frame counters so the caller can prove the memory
+ * came back instead of reading a pass that only checks the loop ended. */
+static void cmd_memload(int argc, const char *const *argv)
+{
+    int n = 30;
+    if (argc > 1) {
+        int v = 0;
+        const char *s = argv[1];
+        while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); if (v > 500) break; s++; }
+        if (v > 0) n = v;
+    }
+    if (n > 200) n = 200;
+
+    struct heap_stats h0, h1;
+    heap_get_stats(&h0);
+    uint64_t f0 = pmm_free_frames();
+    serial_write("memload: start cycles=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" heap_mapped=");
+    serial_write_dec(h0.mapped);
+    serial_write(" heap_live=");
+    serial_write_dec(h0.live_bytes);
+    serial_write(" free_frames=");
+    serial_write_dec(f0);
+    serial_write("\n");
+
+    int ok = 0, failed = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t *surf = gfx_alloc_surface(160, 120);
+        if (surf != NULL) {
+            surf[0] = 0x112233;
+            surf[160 * 120 - 1] = 0x445566;
+            kfree(surf);
+        } else {
+            failed++;
+        }
+
+        static const char *one[1] = { "hello" };
+        int pid = 0;
+        if (proc_spawn_async("/bin/hello", 1, one, &pid) == 0) {
+            int slot = shell_program_open("hello", pid);
+            if (slot >= 0)
+                wm_open_program(slot, pid);
+            int guard = 0;
+            while (proc_pid_live(pid) && guard++ < 4000)
+                proc_sched_visit();
+            shell_program_pump();
+            desktop_close_program_window(pid);
+            guard = 0;
+            while (proc_pid_live(pid) && guard++ < 200)
+                proc_sched_visit();
+            ok++;
+        } else {
+            failed++;
+        }
+        if ((i + 1) % 10 == 0) {
+            serial_write("memload: progress ");
+            serial_write_dec((uint64_t)(i + 1));
+            serial_write("/");
+            serial_write_dec((uint64_t)n);
+            serial_write("\n");
+        }
+    }
+    proc_sched_visit();
+    shell_program_pump();
+    heap_get_stats(&h1);
+    uint64_t f1 = pmm_free_frames();
+    serial_write("memload: done cycles=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" ok=");
+    serial_write_dec((uint64_t)ok);
+    serial_write(" failed=");
+    serial_write_dec((uint64_t)failed);
+    serial_write(" heap_mapped=");
+    serial_write_dec(h1.mapped);
+    serial_write(" heap_live=");
+    serial_write_dec(h1.live_bytes);
+    serial_write(" free_frames=");
+    serial_write_dec(f1);
+    serial_write(" procs=");
+    serial_write_dec((uint64_t)proc_live_count());
+    serial_write("\n");
+    put_line("MEMLOAD: done");
+}
+
 static void cmd_perf(int argc, const char *const *argv)
 {
     (void)argc; (void)argv;

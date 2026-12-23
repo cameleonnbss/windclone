@@ -6980,6 +6980,35 @@ def scenario_actions(sc, mon, W, H):
         print("PROCINFO OK: pid %d ppid %d pages %d/%d cpu %d/%d"
               % (pid, ppid, pages, limit, ticks, climit))
 
+    elif sc == "memload":
+        # Open and close 30 program windows through the real launch/close path
+        # and require the heap and physical-frame counters to come back.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("memload 30\n")
+        end, m = wait_serial_after(
+            start,
+            r"memload: start cycles=30 heap_mapped=(\d+) heap_live=(\d+) "
+            r"free_frames=(\d+)", timeout=30)
+        mapped0, live0, free0 = (int(x) for x in m.groups())
+        end, m = wait_serial_after(
+            end,
+            r"memload: done cycles=30 ok=30 failed=0 heap_mapped=(\d+) "
+            r"heap_live=(\d+) free_frames=(\d+) procs=(\d+)", timeout=180)
+        mapped1, live1, free1, procs = (int(x) for x in m.groups())
+        if mapped1 > mapped0:
+            raise SystemExit("memload: heap mapped grew %d -> %d" % (mapped0, mapped1))
+        if live1 > live0:
+            raise SystemExit("memload: heap live bytes grew %d -> %d" % (live0, live1))
+        if free1 < free0 - 1:
+            raise SystemExit("memload: frames leaked %d -> %d" % (free0, free1))
+        if procs != 0:
+            raise SystemExit("memload: %d processes still live after 30 cycles" % procs)
+        print("MEMLOAD OK: 30 windows, heap %d -> %d bytes, frames %d -> %d"
+              % (mapped0, mapped1, free0, free1))
+
     elif sc == "udp":
         # Four sockets opened by udptest send distinct datagrams to the host
         # echo server at 10.0.2.2:9099; each reply must arrive on its own
@@ -10537,6 +10566,9 @@ MARKERS = {
     # stored and deflated) with the digest leading the line, the folder record
     # skipped, the path-traversal member refused rather than written, a summary
     # that counts them, and the nested file read back out of the store.
+    "memload":   ["memload: start cycles=30",
+                  "memload: done cycles=30 ok=30 failed=0",
+                  "MEMLOAD: done"],
     "unzip":     ["unzip: read", "b readme.txt", "b notes.md",
                   "b packed.dat", "b fixed.bl", "b stored.bl",
                   "unzip: skipped folder demo/", "b demo/__init__.py",
