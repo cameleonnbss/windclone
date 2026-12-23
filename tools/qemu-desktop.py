@@ -13718,7 +13718,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.446 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.447 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13729,7 +13729,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.446, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.447, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15522,7 +15522,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.447\n")
+        fh.write("0.1.448\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15542,8 +15542,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.446 remote=0\.1\.447 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.447", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.447 remote=0\.1\.448 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.448", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15587,7 +15587,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.446, date de verification, bouton compare 0.1.447, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.447, date de verification, bouton compare 0.1.448, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -17082,6 +17082,357 @@ def run_jumplist_scenario(iso, shot=None):
     print("    ok: jumplist -> clic droit ouvre les fichiers recents, un recent s'ouvre, Epingler persiste apres redemarrage")
 
 
+def run_wordimg_scenario(iso, shot=None):
+    """WordPad: insert a .png with the Image button and a .bmp with Ctrl+I,
+    pick small/medium/large, save RTF, reload and keep the chosen size."""
+    disk = _fresh_disk("wordimg")
+    log, monp, qmpp = ("/tmp/wc-wordimg.log", "/tmp/wc-wordimg-mon", "/tmp/wc-wordimg-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 9, r"wordpad: opened new", 30)
+        time.sleep(0.4)
+        mon.type_text("Image test")
+        mark = _log_size(log)
+        mon.click(555, 102)                     # toolbar Image button
+        _settings_wait_after(log, mark, r"wordpad: image dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/Images/aube.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: image inserted /Images/aube\.png 320x240 size=1", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-wordimg-moyenne.png")
+        mark = _log_size(log)
+        mon.click(133, 433)                     # Petite button under the image
+        _settings_wait_after(log, mark, r"wordpad: image size 0 /Images/aube\.png", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+        # Ctrl+I inserts a .bmp through the image dialog.
+        mark = _log_size(log)
+        mon.key("ctrl-i")
+        _settings_wait_after(log, mark, r"wordpad: image dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/src/logo.bmp")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: image inserted /src/logo\.bmp 48x32 size=1", 20)
+        mark = _log_size(log)
+        mon.click(197, 406)                     # Grande button for logo.bmp
+        _settings_wait_after(log, mark, r"wordpad: image size 2 /src/logo\.bmp", 20)
+        # Save as RTF, start a new document, then reopen the RTF.
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wordpad: save dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/docs/img.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: saved /docs/img\.rtf \(\d+ bytes\)", 20)
+        mark = _log_size(log)
+        mon.click(141, 102)                     # toolbar Nouveau
+        _settings_wait_after(log, mark, r"wordpad: new", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-o")
+        _settings_wait_after(log, mark, r"wordpad: open dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/docs/img.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: opened /docs/img\.rtf", 20)
+        _settings_wait_after(log, mark, r"wordpad: image loaded /src/logo\.bmp 48x32 size=2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-wordimg-rtf-recharge.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: wordimg -> Image/Ctrl+I .png/.bmp, tailles P/M/G, RTF recharge garde la taille")
+
+
+def run_startpin_scenario(iso, shot=None):
+    """Start menu: unpin/repin Calculatrice through the context menu, resize
+    the tile small then large, keep /settings.ini state across reboot."""
+    disk = _fresh_disk("startpin")
+    log1, mon1, qmp1 = ("/tmp/wc-startpin-boot1.log",
+                        "/tmp/wc-startpin-boot1-mon", "/tmp/wc-startpin-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        left = menu_x()
+        top = menu_pinned_top(H)
+        gx = left + (MENU_W - (4 * 120 + 3 * 6)) // 2
+        tx, ty = gx + 60, top + MENU_HEADER_H + 26 + MENU_TILE_H // 2
+        sx, sy = _wc_start_button(log1, H)
+        mark = _log_size(log1)
+        mon.click(sx, sy)
+        _settings_wait_after(log1, mark, r"wm: start menu opened", 20)
+        time.sleep(0.4)
+        # Unpin Calculatrice (tile 0) through item 1.
+        mark = _log_size(log1)
+        mon.right_click(tx, ty)
+        _settings_wait_after(log1, mark, r"wm: start menu context menu", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-startpin-menu.png")
+        mark = _log_size(log1)
+        mon.click(tx + 150, ty + 4 + 1 * 22 + 11)
+        _settings_wait_after(log1, mark, r"start: unpin calc", 20)
+        _settings_wait_after(log1, mark, r"start: pinned 11", 20)
+        _settings_wait_after(log1, mark, r"start: pins saved 11", 20)
+        # Search calc and pin it back from the all-apps result menu (item 1).
+        mon.type_text("calc")
+        _settings_wait(log1, r"wm: start search calc apps=1", 20)
+        mh = MENU_HEADER_H + 34 + MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
+        top2 = H - TASKBAR_H - mh - MENU_GAP
+        rx = left + 10 + MENU_W // 4
+        ry = top2 + MENU_HEADER_H + 34 + MENU_ITEM_H // 2
+        mark = _log_size(log1)
+        mon.right_click(rx, ry)
+        _settings_wait_after(log1, mark, r"wm: start menu context menu", 20)
+        cx, cy = _start_ctx_item_xy(W, H, left, top2, mh, rx, ry, 1)
+        mark = _log_size(log1)
+        mon.click(cx, cy)
+        _settings_wait_after(log1, mark, r"start: pin calc", 20)
+        _settings_wait_after(log1, mark, r"start: pinned 12", 20)
+        _settings_wait_after(log1, mark, r"start: pins saved 12", 20)
+        mon.key("esc")
+        mon.key("esc")
+        _settings_wait(log1, r"wm: start menu closed", 20)
+        time.sleep(0.4)
+        # Reopen, resize the tile small then large.
+        mark = _log_size(log1)
+        mon.click(sx, sy)
+        _settings_wait_after(log1, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.right_click(tx, ty)
+        _settings_wait_after(log1, mark, r"wm: start menu context menu", 20)
+        mon.click(tx + 150, ty + 4 + 3 * 22 + 11)     # Petite
+        _settings_wait_after(log1, mark, r"start: size calc 0", 20)
+        _settings_wait_after(log1, mark, r"start: pins saved 12", 20)
+        mark = _log_size(log1)
+        mon.right_click(tx, ty)
+        _settings_wait_after(log1, mark, r"wm: start menu context menu", 20)
+        mon.click(tx + 150, ty + 4 + 5 * 22 + 11)     # Grande
+        _settings_wait_after(log1, mark, r"start: size calc 2", 20)
+        _settings_wait_after(log1, mark, r"start: pins saved 12", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-startpin-grande.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-startpin-boot2.log",
+                        "/tmp/wc-startpin-boot2-mon", "/tmp/wc-startpin-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: startpins 12 initialized=1", 45)
+        _wc_clean_desktop(mon2, W2, H2)
+        sx, sy = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx, sy)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        _settings_wait_after(log2, mark, r"start: pins loaded 12", 20)
+        _settings_wait_after(log2, mark, r"start: loaded pin calc 2", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-startpin-redemarrage.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: startpin -> desepingler/reepingler, tuile petite puis grande, liste /settings.ini relue au demarrage")
+
+
+def run_quickaccess_scenario(iso, shot=None):
+    """Explorer: quick access shows recent folders, right-click a folder pins
+    it to quick access, /explorer.ini restores it after reboot."""
+    disk = _fresh_disk("quickaccess")
+    log1, mon1, qmp1 = ("/tmp/wc-quickaccess-boot1.log",
+                        "/tmp/wc-quickaccess-boot1-mon", "/tmp/wc-quickaccess-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "md /docs/AaaProjets\n")
+        _settings_wait_after(log1, mark, r"shell: md docs/AaaProjets", 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log1, mark, r"wm: explorer status items=6", 20)
+        time.sleep(0.4)
+        # Right-click AaaProjets (row 0) and choose Épingler à Accès rapide.
+        mark = _log_size(log1)
+        mon.right_click(400, 239)
+        _settings_wait_after(log1, mark, r"wm: explorer context menu AaaProjets", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-quickaccess-menu.png")
+        mon.click(480, 503)
+        _settings_wait_after(log1, mark, r"explorer: quick pin docs/AaaProjets", 20)
+        _settings_wait_after(log1, mark, r"explorer: quick add docs/AaaProjets", 20)
+        time.sleep(0.5)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-quickaccess-boot2.log",
+                        "/tmp/wc-quickaccess-boot2-mon", "/tmp/wc-quickaccess-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log2, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log2, mark, r"explorer: quick restored 2", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-quickaccess-redemarrage.png")
+        mark = _log_size(log2)
+        mon2.click(150, 500)                    # AaaProjets row in Accès rapide
+        _settings_wait_after(log2, mark, r"explorer: quick open docs/AaaProjets", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-quickaccess-ouvert.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: quickaccess -> dossiers recents, Epingler a Acces rapide, liste /explorer.ini restauree")
+
+
+def run_dropwindow_scenario(iso, shot=None):
+    """Desktop files dragged into Notepad/Paint open in the window; a dirty
+    document asks before being replaced."""
+    disk = _fresh_disk("dropwindow")
+    log, monp, qmpp = ("/tmp/wc-dropwindow.log", "/tmp/wc-dropwindow-mon", "/tmp/wc-dropwindow-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        txt = open(log, errors="replace").read()
+        mn = re.search(r"wm: bureau file notes\.txt at (\d+),(\d+)", txt)
+        mi = re.search(r"wm: bureau file image\.png at (\d+),(\d+)", txt)
+        if not mn or not mi:
+            raise SystemExit("dropwindow: desktop file positions not logged")
+        nx, ny = int(mn.group(1)) + 26, int(mn.group(2)) + 30
+        ix, iy = int(mi.group(1)) + 26, int(mi.group(2)) + 30
+        # Bloc-notes: unsaved draft, then drop notes.txt onto the window.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        time.sleep(0.5)
+        mon.type_text("brouillon")
+        time.sleep(0.3)
+        mon.drag(430, 73, 220, 0)               # move the window off the icon column
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.drag(nx, ny, 690 - nx, 310 - ny)
+        _settings_wait_after(log, mark, r"wm: dnd note /Bureau/notes\.txt", 20)
+        _settings_wait_after(log, mark, r"notewin: drop confirm /Bureau/notes\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-dropwindow-note-confirm.png")
+        if shot:
+            mon.shot(shot)
+        mon.click(600, 73)                      # focus the note title bar
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("y")
+        _settings_wait_after(log, mark, r"notewin: drop replace /Bureau/notes\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: notewin opened /Bureau/notes\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-dropwindow-note-open.png")
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Paint: dirty stroke, then drop image.png onto the canvas window.
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell", 30)
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.drag(350, 300, 0, 40)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.drag(ix, iy, 450 - ix, 300 - iy)
+        _settings_wait_after(log, mark, r"wm: dnd paint /Bureau/image\.png", 20)
+        _settings_wait_after(log, mark, r"paint: drop confirm /Bureau/image\.png", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-dropwindow-paint-confirm.png")
+        mon.click(450, 82)                      # focus the Paint title bar
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("y")
+        _settings_wait_after(log, mark, r"paint: drop replace /Bureau/image\.png", 20)
+        _settings_wait_after(log, mark, r"paint: loaded /?Bureau/image\.png", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-dropwindow-paint-open.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: dropwindow -> fichier bureau depose dans Bloc-notes/Paint, confirmation avant remplacement")
+
+
+def run_notifquiet_scenario(iso, shot=None):
+    """Notification centre: Ne pas deranger with an hour range holds new
+    notifications, releases them outside the range, and keeps settings.ini."""
+    disk = _fresh_disk("notifquiet")
+    log1, mon1, qmp1 = ("/tmp/wc-notifquiet-boot1.log",
+                        "/tmp/wc-notifquiet-boot1-mon", "/tmp/wc-notifquiet-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
+        _settings_wait(log1, r"notif: saved 1", 20)
+        time.sleep(0.4)
+        # Open notification centre (1 row -> h=112) and enable DND.
+        px = W - 300 - 8
+        py = H - TASKBAR_H - (1 * 40 + 72) - 8
+        mark = _log_size(log1)
+        mon.click(W - 119, H - TASKBAR_H + 8)
+        _settings_wait_after(log1, mark, r"notif: opened", 20)
+        _settings_wait_after(log1, mark, r"wm: notifications opened", 20)
+        mark = _log_size(log1)
+        mon.click(px + 300 - 70, py + 16)
+        _settings_wait_after(log1, mark, r"notif: dnd on 22-7", 20)
+        # Quiet hours: debut 22 -> 21 (-), fin 07 -> 08 (+).
+        mark = _log_size(log1)
+        mon.click(px + 22, py + 112 - 28 + 11)
+        _settings_wait_after(log1, mark, r"notif: dnd start 21", 20)
+        mark = _log_size(log1)
+        mon.click(px + 132, py + 112 - 28 + 11)
+        _settings_wait_after(log1, mark, r"notif: dnd end 8", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notifquiet-plage.png")
+        mon.click(300, 200)                     # close panel
+        time.sleep(0.4)
+        # New notification during quiet hours: held, not saved.
+        mark = _log_size(log1)
+        _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
+        _settings_wait_after(log1, mark, r"notif: quiet held ", 20)
+        seg = open(log1, errors="replace").read()[mark:]
+        if "notif: saved 2" in seg:
+            raise SystemExit("notifquiet: notification was saved during quiet hours")
+        # Open the panel and turn DND off: held notification is released.
+        mark = _log_size(log1)
+        mon.click(W - 119, H - TASKBAR_H + 8)
+        _settings_wait_after(log1, mark, r"notif: opened", 20)
+        mon.click(px + 300 - 70, py + 16)
+        _settings_wait_after(log1, mark, r"notif: dnd off 21-8", 20)
+        _settings_wait_after(log1, mark, r"notif: quiet released 1", 20)
+        _settings_wait_after(log1, mark, r"notif: saved 2", 20)
+        time.sleep(0.4)
+        # Turn DND back on so the persisted mode is on, and take the capture.
+        py2 = H - TASKBAR_H - (2 * 40 + 72) - 8
+        mark = _log_size(log1)
+        mon.click(px + 300 - 70, py2 + 16)
+        _settings_wait_after(log1, mark, r"notif: dnd on 21-8", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-notifquiet-actif.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-notifquiet-boot2.log",
+                        "/tmp/wc-notifquiet-boot2-mon", "/tmp/wc-notifquiet-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: startpins \d+ initialized=[01] dnd=1 21-8", 45)
+        _settings_wait(log2, r"notif: restored 2", 45)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-notifquiet-redemarrage.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: notifquiet -> Ne pas deranger 21h-08h retient les notifications, plage et mode conserves dans /settings.ini")
+
+
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -17267,7 +17618,12 @@ def main():
             ("reopentab", run_reopentab_scenario),
             ("miclevel", run_miclevel_scenario),
             ("netstatus", run_netstatus_scenario),
-            ("copypath", run_copypath_scenario)]:
+            ("copypath", run_copypath_scenario),
+            ("wordimg", run_wordimg_scenario),
+            ("startpin", run_startpin_scenario),
+            ("quickaccess", run_quickaccess_scenario),
+            ("dropwindow", run_dropwindow_scenario),
+            ("notifquiet", run_notifquiet_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

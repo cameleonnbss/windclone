@@ -143,6 +143,10 @@ static char ex_drag_src[96];
  * like settings. The list is lazy-loaded when the account changes. */
 static char ex_favs[16][96];
 static int  ex_fav_n = 0;
+/* Recent and pinned folders shown in the Quick access section, persisted in
+ * /explorer.ini as q|path lines. */
+static char ex_quick[8][96];
+static int  ex_quick_n = 0;
 static char ex_fav_account[32] = "";
 static int  ex_favs_loaded = 0;
 
@@ -1441,6 +1445,37 @@ static void ex_hist_push(const char *path)
 }
 
 static void ex_path_save(void);
+
+static void ex_quick_add(const char *path)
+{
+    if (!path || !path[0] || strcmp(path, "net") == 0) return;
+    int idx = -1;
+    for (int i = 0; i < ex_quick_n; i++)
+        if (strcmp(ex_quick[i], path) == 0) { idx = i; break; }
+    if (idx == 0) return;
+    if (idx < 0) {
+        if (ex_quick_n >= 8) {
+            for (int i = 7; i > 0; i--) ex_copy(ex_quick[i], 96, ex_quick[i - 1]);
+            ex_copy(ex_quick[0], 96, path);
+        } else {
+            for (int i = ex_quick_n; i > 0; i--) ex_copy(ex_quick[i], 96, ex_quick[i - 1]);
+            ex_copy(ex_quick[0], 96, path);
+            ex_quick_n++;
+        }
+    } else {
+        for (int i = idx; i > 0; i--) ex_copy(ex_quick[i], 96, ex_quick[i - 1]);
+        ex_copy(ex_quick[0], 96, path);
+    }
+    serial_write("explorer: quick add ");
+    serial_write(path);
+    serial_write("\n");
+}
+
+static int ex_quick_block(void)
+{
+    return ex_quick_n > 0 ? 18 + ex_quick_n * 24 + 4 : 0;
+}
+
 static void ex_tab_sync_hist(void)
 {
     if (ex_tab_active < 0 || ex_tab_active >= 4) return;
@@ -1541,6 +1576,8 @@ static void ex_path_save(void)
     if (!ex_last_valid || strcmp(ex_last_path, ex_path) != 0)
         ex_meta_apply(ex_path);
     ex_meta_store(ex_path);
+    if (!ex_last_valid || strcmp(ex_last_path, ex_path) != 0)
+        ex_quick_add(ex_path);
     ex_last_valid = 1;
     ex_copy(ex_last_path, (int)sizeof ex_last_path, ex_path);
 
@@ -1567,6 +1604,11 @@ static void ex_path_save(void)
         ex_buf_str(buf, &n, ex_fmeta[i].path, cap);
         ex_buf_str(buf, &n, "\n", cap);
     }
+    for (int i = 0; i < ex_quick_n; i++) {
+        ex_buf_str(buf, &n, "q|", cap);
+        ex_buf_str(buf, &n, ex_quick[i], cap);
+        ex_buf_str(buf, &n, "\n", cap);
+    }
     buf[n] = '\0';
     state_save(EX_STATE, buf, n);
 }
@@ -1579,6 +1621,7 @@ static int ex_path_restore(void)
     char p[96]; int pn = 0, have_path = 0;
     int gview = ex_view, gsort = 0, gasc = 1;
     ex_fmeta_n = 0;
+    ex_quick_n = 0;
     int pos = 0;
     while (pos < len) {
         int e = pos;
@@ -1598,6 +1641,13 @@ static int ex_path_restore(void)
             if (gsort < 0 || gsort > 3) gsort = 0;
         } else if (ll >= 4 && strncmp(line, "asc=", 4) == 0) {
             gasc = line[4] == '0' ? 0 : 1;
+        } else if (ll >= 3 && line[0] == 'q' && line[1] == '|') {
+            if (ex_quick_n < 8) {
+                int k = 2, o = 0;
+                while (k < ll && o < 95) ex_quick[ex_quick_n][o++] = line[k++];
+                ex_quick[ex_quick_n][o] = '\0';
+                if (o > 0) ex_quick_n++;
+            }
         } else if (ll >= 8 && line[0] == 'f' && line[1] == '|' &&
                    line[3] == '|' && line[5] == '|' && line[7] == '|') {
             if (ex_fmeta_n < EX_FMETA_MAX) {
@@ -1618,6 +1668,11 @@ static int ex_path_restore(void)
     }
     if (!have_path) return 0;
     p[pn] = '\0';
+    if (ex_quick_n > 0) {
+        serial_write("explorer: quick restored ");
+        serial_write_dec((uint64_t)ex_quick_n);
+        serial_write("\n");
+    }
     ex_copy(ex_path, (int)sizeof ex_path, p);
     struct ex_fmeta *m = ex_meta_find(ex_path);
     if (m != NULL) {
@@ -2751,6 +2806,28 @@ static void ex_fav_remove(int idx)
     ex_status_set(tr("favori_supprime"));
 }
 
+static void ex_quick_pin_path(const char *path)
+{
+    if (!path || !path[0]) return;
+    ex_quick_add(path);
+    ex_path_save();
+    ex_status_set("Épinglé à Accès rapide");
+    serial_write("explorer: quick pin ");
+    serial_write(path);
+    serial_write("\n");
+    klog("wm: explorer quick pin %s", path);
+}
+
+static void ex_quick_pin_idx(int idx)
+{
+    if (idx < 0 || idx >= ex_count) return;
+    if (!ex_rows[idx].dir) {
+        serial_write("explorer: quick pin refused file\n");
+        return;
+    }
+    ex_quick_pin_path(ex_rows[idx].full);
+}
+
 int explorer_dnd_armed(int *dx, int *dy)
 {
     if (!ex_drag_armed) return 0;
@@ -2816,8 +2893,19 @@ int explorer_drop_target(int x, int y, int w, int h, int mx, int my,
                 return 0;      /* root / network are not a single target */
             }
         }
+        int qhdr = cy + 40 + side_n * EX_NAV_H + 4;
+        int q0 = qhdr + 16;
+        if (ex_quick_n > 0 && my >= q0 && my < q0 + ex_quick_n * 24) {
+            int qi = (my - q0) / 24;
+            if (qi >= 0 && qi < ex_quick_n) {
+                ex_copy(folder, foldcap, ex_quick[qi]);
+                *hx = x + 8; *hy = q0 + qi * 24;
+                *hw = EX_SIDE_W - 16; *hh = 24;
+                return 1;
+            }
+        }
         ex_favs_ensure_loaded();
-        int drive_hdr_y = cy + 40 + side_n * EX_NAV_H + 12;
+        int drive_hdr_y = cy + 40 + side_n * EX_NAV_H + 12 + ex_quick_block();
         int drive0 = drive_hdr_y + 22;
         int nv = volume_count();
         if (nv > 5) nv = 5;
@@ -2950,7 +3038,26 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
             gfx_fill(x + 8, ry + 5, 3, EX_NAV_H - 12, C_ACCENT_CHROME);
     }
 
-    int drive_hdr_y = y + 40 + side_n * EX_NAV_H + 12;
+    int qhdr = y + 40 + side_n * EX_NAV_H + 4;
+    if (ex_quick_n > 0) {
+        gfx_text_ui_bold(x + 16, qhdr, tr("quick_access"), C_MUTED_CHROME);
+        for (int i = 0; i < ex_quick_n; i++) {
+            int ry = qhdr + 16 + i * 24;
+            int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 24;
+            int active = strcmp(ex_path, ex_quick[i]) == 0;
+            if (active)
+                gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, C_ACTIVE_CHROME);
+            else if (hot)
+                gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, C_HOVER_CHROME);
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, x + 16, ry + 4);
+            const char *nm = ex_quick[i];
+            const char *b = nm;
+            for (const char *p = nm; *p; p++) if (*p == '/') b = p + 1;
+            if (b[0] == '\0') b = nm;
+            gfx_text_ui_ellipsis(x + 42, ry + 4, b, EX_SIDE_W - 70, C_INK_CHROME);
+        }
+    }
+    int drive_hdr_y = y + 40 + side_n * EX_NAV_H + 12 + ex_quick_block();
     gfx_text_ui_bold(x + 16, drive_hdr_y, tr("drives"), C_MUTED_CHROME);
     int drive0 = drive_hdr_y + 22;
     int nv = volume_count();
@@ -4371,12 +4478,12 @@ void explorer_draw(int x, int y, int w, int h)
                 }
             }
         } else {
-            int menu_h = item_h * 15 + 8;
+            int menu_h = item_h * 16 + 8;
             gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
             gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
             gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-            const char *items[15] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser", "Affichage", "Envoyer vers", "Copier le chemin" };
-            for (int i = 0; i < 15; i++) {
+            const char *items[16] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser", "Affichage", "Envoyer vers", "Copier le chemin", "Épingler à Accès rapide" };
+            for (int i = 0; i < 16; i++) {
                 int iy = y + myr + 4 + i * item_h;
                 if ((i == 12 && ex_ctx_view) || (i == 13 && ex_ctx_send))
                     gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
@@ -4580,7 +4687,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 }
             }
             if (mxr >= ex_ctx_x && mxr < ex_ctx_x + menu_w &&
-                myr >= ex_ctx_y && myr < ex_ctx_y + item_h * 15 + 8) {
+                myr >= ex_ctx_y && myr < ex_ctx_y + item_h * 16 + 8) {
                 int it = (myr - ex_ctx_y - 4) / item_h;
                 if (it != 13) {
                     ex_ctx_send = 0;
@@ -4641,7 +4748,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             }
             return 1;
         }
-        int menu_h = item_h * 15 + 8;
+        int menu_h = item_h * 16 + 8;
         if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
             myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
             ex_ctx = 0;
@@ -4651,7 +4758,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
         int item = (myr - ex_ctx_y - 4) / item_h;
         if (item < 0) item = 0;
-        if (item > 14) item = 14;
+        if (item > 15) item = 15;
         ex_sel = ex_ctx_idx;
         if (item == 0) {
             ex_enter(ex_ctx_idx);
@@ -4698,6 +4805,9 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             ex_ctx_send = 1;
             ex_ctx_view = 0;
             klog("wm: explorer context send menu");
+        } else if (item == 14) {
+            ex_quick_pin_idx(ex_ctx_idx);
+            klog("wm: explorer context quick pin");
         } else {
             ex_copy_path_idx(ex_ctx_idx);
             klog("wm: explorer context copy path");
@@ -4971,9 +5081,29 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 return 1;
             }
         }
+        /* Acces rapide: recent and pinned folders. */
+        {
+            int qhdr = cy + 40 + side_n * EX_NAV_H + 4;
+            int q0 = qhdr + 16;
+            for (int i = 0; i < ex_quick_n; i++) {
+                int ry = q0 + i * 24;
+                if (my >= ry && my < ry + 24) {
+                    ex_copy(ex_path, (int)sizeof ex_path, ex_quick[i]);
+                    ex_hist_push(ex_path);
+                    ex_path_save();
+                    ex_sel = -1; ex_page = 0;
+                    ex_status_set(tr("ready"));
+                    serial_write("explorer: quick open ");
+                    serial_write(ex_path);
+                    serial_write("\n");
+                    ex_scan();
+                    return 1;
+                }
+            }
+        }
         /* Lecteurs: C: RAM store + mounted FAT volumes, live geometry. */
         {
-            int drive0 = cy + 40 + side_n * EX_NAV_H + 12 + 22;
+            int drive0 = cy + 40 + side_n * EX_NAV_H + 12 + ex_quick_block() + 22;
             int nv = volume_count();
             if (nv > 5) nv = 5;
             for (int i = 0; i < nv; i++) {
@@ -5008,7 +5138,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
         /* Favorites. */
         ex_favs_ensure_loaded();
-        int fav_header_y = cy + 40 + side_n * EX_NAV_H + 12 + 22 +
+        int fav_header_y = cy + 40 + side_n * EX_NAV_H + 12 + ex_quick_block() + 22 +
                            (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
         int fav0 = fav_header_y + 20;
         for (int i = 0; i < ex_fav_n; i++) {
@@ -5485,7 +5615,7 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     /* Favorites: right-click removes. */
     if (mx < x + EX_SIDE_W) {
         ex_favs_ensure_loaded();
-        int fav_header_y = cy + 40 + 6 * 34 + 42 + (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
+        int fav_header_y = cy + 40 + 8 * EX_NAV_H + 12 + ex_quick_block() + 22 + (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
         int fav0 = fav_header_y + 20;
         for (int i = 0; i < ex_fav_n; i++) {
             int ry = fav0 + i * 26;
@@ -5538,7 +5668,7 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     ex_ctx_idx = idx;
     ex_ctx_x = mx - x;
     ex_ctx_y = my - y;
-    int ctx_h = idx < 0 ? (22 * 4 + 8) : (22 * 15 + 8);
+    int ctx_h = idx < 0 ? (22 * 4 + 8) : (22 * 16 + 8);
     if (ex_ctx_x + 160 > w) ex_ctx_x = w - 164;
     if (ex_ctx_y + ctx_h > h) ex_ctx_y = h - ctx_h - 4;
     if (ex_ctx_x < 0) ex_ctx_x = 0;

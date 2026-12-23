@@ -143,6 +143,13 @@ static void set_copy_line(char *d, const char *s, int cap)
     d[i] = '\0';
 }
 static int setting_upd_h = -1, setting_upd_m = -1, setting_upd_found = 0;
+static char startpin_names[24][24];
+static int  startpin_sizes[24];
+static int  startpin_n = 0;
+static int  startpin_init = 0;
+static int  setting_dnd_on = 0;
+static int  setting_dnd_start = 22;
+static int  setting_dnd_end = 7;
 static void settings_save(void);
 static int  name_editing = 0;
 static char name_buf[32];
@@ -1717,7 +1724,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
 
 static void settings_append(char *buf, int *p, const char *s)
 {
-    while (*s && *p < 1900) buf[(*p)++] = *s++;
+    while (*s && *p < 1980) buf[(*p)++] = *s++;
 }
 
 static void settings_ensure_profile(const char *name)
@@ -1915,6 +1922,25 @@ static void settings_save(void)
     settings_append(buf, &p, setting_wifi_ssid);
     settings_append(buf, &p, "\nwifi_pw=");
     settings_append(buf, &p, setting_wifi_pw);
+    settings_append(buf, &p, "\ndnd=");
+    settings_append_int(buf, &p, setting_dnd_on ? 1 : 0);
+    settings_append(buf, &p, "\ndnd_start=");
+    settings_append_int(buf, &p, setting_dnd_start);
+    settings_append(buf, &p, "\ndnd_end=");
+    settings_append_int(buf, &p, setting_dnd_end);
+    settings_append(buf, &p, "\nstartpins=");
+    settings_append_int(buf, &p, startpin_init ? 1 : 0);
+    for (int i = 0; i < startpin_n; i++) {
+        char sb[40]; int si = 0;
+        const char *pre = "\nstartpin=";
+        while (*pre && si < 30) sb[si++] = *pre++;
+        const char *nm = startpin_names[i];
+        while (*nm && si < 36) sb[si++] = *nm++;
+        if (si < 38) sb[si++] = ':';
+        if (si < 39) sb[si++] = (char)('0' + (startpin_sizes[i] & 3));
+        sb[si] = '\0';
+        settings_append(buf, &p, sb);
+    }
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
@@ -1996,6 +2022,11 @@ void settings_load(void)
     upd_last[0] = '\0';
     upd_result[0] = '\0';
     upd_pending = 0;
+    startpin_n = 0;
+    startpin_init = 0;
+    setting_dnd_on = 0;
+    setting_dnd_start = 22;
+    setting_dnd_end = 7;
 
     char buf[2048];
     buf[0] = '\0';
@@ -2097,7 +2128,34 @@ void settings_load(void)
             in_reseau = (strncmp(q, "[reseau]", 8) == 0);
         }
         if ((q == buf || q[-1] == '\n') && in_reseau) {
-            if (strncmp(q, "actif=", 6) == 0) setting_net_enabled = (q[6] == '1') ? 1 : 0;
+            if (strncmp(q, "dnd=", 4) == 0) setting_dnd_on = (q[4] == '1') ? 1 : 0;
+            else if (strncmp(q, "dnd_start=", 10) == 0) {
+                int v = 0; const char *r = q + 10;
+                while (*r >= '0' && *r <= '9') { v = v * 10 + (*r - '0'); r++; }
+                if (v < 0) v = 0;
+                if (v > 23) v = 23;
+                setting_dnd_start = v;
+            } else if (strncmp(q, "dnd_end=", 8) == 0) {
+                int v = 0; const char *r = q + 8;
+                while (*r >= '0' && *r <= '9') { v = v * 10 + (*r - '0'); r++; }
+                if (v < 0) v = 0;
+                if (v > 23) v = 23;
+                setting_dnd_end = v;
+            } else if (strncmp(q, "startpins=", 10) == 0) {
+                startpin_init = (q[10] == '1') ? 1 : 0;
+            } else if (strncmp(q, "startpin=", 9) == 0) {
+                const char *r = q + 9;
+                if (startpin_n < 24) {
+                    int k = 0;
+                    while (*r && *r != ':' && *r != '\n' && *r != '\r' && k < 23)
+                        startpin_names[startpin_n][k++] = *r++;
+                    startpin_names[startpin_n][k] = '\0';
+                    int sz = 1;
+                    if (*r == ':') { r++; if (*r >= '0' && *r <= '2') sz = *r - '0'; }
+                    startpin_sizes[startpin_n] = sz;
+                    if (k > 0) startpin_n++;
+                }
+            } else if (strncmp(q, "actif=", 6) == 0) setting_net_enabled = (q[6] == '1') ? 1 : 0;
             else if (strncmp(q, "dhcp=", 5) == 0) setting_net_dhcp = (q[5] == '1') ? 1 : 0;
             else if (strncmp(q, "ip=", 3) == 0) set_copy_line(setting_net_ip, q + 3, 16);
             else if (strncmp(q, "mask=", 5) == 0) set_copy_line(setting_net_mask, q + 5, 16);
@@ -2331,6 +2389,17 @@ void settings_load(void)
     serial_write_dec((uint64_t)(100 + setting_text_scale * 25));
     serial_write(" contrast=");
     serial_write(setting_contrast ? "high" : "off");
+    serial_write("\n");
+    serial_write("settings: startpins ");
+    serial_write_dec((uint64_t)startpin_n);
+    serial_write(" initialized=");
+    serial_write_dec((uint64_t)(startpin_init ? 1 : 0));
+    serial_write(" dnd=");
+    serial_write_dec((uint64_t)(setting_dnd_on ? 1 : 0));
+    serial_write(" ");
+    serial_write_dec((uint64_t)setting_dnd_start);
+    serial_write("-");
+    serial_write_dec((uint64_t)setting_dnd_end);
     serial_write("\n");
     serial_write("settings: power screen=");
     serial_write_dec((uint64_t)setting_screen_off);
@@ -4079,4 +4148,49 @@ int settings_default_app(int kind)
     if (kind == 1) return setting_app_png;
     if (kind == 2) return setting_app_mp4;
     return 0;
+}
+
+int settings_startpins_get(char names[][24], int *sizes, int max)
+{
+    if (!startpin_init) return -1;
+    int n = startpin_n < max ? startpin_n : max;
+    for (int i = 0; i < n; i++) {
+        int k = 0;
+        while (startpin_names[i][k] && k < 23) { names[i][k] = startpin_names[i][k]; k++; }
+        names[i][k] = '\0';
+        sizes[i] = startpin_sizes[i] & 3;
+    }
+    return n;
+}
+
+void settings_startpins_set(char names[][24], const int *sizes, int n)
+{
+    if (n < 0) n = 0;
+    if (n > 24) n = 24;
+    startpin_n = n;
+    startpin_init = 1;
+    for (int i = 0; i < n; i++) {
+        int k = 0;
+        while (names[i][k] && k < 23) { startpin_names[i][k] = names[i][k]; k++; }
+        startpin_names[i][k] = '\0';
+        int sz = sizes[i];
+        if (sz < 0 || sz > 2) sz = 1;
+        startpin_sizes[i] = sz;
+    }
+    settings_save();
+}
+
+int settings_dnd(void) { return setting_dnd_on; }
+int settings_dnd_start_h(void) { return setting_dnd_start; }
+int settings_dnd_end_h(void) { return setting_dnd_end; }
+void settings_dnd_set(int on, int start_h, int end_h)
+{
+    setting_dnd_on = on ? 1 : 0;
+    if (start_h < 0) start_h = 0;
+    if (start_h > 23) start_h = 23;
+    if (end_h < 0) end_h = 0;
+    if (end_h > 23) end_h = 23;
+    setting_dnd_start = start_h;
+    setting_dnd_end = end_h;
+    settings_save();
 }

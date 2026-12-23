@@ -95,6 +95,15 @@ static int  start_file_n;
 /* Extra apps the user pinned (per account, persisted). */
 static char extra_pins[MENU_MAX][MENU_NAME_MAX];
 static int  extra_pin_n = 0;
+static int  extra_sizes[MENU_MAX];
+static int  pin_size_static[PIN_N];
+static int  pin_hidden_static[PIN_N];
+static int  pins_loaded = 0;
+static int  grid_h = 276;
+static int  tile_n = 0;
+static int  tile_tx[MENU_MAX], tile_ty[MENU_MAX], tile_tw[MENU_MAX], tile_th[MENU_MAX];
+static int  tile_kind[MENU_MAX], tile_idx[MENU_MAX];
+static int  ctx_is_tile = 0;
 
 /* Most-used applications: launch counts persisted in /startfreq. */
 static char freq_names[FREQ_MAX][MENU_NAME_MAX];
@@ -392,6 +401,8 @@ static int count_recent_matches(void)
     return n;
 }
 
+static int layout_pins(int left, int top);
+
 int startmenu_height(int W, int H)
 {
     (void)W;
@@ -403,8 +414,8 @@ int startmenu_height(int W, int H)
         if (per < 1) per = 1;
         return MENU_HEADER + 34 + per * MENU_ITEM_H + 8 + 34 + MENU_FOOTER;
     }
-    return MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
-           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10 +
+    layout_pins(0, 0);
+    return MENU_HEADER + 26 + grid_h + 28 + 3 * 32 + 10 +
            MENU_FREQ_H + 34 + MENU_FOOTER;
 }
 
@@ -420,28 +431,59 @@ static int menu_left(int W)
     return x < 8 ? 8 : x;
 }
 
-static int pin_x(int left, int i)
+static const char *static_pin_key(int i)
 {
-    int grid = MENU_PIN_COLS * MENU_PIN_W + (MENU_PIN_COLS - 1) * MENU_PIN_GAP;
-    return left + (MENU_W - grid) / 2 + (i % MENU_PIN_COLS) * (MENU_PIN_W + MENU_PIN_GAP);
+    if (pins[i].payload && pins[i].payload[0]) return pins[i].payload;
+    return "paint";
 }
 
-static int pin_y(int top, int i)
+static int tile_size_of(int k, int idx)
 {
-    return top + MENU_HEADER + 26 + (i / MENU_PIN_COLS) * (MENU_PIN_H + MENU_PIN_GAP);
+    int sz = (k == 0) ? pin_size_static[idx] : extra_sizes[idx];
+    if (sz < 0 || sz > 2) sz = 1;
+    return sz;
+}
+
+/* Flow layout of the visible tiles. Medium (120x88) tiles keep the classic
+ * 4-column grid; small tiles are narrower and large tiles span two columns. */
+static int layout_pins(int left, int top)
+{
+    int n = 0;
+    for (int i = 0; i < PIN_N && n < MENU_MAX; i++)
+        if (!pin_hidden_static[i]) { tile_kind[n] = 0; tile_idx[n] = i; n++; }
+    for (int j = 0; j < extra_pin_n && n < MENU_MAX; j++) {
+        tile_kind[n] = 1; tile_idx[n] = j; n++;
+    }
+    tile_n = n;
+    int gx = left + (MENU_W - (MENU_PIN_COLS * MENU_PIN_W + (MENU_PIN_COLS - 1) * MENU_PIN_GAP)) / 2;
+    int x = gx, y = top + MENU_HEADER + 26, col = 0, row_h = 0;
+    for (int t = 0; t < n; t++) {
+        int sz = tile_size_of(tile_kind[t], tile_idx[t]);
+        int w = sz == 0 ? 84 : (sz == 2 ? 246 : 120);
+        int h = sz == 0 ? 58 : (sz == 2 ? 128 : 88);
+        int units = sz == 2 ? 2 : 1;
+        if (col + units > MENU_PIN_COLS) {
+            col = 0; x = gx; y += row_h + MENU_PIN_GAP; row_h = 0;
+        }
+        tile_tx[t] = x; tile_ty[t] = y; tile_tw[t] = w; tile_th[t] = h;
+        if (h > row_h) row_h = h;
+        x += units * (MENU_PIN_W + MENU_PIN_GAP);
+        col += units;
+    }
+    grid_h = n > 0 ? (y + row_h) - (top + MENU_HEADER + 26) : MENU_PIN_H;
+    return grid_h;
 }
 
 static int all_btn_y(int top)
 {
-    return top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
-           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10 +
-           MENU_FREQ_H;
+    layout_pins(0, top);
+    return top + MENU_HEADER + 26 + grid_h + 28 + 3 * 32 + 10 + MENU_FREQ_H;
 }
 
 static int freq_y(int top)
 {
-    return top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
-           (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28 + 3 * 32 + 10;
+    layout_pins(0, top);
+    return top + MENU_HEADER + 26 + grid_h + 28 + 3 * 32 + 10;
 }
 
 static int freq_order(int *order)
@@ -565,53 +607,82 @@ void startmenu_note_launch(const char *name)
     klog("start: freq %s %d", name, freq_counts[idx]);
 }
 
+static int find_static_key(const char *key)
+{
+    for (int i = 0; i < PIN_N; i++) {
+        const char *k = static_pin_key(i);
+        int j = 0;
+        while (k[j] && k[j] == key[j]) j++;
+        if (k[j] == key[j]) return i;
+    }
+    return -1;
+}
+
+static int extra_pin_index(const char *name);
+
 static void extra_pins_load(void)
 {
     extra_pin_n = 0;
-    int64_t fd = vfs_open("startpins");
-    if (fd < 0)
-        return;
-    char buf[2048];
-    int have = 0;
-    while (have < 2047) {
-        int64_t got = vfs_read(fd, buf + have, 2047 - have);
-        if (got <= 0) break;
-        have += (int)got;
+    pins_loaded = 1;
+    for (int i = 0; i < PIN_N; i++) {
+        pin_hidden_static[i] = 0;
+        pin_size_static[i] = 1;
     }
-    buf[have] = '\0';
-    vfs_close(fd);
-    char *q = buf;
-    while (*q && extra_pin_n < MENU_MAX) {
-        while (*q == '\n' || *q == '\r') q++;
-        if (!*q) break;
-        char line[MENU_NAME_MAX];
-        int li = 0;
-        while (*q && *q != '\n' && *q != '\r' && li < MENU_NAME_MAX - 1)
-            line[li++] = *q++;
-        line[li] = '\0';
-        if (li > 0) {
-            for (int k = 0; k <= li; k++) extra_pins[extra_pin_n][k] = line[k];
+    char names[MENU_MAX][24];
+    int sizes[MENU_MAX];
+    int n = settings_startpins_get(names, sizes, MENU_MAX);
+    if (n < 0) return;
+    for (int i = 0; i < PIN_N; i++) pin_hidden_static[i] = 1;
+    for (int i = 0; i < n; i++) {
+        int sz = sizes[i];
+        if (sz < 0 || sz > 2) sz = 1;
+        int si = find_static_key(names[i]);
+        if (si >= 0) {
+            pin_hidden_static[si] = 0;
+            pin_size_static[si] = sz;
+        } else if (extra_pin_n < MENU_MAX && names[i][0]) {
+            int k = 0;
+            while (names[i][k] && k < MENU_NAME_MAX - 1) { extra_pins[extra_pin_n][k] = names[i][k]; k++; }
+            extra_pins[extra_pin_n][k] = '\0';
+            extra_sizes[extra_pin_n] = sz;
             extra_pin_n++;
         }
+        serial_write("start: loaded pin ");
+        serial_write(names[i]);
+        serial_write(" ");
+        serial_write_dec((uint64_t)sz);
+        serial_write("\n");
     }
+    serial_write("start: pins loaded ");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
 }
 
 static void extra_pins_save(void)
 {
-    vfs_remove("startpins");
-    int64_t fd = vfs_open_flags("startpins", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (fd < 0) return;
-    char buf[2048];
-    int p = 0;
-    for (int i = 0; i < extra_pin_n; i++) {
-        for (int j = 0; extra_pins[i][j] != '\0' && p < 2047; j++)
-            buf[p++] = extra_pins[i][j];
-        if (p < 2047) buf[p++] = '\n';
+    char names[MENU_MAX][24];
+    int sizes[MENU_MAX];
+    int n = 0;
+    for (int i = 0; i < PIN_N && n < MENU_MAX; i++) {
+        if (pin_hidden_static[i]) continue;
+        const char *k = static_pin_key(i);
+        int j = 0;
+        while (k[j] && j < 23) { names[n][j] = k[j]; j++; }
+        names[n][j] = '\0';
+        sizes[n] = pin_size_static[i];
+        n++;
     }
-    buf[p] = '\0';
-    vfs_write(fd, buf, (uint64_t)p);
-    vfs_close(fd);
-    disk_save();
+    for (int i = 0; i < extra_pin_n && n < MENU_MAX; i++) {
+        int j = 0;
+        while (extra_pins[i][j] && j < 23) { names[n][j] = extra_pins[i][j]; j++; }
+        names[n][j] = '\0';
+        sizes[n] = extra_sizes[i];
+        n++;
+    }
+    settings_startpins_set(names, sizes, n);
+    serial_write("start: pins saved ");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
 }
 
 static int extra_pin_index(const char *name)
@@ -629,7 +700,7 @@ static int extra_pin_index(const char *name)
 
 #define CTX_W_M 300
 
-static int ctx_show_pin(void) { return ctx_action == SM_ACT_PROGRAM; }
+static int ctx_show_pin(void) { return ctx_action != SM_ACT_NONE && ctx_payload[0] != '\0'; }
 static int ctx_show_tb(void) { return ctx_action == SM_ACT_PROGRAM && ctx_payload[0] != '\0'; }
 static int ctx_is_extra(void) { return ctx_show_pin() && extra_pin_index(ctx_payload) >= 0; }
 static int ctx_row_count(void)
@@ -638,6 +709,7 @@ static int ctx_row_count(void)
     if (ctx_show_pin()) n++;
     if (ctx_show_tb()) n++;
     if (ctx_is_extra()) n += 2;
+    if (ctx_is_tile) n += 3;
     n++;
     return n;
 }
@@ -648,8 +720,10 @@ static void filter_uninstalled(void)
     int dst = 0;
     for (int i = 0; i < extra_pin_n; i++) {
         if (settings_app_is_uninstalled(extra_pins[i])) continue;
-        if (dst != i)
+        if (dst != i) {
             for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[dst][c] = extra_pins[i][c];
+            extra_sizes[dst] = extra_sizes[i];
+        }
         dst++;
     }
     extra_pin_n = dst;
@@ -755,23 +829,23 @@ int startmenu_right_click(int mx, int my, int W, int H)
     int left = menu_left(W);
 
     /* Find target pinned tile (only in the pinned grid, not in search/list). */
-    int total_pins = PIN_N + extra_pin_n;
-    for (int i = 0; i < total_pins && !(view_all || query_len > 0); i++) {
-        int tx = pin_x(left, i), ty = pin_y(top, i);
-        if (mx >= tx && mx < tx + MENU_PIN_W && my >= ty && my < ty + MENU_PIN_H) {
-            int act; const char *pl;
-            if (i < PIN_N) { act = pins[i].action; pl = pins[i].payload; }
-            else { act = SM_ACT_PROGRAM; pl = extra_pins[i - PIN_N]; }
+    layout_pins(left, top);
+    for (int t = 0; t < tile_n && !(view_all || query_len > 0); t++) {
+        int tx = tile_tx[t], ty = tile_ty[t], tw = tile_tw[t], th = tile_th[t];
+        if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+            int k = tile_kind[t], idx = tile_idx[t];
+            int act; const char *key;
+            if (k == 0) { act = pins[idx].action; key = static_pin_key(idx); }
+            else { act = SM_ACT_PROGRAM; key = extra_pins[idx]; }
             if (act == SM_ACT_NONE) return 0;
             ctx_action = act;
+            ctx_is_tile = 1;
             int j = 0;
-            if (pl) while (pl[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = pl[j]; j++; }
+            while (key[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = key[j]; j++; }
             ctx_payload[j] = '\0';
-            ctx_pinned = (i < PIN_N) ? 1 : 1; /* static+extra are pinned */
-            /* Determine if currently pinned as extra. */
-            ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (i < PIN_N);
-            ctx_tb = (act == SM_ACT_PROGRAM && pl != NULL && pl[0] != '\0');
-            ctx_tb_pinned = ctx_tb && desktop_taskbar_app_is_pinned(pl);
+            ctx_pinned = 1;
+            ctx_tb = (act == SM_ACT_PROGRAM && key[0] != '\0');
+            ctx_tb_pinned = ctx_tb && desktop_taskbar_app_is_pinned(key);
             ctx_x = mx; ctx_y = my;
             int chh = ctx_height_m();
             if (ctx_x + CTX_W_M > left + MENU_W) ctx_x = left + MENU_W - CTX_W_M;
@@ -804,7 +878,9 @@ int startmenu_right_click(int mx, int my, int W, int H)
                     const char *nm = menu_names[which];
                     while (nm[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = nm[j]; j++; }
                     ctx_payload[j] = '\0';
-                    ctx_pinned = (extra_pin_index(ctx_payload) >= 0);
+                    ctx_is_tile = 0;
+                    int svi = find_static_key(ctx_payload);
+                    ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (svi >= 0 && !pin_hidden_static[svi]);
                     ctx_tb = (ctx_payload[0] != '\0');
                     ctx_tb_pinned = ctx_tb && desktop_taskbar_app_is_pinned(ctx_payload);
                     ctx_x = mx; ctx_y = my;
@@ -916,26 +992,42 @@ int startmenu_click(int mx, int my, int W, int H)
             }
             if (ctx_show_pin() && item == row++) {
                 int idx = extra_pin_index(ctx_payload);
-                if (idx >= 0) {
-                    for (int k = idx; k < extra_pin_n - 1; k++)
+                int si = find_static_key(ctx_payload);
+                if (ctx_is_tile && si >= 0 && !pin_hidden_static[si]) {
+                    pin_hidden_static[si] = 1;
+                    serial_write("start: unpin ");
+                    serial_write(ctx_payload);
+                    serial_write("\n");
+                } else if (idx >= 0) {
+                    for (int k = idx; k < extra_pin_n - 1; k++) {
                         for (int c = 0; c < MENU_NAME_MAX; c++)
                             extra_pins[k][c] = extra_pins[k+1][c];
+                        extra_sizes[k] = extra_sizes[k+1];
+                    }
                     extra_pin_n--;
                     serial_write("start: unpin ");
+                    serial_write(ctx_payload);
+                    serial_write("\n");
+                } else if (si >= 0) {
+                    pin_hidden_static[si] = 0;
+                    serial_write("start: pin ");
                     serial_write(ctx_payload);
                     serial_write("\n");
                 } else if (extra_pin_n < MENU_MAX) {
                     int j = 0;
                     while (ctx_payload[j] && j < MENU_NAME_MAX - 1) { extra_pins[extra_pin_n][j] = ctx_payload[j]; j++; }
                     extra_pins[extra_pin_n][j] = '\0';
+                    extra_sizes[extra_pin_n] = 1;
                     extra_pin_n++;
                     serial_write("start: pin ");
                     serial_write(ctx_payload);
                     serial_write("\n");
                 }
                 extra_pins_save();
+                int vis = extra_pin_n;
+                for (int i = 0; i < PIN_N; i++) if (!pin_hidden_static[i]) vis++;
                 serial_write("start: pinned ");
-                serial_write_dec((uint64_t)extra_pin_n);
+                serial_write_dec((uint64_t)vis);
                 serial_write("\n");
                 ctx_open = 0;
                 return SM_ACT_CONSUMED;
@@ -975,6 +1067,26 @@ int startmenu_click(int mx, int my, int W, int H)
                     return SM_ACT_CONSUMED;
                 }
                 row++;
+            }
+            if (ctx_is_tile) {
+                for (int sz = 0; sz < 3; sz++) {
+                    if (item == row++) {
+                        int si = find_static_key(ctx_payload);
+                        if (si >= 0) pin_size_static[si] = sz;
+                        else {
+                            int ei = extra_pin_index(ctx_payload);
+                            if (ei >= 0) extra_sizes[ei] = sz;
+                        }
+                        extra_pins_save();
+                        serial_write("start: size ");
+                        serial_write(ctx_payload);
+                        serial_write(" ");
+                        serial_write_dec((uint64_t)sz);
+                        serial_write("\n");
+                        ctx_open = 0;
+                        return SM_ACT_CONSUMED;
+                    }
+                }
             }
             if (item == row) {
                 ctx_open = 0;
@@ -1047,24 +1159,23 @@ int startmenu_click(int mx, int my, int W, int H)
         return SM_ACT_CONSUMED;
     }
 
-    int total_pins = PIN_N + extra_pin_n;
-    for (int i = 0; i < total_pins; i++) {
-        int tx = pin_x(left, i), ty = pin_y(top, i);
-        if (mx >= tx && mx < tx + MENU_PIN_W &&
-            my >= ty && my < ty + MENU_PIN_H) {
-            if (i < PIN_N) {
-                choose(pins[i].action, pins[i].payload);
-                return pins[i].action;
+    layout_pins(left, top);
+    for (int t = 0; t < tile_n; t++) {
+        int tx = tile_tx[t], ty = tile_ty[t], tw = tile_tw[t], th = tile_th[t];
+        if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+            int k = tile_kind[t], idx = tile_idx[t];
+            if (k == 0) {
+                choose(pins[idx].action, pins[idx].payload);
+                return pins[idx].action;
             } else {
-                choose(SM_ACT_PROGRAM, extra_pins[i - PIN_N]);
+                choose(SM_ACT_PROGRAM, extra_pins[idx]);
                 return SM_ACT_PROGRAM;
             }
         }
     }
 
     /* Recommended rows: two folders, real and useful. */
-    int ry = top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
-             (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28;
+    int ry = top + MENU_HEADER + 26 + layout_pins(left, top) + 28;
     if (my >= ry && my < ry + 96) {
         int row = (my - ry) / 32;
         if (row == 0) { choose(SM_ACT_EXPLORER, "docs"); return SM_ACT_EXPLORER; }
@@ -1281,14 +1392,17 @@ static void draw_tile(int x, int y, int w, int h, int hot, const char *label,
 {
     if (hot)
         gfx_round_rect(x, y, w, h, 6, C_HOVER_M);
-    gfx_blit_argb(wc_icon_pixels(icon, 32), 32, x + (w - 32) / 2, y + 10);
-    /* A pinned tile is 120 px wide; a longer name is cut with three dots in the
-     * tile, centred, so it cannot reach the tile beside it. */
+    int isz = (h >= 120) ? 40 : 32;
+    int iy = (h < 70) ? y + 4 : (h >= 120 ? y + 16 : y + 10);
+    gfx_blit_argb(wc_icon_pixels(icon, isz), isz, x + (w - isz) / 2, iy);
+    /* A longer name is cut with three dots in the tile, centred, so it cannot
+     * reach the tile beside it. */
+    int ly = y + h - 22;
     int lw = gfx_text_ui_width(label);
     if (lw <= w - 8)
-        gfx_text_ui(x + (w - lw) / 2, y + h - 22, label, C_INK_M);
+        gfx_text_ui(x + (w - lw) / 2, ly, label, C_INK_M);
     else
-        gfx_text_ui_ellipsis(x + 4, y + h - 22, label, w - 8, C_INK_M);
+        gfx_text_ui_ellipsis(x + 4, ly, label, w - 8, C_INK_M);
 }
 
 void startmenu_draw(int W, int H, int slide)
@@ -1380,34 +1494,32 @@ void startmenu_draw(int W, int H, int slide)
                       left + MENU_W - 32, sy + 9);
     } else {
         gfx_text_ui_bold(left + 20, top + MENU_HEADER + 4, tr("pinned"), C_INK_M);
-        for (int i = 0; i < PIN_N; i++) {
-            int tx = pin_x(left, i), ty = pin_y(top, i);
-            int hot = mx >= tx && mx < tx + MENU_PIN_W &&
-                      my >= ty && my < ty + MENU_PIN_H;
-            const char *plab = pins[i].label;
-            if (pins[i].payload && strcmp(pins[i].payload, "recorder") == 0)
-                plab = tr("recorder_title");
-            draw_tile(tx, ty, MENU_PIN_W, MENU_PIN_H, hot,
-                      plab, pins[i].icon);
-            /* Pin indicator. */
-            gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
-                               tx + MENU_PIN_W - 22, ty + 6, C_ACCENT_M);
-        }
-        for (int j = 0; j < extra_pin_n; j++) {
-            int i = PIN_N + j;
-            int tx = pin_x(left, i), ty = pin_y(top, i);
-            int hot = mx >= tx && mx < tx + MENU_PIN_W &&
-                      my >= ty && my < ty + MENU_PIN_H;
+        layout_pins(left, top);
+        for (int t = 0; t < tile_n; t++) {
+            int k = tile_kind[t], idx = tile_idx[t];
+            int tx = tile_tx[t], ty = tile_ty[t], tw = tile_tw[t], th = tile_th[t];
+            int hot = mx >= tx && mx < tx + tw &&
+                      my >= ty && my < ty + th;
             char label[MENU_NAME_MAX];
-            capitalise(extra_pins[j], label, MENU_NAME_MAX);
-            draw_tile(tx, ty, MENU_PIN_W, MENU_PIN_H, hot,
-                      label, program_icon(extra_pins[j]));
-            gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
-                               tx + MENU_PIN_W - 22, ty + 6, C_ACCENT_M);
+            const char *plab;
+            enum wc_icon picon;
+            if (k == 0) {
+                plab = pins[idx].label;
+                if (pins[idx].payload && strcmp(pins[idx].payload, "recorder") == 0)
+                    plab = tr("recorder_title");
+                picon = pins[idx].icon;
+            } else {
+                capitalise(extra_pins[idx], label, MENU_NAME_MAX);
+                plab = label;
+                picon = program_icon(extra_pins[idx]);
+            }
+            draw_tile(tx, ty, tw, th, hot, plab, picon);
+            if (th >= 70)
+                gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
+                                   tx + tw - 22, ty + 6, C_ACCENT_M);
         }
 
-        int ry = top + MENU_HEADER + 26 + MENU_PIN_ROWS * MENU_PIN_H +
-                 (MENU_PIN_ROWS - 1) * MENU_PIN_GAP + 28;
+        int ry = top + MENU_HEADER + 26 + grid_h + 28;
         gfx_text_ui_bold(left + 20, ry - 20, tr("recommended"), C_INK_M);
         static const char *const rec[] = { "Documents", "Téléchargements", "Corbeille" };
         static const enum wc_icon ric[] = { WC_ICON_DOCUMENTS, WC_ICON_DOWNLOAD, WC_ICON_TRASH };
@@ -1530,6 +1642,13 @@ void startmenu_draw(int W, int H, int slide)
             y += 24;
             gfx_text_ui(cx + 12, y + 6, "Descendre", C_INK_M);
             y += 24;
+        }
+        if (ctx_is_tile) {
+            static const char *const szl[] = { "Petite", "Moyenne", "Grande" };
+            for (int sz = 0; sz < 3; sz++) {
+                gfx_text_ui(cx + 12, y + 6, szl[sz], C_INK_M);
+                y += 24;
+            }
         }
         gfx_fill(cx + 8, y + 2, CTX_W_M - 16, 1, C_BORDER_M);
         y += 8;

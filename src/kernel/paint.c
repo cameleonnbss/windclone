@@ -59,6 +59,9 @@ static int text_len = 0;
 static int prev_x = -1, prev_y = -1;
 static int was_left = 0;
 static int stroke_pixels = 0;
+static int paint_dirty = 0;
+static int drop_pending = 0;
+static char drop_path[160];
 static int stroking = 0;
 static int shape_x0, shape_y0;
 static uint32_t shape_backup[CW * CH];
@@ -206,7 +209,7 @@ static void size_dialog_apply(void) {
     serial_write("x");
     serial_write_dec((uint64_t)img_h);
     serial_write("\n");
-    serial_write("paint: changed\n");
+    paint_dirty = 1; serial_write("paint: changed\n");
 }
 
 static void zoom_set(int pct) {
@@ -822,6 +825,7 @@ static void save_paint_path(const char *path) {
     copy_n(filename, path, sizeof filename);
     filename_len = (int)strlen(filename);
     has_file = 1;
+    paint_dirty = 0;
     log_painted("paint: painted ", path);
     disk_save();
 }
@@ -950,8 +954,8 @@ static void load_paint_path(const char *path) {
     copy_n(filename, path, sizeof filename);
     filename_len = (int)strlen(filename);
     has_file = 1;
+    paint_dirty = 0;
     log_painted("paint: loaded ", path);
-    serial_write("paint: changed\n");
 }
 
 #define PAINT_AUTOSAVE "/paint.autosave"
@@ -1076,7 +1080,7 @@ static void sel_paste(void) {
     serial_write(",");
     serial_write_dec((uint64_t)py);
     serial_write("\n");
-    serial_write("paint: changed\n");
+    paint_dirty = 1; serial_write("paint: changed\n");
 }
 
 static void text_begin(int cx, int cy) {
@@ -1110,11 +1114,44 @@ static void text_commit(void) {
         serial_write(",");
         serial_write_dec((uint64_t)text_y);
         serial_write("\n");
-        serial_write("paint: changed\n");
+        paint_dirty = 1; serial_write("paint: changed\n");
     }
     text_edit = 0;
     text_len = 0;
     text_buf[0] = '\0';
+}
+
+void paint_drop_file(const char *path)
+{
+    if (!active || !path || !path[0]) return;
+    int pl = (int)strlen(path);
+    int ok = 0;
+    if (pl > 4 && path[pl-4] == '.') {
+        const char *e = path + pl - 3;
+        if ((e[0]=='p'||e[0]=='P') && (e[1]=='n'||e[1]=='N') && (e[2]=='g'||e[2]=='G')) ok = 1;
+        if ((e[0]=='b'||e[0]=='B') && (e[1]=='m'||e[1]=='M') && (e[2]=='p'||e[2]=='P')) ok = 1;
+    }
+    if (!ok) {
+        serial_write("paint: drop refused ");
+        serial_write(path);
+        serial_write("\n");
+        return;
+    }
+    if (paint_dirty) {
+        drop_pending = 1;
+        int i = 0;
+        while (path[i] && i < 159) { drop_path[i] = path[i]; i++; }
+        drop_path[i] = '\0';
+        serial_write("paint: drop confirm ");
+        serial_write(path);
+        serial_write("\n");
+        return;
+    }
+    serial_write("paint: drop open ");
+    serial_write(path);
+    serial_write("\n");
+    load_paint_path(path);
+    paint_dirty = 0;
 }
 
 /* ---- drawing helpers ---- */
@@ -1132,6 +1169,8 @@ void paint_open(void) {
     prev_x = -1; prev_y = -1; was_left = 0; stroke_pixels = 0; stroking = 0;
     esc_state = 0;
     paint_restore();
+    paint_dirty = 0;
+    drop_pending = 0;
     serial_write("paint: opened\n");
 }
 void paint_open_file(const char *path) {
@@ -1265,6 +1304,20 @@ static void dlg_key(int ch) {
 
 void paint_key(int ch) {
     if (!active) return;
+    if (drop_pending) {
+        if (ch == 'y' || ch == 'Y' || ch == 'o' || ch == 'O' || ch == '\n') {
+            drop_pending = 0;
+            serial_write("paint: drop replace ");
+            serial_write(drop_path);
+            serial_write("\n");
+            load_paint_path(drop_path);
+            paint_dirty = 0;
+        } else if (ch == 'n' || ch == 'N' || ch == 27) {
+            drop_pending = 0;
+            serial_write("paint: drop cancel\n");
+        }
+        return;
+    }
     if (size_dlg) { size_dialog_key(ch); return; }
     if (text_edit) {
         if (ch == 27) {
@@ -1324,8 +1377,8 @@ void paint_key(int ch) {
     if (ch == '8' || ch == 'i' || ch == 'I') { tool_select(7); return; }
     if (ch == 3 || ch == 'y' || ch == 'Y') { sel_copy(); return; }
     if (ch == 22 || ch == 'v' || ch == 'V') { sel_paste(); return; }
-    if (ch == 'u' || ch == 'U' || ch == 'z' || ch == 'Z') { undo_apply(); serial_write("paint: changed\n"); return; }
-    if (ch == 'n' || ch == 'N') { undo_push(); canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0; serial_write("paint: new\n"); return; }
+    if (ch == 'u' || ch == 'U' || ch == 'z' || ch == 'Z') { undo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); return; }
+    if (ch == 'n' || ch == 'N') { undo_push(); canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0; paint_dirty = 0; serial_write("paint: new\n"); return; }
     if (ch == 'o' || ch == 'O') { dlg_open(2, dlg_dir); return; }
     if (ch == 's' || ch == 'S') {
         if (has_file) save_paint_path(filename);
@@ -1337,7 +1390,7 @@ void paint_key(int ch) {
     if (ch == '+' || ch == '=') { if (brush < 8) brush++; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); return; }
     if (ch == '-' || ch == '_') { if (brush > 1) brush--; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); return; }
     if (ch == 'e' || ch == 'E') { eraser = !eraser; serial_write(eraser ? "paint: eraser on\n" : "paint: eraser off\n"); return; }
-    if (ch == 'x' || ch == 'X') { undo_push(); canvas_clear(); serial_write("paint: cleared\n"); return; }
+    if (ch == 'x' || ch == 'X') { undo_push(); canvas_clear(); paint_dirty = 1; serial_write("paint: cleared\n"); return; }
 }
 
 static void stamp(int x, int y) {
@@ -1602,7 +1655,7 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         int ti = (my - (wy + TOOLBAR + 8)) / 32;
         if (ti < 5) tool_select(ti);
         else if (ti == 5) { eraser = !eraser; tool = 0; serial_write(eraser ? "paint: eraser on\n" : "paint: eraser off\n"); }
-        else if (ti == 6) { undo_apply(); serial_write("paint: changed\n"); }
+        else if (ti == 6) { undo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); }
         else if (ti == 7) tool_select(5);
         else if (ti == 8) tool_select(6);
         else if (ti == 9) tool_select(7);
@@ -1618,6 +1671,7 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
     int in_view = mx >= ox && mx < ox + vw && my >= oy && my < oy + vh;
     if (press) {
         if (dialog == 0 && in_view && cx >= 0 && cy >= 0 && cx < img_w && cy < img_h) {
+            if (tool != 7) paint_dirty = 1;
             if (tool == 7) {
                 uint32_t pix = canvas[cy * CW + cx] & 0xFFFFFFu;
                 sample_color = pix;
@@ -1988,5 +2042,16 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_text_ui(dx + 142, dy + 146, "Appliquer", gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_fill(dx + 208, dy + 140, 84, 26, P_BTN); gfx_frame(dx + 208, dy + 140, 84, 26, P_EDGE);
         gfx_text_ui(dx + 232, dy + 146, "Annuler", P_INK);
+    }
+    if (drop_pending) {
+        int dx = x + (w - 320) / 2, dy = y + (h - 100) / 2;
+        if (dx < x + 4) dx = x + 4;
+        if (dy < y + 4) dy = y + 4;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 70);
+        gfx_fill(dx, dy, 320, 100, P_DIALOG);
+        gfx_frame(dx, dy, 320, 100, P_EDGE);
+        gfx_text_ui(dx + 12, dy + 10, "Remplacer le document non enregistre ?", P_INK);
+        gfx_text_ui(dx + 12, dy + 32, drop_path, P_MUTED);
+        gfx_text_ui(dx + 12, dy + 60, "O/N : remplacer l'image ouverte", P_INK);
     }
 }

@@ -15,6 +15,7 @@
 #include "vfs.h"
 #include "keyboard.h"
 #include "timer.h"
+#include "photowin.h"
 
 #define WP_MAX 65536
 #define WP_LINES 65536
@@ -43,7 +44,17 @@ static int vlen[WP_LINES];
 static int vcount;
 static int vcols = 80;
 
-static int dl;                 /* 0 none, 1 save, 2 open */
+static int dl;                 /* 0 none, 1 save, 2 open, 3 close confirm, 4 image */
+
+/* Inserted image: decoded RGB copy, path, dimensions and chosen size mode
+ * (0 petite, 1 moyenne, 2 originale). Persisted in RTF documents. */
+#define WP_IMG_MAXW 640
+#define WP_IMG_MAXH 480
+static char wp_img_path[128];
+static int  wp_img_w = 0, wp_img_h = 0;
+static int  wp_img_mode = 1;
+static uint8_t wp_img_rgb[WP_IMG_MAXW * WP_IMG_MAXH * 3];
+static int wp_img_btn_x, wp_img_btn_y;
 static int fdlg;               /* 0 none, 1 find, 2 replace */
 static char find_text[64]; static int find_len = 0;
 static char repl_text[64]; static int repl_len = 0;
@@ -196,6 +207,68 @@ static int ends_ci(const char *s, const char *suf)
     return 1;
 }
 
+static int wp_is_image_ext(const char *p)
+{
+    return ends_ci(p, ".bmp") || ends_ci(p, ".png");
+}
+
+static void wp_image_clear(void)
+{
+    wp_img_path[0] = '\0';
+    wp_img_w = wp_img_h = 0;
+    wp_img_mode = 1;
+}
+
+static int wp_load_image(const char *path)
+{
+    if (!wp_is_image_ext(path)) return 0;
+    int w = 0, h = 0;
+    const uint8_t *src = photowin_decode_file(path, &w, &h);
+    if (!src || w < 1 || h < 1 || w > WP_IMG_MAXW || h > WP_IMG_MAXH) return 0;
+    for (int i = 0; i < w * h * 3; i++) wp_img_rgb[i] = src[i];
+    wcopy(wp_img_path, sizeof wp_img_path, path);
+    wp_img_w = w;
+    wp_img_h = h;
+    return 1;
+}
+
+static void wp_log_image(const char *tag, const char *path, int w, int h, int mode)
+{
+    serial_write("wordpad: image ");
+    serial_write(tag);
+    serial_write(" ");
+    serial_write(path);
+    serial_write(" ");
+    serial_write_dec((uint64_t)w);
+    serial_write("x");
+    serial_write_dec((uint64_t)h);
+    serial_write(" size=");
+    serial_write_dec((uint64_t)mode);
+    serial_write("\n");
+}
+
+static void wp_insert_image(const char *path)
+{
+    if (!wp_is_image_ext(path)) {
+        serial_write("wordpad: image refused ");
+        serial_write(path);
+        serial_write("\n");
+        wcopy(status, (int)sizeof status, "Image .bmp ou .png attendue");
+        return;
+    }
+    if (!wp_load_image(path)) {
+        serial_write("wordpad: image failed ");
+        serial_write(path);
+        serial_write("\n");
+        wcopy(status, (int)sizeof status, "Image illisible");
+        return;
+    }
+    wp_img_mode = 1;
+    dirty = 1;
+    wcopy(status, (int)sizeof status, "Image inseree");
+    wp_log_image("inserted", wp_img_path, wp_img_w, wp_img_h, wp_img_mode);
+}
+
 /* Build a simple RTF document from the plain text. */
 static int build_rtf(char *out, int cap)
 {
@@ -248,6 +321,15 @@ static int build_rtf(char *out, int cap)
             out[o++] = c;
         }
     }
+    if (wp_img_path[0]) {
+        const char *pre = "{\\pict\\wcimg ";
+        for (int k = 0; pre[k] && o < cap - 16; k++) out[o++] = pre[k];
+        for (int k = 0; wp_img_path[k] && o < cap - 16; k++) out[o++] = wp_img_path[k];
+        const char *mid = " \\wcsize ";
+        for (int k = 0; mid[k] && o < cap - 8; k++) out[o++] = mid[k];
+        out[o++] = (char)('0' + (wp_img_mode & 3));
+        out[o++] = '}';
+    }
     out[o++] = '}';
     out[o] = '\0';
     return o;
@@ -299,6 +381,46 @@ static int load_rtf(const char *data, int n)
         char ch = data[i];
         if (ch == '{') {
             i++;
+            /* Our image marker group: {\pict\wcimg <path> \wcsize N}. */
+            if (i + 5 < n && data[i] == '\\' && data[i+1] == 'p' &&
+                data[i+2] == 'i' && data[i+3] == 'c' && data[i+4] == 't') {
+                int endg = i;
+                while (endg < n && data[endg] != '}') endg++;
+                char grp[256]; int gl = 0;
+                for (int k = i; k < endg && gl < 250; k++) grp[gl++] = data[k];
+                grp[gl] = '\0';
+                char ipath[128]; ipath[0] = '\0';
+                for (int k = 0; k + 7 < gl; k++) {
+                    if (grp[k] == '\\' && grp[k+1] == 'w' && grp[k+2] == 'c' &&
+                        grp[k+3] == 'i' && grp[k+4] == 'm' && grp[k+5] == 'g') {
+                        int q = k + 6;
+                        while (q < gl && grp[q] == ' ') q++;
+                        int oo = 0;
+                        while (q < gl && grp[q] != ' ' && grp[q] != '}' && oo < 127)
+                            ipath[oo++] = grp[q++];
+                        ipath[oo] = '\0';
+                        break;
+                    }
+                }
+                int mode = 1;
+                for (int k = 0; k + 8 < gl; k++) {
+                    if (grp[k] == '\\' && grp[k+1] == 'w' && grp[k+2] == 'c' &&
+                        grp[k+3] == 's' && grp[k+4] == 'i' && grp[k+5] == 'z' &&
+                        grp[k+6] == 'e') {
+                        int q = k + 7;
+                        while (q < gl && (grp[q] == ' ' || grp[q] == '\\')) q++;
+                        if (q < gl && grp[q] >= '0' && grp[q] <= '2') mode = grp[q] - '0';
+                        break;
+                    }
+                }
+                if (ipath[0] && wp_load_image(ipath)) {
+                    int w = wp_img_w, h = wp_img_h;
+                    wp_img_mode = mode;
+                    wp_log_image("loaded", wp_img_path, w, h, mode);
+                }
+                i = endg < n ? endg + 1 : n;
+                continue;
+            }
             /* Skip the font table group completely. */
             if (i + 8 < n && data[i] == '\\' && data[i + 1] == 'f' &&
                 data[i + 2] == 'o' && data[i + 3] == 'n' && data[i + 4] == 't') {
@@ -395,6 +517,7 @@ static void open_path(const char *path)
     }
     vfs_close((int)fd);
     tmp[n] = '\0';
+    wp_image_clear();
     /* UTF-16LE with BOM is converted to plain text. */
     if (n >= 2 && (unsigned char)tmp[0] == 0xFF && (unsigned char)tmp[1] == 0xFE) {
         int o = 0;
@@ -437,6 +560,7 @@ void wordpad_open(const char *path)
     scroll = 0;
     dl = 0;
     esc_state = 0;
+    wp_image_clear();
     buf[0] = '\0';
     wcopy(status, (int)sizeof status, tr("wordpad_ready"));
     if (path && path[0]) open_path(path);
@@ -465,7 +589,8 @@ static void dlg_open(int mode)
         wcopy(dlg_path, sizeof dlg_path, filename);
         dlg_len = (int)strlen(dlg_path);
     }
-    serial_write(mode == 1 ? "wordpad: save dialog\n" : "wordpad: open dialog\n");
+    if (mode == 4) serial_write("wordpad: image dialog\n");
+    else serial_write(mode == 1 ? "wordpad: save dialog\n" : "wordpad: open dialog\n");
 }
 
 static void dlg_accept(void)
@@ -476,6 +601,8 @@ static void dlg_accept(void)
     if (dl == 1) {
         int rtf = ends_ci(target, ".rtf") || dlg_mode == 1;
         save_to(target, rtf);
+    } else if (dl == 4) {
+        wp_insert_image(target);
     } else {
         open_path(target);
     }
@@ -677,6 +804,7 @@ void wordpad_key(int ch)
         return;
     }
     if (ch == 22) { paste_clip(); rebuild(); return; } /* Ctrl+V */
+    if (ch == 9) { dlg_open(4); return; }     /* Ctrl+I / Tab: image */
     if (ch == 19) { /* Ctrl+S */
         if (has_file) save_to(filename, ends_ci(filename, ".rtf"));
         else dlg_open(1);
@@ -735,6 +863,7 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
             len = 0; caret = 0; sel_anchor = -1; dirty = 0; has_file = 0;
             cur_fmt = 0; cur_size = 1; cur_align = 0;
             filename[0] = '\0'; buf[0] = '\0'; scroll = 0;
+            wp_image_clear();
             rebuild();
             serial_write("wordpad: new\n");
             return;
@@ -769,19 +898,21 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
             return;
         }
         bx += 80;
-        if (mx >= bx && mx < bx + 94) {
+        if (mx >= bx && mx < bx + 64) {
             wrap = !wrap;
             rebuild();
             serial_write(wrap ? "wordpad: wrap on\n" : "wordpad: wrap off\n");
             wcopy(status, (int)sizeof status, wrap ? tr("wordpad_wrap_on") : tr("wordpad_wrap_off"));
             return;
         }
+        bx += 70;
+        if (mx >= bx && mx < bx + 64) { dlg_open(4); return; }
     }
     /* Format toolbar clicks. */
-    if (my >= wy + 8 && my < wy + 38 && mx >= wx + 470) {
-        int rel = mx - (wx + 470);
-        if (rel < 102) {
-            int idx = rel / 34;
+    if (my >= wy + 8 && my < wy + 38 && mx >= wx + 490) {
+        int rel = mx - (wx + 490);
+        if (rel < 90) {
+            int idx = rel / 30;
             if (idx >= 0 && idx < 3) {
                 cur_fmt ^= (1 << idx);
                 /* apply to selection if any */
@@ -793,8 +924,8 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
                 serial_write("wordpad: fmt toggle\n");
                 return;
             }
-        } else if (rel >= 120 && rel < 210) {
-            int idx = (rel - 120) / 30;
+        } else if (rel >= 94 && rel < 172) {
+            int idx = (rel - 94) / 26;
             if (idx >= 0 && idx < 3) {
                 cur_size = idx;
                 if (has_sel()) {
@@ -805,8 +936,8 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
                 serial_write("wordpad: size change\n");
                 return;
             }
-        } else if (rel >= 220 && rel < 310) {
-            int idx = (rel - 220) / 30;
+        } else if (rel >= 178 && rel < 256) {
+            int idx = (rel - 178) / 26;
             if (idx >= 0 && idx < 3) {
                 cur_align = idx;
                 if (has_sel()) {
@@ -823,6 +954,22 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
                 serial_write("wordpad: align change\n");
                 return;
             }
+        }
+    }
+    /* Image size buttons: petite, moyenne, originale. */
+    if (wp_img_w > 0 && my >= wp_img_btn_y && my < wp_img_btn_y + 20 &&
+        mx >= wp_img_btn_x && mx < wp_img_btn_x + 3 * 32) {
+        int mode = (mx - wp_img_btn_x) / 32;
+        if (mode >= 0 && mode < 3) {
+            wp_img_mode = mode;
+            dirty = 1;
+            serial_write("wordpad: image size ");
+            serial_write_dec((uint64_t)mode);
+            serial_write(" ");
+            serial_write(wp_img_path);
+            serial_write("\n");
+            wcopy(status, (int)sizeof status, mode == 0 ? "Image petite" : (mode == 1 ? "Image moyenne" : "Image originale"));
+            return;
         }
     }
     /* Click in text area moves the caret to the nearest visual line. */
@@ -860,9 +1007,10 @@ void wordpad_draw(int x, int y, int w, int h)
         { 94, 78, tr("wordpad_open") },
         { 178, 88, tr("wordpad_save") },
         { 272, 74, tr("wordpad_rtf") },
-        { 352, 94, wrap ? tr("wordpad_unwrap") : tr("wordpad_wrap") },
+        { 352, 64, wrap ? tr("wordpad_unwrap") : tr("wordpad_wrap") },
+        { 422, 64, "Image" },
     };
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         if (btns[i].bx + 20 > w) break;
         int bw = btns[i].bw;
         if (btns[i].bx + bw > w - 6) bw = w - 6 - btns[i].bx;
@@ -871,32 +1019,32 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_text_ui(x + btns[i].bx + 7, y + 15, btns[i].label, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
     /* Format toolbar: Bold/Italic/Underline + size. */
-    int fx = x + 470;
+    int fx = x + 490;
     const char *fmtlabels[3] = { "G", "I", "S" };
     for (int i = 0; i < 3; i++) {
         uint32_t bg = (cur_fmt & (1<<i)) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
         uint32_t fg = (cur_fmt & (1<<i)) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
-        gfx_fill(fx + i*34, y+8, 30, 30, bg);
-        gfx_frame(fx + i*34, y+8, 30, 30, gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(fx + i*34 + 10, y+15, fmtlabels[i], fg);
+        gfx_fill(fx + i*30, y+8, 27, 30, bg);
+        gfx_frame(fx + i*30, y+8, 27, 30, gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(fx + i*30 + 9, y+15, fmtlabels[i], fg);
     }
     /* size selector */
     const char *sizes[3] = { "P", "M", "G" };
     for (int i = 0; i < 3; i++) {
         uint32_t bg = (cur_size == i) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
         uint32_t fg = (cur_size == i) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
-        gfx_fill(fx + 120 + i*30, y+8, 26, 30, bg);
-        gfx_frame(fx + 120 + i*30, y+8, 26, 30, gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(fx + 120 + i*30 + 8, y+15, sizes[i], fg);
+        gfx_fill(fx + 94 + i*26, y+8, 23, 30, bg);
+        gfx_frame(fx + 94 + i*26, y+8, 23, 30, gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(fx + 94 + i*26 + 7, y+15, sizes[i], fg);
     }
     /* align selector */
     const char *aligns[3] = { "G", "C", "D" };
     for (int i = 0; i < 3; i++) {
         uint32_t bg = (cur_align == i) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
         uint32_t fg = (cur_align == i) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
-        gfx_fill(fx + 220 + i*30, y+8, 26, 30, bg);
-        gfx_frame(fx + 220 + i*30, y+8, 26, 30, gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(fx + 220 + i*30 + 8, y+15, aligns[i], fg);
+        gfx_fill(fx + 178 + i*26, y+8, 23, 30, bg);
+        gfx_frame(fx + 178 + i*26, y+8, 23, 30, gfx_rgb(0x80,0x80,0x80));
+        gfx_text_ui(fx + 178 + i*26 + 7, y+15, aligns[i], fg);
     }
 
     int ax = x + 10, ay = y + 52, aw = w - 20, ah = h - 52 - 30;
@@ -960,6 +1108,47 @@ void wordpad_draw(int x, int y, int w, int h)
         }
     }
 
+    /* Inserted image, drawn after the text. */
+    if (wp_img_w > 0 && wp_img_h > 0) {
+        int dw, dh;
+        if (wp_img_mode == 0) dw = 160;
+        else if (wp_img_mode == 1) dw = 320;
+        else dw = wp_img_w;
+        dh = wp_img_h * dw / wp_img_w;
+        if (dw > aw - 16) { dh = dh * (aw - 16) / dw; dw = aw - 16; }
+        int iy = ay + 6 + (vcount - scroll) * 16;
+        if (iy > ay + 60) iy = ay + 60;
+        int maxh = (ay + ah - 44) - iy;
+        if (maxh < 30) maxh = 30;
+        if (dh > maxh) { dw = dw * maxh / dh; dh = maxh; }
+        if (dw < 8) dw = 8;
+        if (dh < 8) dh = 8;
+        int ix = ax + 8;
+        gfx_fill(ix - 1, iy - 1, dw + 2, dh + 2, gfx_rgb(0xD0, 0xD0, 0xD0));
+        for (int row = 0; row < dh; row++) {
+            int sy = row * wp_img_h / dh;
+            for (int col = 0; col < dw; col++) {
+                int sx = col * wp_img_w / dw;
+                const uint8_t *q = &wp_img_rgb[(sy * wp_img_w + sx) * 3];
+                gfx_pixel(ix + col, iy + row, gfx_rgb(q[0], q[1], q[2]));
+            }
+        }
+        gfx_frame(ix - 1, iy - 1, dw + 2, dh + 2, gfx_rgb(0x70, 0x70, 0x70));
+        wp_img_btn_x = ax + 8;
+        wp_img_btn_y = iy + dh + 6;
+        const char *sizes2[3] = { "P", "M", "O" };
+        for (int i = 0; i < 3; i++) {
+            uint32_t bg = (wp_img_mode == i) ? gfx_rgb(0x00, 0x67, 0xC0) : gfx_rgb(0xFA, 0xFA, 0xFA);
+            uint32_t fg = (wp_img_mode == i) ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A);
+            gfx_fill(wp_img_btn_x + i * 32, wp_img_btn_y, 28, 20, bg);
+            gfx_frame(wp_img_btn_x + i * 32, wp_img_btn_y, 28, 20, gfx_rgb(0x80, 0x80, 0x80));
+            gfx_text_ui(wp_img_btn_x + i * 32 + 10, wp_img_btn_y + 3, sizes2[i], fg);
+        }
+        gfx_text_ui(wp_img_btn_x + 104, wp_img_btn_y + 3,
+                    wp_img_mode == 0 ? "Petite" : (wp_img_mode == 1 ? "Moyenne" : "Originale"),
+                    gfx_rgb(0x5C, 0x5C, 0x5C));
+    }
+
     /* Status bar */
     gfx_fill(x, y + h - 30, w, 30, gfx_rgb(0xE9, 0xEC, 0xF0));
     gfx_fill(x, y + h - 30, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
@@ -978,7 +1167,8 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 50);
         gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF6, 0xF7, 0xF9));
         gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
-        gfx_text_ui_bold(dx + 14, dy + 12, dl == 1 ? tr("wordpad_save_as") : tr("wordpad_open_title"),
+        gfx_text_ui_bold(dx + 14, dy + 12, dl == 1 ? tr("wordpad_save_as") :
+                         (dl == 4 ? "Insérer une image (.bmp/.png)" : tr("wordpad_open_title")),
                          gfx_rgb(0x1A, 0x1A, 0x1A));
         gfx_text_ui(dx + 14, dy + 38, tr("wordpad_path"), gfx_rgb(0x5C, 0x5C, 0x5C));
         gfx_fill(dx + 14, dy + 58, dw - 28, 24, gfx_rgb(0xFF, 0xFF, 0xFF));

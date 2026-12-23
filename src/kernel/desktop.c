@@ -72,6 +72,8 @@ static void open_fixed(int id);
 #include "../user/jpeg.h"
 #include "pdfwin.h"
 #include "wordpad.h"
+#include "settings.h"
+#include "rtc.h"
 #include "weatherwin.h"
 #include "recorder.h"
 #include "audio.h"
@@ -2109,7 +2111,7 @@ static int icon_drag_arm_y = 0;
  * desktop_frame owns the pointer drag loop across surfaces. A drop target is
  * resolved once from the topmost window / icon under the cursor, highlighted
  * while hovered, and executed on release. Ctrl turns a move into a copy. */
-enum { DND_T_NONE = 0, DND_T_FOLDER, DND_T_TRASH, DND_T_INVALID };
+enum { DND_T_NONE = 0, DND_T_FOLDER, DND_T_TRASH, DND_T_INVALID, DND_T_APP };
 enum { DND_R_NONE = 0, DND_R_FILE, DND_R_SELF, DND_R_SYSTEM, DND_R_NOTFOLDER, DND_R_WINDOW };
 struct dnd_hit {
     int kind;
@@ -2117,6 +2119,7 @@ struct dnd_hit {
     int reason;
     char folder[128];
     int hx, hy, hw, hh;
+    int app;
 };
 
 static void dnd_copy(char *dst, int cap, const char *src)
@@ -2178,6 +2181,7 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
     t->reason = DND_R_NONE;
     t->folder[0] = '\0';
     t->hx = t->hy = t->hw = t->hh = 0;
+    t->app = -1;
     /* Built-in shell icons only move freely on the desktop. */
     if (src_kind == 0) return;
 
@@ -2238,6 +2242,27 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
             t->kind = DND_T_FOLDER;
             t->hx = cx; t->hy = cy; t->hw = cw; t->hh = ch;
             dnd_validate_folder(src, t, copy);
+            return;
+        }
+        /* Bloc-notes and Paint accept dropped files in their window. */
+        if (w->kind == WIN_NOTE || w->kind == WIN_PAINT) {
+            int ok = 0;
+            int sl = (int)strlen(src);
+            if (sl >= 4 && src[sl-4] == '.') {
+                const char *e = src + sl - 3;
+                if (w->kind == WIN_NOTE) {
+                    ok = (e[0]=='t'||e[0]=='T') && (e[1]=='x'||e[1]=='X') && (e[2]=='t'||e[2]=='T');
+                } else {
+                    ok = ((e[0]=='p'||e[0]=='P') && (e[1]=='n'||e[1]=='N') && (e[2]=='g'||e[2]=='G')) ||
+                         ((e[0]=='b'||e[0]=='B') && (e[1]=='m'||e[1]=='M') && (e[2]=='p'||e[2]=='P'));
+                }
+            }
+            t->kind = ok ? DND_T_APP : DND_T_INVALID;
+            t->valid = ok ? 1 : 0;
+            t->reason = ok ? DND_R_NONE : DND_R_WINDOW;
+            t->app = top;
+            t->hx = w->x + 1; t->hy = w->y + TITLE_H;
+            t->hw = w->w - 2; t->hh = w->h - TITLE_H - 1;
             return;
         }
         /* Another window is not a folder target. */
@@ -2352,6 +2377,21 @@ static void dnd_execute(const char *src, int src_kind, int mx, int my)
     if (t.kind == DND_T_FOLDER) {
         int copy = keyboard_ctrl_down();
         if (explorer_drop_move(src, t.folder, copy)) desktop_scan_bureau();
+        return;
+    }
+    if (t.kind == DND_T_APP) {
+        int kind = (t.app >= 0 && t.app < WIN_TOTAL) ? wins[t.app].kind : -1;
+        if (kind == WIN_NOTE) {
+            serial_write("wm: dnd note ");
+            serial_write(src);
+            serial_write("\n");
+            notewin_drop_file(src);
+        } else if (kind == WIN_PAINT) {
+            serial_write("wm: dnd paint ");
+            serial_write(src);
+            serial_write("\n");
+            paint_drop_file(src);
+        }
         return;
     }
 }
@@ -5587,6 +5627,52 @@ static int  notif_icon[NOTIF_MAX];
 static int  notif_alarm[NOTIF_MAX];
 static int  notif_alarm_init = 0;
 
+/* Ne pas deranger: notifications received during the configured hour range are
+ * held and released when the range ends. Persisted through settings.ini. */
+#define NOTIF_HOLD_MAX 8
+static char notif_hold_title[NOTIF_HOLD_MAX][32];
+static char notif_hold_text[NOTIF_HOLD_MAX][64];
+static int  notif_hold_icon[NOTIF_HOLD_MAX];
+static int  notif_hold_n = 0;
+
+static int notif_quiet_now(void)
+{
+    if (!settings_dnd()) return 0;
+    int h = -1, m = 0, s = 0;
+    rtc_now(&h, &m, &s);
+    if (h < 0) return 0;
+    int st = settings_dnd_start_h(), en = settings_dnd_end_h();
+    if (st == en) return 1;
+    if (st < en) return h >= st && h < en;
+    return h >= st || h < en;
+}
+
+static void notif_hold_add(const char *t, const char *x, int icon)
+{
+    if (notif_hold_n >= NOTIF_HOLD_MAX) {
+        for (int i = 1; i < NOTIF_HOLD_MAX; i++) {
+            int k;
+            for (k = 0; k < 31 && notif_hold_title[i][k]; k++) notif_hold_title[i-1][k] = notif_hold_title[i][k];
+            notif_hold_title[i-1][k] = '\0';
+            for (k = 0; k < 63 && notif_hold_text[i][k]; k++) notif_hold_text[i-1][k] = notif_hold_text[i][k];
+            notif_hold_text[i-1][k] = '\0';
+            notif_hold_icon[i-1] = notif_hold_icon[i];
+        }
+        notif_hold_n--;
+    }
+    int i = notif_hold_n++;
+    int k = 0;
+    while (t && t[k] && k < 31) { notif_hold_title[i][k] = t[k]; k++; }
+    notif_hold_title[i][k] = '\0';
+    k = 0;
+    while (x && x[k] && k < 63) { notif_hold_text[i][k] = x[k]; k++; }
+    notif_hold_text[i][k] = '\0';
+    notif_hold_icon[i] = icon;
+    serial_write("notif: quiet held ");
+    serial_write(t ? t : "");
+    serial_write("\n");
+}
+
 static void notif_save(void)
 {
     char buf[2048]; int o = 0;
@@ -5716,12 +5802,26 @@ static void notif_push(const char *t, const char *x, int icon)
     toast_until = timer_ticks() + 400;
 }
 
+static void notif_quiet_flush(void)
+{
+    if (notif_hold_n <= 0 || notif_quiet_now()) return;
+    int n = notif_hold_n;
+    notif_hold_n = 0;
+    for (int i = 0; i < n; i++)
+        notif_push(notif_hold_title[i], notif_hold_text[i], notif_hold_icon[i]);
+    serial_write("notif: quiet released ");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
+}
+
 void desktop_notify(const char *title, const char *text, int icon)
 {
+    if (notif_quiet_now()) { notif_hold_add(title, text, icon); return; }
     notif_push(title, text, icon);
 }
 static void notif_push_alarm(const char *t, const char *x, int icon, int alarm_idx)
 {
+    if (notif_quiet_now()) { notif_hold_add(t, x, icon); return; }
     notif_push(t, x, icon);
     if (!notif_alarm_init) { for (int i = 0; i < NOTIF_MAX; i++) notif_alarm[i] = -1; notif_alarm_init = 1; }
     notif_alarm[0] = alarm_idx;
@@ -9133,6 +9233,48 @@ static void handle_press(int mx, int my, int W, int H)
         int h = notif_count > 0 ? notif_count * NOTIF_ROW + 72 : 60;
         int y = H - TASKBAR_H - h - 8;
         if (y < 4) y = 4;
+        /* Ne pas deranger toggle (header right). */
+        if (mx >= x + NOTIF_W - 130 && mx < x + NOTIF_W - 10 &&
+            my >= y + 5 && my < y + 27) {
+            int on = !settings_dnd();
+            settings_dnd_set(on, settings_dnd_start_h(), settings_dnd_end_h());
+            serial_write(on ? "notif: dnd on " : "notif: dnd off ");
+            serial_write_dec((uint64_t)settings_dnd_start_h());
+            serial_write("-");
+            serial_write_dec((uint64_t)settings_dnd_end_h());
+            serial_write("\n");
+            if (!on) notif_quiet_flush();
+            painted_once = 0;
+            return;
+        }
+        /* Quiet hours start/end (-/+ on each field) in the footer left. */
+        if (notif_count > 0) {
+            int by = y + h - 28;
+            if (my >= by && my < by + 22 && mx >= x + 12 && mx < x + 76) {
+                int st = settings_dnd_start_h();
+                if (mx < x + 32) st = (st + 23) % 24;
+                else if (mx >= x + 56) st = (st + 1) % 24;
+                else return;
+                settings_dnd_set(settings_dnd(), st, settings_dnd_end_h());
+                serial_write("notif: dnd start ");
+                serial_write_dec((uint64_t)settings_dnd_start_h());
+                serial_write("\n");
+                painted_once = 0;
+                return;
+            }
+            if (my >= by && my < by + 22 && mx >= x + 80 && mx < x + 144) {
+                int en = settings_dnd_end_h();
+                if (mx < x + 100) en = (en + 23) % 24;
+                else if (mx >= x + 124) en = (en + 1) % 24;
+                else return;
+                settings_dnd_set(settings_dnd(), settings_dnd_start_h(), en);
+                serial_write("notif: dnd end ");
+                serial_write_dec((uint64_t)settings_dnd_end_h());
+                serial_write("\n");
+                painted_once = 0;
+                return;
+            }
+        }
         /* Tout effacer button */
         if (notif_count > 0) {
             int by = y + h - 28;
@@ -11492,6 +11634,7 @@ void desktop_frame(void)
     if (++scan_counter >= 60) { desktop_scan_bureau(); scan_counter = 0; }
     if (!gfx_ready())
         return;
+    notif_quiet_flush();
 
     int W = gfx_width();
     int H = gfx_height();
@@ -12611,6 +12754,20 @@ void desktop_frame(void)
         gfx_round_rect(x, y, NOTIF_W, h, 8, C_WHITE);
         gfx_frame(x, y, NOTIF_W, h, C_CHROME_EDGE);
         gfx_text_ui_bold(x + 12, y + 8, "Notifications", C_INK);
+        {
+            int on = settings_dnd();
+            int hotd = mx >= x + NOTIF_W - 130 && mx < x + NOTIF_W - 10 &&
+                       my >= y + 5 && my < y + 27;
+            gfx_round_rect(x + NOTIF_W - 130, y + 5, 120, 22, 5,
+                           on ? C_ACCENT : (hotd ? C_HOVER : C_BODY));
+            if (!on) gfx_frame(x + NOTIF_W - 130, y + 5, 120, 22, C_CHROME_EDGE);
+            gfx_text_ui(x + NOTIF_W - 124, y + 9, "Ne pas deranger",
+                        on ? C_WHITE : C_INK);
+            int st = settings_dnd_start_h(), en = settings_dnd_end_h();
+            char rb[16]; rb[0] = (char)('0' + st / 10); rb[1] = (char)('0' + st % 10);
+            rb[2] = 'h'; rb[3] = '-'; rb[4] = (char)('0' + en / 10); rb[5] = (char)('0' + en % 10); rb[6] = 'h'; rb[7] = '\0';
+            gfx_text_ui(x + NOTIF_W - 56, y + 24, rb, C_MUTED);
+        }
         /* Date line under the title. */
         int nd, nmo, nyr;
         rtc_date(&nd, &nmo, &nyr);
@@ -12656,6 +12813,24 @@ void desktop_frame(void)
                     gfx_round_rect(x + 226, by, 56, 18, 4, C_ACCENT);
                     gfx_text_ui(x + 232, by + 3, "10 min", C_WHITE);
                 }
+            }
+            /* Plage Ne pas deranger: debut et fin, -/+ sur chaque champ. */
+            {
+                int by = y + h - 28;
+                char b[16];
+                int st = settings_dnd_start_h(), en = settings_dnd_end_h();
+                b[0] = 'D'; b[1] = 'e'; b[2] = 'b'; b[3] = ' ';
+                b[4] = (char)('0' + st / 10); b[5] = (char)('0' + st % 10); b[6] = 'h'; b[7] = '\0';
+                gfx_round_rect(x + 12, by, 64, 22, 5, C_HOVER);
+                gfx_text_ui(x + 16, by + 4, "-", C_INK);
+                gfx_text_ui(x + 28, by + 4, b, C_INK);
+                gfx_text_ui(x + 67, by + 4, "+", C_INK);
+                b[0] = 'F'; b[1] = 'i'; b[2] = 'n'; b[3] = ' ';
+                b[4] = (char)('0' + en / 10); b[5] = (char)('0' + en % 10); b[6] = 'h'; b[7] = '\0';
+                gfx_round_rect(x + 80, by, 64, 22, 5, C_HOVER);
+                gfx_text_ui(x + 84, by + 4, "-", C_INK);
+                gfx_text_ui(x + 96, by + 4, b, C_INK);
+                gfx_text_ui(x + 135, by + 4, "+", C_INK);
             }
             /* Tout effacer */
             int by = y + h - 28;

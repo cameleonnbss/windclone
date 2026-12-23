@@ -173,6 +173,8 @@ static struct ntab tabs[NTABS];
 static int ntab = 1;
 static int curtab = 0;
 static int tab_close_pending = 0;
+static int drop_pending = 0;
+static char drop_path[128];
 
 /* dialogs */
 enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_CLOSE, DLG_FIND, DLG_REPLACE };
@@ -1018,6 +1020,34 @@ static void do_open_path(const char *p){
     serial_write(" bytes\n");
 }
 
+void notewin_drop_file(const char *path)
+{
+    if (!active || !path || !path[0]) return;
+    int pl = (int)strlen(path);
+    if (pl < 4 || !(path[pl-1] == 't' || path[pl-1] == 'T') ||
+        !(path[pl-2] == 'x' || path[pl-2] == 'X') ||
+        !(path[pl-3] == 't' || path[pl-3] == 'T') || path[pl-4] != '.') {
+        serial_write("notewin: drop refused ");
+        serial_write(path);
+        serial_write("\n");
+        return;
+    }
+    if (dirty) {
+        drop_pending = 1;
+        int i = 0;
+        while (path[i] && i < 127) { drop_path[i] = path[i]; i++; }
+        drop_path[i] = '\0';
+        serial_write("notewin: drop confirm ");
+        serial_write(path);
+        serial_write("\n");
+        return;
+    }
+    serial_write("notewin: drop open ");
+    serial_write(path);
+    serial_write("\n");
+    do_open_path(path);
+}
+
 static int ansi_byte(unsigned cp)
 {
     switch (cp) {
@@ -1534,6 +1564,19 @@ static void page_move(int dir){
 
 void notewin_key(int ch){
     if(!active) return;
+    if(drop_pending){
+        if(ch=='y'||ch=='Y'||ch=='o'||ch=='O'||ch=='\n'){
+            drop_pending=0;
+            serial_write("notewin: drop replace ");
+            serial_write(drop_path);
+            serial_write("\n");
+            do_open_path(drop_path);
+        } else if(ch=='n'||ch=='N'||ch==27){
+            drop_pending=0;
+            serial_write("notewin: drop cancel\n");
+        }
+        return;
+    }
     esc_timeout_check();
     if(font_menu){
         if(ch==27){ font_menu=0; return; }
@@ -2106,5 +2149,15 @@ void notewin_draw(int x,int y,int w,int h){
             gfx_text_ui(x + w/2 - gfx_text_ui_width(saved_msg)/2, sy + 4, saved_msg, gfx_rgb(0x10,0x7C,0x10));
         const char *enc = save_ansi ? "Encodage : ANSI" : "Encodage : UTF-8";
         gfx_text_ui(x + w - 8 - gfx_text_ui_width(enc), sy + 4, enc, N_MUTED);
+    }
+    if (drop_pending) {
+        int dx = x + w/4, dy = y + h/3, dw = w/2, dh = 98;
+        if (dw < 260) dw = 260;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 70);
+        gfx_fill(dx, dy, dw, dh, N_DIALOG);
+        gfx_frame(dx, dy, dw, dh, N_EDGE);
+        gfx_text_ui(dx+8, dy+8, "Remplacer le document non enregistre ?", N_INK);
+        gfx_text_ui(dx+8, dy+30, drop_path, N_MUTED);
+        gfx_text_ui(dx+8, dy+58, "O/N : remplacer le document ouvert", N_INK);
     }
 }

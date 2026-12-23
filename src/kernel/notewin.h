@@ -11,5 +11,6 @@ void notewin_click(int mx, int my, int wx, int wy, int ww, int wh);
 void notewin_key(int ch);
 void notewin_save_direct(void);
 void notewin_wheel(int delta);
+void notewin_drop_file(const char *path);
 
 #endif

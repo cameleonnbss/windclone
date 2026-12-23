@@ -72,4 +72,15 @@ int  settings_app_is_system(const char *name);
 int  settings_app_is_uninstalled(const char *name);
 int  settings_app_uninstall(const char *name);
 
+/* Start menu pinned tiles and their sizes (0 petite, 1 moyenne, 2 grande),
+ * persisted in /settings.ini. get returns -1 when no list was saved yet. */
+int  settings_startpins_get(char names[][24], int *sizes, int max);
+void settings_startpins_set(char names[][24], const int *sizes, int n);
+
+/* Notification quiet hours ("Ne pas deranger"). */
+int  settings_dnd(void);
+int  settings_dnd_start_h(void);
+int  settings_dnd_end_h(void);
+void settings_dnd_set(int on, int start_h, int end_h);
+
 #endif
