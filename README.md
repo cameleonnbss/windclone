@@ -42,10 +42,17 @@ until the first stable 1.0.
 
 ## Highlights in 0.1.430
 
-- **Install to disk.** The "Installer WindClone" desktop icon opens a
-  full-screen installer that writes the system image to an ATA/AHCI disk,
-  verifies it and reports completion. The installed disk boots without the CD.
-  On a machine with no disk, the installer explains that no disk is detected.
+- **Install to disk.** The "Installer WindClone" desktop icon, or the
+  `Installer WindClone` boot-menu entry, opens a multi-step wizard: language,
+  keyboard, target disk, partition, user name (default `user`), optional
+  password, summary, then a write with progress bar and reboot. It writes the
+  system image to an ATA/AHCI disk, verifies it and creates a persistent data
+  partition (MBR type `0x99`). The installed disk boots without the CD.
+- **Update and repair.** Settings > Mise a jour checks a newer version online,
+  downloads a signed-by-hash package (`update.wcup`), verifies its SHA-256 and
+  applies it at the next boot; About then shows the new version. `wc-fsck.py`
+  checks, repairs and resizes the data partition, and a corrupted store at boot
+  shows a recovery banner. See [docs/ISO.md](docs/ISO.md).
 - **Several user accounts.** Settings > Comptes adds accounts with an optional
   password. The sign-in screen lists every account, and Ctrl+Alt+Suppr opens a
   security screen to lock the session, switch user, open Task Manager, restart
@@ -155,7 +162,7 @@ local accounts shown are `user`, `bob` and `visiteur`.
 | Area | Status in the beta |
 |---|---|
 | Boot | Hybrid BIOS and UEFI ISO built by Limine. Tested in QEMU with BIOS and OVMF. |
-| Installer | Full-screen installer from the desktop icon: detects ATA/AHCI disks, reports when there is no disk, writes `boot/install.img` raw to the target disk and verifies it. The installed disk boots without the CD. |
+| Installer | Multi-step wizard (language, keyboard, disk, partition, user, optional password, summary, write with progress, reboot) from the desktop icon or the `Installer WindClone` boot entry: detects ATA/AHCI disks, reports when there is no disk, writes `boot/install.img` raw to the target disk, verifies it and creates a persistent 0x99 data partition. The installed disk boots without the CD. |
 | Accounts | Several local accounts with an optional password, account list on the sign-in screen, session lock, switch user and per-account files. The account name is stored in `/settings.ini`. |
 | Security screen | `Ctrl+Alt+Suppr` opens the secure screen: lock, switch user, Task Manager, cancel and power options. |
 | Desktop | Composed framebuffer, Bloom wallpaper, real Windows icons, taskbar, tray, rounded windows, shadows and acrylic-style panels. Light and dark themes persist across reboots. |
@@ -165,7 +172,7 @@ local accounts shown are `user`, `bob` and `visiteur`.
 | Task Manager | Tabs for processes (Processus), CPU/memory graphs (Performances) and startup entries (Démarrage). |
 | Explorer | Navigate folders, create a folder with a name dialog, copy, cut, paste, rename, delete, open files, recursive folder copy, drag and drop to a folder or the Recycle Bin, file search, folder Properties (Général, Détails, Sécurité), file associations and "Ouvrir avec", Explorer modes, context menu and an editable Windows-style address bar. |
 | Recycle Bin | Real recycle store with restore of selected items or all items and empty with a counter. |
-| Settings | Wallpaper, accent colour and animation controls, light/dark theme, Network page with manual DNS and connection test, Accounts page with add-account form, Applications page with the installed program list, Sound page with volume and mute, time and language, About. |
+| Settings | Wallpaper, accent colour and animation controls, light/dark theme, Network page with manual DNS and connection test, Accounts page with add-account form, Applications page with the installed program list, Sound page with volume and mute, time and language, Update page (online version check, package download, SHA-256 verification, apply at reboot), About showing the runtime version. |
 | Panels | Quick settings, notification centre, calendar and power menu. |
 | Files | Read-only boot archive plus a writable RAM store. Files are shared between processes. |
 | Processes | Real ring-3 processes, `spawn`, `wait`, `kill`, scheduling and reaping. |
@@ -250,9 +257,14 @@ cd windclone
 make -j"$(nproc)"
 ```
 
-The result is `windclone.iso`. For 0.1.430 it is **29 057 024 bytes**
-(about 27.7 MiB): a hybrid image that boots from CD or USB on BIOS and UEFI
-machines and also carries the installer payload (`boot/install.img`).
+The result is `windclone-<version>.iso` (for 0.1.446:
+`windclone-0.1.446.iso`, about 29 MiB), with `windclone.iso` kept as a symlink
+for scripts. It is a hybrid image that boots from CD or USB on BIOS and UEFI
+machines and carries the installer payload (`boot/install.img`), the boot menu
+entry `Installer WindClone` and the safe-mode entry. The contents, labels and
+checks are documented in [docs/ISO.md](docs/ISO.md); `build/iso-manifest.txt`
+lists every file with its SHA-256, and `make verify-iso` checks the ISO name,
+menu and that it still boots in QEMU (BIOS and UEFI).
 
 ### Run in QEMU
 
@@ -296,8 +308,10 @@ sudo dd if=windclone.iso of=/dev/sdX bs=4M status=progress oflag=sync
 - Click an icon or a taskbar button to open or focus a window.
 - Double-click a folder or file in Explorer to open it. Right-click the
   desktop or a file for the context menu.
-- Double-click "Installer WindClone" to install the system to a disk. The
-  installer asks for confirmation and warns that the target disk will be
+- Double-click "Installer WindClone" (or pick `Installer WindClone` in the
+  boot menu) to install the system to a disk. The wizard walks through
+  language, keyboard, disk, partition, account, optional password and summary,
+  then writes the disk with a progress bar and reboots; the target disk is
   erased.
 - At the sign-in screen, choose an account, pick AZERTY or QWERTY with a click
   or Tab, and type the optional password. `Win+L` locks the session again.

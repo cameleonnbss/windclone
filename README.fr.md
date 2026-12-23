@@ -42,11 +42,19 @@ les jours. Le projet reste en **BÊTA** jusqu'à la première version stable 1.0
 
 ## Nouveautés de la 0.1.430
 
-- **Installation sur disque.** L'icône « Installer WindClone » du bureau ouvre
-  un installeur plein écran qui écrit l'image du système sur un disque ATA/AHCI,
-  la vérifie et annonce la fin de l'installation. Le disque installé démarre
-  sans le CD. Sur une machine sans disque, l'installeur indique qu'aucun disque
-  n'est détecté.
+- **Installation sur disque.** L'icône « Installer WindClone » du bureau, ou
+  l'entrée `Installer WindClone` du menu de démarrage, ouvre un assistant en
+  plusieurs étapes : langue, clavier, disque cible, partition, nom
+  d'utilisateur (`user` par défaut), mot de passe facultatif, résumé, puis
+  écriture avec barre de progression et redémarrage. Il écrit l'image du
+  système sur un disque ATA/AHCI, la vérifie et crée une partition de données
+  persistante (MBR type `0x99`). Le disque installé démarre sans le CD.
+- **Mise à jour et réparation.** Paramètres > Mise à jour cherche une version
+  plus récente en ligne, télécharge un paquet (`update.wcup`), vérifie son
+  SHA-256 et l'installe au redémarrage ; À propos affiche alors la nouvelle
+  version. `wc-fsck.py` vérifie, répare et redimensionne la partition de
+  données, et un stockage corrompu au démarrage affiche un bandeau de
+  récupération. Voir [docs/ISO.md](docs/ISO.md).
 - **Plusieurs comptes utilisateurs.** Paramètres > Comptes ajoute des comptes
   avec un mot de passe facultatif. L'écran de connexion liste tous les comptes,
   et Ctrl+Alt+Suppr ouvre un écran de sécurité pour verrouiller la session,
@@ -162,7 +170,7 @@ des maquettes. Les comptes locaux affichés sont `user`, `bob` et `visiteur`.
 | Domaine | État dans la bêta |
 |---|---|
 | Démarrage | ISO hybride BIOS et UEFI construite avec Limine. Testée dans QEMU en BIOS et avec OVMF. |
-| Installeur | Installeur plein écran depuis l'icône du bureau : détecte les disques ATA/AHCI, signale l'absence de disque, écrit `boot/install.img` brut sur le disque cible et le vérifie. Le disque installé démarre sans le CD. |
+| Installeur | Assistant multi-étapes (langue, clavier, disque, partition, utilisateur, mot de passe facultatif, résumé, écriture avec progression, redémarrage) depuis l'icône du bureau ou l'entrée `Installer WindClone` du menu de démarrage : détecte les disques ATA/AHCI, signale l'absence de disque, écrit `boot/install.img` brut sur le disque cible, le vérifie et crée une partition de données 0x99 persistante. Le disque installé démarre sans le CD. |
 | Comptes | Plusieurs comptes locaux avec mot de passe facultatif, liste des comptes sur l'écran de connexion, verrouillage de session, changement d'utilisateur et fichiers par compte. Le nom du compte est stocké dans `/settings.ini`. |
 | Écran de sécurité | `Ctrl+Alt+Suppr` ouvre l'écran de sécurité : verrouiller, changer d'utilisateur, Gestionnaire des tâches, annuler et alimentation. |
 | Bureau | Framebuffer composé, fond Bloom, vraies icônes Windows, barre des tâches, zone de notification, fenêtres arrondies, ombres et panneaux translucides. Les thèmes clair et sombre persistent après redémarrage. |
@@ -172,7 +180,7 @@ des maquettes. Les comptes locaux affichés sont `user`, `bob` et `visiteur`.
 | Gestionnaire des tâches | Onglets pour les processus (Processus), les courbes processeur/mémoire (Performances) et les entrées de démarrage (Démarrage). |
 | Explorateur | Naviguer, créer un dossier avec un dialogue de nom, copier, couper, coller, renommer, supprimer, ouvrir des fichiers, copie récursive des dossiers, glisser-déposer vers un dossier ou la Corbeille, recherche de fichiers, propriétés de dossier (Général, Détails, Sécurité), associations de fichiers et « Ouvrir avec », modes de l'Explorateur, menu contextuel et barre d'adresse modifiable de style Windows. |
 | Corbeille | Vraie corbeille avec restauration des éléments sélectionnés ou de tous les éléments et vidage avec compteur. |
-| Paramètres | Fond d'écran, couleur d'accentuation et animations, thème clair/sombre, page Réseau avec DNS manuel et test de connexion, page Comptes avec formulaire d'ajout, page Applications avec la liste des programmes installés, page Son avec volume et muet, heure et langue, À propos. |
+| Paramètres | Fond d'écran, couleur d'accentuation et animations, thème clair/sombre, page Réseau avec DNS manuel et test de connexion, page Comptes avec formulaire d'ajout, page Applications avec la liste des programmes installés, page Son avec volume et muet, heure et langue, page Mise à jour (vérification en ligne, téléchargement du paquet, vérification SHA-256, installation au redémarrage), À propos affichant la version d'exécution. |
 | Panneaux | Réglages rapides, centre de notifications, calendrier et menu d'alimentation. |
 | Fichiers | Archive de démarrage en lecture seule et espace inscriptible en RAM. Les fichiers sont partagés entre les processus. |
 | Processus | Vrais processus en ring 3, `spawn`, `wait`, `kill`, ordonnancement et récupération des codes de sortie. |
@@ -262,10 +270,15 @@ cd windclone
 make -j"$(nproc)"
 ```
 
-Le résultat est `windclone.iso`. Pour la 0.1.430, il fait **29 057 024 octets**
-(environ 27,7 Mio) : une image hybride qui démarre depuis un CD ou une clé USB
-sur les machines BIOS et UEFI et qui contient aussi la charge de l'installeur
-(`boot/install.img`).
+Le résultat est `windclone-<version>.iso` (pour la 0.1.446 :
+`windclone-0.1.446.iso`, environ 29 Mio), avec `windclone.iso` conservé comme
+lien symbolique pour les scripts. C'est une image hybride qui démarre depuis un
+CD ou une clé USB sur les machines BIOS et UEFI et qui contient la charge de
+l'installeur (`boot/install.img`), l'entrée de menu `Installer WindClone` et
+l'entrée mode sans échec. Le contenu, les labels et les vérifications sont
+documentés dans [docs/ISO.md](docs/ISO.md) ; `build/iso-manifest.txt` liste
+chaque fichier avec son SHA-256, et `make verify-iso` vérifie le nom de l'ISO,
+le menu et qu'elle démarre toujours dans QEMU (BIOS et UEFI).
 
 ### Lancer dans QEMU
 
@@ -311,9 +324,11 @@ sudo dd if=windclone.iso of=/dev/sdX bs=4M status=progress oflag=sync
 - Double-cliquez sur un dossier ou un fichier dans l'Explorateur pour l'ouvrir.
   Cliquez avec le bouton droit sur le bureau ou un fichier pour le menu
   contextuel.
-- Double-cliquez sur « Installer WindClone » pour installer le système sur un
-  disque. L'installeur demande confirmation et prévient que le disque cible sera
-  effacé.
+- Double-cliquez sur « Installer WindClone » (ou choisissez `Installer
+  WindClone` dans le menu de démarrage) pour installer le système sur un
+  disque. L'assistant enchaîne langue, clavier, disque, partition, compte, mot
+  de passe facultatif et résumé, puis écrit le disque avec une barre de
+  progression et redémarre ; le disque cible est effacé.
 - À l'écran de connexion, choisissez un compte, sélectionnez AZERTY ou QWERTY
   d'un clic ou avec Tab, et tapez le mot de passe facultatif. `Win+L` verrouille
   à nouveau la session. `Ctrl+Alt+Suppr` ouvre l'écran de sécurité.
