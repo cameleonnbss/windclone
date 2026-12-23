@@ -560,6 +560,10 @@ void gfx_text(int x, int y, const char *s, uint32_t rgb, int scale)
 {
     if (scale < 1)
         scale = 1;
+    if (fb == NULL || s == NULL)
+        return;
+    uint32_t *base = tgt != NULL ? tgt : (uint32_t *)fb;
+    int st = tgt != NULL ? tgt_stride : (int)stride_px;
 
     int cx = x;
     for (; *s != '\0'; ) {
@@ -567,9 +571,25 @@ void gfx_text(int x, int y, const char *s, uint32_t rgb, int scale)
         s = decode_utf8(s, &cp);
         const uint8_t *rows = glyph_for(cp);
         for (int row = 0; row < 7; row++) {
+            uint8_t bits = rows[row];
+            if (bits == 0)
+                continue;
+            int by = y + row * scale;
+            int py0 = by < cl_y0 ? cl_y0 : by;
+            int py1 = by + scale > cl_y1 ? cl_y1 : by + scale;
+            if (py1 <= py0)
+                continue;
             for (int col = 0; col < 5; col++) {
-                if (rows[row] & (0x10 >> col))
-                    gfx_fill(cx + col * scale, y + row * scale, scale, scale, rgb);
+                if (!(bits & (0x10 >> col)))
+                    continue;
+                int bx = cx + col * scale;
+                int px0 = bx < cl_x0 ? cl_x0 : bx;
+                int px1 = bx + scale > cl_x1 ? cl_x1 : bx + scale;
+                for (int py = py0; py < py1; py++) {
+                    uint32_t *d = base + (uint32_t)py * (uint32_t)st;
+                    for (int px = px0; px < px1; px++)
+                        d[px] = rgb;
+                }
             }
         }
         cx += 6 * scale;                 /* 5 columns + 1 of spacing */
@@ -603,6 +623,10 @@ int gfx_text_width(const char *s, int scale)
  * pixel. A caption is not where a font should be resampled. */
 void gfx_text8(int x, int y, const char *s, uint32_t rgb)
 {
+    if (fb == NULL || s == NULL)
+        return;
+    uint32_t *base = tgt != NULL ? tgt : (uint32_t *)fb;
+    int st = tgt != NULL ? tgt_stride : (int)stride_px;
     int cx = x;
     for (; *s != '\0'; ) {
         char cp;
@@ -610,9 +634,17 @@ void gfx_text8(int x, int y, const char *s, uint32_t rgb)
         const uint8_t *rows = wc_font8[(unsigned char)cp];
         for (int row = 0; row < 8; row++) {
             uint8_t bits = rows[row];
-            for (int col = 0; col < 8; col++)
-                if (bits & (1u << col))
-                    gfx_fill(cx + col, y + row, 1, 1, rgb);
+            if (bits == 0)
+                continue;
+            int py = y + row;
+            if (py < cl_y0 || py >= cl_y1)
+                continue;
+            uint32_t *d = base + (uint32_t)py * (uint32_t)st;
+            int px0 = cx < cl_x0 ? cl_x0 : cx;
+            int px1 = cx + 8 > cl_x1 ? cl_x1 : cx + 8;
+            for (int px = px0; px < px1; px++)
+                if (bits & (1u << (px - cx)))
+                    d[px] = rgb;
         }
         cx += 8;
     }
@@ -690,6 +722,13 @@ static const struct ui_glyph *glyph_in(const struct ui_glyph *tab, int n, uint16
 static void text_atlas(int x, int y, const char *s, uint32_t rgb,
                        const struct ui_glyph *tab, int count, const uint8_t *bits0)
 {
+    if (fb == NULL || s == NULL)
+        return;
+    uint32_t *base = tgt != NULL ? tgt : (uint32_t *)fb;
+    int st = tgt != NULL ? tgt_stride : (int)stride_px;
+    int fr = (int)((rgb >> 16) & 0xFF);
+    int fg = (int)((rgb >> 8) & 0xFF);
+    int fb2 = (int)(rgb & 0xFF);
     int cx = x;
     for (; *s != '\0'; ) {
         char cp;
@@ -699,11 +738,35 @@ static void text_atlas(int x, int y, const char *s, uint32_t rgb,
             cx += 4;
             continue;
         }
-        for (int row = 0; row < gl->h; row++) {
-            const uint8_t *bits = bits0 + gl->off + row * gl->w;
-            for (int col = 0; col < gl->w; col++)
-                gfx_blend_pixel(cx + gl->ox + col, y + gl->oy + row,
-                                rgb, bits[col]);
+        int gx = cx + gl->ox;
+        int gy = y + gl->oy;
+        int px0 = gx < cl_x0 ? cl_x0 : gx;
+        int px1 = gx + gl->w > cl_x1 ? cl_x1 : gx + gl->w;
+        if (px1 > px0) {
+            for (int row = 0; row < gl->h; row++) {
+                int py = gy + row;
+                if (py < cl_y0 || py >= cl_y1)
+                    continue;
+                const uint8_t *bits = bits0 + gl->off + row * gl->w;
+                uint32_t *d = base + (uint32_t)py * (uint32_t)st;
+                for (int px = px0; px < px1; px++) {
+                    int a = bits[px - gx];
+                    if (a <= 0)
+                        continue;
+                    if (a >= 255) {
+                        d[px] = rgb;
+                        continue;
+                    }
+                    uint32_t bg = d[px];
+                    int br = (int)((bg >> 16) & 0xFF);
+                    int bgc = (int)((bg >> 8) & 0xFF);
+                    int bb = (int)(bg & 0xFF);
+                    int r = br + (fr - br) * a / 255;
+                    int g = bgc + (fg - bgc) * a / 255;
+                    int b = bb + (fb2 - bb) * a / 255;
+                    d[px] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                }
+            }
         }
         cx += gl->adv;
     }
@@ -1082,11 +1145,23 @@ uint64_t gfx_flip_rect(int x, int y, int w, int h)
         return 0;
 
     if (bb != NULL) {
+        int n = x1 - x0;
         for (int row = y0; row < y1; row++) {
-            volatile uint32_t *d = fb + (uint32_t)row * stride_px;
-            uint32_t *s = bb + (uint32_t)row * stride_px;
-            for (int col = x0; col < x1; col++)
-                d[col] = s[col];
+            volatile uint32_t *d = fb + (uint32_t)row * stride_px + x0;
+            const uint32_t *s = bb + (uint32_t)row * stride_px + x0;
+            int i = 0;
+            /* The framebuffer is device memory: one 64-bit store is two
+             * pixels in one trip. Align the destination first, then pair. */
+            if (((uintptr_t)d & 7) != 0 && n > 0) {
+                d[0] = s[0];
+                i = 1;
+            }
+            for (; i + 1 < n; i += 2) {
+                uint64_t v = ((uint64_t)s[i + 1] << 32) | (uint64_t)s[i];
+                *(volatile uint64_t *)(d + i) = v;
+            }
+            if (i < n)
+                d[i] = s[i];
         }
     }
     return (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
