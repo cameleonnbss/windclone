@@ -33,18 +33,18 @@
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
  * desktop's private header to draw a list. */
-#define C_INK_CHROME    (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A))
-#define C_MUTED_CHROME  (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C))
-#define C_BORDER_CHROME (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0))
-#define C_WHITE_CHROME  (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF))
+#define C_INK_CHROME    (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
+#define C_MUTED_CHROME  (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
+#define C_BORDER_CHROME (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0)))
+#define C_WHITE_CHROME  (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 #define C_BLACK_CHROME  gfx_rgb(0x00, 0x00, 0x00)
-#define C_ACCENT_CHROME gfx_rgb(0x00, 0x78, 0xD4)
-#define C_SIDE_CHROME   (desktop_theme() ? gfx_rgb(0x25, 0x25, 0x25) : gfx_rgb(0xF7, 0xF7, 0xF7))
-#define C_HOVER_CHROME  (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xED, 0xED, 0xED))
-#define C_ACTIVE_CHROME (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xE8, 0xF1, 0xFB))
-#define C_SEL_CHROME    (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xCC, 0xE4, 0xF7))
-#define C_PANEL_CHROME  (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xEB, 0xEB, 0xEB))
-#define C_BTN_CHROME    (desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xFB, 0xFB, 0xFB))
+#define C_ACCENT_CHROME (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : gfx_rgb(0x00, 0x78, 0xD4))
+#define C_SIDE_CHROME   (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x25, 0x25, 0x25) : gfx_rgb(0xF7, 0xF7, 0xF7)))
+#define C_HOVER_CHROME  (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xED, 0xED, 0xED)))
+#define C_ACTIVE_CHROME (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xE8, 0xF1, 0xFB)))
+#define C_SEL_CHROME    (gfx_contrast_on() ? gfx_rgb(0x00, 0x50, 0x50) : (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xCC, 0xE4, 0xF7)))
+#define C_PANEL_CHROME  (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xEB, 0xEB, 0xEB)))
+#define C_BTN_CHROME    (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xFB, 0xFB, 0xFB)))
 #define C_CARD_CHROME   (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFA, 0xFB, 0xFD))
 
 #define EX_ROW_H   26
@@ -97,6 +97,14 @@ static int  ex_ctx;
 static int  ex_ctx_x, ex_ctx_y;
 static int  ex_ctx_idx = -1;
 static int  ex_ctx_view;     /* Affichage submenu is open */
+static int  ex_ctx_new;      /* Nouveau submenu is open */
+static int  ex_inline;       /* new item name is edited in place */
+static int  ex_inline_fresh;
+static char ex_inline_buf[52];
+static int  ex_inline_len;
+static char ex_inline_orig[52];
+static char ex_inline_full[128];
+static int  ex_inline_is_dir;
 
 /* Address bar: editable, with Windows-style paths (C:\...). */
 static int  ex_addr_edit;
@@ -1561,6 +1569,101 @@ static void ex_new_folder(void)
 static void ex_new_text_file(void)
 {
     ex_dlg_open(3);
+}
+
+/* Empty-area context menu: create the item immediately with a unique default
+ * name, then edit that name in its own list row (Windows' inline rename). */
+static void ex_inline_commit(void)
+{
+    if (!ex_inline) return;
+    char full[128], target[128];
+    ex_copy(full, (int)sizeof full, ex_inline_full);
+    ex_inline_buf[ex_inline_len] = '\0';
+    int changed = ex_inline_len > 0 && strcmp(ex_inline_buf, ex_inline_orig) != 0;
+    if (changed) {
+        ex_join(target, (int)sizeof target, ex_path, ex_inline_buf);
+        int64_t r = vfs_rename(full, target);
+        if (r == 0) {
+            klog("wm: explorer rename %s -> %s", full, target);
+            ex_undo_type = 1;
+            ex_copy(ex_undo_a, (int)sizeof ex_undo_a, full);
+            ex_copy(ex_undo_b, (int)sizeof ex_undo_b, target);
+            ex_status_set(tr("renomme"));
+            disk_save();
+        } else {
+            klog("wm: explorer inline rename refused %d", (int)r);
+        }
+    }
+    ex_inline = 0;
+    ex_scan();
+    char want[128];
+    ex_join(want, (int)sizeof want, ex_path,
+            changed ? ex_inline_buf : ex_inline_orig);
+    for (int i = 0; i < ex_count; i++) {
+        if (strcmp(ex_rows[i].full, want) == 0) {
+            ex_sel = i;
+            ex_selected[i] = 1;
+            break;
+        }
+    }
+    klog("wm: explorer inline commit %s", ex_inline_buf);
+}
+
+static void ex_inline_create(int is_dir)
+{
+    const char *base = is_dir ? "Nouveau dossier" : "Nouveau document texte";
+    const char *ext = is_dir ? "" : ".txt";
+    char name[52], full[128];
+    int made = 0;
+    for (int n = 1; n < 100 && !made; n++) {
+        int p = 0;
+        for (const char *q = base; *q && p < 38; q++) name[p++] = *q;
+        if (n > 1) {
+            name[p++] = ' ';
+            name[p++] = '(';
+            if (n >= 10) name[p++] = (char)('0' + (n / 10) % 10);
+            name[p++] = (char)('0' + n % 10);
+            name[p++] = ')';
+        }
+        for (const char *q = ext; *q && p < 50; q++) name[p++] = *q;
+        name[p] = '\0';
+        ex_join(full, (int)sizeof full, ex_path, name);
+        if (vfs_exists(full)) continue;
+        if (is_dir) {
+            if (vfs_mkdir(full) == 0) made = 1;
+        } else {
+            int64_t fd = vfs_open_flags(full, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (fd >= 0) { vfs_close(fd); made = 1; }
+        }
+    }
+    if (!made) {
+        ex_status_set(tr("creation_impossible"));
+        klog("wm: explorer new item refused");
+        return;
+    }
+    ex_inline_is_dir = is_dir;
+    ex_copy(ex_inline_orig, (int)sizeof ex_inline_orig, name);
+    ex_copy(ex_inline_full, (int)sizeof ex_inline_full, full);
+    ex_copy(ex_inline_buf, (int)sizeof ex_inline_buf, name);
+    ex_inline_len = ex_len(name);
+    ex_inline_fresh = 1;
+    ex_inline = 1;
+    ex_sel = -1;
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+    ex_scan();
+    for (int i = 0; i < ex_count; i++) {
+        if (strcmp(ex_rows[i].full, full) == 0) {
+            ex_sel = i;
+            ex_sel_anchor = i;
+            ex_selected[i] = 1;
+            break;
+        }
+    }
+    ex_status_set(is_dir ? tr("dossier_cree") : "Fichier cree");
+    if (is_dir) klog("wm: explorer mkdir %s", full);
+    else klog("wm: explorer new text file %s", full);
+    disk_save();
+    klog("wm: explorer inline edit %s", name);
 }
 
 static void ex_open_with(int idx)
@@ -3136,7 +3239,7 @@ static void ex_view_menu_rect(int x, int y, int w, int h, int *vx, int *vy)
     int item_h = 22;
     int rx = x + ex_ctx_x + menu_w - 4;
     if (rx + 140 > x + w) rx = x + ex_ctx_x - 136;
-    int ry = y + ex_ctx_y + 4 + 12 * item_h;
+    int ry = y + ex_ctx_y + 4 + (ex_ctx_idx < 0 ? 3 : 12) * item_h;
     if (ry + 74 > y + h) ry = y + h - 78;
     if (rx < x) rx = x;
     if (ry < y) ry = y;
@@ -3460,8 +3563,17 @@ void explorer_draw(int x, int y, int w, int h)
                               ex_ends_with(ex_rows[i].full, ".bat") ? WC_ICON_FILE_TEXT : WC_ICON_FILE_DOC;
             gfx_blit_argb(wc_icon_pixels(ic, 48), 48,
                           rx + (cell_w - 48) / 2, ry + 6);
-            gfx_text_ui_ellipsis(rx + 4, ry + 60, ex_rows[i].name, cell_w - 8,
-                                 C_INK_CHROME);
+            if (ex_inline && i == ex_sel) {
+                gfx_fill(rx + 3, ry + 56, cell_w - 6, 20, C_WHITE_CHROME);
+                gfx_frame(rx + 3, ry + 56, cell_w - 6, 20, C_ACCENT_CHROME);
+                gfx_text_ui_ellipsis(rx + 6, ry + 60, ex_inline_buf, cell_w - 12,
+                                     C_INK_CHROME);
+                gfx_fill(rx + 6 + gfx_text_ui_width(ex_inline_buf), ry + 60, 1, 14,
+                         C_INK_CHROME);
+            } else {
+                gfx_text_ui_ellipsis(rx + 4, ry + 60, ex_rows[i].name, cell_w - 8,
+                                     C_INK_CHROME);
+            }
         }
     } else {
         int start_i = ex_page;
@@ -3511,8 +3623,17 @@ void explorer_draw(int x, int y, int w, int h)
             }
 
             if (ex_view == 0) {
-                gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name, 130,
-                                     C_INK_CHROME);
+                if (ex_inline && i == ex_sel) {
+                    gfx_fill(cx0 + 42, ry + 3, 130, 20, C_WHITE_CHROME);
+                    gfx_frame(cx0 + 42, ry + 3, 130, 20, C_ACCENT_CHROME);
+                    gfx_text_ui_ellipsis(cx0 + 46, ry + 6, ex_inline_buf, 122,
+                                         C_INK_CHROME);
+                    gfx_fill(cx0 + 46 + gfx_text_ui_width(ex_inline_buf), ry + 6, 1, 14,
+                             C_INK_CHROME);
+                } else {
+                    gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name, 130,
+                                         C_INK_CHROME);
+                }
                 if (!ex_rows[i].dir) {
                     char sz[20];
                     ex_fmt_size(ex_rows[i].size, sz);
@@ -3525,8 +3646,17 @@ void explorer_draw(int x, int y, int w, int h)
                 gfx_text_ui_ellipsis(cx0 + 360, ry + 6, date, 145, C_MUTED_CHROME);
             } else {
                 /* List view: small icon and name only. */
-                gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name,
-                                     list_cw - 70, C_INK_CHROME);
+                if (ex_inline && i == ex_sel) {
+                    gfx_fill(cx0 + 42, ry + 3, list_cw - 90, 20, C_WHITE_CHROME);
+                    gfx_frame(cx0 + 42, ry + 3, list_cw - 90, 20, C_ACCENT_CHROME);
+                    gfx_text_ui_ellipsis(cx0 + 46, ry + 6, ex_inline_buf,
+                                         list_cw - 98, C_INK_CHROME);
+                    gfx_fill(cx0 + 46 + gfx_text_ui_width(ex_inline_buf), ry + 6, 1, 14,
+                             C_INK_CHROME);
+                } else {
+                    gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name,
+                                         list_cw - 70, C_INK_CHROME);
+                }
             }
         }
     }
@@ -3736,18 +3866,48 @@ void explorer_draw(int x, int y, int w, int h)
         int myr = ex_ctx_y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 13 + 8;
-        gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
-        gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
-        gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-        const char *items[13] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser", "Affichage" };
-        for (int i = 0; i < 13; i++) {
-            int iy = y + myr + 4 + i * item_h;
-            if (i == 12 && ex_ctx_view)
-                gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
-            gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_INK_CHROME);
-            if (i == 12)
-                gfx_text_ui(x + mxr + menu_w - 16, iy + 5, ">", C_MUTED_CHROME);
+        if (ex_ctx_idx < 0) {
+            int menu_h = item_h * 4 + 8;
+            gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
+            gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
+            gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
+            const char *items[4] = { tr("paste"), "Nouveau", "Actualiser", "Affichage" };
+            for (int i = 0; i < 4; i++) {
+                int iy = y + myr + 4 + i * item_h;
+                if ((i == 1 && ex_ctx_new) || (i == 3 && ex_ctx_view))
+                    gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
+                gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_INK_CHROME);
+                if (i == 1 || i == 3)
+                    gfx_text_ui(x + mxr + menu_w - 16, iy + 5, ">", C_MUTED_CHROME);
+            }
+            if (ex_ctx_new) {
+                int nx = x + mxr + menu_w - 4;
+                if (nx + 140 > x + w) nx = x + mxr - 136;
+                int ny = y + myr + 4 + 1 * item_h;
+                if (ny + 48 > y + h) ny = y + h - 52;
+                gfx_blend_rect(nx + 4, ny + 4, 140, 48, C_BLACK_CHROME, 80);
+                gfx_round_rect(nx, ny, 140, 48, 6, C_BORDER_CHROME);
+                gfx_round_rect(nx + 1, ny + 1, 138, 46, 5, C_WHITE_CHROME);
+                const char *nlabels[2] = { "Document texte", "Dossier" };
+                for (int i = 0; i < 2; i++) {
+                    int iy = ny + 2 + i * 22;
+                    gfx_text_ui(nx + 12, iy + 5, nlabels[i], C_INK_CHROME);
+                }
+            }
+        } else {
+            int menu_h = item_h * 13 + 8;
+            gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
+            gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
+            gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
+            const char *items[13] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser", "Affichage" };
+            for (int i = 0; i < 13; i++) {
+                int iy = y + myr + 4 + i * item_h;
+                if (i == 12 && ex_ctx_view)
+                    gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
+                gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_INK_CHROME);
+                if (i == 12)
+                    gfx_text_ui(x + mxr + menu_w - 16, iy + 5, ">", C_MUTED_CHROME);
+            }
         }
         if (ex_ctx_view) {
             int vx, vy;
@@ -3916,7 +4076,6 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         int myr = my - y;
         int menu_w = 160;
         int item_h = 22;
-        int menu_h = item_h * 13 + 8;
         if (ex_ctx_view) {
             int vx, vy;
             ex_view_menu_rect(x, y, w, h, &vx, &vy);
@@ -3931,6 +4090,54 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 }
             }
         }
+        if (ex_ctx_idx < 0) {
+            int nx = x + ex_ctx_x + menu_w - 4;
+            if (nx + 140 > x + w) nx = x + ex_ctx_x - 136;
+            int ny = y + ex_ctx_y + 4 + item_h;
+            if (ny + 48 > y + h) ny = y + h - 52;
+            if (ex_ctx_new && mx >= nx && mx < nx + 140 &&
+                my >= ny + 2 && my < ny + 46) {
+                int ni = (my - ny - 2) / 22;
+                ex_ctx = 0;
+                ex_ctx_new = 0;
+                ex_ctx_view = 0;
+                ex_inline_create(ni == 1);
+                klog(ni == 1 ? "wm: explorer context new folder inline"
+                             : "wm: explorer context new text file inline");
+                return 1;
+            }
+            int menu_h = item_h * 4 + 8;
+            if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
+                myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
+                ex_ctx = 0;
+                ex_ctx_new = 0;
+                ex_ctx_view = 0;
+                return 1;
+            }
+            int item = (myr - ex_ctx_y - 4) / item_h;
+            if (item < 0) item = 0;
+            if (item > 3) item = 3;
+            if (item == 0) {
+                ex_ctx = 0; ex_ctx_new = 0; ex_ctx_view = 0;
+                ex_paste();
+                klog("wm: explorer context paste");
+            } else if (item == 1) {
+                ex_ctx_new = 1;
+                ex_ctx_view = 0;
+                klog("wm: explorer context new menu");
+            } else if (item == 2) {
+                ex_ctx = 0; ex_ctx_new = 0; ex_ctx_view = 0;
+                ex_scan();
+                ex_status_set(tr("actualise"));
+                klog("wm: explorer context refresh");
+            } else {
+                ex_ctx_view = 1;
+                ex_ctx_new = 0;
+                klog("wm: explorer context view menu");
+            }
+            return 1;
+        }
+        int menu_h = item_h * 13 + 8;
         if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
             myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
             ex_ctx = 0;
@@ -4444,7 +4651,8 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
 
 int explorer_typing(void)
 {
-    return ex_dlg != 0 || ex_addr_edit || ex_search_edit || ex_confirming || ex_props;
+    return ex_dlg != 0 || ex_addr_edit || ex_search_edit || ex_confirming ||
+           ex_props || ex_inline;
 }
 
 static void ex_empty_prompt(void)
@@ -4530,6 +4738,39 @@ int explorer_key(int ch)
         if (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r') {
             ex_props = 0;
             serial_write("wm: explorer properties closed\n");
+        }
+        return 1;
+    }
+    if (ex_inline) {
+        if (ch == 27) {
+            ex_inline = 0;
+            ex_status_set(tr("annule"));
+            klog("wm: explorer inline cancelled");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            ex_inline_commit();
+            return 1;
+        }
+        if (ch == '\b') {
+            if (ex_inline_fresh) {
+                ex_inline_len = 0;
+                ex_inline_buf[0] = '\0';
+                ex_inline_fresh = 0;
+            } else if (ex_inline_len > 0) {
+                ex_inline_len--;
+                ex_inline_buf[ex_inline_len] = '\0';
+            }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && ex_inline_len < (int)sizeof ex_inline_buf - 1) {
+            if (ex_inline_fresh) {
+                ex_inline_len = 0;
+                ex_inline_buf[0] = '\0';
+                ex_inline_fresh = 0;
+            }
+            ex_inline_buf[ex_inline_len++] = (char)ch;
+            ex_inline_buf[ex_inline_len] = '\0';
         }
         return 1;
     }
@@ -4691,6 +4932,7 @@ void explorer_open_at(const char *path)
     ex_sel = -1;
     ex_page = 0;
     ex_dlg = 0;
+    ex_inline = 0;
     ex_status_set(tr("ready"));
     klog("wm: explorer tab %s", ex_tab_name());
 }
@@ -4756,12 +4998,14 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     ex_ctx_idx = idx;
     ex_ctx_x = mx - x;
     ex_ctx_y = my - y;
+    int ctx_h = idx < 0 ? (22 * 4 + 8) : (22 * 13 + 8);
     if (ex_ctx_x + 160 > w) ex_ctx_x = w - 164;
-    if (ex_ctx_y + (22 * 13 + 8) > h) ex_ctx_y = h - (22 * 13 + 12);
+    if (ex_ctx_y + ctx_h > h) ex_ctx_y = h - ctx_h - 4;
     if (ex_ctx_x < 0) ex_ctx_x = 0;
     if (ex_ctx_y < 0) ex_ctx_y = 0;
     ex_ctx = 1;
     ex_ctx_view = 0;
+    ex_ctx_new = 0;
     serial_write("wm: explorer context menu");
     if (idx >= 0) {
         serial_write(" ");

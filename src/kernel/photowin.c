@@ -15,6 +15,7 @@
 #include "string.h"
 #include "vfs.h"
 #include "timer.h"
+#include "disk.h"
 
 #include "../user/inflate.h"
 #include "../user/jpeg.h"
@@ -24,7 +25,7 @@
 #define P_PATH     96
 #define P_MAXW     640
 #define P_MAXH     480
-#define P_FILE_MAX 160000
+#define P_FILE_MAX 1000000
 #define P_RAW_MAX  (P_MAXH * (1 + P_MAXW * 4) + 4096)
 
 struct p_item {
@@ -43,6 +44,7 @@ static char dir[P_PATH];
 static char info_path[P_PATH];
 
 static uint8_t filedata[P_FILE_MAX];
+static uint8_t savebuf[54 + ((P_MAXW * 3 + 3) & ~3) * P_MAXH];
 static uint8_t rgb[P_MAXW * P_MAXH * 3];
 static uint32_t view[P_MAXW * P_MAXH];
 static uint8_t idat[P_FILE_MAX];
@@ -510,6 +512,12 @@ static int load_current(void)
         return 0;
     }
     int dims = 0;
+    /* Detect the real container from its signature: a rotated PNG/JPEG saved
+     * back as BMP must reopen correctly even when the name keeps its suffix. */
+    if (len >= 2 && filedata[0] == 'B' && filedata[1] == 'M') it->fmt = 0;
+    else if (len >= 8 && filedata[0] == 0x89 && filedata[1] == 'P' &&
+             filedata[2] == 'N' && filedata[3] == 'G') it->fmt = 1;
+    else if (len >= 2 && filedata[0] == 0xFF && filedata[1] == 0xD8) it->fmt = 2;
     if (it->fmt == 0) dims = decode_bmp(filedata, len);
     else if (it->fmt == 1) dims = decode_png(filedata, len);
     else { jpeg_meta_parse(filedata, len); dims = decode_jpg(filedata, len); }
@@ -612,8 +620,9 @@ static void rebuild_view(void)
 {
     view_dirty = 0;
     if (!have_image) { view_w = view_h = 0; return; }
-    int bw = (rot & 1) ? img_h : img_w;
-    int bh = (rot & 1) ? img_w : img_h;
+    int quarter = (rot == 90 || rot == 270);
+    int bw = quarter ? img_h : img_w;
+    int bh = quarter ? img_w : img_h;
     int sw = bw * zooms[zoom_idx] / 100;
     int sh = bh * zooms[zoom_idx] / 100;
     if (sw < 1) sw = 1;
@@ -650,6 +659,77 @@ static void show_index(int i, const char *why)
     serial_write("\n");
     load_current();
     if (slideshow) slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
+}
+
+static int savebuf_put32(int o, uint32_t v)
+{
+    savebuf[o] = (uint8_t)(v & 0xFF);
+    savebuf[o + 1] = (uint8_t)((v >> 8) & 0xFF);
+    savebuf[o + 2] = (uint8_t)((v >> 16) & 0xFF);
+    savebuf[o + 3] = (uint8_t)((v >> 24) & 0xFF);
+    return o + 4;
+}
+
+/* Write the currently rotated picture back to its own file as a 24-bit BMP.
+ * The rotation angle is baked into the pixels, then the file is reloaded with
+ * rot = 0: closing and reopening (or rebooting) therefore keeps the turn. */
+static int save_current(void)
+{
+    if (!active || !have_image || sel < 0 || sel >= count) return 0;
+    int quarter = (rot == 90 || rot == 270);
+    int ow = quarter ? img_h : img_w;
+    int oh = quarter ? img_w : img_h;
+    int row_bytes = ((ow * 3 + 3) / 4) * 4;
+    int img_size = row_bytes * oh;
+    int total = 54 + img_size;
+    if (ow < 1 || oh < 1 || total > (int)sizeof savebuf) {
+        serial_write("photo: save failed size\n");
+        return 0;
+    }
+    memset(savebuf, 0, 54);
+    savebuf[0] = 'B'; savebuf[1] = 'M';
+    savebuf_put32(2, (uint32_t)total);
+    savebuf_put32(10, 54);
+    savebuf_put32(14, 40);
+    savebuf_put32(18, (uint32_t)ow);
+    savebuf_put32(22, (uint32_t)oh);
+    savebuf[26] = 1;
+    savebuf[28] = 24;
+    savebuf_put32(34, (uint32_t)img_size);
+    int off = 54;
+    for (int y = oh - 1; y >= 0; y--) {
+        uint8_t *r = savebuf + off;
+        int bi = 0;
+        for (int x = 0; x < ow; x++) {
+            int ox, oy;
+            if (rot == 0) { ox = x; oy = y; }
+            else if (rot == 90) { ox = y; oy = img_h - 1 - x; }
+            else if (rot == 180) { ox = img_w - 1 - x; oy = img_h - 1 - y; }
+            else { ox = img_w - 1 - y; oy = x; }
+            const uint8_t *p = &rgb[((size_t)oy * img_w + ox) * 3];
+            r[bi++] = p[2]; r[bi++] = p[1]; r[bi++] = p[0];
+        }
+        while (bi < row_bytes) r[bi++] = 0;
+        off += row_bytes;
+    }
+    struct p_item *it = &items[sel];
+    int64_t fd = vfs_open_flags(it->path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) { serial_write("photo: save failed open\n"); return 0; }
+    int64_t w = vfs_write((int)fd, savebuf, (uint64_t)total);
+    vfs_close((int)fd);
+    if (w != total) { serial_write("photo: save failed write\n"); return 0; }
+    int oldrot = rot;
+    it->size = (uint32_t)total;
+    it->fmt = 0;
+    rot = 0;
+    disk_save();
+    load_current();
+    serial_write("photo: saved ");
+    serial_write(it->path);
+    serial_write(" rot ");
+    serial_write_dec((uint64_t)oldrot);
+    serial_write("\n");
+    return 1;
 }
 
 void photowin_open(const char *path)
@@ -750,6 +830,7 @@ void photowin_key(int ch)
         serial_write("photo: rotate "); serial_write_dec((uint64_t)rot); serial_write("\n");
         return;
     }
+    if (ch == 19) { save_current(); return; }
     if (ch == ' ' || ch == 'd' || ch == 'D') { toggle_slideshow(); return; }
     if (ch == 'i' || ch == 'I') {
         info_open = !info_open;
@@ -765,48 +846,49 @@ void photowin_key(int ch)
 void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
 {
     (void)wh;
+    (void)ww;
     if (!active) return;
     if (my >= wy + 8 && my < wy + 34) {
-        int bx = wx + 12;
-        if (mx >= bx && mx < bx + 92) { if (count) show_index(sel - 1, "prev"); return; }
-        bx += 98;
-        if (mx >= bx && mx < bx + 92) { if (count) show_index(sel + 1, "next"); return; }
-        bx += 98;
-        if (mx >= bx && mx < bx + 44) {
+        if (mx >= wx + 12 && mx < wx + 104) { if (count) show_index(sel - 1, "prev"); return; }
+        if (mx >= wx + 110 && mx < wx + 202) { if (count) show_index(sel + 1, "next"); return; }
+        if (mx >= wx + 208 && mx < wx + 300) {
+            rot = (rot + 270) % 360;
+            view_dirty = 1; build_status();
+            serial_write("photo: rotate left "); serial_write_dec((uint64_t)rot); serial_write("\n");
+            return;
+        }
+        if (mx >= wx + 306 && mx < wx + 398) {
+            rot = (rot + 90) % 360;
+            view_dirty = 1; build_status();
+            serial_write("photo: rotate right "); serial_write_dec((uint64_t)rot); serial_write("\n");
+            return;
+        }
+        if (mx >= wx + 404 && mx < wx + 506) { save_current(); return; }
+    }
+    if (my >= wy + 42 && my < wy + 68) {
+        if (mx >= wx + 12 && mx < wx + 56) {
             if (zoom_idx > 0) zoom_idx--;
             view_dirty = 1; build_status();
             serial_write("photo: zoom "); serial_write_dec((uint64_t)zooms[zoom_idx]); serial_write("\n");
             return;
         }
-        bx += 50;
-        if (mx >= bx && mx < bx + 44) {
+        if (mx >= wx + 62 && mx < wx + 106) {
             if (zoom_idx < 4) zoom_idx++;
             view_dirty = 1; build_status();
             serial_write("photo: zoom "); serial_write_dec((uint64_t)zooms[zoom_idx]); serial_write("\n");
             return;
         }
-        bx += 50;
-        if (mx >= bx && mx < bx + 92) {
-            rot = (rot + 90) % 360;
-            view_dirty = 1; build_status();
-            serial_write("photo: rotate "); serial_write_dec((uint64_t)rot); serial_write("\n");
-            return;
-        }
-        bx += 98;
-        if (mx >= bx && mx < bx + 110) { toggle_slideshow(); return; }
-        bx += 116;
-        if (mx >= bx && mx < bx + 76) {
+        if (mx >= wx + 112 && mx < wx + 222) { toggle_slideshow(); return; }
+        if (mx >= wx + 228 && mx < wx + 304) {
             info_open = !info_open;
             serial_write("photo: info "); serial_write(info_path); serial_write("\n");
             return;
         }
-    }
-    if (my >= wy + 8 && my < wy + 34) {
-        if (mx >= wx + 604 && mx < wx + 682) { toggle_sort(); return; }
-        if (mx >= wx + 690 && mx < wx + 754) { interval_cycle(); return; }
+        if (mx >= wx + 310 && mx < wx + 386) { toggle_sort(); return; }
+        if (mx >= wx + 392 && mx < wx + 456) { interval_cycle(); return; }
     }
     /* Click the bottom image thumbnails? Click lower area scrolls to next. */
-    if (my >= wy + 52 && my < wy + 52 + 28 && mx >= wx + 12 && mx < wx + ww - 12) {
+    if (my >= wy + 82 && my < wy + 82 + 28 && mx >= wx + 12 && mx < wx + ww - 12) {
         scrolled = !scrolled;
     }
 }
@@ -815,35 +897,36 @@ void photowin_draw(int x, int y, int w, int h)
 {
     if (!active) return;
     gfx_fill(x, y, w, h, gfx_rgb(0x20, 0x24, 0x2A));
-    /* Toolbar */
-    gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
-    gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
-    struct { int bx, bw; const char *label; int primary; } btns[] = {
-        { 12, 92, tr("photos_prev"), 0 },
-        { 110, 92, tr("photos_next"), 0 },
-        { 208, 44, "-", 0 },
-        { 258, 44, "+", 0 },
-        { 308, 92, tr("photos_rotate"), 0 },
-        { 406, 110, tr("photos_slideshow"), 0 },
-        { 522, 76, tr("photos_info"), 0 },
+    /* Two-row toolbar: browse, rotate left/right and save first; zoom,
+     * slideshow, info, sort and interval second. */
+    gfx_fill(x, y, w, 76, gfx_rgb(0xE6, 0xE9, 0xEE));
+    gfx_fill(x, y + 75, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    struct { int bx, bw, row; const char *label; } btns[] = {
+        { 12, 92, 0, tr("photos_prev") },
+        { 110, 92, 0, tr("photos_next") },
+        { 208, 92, 0, tr("photos_rotate_left") },
+        { 306, 92, 0, tr("photos_rotate_right") },
+        { 404, 102, 0, tr("photos_save") },
+        { 12, 44, 1, "-" },
+        { 62, 44, 1, "+" },
+        { 112, 110, 1, tr("photos_slideshow") },
+        { 228, 76, 1, tr("photos_info") },
+        { 310, 76, 1, sort_mode ? "Tri: Date" : "Tri: Nom" },
     };
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 10; i++) {
         if (btns[i].bx >= w) break;
         int bw = btns[i].bw;
         if (btns[i].bx + bw > w - 10) bw = w - 10 - btns[i].bx;
         if (bw < 20) continue;
-        gfx_fill(x + btns[i].bx, y + 8, bw, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(x + btns[i].bx, y + 8, bw, 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + btns[i].bx + 8, y + 15, btns[i].label, gfx_rgb(0x1A, 0x1A, 0x1A));
+        int by = y + (btns[i].row ? 42 : 8);
+        gfx_fill(x + btns[i].bx, by, bw, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + btns[i].bx, by, bw, 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui_ellipsis(x + btns[i].bx + 8, by + 7, btns[i].label,
+                             bw - 14, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
     if (slideshow)
-        gfx_text_ui(x + w - 96, y + 15, tr("photos_on"), gfx_rgb(0x10, 0x7C, 0x10));
-    if (w >= 610) {
-        gfx_fill(x + 604, y + 8, 76, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(x + 604, y + 8, 76, 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + 610, y + 15, sort_mode ? "Tri: Date" : "Tri: Nom", gfx_rgb(0x1A, 0x1A, 0x1A));
-    }
-    if (w >= 756) {
+        gfx_text_ui(x + w - 96, y + 49, tr("photos_on"), gfx_rgb(0x10, 0x7C, 0x10));
+    if (w >= 470) {
         char ib[16]; int n = 0;
         const char *pre = "Int ";
         while (*pre) ib[n++] = *pre++;
@@ -852,13 +935,13 @@ void photowin_draw(int x, int y, int w, int h)
         t[tl++] = (char)('0' + v % 10);
         while (tl > 0) ib[n++] = t[--tl];
         ib[n++] = 's'; ib[n] = '\0';
-        gfx_fill(x + 690, y + 8, 64, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(x + 690, y + 8, 64, 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + 698, y + 15, ib, gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_fill(x + 392, y + 42, 64, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + 392, y + 42, 64, 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + 400, y + 49, ib, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
 
     /* Picture area */
-    int ax = x + 12, ay = y + 54, aw = w - 24, ah = h - 54 - 38;
+    int ax = x + 12, ay = y + 84, aw = w - 24, ah = h - 84 - 38;
     if (aw < 1) aw = 1;
     if (ah < 1) ah = 1;
     gfx_fill(ax, ay, aw, ah, gfx_rgb(0x14, 0x17, 0x1C));

@@ -78,6 +78,8 @@ void desktop_set_theme(int on);
 int  desktop_theme(void);
 void desktop_set_ui_scale(int v);
 int  desktop_ui_scale(void);
+int  desktop_switcher_active(void);
+void desktop_request_paint(void);
 int  desktop_wall_style(void);
 int  desktop_accent_index(void);
 int  desktop_volume(void);

@@ -96,6 +96,11 @@ int  gfx_text8_width(const char *s);
  * count. Licence and generation: tools/fonts/SELAWIK-LICENSE.txt, tools/mkfont.py. */
 void gfx_text_ui(int x, int y, const char *s, uint32_t rgb);
 int  gfx_text_ui_width(const char *s);
+/* Accessibility: menu caption text scale (100/125/150) and high contrast. */
+void gfx_set_text_scale(int pct);
+int  gfx_text_scale(void);
+void gfx_set_contrast(int on);
+int  gfx_contrast_on(void);
 
 /* Semibold, the way Windows 11 sets a heading and a selected navigation row:
  * the same 13 px atlas drawn twice, one pixel apart. One extra pass is cheaper

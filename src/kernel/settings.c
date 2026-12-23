@@ -35,17 +35,17 @@
 #include "photowin.h"
 #include "wallpaper_data.h"
 
-#define C_INK_S      (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A))
-#define C_MUTED_S    (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C))
-#define C_BORDER_S   (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0))
-#define C_WHITE_S    gfx_rgb(0xFF, 0xFF, 0xFF)
-#define C_ACCENT_S   gfx_rgb(0x00, 0x78, 0xD4)
-#define C_CARD_S     (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xFA, 0xFA, 0xFA))
-#define C_BG_S       (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF))
-#define C_SIDE_S     (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xF7, 0xF7, 0xF7))
-#define C_HOVER_S    (desktop_theme() ? gfx_rgb(0x33, 0x33, 0x33) : gfx_rgb(0xED, 0xED, 0xED))
-#define C_HOT_S      (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xF0, 0xF0, 0xF0))
-#define C_FIELD_S    (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF))
+#define C_INK_S      (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
+#define C_MUTED_S    (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
+#define C_BORDER_S   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0)))
+#define C_WHITE_S    (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : gfx_rgb(0xFF, 0xFF, 0xFF))
+#define C_ACCENT_S   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : gfx_rgb(0x00, 0x78, 0xD4))
+#define C_CARD_S     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xFA, 0xFA, 0xFA)))
+#define C_BG_S       (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF)))
+#define C_SIDE_S     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xF7, 0xF7, 0xF7)))
+#define C_HOVER_S    (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x33, 0x33, 0x33) : gfx_rgb(0xED, 0xED, 0xED)))
+#define C_HOT_S      (gfx_contrast_on() ? gfx_rgb(0x22, 0x22, 0x00) : (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xF0, 0xF0, 0xF0)))
+#define C_FIELD_S    (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 
 #define SIDE_W  228
 
@@ -82,6 +82,8 @@ static int setting_accent = 0;
 static int setting_anim = 1;
 static int setting_theme = 0;   /* 0 clair, 1 sombre */
 static int setting_size = 0;    /* 0 normal, 1 grand */
+static int setting_text_scale = 0; /* 0=100%, 1=125%, 2=150% */
+static int setting_contrast = 0;   /* high contrast mode */
 static int setting_volume = 54; /* 0..100 */
 static int setting_sound = 1; /* 1 enabled, 0 muted */
 static long setting_offset = 0;  /* RTC adjustment, seconds */
@@ -132,6 +134,7 @@ static const struct {
     { "time_language",    WC_ICON_CLOCK },
     { "sound",            WC_ICON_TRAY_VOLUME },
     { "applications_par_defaut", WC_ICON_STORE },
+    { "accessibilite",    WC_ICON_SETTINGS },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
@@ -1153,6 +1156,10 @@ static void settings_save(void)
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
     nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\ntextechelle=");
+    settings_append_int(buf, &p, setting_text_scale);
+    settings_append(buf, &p, "\ncontraste=");
+    settings_append_int(buf, &p, setting_contrast);
     settings_append(buf, &p, "\niconsize=");
     settings_append_int(buf, &p, desktop_icon_size);
     settings_append(buf, &p, "\nvolume=");
@@ -1223,6 +1230,8 @@ void settings_load(void)
     setting_anim = 1;
     setting_theme = 0;
     setting_size = 0;
+    setting_text_scale = 0;
+    setting_contrast = 0;
     setting_volume = 54;
     setting_sound = 1;
     setting_lang = 1;
@@ -1364,6 +1373,12 @@ void settings_load(void)
             } else if (strncmp(q, "taille=", 7) == 0) {
                 q += 7; setting_size = 0;
                 while (*q >= '0' && *q <= '9') { setting_size = setting_size * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "textechelle=", 12) == 0) {
+                q += 12; setting_text_scale = 0;
+                while (*q >= '0' && *q <= '9') { setting_text_scale = setting_text_scale * 10 + (*q - '0'); q++; }
+                if (setting_text_scale > 2) setting_text_scale = 0;
+            } else if (strncmp(q, "contraste=", 10) == 0) {
+                q += 10; setting_contrast = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "iconsize=", 9) == 0) {
                 q += 9; desktop_icon_size = 0;
                 while (*q >= '0' && *q <= '9') { desktop_icon_size = desktop_icon_size * 10 + (*q - '0'); q++; }
@@ -1424,6 +1439,8 @@ void settings_load(void)
     desktop_set_anim(setting_anim);
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
+    gfx_set_text_scale(100 + setting_text_scale * 25);
+    gfx_set_contrast(setting_contrast);
     desktop_volume_set(setting_sound ? setting_volume : 0);
     audio_set_ui_enabled(setting_sound);
     serial_write("settings: sound volume=");
@@ -1488,6 +1505,10 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_app_png);
     serial_write(" def_mp4=");
     serial_write_dec((uint64_t)setting_app_mp4);
+    serial_write(" access=");
+    serial_write_dec((uint64_t)(100 + setting_text_scale * 25));
+    serial_write(" contrast=");
+    serial_write(setting_contrast ? "high" : "off");
     serial_write("\n");
     serial_write("settings: loaded\n");
 }
@@ -1668,6 +1689,46 @@ int settings_key(int ch)
     return 1;
 }
 
+static void page_access(int x, int y, int w, int h, int mx, int my)
+{
+    (void)w; (void)h; (void)mx; (void)my;
+    heading(x, y, tr("accessibilite"), "Taille du texte et contraste eleve");
+    gfx_text_ui_bold(x, y + 64, "Taille du texte", C_INK_S);
+    gfx_text_ui(x, y + 88, "Menus et titres de fenetres : 100 %, 125 % ou 150 %", C_MUTED_S);
+    static const char *const labels[3] = { "100 %", "125 %", "150 %" };
+    for (int i = 0; i < 3; i++) {
+        int bx = x + i * 124, by = y + 112;
+        int sel = (i == setting_text_scale);
+        uint32_t bg = sel ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = sel ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 110, 34, 4, bg);
+        if (!sel) {
+            gfx_round_rect(bx, by, 110, 34, 4, C_BORDER_S);
+            gfx_round_rect(bx + 1, by + 1, 108, 32, 3, bg);
+        }
+        gfx_text_ui(bx + (110 - gfx_text_ui_width(labels[i])) / 2, by + 9,
+                    labels[i], fg);
+    }
+    gfx_text_ui_bold(x, y + 170, "Contraste eleve", C_INK_S);
+    gfx_text_ui(x, y + 194, "Fonds sombres, texte blanc et jaune, bordures nettes", C_MUTED_S);
+    int by = y + 222;
+    int on = setting_contrast;
+    gfx_round_rect(x, by, 260, 36, 4, on ? C_ACCENT_S : C_CARD_S);
+    if (!on) {
+        gfx_round_rect(x, by, 260, 36, 4, C_BORDER_S);
+        gfx_round_rect(x + 1, by + 1, 258, 34, 3, C_CARD_S);
+    }
+    gfx_text_ui(x + 14, by + 10, on ? "Contraste eleve : active" : "Contraste eleve : desactive",
+                on ? C_WHITE_S : C_INK_S);
+    char info[64]; int n = 0;
+    const char *pre = "Taille appliquee : ";
+    while (*pre && n < 50) info[n++] = *pre++;
+    const char *val = labels[setting_text_scale];
+    while (*val && n < 60) info[n++] = *val++;
+    info[n] = '\0';
+    gfx_text_ui(x, y + 278, info, C_MUTED_S);
+}
+
 void settings_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -1687,7 +1748,8 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 6) page_display(cx, y + 24, cw, h, mx, my);
     else if (page == 7) page_time_language(cx, y + 24, cw, h, mx, my);
     else if (page == 8) page_sound(cx, y + 24, cw, h, mx, my);
-    else page_default_apps(cx, y + 24, cw, h, mx, my);
+    else if (page == 9) page_default_apps(cx, y + 24, cw, h, mx, my);
+    else page_access(cx, y + 24, cw, h, mx, my);
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
@@ -1831,6 +1893,34 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                     return 1;
                 }
             }
+        }
+        return 1;
+    }
+
+    if (page == 10) {
+        int py = y + 24;
+        for (int i = 0; i < 3; i++) {
+            int bx = cx + i * 124, by = py + 112;
+            if (mx >= bx && mx < bx + 110 && my >= by && my < by + 34) {
+                setting_text_scale = i;
+                gfx_set_text_scale(100 + i * 25);
+                desktop_request_paint();
+                settings_save();
+                serial_write("settings: text size ");
+                serial_write_dec((uint64_t)(100 + i * 25));
+                serial_write("\n");
+                return 1;
+            }
+        }
+        int by = py + 222;
+        if (mx >= cx && mx < cx + 260 && my >= by && my < by + 36) {
+            setting_contrast = !setting_contrast;
+            gfx_set_contrast(setting_contrast);
+            desktop_request_paint();
+            settings_save();
+            serial_write(setting_contrast ? "settings: contrast high\n"
+                                          : "settings: contrast off\n");
+            return 1;
         }
         return 1;
     }

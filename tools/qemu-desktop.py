@@ -3966,16 +3966,29 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         tap("tab")
         wait_serial_after(mark, r"wm: switcher '")
+        wait_serial_after(mark, r"wm: alttab order '")
+        mark_arrow = len(read_log())
+        tap("right")
+        wait_serial_after(mark_arrow, r"wm: switcher '")
+        mark_arrow = len(read_log())
+        tap("left")
+        wait_serial_after(mark_arrow, r"wm: switcher '")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-alttab.png")
+        mark_arrow = len(read_log())
         tap("tab")
-        wait_serial_after(mark, r"wm: switcher '")
+        wait_serial_after(mark_arrow, r"wm: switcher '")
         alt_down(False)
-        wait_serial_after(mark, r"wm: switched to '")
+        _, swm = wait_serial_after(mark, r"wm: switched to '([^']+)'")
+        last_title = swm.group(1)
 
-        # Esc cancels the switcher.
+        # Esc cancels the switcher; its order must start with the last used
+        # window (the one just activated), front to back.
         alt_down(True)
         mark = len(read_log())
         tap("tab")
         wait_serial_after(mark, r"wm: switcher '")
+        wait_serial_after(mark, r"wm: alttab order '" + re.escape(last_title) + r"'")
         tap("esc")
         wait_serial_after(mark, r"wm: switcher cancelled")
         alt_down(False)
@@ -13239,7 +13252,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.434 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.435 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13250,7 +13263,223 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.434, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.435, date de compilation et memoire totale")
+
+
+def run_calendarpanel_scenario(iso, shot=None):
+    disk = _fresh_disk("calendarpanel")
+    log, monp, qmpp = ("/tmp/wc-calendarpanel.log", "/tmp/wc-calendarpanel-mon", "/tmp/wc-calendarpanel-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        txt = open(log, errors="replace").read()
+        rm = re.search(r"rtc: date day (\d+) month (\d+) year (\d+)", txt)
+        if not rm:
+            raise SystemExit("calendarpanel: no rtc date")
+        day, month, yy = (int(rm.group(i)) for i in (1, 2, 3))
+        year = 2000 + yy if yy <= 69 else 1900 + yy
+        clock = (W - 40, H - TASKBAR_H + 22)
+        mark = _log_size(log)
+        mon.click(*clock)
+        _settings_wait_after(log, mark, r"wm: calendar opened " + str(month) + r"/" + str(year) +
+                             r", \d+ days, column \d+, today " + str(day), 30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-calendarpanel.png")
+        calx = W - 300 - 12
+        caly = H - TASKBAR_H - 670 - 2
+        ay = caly + 150 + 298
+        nxt_m = month % 12 + 1
+        nxt_y = year + (1 if month == 12 else 0)
+        mark = _log_size(log)
+        mon.click(calx + 300 - 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(nxt_m) + "/" + str(nxt_y), 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-calendarpanel-next.png")
+        mark = _log_size(log)
+        mon.click(calx + 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(month) + "/" + str(year), 20)
+        prev_m = (month - 2) % 12 + 1
+        prev_y = year - (1 if month == 1 else 0)
+        mark = _log_size(log)
+        mon.click(calx + 28, ay)
+        _settings_wait_after(log, mark, r"wm: calendar month " + str(prev_m) + "/" + str(prev_y), 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(*clock)
+        _settings_wait_after(log, mark, r"wm: calendar closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calendarpanel -> horloge heure+date, calendrier du mois, fleches mois suivant/precedent, jour courant en surbrillance")
+
+
+def run_exnew_scenario(iso, shot=None):
+    disk = _fresh_disk("exnew")
+    log, monp, qmpp = ("/tmp/wc-exnew.log", "/tmp/wc-exnew-mon", "/tmp/wc-exnew-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Empty area -> Nouveau > Document texte.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 467)
+        _settings_wait_after(log, mark, r"wm: explorer context new menu", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exnew-menu.png")
+        mark = _log_size(log)
+        mon.click(530, 469)
+        _settings_wait_after(log, mark, r"wm: explorer new text file docs/Nouveau document texte\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inline edit Nouveau document texte\.txt", 20)
+        mon.type_text("Essai.txt")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exnew-inline.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/Nouveau document texte\.txt -> docs/Essai\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inline commit Essai\.txt", 20)
+        # Empty area -> Nouveau > Dossier.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 467)
+        _settings_wait_after(log, mark, r"wm: explorer context new menu", 20)
+        mark = _log_size(log)
+        mon.click(530, 491)
+        _settings_wait_after(log, mark, r"wm: explorer mkdir docs/Nouveau dossier", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inline edit Nouveau dossier", 20)
+        mon.type_text("EssaiDossier")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/Nouveau dossier -> docs/EssaiDossier", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exnew.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exnew -> clic droit zone vide, Nouveau > Document texte/Dossier, creation puis nom edite en place")
+
+
+def run_photobrowse_scenario(iso, shot=None):
+    disk = _fresh_disk("photobrowse")
+    log, monp, qmpp = ("/tmp/wc-photobrowse.log", "/tmp/wc-photobrowse-mon", "/tmp/wc-photobrowse-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /Images/aube.png /Bureau/aube.jpg\n")
+        _settings_wait_after(log, mark, r"shell: copied /Images/aube\.png -> /Bureau/aube\.jpg", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(120, 164 + 40 + 0 * 30 + 15)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(400, 239)
+        _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ (\d+)x(\d+) PNG", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        sm = re.search(r"photo: show \S+ (\d+)x(\d+) PNG", txt)
+        ow, oh = int(sm.group(1)), int(sm.group(2))
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-photobrowse.png")
+        # Photos window frame at (110,60): toolbar row 1 centre y=114.
+        mark = _log_size(log)
+        mon.click(267, 114)
+        _settings_wait_after(log, mark, r"photo: next 1", 20)
+        mark = _log_size(log)
+        mon.click(169, 114)
+        _settings_wait_after(log, mark, r"photo: prev 0", 20)
+        mark = _log_size(log)
+        mon.click(365, 114)
+        _settings_wait_after(log, mark, r"photo: rotate left 270", 20)
+        mark = _log_size(log)
+        mon.click(463, 114)
+        _settings_wait_after(log, mark, r"photo: rotate right 0", 20)
+        mark = _log_size(log)
+        mon.click(463, 114)
+        _settings_wait_after(log, mark, r"photo: rotate right 90", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-photobrowse-rot.png")
+        mark = _log_size(log)
+        mon.click(566, 114)
+        _settings_wait_after(log, mark, r"photo: saved \S+ rot 90", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ " + str(oh) + "x" + str(ow) + r" BMP", 20)
+        # Close and reopen: the saved orientation must persist (rot 0, swapped dims).
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"photo: closed", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.double_click(400, 239)
+        _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ " + str(oh) + "x" + str(ow) + r" BMP \d+ bytes zoom \d+% rot 0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-photobrowse-saved.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: photobrowse -> Precedent/Suivant, rotation gauche/droite, Enregistrer persiste apres reouverture")
+
+
+def run_access_scenario(iso, shot=None):
+    disk = _fresh_disk("access")
+    log1, mon1, qmp1 = ("/tmp/wc-access-boot1.log", "/tmp/wc-access-boot1-mon", "/tmp/wc-access-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 10, "accessibilite")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-access-100.png")
+        for pct, x in [(125, 526), (100, 402), (150, 650)]:
+            mark = _log_size(log1)
+            mon.click(x, 241)
+            _settings_wait_after(log1, mark, r"settings: text size " + str(pct), 20)
+            _settings_wait_after(log1, mark, r"settings: saved", 20)
+            time.sleep(0.4)
+            if pct == 125:
+                mon.shot("/tmp/wc-access-125.png")
+            if pct == 150:
+                mon.shot("/tmp/wc-access-150.png")
+        mark = _log_size(log1)
+        mon.click(450, 352)
+        _settings_wait_after(log1, mark, r"settings: contrast high", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-access-contrast.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-access-boot2.log", "/tmp/wc-access-boot2-mon", "/tmp/wc-access-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: loaded", 60)
+        txt = open(log2, errors="replace").read()
+        if "access=150 contrast=high" not in txt:
+            raise SystemExit("access reboot: accessibility values missing")
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 10, "accessibilite")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-access-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: access -> taille 100/125/150 %, contraste eleve, appliques et persistes apres redemarrage")
 
 
 def main():
@@ -13303,6 +13532,22 @@ def main():
 
     if sc == "pinbar":
         run_pinbar_scenario(iso, shot)
+        return
+
+    if sc == "calendarpanel":
+        run_calendarpanel_scenario(iso, shot)
+        return
+
+    if sc == "exnew":
+        run_exnew_scenario(iso, shot)
+        return
+
+    if sc == "photobrowse":
+        run_photobrowse_scenario(iso, shot)
+        return
+
+    if sc == "access":
+        run_access_scenario(iso, shot)
         return
 
     for name, fn in [

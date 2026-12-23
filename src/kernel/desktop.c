@@ -110,20 +110,20 @@ static int accent_idx;
 
 #define C_WALL_TOP    (ui_theme ? gfx_rgb(0x1A, 0x1A, 0x2E) : gfx_rgb(0x2E, 0x6F, 0xD6))
 #define C_WALL_BOTTOM (ui_theme ? gfx_rgb(0x05, 0x05, 0x10) : gfx_rgb(0x0A, 0x27, 0x5E))
-#define C_TASKBAR     (ui_theme ? gfx_rgb(0x1F, 0x1F, 0x1F) : gfx_rgb(0xF3, 0xF3, 0xF3))
-#define C_ACCENT      accent_main
-#define C_ACCENT_DEEP accent_deep
-#define C_CLOSE       gfx_rgb(0xC4, 0x2B, 0x1C)
-#define C_TITLE       (ui_theme ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xF3, 0xF3, 0xF3))
-#define C_TITLE_HOT   (ui_theme ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xFF, 0xFF, 0xFF))
-#define C_CAP_GLYPH   (ui_theme ? gfx_rgb(0xE0, 0xE0, 0xE0) : gfx_rgb(0x1A, 0x1A, 0x1A))
-#define C_BODY        (ui_theme ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF))
+#define C_TASKBAR     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x1F, 0x1F, 0x1F) : gfx_rgb(0xF3, 0xF3, 0xF3)))
+#define C_ACCENT      (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : accent_main)
+#define C_ACCENT_DEEP (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : accent_deep)
+#define C_CLOSE       (gfx_contrast_on() ? gfx_rgb(0xFF, 0x30, 0x30) : gfx_rgb(0xC4, 0x2B, 0x1C))
+#define C_TITLE       (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xF3, 0xF3, 0xF3)))
+#define C_TITLE_HOT   (gfx_contrast_on() ? gfx_rgb(0x30, 0x30, 0x00) : (ui_theme ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xFF, 0xFF, 0xFF)))
+#define C_CAP_GLYPH   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (ui_theme ? gfx_rgb(0xE0, 0xE0, 0xE0) : gfx_rgb(0x1A, 0x1A, 0x1A)))
+#define C_BODY        (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 #define C_CONSOLE     gfx_rgb(0x0B, 0x12, 0x1B)
-#define C_INK         (ui_theme ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A))
-#define C_MUTED       (ui_theme ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C))
-#define C_CHROME_EDGE (ui_theme ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0))
-#define C_HOVER       (ui_theme ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xED, 0xF2, 0xF8))
-#define C_FIELD       (ui_theme ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF))
+#define C_INK         (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (ui_theme ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
+#define C_MUTED       (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (ui_theme ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
+#define C_CHROME_EDGE (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (ui_theme ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0)))
+#define C_HOVER       (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (ui_theme ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xED, 0xF2, 0xF8)))
+#define C_FIELD       (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 #define C_WHITE       gfx_rgb(0xFF, 0xFF, 0xFF)
 #define C_BLACK       gfx_rgb(0x00, 0x00, 0x00)
 
@@ -1332,6 +1332,7 @@ void desktop_set_ui_scale(int v)
 }
 
 int desktop_ui_scale(void) { return ui_scale; }
+void desktop_request_paint(void) { painted_once = 0; }
 
 int desktop_wall_style(void) { return wall_style; }
 int desktop_accent_index(void) { return accent_idx; }
@@ -2820,60 +2821,111 @@ static int sw_n;
 static int sw_ids[WIN_TOTAL];
 static int prev_sw_open;
 
-#define SW_W     360
-#define SW_ROW   30
-#define SW_PAD   12
-#define SW_HEAD  24
-#define SW_ROWS  6      /* more windows than this scroll around the choice */
+/* A horizontal band of real window thumbnails. Each card carries a scaled
+ * capture of the window's pixels and its title; Alt+arrows move the accent
+ * frame and Alt release activates that window. */
+#define SW_CARD_W 178
+#define SW_CARD_H 132
+#define SW_TH_W   162
+#define SW_TH_H   94
+#define SW_GAP    10
+#define SW_VIS    4
+#define SW_PAD    14
+static uint32_t sw_thumb[SW_VIS][SW_TH_W * SW_TH_H];
+
+int desktop_switcher_active(void) { return sw_open; }
+
+static void sw_log_order(void)
+{
+    serial_write("wm: alttab order");
+    for (int i = 0; i < sw_n; i++) {
+        serial_write(" '");
+        serial_write(wins[sw_ids[i]].title);
+        serial_write("'");
+    }
+    serial_write("\n");
+}
 
 static void draw_switcher(int W, int H)
 {
     if (!sw_open || sw_n < 2)
         return;
 
-    int rows = sw_n > SW_ROWS ? SW_ROWS : sw_n;
-    int first = sw_sel >= rows ? sw_sel - rows + 1 : 0;
-    int ph = SW_PAD + SW_HEAD + 56 + rows * SW_ROW + SW_PAD;
-    int x = (W - SW_W) / 2;
-    int y = (H - TASKBAR_H - ph) / 2;
+    int rows = sw_n > SW_VIS ? SW_VIS : sw_n;
+    int first = sw_sel - 1;
+    if (first + rows > sw_n) first = sw_n - rows;
+    if (first < 0) first = 0;
 
-    gfx_blend_rect(x + 8, y + 10, SW_W, ph, C_BLACK, A_SHADOW);
-    gfx_round_rect(x, y, SW_W, ph, WIN_RADIUS, C_CHROME_EDGE);
-    gfx_round_rect(x + 1, y + 1, SW_W - 2, ph - 2,
-                   WIN_RADIUS - 1, C_BODY);
-
-    gfx_text_ui(x + 16, y + SW_PAD - 3, tr("fenetres"), C_MUTED);
-
-    /* Preview of the selected window. */
-    {
-        struct window *pw = &wins[sw_ids[sw_sel]];
-        int px = x + 16, py = y + SW_PAD + SW_HEAD - 2, pw2 = SW_W - 32, ph2 = 48;
-        gfx_round_rect(px, py, pw2, ph2, 4, C_CHROME_EDGE);
-        gfx_round_rect(px + 1, py + 1, pw2 - 2, ph2 - 2, 3, C_BODY);
-        gfx_blit_argb(wc_icon_pixels(window_icon_for(pw->title, pw->kind), 32),
-                      32, px + 8, py + 8);
-        gfx_text_ui_ellipsis(px + 48, py + 10, pw->title, pw2 - 56, C_INK);
-        gfx_text_ui_ellipsis(px + 48, py + 28, "Apercu de la fenetre", pw2 - 56, C_MUTED);
-    }
-
-    for (int i = first; i < first + rows; i++) {
-        struct window *w = &wins[sw_ids[i]];
-        int ry = y + SW_PAD + SW_HEAD + 56 + (i - first) * SW_ROW;
-        int sel = (i == sw_sel);
-
-        if (sel) {
-            gfx_round_rect(x + 8, ry, SW_W - 16, SW_ROW - 4, 4, C_ACCENT_DEEP);
-            gfx_round_rect(x + 9, ry + 1, SW_W - 18, SW_ROW - 6, 3, C_ACCENT);
+    /* Capture first, before the panel overwrites the pixels underneath it. */
+    for (int k = 0; k < rows; k++) {
+        struct window *w = &wins[sw_ids[first + k]];
+        int ok = w->open && !w->min && w->w > 4 && w->h > 4;
+        for (int yy = 0; yy < SW_TH_H; yy++) {
+            for (int xx = 0; xx < SW_TH_W; xx++) {
+                uint32_t p = C_FIELD;
+                if (ok) {
+                    int sx = w->x + 2 + xx * (w->w - 4) / (SW_TH_W - 1);
+                    int sy = w->y + 2 + yy * (w->h - 4) / (SW_TH_H - 1);
+                    if (sx >= 0 && sy >= 0 && sx < W && sy < H)
+                        p = gfx_read_pixel(sx, sy);
+                } else if (xx >= 55 && xx < 107 && yy >= 23 && yy < 75) {
+                    p = 0;
+                }
+                sw_thumb[k][yy * SW_TH_W + xx] = p;
+            }
         }
-        /* The window's own icon, the same one its title bar carries: an
-         * Alt+Tab row that showed a white square was a placeholder, and a
-         * placeholder tells the user nothing about which window is which. */
-        gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16),
-                      16, x + 20, ry + 7);
-        gfx_text_ui_ellipsis(x + 42, ry + 4, w->title, SW_W - 64,
-                             sel ? C_WHITE : C_INK);
     }
 
+    int band_w = rows * SW_CARD_W + (rows - 1) * SW_GAP;
+    int pw = band_w + SW_PAD * 2;
+    int ph = 34 + SW_CARD_H + SW_PAD + 4;
+    int x = (W - pw) / 2;
+    int y = (H - TASKBAR_H - ph) / 2;
+    if (y < 8) y = 8;
+
+    gfx_blend_rect(x + 8, y + 10, pw, ph, C_BLACK, A_SHADOW);
+    gfx_round_rect(x, y, pw, ph, WIN_RADIUS, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, pw - 2, ph - 2, WIN_RADIUS - 1, C_BODY);
+    gfx_text_ui(x + SW_PAD, y + 10, tr("fenetres"), C_MUTED);
+
+    for (int k = 0; k < rows; k++) {
+        struct window *w = &wins[sw_ids[first + k]];
+        int cx = x + SW_PAD + k * (SW_CARD_W + SW_GAP);
+        int cy = y + 32;
+        int sel = (first + k == sw_sel);
+        if (sel) {
+            gfx_round_rect(cx - 2, cy - 2, SW_CARD_W + 4, SW_CARD_H + 4, 7,
+                           C_ACCENT_DEEP);
+            gfx_round_rect(cx, cy, SW_CARD_W, SW_CARD_H, 5, C_ACCENT);
+        } else {
+            gfx_round_rect(cx, cy, SW_CARD_W, SW_CARD_H, 5, C_CHROME_EDGE);
+            gfx_round_rect(cx + 1, cy + 1, SW_CARD_W - 2, SW_CARD_H - 2, 4,
+                           C_FIELD);
+        }
+        int tx = cx + 8, ty = cy + 8;
+        if (w->open && !w->min) {
+            for (int yy = 0; yy < SW_TH_H; yy++)
+                for (int xx = 0; xx < SW_TH_W; xx++)
+                    gfx_pixel(tx + xx, ty + yy,
+                              sw_thumb[k][yy * SW_TH_W + xx]);
+            gfx_frame(tx - 1, ty - 1, SW_TH_W + 2, SW_TH_H + 2, C_CHROME_EDGE);
+        } else {
+            gfx_round_rect(tx, ty, SW_TH_W, SW_TH_H, 3, C_BODY);
+            gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 48),
+                          48, tx + (SW_TH_W - 48) / 2, ty + (SW_TH_H - 48) / 2);
+        }
+        if (sel) {
+            gfx_fill(cx + 1, cy + SW_TH_H + 16, SW_CARD_W - 2,
+                     SW_CARD_H - SW_TH_H - 17, C_ACCENT);
+            gfx_text_ui_ellipsis(cx + 8, cy + SW_TH_H + 25, w->title,
+                                 SW_CARD_W - 16, C_WHITE);
+        } else {
+            gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16),
+                          16, cx + 8, cy + SW_TH_H + 23);
+            gfx_text_ui_ellipsis(cx + 28, cy + SW_TH_H + 25, w->title,
+                                 SW_CARD_W - 36, C_INK);
+        }
+    }
 }
 
 #define TB_BTN 44
@@ -3072,6 +3124,7 @@ static void chrono_toggle(void)
 }
 
 static int cal_open;
+static int cal_month_off;
 static uint64_t clock_last_tick = 0;
 static int clock_wants_frame(void)
 {
@@ -3474,6 +3527,7 @@ static void cal_open_panel(void)
     int d, mo, year;
 
     cal_open = 1;
+    cal_month_off = 0;
     cal_minute = -1;             /* the first frame has every pixel to draw */
     klog("wm: calendar");
 
@@ -4134,22 +4188,41 @@ static void draw_calendar(int W, int H)
     gfx_fill(x + 12, y + (AL_SHIFT + 288), CAL_W - 24, 1, C_CHROME_EDGE);
 
     int gx = x + (CAL_W - 7 * CAL_CELL) / 2;
-    for (int c = 0; c < 7; c++)
-        gfx_text_ui(gx + c * CAL_CELL +
-                     (CAL_CELL - gfx_text_ui_width(cal_days[c])) / 2,
-                 y + (AL_SHIFT + 298), cal_days[c], C_MUTED);
 
     if (!has_date)
         return;
 
-    int days = rtc_month_days(year, mo);
-    int col = cal_col(year, mo, 1);
+    int vm = mo + cal_month_off, vy = year;
+    while (vm < 1) { vm += 12; vy--; }
+    while (vm > 12) { vm -= 12; vy++; }
+    static const char *const month_names[12] = {
+        "janvier", "février", "mars", "avril", "mai", "juin",
+        "juillet", "août", "septembre", "octobre", "novembre", "décembre"
+    };
+    char mtitle[40];
+    int p = 0;
+    for (const char *q = month_names[vm - 1]; *q && p < 30; q++) mtitle[p++] = *q;
+    mtitle[p++] = ' ';
+    p = append_num(mtitle, p, (int)sizeof mtitle, vy);
+    mtitle[p] = '\0';
+    gfx_text_ui(x + 18, y + (AL_SHIFT + 292), "<", C_INK);
+    gfx_text_ui(x + CAL_W - 30, y + (AL_SHIFT + 292), ">", C_INK);
+    gfx_text_ui_bold(x + (CAL_W - gfx_text_ui_width(mtitle)) / 2,
+                     y + (AL_SHIFT + 292), mtitle, C_INK);
+
+    for (int c = 0; c < 7; c++)
+        gfx_text_ui(gx + c * CAL_CELL +
+                     (CAL_CELL - gfx_text_ui_width(cal_days[c])) / 2,
+                 y + (AL_SHIFT + 306), cal_days[c], C_MUTED);
+
+    int days = rtc_month_days(vy, vm);
+    int col = cal_col(vy, vm, 1);
     for (int day = 1; day <= days; day++) {
         int idx = col + day - 1;
         int cx = gx + (idx % 7) * CAL_CELL;
-        int cy = y + (AL_SHIFT + 316) + (idx / 7) * CAL_ROW;
+        int cy = y + (AL_SHIFT + 322) + (idx / 7) * CAL_ROW;
 
-        if (day == d) {
+        if (vm == mo && vy == year && day == d) {
             gfx_round_rect(cx + 3, cy + 2, CAL_CELL - 6, 27, 4, C_ACCENT_DEEP);
             gfx_round_rect(cx + 4, cy + 3, CAL_CELL - 8, 25, 3, C_ACCENT);
         }
@@ -4158,7 +4231,7 @@ static void draw_calendar(int W, int H)
         int nn = append_num(num, 0, (int)sizeof num, day);
         num[nn] = '\0';
         gfx_text_ui(cx + (CAL_CELL - gfx_text_ui_width(num)) / 2, cy + 8, num,
-                 day == d ? C_WHITE : C_INK);
+                 (vm == mo && vy == year && day == d) ? C_WHITE : C_INK);
     }
 }
 
@@ -6545,6 +6618,7 @@ void desktop_key(int ev)
             }
             sw_open = 1;
             sw_sel = 1;          /* the one behind the front, as Windows does */
+            sw_log_order();
             serial_write("wm: alt tab open\n");
             klog("wm: alttab");
             klog("wm: alttab preview %s", wins[sw_ids[sw_sel]].title);
@@ -6574,6 +6648,7 @@ void desktop_key(int ev)
             }
             sw_open = 1;
             sw_sel = sw_n - 1;
+            sw_log_order();
             serial_write("wm: alt tab open\n");
             klog("wm: alttab");
             klog("wm: alttab preview %s", wins[sw_ids[sw_sel]].title);
@@ -8185,6 +8260,28 @@ static void handle_press(int mx, int my, int W, int H)
         int cx, cy;
         cal_rect(W, H, &cx, &cy);
         if (cal_at(mx, my, W, H)) {
+            if (my >= cy + AL_SHIFT + 284 && my < cy + AL_SHIFT + 314) {
+                int dir = 0;
+                if (mx >= cx + 8 && mx < cx + 48) dir = -1;
+                else if (mx >= cx + CAL_W - 48 && mx < cx + CAL_W - 8) dir = 1;
+                if (dir != 0) {
+                    cal_month_off += dir;
+                    int d0, m0, y0;
+                    int vm = 1, vy = 2026;
+                    if (rtc_today(&d0, &m0, &y0)) {
+                        vm = m0 + cal_month_off; vy = y0;
+                        while (vm < 1) { vm += 12; vy--; }
+                        while (vm > 12) { vm -= 12; vy++; }
+                    }
+                    serial_write("wm: calendar month ");
+                    serial_write_dec((uint64_t)vm);
+                    serial_write("/");
+                    serial_write_dec((uint64_t)vy);
+                    serial_write("\n");
+                    painted_once = 0;
+                    return;
+                }
+            }
             alarm_ensure();
             int cardy = cy + 36;
             /* AJOUTER button. */

@@ -371,6 +371,14 @@ static void kb_extended(uint8_t base)
         kb_enqueue(base == 0x48 ? (char)0x1E : (char)0x1F);
         return;
     }
+    /* While the Alt+Tab switcher is open, Alt and the arrows move the
+     * choice: Left/Up backwards, Right/Down forwards. */
+    if (alt_down && desktop_switcher_active() &&
+        (base == 0x4B || base == 0x4D || base == 0x48 || base == 0x50)) {
+        sys_push((base == 0x4B || base == 0x48) ? WC_SYS_ALT_TAB_BACK
+                                                : WC_SYS_ALT_TAB);
+        return;
+    }
     /* Alt+Up in Explorer goes to the parent folder. */
     if (alt_down && base == 0x48 && desktop_explorer_focused() &&
         !desktop_typing() && !explorer_typing()) {
