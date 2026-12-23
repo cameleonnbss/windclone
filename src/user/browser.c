@@ -399,28 +399,8 @@ static int map_url(const char *in, char *full, char *path, int *secure)
     } else if (starts(s, hh)) {
         base = hh;
         s += slen(hh);
-    } else if (starts(s, "https://10.0.2.2")) {
-        *secure = 1;
-        base = hs;
-        s += slen("https://10.0.2.2");
-        while (*s != '\0' && *s != '/') s++;
-    } else if (starts(s, "http://10.0.2.2")) {
-        base = hh;
-        s += slen("http://10.0.2.2");
-        while (*s != '\0' && *s != '/') s++;
-    } else if (starts(s, "10.0.2.2:8443")) {
-        *secure = 1;
-        base = hs;
-        s += slen("10.0.2.2:8443");
-    } else if (starts(s, "10.0.2.2:8080")) {
-        base = hh;
-        s += slen("10.0.2.2:8080");
-    } else if (*s == '/') {
-        /* A rooted path keeps the scheme of the page it is typed on. */
-        *secure = current_secure;
-        base = *secure ? hs : hh;
     } else if (starts(s, "http://") || starts(s, "https://")) {
-        /* External host: pass through to the kernel, which resolves DNS. */
+        /* Explicit host (and optional port): pass through to the kernel. */
         int sec = starts(s, "https://") ? 1 : 0;
         *secure = sec;
         const char *host_start = s + (sec ? 8 : 7);
@@ -448,6 +428,26 @@ static int map_url(const char *in, char *full, char *path, int *secure)
             full[n++] = path[i];
         full[n] = '\0';
         return 0;
+    } else if (starts(s, "https://10.0.2.2")) {
+        *secure = 1;
+        base = hs;
+        s += slen("https://10.0.2.2");
+        while (*s != '\0' && *s != '/') s++;
+    } else if (starts(s, "http://10.0.2.2")) {
+        base = hh;
+        s += slen("http://10.0.2.2");
+        while (*s != '\0' && *s != '/') s++;
+    } else if (starts(s, "10.0.2.2:8443")) {
+        *secure = 1;
+        base = hs;
+        s += slen("10.0.2.2:8443");
+    } else if (starts(s, "10.0.2.2:8080")) {
+        base = hh;
+        s += slen("10.0.2.2:8080");
+    } else if (*s == '/') {
+        /* A rooted path keeps the scheme of the page it is typed on. */
+        *secure = current_secure;
+        base = *secure ? hs : hh;
     } else if (starts(s, "about:home")) {
         return -3;
     } else if (s[0] != '/' && slen(s) > 1 &&

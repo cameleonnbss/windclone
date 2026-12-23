@@ -10874,9 +10874,10 @@ def run_settings_scenario(iso, shot=None):
         mon.click(445, 373)
         _settings_wait(log1, r"settings: accent 2", 30)
         # Heure et langue -> 12 h.
-        mon.click(205, 461)
+        mon.click(205, 440)
         _settings_wait(log1, r"settings: page time_language", 30)
-        mon.click(526, 219)
+        time.sleep(0.3)
+        mon.click(526, 204)
         _settings_wait(log1, r"settings: time format 12", 30)
         time.sleep(0.5)
     finally:
@@ -11274,7 +11275,7 @@ def _ui_open_settings_page(mon, log, page_index, key):
     mon.click(512 + 40, 24 + 4 + 4 * 22 + 11)
     _settings_wait(log, r"wm: desktop display settings", 30)
     time.sleep(0.3)
-    mon.click(191, 88 + 104 + page_index * 36 + 17)
+    mon.click(191, 88 + 104 + page_index * 33 + 17)
     _settings_wait(log, r"settings: page " + key, 30)
     time.sleep(0.3)
 
@@ -12151,7 +12152,7 @@ def run_taskthumb_scenario(iso, shot=None):
         mon.shot("/tmp/wc-taskthumb.png")
         if shot:
             mon.shot(shot)
-        # Click the thumbnail card: activates the previewed window.
+        # Click the thumbnail card of the focused window: it is minimised.
         card_x = tb_x - 130
         if card_x < 4:
             card_x = 4
@@ -12165,7 +12166,7 @@ def run_taskthumb_scenario(iso, shot=None):
         time.sleep(0.25)
         mon.cmd("mouse_button 0")
         time.sleep(0.3)
-        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail minimise ", 20)
         _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
         time.sleep(0.4)
         # Hover again and close the window with the middle click on the card.
@@ -12185,7 +12186,7 @@ def run_taskthumb_scenario(iso, shot=None):
         time.sleep(0.4)
     finally:
         _wc_close(proc, mon)
-    print("    ok: taskthumb -> vignette reelle au survol, clic active, clic milieu ferme, fenetres Exploreur regroupees")
+    print("    ok: taskthumb -> vignette reelle au survol, clic reduit, clic milieu ferme, fenetres Exploreur regroupees")
 
 
 def run_timelang_scenario(iso, shot=None):
@@ -13443,7 +13444,7 @@ def run_datelangue_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"wm: desktop display settings", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
-        mon.click(205, 461)
+        mon.click(205, 440)
         _settings_wait_after(log1, mark, r"settings: page time_language", 20)
         mark = _log_size(log1)
         mon.click(526, 219)
@@ -14086,6 +14087,233 @@ def run_defapps_scenario(iso, shot=None):
     print("    ok: defapps -> WordPad/Photos/Media choisis, persistes apres redemarrage, appliques au double-clic")
 
 
+
+def run_extabgestures_scenario(iso, shot=None):
+    """Explorer tabs like Windows: drag to reorder, middle-click close, Ctrl+Shift+T reopens the last closed tab."""
+    disk = _fresh_disk("extabgestures")
+    log, monp, qmpp = ("/tmp/wc-extabgestures.log", "/tmp/wc-extabgestures-mon", "/tmp/wc-extabgestures-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/TabA\n")
+        _settings_wait_after(log, mark, r"shell: md docs/TabA", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/TabB\n")
+        _settings_wait_after(log, mark, r"shell: md docs/TabB", 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(0.4)
+        # Tab 2 -> docs/TabA, tab 3 -> docs/TabB.
+        mark = _log_size(log)
+        mon.key("ctrl-t")
+        _settings_wait_after(log, mark, r"wm: explorer tab new 2", 20)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/TabA")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/TabA", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-t")
+        _settings_wait_after(log, mark, r"wm: explorer tab new 3", 20)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/TabB")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/TabB", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-extabgestures-avant.png")
+        # Drag tab 3 (x about 413) onto tab 1 (x about 160).
+        mark = _log_size(log)
+        mon.click(413, 108)
+        time.sleep(0.3)
+        mon.drag(413, 108, -253, 0)
+        _settings_wait_after(log, mark, r"wm: explorer tab reorder 3 -> 1", 20)
+        _settings_wait_after(log, mark, r"explorer: tab reorder 3:1 count=3", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs/TabB", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-extabgestures.png")
+        # Middle click tab 2 (now docs): it closes, TabA remains active.
+        mark = _log_size(log)
+        mon.move_to(288, 108)
+        time.sleep(0.35)
+        mon.qmp.button("middle", True)
+        time.sleep(0.15)
+        mon.qmp.button("middle", False)
+        time.sleep(0.3)
+        _settings_wait_after(log, mark, r"explorer: tab middle close 2", 20)
+        _settings_wait_after(log, mark, r"explorer: tab close docs remaining=2", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs/TabA", 20)
+        # Ctrl+Shift+T reopens the last closed tab (docs) as tab 3.
+        mark = _log_size(log)
+        mon.key("ctrl-shift-t")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Shift\+T reopen tab", 20)
+        _settings_wait_after(log, mark, r"explorer: tab reopen docs count=3", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-extabgestures-rouvert.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: extabgestures -> onglets reordonnes par glisser, clic milieu ferme, Ctrl+Shift+T rouvre le dernier ferme")
+
+
+def run_taskthumbclick_scenario(iso, shot=None):
+    """Taskbar hover thumbnails act on the right window: click toggles foreground/minimise, X closes that window only."""
+    disk = _fresh_disk("taskthumbclick")
+    log, monp, qmpp = ("/tmp/wc-taskthumbclick.log", "/tmp/wc-taskthumbclick-mon", "/tmp/wc-taskthumbclick-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 25)
+        time.sleep(0.4)
+        tb_y = H - TASKBAR_H + 22
+        tb_calc = task_button_x(0, 2)
+        tb_note = task_button_x(1, 2)
+        # Hover the focused Notepad button, click the card body: minimise.
+        mark = _log_size(log)
+        mon.move_to(tb_note, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        card_x = max(4, min(W - 4 - 260, tb_note - 130))
+        card_y = H - TASKBAR_H - 8 - 210
+        time.sleep(0.4)
+        mon.move_rel(card_x + 130 - tb_note, card_y + 100 - tb_y)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskthumbclick.png")
+        mark = _log_size(log)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        time.sleep(0.3)
+        _settings_wait_after(log, mark, r"wm: thumbnail minimise ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        # Hover Notepad again and click: bring it back to the foreground.
+        mark = _log_size(log)
+        mon.move_to(tb_note, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.3)
+        mon.move_rel(card_x + 130 - tb_note, card_y + 100 - tb_y)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        time.sleep(0.3)
+        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.4)
+        # Hover Notepad and click the X on its card: Notepad closes, Calc stays open.
+        mark = _log_size(log)
+        mon.move_to(tb_note, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.3)
+        mon.move_rel((card_x + 260 - 18) - tb_note, (card_y + 18) - tb_y)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskthumbclick-fermeture.png")
+        mark = _log_size(log)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        time.sleep(0.3)
+        _settings_wait_after(log, mark, r"wm: thumbnail close \d+ ", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.4)
+        # Calc is still present: hover its now-single taskbar button.
+        tb_calc = task_button_x(0, 1)
+        mark = _log_size(log)
+        mon.move_to(tb_calc, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskthumbclick-reste.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskthumbclick -> vignette bascule premier plan/reduction, X ferme la bonne fenetre")
+
+
+def run_notifpage_scenario(iso, shot=None):
+    """Settings Notifications page: per-app switches and Do Not Disturb, persisted in /settings.ini."""
+    disk = _fresh_disk("notifpage")
+    log1, mon1, qmp1 = ("/tmp/wc-notifpage-boot1.log",
+                        "/tmp/wc-notifpage-boot1-mon", "/tmp/wc-notifpage-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 14, "notifications")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notifpage.png")
+        mark = _log_size(log1)
+        mon.click(803, 210)
+        _settings_wait_after(log1, mark, r"settings: notif dnd on 22-7", 20)
+        for i, key in enumerate(("note", "wordpad", "browser", "download", "calendar")):
+            mark = _log_size(log1)
+            mon.click(803, 321 + i * 58)
+            _settings_wait_after(log1, mark, r"settings: notif app " + key + r" off", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notifpage-desactives.png")
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log1, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Muted app: opening Notepad logs app muted and is not saved.
+        mark = _log_size(log1)
+        _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 30)
+        _settings_wait_after(log1, mark, r"notif: app muted Bloc-notes", 20)
+        seg = open(log1, errors="replace").read()[mark:]
+        if "notif: saved" in seg:
+            raise SystemExit("notifpage: muted app notification was saved")
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.4)
+        # Do Not Disturb is on and the boot clock is inside 22-7: Calc is held.
+        mark = _log_size(log1)
+        _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
+        _settings_wait_after(log1, mark, r"notif: quiet held Calculatrice", 20)
+        seg = open(log1, errors="replace").read()[mark:]
+        if "notif: saved" in seg:
+            raise SystemExit("notifpage: notification was saved during DND")
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-notifpage-boot2.log",
+                        "/tmp/wc-notifpage-boot2-mon", "/tmp/wc-notifpage-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: startpins \d+ initialized=[01] dnd=1 22-7", 45)
+        _settings_wait(log2, r"settings: notif apps note=0 wordpad=0 browser=0 download=0 calendar=0", 45)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 14, "notifications")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-notifpage-redemarrage.png")
+        # Re-enable Notepad and turn DND off, then opening Notepad notifies again.
+        mark = _log_size(log2)
+        mon2.click(803, 321)
+        _settings_wait_after(log2, mark, r"settings: notif app note on", 20)
+        mark = _log_size(log2)
+        mon2.click(803, 210)
+        _settings_wait_after(log2, mark, r"settings: notif dnd off 22-7", 20)
+        mon2.qmp.chord("alt-f4")
+        _settings_wait(log2, r"wm: window closed", 20)
+        time.sleep(0.4)
+        mark = _log_size(log2)
+        _ui_run_open(mon2, log2, "notepad", r"wm: note opened via shell", 30)
+        _settings_wait_after(log2, mark, r"notif: saved ", 20)
+        time.sleep(0.4)
+        if shot:
+            mon2.shot("/tmp/wc-notifpage-final.png")
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: notifpage -> interrupteurs par application et Ne pas deranger persistes dans /settings.ini, filtrage effectif")
+
+
 def run_about_scenario(iso, shot=None):
     disk = _fresh_disk("about")
     log, monp, qmpp = ("/tmp/wc-about.log", "/tmp/wc-about-mon", "/tmp/wc-about-qmp")
@@ -14094,7 +14322,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.451 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.452 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -14105,7 +14333,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.451, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.452, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -14892,7 +15120,7 @@ def run_accountphoto_scenario(iso, shot=None):
             time.sleep(0.4)
             # Privacy page: list two browser cookies, then clear them.
             mark = _log_size(log1)
-            mon.click(191, 88 + 104 + 11 * 36 + 17)
+            mon.click(191, 88 + 104 + 11 * 33 + 17)
             _settings_wait_after(log1, mark, r"settings: page Confidentialit", 20)
             time.sleep(0.5)
             mon.shot("/tmp/wc-accountphoto-privacy.png")
@@ -15898,7 +16126,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.452\n")
+        fh.write("0.1.453\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15918,8 +16146,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.451 remote=0\.1\.452 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.452", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.452 remote=0\.1\.453 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.453", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15963,7 +16191,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.451, date de verification, bouton compare 0.1.452, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.452, date de verification, bouton compare 0.1.453, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -17052,9 +17280,15 @@ def run_reopentab_scenario(iso, shot=None):
         with open(os.path.join(webdir, name), "w") as fh:
             fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
                      "<p>Page de test des onglets.</p></body></html>\n" % (ttl, ttl))
-    web = subprocess.Popen([sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1.0)
+    web = subprocess.Popen([sys.executable, os.path.join(HERE, "wcweb.py"), "0", webdir],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    report = web.stdout.readline().strip()
+    if not report.startswith("PORT "):
+        raise SystemExit("reopentab: wcweb did not report a port: %r" % report)
+    port = int(report.split()[1])
+    base = "http://10.0.2.2:%d" % port
+    base_esc = re.escape(base)
+    time.sleep(0.5)
     disk = _fresh_disk("reopentab")
     log, monp, qmpp = ("/tmp/wc-reopentab.log", "/tmp/wc-reopentab-mon", "/tmp/wc-reopentab-qmp")
     try:
@@ -17065,13 +17299,13 @@ def run_reopentab_scenario(iso, shot=None):
             time.sleep(0.5)
             mon.click(300, 127)
             _settings_wait(log, r"browser: address click", 20)
-            mon.type_text("http://10.0.2.2:8080/un.html\n")
-            _settings_wait(log, r"browser: at http://10\.0\.2\.2:8080/un\.html", 60)
+            mon.type_text(base + "/un.html\n")
+            _settings_wait(log, r"browser: at " + base_esc + r"/un\.html", 60)
             _settings_wait(log, r"browser: title Page Un", 60)
             mon.click(300, 127)
             _settings_wait(log, r"browser: address click", 20)
-            mon.type_text("http://10.0.2.2:8080/deux.html\n")
-            _settings_wait(log, r"browser: at http://10\.0\.2\.2:8080/deux\.html", 60)
+            mon.type_text(base + "/deux.html\n")
+            _settings_wait(log, r"browser: at " + base_esc + r"/deux\.html", 60)
             _settings_wait(log, r"browser: title Page Deux", 60)
             # Second tab, back to the first one, then close it: its history has 2 entries.
             mon.key("ctrl-t")
@@ -17079,7 +17313,7 @@ def run_reopentab_scenario(iso, shot=None):
             _settings_wait(log, r"browser: home about:home", 20)
             mon.click(206, 105)
             _settings_wait(log, r"browser: tab switch 1/2", 20)
-            _settings_wait(log, r"browser: tab restore http://10\.0\.2\.2:8080/deux\.html", 20)
+            _settings_wait(log, r"browser: tab restore " + base_esc + r"/deux\.html", 20)
             mark = _log_size(log)
             mon.key("ctrl-w")
             _settings_wait_after(log, mark, r"browser: tab close onglets 1", 20)
@@ -17089,7 +17323,7 @@ def run_reopentab_scenario(iso, shot=None):
             mark = _log_size(log)
             mon.key("ctrl-shift-t")
             _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Shift\+T reopen tab", 20)
-            _settings_wait_after(log, mark, r"browser: tab reopen http://10\.0\.2\.2:8080/deux\.html", 20)
+            _settings_wait_after(log, mark, r"browser: tab reopen " + base_esc + r"/deux\.html", 20)
             _settings_wait_after(log, mark, r"browser: tab reopen history=3/3", 20)
             _settings_wait_after(log, mark, r"browser: title Page Deux", 20)
             time.sleep(0.4)
@@ -17097,7 +17331,7 @@ def run_reopentab_scenario(iso, shot=None):
             # The reopened tab still has the earlier page in its history.
             mark = _log_size(log)
             mon.click(178, 116)                 # Back button
-            _settings_wait_after(log, mark, r"browser: back http://10\.0\.2\.2:8080/un\.html", 60)
+            _settings_wait_after(log, mark, r"browser: back " + base_esc + r"/un\.html", 60)
             _settings_wait_after(log, mark, r"browser: title Page Un", 60)
             # Right click on the active (second) tab toggles its sound.
             mark = _log_size(log)
@@ -18683,7 +18917,7 @@ def run_appdefault_scenario(iso, shot=None):
         mon.shot("/tmp/wc-appdefault-applications.png")
         # Switch to Applications par defaut and choose an option for all 9 extensions.
         mark = _log_size(log1)
-        mon.click(191, 88 + 104 + 9 * 36 + 17)
+        mon.click(191, 88 + 104 + 9 * 33 + 17)
         _settings_wait_after(log1, mark, r"settings: page applications_par_defaut", 20)
         time.sleep(0.4)
         choices = [("txt", 652, 252), ("png", 652, 356), ("mp4", 652, 460),
@@ -19028,7 +19262,10 @@ def main():
             ("startsearch", run_startsearch_scenario),
             ("exprops", run_exprops_scenario),
             ("appdefault", run_appdefault_scenario),
-            ("clippin", run_clippin_scenario)]:
+            ("clippin", run_clippin_scenario),
+            ("extabgestures", run_extabgestures_scenario),
+            ("taskthumbclick", run_taskthumbclick_scenario),
+            ("notifpage", run_notifpage_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

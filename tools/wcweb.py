@@ -234,6 +234,7 @@ def main():
     directory = sys.argv[2] if len(sys.argv) > 2 else os.getcwd()
     H = functools.partial(Handler, directory=directory)
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    print("PORT %d" % srv.server_address[1], flush=True)
     srv.serve_forever()
 
 if __name__ == "__main__":

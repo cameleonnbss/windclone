@@ -100,6 +100,8 @@ int  settings_startpins_get(char names[][24], int *sizes, int max);
 void settings_startpins_set(char names[][24], const int *sizes, int n);
 
 /* Notification quiet hours ("Ne pas deranger"). */
+int  settings_notif_app(int idx);
+int  settings_notif_app_enabled(int idx);
 int  settings_dnd(void);
 int  settings_dnd_start_h(void);
 int  settings_dnd_end_h(void);

@@ -178,6 +178,14 @@ static int  startpin_init = 0;
 static int  setting_dnd_on = 0;
 static int  setting_dnd_start = 22;
 static int  setting_dnd_end = 7;
+/* Lot 30: per-application notification switches, persisted in [reseau]. */
+static const char *const notif_app_keys[5] = {
+    "note", "wordpad", "browser", "download", "calendar"
+};
+static const char *const notif_app_labels[5] = {
+    "Bloc-notes", "WordPad", "Navigateur", "Telechargements", "Calendrier"
+};
+static int setting_notif_app[5] = { 1, 1, 1, 1, 1 };
 static void settings_save(void);
 static int  name_editing = 0;
 static char name_buf[32];
@@ -221,12 +229,13 @@ static const struct {
     { "Confidentialité",  WC_ICON_NETWORK_GLOBE },
     { "securite",         WC_ICON_WARNING },
     { "mise_a_jour",      WC_ICON_UPDATE },
+    { "notifications",    WC_ICON_INFO },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
 static int nav_y(int y, int i)
 {
-    return y + 104 + i * 36;
+    return y + 104 + i * 33;
 }
 
 /* A section heading with the Windows 11 spacing: 20 px semibold, muted
@@ -1501,6 +1510,51 @@ static void page_display(int x, int y, int w, int h, int mx, int my)
     }
 }
 
+static void notif_switch_draw(int bx, int by, int on, int mxx, int myy)
+{
+    int hov = mxx >= bx && mxx < bx + 120 && myy >= by && myy < by + 32;
+    gfx_round_rect(bx, by, 120, 32, 5, on ? C_ACCENT_S : (hov ? C_HOVER_S : C_CARD_S));
+    if (!on) gfx_round_rect(bx, by, 120, 32, 5, C_BORDER_S);
+    gfx_text_ui(bx + (120 - gfx_text_ui_width(on ? "ON" : "OFF")) / 2, by + 9,
+                on ? "ON" : "OFF", on ? C_WHITE_S : C_INK_S);
+}
+
+static void page_notifications(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h;
+    heading(x, y, "Notifications", "Alertes des applications et Ne pas deranger");
+
+    card(x, y + 64, w, 70);
+    gfx_text_ui_bold(x + 16, y + 78, "Ne pas deranger", C_INK_S);
+    {
+        int st = setting_dnd_start, en = setting_dnd_end;
+        char range[24]; int n = 0;
+        const char *pre = "Plage : ";
+        while (*pre && n < 20) range[n++] = *pre++;
+        range[n++] = (char)('0' + st / 10);
+        range[n++] = (char)('0' + st % 10);
+        range[n++] = 'h'; range[n++] = '-';
+        range[n++] = (char)('0' + en / 10);
+        range[n++] = (char)('0' + en % 10);
+        range[n++] = 'h';
+        const char *suf = setting_dnd_on ? " (actif)" : " (inactif)";
+        for (int i = 0; suf[i] && n < 23; i++) range[n++] = suf[i];
+        range[n] = '\0';
+        gfx_text_ui(x + 16, y + 104, range, C_MUTED_S);
+    }
+    notif_switch_draw(x + w - 138, y + 82, setting_dnd_on, mx, my);
+
+    card(x, y + 148, w, 316);
+    gfx_text_ui_bold(x + 16, y + 160, "Applications", C_INK_S);
+    for (int i = 0; i < 5; i++) {
+        int ry = y + 184 + i * 58;
+        gfx_text_ui_bold(x + 16, ry + 12, notif_app_labels[i], C_INK_S);
+        gfx_text_ui(x + 16, ry + 30, setting_notif_app[i] ? "Notifications autorisees" : "Notifications bloquees",
+                    C_MUTED_S);
+        notif_switch_draw(x + w - 138, ry + 9, setting_notif_app[i], mx, my);
+    }
+}
+
 static void page_power(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
@@ -1794,7 +1848,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     {
         int pbx = x + SIDE_W - 42, pby = y + 14;
         int phot = mx >= pbx && mx < pbx + 28 && my >= pby && my < pby + 28;
-        if (page == 14) gfx_round_rect(pbx, pby, 28, 28, 5, C_HOVER_S);
+        if (page == 16) gfx_round_rect(pbx, pby, 28, 28, 5, C_HOVER_S);
         else if (phot) gfx_round_rect(pbx, pby, 28, 28, 5, C_HOT_S);
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16, pbx + 6, pby + 6, C_INK_S);
     }
@@ -2072,6 +2126,12 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_dnd_start);
     settings_append(buf, &p, "\ndnd_end=");
     settings_append_int(buf, &p, setting_dnd_end);
+    for (int i = 0; i < 5; i++) {
+        settings_append(buf, &p, "\nnotif_");
+        settings_append(buf, &p, notif_app_keys[i]);
+        settings_append(buf, &p, "=");
+        settings_append_int(buf, &p, setting_notif_app[i] ? 1 : 0);
+    }
     settings_append(buf, &p, "\nstartpins=");
     settings_append_int(buf, &p, startpin_init ? 1 : 0);
     for (int i = 0; i < startpin_n; i++) {
@@ -2183,6 +2243,7 @@ void settings_load(void)
     setting_dnd_on = 0;
     setting_dnd_start = 22;
     setting_dnd_end = 7;
+    for (int ai = 0; ai < 5; ai++) setting_notif_app[ai] = 1;
 
     char buf[4096];
     buf[0] = '\0';
@@ -2297,7 +2358,12 @@ void settings_load(void)
                 if (v < 0) v = 0;
                 if (v > 23) v = 23;
                 setting_dnd_end = v;
-            } else if (strncmp(q, "startpins=", 10) == 0) {
+            } else if (strncmp(q, "notif_note=", 11) == 0) setting_notif_app[0] = (q[11] == '1') ? 1 : 0;
+            else if (strncmp(q, "notif_wordpad=", 14) == 0) setting_notif_app[1] = (q[14] == '1') ? 1 : 0;
+            else if (strncmp(q, "notif_browser=", 14) == 0) setting_notif_app[2] = (q[14] == '1') ? 1 : 0;
+            else if (strncmp(q, "notif_download=", 15) == 0) setting_notif_app[3] = (q[15] == '1') ? 1 : 0;
+            else if (strncmp(q, "notif_calendar=", 15) == 0) setting_notif_app[4] = (q[15] == '1') ? 1 : 0;
+            else if (strncmp(q, "startpins=", 10) == 0) {
                 startpin_init = (q[10] == '1') ? 1 : 0;
             } else if (strncmp(q, "startpin=", 9) == 0) {
                 const char *r = q + 9;
@@ -2623,6 +2689,17 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_dnd_start);
     serial_write("-");
     serial_write_dec((uint64_t)setting_dnd_end);
+    serial_write("\n");
+    serial_write("settings: notif apps note=");
+    serial_write_dec((uint64_t)setting_notif_app[0]);
+    serial_write(" wordpad=");
+    serial_write_dec((uint64_t)setting_notif_app[1]);
+    serial_write(" browser=");
+    serial_write_dec((uint64_t)setting_notif_app[2]);
+    serial_write(" download=");
+    serial_write_dec((uint64_t)setting_notif_app[3]);
+    serial_write(" calendar=");
+    serial_write_dec((uint64_t)setting_notif_app[4]);
     serial_write("\n");
     serial_write("settings: power screen=");
     serial_write_dec((uint64_t)setting_screen_off);
@@ -3365,8 +3442,9 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 11) page_privacy(cx, y + 24, cw, h, mx, my);
     else if (page == 12) page_security(cx, y + 24, cw, h, mx, my);
     else if (page == 13) page_update(cx, y + 24, cw, h, mx, my);
-    else if (page == 14) page_power(cx, y + 24, cw, h, mx, my);
-    else page_storage(cx, y + 24, cw, h);
+    else if (page == 14) page_notifications(cx, y + 24, cw, h, mx, my);
+    else if (page == 15) page_storage(cx, y + 24, cw, h);
+    else page_power(cx, y + 24, cw, h, mx, my);
 
     if (uninstall_confirm && page == 4) {
         int mw = 380, mh = 160;
@@ -3435,10 +3513,10 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     if (mx >= x && mx < x + SIDE_W && my >= y) {
         int pbx = x + SIDE_W - 42, pby = y + 14;
         if (mx >= pbx && mx < pbx + 28 && my >= pby && my < pby + 28) {
-            page = 14;
+            page = 16;
             scroll = 0;
             uninstall_confirm = 0;
-            klog("wm: settings page %d", 14);
+            klog("wm: settings page %d", 16);
             serial_write("settings: page power\n");
             return 1;
         }
@@ -3941,6 +4019,35 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     }
 
     if (page == 14) {
+        int py = y + 24;
+        int bx = cx + cw - 138, by = py + 82;
+        if (mx >= bx && mx < bx + 120 && my >= by && my < by + 32) {
+            setting_dnd_on = setting_dnd_on ? 0 : 1;
+            settings_save();
+            serial_write("settings: notif dnd ");
+            serial_write(setting_dnd_on ? "on " : "off ");
+            serial_write_dec((uint64_t)setting_dnd_start);
+            serial_write("-");
+            serial_write_dec((uint64_t)setting_dnd_end);
+            serial_write("\n");
+            return 1;
+        }
+        for (int i = 0; i < 5; i++) {
+            int ry = py + 184 + i * 58;
+            bx = cx + cw - 138; by = ry + 9;
+            if (mx >= bx && mx < bx + 120 && my >= by && my < by + 32) {
+                setting_notif_app[i] = setting_notif_app[i] ? 0 : 1;
+                settings_save();
+                serial_write("settings: notif app ");
+                serial_write(notif_app_keys[i]);
+                serial_write(setting_notif_app[i] ? " on\n" : " off\n");
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    if (page == 16) {
         static const int popts2[5] = { 1, 5, 10, 30, 0 };
         int pby = y + 24 + 112;
         for (int i = 0; i < 5; i++) {
@@ -3996,6 +4103,8 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 setting_time24 = (i == 0) ? 1 : 0;
                 settings_save();
                 serial_write("settings: time24 ");
+                serial_write(setting_time24 ? "24\n" : "12\n");
+                serial_write("settings: time format ");
                 serial_write(setting_time24 ? "24\n" : "12\n");
                 desktop_request_paint();
                 return 1;
@@ -4268,7 +4377,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 void settings_open_page(int p)
 {
     if (p < 0) p = 0;
-    if (p > 15) p = 13;
+    if (p > 16) p = 13;
     page = p;
     scroll = 0;
     uninstall_confirm = 0;
@@ -4697,6 +4806,12 @@ void settings_startpins_set(char names[][24], const int *sizes, int n)
     settings_save();
 }
 
+int settings_notif_app(int idx)
+{
+    if (idx < 0 || idx > 4) return 1;
+    return setting_notif_app[idx];
+}
+int settings_notif_app_enabled(int idx) { return settings_notif_app(idx); }
 int settings_dnd(void) { return setting_dnd_on; }
 int settings_dnd_start_h(void) { return setting_dnd_start; }
 int settings_dnd_end_h(void) { return setting_dnd_end; }

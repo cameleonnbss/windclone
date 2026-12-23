@@ -5925,14 +5925,49 @@ static void notif_quiet_flush(void)
     serial_write("\n");
 }
 
+static int notif_str_has(const char *s, const char *needle)
+{
+    if (!s || !needle) return 0;
+    for (int i = 0; s[i]; i++) {
+        int k = 0;
+        while (needle[k] && s[i + k] == needle[k]) k++;
+        if (!needle[k]) return 1;
+    }
+    return 0;
+}
+static int notif_app_index(const char *title)
+{
+    if (notif_str_has(title, "Bloc-notes") || notif_str_has(title, "bloc-notes")) return 0;
+    if (notif_str_has(title, "WordPad") || notif_str_has(title, "wordpad")) return 1;
+    if (notif_str_has(title, "Navigateur") || notif_str_has(title, "navigateur")) return 2;
+    if (notif_str_has(title, "Telechargement") || notif_str_has(title, "Téléchargement")) return 3;
+    if (notif_str_has(title, "Calendrier") || notif_str_has(title, "calendrier") ||
+        notif_str_has(title, "Horloge") || notif_str_has(title, "Alarme") ||
+        notif_str_has(title, "Rappel")) return 4;
+    return -1;
+}
 void desktop_notify(const char *title, const char *text, int icon)
 {
+    int app = notif_app_index(title);
+    if (app >= 0 && !settings_notif_app(app)) {
+        serial_write("notif: app muted ");
+        serial_write(title ? title : "");
+        serial_write("\n");
+        return;
+    }
     if (notif_quiet_now()) { notif_hold_add(title, text, icon); return; }
     notif_push(title, text, icon);
     audio_notify_sound();
 }
 static void notif_push_alarm(const char *t, const char *x, int icon, int alarm_idx)
 {
+    int app = notif_app_index(t);
+    if (app >= 0 && !settings_notif_app(app)) {
+        serial_write("notif: app muted ");
+        serial_write(t ? t : "");
+        serial_write("\n");
+        return;
+    }
     if (notif_quiet_now()) { notif_hold_add(t, x, icon); return; }
     notif_push(t, x, icon);
     if (!notif_alarm_init) { for (int i = 0; i < NOTIF_MAX; i++) notif_alarm[i] = -1; notif_alarm_init = 1; }
@@ -8332,6 +8367,11 @@ void desktop_key(int ev)
 
     case WC_SYS_REOPEN_TAB: {
         serial_write("wm: shortcut Ctrl+Shift+T reopen tab\n");
+        if (win_is_explorer(focused())) {
+            explorer_reopen_tab_inst(wins[focused()].ex_inst);
+            painted_once = 0;
+            break;
+        }
         int tp = desktop_key_pid();
         if (tp > 0 && keyboard_owner() == tp) {
             keyboard_push(28);
@@ -8486,6 +8526,8 @@ static void open_fixed(int id)
     if (id == WIN_DEVMGR) desktop_notify("Gestionnaire de peripheriques", "Fenetre ouverte", WIN_DEVMGR);
     if (id == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
     if (id == WIN_CALC) desktop_notify("Calculatrice", "Fenetre ouverte", WIN_CALC);
+    if (id == WIN_NOTE) desktop_notify("Bloc-notes", "Fenetre ouverte", WIN_NOTE);
+    if (id == WIN_WORDPAD) desktop_notify("WordPad", "Fenetre ouverte", WIN_WORDPAD);
 }
 
 /* Shared launcher for the Start menu and pinned taskbar apps. */
@@ -9222,14 +9264,41 @@ static void handle_press(int mx, int my, int W, int H)
         tb_card_rect(W, H, &cx, &cy);
         if (mx >= cx && mx < cx + TB_CARD_W && my >= cy && my < cy + TB_CARD_H) {
             int id = tb_thumb_win;
-            if (wins[id].open) {
-                wins[id].min = 0;
-                wins[id].anim_min = 0;
-                raise_window(id);
-                serial_write("wm: thumbnail activate ");
-                serial_write(wins[id].title ? wins[id].title : "");
+            int xb = cx + TB_CARD_W - 30, yb = cy + 6;
+            if (mx >= xb && mx < xb + 24 && my >= yb && my < yb + 24) {
+                const char *ct = wins[id].title ? wins[id].title : "";
+                serial_write("wm: thumbnail close ");
+                serial_write_dec((uint64_t)id);
+                serial_write(" ");
+                serial_write(ct);
                 serial_write("\n");
-                klog("wm: thumbnail activate %s", wins[id].title ? wins[id].title : "");
+                klog("wm: thumbnail close %d %s", id, ct);
+                tb_thumb_open = 0;
+                tb_thumb_id = -1;
+                close_window(id);
+                painted_once = 0;
+                serial_write("wm: thumbnail hide\n");
+                serial_write("wm: tasktip hide\n");
+                return;
+            }
+            if (wins[id].open) {
+                if (focused() == id) {
+                    wins[id].min = 1;
+                    wins[id].anim_min = anim_clock();
+                    wins[id].paint_close = 0;
+                    serial_write("wm: thumbnail minimise ");
+                    serial_write(wins[id].title ? wins[id].title : "");
+                    serial_write("\n");
+                    klog("wm: thumbnail minimise %s", wins[id].title ? wins[id].title : "");
+                } else {
+                    wins[id].min = 0;
+                    wins[id].anim_min = 0;
+                    raise_window(id);
+                    serial_write("wm: thumbnail activate ");
+                    serial_write(wins[id].title ? wins[id].title : "");
+                    serial_write("\n");
+                    klog("wm: thumbnail activate %s", wins[id].title ? wins[id].title : "");
+                }
             }
             tb_thumb_open = 0;
             tb_thumb_id = -1;
@@ -10678,6 +10747,8 @@ void wm_open_program(int slot, int pid)
     w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
     w->title = shell_program_name(slot);
     w->task  = shell_program_name(slot);
+    if (strcmp(w->title, "browser") == 0)
+        desktop_notify("Navigateur", "Fenetre ouverte", WIN_PROGRAM);
     w->kind  = WIN_PROGRAM;
     w->slot  = slot;
     w->pid   = pid;
@@ -12318,6 +12389,7 @@ void desktop_frame(void)
     int right_press = mouse_take_right_press();
     int mid_press = mouse_take_middle_press();
     int wheel = mouse_take_wheel();
+    int mid_used = 0;
     if (mid_press && tb_thumb_open) {
         int cx, cy;
         tb_card_rect(W, H, &cx, &cy);
@@ -12334,7 +12406,32 @@ void desktop_frame(void)
             tb_thumb_id = -1;
             close_window(cid);
             painted_once = 0;
+            mid_used = 1;
         }
+    }
+    if (mid_press && !mid_used) {
+        for (int wi = 0; wi < 2; wi++) {
+            int wid = wi ? WIN_EXPLORER2 : WIN_EXPLORER;
+            struct window *we = &wins[wid];
+            if (!we->open || we->min) continue;
+            if (mx >= we->x + 1 && mx < we->x + 1 + we->w - 2 &&
+                my >= we->y + TITLE_H && my < we->y + TITLE_H + we->h - TITLE_H - 1) {
+                if (explorer_middle_click_inst(we->ex_inst, we->x + 1, we->y + TITLE_H,
+                                              we->w - 2, we->h - TITLE_H - 1, mx, my)) {
+                    if (explorer_take_close(we->ex_inst)) close_window(wid);
+                    painted_once = 0;
+                    mid_used = 1;
+                    break;
+                }
+            }
+        }
+    }
+    for (int wi = 0; wi < 2; wi++) {
+        int wid = wi ? WIN_EXPLORER2 : WIN_EXPLORER;
+        struct window *we = &wins[wid];
+        if (we->open && !we->min)
+            explorer_tabs_tick_inst(we->ex_inst, we->x + 1, we->y + TITLE_H,
+                                    we->w - 2, we->h - TITLE_H - 1);
     }
     prev_left = left;
     if (screensaver_active && (press || right_press)) {
@@ -13262,15 +13359,22 @@ void desktop_frame(void)
             gfx_fill(cx + 8, cy + 8, 244, 150, C_TASKBAR);
         }
         gfx_frame(cx + 8, cy + 8, 244, 150, C_CHROME_EDGE);
+        {
+            int xb = cx + TB_CARD_W - 30, yb = cy + 6;
+            int xhot = mx >= xb && mx < xb + 24 && my >= yb && my < yb + 24;
+            gfx_round_rect(xb, yb, 24, 24, 4, xhot ? gfx_rgb(0xC4, 0x2B, 0x1C) : C_BODY);
+            if (!xhot) gfx_frame(xb, yb, 24, 24, C_CHROME_EDGE);
+            gfx_text_ui(xb + 8, yb + 5, "x", xhot ? C_WHITE : C_INK);
+        }
         gfx_text_ui_ellipsis(cx + 10, cy + 166, tb_tip_title,
-                             TB_CARD_W - 20 - (tb_tip_count > 1 ? 28 : 0), C_INK);
+                             TB_CARD_W - 42 - (tb_tip_count > 1 ? 28 : 0), C_INK);
         if (tb_tip_count > 1) {
             char nb[8]; nb[0] = '('; nb[1] = (char)('0' + (tb_tip_count > 9 ? 9 : tb_tip_count)); nb[2] = ')'; nb[3] = '\0';
             gfx_text_ui(cx + TB_CARD_W - 30, cy + 166, nb, C_MUTED);
-            gfx_text_ui_ellipsis(cx + 10, cy + 186, "Clic: ouvrir  Milieu: fermer",
+            gfx_text_ui_ellipsis(cx + 10, cy + 186, "Clic: basculer  X: fermer",
                                  TB_CARD_W - 20, C_MUTED);
         } else {
-            gfx_text_ui_ellipsis(cx + 10, cy + 186, "Clic: ouvrir  Milieu: fermer",
+            gfx_text_ui_ellipsis(cx + 10, cy + 186, "Clic: basculer  X: fermer",
                                  TB_CARD_W - 20, C_MUTED);
         }
     }

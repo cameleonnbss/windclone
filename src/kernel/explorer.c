@@ -161,6 +161,15 @@ static int  ex_hist_i = -1;
 static char ex_tab_hist[4][16][96];
 static int  ex_tab_hist_n[4];
 static int  ex_tab_hist_i[4];
+/* Lot 30: tab drag reorder, middle-click close and last-closed reopen. */
+static int  ex_tab_drag_from = -1, ex_tab_drag_x0, ex_tab_drag_active, ex_tab_drag_target = -1;
+static int  ex_last_closed_valid;
+static char ex_last_closed_path[128];
+static char ex_last_closed_hist[16][96];
+static int  ex_last_closed_hist_n, ex_last_closed_hist_i;
+static char ex_tab_swap_path[128];
+static char ex_tab_swap_hist[16][96];
+static int  ex_tab_swap_hist_n, ex_tab_swap_hist_i;
 
 /* Clickable breadcrumb segments: screen x, width, flat path. */
 static int  ex_crumb_n;
@@ -1643,6 +1652,66 @@ static void ex_tab_load_hist(void)
     for (int i = 0; i < ex_hist_n; i++)
         ex_copy(ex_hist[i], 96, ex_tab_hist[ex_tab_active][i]);
 }
+static void ex_tab_copy_data(int dst, int src)
+{
+    ex_copy(ex_tab_path[dst], 128, ex_tab_path[src]);
+    ex_tab_hist_n[dst] = ex_tab_hist_n[src];
+    ex_tab_hist_i[dst] = ex_tab_hist_i[src];
+    for (int i = 0; i < 16; i++)
+        ex_copy(ex_tab_hist[dst][i], 96, ex_tab_hist[src][i]);
+}
+static void ex_tab_save_last_closed(int t)
+{
+    if (t < 0 || t >= ex_tab_count) return;
+    ex_tab_sync_hist();
+    ex_copy(ex_last_closed_path, 128, ex_tab_path[t]);
+    ex_last_closed_hist_n = ex_tab_hist_n[t];
+    ex_last_closed_hist_i = ex_tab_hist_i[t];
+    for (int i = 0; i < 16; i++)
+        ex_copy(ex_last_closed_hist[i], 96, ex_tab_hist[t][i]);
+    ex_last_closed_valid = 1;
+}
+static void ex_tab_reorder(int from, int to)
+{
+    if (from < 0 || from >= ex_tab_count || to < 0 || to >= ex_tab_count || from == to) return;
+    ex_tab_sync_hist();
+    ex_copy(ex_tab_swap_path, 128, ex_tab_path[from]);
+    ex_tab_swap_hist_n = ex_tab_hist_n[from];
+    ex_tab_swap_hist_i = ex_tab_hist_i[from];
+    for (int i = 0; i < 16; i++)
+        ex_copy(ex_tab_swap_hist[i], 96, ex_tab_hist[from][i]);
+    if (from < to) {
+        for (int i = from; i < to; i++) ex_tab_copy_data(i, i + 1);
+    } else {
+        for (int i = from; i > to; i--) ex_tab_copy_data(i, i - 1);
+    }
+    ex_copy(ex_tab_path[to], 128, ex_tab_swap_path);
+    ex_tab_hist_n[to] = ex_tab_swap_hist_n;
+    ex_tab_hist_i[to] = ex_tab_swap_hist_i;
+    for (int i = 0; i < 16; i++)
+        ex_copy(ex_tab_hist[to][i], 96, ex_tab_swap_hist[i]);
+    ex_tab_active = to;
+    ex_tab_load_hist();
+    ex_copy(ex_path, 96, ex_tab_path[to]);
+    ex_path_save();
+    ex_sel = -1; ex_page = 0;
+    ex_scan();
+    serial_write("wm: explorer tab reorder ");
+    serial_write_dec((uint64_t)(from + 1));
+    serial_write(" -> ");
+    serial_write_dec((uint64_t)(to + 1));
+    serial_write("\n");
+    serial_write("explorer: tab reorder ");
+    serial_write_dec((uint64_t)(from + 1));
+    serial_write(":");
+    serial_write_dec((uint64_t)(to + 1));
+    serial_write(" count=");
+    serial_write_dec((uint64_t)ex_tab_count);
+    serial_write("\n");
+    serial_write("wm: explorer address ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write("\n");
+}
 static void ex_tab_new_same(void)
 {
     if (ex_tab_count >= 4) return;
@@ -1689,6 +1758,12 @@ static void ex_tab_switch_to(int t)
 static void ex_tab_close_active(void)
 {
     if (ex_tab_count <= 1) { ex_request_window_close(); return; }
+    int t = ex_tab_active;
+    ex_tab_save_last_closed(t);
+    char closed[128];
+    ex_copy(closed, 128, ex_tab_path[t]);
+    for (int i = t; i < ex_tab_count - 1; i++)
+        ex_tab_copy_data(i, i + 1);
     ex_tab_count--;
     if (ex_tab_active >= ex_tab_count) ex_tab_active = ex_tab_count - 1;
     ex_tab_load_hist();
@@ -1697,6 +1772,52 @@ static void ex_tab_close_active(void)
     ex_sel = -1; ex_page = 0;
     ex_scan();
     klog("wm: explorer tab close %d", ex_tab_count);
+    serial_write("explorer: tab close ");
+    serial_write(closed[0] ? closed : "C:\\");
+    serial_write(" remaining=");
+    serial_write_dec((uint64_t)ex_tab_count);
+    serial_write("\n");
+    serial_write("wm: explorer address ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write("\n");
+}
+static void ex_tab_close_tab(int t)
+{
+    if (t < 0 || t >= ex_tab_count) return;
+    if (ex_tab_count <= 1) { ex_request_window_close(); return; }
+    if (t != ex_tab_active) ex_tab_switch_to(t);
+    ex_tab_close_active();
+}
+static void ex_tab_reopen_last(void)
+{
+    if (!ex_last_closed_valid) {
+        serial_write("explorer: tab reopen none\n");
+        return;
+    }
+    if (ex_tab_count >= 4) {
+        serial_write("explorer: tab reopen refused full\n");
+        return;
+    }
+    ex_tab_sync_hist();
+    int t = ex_tab_count++;
+    ex_tab_active = t;
+    ex_copy(ex_tab_path[t], 128, ex_last_closed_path);
+    ex_tab_hist_n[t] = ex_last_closed_hist_n;
+    ex_tab_hist_i[t] = ex_last_closed_hist_i;
+    for (int i = 0; i < 16; i++)
+        ex_copy(ex_tab_hist[t][i], 96, ex_last_closed_hist[i]);
+    ex_tab_load_hist();
+    ex_copy(ex_path, 96, ex_last_closed_path);
+    ex_path_save();
+    ex_sel = -1; ex_page = 0;
+    ex_scan();
+    ex_last_closed_valid = 0;
+    serial_write("explorer: tab reopen ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write(" count=");
+    serial_write_dec((uint64_t)ex_tab_count);
+    serial_write("\n");
+    klog("wm: explorer tab reopen %s count=%d", ex_path, ex_tab_count);
     serial_write("wm: explorer address ");
     serial_write(ex_path[0] ? ex_path : "C:\\");
     serial_write("\n");
@@ -2409,6 +2530,11 @@ struct ex_state {
     int ex_sort_asc, ex_sort_col, ex_view, ex_preview_on;
     int ex_tab_count, ex_tab_active;
     char ex_tab_path[4][128];
+    int ex_tab_drag_from, ex_tab_drag_x0, ex_tab_drag_active, ex_tab_drag_target;
+    int ex_last_closed_valid;
+    char ex_last_closed_path[128];
+    char ex_last_closed_hist[16][96];
+    int ex_last_closed_hist_n, ex_last_closed_hist_i;
     char ex_filter[64];
     int ex_filter_len, ex_ftype, ex_fdate, ex_fsize;
     int ex_page;
@@ -2458,7 +2584,7 @@ static int ex_st_valid[2];
 #define EX_STATE_FIELDS(F) \
     F(ex_path) F(ex_net_url) F(ex_net_fetching) F(ex_net_done) F(ex_net_open_pending) \
     F(ex_sel) F(ex_sel_anchor) F(ex_selected) F(ex_sort_asc) F(ex_sort_col) F(ex_view) F(ex_preview_on) \
-    F(ex_tab_count) F(ex_tab_active) F(ex_tab_path) F(ex_filter) F(ex_filter_len) \
+    F(ex_tab_count) F(ex_tab_active) F(ex_tab_path) F(ex_tab_drag_from) F(ex_tab_drag_x0) F(ex_tab_drag_active) F(ex_tab_drag_target) F(ex_last_closed_valid) F(ex_last_closed_path) F(ex_last_closed_hist) F(ex_last_closed_hist_n) F(ex_last_closed_hist_i) F(ex_filter) F(ex_filter_len) \
     F(ex_ftype) F(ex_fdate) F(ex_fsize) F(ex_page) F(ex_click_tick) F(ex_click_row) F(ex_count) \
     F(ex_rows) F(ex_status) F(ex_ctx) F(ex_ctx_x) F(ex_ctx_y) F(ex_ctx_idx) F(ex_ctx_view) \
     F(ex_ctx_new) F(ex_ctx_send) F(ex_inline) F(ex_inline_fresh) F(ex_inline_buf) F(ex_inline_len) \
@@ -2499,6 +2625,8 @@ static void ex_state_default(void)
     ex_copy(ex_status, (int)sizeof ex_status, "Pret");
     ex_sel = -1; ex_sel_anchor = -1; ex_sort_asc = 1; ex_view = 0;
     ex_tab_count = 1; ex_tab_active = 0;
+    ex_tab_drag_from = -1; ex_tab_drag_active = 0; ex_tab_drag_target = -1;
+    ex_last_closed_valid = 0;
     ex_ctx_idx = -1; ex_click_row = -1; ex_hist_i = -1;
     for (int i = 0; i < 4; i++) ex_tab_hist_i[i] = -1;
 }
@@ -4313,11 +4441,16 @@ static void explorer_draw_body(int x, int y, int w, int h)
     for (int t = 0; t < ex_tab_count; t++) {
         int tw = 120;
         uint32_t bg = (t == ex_tab_active) ? C_WHITE_CHROME : gfx_rgb(0xD8, 0xD8, 0xD8);
+        if (ex_tab_drag_active && t == ex_tab_drag_from) bg = C_HOVER_CHROME;
         gfx_round_rect(tabx, y + 2, tw, 20, 4, bg);
         gfx_text_ui_ellipsis(tabx + 8, y + 7, ex_tab_path[t][0] ? ex_tab_path[t] : "Nouvel onglet", tw - 26, C_INK_CHROME);
         /* close button */
         gfx_text_ui(tabx + tw - 14, y + 7, "x", C_MUTED_CHROME);
         tabx += tw + 4;
+    }
+    if (ex_tab_drag_active && ex_tab_drag_target >= 0 && ex_tab_drag_target < ex_tab_count) {
+        int ix = x + 4 + ex_tab_drag_target * 124;
+        gfx_fill(ix + 90, y + 2, 3, 20, C_ACCENT_CHROME);
     }
     if (ex_tab_count < 4) {
         gfx_round_rect(tabx, y + 2, 24, 20, 4, gfx_rgb(0xE8, 0xE8, 0xE8));
@@ -5207,6 +5340,26 @@ static void explorer_draw_body(int x, int y, int w, int h)
     }
 }
 
+static int explorer_middle_click_body(int x, int y, int w, int h, int mx, int my)
+{
+    (void)w; (void)h;
+    if (my >= y && my < y + 24) {
+        int tabx = x + 4;
+        for (int t = 0; t < ex_tab_count; t++) {
+            int tw = 120;
+            if (mx >= tabx && mx < tabx + tw) {
+                serial_write("explorer: tab middle close ");
+                serial_write_dec((uint64_t)(t + 1));
+                serial_write("\n");
+                ex_tab_close_tab(t);
+                return 1;
+            }
+            tabx += tw + 4;
+        }
+    }
+    return 0;
+}
+
 static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
 {
     if (my >= y && my < y + 24) {
@@ -5216,14 +5369,13 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             if (mx >= tabx && mx < tabx + tw) {
                 /* close button? */
                 if (mx >= tabx + tw - 16) {
-                    if (ex_tab_count > 1) {
-                        if (t != ex_tab_active) ex_tab_switch_to(t);
-                        ex_tab_close_active();
-                    } else {
-                        ex_request_window_close();
-                    }
+                    ex_tab_close_tab(t);
                 } else {
                     ex_tab_switch_to(t);
+                    ex_tab_drag_from = t;
+                    ex_tab_drag_x0 = mx;
+                    ex_tab_drag_active = 0;
+                    ex_tab_drag_target = t;
                 }
                 return 1;
             }
@@ -6598,5 +6750,57 @@ int explorer_key_inst(int inst, int ch)
     return r;
 }
 int explorer_key(int ch) { return explorer_key_inst(0, ch); }
+
+int explorer_middle_click_inst(int inst, int x, int y, int w, int h, int mx, int my)
+{
+    ex_inst_enter(inst);
+    int r = explorer_middle_click_body(x, y, w, h, mx, my);
+    if (inst > 0) ex_log_inst_state(inst);
+    else ex_save_current();
+    return r;
+}
+
+void explorer_tabs_tick_inst(int inst, int x, int y, int w, int h)
+{
+    (void)y; (void)w; (void)h;
+    ex_inst_enter(inst);
+    if (ex_tab_drag_from < 0) return;
+    if (ex_tab_drag_from >= ex_tab_count) {
+        ex_tab_drag_from = -1; ex_tab_drag_active = 0; ex_tab_drag_target = -1;
+        return;
+    }
+    if (!mouse_left()) {
+        int from = ex_tab_drag_from;
+        int was = ex_tab_drag_active;
+        int to = ex_tab_drag_target;
+        ex_tab_drag_from = -1; ex_tab_drag_active = 0; ex_tab_drag_target = -1;
+        if (was && to >= 0 && to < ex_tab_count && to != from)
+            ex_tab_reorder(from, to);
+        if (inst > 0) ex_log_inst_state(inst);
+        else ex_save_current();
+        return;
+    }
+    int mx = mouse_x();
+    if (!ex_tab_drag_active) {
+        int d = mx - ex_tab_drag_x0;
+        if (d < 0) d = -d;
+        if (d > 6) ex_tab_drag_active = 1;
+    }
+    if (ex_tab_drag_active) {
+        int rel = mx - (x + 4);
+        int idx = rel / 124;
+        if (idx < 0) idx = 0;
+        if (idx >= ex_tab_count) idx = ex_tab_count - 1;
+        ex_tab_drag_target = idx;
+    }
+}
+
+void explorer_reopen_tab_inst(int inst)
+{
+    ex_inst_enter(inst);
+    ex_tab_reopen_last();
+    if (inst > 0) ex_log_inst_state(inst);
+    else ex_save_current();
+}
 
 void explorer_show_properties_selected(void) { explorer_show_properties_selected_inst(0); }

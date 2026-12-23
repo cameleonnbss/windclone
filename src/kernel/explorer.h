@@ -70,6 +70,9 @@ void explorer_drop_message(const char *msg);
 /* Lot 29: instance-aware API. inst 0 is the first window, inst 1 the second. */
 void explorer_draw_inst(int inst, int x, int y, int w, int h);
 int  explorer_click_inst(int inst, int x, int y, int w, int h, int mx, int my);
+int  explorer_middle_click_inst(int inst, int x, int y, int w, int h, int mx, int my);
+void explorer_tabs_tick_inst(int inst, int x, int y, int w, int h);
+void explorer_reopen_tab_inst(int inst);
 int  explorer_right_click_inst(int inst, int x, int y, int w, int h, int mx, int my);
 void explorer_wheel_inst(int inst, int x, int y, int w, int h, int mx, int my, int delta);
 int  explorer_typing_inst(int inst);
