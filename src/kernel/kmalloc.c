@@ -32,6 +32,10 @@ struct block {
 static struct block *list_head;
 static uint64_t heap_used;        /* bytes of the arena already carved   */
 static uint64_t heap_mapped;      /* bytes actually backed by frames     */
+static uint64_t heap_live;        /* payload bytes in used blocks        */
+static uint64_t heap_peak;
+static uint64_t heap_alloc_calls;
+static uint64_t heap_free_calls;
 
 static void add_block(void *addr, uint64_t size)
 {
@@ -72,6 +76,10 @@ void kmalloc_init(void)
     list_head = NULL;
     heap_used = 0;
     heap_mapped = 0;
+    heap_live = 0;
+    heap_peak = 0;
+    heap_alloc_calls = 0;
+    heap_free_calls = 0;
 
     /* Seed the arena with one block right at the base. */
     if (!heap_grow(HEAP_GROW_STEP))
@@ -105,6 +113,10 @@ void *kmalloc(size_t bytes_v)
             b->size      = bytes;
         }
         b->used = 1;
+        heap_alloc_calls++;
+        heap_live += b->size;
+        if (heap_live > heap_peak)
+            heap_peak = heap_live;
         return (uint8_t *)b + HDR_SIZE;
     }
 
@@ -131,6 +143,11 @@ void kfree(void *ptr_v)
     if (!b->used)
         panic("kfree: double free");
     b->used = 0;
+    heap_free_calls++;
+    if (heap_live >= b->size)
+        heap_live -= b->size;
+    else
+        heap_live = 0;
     /* forward coalesce: absorb the next block while it is adjacent
      * and already free — the classic trick that beats fragmentation */
     while (b->next != NULL && b->next->used == 0 &&
@@ -157,4 +174,22 @@ void *kcalloc(size_t count, size_t bytes)
 size_t heap_mapped_bytes(void)
 {
     return (size_t)heap_mapped;
+}
+
+void heap_get_stats(struct heap_stats *out)
+{
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof *out);
+    out->mapped = heap_mapped;
+    out->used = heap_used;
+    out->live_bytes = heap_live;
+    out->peak_bytes = heap_peak;
+    out->alloc_calls = heap_alloc_calls;
+    out->free_calls = heap_free_calls;
+    for (struct block *b = list_head; b != NULL; b = b->next) {
+        out->blocks++;
+        if (!b->used)
+            out->free_blocks++;
+    }
 }

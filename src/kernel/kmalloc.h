@@ -29,4 +29,17 @@ void *kcalloc(size_t count, size_t bytes);   /* zeroed, one block */
 /* Bytes of heap that are currently mapped into physical frames. */
 size_t heap_mapped_bytes(void);
 
+struct heap_stats {
+    uint64_t mapped;       /* bytes backed by physical frames        */
+    uint64_t used;         /* bytes of the virtual arena carved      */
+    uint64_t live_bytes;   /* payload bytes in used blocks           */
+    uint64_t peak_bytes;   /* highest live_bytes ever reached        */
+    uint64_t alloc_calls;
+    uint64_t free_calls;
+    uint64_t blocks;       /* total blocks in the free list          */
+    uint64_t free_blocks;
+};
+
+void heap_get_stats(struct heap_stats *out);
+
 #endif

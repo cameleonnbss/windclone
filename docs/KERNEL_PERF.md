@@ -1,0 +1,48 @@
+# Kernel audit — boot and runtime cost
+
+Measured on QEMU 8.2.2 (TCG, `-m 512`, 1024x768, e1000), guest TSC calibrated
+against the PIT. Reproduce with `python3 tools/kernel-perf.py windclone.iso` and
+read the `perf:` lines on the serial log.
+
+## Baseline (0.1.446 + audit instrumentation)
+
+Boot milestones, milliseconds since kernel entry:
+
+| Phase | Time | Delta |
+|---|---:|---:|
+| pmm (frame allocator) | 4.4 | 4.4 |
+| paging (own page tables) | 5.4 | 1.0 |
+| gfx (linear framebuffer) | 6.8 | 1.4 |
+| heap (kmalloc selftest) | 10.1 | 3.3 |
+| interrupts (IDT + PIT + PS/2) | 21.8 | 11.7 |
+| initrd (tar parse + VFS checks) | 34.2 | 12.4 |
+| vfs (tmpfs selftest) | 98.0 | 63.8 |
+| disk (ATA/FAT16 probe) | 101.7 | 3.7 |
+| desktop (first composed frame) | 662.4 | 560.6 |
+| startup demo (ring 3 + scheduler) | 2272.3 | 1609.9 |
+
+Runtime at startup-demo completion:
+
+- syscalls: 136
+- heap: 6 324 224 live bytes, 6 496 256 mapped, 8 allocations, 5 frees,
+  8 blocks in the free list
+- pmm free frames: 85 758
+- frames painted: 4, average 18 ms, max 26 ms
+
+Microbenchmarks (kernel text/render/flip paths):
+
+| Benchmark | Time |
+|---|---:|
+| `gfx_text_ui` x400 | 85 ms |
+| `gfx_text8` x400 | 63 ms |
+| `gfx_flip_rect` 8 x (320x200) | 2 ms |
+
+## Notes
+
+- The desktop startup cost (~560 ms) is dominated by the wallpaper cache
+  fill and the first full-screen composition (786 432 px flip).
+- The startup demo cost (~1.6 s) is the ring-3 boot sequence: two single
+  programs then five scheduler demos (`tick`, `spin`, `waiter`, `reaper`,
+  `orphan`), including timer preemption waits.
+- Frames average 18 ms under TCG, mostly from the full-screen wallpaper
+  blit on the animated phases; a partial repaint of a cursor is much smaller.
