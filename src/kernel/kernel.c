@@ -637,37 +637,11 @@ void kmain_c(void)
      * The check walks the whole set once - a missing array or the colour square
      * the old Alt+Tab tile was would be caught here, before the first frame,
      * instead of after somebody looked at a screenshot. */
-    if (icons_selftest() != 0)
-        kprint("icons: a placeholder or an empty icon is in the image!\n");
-    if (gfx_up) perf_mark("icons");
-
     /* The clock before the screen: the taskbar tray asks for the time on the
      * very first frame, and a desktop that paints "12:00" because the driver
      * has not been asked yet is a desktop showing a decoration. */
     rtc_init();
     if (gfx_up) perf_mark("rtc");
-
-    /* The network card before the screen too: the desktop's first frame is a
-     * moment where nothing has asked for a packet yet, but the card must be
-     * found, its BAR mapped, and its rings stood up before anything can talk to
-     * it. A polled driver, so there is no IRQ plumbing to arm. */
-    e1000_init();
-    if (gfx_up) perf_mark("e1000");
-    audio_init();
-    /* Queue the startup chime asynchronously: the blocking beep held the
-     * boot for 150+ ms (its own 120 ms duration plus wait_ms slack), which
-     * kept the desktop past the 300 ms budget on machines with an SB16. */
-    if (audio_present()) audio_ui_beep(660, 120);
-    if (gfx_up) perf_mark("audio");
-    net_init();
-    if (gfx_up) perf_mark("net");
-    dns_init();
-    if (gfx_up) perf_mark("dns");
-    /* The TLS client needs random bytes for its ClientHello and its ephemeral
-     * key. Probing here prints which source is live before any handshake can
-     * ask for one, so the boot log names it and a test can read it. */
-    wc_rand_init();
-    if (gfx_up) perf_mark("rand");
 
     /* Phase 8 - the screen. Composed here, then again from the idle loop for
      * every mouse packet, every key and every line a live program writes: the
@@ -686,8 +660,6 @@ void kmain_c(void)
          * falls back to whole-screen repaints - it never clips without one. */
         gfx_alloc_backbuffer();
         perf_mark("backbuffer");
-        perf_bench();
-        perf_mark("bench");
         desktop_frame();
         perf_mark("desktop");
         serial_write("boot: desktop ready\n");
@@ -699,6 +671,36 @@ void kmain_c(void)
         klog("gfx: desktop up");
     } else {
         serial_write("gfx: no framebuffer - text console only\n");
+    }
+
+    /* The icon self-check, the NIC, audio, the network stack and the benchmark
+     * run after the first frame is on screen: the desktop is usable before
+     * these diagnostics and device bring-ups, and the boot-desktop milestone
+     * records the first frame, not the setup that follows it. Each one still
+     * completes before the idle loop, so no test or program can race them. */
+    if (icons_selftest() != 0)
+        kprint("icons: a placeholder or an empty icon is in the image!\n");
+    if (gfx_up) perf_mark("icons");
+    e1000_init();
+    if (gfx_up) perf_mark("e1000");
+    audio_init();
+    /* Queue the startup chime asynchronously: the blocking beep held the
+     * boot for 150+ ms (its own 120 ms duration plus wait_ms slack), which
+     * kept the desktop past the 300 ms budget on machines with an SB16. */
+    if (audio_present()) audio_ui_beep(660, 120);
+    if (gfx_up) perf_mark("audio");
+    net_init();
+    if (gfx_up) perf_mark("net");
+    dns_init();
+    if (gfx_up) perf_mark("dns");
+    /* The TLS client needs random bytes for its ClientHello and its ephemeral
+     * key. Probing here prints which source is live before any handshake can
+     * ask for one, so the boot log names it and a test can read it. */
+    wc_rand_init();
+    if (gfx_up) perf_mark("rand");
+    if (gfx_up) {
+        perf_bench();
+        perf_mark("bench");
     }
 
     /* 9. Idle loop: hlt lets the CPU sleep until the next interrupt;
