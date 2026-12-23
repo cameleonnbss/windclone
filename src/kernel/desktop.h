@@ -39,6 +39,11 @@ int desktop_wants_frame(void);
  * from the shell's launch path, never from an IRQ. */
 void wm_open_program(int slot, int pid);
 
+/* Close the program window bound to `pid`, if one is open. Does not signal
+ * the process: the window is a view, and closing it is not an exit request.
+ * Returns 0 when a window was closed, -1 when none matched. */
+int desktop_close_program_window(int pid);
+
 /* Toggle fullscreen for the live program window owned by `pid`: fill the whole
  * screen when normal, restore its saved geometry when already fullscreen.
  * Returns 1 (fullscreen on), 0 (restored) or -1 when no such window exists. */

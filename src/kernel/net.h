@@ -144,5 +144,6 @@ int  net_udp_send(int sock, int pid, uint32_t dst_ip, uint16_t dst_port,
 int  net_udp_recv(int sock, int pid, uint8_t *out, uint32_t cap,
                   uint32_t *src_ip, uint16_t *src_port);
 void net_udp_release_pid(int pid);
+int  net_udp_used_count(void);
 
 #endif

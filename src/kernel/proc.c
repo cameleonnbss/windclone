@@ -7,6 +7,7 @@
 
 #include "proc.h"
 #include "paging.h"
+#include "desktop.h"   /* desktop_key_pid: only the focused window owns keys */
 #include "pmm.h"
 #include "elf.h"
 #include "vfs.h"
@@ -41,7 +42,6 @@ extern void user_exit_to_kernel(void) __attribute__((noreturn));
 #define PROC_USER_SS     0x1BULL
 #define PROC_USER_FLAGS  0x202ULL
 
-#define PROC_PRIO_DEFAULT 0
 
 static unsigned char fx_template[512] __attribute__((aligned(16)));
 static int fx_template_valid;
@@ -242,10 +242,13 @@ static int proc_setup_stack(struct proc *p, int argc,
  * CR3 — every caller switches away first. */
 static void proc_free_space(struct proc *p)
 {
-    /* Sockets are per-pid resources: a dead program must not leave a bound UDP
-     * port behind. The release is a no-op for the shell and for pids with none. */
-    if (p->pid > 0)
+    /* Sockets and open files are per-pid resources: a dead program must not
+     * leave a bound UDP port or a file-table slot behind. Both releases are
+     * no-ops for the shell and for pids with none. */
+    if (p->pid > 0) {
+        vfs_release_pid(p->pid);
         net_udp_release_pid(p->pid);
+    }
     for (unsigned i = 0; i < p->npages; i++)
         if (p->pages[i].phys != 0)
             pmm_free_frame(p->pages[i].phys);
@@ -303,6 +306,26 @@ static uint64_t proc_weight(int priority)
     return (uint64_t)(8 - proc_prio_clamp(priority));
 }
 
+/* Five scheduling levels mapped from the -5..7 priority range. Each level has
+ * its own preemption quantum in 100 Hz ticks: the higher the level (lower
+ * priority number), the longer the run before a same-or-lower level task may
+ * take over. A higher level always preempts immediately. */
+static int proc_prio_level(int priority)
+{
+    int p = proc_prio_clamp(priority);
+    if (p <= -3) return 0;
+    if (p <= 0)  return 1;
+    if (p <= 2)  return 2;
+    if (p <= 4)  return 3;
+    return 4;
+}
+
+static int proc_quantum_ticks(int priority)
+{
+    static const int quantum[PROC_PRIO_LEVELS] = { 6, 4, 3, 2, 1 };
+    return quantum[proc_prio_level(priority)];
+}
+
 /* Lowest virtual runtime among runnable tasks, or 0 when none is runnable. A
  * task that wakes up starts at this value instead of carrying old credit. */
 static uint64_t sched_min_vtime(void)
@@ -323,12 +346,14 @@ static uint64_t sched_min_vtime(void)
 /* The next process to run: weighted fair scheduling (smallest virtual runtime
  * wins, ties broken by the round-robin cursor), so a low priority number is
  * stronger but can never starve the others. -1 when nothing is READY. */
-static int pick_ready(int from)
+static int pick_ready_excluding(int from, int exclude)
 {
     int best = -1;
     uint64_t best_v = 0;
     for (int k = 0; k < PROC_MAX; k++) {
         int i = (from + k) % PROC_MAX;
+        if (i == exclude)
+            continue;
         if (table[i].state != PROC_READY)
             continue;
         if (best < 0 || table[i].vruntime < best_v) {
@@ -337,6 +362,11 @@ static int pick_ready(int from)
         }
     }
     return best;
+}
+
+static int pick_ready(int from)
+{
+    return pick_ready_excluding(from, -1);
 }
 
 /* Check the running task's kernel stack high-water mark and canary. Called at
@@ -530,6 +560,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
 
     kstack_bind(p, slot);
     p->priority = proc_prio_clamp(priority);
+    p->slice_left = proc_quantum_ticks(p->priority);
     p->cpu_ticks = 0;
     p->exit_code = 0;
     p->pid = next_pid++;
@@ -551,7 +582,13 @@ int proc_create(const char *path, int argc, const char *const *argv,
     serial_write_dec(p->npages);
     serial_write(", entry ");
     serial_write_hex(rep.entry);
-    serial_write("\n");
+    serial_write(", prio ");
+    serial_write_signed((int64_t)p->priority);
+    serial_write(", level ");
+    serial_write_dec((uint64_t)proc_prio_level(p->priority));
+    serial_write(", quantum ");
+    serial_write_dec((uint64_t)proc_quantum_ticks(p->priority));
+    serial_write("t\n");
     return p->pid;
 }
 
@@ -884,6 +921,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
             proc_free_space(&table[c]);   /* safe: leaving c's CR3 now */
         current = n;
         q->state = PROC_RUNNING;
+        q->slice_left = proc_quantum_ticks(q->priority);
         rr = (n + 1) % PROC_MAX;
         gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
         paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
@@ -1014,9 +1052,26 @@ int proc_timer_preempt(struct syscall_frame *f)
     if (sched_idle_driven && ++visit_slices >= WC_VISIT_SLICES)
         sched_unwind_to_idle(-1);
 
-    int n = pick_ready(rr);
-    if (n < 0 || n == c) {
-        /* Nobody else to run: give c its RUNNING state back and return. */
+    /* Priority quantum: decrement this tick's slice. A runnable task from a
+     * higher scheduling level preempts at once; a same-or-lower level task can
+     * only take over once the current quantum is spent. This keeps a spinning
+     * low-priority program from freezing the desktop and keyboard while still
+     * letting every level make progress. */
+    if (table[c].slice_left > 0)
+        table[c].slice_left--;
+    int n = pick_ready_excluding(rr, c);
+    if (n >= 0) {
+        int cur_level = proc_prio_level(table[c].priority);
+        int new_level = proc_prio_level(table[n].priority);
+        if (new_level >= cur_level && table[c].slice_left > 0)
+            n = -1;                 /* current keeps the CPU for its quantum */
+    }
+    if (n < 0) {
+        /* Nobody else to run (or the quantum still holds): give c its RUNNING
+         * state back. With no competitor, refill the quantum so a later
+         * arrival does not preempt instantly on a stale zero slice. */
+        if (table[c].slice_left <= 0)
+            table[c].slice_left = proc_quantum_ticks(table[c].priority);
         table[c].state = PROC_RUNNING;
         return 0;
     }
@@ -1024,6 +1079,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     struct proc *q = &table[n];
     current = n;
     q->state = PROC_RUNNING;
+    q->slice_left = proc_quantum_ticks(q->priority);
     rr = (n + 1) % PROC_MAX;
     gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
@@ -1185,6 +1241,50 @@ int proc_wait(struct syscall_frame *f, uint64_t uout)
  * Runs only under the scheduler. A process is a table slot or it is nothing, and
  * `current < 0` (the boot demos' single-program path, the VFS self-check) has no
  * slot to put to sleep, so it keeps the -ENOSYS it has always answered. */
+/* Give the keyboard claim to `p` and wake whoever held it before with a
+ * zero-byte read, so the old owner can say it lost the keys instead of
+ * sleeping on a keyboard somebody else now holds. */
+static void proc_keyboard_claim(struct proc *p)
+{
+    int prev = keyboard_owner();
+    if (prev == p->pid)
+        return;
+    keyboard_own(p->pid);
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *o = &table[i];
+        if (o->pid != prev || o->state != PROC_BLOCKED ||
+            o->blocked_on != BLOCK_INPUT)
+            continue;
+        o->in_ready = 2;
+        o->blocked_on = BLOCK_NONE;
+        o->state = PROC_READY;
+        serial_write("proc: pid ");
+        serial_write_dec((uint64_t)prev);
+        serial_write(" lost the keyboard to pid ");
+        serial_write_dec((uint64_t)p->pid);
+        serial_write("\n");
+    }
+}
+
+/* The focused window may change while its reader is already asleep in read(0):
+ * the read happened when that window was on top, then the user clicked another
+ * window away and back. Without this transfer the sleeping reader would never
+ * receive another byte, because the idle loop only routes keys to the pid the
+ * window manager names and only when that pid owns the keyboard. */
+void proc_input_focus(int pid)
+{
+    if (pid <= 0 || keyboard_owner() == pid)
+        return;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->pid != pid)
+            continue;
+        if (p->state == PROC_BLOCKED && p->blocked_on == BLOCK_INPUT)
+            proc_keyboard_claim(p);
+        return;
+    }
+}
+
 void proc_input_read(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
 {
     if (current < 0) {
@@ -1197,24 +1297,26 @@ void proc_input_read(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
     }
 
     struct proc *p = &table[current];
-    int prev = keyboard_owner();
-    if (prev != p->pid) {
-        keyboard_own(p->pid);
-        for (int i = 0; i < PROC_MAX; i++) {
-            struct proc *o = &table[i];
-            if (o->pid != prev || o->state != PROC_BLOCKED ||
-                o->blocked_on != BLOCK_INPUT)
-                continue;
-            o->in_ready = 2;
-            o->blocked_on = BLOCK_NONE;
-            o->state = PROC_READY;
-            serial_write("proc: pid ");
-            serial_write_dec((uint64_t)prev);
-            serial_write(" lost the keyboard to pid ");
-            serial_write_dec((uint64_t)p->pid);
-            serial_write("\n");
-        }
+    int target = desktop_key_pid();
+    /* Only the focused program window may claim the keyboard. A background
+     * window that calls read(0) used to take ownership unconditionally: the
+     * idle loop then saw focused != owner and sent every keystroke to the
+     * shell instead, so the focused window lost its typing until somebody
+     * clicked it again. A background reader hands the claim back and sleeps
+     * instead; proc_input_focus() gives it the keyboard when its window comes
+     * back to the front. */
+    if (target != p->pid) {
+        if (keyboard_owner() == p->pid)
+            keyboard_own(0);
+        p->in_buf = ubuf;
+        p->in_len = len;
+        p->in_ready = 0;
+        p->blocked_on = BLOCK_INPUT;
+        sched_switch(f, SWITCH_BLOCK, 0);
+        return;
     }
+    if (keyboard_owner() != p->pid)
+        proc_keyboard_claim(p);
 
     int n = keyboard_pop(p->pid, (void *)(uintptr_t)ubuf,
                          (int)(len > 4096ULL ? 4096ULL : len));
@@ -1244,11 +1346,10 @@ void proc_input_nonblock(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
     struct proc *p = &table[current];
     /* A polling reader (vidplay's read_nb loop) never blocks in read(0), but
      * it still has to ask for the keyboard so the idle loop routes focused
-     * keystrokes to it instead of the shell. Claiming here is the non-blocking
-     * counterpart of proc_input_read()'s claim; keyboard_own() ignores a claim
-     * by the current owner, so the common path costs one compare. */
-    if (keyboard_owner() != p->pid)
-        keyboard_own(p->pid);
+     * keystrokes to it instead of the shell. Only the focused window may own
+     * it; a background poller reads nothing rather than stealing the claim. */
+    if (desktop_key_pid() == p->pid && keyboard_owner() != p->pid)
+        proc_keyboard_claim(p);
     int n = keyboard_pop(p->pid, (void *)(uintptr_t)ubuf,
                          (int)(len > 4096ULL ? 4096ULL : len));
     f->rax = n > 0 ? (uint64_t)n : 0;
@@ -1658,6 +1759,9 @@ int proc_list(struct proc_info *out, int cap)
         out[n].kstack_overflow = table[i].kstack_overflow;
         out[n].kstack_base = table[i].kstack_base;
         out[n].kstack_top = table[i].kstack_top;
+        out[n].cr3 = table[i].cr3;
+        out[n].npages = table[i].npages;
+        out[n].ntables = table[i].ntables;
         n++;
     }
     return n;
@@ -1670,6 +1774,12 @@ int proc_list(struct proc_info *out, int cap)
  * — that is proc_sched_visit()'s job, one bounded slice at a time. */
 int proc_spawn_async(const char *path, int argc, const char *const *argv,
                      int *pid_out)
+{
+    return proc_spawn_async_prio(path, argc, argv, pid_out, PROC_PRIO_DEFAULT);
+}
+
+int proc_spawn_async_prio(const char *path, int argc, const char *const *argv,
+                          int *pid_out, int priority)
 {
     if (pid_out != NULL)
         *pid_out = 0;
@@ -1685,7 +1795,7 @@ int proc_spawn_async(const char *path, int argc, const char *const *argv,
     }
 
     adopt_pid = shell_pid;
-    int pid = proc_create(path, argc, argv, PROC_PRIO_DEFAULT);
+    int pid = proc_create(path, argc, argv, priority);
     adopt_pid = 0;
     if (pid < 0)
         return -1;
@@ -1722,6 +1832,7 @@ void proc_sched_visit(void)
     current = first;
     struct proc *p = &table[first];
     p->state = PROC_RUNNING;
+    p->slice_left = proc_quantum_ticks(p->priority);
     rr = (first + 1) % PROC_MAX;
 
     gdt_set_irq_stack_top(p->kstack_top ? p->kstack_top : gdt_boot_stack_top());
@@ -1818,6 +1929,7 @@ int proc_set_priority(int pid, int priority)
             return WC_ESRCH;
         int old = p->priority;
         p->priority = priority;
+        p->slice_left = proc_quantum_ticks(priority);
         /* Re-base virtual time at the fair minimum so a priority change neither
          * rewards nor punishes with saved credit. */
         uint64_t v = 0;
@@ -1836,7 +1948,11 @@ int proc_set_priority(int pid, int priority)
         serial_write_signed((int64_t)priority);
         serial_write(" weight ");
         serial_write_dec(proc_weight(priority));
-        serial_write("/8\n");
+        serial_write("/8 level ");
+        serial_write_dec((uint64_t)proc_prio_level(priority));
+        serial_write(" quantum ");
+        serial_write_dec((uint64_t)proc_quantum_ticks(priority));
+        serial_write("t\n");
         return 0;
     }
     return WC_ESRCH;

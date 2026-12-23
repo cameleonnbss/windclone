@@ -6792,8 +6792,417 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("shell kernel stack guard is not ok after the overflow test")
 
         start = len(read_log())
-        mon.type_fast("echo alive\n")
+        mon.type_text("echo alive\n")
         wait_serial_after(start, r"shell: echo exited with 0")
+
+    elif sc == "kerneltask":
+        # Background program windows run while the user keeps typing: keys
+        # blocks on stdin, three cpuhogs burn CPU in their own windows, the
+        # shell still answers, frames keep painting, and switching focus back
+        # to the sleeping keys window delivers the whole line with no loss.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("keys\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/keys as pid (\d+)")
+        kpid = m.group(1)
+        wait_serial_after(end, r"keys: waiting for keys pid %s" % kpid)
+        wait_serial_after(end, r"asleep until a keystroke wakes it")
+
+        # Return to the terminal through the part of its title bar no program
+        # window covers, then start three compute-bound windows.
+        mon.click(tx + tw - 80, ty + TITLE_H // 2)
+        hogs = []
+        for _ in range(3):
+            start = len(read_log())
+            mon.type_fast("cpuhog\n")
+            end, m = wait_serial_after(start, r"proc: spawned /bin/cpuhog as pid (\d+)")
+            hpid = m.group(1)
+            hogs.append(hpid)
+            wait_serial_after(end, r"\[cpuhog\] start pid %s" % hpid)
+
+        # All four programs plus the shell are in the scheduler table.
+        start = len(read_log())
+        mon.type_fast("tasklist\n")
+        wait_serial_after(start, r"shell: tasklist 5 processes", timeout=15)
+
+        # Frames keep painting while the hogs spin.
+        before_frames = count_serial("wm: frame painted")
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=15)
+        after_frames = count_serial("wm: frame painted")
+        if after_frames <= before_frames:
+            raise SystemExit("desktop did not paint while background programs ran: "
+                             "frames %d -> %d" % (before_frames, after_frames))
+
+        # Bring the sleeping keys window back to the front through its
+        # taskbar button and type its line: the focus transfer must hand it
+        # the keyboard and keep every byte.
+        sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
+        ids = sigs[-1].split()
+        start = len(read_log())
+        mon.click(task_button_x(ids.index("win:18"), len(ids)),
+                  H - TASKBAR_H + 22)
+        wait_serial_after(start, r"wm: window raised pid %s" % kpid, timeout=10)
+        mon.type_text("hello\n")
+        wait_serial_after(start, r"keys: got \d+ bytes pid %s" % kpid, timeout=15)
+        wait_serial_after(start, r"keys: line 'hello' len 5 pid %s" % kpid, timeout=15)
+        wait_serial_after(start, r"shell: keys exited with 0", timeout=15)
+
+        # Shell still answers after the program windows ran; clean up hogs.
+        for hpid in hogs:
+            start = len(read_log())
+            mon.type_fast("taskkill /pid %s\n" % hpid)
+            wait_serial_after(start, r"shell: taskkill killed pid %s" % hpid, timeout=15)
+        mark = len(read_log())
+        mon.type_fast("echo done\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=15)
+        print("KERNELTASK OK: keys pid %s + 3 cpuhogs, frames %d -> %d"
+              % (kpid, before_frames, after_frames))
+
+    elif sc == "memisol":
+        # Memory isolation: each process has its own CR3 root, a deliberate
+        # out-of-bounds write faults and kills only the guilty program, the
+        # other window keeps working, and the PMM free-frame count returns to
+        # its baseline once the faulted process is reaped.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        def meminfo():
+            start = len(read_log())
+            mon.type_fast("meminfo\n")
+            end, m = wait_serial_after(
+                start, r"meminfo: pmm_free (\d+) procs (\d+)", timeout=15)
+            end, _ = wait_serial_after(end, r"shell: meminfo done", timeout=10)
+            body = read_log()[start:end]
+            procs = {}
+            for pm in re.finditer(
+                    r"meminfo: pid (\d+) name (\S+) cr3 (0x[0-9a-f]+) "
+                    r"pages (\d+) tables (\d+)", body):
+                procs[int(pm.group(1))] = {
+                    "name": pm.group(2), "cr3": pm.group(3),
+                    "pages": int(pm.group(4)), "tables": int(pm.group(5))}
+            return int(m.group(1)), int(m.group(2)), procs
+
+        # Start with only the shell visible.
+        free0, count0, base = meminfo()
+        shm = re.search(r"proc: shell is pid (\d+)", read_log())
+        if not shm:
+            raise SystemExit("memisol: boot log never named the shell pid")
+        shell_pid = int(shm.group(1))
+
+        # Open a second, sleeping program window beside the shell.
+        start = len(read_log())
+        mon.type_fast("keys\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/keys as pid (\d+)")
+        kpid = int(m.group(1))
+        wait_serial_after(end, r"keys: waiting for keys pid %d" % kpid)
+        sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
+        keys_win = sigs[-1].split()[-1]
+
+        # Launch a second live program window so two real user address spaces
+        # can be compared while both are alive.
+        mon.click(tx + tw - 80, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        start = len(read_log())
+        mon.type_fast("bell 3000\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/bell as pid (\d+)")
+        bpid = int(m.group(1))
+        wait_serial_after(end, r"\[bell\] round 1")
+
+        # Bring the terminal back by its title bar; keys owns the keyboard
+        # while asleep, so the shell commands must be typed at the prompt.
+        mon.click(tx + tw - 80, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        free_before, count_before, procs = meminfo()
+        if kpid not in procs or bpid not in procs:
+            raise SystemExit("memisol: meminfo missed keys/bell: %r" % procs)
+        if procs[kpid]["cr3"] == procs[bpid]["cr3"]:
+            raise SystemExit("memisol: keys and bell share one CR3 %s"
+                             % procs[kpid]["cr3"])
+        if procs[kpid]["pages"] <= 0 or procs[kpid]["tables"] <= 0 or \
+                procs[bpid]["pages"] <= 0 or procs[bpid]["tables"] <= 0:
+            raise SystemExit("memisol: empty page accounting: keys %r bell %r"
+                             % (procs[kpid], procs[bpid]))
+
+        # Deliberate bad write in a fresh process: it must fault alone.
+        frames_before = count_serial("wm: frame painted")
+        start = len(read_log())
+        mon.type_fast("fault\n")
+        end, m = wait_serial_after(
+            start, r"proc: pid (\d+) \S+ faulted at 0x1007fff4e, rip 0x[0-9a-f]+ "
+                   r"- killed with signal 11 \(code -11\)", timeout=15)
+        bad_pid = int(m.group(1))
+        if bad_pid == kpid or bad_pid == shell_pid:
+            raise SystemExit("memisol: fault charged to the wrong pid %d" % bad_pid)
+        wait_serial_after(end,
+            r"proc: the fault belongs to one program - the machine keeps running",
+            timeout=10)
+        wait_serial_after(end, r"shell: fault exited with -11", timeout=15)
+
+        # The shell still takes commands, and the other window is still live.
+        mark = len(read_log())
+        mon.type_fast("echo after the fault\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=20)
+        frames_after = count_serial("wm: frame painted")
+        if frames_after <= frames_before:
+            raise SystemExit("memisol: desktop stopped painting around the fault")
+
+        free_after, count_after, procs_after = meminfo()
+        if bad_pid in procs_after:
+            raise SystemExit("memisol: faulted pid %d still listed" % bad_pid)
+        if free_after < free_before:
+            raise SystemExit("memisol: PMM leaked frames %d -> %d"
+                             % (free_before, free_after))
+        if count_after != count_before:
+            raise SystemExit("memisol: live count changed %d -> %d"
+                             % (count_before, count_after))
+        if kpid not in procs_after or bpid not in procs_after:
+            raise SystemExit("memisol: a surviving window died with the fault")
+
+        # The surviving window still receives its line and exits cleanly.
+        sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
+        ids = sigs[-1].split()
+        mark = len(read_log())
+        mon.click(task_button_x(ids.index(keys_win), len(ids)),
+                  H - TASKBAR_H + 22)
+        wait_serial_after(mark, r"wm: window raised pid %d" % kpid,
+                          timeout=10)
+        mark = len(read_log())
+        mon.type_text("hello\n")
+        wait_serial_after(mark, r"keys: line 'hello' len 5 pid %d" % kpid,
+                          timeout=15)
+        wait_serial_after(mark, r"shell: keys exited with 0", timeout=15)
+        print("MEMISOL OK: bad pid %d killed, CR3 %s != %s, PMM %d -> %d, "
+              "frames %d -> %d"
+              % (bad_pid, procs_after[kpid]["cr3"],
+                 procs_after[bpid]["cr3"], free_before, free_after,
+                 frames_before, frames_after))
+
+    elif sc == "killclean":
+        # Clean termination: 20 launches of /bin/killme (one open fd + one UDP
+        # socket + a compute loop) stopped by real Ctrl+C at the shell prompt.
+        # Every kill must reap the process, close its fd, release its socket
+        # and return its frames to the PMM; misses and leaks must stay at 0.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        def memstate():
+            start = len(read_log())
+            mon.type_fast("meminfo\n")
+            end, m = wait_serial_after(
+                start, r"meminfo: pmm_free (\d+) procs (\d+) fds (\d+) udp (\d+)",
+                timeout=15)
+            wait_serial_after(end, r"shell: meminfo done", timeout=10)
+            return tuple(int(x) for x in m.groups())
+
+        pmm0, procs0, fds0, udp0 = memstate()
+        misses = 0
+        kills = 0
+        for cycle in range(20):
+            mark = len(read_log())
+            mon.type_fast("killme\n")
+            try:
+                end, m = wait_serial_after(
+                    mark, r"killme: armed pid (\d+) fd (\d+) sock (\d+)",
+                    timeout=15)
+            except SystemExit:
+                misses += 1
+                continue
+            pid, fdn, sock = (int(x) for x in m.groups())
+            if pid <= 0 or fdn < 3 or sock < 0:
+                misses += 1
+                continue
+            keymark = len(read_log())
+            mon.key("ctrl-c")
+            try:
+                kend, _ = wait_serial_after(
+                    keymark, r"shell: ctrl-c killed pid %d" % pid, timeout=10)
+                wait_serial_after(
+                    keymark, r"vfs: released \d+ fd\(s\) for pid %d" % pid,
+                    timeout=10)
+                wait_serial_after(
+                    keymark, r"udp: socket \d+ released with pid %d port \d+" % pid,
+                    timeout=10)
+                wait_serial_after(
+                    keymark, r"wm: program window pid %d finished code -9" % pid,
+                    timeout=10)
+            except SystemExit:
+                misses += 1
+                continue
+            kills += 1
+            # Close the finished window so the next program gets its slot and
+            # the 6-window pool is exercised across the whole 20-cycle run.
+            closem = len(read_log())
+            mon.key("alt-f4")
+            try:
+                wait_serial_after(
+                    closem, r"wm: program window closed 'killme' pid %d" % pid,
+                    timeout=10)
+            except SystemExit:
+                misses += 1
+
+        pmm1, procs1, fds1, udp1 = memstate()
+        fd_leak = max(0, fds1 - fds0)
+        udp_leak = max(0, udp1 - udp0)
+        frame_leak = max(0, pmm0 - pmm1)
+        proc_leak = max(0, procs1 - procs0)
+        leaks = fd_leak + udp_leak + frame_leak + proc_leak
+        if kills != 20 or misses != 0 or leaks != 0:
+            raise SystemExit(
+                "killclean: kills %d/20 misses %d leaks %d "
+                "(frames %d->%d, fds %d->%d, udp %d->%d, procs %d->%d)"
+                % (kills, misses, leaks, pmm0, pmm1, fds0, fds1,
+                   udp0, udp1, procs0, procs1))
+        print("KILLCLEAN OK: cycles 20 kills %d misses %d leaks %d "
+              "PMM %d -> %d fds %d -> %d udp %d -> %d"
+              % (kills, misses, leaks, pmm0, pmm1, fds0, fds1, udp0, udp1))
+
+    elif sc == "schedprio":
+        # Five-level priority scheduler with a per-level quantum: three finite
+        # cpuhogs with different priorities run together, the shell and desktop
+        # keep responding, and the highest-priority hog finishes first.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        pids = {}
+        for prio in (7, 0, -5):
+            # After a launch the new program window owns keyboard focus; bring
+            # the terminal back through its taskbar button before the next
+            # command (never before the first one: clicking the already active
+            # terminal button would minimise it).
+            start = len(read_log())
+            mon.type_fast("launchprio %d cpuhog 300\n" % prio)
+            end, m = wait_serial_after(
+                start,
+                r"proc: spawned /bin/cpuhog as pid (\d+), pages \d+, entry 0x[0-9a-f]+, "
+                r"prio (-?\d+), level (\d+), quantum (\d+)t",
+                timeout=15)
+            pid, seen_prio, level, quantum = (int(x) for x in m.groups())
+            if seen_prio != prio:
+                raise SystemExit("schedprio: spawned prio %d != %d"
+                                 % (seen_prio, prio))
+            end, _ = wait_serial_after(end, r"shell: launchprio priority -?\d+", timeout=10)
+            wait_serial_after(end, r"\[cpuhog\] start pid %d" % pid, timeout=10)
+            pids[prio] = pid
+        lo, mid, hi = pids[7], pids[0], pids[-5]
+
+        # The desktop and keyboard must stay live while all three spin.
+        before_frames = count_serial("wm: frame painted")
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=20)
+        after_frames = count_serial("wm: frame painted")
+        if after_frames <= before_frames:
+            raise SystemExit("schedprio: desktop froze, frames %d -> %d"
+                             % (before_frames, after_frames))
+
+        # All three finite hogs finish; the highest priority must end first.
+        done_mark = len(read_log())
+        wait_serial_after(done_mark, r"\[cpuhog\] done pid %d loops 300" % lo,
+                          timeout=150)
+        body = read_log()[done_mark:]
+        order = [int(x) for x in
+                 re.findall(r"\[cpuhog\] done pid (\d+) loops 300", body)]
+        for pid in (lo, mid, hi):
+            if pid not in order:
+                raise SystemExit("schedprio: hog pid %d never finished" % pid)
+        if order[0] != hi:
+            raise SystemExit("schedprio: highest priority did not finish first: %r"
+                             % order)
+        if order.index(hi) > order.index(mid) or order.index(mid) > order.index(lo):
+            raise SystemExit("schedprio: finish order not hi/mid/lo: %r" % order)
+        print("SCHEDPRIO OK: hi %d, mid %d, lo %d, order %r, frames %d -> %d"
+              % (hi, mid, lo, order, before_frames, after_frames))
+
+    elif sc == "bootfast":
+        # Faster boot: the perf audit in the same boot log must put the desktop
+        # up in under 300 ms, and repeated FAT directory reads must be served
+        # by the multi-sector cache (a positive hit delta on the second walk).
+        # The boot-desktop milestone is reprinted when the startup demo ends,
+        # so wait for that line before reading the timing.
+        wait_serial(r"boot: startup demo complete", timeout=90)
+        wait_serial(r"perf: boot desktop \d+\.\d+ ms", timeout=30)
+        text = read_log()
+        m = re.search(r"perf: boot desktop (\d+\.\d+) ms", text)
+        if not m:
+            raise SystemExit("bootfast: no perf: boot desktop marker in the log")
+        boot_ms = float(m.group(1))
+        if boot_ms >= 300.0:
+            raise SystemExit("bootfast: boot desktop %.1f ms is not under 300 ms"
+                             % boot_ms)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("diskcache\n")
+        end, dm = wait_serial_after(
+            start, r"diskcache: fat sectors 64 hits (\d+) \(\+(\d+)\) "
+                   r"misses (\d+) \(\+(\d+)\)", timeout=15)
+        wait_serial_after(end, r"shell: diskcache done", timeout=10)
+        hits, dhits, misses, dmisses = (int(x) for x in dm.groups())
+        if dhits <= 0:
+            raise SystemExit("bootfast: repeated disk read was not cached "
+                             "(hits %d, delta %d)" % (hits, dhits))
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo \(fat\)", timeout=20)
+        print("BOOTFAST OK: boot desktop %.1f ms (< 300), "
+              "fat cache hits %d (+%d) misses %d (+%d)"
+              % (boot_ms, hits, dhits, misses, dmisses))
+
+    elif sc == "mempressure":
+        # Memory under pressure: 60 window-open attempts in a row while the
+        # earlier windows stay open. The 6-window pool refuses the excess
+        # cleanly, then every opened window is closed and the heap, PMM and
+        # process counters must match their starting values. The shell and
+        # desktop must still answer afterwards.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        before_frames = count_serial("wm: frame painted")
+        mark = len(read_log())
+        mon.type_fast("mempressure 60\n")
+        end, sm = wait_serial_after(
+            mark, r"mempressure: start attempts 60 free_frames (\d+) "
+                  r"heap_live (\d+) procs (\d+)", timeout=20)
+        wait_serial_after(end, r"mempressure: opened (\d+) refused (\d+)", timeout=90)
+        end, dm = wait_serial_after(
+            end, r"mempressure: done attempts 60 opened (\d+) refused (\d+) "
+                 r"closed (\d+) free_frames (\d+) heap_live (\d+) procs (\d+)",
+            timeout=90)
+        wait_serial_after(end, r"shell: mempressure done", timeout=10)
+        f0, h0, p0 = (int(x) for x in sm.groups())
+        opened, refused, closed, f1, h1, p1 = (int(x) for x in dm.groups())
+        if opened + refused != 60:
+            raise SystemExit("mempressure: opened %d + refused %d != 60"
+                             % (opened, refused))
+        if opened <= 0 or refused <= 0:
+            raise SystemExit("mempressure: expected both open and refuse, got %d/%d"
+                             % (opened, refused))
+        if closed != opened:
+            raise SystemExit("mempressure: closed %d != opened %d"
+                             % (closed, opened))
+        if f1 != f0 or h1 != h0 or p1 != p0:
+            raise SystemExit(
+                "mempressure: leak free_frames %d->%d heap_live %d->%d procs %d->%d"
+                % (f0, f1, h0, h1, p0, p1))
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=20)
+        after_frames = count_serial("wm: frame painted")
+        if after_frames <= before_frames:
+            raise SystemExit("mempressure: desktop stopped painting around pressure")
+        print("MEMPRESSURE OK: attempts 60 opened %d refused %d closed %d, "
+              "free_frames %d -> %d, heap_live %d -> %d, procs %d -> %d, "
+              "frames %d -> %d"
+              % (opened, refused, closed, f0, f1, h0, h1, p0, p1,
+                 before_frames, after_frames))
 
     elif sc == "multitask":
         # Real preemption and isolation while the machine is under load:
@@ -7234,9 +7643,12 @@ def scenario_actions(sc, mon, W, H):
         if pages <= 0 or limit != 16392 or pages > limit:
             raise SystemExit("procinfo: bad page accounting %d/%d" % (pages, limit))
         m, f = wait_serial_after(m,
-            r"procinfo: cpu ticks (\d+) limit (\d+) prio (-?\d+) kstack (\d+)/(\d+)",
+            r"procinfo: cpu ticks (\d+) limit (\d+) prio (-?\d+)",
             timeout=10)
-        ticks, climit, prio, kpeak, ksize = (int(x) for x in f.groups())
+        ticks, climit, prio = (int(x) for x in f.groups())
+        m, f = wait_serial_after(m,
+            r"procinfo: kstack (\d+)/(\d+)", timeout=10)
+        kpeak, ksize = (int(x) for x in f.groups())
         if climit != 6000 or ticks > climit or ksize != 16384 or kpeak > ksize:
             raise SystemExit("procinfo: bad limits ticks %d/%d kstack %d/%d"
                              % (ticks, climit, kpeak, ksize))
@@ -7246,6 +7658,66 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(m, r"shell: procinfo exited with 0", timeout=15)
         print("PROCINFO OK: pid %d ppid %d pages %d/%d cpu %d/%d"
               % (pid, ppid, pages, limit, ticks, climit))
+
+    elif sc == "memload":
+        # Open and close 30 program windows through the real launch/close path
+        # and require the heap and physical-frame counters to come back.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("memload 30\n")
+        end, m = wait_serial_after(
+            start,
+            r"memload: start cycles=30 heap_mapped=(\d+) heap_live=(\d+) "
+            r"free_frames=(\d+)", timeout=30)
+        mapped0, live0, free0 = (int(x) for x in m.groups())
+        end, m = wait_serial_after(
+            end,
+            r"memload: done cycles=30 ok=30 failed=0 heap_mapped=(\d+) "
+            r"heap_live=(\d+) free_frames=(\d+) procs=(\d+)", timeout=180)
+        mapped1, live1, free1, procs = (int(x) for x in m.groups())
+        if mapped1 > mapped0:
+            raise SystemExit("memload: heap mapped grew %d -> %d" % (mapped0, mapped1))
+        if live1 > live0:
+            raise SystemExit("memload: heap live bytes grew %d -> %d" % (live0, live1))
+        if free1 < free0 - 1:
+            raise SystemExit("memload: frames leaked %d -> %d" % (free0, free1))
+        if procs != 0:
+            raise SystemExit("memload: %d processes still live after 30 cycles" % procs)
+        print("MEMLOAD OK: 30 windows, heap %d -> %d bytes, frames %d -> %d"
+              % (mapped0, mapped1, free0, free1))
+
+    elif sc == "kerr":
+        # Kernel error-path selftest: missing file, NULL buffer, oversized
+        # allocation and a full writable store must fail cleanly and leave
+        # the shell and descriptor table intact.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("kerrtest\n")
+        wait_serial_after(start, r"kerrtest: PASS", timeout=60)
+        start = len(read_log())
+        mon.type_fast("echo after kerr\n")
+        wait_serial_after(start, r"shell: echo exited with 0", timeout=20)
+
+    elif sc == "kpanic":
+        # A deliberate panic must print a readable banner on the serial
+        # console (the QEMU console), not halt silently or show a black
+        # screen only.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("kpanic\n")
+        end, _ = wait_serial_after(start, r"WINDCLONE KERNEL PANIC", timeout=15)
+        end, _ = wait_serial_after(
+            end, r"reason: test panic requested by shell \(expected\)",
+            timeout=10)
+        wait_serial_after(
+            end, r"machine halted - no reboot loop", timeout=10)
+        print("KPANIC OK: readable panic banner on console")
 
     elif sc == "udp":
         # Four sockets opened by udptest send distinct datagrams to the host
@@ -10825,6 +11297,18 @@ MARKERS = {
     # stored and deflated) with the digest leading the line, the folder record
     # skipped, the path-traversal member refused rather than written, a summary
     # that counts them, and the nested file read back out of the store.
+    "memload":   ["memload: start cycles=30",
+                  "memload: done cycles=30 ok=30 failed=0"],
+    "kerneltask": ["keys: waiting for keys",
+                   "keys: line 'hello' len 5",
+                   "shell: echo exited with 0"],
+    "kerr":      ["kerrtest: missing file ok", "kerrtest: null alloc ok",
+                  "kerrtest: null write ok", "kerrtest: disk full ok",
+                  "kerrtest: cleanup ok", "kerrtest: PASS",
+                  "shell: echo exited with 0"],
+    "kpanic":    ["WINDCLONE KERNEL PANIC",
+                  "reason: test panic requested by shell (expected)",
+                  "machine halted - no reboot loop"],
     "unzip":     ["unzip: read", "b readme.txt", "b notes.md",
                   "b packed.dat", "b fixed.bl", "b stored.bl",
                   "unzip: skipped folder demo/", "b demo/__init__.py",
@@ -10885,6 +11369,21 @@ MARKERS = {
                   "shell: deep exited with -11", "proc: STACK OVERFLOW",
                   "proc: stack overflow detected - task killed, machine keeps running",
                   "shell: echo exited with 0"],
+    "killclean": ["killme: armed pid", "shell: ctrl-c killed pid",
+                  "vfs: released", "udp: socket",
+                  "wm: program window pid", "shell: meminfo done"],
+    "memisol":  ["meminfo: pmm_free ", "meminfo: pid ", "shell: meminfo done",
+                  "faulted at 0x1007fff4e",
+                  "the fault belongs to one program - the machine keeps running",
+                  "shell: fault exited with -11", "shell: echo exited with 0",
+                  "keys: line 'hello' len 5"],
+    "schedprio": ["shell: launchprio priority", "proc: spawned /bin/cpuhog as pid",
+                  "[cpuhog] done pid", "shell: echo exited with 0"],
+    "bootfast": ["perf: boot desktop", "diskcache: fat sectors 64 hits",
+                  "shell: diskcache done", "shell: echo (fat)"],
+    "mempressure": ["mempressure: start attempts 60", "mempressure: opened ",
+                  "mempressure: done attempts 60", "shell: mempressure done",
+                  "shell: echo exited with 0"],
     "schedfair": ["shell: renice pid", "taskmgr: opened", "taskmgr: row pid",
                   "taskmgr: killed window", "taskmgr: closed",
                   "shell: taskkill killed pid", "shell: echo exited with 0"],
@@ -10932,6 +11431,7 @@ MARKERS = {
                   "shell: echo exited with 0"],
     "procinfo":  ["procinfo: self ret 0 pid ",
                   "procinfo: cpu ticks ",
+                  "procinfo: kstack ",
                   "procinfo: bad out -> -14",
                   "procinfo: missing pid -> -3",
                   "procinfo: done",
@@ -10962,6 +11462,43 @@ def host_tool(*names):
             return p
     raise SystemExit("missing host tool: %s (install dosfstools/mtools)" %
                      " / ".join(names))
+
+
+def make_fat16_blank(path):
+    """Minimal 16 MiB FAT16 superfloppy with an empty root directory.
+
+    Built in Python so the bootfast scenario does not depend on host dosfstools
+    being installed; the kernel mounts it as the first FAT volume.
+    """
+    total, bps = 32768, 512
+    spc, reserved, nfats, root_entries, fatsz = 4, 1, 2, 512, 32
+    root_sec = (root_entries * 32 + bps - 1) // bps
+    img = bytearray(total * bps)
+    sec = img
+    sec[0:3] = b"\xEB\x3C\x90"
+    sec[3:11] = b"WINDCL  "
+    sec[0x0B:0x0D] = bps.to_bytes(2, "little")
+    sec[0x0D] = spc
+    sec[0x0E:0x10] = reserved.to_bytes(2, "little")
+    sec[0x10] = nfats
+    sec[0x11:0x13] = root_entries.to_bytes(2, "little")
+    sec[0x13:0x15] = total.to_bytes(2, "little")
+    sec[0x15] = 0xF8
+    sec[0x16:0x18] = fatsz.to_bytes(2, "little")
+    sec[0x18:0x1A] = (63).to_bytes(2, "little")
+    sec[0x1A:0x1C] = (16).to_bytes(2, "little")
+    sec[0x24] = 0x80
+    sec[0x26] = 0x29
+    sec[0x27:0x2B] = (0x12345678).to_bytes(4, "little")
+    sec[0x2B:0x36] = b"BOOTFAST   "
+    sec[0x36:0x3E] = b"FAT16   "
+    sec[510:512] = b"\x55\xAA"
+    for f in range(nfats):
+        off = (reserved + f * fatsz) * bps
+        img[off:off + 2] = (0xFFF8).to_bytes(2, "little")
+        img[off + 2:off + 4] = (0xFFFF).to_bytes(2, "little")
+    with open(path, "wb") as fh:
+        fh.write(img)
 
 
 def make_ahci_image(path):
@@ -20792,6 +21329,10 @@ def main():
         if os.path.exists(ahci_img):
             os.remove(ahci_img)
         make_ahci_image(ahci_img)
+    bootfast_disk = None
+    if sc == "bootfast":
+        bootfast_disk = "/tmp/wc-bootfast.img"
+        make_fat16_blank(bootfast_disk)
     dialogs_disk = None
     if sc == "dialogs":
         dialogs_disk = "/tmp/wc-dialogs.img"
@@ -20924,6 +21465,9 @@ def main():
         time.sleep(1.0)
 
     qemu_extra = []
+    if bootfast_disk:
+        qemu_extra += ["-boot", "d",
+                       "-drive", "file=%s,format=raw" % bootfast_disk]
     if dialogs_disk:
         qemu_extra += ["-drive", "file=%s,format=raw" % dialogs_disk]
     if sc == "ahci":

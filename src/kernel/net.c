@@ -610,6 +610,15 @@ int net_udp_close(int sock, int pid)
     return 0;
 }
 
+int net_udp_used_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < NET_UDP_SOCKS; i++)
+        if (usocks[i].used)
+            n++;
+    return n;
+}
+
 void net_udp_release_pid(int pid)
 {
     if (pid <= 0)

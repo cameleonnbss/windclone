@@ -95,5 +95,6 @@ int  fat_delete(int vidx, const char *path);
 int  fat_delete_tree(int vidx, const char *path);
 int  fat_rename(int vidx, const char *from, const char *to);
 int  fat_is_dir(int vidx, const char *path);
+void fat_cache_stats(uint64_t *hits, uint64_t *misses);
 
 #endif

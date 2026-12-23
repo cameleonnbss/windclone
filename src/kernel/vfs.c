@@ -19,6 +19,7 @@
 #include "string.h"
 #include "disk.h"
 #include "fat.h"
+#include "proc.h"
 
 /* FAT files opened through the VFS are buffered in one static buffer per
  * descriptor and flushed (whole file, atomically via the FAT driver) on
@@ -29,6 +30,7 @@
 
 struct open_file {
     int             used;
+    int             owner;     /* pid that opened it; released on its death */
     const uint8_t  *data;      /* the bytes: initrd, tmpfs blob, or FAT buffer */
     uint8_t        *writable;  /* non-NULL only when write() may touch `data` */
     int             tidx;      /* tmpfs slot, or -1 for an archive/FAT file */
@@ -47,6 +49,14 @@ static uint8_t fat_bufs[VFS_MAX_OPEN][VFS_FAT_FILE_MAX];
 static unsigned live;
 static vfs_sink_fn console_sink;
 static struct open_file *reserve(void);
+
+/* Syscalls run under the calling process; shell built-ins and boot code run
+ * on the idle loop (current pid 0) and belong to the shell slot. */
+static int vfs_owner(void)
+{
+    int pid = proc_current_pid();
+    return pid > 0 ? pid : proc_shell_pid();
+}
 
 /* Route a path to the flat store/archive or to a FAT volume.
  * scratch receives the stripped path when the input carried a drive prefix.
@@ -177,6 +187,7 @@ static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags)
     uint8_t *buf = fat_bufs[slot_i];
     memset(f, 0, sizeof *f);
     f->used = 1;
+    f->owner = vfs_owner();
 
     uint64_t size = exists ? e.size : 0;
     if (size > VFS_FAT_FILE_MAX) {
@@ -277,6 +288,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         struct open_file *f = reserve();
         if (f == NULL)
             return WC_EMFILE;
+        f->owner    = vfs_owner();
         f->data     = file->data;
         f->writable = NULL;
         f->tidx     = -1;
@@ -327,6 +339,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
             tmpfs_remove(name);
         return WC_EMFILE;
     }
+    f->owner    = vfs_owner();
     f->data     = tmpfs_data(idx);
     f->writable = want_write ? tmpfs_data(idx) : NULL;
     f->tidx     = idx;
@@ -714,6 +727,30 @@ int64_t vfs_size(int fd)
 unsigned vfs_open_count(void)
 {
     return live;
+}
+
+/* Close every descriptor a dying process still owns. Called from
+ * proc_free_space() after the process is gone, so a program killed mid-work
+ * cannot leak file-table slots (or keep a FAT file dirty). Returns the count. */
+int vfs_release_pid(int pid)
+{
+    if (pid <= 0)
+        return 0;
+    int closed = 0;
+    for (int i = 0; i < VFS_MAX_OPEN; i++) {
+        if (!slots[i].used || slots[i].owner != pid)
+            continue;
+        vfs_close(3 + i);
+        closed++;
+    }
+    if (closed > 0) {
+        serial_write("vfs: released ");
+        serial_write_dec((uint64_t)closed);
+        serial_write(" fd(s) for pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write("\n");
+    }
+    return closed;
 }
 
 /* Is any descriptor in this table holding this exact store file — the same

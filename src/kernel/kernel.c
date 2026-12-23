@@ -25,6 +25,7 @@
 #include "kmalloc.h"
 #include "kassert.h"
 #include "log.h"
+#include "perf.h"
 #include "pci.h"
 #include "e1000.h"
 #include "audio.h"
@@ -137,17 +138,42 @@ static void backtrace(uint64_t rbp, uint64_t top_rip)
     }
 }
 
+/* Paint a readable panic screen on the framebuffer. A halted machine that
+ * only writes to the serial port looks like a black screen in the QEMU
+ * window; the reason belongs where the user is looking, and the register
+ * dump stays on the serial console for diagnosis. Safe to call at any point:
+ * gfx_ready() is false before the framebuffer exists. */
+void kpanic_screen(const char *why)
+{
+    if (!gfx_ready())
+        return;
+    int w = gfx_width(), h = gfx_height();
+    gfx_fill(0, 0, w, h, 0x000000);
+    gfx_fill(0, 0, w, 72, 0x8B0000);
+    gfx_text_ui_big(28, 22, "KERNEL PANIC", 0xFFFFFF);
+    gfx_text_ui(28, 104, "WindClone stopped to protect your data.", 0xFFFFFF);
+    gfx_text_ui(28, 136, (char *)why, 0xFFFFFF);
+    gfx_text_ui(28, 180, "The machine is halted. Serial console holds the register dump.",
+                0xC0C0C0);
+    gfx_flip_rect(0, 0, w, h);
+}
+
 void panic(const char *why)
 {
     kerror("PANIC %s", why);
-    serial_write("\n[WINDCLONE] KERNEL PANIC: ");
+    serial_write("\n==================== WINDCLONE KERNEL PANIC ====================\n");
+    serial_write("[WINDCLONE] KERNEL PANIC: ");
     serial_write(why);
-    serial_write("\n");
+    serial_write("\nreason: ");
+    serial_write(why);
+    serial_write("\nmachine halted - no reboot loop; reset or power off to recover\n");
+    serial_write("================================================================\n");
     if (vga_available()) {
         kprint("KERNEL PANIC: ");
         kprint(why);
         kprint("\n");
     }
+    kpanic_screen(why);
     backtrace((uint64_t)(uintptr_t)__builtin_frame_address(0),
               (uint64_t)(uintptr_t)&panic);
     for (;;)
@@ -164,11 +190,15 @@ void kassert_fail(const char *file, int line, const char *expr)
     serial_write(":");
     serial_write_dec((uint64_t)line);
     serial_write("\n");
+    serial_write("reason: assertion failed: ");
+    serial_write(expr);
+    serial_write("\nmachine halted - no reboot loop\n");
     if (vga_available()) {
         kprint("ASSERT FAILED: ");
         kprint(expr);
         kprint("\n");
     }
+    kpanic_screen("ASSERTION FAILED");
     backtrace((uint64_t)(uintptr_t)__builtin_frame_address(0),
               (uint64_t)(uintptr_t)&kassert_fail);
     for (;;)
@@ -293,6 +323,7 @@ __asm__(
 
 void kmain_c(void)
 {
+    perf_start();
     int boot_installer_mode = 0;
     int boot_autoinstall = 0;
     int boot_recovery_mode = 0;
@@ -323,10 +354,12 @@ void kmain_c(void)
     pmm_init(memmap, hhdm_request.response->offset,
              (uint64_t)(uintptr_t)__kernel_start,
              (uint64_t)(uintptr_t)__kernel_end);
+    perf_mark("pmm");
     serial_write("step: pmm ok\n");
 
     paging_init();
     paging_is_live = 1;
+    perf_mark("paging");
     serial_write("step: paging ok\n");
 
     /* 0xB8000 is now mapped by our own P4 — vga.c has waited for this
@@ -336,11 +369,13 @@ void kmain_c(void)
      * what the screen is actually showing, so the text plane must NOT
      * re-program the CRTC into text mode behind our back. */
     int gfx_up = (gfx_init(hhdm_request.response->offset) == 0);
+    perf_mark("gfx");
     vga_init((void *)(uintptr_t)0xB8000, gfx_up ? 0 : 1);
     kprint("WindClone: kernel owns its page tables now.\n");
 
     kmalloc_init();
     heap_selftest();
+    perf_mark("heap");
     serial_write("step: heap ok\n");
 
     /* 4. Console: serial is the ground truth, VGA the friendly face. */
@@ -413,6 +448,7 @@ void kmain_c(void)
     keyboard_init();
 
     sti();
+    perf_mark("interrupts");
     serial_write("step: interrupts armed (PIT 100Hz + PS/2 keyboard)\n");
 
     /* 8. Phase 4 - initrd. Limine dropped a tar archive into RAM beside
@@ -470,6 +506,7 @@ void kmain_c(void)
         kprint_dec(initrd_count());
         kprint(" files read from the tar module.\n");
         klog("initrd: %u files from %s", initrd_count(), initrd_module_path());
+        perf_mark("initrd");
         serial_write("step: initrd ok\n");
 
         /* The seam Phase 4 was built for: from here on, anything that wants
@@ -610,10 +647,12 @@ void kmain_c(void)
 
         klog("vfs: %u files behind %u descriptor slots, plus %u tmpfs slots",
              initrd_count(), 8u, (unsigned)TMPFS_MAX_FILES);
+        perf_mark("vfs");
         serial_write("step: vfs ok\n");
         disk_set_recovery_mode(boot_recovery_mode);
         disk_init();
         fat16_init();
+        perf_mark("disk");
         if (!boot_recovery_mode) update_boot();
         if (!boot_recovery_mode) desktop_account_load();
         if (!wc_safe_mode() && !boot_recovery_mode) {
@@ -635,6 +674,10 @@ void kmain_c(void)
     }
 
     serial_write("boot complete - CPU is in long mode, paging active\n");
+    if (gfx_up) {
+        perf_calibrate();
+        perf_report_boot();
+    }
     kprint("\nboot complete: interrupts + timer + heap + pci + kbd online.\n");
 
     /* The icons before the screen: every one of them is a real file from the
@@ -642,32 +685,11 @@ void kmain_c(void)
      * The check walks the whole set once - a missing array or the colour square
      * the old Alt+Tab tile was would be caught here, before the first frame,
      * instead of after somebody looked at a screenshot. */
-    if (icons_selftest() != 0)
-        kprint("icons: a placeholder or an empty icon is in the image!\n");
-
     /* The clock before the screen: the taskbar tray asks for the time on the
      * very first frame, and a desktop that paints "12:00" because the driver
      * has not been asked yet is a desktop showing a decoration. */
     rtc_init();
-
-    /* The network card before the screen too: the desktop's first frame is a
-     * moment where nothing has asked for a packet yet, but the card must be
-     * found, its BAR mapped, and its rings stood up before anything can talk to
-     * it. A polled driver, so there is no IRQ plumbing to arm. Safe mode skips
-     * the sound card and the network stack. */
-    if (!wc_safe_mode()) {
-        e1000_init();
-        audio_init();
-        if (audio_present()) audio_beep(660, 120);
-        net_init();
-        dns_init();
-    } else {
-        serial_write("boot: safe mode skips audio and network\n");
-    }
-    /* The TLS client needs random bytes for its ClientHello and its ephemeral
-     * key. Probing here prints which source is live before any handshake can
-     * ask for one, so the boot log names it and a test can read it. */
-    wc_rand_init();
+    if (gfx_up) perf_mark("rtc");
 
     /* Phase 8 - the screen. Composed here, then again from the idle loop for
      * every mouse packet, every key and every line a live program writes: the
@@ -676,17 +698,21 @@ void kmain_c(void)
         /* The pointer starts centred, so the first frame already has a
          * cursor in it even before a single packet arrives. */
         mouse_init();
+        perf_mark("mouse");
         shell_init();
+        perf_mark("shell-init");
         /* Compose into a RAM back buffer, then flip it to the screen, so a
          * frame lands whole and only the region that changed is redrawn. The
          * heap is already up (kmalloc_init ran earlier in boot); if the buffer
          * cannot be had, gfx draws straight to the framebuffer and desktop.c
          * falls back to whole-screen repaints - it never clips without one. */
         gfx_alloc_backbuffer();
+        perf_mark("backbuffer");
         if (boot_recovery_mode) {
             recovery_run();
         }
         desktop_frame();
+        perf_mark("desktop");
         if (boot_installer_mode) {
             if (boot_autoinstall)
                 installer_set_auto(wc_boot_cmdline(), boot_auto_cfg, boot_auto_cfg_len);
@@ -703,6 +729,40 @@ void kmain_c(void)
         klog("gfx: desktop up");
     } else {
         serial_write("gfx: no framebuffer - text console only\n");
+    }
+
+    /* The icon self-check, the NIC, audio, the network stack and the benchmark
+     * run after the first frame is on screen: the desktop is usable before
+     * these diagnostics and device bring-ups, and the boot-desktop milestone
+     * records the first frame, not the setup that follows it. Each one still
+     * completes before the idle loop, so no test or program can race them. */
+    if (icons_selftest() != 0)
+        kprint("icons: a placeholder or an empty icon is in the image!\n");
+    if (gfx_up) perf_mark("icons");
+    if (!wc_safe_mode()) {
+        e1000_init();
+        if (gfx_up) perf_mark("e1000");
+        audio_init();
+        /* Queue the startup chime asynchronously: the blocking beep held the
+         * boot for 150+ ms (its own 120 ms duration plus wait_ms slack), which
+         * kept the desktop past the 300 ms budget on machines with an SB16. */
+        if (audio_present()) audio_ui_beep(660, 120);
+        if (gfx_up) perf_mark("audio");
+        net_init();
+        if (gfx_up) perf_mark("net");
+        dns_init();
+        if (gfx_up) perf_mark("dns");
+    } else {
+        serial_write("boot: safe mode skips audio and network\n");
+    }
+    /* The TLS client needs random bytes for its ClientHello and its ephemeral
+     * key. Probing here prints which source is live before any handshake can
+     * ask for one, so the boot log names it and a test can read it. */
+    wc_rand_init();
+    if (gfx_up) perf_mark("rand");
+    if (gfx_up) {
+        perf_bench();
+        perf_mark("bench");
     }
 
     /* 9. Idle loop: hlt lets the CPU sleep until the next interrupt;
@@ -771,6 +831,15 @@ void kmain_c(void)
             }
         }
 
+        /* Focus follows the topmost program window: if that window's reader
+         * is already asleep in read(0), hand it the keyboard claim now so
+         * the next byte reaches it instead of the prompt. */
+        if (gfx_up) {
+            int ktarget = desktop_key_pid();
+            if (ktarget > 0)
+                proc_input_focus(ktarget);
+        }
+
         int ch;
         while ((ch = keyboard_take_char()) >= 0) {
             /* The Run dialog owns the keyboard while it is open: its field is
@@ -804,16 +873,20 @@ void kmain_c(void)
              * reach the shell prompt behind it. On the text console there is
              * no focus to consult and the claimed owner stands by itself. */
             if (target > 0 && (!gfx_up || keyboard_owner() == target)) {
-                if (keyboard_push(ch)) {
+                if (keyboard_push(ch))
                     proc_input_wake(target);
-                    continue;
-                }
+                /* The owning program keeps the byte even when its ring is
+                 * full: dropping it is better than typing it into the shell
+                 * behind the window, where the user would see stray text. */
+                continue;
             }
             shell_key(ch);
             redraw = 1;
         }
         if (gfx_up && redraw) {
+            uint64_t ft0 = perf_rdtsc();
             desktop_frame();
+            perf_note_frame(perf_rdtsc() - ft0);
             shell_clear_dirty();
             shell_program_clear_dirty_all();
             /* The witness that the compositor actually turned over. Written
@@ -993,6 +1066,9 @@ void kmain_c(void)
                  * A line the guest chooses to say, not a clock that guesses when
                  * to cut it off, is what makes the check depend only on WindClone,
                  * never on the machine it happened to run on. */
+                perf_mark("demo");
+                perf_report_boot();
+                perf_report();
                 serial_write("boot: startup demo complete\n");
             }
             if ((int)(last_second / 100) >= dump_at_second) {

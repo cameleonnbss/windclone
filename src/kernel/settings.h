@@ -92,6 +92,7 @@ int  settings_default_app_kind(const char *ext); /* extension (with or without d
 /* Applications: system status and uninstall list (persisted in /uninstalled.ini). */
 int  settings_app_is_system(const char *name);
 int  settings_app_is_uninstalled(const char *name);
+unsigned settings_apps_gen(void);
 int  settings_app_uninstall(const char *name);
 
 /* Start menu pinned tiles and their sizes (0 petite, 1 moyenne, 2 grande),

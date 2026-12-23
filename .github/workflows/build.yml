@@ -6,6 +6,59 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Kernel audit, memory load, scheduler/keyboard, stability and speed checks.
+  # Each scenario is a real QEMU boot driven through the desktop and asserted on
+  # the serial console; a new kernel regression turns this job red.
+  noyau:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential nasm xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
+
+      - name: Fetch Limine boot files
+        run: |
+          chmod +x tools/*.sh
+          ./tools/fetch-limine.sh
+
+      - name: Build kernel + ISO
+        run: make -j"$(nproc)"
+
+      - name: Kernel boot/perf audit (boot timings, heap, frame cost, benchmarks)
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          python3 tools/kernel-perf.py windclone.iso 2>&1 | tee /tmp/noyau-perf.log
+
+      - name: Kernel scenario suite (memory, scheduler, stability)
+        timeout-minutes: 15
+        run: |
+          set -eo pipefail
+          for sc in typing memload kerneltask kerr kpanic fault stacks multitask procinfo schedprio memisol killclean bootfast mempressure; do
+            echo "=== kernel scenario: $sc"
+            rm -f /tmp/wc-wm.log
+            python3 tools/qemu-desktop.py windclone.iso "$sc" 2>&1 | tee "/tmp/noyau-$sc.log"
+            cp /tmp/wc-wm.log "/tmp/noyau-$sc-serial.log" 2>/dev/null || true
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: noyau-logs
+          path: |
+            /tmp/noyau-*.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: noyau-iso
+          path: windclone.iso
+
   iso:
     permissions:
       contents: write

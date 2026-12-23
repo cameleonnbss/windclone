@@ -15,6 +15,29 @@
 static struct fat_vol vols[FAT_MAX_VOLUMES];
 static int nvols;
 
+/* Multi-sector read cache shared by every mounted volume (write-through).
+ * The old single-sector cache only kept the last FAT sector, so repeated
+ * directory walks and reads of the same file went back to the ATA port every
+ * sector. 64 sectors = 32 KiB: a RAM directory and a small file's data stay
+ * resident across lookups. Writes invalidate the whole slot's cached sectors.
+ * The hit/miss counters are reported by the shell's `diskcache` command. */
+#define FAT_CACHE_SECTORS 64
+struct fat_cache_ent {
+    int      valid;
+    int      ata_slot;
+    uint32_t lba;
+    uint8_t  data[512];
+};
+static struct fat_cache_ent fat_cache[FAT_CACHE_SECTORS];
+static int fat_cache_next;
+static uint64_t fat_cache_hits, fat_cache_misses;
+
+void fat_cache_stats(uint64_t *hits, uint64_t *misses)
+{
+    if (hits) *hits = fat_cache_hits;
+    if (misses) *misses = fat_cache_misses;
+}
+
 static int fat_norm_path_internal(const struct fat_vol *v, const char *in,
                                   char *out, int cap);
 
@@ -56,24 +79,41 @@ static int vol_read(const struct fat_vol *v, uint32_t lba, uint32_t count, void 
 static int vol_write(struct fat_vol *v, uint32_t lba, uint32_t count, const void *buf)
 {
     v->fat_cache_valid = 0;
+    for (int i = 0; i < FAT_CACHE_SECTORS; i++) {
+        if (fat_cache[i].valid && fat_cache[i].ata_slot == v->ata_slot &&
+            fat_cache[i].lba >= lba && fat_cache[i].lba < lba + count)
+            fat_cache[i].valid = 0;
+    }
     if (ata_dev_write(v->ata_slot, lba, count, buf) != 0)
         return FAT_EIO;
     return FAT_OK;
 }
 
+static int fat_cache_read_sector(const struct fat_vol *v, uint32_t lba, uint8_t *buf)
+{
+    for (int i = 0; i < FAT_CACHE_SECTORS; i++) {
+        if (fat_cache[i].valid && fat_cache[i].ata_slot == v->ata_slot &&
+            fat_cache[i].lba == lba) {
+            memcpy(buf, fat_cache[i].data, 512);
+            fat_cache_hits++;
+            return FAT_OK;
+        }
+    }
+    fat_cache_misses++;
+    if (ata_dev_read(v->ata_slot, lba, 1, buf) != 0)
+        return FAT_EIO;
+    struct fat_cache_ent *e = &fat_cache[fat_cache_next];
+    fat_cache_next = (fat_cache_next + 1) % FAT_CACHE_SECTORS;
+    memcpy(e->data, buf, 512);
+    e->ata_slot = v->ata_slot;
+    e->lba = lba;
+    e->valid = 1;
+    return FAT_OK;
+}
+
 static int fat_read_sector(struct fat_vol *v, uint32_t lba, uint8_t *buf)
 {
-    if (v->fat_cache_valid && v->fat_cache_lba == lba) {
-        memcpy(buf, v->fat_cache, 512);
-        return FAT_OK;
-    }
-    int r = vol_read(v, lba, 1, buf);
-    if (r == FAT_OK) {
-        memcpy(v->fat_cache, buf, 512);
-        v->fat_cache_lba = lba;
-        v->fat_cache_valid = 1;
-    }
-    return r;
+    return fat_cache_read_sector(v, lba, buf);
 }
 
 static int fat_write_sector_all(struct fat_vol *v, uint32_t lba, const uint8_t *buf)
@@ -256,7 +296,11 @@ static int read_cluster(struct fat_vol *v, uint32_t cluster, uint8_t *buf)
 {
     if (cluster < 2 || cluster > v->total_clusters + 1) return FAT_EINVAL;
     uint32_t lba = v->data_lba + (cluster - 2) * v->sec_per_cluster;
-    return vol_read(v, lba, v->sec_per_cluster, buf);
+    for (uint32_t s = 0; s < v->sec_per_cluster; s++) {
+        int r = fat_cache_read_sector(v, lba + s, buf + (size_t)s * 512);
+        if (r != FAT_OK) return r;
+    }
+    return FAT_OK;
 }
 
 static int write_cluster(struct fat_vol *v, uint32_t cluster, const uint8_t *buf)
@@ -392,7 +436,7 @@ static int dir_locate(struct fat_vol *v, uint32_t first, uint32_t index,
 static int dir_read_slot(struct fat_vol *v, uint32_t lba, int slot, uint8_t e[32])
 {
     uint8_t sec[512];
-    if (vol_read(v, lba, 1, sec) != FAT_OK) return FAT_EIO;
+    if (fat_cache_read_sector(v, lba, sec) != FAT_OK) return FAT_EIO;
     memcpy(e, sec + slot * 32, 32);
     return FAT_OK;
 }

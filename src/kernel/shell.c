@@ -26,6 +26,8 @@
 #include "kmalloc.h"
 #include "usermode.h"
 #include "proc.h"
+#include "perf.h"
+#include "pmm.h"
 #include "vfs.h"
 #include "keyboard.h"
 #include "serial.h"
@@ -50,6 +52,8 @@
 #define SHELL_ROWS 17
 #define SHELL_COLS 62
 #define SHELL_CWD_MAX 72
+
+void panic(const char *why);
 
 static char shell_cwd[SHELL_CWD_MAX];
 static char shell_user[32];
@@ -228,10 +232,12 @@ static void surf_clear(struct surface *s)
 
 static void surf_scroll(struct surface *s)
 {
-    for (int r = 1; r < SHELL_ROWS; r++) {
-        memcpy(s->rows[r - 1], s->rows[r], SHELL_COLS + 1);
-        memcpy(s->attr[r - 1], s->attr[r], SHELL_COLS);
-    }
+    /* One block move instead of one copy per row: the grid rows are
+     * contiguous, so scrolling 17 rows is two memmove calls. */
+    memmove(s->rows[0], s->rows[1],
+            (SHELL_ROWS - 1) * (SHELL_COLS + 1));
+    memmove(s->attr[0], s->attr[1],
+            (SHELL_ROWS - 1) * SHELL_COLS);
     memset(s->rows[SHELL_ROWS - 1], 0, SHELL_COLS + 1);
     memset(s->attr[SHELL_ROWS - 1], 0, SHELL_COLS);
     s->next_row = SHELL_ROWS - 1;
@@ -1900,6 +1906,8 @@ void shell_program_close(int slot)
  * mouse. That is the difference between "the shell has commands" and "there is
  * an OS": the kernel never hears about a program's name beyond the path it
  * opened, and the program itself is a process like any other. */
+static int launch_priority = PROC_PRIO_DEFAULT;
+
 static int launch(int argc, const char *const *argv,
                   const char *verb, const char *origin)
 {
@@ -1986,7 +1994,9 @@ static int launch(int argc, const char *const *argv,
     }
 
     int pid = 0;
-    if (proc_spawn_async(path, argc, argv, &pid) == -1) {
+    int spawn_prio = launch_priority;
+    launch_priority = PROC_PRIO_DEFAULT;
+    if (proc_spawn_async_prio(path, argc, argv, &pid, spawn_prio) == -1) {
         put_line("IMPOSSIBLE DE LANCER CE PROGRAMME");
         serial_write("shell: failed to run ");
         serial_write(path);
@@ -2799,8 +2809,16 @@ static void cmd_start(int argc, const char *const *argv);
 static void cmd_tasklist(void);
 static void cmd_taskkill(int argc, const char *const *argv);
 static void cmd_renice(int argc, const char *const *argv);
+static void cmd_launchprio(int argc, const char *const *argv);
 static void cmd_kstack(int argc, const char *const *argv);
+static void cmd_meminfo(int argc, const char *const *argv);
+static void cmd_diskcache(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
+static void cmd_perf(int argc, const char *const *argv);
+static void cmd_memload(int argc, const char *const *argv);
+static void cmd_mempressure(int argc, const char *const *argv);
+static void cmd_kerrtest(int argc, const char *const *argv);
+static void cmd_kpanic(int argc, const char *const *argv);
 static void cmd_dmesg(int argc, const char *const *argv);
 static void cmd_errlog(int argc, const char *const *argv);
 static void cmd_color(int argc, const char *const *argv);
@@ -2968,10 +2986,26 @@ static void run_line(char *line, int len, const char *origin)
         cmd_tasklist();
     else if (ci_equal(argv[0], "renice") || ci_equal(argv[0], "prio"))
         cmd_renice(argc, argv);
+    else if (ci_equal(argv[0], "launchprio"))
+        cmd_launchprio(argc, argv);
     else if (ci_equal(argv[0], "kstack"))
         cmd_kstack(argc, argv);
+    else if (ci_equal(argv[0], "meminfo"))
+        cmd_meminfo(argc, argv);
+    else if (ci_equal(argv[0], "diskcache"))
+        cmd_diskcache(argc, argv);
     else if (ci_equal(argv[0], "kstackfault"))
         cmd_kstackfault(argc, argv);
+    else if (ci_equal(argv[0], "perf") || ci_equal(argv[0], "stats"))
+        cmd_perf(argc, argv);
+    else if (ci_equal(argv[0], "memload"))
+        cmd_memload(argc, argv);
+    else if (ci_equal(argv[0], "mempressure"))
+        cmd_mempressure(argc, argv);
+    else if (ci_equal(argv[0], "kerrtest"))
+        cmd_kerrtest(argc, argv);
+    else if (ci_equal(argv[0], "kpanic"))
+        cmd_kpanic(argc, argv);
     else if (ci_equal(argv[0], "taskkill") || ci_equal(argv[0], "kill"))
         cmd_taskkill(argc, argv);
     else if (ci_equal(argv[0], "dmesg"))
@@ -4623,9 +4657,395 @@ static void cmd_renice(int argc, const char *const *argv)
     shell_set_errorlevel(1);
 }
 
+/* LAUNCHPRIO <PRIORITE -5..7> <PROGRAMME> [ARGS]: launch a program with an
+ * explicit initial scheduling priority, for the schedprio scenario and for
+ * anyone who needs a low-priority background task without a renice race. */
+static void cmd_launchprio(int argc, const char *const *argv)
+{
+    if (argc < 3) {
+        put_line("USAGE: LAUNCHPRIO <PRIORITE -5..7> <PROGRAMME> [ARGS]");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int prio = 0;
+    if (shell_parse_int(argv[1], &prio) != 0 ||
+        prio < PROC_PRIO_MIN || prio > PROC_PRIO_MAX) {
+        put_line("LAUNCHPRIO: PRIORITE INVALIDE (-5..7).");
+        shell_set_errorlevel(1);
+        return;
+    }
+    launch_priority = prio;
+    int r = launch(argc - 2, argv + 2, "running", "from the prompt");
+    launch_priority = PROC_PRIO_DEFAULT;
+    if (r == 0) {
+        serial_write("shell: launchprio priority ");
+        serial_write_signed((int64_t)prio);
+        serial_write("\n");
+    }
+}
+
 /* KSTACK shows the per-task kernel stacks: base, top, high-water peak and
  * whether the bottom canary still holds. One line per task on the serial port
  * makes the separation and the no-overflow claim testable. */
+/* Open and close `n` program windows through the same code the desktop uses
+ * (proc_spawn_async + shell_program_open + wm_open_program + close_window),
+ * plus a transient 76 KiB surface allocation per cycle. The start and done
+ * rows carry the heap and frame counters so the caller can prove the memory
+ * came back instead of reading a pass that only checks the loop ended. */
+static void cmd_memload(int argc, const char *const *argv)
+{
+    int n = 30;
+    if (argc > 1) {
+        int v = 0;
+        const char *s = argv[1];
+        while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); if (v > 500) break; s++; }
+        if (v > 0) n = v;
+    }
+    if (n > 200) n = 200;
+
+    struct heap_stats h0, h1;
+    heap_get_stats(&h0);
+    uint64_t f0 = pmm_free_frames();
+    serial_write("memload: start cycles=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" heap_mapped=");
+    serial_write_dec(h0.mapped);
+    serial_write(" heap_live=");
+    serial_write_dec(h0.live_bytes);
+    serial_write(" free_frames=");
+    serial_write_dec(f0);
+    serial_write("\n");
+
+    int ok = 0, failed = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t *surf = gfx_alloc_surface(160, 120);
+        if (surf != NULL) {
+            surf[0] = 0x112233;
+            surf[160 * 120 - 1] = 0x445566;
+            kfree(surf);
+        } else {
+            failed++;
+        }
+
+        static const char *one[1] = { "hello" };
+        int pid = 0;
+        if (proc_spawn_async("/bin/hello", 1, one, &pid) == 0) {
+            int slot = shell_program_open("hello", pid);
+            if (slot >= 0)
+                wm_open_program(slot, pid);
+            int guard = 0;
+            while (proc_pid_live(pid) && guard++ < 4000)
+                proc_sched_visit();
+            shell_program_pump();
+            desktop_close_program_window(pid);
+            guard = 0;
+            while (proc_pid_live(pid) && guard++ < 200)
+                proc_sched_visit();
+            ok++;
+        } else {
+            failed++;
+        }
+        if ((i + 1) % 10 == 0) {
+            serial_write("memload: progress ");
+            serial_write_dec((uint64_t)(i + 1));
+            serial_write("/");
+            serial_write_dec((uint64_t)n);
+            serial_write("\n");
+        }
+    }
+    proc_sched_visit();
+    shell_program_pump();
+    heap_get_stats(&h1);
+    uint64_t f1 = pmm_free_frames();
+    serial_write("memload: done cycles=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" ok=");
+    serial_write_dec((uint64_t)ok);
+    serial_write(" failed=");
+    serial_write_dec((uint64_t)failed);
+    serial_write(" heap_mapped=");
+    serial_write_dec(h1.mapped);
+    serial_write(" heap_live=");
+    serial_write_dec(h1.live_bytes);
+    serial_write(" free_frames=");
+    serial_write_dec(f1);
+    serial_write(" procs=");
+    serial_write_dec((uint64_t)proc_live_count());
+    serial_write("\n");
+    put_line("MEMLOAD: done");
+}
+
+/* MEMPRESSURE [n]: try to open n program windows (default 60) and keep them
+ * open until all attempts are done. The pool limits (6 shell program slots,
+ * 6 desktop program windows, 16 process slots) refuse the excess cleanly with
+ * a counted refusal instead of corrupting memory or the window table. Then
+ * every opened window is closed and the heap/PMM/process counters are compared
+ * with the starting values. */
+static void cmd_mempressure(int argc, const char *const *argv)
+{
+    int n = 60;
+    if (argc > 1) {
+        int v = (int)shell_ulong(argv[1]);
+        if (v > 0) n = v;
+    }
+    if (n > 200) n = 200;
+
+    struct heap_stats h0, h1;
+    heap_get_stats(&h0);
+    uint64_t f0 = pmm_free_frames();
+    int p0 = proc_live_count();
+    serial_write("mempressure: start attempts ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" free_frames ");
+    serial_write_dec(f0);
+    serial_write(" heap_live ");
+    serial_write_dec(h0.live_bytes);
+    serial_write(" procs ");
+    serial_write_dec((uint64_t)p0);
+    serial_write("\n");
+
+    int opened = 0, refused = 0, closed = 0;
+    int opened_pids[SHELL_PROG_MAX];
+    for (int i = 0; i < SHELL_PROG_MAX; i++) opened_pids[i] = 0;
+    for (int i = 0; i < n; i++) {
+        static const char *one[1] = { "hello" };
+        int pid = 0;
+        if (proc_spawn_async("/bin/hello", 1, one, &pid) != 0) {
+            refused++;
+            continue;
+        }
+        int slot = shell_program_open("hello", pid);
+        if (slot >= 0) {
+            wm_open_program(slot, pid);
+            if (opened < SHELL_PROG_MAX) opened_pids[opened] = pid;
+            opened++;
+        } else {
+            refused++;
+        }
+        int guard = 0;
+        while (proc_pid_live(pid) && guard++ < 4000)
+            proc_sched_visit();
+        shell_program_pump();
+    }
+    proc_sched_visit();
+    shell_program_pump();
+
+    serial_write("mempressure: opened ");
+    serial_write_dec((uint64_t)opened);
+    serial_write(" refused ");
+    serial_write_dec((uint64_t)refused);
+    serial_write("\n");
+
+    for (int i = 0; i < opened && i < SHELL_PROG_MAX; i++) {
+        if (desktop_close_program_window(opened_pids[i]) == 0)
+            closed++;
+    }
+    /* Drain any finished slot left behind by a refused open. */
+    for (int i = 0; i < SHELL_PROG_MAX; i++) {
+        const char *nm = shell_program_name(i);
+        if (nm != NULL && nm[0] != '\0' && !shell_program_live(i))
+            shell_program_close(i);
+    }
+    shell_program_pump();
+    proc_sched_visit();
+    heap_get_stats(&h1);
+    uint64_t f1 = pmm_free_frames();
+    int p1 = proc_live_count();
+    serial_write("mempressure: closed ");
+    serial_write_dec((uint64_t)closed);
+    serial_write("\n");
+    serial_write("mempressure: done attempts ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" opened ");
+    serial_write_dec((uint64_t)opened);
+    serial_write(" refused ");
+    serial_write_dec((uint64_t)refused);
+    serial_write(" closed ");
+    serial_write_dec((uint64_t)closed);
+    serial_write(" free_frames ");
+    serial_write_dec(f1);
+    serial_write(" heap_live ");
+    serial_write_dec(h1.live_bytes);
+    serial_write(" procs ");
+    serial_write_dec((uint64_t)p1);
+    serial_write("\n");
+    put_line("MEMPRESSURE: done");
+    serial_write("shell: mempressure done\n");
+}
+
+/* Error-path selftest: missing file, NULL buffer, oversized allocation and a
+ * full writable store. Each must return an error, leave the kernel alive and
+ * return every descriptor and byte to the state it found. The user-stack
+ * overflow path is covered by /bin/deep in the `stacks` scenario. */
+static void cmd_kerrtest(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    int fails = 0;
+    unsigned open0 = vfs_open_count();
+
+    int64_t fd = vfs_open("/no/such/kerrtest.txt");
+    if (fd == WC_ENOENT) {
+        serial_write("kerrtest: missing file ok (error -2)\n");
+    } else {
+        if (fd >= 0) vfs_close((int)fd);
+        serial_write("kerrtest: missing file FAILED\n");
+        fails++;
+    }
+
+    void *huge = kmalloc((size_t)-1);
+    void *huge2 = kcalloc((size_t)-1, 4);
+    if (huge == NULL && huge2 == NULL) {
+        serial_write("kerrtest: null alloc ok\n");
+    } else {
+        if (huge) kfree(huge);
+        if (huge2) kfree(huge2);
+        serial_write("kerrtest: null alloc FAILED\n");
+        fails++;
+    }
+    void *tiny = kmalloc(0);
+    if (tiny != NULL) kfree(tiny);
+    else { serial_write("kerrtest: zero alloc FAILED\n"); fails++; }
+
+    fd = vfs_open_flags("/tmp/kerrtest.bin",
+                        WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) {
+        serial_write("kerrtest: open scratch FAILED\n");
+        fails++;
+    } else {
+        int64_t wr = vfs_write((int)fd, NULL, 4);
+        if (wr == WC_EFAULT) {
+            serial_write("kerrtest: null write ok (error -14)\n");
+        } else {
+            serial_write("kerrtest: null write FAILED\n");
+            fails++;
+        }
+
+        static uint8_t fill[4096];
+        for (size_t i = 0; i < sizeof fill; i++)
+            fill[i] = (uint8_t)(i * 7 + 1);
+        uint64_t total = 0;
+        int short_write = 0;
+        int64_t last = 0;
+        for (int i = 0; i < 300; i++) {
+            last = vfs_write((int)fd, fill, sizeof fill);
+            if (last <= 0) {
+                short_write = 1;
+                break;
+            }
+            total += (uint64_t)last;
+            if (last < (int64_t)sizeof fill) {
+                short_write = 1;
+                break;
+            }
+        }
+        vfs_close((int)fd);
+        if (short_write && total > 0) {
+            serial_write("kerrtest: disk full ok after ");
+            serial_write_dec(total);
+            serial_write(" bytes (short write)\n");
+        } else {
+            serial_write("kerrtest: disk full FAILED\n");
+            fails++;
+        }
+        int64_t rm = vfs_remove("/tmp/kerrtest.bin");
+        int64_t gone = vfs_open("/tmp/kerrtest.bin");
+        if (gone >= 0) vfs_close((int)gone);
+        if (rm == 0 && gone == WC_ENOENT && vfs_open_count() == open0) {
+            serial_write("kerrtest: cleanup ok (file gone, no fd leak)\n");
+        } else {
+            serial_write("kerrtest: cleanup FAILED\n");
+            fails++;
+        }
+    }
+
+    if (fails == 0)
+        serial_write("kerrtest: PASS\n");
+    else {
+        serial_write("kerrtest: FAIL ");
+        serial_write_dec((uint64_t)fails);
+        serial_write("\n");
+    }
+    put_line(fails == 0 ? "KERRTEST: PASS" : "KERRTEST: FAIL");
+}
+
+/* Deliberate kernel panic for the readable-panic scenario. Halts the machine;
+ * only tests call it. */
+static void cmd_kpanic(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    serial_write("shell: kpanic requested\n");
+    panic("test panic requested by shell (expected)");
+}
+
+static void cmd_perf(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    perf_report();
+    put_line("PERF: stats written to serial (perf:)");
+}
+
+/* MEMINFO: PMM free-frame count plus each live process's page-table root
+ * (CR3), mapped frame count and page-table frame count. This is the evidence
+ * the memisol scenario reads to prove per-process page tables differ and that
+ * a faulted process's frames return to the PMM when it is reaped. */
+static void cmd_meminfo(int argc, const char *const *argv)
+{
+    (void)argc;
+    (void)argv;
+    struct proc_info list[PROC_MAX];
+    int count = proc_list(list, PROC_MAX);
+    serial_write("meminfo: pmm_free ");
+    serial_write_dec(pmm_free_frames());
+    serial_write(" procs ");
+    serial_write_dec((uint64_t)proc_live_count());
+    serial_write(" fds ");
+    serial_write_dec((uint64_t)vfs_open_count());
+    serial_write(" udp ");
+    serial_write_dec((uint64_t)net_udp_used_count());
+    serial_write("\n");
+    for (int i = 0; i < count; i++) {
+        serial_write("meminfo: pid ");
+        serial_write_dec((uint64_t)list[i].pid);
+        serial_write(" name ");
+        serial_write(list[i].name);
+        serial_write(" cr3 ");
+        serial_write_hex(list[i].cr3);
+        serial_write(" pages ");
+        serial_write_dec(list[i].npages);
+        serial_write(" tables ");
+        serial_write_dec(list[i].ntables);
+        serial_write("\n");
+    }
+    serial_write("shell: meminfo done\n");
+}
+
+/* DISKCACHE: report the FAT sector cache counters. Without an argument it
+ * walks the root directory of volume 0 twice so the second walk is served
+ * from the multi-sector cache; that delta is what the bootfast scenario
+ * checks as proof that repeated disk reads no longer hit the ATA port. */
+static void cmd_diskcache(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    uint64_t h0 = 0, m0 = 0, h1 = 0, m1 = 0;
+    fat_cache_stats(&h0, &m0);
+    if (fat_volume_count() > 0) {
+        struct fat_entry ents[16];
+        fat_list_dir(0, "/", ents, 16);
+        fat_list_dir(0, "/", ents, 16);
+    }
+    fat_cache_stats(&h1, &m1);
+    serial_write("diskcache: fat sectors 64 hits ");
+    serial_write_dec(h1);
+    serial_write(" (+");
+    serial_write_dec(h1 - h0);
+    serial_write(") misses ");
+    serial_write_dec(m1);
+    serial_write(" (+");
+    serial_write_dec(m1 - m0);
+    serial_write(")\n");
+    serial_write("shell: diskcache done\n");
+}
+
 static void cmd_kstack(int argc, const char *const *argv)
 {
     struct proc_info list[PROC_MAX];
@@ -8411,6 +8831,24 @@ void shell_key(int c)
         char buf[4096];
         int got = clipboard_get_kernel(buf, sizeof buf - 1);
         if (c == 3 && got <= 0) {
+            /* Ctrl+C with no clipboard text interrupts the foreground
+             * program if the shell still has a live one; otherwise it just
+             * clears the prompt line (the historical interrupted marker). */
+            int fg = 0;
+            for (int i = 0; i < SHELL_PROG_MAX; i++)
+                if (prog[i].used && prog[i].live && proc_pid_live(prog[i].pid))
+                    fg = prog[i].pid;
+            if (fg > 0 && proc_kill_kernel(fg, "shell ctrl-c") == 0) {
+                input_len = 0;
+                input_pos = 0;
+                input[0] = '\0';
+                put_line("INTERROMPU.");
+                serial_write("shell: ctrl-c killed pid ");
+                serial_write_dec((uint64_t)fg);
+                serial_write("\n");
+                term.dirty = 1;
+                return;
+            }
             input_len = 0;
             input_pos = 0;
             input[0] = '\0';

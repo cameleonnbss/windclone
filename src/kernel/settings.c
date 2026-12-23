@@ -628,6 +628,8 @@ static char uninstall_name[32];
 
 static char app_uninstalled[APPS_MAX][32];
 static int app_uninstalled_n = 0;
+static unsigned apps_gen = 1;
+unsigned settings_apps_gen(void) { return apps_gen; }
 static int app_uninstalled_loaded = 0;
 
 int settings_app_is_system(const char *name)
@@ -646,6 +648,7 @@ static void app_uninst_load(void)
     if (app_uninstalled_loaded) return;
     app_uninstalled_loaded = 1;
     app_uninstalled_n = 0;
+    apps_gen++;
     char buf[2048];
     int n = state_load("/uninstalled.ini", buf, (int)sizeof buf);
     if (n <= 0) return;
@@ -700,6 +703,7 @@ int settings_app_uninstall(const char *name)
     while (name[l] && l < 31) { app_uninstalled[app_uninstalled_n][l] = name[l]; l++; }
     app_uninstalled[app_uninstalled_n][l] = '\0';
     app_uninstalled_n++;
+    apps_gen++;
     app_uninst_save();
     return 1;
 }

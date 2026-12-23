@@ -1,0 +1,252 @@
+# Kernel audit — boot and runtime cost
+
+Measured on QEMU 8.2.2 (TCG, `-m 512`, 1024x768, e1000), guest TSC calibrated
+against the PIT. Reproduce with `python3 tools/kernel-perf.py windclone.iso` and
+read the `perf:` lines on the serial log.
+
+## Baseline (0.1.446 + audit instrumentation)
+
+Boot milestones, milliseconds since kernel entry:
+
+| Phase | Time | Delta |
+|---|---:|---:|
+| pmm (frame allocator) | 4.4 | 4.4 |
+| paging (own page tables) | 5.4 | 1.0 |
+| gfx (linear framebuffer) | 6.8 | 1.4 |
+| heap (kmalloc selftest) | 10.1 | 3.3 |
+| interrupts (IDT + PIT + PS/2) | 21.8 | 11.7 |
+| initrd (tar parse + VFS checks) | 34.2 | 12.4 |
+| vfs (tmpfs selftest) | 98.0 | 63.8 |
+| disk (ATA/FAT16 probe) | 101.7 | 3.7 |
+| desktop (first composed frame) | 662.4 | 560.6 |
+| startup demo (ring 3 + scheduler) | 2272.3 | 1609.9 |
+
+Runtime at startup-demo completion:
+
+- syscalls: 136
+- heap: 6 324 224 live bytes, 6 496 256 mapped, 8 allocations, 5 frees,
+  8 blocks in the free list
+- pmm free frames: 85 758
+- frames painted: 4, average 18 ms, max 26 ms
+
+Microbenchmarks (kernel text/render/flip paths):
+
+| Benchmark | Time |
+|---|---:|
+| `gfx_text_ui` x400 | 85 ms |
+| `gfx_text8` x400 | 63 ms |
+| `gfx_flip_rect` 8 x (320x200) | 2 ms |
+
+## Notes
+
+- The desktop startup cost (~560 ms) is dominated by the wallpaper cache
+  fill and the first full-screen composition (786 432 px flip).
+- The startup demo cost (~1.6 s) is the ring-3 boot sequence: two single
+  programs then five scheduler demos (`tick`, `spin`, `waiter`, `reaper`,
+  `orphan`), including timer preemption waits.
+- Frames average 18 ms under TCG, mostly from the full-screen wallpaper
+  blit on the animated phases; a partial repaint of a cursor is much smaller.
+
+## Memory load (0.1.449)
+
+`memload 30` opens and closes 30 program windows through the real launch and
+close path, with a transient 76 KiB surface allocation each cycle:
+
+- heap mapped: 6 496 256 -> 6 430 720 bytes (the tail trim also returned
+  16 previously unused frames)
+- heap live: unchanged after the run
+- free frames: 85 516 -> 85 532 (no frame leak, +16 from the trim)
+- processes left: 0
+
+The heap now coalesces backwards as well as forwards and returns whole free
+pages at the tail of the arena to the frame allocator.
+
+## Scheduler and keyboard focus (0.1.450)
+
+- Scheduler tables raised to 16 processes and 40 user page tables, so several
+  program windows can run at once (shell, keys and three cpuhogs in the test).
+- Keyboard ring and per-owner queue raised from 64 to 256 bytes.
+- Input focus now follows the focused program window: the kernel hands the
+  keyboard to the program on top when it is blocked in read(), and keys typed
+  while an inactive non-reading window runs still reach the shell. A sleeping
+  reader keeps its queued bytes and is woken by the next keystroke when focus
+  returns; keys are never dropped silently when the owner queue is full.
+
+`python3 tools/qemu-desktop.py windclone.iso kerneltask` proves the case:
+keys (pid 14) sleeps in the background while three cpuhogs burn CPU in their
+windows; frames keep painting (158 -> 166), `tasklist` lists 5 processes, the
+shell runs commands with no key loss, and switching focus back to the keys
+window delivers `hello` whole (`keys: line 'hello' len 5 pid 14`).
+
+## Stability: error paths and readable panics (0.1.451)
+
+- `kmalloc()` rejects any request larger than the 64 MiB arena before the
+  16-byte alignment step, so a near-SIZE_MAX allocation returns NULL instead
+  of wrapping to a tiny block (the old path could silently corrupt the heap).
+- `kerrtest` (shell) exercises four error paths and reports each on serial:
+  missing file (`vfs_open` -> -2), NULL write buffer (`vfs_write` -> -14),
+  oversized `kmalloc`/`kcalloc` -> NULL, and a writable file filled until the
+  512 KiB tmpfs cap returns a short write; it then removes the file and
+  checks that no descriptor leaked and the path is gone again.
+- The tiny user stack path stays covered by `/bin/deep` and the guard-page
+  check in the `stacks` scenario (task killed, machine alive).
+- `panic()` and the fatal ring-0 exception path print a readable banner on
+  the serial console (`WINDCLONE KERNEL PANIC`, `reason: ...`,
+  `machine halted - no reboot loop`) and paint the same reason on the
+  framebuffer (`kpanic_screen`), so QEMU no longer shows only a black screen.
+  `kpanic` is the deliberate test trigger.
+
+`python3 tools/qemu-desktop.py windclone.iso kerr` and `... kpanic` pass;
+the `fault` and `stacks` scenarios were rerun green.
+
+## Speed: text, redraw and scrollback (0.1.452)
+
+Before/after measured with `python3 tools/kernel-perf.py windclone.iso` on the
+same QEMU 8.2.2 TCG setup (400 repetitions of the same sample caption):
+
+| Benchmark | 0.1.446 baseline | 0.1.451 before | 0.1.452 after |
+|---|---:|---:|---:|
+| `gfx_text_ui` x400 | 85 ms | 73 ms | 18 ms |
+| `gfx_text8` x400 | 63 ms | 42 ms | 10 ms |
+| `gfx_flip_rect` 8 x 320x200 | 2 ms | 2 ms | 1 ms |
+| boot: desktop frame | 662.4 ms | 491.8 ms | 384.6 ms |
+
+Changes:
+
+- `text_atlas` (Selawik UI font) checks the clip once per glyph row and blends
+  directly into the target row, skipping zero-coverage pixels and writing full
+  coverage pixels without arithmetic. Before, every sample called
+  `gfx_blend_pixel`, which re-checked the target and clip for each pixel and
+  blended even alpha=0 texels.
+- `gfx_text8` and `gfx_text` (5x7 console font) write set pixels directly to
+  the target row instead of calling `gfx_fill` for every glyph pixel. This is
+  the path used when a terminal/program scrollback repaints.
+- `gfx_flip_rect` copies two pixels per 64-bit store when the destination is
+  aligned, halving the framebuffer write count for window redraws.
+- `surf_scroll` moves the whole 17-row scrollback in two `memmove` calls
+  instead of 32 per-row copies.
+
+Non-regression rerun after the change: `typing`, `memload`, `kerneltask` are
+green (same markers and no frame/keyboard regression).
+
+## CI scenarios (0.1.452)
+
+The `noyau` job in `.github/workflows/build.yml` boots the built ISO and runs,
+with logs uploaded as artifacts (`noyau-logs`, `noyau-iso`):
+
+| Step | Command | Point covered |
+|---|---|---|
+| Audit/perf | `tools/kernel-perf.py windclone.iso` | boot timings, heap, flip/frame, text/flip bench |
+| Memory | `qemu-desktop.py ... memload` | 30 open/close windows, heap trim, no frame/task leak |
+| Scheduler/input | `... kerneltask` | 3 cpuhogs + keys + shell, focus transfer, no key loss |
+| Stability | `... kerr`, `... kpanic` | missing file, disk full, NULL/OOM, readable panic |
+| Isolation regression | `... fault`, `... stacks`, `... multitask`, `... procinfo`, `... typing` | ring-3 faults, tiny stack, preemption, keyboard |
+
+## Preemptive scheduler with priority quanta (0.1.453)
+
+- Five scheduling levels are derived from the existing `-5..7` priority range
+  (level 0 = -5..-3, level 1 = -2..0, level 2 = 1..2, level 3 = 3..4,
+  level 4 = 5..7). Each level has a timer quantum in 100 Hz ticks:
+  `6 / 4 / 3 / 2 / 1` ticks respectively.
+- The timer tick decrements the running task's `slice_left`. A task from a
+  higher level preempts immediately; a same-or-lower level task can only take
+  over once the current quantum is spent. Weighted virtual-time sharing stays
+  in place (`weight 13` at -5 down to `1` at +7), so every level still makes
+  progress while a spinning program cannot freeze the desktop or keyboard.
+- `proc_spawn_async_prio(path, ..., priority)` launches with an explicit initial
+  priority; the shell exposes it as `launchprio <prio> <program> [args]`
+  (`renice` still changes a live task's priority). The `proc: spawned` log line
+  now carries `prio`, `level` and `quantum`.
+- `/bin/cpuhog [rounds]` accepts an optional finite work count and prints
+  `[cpuhog] done pid N loops M`; with no argument it still burns forever.
+
+`python3 tools/qemu-desktop.py windclone.iso schedprio` launches three finite
+`cpuhog 300` processes at priorities 7, 0 and -5, types `echo alive` while they
+spin (shell and frames stay live) and checks the finish order is high (-5),
+normal (0), low (7).
+
+
+## Per-process memory isolation (0.1.454)
+
+- Every process already runs on its own PML4 root (`cr3`) with its own image
+  and stack frames; the shell now has a `meminfo` command that prints
+  `meminfo: pmm_free <frames> procs <live>` followed by one row per task with
+  `pid`, `name`, `cr3`, mapped `pages` and owned `tables`.
+- `proc_list` exposes `cr3`, `npages` and `ntables` so the evidence is read
+  from the process table, not inferred. `proc_free_space` returns every mapped
+  frame and page-table frame to the PMM when the task is reaped.
+- `python3 tools/qemu-desktop.py windclone.iso memisol` opens a sleeping
+  `keys` window, checks shell and keys have different CR3 roots, runs `/bin/fault`
+  (write to `0x1007fff4e`), checks only the faulting pid gets `-11`, the shell
+  still runs `echo`, the desktop keeps painting, the PMM free-frame count does
+  not drop after the reap, and the keys window still receives `hello` and
+  exits 0.
+
+
+## Clean termination and resource release (0.1.455)
+
+- Ctrl+C at the shell prompt now kills the live foreground program (the newest
+  live shell-launched task) through the normal kernel kill path and prints
+  `shell: ctrl-c killed pid N`. With no live child and an empty clipboard the
+  old `shell: interrupted` line stays unchanged, and a non-empty clipboard
+  still pastes.
+- VFS descriptors carry their owner pid. `vfs_release_pid()` runs from
+  `proc_free_space()` beside `net_udp_release_pid()`, closing every fd a dying
+  program left open (and flushing a dirty FAT file); it logs
+  `vfs: released N fd(s) for pid P`. UDP sockets already log
+  `udp: socket S released with pid P port Q`.
+- `meminfo` now also reports `fds` and `udp` counts after `procs`:
+  `meminfo: pmm_free N procs M fds F udp U`.
+- New `/bin/killme` opens a writable file fd and a UDP socket, prints
+  `killme: armed pid P fd F sock S`, then spins. `python3 tools/qemu-desktop.py
+  windclone.iso killclean` runs 20 launch/Ctrl+C cycles and requires 20 kills,
+  0 misses, 0 leaks (fd, UDP, frames, processes), with PMM free frames before
+  and after printed.
+
+## Faster boot: lazy app list, disk cache, shorter e1000 wait (0.1.456)
+
+Before/after on the same QEMU TCG host (`tools/kernel-perf.py windclone.iso`):
+
+| Milestone | Before | After |
+|---|---:|---:|
+| `perf: boot e1000` | +168.5 ms | +3.9 ms |
+| `perf: boot vfs` | 67.0 ms | 66.3 ms |
+| `perf: boot desktop` | 382.2 ms | 225.6 ms (kernel-perf), 231.2 ms (bootfast with FAT disk + SB16) |
+| `perf: boot desktop` under `qemu-desktop.py` (SB16 chime) | 459.2 ms | 231.2 ms |
+
+Changes:
+
+- `e1000_init()` stops polling the link-reset bit after 24 short polls
+  instead of 1000. QEMU's model leaves LRST set, so the old loop always ran its
+  full budget and cost ~168 ms of boot; `tx_probe()` still proves the card is
+  alive.
+- The boot chime is queued with `audio_ui_beep()` (asynchronous, advanced by
+  the idle loop) instead of blocking `audio_beep()`, which held the boot for
+  its full 120 ms plus wait slack on machines with an SB16.
+- FAT reads go through a shared 64-sector (32 KiB) write-through cache keyed by
+  ATA slot + LBA, covering FAT table sectors, directory sectors and data
+  clusters. `fat_cache_stats()` reports hits/misses; the shell command
+  `diskcache` walks the root directory of volume 0 twice and prints
+  `diskcache: fat sectors 64 hits H (+delta) misses M (+delta)`.
+- The start menu builds its `/bin` application list on first open and caches it
+  until an install/uninstall changes `settings_apps_gen()`, instead of walking
+  the archive on every open.
+- `python3 tools/qemu-desktop.py windclone.iso bootfast` boots with a minimal
+  FAT16 superfloppy and an SB16, requires `perf: boot desktop` under 300 ms and
+  a positive hit delta from `diskcache`.
+
+## Memory under pressure: 60 window-open attempts (0.1.457)
+
+- Shell command `mempressure [n]` (default 60) tries to open n program windows
+  in a row and keeps the earlier windows open, so the 6 shell program slots /
+  6 desktop program windows fill up. The excess is refused cleanly and counted
+  (`mempressure: opened 6 refused 54`).
+- Every opened window is then closed by pid; the command prints before/after
+  `free_frames`, `heap_live` and `procs` on
+  `mempressure: start attempts ...` and `mempressure: done attempts ...`.
+- `python3 tools/qemu-desktop.py windclone.iso mempressure` requires
+  `opened + refused == 60`, `opened > 0`, `refused > 0`, `closed == opened`,
+  identical free frames/heap live/process counts before and after, the desktop
+  still painting frames and the shell still answering `echo alive`.
+  Observed: `attempts 60 opened 6 refused 54 closed 6, free_frames 84528 ->
+  84528, heap_live 6324224 -> 6324224, procs 0 -> 0`.

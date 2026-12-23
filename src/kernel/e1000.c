@@ -203,8 +203,11 @@ int e1000_init(void)
      * probe below is the proof the card itself is alive. Refusing the whole
      * NIC because a status bit lagged would be worse than trying. */
     w32(R_CTRL, r32(R_CTRL) | CTRL_LRST);
-    for (int polls = 0; (r32(R_CTRL) & CTRL_LRST) && polls < 1000; polls++)
-        cpu_delay(1000);
+    /* 24 polls is enough for a real controller (the bit clears in a handful
+     * of microseconds) and stops QEMU's model, which leaves LRST set, from
+     * spending ~168 ms of boot time in a wait that can never succeed. */
+    for (int polls = 0; (r32(R_CTRL) & CTRL_LRST) && polls < 24; polls++)
+        cpu_delay(500);
 
     /* Burned-in MAC lives in RAL0/RAH0; QEMU seeds them from the netdev. */
     uint32_t ral = r32(R_RA), rah = r32(R_RA + 4);

@@ -69,10 +69,10 @@
 #include "syscall.h"   /* struct syscall_frame — the saved context type */
 #include "elf.h"       /* struct elf_page + ELF_MAX_PAGES */
 
-#define PROC_MAX         8      /* resident processes at once */
+#define PROC_MAX         16     /* resident processes at once */
 #define PROC_NAME_MAX    24
 #define PROC_PAGES_MAX   (ELF_MAX_PAGES + 8)   /* image + the four stack pages */
-#define PROC_TABLES_MAX  24     /* P4 + PDPT + PD + per-2MiB page tables */
+#define PROC_TABLES_MAX  40     /* P4 + PDPT + PD + 32 per-2MiB page tables */
 #define PROC_KSTACK_SIZE (16 * 1024)   /* private kernel stack per task */
 #define PROC_KSTACK_GUARD 64            /* canary bytes at the stack bottom */
 #define PROC_PRIO_MIN    (-5)
@@ -156,6 +156,7 @@ struct proc {
     char     name[PROC_NAME_MAX];
     uint64_t cpu_ticks;          /* 100 Hz ticks charged to this task        */
     uint64_t vruntime;           /* weighted fair-scheduler virtual time   */
+    int      slice_left;         /* ticks left in this priority quantum     */
     uint32_t kstack_peak;        /* high-water mark, bytes below top        */
     int      kstack_overflow;    /* canary corrupted by a kernel stack smash */
     uint64_t kstack_base;        /* guard bytes at the bottom of the stack  */
@@ -261,6 +262,13 @@ void proc_input_nonblock(struct syscall_frame *f, uint64_t ubuf, uint64_t len);
  * for a sleeper waiting on a child. */
 void proc_input_wake(int pid);
 
+/* Follow a window-manager focus change: when `pid` becomes the focused
+ * program and it is already asleep in read(0), transfer the keyboard claim
+ * to it (waking the previous owner with a zero-byte read). Called from the
+ * idle loop before key routing. Does nothing when `pid` has not asked for
+ * input yet, so a compute-only focused window still lets the prompt type. */
+void proc_input_focus(int pid);
+
 /* The pid of the running process, or 0 when the scheduler is not driving
  * anything. 0 is the honest answer for the boot self-check's usermode_run(),
  * which has no table entry; a program the desktop shell starts now has one, so
@@ -336,6 +344,12 @@ int  proc_shell_pid(void);
  * kernel context, and never while the scheduler is already driving the CPU. */
 int  proc_spawn_async(const char *path, int argc, const char *const *argv,
                       int *pid_out);
+/* Same, with an explicit initial priority (-5..7, five scheduling levels). */
+int  proc_spawn_async_prio(const char *path, int argc, const char *const *argv,
+                           int *pid_out, int priority);
+/* Number of scheduling priority levels derived from -5..7. */
+#define PROC_PRIO_LEVELS 5
+#define PROC_PRIO_DEFAULT 0
 
 /* One bounded slice of the scheduler, driven by the idle loop. If nothing is
  * runnable it returns at once; otherwise it resumes the live processes (each
@@ -363,6 +377,9 @@ struct proc_info {
     int      kstack_overflow;    /* 1 when the stack canary was smashed    */
     uint64_t kstack_base;
     uint64_t kstack_top;
+    uint64_t cr3;              /* root page table physical address        */
+    uint64_t npages;           /* mapped image/stack frames               */
+    uint64_t ntables;          /* page-table frames owned by the process  */
 };
 
 /* Fill `out` with every live process (FREE slots excluded), up to `cap`.

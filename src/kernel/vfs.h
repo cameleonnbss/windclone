@@ -178,5 +178,6 @@ void vfs_set_console_sink(vfs_sink_fn fn);
 
 /* Live descriptors, for the boot report and for leaking tests. */
 unsigned vfs_open_count(void);
+int vfs_release_pid(int pid);
 
 #endif
