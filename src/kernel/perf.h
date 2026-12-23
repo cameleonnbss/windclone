@@ -7,7 +7,7 @@
 
 #include <stdint.h>
 
-#define PERF_MAX_MARKS 16
+#define PERF_MAX_MARKS 32
 
 /* Record the TSC at kernel entry. Must be the first thing kmain_c calls. */
 void perf_start(void);

@@ -2764,9 +2764,11 @@ static void cmd_renice(int argc, const char *const *argv);
 static void cmd_launchprio(int argc, const char *const *argv);
 static void cmd_kstack(int argc, const char *const *argv);
 static void cmd_meminfo(int argc, const char *const *argv);
+static void cmd_diskcache(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_perf(int argc, const char *const *argv);
 static void cmd_memload(int argc, const char *const *argv);
+static void cmd_mempressure(int argc, const char *const *argv);
 static void cmd_kerrtest(int argc, const char *const *argv);
 static void cmd_kpanic(int argc, const char *const *argv);
 static void cmd_dmesg(int argc, const char *const *argv);
@@ -2940,12 +2942,16 @@ static void run_line(char *line, int len, const char *origin)
         cmd_kstack(argc, argv);
     else if (ci_equal(argv[0], "meminfo"))
         cmd_meminfo(argc, argv);
+    else if (ci_equal(argv[0], "diskcache"))
+        cmd_diskcache(argc, argv);
     else if (ci_equal(argv[0], "kstackfault"))
         cmd_kstackfault(argc, argv);
     else if (ci_equal(argv[0], "perf") || ci_equal(argv[0], "stats"))
         cmd_perf(argc, argv);
     else if (ci_equal(argv[0], "memload"))
         cmd_memload(argc, argv);
+    else if (ci_equal(argv[0], "mempressure"))
+        cmd_mempressure(argc, argv);
     else if (ci_equal(argv[0], "kerrtest"))
         cmd_kerrtest(argc, argv);
     else if (ci_equal(argv[0], "kpanic"))
@@ -4719,6 +4725,104 @@ static void cmd_memload(int argc, const char *const *argv)
     put_line("MEMLOAD: done");
 }
 
+/* MEMPRESSURE [n]: try to open n program windows (default 60) and keep them
+ * open until all attempts are done. The pool limits (6 shell program slots,
+ * 6 desktop program windows, 16 process slots) refuse the excess cleanly with
+ * a counted refusal instead of corrupting memory or the window table. Then
+ * every opened window is closed and the heap/PMM/process counters are compared
+ * with the starting values. */
+static void cmd_mempressure(int argc, const char *const *argv)
+{
+    int n = 60;
+    if (argc > 1) {
+        int v = (int)shell_ulong(argv[1]);
+        if (v > 0) n = v;
+    }
+    if (n > 200) n = 200;
+
+    struct heap_stats h0, h1;
+    heap_get_stats(&h0);
+    uint64_t f0 = pmm_free_frames();
+    int p0 = proc_live_count();
+    serial_write("mempressure: start attempts ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" free_frames ");
+    serial_write_dec(f0);
+    serial_write(" heap_live ");
+    serial_write_dec(h0.live_bytes);
+    serial_write(" procs ");
+    serial_write_dec((uint64_t)p0);
+    serial_write("\n");
+
+    int opened = 0, refused = 0, closed = 0;
+    int opened_pids[SHELL_PROG_MAX];
+    for (int i = 0; i < SHELL_PROG_MAX; i++) opened_pids[i] = 0;
+    for (int i = 0; i < n; i++) {
+        static const char *one[1] = { "hello" };
+        int pid = 0;
+        if (proc_spawn_async("/bin/hello", 1, one, &pid) != 0) {
+            refused++;
+            continue;
+        }
+        int slot = shell_program_open("hello", pid);
+        if (slot >= 0) {
+            wm_open_program(slot, pid);
+            if (opened < SHELL_PROG_MAX) opened_pids[opened] = pid;
+            opened++;
+        } else {
+            refused++;
+        }
+        int guard = 0;
+        while (proc_pid_live(pid) && guard++ < 4000)
+            proc_sched_visit();
+        shell_program_pump();
+    }
+    proc_sched_visit();
+    shell_program_pump();
+
+    serial_write("mempressure: opened ");
+    serial_write_dec((uint64_t)opened);
+    serial_write(" refused ");
+    serial_write_dec((uint64_t)refused);
+    serial_write("\n");
+
+    for (int i = 0; i < opened && i < SHELL_PROG_MAX; i++) {
+        if (desktop_close_program_window(opened_pids[i]) == 0)
+            closed++;
+    }
+    /* Drain any finished slot left behind by a refused open. */
+    for (int i = 0; i < SHELL_PROG_MAX; i++) {
+        const char *nm = shell_program_name(i);
+        if (nm != NULL && nm[0] != '\0' && !shell_program_live(i))
+            shell_program_close(i);
+    }
+    shell_program_pump();
+    proc_sched_visit();
+    heap_get_stats(&h1);
+    uint64_t f1 = pmm_free_frames();
+    int p1 = proc_live_count();
+    serial_write("mempressure: closed ");
+    serial_write_dec((uint64_t)closed);
+    serial_write("\n");
+    serial_write("mempressure: done attempts ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" opened ");
+    serial_write_dec((uint64_t)opened);
+    serial_write(" refused ");
+    serial_write_dec((uint64_t)refused);
+    serial_write(" closed ");
+    serial_write_dec((uint64_t)closed);
+    serial_write(" free_frames ");
+    serial_write_dec(f1);
+    serial_write(" heap_live ");
+    serial_write_dec(h1.live_bytes);
+    serial_write(" procs ");
+    serial_write_dec((uint64_t)p1);
+    serial_write("\n");
+    put_line("MEMPRESSURE: done");
+    serial_write("shell: mempressure done\n");
+}
+
 /* Error-path selftest: missing file, NULL buffer, oversized allocation and a
  * full writable store. Each must return an error, leave the kernel alive and
  * return every descriptor and byte to the state it found. The user-stack
@@ -4863,6 +4967,33 @@ static void cmd_meminfo(int argc, const char *const *argv)
         serial_write("\n");
     }
     serial_write("shell: meminfo done\n");
+}
+
+/* DISKCACHE: report the FAT sector cache counters. Without an argument it
+ * walks the root directory of volume 0 twice so the second walk is served
+ * from the multi-sector cache; that delta is what the bootfast scenario
+ * checks as proof that repeated disk reads no longer hit the ATA port. */
+static void cmd_diskcache(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    uint64_t h0 = 0, m0 = 0, h1 = 0, m1 = 0;
+    fat_cache_stats(&h0, &m0);
+    if (fat_volume_count() > 0) {
+        struct fat_entry ents[16];
+        fat_list_dir(0, "/", ents, 16);
+        fat_list_dir(0, "/", ents, 16);
+    }
+    fat_cache_stats(&h1, &m1);
+    serial_write("diskcache: fat sectors 64 hits ");
+    serial_write_dec(h1);
+    serial_write(" (+");
+    serial_write_dec(h1 - h0);
+    serial_write(") misses ");
+    serial_write_dec(m1);
+    serial_write(" (+");
+    serial_write_dec(m1 - m0);
+    serial_write(")\n");
+    serial_write("shell: diskcache done\n");
 }
 
 static void cmd_kstack(int argc, const char *const *argv)

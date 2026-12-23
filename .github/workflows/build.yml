@@ -38,7 +38,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set -eo pipefail
-          for sc in typing memload kerneltask kerr kpanic fault stacks multitask procinfo schedprio memisol killclean; do
+          for sc in typing memload kerneltask kerr kpanic fault stacks multitask procinfo schedprio memisol killclean bootfast mempressure; do
             echo "=== kernel scenario: $sc"
             rm -f /tmp/wc-wm.log
             python3 tools/qemu-desktop.py windclone.iso "$sc" 2>&1 | tee "/tmp/noyau-$sc.log"

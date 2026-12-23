@@ -202,3 +202,51 @@ normal (0), low (7).
   windclone.iso killclean` runs 20 launch/Ctrl+C cycles and requires 20 kills,
   0 misses, 0 leaks (fd, UDP, frames, processes), with PMM free frames before
   and after printed.
+
+## Faster boot: lazy app list, disk cache, shorter e1000 wait (0.1.456)
+
+Before/after on the same QEMU TCG host (`tools/kernel-perf.py windclone.iso`):
+
+| Milestone | Before | After |
+|---|---:|---:|
+| `perf: boot e1000` | +168.5 ms | +3.9 ms |
+| `perf: boot vfs` | 67.0 ms | 66.3 ms |
+| `perf: boot desktop` | 382.2 ms | 225.6 ms (kernel-perf), 231.2 ms (bootfast with FAT disk + SB16) |
+| `perf: boot desktop` under `qemu-desktop.py` (SB16 chime) | 459.2 ms | 231.2 ms |
+
+Changes:
+
+- `e1000_init()` stops polling the link-reset bit after 24 short polls
+  instead of 1000. QEMU's model leaves LRST set, so the old loop always ran its
+  full budget and cost ~168 ms of boot; `tx_probe()` still proves the card is
+  alive.
+- The boot chime is queued with `audio_ui_beep()` (asynchronous, advanced by
+  the idle loop) instead of blocking `audio_beep()`, which held the boot for
+  its full 120 ms plus wait slack on machines with an SB16.
+- FAT reads go through a shared 64-sector (32 KiB) write-through cache keyed by
+  ATA slot + LBA, covering FAT table sectors, directory sectors and data
+  clusters. `fat_cache_stats()` reports hits/misses; the shell command
+  `diskcache` walks the root directory of volume 0 twice and prints
+  `diskcache: fat sectors 64 hits H (+delta) misses M (+delta)`.
+- The start menu builds its `/bin` application list on first open and caches it
+  until an install/uninstall changes `settings_apps_gen()`, instead of walking
+  the archive on every open.
+- `python3 tools/qemu-desktop.py windclone.iso bootfast` boots with a minimal
+  FAT16 superfloppy and an SB16, requires `perf: boot desktop` under 300 ms and
+  a positive hit delta from `diskcache`.
+
+## Memory under pressure: 60 window-open attempts (0.1.457)
+
+- Shell command `mempressure [n]` (default 60) tries to open n program windows
+  in a row and keeps the earlier windows open, so the 6 shell program slots /
+  6 desktop program windows fill up. The excess is refused cleanly and counted
+  (`mempressure: opened 6 refused 54`).
+- Every opened window is then closed by pid; the command prints before/after
+  `free_frames`, `heap_live` and `procs` on
+  `mempressure: start attempts ...` and `mempressure: done attempts ...`.
+- `python3 tools/qemu-desktop.py windclone.iso mempressure` requires
+  `opened + refused == 60`, `opened > 0`, `refused > 0`, `closed == opened`,
+  identical free frames/heap live/process counts before and after, the desktop
+  still painting frames and the shell still answering `echo alive`.
+  Observed: `attempts 60 opened 6 refused 54 closed 6, free_frames 84528 ->
+  84528, heap_live 6324224 -> 6324224, procs 0 -> 0`.

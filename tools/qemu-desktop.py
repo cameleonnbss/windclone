@@ -6853,6 +6853,90 @@ def scenario_actions(sc, mon, W, H):
         print("SCHEDPRIO OK: hi %d, mid %d, lo %d, order %r, frames %d -> %d"
               % (hi, mid, lo, order, before_frames, after_frames))
 
+    elif sc == "bootfast":
+        # Faster boot: the perf audit in the same boot log must put the desktop
+        # up in under 300 ms, and repeated FAT directory reads must be served
+        # by the multi-sector cache (a positive hit delta on the second walk).
+        # The boot-desktop milestone is reprinted when the startup demo ends,
+        # so wait for that line before reading the timing.
+        wait_serial(r"boot: startup demo complete", timeout=90)
+        wait_serial(r"perf: boot desktop \d+\.\d+ ms", timeout=30)
+        text = read_log()
+        m = re.search(r"perf: boot desktop (\d+\.\d+) ms", text)
+        if not m:
+            raise SystemExit("bootfast: no perf: boot desktop marker in the log")
+        boot_ms = float(m.group(1))
+        if boot_ms >= 300.0:
+            raise SystemExit("bootfast: boot desktop %.1f ms is not under 300 ms"
+                             % boot_ms)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("diskcache\n")
+        end, dm = wait_serial_after(
+            start, r"diskcache: fat sectors 64 hits (\d+) \(\+(\d+)\) "
+                   r"misses (\d+) \(\+(\d+)\)", timeout=15)
+        wait_serial_after(end, r"shell: diskcache done", timeout=10)
+        hits, dhits, misses, dmisses = (int(x) for x in dm.groups())
+        if dhits <= 0:
+            raise SystemExit("bootfast: repeated disk read was not cached "
+                             "(hits %d, delta %d)" % (hits, dhits))
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo \(fat\)", timeout=20)
+        print("BOOTFAST OK: boot desktop %.1f ms (< 300), "
+              "fat cache hits %d (+%d) misses %d (+%d)"
+              % (boot_ms, hits, dhits, misses, dmisses))
+
+    elif sc == "mempressure":
+        # Memory under pressure: 60 window-open attempts in a row while the
+        # earlier windows stay open. The 6-window pool refuses the excess
+        # cleanly, then every opened window is closed and the heap, PMM and
+        # process counters must match their starting values. The shell and
+        # desktop must still answer afterwards.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        before_frames = count_serial("wm: frame painted")
+        mark = len(read_log())
+        mon.type_fast("mempressure 60\n")
+        end, sm = wait_serial_after(
+            mark, r"mempressure: start attempts 60 free_frames (\d+) "
+                  r"heap_live (\d+) procs (\d+)", timeout=20)
+        wait_serial_after(end, r"mempressure: opened (\d+) refused (\d+)", timeout=90)
+        end, dm = wait_serial_after(
+            end, r"mempressure: done attempts 60 opened (\d+) refused (\d+) "
+                 r"closed (\d+) free_frames (\d+) heap_live (\d+) procs (\d+)",
+            timeout=90)
+        wait_serial_after(end, r"shell: mempressure done", timeout=10)
+        f0, h0, p0 = (int(x) for x in sm.groups())
+        opened, refused, closed, f1, h1, p1 = (int(x) for x in dm.groups())
+        if opened + refused != 60:
+            raise SystemExit("mempressure: opened %d + refused %d != 60"
+                             % (opened, refused))
+        if opened <= 0 or refused <= 0:
+            raise SystemExit("mempressure: expected both open and refuse, got %d/%d"
+                             % (opened, refused))
+        if closed != opened:
+            raise SystemExit("mempressure: closed %d != opened %d"
+                             % (closed, opened))
+        if f1 != f0 or h1 != h0 or p1 != p0:
+            raise SystemExit(
+                "mempressure: leak free_frames %d->%d heap_live %d->%d procs %d->%d"
+                % (f0, f1, h0, h1, p0, p1))
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=20)
+        after_frames = count_serial("wm: frame painted")
+        if after_frames <= before_frames:
+            raise SystemExit("mempressure: desktop stopped painting around pressure")
+        print("MEMPRESSURE OK: attempts 60 opened %d refused %d closed %d, "
+              "free_frames %d -> %d, heap_live %d -> %d, procs %d -> %d, "
+              "frames %d -> %d"
+              % (opened, refused, closed, f0, f1, h0, h1, p0, p1,
+                 before_frames, after_frames))
+
     elif sc == "multitask":
         # Real preemption and isolation while the machine is under load:
         #   * two same-priority cpuhogs spin forever with no yield and get
@@ -11007,6 +11091,11 @@ MARKERS = {
                   "keys: line 'hello' len 5"],
     "schedprio": ["shell: launchprio priority", "proc: spawned /bin/cpuhog as pid",
                   "[cpuhog] done pid", "shell: echo exited with 0"],
+    "bootfast": ["perf: boot desktop", "diskcache: fat sectors 64 hits",
+                  "shell: diskcache done", "shell: echo (fat)"],
+    "mempressure": ["mempressure: start attempts 60", "mempressure: opened ",
+                  "mempressure: done attempts 60", "shell: mempressure done",
+                  "shell: echo exited with 0"],
     "schedfair": ["shell: renice pid", "taskmgr: opened", "taskmgr: row pid",
                   "taskmgr: killed window", "taskmgr: closed",
                   "shell: taskkill killed pid", "shell: echo exited with 0"],
@@ -11085,6 +11174,43 @@ def host_tool(*names):
             return p
     raise SystemExit("missing host tool: %s (install dosfstools/mtools)" %
                      " / ".join(names))
+
+
+def make_fat16_blank(path):
+    """Minimal 16 MiB FAT16 superfloppy with an empty root directory.
+
+    Built in Python so the bootfast scenario does not depend on host dosfstools
+    being installed; the kernel mounts it as the first FAT volume.
+    """
+    total, bps = 32768, 512
+    spc, reserved, nfats, root_entries, fatsz = 4, 1, 2, 512, 32
+    root_sec = (root_entries * 32 + bps - 1) // bps
+    img = bytearray(total * bps)
+    sec = img
+    sec[0:3] = b"\xEB\x3C\x90"
+    sec[3:11] = b"WINDCL  "
+    sec[0x0B:0x0D] = bps.to_bytes(2, "little")
+    sec[0x0D] = spc
+    sec[0x0E:0x10] = reserved.to_bytes(2, "little")
+    sec[0x10] = nfats
+    sec[0x11:0x13] = root_entries.to_bytes(2, "little")
+    sec[0x13:0x15] = total.to_bytes(2, "little")
+    sec[0x15] = 0xF8
+    sec[0x16:0x18] = fatsz.to_bytes(2, "little")
+    sec[0x18:0x1A] = (63).to_bytes(2, "little")
+    sec[0x1A:0x1C] = (16).to_bytes(2, "little")
+    sec[0x24] = 0x80
+    sec[0x26] = 0x29
+    sec[0x27:0x2B] = (0x12345678).to_bytes(4, "little")
+    sec[0x2B:0x36] = b"BOOTFAST   "
+    sec[0x36:0x3E] = b"FAT16   "
+    sec[510:512] = b"\x55\xAA"
+    for f in range(nfats):
+        off = (reserved + f * fatsz) * bps
+        img[off:off + 2] = (0xFFF8).to_bytes(2, "little")
+        img[off + 2:off + 4] = (0xFFFF).to_bytes(2, "little")
+    with open(path, "wb") as fh:
+        fh.write(img)
 
 
 def make_ahci_image(path):
@@ -18408,6 +18534,10 @@ def main():
         if os.path.exists(ahci_img):
             os.remove(ahci_img)
         make_ahci_image(ahci_img)
+    bootfast_disk = None
+    if sc == "bootfast":
+        bootfast_disk = "/tmp/wc-bootfast.img"
+        make_fat16_blank(bootfast_disk)
     dialogs_disk = None
     if sc == "dialogs":
         dialogs_disk = "/tmp/wc-dialogs.img"
@@ -18520,6 +18650,9 @@ def main():
         time.sleep(1.0)
 
     qemu_extra = []
+    if bootfast_disk:
+        qemu_extra += ["-boot", "d",
+                       "-drive", "file=%s,format=raw" % bootfast_disk]
     if dialogs_disk:
         qemu_extra += ["-drive", "file=%s,format=raw" % dialogs_disk]
     if sc == "ahci":

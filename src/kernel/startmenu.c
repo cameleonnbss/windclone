@@ -70,6 +70,13 @@ static const struct pin {
 
 static char menu_names[MENU_MAX][MENU_NAME_MAX];
 static int  menu_count, menu_hidden;
+/* On-demand application list: /bin is walked once, on the first menu open,
+ * then kept here until an install/uninstall changes the settings generation.
+ * The desktop no longer pays for the archive scan on every open. */
+static char bin_cache[MENU_MAX][MENU_NAME_MAX];
+static int  bin_cache_n;
+static unsigned bin_cache_gen;
+static int  bin_cache_valid;
 
 /* Settings pages reachable from start search. */
 static const char *start_settings[] = {
@@ -177,26 +184,39 @@ static void scan(int H)
 
     menu_count = 0;
     menu_hidden = 0;
-    for (uint64_t i = 0; ; i++) {
-        struct wc_dirent de;
-        if (vfs_dirent(i, &de) < 0)
-            break;
-        if (de.namelen < 5 || !starts_bin(de.name))
-            continue;
-        const char *base = de.name + 4;
-        int l = 0;
-        while (base[l] != '\0') l++;
+    unsigned gen = settings_apps_gen();
+    if (!bin_cache_valid || bin_cache_gen != gen) {
+        bin_cache_n = 0;
+        bin_cache_gen = gen;
+        bin_cache_valid = 1;
+        for (uint64_t i = 0; i < 512 && bin_cache_n < MENU_MAX; i++) {
+            struct wc_dirent de;
+            if (vfs_dirent(i, &de) < 0)
+                break;
+            if (de.namelen < 5 || !starts_bin(de.name))
+                continue;
+            const char *base = de.name + 4;
+            int l = 0;
+            while (base[l] != '\0') l++;
+            if (l >= MENU_NAME_MAX) continue;
+            for (int k = 0; k <= l; k++)
+                bin_cache[bin_cache_n][k] = base[k];
+            bin_cache_n++;
+        }
+    }
+    for (int i = 0; i < bin_cache_n; i++) {
+        const char *base = bin_cache[i];
         if (settings_app_is_uninstalled(base)) {
             serial_write("start: uninstalled skipped ");
             serial_write(base);
             serial_write("\n");
             continue;
         }
-        if (l >= MENU_NAME_MAX || menu_count >= room) {
+        if (menu_count >= room) {
             menu_hidden++;
             continue;
         }
-        for (int k = 0; k <= l; k++)
+        for (int k = 0; k < MENU_NAME_MAX; k++)
             menu_names[menu_count][k] = base[k];
         menu_count++;
     }
