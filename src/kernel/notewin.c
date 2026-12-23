@@ -13,6 +13,7 @@
 #include "timer.h"
 #include "state.h"
 #include "rtc.h"
+#include "pdfout.h"
 
 #define N_BG     (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF5, 0xF5, 0xF5))
 #define N_BAR    (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xEE, 0xEE, 0xEE))
@@ -64,9 +65,9 @@ static int zoom_pct = 100;
 static const int zoom_levels[6] = { 75, 100, 125, 150, 175, 200 };
 static int zoom_idx = 1;
 static const char *const font_names[3] = { "Selawik", "Grande", "Gras" };
-static const char *const note_labels[9] = {
+static const char *const note_labels[10] = {
     "Nouveau", "Ouvrir", "Enregistrer", "Annuler",
-    "Rétablir", "Rechercher", "Police", "Format", "Fermer"
+    "Rétablir", "Rechercher", "Police", "Format", "Fermer", "PDF"
 };
 
 static int n_line_h(void)
@@ -1132,6 +1133,71 @@ static void do_save(void){
     note_state_save();
 }
 
+static void n_pad2(char *out, int v){
+    if(v<0) v=0;
+    out[0]=(char)('0'+(v/10)%10);
+    out[1]=(char)('0'+v%10);
+}
+
+static void n_uint(char *out, int *n, unsigned v){
+    char t[12]; int ti=0;
+    if(v==0) t[ti++]='0';
+    while(v>0 && ti<11){ t[ti++]=(char)('0'+v%10); v/=10; }
+    while(ti>0) out[(*n)++]=t[--ti];
+}
+
+static void do_pdf_export(void){
+    const char *src = (has_file && filename[0]) ? filename : "sans_titre.txt";
+    const char *base = src;
+    for(const char *p=src; *p; p++) if(*p=='/' || *p=='\\') base=p+1;
+    int stem_n=0;
+    char stem[64];
+    for(int i=0; base[i] && base[i]!='.' && stem_n<56; i++){
+        char c=base[i];
+        if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-') stem[stem_n++]=c;
+        else stem[stem_n++]='_';
+    }
+    if(stem_n==0){ const char *d="sans_titre"; while(d[stem_n]){ stem[stem_n]=d[stem_n]; stem_n++; } }
+    stem[stem_n]='\0';
+    int dd=1, mo=1, yy=2026, hh=0, mi=0, ss=0;
+    rtc_today(&dd,&mo,&yy);
+    rtc_now(&hh,&mi,&ss);
+    char date_f[40]; int dn=0;
+    n_pad2(date_f+dn,dd); dn+=2; date_f[dn++]='/';
+    n_pad2(date_f+dn,mo); dn+=2; date_f[dn++]='/';
+    n_uint(date_f,&dn,(unsigned)yy);
+    date_f[dn++]=' '; n_pad2(date_f+dn,hh); dn+=2; date_f[dn++]=':'; n_pad2(date_f+dn,mi); dn+=2; date_f[dn]='\0';
+    char date_fn[32]; int fn=0;
+    n_uint(date_fn,&fn,(unsigned)yy); date_fn[fn++]='-'; n_pad2(date_fn+fn,mo); fn+=2; date_fn[fn++]='-'; n_pad2(date_fn+fn,dd); fn+=2; date_fn[fn]='\0';
+    char path[160]; int pn=0;
+    const char *pre="/docs/";
+    while(*pre) path[pn++]=*pre++;
+    for(int i=0; stem[i] && pn<100; i++) path[pn++]=stem[i];
+    path[pn++]='-'; for(int i=0; date_fn[i]; i++) path[pn++]=date_fn[i];
+    const char *ext=".pdf"; for(int i=0; ext[i]; i++) path[pn++]=ext[i];
+    path[pn]='\0';
+    char hname[96]; int hn=0;
+    for(int i=0; base[i] && hn<80 && base[i]!='.'; i++) hname[hn++]=base[i];
+    const char *hext=".txt"; if(hn+4<(int)sizeof hname){ for(int i=0; hext[i]; i++) hname[hn++]=hext[i]; }
+    hname[hn]='\0';
+    int bytes=0, pages=0, lines=0;
+    int r = pdfout_write_text(path, hname, date_f, buf ? buf : "", buf_len, &bytes, &pages, &lines);
+    if(r==0){
+        serial_write("notewin: pdf export "); serial_write(path); serial_write("\n");
+        serial_write("notewin: pdf "); serial_write(path);
+        serial_write(" bytes="); serial_write_dec((uint64_t)bytes);
+        serial_write(" pages="); serial_write_dec((uint64_t)pages);
+        serial_write(" lines="); serial_write_dec((uint64_t)lines);
+        serial_write("\n");
+        disk_save();
+        desktop_note_recent(path);
+        { const char *m="PDF enregistré"; int k=0; while(m[k] && k<31){ saved_msg[k]=m[k]; k++; } saved_msg[k]='\0'; }
+        saved_msg_until = timer_ticks() + 300;
+    } else {
+        serial_write("notewin: pdf failed "); serial_write(path); serial_write("\n");
+    }
+}
+
 void notewin_save_direct(void){
     if(!active) return;
     serial_write("notewin: direct save\n");
@@ -1661,7 +1727,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     }
     if(my >= wy && my < wy+24){
         int x=wx+4;
-        for(int i=0;i<9;i++){
+        for(int i=0;i<10;i++){
             int lw = gfx_text_ui_width(note_labels[i])+8;
             if(mx>=x && mx<x+lw){
                 if(i==0) do_new();
@@ -1673,6 +1739,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
                 else if(i==6){ font_menu=!font_menu; format_menu=0; }
                 else if(i==7){ format_menu=!format_menu; font_menu=0; }
                 else if(i==8){ tab_close_pending=0; if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
+                else if(i==9){ do_pdf_export(); }
                 return;
             }
             x+=lw+4;
@@ -1780,7 +1847,7 @@ void notewin_draw(int x,int y,int w,int h){
     int by=y+2;
     gfx_fill(x,by,w,22,N_BAR);
     int bx=x+4;
-    for(int i=0;i<9;i++){
+    for(int i=0;i<10;i++){
         int lw=gfx_text_ui_width(note_labels[i])+8;
         uint32_t bg = ((i==6 && font_menu) || (i==7 && format_menu)) ? N_SEL : N_BTN;
         gfx_fill(bx,by+2,lw,18,bg);

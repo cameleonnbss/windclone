@@ -628,6 +628,11 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_SAVE_DIRECT);
         return;
     }
+    /* Ctrl+Shift+T reopens the last closed tab in the browser. */
+    if (base == 0x14 && ctrl_down && shift_down && !alt_down && !win_down) {
+        sys_push(WC_SYS_REOPEN_TAB);
+        return;
+    }
     /* Ctrl+Esc opens the start menu. */
     if (base == 0x01 && ctrl_down && !alt_down && !win_down) {
         sys_push(WC_SYS_CTRL_ESC);

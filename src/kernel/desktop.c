@@ -593,6 +593,9 @@ static void program_content_rect(const struct window *w, int *x, int *y,
 static int prog_click_pid = -1;
 static int prog_click_x, prog_click_y;
 static int prog_click_pending = 0;
+static int prog_right_pid = -1;
+static int prog_right_x, prog_right_y;
+static int prog_right_pending = 0;
 static int prog_wheel_pid = -1;
 static int prog_wheel_pending = 0;
 
@@ -616,6 +619,18 @@ static void record_program_click(const struct window *w, int mx, int my)
     prog_click_x = mx - cx;
     prog_click_y = my - cy;
     prog_click_pending = 1;
+}
+
+static void record_program_right_click(const struct window *w, int mx, int my)
+{
+    if (w->kind != WIN_PROGRAM || w->pid <= 0)
+        return;
+    int cx, cy, cw, ch;
+    program_content_rect(w, &cx, &cy, &cw, &ch);
+    prog_right_pid = w->pid;
+    prog_right_x = mx - cx;
+    prog_right_y = my - cy;
+    prog_right_pending = 1;
 }
 
 int desktop_toggle_kind_fullscreen(int kind)
@@ -720,11 +735,20 @@ int desktop_pointer_info(int pid, struct wc_pointer_info *out)
     out->click_y = 0;
     out->fullscreen = w->fullscreen ? 1 : 0;
     out->reserved = 0;
+    out->right_clicked = 0;
+    out->right_click_x = 0;
+    out->right_click_y = 0;
     if (prog_click_pending && prog_click_pid == pid) {
         out->clicked = 1;
         out->click_x = prog_click_x;
         out->click_y = prog_click_y;
         prog_click_pending = 0;
+    }
+    if (prog_right_pending && prog_right_pid == pid) {
+        out->right_clicked = 1;
+        out->right_click_x = prog_right_x;
+        out->right_click_y = prog_right_y;
+        prog_right_pending = 0;
     }
     return 0;
 }
@@ -5388,6 +5412,10 @@ static void handle_right_press(int mx, int my, int W, int H)
                                  w->h - TITLE_H - 1, mx, my);
             return;
         }
+        if (w->kind == WIN_PROGRAM) {
+            record_program_right_click(w, mx, my);
+            return;
+        }
         return;
     }
 
@@ -6564,6 +6592,7 @@ int desktop_key_char(int ch)
             if (ch == 'a' || ch == 'A') { explorer_restore_all(); painted_once = 0; return 1; }
             if (ch == 'e' || ch == 'E') { explorer_empty_prompt(); painted_once = 0; return 1; }
             if (ch == 1) { explorer_select_all(); painted_once = 0; return 1; } /* Ctrl+A */
+            if (ch == 12) { explorer_key(ch); painted_once = 0; return 1; } /* Ctrl+L address bar */
             if (ch == 20 || ch == 23) { explorer_key(ch); painted_once = 0; return 1; } /* Ctrl+T / Ctrl+W tabs */
             if (ch == 14) { explorer_new_folder(); painted_once = 0; return 1; } /* Ctrl+N (Ctrl+Shift+N) */
             if (ch == 8 || ch == 127) { explorer_go_parent(); painted_once = 0; return 1; } /* Backspace */
@@ -7538,6 +7567,16 @@ void desktop_key(int ev)
         serial_write("wm: shortcut Ctrl+Shift+S save\n");
         if (focused() == WIN_NOTE) { notewin_save_direct(); painted_once = 0; }
         break;
+
+    case WC_SYS_REOPEN_TAB: {
+        serial_write("wm: shortcut Ctrl+Shift+T reopen tab\n");
+        int tp = desktop_key_pid();
+        if (tp > 0 && keyboard_owner() == tp) {
+            keyboard_push(28);
+            proc_input_wake(tp);
+        }
+        break;
+    }
 
     case WC_SYS_FULLSCREEN: {
         if (focused() == WIN_PHOTOS) {

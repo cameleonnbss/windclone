@@ -73,6 +73,7 @@ static char dns_buf[16];
 static int dns_len;
 static int net_test_active;
 static char net_test_status[40];
+static void settings_dns_commit(void);
 
 /* Simulated Wi-Fi adapter: deterministic detected networks, a password
  * check and one remembered network restored at boot. */
@@ -1174,6 +1175,54 @@ static void settings_wifi_commit(void)
     serial_write("settings: wifi connected "); serial_write(wifi_nets[wifi_sel].ssid); serial_write("\n");
 }
 
+static void settings_net_status_log(const char *ip, const char *mask,
+                                    const char *gw, const char *dns)
+{
+    static char last[128];
+    char cur[128]; int n = 0;
+    const char *parts[8] = { "settings: network status ip=", ip, " mask=", mask,
+                             " gw=", gw, " dns=", dns };
+    for (int i = 0; i < 8; i++) {
+        for (int j = 0; parts[i][j] && n < 126; j++) cur[n++] = parts[i][j];
+    }
+    cur[n] = '\0';
+    if (strcmp(cur, last) != 0) {
+        int i = 0; while (last[i]) i++;
+        last[0] = '\0';
+        i = 0; while (cur[i] && i < (int)sizeof last - 1) { last[i] = cur[i]; i++; }
+        last[i] = '\0';
+        serial_write(cur);
+        serial_write("\n");
+    }
+}
+
+static void settings_net_renew(void)
+{
+    if (dns_edit) settings_dns_commit();
+    int r = net_renew();
+    if (r == 0 && net_lease_valid()) {
+        char ip[16], mask[16], gw[16], dns[16];
+        ip_to_str(net_lease_ip(), ip);
+        ip_to_str(net_lease_mask(), mask);
+        ip_to_str(net_lease_gateway(), gw);
+        ip_to_str(net_dns_server(), dns);
+        serial_write("settings: network renew ip="); serial_write(ip);
+        serial_write(" mask="); serial_write(mask);
+        serial_write(" gw="); serial_write(gw);
+        serial_write(" dns="); serial_write(dns);
+        serial_write("\n");
+        const char *pre = "Nouvelle adresse : ";
+        int k = 0; while (pre[k] && k < 39) { net_test_status[k] = pre[k]; k++; }
+        int j = 0; while (ip[j] && k < 39) net_test_status[k++] = ip[j++];
+        net_test_status[k] = '\0';
+    } else {
+        const char *s = "Renouvellement impossible";
+        int k = 0; while (s[k] && k < 39) { net_test_status[k] = s[k]; k++; }
+        net_test_status[k] = '\0';
+        serial_write("settings: network renew failed\n");
+    }
+}
+
 static void page_network(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
@@ -1183,19 +1232,25 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
     gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 48), 48, x + 22, y + 84);
     gfx_text_ui_bold(x + 86, y + 84, tr("connecte"), C_INK_S);
     gfx_text_ui(x + 86, y + 104, tr("ethernet__windclone_reseau"), C_MUTED_S);
-    char ip[16] = "-", gw[16] = "-", dns[16] = "-";
+    char ip[16] = "-", mask[16] = "-", gw[16] = "-", dns[16] = "-";
     if (net_lease_valid()) {
         ip_to_str(net_lease_ip(), ip);
+        ip_to_str(net_lease_mask(), mask);
         ip_to_str(net_lease_gateway(), gw);
         ip_to_str(net_dns_server(), dns);
     } else {
         set_copy(ip, setting_net_ip, 16);
+        set_copy(mask, setting_net_mask, 16);
         set_copy(gw, setting_net_gw, 16);
         set_copy(dns, setting_net_dns, 16);
     }
+    settings_net_status_log(ip, mask, gw, dns);
     int ry = y + 84;
     gfx_text_ui(x + w - 250, ry, "Adresse IP", C_MUTED_S);
     gfx_text_ui_bold(x + w - 150, ry, ip, C_INK_S);
+    ry += 24;
+    gfx_text_ui(x + w - 250, ry, "Masque", C_MUTED_S);
+    gfx_text_ui_bold(x + w - 150, ry, mask, C_INK_S);
     ry += 24;
     gfx_text_ui(x + w - 250, ry, "Passerelle", C_MUTED_S);
     gfx_text_ui_bold(x + w - 150, ry, gw, C_INK_S);
@@ -1217,6 +1272,9 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(x + 182, y + 304, 200, 32, 4, C_ACCENT_S);
     gfx_text_ui(x + 182 + (200 - gfx_text_ui_width("Tester la connexion")) / 2, y + 313,
                 "Tester la connexion", C_WHITE_S);
+    gfx_round_rect(x + 394, y + 304, 150, 32, 4, C_ACCENT_S);
+    gfx_text_ui(x + 394 + (150 - gfx_text_ui_width("Renouveler")) / 2, y + 313,
+                "Renouveler", C_WHITE_S);
     if (net_test_status[0])
         gfx_text_ui(x, y + 350, net_test_status, C_MUTED_S);
     else if (dns_edit)
@@ -3389,6 +3447,10 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         }
         if (mx >= cx + 182 && mx < cx + 382 && my >= ay && my < ay + 32) {
             settings_net_test();
+            return 1;
+        }
+        if (mx >= cx + 394 && mx < cx + 544 && my >= ay && my < ay + 32) {
+            settings_net_renew();
             return 1;
         }
         for (int i = 0; i < WIFI_N; i++) {

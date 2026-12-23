@@ -201,12 +201,25 @@ static void parse_pdf(void)
         if (en < 0) break;
         int len = en - data;
         while (len > 0 && (filebuf[data + len - 1] == '\r' || filebuf[data + len - 1] == '\n')) len--;
-        /* Look back in the object dictionary for /FlateDecode. */
-        int d0 = st - 240; if (d0 < 0) d0 = 0;
+        /* Look back in the object dictionary for /FlateDecode and /Subtype /Image. */
+        int d0 = st - 300; if (d0 < 0) d0 = 0;
         int flate = 0;
         for (int k = d0; k + 11 <= st; k++) {
             if (memcmp(filebuf + k, "/FlateDecode", 12) == 0) { flate = 1; break; }
         }
+        int is_image = 0;
+        for (int k = d0; k + 8 <= st; k++) {
+            if (memcmp(filebuf + k, "/Subtype", 8) == 0) {
+                int q = k + 8;
+                while (q < st && (filebuf[q] == ' ' || filebuf[q] == '\t' ||
+                                  filebuf[q] == '\r' || filebuf[q] == '\n')) q++;
+                if (q + 6 <= st && memcmp(filebuf + q, "/Image", 6) == 0) {
+                    is_image = 1;
+                    break;
+                }
+            }
+        }
+        if (is_image) { pos = en + 9; continue; }
         const uint8_t *src = filebuf + data;
         int slen = len;
         if (flate) {

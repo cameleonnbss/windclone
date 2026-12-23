@@ -1997,6 +1997,23 @@ static void ex_copy_selected(int cut)
         klog(cut ? "wm: explorer cut %s" : "wm: explorer copy %s", paths[i]);
 }
 
+static void ex_copy_path_idx(int idx)
+{
+    if (idx < 0 || idx >= ex_count) return;
+    char win[256];
+    ex_display_path(ex_rows[idx].full, win, (int)sizeof win);
+    int n = 0;
+    while (win[n] && n < 2047) { wc_clip[n] = win[n]; n++; }
+    wc_clip[n] = '\0';
+    wc_clip_len = n;
+    desktop_clipboard_history_push(wc_clip, wc_clip_len);
+    serial_write("wm: explorer copy path ");
+    serial_write(win);
+    serial_write("\n");
+    klog("wm: explorer context copy path");
+    ex_status_set("Chemin copie");
+}
+
 /* "Envoyer vers": copy the selected item(s) to Bureau, Documents or Images. */
 static void ex_send_selected(const char *target, const char *label)
 {
@@ -3764,11 +3781,18 @@ void explorer_draw(int x, int y, int w, int h)
         }
     }
 
-    if (ex_addr_edit)
+    if (ex_addr_edit && ex_addr_fresh) {
+        int tw = gfx_text_ui_width(crumb);
+        int maxw = cw - 286 - 44;
+        if (tw > maxw) tw = maxw;
+        gfx_round_rect(cx0 + 111, ay + 4, tw + 6, 22, 3, C_ACCENT_CHROME);
+        gfx_text_ui(cx0 + 114, ay + 8, crumb, C_WHITE_CHROME);
+    } else if (ex_addr_edit) {
         gfx_text_ui(cx0 + 114, ay + 8, crumb, C_INK_CHROME);
-    else
+    } else {
         gfx_text_ui_ellipsis(cx0 + 114, ay + 8, crumb, cw - 286 - 44, C_INK_CHROME);
-    if (ex_addr_edit)
+    }
+    if (ex_addr_edit && !ex_addr_fresh)
         gfx_fill(cx0 + 114 + gfx_text_ui_width(crumb), ay + 7, 1, 15, C_INK_CHROME);
 
     /* View selector button. */
@@ -4237,12 +4261,12 @@ void explorer_draw(int x, int y, int w, int h)
                 }
             }
         } else {
-            int menu_h = item_h * 14 + 8;
+            int menu_h = item_h * 15 + 8;
             gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
             gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
             gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
-            const char *items[14] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser", "Affichage", "Envoyer vers" };
-            for (int i = 0; i < 14; i++) {
+            const char *items[15] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser", "Affichage", "Envoyer vers", "Copier le chemin" };
+            for (int i = 0; i < 15; i++) {
                 int iy = y + myr + 4 + i * item_h;
                 if ((i == 12 && ex_ctx_view) || (i == 13 && ex_ctx_send))
                     gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
@@ -4446,7 +4470,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 }
             }
             if (mxr >= ex_ctx_x && mxr < ex_ctx_x + menu_w &&
-                myr >= ex_ctx_y && myr < ex_ctx_y + item_h * 14 + 8) {
+                myr >= ex_ctx_y && myr < ex_ctx_y + item_h * 15 + 8) {
                 int it = (myr - ex_ctx_y - 4) / item_h;
                 if (it != 13) {
                     ex_ctx_send = 0;
@@ -4507,7 +4531,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             }
             return 1;
         }
-        int menu_h = item_h * 14 + 8;
+        int menu_h = item_h * 15 + 8;
         if (mxr < ex_ctx_x || mxr >= ex_ctx_x + menu_w ||
             myr < ex_ctx_y || myr >= ex_ctx_y + menu_h) {
             ex_ctx = 0;
@@ -4517,7 +4541,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
         int item = (myr - ex_ctx_y - 4) / item_h;
         if (item < 0) item = 0;
-        if (item > 13) item = 13;
+        if (item > 14) item = 14;
         ex_sel = ex_ctx_idx;
         if (item == 0) {
             ex_enter(ex_ctx_idx);
@@ -4560,10 +4584,13 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             ex_ctx_view = 1;
             ex_ctx_send = 0;
             klog("wm: explorer context view menu");
-        } else {
+        } else if (item == 13) {
             ex_ctx_send = 1;
             ex_ctx_view = 0;
             klog("wm: explorer context send menu");
+        } else {
+            ex_copy_path_idx(ex_ctx_idx);
+            klog("wm: explorer context copy path");
         }
         if (item != 12 && item != 13) {
             ex_ctx = 0;
@@ -5085,6 +5112,15 @@ static void ex_empty_prompt(void)
 
 int explorer_key(int ch)
 {
+    if (ch == 12 && !ex_dlg && !ex_props && !ex_search_edit && !ex_inline &&
+        !ex_confirming) { /* Ctrl+L: focus address bar, path selected */
+        ex_address_begin();
+        serial_write("wm: explorer address ctrl-l ");
+        serial_write(ex_addr);
+        serial_write("\n");
+        klog("wm: explorer address edit ctrl-l");
+        return 1;
+    }
     if (ch == 26) { /* Ctrl+Z */
         ex_undo();
         return 1;
@@ -5384,7 +5420,7 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     ex_ctx_idx = idx;
     ex_ctx_x = mx - x;
     ex_ctx_y = my - y;
-    int ctx_h = idx < 0 ? (22 * 4 + 8) : (22 * 14 + 8);
+    int ctx_h = idx < 0 ? (22 * 4 + 8) : (22 * 15 + 8);
     if (ex_ctx_x + 160 > w) ex_ctx_x = w - 164;
     if (ex_ctx_y + ctx_h > h) ex_ctx_y = h - ctx_h - 4;
     if (ex_ctx_x < 0) ex_ctx_x = 0;

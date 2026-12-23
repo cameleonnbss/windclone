@@ -310,6 +310,8 @@ struct wc_pointer_info {
     int32_t  click_x, click_y;      /* that click, in content coordinates       */
     int32_t  fullscreen;            /* 1 while the window fills the screen      */
     int32_t  reserved;
+    int32_t  right_clicked;         /* 1 = unconsumed right click in body       */
+    int32_t  right_click_x, right_click_y; /* right click in content coords     */
 };
 
 struct wc_proc_info {

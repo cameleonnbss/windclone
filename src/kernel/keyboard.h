@@ -105,7 +105,8 @@ enum {
     WC_SYS_SETTINGS,     /* Win+I: open Paramètres                          */
     WC_SYS_NOTIFICATIONS,/* Win+A: open the notification centre             */
     WC_SYS_MINIMIZE_ALL, /* Win+M: minimise every window                    */
-    WC_SYS_SNIP,         /* Win+Shift+S: interactive screen capture         */
+        WC_SYS_SNIP,         /* Win+Shift+S: interactive screen capture       */
+    WC_SYS_REOPEN_TAB,   /* Ctrl+Shift+T: reopen last closed browser tab   */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

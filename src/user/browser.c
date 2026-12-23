@@ -195,6 +195,14 @@ struct br_tab_store {
 };
 static struct br_tab_store tab_store[BR_TAB_MAX];
 static int tab_saved[BR_TAB_MAX];
+static int tab_muted[BR_TAB_MAX];
+
+/* Last closed tab: full page state plus its back/forward history. */
+static struct br_tab_store closed_store;
+static char closed_hist[BR_HIST_MAX][BR_URL_MAX];
+static char closed_hist_title[BR_HIST_MAX][BR_TITLE_MAX];
+static int closed_hist_n, closed_hist_pos;
+static int closed_muted, closed_valid;
 
 /* Favorites, links found in the current document, and the optional picture
  * shown by the image mode. */
@@ -2417,7 +2425,7 @@ static void render_screen(void)
             int sn = 0;
             slot[sn++] = '[';
             slot[sn++] = (char)('1' + t);
-            slot[sn++] = (t == tab_idx) ? '*' : ' ';
+            slot[sn++] = tab_muted[t] ? 'M' : (t == tab_idx ? '*' : ' ');
             for (int j = 0; j < 10 && tt[j] != '\0'; j++)
                 slot[sn++] = tt[j];
             while (sn < 14) slot[sn++] = ' ';
@@ -2452,6 +2460,10 @@ static void render_screen(void)
     f_add("% ");
     f_ink(page_mode ? INK_WARN : INK_LINK);
     f_add(page_mode ? "MODE PAGE" : "MODE ADRESSE");
+    if (tab_muted[tab_idx]) {
+        f_ink(INK_WARN);
+        f_add(" SON COUPE");
+    }
     f_ch('\n');
 
     f_ink(INK_DIM);
@@ -5981,10 +5993,15 @@ static void tab_new(void)
     tab_count++;
     tab_idx = tab_count - 1;
     tab_saved[tab_idx] = 0;
+    tab_muted[tab_idx] = 0;
     tab_url[tab_idx][0] = '\0';
     tab_title[tab_idx][0] = '\0';
     hist_n[tab_idx] = 0;
     hist_pos[tab_idx] = -1;
+    for (int h = 0; h < BR_HIST_MAX; h++) {
+        hist[tab_idx][h][0] = '\0';
+        hist_title[tab_idx][h][0] = '\0';
+    }
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab new ");
     n = wc_app_dec(lb, n, (unsigned long)(tab_idx + 1));
@@ -5996,9 +6013,72 @@ static void tab_new(void)
     tab_saved[tab_idx] = 1;
 }
 
+static void closed_capture(void)
+{
+    tab_save();
+    closed_store = tab_store[tab_idx];
+    int hn = hist_n[tab_idx];
+    if (hn < 0) hn = 0;
+    if (hn > BR_HIST_MAX) hn = BR_HIST_MAX;
+    closed_hist_n = hn;
+    closed_hist_pos = hist_pos[tab_idx];
+    for (int h = 0; h < hn; h++) {
+        scopy(closed_hist[h], BR_URL_MAX, hist[tab_idx][h]);
+        scopy(closed_hist_title[h], BR_TITLE_MAX, hist_title[tab_idx][h]);
+    }
+    closed_muted = tab_muted[tab_idx];
+    closed_valid = 1;
+}
+
+static void tab_reopen(void)
+{
+    if (!closed_valid) {
+        wc_puts("browser: tab reopen none\n");
+        return;
+    }
+    if (tab_count >= BR_TAB_MAX) {
+        wc_puts("browser: tab reopen max\n");
+        return;
+    }
+    tab_save();
+    int t = tab_count++;
+    tab_store[t] = closed_store;
+    tab_saved[t] = 1;
+    scopy(tab_url[t], BR_URL_MAX, closed_store.url);
+    scopy(tab_title[t], BR_TITLE_MAX, closed_store.title[0] ? closed_store.title : "Sans titre");
+    for (int h = 0; h < closed_hist_n; h++) {
+        scopy(hist[t][h], BR_URL_MAX, closed_hist[h]);
+        scopy(hist_title[t][h], BR_TITLE_MAX, closed_hist_title[h]);
+    }
+    hist_n[t] = closed_hist_n;
+    hist_pos[t] = closed_hist_pos;
+    tab_muted[t] = closed_muted;
+    tab_idx = t;
+    img_mode = 0;
+    find_reset_silent();
+    dl_open = 0;
+    closed_valid = 0;
+    char lb[384];
+    unsigned n = wc_app_str(lb, 0, "browser: tab reopen ");
+    n = wc_app_str(lb, n, closed_store.url[0] ? closed_store.url : "about:home");
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    char hb[96];
+    n = wc_app_str(hb, 0, "browser: tab reopen history=");
+    n = wc_app_dec(hb, n, (unsigned long)(closed_hist_pos + 1));
+    n = wc_app_str(hb, n, "/");
+    n = wc_app_dec(hb, n, (unsigned long)closed_hist_n);
+    hb[n++] = '\n';
+    wc_write(STDOUT_FILENO, hb, n);
+    tab_restore_state(t);
+}
+
 static void tab_close(void)
 {
+    closed_capture();
     if (tab_count <= 1) {
+        tab_muted[tab_idx] = 0;
+        wc_puts("browser: tab close onglets 1\n");
         home_page();
         return;
     }
@@ -6007,12 +6087,13 @@ static void tab_close(void)
         scopy(tab_title[i], BR_TITLE_MAX, tab_title[i + 1]);
         hist_n[i] = hist_n[i + 1];
         hist_pos[i] = hist_pos[i + 1];
-        for (int h = 0; h < hist_n[i]; h++) {
+        for (int h = 0; h < hist_n[i] && h < BR_HIST_MAX; h++) {
             scopy(hist[i][h], BR_URL_MAX, hist[i + 1][h]);
             scopy(hist_title[i][h], BR_TITLE_MAX, hist_title[i + 1][h]);
         }
         tab_store[i] = tab_store[i + 1];
         tab_saved[i] = tab_saved[i + 1];
+        tab_muted[i] = tab_muted[i + 1];
     }
     tab_count--;
     if (tab_idx >= tab_count) tab_idx = tab_count - 1;
@@ -6021,6 +6102,7 @@ static void tab_close(void)
     hist_n[tab_count] = 0;
     hist_pos[tab_count] = -1;
     tab_saved[tab_count] = 0;
+    tab_muted[tab_count] = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
@@ -6043,21 +6125,63 @@ static void browser_play_inline(const char *vurl, const char *aurl)
     char aflag[] = "--audio";
     char *av[5];
     int ac = 2;
+    int muted = (tab_idx >= 0 && tab_idx < BR_TAB_MAX && tab_muted[tab_idx]);
     av[0] = pname;
     av[1] = (char *)vurl;
-    if (aurl && aurl[0]) {
+    if (aurl && aurl[0] && !muted) {
         av[2] = aflag;
         av[3] = (char *)aurl;
         ac = 4;
     }
     av[ac] = 0;
-    scopy(status, sizeof status, aurl && aurl[0] ? "LECTEUR VIDEO + AUDIO" : "LECTEUR VIDEO INTEGRE");
+    if (muted) {
+        wc_puts("browser: tab son coupe, lecture sans audio\n");
+    }
+    scopy(status, sizeof status, muted ? "LECTEUR VIDEO (SON COUPE)" :
+          (aurl && aurl[0] ? "LECTEUR VIDEO + AUDIO" : "LECTEUR VIDEO INTEGRE"));
     render_screen();
     vp_embedded = 1;
     vidplay_main(ac, av);
     vp_embedded = 0;
     scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
     render_screen();
+}
+
+static void toggle_tab_mute(int t)
+{
+    if (t < 0 || t >= tab_count) return;
+    tab_muted[t] = !tab_muted[t];
+    char lb[128];
+    unsigned n = wc_app_str(lb, 0, "browser: tab mute ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, tab_muted[t] ? " on" : " off");
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    n = wc_app_str(lb, 0, tab_muted[t] ? "browser: tab muted " : "browser: tab unmuted ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    render_screen();
+}
+
+static void browser_pointer_right_click(const struct wc_pointer_info *pi)
+{
+    if (pi->right_click_x < 0 || pi->right_click_y < 0 ||
+        pi->right_click_x >= pi->width || pi->right_click_y >= pi->height)
+        return;
+    int row = pi->right_click_y / 11;
+    int col = pi->right_click_x / 6;
+    if (!img_mode && row == 0) {
+        int t = col / 15;
+        if (t >= 0 && t < tab_count) {
+            char lb[64];
+            unsigned n = wc_app_str(lb, 0, "browser: tab context ");
+            n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+            lb[n++] = '\n';
+            wc_write(STDOUT_FILENO, lb, n);
+            toggle_tab_mute(t);
+        }
+    }
 }
 
 static void browser_pointer_click(const struct wc_pointer_info *pi)
@@ -6306,6 +6430,7 @@ static void handle_key(unsigned char c)
     if (c == 17)                       /* Ctrl+Q: close the browser */
         wc_exit(0);
     if (c == 20) { tab_new(); return; }          /* Ctrl+T */
+    if (c == 28) { tab_reopen(); return; }       /* Ctrl+Shift+T */
     if (c == 23) { tab_close(); return; }        /* Ctrl+W */
     if ((c == 14 || c == 15) && tab_count > 1) { tab_switch((tab_idx + 1) % tab_count); return; }
     if (c == 16 && tab_count > 1) { tab_switch((tab_idx + tab_count - 1) % tab_count); return; }
@@ -6640,8 +6765,12 @@ void _start(int argc, char **argv)
                 handle_key(kb[i]);
         }
         struct wc_pointer_info pi;
-        if (wc_wm_pointer(&pi) == 0 && pi.clicked)
-            browser_pointer_click(&pi);
+        if (wc_wm_pointer(&pi) == 0) {
+            if (pi.clicked)
+                browser_pointer_click(&pi);
+            if (pi.right_clicked)
+                browser_pointer_right_click(&pi);
+        }
         long wd = wc_wm_wheel();
         if (wd != 0) {
             int delta = (int)wd;

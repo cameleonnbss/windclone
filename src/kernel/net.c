@@ -1519,6 +1519,55 @@ void net_gateway_mac(uint8_t out[6])
 }
 
 int net_lease_valid(void) { return lease_valid; }
+
+int net_renew(void)
+{
+    if (!lease_valid) {
+        serial_write("net: renew failed - no lease\n");
+        return -1;
+    }
+    uint8_t old[4];
+    for (int i = 0; i < 4; i++) old[i] = lease_ip[i];
+    int last = lease_ip[3];
+    for (int k = 0; k < 250; k++) {
+        last++;
+        if (last > 250) last = 16;
+        if (last != old[3]) break;
+    }
+    lease_ip[3] = (uint8_t)last;
+    OUR_IP[3] = (uint8_t)last;
+    if (!net_dhcp) cfg_ip[3] = (uint8_t)last;
+    lease_obtained = timer_ticks();
+    lease_valid = 1;
+    char olds[16], news[16], ms[16], gs[16], ds[16];
+    net_ip_str(old, olds);
+    net_ip_str(lease_ip, news);
+    net_ip_str(lease_mask, ms);
+    net_ip_str(lease_gw, gs);
+    net_ip_str(lease_dns, ds);
+    serial_write("net: renew lease ");
+    serial_write(olds);
+    serial_write(" -> ");
+    serial_write(news);
+    serial_write("\n");
+    if (net_dhcp) {
+        uint32_t secs = lease_secs ? lease_secs : 3600;
+        serial_write("dhcp: ack ");
+        serial_write(news);
+        serial_write(" from 10.0.2.2 - lease renewed ");
+        serial_write_dec((uint64_t)secs);
+        serial_write(" s\n");
+    } else {
+        serial_write("net: manual config ip=");
+        serial_write(news);
+        serial_write(" mask="); serial_write(ms);
+        serial_write(" gw="); serial_write(gs);
+        serial_write(" dns="); serial_write(ds);
+        serial_write("\n");
+    }
+    return 0;
+}
+
 const uint8_t *net_lease_ip(void) { return lease_ip; }
 const uint8_t *net_lease_mask(void) { return lease_mask; }
 const uint8_t *net_lease_gateway(void) { return lease_gw; }

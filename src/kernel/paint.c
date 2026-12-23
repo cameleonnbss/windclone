@@ -15,6 +15,8 @@
 #include "timer.h"
 #include "i18n.h"
 #include "desktop.h"
+#include "rtc.h"
+#include "pdfout.h"
 
 #define P_BG      (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xE8, 0xE8, 0xE8))
 #define P_TOOLBAR (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xDD, 0xDD, 0xDD))
@@ -631,6 +633,68 @@ static void log_painted(const char *prefix, const char *path) {
     buf[bi] = '\0';
     serial_write(buf);
     serial_write(" painted pixels)\n");
+}
+
+static void p_pad2(char *out, int v){
+    if(v<0) v=0;
+    out[0]=(char)('0'+(v/10)%10);
+    out[1]=(char)('0'+v%10);
+}
+
+static void p_uint(char *out, int *n, unsigned v){
+    char t[12]; int ti=0;
+    if(v==0) t[ti++]='0';
+    while(v>0 && ti<11){ t[ti++]=(char)('0'+v%10); v/=10; }
+    while(ti>0) out[(*n)++]=t[--ti];
+}
+
+static void paint_export_pdf(void){
+    const char *src = (has_file && filename[0]) ? filename : "dessin";
+    const char *base = src;
+    for(const char *p=src; *p; p++) if(*p=='/' || *p=='\\') base=p+1;
+    int stem_n=0;
+    char stem[64];
+    for(int i=0; base[i] && base[i]!='.' && stem_n<56; i++){
+        char c=base[i];
+        if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-') stem[stem_n++]=c;
+        else stem[stem_n++]='_';
+    }
+    if(stem_n==0){ const char *d="dessin"; while(d[stem_n]){ stem[stem_n]=d[stem_n]; stem_n++; } }
+    stem[stem_n]='\0';
+    int dd=1, mo=1, yy=2026, hh=0, mi=0, ss=0;
+    rtc_today(&dd,&mo,&yy);
+    rtc_now(&hh,&mi,&ss);
+    char date_f[40]; int dn=0;
+    p_pad2(date_f+dn,dd); dn+=2; date_f[dn++]='/';
+    p_pad2(date_f+dn,mo); dn+=2; date_f[dn++]='/';
+    p_uint(date_f,&dn,(unsigned)yy);
+    date_f[dn++]=' '; p_pad2(date_f+dn,hh); dn+=2; date_f[dn++]=':'; p_pad2(date_f+dn,mi); dn+=2; date_f[dn]='\0';
+    char date_fn[32]; int fn=0;
+    p_uint(date_fn,&fn,(unsigned)yy); date_fn[fn++]='-'; p_pad2(date_fn+fn,mo); fn+=2; date_fn[fn++]='-'; p_pad2(date_fn+fn,dd); fn+=2; date_fn[fn]='\0';
+    char path[160]; int pn=0;
+    const char *pre="/docs/";
+    while(*pre) path[pn++]=*pre++;
+    for(int i=0; stem[i] && pn<100; i++) path[pn++]=stem[i];
+    path[pn++]='-'; for(int i=0; date_fn[i]; i++) path[pn++]=date_fn[i];
+    const char *ext=".pdf"; for(int i=0; ext[i]; i++) path[pn++]=ext[i];
+    path[pn]='\0';
+    char hname[96]; int hn=0;
+    for(int i=0; base[i] && hn<80 && base[i]!='.'; i++) hname[hn++]=base[i];
+    const char *hext=" (Paint)"; if(hn+8<(int)sizeof hname){ for(int i=0; hext[i]; i++) hname[hn++]=hext[i]; }
+    hname[hn]='\0';
+    int bytes=0;
+    int r = pdfout_write_image(path, hname, date_f, canvas, CW, img_w, img_h, &bytes);
+    if(r==0){
+        serial_write("paint: pdf export "); serial_write(log_path(path)); serial_write("\n");
+        serial_write("paint: pdf "); serial_write(log_path(path));
+        serial_write(" bytes="); serial_write_dec((uint64_t)bytes);
+        serial_write(" size="); serial_write_dec((uint64_t)img_w);
+        serial_write("x"); serial_write_dec((uint64_t)img_h);
+        serial_write("\n");
+        disk_save();
+    } else {
+        serial_write("paint: pdf failed "); serial_write(log_path(path)); serial_write("\n");
+    }
 }
 
 static void save_paint_path(const char *path) {
@@ -1496,8 +1560,10 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
             if (has_file) save_paint_path(filename); else dlg_open(1, dlg_dir);
         } else if (mx >= wx + 160 && mx < wx + 224) {
             dlg_open(1, dlg_dir);
+        } else if (mx >= wx + 224 && mx < wx + 258) {
+            paint_export_pdf();
         } else {
-            int base = wx + 238;
+            int base = wx + 268;
             for (int i = 0; i < 8; i++) {
                 int x = base + i * 24;
                 if (mx >= x && mx < x + 20) { color_idx = i; color_sampled = 0; eraser = 0; serial_write("paint: color "); serial_write_dec((uint64_t)color_idx); serial_write("\n"); }
@@ -1721,15 +1787,15 @@ void paint_draw(int x, int y, int w, int h) {
     /* toolbar */
     gfx_fill(x, y, w, TOOLBAR, P_TOOLBAR);
     gfx_fill(x, y + TOOLBAR - 1, w, 1, P_EDGE);
-    const char *labels[4] = {"Nouveau", "Ouvrir", "Enreg.", "Enreg. sous"};
-    int bx[4] = {4, 56, 108, 160};
-    int bw[4] = {48, 48, 48, 64};
-    for (int i = 0; i < 4; i++) {
+    const char *labels[5] = {"Nouveau", "Ouvrir", "Enreg.", "Enreg. sous", "PDF"};
+    int bx[5] = {4, 56, 108, 160, 224};
+    int bw[5] = {48, 48, 48, 64, 34};
+    for (int i = 0; i < 5; i++) {
         gfx_fill(x + bx[i], y + 4, bw[i], 28, P_BTN);
         gfx_frame(x + bx[i], y + 4, bw[i], 28, P_EDGE);
         gfx_text_ui(x + bx[i] + 5, y + 12, labels[i], P_INK);
     }
-    int base = x + 238;
+    int base = x + 268;
     for (int i = 0; i < 8; i++) {
         int sx = base + i * 24;
         gfx_fill(sx, y + 8, 20, 20, gfx_rgb((COLORS[i] >> 16) & 0xFF, (COLORS[i] >> 8) & 0xFF, COLORS[i] & 0xFF));

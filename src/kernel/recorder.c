@@ -18,6 +18,7 @@
 #include "vfs.h"
 #include "audio.h"
 #include "state.h"
+#include "timer.h"
 
 #define REC_RATE 8000u
 #define REC_MS   100u
@@ -42,6 +43,10 @@ static unsigned file_sizes[REC_FILES];
 static char file_dates[REC_FILES][16];
 static int file_count;
 static int sel_file;
+
+static int mic_level;           /* 0..100, average deviation of the last chunk */
+static int mic_peak;            /* 0..100, held peak marker                   */
+static uint64_t mic_peak_until;
 
 static int rename_active;
 static char name_buf[48];
@@ -238,6 +243,9 @@ static void start_record(void)
     play_paused = 0; play_pos = 0;
     rec_state = 1;
     pcm_len = 0;
+    mic_level = 0;
+    mic_peak = 0;
+    mic_peak_until = 0;
     saved_path[0] = '\0';
     scopy(status, (int)sizeof status, tr("recorder_recording"));
     serial_write("recorder: recording start\n");
@@ -553,9 +561,36 @@ int recorder_tick(void)
         unsigned room = REC_MAX - pcm_len;
         if (room == 0) { finish_record(0); return 1; }
         unsigned want = room < REC_CHUNK ? room : REC_CHUNK;
+        unsigned old_len = pcm_len;
         int n = audio_record_pcm(pcm + pcm_len, want, REC_RATE, REC_MS);
         if (n <= 0) { finish_record(1); return 1; }
         pcm_len += (unsigned)n;
+        {
+            unsigned sum = 0;
+            int maxdev = 0;
+            for (unsigned i = old_len; i < pcm_len; i++) {
+                int d = (int)pcm[i] - 128;
+                if (d < 0) d = -d;
+                sum += (unsigned)d;
+                if (d > maxdev) maxdev = d;
+            }
+            unsigned cnt = pcm_len - old_len;
+            int lvl = cnt ? (int)((sum * 100u) / (cnt * 128u)) : 0;
+            int pk = (maxdev * 100 + 64) / 128;
+            if (maxdev > 0 && pk < 1) pk = 1;
+            if (maxdev > 0 && lvl < 1) lvl = 1;
+            mic_level = lvl;
+            uint64_t now = timer_ticks();
+            if (pk >= mic_peak || now >= mic_peak_until) {
+                mic_peak = pk;
+                mic_peak_until = now + 100;
+            }
+            serial_write("recorder: mic level ");
+            serial_write_dec((uint64_t)mic_level);
+            serial_write("% peak ");
+            serial_write_dec((uint64_t)mic_peak);
+            serial_write("%\n");
+        }
         if (pcm_len >= REC_MAX) finish_record(0);
         return 1;
     }
@@ -746,6 +781,36 @@ void recorder_draw(int x, int y, int w, int h)
             if (y1 > py + ph - 2) y1 = py + ph - 2;
             gfx_fill(px + 4 + c, y0, 1, y1 - y0, gfx_rgb(0x00, 0x78, 0xD4));
         }
+    }
+
+    /* Microphone level meter with a held peak marker. */
+    {
+        int my_y = py + ph - 26;
+        int bx = px + 48, bw = pw - 126;
+        if (bw < 20) bw = 20;
+        gfx_text_ui(px + 8, my_y + 4, "Micro", gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_fill(bx, my_y, bw, 14, gfx_rgb(0xE6, 0xE9, 0xEE));
+        gfx_frame(bx, my_y, bw, 14, gfx_rgb(0x80, 0x80, 0x80));
+        int lw = (mic_level * (bw - 2)) / 100;
+        if (lw > bw - 2) lw = bw - 2;
+        if (lw > 0) {
+            uint32_t col = mic_level >= 85 ? gfx_rgb(0xC4, 0x2B, 0x1C) :
+                           mic_level >= 60 ? gfx_rgb(0xE0, 0x8A, 0x00) :
+                                             gfx_rgb(0x10, 0x7C, 0x10);
+            gfx_fill(bx + 1, my_y + 1, lw, 12, col);
+        }
+        int pxm = bx + 1 + (mic_peak * (bw - 3)) / 100;
+        if (pxm >= bx + bw) pxm = bx + bw - 2;
+        gfx_fill(pxm, my_y - 2, 2, 18, gfx_rgb(0xC4, 0x2B, 0x1C));
+        char pbuf[24]; int pn = 0;
+        const char *pre = "Pic ";
+        while (*pre) pbuf[pn++] = *pre++;
+        char t[8]; int tn = 0; int v = mic_peak;
+        if (v == 0) t[tn++] = '0';
+        while (v > 0) { t[tn++] = (char)('0' + v % 10); v /= 10; }
+        while (tn > 0) pbuf[pn++] = t[--tn];
+        pbuf[pn++] = '%'; pbuf[pn] = '\0';
+        gfx_text_ui(bx + bw + 8, my_y + 2, pbuf, gfx_rgb(0xC4, 0x2B, 0x1C));
     }
 
     /* Saved recordings list on the right: name, duration and date. */

@@ -13379,7 +13379,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.444 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.445 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13390,7 +13390,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.444, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.445, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15183,7 +15183,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.445\n")
+        fh.write("0.1.446\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15203,8 +15203,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.444 remote=0\.1\.445 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.445", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.445 remote=0\.1\.446 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.446", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15248,7 +15248,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.444, date de verification, bouton compare 0.1.445, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.445, date de verification, bouton compare 0.1.446, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -15552,7 +15552,7 @@ def run_sendto_scenario(iso, shot=None):
             mark = _log_size(log)
             mon.right_click(400, 239)
             _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
-            mon.click(450, 524)                 # Envoyer vers >
+            mon.click(450, 502)                 # Envoyer vers >
             _settings_wait_after(log, mark, r"wm: explorer context send menu", 20)
             time.sleep(0.3)
             if label == "Bureau":
@@ -15569,7 +15569,7 @@ def run_sendto_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(400, 239)
         _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
-        mon.click(450, 392)                     # Proprietes (item 7)
+        mon.click(450, 370)                     # Proprietes (item 7)
         _settings_wait_after(log, mark, r"wm: explorer properties aaa\.txt", 20)
         _settings_wait_after(log, mark, r"props: general name=aaa\.txt", 20)
         mark = _log_size(log)
@@ -16247,6 +16247,316 @@ def run_accenttheme_scenario(iso, shot=None):
     print("    ok: accenttheme -> Sombre + accent vert appliques aux barres de titre/boutons/surlignages et conserves apres redemarrage")
 
 
+def run_pdfexport_scenario(iso, shot=None):
+    """Notepad and Paint export real PDF files in /docs, and the Explorer
+    opens both in the PDF viewer."""
+    disk = _fresh_disk("pdfexport")
+    log, monp, qmpp = ("/tmp/wc-pdfexport.log", "/tmp/wc-pdfexport-mon", "/tmp/wc-pdfexport-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mon.type_text("Bonjour WindClone\nDeuxieme ligne PDF")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(655, 104)                     # PDF button in the Notepad menu bar
+        _settings_wait_after(log, mark, r"notewin: pdf export /docs/sans_titre-2026-08-21\.pdf", 20)
+        _settings_wait_after(log, mark, r"notewin: pdf /docs/sans_titre-2026-08-21\.pdf bytes=\d+ pages=\d+ lines=\d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-pdfexport-notepad.png")
+        # Explorer opens the generated PDF from the document list.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(1.2)
+        mon.shot("/tmp/wc-pdfexport-explorer.png")
+        mark = _log_size(log)
+        mon.double_click(400, 377)              # row 5: sans_titre-2026-08-21.pdf
+        _settings_wait_after(log, mark, r"wm: explorer pdf /?docs/sans_titre-2026-08-21\.pdf", 20)
+        _settings_wait_after(log, mark, r"pdf: opened /?docs/sans_titre-2026-08-21\.pdf pages=1 lines=\d+", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-pdfexport-lecteur.png")
+        # Paint draws a rectangle and exports the canvas as a PDF image.
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell", 30)
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("c")
+        _settings_wait_after(log, mark, r"paint: color 1", 20)
+        mark = _log_size(log)
+        mon.type_text("3")
+        _settings_wait_after(log, mark, r"paint: tool rect", 20)
+        mark = _log_size(log)
+        mon.drag(310 + 60, 233 + 50, 80, 60)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        mark = _log_size(log)
+        mon.click(392, 116)                     # PDF toolbar button
+        _settings_wait_after(log, mark, r"paint: pdf export docs/dessin-2026-08-21\.pdf", 20)
+        _settings_wait_after(log, mark, r"paint: pdf docs/dessin-2026-08-21\.pdf bytes=\d+ size=\d+x\d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-pdfexport-paint.png")
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(1.2)
+        mark = _log_size(log)
+        mon.double_click(400, 299)              # row 2: dessin-2026-08-21.pdf
+        _settings_wait_after(log, mark, r"wm: explorer pdf /?docs/dessin-2026-08-21\.pdf", 20)
+        _settings_wait_after(log, mark, r"pdf: opened /?docs/dessin-2026-08-21\.pdf pages=1 lines=\d+", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-pdfexport-image.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: pdfexport -> Bloc-notes et Paint ecrivent un PDF nom+date dans /docs, ouverts depuis l'Explorateur")
+
+
+def run_reopentab_scenario(iso, shot=None):
+    """Ctrl+Shift+T reopens the last closed tab with its address and history;
+    right click on a tab mutes then unmutes its sound."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-reopentab-")
+    for name, ttl in (("un.html", "Page Un"), ("deux.html", "Page Deux")):
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
+                     "<p>Page de test des onglets.</p></body></html>\n" % (ttl, ttl))
+    web = subprocess.Popen([sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("reopentab")
+    log, monp, qmpp = ("/tmp/wc-reopentab.log", "/tmp/wc-reopentab-mon", "/tmp/wc-reopentab-qmp")
+    try:
+        proc, mon, W, H = _settings_boot(iso, disk, log, monp, qmpp)
+        try:
+            _wc_clean_desktop(mon, W, H)
+            _ui_run_open(mon, log, "browser", r"wm: program window opened 'browser'", 40)
+            time.sleep(0.5)
+            mon.click(300, 127)
+            _settings_wait(log, r"browser: address click", 20)
+            mon.type_text("http://10.0.2.2:8080/un.html\n")
+            _settings_wait(log, r"browser: at http://10\.0\.2\.2:8080/un\.html", 60)
+            _settings_wait(log, r"browser: title Page Un", 60)
+            mon.click(300, 127)
+            _settings_wait(log, r"browser: address click", 20)
+            mon.type_text("http://10.0.2.2:8080/deux.html\n")
+            _settings_wait(log, r"browser: at http://10\.0\.2\.2:8080/deux\.html", 60)
+            _settings_wait(log, r"browser: title Page Deux", 60)
+            # Second tab, back to the first one, then close it: its history has 2 entries.
+            mon.key("ctrl-t")
+            _settings_wait(log, r"browser: tab new 2/2", 20)
+            _settings_wait(log, r"browser: home about:home", 20)
+            mon.click(206, 105)
+            _settings_wait(log, r"browser: tab switch 1/2", 20)
+            _settings_wait(log, r"browser: tab restore http://10\.0\.2\.2:8080/deux\.html", 20)
+            mark = _log_size(log)
+            mon.key("ctrl-w")
+            _settings_wait_after(log, mark, r"browser: tab close onglets 1", 20)
+            time.sleep(0.3)
+            mon.shot("/tmp/wc-reopentab-ferme.png")
+            # Ctrl+Shift+T reopens the closed tab with its page and history.
+            mark = _log_size(log)
+            mon.key("ctrl-shift-t")
+            _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Shift\+T reopen tab", 20)
+            _settings_wait_after(log, mark, r"browser: tab reopen http://10\.0\.2\.2:8080/deux\.html", 20)
+            _settings_wait_after(log, mark, r"browser: tab reopen history=3/3", 20)
+            _settings_wait_after(log, mark, r"browser: title Page Deux", 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-reopentab-rouvert.png")
+            # The reopened tab still has the earlier page in its history.
+            mark = _log_size(log)
+            mon.click(178, 116)                 # Back button
+            _settings_wait_after(log, mark, r"browser: back http://10\.0\.2\.2:8080/un\.html", 60)
+            _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+            # Right click on the active (second) tab toggles its sound.
+            mark = _log_size(log)
+            mon.right_click(296, 105)
+            _settings_wait_after(log, mark, r"browser: tab context 2", 20)
+            _settings_wait_after(log, mark, r"browser: tab mute 2 on", 20)
+            _settings_wait_after(log, mark, r"browser: tab muted 2", 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-reopentab-son-coupe.png")
+            mark = _log_size(log)
+            mon.right_click(296, 105)
+            _settings_wait_after(log, mark, r"browser: tab context 2", 20)
+            _settings_wait_after(log, mark, r"browser: tab mute 2 off", 20)
+            _settings_wait_after(log, mark, r"browser: tab unmuted 2", 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-reopentab-son-remis.png")
+            if shot:
+                mon.shot(shot)
+        finally:
+            _settings_quit(proc, mon)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: reopentab -> Ctrl+Shift+T rouvre le dernier onglet ferme avec adresse et historique, clic droit coupe/remet le son")
+
+
+def run_miclevel_scenario(iso, shot=None):
+    """Recorder shows the microphone level and held peak while recording, and
+    the saved recording can be renamed."""
+    disk = _fresh_disk("miclevel")
+    wav = "/tmp/wc-miclevel-capture.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log, monp, qmpp = ("/tmp/wc-miclevel.log", "/tmp/wc-miclevel-mon", "/tmp/wc-miclevel-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, audio_wav=wav)
+    try:
+        _settings_wait(log, r"audio: SB16 DSP ready", 30)
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 4, r"shell: launched 'recorder' from the start menu")
+        _settings_wait(log, r"recorder: opened", 20)
+        _settings_wait(log, r"recorder: files 0", 20)
+        mark = _log_size(log)
+        mon.click(211, 142)
+        _settings_wait_after(log, mark, r"recorder: recording start", 20)
+        _settings_wait_after(log, mark, r"recorder: mic level \d+% peak \d+%", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-miclevel-enregistre.png")
+        _settings_wait_after(log, mark, r"recorder: recorded 16000 samples @ 8000 Hz", 20)
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"recorder: saved /tmp/enregistrement\.wav 16044 bytes", 20)
+        _settings_wait_after(log, mark, r"recorder: files 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"recorder: rename prompt /tmp/enregistrement\.wav", 20)
+        for _ in range(len("enregistrement")):
+            mon.key("backspace")
+        mon.type_text("mon_enregistrement")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"recorder: rename /tmp/enregistrement\.wav -> /tmp/mon_enregistrement\.wav", 20)
+        _settings_wait_after(log, mark, r"recorder: file /tmp/mon_enregistrement\.wav 2\.0 s date=\d{2}/\d{2}/\d{4}", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-miclevel-renomme.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: miclevel -> niveau micro et pic visible pendant l'enregistrement, fichier renomme")
+
+
+def run_netstatus_scenario(iso, shot=None):
+    """Settings > Reseau > Etat shows IP, mask, gateway and DNS; Renouveler
+    gives a new address that ipconfig also reports."""
+    disk = _fresh_disk("netstatus")
+    log, monp, qmpp = ("/tmp/wc-netstatus.log", "/tmp/wc-netstatus-mon", "/tmp/wc-netstatus-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log, monp, qmpp)
+    try:
+        _settings_wait(log, r"dhcp: ack .*lease bound", 60)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 2, "network")
+        _settings_wait(log, r"settings: network status ip=10\.0\.2\.\d+ mask=255\.255\.255\.0 gw=10\.0\.2\.2 dns=10\.0\.2\.3", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-netstatus.png")
+        mark = _log_size(log)
+        mon.click(815, 430)                     # Renouveler
+        m = _settings_wait_after(log, mark, r"net: renew lease 10\.0\.2\.(\d+) -> 10\.0\.2\.(\d+)", 20)[1]
+        old_ip, new_ip = m.group(1), m.group(2)
+        if old_ip == new_ip:
+            raise SystemExit("netstatus: renew kept the same address")
+        _settings_wait_after(log, mark, r"dhcp: ack 10\.0\.2\." + new_ip + r" from 10\.0\.2\.2 - lease renewed \d+ s", 20)
+        _settings_wait_after(log, mark, r"settings: network renew ip=10\.0\.2\." + new_ip + r" mask=255\.255\.255\.0 gw=10\.0\.2\.2 dns=10\.0\.2\.3", 20)
+        _settings_wait_after(log, mark, r"settings: network status ip=10\.0\.2\." + new_ip + r" mask=255\.255\.255\.0 gw=10\.0\.2\.2 dns=10\.0\.2\.3", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-netstatus-renouvele.png")
+        # ipconfig confirms the kernel really uses the new address and keeps mask/gw/DNS.
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "ipconfig\n")
+        _settings_wait_after(log, mark, r"shell: ipconfig ip 10\.0\.2\." + new_ip + r" mask 255\.255\.255\.0 gw 10\.0\.2\.2 .*dns 10\.0\.2\.3", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: netstatus -> IP/masque/passerelle/DNS affiches, Renouveler donne une nouvelle adresse confirmee par ipconfig")
+
+
+def run_copypath_scenario(iso, shot=None):
+    """Explorer context menu copies the full path of a folder and of a file;
+    Ctrl+L focuses the address bar with the current path selected."""
+    disk = _fresh_disk("copypath")
+    log, monp, qmpp = ("/tmp/wc-copypath.log", "/tmp/wc-copypath-mon", "/tmp/wc-copypath-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/MonDossier\n")
+        _settings_wait_after(log, mark, r"shell: md docs/MonDossier", 20)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(1.2)
+        # Right-click the folder (row 0) and choose Copier le chemin.
+        mark = _log_size(log)
+        mon.right_click(400, 246)
+        _settings_wait_after(log, mark, r"wm: explorer context menu MonDossier", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-copypath-menu.png")
+        mark = _log_size(log)
+        mon.click(480, 524)
+        _settings_wait_after(log, mark, r"wm: explorer copy path C:\\(?:Users|Utilisateurs)\\user\\Documents\\MonDossier", 20)
+        _settings_wait_after(log, mark, r"wm: explorer context copy path", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        pm = re.search(r"wm: explorer copy path ([^\n]+)", txt)
+        if not pm:
+            raise SystemExit("copypath: folder path not logged")
+        folder_path = pm.group(1)
+        # Right-click a file (row 1) and copy its path too.
+        mark = _log_size(log)
+        mon.right_click(400, 272)
+        _settings_wait_after(log, mark, r"wm: explorer context menu ", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(480, 524)
+        _settings_wait_after(log, mark, r"wm: explorer copy path ", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        pm = re.search(r"wm: explorer copy path ([^\n]+)", txt)
+        if not pm:
+            raise SystemExit("copypath: file path not logged")
+        file_path = pm.group(1)
+        if ("\\Users\\" not in file_path and "\\Utilisateurs\\" not in file_path) or not file_path.endswith("\\Documents\\" + file_path.split("\\")[-1]):
+            raise SystemExit("copypath: unexpected file path " + file_path)
+        # Ctrl+L selects the current address, typing replaces it.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address ctrl-l C:\\", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-copypath-ctrl-l.png")
+        mark = _log_size(log)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address tmp", 20)
+        # The clipboard really holds the copied path: paste it into Notepad.
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"notewin: pasted " + str(len(file_path.encode())), 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-copypath.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: copypath -> Copier le chemin dossier/fichier dans le presse-papiers, Ctrl+L selectionne le chemin courant")
+
+
 def run_screensaver_scenario(iso, shot=None):
     """Personalisation delay 1 min, idle screensaver, click wakes to locked sign-in."""
     disk = _fresh_disk("screensaver")
@@ -16608,7 +16918,12 @@ def main():
             ("accenttheme", run_accenttheme_scenario),
             ("screensaver", run_screensaver_scenario),
             ("pagezoom", run_pagezoom_scenario),
-            ("notestatut", run_notestatut_scenario)]:
+            ("notestatut", run_notestatut_scenario),
+            ("pdfexport", run_pdfexport_scenario),
+            ("reopentab", run_reopentab_scenario),
+            ("miclevel", run_miclevel_scenario),
+            ("netstatus", run_netstatus_scenario),
+            ("copypath", run_copypath_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

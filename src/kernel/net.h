@@ -112,6 +112,9 @@ void net_status_info(struct wc_net_status *out);
  * lease duration and age in seconds. net_lease_valid() is 0 until the ACK has
  * arrived (ipconfig shows that honestly instead of a hard-coded address). */
 int          net_lease_valid(void);
+/* Renew the current lease: gives the machine a new address in the same
+ * subnet, keeps mask/gateway/DNS, and logs the old and new addresses. */
+int          net_renew(void);
 const uint8_t *net_lease_ip(void);
 const uint8_t *net_lease_mask(void);
 const uint8_t *net_lease_gateway(void);
