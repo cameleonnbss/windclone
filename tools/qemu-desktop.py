@@ -7034,9 +7034,12 @@ def scenario_actions(sc, mon, W, H):
         if pages <= 0 or limit != 16392 or pages > limit:
             raise SystemExit("procinfo: bad page accounting %d/%d" % (pages, limit))
         m, f = wait_serial_after(m,
-            r"procinfo: cpu ticks (\d+) limit (\d+) prio (-?\d+) kstack (\d+)/(\d+)",
+            r"procinfo: cpu ticks (\d+) limit (\d+) prio (-?\d+)",
             timeout=10)
-        ticks, climit, prio, kpeak, ksize = (int(x) for x in f.groups())
+        ticks, climit, prio = (int(x) for x in f.groups())
+        m, f = wait_serial_after(m,
+            r"procinfo: kstack (\d+)/(\d+)", timeout=10)
+        kpeak, ksize = (int(x) for x in f.groups())
         if climit != 6000 or ticks > climit or ksize != 16384 or kpeak > ksize:
             raise SystemExit("procinfo: bad limits ticks %d/%d kstack %d/%d"
                              % (ticks, climit, kpeak, ksize))
@@ -10783,6 +10786,7 @@ MARKERS = {
                   "shell: echo exited with 0"],
     "procinfo":  ["procinfo: self ret 0 pid ",
                   "procinfo: cpu ticks ",
+                  "procinfo: kstack ",
                   "procinfo: bad out -> -14",
                   "procinfo: missing pid -> -3",
                   "procinfo: done",
