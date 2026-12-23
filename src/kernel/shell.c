@@ -231,10 +231,12 @@ static void surf_clear(struct surface *s)
 
 static void surf_scroll(struct surface *s)
 {
-    for (int r = 1; r < SHELL_ROWS; r++) {
-        memcpy(s->rows[r - 1], s->rows[r], SHELL_COLS + 1);
-        memcpy(s->attr[r - 1], s->attr[r], SHELL_COLS);
-    }
+    /* One block move instead of one copy per row: the grid rows are
+     * contiguous, so scrolling 17 rows is two memmove calls. */
+    memmove(s->rows[0], s->rows[1],
+            (SHELL_ROWS - 1) * (SHELL_COLS + 1));
+    memmove(s->attr[0], s->attr[1],
+            (SHELL_ROWS - 1) * SHELL_COLS);
     memset(s->rows[SHELL_ROWS - 1], 0, SHELL_COLS + 1);
     memset(s->attr[SHELL_ROWS - 1], 0, SHELL_COLS);
     s->next_row = SHELL_ROWS - 1;

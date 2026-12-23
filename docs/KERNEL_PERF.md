@@ -98,3 +98,33 @@ window delivers `hello` whole (`keys: line 'hello' len 5 pid 14`).
 
 `python3 tools/qemu-desktop.py windclone.iso kerr` and `... kpanic` pass;
 the `fault` and `stacks` scenarios were rerun green.
+
+## Speed: text, redraw and scrollback (0.1.452)
+
+Before/after measured with `python3 tools/kernel-perf.py windclone.iso` on the
+same QEMU 8.2.2 TCG setup (400 repetitions of the same sample caption):
+
+| Benchmark | 0.1.446 baseline | 0.1.451 before | 0.1.452 after |
+|---|---:|---:|---:|
+| `gfx_text_ui` x400 | 85 ms | 73 ms | 18 ms |
+| `gfx_text8` x400 | 63 ms | 42 ms | 10 ms |
+| `gfx_flip_rect` 8 x 320x200 | 2 ms | 2 ms | 1 ms |
+| boot: desktop frame | 662.4 ms | 491.8 ms | 384.6 ms |
+
+Changes:
+
+- `text_atlas` (Selawik UI font) checks the clip once per glyph row and blends
+  directly into the target row, skipping zero-coverage pixels and writing full
+  coverage pixels without arithmetic. Before, every sample called
+  `gfx_blend_pixel`, which re-checked the target and clip for each pixel and
+  blended even alpha=0 texels.
+- `gfx_text8` and `gfx_text` (5x7 console font) write set pixels directly to
+  the target row instead of calling `gfx_fill` for every glyph pixel. This is
+  the path used when a terminal/program scrollback repaints.
+- `gfx_flip_rect` copies two pixels per 64-bit store when the destination is
+  aligned, halving the framebuffer write count for window redraws.
+- `surf_scroll` moves the whole 17-row scrollback in two `memmove` calls
+  instead of 32 per-row copies.
+
+Non-regression rerun after the change: `typing`, `memload`, `kerneltask` are
+green (same markers and no frame/keyboard regression).
