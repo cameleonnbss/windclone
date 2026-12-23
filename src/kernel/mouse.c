@@ -34,6 +34,7 @@ static int      cursor_x;
 static int      cursor_y;
 static int      left_down;
 static int      right_down;
+static int      middle_down;
 static volatile int dirty;
 /* A press that happened since the last frame. The desktop used to infer a
  * click from "left is down now and was not last frame", which is correct only
@@ -47,6 +48,7 @@ static volatile int press_pending;
  * that opened only if a frame happened to sample the button down would lose a
  * quick right-click. */
 static volatile int right_press_pending;
+static volatile int middle_press_pending;
 
 static uint8_t  packet[4];
 static int      packet_len;
@@ -243,6 +245,12 @@ void mouse_irq(void)
     left_down = flags & 0x01;
     if (left_down && !was_down)
         press_pending = 1;
+    int was_mid = middle_down;
+    middle_down = (flags & 0x04) != 0;
+    if (middle_down && !was_mid) {
+        middle_press_pending = 1;
+        serial_write("mouse: middle button down\n");
+    }
     int was_right = right_down;
     right_down = (flags & 0x02) != 0;
     if (right_down && !was_right) {
@@ -287,6 +295,14 @@ int mouse_take_right_press(void)
     return 1;
 }
 
+int mouse_take_middle_press(void)
+{
+    if (!middle_press_pending)
+        return 0;
+    middle_press_pending = 0;
+    return 1;
+}
+
 int mouse_take_wheel(void)
 {
     int d = wheel_delta;
@@ -298,3 +314,4 @@ int mouse_x(void) { return cursor_x; }
 int mouse_y(void) { return cursor_y; }
 int mouse_left(void) { return left_down; }
 int mouse_right(void) { return right_down; }
+int mouse_middle(void) { return middle_down; }

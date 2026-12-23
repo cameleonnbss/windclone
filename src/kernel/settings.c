@@ -99,8 +99,17 @@ static void settings_save(void);
 static int setting_wall = 1;
 static char setting_wall_image[96];
 static int setting_tz = 0;
-static const int tz_offsets[5] = { 0, 60, 0, -300, 540 };
-static const char *const tz_labels[5] = { "UTC", "Paris (UTC+1)", "Londres (UTC+0)", "New York (UTC-5)", "Tokyo (UTC+9)" };
+#define TZ_COUNT 8
+static const int tz_offsets[TZ_COUNT] = { 0, 60, 0, -300, 540, 60, -480, 480 };
+static const char *const tz_names[TZ_COUNT] = {
+    "UTC", "Europe/Paris", "Europe/London", "America/New_York",
+    "Asia/Tokyo", "Europe/Berlin", "America/Los_Angeles", "Asia/Singapore"
+};
+static const char *const tz_labels[TZ_COUNT] = {
+    "UTC (UTC+0)", "Europe/Paris (UTC+1)", "Europe/London (UTC+0)",
+    "America/New_York (UTC-5)", "Asia/Tokyo (UTC+9)", "Europe/Berlin (UTC+1)",
+    "America/Los_Angeles (UTC-8)", "Asia/Singapore (UTC+8)"
+};
 #define WALL_IMG_MAX 4
 static char wall_imgs[WALL_IMG_MAX][64];
 static int wall_img_n = 0;
@@ -128,6 +137,7 @@ static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
 static int setting_lang = 1;   /* 0 français, 1 anglais */
 static int setting_time24 = 1; /* 1 = 24 h, 0 = 12 h (AM/PM) */
+static int setting_first_day = 0; /* 0 lundi, 1 dimanche */
 static int setting_app_txt = 0; /* 0 Bloc-notes, 1 WordPad */
 static int setting_app_png = 0; /* 0 Paint, 1 Photos */
 static int setting_app_mp4 = 0; /* 0 Lecteur video, 1 Lecteur multimedia */
@@ -1558,13 +1568,13 @@ static void page_power(int x, int y, int w, int h, int mx, int my)
 
 static void page_time_language(int x, int y, int w, int h, int mx, int my)
 {
-    (void)w; (void)h; (void)mx; (void)my;
-    heading(x, y, tr("time_language"), "Format de l'heure et langue d'affichage");
+    (void)h; (void)mx; (void)my;
+    heading(x, y, tr("time_language"), "Format de l'heure, fuseau, premier jour et langue");
 
-    gfx_text_ui_bold(x, y + 64, "Format de l'heure", C_INK_S);
+    gfx_text_ui_bold(x, y + 56, "Format de l'heure", C_INK_S);
     static const char *const tlabels[2] = { "24 h", "12 h" };
     for (int i = 0; i < 2; i++) {
-        int bx = x + i * 124, by = y + 92;
+        int bx = x + i * 124, by = y + 78;
         int sel = (i == 0) ? setting_time24 : !setting_time24;
         uint32_t bg = sel ? C_ACCENT_S : C_CARD_S;
         uint32_t fg = sel ? C_WHITE_S : C_INK_S;
@@ -1575,33 +1585,24 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
     }
     int hh = 0, mm = 0, ss = 0;
     rtc_now(&hh, &mm, &ss);
-    char pv[24]; int pn = 0;
+    char pv[32]; int pn = 0;
+    const char *pre = "Apercu : ";
+    for (int i = 0; pre[i]; i++) pv[pn++] = pre[i];
     if (hh >= 0 && mm >= 0) {
-        int dh = hh, pm = 0;
-        if (!setting_time24) {
-            pm = hh >= 12;
-            dh = hh % 12;
-            if (dh == 0) dh = 12;
-        }
-        const char *pre = "Apercu : ";
-        for (int i = 0; pre[i]; i++) pv[pn++] = pre[i];
-        pv[pn++] = (char)('0' + dh / 10); pv[pn++] = (char)('0' + dh % 10);
-        pv[pn++] = ':';
-        pv[pn++] = (char)('0' + mm / 10); pv[pn++] = (char)('0' + mm % 10);
-        if (!setting_time24) {
-            pv[pn++] = ' '; pv[pn++] = pm ? 'P' : 'A'; pv[pn++] = 'M';
-        }
+        char tv[20];
+        settings_format_time(hh, mm, setting_time24, tv, (int)sizeof tv);
+        for (int i = 0; tv[i] && pn < 30; i++) pv[pn++] = tv[i];
     } else {
-        const char *pre = "Apercu : --:--";
-        for (int i = 0; pre[i]; i++) pv[pn++] = pre[i];
+        const char *nd = "--:--";
+        for (int i = 0; nd[i]; i++) pv[pn++] = nd[i];
     }
     pv[pn] = '\0';
-    gfx_text_ui(x, y + 136, pv, C_MUTED_S);
+    gfx_text_ui(x, y + 116, pv, C_MUTED_S);
 
-    gfx_text_ui_bold(x, y + 176, tr("language"), C_INK_S);
+    gfx_text_ui_bold(x, y + 142, tr("language"), C_INK_S);
     static const char *const llabels[2] = { "Français", "English" };
     for (int i = 0; i < 2; i++) {
-        int bx = x + i * 132, by = y + 204;
+        int bx = x + i * 132, by = y + 164;
         uint32_t bg = (i == setting_lang) ? C_ACCENT_S : C_CARD_S;
         uint32_t fg = (i == setting_lang) ? C_WHITE_S : C_INK_S;
         gfx_round_rect(bx, by, 120, 30, 4, bg);
@@ -1609,27 +1610,41 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(bx + (120 - gfx_text_ui_width(llabels[i])) / 2, by + 8,
                     llabels[i], fg);
     }
-    gfx_text_ui(x, y + 252, "La langue s'applique tout de suite a l'interface.",
+    gfx_text_ui(x, y + 198, "La langue s'applique tout de suite a l'interface et aux dates.",
                 C_MUTED_S);
 
-    gfx_fill(x, y + 280, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 296, "Fuseau horaire", C_INK_S);
-    for (int i = 0; i < 5; i++) {
-        int bx = x + (i % 3) * 174;
-        int by = y + 324 + (i / 3) * 40;
+    gfx_fill(x, y + 216, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 228, "Fuseau horaire", C_INK_S);
+    for (int i = 0; i < TZ_COUNT; i++) {
+        int bx = x + (i % 2) * 268;
+        int by = y + 252 + (i / 2) * 32;
         int sel = (i == setting_tz);
-        gfx_round_rect(bx, by, 164, 30, 4, sel ? C_ACCENT_S : C_CARD_S);
-        if (!sel) gfx_round_rect(bx, by, 164, 30, 4, C_BORDER_S);
-        gfx_text_ui(bx + (164 - gfx_text_ui_width(tz_labels[i])) / 2, by + 8,
-                    tz_labels[i], sel ? C_WHITE_S : C_INK_S);
+        gfx_round_rect(bx, by, 260, 28, 4, sel ? C_ACCENT_S : C_CARD_S);
+        if (!sel) gfx_round_rect(bx, by, 260, 28, 4, C_BORDER_S);
+        gfx_text_ui(bx + 10, by + 7, tz_labels[i], sel ? C_WHITE_S : C_INK_S);
     }
-    gfx_text_ui(x, y + 414, "Le fuseau et le format 24 h/12 h s'appliquent a la barre des taches.",
+    gfx_text_ui(x, y + 382, "Le fuseau et le format s'appliquent tout de suite a la barre des taches, au calendrier et aux fichiers.",
                 C_MUTED_S);
+
+    gfx_fill(x, y + 400, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 412, "Premier jour de la semaine", C_INK_S);
+    static const char *const fdlabels_fr[2] = { "Lundi", "Dimanche" };
+    static const char *const fdlabels_en[2] = { "Monday", "Sunday" };
+    for (int i = 0; i < 2; i++) {
+        int bx = x + i * 132, by = y + 434;
+        int sel = (i == setting_first_day);
+        uint32_t bg = sel ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = sel ? C_WHITE_S : C_INK_S;
+        const char *lab = setting_lang ? fdlabels_en[i] : fdlabels_fr[i];
+        gfx_round_rect(bx, by, 120, 30, 4, bg);
+        if (!sel) gfx_round_rect(bx, by, 120, 30, 4, C_BORDER_S);
+        gfx_text_ui(bx + (120 - gfx_text_ui_width(lab)) / 2, by + 8, lab, fg);
+    }
 
     /* City used by the Weather window (Open-Meteo geocoding). */
-    gfx_fill(x, y + 438, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 452, "Ville pour la Meteo", C_INK_S);
-    int fy = y + 480;
+    gfx_fill(x, y + 478, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 488, "Ville pour la Meteo", C_INK_S);
+    int fy = y + 512;
     gfx_round_rect(x, fy, 320, 32, 4, C_CARD_S);
     gfx_round_rect(x, fy, 320, 32, 4, C_BORDER_S);
     if (city_editing) {
@@ -2021,6 +2036,8 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_lang);
     settings_append(buf, &p, "\nheure=");
     settings_append_int(buf, &p, setting_time24 ? 24 : 12);
+    settings_append(buf, &p, "\nfirstday=");
+    settings_append_int(buf, &p, setting_first_day);
     settings_append(buf, &p, "\ndecalage=");
     settings_append_int(buf, &p, rtc_get_offset());
     settings_append(buf, &p, "\nupd_h=");
@@ -2122,6 +2139,7 @@ void settings_load(void)
     setting_notif_sound = 1;
     setting_lang = 1;
     setting_time24 = 1;
+    setting_first_day = 0;
     setting_app_txt = 0;
     setting_app_png = 0;
     setting_app_mp4 = 0;
@@ -2328,7 +2346,7 @@ void settings_load(void)
             } else if (strncmp(q, "tz=", 3) == 0) {
                 q += 3; setting_tz = 0;
                 while (*q >= '0' && *q <= '9') { setting_tz = setting_tz * 10 + (*q - '0'); q++; }
-                if (setting_tz < 0 || setting_tz > 4) setting_tz = 0;
+                if (setting_tz < 0 || setting_tz >= TZ_COUNT) setting_tz = 0;
             } else if (strncmp(q, "ville=", 6) == 0) {
                 set_copy_line(setting_weather_city, q + 6, (int)sizeof setting_weather_city);
                 if (setting_weather_city[0] == '\0') set_copy(setting_weather_city, "Lille", (int)sizeof setting_weather_city);
@@ -2434,6 +2452,8 @@ void settings_load(void)
                 q += 6; int tv = 0;
                 while (*q >= '0' && *q <= '9') { tv = tv * 10 + (*q - '0'); q++; }
                 setting_time24 = (tv == 12) ? 0 : 1;
+            } else if (strncmp(q, "firstday=", 9) == 0) {
+                q += 9; setting_first_day = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "decalage=", 9) == 0) {
                 int neg = 0;
                 q += 9;
@@ -2498,7 +2518,14 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_tz);
     serial_write(" offset ");
     serial_write_dec((uint64_t)tz_offsets[setting_tz]);
-    serial_write("\n");
+    serial_write(" name=");
+    serial_write(tz_names[setting_tz]);
+    serial_write(" firstday=");
+    serial_write(setting_first_day ? "sun" : "mon");
+    serial_write(" time24=");
+    serial_write_dec((uint64_t)(setting_time24 ? 24 : 12));
+    serial_write(" lang=");
+    serial_write(setting_lang ? "en\n" : "fr\n");
     net_set_enabled(setting_net_enabled);
     if (net_config_set(setting_net_dhcp, setting_net_ip, setting_net_mask,
                        setting_net_gw, setting_net_dns) < 0) {
@@ -3943,11 +3970,11 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     }
 
     if (page == 7) {
-        int tzy = y + 24 + 324;
-        for (int i = 0; i < 5; i++) {
-            int bx = cx + (i % 3) * 174;
-            int by = tzy + (i / 3) * 40;
-            if (mx >= bx && mx < bx + 164 && my >= by && my < by + 30) {
+        int tzy = y + 24 + 252;
+        for (int i = 0; i < TZ_COUNT; i++) {
+            int bx = cx + (i % 2) * 268;
+            int by = tzy + (i / 2) * 32;
+            if (mx >= bx && mx < bx + 260 && my >= by && my < by + 28) {
                 setting_tz = i;
                 rtc_set_tz_offset((long)tz_offsets[i] * 60L);
                 settings_save();
@@ -3955,35 +3982,51 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 serial_write_dec((uint64_t)i);
                 serial_write(" offset ");
                 serial_write_dec((uint64_t)tz_offsets[i]);
+                serial_write(" name=");
+                serial_write(tz_names[i]);
                 serial_write("\n");
+                desktop_request_paint();
                 return 1;
             }
         }
-        int fy = y + 24 + 92;
+        int fy = y + 24 + 78;
         for (int i = 0; i < 2; i++) {
             int bx = cx + i * 124;
             if (mx >= bx && mx < bx + 110 && my >= fy && my < fy + 30) {
                 setting_time24 = (i == 0) ? 1 : 0;
                 settings_save();
-                serial_write("settings: time format ");
+                serial_write("settings: time24 ");
                 serial_write(setting_time24 ? "24\n" : "12\n");
+                desktop_request_paint();
                 return 1;
             }
         }
-        int ly = y + 24 + 204;
+        int ly = y + 24 + 164;
         for (int i = 0; i < 2; i++) {
             int bx = cx + i * 132;
             if (mx >= bx && mx < bx + 120 && my >= ly && my < ly + 30) {
                 setting_lang = i;
                 i18n_set_lang(i);
                 settings_save();
-                serial_write("settings: lang set\n");
-                serial_write("settings: lang ");
+                serial_write("settings: language ");
                 serial_write(i ? "en\n" : "fr\n");
+                desktop_request_paint();
                 return 1;
             }
         }
-        int wy = y + 24 + 480;
+        int fdy = y + 24 + 434;
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + i * 132;
+            if (mx >= bx && mx < bx + 120 && my >= fdy && my < fdy + 30) {
+                setting_first_day = i;
+                settings_save();
+                serial_write("settings: firstday ");
+                serial_write(i ? "sun\n" : "mon\n");
+                desktop_request_paint();
+                return 1;
+            }
+        }
+        int wy = y + 24 + 512;
         if (mx >= cx && mx < cx + 320 && my >= wy && my < wy + 32) {
             city_editing = 1;
             city_len = 0;
@@ -4441,6 +4484,148 @@ int settings_net_apply(int dhcp, const char *ip, const char *mask,
 }
 int settings_lang(void) { return setting_lang; }
 int settings_time_24(void) { return setting_time24; }
+int settings_tz(void) { return setting_tz; }
+const char *settings_tz_name(void) { return tz_names[setting_tz]; }
+const char *settings_tz_label(void) { return tz_labels[setting_tz]; }
+long settings_tz_offset_min(void) { return (long)tz_offsets[setting_tz]; }
+int settings_first_day(void) { return setting_first_day; }
+void settings_set_first_day(int v) {
+    setting_first_day = v ? 1 : 0;
+    settings_save();
+    serial_write("settings: firstday ");
+    serial_write(setting_first_day ? "sun\n" : "mon\n");
+}
+void settings_set_timezone(int idx) {
+    if (idx < 0 || idx >= TZ_COUNT) idx = 0;
+    setting_tz = idx;
+    rtc_set_tz_offset((long)tz_offsets[idx] * 60L);
+    settings_save();
+    serial_write("settings: timezone ");
+    serial_write_dec((uint64_t)idx);
+    serial_write(" offset ");
+    serial_write_dec((uint64_t)tz_offsets[idx]);
+    serial_write(" name=");
+    serial_write(tz_names[idx]);
+    serial_write("\n");
+}
+void settings_format_time(int hh, int mm, int time24, char *out, int cap)
+{
+    if (!out || cap < 2) return;
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        int n = 0; const char *nd = "--:--";
+        while (nd[n] && n < cap - 1) { out[n] = nd[n]; n++; }
+        out[n] = '\0';
+        return;
+    }
+    int n = 0;
+    if (time24) {
+        out[n++] = (char)('0' + hh / 10);
+        out[n++] = (char)('0' + hh % 10);
+    } else {
+        int dh = hh % 12; if (dh == 0) dh = 12;
+        if (dh >= 10) out[n++] = (char)('0' + dh / 10);
+        out[n++] = (char)('0' + dh % 10);
+    }
+    if (n < cap - 1) out[n++] = ':';
+    if (n < cap - 1) out[n++] = (char)('0' + mm / 10);
+    if (n < cap - 1) out[n++] = (char)('0' + mm % 10);
+    if (!time24) {
+        const char *ap = hh >= 12 ? " PM" : " AM";
+        for (int i = 0; ap[i] && n < cap - 1; i++) out[n++] = ap[i];
+    }
+    out[n] = '\0';
+}
+const char *settings_day_name(int wd)
+{
+    static const char *const fr[7] = { "dimanche", "lundi", "mardi", "mercredi",
+                                       "jeudi", "vendredi", "samedi" };
+    static const char *const en[7] = { "Sunday", "Monday", "Tuesday", "Wednesday",
+                                       "Thursday", "Friday", "Saturday" };
+    if (wd < 0 || wd > 6) return "";
+    return setting_lang ? en[wd] : fr[wd];
+}
+const char *settings_month_name(int mo)
+{
+    static const char *const fr[12] = { "janvier", "fevrier", "mars", "avril",
+        "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre" };
+    static const char *const en[12] = { "January", "February", "March", "April",
+        "May", "June", "July", "August", "September", "October", "November", "December" };
+    if (mo < 1 || mo > 12) return "";
+    return setting_lang ? en[mo - 1] : fr[mo - 1];
+}
+void settings_format_date(int yr, int mo, int d, char *out, int cap)
+{
+    if (!out || cap < 2) return;
+    if (yr < 0 || mo < 1 || mo > 12 || d < 1 || d > 31) {
+        out[0] = '-'; out[1] = '\0'; return;
+    }
+    int n = 0;
+    if (!setting_lang) { /* FR: JJ/MM/AAAA */
+        out[n++] = (char)('0' + d / 10); out[n++] = (char)('0' + d % 10);
+        if (n < cap - 1) out[n++] = '/';
+        if (n < cap - 1) out[n++] = (char)('0' + mo / 10);
+        if (n < cap - 1) out[n++] = (char)('0' + mo % 10);
+    } else { /* EN: MM/DD/YYYY */
+        out[n++] = (char)('0' + mo / 10); out[n++] = (char)('0' + mo % 10);
+        if (n < cap - 1) out[n++] = '/';
+        if (n < cap - 1) out[n++] = (char)('0' + d / 10);
+        if (n < cap - 1) out[n++] = (char)('0' + d % 10);
+    }
+    if (n < cap - 1) out[n++] = '/';
+    if (n < cap - 1) out[n++] = (char)('0' + (yr / 1000) % 10);
+    if (n < cap - 1) out[n++] = (char)('0' + (yr / 100) % 10);
+    if (n < cap - 1) out[n++] = (char)('0' + (yr / 10) % 10);
+    if (n < cap - 1) out[n++] = (char)('0' + yr % 10);
+    out[n] = '\0';
+}
+static void settings_epoch_parts(uint64_t epoch, int *yr, int *mo, int *d,
+                                 int *hh, int *mm)
+{
+    long tz = rtc_get_tz_offset();
+    long long t = (long long)epoch + tz;
+    if (t < 0) t = 0;
+    unsigned days = (unsigned)(t / 86400LL);
+    unsigned sec = (unsigned)(t % 86400LL);
+    unsigned z = days + 719468;
+    unsigned era = z / 146097;
+    unsigned doe = z - era * 146097;
+    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    unsigned y = yoe + era * 400;
+    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    unsigned mp = (5 * doy + 2) / 153;
+    unsigned dd = doy - (153 * mp + 2) / 5 + 1;
+    unsigned m = mp < 10 ? mp + 3 : mp - 9;
+    if (m <= 2) y++;
+    if (yr) *yr = (int)y;
+    if (mo) *mo = (int)m;
+    if (d) *d = (int)dd;
+    if (hh) *hh = (int)(sec / 3600);
+    if (mm) *mm = (int)((sec % 3600) / 60);
+}
+void settings_format_date_from_epoch(uint64_t epoch, char *out, int cap)
+{
+    if (!out || cap < 2) return;
+    if (epoch == 0) { out[0] = '-'; out[1] = '\0'; return; }
+    int y, mo, d, hh, mm;
+    settings_epoch_parts(epoch, &y, &mo, &d, &hh, &mm);
+    settings_format_date(y, mo, d, out, cap);
+}
+void settings_format_datetime_from_epoch(uint64_t epoch, char *out, int cap)
+{
+    if (!out || cap < 2) return;
+    if (epoch == 0) { out[0] = '-'; out[1] = '\0'; return; }
+    int y, mo, d, hh, mm;
+    settings_epoch_parts(epoch, &y, &mo, &d, &hh, &mm);
+    char db[24];
+    settings_format_date(y, mo, d, db, (int)sizeof db);
+    int n = 0;
+    for (int i = 0; db[i] && n < cap - 1; i++) out[n++] = db[i];
+    if (n < cap - 1) out[n++] = ' ';
+    char tb[20];
+    settings_format_time(hh, mm, setting_time24, tb, (int)sizeof tb);
+    for (int i = 0; tb[i] && n < cap - 1; i++) out[n++] = tb[i];
+    out[n] = '\0';
+}
 void settings_set_time_24(int on) {
     setting_time24 = on ? 1 : 0;
     settings_save();

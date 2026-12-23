@@ -67,4 +67,39 @@ int explorer_drop_move(const char *src, const char *folder, int copy);
 int explorer_drop_recycle(const char *src);
 void explorer_drop_message(const char *msg);
 
+/* Lot 29: instance-aware API. inst 0 is the first window, inst 1 the second. */
+void explorer_draw_inst(int inst, int x, int y, int w, int h);
+int  explorer_click_inst(int inst, int x, int y, int w, int h, int mx, int my);
+int  explorer_right_click_inst(int inst, int x, int y, int w, int h, int mx, int my);
+void explorer_wheel_inst(int inst, int x, int y, int w, int h, int mx, int my, int delta);
+int  explorer_typing_inst(int inst);
+int  explorer_key_inst(int inst, int ch);
+void explorer_open_at_inst(int inst, const char *path);
+void explorer_reset_instance(int inst);
+int  explorer_take_close(int inst);
+const char *explorer_current_path_inst(int inst);
+void explorer_copy_inst(int inst);
+void explorer_cut_inst(int inst);
+void explorer_paste_inst(int inst);
+void explorer_rename_selected_inst(int inst);
+void explorer_delete_selected_inst(int inst);
+void explorer_new_folder_inst(int inst);
+void explorer_select_all_inst(int inst);
+void explorer_go_parent_inst(int inst);
+void explorer_refresh_inst(int inst);
+void explorer_restore_selected_inst(int inst);
+void explorer_restore_all_inst(int inst);
+void explorer_empty_prompt_inst(int inst);
+void explorer_show_properties_selected_inst(int inst);
+void explorer_paste_result_inst(int inst, int ok, int cut, int cancelled);
+int  explorer_dnd_armed_inst(int inst, int *dx, int *dy);
+void explorer_dnd_start_inst(int inst);
+int  explorer_dnd_active_inst(int inst);
+const char *explorer_dnd_source_inst(int inst);
+void explorer_dnd_cancel_inst(int inst);
+int  explorer_drop_target_inst(int inst, int x, int y, int w, int h, int mx, int my,
+                              const char *src, char *folder, int foldcap,
+                              int *hx, int *hy, int *hw, int *hh);
+void explorer_drop_message_inst(int inst, const char *msg);
+
 #endif

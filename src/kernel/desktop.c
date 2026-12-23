@@ -80,6 +80,7 @@ static void open_fixed(int id);
 #include "audio.h"
 #include "eventlog.h"
 #include "controlwin.h"
+#include "devmgr.h"
 #include "regedit.h"
 #include "state.h"
 #include "tmpfs.h"
@@ -175,7 +176,7 @@ static int taskbar_hidden = 0;
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
-       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_PROGRAM };
+       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -194,7 +195,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        18
+#define WIN_FIXED        20
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -219,6 +220,7 @@ struct window {
     int paint_slide;           /* last slide a motion frame painted (px down)  */
     uint64_t anim_min;         /* tick the minimise slide began, 0 = settled   */
     int paint_close;           /* last minimise offset a frame painted        */
+    int ex_inst;               /* explorer instance: 0 or 1                   */
 };
 
 static struct window wins[WIN_TOTAL];
@@ -278,11 +280,24 @@ static void tb_ctx_menu_rect(int W, int H, int *x, int *y)
 
 /* Taskbar tooltip on hover. */
 static int tb_thumb_id = -1;
+static int tb_thumb_win = -1;
 static int tb_thumb_open = 0;
 static uint64_t tb_thumb_tick = 0;
 static int tb_thumb_x = 0, tb_thumb_y = 0;
 static char tb_tip_title[64];
 static int tb_tip_count = 0;
+#define TB_CARD_W 260
+#define TB_CARD_H 210
+static void tb_card_rect(int W, int H, int *x, int *y)
+{
+    int cx = tb_thumb_x - TB_CARD_W / 2;
+    if (cx < 4) cx = 4;
+    if (cx + TB_CARD_W > W - 4) cx = W - 4 - TB_CARD_W;
+    if (cx < 0) cx = 0;
+    int cy = H - TASKBAR_H - 8 - TB_CARD_H;
+    if (cy < 4) cy = 4;
+    *x = cx; *y = cy;
+}
 static int tb_restore_id = -1;
 static int tb_pinned[WIN_TOTAL];
 #define TB_APP_MAX 12
@@ -313,12 +328,14 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
                                 WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA,
                                 WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, WIN_RECORDER,
-                                WIN_CONTROL, WIN_REGEDIT, 18, 19, 20, 21, 22, 23 };  /* back -> front */
+                                WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
+                                20, 21, 22, 23, 24, 25 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
 static int drag_was_max = 0;   /* press on a maximised title; restore on move */
 static char drag_file[128];
 static int drag_file_active = 0;
+static int dnd_src_inst = 0;
 static int drag_armed, drag_arm_x, drag_arm_y;
 static int resizing, resize_win, resize_mask, resize_changed;
 static int prev_left;
@@ -583,9 +600,15 @@ static int fullscreen_photo_active(void)
  * "on top" in any sense a user would accept, and the fixed windows (status,
  * trash, terminal) have no process to type to: every one of those answers 0,
  * which is the console, which is the prompt. */
+static int win_is_explorer(int id)
+{
+    return id >= 0 && id < WIN_TOTAL && wins[id].open && wins[id].kind == WIN_EXPLORER;
+}
+
+
 int desktop_explorer_focused(void)
 {
-    return focused() == WIN_EXPLORER;
+    return win_is_explorer(focused());
 }
 
 int desktop_ctrl_shortcut_owned(void)
@@ -1758,6 +1781,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
     if (kind == WIN_CONTROL) return WC_ICON_SETTINGS;
     if (kind == WIN_REGEDIT) return WC_ICON_FILE_GENERIC;
+    if (kind == WIN_DEVMGR) return WC_ICON_SETTINGS;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -2245,10 +2269,11 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
     if (top >= 0) {
         struct window *w = &wins[top];
         if (w->kind == WIN_EXPLORER) {
+            int tinst = w->ex_inst;
             int cx = w->x + 1, cy = w->y + TITLE_H;
             int cw = w->w - 2, ch = w->h - TITLE_H - 1;
             if (my < cy) {
-                dnd_copy(t->folder, (int)sizeof t->folder, explorer_current_path());
+                dnd_copy(t->folder, (int)sizeof t->folder, explorer_current_path_inst(tinst));
                 t->kind = DND_T_FOLDER;
                 t->hx = cx; t->hy = cy; t->hw = cw; t->hh = ch;
                 if (dnd_path_same(t->folder, "Corbeille")) {
@@ -2262,9 +2287,9 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
             }
             char folder[128];
             int hx = 0, hy = 0, hw = 0, hh = 0;
-            int status = explorer_drop_target(cx, cy, cw, ch, mx, my, src,
-                                              folder, (int)sizeof folder,
-                                              &hx, &hy, &hw, &hh);
+            int status = explorer_drop_target_inst(tinst, cx, cy, cw, ch, mx, my, src,
+                                                   folder, (int)sizeof folder,
+                                                   &hx, &hy, &hw, &hh);
             t->hx = hx; t->hy = hy; t->hw = hw; t->hh = hh;
             if (status == 2) {
                 dnd_copy(t->folder, (int)sizeof t->folder, folder);
@@ -2285,7 +2310,7 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
                 }
                 return;
             }
-            dnd_copy(t->folder, (int)sizeof t->folder, explorer_current_path());
+            dnd_copy(t->folder, (int)sizeof t->folder, explorer_current_path_inst(tinst));
             t->kind = DND_T_FOLDER;
             t->hx = cx; t->hy = cy; t->hw = cw; t->hh = ch;
             dnd_validate_folder(src, t, copy);
@@ -2392,19 +2417,19 @@ static void dnd_refuse(const char *src, struct dnd_hit *t)
 {
     if (t->reason == DND_R_FILE) {
         klog("wm: explorer drop refused onto file %s", src);
-        explorer_drop_message("Impossible : deposer sur un fichier");
+        explorer_drop_message_inst(dnd_src_inst, "Impossible : deposer sur un fichier");
     } else if (t->reason == DND_R_SELF) {
         klog("wm: explorer drop refused into itself");
-        explorer_drop_message("Impossible : dossier dans lui-meme ou sous-dossier");
+        explorer_drop_message_inst(dnd_src_inst, "Impossible : dossier dans lui-meme ou sous-dossier");
     } else if (t->reason == DND_R_SYSTEM) {
         klog("wm: explorer drop refused system file");
-        explorer_drop_message(tr("fichier_systeme__lecture_seule"));
+        explorer_drop_message_inst(dnd_src_inst, tr("fichier_systeme__lecture_seule"));
     } else if (t->reason == DND_R_WINDOW) {
         klog("wm: explorer drop refused onto window %s", src);
-        explorer_drop_message("Depot impossible sur cet element");
+        explorer_drop_message_inst(dnd_src_inst, "Depot impossible sur cet element");
     } else {
         klog("wm: explorer drop refused not folder %s", src);
-        explorer_drop_message("Depot impossible");
+        explorer_drop_message_inst(dnd_src_inst, "Depot impossible");
     }
 }
 
@@ -2518,10 +2543,11 @@ static void dnd_finish_file_drag(int idx, int mx, int my, int W, int H)
 
 static void dnd_finish_explorer_drag(int mx, int my)
 {
-    const char *src = explorer_dnd_source();
-    if (src[0] == '\0') return;
+    char src[128];
+    dnd_copy(src, (int)sizeof src, explorer_dnd_source_inst(dnd_src_inst));
+    if (src[0] == '\0') { explorer_dnd_cancel_inst(dnd_src_inst); return; }
     dnd_execute(src, 2, mx, my);
-    explorer_dnd_cancel();
+    explorer_dnd_cancel_inst(dnd_src_inst);
 }
 
 /* Returns 1 when a file/icon drag is live, fills source details for the ghost
@@ -2555,9 +2581,9 @@ static int dnd_active_info(int *src_kind, int *builtin_idx, char *src, int srcca
         *ic = desktop_file_icon(label, desktop_files[idx].is_dir);
         return 1;
     }
-    if (explorer_dnd_active()) {
+    if (explorer_dnd_active_inst(dnd_src_inst)) {
         *src_kind = 2;
-        dnd_copy(src, srccap, explorer_dnd_source());
+        dnd_copy(src, srccap, explorer_dnd_source_inst(dnd_src_inst));
         const char *b = src;
         for (const char *p = src; *p; p++) if (*p == '/') b = p + 1;
         dnd_copy(label, labcap, b[0] ? b : src);
@@ -3045,7 +3071,9 @@ static void draw_window(const struct window *w, int front)
     else if (w->kind == WIN_TRASH)
         draw_trash_content(w);
     else if (w->kind == WIN_EXPLORER)
-        explorer_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+        explorer_draw_inst(w->ex_inst, w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_DEVMGR)
+        devmgr_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_SETTINGS)
         settings_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CONTROL)
@@ -3228,6 +3256,15 @@ struct tb_item {
     int ids[WIN_TOTAL];
     int n;
 };
+static int tb_same_group(const struct window *a, const struct window *b)
+{
+    if (a->kind != b->kind) return 0;
+    if (a->kind == WIN_PROGRAM)
+        return strcmp(a->title, b->title) == 0;
+    const char *ta = a->task ? a->task : a->title;
+    const char *tb = b->task ? b->task : b->title;
+    return strcmp(ta, tb) == 0;
+}
 /* Build the fixed taskbar buttons, in drawing order: pinned (closed) first,
  * then open windows grouped by program. Program windows with the same title
  * share one button; its menu lists every member. */
@@ -3245,7 +3282,7 @@ static int tb_collect_groups(struct tb_item *out, int max)
         int found = -1;
         for (int g = 0; g < ng; g++) {
             struct window *pw = &wins[out[g].id];
-            if (pw->open && pw->kind == w->kind && strcmp(pw->title, w->title) == 0) {
+            if (pw->open && tb_same_group(pw, w)) {
                 found = g; break;
             }
         }
@@ -3776,8 +3813,7 @@ static void draw_taskbar(int W, int H)
         if (!wins[a].open) continue;
         int cnt = 0;
         for (int b = 0; b < WIN_TOTAL; b++)
-            if (wins[b].open && wins[b].kind == wins[a].kind &&
-                strcmp(wins[b].title, wins[a].title) == 0) cnt++;
+            if (wins[b].open && tb_same_group(&wins[b], &wins[a])) cnt++;
         if (cnt > 1) { if (!group_logged) { group_logged = 1; klog("wm: window group"); } break; }
     }
     {
@@ -3919,25 +3955,8 @@ static void draw_taskbar(int W, int H)
     int hh, mm, ss0;
     rtc_now(&hh, &mm, &ss0);
     draw_analog_clock(W - 86, y + 24, 12, hh, mm, ss0);
-    char clk[12];
-    int cn = 0;
-    if (hh >= 0 && mm >= 0) {
-        int dh = hh, pm = 0;
-        if (!settings_time_24()) {
-            pm = hh >= 12;
-            dh = hh % 12;
-            if (dh == 0) dh = 12;
-        }
-        clk[cn++] = (char)('0' + dh / 10); clk[cn++] = (char)('0' + dh % 10);
-        clk[cn++] = ':';
-        clk[cn++] = (char)('0' + mm / 10); clk[cn++] = (char)('0' + mm % 10);
-        if (!settings_time_24()) {
-            clk[cn++] = ' '; clk[cn++] = pm ? 'P' : 'A'; clk[cn++] = 'M';
-        }
-    } else {
-        clk[cn++] = '-'; clk[cn++] = '-'; clk[cn++] = ':'; clk[cn++] = '-'; clk[cn++] = '-';
-    }
-    clk[cn] = '\0';
+    char clk[16];
+    settings_format_time(hh, mm, settings_time_24(), clk, (int)sizeof clk);
     int clock_x = W - 12 - gfx_text_ui_width(clk);
     gfx_text_ui(clock_x, y + 4, clk, C_INK);
 
@@ -3946,16 +3965,18 @@ static void draw_taskbar(int W, int H)
      * the calendar and %DATE%, not 0026 for 2026. */
     if (!rtc_today(&dd, &mo, &yy))
         dd = 0;
+    static int logged_lang = -1, logged_fd = -1;
+    if (logged_lang != settings_lang()) {
+        logged_lang = settings_lang();
+        klog("wm: taskbar date lang=%s", logged_lang ? "en" : "fr");
+    }
+    if (logged_fd != settings_first_day()) {
+        logged_fd = settings_first_day();
+        klog("wm: calendar firstday=%s", logged_fd ? "sun" : "mon");
+    }
     if (dd > 0 && mo > 0) {
-        char date[12];
-        int n = 0;
-        date[n++] = (char)('0' + dd / 10); date[n++] = (char)('0' + dd % 10);
-        date[n++] = '/';
-        date[n++] = (char)('0' + mo / 10); date[n++] = (char)('0' + mo % 10);
-        date[n++] = '/';
-        date[n++] = (char)('0' + yy / 1000); date[n++] = (char)('0' + (yy / 100) % 10);
-        date[n++] = (char)('0' + (yy / 10) % 10); date[n++] = (char)('0' + yy % 10);
-        date[n] = '\0';
+        char date[16];
+        settings_format_date(yy, mo, dd, date, (int)sizeof date);
         int date_x = W - 12 - gfx_text_ui_width(date);
         if (date_x < 0) date_x = 0;
         gfx_text_ui(date_x, y + 20, date, C_MUTED);
@@ -3999,9 +4020,6 @@ static int cal_minute = -1;  /* the minute the panel last painted, -1 = none   *
 /* Two letters each, Monday first: L(undi) M(ardi) M(ercredi) J(eudi) V(endredi)
  * S(amedi) D(imanche). The repeated M is the French calendar's own ambiguity,
  * not a mistake, and a full word would not fit a 26 px cell. */
-static const char *const cal_days[7] = {
-    "LU", "MA", "ME", "JE", "VE", "SA", "DI"
-};
 
 /* Drawing and hit-testing both use the settled rectangle, so a panel cannot be
  * clickable somewhere other than where it is painted. It hangs from the right
@@ -4033,7 +4051,10 @@ static int cal_clock_at(int mx, int my, int W, int H)
 static int cal_col(int year, int month, int day)
 {
     int wd = rtc_weekday(year, month, day);
-    return wd < 0 ? -1 : (wd + 6) % 7;
+    if (wd < 0) return -1;
+    int c = (wd + 6) % 7;
+    if (settings_first_day()) c = (c + 1) % 7;
+    return c;
 }
 
 static void cal_open_panel(void)
@@ -4065,6 +4086,10 @@ static void cal_open_panel(void)
     serial_write_dec((uint64_t)cal_col(year, mo, 1));
     serial_write(", today ");
     serial_write_dec((uint64_t)d);
+    serial_write(" firstday=");
+    serial_write(settings_first_day() ? "sun" : "mon");
+    serial_write(" lang=");
+    serial_write(settings_lang() ? "en" : "fr");
     serial_write("\n");
     int hh, mm, ss;
     rtc_now(&hh, &mm, &ss);
@@ -4709,13 +4734,9 @@ static void draw_calendar(int W, int H)
     int vm = mo + cal_month_off, vy = year;
     while (vm < 1) { vm += 12; vy--; }
     while (vm > 12) { vm -= 12; vy++; }
-    static const char *const month_names[12] = {
-        "janvier", "février", "mars", "avril", "mai", "juin",
-        "juillet", "août", "septembre", "octobre", "novembre", "décembre"
-    };
     char mtitle[40];
     int p = 0;
-    for (const char *q = month_names[vm - 1]; *q && p < 30; q++) mtitle[p++] = *q;
+    for (const char *q = settings_month_name(vm); *q && p < 30; q++) mtitle[p++] = *q;
     mtitle[p++] = ' ';
     p = append_num(mtitle, p, (int)sizeof mtitle, vy);
     mtitle[p] = '\0';
@@ -4724,10 +4745,21 @@ static void draw_calendar(int W, int H)
     gfx_text_ui_bold(x + (CAL_W - gfx_text_ui_width(mtitle)) / 2,
                      y + (AL_SHIFT + 292), mtitle, C_INK);
 
-    for (int c = 0; c < 7; c++)
+    for (int c = 0; c < 7; c++) {
+        int wd = settings_first_day() ? c : (c + 1) % 7; /* rtc: 0=dimanche */
+        char lab[3];
+        lab[0] = settings_day_name(wd)[0];
+        if (lab[0] >= 'a' && lab[0] <= 'z') lab[0] = (char)(lab[0] - 32);
+        int li = 1;
+        if (!settings_lang()) {
+            const char *src = settings_day_name(wd);
+            if (src[1]) { char c2 = src[1]; if (c2 >= 'a' && c2 <= 'z') c2 = (char)(c2 - 32); lab[li++] = c2; }
+        }
+        lab[li] = '\0';
         gfx_text_ui(gx + c * CAL_CELL +
-                     (CAL_CELL - gfx_text_ui_width(cal_days[c])) / 2,
-                 y + (AL_SHIFT + 306), cal_days[c], C_MUTED);
+                     (CAL_CELL - gfx_text_ui_width(lab)) / 2,
+                 y + (AL_SHIFT + 306), lab, C_MUTED);
+    }
 
     int days = rtc_month_days(vy, vm);
     int col = cal_col(vy, vm, 1);
@@ -6019,8 +6051,9 @@ static void handle_right_press(int mx, int my, int W, int H)
             return;
         }
         if (w->kind == WIN_EXPLORER) {
-            explorer_right_click(w->x + 1, w->y + TITLE_H, w->w - 2,
-                                 w->h - TITLE_H - 1, mx, my);
+            explorer_right_click_inst(w->ex_inst, w->x + 1, w->y + TITLE_H, w->w - 2,
+                                      w->h - TITLE_H - 1, mx, my);
+            if (explorer_take_close(w->ex_inst)) close_window(id);
             return;
         }
         if (w->kind == WIN_PROGRAM) {
@@ -6496,6 +6529,7 @@ int desktop_program_winid(const char *prog)
     if (strcmp(prog, "tasklist") == 0) return WIN_TASKMGR;
     if (strcmp(prog, "control") == 0 || strcmp(prog, "panneau") == 0) return WIN_CONTROL;
     if (strcmp(prog, "regedit") == 0 || strcmp(prog, "reg") == 0) return WIN_REGEDIT;
+    if (strcmp(prog, "devmgr") == 0 || strcmp(prog, "gestionnaire") == 0) return WIN_DEVMGR;
     return -1;
 }
 
@@ -6759,7 +6793,8 @@ int desktop_typing(void)
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT);
-    return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
+    return gfx_ready() && (oobe_active || login_active || run_open || search_open ||
+                           (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
                            fileclip_modal() || uac_open || app);
@@ -6928,8 +6963,22 @@ int desktop_key_char(int ch)
     /* A name dialog and the start menu's search field are line editors too,
      * and they are checked before the Run box because at most one of them is
      * ever open. */
-    if (explorer_typing())
-        return explorer_key(ch);
+    {
+        int df = focused();
+        if (df >= 0 && wins[df].open && wins[df].kind == WIN_DEVMGR) {
+            devmgr_key(ch);
+            if (!devmgr_active()) close_window(df); else painted_once = 0;
+            return 1;
+        }
+    }
+    {
+        int ef = focused();
+        if (win_is_explorer(ef) && explorer_typing_inst(wins[ef].ex_inst)) {
+            int r = explorer_key_inst(wins[ef].ex_inst, ch);
+            if (explorer_take_close(wins[ef].ex_inst)) close_window(ef);
+            return r;
+        }
+    }
 
     if (settings_typing())
         return settings_key(ch);
@@ -6979,6 +7028,8 @@ int desktop_key_char(int ch)
             strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
             strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
             strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
+            strcmp(line, "devmgr") != 0 && strcmp(line, "gestionnaire") != 0 &&
+            strcmp(line, "explorer2") != 0 &&
             strcmp(line, "mspaint") != 0 && strcmp(line, "paint") != 0 &&
             strcmp(line, "weather") != 0 && strcmp(line, "meteo") != 0 &&
             strcmp(line, "sticky") != 0 &&
@@ -7047,6 +7098,9 @@ int desktop_key_char(int ch)
                 serial_write("shell: running 'control' from the prompt\n");
                 open_fixed(WIN_CONTROL);
                 controlwin_open();
+            } else if (strcmp(line, "devmgr") == 0 || strcmp(line, "gestionnaire") == 0) {
+                serial_write("shell: running 'devmgr' from the prompt\n");
+                desktop_open_devmgr();
             } else if (strcmp(line, "regedit") == 0 || strcmp(line, "reg") == 0) {
                 serial_write("shell: running 'regedit' from the prompt\n");
                 uac_request("regedit", 1);
@@ -7068,6 +7122,13 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "cmd") == 0 || strcmp(line, "command") == 0) {
                 serial_write("shell: running 'cmd' from the prompt\n");
                 open_fixed(WIN_TERM);
+            } else if (strcmp(line, "explorer2") == 0) {
+                serial_write("shell: running 'explorer2' from the prompt\n");
+                if (!wins[WIN_EXPLORER2].open) explorer_reset_instance(1);
+                open_fixed(WIN_EXPLORER2);
+                explorer_open_at_inst(1, "docs");
+                serial_write("wm: explorer window new 2\n");
+                klog("wm: explorer window new 2");
             } else if (strcmp(line, "explorer") == 0) {
                 serial_write("shell: running 'explorer' from the prompt\n");
                 explorer_open_at("");
@@ -7267,14 +7328,25 @@ int desktop_key_char(int ch)
             return 1;
         }
         if (fk == WIN_EXPLORER) {
-            if (ch == 'r' || ch == 'R') { explorer_restore_selected(); painted_once = 0; return 1; }
-            if (ch == 'a' || ch == 'A') { explorer_restore_all(); painted_once = 0; return 1; }
-            if (ch == 'e' || ch == 'E') { explorer_empty_prompt(); painted_once = 0; return 1; }
-            if (ch == 1) { explorer_select_all(); painted_once = 0; return 1; } /* Ctrl+A */
-            if (ch == 12) { explorer_key(ch); painted_once = 0; return 1; } /* Ctrl+L address bar */
-            if (ch == 20 || ch == 23) { explorer_key(ch); painted_once = 0; return 1; } /* Ctrl+T / Ctrl+W tabs */
-            if (ch == 14) { explorer_new_folder(); painted_once = 0; return 1; } /* Ctrl+N (Ctrl+Shift+N) */
-            if (ch == 8 || ch == 127) { explorer_go_parent(); painted_once = 0; return 1; } /* Backspace */
+            int ei = wins[fid].ex_inst;
+            int r = 1;
+            if (ch == 'r' || ch == 'R') explorer_restore_selected_inst(ei);
+            else if (ch == 'a' || ch == 'A') explorer_restore_all_inst(ei);
+            else if (ch == 'e' || ch == 'E') explorer_empty_prompt_inst(ei);
+            else if (ch == 1) explorer_select_all_inst(ei); /* Ctrl+A */
+            else if (ch == 12 || ch == 20 || ch == 23) explorer_key_inst(ei, ch); /* Ctrl+L/T/W */
+            else if (ch == 14) explorer_new_folder_inst(ei); /* Ctrl+Shift+N */
+            else if (ch == 8 || ch == 127) explorer_go_parent_inst(ei); /* Backspace */
+            else r = 0;
+            if (r) {
+                if (explorer_take_close(ei)) close_window(fid);
+                painted_once = 0; return 1;
+            }
+        }
+        if (fk == WIN_DEVMGR) {
+            devmgr_key(ch);
+            if (!devmgr_active()) close_window(fid); else painted_once = 0;
+            return 1;
         }
     }
 
@@ -7479,6 +7551,12 @@ static void close_window(int id)
     }
     if (w->kind == WIN_REGEDIT) {
         regedit_close();
+    }
+    if (w->kind == WIN_DEVMGR) {
+        devmgr_close();
+    }
+    if (w->kind == WIN_EXPLORER) {
+        explorer_reset_instance(w->ex_inst);
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -8070,8 +8148,8 @@ void desktop_key(int ev)
     case WC_SYS_PROPERTIES: {
         serial_write("wm: shortcut Alt+Entree\n");
         int fid = focused();
-        if (fid == WIN_EXPLORER) {
-            explorer_show_properties_selected();
+        if (win_is_explorer(fid)) {
+            explorer_show_properties_selected_inst(wins[fid].ex_inst);
             painted_once = 0;
         } else {
             int idx = sel_desktop_file;
@@ -8100,7 +8178,7 @@ void desktop_key(int ev)
 
     case WC_SYS_COPY:
         serial_write("wm: shortcut Ctrl+C\n");
-        if (focused() == WIN_EXPLORER) explorer_copy();
+        if (win_is_explorer(focused())) explorer_copy_inst(wins[focused()].ex_inst);
         else if (focused() < 0 && (sel_desktop_file >= 0 || desktop_file_count > 0))
             desk_fileclip_copy(0, sel_desktop_file);
         else {
@@ -8116,7 +8194,7 @@ void desktop_key(int ev)
 
     case WC_SYS_PASTE:
         serial_write("wm: shortcut Ctrl+V\n");
-        if (focused() == WIN_EXPLORER) explorer_paste();
+        if (win_is_explorer(focused())) explorer_paste_inst(wins[focused()].ex_inst);
         else if (fileclip_count() > 0 && focused() < 0) {
             if (fileclip_paste("/Bureau", 0) == 0) {
                 serial_write("desk: paste\n");
@@ -8138,7 +8216,7 @@ void desktop_key(int ev)
 
     case WC_SYS_CUT:
         serial_write("wm: shortcut Ctrl+X\n");
-        if (focused() == WIN_EXPLORER) explorer_cut();
+        if (win_is_explorer(focused())) explorer_cut_inst(wins[focused()].ex_inst);
         else if (focused() < 0 && (sel_desktop_file >= 0 || desktop_file_count > 0))
             desk_fileclip_copy(1, sel_desktop_file);
         else {
@@ -8154,7 +8232,7 @@ void desktop_key(int ev)
 
     case WC_SYS_RENAME:
         serial_write("wm: shortcut F2\n");
-        if (focused() == WIN_EXPLORER) explorer_rename_selected();
+        if (win_is_explorer(focused())) explorer_rename_selected_inst(wins[focused()].ex_inst);
         else if (sel_icon >= 0 && !icon_renaming) {
             icon_renaming = 1;
             icon_rename_idx = sel_icon;
@@ -8176,7 +8254,7 @@ void desktop_key(int ev)
 
     case WC_SYS_DELETE:
         serial_write("wm: shortcut Delete\n");
-        if (focused() == WIN_EXPLORER) explorer_delete_selected();
+        if (win_is_explorer(focused())) explorer_delete_selected_inst(wins[focused()].ex_inst);
         else if (sel_desktop_file >= 0 || 1) {
             int anysel = 0;
             for (int i = 0; i < desktop_file_count; i++) if (desktop_file_sel[i]) anysel = 1;
@@ -8244,7 +8322,7 @@ void desktop_key(int ev)
 
     case WC_SYS_NEWFOLDER:
         serial_write("wm: shortcut Ctrl+Shift+N new folder\n");
-        if (focused() == WIN_EXPLORER) explorer_new_folder();
+        if (win_is_explorer(focused())) explorer_new_folder_inst(wins[focused()].ex_inst);
         break;
 
     case WC_SYS_SAVE_DIRECT:
@@ -8311,7 +8389,11 @@ void desktop_key(int ev)
                 if (!mediawin_active()) close_window(fid); else painted_once = 0;
                 break;
             }
-            if (fk == WIN_EXPLORER) { explorer_key(27); painted_once = 0; break; }
+            if (fk == WIN_EXPLORER) {
+                explorer_key_inst(wins[fid].ex_inst, 27);
+                if (explorer_take_close(wins[fid].ex_inst)) close_window(fid);
+                painted_once = 0; break;
+            }
             if (toast_open) { toast_open = 0; painted_once = 0; break; }
             /* A console program that owns the keyboard receives Escape as
              * byte 27 so it can cancel its own operation (the browser stops
@@ -8401,6 +8483,7 @@ static void open_fixed(int id)
     raise_window(id);
     klog("wm: window opened from a panel");
     if (id == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
+    if (id == WIN_DEVMGR) desktop_notify("Gestionnaire de peripheriques", "Fenetre ouverte", WIN_DEVMGR);
     if (id == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
     if (id == WIN_CALC) desktop_notify("Calculatrice", "Fenetre ouverte", WIN_CALC);
 }
@@ -8429,6 +8512,10 @@ static void launch_program(const char *p)
     if (strcmp(p, "recorder") == 0) { desktop_open_recorder(); return; }
     if (strcmp(p, "tasklist") == 0 || strcmp(p, "taskmgr") == 0) { desktop_open_taskmgr(); return; }
     if (strcmp(p, "eventvwr") == 0 || strcmp(p, "eventlog") == 0) { desktop_open_eventlog(); return; }
+    if (strcmp(p, "devmgr") == 0 || strcmp(p, "gestionnaire") == 0) {
+        desktop_open_devmgr();
+        return;
+    }
     if (strcmp(p, "control") == 0 || strcmp(p, "panneau") == 0) {
         open_fixed(WIN_CONTROL); controlwin_open(); return;
     }
@@ -8518,6 +8605,10 @@ static void perform_menu_action(int action)
         if (strcmp(p, "eventvwr") == 0 || strcmp(p, "eventlog") == 0) {
             serial_write("shell: launched 'eventlog' from the start menu\n");
             desktop_open_eventlog();
+            break;
+        }
+        if (strcmp(p, "devmgr") == 0 || strcmp(p, "gestionnaire") == 0) {
+            desktop_open_devmgr();
             break;
         }
         if (strcmp(p, "control") == 0 || strcmp(p, "panneau") == 0) {
@@ -9125,6 +9216,28 @@ static void handle_press(int mx, int my, int W, int H)
         snap_layout_win = -1;
         painted_once = 0;
         return;
+    }
+    if (tb_thumb_open && tb_thumb_win >= 0) {
+        int cx, cy;
+        tb_card_rect(W, H, &cx, &cy);
+        if (mx >= cx && mx < cx + TB_CARD_W && my >= cy && my < cy + TB_CARD_H) {
+            int id = tb_thumb_win;
+            if (wins[id].open) {
+                wins[id].min = 0;
+                wins[id].anim_min = 0;
+                raise_window(id);
+                serial_write("wm: thumbnail activate ");
+                serial_write(wins[id].title ? wins[id].title : "");
+                serial_write("\n");
+                klog("wm: thumbnail activate %s", wins[id].title ? wins[id].title : "");
+            }
+            tb_thumb_open = 0;
+            tb_thumb_id = -1;
+            painted_once = 0;
+            serial_write("wm: thumbnail hide\n");
+            serial_write("wm: tasktip hide\n");
+            return;
+        }
     }
     if (clip_hist_open) {
         int x = W - 320, y = 60;
@@ -10123,9 +10236,14 @@ static void handle_press(int mx, int my, int W, int H)
         /* A click inside the body belongs to the app before it belongs to the
          * window manager: a tab, a row, a wallpaper tile. Only when the app
          * says it did not want the press does the plain raise above stand. */
-        if (w->kind == WIN_EXPLORER)
-            explorer_click(w->x + 1, w->y + TITLE_H, w->w - 2,
-                           w->h - TITLE_H - 1, mx, my);
+        if (w->kind == WIN_EXPLORER) {
+            explorer_click_inst(w->ex_inst, w->x + 1, w->y + TITLE_H, w->w - 2,
+                                w->h - TITLE_H - 1, mx, my);
+            if (explorer_take_close(w->ex_inst)) close_window(id);
+        }
+        else if (w->kind == WIN_DEVMGR)
+            devmgr_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                         w->h - TITLE_H - 1);
         else if (w->kind == WIN_SETTINGS)
             settings_click(w->x + 1, w->y + TITLE_H, w->w - 2,
                            w->h - TITLE_H - 1, mx, my);
@@ -10456,6 +10574,21 @@ static void layout(void)
     wins[WIN_REGEDIT].task  = "Editeur de registre";
     wins[WIN_REGEDIT].kind  = WIN_REGEDIT;
     wins[WIN_REGEDIT].open  = 0;
+
+    wins[WIN_DEVMGR].w = 780;  wins[WIN_DEVMGR].h = 520;
+    wins[WIN_DEVMGR].x = 120;  wins[WIN_DEVMGR].y = 75;
+    wins[WIN_DEVMGR].title = "Gestionnaire de peripheriques";
+    wins[WIN_DEVMGR].task  = "Gestionnaire de peripheriques";
+    wins[WIN_DEVMGR].kind  = WIN_DEVMGR;
+    wins[WIN_DEVMGR].open  = 0;
+
+    wins[WIN_EXPLORER2].w = 760;  wins[WIN_EXPLORER2].h = 480;
+    wins[WIN_EXPLORER2].x = 220;  wins[WIN_EXPLORER2].y = 120;
+    wins[WIN_EXPLORER2].title = "Explorateur de fichiers (2)";
+    wins[WIN_EXPLORER2].task  = "Explorateur de fichiers";
+    wins[WIN_EXPLORER2].kind  = WIN_EXPLORER;
+    wins[WIN_EXPLORER2].open  = 0;
+    wins[WIN_EXPLORER2].ex_inst = 1;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -11159,6 +11292,14 @@ void desktop_open_weather(void)
     weatherwin_open();
     painted_once = 0;
     serial_write("wm: weather opened via shell\n");
+}
+
+void desktop_open_devmgr(void)
+{
+    open_fixed(WIN_DEVMGR);
+    devmgr_open();
+    painted_once = 0;
+    serial_write("wm: devmgr opened via shell\n");
 }
 
 void desktop_open_taskmgr(void)
@@ -12031,6 +12172,43 @@ void desktop_tick(void)
     alarm_check();
 }
 
+static uint32_t tb_preview_buf[1024 * 768];
+static uint32_t tb_thumb_px[244 * 150];
+static int tb_thumb_ready = 0;
+
+static void tb_render_preview(int id)
+{
+    tb_thumb_ready = 0;
+    if (id < 0 || id >= WIN_TOTAL || !wins[id].open) return;
+    struct window pv = wins[id];
+    if (pv.w < 80) pv.w = 80;
+    if (pv.h < 60) pv.h = 60;
+    int sw = pv.w, sh = pv.h;
+    if (sw > 1024) { pv.w = 1024; }
+    if (sh > 768) { pv.h = 768; }
+    pv.x = 0; pv.y = 0; pv.min = 0; pv.max = 0; pv.fullscreen = 0;
+    pv.anim_open = 0; pv.anim_min = 0; pv.paint_slide = 0; pv.paint_close = 0;
+    gfx_set_target(tb_preview_buf, pv.w, pv.h);
+    gfx_fill(0, 0, pv.w, pv.h, C_WHITE);
+    draw_window(&pv, 1);
+    gfx_set_target(NULL, 0, 0);
+    for (int y = 0; y < 150; y++) {
+        int sy = y * pv.h / 150;
+        for (int x = 0; x < 244; x++) {
+            int sx = x * pv.w / 244;
+            tb_thumb_px[y * 244 + x] = tb_preview_buf[sy * pv.w + sx];
+        }
+    }
+    tb_thumb_ready = 1;
+    serial_write("wm: thumbnail preview win=");
+    serial_write_dec((uint64_t)id);
+    serial_write(" w=");
+    serial_write_dec((uint64_t)sw);
+    serial_write(" h=");
+    serial_write_dec((uint64_t)sh);
+    serial_write("\n");
+}
+
 void desktop_frame(void)
 {
     static int scanned = 0;
@@ -12138,7 +12316,26 @@ void desktop_frame(void)
      * raw edge stays as a fallback for the first packet after boot. */
     int press = mouse_take_press() || (left && !prev_left);
     int right_press = mouse_take_right_press();
+    int mid_press = mouse_take_middle_press();
     int wheel = mouse_take_wheel();
+    if (mid_press && tb_thumb_open) {
+        int cx, cy;
+        tb_card_rect(W, H, &cx, &cy);
+        if (mx >= cx && mx < cx + TB_CARD_W && my >= cy && my < cy + TB_CARD_H && tb_thumb_win >= 0) {
+            int cid = tb_thumb_win;
+            const char *ct = wins[cid].title ? wins[cid].title : "";
+            serial_write("wm: thumbnail close ");
+            serial_write_dec((uint64_t)cid);
+            serial_write(" ");
+            serial_write(ct);
+            serial_write("\n");
+            klog("wm: thumbnail close %d %s", cid, ct);
+            tb_thumb_open = 0;
+            tb_thumb_id = -1;
+            close_window(cid);
+            painted_once = 0;
+        }
+    }
     prev_left = left;
     if (screensaver_active && (press || right_press)) {
         screensaver_active = 0;
@@ -12169,13 +12366,16 @@ void desktop_frame(void)
             painted_once = 0;
             consumed = 1;
         }
-        struct window *we = &wins[WIN_EXPLORER];
-        if (!consumed && we->open && !we->min && mx >= we->x && mx < we->x + we->w &&
-            my >= we->y && my < we->y + we->h) {
-            explorer_wheel(we->x + 1, we->y + TITLE_H, we->w - 2,
-                           we->h - TITLE_H - 1, mx, my, wheel);
-            painted_once = 0;
-            consumed = 1;
+        for (int wi = 0; wi < 2 && !consumed; wi++) {
+            int wid = wi ? WIN_EXPLORER2 : WIN_EXPLORER;
+            struct window *we = &wins[wid];
+            if (!consumed && we->open && !we->min && mx >= we->x && mx < we->x + we->w &&
+                my >= we->y && my < we->y + we->h) {
+                explorer_wheel_inst(we->ex_inst, we->x + 1, we->y + TITLE_H, we->w - 2,
+                                    we->h - TITLE_H - 1, mx, my, wheel);
+                painted_once = 0;
+                consumed = 1;
+            }
         }
         if (!consumed) {
             for (int i = WIN_TOTAL - 1; i >= 0; i--) {
@@ -12385,19 +12585,32 @@ void desktop_frame(void)
     /* Explorer file drag promotion and release. */
     {
         int edx = 0, edy = 0;
-        if (explorer_dnd_armed(&edx, &edy)) {
+        int armed_any = 0;
+        int cur_inst = 0;
+        for (int wi = 0; wi < 2; wi++) {
+            if (explorer_dnd_active_inst(wi)) { cur_inst = wi; break; }
+        }
+        for (int wi = 0; wi < 2 && !armed_any; wi++) {
+            int wid = wi ? WIN_EXPLORER2 : WIN_EXPLORER;
+            if (!wins[wid].open || wins[wid].min) continue;
+            if (explorer_dnd_armed_inst(wi, &edx, &edy)) {
+                armed_any = 1; cur_inst = wi;
+            }
+        }
+        dnd_src_inst = cur_inst;
+        if (armed_any) {
             if (!left) {
-                explorer_dnd_cancel();
+                explorer_dnd_cancel_inst(dnd_src_inst);
             } else {
                 int adx = mx - edx; if (adx < 0) adx = -adx;
                 int ady = my - edy; if (ady < 0) ady = -ady;
                 if (adx > 6 || ady > 6) {
-                    explorer_dnd_start();
+                    explorer_dnd_start_inst(dnd_src_inst);
                     painted_once = 0;
                 }
             }
         }
-        if (explorer_dnd_active() && !left) {
+        if (explorer_dnd_active_inst(dnd_src_inst) && !left) {
             dnd_finish_explorer_drag(mx, my);
             painted_once = 0;
         }
@@ -12521,6 +12734,17 @@ void desktop_frame(void)
                 int gids[WIN_TOTAL];
                 hcount = task_group_of(t, gids, WIN_TOTAL);
                 if (hcount <= 0) hcount = 1;
+                if (hcount > 1 && win_is_explorer(focused())) {
+                    for (int gi = 0; gi < hcount; gi++)
+                        if (gids[gi] == focused()) { hid = gids[gi]; break; }
+                }
+            }
+        } else if (!tb_ctx_open && tb_thumb_open) {
+            int cx, cy;
+            tb_card_rect(W, H, &cx, &cy);
+            if (mx >= cx && mx < cx + TB_CARD_W && my >= cy && my < cy + TB_CARD_H) {
+                hid = tb_thumb_id;
+                hcount = tb_tip_count;
             }
         }
         if (hid != tb_thumb_id) {
@@ -12535,9 +12759,11 @@ void desktop_frame(void)
         } else if (hid >= 0 && !tb_thumb_open && (timer_ticks() - tb_thumb_tick) > 15) {
             tb_thumb_open = 1;
             tb_thumb_x = mx;
-            tb_thumb_y = H - TASKBAR_H - 38;
+            tb_thumb_y = H - TASKBAR_H - 8 - TB_CARD_H;
             if (tb_thumb_y < 4) tb_thumb_y = 4;
             tb_tip_count = hcount;
+            tb_thumb_win = hid;
+            tb_render_preview(tb_thumb_win);
             int ti = 0;
             const char *src = wins[hid].title;
             while (src[ti] && ti < 62) { tb_tip_title[ti] = src[ti]; ti++; }
@@ -12637,7 +12863,7 @@ void desktop_frame(void)
         icon_dragging = 0;
         icon_drag_idx = -1;
         icon_drag_init = 0;
-    } else if (explorer_dnd_active() && left) {
+    } else if (explorer_dnd_active_inst(dnd_src_inst) && left) {
         painted_once = 0;
     }
 
@@ -13026,20 +13252,26 @@ void desktop_frame(void)
         draw_taskbar(W, H);
     }
     if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
-        int tw = gfx_text_ui_width(tb_tip_title) + 24;
-        if (tb_tip_count > 1) tw += 28;
-        if (tw < 80) tw = 80;
-        if (tw > 320) tw = 320;
-        int tx = tb_thumb_x - tw / 2;
-        if (tx < 4) tx = 4;
-        if (tx + tw > W - 4) tx = W - 4 - tw;
-        int ty = tb_thumb_y;
-        gfx_round_rect(tx, ty, tw, 30, 6, C_WHITE);
-        gfx_frame(tx, ty, tw, 30, C_CHROME_EDGE);
-        gfx_text_ui_ellipsis(tx + 10, ty + 8, tb_tip_title, tw - 20 - (tb_tip_count > 1 ? 26 : 0), C_INK);
+        int cx, cy;
+        tb_card_rect(W, H, &cx, &cy);
+        gfx_round_rect(cx, cy, TB_CARD_W, TB_CARD_H, 8, C_WHITE);
+        gfx_frame(cx, cy, TB_CARD_W, TB_CARD_H, C_CHROME_EDGE);
+        if (tb_thumb_ready) {
+            gfx_blit_surface(tb_thumb_px, cx + 8, cy + 8, 244, 150, 244);
+        } else {
+            gfx_fill(cx + 8, cy + 8, 244, 150, C_TASKBAR);
+        }
+        gfx_frame(cx + 8, cy + 8, 244, 150, C_CHROME_EDGE);
+        gfx_text_ui_ellipsis(cx + 10, cy + 166, tb_tip_title,
+                             TB_CARD_W - 20 - (tb_tip_count > 1 ? 28 : 0), C_INK);
         if (tb_tip_count > 1) {
             char nb[8]; nb[0] = '('; nb[1] = (char)('0' + (tb_tip_count > 9 ? 9 : tb_tip_count)); nb[2] = ')'; nb[3] = '\0';
-            gfx_text_ui(tx + tw - 28, ty + 8, nb, C_MUTED);
+            gfx_text_ui(cx + TB_CARD_W - 30, cy + 166, nb, C_MUTED);
+            gfx_text_ui_ellipsis(cx + 10, cy + 186, "Clic: ouvrir  Milieu: fermer",
+                                 TB_CARD_W - 20, C_MUTED);
+        } else {
+            gfx_text_ui_ellipsis(cx + 10, cy + 186, "Clic: ouvrir  Milieu: fermer",
+                                 TB_CARD_W - 20, C_MUTED);
         }
     }
     if (snap_layout_open && snap_layout_win >= 0 && snap_layout_win < WIN_TOTAL) {

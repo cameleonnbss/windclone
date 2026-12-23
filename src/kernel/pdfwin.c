@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "pdfwin.h"
+#include "printpreview.h"
 #include "gfx.h"
 #include "i18n.h"
 #include "serial.h"
@@ -24,6 +25,7 @@
 #define PDF_PAGES    32
 #define PDF_PW       440
 #define PDF_PH       250
+#define PDF_PREV_LINES 24
 
 static int active;
 static char path_buf[128];
@@ -35,6 +37,9 @@ static int page;
 static char status[128];
 static int parse_ok;
 static int zoom_idx;
+static int preview_mode;
+static int preview_page;
+static int preview_pages = 1;
 static const int pdf_zooms[] = { 75, 100, 125, 150, 200 };
 static int rot;
 static int match_line = -1;
@@ -259,6 +264,98 @@ static void log_page(void)
     serial_write("\n");
 }
 
+static int pdf_p_app(char *o, int cap, int n, const char *t)
+{
+    while (t && *t && n < cap - 1) o[n++] = *t++;
+    o[n] = '\0';
+    return n;
+}
+
+static int pdf_p_num(char *o, int cap, int n, int v)
+{
+    char tmp[16]; int t = 0;
+    if (v == 0) tmp[t++] = '0';
+    while (v > 0 && t < 14) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+    while (t > 0 && n < cap - 1) o[n++] = tmp[--t];
+    o[n] = '\0';
+    return n;
+}
+
+static void pdf_log_prev_page(void)
+{
+    serial_write("pdf: preview page ");
+    serial_write_dec((uint64_t)(preview_page + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)preview_pages);
+    serial_write("\n");
+}
+
+static void pdf_prev_open(void)
+{
+    preview_pages = (line_count + PDF_PREV_LINES - 1) / PDF_PREV_LINES;
+    if (preview_pages < 1) preview_pages = 1;
+    preview_page = 0;
+    preview_mode = 1;
+    serial_write("pdf: preview open pages=");
+    serial_write_dec((uint64_t)preview_pages);
+    serial_write("\n");
+    pdf_log_prev_page();
+}
+
+static void pdf_prev_close(void)
+{
+    if (!preview_mode) return;
+    preview_mode = 0;
+    serial_write("pdf: preview close\n");
+}
+
+static void pdf_prev_step(int d)
+{
+    if (!preview_mode) return;
+    int np = preview_page + d;
+    if (np < 0) np = 0;
+    if (np >= preview_pages) np = preview_pages - 1;
+    if (np == preview_page) return;
+    preview_page = np;
+    pdf_log_prev_page();
+}
+
+static void pdf_prev_print(void)
+{
+    static char pb[PDF_TEXT_MAX + 4096];
+    int n = 0;
+    n = pdf_p_app(pb, (int)sizeof pb, n, "WindClone - Impression PDF\nDocument: ");
+    n = pdf_p_app(pb, (int)sizeof pb, n, path_buf);
+    for (int p = 0; p < preview_pages; p++) {
+        n = pdf_p_app(pb, (int)sizeof pb, n, "\nPage ");
+        n = pdf_p_num(pb, (int)sizeof pb, n, p + 1);
+        n = pdf_p_app(pb, (int)sizeof pb, n, "/");
+        n = pdf_p_num(pb, (int)sizeof pb, n, preview_pages);
+        n = pdf_p_app(pb, (int)sizeof pb, n, "\n\n");
+        int first = p * PDF_PREV_LINES;
+        int last = first + PDF_PREV_LINES;
+        if (last > line_count) last = line_count;
+        for (int i = first; i < last; i++) {
+            n = pdf_p_app(pb, (int)sizeof pb, n, lines[i]);
+            if (n < (int)sizeof pb - 2) { pb[n++] = '\n'; pb[n] = '\0'; }
+        }
+        if (p + 1 < preview_pages && n < (int)sizeof pb - 4) {
+            pb[n++] = '\f'; pb[n++] = '\n'; pb[n] = '\0';
+        }
+    }
+    char path[160]; int bytes = 0;
+    if (printpreview_emit("pdf", path_buf[0] ? path_buf : "document", pb, n,
+                          path, (int)sizeof path, &bytes) == 0) {
+        serial_write("pdf: print ");
+        serial_write(path);
+        serial_write(" bytes=");
+        serial_write_dec((uint64_t)bytes);
+        serial_write("\n");
+    } else {
+        serial_write("pdf: print failed\n");
+    }
+}
+
 void pdfwin_open(const char *path)
 {
     active = 1;
@@ -270,6 +367,9 @@ void pdfwin_open(const char *path)
     search_buf[0] = '\0';
     search_len = 0;
     search_msg[0] = '\0';
+    preview_mode = 0;
+    preview_page = 0;
+    preview_pages = 1;
     parse_ok = 0;
     line_count = 0;
     page_count = 1;
@@ -324,6 +424,7 @@ int pdfwin_active(void) { return active; }
 void pdfwin_close(void)
 {
     if (!active) return;
+    preview_mode = 0;
     active = 0;
     serial_write("pdf: closed\n");
 }
@@ -422,6 +523,10 @@ static void run_search(void)
 void pdfwin_key(int ch)
 {
     if (!active) return;
+    if (preview_mode) {
+        if (ch == 27) pdf_prev_close();
+        return;
+    }
     if (search_edit) {
         if (ch == 27) { search_edit = 0; serial_write("pdf: search cancel\n"); return; }
         if (ch == '\n' || ch == '\r') {
@@ -458,6 +563,16 @@ void pdfwin_click(int mx, int my, int wx, int wy, int ww, int wh)
 {
     if (!active) return;
     (void)ww; (void)wh;
+    if (preview_mode) {
+        int rx = mx - wx, ry = my - wy;
+        if (ry >= 8 && ry < 36) {
+            if (rx >= 12 && rx < 142) { pdf_prev_step(-1); return; }
+            if (rx >= 148 && rx < 278) { pdf_prev_step(1); return; }
+            if (rx >= 294 && rx < 382) { pdf_prev_print(); return; }
+            if (rx >= 390 && rx < 470) { pdf_prev_close(); return; }
+        }
+        return;
+    }
     if (my >= wy + 8 && my < wy + 36) {
         if (mx >= wx + 12 && mx < wx + 104) { prev_page(); return; }
         if (mx >= wx + 108 && mx < wx + 200) { next_page(); return; }
@@ -471,6 +586,7 @@ void pdfwin_click(int mx, int my, int wx, int wy, int ww, int wh)
             serial_write("pdf: search edit\n");
             return;
         }
+        if (mx >= wx + 488 && mx < wx + 568) { pdf_prev_open(); return; }
     }
 }
 
@@ -512,9 +628,76 @@ static void build_page_surface(void)
     gfx_set_target(0, 0, 0);
 }
 
+static void pdf_draw_preview(int x, int y, int w, int h)
+{
+    gfx_fill(x, y, w, h, gfx_rgb(0xE9, 0xEC, 0xF0));
+    gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
+    gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    struct { int bx, bw; const char *label; } pb[] = {
+        { 12, 130, "Page precedente" },
+        { 148, 130, "Page suivante" },
+        { 294, 88, "Imprimer" },
+        { 390, 80, "Fermer" },
+    };
+    for (int i = 0; i < 4; i++) {
+        gfx_fill(x + pb[i].bx, y + 8, pb[i].bw, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + pb[i].bx, y + 8, pb[i].bw, 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + pb[i].bx + 8, y + 15, pb[i].label, gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    char pg[48]; int pn = 0;
+    pg[pn++] = 'P'; pg[pn++] = 'a'; pg[pn++] = 'g'; pg[pn++] = 'e'; pg[pn++] = ' ';
+    int v = preview_page + 1;
+    char num[12]; int nl = 0;
+    if (v == 0) num[nl++] = '0';
+    while (v > 0) { num[nl++] = (char)('0' + v % 10); v /= 10; }
+    while (nl > 0 && pn < 40) pg[pn++] = num[--nl];
+    pg[pn++] = ' '; pg[pn++] = '/'; pg[pn++] = ' ';
+    v = preview_pages; nl = 0;
+    if (v == 0) num[nl++] = '0';
+    while (v > 0) { num[nl++] = (char)('0' + v % 10); v /= 10; }
+    while (nl > 0 && pn < 46) pg[pn++] = num[--nl];
+    pg[pn] = '\0';
+    gfx_text_ui(x + 486, y + 15, pg, gfx_rgb(0x1A, 0x1A, 0x1A));
+
+    int aw = w - 32, ah = h - 56 - 16;
+    if (aw < 80) aw = 80;
+    if (ah < 80) ah = 80;
+    int pw = 440, phh = 560;
+    int dw = aw, dh = ah;
+    if (dw * phh > dh * pw) dw = dh * pw / phh;
+    else dh = dw * phh / pw;
+    if (dw < 40) dw = 40;
+    if (dh < 40) dh = 40;
+    int dx = x + (w - dw) / 2;
+    int dy = y + 56 + (h - 56 - 16 - dh) / 2;
+    gfx_fill(dx + 4, dy + 4, dw, dh, gfx_rgb(0xB8, 0xBC, 0xC4));
+    gfx_fill(dx, dy, dw, dh, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_frame(dx, dy, dw, dh, gfx_rgb(0x90, 0x94, 0x9C));
+    gfx_text_ui_ellipsis(dx + 22, dy + 20, path_buf[0] ? path_buf : "document",
+                         dw - 44, gfx_rgb(0x5C, 0x5C, 0x5C));
+    gfx_fill(dx + 22, dy + 38, dw - 44, 1, gfx_rgb(0xD0, 0xD0, 0xD0));
+    if (!parse_ok) {
+        gfx_text_ui(dx + 22, dy + 52, status[0] ? status : tr("pdf_no_text"),
+                    gfx_rgb(0x5C, 0x5C, 0x5C));
+    } else {
+        int lh = (dh - 92) / PDF_PREV_LINES;
+        if (lh < 10) lh = 10;
+        if (lh > 16) lh = 16;
+        int first = preview_page * PDF_PREV_LINES;
+        int last = first + PDF_PREV_LINES;
+        if (last > line_count) last = line_count;
+        int ly = dy + 50;
+        for (int i = first; i < last && ly + 12 < dy + dh - 24; i++, ly += lh)
+            gfx_text_ui_ellipsis(dx + 22, ly, lines[i], dw - 44, gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    gfx_text_ui(dx + (dw - gfx_text_ui_width(pg)) / 2, dy + dh - 20, pg,
+                gfx_rgb(0x5C, 0x5C, 0x5C));
+}
+
 void pdfwin_draw(int x, int y, int w, int h)
 {
     if (!active) return;
+    if (preview_mode) { pdf_draw_preview(x, y, w, h); return; }
     gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
     gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
     gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
@@ -525,8 +708,9 @@ void pdfwin_draw(int x, int y, int w, int h)
         { 254, 42, "+", 0 },
         { 302, 84, "Pivoter", 0 },
         { 392, 88, "Rechercher", 0 },
+        { 488, 80, "Apercu", 0 },
     };
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         gfx_fill(x + btns[i].bx, y + 8, btns[i].bw, 28,
                  btns[i].primary ? gfx_rgb(0x00, 0x78, 0xD4) : gfx_rgb(0xFA, 0xFA, 0xFA));
         gfx_frame(x + btns[i].bx, y + 8, btns[i].bw, 28,
@@ -560,9 +744,12 @@ void pdfwin_draw(int x, int y, int w, int h)
     while (v > 0 && ni < 11 && ni < 3) { num[ni++] = (char)('0' + v % 10); v /= 10; }
     while (ni > 0 && pi < 78) pgbuf[pi++] = num[--ni];
     pgbuf[pi] = '\0';
-    gfx_text_ui(x + 488, y + 15, pgbuf, gfx_rgb(0x1A, 0x1A, 0x1A));
+    int pgx = x + 574;
+    int pgw = w - 586;
+    if (pgw < 20) pgw = 20;
+    gfx_text_ui_ellipsis(pgx, y + 10, pgbuf, pgw, gfx_rgb(0x1A, 0x1A, 0x1A));
     if (path_buf[0])
-        gfx_text_ui_ellipsis(x + 488, y + 30, path_buf, w - 500, gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui_ellipsis(pgx, y + 26, path_buf, pgw, gfx_rgb(0x5C, 0x5C, 0x5C));
 
     int px = x + 12, py = y + 56, pw = w - 24, ph = h - 56 - 38;
     if (ph < 40) ph = 40;

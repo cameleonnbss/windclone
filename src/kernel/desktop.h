@@ -112,6 +112,7 @@ void desktop_launch_app(const char *name);
 void desktop_open_file(const char *path);
 void desktop_notify(const char *title, const char *text, int icon);
 void desktop_clipboard_history_push(const char *text, int len);
+void desktop_open_devmgr(void);
 void desktop_open_taskmgr(void);
 void desktop_open_eventlog(void);
 void desktop_uac_request(const char *action, int pending);

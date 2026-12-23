@@ -9,6 +9,8 @@
 #ifndef WINDCLONE_SETTINGS_H
 #define WINDCLONE_SETTINGS_H
 
+#include <stdint.h>
+
 void settings_draw(int x, int y, int w, int h);
 void settings_tick(void);
 void settings_load(void);
@@ -68,6 +70,19 @@ int  settings_net_apply(int dhcp, const char *ip, const char *mask,
 int  settings_lang(void);
 int  settings_time_24(void);
 void settings_set_time_24(int on);
+int  settings_tz(void);
+const char *settings_tz_name(void);
+const char *settings_tz_label(void);
+long settings_tz_offset_min(void);
+void settings_set_timezone(int idx);
+int  settings_first_day(void);
+void settings_set_first_day(int v);
+void settings_format_time(int hh, int mm, int time24, char *out, int cap);
+const char *settings_day_name(int wd);
+const char *settings_month_name(int mo);
+void settings_format_date(int yr, int mo, int d, char *out, int cap);
+void settings_format_date_from_epoch(uint64_t epoch, char *out, int cap);
+void settings_format_datetime_from_epoch(uint64_t epoch, char *out, int cap);
 int  settings_anim(void);
 int  settings_upd_hour(void);
 int  settings_upd_minute(void);

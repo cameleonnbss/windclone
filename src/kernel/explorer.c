@@ -218,6 +218,18 @@ static int  ex_input_len;
 static int  ex_input_fresh;   /* the prefilled name is selected: typing replaces it */
 static int  ex_dlg_x, ex_dlg_y, ex_dlg_w, ex_dlg_h;
 
+/* Lot 29: two independent Explorer windows. The existing globals above hold
+ * the state of the instance currently in use; ex_state snapshots swap it in
+ * and out so each window keeps its own folder, tabs, selection and scroll. */
+static int ex_cur_inst = 0;
+static int ex_close_req[2];
+static void ex_request_window_close(void);
+static void ex_open_at_do(const char *path);
+static void ex_go_parent_do(void);
+static void ex_restore_selected_do(void);
+static void ex_restore_all_do(void);
+static void ex_empty_prompt_do(void);
+
 static int  ex_len(const char *s)
 {
     int n = 0;
@@ -312,43 +324,11 @@ static const char *ex_type_label(const struct ex_row *r)
     return "Fichier";
 }
 
-static void ex_put2(char *out, int *o, unsigned v)
-{
-    if (v > 99) v = 99;
-    out[(*o)++] = (char)('0' + (v / 10) % 10);
-    out[(*o)++] = (char)('0' + v % 10);
-}
 
 /* DD/MM/YYYY HH:MM, UTC - same calendar conversion as Properties. */
 static void ex_fmt_date(uint64_t mt, char *out, int cap)
 {
-    if (cap < 18) { if (cap > 1) ex_copy(out, cap, "-"); return; }
-    if (mt == 0) { ex_copy(out, cap, "-"); return; }
-    unsigned days = (unsigned)(mt / 86400ULL);
-    unsigned sec = (unsigned)(mt % 86400ULL);
-    unsigned z = days + 719468;
-    unsigned era = z / 146097;
-    unsigned doe = z - era * 146097;
-    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    unsigned y = yoe + era * 400;
-    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    unsigned mp = (5 * doy + 2) / 153;
-    unsigned d = doy - (153 * mp + 2) / 5 + 1;
-    unsigned m = mp < 10 ? mp + 3 : mp - 9;
-    if (m <= 2) y++;
-    int o = 0;
-    ex_put2(out, &o, d); out[o++] = '/';
-    ex_put2(out, &o, m); out[o++] = '/';
-    unsigned y4 = y;
-    out[o++] = (char)('0' + (y4 / 1000) % 10);
-    out[o++] = (char)('0' + (y4 / 100) % 10);
-    out[o++] = (char)('0' + (y4 / 10) % 10);
-    out[o++] = (char)('0' + y4 % 10);
-    out[o++] = ' ';
-    ex_put2(out, &o, sec / 3600); out[o++] = ':';
-    ex_put2(out, &o, (sec % 3600) / 60);
-    out[o] = '\0';
-    (void)cap;
+    settings_format_datetime_from_epoch(mt, out, cap);
 }
 
 /* Locate a drive-qualified FAT path: returns 1 with volume index + relative
@@ -1439,7 +1419,7 @@ static void ex_open_file(const char *full)
                     }
                     if (pn == 0) parent[pn++] = '/';
                     parent[pn] = '\0';
-                    explorer_open_at(parent);
+                    ex_open_at_do(parent);
                     ex_status_set("Dossier de l'archive ouvert");
                     return;
                 }
@@ -1708,7 +1688,7 @@ static void ex_tab_switch_to(int t)
 }
 static void ex_tab_close_active(void)
 {
-    if (ex_tab_count <= 1) return;
+    if (ex_tab_count <= 1) { ex_request_window_close(); return; }
     ex_tab_count--;
     if (ex_tab_active >= ex_tab_count) ex_tab_active = ex_tab_count - 1;
     ex_tab_load_hist();
@@ -2417,6 +2397,167 @@ static int ex_emptying = 0;
 static int ex_empty_cnt = 0;
 static char ex_confirm_buf[16];
 static int ex_confirm_len = 0;
+
+/* Complete per-window snapshot (instance 0 and 1). Shared caches such as the
+ * pinned favorites, folder metadata and decoded thumbnails stay global. */
+struct ex_state {
+    char ex_path[96];
+    char ex_net_url[128];
+    int ex_net_fetching, ex_net_done, ex_net_open_pending;
+    int ex_sel, ex_sel_anchor;
+    int ex_selected[EX_MAX];
+    int ex_sort_asc, ex_sort_col, ex_view, ex_preview_on;
+    int ex_tab_count, ex_tab_active;
+    char ex_tab_path[4][128];
+    char ex_filter[64];
+    int ex_filter_len, ex_ftype, ex_fdate, ex_fsize;
+    int ex_page;
+    uint64_t ex_click_tick;
+    int ex_click_row, ex_count;
+    struct ex_row ex_rows[EX_MAX];
+    char ex_status[72];
+    int ex_ctx, ex_ctx_x, ex_ctx_y, ex_ctx_idx, ex_ctx_view, ex_ctx_new, ex_ctx_send;
+    int ex_inline, ex_inline_fresh, ex_inline_len, ex_inline_is_dir;
+    char ex_inline_buf[52], ex_inline_orig[52], ex_inline_full[128];
+    int ex_zip_dlg, ex_zip_mode;
+    char ex_zip_src[128], ex_zip_dst[128], ex_zip_conflict_path[192];
+    int ex_addr_edit, ex_search_edit, ex_addr_len, ex_addr_fresh, ex_recent_open;
+    char ex_addr[128];
+    char ex_hist[16][96];
+    int ex_hist_n, ex_hist_i;
+    char ex_tab_hist[4][16][96];
+    int ex_tab_hist_n[4], ex_tab_hist_i[4];
+    int ex_crumb_n, ex_crumb_x[16], ex_crumb_w[16];
+    char ex_crumb_path[16][96];
+    int ex_drag_armed, ex_dragging, ex_drag_dx, ex_drag_dy;
+    char ex_drag_src[96];
+    int ex_win_x, ex_win_y, ex_win_w, ex_win_h, ex_list_y, ex_vis;
+    int ex_props;
+    char ex_props_name[52], ex_props_path[96], ex_props_parent[96];
+    unsigned ex_props_size;
+    int ex_props_dir, ex_props_writable, ex_props_items;
+    unsigned ex_props_total;
+    char ex_props_date[16], ex_props_cdate[16], ex_props_type[40], ex_props_attr[48];
+    int ex_props_tab;
+    int ex_dlg, ex_batch_rename, ex_input_len, ex_input_fresh;
+    char ex_input[52];
+    int ex_dlg_x, ex_dlg_y, ex_dlg_w, ex_dlg_h;
+    int ex_tree_open[EX_TREE_MAX];
+    int ex_tree_count[EX_TREE_MAX];
+    char ex_tree_child[EX_TREE_MAX][EX_TREE_CHILD_MAX][52];
+    char ex_last_path[96];
+    int ex_last_valid;
+    int ex_undo_type, ex_openwith;
+    char ex_openwith_file[128], ex_undo_a[128], ex_undo_b[128];
+    int ex_confirming, ex_emptying, ex_empty_cnt, ex_confirm_len;
+    char ex_confirm_buf[16];
+};
+static struct ex_state ex_st[2];
+static int ex_st_valid[2];
+
+#define EX_STATE_FIELDS(F) \
+    F(ex_path) F(ex_net_url) F(ex_net_fetching) F(ex_net_done) F(ex_net_open_pending) \
+    F(ex_sel) F(ex_sel_anchor) F(ex_selected) F(ex_sort_asc) F(ex_sort_col) F(ex_view) F(ex_preview_on) \
+    F(ex_tab_count) F(ex_tab_active) F(ex_tab_path) F(ex_filter) F(ex_filter_len) \
+    F(ex_ftype) F(ex_fdate) F(ex_fsize) F(ex_page) F(ex_click_tick) F(ex_click_row) F(ex_count) \
+    F(ex_rows) F(ex_status) F(ex_ctx) F(ex_ctx_x) F(ex_ctx_y) F(ex_ctx_idx) F(ex_ctx_view) \
+    F(ex_ctx_new) F(ex_ctx_send) F(ex_inline) F(ex_inline_fresh) F(ex_inline_buf) F(ex_inline_len) \
+    F(ex_inline_orig) F(ex_inline_full) F(ex_inline_is_dir) F(ex_zip_dlg) F(ex_zip_mode) \
+    F(ex_zip_src) F(ex_zip_dst) F(ex_zip_conflict_path) F(ex_addr_edit) F(ex_search_edit) \
+    F(ex_addr) F(ex_addr_len) F(ex_addr_fresh) F(ex_recent_open) F(ex_hist) F(ex_hist_n) F(ex_hist_i) \
+    F(ex_tab_hist) F(ex_tab_hist_n) F(ex_tab_hist_i) F(ex_crumb_n) F(ex_crumb_x) F(ex_crumb_w) \
+    F(ex_crumb_path) F(ex_drag_armed) F(ex_dragging) F(ex_drag_dx) F(ex_drag_dy) F(ex_drag_src) \
+    F(ex_win_x) F(ex_win_y) F(ex_win_w) F(ex_win_h) F(ex_list_y) F(ex_vis) F(ex_props) \
+    F(ex_props_name) F(ex_props_path) F(ex_props_parent) F(ex_props_size) F(ex_props_dir) \
+    F(ex_props_writable) F(ex_props_items) F(ex_props_total) F(ex_props_date) F(ex_props_cdate) \
+    F(ex_props_type) F(ex_props_attr) F(ex_props_tab) F(ex_dlg) F(ex_batch_rename) F(ex_input) \
+    F(ex_input_len) F(ex_input_fresh) F(ex_dlg_x) F(ex_dlg_y) F(ex_dlg_w) F(ex_dlg_h) \
+    F(ex_tree_open) F(ex_tree_count) F(ex_tree_child) F(ex_last_path) F(ex_last_valid) \
+    F(ex_undo_type) F(ex_openwith) F(ex_openwith_file) F(ex_undo_a) F(ex_undo_b) \
+    F(ex_confirming) F(ex_emptying) F(ex_empty_cnt) F(ex_confirm_buf) F(ex_confirm_len)
+
+static void ex_state_capture(struct ex_state *s)
+{
+#define EX_CAP(f) memcpy(&s->f, &f, sizeof f);
+    EX_STATE_FIELDS(EX_CAP)
+#undef EX_CAP
+}
+
+static void ex_state_apply(const struct ex_state *s)
+{
+#define EX_APP(f) memcpy(&f, &s->f, sizeof f);
+    EX_STATE_FIELDS(EX_APP)
+#undef EX_APP
+}
+
+static void ex_state_default(void)
+{
+    static struct ex_state z;
+    ex_state_apply(&z);
+    ex_copy(ex_path, (int)sizeof ex_path, "docs");
+    ex_copy(ex_tab_path[0], 128, "docs");
+    ex_copy(ex_status, (int)sizeof ex_status, "Pret");
+    ex_sel = -1; ex_sel_anchor = -1; ex_sort_asc = 1; ex_view = 0;
+    ex_tab_count = 1; ex_tab_active = 0;
+    ex_ctx_idx = -1; ex_click_row = -1; ex_hist_i = -1;
+    for (int i = 0; i < 4; i++) ex_tab_hist_i[i] = -1;
+}
+
+static void ex_inst_enter(int inst)
+{
+    if (inst < 0 || inst > 1) inst = 0;
+    if (inst == ex_cur_inst && ex_st_valid[inst]) return;
+    if (ex_st_valid[ex_cur_inst]) ex_state_capture(&ex_st[ex_cur_inst]);
+    ex_cur_inst = inst;
+    if (ex_st_valid[inst]) {
+        ex_state_apply(&ex_st[inst]);
+        return;
+    }
+    if (inst == 0) {
+        /* Keep the boot/static defaults of the first window. */
+        ex_st_valid[0] = 1;
+        ex_state_capture(&ex_st[0]);
+    } else {
+        ex_state_default();
+        ex_st_valid[1] = 1;
+        ex_state_capture(&ex_st[1]);
+    }
+}
+
+static void ex_save_current(void)
+{
+    if (ex_st_valid[ex_cur_inst]) ex_state_capture(&ex_st[ex_cur_inst]);
+}
+
+static void ex_log_inst_state(int inst)
+{
+    if (inst <= 0) return;
+    ex_save_current();
+    serial_write("wm: explorer inst ");
+    serial_write_dec((uint64_t)(inst + 1));
+    serial_write(" path=");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write(" rows=");
+    serial_write_dec((uint64_t)ex_count);
+    serial_write(" sel=");
+    serial_write_dec((uint64_t)(ex_sel >= 0 ? ex_sel + 1 : 0));
+    serial_write(" page=");
+    serial_write_dec((uint64_t)ex_page);
+    serial_write(" tabs=");
+    serial_write_dec((uint64_t)ex_tab_count);
+    serial_write("/");
+    serial_write_dec((uint64_t)(ex_tab_active + 1));
+    serial_write("\n");
+}
+
+static void ex_request_window_close(void)
+{
+    ex_close_req[ex_cur_inst] = 1;
+    serial_write("wm: explorer window close inst=");
+    serial_write_dec((uint64_t)(ex_cur_inst + 1));
+    serial_write("\n");
+    klog("wm: explorer window close inst %d", ex_cur_inst + 1);
+}
 
 static void ex_undo(void)
 {
@@ -3225,42 +3366,54 @@ static void ex_zip_start_extract(int idx)
     ex_zip_execute(2, full, dst, 0);
 }
 
-int explorer_dnd_armed(int *dx, int *dy)
+int explorer_dnd_armed_inst(int inst, int *dx, int *dy)
 {
+    ex_inst_enter(inst);
     if (!ex_drag_armed) return 0;
     *dx = ex_drag_dx;
     *dy = ex_drag_dy;
     return 1;
 }
+int explorer_dnd_armed(int *dx, int *dy) { return explorer_dnd_armed_inst(0, dx, dy); }
 
-void explorer_dnd_start(void)
+void explorer_dnd_start_inst(int inst)
 {
+    ex_inst_enter(inst);
     if (ex_drag_armed) {
         ex_drag_armed = 0;
         ex_dragging = 1;
     }
+    ex_save_current();
 }
+void explorer_dnd_start(void) { explorer_dnd_start_inst(0); }
 
-int explorer_dnd_active(void) { return ex_dragging; }
-const char *explorer_dnd_source(void) { return ex_drag_src; }
+int explorer_dnd_active_inst(int inst) { ex_inst_enter(inst); return ex_dragging; }
+int explorer_dnd_active(void) { return explorer_dnd_active_inst(0); }
+const char *explorer_dnd_source_inst(int inst) { ex_inst_enter(inst); return ex_drag_src; }
+const char *explorer_dnd_source(void) { return explorer_dnd_source_inst(0); }
 
-void explorer_dnd_cancel(void)
+void explorer_dnd_cancel_inst(int inst)
 {
+    ex_inst_enter(inst);
     ex_drag_armed = 0;
     ex_dragging = 0;
     ex_drag_src[0] = '\0';
+    ex_save_current();
 }
+void explorer_dnd_cancel(void) { explorer_dnd_cancel_inst(0); }
 
 int explorer_drop_recycle(const char *src) { return ex_recycle(src); }
-void explorer_drop_message(const char *msg) { ex_status_set(msg); }
+void explorer_drop_message_inst(int inst, const char *msg) { ex_inst_enter(inst); ex_status_set(msg); ex_save_current(); }
+void explorer_drop_message(const char *msg) { explorer_drop_message_inst(0, msg); }
 
 /* Resolve the drop target inside an Explorer client rectangle. The caller
  * (desktop.c) owns the drag loop and calls this with the cursor position.
  * Geometry mirrors explorer_draw()/ex_draw_sidebar() exactly. */
-int explorer_drop_target(int x, int y, int w, int h, int mx, int my,
-                         const char *src, char *folder, int foldcap,
-                         int *hx, int *hy, int *hw, int *hh)
+int explorer_drop_target_inst(int inst, int x, int y, int w, int h, int mx, int my,
+                              const char *src, char *folder, int foldcap,
+                              int *hx, int *hy, int *hw, int *hh)
 {
+    ex_inst_enter(inst);
     (void)src;
     folder[0] = '\0';
     *hx = *hy = *hw = *hh = 0;
@@ -3553,6 +3706,14 @@ static int ex_is_dir(const char *path)
     return 0;
 }
 
+int explorer_drop_target(int x, int y, int w, int h, int mx, int my,
+                         const char *src, char *folder, int foldcap,
+                         int *hx, int *hy, int *hw, int *hh)
+{
+    return explorer_drop_target_inst(0, x, y, w, h, mx, my, src, folder,
+                                     foldcap, hx, hy, hw, hh);
+}
+
 static void ex_address_begin(void)
 {
     ex_addr_edit = 1;
@@ -3664,36 +3825,7 @@ static void ex_draw_dialog(int x, int y, int w, int h, int mx, int my)
 /* Convert Unix seconds to DD/MM/YYYY (UTC) for the Details tab. */
 static void ex_fmt_day(uint64_t t, char *out, int cap)
 {
-    if (t == 0) { ex_copy(out, cap, "-"); return; }
-    unsigned days = (unsigned)(t / 86400ULL);
-    unsigned z = days + 719468;
-    unsigned era = z / 146097;
-    unsigned doe = z - era * 146097;
-    unsigned yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
-    unsigned y = yoe + era * 400;
-    unsigned doy = doe - (365*yoe + yoe/4 - yoe/100);
-    unsigned mp = (5*doy + 2)/153;
-    unsigned d = doy - (153*mp + 2)/5 + 1;
-    unsigned m = mp < 10 ? mp + 3 : mp - 9;
-    if (m <= 2) y++;
-    char buf[16]; int bi = 0;
-    if (d < 10) buf[bi++] = '0';
-    char tmp[8]; int ti = 0; unsigned t2 = d;
-    if (t2 == 0) tmp[ti++] = '0';
-    while (t2 > 0) { tmp[ti++] = (char)('0' + t2 % 10); t2 /= 10; }
-    while (ti > 0) buf[bi++] = tmp[--ti];
-    buf[bi++] = '/';
-    ti = 0; t2 = m;
-    if (t2 == 0) tmp[ti++] = '0';
-    while (t2 > 0) { tmp[ti++] = (char)('0' + t2 % 10); t2 /= 10; }
-    while (ti > 0) buf[bi++] = tmp[--ti];
-    buf[bi++] = '/';
-    ti = 0; t2 = y;
-    if (t2 == 0) tmp[ti++] = '0';
-    while (t2 > 0) { tmp[ti++] = (char)('0' + t2 % 10); t2 /= 10; }
-    while (ti > 0) buf[bi++] = tmp[--ti];
-    buf[bi] = '\0';
-    ex_copy(out, cap, buf);
+    settings_format_date_from_epoch(t, out, cap);
 }
 
 static void ex_props_open(int idx)
@@ -3823,14 +3955,16 @@ static void ex_props_open(int idx)
     }
 }
 
-void explorer_show_properties_selected(void)
+void explorer_show_properties_selected_inst(int inst)
 {
+    ex_inst_enter(inst);
     if (ex_count <= 0 || ex_sel < 0 || ex_sel >= ex_count) {
         serial_write("wm: explorer properties no selection\n");
         return;
     }
     ex_props_open(ex_sel);
     serial_write("wm: shortcut Alt+Entree properties\n");
+    ex_save_current();
 }
 
 static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
@@ -4160,7 +4294,7 @@ static void ex_scroll_by(int delta_rows)
     }
 }
 
-void explorer_draw(int x, int y, int w, int h)
+static void explorer_draw_body(int x, int y, int w, int h)
 {
     int mx = mouse_x();
     int my = mouse_y();
@@ -5073,7 +5207,7 @@ void explorer_draw(int x, int y, int w, int h)
     }
 }
 
-int explorer_click(int x, int y, int w, int h, int mx, int my)
+static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
 {
     if (my >= y && my < y + 24) {
         int tabx = x + 4;
@@ -5085,6 +5219,8 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     if (ex_tab_count > 1) {
                         if (t != ex_tab_active) ex_tab_switch_to(t);
                         ex_tab_close_active();
+                    } else {
+                        ex_request_window_close();
                     }
                 } else {
                     ex_tab_switch_to(t);
@@ -5896,7 +6032,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
     return 1;
 }
 
-int explorer_typing(void)
+static int explorer_typing_body(void)
 {
     return ex_dlg != 0 || ex_addr_edit || ex_search_edit || ex_confirming ||
            ex_props || ex_inline || ex_zip_dlg;
@@ -5928,7 +6064,7 @@ static void ex_empty_prompt(void)
     klog("wm: explorer empty confirm");
 }
 
-int explorer_key(int ch)
+static int explorer_key_body(int ch)
 {
     if (ex_zip_dlg) {
         if (ch == 'r' || ch == 'R') { ex_zip_choice(0); return 1; }
@@ -6108,7 +6244,7 @@ int explorer_key(int ch)
 
     /* Esc goes up to parent folder. */
     if (ch == 27 && !ex_addr_edit && !ex_search_edit && !ex_confirming && !ex_dlg) {
-        explorer_go_parent();
+        ex_go_parent_do();
         serial_write("explorer: up\n");
         return 1;
     }
@@ -6116,15 +6252,15 @@ int explorer_key(int ch)
     /* Trash shortcuts, only while browsing the bin. */
     if (strcmp(ex_path, tr("recycle_bin")) == 0 && !ex_confirming && !ex_addr_edit) {
         if (ch == 'r' || ch == 'R') {
-            explorer_restore_selected();
+            ex_restore_selected_do();
             return 1;
         }
         if (ch == 'a' || ch == 'A') {
-            explorer_restore_all();
+            ex_restore_all_do();
             return 1;
         }
         if (ch == 'e' || ch == 'E') {
-            explorer_empty_prompt();
+            ex_empty_prompt_do();
             return 1;
         }
     }
@@ -6164,13 +6300,13 @@ int explorer_key(int ch)
     return 1;
 }
 
-void explorer_open_at(const char *path)
+static void ex_open_at_do(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return;
     ex_filters_reset(); ex_search_edit = 0;
     ex_copy(ex_path, (int)sizeof ex_path, path);
-    if (strcmp(path, "docs") == 0)
+    if (strcmp(path, "docs") == 0 && ex_cur_inst == 0)
         ex_path_restore();
     else
         ex_path_save();
@@ -6183,7 +6319,49 @@ void explorer_open_at(const char *path)
     klog("wm: explorer tab %s", ex_tab_name());
 }
 
-int explorer_right_click(int x, int y, int w, int h, int mx, int my)
+void explorer_reset_instance(int inst)
+{
+    if (inst < 0 || inst > 1) return;
+    if (ex_st_valid[ex_cur_inst]) ex_state_capture(&ex_st[ex_cur_inst]);
+    ex_cur_inst = inst;
+    ex_state_default();
+    ex_st_valid[inst] = 1;
+    ex_close_req[inst] = 0;
+    ex_save_current();
+}
+
+void explorer_open_at_inst(int inst, const char *path)
+{
+    ex_inst_enter(inst);
+    ex_open_at_do(path);
+    if (inst > 0) {
+        ex_scan();
+        ex_save_current();
+        serial_write("wm: explorer inst ");
+        serial_write_dec((uint64_t)(inst + 1));
+        serial_write(" opened path=");
+        serial_write(ex_path[0] ? ex_path : "C:\\");
+        serial_write(" rows=");
+        serial_write_dec((uint64_t)ex_count);
+        serial_write("\n");
+        ex_log_inst_state(inst);
+    }
+}
+
+void explorer_open_at(const char *path)
+{
+    explorer_open_at_inst(0, path);
+}
+
+int explorer_take_close(int inst)
+{
+    if (inst < 0 || inst > 1) inst = 0;
+    int r = ex_close_req[inst];
+    ex_close_req[inst] = 0;
+    return r;
+}
+
+static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
 {
     int cy = y + EX_CMD_H;
     if (ex_zip_dlg)
@@ -6266,7 +6444,7 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
 
 /* Mouse wheel: positive delta scrolls up, three rows per notch. Works in
  * details and list views; in icons it moves by grid rows. */
-void explorer_wheel(int x, int y, int w, int h, int mx, int my, int delta)
+static void explorer_wheel_body(int x, int y, int w, int h, int mx, int my, int delta)
 {
     if (mx < x || mx >= x + w || my < y || my >= y + h)
         return;
@@ -6278,19 +6456,8 @@ void explorer_wheel(int x, int y, int w, int h, int mx, int my, int delta)
 /* --- public wrappers for desktop keyboard shortcuts --------------------- */
 int explorer_active(void) { return 1; }
 
-void explorer_copy(void) { ex_copy_selected(0); }
-void explorer_cut(void) { ex_copy_selected(1); }
-void explorer_paste(void) { ex_paste(); }
-void explorer_rename_selected(void) { ex_rename(); }
-void explorer_delete_selected(void) { ex_delete_key(); }
-void explorer_new_folder(void) { ex_new_folder(); }
-void explorer_select_all(void) {
-    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = (i < ex_count) ? 1 : 0;
-    if (ex_count > 0) { ex_sel = 0; ex_sel_anchor = 0; }
-    else { ex_sel = -1; ex_sel_anchor = -1; }
-    klog("wm: explorer select all");
-}
-void explorer_go_parent(void) {
+static void ex_go_parent_do(void)
+{
     char p[96]; ex_copy(p, (int)sizeof p, ex_path);
     int len = ex_len(p);
     while (len > 0 && p[len-1] == '/') len--;
@@ -6308,13 +6475,50 @@ void explorer_go_parent(void) {
     serial_write("\n");
     klog("wm: explorer parent\n");
 }
-void explorer_refresh(void) { ex_scan(); }
-const char *explorer_current_path(void) { return ex_path; }
-void explorer_restore_selected(void) { ex_restore_selected(); klog("wm: explorer restore selected"); }
-void explorer_restore_all(void) { ex_restore_all(); klog("wm: explorer restore all"); klog("wm: explorer restore selected"); }
-void explorer_empty_prompt(void) { ex_empty_prompt(); }
-void explorer_paste_result(int ok, int cut, int cancelled)
+static void ex_restore_selected_do(void) { ex_restore_selected(); klog("wm: explorer restore selected"); }
+static void ex_restore_all_do(void) { ex_restore_all(); klog("wm: explorer restore all"); klog("wm: explorer restore selected"); }
+static void ex_empty_prompt_do(void) { ex_empty_prompt(); }
+
+void explorer_select_all_inst(int inst) {
+    ex_inst_enter(inst);
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = (i < ex_count) ? 1 : 0;
+    if (ex_count > 0) { ex_sel = 0; ex_sel_anchor = 0; }
+    else { ex_sel = -1; ex_sel_anchor = -1; }
+    klog("wm: explorer select all");
+    ex_save_current();
+}
+void explorer_select_all(void) { explorer_select_all_inst(0); }
+
+void explorer_copy_inst(int inst) { ex_inst_enter(inst); ex_copy_selected(0); ex_save_current(); }
+void explorer_cut_inst(int inst) { ex_inst_enter(inst); ex_copy_selected(1); ex_save_current(); }
+void explorer_paste_inst(int inst) { ex_inst_enter(inst); ex_paste(); ex_save_current(); }
+void explorer_rename_selected_inst(int inst) { ex_inst_enter(inst); ex_rename(); ex_save_current(); }
+void explorer_delete_selected_inst(int inst) { ex_inst_enter(inst); ex_delete_key(); ex_save_current(); }
+void explorer_new_folder_inst(int inst) { ex_inst_enter(inst); ex_new_folder(); ex_save_current(); }
+void explorer_go_parent_inst(int inst) { ex_inst_enter(inst); ex_go_parent_do(); ex_save_current(); }
+void explorer_refresh_inst(int inst) { ex_inst_enter(inst); ex_scan(); ex_save_current(); }
+void explorer_restore_selected_inst(int inst) { ex_inst_enter(inst); ex_restore_selected_do(); ex_save_current(); }
+void explorer_restore_all_inst(int inst) { ex_inst_enter(inst); ex_restore_all_do(); ex_save_current(); }
+void explorer_empty_prompt_inst(int inst) { ex_inst_enter(inst); ex_empty_prompt_do(); ex_save_current(); }
+
+void explorer_copy(void) { explorer_copy_inst(0); }
+void explorer_cut(void) { explorer_cut_inst(0); }
+void explorer_paste(void) { explorer_paste_inst(0); }
+void explorer_rename_selected(void) { explorer_rename_selected_inst(0); }
+void explorer_delete_selected(void) { explorer_delete_selected_inst(0); }
+void explorer_new_folder(void) { explorer_new_folder_inst(0); }
+void explorer_go_parent(void) { explorer_go_parent_inst(0); }
+void explorer_refresh(void) { explorer_refresh_inst(0); }
+void explorer_restore_selected(void) { explorer_restore_selected_inst(0); }
+void explorer_restore_all(void) { explorer_restore_all_inst(0); }
+void explorer_empty_prompt(void) { explorer_empty_prompt_inst(0); }
+
+const char *explorer_current_path_inst(int inst) { ex_inst_enter(inst); ex_save_current(); return ex_path; }
+const char *explorer_current_path(void) { return explorer_current_path_inst(0); }
+
+void explorer_paste_result_inst(int inst, int ok, int cut, int cancelled)
 {
+    ex_inst_enter(inst);
     if (cancelled)
         ex_status_set(tr("annule"));
     else if (ok)
@@ -6322,4 +6526,77 @@ void explorer_paste_result(int ok, int cut, int cancelled)
     else
         ex_status_set("Operation impossible");
     ex_scan();
+    ex_save_current();
 }
+void explorer_paste_result(int ok, int cut, int cancelled)
+{
+    explorer_paste_result_inst(0, ok, cut, cancelled);
+}
+
+/* Instance-aware entry points called by the window manager. */
+void explorer_draw_inst(int inst, int x, int y, int w, int h)
+{
+    ex_inst_enter(inst);
+    explorer_draw_body(x, y, w, h);
+    ex_save_current();
+}
+void explorer_draw(int x, int y, int w, int h) { explorer_draw_inst(0, x, y, w, h); }
+
+int explorer_click_inst(int inst, int x, int y, int w, int h, int mx, int my)
+{
+    ex_inst_enter(inst);
+    int r = explorer_click_body(x, y, w, h, mx, my);
+    if (inst > 0) ex_log_inst_state(inst);
+    else ex_save_current();
+    return r;
+}
+int explorer_click(int x, int y, int w, int h, int mx, int my)
+{
+    return explorer_click_inst(0, x, y, w, h, mx, my);
+}
+
+int explorer_right_click_inst(int inst, int x, int y, int w, int h, int mx, int my)
+{
+    ex_inst_enter(inst);
+    int r = explorer_right_click_body(x, y, w, h, mx, my);
+    if (inst > 0) ex_log_inst_state(inst);
+    else ex_save_current();
+    return r;
+}
+int explorer_right_click(int x, int y, int w, int h, int mx, int my)
+{
+    return explorer_right_click_inst(0, x, y, w, h, mx, my);
+}
+
+void explorer_wheel_inst(int inst, int x, int y, int w, int h, int mx, int my, int delta)
+{
+    ex_inst_enter(inst);
+    explorer_wheel_body(x, y, w, h, mx, my, delta);
+    if (inst > 0) ex_log_inst_state(inst);
+    else ex_save_current();
+}
+void explorer_wheel(int x, int y, int w, int h, int mx, int my, int delta)
+{
+    explorer_wheel_inst(0, x, y, w, h, mx, my, delta);
+}
+
+int explorer_typing_inst(int inst)
+{
+    ex_inst_enter(inst);
+    int r = explorer_typing_body();
+    ex_save_current();
+    return r;
+}
+int explorer_typing(void) { return explorer_typing_inst(0); }
+
+int explorer_key_inst(int inst, int ch)
+{
+    ex_inst_enter(inst);
+    int r = explorer_key_body(ch);
+    if (inst > 0) ex_log_inst_state(inst);
+    else ex_save_current();
+    return r;
+}
+int explorer_key(int ch) { return explorer_key_inst(0, ch); }
+
+void explorer_show_properties_selected(void) { explorer_show_properties_selected_inst(0); }

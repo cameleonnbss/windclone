@@ -16,9 +16,11 @@
 #include "keyboard.h"
 #include "timer.h"
 #include "photowin.h"
+#include "printpreview.h"
 
 #define WP_MAX 65536
 #define WP_LINES 65536
+#define WP_PREV_LINES 24
 
 static int active;
 static char buf[WP_MAX];
@@ -45,6 +47,9 @@ static int vcount;
 static int vcols = 80;
 
 static int dl;                 /* 0 none, 1 save, 2 open, 3 close confirm, 4 image */
+static int preview_mode;
+static int preview_page;
+static int preview_pages = 1;
 
 /* Inserted image: decoded RGB copy, path, dimensions and chosen size mode
  * (0 petite, 1 moyenne, 2 originale). Persisted in RTF documents. */
@@ -104,6 +109,108 @@ static void log_path(const char *tag, const char *p, int n)
     serial_write(" (");
     serial_write_dec((uint64_t)n);
     serial_write(" bytes)\n");
+}
+
+static void rebuild(void);
+
+static int wp_app(char *o, int cap, int n, const char *t)
+{
+    while (t && *t && n < cap - 1) o[n++] = *t++;
+    o[n] = '\0';
+    return n;
+}
+
+static int wp_appnum(char *o, int cap, int n, int v)
+{
+    char tmp[16]; int t = 0;
+    if (v == 0) tmp[t++] = '0';
+    while (v > 0 && t < 14) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+    while (t > 0 && n < cap - 1) o[n++] = tmp[--t];
+    o[n] = '\0';
+    return n;
+}
+
+static void wp_log_prev_page(void)
+{
+    serial_write("wordpad: preview page ");
+    serial_write_dec((uint64_t)(preview_page + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)preview_pages);
+    serial_write("\n");
+}
+
+static void wp_prev_open(void)
+{
+    rebuild();
+    preview_pages = (vcount + WP_PREV_LINES - 1) / WP_PREV_LINES;
+    if (preview_pages < 1) preview_pages = 1;
+    preview_page = 0;
+    preview_mode = 1;
+    serial_write("wordpad: preview open pages=");
+    serial_write_dec((uint64_t)preview_pages);
+    serial_write("\n");
+    wp_log_prev_page();
+}
+
+static void wp_prev_close(void)
+{
+    if (!preview_mode) return;
+    preview_mode = 0;
+    serial_write("wordpad: preview close\n");
+}
+
+static void wp_prev_step(int d)
+{
+    if (!preview_mode) return;
+    int np = preview_page + d;
+    if (np < 0) np = 0;
+    if (np >= preview_pages) np = preview_pages - 1;
+    if (np == preview_page) return;
+    preview_page = np;
+    wp_log_prev_page();
+}
+
+static void wp_prev_print(void)
+{
+    static char pb[WP_MAX + 4096];
+    rebuild();
+    int n = 0;
+    n = wp_app(pb, (int)sizeof pb, n, "WindClone - Impression WordPad\nDocument: ");
+    n = wp_app(pb, (int)sizeof pb, n, has_file ? filename : "document");
+    for (int p = 0; p < preview_pages; p++) {
+        n = wp_app(pb, (int)sizeof pb, n, "\nPage ");
+        n = wp_appnum(pb, (int)sizeof pb, n, p + 1);
+        n = wp_app(pb, (int)sizeof pb, n, "/");
+        n = wp_appnum(pb, (int)sizeof pb, n, preview_pages);
+        n = wp_app(pb, (int)sizeof pb, n, "\n\n");
+        int first = p * WP_PREV_LINES;
+        int last = first + WP_PREV_LINES;
+        if (last > vcount) last = vcount;
+        for (int li = first; li < last; li++) {
+            int st = vstart[li], ln = vlen[li];
+            for (int k = 0; k < ln && n < (int)sizeof pb - 4; k++) {
+                char c = buf[st + k];
+                pb[n++] = (c == '\t') ? ' ' : c;
+            }
+            pb[n++] = '\n';
+            pb[n] = '\0';
+        }
+        if (p + 1 < preview_pages && n < (int)sizeof pb - 4) {
+            pb[n++] = '\f'; pb[n++] = '\n'; pb[n] = '\0';
+        }
+    }
+    char path[160]; int bytes = 0;
+    if (printpreview_emit("wordpad", has_file ? filename : "document", pb, n,
+                          path, (int)sizeof path, &bytes) == 0) {
+        serial_write("wordpad: print ");
+        serial_write(path);
+        serial_write(" bytes=");
+        serial_write_dec((uint64_t)bytes);
+        serial_write("\n");
+        wcopy(status, (int)sizeof status, "Imprime");
+    } else {
+        serial_write("wordpad: print failed\n");
+    }
 }
 
 static void rebuild(void)
@@ -647,6 +754,9 @@ void wordpad_open(const char *path)
     wc_clip_len = 0;
     scroll = 0;
     dl = 0;
+    preview_mode = 0;
+    preview_page = 0;
+    preview_pages = 1;
     esc_state = 0;
     wp_image_clear();
     wp_table_clear();
@@ -664,6 +774,7 @@ int wordpad_request_close(void) { if (!active) return 0; if (dirty) { dl = 3; re
 void wordpad_close(void)
 {
     if (!active) return;
+    preview_mode = 0;
     active = 0;
     serial_write("wordpad: closed\n");
 }
@@ -805,6 +916,10 @@ static void do_replace_all_wp(void)
 void wordpad_key(int ch)
 {
     if (!active) return;
+    if (preview_mode) {
+        if (ch == 27) wp_prev_close();
+        return;
+    }
     if (fdlg) {
         if (ch == 27) { fdlg = 0; return; }
         if (ch == '\n') {
@@ -934,7 +1049,17 @@ void wordpad_key(int ch)
 void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
 {
     if (!active) return;
-    (void)wh;
+    if (preview_mode) {
+        (void)wh;
+        int rx = mx - wx, ry = my - wy;
+        if (ry >= 8 && ry < 36) {
+            if (rx >= 12 && rx < 142) { wp_prev_step(-1); return; }
+            if (rx >= 148 && rx < 278) { wp_prev_step(1); return; }
+            if (rx >= 294 && rx < 382) { wp_prev_print(); return; }
+            if (rx >= 390 && rx < 470) { wp_prev_close(); return; }
+        }
+        return;
+    }
     if (dl) {
         /* Dialog centred: OK and Cancel buttons. */
         int dw = 420, dh = 150;
@@ -1046,10 +1171,15 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
             }
         }
     }
-    /* Table button: bottom right above status bar. */
+    /* Table and print-preview buttons: bottom right above status bar. */
     {
         int ax0 = wx + 10, aw0 = ww - 20;
         int tbx = ax0 + aw0 - 100, tby = wy + wh - 62;
+        int abx = tbx - 94;
+        if (mx >= abx && mx < abx + 86 && my >= tby && my < tby + 26) {
+            wp_prev_open();
+            return;
+        }
         if (mx >= tbx && mx < tbx + 86 && my >= tby && my < tby + 26) {
             wp_table_insert();
             return;
@@ -1100,9 +1230,84 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
     }
 }
 
+static void wp_draw_preview(int x, int y, int w, int h)
+{
+    gfx_fill(x, y, w, h, gfx_rgb(0xE9, 0xEC, 0xF0));
+    gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
+    gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    struct { int bx, bw; const char *label; } pb[] = {
+        { 12, 130, "Page precedente" },
+        { 148, 130, "Page suivante" },
+        { 294, 88, "Imprimer" },
+        { 390, 80, "Fermer" },
+    };
+    for (int i = 0; i < 4; i++) {
+        gfx_fill(x + pb[i].bx, y + 8, pb[i].bw, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(x + pb[i].bx, y + 8, pb[i].bw, 28, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(x + pb[i].bx + 8, y + 15, pb[i].label, gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    char pg[48]; int pn = 0;
+    pg[pn++] = 'P'; pg[pn++] = 'a'; pg[pn++] = 'g'; pg[pn++] = 'e'; pg[pn++] = ' ';
+    int v = preview_page + 1;
+    char num[12]; int nl = 0;
+    if (v == 0) num[nl++] = '0';
+    while (v > 0) { num[nl++] = (char)('0' + v % 10); v /= 10; }
+    while (nl > 0 && pn < 40) pg[pn++] = num[--nl];
+    pg[pn++] = ' '; pg[pn++] = '/'; pg[pn++] = ' ';
+    v = preview_pages; nl = 0;
+    if (v == 0) num[nl++] = '0';
+    while (v > 0) { num[nl++] = (char)('0' + v % 10); v /= 10; }
+    while (nl > 0 && pn < 46) pg[pn++] = num[--nl];
+    pg[pn] = '\0';
+    gfx_text_ui(x + 486, y + 15, pg, gfx_rgb(0x1A, 0x1A, 0x1A));
+
+    int aw = w - 32, ah = h - 56 - 16;
+    if (aw < 80) aw = 80;
+    if (ah < 80) ah = 80;
+    int pw = 440, phh = 560;
+    int dw = aw, dh = ah;
+    if (dw * phh > dh * pw) dw = dh * pw / phh;
+    else dh = dw * phh / pw;
+    if (dw < 40) dw = 40;
+    if (dh < 40) dh = 40;
+    int dx = x + (w - dw) / 2;
+    int dy = y + 56 + (h - 56 - 16 - dh) / 2;
+    gfx_fill(dx + 4, dy + 4, dw, dh, gfx_rgb(0xB8, 0xBC, 0xC4));
+    gfx_fill(dx, dy, dw, dh, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_frame(dx, dy, dw, dh, gfx_rgb(0x90, 0x94, 0x9C));
+    rebuild();
+    const char *title = has_file ? filename : "Sans titre";
+    gfx_text_ui_ellipsis(dx + 22, dy + 20, title, dw - 44, gfx_rgb(0x5C, 0x5C, 0x5C));
+    gfx_fill(dx + 22, dy + 38, dw - 44, 1, gfx_rgb(0xD0, 0xD0, 0xD0));
+    int lh = (dh - 92) / WP_PREV_LINES;
+    if (lh < 10) lh = 10;
+    if (lh > 16) lh = 16;
+    int first = preview_page * WP_PREV_LINES;
+    int last = first + WP_PREV_LINES;
+    if (last > vcount) last = vcount;
+    int ly = dy + 50;
+    char tmp[512];
+    for (int li = first; li < last && ly + 12 < dy + dh - 24; li++, ly += lh) {
+        int st = vstart[li], ln = vlen[li];
+        int maxc = (dw - 44) / 7;
+        if (maxc > 510) maxc = 510;
+        if (maxc < 4) maxc = 4;
+        int n = ln < maxc ? ln : maxc;
+        for (int k = 0; k < n; k++) {
+            char c = buf[st + k];
+            tmp[k] = (c == '\t') ? ' ' : c;
+        }
+        tmp[n] = '\0';
+        gfx_text_ui_ellipsis(dx + 22, ly, tmp, dw - 44, gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
+    gfx_text_ui(dx + (dw - gfx_text_ui_width(pg)) / 2, dy + dh - 20, pg,
+                gfx_rgb(0x5C, 0x5C, 0x5C));
+}
+
 void wordpad_draw(int x, int y, int w, int h)
 {
     if (!active) return;
+    if (preview_mode) { wp_draw_preview(x, y, w, h); return; }
     int newcols = (w - 28) / 7;
     if (newcols < 8) newcols = 8;
     if (newcols != vcols) {
@@ -1220,9 +1425,13 @@ void wordpad_draw(int x, int y, int w, int h)
     }
 
     /* Inserted image, drawn after the text. */
-    /* Tableau button bottom right above status bar. */
+    /* Apercu and Tableau buttons bottom right above status bar. */
     {
         int tbx = ax + aw - 100, tby = y + h - 62;
+        int abx = tbx - 94;
+        gfx_fill(abx, tby, 86, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(abx, tby, 86, 26, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(abx + 16, tby + 6, "Apercu", gfx_rgb(0x1A, 0x1A, 0x1A));
         gfx_fill(tbx, tby, 86, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
         gfx_frame(tbx, tby, 86, 26, gfx_rgb(0x80, 0x80, 0x80));
         gfx_text_ui(tbx + 14, tby + 6, "Tableau", gfx_rgb(0x1A, 0x1A, 0x1A));

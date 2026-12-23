@@ -12007,6 +12007,347 @@ def run_pinbar_scenario(iso, shot=None):
     print("    ok: pinbar -> note survived reboot, launched, and unpin persisted")
 
 
+
+def run_exmultiwindow_scenario(iso, shot=None):
+    """Two independent Explorer windows: own folder, selection, scroll, tabs,
+    Ctrl+W closing the last tab closes the window, and drag/drop between them."""
+    disk = _fresh_disk("exmultiwindow")
+    log, monp, qmpp = ("/tmp/wc-exmultiwindow.log", "/tmp/wc-exmultiwindow-mon", "/tmp/wc-exmultiwindow-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /docs/commandes.txt /tmp/glisse.txt\n")
+        _settings_wait_after(log, mark, r"shell: copied /docs/commandes\.txt -> /tmp/glisse\.txt \(486 bytes\)", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # First window: Program Files (many rows), select row 0 and scroll.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Program Files")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address bin", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 4\d", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer select \S+", 20)
+        mark = _log_size(log)
+        mon.move_to(400, 300)
+        time.sleep(0.3)
+        mon.wheel(1)
+        time.sleep(0.2)
+        _settings_wait_after(log, mark, r"wm: explorer scroll [1-9]\d* \d+", 20)
+        time.sleep(0.3)
+        # Second window opened by the explorer2 command.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("explorer2")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"shell: running 'explorer2' from the prompt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer window new 2", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inst 2 opened path=docs rows=5", 20)
+        time.sleep(0.4)
+        # Second window: its own folder and selection.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Downloads")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer inst 2 path=tmp rows=2", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(520, 321)
+        _settings_wait_after(log, mark, r"wm: explorer inst 2 path=tmp rows=2 sel=2 page=0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exmultiwindow.png")
+        if shot:
+            mon.shot(shot)
+        # Switch window 1 to Documents, then raise window 2 again for the drag source.
+        mark = _log_size(log)
+        mon.click(150, 70)
+        time.sleep(0.3)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-tab")
+        _settings_wait_after(log, mark, r"wm: switched to 'Explorateur de fichiers \(2\)'", 20)
+        time.sleep(0.4)
+        # Drag demo.bat from window 2 (tmp) into window 1 (docs, left pane).
+        mark = _log_size(log)
+        mon.drag(520, 321, -370, -21)
+        _settings_wait_after(log, mark, r"wm: explorer drop .*glisse\.txt -> .*glisse\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move glisse\.txt", 20)
+        time.sleep(0.4)
+        # Raise window 1 through its visible title strip and test tabs.
+        mark = _log_size(log)
+        mon.click(150, 70)
+        time.sleep(0.3)
+        mon.key("ctrl-t")
+        _settings_wait_after(log, mark, r"explorer: tab new docs", 20)
+        _settings_wait_after(log, mark, r"wm: explorer tab new 2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(166, 108)
+        _settings_wait_after(log, mark, r"explorer: tab switch 1/2", 20)
+        mark = _log_size(log)
+        mon.click(288, 108)
+        _settings_wait_after(log, mark, r"explorer: tab switch 2/2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exmultiwindow-tabs.png")
+        mark = _log_size(log)
+        mon.key("ctrl-w")
+        _settings_wait_after(log, mark, r"wm: explorer tab close 1", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-w")
+        _settings_wait_after(log, mark, r"wm: explorer window close inst=1", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Window 2 must still be alive after window 1 closed via its last tab.
+        txt = open(log, errors="replace").read()
+        if txt.count("wm: explorer window close inst=") != 1:
+            raise SystemExit("exmultiwindow: window 2 closed unexpectedly")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exmultiwindow -> deux fenetres independantes, onglets, Ctrl+W ferme la fenetre, glisser-deposer entre fenetres")
+
+
+def run_taskthumb_scenario(iso, shot=None):
+    """Taskbar hover shows a real window thumbnail, click activates, middle click closes,
+    and two Explorer windows share one grouped taskbar button."""
+    disk = _fresh_disk("taskthumb")
+    log, monp, qmpp = ("/tmp/wc-taskthumb.log", "/tmp/wc-taskthumb-mon", "/tmp/wc-taskthumb-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("explorer2")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer window new 2", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inst 2 opened path=docs rows=5", 20)
+        _settings_wait(log, r"wm: window group", 20)
+        time.sleep(0.5)
+        sx, _ = _wc_start_button(log, H)
+        tb_x = sx + (TB_BTN + TB_GAP) * 3
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show ", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-taskthumb.png")
+        if shot:
+            mon.shot(shot)
+        # Click the thumbnail card: activates the previewed window.
+        card_x = tb_x - 130
+        if card_x < 4:
+            card_x = 4
+        if card_x + 260 > W - 4:
+            card_x = W - 4 - 260
+        card_y = H - TASKBAR_H - 8 - 210
+        mark = _log_size(log)
+        mon.move_rel(card_x + 130 - tb_x, card_y + 100 - tb_y)
+        time.sleep(0.4)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.25)
+        mon.cmd("mouse_button 0")
+        time.sleep(0.3)
+        _settings_wait_after(log, mark, r"wm: thumbnail activate ", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail hide", 20)
+        time.sleep(0.4)
+        # Hover again and close the window with the middle click on the card.
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=\d+ w=\d+ h=\d+", 20)
+        time.sleep(0.3)
+        mon.move_rel(card_x + 130 - tb_x, card_y + 100 - tb_y)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.button("middle", True)
+        time.sleep(0.2)
+        mon.qmp.button("middle", False)
+        time.sleep(0.3)
+        _settings_wait_after(log, mark, r"wm: thumbnail close \d+ ", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskthumb -> vignette reelle au survol, clic active, clic milieu ferme, fenetres Exploreur regroupees")
+
+
+def run_timelang_scenario(iso, shot=None):
+    """Settings Time and language: timezone, 12h/24h, first day and language apply
+    immediately to taskbar, calendar and file dates."""
+    disk = _fresh_disk("timelang")
+    log, monp, qmpp = ("/tmp/wc-timelang.log", "/tmp/wc-timelang-mon", "/tmp/wc-timelang-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(526, 205)
+        _settings_wait_after(log, mark, r"settings: time24 12", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar clock format 12", 20)
+        mark = _log_size(log)
+        mon.click(720, 378)
+        _settings_wait_after(log, mark, r"settings: timezone 1 offset 60 name=Europe/Paris", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar clock tz offset 60", 20)
+        mark = _log_size(log)
+        mon.click(539, 561)
+        _settings_wait_after(log, mark, r"settings: firstday sun", 20)
+        _settings_wait_after(log, mark, r"wm: calendar firstday=sun", 20)
+        mark = _log_size(log)
+        mon.click(407, 291)
+        _settings_wait_after(log, mark, r"settings: language fr", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar date lang=fr", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-timelang-settings.png")
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Calendar opens with Sunday first and English names.
+        mark = _log_size(log)
+        mon.click(W - 60, H - 24)
+        _settings_wait_after(log, mark, r"wm: calendar opened .*firstday=sun lang=fr", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-timelang.png")
+        if shot:
+            mon.shot(shot)
+        mon.key("esc")
+        time.sleep(0.3)
+        # Explorer file dates use the new language and timezone immediately.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: explorer opened", 20)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-timelang-explorer.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: timelang -> fuseau Paris, 12 h, premier jour dimanche et anglais appliques tout de suite")
+
+
+def run_devmgr_scenario(iso, shot=None):
+    """Device Manager: categories, properties, disable/enable with real network effect,
+    and an error device reported."""
+    disk = _fresh_disk("devmgr")
+    log, monp, qmpp = ("/tmp/wc-devmgr.log", "/tmp/wc-devmgr-mon", "/tmp/wc-devmgr-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "devmgr", r"devmgr: opened", 30)
+        _settings_wait(log, r"shell: running 'devmgr' from the prompt", 20)
+        _settings_wait(log, r"wm: devmgr opened via shell", 20)
+        _settings_wait(log, r"devmgr: devices 8 errors=1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(200, 296)  # net-e1000 row
+        _settings_wait_after(log, mark, r"devmgr: select net-e1000", 20)
+        _settings_wait_after(log, mark, r"devmgr: properties id=net-e1000 name=Carte reseau e1000 driver=e1000 2\.1 state=ok", 20)
+        mark = _log_size(log)
+        mon.click(456, 378)  # Desactiver
+        _settings_wait_after(log, mark, r"devmgr: disable net-e1000", 20)
+        _settings_wait_after(log, mark, r"devmgr: effect net off", 20)
+        _settings_wait_after(log, mark, r"settings: reseau desactive", 20)
+        _settings_wait_after(log, mark, r"wm: tray net icon disconnected", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-devmgr-desactive.png")
+        mark = _log_size(log)
+        mon.click(456, 378)  # Reactiver
+        _settings_wait_after(log, mark, r"devmgr: enable net-e1000", 20)
+        _settings_wait_after(log, mark, r"devmgr: effect net on", 20)
+        _settings_wait_after(log, mark, r"settings: reseau actif", 20)
+        mark = _log_size(log)
+        mon.click(200, 448)  # usb-audio row (error)
+        _settings_wait_after(log, mark, r"devmgr: select usb-audio", 20)
+        _settings_wait_after(log, mark, r"devmgr: properties id=usb-audio name=Haut-parleurs USB driver=usb-audio absent state=error", 20)
+        _settings_wait_after(log, mark, r"devmgr: error usb-audio", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-devmgr.png")
+        if shot:
+            mon.shot(shot)
+        mon.key("esc")
+        _settings_wait(log, r"devmgr: closed", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: devmgr -> categories, proprietes, desactiver/reactiver le reseau, peripherique en erreur signale")
+
+
+def run_printpreview_scenario(iso, shot=None):
+    """WordPad and PDF preview: paginated page, previous/next, print to /Impression."""
+    disk = _fresh_disk("printpreview")
+    log, monp, qmpp = ("/tmp/wc-printpreview.log", "/tmp/wc-printpreview-mon", "/tmp/wc-printpreview-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 9, r"wordpad: opened new", 30)
+        time.sleep(0.4)
+        mon.click(320, 320)
+        time.sleep(0.2)
+        mon.type_fast("ligne\n" * 26)
+        _settings_wait(log, r"wordpad: caret 156", 25)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(698, 565)  # Apercu button in WordPad
+        _settings_wait_after(log, mark, r"wordpad: preview open pages=2", 20)
+        _settings_wait_after(log, mark, r"wordpad: preview page 1/2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-printpreview.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.click(314, 109)  # Page suivante
+        _settings_wait_after(log, mark, r"wordpad: preview page 2/2", 20)
+        mark = _log_size(log)
+        mon.click(178, 109)  # Page precedente
+        _settings_wait_after(log, mark, r"wordpad: preview page 1/2", 20)
+        mark = _log_size(log)
+        mon.click(439, 109)  # Imprimer
+        _settings_wait_after(log, mark, r"wordpad: print /Impression/document-\d{8}-\d{4}\.txt bytes=\d+", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(531, 109)  # Fermer
+        _settings_wait_after(log, mark, r"wordpad: preview close", 20)
+        # PDF viewer preview and print.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("pdf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: pdf opened via shell", 20)
+        _settings_wait_after(log, mark, r"pdf: opened /docs/demo\.pdf pages=\d+ lines=\d+", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(659, 124)  # Apercu button in PDF toolbar
+        _settings_wait_after(log, mark, r"pdf: preview open pages=\d+", 20)
+        _settings_wait_after(log, mark, r"pdf: preview page 1/\d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-printpreview-pdf.png")
+        mark = _log_size(log)
+        mon.click(469, 124)  # Imprimer
+        _settings_wait_after(log, mark, r"pdf: print /Impression/demo-\d{8}-\d{4}\.txt bytes=\d+", 20)
+        mark = _log_size(log)
+        mon.click(561, 124)  # Fermer
+        _settings_wait_after(log, mark, r"pdf: preview close", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: printpreview -> WordPad 2 pages, precedente/suivante, PDF apercu, impressions dans /Impression")
+
+
 def _fresh_disk(name):
     path = "/tmp/wc-%s-scenario.img" % name
     try:
@@ -13106,10 +13447,10 @@ def run_datelangue_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"settings: page time_language", 20)
         mark = _log_size(log1)
         mon.click(526, 219)
-        _settings_wait_after(log1, mark, r"settings: time format 12", 20)
+        _settings_wait_after(log1, mark, r"settings: time24 12", 20)
         _settings_wait_after(log1, mark, r"wm: taskbar clock format 12", 20)
         mark = _log_size(log1)
-        mon.click(603, 451)
+        mon.click(700, 378)
         _settings_wait_after(log1, mark, r"settings: timezone 1 offset 60", 20)
         _settings_wait_after(log1, mark, r"wm: taskbar clock tz offset 60", 20)
         time.sleep(0.4)
@@ -13753,7 +14094,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.450 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.451 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13764,7 +14105,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.450, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.451, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15557,7 +15898,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.451\n")
+        fh.write("0.1.452\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15577,8 +15918,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.450 remote=0\.1\.451 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.451", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.451 remote=0\.1\.452 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.452", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15622,7 +15963,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.450, date de verification, bouton compare 0.1.451, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.451, date de verification, bouton compare 0.1.452, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -18553,6 +18894,26 @@ def main():
 
     if sc == "exnew":
         run_exnew_scenario(iso, shot)
+        return
+
+    if sc == "exmultiwindow":
+        run_exmultiwindow_scenario(iso, shot)
+        return
+
+    if sc == "taskthumb":
+        run_taskthumb_scenario(iso, shot)
+        return
+
+    if sc == "timelang":
+        run_timelang_scenario(iso, shot)
+        return
+
+    if sc == "devmgr":
+        run_devmgr_scenario(iso, shot)
+        return
+
+    if sc == "printpreview":
+        run_printpreview_scenario(iso, shot)
         return
 
     if sc == "photobrowse":
