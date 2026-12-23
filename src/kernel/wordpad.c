@@ -55,6 +55,9 @@ static int  wp_img_w = 0, wp_img_h = 0;
 static int  wp_img_mode = 1;
 static uint8_t wp_img_rgb[WP_IMG_MAXW * WP_IMG_MAXH * 3];
 static int wp_img_btn_x, wp_img_btn_y;
+/* Simple table: rows x cols, persisted as {\wctbl R C}. */
+static int wp_tbl_rows = 0, wp_tbl_cols = 0;
+static int wp_tbl_btn_x = 0, wp_tbl_btn_y = 0;
 static int fdlg;               /* 0 none, 1 find, 2 replace */
 static char find_text[64]; static int find_len = 0;
 static char repl_text[64]; static int repl_len = 0;
@@ -219,6 +222,61 @@ static void wp_image_clear(void)
     wp_img_mode = 1;
 }
 
+static void wp_table_clear(void)
+{
+    wp_tbl_rows = 0;
+    wp_tbl_cols = 0;
+}
+
+static void wp_table_log(const char *op)
+{
+    serial_write("wordpad: table ");
+    serial_write(op);
+    serial_write(" ");
+    serial_write_dec((uint64_t)wp_tbl_rows);
+    serial_write("x");
+    serial_write_dec((uint64_t)wp_tbl_cols);
+    serial_write("\n");
+}
+
+static void wp_table_insert(void)
+{
+    wp_tbl_rows = 2;
+    wp_tbl_cols = 2;
+    wp_table_log("inserted");
+    dirty = 1;
+    wcopy(status, (int)sizeof status, "Tableau 2x2 insere");
+}
+
+static void wp_table_add_row(void)
+{
+    if (wp_tbl_rows <= 0) return;
+    if (wp_tbl_rows < 8) wp_tbl_rows++;
+    wp_table_log("add row");
+    dirty = 1;
+}
+static void wp_table_del_row(void)
+{
+    if (wp_tbl_rows <= 0) return;
+    if (wp_tbl_rows > 1) wp_tbl_rows--;
+    wp_table_log("del row");
+    dirty = 1;
+}
+static void wp_table_add_col(void)
+{
+    if (wp_tbl_cols <= 0) return;
+    if (wp_tbl_cols < 8) wp_tbl_cols++;
+    wp_table_log("add col");
+    dirty = 1;
+}
+static void wp_table_del_col(void)
+{
+    if (wp_tbl_cols <= 0) return;
+    if (wp_tbl_cols > 1) wp_tbl_cols--;
+    wp_table_log("del col");
+    dirty = 1;
+}
+
 static int wp_load_image(const char *path)
 {
     if (!wp_is_image_ext(path)) return 0;
@@ -330,6 +388,14 @@ static int build_rtf(char *out, int cap)
         out[o++] = (char)('0' + (wp_img_mode & 3));
         out[o++] = '}';
     }
+    if (wp_tbl_rows > 0 && wp_tbl_cols > 0) {
+        const char *tp = "{\\wctbl ";
+        for (int k = 0; tp[k] && o < cap - 12; k++) out[o++] = tp[k];
+        out[o++] = (char)('0' + (wp_tbl_rows % 10));
+        out[o++] = ' ';
+        out[o++] = (char)('0' + (wp_tbl_cols % 10));
+        out[o++] = '}';
+    }
     out[o++] = '}';
     out[o] = '\0';
     return o;
@@ -381,6 +447,27 @@ static int load_rtf(const char *data, int n)
         char ch = data[i];
         if (ch == '{') {
             i++;
+            /* Our table marker group: {\wctbl R C}. */
+            if (i + 6 < n && data[i] == '\\' && data[i+1] == 'w' &&
+                data[i+2] == 'c' && data[i+3] == 't' &&
+                data[i+4] == 'b' && data[i+5] == 'l') {
+                int endg = i;
+                while (endg < n && data[endg] != '}') endg++;
+                int q = i + 6, rr = 0, cc = 0;
+                while (q < endg && data[q] == ' ') q++;
+                while (q < endg && data[q] >= '0' && data[q] <= '9') { rr = rr * 10 + (data[q] - '0'); q++; }
+                while (q < endg && data[q] == ' ') q++;
+                while (q < endg && data[q] >= '0' && data[q] <= '9') { cc = cc * 10 + (data[q] - '0'); q++; }
+                if (rr >= 1 && cc >= 1) {
+                    if (rr > 8) rr = 8;
+                    if (cc > 8) cc = 8;
+                    wp_tbl_rows = rr;
+                    wp_tbl_cols = cc;
+                    wp_table_log("loaded");
+                }
+                i = endg < n ? endg + 1 : n;
+                continue;
+            }
             /* Our image marker group: {\pict\wcimg <path> \wcsize N}. */
             if (i + 5 < n && data[i] == '\\' && data[i+1] == 'p' &&
                 data[i+2] == 'i' && data[i+3] == 'c' && data[i+4] == 't') {
@@ -518,6 +605,7 @@ static void open_path(const char *path)
     vfs_close((int)fd);
     tmp[n] = '\0';
     wp_image_clear();
+    wp_table_clear();
     /* UTF-16LE with BOM is converted to plain text. */
     if (n >= 2 && (unsigned char)tmp[0] == 0xFF && (unsigned char)tmp[1] == 0xFE) {
         int o = 0;
@@ -561,6 +649,7 @@ void wordpad_open(const char *path)
     dl = 0;
     esc_state = 0;
     wp_image_clear();
+    wp_table_clear();
     buf[0] = '\0';
     wcopy(status, (int)sizeof status, tr("wordpad_ready"));
     if (path && path[0]) open_path(path);
@@ -864,6 +953,7 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
             cur_fmt = 0; cur_size = 1; cur_align = 0;
             filename[0] = '\0'; buf[0] = '\0'; scroll = 0;
             wp_image_clear();
+            wp_table_clear();
             rebuild();
             serial_write("wordpad: new\n");
             return;
@@ -955,6 +1045,27 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
                 return;
             }
         }
+    }
+    /* Table button: bottom right above status bar. */
+    {
+        int ax0 = wx + 10, aw0 = ww - 20;
+        int tbx = ax0 + aw0 - 100, tby = wy + wh - 62;
+        if (mx >= tbx && mx < tbx + 86 && my >= tby && my < tby + 26) {
+            wp_table_insert();
+            return;
+        }
+    }
+    /* Table controls under the table: +L, -L, +C, -C, X. */
+    if (wp_tbl_rows > 0 && wp_tbl_cols > 0 &&
+        my >= wp_tbl_btn_y && my < wp_tbl_btn_y + 20 &&
+        mx >= wp_tbl_btn_x && mx < wp_tbl_btn_x + 5 * 32) {
+        int b = (mx - wp_tbl_btn_x) / 32;
+        if (b == 0) wp_table_add_row();
+        else if (b == 1) wp_table_del_row();
+        else if (b == 2) wp_table_add_col();
+        else if (b == 3) wp_table_del_col();
+        else if (b == 4) { wp_table_clear(); dirty = 1; serial_write("wordpad: table removed\n"); }
+        return;
     }
     /* Image size buttons: petite, moyenne, originale. */
     if (wp_img_w > 0 && my >= wp_img_btn_y && my < wp_img_btn_y + 20 &&
@@ -1109,6 +1220,13 @@ void wordpad_draw(int x, int y, int w, int h)
     }
 
     /* Inserted image, drawn after the text. */
+    /* Tableau button bottom right above status bar. */
+    {
+        int tbx = ax + aw - 100, tby = y + h - 62;
+        gfx_fill(tbx, tby, 86, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(tbx, tby, 86, 26, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(tbx + 14, tby + 6, "Tableau", gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
     if (wp_img_w > 0 && wp_img_h > 0) {
         int dw, dh;
         if (wp_img_mode == 0) dw = 160;
@@ -1147,6 +1265,39 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_text_ui(wp_img_btn_x + 104, wp_img_btn_y + 3,
                     wp_img_mode == 0 ? "Petite" : (wp_img_mode == 1 ? "Moyenne" : "Originale"),
                     gfx_rgb(0x5C, 0x5C, 0x5C));
+    }
+
+    /* Simple table grid, drawn under the text. */
+    if (wp_tbl_rows > 0 && wp_tbl_cols > 0) {
+        int tx = ax + 8;
+        int ty = ay + 6 + (vcount > 0 ? vcount : 1) * 16;
+        if (wp_img_w > 0) ty = ay + 70;
+        if (ty > y + h - 120) ty = y + h - 120;
+        int cw = 90, rh = 24;
+        for (int r = 0; r < wp_tbl_rows; r++) {
+            for (int c = 0; c < wp_tbl_cols; c++) {
+                int cxx = tx + c * cw, cyy = ty + r * rh;
+                gfx_fill(cxx, cyy, cw, rh, gfx_rgb(0xFF, 0xFF, 0xFF));
+                gfx_frame(cxx, cyy, cw, rh, gfx_rgb(0x60, 0x60, 0x60));
+            }
+        }
+        wp_tbl_btn_x = tx;
+        wp_tbl_btn_y = ty + wp_tbl_rows * rh + 6;
+        const char *tl[5] = { "+L", "-L", "+C", "-C", "X" };
+        for (int i = 0; i < 5; i++) {
+            int bx = wp_tbl_btn_x + i * 32;
+            gfx_fill(bx, wp_tbl_btn_y, 28, 20, gfx_rgb(0xFA, 0xFA, 0xFA));
+            gfx_frame(bx, wp_tbl_btn_y, 28, 20, gfx_rgb(0x80, 0x80, 0x80));
+            gfx_text_ui(bx + 7, wp_tbl_btn_y + 3, tl[i], gfx_rgb(0x1A, 0x1A, 0x1A));
+        }
+        char tn[32]; int tnl = 0;
+        const char *tp = "Tableau ";
+        for (int i = 0; tp[i]; i++) tn[tnl++] = tp[i];
+        tn[tnl++] = (char)('0' + wp_tbl_rows);
+        tn[tnl++] = 'x';
+        tn[tnl++] = (char)('0' + wp_tbl_cols);
+        tn[tnl] = '\0';
+        gfx_text_ui(wp_tbl_btn_x + 5 * 32 + 8, wp_tbl_btn_y + 3, tn, gfx_rgb(0x5C, 0x5C, 0x5C));
     }
 
     /* Status bar */

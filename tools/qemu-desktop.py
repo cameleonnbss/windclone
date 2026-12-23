@@ -13718,7 +13718,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.447 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.448 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13729,7 +13729,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.447, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.448, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15522,7 +15522,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.448\n")
+        fh.write("0.1.449\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15542,8 +15542,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.447 remote=0\.1\.448 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.448", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.448 remote=0\.1\.449 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.449", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15587,7 +15587,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.447, date de verification, bouton compare 0.1.448, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.448, date de verification, bouton compare 0.1.449, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -17433,6 +17433,355 @@ def run_notifquiet_scenario(iso, shot=None):
 
 
 
+
+def run_ziptools_scenario(iso, shot=None):
+    """Explorer: compress a recursive folder to ZIP, check entries, rename the
+    source away, extract the ZIP into another folder, and handle a conflict."""
+    disk = _fresh_disk("ziptools")
+    log, monp, qmpp = ("/tmp/wc-ziptools.log", "/tmp/wc-ziptools-mon", "/tmp/wc-ziptools-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        for cmd, pat in [
+            ("md /docs/ZipWork\n", r"shell: md docs/ZipWork"),
+            ("md /docs/ZipWork/Source\n", r"shell: md docs/ZipWork/Source"),
+            ("md /docs/ZipWork/Source/sous\n", r"shell: md docs/ZipWork/Source/sous"),
+        ]:
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, pat, 20)
+        for cmd in ["echo alpha > /docs/ZipWork/Source/a.txt\n",
+                    "echo beta > /docs/ZipWork/Source/sous/b.txt\n"]:
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: explorer opened", 25)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/ZipWork")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/ZipWork", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.5)
+        # Compress folder Source from the context menu (ZIP panel above menu, line 0).
+        mark = _log_size(log)
+        mon.right_click(400, 246)
+        _settings_wait_after(log, mark, r"wm: explorer context menu Source", 20)
+        time.sleep(0.3)
+        mon.click(460, 143)
+        _settings_wait_after(log, mark, r"explorer: zip menu compress Source", 20)
+        _settings_wait_after(log, mark, r"explorer: zip compress docs/ZipWork/Source -> docs/ZipWork/Source\.zip files=2 bytes=\d+", 20)
+        _settings_wait_after(log, mark, r"explorer: compressed docs/ZipWork/Source\.zip files=2 bytes=\d+", 20)
+        _settings_wait_after(log, mark, r"explorer: zip done compress docs/ZipWork/Source\.zip", 20)
+        time.sleep(0.4)
+        # Rename the source folder away so extraction creates another folder.
+        mark = _log_size(log)
+        mon.click(400, 246)
+        _settings_wait_after(log, mark, r"wm: explorer select Source\b", 20)
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        mon.type_text("SourceOld")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/ZipWork/Source -> docs/ZipWork/SourceOld", 20)
+        time.sleep(0.4)
+        # Right-click Source.zip (row 1, after the SourceOld folder) and extract.
+        mark = _log_size(log)
+        mon.right_click(400, 272)
+        _settings_wait_after(log, mark, r"wm: explorer context menu Source\.zip", 20)
+        time.sleep(0.3)
+        mon.click(460, 165)
+        _settings_wait_after(log, mark, r"explorer: zip menu extract Source\.zip", 20)
+        _settings_wait_after(log, mark, r"explorer: zip entry Source/a\.txt 6", 20)
+        _settings_wait_after(log, mark, r"explorer: zip entry Source/sous/b\.txt 5", 20)
+        _settings_wait_after(log, mark, r"explorer: extracted docs/ZipWork/Source\.zip -> docs/ZipWork/Source files=2 bytes=11", 20)
+        _settings_wait_after(log, mark, r"explorer: zip done extract docs/ZipWork/Source", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-ziptools.png")
+        # Open the extracted folder and verify its two entries are listed.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/ZipWork/Source/Source")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/ZipWork/Source/Source", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-ziptools-extrait.png")
+        # Back in ZipWork, extract again: conflict dialog, keep existing files.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/ZipWork")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/ZipWork", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(400, 298)
+        _settings_wait_after(log, mark, r"wm: explorer context menu Source\.zip", 20)
+        time.sleep(0.3)
+        mon.click(460, 165)
+        _settings_wait_after(log, mark, r"explorer: zip conflict dialog docs/ZipWork/Source", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-ziptools-conflict.png")
+        mark = _log_size(log)
+        mon.click(480, 370)                     # Conserver
+        _settings_wait_after(log, mark, r"explorer: zip conflict choice keep", 20)
+        _settings_wait_after(log, mark, r"explorer: zip conflict keep", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: ziptools -> dossier recursif compresse en ZIP, contenu verifie, extraction dans un autre dossier, conflit Conserver")
+
+
+def run_trayicons_scenario(iso, shot=None):
+    """Notification area: one mini icon per open app window, click brings the
+    window forward; clock, network and volume icons open their panels."""
+    disk = _fresh_disk("trayicons")
+    log, monp, qmpp = ("/tmp/wc-trayicons.log", "/tmp/wc-trayicons-mon", "/tmp/wc-trayicons-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("calc")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"calc: ready", 25)
+        _settings_wait_after(log, mark, r"wm: tray apps 2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-trayicons-apps.png")
+        # First application icon (leftmost, at W-268..W-250).
+        mark = _log_size(log)
+        mon.click(W - 246 - 22 + 8, H - 26)
+        _settings_wait_after(log, mark, r"wm: tray app click .+ pid \d+", 20)
+        _settings_wait_after(log, mark, r"wm: tray app activate .+", 20)
+        time.sleep(0.3)
+        # Clock -> calendar.
+        mark = _log_size(log)
+        mon.click(W - 40, H - TASKBAR_H + 22)
+        _settings_wait_after(log, mark, r"wm: calendar opened \d+/\d+", 20)
+        mark = _log_size(log)
+        mon.click(W - 40, H - TASKBAR_H + 22)
+        _settings_wait_after(log, mark, r"wm: calendar closed", 20)
+        # Network -> network panel.
+        mark = _log_size(log)
+        mon.click(W - 198, H - 26)
+        _settings_wait_after(log, mark, r"wm: tray net connected", 20)
+        _settings_wait_after(log, mark, r"wm: network panel opened", 20)
+        time.sleep(0.3)
+        # Volume -> quick settings panel.
+        mark = _log_size(log)
+        mon.click(W - 172, H - 26)
+        _settings_wait_after(log, mark, r"wm: tray volume", 20)
+        _settings_wait_after(log, mark, r"wm: quick settings opened", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-trayicons.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: trayicons -> une icone par fenetre, clic ramene la fenetre, horloge calendrier, reseau panneau reseau, volume panneau volume")
+
+
+def run_lockslide_scenario(iso, shot=None):
+    """Lock screen (Win+L): large clock/date, changing background, recent
+    notifications, account chips and Changer d'utilisateur."""
+    disk = _fresh_disk("lockslide")
+    log, monp, qmpp = ("/tmp/wc-lockslide.log", "/tmp/wc-lockslide-mon", "/tmp/wc-lockslide-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        _settings_wait(log, r"notif: saved 1", 20)
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        _settings_wait_after(log, mark, r"notif: saved 2", 20)
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-l")
+        _settings_wait_after(log, mark, r"wm: lock screen wall 1", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen ready wall=1 notifs=2", 20)
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(lx + 40 + 40, ly + 106 + 12)
+        _settings_wait_after(log, mark, r"wm: lock screen selected user", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-lockslide-1.png")
+        # Unlock with Enter (passwordless user).
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlocked", 25)
+        # Lock again: the background changes to the second wallpaper.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-l")
+        _settings_wait_after(log, mark, r"wm: lock screen wall 2", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen ready wall=2 notifs=2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-lockslide-2.png")
+        # Changer d'utilisateur button (bottom-right).
+        mark = _log_size(log)
+        mon.click(W - 160, H - 46)
+        _settings_wait_after(log, mark, r"wm: lock screen switch user", 20)
+        _settings_wait_after(log, mark, r"wm: switch user", 20)
+        _settings_wait_after(log, mark, r"wm: login ready", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-lockslide-switch.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: unlocked", 25)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: lockslide -> Win+L grand cadrage heure/date, fond different au 2e verrou, notifications recentes, selection compte et Changer d'utilisateur")
+
+
+def run_taskdetail_scenario(iso, shot=None):
+    """Task Manager: Utilisateurs tab, Détails tab with sortable columns and a
+    right-click priority menu on a process."""
+    disk = _fresh_disk("taskdetail")
+    log, monp, qmpp = ("/tmp/wc-taskdetail.log", "/tmp/wc-taskdetail-mon", "/tmp/wc-taskdetail-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "calc\n")
+        _settings_wait_after(log, mark, r"wm: program window opened 'calc' pid (\d+)", 25)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        m = _log_size(log)
+        mon.key("ctrl-shift-esc")
+        _settings_wait_after(log, m, r"taskmgr: opened", 20)
+        time.sleep(0.4)
+        # Utilisateurs tab (bottom button at client x+232..332).
+        mark = _log_size(log)
+        mon.click(171 + 282, 122 + 427 - 36 + 13)
+        _settings_wait_after(log, mark, r"taskmgr: tab users", 20)
+        _settings_wait_after(log, mark, r"taskmgr: users \d+", 20)
+        _settings_wait_after(log, mark, r"taskmgr: user user session 1 state connected mem \d+MB active=1", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-taskdetail-users.png")
+        # Détails tab (bottom button at client x+340..420).
+        mark = _log_size(log)
+        mon.click(171 + 380, 122 + 427 - 36 + 13)
+        _settings_wait_after(log, mark, r"taskmgr: tab details", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        time.sleep(0.5)
+        # Sort by mémoire asc then desc, then by priorité asc.
+        for sx, pat in [(171 + 300, r"taskmgr: details sort mem asc"),
+                        (171 + 300, r"taskmgr: details sort mem desc"),
+                        (171 + 400, r"taskmgr: details sort prio asc"),
+                        (171 + 80, r"taskmgr: details sort name asc")]:
+            mk = _log_size(log)
+            mon.click(sx, 122 + 74)
+            _settings_wait_after(log, mk, pat, 20)
+            time.sleep(0.25)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskdetail.png")
+        # Right-click the calc row, open the priority menu and choose Haute (5).
+        body = open(log, errors="replace").read()
+        seg = body.split("taskmgr: details sort name asc")[-1]
+        rows = re.findall(r"taskmgr: row pid (\d+) name (\w+)", seg)
+        try:
+            cpid = int([p for (p, n) in rows if n == "calc"][-1])
+        except IndexError:
+            raise SystemExit("taskdetail: calc row not listed in details")
+        # The right-click handler reloads proc_list before sorting, so use
+        # the initial process order (shell first, then calc) for the row.
+        oseg = body.split("taskmgr: opened")[-1].split("taskmgr: tab users")[0]
+        orows = re.findall(r"taskmgr: row pid (\d+) name (\w+)", oseg)
+        idx = next(i for i, (p, n) in enumerate(orows) if int(p) == cpid)
+        rx = 171 + 240
+        ry = 122 + 86 + idx * 18 + 9
+        mark = _log_size(log)
+        mon.right_click(rx, ry)
+        _settings_wait_after(log, mark, r"taskmgr: priority menu pid %d" % cpid, 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskdetail-priority.png")
+        mark = _log_size(log)
+        # Menu top at the click position; Haute (5) is entry index 2.
+        mon.click(rx + 60, ry + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"taskmgr: priority pid %d name calc value 5 result 0" % cpid, 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid %d name calc .* prio 5 " % cpid, 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskdetail -> onglet Utilisateurs (session/memoire), onglet Details triable nom/PID/memoire/priorite, priorite changee par clic droit")
+
+
+def run_wordtable_scenario(iso, shot=None):
+    """WordPad: insert a 2x2 table, add/remove rows and columns, save RTF,
+    reload the document and keep the table."""
+    disk = _fresh_disk("wordtable")
+    log, monp, qmpp = ("/tmp/wc-wordtable.log", "/tmp/wc-wordtable-mon", "/tmp/wc-wordtable-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 9, r"wordpad: opened new", 30)
+        time.sleep(0.4)
+        # Table button bottom right above the status bar: centre (792, 565).
+        mark = _log_size(log)
+        mon.click(792, 565)
+        _settings_wait_after(log, mark, r"wordpad: table inserted 2x2", 20)
+        time.sleep(0.3)
+        # Controls: +L, -L, +C, -C under the grid; y moves with row count.
+        mark = _log_size(log)
+        mon.click(133, 225)                     # +L: 2x2 -> 3x2
+        _settings_wait_after(log, mark, r"wordpad: table add row 3x2", 20)
+        mark = _log_size(log)
+        mon.click(197, 249)                     # +C: 3x2 -> 3x3
+        _settings_wait_after(log, mark, r"wordpad: table add col 3x3", 20)
+        mark = _log_size(log)
+        mon.click(165, 249)                     # -L: 3x3 -> 2x3
+        _settings_wait_after(log, mark, r"wordpad: table del row 2x3", 20)
+        mark = _log_size(log)
+        mon.click(229, 225)                     # -C: 2x3 -> 2x2
+        _settings_wait_after(log, mark, r"wordpad: table del col 2x2", 20)
+        mark = _log_size(log)
+        mon.click(133, 225)                     # +L: 2x2 -> 3x2 for the saved RTF
+        _settings_wait_after(log, mark, r"wordpad: table add row 3x2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-wordtable.png")
+        # Save as RTF, new document, reopen.
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wordpad: save dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/docs/table.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: saved /docs/table\.rtf \(\d+ bytes\)", 20)
+        mark = _log_size(log)
+        mon.click(141, 102)                     # Nouveau
+        _settings_wait_after(log, mark, r"wordpad: new", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-o")
+        _settings_wait_after(log, mark, r"wordpad: open dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/docs/table.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: opened /docs/table\.rtf", 20)
+        _settings_wait_after(log, mark, r"wordpad: table loaded 3x2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-wordtable-rtf.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: wordtable -> tableau 2x2, ajout/suppression ligne et colonne, sauvegarde RTF et relecture du tableau")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -17623,7 +17972,12 @@ def main():
             ("startpin", run_startpin_scenario),
             ("quickaccess", run_quickaccess_scenario),
             ("dropwindow", run_dropwindow_scenario),
-            ("notifquiet", run_notifquiet_scenario)]:
+            ("notifquiet", run_notifquiet_scenario),
+            ("ziptools", run_ziptools_scenario),
+            ("trayicons", run_trayicons_scenario),
+            ("lockslide", run_lockslide_scenario),
+            ("taskdetail", run_taskdetail_scenario),
+            ("wordtable", run_wordtable_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

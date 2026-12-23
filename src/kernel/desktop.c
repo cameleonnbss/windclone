@@ -3671,6 +3671,17 @@ static void draw_taskview(int W, int H)
     }
 }
 
+static int tray_app_ids(int *ids, int cap)
+{
+    int n = 0;
+    for (int i = 0; i < WIN_TOTAL && n < cap; i++) {
+        if (i == WIN_STATUS || !wins[i].open)
+            continue;
+        ids[n++] = i;
+    }
+    return n;
+}
+
 static void draw_taskbar(int W, int H)
 {
     if (taskbar_hidden) return;
@@ -3789,6 +3800,27 @@ static void draw_taskbar(int W, int H)
         serial_write(net_up ? "wm: tray net icon connected\n"
                             : "wm: tray net icon disconnected\n");
         klog(net_up ? "wm: tray net icon connected" : "wm: tray net icon disconnected");
+    }
+    /* One mini icon per open application window, left of the trash slot.
+     * A click brings that window back to the front. */
+    {
+        int tids[6];
+        int tn = tray_app_ids(tids, 6);
+        static int tray_apps_last = -1;
+        if (tn != tray_apps_last) {
+            tray_apps_last = tn;
+            serial_write("wm: tray apps ");
+            serial_write_dec((uint64_t)tn);
+            serial_write("\n");
+        }
+        for (int k = 0; k < tn; k++) {
+            int ax = W - 246 - 22 * (k + 1);
+            struct window *tw = &wins[tids[k]];
+            const uint32_t *ap = wc_icon_pixels(window_icon_for(tw->title, tw->kind), 16);
+            gfx_blit_argb_tint(ap, 16, ax, ty + 2, C_INK);
+            if (tw->min)
+                gfx_fill(ax + 2, ty + 20, 12, 2, C_ACCENT);
+        }
     }
     const uint32_t *trashpx = wc_icon_pixels(desktop_trash_icon_count() > 0 ?
                                              WC_ICON_TRASH_FULL : WC_ICON_TRASH, 24);
@@ -5872,6 +5904,12 @@ static void handle_right_press(int mx, int my, int W, int H)
             struct window *w = &wins[order[i]];
             if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
                 continue;
+            if (w->kind == WIN_TASKMGR &&
+                mx >= w->x && mx < w->x + w->w &&
+                my >= w->y + TITLE_H && my < w->y + w->h) {
+                allow_max = 1;
+                break;
+            }
             if (mx >= w->x && mx < w->x + w->w &&
                 my >= w->y && my < w->y + TITLE_H &&
                 title_button_at(w, mx, my) == BTN_MAX) {
@@ -5925,6 +5963,11 @@ static void handle_right_press(int mx, int my, int W, int H)
                 serial_write("wm: maximize right click\n");
                 klog("wm: snap layout open");
             }
+            return;
+        }
+        if (w->kind == WIN_TASKMGR) {
+            taskmgr_right_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                                w->h - TITLE_H - 1);
             return;
         }
         if (w->kind == WIN_EXPLORER) {
@@ -9603,6 +9646,35 @@ static void handle_press(int mx, int my, int W, int H)
         /* The tray has two targets: the icons open quick settings, the clock
          * opens the notification and calendar flyout. Both are checked before
          * the start button, which does not reach this far right. */
+        /* Tray application icons: bring the matching window to the front. */
+        {
+            int tids[6];
+            int tn = tray_app_ids(tids, 6);
+            for (int k = 0; k < tn; k++) {
+                int ax = W - 246 - 22 * (k + 1);
+                if (mx >= ax - 2 && mx < ax + 18) {
+                    int id = tids[k];
+                    struct window *tw = &wins[id];
+                    if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+                    if (cal_open) cal_close_panel();
+                    if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+                    if (power_open) power_open = 0;
+                    tw->min = 0;
+                    raise_window(id);
+                    painted_once = 0;
+                    serial_write("wm: tray app click ");
+                    serial_write(tw->title ? tw->title : "");
+                    serial_write(" pid ");
+                    serial_write_dec((uint64_t)(tw->pid > 0 ? tw->pid : 0));
+                    serial_write("\n");
+                    serial_write("wm: tray app activate ");
+                    serial_write(tw->title ? tw->title : "");
+                    serial_write("\n");
+                    klog("wm: tray app clicked");
+                    return;
+                }
+            }
+        }
         /* Trash: opens the Recycle Bin window; the icon itself shows full/empty. */
         if (mx >= W - 246 && mx < W - 214) {
             if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
@@ -10369,6 +10441,8 @@ static int login_azerty = 1;
 static int login_err;
 static int login_layout_set;
 static int login_logged;
+static int lock_wall_cycle;
+static int lock_screen_logged;
 static char login_pw[64];
 static int login_pw_len;
 static uint8_t login_hash[32];
@@ -11050,7 +11124,12 @@ static void login_lock(void)
     power_open = 0;
     clip_hist_open = 0;
     desk_props_open = 0;
+    lock_wall_cycle = (lock_wall_cycle % 4) + 1;
+    lock_screen_logged = 0;
     painted_once = 0;
+    serial_write("wm: lock screen wall ");
+    serial_write_dec((uint64_t)lock_wall_cycle);
+    serial_write("\n");
     serial_write("wm: login locked\n");
     serial_write("wm: login account ");
     serial_write(login_account_names[login_sel_account]);
@@ -11084,6 +11163,14 @@ static void login_press(int mx, int my, int W, int H)
 {
     int x, y;
     login_rects(W, H, &x, &y);
+
+    /* Lock screen: switch-user button in the bottom-right corner. */
+    if (login_locked && mx >= W - 280 && mx < W - 40 &&
+        my >= H - 64 && my < H - 28) {
+        serial_write("wm: lock screen switch user\n");
+        login_switch_user();
+        return;
+    }
 
     /* AZERTY / QWERTY */
     if (my >= y + 156 && my < y + 194) {
@@ -11119,6 +11206,11 @@ static void login_press(int mx, int my, int W, int H)
                 serial_write("wm: login selected ");
                 serial_write(login_account_names[i]);
                 serial_write("\n");
+                if (login_locked) {
+                    serial_write("wm: lock screen selected ");
+                    serial_write(login_account_names[i]);
+                    serial_write("\n");
+                }
                 painted_once = 0;
                 return;
             }
@@ -11481,6 +11573,158 @@ static void draw_login(int W, int H)
         serial_write("\n");
         serial_write("wm: login ready\n");
         login_logged = 1;
+    }
+
+    if (login_locked) {
+        /* Full-screen lock view: a different wallpaper at each lock, a large
+         * clock and date, recent notifications, account chips and a switch-user
+         * button. The controls keep the sign-in card coordinates so keyboard
+         * entry and existing clicks continue to unlock the session. */
+        int lw = lock_wall_cycle < 1 ? 1 : lock_wall_cycle;
+        if (lw == 1) {
+            wall_cover_rgb(wallpaper_rgb, wallpaper_w, wallpaper_h, W, H);
+        } else if (lw == 2) {
+            gfx_gradient_v(0, 0, W, H, gfx_rgb(0x0B, 0x3B, 0x4A),
+                           gfx_rgb(0x05, 0x16, 0x2A));
+        } else if (lw == 3) {
+            gfx_gradient_v(0, 0, W, H, gfx_rgb(0x3A, 0x18, 0x4F),
+                           gfx_rgb(0x10, 0x0A, 0x28));
+        } else {
+            gfx_gradient_v(0, 0, W, H, gfx_rgb(0x5A, 0x2A, 0x18),
+                           gfx_rgb(0x1E, 0x0B, 0x10));
+        }
+        gfx_blend_rect(0, 0, W, H, C_BLACK, 52);
+
+        int lh = -1, lm = 0, ls = 0;
+        rtc_now(&lh, &lm, &ls);
+        char lclk[12]; int lcn = 0;
+        if (lh >= 0 && lm >= 0) {
+            lclk[lcn++] = (char)('0' + (lh / 10) % 10);
+            lclk[lcn++] = (char)('0' + lh % 10);
+            lclk[lcn++] = ':';
+            lclk[lcn++] = (char)('0' + (lm / 10) % 10);
+            lclk[lcn++] = (char)('0' + lm % 10);
+        } else {
+            lclk[lcn++] = '-'; lclk[lcn++] = '-'; lclk[lcn++] = ':';
+            lclk[lcn++] = '-'; lclk[lcn++] = '-';
+        }
+        lclk[lcn] = '\0';
+        gfx_text_ui_big_scaled(56, 18, lclk, C_WHITE, 320);
+        int ld = 0, lmo = 0, lyy = 0;
+        if (rtc_today(&ld, &lmo, &lyy)) {
+            static const char *months[12] = { "janvier", "fevrier", "mars", "avril",
+                "mai", "juin", "juillet", "aout", "septembre", "octobre",
+                "novembre", "decembre" };
+            char ldate[48]; int ldn = 0;
+            if (ld > 0 && lmo >= 1 && lmo <= 12) {
+                char num[8]; int nn = 0, v = ld;
+                if (v == 0) num[nn++] = '0';
+                else { char t[8]; int ti = 0; while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; } while (ti > 0) num[nn++] = t[--ti]; }
+                for (int k = 0; k < nn; k++) ldate[ldn++] = num[k];
+                ldate[ldn++] = ' ';
+                const char *mn = months[lmo - 1];
+                for (int k = 0; mn[k]; k++) ldate[ldn++] = mn[k];
+                ldate[ldn++] = ' ';
+                char yb[8]; int yn = 0, yv = lyy;
+                if (yv == 0) yb[yn++] = '0';
+                else { char t[8]; int ti = 0; while (yv > 0) { t[ti++] = (char)('0' + yv % 10); yv /= 10; } while (ti > 0) yb[yn++] = t[--ti]; }
+                for (int k = 0; k < yn; k++) ldate[ldn++] = yb[k];
+            } else {
+                const char *sl = "--";
+                ldate[ldn++] = sl[0]; ldate[ldn++] = sl[1];
+            }
+            ldate[ldn] = '\0';
+            gfx_text_ui_bold_scaled(60, 92, ldate, gfx_rgb(0xE8, 0xF0, 0xFF), 130);
+        }
+
+        /* Recent notifications, kept discreet in the top-right corner. */
+        int ln = notif_count > 3 ? 3 : notif_count;
+        if (ln > 0) {
+            int nw = 300, nh = 24 + ln * 38;
+            int nx = W - nw - 24, ny = 24;
+            gfx_blend_rect(nx, ny, nw, nh, C_BLACK, 120);
+            gfx_round_rect(nx, ny, nw, nh, 8, gfx_rgb(0x50, 0x5E, 0x72));
+            gfx_text_ui_bold(nx + 12, ny + 6, "Notifications", C_WHITE);
+            for (int i = 0; i < ln; i++) {
+                int ry = ny + 26 + i * 38;
+                gfx_text_ui(nx + 12, ry, notif_title[i], C_WHITE);
+                gfx_text_ui(nx + 12, ry + 15, notif_text[i], gfx_rgb(0xB8, 0xC4, 0xD4));
+            }
+        }
+        if (!lock_screen_logged) {
+            lock_screen_logged = 1;
+            serial_write("wm: lock screen notifs ");
+            serial_write_dec((uint64_t)ln);
+            serial_write("\n");
+            serial_write("wm: lock screen ready wall=");
+            serial_write_dec((uint64_t)lw);
+            serial_write(" notifs=");
+            serial_write_dec((uint64_t)ln);
+            serial_write("\n");
+        }
+
+        /* Account chips at the same positions the sign-in clicks use. */
+        gfx_blend_rect(x, y, LOGIN_W, LOGIN_H, C_BLACK, 96);
+        gfx_frame(x, y, LOGIN_W, LOGIN_H, gfx_rgb(0x68, 0x76, 0x8A));
+        {
+            int n = login_account_count > 0 ? login_account_count : 1;
+            int chipw = (LOGIN_W - 80) / n;
+            if (chipw > 110) chipw = 110;
+            for (int i = 0; i < login_account_count; i++) {
+                int rx = x + 40 + i * chipw;
+                int ry = y + 106;
+                uint32_t bg = (i == login_sel_account) ? gfx_rgb(0x2A, 0x6C, 0xB8)
+                                                       : gfx_rgb(0x30, 0x3A, 0x48);
+                gfx_round_rect(rx + 2, ry, chipw - 4, 24, 4, bg);
+                int av = login_account_avatars[i] % WC_ICON_COUNT;
+                gfx_blit_argb(wc_icon_pixels((enum wc_icon)av, 16), 16, rx + 6, ry + 4);
+                gfx_text_ui_ellipsis(rx + 24, ry + 6, login_account_names[i], chipw - 28, C_WHITE);
+            }
+        }
+        gfx_text_ui_bold(x + 40, y + 30, "WindClone", C_WHITE);
+        gfx_text_ui(x + 40 + gfx_text_ui_width("WindClone") + 10, y + 30, WC_VERSION,
+                    gfx_rgb(0xB8, 0xC4, 0xD4));
+        gfx_text_ui_bold(x + 40, y + 68, tr("session_verrouillee"), C_WHITE);
+        gfx_text_ui(x + 40, y + 138, "Disposition du clavier", gfx_rgb(0xD8, 0xE2, 0xEE));
+        int ah = mx >= x + 40 && mx < x + 306 && my >= y + 156 && my < y + 194;
+        int qh = mx >= x + 322 && mx < x + 588 && my >= y + 156 && my < y + 194;
+        gfx_round_rect(x + 40, y + 156, 266, 38, 5,
+                       login_azerty ? gfx_rgb(0x2A, 0x6C, 0xB8)
+                                    : (ah ? gfx_rgb(0x3A, 0x48, 0x5A) : gfx_rgb(0x30, 0x3A, 0x48)));
+        gfx_round_rect(x + 322, y + 156, 266, 38, 5,
+                       !login_azerty ? gfx_rgb(0x2A, 0x6C, 0xB8)
+                                     : (qh ? gfx_rgb(0x3A, 0x48, 0x5A) : gfx_rgb(0x30, 0x3A, 0x48)));
+        gfx_text_ui(x + 40 + (266 - gfx_text_ui_width(tr("francais_azerty"))) / 2,
+                    y + 168, tr("francais_azerty"), C_WHITE);
+        gfx_text_ui(x + 322 + (266 - gfx_text_ui_width("English (QWERTY)")) / 2,
+                    y + 168, "English (QWERTY)", C_WHITE);
+        gfx_text_ui(x + 40, y + 214, "Mot de passe", gfx_rgb(0xD8, 0xE2, 0xEE));
+        gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5, gfx_rgb(0x24, 0x2C, 0x38));
+        {
+            char mask[65];
+            for (int i = 0; i < login_pw_len; i++) mask[i] = '*';
+            mask[login_pw_len] = '\0';
+            gfx_text_ui(x + 54, y + 248, mask, C_WHITE);
+        }
+        int ub = mx >= x + LOGIN_W - 220 && mx < x + LOGIN_W - 40 &&
+                 my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24;
+        gfx_round_rect(x + LOGIN_W - 220, y + LOGIN_H - 62, 180, 38, 5,
+                       ub ? gfx_rgb(0x1B, 0x55, 0x96) : gfx_rgb(0x2A, 0x6C, 0xB8));
+        const char *ulabel = tr("deverrouiller");
+        gfx_text_ui(x + LOGIN_W - 220 + (180 - gfx_text_ui_width(ulabel)) / 2,
+                    y + LOGIN_H - 50, ulabel, C_WHITE);
+        gfx_text_ui(x + 40, y + LOGIN_H - 42,
+                    tr("entree__se_connecter______tab__changer_le_clavier"),
+                    gfx_rgb(0xB8, 0xC4, 0xD4));
+
+        /* Switch-user button, in the bottom-right corner. */
+        int sb = mx >= W - 280 && mx < W - 40 && my >= H - 64 && my < H - 28;
+        gfx_round_rect(W - 280, H - 64, 240, 36, 6,
+                       sb ? gfx_rgb(0x3A, 0x48, 0x5A) : gfx_rgb(0x20, 0x28, 0x34));
+        gfx_frame(W - 280, H - 64, 240, 36, gfx_rgb(0x78, 0x88, 0x9C));
+        const char *sbl = "Changer d'utilisateur";
+        gfx_text_ui(W - 280 + (240 - gfx_text_ui_width(sbl)) / 2, H - 52, sbl, C_WHITE);
+        return;
     }
 
     /* A calm first screen: the bloom wallpaper is still behind the desktop,

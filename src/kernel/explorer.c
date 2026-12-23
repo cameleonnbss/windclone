@@ -30,6 +30,7 @@
 #include "keyboard.h"
 #include "fileclip.h"
 #include "photowin.h"
+#include "ziptools.h"
 
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
@@ -109,6 +110,13 @@ static int  ex_inline_len;
 static char ex_inline_orig[52];
 static char ex_inline_full[128];
 static int  ex_inline_is_dir;
+
+/* Dialogue de conflit ZIP : remplacement, conservation ou annulation. */
+static int  ex_zip_dlg;      /* 0 aucun, 1 compression, 2 extraction */
+static int  ex_zip_mode;
+static char ex_zip_src[128];
+static char ex_zip_dst[128];
+static char ex_zip_conflict_path[192];
 
 /* Address bar: editable, with Windows-style paths (C:\...). */
 static int  ex_addr_edit;
@@ -2828,6 +2836,153 @@ static void ex_quick_pin_idx(int idx)
     ex_quick_pin_path(ex_rows[idx].full);
 }
 
+/* --- ZIP depuis le menu contextuel ------------------------------------ */
+static void ex_zip_split(const char *full, char *parent, int pcap, char *base, int bcap)
+{
+    int last = -1;
+    for (int i = 0; full[i]; i++) if (full[i] == '/') last = i;
+    if (last < 0) {
+        parent[0] = '\0';
+        ex_copy(base, bcap, full);
+    } else {
+        int n = last < pcap - 1 ? last : pcap - 1;
+        for (int i = 0; i < n; i++) parent[i] = full[i];
+        parent[n] = '\0';
+        ex_copy(base, bcap, full + last + 1);
+    }
+}
+
+static void ex_zip_join(const char *a, const char *b, char *out, int cap)
+{
+    int o = 0;
+    for (int i = 0; a[i] && o < cap - 1; i++) out[o++] = a[i];
+    if (o > 0 && o < cap - 1) out[o++] = '/';
+    for (int i = 0; b[i] && o < cap - 1; i++) out[o++] = b[i];
+    out[o] = '\0';
+}
+
+static void ex_zip_execute(int mode, const char *src, const char *dst, int policy)
+{
+    int ok = 0;
+    if (mode == 1) {
+        if (policy == 1) {
+            serial_write("explorer: zip conflict keep\n");
+            ex_status_set("Archive existante conservee");
+            return;
+        }
+        if (policy == 2) {
+            serial_write("explorer: zip conflict cancel\n");
+            ex_status_set(tr("annule"));
+            return;
+        }
+        ok = (ziptools_compress(src, dst) == 0);
+        if (ok) {
+            serial_write("explorer: zip done compress ");
+            serial_write(dst);
+            serial_write("\n");
+            ex_status_set("Archive ZIP creee");
+        } else ex_status_set("Echec compression ZIP");
+    } else if (mode == 2) {
+        int cancelled = 0;
+        int r = ziptools_extract(src, dst, policy, &cancelled);
+        if (cancelled) {
+            ex_status_set("Extraction annulee");
+        } else if (r == 0) {
+            ok = 1;
+            serial_write("explorer: zip done extract ");
+            serial_write(dst);
+            serial_write("\n");
+            ex_status_set("Archive extraite");
+        } else ex_status_set("Echec extraction ZIP");
+    }
+    if (ok) ex_scan();
+}
+
+static void ex_zip_choice(int policy)
+{
+    serial_write("explorer: zip conflict choice ");
+    serial_write(policy == 0 ? "replace" : policy == 1 ? "keep" : "cancel");
+    serial_write("\n");
+    int mode = ex_zip_mode;
+    char src[128], dst[128];
+    ex_copy(src, (int)sizeof src, ex_zip_src);
+    ex_copy(dst, (int)sizeof dst, ex_zip_dst);
+    ex_zip_dlg = 0;
+    ex_zip_mode = 0;
+    ex_zip_execute(mode, src, dst, policy);
+}
+
+static void ex_zip_start_compress(int idx)
+{
+    if (idx < 0 || idx >= ex_count) return;
+    char parent[96], base[64], dst[128];
+    ex_zip_split(ex_rows[idx].full, parent, (int)sizeof parent, base, (int)sizeof base);
+    ex_zip_join(parent, base, dst, (int)sizeof dst);
+    int dl = ex_len(dst);
+    if (dl < (int)sizeof dst - 5) {
+        dst[dl++] = '.'; dst[dl++] = 'z'; dst[dl++] = 'i'; dst[dl++] = 'p'; dst[dl] = '\0';
+    }
+    serial_write("explorer: zip menu compress ");
+    serial_write(ex_rows[idx].name);
+    serial_write("\n");
+    klog("wm: explorer zip compress %s", ex_rows[idx].name);
+    if (vfs_exists(dst)) {
+        serial_write("explorer: zip conflict ");
+        serial_write(dst);
+        serial_write("\n");
+        serial_write("explorer: zip conflict dialog ");
+        serial_write(dst);
+        serial_write("\n");
+        ex_zip_mode = 1;
+        ex_copy(ex_zip_src, (int)sizeof ex_zip_src, ex_rows[idx].full);
+        ex_copy(ex_zip_dst, (int)sizeof ex_zip_dst, dst);
+        ex_copy(ex_zip_conflict_path, (int)sizeof ex_zip_conflict_path, dst);
+        ex_zip_dlg = 1;
+        ex_status_set("Conflit de nom ZIP");
+        return;
+    }
+    ex_zip_execute(1, ex_rows[idx].full, dst, 0);
+}
+
+static void ex_zip_start_extract(int idx)
+{
+    if (idx < 0 || idx >= ex_count) return;
+    const char *full = ex_rows[idx].full;
+    if (!ex_ends_with(full, ".zip")) {
+        serial_write("explorer: zip refused not a zip ");
+        serial_write(ex_rows[idx].name);
+        serial_write("\n");
+        ex_status_set("Fichier .zip attendu");
+        return;
+    }
+    char parent[96], base[64], dst[128];
+    ex_zip_split(full, parent, (int)sizeof parent, base, (int)sizeof base);
+    int bl = ex_len(base);
+    if (bl >= 4) { bl -= 4; base[bl] = '\0'; }
+    ex_zip_join(parent, base, dst, (int)sizeof dst);
+    serial_write("explorer: zip menu extract ");
+    serial_write(ex_rows[idx].name);
+    serial_write("\n");
+    klog("wm: explorer zip extract %s", ex_rows[idx].name);
+    char cf[192];
+    if (ziptools_conflict(full, dst, cf, (int)sizeof cf)) {
+        serial_write("explorer: zip conflict ");
+        serial_write(cf);
+        serial_write("\n");
+        serial_write("explorer: zip conflict dialog ");
+        serial_write(dst);
+        serial_write("\n");
+        ex_zip_mode = 2;
+        ex_copy(ex_zip_src, (int)sizeof ex_zip_src, full);
+        ex_copy(ex_zip_dst, (int)sizeof ex_zip_dst, dst);
+        ex_copy(ex_zip_conflict_path, (int)sizeof ex_zip_conflict_path, cf);
+        ex_zip_dlg = 1;
+        ex_status_set("Conflit de nom ZIP");
+        return;
+    }
+    ex_zip_execute(2, full, dst, 0);
+}
+
 int explorer_dnd_armed(int *dx, int *dy)
 {
     if (!ex_drag_armed) return 0;
@@ -4491,6 +4646,17 @@ void explorer_draw(int x, int y, int w, int h)
                 if (i == 12 || i == 13)
                     gfx_text_ui(x + mxr + menu_w - 16, iy + 5, ">", C_MUTED_CHROME);
             }
+            /* Deux entrées ZIP dans un panneau accolé au-dessus du menu :
+             * les indices 0..15 et leur position restent inchangés. */
+            {
+                int zby = ex_ctx_y >= 52 ? ex_ctx_y - 48 : ex_ctx_y + item_h * 16 + 8;
+                int zx = x + mxr, zy = y + zby;
+                gfx_blend_rect(zx + 4, zy + 4, menu_w, 48, C_BLACK_CHROME, 80);
+                gfx_round_rect(zx, zy, menu_w, 48, 6, C_BORDER_CHROME);
+                gfx_round_rect(zx + 1, zy + 1, menu_w - 2, 46, 5, C_WHITE_CHROME);
+                gfx_text_ui(zx + 10, zy + 4 + 5, "Compresser en ZIP", C_INK_CHROME);
+                gfx_text_ui(zx + 10, zy + 4 + item_h + 5, "Tout extraire", C_INK_CHROME);
+            }
         }
         if (ex_ctx_send && ex_ctx_idx >= 0) {
             int sx, sy;
@@ -4574,6 +4740,30 @@ void explorer_draw(int x, int y, int w, int h)
         gfx_frame(nbx, by, 80, 30, C_BORDER_CHROME);
         gfx_text_ui(nbx + 26, by + 8, "Non", C_INK_CHROME);
     }
+    if (ex_zip_dlg) {
+        int dw = 420, dh = 160;
+        int dx = x + (w - dw) / 2;
+        int dy = y + (h - dh) / 2;
+        gfx_blend_rect(x, y, w, h, C_BLACK_CHROME, 90);
+        gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE_CHROME);
+        gfx_frame(dx, dy, dw, dh, C_BORDER_CHROME);
+        gfx_text_ui_bold(dx + 16, dy + 14, "Conflit de nom ZIP", C_INK_CHROME);
+        gfx_text_ui(dx + 16, dy + 44, ex_zip_mode == 1 ? "L'archive existe deja :" :
+                                                     "Le fichier suivant existe deja :",
+                    C_MUTED_CHROME);
+        gfx_text_ui_ellipsis(dx + 16, dy + 66, ex_zip_conflict_path, dw - 32, C_INK_CHROME);
+        int by = dy + dh - 44;
+        int bx = dx + (dw - 350) / 2;
+        gfx_round_rect(bx, by, 110, 30, 4, C_ACCENT_CHROME);
+        gfx_text_ui(bx + 17, by + 8, "Remplacer", gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_round_rect(bx + 120, by, 110, 30, 4, C_BTN_CHROME);
+        gfx_frame(bx + 120, by, 110, 30, C_BORDER_CHROME);
+        gfx_text_ui(bx + 120 + 17, by + 8, "Conserver", C_INK_CHROME);
+        gfx_round_rect(bx + 240, by, 110, 30, 4, C_BTN_CHROME);
+        gfx_frame(bx + 240, by, 110, 30, C_BORDER_CHROME);
+        gfx_text_ui(bx + 240 + 22, by + 8, "Annuler", C_INK_CHROME);
+        gfx_text_ui(dx + 16, dy + dh - 12, "R: remplacer  C: conserver  Echap: annuler", C_MUTED_CHROME);
+    }
 }
 
 int explorer_click(int x, int y, int w, int h, int mx, int my)
@@ -4651,11 +4841,40 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         ex_status_set("Annule");
         return 1;
     }
+    if (ex_zip_dlg) {
+        int dw = 420, dh = 160;
+        int dx = x + (w - dw) / 2;
+        int dy = y + (h - dh) / 2;
+        int by = dy + dh - 44;
+        int bx = dx + (dw - 350) / 2;
+        if (my >= by && my < by + 30) {
+            if (mx >= bx && mx < bx + 110) { ex_zip_choice(0); return 1; }
+            if (mx >= bx + 120 && mx < bx + 230) { ex_zip_choice(1); return 1; }
+            if (mx >= bx + 240 && mx < bx + 350) { ex_zip_choice(2); return 1; }
+        }
+        return 1;
+    }
     if (ex_ctx) {
         int mxr = mx - x;
         int myr = my - y;
         int menu_w = 160;
         int item_h = 22;
+        if (ex_ctx_idx >= 0) {
+            int zby = ex_ctx_y >= 52 ? ex_ctx_y - 48 : ex_ctx_y + item_h * 16 + 8;
+            if (mx >= x + ex_ctx_x && mx < x + ex_ctx_x + menu_w &&
+                my >= y + zby && my < y + zby + 48) {
+                int zi = (my - (y + zby) - 1) / item_h;
+                if (zi < 0) zi = 0;
+                if (zi > 1) zi = 1;
+                ex_sel = ex_ctx_idx;
+                ex_ctx = 0;
+                ex_ctx_view = 0;
+                ex_ctx_send = 0;
+                if (zi == 0) ex_zip_start_compress(ex_ctx_idx);
+                else ex_zip_start_extract(ex_ctx_idx);
+                return 1;
+            }
+        }
         if (ex_ctx_view) {
             int vx, vy;
             ex_view_menu_rect(x, y, w, h, &vx, &vy);
@@ -4808,6 +5027,13 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         } else if (item == 14) {
             ex_quick_pin_idx(ex_ctx_idx);
             klog("wm: explorer context quick pin");
+        } else if (item == 15) {
+            ex_copy_path_idx(ex_ctx_idx);
+            klog("wm: explorer context copy path");
+        } else if (item == 16) {
+            ex_zip_start_compress(ex_ctx_idx);
+        } else if (item == 17) {
+            ex_zip_start_extract(ex_ctx_idx);
         } else {
             ex_copy_path_idx(ex_ctx_idx);
             klog("wm: explorer context copy path");
@@ -5329,7 +5555,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
 int explorer_typing(void)
 {
     return ex_dlg != 0 || ex_addr_edit || ex_search_edit || ex_confirming ||
-           ex_props || ex_inline;
+           ex_props || ex_inline || ex_zip_dlg;
 }
 
 static void ex_empty_prompt(void)
@@ -5360,6 +5586,12 @@ static void ex_empty_prompt(void)
 
 int explorer_key(int ch)
 {
+    if (ex_zip_dlg) {
+        if (ch == 'r' || ch == 'R') { ex_zip_choice(0); return 1; }
+        if (ch == 'c' || ch == 'C') { ex_zip_choice(1); return 1; }
+        if (ch == 27 || ch == 'n' || ch == 'N') { ex_zip_choice(2); return 1; }
+        return 1;
+    }
     if (ch == 12 && !ex_dlg && !ex_props && !ex_search_edit && !ex_inline &&
         !ex_confirming) { /* Ctrl+L: focus address bar, path selected */
         ex_address_begin();
@@ -5610,6 +5842,8 @@ void explorer_open_at(const char *path)
 int explorer_right_click(int x, int y, int w, int h, int mx, int my)
 {
     int cy = y + EX_CMD_H;
+    if (ex_zip_dlg)
+        return 1;
     if (my < cy)
         return 1;
     /* Favorites: right-click removes. */

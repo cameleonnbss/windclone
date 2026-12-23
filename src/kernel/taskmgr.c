@@ -13,6 +13,7 @@
 #include "pmm.h"
 #include "timer.h"
 #include "state.h"
+#include "tmpfs.h"
 
 #define TM_BG     (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF3, 0xF3, 0xF3))
 #define TM_PANEL  (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xE6, 0xE6, 0xE6))
@@ -47,8 +48,16 @@ static uint64_t prev_total_ticks = 0;
 static uint64_t prev_sample_tick = 0;
 static int total_cpu_pct = 0;
 static int tm_saved_pid = -1;
-enum { TM_TAB_PROC = 0, TM_TAB_START = 1, TM_TAB_PERF = 2 };
+enum { TM_TAB_PROC = 0, TM_TAB_START = 1, TM_TAB_PERF = 2, TM_TAB_USERS = 3, TM_TAB_DETAILS = 4 };
 static int tab = TM_TAB_PROC;
+static int detail_sort_col = 0;   /* 0 name, 1 pid, 2 mem, 3 prio */
+static int detail_sort_asc = 1;
+static int tm_prio_menu = 0;
+static int tm_prio_x = 0, tm_prio_y = 0;
+static int tm_prio_pid = -1;
+static int tm_users_n = 0;
+#define TM_USERS_MAX 8
+static char tm_users[TM_USERS_MAX][32];
 #define TM_HIST 48
 static int cpu_hist[TM_HIST];
 static int free_hist[TM_HIST];
@@ -82,6 +91,10 @@ static int taskmgr_load_pid(void)
 
 
 static void putnum(uint64_t v);
+static void do_refresh(void);
+static void log_users(void);
+static void log_rows(void);
+static void print_selected(void);
 
 static int free_pct_now(void)
 {
@@ -207,6 +220,182 @@ static void print_selected(void) {
     serial_write("\n");
 }
 
+static uint64_t tm_used_mb(void)
+{
+    uint64_t total = pmm_total_frames();
+    uint64_t freef = pmm_free_frames();
+    uint64_t used = (total > freef) ? total - freef : 0;
+    return (used * 4096ULL) / (1024ULL * 1024ULL);
+}
+
+static void tm_users_load(void)
+{
+    tm_users_n = 0;
+    const char *cur = tmpfs_current_user();
+    if (!cur || !cur[0]) cur = "user";
+    int idx = tmpfs_lookup("etc/accounts");
+    if (idx >= 0) {
+        const char *d = (const char *)tmpfs_data(idx);
+        uint64_t sz = tmpfs_size(idx);
+        char buf[2048];
+        if (d && sz > 0 && sz < sizeof buf) {
+            memcpy(buf, d, (size_t)sz);
+            buf[sz] = '\0';
+            char *p = buf;
+            while (*p && tm_users_n < TM_USERS_MAX) {
+                char *nl = p;
+                while (*nl && *nl != '\n') nl++;
+                char saved = *nl;
+                *nl = '\0';
+                char *bar = p;
+                while (*bar && *bar != '|') bar++;
+                *bar = '\0';
+                if (p[0]) {
+                    int dup = 0;
+                    for (int i = 0; i < tm_users_n; i++)
+                        if (strcmp(tm_users[i], p) == 0) dup = 1;
+                    if (!dup) {
+                        int j = 0;
+                        while (p[j] && j < 31) { tm_users[tm_users_n][j] = p[j]; j++; }
+                        tm_users[tm_users_n][j] = '\0';
+                        tm_users_n++;
+                    }
+                }
+                if (!saved) break;
+                p = nl + 1;
+            }
+        }
+    }
+    int found = 0;
+    for (int i = 0; i < tm_users_n; i++)
+        if (strcmp(tm_users[i], cur) == 0) found = 1;
+    if (!found && tm_users_n < TM_USERS_MAX) {
+        int j = 0;
+        while (cur[j] && j < 31) { tm_users[tm_users_n][j] = cur[j]; j++; }
+        tm_users[tm_users_n][j] = '\0';
+        tm_users_n++;
+    }
+    if (tm_users_n == 0) {
+        const char *u = "user";
+        int j = 0;
+        while (u[j] && j < 31) { tm_users[0][j] = u[j]; j++; }
+        tm_users[0][j] = '\0';
+        tm_users_n = 1;
+    }
+}
+
+static void log_users(void)
+{
+    tm_users_load();
+    const char *cur = tmpfs_current_user();
+    if (!cur || !cur[0]) cur = "user";
+    serial_write("taskmgr: users ");
+    putnum((uint64_t)tm_users_n);
+    serial_write("\n");
+    for (int i = 0; i < tm_users_n; i++) {
+        int active = (strcmp(tm_users[i], cur) == 0);
+        serial_write("taskmgr: user ");
+        serial_write(tm_users[i]);
+        serial_write(" session 1 state ");
+        serial_write(active ? "connected" : "disconnected");
+        serial_write(" mem ");
+        putnum(tm_used_mb());
+        serial_write("MB active=");
+        serial_write(active ? "1" : "0");
+        serial_write("\n");
+    }
+}
+
+static int detail_less(int a, int b)
+{
+    int r = 0;
+    if (detail_sort_col == 0) {
+        const char *x = tm_procs[a].name, *y = tm_procs[b].name;
+        int i = 0;
+        for (;;) {
+            char ca = x[i], cb = y[i];
+            if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+            if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+            if (ca != cb) { r = (unsigned char)ca < (unsigned char)cb ? -1 : 1; break; }
+            if (!ca) { r = 0; break; }
+            i++;
+        }
+    } else if (detail_sort_col == 1) {
+        r = tm_procs[a].pid < tm_procs[b].pid ? -1 : (tm_procs[a].pid > tm_procs[b].pid ? 1 : 0);
+    } else if (detail_sort_col == 2) {
+        r = tm_procs[a].mem_bytes < tm_procs[b].mem_bytes ? -1 :
+            (tm_procs[a].mem_bytes > tm_procs[b].mem_bytes ? 1 : 0);
+    } else {
+        r = tm_procs[a].priority < tm_procs[b].priority ? -1 :
+            (tm_procs[a].priority > tm_procs[b].priority ? 1 : 0);
+    }
+    return detail_sort_asc ? (r < 0) : (r > 0);
+}
+
+static void detail_sort_now(void)
+{
+    for (int i = 0; i < tm_count; i++) {
+        for (int j = i + 1; j < tm_count; j++) {
+            if (detail_less(j, i)) {
+                struct proc_info t = tm_procs[i];
+                tm_procs[i] = tm_procs[j];
+                tm_procs[j] = t;
+                int tp = prev_pid[i]; prev_pid[i] = prev_pid[j]; prev_pid[j] = tp;
+                uint64_t tt = prev_ticks[i]; prev_ticks[i] = prev_ticks[j]; prev_ticks[j] = tt;
+                int tc = cpu_pct[i]; cpu_pct[i] = cpu_pct[j]; cpu_pct[j] = tc;
+            }
+        }
+    }
+}
+
+static const char *detail_sort_key(void)
+{
+    return detail_sort_col == 0 ? "name" : detail_sort_col == 1 ? "pid" :
+           detail_sort_col == 2 ? "mem" : "prio";
+}
+
+static void detail_set_sort(int col)
+{
+    if (col < 0 || col > 3) return;
+    if (detail_sort_col == col) detail_sort_asc = !detail_sort_asc;
+    else { detail_sort_col = col; detail_sort_asc = 1; }
+    detail_sort_now();
+    serial_write("taskmgr: details sort ");
+    serial_write(detail_sort_key());
+    serial_write(detail_sort_asc ? " asc\n" : " desc\n");
+    print_selected();
+    log_rows();
+}
+
+static void apply_priority(int pid, int val)
+{
+    char name[PROC_NAME_MAX];
+    name[0] = '\0';
+    for (int i = 0; i < tm_count; i++) {
+        if (tm_procs[i].pid == pid) {
+            int j = 0;
+            while (tm_procs[i].name[j] && j < PROC_NAME_MAX - 1) { name[j] = tm_procs[i].name[j]; j++; }
+            name[j] = '\0';
+            break;
+        }
+    }
+    int r = proc_set_priority(pid, val);
+    serial_write("taskmgr: priority pid ");
+    putnum((uint64_t)(pid < 0 ? 0 : pid));
+    serial_write(" name ");
+    serial_write(name);
+    serial_write(" value ");
+    if (val < 0) { serial_write("-"); putnum((uint64_t)(-val)); }
+    else putnum((uint64_t)val);
+    serial_write(" result ");
+    if (r < 0) { serial_write("-"); putnum((uint64_t)(-r)); }
+    else putnum((uint64_t)r);
+    serial_write("\n");
+    tm_prio_menu = 0;
+    do_refresh();
+}
+
+
 static void log_listing(void) {
     serial_write("taskmgr: listed ");
     putnum((uint64_t)tm_count);
@@ -245,8 +434,16 @@ static void log_rows(void) {
 }
 
 static void do_refresh(void) {
+    int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count < 0) tm_count = 0;
+    if (tab == TM_TAB_DETAILS) {
+        detail_sort_now();
+        if (keep_pid != -9999) {
+            for (int i = 0; i < tm_count; i++)
+                if (tm_procs[i].pid == keep_pid) { sel = i; break; }
+        }
+    }
     sample_cpu();
     serial_write("taskmgr: refresh\n");
     serial_write("taskmgr: cpu total ");
@@ -255,6 +452,7 @@ static void do_refresh(void) {
     log_listing();
     if (tab == TM_TAB_PERF) log_perf("refresh");
     if (tab == TM_TAB_START) log_startup();
+    if (tab == TM_TAB_USERS) log_users();
     if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
     if (sel < 0) sel = 0;
     print_selected();
@@ -263,15 +461,23 @@ static void do_refresh(void) {
 
 static void set_tab(int t)
 {
-    if (t < 0 || t > 2) return;
+    if (t < 0 || t > 4) return;
+    tm_prio_menu = 0;
     tab = t;
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count < 0) tm_count = 0;
+    if (tab == TM_TAB_DETAILS) detail_sort_now();
     serial_write("taskmgr: tab ");
-    serial_write(tab == TM_TAB_PROC ? "process" : tab == TM_TAB_START ? "startup" : "performance");
+    serial_write(tab == TM_TAB_PROC ? "process" : tab == TM_TAB_START ? "startup" :
+                 tab == TM_TAB_PERF ? "performance" : tab == TM_TAB_USERS ? "users" : "details");
     serial_write("\n");
     if (tab == TM_TAB_PERF) log_perf("tab");
     if (tab == TM_TAB_START) log_startup();
+    if (tab == TM_TAB_USERS) log_users();
+    if (tab == TM_TAB_DETAILS) {
+        if (tm_count > 0) print_selected();
+        log_rows();
+    }
 }
 
 void taskmgr_open(void) {
@@ -319,6 +525,7 @@ int taskmgr_active(void) { return active; }
 void taskmgr_close(void) {
     if (!active) return;
     active = 0;
+    tm_prio_menu = 0;
     serial_write("taskmgr: closed\n");
 }
 
@@ -399,16 +606,24 @@ void taskmgr_key(int ch) {
         return;
     }
     if (ch == 27) { esc_state = 1; esc_tick = timer_ticks(); return; }
-    if (ch == 't' || ch == 'T') { set_tab((tab + 1) % 3); return; }
+    if (ch == 't' || ch == 'T') { set_tab((tab + 1) % 5); return; }
     if (ch == '1') { set_tab(TM_TAB_PROC); return; }
     if (ch == '2') { set_tab(TM_TAB_START); return; }
     if (ch == '3') { set_tab(TM_TAB_PERF); return; }
+    if (ch == '4') { set_tab(TM_TAB_USERS); return; }
+    if (ch == '5') { set_tab(TM_TAB_DETAILS); return; }
     if (tm_count <= 0) { if (ch == 'q' || ch == 'Q') taskmgr_close(); return; }
     if (sel >= tm_count) sel = tm_count - 1;
     if (sel < 0) sel = 0;
 
     if (ch == 'q' || ch == 'Q') { taskmgr_close(); return; }
     if (ch == 'r' || ch == 'R') { do_refresh(); return; }
+    if ((ch == 'p' || ch == 'P') && tab == TM_TAB_DETAILS) {
+        int cur = tm_procs[sel].priority;
+        int nv = (cur == 0) ? 5 : (cur == 5) ? -5 : (cur == -5) ? 7 : 0;
+        apply_priority(tm_procs[sel].pid, nv);
+        return;
+    }
     if (ch == 'k' || ch == 'K' || ch == 'A') { if (sel > 0) { sel--; print_selected(); } return; }
     if (ch == 'j' || ch == 'J' || ch == 'B') { if (sel < tm_count - 1) { sel++; print_selected(); } return; }
     if (ch == '\n' || ch == ' ') { do_kill_selected(); return; }
@@ -421,6 +636,23 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
     if (mx < x || my < y || mx >= x + w || my >= y + h) return;
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count < 0) tm_count = 0;
+    if (tab == TM_TAB_DETAILS) detail_sort_now();
+    if (tm_prio_menu) {
+        int mw = 170, mh = 4 * 22 + 8;
+        int rx = mx - x, ry = my - y;
+        if (rx >= tm_prio_x && rx < tm_prio_x + mw &&
+            ry >= tm_prio_y && ry < tm_prio_y + mh) {
+            int it = (ry - (tm_prio_y + 4)) / 22;
+            if (it >= 0 && it < 4) {
+                static const int vals[4] = { -5, 0, 5, 7 };
+                apply_priority(tm_prio_pid, vals[it]);
+            }
+            tm_prio_menu = 0;
+            return;
+        }
+        tm_prio_menu = 0;
+        return;
+    }
     if (my >= y + 6 && my < y + 31) {
         if (mx >= x + 206 && mx < x + 302) { set_tab(TM_TAB_PROC); return; }
         if (mx >= x + 306 && mx < x + 402) { set_tab(TM_TAB_START); return; }
@@ -429,7 +661,27 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
     int by = y + h - 36;
     if (mx >= x + 8 && mx < x + 104 && my >= by && my < by + 26) { do_refresh(); return; }
     if (mx >= x + 112 && mx < x + 224 && my >= by && my < by + 26) { do_kill_selected(); return; }
+    if (mx >= x + 232 && mx < x + 332 && my >= by && my < by + 26) { set_tab(TM_TAB_USERS); return; }
+    if (mx >= x + 340 && mx < x + 420 && my >= by && my < by + 26) { set_tab(TM_TAB_DETAILS); return; }
+    int cy = y + 70;
     int ly = y + 86;
+    if (tab == TM_TAB_DETAILS) {
+        if (my >= cy - 4 && my < cy + 16) {
+            if (mx >= x + 6 && mx < x + 170) { detail_set_sort(0); return; }
+            if (mx >= x + 175 && mx < x + 250) { detail_set_sort(1); return; }
+            if (mx >= x + 255 && mx < x + 350) { detail_set_sort(2); return; }
+            if (mx >= x + 355 && mx < x + 470) { detail_set_sort(3); return; }
+        }
+        if (mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
+            int rows = (by - 8 - ly) / 18;
+            if (rows < 1) rows = 1;
+            int first = (sel >= rows) ? sel - rows + 1 : 0;
+            if (first < 0) first = 0;
+            int row = first + (my - ly) / 18;
+            if (row >= 0 && row < tm_count) list_click(row);
+            return;
+        }
+    }
     if (tab == TM_TAB_PROC && mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
         int rows = (by - 8 - ly) / 18;
         if (rows < 1) rows = 1;
@@ -437,6 +689,40 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
         if (first < 0) first = 0;
         list_click(first + (my - ly) / 18);
     }
+}
+
+void taskmgr_right_click(int mx, int my, int x, int y, int w, int h) {
+    if (!active) return;
+    if (mx < x || my < y || mx >= x + w || my >= y + h) return;
+    if (tab != TM_TAB_DETAILS) { tm_prio_menu = 0; return; }
+    tm_count = proc_list(tm_procs, PROC_MAX);
+    if (tm_count < 0) tm_count = 0;
+    detail_sort_now();
+    int ly = y + 86, by = y + h - 36;
+    if (mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
+        int rows = (by - 8 - ly) / 18;
+        if (rows < 1) rows = 1;
+        int first = (sel >= rows) ? sel - rows + 1 : 0;
+        if (first < 0) first = 0;
+        int row = first + (my - ly) / 18;
+        if (row >= 0 && row < tm_count) {
+            list_click(row);
+            tm_prio_pid = tm_procs[sel].pid;
+            int mw = 170, mh = 4 * 22 + 8;
+            tm_prio_x = mx - x;
+            tm_prio_y = my - y;
+            if (tm_prio_x + mw > w - 4) tm_prio_x = w - mw - 4;
+            if (tm_prio_y + mh > h - 4) tm_prio_y = h - mh - 4;
+            if (tm_prio_x < 4) tm_prio_x = 4;
+            if (tm_prio_y < 4) tm_prio_y = 4;
+            tm_prio_menu = 1;
+            serial_write("taskmgr: priority menu pid ");
+            putnum((uint64_t)(tm_prio_pid < 0 ? 0 : tm_prio_pid));
+            serial_write("\n");
+        }
+        return;
+    }
+    tm_prio_menu = 0;
 }
 
 void taskmgr_frame(int mx, int my, int left) {
@@ -630,6 +916,84 @@ void taskmgr_draw(int x, int y, int w, int h) {
         gfx_text_ui(gx + 8, gy + 6, "CPU", gfx_rgb(0x00, 0x78, 0xD4));
         gfx_text_ui(gx + 48, gy + 6, "Mémoire libre", gfx_rgb(0x2E, 0x9E, 0x44));
         gfx_text_ui(gx + 8, gy + 20, "0-100 %", TM_MUTED);
+    } else if (tab == TM_TAB_USERS) {
+        gfx_fill(x + 6, cy - 4, w - 12, 20, TM_PANEL);
+        gfx_text_ui(x + 14, cy, "Compte", TM_INK);
+        gfx_text_ui(x + 160, cy, "Session", TM_INK);
+        gfx_text_ui(x + 250, cy, "État", TM_INK);
+        gfx_text_ui(x + 370, cy, "Mémoire", TM_INK);
+        tm_users_load();
+        const char *cur = tmpfs_current_user();
+        if (!cur || !cur[0]) cur = "user";
+        int ly = y + 86;
+        for (int i = 0; i < tm_users_n && i < 8; i++) {
+            int ry = ly + i * 22;
+            int active = (strcmp(tm_users[i], cur) == 0);
+            char mem[32]; int ml = 0;
+            uint64_t v = tm_used_mb();
+            char t2[24]; int ti2 = 0;
+            if (v == 0) t2[ti2++] = '0';
+            else { char r[24]; int ri = 0; while (v > 0) { r[ri++] = (char)('0' + v % 10); v /= 10; } while (ri > 0) t2[ti2++] = r[--ri]; }
+            for (int k = 0; k < ti2; k++) mem[ml++] = t2[k];
+            mem[ml++] = ' '; mem[ml++] = 'M'; mem[ml++] = 'o'; mem[ml] = '\0';
+            if (active) gfx_fill(x + 6, ry - 2, w - 12, 20, TM_SEL);
+            gfx_text_ui(x + 14, ry, tm_users[i], TM_INK);
+            gfx_text_ui(x + 160, ry, "Session 1", TM_INK);
+            gfx_text_ui(x + 250, ry, active ? "Connecté" : "Déconnecté", active ? gfx_rgb(0x10, 0x7C, 0x10) : TM_MUTED);
+            gfx_text_ui(x + 370, ry, mem, TM_INK);
+        }
+        if (tm_users_n == 0)
+            gfx_text_ui(x + 14, ly, "Aucun compte", TM_MUTED);
+    } else if (tab == TM_TAB_DETAILS) {
+        gfx_fill(x + 6, cy - 4, w - 12, 20, TM_PANEL);
+        gfx_text_ui(x + 14, cy, "Nom", TM_INK);
+        gfx_text_ui(x + 180, cy, "PID", TM_INK);
+        gfx_text_ui(x + 260, cy, "Mémoire", TM_INK);
+        gfx_text_ui(x + 360, cy, "Priorité", TM_INK);
+        {
+            int ax = detail_sort_col == 0 ? x + 72 : detail_sort_col == 1 ? x + 214 :
+                     detail_sort_col == 2 ? x + 324 : x + 426;
+            gfx_text_ui(ax, cy, detail_sort_asc ? "^" : "v", gfx_rgb(0x00, 0x78, 0xD4));
+        }
+        int ly = y + 86;
+        int rows = (by - 8 - ly) / 18;
+        if (rows < 1) rows = 1;
+        int shown = 0;
+        int first = (sel >= rows) ? sel - rows + 1 : 0;
+        if (first < 0) first = 0;
+        for (int i = first; i < tm_count && shown < rows; i++, shown++) {
+            int ry = ly + shown * 18;
+            if (i == sel) {
+                gfx_fill(x + 6, ry - 2, w - 12, 18, TM_SEL);
+                gfx_fill(x + 6, ry - 2, 3, 18, gfx_rgb(0x00, 0x78, 0xD4));
+            }
+            gfx_text_ui(x + 14, ry, tm_procs[i].name, TM_INK);
+            char pb[16]; int pbi = 0;
+            uint64_t pv = (uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid);
+            if (pv == 0) pb[pbi++] = '0';
+            else { char r[16]; int ri = 0; while (pv > 0) { r[ri++] = (char)('0' + pv % 10); pv /= 10; } while (ri > 0) pb[pbi++] = r[--ri]; }
+            pb[pbi] = '\0';
+            gfx_text_ui(x + 180, ry, pb, TM_INK);
+            char mb2[32]; int mbi = 0;
+            uint64_t mv = tm_procs[i].mem_bytes / 1024;
+            if (mv == 0) mb2[mbi++] = '0';
+            else { char r[24]; int ri = 0; while (mv > 0) { r[ri++] = (char)('0' + mv % 10); mv /= 10; } while (ri > 0) mb2[mbi++] = r[--ri]; }
+            mb2[mbi++] = ' '; mb2[mbi++] = 'K'; mb2[mbi] = '\0';
+            gfx_text_ui(x + 260, ry, mb2, TM_INK);
+            char pr[24]; int pri = 0;
+            int pv2 = tm_procs[i].priority;
+            if (pv2 < 0) { pr[pri++] = '-'; pv2 = -pv2; }
+            if (pv2 == 0) pr[pri++] = '0';
+            else { char r[8]; int ri = 0; while (pv2 > 0) { r[ri++] = (char)('0' + pv2 % 10); pv2 /= 10; } while (ri > 0) pr[pri++] = r[--ri]; }
+            const char *pl = tm_procs[i].priority <= -5 ? " Basse" :
+                             tm_procs[i].priority == 0 ? " Normale" :
+                             tm_procs[i].priority >= 5 ? " Haute" : "";
+            for (int k = 0; pl[k]; k++) pr[pri++] = pl[k];
+            pr[pri] = '\0';
+            gfx_text_ui(x + 360, ry, pr, TM_INK);
+        }
+        if (tm_count == 0)
+            gfx_text_ui(x + 14, ly, tr("none"), TM_MUTED);
     } else {
     gfx_fill(x + 6, cy - 4, w - 12, 20, TM_PANEL);
     gfx_text_ui(x + 12, cy, tr("process"), TM_INK);
@@ -687,7 +1051,26 @@ void taskmgr_draw(int x, int y, int w, int h) {
         gfx_frame(x + 112, by, 112, 26, TM_EDGE);
         gfx_text_ui(x + 120, by + 7, "Fin de tâche", TM_MUTED);
     }
-    gfx_text_ui(x + 232, by + 7,
-                tab == TM_TAB_START ? "Liste en lecture seule" :
-                                      tr("entreeterminer__echapfermer"), TM_MUTED);
+    {
+        int au = (tab == TM_TAB_USERS), ad = (tab == TM_TAB_DETAILS);
+        gfx_fill(x + 232, by, 100, 26, au ? gfx_rgb(0x00, 0x78, 0xD4) : TM_BTN);
+        gfx_frame(x + 232, by, 100, 26, au ? gfx_rgb(0x00, 0x50, 0x90) : TM_EDGE);
+        gfx_text_ui(x + 242, by + 7, "Utilisateurs", au ? gfx_rgb(0xFF, 0xFF, 0xFF) : TM_INK);
+        gfx_fill(x + 340, by, 80, 26, ad ? gfx_rgb(0x00, 0x78, 0xD4) : TM_BTN);
+        gfx_frame(x + 340, by, 80, 26, ad ? gfx_rgb(0x00, 0x50, 0x90) : TM_EDGE);
+        gfx_text_ui(x + 350, by + 7, "Détails", ad ? gfx_rgb(0xFF, 0xFF, 0xFF) : TM_INK);
+    }
+    if (tm_prio_menu) {
+        int mw = 170, mh = 4 * 22 + 8;
+        int px = x + tm_prio_x, py = y + tm_prio_y;
+        gfx_fill(px + 4, py + 4, mw, mh, gfx_rgb(0x40, 0x40, 0x40));
+        gfx_fill(px, py, mw, mh, TM_FIELD);
+        gfx_frame(px, py, mw, mh, TM_EDGE);
+        static const char *plabels[4] = { "Basse (-5)", "Normale (0)", "Haute (5)", "Temps réel (7)" };
+        for (int i = 0; i < 4; i++) {
+            int iy = py + 4 + i * 22;
+            if (i > 0) gfx_fill(px + 6, iy - 2, mw - 12, 1, TM_PANEL);
+            gfx_text_ui(px + 12, iy + 5, plabels[i], TM_INK);
+        }
+    }
 }
