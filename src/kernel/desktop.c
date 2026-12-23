@@ -1286,6 +1286,13 @@ static void wall_render(int W, int H)
 
     gfx_set_target(wall, W, H);
 
+    /* Safe mode: plain single-colour backdrop, no wallpaper or animation. */
+    if (wc_safe_mode()) {
+        gfx_fill(0, 0, W, H, gfx_rgb(0x12, 0x28, 0x45));
+        gfx_set_target(NULL, 0, 0);
+        return;
+    }
+
     if (wall_image_path[0]) {
         int iw = 0, ih = 0;
         const uint8_t *img = photowin_decode_file(wall_image_path, &iw, &ih);

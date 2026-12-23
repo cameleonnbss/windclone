@@ -27,6 +27,9 @@
 #include "initrd.h"
 #include "power.h"
 #include "sha256.h"
+#include "io.h"
+#include "timer.h"
+#include "sysinfo.h"
 
 #define C_BG    gfx_rgb(0x00,0x5A,0x9E)
 #define C_WHITE gfx_rgb(0xFF,0xFF,0xFF)
@@ -69,6 +72,203 @@ static uint64_t payload_sectors = 0;
 static int selected_slot = -1;
 static int no_disk_logged = 0;
 static uint8_t wbuf[WRITE_CHUNK * 512];
+
+static void cpy(char *dst, const char *src);
+static int present_slots(int *out, int max);
+static void log_summary(void);
+
+/* Unattended install: configured from the boot command line (`autoinstall`)
+ * plus the Limine module autoinstall.cfg. */
+static int  auto_pending = 0;
+static int  auto_mode = 0;
+static char auto_cmdline[192];
+static char auto_cfg[512];
+static int  auto_cfg_len = 0;
+
+void installer_set_auto(const char *cmdline, const uint8_t *cfg, uint64_t cfg_len)
+{
+    auto_pending = 1;
+    auto_mode = 0;
+    auto_cmdline[0] = '\0';
+    auto_cfg[0] = '\0';
+    auto_cfg_len = 0;
+    if (cmdline) {
+        int i = 0;
+        while (cmdline[i] && i < (int)sizeof auto_cmdline - 1) {
+            auto_cmdline[i] = cmdline[i];
+            i++;
+        }
+        auto_cmdline[i] = '\0';
+    }
+    if (cfg && cfg_len > 0) {
+        int n = (int)cfg_len;
+        if (n > (int)sizeof auto_cfg - 1) n = (int)sizeof auto_cfg - 1;
+        int w = 0;
+        for (int i = 0; i < n; i++) {
+            unsigned char c = cfg[i];
+            if (c == '\r' || c == '\0') continue;
+            auto_cfg[w++] = (char)c;
+        }
+        auto_cfg[w] = '\0';
+        auto_cfg_len = w;
+    }
+}
+
+static int lower_eq(const char *a, const char *b)
+{
+    while (*a && *b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32);
+        if (ca != cb) return 0;
+        a++; b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+/* Read key=value from the answer file (one per line, # or ; comments). */
+static char lower_char(char c)
+{
+    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+}
+
+static int cfg_value(const char *key, char *out, int cap)
+{
+    int kl = 0;
+    while (key[kl]) kl++;
+    const char *p = auto_cfg;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+        if (*p == '#' || *p == ';') {
+            while (*p && *p != '\n') p++;
+            continue;
+        }
+        const char *ls = p;
+        while (*p && *p != '\n') p++;
+        const char *le = p;
+        if (*p == '\n') p++;
+        while (le > ls && (le[-1] == ' ' || le[-1] == '\t')) le--;
+        if (le - ls < kl + 1) continue;
+        int same = 1;
+        for (int k = 0; k < kl; k++)
+            if (lower_char(ls[k]) != lower_char(key[k])) { same = 0; break; }
+        if (!same || ls[kl] != '=') continue;
+        const char *v = ls + kl + 1;
+        while (v < le && (*v == ' ' || *v == '\t')) v++;
+        int n = 0;
+        while (v < le && n + 1 < cap) out[n++] = *v++;
+        out[n] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+/* Command-line override wins over the answer file. */
+static int auto_value(const char *key, const char *cmdkey, char *out, int cap)
+{
+    if (wc_cmdline_value(cmdkey, out, cap)) return 1;
+    return cfg_value(key, out, cap);
+}
+
+/* Apply the answer file, then the command-line overrides. */
+static void apply_auto_config(void)
+{
+    char val[64];
+    val[0] = '\0';
+    if (auto_value("lang", "autoinstall.lang", val, sizeof val))
+        lang = (lower_eq(val, "en") || lower_eq(val, "english") || lower_eq(val, "us")) ? 1 : 0;
+    val[0] = '\0';
+    if (auto_value("keyboard", "autoinstall.keyboard", val, sizeof val))
+        kbd = (lower_eq(val, "qwerty") || lower_eq(val, "us")) ? 1 : 0;
+    val[0] = '\0';
+    if (auto_value("user", "autoinstall.user", val, sizeof val)) {
+        int ok = val[0] != '\0';
+        for (int i = 0; val[i]; i++)
+            if (val[i] <= ' ' || val[i] >= 127) ok = 0;
+        if (ok) {
+            cpy(user_buf, val);
+            user_len = 0;
+            while (user_buf[user_len]) user_len++;
+        }
+    }
+    val[0] = '\0';
+    if (auto_value("password", "autoinstall.password", val, sizeof val)) {
+        int n = 0;
+        while (val[n] && n < 31) { pass_buf[n] = val[n]; n++; }
+        pass_buf[n] = '\0';
+        pass_len = n;
+        password_set = n > 0;
+    }
+    val[0] = '\0';
+    if (auto_value("partition", "autoinstall.partition", val, sizeof val))
+        part_all = lower_eq(val, "none") ? 1 : 0;
+    val[0] = '\0';
+    if (auto_value("disk", "autoinstall.disk", val, sizeof val)) {
+        int slots[ATA_MAX_DEV];
+        int n = present_slots(slots, ATA_MAX_DEV);
+        int sel = -1;
+        if (lower_eq(val, "first") || lower_eq(val, "auto") || val[0] == '\0')
+            sel = 0;
+        else if (val[0] == '0' && val[1] == '\0')
+            sel = 0;
+        else if (val[0] == '1' && val[1] == '\0')
+            sel = 1;
+        else {
+            for (int i = 0; i < n; i++)
+                if (lower_eq(val, ata_dev_slot_name(slots[i]))) { sel = i; break; }
+        }
+        if (sel >= 0 && sel < n) disk_idx = sel;
+        else serial_write("installer: auto disk not found\n");
+    }
+}
+
+static void startup_auto(void)
+{
+    int had_cfg = auto_cfg_len > 0;
+    apply_auto_config();
+    serial_write("installer: auto config source=");
+    serial_write(had_cfg ? "answerfile+cmdline" : "cmdline");
+    serial_write(" lang=");
+    serial_write(lang ? "en" : "fr");
+    serial_write(" keyboard=");
+    serial_write(kbd ? "qwerty" : "azerty");
+    serial_write(" disk=first");
+    serial_write(" partition=");
+    serial_write(part_all == 0 ? "data0x99" : "none");
+    serial_write(" user=");
+    serial_write(user_buf);
+    serial_write(" password=");
+    serial_write_dec(password_set ? 1 : 0);
+    serial_write("\n");
+    if (payload_bytes == 0) {
+        serial_write("installer: auto failed payload missing\n");
+        cpy(status, lang ? "Install source missing." : "Source d'installation introuvable.");
+        return;
+    }
+    int slots[ATA_MAX_DEV];
+    int n = present_slots(slots, ATA_MAX_DEV);
+    if (n == 0) {
+        no_disk_logged = 1;
+        serial_write("installer: no disk\n");
+        serial_write("installer: auto failed no disk\n");
+        cpy(status, lang ? "No disk detected." : "Aucun disque detecte.");
+        screen = SCR_DISK;
+        return;
+    }
+    if (disk_idx < 0 || disk_idx >= n) disk_idx = 0;
+    selected_slot = slots[disk_idx];
+    serial_write("installer: disk found ");
+    serial_write(ata_dev_slot_name(selected_slot));
+    serial_write("\n");
+    log_summary();
+    screen = SCR_WRITE;
+    progress = 0;
+    status[0] = '\0';
+    write_started = 0;
+    write_failed = 0;
+    serial_write("installer: auto start\n");
+    serial_write("installer: installing\n");
+}
 
 static void cpy(char *dst, const char *src)
 {
@@ -560,6 +760,16 @@ static int install_partition(int slot, uint64_t start, uint64_t count)
     uint8_t back[512];
     if (ata_dev_read(slot, 0, 1, back) != 0) return -3;
     if (memcmp(back + 446 + 16, p, 16) != 0) return -4;
+    /* Keep a copy of the complete MBR (boot code + 0x99 entry) just before
+     * the data partition; the recovery console restores it when the boot
+     * sector or the partition entry is damaged. */
+    if (start >= 1) {
+        if (ata_dev_write(slot, start - 1, 1, back) != 0) return -5;
+        ata_dev_flush(slot);
+        serial_write("installer: mbr backup lba=");
+        serial_write_dec(start - 1);
+        serial_write("\n");
+    }
     serial_write("installer: partition start=");
     serial_write_dec(start);
     serial_write(" sectors=");
@@ -742,6 +952,12 @@ void installer_open(void)
         serial_write("installer: payload ");
         serial_write_dec(payload_bytes);
         serial_write(" bytes\n");
+    }
+    auto_mode = 0;
+    if (auto_pending) {
+        auto_pending = 0;
+        auto_mode = 1;
+        startup_auto();
     }
 }
 
@@ -971,6 +1187,18 @@ void installer_draw(int W, int H)
                 progress = 100;
                 screen = SCR_DONE;
                 cpy(status, lang ? "Done." : "Termine.");
+                if (auto_mode) {
+                    /* Show the completion screen briefly, then reboot with no
+                     * key press at all. */
+                    gfx_fill(0, 0, W, H, C_BG);
+                    draw_done(W, H);
+                    gfx_flip();
+                    serial_write("installer: auto rebooting\n");
+                    uint64_t t0 = timer_ticks();
+                    while (timer_ticks() - t0 < 250) hlt();
+                    serial_write("installer: rebooting\n");
+                    power_reboot();
+                }
             } else {
                 write_failed = 1;
                 serial_write("installer: failed\n");

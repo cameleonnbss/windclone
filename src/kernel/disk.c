@@ -22,6 +22,7 @@ static uint64_t store_base = 0;      /* absolute LBA of the store header */
 static uint64_t store_sectors = 0;   /* capacity from store_base to end */
 static int has_data_partition = 0;   /* MBR type 0x99 partition found */
 static int disk_corrupt = 0;
+static int disk_recovery = 0;      /* recovery console boot: do not auto-save */
 static char disk_msg[128];
 
 struct vol_slot {
@@ -404,8 +405,12 @@ void disk_init(void)
     serial_write("journal: replayed\n");
     serial_write("persist: loaded\n");
     if (repaired_entries > 0) {
-        disk_save();
-        serial_write("fsck: clean store saved\n");
+        if (disk_recovery) {
+            serial_write("fsck: recovery console boot, automatic save deferred\n");
+        } else {
+            disk_save();
+            serial_write("fsck: clean store saved\n");
+        }
     }
     serial_write("disk_init: done\n");
 }
@@ -653,4 +658,213 @@ int volume_is_drive_path(const char *path, char *letter, const char **rest)
     if (letter) *letter = c;
     if (rest) *rest = path + 2;
     return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Recovery console operations (boot entry with recovery.flag)        */
+/* ------------------------------------------------------------------ */
+
+static int recovery_slot(void)
+{
+    if (data_slot >= 0 && ata_dev_present(data_slot))
+        return data_slot;
+    for (int s = 0; s < ATA_MAX_DEV; s++)
+        if (ata_dev_present(s))
+            return s;
+    return -1;
+}
+
+/* Scan for the store header: LBA 0 first, then the 2048-sector alignment
+ * the installer uses for the data partition. */
+static int recovery_find_store(int slot, uint64_t total, uint64_t *start_out)
+{
+    uint8_t sec[512];
+    if (ata_dev_read(slot, 0, 1, sec) == 0 && memcmp(sec, DISK_MAGIC, 14) == 0) {
+        *start_out = 0;
+        return 0;
+    }
+    for (uint64_t lba = 2048; lba < total; lba += 2048) {
+        if (ata_dev_read(slot, lba, 1, sec) == 0 &&
+            memcmp(sec, DISK_MAGIC, 14) == 0) {
+            *start_out = lba;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+void disk_set_recovery_mode(int on) { disk_recovery = on ? 1 : 0; }
+
+int disk_recovery_fsck(void)
+{
+    int slot = recovery_slot();
+    if (slot < 0) return -1;
+    uint64_t total = ata_dev_sectors(slot);
+    uint64_t start = 0, cap = 0;
+    int found = recovery_find_store(slot, total, &start);
+    if (data_slot >= 0 && data_slot == slot && store_sectors > 1 &&
+        found != 0 && store_base + 1 < total && store_base >= 2048) {
+        start = store_base;
+        cap = store_sectors;
+    } else if (found == 0) {
+        cap = (store_base == start && store_sectors > 1) ? store_sectors : total - start;
+    } else {
+        return -1;
+    }
+    uint8_t hdr[512];
+    if (ata_dev_read(slot, start, 1, hdr) != 0) return -1;
+    if (memcmp(hdr, DISK_MAGIC, 14) != 0 || get_u32(hdr + 16) != DISK_VERSION) {
+        uint8_t clean[512];
+        memset(clean, 0, sizeof clean);
+        memcpy(clean, DISK_MAGIC, 14);
+        put_u32(clean + 16, DISK_VERSION);
+        put_u32(clean + 20, 0);
+        ata_dev_write(slot, start + 1, 1, clean);
+        ata_dev_write(slot, start, 1, clean);
+        ata_dev_flush(slot);
+        serial_write("recovery: fsck header reset, empty store (files=0)\n");
+        return 0;
+    }
+    uint32_t count = get_u32(hdr + 20);
+    if (count > MAX_PERSIST_FILES) count = MAX_PERSIST_FILES;
+    uint32_t per = 512 / IDX_SIZE;
+    uint32_t old_idx = (count + per - 1) / per;
+    if (old_idx == 0) old_idx = 1;
+    static uint8_t idx[MAX_PERSIST_FILES * IDX_SIZE];
+    static uint8_t newidx[MAX_PERSIST_FILES * IDX_SIZE];
+    if (old_idx * 512 > sizeof idx) old_idx = sizeof idx / 512;
+    if (ata_dev_read(slot, start + 1, old_idx, idx) != 0) return -1;
+    uint64_t data_cap = cap > (uint64_t)1 + old_idx ? (cap - 1 - old_idx) * 512 : 0;
+    memset(newidx, 0, sizeof newidx);
+    uint32_t kept = 0, dropped = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint8_t *e = idx + i * IDX_SIZE;
+        char nm[NAME_SIZE];
+        memcpy(nm, e, NAME_SIZE);
+        int has_nul = 0;
+        for (int k = 0; k < NAME_SIZE; k++) if (nm[k] == '\0') { has_nul = 1; break; }
+        uint64_t size = get_u64(e + 64);
+        uint8_t isdir = e[72];
+        uint64_t off = get_u64(e + 76);
+        uint64_t end = off + ((size + 511) / 512) * 512;
+        int bad = 0;
+        if (nm[0] == '\0' || !has_nul) bad = 1;
+        if (size > TMPFS_FILE_MAX) bad = 1;
+        if (isdir > 1) bad = 1;
+        if ((off % 512) != 0) bad = 1;
+        if (end < off || end > data_cap) bad = 1;
+        if (bad) { dropped++; continue; }
+        memcpy(newidx + kept * IDX_SIZE, e, IDX_SIZE);
+        kept++;
+    }
+    uint32_t new_sectors = (kept + per - 1) / per;
+    if (new_sectors == 0) new_sectors = 1;
+    uint32_t zero_sectors = old_idx > new_sectors ? old_idx : new_sectors;
+    static uint8_t zero[2048];
+    memset(zero, 0, sizeof zero);
+    uint32_t done = 0;
+    while (done < zero_sectors) {
+        uint32_t chunk = zero_sectors - done;
+        if (chunk > 4) chunk = 4;
+        if (ata_dev_write(slot, start + 1 + done, chunk, zero) != 0) return -1;
+        done += chunk;
+    }
+    if (ata_dev_write(slot, start + 1, new_sectors, newidx) != 0) return -1;
+    put_u32(hdr + 20, kept);
+    if (ata_dev_write(slot, start, 1, hdr) != 0) return -1;
+    ata_dev_flush(slot);
+    serial_write("recovery: fsck repaired ");
+    print_u64((uint64_t)dropped);
+    serial_write(" entries, files=");
+    print_u64((uint64_t)kept);
+    serial_write(" store start=");
+    print_u64(start);
+    serial_write("\n");
+    return (int)kept;
+}
+
+int disk_recovery_restore_mbr(uint64_t *start_out, uint64_t *sectors_out)
+{
+    int slot = recovery_slot();
+    if (slot < 0) return -1;
+    uint64_t total = ata_dev_sectors(slot);
+    uint64_t start = 0;
+    if (recovery_find_store(slot, total, &start) != 0) {
+        if (data_slot >= 0 && data_slot == slot && store_sectors > 1 &&
+            store_base >= 2048)
+            start = store_base;
+        else
+            return -1;
+    }
+    if (start < 2048 || start >= total) return -1;
+    uint64_t count = total - start;
+    uint8_t sec[512];
+    if (ata_dev_read(slot, 0, 1, sec) != 0) return -1;
+    if (memcmp(sec, DISK_MAGIC, 14) == 0) return -1;   /* superfloppy store */
+    uint8_t *p = sec + 446 + 16;                       /* MBR entry 2 */
+    memset(p, 0, 16);
+    p[0] = 0x00;
+    p[1] = 0xFE; p[2] = 0xFF; p[3] = 0xFF;
+    p[4] = 0x99;
+    p[5] = 0xFE; p[6] = 0xFF; p[7] = 0xFF;
+    put_u32(p + 8, (uint32_t)start);
+    put_u32(p + 12, (uint32_t)count);
+    sec[510] = 0x55; sec[511] = 0xAA;
+    if (ata_dev_write(slot, 0, 1, sec) != 0) return -1;
+    uint8_t back[512];
+    if (ata_dev_read(slot, 0, 1, back) != 0) return -1;
+    if (memcmp(back + 446 + 16, p, 16) != 0) return -1;
+    int has_bootcode = !(sec[0] == 0 && sec[1] == 0 && sec[2] == 0);
+    if (has_bootcode && start >= 1)
+        ata_dev_write(slot, start - 1, 1, sec);
+    ata_dev_flush(slot);
+    if (start_out) *start_out = start;
+    if (sectors_out) *sectors_out = count;
+    serial_write("recovery: mbr entry restored start=");
+    print_u64(start);
+    serial_write(" sectors=");
+    print_u64(count);
+    serial_write(" type=0x99\n");
+    return 0;
+}
+
+int disk_recovery_repair_boot(uint64_t *start_out, uint64_t *sectors_out)
+{
+    int slot = recovery_slot();
+    if (slot < 0) return -1;
+    uint64_t total = ata_dev_sectors(slot);
+    uint64_t start = 0;
+    if (recovery_find_store(slot, total, &start) != 0) {
+        if (data_slot >= 0 && data_slot == slot && store_sectors > 1 &&
+            store_base >= 2048)
+            start = store_base;
+        else
+            return -1;
+    }
+    if (start >= 2048 && start < total) {
+        uint8_t backup[512];
+        if (ata_dev_read(slot, start - 1, 1, backup) == 0 &&
+            backup[510] == 0x55 && backup[511] == 0xAA &&
+            backup[446 + 16 + 4] == 0x99 &&
+            get_u32(backup + 446 + 16 + 8) == (uint32_t)start &&
+            !(backup[0] == 0 && backup[1] == 0 && backup[2] == 0)) {
+            if (ata_dev_write(slot, 0, 1, backup) != 0) return -1;
+            uint8_t check[512];
+            if (ata_dev_read(slot, 0, 1, check) != 0 ||
+                memcmp(check, backup, 512) != 0)
+                return -1;
+            ata_dev_flush(slot);
+            if (start_out) *start_out = start;
+            if (sectors_out) *sectors_out = total - start;
+            serial_write("recovery: boot repaired source=mbr-backup lba=");
+            print_u64(start - 1);
+            serial_write("\n");
+            return 0;
+        }
+    }
+    if (disk_recovery_restore_mbr(start_out, sectors_out) == 0) {
+        serial_write("recovery: boot repaired source=rebuilt-entry\n");
+        return 0;
+    }
+    return -1;
 }

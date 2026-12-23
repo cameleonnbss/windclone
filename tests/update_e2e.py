@@ -1,12 +1,15 @@
 """Update scenario: from the Settings > Mise a jour page, check a newer
-version online, reject a package with a bad SHA-256, then download and
-stage a valid package; after reboot the kernel applies it and the version
-shown in A propos is the new one.
+version online (simulated mirror: version.txt + update.wcup +
+update.wcup.sha256), reject a package with a bad header SHA-256 and a valid
+package whose detached checksum file disagrees, then download and stage a
+valid package whose SHA-256 matches both the header and update.wcup.sha256;
+after reboot the kernel applies it and the version shown in A propos is the
+new one.
 
 Captures written to captures/:
-  mise-a-jour-avant.png, mise-a-jour-disponible.png,
-  mise-a-jour-echec-verification.png, mise-a-jour-telechargee.png,
-  mise-a-jour-apres-redemarrage.png, mise-a-jour-a-propos.png
+  mise-a-jour-447-avant.png, mise-a-jour-447-disponible.png,
+  mise-a-jour-447-echec-verification.png, mise-a-jour-447-telechargee.png,
+  mise-a-jour-447-apres-redemarrage.png, mise-a-jour-447-a-propos.png
 SPDX-License-Identifier: MIT
 """
 import os
@@ -19,10 +22,11 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as H
 
-OLD = "0.1.446"
-NEW = "0.1.447"
+OLD = "0.1.447"
+NEW = "0.1.448"
 PORT_BAD = 18084
 PORT_GOOD = 18083
+PORT_BADSIG = 18085
 
 
 def main():
@@ -32,11 +36,18 @@ def main():
 
     good = tempfile.mkdtemp(prefix="wc-upd-good-")
     bad = tempfile.mkdtemp(prefix="wc-upd-bad-")
+    badsig = tempfile.mkdtemp(prefix="wc-upd-badsig-")
     mk = os.path.join(H.ROOT, "tools", "mkupdate.py")
     subprocess.run([sys.executable, mk, "--version", NEW, "--outdir", good], check=True)
     subprocess.run([sys.executable, mk, "--version", NEW, "--outdir", bad, "--corrupt-hash"], check=True)
+    subprocess.run([sys.executable, mk, "--version", NEW, "--outdir", badsig], check=True)
+    # Valid package, but the published detached SHA-256 file is wrong.
+    with open(os.path.join(badsig, "update.wcup.sha256"), "w") as fh:
+        fh.write("0" * 64 + "  update.wcup\n")
+    if not os.path.isfile(os.path.join(good, "update.wcup.sha256")):
+        raise SystemExit("update: mkupdate.py did not write update.wcup.sha256")
     web = []
-    for port, d in ((PORT_GOOD, good), (PORT_BAD, bad)):
+    for port, d in ((PORT_GOOD, good), (PORT_BAD, bad), (PORT_BADSIG, badsig)):
         web.append(subprocess.Popen(
             [sys.executable, os.path.join(H.ROOT, "tools", "wcweb.py"), str(port), d],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -60,14 +71,14 @@ def main():
             qd._wc_clean_desktop(mon, W, H_)
             qd._ui_open_settings_page(mon, log, 13, "mise_a_jour")
             time.sleep(0.4)
-            capture(mon, "mise-a-jour-avant.png", "page Mise a jour, version %s" % OLD)
+            capture(mon, "mise-a-jour-447-avant.png", "page Mise a jour, version %s" % OLD)
 
             mark = qd._log_size(log)
             mon.click(480, 374)   # Verifier les mises a jour
             qd._settings_wait_after(log, mark, r"settings: update online ok installed=%s remote=%s available=1" % (OLD.replace(".", r"\."), NEW.replace(".", r"\.")), 40)
             qd._settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : %s" % NEW.replace(".", r"\."), 20)
             time.sleep(0.5)
-            capture(mon, "mise-a-jour-disponible.png", "%s -> %s disponible" % (OLD, NEW))
+            capture(mon, "mise-a-jour-447-disponible.png", "%s -> %s disponible" % (OLD, NEW))
 
             # Download the corrupted package: must be rejected by the hash check.
             mark = qd._log_size(log)
@@ -76,10 +87,33 @@ def main():
             qd._settings_wait_after(log, mark, r"settings: update verify failed sha256 mismatch", 60)
             qd._settings_wait_after(log, mark, r"settings: update download failed verify=1", 20)
             time.sleep(0.5)
-            capture(mon, "mise-a-jour-echec-verification.png", "paquet invalide refuse (SHA-256)")
+            capture(mon, "mise-a-jour-447-echec-verification.png", "paquet invalide refuse (SHA-256)")
             txt = open(log, errors="replace").read()
             if "settings: update staged for reboot" in txt:
                 raise SystemExit("update: corrupted package was staged")
+
+            # Valid package but wrong detached SHA-256 file: must be rejected too.
+            mon.qmp.chord("alt-f4")
+            time.sleep(0.4)
+            mark = qd._log_size(log)
+            qd._ui_term_type(mon, W, H_, "echo http://10.0.2.2:%d/version.txt > /update.url\n" % PORT_BADSIG)
+            qd._settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+            time.sleep(0.3)
+            qd._wc_clean_desktop(mon, W, H_)
+            qd._ui_open_settings_page(mon, log, 13, "mise_a_jour")
+            time.sleep(0.3)
+            mark = qd._log_size(log)
+            mon.click(480, 374)
+            qd._settings_wait_after(log, mark, r"settings: update online ok installed=%s remote=%s available=1 source=server" % (OLD.replace(".", r"\."), NEW.replace(".", r"\.")), 40)
+            time.sleep(0.3)
+            mark = qd._log_size(log)
+            mon.click(808, 374)
+            qd._settings_wait_after(log, mark, r"settings: update checksum fetch http://10\.0\.2\.2:%d/update\.wcup\.sha256" % PORT_BADSIG, 30)
+            qd._settings_wait_after(log, mark, r"settings: update verify failed sha256 mismatch source=checksum-file", 60)
+            qd._settings_wait_after(log, mark, r"settings: update download failed verify=1", 20)
+            txt = open(log, errors="replace").read()
+            if "settings: update staged for reboot" in txt:
+                raise SystemExit("update: package with a wrong detached SHA-256 was staged")
 
             # Point at the good repository and retry from the same page.
             mon.qmp.chord("alt-f4")
@@ -93,18 +127,19 @@ def main():
             time.sleep(0.3)
             mark = qd._log_size(log)
             mon.click(480, 374)
-            qd._settings_wait_after(log, mark, r"settings: update online ok installed=%s remote=%s available=1" % (OLD.replace(".", r"\."), NEW.replace(".", r"\.")), 40)
+            qd._settings_wait_after(log, mark, r"settings: update online ok installed=%s remote=%s available=1 source=server" % (OLD.replace(".", r"\."), NEW.replace(".", r"\.")), 40)
             time.sleep(0.3)
             mark = qd._log_size(log)
             mon.click(808, 374)
-            qd._settings_wait_after(log, mark, r"settings: update download start http://10\.0\.2\.2:%d/update\.wcup" % PORT_GOOD, 20)
-            qd._settings_wait_after(log, mark, r"settings: update download ok version=%s verified=1 sha256=ok staged=1 path=/update/staged\.pkg" % NEW.replace(".", r"\."), 60)
+            qd._settings_wait_after(log, mark, r"settings: update download start http://10\.0\.2\.2:%d/update\.wcup source=server" % PORT_GOOD, 20)
+            qd._settings_wait_after(log, mark, r"settings: update checksum fetch http://10\.0\.2\.2:%d/update\.wcup\.sha256" % PORT_GOOD, 30)
+            qd._settings_wait_after(log, mark, r"settings: update download ok version=%s verified=1 sha256=ok source=checksum-file staged=1 path=/update/staged\.pkg" % NEW.replace(".", r"\."), 60)
             qd._settings_wait_after(log, mark, r"settings: update staged for reboot", 20)
             time.sleep(0.5)
-            capture(mon, "mise-a-jour-telechargee.png", "paquet verifie et pret pour le redemarrage")
+            capture(mon, "mise-a-jour-447-telechargee.png", "paquet verifie (SHA-256 du paquet) et pret pour le redemarrage")
         finally:
             qd._wc_close(proc, mon)
-        print("    ok: update -> version %s detected, bad SHA-256 rejected, good package verified and staged" % NEW)
+        print("    ok: update -> version %s detected, bad header SHA-256 and bad detached checksum rejected, good package verified (source=checksum-file) and staged" % NEW)
         time.sleep(0.5)
 
         # Reboot: update_boot applies the staged package before the desktop.
@@ -123,13 +158,13 @@ def main():
             qd._wc_clean_desktop(mon2, W2, H2)
             qd._ui_open_settings_page(mon2, log2, 13, "mise_a_jour")
             time.sleep(0.5)
-            capture(mon2, "mise-a-jour-apres-redemarrage.png", "page Mise a jour apres redemarrage (%s)" % NEW)
+            capture(mon2, "mise-a-jour-447-apres-redemarrage.png", "page Mise a jour apres redemarrage (%s)" % NEW)
             mon2.qmp.chord("alt-f4")
             time.sleep(0.4)
             qd._ui_open_settings_page(mon2, log2, 5, "about")
             qd._settings_wait(log2, r"settings: about name=WindClone version=%s" % NEW.replace(".", r"\."), 30)
             time.sleep(0.5)
-            capture(mon2, "mise-a-jour-a-propos.png", "A propos apres redemarrage (%s)" % NEW)
+            capture(mon2, "mise-a-jour-447-a-propos.png", "A propos apres redemarrage (%s)" % NEW)
         finally:
             qd._wc_close(proc2, mon2)
         print("    ok: update -> staged package applied at boot; A propos shows version %s" % NEW)
@@ -146,6 +181,7 @@ def main():
                     pass
         shutil.rmtree(good, ignore_errors=True)
         shutil.rmtree(bad, ignore_errors=True)
+        shutil.rmtree(badsig, ignore_errors=True)
 
 
 if __name__ == "__main__":

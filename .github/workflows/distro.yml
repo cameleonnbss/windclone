@@ -43,6 +43,26 @@ jobs:
         timeout-minutes: 12
         run: ./tests/fsck-e2e.sh windclone.iso
 
+      - name: Scenario safemode (desktop, banner, solid background, no animations)
+        timeout-minutes: 10
+        run: python3 tools/qemu-desktop.py windclone.iso safemode
+
+      - name: Scenario update public (real GitHub releases API, SHA-256, network failure)
+        timeout-minutes: 12
+        run: ./tests/update-public-e2e.sh windclone.iso
+
+      - name: Scenario upgrade (0.1.447 files/settings/cookies/screenshot, apply package, About shows new version)
+        timeout-minutes: 14
+        run: ./tests/upgrade-e2e.sh windclone.iso
+
+      - name: Scenario usb (make usb boot image, recovery console fsck/MBR/boot repair)
+        timeout-minutes: 14
+        run: ./tests/usb-e2e.sh windclone.iso
+
+      - name: Scenario autoinstall (answer file + cmdline, no key press)
+        timeout-minutes: 10
+        run: ./tests/autoinstall-e2e.sh windclone.iso
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -61,8 +81,18 @@ jobs:
             captures/installation-*.png
             captures/bureau-persistant*.png
             captures/mise-a-jour-*.png
+            captures/mise-a-niveau-*.png
             captures/fsck-*.png
+            captures/mode-sans-echec.png
+            captures/usb-demarrage.png
+            captures/recovery-*.png
+            captures/installation-automatique-*.png
             /tmp/wc-installe2e-*.log
             /tmp/wc-updatee2e-*.log
             /tmp/wc-fscke2e-*.log
+            /tmp/wc-safemode*.log
+            /tmp/wc-updatepublic-*.log
+            /tmp/wc-upgradee2e-*.log
+            /tmp/wc-usbe2e-*.log
+            /tmp/wc-autoe2e-*.log
           if-no-files-found: warning

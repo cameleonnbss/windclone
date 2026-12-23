@@ -50,4 +50,8 @@ const uint8_t *initrd_install_image(uint64_t *size_out);
  * example "safemode.flag" or "installer.flag"). */
 int initrd_has_module(const char *suffix);
 
+/* Raw bytes of the first Limine module whose path ends with `suffix`
+ * (for example "autoinstall.cfg"). NULL when no such module was loaded. */
+const uint8_t *initrd_module_find(const char *suffix, uint64_t *size_out);
+
 #endif

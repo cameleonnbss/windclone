@@ -11624,15 +11624,16 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
-    args = ["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot",
-            "-rtc", "base=2026-08-21T05:37:13,clock=vm"]
+    args = ["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot"]
+    if not real_rtc:
+        args += ["-rtc", "base=2026-08-21T05:37:13,clock=vm"]
     if use_cd:
         args += ["-cdrom", iso]
     if disk:
@@ -11640,8 +11641,9 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None):
     if audio_wav:
         args += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                  "-device", "sb16,audiodev=snd0"]
-    args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
-             "-serial", "file:%s" % log,
+    if net:
+        args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0"]
+    args += ["-serial", "file:%s" % log,
              "-monitor", "unix:%s,server,nowait" % mon_path,
              "-qmp", "unix:%s,server,nowait" % qmp_path]
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -12260,6 +12262,87 @@ def _wc_clean_desktop(mon, W, H):
     tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
     mon.click(*title_button((tx, ty, tw, TERM_H), 2))
     time.sleep(0.35)
+
+
+def _shot_png(mon, path):
+    """QEMU screendump (PPM P6) converted to a real PNG using only stdlib."""
+    tmp = path + ".ppm"
+    mon.shot(tmp)
+    data = open(tmp, "rb").read()
+    pos = 0
+    tokens = []
+    while len(tokens) < 4:
+        while data[pos:pos + 1] in b" \t\r\n":
+            pos += 1
+        if data[pos:pos + 1] == b"#":
+            while data[pos:pos + 1] != b"\n":
+                pos += 1
+            continue
+        start = pos
+        while data[pos:pos + 1] not in b" \t\r\n":
+            pos += 1
+        tokens.append(data[start:pos])
+    w, h = int(tokens[1]), int(tokens[2])
+    pos += 1
+    raw = data[pos:pos + w * h * 3]
+    rows = b"".join(b"\x00" + raw[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    def chunk(tag, payload):
+        return (struct.pack(">I", len(payload)) + tag + payload +
+                struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff))
+    with open(path, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n")
+        fh.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        fh.write(chunk(b"IDAT", zlib.compress(rows, 6)))
+        fh.write(chunk(b"IEND", b""))
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+
+
+def run_safemode_scenario(iso, shot=None):
+    """Safe mode entry (mode sans echec): boots to the desktop with the
+    "Mode sans echec" banner, a plain single-colour backdrop (basic graphics)
+    and animations disabled, with user settings, OOBE, audio and network
+    skipped. The temporary ISO variant puts the safe mode entry first so the
+    real menu entry is the one booted."""
+    variant = "/tmp/wc-safemode.iso"
+    subprocess.run([os.path.join(ROOT, "tools", "mkiso-variant.sh"), variant, "mode sans echec"],
+                   cwd=ROOT, check=True)
+    log, monp, qmpp = ("/tmp/wc-safemode-scenario.log",
+                       "/tmp/wc-safemode-scenario-mon",
+                       "/tmp/wc-safemode-scenario-qmp")
+    proc, mon, W, H = _wc_boot(variant, None, log, monp, qmpp)
+    try:
+        txt = open(log, errors="replace").read()
+        for need in ("boot: safe mode active",
+                     "boot: safe mode basic graphics",
+                     "boot: safe mode skips settings and OOBE",
+                     "boot: safe mode skips audio and network",
+                     "wm: login session user=user",
+                     "gfx: desktop composited %dx%d" % (W, H)):
+            if need not in txt:
+                raise SystemExit("safemode: missing serial marker %r" % need)
+        if "net: link up" in txt or "audio: SB16 DSP ready" in txt:
+            raise SystemExit("safemode: network or audio initialised in safe mode")
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.5)
+        # Prove the desktop still reacts to input: open and close the Run dialog.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.key("esc")
+        time.sleep(0.5)
+        out = os.path.join(ROOT, "captures", "mode-sans-echec.png")
+        if shot:
+            out = shot
+        else:
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            _shot_png(mon, out)
+        print("    capture: captures/mode-sans-echec.png (bureau en mode sans echec, bandeau visible)")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: safemode -> desktop with banner, solid background, animations off, no audio/network")
 
 
 def run_detailsort_scenario(iso, shot=None):
@@ -17639,7 +17722,8 @@ def main():
             ("startpin", run_startpin_scenario),
             ("quickaccess", run_quickaccess_scenario),
             ("dropwindow", run_dropwindow_scenario),
-            ("notifquiet", run_notifquiet_scenario)]:
+            ("notifquiet", run_notifquiet_scenario),
+            ("safemode", run_safemode_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

@@ -16,6 +16,8 @@
 #   /boot/limine-bios.sys       Limine BIOS stage 3
 #   /boot/safemode.flag         marker module: safe mode boot
 #   /boot/installer.flag        marker module: start installer wizard at boot
+#   /boot/autoinstall.cfg       answer file for the unattended install entry
+#   /boot/recovery.flag         marker module: recovery console at boot
 #   /limine-bios-cd.bin         El Torito BIOS boot image
 #   /limine-uefi-cd.bin         El Torito UEFI boot image
 #   /EFI/BOOT/BOOTX64.EFI       UEFI x86_64 loader
@@ -59,6 +61,8 @@ assemble_isodir() {
     # Marker modules read by the kernel through initrd_has_module().
     printf 'safemode\n' > isodir/boot/safemode.flag
     printf 'installer\n' > isodir/boot/installer.flag
+    printf 'recovery\n' > isodir/boot/recovery.flag
+    cp "${WC_AUTOINSTALL_CFG:-config/autoinstall.cfg}" isodir/boot/autoinstall.cfg
 
     # UEFI fallback loaders (also what the UEFI firmware loads from ESP)
     cp "$LIMINE_DIR/BOOTX64.EFI"         isodir/EFI/BOOT/BOOTX64.EFI
@@ -77,10 +81,13 @@ assemble_isodir() {
             BEGIN { skip = 0 }
             /^\// {
                 if ($0 ~ /^\/Installer[[:space:]]/) { skip = 1; next }
+                if ($0 ~ /^\/WindClone \(installation automatique\)/) { skip = 1; next }
                 skip = 0
             }
             skip { next }
             /^[[:space:]]*module_path:[[:space:]]*boot\(\):\/boot\/install\.img[[:space:]]*$/ { next }
+            /^[[:space:]]*module_path:[[:space:]]*boot\(\):\/boot\/autoinstall\.cfg[[:space:]]*$/ { next }
+            /^[[:space:]]*cmdline:[[:space:]]*autoinstall[[:space:]]*$/ { next }
             { print }
         ' limine.conf > isodir/boot/limine.conf
     fi
@@ -151,8 +158,10 @@ MANIFEST="build/iso-manifest.txt"
     done)
     echo
     echo "marker modules:"
-    echo "  boot/safemode.flag   -> kernel safe mode"
-    echo "  boot/installer.flag  -> installer wizard starts at boot"
+    echo "  boot/safemode.flag        -> kernel safe mode"
+    echo "  boot/installer.flag       -> installer wizard starts at boot"
+    echo "  boot/autoinstall.cfg      -> unattended install answer file"
+    echo "  boot/recovery.flag        -> recovery console (fsck, MBR, boot repair)"
 } > "$MANIFEST"
 echo "[build-iso] wrote $MANIFEST"
 echo "[build-iso] boot menu:"

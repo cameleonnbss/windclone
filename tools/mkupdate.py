@@ -71,8 +71,11 @@ def main():
         fh.write(args.version + "\n")
     with open(os.path.join(args.outdir, "update.wcup"), "wb") as fh:
         fh.write(pkg)
-    print("mkupdate: version=%s package=%d bytes payload=%d bytes sha256=%s%s" % (
-        args.version, len(pkg), len(payload), digest,
+    pkg_digest = hashlib.sha256(pkg).hexdigest()
+    with open(os.path.join(args.outdir, "update.wcup.sha256"), "w") as fh:
+        fh.write("%s  update.wcup\n" % pkg_digest)
+    print("mkupdate: version=%s package=%d bytes payload=%d bytes sha256=%s package_sha256=%s%s" % (
+        args.version, len(pkg), len(payload), digest, pkg_digest,
         " (corrupted header hash)" if args.corrupt_hash else ""))
 
 

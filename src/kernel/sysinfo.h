@@ -21,4 +21,11 @@ void wc_version_set(const char *v);
 int  wc_safe_mode(void);
 void wc_set_safe_mode(int on);
 
+/* Kernel command line passed by Limine (limine.conf `cmdline:`). Used by
+ * the unattended installer (`autoinstall` and autoinstall.key=value). */
+void        wc_set_boot_cmdline(const char *s);
+const char *wc_boot_cmdline(void);
+int         wc_cmdline_flag(const char *flag);       /* "autoinstall" or "autoinstall=..." */
+int         wc_cmdline_value(const char *key, char *out, int cap);
+
 #endif

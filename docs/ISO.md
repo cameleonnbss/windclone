@@ -10,7 +10,7 @@
 
 ## Labels and identity
 
-- ISO9660 volume label: `WINDCLONE_<version>` with dots replaced by `_` (for example `WINDCLONE_0_1_446`).
+- ISO9660 volume label: `WINDCLONE_<version>` with dots replaced by `_` (for example `WINDCLONE_0_1_447`).
 - Application id / system id: `WindClone <version>` / `WINDCLONE`.
 - Hybrid boot: El Torito BIOS (`limine-bios-cd.bin`, no-emul, boot-info-table) and El Torito UEFI (`limine-uefi-cd.bin`, EFI boot image + protective MBR), with the Limine `bios-install` hybrid MBR so the same file boots from CD or USB and can be written raw to a disk.
 
@@ -24,6 +24,8 @@
 /boot/limine-bios.sys       Limine BIOS stage 3
 /boot/safemode.flag         marker module: kernel boots in safe mode
 /boot/installer.flag        marker module: kernel opens the installer wizard at boot
+/boot/autoinstall.cfg       answer file: autoinstall (lang, keyboard, disk, partition, user, password)
+/boot/recovery.flag         marker module: kernel opens the recovery console at boot
 /limine-bios-cd.bin         El Torito BIOS boot image
 /limine-uefi-cd.bin         El Torito UEFI boot image
 /EFI/BOOT/BOOTX64.EFI       UEFI x86_64 loader
@@ -41,6 +43,8 @@ a file that is not on its partition.
 3. `/WindClone 1920x1080`
 4. `/WindClone (mode sans echec)` — adds `safemode.flag`: the kernel skips user settings, OOBE, audio and network, and shows a "Mode sans echec" banner.
 5. `/Installer WindClone` — live ISO only; adds `installer.flag`: the install wizard starts at boot.
+6. `/WindClone (installation automatique)` — adds `cmdline: autoinstall` and `autoinstall.cfg`: installs with no key press, then reboots. Command-line values (`autoinstall.lang=`, `.keyboard=`, `.disk=`, `.partition=`, `.user=`, `.password=`) override the file.
+7. `/WindClone (console de recuperation)` — adds `recovery.flag`: F runs fsck and repairs the store, B repairs boot from the MBR backup at LBA `start-1`, M restores the 0x99 MBR entry, R reboots, Esc continues to the desktop.
 
 ## Manifest and QEMU verification
 
@@ -64,10 +68,28 @@ BIOS (and UEFI when OVMF is installed).
   installer writes the base image raw, verifies sector 0 and the last sector,
   creates an MBR partition of type `0x99` for the persistent store and seeds it
   with `etc/accounts` (salted SHA-256) and `etc/keyboard`.
-- Update package: `tools/mkupdate.py` builds `version.txt` and `update.wcup`.
-  Settings > Mise à jour checks the version, downloads the package, verifies
-  its SHA-256, stages it at `/update/staged.pkg`, and the next boot applies it
-  and updates the version shown in About (`/etc/version`).
+- Public update channel: by default Settings > Mise à jour reads
+  `https://api.github.com/repos/cameleonnbss/windclone/releases/latest`
+  (`tag_name` `vX.Y.Z`), then downloads
+  `https://github.com/cameleonnbss/windclone/releases/download/v<ver>/update.wcup`
+  and its `update.wcup.sha256`. The package SHA-256 is checked before staging;
+  when no checksum file is available the WCUPD1 header hash is used. A cut or
+  missing network shows "Réseau indisponible : vérification impossible" and
+  the desktop stays usable. `/update.url` on the store overrides the channel
+  with a test server.
+- Update package: `tools/mkupdate.py --version X.Y.Z` builds `version.txt`,
+  `update.wcup` and `update.wcup.sha256`. Settings > Mise à jour checks the
+  version, downloads the package, verifies its SHA-256, stages it at
+  `/update/staged.pkg`, and the next boot applies it in place (user files,
+  settings, cookies and screenshots are kept) and updates the version shown
+  in About (`/etc/version`).
+- USB boot image: `make usb` writes `windclone-<version>-usb.img` (same hybrid
+  BIOS/UEFI layout as the ISO) and `windclone-usb.img`, listed in
+  `build/usb-manifest.txt`. It boots as a disk with no CD attached.
+- Unattended install: `config/autoinstall.cfg` holds the defaults (French,
+  AZERTY, primary disk, one partition, account `user`, password). The boot
+  entry and the `autoinstall` kernel command line select it; no key press is
+  needed and the machine reboots when done.
 - Filesystem tool: `tools/wc-fsck.py check|repair|resize <image>` validates,
   repairs and resizes the persistent store partition on a disk image.
 - Boot recovery: if the store header, index or entries are corrupted, the
@@ -77,14 +99,19 @@ BIOS (and UEFI when OVMF is installed).
 ## Captures and CI scenarios
 
 The `distro` workflow (`.github/workflows/distro.yml`) builds the ISO, runs
-`tools/verify-iso.sh`, then the three scenarios and uploads both the ISO and
-the captures:
+`tools/verify-iso.sh`, then the scenarios below and uploads the ISO, the captures and the
+serial logs:
 
 | Scenario | Script | Captures added in `captures/` |
 |---|---|---|
 | install | `tests/install-e2e.sh` (`tests/_install_flow.py`) | `installation-demarrage-cd.png` (entry `Installer WindClone`), `installation-langue.png`, `installation-clavier.png`, `installation-disque-cible.png`, `installation-partition.png`, `installation-utilisateur.png`, `installation-mot-de-passe.png`, `installation-resume.png`, `installation-progression.png`, `installation-termine.png`, `bureau-persistant.png`, `bureau-persistant-redemarrage.png` |
-| update | `tests/update-e2e.sh` (`tests/update_e2e.py`) | `mise-a-jour-avant.png`, `mise-a-jour-disponible.png`, `mise-a-jour-echec-verification.png`, `mise-a-jour-telechargee.png`, `mise-a-jour-apres-redemarrage.png`, `mise-a-jour-a-propos.png` |
+| update | `tests/update-e2e.sh` (`tests/update_e2e.py`) | `mise-a-jour-447-avant.png`, `mise-a-jour-447-disponible.png`, `mise-a-jour-447-echec-verification.png`, `mise-a-jour-447-telechargee.png`, `mise-a-jour-447-apres-redemarrage.png`, `mise-a-jour-447-a-propos.png` (older `mise-a-jour-*.png` kept) |
 | fsck | `tests/fsck-e2e.sh` (`tests/fsck_e2e.py`) | `fsck-reparation.png`, `fsck-recuperation.png` |
+| safemode | `python3 tools/qemu-desktop.py windclone.iso safemode` | `mode-sans-echec.png` |
+| update public | `tests/update-public-e2e.sh` (`tests/update_public_e2e.py`) | `mise-a-jour-canal-public.png`, `mise-a-jour-reseau-coupe.png` |
+| upgrade | `tests/upgrade-e2e.sh` (`tests/upgrade_e2e.py`) | `mise-a-niveau-avant.png`, `mise-a-niveau-paquet.png`, `mise-a-niveau-bureau.png`, `mise-a-niveau-a-propos.png` |
+| usb | `tests/usb-e2e.sh` (`tests/usb_e2e.py`) | `usb-demarrage.png`, `recovery-console.png`, `recovery-fsck.png`, `recovery-mbr.png`, `recovery-demarrage.png` |
+| autoinstall | `tests/autoinstall-e2e.sh` (`tests/autoinstall_e2e.py`) | `installation-automatique-progression.png`, `installation-automatique-termine.png`, `installation-automatique-bureau.png` |
 
 The existing `install` and `securedesktop` scenarios in `tools/qemu-desktop.py`
 still run against the same ISO; the update-package scenario is

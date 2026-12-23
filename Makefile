@@ -85,7 +85,7 @@ ULDFLAGS := -T linkers/user.ld -nostdlib -static -no-pie \
             -z max-page-size=0x1000 -z noexecstack \
             -Wl,--build-id=none -Wl,-s
 
-.PHONY: all kernel iso initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso
+.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso
 
 all: iso
 
@@ -179,7 +179,13 @@ initrd: build/initrd.tar
 
 iso: windclone.iso
 
-windclone.iso: build/kernel.elf $(INITRD) limine.conf tools/build-iso.sh \
+# Bootable USB disk image: the same BIOS+UEFI hybrid image, flagged bootable
+# on its first MBR entry, with its own manifest (build/usb-manifest.txt).
+usb: windclone.iso tools/build-usb.sh
+	./tools/build-usb.sh
+
+
+windclone.iso: build/kernel.elf $(INITRD) limine.conf config/autoinstall.cfg tools/build-iso.sh \
                limine/limine-bios-cd.bin limine/limine-uefi-cd.bin \
                limine/limine-bios.sys \
                limine/BOOTX64.EFI limine/BOOTIA32.EFI

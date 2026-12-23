@@ -270,8 +270,8 @@ cd windclone
 make -j"$(nproc)"
 ```
 
-Le résultat est `windclone-<version>.iso` (pour la 0.1.446 :
-`windclone-0.1.446.iso`, environ 29 Mio), avec `windclone.iso` conservé comme
+Le résultat est `windclone-<version>.iso` (pour la 0.1.447 :
+`windclone-0.1.447.iso`, environ 29 Mio), avec `windclone.iso` conservé comme
 lien symbolique pour les scripts. C'est une image hybride qui démarre depuis un
 CD ou une clé USB sur les machines BIOS et UEFI et qui contient la charge de
 l'installeur (`boot/install.img`), l'entrée de menu `Installer WindClone` et
@@ -316,6 +316,17 @@ qemu-system-x86_64 -cdrom windclone.iso -boot d -m 512 \
 ```bash
 sudo dd if=windclone.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
+
+`make usb` construit une image disque USB amorçable (`windclone-<version>-usb.img`,
+`windclone-usb.img`) testée dans QEMU comme disque de démarrage sans CD.
+L'ISO propose aussi une installation sans surveillance (`/WindClone
+(installation automatique)`, fichier de réponses `config/autoinstall.cfg`,
+surchargeable par `autoinstall.lang=`, `.keyboard=`, `.disk=`, `.partition=`,
+`.user=`, `.password=` sur la ligne de commande du noyau) et une console de
+récupération (`/WindClone (console de recuperation)` : fsck, réparation du
+démarrage, restauration de l'entrée MBR). Le contrôle de version lit l'API
+publique des releases GitHub et vérifie le SHA-256 du paquet. Voir
+[docs/ISO.md](docs/ISO.md).
 
 ## Utilisation
 

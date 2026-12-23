@@ -137,6 +137,11 @@ jobs:
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           cp windclone.iso "windclone-${TAG}.iso"
           sha256sum "windclone-${TAG}.iso" > SHA256SUMS
+          # Public update channel assets: the package, its detached SHA-256
+          # and version.txt, served next to the ISO by the GitHub release.
+          UPD_VER="${TAG#v}"
+          python3 tools/mkupdate.py --version "$UPD_VER" --outdir dist-update
+          cp dist-update/update.wcup dist-update/update.wcup.sha256 dist-update/version.txt .
           cat SHA256SUMS
 
       - name: Publish GitHub release
@@ -149,11 +154,11 @@ jobs:
           case "$TAG" in v0.*) PRERELEASE="--prerelease" ;; *) PRERELEASE="" ;; esac
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              "windclone-${TAG}.iso" SHA256SUMS --clobber
+              "windclone-${TAG}.iso" SHA256SUMS update.wcup update.wcup.sha256 version.txt --clobber
             if [ -n "$PRERELEASE" ]; then gh release edit "$TAG" --prerelease; fi
           else
             gh release create "$TAG" \
-              "windclone-${TAG}.iso" SHA256SUMS \
+              "windclone-${TAG}.iso" SHA256SUMS update.wcup update.wcup.sha256 version.txt \
               --title "WindClone ${TAG}" \
               --generate-notes $PRERELEASE
           fi

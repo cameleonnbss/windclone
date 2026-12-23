@@ -27,7 +27,7 @@ MANIFEST="build/iso-manifest.txt"
 [ -f "$MANIFEST" ] || { echo "[verify-iso] FAIL: $MANIFEST missing (run make iso)" >&2; exit 1; }
 grep -q "^iso: $ISO$" "$MANIFEST" || { echo "[verify-iso] FAIL: manifest does not match $ISO" >&2; exit 1; }
 grep -q "^volume_id: WINDCLONE_" "$MANIFEST" || { echo "[verify-iso] FAIL: no volume label in manifest" >&2; exit 1; }
-for entry in "/WindClone" "mode sans echec" "/Installer WindClone"; do
+for entry in "/WindClone" "mode sans echec" "/Installer WindClone" "installation automatique" "console de recuperation"; do
     grep -qF "$entry" "$MANIFEST" || { echo "[verify-iso] FAIL: boot menu entry '$entry' missing from manifest" >&2; exit 1; }
 done
 echo "[verify-iso] manifest ok: $ISO, $(grep '^volume_id:' "$MANIFEST")"

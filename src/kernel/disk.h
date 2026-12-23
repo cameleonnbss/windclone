@@ -58,4 +58,17 @@ int  disk_has_data_partition(void);
 const char *disk_boot_message(void);
 int  disk_was_corrupt(void);
 
+/* Recovery console helpers (recovery.flag boot entry):
+ *  - disk_recovery_fsck(): validate the store on disk, drop invalid index
+ *    entries and rewrite a clean header/index (returns files kept, -1 if no
+ *    store was found);
+ *  - disk_recovery_restore_mbr(): rebuild the MBR entry 2 (type 0x99) that
+ *    points at the store, keeping the boot code, and refresh the backup;
+ *  - disk_recovery_repair_boot(): restore the MBR from the backup written by
+ *    the installer at LBA start-1. */
+void disk_set_recovery_mode(int on);   /* skip the automatic fsck save at boot */
+int disk_recovery_fsck(void);
+int disk_recovery_restore_mbr(uint64_t *start_out, uint64_t *sectors_out);
+int disk_recovery_repair_boot(uint64_t *start_out, uint64_t *sectors_out);
+
 #endif

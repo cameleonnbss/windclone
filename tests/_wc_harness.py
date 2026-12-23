@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT
 import importlib.util
 import os
 import struct
+import subprocess
 import sys
 import time
 import zlib
@@ -86,6 +87,94 @@ def screenshot(mon, path):
     tmp = path + ".ppm"
     mon.shot(tmp)
     _ppm_to_png(tmp, path)
+
+
+# Used by tools/qemu-desktop.py's self-contained safemode scenario.
+screenshot_mon = screenshot
+
+
+def mkiso_variant(out, entry, cfg=None, extra_cmdline=None):
+    """Build a temporary ISO from the workspace isodir/ with ENTRY moved first
+    (1 s timeout), optionally replacing boot/autoinstall.cfg and appending
+    tokens to the entry's cmdline. Returns the output path."""
+    cmd = [os.path.join(ROOT, "tools", "mkiso-variant.sh"), out, entry]
+    cmd.append(cfg or "")
+    cmd.append(extra_cmdline or "")
+    subprocess.run(cmd, cwd=ROOT, check=True)
+    return out
+
+
+def launch_vm(qd, iso, disk, log, mon_path, qmp_path, use_cd=True, net=True,
+              boot_cd=False, mem=512):
+    """Launch QEMU and return (proc, mon) without sending any key or waiting
+    for a desktop. The monitor is only attached once its socket exists."""
+    for f in (log, mon_path, qmp_path):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+    args = ["qemu-system-x86_64", "-m", str(mem), "-display", "none", "-no-reboot",
+            "-rtc", "base=2026-08-21T05:37:13,clock=vm"]
+    if use_cd:
+        args += ["-cdrom", iso]
+    if disk:
+        args += ["-drive", "file=%s,format=raw" % disk]
+    if boot_cd:
+        args += ["-boot", "d"]
+    if net:
+        args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0"]
+    args += ["-serial", "file:%s" % log,
+             "-monitor", "unix:%s,server,nowait" % mon_path,
+             "-qmp", "unix:%s,server,nowait" % qmp_path]
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 10.0
+    while time.time() < deadline and not os.path.exists(mon_path):
+        time.sleep(0.1)
+    mon = qd.Monitor(mon_path)
+    mon.qmp = qd.Qmp(qmp_path)
+    return proc, mon
+
+
+def read_store_files(disk):
+    """Read the persistent store of an installed disk image and return
+    {name: bytes}. Uses the same layout as tools/wc-fsck.py (0x99 partition or
+    LBA 0 superfloppy store). Raises SystemExit when the store is missing."""
+    with open(disk, "rb") as fh:
+        img = fh.read()
+    magic = b"WINDCLONE-DISK"
+    start = 0
+    if img[:14] != magic:
+        found = False
+        if img[510:512] == b"\x55\xaa":
+            for i in range(4):
+                off = 446 + i * 16
+                ptype = img[off + 4]
+                st, cnt = struct.unpack_from("<II", img, off + 8)
+                if ptype == 0x99 and st > 0 and cnt > 0:
+                    start, found = st, True
+                    break
+        if not found:
+            raise SystemExit("store: no 0x99 partition or LBA0 store in %s" % disk)
+    base = start * 512
+    if img[base:base + 14] != magic:
+        raise SystemExit("store: missing WINDCLONE-DISK header at LBA %d" % start)
+    count = struct.unpack_from("<I", img, base + 20)[0]
+    per = 512 // 128
+    idx_sectors = max(1, (count + per - 1) // per)
+    data_lba = start + 1 + idx_sectors
+    out = {}
+    for i in range(count):
+        e = img[base + 512 + i * 128: base + 512 + (i + 1) * 128]
+        name = e[:64].split(b"\x00", 1)[0].decode(errors="replace")
+        size = struct.unpack_from("<Q", e, 64)[0]
+        isdir = e[72]
+        off = struct.unpack_from("<Q", e, 76)[0]
+        if isdir or size == 0:
+            out[name] = b""
+            continue
+        pos = data_lba * 512 + off
+        out[name] = img[pos:pos + size]
+    return out
 
 
 def load_base(qd):

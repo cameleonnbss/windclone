@@ -46,6 +46,8 @@
 #include "proc.h"
 #include "gfx.h"
 #include "desktop.h"
+#include "installer.h"
+#include "recovery.h"
 #include "explorer.h"
 #include "settings.h"
 #include "state.h"
@@ -90,6 +92,12 @@ static volatile struct limine_firmware_type_request firmware_type_request = {
     .response = NULL,
 };
 
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_executable_cmdline_request cmdline_request = {
+    .id = LIMINE_EXECUTABLE_CMDLINE_REQUEST,
+    .revision = 0,
+    .response = 0,
+};
 __attribute__((used, section(".limine_requests_end_marker")))
 static volatile LIMINE_REQUESTS_END_MARKER;
 
@@ -286,6 +294,10 @@ __asm__(
 void kmain_c(void)
 {
     int boot_installer_mode = 0;
+    int boot_autoinstall = 0;
+    int boot_recovery_mode = 0;
+    const uint8_t *boot_auto_cfg = NULL;
+    uint64_t boot_auto_cfg_len = 0;
     /* 1. Serial first: it works on BIOS *and* UEFI, and gives us
      *    a log in QEMU / CI even without a display. */
     serial_init();
@@ -333,6 +345,14 @@ void kmain_c(void)
 
     /* 4. Console: serial is the ground truth, VGA the friendly face. */
     serial_write("step: console ready\n");
+    wc_set_boot_cmdline(cmdline_request.response != NULL &&
+                        cmdline_request.response->cmdline != NULL
+                        ? cmdline_request.response->cmdline : "");
+    if (wc_boot_cmdline()[0]) {
+        serial_write("boot: cmdline ");
+        serial_write(wc_boot_cmdline());
+        serial_write("\n");
+    }
 
     /* 5. Report what the firmware and memory map told us. */
     const char *fw = "unknown";
@@ -405,7 +425,18 @@ void kmain_c(void)
          * minimal safe mode configuration. */
         wc_set_safe_mode(initrd_has_module("safemode.flag") ? 1 : 0);
         boot_installer_mode = initrd_has_module("installer.flag") ? 1 : 0;
-        if (boot_installer_mode) serial_write("boot: installer mode selected\n");
+        boot_autoinstall = wc_cmdline_flag("autoinstall");
+        if (boot_autoinstall) boot_installer_mode = 1;
+        boot_recovery_mode = initrd_has_module("recovery.flag") ? 1 : 0;
+        if (boot_installer_mode)
+            serial_write(boot_autoinstall ? "boot: autoinstall mode selected\n"
+                                          : "boot: installer mode selected\n");
+        if (boot_recovery_mode) serial_write("boot: recovery console selected\n");
+        if (boot_autoinstall) {
+            boot_auto_cfg = initrd_module_find("autoinstall.cfg", &boot_auto_cfg_len);
+            serial_write(boot_auto_cfg != NULL ? "boot: autoinstall answer file loaded\n"
+                                               : "boot: autoinstall answer file absent\n");
+        }
         serial_write("initrd: ");
         serial_write(initrd_module_path());
         serial_write(" (");
@@ -580,11 +611,12 @@ void kmain_c(void)
         klog("vfs: %u files behind %u descriptor slots, plus %u tmpfs slots",
              initrd_count(), 8u, (unsigned)TMPFS_MAX_FILES);
         serial_write("step: vfs ok\n");
+        disk_set_recovery_mode(boot_recovery_mode);
         disk_init();
         fat16_init();
-        update_boot();
-        desktop_account_load();
-        if (!wc_safe_mode()) {
+        if (!boot_recovery_mode) update_boot();
+        if (!boot_recovery_mode) desktop_account_load();
+        if (!wc_safe_mode() && !boot_recovery_mode) {
                  settings_load();
          /* load taskbar settings */
          { char b[64]; int len = state_load("/taskbar.ini", b, sizeof b); if (len > 0) { b[len]='\0'; taskbar_seconds = (b[0]=='1'); if (len>2) taskbar_small_icons = (b[2]=='1'); if (len>4) taskbar_at_top = (b[4]=='1'); } }
@@ -593,7 +625,9 @@ void kmain_c(void)
             desktop_oobe_activate();
         }
         } else {
+            desktop_set_anim(0);
             serial_write("boot: safe mode skips settings and OOBE\n");
+            serial_write("boot: safe mode basic graphics (solid background, no animations)\n");
         }
     } else {
         serial_write("initrd: no tar module found - ISO built without "
@@ -649,10 +683,16 @@ void kmain_c(void)
          * cannot be had, gfx draws straight to the framebuffer and desktop.c
          * falls back to whole-screen repaints - it never clips without one. */
         gfx_alloc_backbuffer();
+        if (boot_recovery_mode) {
+            recovery_run();
+        }
         desktop_frame();
         if (boot_installer_mode) {
+            if (boot_autoinstall)
+                installer_set_auto(wc_boot_cmdline(), boot_auto_cfg, boot_auto_cfg_len);
             desktop_open_installer();
-            serial_write("boot: installer mode active\n");
+            serial_write(boot_autoinstall ? "boot: autoinstall mode active\n"
+                                          : "boot: installer mode active\n");
         }
         serial_write("boot: desktop ready\n");
         serial_write("gfx: desktop composited ");
