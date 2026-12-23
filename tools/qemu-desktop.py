@@ -9710,6 +9710,7 @@ MARKERS = {
     "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
     "snipwin":  ["snipwin: opened", "snipping: clipboard", "snipping: saved /Images/Captures"],
     "calendarwin": ["calendar: opened", "calendar: event added Reunion", "calendar: reminder Reunion"],
+    "clockwin": ["clock: opened", "clock: stopwatch lap 1", "clock: timer done"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
     "winshortcuts": ["wm: shortcut Win+E", "notewin: close confirm",
@@ -14292,6 +14293,61 @@ def run_calendarwin_scenario(iso, shot=None):
     print("    ok: calendarwin -> grille du mois, ajout d'evenement, sauvegarde /Calendar et rappel dans le centre de notifications")
 
 
+def run_clockwin_scenario(iso, shot=None):
+    disk = _fresh_disk("clockwin")
+    log, monp, qmpp = ("/tmp/wc-clockwin.log", "/tmp/wc-clockwin-mon", "/tmp/wc-clockwin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("clock")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"clock: opened via shell", 20)
+        _settings_wait_after(log, mark, r"clock: opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-clockwin.png")
+        if shot:
+            mon.shot(shot)
+        # Stopwatch: start, lap, stop, reset.
+        mark = _log_size(log)
+        mon.click(465, 166)
+        _settings_wait_after(log, mark, r"clock: tab stopwatch", 20)
+        mark = _log_size(log)
+        mon.click(280, 302)
+        _settings_wait_after(log, mark, r"clock: stopwatch start", 20)
+        time.sleep(1.1)
+        mark = _log_size(log)
+        mon.click(436, 302)
+        _settings_wait_after(log, mark, r"clock: stopwatch lap 1 \d\d:\d\d\.\d\d total", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(280, 302)
+        _settings_wait_after(log, mark, r"clock: stopwatch stop \d\d:\d\d\.\d\d", 20)
+        mark = _log_size(log)
+        mon.click(582, 302)
+        _settings_wait_after(log, mark, r"clock: stopwatch reset", 20)
+        # Timer: +10 s, start, wait for the sound alarm and notification.
+        mark = _log_size(log)
+        mon.click(645, 166)
+        _settings_wait_after(log, mark, r"clock: tab timer", 20)
+        mark = _log_size(log)
+        mon.click(365, 312)
+        _settings_wait_after(log, mark, r"clock: timer plus 10", 20)
+        mark = _log_size(log)
+        mon.click(595, 312)
+        _settings_wait_after(log, mark, r"clock: timer start 10 s", 20)
+        _settings_wait_after(log, mark, r"clock: alarm beep", 30)
+        _settings_wait_after(log, mark, r"clock: timer done", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed Horloge", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-clockwin-done.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: clockwin -> heure mondiale, chronometre avec tour, minuteur avec alarme sonore et notification")
+
+
 def run_neticon_scenario(iso, shot=None):
     disk = _fresh_disk("neticon")
     log, monp, qmpp = ("/tmp/wc-neticon.log", "/tmp/wc-neticon-mon", "/tmp/wc-neticon-qmp")
@@ -18024,6 +18080,9 @@ def main():
         return
     if sc == "calendarwin":
         run_calendarwin_scenario(iso, shot)
+        return
+    if sc == "clockwin":
+        run_clockwin_scenario(iso, shot)
         return
 
     if sc == "neticon":
