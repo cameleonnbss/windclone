@@ -6525,7 +6525,7 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("shell kernel stack guard is not ok after the overflow test")
 
         start = len(read_log())
-        mon.type_fast("echo alive\n")
+        mon.type_text("echo alive\n")
         wait_serial_after(start, r"shell: echo exited with 0")
 
     elif sc == "kerneltask":
@@ -6594,6 +6594,64 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"shell: echo exited with 0", timeout=15)
         print("KERNELTASK OK: keys pid %s + 3 cpuhogs, frames %d -> %d"
               % (kpid, before_frames, after_frames))
+
+    elif sc == "schedprio":
+        # Five-level priority scheduler with a per-level quantum: three finite
+        # cpuhogs with different priorities run together, the shell and desktop
+        # keep responding, and the highest-priority hog finishes first.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        pids = {}
+        for prio in (7, 0, -5):
+            # After a launch the new program window owns keyboard focus; bring
+            # the terminal back through its taskbar button before the next
+            # command (never before the first one: clicking the already active
+            # terminal button would minimise it).
+            start = len(read_log())
+            mon.type_fast("launchprio %d cpuhog 300\n" % prio)
+            end, m = wait_serial_after(
+                start,
+                r"proc: spawned /bin/cpuhog as pid (\d+), pages \d+, entry 0x[0-9a-f]+, "
+                r"prio (-?\d+), level (\d+), quantum (\d+)t",
+                timeout=15)
+            pid, seen_prio, level, quantum = (int(x) for x in m.groups())
+            if seen_prio != prio:
+                raise SystemExit("schedprio: spawned prio %d != %d"
+                                 % (seen_prio, prio))
+            end, _ = wait_serial_after(end, r"shell: launchprio priority -?\d+", timeout=10)
+            wait_serial_after(end, r"\[cpuhog\] start pid %d" % pid, timeout=10)
+            pids[prio] = pid
+        lo, mid, hi = pids[7], pids[0], pids[-5]
+
+        # The desktop and keyboard must stay live while all three spin.
+        before_frames = count_serial("wm: frame painted")
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=20)
+        after_frames = count_serial("wm: frame painted")
+        if after_frames <= before_frames:
+            raise SystemExit("schedprio: desktop froze, frames %d -> %d"
+                             % (before_frames, after_frames))
+
+        # All three finite hogs finish; the highest priority must end first.
+        done_mark = len(read_log())
+        wait_serial_after(done_mark, r"\[cpuhog\] done pid %d loops 300" % lo,
+                          timeout=150)
+        body = read_log()[done_mark:]
+        order = [int(x) for x in
+                 re.findall(r"\[cpuhog\] done pid (\d+) loops 300", body)]
+        for pid in (lo, mid, hi):
+            if pid not in order:
+                raise SystemExit("schedprio: hog pid %d never finished" % pid)
+        if order[0] != hi:
+            raise SystemExit("schedprio: highest priority did not finish first: %r"
+                             % order)
+        if order.index(hi) > order.index(mid) or order.index(mid) > order.index(lo):
+            raise SystemExit("schedprio: finish order not hi/mid/lo: %r" % order)
+        print("SCHEDPRIO OK: hi %d, mid %d, lo %d, order %r, frames %d -> %d"
+              % (hi, mid, lo, order, before_frames, after_frames))
 
     elif sc == "multitask":
         # Real preemption and isolation while the machine is under load:
@@ -10739,6 +10797,8 @@ MARKERS = {
                   "shell: deep exited with -11", "proc: STACK OVERFLOW",
                   "proc: stack overflow detected - task killed, machine keeps running",
                   "shell: echo exited with 0"],
+    "schedprio": ["shell: launchprio priority", "proc: spawned /bin/cpuhog as pid",
+                  "[cpuhog] done pid", "shell: echo exited with 0"],
     "schedfair": ["shell: renice pid", "taskmgr: opened", "taskmgr: row pid",
                   "taskmgr: killed window", "taskmgr: closed",
                   "shell: taskkill killed pid", "shell: echo exited with 0"],
