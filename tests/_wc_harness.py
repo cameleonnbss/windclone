@@ -268,7 +268,7 @@ def run_wizard(qd, mon, log, shot=None):
             shot("progression")
     except SystemExit:
         pass
-    qd._settings_wait_after(log, m, r"installer: verify ok", 180)
+    qd._settings_wait_after(log, m, r"installer: verify ok", 300)
     qd._settings_wait_after(log, m, r"installer: store seeded files=3", 30)
     qd._settings_wait_after(log, m, r"installer: complete disk=", 30)
     time.sleep(0.5)

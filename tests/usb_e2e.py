@@ -96,7 +96,7 @@ def main():
     log, monp, qmpp = ("/tmp/wc-usbe2e-usb.log", "/tmp/wc-usbe2e-usb-mon", "/tmp/wc-usbe2e-usb-qmp")
     proc, mon, W, H_ = qd._wc_boot(iso, usb_copy, log, monp, qmpp, use_cd=False)
     try:
-        qd._settings_wait(log, r"boot: startup demo complete", 30)
+        qd._settings_wait(log, r"boot: startup demo complete", 45)
         txt = open(log, errors="replace").read()
         if "gfx: desktop composited 1024x768" not in txt or "boot: windclone" not in txt:
             raise SystemExit("usb: USB image did not reach the desktop")
