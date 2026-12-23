@@ -12416,6 +12416,251 @@ def run_trashicon_scenario(iso, shot=None):
     print("    ok: trashicon -> icon empty/full/empty/empty follows delete, restore, empty")
 
 
+def run_desktopselect_scenario(iso, shot=None):
+    disk = _fresh_disk("desktopselect")
+    log, monp, qmpp = ("/tmp/wc-desktopselect.log", "/tmp/wc-desktopselect-mon", "/tmp/wc-desktopselect-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Mouse down on empty desktop: no rubber band until a real drag.
+        mon.move_to(200, 300)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.cmd("mouse_button 1")
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-desktopselect-press.png")
+        if "wm: rubber" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("desktopselect: rubber band started on mouse down without moving")
+        mark = _log_size(log)
+        mon.move_rel(-90, -100)
+        _settings_wait_after(log, mark, r"wm: rubber start 200,300 -> 110,200", 20)
+        mon.move_rel(-20, -30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-desktopselect-drag.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.cmd("mouse_button 0")
+        _settings_wait_after(log, mark, r"wm: rubber select 90,170 110x130", 20)
+        time.sleep(0.3)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: desktopselect -> no rectangle on press, 110x130 rectangle after drag")
+
+
+def run_winkeys_scenario(iso, shot=None):
+    disk = _fresh_disk("winkeys")
+    log, monp, qmpp = ("/tmp/wc-winkeys.log", "/tmp/wc-winkeys-mon", "/tmp/wc-winkeys-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Win+E opens Explorer on Documents.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+E", 20)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 20)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(4.6)
+        mon.shot("/tmp/wc-winkeys.png")
+        if shot:
+            mon.shot(shot)
+        # Alt+F4 closes the focused Explorer window.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: shortcut Alt\+F4 'Explorateur de fichiers'", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        # Win+R opens Run, Escape dismisses it.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+R", 20)
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-winkeys-run.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: run dialog closed", 20)
+        # Reopen Explorer so Win+D has a visible window to hide, then restore it.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: explorer opened", 20)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        # Win+D hides all windows, a second Win+D restores them.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+D", 20)
+        _settings_wait_after(log, mark, r"wm: show desktop", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-winkeys-hidden.png")
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-d")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+D", 20)
+        _settings_wait_after(log, mark, r"wm: windows restored", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: winkeys -> Win+E Explorer, Alt+F4 close, Win+R Run, Win+D hide/restore")
+
+
+def run_desktodrop_scenario(iso, shot=None):
+    disk = _fresh_disk("desktodrop")
+    log, monp, qmpp = ("/tmp/wc-desktodrop.log", "/tmp/wc-desktodrop-mon", "/tmp/wc-desktodrop-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _ui_term_type(mon, W, H, "md /docs/cible\n")
+        _settings_wait(log, r"shell: md docs/cible", 30)
+        _ui_term_type(mon, W, H, "copy /docs/commandes.txt /Bureau/glisse.txt\n")
+        _settings_wait(log, r"shell: copied /docs/commandes\.txt -> /Bureau/glisse\.txt \(486 bytes\)", 30)
+        _settings_wait(log, r"wm: bureau file glisse\.txt at 108,28", 20)
+        _wc_clean_desktop(mon, W, H)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        _settings_wait(log, r"wm: explorer tab DOCS", 20)
+        time.sleep(0.6)
+        # Move Explorer right/down so the desktop file icon is fully exposed.
+        mon.drag(300, 80, 160, 80)
+        time.sleep(0.6)
+        mark = _log_size(log)
+        # Desktop glisse.txt (134,58) -> cible folder row in moved Explorer (560,319).
+        mon.drag(134, 58, 426, 261)
+        _settings_wait_after(log, mark, r"wm: explorer drop /Bureau/glisse\.txt -> docs/cible/glisse\.txt", 25)
+        _settings_wait_after(log, mark, r"explorer: drop move glisse\.txt", 20)
+        time.sleep(0.4)
+        if "glisse.txt at" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("desktodrop: glisse.txt stayed on the desktop after the move")
+        # Open cible and prove the file arrived in the folder.
+        mon.double_click(560, 319)
+        _settings_wait(log, r"wm: explorer enter docs/cible", 20)
+        _settings_wait(log, r"wm: explorer rows 1", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-desktodrop.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: desktodrop -> desktop file dragged into docs/cible, desktop icon gone")
+
+
+def run_taskbtnmenu_scenario(iso, shot=None):
+    disk = _fresh_disk("taskbtnmenu")
+    log, monp, qmpp = ("/tmp/wc-taskbtnmenu.log", "/tmp/wc-taskbtnmenu-mon", "/tmp/wc-taskbtnmenu-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        time.sleep(4.6)
+        sx, _ = _wc_start_button(log, H)
+        tb_x = sx + (TB_BTN + TB_GAP) * 3
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist app Explorateur", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskbtnmenu.png")
+        if shot:
+            mon.shot(shot)
+        # Item 0: pin, then unpin.
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 40)
+        _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action pin", 20)
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 40)
+        _settings_wait_after(log, mark, r"wm: taskbar unpinned", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist action unpin", 20)
+        # Item 1: close the Explorer window.
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 16)
+        _settings_wait_after(log, mark, r"wm: jumplist action close", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskbtnmenu -> right-click menu pins, unpins and closes Explorer")
+
+
+def run_powershell2_scenario(iso, shot=None):
+    disk = _fresh_disk("powershell2")
+    log, monp, qmpp = ("/tmp/wc-powershell2.log", "/tmp/wc-powershell2-mon", "/tmp/wc-powershell2-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mon.click(493, 104)                     # close About so the terminal is clean
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        mon.type_text("powershell\n")
+        _settings_wait(log, r"shell: powershell mode", 20)
+        cmds = [
+            ("Set-Location /tmp\n", r"shell: powershell Set-Location C:\\tmp"),
+            ("New-Item -ItemType Directory pw\n", r"shell: powershell New-Item tmp/pw\n"),
+            ("New-Item -ItemType Directory pw/sous\n", r"shell: powershell New-Item tmp/pw/sous\n"),
+            ("New-Item -ItemType File pw/a.txt\n", r"shell: powershell New-Item tmp/pw/a\.txt\n"),
+            ("New-Item -ItemType File pw/sous/b.txt\n", r"shell: powershell New-Item tmp/pw/sous/b\.txt\n"),
+            ("New-Item -ItemType File pw/c.log\n", r"shell: powershell New-Item tmp/pw/c\.log\n"),
+            ("New-Item -ItemType File pw/suppr.txt\n", r"shell: powershell New-Item tmp/pw/suppr\.txt\n"),
+            ("Copy-Item pw/a.txt pw/copie.txt\n", r"shell: copied tmp/pw/a\.txt -> tmp/pw/copie\.txt \(0 bytes\)"),
+            ("Move-Item pw/copie.txt pw/deplace.txt\n", r"shell: powershell Move-Item tmp/pw/copie\.txt -> tmp/pw/deplace\.txt"),
+            ("Remove-Item pw/suppr.txt\n", r"shell: powershell Remove-Item tmp/pw/suppr\.txt"),
+        ]
+        for cmd, pat in cmds:
+            mark = _log_size(log)
+            mon.type_text(cmd)
+            _settings_wait_after(log, mark, pat, 20)
+        # Get-ChildItem full cmdlet, ls/dir aliases, -Name and -Recurse.
+        mark = _log_size(log)
+        mon.type_text("Get-ChildItem pw\n")
+        _settings_wait_after(log, mark, r"shell: powershell Get-ChildItem tmp/pw rows 4", 20)
+        mark = _log_size(log)
+        mon.type_text("ls pw -Name\n")
+        _settings_wait_after(log, mark, r"shell: powershell Get-ChildItem tmp/pw rows 4", 20)
+        mark = _log_size(log)
+        mon.type_text("dir pw -Recurse -Name\n")
+        _settings_wait_after(log, mark, r"shell: powershell Get-ChildItem tmp/pw rows 5", 20)
+        time.sleep(0.3)
+        seg = open(log, errors="replace").read()[mark:]
+        if "shell: powershell out sous/b.txt" not in seg:
+            raise SystemExit("powershell2: Get-ChildItem -Recurse missed sous/b.txt: %r" % seg[-400:])
+        # Pipeline: Get-ChildItem -Recurse | Where-Object Name -Like *.txt
+        mark = _log_size(log)
+        mon.type_text("Get-ChildItem pw -Recurse | Where-Object Name -Like *.txt\n")
+        deadline = time.time() + 25
+        seg = ""
+        outs = []
+        txtouts = []
+        while time.time() < deadline:
+            seg = open(log, errors="replace").read()[mark:]
+            outs = re.findall(r"shell: powershell out ([^\r\n]*)", seg)
+            txtouts = [o for o in outs if o.strip().endswith(".txt")]
+            if len(txtouts) >= 3:
+                break
+            time.sleep(0.25)
+        if len(txtouts) != 3:
+            raise SystemExit("powershell2: Where-Object Name -Like *.txt gave %d rows: %r" % (len(txtouts), outs))
+        if any("c.log" in o for o in outs):
+            raise SystemExit("powershell2: Where-Object leaked c.log: %r" % outs)
+        if not any("sous/b.txt" in o for o in txtouts):
+            raise SystemExit("powershell2: pipeline missed nested sous/b.txt: %r" % outs)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-powershell2.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.type_text("exit\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit mode", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: powershell2 -> cd, New-Item Dir/File, Copy/Move/Remove, ls/dir -Name -Recurse, pipe Where-Object")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -12479,7 +12724,12 @@ def main():
             ("addredit", run_addredit_scenario),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
-            ("trashicon", run_trashicon_scenario)]:
+            ("trashicon", run_trashicon_scenario),
+            ("desktopselect", run_desktopselect_scenario),
+            ("winkeys", run_winkeys_scenario),
+            ("desktodrop", run_desktodrop_scenario),
+            ("taskbtnmenu", run_taskbtnmenu_scenario),
+            ("powershell2", run_powershell2_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

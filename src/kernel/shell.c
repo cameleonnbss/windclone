@@ -5246,6 +5246,7 @@ static int ps_get_child(const char *const *w, int n, struct ps_rows *out)
     }
 
     int names_only = ps_has(w, n, "-Name");
+    int recurse = ps_has(w, n, "-Recurse");
     int only_files = ps_has(w, n, "-File");
     int only_dirs = ps_has(w, n, "-Directory");
     int plen = 0;
@@ -5281,7 +5282,7 @@ static int ps_get_child(const char *const *w, int n, struct ps_rows *out)
         int nested = 0;
         for (const char *q = rest; *q != '\0'; q++)
             if (*q == '/') { nested = 1; break; }
-        if (nested)
+        if (nested && !recurse)
             continue;
         int isdir = (de.flags & WC_ENTRY_DIR) != 0;
         if (only_files && isdir)
@@ -5340,14 +5341,33 @@ static int ps_get_process(struct ps_rows *out)
 static int ps_new_item(const char *const *w, int n)
 {
     const char *path = ps_arg(w, n, "-Path");
+    const char *name = ps_arg(w, n, "-Name");
     if (path == NULL) {
-        for (int i = 1; i < n; i++)
-            if (w[i][0] != '-') { path = w[i]; break; }
+        for (int i = 1; i < n; i++) {
+            if (w[i][0] != '-' && !(i > 1 && ps_ci(w[i - 1], "-ItemType"))) {
+                path = w[i];
+                break;
+            }
+        }
     }
     const char *kind = ps_arg(w, n, "-ItemType");
-    if (path == NULL) {
+    if (path == NULL && name == NULL) {
         ps_error("New-Item: -Path attendu.");
         return 1;
+    }
+    char joined[160];
+    if (name != NULL) {
+        int p = 0;
+        if (path != NULL) {
+            while (path[p] != '\0' && p < 80)
+                joined[p] = path[p], p++;
+            if (p > 0 && joined[p - 1] != '/' && joined[p - 1] != '\\' && p < 158)
+                joined[p++] = '/';
+        }
+        for (int i = 0; name[i] != '\0' && p < 158; i++)
+            joined[p++] = name[i];
+        joined[p] = '\0';
+        path = joined;
     }
     char abs[96];
     if (shell_path(path, abs, sizeof abs) != 0) {
@@ -5488,7 +5508,9 @@ static int ps_run_stage(const char *const *w, int n,
     if (ps_ci(w[0], "Get-Process") || ps_ci(w[0], "gps") || ps_ci(w[0], "ps"))
         return ps_get_process(out);
     if (ps_ci(w[0], "Set-Location") || ps_ci(w[0], "sl") || ps_ci(w[0], "cd")) {
-        const char *p = n >= 2 ? w[1] : "";
+        const char *p = ps_arg(w, n, "-Path");
+        if (p == NULL)
+            p = n >= 2 ? w[1] : "";
         return ps_set_location(p);
     }
     if (ps_ci(w[0], "Get-Location") || ps_ci(w[0], "gl") || ps_ci(w[0], "pwd"))
@@ -5527,7 +5549,9 @@ static int ps_run_stage(const char *const *w, int n,
     }
     if (ps_ci(w[0], "Remove-Item") || ps_ci(w[0], "rm") ||
         ps_ci(w[0], "del") || ps_ci(w[0], "ri")) {
-        const char *p = n >= 2 ? w[1] : NULL;
+        const char *p = ps_arg(w, n, "-Path");
+        if (p == NULL && n >= 2)
+            p = w[1];
         if (p == NULL) {
             ps_error("Remove-Item: chemin attendu.");
             return 1;
@@ -5549,19 +5573,41 @@ static int ps_run_stage(const char *const *w, int n,
         return 0;
     }
     if (ps_ci(w[0], "Copy-Item") || ps_ci(w[0], "cp") || ps_ci(w[0], "ci")) {
-        if (n < 3) {
+        const char *src = ps_arg(w, n, "-Path");
+        const char *dst = ps_arg(w, n, "-Destination");
+        if (src == NULL && n >= 2)
+            src = w[1];
+        if (dst == NULL && n >= 3)
+            dst = w[2];
+        if (src == NULL || dst == NULL) {
             ps_error("Copy-Item: source et destination attendues.");
             return 1;
         }
         char from[96], to[96];
-        if (shell_path(w[1], from, sizeof from) != 0 ||
-            shell_path(w[2], to, sizeof to) != 0) {
+        if (shell_path(src, from, sizeof from) != 0 ||
+            shell_path(dst, to, sizeof to) != 0) {
             ps_error("Copy-Item: chemin invalide.");
             return 1;
         }
         if (shell_is_dir(from) || ps_has(w, n, "-Recurse")) {
             ps_error("Copy-Item: copie recursive non prise en charge ici.");
             return 1;
+        }
+        if (shell_is_dir(to)) {
+            char dirto[128];
+            int tn = 0;
+            while (to[tn] != '\0' && tn < 110)
+                dirto[tn] = to[tn], tn++;
+            if (tn > 0 && dirto[tn - 1] != '/')
+                dirto[tn++] = '/';
+            const char *base = shell_base(from);
+            for (int i = 0; base[i] != '\0' && tn < 126; i++)
+                dirto[tn++] = base[i];
+            dirto[tn] = '\0';
+            int k = 0;
+            while (dirto[k] != '\0' && k < (int)sizeof to - 1)
+                to[k] = dirto[k], k++;
+            to[k] = '\0';
         }
         if (shell_copy_file(from, to) != 0) {
             ps_error("Copy-Item: copie impossible.");
@@ -5570,15 +5616,37 @@ static int ps_run_stage(const char *const *w, int n,
         return 0;
     }
     if (ps_ci(w[0], "Move-Item") || ps_ci(w[0], "mv") || ps_ci(w[0], "mi")) {
-        if (n < 3) {
+        const char *src = ps_arg(w, n, "-Path");
+        const char *dst = ps_arg(w, n, "-Destination");
+        if (src == NULL && n >= 2)
+            src = w[1];
+        if (dst == NULL && n >= 3)
+            dst = w[2];
+        if (src == NULL || dst == NULL) {
             ps_error("Move-Item: source et destination attendues.");
             return 1;
         }
         char from[96], to[96];
-        if (shell_path(w[1], from, sizeof from) != 0 ||
-            shell_path(w[2], to, sizeof to) != 0) {
+        if (shell_path(src, from, sizeof from) != 0 ||
+            shell_path(dst, to, sizeof to) != 0) {
             ps_error("Move-Item: chemin invalide.");
             return 1;
+        }
+        if (shell_is_dir(to)) {
+            char dirto[128];
+            int tn = 0;
+            while (to[tn] != '\0' && tn < 110)
+                dirto[tn] = to[tn], tn++;
+            if (tn > 0 && dirto[tn - 1] != '/')
+                dirto[tn++] = '/';
+            const char *base = shell_base(from);
+            for (int i = 0; base[i] != '\0' && tn < 126; i++)
+                dirto[tn++] = base[i];
+            dirto[tn] = '\0';
+            int k = 0;
+            while (dirto[k] != '\0' && k < (int)sizeof to - 1)
+                to[k] = dirto[k], k++;
+            to[k] = '\0';
         }
         int64_t r = vfs_rename(from, to);
         if (r != 0) {

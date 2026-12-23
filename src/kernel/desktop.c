@@ -10295,11 +10295,20 @@ void desktop_frame(void)
             int dy = my - rubber_y0;
             if (dx < 0) dx = -dx;
             if (dy < 0) dy = -dy;
-            if (dx >= 4 || dy >= 4) {
+            if (dx >= 6 || dy >= 6) {
                 rubber_armed = 0;
                 rubber_active = 1;
                 rubber_x1 = mx;
                 rubber_y1 = my;
+                serial_write("wm: rubber start ");
+                serial_write_dec((uint64_t)rubber_x0);
+                serial_write(",");
+                serial_write_dec((uint64_t)rubber_y0);
+                serial_write(" -> ");
+                serial_write_dec((uint64_t)mx);
+                serial_write(",");
+                serial_write_dec((uint64_t)my);
+                serial_write("\n");
                 painted_once = 0;
             }
         }
@@ -10324,6 +10333,15 @@ void desktop_frame(void)
                 if (fx + ICON_W > rx0 && fx < rx1 && fy + ICON_H > ry0 && fy < ry1)
                     desktop_file_sel[i] = 1;
             }
+            serial_write("wm: rubber select ");
+            serial_write_dec((uint64_t)rx0);
+            serial_write(",");
+            serial_write_dec((uint64_t)ry0);
+            serial_write(" ");
+            serial_write_dec((uint64_t)(rx1 - rx0));
+            serial_write("x");
+            serial_write_dec((uint64_t)(ry1 - ry0));
+            serial_write("\n");
             rubber_active = 0;
             painted_once = 0;
         }
@@ -11058,8 +11076,8 @@ void desktop_frame(void)
         gfx_text_ui_ellipsis(x + 10, y + 7, title, TB_CTX_W - 20, C_INK);
         gfx_fill(x + 6, y + TB_CTX_HDR - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);
         const char *items[2] = {
-            pinned ? "Desepingler de la barre des taches" : "Epingler a la barre des taches",
-            "Fermer la fenetre"
+            pinned ? "Désépingler de la barre des tâches" : "Épingler à la barre des tâches",
+            "Fermer la fenêtre"
         };
         for (int i = 0; i < 2; i++) {
             int ry = y + TB_CTX_HDR + 2 + i * TB_CTX_ROW;
