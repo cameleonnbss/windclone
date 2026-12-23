@@ -41,6 +41,10 @@ int rtc_today(int *dd, int *mo, int *year);
  * clock answered. Used to stamp tmpfs files so a copy keeps the source date. */
 uint64_t rtc_unix_now(void);
 
+/* Synchronise le decalage de l'horloge sur un instant reseau (Date HTTP ou
+ * NTP). Ne change rien quand l'ecart est inferieur a une minute. */
+void rtc_sync_epoch(uint64_t epoch);
+
 /* How many days a month has, and which weekday a date falls on (0 = Sunday ..
  * 6 = Saturday, -1 for a date that is not one). The taskbar's calendar draws a
  * month grid, so it needs both; they live next to the clock for the same reason

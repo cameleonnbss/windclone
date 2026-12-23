@@ -671,6 +671,166 @@ jobs:
           path: /tmp/shot-browsersites.log
           if-no-files-found: ignore
 
+      - name: GitHub repository, Issues, Releases and README reader (githubpages)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          if ! curl -s --max-time 10 https://github.com/ > /dev/null 2>&1; then
+            echo "::warning::Runner has no outbound network access. Skipping githubpages check."
+            exit 0
+          fi
+          python3 tools/qemu-desktop.py windclone.iso githubpages > /tmp/shot-githubpages.log 2>&1 || true
+          echo "=== githubpages log ==="; cat /tmp/shot-githubpages.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: githubpages-log
+          path: /tmp/shot-githubpages.log
+          if-no-files-found: ignore
+
+      - name: YouTube login link and Google account form (youtubelogin)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          if ! curl -s --max-time 10 https://www.youtube.com/ > /dev/null 2>&1; then
+            echo "::warning::Runner has no outbound network access. Skipping youtubelogin check."
+            exit 0
+          fi
+          python3 tools/qemu-desktop.py windclone.iso youtubelogin > /tmp/shot-youtubelogin.log 2>&1 || true
+          echo "=== youtubelogin log ==="; cat /tmp/shot-youtubelogin.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: youtubelogin-log
+          path: /tmp/shot-youtubelogin.log
+          if-no-files-found: ignore
+
+      - name: Login form, cookies, session and persistence after reboot (browsercookies)
+        timeout-minutes: 12
+        continue-on-error: true
+        run: |
+          python3 tools/qemu-desktop.py windclone.iso browsercookies > /tmp/shot-browsercookies.log 2>&1 || true
+          echo "=== browsercookies log ==="; cat /tmp/shot-browsercookies.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browsercookies-log
+          path: /tmp/shot-browsercookies.log
+          if-no-files-found: ignore
+
+      - name: YouTube stream playback (ytstream)
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          if ! curl -s --max-time 10 https://www.youtube.com/ > /dev/null 2>&1; then
+            echo "::warning::Runner has no outbound network access. Skipping ytstream check."
+            exit 0
+          fi
+          python3 tools/qemu-desktop.py windclone.iso ytstream > /tmp/shot-ytstream.log 2>&1 || true
+          echo "=== ytstream log ==="; cat /tmp/shot-ytstream.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ytstream-log
+          path: /tmp/shot-ytstream.log
+          if-no-files-found: ignore
+
+      - name: Network clock sync and HTTPS certificate (clocknet)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          if ! curl -s --max-time 10 https://github.com/ > /dev/null 2>&1; then
+            echo "::warning::Runner has no outbound network access. Skipping clocknet check."
+            exit 0
+          fi
+          python3 tools/qemu-desktop.py windclone.iso clocknet > /tmp/shot-clocknet.log 2>&1 || true
+          echo "=== clocknet log ==="; cat /tmp/shot-clocknet.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clocknet-log
+          path: /tmp/shot-clocknet.log
+          if-no-files-found: ignore
+
+      - name: YouTube quality, pause, frame step, resume and fullscreen (ytcontrols)
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          if ! curl -s --max-time 10 https://www.youtube.com/ > /dev/null 2>&1; then
+            echo "::warning::Runner has no outbound network access. Skipping ytcontrols check."
+            exit 0
+          fi
+          python3 tools/qemu-desktop.py windclone.iso ytcontrols > /tmp/shot-ytcontrols.log 2>&1 || true
+          echo "=== ytcontrols log ==="; cat /tmp/shot-ytcontrols.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ytcontrols-log
+          path: /tmp/shot-ytcontrols.log
+          if-no-files-found: ignore
+
+      - name: Modern JS resilience with video and form (heavyjs)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          python3 tools/qemu-desktop.py windclone.iso heavyjs > /tmp/shot-heavyjs.log 2>&1 || true
+          echo "=== heavyjs log ==="; cat /tmp/shot-heavyjs.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heavyjs-log
+          path: /tmp/shot-heavyjs.log
+          if-no-files-found: ignore
+
+      - name: Downloads progress, list and open file (downloads)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          python3 tools/qemu-desktop.py windclone.iso downloads > /tmp/shot-downloads.log 2>&1 || true
+          echo "=== downloads log ==="; cat /tmp/shot-downloads.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: downloads-log
+          path: /tmp/shot-downloads.log
+          if-no-files-found: ignore
+
+      - name: Google sign-in full flow with 2FA, consent, cookies and reboot (googleauth)
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          python3 tools/qemu-desktop.py windclone.iso googleauth > /tmp/shot-googleauth.log 2>&1 || true
+          echo "=== googleauth log ==="; cat /tmp/shot-googleauth.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: googleauth-log
+          path: /tmp/shot-googleauth.log
+          if-no-files-found: ignore
+
+      - name: Bookmarks add, open, delete and persistence (bookmarks)
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          python3 tools/qemu-desktop.py windclone.iso bookmarks > /tmp/shot-bookmarks.log 2>&1 || true
+          echo "=== bookmarks log ==="; cat /tmp/shot-bookmarks.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bookmarks-log
+          path: /tmp/shot-bookmarks.log
+          if-no-files-found: ignore
+
       - name: Vidplay HD/big/H264/audio capture
         if: always()
         timeout-minutes: 10

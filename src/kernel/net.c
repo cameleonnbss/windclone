@@ -19,6 +19,7 @@
 #include "http.h"
 #include "tls.h"
 #include "dns.h"
+#include "rtc.h"
 #include "e1000.h"
 #include "timer.h"
 #include "log.h"
@@ -1463,8 +1464,20 @@ void net_visit(void)
                 klog("dhcp: ack %s from 10.0.2.2 - lease bound %u s", s,
                      (unsigned)lease_secs);
                 klog("dhcp: netmask %s gateway %s dns 10.0.2.3", ms, gs);
-                set_addr(0, "10.0.2.2", 8080, "/");
-                http_start(lease_ip, GW_IP, gw_mac, "10.0.2.2", 8080, "/", "net/fetched", 0, 0, 0, 0);
+                int td = 0, tm = 0, ty = 0;
+                int old_clock = rtc_today(&td, &tm, &ty) && ty < 2026;
+                if (old_clock) {
+                    /* Horloge jamais reglee (ou pile vide): lire l'heure
+                     * reelle par l'en-tete Date d'une requete HTTP simple. */
+                    static const uint8_t cf_ip[4] = { 1, 1, 1, 1 };
+                    klog("rtc: clock before 2026, syncing from network");
+                    set_addr(0, "1.1.1.1", 80, "/");
+                    http_start(lease_ip, cf_ip, gw_mac, "1.1.1.1", 80, "/",
+                               "net/timesync", 0, 0, 0, 0);
+                } else {
+                    set_addr(0, "10.0.2.2", 8080, "/");
+                    http_start(lease_ip, GW_IP, gw_mac, "10.0.2.2", 8080, "/", "net/fetched", 0, 0, 0, 0);
+                }
                 state = NET_HTTP;
                 return;
             }

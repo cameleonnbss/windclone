@@ -36,7 +36,7 @@
 #define BR_HIST_MAX    32
 #define BR_FRAME_MAX   6000
 #define BR_CSS_MAX     16
-#define BR_LAST_MAX    (BR_PAGE_MAX - 16384)
+#define BR_LAST_MAX    (1024 * 1024)
 #define BR_FAV_MAX     8
 #define BR_RECENT_MAX  12
 #define BR_INI_MAX     6144
@@ -92,7 +92,7 @@ static char fetch_detail[96], fetch_cert[192];
 static char links[BR_LINK_MAX][BR_URL_MAX];
 static int link_n;
 #define BR_FIELD_MAX 8
-#define BR_FIELD_VAL 40
+#define BR_FIELD_VAL 192
 static char field_name[BR_FIELD_MAX][24];
 static char field_val[BR_FIELD_MAX][BR_FIELD_VAL];
 static int field_n = 0;
@@ -150,11 +150,11 @@ static void find_open_box(void);
 static void find_close_box(void);
 static void find_reset_silent(void);
 static void zoom_step(int dir);
-#define BR_HIDDEN_MAX 8
+#define BR_HIDDEN_MAX 14
 static char field_submit_name[24];
 static char field_submit_value[40];
 static char hidden_name[BR_HIDDEN_MAX][24];
-static char hidden_val[BR_HIDDEN_MAX][40];
+static char hidden_val[BR_HIDDEN_MAX][BR_FIELD_VAL];
 static int hidden_n;
 static int field_password[BR_FIELD_MAX];
 static int session_connected;
@@ -234,12 +234,18 @@ struct yt_fmt_sel {
 static struct yt_fmt_sel yt_c_prog, yt_c_av, yt_c_aud;
 static struct yt_fmt_sel yt_sel_v, yt_sel_a;
 static int yt_duration_s;
+#define YT_Q_MAX 6
+struct yt_q_ent { int itag, w, h; char quality[24]; char codecs[64]; char url[YT_URL_MAX]; };
+static struct yt_q_ent yt_qv[YT_Q_MAX];
+static int yt_qv_n, yt_quality_cap;
+static char yt_last_title[120], yt_last_author[80], yt_last_vid[32];
+static char yt_unsup[32];
 #define YT_STREAM_MAX 4600000L /* fits the 4.5 MiB vidplay container buffer */
 static char form_action[BR_URL_MAX];
 static char meta_desc[300];
 static char og_title[BR_TITLE_MAX];
 static char htmlbuf[4096];
-static int github_clean_mode;
+static int github_clean_mode, google_login_mode;
 static unsigned char img_file[BR_IMG_FILE_MAX];
 static unsigned char img_rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
 static int img_w, img_h, img_loaded, img_mode;
@@ -1241,7 +1247,7 @@ static void resolve_link(const char *href, char *out)
         scopy(out, BR_URL_MAX, current_url);
         return;
     }
-    if (starts(href, "http://") || starts(href, "https://")) {
+    if (starts(href, "http://") || starts(href, "https://") || starts(href, "ytq:")) {
         scopy(out, BR_URL_MAX, href);
         return;
     }
@@ -2269,6 +2275,9 @@ static void f_blank(void)
     f_ch('\n');
 }
 
+/* Scrollbar state for the body rows: a thin track on the right of the text
+ * body with a movable thumb.  Disabled while a panel or image is shown. */
+
 static void f_body_line(const struct br_line *l)
 {
     int pad = 0;
@@ -2546,7 +2555,20 @@ static void render_screen(void)
         f_add("TELECHARGEMENTS: CLIC/ENTREE OUVRIR  J/ECHAP FERMER");
     else if (find_open)
         f_add("RECHERCHE: ENTREE SUIVANT  ECHAP FERMER");
-    else
+    else if (nlines > BR_BODY) {
+        /* Compact scrollbar at the end of the help row: thumb '#' moves
+         * with the page offset, '-' is the remaining track. */
+        f_add("CTRL+T/N/W ONGLET TAB URL R RELOAD I IMG V VIDEO ");
+        int track = 8;
+        int thumb = (BR_BODY * track) / nlines;
+        if (thumb < 1) thumb = 1;
+        if (thumb > track) thumb = track;
+        int thumb_pos = max_scroll > 0 ? (scroll * (track - thumb)) / max_scroll : 0;
+        f_ink(INK_WARN);
+        for (int k = 0; k < track; k++)
+            f_ch(k >= thumb_pos && k < thumb_pos + thumb ? '-' : '.');
+        f_ink(INK_DIM);
+    } else
         f_add("CTRL+T/N/W ONGLET  TAB URL  R RELOAD  I IMG  V VIDEO");
     f_ch('\n');
     if (find_open) {
@@ -3411,7 +3433,9 @@ static int build_youtube_embedded(const char *h, unsigned n)
             scopy(ids[count], sizeof ids[count], id);
             count++;
             if (count == 1) {
-                o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1><p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a> | <a href=\"https://www.youtube.com/results?search_query=trending\">Tendances</a></p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
             }
             o = h_app(htmlbuf, o, "<p><a href=\"/watch?v=", sizeof htmlbuf);
             o = h_app(htmlbuf, o, id, sizeof htmlbuf);
@@ -3676,6 +3700,79 @@ static void yt_log_fmt(const char *which, const struct yt_fmt_sel *f, const char
     wc_write(STDOUT_FILENO, lb, n);
 }
 
+static void yt_qv_add(const struct yt_fmt_sel *f)
+{
+    for (int i = 0; i < yt_qv_n; i++) {
+        if (yt_qv[i].itag == f->itag) {
+            scopy(yt_qv[i].url, YT_URL_MAX, f->url);
+            return;
+        }
+    }
+    int slot = -1;
+    if (yt_qv_n < YT_Q_MAX) slot = yt_qv_n++;
+    else {
+        slot = 0;
+        for (int i = 1; i < yt_qv_n; i++)
+            if (yt_qv[i].h < yt_qv[slot].h) slot = i;
+        if (yt_qv[slot].h >= f->h) return;
+    }
+    yt_qv[slot].itag = f->itag;
+    yt_qv[slot].w = f->w;
+    yt_qv[slot].h = f->h;
+    scopy(yt_qv[slot].quality, sizeof yt_qv[slot].quality, f->quality[0] ? f->quality : "?");
+    scopy(yt_qv[slot].codecs, sizeof yt_qv[slot].codecs, f->codecs);
+    scopy(yt_qv[slot].url, sizeof yt_qv[slot].url, f->url);
+}
+
+static void yt_qv_sort(void)
+{
+    for (int i = 0; i < yt_qv_n; i++)
+        for (int j = i + 1; j < yt_qv_n; j++)
+            if (yt_qv[j].h > yt_qv[i].h) {
+                struct yt_q_ent t = yt_qv[i]; yt_qv[i] = yt_qv[j]; yt_qv[j] = t;
+            }
+}
+
+/* Choisit, parmi les formats que le decodeur sait lire (H.264 baseline/main
+ * <= 480p + AAC-LC), le meilleur qui respecte la limite demandee. */
+static int yt_apply_quality(const char *source)
+{
+    if (yt_qv_n <= 0 || !yt_c_aud.valid)
+        return 0;
+    yt_qv_sort();
+    int best = -1;
+    for (int i = 0; i < yt_qv_n; i++) {
+        if (yt_quality_cap == 0 || yt_qv[i].h <= yt_quality_cap) { best = i; break; }
+    }
+    if (best < 0) best = yt_qv_n - 1;
+    scopy(yt_c_av.url, sizeof yt_c_av.url, yt_qv[best].url);
+    yt_c_av.valid = 1;
+    yt_c_av.itag = yt_qv[best].itag;
+    yt_c_av.w = yt_qv[best].w;
+    yt_c_av.h = yt_qv[best].h;
+    scopy(yt_c_av.quality, sizeof yt_c_av.quality, yt_qv[best].quality);
+    scopy(yt_c_av.codecs, sizeof yt_c_av.codecs, yt_qv[best].codecs);
+    yt_sel_kind = 2;
+    yt_sel_v = yt_c_av;
+    yt_sel_a = yt_c_aud;
+    scopy(yt_stream, sizeof yt_stream, yt_c_av.url);
+    scopy(yt_video_url, sizeof yt_video_url, yt_c_av.url);
+    scopy(yt_audio_url, sizeof yt_audio_url, yt_c_aud.url);
+    {
+        char lb[192];
+        unsigned n = app(lb, 0, "browser: yt qualite choisie ", sizeof lb);
+        n = app(lb, n, yt_qv[best].quality, sizeof lb);
+        n = app(lb, n, " itag=", sizeof lb);
+        n = app_dec(lb, n, (unsigned long)yt_qv[best].itag, sizeof lb);
+        n = app(lb, n, " (decodeur H.264 baseline/main <=480p, limite=", sizeof lb);
+        n = app_dec(lb, n, (unsigned long)yt_quality_cap, sizeof lb);
+        n = app(lb, n, "p) source=", sizeof lb);
+        n = app(lb, n, source ? source : "page", sizeof lb);
+        lb[n++] = '\n';
+        wc_write(STDOUT_FILENO, lb, n);
+    }
+    return 1;
+}
 static void yt_note_format(const char *h, unsigned s, unsigned e, int adaptive,
                            int *cnt, int *urls, int *sigs)
 {
@@ -3719,7 +3816,10 @@ static void yt_note_format(const char *h, unsigned s, unsigned e, int adaptive,
     }
 
     if (starts(mime, "video/mp4")) {
-        if (!yt_avc_profile_ok(codecs)) return;
+        if (!yt_avc_profile_ok(codecs)) {
+            if (codecs[0] && !yt_unsup[0]) scopy(yt_unsup, sizeof yt_unsup, codecs);
+            return;
+        }
         if (!codecs[0] || yt_ci_has(codecs, "mp4a.40.2")) {
             /* Progressive streams have no contentLength in some responses:
              * estimate their byte size from bitrate and video duration. */
@@ -3740,7 +3840,14 @@ static void yt_note_format(const char *h, unsigned s, unsigned e, int adaptive,
             if (!yt_c_av.valid || area > best ||
                 (area == best && bitrate > yt_c_av.bitrate))
                 yt_copy_fmt(&yt_c_av, itag, w, hh, bitrate, clen, quality, mime, codecs, direct);
+            if (adaptive) {
+                struct yt_fmt_sel q;
+                yt_copy_fmt(&q, itag, w, hh, bitrate, clen, quality, mime, codecs, direct);
+                yt_qv_add(&q);
+            }
         }
+    } else if (starts(mime, "video/") && codecs[0] && !yt_unsup[0]) {
+        scopy(yt_unsup, sizeof yt_unsup, codecs);
     } else if (starts(mime, "audio/mp4")) {
         if (yt_ci_has(codecs, "mp4a.40.2") && clen <= YT_STREAM_MAX) {
             if (!yt_c_aud.valid || bitrate > yt_c_aud.bitrate)
@@ -3780,6 +3887,7 @@ static void yt_parse_array(const char *h, unsigned s, unsigned e, const char *ke
 static int yt_parse_streaming(const char *h, unsigned n, const char *source)
 {
     yt_clear_fmt(&yt_c_prog); yt_clear_fmt(&yt_c_av); yt_clear_fmt(&yt_c_aud);
+    yt_qv_n = 0; yt_unsup[0] = '\0';
     yt_duration_s = 0;
     yt_obj_int(h, 0, n, "\"lengthSeconds\"", &yt_duration_s);
     unsigned sd = 0;
@@ -3829,13 +3937,36 @@ static int yt_parse_streaming(const char *h, unsigned n, const char *source)
         kind = 1;
     }
 
+    if (have_sep && yt_qv_n > 0) {
+        yt_qv_sort();
+        {
+            char lb[512];
+            unsigned k = app(lb, 0, "browser: yt qualites decodeur:", sizeof lb);
+            for (int qi = 0; qi < yt_qv_n; qi++) {
+                k = app(lb, k, " ", sizeof lb);
+                k = app(lb, k, yt_qv[qi].quality, sizeof lb);
+                k = app(lb, k, "(itag=", sizeof lb);
+                k = app_dec(lb, k, (unsigned long)yt_qv[qi].itag, sizeof lb);
+                k = app(lb, k, ")", sizeof lb);
+            }
+            lb[k++] = '\n';
+            wc_write(STDOUT_FILENO, lb, k);
+        }
+    }
     if (!kind) {
         if (sigs > 0) {
             const char *m = "browser: yt signatureCipher exige par YouTube (dechiffrement JS absent)\n";
             wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
         } else if (urls > 0) {
-            const char *m = "browser: yt aucun format direct supporte (H.264 baseline/main + AAC-LC)\n";
+            const char *m = "browser: yt decodeur absent: AV1/VP9 non pris en charge (seuls H.264 baseline/main et AAC-LC sont lus); repli propose: qualite H.264 inferieure ou audio seul AAC-LC\n";
             wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+        }
+        if (yt_c_aud.valid) {
+            char lb[160];
+            unsigned k = app(lb, 0, "browser: yt repli audio seul: AAC-LC itag=", sizeof lb);
+            k = app_dec(lb, k, (unsigned long)yt_c_aud.itag, sizeof lb);
+            lb[k++] = '\n';
+            wc_write(STDOUT_FILENO, lb, k);
         }
         return 0;
     }
@@ -3850,12 +3981,15 @@ static int yt_parse_streaming(const char *h, unsigned n, const char *source)
         yt_log_fmt("video+audio", &yt_sel_v, source);
         say_url("browser: stream ", yt_stream);
     } else {
-        yt_sel_kind = 2;
-        yt_sel_v = yt_c_av;
-        yt_sel_a = yt_c_aud;
-        scopy(yt_stream, sizeof yt_stream, yt_c_av.url);
-        scopy(yt_video_url, sizeof yt_video_url, yt_c_av.url);
-        scopy(yt_audio_url, sizeof yt_audio_url, yt_c_aud.url);
+        if (yt_qv_n > 0) yt_apply_quality(source);
+        else {
+            yt_sel_kind = 2;
+            yt_sel_v = yt_c_av;
+            yt_sel_a = yt_c_aud;
+            scopy(yt_stream, sizeof yt_stream, yt_c_av.url);
+            scopy(yt_video_url, sizeof yt_video_url, yt_c_av.url);
+            scopy(yt_audio_url, sizeof yt_audio_url, yt_c_aud.url);
+        }
         yt_log_fmt("video", &yt_sel_v, source);
         yt_log_fmt("audio", &yt_sel_a, source);
         const char *m = "browser: yt flux separes: video + audio lus ensemble; audio limite aux premiers ~3s (tampon PCM), synchronisation non garantie\n";
@@ -3882,13 +4016,22 @@ static void resolve_stream_from_html(const char *h, unsigned n)
 static void build_youtube_html(const char *json, const char *vid)
 {
     char t[120] = "", a[80] = "";
-    json_str(json, "title", t, sizeof t);
-    json_str(json, "author_name", a, sizeof a);
-    if (t[0] == '\0') scopy(t, sizeof t, "Video YouTube");
+    if (json && json[0]) {
+        json_str(json, "title", t, sizeof t);
+        json_str(json, "author_name", a, sizeof a);
+        if (t[0] != '\0') scopy(yt_last_title, sizeof yt_last_title, t);
+        if (a[0] != '\0') scopy(yt_last_author, sizeof yt_last_author, a);
+        if (vid && vid[0]) scopy(yt_last_vid, sizeof yt_last_vid, vid);
+    }
+    if (t[0] == '\0') scopy(t, sizeof t, yt_last_title[0] ? yt_last_title : "Video YouTube");
+    if (a[0] == '\0') scopy(a, sizeof a, yt_last_author[0] ? yt_last_author : "");
+    if ((!vid || vid[0] == '\0') && yt_last_vid[0]) vid = yt_last_vid;
+    if (!vid) vid = "";
     unsigned n = 0;
     n = h_app(htmlbuf, n, "<html><head><title>", sizeof htmlbuf);
     n = h_app_esc(htmlbuf, n, t, sizeof htmlbuf);
-    n = h_app(htmlbuf, n, "</title></head><body><h1>YouTube</h1><h2>", sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a></p><h2>", sizeof htmlbuf);
     n = h_app_esc(htmlbuf, n, t, sizeof htmlbuf);
     n = h_app(htmlbuf, n, "</h2><p>Chaine: ", sizeof htmlbuf);
     n = h_app_esc(htmlbuf, n, a, sizeof htmlbuf);
@@ -3910,6 +4053,28 @@ static void build_youtube_html(const char *json, const char *vid)
             n = h_app(htmlbuf, n, " (progressif video+audio)", sizeof htmlbuf);
         }
         n = h_app(htmlbuf, n, "</p>", sizeof htmlbuf);
+    }
+    if (yt_qv_n > 0) {
+        n = h_app(htmlbuf, n, "<p>Qualite limitee au decodeur (H.264 + AAC-LC): <a href=\"ytq:0\">Auto</a>", sizeof htmlbuf);
+        for (int qi = 0; qi < yt_qv_n; qi++) {
+            n = h_app(htmlbuf, n, " | <a href=\"ytq:", sizeof htmlbuf);
+            { char nb[16]; int v = yt_qv[qi].h, nl = 0; if (v == 0) nb[nl++] = '0';
+              while (v > 0 && nl < 15) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+              while (nl > 0 && n + 2 < sizeof htmlbuf) htmlbuf[n++] = nb[--nl]; }
+            n = h_app(htmlbuf, n, "\">", sizeof htmlbuf);
+            n = h_app_esc(htmlbuf, n, yt_qv[qi].quality, sizeof htmlbuf);
+            n = h_app(htmlbuf, n, " (itag=", sizeof htmlbuf);
+            { char nb[16]; int v = yt_qv[qi].itag, nl = 0; if (v == 0) nb[nl++] = '0';
+              while (v > 0 && nl < 15) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+              while (nl > 0 && n + 2 < sizeof htmlbuf) htmlbuf[n++] = nb[--nl]; }
+            n = h_app(htmlbuf, n, ")</a>", sizeof htmlbuf);
+        }
+        n = h_app(htmlbuf, n, "</p>", sizeof htmlbuf);
+    }
+    if (yt_sel_kind == 0 && yt_unsup[0]) {
+        n = h_app(htmlbuf, n, "<p>Decodeur absent pour ", sizeof htmlbuf);
+        n = h_app_esc(htmlbuf, n, yt_unsup, sizeof htmlbuf);
+        n = h_app(htmlbuf, n, ": repli conseille, qualite H.264 inferieure ou audio seul AAC-LC.</p>", sizeof htmlbuf);
     }
     n = h_app(htmlbuf, n, "<p><img src=\"http://img.youtube.com/vi/", sizeof htmlbuf);
     n = h_app(htmlbuf, n, vid, sizeof htmlbuf);
@@ -5003,6 +5168,121 @@ static unsigned tag_copy(const char *s, unsigned n, unsigned from,
  * file table sits after embedded JSON and scripts. Build a small, clean page
  * with the repository title and the directory/file list so the normal
  * renderer shows it immediately. */
+/* Extract /owner/repo base, README blob path and branch from GitHub HTML. */
+static int gh_scan_links(const char *s, unsigned n, char *base, int bcap,
+                         char *readme, int rcap, char *branch, int brcap)
+{
+    base[0] = '\0';
+    readme[0] = '\0';
+    branch[0] = '\0';
+    int base_set = 0;
+    unsigned pos = 0;
+    while (pos < n) {
+        int h = html_find(s, n, "href=\"/", pos);
+        if (h < 0) break;
+        unsigned st = (unsigned)h + 6;
+        unsigned en = st;
+        while (en < n && s[en] != '"' && en - st < BR_URL_MAX - 1) en++;
+        pos = en;
+        char path[BR_URL_MAX];
+        unsigned pl = en - st;
+        if (pl >= sizeof path) continue;
+        for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
+        path[pl] = '\0';
+        /* /owner/repo/... needs at least two segments */
+        int slashes = 0;
+        for (unsigned i = 0; path[i]; i++) if (path[i] == '/') slashes++;
+        if (slashes < 2) continue;
+        int tb = html_find(path, (unsigned)pl, "/tree/", 0);
+        if (tb < 0) tb = html_find(path, (unsigned)pl, "/blob/", 0);
+        if (tb < 0) {
+            int is = html_find(path, (unsigned)pl, "/issues", 0);
+            if (is < 0) is = html_find(path, (unsigned)pl, "/releases", 0);
+            if (is < 0) is = html_find(path, (unsigned)pl, "/pulls", 0);
+            if (is >= 0 && !base_set && is + 1 < bcap) {
+                for (int i = 0; i < is && i + 1 < bcap; i++) base[i] = path[i];
+                base[is] = '\0';
+                base_set = 1;
+            }
+            continue;
+        }
+        if (!base_set && tb + 1 < bcap) {
+            for (int i = 0; i < tb && i + 1 < bcap; i++) base[i] = path[i];
+            base[tb] = '\0';
+            base_set = 1;
+        }
+        int is_blob = html_find(path, (unsigned)pl, "/blob/", 0) >= 0;
+        if (is_blob) {
+            const char *fp = path + tb + 6;
+            const char *slash = fp;
+            while (*slash && *slash != '/') slash++;
+            if (!branch[0] && slash > fp) {
+                int bl = (int)(slash - fp);
+                if (bl < brcap) { for (int i = 0; i < bl; i++) branch[i] = fp[i]; branch[bl] = '\0'; }
+            }
+            const char *last = slash;
+            for (const char *q = slash; *q; q++) if (*q == '/') last = q;
+            if (last[0] == '/' && (last[1] == 'R' || last[1] == 'r') &&
+                (last[2] == 'E' || last[2] == 'e') &&
+                (last[3] == 'A' || last[3] == 'a') &&
+                (last[4] == 'D' || last[4] == 'd') &&
+                (last[5] == 'M' || last[5] == 'm') &&
+                (last[6] == 'E' || last[6] == 'e')) {
+                int rl = pl;
+                int prefer = (pl >= 9 && path[pl - 3] == 'm' && path[pl - 2] == 'd' && path[pl - 1] == 'd');
+                if (!readme[0] || prefer) {
+                    if (rl < rcap) {
+                        for (int i = 0; i < rl; i++) readme[i] = path[i];
+                        readme[rl] = '\0';
+                    }
+                }
+            }
+        }
+    }
+    return base[0] != '\0';
+}
+
+static int gh_nav_append(char *out, unsigned *on, unsigned maxout,
+                         const char *base, const char *readme, int full)
+{
+    unsigned o = *on;
+    char nav[640];
+    unsigned nn = 0;
+    nav[nn++] = '<'; nav[nn++] = 'p'; nav[nn++] = '>';
+    if (full) {
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "\">Code</a> | ", sizeof nav);
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/issues\">Issues</a> | ", sizeof nav);
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/pulls\">Pull requests</a> | ", sizeof nav);
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/releases\">Releases</a>", sizeof nav);
+        if (readme[0]) {
+            nn = h_app(nav, nn, " | <a href=\"", sizeof nav);
+            nn = h_app_esc(nav, nn, readme, sizeof nav);
+            nn = h_app(nav, nn, "\">README</a>", sizeof nav);
+        }
+    } else {
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "\">Code</a> | <a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/issues\">Issues</a> | <a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/releases\">Releases</a>", sizeof nav);
+    }
+    nn = h_app(nav, nn, "</p>", sizeof nav);
+    if (o + nn + 2 >= maxout) return 0;
+    for (unsigned i = 0; i < nn; i++) out[o++] = nav[i];
+    *on = o;
+    return 1;
+}
+
 static int github_repo_rewrite(char *s, unsigned n, unsigned *newlen)
 {
     unsigned pos = 0;
@@ -5019,12 +5299,37 @@ static int github_repo_rewrite(char *s, unsigned n, unsigned *newlen)
     unsigned maxout = src - 64;
     if (maxout > cap) maxout = cap;
 
-    char head[420];
+    char rbase[160] = "", rreadme[BR_URL_MAX] = "", rbranch[48] = "";
+    gh_scan_links(s, n, rbase, sizeof rbase, rreadme, sizeof rreadme, rbranch, sizeof rbranch);
+    char head[1024];
     unsigned hn = 0;
     hn = h_app(head, hn, "<html><head><title>", sizeof head);
     hn = h_app_esc(head, hn, ht[0] ? ht : "GitHub", sizeof head);
-    hn = h_app(head, hn, "</title></head><body><p>", sizeof head);
+    hn = h_app(head, hn, "</title></head><body>", sizeof head);
     for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
+    if (rbase[0])
+        gh_nav_append(s, &out, maxout, rbase, rreadme, 1);
+    {
+        const char *popen = "<p>Depot: ";
+        for (unsigned i = 0; popen[i] && out + 1 < maxout; i++) s[out++] = popen[i];
+        if (rbase[0]) {
+            unsigned nn = 0;
+            char lb[420];
+            nn = h_app(lb, nn, "<a href=\"", sizeof lb);
+            nn = h_app_esc(lb, nn, rbase, sizeof lb);
+            nn = h_app(lb, nn, "\">", sizeof lb);
+            nn = h_app_esc(lb, nn, rbase, sizeof lb);
+            nn = h_app(lb, nn, "</a></p>", sizeof lb);
+            for (unsigned i = 0; i < nn && out + 1 < maxout; i++) s[out++] = lb[i];
+        } else {
+            const char *pend = "</p>";
+            for (unsigned i = 0; pend[i] && out + 1 < maxout; i++) s[out++] = pend[i];
+        }
+    }
+    {
+        const char *pstart = "<p>Fichiers:</p><p>";
+        for (unsigned i = 0; pstart[i] && out + 1 < maxout; i++) s[out++] = pstart[i];
+    }
 
     char last_href[BR_URL_MAX] = "";
     int entries = 0;
@@ -5180,6 +5485,555 @@ static int github_blob_rewrite(char *s, unsigned n, unsigned *newlen)
     return 1;
 }
 
+/* Issues list: collect /owner/repo/issues/<id> links with their titles. */
+static int github_issues_rewrite(char *s, unsigned n, unsigned *newlen)
+{
+    int has_route = html_find(s, n, "route-controller\" content=\"issues\"", 0) >= 0 ||
+                    html_find(s, n, "issuesIndexContentRoute", 0) >= 0;
+    if (!has_route &&
+        html_find(s, n, "issues/", 0) < 0 &&
+        html_find(s, n, "Issues ·", 0) < 0)
+        return 0;
+    if (!has_route && html_find(s, n, "Issues ·", 0) < 0)
+        return 0;
+    char base[160] = "", rd[BR_URL_MAX] = "", br[48] = "";
+    if (!gh_scan_links(s, n, base, sizeof base, rd, sizeof rd, br, sizeof br)) return 0;
+    char ht[BR_TITLE_MAX] = "", hd[300] = "";
+    head_extract(s, s + (n > 36000 ? 36000 : n), ht, sizeof ht, hd, sizeof hd);
+    unsigned out = 0, maxout = BR_PAGE_MAX - 128;
+    unsigned hn = 0;
+    char head[520];
+    hn = h_app(head, hn, "<html><head><title>", sizeof head);
+    hn = h_app_esc(head, hn, ht[0] ? ht : "GitHub Issues", sizeof head);
+    hn = h_app(head, hn, "</title></head><body><h1>Issues</h1>", sizeof head);
+    for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
+    gh_nav_append(s, &out, maxout, base, rd, 0);
+    int count = 0;
+    char ids[24][BR_URL_MAX];
+    char labels[24][BR_TITLE_MAX];
+    /* Static HTML links first. */
+    unsigned pos = 0;
+    while (pos < n && count < 24) {
+        int h = html_find(s, n, "href=\"/", pos);
+        if (h < 0) break;
+        unsigned st = (unsigned)h + 6, en = st;
+        while (en < n && s[en] != '"' && en - st < BR_URL_MAX - 1) en++;
+        pos = en;
+        char path[BR_URL_MAX];
+        unsigned pl = en - st;
+        if (pl >= sizeof path) continue;
+        for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
+        path[pl] = '\0';
+        int isp = html_find(path, pl, "/issues/", 0);
+        if (isp <= 0) continue;
+        const char *num = path + isp + 8;
+        int digits = 0;
+        while (num[digits] >= '0' && num[digits] <= '9') digits++;
+        if (digits == 0 || num[digits] != '\0') continue;
+        int dup = 0;
+        for (int k = 0; k < count; k++) if (seq(ids[k], path)) { dup = 1; break; }
+        if (dup) continue;
+        scopy(ids[count], sizeof ids[count], path);
+        labels[count][0] = '\0';
+        count++;
+    }
+    /* GitHub also embeds the issue list as JSON (permalink + issue title). */
+    pos = 0;
+    while (pos < n && count < 24) {
+        int p = html_find(s, n, "\"permalink\":\"https://github.com", pos);
+        if (p < 0) break;
+        unsigned st = (unsigned)p + 31;
+        unsigned en = st;
+        while (en < n && s[en] != '"' && en - st < BR_URL_MAX - 1) en++;
+        pos = en;
+        char path[BR_URL_MAX];
+        unsigned pl = en - st;
+        if (pl < 9 || pl >= sizeof path) continue;
+        for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
+        path[pl] = '\0';
+        int isp = html_find(path, pl, "/issues/", 0);
+        if (isp <= 0) continue;
+        const char *num = path + isp + 8;
+        int digits = 0;
+        while (num[digits] >= '0' && num[digits] <= '9') digits++;
+        if (digits == 0 || num[digits] != '\0') continue;
+        int dup = 0;
+        for (int k = 0; k < count; k++) if (seq(ids[k], path)) { dup = 1; break; }
+        if (dup) continue;
+        scopy(ids[count], sizeof ids[count], path);
+        labels[count][0] = '\0';
+        /* Title as uppercase title string in the same JSON object. */
+        unsigned lim = 1400;
+        unsigned back = (unsigned)p > lim ? (unsigned)p - lim : 0;
+        int tp = -1;
+        unsigned q = back;
+        while (q + 9 < (unsigned)p) {
+            int t = html_find(s, (unsigned)p, "\"title\":\"", q);
+            if (t < 0) break;
+            tp = t;
+            q = (unsigned)t + 9;
+        }
+        if (tp >= 0) {
+            unsigned ts = (unsigned)tp + 9, te = ts;
+            while (te < (unsigned)p && s[te] != '"' && te - ts < BR_TITLE_MAX - 1) {
+                if (s[te] == '\\' && te + 1 < (unsigned)p) { te += 2; continue; }
+                te++;
+            }
+            unsigned ll = te - ts;
+            if (ll < BR_TITLE_MAX) {
+                unsigned k = 0;
+                for (unsigned z = 0; z < ll && k < BR_TITLE_MAX - 1; z++) {
+                    if (s[ts + z] == '\\' && z + 1 < ll) z++;
+                    labels[count][k++] = s[ts + z];
+                }
+                labels[count][k] = '\0';
+            }
+        }
+        count++;
+    }
+    if (count == 0) {
+        const char *none = "<p>Aucune issue ouverte dans ce depot.</p>";
+        for (unsigned i = 0; none[i] && out + 1 < maxout; i++) s[out++] = none[i];
+    } else {
+        for (int k = 0; k < count; k++) {
+            char row[BR_URL_MAX + BR_TITLE_MAX + 96];
+            unsigned rn = 0;
+            rn = h_app(row, rn, "<p><a href=\"", sizeof row);
+            rn = h_app_esc(row, rn, ids[k], sizeof row);
+            rn = h_app(row, rn, "\">", sizeof row);
+            if (labels[k][0]) {
+                rn = h_app_esc(row, rn, labels[k], sizeof row);
+                const char *suffix = " (issue ";
+                rn = h_app(row, rn, suffix, sizeof row);
+                const char *num = ids[k] + 1;
+                while (*num && !(num[0] == 'i' && num[1] == 's' && num[2] == 's' && num[3] == 'u' && num[4] == 'e' && num[5] == 's' && num[6] == '/')) num++;
+                rn = h_app_esc(row, rn, num + 7, sizeof row);
+                rn = h_app(row, rn, ")</a></p>", sizeof row);
+            } else {
+                rn = h_app(row, rn, "Issue ", sizeof row);
+                const char *num = ids[k] + 1;
+                while (*num && !(num[0] == 'i' && num[1] == 's' && num[2] == 's' && num[3] == 'u' && num[4] == 'e' && num[5] == 's' && num[6] == '/')) num++;
+                rn = h_app_esc(row, rn, num + 7, sizeof row);
+                rn = h_app(row, rn, "</a></p>", sizeof row);
+            }
+            if (out + rn + 2 >= maxout) break;
+            for (unsigned i = 0; i < rn; i++) s[out++] = row[i];
+        }
+    }
+    const char *tail = "</body></html>";
+    for (unsigned i = 0; tail[i] && out + 1 < maxout; i++) s[out++] = tail[i];
+    s[out] = '\0';
+    *newlen = out;
+    return 1;
+}
+
+/* Releases list: collect /owner/repo/releases/tag/<tag> links and titles. */
+static int github_releases_rewrite(char *s, unsigned n, unsigned *newlen)
+{
+    if (html_find(s, n, "/releases/tag/", 0) < 0) return 0;
+    char base[160] = "", rd[BR_URL_MAX] = "", br[48] = "";
+    if (!gh_scan_links(s, n, base, sizeof base, rd, sizeof rd, br, sizeof br)) return 0;
+    char ht[BR_TITLE_MAX] = "", hd[300] = "";
+    head_extract(s, s + (n > 36000 ? 36000 : n), ht, sizeof ht, hd, sizeof hd);
+    unsigned out = 0, maxout = BR_PAGE_MAX - 128;
+    unsigned hn = 0;
+    char head[520];
+    hn = h_app(head, hn, "<html><head><title>", sizeof head);
+    hn = h_app_esc(head, hn, ht[0] ? ht : "GitHub Releases", sizeof head);
+    hn = h_app(head, hn, "</title></head><body><h1>Releases</h1>", sizeof head);
+    for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
+    gh_nav_append(s, &out, maxout, base, rd, 0);
+    unsigned pos = 0;
+    char ids[32][BR_URL_MAX]; char labels[32][BR_TITLE_MAX]; int count = 0;
+    while (pos < n && count < 32) {
+        int h = html_find(s, n, "href=\"/", pos);
+        if (h < 0) break;
+        unsigned st = (unsigned)h + 6, en = st;
+        while (en < n && s[en] != '"' && en - st < BR_URL_MAX - 1) en++;
+        pos = en;
+        char path[BR_URL_MAX];
+        unsigned pl = en - st;
+        if (pl >= sizeof path) continue;
+        for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
+        path[pl] = '\0';
+        int ist = html_find(path, (unsigned)pl, "/releases/tag/", 0);
+        if (ist <= 0) continue;
+        int dup = 0;
+        for (int k = 0; k < count; k++) if (seq(ids[k], path)) { dup = 1; break; }
+        if (dup) continue;
+        scopy(ids[count], sizeof ids[count], path);
+        labels[count][0] = '\0';
+        unsigned lim = en + 500;
+        if (lim > n) lim = n;
+        int gt = html_find(s, lim, ">", (unsigned)en);
+        if (gt >= 0) {
+            unsigned ls = (unsigned)gt + 1, le = ls;
+            while (le < lim && s[le] != '<' && s[le] != '"' && le - ls < BR_TITLE_MAX - 1) le++;
+            if (le > ls + 1) {
+                unsigned ll = le - ls;
+                for (unsigned k = 0; k < ll; k++) labels[count][k] = s[ls + k];
+                labels[count][ll] = '\0';
+            }
+        }
+        if (!labels[count][0]) {
+            const char *tag = path + ist + 14;
+            scopy(labels[count], BR_TITLE_MAX, tag);
+        }
+        count++;
+    }
+    for (int k = 0; k < count; k++) {
+        char row[BR_URL_MAX + BR_TITLE_MAX + 64];
+        unsigned rn = 0;
+        rn = h_app(row, rn, "<p><a href=\"", sizeof row);
+        rn = h_app_esc(row, rn, ids[k], sizeof row);
+        rn = h_app(row, rn, "\">", sizeof row);
+        rn = h_app_esc(row, rn, labels[k], sizeof row);
+        rn = h_app(row, rn, "</a></p>", sizeof row);
+        if (out + rn + 2 >= maxout) break;
+        for (unsigned i = 0; i < rn; i++) s[out++] = row[i];
+    }
+    const char *tail = "</body></html>";
+    for (unsigned i = 0; tail[i] && out + 1 < maxout; i++) s[out++] = tail[i];
+    s[out] = '\0';
+    *newlen = out;
+    return 1;
+}
+
+/* Compact, readable server-side view of Google's sign-in pages. The real
+ * WebLiteSignIn HTML is a 900 KiB JavaScript page: this keeps the POST form
+ * (action, hidden tokens, visible fields and submit button) plus a clear
+ * explanation for each step: identifier, password, two-step code, consent,
+ * and a clean refusal message when Google or the server rejects the input. */
+static int str_eq(const char *a, const char *b)
+{
+    while (*a && *b && *a == *b) { a++; b++; }
+    return *a == '\0' && *b == '\0';
+}
+
+static int str_contains_ci(const char *s, const char *w)
+{
+    if (!s || !w || !w[0]) return 0;
+    int wl = slen(w);
+    for (; *s; s++) {
+        int k = 0;
+        while (k < wl) {
+            char a = s[k], b = w[k];
+            if (!a) break;
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            k++;
+        }
+        if (k == wl) return 1;
+    }
+    return 0;
+}
+
+static int g_ci_has(const char *s, int n, const char *w)
+{
+    int wl = slen(w);
+    if (wl == 0 || n < wl) return 0;
+    for (int i = 0; i + wl <= n; i++) {
+        int k = 0;
+        while (k < wl) {
+            char a = s[i + k], b = w[k];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            k++;
+        }
+        if (k == wl) return 1;
+    }
+    return 0;
+}
+
+static int g_attr(const char *tag, const char *name, char *out, int cap)
+{
+    int nl = slen(name);
+    for (const char *p = tag; *p; p++) {
+        if (p != tag && ((p[-1] >= 'a' && p[-1] <= 'z') ||
+                         (p[-1] >= 'A' && p[-1] <= 'Z') ||
+                         (p[-1] >= '0' && p[-1] <= '9') || p[-1] == '_' ||
+                         p[-1] == '-')) continue;
+        int k = 0;
+        while (k < nl) {
+            char a = p[k], b = name[k];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            k++;
+        }
+        if (k != nl) continue;
+        p += nl;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p != '=') continue;
+        p++;
+        while (*p == ' ' || *p == '\t') p++;
+        char q = (*p == '"' || *p == '\'') ? *p++ : 0;
+        int o = 0;
+        while (*p && (q ? *p != q : (*p != ' ' && *p != '>'))) {
+            if (o + 1 < cap) out[o++] = *p;
+            p++;
+        }
+        out[o] = '\0';
+        return 1;
+    }
+    if (cap > 0) out[0] = '\0';
+    return 0;
+}
+
+static void g_unescape(char *s)
+{
+    char *r = s, *w = s;
+    while (*r) {
+        if (*r == '&') {
+            if (r[1]=='a' && r[2]=='m' && r[3]=='p' && r[4]==';') { *w++='&'; r+=5; continue; }
+            if (r[1]=='q' && r[2]=='u' && r[3]=='o' && r[4]=='t' && r[5]==';') { *w++='"'; r+=6; continue; }
+            if (r[1]=='#' && r[2]=='3' && r[3]=='9' && r[4]==';') { *w++='\''; r+=5; continue; }
+            if (r[1]=='l' && r[2]=='t' && r[3]==';') { *w++='<'; r+=4; continue; }
+            if (r[1]=='g' && r[2]=='t' && r[3]==';') { *w++='>'; r+=4; continue; }
+        }
+        *w++ = *r++;
+    }
+    *w = '\0';
+}
+
+static int g_find_tag(const char *s, int n, int from, int *ts, int *te,
+                      char *name, int ncap, char *body, int bcap)
+{
+    for (int i = from; i + 2 < n; i++) {
+        if (s[i] != '<') continue;
+        int j = i + 1;
+        if (s[j] == '/' ) continue;
+        if (!((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z'))) continue;
+        int ns = j;
+        while (j < n && j - ns < ncap - 1 &&
+               ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z') ||
+                (s[j] >= '0' && s[j] <= '9'))) {
+            char c = s[j];
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+            name[j - ns] = c;
+            j++;
+        }
+        name[j - ns] = '\0';
+        int bs = j, b = 0;
+        while (j < n && j - bs < bcap - 1 && s[j] != '>') {
+            if (s[j] != '\n' && s[j] != '\r' && s[j] != '\t')
+                body[b++] = s[j];
+            j++;
+        }
+        body[b] = '\0';
+        if (j < n && s[j] == '>') {
+            *ts = i; *te = j + 1;
+            return 1;
+        }
+        i = j;
+    }
+    return 0;
+}
+
+static int google_login_rewrite(char *s, unsigned n, unsigned *newlen)
+{
+    static char act[BR_URL_MAX], action_res[BR_URL_MAX];
+    static char hn[BR_HIDDEN_MAX][24], hv[BR_HIDDEN_MAX][BR_FIELD_VAL];
+    static char fn[BR_FIELD_MAX][24], fp[BR_FIELD_MAX][48], ft[BR_FIELD_MAX][16];
+    static char btn_name[24], btn_val[BR_FIELD_VAL];
+    static char out[8192];
+    int hn_n = 0, fn_n = 0, found_form = 0;
+    btn_name[0] = '\0'; btn_val[0] = '\0';
+    act[0] = '\0';
+    int is_mock = starts(current_url, "http://10.0.2.2:8080/google-signin/");
+
+    /* Find the first POST form (Google's WebLite page has several forms, the
+     * first one is the sign-in form). */
+    int from = 0;
+    while (1) {
+        int ts, te; char tag[32], body[2048];
+        if (!g_find_tag(s, (int)n, from, &ts, &te, tag, sizeof tag, body, sizeof body))
+            break;
+        if (str_eq(tag, "form")) {
+            char method[16] = "";
+            g_attr(body, "method", method, sizeof method);
+            int is_post = 0;
+            for (int i = 0; method[i]; i++)
+                if ((method[i] | 32) == 'p') { is_post = 1; break; }
+            if (is_post) {
+                char a[BR_URL_MAX] = "";
+                g_attr(body, "action", a, sizeof a);
+                g_unescape(a);
+                if (a[0]) scopy(act, sizeof act, a);
+                else scopy(act, sizeof act, current_url);
+                from = te;
+                found_form = 1;
+                break;
+            }
+        }
+        from = te;
+    }
+    if (!found_form) {
+        if (!is_mock) return 0;
+        scopy(act, sizeof act, current_url);
+    }
+    /* Parse inputs/buttons until the matching </form>. */
+    while (found_form) {
+        int ts, te; char tag[32], body[2048];
+        if (!g_find_tag(s, (int)n, from, &ts, &te, tag, sizeof tag, body, sizeof body))
+            break;
+        if (str_eq(tag, "form")) break;
+        if (str_eq(tag, "input")) {
+            char type[16] = "text", name[40] = "", val[BR_FIELD_VAL] = "", ph[80] = "";
+            char aria[80] = "", hidden_attr[8] = "";
+            g_attr(body, "type", type, sizeof type);
+            g_attr(body, "name", name, sizeof name);
+            g_attr(body, "value", val, sizeof val);
+            g_attr(body, "placeholder", ph, sizeof ph);
+            g_attr(body, "aria-label", aria, sizeof aria);
+            g_attr(body, "aria-hidden", hidden_attr, sizeof hidden_attr);
+            g_unescape(val); g_unescape(ph); g_unescape(aria); g_unescape(name);
+            if (name[0] == '\0' || seq(hidden_attr, "true")) { from = te; continue; }
+            if (seq_ci(type, "hidden")) {
+                if (hn_n < BR_HIDDEN_MAX) {
+                    scopy(hn[hn_n], 24, name);
+                    scopy(hv[hn_n], BR_FIELD_VAL, val);
+                    hn_n++;
+                }
+            } else if (seq_ci(type, "submit") || seq_ci(type, "button")) {
+                if (btn_name[0] == '\0') {
+                    scopy(btn_name, sizeof btn_name, name);
+                    scopy(btn_val, sizeof btn_val, val[0] ? val : "Suivant");
+                }
+            } else if (!seq_ci(type, "reset") && !seq_ci(type, "checkbox") &&
+                       !seq_ci(type, "radio") && !seq_ci(type, "file")) {
+                if (fn_n < BR_FIELD_MAX) {
+                    scopy(fn[fn_n], 24, name);
+                    scopy(ft[fn_n], sizeof ft[fn_n], type);
+                    scopy(fp[fn_n], sizeof fp[fn_n], aria[0] ? aria : ph);
+                    fn_n++;
+                }
+            }
+        } else if (str_eq(tag, "button")) {
+            char name[40] = "", val[BR_FIELD_VAL] = "";
+            g_attr(body, "name", name, sizeof name);
+            g_attr(body, "value", val, sizeof val);
+            g_unescape(val); g_unescape(name);
+            if (name[0] && btn_name[0] == '\0') {
+                scopy(btn_name, sizeof btn_name, name);
+                scopy(btn_val, sizeof btn_val, val[0] ? val : "Suivant");
+            }
+        }
+        from = te;
+    }
+
+    int rejected = str_contains_ci(current_url, "rejected") ||
+                   str_contains_ci(current_url, "err=") ||
+                   g_ci_has(s, (int)(n > 180000 ? 180000 : n), "couldn't sign you in") ||
+                   g_ci_has(s, (int)(n > 180000 ? 180000 : n), "couldn\u2019t sign you in") ||
+                   g_ci_has(s, (int)(n > 180000 ? 180000 : n), "n'a pas pu vous connecter") ||
+                   g_ci_has(s, (int)(n > 180000 ? 180000 : n), "compte introuvable") ||
+                   g_ci_has(s, (int)(n > 180000 ? 180000 : n), "mot de passe incorrect") ||
+                   g_ci_has(s, (int)(n > 180000 ? 180000 : n), "code incorrect");
+    int consent = str_contains_ci(current_url, "consent") ||
+                  g_ci_has(s, (int)(n > 120000 ? 120000 : n), "consentement") ||
+                  g_ci_has(s, (int)(n > 120000 ? 120000 : n), "autoriser l'acc");
+    int twofa = str_contains_ci(current_url, "2fa") ||
+                str_contains_ci(current_url, "challenge") ||
+                g_ci_has(s, (int)(n > 120000 ? 120000 : n), "code de verification") ||
+                g_ci_has(s, (int)(n > 120000 ? 120000 : n), "code a deux etapes") ||
+                g_ci_has(s, (int)(n > 120000 ? 120000 : n), "verification code");
+    int pw = 0;
+    for (int i = 0; i < fn_n; i++) {
+        if (seq_ci(ft[i], "password") || seq(fn[i], "Passwd") || seq_ci(fn[i], "password"))
+            pw = 1;
+        if (seq_ci(fn[i], "code") || seq_ci(fn[i], "totp") || seq_ci(fn[i], "otp") ||
+            seq_ci(fn[i], "idvpin") || seq_ci(fn[i], "pin"))
+            twofa = 1;
+    }
+    if (consent) twofa = 0;
+    const char *step = rejected ? "rejected" : consent ? "consent" : twofa ? "2fa" :
+                       pw ? "password" : "identifier";
+    {
+        char lb[80]; unsigned k = 0; const char *p = "browser: google step ";
+        while (*p) lb[k++] = *p++;
+        while (*step) lb[k++] = *step++;
+        lb[k++] = '\n';
+        wc_write(STDOUT_FILENO, lb, k);
+    }
+
+    unsigned o = 0;
+    o = h_app(out, o, "<html><head><title>Connexion Google</title></head><body><h1>Connexion Google</h1>", sizeof out);
+    if (rejected) {
+        if (str_contains_ci(current_url, "err=code") || g_ci_has(s, (int)(n > 180000 ? 180000 : n), "code incorrect"))
+            o = h_app(out, o, "<p>Code incorrect. Verifiez le code a deux etapes et reessayez.</p>", sizeof out);
+        else if (str_contains_ci(current_url, "err=pw") || g_ci_has(s, (int)(n > 180000 ? 180000 : n), "mot de passe incorrect"))
+            o = h_app(out, o, "<p>Mot de passe incorrect. La connexion est refusee, reessayez.</p>", sizeof out);
+        else
+            o = h_app(out, o, "<p>Connexion refusee : identifiant introuvable ou connexion non acceptee par Google. Verifiez l'adresse e-mail et reessayez.</p>", sizeof out);
+        o = h_app(out, o, "<p>Google exige JavaScript pour certaines etapes; WindClone utilise le formulaire simplifie securise par les cookies.</p>", sizeof out);
+    } else if (consent) {
+        o = h_app(out, o, "<p>Consentement Google : autorisez WindClone a acceder a votre compte pour continuer vers YouTube.</p>", sizeof out);
+    } else if (twofa) {
+        o = h_app(out, o, "<p>Code a deux etapes demande. Ouvrez l'application Google Authenticator ou consultez le code recu par SMS, puis saisissez-le ci-dessous.</p>", sizeof out);
+    } else if (pw) {
+        o = h_app(out, o, "<p>Saisissez votre mot de passe Google pour continuer.</p>", sizeof out);
+    } else {
+        o = h_app(out, o, "<p>Connectez-vous avec votre compte Google pour YouTube.</p>", sizeof out);
+    }
+    o = h_app(out, o, "<form method=\"POST\" action=\"", sizeof out);
+    o = h_app(out, o, act, sizeof out);
+    o = h_app(out, o, "\">", sizeof out);
+    for (int i = 0; i < hn_n; i++) {
+        o = h_app(out, o, "<input type=\"hidden\" name=\"", sizeof out);
+        o = h_app(out, o, hn[i], sizeof out);
+        o = h_app(out, o, "\" value=\"", sizeof out);
+        o = h_app(out, o, hv[i], sizeof out);
+        o = h_app(out, o, "\">", sizeof out);
+    }
+    for (int i = 0; i < fn_n; i++) {
+        const char *label = fp[i];
+        char lbuf[48];
+        if (seq_ci(fn[i], "identifier") || seq_ci(fn[i], "email"))
+            label = "Adresse e-mail ou telephone";
+        else if (seq_ci(fn[i], "Passwd") || seq_ci(ft[i], "password"))
+            label = "Mot de passe";
+        else if (seq_ci(fn[i], "code") || seq_ci(fn[i], "totp") || seq_ci(fn[i], "otp") ||
+                 seq_ci(fn[i], "Pin"))
+            label = "Code de verification (6 chiffres)";
+        else if (!label[0]) label = fn[i];
+        scopy(lbuf, sizeof lbuf, label);
+        o = h_app(out, o, "<p>", sizeof out);
+        o = h_app_esc(out, o, lbuf, sizeof out);
+        o = h_app(out, o, "<br><input type=\"", sizeof out);
+        o = h_app(out, o, seq_ci(ft[i], "password") ? "password" : "text", sizeof out);
+        o = h_app(out, o, "\" name=\"", sizeof out);
+        o = h_app_esc(out, o, fn[i], sizeof out);
+        o = h_app(out, o, "\" placeholder=\"", sizeof out);
+        o = h_app_esc(out, o, lbuf, sizeof out);
+        o = h_app(out, o, "\"></p>", sizeof out);
+    }
+    const char *blabel = consent ? "Autoriser" : twofa ? "Valider le code" :
+                         pw ? "Se connecter" : "Suivant";
+    o = h_app(out, o, "<p><input type=\"submit\"", sizeof out);
+    if (btn_name[0]) {
+        o = h_app(out, o, " name=\"", sizeof out);
+        o = h_app_esc(out, o, btn_name, sizeof out);
+        o = h_app(out, o, "\" value=\"", sizeof out);
+        o = h_app_esc(out, o, btn_val[0] ? btn_val : blabel, sizeof out);
+        o = h_app(out, o, "\">", sizeof out);
+    } else {
+        o = h_app(out, o, " value=\"", sizeof out);
+        o = h_app_esc(out, o, blabel, sizeof out);
+        o = h_app(out, o, "\">", sizeof out);
+    }
+    o = h_app(out, o, "</p></form><p>Session conservee par les cookies persistants de WindClone.</p>"
+                      "<p><a href=\"https://www.youtube.com/\">Retour a YouTube</a></p>"
+                      "</body></html>", sizeof out);
+    if (o + 1 >= BR_PAGE_MAX || o + 1 >= sizeof out) return 0;
+    for (unsigned i = 0; i < o; i++) s[i] = out[i];
+    s[o] = '\0';
+    *newlen = o;
+    return 1;
+}
+
 static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 {
     int gh = html_find(s, n, "github.com/", 0) >= 0 ||
@@ -5187,12 +6041,15 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
     if (!gh) return 0;
     if (github_repo_rewrite(s, n, newlen)) return 1;
     if (github_blob_rewrite(s, n, newlen)) return 1;
+    if (github_releases_rewrite(s, n, newlen)) return 1;
+    if (github_issues_rewrite(s, n, newlen)) return 1;
     return 0;
 }
 
 static void load_fetched(void)
 {
     github_clean_mode = 0;
+    google_login_mode = 0;
     if (!fetch_done && !nav_has_url)
         fetch_result();
     int r = read_fetched();
@@ -5239,7 +6096,34 @@ static void load_fetched(void)
 
     if (!nav_youtube && display[0] != '\0') {
         unsigned glen = 0;
-        if (github_clean_page(page, plen, &glen)) {
+        int google_page = starts(display, "https://accounts.google.com/") ||
+                          starts(display, "http://accounts.google.com/");
+        int google_mock = starts(display, "http://10.0.2.2:8080/google-signin/");
+        if (google_page && !str_contains_ci(display, "flowName=WebLiteSignIn")) {
+            /* Demande a Google sa page serveur WebLite (formulaire HTML reel,
+             * avec les jetons caches et les erreurs d'identifiant). */
+            const char *wl = "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fwww.youtube.com%2F&service=youtube&flowName=WebLiteSignIn&flowEntry=ServiceLogin";
+            if (fetch_sync(wl) == 0) {
+                unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
+                if (rn > 0) {
+                    page[rn] = '\0';
+                    plen = (unsigned)rn;
+                    char wlb[96];
+                    unsigned wk = app(wlb, 0, "browser: google weblite bytes=", sizeof wlb);
+                    wk = app_dec(wlb, wk, rn, sizeof wlb);
+                    wlb[wk++] = '\n';
+                    wc_write(STDOUT_FILENO, wlb, wk);
+                }
+            }
+        }
+        if (google_page || google_mock) {
+            if (google_login_rewrite(page, plen, &glen)) {
+                plen = glen;
+                github_clean_mode = 1;
+                google_login_mode = 1;
+                log_str("browser: google login form", "");
+            }
+        } else if (github_clean_page(page, plen, &glen)) {
             plen = glen;
             github_clean_mode = 1;
             log_str("browser: github clean html", "");
@@ -5336,9 +6220,31 @@ static void load_fetched(void)
                     yt_fb = build_youtube_embedded(last_html, (unsigned)sl);
             }
         }
-        unsigned nlen = br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
+        /* The compact Google login form is static HTML: keep it byte-exact
+         * instead of running the DOM serializer over the form controls. */
+        unsigned nlen = google_login_mode ? 0 : br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
         if (nlen != 0)
             plen = nlen;
+        {
+            char jsnav[BR_URL_MAX], jspush[BR_URL_MAX];
+            jsnav[0] = '\0';
+            jspush[0] = '\0';
+            br_js_take_push(jspush, sizeof jspush);
+            br_js_take_navigation(jsnav, sizeof jsnav);
+            if (jspush[0] != '\0') {
+                say_url("browser: pushstate ", jspush);
+                if (display[0] != '\0')
+                    scopy(addr, sizeof addr, jspush);
+                addr_len = slen(addr);
+                scopy(current_url, sizeof current_url, jspush);
+                current_secure = starts(jspush, "https://");
+                scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
+            } else if (jsnav[0] != '\0' && !seq(jsnav, js_url)) {
+                say_url("browser: js navigate ", jsnav);
+                fetch_url(jsnav, 0);
+                return;
+            }
+        }
         if (yt_fb) {
             /* Use the embedded-data grid when JS did not build watch links. */
             int has_links = 0;
@@ -5542,6 +6448,18 @@ static void nav_stopped(const char *full, const char *prev_addr)
 
 static int fetch_url(const char *input, int kind)
 {
+    if (starts(input, "ytq:")) {
+        int cap = 0, p = 4;
+        while (input[p] >= '0' && input[p] <= '9') { cap = cap * 10 + (input[p] - '0'); p++; }
+        yt_quality_cap = cap;
+        if (yt_apply_quality("bord")) {
+            build_youtube_html("", yt_id);
+            digest = wc_fnv1a(htmlbuf, (unsigned)slen(htmlbuf));
+            render_html(htmlbuf);
+            render_screen();
+        }
+        return 0;
+    }
     char full[BR_URL_MAX], path[BR_URL_MAX], req[BR_URL_MAX + 80];
     char prev_addr[BR_URL_MAX];
     int secure = 0;
@@ -5576,6 +6494,10 @@ static int fetch_url(const char *input, int kind)
     yt_clear_fmt(&yt_c_prog);
     yt_clear_fmt(&yt_c_av);
     yt_clear_fmt(&yt_c_aud);
+    yt_qv_n = 0;
+    yt_quality_cap = 0;
+    yt_unsup[0] = '\0';
+    yt_last_title[0] = '\0'; yt_last_author[0] = '\0'; yt_last_vid[0] = '\0';
     yt_real_bytes = 0;
     yt_real_ok = 0;
     if (is_yt) {
@@ -6468,7 +7390,7 @@ static void handle_key(unsigned char c)
         return;
     }
 
-    if (c == '\n' && page_mode && field_n > 0 && !field_active) {
+    if (c == '\n' && page_mode && (field_n > 0 || (form_post && field_submit_name[0])) && !field_active) {
         submit_form();
         return;
     }

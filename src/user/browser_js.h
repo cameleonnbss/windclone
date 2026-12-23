@@ -9,4 +9,10 @@
 unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                         unsigned cap);
 
+/* URL requested by the page (location.href / location.assign / form.submit).
+ * Returns its length, or 0. The pending request is cleared. */
+unsigned br_js_take_navigation(char *out, unsigned cap);
+/* URL set by history.pushState/replaceState, or 0. Cleared on read. */
+unsigned br_js_take_push(char *out, unsigned cap);
+
 #endif

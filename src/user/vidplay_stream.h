@@ -662,6 +662,8 @@ static int vp_stream_play(const char *vurl, const char *aurl)
     uint64_t next_stats = 1000;
     uint64_t next_bar = 0;
     int paused = 0;
+    int step_req = 0;
+    int esc_state = 0;
     if (vp_embedded) {
         if (wc_wm_pointer(&pi) == 0) {
             vp_cw = pi.width; vp_ch = pi.height;
@@ -696,11 +698,26 @@ static int vp_stream_play(const char *vurl, const char *aurl)
         if (got > 0) {
             for (long i = 0; i < got; i++) {
                 unsigned char c = kb[i];
-                if (c == 3 || c == 'q' || c == 'Q' || c == 27) running = 0;
+                if (esc_state == 1) {
+                    if (c == '[') { esc_state = 2; continue; }
+                    esc_state = 0;
+                } else if (esc_state == 2) {
+                    esc_state = 0;
+                    if (c == 'C') step_req++;
+                    else if (c == 'D') { if (step_req > 0) step_req--; }
+                    else if (c == 'A') vp_do_volume(10);
+                    else if (c == 'B') vp_do_volume(-10);
+                    continue;
+                }
+                if (c == 27) { esc_state = 1; continue; }
+                if (c == 3 || c == 'q' || c == 'Q') running = 0;
                 else if (c == 'f' || c == 'F') vp_do_fullscreen();
                 else if (c == ' ' || c == 'p' || c == 'P') {
                     paused = !paused; vp_player_paused = paused;
-                } else if (c == 'm' || c == 'M') vp_do_mute();
+                    log_str(paused ? "video: pause" : "video: play", "");
+                    log_str(paused ? "vidplay: stream paused" : "vidplay: stream resumed", "");
+                } else if (c == 'n' || c == 'N') step_req++;
+                else if (c == 'm' || c == 'M') vp_do_mute();
                 else if (c == '+' || c == '=') vp_do_volume(10);
                 else if (c == '-') vp_do_volume(-10);
             }
@@ -745,6 +762,17 @@ static int vp_stream_play(const char *vurl, const char *aurl)
                 if (kp >= 0 && sp_a_queued_out <= (uint64_t)kp) break;
             }
         } else {
+            if (step_req > 0) {
+                while (step_req > 0 && sp_vs_count > 0) {
+                    if (sp_video_decode_front(0) != 0) break;
+                    sp_images_decoded++; sp_images_shown++;
+                    step_req--;
+                    vp_cur_frame = (int)sp_images_shown;
+                    log_num("vidplay: stream step frame ", (unsigned long)sp_images_shown, "");
+                    vp_emit_raster(v_w, v_h);
+                }
+                if (sp_vs_count == 0) step_req = 0;
+            }
             if (vp_embedded) vp_emit_bar_text();
         }
 
