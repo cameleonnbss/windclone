@@ -6812,7 +6812,7 @@ def scenario_actions(sc, mon, W, H):
 
         # Return to the terminal through the part of its title bar no program
         # window covers, then start three compute-bound windows.
-        mon.click(tx + tw - 80, ty + TITLE_H // 2)
+        mon.click(tx + tw - 200, ty + TITLE_H // 2)
         hogs = []
         for _ in range(3):
             start = len(read_log())
@@ -6842,8 +6842,10 @@ def scenario_actions(sc, mon, W, H):
         # the keyboard and keep every byte.
         sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
         ids = sigs[-1].split()
+        keys_win = min((s for s in ids if int(s.split(":")[1]) > 2),
+                       key=lambda s: int(s.split(":")[1]))
         start = len(read_log())
-        mon.click(task_button_x(ids.index("win:18"), len(ids)),
+        mon.click(task_button_x(ids.index(keys_win), len(ids)),
                   H - TASKBAR_H + 22)
         wait_serial_after(start, r"wm: window raised pid %s" % kpid, timeout=10)
         mon.type_text("hello\n")
@@ -15643,7 +15645,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.454 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.457 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15654,7 +15656,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.454, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.457, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -17728,7 +17730,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.455\n")
+        fh.write("0.1.458\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17748,8 +17750,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.454 remote=0\.1\.455 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.455", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.457 remote=0\.1\.458 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.458", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17793,7 +17795,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.454, date de verification, bouton compare 0.1.455, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.457, date de verification, bouton compare 0.1.458, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
