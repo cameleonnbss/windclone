@@ -150,6 +150,10 @@ static int dlg_count = 0;
 static int dlg_sel = 0;
 static int dlg_overwrite = 0;
 static char dlg_overwrite_target[128];
+static int save_ansi = 0;
+static int save_crlf = 1;
+static char saved_msg[32];
+static uint64_t saved_msg_until = 0;
 static char find_text[64];
 static int find_len = 0;
 static char repl_text[64];
@@ -805,6 +809,13 @@ static void open_dialog(int kind,const char *dir){
     if(dir && dir[0]){ int i=0; while(dir[i] && i<127){ dlg_dir[i]=dir[i]; i++; } dlg_dir[i]='\0'; }
     dlg_refresh();
     log_dlg_dir();
+    if(kind==DLG_SAVEAS){
+        serial_write("notewin: saveas encoding=");
+        serial_write(save_ansi?"ANSI":"UTF-8");
+        serial_write(" eol=");
+        serial_write(save_crlf?"CRLF":"LF");
+        serial_write("\n");
+    }
 }
 
 static void tab_save(void){
@@ -932,6 +943,75 @@ static void do_open_path(const char *p){
     serial_write(" bytes\n");
 }
 
+static int ansi_byte(unsigned cp)
+{
+    switch (cp) {
+    case 0x20AC: return 0x80; case 0x201A: return 0x82; case 0x0192: return 0x83;
+    case 0x201E: return 0x84; case 0x2026: return 0x85; case 0x2020: return 0x86;
+    case 0x2021: return 0x87; case 0x02C6: return 0x88; case 0x2030: return 0x89;
+    case 0x0160: return 0x8A; case 0x2039: return 0x8B; case 0x0152: return 0x8C;
+    case 0x017D: return 0x8E; case 0x2018: return 0x91; case 0x2019: return 0x92;
+    case 0x201C: return 0x93; case 0x201D: return 0x94; case 0x2022: return 0x95;
+    case 0x2013: return 0x96; case 0x2014: return 0x97; case 0x02DC: return 0x98;
+    case 0x2122: return 0x99; case 0x0161: return 0x9A; case 0x203A: return 0x9B;
+    case 0x0153: return 0x9C; case 0x017E: return 0x9E; case 0x0178: return 0x9F;
+    case 0x00A0: return 0xA0; case 0x00AB: return 0xAB; case 0x00BB: return 0xBB;
+    default:
+        if (cp <= 0x7F) return (int)cp;
+        if (cp >= 0xA0 && cp <= 0xFF) return (int)cp;
+        return '?';
+    }
+}
+
+static int write_saved_text(int fd)
+{
+    unsigned char out[512];
+    int on = 0;
+    int total = 0;
+    int i = 0;
+    while (i < buf_len) {
+        unsigned char c = (unsigned char)buf[i++];
+        if (c == '\r') continue;
+        unsigned cp = c;
+        if (c >= 0xC0) {
+            if ((c & 0xE0) == 0xC0 && i < buf_len && ((unsigned char)buf[i] & 0xC0) == 0x80) {
+                cp = ((unsigned)(c & 0x1F) << 6) | ((unsigned char)buf[i] & 0x3F);
+                i++;
+            } else if ((c & 0xF0) == 0xE0 && i + 1 < buf_len &&
+                       ((unsigned char)buf[i] & 0xC0) == 0x80 &&
+                       ((unsigned char)buf[i + 1] & 0xC0) == 0x80) {
+                cp = ((unsigned)(c & 0x0F) << 12) |
+                     ((unsigned)((unsigned char)buf[i] & 0x3F) << 6) |
+                     ((unsigned char)buf[i + 1] & 0x3F);
+                i += 2;
+            }
+        }
+        if (cp == '\n' && save_crlf) {
+            if (on >= 510) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
+            out[on++] = '\r';
+        }
+        if (save_ansi) {
+            int b = ansi_byte(cp);
+            if (on >= 511) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
+            out[on++] = (unsigned char)b;
+        } else if (cp < 0x80) {
+            if (on >= 511) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
+            out[on++] = (unsigned char)cp;
+        } else if (cp < 0x800) {
+            if (on >= 510) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
+            out[on++] = (unsigned char)(0xC0 | (cp >> 6));
+            out[on++] = (unsigned char)(0x80 | (cp & 0x3F));
+        } else {
+            if (on >= 509) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
+            out[on++] = (unsigned char)(0xE0 | (cp >> 12));
+            out[on++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+            out[on++] = (unsigned char)(0x80 | (cp & 0x3F));
+        }
+    }
+    if (on > 0 && vfs_write(fd, out, (uint64_t)on) != on) return -1;
+    return total + on;
+}
+
 static void do_save(void){
     const char *p = has_file ? filename : "/tmp/sans_titre.txt";
     if(!has_file){ set_filename(p); }
@@ -955,14 +1035,24 @@ static void do_save(void){
         }
     }
     if(fd>=0){
-        vfs_write(fd, buf, buf_len);
+        int written = write_saved_text((int)fd);
         vfs_close(fd);
+        if(written < 0) written = 0;
         dirty=0;
         disk_save();
         serial_write("wm: notewin saved ");
         serial_write(p);
+        serial_write(" encoding=");
+        serial_write(save_ansi ? "ANSI" : "UTF-8");
+        serial_write(" eol=");
+        serial_write(save_crlf ? "CRLF" : "LF");
+        serial_write(" bytes=");
+        serial_write_dec((uint64_t)written);
         serial_write("\n");
         if(!has_file) set_filename(p);
+        { const char *m = "Enregistré"; int k=0; while(m[k] && k<31){ saved_msg[k]=m[k]; k++; } saved_msg[k]='\0'; }
+        saved_msg_until = timer_ticks() + 300;
+        serial_write("notewin: status Enregistré\n");
     }
     note_state_save();
 }
@@ -1520,12 +1610,18 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
             dlg_new_folder();
             return;
         }
+        if(dlg==DLG_SAVEAS && my>=dy+52 && my<dy+52+22){
+            if(mx>=dx+230 && mx<dx+290){ save_ansi=0; serial_write("notewin: encoding UTF-8\n"); return; }
+            if(mx>=dx+294 && mx<dx+344){ save_ansi=1; serial_write("notewin: encoding ANSI\n"); return; }
+            if(mx>=dx+356 && mx<dx+412){ save_crlf=1; serial_write("notewin: eol CRLF\n"); return; }
+            if(mx>=dx+416 && mx<dx+460){ save_crlf=0; serial_write("notewin: eol LF\n"); return; }
+        }
         int by=dy+dh-28;
         int okx=dx+dw-176, cx=dx+dw-88;
         if(mx>=okx && mx<okx+82 && my>=by && my<by+22){ dlg_accept(); return; }
         if(mx>=cx && mx<cx+82 && my>=by && my<by+22){ dlg=DLG_NONE; return; }
         int ly=dy+80;
-        int maxrows=(dh-80-34)/14; if(maxrows<1) maxrows=1;
+        int maxrows=(dh-80-48)/14; if(maxrows<1) maxrows=1;
         for(int i=0;i<dlg_count && i<maxrows;i++){
             int ry=ly+i*14;
             if(mx>=dx+8 && mx<dx+dw-8 && my>=ry && my<ry+14){
@@ -1711,10 +1807,26 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_fill(dx+96,dy+52,120,22,N_BTN);
         gfx_frame(dx+96,dy+52,120,22,N_EDGE);
         gfx_text_ui(dx+102,dy+57,"Nouveau dossier",N_INK);
-        gfx_text_ui(dx+100,dy+57,"Dossiers et fichiers :",N_MUTED);
+        if(dlg==DLG_SAVEAS){
+            uint32_t acc=gfx_rgb(0x00,0x78,0xD4);
+            gfx_fill(dx+230,dy+52,60,22,save_ansi?N_BTN:acc);
+            gfx_frame(dx+230,dy+52,60,22,N_EDGE);
+            gfx_text_ui(dx+240,dy+57,"UTF-8",save_ansi?N_INK:gfx_rgb(0xFF,0xFF,0xFF));
+            gfx_fill(dx+294,dy+52,50,22,save_ansi?acc:N_BTN);
+            gfx_frame(dx+294,dy+52,50,22,N_EDGE);
+            gfx_text_ui(dx+303,dy+57,"ANSI",save_ansi?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
+            gfx_fill(dx+356,dy+52,56,22,save_crlf?acc:N_BTN);
+            gfx_frame(dx+356,dy+52,56,22,N_EDGE);
+            gfx_text_ui(dx+365,dy+57,"CRLF",save_crlf?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
+            gfx_fill(dx+416,dy+52,44,22,save_crlf?N_BTN:acc);
+            gfx_frame(dx+416,dy+52,44,22,N_EDGE);
+            gfx_text_ui(dx+427,dy+57,"LF",save_crlf?N_INK:gfx_rgb(0xFF,0xFF,0xFF));
+        } else {
+            gfx_text_ui(dx+230,dy+57,"Dossiers et fichiers :",N_MUTED);
+        }
         /* file list */
         int ly=dy+80;
-        int maxrows=(dh-80-34)/14; if(maxrows<1) maxrows=1;
+        int maxrows=(dh-80-48)/14; if(maxrows<1) maxrows=1;
         gfx_fill(dx+6,ly-2,dw-12,maxrows*14+4,N_FIELD);
         gfx_frame(dx+6,ly-2,dw-12,maxrows*14+4,N_EDGE);
         for(int i=0;i<dlg_count && i<maxrows;i++){
@@ -1728,7 +1840,7 @@ void notewin_draw(int x,int y,int w,int h){
             gfx_text_ui(dx+12,ry,label,N_INK);
         }
         if(dlg_count==0) gfx_text_ui(dx+12,ly,"(dossier vide)",N_MUTED);
-        gfx_text_ui(dx+8,dy+dh-20,"Entree: valider  Fleches: choisir  Retour arriere: parent  Esc: annuler",N_MUTED);
+        gfx_text_ui(dx+8,dy+dh-43,"Entree: valider  Fleches: choisir  Retour arriere: parent  Esc: annuler",N_MUTED);
         int by=dy+dh-28;
         int okx=dx+dw-176, cx=dx+dw-88;
         gfx_fill(okx,by,82,22,gfx_rgb(0x00,0x78,0xD4));
@@ -1829,7 +1941,9 @@ void notewin_draw(int x,int y,int w,int h){
         while (nl > 0 && sn < 90) sb[sn++] = nb[--nl];
         sb[sn] = '\0';
         gfx_text_ui(x + 8, sy + 4, sb, N_INK);
-        const char *enc = "Encodage : UTF-8";
+        if(saved_msg[0] && timer_ticks() < saved_msg_until)
+            gfx_text_ui(x + w/2 - gfx_text_ui_width(saved_msg)/2, sy + 4, saved_msg, gfx_rgb(0x10,0x7C,0x10));
+        const char *enc = save_ansi ? "Encodage : ANSI" : "Encodage : UTF-8";
         gfx_text_ui(x + w - 8 - gfx_text_ui_width(enc), sy + 4, enc, N_MUTED);
     }
 }

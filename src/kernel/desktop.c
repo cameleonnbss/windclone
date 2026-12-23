@@ -2404,14 +2404,18 @@ static void dnd_draw_overlay(int mx, int my, int W, int H)
     gfx_text_ui_ellipsis(gx + 32, gy + 10, label, 150, gfx_rgb(0x1A, 0x1A, 0x1A));
 }
 
+static int dnd_cursor_mode = -1;
+
 static void dnd_draw_cursor_badge(int mx, int my)
 {
     int src_kind, bidx;
     char src[128], label[64];
     enum wc_icon ic = WC_ICON_FILE_GENERIC;
     if (!dnd_active_info(&src_kind, &bidx, src, (int)sizeof src,
-                         label, (int)sizeof label, &ic))
+                         label, (int)sizeof label, &ic)) {
+        dnd_cursor_mode = -1;
         return;
+    }
     struct dnd_hit t;
     t.kind = DND_T_NONE; t.valid = 1; t.reason = DND_R_NONE;
     t.folder[0] = '\0'; t.hx = t.hy = t.hw = t.hh = 0;
@@ -2420,16 +2424,33 @@ static void dnd_draw_cursor_badge(int mx, int my)
     int valid = 1;
     if (src_kind != 0 && t.kind != DND_T_NONE)
         valid = t.valid ? 1 : 0;
+    int copy = keyboard_ctrl_down();
+    int mode = valid ? (copy ? 2 : 1) : 0;
+    if (mode != dnd_cursor_mode) {
+        dnd_cursor_mode = mode;
+        if (mode == 2) serial_write("wm: drag cursor copy\n");
+        else if (mode == 1) serial_write("wm: drag cursor move\n");
+        else serial_write("wm: drag cursor refuse\n");
+    }
     uint32_t bg = valid ? gfx_rgb(0x00, 0x78, 0xD4) : gfx_rgb(0xC4, 0x2B, 0x1C);
     int bx = mx + 13, by = my + 12;
-    gfx_fill(bx, by, 11, 11, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_fill(bx + 1, by + 1, 9, 9, bg);
-    if (valid) {
-        gfx_fill(bx + 5, by + 2, 1, 7, gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_fill(bx + 2, by + 5, 7, 1, gfx_rgb(0xFF, 0xFF, 0xFF));
+    int bw = 100, bh = 20;
+    gfx_fill(bx, by, bw, bh, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_fill(bx + 1, by + 1, bw - 2, bh - 2, bg);
+    /* Cursor badge symbol: + for a copy, an arrow for a move, - for a
+     * refused drop. The text says the same thing in words. */
+    if (valid && copy) {
+        gfx_fill(bx + 7, by + 4, 2, 12, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(bx + 2, by + 9, 12, 2, gfx_rgb(0xFF, 0xFF, 0xFF));
+    } else if (valid) {
+        gfx_fill(bx + 3, by + 9, 10, 2, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(bx + 9, by + 6, 2, 8, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(bx + 11, by + 5, 2, 10, gfx_rgb(0xFF, 0xFF, 0xFF));
     } else {
-        gfx_fill(bx + 2, by + 5, 7, 1, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(bx + 3, by + 9, 10, 2, gfx_rgb(0xFF, 0xFF, 0xFF));
     }
+    const char *txt = !valid ? "Refuse" : (copy ? "Copie" : "Deplacement");
+    gfx_text_ui(bx + 18, by + 3, txt, gfx_rgb(0xFF, 0xFF, 0xFF));
 }
 
 static void draw_icon(int x, const char *label, int win, int y, int link)
@@ -5225,8 +5246,27 @@ static int notif_at(int mx, int my, int W, int H)
  * a desktop menu that would act on something the user did not point at. */
 static void handle_right_press(int mx, int my, int W, int H)
 {
-    if (!gfx_ready() || (desktop_typing() && !startmenu_is_open()))
+    if (!gfx_ready())
         return;
+    if (desktop_typing() && !startmenu_is_open()) {
+        /* A right click on a window's maximise button still opens the snap
+         * layout chooser even when that window is an application that owns
+         * the keyboard (Notepad, Paint, ...). */
+        int allow_max = 0;
+        for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+            struct window *w = &wins[order[i]];
+            if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
+                continue;
+            if (mx >= w->x && mx < w->x + w->w &&
+                my >= w->y && my < w->y + TITLE_H &&
+                title_button_at(w, mx, my) == BTN_MAX) {
+                allow_max = 1;
+                break;
+            }
+        }
+        if (!allow_max)
+            return;
+    }
     if (ctx_open) {
         ctx_close();
         return;
@@ -5256,6 +5296,20 @@ static void handle_right_press(int mx, int my, int W, int H)
             continue;
         if (my < w->y + TITLE_H) {
             id = order[i];
+            if (title_button_at(w, mx, my) == BTN_MAX) {
+                snap_layout_open = 1;
+                snap_layout_pinned = 1;
+                snap_layout_win = id;
+                snap_layout_x = wins[id].x + wins[id].w - 220;
+                if (snap_layout_x < 4) snap_layout_x = 4;
+                if (snap_layout_x + 200 > W) snap_layout_x = W - 204;
+                snap_layout_y = wins[id].y + TITLE_H + 4;
+                if (snap_layout_y < 4) snap_layout_y = 4;
+                if (snap_layout_y + 160 > H - TASKBAR_H) snap_layout_y = H - TASKBAR_H - 164;
+                painted_once = 0;
+                serial_write("wm: maximize right click\n");
+                klog("wm: snap layout open");
+            }
             return;
         }
         if (w->kind == WIN_EXPLORER) {
@@ -7981,21 +8035,14 @@ static void handle_press(int mx, int my, int W, int H)
         if (clicked >= 0) {
             int id = snap_layout_win;
             if (id >= 0 && id < WIN_TOTAL && wins[id].open) {
-                int work_h = H - TASKBAR_H;
                 struct window *w = &wins[id];
                 if (!w->max && !w->snap) {
                     w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
                 }
-                static const char *const lnames[4] = { "left", "right", "quarter", "full" };
-                if (clicked == 0) {
-                    w->x = 0; w->y = 0; w->w = W / 2; w->h = work_h; w->max = 0;
-                } else if (clicked == 1) {
-                    w->x = W / 2; w->y = 0; w->w = W / 2; w->h = work_h; w->max = 0;
-                } else if (clicked == 2) {
-                    w->x = 0; w->y = 0; w->w = W / 2; w->h = work_h / 2; w->max = 0;
-                } else {
-                    w->x = 0; w->y = 0; w->w = W; w->h = work_h; w->max = 1;
-                }
+                static const char *const lnames[4] = { "left", "right", "quarter", "quarter_right" };
+                static const int zones[4] = { SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR };
+                snap_rect(zones[clicked], W, H, &w->x, &w->y, &w->w, &w->h);
+                w->max = 0;
                 w->snap = 0;
                 w->fullscreen = 0;
                 raise_window(id);
@@ -11585,7 +11632,7 @@ void desktop_frame(void)
         /* 2x2 grid of zones */
         int cw = 88, ch = 60, gap = 8;
         int sx = x + 12, sy = y + 30;
-        const char *labels[4] = { "Gauche", "Droite", "Quart", "Plein" };
+        const char *labels[4] = { "Moitié gauche", "Moitié droite", "Quart HG", "Quart HD" };
         for (int r = 0; r < 2; r++) {
             for (int c = 0; c < 2; c++) {
                 int zx = sx + c * (cw + gap);

@@ -33,6 +33,13 @@
 
 static int active = 0;
 static uint32_t canvas[CW * CH];
+static int img_w = CW, img_h = CH;
+static int zoom_pct = 100;
+static int size_dlg = 0;
+static int size_field = 0;
+static char size_buf[2][8];
+static int size_len[2];
+static int size_fresh[2];
 static int color_idx = 0;
 static int brush = 2;
 static int eraser = 0;
@@ -88,7 +95,7 @@ static void undo_apply(void) {
     serial_write(" left\n");
 }
 static void flood_fill(int x, int y) {
-    if (x < 0 || y < 0 || x >= CW || y >= CH) return;
+    if (x < 0 || y < 0 || x >= img_w || y >= img_h) return;
     uint32_t target = canvas[y * CW + x];
     uint32_t col = eraser ? 0xFFFFFF : cur_color();
     if (target == col) { serial_write("paint: fill 0 pixels\n"); return; }
@@ -146,6 +153,90 @@ static uint64_t esc_tick = 0;
 
 static void canvas_clear(void) {
     for (int i = 0; i < CW * CH; i++) canvas[i] = 0xFFFFFF;
+}
+
+static void img_clear_outside(void) {
+    for (int y = 0; y < CH; y++)
+        for (int x = 0; x < CW; x++)
+            if (x >= img_w || y >= img_h) canvas[y * CW + x] = 0xFFFFFF;
+}
+
+static void size_field_set(int f, int v) {
+    char t[8]; int ti = 0;
+    if (v <= 0) t[ti++] = '0';
+    else { while (v > 0 && ti < 7) { t[ti++] = (char)('0' + v % 10); v /= 10; } }
+    int n = 0;
+    while (ti > 0 && n < 7) size_buf[f][n++] = t[--ti];
+    size_buf[f][n] = '\0';
+    size_len[f] = n;
+    size_fresh[f] = 1;
+}
+
+static int size_field_val(int f) {
+    int v = 0;
+    for (int i = 0; i < size_len[f]; i++)
+        if (size_buf[f][i] >= '0' && size_buf[f][i] <= '9') v = v * 10 + (size_buf[f][i] - '0');
+    return v;
+}
+
+static void size_dialog_open(void) {
+    size_dlg = 1; size_field = 0;
+    size_field_set(0, img_w);
+    size_field_set(1, img_h);
+    serial_write("paint: size dialog open width=");
+    serial_write_dec((uint64_t)img_w);
+    serial_write(" height=");
+    serial_write_dec((uint64_t)img_h);
+    serial_write("\n");
+}
+
+static void size_dialog_apply(void) {
+    int w = size_field_val(0), h = size_field_val(1);
+    if (w < 16) w = 16;
+    if (w > CW) w = CW;
+    if (h < 16) h = 16;
+    if (h > CH) h = CH;
+    img_w = w; img_h = h;
+    img_clear_outside();
+    size_dlg = 0;
+    serial_write("paint: image size ");
+    serial_write_dec((uint64_t)img_w);
+    serial_write("x");
+    serial_write_dec((uint64_t)img_h);
+    serial_write("\n");
+    serial_write("paint: changed\n");
+}
+
+static void zoom_set(int pct) {
+    if (pct != 100 && pct != 200 && pct != 400) return;
+    zoom_pct = pct;
+    int vw = img_w * zoom_pct / 100, vh = img_h * zoom_pct / 100;
+    serial_write("paint: zoom ");
+    serial_write_dec((uint64_t)zoom_pct);
+    serial_write(" display=");
+    serial_write_dec((uint64_t)vw);
+    serial_write("x");
+    serial_write_dec((uint64_t)vh);
+    serial_write("\n");
+}
+
+static void size_dialog_key(int ch) {
+    if (ch == 27) {
+        size_dlg = 0;
+        serial_write("paint: size dialog cancelled\n");
+        return;
+    }
+    if (ch == '\n' || ch == '\r') { size_dialog_apply(); return; }
+    int f = size_field;
+    if (ch == '\b' || ch == 127) {
+        if (size_len[f] > 0) { size_len[f]--; size_buf[f][size_len[f]] = '\0'; }
+        size_fresh[f] = 0;
+        return;
+    }
+    if (ch >= '0' && ch <= '9') {
+        if (size_fresh[f]) { size_len[f] = 0; size_buf[f][0] = '\0'; size_fresh[f] = 0; }
+        if (size_len[f] < 5) { size_buf[f][size_len[f]++] = (char)ch; size_buf[f][size_len[f]] = '\0'; }
+    }
 }
 
 static void copy_n(char *dst, const char *src, int cap) {
@@ -393,11 +484,14 @@ static int png_pal_find(uint32_t c) {
 static void png_build_palette(void) {
     png_pal_n = 0;
     png_pal_exact = 1;
-    for (int i = 0; i < CW * CH; i++) {
-        uint32_t c = canvas[i];
+    for (int y = 0; y < img_h; y++) {
+        for (int x = 0; x < img_w; x++) {
+        uint32_t c = canvas[y * CW + x];
         if (png_pal_find(c) >= 0) continue;
         if (png_pal_n < 256) { png_pal[png_pal_n++] = c; }
         else { png_pal_exact = 0; break; }
+        }
+        if (!png_pal_exact) break;
     }
     if (!png_pal_exact) {
         /* Web-safe RGB332 fallback for imported photos with >256 colours. */
@@ -415,9 +509,9 @@ static void png_build_palette(void) {
 static int png_build(uint8_t *out, int cap) {
     png_build_palette();
     int rawlen = 0;
-    for (int y = 0; y < CH; y++) {
+    for (int y = 0; y < img_h; y++) {
         png_raw[rawlen++] = 0;
-        for (int x = 0; x < CW; x++) {
+        for (int x = 0; x < img_w; x++) {
             uint32_t p = canvas[y * CW + x];
             int idx;
             if (png_pal_exact) idx = png_pal_find(p);
@@ -459,8 +553,8 @@ static int png_build(uint8_t *out, int cap) {
     /* IHDR: 8-bit indexed colour (palette) */
     out[o++] = 0; out[o++] = 0; out[o++] = 0; out[o++] = 13;
     uint8_t ihdr[13] = {
-        (CW >> 24) & 0xFF, (CW >> 16) & 0xFF, (CW >> 8) & 0xFF, CW & 0xFF,
-        (CH >> 24) & 0xFF, (CH >> 16) & 0xFF, (CH >> 8) & 0xFF, CH & 0xFF,
+        (img_w >> 24) & 0xFF, (img_w >> 16) & 0xFF, (img_w >> 8) & 0xFF, img_w & 0xFF,
+        (img_h >> 24) & 0xFF, (img_h >> 16) & 0xFF, (img_h >> 8) & 0xFF, img_h & 0xFF,
         8, 3, 0, 0, 0
     };
     uint8_t type_ihdr[4] = {'I', 'H', 'D', 'R'};
@@ -530,7 +624,8 @@ static void log_painted(const char *prefix, const char *path) {
     serial_write(log_path(path));
     serial_write(" (");
     char buf[16]; int bi = 0; int v = 0;
-    for (int i = 0; i < CW * CH; i++) if (canvas[i] != 0xFFFFFF) v++;
+    for (int y = 0; y < img_h; y++)
+        for (int x = 0; x < img_w; x++) if (canvas[y * CW + x] != 0xFFFFFF) v++;
     if (v == 0) buf[bi++] = '0';
     else { char t[12]; int ti = 0; while (v > 0) { t[ti++] = '0' + v % 10; v /= 10; } while (ti > 0) buf[bi++] = t[--ti]; }
     buf[bi] = '\0';
@@ -541,8 +636,8 @@ static void log_painted(const char *prefix, const char *path) {
 static void save_paint_path(const char *path) {
     int len = 0;
     if (ends_with(path, ".bmp")) {
-        int row_bytes = ((CW * 3 + 3) / 4) * 4;
-        int img_size = row_bytes * CH;
+        int row_bytes = ((img_w * 3 + 3) / 4) * 4;
+        int img_size = row_bytes * img_h;
         int file_size = 54 + img_size;
         uint8_t *f = save_buf;
         for (int i = 0; i < 54; i++) f[i] = 0;
@@ -550,16 +645,16 @@ static void save_paint_path(const char *path) {
         f[2] = file_size & 0xFF; f[3] = (file_size >> 8) & 0xFF;
         f[4] = (file_size >> 16) & 0xFF; f[5] = (file_size >> 24) & 0xFF;
         f[10] = 54; f[14] = 40;
-        f[18] = CW & 0xFF; f[19] = (CW >> 8) & 0xFF;
-        f[22] = CH & 0xFF; f[23] = (CH >> 8) & 0xFF;
+        f[18] = img_w & 0xFF; f[19] = (img_w >> 8) & 0xFF;
+        f[22] = img_h & 0xFF; f[23] = (img_h >> 8) & 0xFF;
         f[26] = 1; f[28] = 24;
         f[34] = img_size & 0xFF; f[35] = (img_size >> 8) & 0xFF;
         f[36] = (img_size >> 16) & 0xFF; f[37] = (img_size >> 24) & 0xFF;
         int off = 54;
-        for (int y = CH - 1; y >= 0; y--) {
+        for (int y = img_h - 1; y >= 0; y--) {
             uint8_t *row = f + off;
             int bi = 0;
-            for (int x = 0; x < CW; x++) {
+            for (int x = 0; x < img_w; x++) {
                 uint32_t p = canvas[y * CW + x];
                 row[bi++] = p & 0xFF; row[bi++] = (p >> 8) & 0xFF; row[bi++] = (p >> 16) & 0xFF;
             }
@@ -584,7 +679,7 @@ static void save_paint_path(const char *path) {
             int w = (png_zbuf[16] << 24) | (png_zbuf[17] << 16) | (png_zbuf[18] << 8) | png_zbuf[19];
             int h = (png_zbuf[20] << 24) | (png_zbuf[21] << 16) | (png_zbuf[22] << 8) | png_zbuf[23];
             ptype = png_zbuf[25];
-            if (w == CW && h == CH && ptype == 3) {
+            if (w == img_w && h == img_h && ptype == 3) {
                 int off = 8;
                 uint8_t vpal[768]; int vpal_n = 0;
                 int rawlen = 0;
@@ -610,9 +705,9 @@ static void save_paint_path(const char *path) {
                     }
                     off += 12 + clen;
                 }
-                int stride = CW + 1;
+                int stride = img_w + 1;
                 int poff = 10 * stride + 1 + 10;
-                if (poff < rawlen && vpal_n > 0) {
+                if (img_w > 10 && img_h > 10 && poff < rawlen && vpal_n > 0) {
                     int idx = png_raw[poff];
                     if (idx < vpal_n) {
                         ppix = ((uint32_t)vpal[idx * 3] << 16) | ((uint32_t)vpal[idx * 3 + 1] << 8) | vpal[idx * 3 + 2];
@@ -641,17 +736,19 @@ static void save_paint_path(const char *path) {
         int o = 0;
         const char *magic = "PAINT2\n";
         while (magic[o]) { save_buf[o] = (uint8_t)magic[o]; o++; }
-        save_buf[o++] = CW & 0xFF; save_buf[o++] = (CW >> 8) & 0xFF; save_buf[o++] = 0; save_buf[o++] = 0;
-        save_buf[o++] = CH & 0xFF; save_buf[o++] = (CH >> 8) & 0xFF; save_buf[o++] = 0; save_buf[o++] = 0;
-        int i = 0;
-        while (i < CW * CH) {
-            uint32_t col = canvas[i];
-            int j = i + 1;
-            while (j < CW * CH && canvas[j] == col && j - i < 65535) j++;
-            int cnt = j - i;
-            save_buf[o++] = cnt & 0xFF; save_buf[o++] = (cnt >> 8) & 0xFF;
-            save_buf[o++] = (col >> 16) & 0xFF; save_buf[o++] = (col >> 8) & 0xFF; save_buf[o++] = col & 0xFF;
-            i = j;
+        save_buf[o++] = img_w & 0xFF; save_buf[o++] = (img_w >> 8) & 0xFF; save_buf[o++] = 0; save_buf[o++] = 0;
+        save_buf[o++] = img_h & 0xFF; save_buf[o++] = (img_h >> 8) & 0xFF; save_buf[o++] = 0; save_buf[o++] = 0;
+        for (int y = 0; y < img_h; y++) {
+            int x = 0;
+            while (x < img_w) {
+                uint32_t col = canvas[y * CW + x];
+                int xe = x + 1;
+                while (xe < img_w && canvas[y * CW + xe] == col && xe - x < 65535) xe++;
+                int cnt = xe - x;
+                save_buf[o++] = cnt & 0xFF; save_buf[o++] = (cnt >> 8) & 0xFF;
+                save_buf[o++] = (col >> 16) & 0xFF; save_buf[o++] = (col >> 8) & 0xFF; save_buf[o++] = col & 0xFF;
+                x = xe;
+            }
         }
         len = o;
         if (vfs_write_all(path, save_buf, len) != 0) { serial_write("paint: save failed\n"); return; }
@@ -689,6 +786,11 @@ static void load_paint_path(const char *path) {
                 canvas[y * CW + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
             }
         }
+        if (w < 16) w = 16;
+        if (w > CW) w = CW;
+        if (h < 16) h = 16;
+        if (h > CH) h = CH;
+        img_w = w; img_h = h;
     } else if (data[0] == 137 && data[1] == 80 && data[2] == 78 && data[3] == 71) {
         int w = 0, h = 0, ctype = 2, off = 8, got = 0;
         uint8_t pal[768]; int pal_n = 0;
@@ -726,6 +828,11 @@ static void load_paint_path(const char *path) {
             }
             off += 12 + (int)clen;
         }
+        if (w < 16) w = 16;
+        if (w > CW) w = CW;
+        if (h < 16) h = 16;
+        if (h > CH) h = CH;
+        img_w = w; img_h = h;
         if (ctype == 3) {
             int pos = 0;
             for (int y = 0; y < CH; y++) {
@@ -754,11 +861,22 @@ static void load_paint_path(const char *path) {
         }
     } else if (data[0] == 'P' && data[1] == 'A' && data[5] == '2' && sz > 15) {
         for (int i = 0; i < CW * CH; i++) canvas[i] = 0xFFFFFF;
-        int off = 15, pos = 0;
-        while (off + 5 <= sz && pos < CW * CH) {
+        int rw = data[7] | (data[8] << 8);
+        int rh = data[11] | (data[12] << 8);
+        if (rw < 16) rw = 16;
+        if (rw > CW) rw = CW;
+        if (rh < 16) rh = 16;
+        if (rh > CH) rh = CH;
+        img_w = rw; img_h = rh;
+        int off = 15, pos = 0, total = rw * rh;
+        while (off + 5 <= sz && pos < total) {
             int cnt = data[off] | (data[off + 1] << 8);
             uint32_t col = ((uint32_t)data[off + 2] << 16) | ((uint32_t)data[off + 3] << 8) | data[off + 4];
-            for (int k = 0; k < cnt && pos < CW * CH; k++) canvas[pos++] = col;
+            for (int k = 0; k < cnt && pos < total; k++) {
+                int y = pos / rw, x = pos % rw;
+                canvas[y * CW + x] = col;
+                pos++;
+            }
             off += 5;
         }
     } else {
@@ -938,6 +1056,7 @@ static void text_commit(void) {
 /* ---- drawing helpers ---- */
 void paint_open(void) {
     active = 1;
+    img_w = CW; img_h = CH; zoom_pct = 100; size_dlg = 0;
     canvas_clear();
     filename[0] = '\0'; filename_len = 0; has_file = 0;
     dialog = 0; dlg_buf[0] = '\0'; dlg_len = 0; dlg_sel = 0;
@@ -958,7 +1077,7 @@ void paint_open_file(const char *path) {
 }
 int paint_active(void) { return active; }
 int paint_capturing(void) { return active && (stroking || was_left); }
-void paint_close(void) { if (!active) return; paint_autosave(); active = 0; stroking = 0; dialog = 0; text_edit = 0; sel_dragging = 0; serial_write("paint: closed\n"); }
+void paint_close(void) { if (!active) return; paint_autosave(); active = 0; stroking = 0; dialog = 0; size_dlg = 0; text_edit = 0; sel_dragging = 0; serial_write("paint: closed\n"); }
 
 
 static int dialog_is_dir(const char *path) {
@@ -1082,6 +1201,7 @@ static void dlg_key(int ch) {
 
 void paint_key(int ch) {
     if (!active) return;
+    if (size_dlg) { size_dialog_key(ch); return; }
     if (text_edit) {
         if (ch == 27) {
             serial_write("paint: text cancel\n");
@@ -1263,18 +1383,82 @@ static void shape_preview(int cx, int cy) {
     else if (tool == 3) shape_circle(shape_x0, shape_y0, cx, cy);
 }
 
+static void view_dims(int *vw, int *vh) {
+    *vw = img_w * zoom_pct / 100;
+    *vh = img_h * zoom_pct / 100;
+    if (*vw < 1) *vw = 1;
+    if (*vh < 1) *vh = 1;
+}
+
 static void canvas_origin(int wx, int wy, int ww, int wh, int *ox, int *oy) {
-    int x = wx + (ww - CW) / 2;
-    int y = wy + TOOLBAR + (wh - TOOLBAR - CH) / 2;
-    if (x < wx + 2) x = wx + 2;
-    if (y < wy + TOOLBAR + 2) y = wy + TOOLBAR + 2;
+    int vw, vh;
+    view_dims(&vw, &vh);
+    int x = wx + (ww - vw) / 2;
+    int y = wy + TOOLBAR + (wh - TOOLBAR - vh) / 2;
+    if (x < wx + 116) x = wx + 116;
+    if (y < wy + TOOLBAR + 4) y = wy + TOOLBAR + 4;
     *ox = x; *oy = y;
+}
+
+static void size_dlg_geometry(int wx, int wy, int ww, int wh, int *dx, int *dy) {
+    int dw = 320, dh = 196;
+    int x = wx + (ww - dw) / 2, y = wy + (wh - dh) / 2;
+    if (x < wx + 4) x = wx + 4;
+    if (y < wy + 4) y = wy + 4;
+    *dx = x; *dy = y;
 }
 
 /* Returns 1 when this frame changed paint content and needs a repaint. */
 int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
     if (!active) return 0;
     int press = left && !was_left;
+    if (press && size_dlg) {
+        int dx, dy;
+        size_dlg_geometry(wx, wy, ww, wh, &dx, &dy);
+        if (mx >= dx + 116 && mx < dx + 200 && my >= dy + 52 && my < dy + 76) {
+            size_field = 0; size_fresh[0] = 1; was_left = left; return 1;
+        }
+        if (mx >= dx + 116 && mx < dx + 200 && my >= dy + 86 && my < dy + 110) {
+            size_field = 1; size_fresh[1] = 1; was_left = left; return 1;
+        }
+        int f = (my >= dy + 52 && my < dy + 76) ? 0 : ((my >= dy + 86 && my < dy + 110) ? 1 : -1);
+        if (f >= 0 && my >= (f ? dy + 86 : dy + 52) && my < (f ? dy + 110 : dy + 76)) {
+            if (mx >= dx + 206 && mx < dx + 230) {
+                int v = size_field_val(f);
+                if (v <= 0) v = f ? img_h : img_w;
+                v -= 8;
+                if (v < 16) v = 16;
+                if (v > (f ? CH : CW)) v = (f ? CH : CW);
+                size_field_set(f, v);
+                serial_write(f ? "paint: size height " : "paint: size width ");
+                serial_write_dec((uint64_t)v);
+                serial_write("\n");
+                was_left = left; return 1;
+            }
+            if (mx >= dx + 234 && mx < dx + 258) {
+                int v = size_field_val(f);
+                if (v <= 0) v = f ? img_h : img_w;
+                v += 8;
+                if (v < 16) v = 16;
+                if (v > (f ? CH : CW)) v = (f ? CH : CW);
+                size_field_set(f, v);
+                serial_write(f ? "paint: size height " : "paint: size width ");
+                serial_write_dec((uint64_t)v);
+                serial_write("\n");
+                was_left = left; return 1;
+            }
+        }
+        if (mx >= dx + 116 && mx < dx + 200 && my >= dy + 140 && my < dy + 166) {
+            size_dialog_apply();
+            was_left = left; return 1;
+        }
+        if (mx >= dx + 208 && mx < dx + 292 && my >= dy + 140 && my < dy + 166) {
+            size_dlg = 0;
+            serial_write("paint: size dialog cancelled\n");
+            was_left = left; return 1;
+        }
+        was_left = left; return 1;
+    }
     if (press && dialog) {
         int dx = wx + 16, dy = wy + 14, dw = ww - 32, dh = wh - 28;
         int okx = dx + dw - 190, cx = dx + dw - 98, by = dy + dh - 34;
@@ -1329,6 +1513,23 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         return 1;
     }
 
+    /* Bottom-left controls: image size dialog and zoom 100/200/400 %. */
+    if (press && dialog == 0) {
+        int ctl_y = wy + TOOLBAR + 12 + 10 * 32 + 22;
+        if (mx >= wx + 12 && mx < wx + 108 && my >= ctl_y && my < ctl_y + 24) {
+            size_dialog_open();
+            was_left = left; return 1;
+        }
+        static const int zvals[3] = { 100, 200, 400 };
+        for (int i = 0; i < 3; i++) {
+            int zx = wx + 12 + i * 32;
+            if (mx >= zx && mx < zx + 30 && my >= ctl_y + 28 && my < ctl_y + 50) {
+                zoom_set(zvals[i]);
+                was_left = left; return 1;
+            }
+        }
+    }
+
     /* Left tool sidebar (outside the canvas, so the canvas origin is unchanged). */
     if (press && dialog == 0 && mx >= wx + 8 && mx < wx + 120 &&
         my >= wy + TOOLBAR + 8 && my < wy + TOOLBAR + 8 + 10 * 32) {
@@ -1343,11 +1544,14 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         return 1;
     }
 
-    int ox, oy;
+    int ox, oy, vw, vh;
     canvas_origin(wx, wy, ww, wh, &ox, &oy);
-    int cx = mx - ox, cy = my - oy;
+    view_dims(&vw, &vh);
+    int cx = ((mx - ox) * 100) / zoom_pct;
+    int cy = ((my - oy) * 100) / zoom_pct;
+    int in_view = mx >= ox && mx < ox + vw && my >= oy && my < oy + vh;
     if (press) {
-        if (dialog == 0 && cx >= 0 && cy >= 0 && cx < CW && cy < CH) {
+        if (dialog == 0 && in_view && cx >= 0 && cy >= 0 && cx < img_w && cy < img_h) {
             if (tool == 7) {
                 uint32_t pix = canvas[cy * CW + cx] & 0xFFFFFFu;
                 sample_color = pix;
@@ -1435,17 +1639,17 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
                 return 1;
             }
             if (cx < 0) cx = 0;
-            if (cx >= CW) cx = CW - 1;
+            if (cx >= img_w) cx = img_w - 1;
             if (cy < 0) cy = 0;
-            if (cy >= CH) cy = CH - 1;
+            if (cy >= img_h) cy = img_h - 1;
             sel_x1 = cx; sel_y1 = cy;
             was_left = left;
             return 1;
         }
         if (cx < 0) cx = 0;
-        if (cx >= CW) cx = CW - 1;
+        if (cx >= img_w) cx = img_w - 1;
         if (cy < 0) cy = 0;
-        if (cy >= CH) cy = CH - 1;
+        if (cy >= img_h) cy = img_h - 1;
         if (tool >= 1 && tool <= 3) {
             shape_preview(cx, cy);
         } else {
@@ -1560,37 +1764,94 @@ void paint_draw(int x, int y, int w, int h) {
     }
     gfx_text_ui(tbx, tby + 10 * 32 + 4, "1-8 E U I  Y/V", P_MUTED);
 
+    /* image size and zoom controls under the tool column */
+    int ctl_y = y + TOOLBAR + 12 + 10 * 32 + 22;
+    gfx_fill(x + 12, ctl_y, 96, 24, size_dlg ? P_SEL : P_BTN);
+    gfx_frame(x + 12, ctl_y, 96, 24, P_EDGE);
+    gfx_text_ui(x + 27, ctl_y + 5, "Taille...", P_INK);
+    static const int zvals[3] = { 100, 200, 400 };
+    static const char *const zlabels[3] = { "100%", "200%", "400%" };
+    for (int i = 0; i < 3; i++) {
+        int zx = x + 12 + i * 32;
+        gfx_fill(zx, ctl_y + 28, 30, 22, zoom_pct == zvals[i] ? P_SEL : P_BTN);
+        gfx_frame(zx, ctl_y + 28, 30, 22, P_EDGE);
+        gfx_text_ui(zx + (30 - gfx_text_ui_width(zlabels[i])) / 2, ctl_y + 32, zlabels[i], P_INK);
+    }
+
     /* canvas */
-    int ox, oy;
+    int ox, oy, vw, vh;
+    view_dims(&vw, &vh);
     canvas_origin(x, y, w, h, &ox, &oy);
-    gfx_blit_surface(canvas, ox, oy, CW, CH, CW);
-    gfx_frame(ox - 1, oy - 1, CW + 2, CH + 2, gfx_rgb(0x50, 0x50, 0x50));
+    gfx_frame(ox - 1, oy - 1, vw + 2, vh + 2, gfx_rgb(0x50, 0x50, 0x50));
+    int cp[4]; gfx_get_clip(&cp[0], &cp[1], &cp[2], &cp[3]);
+    int cx0 = ox, cy0 = oy, cx1 = ox + vw, cy1 = oy + vh;
+    if (cp[0] > cx0) cx0 = cp[0];
+    if (cp[1] > cy0) cy0 = cp[1];
+    if (cp[0] + cp[2] < cx1) cx1 = cp[0] + cp[2];
+    if (cp[1] + cp[3] < cy1) cy1 = cp[1] + cp[3];
+    if (cy1 > y + h - 24) cy1 = y + h - 24;
+    if (cx1 < cx0) cx1 = cx0;
+    if (cy1 < cy0) cy1 = cy0;
+    gfx_set_clip(cx0, cy0, cx1 - cx0, cy1 - cy0);
+    if (zoom_pct == 100) {
+        gfx_blit_surface(canvas, ox, oy, img_w, img_h, CW);
+    } else {
+        for (int cy = 0; cy < img_h; cy++) {
+            int sy0 = (cy * zoom_pct) / 100;
+            int sy1 = ((cy + 1) * zoom_pct) / 100;
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            int cx = 0;
+            while (cx < img_w) {
+                uint32_t col = canvas[cy * CW + cx];
+                int run = cx + 1;
+                while (run < img_w && canvas[cy * CW + run] == col) run++;
+                int sx0 = (cx * zoom_pct) / 100;
+                int sx1 = (run * zoom_pct) / 100;
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                gfx_fill(ox + sx0, oy + sy0, sx1 - sx0, sy1 - sy0, col);
+                cx = run;
+            }
+        }
+    }
+    gfx_set_clip(cp[0], cp[1], cp[2], cp[3]);
     if (clip_valid || sel_dragging) {
         int sx, sy, sw, sh;
         sel_normalize(&sx, &sy, &sw, &sh);
-        int rx = ox + sx, ry = oy + sy;
-        gfx_frame(rx, ry, sw, sh, gfx_rgb(0x00, 0x60, 0xC0));
-        gfx_frame(rx + 1, ry + 1, sw, sh, gfx_rgb(0x80, 0xC0, 0xFF));
+        int rx = ox + sx * zoom_pct / 100, ry = oy + sy * zoom_pct / 100;
+        int rw2 = sw * zoom_pct / 100, rh2 = sh * zoom_pct / 100;
+        if (rw2 < 1) rw2 = 1;
+        if (rh2 < 1) rh2 = 1;
+        gfx_frame(rx, ry, rw2, rh2, gfx_rgb(0x00, 0x60, 0xC0));
+        gfx_frame(rx + 1, ry + 1, rw2, rh2, gfx_rgb(0x80, 0xC0, 0xFF));
     }
     if (text_edit) {
-        gfx_text_ui(ox + text_x, oy + text_y, text_buf, cur_color());
-        gfx_fill(ox + text_x + gfx_text_ui_width(text_buf), oy + text_y, 1, 14, gfx_rgb(0, 0, 0));
+        int tx2 = ox + text_x * zoom_pct / 100, ty2 = oy + text_y * zoom_pct / 100;
+        gfx_text_ui(tx2, ty2, text_buf, cur_color());
+        gfx_fill(tx2 + gfx_text_ui_width(text_buf), ty2, 1, 14, gfx_rgb(0, 0, 0));
     }
 
-    /* status line under canvas */
+    /* status line at the bottom */
     char status[160]; int si = 0;
     const char *fn = has_file && filename[0] ? filename : "Sans titre";
-    for (int i = 0; fn[i] && si < 100; i++) status[si++] = fn[i];
+    for (int i = 0; fn[i] && si < 70; i++) status[si++] = fn[i];
     const char *rest = "  -  ";
     for (int i = 0; rest[i]; i++) status[si++] = rest[i];
     const char *tn = tool_name(eraser ? 0 : tool);
     for (int i = 0; tn[i]; i++) status[si++] = tn[i];
     status[si++] = ' ';
     status[si++] = (char)('0' + brush);
+    status[si++] = ' '; status[si++] = '-'; status[si++] = ' ';
+    { int v = img_w; char t[8]; int ti = 0; do { t[ti++] = (char)('0' + v % 10); v /= 10; } while (v > 0); while (ti > 0 && si < 150) status[si++] = t[--ti]; }
+    status[si++] = 'x';
+    { int v = img_h; char t[8]; int ti = 0; do { t[ti++] = (char)('0' + v % 10); v /= 10; } while (v > 0); while (ti > 0 && si < 150) status[si++] = t[--ti]; }
+    status[si++] = ' '; status[si++] = '-'; status[si++] = ' ';
+    { int v = zoom_pct; char t[8]; int ti = 0; do { t[ti++] = (char)('0' + v % 10); v /= 10; } while (v > 0); while (ti > 0 && si < 150) status[si++] = t[--ti]; }
+    status[si++] = '%';
     status[si] = '\0';
-    gfx_text_ui(ox, oy + CH + 8, status, P_INK);
-    gfx_fill(ox + 190, oy + CH + 8, 14, 14, cur_color());
-    gfx_frame(ox + 190, oy + CH + 8, 14, 14, P_EDGE);
+    int sy = y + h - 20;
+    gfx_text_ui(x + 12, sy, status, P_INK);
+    gfx_fill(x + w - 30, sy, 14, 14, cur_color());
+    gfx_frame(x + w - 30, sy, 14, 14, P_EDGE);
     (void)W;
 
     /* file dialog */
@@ -1630,5 +1891,36 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_text_ui(okx + 14, by + 8, dialog == 1 ? "Enregistrer" : "Ouvrir", gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_fill(cx, by, 84, 28, P_BTN); gfx_frame(cx, by, 84, 28, P_EDGE);
         gfx_text_ui(cx + 18, by + 8, "Annuler", P_INK);
+    }
+
+    /* image size dialog */
+    if (size_dlg) {
+        int dx, dy;
+        size_dlg_geometry(x, y, w, h, &dx, &dy);
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00), 60);
+        gfx_fill(dx, dy, 320, 196, P_DIALOG);
+        gfx_frame(dx, dy, 320, 196, P_EDGE);
+        gfx_text_ui(dx + 14, dy + 12, "Taille de l'image", P_INK);
+        gfx_fill(dx + 14, dy + 34, 292, 1, P_EDGE);
+        gfx_text_ui(dx + 14, dy + 58, "Largeur (px)", P_INK);
+        gfx_text_ui(dx + 14, dy + 92, "Hauteur (px)", P_INK);
+        gfx_fill(dx + 116, dy + 52, 84, 24, P_FIELD);
+        gfx_frame(dx + 116, dy + 52, 84, 24, size_field == 0 ? gfx_rgb(0x00, 0x78, 0xD4) : P_EDGE);
+        gfx_text_ui(dx + 122, dy + 57, size_buf[0], P_INK);
+        gfx_fill(dx + 116, dy + 86, 84, 24, P_FIELD);
+        gfx_frame(dx + 116, dy + 86, 84, 24, size_field == 1 ? gfx_rgb(0x00, 0x78, 0xD4) : P_EDGE);
+        gfx_text_ui(dx + 122, dy + 91, size_buf[1], P_INK);
+        gfx_fill(dx + 206, dy + 52, 24, 24, P_BTN); gfx_frame(dx + 206, dy + 52, 24, 24, P_EDGE);
+        gfx_text_ui(dx + 214, dy + 56, "-", P_INK);
+        gfx_fill(dx + 234, dy + 52, 24, 24, P_BTN); gfx_frame(dx + 234, dy + 52, 24, 24, P_EDGE);
+        gfx_text_ui(dx + 241, dy + 55, "+", P_INK);
+        gfx_fill(dx + 206, dy + 86, 24, 24, P_BTN); gfx_frame(dx + 206, dy + 86, 24, 24, P_EDGE);
+        gfx_text_ui(dx + 214, dy + 90, "-", P_INK);
+        gfx_fill(dx + 234, dy + 86, 24, 24, P_BTN); gfx_frame(dx + 234, dy + 86, 24, 24, P_EDGE);
+        gfx_text_ui(dx + 241, dy + 89, "+", P_INK);
+        gfx_fill(dx + 116, dy + 140, 84, 26, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(dx + 142, dy + 146, "Appliquer", gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(dx + 208, dy + 140, 84, 26, P_BTN); gfx_frame(dx + 208, dy + 140, 84, 26, P_EDGE);
+        gfx_text_ui(dx + 232, dy + 146, "Annuler", P_INK);
     }
 }

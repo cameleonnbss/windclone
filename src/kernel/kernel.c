@@ -263,7 +263,25 @@ static void cpu_enable_sse(void)
     __asm__ volatile("fninit\n\tldmxcsr %0" : : "m"(mxcsr_init) : "memory");
 }
 
-void kmain(void)
+/* Limine enters us on a small boot stack that sits just above its own page
+ * tables.  Our call chain is deep enough to cross into that table frame and
+ * corrupt the kernel's P4 (seen when the kernel grew past 7 MiB of .bss).
+ * Switch to a private 64 KiB stack before the first C statement runs. */
+uint8_t kernel_boot_stack[64 * 1024] __attribute__((aligned(16)));
+
+__asm__(
+".global kmain\n"
+".type kmain, @function\n"
+"kmain:\n"
+"    lea kernel_boot_stack + 65536(%rip), %rsp\n"
+"    xor %rbp, %rbp\n"
+"    call kmain_c\n"
+"1:  cli\n"
+"    hlt\n"
+"    jmp 1b\n"
+".size kmain, .-kmain\n");
+
+void kmain_c(void)
 {
     /* 1. Serial first: it works on BIOS *and* UEFI, and gives us
      *    a log in QEMU / CI even without a display. */

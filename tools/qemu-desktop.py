@@ -3099,7 +3099,7 @@ def scenario_actions(sc, mon, W, H):
 
     elif sc == "snapz":
         # Win+Z picks snap layouts for the focused window: left half, right
-        # half, quarter and full.
+        # half, quarter top-left and quarter top-right.
         work = H - TASKBAR_H
         mon.click(tx + tw // 2, ty + TITLE_H // 2)  # raise terminal
         time.sleep(0.2)
@@ -3127,7 +3127,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(m, r"wm: snap applied quarter %dx%d at 0,0" % (W // 2, work // 2))
         # Quarter: x=0 y=0 w=512 h=360 -> popup x=292 y=36
         m = winz_pick(292, 36, 3)
-        wait_serial_after(m, r"wm: snap applied full %dx%d at 0,0" % (W, work))
+        wait_serial_after(m, r"wm: snap applied quarter_right %dx%d at %d,0" % (W // 2, work // 2, W // 2))
 
     elif sc == "barcheck":
         # Visual check captures: taskbar with volume flyout, then calendar.
@@ -10081,7 +10081,7 @@ MARKERS = {
               "wm: snap applied left 512x720 at 0,0",
               "wm: snap applied right 512x720 at 512,0",
               "wm: snap applied quarter 512x360 at 0,0",
-              "wm: snap applied full 1024x720 at 0,0"],
+              "wm: snap applied quarter_right 512x360 at 512,0"],
     "barcheck": ["wm: tray volume", "wm: quick settings opened",
                  "wm: calendar opened"],
     "starttask": ["wm: menu group", "wm: jumplist opened",
@@ -13328,7 +13328,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.441 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.442 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13339,7 +13339,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.441, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.442, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15132,7 +15132,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.442\n")
+        fh.write("0.1.443\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15152,8 +15152,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.441 remote=0\.1\.442 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.442", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.442 remote=0\.1\.443 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.443", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15197,7 +15197,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.441, date de verification, bouton compare 0.1.442, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.442, date de verification, bouton compare 0.1.443, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -15540,9 +15540,353 @@ def run_sendto_scenario(iso, shot=None):
     print("    ok: sendto -> Envoyer vers Bureau/Documents/Images copie le fichier, Details affiche taille, creation et modification")
 
 
+def run_recordlist_scenario(iso, shot=None):
+    """Recorder list shows name, duration and date; Lecture plays the selected
+    file; Supprimer asks for confirmation and cancels/accepts; the list survives
+    a reboot."""
+    disk = _fresh_disk("recordlist")
+    wav = "/tmp/wc-recordlist-capture.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log1, mon1, qmp1 = ("/tmp/wc-recordlist-boot1.log",
+                        "/tmp/wc-recordlist-boot1-mon",
+                        "/tmp/wc-recordlist-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1, audio_wav=wav)
+    try:
+        _settings_wait(log1, r"audio: SB16 DSP ready", 30)
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log1, W, H, 4, r"shell: launched 'recorder' from the start menu")
+        _settings_wait(log1, r"recorder: opened", 20)
+        _settings_wait(log1, r"recorder: files 0", 20)
+        mark = _log_size(log1)
+        mon.click(211, 142)
+        _settings_wait_after(log1, mark, r"recorder: recording start", 20)
+        _settings_wait_after(log1, mark, r"recorder: recorded 16000 samples @ 8000 Hz", 20)
+        mark = _log_size(log1)
+        mon.key("s")
+        _settings_wait_after(log1, mark, r"recorder: saved /tmp/enregistrement\.wav 16044 bytes", 20)
+        _settings_wait_after(log1, mark, r"recorder: file /tmp/enregistrement\.wav 2\.0 s date=\d{2}/\d{2}/\d{4}", 20)
+        _settings_wait_after(log1, mark, r"recorder: files 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-recordlist-before.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-recordlist-boot2.log",
+                        "/tmp/wc-recordlist-boot2-mon",
+                        "/tmp/wc-recordlist-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_start_pin(mon2, log2, W2, H2, 4, r"shell: launched 'recorder' from the start menu")
+        _settings_wait(log2, r"recorder: opened", 20)
+        _settings_wait(log2, r"recorder: files 1", 20)
+        _settings_wait(log2, r"recorder: file /tmp/enregistrement\.wav 2\.0 s date=\d{2}/\d{2}/\d{4}", 20)
+        mark = _log_size(log2)
+        mon2.click(531, 228)
+        _settings_wait_after(log2, mark, r"recorder: selected /tmp/enregistrement\.wav \d+ samples", 20)
+        mark = _log_size(log2)
+        mon2.click(548, 466)
+        _settings_wait_after(log2, mark, r"recorder: list play", 20)
+        _settings_wait_after(log2, mark, r"recorder: play \d+ samples", 20)
+        _settings_wait_after(log2, mark, r"recorder: played", 30)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-recordlist.png")
+        if shot:
+            mon2.shot(shot)
+        mark = _log_size(log2)
+        mon2.click(725, 466)
+        _settings_wait_after(log2, mark, r"recorder: confirm delete /tmp/enregistrement\.wav", 20)
+        time.sleep(0.3)
+        mon2.shot("/tmp/wc-recordlist-confirm.png")
+        mark = _log_size(log2)
+        mon2.click(456, 407)
+        _settings_wait_after(log2, mark, r"recorder: delete cancelled", 20)
+        mark = _log_size(log2)
+        mon2.click(725, 466)
+        _settings_wait_after(log2, mark, r"recorder: confirm delete /tmp/enregistrement\.wav", 20)
+        mark = _log_size(log2)
+        mon2.click(326, 407)
+        _settings_wait_after(log2, mark, r"recorder: delete /tmp/enregistrement\.wav", 20)
+        _settings_wait_after(log2, mark, r"recorder: files 0", 20)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: recordlist -> nom/duree/date, Lecture, Supprimer avec confirmation (Non puis Oui), liste conservee apres redemarrage")
+
+
+def run_dragcopy_scenario(iso, shot=None):
+    """Explorer drag and drop: Ctrl copies, no Ctrl moves, and the drag badge
+    switches between Copie and Deplacement."""
+    disk = _fresh_disk("dragcopy")
+    log, monp, qmpp = ("/tmp/wc-dragcopy.log", "/tmp/wc-dragcopy-mon", "/tmp/wc-dragcopy-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        cmds = [
+            ("md /tmp/dragcopy\n", r"shell: md tmp/dragcopy"),
+            ("md /tmp/dragcopy/dest\n", r"shell: md tmp/dragcopy/dest"),
+            ("copy /docs/commandes.txt /tmp/dragcopy/copier.txt\n", r"shell: copied /docs/commandes\.txt -> /tmp/dragcopy/copier\.txt \(486 bytes\)"),
+            ("copy /docs/commandes.txt /tmp/dragcopy/deplacer.txt\n", r"shell: copied /docs/commandes\.txt -> /tmp/dragcopy/deplacer\.txt \(486 bytes\)"),
+        ]
+        for cmd, pat in cmds:
+            mon.type_text(cmd)
+            _settings_wait(log, pat, 20)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        mon.click(560, 185)
+        mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/dragcopy")
+        mon.key("ret")
+        _settings_wait(log, r"wm: explorer address tmp/dragcopy", 20)
+        _settings_wait(log, r"wm: explorer rows 3", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-dragcopy-before.png")
+
+        # Ctrl + drag row 1 (copier.txt) onto row 0 (dest): copy.
+        mark = _log_size(log)
+        mon.move_to(400, 265)
+        time.sleep(0.2)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        time.sleep(0.3)
+        mon.move_rel(0, -26)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: drag cursor copy", 15)
+        mon.shot("/tmp/wc-dragcopy-cursor.png")
+        mon.qmp.button("left", False)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: explorer drop tmp/dragcopy/copier\.txt -> tmp/dragcopy/dest/copier\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop copy copier\.txt", 20)
+        mon.qmp.key_event("ctrl", False)
+        time.sleep(0.3)
+
+        # No Ctrl: drag row 2 (deplacer.txt) onto row 0 (dest): move.
+        mark = _log_size(log)
+        mon.move_to(400, 291)
+        time.sleep(0.2)
+        mon.qmp.button("left", True)
+        time.sleep(0.3)
+        mon.move_rel(0, -52)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: drag cursor move", 15)
+        mon.shot("/tmp/wc-dragcopy-move-cursor.png")
+        mon.qmp.button("left", False)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: explorer drop tmp/dragcopy/deplacer\.txt -> tmp/dragcopy/dest/deplacer\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move deplacer\.txt", 20)
+
+        # Open dest: both copied and moved files are there.
+        mark = _log_size(log)
+        mon.double_click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer enter tmp/dragcopy/dest", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-dragcopy.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: dragcopy -> Ctrl copie avec badge Copie, sans Ctrl deplace avec badge Deplacement, dest contient les deux fichiers")
+
+
+def run_paintresize_scenario(iso, shot=None):
+    """Paint: image size dialog changes width and height in pixels, and the
+    zoom 100/200/400 % enlarges the display without changing the drawing."""
+    disk = _fresh_disk("paintresize")
+    log, monp, qmpp = ("/tmp/wc-paintresize.log", "/tmp/wc-paintresize-mon", "/tmp/wc-paintresize-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell")
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("c")
+        _settings_wait_after(log, mark, r"paint: color 1", 20)
+        mark = _log_size(log)
+        mon.type_text("3")
+        _settings_wait_after(log, mark, r"paint: tool rect", 20)
+        mark = _log_size(log)
+        mon.drag(310 + 60, 233 + 50, 80, 60)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        mark = _log_size(log)
+        mon.type_text("5")
+        _settings_wait_after(log, mark, r"paint: tool fill", 20)
+        mark = _log_size(log)
+        mon.click(310 + 100, 233 + 80)
+        _settings_wait_after(log, mark, r"paint: fill [1-9]\d* pixels", 20)
+
+        # Zoom 200 %, then pipette at logical (100,80) -> still red.
+        mark = _log_size(log)
+        mon.click(208, 531)
+        _settings_wait_after(log, mark, r"paint: zoom 200 display=640x480", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-paintresize-zoom200.png")
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(467, 302)
+        _settings_wait_after(log, mark, r"paint: pipette 100,80 color=ff0000", 20)
+        # Zoom 400 % and back to 100 %.
+        mark = _log_size(log)
+        mon.click(239, 531)
+        _settings_wait_after(log, mark, r"paint: zoom 400 display=1280x960", 20)
+        mark = _log_size(log)
+        mon.click(177, 531)
+        _settings_wait_after(log, mark, r"paint: zoom 100 display=320x240", 20)
+
+        # Image size dialog: 320x240 -> 160x120.
+        mark = _log_size(log)
+        mon.click(211, 504)
+        _settings_wait_after(log, mark, r"paint: size dialog open width=320 height=240", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-paintresize-dialog.png")
+        mon.click(450, 300)
+        mon.type_text("160")
+        mon.click(450, 335)
+        mon.type_text("120")
+        mark = _log_size(log)
+        mon.click(468, 390)
+        _settings_wait_after(log, mark, r"paint: image size 160x120", 20)
+        _settings_wait_after(log, mark, r"paint: changed", 20)
+        mark = _log_size(log)
+        mon.click(211, 504)
+        _settings_wait_after(log, mark, r"paint: size dialog open width=160 height=120", 20)
+        mark = _log_size(log)
+        mon.click(560, 390)
+        _settings_wait_after(log, mark, r"paint: size dialog cancelled", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-paintresize.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: paintresize -> Taille de l'image 320x240 -> 160x120, zoom 100/200/400 % sans modifier le dessin")
+
+
+def run_notesave_scenario(iso, shot=None):
+    """Notepad Save As offers UTF-8/ANSI and CRLF/LF; Ctrl+S saves the current
+    file and shows Enregistre in the status bar."""
+    disk = _fresh_disk("notesave")
+    log, monp, qmpp = ("/tmp/wc-notesave.log", "/tmp/wc-notesave-mon", "/tmp/wc-notesave-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mon.type_text("Ligne 1\nLigne 2")
+        _settings_wait_after(log, mark, r"notewin: status line 2 col \d+", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wm: notewin dialog /tmp \d+ entries", 20)
+        _settings_wait_after(log, mark, r"notewin: saveas encoding=UTF-8 eol=CRLF", 20)
+        time.sleep(0.3)
+        # Choose ANSI, then LF.
+        mark = _log_size(log)
+        mon.click(450, 185)
+        _settings_wait_after(log, mark, r"notewin: encoding ANSI", 20)
+        mark = _log_size(log)
+        mon.click(569, 185)
+        _settings_wait_after(log, mark, r"notewin: eol LF", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-notesave-dialog.png")
+        mark = _log_size(log)
+        mon.type_text("/docs/notesave.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: notewin dialog accept /docs/notesave\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: notewin saved /docs/notesave\.txt encoding=ANSI eol=LF bytes=(\d+)", 20)
+        _settings_wait_after(log, mark, r"notewin: status Enregistr\u00e9", 20)
+        seg = open(log, errors="replace").read()[mark:]
+        m = re.search(r"wm: notewin saved /docs/notesave\.txt encoding=ANSI eol=LF bytes=(\d+)", seg)
+        if not m or int(m.group(1)) != len("Ligne 1\nLigne 2"):
+            raise SystemExit("notesave: unexpected LF byte count: %r" % (m.group(0) if m else seg[-300:]))
+        time.sleep(0.2)
+        mon.shot("/tmp/wc-notesave.png")
+        if shot:
+            mon.shot(shot)
+        # Ctrl+S on the current file: saves directly and shows Enregistre again.
+        mark = _log_size(log)
+        mon.type_text(" suite")
+        time.sleep(0.3)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wm: notewin saved /docs/notesave\.txt encoding=ANSI eol=LF bytes=(\d+)", 20)
+        _settings_wait_after(log, mark, r"notewin: status Enregistr\u00e9", 20)
+        seg = open(log, errors="replace").read()[mark:]
+        if "wm: notewin dialog" in seg:
+            raise SystemExit("notesave: Ctrl+S reopened a dialog: %r" % seg[-300:])
+        m = re.search(r"wm: notewin saved /docs/notesave\.txt encoding=ANSI eol=LF bytes=(\d+)", seg)
+        if not m or int(m.group(1)) != len("Ligne 1\nLigne 2 suite"):
+            raise SystemExit("notesave: unexpected second byte count: %r" % (m.group(0) if m else seg[-300:]))
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: notesave -> Enregistrer sous UTF-8/ANSI et CRLF/LF, Ctrl+S enregistre le fichier courant et affiche Enregistre")
+
+
+def run_snaplayout_scenario(iso, shot=None):
+    """Right-click on a window's maximise button opens the snap layout popup;
+    the four choices place the window left, right, top-left and top-right."""
+    disk = _fresh_disk("snaplayout")
+    log, monp, qmpp = ("/tmp/wc-snaplayout.log", "/tmp/wc-snaplayout-mon", "/tmp/wc-snaplayout-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+
+        def pick(maxx, maxy, cellx, celly, expect, snap_shot=None, click=True):
+            mark = _log_size(log)
+            mon.right_click(maxx, maxy)
+            _settings_wait_after(log, mark, r"wm: maximize right click", 10)
+            _settings_wait_after(log, mark, r"wm: snap layout open", 10)
+            time.sleep(0.3)
+            if snap_shot:
+                mon.shot(snap_shot)
+            if click:
+                mon.click(cellx, celly)
+                _settings_wait_after(log, mark, r"wm: snap applied " + expect, 10)
+
+        pick(751, 76, 656, 156, r"left 512x720 at 0,0", "/tmp/wc-snaplayout-popup.png")
+        time.sleep(0.3)
+        pick(443, 16, 444, 96, r"right 512x720 at 512,0")
+        time.sleep(0.3)
+        pick(955, 16, 860, 164, r"quarter 512x360 at 0,0")
+        time.sleep(0.3)
+        pick(443, 16, 444, 164, r"quarter_right 512x360 at 512,0", click=True)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-snaplayout.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: snaplayout -> clic droit sur agrandir, moitie gauche, moitie droite, quart HG, quart HD appliques")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
+
+    if sc == "recordlist":
+        run_recordlist_scenario(iso, shot)
+        return
+    if sc == "dragcopy":
+        run_dragcopy_scenario(iso, shot)
+        return
+    if sc == "paintresize":
+        run_paintresize_scenario(iso, shot)
+        return
+    if sc == "notesave":
+        run_notesave_scenario(iso, shot)
+        return
+    if sc == "snaplayout":
+        run_snaplayout_scenario(iso, shot)
+        return
 
     if sc == "lockattempts":
         run_lockattempts_scenario(iso, shot)

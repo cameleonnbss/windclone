@@ -334,6 +334,7 @@ static const entry_t table[] = {
     { "recorder_pause", "Pause", "Pause" },
     { "recorder_paused", "En pause", "Paused" },
     { "recorder_paused_short", "PAUSE", "PAUSED" },
+    { "recorder_listen", "Lecture", "Play" },
     { "recorder_rename", "Renommer", "Rename" },
     { "recorder_delete", "Supprimer", "Delete" },
     { "recorder_played", "Lecture terminee", "Playback finished" },

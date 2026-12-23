@@ -24,6 +24,7 @@
 #define REC_CHUNK 800u
 #define REC_MAX  16000u
 #define REC_FILES 16
+#define REC_LIST_W 270
 
 static int active;
 static uint8_t pcm[REC_MAX];
@@ -38,6 +39,7 @@ static char wav_buf[44 + REC_MAX];
 
 static char files[REC_FILES][96];
 static unsigned file_sizes[REC_FILES];
+static char file_dates[REC_FILES][16];
 static int file_count;
 static int sel_file;
 
@@ -112,6 +114,35 @@ static void fmt_duration(char *out, int cap, unsigned size)
     out[n] = '\0';
 }
 
+static void fmt_date(uint64_t t, char *out, int cap)
+{
+    if (t == 0) { scopy(out, cap, "-"); return; }
+    unsigned days = (unsigned)(t / 86400ULL);
+    unsigned z = days + 719468;
+    unsigned era = z / 146097;
+    unsigned doe = z - era * 146097;
+    unsigned yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
+    unsigned y = yoe + era * 400;
+    unsigned doy = doe - (365*yoe + yoe/4 - yoe/100);
+    unsigned mp = (5*doy + 2)/153;
+    unsigned d = doy - (153*mp + 2)/5 + 1;
+    unsigned m = mp < 10 ? mp + 3 : mp - 9;
+    if (m <= 2) y++;
+    int n = 0;
+    char tmp[8]; int ti = 0; unsigned v;
+    if (d < 10) { if (n < cap - 1) out[n++] = '0'; if (n < cap - 1) out[n++] = (char)('0' + d); }
+    else { ti = 0; v = d; while (v > 0 && ti < 7) { tmp[ti++] = (char)('0' + v % 10); v /= 10; } while (ti > 0 && n < cap - 1) out[n++] = tmp[--ti]; }
+    if (n < cap - 1) out[n++] = '/';
+    if (m < 10) { if (n < cap - 1) out[n++] = '0'; if (n < cap - 1) out[n++] = (char)('0' + m); }
+    else { ti = 0; v = m; while (v > 0 && ti < 7) { tmp[ti++] = (char)('0' + v % 10); v /= 10; } while (ti > 0 && n < cap - 1) out[n++] = tmp[--ti]; }
+    if (n < cap - 1) out[n++] = '/';
+    ti = 0; v = y;
+    if (v == 0) tmp[ti++] = '0';
+    while (v > 0 && ti < 7) { tmp[ti++] = (char)('0' + v % 10); v /= 10; }
+    while (ti > 0 && n < cap - 1) out[n++] = tmp[--ti];
+    out[n] = '\0';
+}
+
 static void refresh_files(void)
 {
     file_count = 0;
@@ -147,10 +178,13 @@ static void refresh_files(void)
     for (int i = 0; i < file_count; i++) {
         char dur[24];
         fmt_duration(dur, (int)sizeof dur, file_sizes[i]);
+        fmt_date(vfs_mtime(files[i]), file_dates[i], (int)sizeof file_dates[i]);
         serial_write("recorder: file ");
         serial_write(files[i]);
         serial_write(" ");
         serial_write(dur);
+        serial_write(" date=");
+        serial_write(file_dates[i]);
         serial_write("\n");
     }
 }
@@ -622,12 +656,19 @@ void recorder_click(int mx, int my, int wx, int wy, int ww, int wh)
         if (mx >= wx + 252 && mx < wx + 364) { do_save(); return; }
         if (mx >= wx + 372 && mx < wx + 484) { do_pause(); return; }
     }
-    int lx = wx + ww - 222, ly = wy + 62, lh = wh - 62 - 44;
+    int lx = wx + ww - REC_LIST_W - 12, ly = wy + 62, lh = wh - 62 - 44;
     int btn_y = ly + lh - 32;
-    if (mx >= lx && mx < lx + 210) {
+    if (mx >= lx && mx < lx + REC_LIST_W) {
         if (my >= btn_y && my < btn_y + 26) {
-            if (mx >= lx + 4 && mx < lx + 100) { begin_rename(); return; }
-            if (mx >= lx + 106 && mx < lx + 204) {
+            if (mx >= lx + 4 && mx < lx + 78) {
+                if (file_count > 0) {
+                    serial_write("recorder: list play\n");
+                    do_play();
+                }
+                return;
+            }
+            if (mx >= lx + 82 && mx < lx + 168) { begin_rename(); return; }
+            if (mx >= lx + 172 && mx < lx + 268) {
                 if (file_count > 0) {
                     confirm_delete = 1;
                     serial_write("recorder: confirm delete ");
@@ -638,7 +679,7 @@ void recorder_click(int mx, int my, int wx, int wy, int ww, int wh)
             }
         }
         if (my >= ly + 28 && my < btn_y - 4) {
-            int row = (my - (ly + 28)) / 22;
+            int row = (my - (ly + 28)) / 34;
             if (row >= 0 && row < file_count) select_file(row);
         }
     }
@@ -673,7 +714,7 @@ void recorder_draw(int x, int y, int w, int h)
         gfx_text_ui(x + 500, y + 15, tr("recorder_paused_short"), gfx_rgb(0x1A, 0x1A, 0x1A));
 
     /* Waveform panel on the left. */
-    int lx = x + w - 222, ly = y + 62, lh = h - 62 - 44;
+    int lx = x + w - REC_LIST_W - 12, ly = y + 62, lh = h - 62 - 44;
     int px = x + 12, py = y + 62, pw = lx - px - 8, ph = lh;
     if (pw < 40) pw = 40;
     if (ph < 40) ph = 40;
@@ -707,34 +748,38 @@ void recorder_draw(int x, int y, int w, int h)
         }
     }
 
-    /* Saved recordings list on the right. */
-    gfx_fill(lx, ly, 210, lh, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_frame(lx, ly, 210, lh, gfx_rgb(0xC8, 0xCC, 0xD2));
+    /* Saved recordings list on the right: name, duration and date. */
+    gfx_fill(lx, ly, REC_LIST_W, lh, gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_frame(lx, ly, REC_LIST_W, lh, gfx_rgb(0xC8, 0xCC, 0xD2));
     gfx_text_ui_bold(lx + 8, ly + 8, "Enregistrements", gfx_rgb(0x1A, 0x1A, 0x1A));
-    int list_rows = (lh - 28 - 34) / 22;
+    int list_rows = (lh - 28 - 42) / 34;
     if (list_rows < 1) list_rows = 1;
     for (int i = 0; i < file_count && i < list_rows; i++) {
-        int ry = ly + 28 + i * 22;
-        if (i == sel_file) gfx_fill(lx + 4, ry - 2, 202, 20, gfx_rgb(0xCC, 0xE4, 0xF7));
+        int ry = ly + 28 + i * 34;
+        if (i == sel_file) gfx_fill(lx + 4, ry - 2, REC_LIST_W - 8, 30, gfx_rgb(0xCC, 0xE4, 0xF7));
         const char *name = files[i];
         for (const char *p = files[i]; *p; p++) if (*p == '/') name = p + 1;
         char dur[24];
         fmt_duration(dur, (int)sizeof dur, file_sizes[i]);
         int dw = gfx_text_ui_width(dur);
-        int nmax = 190 - dw - 8;
+        int nmax = REC_LIST_W - 24 - dw - 8;
         if (nmax < 40) nmax = 40;
         gfx_text_ui_ellipsis(lx + 10, ry, name, nmax, gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_text_ui(lx + 204 - dw, ry, dur, gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(lx + REC_LIST_W - 8 - dw, ry, dur, gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(lx + 10, ry + 15, file_dates[i], gfx_rgb(0x5C, 0x5C, 0x5C));
     }
     if (file_count == 0)
         gfx_text_ui(lx + 10, ly + 32, "Aucun fichier WAV", gfx_rgb(0x80, 0x80, 0x80));
     int btn_y = ly + lh - 32;
-    gfx_fill(lx + 4, btn_y, 96, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
-    gfx_frame(lx + 4, btn_y, 96, 26, gfx_rgb(0x80, 0x80, 0x80));
-    gfx_text_ui(lx + 14, btn_y + 7, tr("recorder_rename"), gfx_rgb(0x1A, 0x1A, 0x1A));
-    gfx_fill(lx + 106, btn_y, 98, 26, gfx_rgb(0xC4, 0x2B, 0x1C));
-    gfx_frame(lx + 106, btn_y, 98, 26, gfx_rgb(0x80, 0x1A, 0x12));
-    gfx_text_ui(lx + 118, btn_y + 7, tr("recorder_delete"), gfx_rgb(0xFF, 0xFF, 0xFF));
+    gfx_fill(lx + 4, btn_y, 74, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
+    gfx_frame(lx + 4, btn_y, 74, 26, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(lx + 14, btn_y + 7, tr("recorder_listen"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_fill(lx + 82, btn_y, 86, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
+    gfx_frame(lx + 82, btn_y, 86, 26, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_text_ui(lx + 91, btn_y + 7, tr("recorder_rename"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_fill(lx + 172, btn_y, 96, 26, gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_frame(lx + 172, btn_y, 96, 26, gfx_rgb(0x80, 0x1A, 0x12));
+    gfx_text_ui(lx + 183, btn_y + 7, tr("recorder_delete"), gfx_rgb(0xFF, 0xFF, 0xFF));
 
     /* Status bar. */
     gfx_fill(x, y + h - 38, w, 38, gfx_rgb(0xE9, 0xEC, 0xF0));
