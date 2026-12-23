@@ -28,6 +28,29 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as H
 
 
+def send_key_until(qd, mon, log, mark, key, pattern, timeout=45.0):
+    """Send a recovery-console key until the serial log shows its effect.
+
+    A single key can land before the console loop polls on a slow runner, so
+    the key is repeated every few seconds until the expected line appears.
+    """
+    rx = re.compile(pattern)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        mon.key(key)
+        step = time.time() + 3.0
+        while time.time() < min(step, deadline):
+            try:
+                data = open(log, "rb").read()[mark:].decode(errors="replace")
+            except OSError:
+                data = ""
+            if rx.search(data):
+                return
+            time.sleep(0.25)
+    raise SystemExit("usb: recovery key %r had no effect: serial never said %s after byte %d (%s)"
+                     % (key, pattern, mark, log))
+
+
 def mbr_entry(disk):
     """Return (entry_index, offset, start, count) of the 0x99 MBR entry."""
     with open(disk, "rb") as fh:
@@ -140,8 +163,8 @@ def main():
         H.screenshot(mon, os.path.join(H.CAPTURES, "recovery-console.png"))
         print("    capture: captures/recovery-console.png (console de recuperation)")
         mark = qd._log_size(log)
-        mon.key("f")
-        qd._settings_wait_after(log, mark, r"recovery: fsck repaired 1 entries, files=\d+", 30)
+        send_key_until(qd, mon, log, mark, "f",
+                       r"recovery: fsck repaired 1 entries, files=\d+")
         time.sleep(0.4)
         H.screenshot(mon, os.path.join(H.CAPTURES, "recovery-fsck.png"))
         print("    capture: captures/recovery-fsck.png (fsck: 1 entree corrompue retiree)")
@@ -163,8 +186,8 @@ def main():
     proc, mon, log = boot_recovery(d_mbr, "mbr")
     try:
         mark = qd._log_size(log)
-        mon.key("m")
-        qd._settings_wait_after(log, mark, r"recovery: mbr entry restored start=%d sectors=\d+ type=0x99" % start, 30)
+        send_key_until(qd, mon, log, mark, "m",
+                       r"recovery: mbr entry restored start=%d sectors=\d+ type=0x99" % start)
         time.sleep(0.4)
         H.screenshot(mon, os.path.join(H.CAPTURES, "recovery-mbr.png"))
         print("    capture: captures/recovery-mbr.png (entree MBR 0x99 restauree)")
@@ -186,8 +209,8 @@ def main():
     proc, mon, log = boot_recovery(d_boot, "boot")
     try:
         mark = qd._log_size(log)
-        mon.key("b")
-        qd._settings_wait_after(log, mark, r"recovery: boot repaired source=mbr-backup lba=%d" % (start - 1), 30)
+        send_key_until(qd, mon, log, mark, "b",
+                       r"recovery: boot repaired source=mbr-backup lba=%d" % (start - 1))
         time.sleep(0.4)
         H.screenshot(mon, os.path.join(H.CAPTURES, "recovery-demarrage.png"))
         print("    capture: captures/recovery-demarrage.png (MBR restaure depuis la sauvegarde)")

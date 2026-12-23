@@ -71,7 +71,7 @@ jobs:
             windclone-*.iso
             build/iso-manifest.txt
             build/windclone-base.iso
-          if-no-files-found: warning
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -95,4 +95,4 @@ jobs:
             /tmp/wc-upgradee2e-*.log
             /tmp/wc-usbe2e-*.log
             /tmp/wc-autoe2e-*.log
-          if-no-files-found: warning
+          if-no-files-found: warn
