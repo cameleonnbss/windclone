@@ -294,6 +294,28 @@ static void jpeg_meta_parse(const uint8_t *d, int len)
     }
 }
 
+const uint8_t *photowin_decode_file(const char *path, int *w, int *h)
+{
+    if (w) *w = 0;
+    if (h) *h = 0;
+    if (!path || !path[0]) return 0;
+    int len = 0;
+    if (read_file(path, filedata, P_FILE_MAX, &len) != 0 || len < 2) return 0;
+    int dims = 0;
+    if (filedata[0] == 'B' && filedata[1] == 'M') {
+        dims = decode_bmp(filedata, len);
+    } else if (len >= 8 && filedata[0] == 137 && filedata[1] == 'P') {
+        dims = decode_png(filedata, len);
+    } else if (filedata[0] == 0xFF && filedata[1] == 0xD8) {
+        jpeg_meta_parse(filedata, len);
+        dims = decode_jpg(filedata, len);
+    }
+    if (dims <= 0) return 0;
+    if (w) *w = dims / 65536;
+    if (h) *h = dims % 65536;
+    return rgb;
+}
+
 static void fmt_date(uint64_t t, char *out, int cap)
 {
     if (t == 0) { pcopy(out, cap, "date inconnue"); return; }

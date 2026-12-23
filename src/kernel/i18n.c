@@ -229,7 +229,7 @@ static const entry_t table[] = {
     { "paint_tool_pencil", "Pinceau", "Pencil" },
     { "paint_tool_line", "Ligne", "Line" },
     { "paint_tool_rect", "Rectangle", "Rectangle" },
-    { "paint_tool_circle", "Cercle", "Circle" },
+    { "paint_tool_circle", "Ellipse", "Ellipse" },
     { "paint_tool_fill", "Pot", "Fill" },
     { "paint_tool_eraser", "Gomme", "Eraser" },
     { "paint_tool_undo", "Annuler", "Undo" },

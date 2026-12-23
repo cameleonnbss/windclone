@@ -1112,6 +1112,7 @@ static void glow(int cx, int cy, int rx, int ry, uint32_t color, int alpha)
  * shortcut is a better place for a taste than a menu row that would take one
  * away from the launcher. */
 static int wall_style = 1;
+static char wall_image_path[96];
 
 /* Repaint the cached surface in the current style. Separate from wall_paint()
  * so a switch reuses the same allocation: the only allocation in the boot path
@@ -1125,13 +1126,13 @@ static int wall_style = 1;
  * a 16:9 picture in a 1280x1024 mode came out squashed and the flower was a
  * different shape on every monitor. 16.16 fixed point keeps it integer-only,
  * which is all the kernel has. */
-static void wall_photo(int W, int H)
+static void wall_cover_rgb(const uint8_t *rgb, int sw, int sh, int W, int H)
 {
-    if (wallpaper_w <= 0 || wallpaper_h <= 0)
+    if (rgb == NULL || sw <= 0 || sh <= 0)
         return;
 
-    uint32_t step = ((uint32_t)W << 16) / (uint32_t)wallpaper_w;
-    uint32_t step_y = ((uint32_t)H << 16) / (uint32_t)wallpaper_h;
+    uint32_t step = ((uint32_t)W << 16) / (uint32_t)sw;
+    uint32_t step_y = ((uint32_t)H << 16) / (uint32_t)sh;
     if (step_y > step)
         step = step_y;                       /* cover: the larger scale wins */
     if (step == 0)
@@ -1139,21 +1140,26 @@ static void wall_photo(int W, int H)
 
     int src_w = (int)(((uint32_t)W << 16) / step);
     int src_h = (int)(((uint32_t)H << 16) / step);
-    if (src_w > wallpaper_w) src_w = wallpaper_w;
-    if (src_h > wallpaper_h) src_h = wallpaper_h;
-    int off_x = (wallpaper_w - src_w) / 2;
-    int off_y = (wallpaper_h - src_h) / 2;
+    if (src_w > sw) src_w = sw;
+    if (src_h > sh) src_h = sh;
+    int off_x = (sw - src_w) / 2;
+    int off_y = (sh - src_h) / 2;
 
     for (int y = 0; y < H; y++) {
         int sy = off_y + (int)(((uint32_t)y << 16) / step);
-        if (sy >= wallpaper_h) sy = wallpaper_h - 1;
+        if (sy >= sh) sy = sh - 1;
         for (int x = 0; x < W; x++) {
             int sx = off_x + (int)(((uint32_t)x << 16) / step);
-            if (sx >= wallpaper_w) sx = wallpaper_w - 1;
-            const uint8_t *p = wallpaper_rgb + (sy * wallpaper_w + sx) * 3;
+            if (sx >= sw) sx = sw - 1;
+            const uint8_t *p = rgb + (sy * sw + sx) * 3;
             gfx_pixel(x, y, gfx_rgb(p[0], p[1], p[2]));
         }
     }
+}
+
+static void wall_photo(int W, int H)
+{
+    wall_cover_rgb(wallpaper_rgb, wallpaper_w, wallpaper_h, W, H);
 }
 
 static void wall_render(int W, int H)
@@ -1162,6 +1168,16 @@ static void wall_render(int W, int H)
         return;
 
     gfx_set_target(wall, W, H);
+
+    if (wall_image_path[0]) {
+        int iw = 0, ih = 0;
+        const uint8_t *img = photowin_decode_file(wall_image_path, &iw, &ih);
+        if (img != NULL && iw > 0 && ih > 0) {
+            wall_cover_rgb(img, iw, ih, W, H);
+            gfx_set_target(NULL, 0, 0);
+            return;
+        }
+    }
 
     if (wall_style == 1) {
         wall_photo(W, H);
@@ -1232,10 +1248,24 @@ static void wall_set(int style, int W, int H)
 {
     if (style < 1) style = 1;
     if (style > 3) style = 3;
+    wall_image_path[0] = '\0';
     wall_style = style;
     wall_render(W, H);
     painted_once = 0;
     klog("wm: wallpaper style %d", style);
+}
+
+void desktop_wall_image_set(const char *path)
+{
+    int n = 0;
+    while (path && path[n] && n < (int)sizeof wall_image_path - 1) {
+        wall_image_path[n] = path[n];
+        n++;
+    }
+    wall_image_path[n] = '\0';
+    wall_render(gfx_width(), gfx_height());
+    painted_once = 0;
+    klog("wm: wallpaper image %s", path ? path : "");
 }
 
 /* The runtime accent. Every C_ACCENT in the file is a macro over accent_main,
@@ -3268,6 +3298,11 @@ static void draw_taskbar(int W, int H)
      * the day the desktop was written. When the chip does not answer the tray
      * shows dashes - a clock with nothing behind it is not allowed to invent
      * 12:00 and wear it as if it were the hour. */
+    static int logged_tf = -1, logged_tz = -1;
+    int tf = settings_time_24() ? 24 : 12;
+    if (logged_tf != tf) { logged_tf = tf; klog("wm: taskbar clock format %d", tf); }
+    int tzmin = (int)(rtc_get_tz_offset() / 60);
+    if (logged_tz != tzmin) { logged_tz = tzmin; klog("wm: taskbar clock tz offset %d", tzmin); }
     int hh, mm, ss0;
     rtc_now(&hh, &mm, &ss0);
     draw_analog_clock(W - 86, y + 24, 12, hh, mm, ss0);
@@ -8767,7 +8802,7 @@ static void layout(void)
     wins[WIN_EXPLORER].kind  = WIN_EXPLORER;
     wins[WIN_EXPLORER].open  = 0;
 
-    wins[WIN_SETTINGS].w = 820;  wins[WIN_SETTINGS].h = 560;
+    wins[WIN_SETTINGS].w = 820;  wins[WIN_SETTINGS].h = 640;
     wins[WIN_SETTINGS].x = 90;   wins[WIN_SETTINGS].y = 56;
     wins[WIN_SETTINGS].title = tr("parametres");
     wins[WIN_SETTINGS].task  = tr("parametres");

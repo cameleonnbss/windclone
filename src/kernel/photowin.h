@@ -2,6 +2,12 @@
 #ifndef PHOTOWIN_H
 #define PHOTOWIN_H
 
+#include <stdint.h>
+
+/* Decode an image file (BMP/PNG/JPEG) into the shared RGB buffer. Returns
+ * NULL on failure; the pointer stays valid until the next decode call. */
+const uint8_t *photowin_decode_file(const char *path, int *w, int *h);
+
 void photowin_open(const char *path);
 int  photowin_active(void);
 void photowin_close(void);

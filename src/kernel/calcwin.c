@@ -17,6 +17,7 @@
 static int active = 0;
 static int sci = 0;
 static int hist_open = 0;
+static int hist_sel = -1;
 static int result_shown = 0;   /* display holds a result: a digit starts fresh */
 
 static char expr[256];
@@ -574,7 +575,7 @@ static void mem_clear(void){
 }
 
 void calcwin_open(void){
-    active=1; clear_all(); hist_open=0;
+    active=1; clear_all(); hist_open=0; hist_sel=-1;
     calc_load();
     serial_write("calc: ready\n");
 }
@@ -646,16 +647,37 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     }
     /* history panel clicks */
     if(hist_open){
-        int px=wx+ww/2+6, py=wy+ (wh/3)+6;
-        int i;
-        for(i=0;i<hist_n;i++){
-            int ry=py+i*18;
-            if(mx>=px&&mx<px+ww/2-12&&my>=ry&&my<ry+16){
-                /* recall result: parse after = */
-                char *eq=NULL; for(int _k=0; hist[i][_k]; _k++){ if(hist[i][_k]=='='){ eq=&hist[i][_k]; break; } }
-                if(eq){ eq+=2; { int _i=0; while(eq[_i]){ expr[_i]=eq[_i]; _i++; } expr[_i]='\0'; expr_len=_i; disp[0]='\0'; } }
+        int px=wx+ww/2, py=wy+ (wh/3);
+        int maxrows=(wh - wh/3 - 24 - 40)/18;
+        if(maxrows<1) maxrows=1;
+        for(int i=0;i<hist_n && i<maxrows;i++){
+            int ry=py+24+i*18;
+            if(mx>=px+6 && mx<px+ww/2-6 && my>=ry && my<ry+16){
+                hist_sel=i;
+                serial_write("calc: historique selection ");
+                serial_write_dec((uint64_t)i);
+                serial_write("\n");
                 return;
             }
+        }
+        int bx=px+8, by=wy+wh-34, bw=ww/2-16, bh=26;
+        if(mx>=bx && mx<bx+bw && my>=by && my<by+bh){
+            if(hist_sel<0 || hist_sel>=hist_n){
+                serial_write("calc: historique aucune selection\n");
+                return;
+            }
+            char *eq=NULL;
+            for(int _k=0; hist[hist_sel][_k]; _k++){ if(hist[hist_sel][_k]=='='){ eq=&hist[hist_sel][_k]; break; } }
+            if(eq){
+                eq+=2;
+                int _i=0; while(eq[_i] && _i<255){ expr[_i]=eq[_i]; _i++; }
+                expr[_i]='\0'; expr_len=_i; disp[0]='\0'; result_shown=0; err=0;
+                serial_write("calc: historique reprise ");
+                serial_write(expr);
+                serial_write("\n");
+                calc_save();
+            }
+            return;
         }
     }
     /* grid */
@@ -724,8 +746,19 @@ void calcwin_draw(int x,int y,int w,int h){
         gfx_fill(px,py,w/2,h-disp_h,gfx_rgb(0xFA,0xFA,0xFA));
         gfx_frame(px,py,w/2,h-disp_h,gfx_rgb(0xD0,0xD0,0xD0));
         gfx_text_ui(px+6,py+6,"Historique",gfx_rgb(0,0,0));
-        for(int i=0;i<hist_n;i++){
-            gfx_text_ui(px+6,py+24+i*18,hist[i],gfx_rgb(0x33,0x33,0x33));
+        int maxrows=(h - disp_h - 24 - 40)/18;
+        if(maxrows<1) maxrows=1;
+        if(hist_n==0) gfx_text_ui(px+6,py+24,"Aucun calcul",gfx_rgb(0x77,0x77,0x77));
+        for(int i=0;i<hist_n && i<maxrows;i++){
+            int ry=py+24+i*18;
+            if(i==hist_sel) gfx_fill(px+4,ry-2,w/2-8,16,gfx_rgb(0xCC,0xE4,0xF7));
+            gfx_text_ui(px+6,ry,hist[i],gfx_rgb(0x33,0x33,0x33));
         }
+        int bx=px+8, by=y+h-34, bw=w/2-16, bh=26;
+        gfx_fill(bx,by,bw,bh, hist_sel>=0 && hist_sel<hist_n ? gfx_rgb(0x00,0x78,0xD4) : gfx_rgb(0xD8,0xD8,0xD8));
+        gfx_frame(bx,by,bw,bh,gfx_rgb(0xB0,0xB0,0xB0));
+        const char *rl="Reprendre";
+        gfx_text_ui(bx+(bw-gfx_text_ui_width(rl))/2,by+7,rl,
+                    hist_sel>=0 && hist_sel<hist_n ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x77,0x77,0x77));
     }
 }

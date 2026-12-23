@@ -71,6 +71,7 @@ int desktop_key_pid(void);
  * this file's private palette: the wrapper repaints the cache and asks for a
  * whole frame, so the tile a user clicks is the wallpaper they get. */
 void desktop_wall_set(int style);
+void desktop_wall_image_set(const char *path);
 void desktop_accent_set(int idx);
 void desktop_set_anim(int on);
 void desktop_set_theme(int on);

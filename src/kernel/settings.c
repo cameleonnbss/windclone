@@ -32,6 +32,7 @@
 #include "wcabi.h"
 #include "string.h"
 #include "tmpfs.h"
+#include "photowin.h"
 #include "wallpaper_data.h"
 
 #define C_INK_S      (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A))
@@ -70,6 +71,13 @@ static void set_copy(char *dst, const char *src, int cap);
 static void settings_save(void);
 
 static int setting_wall = 1;
+static char setting_wall_image[96];
+static int setting_tz = 0;
+static const int tz_offsets[5] = { 0, 60, 0, -300, 540 };
+static const char *const tz_labels[5] = { "UTC", "Paris (UTC+1)", "Londres (UTC+0)", "New York (UTC-5)", "Tokyo (UTC+9)" };
+#define WALL_IMG_MAX 4
+static char wall_imgs[WALL_IMG_MAX][64];
+static int wall_img_n = 0;
 static int setting_accent = 0;
 static int setting_anim = 1;
 static int setting_theme = 0;   /* 0 clair, 1 sombre */
@@ -162,6 +170,78 @@ static void wall_thumb(int x, int y, int w, int h)
             if (sy >= wallpaper_h) sy = wallpaper_h - 1;
             const uint8_t *p = wallpaper_rgb + (sy * wallpaper_w + sx) * 3;
             gfx_pixel(x + col, y + row, gfx_rgb(p[0], p[1], p[2]));
+        }
+    }
+}
+
+static int wall_img_ext(const char *name)
+{
+    int n = 0; while (name[n]) n++;
+    if (n > 4) {
+        const char *e = name + n - 4;
+        if ((e[0] == '.' && (e[1] == 'p' || e[1] == 'P') && (e[2] == 'n' || e[2] == 'N') && (e[3] == 'g' || e[3] == 'G'))) return 1;
+        if ((e[0] == '.' && (e[1] == 'j' || e[1] == 'J') && (e[2] == 'p' || e[2] == 'P') && (e[3] == 'g' || e[3] == 'G'))) return 1;
+        if ((e[0] == '.' && (e[1] == 'b' || e[1] == 'B') && (e[2] == 'm' || e[2] == 'M') && (e[3] == 'p' || e[3] == 'P'))) return 1;
+    }
+    if (n > 5) {
+        const char *e = name + n - 5;
+        if ((e[0] == '.' && (e[1] == 'j' || e[1] == 'J') && (e[2] == 'p' || e[2] == 'P') && (e[3] == 'e' || e[3] == 'E') && (e[4] == 'g' || e[4] == 'G'))) return 1;
+    }
+    return 0;
+}
+
+static void wall_images_scan(void)
+{
+    wall_img_n = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; wall_img_n < WALL_IMG_MAX && vfs_dirent(i, &de) == 0; i++) {
+        if (de.flags & WC_ENTRY_DIR) continue;
+        const char *name = de.name;
+        if (name[0] == '/') name++;
+        if (strncmp(name, "Images/", 7) != 0) continue;
+        const char *base = name + 7;
+        if (base[0] == '\0') continue;
+        int nested = 0;
+        for (int z = 0; base[z]; z++) if (base[z] == '/') { nested = 1; break; }
+        if (nested) continue;
+        if (!wall_img_ext(base)) continue;
+        int k = 0;
+        while (base[k] && k < 63) { wall_imgs[wall_img_n][k] = base[k]; k++; }
+        wall_imgs[wall_img_n][k] = '\0';
+        wall_img_n++;
+    }
+    for (int i = 1; i < wall_img_n; i++) {
+        char tmp[64]; int k = 0;
+        while (wall_imgs[i][k]) { tmp[k] = wall_imgs[i][k]; k++; }
+        tmp[k] = '\0';
+        int j = i - 1;
+        while (j >= 0 && strcmp(wall_imgs[j], tmp) > 0) {
+            k = 0; while (wall_imgs[j][k]) { wall_imgs[j + 1][k] = wall_imgs[j][k]; k++; }
+            wall_imgs[j + 1][k] = '\0';
+            j--;
+        }
+        k = 0; while (tmp[k]) { wall_imgs[j + 1][k] = tmp[k]; k++; }
+        wall_imgs[j + 1][k] = '\0';
+    }
+}
+
+static void wall_img_thumb(const char *path, int tx, int ty, int tw, int th)
+{
+    gfx_fill(tx, ty, tw, th, C_CARD_S);
+    int iw = 0, ih = 0;
+    const uint8_t *src = photowin_decode_file(path, &iw, &ih);
+    if (src == NULL || iw <= 0 || ih <= 0) return;
+    int sx = 0, sy = 0;
+    if (iw * th > ih * tw) sx = (iw - ih * tw / th) / 2;
+    else sy = (ih - iw * th / tw) / 2;
+    for (int row = 0; row < th; row++) {
+        for (int col = 0; col < tw; col++) {
+            int px = sx + col * iw / tw;
+            int py = sy + row * ih / th;
+            if (px >= iw) px = iw - 1;
+            if (py >= ih) py = ih - 1;
+            const uint8_t *p = src + (py * iw + px) * 3;
+            gfx_pixel(tx + col, ty + row, gfx_rgb(p[0], p[1], p[2]));
         }
     }
 }
@@ -292,8 +372,9 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
         int tx = x + i * (tw + 12);
         int ty = y + 90;
         int hot = mx >= tx && mx < tx + tw && my >= ty && my < ty + th;
+        int selected = (setting_wall_image[0] == '\0' && i + 1 == desktop_wall_style());
         gfx_round_rect(tx - 2, ty - 2, tw + 4, th + 4, 7,
-                       i + 1 == desktop_wall_style() ? C_ACCENT_S :
+                       selected ? C_ACCENT_S :
                        hot ? gfx_rgb(0x8A, 0x8A, 0x8A) : C_BORDER_S);
         if (i == 0) {
             wall_thumb(tx, ty, tw, th);
@@ -312,7 +393,7 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
         }
         const char *name = i == 0 ? "Photo" : i == 1 ? "Aurore" : "Nuit";
         gfx_text_ui(tx, ty + th + 8, name,
-                    i + 1 == desktop_wall_style() ? C_ACCENT_S : C_MUTED_S);
+                    selected ? C_ACCENT_S : C_MUTED_S);
     }
 
     int ay = y + 90 + th + 40;
@@ -362,6 +443,26 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     int tsx = x + w - 52, tsy = sy + 18;
     gfx_round_rect(tsx, tsy, 44, 24, 12, setting_size ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(tsx + (setting_size ? 22 : 2), tsy + 2, 20, 20, 10, C_WHITE_S);
+
+    /* Images de /Images : vignettes reelles decodees depuis le dossier. */
+    wall_images_scan();
+    int iy = sy + 58;
+    gfx_text_ui_bold(x, iy, "Images de /Images", C_INK_S);
+    int iw = 116, ih = 44, gap = 10;
+    for (int i = 0; i < wall_img_n && i < WALL_IMG_MAX; i++) {
+        int tx = x + i * (iw + gap), ty2 = iy + 22;
+        char path[128]; int pi = 0;
+        const char *pre = "/Images/";
+        while (pre[pi]) { path[pi] = pre[pi]; pi++; }
+        for (int k = 0; wall_imgs[i][k] && pi < 127; k++) path[pi++] = wall_imgs[i][k];
+        path[pi] = '\0';
+        int sel = setting_wall_image[0] != '\0' && strcmp(setting_wall_image, path) == 0;
+        gfx_round_rect(tx - 2, ty2 - 2, iw + 4, ih + 4, 5, sel ? C_ACCENT_S : C_BORDER_S);
+        wall_img_thumb(path, tx, ty2, iw, ih);
+        gfx_text_ui_ellipsis(tx, ty2 + ih + 5, wall_imgs[i], iw,
+                             sel ? C_ACCENT_S : C_MUTED_S);
+    }
+    if (wall_img_n == 0) gfx_text_ui(x, iy + 26, "Aucune image dans /Images", C_MUTED_S);
 }
 
 #define APPS_MAX 96
@@ -764,6 +865,20 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
     }
     gfx_text_ui(x, y + 252, "La langue s'applique tout de suite a l'interface.",
                 C_MUTED_S);
+
+    gfx_fill(x, y + 280, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 296, "Fuseau horaire", C_INK_S);
+    for (int i = 0; i < 5; i++) {
+        int bx = x + (i % 3) * 174;
+        int by = y + 324 + (i / 3) * 40;
+        int sel = (i == setting_tz);
+        gfx_round_rect(bx, by, 164, 30, 4, sel ? C_ACCENT_S : C_CARD_S);
+        if (!sel) gfx_round_rect(bx, by, 164, 30, 4, C_BORDER_S);
+        gfx_text_ui(bx + (164 - gfx_text_ui_width(tz_labels[i])) / 2, by + 8,
+                    tz_labels[i], sel ? C_WHITE_S : C_INK_S);
+    }
+    gfx_text_ui(x, y + 414, "Le fuseau et le format 24 h/12 h s'appliquent a la barre des taches.",
+                C_MUTED_S);
 }
 
 static void page_about(int x, int y, int w, int h)
@@ -952,6 +1067,10 @@ static void settings_save(void)
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
     nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\nimage=");
+    settings_append(buf, &p, setting_wall_image);
+    settings_append(buf, &p, "\ntz=");
+    settings_append_int(buf, &p, setting_tz);
     settings_append(buf, &p, "\naccent=");
     ni=0; v=setting_accent;
     if (v == 0) nbuf[ni++] = '0';
@@ -1039,6 +1158,9 @@ int settings_is_first_boot(void) { return settings_first_boot; }
 void settings_load(void)
 {
     setting_wall = 1;
+    setting_wall_image[0] = '\0';
+    setting_tz = 0;
+    rtc_set_tz_offset(0);
     setting_accent = 0;
     setting_anim = 1;
     setting_theme = 0;
@@ -1157,6 +1279,12 @@ void settings_load(void)
             if (strncmp(q, "fond=", 5) == 0) {
                 q += 5; setting_wall = 0;
                 while (*q >= '0' && *q <= '9') { setting_wall = setting_wall * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "image=", 6) == 0) {
+                set_copy_line(setting_wall_image, q + 6, (int)sizeof setting_wall_image);
+            } else if (strncmp(q, "tz=", 3) == 0) {
+                q += 3; setting_tz = 0;
+                while (*q >= '0' && *q <= '9') { setting_tz = setting_tz * 10 + (*q - '0'); q++; }
+                if (setting_tz < 0 || setting_tz > 4) setting_tz = 0;
             } else if (strncmp(q, "accent=", 7) == 0) {
                 q += 7; setting_accent = 0;
                 while (*q >= '0' && *q <= '9') { setting_accent = setting_accent * 10 + (*q - '0'); q++; }
@@ -1221,7 +1349,10 @@ void settings_load(void)
         q++;
     }
 
-    desktop_wall_set(setting_wall);
+    if (setting_wall_image[0] != '\0')
+        desktop_wall_image_set(setting_wall_image);
+    else
+        desktop_wall_set(setting_wall);
     desktop_accent_set(setting_accent);
     desktop_set_anim(setting_anim);
     desktop_set_theme(setting_theme);
@@ -1233,6 +1364,12 @@ void settings_load(void)
     serial_write(setting_sound ? " muted=0\n" : " muted=1\n");
     i18n_set_lang(setting_lang);
     rtc_set_offset(setting_offset);
+    rtc_set_tz_offset((long)tz_offsets[setting_tz] * 60L);
+    serial_write("settings: timezone ");
+    serial_write_dec((uint64_t)setting_tz);
+    serial_write(" offset ");
+    serial_write_dec((uint64_t)tz_offsets[setting_tz]);
+    serial_write("\n");
     net_set_enabled(setting_net_enabled);
     if (net_config_set(setting_net_dhcp, setting_net_ip, setting_net_mask,
                        setting_net_gw, setting_net_dns) < 0) {
@@ -1272,6 +1409,12 @@ void settings_load(void)
     serial_write(setting_theme ? "dark" : "light");
     serial_write(" wall=");
     serial_write_dec((uint64_t)setting_wall);
+    serial_write(" tz=");
+    serial_write_dec((uint64_t)setting_tz);
+    if (setting_wall_image[0]) {
+        serial_write(" image=");
+        serial_write(setting_wall_image);
+    }
     serial_write("\n");
     serial_write("settings: loaded\n");
 }
@@ -1610,11 +1753,30 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             int tx = cx + i * (tw + 12);
             int ty = y + 24 + 90;
             if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+                setting_wall_image[0] = '\0';
                 setting_wall = i + 1;
                 desktop_wall_set(i + 1);
                 settings_save();
                 serial_write("settings: wallpaper ");
                 serial_write_dec((uint64_t)(i + 1));
+                serial_write("\n");
+                return 1;
+            }
+        }
+        wall_images_scan();
+        int imgty = y + 24 + 410 + th;
+        for (int i = 0; i < wall_img_n && i < WALL_IMG_MAX; i++) {
+            int tx = cx + i * (116 + 10);
+            if (mx >= tx && mx < tx + 116 && my >= imgty && my < imgty + 44) {
+                int pi = 0;
+                const char *pre = "/Images/";
+                while (pre[pi] && pi < 95) { setting_wall_image[pi] = pre[pi]; pi++; }
+                for (int k = 0; wall_imgs[i][k] && pi < 95; k++) setting_wall_image[pi++] = wall_imgs[i][k];
+                setting_wall_image[pi] = '\0';
+                desktop_wall_image_set(setting_wall_image);
+                settings_save();
+                serial_write("settings: wallpaper image ");
+                serial_write(setting_wall_image);
                 serial_write("\n");
                 return 1;
             }
@@ -1691,6 +1853,22 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     }
 
     if (page == 7) {
+        int tzy = y + 24 + 324;
+        for (int i = 0; i < 5; i++) {
+            int bx = cx + (i % 3) * 174;
+            int by = tzy + (i / 3) * 40;
+            if (mx >= bx && mx < bx + 164 && my >= by && my < by + 30) {
+                setting_tz = i;
+                rtc_set_tz_offset((long)tz_offsets[i] * 60L);
+                settings_save();
+                serial_write("settings: timezone ");
+                serial_write_dec((uint64_t)i);
+                serial_write(" offset ");
+                serial_write_dec((uint64_t)tz_offsets[i]);
+                serial_write("\n");
+                return 1;
+            }
+        }
         int fy = y + 24 + 92;
         for (int i = 0; i < 2; i++) {
             int bx = cx + i * 124;
@@ -1889,6 +2067,7 @@ void settings_toggle_anim(void)
 }
 void settings_cycle_wall(void)
 {
+    setting_wall_image[0] = '\0';
     setting_wall = (setting_wall % 3) + 1;
     desktop_wall_set(setting_wall);
     settings_save();
@@ -1900,6 +2079,7 @@ void settings_store_wall(int style)
 {
     if (style < 1) style = 1;
     if (style > 3) style = 3;
+    setting_wall_image[0] = '\0';
     setting_wall = style;
     settings_save();
     serial_write("settings: wallpaper ");

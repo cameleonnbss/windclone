@@ -756,6 +756,7 @@ static void load_paint_path(const char *path) {
     filename_len = (int)strlen(filename);
     has_file = 1;
     log_painted("paint: loaded ", path);
+    serial_write("paint: changed\n");
 }
 
 #define PAINT_AUTOSAVE "/paint.autosave"
@@ -1117,10 +1118,10 @@ void paint_key(int ch) {
         return;
     }
     if (ch == 'a' || ch == 'A') { dlg_open(1, dlg_dir); return; }
-    if (ch == 'c' || ch == 'C') { color_idx = (color_idx + 1) % 8; eraser = 0; return; }
-    if (ch == '+' || ch == '=') { if (brush < 8) brush++; return; }
-    if (ch == '-' || ch == '_') { if (brush > 1) brush--; return; }
-    if (ch == 'e' || ch == 'E') { eraser = !eraser; return; }
+    if (ch == 'c' || ch == 'C') { color_idx = (color_idx + 1) % 8; eraser = 0; serial_write("paint: color "); serial_write_dec((uint64_t)color_idx); serial_write("\n"); return; }
+    if (ch == '+' || ch == '=') { if (brush < 8) brush++; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); return; }
+    if (ch == '-' || ch == '_') { if (brush > 1) brush--; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); return; }
+    if (ch == 'e' || ch == 'E') { eraser = !eraser; serial_write(eraser ? "paint: eraser on\n" : "paint: eraser off\n"); return; }
     if (ch == 'x' || ch == 'X') { undo_push(); canvas_clear(); serial_write("paint: cleared\n"); return; }
 }
 
@@ -1284,11 +1285,11 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
             int base = wx + 238;
             for (int i = 0; i < 8; i++) {
                 int x = base + i * 24;
-                if (mx >= x && mx < x + 20) { color_idx = i; eraser = 0; }
+                if (mx >= x && mx < x + 20) { color_idx = i; eraser = 0; serial_write("paint: color "); serial_write_dec((uint64_t)color_idx); serial_write("\n"); }
             }
-            if (mx >= base + 8 * 24 + 8 && mx < base + 8 * 24 + 28) { if (brush > 1) brush--; }
-            if (mx >= base + 8 * 24 + 32 && mx < base + 8 * 24 + 52) { if (brush < 8) brush++; }
-            if (mx >= base + 8 * 24 + 60 && mx < base + 8 * 24 + 108) eraser = !eraser;
+            if (mx >= base + 8 * 24 + 8 && mx < base + 8 * 24 + 28) { if (brush > 1) brush--; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); }
+            if (mx >= base + 8 * 24 + 32 && mx < base + 8 * 24 + 52) { if (brush < 8) brush++; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); }
+            if (mx >= base + 8 * 24 + 60 && mx < base + 8 * 24 + 108) { eraser = !eraser; serial_write(eraser ? "paint: eraser on\n" : "paint: eraser off\n"); }
             if (mx >= base + 8 * 24 + 112 && mx < base + 8 * 24 + 160) {
                 canvas_clear(); serial_write("paint: cleared\n");
             }

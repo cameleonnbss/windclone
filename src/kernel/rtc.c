@@ -42,9 +42,13 @@ static int hour = -1, minute = -1, second = -1;   /* the last good read         
 static int mday = -1, rmonth = -1, ryear = -1;
 static long rtc_offset_sec = 0;                   /* user time adjustment          */
 
+static long rtc_tz_sec = 0;
+
 void rtc_set_offset(long seconds) { rtc_offset_sec = seconds; }
 long rtc_get_offset(void) { return rtc_offset_sec; }
 void rtc_adjust_time(int delta_seconds) { rtc_offset_sec += delta_seconds; }
+void rtc_set_tz_offset(long seconds) { rtc_tz_sec = seconds; }
+long rtc_get_tz_offset(void) { return rtc_tz_sec; }
 
 /* Add the user offset to a chip reading. Handles day rollover in both
  * directions so moving the hour across midnight moves the date too. */
@@ -52,9 +56,10 @@ static void apply_offset(int *h, int *m, int *s, int *dd, int *mo, int *yy)
 {
     long total, days;
 
-    if (rtc_offset_sec == 0)
+    long off = rtc_offset_sec + rtc_tz_sec;
+    if (off == 0)
         return;
-    total = (long)(*h) * 3600L + (long)(*m) * 60L + (long)(*s) + rtc_offset_sec;
+    total = (long)(*h) * 3600L + (long)(*m) * 60L + (long)(*s) + off;
     days = total / 86400L;
     if (total < 0 && total % 86400L != 0)
         days--;

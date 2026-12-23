@@ -66,4 +66,9 @@ void rtc_set_offset(long seconds);
 long rtc_get_offset(void);
 void rtc_adjust_time(int delta_seconds);
 
+/* Timezone offset in seconds, kept apart from the user adjustment so
+ * choosing a timezone in Parametres does not overwrite the clock adjustment. */
+void rtc_set_tz_offset(long seconds);
+long rtc_get_tz_offset(void);
+
 #endif

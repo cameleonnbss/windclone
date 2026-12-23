@@ -1759,6 +1759,16 @@ static void ex_delete_now(void)
     ex_scan();
 }
 
+static void ex_delete_prompt(void)
+{
+    ex_confirming = 1;
+    ex_emptying = 0;
+    ex_confirm_len = 0;
+    ex_confirm_buf[0] = '\0';
+    ex_status_set(tr("taper_oui_puis_entree_pour_confirmer"));
+    klog("wm: explorer delete confirm");
+}
+
 static void ex_delete(void)
 {
     int has = (ex_has_selection());
@@ -1767,17 +1777,24 @@ static void ex_delete(void)
         ex_status_set(tr("selectionnez_un_element"));
         return;
     }
-    /* Recycle (move to bin) is immediate, like Windows. Only a permanent
-     * delete inside the Recycle Bin asks for an explicit OUI. */
+    /* Toolbar Supprimer recycles immediately; the Delete key goes through
+     * ex_delete_key(), which always asks for confirmation first. */
     if (strcmp(ex_path, tr("recycle_bin")) != 0) {
         ex_delete_now();
         return;
     }
-    ex_confirming = 1;
-    ex_confirm_len = 0;
-    ex_confirm_buf[0] = '\0';
-    ex_status_set(tr("taper_oui_puis_entree_pour_confirmer"));
-    klog("wm: explorer delete confirm");
+    ex_delete_prompt();
+}
+
+static void ex_delete_key(void)
+{
+    int has = (ex_has_selection());
+    if (!has) { for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { has = 1; break; } }
+    if (!has) {
+        ex_status_set(tr("selectionnez_un_element"));
+        return;
+    }
+    ex_delete_prompt();
 }
 
 /* --- recycle bin and drag/drop ----------------------------------------- */
@@ -4742,7 +4759,7 @@ void explorer_copy(void) { ex_copy_selected(0); }
 void explorer_cut(void) { ex_copy_selected(1); }
 void explorer_paste(void) { ex_paste(); }
 void explorer_rename_selected(void) { ex_rename(); }
-void explorer_delete_selected(void) { ex_delete(); }
+void explorer_delete_selected(void) { ex_delete_key(); }
 void explorer_new_folder(void) { ex_new_folder(); }
 void explorer_select_all(void) {
     for (int i = 0; i < EX_MAX; i++) ex_selected[i] = (i < ex_count) ? 1 : 0;
