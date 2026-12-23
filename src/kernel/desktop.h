@@ -108,6 +108,7 @@ void desktop_open_wordpad(const char *path);
 void desktop_open_weather(void);
 void desktop_open_note(const char *path);
 void desktop_open_snip(void);
+void desktop_open_calendar(void);
 void desktop_snip_begin(int mode);
 void desktop_launch_app(const char *name);
 void desktop_open_file(const char *path);
