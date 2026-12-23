@@ -1,0 +1,5 @@
+Mesures de chargement dans QEMU (WindClone 0.1.448, heure synchronisee par le reseau)
+github.com (https://github.com/) : 533238 octets, duration=590ms, CERT VALIDE
+github.com/psf/requests (https://github.com/psf/requests) : 282119 octets, duration=780ms, CERT VALIDE
+youtube.com (https://www.youtube.com/) : 908433 octets, duration=1110ms, CERT VALIDE
+accounts.google.com/ServiceLogin (https://accounts.google.com/ServiceLogin) : 945054 octets, duration=1020ms, CERT VALIDE

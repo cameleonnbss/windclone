@@ -2833,6 +2833,78 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-browser-download-open.png")
         print("TELECHARGEMENTS OK: real download listed and opened with imgview")
 
+    elif sc == "downloads":
+        # Page de telechargements : progression, liste TERMINE et bouton Ouvrir.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/downloads.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title Telechargements", timeout=90)
+        mon.key("1")
+        mark, _ = wait_serial_after(mark, r"browser: download start demo\.jpg", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: download progress \d+% \d+ o/s demo\.jpg", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: downloaded \d+ bytes to /Telechargements/demo\.jpg", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: download progress 100% \d+ o/s demo\.jpg done", timeout=30)
+        mon.click(302, 116)
+        mark, _ = wait_serial_after(mark, r"browser: downloads panel open 1", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: download list demo\.jpg \d+ TERMINE", timeout=20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-downloads.png")
+        mon.click(200, 160)
+        mark, _ = wait_serial_after(mark, r"browser: download open /Telechargements/demo\.jpg", timeout=20)
+        mark, _ = wait_serial_after(mark, r"wm: program window opened 'imgview' pid \d+", timeout=30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-downloads-open.png")
+        print("DOWNLOADS OK: progression, liste TERMINE, Ouvrir le fichier -> imgview")
+
+    elif sc == "heavyjs":
+        # Page avec JS moderne (modules, async/await, optional chaining, champs
+        # prives) : Duktape signale ses erreurs, la page reste lisible, la
+        # video et le formulaire marchent toujours.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/heavy.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title Robustesse JS", timeout=90)
+        txt = read_log()[mark0:]
+        if "js: scripts=" not in txt or "js: erreur script" not in txt:
+            raise SystemExit("heavyjs: modern script errors were not logged")
+        if "Contenu lisible garanti" not in txt:
+            raise SystemExit("heavyjs: page text missing after modern script errors")
+        if "Video demo MP4" not in txt or "Nom:" not in txt:
+            raise SystemExit("heavyjs: video or form missing")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-heavyjs.png")
+        mark = len(read_log())
+        mon.key("tab")
+        time.sleep(0.2)
+        mon.type_text("user")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: title POST OK", timeout=30)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-heavyjs-post.png")
+        print("HEAVYJS OK: erreurs JS modernes absorbees, texte/video/formulaire lisibles, POST OK")
+
+    elif sc == "clocknet":
+        # RTC laisse au 01/01/2025 : le demarrage lit l'heure par l'en-tete
+        # HTTP Date, puis HTTPS passe avec un certificat valide.
+        mark, _ = wait_serial_after(0, r"rtc: network time synced offset -?\d+ s", timeout=90)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser https://github.com/psf/requests\n")
+        mark, _ = wait_serial_after(mark0, r"browser: navigate https://github\.com/psf/requests", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title ", timeout=120)
+        txt = read_log()[mark0:]
+        if "CERT VALIDE" not in txt:
+            raise SystemExit("clocknet: HTTPS certificate not valid after network time sync")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-clocknet.png")
+        print("CLOCKNET OK: heure reseau appliquee au demarrage, certificat HTTPS valide")
+
     elif sc == "findpage":
         # Ctrl+F opens the find box, highlights matches, Enter moves to the
         # next match and Escape closes it and clears the highlights.
@@ -2978,6 +3050,61 @@ def scenario_actions(sc, mon, W, H):
         mon.key("q")
         mark, f = wait_serial_after(mark, r"vidplay: stream final .*", timeout=60)
         print("YTSTREAM OK: " + m.group(0) + " | " + f.group(0))
+
+    elif sc == "ytcontrols":
+        # YouTube reel : choix de qualite limite au decodeur (H.264 + AAC-LC),
+        # lecture, pause, avance d'une image, reprise, plein ecran, capture.
+        mon.qmp.chord("meta_l-r")
+        wait_serial(r"wm: run dialog opened", timeout=30)
+        time.sleep(0.3)
+        mon.type_text("browser")
+        time.sleep(0.3)
+        mon.key("ret")
+        wait_serial(r"wm: run 'browser'", timeout=30)
+        wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=60)
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/watch", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: yt qualites decodeur:", timeout=300)
+        mark, _ = wait_serial_after(mark, r"browser: yt qualite choisie .* limite=\d+p", timeout=30)
+        # Lien 3 = premiere qualite proposee dans la page (limitee au decodeur).
+        mon.key("3")
+        mark, _ = wait_serial_after(mark, r"browser: yt qualite choisie .* limite=[1-9]\d*p", timeout=30)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-yt-qualities.png")
+        mark = len(read_log())
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"vidplay: stream on-demand range mode", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: stream first frame ready", timeout=120)
+        time.sleep(2.0)
+        mark = len(read_log())
+        mon.key("spc")
+        mark, _ = wait_serial_after(mark, r"video: pause", timeout=20)
+        mark, _ = wait_serial_after(mark, r"vidplay: stream paused", timeout=20)
+        mark = len(read_log())
+        mon.key("right")
+        mark, _ = wait_serial_after(mark, r"vidplay: stream step frame \d+", timeout=20)
+        mark = len(read_log())
+        mon.key("spc")
+        mark, _ = wait_serial_after(mark, r"vidplay: stream resumed", timeout=20)
+        mark = len(read_log())
+        mon.key("f")
+        mark, _ = wait_serial_after(mark, r"vidplay: fullscreen on", timeout=20)
+        mark, _ = wait_serial_after(mark, r"wm: window fullscreen on", timeout=20)
+        mark, _ = wait_serial_after(mark, r"vidplay: stream stats pos_ms=(3[0-9]{3}|[4-9][0-9]{3}) .*images=[1-9]\d* .*audio_samples=[1-9]\d*", timeout=120)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-yt-controls.png")
+        mark = len(read_log())
+        mon.key("f")
+        mark, _ = wait_serial_after(mark, r"vidplay: fullscreen off", timeout=20)
+        mark = len(read_log())
+        mon.key("q")
+        mark, f = wait_serial_after(mark, r"vidplay: stream final .*", timeout=60)
+        print("YTCONTROLS OK: qualite limitee decodeur, pause, avance image, reprise, plein ecran | " + f.group(0))
 
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles
@@ -10292,6 +10419,18 @@ MARKERS = {
                     "vidplay: sync end",
                     "vidplay: done frames="],
     "ytstream": ["vidplay: stream on-demand range mode", "vidplay: stream final"],
+    "ytcontrols": ["browser: yt qualites decodeur:", "vidplay: stream paused",
+                   "vidplay: stream step frame", "vidplay: stream resumed",
+                   "vidplay: fullscreen on", "vidplay: fullscreen off",
+                   "vidplay: stream final"],
+    "googleauth": ["browser: google login form", "Connexion refusee",
+                   "Code a deux etapes demande", "Consentement Google",
+                   "browser: session connecte cookie=wc_session"],
+    "clocknet": ["rtc: network time synced offset", "CERT VALIDE"],
+    "heavyjs": ["browser: title Robustesse JS", "browser: title POST OK"],
+    "downloads": ["browser: download progress 100%", "browser: downloads panel open 1",
+                  "browser: download open /Telechargements/demo.jpg"],
+    "bookmarks": ["browser: favorites page open 1", "browser: favorite open "],
     "youtubefast": ["browser: stream http://10.0.2.2:8080/demo_fast.mp4",
                     "vidplay: first frame at",
                     "vidplay: done frames="],
@@ -15764,6 +15903,137 @@ def run_lockattempts_scenario(iso, shot=None):
     print("    ok: lockattempts -> Verrouiller ferme la session, compteur 1/3 puis 2/3, bon mot de passe rouvre avec la fenetre")
 
 
+
+def run_googleauth_scenario(iso, shot=None):
+    """Connexion Google complete sur un serveur local qui reproduit les pages
+    WebLite : formulaire, mauvais identifiant refuse, mot de passe, code a deux
+    etapes avec explication, consentement, cookies de session puis redemarrage."""
+    disk = _fresh_disk("googleauth")
+    webdir = tempfile.mkdtemp(prefix="wcweb-googleauth-")
+    def start_web():
+        w = subprocess.Popen(
+            [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.0)
+        return w
+    web = start_web()
+    log1, mon1, qmp1 = ("/tmp/wc-googleauth-boot1.log",
+                        "/tmp/wc-googleauth-boot1-mon", "/tmp/wc-googleauth-boot1-qmp")
+    try:
+        proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+        try:
+            _wc_clean_desktop(mon, W, H)
+            mark = _ui_run_open(mon, log1, "browser",
+                                r"wm: program window opened 'browser' pid", 40)
+            time.sleep(0.5)
+            mon.click(300, 127)
+            _settings_wait(log1, r"browser: address click", 20)
+            mon.type_text("http://10.0.2.2:8080/google-signin/identifier\n")
+            _settings_wait(log1, r"browser: google step identifier", 60)
+            _settings_wait(log1, r"browser: google login form", 30)
+            _settings_wait(log1, r"browser: title Connexion Google", 30)
+            txt = open(log1, errors="replace").read()
+            if "Adresse e-mail ou telephone" not in txt:
+                raise SystemExit("googleauth: missing identifier label")
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-googleauth-identifier.png")
+            # Mauvais identifiant : refus propre, page lisible, pas de session.
+            mark = _log_size(log1)
+            mon.key("tab")
+            time.sleep(0.2)
+            mon.type_text("mauvais@example.test")
+            mon.key("ret")
+            _settings_wait_after(log1, mark, r"browser: google step rejected", 30)
+            _settings_wait_after(log1, mark, r"[Cc]onnexion (est )?refusee", 30)
+            txt = open(log1, errors="replace").read()
+            if "Bienvenue user" in txt:
+                raise SystemExit("googleauth: bad identifier opened a session")
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-googleauth-refus.png")
+            # Bon identifiant -> redirection vers le mot de passe.
+            mark = _log_size(log1)
+            mon.key("tab")
+            time.sleep(0.2)
+            mon.type_text("user@example.test")
+            mon.key("ret")
+            _settings_wait_after(log1, mark, r"browser: google step password", 30)
+            _settings_wait_after(log1, mark, r"Saisissez votre mot de passe", 30)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-googleauth-password.png")
+            mark = _log_size(log1)
+            mon.key("tab")
+            time.sleep(0.2)
+            mon.type_text("motdepasse")
+            mon.key("ret")
+            _settings_wait_after(log1, mark, r"browser: google step 2fa", 30)
+            _settings_wait_after(log1, mark, r"Code a deux etapes demande", 30)
+            _settings_wait_after(log1, mark, r"Code de verification", 30)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-googleauth-2fa.png")
+            # Mauvais code refuse proprement, puis bon code -> consentement.
+            mark = _log_size(log1)
+            mon.key("tab")
+            time.sleep(0.2)
+            mon.type_text("000000")
+            mon.key("ret")
+            _settings_wait_after(log1, mark, r"Code incorrect", 30)
+            mark = _log_size(log1)
+            mon.key("tab")
+            time.sleep(0.2)
+            mon.type_text("123456")
+            mon.key("ret")
+            _settings_wait_after(log1, mark, r"browser: google step consent", 30)
+            _settings_wait_after(log1, mark, r"Consentement Google", 30)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-googleauth-consent.png")
+            mark = _log_size(log1)
+            mon.key("ret")
+            _settings_wait_after(log1, mark, r"browser: title Bienvenue user", 30)
+            _settings_wait_after(log1, mark, r"browser: session connecte cookie=wc_session", 30)
+            _settings_wait_after(log1, mark, r"Utilisateur connecte: user", 30)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-googleauth-session.png")
+        finally:
+            _settings_quit(proc, mon)
+        web.terminate(); web.wait(timeout=5)
+    finally:
+        try: web.terminate()
+        except Exception: pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    time.sleep(0.5)
+    # Redemarrage sur le meme disque : la session Google survit dans cookies.txt.
+    webdir2 = tempfile.mkdtemp(prefix="wcweb-googleauth2-")
+    web2 = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir2],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    log2, mon2, qmp2 = ("/tmp/wc-googleauth-boot2.log",
+                        "/tmp/wc-googleauth-boot2-mon", "/tmp/wc-googleauth-boot2-qmp")
+    try:
+        proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+        try:
+            _settings_wait(log2, r"disk_load: file /Users/user/cookies\.txt", 30)
+            mark = _ui_run_open(mon2, log2, "browser",
+                                r"wm: program window opened 'browser' pid", 40)
+            time.sleep(0.5)
+            mon2.click(300, 127)
+            _settings_wait(log2, r"browser: address click", 20)
+            mon2.type_text("http://10.0.2.2:8080/bienvenue\n")
+            _settings_wait(log2, r"browser: title Bienvenue user", 60)
+            _settings_wait(log2, r"browser: session connecte cookie=wc_session", 30)
+            _settings_wait(log2, r"Utilisateur connecte: user", 30)
+            time.sleep(0.4)
+            mon2.shot("/tmp/wc-googleauth-redemarrage.png")
+            if shot:
+                mon2.shot(shot)
+        finally:
+            _settings_quit(proc2, mon2)
+    finally:
+        web2.terminate(); web2.wait(timeout=5)
+        shutil.rmtree(webdir2, ignore_errors=True)
+    print("    ok: googleauth -> formulaire, mauvais identifiant/code refuses proprement, mot de passe, 2FA expliqué, consentement, cookies et session apres redemarrage")
+
+
 def run_bookmarks_scenario(iso, shot=None):
     """Star in the address bar adds favorites; the Favoris page lists, opens
     and removes them; favorites survive a reboot."""
@@ -17912,6 +18182,9 @@ def main():
     if sc == "lockattempts":
         run_lockattempts_scenario(iso, shot)
         return
+    if sc == "googleauth":
+        run_googleauth_scenario(iso, shot)
+        return
     if sc == "bookmarks":
         run_bookmarks_scenario(iso, shot)
         return
@@ -18127,7 +18400,7 @@ def main():
               "browserlarge", "browsertabs", "tabs", "navbar", "history",
               "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
-              "browserreal", "browserlive", "browserjs"):
+              "browserreal", "browserlive", "browserjs", "heavyjs", "downloads"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -18152,6 +18425,26 @@ def main():
                 fh.write(JS_BODY)
             with open(os.path.join(webdir, "ext.js"), "w") as fh:
                 fh.write(EXT_JS)
+            if sc == "heavyjs":
+                with open(os.path.join(webdir, "heavy.html"), "w") as fh:
+                    fh.write('<html><head><title>Robustesse JS</title></head><body>'
+                             '<h1>Page JS moderne</h1>'
+                             '<p>Contenu lisible garanti malgre les erreurs de script.</p>'
+                             '<script type="module">import x from "./absent.js"; const f = async () => { await import("./x.js"); }; class A { #champ = 1; }</script>'
+                             '<script>const f = (a) => a?.b ?? 1; const g = async () => { for await (const x of []) {} }; const h = obj?.()();</script>'
+                             '<p><a href="/demo.mp4">Video demo MP4</a></p>'
+                             '<video controls src="/demo.mp4" width="320" height="240">Video locale</video>'
+                             '<form method="post" action="/post">'
+                             '<p>Nom: <input type="text" name="nom" placeholder="nom"></p>'
+                             '<p><input type="submit" value="Envoyer"></p></form>'
+                             '<p>Fin de page robuste.</p></body></html>')
+            if sc == "downloads":
+                with open(os.path.join(webdir, "downloads.html"), "w") as fh:
+                    fh.write('<html><head><title>Telechargements</title></head><body>'
+                             '<h1>Page de telechargements</h1>'
+                             '<p><a href="/demo.jpg">Image demo JPEG</a></p>'
+                             '<p><a href="/slow.bin">Fichier lent</a></p>'
+                             '<p><a href="/fast.bin">Fichier rapide</a></p></body></html>')
             if sc == "browserjs":
                 huge = ['<html><head><title>Grande Page 600K</title>'
                         '<meta name="description" content="Page locale de plus de 512 Kio, servie en gzip.">'
@@ -18259,9 +18552,12 @@ def main():
         udp_thread = threading.Thread(target=_udp_echo, daemon=True)
         udp_thread.start()
     rtc_base = "2026-08-21T05:37:13"
-    if sc in ("browsersites", "browserhttps", "browserca", "https_real",
-              "githubshot", "youtubeshot", "tls", "tlscert", "ytstream",
-              "githubpages", "youtubelogin"):
+    if sc in ("browsersites", "githubshot", "youtubeshot", "ytstream",
+              "ytcontrols", "githubpages", "youtubelogin", "clocknet"):
+        # Plus de date fixe ni d'heure hote pre-reglee : l'horloge part de
+        # 2025-01-01 et le noyau la regle au demarrage par l'en-tete Date HTTP.
+        rtc_base = "2025-01-01T00:00:00"
+    elif sc in ("browserhttps", "browserca", "https_real", "tls", "tlscert"):
         rtc_base = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     proc = subprocess.Popen(
         ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",

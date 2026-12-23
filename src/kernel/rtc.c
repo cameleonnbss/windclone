@@ -28,11 +28,11 @@
 #define RTC_MONTH   0x08
 #define RTC_YEAR    0x09      /* two-digit year; the century is not stored here       */
 #define RTC_REG_A   0x0A      /* bit 7: update in progress                         */
-#define RTC_REG_B   0x0B      /* bit 1: 1 = binary, 0 = BCD. bit 2: 1 = 24-hour    */
+#define RTC_REG_B   0x0B      /* bit 1: 1 = 24-hour. bit 2: 1 = binary, 0 = BCD    */
 
 #define RTC_UIP     0x80
-#define RTC_BCD     0x02
-#define RTC_24H     0x04
+#define RTC_24H     0x02      /* register B bit 1: 24-hour mode                    */
+#define RTC_BCD     0x04      /* register B bit 2: data mode (1 = binary, 0 = BCD) */
 #define RTC_PM      0x80      /* in 12-hour mode, bit 7 of the hour                */
 
 #define RTC_TRIES   200       /* enough for a real chip's few-microsecond update,
@@ -278,6 +278,18 @@ uint64_t rtc_unix_now(void)
         return 0;
     return (uint64_t)days * 86400ULL + (uint64_t)hh * 3600ULL +
            (uint64_t)mm * 60ULL + (uint64_t)ss;
+}
+
+void rtc_sync_epoch(uint64_t epoch)
+{
+    uint64_t now = rtc_unix_now();
+    if (now == 0 || epoch < 946684800ULL)
+        return;
+    long long d = (long long)epoch - (long long)now;
+    if (d > -60 && d < 60)
+        return;
+    rtc_offset_sec += (long)d;
+    klog("rtc: network time synced offset %d s", (int)d);
 }
 
 /* cmd's two dynamic variables, written by the clock itself rather than by

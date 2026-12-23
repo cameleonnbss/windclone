@@ -56,6 +56,86 @@ class Handler(SimpleHTTPRequestHandler):
                     '</form></body></html>')
             self._send(200, body)
             return
+        if path == "/google-signin/identifier" or path == "/google-signin/":
+            err = ""
+            if parsed.query:
+                err = ("<p>Compte introuvable ou identifiant invalide. La connexion est refusee. Reessayez.</p>")
+            body = ('<html><head><title>Connexion Google</title></head><body>'
+                    '<h1>Connexion Google</h1>' + err +
+                    '<form method="POST" action="/google-signin/identifier" novalidate>'
+                    '<input type="hidden" name="usi" value="mock-token-1">'
+                    '<input type="hidden" name="domain" value="">'
+                    '<p>Adresse e-mail ou telephone:<br>'
+                    '<input type="text" name="identifier" placeholder="Adresse e-mail"></p>'
+                    '<p><button type="submit" name="action" value="1">Suivant</button></p>'
+                    '</form></body></html>')
+            self._send(200, body)
+            return
+        if path == "/google-signin/rejected":
+            body = ('<html><head><title>Connexion Google</title></head><body>'
+                    '<h1>Connexion Google</h1>'
+                    '<p>Connexion refusee : identifiant introuvable. Reessayez.</p>'
+                    '<form method="POST" action="/google-signin/identifier">'
+                    '<input type="hidden" name="usi" value="mock-token-1">'
+                    '<p>Adresse e-mail ou telephone:<br>'
+                    '<input type="text" name="identifier" placeholder="Adresse e-mail"></p>'
+                    '<p><button type="submit" name="action" value="1">Reessayer</button></p>'
+                    '</form></body></html>')
+            self._send(200, body)
+            return
+        if path == "/google-signin/password":
+            ck = self.headers.get("Cookie", "")
+            if "g_flow=user" not in ck:
+                body = ('<html><head><title>Connexion Google</title></head><body>'
+                        '<h1>Connexion Google</h1><p>Session expiree, recommencez.</p>'
+                        '<p><a href="/google-signin/identifier">Reessayer</a></p></body></html>')
+                self._send(200, body)
+                return
+            body = ('<html><head><title>Connexion Google</title></head><body>'
+                    '<h1>Connexion Google</h1>'
+                    '<p>Saisissez votre mot de passe Google pour continuer.</p>'
+                    '<form method="POST" action="/google-signin/password">'
+                    '<input type="hidden" name="usi" value="mock-token-2">'
+                    '<p>Mot de passe:<br>'
+                    '<input type="password" name="Passwd" placeholder="Mot de passe"></p>'
+                    '<p><button type="submit" name="action" value="1">Se connecter</button></p>'
+                    '</form></body></html>')
+            self._send(200, body)
+            return
+        if path == "/google-signin/2fa":
+            ck = self.headers.get("Cookie", "")
+            if "g_pass=ok" not in ck:
+                self._send(200, '<html><head><title>Connexion Google</title></head><body>'
+                                '<h1>Connexion Google</h1><p>Etape mot de passe requise.</p></body></html>')
+                return
+            err = "<p>Code incorrect. Verifiez le code a deux etapes et reessayez.</p>" if parsed.query else ""
+            body = ('<html><head><title>Connexion Google</title></head><body>'
+                    '<h1>Connexion Google</h1>' + err +
+                    '<p>Code a deux etapes demande. Ouvrez Google Authenticator ou utilisez le code recu par SMS, puis saisissez-le ci-dessous.</p>'
+                    '<form method="POST" action="/google-signin/2fa">'
+                    '<input type="hidden" name="usi" value="mock-token-3">'
+                    '<p>Code de verification:<br>'
+                    '<input type="text" name="code" placeholder="Code a 6 chiffres"></p>'
+                    '<p><button type="submit" name="action" value="1">Valider le code</button></p>'
+                    '</form></body></html>')
+            self._send(200, body)
+            return
+        if path == "/google-signin/consent":
+            ck = self.headers.get("Cookie", "")
+            if "g_2fa=ok" not in ck:
+                self._send(200, '<html><head><title>Connexion Google</title></head><body>'
+                                '<h1>Connexion Google</h1><p>Etape deux etapes requise.</p></body></html>')
+                return
+            note = "Vous avez autorise l'acces." if parsed.query else ""
+            body = ('<html><head><title>Connexion Google</title></head><body>'
+                    '<h1>Connexion Google</h1><p>Consentement Google : WindClone demande l\'autorisation '
+                    'd\'acceder a votre compte pour YouTube.</p><p>' + note + '</p>'
+                    '<form method="POST" action="/google-signin/consent">'
+                    '<input type="hidden" name="usi" value="mock-token-4">'
+                    '<p><button type="submit" name="confirm" value="allow">Autoriser</button></p>'
+                    '</form></body></html>')
+            self._send(200, body)
+            return
         if path == "/bienvenue":
             ck = self.headers.get("Cookie", "")
             if "wc_session=session-user" not in ck:
@@ -201,6 +281,67 @@ class Handler(SimpleHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         n = int(self.headers.get("Content-Length", "0") or "0")
         raw = self.rfile.read(n).decode("utf-8", "replace")
+        if path == "/google-signin/identifier":
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True)
+            ident = (q.get("identifier") or [""])[0]
+            if ident == "user@example.test" and (q.get("usi") or [""])[0] == "mock-token-1":
+                self.send_response(302)
+                self.send_header("Location", "/google-signin/password")
+                self.send_header("Set-Cookie", "g_flow=user; Path=/; HttpOnly")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(302)
+            self.send_header("Location", "/google-signin/rejected")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/google-signin/password":
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True)
+            ck = self.headers.get("Cookie", "")
+            if "g_flow=user" in ck and (q.get("Passwd") or [""])[0] == "motdepasse":
+                self.send_response(302)
+                self.send_header("Location", "/google-signin/2fa")
+                self.send_header("Set-Cookie", "g_pass=ok; Path=/; HttpOnly")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(302)
+            self.send_header("Location", "/google-signin/rejected?err=pw")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/google-signin/2fa":
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True)
+            ck = self.headers.get("Cookie", "")
+            if "g_pass=ok" in ck and (q.get("code") or [""])[0] == "123456":
+                self.send_response(302)
+                self.send_header("Location", "/google-signin/consent")
+                self.send_header("Set-Cookie", "g_2fa=ok; Path=/; HttpOnly")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(302)
+            self.send_header("Location", "/google-signin/2fa?err=code")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/google-signin/consent":
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True)
+            ck = self.headers.get("Cookie", "")
+            if "g_2fa=ok" in ck and (q.get("confirm") or [""])[0] == "allow":
+                self.send_response(302)
+                self.send_header("Location", "/bienvenue")
+                self.send_header("Set-Cookie", "wc_session=session-user; Domain=10.0.2.2; Path=/; Expires=Tue, 31 Dec 2030 23:59:59 GMT; HttpOnly")
+                self.send_header("Set-Cookie", "g_session=windclone-google; Domain=10.0.2.2; Path=/; Expires=Tue, 31 Dec 2030 23:59:59 GMT; HttpOnly")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(302)
+            self.send_header("Location", "/google-signin/consent")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if path == "/login":
             q = urllib.parse.parse_qs(raw, keep_blank_values=True)
             user = (q.get("username") or [""])[0]

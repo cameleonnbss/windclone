@@ -463,6 +463,34 @@ static uint64_t cookie_parse_date(const char *s)
     return (uint64_t)(days * 86400 + hh * 3600 + mm * 60 + ss);
 }
 
+/* Learn the clock from an HTTP "Date:" header (RFC 1123). Local test
+ * servers on 10.0.2.2 do not move the clock: deterministic scenarios keep
+ * their seeded time and only real servers on the network teach the date. */
+static void http_note_date(const uint8_t *r, int hlen)
+{
+    if (hlen <= 0) return;
+    if (host[0] == '1' && host[1] == '0' && host[2] == '.' &&
+        host[3] == '0' && host[4] == '.' && host[5] == '2' &&
+        host[6] == '.' && host[7] == '2' && host[8] == '\0')
+        return;
+    for (int i = 0; i + 5 < hlen; i++) {
+        if (i > 0 && r[i - 1] != '\n' && r[i - 1] != '\r') continue;
+        uint8_t c0 = r[i], c1 = r[i + 1], c2 = r[i + 2], c3 = r[i + 3];
+        if ((c0 | 32) == 'd' && (c1 | 32) == 'a' && (c2 | 32) == 't' &&
+            (c3 | 32) == 'e' && r[i + 4] == ':') {
+            char buf[64];
+            int j = i + 5, k = 0;
+            while (j < hlen && k + 1 < (int)sizeof buf &&
+                   r[j] != '\r' && r[j] != '\n')
+                buf[k++] = (char)r[j++];
+            buf[k] = '\0';
+            uint64_t e = cookie_parse_date(buf);
+            if (e > 0) rtc_sync_epoch(e);
+            return;
+        }
+    }
+}
+
 static void cookie_default_path(const char *req, char *out, int cap)
 {
     int last = -1;
@@ -1034,6 +1062,7 @@ static void write_dec_log(int is_gzip, int before, int after)
 void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
 {
     int blen = n - body;
+    if (body > 0) http_note_date(r, body < n ? body : n);
 
     if (blen < 0)
         blen = 0;
@@ -1282,6 +1311,7 @@ int http_visit(void)
         last_error[0] = '\0';
         /* If streamed (non-chunked), body already in VFS; handle cookies/redirect */
         if (stream_idx >= 0 && !stream_chunked) {
+            if (body > 0) http_note_date(resp, body);
             http_cookie_observe(resp, resp_len);
             /* Final write of any remaining bytes */
             if (stream_body_start >= 0) {
