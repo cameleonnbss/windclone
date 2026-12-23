@@ -209,11 +209,12 @@ extern const int tnsMaxBandsLongOffset[AAC_NUM_PROFILES];
 extern const unsigned /*char*/ int tnsMaxBandsLong[2 * NUM_SAMPLE_RATES];
 extern const unsigned /*char*/ int tnsMaxOrderLong[AAC_NUM_PROFILES];
 
-/* strlen shim */
+/* strlen shim: volatile pointer keeps gcc -O2 from turning the loop into a
+ * recursive self-call, which overflowed the 512 KiB user stack on long JS. */
 size_t strlen(const char *s) {
-    size_t n = 0;
-    while (s[n]) n++;
-    return n;
+    const volatile char *p = s;
+    while (*p) p++;
+    return (size_t)(p - s);
 }
 
 #endif	/* _AACCOMMON_H */

@@ -36,7 +36,7 @@
 #define BR_HIST_MAX    32
 #define BR_FRAME_MAX   6000
 #define BR_CSS_MAX     16
-#define BR_LAST_MAX    (BR_PAGE_MAX - 16384)
+#define BR_LAST_MAX    (1024 * 1024)
 #define BR_FAV_MAX     8
 #define BR_RECENT_MAX  12
 #define BR_INI_MAX     6144
@@ -5003,6 +5003,121 @@ static unsigned tag_copy(const char *s, unsigned n, unsigned from,
  * file table sits after embedded JSON and scripts. Build a small, clean page
  * with the repository title and the directory/file list so the normal
  * renderer shows it immediately. */
+/* Extract /owner/repo base, README blob path and branch from GitHub HTML. */
+static int gh_scan_links(const char *s, unsigned n, char *base, int bcap,
+                         char *readme, int rcap, char *branch, int brcap)
+{
+    base[0] = '\0';
+    readme[0] = '\0';
+    branch[0] = '\0';
+    int base_set = 0;
+    unsigned pos = 0;
+    while (pos < n) {
+        int h = html_find(s, n, "href=\"/", pos);
+        if (h < 0) break;
+        unsigned st = (unsigned)h + 6;
+        unsigned en = st;
+        while (en < n && s[en] != '"' && en - st < BR_URL_MAX - 1) en++;
+        pos = en;
+        char path[BR_URL_MAX];
+        unsigned pl = en - st;
+        if (pl >= sizeof path) continue;
+        for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
+        path[pl] = '\0';
+        /* /owner/repo/... needs at least two segments */
+        int slashes = 0;
+        for (unsigned i = 0; path[i]; i++) if (path[i] == '/') slashes++;
+        if (slashes < 2) continue;
+        int tb = html_find(path, (unsigned)pl, "/tree/", 0);
+        if (tb < 0) tb = html_find(path, (unsigned)pl, "/blob/", 0);
+        if (tb < 0) {
+            int is = html_find(path, (unsigned)pl, "/issues", 0);
+            if (is < 0) is = html_find(path, (unsigned)pl, "/releases", 0);
+            if (is < 0) is = html_find(path, (unsigned)pl, "/pulls", 0);
+            if (is >= 0 && !base_set && is + 1 < bcap) {
+                for (int i = 0; i < is && i + 1 < bcap; i++) base[i] = path[i];
+                base[is] = '\0';
+                base_set = 1;
+            }
+            continue;
+        }
+        if (!base_set && tb + 1 < bcap) {
+            for (int i = 0; i < tb && i + 1 < bcap; i++) base[i] = path[i];
+            base[tb] = '\0';
+            base_set = 1;
+        }
+        int is_blob = html_find(path, (unsigned)pl, "/blob/", 0) >= 0;
+        if (is_blob) {
+            const char *fp = path + tb + 6;
+            const char *slash = fp;
+            while (*slash && *slash != '/') slash++;
+            if (!branch[0] && slash > fp) {
+                int bl = (int)(slash - fp);
+                if (bl < brcap) { for (int i = 0; i < bl; i++) branch[i] = fp[i]; branch[bl] = '\0'; }
+            }
+            const char *last = slash;
+            for (const char *q = slash; *q; q++) if (*q == '/') last = q;
+            if (last[0] == '/' && (last[1] == 'R' || last[1] == 'r') &&
+                (last[2] == 'E' || last[2] == 'e') &&
+                (last[3] == 'A' || last[3] == 'a') &&
+                (last[4] == 'D' || last[4] == 'd') &&
+                (last[5] == 'M' || last[5] == 'm') &&
+                (last[6] == 'E' || last[6] == 'e')) {
+                int rl = pl;
+                int prefer = (pl >= 9 && path[pl - 3] == 'm' && path[pl - 2] == 'd' && path[pl - 1] == 'd');
+                if (!readme[0] || prefer) {
+                    if (rl < rcap) {
+                        for (int i = 0; i < rl; i++) readme[i] = path[i];
+                        readme[rl] = '\0';
+                    }
+                }
+            }
+        }
+    }
+    return base[0] != '\0';
+}
+
+static int gh_nav_append(char *out, unsigned *on, unsigned maxout,
+                         const char *base, const char *readme, int full)
+{
+    unsigned o = *on;
+    char nav[640];
+    unsigned nn = 0;
+    nav[nn++] = '<'; nav[nn++] = 'p'; nav[nn++] = '>';
+    if (full) {
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "\">Code</a> | ", sizeof nav);
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/issues\">Issues</a> | ", sizeof nav);
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/pulls\">Pull requests</a> | ", sizeof nav);
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/releases\">Releases</a>", sizeof nav);
+        if (readme[0]) {
+            nn = h_app(nav, nn, " | <a href=\"", sizeof nav);
+            nn = h_app_esc(nav, nn, readme, sizeof nav);
+            nn = h_app(nav, nn, "\">README</a>", sizeof nav);
+        }
+    } else {
+        nn = h_app(nav, nn, "<a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "\">Code</a> | <a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/issues\">Issues</a> | <a href=\"", sizeof nav);
+        nn = h_app_esc(nav, nn, base, sizeof nav);
+        nn = h_app(nav, nn, "/releases\">Releases</a>", sizeof nav);
+    }
+    nn = h_app(nav, nn, "</p>", sizeof nav);
+    if (o + nn + 2 >= maxout) return 0;
+    for (unsigned i = 0; i < nn; i++) out[o++] = nav[i];
+    *on = o;
+    return 1;
+}
+
 static int github_repo_rewrite(char *s, unsigned n, unsigned *newlen)
 {
     unsigned pos = 0;
@@ -5019,12 +5134,37 @@ static int github_repo_rewrite(char *s, unsigned n, unsigned *newlen)
     unsigned maxout = src - 64;
     if (maxout > cap) maxout = cap;
 
-    char head[420];
+    char rbase[160] = "", rreadme[BR_URL_MAX] = "", rbranch[48] = "";
+    gh_scan_links(s, n, rbase, sizeof rbase, rreadme, sizeof rreadme, rbranch, sizeof rbranch);
+    char head[1024];
     unsigned hn = 0;
     hn = h_app(head, hn, "<html><head><title>", sizeof head);
     hn = h_app_esc(head, hn, ht[0] ? ht : "GitHub", sizeof head);
-    hn = h_app(head, hn, "</title></head><body><p>", sizeof head);
+    hn = h_app(head, hn, "</title></head><body>", sizeof head);
     for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
+    if (rbase[0])
+        gh_nav_append(s, &out, maxout, rbase, rreadme, 1);
+    {
+        const char *popen = "<p>Depot: ";
+        for (unsigned i = 0; popen[i] && out + 1 < maxout; i++) s[out++] = popen[i];
+        if (rbase[0]) {
+            unsigned nn = 0;
+            char lb[420];
+            nn = h_app(lb, nn, "<a href=\"", sizeof lb);
+            nn = h_app_esc(lb, nn, rbase, sizeof lb);
+            nn = h_app(lb, nn, "\">", sizeof lb);
+            nn = h_app_esc(lb, nn, rbase, sizeof lb);
+            nn = h_app(lb, nn, "</a></p>", sizeof lb);
+            for (unsigned i = 0; i < nn && out + 1 < maxout; i++) s[out++] = lb[i];
+        } else {
+            const char *pend = "</p>";
+            for (unsigned i = 0; pend[i] && out + 1 < maxout; i++) s[out++] = pend[i];
+        }
+    }
+    {
+        const char *pstart = "<p>Fichiers:</p><p>";
+        for (unsigned i = 0; pstart[i] && out + 1 < maxout; i++) s[out++] = pstart[i];
+    }
 
     char last_href[BR_URL_MAX] = "";
     int entries = 0;
@@ -5180,6 +5320,150 @@ static int github_blob_rewrite(char *s, unsigned n, unsigned *newlen)
     return 1;
 }
 
+/* Issues list: collect /owner/repo/issues/<id> links with their titles. */
+static int github_issues_rewrite(char *s, unsigned n, unsigned *newlen)
+{
+    if (html_find(s, n, "/issues/", 0) < 0 &&
+        html_find(s, n, "route-controller\" content=\"issues\"", 0) < 0)
+        return 0;
+    if (html_find(s, n, "route-controller\" content=\"issues\"", 0) < 0 &&
+        html_find(s, n, "Issues ·", 0) < 0)
+        return 0;
+    char base[160] = "", rd[BR_URL_MAX] = "", br[48] = "";
+    if (!gh_scan_links(s, n, base, sizeof base, rd, sizeof rd, br, sizeof br)) return 0;
+    char ht[BR_TITLE_MAX] = "", hd[300] = "";
+    head_extract(s, s + (n > 36000 ? 36000 : n), ht, sizeof ht, hd, sizeof hd);
+    unsigned out = 0, maxout = BR_PAGE_MAX - 128;
+    unsigned hn = 0;
+    char head[520];
+    hn = h_app(head, hn, "<html><head><title>", sizeof head);
+    hn = h_app_esc(head, hn, ht[0] ? ht : "GitHub Issues", sizeof head);
+    hn = h_app(head, hn, "</title></head><body><h1>Issues</h1>", sizeof head);
+    for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
+    gh_nav_append(s, &out, maxout, base, rd, 0);
+    unsigned pos = 0;
+    int seen[24]; char ids[24][BR_URL_MAX]; int count = 0;
+    (void)seen;
+    while (pos < n && count < 24) {
+        int h = html_find(s, n, "href=\"/", pos);
+        if (h < 0) break;
+        unsigned st = (unsigned)h + 6, en = st;
+        while (en < n && s[en] != '"' && en - st < BR_URL_MAX - 1) en++;
+        pos = en;
+        char path[BR_URL_MAX];
+        unsigned pl = en - st;
+        if (pl >= sizeof path) continue;
+        for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
+        path[pl] = '\0';
+        int isp = html_find(path, (unsigned)pl, "/issues/", 0);
+        if (isp <= 0) continue;
+        const char *num = path + isp + 8;
+        int digits = 0;
+        while (num[digits] >= '0' && num[digits] <= '9') digits++;
+        if (digits == 0 || num[digits] != '\0') continue;
+        int dup = 0;
+        for (int k = 0; k < count; k++) if (seq(ids[k], path)) { dup = 1; break; }
+        if (dup) continue;
+        scopy(ids[count], sizeof ids[count], path);
+        count++;
+    }
+    if (count == 0) {
+        const char *none = "<p>Aucune issue ouverte dans ce depot.</p>";
+        for (unsigned i = 0; none[i] && out + 1 < maxout; i++) s[out++] = none[i];
+    } else {
+        for (int k = 0; k < count; k++) {
+            char row[BR_URL_MAX + 64];
+            unsigned rn = 0;
+            rn = h_app(row, rn, "<p><a href=\"", sizeof row);
+            rn = h_app_esc(row, rn, ids[k], sizeof row);
+            rn = h_app(row, rn, "\">Issue ", sizeof row);
+            const char *num = ids[k] + 1;
+            while (*num && !(num[0] == 'i' && num[1] == 's' && num[2] == 's' && num[3] == 'u' && num[4] == 'e' && num[5] == 's' && num[6] == '/')) num++;
+            rn = h_app_esc(row, rn, num + 7, sizeof row);
+            rn = h_app(row, rn, "</a></p>", sizeof row);
+            if (out + rn + 2 >= maxout) break;
+            for (unsigned i = 0; i < rn; i++) s[out++] = row[i];
+        }
+    }
+    const char *tail = "</body></html>";
+    for (unsigned i = 0; tail[i] && out + 1 < maxout; i++) s[out++] = tail[i];
+    s[out] = '\0';
+    *newlen = out;
+    return 1;
+}
+
+/* Releases list: collect /owner/repo/releases/tag/<tag> links and titles. */
+static int github_releases_rewrite(char *s, unsigned n, unsigned *newlen)
+{
+    if (html_find(s, n, "/releases/tag/", 0) < 0) return 0;
+    char base[160] = "", rd[BR_URL_MAX] = "", br[48] = "";
+    if (!gh_scan_links(s, n, base, sizeof base, rd, sizeof rd, br, sizeof br)) return 0;
+    char ht[BR_TITLE_MAX] = "", hd[300] = "";
+    head_extract(s, s + (n > 36000 ? 36000 : n), ht, sizeof ht, hd, sizeof hd);
+    unsigned out = 0, maxout = BR_PAGE_MAX - 128;
+    unsigned hn = 0;
+    char head[520];
+    hn = h_app(head, hn, "<html><head><title>", sizeof head);
+    hn = h_app_esc(head, hn, ht[0] ? ht : "GitHub Releases", sizeof head);
+    hn = h_app(head, hn, "</title></head><body><h1>Releases</h1>", sizeof head);
+    for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
+    gh_nav_append(s, &out, maxout, base, rd, 0);
+    unsigned pos = 0;
+    char ids[32][BR_URL_MAX]; char labels[32][BR_TITLE_MAX]; int count = 0;
+    while (pos < n && count < 32) {
+        int h = html_find(s, n, "href=\"/", pos);
+        if (h < 0) break;
+        unsigned st = (unsigned)h + 6, en = st;
+        while (en < n && s[en] != '"' && en - st < BR_URL_MAX - 1) en++;
+        pos = en;
+        char path[BR_URL_MAX];
+        unsigned pl = en - st;
+        if (pl >= sizeof path) continue;
+        for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
+        path[pl] = '\0';
+        int ist = html_find(path, (unsigned)pl, "/releases/tag/", 0);
+        if (ist <= 0) continue;
+        int dup = 0;
+        for (int k = 0; k < count; k++) if (seq(ids[k], path)) { dup = 1; break; }
+        if (dup) continue;
+        scopy(ids[count], sizeof ids[count], path);
+        labels[count][0] = '\0';
+        unsigned lim = en + 500;
+        if (lim > n) lim = n;
+        int gt = html_find(s, lim, ">", (unsigned)en);
+        if (gt >= 0) {
+            unsigned ls = (unsigned)gt + 1, le = ls;
+            while (le < lim && s[le] != '<' && s[le] != '"' && le - ls < BR_TITLE_MAX - 1) le++;
+            if (le > ls + 1) {
+                unsigned ll = le - ls;
+                for (unsigned k = 0; k < ll; k++) labels[count][k] = s[ls + k];
+                labels[count][ll] = '\0';
+            }
+        }
+        if (!labels[count][0]) {
+            const char *tag = path + ist + 14;
+            scopy(labels[count], BR_TITLE_MAX, tag);
+        }
+        count++;
+    }
+    for (int k = 0; k < count; k++) {
+        char row[BR_URL_MAX + BR_TITLE_MAX + 64];
+        unsigned rn = 0;
+        rn = h_app(row, rn, "<p><a href=\"", sizeof row);
+        rn = h_app_esc(row, rn, ids[k], sizeof row);
+        rn = h_app(row, rn, "\">", sizeof row);
+        rn = h_app_esc(row, rn, labels[k], sizeof row);
+        rn = h_app(row, rn, "</a></p>", sizeof row);
+        if (out + rn + 2 >= maxout) break;
+        for (unsigned i = 0; i < rn; i++) s[out++] = row[i];
+    }
+    const char *tail = "</body></html>";
+    for (unsigned i = 0; tail[i] && out + 1 < maxout; i++) s[out++] = tail[i];
+    s[out] = '\0';
+    *newlen = out;
+    return 1;
+}
+
 static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 {
     int gh = html_find(s, n, "github.com/", 0) >= 0 ||
@@ -5187,6 +5471,8 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
     if (!gh) return 0;
     if (github_repo_rewrite(s, n, newlen)) return 1;
     if (github_blob_rewrite(s, n, newlen)) return 1;
+    if (github_releases_rewrite(s, n, newlen)) return 1;
+    if (github_issues_rewrite(s, n, newlen)) return 1;
     return 0;
 }
 
@@ -5339,6 +5625,26 @@ static void load_fetched(void)
         unsigned nlen = br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
         if (nlen != 0)
             plen = nlen;
+        {
+            char jsnav[BR_URL_MAX], jspush[BR_URL_MAX];
+            jsnav[0] = '\0';
+            jspush[0] = '\0';
+            br_js_take_push(jspush, sizeof jspush);
+            br_js_take_navigation(jsnav, sizeof jsnav);
+            if (jspush[0] != '\0') {
+                say_url("browser: pushstate ", jspush);
+                if (display[0] != '\0')
+                    scopy(addr, sizeof addr, jspush);
+                addr_len = slen(addr);
+                scopy(current_url, sizeof current_url, jspush);
+                current_secure = starts(jspush, "https://");
+                scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
+            } else if (jsnav[0] != '\0' && !seq(jsnav, js_url)) {
+                say_url("browser: js navigate ", jsnav);
+                fetch_url(jsnav, 0);
+                return;
+            }
+        }
         if (yt_fb) {
             /* Use the embedded-data grid when JS did not build watch links. */
             int has_links = 0;

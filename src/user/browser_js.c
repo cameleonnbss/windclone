@@ -1023,11 +1023,34 @@ static int this_nid(duk_context *ctx)
 
 static void push_node(duk_context *ctx, int nid)
 {
+    if (nid < 0) {
+        duk_push_null(ctx);
+        return;
+    }
+    /* One wrapper object per DOM node keeps element identity stable across
+     * calls (a === document.getElementById('a'), event.target === a). */
+    duk_get_global_string(ctx, "__wc_node_objs");
+    int cache = duk_is_array(ctx, -1);
+    if (cache) {
+        duk_get_prop_index(ctx, -1, (duk_uint_t)nid);
+        if (duk_is_object(ctx, -1)) {
+            duk_remove(ctx, -2);
+            return;
+        }
+        duk_pop(ctx);
+    }
     duk_push_object(ctx);
     duk_push_int(ctx, nid);
     duk_put_prop_string(ctx, -2, "__nid");
     duk_get_global_string(ctx, "__wc_node_proto");
     duk_set_prototype(ctx, -2);
+    if (cache) {
+        duk_dup(ctx, -1);
+        duk_put_prop_index(ctx, -3, (duk_uint_t)nid);
+        duk_remove(ctx, -2);
+    } else {
+        duk_pop(ctx);
+    }
 }
 
 static void push_null_or_node(duk_context *ctx, int nid)
@@ -1258,6 +1281,281 @@ static duk_ret_t js_node_remove(duk_context *ctx)
         detach_node(nid);
         dom_dirty = 1;
     }
+    return 0;
+}
+
+static duk_ret_t js_node_matches(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    duk_size_t l = 0;
+    const char *sel = duk_safe_to_lstring(ctx, 0, &l);
+    int ok = nid >= 0 && selector_match(nid, sel, (unsigned long)l);
+    duk_push_boolean(ctx, ok);
+    return 1;
+}
+
+static duk_ret_t js_node_closest(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    duk_size_t l = 0;
+    const char *sel = duk_safe_to_lstring(ctx, 0, &l);
+    while (nid >= 0) {
+        if (nodes[nid].type == JS_ELEM && selector_match(nid, sel, (unsigned long)l)) {
+            push_node(ctx, nid);
+            return 1;
+        }
+        nid = nodes[nid].parent;
+    }
+    duk_push_null(ctx);
+    return 1;
+}
+
+static void collect_tag(int root, const char *tag, int *ids, int max, int *count)
+{
+    if (root < 0 || root >= node_count) return;
+    if (nodes[root].type == JS_ELEM) {
+        if (!tag[0] || jseq_ci(tag, "*") || JSEQ(nodes[root].tag, tag)) {
+            if (*count < max) ids[*count] = root;
+            (*count)++;
+        }
+    }
+    for (int c = nodes[root].first; c >= 0; c = nodes[c].next)
+        collect_tag(c, tag, ids, max, count);
+}
+
+static void collect_class(int root, const char *cls, int *ids, int max, int *count)
+{
+    if (root < 0 || root >= node_count) return;
+    if (nodes[root].type == JS_ELEM && class_has(nodes[root].cls, cls, jlen(cls))) {
+        if (*count < max) ids[*count] = root;
+        (*count)++;
+    }
+    for (int c = nodes[root].first; c >= 0; c = nodes[c].next)
+        collect_class(c, cls, ids, max, count);
+}
+
+static duk_ret_t js_node_getElementsByTagName(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    if (nid < 0) nid = 0;
+    duk_size_t l = 0;
+    const char *tag = duk_safe_to_lstring(ctx, 0, &l);
+    char low[JS_TAG_MAX];
+    unsigned long n = l < sizeof low - 1 ? (unsigned long)l : sizeof low - 1;
+    for (unsigned long i = 0; i < n; i++) {
+        char c = tag[i];
+        if (c >= 'A' && c <= 'Z') c += 32;
+        low[i] = c;
+    }
+    low[n] = '\0';
+    int ids[128];
+    int count = 0;
+    collect_tag(nid, low, ids, 128, &count);
+    duk_idx_t arr = duk_push_array(ctx);
+    for (int i = 0; i < count && i < 128; i++) {
+        push_node(ctx, ids[i]);
+        duk_put_prop_index(ctx, arr, (duk_uint_t)i);
+    }
+    return 1;
+}
+
+static duk_ret_t js_node_getElementsByClassName(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    if (nid < 0) nid = 0;
+    duk_size_t l = 0;
+    const char *cls = duk_safe_to_lstring(ctx, 0, &l);
+    (void)l;
+    int ids[128];
+    int count = 0;
+    collect_class(nid, cls, ids, 128, &count);
+    duk_idx_t arr = duk_push_array(ctx);
+    for (int i = 0; i < count && i < 128; i++) {
+        push_node(ctx, ids[i]);
+        duk_put_prop_index(ctx, arr, (duk_uint_t)i);
+    }
+    return 1;
+}
+
+static void insert_before_node(int parent, int child, int ref)
+{
+    if (parent < 0 || child < 0 || child == parent || child >= node_count) return;
+    for (int p = parent; p >= 0; p = nodes[p].parent)
+        if (p == child) return;
+    detach_node(child);
+    if (ref < 0 || ref >= node_count || nodes[ref].parent != parent) {
+        append_child_node(parent, child);
+        return;
+    }
+    struct js_node *c = &nodes[child];
+    c->parent = parent;
+    c->prev = nodes[ref].prev;
+    c->next = ref;
+    if (c->prev >= 0) nodes[c->prev].next = child;
+    else nodes[parent].first = child;
+    nodes[ref].prev = child;
+    dom_dirty = 1;
+}
+
+static duk_ret_t js_node_insertBefore(duk_context *ctx)
+{
+    int parent = this_nid(ctx);
+    int child = obj_nid(ctx, 0);
+    int ref = -1;
+    if (duk_get_top(ctx) > 1 && !duk_is_null_or_undefined(ctx, 1))
+        ref = obj_nid(ctx, 1);
+    if (parent >= 0 && child >= 0) {
+        insert_before_node(parent, child, ref);
+        dom_dirty = 1;
+    }
+    duk_dup(ctx, 0);
+    return 1;
+}
+
+static duk_ret_t js_node_replaceChild(duk_context *ctx)
+{
+    int parent = this_nid(ctx);
+    int child = obj_nid(ctx, 0);
+    int old = obj_nid(ctx, 1);
+    if (parent >= 0 && child >= 0 && old >= 0 && nodes[old].parent == parent) {
+        int nxt = nodes[old].next;
+        detach_node(old);
+        insert_before_node(parent, child, nxt);
+        dom_dirty = 1;
+    }
+    duk_dup(ctx, 1);
+    return 1;
+}
+
+static duk_ret_t js_node_removeAttribute(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    duk_size_t l = 0;
+    const char *name = duk_safe_to_lstring(ctx, 0, &l);
+    (void)l;
+    if (nid < 0) return 0;
+    if (JSEQ(name, "id")) { nodes[nid].id[0] = '\0'; dom_dirty = 1; return 0; }
+    if (JSEQ(name, "class")) { nodes[nid].cls[0] = '\0'; dom_dirty = 1; return 0; }
+    char out[JS_ATTR_MAX];
+    unsigned long o = 0;
+    const char *p = nodes[nid].attrs;
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        const char *st = p;
+        while (*p && *p != ' ' && *p != '=') p++;
+        unsigned long nl = (unsigned long)(p - st);
+        if (*p == '=') {
+            p++;
+            if (*p == '"') { p++; while (*p && *p != '"') p++; if (*p == '"') p++; }
+            else while (*p && *p != ' ') p++;
+        }
+        const char *seg = st;
+        unsigned long sl = (unsigned long)(p - st);
+        if (nl == jlen(name) && jseq_ci_n(st, name, nl)) { dom_dirty = 1; continue; }
+        if (o + sl + 2 < sizeof out) {
+            out[o++] = ' ';
+            for (unsigned long k = 0; k < sl; k++) out[o++] = seg[k];
+        }
+    }
+    out[o] = '\0';
+    jcopy(nodes[nid].attrs, sizeof nodes[nid].attrs, out);
+    return 0;
+}
+
+static duk_ret_t js_node_hasAttribute(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    duk_size_t l = 0;
+    const char *name = duk_safe_to_lstring(ctx, 0, &l);
+    (void)l;
+    char val[256];
+    int has = nid >= 0 && node_get_attr(nid, name, val, sizeof val);
+    duk_push_boolean(ctx, has);
+    return 1;
+}
+
+static int clone_subtree(int src, int depth)
+{
+    if (src < 0 || src >= node_count || depth > 24) return -1;
+    if (nodes[src].type == JS_TEXT) {
+        int t = new_node(JS_TEXT, 0);
+        if (t < 0) return -1;
+        jcopy(nodes[t].text, sizeof nodes[t].text, nodes[src].text);
+        return t;
+    }
+    int id = new_node(JS_ELEM, nodes[src].tag);
+    if (id < 0) return -1;
+    jcopy(nodes[id].id, sizeof nodes[id].id, nodes[src].id);
+    jcopy(nodes[id].cls, sizeof nodes[id].cls, nodes[src].cls);
+    jcopy(nodes[id].attrs, sizeof nodes[id].attrs, nodes[src].attrs);
+    nodes[id].svg = nodes[src].svg;
+    for (int c = nodes[src].first; c >= 0; c = nodes[c].next) {
+        int cp = clone_subtree(c, depth + 1);
+        if (cp >= 0) append_child_node(id, cp);
+    }
+    return id;
+}
+
+static duk_ret_t js_node_cloneNode(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    int deep = duk_get_top(ctx) > 0 ? duk_to_boolean(ctx, 0) : 0;
+    int id = -1;
+    if (nid >= 0) {
+        if (deep) {
+            id = clone_subtree(nid, 0);
+        } else if (nodes[nid].type == JS_TEXT) {
+            id = new_node(JS_TEXT, 0);
+            if (id >= 0) jcopy(nodes[id].text, sizeof nodes[id].text, nodes[nid].text);
+        } else {
+            id = new_node(JS_ELEM, nodes[nid].tag);
+            if (id >= 0) {
+                jcopy(nodes[id].id, sizeof nodes[id].id, nodes[nid].id);
+                jcopy(nodes[id].cls, sizeof nodes[id].cls, nodes[nid].cls);
+                jcopy(nodes[id].attrs, sizeof nodes[id].attrs, nodes[nid].attrs);
+                nodes[id].svg = nodes[nid].svg;
+            }
+        }
+    }
+    if (id >= 0) dom_dirty = 1;
+    push_null_or_node(ctx, id);
+    return 1;
+}
+
+static duk_ret_t js_node_getBoundingClientRect(duk_context *ctx)
+{
+    (void)ctx;
+    duk_push_object(ctx);
+    duk_push_number(ctx, 0); duk_put_prop_string(ctx, -2, "top");
+    duk_push_number(ctx, 0); duk_put_prop_string(ctx, -2, "left");
+    duk_push_number(ctx, 60); duk_put_prop_string(ctx, -2, "right");
+    duk_push_number(ctx, 20); duk_put_prop_string(ctx, -2, "bottom");
+    duk_push_number(ctx, 60); duk_put_prop_string(ctx, -2, "width");
+    duk_push_number(ctx, 20); duk_put_prop_string(ctx, -2, "height");
+    duk_push_number(ctx, 0); duk_put_prop_string(ctx, -2, "x");
+    duk_push_number(ctx, 0); duk_put_prop_string(ctx, -2, "y");
+    return 1;
+}
+
+static duk_ret_t js_node_click(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    if (nid >= 0) {
+        duk_get_global_string(ctx, "__wc_fire_event");
+        if (duk_is_function(ctx, -1)) {
+            push_node(ctx, nid);
+            duk_push_string(ctx, "click");
+            duk_call(ctx, 2);
+        }
+        duk_pop(ctx);
+    }
+    return 0;
+}
+
+static duk_ret_t js_node_noop(duk_context *ctx)
+{
+    (void)ctx;
     return 0;
 }
 
@@ -1496,27 +1794,53 @@ static duk_ret_t js_get_style(duk_context *ctx)
     return 1;
 }
 
+static void class_add_str(int nid, const char *s)
+{
+    if (nid < 0 || s == 0 || s[0] == '\0') return;
+    if (class_has(nodes[nid].cls, s, jlen(s))) return;
+    unsigned long have = jlen(nodes[nid].cls);
+    unsigned long sl = jlen(s);
+    if (have + 1 + sl + 1 > sizeof nodes[nid].cls) return;
+    if (have) nodes[nid].cls[have++] = ' ';
+    for (unsigned long i = 0; i < sl; i++) nodes[nid].cls[have + i] = s[i];
+    nodes[nid].cls[have + sl] = '\0';
+    dom_dirty = 1;
+}
+
+static void class_remove_str(int nid, const char *s)
+{
+    if (nid < 0 || s == 0) return;
+    unsigned long l = jlen(s);
+    char out[JS_CLS_MAX];
+    unsigned long o = 0;
+    const char *c = nodes[nid].cls;
+    int changed = 0;
+    while (*c) {
+        while (*c == ' ') c++;
+        const char *st = c;
+        while (*c && *c != ' ') c++;
+        unsigned long wl = (unsigned long)(c - st);
+        if (wl == 0) continue;
+        if (wl == l && jseq_ci_n(st, s, wl)) { changed = 1; continue; }
+        if (o + wl + 2 < sizeof out) {
+            if (o) out[o++] = ' ';
+            for (unsigned long k = 0; k < wl; k++) out[o++] = st[k];
+        }
+    }
+    out[o] = '\0';
+    if (changed) {
+        jcopy(nodes[nid].cls, sizeof nodes[nid].cls, out);
+        dom_dirty = 1;
+    }
+}
+
 static duk_ret_t js_classList_add(duk_context *ctx)
 {
     int nid = this_nid(ctx);
     duk_size_t l = 0;
     const char *s = duk_safe_to_lstring(ctx, 0, &l);
     (void)l;
-    if (nid >= 0) {
-        char tmp[JS_CLS_MAX];
-        jcopy(tmp, sizeof tmp, nodes[nid].cls);
-        if (tmp[0]) {
-            unsigned long tl = jlen(tmp);
-            if (tl + 2 < sizeof tmp) {
-                tmp[tl] = ' ';
-                jcopy(tmp + tl + 1, sizeof tmp - tl - 1, s);
-            }
-        } else {
-            jcopy(tmp, sizeof tmp, s);
-        }
-        jcopy(nodes[nid].cls, sizeof nodes[nid].cls, tmp);
-        dom_dirty = 1;
-    }
+    if (nid >= 0) class_add_str(nid, s);
     return 0;
 }
 
@@ -1525,26 +1849,8 @@ static duk_ret_t js_classList_remove(duk_context *ctx)
     int nid = this_nid(ctx);
     duk_size_t l = 0;
     const char *s = duk_safe_to_lstring(ctx, 0, &l);
-    if (nid >= 0) {
-        char out[JS_CLS_MAX];
-        unsigned long o = 0;
-        const char *c = nodes[nid].cls;
-        while (*c) {
-            while (*c == ' ') c++;
-            const char *st = c;
-            while (*c && *c != ' ') c++;
-            unsigned long wl = (unsigned long)(c - st);
-            if (wl == (unsigned long)l && jseq_ci_n(st, s, wl))
-                continue;
-            if (o + wl + 2 < sizeof out) {
-                if (o) out[o++] = ' ';
-                for (unsigned long k = 0; k < wl; k++) out[o++] = st[k];
-            }
-        }
-        out[o] = '\0';
-        jcopy(nodes[nid].cls, sizeof nodes[nid].cls, out);
-        dom_dirty = 1;
-    }
+    (void)l;
+    if (nid >= 0) class_remove_str(nid, s);
     return 0;
 }
 
@@ -1555,6 +1861,89 @@ static duk_ret_t js_classList_contains(duk_context *ctx)
     const char *s = duk_safe_to_lstring(ctx, 0, &l);
     int has = nid >= 0 && class_has(nodes[nid].cls, s, (unsigned long)l);
     duk_push_boolean(ctx, has);
+    return 1;
+}
+
+static duk_ret_t js_classList_toggle(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    duk_size_t l = 0;
+    const char *s = duk_safe_to_lstring(ctx, 0, &l);
+    int has = nid >= 0 && class_has(nodes[nid].cls, s, (unsigned long)l);
+    int want;
+    if (duk_get_top(ctx) > 1 && !duk_is_undefined(ctx, 1))
+        want = duk_to_boolean(ctx, 1);
+    else
+        want = !has;
+    if (nid >= 0) {
+        if (want) class_add_str(nid, s);
+        else class_remove_str(nid, s);
+    }
+    duk_push_boolean(ctx, want);
+    return 1;
+}
+
+static duk_ret_t js_classList_item(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    int want = duk_get_int(ctx, 0);
+    if (nid >= 0) {
+        int idx = 0;
+        const char *c = nodes[nid].cls;
+        while (*c) {
+            while (*c == ' ') c++;
+            const char *st = c;
+            while (*c && *c != ' ') c++;
+            unsigned long wl = (unsigned long)(c - st);
+            if (wl == 0) continue;
+            if (idx == want) {
+                duk_push_lstring(ctx, st, (duk_size_t)wl);
+                return 1;
+            }
+            idx++;
+        }
+    }
+    duk_push_null(ctx);
+    return 1;
+}
+
+static duk_ret_t js_classList_length(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    int count = 0;
+    if (nid >= 0) {
+        const char *c = nodes[nid].cls;
+        while (*c) {
+            while (*c == ' ') c++;
+            const char *st = c;
+            while (*c && *c != ' ') c++;
+            if (c > st) count++;
+        }
+    }
+    duk_push_int(ctx, count);
+    return 1;
+}
+
+static duk_ret_t js_classList_replace(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    duk_size_t ol = 0, nl = 0;
+    const char *o = duk_safe_to_lstring(ctx, 0, &ol);
+    const char *n = duk_safe_to_lstring(ctx, 1, &nl);
+    (void)ol; (void)nl;
+    int ok = nid >= 0 && class_has(nodes[nid].cls, o, jlen(o));
+    if (ok) {
+        class_remove_str(nid, o);
+        class_add_str(nid, n);
+    }
+    duk_push_boolean(ctx, ok);
+    return 1;
+}
+
+static duk_ret_t js_classList_valueOf(duk_context *ctx)
+{
+    int nid = this_nid(ctx);
+    duk_push_string(ctx, nid >= 0 ? nodes[nid].cls : "");
     return 1;
 }
 
@@ -1570,8 +1959,19 @@ static duk_ret_t js_get_classList(duk_context *ctx)
     duk_put_prop_string(ctx, -2, "remove");
     duk_push_c_function(ctx, js_classList_contains, 1);
     duk_put_prop_string(ctx, -2, "contains");
-    duk_push_c_function(ctx, js_classList_add, 1);
+    duk_push_c_function(ctx, js_classList_toggle, DUK_VARARGS);
     duk_put_prop_string(ctx, -2, "toggle");
+    duk_push_c_function(ctx, js_classList_item, 1);
+    duk_put_prop_string(ctx, -2, "item");
+    duk_push_c_function(ctx, js_classList_replace, 2);
+    duk_put_prop_string(ctx, -2, "replace");
+    duk_push_c_function(ctx, js_classList_valueOf, 0);
+    duk_put_prop_string(ctx, -2, "toString");
+    duk_push_c_function(ctx, js_classList_valueOf, 0);
+    duk_put_prop_string(ctx, -2, "valueOf");
+    duk_push_string(ctx, "length");
+    duk_push_c_function(ctx, js_classList_length, 0);
+    duk_def_prop(ctx, -3, DUK_DEFPROP_HAVE_GETTER | DUK_DEFPROP_SET_ENUMERABLE | DUK_DEFPROP_SET_CONFIGURABLE);
     return 1;
 }
 
@@ -2160,6 +2560,36 @@ static int fetch_url_any(const char *method, const char *url, const char *body,
     return fetch_url_resolved(method, full, secure, body, out, cap);
 }
 
+static char js_nav_url[512];
+static char js_push_url[512];
+
+static duk_ret_t js_host_navigate(duk_context *ctx)
+{
+    duk_size_t l = 0;
+    const char *u = duk_safe_to_lstring(ctx, 0, &l);
+    (void)l;
+    char full[512];
+    int secure = 0;
+    if (resolve_any_url(u, full, sizeof full, &secure))
+        jcopy(js_nav_url, sizeof js_nav_url, full);
+    return 0;
+}
+
+static duk_ret_t js_host_pushstate(duk_context *ctx)
+{
+    if (duk_get_top(ctx) > 2 && !duk_is_null_or_undefined(ctx, 2)) {
+        duk_size_t l = 0;
+        const char *u = duk_safe_to_lstring(ctx, 2, &l);
+        (void)l;
+        char full[512];
+        int secure = 0;
+        if (resolve_any_url(u, full, sizeof full, &secure)) {
+            jcopy(js_push_url, sizeof js_push_url, full);
+        }
+    }
+    return 0;
+}
+
 static duk_ret_t js_host_fetch(duk_context *ctx)
 {
     duk_size_t ml = 0, ul = 0, bl = 0;
@@ -2203,6 +2633,34 @@ static void install_node_proto(duk_context *ctx)
     duk_put_prop_string(ctx, -2, "querySelector");
     duk_push_c_function(ctx, js_querySelectorAll, 1);
     duk_put_prop_string(ctx, -2, "querySelectorAll");
+    duk_push_c_function(ctx, js_node_matches, 1);
+    duk_put_prop_string(ctx, -2, "matches");
+    duk_push_c_function(ctx, js_node_closest, 1);
+    duk_put_prop_string(ctx, -2, "closest");
+    duk_push_c_function(ctx, js_node_getElementsByTagName, 1);
+    duk_put_prop_string(ctx, -2, "getElementsByTagName");
+    duk_push_c_function(ctx, js_node_getElementsByClassName, 1);
+    duk_put_prop_string(ctx, -2, "getElementsByClassName");
+    duk_push_c_function(ctx, js_node_insertBefore, 2);
+    duk_put_prop_string(ctx, -2, "insertBefore");
+    duk_push_c_function(ctx, js_node_replaceChild, 2);
+    duk_put_prop_string(ctx, -2, "replaceChild");
+    duk_push_c_function(ctx, js_node_removeAttribute, 1);
+    duk_put_prop_string(ctx, -2, "removeAttribute");
+    duk_push_c_function(ctx, js_node_hasAttribute, 1);
+    duk_put_prop_string(ctx, -2, "hasAttribute");
+    duk_push_c_function(ctx, js_node_cloneNode, 1);
+    duk_put_prop_string(ctx, -2, "cloneNode");
+    duk_push_c_function(ctx, js_node_getBoundingClientRect, 0);
+    duk_put_prop_string(ctx, -2, "getBoundingClientRect");
+    duk_push_c_function(ctx, js_node_click, 0);
+    duk_put_prop_string(ctx, -2, "click");
+    duk_push_c_function(ctx, js_node_noop, 0);
+    duk_put_prop_string(ctx, -2, "focus");
+    duk_push_c_function(ctx, js_node_noop, 0);
+    duk_put_prop_string(ctx, -2, "blur");
+    duk_push_c_function(ctx, js_node_noop, 0);
+    duk_put_prop_string(ctx, -2, "scrollIntoView");
 
     const struct { const char *name; duk_c_function get; duk_c_function set; } props[] = {
         {"textContent", js_get_textContent, js_set_textContent},
@@ -2297,6 +2755,10 @@ static void install_globals(duk_context *ctx)
     duk_put_global_string(ctx, "__wc_ls_key");
     duk_push_c_function(ctx, js_ls_length, 0);
     duk_put_global_string(ctx, "__wc_ls_length");
+    duk_push_c_function(ctx, js_host_navigate, 1);
+    duk_put_global_string(ctx, "__wc_navigate");
+    duk_push_c_function(ctx, js_host_pushstate, 3);
+    duk_put_global_string(ctx, "__wc_pushstate");
 
     duk_push_object(ctx);
     duk_push_c_function(ctx, js_getElementById, 1);
@@ -2315,6 +2777,14 @@ static void install_globals(duk_context *ctx)
     duk_put_prop_string(ctx, -2, "write");
     duk_push_c_function(ctx, js_doc_writeln, DUK_VARARGS);
     duk_put_prop_string(ctx, -2, "writeln");
+    duk_push_c_function(ctx, js_node_getElementsByTagName, 1);
+    duk_put_prop_string(ctx, -2, "getElementsByTagName");
+    duk_push_c_function(ctx, js_node_getElementsByClassName, 1);
+    duk_put_prop_string(ctx, -2, "getElementsByClassName");
+    duk_push_c_function(ctx, js_addEventListener, DUK_VARARGS);
+    duk_put_prop_string(ctx, -2, "removeEventListener");
+    duk_push_c_function(ctx, js_addEventListener, DUK_VARARGS);
+    duk_put_prop_string(ctx, -2, "dispatchEvent");
     duk_push_c_function(ctx, js_addEventListener, DUK_VARARGS);
     duk_put_prop_string(ctx, -2, "addEventListener");
     const struct { const char *name; duk_c_function get; duk_c_function set; } dprops[] = {
@@ -2386,11 +2856,31 @@ static void install_globals(duk_context *ctx)
         duk_push_string(ctx, base_url ? base_url : "");
         duk_put_prop_string(ctx, -2, "href");
     }
+    duk_push_c_function(ctx, js_host_navigate, 1);
+    duk_put_prop_string(ctx, -2, "assign");
+    duk_push_c_function(ctx, js_host_navigate, 1);
+    duk_put_prop_string(ctx, -2, "replace");
+    duk_push_c_function(ctx, js_host_navigate, 0);
+    duk_put_prop_string(ctx, -2, "reload");
     duk_put_global_string(ctx, "location");
 
     duk_push_object(ctx);
     duk_push_string(ctx, "Mozilla/5.0 (WindClone; x86_64)");
     duk_put_prop_string(ctx, -2, "userAgent");
+    duk_push_boolean(ctx, 1);
+    duk_put_prop_string(ctx, -2, "onLine");
+    duk_push_boolean(ctx, 1);
+    duk_put_prop_string(ctx, -2, "cookieEnabled");
+    duk_push_string(ctx, "WindClone");
+    duk_put_prop_string(ctx, -2, "vendor");
+    duk_push_int(ctx, 4);
+    duk_put_prop_string(ctx, -2, "hardwareConcurrency");
+    duk_push_object(ctx);
+    duk_push_string(ctx, "fr");
+    duk_put_prop_index(ctx, -2, 0);
+    duk_push_string(ctx, "fr-FR");
+    duk_put_prop_index(ctx, -2, 1);
+    duk_put_prop_string(ctx, -2, "languages");
     duk_push_string(ctx, "fr");
     duk_put_prop_string(ctx, -2, "language");
     duk_put_global_string(ctx, "navigator");
@@ -3066,6 +3556,8 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     dom_dirty = 0;
     base_url = url ? url : "";
     g_ctx = 0;
+    js_nav_url[0] = '\0';
+    js_push_url[0] = '\0';
 
     int root = new_node(JS_DOC, 0);
     if (root < 0)
@@ -3248,4 +3740,26 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     }
     pagebuf[cap ? cap - 1 : 0] = '\0';
     return cap ? cap - 1 : 0;
+}
+
+unsigned br_js_take_navigation(char *out, unsigned cap)
+{
+    unsigned n = 0;
+    if (out && cap) {
+        while (js_nav_url[n] && n + 1 < cap) { out[n] = js_nav_url[n]; n++; }
+        out[n] = '\0';
+    }
+    js_nav_url[0] = '\0';
+    return n;
+}
+
+unsigned br_js_take_push(char *out, unsigned cap)
+{
+    unsigned n = 0;
+    if (out && cap) {
+        while (js_push_url[n] && n + 1 < cap) { out[n] = js_push_url[n]; n++; }
+        out[n] = '\0';
+    }
+    js_push_url[0] = '\0';
+    return n;
 }
