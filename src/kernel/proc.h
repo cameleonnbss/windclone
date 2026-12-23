@@ -377,6 +377,9 @@ struct proc_info {
     int      kstack_overflow;    /* 1 when the stack canary was smashed    */
     uint64_t kstack_base;
     uint64_t kstack_top;
+    uint64_t cr3;              /* root page table physical address        */
+    uint64_t npages;           /* mapped image/stack frames               */
+    uint64_t ntables;          /* page-table frames owned by the process  */
 };
 
 /* Fill `out` with every live process (FREE slots excluded), up to `cap`.

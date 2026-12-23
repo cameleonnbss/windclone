@@ -1756,6 +1756,9 @@ int proc_list(struct proc_info *out, int cap)
         out[n].kstack_overflow = table[i].kstack_overflow;
         out[n].kstack_base = table[i].kstack_base;
         out[n].kstack_top = table[i].kstack_top;
+        out[n].cr3 = table[i].cr3;
+        out[n].npages = table[i].npages;
+        out[n].ntables = table[i].ntables;
         n++;
     }
     return n;
