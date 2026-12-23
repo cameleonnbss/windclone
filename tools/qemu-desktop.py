@@ -13194,6 +13194,345 @@ def run_taskgroup_scenario(iso, shot=None):
     print("    ok: taskgroup -> deux fenetres hello groupees, menu liste les titres, reduit/restaure")
 
 
+
+def run_desksort_scenario(iso, shot=None):
+    """Desktop context menu: sort files by name and date, align on the grid,
+    and keep the large icon size in /desktop.ini across a reboot."""
+    disk = _fresh_disk("desksort")
+    log, monp, qmpp = ("/tmp/wc-desksort.log", "/tmp/wc-desksort-mon", "/tmp/wc-desksort-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo zzz > /Bureau/zzz.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(2.4)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo aaa > /Bureau/aaa.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        # Force the desktop to rescan so the two files appear.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mon.click(552, 24 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
+        time.sleep(0.3)
+        # Trier par nom: aaa.txt comes before zzz.txt.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mon.click(552, 24 + 4 + 8 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop sort by name", 20)
+        _settings_wait_after(log, mark, r"desk: order ", 20)
+        txt = open(log, errors="replace").read()
+        name_order = re.findall(r"desk: order ([^\r\n]+)", txt)[-1].split()
+        if "aaa.txt" not in name_order or "zzz.txt" not in name_order:
+            raise SystemExit("desksort: created files missing from name order %r" % name_order)
+        if name_order.index("aaa.txt") > name_order.index("zzz.txt"):
+            raise SystemExit("desksort: name order wrong %r" % name_order)
+        # Trier par date: zzz.txt was created first, so it sorts before aaa.txt.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mon.click(552, 24 + 4 + 11 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop sort by date", 20)
+        _settings_wait_after(log, mark, r"desk: order ", 20)
+        txt = open(log, errors="replace").read()
+        date_order = re.findall(r"desk: order ([^\r\n]+)", txt)[-1].split()
+        if date_order.index("zzz.txt") > date_order.index("aaa.txt"):
+            raise SystemExit("desksort: date order wrong %r" % date_order)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-desksort-date.png")
+        # Aligner sur la grille: both files land on the grid in that order.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mon.click(552, 24 + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop aligned", 20)
+        _settings_wait_after(log, mark, r"desk: aligned %d" % len(date_order), 20)
+        for nm in ("aaa.txt", "zzz.txt"):
+            idx = date_order.index(nm)
+            ex = 108 + (idx // 4) * 80
+            ey = 28 + (idx % 4) * 80
+            _settings_wait_after(log, mark, (r"desk: align %s at %d,%d" % (re.escape(nm), ex, ey)).encode().decode(), 20)
+        # Taille des icones : grande (56 px).
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mon.click(552, 24 + 4 + 15 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop icon size 2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-desksort.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-desksort-boot2.log", "/tmp/wc-desksort-boot2-mon", "/tmp/wc-desksort-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"desktop: icon size loaded 2", 40)
+        _wc_clean_desktop(mon2, W2, H2)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-desksort-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: desksort -> tri nom/date, alignement grille, taille grande persistee dans /desktop.ini")
+
+
+def run_taskbarauto_scenario(iso, shot=None):
+    """Taskbar: drag two buttons to reorder and keep the order, then enable
+    auto-hide in Parametres > Personnalisation, hide/show with the mouse and
+    keep the setting in /settings.ini across a reboot."""
+    disk = _fresh_disk("taskbarauto")
+    log, monp, qmpp = ("/tmp/wc-taskbarauto.log", "/tmp/wc-taskbarauto-mon", "/tmp/wc-taskbarauto-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    expected_order = None
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 40)
+        _settings_wait_after(log, mark, r"wm: taskbar buttons win:\d+ win:\d+", 20)
+        time.sleep(0.3)
+        sx, _ = _wc_start_button(log, H)
+        x0 = sx + (TB_BTN + TB_GAP) * 3
+        tby = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.drag(x0, tby, TB_BTN + TB_GAP, 0)
+        _settings_wait_after(log, mark, r"wm: taskbar drag start win:\d+", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar reorder win:\d+ 0->1", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar order win:\d+ win:\d+", 20)
+        txt = open(log, errors="replace").read()
+        m = re.search(r"wm: taskbar order (win:\d+ win:\d+)", txt)
+        if not m:
+            raise SystemExit("taskbarauto: reordered order missing")
+        expected_order = m.group(1)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskbarauto-order.png")
+        if shot:
+            mon.shot(shot)
+        # Hide the two windows so the desktop context menu can open Parametres.
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.4)
+        # Parametres > Personnalisation: auto-hide switch.
+        _ui_open_settings_page(mon, log, 1, "personalization")
+        mark = _log_size(log)
+        mon.click(851, 128)
+        _settings_wait_after(log, mark, r"settings: taskbar auto 1", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar autohide on", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskbarauto-setting.png")
+        # Move the mouse away from the bar: it hides, then comes back at the bottom.
+        mark = _log_size(log)
+        mon.move_to(W // 2, H // 2)
+        _settings_wait_after(log, mark, r"wm: taskbar hidden", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-taskbarauto-hidden.png")
+        mark = _log_size(log)
+        mon.move_to(W // 2, H - 1)
+        _settings_wait_after(log, mark, r"wm: taskbar shown", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-taskbarauto-shown.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-taskbarauto-boot2.log", "/tmp/wc-taskbarauto-boot2-mon", "/tmp/wc-taskbarauto-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: power screen=5 sleep=10 taskbar_auto=1", 40)
+        _settings_wait(log2, r"wm: taskbar autohide on", 40)
+        _settings_wait(log2, r"wm: taskbar order restored win:\d+", 40)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        _ui_run_open(mon2, log2, "notepad", r"wm: note opened via shell", 40)
+        _ui_run_open(mon2, log2, "calc", r"calc: ready", 40)
+        mark = _log_size(log2)
+        mon2.move_to(W2 // 2, H2 - 1)
+        _settings_wait_after(log2, mark, r"wm: taskbar shown", 20)
+        _settings_wait_after(log2, mark, r"wm: taskbar buttons win:\d+ win:\d+", 20)
+        txt2 = open(log2, errors="replace").read()
+        got = re.search(r"wm: taskbar buttons (win:\d+ win:\d+)", txt2)
+        if expected_order and (not got or got.group(1) != expected_order):
+            raise SystemExit("taskbarauto reboot: order %r != %r" % (got.group(1) if got else None, expected_order))
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-taskbarauto-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: taskbarauto -> reordre glisser-deposer persiste, masquage auto regle et garde dans /settings.ini")
+
+
+def run_previewpane_scenario(iso, shot=None):
+    """Explorer: toggle the preview pane from the ribbon, show text for .txt,
+    image for .png/.bmp, 'Aucun apercu' otherwise, and show item count plus
+    total size in the status bar."""
+    disk = _fresh_disk("previewpane")
+    log, monp, qmpp = ("/tmp/wc-previewpane.log", "/tmp/wc-previewpane-mon", "/tmp/wc-previewpane-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /Images/aube.png /docs/aube.png\n")
+        _settings_wait_after(log, mark, r"shell: copied .*aube\.png", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /src/logo.bmp /docs/logo.bmp\n")
+        _settings_wait_after(log, mark, r"shell: copied .*logo\.bmp", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer status items=\d+ total=\d+", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(120, 309)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
+        time.sleep(0.3)
+        # Sort by name once to get the exact row order from the log.
+        mark = _log_size(log)
+        mon.click(330, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
+        _settings_wait_after(log, mark, r"wm: explorer order ", 20)
+        time.sleep(0.3)
+        txt = open(log, errors="replace").read()
+        m = re.search(r"wm: explorer order ([^\r\n]+)", txt)
+        if not m:
+            raise SystemExit("previewpane: explorer order missing")
+        names = m.group(1).split()
+        def row_y(name):
+            idx = names.index(name)
+            return 226 + idx * 26 + 13
+        # Toggle the preview pane from the ribbon (right side of the command bar).
+        mark = _log_size(log)
+        mon.click(790, 138)
+        _settings_wait_after(log, mark, r"wm: explorer preview on", 20)
+        # .png image preview.
+        mark = _log_size(log)
+        mon.click(400, row_y("aube.png"))
+        _settings_wait_after(log, mark, r"wm: explorer preview image aube\.png", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-previewpane-image.png")
+        # .txt text preview.
+        mark = _log_size(log)
+        mon.click(400, row_y("lisez-moi.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer preview text lisez-moi\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-previewpane-texte.png")
+        if shot:
+            mon.shot(shot)
+        # .bmp image preview.
+        mark = _log_size(log)
+        mon.click(400, row_y("logo.bmp"))
+        _settings_wait_after(log, mark, r"wm: explorer preview image logo\.bmp", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-previewpane-bmp.png")
+        # Unsupported type: no preview.
+        mark = _log_size(log)
+        mon.click(400, row_y("demo.pdf"))
+        _settings_wait_after(log, mark, r"wm: explorer preview none demo\.pdf", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-previewpane-aucun.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: previewpane -> apercu texte/image/Aucun apercu, bascule ruban, elements et taille totale")
+
+
+def run_poweracct_scenario(iso, shot=None):
+    """Parametres: Alimentation screen-off and sleep delays persist in
+    /settings.ini, and the account photo chosen in Comptes survives a reboot."""
+    disk = _fresh_disk("poweracct")
+    log1, mon1, qmp1 = ("/tmp/wc-poweracct-boot1.log", "/tmp/wc-poweracct-boot1-mon", "/tmp/wc-poweracct-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 3, "accounts")
+        mark = _log_size(log1)
+        mon.click(396, 348)
+        _settings_wait_after(log1, mark, r"settings: account photo /Images/aube\.png", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        mark = _log_size(log1)
+        mon.click(291, 116)
+        _settings_wait_after(log1, mark, r"settings: page power", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.click(394, 240)                      # Extinction ecran: 1 min
+        _settings_wait_after(log1, mark, r"settings: screen off 1", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        mark = _log_size(log1)
+        mon.click(706, 370)                      # Veille: 30 min
+        _settings_wait_after(log1, mark, r"settings: sleep 30", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-poweracct.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-poweracct-boot2.log", "/tmp/wc-poweracct-boot2-mon", "/tmp/wc-poweracct-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: profile display=user type=0 photo=/Images/aube\.png", 40)
+        _settings_wait(log2, r"settings: power screen=1 sleep=30 taskbar_auto=0", 40)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 0, "system")
+        mark = _log_size(log2)
+        mon2.click(291, 116)
+        _settings_wait_after(log2, mark, r"settings: page power", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-poweracct-reboot.png")
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: poweracct -> delais ecran/veille et photo de compte persistes apres redemarrage")
+
+
+def run_displayscale_scenario(iso, shot=None):
+    """Parametres > Affichage: proposed resolutions and 100/125/150 % text
+    scale really applied to the UI text and kept in /settings.ini."""
+    disk = _fresh_disk("displayscale")
+    log1, mon1, qmp1 = ("/tmp/wc-displayscale-boot1.log", "/tmp/wc-displayscale-boot1-mon", "/tmp/wc-displayscale-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 6, "display")
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.click(711, 525)                      # Resolution 1024 x 768
+        _settings_wait_after(log1, mark, r"settings: resolution 1024x768", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        mark = _log_size(log1)
+        mon.click(566, 673)                      # Echelle 125 %
+        _settings_wait_after(log1, mark, r"gfx: text scale 125", 20)
+        _settings_wait_after(log1, mark, r"settings: text size 125", 20)
+        mark = _log_size(log1)
+        mon.click(714, 673)                      # Echelle 150 %
+        _settings_wait_after(log1, mark, r"gfx: text scale 150", 20)
+        _settings_wait_after(log1, mark, r"settings: text size 150", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-displayscale.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-displayscale-boot2.log", "/tmp/wc-displayscale-boot2-mon", "/tmp/wc-displayscale-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"gfx: text scale 150", 40)
+        txt = open(log2, errors="replace").read()
+        if "access=150" not in txt:
+            raise SystemExit("displayscale reboot: access=150 missing")
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 6, "display")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-displayscale-reboot.png")
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: displayscale -> resolutions proposees, echelle 125/150 % appliquee au texte et persistante")
+
+
 def run_deskctx_scenario(iso, shot=None):
     disk = _fresh_disk("deskctx")
     log, monp, qmpp = ("/tmp/wc-deskctx.log", "/tmp/wc-deskctx-mon", "/tmp/wc-deskctx-qmp")
@@ -13379,7 +13718,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.445 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.446 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13390,7 +13729,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.445, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.446, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15183,7 +15522,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.446\n")
+        fh.write("0.1.447\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15203,8 +15542,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.445 remote=0\.1\.446 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.446", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.446 remote=0\.1\.447 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.447", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15248,7 +15587,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.445, date de verification, bouton compare 0.1.446, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.446, date de verification, bouton compare 0.1.447, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -16888,6 +17227,11 @@ def main():
             ("tasktooltip", run_tasktooltip_scenario),
             ("taskgroup", run_taskgroup_scenario),
             ("deskctx", run_deskctx_scenario),
+            ("desksort", run_desksort_scenario),
+            ("taskbarauto", run_taskbarauto_scenario),
+            ("previewpane", run_previewpane_scenario),
+            ("poweracct", run_poweracct_scenario),
+            ("displayscale", run_displayscale_scenario),
             ("navhist", run_navhist_scenario),
             ("defapps", run_defapps_scenario),
             ("about", run_about_scenario),

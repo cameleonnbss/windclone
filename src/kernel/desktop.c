@@ -140,6 +140,8 @@ static int accent_idx;
 int taskbar_at_top = 0;
 int taskbar_seconds = 0;
 int taskbar_small_icons = 0;
+int taskbar_autohide = 0;
+static int taskbar_hidden = 0;
 #define TITLE_H     32
 #define BTN_W       46
 #define BTN_H       32
@@ -284,6 +286,21 @@ static int tb_pinned[WIN_TOTAL];
 #define TB_APP_NAME_MAX 24
 static char tb_app_pins[TB_APP_MAX][TB_APP_NAME_MAX];
 static int tb_app_pin_n;
+#define TB_ORD_MAX 40
+#define TB_KEY_MAX 40
+static char tb_order[TB_ORD_MAX][TB_KEY_MAX];
+static int tb_order_n;
+static int tb_press_pending, tb_press_id, tb_press_start_x;
+static int tb_dragging, tb_drag_index = -1, tb_drop_index = -1;
+static char tb_drag_key[TB_KEY_MAX];
+struct tb_btn {
+    int kind;       /* 0 app pin, 1 window group */
+    int id;         /* window id for kind 1 */
+    int app_idx;    /* tb_app_pins index for kind 0 */
+    int n;
+    int ids[WIN_TOTAL];
+    char key[TB_KEY_MAX];
+};
 static void launch_program(const char *p);
 
 /* The two shell windows added in v0.1.74; their bodies are drawn with the same
@@ -314,6 +331,8 @@ static int dbl_x, dbl_y;
  * Win+D is the same action as the start menu's "show desktop" row. */
 static void toggle_show_desktop(void);
 static int task_button_at(int mx, int my, int W, int H);
+static void taskbar_ini_save(void);
+static int taskbar_group_x(int W);
 /* Defined with the context menu below; the menu's own row actions and the
  * title-bar close button both go through it. */
 static void close_window(int id);
@@ -2571,6 +2590,46 @@ static int layout_name_is_shell(const char *name, int n)
     return 0;
 }
 
+static void desk_save_icon_size(void)
+{
+    char buf[2048]; int bi = 0;
+    char ini[2048]; int ilen = state_load("/desktop.ini", ini, (int)sizeof ini);
+    if (ilen > 0) {
+        ini[ilen] = '\0';
+        char *p = ini;
+        while (*p) {
+            char line[160]; int li = 0;
+            while (*p && *p != '\n' && li < 159) line[li++] = *p++;
+            line[li] = '\0';
+            if (*p == '\n') p++;
+            char nm[32]; int ni = 0;
+            while (line[ni] && line[ni] != '=' && ni < 31) { nm[ni] = line[ni]; ni++; }
+            nm[ni] = '\0';
+            if (strcmp(nm, "iconsize") == 0) continue;
+            for (int q = 0; line[q] && bi < 2030; q++) buf[bi++] = line[q];
+            if (bi < 2030) buf[bi++] = '\n';
+        }
+    }
+    const char *pre = "iconsize=";
+    for (int q = 0; pre[q] && bi < 2036; q++) buf[bi++] = pre[q];
+    buf[bi++] = (char)('0' + (desktop_icon_size < 0 ? 0 : desktop_icon_size > 2 ? 2 : desktop_icon_size));
+    if (bi < 2040) buf[bi++] = '\n';
+    state_save("/desktop.ini", buf, bi);
+}
+
+void desktop_set_icon_size(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 2) idx = 2;
+    desktop_icon_size = idx;
+    desk_save_icon_size();
+    painted_once = 0;
+    serial_write("wm: desktop icon size ");
+    serial_write_dec((uint64_t)idx);
+    serial_write("\n");
+    klog("wm: desktop icon size %d", idx);
+}
+
 static void desktop_persist_layout(void)
 {
     char buf[2048]; int bi = 0;
@@ -2587,8 +2646,9 @@ static void desktop_persist_layout(void)
             while (line[ni] && line[ni] != '=' && ni < 31) { nm[ni] = line[ni]; ni++; }
             nm[ni] = '\0';
             if (layout_name_is_shell(nm, ni)) continue;
-            for (int q = 0; line[q] && bi < 2040; q++) buf[bi++] = line[q];
-            if (bi < 2040) buf[bi++] = '\n';
+            if (strcmp(nm, "iconsize") == 0) continue;
+            for (int q = 0; line[q] && bi < 2030; q++) buf[bi++] = line[q];
+            if (bi < 2030) buf[bi++] = '\n';
         }
     }
     for (int j = 0; j < (int)(sizeof icons / sizeof icons[0]); j++) {
@@ -2606,7 +2666,13 @@ static void desktop_persist_layout(void)
         if (v < 0) v = 0;
         if (v == 0) tmp[ti++] = '0';
         else { while (v > 0) { tmp[ti++] = (char)('0' + (v % 10)); v /= 10; } }
-        while (ti > 0 && bi < 2040) buf[bi++] = tmp[--ti];
+        while (ti > 0 && bi < 2030) buf[bi++] = tmp[--ti];
+        if (bi < 2030) buf[bi++] = '\n';
+    }
+    {
+        const char *pre = "iconsize=";
+        for (int q = 0; pre[q] && bi < 2036; q++) buf[bi++] = pre[q];
+        if (bi < 2040) buf[bi++] = (char)('0' + (desktop_icon_size < 0 ? 0 : desktop_icon_size > 2 ? 2 : desktop_icon_size));
         if (bi < 2040) buf[bi++] = '\n';
     }
     state_save("/desktop.ini", buf, bi);
@@ -2619,7 +2685,7 @@ static void desktop_load_layout(void)
     int n = state_load("/desktop.ini", buf, (int)sizeof buf);
     if (n <= 0) return;
     buf[n] = '\0';
-    /* parse lines: label=x,y */
+    /* parse lines: label=x,y and iconsize=N */
     int applied = 0;
     char *p = buf;
     while (*p) {
@@ -2628,6 +2694,18 @@ static void desktop_load_layout(void)
         while (*p && *p != '=' && *p != '\n' && ni < 31) name[ni++] = *p++;
         name[ni] = '\0';
         if (*p == '=') p++;
+        if (strcmp(name, "iconsize") == 0) {
+            int sz = 0;
+            while (*p >= '0' && *p <= '9') { sz = sz * 10 + (*p - '0'); p++; }
+            while (*p && *p != '\n') p++;
+            if (*p == '\n') p++;
+            if (sz < 0 || sz > 2) sz = 1;
+            desktop_icon_size = sz;
+            serial_write("desktop: icon size loaded ");
+            serial_write_dec((uint64_t)sz);
+            serial_write("\n");
+            continue;
+        }
         /* read x */
         int x = 0;
         while (*p >= '0' && *p <= '9') { x = x * 10 + (*p - '0'); p++; }
@@ -3093,6 +3171,182 @@ static int tb_collect_groups(struct tb_item *out, int max)
     return ng;
 }
 
+static void tb_make_win_key(int id, char *out)
+{
+    int n = 0;
+    const char *pre = "win:";
+    for (int i = 0; pre[i]; i++) out[n++] = pre[i];
+    char t[8]; int tn = 0; int v = id;
+    if (v == 0) t[tn++] = '0';
+    while (v > 0 && tn < 7) { t[tn++] = (char)('0' + v % 10); v /= 10; }
+    while (tn > 0) out[n++] = t[--tn];
+    out[n] = '\0';
+}
+
+static void tb_make_app_key(const char *prog, char *out)
+{
+    int n = 0;
+    const char *pre = "app:";
+    for (int i = 0; pre[i] && n < TB_KEY_MAX - 1; i++) out[n++] = pre[i];
+    for (int i = 0; prog[i] && n < TB_KEY_MAX - 1; i++) out[n++] = prog[i];
+    out[n] = '\0';
+}
+
+static int tb_order_rank(const char *key, int fallback)
+{
+    for (int i = 0; i < tb_order_n; i++)
+        if (strcmp(tb_order[i], key) == 0) return i;
+    return 1000 + fallback;
+}
+
+/* Every reorderable taskbar button (closed app pins then window groups),
+ * sorted by the user order saved in /taskbar.ini. Draw, hit test, right click
+ * and drag/drop all read this one list so they cannot disagree. */
+static int tb_collect_buttons(struct tb_btn *out, int max)
+{
+    int n = 0;
+    for (int pi = 0; pi < tb_app_pin_n && n < max; pi++) {
+        if (app_pin_fixed_open(tb_app_pins[pi])) continue;
+        out[n].kind = 0;
+        out[n].id = -1;
+        out[n].app_idx = pi;
+        out[n].n = 1;
+        tb_make_app_key(tb_app_pins[pi], out[n].key);
+        n++;
+    }
+    struct tb_item items[WIN_TOTAL];
+    int ng = tb_collect_groups(items, WIN_TOTAL);
+    for (int g = 0; g < ng && n < max; g++) {
+        out[n].kind = 1;
+        out[n].id = items[g].id;
+        out[n].app_idx = -1;
+        out[n].n = items[g].n;
+        for (int k = 0; k < items[g].n && k < WIN_TOTAL; k++)
+            out[n].ids[k] = items[g].ids[k];
+        tb_make_win_key(items[g].id, out[n].key);
+        n++;
+    }
+    for (int i = 1; i < n; i++) {
+        int ri = tb_order_rank(out[i].key, i);
+        int j = i - 1;
+        while (j >= 0 && tb_order_rank(out[j].key, j) > ri) {
+            struct tb_btn t = out[j];
+            out[j] = out[j + 1];
+            out[j + 1] = t;
+            j--;
+        }
+    }
+    return n;
+}
+
+static int tb_button_index_from_mx(int mx, int W)
+{
+    struct tb_btn btns[TB_ORD_MAX + TB_APP_MAX];
+    int nb = tb_collect_buttons(btns, TB_ORD_MAX + TB_APP_MAX);
+    if (nb <= 0) return -1;
+    int x0 = taskbar_group_x(W) + 3 * (TB_BTN + TB_GAP);
+    int step = TB_BTN + TB_GAP;
+    int idx = (mx - x0) / step;
+    if (idx < 0) idx = 0;
+    if (idx >= nb) idx = nb - 1;
+    return idx;
+}
+
+static void tb_drag_update(int mx, int W)
+{
+    int idx = tb_button_index_from_mx(mx, W);
+    if (idx != tb_drop_index) {
+        tb_drop_index = idx;
+        painted_once = 0;
+    }
+}
+
+static void tb_finish_drag(void)
+{
+    struct tb_btn btns[TB_ORD_MAX + TB_APP_MAX];
+    int nb = tb_collect_buttons(btns, TB_ORD_MAX + TB_APP_MAX);
+    int src = tb_drag_index, dst = tb_drop_index;
+    if (src < 0 || src >= nb || dst < 0 || dst >= nb || src == dst) {
+        serial_write("wm: taskbar reorder cancelled\n");
+        return;
+    }
+    char keys[TB_ORD_MAX + TB_APP_MAX][TB_KEY_MAX];
+    for (int i = 0; i < nb; i++) {
+        int j = 0;
+        while (btns[i].key[j] && j < TB_KEY_MAX - 1) { keys[i][j] = btns[i].key[j]; j++; }
+        keys[i][j] = '\0';
+    }
+    char moved[TB_KEY_MAX];
+    int mi = 0;
+    while (keys[src][mi] && mi < TB_KEY_MAX - 1) { moved[mi] = keys[src][mi]; mi++; }
+    moved[mi] = '\0';
+    if (src < dst) {
+        for (int i = src; i < dst; i++) {
+            int j = 0; while (keys[i + 1][j] && j < TB_KEY_MAX - 1) { keys[i][j] = keys[i + 1][j]; j++; }
+            keys[i][j] = '\0';
+        }
+    } else {
+        for (int i = src; i > dst; i--) {
+            int j = 0; while (keys[i - 1][j] && j < TB_KEY_MAX - 1) { keys[i][j] = keys[i - 1][j]; j++; }
+            keys[i][j] = '\0';
+        }
+    }
+    {
+        int j = 0; while (moved[j] && j < TB_KEY_MAX - 1) { keys[dst][j] = moved[j]; j++; }
+        keys[dst][j] = '\0';
+    }
+    char old_order[TB_ORD_MAX][TB_KEY_MAX];
+    int old_n = tb_order_n;
+    for (int i = 0; i < old_n; i++) {
+        int j = 0; while (tb_order[i][j] && j < TB_KEY_MAX - 1) { old_order[i][j] = tb_order[i][j]; j++; }
+        old_order[i][j] = '\0';
+    }
+    tb_order_n = 0;
+    for (int i = 0; i < nb && tb_order_n < TB_ORD_MAX; i++) {
+        int dup = 0;
+        for (int k = 0; k < tb_order_n; k++)
+            if (strcmp(tb_order[k], keys[i]) == 0) dup = 1;
+        if (dup) continue;
+        int j = 0; while (keys[i][j] && j < TB_KEY_MAX - 1) { tb_order[tb_order_n][j] = keys[i][j]; j++; }
+        tb_order[tb_order_n][j] = '\0';
+        tb_order_n++;
+    }
+    for (int i = 0; i < old_n && tb_order_n < TB_ORD_MAX; i++) {
+        int present = 0;
+        for (int k = 0; k < tb_order_n; k++)
+            if (strcmp(tb_order[k], old_order[i]) == 0) present = 1;
+        if (present) continue;
+        int j = 0; while (old_order[i][j] && j < TB_KEY_MAX - 1) { tb_order[tb_order_n][j] = old_order[i][j]; j++; }
+        tb_order[tb_order_n][j] = '\0';
+        tb_order_n++;
+    }
+    taskbar_ini_save();
+    serial_write("wm: taskbar reorder ");
+    serial_write(moved);
+    serial_write(" ");
+    serial_write_dec((uint64_t)src);
+    serial_write("->");
+    serial_write_dec((uint64_t)dst);
+    serial_write("\n");
+    serial_write("wm: taskbar order");
+    for (int i = 0; i < tb_order_n; i++) {
+        serial_write(" ");
+        serial_write(tb_order[i]);
+    }
+    serial_write("\n");
+    klog("wm: taskbar reordered %s", moved);
+    painted_once = 0;
+}
+
+void desktop_taskbar_set_autohide(int on)
+{
+    taskbar_autohide = on ? 1 : 0;
+    if (!taskbar_autohide) taskbar_hidden = 0;
+    painted_once = 0;
+    serial_write(taskbar_autohide ? "wm: taskbar autohide on\n" : "wm: taskbar autohide off\n");
+    klog(taskbar_autohide ? "wm: taskbar autohide on" : "wm: taskbar autohide off");
+}
+
 static int task_group_of(int id, int *ids, int max)
 {
     struct tb_item items[WIN_TOTAL];
@@ -3379,6 +3633,7 @@ static void draw_taskview(int W, int H)
 
 static void draw_taskbar(int W, int H)
 {
+    if (taskbar_hidden) return;
     int y = taskbar_at_top ? 0 : H - TASKBAR_H;
     int mx = mouse_x();
     int my = mouse_y();
@@ -3417,20 +3672,7 @@ static void draw_taskbar(int W, int H)
     gfx_round_rect(x + 16, y + 16, 12, 10, 2, gfx_rgb(0x8A, 0x97, 0xA8));
     x += TB_BTN + TB_GAP;
 
-    /* Apps pinned from the Start menu context menu stay on the bar. */
-    for (int pi = 0; pi < tb_app_pin_n; pi++) {
-        if (app_pin_fixed_open(tb_app_pins[pi]))
-            continue;
-        int hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
-        if (hot)
-            gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
-        gfx_blit_argb(wc_icon_pixels(window_icon_for(tb_app_pins[pi], WIN_PROGRAM), 24), 24,
-                      x + 10, y + 10);
-        gfx_round_rect(x + TB_BTN / 2 - 2, y + TASKBAR_H - 4, 4, 3, 2, gfx_rgb(0x99, 0x99, 0x99));
-        x += TB_BTN + TB_GAP;
-    }
-
-    /* Pinned (closed) apps and open windows, grouped by program. */
+    /* Pinned apps and running windows, in the user's saved order. */
     static int group_logged = 0;
     for (int a = 0; a < WIN_TOTAL; a++) {
         if (!wins[a].open) continue;
@@ -3441,35 +3683,56 @@ static void draw_taskbar(int W, int H)
         if (cnt > 1) { if (!group_logged) { group_logged = 1; klog("wm: window group"); } break; }
     }
     {
-        struct tb_item items[WIN_TOTAL];
-        int ng = tb_collect_groups(items, WIN_TOTAL);
-        for (int g = 0; g < ng; g++) {
-            int id = items[g].id;
-            struct window *w = &wins[id];
+        struct tb_btn btns[TB_ORD_MAX + TB_APP_MAX];
+        int nb = tb_collect_buttons(btns, TB_ORD_MAX + TB_APP_MAX);
+        static char last_sig[256];
+        char sig[256]; int sp = 0;
+        for (int i = 0; i < nb && sp < 245; i++) {
+            sig[sp++] = ' ';
+            for (int j = 0; btns[i].key[j] && sp < 250; j++) sig[sp++] = btns[i].key[j];
+        }
+        sig[sp] = '\0';
+        if (strcmp(sig, last_sig) != 0) {
+            int k = 0; while (sig[k] && k < 255) { last_sig[k] = sig[k]; k++; }
+            last_sig[k] = '\0';
+            serial_write("wm: taskbar buttons");
+            serial_write(sig);
+            serial_write("\n");
+        }
+        for (int bi = 0; bi < nb; bi++) {
             int hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
-            if (hot)
+            if (tb_dragging && bi == tb_drop_index)
+                gfx_round_rect(x + 2, y + 4, TB_BTN - 4, TB_BTN - 4, 6, C_ACCENT);
+            else if (hot)
                 gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
-            gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 24), 24,
-                          x + 10, y + 10);
-            if (items[g].n > 1) {
-                /* Small count badge for a grouped button. */
-                char nb[4]; nb[0] = (char)('0' + (items[g].n > 9 ? 9 : items[g].n)); nb[1] = '\0';
-                gfx_round_rect(x + 24, y + 6, 14, 14, 4, C_ACCENT_DEEP);
-                gfx_text_ui(x + 28, y + 8, nb, C_WHITE);
+            if (btns[bi].kind == 0) {
+                gfx_blit_argb(wc_icon_pixels(window_icon_for(tb_app_pins[btns[bi].app_idx], WIN_PROGRAM), 24), 24,
+                              x + 10, y + 10);
+                gfx_round_rect(x + TB_BTN / 2 - 2, y + TASKBAR_H - 4, 4, 3, 2, gfx_rgb(0x99, 0x99, 0x99));
+            } else {
+                int id = btns[bi].id;
+                struct window *w = &wins[id];
+                gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 24), 24,
+                              x + 10, y + 10);
+                if (btns[bi].n > 1) {
+                    char nbb[4]; nbb[0] = (char)('0' + (btns[bi].n > 9 ? 9 : btns[bi].n)); nbb[1] = '\0';
+                    gfx_round_rect(x + 24, y + 6, 14, 14, 4, C_ACCENT_DEEP);
+                    gfx_text_ui(x + 28, y + 8, nbb, C_WHITE);
+                }
+                int cx = x + TB_BTN / 2;
+                int active = 0;
+                for (int k = 0; k < btns[bi].n; k++) {
+                    int mid = btns[bi].ids[k];
+                    if (wins[mid].open && !wins[mid].min && mid == focused()) active = 1;
+                }
+                int running = 0;
+                for (int k = 0; k < btns[bi].n; k++)
+                    if (wins[btns[bi].ids[k]].open) running = 1;
+                if (active)
+                    gfx_round_rect(cx - 8, y + TASKBAR_H - 4, 16, 3, 2, C_ACCENT);
+                else if (running)
+                    gfx_round_rect(cx - 3, y + TASKBAR_H - 4, 6, 3, 2, gfx_rgb(0x8A, 0x97, 0xA8));
             }
-            int cx = x + TB_BTN / 2;
-            int active = 0;
-            for (int k = 0; k < items[g].n; k++) {
-                int mid = items[g].ids[k];
-                if (wins[mid].open && !wins[mid].min && mid == focused()) active = 1;
-            }
-            int running = 0;
-            for (int k = 0; k < items[g].n; k++)
-                if (wins[items[g].ids[k]].open) running = 1;
-            if (active)
-                gfx_round_rect(cx - 8, y + TASKBAR_H - 4, 16, 3, 2, C_ACCENT);
-            else if (running)
-                gfx_round_rect(cx - 3, y + TASKBAR_H - 4, 6, 3, 2, gfx_rgb(0x8A, 0x97, 0xA8));
             x += TB_BTN + TB_GAP;
         }
     }
@@ -4647,7 +4910,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_DESKTOP_FILE)
         return 6;
     if (ctx_kind == CTX_DESKTOP)
-        return 10;
+        return 16;
     if (ctx_kind == CTX_TASKBAR)
         return 5;
     return 5;
@@ -4700,8 +4963,14 @@ static const char *ctx_label(int row)
 
     switch (row) {
     case 0:  return "Actualiser";
-    case 1:  return "Aligner les icones";
+    case 1:  return "Aligner sur la grille";
     case 8:  return "Trier par nom";
+    case 10: return "Trier par type";
+    case 11: return "Trier par date";
+    case 12: return "Trier par taille";
+    case 13: return "Taille des icones : petite";
+    case 14: return "Taille des icones : moyenne";
+    case 15: return "Taille des icones : grande";
     case 2:  return "Nouveau dossier";
     case 3:  return "Affichage";
     case 4:  return tr("parametres_daffichage");
@@ -4755,6 +5024,152 @@ static void cycle_wallpaper(int W, int H)
 
 static void notif_push(const char *t, const char *x, int icon);
 
+static void desk_build_path(const char *name, char *out, int cap)
+{
+    int n = 0;
+    const char *pre = "/Bureau/";
+    for (int q = 0; pre[q] && n < cap - 1; q++) out[n++] = pre[q];
+    for (int q = 0; name[q] && n < cap - 1; q++) out[n++] = name[q];
+    out[n] = '\0';
+}
+
+static void desk_file_info(int idx, unsigned *size, uint64_t *mtime, int *isdir)
+{
+    char path[128];
+    desk_build_path(desktop_files[idx].name, path, (int)sizeof path);
+    *size = 0;
+    *mtime = vfs_mtime(path);
+    *isdir = desktop_files[idx].is_dir;
+    if (!desktop_files[idx].is_dir) {
+        int64_t fd = vfs_open(path);
+        if (fd >= 0) {
+            int64_t sz = vfs_size(fd);
+            if (sz > 0) *size = (unsigned)sz;
+            vfs_close(fd);
+        }
+    }
+}
+
+static int desk_ci_cmp(const char *a, const char *b)
+{
+    int i = 0;
+    for (;;) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return (unsigned char)ca < (unsigned char)cb ? -1 : 1;
+        if (ca == '\0') return 0;
+        i++;
+    }
+}
+
+static const char *desk_ext_of(const char *name)
+{
+    const char *dot = NULL;
+    for (const char *p = name; *p; p++) if (*p == '.') dot = p;
+    return dot ? dot + 1 : "";
+}
+
+static void desk_log_file_order(void)
+{
+    serial_write("desk: order");
+    for (int i = 0; i < desktop_file_count; i++) {
+        serial_write(" ");
+        serial_write(desktop_files[i].name);
+    }
+    serial_write("\n");
+}
+
+/* Sort the files of /Bureau by 1 name, 2 type, 3 date, 4 size; folders stay
+ * first, then each file is snapped back onto the desktop grid and its new
+ * position is persisted in /desktop.ini. */
+static void desk_sort_files(int mode)
+{
+    for (int i = 0; i < desktop_file_count; i++) {
+        for (int j = i + 1; j < desktop_file_count; j++) {
+            int swap = 0;
+            if (desktop_files[i].is_dir != desktop_files[j].is_dir)
+                swap = desktop_files[j].is_dir > desktop_files[i].is_dir;
+            else {
+                int cmp = 0;
+                if (mode == 1) {
+                    cmp = desk_ci_cmp(desktop_files[i].name, desktop_files[j].name);
+                } else if (mode == 2) {
+                    cmp = desk_ci_cmp(desk_ext_of(desktop_files[i].name),
+                                      desk_ext_of(desktop_files[j].name));
+                    if (cmp == 0) cmp = desk_ci_cmp(desktop_files[i].name, desktop_files[j].name);
+                } else if (mode == 3) {
+                    char pi[128], pj[128];
+                    desk_build_path(desktop_files[i].name, pi, (int)sizeof pi);
+                    desk_build_path(desktop_files[j].name, pj, (int)sizeof pj);
+                    uint64_t ti = vfs_mtime(pi), tj = vfs_mtime(pj);
+                    if (ti < tj) cmp = -1;
+                    else if (ti > tj) cmp = 1;
+                    if (cmp == 0) cmp = desk_ci_cmp(desktop_files[i].name, desktop_files[j].name);
+                } else {
+                    unsigned si = 0, sj = 0; uint64_t ti = 0, tj = 0; int di = 0, dj = 0;
+                    desk_file_info(i, &si, &ti, &di);
+                    desk_file_info(j, &sj, &tj, &dj);
+                    if (si < sj) cmp = -1;
+                    else if (si > sj) cmp = 1;
+                    if (cmp == 0) cmp = desk_ci_cmp(desktop_files[i].name, desktop_files[j].name);
+                }
+                swap = cmp > 0;
+            }
+            if (swap) {
+                __typeof__(desktop_files[0]) t = desktop_files[i];
+                desktop_files[i] = desktop_files[j];
+                desktop_files[j] = t;
+            }
+        }
+    }
+    for (int i = 0; i < desktop_file_count; i++) {
+        int slot = i;
+        desktop_files[i].x = 108 + (slot / 4) * 80;
+        desktop_files[i].y = 28 + (slot % 4) * 80;
+        desktop_files[i].has_pos = 1;
+        desk_save_file_pos(i);
+        serial_write("desk: file ");
+        serial_write(desktop_files[i].name);
+        serial_write(" at ");
+        serial_write_dec((uint64_t)desktop_files[i].x);
+        serial_write(",");
+        serial_write_dec((uint64_t)desktop_files[i].y);
+        serial_write("\n");
+    }
+    desk_log_file_order();
+}
+
+static void desk_align_all(int W, int H)
+{
+    int gx = 28, gy = 28;
+    int n = (int)(sizeof icons / sizeof icons[0]);
+    for (int i = 0; i < n; i++) {
+        if (icon_removed[i]) continue;
+        icons[i].x = gx;
+        icons[i].y = gy;
+        gy += 80;
+        if (gy > H - TASKBAR_H - ICON_H) { gy = 28; gx += 88; }
+    }
+    desktop_persist_layout();
+    for (int i = 0; i < desktop_file_count; i++) {
+        int slot = i;
+        desktop_files[i].x = 108 + (slot / 4) * 80;
+        desktop_files[i].y = 28 + (slot % 4) * 80;
+        desktop_files[i].has_pos = 1;
+        desk_save_file_pos(i);
+        serial_write("desk: align ");
+        serial_write(desktop_files[i].name);
+        serial_write(" at ");
+        serial_write_dec((uint64_t)desktop_files[i].x);
+        serial_write(",");
+        serial_write_dec((uint64_t)desktop_files[i].y);
+        serial_write("\n");
+    }
+    (void)W;
+    painted_once = 0;
+}
+
 static void ctx_act(int row, int W, int H)
 {
     int kind = ctx_kind;
@@ -4770,18 +5185,12 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
             serial_write("wm: desktop refreshed\n");
         } else if (row == 1) {
-            /* Aligner les icones: snap all to grid. */
-            int gx = 28;
-            for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
-                if (icon_removed[i]) continue;
-                icons[i].x = gx;
-                icons[i].y = (icons[i].y / 80) * 80;
-                if (icons[i].y < 28) icons[i].y = 28;
-                gx += 88;
-                if (gx > 200) { gx = 28; }
-            }
-            painted_once = 0;
+            /* Aligner sur la grille: shell icons and Bureau files. */
+            desk_align_all(W, H);
             serial_write("wm: desktop aligned\n");
+            serial_write("desk: aligned ");
+            serial_write_dec((uint64_t)desktop_file_count);
+            serial_write("\n");
         } else if (row == 8) {
             /* Trier par nom: alphabetical order, reorder in grid. */
             desktop_sort_mode = 1;
@@ -4816,9 +5225,21 @@ static void ctx_act(int row, int W, int H)
             }
             painted_once = 0;
             serial_write("wm: desktop sorted\n");
+            serial_write("wm: desktop sort by name\n");
+            desk_sort_files(1);
             desktop_persist_layout();
             serial_write("desktop: icons aligned\n");
             painted_once = 0;
+        } else if (row == 10 || row == 11 || row == 12) {
+            int mode = row == 10 ? 2 : (row == 11 ? 3 : 4);
+            desk_sort_files(mode);
+            serial_write("wm: desktop sorted\n");
+            serial_write("wm: desktop sort by ");
+            serial_write(mode == 2 ? "type" : (mode == 3 ? "date" : "size"));
+            serial_write("\n");
+            painted_once = 0;
+        } else if (row == 13 || row == 14 || row == 15) {
+            desktop_set_icon_size(row - 13);
         } else if (row == 2) {
             vfs_mkdir("/Bureau");
             char name[64];
@@ -4864,8 +5285,7 @@ static void ctx_act(int row, int W, int H)
             }
             serial_write("wm: desktop new folder\n");
         } else if (row == 3) {
-            desktop_icon_size = (desktop_icon_size + 1) % 3;
-            painted_once = 0;
+            desktop_set_icon_size((desktop_icon_size + 1) % 3);
             serial_write("wm: desktop display size\n");
         } else if (row == 9) {
             /* Coller : same engine and clipboard as the Explorer. */
@@ -5888,17 +6308,23 @@ int desktop_program_winid(const char *prog)
 
 static void taskbar_ini_save(void)
 {
-    char buf[512]; int n = 0;
+    char buf[2048]; int n = 0;
     for (int i = 0; i < WIN_TOTAL; i++) {
-        if (tb_pinned[i] && n < 480) {
+        if (tb_pinned[i] && n < 1800) {
             const char *k = "pin="; while (*k) buf[n++] = *k++;
             buf[n++] = (char)('0' + i); buf[n++] = '\n';
         }
     }
-    for (int i = 0; i < tb_app_pin_n && n < 470; i++) {
+    for (int i = 0; i < tb_app_pin_n && n < 1800; i++) {
         const char *k = "app="; while (*k) buf[n++] = *k++;
-        for (int j = 0; tb_app_pins[i][j] && n < 508; j++)
+        for (int j = 0; tb_app_pins[i][j] && n < 1820; j++)
             buf[n++] = tb_app_pins[i][j];
+        buf[n++] = '\n';
+    }
+    for (int i = 0; i < tb_order_n && n < 2000; i++) {
+        const char *k = "ord="; while (*k && n < 2010) buf[n++] = *k++;
+        for (int j = 0; tb_order[i][j] && n < 2020; j++)
+            buf[n++] = tb_order[i][j];
         buf[n++] = '\n';
     }
     state_save("/taskbar.ini", buf, n);
@@ -6031,9 +6457,10 @@ static void clip_hist_clear(void)
 void desktop_taskbar_load(void)
 {
     clip_hist_load();
-    char buf[512];
+    char buf[2048];
     int loaded = state_load("/taskbar.ini", buf, (int)sizeof buf);
     tb_app_pin_n = 0;
+    tb_order_n = 0;
     if (loaded <= 0) {
         klog("wm: taskbar loaded");
         return;
@@ -6057,6 +6484,22 @@ void desktop_taskbar_load(void)
                     serial_write(tb_app_pins[tb_app_pin_n]);
                     serial_write("\n");
                     tb_app_pin_n++;
+                }
+            }
+        } else if (strncmp(p, "ord=", 4) == 0) {
+            if (tb_order_n < TB_ORD_MAX) {
+                int j = 0;
+                while (p[4 + j] && p[4 + j] != '\n' && p[4 + j] != '\r' &&
+                       j < TB_KEY_MAX - 1) {
+                    tb_order[tb_order_n][j] = p[4 + j];
+                    j++;
+                }
+                tb_order[tb_order_n][j] = '\0';
+                if (j > 0) {
+                    serial_write("wm: taskbar order restored ");
+                    serial_write(tb_order[tb_order_n]);
+                    serial_write("\n");
+                    tb_order_n++;
                 }
             }
         }
@@ -7654,7 +8097,7 @@ void desktop_key(int ev)
 /* -1 = the Start button, 0.. = a window button, -2 = the bar but not a button. */
 static int task_button_at(int mx, int my, int W, int H)
 {
-    if (my < H - TASKBAR_H || my >= H)
+    if (taskbar_hidden || my < H - TASKBAR_H || my >= H)
         return -2;
     int x = taskbar_group_x(W);
     if (mx >= x && mx < x + TB_BTN)
@@ -7666,18 +8109,11 @@ static int task_button_at(int mx, int my, int W, int H)
     if (mx >= x && mx < x + TB_BTN)
         return -3;  /* Task View button */
     x += TB_BTN + TB_GAP;
-    for (int pi = 0; pi < tb_app_pin_n; pi++) {
-        if (app_pin_fixed_open(tb_app_pins[pi]))
-            continue;
+    struct tb_btn btns[TB_ORD_MAX + TB_APP_MAX];
+    int nb = tb_collect_buttons(btns, TB_ORD_MAX + TB_APP_MAX);
+    for (int i = 0; i < nb; i++) {
         if (mx >= x && mx < x + TB_BTN)
-            return WIN_TOTAL + pi;
-        x += TB_BTN + TB_GAP;
-    }
-    struct tb_item items[WIN_TOTAL];
-    int ng = tb_collect_groups(items, WIN_TOTAL);
-    for (int g = 0; g < ng; g++) {
-        if (mx >= x && mx < x + TB_BTN)
-            return items[g].id;
+            return btns[i].kind == 0 ? WIN_TOTAL + btns[i].app_idx : btns[i].id;
         x += TB_BTN + TB_GAP;
     }
     return -2;               /* on the bar, but not on a button */
@@ -8279,6 +8715,95 @@ static int power_click(int mx, int my, int W, int H)
 /* One mouse press, resolved in the order a desktop user means it: an open
  * menu first, then the taskbar, then title bars, then window bodies, then
  * icons. */
+static void tb_activate_id(int id)
+{
+    if (id >= WIN_TOTAL) {
+        if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+        if (power_open) { power_open = 0; klog("wm: power menu closed"); }
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        desktop_taskbar_app_launch(id - WIN_TOTAL);
+        return;
+    }
+    if (id < 0 || id >= WIN_TOTAL || !wins[id].open)
+        return;
+    if (wins[id].desktop != -1 && wins[id].desktop != current_desktop)
+        current_desktop = wins[id].desktop;
+    int gids[WIN_TOTAL];
+    int gn = task_group_of(id, gids, WIN_TOTAL);
+    if (gn <= 1) {
+        if (!wins[id].open) {
+            wins[id].open = 1; wins[id].min = 0;
+            wins[id].anim_open = anim_clock(); wins[id].paint_slide = ANIM_TRAVEL;
+            raise_window(id);
+            klog("wm: window opened from taskbar");
+            return;
+        }
+        if (wins[id].min) {
+            wins[id].min = 0;
+            wins[id].anim_min = 0;
+            wins[id].anim_open = anim_clock();
+            wins[id].paint_slide = ANIM_TRAVEL;
+            raise_window(id);
+            klog("wm: window restored from taskbar");
+        } else if (focused() == id) {
+            wins[id].min = 1;
+            wins[id].anim_min = anim_clock();
+            wins[id].paint_close = 0;
+            klog("wm: window minimised");
+            serial_write("wm: min start tick ");
+            serial_write_dec(wins[id].anim_min);
+            serial_write("\n");
+        } else {
+            raise_window(id);
+            klog("wm: taskbar raised");
+        }
+        return;
+    }
+    int focus_in = 0, any_vis = 0, first_vis = -1, first_open = -1;
+    for (int k = 0; k < gn; k++) {
+        int mid = gids[k];
+        if (!wins[mid].open) continue;
+        if (first_open < 0) first_open = mid;
+        if (!wins[mid].min) {
+            if (first_vis < 0) first_vis = mid;
+            if (focused() == mid) focus_in = 1;
+        }
+    }
+    if (focus_in) {
+        tb_restore_id = focused();
+        for (int k = 0; k < gn; k++) {
+            int mid = gids[k];
+            if (!wins[mid].open || wins[mid].min) continue;
+            wins[mid].min = 1;
+            wins[mid].anim_min = anim_clock();
+            wins[mid].paint_close = 0;
+        }
+        klog("wm: window minimised");
+        serial_write("wm: taskgroup minimise ");
+        serial_write_dec((uint64_t)gn);
+        serial_write("\n");
+    } else if (!any_vis) {
+        int pick = tb_restore_id;
+        int ok = 0;
+        for (int k = 0; k < gn; k++)
+            if (gids[k] == pick && wins[pick].open) ok = 1;
+        if (!ok) pick = first_open >= 0 ? first_open : id;
+        wins[pick].min = 0;
+        wins[pick].anim_min = 0;
+        wins[pick].anim_open = anim_clock();
+        wins[pick].paint_slide = ANIM_TRAVEL;
+        raise_window(pick);
+        klog("wm: window restored from taskbar");
+        serial_write("wm: taskgroup restore ");
+        serial_write_dec((uint64_t)gn);
+        serial_write("\n");
+    } else if (any_vis) {
+        int pick = first_vis >= 0 ? first_vis : id;
+        raise_window(pick);
+        klog("wm: taskbar raised");
+    }
+}
+
 static void handle_press(int mx, int my, int W, int H)
 {
     rubber_armed = 0;
@@ -9001,11 +9526,31 @@ static void handle_press(int mx, int my, int W, int H)
             return;
         }
         int id = task_button_at(mx, my, W, H);
-        if (id >= WIN_TOTAL) {
-            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
-            if (power_open) { power_open = 0; klog("wm: power menu closed"); }
-            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
-            desktop_taskbar_app_launch(id - WIN_TOTAL);
+        if ((id >= 0 && id < WIN_TOTAL) || id >= WIN_TOTAL) {
+            /* Reorderable button: arm a drag, run the click on release when
+             * the pointer did not move. */
+            tb_press_pending = 1;
+            tb_press_id = id;
+            tb_press_start_x = mx;
+            tb_dragging = 0;
+            tb_drop_index = -1;
+            struct tb_btn btns[TB_ORD_MAX + TB_APP_MAX];
+            int nb = tb_collect_buttons(btns, TB_ORD_MAX + TB_APP_MAX);
+            int want = (id >= WIN_TOTAL) ? id - WIN_TOTAL : id;
+            tb_drag_index = -1;
+            tb_drag_key[0] = '\0';
+            for (int i = 0; i < nb; i++) {
+                int match = (id >= WIN_TOTAL) ? (btns[i].kind == 0 && btns[i].app_idx == want)
+                                              : (btns[i].kind == 1 && btns[i].id == want);
+                if (match) {
+                    tb_drag_index = i;
+                    int j = 0; while (btns[i].key[j] && j < TB_KEY_MAX - 1) { tb_drag_key[j] = btns[i].key[j]; j++; }
+                    tb_drag_key[j] = '\0';
+                    break;
+                }
+            }
+            tb_drop_index = tb_drag_index;
+            painted_once = 0;
             return;
         }
         if (id == -3) {
@@ -9041,86 +9586,6 @@ static void handle_press(int mx, int my, int W, int H)
             serial_write_dec(anim_menu_start);
             serial_write("\n");
             return;
-        }
-        if (id < 0)
-            return;
-        if (wins[id].desktop != -1 && wins[id].desktop != current_desktop)
-            current_desktop = wins[id].desktop;
-        int gids[WIN_TOTAL];
-        int gn = task_group_of(id, gids, WIN_TOTAL);
-        if (gn <= 1) {
-            if (!wins[id].open) {
-                wins[id].open = 1; wins[id].min = 0;
-                wins[id].anim_open = anim_clock(); wins[id].paint_slide = ANIM_TRAVEL;
-                raise_window(id);
-                klog("wm: window opened from taskbar");
-                return;
-            }
-            if (wins[id].min) {
-                wins[id].min = 0;
-                wins[id].anim_min = 0;
-                wins[id].anim_open = anim_clock();
-                wins[id].paint_slide = ANIM_TRAVEL;
-                raise_window(id);
-                klog("wm: window restored from taskbar");
-            } else if (focused() == id) {
-                wins[id].min = 1;
-                wins[id].anim_min = anim_clock();
-                wins[id].paint_close = 0;
-                klog("wm: window minimised");
-                serial_write("wm: min start tick ");
-                serial_write_dec(wins[id].anim_min);
-                serial_write("\n");
-            } else {
-                raise_window(id);
-                klog("wm: taskbar raised");
-            }
-            return;
-        }
-        /* One button, several windows: a click on the active group reduces
-         * every visible member, a second click restores the active one. */
-        int focus_in = 0, any_vis = 0, first_vis = -1, first_open = -1;
-        for (int k = 0; k < gn; k++) {
-            int mid = gids[k];
-            if (!wins[mid].open) continue;
-            if (first_open < 0) first_open = mid;
-            if (!wins[mid].min) {
-                if (first_vis < 0) first_vis = mid;
-                if (focused() == mid) focus_in = 1;
-            }
-        }
-        if (focus_in) {
-            tb_restore_id = focused();
-            for (int k = 0; k < gn; k++) {
-                int mid = gids[k];
-                if (!wins[mid].open || wins[mid].min) continue;
-                wins[mid].min = 1;
-                wins[mid].anim_min = anim_clock();
-                wins[mid].paint_close = 0;
-            }
-            klog("wm: window minimised");
-            serial_write("wm: taskgroup minimise ");
-            serial_write_dec((uint64_t)gn);
-            serial_write("\n");
-        } else if (!any_vis) {
-            int pick = tb_restore_id;
-            int ok = 0;
-            for (int k = 0; k < gn; k++)
-                if (gids[k] == pick && wins[pick].open) ok = 1;
-            if (!ok) pick = first_open >= 0 ? first_open : id;
-            wins[pick].min = 0;
-            wins[pick].anim_min = 0;
-            wins[pick].anim_open = anim_clock();
-            wins[pick].paint_slide = ANIM_TRAVEL;
-            raise_window(pick);
-            klog("wm: window restored from taskbar");
-            serial_write("wm: taskgroup restore ");
-            serial_write_dec((uint64_t)gn);
-            serial_write("\n");
-        } else if (any_vis) {
-            int pick = first_vis >= 0 ? first_vis : id;
-            raise_window(pick);
-            klog("wm: taskbar raised");
         }
         return;
     }
@@ -11085,6 +11550,21 @@ void desktop_frame(void)
 
     int mx = mouse_x();
     int my = mouse_y();
+    if (taskbar_autohide && !taskbar_at_top && !startmenu_is_open() &&
+        !tb_ctx_open && !ctx_open && !tb_press_pending && !tb_dragging) {
+        int want = taskbar_hidden;
+        if (taskbar_hidden) {
+            if (my >= H - 3) want = 0;
+        } else {
+            if (my < H - TASKBAR_H) want = 1;
+        }
+        if (want != taskbar_hidden) {
+            taskbar_hidden = want;
+            painted_once = 0;
+            serial_write(taskbar_hidden ? "wm: taskbar hidden\n" : "wm: taskbar shown\n");
+            klog(taskbar_hidden ? "wm: taskbar hidden" : "wm: taskbar shown");
+        }
+    }
     {
         static int lmx = -1, lmy = -1;
         if (!screensaver_active && (mx != lmx || my != lmy)) {
@@ -11388,6 +11868,31 @@ void desktop_frame(void)
     if (icon_dragging && left && icon_drag_idx >= 0) {
         /* The ghost follows the pointer; positions are applied on release. */
         painted_once = 0;
+    }
+    if (tb_press_pending) {
+        if (left) {
+            int tdx = mx - tb_press_start_x;
+            if (tdx < 0) tdx = -tdx;
+            if (tdx > 6) {
+                if (!tb_dragging) {
+                    tb_dragging = 1;
+                    serial_write("wm: taskbar drag start ");
+                    serial_write(tb_drag_key);
+                    serial_write("\n");
+                }
+                tb_drag_update(mx, W);
+                painted_once = 0;
+            }
+        } else {
+            if (tb_dragging) tb_finish_drag();
+            else if (tb_press_id >= 0 || tb_press_id >= WIN_TOTAL) tb_activate_id(tb_press_id);
+            tb_press_pending = 0;
+            tb_dragging = 0;
+            tb_drag_index = -1;
+            tb_drop_index = -1;
+            tb_drag_key[0] = '\0';
+            painted_once = 0;
+        }
     }
     int snap_now = 0;
     if (!left && (dragging || resizing)) {

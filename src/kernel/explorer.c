@@ -29,6 +29,7 @@
 #include "i18n.h"
 #include "keyboard.h"
 #include "fileclip.h"
+#include "photowin.h"
 
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
@@ -75,6 +76,8 @@ static int  ex_selected[EX_MAX]; /* multi-selection mask */
 static int  ex_sort_asc = 1;    /* 1 ascending, 0 descending */
 static int  ex_sort_col = 0;    /* 0 name, 1 date, 2 type, 3 size */
 static int  ex_view = 0;        /* 0 details, 1 large icons, 2 list */
+static int  ex_preview_on = 0;   /* preview pane toggled from the ribbon */
+static int ex_preview_w(int w) { return (ex_preview_on && w >= 700) ? 220 : 0; }
 static int  ex_tab_count = 1;
 static int  ex_tab_active = 0;
 static char ex_tab_path[4][128];
@@ -1093,6 +1096,21 @@ static void ex_scan(void)
     }
     if (ex_sel < 0) ex_sel_anchor = -1;
     else if (ex_sel_anchor < 0 || ex_sel_anchor >= ex_count) ex_sel_anchor = ex_sel;
+    {
+        static int last_items = -1;
+        static uint64_t last_total = 0;
+        uint64_t total = 0;
+        for (int i = 0; i < n; i++) if (!ex_rows[i].dir) total += ex_rows[i].size;
+        if (n != last_items || total != last_total) {
+            last_items = n;
+            last_total = total;
+            serial_write("wm: explorer status items=");
+            serial_write_dec((uint64_t)n);
+            serial_write(" total=");
+            serial_write_dec(total);
+            serial_write("\n");
+        }
+    }
 }
 
 static void ex_fmt_size(unsigned v, char *out)
@@ -2777,7 +2795,7 @@ int explorer_drop_target(int x, int y, int w, int h, int mx, int my,
     int cy = y + EX_CMD_H;
     int cx0 = x + EX_SIDE_W;
     int cw = w - EX_SIDE_W;
-    int preview_w = (w >= 880) ? 220 : 0;
+    int preview_w = ex_preview_w(w);
     int list_cw = cw - preview_w;
 
     /* Sidebar: quick access and pinned favorites are folder targets. */
@@ -3600,7 +3618,7 @@ static void ex_scroll_by(int delta_rows)
         return;
     int total = ex_count;
     if (ex_view == 1) {
-        int list_cw = ex_win_w - EX_SIDE_W - (ex_win_w >= 880 ? 220 : 0);
+        int list_cw = ex_win_w - EX_SIDE_W - ex_preview_w(ex_win_w);
         int cols = ex_grid_cols(list_cw);
         total = (ex_count + cols - 1) / cols;
     }
@@ -3671,6 +3689,14 @@ void explorer_draw(int x, int y, int w, int h)
         ex_draw_button(bx, y + 27, 100, 30, tr("rename"), WC_ICON_RENAME, ex_has_selection(), mx, my);
         bx += 104;
         ex_draw_button(bx, y + 27, 100, 30, tr("delete"), WC_ICON_DELETE, ex_has_selection(), mx, my);
+        /* Preview pane toggle on the right of the ribbon. */
+        int pvx = x + w - 124;
+        int pvhot = mx >= pvx && mx < pvx + 112 && my >= y + 27 && my < y + 57;
+        if (ex_preview_on)
+            gfx_round_rect(pvx, y + 27, 112, 30, 5, C_ACTIVE_CHROME);
+        else if (pvhot)
+            gfx_round_rect(pvx, y + 27, 112, 30, 5, C_HOVER_CHROME);
+        gfx_text_ui(pvx + 12, y + 35, "Apercu", ex_preview_on ? C_ACCENT_CHROME : C_INK_CHROME);
     }
     gfx_fill(x, y + EX_CMD_H - 1, w, 1, C_BORDER_CHROME);
 
@@ -3680,7 +3706,7 @@ void explorer_draw(int x, int y, int w, int h)
 
     int cx0 = x + EX_SIDE_W;
     int cw = w - EX_SIDE_W;
-    int preview_w = (w >= 880) ? 220 : 0;
+    int preview_w = ex_preview_w(w);
     int list_cw = cw - preview_w;
 
     /* Address bar: a back button, the breadcrumb, and a search field drawn as
@@ -4137,11 +4163,14 @@ void explorer_draw(int x, int y, int w, int h)
             badge = WC_ICON_ERROR;
         if (badge != WC_ICON_COUNT)
             gfx_blit_argb(wc_icon_pixels(badge, 16), 16, cx0 + 12, sy + 6);
-        gfx_text_ui(cx0 + (badge != WC_ICON_COUNT ? 32 : 12), sy + 7, status,
+        int stx = cx0 + (badge != WC_ICON_COUNT ? 32 : 12);
+        int stmax = cx0 + list_cw - 12 - stx - 250;
+        if (stmax < 40) stmax = 40;
+        gfx_text_ui_ellipsis(stx, sy + 7, status, stmax,
                     (ex_filter_len == 0 && status != ex_status) ? gfx_rgb(0xB0, 0x4A, 0x00) : C_MUTED_CHROME);
     }
     /* count */
-    char cnt[32]; int ci=0;
+    char cnt[96]; int ci=0;
     /* number */
     int n=ex_count; char tmp[12]; int ti=0;
     if(n==0) tmp[ti++]='0';
@@ -4164,6 +4193,16 @@ void explorer_draw(int x, int y, int w, int h)
         for (int i = 0; tmp2[i]; i++) cnt[ci++] = tmp2[i];
         const char *suf2 = " sel.";
         for (int i = 0; suf2[i]; i++) cnt[ci++] = suf2[i];
+    }
+    {
+        unsigned long long totale = 0;
+        for (int i = 0; i < ex_count; i++) if (!ex_rows[i].dir) totale += ex_rows[i].size;
+        char tsz[20];
+        if (totale > 4294967295ULL) totale = 4294967295ULL;
+        ex_fmt_size((unsigned)totale, tsz);
+        const char *tl = " - Taille totale ";
+        for (int i = 0; tl[i] && ci < 60; i++) cnt[ci++] = tl[i];
+        for (int i = 0; tsz[i] && ci < 70; i++) cnt[ci++] = tsz[i];
     }
     cnt[ci]='\0';
     gfx_text_ui(cx0 + list_cw - gfx_text_ui_width(cnt) - 12, sy + 7, cnt, C_MUTED_CHROME);
@@ -4208,7 +4247,78 @@ void explorer_draw(int x, int y, int w, int h)
         if (nsel == 1 && seli >= 0) {
             gfx_text_ui_ellipsis(px + 12, py + 40, ex_rows[seli].name, preview_w - 24, C_INK_CHROME);
             gfx_text_ui(px + 12, py + 62, ex_rows[seli].dir ? "Dossier" : "Fichier", C_MUTED_CHROME);
-            gfx_text_ui(px + 12, py + 84, ex_rows[seli].full, C_MUTED_CHROME);
+            if (!ex_rows[seli].dir) {
+                const char *full = ex_rows[seli].full;
+                const char *kind = "none";
+                int bottom = py + ph - 12;
+                int ytxt = py + 92;
+                if (ex_ends_with(full, ".txt")) {
+                    kind = "text";
+                    int fd = vfs_open(full);
+                    if (fd >= 0) {
+                        static char pvbuf[512];
+                        int got = (int)vfs_read(fd, pvbuf, 480);
+                        vfs_close(fd);
+                        if (got < 0) got = 0;
+                        pvbuf[got] = '\0';
+                        int line_x = px + 12, line_y = ytxt, col = 0;
+                        for (int i = 0; i <= got; i++) {
+                            char ch = pvbuf[i];
+                            if (ch == '\r') continue;
+                            if (ch == '\n' || ch == '\0') {
+                                line_x = px + 12; line_y += 15; col = 0;
+                                if (ch == '\0' || line_y > bottom) break;
+                                continue;
+                            }
+                            if (line_y > bottom) break;
+                            if (col >= 24) { line_x = px + 12; line_y += 15; col = 0; }
+                            if (line_y > bottom) break;
+                            char one[2]; one[0] = ch; one[1] = '\0';
+                            gfx_text_ui(line_x, line_y, one, C_INK_CHROME);
+                            line_x += gfx_text_ui_width(one);
+                            col++;
+                        }
+                    }
+                } else if (ex_ends_with(full, ".png") || ex_ends_with(full, ".bmp")) {
+                    kind = "image";
+                    int iw = 0, ih = 0;
+                    const uint8_t *src = photowin_decode_file(full, &iw, &ih);
+                    if (src && iw > 0 && ih > 0) {
+                        int tw = preview_w - 24;
+                        int th = tw * ih / iw;
+                        int maxh = ph - 120;
+                        if (th > maxh && maxh > 0) { th = maxh; tw = th * iw / ih; }
+                        for (int row = 0; row < th; row++) {
+                            for (int col2 = 0; col2 < tw; col2++) {
+                                int sx2 = col2 * iw / tw;
+                                int sy2 = row * ih / th;
+                                if (sx2 >= iw) sx2 = iw - 1;
+                                if (sy2 >= ih) sy2 = ih - 1;
+                                const uint8_t *p2 = src + (sy2 * iw + sx2) * 3;
+                                gfx_pixel(px + 12 + col2, ytxt + row, gfx_rgb(p2[0], p2[1], p2[2]));
+                            }
+                        }
+                    }
+                } else {
+                    gfx_text_ui(px + 12, ytxt + 8, "Aucun apercu", C_MUTED_CHROME);
+                }
+                static char last_pv[128];
+                char pvkey[128]; int pk = 0;
+                for (int i = 0; kind[i] && pk < 40; i++) pvkey[pk++] = kind[i];
+                pvkey[pk++] = '|';
+                for (int i = 0; full[i] && pk < 126; i++) pvkey[pk++] = full[i];
+                pvkey[pk] = '\0';
+                if (strcmp(pvkey, last_pv) != 0) {
+                    int k2 = 0; while (pvkey[k2] && k2 < 127) { last_pv[k2] = pvkey[k2]; k2++; }
+                    last_pv[k2] = '\0';
+                    serial_write("wm: explorer preview ");
+                    serial_write(kind);
+                    serial_write(" ");
+                    serial_write(ex_rows[seli].name);
+                    serial_write("\n");
+                }
+                (void)ytxt;
+            }
         } else if (nsel > 1) {
             char buf[32]; int bi = 0;
             char tmp[8]; int ti = 0; int v = nsel;
@@ -4689,6 +4799,14 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         if (mx >= bx && mx < bx + 100) { ex_rename(); return 1; }
         bx += 104;
         if (mx >= bx && mx < bx + 100) { ex_delete(); return 1; }
+        int pvx = x + w - 124;
+        if (mx >= pvx && mx < pvx + 112) {
+            ex_preview_on = ex_preview_on ? 0 : 1;
+            desktop_request_paint();
+            serial_write(ex_preview_on ? "wm: explorer preview on\n" : "wm: explorer preview off\n");
+            klog(ex_preview_on ? "wm: explorer preview on" : "wm: explorer preview off");
+            return 1;
+        }
     }
 
     int cy = y + EX_CMD_H;
@@ -4788,7 +4906,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
     {
         int _cx0 = x + EX_SIDE_W;
         int _cw = w - EX_SIDE_W;
-        int list_cw = _cw - ((w >= 880) ? 220 : 0);
+        int list_cw = _cw - ex_preview_w(w);
         int ay = cy + 8;
         int ly = ay + 40;
         if (ex_view == 0 && mx >= _cx0 + 8 && mx < _cx0 + list_cw - 8 &&
@@ -4963,7 +5081,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
      * within half a second opens, Ctrl/Shift extend the selection. */
     int ly = cy + 40 + 22;
     int avail = (cy + (h - EX_CMD_H) - EX_STATUS) - ly;
-    int list_cw = (w - EX_SIDE_W) - ((w >= 880) ? 220 : 0);
+    int list_cw = (w - EX_SIDE_W) - ex_preview_w(w);
     int cols = ex_grid_cols(list_cw);
     int vis = avail / EX_ROW_H;
     if (vis < 1) vis = 1;
@@ -5380,7 +5498,7 @@ int explorer_right_click(int x, int y, int w, int h, int mx, int my)
     /* Rows / tiles. */
     int ly = cy + 40 + 22;
     int avail = (cy + (h - EX_CMD_H) - EX_STATUS) - ly;
-    int list_cw = (w - EX_SIDE_W) - ((w >= 880) ? 220 : 0);
+    int list_cw = (w - EX_SIDE_W) - ex_preview_w(w);
     int cols = ex_grid_cols(list_cw);
     int vis = avail / EX_ROW_H;
     if (vis < 1) vis = 1;

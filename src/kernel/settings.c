@@ -120,6 +120,9 @@ static int setting_app_txt = 0; /* 0 Bloc-notes, 1 WordPad */
 static int setting_app_png = 0; /* 0 Paint, 1 Photos */
 static int setting_app_mp4 = 0; /* 0 Lecteur video, 1 Lecteur multimedia */
 static int setting_ss_min = 5; /* screensaver timeout minutes */
+static int setting_taskbar_auto = 0; /* taskbar auto-hide */
+static int setting_screen_off = 5;   /* screen off delay in minutes, 0 never */
+static int setting_sleep = 10;       /* sleep delay in minutes, 0 never */
 static int setting_res = 0; /* 0=800x600,1=1024x768,2=1280x720,3=1280x1024 */
 static int setting_net_enabled = 1; /* carte réseau active */
 static int setting_net_dhcp = 1;
@@ -541,6 +544,12 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
                              sel ? C_ACCENT_S : C_MUTED_S);
     }
     if (wall_img_n == 0) gfx_text_ui(x, iy + 26, "Aucune image dans /Images", C_MUTED_S);
+
+    /* Auto-hide taskbar switch, persisted in /settings.ini. */
+    int tgax = x + w - 52, tgay = y + 4;
+    gfx_text_ui_bold(tgax - 170, tgay + 4, "Masquer la barre des taches", C_INK_S);
+    gfx_round_rect(tgax, tgay, 44, 24, 12, setting_taskbar_auto ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
+    gfx_round_rect(tgax + (setting_taskbar_auto ? 22 : 2), tgay + 2, 20, 20, 10, C_WHITE_S);
 }
 
 #define APPS_MAX 96
@@ -1326,10 +1335,14 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
     }
 }
 
+static const int display_res_w[4] = { 800, 1024, 1280, 1280 };
+static const int display_res_h[4] = { 600, 768, 720, 1024 };
+static const char *const display_res_lbl[4] = { "800 x 600", "1024 x 768", "1280 x 720", "1280 x 1024" };
+
 static void page_display(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
-    heading(x, y, tr("display"), "Resolution et densite appliquees au bureau");
+    heading(x, y, tr("display"), "Resolution, densite et echelle du texte");
 
     char rbuf[24]; int rp = 0;
     int rw = gfx_width();
@@ -1365,6 +1378,100 @@ static void page_display(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x, y + 304,
                 setting_size ? "Densite active : Grande" : "Densite active : Normale",
                 C_MUTED_S);
+
+    /* Proposed resolutions, selected one kept in /settings.ini. */
+    gfx_fill(x, y + 332, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 348, "Resolutions proposees", C_INK_S);
+    gfx_text_ui(x, y + 372, "Choisissez la resolution logique du bureau", C_MUTED_S);
+    for (int i = 0; i < 4; i++) {
+        int bx = x + (i % 2) * 248, by = y + 396 + (i / 2) * 44;
+        uint32_t bg = (i == setting_res) ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = (i == setting_res) ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 232, 34, 4, bg);
+        if (i != setting_res) gfx_round_rect(bx, by, 232, 34, 4, C_BORDER_S);
+        gfx_text_ui(bx + (232 - gfx_text_ui_width(display_res_lbl[i])) / 2, by + 10,
+                    display_res_lbl[i], fg);
+    }
+
+    /* Text scale, really applied through gfx_set_text_scale(). */
+    gfx_fill(x, y + 482, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 496, "Echelle du texte", C_INK_S);
+    gfx_text_ui(x, y + 520, "Echelle appliquee au texte de l'interface", C_MUTED_S);
+    static const char *const slabels[3] = { "100 %", "125 %", "150 %" };
+    for (int i = 0; i < 3; i++) {
+        int bx = x + i * 150, by = y + 544;
+        uint32_t bg = (i == setting_text_scale) ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = (i == setting_text_scale) ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 136, 34, 4, bg);
+        if (i != setting_text_scale) gfx_round_rect(bx, by, 136, 34, 4, C_BORDER_S);
+        gfx_text_ui(bx + (136 - gfx_text_ui_width(slabels[i])) / 2, by + 10,
+                    slabels[i], fg);
+    }
+}
+
+static void page_power(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    static const int popts[5] = { 1, 5, 10, 30, 0 };
+    static const char *const plbl[5] = { "1 min", "5 min", "10 min", "30 min", "Jamais" };
+    heading(x, y, "Alimentation", "Extinction de l'ecran et mise en veille");
+
+    gfx_text_ui_bold(x, y + 64, "Extinction de l'ecran", C_INK_S);
+    gfx_text_ui(x, y + 88, "Delai d'inactivite avant extinction de l'ecran", C_MUTED_S);
+    for (int i = 0; i < 5; i++) {
+        int bx = x + i * 104, by = y + 112;
+        int sel = (setting_screen_off == popts[i]);
+        uint32_t bg = sel ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = sel ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 96, 32, 4, bg);
+        if (!sel) gfx_round_rect(bx, by, 96, 32, 4, C_BORDER_S);
+        gfx_text_ui(bx + (96 - gfx_text_ui_width(plbl[i])) / 2, by + 9, plbl[i], fg);
+    }
+
+    gfx_fill(x, y + 174, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 194, "Mise en veille", C_INK_S);
+    gfx_text_ui(x, y + 218, "Delai d'inactivite avant mise en veille de l'ordinateur", C_MUTED_S);
+    for (int i = 0; i < 5; i++) {
+        int bx = x + i * 104, by = y + 242;
+        int sel = (setting_sleep == popts[i]);
+        uint32_t bg = sel ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = sel ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 96, 32, 4, bg);
+        if (!sel) gfx_round_rect(bx, by, 96, 32, 4, C_BORDER_S);
+        gfx_text_ui(bx + (96 - gfx_text_ui_width(plbl[i])) / 2, by + 9, plbl[i], fg);
+    }
+
+    char info[128]; int n = 0;
+    const char *pre = "Valeurs enregistrees : ecran ";
+    while (*pre && n < 90) info[n++] = *pre++;
+    const char *sv = setting_screen_off == 0 ? "Jamais" : NULL;
+    char snum[16]; int sl = 0;
+    if (sv == NULL) {
+        int v = setting_screen_off;
+        if (v >= 10) { snum[sl++] = (char)('0' + (v / 10) % 10); }
+        snum[sl++] = (char)('0' + v % 10);
+        const char *u = " min";
+        for (int i = 0; u[i]; i++) snum[sl++] = u[i];
+        snum[sl] = '\0';
+        sv = snum;
+    }
+    while (*sv && n < 100) info[n++] = *sv++;
+    const char *mid = ", veille ";
+    while (*mid && n < 105) info[n++] = *mid++;
+    const char *lv = setting_sleep == 0 ? "Jamais" : NULL;
+    char lnum[16]; int ll = 0;
+    if (lv == NULL) {
+        int v = setting_sleep;
+        if (v >= 10) { lnum[ll++] = (char)('0' + (v / 10) % 10); }
+        lnum[ll++] = (char)('0' + v % 10);
+        const char *u = " min";
+        for (int i = 0; u[i]; i++) lnum[ll++] = u[i];
+        lnum[ll] = '\0';
+        lv = lnum;
+    }
+    while (*lv && n < 118) info[n++] = *lv++;
+    info[n] = '\0';
+    gfx_text_ui(x, y + 304, info, C_MUTED_S);
 }
 
 static void page_time_language(int x, int y, int w, int h, int mx, int my)
@@ -1560,6 +1667,14 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     gfx_fill(x, y, SIDE_W, h, C_SIDE_S);
     gfx_fill(x + SIDE_W - 1, y, 1, h, C_BORDER_S);
 
+    /* Power page button in the rail header. */
+    {
+        int pbx = x + SIDE_W - 42, pby = y + 14;
+        int phot = mx >= pbx && mx < pbx + 28 && my >= pby && my < pby + 28;
+        if (page == 14) gfx_round_rect(pbx, pby, 28, 28, 5, C_HOVER_S);
+        else if (phot) gfx_round_rect(pbx, pby, 28, 28, 5, C_HOT_S);
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16, pbx + 6, pby + 6, C_INK_S);
+    }
     if (setting_account_photo[0]) {
         wall_img_thumb(setting_account_photo, x + 14, y + 12, 44, 44);
         gfx_frame(x + 14, y + 12, 44, 44, C_ACCENT_S);
@@ -1573,7 +1688,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     {
         int ry = y + 60;
         int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
-        int active = page == 14;
+        int active = page == 15;
         if (active) {
             gfx_round_rect(x + 8, ry, 4, 20, 2, C_ACCENT_S);
             gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOVER_S);
@@ -1760,6 +1875,12 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_sound);
     settings_append(buf, &p, "\nssmin=");
     settings_append_int(buf, &p, setting_ss_min);
+    settings_append(buf, &p, "\npower_screen=");
+    settings_append_int(buf, &p, setting_screen_off);
+    settings_append(buf, &p, "\npower_sleep=");
+    settings_append_int(buf, &p, setting_sleep);
+    settings_append(buf, &p, "\ntaskbar_auto=");
+    settings_append_int(buf, &p, setting_taskbar_auto);
     settings_append(buf, &p, "\nres=");
     settings_append_int(buf, &p, setting_res);
     settings_append(buf, &p, "\nlang=");
@@ -1836,6 +1957,9 @@ void settings_load(void)
     setting_size = 0;
     setting_text_scale = 0;
     setting_contrast = 0;
+    setting_taskbar_auto = 0;
+    setting_screen_off = 5;
+    setting_sleep = 10;
     setting_volume = 54;
     setting_sound = 1;
     setting_lang = 1;
@@ -2059,6 +2183,16 @@ void settings_load(void)
                 q += 6; setting_ss_min = 0;
                 while (*q >= '0' && *q <= '9') { setting_ss_min = setting_ss_min * 10 + (*q - '0'); q++; }
                 if (setting_ss_min != 1 && setting_ss_min != 5 && setting_ss_min != 10) setting_ss_min = 5;
+            } else if (strncmp(q, "power_screen=", 13) == 0) {
+                q += 13; setting_screen_off = 0;
+                while (*q >= '0' && *q <= '9') { setting_screen_off = setting_screen_off * 10 + (*q - '0'); q++; }
+                if (setting_screen_off != 0 && setting_screen_off != 1 && setting_screen_off != 5 && setting_screen_off != 10 && setting_screen_off != 30) setting_screen_off = 5;
+            } else if (strncmp(q, "power_sleep=", 12) == 0) {
+                q += 12; setting_sleep = 0;
+                while (*q >= '0' && *q <= '9') { setting_sleep = setting_sleep * 10 + (*q - '0'); q++; }
+                if (setting_sleep != 0 && setting_sleep != 1 && setting_sleep != 5 && setting_sleep != 10 && setting_sleep != 30) setting_sleep = 10;
+            } else if (strncmp(q, "taskbar_auto=", 13) == 0) {
+                q += 13; setting_taskbar_auto = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "res=", 4) == 0) {
                 q += 4; setting_res = 0;
                 while (*q >= '0' && *q <= '9') { setting_res = setting_res * 10 + (*q - '0'); q++; }
@@ -2108,6 +2242,7 @@ void settings_load(void)
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
     gfx_set_text_scale(100 + setting_text_scale * 25);
+    desktop_taskbar_set_autohide(setting_taskbar_auto);
     gfx_set_contrast(setting_contrast);
     desktop_volume_set(setting_sound ? setting_volume : 0);
     audio_set_ui_enabled(setting_sound);
@@ -2196,6 +2331,13 @@ void settings_load(void)
     serial_write_dec((uint64_t)(100 + setting_text_scale * 25));
     serial_write(" contrast=");
     serial_write(setting_contrast ? "high" : "off");
+    serial_write("\n");
+    serial_write("settings: power screen=");
+    serial_write_dec((uint64_t)setting_screen_off);
+    serial_write(" sleep=");
+    serial_write_dec((uint64_t)setting_sleep);
+    serial_write(" taskbar_auto=");
+    serial_write_dec((uint64_t)setting_taskbar_auto);
     serial_write("\n");
     settings_wifi_reconnect_boot();
     serial_write("settings: loaded\n");
@@ -2931,6 +3073,7 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 11) page_privacy(cx, y + 24, cw, h, mx, my);
     else if (page == 12) page_security(cx, y + 24, cw, h, mx, my);
     else if (page == 13) page_update(cx, y + 24, cw, h, mx, my);
+    else if (page == 14) page_power(cx, y + 24, cw, h, mx, my);
     else page_storage(cx, y + 24, cw, h);
 
     if (uninstall_confirm && page == 4) {
@@ -2998,12 +3141,21 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
     if (mx >= x && mx < x + SIDE_W && my >= y) {
-        int sy = y + 60;
-        if (my >= sy && my < sy + 36) {
+        int pbx = x + SIDE_W - 42, pby = y + 14;
+        if (mx >= pbx && mx < pbx + 28 && my >= pby && my < pby + 28) {
             page = 14;
             scroll = 0;
             uninstall_confirm = 0;
             klog("wm: settings page %d", 14);
+            serial_write("settings: page power\n");
+            return 1;
+        }
+        int sy = y + 60;
+        if (my >= sy && my < sy + 36) {
+            page = 15;
+            scroll = 0;
+            uninstall_confirm = 0;
+            klog("wm: settings page %d", 15);
             serial_write("settings: page stockage\n");
             storage_log();
             return 1;
@@ -3067,7 +3219,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         for (int i = 0; i < 3; i++) {
             int cbx = cx + i * 110;
             if (mx >= cbx && mx < cbx + 100 && my >= ciy + 24 && my < ciy + 50) {
-                desktop_icon_size = i;
+                desktop_set_icon_size(i);
                 settings_save();
                 serial_write("settings: icon size ");
                 serial_write_dec((uint64_t)i);
@@ -3293,7 +3445,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             int ibx = cx + 220 + i * 78;
             int iby = ay + 30;
             if (mx >= ibx && mx < ibx + 70 && my >= iby && my < iby + 28) {
-                desktop_icon_size = i;
+                desktop_set_icon_size(i);
                 settings_save();
                 serial_write("settings: icon size ");
                 serial_write_dec((uint64_t)i);
@@ -3349,6 +3501,17 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 }
             }
         }
+        /* Auto-hide taskbar toggle. */
+        int agx = cx + cw - 52, agy = y + 24 + 4;
+        if (mx >= agx && mx < agx + 44 && my >= agy && my < agy + 24) {
+            setting_taskbar_auto = setting_taskbar_auto ? 0 : 1;
+            desktop_taskbar_set_autohide(setting_taskbar_auto);
+            settings_save();
+            serial_write("settings: taskbar auto ");
+            serial_write_dec((uint64_t)setting_taskbar_auto);
+            serial_write("\n");
+            return 1;
+        }
     }
 
     if (page == 6) {
@@ -3366,6 +3529,61 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 return 1;
             }
         }
+        for (int i = 0; i < 4; i++) {
+            int bx = cx + (i % 2) * 248, rby = y + 24 + 396 + (i / 2) * 44;
+            if (mx >= bx && mx < bx + 232 && my >= rby && my < rby + 34) {
+                setting_res = i;
+                settings_save();
+                serial_write("settings: resolution ");
+                serial_write_dec((uint64_t)display_res_w[i]);
+                serial_write("x");
+                serial_write_dec((uint64_t)display_res_h[i]);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            int bx = cx + i * 150, sby = y + 24 + 544;
+            if (mx >= bx && mx < bx + 136 && my >= sby && my < sby + 34) {
+                setting_text_scale = i;
+                gfx_set_text_scale(100 + i * 25);
+                settings_save();
+                serial_write("settings: text size ");
+                serial_write_dec((uint64_t)(100 + i * 25));
+                serial_write("\n");
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    if (page == 14) {
+        static const int popts2[5] = { 1, 5, 10, 30, 0 };
+        int pby = y + 24 + 112;
+        for (int i = 0; i < 5; i++) {
+            int bx = cx + i * 104;
+            if (mx >= bx && mx < bx + 96 && my >= pby && my < pby + 32) {
+                setting_screen_off = popts2[i];
+                settings_save();
+                serial_write("settings: screen off ");
+                serial_write_dec((uint64_t)setting_screen_off);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        int lby = y + 24 + 242;
+        for (int i = 0; i < 5; i++) {
+            int bx = cx + i * 104;
+            if (mx >= bx && mx < bx + 96 && my >= lby && my < lby + 32) {
+                setting_sleep = popts2[i];
+                settings_save();
+                serial_write("settings: sleep ");
+                serial_write_dec((uint64_t)setting_sleep);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        return 1;
     }
 
     if (page == 7) {
@@ -3651,14 +3869,14 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 void settings_open_page(int p)
 {
     if (p < 0) p = 0;
-    if (p > 14) p = 13;
+    if (p > 15) p = 13;
     page = p;
     scroll = 0;
     uninstall_confirm = 0;
     klog("wm: settings page %d", p);
     if (p == 5) settings_log_about();
     if (p == 4) apps_log_list();
-    if (p == 14) storage_log();
+    if (p == 15) storage_log();
 }
 
 const char *settings_account_name(void)

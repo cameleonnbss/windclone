@@ -58,7 +58,13 @@ void gfx_set_text_scale(int pct)
 {
     if (pct < 100) pct = 100;
     if (pct > 150) pct = 150;
-    ui_text_scale = pct == 150 ? 150 : (pct == 125 ? 125 : 100);
+    int nv = pct == 150 ? 150 : (pct == 125 ? 125 : 100);
+    if (nv != ui_text_scale) {
+        ui_text_scale = nv;
+        serial_write("gfx: text scale ");
+        serial_write_dec((uint64_t)nv);
+        serial_write("\n");
+    }
 }
 int gfx_text_scale(void) { return ui_text_scale; }
 void gfx_set_contrast(int on) { ui_contrast = on ? 1 : 0; }

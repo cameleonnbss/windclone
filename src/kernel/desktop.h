@@ -79,6 +79,8 @@ void desktop_set_theme(int on);
 int  desktop_theme(void);
 void desktop_set_ui_scale(int v);
 int  desktop_ui_scale(void);
+void desktop_set_icon_size(int idx);
+void desktop_taskbar_set_autohide(int on);
 int  desktop_switcher_active(void);
 void desktop_request_paint(void);
 int  desktop_wall_style(void);
