@@ -63,6 +63,12 @@ static int      audio_decoded = 0;
 static int16_t *aac_pcm_buf = 0;
 /* Shared PCM storage for AAC (in-file or separate audio stream). */
 static int16_t  vp_aac_pcm[1 << 17];
+struct vp_cue { unsigned long start_ms, end_ms; char text[72]; };
+static struct vp_cue vp_cues[32];
+static int vp_cue_n = 0;
+static int vp_speed_pct = 100;      /* 50 = 0.5x, 100 = 1x, 200 = 2x */
+static char vp_sub_text[80];
+static int vp_sub_active = -1;
 static long     sep_pcm_len = 0;
 static int      sep_pcm_rate = 44100;
 static int      sep_pcm_ready = 0;
@@ -221,7 +227,17 @@ static void draw_status(int frame, int paused)
     textbuf[n++] = '/'; n = vp_app_dec(textbuf, n, (unsigned long)vframe_n, sizeof textbuf - 8);
     textbuf[n++] = ' '; n = vp_app_dec(textbuf, n, (unsigned long)v_fps, sizeof textbuf - 8);
     n = app_str(textbuf, n, "i/s  ESPACE PAUSE  R RETOUR  F PLEIN ECRAN  Q QUITTER", sizeof textbuf - 8);
+    {
+        const char *spd = vp_speed_pct == 50 ? "0.5x" : (vp_speed_pct == 200 ? "2x" : "1x");
+        n = app_str(textbuf, n, "  VITESSE ", sizeof textbuf - 8);
+        n = app_str(textbuf, n, spd, sizeof textbuf - 8);
+    }
     textbuf[n++] = '\n';
+    if (vp_sub_text[0]) {
+        n = app_str(textbuf, n, "SOUS-TITRE : ", sizeof textbuf - 8);
+        n = app_str(textbuf, n, vp_sub_text, sizeof textbuf - 8);
+        textbuf[n++] = '\n';
+    }
     emit(textbuf, n);
 }
 
@@ -1241,6 +1257,10 @@ static int decode_frame(int idx)
 #define ACT_BACK   4
 #define ACT_RESTART 5
 #define ACT_FULLSCREEN 6
+#define ACT_FFWD   7
+#define ACT_SPEED_05 8
+#define ACT_SPEED_1  9
+#define ACT_SPEED_2  10
 
 static int poll_action(void)
 {
@@ -1283,6 +1303,14 @@ static int poll_action(void)
             act = ACT_RESTART;
         else if (c == 'f' || c == 'F')
             act = ACT_FULLSCREEN;
+        else if (c == 't' || c == 'T' || c == ']')
+            act = ACT_FFWD;
+        else if (c == '1')
+            act = ACT_SPEED_05;
+        else if (c == '2')
+            act = ACT_SPEED_1;
+        else if (c == '3')
+            act = ACT_SPEED_2;
     }
     return act;
 }
@@ -1400,6 +1428,155 @@ static long vp_audio_input_pos(void)
     return pos;
 }
 
+static unsigned long vp_parse_ts(const char *s)
+{
+    unsigned long h = 0, m = 0, sec = 0, ms = 0;
+    int i = 0;
+    while (s[i] >= '0' && s[i] <= '9') { h = h * 10 + (unsigned long)(s[i] - '0'); i++; }
+    if (s[i] == ':') i++;
+    while (s[i] >= '0' && s[i] <= '9') { m = m * 10 + (unsigned long)(s[i] - '0'); i++; }
+    if (s[i] == ':') i++;
+    while (s[i] >= '0' && s[i] <= '9') { sec = sec * 10 + (unsigned long)(s[i] - '0'); i++; }
+    if (s[i] == ',' || s[i] == '.') i++;
+    int digits = 0;
+    while (s[i] >= '0' && s[i] <= '9' && digits < 3) { ms = ms * 10 + (unsigned long)(s[i] - '0'); i++; digits++; }
+    while (digits < 3) { ms *= 10; digits++; }
+    return ((h * 60UL + m) * 60UL + sec) * 1000UL + ms;
+}
+
+static void vp_load_srt(const char *video, const char *explicit_sub)
+{
+    vp_cue_n = 0;
+    vp_sub_active = -1;
+    vp_sub_text[0] = '\0';
+    char path[180];
+    if (explicit_sub && explicit_sub[0]) {
+        int i = 0;
+        while (explicit_sub[i] && i < 179) { path[i] = explicit_sub[i]; i++; }
+        path[i] = '\0';
+    } else if (video && video[0]) {
+        int i = 0;
+        while (video[i] && i < 165) { path[i] = video[i]; i++; }
+        path[i] = '\0';
+        int lastdot = -1;
+        for (int k = 0; path[k]; k++) if (path[k] == '.') lastdot = k;
+        if (lastdot > 0) path[lastdot] = '\0';
+        int n = 0; while (path[n]) n++;
+        const char *ext = ".srt";
+        for (int k = 0; ext[k] && n < 178; k++) path[n++] = ext[k];
+        path[n] = '\0';
+    } else return;
+    long fd = wc_open(path);
+    if (fd < 0) return;
+    static char buf[4096];
+    long got = wc_read(fd, buf, sizeof buf - 1);
+    wc_close(fd);
+    if (got <= 0) return;
+    buf[got] = '\0';
+    int i = 0;
+    while (i < got && vp_cue_n < 32) {
+        while (i < got && (buf[i] == '\r' || buf[i] == '\n')) i++;
+        if (i >= got) break;
+        int ls = i;
+        while (i < got && buf[i] != '\n') i++;
+        int le = i;
+        if (le > ls && buf[le - 1] == '\r') le--;
+        if (i < got) i++;
+        int arrow = -1;
+        for (int k = ls; k + 2 < le; k++)
+            if (buf[k] == '-' && buf[k + 1] == '-' && buf[k + 2] == '>') { arrow = k; break; }
+        if (arrow < 0) continue;
+        char t0[24], t1[24]; int n0 = 0, n1 = 0;
+        for (int k = ls; k < arrow && buf[k] != ' ' && n0 < 23; k++) t0[n0++] = buf[k];
+        t0[n0] = '\0';
+        int k = arrow + 3;
+        while (k < le && buf[k] == ' ') k++;
+        while (k < le && buf[k] != '\r' && buf[k] != ' ' && n1 < 23) t1[n1++] = buf[k++];
+        t1[n1] = '\0';
+        /* one text line follows the timing line */
+        while (i < got && (buf[i] == '\r' || buf[i] == '\n')) { if (buf[i] == '\n') break; i++; }
+        if (i < got && buf[i] == '\n') i++;
+        int ts = i;
+        while (i < got && buf[i] != '\n') i++;
+        int te = i;
+        if (te > ts && buf[te - 1] == '\r') te--;
+        if (i < got) i++;
+        if (te <= ts) continue;
+        struct vp_cue *c = &vp_cues[vp_cue_n];
+        c->start_ms = vp_parse_ts(t0);
+        c->end_ms = vp_parse_ts(t1);
+        int tn = 0;
+        for (int q = ts; q < te && tn < 71; q++) c->text[tn++] = buf[q];
+        c->text[tn] = '\0';
+        vp_cue_n++;
+    }
+    if (vp_cue_n > 0) {
+        unsigned n = app_str(logline, 0, "vidplay: subtitles ", sizeof logline);
+        n = app_str(logline, n, path, sizeof logline);
+        n = app_str(logline, n, " cues ", sizeof logline);
+        n = vp_app_dec(logline, n, (unsigned long)vp_cue_n, sizeof logline);
+        logline_emit(n);
+    }
+}
+
+static int vp_update_subtitles(unsigned long ms)
+{
+    int idx = -1;
+    for (int i = 0; i < vp_cue_n; i++)
+        if (ms >= vp_cues[i].start_ms && ms < vp_cues[i].end_ms) { idx = i; break; }
+    if (idx == vp_sub_active) return 0;
+    vp_sub_active = idx;
+    if (idx >= 0) {
+        int k = 0;
+        while (vp_cues[idx].text[k] && k < 78) { vp_sub_text[k] = vp_cues[idx].text[k]; k++; }
+        vp_sub_text[k] = '\0';
+        log_str("vidplay: subtitle ", vp_sub_text);
+    } else {
+        vp_sub_text[0] = '\0';
+    }
+    return 1;
+}
+
+static unsigned long vp_total_ms(void);
+static void vp_do_seek_ms(unsigned long ms);
+
+static void vp_set_speed(int pct)
+{
+    if (pct != 50 && pct != 100 && pct != 200) return;
+    vp_speed_pct = pct;
+    if (pct != 100) {
+        if (vp_audio_ok) {
+            long pos = vp_audio_input_pos();
+            if (pos >= 0) vp_last_input_sample = pos;
+            wc_audio_stop();
+            vp_audio_ok = 0;
+        }
+        vp_clock_tick = wc_ticks();
+    } else {
+        vp_clock_tick = wc_ticks();
+        if (!vp_audio_ok && vp_pcm && vp_pcm_len > 0 && !vp_player_paused) {
+            long sp = (long)((long long)vp_play_ms * vp_pcm_rate / 1000);
+            if (sp < 0) sp = 0;
+            if (sp > vp_pcm_len) sp = vp_pcm_len;
+            vp_last_input_sample = sp;
+            vp_audio_start_at(sp);
+        }
+    }
+    if (pct == 50) log_str("vidplay: speed 0.5x", "");
+    else if (pct == 100) log_str("vidplay: speed 1x", "");
+    else log_str("vidplay: speed 2x", "");
+    vp_ui_dirty = 1;
+}
+
+static void vp_fast_forward(void)
+{
+    if (vframe_n <= 0) return;
+    unsigned long total = vp_total_ms();
+    if (total == 0) total = 1;
+    vp_do_seek_ms((vp_play_ms + 5000UL) % total);
+    log_str("vidplay: fast forward +5s", "");
+}
+
 static unsigned long vp_total_ms(void)
 {
     int fps = v_fps > 0 ? v_fps : 24;
@@ -1458,12 +1635,23 @@ static void vp_build_bar(char *row0, char *row1)
     const char *b2 = "[+]";  for (int i = 0; i < 3; i++) row0[29 + i] = b2[i];
     const char *b3 = "[MUTE]"; for (int i = 0; i < 6; i++) row0[32 + i] = b3[i];
     const char *b4 = "[FULL]"; for (int i = 0; i < 6; i++) row0[38 + i] = b4[i];
+    /* Speed indicator to the right of the fixed control cells. */
+    const char *spd = vp_speed_pct == 50 ? "0.5x" : (vp_speed_pct == 200 ? "2x" : "1x");
+    row0[44] = ' '; row0[45] = 'S'; row0[46] = 'P'; row0[47] = 'D'; row0[48] = ':';
+    for (int i = 0; spd[i] && 49 + i < 59; i++) row0[49 + i] = spd[i];
     const char *hint = "F11 PLEIN ECRAN  ESC RETOUR  CLIC LECTURE/PAUSE";
     int rn = 0;
     while (hint[rn] && rn < 60) { row1[rn] = hint[rn]; rn++; }
     if (vp_muted) {
         const char *mu = "  MUET";
         for (int i = 0; mu[i] && rn < 60; i++) row1[rn++] = mu[i];
+    }
+    if (vp_sub_text[0]) {
+        int sn = 0;
+        row1[sn++] = '>';
+        row1[sn++] = ' ';
+        for (int i = 0; vp_sub_text[i] && sn < 60; i++) row1[sn++] = vp_sub_text[i];
+        while (sn < 60) row1[sn++] = ' ';
     }
 }
 
@@ -1473,7 +1661,7 @@ static void vp_emit_bar_text(void)
     if (vp_controls_shown) {
         vp_build_bar(row0, row1);
         emit("\f", 1);
-        emit(row0, 44);
+        emit(row0, 60);
         emit("\n", 1);
         int rn = 0;
         while (row1[rn] && rn < 60) rn++;
@@ -1731,6 +1919,14 @@ static void vp_handle_key(unsigned char c, int *running)
         vp_restart();
     else if (c == 'n' || c == 'N')
         vp_step(1);
+    else if (c == '1')
+        vp_set_speed(50);
+    else if (c == '2')
+        vp_set_speed(100);
+    else if (c == '3')
+        vp_set_speed(200);
+    else if (c == 't' || c == 'T' || c == ']')
+        vp_fast_forward();
 }
 
 static void vp_escape_key(int *running)
@@ -2031,7 +2227,7 @@ static void vp_embedded_playback(int is_url)
          * tick counter. A resize never touches either, so the picture keeps
          * following the same clock while the raster is rescaled. */
         if (!vp_player_paused) {
-            if (vp_audio_ok) {
+            if (vp_audio_ok && vp_speed_pct == 100) {
                 long sp = vp_audio_input_pos();
                 if (sp >= 0) {
                     vp_last_input_sample = sp;
@@ -2040,9 +2236,11 @@ static void vp_embedded_playback(int is_url)
                 }
             } else {
                 unsigned long dt = (unsigned long)(now - vp_clock_tick);
-                vp_play_ms += dt * 10UL;
+                vp_play_ms += dt * 10UL * (unsigned long)vp_speed_pct / 100UL;
                 vp_clock_tick = now;
             }
+            if (vp_update_subtitles(vp_play_ms))
+                redraw_bar = 1;
             if (vframe_n > 0) {
                 unsigned long raw_frame = vp_play_ms * (unsigned long)(v_fps > 0 ? v_fps : 24) / 1000UL;
                 /* A slow decode or a raster resize can make the clock jump
@@ -2209,6 +2407,7 @@ void vidplay_main(int argc, char **argv)
     for (unsigned q = 0; q < sizeof atrk; q++) ((unsigned char *)&atrk)[q] = 0;
     vp_pcm = 0; vp_pcm_len = 0; vp_pcm_rate = 22050; vp_audio_step = 1;
     vp_audio_ok = 0; vp_audio_base = 0; vp_audio_queued = 0;
+    vp_speed_pct = 100; vp_sub_active = -1; vp_sub_text[0] = '\0'; vp_cue_n = 0;
 
     char vplay_url[VIDEO_PATH_MAX];
     vplay_url[0] = '\0';
@@ -2242,6 +2441,22 @@ void vidplay_main(int argc, char **argv)
     url[i] = '\0';
 
     log_str("vidplay: url ", url);
+
+    const char *sub_path = 0;
+    int opt_speed = 100;
+    for (int ai = 2; ai < argc; ai++) {
+        if (vp_same(argv[ai], "--sub") && ai + 1 < argc) {
+            sub_path = argv[++ai];
+        } else if (vp_same(argv[ai], "--speed") && ai + 1 < argc) {
+            const char *sv = argv[++ai];
+            if (sv[0] == '0' && sv[1] == '.' && sv[2] == '5') opt_speed = 50;
+            else if (sv[0] == '2') opt_speed = 200;
+            else opt_speed = 100;
+        }
+    }
+    vp_load_srt(url, sub_path);
+    if (opt_speed != 100)
+        vp_set_speed(opt_speed);
 
     int is_url = starts_url(url);
     if (is_url && audio_u && audio_u[0]) {
@@ -2560,6 +2775,10 @@ void vidplay_main(int argc, char **argv)
         static unsigned long stall_flen = 0;
         static int stall_cnt = 0;
         poll_download();
+        {
+            unsigned long fms = (unsigned long)frame * 1000UL / (unsigned long)(v_fps > 0 ? v_fps : 24);
+            if (vp_update_subtitles(fms)) redraw = 1;
+        }
         if (flen == stall_flen) {
             if (stall_cnt < 100000) stall_cnt++;
         } else {
@@ -2753,12 +2972,32 @@ void vidplay_main(int argc, char **argv)
             step_pending = paused ? 1 : 0;
             continue;
         }
+        if (act == ACT_FFWD) {
+            if (vframe_n > 0) {
+                frame = (frame + 5 * (v_fps > 0 ? v_fps : 24)) % vframe_n;
+                seq = (unsigned long)frame;
+                start = wc_ticks();
+                step_pending = 1;
+                redraw = 1;
+                log_str("vidplay: fast forward +5s", "");
+                log_num("vidplay: step frame ", (unsigned long)frame, "");
+            }
+            continue;
+        }
+        if (act == ACT_SPEED_05 || act == ACT_SPEED_1 || act == ACT_SPEED_2) {
+            vp_set_speed(act == ACT_SPEED_05 ? 50 : (act == ACT_SPEED_1 ? 100 : 200));
+            start = wc_ticks();
+            seq = (unsigned long)frame;
+            step_pending = 1;
+            redraw = 1;
+            continue;
+        }
         if (paused) {
             wc_sched_yield();
             continue;
         }
         /* Audio = master clock. Video follows audio position. */
-        if (audio_total_samples > 0) {
+        if (audio_total_samples > 0 && vp_speed_pct == 100) {
             long apos = wc_audio_pcm16_pos();
             if (apos < 0) apos = 0;
             if (apos > audio_total_samples) apos = audio_total_samples;
@@ -2850,7 +3089,9 @@ void vidplay_main(int argc, char **argv)
         } else {
             /* No audio: timer-based playback */
             unsigned long now = wc_ticks();
-            unsigned long tgt = start + ((seq + 1UL) * 100UL) / (unsigned long)v_fps;
+            unsigned long long num = (unsigned long long)(seq + 1UL) * 10000ULL;
+            unsigned long long den = (unsigned long long)(v_fps > 0 ? v_fps : 24) * (unsigned long long)vp_speed_pct;
+            unsigned long tgt = start + (unsigned long)(den ? num / den : 0);
             if (now >= tgt) {
                 seq++;
                 frame++;

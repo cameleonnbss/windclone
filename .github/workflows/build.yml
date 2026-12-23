@@ -89,6 +89,106 @@ jobs:
           print('EXPLORERVIEW OK')
           PY
 
+      - name: Outil Capture d'écran (snipwin)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso snipwin captures/snipwin.png > /tmp/shot-snipwin.log 2>&1
+          echo "=== snipwin log ==="; cat /tmp/shot-snipwin.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-snipwin.log','rb').read().decode('latin-1','replace')
+          need = ["snipwin: opened", "snipwin: countdown done", "snipping: clipboard /Images/Captures/Capture_",
+                  "snipping: saved /Images/Captures/Capture_", "snipwin: saved /Images/Captures/Capture_",
+                  "snipping: active window mode", "snipping: saved /Images/Captures/Capture_",
+                  "wm: notification pushed"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: snipwin missing %s' % n)
+          print('SNIPWIN OK')
+          PY
+
+      - name: Calendrier (calendarwin)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso calendarwin captures/calendarwin.png > /tmp/shot-calendarwin.log 2>&1
+          echo "=== calendarwin log ==="; cat /tmp/shot-calendarwin.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-calendarwin.log','rb').read().decode('latin-1','replace')
+          need = ["calendar: opened", "calendar: add form", "calendar: event added Reunion",
+                  "calendar: saved 1 events", "calendar: reminder Reunion",
+                  "wm: notification pushed Calendrier", "calendar: month 9 2026"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: calendarwin missing %s' % n)
+          print('CALENDARWIN OK')
+          PY
+
+      - name: Horloge (clockwin)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso clockwin captures/clockwin.png > /tmp/shot-clockwin.log 2>&1
+          echo "=== clockwin log ==="; cat /tmp/shot-clockwin.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-clockwin.log','rb').read().decode('latin-1','replace')
+          need = ["clock: opened", "clock: tab stopwatch", "clock: stopwatch start",
+                  "clock: stopwatch lap 1", "clock: stopwatch stop", "clock: stopwatch reset",
+                  "clock: timer plus 10", "clock: timer start 10 s", "clock: alarm beep",
+                  "clock: timer done", "wm: notification pushed Horloge"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: clockwin missing %s' % n)
+          print('CLOCKWIN OK')
+          PY
+
+      - name: Éditeur de registre (regedit)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso regedit captures/regedit.png > /tmp/shot-regedit.log 2>&1
+          echo "=== regedit log ==="; cat /tmp/shot-regedit.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-regedit.log','rb').read().decode('latin-1','replace')
+          need = ["uac: accepted", "regedit: opened", "regedit: key HKEY_CURRENT_USER",
+                  "regedit: search explorateur results",
+                  "regedit: found HKEY_LOCAL_MACHINE\\Explorateur",
+                  "regedit: read-only HKEY_LOCAL_MACHINE\\Explorateur",
+                  "regedit: jumped HKEY_CURRENT_USER"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: regedit missing %s' % n)
+          print('REGEDIT OK')
+          PY
+
+      - name: Lecteur vidéo (videoplayer)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso videoplayer captures/videoplayer.png > /tmp/shot-videoplayer.log 2>&1
+          echo "=== videoplayer log ==="; cat /tmp/shot-videoplayer.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-videoplayer.log','rb').read().decode('latin-1','replace')
+          need = ["video: opened", "video: launch /Vidéos/demo.avi", "wm: program window opened 'vidplay'",
+                  "vidplay: subtitles", "vidplay: subtitle Bonjour depuis Windclone",
+                  "vidplay: speed 0.5x", "vidplay: speed 1x", "vidplay: speed 2x",
+                  "vidplay: fast forward +5s", "vidplay: step frame", "vidplay: quit"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: videoplayer missing %s' % n)
+          print('VIDEOPLAYER OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

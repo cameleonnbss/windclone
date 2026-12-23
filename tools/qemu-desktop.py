@@ -9745,6 +9745,11 @@ MARKERS = {
                  "shell: running 'echo' from the prompt",
                  "wm: shortcut Win+E", "wm: explorer tab DOCS"],
     "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
+    "snipwin":  ["snipwin: opened", "snipping: clipboard", "snipping: saved /Images/Captures"],
+    "calendarwin": ["calendar: opened", "calendar: event added Reunion", "calendar: reminder Reunion"],
+    "clockwin": ["clock: opened", "clock: stopwatch lap 1", "clock: timer done"],
+    "regedit":  ["regedit: opened", "regedit: found HKEY_LOCAL_MACHINE\\Explorateur", "regedit: read-only"],
+    "videoplayer": ["video: opened", "vidplay: subtitles", "vidplay: speed 2x", "vidplay: fast forward +5s"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
     "winshortcuts": ["wm: shortcut Win+E", "notewin: close confirm",
@@ -15208,6 +15213,287 @@ def run_screenshot_scenario(iso, shot=None):
     print("    ok: screenshot -> Win+Shift+S assombrit, selection souris 400x300, PNG horodate dans /Images/Captures et notification")
 
 
+def run_snipwin_scenario(iso, shot=None):
+    disk = _fresh_disk("snipwin")
+    log, monp, qmpp = ("/tmp/wc-snipwin.log", "/tmp/wc-snipwin-mon", "/tmp/wc-snipwin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Keep a real window around for the active-window capture mode.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("calc")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"calc: ready", 20)
+        time.sleep(0.3)
+        # Open the Snipping Tool from the Run dialog.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("snip")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"snipwin: opened via shell", 20)
+        _settings_wait_after(log, mark, r"snipwin: opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-snipwin.png")
+        if shot:
+            mon.shot(shot)
+        # Enable the 3 s delay, choose full screen and capture.
+        mark = _log_size(log)
+        mon.click(287, 254)
+        _settings_wait_after(log, mark, r"snipwin: delay on", 20)
+        mark = _log_size(log)
+        mon.click(635, 198)
+        _settings_wait_after(log, mark, r"snipwin: mode fullscreen", 20)
+        mark = _log_size(log)
+        mon.click(461, 312)
+        _settings_wait_after(log, mark, r"snipwin: countdown 3 mode=fullscreen", 20)
+        _settings_wait_after(log, mark, r"snipwin: countdown done", 20)
+        _settings_wait_after(log, mark, r"snipping: scaling %dx%d -> 800x600" % (W, H), 30)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 800x600", 30)
+        _settings_wait_after(log, mark, r"snipping: clipboard /Images/Captures/Capture_", 20)
+        _settings_wait_after(log, mark, r"snipwin: saved /Images/Captures/Capture_", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed", 20)
+        time.sleep(0.5)
+        # Active-window mode: no delay, capture the calculator window (360x520).
+        mark = _log_size(log)
+        mon.click(287, 254)
+        _settings_wait_after(log, mark, r"snipwin: delay off", 20)
+        mark = _log_size(log)
+        mon.click(461, 198)
+        _settings_wait_after(log, mark, r"snipwin: mode active", 20)
+        mark = _log_size(log)
+        mon.click(461, 312)
+        _settings_wait_after(log, mark, r"snipping: active window mode", 20)
+        time.sleep(0.4)
+        mon.click(230, 130)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 360x520", 30)
+        time.sleep(0.5)
+        # Rectangle mode: drag a 400x300 region like the quick shortcut does.
+        mark = _log_size(log)
+        mon.click(287, 198)
+        _settings_wait_after(log, mark, r"snipwin: mode rectangle", 20)
+        mark = _log_size(log)
+        mon.click(461, 312)
+        _settings_wait_after(log, mark, r"snipping: started", 20)
+        time.sleep(0.4)
+        mon.drag(200, 180, 400, 300)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-snipwin-done.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: snipwin -> fenetre, rectangle / fenetre active / plein ecran, delai 3 s, PNG /Images/Captures et presse-papiers")
+
+
+def run_calendarwin_scenario(iso, shot=None):
+    disk = _fresh_disk("calendarwin")
+    log, monp, qmpp = ("/tmp/wc-calendarwin.log", "/tmp/wc-calendarwin-mon", "/tmp/wc-calendarwin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("calendar")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"calendar: opened via shell", 20)
+        _settings_wait_after(log, mark, r"calendar: opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calendarwin.png")
+        if shot:
+            mon.shot(shot)
+        # Open the add form (header button) and type a title.
+        mark = _log_size(log)
+        mon.click(717, 169)
+        _settings_wait_after(log, mark, r"calendar: add form", 20)
+        mon.type_text("Reunion")
+        time.sleep(0.2)
+        # Save: default date is today and default time is the current minute,
+        # so the reminder fires at once in the notification centre.
+        mark = _log_size(log)
+        mon.click(265, 509)
+        _settings_wait_after(log, mark, r"calendar: event added Reunion", 20)
+        _settings_wait_after(log, mark, r"calendar: saved 1 events", 20)
+        _settings_wait_after(log, mark, r"calendar: reminder Reunion", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed Calendrier", 20)
+        time.sleep(0.35)
+        # Month navigation.
+        mark = _log_size(log)
+        mon.click(631, 169)
+        _settings_wait_after(log, mark, r"calendar: month 9 2026", 20)
+        mark = _log_size(log)
+        mon.click(589, 169)
+        _settings_wait_after(log, mark, r"calendar: month 8 2026", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-calendarwin-done.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calendarwin -> grille du mois, ajout d'evenement, sauvegarde /Calendar et rappel dans le centre de notifications")
+
+
+def run_clockwin_scenario(iso, shot=None):
+    disk = _fresh_disk("clockwin")
+    log, monp, qmpp = ("/tmp/wc-clockwin.log", "/tmp/wc-clockwin-mon", "/tmp/wc-clockwin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("clock")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"clock: opened via shell", 20)
+        _settings_wait_after(log, mark, r"clock: opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-clockwin.png")
+        if shot:
+            mon.shot(shot)
+        # Stopwatch: start, lap, stop, reset.
+        mark = _log_size(log)
+        mon.click(465, 166)
+        _settings_wait_after(log, mark, r"clock: tab stopwatch", 20)
+        mark = _log_size(log)
+        mon.click(280, 302)
+        _settings_wait_after(log, mark, r"clock: stopwatch start", 20)
+        time.sleep(1.1)
+        mark = _log_size(log)
+        mon.click(436, 302)
+        _settings_wait_after(log, mark, r"clock: stopwatch lap 1 \d\d:\d\d\.\d\d total", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(280, 302)
+        _settings_wait_after(log, mark, r"clock: stopwatch stop \d\d:\d\d\.\d\d", 20)
+        mark = _log_size(log)
+        mon.click(582, 302)
+        _settings_wait_after(log, mark, r"clock: stopwatch reset", 20)
+        # Timer: +10 s, start, wait for the sound alarm and notification.
+        mark = _log_size(log)
+        mon.click(645, 166)
+        _settings_wait_after(log, mark, r"clock: tab timer", 20)
+        mark = _log_size(log)
+        mon.click(365, 312)
+        _settings_wait_after(log, mark, r"clock: timer plus 10", 20)
+        mark = _log_size(log)
+        mon.click(595, 312)
+        _settings_wait_after(log, mark, r"clock: timer start 10 s", 20)
+        _settings_wait_after(log, mark, r"clock: alarm beep", 30)
+        _settings_wait_after(log, mark, r"clock: timer done", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed Horloge", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-clockwin-done.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: clockwin -> heure mondiale, chronometre avec tour, minuteur avec alarme sonore et notification")
+
+
+def run_regedit_scenario(iso, shot=None):
+    disk = _fresh_disk("regedit")
+    log, monp, qmpp = ("/tmp/wc-regedit.log", "/tmp/wc-regedit-mon", "/tmp/wc-regedit-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("regedit")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"uac: prompt regedit", 20)
+        mon.key("o")
+        _settings_wait_after(log, mark, r"uac: accepted", 20)
+        _settings_wait_after(log, mark, r"regedit: opened \d+ keys", 20)
+        _settings_wait_after(log, mark, r"regedit: key HKEY_CURRENT_USER", 20)
+        time.sleep(0.4)
+        # Case-insensitive search across both hives; the read-only HKLM key wins.
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"regedit: search mode", 20)
+        mon.type_text("explorateur")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"regedit: search explorateur results [1-9]\d*", 20)
+        _settings_wait_after(log, mark, r"regedit: found HKEY_LOCAL_MACHINE\\Explorateur", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-regedit.png")
+        if shot:
+            mon.shot(shot)
+        # HKLM is read-only: adding a value is refused with an explicit log.
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"regedit: read-only HKEY_LOCAL_MACHINE\\Explorateur", 20)
+        # Jump to the user hive by path, then edit a value under HKCU.
+        mark = _log_size(log)
+        mon.key("g")
+        _settings_wait_after(log, mark, r"regedit: path edit", 20)
+        mon.type_text("HKEY_CURRENT_USER")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"regedit: jumped HKEY_CURRENT_USER", 20)
+        # Search a known HKCU setting and confirm the found key is under HKCU.
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"regedit: search mode", 20)
+        mon.type_text("bureau")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"regedit: search bureau results [1-9]\d*", 20)
+        _settings_wait_after(log, mark, r"regedit: found HKEY_CURRENT_USER", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-regedit-done.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: regedit -> HKEY_CURRENT_USER / HKEY_LOCAL_MACHINE, lecture /settings.ini /explorer.ini /desktop.ini, recherche et cle en lecture seule")
+
+
+def run_videoplayer_scenario(iso, shot=None):
+    disk = _fresh_disk("videoplayer")
+    log, monp, qmpp = ("/tmp/wc-videoplayer.log", "/tmp/wc-videoplayer-mon", "/tmp/wc-videoplayer-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("video")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"video: opened via shell", 20)
+        _settings_wait_after(log, mark, r"video: opened", 20)
+        _settings_wait_after(log, mark, r"video: found [1-9]\d* videos", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-videoplayer.png")
+        if shot:
+            mon.shot(shot)
+        # Launch demo.avi from the Lire button; vidplay opens its own window.
+        mark = _log_size(log)
+        mon.click(285, 186)
+        _settings_wait_after(log, mark, r"video: launch /Vidéos/demo\.avi", 20)
+        _settings_wait_after(log, mark, r"wm: program window opened 'vidplay'", 20)
+        _settings_wait_after(log, mark, r"vidplay: url /Vidéos/demo\.avi", 20)
+        _settings_wait_after(log, mark, r"vidplay: subtitles .*demo\.srt cues 4", 20)
+        _settings_wait_after(log, mark, r"vidplay: subtitle Bonjour depuis Windclone", 20)
+        time.sleep(0.5)
+        # Speed and fast-forward keys are read by the focused player window.
+        mark = _log_size(log)
+        mon.key("1")
+        _settings_wait_after(log, mark, r"vidplay: speed 0\.5x", 20)
+        mark = _log_size(log)
+        mon.key("2")
+        _settings_wait_after(log, mark, r"vidplay: speed 1x", 20)
+        mark = _log_size(log)
+        mon.key("3")
+        _settings_wait_after(log, mark, r"vidplay: speed 2x", 20)
+        mark = _log_size(log)
+        mon.key("t")
+        _settings_wait_after(log, mark, r"vidplay: fast forward \+5s", 20)
+        _settings_wait_after(log, mark, r"vidplay: step frame", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-videoplayer-player.png")
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"vidplay: quit", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: videoplayer -> liste /Vidéos, lancement /bin/vidplay, sous-titres .srt, vitesse 0.5x/1x/2x et avance +5 s")
+
+
 def run_neticon_scenario(iso, shot=None):
     disk = _fresh_disk("neticon")
     log, monp, qmpp = ("/tmp/wc-neticon.log", "/tmp/wc-neticon-mon", "/tmp/wc-neticon-qmp")
@@ -19890,6 +20176,21 @@ def main():
 
     if sc == "screenshot":
         run_screenshot_scenario(iso, shot)
+        return
+    if sc == "snipwin":
+        run_snipwin_scenario(iso, shot)
+        return
+    if sc == "calendarwin":
+        run_calendarwin_scenario(iso, shot)
+        return
+    if sc == "clockwin":
+        run_clockwin_scenario(iso, shot)
+        return
+    if sc == "regedit":
+        run_regedit_scenario(iso, shot)
+        return
+    if sc == "videoplayer":
+        run_videoplayer_scenario(iso, shot)
         return
 
     if sc == "neticon":

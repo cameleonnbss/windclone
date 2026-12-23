@@ -207,6 +207,8 @@ static int snip_chunk_end(int64_t fd, uint32_t crc)
 
 /* Capture the given screen rectangle into /Images/Captures/Capture_<date>-
  * <time>.png. Returns 1 and fills out with the VFS path on success. */
+int snip_last_w, snip_last_h;
+
 int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
 {
     if (!gfx_ready() || rw < 1 || rh < 1) return 0;
@@ -216,8 +218,32 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
     if (ry + rh > gfx_height()) rh = gfx_height() - ry;
     if (rw < 1 || rh < 1) return 0;
 
-    size_t rawlen = (size_t)rh * ((size_t)rw * 3 + 1);
-    size_t zcap = rawlen + (rawlen / 65535 + 2) * 5 + 16;
+    /* tmpfs caps a regular file at 512 KiB. A photo wallpaper makes a full
+     * 1024x768 PNG too big for that cap, so very large captures are scaled
+     * down to fit (at most 800x600); smaller regions keep every pixel. */
+    int out_w = rw, out_h = rh;
+    if (out_w > 800 || out_h > 600) {
+        int s = out_w * 1000 / 800;
+        int s2 = out_h * 1000 / 600;
+        if (s2 > s) s = s2;
+        out_w = rw * 1000 / s;
+        out_h = rh * 1000 / s;
+        if (out_w < 1) out_w = 1;
+        if (out_h < 1) out_h = 1;
+        serial_write("snipping: scaling ");
+        serial_write_dec((uint64_t)rw);
+        serial_write("x");
+        serial_write_dec((uint64_t)rh);
+        serial_write(" -> ");
+        serial_write_dec((uint64_t)out_w);
+        serial_write("x");
+        serial_write_dec((uint64_t)out_h);
+        serial_write("\n");
+    }
+    snip_last_w = out_w;
+    snip_last_h = out_h;
+    size_t rawlen = (size_t)out_h * ((size_t)out_w * 3 + 1);
+    size_t zcap = rawlen + rawlen / 8 + 1024;
     uint8_t *raw = (uint8_t *)kmalloc(rawlen);
     uint8_t *zbuf = (uint8_t *)kmalloc(zcap);
     if (!raw || !zbuf) {
@@ -227,30 +253,122 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
         return 0;
     }
     size_t rp = 0;
-    for (int y = 0; y < rh; y++) {
+    for (int y = 0; y < out_h; y++) {
+        int sy = ry + (int)(((int64_t)y * rh) / out_h);
         raw[rp++] = 0;
-        for (int x = 0; x < rw; x++) {
-            uint32_t p = gfx_read_pixel(rx + x, ry + y);
+        for (int x = 0; x < out_w; x++) {
+            int sx = rx + (int)(((int64_t)x * rw) / out_w);
+            uint32_t p = gfx_read_pixel(sx, sy);
             raw[rp++] = (uint8_t)((p >> 16) & 0xFF);
             raw[rp++] = (uint8_t)((p >> 8) & 0xFF);
             raw[rp++] = (uint8_t)(p & 0xFF);
         }
     }
+    /* Deflate fixed-Huffman block with short LZ matches. Runs of identical
+     * bytes (distance 1) and repeated RGB pixels (distance 3) are what desktop
+     * screenshots are mostly made of; even the 1024x768 full-screen capture
+     * lands well under the 512 KiB tmpfs file cap. */
     size_t zp = 0;
     zbuf[zp++] = 0x78; zbuf[zp++] = 0x01;
-    size_t remaining = rawlen, roff = 0;
-    while (remaining > 0) {
-        int chunk = remaining > 65535 ? 65535 : (int)remaining;
-        int last = (remaining == (size_t)chunk) ? 1 : 0;
-        zbuf[zp++] = (uint8_t)last;
-        zbuf[zp++] = (uint8_t)(chunk & 0xFF);
-        zbuf[zp++] = (uint8_t)((chunk >> 8) & 0xFF);
-        zbuf[zp++] = (uint8_t)((~chunk) & 0xFF);
-        zbuf[zp++] = (uint8_t)(((~chunk) >> 8) & 0xFF);
-        for (int i = 0; i < chunk; i++) zbuf[zp++] = raw[roff + (size_t)i];
-        roff += (size_t)chunk;
-        remaining -= (size_t)chunk;
+    uint32_t bw_bits = 0;
+    int bw_n = 0;
+    #define BW_PUT(val, n) do { \
+        bw_bits |= ((uint32_t)(val)) << bw_n; bw_n += (n); \
+        while (bw_n >= 8) { zbuf[zp++] = (uint8_t)(bw_bits & 0xFF); bw_bits >>= 8; bw_n -= 8; } \
+    } while (0)
+    #define BW_HUFF(code, n) do { \
+        uint32_t c_ = (uint32_t)(code), r_ = 0; \
+        for (int k_ = 0; k_ < (n); k_++) { r_ = (r_ << 1) | (c_ & 1); c_ >>= 1; } \
+        BW_PUT(r_, (n)); \
+    } while (0)
+    #define BW_LIT(lit) do { \
+        int l_ = (lit); \
+        if (l_ <= 143) BW_HUFF(0x30 + l_, 8); \
+        else if (l_ <= 255) BW_HUFF(0x190 + l_ - 144, 9); \
+        else if (l_ <= 279) BW_HUFF(l_ - 256, 7); \
+        else BW_HUFF(0xC0 + l_ - 280, 8); \
+    } while (0)
+    BW_PUT(1, 1);        /* BFINAL */
+    BW_PUT(1, 2);        /* BTYPE = fixed Huffman */
+    static const uint16_t len_base[29] = {
+        3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,
+        67,83,99,115,131,163,195,227,258
+    };
+    static const uint8_t len_extra[29] = {
+        0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,
+        4,4,4,4,5,5,5,5,0
+    };
+    static const uint16_t dist_base[30] = {
+        1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,
+        1025,1537,2049,3073,4097,6145,8193,12289,16385,24577
+    };
+    static const uint8_t dist_extra[30] = {
+        0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,
+        9,9,10,10,11,11,12,12,13,13
+    };
+    static int32_t lz_head[4096];
+    static int32_t lz_prev[32768];
+    for (int hi = 0; hi < 4096; hi++) lz_head[hi] = 0;
+    size_t i = 0;
+    while (i < rawlen) {
+        int best_len = 0;
+        size_t best_dist = 0;
+        if (i + 2 < rawlen) {
+            uint32_t h = (((uint32_t)raw[i] << 10) ^ ((uint32_t)raw[i + 1] << 5) ^
+                          (uint32_t)raw[i + 2]) & 4095u;
+            int32_t cand = lz_head[h];
+            int chain = 0;
+            size_t maxl = rawlen - i; if (maxl > 258) maxl = 258;
+            while (cand > 0 && chain < 48) {
+                size_t p = (size_t)(cand - 1);
+                size_t d = i - p;
+                if (d == 0 || d > 32768) break;
+                if (raw[p] == raw[i] && raw[p + 1] == raw[i + 1] && raw[p + 2] == raw[i + 2]) {
+                    size_t l = 3;
+                    while (l < maxl && raw[p + l] == raw[i + l]) l++;
+                    if ((int)l > best_len) { best_len = (int)l; best_dist = d; if (l == maxl) break; }
+                }
+                cand = lz_prev[p & 32767];
+                chain++;
+            }
+        }
+        if (best_len >= 3) {
+            int lc = 0;
+            while (lc < 28 && best_len >= len_base[lc + 1]) lc++;
+            int lcode = 257 + lc;
+            if (lcode <= 279) BW_HUFF(lcode - 256, 7);
+            else BW_HUFF(0xC0 + lcode - 280, 8);
+            if (len_extra[lc]) BW_PUT((uint32_t)(best_len - len_base[lc]), len_extra[lc]);
+            int dc = 0;
+            while (dc < 29 && best_dist >= dist_base[dc + 1]) dc++;
+            BW_HUFF(dc, 5);
+            if (dist_extra[dc]) BW_PUT((uint32_t)(best_dist - dist_base[dc]), dist_extra[dc]);
+            /* Index the skipped positions so later matches can find them. */
+            for (int k = 0; k < best_len; k++) {
+                size_t q = i + (size_t)k;
+                if (q + 2 >= rawlen) break;
+                uint32_t qh = (((uint32_t)raw[q] << 10) ^ ((uint32_t)raw[q + 1] << 5) ^
+                               (uint32_t)raw[q + 2]) & 4095u;
+                lz_prev[q & 32767] = lz_head[qh];
+                lz_head[qh] = (int32_t)(q + 1);
+            }
+            i += (size_t)best_len;
+        } else {
+            BW_LIT(raw[i]);
+            if (i + 2 < rawlen) {
+                uint32_t h = (((uint32_t)raw[i] << 10) ^ ((uint32_t)raw[i + 1] << 5) ^
+                              (uint32_t)raw[i + 2]) & 4095u;
+                lz_prev[i & 32767] = lz_head[h];
+                lz_head[h] = (int32_t)(i + 1);
+            }
+            i++;
+        }
     }
+    BW_HUFF(0, 7);       /* end of block (256) */
+    if (bw_n > 0) zbuf[zp++] = (uint8_t)(bw_bits & 0xFF);
+    #undef BW_PUT
+    #undef BW_HUFF
+    #undef BW_LIT
     uint32_t a = 1, b = 0;
     for (size_t i = 0; i < rawlen; i++) {
         a = (a + raw[i]) % 65521;
@@ -301,10 +419,10 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
     static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
     int err = snip_write_all(fd, sig, 8);
     uint8_t ihdr[13];
-    ihdr[0] = (uint8_t)(rw >> 24); ihdr[1] = (uint8_t)(rw >> 16);
-    ihdr[2] = (uint8_t)(rw >> 8); ihdr[3] = (uint8_t)rw;
-    ihdr[4] = (uint8_t)(rh >> 24); ihdr[5] = (uint8_t)(rh >> 16);
-    ihdr[6] = (uint8_t)(rh >> 8); ihdr[7] = (uint8_t)rh;
+    ihdr[0] = (uint8_t)(out_w >> 24); ihdr[1] = (uint8_t)(out_w >> 16);
+    ihdr[2] = (uint8_t)(out_w >> 8); ihdr[3] = (uint8_t)out_w;
+    ihdr[4] = (uint8_t)(out_h >> 24); ihdr[5] = (uint8_t)(out_h >> 16);
+    ihdr[6] = (uint8_t)(out_h >> 8); ihdr[7] = (uint8_t)out_h;
     ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
     int crc;
     if (!err && snip_chunk_begin(fd, "IHDR", 13, &crc) == 0) {
@@ -326,7 +444,11 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
     kfree(zbuf);
     if (err) {
         vfs_remove(path);
-        serial_write("snipping: save failed write\n");
+        serial_write("snipping: save failed write zp=");
+        serial_write_dec((uint64_t)zp);
+        serial_write(" raw=");
+        serial_write_dec((uint64_t)rawlen);
+        serial_write("\n");
         return 0;
     }
     disk_save();
