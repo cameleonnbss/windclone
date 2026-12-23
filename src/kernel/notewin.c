@@ -12,6 +12,7 @@
 #include "fat.h"
 #include "timer.h"
 #include "state.h"
+#include "rtc.h"
 
 #define N_BG     (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF5, 0xF5, 0xF5))
 #define N_BAR    (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xEE, 0xEE, 0xEE))
@@ -58,6 +59,7 @@ static int font_menu = 0;
 static int format_menu = 0;
 static int status_logged = 0;
 static int status_last_line = -1, status_last_col = -1;
+static int status_last_lines = -1, status_last_words = -1, status_last_chars = -1;
 static int zoom_pct = 100;
 static const int zoom_levels[6] = { 75, 100, 125, 150, 175, 200 };
 static int zoom_idx = 1;
@@ -120,6 +122,40 @@ static void note_status_caret(int *line, int *col)
     }
     if (line) *line = l;
     if (col) *col = c;
+}
+
+static void note_stats(int *lines, int *words, int *chars)
+{
+    int l = 1, w = 0, c = 0, inw = 0;
+    for (int i = 0; i < buf_len; i++) {
+        char ch = buf[i];
+        if (ch == '\r') continue;
+        c++;
+        if (ch == '\n') { l++; inw = 0; }
+        else if (ch == ' ' || ch == '\t') { inw = 0; }
+        else if (!inw) { w++; inw = 1; }
+    }
+    if (lines) *lines = l;
+    if (words) *words = w;
+    if (chars) *chars = c;
+}
+
+static int sb_put(char *b, int n, const char *s, int cap)
+{
+    while (*s && n < cap - 1) b[n++] = *s++;
+    b[n] = '\0';
+    return n;
+}
+
+static int sb_num(char *b, int n, int v, int cap)
+{
+    char t[12]; int k = 0;
+    if (v < 0) v = 0;
+    if (v == 0) t[k++] = '0';
+    while (v > 0 && k < 12) { t[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0 && n < cap - 1) b[n++] = t[--k];
+    b[n] = '\0';
+    return n;
 }
 
 /* Multi-document tabs: the active document lives in the globals above and is
@@ -586,6 +622,43 @@ static void insert_char(char c){
     buf[caret++]=c; buf_len++; buf[buf_len]='\0'; dirty=1;
 }
 
+static void insert_datetime(void)
+{
+    int d = 0, mo = 0, y = 0, hh = -1, mm = -1, ss = 0;
+    rtc_now(&hh, &mm, &ss);
+    if (rtc_today(&d, &mo, &y) == 0) {
+        rtc_date(&d, &mo, &y);
+        if (y >= 0 && y < 100) y += 2000;
+    }
+    if (hh < 0 || mm < 0 || d <= 0 || mo <= 0 || y <= 0) {
+        serial_write("notewin: datetime unavailable\n");
+        return;
+    }
+    char s[32]; int n = 0;
+    s[n++] = (char)('0' + (d / 10) % 10);
+    s[n++] = (char)('0' + d % 10);
+    s[n++] = '/';
+    s[n++] = (char)('0' + (mo / 10) % 10);
+    s[n++] = (char)('0' + mo % 10);
+    s[n++] = '/';
+    s[n++] = (char)('0' + (y / 1000) % 10);
+    s[n++] = (char)('0' + (y / 100) % 10);
+    s[n++] = (char)('0' + (y / 10) % 10);
+    s[n++] = (char)('0' + y % 10);
+    s[n++] = ' ';
+    s[n++] = (char)('0' + (hh / 10) % 10);
+    s[n++] = (char)('0' + hh % 10);
+    s[n++] = ':';
+    s[n++] = (char)('0' + (mm / 10) % 10);
+    s[n++] = (char)('0' + mm % 10);
+    s[n] = '\0';
+    for (int i = 0; i < n; i++) insert_char(s[i]);
+    vcount = 0;
+    serial_write("notewin: datetime ");
+    serial_write(s);
+    serial_write("\n");
+}
+
 static void backspace(void){
     if(has_sel()){
         int s=sel_start(), e=sel_end(), n=e-s;
@@ -935,6 +1008,7 @@ static void do_open_path(const char *p){
     undo_reset();
     if (too_big) serial_write("notewin: file too large, truncated at limit\n");
     set_filename(p); has_file = 1;
+    desktop_note_recent(p);
     tab_save();
     serial_write("wm: notewin opened ");
     serial_write(p);
@@ -1050,6 +1124,7 @@ static void do_save(void){
         serial_write_dec((uint64_t)written);
         serial_write("\n");
         if(!has_file) set_filename(p);
+        desktop_note_recent(p);
         { const char *m = "Enregistré"; int k=0; while(m[k] && k<31){ saved_msg[k]=m[k]; k++; } saved_msg[k]='\0'; }
         saved_msg_until = timer_ticks() + 300;
         serial_write("notewin: status Enregistré\n");
@@ -1082,6 +1157,7 @@ void notewin_open(const char *path){
     ntab=1; curtab=0;
     font_sel=0; font_menu=0; format_menu=0; zoom_idx=1; zoom_pct=100;
     status_logged=0; status_last_line=-1; status_last_col=-1;
+    status_last_lines=-1; status_last_words=-1; status_last_chars=-1;
     reset_doc(); has_file=0; filename[0]='\0';
     tab_save();
     if(path){ do_open_path(path); }
@@ -1402,6 +1478,10 @@ void notewin_key(int ch){
         format_menu=0;
     }
     caret_show_until = (unsigned)timer_ticks() + 500;
+    if (ch == 1001) {
+        if (dlg == DLG_NONE) insert_datetime();
+        return;
+    }
     /* escape sequences: arrows, Home/End, Delete, PageUp/PageDown */
     if(esc_state==1){
         if(ch=='['){ esc_state=2; esc_p1=0; esc_p2=0; esc_semi=0; return; }
@@ -1928,18 +2008,32 @@ void notewin_draw(int x,int y,int w,int h){
             serial_write_dec((uint64_t)col);
             serial_write(" encoding UTF-8\n");
         }
-        char sb[96]; int sn = 0;
-        const char *p1 = "Ligne "; while (*p1 && sn < 80) sb[sn++] = *p1++;
-        char nb[12]; int nl = 0; int v = ln;
-        if (v == 0) nb[nl++] = '0';
-        while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
-        while (nl > 0 && sn < 80) sb[sn++] = nb[--nl];
-        const char *p2 = ", Colonne "; while (*p2 && sn < 90) sb[sn++] = *p2++;
-        nl = 0; v = col;
-        if (v == 0) nb[nl++] = '0';
-        while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
-        while (nl > 0 && sn < 90) sb[sn++] = nb[--nl];
-        sb[sn] = '\0';
+        int slines, swords, schars;
+        note_stats(&slines, &swords, &schars);
+        if (!status_logged || slines != status_last_lines ||
+            swords != status_last_words || schars != status_last_chars) {
+            status_last_lines = slines;
+            status_last_words = swords;
+            status_last_chars = schars;
+            serial_write("notewin: stats lines=");
+            serial_write_dec((uint64_t)slines);
+            serial_write(" words=");
+            serial_write_dec((uint64_t)swords);
+            serial_write(" chars=");
+            serial_write_dec((uint64_t)schars);
+            serial_write("\n");
+        }
+        char sb[160]; int sn = 0;
+        sn = sb_put(sb, sn, "Ligne ", (int)sizeof sb);
+        sn = sb_num(sb, sn, ln, (int)sizeof sb);
+        sn = sb_put(sb, sn, ", Col ", (int)sizeof sb);
+        sn = sb_num(sb, sn, col, (int)sizeof sb);
+        sn = sb_put(sb, sn, " | Lignes ", (int)sizeof sb);
+        sn = sb_num(sb, sn, slines, (int)sizeof sb);
+        sn = sb_put(sb, sn, ", Mots ", (int)sizeof sb);
+        sn = sb_num(sb, sn, swords, (int)sizeof sb);
+        sn = sb_put(sb, sn, ", Caracteres ", (int)sizeof sb);
+        sn = sb_num(sb, sn, schars, (int)sizeof sb);
         gfx_text_ui(x + 8, sy + 4, sb, N_INK);
         if(saved_msg[0] && timer_ticks() < saved_msg_until)
             gfx_text_ui(x + w/2 - gfx_text_ui_width(saved_msg)/2, sy + 4, saved_msg, gfx_rgb(0x10,0x7C,0x10));

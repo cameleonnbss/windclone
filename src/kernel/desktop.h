@@ -73,6 +73,7 @@ int desktop_key_pid(void);
 void desktop_wall_set(int style);
 void desktop_wall_image_set(const char *path);
 void desktop_accent_set(int idx);
+uint32_t desktop_accent_color(void);
 void desktop_set_anim(int on);
 void desktop_set_theme(int on);
 int  desktop_theme(void);
@@ -154,6 +155,7 @@ int  desktop_taskbar_app_is_pinned(const char *prog);
 void desktop_taskbar_app_pin(const char *prog, int on);
 void desktop_taskbar_app_launch(int idx);
 void desktop_recent_add(int id, const char *name);
+void desktop_note_recent(const char *path);
 int  desktop_run_is_open(void);
 int  desktop_key_char(int ch);
 

@@ -40,7 +40,7 @@
 #define C_MUTED_S    (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
 #define C_BORDER_S   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0)))
 #define C_WHITE_S    (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : gfx_rgb(0xFF, 0xFF, 0xFF))
-#define C_ACCENT_S   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : gfx_rgb(0x00, 0x78, 0xD4))
+#define C_ACCENT_S   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : desktop_accent_color())
 #define C_CARD_S     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xFA, 0xFA, 0xFA)))
 #define C_BG_S       (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 #define C_SIDE_S     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xF7, 0xF7, 0xF7)))
@@ -487,6 +487,15 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     int ty = ey + 60;
     gfx_text_ui_bold(x, ty, tr("theme"), C_INK_S);
     gfx_text_ui(x, ty + 24, setting_theme ? "Sombre" : "Clair", C_MUTED_S);
+    for (int i = 0; i < 2; i++) {
+        int bx = x + 150 + i * 84, by = ty + 14;
+        const char *lbl = i ? "Sombre" : "Clair";
+        uint32_t bg = (setting_theme == i) ? C_ACCENT_S : C_CARD_S;
+        uint32_t fg = (setting_theme == i) ? C_WHITE_S : C_INK_S;
+        gfx_round_rect(bx, by, 76, 28, 4, bg);
+        if (setting_theme != i) gfx_frame(bx, by, 76, 28, C_BORDER_S);
+        gfx_text_ui(bx + (76 - gfx_text_ui_width(lbl)) / 2, by + 7, lbl, fg);
+    }
     int thx = x + w - 52, thy = ty + 18;
     gfx_round_rect(thx, thy, 44, 24, 12, setting_theme ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(thx + (setting_theme ? 22 : 2), thy + 2, 20, 20, 10, C_WHITE_S);
@@ -497,6 +506,20 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     int tsx = x + w - 52, tsy = sy + 18;
     gfx_round_rect(tsx, tsy, 44, 24, 12, setting_size ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(tsx + (setting_size ? 22 : 2), tsy + 2, 20, 20, 10, C_WHITE_S);
+
+    gfx_text_ui_bold(x + 200, sy, "Écran de veille", C_INK_S);
+    {
+        static const int ss_opts[3] = { 1, 5, 10 };
+        static const char *const ss_lbl[3] = { "1 min", "5 min", "10 min" };
+        for (int i = 0; i < 3; i++) {
+            int bx = x + 310 + i * 58, by = sy + 14;
+            uint32_t bg = (settings_ss_min() == ss_opts[i]) ? C_ACCENT_S : C_CARD_S;
+            uint32_t fg = (settings_ss_min() == ss_opts[i]) ? C_WHITE_S : C_INK_S;
+            gfx_round_rect(bx, by, 54, 28, 4, bg);
+            if (settings_ss_min() != ss_opts[i]) gfx_frame(bx, by, 54, 28, C_BORDER_S);
+            gfx_text_ui(bx + (54 - gfx_text_ui_width(ss_lbl[i])) / 2, by + 7, ss_lbl[i], fg);
+        }
+    }
 
     /* Images de /Images : vignettes reelles decodees depuis le dossier. */
     wall_images_scan();
@@ -3228,6 +3251,19 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             return 1;
         }
         int ty = ey + 60;
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + 150 + i * 84, by = ty + 14;
+            if (mx >= bx && mx < bx + 76 && my >= by && my < by + 28) {
+                setting_theme = i;
+                desktop_set_theme(setting_theme);
+                settings_save();
+                serial_write("settings: theme ");
+                serial_write(setting_theme ? "dark\n" : "light\n");
+                serial_write("settings: theme choice ");
+                serial_write(setting_theme ? "sombre\n" : "clair\n");
+                return 1;
+            }
+        }
         if (mx >= cx + cw - 56 && mx <= cx + cw - 6 && my >= ty + 14 && my <= ty + 46) {
             setting_theme = setting_theme ? 0 : 1;
             desktop_set_theme(setting_theme);
@@ -3244,6 +3280,16 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             serial_write("settings: size ");
             serial_write(setting_size ? "large\n" : "normal\n");
             return 1;
+        }
+        {
+            static const int ss_opts[3] = { 1, 5, 10 };
+            for (int i = 0; i < 3; i++) {
+                int bx = cx + 310 + i * 58, by = sy + 14;
+                if (mx >= bx && mx < bx + 54 && my >= by && my < by + 28) {
+                    settings_set_ss_min(ss_opts[i]);
+                    return 1;
+                }
+            }
         }
     }
 
@@ -3628,7 +3674,15 @@ void settings_set_sound(int v)
     else serial_write("settings: sound muted\n");
 }
 int  settings_ss_min(void) { return setting_ss_min; }
-void settings_set_ss_min(int v) { if (v != 1 && v != 5 && v != 10) v = 5; setting_ss_min = v; settings_save(); }
+void settings_set_ss_min(int v)
+{
+    if (v != 1 && v != 5 && v != 10) v = 5;
+    setting_ss_min = v;
+    settings_save();
+    serial_write("settings: screensaver delay ");
+    serial_write_dec((uint64_t)v);
+    serial_write("\n");
+}
 int  settings_res(void) { return setting_res; }
 void settings_set_res(int v) { if (v < 0 || v > 3) v = 0; setting_res = v; settings_save(); }
 

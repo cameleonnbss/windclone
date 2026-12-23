@@ -13379,7 +13379,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.443 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.444 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13390,7 +13390,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.443, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.444, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15183,7 +15183,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.444\n")
+        fh.write("0.1.445\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15203,8 +15203,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.443 remote=0\.1\.444 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.444", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.444 remote=0\.1\.445 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.445", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15248,7 +15248,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.443, date de verification, bouton compare 0.1.444, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.444, date de verification, bouton compare 0.1.445, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -16167,6 +16167,272 @@ def run_photofullscreen_scenario(iso, shot=None):
     print("    ok: photofullscreen -> molette 100/150/100%, F11 plein ecran, nom et numero 1/2 puis 2/2")
 
 
+def run_notestatut_scenario(iso, shot=None):
+    """Notepad: live lines/words/chars in the status bar and F5 inserts date+time."""
+    disk = _fresh_disk("notestatut")
+    log, monp, qmpp = ("/tmp/wc-notestatut.log", "/tmp/wc-notestatut-mon", "/tmp/wc-notestatut-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"notewin: stats lines=1 words=0 chars=0", 20)
+        mark = _log_size(log)
+        mon.type_text("bonjour le monde")
+        _settings_wait_after(log, mark, r"notewin: stats lines=1 words=3 chars=16", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-notestatut-texte.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: status line 2 col 1", 20)
+        mon.type_text("seconde ligne")
+        _settings_wait_after(log, mark, r"notewin: stats lines=2 words=5 chars=30", 20)
+        mark = _log_size(log)
+        mon.key("f5")
+        _settings_wait_after(log, mark, r"notewin: datetime \d{2}/\d{2}/\d{4} \d{2}:\d{2}", 20)
+        _settings_wait_after(log, mark, r"notewin: stats lines=2 words=6 chars=46", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-notestatut.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: notestatut -> lignes/mots/caracteres mis a jour pendant la frappe et F5 insere date et heure")
+
+
+def run_accenttheme_scenario(iso, shot=None):
+    """Personalisation: explicit Clair/Sombre choice and accent color change
+    title bars, buttons and highlights; both persist across reboot."""
+    disk = _fresh_disk("accenttheme")
+    log1, mon1, qmp1 = ("/tmp/wc-accenttheme-boot1.log", "/tmp/wc-accenttheme-boot1-mon", "/tmp/wc-accenttheme-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _ui_open_settings_page(mon, log1, 1, "personalization")
+        mark = _log_size(log1)
+        mon.click(619, 505)                    # Sombre button
+        _settings_wait_after(log1, mark, r"settings: theme choice sombre", 20)
+        _settings_wait_after(log1, mark, r"wm: theme dark", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        mark = _log_size(log1)
+        mon.click(407, 373)                    # green accent (index 1)
+        _settings_wait_after(log1, mark, r"settings: accent 1", 20)
+        _settings_wait_after(log1, mark, r"wm: accent 2", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-accenttheme-sombre-vert.png")
+        mark = _log_size(log1)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-accenttheme-explorateur.png")
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-accenttheme-boot2.log", "/tmp/wc-accenttheme-boot2-mon", "/tmp/wc-accenttheme-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: loaded", 60)
+        _settings_wait(log2, r"wm: theme dark", 60)
+        _settings_wait(log2, r"wm: accent 2", 60)
+        txt2 = open(log2, errors="replace").read()
+        for n in ("settings: values ", "accent=1", "theme=dark"):
+            if n not in txt2:
+                raise SystemExit("accenttheme reboot: missing %s" % n)
+        time.sleep(0.6)
+        mon2.shot("/tmp/wc-accenttheme-redemarrage.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: accenttheme -> Sombre + accent vert appliques aux barres de titre/boutons/surlignages et conserves apres redemarrage")
+
+
+def run_screensaver_scenario(iso, shot=None):
+    """Personalisation delay 1 min, idle screensaver, click wakes to locked sign-in."""
+    disk = _fresh_disk("screensaver")
+    log, monp, qmpp = ("/tmp/wc-screensaver.log", "/tmp/wc-screensaver-mon", "/tmp/wc-screensaver-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log, monp, qmpp)
+    try:
+        _ui_open_settings_page(mon, log, 1, "personalization")
+        mark = _log_size(log)
+        mon.click(684, 565)                    # 1 min delay
+        _settings_wait_after(log, mark, r"settings: screensaver delay 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        _settings_wait(log, r"wm: screensaver on", 80)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-screensaver.png")
+        mark = _log_size(log)
+        mon.click(512, 384)                    # click wakes and locks
+        _settings_wait_after(log, mark, r"wm: screensaver wake click", 20)
+        _settings_wait_after(log, mark, r"wm: login locked", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-screensaver-connexion.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: screensaver -> delai 1 min, ecran de veille apres inactivite, clic ramene a l'ecran de connexion verrouille")
+
+
+def run_pagezoom_scenario(iso, shot=None):
+    """Browser Ctrl+Plus/Moins zoom with % in status bar, per-site and reboot persistence."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-pagezoom-")
+    for name, ttl in (("alpha.html", "Alpha Zoom"), ("beta.html", "Beta Zoom")):
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
+                     "<p>Page de test du zoom par site.</p></body></html>\n" % (ttl, ttl))
+    web1 = subprocess.Popen([sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("pagezoom")
+    log1, mon1, qmp1 = ("/tmp/wc-pagezoom-boot1.log", "/tmp/wc-pagezoom-boot1-mon", "/tmp/wc-pagezoom-boot1-qmp")
+    log2, mon2, qmp2 = ("/tmp/wc-pagezoom-boot2.log", "/tmp/wc-pagezoom-boot2-mon", "/tmp/wc-pagezoom-boot2-qmp")
+    try:
+        proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+        try:
+            _wc_clean_desktop(mon, W, H)
+            _ui_run_open(mon, log1, "browser", r"wm: program window opened 'browser'", 40)
+            time.sleep(0.5)
+            mon.click(300, 127)
+            _settings_wait(log1, r"browser: address click", 20)
+            mon.type_text("http://10.0.2.2:8080/alpha.html\n")
+            _settings_wait(log1, r"browser: title Alpha Zoom", 60)
+            mark = _log_size(log1)
+            mon.key("ctrl-shift-equal")
+            _settings_wait_after(log1, mark, r"browser: zoom 110%", 20)
+            mon.key("ctrl-shift-equal")
+            _settings_wait_after(log1, mark, r"browser: zoom 125%", 20)
+            _settings_wait_after(log1, mark, r"browser: zoom site 10\.0\.2\.2:8080 125%", 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-pagezoom-125.png")
+            mon.click(300, 127)
+            _settings_wait(log1, r"browser: address click", 20)
+            mon.type_text("http://10.0.2.2:8080/beta.html\n")
+            _settings_wait(log1, r"browser: zoom restored 10\.0\.2\.2:8080 125%", 60)
+            _settings_wait(log1, r"browser: title Beta Zoom", 60)
+            mark = _log_size(log1)
+            mon.key("ctrl-minus")
+            _settings_wait_after(log1, mark, r"browser: zoom 110%", 20)
+            _settings_wait_after(log1, mark, r"browser: zoom site 10\.0\.2\.2:8080 110%", 20)
+            mon.key("ctrl-shift-equal")
+            _settings_wait_after(log1, mark, r"browser: zoom 125%", 20)
+            _settings_wait_after(log1, mark, r"browser: zoom site 10\.0\.2\.2:8080 125%", 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-pagezoom-beta.png")
+        finally:
+            _settings_quit(proc, mon)
+        time.sleep(0.5)
+        proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+        try:
+            _settings_wait(log2, r"disk_load: file /browser\.ini", 30)
+            _wc_clean_desktop(mon2, W2, H2)
+            _ui_run_open(mon2, log2, "browser", r"wm: program window opened 'browser'", 40)
+            time.sleep(0.5)
+            mon2.click(300, 127)
+            _settings_wait(log2, r"browser: address click", 20)
+            mon2.type_text("http://10.0.2.2:8080/alpha.html\n")
+            _settings_wait(log2, r"browser: zoom restored 10\.0\.2\.2:8080 125%", 60)
+            _settings_wait(log2, r"browser: title Alpha Zoom", 60)
+            time.sleep(0.4)
+            mon2.shot("/tmp/wc-pagezoom-redemarrage.png")
+            mon2.click(300, 127)
+            _settings_wait(log2, r"browser: address click", 20)
+            mon2.type_text("http://10.0.2.2:8080/beta.html\n")
+            _settings_wait(log2, r"browser: zoom restored 10\.0\.2\.2:8080 125%", 60)
+            _settings_wait(log2, r"browser: title Beta Zoom", 60)
+            if shot:
+                time.sleep(0.4)
+                mon2.shot(shot)
+        finally:
+            _settings_quit(proc2, mon2)
+    finally:
+        for w in (web1,):
+            try:
+                w.terminate()
+                w.wait(timeout=5)
+            except Exception:
+                w.kill()
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: pagezoom -> Ctrl+Plus/Moins avec pourcentage affiche, zoom 125% garde par site et apres redemarrage")
+
+
+def run_jumplist_scenario(iso, shot=None):
+    """Taskbar right-click: recent files, open recent, pin and persistence after reboot."""
+    disk = _fresh_disk("jumplist")
+    log1, mon1, qmp1 = ("/tmp/wc-jumplist-boot1.log", "/tmp/wc-jumplist-boot1-mon", "/tmp/wc-jumplist-boot1-qmp")
+    log2, mon2, qmp2 = ("/tmp/wc-jumplist-boot2.log", "/tmp/wc-jumplist-boot2-mon", "/tmp/wc-jumplist-boot2-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.key("ctrl-o")
+        _settings_wait_after(log1, mark, r"wm: notewin dialog / \d+ entries", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/lisez-moi.txt")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: notewin opened /docs/lisez-moi\.txt \d+ bytes", 20)
+        time.sleep(0.4)
+        tb_x = max(8, (W - (TB_BTN * 4 + TB_GAP * 3)) // 2) + (TB_BTN + TB_GAP) * 3 + TB_BTN // 2
+        tb_y = H - TASKBAR_H + 22
+        recents = 2                            # notes.txt + /docs/lisez-moi.txt
+        mh = 26 + (recents + 1) * 24 + 2 * 24 + 6
+        mx = min(tb_x, W - 260)
+        my = tb_y - mh
+        mark = _log_size(log1)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log1, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log1, mark, r"wm: jumplist app ", 20)
+        _settings_wait_after(log1, mark, r"wm: jumplist recent", 20)
+        _settings_wait_after(log1, mark, r"wm: jumplist pin 0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-jumplist-menu.png")
+        # Click the second recent file row (lisez-moi.txt).
+        mon.click(mx + 100, my + 26 + 2 + 24 + 24 + 12)
+        _settings_wait_after(log1, mark, r"wm: jumplist recent open /docs/lisez-moi\.txt", 20)
+        _settings_wait_after(log1, mark, r"wm: notewin opened /docs/lisez-moi\.txt \d+ bytes", 20)
+        time.sleep(0.4)
+        # Pin it from the taskbar menu.
+        mark = _log_size(log1)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log1, mark, r"wm: jumplist opened", 20)
+        mon.click(mx + 100, tb_y - 40)
+        _settings_wait_after(log1, mark, r"wm: taskbar pinned", 20)
+        _settings_wait_after(log1, mark, r"wm: jumplist action pin", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log1, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log1, mark, r"wm: jumplist pin 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-jumplist-epingle.png")
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"wm: taskbar loaded", 60)
+        _wc_clean_desktop(mon2, W2, H2)
+        time.sleep(0.4)
+        xs = re.findall(r"wm: start x (\d+)", open(log2, errors="replace").read())
+        gx = int(xs[-1]) if xs else max(8, (W2 - (TB_BTN * 4 + TB_GAP * 3)) // 2)
+        tb_x = gx + (TB_BTN + TB_GAP) * 3 + TB_BTN // 2
+        tb_y = H2 - TASKBAR_H + 22
+        mark = _log_size(log2)
+        mon2.right_click(tb_x, tb_y)
+        _settings_wait_after(log2, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log2, mark, r"wm: jumplist pin 1", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-jumplist-redemarrage.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: jumplist -> clic droit ouvre les fichiers recents, un recent s'ouvre, Epingler persiste apres redemarrage")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -16337,7 +16603,12 @@ def main():
             ("cliphistory", run_cliphistory_scenario),
             ("storagepage", run_storagepage_scenario),
             ("uninstall", run_uninstall_scenario),
-            ("photofullscreen", run_photofullscreen_scenario)]:
+            ("photofullscreen", run_photofullscreen_scenario),
+            ("jumplist", run_jumplist_scenario),
+            ("accenttheme", run_accenttheme_scenario),
+            ("screensaver", run_screensaver_scenario),
+            ("pagezoom", run_pagezoom_scenario),
+            ("notestatut", run_notestatut_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

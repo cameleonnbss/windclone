@@ -108,6 +108,10 @@ static int form_post;
 /* Session UI state: favorites bar, downloads list, find-in-page and page zoom. */
 static int page_cols = BR_COLS;
 static int zoom_pct = 100;
+#define BR_ZOOM_SITES 16
+static char zoom_sites[BR_ZOOM_SITES][64];
+static int zoom_site_pct[BR_ZOOM_SITES];
+static int zoom_sites_n;
 static int fav_bar = 1;
 static int dl_open, dl_sel, dl_n;
 static char dl_name[BR_DL_MAX][48];
@@ -169,7 +173,7 @@ static int hist_n[BR_TAB_MAX], hist_pos[BR_TAB_MAX];
  * loaded instead of fetching it again.  The HTML copy is bounded; larger
  * pages still keep their rendered lines and address. */
 #define BR_TAB_HTML_SAVE 2048
-#define BR_TAB_LINES_SAVE 128
+#define BR_TAB_LINES_SAVE 64
 struct br_tab_store {
     char title[BR_TITLE_MAX];
     char addr[BR_URL_MAX];
@@ -2696,10 +2700,87 @@ static void find_next_match(void)
 
 /* --- page zoom -------------------------------------------------------- */
 
+static void zoom_apply_pct(int pct)
+{
+    zoom_pct = pct;
+    page_cols = (BR_COLS * 100) / zoom_pct;
+    if (page_cols > BR_COLS) page_cols = BR_COLS;
+    if (page_cols < 24) page_cols = 24;
+}
+
+static int zoom_host_of(const char *url, char *out, int cap)
+{
+    if (!url || !url[0]) return 0;
+    const char *p = url;
+    if (p[0] == 'h' && p[1] == 't' && p[2] == 't' && p[3] == 'p') {
+        p += (p[4] == 's') ? 5 : 4;
+        if (p[0] == ':' && p[1] == '/' && p[2] == '/') p += 3;
+    }
+    int n = 0;
+    while (*p && *p != '/' && *p != '?' && *p != '#' && n < cap - 1) {
+        char c = *p++;
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        out[n++] = c;
+    }
+    out[n] = '\0';
+    return n > 0;
+}
+
+static int zoom_lookup(const char *host)
+{
+    for (int i = 0; i < zoom_sites_n; i++)
+        if (seq(zoom_sites[i], host)) return zoom_site_pct[i];
+    return 0;
+}
+
+static void zoom_remember(const char *url, int pct)
+{
+    char host[64];
+    if (!zoom_host_of(url, host, (int)sizeof host)) return;
+    int idx = -1;
+    for (int i = 0; i < zoom_sites_n; i++)
+        if (seq(zoom_sites[i], host)) { idx = i; break; }
+    if (idx < 0) {
+        if (zoom_sites_n < BR_ZOOM_SITES) {
+            idx = zoom_sites_n++;
+        } else {
+            idx = BR_ZOOM_SITES - 1;
+        }
+        scopy(zoom_sites[idx], 64, host);
+    }
+    zoom_site_pct[idx] = pct;
+    ini_save();
+    char line[160];
+    unsigned n = app(line, 0, "browser: zoom site ", sizeof line);
+    n = app(line, n, host, sizeof line);
+    n = app(line, n, " ", sizeof line);
+    n = app_dec(line, n, (unsigned long)pct, sizeof line);
+    n = app(line, n, "%\n", sizeof line);
+    wc_write(STDOUT_FILENO, line, n);
+}
+
+static void zoom_restore_site(const char *url)
+{
+    char host[64];
+    if (!zoom_host_of(url, host, (int)sizeof host)) return;
+    int saved = zoom_lookup(host);
+    int pct = saved > 0 ? saved : 100;
+    zoom_apply_pct(pct);
+    if (saved > 0) {
+        char line[160];
+        unsigned n = app(line, 0, "browser: zoom restored ", sizeof line);
+        n = app(line, n, host, sizeof line);
+        n = app(line, n, " ", sizeof line);
+        n = app_dec(line, n, (unsigned long)pct, sizeof line);
+        n = app(line, n, "%\n", sizeof line);
+        wc_write(STDOUT_FILENO, line, n);
+    }
+}
+
 static void zoom_step(int dir)
 {
     if (dir == 0) {
-        zoom_pct = 100;
+        zoom_apply_pct(100);
     } else {
         int idx = 5;
         for (int i = 0; i < BR_ZOOM_LEVELS; i++)
@@ -2707,11 +2788,8 @@ static void zoom_step(int dir)
         idx += dir;
         if (idx < 0) idx = 0;
         if (idx >= BR_ZOOM_LEVELS) idx = BR_ZOOM_LEVELS - 1;
-        zoom_pct = zoom_levels[idx];
+        zoom_apply_pct(zoom_levels[idx]);
     }
-    page_cols = (BR_COLS * 100) / zoom_pct;
-    if (page_cols > BR_COLS) page_cols = BR_COLS;
-    if (page_cols < 24) page_cols = 24;
     if (last_html[0] != '\0') {
         if (find_open && find_len > 0) {
             find_render();
@@ -2727,6 +2805,7 @@ static void zoom_step(int dir)
     line[n++] = '%';
     line[n++] = '\n';
     wc_write(STDOUT_FILENO, line, n);
+    zoom_remember(addr, zoom_pct);
     render_screen();
 }
 
@@ -4541,6 +4620,14 @@ static void ini_save(void)
         n = ini_put_val(inibuf, n, BR_INI_MAX, dl_hist_date[i]);
         n = ini_put(inibuf, n, BR_INI_MAX, "\n");
     }
+    n = ini_put(inibuf, n, BR_INI_MAX, "[zoom]\n");
+    for (int i = 0; i < zoom_sites_n; i++) {
+        n = ini_put(inibuf, n, BR_INI_MAX, "site=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, zoom_sites[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\nzoom=");
+        n = app_dec(inibuf, n, (unsigned long)zoom_site_pct[i], BR_INI_MAX);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+    }
     long fd = wc_open_flags(BR_INI_PATH, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
     if (n > 0) wc_write(fd, inibuf, (unsigned long)n);
@@ -4553,6 +4640,7 @@ static void ini_load(void)
     fav_n = 0;
     recent_n = 0;
     dl_hist_n = 0;
+    zoom_sites_n = 0;
     long fd = wc_open(BR_INI_PATH);
     if (fd < 0) return;
     unsigned n = 0;
@@ -4581,6 +4669,7 @@ static void ini_load(void)
             if (starts(line, "[bookmarks]")) section = 1;
             else if (starts(line, "[history]")) section = 2;
             else if (starts(line, "[downloads]")) section = 3;
+            else if (starts(line, "[zoom]")) section = 4;
             else section = 0;
             last = -1;
             continue;
@@ -4623,6 +4712,22 @@ static void ini_load(void)
                 }
             } else if (starts(line, "date=") && last >= 0) {
                 scopy(dl_hist_date[last], 24, line + 5);
+            }
+        } else if (section == 4) {
+            if (starts(line, "site=")) {
+                if (zoom_sites_n < BR_ZOOM_SITES && line[5] != '\0') {
+                    scopy(zoom_sites[zoom_sites_n], 64, line + 5);
+                    zoom_site_pct[zoom_sites_n] = 100;
+                    last = zoom_sites_n;
+                    zoom_sites_n++;
+                } else {
+                    last = -1;
+                }
+            } else if (starts(line, "zoom=") && last >= 0) {
+                const char *q = line + 5;
+                int p = 0;
+                while (*q >= '0' && *q <= '9') { p = p * 10 + (*q - '0'); q++; }
+                if (p >= 50 && p <= 200) zoom_site_pct[last] = p;
             }
         }
     }
@@ -5476,6 +5581,7 @@ static int fetch_url(const char *input, int kind)
     scopy(nav_prev_addr, sizeof nav_prev_addr, prev_addr);
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
+    zoom_restore_site(full);
     current_secure = secure;
     scopy(nav_url, sizeof nav_url, full);
     nav_has_url = 1;
@@ -5678,6 +5784,7 @@ static int fetch_post(const char *input, const char *body, int blen)
     scopy(nav_prev_addr, sizeof nav_prev_addr, prev_addr);
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
+    zoom_restore_site(full);
     current_secure = secure;
     scopy(nav_url, sizeof nav_url, full);
     nav_has_url = 1;
