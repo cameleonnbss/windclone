@@ -109,6 +109,7 @@ void        tmpfs_set_owner(int idx, const char *owner);
  * restored by a copy so the destination keeps the source's date. */
 uint64_t    tmpfs_mtime(int idx);
 void        tmpfs_set_mtime(int idx, uint64_t mtime);
+void        tmpfs_set_hidden(int idx, int hidden);
 uint64_t    tmpfs_ctime(int idx);
 void        tmpfs_set_ctime(int idx, uint64_t ctime);
 

@@ -151,6 +151,7 @@ int64_t vfs_set_ctime(const char *path, uint64_t ctime);
 /* Set the modification time of a tmpfs entry (a no-op for FAT, -WC_EPERM
  * for a read-only archive name). A copy calls this with the source's value. */
 int64_t vfs_set_mtime(const char *path, uint64_t mtime);
+int64_t vfs_set_hidden(const char *path, int hidden);
 
 /* Is this path owned by the writable store? The archive is read-only, and the
  * Explorer needs that answer to refuse a cut without refusing a copy. */

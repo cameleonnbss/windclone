@@ -553,6 +553,7 @@ static void mem_store(void)
     mem_val = res;
     mem_set = 1;
     serial_write("calc: memoire stockee\n");
+    serial_write("calc: indicateur M on\n");
     calc_save();
 }
 static void mem_sub(void)
@@ -567,6 +568,7 @@ static void mem_sub(void)
     mem_set = 1;
     format_fixed(mem_val, mem_expr, (int)sizeof mem_expr);
     serial_write("calc: memoire soustraite\n");
+    serial_write("calc: indicateur M on\n");
     calc_save();
 }
 static void mem_recall(void){
@@ -578,6 +580,7 @@ static void mem_recall(void){
 static void mem_clear(void){
     mem_set=0; mem_expr[0]='\0'; mem_val=0;
     serial_write("calc: memoire effacee\n");
+    serial_write("calc: indicateur M off\n");
     calc_save();
 }
 
@@ -1023,6 +1026,12 @@ void calcwin_draw(int x,int y,int w,int h){
     int disp_h = h/3;
     gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
     gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
+    /* memory indicator: a small M badge stays visible while memory is set */
+    if(mem_set){
+        gfx_fill(x+10,y+disp_h-26,18,18,gfx_rgb(0x00,0x78,0xD4));
+        gfx_frame(x+10,y+disp_h-26,18,18,gfx_rgb(0x00,0x60,0xC0));
+        gfx_text_ui(x+16,y+disp_h-22,"M",gfx_rgb(0xFF,0xFF,0xFF));
+    }
     /* expression (small, top) */
     gfx_text_ui(x+12,y+10,expr,gfx_rgb(0x55,0x55,0x55));
     /* result (large, bottom right) */

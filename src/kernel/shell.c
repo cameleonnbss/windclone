@@ -2560,6 +2560,43 @@ static void cmd_dir(int argc, const char *const *argv)
     serial_write(" bytes in the file layer\n");
 }
 
+static void cmd_attrib(int argc, const char *const *argv)
+{
+    if (argc < 3) {
+        put_line("USAGE: ATTRIB [+H|-H] <CHEMIN>");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int on = 1;
+    if (ci_equal(argv[1], "+h")) on = 1;
+    else if (ci_equal(argv[1], "-h")) on = 0;
+    else {
+        put_line("USAGE: ATTRIB [+H|-H] <CHEMIN>");
+        shell_set_errorlevel(1);
+        return;
+    }
+    char path[160];
+    const char *arg = argv[2];
+    if ((arg[0] != '/' || (shell_cwd[0] && shell_cwd[1] == ':')) &&
+        shell_path(arg, path, sizeof path) == 0)
+        arg = path;
+    int64_t r = vfs_set_hidden(arg, on);
+    if (r == 0) {
+        put_line(on ? "ATTRIBUT +H APPLIQUE" : "ATTRIBUT +H RETIRE");
+        serial_write("shell: attrib ");
+        serial_write(on ? "+h " : "-h ");
+        serial_write(arg);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+    } else {
+        put_line("ATTRIBUT REFUSE");
+        serial_write("shell: attrib failed ");
+        serial_write(arg);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+    }
+}
+
 static void cmd_del(int argc, const char *const *argv)
 {
     if (argc < 2) {
@@ -2890,6 +2927,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_rd(argc, argv);
     else if (ci_equal(argv[0], "del") || ci_equal(argv[0], "erase"))
         cmd_del(argc, argv);
+    else if (ci_equal(argv[0], "attrib"))
+        cmd_attrib(argc, argv);
     else if (ci_equal(argv[0], "type"))
         cmd_type(argc, argv);
     else if (ci_equal(argv[0], "ren") || ci_equal(argv[0], "rename"))

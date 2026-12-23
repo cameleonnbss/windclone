@@ -12494,7 +12494,9 @@ def run_notedit_scenario(iso, shot=None):
         mark = _log_size(log1)
         mon.key("ctrl-shift-s")
         _settings_wait_after(log1, mark, r"wm: shortcut Ctrl\+Shift\+S save", 20)
-        _settings_wait_after(log1, mark, r"notewin: direct save", 20)
+        _settings_wait_after(log1, mark, r"notewin: saveas propose sans_titre\.txt dir /tmp", 20)
+        time.sleep(0.3)
+        mon.key("ret")
         _settings_wait_after(log1, mark, r"wm: notewin saved /?tmp/sans_titre\.txt", 20)
         time.sleep(0.3)
         # Ctrl+wheel over the note: zoom 100% -> 125%.
@@ -14754,7 +14756,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.453 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.454 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -14765,7 +14767,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.453, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.454, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -16558,7 +16560,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.454\n")
+        fh.write("0.1.455\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -16578,8 +16580,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.453 remote=0\.1\.454 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.454", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.454 remote=0\.1\.455 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.455", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -16623,7 +16625,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.453, date de verification, bouton compare 0.1.454, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.454, date de verification, bouton compare 0.1.455, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -18779,6 +18781,290 @@ def run_taskdetail_scenario(iso, shot=None):
     print("    ok: taskdetail -> onglet Utilisateurs (session/memoire), onglet Details triable nom/PID/memoire/priorite, priorite changee par clic droit")
 
 
+def run_notegoto_scenario(iso, shot=None):
+    """Notepad: Ctrl+G Go to line, F5 date/time at caret, Ctrl+Shift+S keeps
+    the previous name proposed in Save As."""
+    disk = _fresh_disk("notegoto")
+    log, monp, qmpp = ("/tmp/wc-notegoto.log", "/tmp/wc-notegoto-mon", "/tmp/wc-notegoto-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("ligne un\nligne deux\nligne trois\nligne quatre")
+        _settings_wait_after(log, mark, r"notewin: status line 4 col \d+", 20)
+        time.sleep(0.3)
+        # Ctrl+G: go to line 2.
+        mark = _log_size(log)
+        mon.key("ctrl-g")
+        _settings_wait_after(log, mark, r"notewin: goto dialog opened", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-notegoto-dialog.png")
+        mon.type_text("2")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: goto line 2 pos \d+ cursor \d+", 20)
+        _settings_wait_after(log, mark, r"notewin: status line 2 col \d+", 20)
+        time.sleep(0.3)
+        # F5: date and time at the caret.
+        mark = _log_size(log)
+        mon.key("f5")
+        _settings_wait_after(log, mark, r"notewin: datetime \d{2}/\d{2}/\d{4} \d{2}:\d{2}", 20)
+        time.sleep(0.3)
+        # Ctrl+Shift+S: Save As proposes the previous name.
+        mark = _log_size(log)
+        mon.key("ctrl-shift-s")
+        _settings_wait_after(log, mark, r"notewin: saveas propose sans_titre\.txt dir /tmp", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-notegoto-saveas.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: notewin saved /?tmp/sans_titre\.txt", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("ctrl-shift-s")
+        _settings_wait_after(log, mark, r"notewin: saveas propose sans_titre\.txt dir /tmp", 20)
+        mon.key("esc")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notegoto.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: notegoto -> Ctrl+G ligne 2, F5 date/heure au curseur, Ctrl+Shift+S propose le nom precedent")
+
+
+def run_wordformat_scenario(iso, shot=None):
+    """WordPad: bullet/number lists add and remove at click, justified
+    alignment, first-line indent, all saved in the RTF and loaded back."""
+    disk = _fresh_disk("wordformat")
+    log, monp, qmpp = ("/tmp/wc-wordformat.log", "/tmp/wc-wordformat-mon", "/tmp/wc-wordformat-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 9, r"wordpad: opened new", 30)
+        time.sleep(0.4)
+        mon.type_text("Premier paragraphe avec assez de mots pour justifier toute cette ligne de texte\nDeuxieme paragraphe simple\nTroisieme paragraphe a retirer")
+        time.sleep(0.4)
+        # First paragraph: bullet list, first-line indent, justified.
+        mark = _log_size(log)
+        mon.click(200, 145)
+        _settings_wait_after(log, mark, r"wordpad: caret \d+", 20)
+        mark = _log_size(log)
+        mon.click(145, 565)                    # Puce
+        _settings_wait_after(log, mark, r"wordpad: list bullet on paragraphs=1", 20)
+        mark = _log_size(log)
+        mon.click(295, 565)                    # Retrait
+        _settings_wait_after(log, mark, r"wordpad: indent on paragraphs=1", 20)
+        mark = _log_size(log)
+        mon.click(834, 100)                    # J (justifie)
+        _settings_wait_after(log, mark, r"wordpad: align value 3", 20)
+        _settings_wait_after(log, mark, r"wordpad: align change", 20)
+        # Second paragraph: numbered list.
+        mark = _log_size(log)
+        mon.click(200, 161)
+        _settings_wait_after(log, mark, r"wordpad: caret \d+", 20)
+        mark = _log_size(log)
+        mon.click(220, 565)                    # Num
+        _settings_wait_after(log, mark, r"wordpad: list number on paragraphs=1", 20)
+        # Third paragraph: bullet on then off, indent on then off.
+        mark = _log_size(log)
+        mon.click(200, 177)
+        _settings_wait_after(log, mark, r"wordpad: caret \d+", 20)
+        mark = _log_size(log)
+        mon.click(145, 565)
+        _settings_wait_after(log, mark, r"wordpad: list bullet on paragraphs=1", 20)
+        mark = _log_size(log)
+        mon.click(145, 565)
+        _settings_wait_after(log, mark, r"wordpad: list bullet off paragraphs=1", 20)
+        mark = _log_size(log)
+        mon.click(295, 565)
+        _settings_wait_after(log, mark, r"wordpad: indent on paragraphs=1", 20)
+        mark = _log_size(log)
+        mon.click(295, 565)
+        _settings_wait_after(log, mark, r"wordpad: indent off paragraphs=1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-wordformat.png")
+        # Save as RTF: attributes written.
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wordpad: save dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/docs/format.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: saved /docs/format\.rtf \(\d+ bytes\)", 20)
+        _settings_wait_after(log, mark, r"wordpad: format saved bullet=1 number=1 justify=1 indent=1", 20)
+        # New document then reopen: attributes come back from the RTF.
+        mark = _log_size(log)
+        mon.click(141, 102)
+        _settings_wait_after(log, mark, r"wordpad: new", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-o")
+        _settings_wait_after(log, mark, r"wordpad: open dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/docs/format.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: opened /docs/format\.rtf", 20)
+        _settings_wait_after(log, mark, r"wordpad: format loaded bullet=1 number=1 justify=1 indent=1", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-wordformat-rtf.png")
+        # Removal at click after reload: bullet on paragraph 1, number on 2.
+        mark = _log_size(log)
+        mon.click(200, 145)
+        _settings_wait_after(log, mark, r"wordpad: caret \d+", 20)
+        mark = _log_size(log)
+        mon.click(145, 565)
+        _settings_wait_after(log, mark, r"wordpad: list bullet off paragraphs=1", 20)
+        mark = _log_size(log)
+        mon.click(200, 161)
+        _settings_wait_after(log, mark, r"wordpad: caret \d+", 20)
+        mark = _log_size(log)
+        mon.click(220, 565)
+        _settings_wait_after(log, mark, r"wordpad: list number off paragraphs=1", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wordpad: format saved bullet=0 number=0 justify=1 indent=1", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: wordformat -> puces/numeros ajoutes et retires, justifie, retrait premiere ligne, RTF conserve")
+
+
+def run_calcmem_scenario(iso, shot=None):
+    """Calculator: M+, M-, MR, MC suite with the visible M indicator."""
+    disk = _fresh_disk("calcmem")
+    log, monp, qmpp = ("/tmp/wc-calcmem.log", "/tmp/wc-calcmem-mon", "/tmp/wc-calcmem-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("calc")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"calc: ready", 25)
+        time.sleep(0.4)
+        # 12 M+ : memory 12, indicator M on.
+        mark = _log_size(log)
+        mon.type_text("12")
+        mon.click(327, 131)
+        _settings_wait_after(log, mark, r"calc: memoire stockee", 20)
+        _settings_wait_after(log, mark, r"calc: indicateur M on", 20)
+        # 3 M- : memory 12-3 = 9, indicator still on.
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.type_text("3")
+        mon.click(375, 131)
+        _settings_wait_after(log, mark, r"calc: memoire soustraite", 20)
+        _settings_wait_after(log, mark, r"calc: indicateur M on", 20)
+        # MR recalls 9, then = shows 9 with the M badge visible.
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.click(423, 131)
+        _settings_wait_after(log, mark, r"calc: memoire rappelee", 20)
+        mon.type_text("=")
+        _settings_wait_after(log, mark, r"calc: 9 = 9", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcmem.png")
+        # MC clears memory and turns the M indicator off.
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.click(471, 131)
+        _settings_wait_after(log, mark, r"calc: memoire effacee", 20)
+        _settings_wait_after(log, mark, r"calc: indicateur M off", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcmem-clear.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calcmem -> M+ 12, M- 3, MR 9, MC efface, indicateur M on/off")
+
+
+def run_exviewopts_scenario(iso, shot=None):
+    """Explorer: View menu options for file extensions and hidden files
+    (dotfiles and ATTRIB +H), kept per folder in /explorer.ini."""
+    disk = _fresh_disk("exviewopts")
+    log, monp, qmpp = ("/tmp/wc-exviewopts.log", "/tmp/wc-exviewopts-mon", "/tmp/wc-exviewopts-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "mkdir /docs/Options\n")
+        _settings_wait_after(log, mark, r"shell: md docs/Options", 30)
+        for name in (".cache.txt", "clair.png", "marked.txt", "visible.txt"):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "echo contenu > /docs/Options/%s\n" % name)
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "attrib +h /docs/Options/marked.txt\n")
+        _settings_wait_after(log, mark, r"shell: attrib \+h /docs/Options/marked\.txt", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait(log, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/Options")
+        mon.key("ret")
+        _settings_wait(log, r"wm: explorer address docs/Options", 20)
+        _settings_wait(log, r"wm: explorer rows 2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exviewopts-default.png")
+        # Context menu > Affichage > Afficher les fichiers caches.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mon.click(660, 511)
+        _settings_wait_after(log, mark, r"wm: explorer context view menu", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-exviewopts-menu.png")
+        mark = _log_size(log)
+        mon.click(530, 524)
+        _settings_wait_after(log, mark, r"wm: explorer view menu show hidden", 20)
+        _settings_wait_after(log, mark, r"wm: explorer show hidden on", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 4", 20)
+        # Context menu > Affichage > Afficher les extensions de fichiers.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mon.click(660, 511)
+        _settings_wait_after(log, mark, r"wm: explorer context view menu", 20)
+        mark = _log_size(log)
+        mon.click(530, 502)
+        _settings_wait_after(log, mark, r"wm: explorer view menu show ext", 20)
+        _settings_wait_after(log, mark, r"wm: explorer show extensions off", 20)
+        _settings_wait_after(log, mark, r"wm: explorer first label clair", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exviewopts.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Reboot: the folder keeps hidden=on and extensions=off from /explorer.ini.
+    log2, mon2, qmp2 = ("/tmp/wc-exviewopts-boot2.log",
+                        "/tmp/wc-exviewopts-boot2-mon", "/tmp/wc-exviewopts-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        mark = _log_size(log2)
+        mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log2, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log2, mark, r"wm: explorer restored path docs/Options view 0 sort 0 asc 1 ext 0 hidden 1", 30)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-exviewopts-reboot.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: exviewopts -> menu Affichage, extensions masquees, .cache et attrib +h affiches, /explorer.ini par dossier apres redemarrage")
+
+
 def run_wordtable_scenario(iso, shot=None):
     """WordPad: insert a 2x2 table, add/remove rows and columns, save RTF,
     reload the document and keep the table."""
@@ -19701,7 +19987,11 @@ def main():
             ("fileundo", run_fileundo_scenario),
             ("magnifier", run_magnifier_scenario),
             ("trashsort", run_trashsort_scenario),
-            ("tabdrop", run_tabdrop_scenario)]:
+            ("tabdrop", run_tabdrop_scenario),
+            ("notegoto", run_notegoto_scenario),
+            ("wordformat", run_wordformat_scenario),
+            ("calcmem", run_calcmem_scenario),
+            ("exviewopts", run_exviewopts_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

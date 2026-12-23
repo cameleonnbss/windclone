@@ -66,6 +66,7 @@ struct ex_row {
     unsigned size;
     uint64_t mtime;
     int      dir;
+    int      hidden;
 };
 
 static char ex_path[96] = "docs";
@@ -79,6 +80,8 @@ static int  ex_selected[EX_MAX]; /* multi-selection mask */
 static int  ex_sort_asc = 1;    /* 1 ascending, 0 descending */
 static int  ex_sort_col = 0;    /* 0 name, 1 date, 2 type, 3 size */
 static int  ex_view = 0;        /* 0 details, 1 large icons, 2 list */
+static int  ex_show_ext = 1;    /* show file extensions in labels */
+static int  ex_show_hidden = 0; /* show dotfiles and hidden entries */
 static int  ex_preview_on = 0;   /* preview pane toggled from the ribbon */
 static int ex_preview_w(int w) { return (ex_preview_on && w >= 700) ? 220 : 0; }
 static int  ex_tab_count = 1;
@@ -904,6 +907,7 @@ static void ex_scan(void)
                             r->size = sz;
                             r->mtime = 0;
                             r->dir = is_dir;
+                            r->hidden = 0;
                         }
                         pp = rend + 4;
                     }
@@ -937,6 +941,7 @@ static void ex_scan(void)
                         r->size = 0;
                         r->mtime = 0;
                         r->dir = (url[ui-1] == '/') ? 1 : 0;
+                        r->hidden = 0;
                     }
                     p = h;
                 }
@@ -980,6 +985,7 @@ static void ex_scan(void)
                     r->size = (unsigned)fents[i].size;
                     r->mtime = 0;
                     r->dir = fents[i].is_dir ? 1 : 0;
+                    r->hidden = (fents[i].attr & 0x02) != 0;
                 }
             }
             scanned_fat = 1;
@@ -998,6 +1004,7 @@ static void ex_scan(void)
             r->size = 0;
             r->mtime = vfs_mtime(r->full);
             r->dir = 1;
+            r->hidden = 0;
         }
         if (vfs_isdir("Users") == 1) {
             struct ex_row *r = &ex_rows[n++];
@@ -1006,6 +1013,7 @@ static void ex_scan(void)
             r->size = 0;
             r->mtime = vfs_mtime(r->full);
             r->dir = 1;
+            r->hidden = 0;
         }
         if (vfs_isdir(tr("recycle_bin")) == 1) {
             struct ex_row *r = &ex_rows[n++];
@@ -1014,6 +1022,7 @@ static void ex_scan(void)
             r->size = 0;
             r->mtime = vfs_mtime(r->full);
             r->dir = 1;
+            r->hidden = 0;
         }
     }
 
@@ -1050,6 +1059,7 @@ static void ex_scan(void)
         r->size = (unsigned)de.size;
         r->mtime = vfs_mtime(de.name);
         r->dir = (de.flags & WC_ENTRY_DIR) != 0;
+        r->hidden = ((de.flags & WC_ENTRY_HIDDEN) != 0) || rest[0] == '.';
         r->orig[0] = '\0';
         if (strcmp(ex_path, tr("recycle_bin")) == 0) {
             char side[140];
@@ -1073,6 +1083,18 @@ static void ex_scan(void)
                 }
             }
         }
+    }
+
+    /* Hidden entries (dotfiles and entries marked hidden) stay out unless the
+     * current folder asked to show them. */
+    if (!ex_show_hidden) {
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            if (ex_rows[i].hidden) continue;
+            if (m != i) ex_rows[m] = ex_rows[i];
+            m++;
+        }
+        n = m;
     }
 
     /* Filtres combines : nom (insensible a la casse), type, date de
@@ -1552,6 +1574,8 @@ struct ex_fmeta {
     unsigned char view;
     unsigned char sort;
     unsigned char asc;
+    unsigned char show_ext;
+    unsigned char show_hidden;
 };
 static struct ex_fmeta ex_fmeta[EX_FMETA_MAX];
 static int ex_fmeta_n;
@@ -1574,26 +1598,40 @@ static void ex_meta_store(const char *path)
             return;
         m = &ex_fmeta[ex_fmeta_n++];
         ex_copy(m->path, (int)sizeof m->path, path);
+        m->view = 0; m->sort = 0; m->asc = 1;
+        m->show_ext = 1; m->show_hidden = 0;
     }
     m->view = (unsigned char)(ex_view < 0 ? 0 : (ex_view > 2 ? 2 : ex_view));
     m->sort = (unsigned char)(ex_sort_col < 0 ? 0 : (ex_sort_col > 3 ? 3 : ex_sort_col));
     m->asc = (unsigned char)(ex_sort_asc ? 1 : 0);
+    m->show_ext = (unsigned char)(ex_show_ext ? 1 : 0);
+    m->show_hidden = (unsigned char)(ex_show_hidden ? 1 : 0);
 }
 
 static void ex_meta_apply(const char *path)
 {
     struct ex_fmeta *m = ex_meta_find(path);
-    if (m == NULL)
+    if (m == NULL) {
+        ex_show_ext = 1;
+        ex_show_hidden = 0;
+        serial_write("wm: explorer folder flags ext 1 hidden 0\n");
         return;
+    }
     ex_view = m->view;
     ex_sort_col = m->sort;
     ex_sort_asc = m->asc ? 1 : 0;
+    ex_show_ext = m->show_ext ? 1 : 0;
+    ex_show_hidden = m->show_hidden ? 1 : 0;
     serial_write("wm: explorer folder view ");
     serial_write_dec((uint64_t)ex_view);
     serial_write(" sort ");
     serial_write_dec((uint64_t)ex_sort_col);
     serial_write(" asc ");
     serial_write_dec((uint64_t)ex_sort_asc);
+    serial_write(" ext ");
+    serial_write_dec((uint64_t)ex_show_ext);
+    serial_write(" hidden ");
+    serial_write_dec((uint64_t)ex_show_hidden);
     serial_write("\n");
 }
 
@@ -1898,6 +1936,15 @@ static void ex_path_save(void)
         ex_buf_str(buf, &n, "|", cap);
         ex_buf_str(buf, &n, ex_fmeta[i].path, cap);
         ex_buf_str(buf, &n, "\n", cap);
+        if (ex_fmeta[i].show_ext != 1 || ex_fmeta[i].show_hidden != 0) {
+            ex_buf_str(buf, &n, "x|", cap);
+            ex_buf_dec(buf, &n, ex_fmeta[i].show_ext, cap);
+            ex_buf_str(buf, &n, "|", cap);
+            ex_buf_dec(buf, &n, ex_fmeta[i].show_hidden, cap);
+            ex_buf_str(buf, &n, "|", cap);
+            ex_buf_str(buf, &n, ex_fmeta[i].path, cap);
+            ex_buf_str(buf, &n, "\n", cap);
+        }
     }
     for (int i = 0; i < ex_quick_n; i++) {
         ex_buf_str(buf, &n, "q|", cap);
@@ -1950,12 +1997,32 @@ static int ex_path_restore(void)
                 m->view = (unsigned char)(line[2] - '0');
                 m->sort = (unsigned char)(line[4] - '0');
                 m->asc = (unsigned char)(line[6] == '0' ? 0 : 1);
+                m->show_ext = 1;
+                m->show_hidden = 0;
                 if (m->view > 2) m->view = 0;
                 if (m->sort > 3) m->sort = 0;
                 int k = 8, o = 0;
                 while (k < ll && o < (int)sizeof m->path - 1)
                     m->path[o++] = line[k++];
                 m->path[o] = '\0';
+            }
+        } else if (ll >= 6 && line[0] == 'x' && line[1] == '|' && line[3] == '|') {
+            struct ex_fmeta *m = NULL;
+            char xp[72]; int xo = 0, k = 6;
+            while (k < ll && xo < (int)sizeof xp - 1) xp[xo++] = line[k++];
+            xp[xo] = '\0';
+            m = ex_meta_find(xp);
+            if (m == NULL) {
+                if (ex_fmeta_n < EX_FMETA_MAX) {
+                    m = &ex_fmeta[ex_fmeta_n++];
+                    ex_copy(m->path, (int)sizeof m->path, xp);
+                    m->view = 0; m->sort = 0; m->asc = 1;
+                    m->show_ext = 1; m->show_hidden = 0;
+                }
+            }
+            if (m != NULL) {
+                m->show_ext = (unsigned char)(line[2] == '0' ? 0 : 1);
+                m->show_hidden = (unsigned char)(line[4] == '0' ? 0 : 1);
             }
         }
         pos = e;
@@ -1974,10 +2041,14 @@ static int ex_path_restore(void)
         ex_view = m->view;
         ex_sort_col = m->sort;
         ex_sort_asc = m->asc ? 1 : 0;
+        ex_show_ext = m->show_ext ? 1 : 0;
+        ex_show_hidden = m->show_hidden ? 1 : 0;
     } else {
         ex_view = gview;
         ex_sort_col = gsort;
         ex_sort_asc = gasc;
+        ex_show_ext = 1;
+        ex_show_hidden = 0;
     }
     ex_last_valid = 1;
     ex_copy(ex_last_path, (int)sizeof ex_last_path, ex_path);
@@ -1989,6 +2060,10 @@ static int ex_path_restore(void)
     serial_write_dec((uint64_t)ex_sort_col);
     serial_write(" asc ");
     serial_write_dec((uint64_t)ex_sort_asc);
+    serial_write(" ext ");
+    serial_write_dec((uint64_t)ex_show_ext);
+    serial_write(" hidden ");
+    serial_write_dec((uint64_t)ex_show_hidden);
     serial_write("\n");
     return 1;
 }
@@ -2554,7 +2629,7 @@ struct ex_state {
     int ex_net_fetching, ex_net_done, ex_net_open_pending;
     int ex_sel, ex_sel_anchor;
     int ex_selected[EX_MAX];
-    int ex_sort_asc, ex_sort_col, ex_view, ex_preview_on;
+    int ex_sort_asc, ex_sort_col, ex_view, ex_preview_on, ex_show_ext, ex_show_hidden;
     int ex_tab_count, ex_tab_active;
     char ex_tab_path[4][128];
     int ex_tab_drag_from, ex_tab_drag_x0, ex_tab_drag_active, ex_tab_drag_target;
@@ -2610,7 +2685,7 @@ static int ex_st_valid[2];
 
 #define EX_STATE_FIELDS(F) \
     F(ex_path) F(ex_net_url) F(ex_net_fetching) F(ex_net_done) F(ex_net_open_pending) \
-    F(ex_sel) F(ex_sel_anchor) F(ex_selected) F(ex_sort_asc) F(ex_sort_col) F(ex_view) F(ex_preview_on) \
+    F(ex_sel) F(ex_sel_anchor) F(ex_selected) F(ex_sort_asc) F(ex_sort_col) F(ex_view) F(ex_preview_on) F(ex_show_ext) F(ex_show_hidden) \
     F(ex_tab_count) F(ex_tab_active) F(ex_tab_path) F(ex_tab_drag_from) F(ex_tab_drag_x0) F(ex_tab_drag_active) F(ex_tab_drag_target) F(ex_last_closed_valid) F(ex_last_closed_path) F(ex_last_closed_hist) F(ex_last_closed_hist_n) F(ex_last_closed_hist_i) F(ex_filter) F(ex_filter_len) \
     F(ex_ftype) F(ex_fdate) F(ex_fsize) F(ex_page) F(ex_click_tick) F(ex_click_row) F(ex_count) \
     F(ex_rows) F(ex_status) F(ex_ctx) F(ex_ctx_x) F(ex_ctx_y) F(ex_ctx_idx) F(ex_ctx_view) \
@@ -4568,6 +4643,70 @@ static void ex_log_order(void)
     serial_write("\n");
 }
 
+static const char *ex_row_label(const struct ex_row *r, char *out, int cap)
+{
+    const char *name = r->name;
+    if (!ex_show_ext || r->dir || cap < 2 || name[0] == '.') {
+        ex_copy(out, cap, name);
+        return out;
+    }
+    int dot = -1;
+    for (int i = 0; name[i]; i++) if (name[i] == '.') dot = i;
+    if (dot <= 0) {
+        ex_copy(out, cap, name);
+        return out;
+    }
+    int n = dot < cap - 1 ? dot : cap - 1;
+    for (int i = 0; i < n; i++) out[i] = name[i];
+    out[n] = '\0';
+    return out;
+}
+
+static void ex_toggle_show_ext(void)
+{
+    ex_show_ext = !ex_show_ext;
+    ex_scan();
+    ex_path_save();
+    serial_write("wm: explorer rows ");
+    serial_write_dec((uint64_t)ex_count);
+    serial_write("\n");
+    {
+        int pick = -1;
+        for (int i = 0; i < ex_count; i++) {
+            if (ex_rows[i].dir) continue;
+            const char *nm = ex_rows[i].name;
+            if (nm[0] == '.') continue;
+            int dot = -1;
+            for (int k = 0; nm[k]; k++) if (nm[k] == '.') dot = k;
+            if (dot > 0 && dot < (int)strlen(nm) - 1) { pick = i; break; }
+        }
+        if (pick < 0 && ex_count > 0) pick = 0;
+        if (pick >= 0) {
+            char lbuf[72];
+            ex_row_label(&ex_rows[pick], lbuf, (int)sizeof lbuf);
+            serial_write("wm: explorer first label ");
+            serial_write(lbuf);
+            serial_write("\n");
+        }
+    }
+    serial_write(ex_show_ext ? "wm: explorer show extensions on\n" : "wm: explorer show extensions off\n");
+    klog("wm: explorer show extensions %s", ex_show_ext ? "on" : "off");
+    ex_status_set(ex_show_ext ? "Extensions affichees" : "Extensions masquees");
+}
+
+static void ex_toggle_show_hidden(void)
+{
+    ex_show_hidden = !ex_show_hidden;
+    ex_scan();
+    ex_path_save();
+    serial_write("wm: explorer rows ");
+    serial_write_dec((uint64_t)ex_count);
+    serial_write("\n");
+    serial_write(ex_show_hidden ? "wm: explorer show hidden on\n" : "wm: explorer show hidden off\n");
+    klog("wm: explorer show hidden %s", ex_show_hidden ? "on" : "off");
+    ex_status_set(ex_show_hidden ? "Fichiers caches affiches" : "Fichiers caches masques");
+}
+
 static void ex_set_view(int v)
 {
     if (v < 0) v = 0;
@@ -4640,7 +4779,7 @@ static void ex_view_menu_rect(int x, int y, int w, int h, int *vx, int *vy)
     int rx = x + ex_ctx_x + menu_w - 4;
     if (rx + 140 > x + w) rx = x + ex_ctx_x - 136;
     int ry = y + ex_ctx_y + 4 + (ex_ctx_idx < 0 ? 3 : 12) * item_h;
-    if (ry + 74 > y + h) ry = y + h - 78;
+    if (ry + 118 > y + h) ry = y + h - 122;
     if (rx < x) rx = x;
     if (ry < y) ry = y;
     *vx = rx;
@@ -5067,8 +5206,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
                 gfx_fill(rx + 6 + gfx_text_ui_width(ex_inline_buf), ry + 60, 1, 14,
                          C_INK_CHROME);
             } else {
-                gfx_text_ui_ellipsis(rx + 4, ry + 60, ex_rows[i].name, cell_w - 8,
-                                     C_INK_CHROME);
+                { char lbuf[72]; ex_row_label(&ex_rows[i], lbuf, (int)sizeof lbuf);
+                  gfx_text_ui_ellipsis(rx + 4, ry + 60, lbuf, cell_w - 8, C_INK_CHROME); }
             }
         }
     } else {
@@ -5124,7 +5263,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
                     gfx_frame(cx0 + 42, ry + 3, 124, 20, C_ACCENT_CHROME);
                     gfx_text_ui_ellipsis(cx0 + 46, ry + 6, ex_inline_buf, 116, C_INK_CHROME);
                 } else {
-                    gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name, 124, C_INK_CHROME);
+                    { char lbuf[72]; ex_row_label(&ex_rows[i], lbuf, (int)sizeof lbuf);
+                      gfx_text_ui_ellipsis(cx0 + 44, ry + 6, lbuf, 124, C_INK_CHROME); }
                 }
                 gfx_text_ui_ellipsis(cx0 + 180, ry + 6,
                                      ex_rows[i].orig[0] ? ex_rows[i].orig : "-", 160,
@@ -5146,8 +5286,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
                     gfx_fill(cx0 + 46 + gfx_text_ui_width(ex_inline_buf), ry + 6, 1, 14,
                              C_INK_CHROME);
                 } else {
-                    gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name, 130,
-                                         C_INK_CHROME);
+                    { char lbuf[72]; ex_row_label(&ex_rows[i], lbuf, (int)sizeof lbuf);
+                      gfx_text_ui_ellipsis(cx0 + 44, ry + 6, lbuf, 130, C_INK_CHROME); }
                 }
                 if (!ex_rows[i].dir) {
                     char sz[20];
@@ -5169,8 +5309,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
                     gfx_fill(cx0 + 46 + gfx_text_ui_width(ex_inline_buf), ry + 6, 1, 14,
                              C_INK_CHROME);
                 } else {
-                    gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name,
-                                         list_cw - 70, C_INK_CHROME);
+                    { char lbuf[72]; ex_row_label(&ex_rows[i], lbuf, (int)sizeof lbuf);
+                      gfx_text_ui_ellipsis(cx0 + 44, ry + 6, lbuf, list_cw - 70, C_INK_CHROME); }
                 }
             }
         }
@@ -5372,7 +5512,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
         int nsel = 0, seli = -1;
         for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { nsel++; seli = i; }
         if (nsel == 1 && seli >= 0) {
-            gfx_text_ui_ellipsis(px + 12, py + 40, ex_rows[seli].name, preview_w - 24, C_INK_CHROME);
+            { char lbuf[72]; ex_row_label(&ex_rows[seli], lbuf, (int)sizeof lbuf);
+              gfx_text_ui_ellipsis(px + 12, py + 40, lbuf, preview_w - 24, C_INK_CHROME); }
             gfx_text_ui(px + 12, py + 62, ex_rows[seli].dir ? "Dossier" : "Fichier", C_MUTED_CHROME);
             if (!ex_rows[seli].dir) {
                 const char *full = ex_rows[seli].full;
@@ -5538,17 +5679,23 @@ static void explorer_draw_body(int x, int y, int w, int h)
         if (ex_ctx_view) {
             int vx, vy;
             ex_view_menu_rect(x, y, w, h, &vx, &vy);
-            gfx_blend_rect(vx + 4, vy + 4, 140, 74, C_BLACK_CHROME, 80);
-            gfx_round_rect(vx, vy, 140, 74, 6, C_BORDER_CHROME);
-            gfx_round_rect(vx + 1, vy + 1, 138, 72, 5, C_WHITE_CHROME);
-            const char *vlabels[3] = { "Détails", "Grandes icônes", "Liste" };
-            for (int i = 0; i < 3; i++) {
+            gfx_blend_rect(vx + 4, vy + 4, 160, 118, C_BLACK_CHROME, 80);
+            gfx_round_rect(vx, vy, 160, 118, 6, C_BORDER_CHROME);
+            gfx_round_rect(vx + 1, vy + 1, 158, 116, 5, C_WHITE_CHROME);
+            const char *vlabels[5] = { "Détails", "Grandes icônes", "Liste", "Afficher les extensions de fichiers", "Afficher les fichiers cachés" };
+            for (int i = 0; i < 5; i++) {
                 int iy = vy + 4 + i * 22;
-                if (ex_view == i)
-                    gfx_fill(vx + 2, iy, 136, 22, C_ACTIVE_CHROME);
-                gfx_text_ui(vx + 12, iy + 5, vlabels[i], C_INK_CHROME);
-                if (ex_view == i)
-                    gfx_text_ui(vx + 118, iy + 5, "•", C_ACCENT_CHROME);
+                int active = (i < 3) ? (ex_view == i) : (i == 3 ? ex_show_ext : ex_show_hidden);
+                if (i < 3 && ex_view == i)
+                    gfx_fill(vx + 2, iy, 156, 22, C_ACTIVE_CHROME);
+                if (i >= 3) {
+                    gfx_fill(vx + 10, iy + 5, 12, 12, C_WHITE_CHROME);
+                    gfx_frame(vx + 10, iy + 5, 12, 12, C_MUTED_CHROME);
+                    if (active) gfx_fill(vx + 13, iy + 8, 7, 7, C_ACCENT_CHROME);
+                }
+                gfx_text_ui(vx + (i >= 3 ? 28 : 12), iy + 5, vlabels[i], C_INK_CHROME);
+                if (i < 3 && ex_view == i)
+                    gfx_text_ui(vx + 138, iy + 5, "•", C_ACCENT_CHROME);
             }
         }
     }
@@ -5764,13 +5911,27 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         if (ex_ctx_view) {
             int vx, vy;
             ex_view_menu_rect(x, y, w, h, &vx, &vy);
-            if (mx >= vx && mx < vx + 140 && my >= vy && my < vy + 74) {
+            if (mx >= vx && mx < vx + 160 && my >= vy && my < vy + 118) {
                 int vi = (my - vy - 4) / 22;
                 if (vi >= 0 && vi < 3) {
                     ex_ctx = 0;
                     ex_ctx_view = 0;
                     ex_set_view(vi);
                     klog("wm: explorer view menu %d", vi);
+                    return 1;
+                }
+                if (vi == 3) {
+                    ex_ctx = 0;
+                    ex_ctx_view = 0;
+                    ex_toggle_show_ext();
+                    klog("wm: explorer view menu show ext");
+                    return 1;
+                }
+                if (vi == 4) {
+                    ex_ctx = 0;
+                    ex_ctx_view = 0;
+                    ex_toggle_show_hidden();
+                    klog("wm: explorer view menu show hidden");
                     return 1;
                 }
             }

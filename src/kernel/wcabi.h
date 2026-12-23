@@ -368,6 +368,7 @@ struct wc_dirent {
 };
 
 #define WC_ENTRY_DIR 1
+#define WC_ENTRY_HIDDEN 2
 
 /* --- the three standard descriptors ----------------------------------- */
 #define STDIN_FILENO   0

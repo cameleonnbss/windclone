@@ -177,7 +177,7 @@ static int drop_pending = 0;
 static char drop_path[128];
 
 /* dialogs */
-enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_CLOSE, DLG_FIND, DLG_REPLACE };
+enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_CLOSE, DLG_FIND, DLG_REPLACE, DLG_GOTO };
 static int dlg = DLG_NONE;
 static char dlg_path[128];
 static int dlg_len = 0;
@@ -198,6 +198,8 @@ static int find_len = 0;
 static char repl_text[64];
 static int repl_len = 0;
 static int find_focus = 0; /* 0=find,1=replace */
+static char goto_buf[12];
+static int goto_len = 0;
 
 #define UNDO_MAX 200
 typedef enum { OP_INS, OP_DEL } op_type;
@@ -623,6 +625,33 @@ static void insert_char(char c){
     push_undo(OP_INS, caret, t, 1);
     for(int i=buf_len;i>caret;i--) buf[i]=buf[i-1];
     buf[caret++]=c; buf_len++; buf[buf_len]='\0'; dirty=1;
+}
+
+static void goto_apply(void){
+    if(goto_len==0){ serial_write("notewin: goto aucun numero\n"); return; }
+    int want=0;
+    for(int i=0;i<goto_len;i++) want=want*10+(goto_buf[i]-'0');
+    int lines=0, words=0, chars=0;
+    note_stats(&lines,&words,&chars);
+    if(lines<1) lines=1;
+    if(want<1) want=1;
+    if(want>lines) want=lines;
+    int line=1, pos=0;
+    while(line<want && pos<buf_len){
+        if(buf[pos]=='\n') line++;
+        pos++;
+    }
+    if(pos>buf_len) pos=buf_len;
+    caret=pos; sel_anchor=-1; vcount=0;
+    dlg=DLG_NONE;
+    serial_write("notewin: goto line ");
+    serial_write_dec((uint64_t)want);
+    serial_write(" pos ");
+    serial_write_dec((uint64_t)pos);
+    serial_write(" cursor ");
+    serial_write_dec((uint64_t)caret);
+    serial_write("\n");
+    status_logged=0;
 }
 
 static void insert_datetime(void)
@@ -1230,8 +1259,22 @@ static void do_pdf_export(void){
 
 void notewin_save_direct(void){
     if(!active) return;
-    serial_write("notewin: direct save\n");
-    do_save();
+    const char *prev = (has_file && filename[0]) ? filename : "sans_titre.txt";
+    char dir[128]; int di=0, slash=-1;
+    for(int i=0; prev[i] && i<127; i++) if(prev[i]=='/') slash=i;
+    if(slash>0){ for(int i=0;i<slash && di<127;i++) dir[di++]=prev[i]; }
+    else if(slash==0) dir[di++]='/';
+    else { const char *dd="/tmp"; while(dd[di]){ dir[di]=dd[di]; di++; } }
+    dir[di]='\0';
+    const char *base = slash>=0 ? prev+slash+1 : prev;
+    open_dialog(DLG_SAVEAS, dir);
+    int bl=0; while(base[bl] && bl<127){ dlg_path[bl]=base[bl]; bl++; }
+    dlg_path[bl]='\0'; dlg_len=bl;
+    serial_write("notewin: saveas propose ");
+    serial_write(base);
+    serial_write(" dir ");
+    serial_write(dlg_dir);
+    serial_write("\n");
 }
 
 void notewin_wheel(int delta){
@@ -1636,7 +1679,7 @@ void notewin_key(int ch){
         /* A single Escape cancels an open dialog at once; only inside the
          * document does it start a CSI key sequence. */
         if(dlg==DLG_CLOSE){ serial_write(tab_close_pending ? "notewin: tab close cancel\n" : "notewin: close cancel\n"); tab_close_pending=0; dlg=DLG_NONE; return; }
-        if(dlg==DLG_OPEN||dlg==DLG_SAVEAS||dlg==DLG_FIND||dlg==DLG_REPLACE){ dlg=DLG_NONE; return; }
+        if(dlg==DLG_OPEN||dlg==DLG_SAVEAS||dlg==DLG_FIND||dlg==DLG_REPLACE||dlg==DLG_GOTO){ dlg=DLG_NONE; return; }
         esc_state=1; esc_tick=timer_ticks(); return;
     }
 
@@ -1676,6 +1719,13 @@ void notewin_key(int ch){
             dlg_path[dlg_len++]=(char)ch;
             dlg_path[dlg_len]='\0';
         }
+        return;
+    }
+    if(dlg==DLG_GOTO){
+        if(ch==27){ dlg=DLG_NONE; return; }
+        if(ch=='\n'){ goto_apply(); return; }
+        if(ch=='\b'){ if(goto_len>0){ goto_len--; goto_buf[goto_len]='\0'; } return; }
+        if(ch>='0'&&ch<='9' && goto_len<8){ goto_buf[goto_len++]=(char)ch; goto_buf[goto_len]='\0'; }
         return;
     }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
@@ -1723,7 +1773,11 @@ void notewin_key(int ch){
         do_redo(); return;
     }
     if(ch==6){ /* Ctrl+F find */ dlg=DLG_FIND; find_focus=0; serial_write("notewin: find dialog opened\n"); return; }
-    if(ch==7){ /* Ctrl+G find next */ do_find(); return; }
+    if(ch==7){ /* Ctrl+G aller a la ligne */
+        dlg=DLG_GOTO; goto_len=0; goto_buf[0]='\0';
+        serial_write("notewin: goto dialog opened\n");
+        return;
+    }
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; serial_write("notewin: replace dialog opened\n"); return; }
     if(ch==20){ /* Ctrl+T new tab */ tab_new(); return; }
     if(ch==23){ /* Ctrl+W close tab */ tab_close_request(curtab); return; }
@@ -1827,6 +1881,13 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         return;
     }
 
+    if(dlg==DLG_GOTO){
+        int dx=wx+10, dy=wy+30;
+        int by=dy+82, bh=24;
+        if(mx>=dx+8 && mx<dx+88 && my>=by && my<by+bh){ goto_apply(); return; }
+        if(mx>=dx+96 && mx<dx+176 && my>=by && my<by+bh){ dlg=DLG_NONE; return; }
+        return;
+    }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
         int dx=wx+10, dy=wy+30, dw=ww-20;
         if(mx>=dx+80 && mx<dx+dw-10 && my>=dy+26 && my<dy+44){ find_focus=0; return; }
@@ -2037,6 +2098,31 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_text_ui(okx+12,by+5,dlg==DLG_OPEN?"Ouvrir":"Enregistrer",gfx_rgb(0xFF,0xFF,0xFF));
         gfx_fill(cx,by,82,22,N_BTN); gfx_frame(cx,by,82,22,N_EDGE);
         gfx_text_ui(cx+16,by+5,"Annuler",N_INK);
+    }
+    if(dlg==DLG_GOTO){
+        int dx=x+10, dy=y+30, dw=w-20, dh=124;
+        gfx_fill(dx,dy,dw,dh,N_DIALOG);
+        gfx_frame(dx,dy,dw,dh,N_EDGE);
+        gfx_text_ui(dx+8,dy+8,"Aller a la ligne",N_INK);
+        int cl,cc; note_status_caret(&cl,&cc);
+        int tl=0,tw=0,tc=0; note_stats(&tl,&tw,&tc);
+        char info[64]; int ii=0;
+        const char *p1="Ligne actuelle : "; for(int k=0;p1[k];k++) info[ii++]=p1[k];
+        ii=sb_num(info,ii,cl,(int)sizeof info);
+        const char *p2=" / "; for(int k=0;p2[k];k++) info[ii++]=p2[k];
+        ii=sb_num(info,ii,tl,(int)sizeof info); info[ii]='\0';
+        gfx_text_ui(dx+dw-14-gfx_text_ui_width(info),dy+8,info,N_MUTED);
+        gfx_text_ui(dx+8,dy+28,"Numero de ligne :",N_INK);
+        gfx_fill(dx+138,dy+26,dw-148,18,gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(dx+138,dy+26,dw-148,18,gfx_rgb(0x00,0x78,0xD4));
+        gfx_text_ui(dx+142,dy+28,goto_buf,N_INK);
+        gfx_fill(dx+142+gfx_text_ui_width(goto_buf),dy+28,1,14,N_INK);
+        int by=dy+82;
+        gfx_fill(dx+8,by,80,24,gfx_rgb(0x00,0x78,0xD4));
+        gfx_text_ui(dx+26,by+6,"Aller",gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_fill(dx+96,by,80,24,N_BTN); gfx_frame(dx+96,by,80,24,N_EDGE);
+        gfx_text_ui(dx+106,by+6,"Annuler",N_INK);
+        gfx_text_ui(dx+8,dy+dh-20,"Entree: aller a la ligne  Esc: fermer",N_MUTED);
     }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
         int dx=x+10, dy=y+30, dw=w-20, dh=124;

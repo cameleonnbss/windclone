@@ -20,6 +20,7 @@ struct tfile {
     uint64_t size;
     uint64_t mtime;      /* Unix seconds: source date kept across a copy */
     uint64_t ctime;      /* Unix seconds: creation date, kept across a copy */
+    uint8_t  hidden;     /* set by ATTRIB +H */
     uint8_t  data[TMPFS_FILE_MAX];
 };
 
@@ -388,6 +389,13 @@ void tmpfs_set_ctime(int idx, uint64_t ctime)
         f->ctime = ctime;
 }
 
+void tmpfs_set_hidden(int idx, int hidden)
+{
+    struct tfile *f = slot(idx);
+    if (f)
+        f->hidden = hidden ? 1 : 0;
+}
+
 int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
 {
     struct tfile *f = slot(idx);
@@ -443,7 +451,7 @@ int64_t tmpfs_dirent(uint64_t index, struct wc_dirent *out)
         out->name[l] = '\0';
         out->namelen = l;
         out->size = pool[i].isdir ? 0 : pool[i].size;
-        out->flags = pool[i].isdir ? WC_ENTRY_DIR : 0;
+        out->flags = (pool[i].isdir ? WC_ENTRY_DIR : 0) | (pool[i].hidden ? WC_ENTRY_HIDDEN : 0);
         return 0;
     }
     return WC_ENOENT;
