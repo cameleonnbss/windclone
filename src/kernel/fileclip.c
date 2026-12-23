@@ -413,6 +413,12 @@ static void fc_finish_ok(void)
              fc_total_files, (unsigned)fc_total_bytes);
     klog("wm: fileclip done %u files, %u bytes", fc_total_files,
          (unsigned)fc_total_bytes);
+    if (!del_fail) {
+        explorer_history_record_batch_begin(fc_job_cut ? EX_H_MOVE : EX_H_COPY);
+        for (int i = 0; i < fc_top_n; i++)
+            explorer_history_record_batch_add(fc_tops[i].src, fc_tops[i].dst);
+        explorer_history_record_batch_commit();
+    }
     disk_save();
     fc_state = FC_IDLE;
     fc_task_n = fc_task_i = 0;

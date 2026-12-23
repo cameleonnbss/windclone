@@ -100,9 +100,24 @@ void explorer_dnd_start_inst(int inst);
 int  explorer_dnd_active_inst(int inst);
 const char *explorer_dnd_source_inst(int inst);
 void explorer_dnd_cancel_inst(int inst);
-int  explorer_drop_target_inst(int inst, int x, int y, int w, int h, int mx, int my,
+int explorer_drop_target_inst(int inst, int x, int y, int w, int h, int mx, int my,
                               const char *src, char *folder, int foldcap,
                               int *hx, int *hy, int *hw, int *hh);
 void explorer_drop_message_inst(int inst, const char *msg);
+int  explorer_tab_drop_hit_inst(int inst, int x, int y, int mx, int my,
+                                char *folder, int foldcap,
+                                int *hx, int *hy, int *hw, int *hh);
+void explorer_tab_drop_activate_inst(int inst, int tab_idx);
+
+/* Shared file history (desktop + every Explorer window): Ctrl+Z / Ctrl+Y. */
+enum { EX_H_NONE = 0, EX_H_RENAME, EX_H_MOVE, EX_H_RECYCLE, EX_H_COPY };
+void explorer_history_record(int kind, const char *a, const char *b);
+void explorer_history_record_batch_begin(int kind);
+void explorer_history_record_batch_add(const char *a, const char *b);
+void explorer_history_record_batch_commit(void);
+void explorer_history_undo_inst(int inst);
+void explorer_history_redo_inst(int inst);
+void explorer_history_undo(void);
+void explorer_history_redo(void);
 
 #endif

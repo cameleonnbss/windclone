@@ -1097,3 +1097,45 @@ uint64_t gfx_flip(void)
     return gfx_flip_rect(0, 0, width, height);
 }
 
+void gfx_magnify_apply(int pct, int cx, int cy)
+{
+    if (pct <= 100 || pct > 400) return;
+    if (bb == NULL || fb == NULL) return;
+    int W = width, H = height;
+    int sw = W * 100 / pct;
+    int sh = H * 100 / pct;
+    if (sw < 1) sw = 1;
+    if (sw > W) sw = W;
+    if (sh < 1) sh = 1;
+    if (sh > H) sh = H;
+    int left = cx * (W - sw) / W;
+    int top = cy * (H - sh) / H;
+    if (left < 0) left = 0;
+    if (left > W - sw) left = W - sw;
+    if (top < 0) top = 0;
+    if (top > H - sh) top = H - sh;
+    static uint32_t *mag_buf;
+    static size_t mag_cap;
+    size_t need = (size_t)sw * (size_t)sh * sizeof(uint32_t);
+    if (mag_cap < need) {
+        if (mag_buf) kfree(mag_buf);
+        mag_buf = (uint32_t *)kmalloc(need);
+        mag_cap = mag_buf ? need : 0;
+    }
+    if (!mag_buf) return;
+    for (int y = 0; y < sh; y++) {
+        const uint32_t *srow = bb + (size_t)(top + y) * stride_px + left;
+        uint32_t *drow = mag_buf + (size_t)y * sw;
+        for (int x = 0; x < sw; x++) drow[x] = srow[x];
+    }
+    for (int y = 0; y < H; y++) {
+        int sy = y * sh / H;
+        const uint32_t *srow = mag_buf + (size_t)sy * sw;
+        uint32_t *drow = bb + (size_t)y * stride_px;
+        for (int x = 0; x < W; x++) {
+            int sx = x * sw / W;
+            drow[x] = srow[sx];
+        }
+    }
+}
+

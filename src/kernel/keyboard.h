@@ -107,6 +107,11 @@ enum {
     WC_SYS_MINIMIZE_ALL, /* Win+M: minimise every window                    */
         WC_SYS_SNIP,         /* Win+Shift+S: interactive screen capture       */
     WC_SYS_REOPEN_TAB,   /* Ctrl+Shift+T: reopen last closed browser tab   */
+    WC_SYS_UNDO,         /* Ctrl+Z: undo last file operation               */
+    WC_SYS_REDO,         /* Ctrl+Y: redo last file operation               */
+    WC_SYS_MAGNIFY_IN,   /* Win+Plus: open magnifier / zoom in             */
+    WC_SYS_MAGNIFY_OUT,  /* Win+Minus: zoom out / close magnifier          */
+    WC_SYS_MAGNIFY_CLOSE,/* Win+Escape: close magnifier                    */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

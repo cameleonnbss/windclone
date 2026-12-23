@@ -486,7 +486,7 @@ static void keyboard_decode(uint8_t sc)
          * physical Delete key is E0 53, so claim it here before it becomes the
          * CSI 3~ sequence used by text fields and programs. */
         if ((sc & 0x7F) == 0x53 && !ctrl_down && !alt_down && !shift_down &&
-            !win_down && !(sc & 0x80) && desktop_explorer_focused() &&
+            !win_down && !(sc & 0x80) && desktop_delete_shortcut_owned() &&
             !desktop_typing()) {
             sys_push(WC_SYS_DELETE);
             return;
@@ -547,6 +547,20 @@ static void keyboard_decode(uint8_t sc)
             alt_down = 1;
         if (base == 0x3A)
             caps_lock = !caps_lock;
+    }
+
+    /* Win+Plus / Win+Minus / Win+Escape: accessibility magnifier. Claimed
+     * before the character tables so the chord never leaks a printable key. */
+    if (!release && win_down && !ctrl_down && !alt_down) {
+        if (base == 0x0D || base == 0x4E) {
+            sys_push(WC_SYS_MAGNIFY_IN); win_chord = 1; return;
+        }
+        if (base == 0x0C || base == 0x4A) {
+            sys_push(WC_SYS_MAGNIFY_OUT); win_chord = 1; return;
+        }
+        if (base == 0x01) {
+            sys_push(WC_SYS_MAGNIFY_CLOSE); win_chord = 1; return;
+        }
     }
 
     /* F11 (set-1 make 0x57) is outside the character table on purpose: it is a
@@ -829,6 +843,8 @@ static void keyboard_decode(uint8_t sc)
         char lower = (char)(c | 0x20);
         if (lower < 'a' || lower > 'z')
             return;
+        if (lower == 'z') { sys_push(WC_SYS_UNDO); return; }
+        if (lower == 'y') { sys_push(WC_SYS_REDO); return; }
         c = (char)(lower - 'a' + 1);
     } else if (caps_lock && c >= 'a' && c <= 'z') {
         c = (char)(c - 'a' + 'A');

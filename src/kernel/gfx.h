@@ -66,6 +66,12 @@ void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int strid
 void gfx_blit_surface_scaled(const uint32_t *src, int w, int h,
                              int dx, int dy, int dw, int dh);
 
+/* Accessibility magnifier: zoom the composed back buffer around (cx,cy).
+ * pct is 101..400; a smaller viewport of the scene is copied aside and
+ * scaled nearest-neighbour across the whole screen. A no-op without a back
+ * buffer. */
+void gfx_magnify_apply(int pct, int cx, int cy);
+
 /* The same copy, from a rectangle inside the source instead of its origin.
  * This is what a wallpaper that moves needs: the cached picture is drawn
  * shifted, in two pieces, without asking the caller to slice it by hand. The

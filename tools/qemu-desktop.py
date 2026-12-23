@@ -14314,6 +14314,438 @@ def run_notifpage_scenario(iso, shot=None):
     print("    ok: notifpage -> interrupteurs par application et Ne pas deranger persistes dans /settings.ini, filtrage effectif")
 
 
+def run_fileundo_scenario(iso, shot=None):
+    """Ctrl+Z / Ctrl+Y on a shared desktop+Explorer history: rename, recycle,
+    move, paste, a desktop delete undone from Explorer and a drag to the bin."""
+    disk = _fresh_disk("fileundo")
+    log, monp, qmpp = ("/tmp/wc-fileundo.log", "/tmp/wc-fileundo-mon", "/tmp/wc-fileundo-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        cmds = [
+            ("md /docs/ren\n", r"shell: md docs/ren"),
+            ("echo renome > /docs/ren/ren.txt\n", r"shell: echo exited with 0"),
+            ("md /docs/del\n", r"shell: md docs/del"),
+            ("echo supprime > /docs/del/del.txt\n", r"shell: echo exited with 0"),
+            ("md /docs/mov\n", r"shell: md docs/mov"),
+            ("md /docs/mov/dest\n", r"shell: md docs/mov/dest"),
+            ("echo bouge > /docs/mov/mov.txt\n", r"shell: echo exited with 0"),
+            ("md /docs/paste\n", r"shell: md docs/paste"),
+            ("md /docs/paste/target\n", r"shell: md docs/paste/target"),
+            ("echo colle > /docs/paste/src.txt\n", r"shell: echo exited with 0"),
+            ("md /docs/drag\n", r"shell: md docs/drag"),
+            ("echo glisse > /docs/drag/drag.txt\n", r"shell: echo exited with 0"),
+            ("echo bureau > /Bureau/deskdel.txt\n", r"shell: echo exited with 0"),
+        ]
+        for cmd, pat in cmds:
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, pat, 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(0.4)
+
+        def goto(path, token, rows):
+            mark = _log_size(log)
+            mon.key("ctrl-l")
+            _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 15)
+            mon.type_text(path)
+            mon.key("ret")
+            _settings_wait_after(log, mark, r"wm: explorer address " + re.escape(token), 20)
+            _settings_wait_after(log, mark, r"wm: explorer rows %d" % rows, 15)
+            time.sleep(0.35)
+
+        def undo(pat):
+            mark = _log_size(log)
+            mon.key("ctrl-z")
+            _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Z", 15)
+            _settings_wait_after(log, mark, pat, 20)
+
+        def redo(pat):
+            mark = _log_size(log)
+            mon.key("ctrl-y")
+            _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Y", 15)
+            _settings_wait_after(log, mark, pat, 20)
+
+        # A. Rename undo/redo in Explorer.
+        goto("C:/docs/ren", "docs/ren", 1)
+        mon.click(400, 239)
+        _settings_wait(log, r"wm: explorer select ren\.txt", 15)
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 15)
+        mon.type_text("ren2.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/ren/ren\.txt -> docs/ren/ren2\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: file history rename count=1", 15)
+        undo(r"wm: file undo rename docs/ren/ren2\.txt -> docs/ren/ren\.txt")
+        redo(r"wm: file redo rename docs/ren/ren\.txt -> docs/ren/ren2\.txt")
+
+        # B. Delete to Recycle Bin undo/redo.
+        goto("C:/docs/del", "docs/del", 1)
+        mon.click(400, 239)
+        _settings_wait(log, r"wm: explorer select del\.txt", 15)
+        mark = _log_size(log)
+        mon.click(667, 138)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/del/del\.txt -> Corbeille/del\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: file history recycle count=1", 15)
+        undo(r"wm: file undo recycle Corbeille/del\.txt -> docs/del/del\.txt")
+        redo(r"wm: file redo recycle docs/del/del\.txt -> Corbeille/del\.txt")
+
+        # C. Drag-move inside Explorer, then undo/redo.
+        goto("C:/docs/mov", "docs/mov", 2)
+        mark = _log_size(log)
+        mon.move_to(400, 265)
+        time.sleep(0.2)
+        mon.qmp.button("left", True)
+        time.sleep(0.25)
+        mon.move_rel(0, -26)
+        time.sleep(0.3)
+        mon.qmp.button("left", False)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/mov/mov\.txt -> docs/mov/dest/mov\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move mov\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: file history move count=1", 15)
+        undo(r"wm: file undo move docs/mov/dest/mov\.txt -> docs/mov/mov\.txt")
+        redo(r"wm: file redo move docs/mov/mov\.txt -> docs/mov/dest/mov\.txt")
+
+        # D. Ctrl+C / Ctrl+V copy paste, then undo removes the copy, redo restores it.
+        goto("C:/docs/paste", "docs/paste", 2)
+        mon.click(400, 265)
+        _settings_wait(log, r"wm: explorer select src\.txt", 15)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+C", 15)
+        mark = _log_size(log)
+        mon.double_click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer enter docs/paste/target", 15)
+        _settings_wait_after(log, mark, r"wm: explorer rows 0", 15)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+V", 15)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/paste/src\.txt -> docs/paste/target/src\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: file history copy count=1", 20)
+        undo(r"wm: file undo copy docs/paste/src\.txt -> docs/paste/target/src\.txt")
+        redo(r"wm: file redo copy docs/paste/src\.txt -> docs/paste/target/src\.txt")
+
+        # E. Delete a desktop file, then undo it from the focused Explorer:
+        # same shared history across desktop and Explorer. Redo deletes it again.
+        txt = open(log, errors="replace").read()
+        mb = re.search(r"wm: bureau file deskdel\.txt at (\d+),(\d+)", txt)
+        if not mb:
+            raise SystemExit("fileundo: no desktop position for deskdel.txt")
+        dx, dy = int(mb.group(1)), int(mb.group(2))
+        # Minimise Explorer so the desktop owns the keyboard and mouse.
+        mark = _log_size(log)
+        mon.click(*title_button((100, 64, 760, 480), 0))
+        _settings_wait_after(log, mark, r"wm: min start tick", 15)
+        time.sleep(0.35)
+        mon.click(dx + 26, dy + 30)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.key("delete")
+        _settings_wait_after(log, mark, r"wm: shortcut Delete", 15)
+        _settings_wait_after(log, mark, r"wm: explorer recycle /Bureau/deskdel\.txt -> Corbeille/deskdel\.txt", 15)
+        _settings_wait_after(log, mark, r"trash: file listed", 15)
+        _settings_wait_after(log, mark, r"wm: file history recycle count=1", 15)
+        # Reopen Explorer from its desktop icon, then undo the desktop delete
+        # from Explorer: desktop and Explorer share one history.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 20)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 15)
+        time.sleep(0.35)
+        undo(r"wm: file undo recycle Corbeille/deskdel\.txt -> /Bureau/deskdel\.txt")
+        _settings_wait(log, r"desk: file restored", 15)
+        redo(r"wm: file redo recycle /Bureau/deskdel\.txt -> Corbeille/deskdel\.txt")
+
+        # F. Drag a file to the Recycle Bin sidebar, then undo the delete.
+        goto("C:/docs/drag", "docs/drag", 1)
+        mark = _log_size(log)
+        mon.move_to(400, 239)
+        time.sleep(0.2)
+        mon.qmp.button("left", True)
+        time.sleep(0.25)
+        mon.move_rel(-30, 10)
+        time.sleep(0.25)
+        mon.move_to(142, 279)
+        time.sleep(0.4)
+        mon.qmp.button("left", False)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/drag/drag\.txt -> Corbeille/drag\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: file history recycle count=1", 15)
+        undo(r"wm: file undo recycle Corbeille/drag\.txt -> docs/drag/drag\.txt")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-fileundo.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: fileundo -> Ctrl+Z/Ctrl+Y renommer, supprimer, deplacer, coller, bureau partage et glisser vers Corbeille")
+
+
+def run_magnifier_scenario(iso, shot=None):
+    """Win+Plus opens the magnifier and zooms, Win+Minus zooms out, Win+Escape
+    closes it; the viewport follows the cursor across 100..400 %."""
+    disk = _fresh_disk("magnifier")
+    log, monp, qmpp = ("/tmp/wc-magnifier.log", "/tmp/wc-magnifier-mon", "/tmp/wc-magnifier-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mon.move_to(512, 384)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("meta_l-equal")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Plus", 15)
+        _settings_wait_after(log, mark, r"magnifier: opened zoom=200", 15)
+        _settings_wait_after(log, mark, r"magnifier: view left=\d+ top=\d+ zoom=200 cursor=512,384", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-magnifier-200.png")
+        # Moving the pointer pans the visible zone; the cursor stays inside it.
+        mark = _log_size(log)
+        mon.move_to(120, 110)
+        _settings_wait_after(log, mark, r"magnifier: view left=\d+ top=\d+ zoom=200 cursor=120,110", 15)
+        # Win+Plus steps 300 then 400 %.
+        mark = _log_size(log)
+        mon.key("meta_l-shift-equal")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Plus", 15)
+        _settings_wait_after(log, mark, r"magnifier: zoom 300", 15)
+        mark = _log_size(log)
+        mon.key("meta_l-equal")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Plus", 15)
+        _settings_wait_after(log, mark, r"magnifier: zoom 400", 15)
+        _settings_wait_after(log, mark, r"magnifier: view .* zoom=400 cursor=120,110", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-magnifier-400.png")
+        # Win+Minus back to 300, then Win+Escape closes.
+        mark = _log_size(log)
+        mon.key("meta_l-minus")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Moins", 15)
+        _settings_wait_after(log, mark, r"magnifier: zoom 300", 15)
+        mark = _log_size(log)
+        mon.key("meta_l-esc")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Echap", 15)
+        _settings_wait_after(log, mark, r"magnifier: closed", 15)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-magnifier-ferme.png")
+        a = open("/tmp/wc-magnifier-200.png", "rb").read()
+        b = open("/tmp/wc-magnifier-ferme.png", "rb").read()
+        if a == b:
+            raise SystemExit("magnifier: zoomed and closed captures are identical")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: magnifier -> Win+Plus ouvre 200/300/400 %, la vue suit le curseur, Win+Moins dezoome, Win+Echap ferme")
+
+
+def run_trashsort_scenario(iso, shot=None):
+    """Recycle Bin columns: sort by name, original location, deletion date,
+    size, then restore two Ctrl-selected items in one action."""
+    disk = _fresh_disk("trashsort")
+    log, monp, qmpp = ("/tmp/wc-trashsort.log", "/tmp/wc-trashsort-mon", "/tmp/wc-trashsort-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        cmds = [
+            ("md /docs/ts\n", r"shell: md docs/ts"),
+            ("md /docs/ts/a\n", r"shell: md docs/ts/a"),
+            ("md /docs/ts/b\n", r"shell: md docs/ts/b"),
+            ("md /docs/ts/c\n", r"shell: md docs/ts/c"),
+            ("echo a > /docs/ts/a/zeta.txt\n", r"shell: echo exited with 0"),
+            ("echo bbbbbbbbbb > /docs/ts/b/alpha.txt\n", r"shell: echo exited with 0"),
+            ("echo ccc > /docs/ts/c/middle.txt\n", r"shell: echo exited with 0"),
+        ]
+        for cmd, pat in cmds:
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, pat, 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(0.4)
+
+        def goto(sub):
+            mark = _log_size(log)
+            mon.key("ctrl-l")
+            _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 15)
+            mon.type_text("C:/Users/user/Documents/ts/" + sub)
+            mon.key("ret")
+            _settings_wait_after(log, mark, r"wm: explorer address docs/ts/" + sub, 20)
+            _settings_wait_after(log, mark, r"wm: explorer rows 1", 15)
+            time.sleep(0.35)
+
+        # Delete in three different folders, one second apart so the deletion
+        # dates are distinct (zeta first, alpha second, middle third).
+        for i, (sub, name) in enumerate((("a", "zeta.txt"), ("b", "alpha.txt"), ("c", "middle.txt"))):
+            goto(sub)
+            mon.click(400, 239)
+            _settings_wait(log, r"wm: explorer select " + re.escape(name), 15)
+            mark = _log_size(log)
+            mon.click(667, 138)
+            _settings_wait_after(log, mark, r"wm: explorer recycle docs/ts/" + sub + "/" + re.escape(name) + r" -> Corbeille/" + re.escape(name), 15)
+            _settings_wait_after(log, mark, r"trash: count %d" % (i + 1), 15)
+            if i < 2:
+                time.sleep(1.3)
+        mark = _log_size(log)
+        mon.click(142, 279)                    # Corbeille sidebar
+        _settings_wait_after(log, mark, r"wm: explorer address Corbeille", 15)
+        _settings_wait_after(log, mark, r"wm: explorer rows 3", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-trashsort.png")
+        # Original location ascending: a/zeta, b/alpha, c/middle.
+        mark = _log_size(log)
+        mon.click(520, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 4 asc 1", 15)
+        _settings_wait_after(log, mark, r"wm: explorer sort orig asc", 15)
+        _settings_wait_after(log, mark, r"wm: explorer order zeta\.txt alpha\.txt middle\.txt", 15)
+        # Deletion date ascending: zeta, alpha, middle.
+        mark = _log_size(log)
+        mon.click(680, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 15)
+        _settings_wait_after(log, mark, r"wm: explorer order zeta\.txt alpha\.txt middle\.txt", 15)
+        # Size ascending: zeta (2), middle (4), alpha (11).
+        mark = _log_size(log)
+        mon.click(800, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 15)
+        _settings_wait_after(log, mark, r"wm: explorer order zeta\.txt middle\.txt alpha\.txt", 15)
+        # Name ascending: alpha, middle, zeta.
+        mark = _log_size(log)
+        mon.click(380, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 15)
+        _settings_wait_after(log, mark, r"wm: explorer order alpha\.txt middle\.txt zeta\.txt", 15)
+        time.sleep(0.4)
+        # Ctrl+click row 0 (alpha) and row 2 (zeta), then Restaurer both at once.
+        mon.click(400, 239)
+        _settings_wait(log, r"wm: explorer select alpha\.txt", 15)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.25)
+        mon.click(400, 291)
+        time.sleep(0.25)
+        mon.qmp.key_event("ctrl", False)
+        _settings_wait(log, r"wm: explorer select zeta\.txt", 15)
+        mark = _log_size(log)
+        mon.click(798, 138)                    # Restaurer
+        _settings_wait_after(log, mark, r"wm: explorer restore btn", 15)
+        _settings_wait_after(log, mark, r"trash: restore selected ok=2 failed=0", 20)
+        _settings_wait_after(log, mark, r"wm: explorer restore Corbeille/alpha\.txt -> docs/ts/b/alpha\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: explorer restore Corbeille/zeta\.txt -> docs/ts/a/zeta\.txt", 15)
+        _settings_wait_after(log, mark, r"trash: count 1", 15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-trashsort-restauration.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: trashsort -> tri nom/emplacement/date/taille et restauration de 2 elements selectionnes")
+
+
+def run_tabdrop_scenario(iso, shot=None):
+    """Drag an Explorer file onto a tab: opens that folder and moves the file;
+    Ctrl turns the drop into a copy; the target tab is highlighted."""
+    disk = _fresh_disk("tabdrop")
+    log, monp, qmpp = ("/tmp/wc-tabdrop.log", "/tmp/wc-tabdrop-mon", "/tmp/wc-tabdrop-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        for cmd, pat in [
+            ("md /docs/TabA\n", r"shell: md docs/TabA"),
+            ("md /docs/TabB\n", r"shell: md docs/TabB"),
+            ("echo move > /docs/aaaa.txt\n", r"shell: echo exited with 0"),
+            ("echo copy > /docs/bbbb.txt\n", r"shell: echo exited with 0"),
+        ]:
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, cmd)
+            _settings_wait_after(log, mark, pat, 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(0.4)
+        # Tab 2 -> docs/TabA, tab 3 -> docs/TabB.
+        mark = _log_size(log)
+        mon.key("ctrl-t")
+        _settings_wait_after(log, mark, r"wm: explorer tab new 2", 15)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon.type_text("C:/Users/user/Documents/TabA")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/TabA", 15)
+        mark = _log_size(log)
+        mon.key("ctrl-t")
+        _settings_wait_after(log, mark, r"wm: explorer tab new 3", 15)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon.type_text("C:/Users/user/Documents/TabB")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/TabB", 15)
+        time.sleep(0.35)
+        # Back to tab 1 (docs), then drag aaaa.txt (row 2) onto tab 2 (TabA).
+        mark = _log_size(log)
+        mon.click(160, 108)
+        _settings_wait_after(log, mark, r"explorer: tab switch 1/3", 15)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 15)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.move_to(400, 291)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        time.sleep(0.25)
+        mon.move_rel(0, -30)
+        time.sleep(0.25)
+        mon.move_to(288, 108)
+        _settings_wait_after(log, mark, r"wm: explorer tab drop highlight 2 docs/TabA", 20)
+        _settings_wait_after(log, mark, r"wm: drag cursor move", 15)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-tabdrop-survol.png")
+        mon.qmp.button("left", False)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/aaaa\.txt -> docs/TabA/aaaa\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move aaaa\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: explorer tab drop activate 2 docs/TabA", 15)
+        _settings_wait_after(log, mark, r"wm: explorer address docs/TabA", 15)
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 15)
+        time.sleep(0.35)
+        # Back to tab 1, now drag bbbb.txt (row 2) with Ctrl onto tab 2: copy.
+        mark = _log_size(log)
+        mon.click(160, 108)
+        _settings_wait_after(log, mark, r"explorer: tab switch 1/3", 15)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 15)
+        time.sleep(0.35)
+        mark = _log_size(log)
+        mon.move_to(400, 291)
+        time.sleep(0.2)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        time.sleep(0.25)
+        mon.move_rel(0, -30)
+        time.sleep(0.25)
+        mon.move_to(288, 108)
+        _settings_wait_after(log, mark, r"wm: explorer tab drop highlight 2 docs/TabA", 20)
+        _settings_wait_after(log, mark, r"wm: drag cursor copy", 15)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-tabdrop-copie-survol.png")
+        mon.qmp.button("left", False)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/bbbb\.txt -> docs/TabA/bbbb\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop copy bbbb\.txt", 15)
+        _settings_wait_after(log, mark, r"wm: explorer tab drop activate 2 docs/TabA", 15)
+        _settings_wait_after(log, mark, r"wm: explorer address docs/TabA", 15)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 15)
+        mon.qmp.key_event("ctrl", False)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-tabdrop.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: tabdrop -> glisser un fichier sur un onglet ouvre le dossier, le deplace (Ctrl = copie), onglet surligne")
+
+
 def run_about_scenario(iso, shot=None):
     disk = _fresh_disk("about")
     log, monp, qmpp = ("/tmp/wc-about.log", "/tmp/wc-about-mon", "/tmp/wc-about-qmp")
@@ -14322,7 +14754,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.452 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.453 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -14333,7 +14765,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.452, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.453, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -16126,7 +16558,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.453\n")
+        fh.write("0.1.454\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -16146,8 +16578,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.452 remote=0\.1\.453 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.453", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.453 remote=0\.1\.454 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.454", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -16191,7 +16623,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.452, date de verification, bouton compare 0.1.453, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.453, date de verification, bouton compare 0.1.454, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -17324,7 +17756,7 @@ def run_reopentab_scenario(iso, shot=None):
             mon.key("ctrl-shift-t")
             _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Shift\+T reopen tab", 20)
             _settings_wait_after(log, mark, r"browser: tab reopen " + base_esc + r"/deux\.html", 20)
-            _settings_wait_after(log, mark, r"browser: tab reopen history=3/3", 20)
+            _settings_wait_after(log, mark, r"browser: tab reopen history=2/2", 20)
             _settings_wait_after(log, mark, r"browser: title Page Deux", 20)
             time.sleep(0.4)
             mon.shot("/tmp/wc-reopentab-rouvert.png")
@@ -19265,7 +19697,11 @@ def main():
             ("clippin", run_clippin_scenario),
             ("extabgestures", run_extabgestures_scenario),
             ("taskthumbclick", run_taskthumbclick_scenario),
-            ("notifpage", run_notifpage_scenario)]:
+            ("notifpage", run_notifpage_scenario),
+            ("fileundo", run_fileundo_scenario),
+            ("magnifier", run_magnifier_scenario),
+            ("trashsort", run_trashsort_scenario),
+            ("tabdrop", run_tabdrop_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

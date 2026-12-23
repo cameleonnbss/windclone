@@ -456,6 +456,10 @@ static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int qs_open, power_open, prev_qs_open, prev_power_open;
 static int night_light = 0;
+/* Accessibility magnifier: 100 = off, otherwise 200/300/400 %. The viewport
+ * is derived from the cursor so the visible zone follows the pointer. */
+static int magnify_zoom = 100;
+static int magnify_last_left = -1, magnify_last_top = -1, magnify_last_zoom = -1;
 static int secure_open = 0;
 static int power_confirm = 0; /* 0 none, 1 reboot, 2 shutdown */
 static int shutdown_box = 0; /* Alt+F4 on desktop */
@@ -609,6 +613,12 @@ static int win_is_explorer(int id)
 int desktop_explorer_focused(void)
 {
     return win_is_explorer(focused());
+}
+
+int desktop_delete_shortcut_owned(void)
+{
+    int id = focused();
+    return id < 0 || win_is_explorer(id);
 }
 
 int desktop_ctrl_shortcut_owned(void)
@@ -2191,6 +2201,7 @@ struct dnd_hit {
     char folder[128];
     int hx, hy, hw, hh;
     int app;
+    int tab_id, tab_idx;
 };
 
 static void dnd_copy(char *dst, int cap, const char *src)
@@ -2253,6 +2264,8 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
     t->folder[0] = '\0';
     t->hx = t->hy = t->hw = t->hh = 0;
     t->app = -1;
+    t->tab_id = -1;
+    t->tab_idx = -1;
     /* Built-in shell icons only move freely on the desktop. */
     if (src_kind == 0) return;
 
@@ -2287,6 +2300,22 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
             }
             char folder[128];
             int hx = 0, hy = 0, hw = 0, hh = 0;
+            if (explorer_tab_drop_hit_inst(tinst, cx, cy, mx, my, folder,
+                                           (int)sizeof folder, &hx, &hy, &hw, &hh)) {
+                t->hx = hx; t->hy = hy; t->hw = hw; t->hh = hh;
+                dnd_copy(t->folder, (int)sizeof t->folder, folder);
+                if (dnd_path_same(folder, "Corbeille")) {
+                    t->kind = DND_T_TRASH;
+                    t->valid = vfs_writable(src);
+                    if (!t->valid) t->reason = DND_R_SYSTEM;
+                } else {
+                    t->kind = DND_T_FOLDER;
+                    dnd_validate_folder(src, t, copy);
+                }
+                t->tab_id = top;
+                t->tab_idx = (mx - (cx + 4)) / 124;
+                return;
+            }
             int status = explorer_drop_target_inst(tinst, cx, cy, cw, ch, mx, my, src,
                                                    folder, (int)sizeof folder,
                                                    &hx, &hy, &hw, &hh);
@@ -2448,7 +2477,12 @@ static void dnd_execute(const char *src, int src_kind, int mx, int my)
     }
     if (t.kind == DND_T_FOLDER) {
         int copy = keyboard_ctrl_down();
-        if (explorer_drop_move(src, t.folder, copy)) desktop_scan_bureau();
+        if (explorer_drop_move(src, t.folder, copy)) {
+            desktop_scan_bureau();
+            if (t.tab_idx >= 0 && t.tab_id >= 0 && wins[t.tab_id].open &&
+                wins[t.tab_id].kind == WIN_EXPLORER)
+                explorer_tab_drop_activate_inst(wins[t.tab_id].ex_inst, t.tab_idx);
+        }
         return;
     }
     if (t.kind == DND_T_APP) {
@@ -2933,6 +2967,12 @@ void desktop_trash_changed(void)
 {
     painted_once = 0;
     desktop_trash_icon_count();
+}
+
+void desktop_files_changed(void)
+{
+    desktop_scan_bureau();
+    painted_once = 0;
 }
 
 static void draw_trash_content(const struct window *w)
@@ -5637,11 +5677,13 @@ static void ctx_act(int row, int W, int H)
             /* Couper */
             desk_fileclip_copy(1, idx);
         } else if (row == 4) {
-            /* Supprimer */
-            serial_write("wm: desktop file deleted ");
-            serial_write(desktop_files[idx].name);
-            serial_write("\n");
-            vfs_remove(path);
+            /* Supprimer : passe par la Corbeille, comme Windows, pour que
+             * Ctrl+Z puisse remettre le fichier sur le bureau. */
+            if (explorer_drop_recycle(path)) {
+                serial_write("wm: desktop file deleted ");
+                serial_write(desktop_files[idx].name);
+                serial_write("\n");
+            }
             desktop_scan_bureau();
             painted_once = 0;
         } else {
@@ -6943,7 +6985,10 @@ int desktop_key_char(int ch)
             int n = 0; for (int q = 0; root[q]; q++) newpath[n++] = root[q];
             for (int q = 0; desktop_file_rename_buf[q]; q++) newpath[n++] = desktop_file_rename_buf[q];
             newpath[n] = '\0';
-            vfs_rename(oldpath, newpath);
+            if (vfs_rename(oldpath, newpath) == 0) {
+                klog("wm: desktop rename %s -> %s", oldpath, newpath);
+                explorer_history_record(EX_H_RENAME, oldpath, newpath);
+            }
             desktop_scan_bureau();
             desktop_file_renaming = 0;
             desktop_file_rename_fresh = 0;
@@ -8211,6 +8256,90 @@ void desktop_key(int ev)
         cycle_wallpaper(W, H);
         break;
 
+    case WC_SYS_MAGNIFY_IN:
+        serial_write("wm: shortcut Win+Plus\n");
+        if (magnify_zoom <= 100) {
+            magnify_zoom = 200;
+            serial_write("magnifier: opened zoom=");
+            serial_write_dec((uint64_t)magnify_zoom);
+            serial_write("\n");
+            klog("magnifier: opened zoom=%d", magnify_zoom);
+        } else if (magnify_zoom < 400) {
+            magnify_zoom += 100;
+            if (magnify_zoom > 400) magnify_zoom = 400;
+            serial_write("magnifier: zoom ");
+            serial_write_dec((uint64_t)magnify_zoom);
+            serial_write("\n");
+            klog("magnifier: zoom %d", magnify_zoom);
+        } else {
+            serial_write("magnifier: zoom 400\n");
+        }
+        magnify_last_left = magnify_last_top = -1;
+        painted_once = 0;
+        break;
+
+    case WC_SYS_MAGNIFY_OUT:
+        serial_write("wm: shortcut Win+Moins\n");
+        if (magnify_zoom <= 100) {
+            serial_write("magnifier: not open\n");
+        } else if (magnify_zoom <= 200) {
+            magnify_zoom = 100;
+            magnify_last_left = magnify_last_top = -1;
+            serial_write("magnifier: closed\n");
+            klog("magnifier: closed");
+            painted_once = 0;
+        } else {
+            magnify_zoom -= 100;
+            serial_write("magnifier: zoom ");
+            serial_write_dec((uint64_t)magnify_zoom);
+            serial_write("\n");
+            klog("magnifier: zoom %d", magnify_zoom);
+            magnify_last_left = magnify_last_top = -1;
+            painted_once = 0;
+        }
+        break;
+
+    case WC_SYS_MAGNIFY_CLOSE:
+        serial_write("wm: shortcut Win+Echap\n");
+        if (magnify_zoom > 100) {
+            magnify_zoom = 100;
+            magnify_last_left = magnify_last_top = -1;
+            serial_write("magnifier: closed\n");
+            klog("magnifier: closed");
+            painted_once = 0;
+        } else {
+            serial_write("magnifier: not open\n");
+        }
+        break;
+
+    case WC_SYS_UNDO:
+    case WC_SYS_REDO: {
+        int is_undo = ev == WC_SYS_UNDO;
+        serial_write(is_undo ? "wm: shortcut Ctrl+Z\n" : "wm: shortcut Ctrl+Y\n");
+        int fid = focused();
+        if (win_is_explorer(fid)) {
+            if (is_undo) explorer_history_undo_inst(wins[fid].ex_inst);
+            else explorer_history_redo_inst(wins[fid].ex_inst);
+            painted_once = 0;
+        } else if (fid < 0) {
+            if (is_undo) explorer_history_undo();
+            else explorer_history_redo();
+            painted_once = 0;
+        } else {
+            int fk = wins[fid].kind;
+            int code = is_undo ? 26 : 25;
+            if (fk == WIN_NOTE) { notewin_key(code); painted_once = 0; }
+            else if (fk == WIN_WORDPAD) { wordpad_key(code); painted_once = 0; }
+            else if (fk == WIN_PAINT) { paint_key(code); painted_once = 0; }
+            else if (fk == WIN_PROGRAM) {
+                int tp = desktop_key_pid();
+                if (tp > 0 && keyboard_owner() == tp) { keyboard_push(code); proc_input_wake(tp); }
+                else { shell_key(code); painted_once = 0; }
+            } else if (fk == WIN_TERM) { shell_key(code); painted_once = 0; }
+        }
+        break;
+    }
+
     case WC_SYS_COPY:
         serial_write("wm: shortcut Ctrl+C\n");
         if (win_is_explorer(focused())) explorer_copy_inst(wins[focused()].ex_inst);
@@ -8301,19 +8430,7 @@ void desktop_key(int ev)
                     for (int q = 0; root[q]; q++) path[pi++] = root[q];
                     for (int q = 0; desktop_files[i].name[q] && pi < 120; q++) path[pi++] = desktop_files[i].name[q];
                     path[pi] = '\0';
-                    char trashpath[128]; int ti = 0;
-                    const char *tr = "/Corbeille/";
-                    for (int q = 0; tr[q]; q++) trashpath[ti++] = tr[q];
-                    for (int q = 0; desktop_files[i].name[q] && ti < 120; q++) trashpath[ti++] = desktop_files[i].name[q];
-                    trashpath[ti] = '\0';
-                    vfs_rename(path, trashpath);
-                    char side[160]; int si = 0;
-                    for (int q = 0; trashpath[q]; q++) side[si++] = trashpath[q];
-                    const char *ext = ".orig";
-                    for (int q = 0; ext[q]; q++) side[si++] = ext[q];
-                    side[si] = '\0';
-                    int64_t fd = vfs_open_flags(side, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-                    if (fd >= 0) { vfs_write(fd, path, pi); vfs_close(fd); }
+                    if (explorer_drop_recycle(path)) serial_write("trash: file listed\n");
                 }
                 desktop_scan_bureau();
                 for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
@@ -8327,28 +8444,7 @@ void desktop_key(int ev)
             for (int q = 0; root[q]; q++) path[pi++] = root[q];
             for (int q = 0; desktop_files[sel_desktop_file].name[q] && pi < 120; q++) path[pi++] = desktop_files[sel_desktop_file].name[q];
             path[pi] = '\0';
-            /* move to /Corbeille/ with .orig sidecar */
-            char trashpath[128]; int ti = 0;
-            const char *tr = "/Corbeille/";
-            for (int q = 0; tr[q]; q++) trashpath[ti++] = tr[q];
-            for (int q = 0; desktop_files[sel_desktop_file].name[q] && ti < 120; q++) trashpath[ti++] = desktop_files[sel_desktop_file].name[q];
-            trashpath[ti] = '\0';
-            vfs_rename(path, trashpath);
-            serial_write("trash: file listed\n");
-            /* write .orig sidecar */
-            char side[160]; int si = 0;
-            for (int q = 0; trashpath[q]; q++) side[si++] = trashpath[q];
-            const char *ext = ".orig";
-            for (int q = 0; ext[q]; q++) side[si++] = ext[q];
-            side[si] = '\0';
-            int64_t fd = vfs_open_flags(side, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-            if (fd >= 0) {
-                /* write original path */
-                const char *orig = path;
-                int oi = 0; while (orig[oi]) oi++;
-                vfs_write(fd, orig, oi);
-                vfs_close(fd);
-            }
+            if (explorer_drop_recycle(path)) serial_write("trash: file listed\n");
             desktop_scan_bureau();
             sel_desktop_file = -1;
             painted_once = 0;
@@ -13116,7 +13212,7 @@ void desktop_frame(void)
      * it hovered, the terminal body if its text moved, and each program window
      * whose own output changed. A running program used to force a full-screen
      * flip; now it dirties only its window's rect. */
-    int full = !painted_once || structural || motion || login_active;
+    int full = !painted_once || structural || motion || login_active || magnify_zoom > 100;
 
     dmg_n = 0;
     dmg_overflow = 0;
@@ -13699,6 +13795,49 @@ void desktop_frame(void)
         if (hx < 8) hx = 8;
         gfx_round_rect(hx - 12, 12, hw + 24, 28, 6, C_BLACK);
         gfx_text_ui(hx, 19, hint, C_WHITE);
+    }
+    if (magnify_zoom > 100) {
+        int sw = W * 100 / magnify_zoom;
+        int sh = H * 100 / magnify_zoom;
+        if (sw < 1) sw = 1;
+        if (sw > W) sw = W;
+        if (sh < 1) sh = 1;
+        if (sh > H) sh = H;
+        int left = mx * (W - sw) / W;
+        int top = my * (H - sh) / H;
+        if (left < 0) left = 0;
+        if (left > W - sw) left = W - sw;
+        if (top < 0) top = 0;
+        if (top > H - sh) top = H - sh;
+        if (left != magnify_last_left || top != magnify_last_top ||
+            magnify_zoom != magnify_last_zoom) {
+            magnify_last_left = left; magnify_last_top = top;
+            magnify_last_zoom = magnify_zoom;
+            serial_write("magnifier: view left=");
+            serial_write_dec((uint64_t)left);
+            serial_write(" top=");
+            serial_write_dec((uint64_t)top);
+            serial_write(" zoom=");
+            serial_write_dec((uint64_t)magnify_zoom);
+            serial_write(" cursor=");
+            serial_write_dec((uint64_t)mx);
+            serial_write(",");
+            serial_write_dec((uint64_t)my);
+            serial_write("\n");
+        }
+        gfx_magnify_apply(magnify_zoom, mx, my);
+        char mzb[40]; int mn = 0;
+        const char *mp = "Loupe ";
+        while (*mp) mzb[mn++] = *mp++;
+        char tmp[8]; int tn = 0; int zv = magnify_zoom;
+        if (zv == 0) tmp[tn++] = '0';
+        while (zv > 0) { tmp[tn++] = (char)('0' + zv % 10); zv /= 10; }
+        while (tn > 0) mzb[mn++] = tmp[--tn];
+        mzb[mn++] = ' '; mzb[mn++] = '%'; mzb[mn] = '\0';
+        int bw = gfx_text_ui_width(mzb) + 28;
+        gfx_round_rect(12, 12, bw, 30, 6, C_ACCENT);
+        gfx_frame(12, 12, bw, 30, C_WHITE);
+        gfx_text_ui_bold(26, 20, mzb, C_WHITE);
     }
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
     dnd_draw_cursor_badge(mx, my);

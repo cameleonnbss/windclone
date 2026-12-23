@@ -88,6 +88,7 @@ int  desktop_accent_index(void);
 int  desktop_volume(void);
 void desktop_volume_set(int v);
 void desktop_trash_changed(void);
+void desktop_files_changed(void);
 
 /* Session account facts for Parametres: whether a password was set at the
  * sign-in screen, and which keyboard layout that screen chose. Both reset on
@@ -173,6 +174,7 @@ int desktop_explorer_focused(void);
  * the control bytes instead, so a program can copy/paste for itself and the
  * console can implement its own interrupt/paste policy. */
 int desktop_ctrl_shortcut_owned(void);
+int desktop_delete_shortcut_owned(void);
 
 #endif
 

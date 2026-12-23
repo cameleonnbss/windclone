@@ -62,6 +62,7 @@
 struct ex_row {
     char     name[52];
     char     full[96];
+    char     orig[128];
     unsigned size;
     uint64_t mtime;
     int      dir;
@@ -163,6 +164,7 @@ static int  ex_tab_hist_n[4];
 static int  ex_tab_hist_i[4];
 /* Lot 30: tab drag reorder, middle-click close and last-closed reopen. */
 static int  ex_tab_drag_from = -1, ex_tab_drag_x0, ex_tab_drag_active, ex_tab_drag_target = -1;
+static int  ex_tab_drop_hot = -1;
 static int  ex_last_closed_valid;
 static char ex_last_closed_path[128];
 static char ex_last_closed_hist[16][96];
@@ -1048,6 +1050,29 @@ static void ex_scan(void)
         r->size = (unsigned)de.size;
         r->mtime = vfs_mtime(de.name);
         r->dir = (de.flags & WC_ENTRY_DIR) != 0;
+        r->orig[0] = '\0';
+        if (strcmp(ex_path, tr("recycle_bin")) == 0) {
+            char side[140];
+            ex_copy(side, (int)sizeof side, de.name);
+            ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+            int64_t sfd = vfs_open(side);
+            if (sfd >= 3) {
+                char buf[128];
+                int64_t got = vfs_read(sfd, buf, (uint64_t)(sizeof buf - 1));
+                vfs_close(sfd);
+                if (got > 0) {
+                    buf[got] = '\0';
+                    int last = -1;
+                    for (int q = 0; buf[q]; q++) if (buf[q] == '/') last = q;
+                    if (last == 0) ex_copy(r->orig, (int)sizeof r->orig, "/");
+                    else if (last > 0) {
+                        if (last >= (int)sizeof r->orig) last = (int)sizeof r->orig - 1;
+                        for (int q = 0; q < last; q++) r->orig[q] = buf[q];
+                        r->orig[last] = '\0';
+                    } else ex_copy(r->orig, (int)sizeof r->orig, "C:\\");
+                }
+            }
+        }
     }
 
     /* Filtres combines : nom (insensible a la casse), type, date de
@@ -1131,6 +1156,9 @@ static void ex_scan(void)
                 } else if (ex_sort_col == 2) {
                     cmp = ex_natcmp(ex_type_label(&ex_rows[i]),
                                     ex_type_label(&ex_rows[j]));
+                    if (cmp == 0) cmp = ex_natcmp(ex_rows[i].name, ex_rows[j].name);
+                } else if (ex_sort_col == 4) {
+                    cmp = ex_natcmp(ex_rows[i].orig, ex_rows[j].orig);
                     if (cmp == 0) cmp = ex_natcmp(ex_rows[i].name, ex_rows[j].name);
                 } else {
                     if (ex_rows[i].size < ex_rows[j].size) cmp = -1;
@@ -2104,6 +2132,7 @@ static void ex_dialog_commit(void)
             ex_copy(base, (int)sizeof base, ex_input);
             int ok = 0, fail = 0;
             int ordinal = 0;
+            explorer_history_record_batch_begin(EX_H_RENAME);
             for (int i = 0; i < ex_count && i < EX_MAX; i++) {
                 if (!ex_selected[i]) continue;
                 ordinal++;
@@ -2131,6 +2160,7 @@ static void ex_dialog_commit(void)
                 if (r == 0) {
                     ok++;
                     klog("wm: explorer rename %s -> %s", oldf, newf);
+                    explorer_history_record_batch_add(oldf, newf);
                     serial_write("wm: explorer rename ");
                     serial_write(oldf); serial_write(" -> "); serial_write(newf);
                     serial_write("\n");
@@ -2143,6 +2173,7 @@ static void ex_dialog_commit(void)
                     serial_write("\n");
                 }
             }
+            explorer_history_record_batch_commit();
             if (ok > 0) {
                 ex_status_set(ok > 1 ? "Elements renommes" : tr("renomme"));
                 disk_save();
@@ -2167,9 +2198,7 @@ static void ex_dialog_commit(void)
         if (r == 0) {
             ex_status_set(tr("renomme"));
             klog("wm: explorer rename %s -> %s", ex_rows[ex_sel].full, target);
-            ex_undo_type = 1;
-            ex_copy(ex_undo_a, (int)sizeof ex_undo_a, ex_rows[ex_sel].full);
-            ex_copy(ex_undo_b, (int)sizeof ex_undo_b, target);
+            explorer_history_record(EX_H_RENAME, ex_rows[ex_sel].full, target);
             disk_save();
             ex_scan();
         } else {
@@ -2209,9 +2238,7 @@ static void ex_inline_commit(void)
         int64_t r = vfs_rename(full, target);
         if (r == 0) {
             klog("wm: explorer rename %s -> %s", full, target);
-            ex_undo_type = 1;
-            ex_copy(ex_undo_a, (int)sizeof ex_undo_a, full);
-            ex_copy(ex_undo_b, (int)sizeof ex_undo_b, target);
+            explorer_history_record(EX_H_RENAME, full, target);
             ex_status_set(tr("renomme"));
             disk_save();
         } else {
@@ -2687,51 +2714,227 @@ static void ex_request_window_close(void)
     klog("wm: explorer window close inst %d", ex_cur_inst + 1);
 }
 
-static void ex_undo(void)
+/* --- shared file history (undo / redo) --------------------------------
+ * One stack shared by every Explorer window and the desktop. A single entry
+ * groups the items of one user action (a multi-file paste or delete) so one
+ * Ctrl+Z cancels the whole action, like Windows. */
+#define EX_HIST_MAX 24
+#define EX_HIST_ITEMS 16
+struct ex_hist_item { char a[128], b[128]; };
+struct ex_hist_entry { int kind; int count; struct ex_hist_item items[EX_HIST_ITEMS]; };
+static struct ex_hist_entry ex_hist_undo[EX_HIST_MAX];
+static struct ex_hist_entry ex_hist_redo[EX_HIST_MAX];
+static int ex_hist_undo_n, ex_hist_redo_n;
+static struct ex_hist_entry ex_hist_pending;
+static int ex_hist_pending_on;
+
+static const char *ex_hist_token(int kind)
 {
-    if (ex_undo_type == 0) {
+    switch (kind) {
+    case EX_H_RENAME: return "rename";
+    case EX_H_MOVE: return "move";
+    case EX_H_RECYCLE: return "recycle";
+    case EX_H_COPY: return "copy";
+    default: return "none";
+    }
+}
+
+static void ex_hist_sidecar(char *out, int cap, const char *path)
+{
+    ex_copy(out, cap, path);
+    int n = ex_len(out);
+    ex_copy(out + n, cap - n, ".orig");
+}
+
+static void ex_hist_record_undo(const struct ex_hist_entry *e)
+{
+    if (ex_hist_undo_n >= EX_HIST_MAX) {
+        for (int i = 1; i < EX_HIST_MAX; i++) ex_hist_undo[i - 1] = ex_hist_undo[i];
+        ex_hist_undo_n = EX_HIST_MAX - 1;
+    }
+    ex_hist_undo[ex_hist_undo_n++] = *e;
+    ex_hist_redo_n = 0;
+}
+
+void explorer_history_record_batch_begin(int kind)
+{
+    ex_hist_pending.kind = kind;
+    ex_hist_pending.count = 0;
+    ex_hist_pending_on = 1;
+}
+
+void explorer_history_record_batch_add(const char *a, const char *b)
+{
+    if (!ex_hist_pending_on || ex_hist_pending.count >= EX_HIST_ITEMS) return;
+    struct ex_hist_item *it = &ex_hist_pending.items[ex_hist_pending.count++];
+    ex_copy(it->a, (int)sizeof it->a, a ? a : "");
+    ex_copy(it->b, (int)sizeof it->b, b ? b : "");
+}
+
+void explorer_history_record_batch_commit(void)
+{
+    if (!ex_hist_pending_on) return;
+    ex_hist_pending_on = 0;
+    if (ex_hist_pending.count <= 0) return;
+    ex_hist_record_undo(&ex_hist_pending);
+    serial_write("wm: file history ");
+    serial_write(ex_hist_token(ex_hist_pending.kind));
+    serial_write(" count=");
+    serial_write_dec((uint64_t)ex_hist_pending.count);
+    serial_write("\n");
+}
+
+void explorer_history_record(int kind, const char *a, const char *b)
+{
+    explorer_history_record_batch_begin(kind);
+    explorer_history_record_batch_add(a, b);
+    explorer_history_record_batch_commit();
+}
+
+static int ex_hist_apply(const struct ex_hist_entry *e, int undo)
+{
+    int ok = 0;
+    const char *tok = ex_hist_token(e->kind);
+    for (int i = 0; i < e->count; i++) {
+        const char *a = e->items[i].a;
+        const char *b = e->items[i].b;
+        int r = 0;
+        if (e->kind == EX_H_RENAME || e->kind == EX_H_MOVE) {
+            const char *src = undo ? b : a;
+            const char *dst = undo ? a : b;
+            r = vfs_rename(src, dst) == 0;
+            if (r) {
+                serial_write(undo ? "wm: file undo " : "wm: file redo ");
+                serial_write(tok); serial_write(" ");
+                serial_write(src); serial_write(" -> "); serial_write(dst);
+                serial_write("\n");
+                klog(undo ? "wm: file undo %s %s -> %s" : "wm: file redo %s %s -> %s",
+                     tok, src, dst);
+            }
+        } else if (e->kind == EX_H_RECYCLE) {
+            if (undo) {
+                r = vfs_rename(b, a) == 0;
+                if (r) {
+                    char side[140];
+                    ex_hist_sidecar(side, (int)sizeof side, b);
+                    vfs_remove(side);
+                    serial_write("wm: file undo recycle ");
+                    serial_write(b); serial_write(" -> "); serial_write(a);
+                    serial_write("\n");
+                    if (strncmp(a, "/Bureau", 7) == 0 || strncmp(a, "Bureau/", 7) == 0)
+                        serial_write("desk: file restored\n");
+                    klog("wm: file undo recycle %s -> %s", b, a);
+                }
+            } else {
+                r = vfs_rename(a, b) == 0;
+                if (r) {
+                    char side[140];
+                    ex_hist_sidecar(side, (int)sizeof side, b);
+                    int64_t sfd = vfs_open_flags(side, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+                    if (sfd >= 3) { vfs_write(sfd, a, (uint64_t)ex_len(a)); vfs_close(sfd); }
+                    vfs_set_mtime(b, rtc_unix_now());
+                    serial_write("wm: file redo recycle ");
+                    serial_write(a); serial_write(" -> "); serial_write(b);
+                    serial_write("\n");
+                    klog("wm: file redo recycle %s -> %s", a, b);
+                }
+            }
+        } else if (e->kind == EX_H_COPY) {
+            if (undo) {
+                int64_t rr = vfs_remove_tree(b);
+                r = rr == 0 || !vfs_exists(b);
+                if (r) {
+                    serial_write("wm: file undo copy ");
+                    serial_write(a); serial_write(" -> "); serial_write(b);
+                    serial_write("\n");
+                    klog("wm: file undo copy %s (removed %s)", a, b);
+                }
+            } else {
+                r = vfs_copy_path(a, b, NULL, NULL) >= 0;
+                if (r) {
+                    serial_write("wm: file redo copy ");
+                    serial_write(a); serial_write(" -> "); serial_write(b);
+                    serial_write("\n");
+                    klog("wm: file redo copy %s -> %s", a, b);
+                }
+            }
+        }
+        if (r) ok++;
+        else {
+            serial_write(undo ? "wm: file undo refused " : "wm: file redo refused ");
+            serial_write(tok); serial_write("\n");
+            klog(undo ? "wm: file undo refused %s" : "wm: file redo refused %s", tok);
+        }
+    }
+    return ok;
+}
+
+void explorer_history_undo_inst(int inst)
+{
+    if (inst < 0 || inst > 1) inst = 0;
+    ex_inst_enter(inst);
+    if (ex_hist_undo_n <= 0) {
         ex_status_set("Rien a annuler");
+        serial_write("wm: file undo empty\n");
+        ex_save_current();
         return;
     }
-    if (ex_undo_type == 1) {
-        /* rename: reverse */
-        int64_t r = vfs_rename(ex_undo_b, ex_undo_a);
-        if (r == 0) {
-            ex_status_set("Annule");
-            klog("wm: explorer undo rename %s -> %s", ex_undo_b, ex_undo_a);
-        } else {
-            ex_status_set("Annulation impossible");
-            klog("wm: explorer undo rename refused %d", (int)r);
+    struct ex_hist_entry e = ex_hist_undo[ex_hist_undo_n - 1];
+    int ok = ex_hist_apply(&e, 1);
+    if (ok > 0) {
+        ex_hist_undo_n--;
+        if (ex_hist_redo_n >= EX_HIST_MAX) {
+            for (int i = 1; i < EX_HIST_MAX; i++) ex_hist_redo[i - 1] = ex_hist_redo[i];
+            ex_hist_redo_n = EX_HIST_MAX - 1;
         }
-    } else if (ex_undo_type == 2) {
-        /* move: move back */
-        int64_t r = vfs_rename(ex_undo_b, ex_undo_a);
-        if (r == 0) {
-            ex_status_set("Annule");
-            klog("wm: explorer undo move %s -> %s", ex_undo_b, ex_undo_a);
-        } else {
-            ex_status_set("Annulation impossible");
-            klog("wm: explorer undo move refused %d", (int)r);
-        }
-    } else if (ex_undo_type == 3) {
-        /* recycle: restore */
-        /* move from recycle (ex_undo_b) back to original (ex_undo_a) */
-        int64_t r = vfs_rename(ex_undo_b, ex_undo_a);
-        if (r == 0) {
-            /* remove sidecar */
-            char side[140];
-            ex_copy(side, (int)sizeof side, ex_undo_b);
-            ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
-            vfs_remove(side);
-            ex_status_set("Annule");
-            klog("wm: explorer undo recycle %s -> %s", ex_undo_b, ex_undo_a);
-        } else {
-            ex_status_set("Annulation impossible");
-            klog("wm: explorer undo recycle refused %d", (int)r);
-        }
+        ex_hist_redo[ex_hist_redo_n++] = e;
+        ex_status_set("Annule");
+        ex_scan();
+        disk_save();
+        desktop_files_changed();
+        desktop_trash_changed();
+    } else {
+        ex_status_set("Annulation impossible");
     }
-    ex_undo_type = 0;
-    ex_scan();
+    ex_save_current();
+}
+
+void explorer_history_redo_inst(int inst)
+{
+    if (inst < 0 || inst > 1) inst = 0;
+    ex_inst_enter(inst);
+    if (ex_hist_redo_n <= 0) {
+        ex_status_set("Rien a retablir");
+        serial_write("wm: file redo empty\n");
+        ex_save_current();
+        return;
+    }
+    struct ex_hist_entry e = ex_hist_redo[ex_hist_redo_n - 1];
+    int ok = ex_hist_apply(&e, 0);
+    if (ok > 0) {
+        ex_hist_redo_n--;
+        if (ex_hist_undo_n >= EX_HIST_MAX) {
+            for (int i = 1; i < EX_HIST_MAX; i++) ex_hist_undo[i - 1] = ex_hist_undo[i];
+            ex_hist_undo_n = EX_HIST_MAX - 1;
+        }
+        ex_hist_undo[ex_hist_undo_n++] = e;
+        ex_status_set("Retabli");
+        ex_scan();
+        disk_save();
+        desktop_files_changed();
+        desktop_trash_changed();
+    } else {
+        ex_status_set("Retablissement impossible");
+    }
+    ex_save_current();
+}
+
+void explorer_history_undo(void) { explorer_history_undo_inst(0); }
+void explorer_history_redo(void) { explorer_history_redo_inst(0); }
+
+static void ex_undo(void)
+{
+    explorer_history_undo_inst(ex_cur_inst);
 }
 
 static void ex_delete_now(void)
@@ -2899,6 +3102,7 @@ static int ex_recycle(const char *src)
         vfs_write(sfd, src, (uint64_t)ex_len(src));
         vfs_close(sfd);
     }
+    vfs_set_mtime(dst, rtc_unix_now());
     serial_write("wm: explorer recycle ");
     serial_write(src);
     serial_write(" -> ");
@@ -2911,9 +3115,7 @@ static int ex_recycle(const char *src)
     serial_write_dec((uint64_t)ex_trash_count());
     serial_write("\n");
     desktop_trash_changed();
-    ex_undo_type = 3;
-    ex_copy(ex_undo_a, (int)sizeof ex_undo_a, src);
-    ex_copy(ex_undo_b, (int)sizeof ex_undo_b, dst);
+    explorer_history_record(EX_H_RECYCLE, src, dst);
     ex_status_set(tr("place_dans_la_corbeille"));
     ex_sel = -1;
     disk_save();
@@ -3209,14 +3411,13 @@ int explorer_drop_move(const char *src, const char *folder, int copy)
         serial_write("explorer: drop copy ");
         serial_write(ex_base(src));
         serial_write("\n");
+        explorer_history_record(EX_H_COPY, src, dst);
         ex_status_set(tr("copie"));
     } else {
         serial_write("explorer: drop move ");
         serial_write(ex_base(src));
         serial_write("\n");
-        ex_undo_type = 2;
-        ex_copy(ex_undo_a, (int)sizeof ex_undo_a, src);
-        ex_copy(ex_undo_b, (int)sizeof ex_undo_b, dst);
+        explorer_history_record(EX_H_MOVE, src, dst);
         ex_status_set(tr("deplace"));
     }
     ex_scan();
@@ -3526,22 +3727,67 @@ void explorer_dnd_cancel_inst(int inst)
     ex_drag_armed = 0;
     ex_dragging = 0;
     ex_drag_src[0] = '\0';
+    ex_tab_drop_hot = -1;
     ex_save_current();
 }
 void explorer_dnd_cancel(void) { explorer_dnd_cancel_inst(0); }
 
 int explorer_drop_recycle(const char *src) { return ex_recycle(src); }
-void explorer_drop_message_inst(int inst, const char *msg) { ex_inst_enter(inst); ex_status_set(msg); ex_save_current(); }
+void explorer_drop_message_inst(int inst, const char *msg) { ex_inst_enter(inst); ex_status_set(msg); ex_tab_drop_hot = -1; ex_save_current(); }
 void explorer_drop_message(const char *msg) { explorer_drop_message_inst(0, msg); }
 
 /* Resolve the drop target inside an Explorer client rectangle. The caller
  * (desktop.c) owns the drag loop and calls this with the cursor position.
  * Geometry mirrors explorer_draw()/ex_draw_sidebar() exactly. */
+int explorer_tab_drop_hit_inst(int inst, int x, int y, int mx, int my,
+                               char *folder, int foldcap,
+                               int *hx, int *hy, int *hw, int *hh)
+{
+    ex_inst_enter(inst);
+    if (my < y || my >= y + 24 || mx < x + 4) return 0;
+    int t = (mx - (x + 4)) / 124;
+    int tx = x + 4 + t * 124;
+    if (t < 0 || t >= ex_tab_count || mx >= tx + 120) return 0;
+    ex_copy(folder, foldcap, ex_tab_path[t]);
+    *hx = tx; *hy = y + 2; *hw = 120; *hh = 20;
+    if (ex_tab_drop_hot != t) {
+        serial_write("wm: explorer tab drop highlight ");
+        serial_write_dec((uint64_t)(t + 1));
+        serial_write(" ");
+        serial_write(ex_tab_path[t][0] ? ex_tab_path[t] : "C:\\");
+        serial_write("\n");
+        klog("wm: explorer tab drop highlight %d %s", t + 1, ex_tab_path[t]);
+    }
+    ex_tab_drop_hot = t;
+    return 1;
+}
+
+void explorer_tab_drop_activate_inst(int inst, int tab_idx)
+{
+    ex_inst_enter(inst);
+    ex_tab_drop_hot = -1;
+    if (tab_idx >= 0 && tab_idx < ex_tab_count) {
+        if (tab_idx != ex_tab_active) ex_tab_switch_to(tab_idx);
+        else ex_scan();
+        serial_write("wm: explorer rows ");
+        serial_write_dec((uint64_t)ex_count);
+        serial_write("\n");
+        serial_write("explorer: tab drop activate ");
+        serial_write_dec((uint64_t)(tab_idx + 1));
+        serial_write(" ");
+        serial_write(ex_path[0] ? ex_path : "C:\\");
+        serial_write("\n");
+        klog("wm: explorer tab drop activate %d %s", tab_idx + 1, ex_path);
+    }
+    ex_save_current();
+}
+
 int explorer_drop_target_inst(int inst, int x, int y, int w, int h, int mx, int my,
                               const char *src, char *folder, int foldcap,
                               int *hx, int *hy, int *hw, int *hh)
 {
     ex_inst_enter(inst);
+    ex_tab_drop_hot = -1;
     (void)src;
     folder[0] = '\0';
     *hx = *hy = *hw = *hh = 0;
@@ -4341,7 +4587,7 @@ static void ex_set_view(int v)
 static void ex_sort_by(int col)
 {
     if (col < 0) col = 0;
-    if (col > 3) col = 3;
+    if (col > 4) col = 4;
     if (ex_sort_col == col)
         ex_sort_asc = !ex_sort_asc;
     else {
@@ -4358,6 +4604,10 @@ static void ex_sort_by(int col)
     serial_write("\n");
     if (ex_sort_col == 0) {
         serial_write("wm: explorer sort name ");
+        serial_write(ex_sort_asc ? "asc" : "desc");
+        serial_write("\n");
+    } else if (ex_sort_col == 4) {
+        serial_write("wm: explorer sort orig ");
         serial_write(ex_sort_asc ? "asc" : "desc");
         serial_write("\n");
     }
@@ -4442,7 +4692,10 @@ static void explorer_draw_body(int x, int y, int w, int h)
         int tw = 120;
         uint32_t bg = (t == ex_tab_active) ? C_WHITE_CHROME : gfx_rgb(0xD8, 0xD8, 0xD8);
         if (ex_tab_drag_active && t == ex_tab_drag_from) bg = C_HOVER_CHROME;
+        if (ex_tab_drop_hot == t) bg = C_SEL_CHROME;
         gfx_round_rect(tabx, y + 2, tw, 20, 4, bg);
+        if (ex_tab_drop_hot == t)
+            gfx_frame(tabx, y + 2, tw, 20, C_ACCENT_CHROME);
         gfx_text_ui_ellipsis(tabx + 8, y + 7, ex_tab_path[t][0] ? ex_tab_path[t] : "Nouvel onglet", tw - 26, C_INK_CHROME);
         /* close button */
         gfx_text_ui(tabx + tw - 14, y + 7, "x", C_MUTED_CHROME);
@@ -4716,7 +4969,26 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (icon_rows < 1) icon_rows = 1;
     int shown = (ex_view == 1) ? icon_rows : vis;
 
-    if (ex_view == 0) {
+    int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0;
+    if (ex_view == 0 && is_bin) {
+        gfx_text_ui(cx0 + 44, ly, "Nom", C_MUTED_CHROME);
+        if (ex_sort_col == 0)
+            gfx_text_ui(cx0 + 44 + gfx_text_ui_width("Nom") + 6, ly,
+                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
+        gfx_text_ui(cx0 + 180, ly, "Emplacement d'origine", C_MUTED_CHROME);
+        if (ex_sort_col == 4)
+            gfx_text_ui(cx0 + 180 + gfx_text_ui_width("Emplacement d'origine") + 4, ly,
+                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
+        gfx_text_ui(cx0 + 350, ly, "Date de suppression", C_MUTED_CHROME);
+        if (ex_sort_col == 1)
+            gfx_text_ui(cx0 + 350 + gfx_text_ui_width("Date de suppression") + 4, ly,
+                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
+        gfx_text_ui(cx0 + 490, ly, "Taille", C_MUTED_CHROME);
+        if (ex_sort_col == 3)
+            gfx_text_ui(cx0 + 490 + gfx_text_ui_width("Taille") + 4, ly,
+                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
+        gfx_fill(cx0 + 8, ly + 18, list_cw - 16, 1, C_BORDER_CHROME);
+    } else if (ex_view == 0) {
         gfx_text_ui(cx0 + 44, ly, "Nom", C_MUTED_CHROME);
         if (ex_sort_col == 0)
             gfx_text_ui(cx0 + 44 + gfx_text_ui_width("Nom") + 6, ly,
@@ -4846,7 +5118,26 @@ static void explorer_draw_body(int x, int y, int w, int h)
                               ry + (EX_ROW_H - isz) / 2);
             }
 
-            if (ex_view == 0) {
+            if (ex_view == 0 && is_bin) {
+                if (ex_inline && i == ex_sel) {
+                    gfx_fill(cx0 + 42, ry + 3, 124, 20, C_WHITE_CHROME);
+                    gfx_frame(cx0 + 42, ry + 3, 124, 20, C_ACCENT_CHROME);
+                    gfx_text_ui_ellipsis(cx0 + 46, ry + 6, ex_inline_buf, 116, C_INK_CHROME);
+                } else {
+                    gfx_text_ui_ellipsis(cx0 + 44, ry + 6, ex_rows[i].name, 124, C_INK_CHROME);
+                }
+                gfx_text_ui_ellipsis(cx0 + 180, ry + 6,
+                                     ex_rows[i].orig[0] ? ex_rows[i].orig : "-", 160,
+                                     C_MUTED_CHROME);
+                char date[24];
+                ex_fmt_date(ex_rows[i].mtime, date, (int)sizeof date);
+                gfx_text_ui_ellipsis(cx0 + 350, ry + 6, date, 132, C_MUTED_CHROME);
+                if (!ex_rows[i].dir) {
+                    char sz[20];
+                    ex_fmt_size(ex_rows[i].size, sz);
+                    gfx_text_ui(cx0 + 490, ry + 6, sz, C_MUTED_CHROME);
+                }
+            } else if (ex_view == 0) {
                 if (ex_inline && i == ex_sel) {
                     gfx_fill(cx0 + 42, ry + 3, 130, 20, C_WHITE_CHROME);
                     gfx_frame(cx0 + 42, ry + 3, 130, 20, C_ACCENT_CHROME);
@@ -5880,10 +6171,17 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         if (ex_view == 0 && mx >= _cx0 + 8 && mx < _cx0 + list_cw - 8 &&
             my >= ly && my < ly + 22) {
             int col;
-            if (mx < _cx0 + 178) col = 0;
-            else if (mx < _cx0 + 250) col = 3;
-            else if (mx < _cx0 + 360) col = 2;
-            else col = 1;
+            if (strcmp(ex_path, tr("recycle_bin")) == 0) {
+                if (mx < _cx0 + 172) col = 0;
+                else if (mx < _cx0 + 344) col = 4;
+                else if (mx < _cx0 + 482) col = 1;
+                else col = 3;
+            } else {
+                if (mx < _cx0 + 178) col = 0;
+                else if (mx < _cx0 + 250) col = 3;
+                else if (mx < _cx0 + 360) col = 2;
+                else col = 1;
+            }
             ex_sort_by(col);
             return 1;
         }
