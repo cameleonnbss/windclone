@@ -6809,7 +6809,7 @@ int desktop_typing(void)
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
                fk == WIN_SNIP || fk == WIN_CALENDAR || fk == WIN_CLOCK);
-    return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
+    return gfx_ready() && (oobe_active || login_active || run_open || search_open || uac_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
                            fileclip_modal() || app);

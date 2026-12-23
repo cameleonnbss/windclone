@@ -148,6 +148,27 @@ jobs:
           print('CLOCKWIN OK')
           PY
 
+      - name: Éditeur de registre (regedit)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso regedit captures/regedit.png > /tmp/shot-regedit.log 2>&1
+          echo "=== regedit log ==="; cat /tmp/shot-regedit.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-regedit.log','rb').read().decode('latin-1','replace')
+          need = ["uac: accepted", "regedit: opened", "regedit: key HKEY_CURRENT_USER",
+                  "regedit: search explorateur results",
+                  "regedit: found HKEY_LOCAL_MACHINE\\Explorateur",
+                  "regedit: read-only HKEY_LOCAL_MACHINE\\Explorateur",
+                  "regedit: jumped HKEY_CURRENT_USER"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: regedit missing %s' % n)
+          print('REGEDIT OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

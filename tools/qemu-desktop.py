@@ -9711,6 +9711,7 @@ MARKERS = {
     "snipwin":  ["snipwin: opened", "snipping: clipboard", "snipping: saved /Images/Captures"],
     "calendarwin": ["calendar: opened", "calendar: event added Reunion", "calendar: reminder Reunion"],
     "clockwin": ["clock: opened", "clock: stopwatch lap 1", "clock: timer done"],
+    "regedit":  ["regedit: opened", "regedit: found HKEY_LOCAL_MACHINE\\Explorateur", "regedit: read-only"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
     "winshortcuts": ["wm: shortcut Win+E", "notewin: close confirm",
@@ -14348,6 +14349,61 @@ def run_clockwin_scenario(iso, shot=None):
     print("    ok: clockwin -> heure mondiale, chronometre avec tour, minuteur avec alarme sonore et notification")
 
 
+def run_regedit_scenario(iso, shot=None):
+    disk = _fresh_disk("regedit")
+    log, monp, qmpp = ("/tmp/wc-regedit.log", "/tmp/wc-regedit-mon", "/tmp/wc-regedit-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("regedit")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"uac: prompt regedit", 20)
+        mon.key("o")
+        _settings_wait_after(log, mark, r"uac: accepted", 20)
+        _settings_wait_after(log, mark, r"regedit: opened \d+ keys", 20)
+        _settings_wait_after(log, mark, r"regedit: key HKEY_CURRENT_USER", 20)
+        time.sleep(0.4)
+        # Case-insensitive search across both hives; the read-only HKLM key wins.
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"regedit: search mode", 20)
+        mon.type_text("explorateur")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"regedit: search explorateur results [1-9]\d*", 20)
+        _settings_wait_after(log, mark, r"regedit: found HKEY_LOCAL_MACHINE\\Explorateur", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-regedit.png")
+        if shot:
+            mon.shot(shot)
+        # HKLM is read-only: adding a value is refused with an explicit log.
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"regedit: read-only HKEY_LOCAL_MACHINE\\Explorateur", 20)
+        # Jump to the user hive by path, then edit a value under HKCU.
+        mark = _log_size(log)
+        mon.key("g")
+        _settings_wait_after(log, mark, r"regedit: path edit", 20)
+        mon.type_text("HKEY_CURRENT_USER")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"regedit: jumped HKEY_CURRENT_USER", 20)
+        # Search a known HKCU setting and confirm the found key is under HKCU.
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"regedit: search mode", 20)
+        mon.type_text("bureau")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"regedit: search bureau results [1-9]\d*", 20)
+        _settings_wait_after(log, mark, r"regedit: found HKEY_CURRENT_USER", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-regedit-done.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: regedit -> HKEY_CURRENT_USER / HKEY_LOCAL_MACHINE, lecture /settings.ini /explorer.ini /desktop.ini, recherche et cle en lecture seule")
+
+
 def run_neticon_scenario(iso, shot=None):
     disk = _fresh_disk("neticon")
     log, monp, qmpp = ("/tmp/wc-neticon.log", "/tmp/wc-neticon-mon", "/tmp/wc-neticon-qmp")
@@ -18083,6 +18139,9 @@ def main():
         return
     if sc == "clockwin":
         run_clockwin_scenario(iso, shot)
+        return
+    if sc == "regedit":
+        run_regedit_scenario(iso, shot)
         return
 
     if sc == "neticon":
