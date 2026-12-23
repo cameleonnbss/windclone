@@ -1822,6 +1822,109 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-github.png")
         print("GITHUBSHOT OK: title=%s" % title)
 
+    elif sc == "githubpages":
+        # Real GitHub repository pages: clean reader view with working tabs
+        # (Code, Issues, Pull requests, Releases, README), clickable lists and
+        # README article extracted from the blob page.
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
+        time.sleep(2.0)
+        checks = []
+        pages = [
+            ("https://github.com/psf/requests", r"browser: title .*psf/requests",
+             "github clean html", ("Code", "Issues", "Pull requests", "Releases", "README", "Fichiers:")),
+            ("https://github.com/psf/requests/issues", r"browser: title .*Issues",
+             "github clean html", ("[1] Code", "[2] Issues", "[4] ")),
+            ("https://github.com/psf/requests/releases", r"browser: title .*Releases",
+             "github clean html", ("[1] Code", "[2] Issues", "[4] ")),
+            ("https://github.com/psf/requests/blob/main/README.md", r"browser: title .*psf/requests",
+             "github clean html", ("Requests",)),
+        ]
+        for idx, (url, title_rx, clean_txt, needles) in enumerate(pages):
+            mon.key("ctrl-l")
+            time.sleep(0.4)
+            mark = len(read_log())
+            mon.type_text(url)
+            mon.key("ret")
+            mark, _ = wait_serial_after(mark, r"browser: navigate " + re.escape(url), timeout=30)
+            mark, _ = wait_serial_after(mark, clean_txt, timeout=120)
+            mark, tm = wait_serial_after(mark, title_rx, timeout=60)
+            time.sleep(0.6)
+            txt = read_log()[max(0, mark - 4000):]
+            for nd in needles:
+                if nd not in txt:
+                    raise SystemExit("githubpages: %s missing %r in log tail" % (url, nd))
+            if not re.search(r"browser: links [1-9]\d*", txt):
+                raise SystemExit("githubpages: no links logged for %s" % url)
+            time.sleep(0.5)
+            mon.shot("/tmp/wc-github-%d.png" % idx)
+            checks.append(tm.group(0))
+            if idx == 1:
+                # The list entries are real links: digit 4 opens the first issue.
+                mark = len(read_log())
+                mon.key("4")
+                mark, _ = wait_serial_after(mark, r"browser: navigate https://github\.com(?::443)?/psf/requests/issues/\d+", timeout=30)
+                mark, _ = wait_serial_after(mark, r"browser: title ", timeout=120)
+                checks.append("click issue -> OK")
+        print("GITHUBPAGES OK: " + "; ".join(checks))
+
+    elif sc == "youtubelogin":
+        # Real YouTube home: "Se connecter" link opens the Google login form
+        # served by accounts.google.com over HTTPS.
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.4)
+        mark = len(read_log())
+        mon.type_text("https://www.youtube.com\n")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube - Accueil", timeout=180)
+        time.sleep(0.8)
+        txt = read_log()[mark:]
+        if "Se connecter" not in txt:
+            raise SystemExit("youtubelogin: YouTube home has no Se connecter link")
+        if "Miniature" not in txt or "[3]" not in txt:
+            raise SystemExit("youtubelogin: YouTube home lists no video link")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-youtube-login-home.png")
+        # First link of the page is Se connecter; digit 1 opens it.
+        mark = len(read_log())
+        mon.key("1")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://accounts\.google\.com/ServiceLogin", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: google login form", timeout=180)
+        mark, _ = wait_serial_after(mark, r"browser: title Connexion Google", timeout=60)
+        time.sleep(0.8)
+        txt = read_log()[max(0, mark - 4000):]
+        for nd in ("Adresse e-mail", "Connexion Google"):
+            if nd not in txt:
+                raise SystemExit("youtubelogin: Google form missing %r" % nd)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-google-login.png")
+        print("YOUTUBELOGIN OK: YouTube home video links + Se connecter -> Google login form")
+
     elif sc == "youtubeshot":
         # Real YouTube watch URL: the browser gets title/author via oEmbed HTTPS
         # and renders them as a readable page.
@@ -10102,6 +10205,10 @@ MARKERS = {
                     "browser: fetch failed url=http://10.0.2.2:8080/nope.html stage=HTTP code=404"],
     "browsersites": ["browser: navigate https://github.com",
                      "browser: navigate https://youtube.com"],
+    "githubpages": ["browser: github clean html", "browser: navigate https://github.com/psf/requests"],
+    "youtubelogin": ["browser: navigate https://www.youtube.com",
+                     "browser: navigate https://accounts.google.com/ServiceLogin",
+                     "browser: title Connexion Google", "browser: google login form"],
     "browsertest": ["browser: rendered", "browser: title WindClone Media",
                   "browser: image 120x68 decoded", "wm: image 120x68",
                   "browser: downloaded", "browser: favorite ",
@@ -17443,7 +17550,8 @@ def main():
         udp_thread.start()
     rtc_base = "2026-08-21T05:37:13"
     if sc in ("browsersites", "browserhttps", "browserca", "https_real",
-              "githubshot", "youtubeshot", "tls", "tlscert", "ytstream"):
+              "githubshot", "youtubeshot", "tls", "tlscert", "ytstream",
+              "githubpages", "youtubelogin"):
         rtc_base = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     proc = subprocess.Popen(
         ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
