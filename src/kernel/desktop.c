@@ -9599,6 +9599,9 @@ static void login_attempt(void)
             login_err = 1;
             login_pw_len = 0;
             login_pw[0] = '\0';
+            serial_write("wm: login refused attempt ");
+            serial_write_dec((uint64_t)login_fail_count);
+            serial_write("\n");
             klog("wm: login refused");
             if (login_fail_count >= 3) {
                 login_lockout_until = timer_ticks() + 3000;
@@ -10063,6 +10066,8 @@ static void login_lock(void)
     login_active = 1;
     login_locked = 1;
     login_err = 0;
+    login_fail_count = 0;
+    login_lockout_until = 0;
     login_pw_len = 0;
     login_pw[0] = '\0';
     run_open = 0;
@@ -10613,10 +10618,17 @@ static void draw_login(int W, int H)
     if (login_lockout_until != 0 && timer_ticks() < login_lockout_until) {
         gfx_text_ui(x + 40, y + 306, "Trop d'erreurs. Reessayez dans 30 s.",
                     gfx_rgb(0xC4, 0x2B, 0x1C));
-    } else if (login_err)
-        gfx_text_ui(x + 40, y + 306, "Mot de passe incorrect.",
-                    gfx_rgb(0xC4, 0x2B, 0x1C));
-    else
+    } else if (login_err) {
+        char el[72]; int en = 0;
+        const char *pre = "Mot de passe incorrect (tentative ";
+        for (int i = 0; pre[i]; i++) el[en++] = pre[i];
+        int v = login_fail_count > 0 ? login_fail_count : 1;
+        el[en++] = (char)('0' + v);
+        const char *suf = "/3)";
+        for (int i = 0; suf[i]; i++) el[en++] = suf[i];
+        el[en] = '\0';
+        gfx_text_ui(x + 40, y + 306, el, gfx_rgb(0xC4, 0x2B, 0x1C));
+    } else
         gfx_text_ui(x + 40, y + 306,
                     login_locked ? tr("le_mot_de_passe_est_verifie_sur_cet_ecran") :
                     "Laissez vide pour ouvrir une session sans mot de passe.", C_MUTED);

@@ -73,6 +73,24 @@ static int dns_len;
 static int net_test_active;
 static char net_test_status[40];
 
+/* Simulated Wi-Fi adapter: deterministic detected networks, a password
+ * check and one remembered network restored at boot. */
+struct s_wifi_net { const char *ssid; const char *pw; int signal; };
+static const struct s_wifi_net wifi_nets[3] = {
+    { "WindNet", "windclone", 4 },
+    { "WindClone-5G", "windclone5g", 3 },
+    { "CafeLibre", "cafe123", 2 },
+};
+#define WIFI_N 3
+static int wifi_sel = -1;
+static int wifi_connected = -1;
+static int wifi_edit;
+static char wifi_pw[32];
+static int wifi_pw_len;
+static char wifi_status[72];
+static char setting_wifi_ssid[32];
+static char setting_wifi_pw[32];
+
 static void set_copy(char *dst, const char *src, int cap);
 static void settings_save(void);
 
@@ -840,6 +858,64 @@ static void settings_net_poll(void)
     }
 }
 
+static void wifi_status_set(const char *s)
+{
+    int i = 0;
+    while (s && s[i] && i < (int)sizeof wifi_status - 1) { wifi_status[i] = s[i]; i++; }
+    wifi_status[i] = '\0';
+}
+
+static void settings_wifi_reconnect_boot(void)
+{
+    if (!setting_wifi_ssid[0]) return;
+    for (int i = 0; i < WIFI_N; i++) {
+        if (strcmp(wifi_nets[i].ssid, setting_wifi_ssid) == 0 &&
+            strcmp(wifi_nets[i].pw, setting_wifi_pw) == 0) {
+            wifi_sel = i;
+            wifi_connected = i;
+            set_copy(wifi_status, "Connecte a ", (int)sizeof wifi_status);
+            int l = 0; while (wifi_status[l]) l++;
+            set_copy(wifi_status + l, wifi_nets[i].ssid, (int)sizeof wifi_status - l);
+            serial_write("wifi: reconnected "); serial_write(wifi_nets[i].ssid); serial_write("\n");
+            serial_write("settings: wifi reconnecte "); serial_write(wifi_nets[i].ssid); serial_write("\n");
+            return;
+        }
+    }
+    wifi_status_set("Reseau memorise indisponible");
+    serial_write("wifi: reconnect failed "); serial_write(setting_wifi_ssid); serial_write("\n");
+}
+
+static void settings_wifi_commit(void)
+{
+    if (wifi_sel < 0 || wifi_sel >= WIFI_N) {
+        wifi_status_set("Selectionnez un reseau");
+        serial_write("settings: wifi no selection\n");
+        wifi_edit = 0;
+        return;
+    }
+    wifi_pw[wifi_pw_len] = '\0';
+    wifi_edit = 0;
+    int pw_ok = (strcmp(wifi_pw, wifi_nets[wifi_sel].pw) == 0);
+    wifi_pw_len = 0;
+    wifi_pw[0] = '\0';
+    if (!pw_ok) {
+        wifi_status_set("Mot de passe incorrect");
+        wifi_connected = -1;
+        serial_write("wifi: password wrong "); serial_write(wifi_nets[wifi_sel].ssid); serial_write("\n");
+        serial_write("settings: wifi password wrong "); serial_write(wifi_nets[wifi_sel].ssid); serial_write("\n");
+        return;
+    }
+    wifi_connected = wifi_sel;
+    set_copy(setting_wifi_ssid, wifi_nets[wifi_sel].ssid, (int)sizeof setting_wifi_ssid);
+    set_copy(setting_wifi_pw, wifi_nets[wifi_sel].pw, (int)sizeof setting_wifi_pw);
+    set_copy(wifi_status, "Connecte a ", (int)sizeof wifi_status);
+    int l = 0; while (wifi_status[l]) l++;
+    set_copy(wifi_status + l, wifi_nets[wifi_sel].ssid, (int)sizeof wifi_status - l);
+    settings_save();
+    serial_write("wifi: connected "); serial_write(wifi_nets[wifi_sel].ssid); serial_write("\n");
+    serial_write("settings: wifi connected "); serial_write(wifi_nets[wifi_sel].ssid); serial_write("\n");
+}
+
 static void page_network(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
@@ -887,6 +963,51 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(x, y + 350, net_test_status, C_MUTED_S);
     else if (dns_edit)
         gfx_text_ui(x, y + 350, "Entree pour appliquer - Echap pour annuler", C_MUTED_S);
+
+    /* Wi-Fi: detected networks, password and connection state. */
+    gfx_fill(x, y + 372, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 384, "Wi-Fi", C_INK_S);
+    gfx_text_ui(x + 54, y + 386, "Reseaux detectes", C_MUTED_S);
+    for (int i = 0; i < WIFI_N; i++) {
+        int ry = y + 408 + i * 28;
+        int sel = (wifi_sel == i), conn = (wifi_connected == i);
+        gfx_round_rect(x, ry, w, 26, 4, sel ? C_HOVER_S : C_CARD_S);
+        gfx_round_rect(x, ry, w, 26, 4, sel ? C_ACCENT_S : C_BORDER_S);
+        gfx_text_ui_bold(x + 12, ry + 6, wifi_nets[i].ssid, C_INK_S);
+        char sig[24]; int sn = 0;
+        const char *s1 = "Signal ";
+        for (int k = 0; s1[k]; k++) sig[sn++] = s1[k];
+        sig[sn++] = (char)('0' + wifi_nets[i].signal); sig[sn++] = '/'; sig[sn++] = '4';
+        sig[sn] = '\0';
+        gfx_text_ui(x + w - 110, ry + 6, sig, C_MUTED_S);
+        if (conn) gfx_text_ui(x + w - 42, ry + 6, "OK", gfx_rgb(0x10, 0x7C, 0x10));
+        else if (strcmp(setting_wifi_ssid, wifi_nets[i].ssid) == 0)
+            gfx_text_ui(x + w - 78, ry + 6, "Memorise", C_MUTED_S);
+    }
+    int wfy = y + 500, wfw = 250, wfh = 28;
+    gfx_round_rect(x, wfy, wfw, wfh, 4, C_FIELD_S);
+    gfx_round_rect(x, wfy, wfw, wfh, 4, wifi_edit ? C_ACCENT_S : C_BORDER_S);
+    if (wifi_pw_len > 0) {
+        char masked[32];
+        for (int i = 0; i < wifi_pw_len; i++) masked[i] = '*';
+        masked[wifi_pw_len] = '\0';
+        gfx_text_ui(x + 8, wfy + 7, masked, C_INK_S);
+    } else if (!wifi_edit) {
+        gfx_text_ui(x + 8, wfy + 7, "Mot de passe Wi-Fi", C_MUTED_S);
+    }
+    if (wifi_edit)
+        gfx_fill(x + 8 + wifi_pw_len * 7, wfy + 5, 1, wfh - 10, C_INK_S);
+    gfx_round_rect(x + 262, wfy, 132, 28, 4, C_ACCENT_S);
+    gfx_text_ui(x + 262 + (132 - gfx_text_ui_width("Se connecter")) / 2, wfy + 8,
+                "Se connecter", C_WHITE_S);
+    if (wifi_status[0]) {
+        uint32_t col = C_MUTED_S;
+        if (strncmp(wifi_status, "Mot de passe incorrect", 22) == 0) col = gfx_rgb(0xC4, 0x2B, 0x1C);
+        else if (strncmp(wifi_status, "Connecte a ", 11) == 0) col = gfx_rgb(0x10, 0x7C, 0x10);
+        gfx_text_ui(x, y + 538, wifi_status, col);
+    } else {
+        gfx_text_ui(x, y + 538, "Choisissez un reseau puis saisissez son mot de passe.", C_MUTED_S);
+    }
 }
 
 static void page_display(int x, int y, int w, int h, int mx, int my)
@@ -1346,6 +1467,10 @@ static void settings_save(void)
     settings_append(buf, &p, setting_net_gw);
     settings_append(buf, &p, "\ndns=");
     settings_append(buf, &p, setting_net_dns);
+    settings_append(buf, &p, "\nwifi=");
+    settings_append(buf, &p, setting_wifi_ssid);
+    settings_append(buf, &p, "\nwifi_pw=");
+    settings_append(buf, &p, setting_wifi_pw);
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
@@ -1398,6 +1523,14 @@ void settings_load(void)
     set_copy(setting_net_mask, "255.255.255.0", 16);
     set_copy(setting_net_gw, "10.0.2.2", 16);
     set_copy(setting_net_dns, "10.0.2.3", 16);
+    setting_wifi_ssid[0] = '\0';
+    setting_wifi_pw[0] = '\0';
+    wifi_sel = -1;
+    wifi_connected = -1;
+    wifi_status[0] = '\0';
+    wifi_edit = 0;
+    wifi_pw_len = 0;
+    wifi_pw[0] = '\0';
     int i = 0;
     const char *d = "user";
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
@@ -1519,6 +1652,8 @@ void settings_load(void)
             else if (strncmp(q, "mask=", 5) == 0) set_copy_line(setting_net_mask, q + 5, 16);
             else if (strncmp(q, "gw=", 3) == 0) set_copy_line(setting_net_gw, q + 3, 16);
             else if (strncmp(q, "dns=", 4) == 0) set_copy_line(setting_net_dns, q + 4, 16);
+            else if (strncmp(q, "wifi=", 5) == 0) set_copy_line(setting_wifi_ssid, q + 5, (int)sizeof setting_wifi_ssid);
+            else if (strncmp(q, "wifi_pw=", 8) == 0) set_copy_line(setting_wifi_pw, q + 8, (int)sizeof setting_wifi_pw);
         }
         if ((q == buf || q[-1] == '\n') && in_user) {
             if (strncmp(q, "nom=", 4) == 0) {
@@ -1735,6 +1870,7 @@ void settings_load(void)
     serial_write(" contrast=");
     serial_write(setting_contrast ? "high" : "off");
     serial_write("\n");
+    settings_wifi_reconnect_boot();
     serial_write("settings: loaded\n");
 }
 
@@ -1846,11 +1982,31 @@ static void settings_pw_submit(void)
 
 int settings_typing(void)
 {
-    return name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || dns_edit;
+    return name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || dns_edit || wifi_edit;
 }
 
 int settings_key(int ch)
 {
+    if (wifi_edit) {
+        if (ch == 27) {
+            wifi_edit = 0;
+            serial_write("settings: wifi edit cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            settings_wifi_commit();
+            return 1;
+        }
+        if (ch == '\b') {
+            if (wifi_pw_len > 0) { wifi_pw_len--; wifi_pw[wifi_pw_len] = '\0'; }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && wifi_pw_len < (int)sizeof wifi_pw - 1) {
+            wifi_pw[wifi_pw_len++] = (char)ch;
+            wifi_pw[wifi_pw_len] = '\0';
+        }
+        return 1;
+    }
     if (dns_edit) {
         if (ch == 27) {
             dns_edit = 0;
@@ -2851,6 +3007,31 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         }
         if (mx >= cx + 182 && mx < cx + 382 && my >= ay && my < ay + 32) {
             settings_net_test();
+            return 1;
+        }
+        for (int i = 0; i < WIFI_N; i++) {
+            int ry = py + 408 + i * 28;
+            if (mx >= cx && mx < cx + cw && my >= ry && my < ry + 26) {
+                wifi_sel = i;
+                wifi_edit = 0;
+                wifi_pw_len = 0;
+                wifi_pw[0] = '\0';
+                wifi_status_set("Selectionne : ");
+                int l = 0; while (wifi_status[l]) l++;
+                set_copy(wifi_status + l, wifi_nets[i].ssid, (int)sizeof wifi_status - l);
+                serial_write("settings: wifi select "); serial_write(wifi_nets[i].ssid); serial_write("\n");
+                return 1;
+            }
+        }
+        if (mx >= cx && mx < cx + 250 && my >= py + 500 && my < py + 528) {
+            wifi_edit = 1;
+            net_test_status[0] = '\0';
+            serial_write("settings: editing wifi password\n");
+            return 1;
+        }
+        if (mx >= cx + 262 && mx < cx + 394 && my >= py + 500 && my < py + 528) {
+            if (dns_edit) settings_dns_commit();
+            settings_wifi_commit();
             return 1;
         }
         return 1;

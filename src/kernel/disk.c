@@ -268,6 +268,10 @@ void disk_init(void)
                 }
             }
         }
+        uint32_t ctime32 = get_u32(e + 116);
+        uint32_t mtime32 = get_u32(e + 120);
+        if (ctime32 != 0) tmpfs_set_ctime(idx, (uint64_t)ctime32);
+        if (mtime32 != 0) tmpfs_set_mtime(idx, (uint64_t)mtime32);
     }
     serial_write("journal: replayed\n");
     serial_write("persist: loaded\n");
@@ -312,6 +316,8 @@ void disk_save(void)
             if (ol > 31) ol = 31;
             memcpy(e + 84, own, ol);
         }
+        put_u32(e + 116, (uint32_t)tmpfs_ctime(i));
+        put_u32(e + 120, (uint32_t)tmpfs_mtime(i));
 
         if (!isdir && sz > 0) {
             uint8_t *d = tmpfs_data(i);

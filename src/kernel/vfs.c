@@ -520,6 +520,50 @@ uint64_t vfs_mtime(const char *path)
     return idx >= 0 ? tmpfs_mtime(idx) : 0;
 }
 
+uint64_t vfs_ctime(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    if (route_path(path, scratch, sizeof scratch, &rpath, &fatvol) < 0)
+        return 0;
+    if (fatvol >= 0)
+        return 0;
+    const struct initrd_file *f = initrd_find(rpath);
+    if (f)
+        return f->mtime;
+    char name[TMPFS_NAME_MAX];
+    if (tmpfs_norm(rpath, name, sizeof name) != 0)
+        return 0;
+    int idx = tmpfs_lookup(name);
+    return idx >= 0 ? tmpfs_ctime(idx) : 0;
+}
+
+int64_t vfs_set_ctime(const char *path, uint64_t ctime)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0)
+        return 0;
+    if (initrd_find(rpath) != NULL)
+        return WC_EPERM;
+    char name[TMPFS_NAME_MAX];
+    rr = tmpfs_norm(rpath, name, sizeof name);
+    if (rr != 0) return rr;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0)
+        return WC_ENOENT;
+    tmpfs_set_ctime(idx, ctime);
+    return 0;
+}
+
 int64_t vfs_set_mtime(const char *path, uint64_t mtime)
 {
     if (path == NULL || path[0] == '\0')
@@ -794,12 +838,15 @@ static int64_t copy_one_file(const char *from, const char *to,
     }
 
     uint64_t mt = vfs_mtime(from);
+    uint64_t ct = vfs_ctime(from);
     vfs_close(in);
     int64_t wr = vfs_close(out);
     if (wr < 0)
         return wr;
     if (mt != 0)
         vfs_set_mtime(to, mt);
+    if (ct != 0)
+        vfs_set_ctime(to, ct);
     n->files++;
     n->bytes += (uint64_t)total;
     return 0;

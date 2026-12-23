@@ -59,13 +59,14 @@ static int rot = 0;
 static int view_w, view_h, view_dirty = 1;
 static int info_open;
 static int slideshow;
+static int slide_paused;
 static uint64_t slide_next;
 static int scrolled;
 static char status[192];
 static const int zooms[] = { 50, 75, 100, 150, 200 };
 static int sort_mode;          /* 0 name, 1 date (newest first) */
-static int slide_idx = 2;
-static const int slide_secs[] = { 1, 2, 3, 5, 10 };
+static int slide_idx = 0;
+static const int slide_secs[] = { 3, 5, 10 };
 static char meta_desc[128];
 static char meta_date[32];
 static unsigned bmp_bpp, bmp_dib, bmp_comp;
@@ -456,6 +457,7 @@ static void build_status(void)
     pappend("%  "); pappend(tr("photos_rot")); pappend(" "); pnum((unsigned)rot);
     pappend("  "); pappend(sort_mode ? "Tri date" : "Tri nom");
     pappend("  Int "); pnum((unsigned)slide_secs[slide_idx]); pappend("s");
+    if (slideshow && slide_paused) pappend("  Pause");
 }
 
 static int load_current(void);
@@ -475,27 +477,27 @@ static void toggle_sort(void)
     log_sort(sort_mode ? "date" : "name");
 }
 
-static void interval_step(int d)
+static void interval_set(int idx)
 {
-    int z = slide_idx + d;
-    if (z < 0) z = 0;
-    if (z > 4) z = 4;
-    slide_idx = z;
-    if (slideshow) slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
+    if (idx < 0) idx = 0;
+    if (idx > 2) idx = 2;
+    slide_idx = idx;
+    if (slideshow && !slide_paused)
+        slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
     serial_write("photo: interval ");
     serial_write_dec((uint64_t)slide_secs[slide_idx]);
     serial_write("s\n");
     build_status();
 }
 
+static void interval_step(int d)
+{
+    interval_set(slide_idx + d);
+}
+
 static void interval_cycle(void)
 {
-    slide_idx = (slide_idx + 1) % 5;
-    if (slideshow) slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
-    serial_write("photo: interval ");
-    serial_write_dec((uint64_t)slide_secs[slide_idx]);
-    serial_write("s\n");
-    build_status();
+    interval_set((slide_idx + 1) % 3);
 }
 
 static int load_current(void)
@@ -743,7 +745,8 @@ void photowin_open(const char *path)
     rot = 0;
     zoom_idx = 2;
     sort_mode = 0;
-    slide_idx = 2;
+    slide_idx = 0;
+    slide_paused = 0;
     meta_desc[0] = '\0';
     meta_date[0] = '\0';
     view_dirty = 1;
@@ -786,7 +789,7 @@ void photowin_close(void)
 
 int photowin_tick(void)
 {
-    if (!active || !slideshow || count <= 1) return 0;
+    if (!active || !slideshow || slide_paused || count <= 1) return 0;
     uint64_t now = timer_ticks();
     if (now < slide_next) return 0;
     slide_next = now + (uint64_t)slide_secs[slide_idx] * 100ULL;
@@ -797,12 +800,30 @@ int photowin_tick(void)
 static void toggle_slideshow(void)
 {
     slideshow = !slideshow;
+    slide_paused = 0;
     if (slideshow) {
         slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
         serial_write("photo: slideshow on\n");
     } else {
         serial_write("photo: slideshow off\n");
     }
+    build_status();
+}
+
+static void toggle_pause(void)
+{
+    if (!slideshow) {
+        serial_write("photo: pause ignored\n");
+        return;
+    }
+    slide_paused = !slide_paused;
+    if (slide_paused) {
+        serial_write("photo: slideshow paused\n");
+    } else {
+        slide_next = timer_ticks() + (uint64_t)slide_secs[slide_idx] * 100ULL;
+        serial_write("photo: slideshow resumed\n");
+    }
+    build_status();
 }
 
 void photowin_key(int ch)
@@ -832,6 +853,7 @@ void photowin_key(int ch)
     }
     if (ch == 19) { save_current(); return; }
     if (ch == ' ' || ch == 'd' || ch == 'D') { toggle_slideshow(); return; }
+    if (ch == 'p' || ch == 'P') { toggle_pause(); return; }
     if (ch == 'i' || ch == 'I') {
         info_open = !info_open;
         serial_write("photo: info "); serial_write(info_path); serial_write("\n");
@@ -878,14 +900,17 @@ void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
             serial_write("photo: zoom "); serial_write_dec((uint64_t)zooms[zoom_idx]); serial_write("\n");
             return;
         }
-        if (mx >= wx + 112 && mx < wx + 222) { toggle_slideshow(); return; }
-        if (mx >= wx + 228 && mx < wx + 304) {
+        if (mx >= wx + 112 && mx < wx + 206) { toggle_slideshow(); return; }
+        if (mx >= wx + 212 && mx < wx + 312) { toggle_pause(); return; }
+        if (mx >= wx + 318 && mx < wx + 362) { interval_set(0); return; }
+        if (mx >= wx + 366 && mx < wx + 410) { interval_set(1); return; }
+        if (mx >= wx + 414 && mx < wx + 466) { interval_set(2); return; }
+        if (mx >= wx + 474 && mx < wx + 530) {
             info_open = !info_open;
             serial_write("photo: info "); serial_write(info_path); serial_write("\n");
             return;
         }
-        if (mx >= wx + 310 && mx < wx + 386) { toggle_sort(); return; }
-        if (mx >= wx + 392 && mx < wx + 456) { interval_cycle(); return; }
+        if (mx >= wx + 538 && mx < wx + 616) { toggle_sort(); return; }
     }
     /* Click the bottom image thumbnails? Click lower area scrolls to next. */
     if (my >= wy + 82 && my < wy + 82 + 28 && mx >= wx + 12 && mx < wx + ww - 12) {
@@ -909,11 +934,15 @@ void photowin_draw(int x, int y, int w, int h)
         { 404, 102, 0, tr("photos_save") },
         { 12, 44, 1, "-" },
         { 62, 44, 1, "+" },
-        { 112, 110, 1, tr("photos_slideshow") },
-        { 228, 76, 1, tr("photos_info") },
-        { 310, 76, 1, sort_mode ? "Tri: Date" : "Tri: Nom" },
+        { 112, 94, 1, tr("photos_slideshow") },
+        { 212, 100, 1, slide_paused ? tr("photos_resume") : tr("photos_pause") },
+        { 318, 44, 1, "3 s" },
+        { 366, 44, 1, "5 s" },
+        { 414, 52, 1, "10 s" },
+        { 474, 56, 1, tr("photos_info") },
+        { 538, 78, 1, sort_mode ? "Tri: Date" : "Tri: Nom" },
     };
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 14; i++) {
         if (btns[i].bx >= w) break;
         int bw = btns[i].bw;
         if (btns[i].bx + bw > w - 10) bw = w - 10 - btns[i].bx;
@@ -925,20 +954,9 @@ void photowin_draw(int x, int y, int w, int h)
                              bw - 14, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
     if (slideshow)
-        gfx_text_ui(x + w - 96, y + 49, tr("photos_on"), gfx_rgb(0x10, 0x7C, 0x10));
-    if (w >= 470) {
-        char ib[16]; int n = 0;
-        const char *pre = "Int ";
-        while (*pre) ib[n++] = *pre++;
-        char t[4]; int tl = 0; int v = slide_secs[slide_idx];
-        if (v >= 10) { t[tl++] = (char)('0' + (v / 10) % 10); v %= 10; }
-        t[tl++] = (char)('0' + v % 10);
-        while (tl > 0) ib[n++] = t[--tl];
-        ib[n++] = 's'; ib[n] = '\0';
-        gfx_fill(x + 392, y + 42, 64, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(x + 392, y + 42, 64, 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + 400, y + 49, ib, gfx_rgb(0x1A, 0x1A, 0x1A));
-    }
+        gfx_text_ui(x + w - 126, y + 49,
+                    slide_paused ? tr("photos_paused") : tr("photos_on"),
+                    slide_paused ? gfx_rgb(0xB0, 0x5A, 0x00) : gfx_rgb(0x10, 0x7C, 0x10));
 
     /* Picture area */
     int ax = x + 12, ay = y + 84, aw = w - 24, ah = h - 84 - 38;

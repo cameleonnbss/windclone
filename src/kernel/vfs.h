@@ -144,6 +144,10 @@ int vfs_exists(const char *path);
  * header) or a tmpfs entry, 0 when the path has none. */
 uint64_t vfs_mtime(const char *path);
 
+/* Creation time (Unix seconds), same sources and 0 when unknown. */
+uint64_t vfs_ctime(const char *path);
+int64_t vfs_set_ctime(const char *path, uint64_t ctime);
+
 /* Set the modification time of a tmpfs entry (a no-op for FAT, -WC_EPERM
  * for a read-only archive name). A copy calls this with the source's value. */
 int64_t vfs_set_mtime(const char *path, uint64_t mtime);

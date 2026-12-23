@@ -109,6 +109,8 @@ void        tmpfs_set_owner(int idx, const char *owner);
  * restored by a copy so the destination keeps the source's date. */
 uint64_t    tmpfs_mtime(int idx);
 void        tmpfs_set_mtime(int idx, uint64_t mtime);
+uint64_t    tmpfs_ctime(int idx);
+void        tmpfs_set_ctime(int idx, uint64_t ctime);
 
 /* The slot's generation: a number that goes up every time that pool entry
  * becomes a *file*, and 0 while it is free. It exists for one reason — a slot

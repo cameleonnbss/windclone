@@ -19,6 +19,7 @@ struct tfile {
     char     owner[32];  /* user that owns this entry; "" = shared/system */
     uint64_t size;
     uint64_t mtime;      /* Unix seconds: source date kept across a copy */
+    uint64_t ctime;      /* Unix seconds: creation date, kept across a copy */
     uint8_t  data[TMPFS_FILE_MAX];
 };
 
@@ -158,6 +159,7 @@ int tmpfs_create(const char *name)
         pool[i].owner[k] = '\0';
         pool[i].size = 0;
         pool[i].mtime = rtc_unix_now();
+        pool[i].ctime = pool[i].mtime;
         live++;
         return i;
     }
@@ -371,6 +373,19 @@ void tmpfs_set_mtime(int idx, uint64_t mtime)
     struct tfile *f = slot(idx);
     if (f)
         f->mtime = mtime;
+}
+
+uint64_t tmpfs_ctime(int idx)
+{
+    const struct tfile *f = slot(idx);
+    return f ? f->ctime : 0;
+}
+
+void tmpfs_set_ctime(int idx, uint64_t ctime)
+{
+    struct tfile *f = slot(idx);
+    if (f)
+        f->ctime = ctime;
 }
 
 int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)

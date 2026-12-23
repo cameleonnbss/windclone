@@ -11436,6 +11436,7 @@ def run_trashrestore_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.click(400, 239)
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
+        time.sleep(0.4)
         mon.click(798, 138)                     # Restaurer
         _settings_wait(log1, r"wm: explorer restore btn", 20)
         _settings_wait(log1, r"wm: explorer restore Corbeille/trashme.txt -> docs/trashme.txt", 20)
@@ -11448,12 +11449,14 @@ def run_trashrestore_scenario(iso, shot=None):
         # Recycle zz1.txt then zz2.txt.
         mon.click(400, 395)                     # row 6: zz1.txt
         _settings_wait(log1, r"wm: explorer select zz1.txt", 20)
+        time.sleep(0.4)
         mon.click(667, 138)
         _settings_wait(log1, r"wm: explorer recycle docs/zz1.txt -> Corbeille/zz1.txt", 20)
         _settings_wait(log1, r"trash: count 1", 10)
         time.sleep(0.3)
         mon.click(400, 395)                     # now row 6: zz2.txt
         _settings_wait(log1, r"wm: explorer select zz2.txt", 20)
+        time.sleep(0.4)
         mon.click(667, 138)
         _settings_wait(log1, r"wm: explorer recycle docs/zz2.txt -> Corbeille/zz2.txt", 20)
         _settings_wait(log1, r"trash: count 2", 10)
@@ -11472,6 +11475,7 @@ def run_trashrestore_scenario(iso, shot=None):
         # Recycle trashme.txt once more, then Vider la corbeille by button with confirmation.
         mon.click(400, 369)
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
+        time.sleep(0.4)
         mon.click(667, 138)
         _settings_wait(log1, r"trash: count 1", 10)
         mon.click(142, 279)
@@ -11513,6 +11517,7 @@ def run_trashrestore_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.click(400, 239)
         _settings_wait(log1, r"wm: explorer select orphan.txt", 20)
+        time.sleep(0.4)
         mon.click(667, 138)
         _settings_wait(log1, r"wm: explorer recycle docs/origdir/orphan.txt -> Corbeille/orphan.txt", 20)
         _settings_wait(log1, r"trash: count 1", 10)
@@ -11528,6 +11533,7 @@ def run_trashrestore_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.click(400, 239)
         _settings_wait(log1, r"wm: explorer select orphan.txt", 20)
+        time.sleep(0.4)
         mark = _log_size(log1)
         mon.click(798, 138)                     # Restaurer
         _settings_wait_after(log1, mark, r"trash: restore missing orig dir .*origdir", 20)
@@ -12459,6 +12465,7 @@ def run_trashicon_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.click(400, 239)
         _settings_wait(log, r"wm: explorer select trashme.txt", 20)
+        time.sleep(0.4)
         mark = _log_size(log)
         mon.click(771, 138)                     # Restaurer
         _settings_wait_after(log, mark, r"wm: explorer restore Corbeille/trashme\.txt -> docs/trashme\.txt", 20)
@@ -12470,6 +12477,7 @@ def run_trashicon_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.click(400, 369)
         _settings_wait(log, r"wm: explorer select trashme.txt", 20)
+        time.sleep(0.4)
         mark = _log_size(log)
         mon.click(667, 138)
         _settings_wait_after(log, mark, r"trash: count 1", 20)
@@ -13320,7 +13328,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.440 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.441 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13331,7 +13339,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.440, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.441, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15124,7 +15132,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.441\n")
+        fh.write("0.1.442\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15144,8 +15152,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.440 remote=0\.1\.441 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.441", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.441 remote=0\.1\.442 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.442", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15189,11 +15197,368 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.440, date de verification, bouton compare 0.1.441, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.441, date de verification, bouton compare 0.1.442, echec reseau clair et date conservee apres redemarrage")
+
+def run_lockattempts_scenario(iso, shot=None):
+    """Power menu > Verrouiller: wrong passwords show the counter, the right
+    one resumes the session with its windows still open."""
+    disk = _fresh_disk("lockattempts")
+    log1, mon1, qmp1 = ("/tmp/wc-lockattempts.log",
+                        "/tmp/wc-lockattempts-mon", "/tmp/wc-lockattempts-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 3, "accounts")
+        mark = _log_size(log1)
+        mon.click(700, 570)
+        _settings_wait_after(log1, mark, r"settings: editing password new", 20)
+        mon.type_text("secret")
+        mon.click(700, 600)
+        _settings_wait_after(log1, mark, r"settings: editing password confirm", 20)
+        mon.type_text("secret")
+        mark = _log_size(log1)
+        mon.click(700, 630)
+        _settings_wait_after(log1, mark, r"account: password changed user=user", 20)
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.5)
+        _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 30)
+        mon.type_text("session ouverte")
+        time.sleep(0.4)
+        mon.click(*start_button())
+        _settings_wait(log1, r"wm: start menu opened", 20)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait(log1, r"wm: power menu opened", 20)
+        mark = _log_size(log1)
+        mon.click(W - 117, H - TASKBAR_H - 101)     # Verrouiller
+        _settings_wait_after(log1, mark, r"wm: power lock", 20)
+        _settings_wait_after(log1, mark, r"wm: login locked", 20)
+        _settings_wait_after(log1, mark, r"wm: locked", 20)
+        _settings_wait_after(log1, mark, r"wm: login account user", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-lockattempts.png")
+        mark = _log_size(log1)
+        mon.type_text("mauvais")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: login refused attempt 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.type_text("encorefaux")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: login refused attempt 2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-lockattempts-erreur.png")
+        seg = open(log1, errors="replace").read()[mark:]
+        if "wm: unlocked" in seg:
+            raise SystemExit("lockattempts: wrong password unlocked the session")
+        mark = _log_size(log1)
+        mon.type_text("secret")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: unlocked", 20)
+        _settings_wait_after(log1, mark, r"wm: login session user=user", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-lockattempts-session.png")
+        seg = open(log1, errors="replace").read()[mark:]
+        if "wm: note opened" in seg:
+            raise SystemExit("lockattempts: the session window was reopened, not kept")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: lockattempts -> Verrouiller ferme la session, compteur 1/3 puis 2/3, bon mot de passe rouvre avec la fenetre")
+
+
+def run_bookmarks_scenario(iso, shot=None):
+    """Star in the address bar adds favorites; the Favoris page lists, opens
+    and removes them; favorites survive a reboot."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-bookmarks-")
+    for name, ttl in (("alpha.html", "Alpha Page"), ("beta.html", "Beta Page"),
+                      ("gamma.html", "Gamma Page")):
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
+                     "<p>Page de test des favoris.</p></body></html>\n" % (ttl, ttl))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("bookmarks")
+    log1, mon1, qmp1 = ("/tmp/wc-bookmarks.log",
+                        "/tmp/wc-bookmarks-mon", "/tmp/wc-bookmarks-qmp")
+    try:
+        proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+        try:
+            _wc_clean_desktop(mon, W, H)
+            _ui_run_open(mon, log1, "browser", r"wm: program window opened 'browser'", 40)
+            time.sleep(0.5)
+            mon.click(300, 127)
+            _settings_wait(log1, r"browser: address click", 20)
+            mon.type_text("http://10.0.2.2:8080/alpha.html\n")
+            _settings_wait(log1, r"browser: title Alpha Page", 60)
+            mark = _log_size(log1)
+            mon.click(523, 132)                 # star in the address bar
+            _settings_wait_after(log1, mark, r"browser: star click", 20)
+            _settings_wait_after(log1, mark, r"browser: favorite http://10\.0\.2\.2:8080/alpha\.html", 20)
+            mon.click(300, 127)
+            _settings_wait(log1, r"browser: address click", 20)
+            mon.type_text("http://10.0.2.2:8080/beta.html\n")
+            _settings_wait(log1, r"browser: title Beta Page", 60)
+            mark = _log_size(log1)
+            mon.click(523, 132)
+            _settings_wait_after(log1, mark, r"browser: star click", 20)
+            _settings_wait_after(log1, mark, r"browser: favorite http://10\.0\.2\.2:8080/beta\.html", 20)
+            mon.click(360, 116)                 # [Favoris] button, row 1
+            _settings_wait(log1, r"browser: favorites page open", 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-bookmarks.png")
+            mark = _log_size(log1)
+            mon.click(240, 176)                 # first favorite line
+            _settings_wait_after(log1, mark, r"browser: favorites page click http://10\.0\.2\.2:8080/alpha\.html", 20)
+            _settings_wait_after(log1, mark, r"browser: favorite open http://10\.0\.2\.2:8080/alpha\.html", 20)
+            _settings_wait_after(log1, mark, r"browser: title Alpha Page", 60)
+            mon.click(360, 116)
+            _settings_wait(log1, r"browser: favorites page open", 20)
+            time.sleep(0.3)
+            mark = _log_size(log1)
+            mon.click(519, 176)                 # [X] on the first line
+            _settings_wait_after(log1, mark, r"browser: favorite remove http://10\.0\.2\.2:8080/alpha\.html", 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-bookmarks-supprime.png")
+        finally:
+            _settings_quit(proc, mon)
+        time.sleep(0.5)
+        log2, mon2, qmp2 = ("/tmp/wc-bookmarks-boot2.log",
+                            "/tmp/wc-bookmarks-boot2-mon", "/tmp/wc-bookmarks-boot2-qmp")
+        proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+        try:
+            _settings_wait(log2, r"disk_load: file /browser\.ini", 30)
+            _wc_clean_desktop(mon2, W2, H2)
+            _ui_run_open(mon2, log2, "browser", r"wm: program window opened 'browser'", 40)
+            time.sleep(0.6)
+            mark = _log_size(log2)
+            mon2.click(360, 116)
+            _settings_wait_after(log2, mark, r"browser: favorites page open 1", 20)
+            time.sleep(0.4)
+            mon2.shot("/tmp/wc-bookmarks-redemarrage.png")
+            mark = _log_size(log2)
+            mon2.click(240, 176)
+            _settings_wait_after(log2, mark, r"browser: favorites page click http://10\.0\.2\.2:8080/beta\.html", 20)
+            _settings_wait_after(log2, mark, r"browser: title Beta Page", 60)
+            if shot:
+                mon2.shot(shot)
+        finally:
+            _wc_close(proc2, mon2)
+    finally:
+        web.terminate()
+        try:
+            web.wait(timeout=5)
+        except Exception:
+            web.kill()
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: bookmarks -> etoile ajoute, page Favoris liste/ouvre/supprime, favoris conserves apres redemarrage")
+
+
+def run_wifipage_scenario(iso, shot=None):
+    """Settings > Reseau: detected Wi-Fi list, wrong password error, right
+    password connects, remembered network reconnects after reboot."""
+    disk = _fresh_disk("wifipage")
+    log1, mon1, qmp1 = ("/tmp/wc-wifipage.log",
+                        "/tmp/wc-wifipage-mon", "/tmp/wc-wifipage-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 2, "network")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-wifipage.png")
+        mark = _log_size(log1)
+        mon.click(500, 553)                     # WindClone-5G row
+        _settings_wait_after(log1, mark, r"settings: wifi select WindClone-5G", 20)
+        mark = _log_size(log1)
+        mon.click(450, 617)                     # password field
+        _settings_wait_after(log1, mark, r"settings: editing wifi password", 20)
+        mon.type_text("mauvais")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wifi: password wrong WindClone-5G", 20)
+        _settings_wait_after(log1, mark, r"settings: wifi password wrong WindClone-5G", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-wifipage-erreur.png")
+        mark = _log_size(log1)
+        mon.click(450, 617)
+        _settings_wait_after(log1, mark, r"settings: editing wifi password", 20)
+        mon.type_text("windclone5g")
+        mon.click(650, 617)                     # Se connecter
+        _settings_wait_after(log1, mark, r"wifi: connected WindClone-5G", 20)
+        _settings_wait_after(log1, mark, r"settings: wifi connected WindClone-5G", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-wifipage-connecte.png")
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-wifipage-boot2.log",
+                        "/tmp/wc-wifipage-boot2-mon", "/tmp/wc-wifipage-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"wifi: reconnected WindClone-5G", 40)
+        _settings_wait(log2, r"settings: wifi reconnecte WindClone-5G", 20)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 2, "network")
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-wifipage-redemarrage.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: wifipage -> reseaux detectes, mauvais mot de passe refuse, connexion acceptee, reconnexion du reseau memorise au redemarrage")
+
+
+def run_slideshow_scenario(iso, shot=None):
+    """Photos slideshow: 3/5/10 s interval choice, automatic next picture,
+    pause and resume."""
+    disk = _fresh_disk("slideshow")
+    log, monp, qmpp = ("/tmp/wc-slideshow.log", "/tmp/wc-slideshow-mon", "/tmp/wc-slideshow-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /Images/aube.png /Bureau/aube.jpg\n")
+        _settings_wait_after(log, mark, r"shell: copied /Images/aube\.png -> /Bureau/aube\.jpg", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(120, 219)                     # Bureau in the nav pane
+        _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(400, 239)              # first image opens Photos
+        _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ \d+x\d+ PNG", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-slideshow.png")
+        mark = _log_size(log)
+        mon.click(534, 148)                     # 10 s
+        _settings_wait_after(log, mark, r"photo: interval 10s", 20)
+        mark = _log_size(log)
+        mon.click(438, 148)                     # 3 s
+        _settings_wait_after(log, mark, r"photo: interval 3s", 20)
+        mark = _log_size(log)
+        mon.click(482, 148)                     # 5 s
+        _settings_wait_after(log, mark, r"photo: interval 5s", 20)
+        mark = _log_size(log)
+        mon.click(269, 148)                     # Diaporama
+        _settings_wait_after(log, mark, r"photo: slideshow on", 20)
+        _settings_wait_after(log, mark, r"photo: slideshow next 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-slideshow-actif.png")
+        mark = _log_size(log)
+        mon.click(366, 148)                     # Pause
+        _settings_wait_after(log, mark, r"photo: slideshow paused", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-slideshow-pause.png")
+        paused_at = _log_size(log)
+        time.sleep(6.5)
+        txt = open(log, errors="replace").read()[paused_at:]
+        if "photo: slideshow next" in txt:
+            raise SystemExit("slideshow: picture advanced while paused")
+        mark = _log_size(log)
+        mon.click(366, 148)                     # Reprendre
+        _settings_wait_after(log, mark, r"photo: slideshow resumed", 20)
+        _settings_wait_after(log, mark, r"photo: slideshow next", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-slideshow-reprise.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: slideshow -> delais 3/5/10 s, passage automatique, pause sans avance puis reprise")
+
+
+def run_sendto_scenario(iso, shot=None):
+    """Explorer context menu Envoyer vers > Bureau/Documents/Images, and the
+    Properties Details tab with size, creation and modification dates."""
+    disk = _fresh_disk("sendto")
+    log, monp, qmpp = ("/tmp/wc-sendto.log", "/tmp/wc-sendto-mon", "/tmp/wc-sendto-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/aaa.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(140, 308)                     # Documents
+        _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 6", 20)
+        time.sleep(0.4)
+        mon.click(400, 239)                     # row 0: aaa.txt (name order)
+        _settings_wait(log, r"wm: explorer select aaa\.txt", 20)
+
+        def send_to(target_y, label, dst):
+            mark = _log_size(log)
+            mon.right_click(400, 239)
+            _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
+            mon.click(450, 524)                 # Envoyer vers >
+            _settings_wait_after(log, mark, r"wm: explorer context send menu", 20)
+            time.sleep(0.3)
+            if label == "Bureau":
+                mon.shot("/tmp/wc-sendto-menu.png")
+            mark = _log_size(log)
+            mon.click(610, target_y)
+            _settings_wait_after(log, mark, r"wm: explorer send aaa\.txt -> " + dst, 20)
+            _settings_wait_after(log, mark, r"explorer: send " + label + r" aaa\.txt", 20)
+            _settings_wait_after(log, mark, r"wm: explorer send to " + label + r" ok=1 failed=0", 20)
+            time.sleep(0.3)
+
+        send_to(524, "Images", "src/aaa\\.txt")
+        send_to(480, "Bureau", "Bureau/aaa\\.txt")
+        mark = _log_size(log)
+        mon.right_click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
+        mon.click(450, 392)                     # Proprietes (item 7)
+        _settings_wait_after(log, mark, r"wm: explorer properties aaa\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=aaa\.txt", 20)
+        mark = _log_size(log)
+        mon.click(444, 214)                     # Details tab
+        _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
+        _settings_wait_after(log, mark, r"props: details name=aaa\.txt size=\d+ creation=21/8/2026 modification=21/8/2026 items=0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-sendto-details.png")
+        mark = _log_size(log)
+        mon.click(500, 400)                     # closes the modal
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        send_to(502, "Documents", "docs/aaa \\(2\\)\\.txt")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-sendto.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: sendto -> Envoyer vers Bureau/Documents/Images copie le fichier, Details affiche taille, creation et modification")
+
 
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
+
+    if sc == "lockattempts":
+        run_lockattempts_scenario(iso, shot)
+        return
+    if sc == "bookmarks":
+        run_bookmarks_scenario(iso, shot)
+        return
+    if sc == "wifipage":
+        run_wifipage_scenario(iso, shot)
+        return
+    if sc == "slideshow":
+        run_slideshow_scenario(iso, shot)
+        return
+    if sc == "sendto":
+        run_sendto_scenario(iso, shot)
+        return
 
     if sc == "settings":
         run_settings_scenario(iso, shot)

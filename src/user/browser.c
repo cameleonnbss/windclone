@@ -137,6 +137,8 @@ static const int zoom_levels[BR_ZOOM_LEVELS] = {
 };
 static void fav_toggle_bar(void);
 static void fav_open_idx(int idx);
+static void fav_page_open(void);
+static void fav_remove(int idx);
 static void dl_toggle(void);
 static void dl_scan(void);
 static void dl_open_entry(int idx);
@@ -195,6 +197,7 @@ static int tab_saved[BR_TAB_MAX];
 static char favs[BR_FAV_MAX][BR_URL_MAX];
 static char fav_title[BR_FAV_MAX][BR_TITLE_MAX];
 static int fav_n;
+static int fav_page;            /* internal Favoris page is shown */
 static char recent_url[BR_RECENT_MAX][BR_URL_MAX];
 static char recent_title[BR_RECENT_MAX][BR_TITLE_MAX];
 static int recent_n;
@@ -2077,6 +2080,7 @@ static void reader_render(const char *s, unsigned slen_in,
 static void render_html(const char *s)
 {
     const char *p = s;
+    fav_page = 0;
     if (s != htmlbuf) page[plen] = '\0';
     nlines = 0;
     last_blank = 0;
@@ -2436,6 +2440,8 @@ static void render_screen(void)
     f_add("[F]  ");
     f_ink(dl_open ? INK_WARN : INK_TEXT);
     f_add("[D]  ");
+    f_ink(fav_page && page_mode ? INK_WARN : INK_LINK);
+    f_add("[Favoris] ");
     f_ink(INK_DIM);
     f_add("Z ");
     f_num((unsigned)zoom_pct);
@@ -2448,12 +2454,18 @@ static void render_screen(void)
     f_add("ADRESSE: ");
     f_ink(addr_edit ? INK_TEXT : INK_LINK);
     char a[BR_COLS + 1];
-    clip_copy(a, sizeof a, addr, BR_COLS - 9);
+    clip_copy(a, sizeof a, addr, BR_COLS - 14);
     f_add(a);
+    int aused = 9 + slen(a);
     if (addr_edit) {
         f_ink(INK_WARN);
         f_ch('_');
+        aused++;
     }
+    f_ink(INK_DIM);
+    while (aused < 56) { f_ch(' '); aused++; }
+    f_ink(INK_LINK);
+    f_add("[*]");
     f_ch('\n');
 
     f_ink(INK_DIM);
@@ -4707,6 +4719,123 @@ static void fav_open_idx(int idx)
     fetch_url(u, 0);
 }
 
+static void fav_line_put(struct br_line *l, const char *s, int ink, int maxlen)
+{
+    while (*s && l->len < maxlen && l->len < BR_COLS) {
+        l->text[l->len] = *s++;
+        l->ink[l->len] = (unsigned char)ink;
+        l->len++;
+    }
+}
+
+static void fav_line_pad(struct br_line *l, int to)
+{
+    while (l->len < to && l->len < BR_COLS) {
+        l->text[l->len] = ' ';
+        l->ink[l->len] = INK_DIM;
+        l->len++;
+    }
+}
+
+/* Internal favorites manager page: one clickable line per favorite with a
+ * delete marker [X] at the right edge. Built directly into lines[]. */
+static void fav_page_build(void)
+{
+    nlines = 0;
+    link_n = 0;
+    scroll = 0;
+    struct br_line *l = &lines[nlines++];
+    l->len = 0; l->align = 0;
+    fav_line_put(l, "FAVORIS", INK_TAG, BR_COLS);
+    char cnt[24]; int cn = 0;
+    const char *pre = " - ";
+    for (int i = 0; pre[i]; i++) cnt[cn++] = pre[i];
+    int v = fav_n;
+    if (v >= 10) cnt[cn++] = (char)('0' + (v / 10) % 10);
+    cnt[cn++] = (char)('0' + v % 10);
+    const char *suf = " LIEN(S)";
+    for (int i = 0; suf[i]; i++) cnt[cn++] = suf[i];
+    cnt[cn] = '\0';
+    fav_line_put(l, cnt, INK_DIM, BR_COLS);
+    if (fav_n == 0) {
+        l = &lines[nlines++];
+        l->len = 0; l->align = 0;
+        fav_line_put(l, "Aucun favori - utilisez l'etoile pour ajouter une page.", INK_DIM, BR_COLS);
+    } else {
+        for (int i = 0; i < fav_n && nlines < BR_BODY - 1; i++) {
+            l = &lines[nlines++];
+            l->len = 0; l->align = 0;
+            char pre2[8]; int pn = 0;
+            pre2[pn++] = '[';
+            pre2[pn++] = (char)('1' + i);
+            pre2[pn++] = ']';
+            pre2[pn++] = ' ';
+            pre2[pn] = '\0';
+            fav_line_put(l, pre2, INK_LINK, 4);
+            const char *tt = fav_title[i][0] ? fav_title[i] : favs[i];
+            fav_line_put(l, tt, INK_LINK, 53);
+            fav_line_pad(l, 56);
+            fav_line_put(l, "[X]", INK_RED, BR_COLS);
+        }
+    }
+    l = &lines[nlines++];
+    l->len = 0; l->align = 0;
+    fav_line_put(l, "CLIC: OUVRIR   [X]: SUPPRIMER", INK_DIM, BR_COLS);
+}
+
+static void fav_page_open(void)
+{
+    find_reset_silent();
+    dl_open = 0;
+    img_mode = 0;
+    field_active = 0;
+    addr_edit = 0;
+    page_mode = 1;
+    fav_page = 1;
+    scroll = 0;
+    fav_page_build();
+    scopy(addr, sizeof addr, "about:favoris");
+    addr_len = slen(addr);
+    scopy(title, sizeof title, "Favoris");
+    if (tab_idx >= 0 && tab_idx < BR_TAB_MAX)
+        scopy(tab_title[tab_idx], BR_TITLE_MAX, "Favoris");
+    current_url[0] = '\0';
+    last_html[0] = '\0';
+    digest = wc_fnv1a(addr, 0);
+    tags = 1;
+    scopy(status, sizeof status, "FAVORIS - CLIC POUR OUVRIR");
+    {
+        char lb[48];
+        unsigned ln = app(lb, 0, "browser: favorites page open ", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)fav_n, sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+    }
+    render_screen();
+}
+
+static void fav_remove(int idx)
+{
+    if (idx < 0 || idx >= fav_n) return;
+    char u[BR_URL_MAX];
+    scopy(u, sizeof u, favs[idx]);
+    for (int i = idx; i + 1 < fav_n; i++) {
+        scopy(favs[i], BR_URL_MAX, favs[i + 1]);
+        scopy(fav_title[i], BR_TITLE_MAX, fav_title[i + 1]);
+    }
+    fav_n--;
+    favs[fav_n][0] = '\0';
+    fav_title[fav_n][0] = '\0';
+    ini_save();
+    wc_puts("browser: favorite remove ");
+    wc_puts(u);
+    wc_puts("\n");
+    scopy(status, sizeof status, "FAVORI SUPPRIME");
+    if (fav_page && page_mode)
+        fav_page_build();
+    render_screen();
+}
+
 static void check_session(const char *url)
 {
     session_connected = 0;
@@ -5856,9 +5985,16 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
             }
             if (col >= 16 && col < 21) { fav_toggle_bar(); return; }
             if (col >= 21 && col < 26) { dl_toggle(); return; }
+            if (col >= 26 && col < 35) { fav_page_open(); return; }
         }
-        /* Row 2 is the address bar: clicking starts a fresh typed address. */
+        /* Row 2 is the address bar: the star at the right edge adds the
+         * current page to favorites, anywhere else edits the address. */
         if (row == 2) {
+            if (col >= 56) {
+                wc_puts("browser: star click\n");
+                fav_add_current();
+                return;
+            }
             dl_open = 0;
             addr_edit = 1;
             page_mode = 0;
@@ -5876,6 +6012,24 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
                 fav_open_idx(t);
             return;
         }
+    }
+    if (!img_mode && fav_page && page_mode && !addr_edit &&
+        row >= 5 && row < 5 + BR_BODY) {
+        int li = row - 5 + scroll;
+        if (li >= 1 && li <= fav_n) {
+            int fi = li - 1;
+            if (col >= 56) {
+                fav_remove(fi);
+                return;
+            }
+            char u[BR_URL_MAX];
+            scopy(u, sizeof u, favs[fi]);
+            say_url("browser: favorites page click ", u);
+            say_url("browser: favorite open ", u);
+            fetch_url(u, 0);
+            return;
+        }
+        return;
     }
     if (dl_open) {
         if (row >= 5 && row < 5 + BR_BODY) {
