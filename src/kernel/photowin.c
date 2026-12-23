@@ -59,6 +59,7 @@ static int rot = 0;
 static int view_w, view_h, view_dirty = 1;
 static int info_open;
 static int slideshow;
+static int fullscreen;
 static int slide_paused;
 static uint64_t slide_next;
 static int scrolled;
@@ -610,11 +611,20 @@ static int load_current(void)
     serial_write(meta_desc[0] ? meta_desc : fmt_name(img_fmt));
     serial_write(" size=");
     serial_write_dec(it->size);
-    serial_write(" date=");
+        serial_write("date=");
     serial_write(meta_date);
     serial_write(" mtime=");
     serial_write_dec(it->mtime);
     serial_write("\n");
+    serial_write("photo: status ");
+    serial_write(it->name);
+    serial_write(" ");
+    serial_write_dec((uint64_t)(sel + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)count);
+    serial_write(" zoom ");
+    serial_write_dec((uint64_t)zooms[zoom_idx]);
+    serial_write("%\n");
     return have_image;
 }
 
@@ -737,6 +747,7 @@ static int save_current(void)
 void photowin_open(const char *path)
 {
     active = 1;
+    fullscreen = 0;
     count = 0;
     sel = 0;
     have_image = 0;
@@ -778,6 +789,11 @@ void photowin_open(const char *path)
 }
 
 int photowin_active(void) { return active; }
+void photowin_set_fullscreen(int on)
+{
+    fullscreen = on ? 1 : 0;
+    view_dirty = 1;
+}
 int photowin_wants_frame(void) { return active && slideshow; }
 void photowin_close(void)
 {
@@ -824,6 +840,26 @@ static void toggle_pause(void)
         serial_write("photo: slideshow resumed\n");
     }
     build_status();
+}
+
+void photowin_wheel(int delta)
+{
+    if (!active || count == 0 || delta == 0) return;
+    int old = zoom_idx;
+    if (delta > 0) { if (zoom_idx < 4) zoom_idx++; }
+    else { if (zoom_idx > 0) zoom_idx--; }
+    if (zoom_idx == old) return;
+    view_dirty = 1;
+    build_status();
+    serial_write("photo: wheel delta=");
+    serial_write_dec((uint64_t)(delta > 0 ? delta : -delta));
+    serial_write(delta > 0 ? " up" : " down");
+    serial_write(" zoom ");
+    serial_write_dec((uint64_t)zooms[zoom_idx]);
+    serial_write("\n");
+    serial_write("photo: zoom ");
+    serial_write_dec((uint64_t)zooms[zoom_idx]);
+    serial_write("\n");
 }
 
 void photowin_key(int ch)
@@ -922,6 +958,54 @@ void photowin_draw(int x, int y, int w, int h)
 {
     if (!active) return;
     gfx_fill(x, y, w, h, gfx_rgb(0x20, 0x24, 0x2A));
+    if (fullscreen) {
+        int ax = x, ay = y, aw = w, ah = h;
+        if (aw < 1) aw = 1;
+        if (ah < 1) ah = 1;
+        gfx_fill(ax, ay, aw, ah, gfx_rgb(0x08, 0x0A, 0x0D));
+        if (view_dirty) rebuild_view();
+        if (have_image && view_w > 0 && view_h > 0) {
+            int dw = view_w, dh = view_h;
+            if (dw > aw) { dh = dh * aw / dw; dw = aw; }
+            if (dh > ah) { dw = dw * ah / dh; dh = ah; }
+            if (dw < 1) dw = 1;
+            if (dh < 1) dh = 1;
+            int dx = ax + (aw - dw) / 2;
+            int dy = ay + (ah - dh) / 2;
+            if (dw == view_w && dh == view_h)
+                gfx_blit_surface(view, dx, dy, view_w, view_h, view_w);
+            else
+                gfx_blit_surface_scaled(view, view_w, view_h, dx, dy, dw, dh);
+        }
+        /* Fullscreen caption: file name and picture number stay visible. */
+        gfx_fill(x, y + h - 36, w, 36, gfx_rgb(0x12, 0x15, 0x1B));
+        if (sel >= 0 && sel < count) {
+            char cap[160]; int cn = 0;
+            const char *nm = items[sel].name;
+            for (int i = 0; nm[i] && cn < 70; i++) cap[cn++] = nm[i];
+            cap[cn++] = ' '; cap[cn++] = ' ';
+            cap[cn++] = '(';
+            char nb[12]; int nl = 0; unsigned v = (unsigned)(sel + 1);
+            if (v == 0) nb[nl++] = '0';
+            while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+            while (nl > 0 && cn < 100) cap[cn++] = nb[--nl];
+            cap[cn++] = '/'; nl = 0; v = (unsigned)count;
+            if (v == 0) nb[nl++] = '0';
+            while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+            while (nl > 0 && cn < 120) cap[cn++] = nb[--nl];
+            cap[cn++] = ')'; cap[cn++] = ' '; cap[cn++] = ' ';
+            const char *z = "Zoom ";
+            while (*z && cn < 140) cap[cn++] = *z++;
+            nl = 0; v = (unsigned)zooms[zoom_idx];
+            if (v == 0) nb[nl++] = '0';
+            while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+            while (nl > 0 && cn < 150) cap[cn++] = nb[--nl];
+            cap[cn++] = '%'; cap[cn] = '\0';
+            gfx_text_ui_ellipsis(x + 14, y + h - 24, cap, w - 28, gfx_rgb(0xFF, 0xFF, 0xFF));
+            gfx_text_ui(x + w - 14 - gfx_text_ui_width("F11 quitter"), y + h - 24, "F11 quitter", gfx_rgb(0xB8, 0xC0, 0xCC));
+        }
+        return;
+    }
     /* Two-row toolbar: browse, rotate left/right and save first; zoom,
      * slideshow, info, sort and interval second. */
     gfx_fill(x, y, w, 76, gfx_rgb(0xE6, 0xE9, 0xEE));

@@ -27,6 +27,7 @@
 #include "rtc.h"
 #include "settings.h"
 #include "serial.h"
+#include "state.h"
 #include "version.h"
 #include "vfs.h"
 #include "wcabi.h"
@@ -520,8 +521,89 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
 
 #define APPS_MAX 96
 static char app_names[APPS_MAX][32];
+static uint32_t app_sizes[APPS_MAX];
 static int app_count = 0;
 static int app_page = 0;
+static int uninstall_confirm = 0;
+static char uninstall_name[32];
+
+static char app_uninstalled[APPS_MAX][32];
+static int app_uninstalled_n = 0;
+static int app_uninstalled_loaded = 0;
+
+int settings_app_is_system(const char *name)
+{
+    static const char *const sys[] = {
+        "note", "calc", "browser", "view", "imgview", "pkg"
+    };
+    if (!name) return 0;
+    for (int i = 0; i < (int)(sizeof sys / sizeof sys[0]); i++)
+        if (strcmp(name, sys[i]) == 0) return 1;
+    return 0;
+}
+
+static void app_uninst_load(void)
+{
+    if (app_uninstalled_loaded) return;
+    app_uninstalled_loaded = 1;
+    app_uninstalled_n = 0;
+    char buf[2048];
+    int n = state_load("/uninstalled.ini", buf, (int)sizeof buf);
+    if (n <= 0) return;
+    char *p = buf;
+    while (*p && app_uninstalled_n < APPS_MAX) {
+        while (*p == '\n' || *p == '\r') p++;
+        if (!*p) break;
+        if (strncmp(p, "app=", 4) == 0) {
+            p += 4;
+            int l = 0;
+            while (p[l] && p[l] != '\n' && p[l] != '\r' && l < 31) {
+                app_uninstalled[app_uninstalled_n][l] = p[l];
+                l++;
+            }
+            app_uninstalled[app_uninstalled_n][l] = '\0';
+            if (l > 0) app_uninstalled_n++;
+        }
+        while (*p && *p != '\n') p++;
+    }
+}
+
+static void app_uninst_save(void)
+{
+    char buf[APPS_MAX * 40 + 16];
+    int p = 0;
+    for (int i = 0; i < app_uninstalled_n; i++) {
+        const char *pre = "app=";
+        for (int k = 0; pre[k]; k++) buf[p++] = pre[k];
+        for (int k = 0; app_uninstalled[i][k] && p < (int)sizeof buf - 2; k++)
+            buf[p++] = app_uninstalled[i][k];
+        buf[p++] = '\n';
+    }
+    state_save("/uninstalled.ini", buf, p);
+}
+
+int settings_app_is_uninstalled(const char *name)
+{
+    if (!name) return 0;
+    app_uninst_load();
+    for (int i = 0; i < app_uninstalled_n; i++)
+        if (strcmp(app_uninstalled[i], name) == 0) return 1;
+    return 0;
+}
+
+int settings_app_uninstall(const char *name)
+{
+    if (!name || !name[0] || settings_app_is_system(name)) return -1;
+    app_uninst_load();
+    if (settings_app_is_uninstalled(name)) return 0;
+    if (app_uninstalled_n >= APPS_MAX) return 0;
+    int l = 0;
+    while (name[l] && l < 31) { app_uninstalled[app_uninstalled_n][l] = name[l]; l++; }
+    app_uninstalled[app_uninstalled_n][l] = '\0';
+    app_uninstalled_n++;
+    app_uninst_save();
+    return 1;
+}
 
 static int app_has(const char *name)
 {
@@ -530,19 +612,20 @@ static int app_has(const char *name)
     return 0;
 }
 
-static void app_add(const char *name)
+static void app_add(const char *name, uint32_t size)
 {
     if (app_count >= APPS_MAX || name[0] == '\0' || app_has(name)) return;
     int i = 0;
     while (name[i] && i < 31) { app_names[app_count][i] = name[i]; i++; }
     app_names[app_count][i] = '\0';
+    app_sizes[app_count] = size;
     app_count++;
 }
 
 static void apps_build(void)
 {
     app_count = 0;
-    char all[APPS_MAX][32]; int nall = 0;
+    char all[APPS_MAX][32]; uint32_t all_sizes[APPS_MAX]; int nall = 0;
     struct wc_dirent de;
     for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
         if (de.namelen <= 4 || de.name[0] != 'b' || de.name[1] != 'i' ||
@@ -555,8 +638,10 @@ static void apps_build(void)
             ln++;
         }
         if (!ok || ln == 0 || nall >= APPS_MAX) continue;
+        if (settings_app_is_uninstalled(nm)) continue;
         for (int k = 0; k < ln; k++) all[nall][k] = nm[k];
         all[nall][ln] = '\0';
+        all_sizes[nall] = de.size;
         nall++;
     }
     static const char *const first[] = {
@@ -565,8 +650,52 @@ static void apps_build(void)
     };
     for (int i = 0; i < (int)(sizeof first / sizeof first[0]); i++)
         for (int k = 0; k < nall; k++)
-            if (strcmp(all[k], first[i]) == 0) { app_add(all[k]); break; }
-    for (int k = 0; k < nall; k++) app_add(all[k]);
+            if (strcmp(all[k], first[i]) == 0) { app_add(all[k], all_sizes[k]); break; }
+    for (int k = 0; k < nall; k++) app_add(all[k], all_sizes[k]);
+}
+
+static int app_u64(char *out, uint64_t v)
+{
+    char t[24]; int n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v > 0 && n < 23) { t[n++] = (char)('0' + v % 10); v /= 10; }
+    int o = 0;
+    while (n > 0) out[o++] = t[--n];
+    return o;
+}
+
+static void app_fmt_size(uint64_t v, char *out)
+{
+    int o = app_u64(out, v);
+    if (v < 1024 && o < 20) { out[o++] = ' '; out[o++] = 'o'; }
+    else if (v < 1024ull * 1024ull) {
+        o = app_u64(out, (v + 1023) / 1024);
+        out[o++] = ' '; out[o++] = 'K'; out[o++] = 'o';
+    } else {
+        uint64_t t = (v * 10ull + 524288ull) / 1048576ull;
+        o = app_u64(out, t / 10);
+        out[o++] = '.';
+        out[o++] = (char)('0' + (int)(t % 10));
+        out[o++] = ' '; out[o++] = 'M'; out[o++] = 'o';
+    }
+    out[o] = '\0';
+}
+
+static void apps_log_list(void)
+{
+    apps_build();
+    serial_write("settings: apps count=");
+    serial_write_dec((uint64_t)app_count);
+    serial_write("\n");
+    for (int i = 0; i < app_count; i++) {
+        serial_write("settings: app ");
+        serial_write(app_names[i]);
+        serial_write(" size=");
+        serial_write_dec((uint64_t)app_sizes[i]);
+        serial_write(" system=");
+        serial_write_dec((uint64_t)settings_app_is_system(app_names[i]));
+        serial_write("\n");
+    }
 }
 
 static enum wc_icon app_icon(const char *name)
@@ -581,6 +710,100 @@ static enum wc_icon app_icon(const char *name)
     if (strcmp(name, "ls") == 0 || strcmp(name, "cat") == 0 ||
         strcmp(name, "find") == 0 || strcmp(name, "grep") == 0) return WC_ICON_TERMINAL;
     return WC_ICON_FILE_EXE;
+}
+
+struct storage_stats {
+    uint64_t total, used, free;
+    uint64_t docs, imgs, dl, other;
+};
+
+static void storage_scan(struct storage_stats *s)
+{
+    s->total = 0; s->used = 0; s->free = 0;
+    s->docs = 0; s->imgs = 0; s->dl = 0; s->other = 0;
+    struct wc_volume_info vi;
+    if (volume_get(0, &vi) == 0 && vi.total_bytes > 0) s->total = vi.total_bytes;
+    if (s->total == 0) s->total = (uint64_t)TMPFS_MAX_FILES * TMPFS_FILE_MAX;
+    uint64_t sum = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.flags & WC_ENTRY_DIR) continue;
+        const char *nm = de.name;
+        if (*nm == '/') nm++;
+        if (!*nm) continue;
+        uint64_t sz = de.size;
+        sum += sz;
+        if (strncmp(nm, "docs/", 5) == 0) s->docs += sz;
+        else if (strncmp(nm, "Images/", 7) == 0) s->imgs += sz;
+        else if (strncmp(nm, "tmp/", 4) == 0 || strncmp(nm, "Telechargements/", 16) == 0 ||
+                 strncmp(nm, "Downloads/", 10) == 0) s->dl += sz;
+        else s->other += sz;
+    }
+    s->used = sum;
+    if (s->used > s->total) s->total = s->used + 4ull * 1024ull * 1024ull;
+    s->free = s->total - s->used;
+}
+
+static void storage_log(void)
+{
+    struct storage_stats s;
+    storage_scan(&s);
+    serial_write("settings: storage total="); serial_write_dec(s.total);
+    serial_write(" used="); serial_write_dec(s.used);
+    serial_write(" free="); serial_write_dec(s.free);
+    serial_write("\n");
+    serial_write("settings: storage folder Documents="); serial_write_dec(s.docs); serial_write("\n");
+    serial_write("settings: storage folder Images="); serial_write_dec(s.imgs); serial_write("\n");
+    serial_write("settings: storage folder Telechargements="); serial_write_dec(s.dl); serial_write("\n");
+    serial_write("settings: storage folder Autres="); serial_write_dec(s.other); serial_write("\n");
+}
+
+static void page_storage(int x, int y, int w, int h)
+{
+    (void)h;
+    heading(x, y, tr("stockage"), tr("espace_total_utilise_et_libre"));
+    struct storage_stats s;
+    storage_scan(&s);
+    char a[24], b[24], c[24];
+
+    card(x, y + 64, w, 176);
+    app_fmt_size(s.total, a);
+    row(x + 20, y + 82, w - 40, "Espace total", a);
+    app_fmt_size(s.used, b);
+    row(x + 20, y + 110, w - 40, "Espace utilise", b);
+    app_fmt_size(s.free, c);
+    row(x + 20, y + 138, w - 40, "Espace libre", c);
+    int bx = x + 20, bw = w - 40, by = y + 166, bh = 16;
+    gfx_round_rect(bx, by, bw, bh, 8, gfx_rgb(0xDD, 0xDD, 0xDD));
+    int uw = 0;
+    if (s.total > 0) uw = (int)((s.used * (uint64_t)bw) / s.total);
+    if (uw > bw) uw = bw;
+    if (uw > 0) gfx_round_rect(bx, by, uw, bh, 8, C_ACCENT_S);
+    int pct = 0;
+    if (s.total > 0) pct = (int)((s.used * 100ull) / s.total);
+    char pb[32]; int pn = app_u64(pb, (uint64_t)pct);
+    pb[pn++] = ' '; pb[pn++] = '%'; pb[pn++] = ' '; pb[pn++] = 'u'; pb[pn++] = 't'; pb[pn++] = 'i'; pb[pn++] = 'l'; pb[pn++] = 'i'; pb[pn++] = 's'; pb[pn++] = 'e'; pb[pn] = '\0';
+    gfx_text_ui(x + 20, y + 196, pb, C_MUTED_S);
+
+    card(x, y + 248, w, 232);
+    gfx_text_ui_bold(x + 20, y + 264, "Detail par dossier", C_INK_S);
+    static const char *const labels[4] = { "Documents", "Images", "Telechargements", "Autres" };
+    uint64_t vals[4] = { s.docs, s.imgs, s.dl, s.other };
+    for (int i = 0; i < 4; i++) {
+        int ry = y + 290 + i * 42;
+        char sz[24]; app_fmt_size(vals[i], sz);
+        row(x + 20, ry, w - 40, labels[i], sz);
+        int dbx = x + 20, dbw = w - 40;
+        gfx_round_rect(dbx, ry + 18, dbw, 8, 4, gfx_rgb(0xE4, 0xE4, 0xE4));
+        int dw = 0;
+        if (s.total > 0) dw = (int)((vals[i] * (uint64_t)dbw) / s.total);
+        if (dw > dbw) dw = dbw;
+        if (dw > 0) {
+            uint32_t col = i == 0 ? C_ACCENT_S : i == 1 ? gfx_rgb(0x10, 0x8C, 0x4A) :
+                           i == 2 ? gfx_rgb(0xC4, 0x7A, 0x10) : gfx_rgb(0x7A, 0x7A, 0x7A);
+            gfx_round_rect(dbx, ry + 18, dw, 8, 4, col);
+        }
+    }
 }
 
 static void page_apps(int x, int y, int w, int h)
@@ -614,9 +837,21 @@ static void page_apps(int x, int y, int w, int h)
         int ry = y + 100 + row * 26;
         gfx_blit_argb(wc_icon_pixels(app_icon(app_names[idx]), 20), 20, rx, ry - 1);
         char disp[26]; int dl = 0;
-        while (app_names[idx][dl] && dl < 23) { disp[dl] = app_names[idx][dl]; dl++; }
+        while (app_names[idx][dl] && dl < 10) { disp[dl] = app_names[idx][dl]; dl++; }
         disp[dl] = '\0';
         gfx_text_ui(rx + 26, ry + 3, disp, C_INK_S);
+        char sz[24]; app_fmt_size(app_sizes[idx], sz);
+        gfx_text_ui(rx + 92, ry + 3, sz, C_MUTED_S);
+        int aw = 108;
+        int bx = rx + colw - 8 - aw;
+        if (settings_app_is_system(app_names[idx])) {
+            gfx_text_ui_ellipsis(bx, ry + 4, tr("non_desinstallable"), aw, C_MUTED_S);
+        } else {
+            gfx_round_rect(bx, ry + 1, aw, 22, 4, C_CARD_S);
+            gfx_round_rect(bx, ry + 1, aw, 22, 4, C_BORDER_S);
+            const char *ul = tr("desinstaller");
+            gfx_text_ui(bx + (aw - gfx_text_ui_width(ul)) / 2, ry + 6, ul, C_ACCENT_S);
+        }
     }
     if (app_count == 0) gfx_text_ui(x + 16, y + 104, "(aucun programme)", C_MUTED_S);
 
@@ -1254,6 +1489,19 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui_ellipsis(x + 68, y + 18, settings_display_name(), SIDE_W - 76, C_INK_S);
     gfx_text_ui(x + 68, y + 38, setting_account_type ? "Standard" : "Administrateur", C_MUTED_S);
 
+    {
+        int ry = y + 60;
+        int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
+        int active = page == 14;
+        if (active) {
+            gfx_round_rect(x + 8, ry, 4, 20, 2, C_ACCENT_S);
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOVER_S);
+        } else if (hot) {
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOT_S);
+        }
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_DRIVE, 16), 16, x + 28, ry + 9);
+        gfx_text_ui_ellipsis(x + 54, ry + 10, tr("stockage"), SIDE_W - 66, C_INK_S);
+    }
     for (int i = 0; i < NAV_N; i++) {
         int ry = nav_y(y, i);
         int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
@@ -1268,12 +1516,6 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui_ellipsis(x + 54, ry + 10, tr(nav[i].key), SIDE_W - 66, C_INK_S);
     }
 
-    char ver[32];
-    int o = 0;
-    const char *v = "WindClone " WC_VERSION;
-    while (*v && o < 30) ver[o++] = *v++;
-    ver[o] = '\0';
-    gfx_text_ui(x + 18, y + 66, ver, C_MUTED_S);
 }
 
 
@@ -1499,6 +1741,10 @@ int settings_is_first_boot(void) { return settings_first_boot; }
 
 void settings_load(void)
 {
+    uninstall_confirm = 0;
+    uninstall_name[0] = '\0';
+    app_uninstalled_loaded = 0;
+    app_uninstalled_n = 0;
     setting_wall = 1;
     setting_wall_image[0] = '\0';
     setting_tz = 0;
@@ -2603,23 +2849,96 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 10) page_access(cx, y + 24, cw, h, mx, my);
     else if (page == 11) page_privacy(cx, y + 24, cw, h, mx, my);
     else if (page == 12) page_security(cx, y + 24, cw, h, mx, my);
-    else page_update(cx, y + 24, cw, h, mx, my);
+    else if (page == 13) page_update(cx, y + 24, cw, h, mx, my);
+    else page_storage(cx, y + 24, cw, h);
+
+    if (uninstall_confirm && page == 4) {
+        int mw = 380, mh = 160;
+        int mx0 = cx + (cw - mw) / 2;
+        int my0 = y + 24 + 190;
+        gfx_blend_rect(cx, y + 24, cw, h - 24, gfx_rgb(0, 0, 0), 90);
+        gfx_round_rect(mx0, my0, mw, mh, 8, C_CARD_S);
+        gfx_round_rect(mx0, my0, mw, mh, 8, C_BORDER_S);
+        gfx_text_ui_bold(mx0 + 20, my0 + 18, "Desinstaller cette application ?", C_INK_S);
+        gfx_text_ui_ellipsis(mx0 + 20, my0 + 48, uninstall_name, mw - 40, C_INK_S);
+        gfx_text_ui(mx0 + 20, my0 + 70, "L'application sera retiree du menu Demarrer.", C_MUTED_S);
+        int by = my0 + mh - 48;
+        int hov = mx >= mx0 + 24 && mx < mx0 + 24 + 130 && my >= by && my < by + 30;
+        gfx_round_rect(mx0 + 24, by, 130, 30, 5, hov ? C_HOVER_S : C_CARD_S);
+        gfx_round_rect(mx0 + 24, by, 130, 30, 5, C_BORDER_S);
+        const char *cl = "Annuler";
+        gfx_text_ui(mx0 + 24 + (130 - gfx_text_ui_width(cl)) / 2, by + 8, cl, C_INK_S);
+        int bx2 = mx0 + mw - 24 - 150;
+        int hov2 = mx >= bx2 && mx < bx2 + 150 && my >= by && my < by + 30;
+        gfx_round_rect(bx2, by, 150, 30, 5, C_ACCENT_S);
+        const char *ul = tr("desinstaller");
+        gfx_text_ui(bx2 + (150 - gfx_text_ui_width(ul)) / 2, by + 8, ul, C_WHITE_S);
+        (void)hov2;
+    }
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
 {
     (void)h;
+    int cx0 = x + SIDE_W + 28;
+    int cw0 = w - SIDE_W - 56;
+    if (uninstall_confirm) {
+        int mw = 380, mh = 160;
+        int mx0 = cx0 + (cw0 - mw) / 2;
+        int my0 = y + 24 + 190;
+        int by = my0 + mh - 48;
+        int bx2 = mx0 + mw - 24 - 150;
+        if (mx >= bx2 && mx < bx2 + 150 && my >= by && my < by + 30) {
+            char nm[32]; int l = 0;
+            while (uninstall_name[l] && l < 31) { nm[l] = uninstall_name[l]; l++; }
+            nm[l] = '\0';
+            serial_write("settings: uninstall confirmed ");
+            serial_write(nm); serial_write("\n");
+            int r = settings_app_uninstall(nm);
+            if (r == 1) {
+                serial_write("settings: app uninstalled ");
+                serial_write(nm); serial_write("\n");
+                serial_write("settings: uninstalled ");
+                serial_write(nm); serial_write("\n");
+                klog("settings: app uninstalled %s", nm);
+            } else if (r < 0) {
+                serial_write("settings: app system ");
+                serial_write(nm); serial_write(" non desinstallable\n");
+            }
+            uninstall_confirm = 0;
+            uninstall_name[0] = '\0';
+            apps_build();
+            return 1;
+        }
+        serial_write("settings: uninstall cancelled ");
+        serial_write(uninstall_name); serial_write("\n");
+        uninstall_confirm = 0;
+        uninstall_name[0] = '\0';
+        return 1;
+    }
     if (mx >= x && mx < x + SIDE_W && my >= y) {
+        int sy = y + 60;
+        if (my >= sy && my < sy + 36) {
+            page = 14;
+            scroll = 0;
+            uninstall_confirm = 0;
+            klog("wm: settings page %d", 14);
+            serial_write("settings: page stockage\n");
+            storage_log();
+            return 1;
+        }
         for (int i = 0; i < NAV_N; i++) {
             int ry = nav_y(y, i);
             if (my >= ry && my < ry + 36) {
                 page = i;
                 scroll = 0;
+                uninstall_confirm = 0;
                 klog("wm: settings page %d", i);
                 serial_write("settings: page ");
                 serial_write(nav[i].key);
                 serial_write("\n");
                 if (i == 5) settings_log_about();
+                if (i == 4) apps_log_list();
                 return 1;
             }
         }
@@ -2699,6 +3018,23 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             int col = pos / 13, row = pos % 13;
             int rx = cx + 12 + col * colw;
             int ry = py + 100 + row * 26;
+            int aw = 108;
+            int bx = rx + colw - 8 - aw;
+            if (mx >= bx && mx < bx + aw && my >= ry + 1 && my < ry + 25) {
+                const char *nm = app_names[start + pos];
+                if (settings_app_is_system(nm)) {
+                    serial_write("settings: app system "); serial_write(nm);
+                    serial_write(" non desinstallable\n");
+                    return 1;
+                }
+                int l = 0;
+                while (nm[l] && l < 31) { uninstall_name[l] = nm[l]; l++; }
+                uninstall_name[l] = '\0';
+                uninstall_confirm = 1;
+                serial_write("settings: uninstall requested "); serial_write(nm); serial_write("\n");
+                serial_write("settings: uninstall confirm "); serial_write(nm); serial_write("\n");
+                return 1;
+            }
             if (mx >= rx && mx < rx + colw - 4 && my >= ry && my < ry + 26) {
                 const char *nm = app_names[start + pos];
                 serial_write("settings: app launch "); serial_write(nm); serial_write("\n");
@@ -3207,11 +3543,14 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 void settings_open_page(int p)
 {
     if (p < 0) p = 0;
-    if (p >= NAV_N) p = NAV_N - 1;
+    if (p > 14) p = 13;
     page = p;
     scroll = 0;
+    uninstall_confirm = 0;
     klog("wm: settings page %d", p);
     if (p == 5) settings_log_about();
+    if (p == 4) apps_log_list();
+    if (p == 14) storage_log();
 }
 
 const char *settings_account_name(void)

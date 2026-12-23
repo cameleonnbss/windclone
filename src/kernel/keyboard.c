@@ -692,6 +692,27 @@ static void keyboard_decode(uint8_t sc)
         win_down = 0;
         return;
     }
+    /* Win+I opens Paramètres. */
+    if (base == 0x17 && win_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_SETTINGS);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
+    /* Win+A opens the notification centre. */
+    if (base == 0x1E && win_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_NOTIFICATIONS);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
+    /* Win+M minimises every window. */
+    if (base == 0x32 && win_down && !desktop_run_is_open()) {
+        sys_push(WC_SYS_MINIMIZE_ALL);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
     /* Win+Z opens the snap layout picker for the active window. */
     if (win_down && !ctrl_down && !desktop_run_is_open() &&
         ((kb_azerty && base == 0x11) || (!kb_azerty && base == 0x2C))) {

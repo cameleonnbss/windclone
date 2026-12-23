@@ -466,6 +466,13 @@ static int fullscreen_program_active(void)
            wins[id].kind == WIN_PROGRAM && wins[id].fullscreen;
 }
 
+static int fullscreen_photo_active(void)
+{
+    int id = focused();
+    return id >= 0 && wins[id].open && !wins[id].min &&
+           wins[id].kind == WIN_PHOTOS && wins[id].fullscreen;
+}
+
 /* Who should the keyboard go to, in the window manager's opinion: the pid of the
  * program whose window is on top, or 0 for the console.
  *
@@ -604,6 +611,33 @@ int desktop_toggle_kind_fullscreen(int kind)
 int desktop_media_fullscreen_toggle(void)
 {
     return desktop_toggle_kind_fullscreen(WIN_MEDIA);
+}
+
+int desktop_photo_fullscreen_toggle(void)
+{
+    int W = gfx_width(), H = gfx_height();
+    struct window *w = &wins[WIN_PHOTOS];
+    if (!w->open || w->min) return -1;
+    int on = !w->fullscreen;
+    if (on) {
+        w->fx = w->x; w->fy = w->y; w->fw = w->w; w->fh = w->h;
+        w->fs_prev_max = w->max;
+        w->x = 0; w->y = 0; w->w = W; w->h = H;
+        w->max = 1; w->fullscreen = 1; w->snap = SNAP_NONE;
+        w->anim_open = 0;
+        photowin_set_fullscreen(1);
+        serial_write("photo: fullscreen on\n");
+        klog("wm: window fullscreen on");
+    } else {
+        w->x = w->fx; w->y = w->fy; w->w = w->fw; w->h = w->fh;
+        w->max = 0; w->fullscreen = 0; w->snap = SNAP_NONE;
+        w->anim_open = 0;
+        photowin_set_fullscreen(0);
+        serial_write("photo: fullscreen off\n");
+        klog("wm: window fullscreen off");
+    }
+    painted_once = 0;
+    return on;
 }
 
 int desktop_toggle_fullscreen(int pid)
@@ -2807,8 +2841,10 @@ static void draw_window(const struct window *w, int front)
         eventlog_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_MEDIA)
         mediawin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
-    else if (w->kind == WIN_PHOTOS)
-        photowin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_PHOTOS) {
+        int pfy = w->fullscreen ? 0 : TITLE_H;
+        photowin_draw(w->x + 1, w->y + pfy, w->w - 2, w->h - pfy - 1);
+    }
     else if (w->kind == WIN_RECORDER)
         recorder_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_PDF)
@@ -5841,8 +5877,75 @@ void desktop_taskbar_app_launch(int idx)
     painted_once = 0;
 }
 
+#define CLIP_HIST_PATH "/clipboard.ini"
+static void clip_hist_save(void)
+{
+    static char buf[CLIP_HIST_N * 2080 + 128];
+    int p = 0;
+    buf[p++] = 'v'; buf[p++] = '1'; buf[p++] = '\n';
+    for (int i = 0; i < clip_hist_count; i++) {
+        const char *pre = "entry=";
+        for (int k = 0; pre[k]; k++) buf[p++] = pre[k];
+        char num[12]; int n = 0; int v = clip_hist_len[i];
+        if (v == 0) num[n++] = '0';
+        while (v > 0 && n < 11) { num[n++] = (char)('0' + v % 10); v /= 10; }
+        while (n > 0) buf[p++] = num[--n];
+        buf[p++] = ':';
+        for (int j = 0; j < clip_hist_len[i]; j++) buf[p++] = clip_hist[i][j];
+        buf[p++] = '\n';
+    }
+    state_save(CLIP_HIST_PATH, buf, p);
+    serial_write("wm: clipboard history saved entries=");
+    serial_write_dec((uint64_t)clip_hist_count);
+    serial_write("\n");
+}
+
+static void clip_hist_load(void)
+{
+    static char buf[CLIP_HIST_N * 2080 + 128];
+    clip_hist_count = 0;
+    int n = state_load(CLIP_HIST_PATH, buf, (int)sizeof buf);
+    if (n <= 0) return;
+    char *p = buf;
+    char *end = buf + n;
+    if (p + 3 <= end && p[0] == 'v' && p[1] == '1' && p[2] == '\n') p += 3;
+    while (p < end && clip_hist_count < CLIP_HIST_N) {
+        if (p + 6 > end || strncmp(p, "entry=", 6) != 0) break;
+        p += 6;
+        int len = 0;
+        while (p < end && *p >= '0' && *p <= '9') { len = len * 10 + (*p - '0'); p++; }
+        if (p >= end || *p != ':') break;
+        p++;
+        if (len < 0) len = 0;
+        if (len > 2047) len = 2047;
+        if (p + len > end) break;
+        int idx = clip_hist_count++;
+        clip_hist_len[idx] = len;
+        for (int j = 0; j < len; j++) clip_hist[idx][j] = p[j];
+        clip_hist[idx][len] = '\0';
+        p += len;
+        if (p < end && *p == '\n') p++;
+    }
+    if (clip_hist_count > 0) {
+        serial_write("wm: clipboard history restored entries=");
+        serial_write_dec((uint64_t)clip_hist_count);
+        serial_write("\n");
+    }
+}
+
+static void clip_hist_clear(void)
+{
+    clip_hist_count = 0;
+    for (int i = 0; i < CLIP_HIST_N; i++) { clip_hist_len[i] = 0; clip_hist[i][0] = '\0'; }
+    clip_hist_save();
+    serial_write("wm: clipboard history cleared entries=0\n");
+    klog("wm: clipboard history cleared entries=0");
+    painted_once = 0;
+}
+
 void desktop_taskbar_load(void)
 {
+    clip_hist_load();
     char buf[512];
     int loaded = state_load("/taskbar.ini", buf, (int)sizeof buf);
     tb_app_pin_n = 0;
@@ -6622,7 +6725,7 @@ static void close_window(int id)
         w->slot = -1;
         w->pid = 0;
     }
-    w->open = 0; w->min = 0; w->max = 0; w->snap = SNAP_NONE;
+    w->open = 0; w->min = 0; w->max = 0; w->fullscreen = 0; w->snap = SNAP_NONE;
     w->anim_open = 0; w->anim_min = 0;
     klog("wm: window closed");
 }
@@ -6720,6 +6823,7 @@ void desktop_clipboard_history_push(const char *text, int len)
     for (int i = 0; i < len; i++) clip_hist[0][i] = text[i];
     clip_hist[0][len] = '\0';
     if (clip_hist_count < CLIP_HIST_N) clip_hist_count++;
+    clip_hist_save();
 }
 
 void desktop_key(int ev)
@@ -6998,6 +7102,56 @@ void desktop_key(int ev)
         painted_once = 0;
         klog("wm: clipboard history %s entries=%d", clip_hist_open ? "opened" : "closed", clip_hist_count);
         break;
+
+    case WC_SYS_SETTINGS:
+        serial_write("wm: shortcut Win+I\n");
+        serial_write("wm: hotkey win-i\n");
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        if (notif_open) notif_close();
+        if (cal_open) cal_close_panel();
+        open_fixed(WIN_SETTINGS);
+        settings_open_page(0);
+        serial_write("wm: settings opened\n");
+        painted_once = 0;
+        break;
+
+    case WC_SYS_NOTIFICATIONS:
+        serial_write("wm: shortcut Win+A\n");
+        serial_write("wm: hotkey win-a\n");
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        if (cal_open) cal_close_panel();
+        if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+        if (power_open) { power_open = 0; painted_once = 0; }
+        if (notif_open) {
+            notif_close();
+            klog("wm: notifications closed");
+            serial_write("notif: closed\n");
+        } else {
+            notif_open = 1;
+            painted_once = 0;
+            klog("wm: notifications opened");
+            serial_write("notif: opened\n");
+        }
+        break;
+
+    case WC_SYS_MINIMIZE_ALL: {
+        serial_write("wm: shortcut Win+M\n");
+        serial_write("wm: hotkey win-m\n");
+        int n = 0;
+        for (int i = 0; i < WIN_TOTAL; i++) {
+            if (!wins[i].open || wins[i].min) continue;
+            wins[i].min = 1;
+            wins[i].anim_min = anim_clock();
+            wins[i].paint_close = 0;
+            n++;
+        }
+        serial_write("wm: windows minimised ");
+        serial_write_dec((uint64_t)n);
+        serial_write("\n");
+        klog("wm: minimize all windows");
+        painted_once = 0;
+        break;
+    }
 
     case WC_SYS_NEWDESKTOP:
         if (desktop_count < VDESK_MAX) {
@@ -7313,6 +7467,11 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_FULLSCREEN: {
+        if (focused() == WIN_PHOTOS) {
+            desktop_photo_fullscreen_toggle();
+            painted_once = 0;
+            break;
+        }
         int tp = desktop_key_pid();
         if (tp > 0 && keyboard_owner() == tp) {
             static const char seq[] = "\x1b[23~";
@@ -8071,10 +8230,15 @@ static void handle_press(int mx, int my, int W, int H)
     if (clip_hist_open) {
         int x = W - 320, y = 60;
         if (x < 4) x = 4;
-        int h = 40 + clip_hist_count * 30;
-        if (h < 70) h = 70;
+        int h = 40 + clip_hist_count * 30 + 34;
+        if (h < 104) h = 104;
+        /* Tout effacer: clears the list and persists the empty history. */
+        if (mx >= x + 170 && mx < x + 294 && my >= y + h - 32 && my < y + h - 6) {
+            if (clip_hist_count > 0) clip_hist_clear();
+            return;
+        }
         /* click on an entry: copy it to wc_clip and close */
-        if (mx >= x && mx < x + 300 && my >= y && my < y + h) {
+        if (mx >= x && mx < x + 300 && my >= y && my < y + 30 + clip_hist_count * 30) {
             int idx = (my - (y + 30)) / 30;
             if (idx >= 0 && idx < clip_hist_count) {
                 wc_clip_len = clip_hist_len[idx];
@@ -8612,6 +8776,13 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
+    /* A fullscreen Photos window owns the whole screen too; clicks must not
+     * reach the hidden taskbar while it is up. */
+    if (fullscreen_photo_active()) {
+        painted_once = 0;
+        return;
+    }
+
     /* A fullscreen program owns the whole screen: its clicks are body clicks,
      * not taskbar presses and not title-bar drags, because neither is drawn. */
     if (fullscreen_program_active()) {
@@ -9012,9 +9183,11 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_MEDIA)
             mediawin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                            w->h - TITLE_H - 1);
-        else if (w->kind == WIN_PHOTOS)
-            photowin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
-                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_PHOTOS) {
+            int pfy = w->fullscreen ? 0 : TITLE_H;
+            photowin_click(mx, my, w->x + 1, w->y + pfy, w->w - 2,
+                           w->h - pfy - 1);
+        }
         else if (w->kind == WIN_RECORDER)
             recorder_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                            w->h - TITLE_H - 1);
@@ -10770,6 +10943,13 @@ void desktop_frame(void)
     prev_left = left;
     if (wheel != 0) {
         int consumed = 0;
+        struct window *wp = &wins[WIN_PHOTOS];
+        if (wp->open && !wp->min && mx >= wp->x && mx < wp->x + wp->w &&
+            my >= wp->y && my < wp->y + wp->h) {
+            photowin_wheel(wheel);
+            painted_once = 0;
+            consumed = 1;
+        }
         struct window *wn = &wins[WIN_NOTE];
         if (wn->open && !wn->min && focused() == WIN_NOTE &&
             mx >= wn->x && mx < wn->x + wn->w &&
@@ -11605,7 +11785,7 @@ void desktop_frame(void)
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
 
-    if (!fullscreen_program_active())
+    if (!fullscreen_program_active() && !fullscreen_photo_active())
         draw_taskbar(W, H);
     if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
         int tw = gfx_text_ui_width(tb_tip_title) + 24;
@@ -11648,8 +11828,8 @@ void desktop_frame(void)
     if (clip_hist_open) {
         int x = W - 320, y = 60;
         if (x < 4) x = 4;
-        int h = 40 + clip_hist_count * 30;
-        if (h < 70) h = 70;
+        int h = 40 + clip_hist_count * 30 + 34;
+        if (h < 104) h = 104;
         gfx_round_rect(x, y, 300, h, 8, C_WHITE);
         gfx_frame(x, y, 300, h, C_CHROME_EDGE);
         gfx_text_ui_bold(x + 10, y + 8, "Presse-papiers - choisir pour recoller", C_INK);
@@ -11670,6 +11850,16 @@ void desktop_frame(void)
                 buf[bi] = '\0';
                 gfx_text_ui(x + 10, ry + 6, buf, C_INK);
             }
+        }
+        {
+            int by = y + h - 32;
+            int hot = mx >= x + 170 && mx < x + 294 && my >= by && my < by + 26;
+            int on = clip_hist_count > 0;
+            gfx_round_rect(x + 170, by, 124, 26, 5, on ? (hot ? C_ACCENT : C_HOVER) : C_BODY);
+            if (!on) gfx_frame(x + 170, by, 124, 26, C_CHROME_EDGE);
+            const char *lbl = "Tout effacer";
+            gfx_text_ui(x + 170 + (124 - gfx_text_ui_width(lbl)) / 2, by + 6, lbl,
+                        on && hot ? C_WHITE : (on ? C_INK : C_MUTED));
         }
     }
     if (tb_ctx_open) {

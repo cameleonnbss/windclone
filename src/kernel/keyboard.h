@@ -102,6 +102,9 @@ enum {
     WC_SYS_FULLSCREEN,   /* F11: fullscreen for the focused program        */
     WC_SYS_SAVE_DIRECT,  /* Ctrl+Shift+S: save the note without a dialog    */
     WC_SYS_NAV_UP,       /* Alt+Up: go to the parent folder in Explorer     */
+    WC_SYS_SETTINGS,     /* Win+I: open Paramètres                          */
+    WC_SYS_NOTIFICATIONS,/* Win+A: open the notification centre             */
+    WC_SYS_MINIMIZE_ALL, /* Win+M: minimise every window                    */
     WC_SYS_SNIP,         /* Win+Shift+S: interactive screen capture         */
 };
 

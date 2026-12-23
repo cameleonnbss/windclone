@@ -177,6 +177,12 @@ static void scan(int H)
         const char *base = de.name + 4;
         int l = 0;
         while (base[l] != '\0') l++;
+        if (settings_app_is_uninstalled(base)) {
+            serial_write("start: uninstalled skipped ");
+            serial_write(base);
+            serial_write("\n");
+            continue;
+        }
         if (l >= MENU_NAME_MAX || menu_count >= room) {
             menu_hidden++;
             continue;
@@ -637,10 +643,38 @@ static int ctx_row_count(void)
 }
 static int ctx_height_m(void) { return 4 + ctx_row_count() * 24 + 4; }
 
+static void filter_uninstalled(void)
+{
+    int dst = 0;
+    for (int i = 0; i < extra_pin_n; i++) {
+        if (settings_app_is_uninstalled(extra_pins[i])) continue;
+        if (dst != i)
+            for (int c = 0; c < MENU_NAME_MAX; c++) extra_pins[dst][c] = extra_pins[i][c];
+        dst++;
+    }
+    extra_pin_n = dst;
+    dst = 0;
+    for (int i = 0; i < freq_n; i++) {
+        if (settings_app_is_uninstalled(freq_names[i])) continue;
+        if (dst != i) {
+            for (int c = 0; c < MENU_NAME_MAX; c++) freq_names[dst][c] = freq_names[i][c];
+            freq_counts[dst] = freq_counts[i];
+        }
+        dst++;
+    }
+    freq_n = dst;
+}
+
+void startmenu_refresh_uninstalled(void)
+{
+    filter_uninstalled();
+}
+
 void startmenu_open(int W, int H)
 {
     freq_load();
     extra_pins_load();
+    filter_uninstalled();
     scan(H);
     open_flag = 1;
     view_all = 0;

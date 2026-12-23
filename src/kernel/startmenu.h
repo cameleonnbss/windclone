@@ -26,6 +26,7 @@ enum sm_action {
 };
 
 void startmenu_note_launch(const char *name);
+void startmenu_refresh_uninstalled(void);
 void startmenu_open(int W, int H);
 void startmenu_close(void);
 int  startmenu_is_open(void);

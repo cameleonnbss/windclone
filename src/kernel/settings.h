@@ -67,4 +67,9 @@ int  settings_upd_hour(void);
 int  settings_upd_minute(void);
 int  settings_default_app(int kind); /* 0 .txt, 1 .png, 2 .mp4 */
 
+/* Applications: system status and uninstall list (persisted in /uninstalled.ini). */
+int  settings_app_is_system(const char *name);
+int  settings_app_is_uninstalled(const char *name);
+int  settings_app_uninstall(const char *name);
+
 #endif

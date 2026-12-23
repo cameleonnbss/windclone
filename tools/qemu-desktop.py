@@ -12587,9 +12587,60 @@ def run_winkeys_scenario(iso, shot=None):
         mon.qmp.chord("meta_l-d")
         _settings_wait_after(log, mark, r"wm: shortcut Win\+D", 20)
         _settings_wait_after(log, mark, r"wm: windows restored", 20)
+        # Close Explorer so the remaining captures show one clean window.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        # Win+I opens Paramètres.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-i")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+I", 20)
+        _settings_wait_after(log, mark, r"wm: settings opened", 20)
+        time.sleep(4.5)                          # let the open toast clear
+        mon.shot("/tmp/wc-winkeys-settings.png")
+        # Win+Left / Win+Right tile the focused Settings window.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-left")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Left", 20)
+        _settings_wait_after(log, mark, r"wm: snap gauche", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-left.png")
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-right")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Right", 20)
+        _settings_wait_after(log, mark, r"wm: snap droite", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-winkeys-right.png")
+        # Win+M minimises every window.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-m")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+M", 20)
+        _settings_wait_after(log, mark, r"wm: windows minimised \d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-winkeys-minimise.png")
+        # Win+A opens then closes the notification centre.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-a")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+A", 20)
+        _settings_wait_after(log, mark, r"notif: opened", 20)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-winkeys-notifications.png")
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-a")
+        _settings_wait_after(log, mark, r"notif: closed", 20)
+        # Win+L locks the session.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-l")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+L", 20)
+        _settings_wait_after(log, mark, r"wm: login locked", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-winkeys-lock.png")
     finally:
         _wc_close(proc, mon)
-    print("    ok: winkeys -> Win+E Explorer, Alt+F4 close, Win+R Run, Win+D hide/restore")
+    print("    ok: winkeys -> Win+E/D/R/I/A/L/M et Win+gauche/droite, Alt+F4")
 
 
 def run_desktodrop_scenario(iso, shot=None):
@@ -13328,7 +13379,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.442 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.443 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13339,7 +13390,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.442, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.443, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15132,7 +15183,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.443\n")
+        fh.write("0.1.444\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15152,8 +15203,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.442 remote=0\.1\.443 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.443", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.443 remote=0\.1\.444 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.444", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15197,7 +15248,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.442, date de verification, bouton compare 0.1.443, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.443, date de verification, bouton compare 0.1.444, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -15868,6 +15919,254 @@ def run_snaplayout_scenario(iso, shot=None):
     print("    ok: snaplayout -> clic droit sur agrandir, moitie gauche, moitie droite, quart HG, quart HD appliques")
 
 
+def run_cliphistory_scenario(iso, shot=None):
+    """Clipboard history: Win+V lists copied texts, click pastes, Tout effacer
+    clears the list, and the history survives a reboot then stays empty."""
+    disk = _fresh_disk("cliphistory")
+    log1, mon1, qmp1 = ("/tmp/wc-cliphistory-boot1.log",
+                        "/tmp/wc-cliphistory-boot1-mon",
+                        "/tmp/wc-cliphistory-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 25)
+        mon.type_text("premier")
+        time.sleep(0.2)
+        mark = _log_size(log1)
+        mon.key("ctrl-a")
+        _settings_wait_after(log1, mark, r"notewin: selected all", 20)
+        mark = _log_size(log1)
+        mon.key("ctrl-c")
+        _settings_wait_after(log1, mark, r"notewin: copied 7", 20)
+        mon.type_text("second")
+        time.sleep(0.2)
+        mark = _log_size(log1)
+        mon.key("ctrl-a")
+        _settings_wait_after(log1, mark, r"notewin: selected all", 20)
+        mark = _log_size(log1)
+        mon.key("ctrl-c")
+        _settings_wait_after(log1, mark, r"notewin: copied 6", 20)
+        mark = _log_size(log1)
+        mon.qmp.chord("meta_l-v")
+        _settings_wait_after(log1, mark, r"wm: clipboard history opened entries=2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cliphistory-panneau.png")
+        mark = _log_size(log1)
+        mon.click(W - 280, 132)                 # second entry: premier
+        _settings_wait_after(log1, mark, r"wm: clipboard history pick 1 chars=7", 20)
+        _settings_wait_after(log1, mark, r"wm: clipboard history paste", 20)
+        _settings_wait_after(log1, mark, r"notewin: pasted 7", 20)
+        _settings_wait_after(log1, mark, r"wm: clipboard history closed", 20)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-cliphistory-boot2.log",
+                        "/tmp/wc-cliphistory-boot2-mon",
+                        "/tmp/wc-cliphistory-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"wm: clipboard history restored entries=2", 45)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_run_open(mon2, log2, "notepad", r"wm: note opened via shell", 25)
+        mark = _log_size(log2)
+        mon2.qmp.chord("meta_l-v")
+        _settings_wait_after(log2, mark, r"wm: clipboard history opened entries=2", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-cliphistory-redemarrage.png")
+        if shot:
+            mon2.shot(shot)
+        mark = _log_size(log2)
+        # Panel: x=W-320, y=60, h=40+2*30+34=134; Tout effacer at x+170..x+294.
+        mon2.click(W2 - 320 + 232, 60 + 134 - 19)
+        _settings_wait_after(log2, mark, r"wm: clipboard history cleared entries=0", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-cliphistory-vide.png")
+    finally:
+        _wc_close(proc2, mon2)
+    time.sleep(0.5)
+    log3, mon3, qmp3 = ("/tmp/wc-cliphistory-boot3.log",
+                        "/tmp/wc-cliphistory-boot3-mon",
+                        "/tmp/wc-cliphistory-boot3-qmp")
+    proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3, qmp3)
+    try:
+        txt = open(log3, errors="replace").read()
+        if "wm: clipboard history restored" in txt:
+            raise SystemExit("cliphistory: cleared history came back after reboot")
+        _wc_clean_desktop(mon3, W3, H3)
+        mark = _log_size(log3)
+        mon3.qmp.chord("meta_l-v")
+        _settings_wait_after(log3, mark, r"wm: clipboard history opened entries=0", 20)
+    finally:
+        _wc_close(proc3, mon3)
+    print("    ok: cliphistory -> Win+V, clic colle, Tout effacer, historique conserve puis vide apres redemarrage")
+
+
+def run_storagepage_scenario(iso, shot=None):
+    """Settings > Stockage: total, used, free, proportion bar and folder detail."""
+    disk = _fresh_disk("storagepage")
+    log, monp, qmpp = ("/tmp/wc-storagepage.log", "/tmp/wc-storagepage-mon", "/tmp/wc-storagepage-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 0, "system")
+        mark = _log_size(log)
+        mon.click(190, 166)                     # Stockage button in the rail
+        _settings_wait_after(log, mark, r"settings: page stockage", 20)
+        _, m = _settings_wait_after(log, mark, r"settings: storage total=(\d+) used=(\d+) free=(\d+)", 20)
+        total, used, free = (int(m.group(i)) for i in (1, 2, 3))
+        if total != used + free or total <= 0 or used <= 0 or free <= 0:
+            raise SystemExit("storagepage: bad totals total=%d used=%d free=%d" % (total, used, free))
+        vals = {}
+        for folder in ("Documents", "Images", "Telechargements", "Autres"):
+            _, fm = _settings_wait_after(log, mark, r"settings: storage folder " + folder + r"=(\d+)", 20)
+            vals[folder] = int(fm.group(1))
+        if sum(vals.values()) != used:
+            raise SystemExit("storagepage: folder detail %r does not add up to used=%d" % (vals, used))
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-storagepage.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: storagepage -> total/utilise/libre, barre et detail Documents/Images/Telechargements/Autres")
+
+
+def run_uninstall_scenario(iso, shot=None):
+    """Settings > Applications: app sizes, system app non-uninstallable,
+    confirmation removes audiotest from the Start menu and persists."""
+    disk = _fresh_disk("uninstall")
+    log, monp, qmpp = ("/tmp/wc-uninstall.log", "/tmp/wc-uninstall-mon", "/tmp/wc-uninstall-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 4, "applications")
+        _settings_wait(log, r"settings: app note size=\d+ system=1", 20)
+        _settings_wait(log, r"settings: app audiotest size=\d+ system=0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-uninstall-applications.png")
+        # System app: the row says Non desinstallable and refuses.
+        mark = _log_size(log)
+        mon.click(556, 251)                     # calc Uninstall area
+        _settings_wait_after(log, mark, r"settings: app system calc non desinstallable", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-uninstall-systeme.png")
+        # audiotest: confirmation modal, then yes.
+        mark = _log_size(log)
+        mon.click(556, 355)                     # audiotest Desinstaller
+        _settings_wait_after(log, mark, r"settings: uninstall confirm audiotest", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-uninstall-confirmation.png")
+        mark = _log_size(log)
+        mon.click(700, 429)                     # Desinstaller in the modal
+        _settings_wait_after(log, mark, r"settings: app uninstalled audiotest", 20)
+        _settings_wait_after(log, mark, r"settings: uninstalled audiotest", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-uninstall-apres.png")
+        if shot:
+            mon.shot(shot)
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        sx, sy = _wc_start_button(log, H)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        _settings_wait_after(log, mark, r"start: uninstalled skipped audiotest", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-uninstall-menu.png")
+        mark = _log_size(log)
+        mon.click(menu_x() + MENU_W // 2, menu_all_button_y(H))
+        _settings_wait_after(log, mark, r"wm: menu view all", 20)
+        time.sleep(0.4)
+        seg = open(log, errors="replace").read()[mark:]
+        if re.search(r"wm: menu row \d+ audiotest\b", seg):
+            raise SystemExit("uninstall: audiotest still listed in the Start menu")
+        mon.shot("/tmp/wc-uninstall-menu-apps.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-uninstall-boot2.log",
+                        "/tmp/wc-uninstall-boot2-mon",
+                        "/tmp/wc-uninstall-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        sx, sy = _wc_start_button(log2, H2)
+        mon2.click(sx, sy)
+        _settings_wait_after(log2, mark, r"start: uninstalled skipped audiotest", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-uninstall-redemarrage.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: uninstall -> tailles, app systeme Non desinstallable, confirmation retire audiotest du menu Demarrer et persiste")
+
+
+def run_photofullscreen_scenario(iso, shot=None):
+    """Photos: wheel zoom, F11 fullscreen with name and picture number."""
+    disk = _fresh_disk("photofullscreen")
+    log, monp, qmpp = ("/tmp/wc-photofullscreen.log", "/tmp/wc-photofullscreen-mon", "/tmp/wc-photofullscreen-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /Images/aube.png /Bureau/aube.jpg\n")
+        _settings_wait_after(log, mark, r"shell: copied /Images/aube\.png -> /Bureau/aube\.jpg", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(120, 219)                     # Bureau in the nav pane
+        _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(400, 239)
+        _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ \d+x\d+ PNG", 20)
+        _settings_wait_after(log, mark, r"photo: status \S+ 1/2 zoom 100%", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-photofullscreen.png")
+        # Wheel up over the picture: zoom 100% -> 150%.
+        mon.move_to(400, 300)
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.wheel(-1)
+        _settings_wait_after(log, mark, r"photo: wheel delta=\d+ up zoom 150", 20)
+        _settings_wait_after(log, mark, r"photo: zoom 150", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-photofullscreen-zoom.png")
+        # Wheel the other way returns to 100%.
+        mark = _log_size(log)
+        mon.wheel(1)
+        _settings_wait_after(log, mark, r"photo: wheel delta=\d+ down zoom 100", 20)
+        _settings_wait_after(log, mark, r"photo: zoom 100", 20)
+        # F11 enters true fullscreen with file name and number shown.
+        mark = _log_size(log)
+        mon.key("f11")
+        _settings_wait_after(log, mark, r"photo: fullscreen on", 20)
+        _settings_wait_after(log, mark, r"wm: window fullscreen on", 20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-photofullscreen-plein-ecran.png")
+        if shot:
+            mon.shot(shot)
+        # F11 leaves fullscreen, then Next shows picture 2/2 in the status.
+        mark = _log_size(log)
+        mon.key("f11")
+        _settings_wait_after(log, mark, r"photo: fullscreen off", 20)
+        _settings_wait_after(log, mark, r"wm: window fullscreen off", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(267, 114)                     # Suivant
+        _settings_wait_after(log, mark, r"photo: next 1", 20)
+        _settings_wait_after(log, mark, r"photo: status \S+ 2/2 zoom", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-photofullscreen-suivante.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: photofullscreen -> molette 100/150/100%, F11 plein ecran, nom et numero 1/2 puis 2/2")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -16034,7 +16333,11 @@ def main():
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),
             ("calcunits", run_calcunits_scenario),
-            ("updatepage", run_updatepage_scenario)]:
+            ("updatepage", run_updatepage_scenario),
+            ("cliphistory", run_cliphistory_scenario),
+            ("storagepage", run_storagepage_scenario),
+            ("uninstall", run_uninstall_scenario),
+            ("photofullscreen", run_photofullscreen_scenario)]:
         if sc == name:
             fn(iso, shot)
             return
