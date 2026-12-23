@@ -11893,11 +11893,9 @@ def _start_search_note(mon, log, W, H):
     _settings_wait(log, r"wm: start menu opened", 20)
     mon.type_text("note")
     txt = _settings_wait(log, r"wm: start search note apps=(\d+) files=(\d+)", 20)
-    m = re.search(r"wm: start search note apps=(\d+) files=(\d+)", txt)
-    apps, files = int(m.group(1)), int(m.group(2))
-    rows = apps + files
-    per = max(1, (rows + 1) // 2)
-    h = MENU_HEADER_H + 34 + per * MENU_ITEM_H + 8 + MENU_BTN_H + MENU_FOOTER_H
+    hs = re.findall(r"wm: start results groups[^\n]*height=(\d+)", txt)
+    content_h = int(hs[-1]) if hs else 52
+    h = MENU_HEADER_H + 34 + content_h + 8 + MENU_BTN_H + MENU_FOOTER_H
     top = H - TASKBAR_H - h - MENU_GAP
     left = menu_x()
     rx = left + 10 + MENU_W // 4
@@ -13755,7 +13753,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.449 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.450 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13766,7 +13764,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.449, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.450, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15559,7 +15557,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.450\n")
+        fh.write("0.1.451\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15579,8 +15577,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.449 remote=0\.1\.450 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.450", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.450 remote=0\.1\.451 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.451", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15624,7 +15622,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.449, date de verification, bouton compare 0.1.450, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.450, date de verification, bouton compare 0.1.451, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -16257,42 +16255,58 @@ def run_notesave_scenario(iso, shot=None):
 
 
 def run_snaplayout_scenario(iso, shot=None):
-    """Right-click on a window's maximise button opens the snap layout popup;
-    the four choices place the window left, right, top-left and top-right."""
+    """Snap Layouts and magnetism: Win+Z chooses a layout, Win+Arrow puts two
+    windows side by side, dragging a title bar to a corner snaps it, and a
+    minimised snapped window keeps its slot when restored."""
     disk = _fresh_disk("snaplayout")
     log, monp, qmpp = ("/tmp/wc-snaplayout.log", "/tmp/wc-snaplayout-mon", "/tmp/wc-snaplayout-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         _wc_clean_desktop(mon, W, H)
         _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        # Win+Z opens the layout chooser on the focused Notepad window.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-z")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Z", 20)
+        _settings_wait_after(log, mark, r"wm: snap layout open", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-snaplayout-popup.png")
+        # Notepad rect (120,60,700,500): popup at (600,96), left cell centre (656,156).
+        mark = _log_size(log)
+        mon.click(656, 156)
+        _settings_wait_after(log, mark, r"wm: snap applied left 512x720 at 0,0", 20)
         time.sleep(0.4)
-
-        def pick(maxx, maxy, cellx, celly, expect, snap_shot=None, click=True):
-            mark = _log_size(log)
-            mon.right_click(maxx, maxy)
-            _settings_wait_after(log, mark, r"wm: maximize right click", 10)
-            _settings_wait_after(log, mark, r"wm: snap layout open", 10)
-            time.sleep(0.3)
-            if snap_shot:
-                mon.shot(snap_shot)
-            if click:
-                mon.click(cellx, celly)
-                _settings_wait_after(log, mark, r"wm: snap applied " + expect, 10)
-
-        pick(751, 76, 656, 156, r"left 512x720 at 0,0", "/tmp/wc-snaplayout-popup.png")
-        time.sleep(0.3)
-        pick(443, 16, 444, 96, r"right 512x720 at 512,0")
-        time.sleep(0.3)
-        pick(955, 16, 860, 164, r"quarter 512x360 at 0,0")
-        time.sleep(0.3)
-        pick(443, 16, 444, 164, r"quarter_right 512x360 at 512,0", click=True)
+        # Second window: Calculator, then snap it right with Win+Right.
+        _ui_start_pin(mon, log, W, H, 0, r"shell: launched 'calc' from the start menu")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-right")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Right", 20)
+        _settings_wait_after(log, mark, r"wm: snapped 2 512x720 at 512,0", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-snaplayout.png")
         if shot:
             mon.shot(shot)
+        # Drag Calculator's title bar to the bottom-right corner: bottom-right quarter.
+        mark = _log_size(log)
+        mon.drag(700, 16, (W - 6) - 700, (H - TASKBAR_H - 6) - 16)
+        _settings_wait_after(log, mark, r"wm: snapped 6 512x360 at 512,360", 20)
+        time.sleep(0.4)
+        # Focus the left-snapped Notepad from its body, minimise it, then restore from the taskbar.
+        mon.click(200, 300)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(*title_button((0, 0, W // 2, H - TASKBAR_H), 0))
+        _settings_wait_after(log, mark, r"wm: window minimised", 20)
+        time.sleep(3.0)
+        mark = _log_size(log)
+        mon.click(task_button_x(1, 2), H - TASKBAR_H + 22)
+        _settings_wait_after(log, mark, r"wm: window restored from taskbar", 20)
+        _settings_wait_after(log, mark, r"wm: snap restored zone=1 512x720 at 0,0", 20)
+        time.sleep(0.4)
     finally:
         _wc_close(proc, mon)
-    print("    ok: snaplayout -> clic droit sur agrandir, moitie gauche, moitie droite, quart HG, quart HD appliques")
+    print("    ok: snaplayout -> Win+Z, deux fenetres cote a cote, coin bas-droite, disposition conservee apres reduction")
 
 
 def run_cliphistory_scenario(iso, shot=None):
@@ -18147,6 +18161,290 @@ def run_stickynotes_scenario(iso, shot=None):
     print("    ok: stickynotes -> notes flottantes colorees, empilees, contenu relu apres redemarrage")
 
 
+
+def run_startsearch_scenario(iso, shot=None):
+    """Start menu search: recent applications at the top, typed query filters
+    apps and files, results are grouped, arrows move and Enter launches."""
+    disk = _fresh_disk("startsearch")
+    log, monp, qmpp = ("/tmp/wc-startsearch.log", "/tmp/wc-startsearch-mon", "/tmp/wc-startsearch-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo agenda > /docs/calendrier.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /docs/calendrier\.txt", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        # Two launches from the Start menu fill the recent-apps row.
+        _ui_start_pin(mon, log, W, H, 0, r"shell: launched 'calc' from the start menu")
+        _settings_wait(log, r"start: recent app calc", 20)
+        _ui_start_pin(mon, log, W, H, 5, r"shell: launched 'note' from the start menu")
+        _settings_wait(log, r"start: recent app note", 20)
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-startsearch-recents.png")
+        # Query "cal" matches recent calc, app calc and file calendrier.txt.
+        mark = _log_size(log)
+        mon.type_text("cal")
+        _settings_wait_after(log, mark, r"wm: start search cal apps=1 files=2", 20)
+        _settings_wait_after(log, mark, r"wm: start results groups apps=1 files=2 settings=0 recent_apps=1 rows=4 height=\d+", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-startsearch.png")
+        if shot:
+            mon.shot(shot)
+        # Down moves to the Applications group row (index 1), Enter launches calc.
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: menu select 1 ", 20)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: menu enter calc", 20)
+        _settings_wait_after(log, mark, r"wm: start launch calc", 20)
+        _settings_wait_after(log, mark, r"shell: launched 'calc' from the start menu", 20)
+        time.sleep(0.4)
+        # Query "calendrier" only matches the file; Enter opens it from the Fichiers group.
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mon.type_text("calendrier")
+        _settings_wait_after(log, mark, r"wm: start results groups apps=0 files=1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: menu enter file /docs/calendrier\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: start file /docs/calendrier\.txt", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-startsearch-boot2.log",
+                        "/tmp/wc-startsearch-boot2-mon", "/tmp/wc-startsearch-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        sx, sy = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx, sy)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        _settings_wait_after(log2, mark, r"start: recent apps restored 2", 20)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: startsearch -> recents en haut, recherche groupee applications/fichiers, fleches et Entree, recents persistants")
+
+
+def run_exprops_scenario(iso, shot=None):
+    """Explorer: complete Properties (General + Details), batch rename of the
+    selected files, and a file dropped into another open window."""
+    disk = _fresh_disk("exprops")
+    log, monp, qmpp = ("/tmp/wc-exprops.log", "/tmp/wc-exprops-mon", "/tmp/wc-exprops-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        cmds = [
+            ("md /docs/LotTests\n", r"shell: md docs/LotTests"),
+            ("echo alpha > /docs/LotTests/alpha.txt\n", r"shell: redirect '>' -> /docs/LotTests/alpha\.txt"),
+            ("echo beta > /docs/LotTests/beta.csv\n", r"shell: redirect '>' -> /docs/LotTests/beta\.csv"),
+            ("echo gamma > /docs/LotTests/gamma.md\n", r"shell: redirect '>' -> /docs/LotTests/gamma\.md"),
+        ]
+        for cmd, pat in cmds:
+            mark = _log_size(log)
+            mon.type_text(cmd)
+            _settings_wait_after(log, mark, pat, 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/LotTests")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/LotTests", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+        # Select all three files and rename them as a batch with base "lot".
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"wm: explorer select all", 20)
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: explorer batch rename dialog count=3", 20)
+        mon.type_text("lot")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/LotTests/alpha\.txt -> docs/LotTests/lot1\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/LotTests/beta\.csv -> docs/LotTests/lot2\.csv", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/LotTests/gamma\.md -> docs/LotTests/lot3\.md", 20)
+        _settings_wait_after(log, mark, r"explorer: batch rename count=3 base=lot failed=0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exprops-renommage.png")
+        # Properties on lot1.txt: General then Details.
+        mark = _log_size(log)
+        mon.click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer select lot1\.txt", 20)
+        mark = _log_size(log)
+        mon.key("alt-ret")
+        _settings_wait_after(log, mark, r"wm: explorer properties lot1\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=lot1\.txt type=.* size=\d+ items=0 date=\d{1,2}/\d{1,2}/\d{4} creation=\d{1,2}/\d{1,2}/\d{4} attributes=archive,writable tabs general details security", 20)
+        _settings_wait_after(log, mark, r"props: attributes name=lot1\.txt readonly=0 hidden=0 archive=1 dir=0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exprops.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.click(444, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
+        _settings_wait_after(log, mark, r"props: details name=lot1\.txt size=\d+ creation=\d{1,2}/\d{1,2}/\d{4} modification=\d{1,2}/\d{1,2}/\d{4} items=0 type=.* path=.* attributes=archive,writable", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exprops-details.png")
+        mark = _log_size(log)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        # Second open window: Notepad snapped right; drag lot1.txt onto it.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-right")
+        _settings_wait_after(log, mark, r"wm: snapped 2 512x720 at 512,0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exprops-deux-fenetres.png")
+        mark = _log_size(log)
+        mon.drag(300, 239, 950 - 300, 300 - 239)
+        _settings_wait_after(log, mark, r"wm: dnd note docs/LotTests/lot1\.txt", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exprops-drop.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exprops -> proprietes general/details completes, renommage en lot lot1..lot3, glisser-deposer vers une autre fenetre ouverte")
+
+
+def run_appdefault_scenario(iso, shot=None):
+    """Settings: installed apps list with sizes/uninstall, and default apps
+    for every extension with persistence after reboot."""
+    disk = _fresh_disk("appdefault")
+    log1, mon1, qmp1 = ("/tmp/wc-appdefault-boot1.log",
+                        "/tmp/wc-appdefault-boot1-mon", "/tmp/wc-appdefault-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "echo Test > /docs/essai.md\n")
+        _settings_wait_after(log1, mark, r"shell: redirect '>' -> /docs/essai\.md", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 4, "applications")
+        _settings_wait(log1, r"settings: apps count=\d+", 20)
+        _settings_wait(log1, r"settings: app note size=\d+ system=1", 20)
+        _settings_wait(log1, r"settings: app audiotest size=\d+ system=0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-appdefault-applications.png")
+        # Switch to Applications par defaut and choose an option for all 9 extensions.
+        mark = _log_size(log1)
+        mon.click(191, 88 + 104 + 9 * 36 + 17)
+        _settings_wait_after(log1, mark, r"settings: page applications_par_defaut", 20)
+        time.sleep(0.4)
+        choices = [("txt", 652, 252), ("png", 652, 356), ("mp4", 652, 460),
+                   ("md", 562, 551), ("csv", 834, 551), ("jpg", 562, 601),
+                   ("bmp", 834, 601), ("pdf", 562, 651), ("zip", 834, 651)]
+        for what, x, y in choices:
+            mark = _log_size(log1)
+            mon.click(x, y)
+            _settings_wait_after(log1, mark, r"settings: default app " + what + r" 1", 20)
+            _settings_wait_after(log1, mark, r"settings: saved", 20)
+            time.sleep(0.25)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-appdefault.png")
+        if shot:
+            mon.shot(shot)
+        # A .md file now opens in WordPad, the chosen default, from Explorer.
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log1, mark, r"wm: explorer tab DOCS", 30)
+        _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
+        time.sleep(0.6)
+        mark = _log_size(log1)
+        mon.double_click(300, 317)             # /docs sorted row 3: essai.md
+        _settings_wait_after(log1, mark, r"wm: explorer default app md wordpad", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-appdefault-boot2.log",
+                        "/tmp/wc-appdefault-boot2-mon", "/tmp/wc-appdefault-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: loaded", 60)
+        txt2 = open(log2, errors="replace").read()
+        if "def_txt=1 def_png=1 def_mp4=1 def_md=1 def_csv=1 def_jpg=1 def_bmp=1 def_pdf=1 def_zip=1" not in txt2:
+            raise SystemExit("appdefault reboot: extended default apps values missing")
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 9, "applications_par_defaut")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-appdefault-redemarrage.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: appdefault -> applications installees (taille, desinstallation), choix par defaut pour 9 extensions, applique et conserve apres redemarrage")
+
+
+def run_clippin_scenario(iso, shot=None):
+    """Clipboard Win+V history: pin an entry, delete another, keep the pinned
+    entry and the order across a reboot."""
+    disk = _fresh_disk("clippin")
+    log1, mon1, qmp1 = ("/tmp/wc-clippin-boot1.log",
+                        "/tmp/wc-clippin-boot1-mon", "/tmp/wc-clippin-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 25)
+        for text in ("un", "deux", "trois"):
+            mon.type_text(text)
+            time.sleep(0.2)
+            mark = _log_size(log1)
+            mon.key("ctrl-a")
+            _settings_wait_after(log1, mark, r"notewin: selected all", 20)
+            mark = _log_size(log1)
+            mon.key("ctrl-c")
+            _settings_wait_after(log1, mark, r"notewin: copied " + str(len(text)), 20)
+        mark = _log_size(log1)
+        mon.qmp.chord("meta_l-v")
+        _settings_wait_after(log1, mark, r"wm: clipboard history opened entries=3", 20)
+        time.sleep(0.4)
+        # Row 0 (trois) pin button, row 1 (deux) delete button.
+        mark = _log_size(log1)
+        mon.click(W - 51, 103)
+        _settings_wait_after(log1, mark, r"wm: clipboard history pinned idx=0 pinned=1", 20)
+        mark = _log_size(log1)
+        mon.click(W - 27, 133)
+        _settings_wait_after(log1, mark, r"wm: clipboard history deleted idx=1 entries=2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-clippin.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log1)
+        mon.qmp.chord("meta_l-v")
+        _settings_wait_after(log1, mark, r"wm: clipboard history closed", 20)
+        time.sleep(0.3)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-clippin-boot2.log",
+                        "/tmp/wc-clippin-boot2-mon", "/tmp/wc-clippin-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"wm: clipboard history restored entries=2 pinned=1", 45)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.qmp.chord("meta_l-v")
+        _settings_wait_after(log2, mark, r"wm: clipboard history opened entries=2", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-clippin-redemarrage.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: clippin -> Win+V, epinglage, suppression, historique et epingle conserves apres redemarrage")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -18365,7 +18663,11 @@ def main():
             ("regimport", run_regimport_scenario),
             ("soundpage", run_soundpage_scenario),
             ("idlelock", run_idlelock_scenario),
-            ("stickynotes", run_stickynotes_scenario)]:
+            ("stickynotes", run_stickynotes_scenario),
+            ("startsearch", run_startsearch_scenario),
+            ("exprops", run_exprops_scenario),
+            ("appdefault", run_appdefault_scenario),
+            ("clippin", run_clippin_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

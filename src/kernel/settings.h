@@ -71,7 +71,8 @@ void settings_set_time_24(int on);
 int  settings_anim(void);
 int  settings_upd_hour(void);
 int  settings_upd_minute(void);
-int  settings_default_app(int kind); /* 0 .txt, 1 .png, 2 .mp4 */
+int  settings_default_app(int kind); /* 0 .txt, 1 .png, 2 .mp4, 3 .md, 4 .csv, 5 .jpg, 6 .bmp, 7 .pdf, 8 .zip */
+int  settings_default_app_kind(const char *ext); /* extension (with or without dot) -> kind, -1 if unknown */
 
 /* Applications: system status and uninstall list (persisted in /uninstalled.ini). */
 int  settings_app_is_system(const char *name);

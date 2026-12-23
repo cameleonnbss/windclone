@@ -111,6 +111,20 @@ static int  freq_counts[FREQ_MAX];
 static int  freq_n = 0;
 static int  freq_loaded = 0;
 
+/* Lot 28: recent applications, most recent first, persisted in /startrecent. */
+#define START_RECENT_APPS_MAX 5
+static char recent_apps[START_RECENT_APPS_MAX][MENU_NAME_MAX];
+static int  recent_app_count = 0;
+static int  recent_apps_loaded = 0;
+
+/* Grouped search results: a full-width compact header followed by 2-col rows.
+ * The compact height (10 + rows*16) equals the old 26px row height for the
+ * classic single-row queries, so existing click coordinates stay valid. */
+#define SRCH_HDR_H 10
+#define SRCH_ROW_H 16
+struct srch_group { int kind; int count; int rows; int y; int h; };
+struct srch_layout { struct srch_group g[5]; int n; int h; };
+
 /* Right-click context menu on a start-menu app. */
 static int  ctx_open = 0;
 static int  ctx_x = 0, ctx_y = 0;
@@ -136,6 +150,13 @@ static int starts_bin(const char *name)
 static int cmp_name(const char *a, const char *b);
 static void capitalise(const char *src, char *dst, int cap);
 static int count_matches(void);
+static int count_settings_matches(void);
+static int settings_match_at(int idx);
+static int count_recent_app_matches(void);
+static int recent_app_match_at(int idx);
+static void recent_apps_load(void);
+static void recent_apps_note(const char *name);
+static void log_search_groups(void);
 
 /* A friendly Windows-style label for the all-apps list. The payload stays the
  * /bin name; only what the person reads changes. */
@@ -287,20 +308,50 @@ static void scan_start_files(void)
     }
 }
 
-static int result_count(void)
-{
-    return count_matches() + (query_len > 0 ? start_file_n : 0);
-}
-
 static int match_at(int idx);
 static void choose(int action, const char *text);
 
-/* Launch one row of the current result list (apps first, then files). */
+static int result_count(void)
+{
+    if (query_len == 0)
+        return menu_count;
+    return count_recent_app_matches() + count_matches() + start_file_n +
+           count_settings_matches();
+}
+
+/* Launch one row of the current grouped result list: recent apps, apps,
+ * files, then settings matches. */
 static int launch_result(int idx)
 {
-    int app_rows = count_matches();
-    if (idx < 0 || idx >= app_rows + (query_len > 0 ? start_file_n : 0))
+    if (idx < 0 || idx >= result_count())
         return 0;
+    if (query_len == 0) {
+        int which = match_at(idx);
+        if (which < 0) return 0;
+        choose(SM_ACT_PROGRAM, menu_names[which]);
+        serial_write("wm: menu enter ");
+        serial_write(menu_names[which]);
+        serial_write("\n");
+        serial_write("wm: start launch ");
+        serial_write(menu_names[which]);
+        serial_write("\n");
+        return 1;
+    }
+    int rec = count_recent_app_matches();
+    if (idx < rec) {
+        int ri = recent_app_match_at(idx);
+        if (ri < 0) return 0;
+        choose(SM_ACT_PROGRAM, recent_apps[ri]);
+        serial_write("wm: menu enter ");
+        serial_write(recent_apps[ri]);
+        serial_write("\n");
+        serial_write("wm: start launch ");
+        serial_write(recent_apps[ri]);
+        serial_write("\n");
+        return 1;
+    }
+    idx -= rec;
+    int app_rows = count_matches();
     if (idx < app_rows) {
         int which = match_at(idx);
         if (which < 0) return 0;
@@ -313,28 +364,41 @@ static int launch_result(int idx)
         serial_write("\n");
         return 1;
     }
-    int fi = idx - app_rows;
-    if (fi < 0 || fi >= start_file_n) return 0;
-    choose(SM_ACT_FILE, start_files[fi]);
-    serial_write("wm: menu enter file ");
-    serial_write(start_files[fi]);
-    serial_write("\n");
-    serial_write("wm: start file ");
-    serial_write(start_files[fi]);
-    serial_write("\n");
-    for (int i = 0; i < START_RECENT_N; i++) {
-        int same = 1;
-        for (int k = 0; ; k++) {
-            if (start_file_names[fi][k] != start_recent[i][k]) { same = 0; break; }
-            if (start_file_names[fi][k] == '\0') break;
+    idx -= app_rows;
+    if (idx < start_file_n) {
+        int fi = idx;
+        choose(SM_ACT_FILE, start_files[fi]);
+        serial_write("wm: menu enter file ");
+        serial_write(start_files[fi]);
+        serial_write("\n");
+        serial_write("wm: start file ");
+        serial_write(start_files[fi]);
+        serial_write("\n");
+        for (int i = 0; i < START_RECENT_N; i++) {
+            int same = 1;
+            for (int k = 0; ; k++) {
+                if (start_file_names[fi][k] != start_recent[i][k]) { same = 0; break; }
+                if (start_file_names[fi][k] == '\0') break;
+            }
+            if (same) {
+                serial_write("start: recent ");
+                serial_write(start_recent[i]);
+                serial_write("\n");
+            }
         }
-        if (same) {
-            serial_write("start: recent ");
-            serial_write(start_recent[i]);
-            serial_write("\n");
-        }
+        return 1;
     }
-    return 1;
+    idx -= start_file_n;
+    if (idx < count_settings_matches()) {
+        int si = settings_match_at(idx);
+        if (si < 0) return 0;
+        choose(SM_ACT_SETTINGS, start_settings_page[si]);
+        serial_write("start: settings ");
+        serial_write(start_settings[si]);
+        serial_write("\n");
+        return 1;
+    }
+    return 0;
 }
 
 static int count_matches(void)
@@ -371,6 +435,21 @@ static int match_at(int idx)
     return -1;
 }
 
+static int settings_match_at(int idx)
+{
+    if (query_len == 0) return -1;
+    int n = 0;
+    for (int i = 0; i < START_SETTINGS_N; i++) {
+        int hit = 1;
+        for (int k = 0; k < query_len; k++) {
+            char c = (k < (int)strlen(start_settings[i])) ? start_settings[i][k] : '\0';
+            if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
+        }
+        if (hit && n++ == idx) return i;
+    }
+    return -1;
+}
+
 static int count_settings_matches(void)
 {
     if (query_len == 0) return 0;
@@ -386,19 +465,141 @@ static int count_settings_matches(void)
     return n;
 }
 
+static int prefix_match(const char *name)
+{
+    if (query_len <= 0) return 0;
+    for (int k = 0; k < query_len; k++) {
+        if (name[k] == '\0' || ci_char(name[k]) != ci_char(query[k])) return 0;
+    }
+    return 1;
+}
+
 static int count_recent_matches(void)
 {
     if (query_len == 0) return 0;
     int n = 0;
-    for (int i = 0; i < START_RECENT_N; i++) {
-        int hit = 1;
-        for (int k = 0; k < query_len; k++) {
-            char c = (k < (int)strlen(start_recent[i])) ? start_recent[i][k] : '\0';
-            if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
-        }
-        if (hit) n++;
+    for (int i = 0; i < START_RECENT_N; i++)
+        if (prefix_match(start_recent[i])) n++;
+    return n;
+}
+
+static int count_recent_app_matches(void)
+{
+    recent_apps_load();
+    if (query_len == 0) return 0;
+    int n = 0;
+    for (int i = 0; i < recent_app_count; i++) {
+        if (settings_app_is_uninstalled(recent_apps[i])) continue;
+        if (prefix_match(recent_apps[i])) n++;
     }
     return n;
+}
+
+static int recent_app_match_at(int idx)
+{
+    recent_apps_load();
+    if (query_len == 0) return -1;
+    int n = 0;
+    for (int i = 0; i < recent_app_count; i++) {
+        if (settings_app_is_uninstalled(recent_apps[i])) continue;
+        if (!prefix_match(recent_apps[i])) continue;
+        if (n++ == idx) return i;
+    }
+    return -1;
+}
+
+/* Build the grouped search layout. Groups in display order: recent apps,
+ * applications, files, settings. Each group has a compact header and 2-col
+ * rows. */
+static void srch_layout_build(struct srch_layout *L)
+{
+    L->n = 0;
+    L->h = 0;
+    int counts[4];
+    counts[0] = count_recent_app_matches();
+    counts[1] = count_matches();
+    counts[2] = start_file_n;
+    counts[3] = count_settings_matches();
+    for (int k = 0; k < 4; k++) {
+        if (counts[k] <= 0) continue;
+        struct srch_group *g = &L->g[L->n++];
+        g->kind = k;
+        g->count = counts[k];
+        g->rows = (counts[k] + 1) / 2;
+        if (g->rows < 1) g->rows = 1;
+        g->y = L->h;
+        g->h = SRCH_HDR_H + g->rows * SRCH_ROW_H;
+        L->h += g->h;
+    }
+}
+
+static int srch_content_height(void)
+{
+    struct srch_layout L;
+    srch_layout_build(&L);
+    int old_rows = count_matches() + start_file_n;
+    int old_per = (old_rows + 1) / 2;
+    if (old_per < 1) old_per = 1;
+    int old_h = old_per * MENU_ITEM_H;
+    return L.h > old_h ? L.h : old_h;
+}
+
+static int srch_global_index(struct srch_layout *L, int kind, int sub)
+{
+    (void)L;
+    int base = 0;
+    for (int k = 0; k < 4; k++) {
+        if (k == kind) return base + sub;
+        if (k == 0) base += count_recent_app_matches();
+        else if (k == 1) base += count_matches();
+        else if (k == 2) base += start_file_n;
+        else base += count_settings_matches();
+    }
+    return -1;
+}
+
+/* Hit test inside the grouped search list. Returns 1 and the global result
+ * index when the pointer is on a row (not on a group header). */
+static int srch_hit(struct srch_layout *L, int left, int top, int mx, int my,
+                    int *out_global)
+{
+    int colw = (MENU_W - 20 - 4) / 2;
+    int col = (mx - (left + 10)) / (colw + 4);
+    if (mx < left + 10 || col < 0 || col > 1) return 0;
+    int ry = my - (top + MENU_HEADER + 34);
+    for (int gi = 0; gi < L->n; gi++) {
+        struct srch_group *g = &L->g[gi];
+        if (ry < g->y || ry >= g->y + g->h) continue;
+        if (ry < g->y + SRCH_HDR_H) return 0;
+        int row = (ry - g->y - SRCH_HDR_H) / SRCH_ROW_H;
+        if (row < 0 || row >= g->rows) return 0;
+        int sub = col * g->rows + row;
+        if (sub >= g->count) return 0;
+        int glob = srch_global_index(L, g->kind, sub);
+        if (glob < 0) return 0;
+        if (out_global) *out_global = glob;
+        return 1;
+    }
+    return 0;
+}
+
+static void log_search_groups(void)
+{
+    struct srch_layout L;
+    srch_layout_build(&L);
+    serial_write("wm: start results groups apps=");
+    serial_write_dec((uint64_t)count_matches());
+    serial_write(" files=");
+    serial_write_dec((uint64_t)start_file_n);
+    serial_write(" settings=");
+    serial_write_dec((uint64_t)count_settings_matches());
+    serial_write(" recent_apps=");
+    serial_write_dec((uint64_t)count_recent_app_matches());
+    serial_write(" rows=");
+    serial_write_dec((uint64_t)result_count());
+    serial_write(" height=");
+    serial_write_dec((uint64_t)srch_content_height());
+    serial_write("\n");
 }
 
 static int layout_pins(int left, int top);
@@ -408,8 +609,10 @@ int startmenu_height(int W, int H)
     (void)W;
     (void)H;
     if (view_all || query_len > 0) {
+        if (query_len > 0)
+            return MENU_HEADER + 34 + srch_content_height() + 8 + 34 + MENU_FOOTER;
         int rows = result_count();
-        int cols = (view_all && query_len == 0) ? 3 : 2;
+        int cols = 3;
         int per = (rows + cols - 1) / cols;
         if (per < 1) per = 1;
         return MENU_HEADER + 34 + per * MENU_ITEM_H + 8 + 34 + MENU_FOOTER;
@@ -571,10 +774,88 @@ static void freq_save(void)
     disk_save();
 }
 
+static void recent_apps_load(void)
+{
+    if (recent_apps_loaded) return;
+    recent_apps_loaded = 1;
+    recent_app_count = 0;
+    int64_t fd = vfs_open("startrecent");
+    if (fd >= 0) {
+        char buf[512];
+        int have = 0;
+        while (have < 511) {
+            int64_t got = vfs_read(fd, buf + have, 511 - have);
+            if (got <= 0) break;
+            have += (int)got;
+        }
+        buf[have] = '\0';
+        vfs_close(fd);
+        char *q = buf;
+        while (*q && recent_app_count < START_RECENT_APPS_MAX) {
+            while (*q == '\n' || *q == '\r' || *q == ' ') q++;
+            if (!*q) break;
+            char line[MENU_NAME_MAX];
+            int li = 0;
+            while (*q && *q != '\n' && *q != '\r' && li < MENU_NAME_MAX - 1)
+                line[li++] = *q++;
+            line[li] = '\0';
+            while (*q && *q != '\n') q++;
+            if (li > 0) {
+                for (int k = 0; k <= li; k++) recent_apps[recent_app_count][k] = line[k];
+                recent_app_count++;
+            }
+        }
+    }
+    serial_write("start: recent apps restored ");
+    serial_write_dec((uint64_t)recent_app_count);
+    serial_write("\n");
+}
+
+static void recent_apps_save(void)
+{
+    vfs_remove("startrecent");
+    int64_t fd = vfs_open_flags("startrecent", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    char buf[512];
+    int p = 0;
+    for (int i = 0; i < recent_app_count && p < 500; i++) {
+        for (int j = 0; recent_apps[i][j] && p < 500; j++) buf[p++] = recent_apps[i][j];
+        if (p < 510) buf[p++] = '\n';
+    }
+    if (p > 0) vfs_write(fd, buf, (uint64_t)p);
+    vfs_close(fd);
+    disk_save();
+}
+
+static void recent_apps_note(const char *name)
+{
+    if (!name || !name[0]) return;
+    recent_apps_load();
+    int found = -1;
+    for (int i = 0; i < recent_app_count; i++) {
+        int k = 0;
+        while (recent_apps[i][k] == name[k] && name[k] != '\0') k++;
+        if (recent_apps[i][k] == name[k]) { found = i; break; }
+    }
+    int limit = recent_app_count < START_RECENT_APPS_MAX ? recent_app_count : START_RECENT_APPS_MAX - 1;
+    int top = found >= 0 ? found : limit;
+    if (found < 0 && recent_app_count < START_RECENT_APPS_MAX) recent_app_count++;
+    for (int i = top; i > 0; i--)
+        for (int c = 0; c < MENU_NAME_MAX; c++) recent_apps[i][c] = recent_apps[i - 1][c];
+    int k = 0;
+    while (name[k] && k < MENU_NAME_MAX - 1) { recent_apps[0][k] = name[k]; k++; }
+    recent_apps[0][k] = '\0';
+    recent_apps_save();
+    serial_write("start: recent app ");
+    serial_write(name);
+    serial_write("\n");
+}
+
 void startmenu_note_launch(const char *name)
 {
     if (!name || !name[0]) return;
     freq_load();
+    recent_apps_note(name);
     int idx = -1;
     for (int i = 0; i < freq_n; i++) {
         int k = 0;
@@ -747,6 +1028,7 @@ void startmenu_refresh_uninstalled(void)
 void startmenu_open(int W, int H)
 {
     freq_load();
+    recent_apps_load();
     extra_pins_load();
     filter_uninstalled();
     scan(H);
@@ -858,10 +1140,65 @@ int startmenu_right_click(int mx, int my, int W, int H)
         }
     }
 
-    /* All-apps rows. */
-    if (view_all || query_len > 0) {
+    /* All-apps rows / grouped search rows. */
+    if (query_len > 0) {
+        struct srch_layout L;
+        srch_layout_build(&L);
+        int glob = -1;
+        if (srch_hit(&L, left, top, mx, my, &glob)) {
+            int rec = count_recent_app_matches();
+            int apps = count_matches();
+            int which = -1;
+            if (glob >= 0 && glob < rec) {
+                int ri = recent_app_match_at(glob);
+                if (ri >= 0) {
+                    ctx_action = SM_ACT_PROGRAM;
+                    int j = 0;
+                    while (recent_apps[ri][j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = recent_apps[ri][j]; j++; }
+                    ctx_payload[j] = '\0';
+                    ctx_is_tile = 0;
+                    int svi = find_static_key(ctx_payload);
+                    ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (svi >= 0 && !pin_hidden_static[svi]);
+                    ctx_tb = 1;
+                    ctx_tb_pinned = desktop_taskbar_app_is_pinned(ctx_payload);
+                    ctx_x = mx; ctx_y = my;
+                    int chh = ctx_height_m();
+                    if (ctx_x + CTX_W_M > left + MENU_W) ctx_x = left + MENU_W - CTX_W_M;
+                    if (ctx_y + chh > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - chh;
+                    if (ctx_x < left) ctx_x = left;
+                    if (ctx_y < top) ctx_y = top;
+                    ctx_open = 1;
+                    klog("wm: start menu context menu");
+                    return 1;
+                }
+            } else if (glob >= rec && glob < rec + apps) {
+                which = match_at(glob - rec);
+                if (which >= 0) {
+                    ctx_action = SM_ACT_PROGRAM;
+                    int j = 0;
+                    const char *nm = menu_names[which];
+                    while (nm[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = nm[j]; j++; }
+                    ctx_payload[j] = '\0';
+                    ctx_is_tile = 0;
+                    int svi = find_static_key(ctx_payload);
+                    ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (svi >= 0 && !pin_hidden_static[svi]);
+                    ctx_tb = (ctx_payload[0] != '\0');
+                    ctx_tb_pinned = ctx_tb && desktop_taskbar_app_is_pinned(ctx_payload);
+                    ctx_x = mx; ctx_y = my;
+                    int chh = ctx_height_m();
+                    if (ctx_x + CTX_W_M > left + MENU_W) ctx_x = left + MENU_W - CTX_W_M;
+                    if (ctx_y + chh > top + startmenu_height(W,H)) ctx_y = top + startmenu_height(W,H) - chh;
+                    if (ctx_x < left) ctx_x = left;
+                    if (ctx_y < top) ctx_y = top;
+                    ctx_open = 1;
+                    klog("wm: start menu context menu");
+                    return 1;
+                }
+            }
+        }
+    } else if (view_all) {
         int rows = count_matches();
-        int cols = (view_all && query_len == 0) ? 3 : 2;
+        int cols = 3;
         int per = (rows + cols - 1) / cols;
         if (per < 1) per = 1;
         int colw = (MENU_W - 20 - 4 * (cols - 1)) / cols;
@@ -1120,9 +1457,54 @@ int startmenu_click(int mx, int my, int W, int H)
             }
             return SM_ACT_CONSUMED;
         }
+        if (query_len > 0) {
+            struct srch_layout L;
+            srch_layout_build(&L);
+            int glob = -1;
+            if (srch_hit(&L, left, top, mx, my, &glob) && glob >= 0) {
+                result_sel = glob;
+                int rec = count_recent_app_matches();
+                int apps = count_matches();
+                if (glob < rec) {
+                    int ri = recent_app_match_at(glob);
+                    if (ri >= 0) {
+                        choose(SM_ACT_PROGRAM, recent_apps[ri]);
+                        return SM_ACT_PROGRAM;
+                    }
+                } else if (glob < rec + apps) {
+                    int which = match_at(glob - rec);
+                    if (which >= 0) {
+                        choose(SM_ACT_PROGRAM, menu_names[which]);
+                        return SM_ACT_PROGRAM;
+                    }
+                } else if (glob < rec + apps + start_file_n) {
+                    int fi = glob - rec - apps;
+                    if (fi >= 0 && fi < start_file_n) {
+                        serial_write("wm: start file ");
+                        serial_write(start_files[fi]);
+                        serial_write("\n");
+                        choose(SM_ACT_FILE, start_files[fi]);
+                        return SM_ACT_FILE;
+                    }
+                } else {
+                    int si = settings_match_at(glob - rec - apps - start_file_n);
+                    if (si >= 0) {
+                        choose(SM_ACT_SETTINGS, start_settings_page[si]);
+                        serial_write("start: settings ");
+                        serial_write(start_settings[si]);
+                        serial_write("\n");
+                        return SM_ACT_SETTINGS;
+                    }
+                }
+            }
+            int sy = top + MENU_HEADER + 34 + srch_content_height() + 8;
+            if (my >= sy && my < sy + 34)
+                { choose(SM_ACT_SHOW_DESKTOP, NULL); return SM_ACT_SHOW_DESKTOP; }
+            return SM_ACT_CONSUMED;
+        }
         int rows = result_count();
         int app_rows = count_matches();
-        int cols = (view_all && query_len == 0) ? 3 : 2;
+        int cols = 3;
         int per = (rows + cols - 1) / cols;
         if (per < 1) per = 1;
         int colw = (MENU_W - 20 - 4 * (cols - 1)) / cols;
@@ -1157,6 +1539,31 @@ int startmenu_click(int mx, int my, int W, int H)
         if (my >= sy && my < sy + 34)
             { choose(SM_ACT_SHOW_DESKTOP, NULL); return SM_ACT_SHOW_DESKTOP; }
         return SM_ACT_CONSUMED;
+    }
+
+    /* Recent app chips on the pinned header line (top of the panel). */
+    if (recent_app_count > 0 && my >= top + MENU_HEADER + 2 &&
+        my < top + MENU_HEADER + 24 && mx >= left + 140) {
+        int rx = left + 140;
+        for (int i = 0; i < recent_app_count; i++) {
+            if (settings_app_is_uninstalled(recent_apps[i])) continue;
+            char label[MENU_NAME_MAX];
+            capitalise(recent_apps[i], label, MENU_NAME_MAX);
+            int w = gfx_text_ui_width(label) + 18;
+            if (w < 44) w = 44;
+            if (rx + w > left + MENU_W - 12) break;
+            if (mx >= rx && mx < rx + w) {
+                choose(SM_ACT_PROGRAM, recent_apps[i]);
+                serial_write("wm: menu enter ");
+                serial_write(recent_apps[i]);
+                serial_write("\n");
+                serial_write("wm: start launch ");
+                serial_write(recent_apps[i]);
+                serial_write("\n");
+                return SM_ACT_PROGRAM;
+            }
+            rx += w + 6;
+        }
     }
 
     layout_pins(left, top);
@@ -1224,6 +1631,47 @@ int startmenu_click(int mx, int my, int W, int H)
     return SM_ACT_CONSUMED;
 }
 
+static void result_label(int idx, char *buf, int cap)
+{
+    buf[0] = '\0';
+    if (idx < 0 || cap < 2) return;
+    int rec = count_recent_app_matches();
+    if (idx < rec) {
+        int ri = recent_app_match_at(idx);
+        if (ri >= 0) {
+            int k = 0;
+            while (recent_apps[ri][k] && k < cap - 1) { buf[k] = recent_apps[ri][k]; k++; }
+            buf[k] = '\0';
+        }
+        return;
+    }
+    idx -= rec;
+    int apps = count_matches();
+    if (idx < apps) {
+        int which = match_at(idx);
+        if (which >= 0) {
+            int k = 0;
+            while (menu_names[which][k] && k < cap - 1) { buf[k] = menu_names[which][k]; k++; }
+            buf[k] = '\0';
+        }
+        return;
+    }
+    idx -= apps;
+    if (idx < start_file_n) {
+        int k = 0;
+        while (start_files[idx][k] && k < cap - 1) { buf[k] = start_files[idx][k]; k++; }
+        buf[k] = '\0';
+        return;
+    }
+    idx -= start_file_n;
+    int si = settings_match_at(idx);
+    if (si >= 0) {
+        int k = 0;
+        while (start_settings[si][k] && k < cap - 1) { buf[k] = start_settings[si][k]; k++; }
+        buf[k] = '\0';
+    }
+}
+
 int startmenu_key(int ch)
 {
     if (!open_flag)
@@ -1257,6 +1705,7 @@ int startmenu_key(int ch)
             serial_write(" recent=");
             serial_write_dec((uint64_t)count_recent_matches());
             serial_write("\n");
+            log_search_groups();
         }
         return 1;
     }
@@ -1266,18 +1715,14 @@ int startmenu_key(int ch)
             if (result_sel < 0 || result_sel >= total) result_sel = 0;
             else if (ch == 0x1E) result_sel = (result_sel + total - 1) % total;
             else result_sel = (result_sel + 1) % total;
-            int app_rows = count_matches();
+            char lbuf[96];
+            result_label(result_sel, lbuf, (int)sizeof lbuf);
             serial_write("wm: menu select ");
             serial_write_dec((uint64_t)result_sel);
             serial_write(" ");
-            if (result_sel < app_rows) {
-                int which = match_at(result_sel);
-                if (which >= 0) serial_write(menu_names[which]);
-            } else {
-                int fi = result_sel - app_rows;
-                if (fi >= 0 && fi < start_file_n) serial_write(start_files[fi]);
-            }
+            serial_write(lbuf);
             serial_write("\n");
+            klog("wm: menu select %d %s", result_sel, lbuf);
         }
         return 1;
     }
@@ -1338,6 +1783,7 @@ int startmenu_key(int ch)
         serial_write(" recent=");
         serial_write_dec((uint64_t)count_recent_matches());
         serial_write("\n");
+        log_search_groups();
         return 1;
     }
     return 1;
@@ -1433,17 +1879,96 @@ void startmenu_draw(int W, int H, int slide)
     }
     gfx_text_ui(left + MENU_W - 54, top + 20, tr("enter"), C_MUTED_M);
 
-    if (view_all || query_len > 0) {
+    if (query_len > 0) {
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_LEFT, 16), 16,
                            left + 18, top + MENU_HEADER + 7, C_INK_M);
-        gfx_text_ui(left + 34, top + MENU_HEADER + 10,
-                    query_len > 0 ? "Recherche" : "Retour", C_INK_M);
+        gfx_text_ui(left + 34, top + MENU_HEADER + 10, "Recherche", C_INK_M);
+        gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width("Résultats"),
+                    top + MENU_HEADER + 10, "Résultats", C_MUTED_M);
+
+        struct srch_layout L;
+        srch_layout_build(&L);
+        static const char *const glabels[4] = {
+            "Récents", "Applications", "Fichiers", "Paramètres"
+        };
+        int colw = (MENU_W - 20 - 4) / 2;
+        int base = 0;
+        for (int gi = 0; gi < L.n; gi++) {
+            struct srch_group *g = &L.g[gi];
+            int gy = top + MENU_HEADER + 34 + g->y;
+            char hdr[40];
+            int hi = 0;
+            const char *gl = glabels[g->kind];
+            while (gl[hi] && hi < 30) { hdr[hi] = gl[hi]; hi++; }
+            hdr[hi] = '\0';
+            gfx_text_ui_bold(left + 12, gy, hdr, C_MUTED_M);
+            for (int i = 0; i < g->count; i++) {
+                int col = i / g->rows, row = i % g->rows;
+                int rx = left + 10 + col * (colw + 4);
+                int ry = gy + SRCH_HDR_H + row * SRCH_ROW_H;
+                int hot = mx >= rx && mx < rx + colw &&
+                          my >= ry && my < ry + SRCH_ROW_H;
+                if (hot)
+                    gfx_round_rect(rx, ry, colw, SRCH_ROW_H - 1, 3, C_HOVER_M);
+                if (base + i == result_sel)
+                    gfx_frame(rx, ry, colw, SRCH_ROW_H - 1, C_ACCENT_M);
+                char labelbuf[MENU_NAME_MAX + 8];
+                const char *label = "";
+                enum wc_icon ic = WC_ICON_FILE_GENERIC;
+                if (g->kind == 0) {
+                    int ri = recent_app_match_at(i);
+                    if (ri >= 0) {
+                        ic = program_icon(recent_apps[ri]);
+                        label = display_name(recent_apps[ri], labelbuf, (int)sizeof labelbuf);
+                    }
+                } else if (g->kind == 1) {
+                    int which = match_at(i);
+                    if (which >= 0) {
+                        ic = program_icon(menu_names[which]);
+                        label = display_name(menu_names[which], labelbuf, (int)sizeof labelbuf);
+                    }
+                } else if (g->kind == 2) {
+                    if (i >= 0 && i < start_file_n) {
+                        int k = 0;
+                        const char *src = start_files[i];
+                        while (src[k] && k < MENU_NAME_MAX + 5) { labelbuf[k] = src[k]; k++; }
+                        labelbuf[k] = '\0';
+                        label = labelbuf;
+                        ic = WC_ICON_FILE_GENERIC;
+                    }
+                } else {
+                    int si = settings_match_at(i);
+                    if (si >= 0) {
+                        label = start_settings[si];
+                        ic = WC_ICON_SETTINGS;
+                    }
+                }
+                gfx_blit_argb(wc_icon_pixels(ic, 14), 14, rx + 3, ry + 1);
+                gfx_text_ui_ellipsis(rx + 21, ry + 2, label, colw - 26, C_INK_M);
+            }
+            base += g->count;
+        }
+        if (L.n == 0)
+            gfx_text_ui(left + 24, top + MENU_HEADER + 56,
+                        "Aucun résultat", C_MUTED_M);
+
+        int sy = top + MENU_HEADER + 34 + srch_content_height() + 8;
+        gfx_fill(left + 10, sy - 4, MENU_W - 20, 1, C_BORDER_M);
+        if (mx >= left + 6 && mx < left + MENU_W - 6 && my >= sy && my < sy + 34)
+            gfx_round_rect(left + 6, sy, MENU_W - 12, 34, 4, C_HOVER_M);
+        gfx_text_ui(left + 18, sy + 10, tr("show_desktop"), C_INK_M);
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_DESKTOP, 16), 16,
+                      left + MENU_W - 32, sy + 9);
+    } else if (view_all) {
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_LEFT, 16), 16,
+                           left + 18, top + MENU_HEADER + 7, C_INK_M);
+        gfx_text_ui(left + 34, top + MENU_HEADER + 10, "Retour", C_INK_M);
         gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width(tr("applications")),
                     top + MENU_HEADER + 10, tr("applications"), C_MUTED_M);
 
-        int rows = result_count();
-        int app_rows = count_matches();
-        int cols = (view_all && query_len == 0) ? 3 : 2;
+        int rows = count_matches();
+        int app_rows = rows;
+        int cols = 3;
         int per = (rows + cols - 1) / cols;
         if (per < 1) per = 1;
         int colw = (MENU_W - 20 - 4 * (cols - 1)) / cols;
@@ -1460,21 +1985,10 @@ void startmenu_draw(int W, int H, int slide)
             int which = i < app_rows ? match_at(i) : -1;
             char labelbuf[MENU_NAME_MAX];
             const char *label = "";
-            if (i < app_rows) {
-                if (which >= 0)
-                    label = display_name(menu_names[which], labelbuf, MENU_NAME_MAX);
-                else
-                    labelbuf[0] = '\0';
-            } else {
-                int fi = i - app_rows;
-                if (fi >= 0 && fi < start_file_n) {
-                    int k = 0;
-                    const char *src = start_files[fi];
-                    while (src[k] && k < MENU_NAME_MAX - 1) { labelbuf[k] = src[k]; k++; }
-                    labelbuf[k] = '\0';
-                    label = labelbuf;
-                } else labelbuf[0] = '\0';
-            }
+            if (which >= 0)
+                label = display_name(menu_names[which], labelbuf, MENU_NAME_MAX);
+            else
+                labelbuf[0] = '\0';
             gfx_blit_argb(wc_icon_pixels(which >= 0
                                          ? program_icon(menu_names[which])
                                          : WC_ICON_FILE_GENERIC, 16),
@@ -1494,6 +2008,26 @@ void startmenu_draw(int W, int H, int slide)
                       left + MENU_W - 32, sy + 9);
     } else {
         gfx_text_ui_bold(left + 20, top + MENU_HEADER + 4, tr("pinned"), C_INK_M);
+        /* Lot 28: recent applications at the top of the Start menu, on the
+         * pinned title line, clickable and persisted across reboots. */
+        if (recent_app_count > 0) {
+            gfx_text_ui(left + 94, top + MENU_HEADER + 4, "Récents", C_MUTED_M);
+            int rx = left + 140;
+            for (int i = 0; i < recent_app_count; i++) {
+                if (settings_app_is_uninstalled(recent_apps[i])) continue;
+                char label[MENU_NAME_MAX];
+                capitalise(recent_apps[i], label, MENU_NAME_MAX);
+                int w = gfx_text_ui_width(label) + 18;
+                if (w < 44) w = 44;
+                if (rx + w > left + MENU_W - 12) break;
+                int ry = top + MENU_HEADER + 2;
+                int hot = mx >= rx && mx < rx + w && my >= ry && my < ry + 22;
+                gfx_round_rect(rx, ry, w, 22, 11, hot ? C_HOVER_M : C_WHITE_M);
+                gfx_round_rect(rx, ry, w, 22, 11, C_BORDER_M);
+                gfx_text_ui_ellipsis(rx + 9, ry + 6, label, w - 14, C_INK_M);
+                rx += w + 6;
+            }
+        }
         layout_pins(left, top);
         for (int t = 0; t < tile_n; t++) {
             int k = tile_kind[t], idx = tile_idx[t];

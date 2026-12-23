@@ -357,8 +357,54 @@ static int snap_layout_hover_win = -1;
 #define CLIP_HIST_N 8
 static char clip_hist[CLIP_HIST_N][2048];
 static int  clip_hist_len[CLIP_HIST_N];
+static int  clip_hist_pinned[CLIP_HIST_N];
 static int  clip_hist_count = 0;
 static int  clip_hist_open = 0;
+static void clip_hist_save(void);
+
+static int clip_hist_pinned_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < clip_hist_count; i++) if (clip_hist_pinned[i]) n++;
+    return n;
+}
+
+static void clip_hist_delete(int idx)
+{
+    if (idx < 0 || idx >= clip_hist_count) return;
+    for (int i = idx; i < clip_hist_count - 1; i++) {
+        clip_hist_len[i] = clip_hist_len[i + 1];
+        clip_hist_pinned[i] = clip_hist_pinned[i + 1];
+        for (int j = 0; j < clip_hist_len[i]; j++) clip_hist[i][j] = clip_hist[i + 1][j];
+        clip_hist[i][clip_hist_len[i]] = '\0';
+    }
+    clip_hist_count--;
+    clip_hist_len[clip_hist_count] = 0;
+    clip_hist_pinned[clip_hist_count] = 0;
+    clip_hist[clip_hist_count][0] = '\0';
+    clip_hist_save();
+    serial_write("wm: clipboard history deleted idx=");
+    serial_write_dec((uint64_t)idx);
+    serial_write(" entries=");
+    serial_write_dec((uint64_t)clip_hist_count);
+    serial_write("\n");
+    klog("wm: clipboard history deleted idx=%d entries=%d", idx, clip_hist_count);
+}
+
+static void clip_hist_toggle_pin(int idx)
+{
+    if (idx < 0 || idx >= clip_hist_count) return;
+    clip_hist_pinned[idx] = !clip_hist_pinned[idx];
+    clip_hist_save();
+    serial_write(clip_hist_pinned[idx] ? "wm: clipboard history pinned idx=" :
+                                        "wm: clipboard history unpinned idx=");
+    serial_write_dec((uint64_t)idx);
+    serial_write(" pinned=");
+    serial_write_dec((uint64_t)clip_hist_pinned_count());
+    serial_write("\n");
+    klog("wm: clipboard history %s idx=%d pinned=%d",
+         clip_hist_pinned[idx] ? "pinned" : "unpinned", idx, clip_hist_pinned_count());
+}
 
 /* Desktop item Properties modal (Alt+Enter or context menu). */
 static int  desk_props_open = 0;
@@ -6540,10 +6586,12 @@ static void clip_hist_save(void)
 {
     static char buf[CLIP_HIST_N * 2080 + 128];
     int p = 0;
-    buf[p++] = 'v'; buf[p++] = '1'; buf[p++] = '\n';
+    buf[p++] = 'v'; buf[p++] = '2'; buf[p++] = '\n';
     for (int i = 0; i < clip_hist_count; i++) {
         const char *pre = "entry=";
         for (int k = 0; pre[k]; k++) buf[p++] = pre[k];
+        buf[p++] = clip_hist_pinned[i] ? 'P' : 'U';
+        buf[p++] = ':';
         char num[12]; int n = 0; int v = clip_hist_len[i];
         if (v == 0) num[n++] = '0';
         while (v > 0 && n < 11) { num[n++] = (char)('0' + v % 10); v /= 10; }
@@ -6562,14 +6610,28 @@ static void clip_hist_load(void)
 {
     static char buf[CLIP_HIST_N * 2080 + 128];
     clip_hist_count = 0;
+    for (int i = 0; i < CLIP_HIST_N; i++) clip_hist_pinned[i] = 0;
     int n = state_load(CLIP_HIST_PATH, buf, (int)sizeof buf);
     if (n <= 0) return;
     char *p = buf;
     char *end = buf + n;
-    if (p + 3 <= end && p[0] == 'v' && p[1] == '1' && p[2] == '\n') p += 3;
+    int ver = 1;
+    if (p + 3 <= end && p[0] == 'v' && p[2] == '\n') {
+        if (p[1] == '2') ver = 2;
+        p += 3;
+    }
     while (p < end && clip_hist_count < CLIP_HIST_N) {
         if (p + 6 > end || strncmp(p, "entry=", 6) != 0) break;
         p += 6;
+        int pinned = 0;
+        if (ver >= 2) {
+            if (p >= end) break;
+            if (*p == 'P') pinned = 1;
+            if (*p != 'P' && *p != 'U') break;
+            p++;
+            if (p >= end || *p != ':') break;
+            p++;
+        }
         int len = 0;
         while (p < end && *p >= '0' && *p <= '9') { len = len * 10 + (*p - '0'); p++; }
         if (p >= end || *p != ':') break;
@@ -6579,6 +6641,7 @@ static void clip_hist_load(void)
         if (p + len > end) break;
         int idx = clip_hist_count++;
         clip_hist_len[idx] = len;
+        clip_hist_pinned[idx] = pinned;
         for (int j = 0; j < len; j++) clip_hist[idx][j] = p[j];
         clip_hist[idx][len] = '\0';
         p += len;
@@ -6587,6 +6650,8 @@ static void clip_hist_load(void)
     if (clip_hist_count > 0) {
         serial_write("wm: clipboard history restored entries=");
         serial_write_dec((uint64_t)clip_hist_count);
+        serial_write(" pinned=");
+        serial_write_dec((uint64_t)clip_hist_pinned_count());
         serial_write("\n");
     }
 }
@@ -6594,7 +6659,7 @@ static void clip_hist_load(void)
 static void clip_hist_clear(void)
 {
     clip_hist_count = 0;
-    for (int i = 0; i < CLIP_HIST_N; i++) { clip_hist_len[i] = 0; clip_hist[i][0] = '\0'; }
+    for (int i = 0; i < CLIP_HIST_N; i++) { clip_hist_len[i] = 0; clip_hist_pinned[i] = 0; clip_hist[i][0] = '\0'; }
     clip_hist_save();
     serial_write("wm: clipboard history cleared entries=0\n");
     klog("wm: clipboard history cleared entries=0");
@@ -7516,10 +7581,12 @@ void desktop_clipboard_history_push(const char *text, int len)
     /* shift */
     for (int i = CLIP_HIST_N - 1; i > 0; i--) {
         clip_hist_len[i] = clip_hist_len[i-1];
+        clip_hist_pinned[i] = clip_hist_pinned[i-1];
         for (int j = 0; j < clip_hist_len[i]; j++) clip_hist[i][j] = clip_hist[i-1][j];
         clip_hist[i][clip_hist_len[i]] = '\0';
     }
     clip_hist_len[0] = len;
+    clip_hist_pinned[0] = 0;
     for (int i = 0; i < len; i++) clip_hist[0][i] = text[i];
     clip_hist[0][len] = '\0';
     if (clip_hist_count < CLIP_HIST_N) clip_hist_count++;
@@ -8925,6 +8992,21 @@ static void tb_activate_id(int id)
             wins[id].paint_slide = ANIM_TRAVEL;
             raise_window(id);
             klog("wm: window restored from taskbar");
+            if (wins[id].snap) {
+                serial_write("wm: snap restored zone=");
+                serial_write_dec((uint64_t)wins[id].snap);
+                serial_write(" ");
+                serial_write_dec((uint64_t)wins[id].w);
+                serial_write("x");
+                serial_write_dec((uint64_t)wins[id].h);
+                serial_write(" at ");
+                serial_write_dec((uint64_t)wins[id].x);
+                serial_write(",");
+                serial_write_dec((uint64_t)wins[id].y);
+                serial_write("\n");
+                klog("wm: snap restored %d %dx%d at %d,%d", wins[id].snap,
+                     wins[id].w, wins[id].h, wins[id].x, wins[id].y);
+            }
         } else if (focused() == id) {
             wins[id].min = 1;
             wins[id].anim_min = anim_clock();
@@ -9019,7 +9101,7 @@ static void handle_press(int mx, int my, int W, int H)
                 static const int zones[4] = { SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR };
                 snap_rect(zones[clicked], W, H, &w->x, &w->y, &w->w, &w->h);
                 w->max = 0;
-                w->snap = 0;
+                w->snap = zones[clicked];
                 w->fullscreen = 0;
                 raise_window(id);
                 serial_write("wm: snap layout ");
@@ -9054,8 +9136,23 @@ static void handle_press(int mx, int my, int W, int H)
             if (clip_hist_count > 0) clip_hist_clear();
             return;
         }
+        /* Per-entry pin and delete buttons on the right of each row. */
+        if (my >= y + 30 && my < y + 30 + clip_hist_count * 30 && mx >= x + 252 && mx < x + 304) {
+            int idx = (my - (y + 30)) / 30;
+            if (idx >= 0 && idx < clip_hist_count) {
+                int ry = y + 30 + idx * 30;
+                if (my < ry || my >= ry + 26) return;
+                if (mx < x + 278) {
+                    clip_hist_toggle_pin(idx);
+                } else {
+                    clip_hist_delete(idx);
+                }
+                painted_once = 0;
+                return;
+            }
+        }
         /* click on an entry: copy it to wc_clip and close */
-        if (mx >= x && mx < x + 300 && my >= y && my < y + 30 + clip_hist_count * 30) {
+        if (mx >= x && mx < x + 252 && my >= y && my < y + 30 + clip_hist_count * 30) {
             int idx = (my - (y + 30)) / 30;
             if (idx >= 0 && idx < clip_hist_count) {
                 wc_clip_len = clip_hist_len[idx];
@@ -12979,17 +13076,28 @@ void desktop_frame(void)
         } else {
             for (int i = 0; i < clip_hist_count; i++) {
                 int ry = y + 30 + i * 30;
-                int hot = mx >= x + 6 && mx < x + 294 && my >= ry && my < ry + 26;
+                int hot = mx >= x + 6 && mx < x + 252 && my >= ry && my < ry + 26;
                 gfx_round_rect(x + 6, ry, 288, 26, 4, hot ? C_HOVER : C_BODY);
+                if (clip_hist_pinned[i]) gfx_fill(x + 6, ry, 3, 26, C_ACCENT);
                 char buf[40];
                 int bi = 0;
-                for (int j = 0; j < clip_hist_len[i] && bi < 38; j++) {
+                for (int j = 0; j < clip_hist_len[i] && bi < 34; j++) {
                     char ch = clip_hist[i][j];
                     if (ch == '\n' || ch == '\r') ch = ' ';
                     buf[bi++] = ch;
                 }
                 buf[bi] = '\0';
-                gfx_text_ui(x + 10, ry + 6, buf, C_INK);
+                gfx_text_ui(x + 12, ry + 6, buf, C_INK);
+                int pinx = x + 258, delx = x + 282;
+                int ph = mx >= pinx && mx < pinx + 22 && my >= ry && my < ry + 26;
+                int dh = mx >= delx && mx < delx + 22 && my >= ry && my < ry + 26;
+                gfx_round_rect(pinx, ry + 2, 22, 22, 4, ph ? C_HOVER : C_BODY);
+                if (clip_hist_pinned[i]) gfx_round_rect(pinx, ry + 2, 22, 22, 4, C_ACCENT);
+                gfx_frame(pinx, ry + 2, 22, 22, C_CHROME_EDGE);
+                gfx_text_ui(pinx + 7, ry + 6, "P", clip_hist_pinned[i] ? C_WHITE : C_INK);
+                gfx_round_rect(delx, ry + 2, 22, 22, 4, dh ? C_HOVER : C_BODY);
+                gfx_frame(delx, ry + 2, 22, 22, C_CHROME_EDGE);
+                gfx_blit_argb(wc_icon_pixels(WC_ICON_TITLE_CLOSE, 12), 12, delx + 5, ry + 7);
             }
         }
         {

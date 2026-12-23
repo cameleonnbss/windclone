@@ -131,6 +131,12 @@ static int setting_time24 = 1; /* 1 = 24 h, 0 = 12 h (AM/PM) */
 static int setting_app_txt = 0; /* 0 Bloc-notes, 1 WordPad */
 static int setting_app_png = 0; /* 0 Paint, 1 Photos */
 static int setting_app_mp4 = 0; /* 0 Lecteur video, 1 Lecteur multimedia */
+static int setting_app_md = 0;  /* 0 Bloc-notes, 1 WordPad */
+static int setting_app_csv = 0; /* 0 Bloc-notes, 1 WordPad */
+static int setting_app_jpg = 0; /* 0 Paint, 1 Photos */
+static int setting_app_bmp = 0; /* 0 Paint, 1 Photos */
+static int setting_app_pdf = 0; /* 0 Visionneuse PDF, 1 Navigateur */
+static int setting_app_zip = 0; /* 0 Decompresseur, 1 Explorateur */
 static int setting_ss_min = 5; /* screensaver timeout minutes */
 static int setting_taskbar_auto = 0; /* taskbar auto-hide */
 static int setting_screen_off = 5;   /* screen off delay in minutes, 0 never */
@@ -1714,7 +1720,33 @@ static void page_default_apps(int x, int y, int w, int h, int mx, int my)
                         opts[k][i], sel ? C_WHITE_S : C_INK_S);
         }
     }
-    gfx_text_ui(x, y + 408, "Le choix est conserve apres redemarrage et s'applique au double-clic dans l'Explorateur.",
+    /* More file types, compact grid under the original three cards. */
+    static const char *const ext2[6] = { ".md", ".csv", ".jpg", ".bmp", ".pdf", ".zip" };
+    static const char *const opt2[6][2] = {
+        { "Bloc-notes", "WordPad" }, { "Bloc-notes", "WordPad" },
+        { "Paint", "Photos" }, { "Paint", "Photos" },
+        { "Visionneuse PDF", "Bloc-notes" }, { "Decompresseur", "Explorateur" }
+    };
+    int vals2[6] = { setting_app_md, setting_app_csv, setting_app_jpg,
+                     setting_app_bmp, setting_app_pdf, setting_app_zip };
+    gfx_text_ui_bold(x, y + 392, "Autres extensions", C_INK_S);
+    int cardw = (w - 8) / 2;
+    for (int e = 0; e < 6; e++) {
+        int col = e % 2, row = e / 2;
+        int px = x + col * (cardw + 8);
+        int ry = y + 416 + row * 50;
+        card(px, ry, cardw, 46);
+        gfx_text_ui_bold(px + 10, ry + 14, ext2[e], C_INK_S);
+        for (int i = 0; i < 2; i++) {
+            int bx = px + 70 + i * 98, by = ry + 9;
+            int sel = vals2[e] == i;
+            gfx_round_rect(bx, by, 94, 28, 4, sel ? C_ACCENT_S : C_CARD_S);
+            if (!sel) gfx_round_rect(bx, by, 94, 28, 4, C_BORDER_S);
+            gfx_text_ui(bx + (94 - gfx_text_ui_width(opt2[e][i])) / 2, by + 7,
+                        opt2[e][i], sel ? C_WHITE_S : C_INK_S);
+        }
+    }
+    gfx_text_ui(x, y + 572, "Le choix est conserve apres redemarrage et s'applique a l'ouverture des fichiers.",
                 C_MUTED_S);
 }
 
@@ -1915,6 +1947,18 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_app_png);
     settings_append(buf, &p, "\napp_mp4=");
     settings_append_int(buf, &p, setting_app_mp4);
+    settings_append(buf, &p, "\napp_md=");
+    settings_append_int(buf, &p, setting_app_md);
+    settings_append(buf, &p, "\napp_csv=");
+    settings_append_int(buf, &p, setting_app_csv);
+    settings_append(buf, &p, "\napp_jpg=");
+    settings_append_int(buf, &p, setting_app_jpg);
+    settings_append(buf, &p, "\napp_bmp=");
+    settings_append_int(buf, &p, setting_app_bmp);
+    settings_append(buf, &p, "\napp_pdf=");
+    settings_append_int(buf, &p, setting_app_pdf);
+    settings_append(buf, &p, "\napp_zip=");
+    settings_append_int(buf, &p, setting_app_zip);
     settings_append(buf, &p, "\naccent=");
     ni=0; v=setting_accent;
     if (v == 0) nbuf[ni++] = '0';
@@ -2081,6 +2125,12 @@ void settings_load(void)
     setting_app_txt = 0;
     setting_app_png = 0;
     setting_app_mp4 = 0;
+    setting_app_md = 0;
+    setting_app_csv = 0;
+    setting_app_jpg = 0;
+    setting_app_bmp = 0;
+    setting_app_pdf = 0;
+    setting_app_zip = 0;
     setting_offset = 0;
     setting_net_enabled = 1;
     setting_net_dhcp = 1;
@@ -2295,6 +2345,18 @@ void settings_load(void)
                 q += 8; setting_app_png = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "app_mp4=", 8) == 0) {
                 q += 8; setting_app_mp4 = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_md=", 7) == 0) {
+                q += 7; setting_app_md = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_csv=", 8) == 0) {
+                q += 8; setting_app_csv = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_jpg=", 8) == 0) {
+                q += 8; setting_app_jpg = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_bmp=", 8) == 0) {
+                q += 8; setting_app_bmp = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_pdf=", 8) == 0) {
+                q += 8; setting_app_pdf = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_zip=", 8) == 0) {
+                q += 8; setting_app_zip = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "accent=", 7) == 0) {
                 q += 7; setting_accent = 0;
                 while (*q >= '0' && *q <= '9') { setting_accent = setting_accent * 10 + (*q - '0'); q++; }
@@ -2507,6 +2569,18 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_app_png);
     serial_write(" def_mp4=");
     serial_write_dec((uint64_t)setting_app_mp4);
+    serial_write(" def_md=");
+    serial_write_dec((uint64_t)setting_app_md);
+    serial_write(" def_csv=");
+    serial_write_dec((uint64_t)setting_app_csv);
+    serial_write(" def_jpg=");
+    serial_write_dec((uint64_t)setting_app_jpg);
+    serial_write(" def_bmp=");
+    serial_write_dec((uint64_t)setting_app_bmp);
+    serial_write(" def_pdf=");
+    serial_write_dec((uint64_t)setting_app_pdf);
+    serial_write(" def_zip=");
+    serial_write_dec((uint64_t)setting_app_zip);
     serial_write(" access=");
     serial_write_dec((uint64_t)(100 + setting_text_scale * 25));
     serial_write(" contrast=");
@@ -3555,6 +3629,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
     if (page == 9) {
         int py = y + 24;
+        static const char *const keys3[3] = { "txt", "png", "mp4" };
         for (int k = 0; k < 3; k++) {
             int ry = py + 82 + k * 104;
             for (int i = 0; i < 2; i++) {
@@ -3565,7 +3640,32 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                     else setting_app_mp4 = i;
                     settings_save();
                     serial_write("settings: default app ");
-                    serial_write(k == 0 ? "txt" : k == 1 ? "png" : "mp4");
+                    serial_write(keys3[k]);
+                    serial_write(" ");
+                    serial_write_dec((uint64_t)i);
+                    serial_write("\n");
+                    return 1;
+                }
+            }
+        }
+        static const char *const keys2[6] = { "md", "csv", "jpg", "bmp", "pdf", "zip" };
+        int cardw = (cw - 8) / 2;
+        for (int e = 0; e < 6; e++) {
+            int col = e % 2, row = e / 2;
+            int px = cx + col * (cardw + 8);
+            int ry = py + 416 + row * 50;
+            for (int i = 0; i < 2; i++) {
+                int bx = px + 70 + i * 98, by = ry + 9;
+                if (mx >= bx && mx < bx + 94 && my >= by && my < by + 28) {
+                    if (e == 0) setting_app_md = i;
+                    else if (e == 1) setting_app_csv = i;
+                    else if (e == 2) setting_app_jpg = i;
+                    else if (e == 3) setting_app_bmp = i;
+                    else if (e == 4) setting_app_pdf = i;
+                    else setting_app_zip = i;
+                    settings_save();
+                    serial_write("settings: default app ");
+                    serial_write(keys2[e]);
                     serial_write(" ");
                     serial_write_dec((uint64_t)i);
                     serial_write("\n");
@@ -4357,7 +4457,29 @@ int settings_default_app(int kind)
     if (kind == 0) return setting_app_txt;
     if (kind == 1) return setting_app_png;
     if (kind == 2) return setting_app_mp4;
+    if (kind == 3) return setting_app_md;
+    if (kind == 4) return setting_app_csv;
+    if (kind == 5) return setting_app_jpg;
+    if (kind == 6) return setting_app_bmp;
+    if (kind == 7) return setting_app_pdf;
+    if (kind == 8) return setting_app_zip;
     return 0;
+}
+
+int settings_default_app_kind(const char *ext)
+{
+    if (!ext) return -1;
+    if (ext[0] == '.') ext++;
+    if (strcmp(ext, "txt") == 0) return 0;
+    if (strcmp(ext, "png") == 0) return 1;
+    if (strcmp(ext, "mp4") == 0) return 2;
+    if (strcmp(ext, "md") == 0) return 3;
+    if (strcmp(ext, "csv") == 0) return 4;
+    if (strcmp(ext, "jpg") == 0) return 5;
+    if (strcmp(ext, "bmp") == 0) return 6;
+    if (strcmp(ext, "pdf") == 0) return 7;
+    if (strcmp(ext, "zip") == 0) return 8;
+    return -1;
 }
 
 int settings_startpins_get(char names[][24], int *sizes, int max)

@@ -206,10 +206,13 @@ static int  ex_props_items;
 static unsigned ex_props_total;
 static char ex_props_date[16];
 static char ex_props_cdate[16];
+static char ex_props_type[40];
+static char ex_props_attr[48];
 static int  ex_props_tab;   /* 0 general, 1 details, 2 security */
 
 /* The name dialog. One field, two verbs, and the keyboard while it is up. */
 static int  ex_dlg;             /* 0 none, 1 new folder, 2 rename */
+static int  ex_batch_rename;    /* >1: rename dialog applies to all selected rows */
 static char ex_input[52];
 static int  ex_input_len;
 static int  ex_input_fresh;   /* the prefilled name is selected: typing replaces it */
@@ -1349,38 +1352,97 @@ static void ex_open_file(const char *full)
         }
     }
 
-    /* Default apps chosen in Settings apply to .txt, .png and .mp4. */
+    /* Default apps chosen in Settings apply to every configured extension. */
     {
         int kind = -1;
-        if (ex_ends_with(full, ".txt")) kind = 0;
-        else if (ex_ends_with(full, ".png")) kind = 1;
-        else if (ex_ends_with(full, ".mp4")) kind = 2;
+        const char *ext_nm = NULL;
+        if (ex_ends_with(full, ".txt")) { kind = 0; ext_nm = "txt"; }
+        else if (ex_ends_with(full, ".png")) { kind = 1; ext_nm = "png"; }
+        else if (ex_ends_with(full, ".mp4")) { kind = 2; ext_nm = "mp4"; }
+        else if (ex_ends_with(full, ".md")) { kind = 3; ext_nm = "md"; }
+        else if (ex_ends_with(full, ".csv")) { kind = 4; ext_nm = "csv"; }
+        else if (ex_ends_with(full, ".jpg") || ex_ends_with(full, ".jpeg")) { kind = 5; ext_nm = "jpg"; }
+        else if (ex_ends_with(full, ".bmp")) { kind = 6; ext_nm = "bmp"; }
+        else if (ex_ends_with(full, ".pdf")) { kind = 7; ext_nm = "pdf"; }
+        else if (ex_ends_with(full, ".zip")) { kind = 8; ext_nm = "zip"; }
         if (kind >= 0) {
             int app = settings_default_app(kind);
             if (kind == 0) {
+                serial_write("wm: explorer default app txt ");
+                serial_write(app == 1 ? "wordpad\n" : "note\n");
                 if (app == 1) {
-                    serial_write("wm: explorer default app txt wordpad\n");
                     desktop_open_wordpad(full);
                     ex_status_set("WordPad ouvert");
                     return;
                 }
-                serial_write("wm: explorer default app txt note\n");
             } else if (kind == 1) {
+                serial_write("wm: explorer default app png ");
+                serial_write(app == 1 ? "photos\n" : "paint\n");
                 if (app == 1) {
-                    serial_write("wm: explorer default app png photos\n");
                     desktop_open_photo(full);
                     ex_status_set(tr("photos_title"));
                     return;
                 }
-                serial_write("wm: explorer default app png paint\n");
-            } else {
+            } else if (kind == 2) {
+                serial_write("wm: explorer default app mp4 ");
+                serial_write(app == 1 ? "media\n" : "vidplay\n");
                 if (app == 1) {
-                    serial_write("wm: explorer default app mp4 media\n");
                     desktop_open_media(full);
                     ex_status_set("Lecteur multimedia ouvert");
                     return;
                 }
-                serial_write("wm: explorer default app mp4 vidplay\n");
+            } else if (kind == 3 || kind == 4) {
+                serial_write("wm: explorer default app "); serial_write(ext_nm);
+                serial_write(app == 1 ? " wordpad\n" : " note\n");
+                if (app == 1) {
+                    desktop_open_wordpad(full);
+                    ex_status_set("WordPad ouvert");
+                    return;
+                }
+                desktop_open_note(full);
+                ex_status_set("Bloc-notes ouvert");
+                return;
+            } else if (kind == 5 || kind == 6) {
+                serial_write("wm: explorer default app "); serial_write(ext_nm);
+                serial_write(app == 1 ? " photos\n" : " paint\n");
+                if (app == 1) {
+                    desktop_open_photo(full);
+                    ex_status_set(tr("photos_title"));
+                    return;
+                }
+                desktop_open_paint(full);
+                ex_status_set("Paint ouvert");
+                return;
+            } else if (kind == 7) {
+                serial_write("wm: explorer default app pdf ");
+                serial_write(app == 1 ? "note\n" : "pdf\n");
+                if (app == 1) {
+                    desktop_open_note(full);
+                    ex_status_set("Bloc-notes ouvert");
+                    return;
+                }
+                desktop_open_pdf(full);
+                ex_status_set("Visionneuse PDF ouverte");
+                serial_write("wm: explorer pdf ");
+                serial_write(full);
+                serial_write("\n");
+                return;
+            } else if (kind == 8) {
+                serial_write("wm: explorer default app zip ");
+                serial_write(app == 1 ? "explorer\n" : "unzip\n");
+                if (app == 1) {
+                    char parent[128]; int pn = 0;
+                    const char *last = full;
+                    for (const char *q = full; *q; q++) if (*q == '/') last = q + 1;
+                    while (full + pn < last && pn < (int)sizeof parent - 1) {
+                        parent[pn] = full[pn]; pn++;
+                    }
+                    if (pn == 0) parent[pn++] = '/';
+                    parent[pn] = '\0';
+                    explorer_open_at(parent);
+                    ex_status_set("Dossier de l'archive ouvert");
+                    return;
+                }
             }
         }
     }
@@ -1852,7 +1914,20 @@ static void ex_dlg_open(int kind)
         ex_copy(ex_input, (int)sizeof ex_input, "Nouveau document texte.txt");
         ex_input_len = ex_len(ex_input);
     } else if (kind == 2 && ex_sel >= 0) {
+        int nsel = 0;
+        for (int i = 0; i < ex_count && i < EX_MAX; i++)
+            if (ex_selected[i]) nsel++;
+        ex_batch_rename = nsel > 1 ? nsel : 0;
         ex_copy(ex_input, (int)sizeof ex_input, ex_rows[ex_sel].name);
+        if (ex_batch_rename) {
+            /* Prefill the base name (extension is preserved per file). */
+            int cut = -1;
+            for (int k = 0; ex_input[k]; k++) if (ex_input[k] == '.') cut = k;
+            if (!ex_rows[ex_sel].dir && cut > 0) ex_input[cut] = '\0';
+            serial_write("wm: explorer batch rename dialog count=");
+            serial_write_dec((uint64_t)ex_batch_rename);
+            serial_write("\n");
+        }
         ex_input_len = ex_len(ex_input);
     }
     klog("wm: explorer dialog %s", kind == 1 ? "new folder" : "rename");
@@ -1919,6 +1994,72 @@ static void ex_dialog_commit(void)
             ex_status_set("Creation impossible");
             klog("wm: explorer new text file refused");
         }
+    } else if (ex_dlg == 2 && ex_sel >= 0 && ex_batch_rename > 1) {
+        int nsel = 0;
+        for (int i = 0; i < ex_count && i < EX_MAX; i++)
+            if (ex_selected[i]) nsel++;
+        if (nsel > 1) {
+            char base[52];
+            ex_copy(base, (int)sizeof base, ex_input);
+            int ok = 0, fail = 0;
+            int ordinal = 0;
+            for (int i = 0; i < ex_count && i < EX_MAX; i++) {
+                if (!ex_selected[i]) continue;
+                ordinal++;
+                char oldf[128];
+                ex_copy(oldf, (int)sizeof oldf, ex_rows[i].full);
+                /* Preserve the extension of each file; folders have none. */
+                const char *ext = "";
+                if (!ex_rows[i].dir) {
+                    const char *dot = 0;
+                    for (const char *q = ex_rows[i].name; *q; q++)
+                        if (*q == '.') dot = q;
+                    if (dot && dot > ex_rows[i].name) ext = dot;
+                }
+                char nm[128]; int ni = 0;
+                for (int k = 0; base[k] && ni < 90; k++) nm[ni++] = base[k];
+                char num[12]; int nn = 0; int v = ordinal;
+                if (v == 0) num[nn++] = '0';
+                while (v > 0) { num[nn++] = (char)('0' + v % 10); v /= 10; }
+                while (nn > 0 && ni < 100) nm[ni++] = num[--nn];
+                for (int k = 0; ext[k] && ni < 120; k++) nm[ni++] = ext[k];
+                nm[ni] = '\0';
+                char newf[128];
+                ex_join(newf, (int)sizeof newf, ex_path, nm);
+                int64_t r = vfs_rename(oldf, newf);
+                if (r == 0) {
+                    ok++;
+                    klog("wm: explorer rename %s -> %s", oldf, newf);
+                    serial_write("wm: explorer rename ");
+                    serial_write(oldf); serial_write(" -> "); serial_write(newf);
+                    serial_write("\n");
+                } else {
+                    fail++;
+                    klog("wm: explorer rename refused %d", (int)r);
+                    serial_write("explorer: batch rename refused name=");
+                    serial_write(ex_rows[i].name);
+                    serial_write(" code="); serial_write_dec((uint64_t)(-r));
+                    serial_write("\n");
+                }
+            }
+            if (ok > 0) {
+                ex_status_set(ok > 1 ? "Elements renommes" : tr("renomme"));
+                disk_save();
+            } else {
+                ex_status_set("Renommage impossible");
+            }
+            serial_write("explorer: batch rename count=");
+            serial_write_dec((uint64_t)ok);
+            serial_write(" base=");
+            serial_write(base);
+            serial_write(" failed=");
+            serial_write_dec((uint64_t)fail);
+            serial_write("\n");
+            for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+            ex_sel = -1;
+            ex_sel_anchor = -1;
+            ex_scan();
+        }
     } else if (ex_dlg == 2 && ex_sel >= 0) {
         ex_join(target, (int)sizeof target, ex_path, ex_input);
         int64_t r = vfs_rename(ex_rows[ex_sel].full, target);
@@ -1939,6 +2080,7 @@ static void ex_dialog_commit(void)
         }
     }
     ex_dlg = 0;
+    ex_batch_rename = 0;
 }
 
 static void ex_new_folder(void)
@@ -2137,7 +2279,11 @@ static void ex_assoc_save(const char *ext, int idx)
 
 static void ex_rename(void)
 {
-    if (ex_sel < 0) {
+    int any = 0;
+    for (int i = 0; i < ex_count && i < EX_MAX; i++)
+        if (ex_selected[i]) { any = 1; break; }
+    if (!any && ex_sel >= 0 && ex_sel < ex_count) ex_selected[ex_sel] = 1;
+    if (!any && ex_sel < 0) {
         ex_status_set(tr("selectionnez_un_element"));
         return;
     }
@@ -3638,19 +3784,33 @@ static void ex_props_open(int idx)
     ex_props_tab = 0;
     serial_write("wm: explorer properties "); serial_write(ex_props_name); serial_write("\n");
     {
-        char typebuf[40];
         if (idx >= 0 && idx < ex_count)
-            ex_copy(typebuf, (int)sizeof typebuf, ex_type_label(&ex_rows[idx]));
+            ex_copy(ex_props_type, (int)sizeof ex_props_type, ex_type_label(&ex_rows[idx]));
         else
-            ex_copy(typebuf, (int)sizeof typebuf, ex_props_dir ? "Dossier de fichiers" : "Fichier");
+            ex_copy(ex_props_type, (int)sizeof ex_props_type,
+                    ex_props_dir ? "Dossier de fichiers" : "Fichier");
+        if (ex_props_writable)
+            ex_copy(ex_props_attr, (int)sizeof ex_props_attr,
+                    ex_props_dir ? "Dossier, lecture/ecriture" : "Archive, lecture/ecriture");
+        else
+            ex_copy(ex_props_attr, (int)sizeof ex_props_attr, "Lecture seule");
         serial_write("props: general name="); serial_write(ex_props_name);
-        serial_write(" type="); serial_write(typebuf);
+        serial_write(" type="); serial_write(ex_props_type);
         serial_write(" size=");
         serial_write_dec((uint64_t)(ex_props_dir ? ex_props_total : ex_props_size));
         serial_write(" items=");
         serial_write_dec((uint64_t)ex_props_items);
         serial_write(" date="); serial_write(ex_props_date);
+        serial_write(" creation="); serial_write(ex_props_cdate);
+        serial_write(" attributes=");
+        serial_write(ex_props_writable ? (ex_props_dir ? "dossier,writable" : "archive,writable")
+                                       : "readonly");
         serial_write(" tabs general details security\n");
+        serial_write("props: attributes name="); serial_write(ex_props_name);
+        serial_write(" readonly="); serial_write_dec((uint64_t)!ex_props_writable);
+        serial_write(" hidden=0 archive="); serial_write_dec((uint64_t)!ex_props_dir);
+        serial_write(" dir="); serial_write_dec((uint64_t)ex_props_dir);
+        serial_write("\n");
     }
     if (ex_props_name[0] && ex_props_name[1] == ':' && ex_props_name[2] == '\0') {
         serial_write("props: drive ");
@@ -3753,12 +3913,14 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
             gfx_text_ui(px + 130, ry, cnt, C_INK_CHROME);
             ry += 24;
         }
-        gfx_text_ui(px + 20, ry, "Date", C_MUTED_CHROME);
+        gfx_text_ui(px + 20, ry, "Date de création", C_MUTED_CHROME);
+        gfx_text_ui(px + 130, ry, ex_props_cdate, C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Date de modification", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, ex_props_date, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
-        gfx_text_ui(px + 130, ry, ex_props_writable ? "Lecture/écriture" : "Lecture seule",
-                    C_INK_CHROME);
+        gfx_text_ui_ellipsis(px + 130, ry, ex_props_attr, pw - 150, C_INK_CHROME);
     } else if (ex_props_tab == 1) {
         gfx_text_ui(px + 20, ry, "Type", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, typebuf, C_INK_CHROME);
@@ -3783,6 +3945,9 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
         ry += 24;
         gfx_text_ui(px + 20, ry, "Date de modification", C_MUTED_CHROME);
         gfx_text_ui(px + 160, ry, ex_props_date, C_INK_CHROME);
+        ry += 24;
+        gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
+        gfx_text_ui_ellipsis(px + 130, ry, ex_props_attr, pw - 150, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Chemin", C_MUTED_CHROME);
         gfx_text_ui_ellipsis(px + 130, ry, ex_props_path, pw - 150, C_INK_CHROME);
@@ -5208,6 +5373,11 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     serial_write(" creation="); serial_write(ex_props_cdate);
                     serial_write(" modification="); serial_write(ex_props_date);
                     serial_write(" items="); serial_write_dec((uint64_t)ex_props_items);
+                    serial_write(" type="); serial_write(ex_props_type);
+                    serial_write(" path="); serial_write(ex_props_path);
+                    serial_write(" attributes=");
+                    serial_write(ex_props_writable ? (ex_props_dir ? "dossier,writable" : "archive,writable")
+                                                   : "readonly");
                     serial_write("\n");
                 }
                 return 1;
