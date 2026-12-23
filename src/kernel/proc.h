@@ -156,6 +156,7 @@ struct proc {
     char     name[PROC_NAME_MAX];
     uint64_t cpu_ticks;          /* 100 Hz ticks charged to this task        */
     uint64_t vruntime;           /* weighted fair-scheduler virtual time   */
+    int      slice_left;         /* ticks left in this priority quantum     */
     uint32_t kstack_peak;        /* high-water mark, bytes below top        */
     int      kstack_overflow;    /* canary corrupted by a kernel stack smash */
     uint64_t kstack_base;        /* guard bytes at the bottom of the stack  */
@@ -343,6 +344,12 @@ int  proc_shell_pid(void);
  * kernel context, and never while the scheduler is already driving the CPU. */
 int  proc_spawn_async(const char *path, int argc, const char *const *argv,
                       int *pid_out);
+/* Same, with an explicit initial priority (-5..7, five scheduling levels). */
+int  proc_spawn_async_prio(const char *path, int argc, const char *const *argv,
+                           int *pid_out, int priority);
+/* Number of scheduling priority levels derived from -5..7. */
+#define PROC_PRIO_LEVELS 5
+#define PROC_PRIO_DEFAULT 0
 
 /* One bounded slice of the scheduler, driven by the idle loop. If nothing is
  * runnable it returns at once; otherwise it resumes the live processes (each

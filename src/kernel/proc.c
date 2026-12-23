@@ -42,7 +42,6 @@ extern void user_exit_to_kernel(void) __attribute__((noreturn));
 #define PROC_USER_SS     0x1BULL
 #define PROC_USER_FLAGS  0x202ULL
 
-#define PROC_PRIO_DEFAULT 0
 
 static unsigned char fx_template[512] __attribute__((aligned(16)));
 static int fx_template_valid;
@@ -304,6 +303,26 @@ static uint64_t proc_weight(int priority)
     return (uint64_t)(8 - proc_prio_clamp(priority));
 }
 
+/* Five scheduling levels mapped from the -5..7 priority range. Each level has
+ * its own preemption quantum in 100 Hz ticks: the higher the level (lower
+ * priority number), the longer the run before a same-or-lower level task may
+ * take over. A higher level always preempts immediately. */
+static int proc_prio_level(int priority)
+{
+    int p = proc_prio_clamp(priority);
+    if (p <= -3) return 0;
+    if (p <= 0)  return 1;
+    if (p <= 2)  return 2;
+    if (p <= 4)  return 3;
+    return 4;
+}
+
+static int proc_quantum_ticks(int priority)
+{
+    static const int quantum[PROC_PRIO_LEVELS] = { 6, 4, 3, 2, 1 };
+    return quantum[proc_prio_level(priority)];
+}
+
 /* Lowest virtual runtime among runnable tasks, or 0 when none is runnable. A
  * task that wakes up starts at this value instead of carrying old credit. */
 static uint64_t sched_min_vtime(void)
@@ -324,12 +343,14 @@ static uint64_t sched_min_vtime(void)
 /* The next process to run: weighted fair scheduling (smallest virtual runtime
  * wins, ties broken by the round-robin cursor), so a low priority number is
  * stronger but can never starve the others. -1 when nothing is READY. */
-static int pick_ready(int from)
+static int pick_ready_excluding(int from, int exclude)
 {
     int best = -1;
     uint64_t best_v = 0;
     for (int k = 0; k < PROC_MAX; k++) {
         int i = (from + k) % PROC_MAX;
+        if (i == exclude)
+            continue;
         if (table[i].state != PROC_READY)
             continue;
         if (best < 0 || table[i].vruntime < best_v) {
@@ -338,6 +359,11 @@ static int pick_ready(int from)
         }
     }
     return best;
+}
+
+static int pick_ready(int from)
+{
+    return pick_ready_excluding(from, -1);
 }
 
 /* Check the running task's kernel stack high-water mark and canary. Called at
@@ -531,6 +557,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
 
     kstack_bind(p, slot);
     p->priority = proc_prio_clamp(priority);
+    p->slice_left = proc_quantum_ticks(p->priority);
     p->cpu_ticks = 0;
     p->exit_code = 0;
     p->pid = next_pid++;
@@ -552,7 +579,13 @@ int proc_create(const char *path, int argc, const char *const *argv,
     serial_write_dec(p->npages);
     serial_write(", entry ");
     serial_write_hex(rep.entry);
-    serial_write("\n");
+    serial_write(", prio ");
+    serial_write_signed((int64_t)p->priority);
+    serial_write(", level ");
+    serial_write_dec((uint64_t)proc_prio_level(p->priority));
+    serial_write(", quantum ");
+    serial_write_dec((uint64_t)proc_quantum_ticks(p->priority));
+    serial_write("t\n");
     return p->pid;
 }
 
@@ -885,6 +918,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
             proc_free_space(&table[c]);   /* safe: leaving c's CR3 now */
         current = n;
         q->state = PROC_RUNNING;
+        q->slice_left = proc_quantum_ticks(q->priority);
         rr = (n + 1) % PROC_MAX;
         gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
         paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
@@ -1015,9 +1049,26 @@ int proc_timer_preempt(struct syscall_frame *f)
     if (sched_idle_driven && ++visit_slices >= WC_VISIT_SLICES)
         sched_unwind_to_idle(-1);
 
-    int n = pick_ready(rr);
-    if (n < 0 || n == c) {
-        /* Nobody else to run: give c its RUNNING state back and return. */
+    /* Priority quantum: decrement this tick's slice. A runnable task from a
+     * higher scheduling level preempts at once; a same-or-lower level task can
+     * only take over once the current quantum is spent. This keeps a spinning
+     * low-priority program from freezing the desktop and keyboard while still
+     * letting every level make progress. */
+    if (table[c].slice_left > 0)
+        table[c].slice_left--;
+    int n = pick_ready_excluding(rr, c);
+    if (n >= 0) {
+        int cur_level = proc_prio_level(table[c].priority);
+        int new_level = proc_prio_level(table[n].priority);
+        if (new_level >= cur_level && table[c].slice_left > 0)
+            n = -1;                 /* current keeps the CPU for its quantum */
+    }
+    if (n < 0) {
+        /* Nobody else to run (or the quantum still holds): give c its RUNNING
+         * state back. With no competitor, refill the quantum so a later
+         * arrival does not preempt instantly on a stale zero slice. */
+        if (table[c].slice_left <= 0)
+            table[c].slice_left = proc_quantum_ticks(table[c].priority);
         table[c].state = PROC_RUNNING;
         return 0;
     }
@@ -1025,6 +1076,7 @@ int proc_timer_preempt(struct syscall_frame *f)
     struct proc *q = &table[n];
     current = n;
     q->state = PROC_RUNNING;
+    q->slice_left = proc_quantum_ticks(q->priority);
     rr = (n + 1) % PROC_MAX;
     gdt_set_irq_stack_top(q->kstack_top ? q->kstack_top : gdt_boot_stack_top());
     paging_set_working((uint64_t *)(uintptr_t)q->p4_virt);
@@ -1717,6 +1769,12 @@ int proc_list(struct proc_info *out, int cap)
 int proc_spawn_async(const char *path, int argc, const char *const *argv,
                      int *pid_out)
 {
+    return proc_spawn_async_prio(path, argc, argv, pid_out, PROC_PRIO_DEFAULT);
+}
+
+int proc_spawn_async_prio(const char *path, int argc, const char *const *argv,
+                          int *pid_out, int priority)
+{
     if (pid_out != NULL)
         *pid_out = 0;
     if (proc_shell_start() == 0)
@@ -1731,7 +1789,7 @@ int proc_spawn_async(const char *path, int argc, const char *const *argv,
     }
 
     adopt_pid = shell_pid;
-    int pid = proc_create(path, argc, argv, PROC_PRIO_DEFAULT);
+    int pid = proc_create(path, argc, argv, priority);
     adopt_pid = 0;
     if (pid < 0)
         return -1;
@@ -1768,6 +1826,7 @@ void proc_sched_visit(void)
     current = first;
     struct proc *p = &table[first];
     p->state = PROC_RUNNING;
+    p->slice_left = proc_quantum_ticks(p->priority);
     rr = (first + 1) % PROC_MAX;
 
     gdt_set_irq_stack_top(p->kstack_top ? p->kstack_top : gdt_boot_stack_top());
@@ -1864,6 +1923,7 @@ int proc_set_priority(int pid, int priority)
             return WC_ESRCH;
         int old = p->priority;
         p->priority = priority;
+        p->slice_left = proc_quantum_ticks(priority);
         /* Re-base virtual time at the fair minimum so a priority change neither
          * rewards nor punishes with saved credit. */
         uint64_t v = 0;
@@ -1882,7 +1942,11 @@ int proc_set_priority(int pid, int priority)
         serial_write_signed((int64_t)priority);
         serial_write(" weight ");
         serial_write_dec(proc_weight(priority));
-        serial_write("/8\n");
+        serial_write("/8 level ");
+        serial_write_dec((uint64_t)proc_prio_level(priority));
+        serial_write(" quantum ");
+        serial_write_dec((uint64_t)proc_quantum_ticks(priority));
+        serial_write("t\n");
         return 0;
     }
     return WC_ESRCH;

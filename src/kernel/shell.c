@@ -1905,6 +1905,8 @@ void shell_program_close(int slot)
  * mouse. That is the difference between "the shell has commands" and "there is
  * an OS": the kernel never hears about a program's name beyond the path it
  * opened, and the program itself is a process like any other. */
+static int launch_priority = PROC_PRIO_DEFAULT;
+
 static int launch(int argc, const char *const *argv,
                   const char *verb, const char *origin)
 {
@@ -1991,7 +1993,9 @@ static int launch(int argc, const char *const *argv,
     }
 
     int pid = 0;
-    if (proc_spawn_async(path, argc, argv, &pid) == -1) {
+    int spawn_prio = launch_priority;
+    launch_priority = PROC_PRIO_DEFAULT;
+    if (proc_spawn_async_prio(path, argc, argv, &pid, spawn_prio) == -1) {
         put_line("IMPOSSIBLE DE LANCER CE PROGRAMME");
         serial_write("shell: failed to run ");
         serial_write(path);
@@ -2757,6 +2761,7 @@ static void cmd_start(int argc, const char *const *argv);
 static void cmd_tasklist(void);
 static void cmd_taskkill(int argc, const char *const *argv);
 static void cmd_renice(int argc, const char *const *argv);
+static void cmd_launchprio(int argc, const char *const *argv);
 static void cmd_kstack(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_perf(int argc, const char *const *argv);
@@ -2928,6 +2933,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_tasklist();
     else if (ci_equal(argv[0], "renice") || ci_equal(argv[0], "prio"))
         cmd_renice(argc, argv);
+    else if (ci_equal(argv[0], "launchprio"))
+        cmd_launchprio(argc, argv);
     else if (ci_equal(argv[0], "kstack"))
         cmd_kstack(argc, argv);
     else if (ci_equal(argv[0], "kstackfault"))
@@ -4589,6 +4596,33 @@ static void cmd_renice(int argc, const char *const *argv)
     serial_write_signed((int64_t)r);
     serial_write("\n");
     shell_set_errorlevel(1);
+}
+
+/* LAUNCHPRIO <PRIORITE -5..7> <PROGRAMME> [ARGS]: launch a program with an
+ * explicit initial scheduling priority, for the schedprio scenario and for
+ * anyone who needs a low-priority background task without a renice race. */
+static void cmd_launchprio(int argc, const char *const *argv)
+{
+    if (argc < 3) {
+        put_line("USAGE: LAUNCHPRIO <PRIORITE -5..7> <PROGRAMME> [ARGS]");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int prio = 0;
+    if (shell_parse_int(argv[1], &prio) != 0 ||
+        prio < PROC_PRIO_MIN || prio > PROC_PRIO_MAX) {
+        put_line("LAUNCHPRIO: PRIORITE INVALIDE (-5..7).");
+        shell_set_errorlevel(1);
+        return;
+    }
+    launch_priority = prio;
+    int r = launch(argc - 2, argv + 2, "running", "from the prompt");
+    launch_priority = PROC_PRIO_DEFAULT;
+    if (r == 0) {
+        serial_write("shell: launchprio priority ");
+        serial_write_signed((int64_t)prio);
+        serial_write("\n");
+    }
 }
 
 /* KSTACK shows the per-task kernel stacks: base, top, high-water peak and

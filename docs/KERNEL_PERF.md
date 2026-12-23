@@ -141,3 +141,26 @@ with logs uploaded as artifacts (`noyau-logs`, `noyau-iso`):
 | Scheduler/input | `... kerneltask` | 3 cpuhogs + keys + shell, focus transfer, no key loss |
 | Stability | `... kerr`, `... kpanic` | missing file, disk full, NULL/OOM, readable panic |
 | Isolation regression | `... fault`, `... stacks`, `... multitask`, `... procinfo`, `... typing` | ring-3 faults, tiny stack, preemption, keyboard |
+
+## Preemptive scheduler with priority quanta (0.1.453)
+
+- Five scheduling levels are derived from the existing `-5..7` priority range
+  (level 0 = -5..-3, level 1 = -2..0, level 2 = 1..2, level 3 = 3..4,
+  level 4 = 5..7). Each level has a timer quantum in 100 Hz ticks:
+  `6 / 4 / 3 / 2 / 1` ticks respectively.
+- The timer tick decrements the running task's `slice_left`. A task from a
+  higher level preempts immediately; a same-or-lower level task can only take
+  over once the current quantum is spent. Weighted virtual-time sharing stays
+  in place (`weight 13` at -5 down to `1` at +7), so every level still makes
+  progress while a spinning program cannot freeze the desktop or keyboard.
+- `proc_spawn_async_prio(path, ..., priority)` launches with an explicit initial
+  priority; the shell exposes it as `launchprio <prio> <program> [args]`
+  (`renice` still changes a live task's priority). The `proc: spawned` log line
+  now carries `prio`, `level` and `quantum`.
+- `/bin/cpuhog [rounds]` accepts an optional finite work count and prints
+  `[cpuhog] done pid N loops M`; with no argument it still burns forever.
+
+`python3 tools/qemu-desktop.py windclone.iso schedprio` launches three finite
+`cpuhog 300` processes at priorities 7, 0 and -5, types `echo alive` while they
+spin (shell and frames stay live) and checks the finish order is high (-5),
+normal (0), low (7).
