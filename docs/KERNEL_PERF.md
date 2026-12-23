@@ -128,3 +128,16 @@ Changes:
 
 Non-regression rerun after the change: `typing`, `memload`, `kerneltask` are
 green (same markers and no frame/keyboard regression).
+
+## CI scenarios (0.1.452)
+
+The `noyau` job in `.github/workflows/build.yml` boots the built ISO and runs,
+with logs uploaded as artifacts (`noyau-logs`, `noyau-iso`):
+
+| Step | Command | Point covered |
+|---|---|---|
+| Audit/perf | `tools/kernel-perf.py windclone.iso` | boot timings, heap, flip/frame, text/flip bench |
+| Memory | `qemu-desktop.py ... memload` | 30 open/close windows, heap trim, no frame/task leak |
+| Scheduler/input | `... kerneltask` | 3 cpuhogs + keys + shell, focus transfer, no key loss |
+| Stability | `... kerr`, `... kpanic` | missing file, disk full, NULL/OOM, readable panic |
+| Isolation regression | `... fault`, `... stacks`, `... multitask`, `... procinfo`, `... typing` | ring-3 faults, tiny stack, preemption, keyboard |
