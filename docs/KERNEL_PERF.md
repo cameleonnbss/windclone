@@ -164,3 +164,20 @@ with logs uploaded as artifacts (`noyau-logs`, `noyau-iso`):
 `cpuhog 300` processes at priorities 7, 0 and -5, types `echo alive` while they
 spin (shell and frames stay live) and checks the finish order is high (-5),
 normal (0), low (7).
+
+
+## Per-process memory isolation (0.1.454)
+
+- Every process already runs on its own PML4 root (`cr3`) with its own image
+  and stack frames; the shell now has a `meminfo` command that prints
+  `meminfo: pmm_free <frames> procs <live>` followed by one row per task with
+  `pid`, `name`, `cr3`, mapped `pages` and owned `tables`.
+- `proc_list` exposes `cr3`, `npages` and `ntables` so the evidence is read
+  from the process table, not inferred. `proc_free_space` returns every mapped
+  frame and page-table frame to the PMM when the task is reaped.
+- `python3 tools/qemu-desktop.py windclone.iso memisol` opens a sleeping
+  `keys` window, checks shell and keys have different CR3 roots, runs `/bin/fault`
+  (write to `0x1007fff4e`), checks only the faulting pid gets `-11`, the shell
+  still runs `echo`, the desktop keeps painting, the PMM free-frame count does
+  not drop after the reap, and the keys window still receives `hello` and
+  exits 0.

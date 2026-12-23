@@ -6595,6 +6595,126 @@ def scenario_actions(sc, mon, W, H):
         print("KERNELTASK OK: keys pid %s + 3 cpuhogs, frames %d -> %d"
               % (kpid, before_frames, after_frames))
 
+    elif sc == "memisol":
+        # Memory isolation: each process has its own CR3 root, a deliberate
+        # out-of-bounds write faults and kills only the guilty program, the
+        # other window keeps working, and the PMM free-frame count returns to
+        # its baseline once the faulted process is reaped.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        def meminfo():
+            start = len(read_log())
+            mon.type_fast("meminfo\n")
+            end, m = wait_serial_after(
+                start, r"meminfo: pmm_free (\d+) procs (\d+)", timeout=15)
+            end, _ = wait_serial_after(end, r"shell: meminfo done", timeout=10)
+            body = read_log()[start:end]
+            procs = {}
+            for pm in re.finditer(
+                    r"meminfo: pid (\d+) name (\S+) cr3 (0x[0-9a-f]+) "
+                    r"pages (\d+) tables (\d+)", body):
+                procs[int(pm.group(1))] = {
+                    "name": pm.group(2), "cr3": pm.group(3),
+                    "pages": int(pm.group(4)), "tables": int(pm.group(5))}
+            return int(m.group(1)), int(m.group(2)), procs
+
+        # Start with only the shell visible.
+        free0, count0, base = meminfo()
+        shm = re.search(r"proc: shell is pid (\d+)", read_log())
+        if not shm:
+            raise SystemExit("memisol: boot log never named the shell pid")
+        shell_pid = int(shm.group(1))
+
+        # Open a second, sleeping program window beside the shell.
+        start = len(read_log())
+        mon.type_fast("keys\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/keys as pid (\d+)")
+        kpid = int(m.group(1))
+        wait_serial_after(end, r"keys: waiting for keys pid %d" % kpid)
+        sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
+        keys_win = sigs[-1].split()[-1]
+
+        # Launch a second live program window so two real user address spaces
+        # can be compared while both are alive.
+        mon.click(tx + tw - 80, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        start = len(read_log())
+        mon.type_fast("bell 3000\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/bell as pid (\d+)")
+        bpid = int(m.group(1))
+        wait_serial_after(end, r"\[bell\] round 1")
+
+        # Bring the terminal back by its title bar; keys owns the keyboard
+        # while asleep, so the shell commands must be typed at the prompt.
+        mon.click(tx + tw - 80, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        free_before, count_before, procs = meminfo()
+        if kpid not in procs or bpid not in procs:
+            raise SystemExit("memisol: meminfo missed keys/bell: %r" % procs)
+        if procs[kpid]["cr3"] == procs[bpid]["cr3"]:
+            raise SystemExit("memisol: keys and bell share one CR3 %s"
+                             % procs[kpid]["cr3"])
+        if procs[kpid]["pages"] <= 0 or procs[kpid]["tables"] <= 0 or \
+                procs[bpid]["pages"] <= 0 or procs[bpid]["tables"] <= 0:
+            raise SystemExit("memisol: empty page accounting: keys %r bell %r"
+                             % (procs[kpid], procs[bpid]))
+
+        # Deliberate bad write in a fresh process: it must fault alone.
+        frames_before = count_serial("wm: frame painted")
+        start = len(read_log())
+        mon.type_fast("fault\n")
+        end, m = wait_serial_after(
+            start, r"proc: pid (\d+) \S+ faulted at 0x1007fff4e, rip 0x[0-9a-f]+ "
+                   r"- killed with signal 11 \(code -11\)", timeout=15)
+        bad_pid = int(m.group(1))
+        if bad_pid == kpid or bad_pid == shell_pid:
+            raise SystemExit("memisol: fault charged to the wrong pid %d" % bad_pid)
+        wait_serial_after(end,
+            r"proc: the fault belongs to one program - the machine keeps running",
+            timeout=10)
+        wait_serial_after(end, r"shell: fault exited with -11", timeout=15)
+
+        # The shell still takes commands, and the other window is still live.
+        mark = len(read_log())
+        mon.type_fast("echo after the fault\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=20)
+        frames_after = count_serial("wm: frame painted")
+        if frames_after <= frames_before:
+            raise SystemExit("memisol: desktop stopped painting around the fault")
+
+        free_after, count_after, procs_after = meminfo()
+        if bad_pid in procs_after:
+            raise SystemExit("memisol: faulted pid %d still listed" % bad_pid)
+        if free_after < free_before:
+            raise SystemExit("memisol: PMM leaked frames %d -> %d"
+                             % (free_before, free_after))
+        if count_after != count_before:
+            raise SystemExit("memisol: live count changed %d -> %d"
+                             % (count_before, count_after))
+        if kpid not in procs_after or bpid not in procs_after:
+            raise SystemExit("memisol: a surviving window died with the fault")
+
+        # The surviving window still receives its line and exits cleanly.
+        sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
+        ids = sigs[-1].split()
+        mark = len(read_log())
+        mon.click(task_button_x(ids.index(keys_win), len(ids)),
+                  H - TASKBAR_H + 22)
+        wait_serial_after(mark, r"wm: window raised pid %d" % kpid,
+                          timeout=10)
+        mark = len(read_log())
+        mon.type_text("hello\n")
+        wait_serial_after(mark, r"keys: line 'hello' len 5 pid %d" % kpid,
+                          timeout=15)
+        wait_serial_after(mark, r"shell: keys exited with 0", timeout=15)
+        print("MEMISOL OK: bad pid %d killed, CR3 %s != %s, PMM %d -> %d, "
+              "frames %d -> %d"
+              % (bad_pid, procs_after[kpid]["cr3"],
+                 procs_after[bpid]["cr3"], free_before, free_after,
+                 frames_before, frames_after))
+
     elif sc == "schedprio":
         # Five-level priority scheduler with a per-level quantum: three finite
         # cpuhogs with different priorities run together, the shell and desktop
@@ -10797,6 +10917,11 @@ MARKERS = {
                   "shell: deep exited with -11", "proc: STACK OVERFLOW",
                   "proc: stack overflow detected - task killed, machine keeps running",
                   "shell: echo exited with 0"],
+    "memisol":  ["meminfo: pmm_free ", "meminfo: pid ", "shell: meminfo done",
+                  "faulted at 0x1007fff4e",
+                  "the fault belongs to one program - the machine keeps running",
+                  "shell: fault exited with -11", "shell: echo exited with 0",
+                  "keys: line 'hello' len 5"],
     "schedprio": ["shell: launchprio priority", "proc: spawned /bin/cpuhog as pid",
                   "[cpuhog] done pid", "shell: echo exited with 0"],
     "schedfair": ["shell: renice pid", "taskmgr: opened", "taskmgr: row pid",

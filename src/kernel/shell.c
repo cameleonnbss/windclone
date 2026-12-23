@@ -2763,6 +2763,7 @@ static void cmd_taskkill(int argc, const char *const *argv);
 static void cmd_renice(int argc, const char *const *argv);
 static void cmd_launchprio(int argc, const char *const *argv);
 static void cmd_kstack(int argc, const char *const *argv);
+static void cmd_meminfo(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_perf(int argc, const char *const *argv);
 static void cmd_memload(int argc, const char *const *argv);
@@ -2937,6 +2938,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_launchprio(argc, argv);
     else if (ci_equal(argv[0], "kstack"))
         cmd_kstack(argc, argv);
+    else if (ci_equal(argv[0], "meminfo"))
+        cmd_meminfo(argc, argv);
     else if (ci_equal(argv[0], "kstackfault"))
         cmd_kstackfault(argc, argv);
     else if (ci_equal(argv[0], "perf") || ci_equal(argv[0], "stats"))
@@ -4825,6 +4828,37 @@ static void cmd_perf(int argc, const char *const *argv)
     (void)argc; (void)argv;
     perf_report();
     put_line("PERF: stats written to serial (perf:)");
+}
+
+/* MEMINFO: PMM free-frame count plus each live process's page-table root
+ * (CR3), mapped frame count and page-table frame count. This is the evidence
+ * the memisol scenario reads to prove per-process page tables differ and that
+ * a faulted process's frames return to the PMM when it is reaped. */
+static void cmd_meminfo(int argc, const char *const *argv)
+{
+    (void)argc;
+    (void)argv;
+    struct proc_info list[PROC_MAX];
+    int count = proc_list(list, PROC_MAX);
+    serial_write("meminfo: pmm_free ");
+    serial_write_dec(pmm_free_frames());
+    serial_write(" procs ");
+    serial_write_dec((uint64_t)proc_live_count());
+    serial_write("\n");
+    for (int i = 0; i < count; i++) {
+        serial_write("meminfo: pid ");
+        serial_write_dec((uint64_t)list[i].pid);
+        serial_write(" name ");
+        serial_write(list[i].name);
+        serial_write(" cr3 ");
+        serial_write_hex(list[i].cr3);
+        serial_write(" pages ");
+        serial_write_dec(list[i].npages);
+        serial_write(" tables ");
+        serial_write_dec(list[i].ntables);
+        serial_write("\n");
+    }
+    serial_write("shell: meminfo done\n");
 }
 
 static void cmd_kstack(int argc, const char *const *argv)
