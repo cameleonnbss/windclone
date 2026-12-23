@@ -181,3 +181,24 @@ normal (0), low (7).
   still runs `echo`, the desktop keeps painting, the PMM free-frame count does
   not drop after the reap, and the keys window still receives `hello` and
   exits 0.
+
+
+## Clean termination and resource release (0.1.455)
+
+- Ctrl+C at the shell prompt now kills the live foreground program (the newest
+  live shell-launched task) through the normal kernel kill path and prints
+  `shell: ctrl-c killed pid N`. With no live child and an empty clipboard the
+  old `shell: interrupted` line stays unchanged, and a non-empty clipboard
+  still pastes.
+- VFS descriptors carry their owner pid. `vfs_release_pid()` runs from
+  `proc_free_space()` beside `net_udp_release_pid()`, closing every fd a dying
+  program left open (and flushing a dirty FAT file); it logs
+  `vfs: released N fd(s) for pid P`. UDP sockets already log
+  `udp: socket S released with pid P port Q`.
+- `meminfo` now also reports `fds` and `udp` counts after `procs`:
+  `meminfo: pmm_free N procs M fds F udp U`.
+- New `/bin/killme` opens a writable file fd and a UDP socket, prints
+  `killme: armed pid P fd F sock S`, then spins. `python3 tools/qemu-desktop.py
+  windclone.iso killclean` runs 20 launch/Ctrl+C cycles and requires 20 kills,
+  0 misses, 0 leaks (fd, UDP, frames, processes), with PMM free frames before
+  and after printed.

@@ -4844,6 +4844,10 @@ static void cmd_meminfo(int argc, const char *const *argv)
     serial_write_dec(pmm_free_frames());
     serial_write(" procs ");
     serial_write_dec((uint64_t)proc_live_count());
+    serial_write(" fds ");
+    serial_write_dec((uint64_t)vfs_open_count());
+    serial_write(" udp ");
+    serial_write_dec((uint64_t)net_udp_used_count());
     serial_write("\n");
     for (int i = 0; i < count; i++) {
         serial_write("meminfo: pid ");
@@ -8646,6 +8650,24 @@ void shell_key(int c)
         char buf[4096];
         int got = clipboard_get_kernel(buf, sizeof buf - 1);
         if (c == 3 && got <= 0) {
+            /* Ctrl+C with no clipboard text interrupts the foreground
+             * program if the shell still has a live one; otherwise it just
+             * clears the prompt line (the historical interrupted marker). */
+            int fg = 0;
+            for (int i = 0; i < SHELL_PROG_MAX; i++)
+                if (prog[i].used && prog[i].live && proc_pid_live(prog[i].pid))
+                    fg = prog[i].pid;
+            if (fg > 0 && proc_kill_kernel(fg, "shell ctrl-c") == 0) {
+                input_len = 0;
+                input_pos = 0;
+                input[0] = '\0';
+                put_line("INTERROMPU.");
+                serial_write("shell: ctrl-c killed pid ");
+                serial_write_dec((uint64_t)fg);
+                serial_write("\n");
+                term.dirty = 1;
+                return;
+            }
             input_len = 0;
             input_pos = 0;
             input[0] = '\0';

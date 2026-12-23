@@ -242,10 +242,13 @@ static int proc_setup_stack(struct proc *p, int argc,
  * CR3 — every caller switches away first. */
 static void proc_free_space(struct proc *p)
 {
-    /* Sockets are per-pid resources: a dead program must not leave a bound UDP
-     * port behind. The release is a no-op for the shell and for pids with none. */
-    if (p->pid > 0)
+    /* Sockets and open files are per-pid resources: a dead program must not
+     * leave a bound UDP port or a file-table slot behind. Both releases are
+     * no-ops for the shell and for pids with none. */
+    if (p->pid > 0) {
+        vfs_release_pid(p->pid);
         net_udp_release_pid(p->pid);
+    }
     for (unsigned i = 0; i < p->npages; i++)
         if (p->pages[i].phys != 0)
             pmm_free_frame(p->pages[i].phys);

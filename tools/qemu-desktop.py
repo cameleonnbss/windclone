@@ -6715,6 +6715,86 @@ def scenario_actions(sc, mon, W, H):
                  procs_after[bpid]["cr3"], free_before, free_after,
                  frames_before, frames_after))
 
+    elif sc == "killclean":
+        # Clean termination: 20 launches of /bin/killme (one open fd + one UDP
+        # socket + a compute loop) stopped by real Ctrl+C at the shell prompt.
+        # Every kill must reap the process, close its fd, release its socket
+        # and return its frames to the PMM; misses and leaks must stay at 0.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+
+        def memstate():
+            start = len(read_log())
+            mon.type_fast("meminfo\n")
+            end, m = wait_serial_after(
+                start, r"meminfo: pmm_free (\d+) procs (\d+) fds (\d+) udp (\d+)",
+                timeout=15)
+            wait_serial_after(end, r"shell: meminfo done", timeout=10)
+            return tuple(int(x) for x in m.groups())
+
+        pmm0, procs0, fds0, udp0 = memstate()
+        misses = 0
+        kills = 0
+        for cycle in range(20):
+            mark = len(read_log())
+            mon.type_fast("killme\n")
+            try:
+                end, m = wait_serial_after(
+                    mark, r"killme: armed pid (\d+) fd (\d+) sock (\d+)",
+                    timeout=15)
+            except SystemExit:
+                misses += 1
+                continue
+            pid, fdn, sock = (int(x) for x in m.groups())
+            if pid <= 0 or fdn < 3 or sock < 0:
+                misses += 1
+                continue
+            keymark = len(read_log())
+            mon.key("ctrl-c")
+            try:
+                kend, _ = wait_serial_after(
+                    keymark, r"shell: ctrl-c killed pid %d" % pid, timeout=10)
+                wait_serial_after(
+                    keymark, r"vfs: released \d+ fd\(s\) for pid %d" % pid,
+                    timeout=10)
+                wait_serial_after(
+                    keymark, r"udp: socket \d+ released with pid %d port \d+" % pid,
+                    timeout=10)
+                wait_serial_after(
+                    keymark, r"wm: program window pid %d finished code -9" % pid,
+                    timeout=10)
+            except SystemExit:
+                misses += 1
+                continue
+            kills += 1
+            # Close the finished window so the next program gets its slot and
+            # the 6-window pool is exercised across the whole 20-cycle run.
+            closem = len(read_log())
+            mon.key("alt-f4")
+            try:
+                wait_serial_after(
+                    closem, r"wm: program window closed 'killme' pid %d" % pid,
+                    timeout=10)
+            except SystemExit:
+                misses += 1
+
+        pmm1, procs1, fds1, udp1 = memstate()
+        fd_leak = max(0, fds1 - fds0)
+        udp_leak = max(0, udp1 - udp0)
+        frame_leak = max(0, pmm0 - pmm1)
+        proc_leak = max(0, procs1 - procs0)
+        leaks = fd_leak + udp_leak + frame_leak + proc_leak
+        if kills != 20 or misses != 0 or leaks != 0:
+            raise SystemExit(
+                "killclean: kills %d/20 misses %d leaks %d "
+                "(frames %d->%d, fds %d->%d, udp %d->%d, procs %d->%d)"
+                % (kills, misses, leaks, pmm0, pmm1, fds0, fds1,
+                   udp0, udp1, procs0, procs1))
+        print("KILLCLEAN OK: cycles 20 kills %d misses %d leaks %d "
+              "PMM %d -> %d fds %d -> %d udp %d -> %d"
+              % (kills, misses, leaks, pmm0, pmm1, fds0, fds1, udp0, udp1))
+
     elif sc == "schedprio":
         # Five-level priority scheduler with a per-level quantum: three finite
         # cpuhogs with different priorities run together, the shell and desktop
@@ -10917,6 +10997,9 @@ MARKERS = {
                   "shell: deep exited with -11", "proc: STACK OVERFLOW",
                   "proc: stack overflow detected - task killed, machine keeps running",
                   "shell: echo exited with 0"],
+    "killclean": ["killme: armed pid", "shell: ctrl-c killed pid",
+                  "vfs: released", "udp: socket",
+                  "wm: program window pid", "shell: meminfo done"],
     "memisol":  ["meminfo: pmm_free ", "meminfo: pid ", "shell: meminfo done",
                   "faulted at 0x1007fff4e",
                   "the fault belongs to one program - the machine keeps running",
