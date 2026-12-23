@@ -1,0 +1,15 @@
+1
+00:00:00,000 --> 00:00:03,000
+Bonjour depuis Windclone
+
+2
+00:00:03,000 --> 00:00:08,000
+Sous-titres SRT actifs
+
+3
+00:00:08,000 --> 00:00:14,000
+Vitesse 0.5x, 1x et 2x
+
+4
+00:00:14,000 --> 00:01:00,000
+Avance rapide de 5 secondes

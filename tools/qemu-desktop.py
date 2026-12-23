@@ -9712,6 +9712,7 @@ MARKERS = {
     "calendarwin": ["calendar: opened", "calendar: event added Reunion", "calendar: reminder Reunion"],
     "clockwin": ["clock: opened", "clock: stopwatch lap 1", "clock: timer done"],
     "regedit":  ["regedit: opened", "regedit: found HKEY_LOCAL_MACHINE\\Explorateur", "regedit: read-only"],
+    "videoplayer": ["video: opened", "vidplay: subtitles", "vidplay: speed 2x", "vidplay: fast forward +5s"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
     "winshortcuts": ["wm: shortcut Win+E", "notewin: close confirm",
@@ -14404,6 +14405,57 @@ def run_regedit_scenario(iso, shot=None):
     print("    ok: regedit -> HKEY_CURRENT_USER / HKEY_LOCAL_MACHINE, lecture /settings.ini /explorer.ini /desktop.ini, recherche et cle en lecture seule")
 
 
+def run_videoplayer_scenario(iso, shot=None):
+    disk = _fresh_disk("videoplayer")
+    log, monp, qmpp = ("/tmp/wc-videoplayer.log", "/tmp/wc-videoplayer-mon", "/tmp/wc-videoplayer-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("video")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"video: opened via shell", 20)
+        _settings_wait_after(log, mark, r"video: opened", 20)
+        _settings_wait_after(log, mark, r"video: found [1-9]\d* videos", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-videoplayer.png")
+        if shot:
+            mon.shot(shot)
+        # Launch demo.avi from the Lire button; vidplay opens its own window.
+        mark = _log_size(log)
+        mon.click(285, 186)
+        _settings_wait_after(log, mark, r"video: launch /Vidéos/demo\.avi", 20)
+        _settings_wait_after(log, mark, r"wm: program window opened 'vidplay'", 20)
+        _settings_wait_after(log, mark, r"vidplay: url /Vidéos/demo\.avi", 20)
+        _settings_wait_after(log, mark, r"vidplay: subtitles .*demo\.srt cues 4", 20)
+        _settings_wait_after(log, mark, r"vidplay: subtitle Bonjour depuis Windclone", 20)
+        time.sleep(0.5)
+        # Speed and fast-forward keys are read by the focused player window.
+        mark = _log_size(log)
+        mon.key("1")
+        _settings_wait_after(log, mark, r"vidplay: speed 0\.5x", 20)
+        mark = _log_size(log)
+        mon.key("2")
+        _settings_wait_after(log, mark, r"vidplay: speed 1x", 20)
+        mark = _log_size(log)
+        mon.key("3")
+        _settings_wait_after(log, mark, r"vidplay: speed 2x", 20)
+        mark = _log_size(log)
+        mon.key("t")
+        _settings_wait_after(log, mark, r"vidplay: fast forward \+5s", 20)
+        _settings_wait_after(log, mark, r"vidplay: step frame", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-videoplayer-player.png")
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"vidplay: quit", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: videoplayer -> liste /Vidéos, lancement /bin/vidplay, sous-titres .srt, vitesse 0.5x/1x/2x et avance +5 s")
+
+
 def run_neticon_scenario(iso, shot=None):
     disk = _fresh_disk("neticon")
     log, monp, qmpp = ("/tmp/wc-neticon.log", "/tmp/wc-neticon-mon", "/tmp/wc-neticon-qmp")
@@ -18142,6 +18194,9 @@ def main():
         return
     if sc == "regedit":
         run_regedit_scenario(iso, shot)
+        return
+    if sc == "videoplayer":
+        run_videoplayer_scenario(iso, shot)
         return
 
     if sc == "neticon":

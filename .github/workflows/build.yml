@@ -169,6 +169,26 @@ jobs:
           print('REGEDIT OK')
           PY
 
+      - name: Lecteur vidéo (videoplayer)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso videoplayer captures/videoplayer.png > /tmp/shot-videoplayer.log 2>&1
+          echo "=== videoplayer log ==="; cat /tmp/shot-videoplayer.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-videoplayer.log','rb').read().decode('latin-1','replace')
+          need = ["video: opened", "video: launch /Vidéos/demo.avi", "wm: program window opened 'vidplay'",
+                  "vidplay: subtitles", "vidplay: subtitle Bonjour depuis Windclone",
+                  "vidplay: speed 0.5x", "vidplay: speed 1x", "vidplay: speed 2x",
+                  "vidplay: fast forward +5s", "vidplay: step frame", "vidplay: quit"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: videoplayer missing %s' % n)
+          print('VIDEOPLAYER OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
