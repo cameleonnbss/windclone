@@ -25,6 +25,7 @@
 #include "kmalloc.h"
 #include "kassert.h"
 #include "log.h"
+#include "perf.h"
 #include "pci.h"
 #include "e1000.h"
 #include "audio.h"
@@ -283,6 +284,7 @@ __asm__(
 
 void kmain_c(void)
 {
+    perf_start();
     /* 1. Serial first: it works on BIOS *and* UEFI, and gives us
      *    a log in QEMU / CI even without a display. */
     serial_init();
@@ -308,10 +310,12 @@ void kmain_c(void)
     pmm_init(memmap, hhdm_request.response->offset,
              (uint64_t)(uintptr_t)__kernel_start,
              (uint64_t)(uintptr_t)__kernel_end);
+    perf_mark("pmm");
     serial_write("step: pmm ok\n");
 
     paging_init();
     paging_is_live = 1;
+    perf_mark("paging");
     serial_write("step: paging ok\n");
 
     /* 0xB8000 is now mapped by our own P4 — vga.c has waited for this
@@ -321,11 +325,13 @@ void kmain_c(void)
      * what the screen is actually showing, so the text plane must NOT
      * re-program the CRTC into text mode behind our back. */
     int gfx_up = (gfx_init(hhdm_request.response->offset) == 0);
+    perf_mark("gfx");
     vga_init((void *)(uintptr_t)0xB8000, gfx_up ? 0 : 1);
     kprint("WindClone: kernel owns its page tables now.\n");
 
     kmalloc_init();
     heap_selftest();
+    perf_mark("heap");
     serial_write("step: heap ok\n");
 
     /* 4. Console: serial is the ground truth, VGA the friendly face. */
@@ -390,6 +396,7 @@ void kmain_c(void)
     keyboard_init();
 
     sti();
+    perf_mark("interrupts");
     serial_write("step: interrupts armed (PIT 100Hz + PS/2 keyboard)\n");
 
     /* 8. Phase 4 - initrd. Limine dropped a tar archive into RAM beside
@@ -430,6 +437,7 @@ void kmain_c(void)
         kprint_dec(initrd_count());
         kprint(" files read from the tar module.\n");
         klog("initrd: %u files from %s", initrd_count(), initrd_module_path());
+        perf_mark("initrd");
         serial_write("step: initrd ok\n");
 
         /* The seam Phase 4 was built for: from here on, anything that wants
@@ -570,9 +578,11 @@ void kmain_c(void)
 
         klog("vfs: %u files behind %u descriptor slots, plus %u tmpfs slots",
              initrd_count(), 8u, (unsigned)TMPFS_MAX_FILES);
+        perf_mark("vfs");
         serial_write("step: vfs ok\n");
         disk_init();
         fat16_init();
+        perf_mark("disk");
         desktop_account_load();
                  settings_load();
          /* load taskbar settings */
@@ -587,6 +597,10 @@ void kmain_c(void)
     }
 
     serial_write("boot complete - CPU is in long mode, paging active\n");
+    if (gfx_up) {
+        perf_calibrate();
+        perf_report_boot();
+    }
     kprint("\nboot complete: interrupts + timer + heap + pci + kbd online.\n");
 
     /* The icons before the screen: every one of them is a real file from the
@@ -630,7 +644,9 @@ void kmain_c(void)
          * cannot be had, gfx draws straight to the framebuffer and desktop.c
          * falls back to whole-screen repaints - it never clips without one. */
         gfx_alloc_backbuffer();
+        perf_bench();
         desktop_frame();
+        perf_mark("desktop");
         serial_write("boot: desktop ready\n");
         serial_write("gfx: desktop composited ");
         serial_write_dec((uint64_t)gfx_width());
@@ -750,7 +766,9 @@ void kmain_c(void)
             redraw = 1;
         }
         if (gfx_up && redraw) {
+            uint64_t ft0 = perf_rdtsc();
             desktop_frame();
+            perf_note_frame(perf_rdtsc() - ft0);
             shell_clear_dirty();
             shell_program_clear_dirty_all();
             /* The witness that the compositor actually turned over. Written
@@ -930,6 +948,9 @@ void kmain_c(void)
                  * A line the guest chooses to say, not a clock that guesses when
                  * to cut it off, is what makes the check depend only on WindClone,
                  * never on the machine it happened to run on. */
+                perf_mark("demo");
+                perf_report_boot();
+                perf_report();
                 serial_write("boot: startup demo complete\n");
             }
             if ((int)(last_second / 100) >= dump_at_second) {

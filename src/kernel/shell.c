@@ -26,6 +26,7 @@
 #include "kmalloc.h"
 #include "usermode.h"
 #include "proc.h"
+#include "perf.h"
 #include "vfs.h"
 #include "keyboard.h"
 #include "serial.h"
@@ -2753,6 +2754,7 @@ static void cmd_taskkill(int argc, const char *const *argv);
 static void cmd_renice(int argc, const char *const *argv);
 static void cmd_kstack(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
+static void cmd_perf(int argc, const char *const *argv);
 static void cmd_dmesg(int argc, const char *const *argv);
 static void cmd_errlog(int argc, const char *const *argv);
 static void cmd_color(int argc, const char *const *argv);
@@ -2922,6 +2924,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_kstack(argc, argv);
     else if (ci_equal(argv[0], "kstackfault"))
         cmd_kstackfault(argc, argv);
+    else if (ci_equal(argv[0], "perf") || ci_equal(argv[0], "stats"))
+        cmd_perf(argc, argv);
     else if (ci_equal(argv[0], "taskkill") || ci_equal(argv[0], "kill"))
         cmd_taskkill(argc, argv);
     else if (ci_equal(argv[0], "dmesg"))
@@ -4576,6 +4580,13 @@ static void cmd_renice(int argc, const char *const *argv)
 /* KSTACK shows the per-task kernel stacks: base, top, high-water peak and
  * whether the bottom canary still holds. One line per task on the serial port
  * makes the separation and the no-overflow claim testable. */
+static void cmd_perf(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    perf_report();
+    put_line("PERF: stats written to serial (perf:)");
+}
+
 static void cmd_kstack(int argc, const char *const *argv)
 {
     struct proc_info list[PROC_MAX];

@@ -48,6 +48,7 @@
 #include "log.h"      /* unknown syscalls land in the error journal */
 #include "desktop.h"  /* spawn_win opens a window for the child */
 #include "timer.h"    /* ticks() for the video player's clock */
+#include "perf.h"
 
 extern void syscall_stub(void);
 
@@ -555,6 +556,7 @@ static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
 
 void syscall_handler(struct syscall_frame *f)
 {
+    perf_count_syscall();
     /* Every ring-3 syscall is a chance to notice a smashed kernel stack before
      * returning to the task that smashed it. One task is killed; the others
      * and the machine continue. */
