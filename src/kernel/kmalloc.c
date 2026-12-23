@@ -133,6 +133,49 @@ void *kmalloc(size_t bytes_v)
     return kmalloc(bytes_v);
 }
 
+/* Return whole pages at the tail of the arena to pmm when the last block is
+ * free. Without this the heap only ever grew: every transient allocation left
+ * its frames mapped for the rest of the session. The trim keeps the arena
+ * contiguous (a partially filled last page stays mapped and the last block is
+ * shrunk to end on the new boundary) and never shrinks below one growth step. */
+static void heap_trim(void)
+{
+    while (heap_used > HEAP_GROW_STEP) {
+        struct block *prev = NULL, *last = list_head;
+        while (last != NULL && last->next != NULL) {
+            prev = last;
+            last = last->next;
+        }
+        if (last == NULL || last->used)
+            break;
+        uint64_t start = (uint64_t)(uintptr_t)last - HEAP_BASE;
+        uint64_t new_used;
+        if ((start & (FRAME_SIZE - 1)) == 0) {
+            if (start < HEAP_GROW_STEP)
+                break;
+            if (prev != NULL)
+                prev->next = NULL;
+            else
+                list_head = NULL;
+            new_used = start;
+        } else {
+            new_used = ALIGN_UP(start + HDR_SIZE + 16, FRAME_SIZE);
+            if (new_used >= heap_used)
+                break;
+            last->size = new_used - start - HDR_SIZE;
+        }
+        while (heap_mapped > new_used) {
+            heap_mapped -= FRAME_SIZE;
+            uint64_t va = HEAP_BASE + heap_mapped;
+            uint64_t phys = paging_translate(va);
+            paging_unmap_page(va);
+            if (phys != 0)
+                pmm_free_frame(phys);
+        }
+        heap_used = new_used;
+    }
+}
+
 void kfree(void *ptr_v)
 {
     if (ptr_v == NULL)
@@ -148,6 +191,19 @@ void kfree(void *ptr_v)
         heap_live -= b->size;
     else
         heap_live = 0;
+    /* backward coalesce: absorb the previous block when it is adjacent and
+     * free. Forward-only coalescing left a two-block hole unusable by any
+     * allocation larger than one half, which is how repeated open/close of
+     * different-size surfaces fragmented the heap. */
+    struct block *prev = NULL;
+    for (struct block *q = list_head; q != NULL && q != b; q = q->next)
+        prev = q;
+    if (prev != NULL && !prev->used &&
+        (struct block *)((uint8_t *)prev + HDR_SIZE + prev->size) == b) {
+        prev->size += HDR_SIZE + b->size;
+        prev->next = b->next;
+        b = prev;
+    }
     /* forward coalesce: absorb the next block while it is adjacent
      * and already free — the classic trick that beats fragmentation */
     while (b->next != NULL && b->next->used == 0 &&
@@ -156,6 +212,7 @@ void kfree(void *ptr_v)
         b->size += HDR_SIZE + n->size;
         b->next  = n->next;
     }
+    heap_trim();
 }
 
 void *kcalloc(size_t count, size_t bytes)

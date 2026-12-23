@@ -10296,6 +10296,21 @@ static void layout(void)
  * exactly like a fixed one, because it lives in the same arrays. It also
  * *outlives* the process: shell_program_pump() finalises it (exit code, the
  * "finished" line) when the program stops, and only its close button removes it. */
+int desktop_close_program_window(int pid)
+{
+    if (pid <= 0)
+        return -1;
+    for (int i = WIN_FIXED; i < WIN_TOTAL; i++) {
+        struct window *w = &wins[i];
+        if (w->open && w->kind == WIN_PROGRAM && w->pid == pid) {
+            close_window(i);
+            painted_once = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 void wm_open_program(int slot, int pid)
 {
     if (!gfx_ready() || slot < 0)
