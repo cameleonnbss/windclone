@@ -109,6 +109,25 @@ jobs:
           print('SNIPWIN OK')
           PY
 
+      - name: Calendrier (calendarwin)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso calendarwin captures/calendarwin.png > /tmp/shot-calendarwin.log 2>&1
+          echo "=== calendarwin log ==="; cat /tmp/shot-calendarwin.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-calendarwin.log','rb').read().decode('latin-1','replace')
+          need = ["calendar: opened", "calendar: add form", "calendar: event added Reunion",
+                  "calendar: saved 1 events", "calendar: reminder Reunion",
+                  "wm: notification pushed Calendrier", "calendar: month 9 2026"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: calendarwin missing %s' % n)
+          print('CALENDARWIN OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

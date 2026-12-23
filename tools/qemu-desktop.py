@@ -9709,6 +9709,7 @@ MARKERS = {
                  "wm: shortcut Win+E", "wm: explorer tab DOCS"],
     "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
     "snipwin":  ["snipwin: opened", "snipping: clipboard", "snipping: saved /Images/Captures"],
+    "calendarwin": ["calendar: opened", "calendar: event added Reunion", "calendar: reminder Reunion"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
     "winshortcuts": ["wm: shortcut Win+E", "notewin: close confirm",
@@ -14245,6 +14246,52 @@ def run_snipwin_scenario(iso, shot=None):
     print("    ok: snipwin -> fenetre, rectangle / fenetre active / plein ecran, delai 3 s, PNG /Images/Captures et presse-papiers")
 
 
+def run_calendarwin_scenario(iso, shot=None):
+    disk = _fresh_disk("calendarwin")
+    log, monp, qmpp = ("/tmp/wc-calendarwin.log", "/tmp/wc-calendarwin-mon", "/tmp/wc-calendarwin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("calendar")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"calendar: opened via shell", 20)
+        _settings_wait_after(log, mark, r"calendar: opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calendarwin.png")
+        if shot:
+            mon.shot(shot)
+        # Open the add form (header button) and type a title.
+        mark = _log_size(log)
+        mon.click(717, 169)
+        _settings_wait_after(log, mark, r"calendar: add form", 20)
+        mon.type_text("Reunion")
+        time.sleep(0.2)
+        # Save: default date is today and default time is the current minute,
+        # so the reminder fires at once in the notification centre.
+        mark = _log_size(log)
+        mon.click(265, 509)
+        _settings_wait_after(log, mark, r"calendar: event added Reunion", 20)
+        _settings_wait_after(log, mark, r"calendar: saved 1 events", 20)
+        _settings_wait_after(log, mark, r"calendar: reminder Reunion", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed Calendrier", 20)
+        time.sleep(0.35)
+        # Month navigation.
+        mark = _log_size(log)
+        mon.click(631, 169)
+        _settings_wait_after(log, mark, r"calendar: month 9 2026", 20)
+        mark = _log_size(log)
+        mon.click(589, 169)
+        _settings_wait_after(log, mark, r"calendar: month 8 2026", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-calendarwin-done.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calendarwin -> grille du mois, ajout d'evenement, sauvegarde /Calendar et rappel dans le centre de notifications")
+
+
 def run_neticon_scenario(iso, shot=None):
     disk = _fresh_disk("neticon")
     log, monp, qmpp = ("/tmp/wc-neticon.log", "/tmp/wc-neticon-mon", "/tmp/wc-neticon-qmp")
@@ -17625,6 +17672,9 @@ def main():
         return
     if sc == "snipwin":
         run_snipwin_scenario(iso, shot)
+        return
+    if sc == "calendarwin":
+        run_calendarwin_scenario(iso, shot)
         return
 
     if sc == "neticon":

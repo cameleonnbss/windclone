@@ -154,6 +154,7 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "pkg", "Paquets" }, { "copy", "Copier" },
         { "control", "Panneau de configuration" }, { "regedit", "Éditeur de registre" },
         { "snip", "Outil Capture d'écran" },
+        { "calendar", "Calendrier" },
         { "certutil", "Certificats" }, { "whoami", "Utilisateur" },
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
@@ -204,7 +205,7 @@ static void scan(int H)
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
-        static const char *const kernel_apps[] = { "control", "regedit", "snip" };
+        static const char *const kernel_apps[] = { "control", "regedit", "snip", "calendar" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]); a++) {
             if (menu_count >= room) break;
             const char *v = kernel_apps[a];
@@ -1387,6 +1388,7 @@ static enum wc_icon program_icon(const char *name)
         { "control",  WC_ICON_SETTINGS },
         { "regedit",  WC_ICON_FILE_GENERIC },
         { "snip",     WC_ICON_SCREENSAVER },
+        { "calendar", WC_ICON_CALENDAR },
     };
 
     for (int i = 0; i < (int)(sizeof table / sizeof table[0]); i++) {

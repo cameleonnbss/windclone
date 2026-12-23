@@ -81,6 +81,7 @@ static void open_fixed(int id);
 #include "controlwin.h"
 #include "regedit.h"
 #include "snipwin.h"
+#include "calendarwin.h"
 #include "state.h"
 #include "tmpfs.h"
 #include "serial.h"
@@ -175,7 +176,7 @@ static int taskbar_hidden = 0;
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
-       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_SNIP, WIN_PROGRAM };
+       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_SNIP, WIN_CALENDAR, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -194,7 +195,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        19
+#define WIN_FIXED        20
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -313,7 +314,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
                                 WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA,
                                 WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, WIN_RECORDER,
-                                WIN_CONTROL, WIN_REGEDIT, WIN_SNIP, 19, 20, 21, 22, 23, 24 };  /* back -> front */
+                                WIN_CONTROL, WIN_REGEDIT, WIN_SNIP, WIN_CALENDAR, 20, 21, 22, 23, 24, 25 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
 static int drag_was_max = 0;   /* press on a maximised title; restore on move */
@@ -1715,6 +1716,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_CONTROL) return WC_ICON_SETTINGS;
     if (kind == WIN_REGEDIT) return WC_ICON_FILE_GENERIC;
     if (kind == WIN_SNIP) return WC_ICON_SCREENSAVER;
+    if (kind == WIN_CALENDAR) return WC_ICON_CALENDAR;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -3011,6 +3013,8 @@ static void draw_window(const struct window *w, int front)
         regedit_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_SNIP)
         snipwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_CALENDAR)
+        calendarwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -6757,7 +6761,7 @@ int desktop_typing(void)
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
-               fk == WIN_SNIP);
+               fk == WIN_SNIP || fk == WIN_CALENDAR);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
@@ -6967,7 +6971,8 @@ int desktop_key_char(int ch)
             strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
             strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
             strcmp(line, "reg") != 0 && strcmp(line, "snip") != 0 &&
-            strcmp(line, "snippingtool") != 0 && strcmp(line, "browser") != 0 &&
+            strcmp(line, "snippingtool") != 0 && strcmp(line, "calendar") != 0 &&
+            strcmp(line, "calendrier") != 0 && strcmp(line, "browser") != 0 &&
             strcmp(line, "mspaint") != 0 && strcmp(line, "paint") != 0 &&
             strcmp(line, "weather") != 0 && strcmp(line, "meteo") != 0 &&
             strcmp(line, "cmd") != 0 && strcmp(line, "command") != 0 &&
@@ -7041,6 +7046,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "snip") == 0 || strcmp(line, "snippingtool") == 0) {
                 serial_write("shell: running 'snip' from the prompt\n");
                 desktop_open_snip();
+            } else if (strcmp(line, "calendar") == 0 || strcmp(line, "calendrier") == 0) {
+                serial_write("shell: running 'calendar' from the prompt\n");
+                desktop_open_calendar();
             } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
                 serial_write("shell: running 'browser' from the prompt\n");
                 shell_exec_line("browser");
@@ -7250,6 +7258,11 @@ int desktop_key_char(int ch)
         if (fk == WIN_SNIP) {
             snipwin_key(ch);
             if (!snipwin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_CALENDAR) {
+            calendarwin_key(ch);
+            if (!calendarwin_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
         if (fk == WIN_EXPLORER) {
@@ -7468,6 +7481,9 @@ static void close_window(int id)
     }
     if (w->kind == WIN_SNIP) {
         snipwin_close();
+    }
+    if (w->kind == WIN_CALENDAR) {
+        calendarwin_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -8417,6 +8433,9 @@ static void launch_program(const char *p)
     if (strcmp(p, "snip") == 0 || strcmp(p, "snippingtool") == 0) {
         desktop_open_snip(); return;
     }
+    if (strcmp(p, "calendar") == 0 || strcmp(p, "calendrier") == 0) {
+        desktop_open_calendar(); return;
+    }
     if (strcmp(p, "browser") == 0) {
         shell_exec_line("browser");
         klog("wm: taskbar launched %s", p);
@@ -8512,6 +8531,11 @@ static void perform_menu_action(int action)
         if (strcmp(p, "snip") == 0 || strcmp(p, "snippingtool") == 0) {
             serial_write("shell: launched 'snip' from the start menu\n");
             desktop_open_snip();
+            break;
+        }
+        if (strcmp(p, "calendar") == 0 || strcmp(p, "calendrier") == 0) {
+            serial_write("shell: launched 'calendar' from the start menu\n");
+            desktop_open_calendar();
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -10085,6 +10109,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_SNIP)
             snipwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_CALENDAR)
+            calendarwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                              w->h - TITLE_H - 1);
         return;
     }
 
@@ -10381,6 +10408,13 @@ static void layout(void)
     wins[WIN_SNIP].task  = "Capture d'écran";
     wins[WIN_SNIP].kind  = WIN_SNIP;
     wins[WIN_SNIP].open  = 0;
+
+    wins[WIN_CALENDAR].w = 620; wins[WIN_CALENDAR].h = 520;
+    wins[WIN_CALENDAR].x = 170; wins[WIN_CALENDAR].y = 90;
+    wins[WIN_CALENDAR].title = "Calendrier";
+    wins[WIN_CALENDAR].task  = "Calendrier";
+    wins[WIN_CALENDAR].kind  = WIN_CALENDAR;
+    wins[WIN_CALENDAR].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -10956,6 +10990,14 @@ void desktop_open_snip(void)
     snipwin_open();
     painted_once = 0;
     serial_write("snipwin: opened via shell\n");
+}
+
+void desktop_open_calendar(void)
+{
+    open_fixed(WIN_CALENDAR);
+    calendarwin_open();
+    painted_once = 0;
+    serial_write("calendar: opened via shell\n");
 }
 
 void desktop_open_note(const char *path)
@@ -12517,6 +12559,7 @@ void desktop_frame(void)
     int weather_tick = weatherwin_tick();
     int rec_tick = recorder_tick();
     int snip_tick = snipwin_tick();
+    int cal_tick = calendarwin_tick();
     settings_tick();
 
     /* Two kinds of structural frame, kept apart on purpose. An event frame is
@@ -12527,7 +12570,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || dragging || resizing || snap_now
-                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick
+                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (tv_open != prev_tv_open)
