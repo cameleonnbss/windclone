@@ -44,7 +44,13 @@ void _start(int argc, char **argv)
         n = wc_app_dec(line, n, (unsigned long)pi.cpu_limit);
         n = wc_app_str(line, n, " prio ");
         n = wc_app_signed(line, n, pi.priority);
-        n = wc_app_str(line, n, " kstack ");
+        emit_line(line, n);
+    }
+    {
+        /* Keep each serial line under the 56-byte appender cap: the old
+         * combined line cut the last digit of kstack_size (16384 -> 1638). */
+        char line[96];
+        unsigned n = wc_app_str(line, 0, "procinfo: kstack ");
         n = wc_app_dec(line, n, (unsigned long)pi.kstack_peak);
         n = wc_app_str(line, n, "/");
         n = wc_app_dec(line, n, (unsigned long)pi.kstack_size);
