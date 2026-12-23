@@ -634,6 +634,49 @@ void http_cookie_observe(const uint8_t *r, int n)
     }
 }
 
+int http_cookie_count(void)
+{
+    cookie_ensure_user();
+    int n = 0;
+    for (int i = 0; i < cookie_n; i++)
+        if (!cookie_expired(&cookies[i])) n++;
+    return n;
+}
+
+int http_cookie_get(int idx, char *name, int ncap, char *domain, int dcap,
+                    char *value, int vcap)
+{
+    cookie_ensure_user();
+    if (idx < 0) return 0;
+    int active = 0;
+    for (int i = 0; i < cookie_n; i++) {
+        if (cookie_expired(&cookies[i])) continue;
+        if (active == idx) {
+            if (name && ncap > 0) ck_copy(name, ncap, cookies[i].name, (int)strlen(cookies[i].name));
+            if (domain && dcap > 0) ck_copy(domain, dcap, cookies[i].domain, (int)strlen(cookies[i].domain));
+            if (value && vcap > 0) ck_copy(value, vcap, cookies[i].value, (int)strlen(cookies[i].value));
+            return 1;
+        }
+        active++;
+    }
+    return 0;
+}
+
+int http_cookie_clear_all(void)
+{
+    cookie_ensure_user();
+    int had = 0;
+    for (int i = 0; i < cookie_n; i++)
+        if (!cookie_expired(&cookies[i])) had++;
+    cookie_n = 0;
+    cookie_save();
+    serial_write("http: cookies cleared ");
+    serial_write_dec((uint64_t)had);
+    serial_write("\n");
+    klog("http: cookies cleared %d", had);
+    return had;
+}
+
 /* Returns 1 when a non-expired session cookie applies to `url`, and copies its
  * name into `name`. The browser uses this to show the connected state. */
 int http_cookie_session(const char *url, char *name, int cap)

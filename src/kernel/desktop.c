@@ -3358,11 +3358,22 @@ static void draw_taskbar(int W, int H)
         }
     }
 
-    /* Tray: network, volume, battery and notifications, all in 24 px slots
-     * aligned on the same baseline so they read clearly at 1024x768. */
+    /* Tray: trash, network, volume, battery and notifications, all in 24 px
+     * slots aligned on the same baseline so they read clearly at 1024x768. */
     int ty = y + 12;
+    int trashx = W - 242;
     int netx = W - 210, volx = W - 182, batx = W - 154, bellx = W - 126;
     int net_up = net_link_up();
+    static int tray_net_last = -1;
+    if (net_up != tray_net_last) {
+        tray_net_last = net_up;
+        serial_write(net_up ? "wm: tray net icon connected\n"
+                            : "wm: tray net icon disconnected\n");
+        klog(net_up ? "wm: tray net icon connected" : "wm: tray net icon disconnected");
+    }
+    const uint32_t *trashpx = wc_icon_pixels(desktop_trash_icon_count() > 0 ?
+                                             WC_ICON_TRASH_FULL : WC_ICON_TRASH, 24);
+    gfx_blit_argb_tint(trashpx, 24, trashx, ty, C_INK);
     const uint32_t *netpx = wc_icon_pixels(net_up ? WC_ICON_ETHERNET : WC_ICON_NETWORK_GLOBE, 24);
     const uint32_t *volpx = wc_icon_pixels(WC_ICON_TRAY_VOLUME, 24);
     const uint32_t *batpx = wc_icon_pixels(WC_ICON_TRAY_BATTERY, 24);
@@ -8445,6 +8456,17 @@ static void handle_press(int mx, int my, int W, int H)
         /* The tray has two targets: the icons open quick settings, the clock
          * opens the notification and calendar flyout. Both are checked before
          * the start button, which does not reach this far right. */
+        /* Trash: opens the Recycle Bin window; the icon itself shows full/empty. */
+        if (mx >= W - 246 && mx < W - 214) {
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) power_open = 0;
+            open_fixed(WIN_TRASH);
+            serial_write("wm: tray trash\n");
+            klog("wm: tray trash opened");
+            return;
+        }
         /* Network: state marker and the control panel connection page. */
         if (mx >= W - 214 && mx < W - 186) {
             serial_write(net_link_up() ? "wm: tray net connected\n" : "wm: tray net disconnected\n");

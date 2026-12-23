@@ -119,6 +119,14 @@ static int  name_editing = 0;
 static char name_buf[32];
 static int  name_len = 0;
 static int  name_fresh = 0;   /* prefilled name: first key replaces it */
+static int  disp_editing = 0;
+static char disp_buf[32];
+static int  disp_len = 0;
+static int  disp_fresh = 0;
+static char setting_display_name[32];
+static int  setting_account_type = 0;   /* 0 administrateur, 1 standard */
+static char setting_account_photo[96];
+static char privacy_status[48];
 
 static const struct {
     const char *key;
@@ -135,6 +143,7 @@ static const struct {
     { "sound",            WC_ICON_TRAY_VOLUME },
     { "applications_par_defaut", WC_ICON_STORE },
     { "accessibilite",    WC_ICON_SETTINGS },
+    { "Confidentialité",  WC_ICON_NETWORK_GLOBE },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
@@ -625,26 +634,73 @@ static void page_sound(int x, int y, int w, int h, int mx, int my)
 static void page_accounts(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
+    wall_images_scan();
     heading(x, y, tr("accounts"), "Vos informations");
     card(x, y + 64, w, 120);
-    gfx_round_rect(x + 20, y + 82, 56, 56, 28, gfx_rgb(0xE8, 0xF1, 0xFB));
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 32), 32, x + 32, y + 94);
-    gfx_text_ui_bold(x + 92, y + 88, setting_name, C_INK_S);
-    gfx_text_ui(x + 92, y + 108, "Compte local", C_MUTED_S);
-    gfx_text_ui(x + 92, y + 128,
+    if (setting_account_photo[0]) {
+        wall_img_thumb(setting_account_photo, x + 20, y + 82, 56, 56);
+        gfx_frame(x + 20, y + 82, 56, 56, C_ACCENT_S);
+    } else {
+        gfx_round_rect(x + 20, y + 82, 56, 56, 28, gfx_rgb(0xE8, 0xF1, 0xFB));
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 32), 32, x + 32, y + 94);
+    }
+    gfx_text_ui_ellipsis(x + 92, y + 82, settings_display_name(), 200, C_INK_S);
+    {
+        char sub[80]; int n = 0;
+        const char *pre = "@";
+        while (*pre && n < 70) sub[n++] = *pre++;
+        for (int i = 0; setting_name[i] && n < 72; i++) sub[n++] = setting_name[i];
+        const char *mid = " - ";
+        while (*mid && n < 74) sub[n++] = *mid++;
+        const char *ty = setting_account_type ? "Standard" : "Administrateur";
+        while (*ty && n < 78) sub[n++] = *ty++;
+        sub[n] = '\0';
+        gfx_text_ui(x + 92, y + 104, sub, C_MUTED_S);
+    }
+    gfx_text_ui(x + 92, y + 126,
                 desktop_account_has_password() ? tr("mot_de_passe_defini_session") :
                                                  "Aucun mot de passe", C_MUTED_S);
-    gfx_text_ui(x, y + 208,
-                desktop_account_azerty() ? tr("clavier__francais_azerty") :
-                                           "Clavier : English (QWERTY)", C_MUTED_S);
-    gfx_text_ui(x, y + 230,
-                "Le nom du compte est enregistre dans /settings.ini (persistant)", C_MUTED_S);
-    gfx_text_ui(x, y + 248,
-                "Le mot de passe reste en RAM : il est oublie au redemarrage", C_MUTED_S);
+    gfx_text_ui(x + 92, y + 146, setting_account_photo[0] ?
+                setting_account_photo : "Aucune photo de profil", C_MUTED_S);
+    gfx_text_ui_bold(x + 300, y + 82, "Type de compte", C_INK_S);
+    for (int i = 0; i < 2; i++) {
+        int bx = x + 300 + i * 114, by = y + 102;
+        int sel = setting_account_type == i;
+        gfx_round_rect(bx, by, 110, 26, 4, sel ? C_ACCENT_S : C_CARD_S);
+        if (!sel) gfx_round_rect(bx, by, 110, 26, 4, C_BORDER_S);
+        const char *lbl = i == 0 ? "Administrateur" : "Standard";
+        gfx_text_ui(bx + (110 - gfx_text_ui_width(lbl)) / 2, by + 7,
+                    lbl, sel ? C_WHITE_S : C_INK_S);
+    }
 
-    gfx_text_ui_bold(x, y + 270, tr("account_name"), C_INK_S);
-    /* Editable field. */
-    int fx = x, fy = y + 290, fw = w - 40, fh = 26;
+    gfx_text_ui_bold(x, y + 194, "Photo de profil (/Images)", C_INK_S);
+    int item_y = y + 212, item_w = 98, item_h = 50;
+    for (int i = 0; i <= wall_img_n; i++) {
+        int ix = x + i * (item_w + 6);
+        if (i < wall_img_n) {
+            char ppath[96]; int pn = 0;
+            const char *pre = "/Images/";
+            while (*pre) ppath[pn++] = *pre++;
+            for (int k = 0; wall_imgs[i][k] && pn < 94; k++) ppath[pn++] = wall_imgs[i][k];
+            ppath[pn] = '\0';
+            int sel = strcmp(setting_account_photo, ppath) == 0;
+            gfx_round_rect(ix, item_y, item_w, item_h, 4, C_CARD_S);
+            gfx_round_rect(ix, item_y, item_w, item_h, 4, sel ? C_ACCENT_S : C_BORDER_S);
+            wall_img_thumb(ppath, ix + 6, item_y + 9, 32, 32);
+            gfx_text_ui_ellipsis(ix + 43, item_y + 18, wall_imgs[i], 52, C_INK_S);
+        } else {
+            int sel = setting_account_photo[0] == '\0';
+            gfx_round_rect(ix, item_y, item_w, item_h, 4, sel ? C_ACCENT_S : C_CARD_S);
+            if (!sel) gfx_round_rect(ix, item_y, item_w, item_h, 4, C_BORDER_S);
+            gfx_text_ui(ix + (item_w - gfx_text_ui_width("Aucune")) / 2, item_y + 18,
+                        "Aucune", sel ? C_WHITE_S : C_INK_S);
+        }
+    }
+
+    gfx_text_ui_bold(x, y + 272, tr("account_name"), C_INK_S);
+    gfx_text_ui_bold(x + 266, y + 272, "Nom affiche (menu Demarrer)", C_INK_S);
+    /* Editable fields: account name on the left, display name on the right. */
+    int fx = x, fy = y + 290, fw = 254, fh = 26;
     gfx_round_rect(fx, fy, fw, fh, 4, C_FIELD_S);
     gfx_round_rect(fx, fy, fw, fh, 4, name_editing ? C_ACCENT_S : C_BORDER_S);
     const char *shown = name_editing ? name_buf : setting_name;
@@ -653,11 +709,24 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
         int cxp = fx + 8 + gfx_text_ui_width(shown);
         gfx_fill(cxp, fy + 4, 1, fh - 8, C_INK_S);
     }
-    gfx_text_ui(x, y + 322, name_editing ? tr("tapez_le_nom_entree_pour_valider_echap_pour_annuler") :
-                                            "Cliquez sur le champ pour modifier", C_MUTED_S);
+    int fx2 = x + 266, fw2 = 254;
+    gfx_round_rect(fx2, fy, fw2, fh, 4, C_FIELD_S);
+    gfx_round_rect(fx2, fy, fw2, fh, 4, disp_editing ? C_ACCENT_S : C_BORDER_S);
+    const char *shown2 = disp_editing ? disp_buf : settings_display_name();
+    gfx_text_ui_ellipsis(fx2 + 8, fy + 6, shown2, fw2 - 16, C_INK_S);
+    if (disp_editing) {
+        int cxp = fx2 + 8 + gfx_text_ui_width(shown2);
+        gfx_fill(cxp, fy + 4, 1, fh - 8, C_INK_S);
+    }
+    gfx_text_ui(x, y + 322, (name_editing || disp_editing) ?
+                tr("tapez_le_nom_entree_pour_valider_echap_pour_annuler") :
+                "Cliquez sur un champ pour modifier", C_MUTED_S);
     gfx_round_rect(x, y + 348, 160, 30, 4, C_ACCENT_S);
     gfx_text_ui(x + (160 - gfx_text_ui_width(name_editing ? "Valider" : "Changer le nom")) / 2, y + 356,
                 name_editing ? "Valider" : "Changer le nom", C_WHITE_S);
+    gfx_round_rect(x + 176, y + 348, 180, 30, 4, C_ACCENT_S);
+    gfx_text_ui(x + 176 + (180 - gfx_text_ui_width(disp_editing ? "Valider" : "Changer l'affichage")) / 2, y + 356,
+                disp_editing ? "Valider" : "Changer l'affichage", C_WHITE_S);
 
     /* Add-account form: name plus optional password. */
     gfx_text_ui_bold(x, y + 392, "Ajouter un compte", C_INK_S);
@@ -994,10 +1063,15 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     gfx_fill(x, y, SIDE_W, h, C_SIDE_S);
     gfx_fill(x + SIDE_W - 1, y, 1, h, C_BORDER_S);
 
-    gfx_round_rect(x + 14, y + 12, 44, 44, 22, gfx_rgb(0xE8, 0xF1, 0xFB));
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 24), 24, x + 24, y + 22);
-    gfx_text_ui_bold(x + 68, y + 18, setting_name, C_INK_S);
-    gfx_text_ui(x + 68, y + 38, "Compte local", C_MUTED_S);
+    if (setting_account_photo[0]) {
+        wall_img_thumb(setting_account_photo, x + 14, y + 12, 44, 44);
+        gfx_frame(x + 14, y + 12, 44, 44, C_ACCENT_S);
+    } else {
+        gfx_round_rect(x + 14, y + 12, 44, 44, 22, gfx_rgb(0xE8, 0xF1, 0xFB));
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 24), 24, x + 24, y + 22);
+    }
+    gfx_text_ui_ellipsis(x + 68, y + 18, settings_display_name(), SIDE_W - 76, C_INK_S);
+    gfx_text_ui(x + 68, y + 38, setting_account_type ? "Standard" : "Administrateur", C_MUTED_S);
 
     for (int i = 0; i < NAV_N; i++) {
         int ry = nav_y(y, i);
@@ -1115,6 +1189,12 @@ static void settings_save(void)
     int p = 0;
     settings_append(buf, &p, "[utilisateur]\nnom=");
     settings_append(buf, &p, setting_name);
+    settings_append(buf, &p, "\naffiche=");
+    settings_append(buf, &p, setting_display_name);
+    settings_append(buf, &p, "\ntype=");
+    settings_append_int(buf, &p, setting_account_type);
+    settings_append(buf, &p, "\nphoto=");
+    settings_append(buf, &p, setting_account_photo);
     settings_append(buf, &p, "\n[bureau]\nfond=");
     char nbuf[8]; int ni=0;
     int v = setting_wall;
@@ -1250,6 +1330,9 @@ void settings_load(void)
     const char *d = "user";
     while (d[i] && i < 31) { setting_name[i] = d[i]; i++; }
     setting_name[i] = '\0';
+    setting_display_name[0] = '\0';
+    setting_account_type = 0;
+    setting_account_photo[0] = '\0';
 
     char buf[1024];
     buf[0] = '\0';
@@ -1311,7 +1394,14 @@ void settings_load(void)
         net_set_enabled(setting_net_enabled);
         net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
         settings_ensure_profile(setting_name);
-        serial_write("settings: values iconsize=");
+        serial_write("settings: profile display=");
+    serial_write(settings_display_name());
+    serial_write(" type=");
+    serial_write_dec((uint64_t)setting_account_type);
+    serial_write(" photo=");
+    serial_write(setting_account_photo[0] ? setting_account_photo : "none");
+    serial_write("\n");
+    serial_write("settings: values iconsize=");
         serial_write_dec((uint64_t)desktop_icon_size);
         serial_write(" timeformat=");
         serial_write_dec((uint64_t)(setting_time24 ? 24 : 12));
@@ -1339,11 +1429,22 @@ void settings_load(void)
             else if (strncmp(q, "gw=", 3) == 0) set_copy_line(setting_net_gw, q + 3, 16);
             else if (strncmp(q, "dns=", 4) == 0) set_copy_line(setting_net_dns, q + 4, 16);
         }
-        if ((q == buf || q[-1] == '\n') && in_user && strncmp(q, "nom=", 4) == 0) {
-            q += 4;
-            int k = 0;
-            while (*q && *q != '\n' && *q != '\r' && k < 31) setting_name[k++] = *q++;
-            setting_name[k] = '\0';
+        if ((q == buf || q[-1] == '\n') && in_user) {
+            if (strncmp(q, "nom=", 4) == 0) {
+                q += 4;
+                int k = 0;
+                while (*q && *q != '\n' && *q != '\r' && k < 31) setting_name[k++] = *q++;
+                setting_name[k] = '\0';
+            } else if (strncmp(q, "affiche=", 8) == 0) {
+                q += 8;
+                int k = 0;
+                while (*q && *q != '\n' && *q != '\r' && k < 31) setting_display_name[k++] = *q++;
+                setting_display_name[k] = '\0';
+            } else if (strncmp(q, "type=", 5) == 0) {
+                setting_account_type = (q[5] == '1') ? 1 : 0;
+            } else if (strncmp(q, "photo=", 6) == 0) {
+                set_copy_line(setting_account_photo, q + 6, (int)sizeof setting_account_photo);
+            }
         }
         if ((q == buf || q[-1] == '\n') && in_bureau) {
             if (strncmp(q, "fond=", 5) == 0) {
@@ -1481,6 +1582,13 @@ void settings_load(void)
         serial_write_dec((uint64_t)setting_upd_m);
         serial_write(setting_upd_found ? " (update found)\n" : " (up to date)\n");
     }
+    serial_write("settings: profile display=");
+    serial_write(settings_display_name());
+    serial_write(" type=");
+    serial_write_dec((uint64_t)setting_account_type);
+    serial_write(" photo=");
+    serial_write(setting_account_photo[0] ? setting_account_photo : "none");
+    serial_write("\n");
     serial_write("settings: values iconsize=");
     serial_write_dec((uint64_t)desktop_icon_size);
     serial_write(" timeformat=");
@@ -1593,7 +1701,7 @@ static void settings_add_submit(void)
 
 int settings_typing(void)
 {
-    return name_editing || add_focus != 0 || dns_edit;
+    return name_editing || disp_editing || add_focus != 0 || dns_edit;
 }
 
 int settings_key(int ch)
@@ -1615,6 +1723,40 @@ int settings_key(int ch)
         if (ch >= 32 && ch < 127 && dns_len < (int)sizeof dns_buf - 1) {
             dns_buf[dns_len++] = (char)ch;
             dns_buf[dns_len] = '\0';
+        }
+        return 1;
+    }
+    if (disp_editing) {
+        if (ch == 27) {
+            disp_editing = 0;
+            serial_write("settings: display name edit cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            if (disp_len > 0) {
+                int i = 0;
+                while (i < disp_len && i < 31) { setting_display_name[i] = disp_buf[i]; i++; }
+                setting_display_name[i] = '\0';
+            } else {
+                setting_display_name[0] = '\0';
+            }
+            disp_editing = 0;
+            settings_save();
+            serial_write("settings: display name ");
+            serial_write(settings_display_name());
+            serial_write("\n");
+            return 1;
+        }
+        if (ch == '\b') {
+            if (disp_fresh) { disp_fresh = 0; disp_len = 0; disp_buf[0] = '\0'; }
+            else if (disp_len > 0) { disp_len--; disp_buf[disp_len] = '\0'; }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && disp_len < 31) {
+            if (disp_fresh) { disp_fresh = 0; disp_len = 0; disp_buf[0] = '\0'; }
+            disp_buf[disp_len++] = (char)ch;
+            disp_buf[disp_len] = '\0';
+            return 1;
         }
         return 1;
     }
@@ -1729,6 +1871,49 @@ static void page_access(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x, y + 278, info, C_MUTED_S);
 }
 
+static void page_privacy(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    heading(x, y, "Confidentialité", "Cookies du navigateur");
+    int n = http_cookie_count();
+    char cnt[64]; int cn = 0;
+    const char *pre = "Cookies enregistres : ";
+    while (*pre && cn < 50) cnt[cn++] = *pre++;
+    char num[12]; int ni = 0;
+    int v = n;
+    if (v == 0) num[ni++] = '0';
+    else { char rv[12]; int ri = 0; while (v > 0) { rv[ri++] = (char)('0' + v % 10); v /= 10; } while (ri > 0) num[ni++] = rv[--ri]; }
+    for (int i = 0; i < ni && cn < 62; i++) cnt[cn++] = num[i];
+    cnt[cn] = '\0';
+    card(x, y + 64, w, 74);
+    gfx_text_ui_bold(x + 18, y + 78, cnt, C_INK_S);
+    gfx_text_ui(x + 18, y + 102, "Cookies persistants dans /Users/<utilisateur>/cookies.txt", C_MUTED_S);
+
+    card(x, y + 150, w, 280);
+    if (n == 0) {
+        gfx_text_ui(x + 18, y + 172, "Aucun cookie enregistre.", C_MUTED_S);
+    } else {
+        for (int i = 0; i < n && i < 10; i++) {
+            char name[40], domain[72], value[100];
+            if (!http_cookie_get(i, name, (int)sizeof name, domain, (int)sizeof domain,
+                                 value, (int)sizeof value)) continue;
+            int ry = y + 166 + i * 25;
+            char line[160]; int ln = 0;
+            for (int k = 0; name[k] && ln < 45; k++) line[ln++] = name[k];
+            if (ln < 50) line[ln++] = '=';
+            for (int k = 0; value[k] && ln < 145; k++) line[ln++] = value[k];
+            line[ln] = '\0';
+            gfx_text_ui_ellipsis(x + 18, ry, line, w - 210, C_INK_S);
+            gfx_text_ui_ellipsis(x + w - 180, ry, domain, 162, C_MUTED_S);
+        }
+        if (n > 10) gfx_text_ui(x + 18, y + 404, "... et d'autres cookies", C_MUTED_S);
+    }
+    gfx_round_rect(x, y + 448, 200, 32, 4, C_ACCENT_S);
+    gfx_text_ui(x + (200 - gfx_text_ui_width("Effacer les cookies")) / 2, y + 457,
+                "Effacer les cookies", C_WHITE_S);
+    if (privacy_status[0]) gfx_text_ui(x + 216, y + 457, privacy_status, C_MUTED_S);
+}
+
 void settings_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -1749,7 +1934,8 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 7) page_time_language(cx, y + 24, cw, h, mx, my);
     else if (page == 8) page_sound(cx, y + 24, cw, h, mx, my);
     else if (page == 9) page_default_apps(cx, y + 24, cw, h, mx, my);
-    else page_access(cx, y + 24, cw, h, mx, my);
+    else if (page == 10) page_access(cx, y + 24, cw, h, mx, my);
+    else page_privacy(cx, y + 24, cw, h, mx, my);
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
@@ -1920,6 +2106,22 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             settings_save();
             serial_write(setting_contrast ? "settings: contrast high\n"
                                           : "settings: contrast off\n");
+            return 1;
+        }
+        return 1;
+    }
+
+    if (page == 11) {
+        int py = y + 24;
+        int bx = cx, by = py + 448;
+        if (mx >= bx && mx < bx + 200 && my >= by && my < by + 32) {
+            privacy_status[0] = '\0';
+            http_cookie_clear_all();
+            serial_write("settings: cookies cleared\n");
+            klog("settings: cookies cleared");
+            const char *st = "Cookies effaces";
+            int i = 0; while (st[i] && i < 47) { privacy_status[i] = st[i]; i++; }
+            privacy_status[i] = '\0';
             return 1;
         }
         return 1;
@@ -2115,9 +2317,45 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
     if (page == 3) {
         int py = y + 24;
+        wall_images_scan();
+        /* Profile photo choices plus "Aucune". */
+        int item_y = py + 212, item_w = 98, item_h = 50;
+        for (int i = 0; i <= wall_img_n; i++) {
+            int ix = cx + i * (item_w + 6);
+            if (mx >= ix && mx < ix + item_w && my >= item_y && my < item_y + item_h) {
+                if (i < wall_img_n) {
+                    char ppath[96]; int pn = 0;
+                    const char *pre = "/Images/";
+                    while (*pre) ppath[pn++] = *pre++;
+                    for (int k = 0; wall_imgs[i][k] && pn < 94; k++) ppath[pn++] = wall_imgs[i][k];
+                    ppath[pn] = '\0';
+                    set_copy(setting_account_photo, ppath, (int)sizeof setting_account_photo);
+                } else {
+                    setting_account_photo[0] = '\0';
+                }
+                settings_save();
+                serial_write("settings: account photo ");
+                serial_write(setting_account_photo[0] ? setting_account_photo : "none");
+                serial_write("\n");
+                return 1;
+            }
+        }
+        /* Account type buttons. */
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + 300 + i * 114, by = py + 102;
+            if (mx >= bx && mx < bx + 110 && my >= by && my < by + 26) {
+                setting_account_type = i;
+                settings_save();
+                serial_write("settings: account type ");
+                serial_write(i ? "standard\n" : "administrateur\n");
+                return 1;
+            }
+        }
+        /* Add-account fields and button (coordinates kept stable). */
         int nfx = cx, nfy = py + 416, nfw = cw - 40, nfh = 24;
         if (mx >= nfx && mx < nfx + nfw && my >= nfy && my < nfy + nfh) {
             add_focus = 1;
+            name_editing = 0; disp_editing = 0;
             add_status[0] = '\0';
             serial_write("settings: editing new account name\n");
             return 1;
@@ -2125,6 +2363,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int pfx = cx, pfy = py + 446;
         if (mx >= pfx && mx < pfx + nfw && my >= pfy && my < pfy + nfh) {
             add_focus = 2;
+            name_editing = 0; disp_editing = 0;
             add_status[0] = '\0';
             serial_write("settings: editing new account password\n");
             return 1;
@@ -2134,10 +2373,56 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             settings_add_submit();
             return 1;
         }
-        int fx = cx, fy = y + 24 + 290, fw = cw - 40, fh = 26;
+        /* Display name field on the right. */
+        int fx2 = cx + 266, fw2 = 254, fy = py + 290, fh = 26;
+        if (mx >= fx2 && mx < fx2 + fw2 && my >= fy && my < fy + fh) {
+            disp_editing = 1;
+            name_editing = 0; add_focus = 0;
+            disp_len = 0;
+            const char *src = settings_display_name();
+            int i = 0;
+            while (src[i] && i < 31) { disp_buf[i] = src[i]; i++; }
+            disp_buf[i] = '\0';
+            disp_len = i;
+            disp_fresh = 1;
+            serial_write("settings: editing display name\n");
+            return 1;
+        }
+        /* Display name button on the right. */
+        int b2y = py + 348;
+        if (mx >= cx + 176 && mx < cx + 356 && my >= b2y && my < b2y + 30) {
+            if (disp_editing) {
+                if (disp_len > 0) {
+                    int i = 0;
+                    while (i < disp_len && i < 31) { setting_display_name[i] = disp_buf[i]; i++; }
+                    setting_display_name[i] = '\0';
+                } else {
+                    setting_display_name[0] = '\0';
+                }
+                disp_editing = 0;
+                settings_save();
+                serial_write("settings: display name ");
+                serial_write(settings_display_name());
+                serial_write("\n");
+            } else {
+                disp_editing = 1;
+                name_editing = 0;
+                disp_len = 0;
+                const char *src = settings_display_name();
+                int i = 0;
+                while (src[i] && i < 31) { disp_buf[i] = src[i]; i++; }
+                disp_buf[i] = '\0';
+                disp_len = i;
+                disp_fresh = 1;
+                serial_write("settings: editing display name\n");
+            }
+            return 1;
+        }
+        /* Account name field on the left. */
+        int fx = cx, fw = 254;
         if (mx >= fx && mx < fx + fw && my >= fy && my < fy + fh) {
-            /* Enter edit mode. */
             name_editing = 1;
+            disp_editing = 0; add_focus = 0;
             name_len = 0;
             int i = 0;
             while (setting_name[i] && i < 31) { name_buf[i] = setting_name[i]; i++; }
@@ -2147,7 +2432,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             serial_write("settings: editing account name\n");
             return 1;
         }
-        int by = y + 24 + 348;
+        int by = py + 348;
         if (mx >= cx && mx <= cx + 160 && my >= by && my <= by + 30) {
             if (name_editing) {
                 if (name_len > 0) {
@@ -2157,17 +2442,20 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 }
                 name_editing = 0;
                 settings_save();
+                desktop_account_set_name(setting_name);
                 serial_write("settings: account name ");
                 serial_write(setting_name);
                 serial_write("\n");
             } else {
                 name_editing = 1;
+                disp_editing = 0;
                 name_len = 0;
                 int i = 0;
                 while (setting_name[i] && i < 31) { name_buf[i] = setting_name[i]; i++; }
                 name_buf[i] = '\0';
                 name_len = i;
                 name_fresh = 1;
+                serial_write("settings: editing account name\n");
             }
             return 1;
         }
@@ -2190,6 +2478,22 @@ const char *settings_account_name(void)
 {
     if (setting_name[0] == '\0') return "user";
     return setting_name;
+}
+
+const char *settings_display_name(void)
+{
+    if (setting_display_name[0] != '\0') return setting_display_name;
+    return settings_account_name();
+}
+
+int settings_account_type(void)
+{
+    return setting_account_type;
+}
+
+const char *settings_account_photo(void)
+{
+    return setting_account_photo;
 }
 
 void settings_set_volume(int v)

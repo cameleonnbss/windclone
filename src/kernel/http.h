@@ -29,6 +29,11 @@ void http_cookie_context(const char *host, const char *path, int secure);
 const char *http_cookie_header(void);
 void http_cookie_observe(const uint8_t *resp, int len);
 int http_cookie_session(const char *url, char *name, int cap);
+/* Cookie jar accessors for the Settings privacy page. */
+int http_cookie_count(void);
+int http_cookie_get(int idx, char *name, int ncap, char *domain, int dcap,
+                    char *value, int vcap);
+int http_cookie_clear_all(void);
 
 /* Redirect hand-off from http_store() to the network pump: the latest 3xx
  * Location header is kept here so net.c can resolve it and issue the next

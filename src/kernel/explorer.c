@@ -986,12 +986,12 @@ static void ex_scan(void)
         const char *rest = de.name + plen + 1;
         if (*rest == '\0')
             continue;
-        /* A name below this folder belongs to a child folder. Skip it in
-         * normal browsing; include it when searching (recursive). */
+        /* A name below a child folder is not part of this folder's list.
+         * The search field filters only the folder currently displayed. */
         int nested = 0;
         for (const char *p = rest; *p != '\0'; p++)
             if (*p == '/') { nested = 1; break; }
-        if (nested && ex_filter_len == 0)
+        if (nested)
             continue;
         /* Hide Recycle Bin sidecar files (.orig) from the listing. */
         if (!nested && strcmp(ex_path, tr("recycle_bin")) == 0) {
@@ -2714,8 +2714,16 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
         int ry = y + 40 + i * EX_NAV_H;
         int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 &&
                   my >= ry && my < ry + EX_NAV_H - 2;
-        int active = (r->navidx >= 0) ? (strcmp(ex_path, r->path) == 0)
-                                      : (r->path[0] != '\0' && strcmp(ex_path, r->path) == 0);
+        int active;
+        if (r->navidx >= 0) {
+            int pl = ex_len(r->path);
+            active = (strcmp(ex_path, r->path) == 0) ||
+                     (r->path[0] != '\0' && pl > 0 &&
+                      strncmp(ex_path, r->path, (size_t)pl) == 0 &&
+                      ex_path[pl] == '/');
+        } else {
+            active = (r->path[0] != '\0' && strcmp(ex_path, r->path) == 0);
+        }
         if (active)
             gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 5, C_ACTIVE_CHROME);
         else if (hot)
@@ -4559,6 +4567,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 }
                 if (sr->navidx == -2) return 1;
                 if (sr->path[0] == '\0' && sr->depth > 0) return 1;
+                ex_filter[0] = '\0'; ex_filter_len = 0; ex_search_edit = 0;
                 ex_copy(ex_path, (int)sizeof ex_path, sr->path);
                 ex_hist_push(ex_path);
                 ex_path_save();
@@ -5084,6 +5093,7 @@ void explorer_open_at(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return;
+    ex_filter[0] = '\0'; ex_filter_len = 0; ex_search_edit = 0;
     ex_copy(ex_path, (int)sizeof ex_path, path);
     if (strcmp(path, "docs") == 0)
         ex_path_restore();

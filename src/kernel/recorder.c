@@ -89,6 +89,29 @@ static void set_recorded_status(void)
     status[k++] = ' '; status[k++] = 's'; status[k] = '\0';
 }
 
+static unsigned wav_duration_ms(unsigned size)
+{
+    if (size <= 44) return 0;
+    return ((size - 44u) * 1000u) / REC_RATE;
+}
+
+static void fmt_duration(char *out, int cap, unsigned size)
+{
+    unsigned ms = wav_duration_ms(size);
+    if (ms > 99999999u) ms = 99999999u;
+    unsigned sec = ms / 1000u, frac = ms % 1000u;
+    char rv[12]; int ri = 0;
+    if (sec == 0) rv[ri++] = '0';
+    else { char t[12]; int ti = 0; while (sec > 0 && ti < 11) { t[ti++] = (char)('0' + sec % 10); sec /= 10; } while (ti > 0) rv[ri++] = t[--ti]; }
+    int n = 0;
+    for (int i = 0; i < ri && n < cap - 1; i++) out[n++] = rv[i];
+    if (n < cap - 1) out[n++] = '.';
+    if (n < cap - 1) out[n++] = (char)('0' + (frac / 100u) % 10u);
+    if (n < cap - 1) out[n++] = ' ';
+    if (n < cap - 1) out[n++] = 's';
+    out[n] = '\0';
+}
+
 static void refresh_files(void)
 {
     file_count = 0;
@@ -121,6 +144,15 @@ static void refresh_files(void)
     }
     if (sel_file >= file_count) sel_file = file_count > 0 ? file_count - 1 : 0;
     if (sel_file < 0) sel_file = 0;
+    for (int i = 0; i < file_count; i++) {
+        char dur[24];
+        fmt_duration(dur, (int)sizeof dur, file_sizes[i]);
+        serial_write("recorder: file ");
+        serial_write(files[i]);
+        serial_write(" ");
+        serial_write(dur);
+        serial_write("\n");
+    }
 }
 
 static int find_file(const char *path)
@@ -686,7 +718,13 @@ void recorder_draw(int x, int y, int w, int h)
         if (i == sel_file) gfx_fill(lx + 4, ry - 2, 202, 20, gfx_rgb(0xCC, 0xE4, 0xF7));
         const char *name = files[i];
         for (const char *p = files[i]; *p; p++) if (*p == '/') name = p + 1;
-        gfx_text_ui_ellipsis(lx + 10, ry, name, 190, gfx_rgb(0x1A, 0x1A, 0x1A));
+        char dur[24];
+        fmt_duration(dur, (int)sizeof dur, file_sizes[i]);
+        int dw = gfx_text_ui_width(dur);
+        int nmax = 190 - dw - 8;
+        if (nmax < 40) nmax = 40;
+        gfx_text_ui_ellipsis(lx + 10, ry, name, nmax, gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui(lx + 204 - dw, ry, dur, gfx_rgb(0x5C, 0x5C, 0x5C));
     }
     if (file_count == 0)
         gfx_text_ui(lx + 10, ly + 32, "Aucun fichier WAV", gfx_rgb(0x80, 0x80, 0x80));

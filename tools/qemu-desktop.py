@@ -13252,7 +13252,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.436 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.437 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13263,7 +13263,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.436, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.437, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -13724,6 +13724,374 @@ def run_neticon_scenario(iso, shot=None):
     print("    ok: neticon -> icone reseau connectee dans la zone de notification, clic ouvre la page reseau des Parametres")
 
 
+
+
+def _ui_start_pin(mon, log, W, H, index, marker, timeout=30):
+    sx, sy = _wc_start_button(log, H)
+    mark = _log_size(log)
+    mon.click(sx, sy)
+    _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+    left = menu_x()
+    top = menu_pinned_top(H)
+    grid_x = left + (MENU_W - (4 * 120 + 3 * 6)) // 2
+    col, row = index % 4, index // 4
+    x = grid_x + col * 126 + 60
+    y = top + MENU_HEADER_H + 26 + row * (MENU_TILE_H + MENU_GRID_GAP) + MENU_TILE_H // 2
+    mon.click(x, y)
+    _settings_wait_after(log, mark, marker, timeout)
+    time.sleep(0.4)
+    return mark
+
+
+def _ui_run_open(mon, log, name, marker, timeout=30):
+    mark = _log_size(log)
+    mon.qmp.chord("meta_l-r")
+    _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+    mon.type_text(name)
+    mon.key("ret")
+    _settings_wait_after(log, mark, marker, timeout)
+    time.sleep(0.4)
+    return mark
+
+
+def run_traynet2_scenario(iso, shot=None):
+    """Tray trash icon opens the Recycle Bin and shows full/empty state; the
+    network tray icon changes aspect when the card is disabled and restored
+    without a reboot."""
+    disk = _fresh_disk("traynet2")
+    log, monp, qmpp = ("/tmp/wc-traynet2.log", "/tmp/wc-traynet2-mon", "/tmp/wc-traynet2-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _settings_wait(log, r"trash: icon empty 0", 30)
+        _settings_wait(log, r"wm: tray net icon connected", 30)
+        _ui_term_type(mon, W, H, "echo traytrash > /docs/traytrash.txt\n")
+        _settings_wait(log, r"shell: echo exited with 0", 30)
+        _wc_clean_desktop(mon, W, H)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait(log, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mon.click(400, 369)
+        _settings_wait(log, r"wm: explorer select traytrash\.txt", 20)
+        mark = _log_size(log)
+        mon.click(667, 138)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/traytrash\.txt -> Corbeille/traytrash\.txt", 20)
+        _settings_wait_after(log, mark, r"trash: count 1", 20)
+        _settings_wait_after(log, mark, r"trash: icon full 1", 20)
+        bx, by = title_button((100, 64, 760, 480), 2)
+        mon.click(bx, by)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-traynet2-full.png")
+        # Trash tray click opens the Recycle Bin window.
+        mark = _log_size(log)
+        mon.click(W - 230, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: tray trash", 20)
+        _settings_wait_after(log, mark, r"wm: tray trash opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-traynet2-trash.png")
+        bx, by = title_button(((W - 360) // 2, H - TASKBAR_H - 230 - 90, 360, 230), 2)
+        mon.click(bx, by)
+        time.sleep(0.4)
+        # Network tray click opens the control panel on the network page.
+        mark = _log_size(log)
+        mon.click(W - 200, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: network panel opened", 30)
+        _settings_wait_after(log, mark, r"control: page reseau", 20)
+        time.sleep(0.4)
+        # Disable the card: icon switches to the disconnected globe.
+        mark = _log_size(log)
+        mon.click(455, 462)
+        _settings_wait_after(log, mark, r"control: network off", 20)
+        _settings_wait_after(log, mark, r"net: card disabled", 20)
+        _settings_wait_after(log, mark, r"wm: tray net icon disconnected", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-traynet2-off.png")
+        # Re-enable the card: icon returns to Ethernet, still in the same boot.
+        mark = _log_size(log)
+        mon.click(455, 462)
+        _settings_wait_after(log, mark, r"control: network on", 20)
+        _settings_wait_after(log, mark, r"net: card enabled", 20)
+        _settings_wait_after(log, mark, r"wm: tray net icon connected", 20)
+        time.sleep(0.4)
+        bx, by = title_button((110, 70, 780, 520), 2)
+        mon.click(bx, by)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-traynet2.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: traynet2 -> icone Corbeille pleine/vide et clic tray, icone reseau coupee/restauree sans redemarrage")
+
+
+def run_navsearch_scenario(iso, shot=None):
+    """Explorer keeps the current folder highlighted in the navigation pane
+    and the search field filters only the displayed folder while typing."""
+    disk = _fresh_disk("navsearch")
+    log, monp, qmpp = ("/tmp/wc-navsearch.log", "/tmp/wc-navsearch-mon", "/tmp/wc-navsearch-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "mkdir /docs/Projets\n")
+        _settings_wait_after(log, mark, r"shell: md docs/Projets", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo topsecret > /docs/Projets/secret.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mon.click(142, 309)
+        _settings_wait(log, r"explorer: nav pane select Documents", 20)
+        _settings_wait(log, r"wm: explorer address docs", 20)
+        time.sleep(0.4)
+        # Search text only in a nested child: must give 0 result in docs.
+        mon.click(760, 187)
+        _settings_wait(log, r"wm: explorer search edit", 20)
+        mon.type_text("secret")
+        _settings_wait(log, r'wm: explorer search "secret" 0 results', 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-navsearch-nested.png")
+        mon.click(829, 187)
+        _settings_wait(log, r"wm: explorer search cleared", 20)
+        mark = _log_size(log)
+        mon.type_text("lisez")
+        _settings_wait_after(log, mark, r'wm: explorer search "lisez" 1 results', 20)
+        seg = open(log, errors="replace").read()[mark:]
+        for q in ("l", "li", "lis", "lise", "lisez"):
+            if ('wm: explorer search "%s"' % q) not in seg:
+                raise SystemExit("navsearch: missing incremental filter log for %r" % q)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-navsearch.png")
+        if shot:
+            mon.shot(shot)
+        # Navigate to a child folder: root Documents and child Projets highlighted,
+        # and the search field resets to show the folder contents.
+        mark = _log_size(log)
+        mon.click(262, 309)
+        _settings_wait_after(log, mark, r"explorer: nav tree expand Documents", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(150, 339)
+        _settings_wait_after(log, mark, r"wm: explorer address docs/Projets", 20)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Projets", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-navsearch-sub.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: navsearch -> dossier courant surligne, filtre direct au fil de la frappe, sous-dossier hors resultats")
+
+
+def run_paintpipe_scenario(iso, shot=None):
+    """Paint picks a colour from the image with the pipette and the Annuler
+    button walks back through several separate strokes."""
+    disk = _fresh_disk("paintpipe")
+    log, monp, qmpp = ("/tmp/wc-paintpipe.log", "/tmp/wc-paintpipe-mon", "/tmp/wc-paintpipe-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell")
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.4)
+        # Three strokes in red, green and blue.
+        for i, (tx, ty) in enumerate(((350, 300), (380, 300), (410, 300))):
+            mark = _log_size(log)
+            mon.type_text("c")
+            _settings_wait_after(log, mark, r"paint: color %d" % (i + 1), 20)
+            mark = _log_size(log)
+            mon.drag(tx, ty, 0, 40)
+            _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        # Pipette from the sidebar, then sample the red stroke at canvas 40,67.
+        mark = _log_size(log)
+        mon.click(211, 449)
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(350, 300)
+        _settings_wait_after(log, mark, r"paint: pipette 40,67 color=ff0000", 20)
+        _settings_wait_after(log, mark, r"paint: tool pencil", 20)
+        # Draw with the sampled colour.
+        mark = _log_size(log)
+        mon.drag(450, 300, 0, 40)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-paintpipe-sample.png")
+        # Annuler button: two clicks remove the last two strokes.
+        mark = _log_size(log)
+        mon.click(211, 353)
+        _settings_wait_after(log, mark, r"paint: undo remaining 3", 20)
+        mark = _log_size(log)
+        mon.click(211, 353)
+        _settings_wait_after(log, mark, r"paint: undo remaining 2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-paintpipe.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.click(211, 353)
+        _settings_wait_after(log, mark, r"paint: undo remaining 1", 20)
+        mark = _log_size(log)
+        mon.click(211, 353)
+        _settings_wait_after(log, mark, r"paint: undo remaining 0", 20)
+        mark = _log_size(log)
+        mon.click(211, 353)
+        _settings_wait_after(log, mark, r"paint: undo empty", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: paintpipe -> pipette preleve ff0000 dans l'image, Annuler remonte 4 traits jusqu'au canevas vide")
+
+
+def run_audiorec_scenario(iso, shot=None):
+    """Recorder captures from the real SB16 ADC, saves the WAV, lists it with
+    its duration, selects it and plays it back."""
+    disk = _fresh_disk("audiorec")
+    wav = "/tmp/wc-audiorec-capture.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log, monp, qmpp = ("/tmp/wc-audiorec.log", "/tmp/wc-audiorec-mon", "/tmp/wc-audiorec-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, audio_wav=wav)
+    try:
+        _settings_wait(log, r"audio: SB16 DSP ready", 30)
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 4, r"shell: launched 'recorder' from the start menu")
+        _settings_wait(log, r"recorder: opened", 20)
+        _settings_wait(log, r"recorder: files 0", 20)
+        mark = _log_size(log)
+        mon.click(211, 142)
+        _settings_wait_after(log, mark, r"recorder: recording start", 20)
+        _settings_wait_after(log, mark, r"recorder: recorded 16000 samples @ 8000 Hz", 20)
+        mark = _log_size(log)
+        mon.key("s")
+        _settings_wait_after(log, mark, r"recorder: saved /tmp/enregistrement\.wav 16044 bytes", 20)
+        _settings_wait_after(log, mark, r"recorder: file /tmp/enregistrement\.wav 2\.0 s", 20)
+        _settings_wait_after(log, mark, r"recorder: files 1", 20)
+        time.sleep(0.4)
+        # Close and reopen: the file comes from the list and plays back.
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"recorder: closed", 20)
+        _ui_start_pin(mon, log, W, H, 4, r"shell: launched 'recorder' from the start menu")
+        _settings_wait(log, r"recorder: file /tmp/enregistrement\.wav 2\.0 s", 20)
+        mark = _log_size(log)
+        mon.click(650, 223)
+        _settings_wait_after(log, mark, r"recorder: selected /tmp/enregistrement\.wav \d+ samples", 20)
+        mark = _log_size(log)
+        mon.click(339, 142)
+        _settings_wait_after(log, mark, r"recorder: play \d+ samples", 20)
+        _settings_wait_after(log, mark, r"recorder: played", 30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-audiorec.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: audiorec -> micro SB16 capture 16000 echantillons, WAV 2.0 s liste, selection et lecture")
+
+
+def run_accountphoto_scenario(iso, shot=None):
+    """Accounts page stores a profile photo from /Images, the display name used
+    by the Start menu and the account type; Privacy lists browser cookies and
+    clears them; everything persists across a reboot."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-account-")
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("accountphoto")
+    log1, mon1, qmp1 = ("/tmp/wc-accountphoto-boot1.log",
+                        "/tmp/wc-accountphoto-boot1-mon",
+                        "/tmp/wc-accountphoto-boot1-qmp")
+    try:
+        proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+        try:
+            time.sleep(0.6)
+            tw = min(TERM_W, W - 40)
+            tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            time.sleep(0.3)
+            mon.type_text("browser http://10.0.2.2:8080/session-set\n")
+            _settings_wait(log1, r"wm: program window opened 'browser' pid \d+", 90)
+            _settings_wait(log1, r"http: cookie set wc_session=abc123", 60)
+            _settings_wait(log1, r"http: cookie set wc_theme=dark", 60)
+            _settings_wait(log1, r"http: cookie stored name=wc_theme domain=10\.0\.2\.2", 30)
+            time.sleep(0.4)
+            # Hide the boot windows, then open Accounts in Parametres.
+            mon.qmp.chord("meta_l-d")
+            time.sleep(0.4)
+            _ui_open_settings_page(mon, log1, 3, "accounts")
+            # Profile photo: first /Images thumbnail (aube.png).
+            mark = _log_size(log1)
+            mon.click(396, 348)
+            _settings_wait_after(log1, mark, r"settings: account photo /Images/aube\.png", 20)
+            # Account type: Standard.
+            mark = _log_size(log1)
+            mon.click(817, 227)
+            _settings_wait_after(log1, mark, r"settings: account type standard", 20)
+            # Display name for the Start menu.
+            mark = _log_size(log1)
+            mon.click(700, 415)
+            _settings_wait_after(log1, mark, r"settings: editing display name", 20)
+            mon.type_text("Alice")
+            mon.key("ret")
+            _settings_wait_after(log1, mark, r"settings: display name Alice", 20)
+            _settings_wait_after(log1, mark, r"settings: saved", 20)
+            time.sleep(0.5)
+            mon.shot("/tmp/wc-accountphoto.png")
+            # Start menu footer shows the photo, display name and account type.
+            sx, sy = _wc_start_button(log1, H)
+            mark = _log_size(log1)
+            mon.click(sx, sy)
+            _settings_wait_after(log1, mark, r"wm: start menu opened", 20)
+            time.sleep(0.5)
+            mon.shot("/tmp/wc-accountphoto-menu.png")
+            mon.click(sx, sy)
+            time.sleep(0.4)
+            # Privacy page: list two browser cookies, then clear them.
+            mark = _log_size(log1)
+            mon.click(191, 88 + 104 + 11 * 40 + 15)
+            _settings_wait_after(log1, mark, r"settings: page Confidentialit", 20)
+            time.sleep(0.5)
+            mon.shot("/tmp/wc-accountphoto-privacy.png")
+            mark = _log_size(log1)
+            mon.click(447, 576)
+            _settings_wait_after(log1, mark, r"http: cookies cleared 2", 20)
+            _settings_wait_after(log1, mark, r"settings: cookies cleared", 20)
+            time.sleep(0.5)
+            mon.shot("/tmp/wc-accountphoto-privacy-cleared.png")
+        finally:
+            _settings_quit(proc, mon)
+        time.sleep(0.5)
+        log2, mon2, qmp2 = ("/tmp/wc-accountphoto-boot2.log",
+                            "/tmp/wc-accountphoto-boot2-mon",
+                            "/tmp/wc-accountphoto-boot2-qmp")
+        proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+        try:
+            _settings_wait(log2, r"settings: profile display=Alice type=1 photo=/Images/aube\.png", 30)
+            _wc_clean_desktop(mon2, W2, H2)
+            sx, sy = _wc_start_button(log2, H2)
+            mark = _log_size(log2)
+            mon2.click(sx, sy)
+            _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+            time.sleep(0.5)
+            mon2.shot("/tmp/wc-accountphoto-reboot.png")
+            mon2.click(sx, sy)
+            time.sleep(0.3)
+        finally:
+            _settings_quit(proc2, mon2)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+    print("    ok: accountphoto -> photo /Images/aube.png, nom affiche Alice, type Standard, cookies listes/effaces, persistance apres redemarrage")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -13839,7 +14207,12 @@ def main():
             ("deskctx", run_deskctx_scenario),
             ("navhist", run_navhist_scenario),
             ("defapps", run_defapps_scenario),
-            ("about", run_about_scenario)]:
+            ("about", run_about_scenario),
+            ("traynet2", run_traynet2_scenario),
+            ("navsearch", run_navsearch_scenario),
+            ("paintpipe", run_paintpipe_scenario),
+            ("audiorec", run_audiorec_scenario),
+            ("accountphoto", run_accountphoto_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

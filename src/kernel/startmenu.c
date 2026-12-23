@@ -21,6 +21,7 @@
 #include "disk.h"
 #include "settings.h"
 #include "desktop.h"
+#include "photowin.h"
 
 #define C_INK_M     (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
 #define C_MUTED_M   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
@@ -1260,9 +1261,34 @@ void startmenu_draw(int W, int H, int slide)
      * the eye expects it, at the bottom right of the panel. */
     int fy = top + h - MENU_FOOTER;
     gfx_fill(left + 10, fy, MENU_W - 20, 1, C_BORDER_M);
-    gfx_round_rect(left + 16, fy + 8, 30, 30, 15, gfx_rgb(0xE8, 0xF1, 0xFB));
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 16), 16, left + 23, fy + 15);
-    gfx_text_ui(left + 54, fy + 16, settings_account_name(), C_INK_M);
+    {
+        const char *pp = settings_account_photo();
+        int drew = 0;
+        if (pp && pp[0]) {
+            int iw = 0, ih = 0;
+            const uint8_t *src = photowin_decode_file(pp, &iw, &ih);
+            if (src && iw > 0 && ih > 0) {
+                for (int row = 0; row < 30; row++) {
+                    for (int col = 0; col < 30; col++) {
+                        int px = col * iw / 30, py = row * ih / 30;
+                        if (px >= iw) px = iw - 1;
+                        if (py >= ih) py = ih - 1;
+                        const uint8_t *q = src + (py * iw + px) * 3;
+                        gfx_pixel(left + 16 + col, fy + 8 + row, gfx_rgb(q[0], q[1], q[2]));
+                    }
+                }
+                gfx_frame(left + 16, fy + 8, 30, 30, C_BORDER_M);
+                drew = 1;
+            }
+        }
+        if (!drew) {
+            gfx_round_rect(left + 16, fy + 8, 30, 30, 15, gfx_rgb(0xE8, 0xF1, 0xFB));
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 16), 16, left + 23, fy + 15);
+        }
+    }
+    gfx_text_ui_ellipsis(left + 54, fy + 9, settings_display_name(), MENU_W - 330, C_INK_M);
+    gfx_text_ui(left + 54, fy + 25, settings_account_type() ? "Standard" : "Administrateur",
+                C_MUTED_M);
 
     int show_hot = mx >= left + MENU_W - 234 && mx < left + MENU_W - 64 &&
                    my >= fy + 7 && my < fy + 41;

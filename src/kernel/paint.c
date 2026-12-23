@@ -36,7 +36,7 @@ static uint32_t canvas[CW * CH];
 static int color_idx = 0;
 static int brush = 2;
 static int eraser = 0;
-static int tool = 0;   /* 0 pencil 1 line 2 rect 3 circle 4 fill 5 select 6 text */
+static int tool = 0;   /* 0 pencil 1 line 2 rect 3 circle 4 fill 5 select 6 text 7 pipette */
 static int clip_valid = 0;
 static int clip_x0, clip_y0, clip_w, clip_h;
 static int sel_x1, sel_y1, sel_dragging = 0;
@@ -51,25 +51,36 @@ static int stroke_pixels = 0;
 static int stroking = 0;
 static int shape_x0, shape_y0;
 static uint32_t shape_backup[CW * CH];
-static uint32_t undo_buf[4][CW * CH];
+#define UNDO_MAX 8
+static uint32_t undo_buf[UNDO_MAX][CW * CH];
 static int undo_n = 0;
+static uint32_t sample_color = 0;
+static int color_sampled = 0;
 static const uint32_t COLORS[8] = {
     0x000000, 0xFF0000, 0x00AA00, 0x0000FF,
     0xFFFF00, 0x00FFFF, 0xFF00FF, 0xFFFFFF
 };
+static uint32_t cur_color(void) {
+    return color_sampled ? sample_color : COLORS[color_idx];
+}
 static const char *tool_name(int t) {
     return t == 1 ? "line" : t == 2 ? "rect" : t == 3 ? "circle" :
-           t == 4 ? "fill" : t == 5 ? "select" : t == 6 ? "text" : "pencil";
+           t == 4 ? "fill" : t == 5 ? "select" : t == 6 ? "text" :
+           t == 7 ? "pipette" : "pencil";
 }
 static void undo_push(void) {
     if (tool == 0 && eraser) { /* eraser stroke still gets an undo slot */ }
-    for (int i = 0; i < CW * CH; i++) undo_buf[undo_n % 4][i] = canvas[i];
+    for (int i = 0; i < CW * CH; i++) undo_buf[undo_n % UNDO_MAX][i] = canvas[i];
     undo_n++;
+    if (undo_n > 100000) undo_n = UNDO_MAX;
 }
 static void undo_apply(void) {
     if (undo_n <= 0) { serial_write("paint: undo empty\n"); return; }
     undo_n--;
-    for (int i = 0; i < CW * CH; i++) canvas[i] = undo_buf[undo_n % 4][i];
+    for (int i = 0; i < CW * CH; i++) canvas[i] = undo_buf[undo_n % UNDO_MAX][i];
+    serial_write("paint: undo remaining ");
+    serial_write_dec((uint64_t)undo_n);
+    serial_write("\n");
     serial_write("paint: undo " );
     serial_write_dec((uint64_t)undo_n);
     serial_write(" left\n");
@@ -77,7 +88,7 @@ static void undo_apply(void) {
 static void flood_fill(int x, int y) {
     if (x < 0 || y < 0 || x >= CW || y >= CH) return;
     uint32_t target = canvas[y * CW + x];
-    uint32_t col = eraser ? 0xFFFFFF : COLORS[color_idx];
+    uint32_t col = eraser ? 0xFFFFFF : cur_color();
     if (target == col) { serial_write("paint: fill 0 pixels\n"); return; }
     static int stx[CW * CH], sty[CW * CH];
     int sp = 0;
@@ -102,7 +113,7 @@ static void flood_fill(int x, int y) {
     serial_write(" pixels\n");
 }
 static void tool_select(int t) {
-    if (t < 0 || t > 6) return;
+    if (t < 0 || t > 7) return;
     if (t != 6) text_edit = 0;
     tool = t;
     if (t == 0 || t == 4) { /* keep eraser state for pencil/fill */ }
@@ -798,7 +809,7 @@ static void paint_restore(void) {
                 sl = 0; while (line[5 + sl] && sl < 127) { savedname[sl] = line[5 + sl]; sl++; }
                 savedname[sl] = '\0';
             } else if (strncmp(line, "hasfile=", 8) == 0) save_has = (line[8] == '1');
-            else if (strncmp(line, "color=", 6) == 0) { int c = line[6] - '0'; if (c >= 0 && c < 8) color_idx = c; }
+            else if (strncmp(line, "color=", 6) == 0) { int c = line[6] - '0'; if (c >= 0 && c < 8) { color_idx = c; color_sampled = 0; } }
             else if (strncmp(line, "brush=", 6) == 0) { int b = line[6] - '0'; if (b >= 1 && b <= 8) brush = b; }
             else if (strncmp(line, "tool=", 5) == 0) { int t = line[5] - '0'; if (t >= 0 && t <= 6) tool = t; }
             p = e; if (buf[p] == '\n') p++;
@@ -886,7 +897,7 @@ static void text_commit(void) {
         int cp[4];
         gfx_get_clip(&cp[0], &cp[1], &cp[2], &cp[3]);
         undo_push();
-        uint32_t col = eraser ? 0xFFFFFF : COLORS[color_idx];
+        uint32_t col = eraser ? 0xFFFFFF : cur_color();
         gfx_set_target(canvas, CW, CH);
         gfx_reset_clip();
         gfx_text_ui(text_x, text_y, text_buf, col);
@@ -914,6 +925,7 @@ void paint_open(void) {
     dialog = 0; dlg_buf[0] = '\0'; dlg_len = 0; dlg_sel = 0;
     copy_n(dlg_dir, "/docs", sizeof dlg_dir);
     color_idx = 0; brush = 2; eraser = 0; tool = 0;
+    sample_color = 0; color_sampled = 0;
     clip_valid = 0; sel_dragging = 0; text_edit = 0; text_len = 0; text_buf[0] = '\0';
     undo_n = 0;
     prev_x = -1; prev_y = -1; was_left = 0; stroke_pixels = 0; stroking = 0;
@@ -1107,6 +1119,7 @@ void paint_key(int ch) {
     if (ch == '5' || ch == 'f' || ch == 'F') { tool_select(4); return; }
     if (ch == '6' || ch == 'm' || ch == 'M') { tool_select(5); return; }
     if (ch == '7' || ch == 't' || ch == 'T') { tool_select(6); return; }
+    if (ch == '8' || ch == 'i' || ch == 'I') { tool_select(7); return; }
     if (ch == 3 || ch == 'y' || ch == 'Y') { sel_copy(); return; }
     if (ch == 22 || ch == 'v' || ch == 'V') { sel_paste(); return; }
     if (ch == 'u' || ch == 'U' || ch == 'z' || ch == 'Z') { undo_apply(); serial_write("paint: changed\n"); return; }
@@ -1118,7 +1131,7 @@ void paint_key(int ch) {
         return;
     }
     if (ch == 'a' || ch == 'A') { dlg_open(1, dlg_dir); return; }
-    if (ch == 'c' || ch == 'C') { color_idx = (color_idx + 1) % 8; eraser = 0; serial_write("paint: color "); serial_write_dec((uint64_t)color_idx); serial_write("\n"); return; }
+    if (ch == 'c' || ch == 'C') { color_idx = (color_idx + 1) % 8; color_sampled = 0; eraser = 0; serial_write("paint: color "); serial_write_dec((uint64_t)color_idx); serial_write("\n"); return; }
     if (ch == '+' || ch == '=') { if (brush < 8) brush++; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); return; }
     if (ch == '-' || ch == '_') { if (brush > 1) brush--; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); return; }
     if (ch == 'e' || ch == 'E') { eraser = !eraser; serial_write(eraser ? "paint: eraser on\n" : "paint: eraser off\n"); return; }
@@ -1126,7 +1139,7 @@ void paint_key(int ch) {
 }
 
 static void stamp(int x, int y) {
-    uint32_t col = eraser ? 0xFFFFFF : COLORS[color_idx];
+    uint32_t col = eraser ? 0xFFFFFF : cur_color();
     int r = brush;
     for (int dy = -r; dy <= r; dy++) {
         for (int dx = -r; dx <= r; dx++) {
@@ -1285,7 +1298,7 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
             int base = wx + 238;
             for (int i = 0; i < 8; i++) {
                 int x = base + i * 24;
-                if (mx >= x && mx < x + 20) { color_idx = i; eraser = 0; serial_write("paint: color "); serial_write_dec((uint64_t)color_idx); serial_write("\n"); }
+                if (mx >= x && mx < x + 20) { color_idx = i; color_sampled = 0; eraser = 0; serial_write("paint: color "); serial_write_dec((uint64_t)color_idx); serial_write("\n"); }
             }
             if (mx >= base + 8 * 24 + 8 && mx < base + 8 * 24 + 28) { if (brush > 1) brush--; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); }
             if (mx >= base + 8 * 24 + 32 && mx < base + 8 * 24 + 52) { if (brush < 8) brush++; serial_write("paint: brush "); serial_write_dec((uint64_t)brush); serial_write("\n"); }
@@ -1300,13 +1313,14 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
 
     /* Left tool sidebar (outside the canvas, so the canvas origin is unchanged). */
     if (press && dialog == 0 && mx >= wx + 8 && mx < wx + 120 &&
-        my >= wy + TOOLBAR + 8 && my < wy + TOOLBAR + 8 + 9 * 32) {
+        my >= wy + TOOLBAR + 8 && my < wy + TOOLBAR + 8 + 10 * 32) {
         int ti = (my - (wy + TOOLBAR + 8)) / 32;
         if (ti < 5) tool_select(ti);
         else if (ti == 5) { eraser = !eraser; tool = 0; serial_write(eraser ? "paint: eraser on\n" : "paint: eraser off\n"); }
         else if (ti == 6) { undo_apply(); serial_write("paint: changed\n"); }
         else if (ti == 7) tool_select(5);
         else if (ti == 8) tool_select(6);
+        else if (ti == 9) tool_select(7);
         was_left = left;
         return 1;
     }
@@ -1316,6 +1330,33 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
     int cx = mx - ox, cy = my - oy;
     if (press) {
         if (dialog == 0 && cx >= 0 && cy >= 0 && cx < CW && cy < CH) {
+            if (tool == 7) {
+                uint32_t pix = canvas[cy * CW + cx] & 0xFFFFFFu;
+                sample_color = pix;
+                color_sampled = 1;
+                eraser = 0;
+                char line[64]; int n = 0;
+                const char *pre = "paint: pipette ";
+                while (*pre) line[n++] = *pre++;
+                char tmp[12]; int ti = 0; int v = cx;
+                if (v == 0) tmp[ti++] = '0';
+                else { char t2[12]; int t3 = 0; while (v > 0) { t2[t3++] = (char)('0' + v % 10); v /= 10; } while (t3 > 0) tmp[ti++] = t2[--t3]; }
+                for (int k = 0; k < ti; k++) line[n++] = tmp[k];
+                line[n++] = ',';
+                ti = 0; v = cy;
+                if (v == 0) tmp[ti++] = '0';
+                else { char t2[12]; int t3 = 0; while (v > 0) { t2[t3++] = (char)('0' + v % 10); v /= 10; } while (t3 > 0) tmp[ti++] = t2[--t3]; }
+                for (int k = 0; k < ti; k++) line[n++] = tmp[k];
+                const char *mid = " color=";
+                while (*mid) line[n++] = *mid++;
+                const char *hex = "0123456789abcdef";
+                for (int sh = 20; sh >= 0; sh -= 4) line[n++] = hex[(pix >> sh) & 15];
+                line[n++] = '\n'; line[n] = '\0';
+                serial_write(line);
+                tool_select(0);
+                was_left = left;
+                return 1;
+            }
             if (tool == 6) {
                 text_begin(cx, cy);
                 was_left = left;
@@ -1451,20 +1492,21 @@ void paint_draw(int x, int y, int w, int h) {
     gfx_text_ui(tx + 5, y + 12, "Effacer", P_INK);
 
     /* left tool sidebar */
-    const char *tlabels[9] = { tr("paint_tool_pencil"), tr("paint_tool_line"),
+    const char *tlabels[10] = { tr("paint_tool_pencil"), tr("paint_tool_line"),
                                 tr("paint_tool_rect"), tr("paint_tool_circle"),
                                 tr("paint_tool_fill"), tr("paint_tool_eraser"),
-                                tr("paint_tool_undo"), "Selection", "Texte" };
+                                tr("paint_tool_undo"), "Selection", "Texte", "Pipette" };
     int tbx = x + 12, tby = y + TOOLBAR + 12;
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0; i < 10; i++) {
         int ty = tby + i * 32;
         int sel = (i < 5 && tool == i && !eraser) || (i == 5 && eraser && tool == 0) ||
-                  (i == 7 && tool == 5) || (i == 8 && tool == 6);
+                  (i == 7 && tool == 5) || (i == 8 && tool == 6) ||
+                  (i == 9 && tool == 7);
         gfx_fill(tbx, ty, 96, 28, sel ? P_SEL : P_BTN);
         gfx_frame(tbx, ty, 96, 28, P_EDGE);
         gfx_text_ui(tbx + 8, ty + 8, tlabels[i], P_INK);
     }
-    gfx_text_ui(tbx, tby + 9 * 32 + 4, "1-7 E U  Y/V", P_MUTED);
+    gfx_text_ui(tbx, tby + 10 * 32 + 4, "1-8 E U I  Y/V", P_MUTED);
 
     /* canvas */
     int ox, oy;
@@ -1479,7 +1521,7 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_frame(rx + 1, ry + 1, sw, sh, gfx_rgb(0x80, 0xC0, 0xFF));
     }
     if (text_edit) {
-        gfx_text_ui(ox + text_x, oy + text_y, text_buf, COLORS[color_idx]);
+        gfx_text_ui(ox + text_x, oy + text_y, text_buf, cur_color());
         gfx_fill(ox + text_x + gfx_text_ui_width(text_buf), oy + text_y, 1, 14, gfx_rgb(0, 0, 0));
     }
 
@@ -1495,6 +1537,8 @@ void paint_draw(int x, int y, int w, int h) {
     status[si++] = (char)('0' + brush);
     status[si] = '\0';
     gfx_text_ui(ox, oy + CH + 8, status, P_INK);
+    gfx_fill(ox + 190, oy + CH + 8, 14, 14, cur_color());
+    gfx_frame(ox + 190, oy + CH + 8, 14, 14, P_EDGE);
     (void)W;
 
     /* file dialog */
