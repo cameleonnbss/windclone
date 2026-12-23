@@ -724,6 +724,15 @@ void kmain_c(void)
             }
         }
 
+        /* Focus follows the topmost program window: if that window's reader
+         * is already asleep in read(0), hand it the keyboard claim now so
+         * the next byte reaches it instead of the prompt. */
+        if (gfx_up) {
+            int ktarget = desktop_key_pid();
+            if (ktarget > 0)
+                proc_input_focus(ktarget);
+        }
+
         int ch;
         while ((ch = keyboard_take_char()) >= 0) {
             /* The Run dialog owns the keyboard while it is open: its field is
@@ -757,10 +766,12 @@ void kmain_c(void)
              * reach the shell prompt behind it. On the text console there is
              * no focus to consult and the claimed owner stands by itself. */
             if (target > 0 && (!gfx_up || keyboard_owner() == target)) {
-                if (keyboard_push(ch)) {
+                if (keyboard_push(ch))
                     proc_input_wake(target);
-                    continue;
-                }
+                /* The owning program keeps the byte even when its ring is
+                 * full: dropping it is better than typing it into the shell
+                 * behind the window, where the user would see stray text. */
+                continue;
             }
             shell_key(ch);
             redraw = 1;

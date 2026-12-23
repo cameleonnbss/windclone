@@ -7,6 +7,7 @@
 
 #include "proc.h"
 #include "paging.h"
+#include "desktop.h"   /* desktop_key_pid: only the focused window owns keys */
 #include "pmm.h"
 #include "elf.h"
 #include "vfs.h"
@@ -1185,6 +1186,50 @@ int proc_wait(struct syscall_frame *f, uint64_t uout)
  * Runs only under the scheduler. A process is a table slot or it is nothing, and
  * `current < 0` (the boot demos' single-program path, the VFS self-check) has no
  * slot to put to sleep, so it keeps the -ENOSYS it has always answered. */
+/* Give the keyboard claim to `p` and wake whoever held it before with a
+ * zero-byte read, so the old owner can say it lost the keys instead of
+ * sleeping on a keyboard somebody else now holds. */
+static void proc_keyboard_claim(struct proc *p)
+{
+    int prev = keyboard_owner();
+    if (prev == p->pid)
+        return;
+    keyboard_own(p->pid);
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *o = &table[i];
+        if (o->pid != prev || o->state != PROC_BLOCKED ||
+            o->blocked_on != BLOCK_INPUT)
+            continue;
+        o->in_ready = 2;
+        o->blocked_on = BLOCK_NONE;
+        o->state = PROC_READY;
+        serial_write("proc: pid ");
+        serial_write_dec((uint64_t)prev);
+        serial_write(" lost the keyboard to pid ");
+        serial_write_dec((uint64_t)p->pid);
+        serial_write("\n");
+    }
+}
+
+/* The focused window may change while its reader is already asleep in read(0):
+ * the read happened when that window was on top, then the user clicked another
+ * window away and back. Without this transfer the sleeping reader would never
+ * receive another byte, because the idle loop only routes keys to the pid the
+ * window manager names and only when that pid owns the keyboard. */
+void proc_input_focus(int pid)
+{
+    if (pid <= 0 || keyboard_owner() == pid)
+        return;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->pid != pid)
+            continue;
+        if (p->state == PROC_BLOCKED && p->blocked_on == BLOCK_INPUT)
+            proc_keyboard_claim(p);
+        return;
+    }
+}
+
 void proc_input_read(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
 {
     if (current < 0) {
@@ -1197,24 +1242,26 @@ void proc_input_read(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
     }
 
     struct proc *p = &table[current];
-    int prev = keyboard_owner();
-    if (prev != p->pid) {
-        keyboard_own(p->pid);
-        for (int i = 0; i < PROC_MAX; i++) {
-            struct proc *o = &table[i];
-            if (o->pid != prev || o->state != PROC_BLOCKED ||
-                o->blocked_on != BLOCK_INPUT)
-                continue;
-            o->in_ready = 2;
-            o->blocked_on = BLOCK_NONE;
-            o->state = PROC_READY;
-            serial_write("proc: pid ");
-            serial_write_dec((uint64_t)prev);
-            serial_write(" lost the keyboard to pid ");
-            serial_write_dec((uint64_t)p->pid);
-            serial_write("\n");
-        }
+    int target = desktop_key_pid();
+    /* Only the focused program window may claim the keyboard. A background
+     * window that calls read(0) used to take ownership unconditionally: the
+     * idle loop then saw focused != owner and sent every keystroke to the
+     * shell instead, so the focused window lost its typing until somebody
+     * clicked it again. A background reader hands the claim back and sleeps
+     * instead; proc_input_focus() gives it the keyboard when its window comes
+     * back to the front. */
+    if (target != p->pid) {
+        if (keyboard_owner() == p->pid)
+            keyboard_own(0);
+        p->in_buf = ubuf;
+        p->in_len = len;
+        p->in_ready = 0;
+        p->blocked_on = BLOCK_INPUT;
+        sched_switch(f, SWITCH_BLOCK, 0);
+        return;
     }
+    if (keyboard_owner() != p->pid)
+        proc_keyboard_claim(p);
 
     int n = keyboard_pop(p->pid, (void *)(uintptr_t)ubuf,
                          (int)(len > 4096ULL ? 4096ULL : len));
@@ -1244,11 +1291,10 @@ void proc_input_nonblock(struct syscall_frame *f, uint64_t ubuf, uint64_t len)
     struct proc *p = &table[current];
     /* A polling reader (vidplay's read_nb loop) never blocks in read(0), but
      * it still has to ask for the keyboard so the idle loop routes focused
-     * keystrokes to it instead of the shell. Claiming here is the non-blocking
-     * counterpart of proc_input_read()'s claim; keyboard_own() ignores a claim
-     * by the current owner, so the common path costs one compare. */
-    if (keyboard_owner() != p->pid)
-        keyboard_own(p->pid);
+     * keystrokes to it instead of the shell. Only the focused window may own
+     * it; a background poller reads nothing rather than stealing the claim. */
+    if (desktop_key_pid() == p->pid && keyboard_owner() != p->pid)
+        proc_keyboard_claim(p);
     int n = keyboard_pop(p->pid, (void *)(uintptr_t)ubuf,
                          (int)(len > 4096ULL ? 4096ULL : len));
     f->rax = n > 0 ? (uint64_t)n : 0;

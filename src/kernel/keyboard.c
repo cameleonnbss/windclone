@@ -245,7 +245,7 @@ enum { K_NORMAL, K_E0, K_E1 } kb_state;
  * so the two are joined by this ring: IRQ writes, the idle loop drains.
  * 64 bytes is far more than a human can type during one repaint.
  */
-#define KB_QUEUE 64
+#define KB_QUEUE 256
 static volatile char kb_queue[KB_QUEUE];
 static volatile int  kb_head, kb_tail;
 
@@ -287,7 +287,7 @@ int keyboard_take_char(void)
  * same iteration — and the visit is what runs syscalls. The two never interleave
  * on a core, and the volatile indices are the same discipline the console ring
  * above already keeps. */
-#define KB_CAP 64
+#define KB_CAP 256
 static volatile char cap_ring[KB_CAP];
 static volatile int  cap_head, cap_tail;
 static volatile int  cap_owner;          /* 0 = the console holds the keyboard */
