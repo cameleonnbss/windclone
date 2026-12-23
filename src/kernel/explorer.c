@@ -362,6 +362,122 @@ static const struct ex_nav_item {
     { "config",     "Configuration",  "etc",       WC_ICON_SETTINGS  },
 };
 
+/* Left folder tree: Bureau, Documents, Images and Telechargements expand to
+ * show their real subfolders. Rows are generated lazily from the VFS so a
+ * folder created in Explorer appears as soon as its parent is expanded. */
+#define EX_TREE_MAX 4
+#define EX_TREE_CHILD_MAX 16
+#define EX_SIDE_MAX 96
+static const int ex_tree_nav[EX_TREE_MAX] = { 0, 3, 5, 4 };
+static int ex_tree_open[EX_TREE_MAX];
+static int ex_tree_count[EX_TREE_MAX];
+static char ex_tree_child[EX_TREE_MAX][EX_TREE_CHILD_MAX][52];
+
+struct ex_side_row {
+    char label[52];
+    char path[96];
+    char full[96];
+    int navidx;
+    int treeidx;
+    int depth;
+};
+
+static int ex_tree_slot(int navidx)
+{
+    for (int i = 0; i < EX_TREE_MAX; i++)
+        if (ex_tree_nav[i] == navidx) return i;
+    return -1;
+}
+
+static void ex_tree_scan(int ti)
+{
+    if (ti < 0 || ti >= EX_TREE_MAX) return;
+    ex_tree_count[ti] = 0;
+    const char *base = ex_nav[ex_tree_nav[ti]].path;
+    char prefix[104];
+    int pl = 0;
+    while (base[pl] && pl < 90) { prefix[pl] = base[pl]; pl++; }
+    prefix[pl++] = '/';
+    prefix[pl] = '\0';
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && ex_tree_count[ti] < EX_TREE_CHILD_MAX; i++) {
+        const char *n = de.name;
+        while (*n == '/') n++;
+        if (strncmp(n, prefix, (size_t)pl) != 0) continue;
+        const char *rest = n + pl;
+        if (*rest == '\0') continue;
+        char comp[52]; int cl = 0;
+        while (rest[cl] && rest[cl] != '/' && cl < (int)sizeof comp - 1) { comp[cl] = rest[cl]; cl++; }
+        comp[cl] = '\0';
+        if (cl == 0) continue;
+        char full[96]; int fl = 0;
+        while (base[fl] && fl < 80) { full[fl] = base[fl]; fl++; }
+        full[fl++] = '/';
+        for (int k = 0; k < cl && fl < 95; k++) full[fl++] = comp[k];
+        full[fl] = '\0';
+        if (vfs_isdir(full) != 1) continue;
+        int seen = 0;
+        for (int k = 0; k < ex_tree_count[ti]; k++)
+            if (strcmp(ex_tree_child[ti][k], comp) == 0) { seen = 1; break; }
+        if (seen) continue;
+        ex_copy(ex_tree_child[ti][ex_tree_count[ti]], 52, comp);
+        ex_tree_count[ti]++;
+    }
+    for (int i = 0; i < ex_tree_count[ti]; i++)
+        for (int j = i + 1; j < ex_tree_count[ti]; j++)
+            if (ex_natcmp(ex_tree_child[ti][i], ex_tree_child[ti][j]) > 0) {
+                char t[52];
+                ex_copy(t, 52, ex_tree_child[ti][i]);
+                ex_copy(ex_tree_child[ti][i], 52, ex_tree_child[ti][j]);
+                ex_copy(ex_tree_child[ti][j], 52, t);
+            }
+}
+
+static int ex_build_side_rows(struct ex_side_row *rows, int cap)
+{
+    int n = 0;
+    for (int i = 0; i < EX_NAV_N && n < cap; i++) {
+        struct ex_side_row *r = &rows[n++];
+        ex_copy(r->label, 52, ex_nav[i].label);
+        ex_copy(r->path, 96, ex_nav[i].path);
+        ex_copy(r->full, 96, ex_nav[i].path);
+        r->navidx = i;
+        r->treeidx = ex_tree_slot(i);
+        r->depth = 0;
+        if (r->treeidx < 0 || !ex_tree_open[r->treeidx]) continue;
+        int ti = r->treeidx;
+        ex_tree_scan(ti);
+        if (ex_tree_count[ti] == 0) {
+            if (n < cap) {
+                struct ex_side_row *c = &rows[n++];
+                ex_copy(c->label, 52, "(vide)");
+                c->path[0] = '\0'; c->full[0] = '\0';
+                c->navidx = -2; c->treeidx = ti; c->depth = 1;
+            }
+            continue;
+        }
+        for (int k = 0; k < ex_tree_count[ti] && n < cap; k++) {
+            struct ex_side_row *c = &rows[n++];
+            ex_copy(c->label, 52, ex_tree_child[ti][k]);
+            ex_copy(c->full, 96, ex_nav[i].path);
+            int fl = ex_len(c->full);
+            if (fl < 95) c->full[fl++] = '/';
+            ex_copy(c->full + fl, 96 - fl, ex_tree_child[ti][k]);
+            ex_copy(c->path, 96, c->full);
+            c->navidx = -1;
+            c->treeidx = ti;
+            c->depth = 1;
+        }
+    }
+    return n;
+}
+
+static int ex_side_row_count(void)
+{
+    struct ex_side_row rows[EX_SIDE_MAX];
+    return ex_build_side_rows(rows, EX_SIDE_MAX);
+}
+
 static void ex_display_path(const char *path, char *out, int cap)
 {
     int o = 0;
@@ -2485,22 +2601,25 @@ int explorer_drop_target(int x, int y, int w, int h, int mx, int my,
     int list_cw = cw - preview_w;
 
     /* Sidebar: quick access and pinned favorites are folder targets. */
+    int side_n = ex_side_row_count();
     if (mx < x + EX_SIDE_W && my >= cy) {
-        if (my >= cy + 40 && my < cy + 40 + EX_NAV_N * EX_NAV_H) {
+        if (my >= cy + 40 && my < cy + 40 + side_n * EX_NAV_H) {
+            struct ex_side_row rows[EX_SIDE_MAX];
+            int rn = ex_build_side_rows(rows, EX_SIDE_MAX);
             int idx = (my - (cy + 40)) / EX_NAV_H;
-            if (idx >= 0 && idx < EX_NAV_N) {
+            if (idx >= 0 && idx < rn) {
                 *hx = x + 8; *hy = cy + 40 + idx * EX_NAV_H;
                 *hw = EX_SIDE_W - 16; *hh = EX_NAV_H - 2;
-                if (ex_nav[idx].path[0] != '\0' &&
-                    strcmp(ex_nav[idx].path, "net") != 0) {
-                    ex_copy(folder, foldcap, ex_nav[idx].path);
+                if (rows[idx].path[0] != '\0' &&
+                    strcmp(rows[idx].path, "net") != 0) {
+                    ex_copy(folder, foldcap, rows[idx].path);
                     return 1;
                 }
                 return 0;      /* root / network are not a single target */
             }
         }
         ex_favs_ensure_loaded();
-        int drive_hdr_y = cy + 40 + EX_NAV_N * EX_NAV_H + 12;
+        int drive_hdr_y = cy + 40 + side_n * EX_NAV_H + 12;
         int drive0 = drive_hdr_y + 22;
         int nv = volume_count();
         if (nv > 5) nv = 5;
@@ -2588,23 +2707,44 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
     gfx_fill(x + EX_SIDE_W - 1, y, 1, h, C_BORDER_CHROME);
 
     gfx_text_ui_bold(x + 16, y + 14, tr("quick_access"), C_MUTED_CHROME);
-    for (int i = 0; i < EX_NAV_N; i++) {
+    struct ex_side_row rows[EX_SIDE_MAX];
+    int side_n = ex_build_side_rows(rows, EX_SIDE_MAX);
+    for (int i = 0; i < side_n; i++) {
+        struct ex_side_row *r = &rows[i];
         int ry = y + 40 + i * EX_NAV_H;
         int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 &&
                   my >= ry && my < ry + EX_NAV_H - 2;
-        int active = strcmp(ex_path, ex_nav[i].path) == 0;
+        int active = (r->navidx >= 0) ? (strcmp(ex_path, r->path) == 0)
+                                      : (r->path[0] != '\0' && strcmp(ex_path, r->path) == 0);
         if (active)
             gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 5, C_ACTIVE_CHROME);
         else if (hot)
             gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 5, C_HOVER_CHROME);
-        gfx_blit_argb(wc_icon_pixels(ex_nav[i].icon, 16), 16, x + 16, ry + 6);
-        gfx_text_ui_ellipsis(x + 42, ry + 7, ex_nav[i].label, EX_SIDE_W - 52,
-                             C_INK_CHROME);
+        if (r->depth == 0) {
+            gfx_blit_argb(wc_icon_pixels(ex_nav[r->navidx].icon, 16), 16, x + 16, ry + 6);
+            gfx_text_ui_ellipsis(x + 42, ry + 7, r->label, EX_SIDE_W - 86, C_INK_CHROME);
+            if (r->treeidx >= 0) {
+                int tx = x + EX_SIDE_W - 48;
+                if (ex_tree_open[r->treeidx]) {
+                    gfx_fill(tx + 2, ry + 10, 2, 2, C_MUTED_CHROME);
+                    gfx_fill(tx + 4, ry + 12, 2, 2, C_MUTED_CHROME);
+                    gfx_fill(tx + 6, ry + 14, 2, 2, C_MUTED_CHROME);
+                    gfx_fill(tx + 4, ry + 16, 2, 2, C_MUTED_CHROME);
+                    gfx_fill(tx + 2, ry + 18, 2, 2, C_MUTED_CHROME);
+                } else {
+                    gfx_text_ui(x + EX_SIDE_W - 26, ry + 7, ">", C_MUTED_CHROME);
+                }
+            }
+        } else {
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, x + 38, ry + 6);
+            gfx_text_ui_ellipsis(x + 62, ry + 7, r->label, EX_SIDE_W - 76,
+                                 r->navidx == -2 ? C_MUTED_CHROME : C_INK_CHROME);
+        }
         if (active)
             gfx_fill(x + 8, ry + 5, 3, EX_NAV_H - 12, C_ACCENT_CHROME);
     }
 
-    int drive_hdr_y = y + 40 + EX_NAV_N * EX_NAV_H + 12;
+    int drive_hdr_y = y + 40 + side_n * EX_NAV_H + 12;
     gfx_text_ui_bold(x + 16, drive_hdr_y, tr("drives"), C_MUTED_CHROME);
     int drive0 = drive_hdr_y + 22;
     int nv = volume_count();
@@ -4397,11 +4537,29 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
     }
 
     /* Sidebar. */
+    struct ex_side_row side_rows[EX_SIDE_MAX];
+    int side_n = ex_build_side_rows(side_rows, EX_SIDE_MAX);
     if (mx < x + EX_SIDE_W) {
-        for (int i = 0; i < EX_NAV_N; i++) {
+        for (int i = 0; i < side_n; i++) {
             int ry = cy + 40 + i * EX_NAV_H;
             if (my >= ry && my < ry + EX_NAV_H - 2) {
-                ex_copy(ex_path, (int)sizeof ex_path, ex_nav[i].path);
+                struct ex_side_row *sr = &side_rows[i];
+                if (sr->treeidx >= 0 && sr->depth == 0 &&
+                    mx >= x + EX_SIDE_W - 34) {
+                    int ti = sr->treeidx;
+                    ex_tree_open[ti] = !ex_tree_open[ti];
+                    if (ex_tree_open[ti]) ex_tree_scan(ti);
+                    ex_scan();
+                    klog("wm: explorer tree %s %s", ex_tree_open[ti] ? "expand" : "collapse", sr->label);
+                    serial_write("explorer: nav tree ");
+                    serial_write(ex_tree_open[ti] ? "expand " : "collapse ");
+                    serial_write(sr->label);
+                    serial_write("\n");
+                    return 1;
+                }
+                if (sr->navidx == -2) return 1;
+                if (sr->path[0] == '\0' && sr->depth > 0) return 1;
+                ex_copy(ex_path, (int)sizeof ex_path, sr->path);
                 ex_hist_push(ex_path);
                 ex_path_save();
                 ex_sel = -1;
@@ -4418,15 +4576,18 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 serial_write("wm: explorer rows ");
                 serial_write_dec((uint64_t)ex_count);
                 serial_write("\n");
+                if (sr->depth > 0) {
+                    klog("wm: explorer tree folder %s", sr->full);
+                }
                 serial_write("explorer: nav pane select ");
-                serial_write(ex_nav[i].label);
+                serial_write(sr->depth > 0 ? sr->label : ex_nav[sr->navidx].label);
                 serial_write("\n");
                 return 1;
             }
         }
         /* Lecteurs: C: RAM store + mounted FAT volumes, live geometry. */
         {
-            int drive0 = cy + 40 + EX_NAV_N * EX_NAV_H + 12 + 22;
+            int drive0 = cy + 40 + side_n * EX_NAV_H + 12 + 22;
             int nv = volume_count();
             if (nv > 5) nv = 5;
             for (int i = 0; i < nv; i++) {
@@ -4461,7 +4622,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
         /* Favorites. */
         ex_favs_ensure_loaded();
-        int fav_header_y = cy + 40 + EX_NAV_N * EX_NAV_H + 12 + 22 +
+        int fav_header_y = cy + 40 + side_n * EX_NAV_H + 12 + 22 +
                            (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
         int fav0 = fav_header_y + 20;
         for (int i = 0; i < ex_fav_n; i++) {

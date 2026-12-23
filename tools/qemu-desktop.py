@@ -13252,7 +13252,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.435 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.436 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13263,7 +13263,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.435, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.436, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -13482,6 +13482,248 @@ def run_access_scenario(iso, shot=None):
     print("    ok: access -> taille 100/125/150 %, contraste eleve, appliques et persistes apres redemarrage")
 
 
+def run_navpane_scenario(iso, shot=None):
+    disk = _fresh_disk("navpane")
+    log, monp, qmpp = ("/tmp/wc-navpane.log", "/tmp/wc-navpane-mon", "/tmp/wc-navpane-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "mkdir /docs/Projets\n")
+        _settings_wait_after(log, mark, r"shell: md docs/Projets", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Chevron of Documents (row 3): expand the tree.
+        mark = _log_size(log)
+        mon.click(262, 309)
+        _settings_wait_after(log, mark, r"explorer: nav tree expand Documents", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-navpane-expanded.png")
+        # First child appears one row below Documents: click it to open at right.
+        mark = _log_size(log)
+        mon.click(150, 339)
+        _settings_wait_after(log, mark, r"wm: explorer address docs/Projets", 20)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Projets", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-navpane.png")
+        if shot:
+            mon.shot(shot)
+        # Collapse then expand again: chevron toggles both ways.
+        mark = _log_size(log)
+        mon.click(262, 309)
+        _settings_wait_after(log, mark, r"explorer: nav tree collapse Documents", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(262, 309)
+        _settings_wait_after(log, mark, r"explorer: nav tree expand Documents", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-navpane-tree.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: navpane -> arbre Bureau/Documents/Images/Telechargements depliable, chevron et ouverture du sous-dossier a droite")
+
+
+def run_calcsci_scenario(iso, shot=None):
+    disk = _fresh_disk("calcsci")
+    log, monp, qmpp = ("/tmp/wc-calcsci.log", "/tmp/wc-calcsci-mon", "/tmp/wc-calcsci-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("calc")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"calc: ready", 20)
+        time.sleep(0.4)
+        # Toggle button: Standard -> Scientifique -> Standard -> Scientifique.
+        for want in (r"calc: mode scientifique", r"calc: mode standard", r"calc: mode scientifique"):
+            mark = _log_size(log)
+            mon.click(254, 131)
+            _settings_wait_after(log, mark, want, 20)
+            time.sleep(0.2)
+        # sqrt(9) = 3.
+        mark = _log_size(log)
+        mon.type_text("9")
+        mon.click(334, 311)
+        mon.click(248, 465)
+        _settings_wait_after(log, mark, r"calc: sqrt\(9\) = 3", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-calcsci-sqrt.png")
+        # 5 squared = 25.
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.type_text("5")
+        mon.click(420, 311)
+        mon.click(248, 465)
+        _settings_wait_after(log, mark, r"calc: \(5\) \* \(5\) = 25", 20)
+        # sin(0) = 0, 50% = 0.5 and memory M+/M-/MR/MC.
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.click(248, 289)
+        mon.type_text("0")
+        mon.click(334, 333)
+        mon.click(248, 465)
+        _settings_wait_after(log, mark, r"calc: sin\(0\) = 0", 20)
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.type_text("50")
+        mon.click(506, 355)
+        mon.click(248, 465)
+        _settings_wait_after(log, mark, r"calc: 50 % + = 0\.5", 20)
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.type_text("7")
+        mon.click(327, 131)
+        _settings_wait_after(log, mark, r"calc: memoire stockee", 20)
+        mon.click(334, 355)
+        mark = _log_size(log)
+        mon.type_text("3")
+        mon.click(327, 131)
+        _settings_wait_after(log, mark, r"calc: memoire stockee", 20)
+        mon.click(334, 355)
+        mark = _log_size(log)
+        mon.click(423, 131)
+        _settings_wait_after(log, mark, r"calc: memoire rappelee", 20)
+        mon.click(248, 465)
+        _settings_wait_after(log, mark, r"calc: 10 = 10", 20)
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.type_text("2")
+        mon.click(375, 131)
+        _settings_wait_after(log, mark, r"calc: memoire soustraite", 20)
+        mon.click(334, 355)
+        mark = _log_size(log)
+        mon.click(471, 131)
+        _settings_wait_after(log, mark, r"calc: memoire effacee", 20)
+        # Leave a visible scientific calculation on screen for the capture.
+        mon.type_text("9")
+        mon.click(334, 311)
+        mark = _log_size(log)
+        mon.click(248, 465)
+        _settings_wait_after(log, mark, r"calc: sqrt\(9\) = 3", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-calcsci.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calcsci -> bascule Standard/Scientifique, sin, sqrt, x2, %, memoire M+ M- MR MC")
+
+
+def run_notewrap_scenario(iso, shot=None):
+    disk = _fresh_disk("notewrap")
+    log, monp, qmpp = ("/tmp/wc-notewrap.log", "/tmp/wc-notewrap-mon", "/tmp/wc-notewrap-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("Bonjour tout le monde, ceci est une phrase assez longue pour montrer le retour automatique a la ligne dans le bloc-notes.\nDeuxieme ligne")
+        time.sleep(0.5)
+        _settings_wait_after(log, mark, r"notewin: status line 2 col \d+ encoding UTF-8", 20)
+        # Open Format menu.
+        mon.click(565, 104)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notewrap-menu.png")
+        # Toggle wrap off, then on again.
+        mark = _log_size(log)
+        mon.click(620, 134)
+        _settings_wait_after(log, mark, r"notewin: format wrap off", 20)
+        _settings_wait_after(log, mark, r"notewin: wrap off", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notewrap-off.png")
+        mon.click(565, 104)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(620, 134)
+        _settings_wait_after(log, mark, r"notewin: format wrap on", 20)
+        _settings_wait_after(log, mark, r"notewin: wrap on", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-notewrap.png")
+        if shot:
+            mon.shot(shot)
+        # Menu + status bar snapshot with the checkbox checked.
+        mon.click(565, 104)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notewrap-status.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: notewrap -> menu Format, Retour automatique a la ligne on/off, barre d'etat Ligne/Colonne/UTF-8")
+
+
+def run_screenshot_scenario(iso, shot=None):
+    disk = _fresh_disk("screenshot")
+    log, monp, qmpp = ("/tmp/wc-screenshot.log", "/tmp/wc-screenshot-mon", "/tmp/wc-screenshot-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-shift-s")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Shift\+S", 20)
+        _settings_wait_after(log, mark, r"snipping: started", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-screenshot-dim.png")
+        mark = _log_size(log)
+        mon.drag(200, 180, 400, 300)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-screenshot-saved.png")
+        if shot:
+            mon.shot(shot)
+        txt = open(log, errors="replace").read()[mark:]
+        sm = re.search(r"snipping: saved (/Images/Captures/Capture_\d{8}-\d{6}\.png) 400x300", txt)
+        if not sm:
+            raise SystemExit("screenshot: saved path missing in log")
+        saved = sm.group(1)
+        if "wm: notification pushed" not in txt:
+            raise SystemExit("screenshot: confirmation notification missing")
+        # Verify the saved PNG exists in the VFS by copying it back with the shell.
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("cmd")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        mark2 = _log_size(log)
+        _ui_term_type(mon, W, H, "copy " + saved + " /tmp/v.png\n")
+        _settings_wait_after(log, mark2, r"shell: copied /Images/Captures/Capture_\d{8}-\d{6}\.png -> /tmp/v\.png", 30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-screenshot-file.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: screenshot -> Win+Shift+S assombrit, selection souris 400x300, PNG horodate dans /Images/Captures et notification")
+
+
+def run_neticon_scenario(iso, shot=None):
+    disk = _fresh_disk("neticon")
+    log, monp, qmpp = ("/tmp/wc-neticon.log", "/tmp/wc-neticon-mon", "/tmp/wc-neticon-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.click(W - 200, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: tray net connected", 20)
+        _settings_wait_after(log, mark, r"wm: network panel opened", 30)
+        _settings_wait_after(log, mark, r"control: page reseau", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-neticon.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: neticon -> icone reseau connectee dans la zone de notification, clic ouvre la page reseau des Parametres")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -13548,6 +13790,26 @@ def main():
 
     if sc == "access":
         run_access_scenario(iso, shot)
+        return
+
+    if sc == "navpane":
+        run_navpane_scenario(iso, shot)
+        return
+
+    if sc == "calcsci":
+        run_calcsci_scenario(iso, shot)
+        return
+
+    if sc == "notewrap":
+        run_notewrap_scenario(iso, shot)
+        return
+
+    if sc == "screenshot":
+        run_screenshot_scenario(iso, shot)
+        return
+
+    if sc == "neticon":
+        run_neticon_scenario(iso, shot)
         return
 
     for name, fn in [

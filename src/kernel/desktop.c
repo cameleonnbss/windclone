@@ -5018,6 +5018,12 @@ static void draw_ctx(void)
 #define NOTIF_ROW 40
 static char notif_title[NOTIF_MAX][32];
 
+/* Screenshot region selection (Win+Shift+S). */
+extern int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap);
+static int snip_mode;
+static int snip_dragging;
+static int snip_x0, snip_y0, snip_x1, snip_y1;
+
 /* toast */
 static int toast_open;
 static char toast_title[32];
@@ -5743,6 +5749,7 @@ int desktop_secure_open_active(void) { return secure_open != 0; }
 int desktop_shutdown_box_active(void) { return shutdown_box != 0; }
 int desktop_typing(void)
 {
+    if (snip_mode) return 1;
     int f = focused();
     int fk = f >= 0 ? wins[f].kind : -1;
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
@@ -5757,6 +5764,7 @@ int desktop_typing(void)
 
 int desktop_key_char(int ch)
 {
+    if (snip_mode) return 0;
     if (shutdown_box) {
         if (ch == 27) { shutdown_box = 0; painted_once = 0; return 1; }
         if (ch == 'a' || ch == 'A') { shutdown_box = 0; painted_once = 0; power_shutdown(); }
@@ -6560,6 +6568,28 @@ void desktop_key(int ev)
 
     int W = gfx_width();
     int H = gfx_height();
+
+    if (ev == WC_SYS_SNIP) {
+        serial_write("wm: shortcut Win+Shift+S\n");
+        snip_mode = 1;
+        snip_dragging = 0;
+        snip_x0 = snip_x1 = 0;
+        snip_y0 = snip_y1 = 0;
+        serial_write("snipping: started\n");
+        klog("wm: snip started");
+        painted_once = 0;
+        return;
+    }
+    if (snip_mode) {
+        if (ev == WC_SYS_ESCAPE) {
+            snip_mode = 0;
+            snip_dragging = 0;
+            serial_write("snipping: cancelled\n");
+            klog("wm: snip cancelled");
+            painted_once = 0;
+        }
+        return;
+    }
 
     /* A shortcut acts somewhere else on the desktop, so the calendar flyout -
      * the only panel that can sit in front of the work area here - closes
@@ -10523,6 +10553,62 @@ void desktop_frame(void)
             }
         }
     }
+    int snip_frame = snip_mode;
+    if (snip_mode) {
+        if (!snip_dragging) {
+            if (press && left) {
+                snip_dragging = 1;
+                snip_x0 = mx; snip_y0 = my;
+                snip_x1 = mx; snip_y1 = my;
+            } else if (press && !left) {
+                snip_dragging = 1;
+                snip_x0 = mx; snip_y0 = my;
+                snip_x1 = mx; snip_y1 = my;
+            }
+        } else {
+            snip_x1 = mx; snip_y1 = my;
+        }
+        if (snip_dragging && !left) {
+            int ax = snip_x0 < snip_x1 ? snip_x0 : snip_x1;
+            int ay = snip_y0 < snip_y1 ? snip_y0 : snip_y1;
+            int bx = snip_x0 > snip_x1 ? snip_x0 : snip_x1;
+            int by = snip_y0 > snip_y1 ? snip_y0 : snip_y1;
+            if (ax < 0) ax = 0;
+            if (ay < 0) ay = 0;
+            if (bx > W) bx = W;
+            if (by > H) by = H;
+            int sw = bx - ax, sh = by - ay;
+            if (sw >= 4 && sh >= 4) {
+                char path[128];
+                if (snip_save_region(ax, ay, sw, sh, path, (int)sizeof path)) {
+                    serial_write("snipping: saved ");
+                    serial_write(path);
+                    serial_write(" ");
+                    serial_write_dec((uint64_t)sw);
+                    serial_write("x");
+                    serial_write_dec((uint64_t)sh);
+                    serial_write("\n");
+                    desktop_notify("Capture d'ecran", "Image enregistree dans /Images/Captures", -1);
+                    klog("wm: snip saved %s", path);
+                } else {
+                    serial_write("snipping: failed\n");
+                    klog("wm: snip failed");
+                }
+            } else {
+                serial_write("snipping: cancelled\n");
+                klog("wm: snip cancelled");
+            }
+            snip_mode = 0;
+            snip_dragging = 0;
+            painted_once = 0;
+        }
+        press = 0;
+        right_press = 0;
+        wheel = 0;
+        left = 0;
+        painted_once = 0;
+        snip_frame = 1;
+    }
     if (rubber_armed) {
         if (!left) {
             rubber_armed = 0;
@@ -11008,7 +11094,7 @@ void desktop_frame(void)
                   || (cal_open != prev_cal_open)
                   || (run_open != prev_run_open)
                   || (ctx_open != prev_ctx_open)
-                  || sw_open || prev_sw_open
+                  || sw_open || prev_sw_open || snip_frame
                   || !gfx_has_backbuffer();
     /* Output is partial damage, not structure: a program or the terminal
      * writing must keep repainting only its own rect. It still stops motion
@@ -11507,6 +11593,32 @@ void desktop_frame(void)
     if (night_light)
         gfx_blend_rect(0, 0, W, H, gfx_rgb(0xFF, 0xC8, 0x64), 60);
     dnd_draw_overlay(mx, my, W, H);
+    if (snip_mode) {
+        if (!snip_dragging) {
+            gfx_blend_rect(0, 0, W, H, C_BLACK, 150);
+        } else {
+            int ax = snip_x0 < snip_x1 ? snip_x0 : snip_x1;
+            int ay = snip_y0 < snip_y1 ? snip_y0 : snip_y1;
+            int bx = snip_x0 > snip_x1 ? snip_x0 : snip_x1;
+            int by = snip_y0 > snip_y1 ? snip_y0 : snip_y1;
+            if (ax < 0) ax = 0;
+            if (ay < 0) ay = 0;
+            if (bx > W) bx = W;
+            if (by > H) by = H;
+            if (ay > 0) gfx_blend_rect(0, 0, W, ay, C_BLACK, 150);
+            if (by < H) gfx_blend_rect(0, by, W, H - by, C_BLACK, 150);
+            if (ax > 0) gfx_blend_rect(0, ay, ax, by - ay, C_BLACK, 150);
+            if (bx < W) gfx_blend_rect(bx, ay, W - bx, by - ay, C_BLACK, 150);
+            gfx_frame(ax, ay, bx - ax, by - ay, C_ACCENT);
+            gfx_frame(ax + 1, ay + 1, bx - ax - 2, by - ay - 2, C_WHITE);
+        }
+        const char *hint = "Choisissez une zone a capturer - Echap pour annuler";
+        int hw = gfx_text_ui_width(hint);
+        int hx = (W - hw) / 2;
+        if (hx < 8) hx = 8;
+        gfx_round_rect(hx - 12, 12, hw + 24, 28, 6, C_BLACK);
+        gfx_text_ui(hx, 19, hint, C_WHITE);
+    }
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
     dnd_draw_cursor_badge(mx, my);
 

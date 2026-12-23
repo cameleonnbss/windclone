@@ -670,6 +670,14 @@ static void keyboard_decode(uint8_t sc)
         win_down = 0;
         return;
     }
+    /* Win+Shift+S starts the interactive screen capture. */
+    if (base == 0x1F && win_down && shift_down && !ctrl_down && !alt_down &&
+        !desktop_run_is_open()) {
+        sys_push(WC_SYS_SNIP);
+        win_chord = 1;
+        win_down = 0;
+        return;
+    }
     /* Win+S opens global search. */
     if (base == 0x1F && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_SEARCH);

@@ -117,21 +117,22 @@ static const char *L(int r,int c) {
         {"1","2","3","+"},
         {"+/-","0",".","="},
     };
-    static const char *sc[8][4] = {
+    static const char *sc[9][4] = {
         {"sin","cos","tan","log"},
-        {"ln","sqrt","x^y","+/-"},
+        {"ln","sqrt","x2","x^y"},
         {"(",")","pi","e"},
         {"CE","C","DEL","%"},
         {"7","8","9","/"},
         {"4","5","6","*"},
         {"1","2","3","-"},
-        {"0",".","=","+"},
+        {"0",".","+/-","+"},
+        {"=","","",""},
     };
     if (sci) return sc[r][c];
     return std[r][c];
 }
 
-static int nrows(void) { return sci ? 8 : 6; }
+static int nrows(void) { return sci ? 9 : 6; }
 static int ncols(void) { return 4; }
 
 /* ---- parser ---- */

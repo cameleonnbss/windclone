@@ -55,13 +55,16 @@ static int page_lines = 18;
  * session file so it survives a reboot like the tabs do. */
 static int font_sel = 0;   /* 0 Selawik, 1 Grande, 2 Gras */
 static int font_menu = 0;
+static int format_menu = 0;
+static int status_logged = 0;
+static int status_last_line = -1, status_last_col = -1;
 static int zoom_pct = 100;
 static const int zoom_levels[6] = { 75, 100, 125, 150, 175, 200 };
 static int zoom_idx = 1;
 static const char *const font_names[3] = { "Selawik", "Grande", "Gras" };
-static const char *const note_labels[8] = {
+static const char *const note_labels[9] = {
     "Nouveau", "Ouvrir", "Enregistrer", "Annuler",
-    "Rétablir", "Rechercher", "Police", "Fermer"
+    "Rétablir", "Rechercher", "Police", "Format", "Fermer"
 };
 
 static int n_line_h(void)
@@ -99,6 +102,24 @@ static int note_police_x(int wx)
     for (int i = 0; i < 6; i++)
         bx += gfx_text_ui_width(note_labels[i]) + 12;
     return bx;
+}
+
+static int note_format_x(int wx)
+{
+    int bx = note_police_x(wx);
+    bx += gfx_text_ui_width(note_labels[6]) + 12;
+    return bx;
+}
+
+static void note_status_caret(int *line, int *col)
+{
+    int l = 1, c = 1;
+    for (int i = 0; i < caret && i < buf_len; i++) {
+        if (buf[i] == '\n') { l++; c = 1; }
+        else if (buf[i] != '\r') c++;
+    }
+    if (line) *line = l;
+    if (col) *col = c;
 }
 
 /* Multi-document tabs: the active document lives in the globals above and is
@@ -932,7 +953,8 @@ void notewin_wheel(int delta){
 void notewin_open(const char *path){
     active=1;
     ntab=1; curtab=0;
-    font_sel=0; font_menu=0; zoom_idx=1; zoom_pct=100;
+    font_sel=0; font_menu=0; format_menu=0; zoom_idx=1; zoom_pct=100;
+    status_logged=0; status_last_line=-1; status_last_col=-1;
     reset_doc(); has_file=0; filename[0]='\0';
     tab_save();
     if(path){ do_open_path(path); }
@@ -1248,6 +1270,10 @@ void notewin_key(int ch){
         if(ch==27){ font_menu=0; return; }
         font_menu=0;
     }
+    if(format_menu){
+        if(ch==27){ format_menu=0; return; }
+        format_menu=0;
+    }
     caret_show_until = (unsigned)timer_ticks() + 500;
     /* escape sequences: arrows, Home/End, Delete, PageUp/PageDown */
     if(esc_state==1){
@@ -1391,6 +1417,18 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     (void)ww;(void)wh;
     if(!active) return;
     /* menu bar buttons at top: y in [wy, wy+24) */
+    if(format_menu){
+        int px=note_format_x(wx), py=wy+26, mw=250, mh=32;
+        if(mx>=px && mx<px+mw && my>=py && my<py+mh){
+            wrap = !wrap;
+            format_menu = 0;
+            vcount = 0;
+            serial_write(wrap ? "notewin: wrap on\n" : "notewin: wrap off\n");
+            serial_write(wrap ? "notewin: format wrap on\n" : "notewin: format wrap off\n");
+            return;
+        }
+        format_menu=0;
+    }
     if(font_menu){
         int px=note_police_x(wx), py=wy+26, mw=170;
         if(mx>=px && mx<px+mw && my>=py && my<py+80){
@@ -1410,7 +1448,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     }
     if(my >= wy && my < wy+24){
         int x=wx+4;
-        for(int i=0;i<8;i++){
+        for(int i=0;i<9;i++){
             int lw = gfx_text_ui_width(note_labels[i])+8;
             if(mx>=x && mx<x+lw){
                 if(i==0) do_new();
@@ -1419,8 +1457,9 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
                 else if(i==3){ do_undo(); }
                 else if(i==4){ do_redo(); }
                 else if(i==5){ dlg=DLG_FIND; find_focus=0; }
-                else if(i==6){ font_menu=!font_menu; }
-                else if(i==7){ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
+                else if(i==6){ font_menu=!font_menu; format_menu=0; }
+                else if(i==7){ format_menu=!format_menu; font_menu=0; }
+                else if(i==8){ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
                 return;
             }
             x+=lw+4;
@@ -1483,6 +1522,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         return;
     }
     /* text area click -> place caret */
+    if(my >= wy+wh-22) return;
     rebuild_vlines(ww-8);
     int line_h=n_line_h();
     int y0 = wy+50;
@@ -1512,9 +1552,9 @@ void notewin_draw(int x,int y,int w,int h){
     int by=y+2;
     gfx_fill(x,by,w,22,N_BAR);
     int bx=x+4;
-    for(int i=0;i<8;i++){
+    for(int i=0;i<9;i++){
         int lw=gfx_text_ui_width(note_labels[i])+8;
-        uint32_t bg = (i==6 && font_menu) ? N_SEL : N_BTN;
+        uint32_t bg = ((i==6 && font_menu) || (i==7 && format_menu)) ? N_SEL : N_BTN;
         gfx_fill(bx,by+2,lw,18,bg);
         gfx_text_ui(bx+4,by+4,note_labels[i],N_INK);
         bx+=lw+4;
@@ -1536,8 +1576,9 @@ void notewin_draw(int x,int y,int w,int h){
             gfx_text_ui(tx0+6,y+29,tl,N_INK);
         }
     }
-    /* text area */
-    int tx=x+4, ty=y+50, tw=w-8, th=h-54;
+    /* text area (the bottom 22 px are the status bar) */
+    int tx=x+4, ty=y+50, tw=w-8, th=h-54-22;
+    if (th < 10) th = 10;
     gfx_fill(tx,ty,tw,th,N_FIELD);
     gfx_frame(tx,ty,tw,th,N_EDGE);
     int line_h=n_line_h();
@@ -1687,5 +1728,47 @@ void notewin_draw(int x,int y,int w,int h){
             if(i==font_sel) gfx_fill(px+2,iy,mw-4,22,N_SEL);
             gfx_text_ui(px+12,iy+5,font_names[i],N_INK);
         }
+    }
+    if(format_menu){
+        int px=note_format_x(x), py=y+26, mw=250, mh=32;
+        gfx_fill(px,py,mw,mh,N_DIALOG);
+        gfx_frame(px,py,mw,mh,N_EDGE);
+        gfx_fill(px+10,py+9,14,14,N_FIELD);
+        gfx_frame(px+10,py+9,14,14,N_EDGE);
+        if(wrap) gfx_fill(px+13,py+12,8,8,N_INK);
+        gfx_text_ui(px+32,py+9,"Retour automatique a la ligne",N_INK);
+    }
+    /* Status bar: line, column and encoding of the caret. */
+    {
+        int sy = y + h - 22;
+        gfx_fill(x, sy, w, 22, N_BAR);
+        gfx_fill(x, sy, w, 1, N_EDGE);
+        int ln, col;
+        note_status_caret(&ln, &col);
+        if (!status_logged || ln != status_last_line || col != status_last_col) {
+            status_logged = 1;
+            status_last_line = ln;
+            status_last_col = col;
+            serial_write("notewin: status line ");
+            serial_write_dec((uint64_t)ln);
+            serial_write(" col ");
+            serial_write_dec((uint64_t)col);
+            serial_write(" encoding UTF-8\n");
+        }
+        char sb[96]; int sn = 0;
+        const char *p1 = "Ligne "; while (*p1 && sn < 80) sb[sn++] = *p1++;
+        char nb[12]; int nl = 0; int v = ln;
+        if (v == 0) nb[nl++] = '0';
+        while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+        while (nl > 0 && sn < 80) sb[sn++] = nb[--nl];
+        const char *p2 = ", Colonne "; while (*p2 && sn < 90) sb[sn++] = *p2++;
+        nl = 0; v = col;
+        if (v == 0) nb[nl++] = '0';
+        while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+        while (nl > 0 && sn < 90) sb[sn++] = nb[--nl];
+        sb[sn] = '\0';
+        gfx_text_ui(x + 8, sy + 4, sb, N_INK);
+        const char *enc = "Encodage : UTF-8";
+        gfx_text_ui(x + w - 8 - gfx_text_ui_width(enc), sy + 4, enc, N_MUTED);
     }
 }
