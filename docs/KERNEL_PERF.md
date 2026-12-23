@@ -77,3 +77,24 @@ keys (pid 14) sleeps in the background while three cpuhogs burn CPU in their
 windows; frames keep painting (158 -> 166), `tasklist` lists 5 processes, the
 shell runs commands with no key loss, and switching focus back to the keys
 window delivers `hello` whole (`keys: line 'hello' len 5 pid 14`).
+
+## Stability: error paths and readable panics (0.1.451)
+
+- `kmalloc()` rejects any request larger than the 64 MiB arena before the
+  16-byte alignment step, so a near-SIZE_MAX allocation returns NULL instead
+  of wrapping to a tiny block (the old path could silently corrupt the heap).
+- `kerrtest` (shell) exercises four error paths and reports each on serial:
+  missing file (`vfs_open` -> -2), NULL write buffer (`vfs_write` -> -14),
+  oversized `kmalloc`/`kcalloc` -> NULL, and a writable file filled until the
+  512 KiB tmpfs cap returns a short write; it then removes the file and
+  checks that no descriptor leaked and the path is gone again.
+- The tiny user stack path stays covered by `/bin/deep` and the guard-page
+  check in the `stacks` scenario (task killed, machine alive).
+- `panic()` and the fatal ring-0 exception path print a readable banner on
+  the serial console (`WINDCLONE KERNEL PANIC`, `reason: ...`,
+  `machine halted - no reboot loop`) and paint the same reason on the
+  framebuffer (`kpanic_screen`), so QEMU no longer shows only a black screen.
+  `kpanic` is the deliberate test trigger.
+
+`python3 tools/qemu-desktop.py windclone.iso kerr` and `... kpanic` pass;
+the `fault` and `stacks` scenarios were rerun green.

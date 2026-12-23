@@ -7076,6 +7076,37 @@ def scenario_actions(sc, mon, W, H):
         print("MEMLOAD OK: 30 windows, heap %d -> %d bytes, frames %d -> %d"
               % (mapped0, mapped1, free0, free1))
 
+    elif sc == "kerr":
+        # Kernel error-path selftest: missing file, NULL buffer, oversized
+        # allocation and a full writable store must fail cleanly and leave
+        # the shell and descriptor table intact.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("kerrtest\n")
+        wait_serial_after(start, r"kerrtest: PASS", timeout=60)
+        start = len(read_log())
+        mon.type_fast("echo after kerr\n")
+        wait_serial_after(start, r"shell: echo exited with 0", timeout=20)
+
+    elif sc == "kpanic":
+        # A deliberate panic must print a readable banner on the serial
+        # console (the QEMU console), not halt silently or show a black
+        # screen only.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("kpanic\n")
+        end, _ = wait_serial_after(start, r"WINDCLONE KERNEL PANIC", timeout=15)
+        end, _ = wait_serial_after(
+            end, r"reason: test panic requested by shell \(expected\)",
+            timeout=10)
+        wait_serial_after(
+            end, r"machine halted - no reboot loop", timeout=10)
+        print("KPANIC OK: readable panic banner on console")
+
     elif sc == "udp":
         # Four sockets opened by udptest send distinct datagrams to the host
         # echo server at 10.0.2.2:9099; each reply must arrive on its own
@@ -10638,6 +10669,13 @@ MARKERS = {
     "kerneltask": ["keys: waiting for keys",
                    "keys: line 'hello' len 5",
                    "shell: echo exited with 0"],
+    "kerr":      ["kerrtest: missing file ok", "kerrtest: null alloc ok",
+                  "kerrtest: null write ok", "kerrtest: disk full ok",
+                  "kerrtest: cleanup ok", "kerrtest: PASS",
+                  "shell: echo exited with 0"],
+    "kpanic":    ["WINDCLONE KERNEL PANIC",
+                  "reason: test panic requested by shell (expected)",
+                  "machine halted - no reboot loop"],
     "unzip":     ["unzip: read", "b readme.txt", "b notes.md",
                   "b packed.dat", "b fixed.bl", "b stored.bl",
                   "unzip: skipped folder demo/", "b demo/__init__.py",

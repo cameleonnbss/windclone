@@ -52,6 +52,8 @@
 #define SHELL_COLS 62
 #define SHELL_CWD_MAX 72
 
+void panic(const char *why);
+
 static char shell_cwd[SHELL_CWD_MAX];
 static char shell_user[32];
 static char fat_cwd_path[96];
@@ -2757,6 +2759,8 @@ static void cmd_kstack(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_perf(int argc, const char *const *argv);
 static void cmd_memload(int argc, const char *const *argv);
+static void cmd_kerrtest(int argc, const char *const *argv);
+static void cmd_kpanic(int argc, const char *const *argv);
 static void cmd_dmesg(int argc, const char *const *argv);
 static void cmd_errlog(int argc, const char *const *argv);
 static void cmd_color(int argc, const char *const *argv);
@@ -2930,6 +2934,10 @@ static void run_line(char *line, int len, const char *origin)
         cmd_perf(argc, argv);
     else if (ci_equal(argv[0], "memload"))
         cmd_memload(argc, argv);
+    else if (ci_equal(argv[0], "kerrtest"))
+        cmd_kerrtest(argc, argv);
+    else if (ci_equal(argv[0], "kpanic"))
+        cmd_kpanic(argc, argv);
     else if (ci_equal(argv[0], "taskkill") || ci_equal(argv[0], "kill"))
         cmd_taskkill(argc, argv);
     else if (ci_equal(argv[0], "dmesg"))
@@ -4670,6 +4678,110 @@ static void cmd_memload(int argc, const char *const *argv)
     serial_write_dec((uint64_t)proc_live_count());
     serial_write("\n");
     put_line("MEMLOAD: done");
+}
+
+/* Error-path selftest: missing file, NULL buffer, oversized allocation and a
+ * full writable store. Each must return an error, leave the kernel alive and
+ * return every descriptor and byte to the state it found. The user-stack
+ * overflow path is covered by /bin/deep in the `stacks` scenario. */
+static void cmd_kerrtest(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    int fails = 0;
+    unsigned open0 = vfs_open_count();
+
+    int64_t fd = vfs_open("/no/such/kerrtest.txt");
+    if (fd == WC_ENOENT) {
+        serial_write("kerrtest: missing file ok (error -2)\n");
+    } else {
+        if (fd >= 0) vfs_close((int)fd);
+        serial_write("kerrtest: missing file FAILED\n");
+        fails++;
+    }
+
+    void *huge = kmalloc((size_t)-1);
+    void *huge2 = kcalloc((size_t)-1, 4);
+    if (huge == NULL && huge2 == NULL) {
+        serial_write("kerrtest: null alloc ok\n");
+    } else {
+        if (huge) kfree(huge);
+        if (huge2) kfree(huge2);
+        serial_write("kerrtest: null alloc FAILED\n");
+        fails++;
+    }
+    void *tiny = kmalloc(0);
+    if (tiny != NULL) kfree(tiny);
+    else { serial_write("kerrtest: zero alloc FAILED\n"); fails++; }
+
+    fd = vfs_open_flags("/tmp/kerrtest.bin",
+                        WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) {
+        serial_write("kerrtest: open scratch FAILED\n");
+        fails++;
+    } else {
+        int64_t wr = vfs_write((int)fd, NULL, 4);
+        if (wr == WC_EFAULT) {
+            serial_write("kerrtest: null write ok (error -14)\n");
+        } else {
+            serial_write("kerrtest: null write FAILED\n");
+            fails++;
+        }
+
+        static uint8_t fill[4096];
+        for (size_t i = 0; i < sizeof fill; i++)
+            fill[i] = (uint8_t)(i * 7 + 1);
+        uint64_t total = 0;
+        int short_write = 0;
+        int64_t last = 0;
+        for (int i = 0; i < 300; i++) {
+            last = vfs_write((int)fd, fill, sizeof fill);
+            if (last <= 0) {
+                short_write = 1;
+                break;
+            }
+            total += (uint64_t)last;
+            if (last < (int64_t)sizeof fill) {
+                short_write = 1;
+                break;
+            }
+        }
+        vfs_close((int)fd);
+        if (short_write && total > 0) {
+            serial_write("kerrtest: disk full ok after ");
+            serial_write_dec(total);
+            serial_write(" bytes (short write)\n");
+        } else {
+            serial_write("kerrtest: disk full FAILED\n");
+            fails++;
+        }
+        int64_t rm = vfs_remove("/tmp/kerrtest.bin");
+        int64_t gone = vfs_open("/tmp/kerrtest.bin");
+        if (gone >= 0) vfs_close((int)gone);
+        if (rm == 0 && gone == WC_ENOENT && vfs_open_count() == open0) {
+            serial_write("kerrtest: cleanup ok (file gone, no fd leak)\n");
+        } else {
+            serial_write("kerrtest: cleanup FAILED\n");
+            fails++;
+        }
+    }
+
+    if (fails == 0)
+        serial_write("kerrtest: PASS\n");
+    else {
+        serial_write("kerrtest: FAIL ");
+        serial_write_dec((uint64_t)fails);
+        serial_write("\n");
+    }
+    put_line(fails == 0 ? "KERRTEST: PASS" : "KERRTEST: FAIL");
+}
+
+/* Deliberate kernel panic for the readable-panic scenario. Halts the machine;
+ * only tests call it. */
+static void cmd_kpanic(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    serial_write("shell: kpanic requested\n");
+    panic("test panic requested by shell (expected)");
 }
 
 static void cmd_perf(int argc, const char *const *argv)
