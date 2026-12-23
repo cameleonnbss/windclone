@@ -41,6 +41,8 @@
 #include "syscall.h"
 #include "usermode.h"
 #include "version.h"
+#include "sysinfo.h"
+#include "update.h"
 #include "proc.h"
 #include "gfx.h"
 #include "desktop.h"
@@ -283,6 +285,7 @@ __asm__(
 
 void kmain_c(void)
 {
+    int boot_installer_mode = 0;
     /* 1. Serial first: it works on BIOS *and* UEFI, and gives us
      *    a log in QEMU / CI even without a display. */
     serial_init();
@@ -397,6 +400,12 @@ void kmain_c(void)
      *    is the first data in the system that is *not* part of the kernel
      *    image - the seam the ELF loader plugs into next. */
     if (initrd_init() == 0) {
+        /* Boot menu entries can add a small marker module: installer.flag
+         * starts the install wizard at boot, safemode.flag selects the
+         * minimal safe mode configuration. */
+        wc_set_safe_mode(initrd_has_module("safemode.flag") ? 1 : 0);
+        boot_installer_mode = initrd_has_module("installer.flag") ? 1 : 0;
+        if (boot_installer_mode) serial_write("boot: installer mode selected\n");
         serial_write("initrd: ");
         serial_write(initrd_module_path());
         serial_write(" (");
@@ -573,13 +582,18 @@ void kmain_c(void)
         serial_write("step: vfs ok\n");
         disk_init();
         fat16_init();
+        update_boot();
         desktop_account_load();
+        if (!wc_safe_mode()) {
                  settings_load();
          /* load taskbar settings */
          { char b[64]; int len = state_load("/taskbar.ini", b, sizeof b); if (len > 0) { b[len]='\0'; taskbar_seconds = (b[0]=='1'); if (len>2) taskbar_small_icons = (b[2]=='1'); if (len>4) taskbar_at_top = (b[4]=='1'); } }
         desktop_taskbar_load();
         if (settings_is_first_boot()) {
             desktop_oobe_activate();
+        }
+        } else {
+            serial_write("boot: safe mode skips settings and OOBE\n");
         }
     } else {
         serial_write("initrd: no tar module found - ISO built without "
@@ -605,12 +619,17 @@ void kmain_c(void)
     /* The network card before the screen too: the desktop's first frame is a
      * moment where nothing has asked for a packet yet, but the card must be
      * found, its BAR mapped, and its rings stood up before anything can talk to
-     * it. A polled driver, so there is no IRQ plumbing to arm. */
-    e1000_init();
-    audio_init();
-    if (audio_present()) audio_beep(660, 120);
-    net_init();
-    dns_init();
+     * it. A polled driver, so there is no IRQ plumbing to arm. Safe mode skips
+     * the sound card and the network stack. */
+    if (!wc_safe_mode()) {
+        e1000_init();
+        audio_init();
+        if (audio_present()) audio_beep(660, 120);
+        net_init();
+        dns_init();
+    } else {
+        serial_write("boot: safe mode skips audio and network\n");
+    }
     /* The TLS client needs random bytes for its ClientHello and its ephemeral
      * key. Probing here prints which source is live before any handshake can
      * ask for one, so the boot log names it and a test can read it. */
@@ -631,6 +650,10 @@ void kmain_c(void)
          * falls back to whole-screen repaints - it never clips without one. */
         gfx_alloc_backbuffer();
         desktop_frame();
+        if (boot_installer_mode) {
+            desktop_open_installer();
+            serial_write("boot: installer mode active\n");
+        }
         serial_write("boot: desktop ready\n");
         serial_write("gfx: desktop composited ");
         serial_write_dec((uint64_t)gfx_width());

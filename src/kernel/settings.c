@@ -35,6 +35,8 @@
 #include "tmpfs.h"
 #include "photowin.h"
 #include "wallpaper_data.h"
+#include "update.h"
+#include "sysinfo.h"
 
 #define C_INK_S      (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
 #define C_MUTED_S    (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
@@ -161,8 +163,13 @@ static int setting_weather_city_chosen = 0;
 static char sec_last[24];
 static int  sec_files = 0;
 static char upd_last[24];
-static char upd_result[96];
+static char upd_result[128];
 static int  upd_pending = 0;
+static int  upd_available = 0;   /* a newer version was found online */
+static int  upd_dl_pending = 0;  /* update package download in flight */
+static int  upd_staged = 0;      /* package staged in /update/staged.pkg */
+static char upd_remote[24];
+static char upd_pkg_url[192];
 static int  city_editing = 0;
 static char city_buf[48];
 static int  city_len = 0;
@@ -316,7 +323,15 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
     row(x + 22, y + 148, w - 44, tr("processor"), "x86_64, 1 cœur");
     row(x + 22, y + 172, w - 44, tr("memory"), "512 Mo");
-    row(x + 22, y + 196, w - 44, tr("edition"), "WindClone " WC_VERSION);
+    {
+        char vb[48]; int vn = 0;
+        const char *vp = "WindClone ";
+        for (int i = 0; vp[i] && vn < 46; i++) vb[vn++] = vp[i];
+        const char *vv = wc_version();
+        for (int i = 0; vv[i] && vn < 47; i++) vb[vn++] = vv[i];
+        vb[vn] = '\0';
+        row(x + 22, y + 196, w - 44, tr("edition"), vb);
+    }
     row(x + 22, y + 220, w - 44, tr("kernel"), "Monolithique, ring 0/3");
     row(x + 22, y + 244, w - 44, tr("graphics"), "Logicielle (framebuffer)");
     serial_write("sysinfo: gpu logiciel\n");
@@ -1577,7 +1592,9 @@ static void settings_log_about(void)
 {
     uint64_t total = pmm_total_frames();
     uint64_t totmb = (total * 4096) / (1024 * 1024);
-    serial_write("settings: about name=WindClone version=" WC_VERSION " build=");
+    serial_write("settings: about name=WindClone version=");
+    serial_write(wc_version());
+    serial_write(" build=");
     serial_write(__DATE__);
     serial_write(" mem=");
     serial_write_dec(totmb);
@@ -1594,7 +1611,7 @@ static void page_about(int x, int y, int w, int h)
     gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
     row(x + 22, y + 148, w - 44, "Nom de l'utilisateur", setting_name);
     row(x + 22, y + 172, w - 44, "Nom du systeme", "WindClone");
-    row(x + 22, y + 196, w - 44, "Numero de version", WC_VERSION);
+    row(x + 22, y + 196, w - 44, "Numero de version", wc_version());
     row(x + 22, y + 220, w - 44, "Date de compilation", __DATE__);
     row(x + 22, y + 244, w - 44, "Architecture", "x86_64");
     uint64_t total = pmm_total_frames();
@@ -1657,7 +1674,7 @@ void settings_check_updates(void)
     if (mm < 10) serial_write("0");
     serial_write_dec((uint64_t)mm);
     serial_write(setting_upd_found ? " WindClone " : " WindClone ");
-    serial_write(WC_VERSION);
+    serial_write(wc_version());
     serial_write(setting_upd_found ? " update package found\n" : " up to date\n");
 }
 
@@ -1996,6 +2013,11 @@ void settings_load(void)
     upd_last[0] = '\0';
     upd_result[0] = '\0';
     upd_pending = 0;
+    upd_available = 0;
+    upd_dl_pending = 0;
+    upd_remote[0] = '\0';
+    upd_pkg_url[0] = '\0';
+    upd_staged = (vfs_exists("/update/staged.pkg") != 0);
 
     char buf[2048];
     buf[0] = '\0';
@@ -2907,6 +2929,137 @@ static void settings_update_fail(const char *why, int code)
     desktop_request_paint();
 }
 
+/* Build the package URL next to version.txt: the last path component is
+ * replaced by update.wcup (for example http://host:port/update.wcup). */
+static void upd_build_pkg_url(const char *ver_url, char *out, int cap)
+{
+    int last = -1;
+    for (int i = 0; ver_url && ver_url[i]; i++)
+        if (ver_url[i] == '/') last = i;
+    int n = 0;
+    if (last >= 0) {
+        for (int i = 0; i <= last && n < cap - 1; i++) out[n++] = ver_url[i];
+    }
+    const char *name = "update.wcup";
+    for (int i = 0; name[i] && n < cap - 1; i++) out[n++] = name[i];
+    out[n] = '\0';
+}
+
+static void settings_update_download_start(void)
+{
+    if (upd_dl_pending) return;
+    if (upd_staged) {
+        set_copy(upd_result, "Mise à jour déjà prête : redémarrez pour installer", (int)sizeof upd_result);
+        serial_write("settings: update already staged\n");
+        return;
+    }
+    if (!upd_available || !upd_remote[0]) {
+        set_copy(upd_result, "Vérifiez d'abord les mises à jour", (int)sizeof upd_result);
+        serial_write("settings: update download refused no update available\n");
+        return;
+    }
+    char url[160];
+    upd_read_url(url, (int)sizeof url);
+    upd_build_pkg_url(url, upd_pkg_url, (int)sizeof upd_pkg_url);
+    vfs_remove("/net/updpkg");
+    set_copy(upd_result, "Téléchargement de la mise à jour...", (int)sizeof upd_result);
+    serial_write("settings: update download start ");
+    serial_write(upd_pkg_url);
+    serial_write("\n");
+    if (!net_start_fetch(upd_pkg_url, "net/updpkg")) {
+        set_copy(upd_result, "Réseau indisponible : téléchargement impossible", (int)sizeof upd_result);
+        serial_write("settings: update download failed network=unreachable\n");
+        desktop_request_paint();
+        return;
+    }
+    upd_dl_pending = 1;
+    desktop_request_paint();
+}
+
+static void settings_update_download_poll(void)
+{
+    if (!upd_dl_pending) return;
+    if (net_fetch_busy()) return;
+    upd_dl_pending = 0;
+    int code = http_last_code();
+    if (code < 200 || code >= 400) {
+        set_copy(upd_result, "Réseau indisponible : téléchargement impossible", (int)sizeof upd_result);
+        serial_write("settings: update download failed network=unreachable code=");
+        serial_write_dec((uint64_t)(code < 0 ? 0 : code));
+        serial_write("\n");
+        desktop_request_paint();
+        return;
+    }
+    int64_t fd = vfs_open("/net/updpkg");
+    if (fd < 0) {
+        set_copy(upd_result, "Paquet de mise à jour introuvable", (int)sizeof upd_result);
+        serial_write("settings: update download failed empty\n");
+        desktop_request_paint();
+        return;
+    }
+    static uint8_t pkg[128 * 1024];
+    int have = 0;
+    while (have < (int)sizeof pkg) {
+        int64_t got = vfs_read(fd, pkg + have, (uint64_t)(sizeof pkg - have));
+        if (got <= 0) break;
+        have += (int)got;
+    }
+    vfs_close(fd);
+    char pver[32];
+    int poff = 0, plen = 0;
+    int r = update_verify_package(pkg, have, pver, (int)sizeof pver, &poff, &plen);
+    if (r != UPDATE_VERIFY_OK) {
+        set_copy(upd_result, r == UPDATE_VERIFY_HASH ? "Échec de vérification : empreinte incorrecte"
+                                                     : "Paquet de mise à jour invalide", (int)sizeof upd_result);
+        serial_write(r == UPDATE_VERIFY_HASH ? "settings: update verify failed sha256 mismatch\n"
+                                             : "settings: update verify failed invalid package\n");
+        serial_write("settings: update download failed verify=1\n");
+        desktop_request_paint();
+        return;
+    }
+    if (upd_remote[0] && strcmp(pver, upd_remote) != 0) {
+        set_copy(upd_result, "Paquet incohérent : version différente", (int)sizeof upd_result);
+        serial_write("settings: update verify failed version mismatch\n");
+        desktop_request_paint();
+        return;
+    }
+    if (upd_ver_cmp(pver, wc_version()) <= 0) {
+        set_copy(upd_result, "Paquet déjà installé (aucune mise à jour)", (int)sizeof upd_result);
+        serial_write("settings: update download failed not newer\n");
+        desktop_request_paint();
+        return;
+    }
+    int64_t sf = vfs_open_flags("/update/staged.pkg", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    int wrote = 0;
+    if (sf >= 0) {
+        if (have > 0 && vfs_write(sf, pkg, (uint64_t)have) == have) wrote = 1;
+        vfs_close(sf);
+    }
+    if (!wrote) {
+        vfs_remove("/update/staged.pkg");
+        set_copy(upd_result, "Impossible d'enregistrer la mise à jour", (int)sizeof upd_result);
+        serial_write("settings: update download failed stage=1\n");
+        desktop_request_paint();
+        return;
+    }
+    int sidx = tmpfs_lookup("update/staged.pkg");
+    if (sidx >= 0) tmpfs_set_owner(sidx, "");
+    disk_save();
+    upd_staged = 1;
+    upd_available = 0;
+    char msg[128]; int ml = 0;
+    const char *pre = "Mise à jour téléchargée et vérifiée — redémarrez pour installer ";
+    for (int i = 0; pre[i] && ml < (int)sizeof msg - 2; i++) msg[ml++] = pre[i];
+    for (int i = 0; pver[i] && ml < (int)sizeof msg - 1; i++) msg[ml++] = pver[i];
+    msg[ml] = '\0';
+    set_copy(upd_result, msg, (int)sizeof upd_result);
+    serial_write("settings: update download ok version=");
+    serial_write(pver);
+    serial_write(" verified=1 sha256=ok staged=1 path=/update/staged.pkg\n");
+    serial_write("settings: update staged for reboot\n");
+    desktop_request_paint();
+}
+
 static void settings_update_poll(void)
 {
     if (!upd_pending) return;
@@ -2933,18 +3086,25 @@ static void settings_update_poll(void)
         }
         upd_stamp_now(upd_last, (int)sizeof upd_last);
         upd_pending = 0;
-        int cmp = upd_ver_cmp(remote, WC_VERSION);
+        int cmp = upd_ver_cmp(remote, wc_version());
         if (cmp > 0) {
             set_copy(upd_result, "Mise à jour disponible : ", (int)sizeof upd_result);
             int l = 26;
             for (int i = 0; remote[i] && l + 1 < (int)sizeof upd_result; i++) upd_result[l++] = remote[i];
             upd_result[l] = '\0';
-            serial_write("settings: update online ok installed=" WC_VERSION " remote=");
+            set_copy(upd_remote, remote, (int)sizeof upd_remote);
+            upd_available = 1;
+            serial_write("settings: update online ok installed=");
+            serial_write(wc_version());
+            serial_write(" remote=");
             serial_write(remote);
             serial_write(" available=1\n");
         } else if (cmp == 0) {
-            set_copy(upd_result, "WindClone est à jour (" WC_VERSION ")", (int)sizeof upd_result);
-            serial_write("settings: update online ok installed=" WC_VERSION " remote=");
+            set_copy(upd_result, "WindClone est à jour", (int)sizeof upd_result);
+            upd_available = 0;
+            serial_write("settings: update online ok installed=");
+            serial_write(wc_version());
+            serial_write(" remote=");
             serial_write(remote);
             serial_write(" up_to_date=1\n");
         } else {
@@ -2952,7 +3112,10 @@ static void settings_update_poll(void)
             int l = 33;
             for (int i = 0; remote[i] && l + 1 < (int)sizeof upd_result; i++) upd_result[l++] = remote[i];
             upd_result[l] = '\0';
-            serial_write("settings: update online ok installed=" WC_VERSION " remote=");
+            upd_available = 0;
+            serial_write("settings: update online ok installed=");
+            serial_write(wc_version());
+            serial_write(" remote=");
             serial_write(remote);
             serial_write(" newer_installed=1\n");
         }
@@ -2989,17 +3152,25 @@ static void settings_update_start(void)
 void settings_tick(void)
 {
     settings_update_poll();
+    settings_update_download_poll();
 }
 
 static void page_update(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
     settings_update_poll();
-    heading(x, y, "Mise à jour", "Version installée et vérification en ligne");
+    settings_update_download_poll();
+    heading(x, y, "Mise à jour", "Version installee, telechargement et installation au redemarrage");
     card(x, y + 64, w, 144);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_UPDATE, 48), 48, x + 22, y + 84);
     gfx_text_ui_bold(x + 86, y + 84, "WindClone", C_INK_S);
-    gfx_text_ui(x + 86, y + 106, "Version installée : " WC_VERSION, C_MUTED_S);
+    char vline[80]; int vn = 0;
+    const char *vpre = "Version installee : ";
+    for (int i = 0; vpre[i] && vn < 75; i++) vline[vn++] = vpre[i];
+    const char *ver = wc_version();
+    for (int i = 0; ver[i] && vn < 78; i++) vline[vn++] = ver[i];
+    vline[vn] = '\0';
+    gfx_text_ui(x + 86, y + 106, vline, C_MUTED_S);
     char lastline[80];
     int ln = 0;
     const char *pre = "Dernière vérification : ";
@@ -3013,8 +3184,16 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(x, y + 244, 270, 36, 5, C_ACCENT_S);
     gfx_text_ui(x + (270 - gfx_text_ui_width("Vérifier les mises à jour")) / 2, y + 253,
                 "Vérifier les mises à jour", C_WHITE_S);
+    int can_dl = (upd_available && !upd_staged) || upd_dl_pending;
+    int dx = x + 282;
+    gfx_round_rect(dx, y + 244, 300, 36, 5, can_dl ? C_ACCENT_S : C_BORDER_S);
+    const char *dl_label = upd_staged ? "Mise à jour prête : redémarrer" :
+                           upd_dl_pending ? "Téléchargement en cours..." :
+                           "Télécharger la mise à jour";
+    gfx_text_ui(dx + (300 - gfx_text_ui_width(dl_label)) / 2, y + 253,
+                dl_label, (can_dl || upd_staged) ? C_WHITE_S : C_MUTED_S);
     gfx_text_ui(x, y + 300, "Compare la version installée avec le fichier de version en ligne.", C_MUTED_S);
-    gfx_text_ui(x, y + 324, "En cas d'échec réseau, la dernière date de vérification est conservée.", C_MUTED_S);
+    gfx_text_ui(x, y + 324, "Le paquet téléchargé est vérifié (SHA-256) puis installé au prochain redémarrage.", C_MUTED_S);
 }
 
 static void page_security(int x, int y, int w, int h, int mx, int my)
@@ -3377,6 +3556,11 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int bx = cx, by = y + 24 + 244;
         if (mx >= bx && mx < bx + 270 && my >= by && my < by + 36) {
             settings_update_start();
+            return 1;
+        }
+        int dx = cx + 282;
+        if (mx >= dx && mx < dx + 300 && my >= by && my < by + 36) {
+            settings_update_download_start();
             return 1;
         }
         return 1;

@@ -18,6 +18,11 @@ static int disk_ok = 0;
 static int data_slot = -1;
 static int blank_slot = -1;
 static int volume_letters_set = 0;
+static uint64_t store_base = 0;      /* absolute LBA of the store header */
+static uint64_t store_sectors = 0;   /* capacity from store_base to end */
+static int has_data_partition = 0;   /* MBR type 0x99 partition found */
+static int disk_corrupt = 0;
+static char disk_msg[128];
 
 struct vol_slot {
     int kind;       /* 0 = C: store, 1 = FAT */
@@ -94,13 +99,45 @@ static void probe_slot(int slot)
             uint32_t count = get_u32(p + 12);
             if (type == 0 || type == 0xEE || start == 0 || count == 0) continue;
             if ((uint64_t)start + count > nsectors) continue;
+            if (type == 0x99) {
+                /* WindClone data partition carrying the persistent store. */
+                uint8_t psec[512];
+                has_data_partition = 1;
+                if (ata_dev_read(slot, start, 1, psec) == 0 &&
+                    memcmp(psec, DISK_MAGIC, 14) == 0) {
+                    if (data_slot < 0) {
+                        data_slot = slot;
+                        store_base = start;
+                        store_sectors = count;
+                    }
+                } else if (ata_dev_read(slot, start, 1, psec) == 0 &&
+                           sector_is_zero(psec, 512)) {
+                    if (data_slot < 0) {
+                        data_slot = slot;
+                        store_base = start;
+                        store_sectors = count;
+                    }
+                } else {
+                    if (data_slot < 0) {
+                        data_slot = slot;
+                        store_base = start;
+                        store_sectors = count;
+                        disk_corrupt = 1;
+                    }
+                }
+                continue;
+            }
             if (fat_mount(slot, start, count) >= 0)
                 mounted_any = 1;
         }
     }
 
     if (memcmp(sec, DISK_MAGIC, 14) == 0) {
-        if (data_slot < 0) data_slot = slot;
+        if (data_slot < 0) {
+            data_slot = slot;
+            store_base = 0;
+            store_sectors = nsectors;
+        }
     } else if (!mounted_any && !sector_has_mbr(sec) && sector_is_zero(sec, 512)) {
         if (blank_slot < 0) blank_slot = slot;
     }
@@ -142,6 +179,11 @@ void disk_init(void)
     blank_slot = -1;
     volume_letters_set = 0;
     vol_table_n = 0;
+    store_base = 0;
+    store_sectors = 0;
+    has_data_partition = 0;
+    disk_corrupt = 0;
+    disk_msg[0] = '\0';
 
     ata_init();
     fat_init();
@@ -152,8 +194,13 @@ void disk_init(void)
 
     if (data_slot < 0)
         data_slot = blank_slot;
-    if (data_slot >= 0)
+    if (data_slot >= 0) {
         disk_ok = 1;
+        if (store_sectors == 0) {
+            store_base = 0;
+            store_sectors = ata_dev_sectors(data_slot);
+        }
+    }
 
     assign_letters();
 
@@ -199,24 +246,67 @@ void disk_init(void)
     serial_write("disk: present, sectors=");
     print_u64(ata_dev_sectors(data_slot));
     serial_write(" on ata ");
+    print_u64((uint64_t)data_slot);
+    serial_write("\n");
+    if (store_base > 0) {
+        serial_write("disk: data partition start=");
+        print_u64(store_base);
+        serial_write(" sectors=");
+        print_u64(store_sectors);
+        serial_write(" type=0x99\n");
+    }
 
     uint8_t sector[512];
     if (ata_dev_read(data_slot, 0, 1, sector) != 0) {
         disk_ok = 0;
         return;
     }
-    if (memcmp(sector, DISK_MAGIC, 14) != 0) {
-        serial_write("disk: no windclone filesystem, persistence empty\n");
+    uint8_t hdr[512];
+    if (ata_dev_read(data_slot, store_base, 1, hdr) != 0) {
+        serial_write("disk: store header read FAIL\n");
+        disk_ok = 0;
+        return;
+    }
+    if (memcmp(hdr, DISK_MAGIC, 14) != 0) {
+        if (sector_is_zero(hdr, 512)) {
+            serial_write("disk: no windclone filesystem, persistence empty\n");
+            serial_write("journal: replayed\n");
+            return;
+        }
+        if (!disk_corrupt) {
+            /* LBA 0 case: a disk that is neither blank nor a store is not
+             * modified (mounted FAT volumes are protected). */
+            serial_write("disk: no windclone filesystem, persistence empty\n");
+            serial_write("journal: replayed\n");
+            return;
+        }
+        disk_corrupt = 1;
+        serial_write("fsck: corruption detected: invalid store header\n");
+        serial_write("disk: recovery mode, empty store, existing data untouched\n");
+        copy_str(disk_msg, (int)sizeof disk_msg,
+                     "Disque corrompu : demarrage en mode recuperation");
         serial_write("journal: replayed\n");
+        serial_write("disk_init: done\n");
         return;
     }
-    uint32_t version = get_u32(sector+16);
-    uint32_t count = get_u32(sector+20);
+    uint32_t version = get_u32(hdr+16);
+    uint32_t count = get_u32(hdr+20);
     if (version != DISK_VERSION) {
+        disk_corrupt = 1;
         serial_write("disk: version mismatch\n");
+        serial_write("fsck: corruption detected: unsupported store version\n");
+        serial_write("disk: recovery mode, empty store, existing data untouched\n");
+        copy_str(disk_msg, (int)sizeof disk_msg,
+                     "Disque corrompu : version du systeme de fichiers inconnue");
+        serial_write("disk_init: done\n");
         return;
     }
-    if (count > MAX_PERSIST_FILES) count = MAX_PERSIST_FILES;
+    int repaired_entries = 0;
+    if (count > MAX_PERSIST_FILES) {
+        serial_write("fsck: index count out of range, truncated\n");
+        repaired_entries++;
+        count = MAX_PERSIST_FILES;
+    }
     serial_write("persist: loading ");
     print_u64(count);
     serial_write(" files\n");
@@ -227,9 +317,20 @@ void disk_init(void)
 
     static uint8_t idxbuf[MAX_PERSIST_FILES * IDX_SIZE];
     if (idx_sectors * 512 > sizeof(idxbuf)) return;
-    if (ata_dev_read(data_slot, 1, idx_sectors, idxbuf) != 0) return;
+    if (ata_dev_read(data_slot, store_base + 1, idx_sectors, idxbuf) != 0) {
+        disk_corrupt = 1;
+        serial_write("fsck: corruption detected: index unreadable\n");
+        serial_write("disk: recovery mode, empty store, existing data untouched\n");
+        copy_str(disk_msg, (int)sizeof disk_msg,
+                     "Disque corrompu : index illisible, mode recuperation");
+        serial_write("disk_init: done\n");
+        return;
+    }
 
-    uint64_t data_lba = 1 + idx_sectors;
+    uint64_t data_lba = store_base + 1 + idx_sectors;
+    uint64_t data_cap_bytes = 0;
+    if (store_sectors > (uint64_t)1 + idx_sectors)
+        data_cap_bytes = (store_sectors - 1 - idx_sectors) * 512;
     for (uint32_t i = 0; i < count; i++) {
         uint8_t *e = idxbuf + i * IDX_SIZE;
         char name[NAME_SIZE + 1];
@@ -238,8 +339,22 @@ void disk_init(void)
         uint64_t size = get_u64(e + 64);
         uint8_t isdir = e[72];
         uint64_t off = get_u64(e + 76);
-        if (name[0] == '\0') continue;
-        if (size > TMPFS_FILE_MAX) continue;
+        uint64_t end = off + ((size + 511) / 512) * 512;
+        int bad = 0;
+        int has_nul = 0;
+        for (int k = 0; k < NAME_SIZE; k++) if (name[k] == '\0') { has_nul = 1; break; }
+        if (name[0] == '\0' || !has_nul) bad = 1;
+        if (size > TMPFS_FILE_MAX) bad = 1;
+        if (isdir > 1) bad = 1;
+        if ((off % 512) != 0) bad = 1;
+        if (end < off || end > data_cap_bytes) bad = 1;
+        if (bad) {
+            serial_write("fsck: entry ");
+            print_u64((uint64_t)i);
+            serial_write(" invalid, ignored\n");
+            repaired_entries++;
+            continue;
+        }
 
         int idx;
         if (isdir) idx = tmpfs_mkdir(name);
@@ -265,6 +380,9 @@ void disk_init(void)
                     serial_write("disk_load: read FAIL /");
                     serial_write(name);
                     serial_write("\n");
+                    repaired_entries++;
+                    tmpfs_remove(name);
+                    continue;
                 }
             }
         }
@@ -273,8 +391,22 @@ void disk_init(void)
         if (ctime32 != 0) tmpfs_set_ctime(idx, (uint64_t)ctime32);
         if (mtime32 != 0) tmpfs_set_mtime(idx, (uint64_t)mtime32);
     }
+    if (repaired_entries > 0) {
+        serial_write("fsck: repaired ");
+        print_u64((uint64_t)repaired_entries);
+        serial_write(" entries\n");
+        copy_str(disk_msg, (int)sizeof disk_msg,
+                     "Disque repare : entrees corrompues ignorees (fsck)");
+        disk_corrupt = 1;
+    } else {
+        serial_write("fsck: store ok\n");
+    }
     serial_write("journal: replayed\n");
     serial_write("persist: loaded\n");
+    if (repaired_entries > 0) {
+        disk_save();
+        serial_write("fsck: clean store saved\n");
+    }
     serial_write("disk_init: done\n");
 }
 
@@ -339,10 +471,16 @@ void disk_save(void)
     uint32_t idx_per_sector = 512 / IDX_SIZE;
     uint32_t idx_sectors = (total_files + idx_per_sector - 1) / idx_per_sector;
     if (idx_sectors == 0) idx_sectors = 1;
-    if (ata_dev_write(data_slot, 1, idx_sectors, idxbuf) != 0) return;
+    if (ata_dev_write(data_slot, store_base + 1, idx_sectors, idxbuf) != 0) return;
     serial_write("disk_save: index written\n");
 
-    uint64_t data_lba = 1 + idx_sectors;
+    uint64_t data_lba = store_base + 1 + idx_sectors;
+    uint64_t avail = store_sectors > (uint64_t)1 + idx_sectors ?
+                     store_sectors - 1 - idx_sectors : 0;
+    if (data_used > avail * 512) {
+        data_used = avail * 512;
+        serial_write("disk_save: truncated to partition capacity\n");
+    }
     uint32_t data_sectors = (uint32_t)((data_used + 511) / 512);
     if (data_sectors > 0) {
         /* Write in bounded chunks so the ATA layer never gets an oversized
@@ -363,12 +501,12 @@ void disk_save(void)
     memcpy(sector, DISK_MAGIC, 14);
     put_u32(sector + 16, DISK_VERSION);
     put_u32(sector + 20, total_files);
-    if (ata_dev_write(data_slot, 0, 1, sector) != 0) return;
+    if (ata_dev_write(data_slot, store_base, 1, sector) != 0) return;
     serial_write("disk_save: header written (commit)\n");
 
     {
         uint8_t vsec[512];
-        ata_dev_read(data_slot, 0, 1, vsec);
+        ata_dev_read(data_slot, store_base, 1, vsec);
     }
     ata_dev_flush(data_slot);
     fat_sync_all();
@@ -389,8 +527,16 @@ void disk_detach_for_install(void)
     disk_ok = 0;
     data_slot = -1;
     blank_slot = -1;
+    store_base = 0;
+    store_sectors = 0;
     serial_write("disk: detached after raw install (persistence disabled)\n");
 }
+
+uint64_t disk_store_base(void) { return store_base; }
+uint64_t disk_store_sectors(void) { return store_sectors; }
+int disk_has_data_partition(void) { return has_data_partition; }
+const char *disk_boot_message(void) { return disk_msg; }
+int disk_was_corrupt(void) { return disk_corrupt; }
 
 void disk_format(void)
 {
@@ -407,6 +553,8 @@ void disk_format(void)
     }
     data_slot = slot;
     disk_ok = 1;
+    store_base = 0;
+    store_sectors = ata_dev_sectors(slot);
     uint8_t sector[512];
     memset(sector, 0, 512);
     memcpy(sector, DISK_MAGIC, 14);

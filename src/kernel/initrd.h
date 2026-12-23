@@ -46,4 +46,8 @@ uint64_t    initrd_module_size(void);
 /* Raw base-system image for the installer (boot():/boot/install.img). */
 const uint8_t *initrd_install_image(uint64_t *size_out);
 
+/* 1 when a Limine module whose path ends with `suffix` was loaded (for
+ * example "safemode.flag" or "installer.flag"). */
+int initrd_has_module(const char *suffix);
+
 #endif

@@ -11680,9 +11680,10 @@ def _wc_close(proc, mon):
 
 
 def run_install_scenario(iso, shot=None):
-    """Install Windclone from the live ISO: no-disk refusal first, then a raw
-    write to a blank disk, then boot that disk alone without the CD."""
-    # 1. No disk at all: the screen says so and the live system stays usable.
+    """Install Windclone from the live ISO: no-disk refusal first, then the
+    multi-step wizard writes the base image to a blank disk, then that disk
+    boots alone without the CD."""
+    # 1. No disk at all: the wizard says so and the live system stays usable.
     log1, mon1, qmp1 = ("/tmp/wc-install-nodisk.log",
                         "/tmp/wc-install-nodisk-mon",
                         "/tmp/wc-install-nodisk-qmp")
@@ -11691,14 +11692,16 @@ def run_install_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 428 + 30)
         _settings_wait(log1, r"installer: opened", 20)
         _settings_wait(log1, r"wm: installer opened from icon", 20)
+        _settings_wait(log1, r"installer: payload \d+ bytes", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-installer-accueil.png")
         mon.key("ret")
+        _settings_wait(log1, r"installer: step keyboard", 20)
+        mon.key("ret")
         _settings_wait(log1, r"installer: no disk", 20)
+        _settings_wait(log1, r"installer: refused, no disk", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-installer-sans-disque.png")
-        mon.key("o")
-        _settings_wait(log1, r"installer: refused, no disk", 20)
         txt = open(log1, errors="replace").read()
         if "installer: writing" in txt or "installer: complete" in txt:
             raise SystemExit("install: no-disk case wrote to a disk")
@@ -11710,7 +11713,7 @@ def run_install_scenario(iso, shot=None):
         _wc_close(proc, mon)
     print("    ok: install -> no disk reported clearly, live desktop still answers")
 
-    # 2. Blank 64 MiB disk: install the base image and reboot from the disk.
+    # 2. Blank 64 MiB disk: walk the wizard with the default answers.
     disk = "/tmp/wc-install-scenario.img"
     try:
         os.remove(disk)
@@ -11726,15 +11729,24 @@ def run_install_scenario(iso, shot=None):
         mon2.double_click(ICON_X + ICON_W // 2, 428 + 30)
         _settings_wait(log2, r"installer: opened", 20)
         _settings_wait(log2, r"installer: payload \d+ bytes", 20)
-        mon2.key("ret")
-        _settings_wait(log2, r"installer: disk found", 20)
-        mon2.key("o")
-        _settings_wait(log2, r"installer: disk confirmed", 20)
-        time.sleep(0.5)
-        mon2.shot("/tmp/wc-installer-disque.png")
+        for step in ("keyboard", "disk", "partition"):
+            mark = _log_size(log2)
+            mon2.key("ret")
+            _settings_wait_after(log2, mark, r"installer: step " + step, 20)
+            if step == "disk":
+                _settings_wait_after(log2, mark, r"installer: disk found ", 20)
+                time.sleep(0.5)
+                mon2.shot("/tmp/wc-installer-disque.png")
+            mark = _log_size(log2)
+        mon2.key("ret")                      # partition -> account
+        _settings_wait(log2, r"installer: step account", 20)
+        _settings_wait(log2, r"installer: summary lang=fr keyboard=azerty disk=primary master partition=data0x99 user=user password=0", 10)
+        mon2.key("ret"); _settings_wait(log2, r"installer: step account password", 10)
+        mon2.key("ret"); _settings_wait(log2, r"installer: step summary", 10)
         mon2.key("ret")
         _settings_wait(log2, r"installer: installing", 20)
         _settings_wait(log2, r"installer: verify ok", 180)
+        _settings_wait(log2, r"installer: store seeded files=3", 30)
         _settings_wait(log2, r"installer: complete disk=", 30)
         time.sleep(0.5)
         mon2.shot("/tmp/wc-installer-termine.png")
@@ -11746,9 +11758,10 @@ def run_install_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
     base = open(os.path.join(ROOT, "build/windclone-base.iso"), "rb").read()
     got = open(disk, "rb").read(len(base))
-    if got != base:
+    # Identical to the base image except MBR entry 2 (the 0x99 data partition).
+    if got[:462] != base[:462] or got[478:] != base[478:] or got[462 + 4] != 0x99:
         raise SystemExit("install: disk image differs from build/windclone-base.iso")
-    print("    ok: install -> raw image written and verified on the blank disk")
+    print("    ok: install -> raw image written, verified and 0x99 data partition created")
 
     # 3. Boot the installed disk alone: no CD, no install payload needed.
     log3, mon3, qmp3 = ("/tmp/wc-install-boot3.log",
@@ -11757,6 +11770,9 @@ def run_install_scenario(iso, shot=None):
     proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3, qmp3, use_cd=False)
     try:
         _settings_wait(log3, r"boot: startup demo complete", 60)
+        txt3 = open(log3, errors="replace").read()
+        if "wm: account loaded from disk" not in txt3:
+            raise SystemExit("install: installed disk did not load the account from disk")
         time.sleep(0.5)
         mon3.shot("/tmp/wc-install-demarrage.png")
         mon3.double_click(ICON_X + ICON_W // 2, 108 + 30)

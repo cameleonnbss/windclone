@@ -16,6 +16,7 @@
 #include "serial.h"
 #include "string.h"
 #include "version.h"
+#include "sysinfo.h"
 
 #define CP_W 780
 #define CP_H 520
@@ -229,7 +230,9 @@ void controlwin_click(int mx, int my, int x, int y, int w, int h)
     if (page == 0) {
         int ly = y + 72;
         if (mx >= cx && mx < cx + 120 && my >= ly + 172 && my < ly + 196) {
-            serial_write("control: about WindClone " WC_VERSION "\n");
+            serial_write("control: about WindClone ");
+            serial_write(wc_version());
+            serial_write("\n");
             return;
         }
     }
@@ -374,7 +377,7 @@ void controlwin_draw(int x, int y, int w, int h)
     char buf[64];
     int ly = cy + 48;
     if (page == 0) {
-        put_line(cx, ly, "Version noyau", WC_VERSION, gfx_rgb(0x1A, 0x1A, 0x1A));
+        put_line(cx, ly, "Version noyau", wc_version(), gfx_rgb(0x1A, 0x1A, 0x1A));
         uint64_t total = pmm_total_frames(), freem = pmm_free_frames();
         uint64_t usedmb = ((total > freem ? total - freem : 0) * 4096) / (1024 * 1024);
         uint64_t totmb = (total * 4096) / (1024 * 1024);
@@ -546,13 +549,13 @@ void controlwin_draw(int x, int y, int w, int h)
         }
         gfx_text_ui(cx, ly + 14 * 18, "Options par defaut : voir /assoc.ini", gfx_rgb(0x66, 0x66, 0x66));
     } else {
-        put_line(cx, ly, "Version installee", WC_VERSION, gfx_rgb(0x1A, 0x1A, 0x1A));
+        put_line(cx, ly, "Version installee", wc_version(), gfx_rgb(0x1A, 0x1A, 0x1A));
         if (cp_upd_pending && net_fetch_busy()) {
             put_line(cx, ly + 28, "Derniere version", "chargement...", gfx_rgb(0x66, 0x66, 0x66));
             put_line(cx, ly + 56, "Etat", "Requete en cours", gfx_rgb(0x99, 0x66, 0x00));
         } else if (cp_upd_done) {
             put_line(cx, ly + 28, "Derniere version", cp_upd_latest, gfx_rgb(0x1A, 0x1A, 0x1A));
-            int same = (strcmp(cp_upd_latest, WC_VERSION) == 0);
+            int same = (strcmp(cp_upd_latest, wc_version()) == 0);
             put_line(cx, ly + 56, "Etat", same ? "A jour" : "Nouvelle version disponible", same ? gfx_rgb(0x10, 0x7C, 0x10) : gfx_rgb(0xC0, 0x00, 0x00));
         } else if (cp_upd_pending) {
             put_line(cx, ly + 28, "Derniere version", "echec reseau", gfx_rgb(0xC0, 0x00, 0x00));
