@@ -153,6 +153,7 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "where", "Où est" }, { "date", "Date" }, { "time", "Heure" },
         { "pkg", "Paquets" }, { "copy", "Copier" },
         { "control", "Panneau de configuration" }, { "regedit", "Éditeur de registre" },
+        { "snip", "Outil Capture d'écran" },
         { "certutil", "Certificats" }, { "whoami", "Utilisateur" },
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
@@ -202,8 +203,17 @@ static void scan(int H)
     }
 
     /* Kernel windows that are real apps but are not /bin programs. */
-    if (menu_count < room) { const char *v = "control"; int k = 0; while (v[k] && k < MENU_NAME_MAX) { menu_names[menu_count][k] = v[k]; k++; } menu_names[menu_count][MENU_NAME_MAX - 1] = '\0'; menu_count++; }
-    if (menu_count < room) { const char *v = "regedit"; int k = 0; while (v[k] && k < MENU_NAME_MAX) { menu_names[menu_count][k] = v[k]; k++; } menu_names[menu_count][MENU_NAME_MAX - 1] = '\0'; menu_count++; }
+    {
+        static const char *const kernel_apps[] = { "control", "regedit", "snip" };
+        for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]); a++) {
+            if (menu_count >= room) break;
+            const char *v = kernel_apps[a];
+            int k = 0;
+            while (v[k] && k < MENU_NAME_MAX) { menu_names[menu_count][k] = v[k]; k++; }
+            menu_names[menu_count][MENU_NAME_MAX - 1] = '\0';
+            menu_count++;
+        }
+    }
 
     for (int i = 0; i < menu_count; i++)
         for (int j = i + 1; j < menu_count; j++)
@@ -1376,6 +1386,7 @@ static enum wc_icon program_icon(const char *name)
         { "pkg",      WC_ICON_STORE },
         { "control",  WC_ICON_SETTINGS },
         { "regedit",  WC_ICON_FILE_GENERIC },
+        { "snip",     WC_ICON_SCREENSAVER },
     };
 
     for (int i = 0; i < (int)(sizeof table / sizeof table[0]); i++) {

@@ -9708,6 +9708,7 @@ MARKERS = {
                  "shell: running 'echo' from the prompt",
                  "wm: shortcut Win+E", "wm: explorer tab DOCS"],
     "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
+    "snipwin":  ["snipwin: opened", "snipping: clipboard", "snipping: saved /Images/Captures"],
     "paintpng": ["paint: opened", "paint: stroke", "paint: png verified sig=89504e47",
                 "paint: saved docs/test.png (png)"],
     "winshortcuts": ["wm: shortcut Win+E", "notewin: close confirm",
@@ -14170,6 +14171,80 @@ def run_screenshot_scenario(iso, shot=None):
     print("    ok: screenshot -> Win+Shift+S assombrit, selection souris 400x300, PNG horodate dans /Images/Captures et notification")
 
 
+def run_snipwin_scenario(iso, shot=None):
+    disk = _fresh_disk("snipwin")
+    log, monp, qmpp = ("/tmp/wc-snipwin.log", "/tmp/wc-snipwin-mon", "/tmp/wc-snipwin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Keep a real window around for the active-window capture mode.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("calc")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"calc: ready", 20)
+        time.sleep(0.3)
+        # Open the Snipping Tool from the Run dialog.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("snip")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"snipwin: opened via shell", 20)
+        _settings_wait_after(log, mark, r"snipwin: opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-snipwin.png")
+        if shot:
+            mon.shot(shot)
+        # Enable the 3 s delay, choose full screen and capture.
+        mark = _log_size(log)
+        mon.click(287, 254)
+        _settings_wait_after(log, mark, r"snipwin: delay on", 20)
+        mark = _log_size(log)
+        mon.click(635, 198)
+        _settings_wait_after(log, mark, r"snipwin: mode fullscreen", 20)
+        mark = _log_size(log)
+        mon.click(461, 312)
+        _settings_wait_after(log, mark, r"snipwin: countdown 3 mode=fullscreen", 20)
+        _settings_wait_after(log, mark, r"snipwin: countdown done", 20)
+        _settings_wait_after(log, mark, r"snipping: scaling %dx%d -> 800x600" % (W, H), 30)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 800x600", 30)
+        _settings_wait_after(log, mark, r"snipping: clipboard /Images/Captures/Capture_", 20)
+        _settings_wait_after(log, mark, r"snipwin: saved /Images/Captures/Capture_", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed", 20)
+        time.sleep(0.5)
+        # Active-window mode: no delay, capture the calculator window (360x520).
+        mark = _log_size(log)
+        mon.click(287, 254)
+        _settings_wait_after(log, mark, r"snipwin: delay off", 20)
+        mark = _log_size(log)
+        mon.click(461, 198)
+        _settings_wait_after(log, mark, r"snipwin: mode active", 20)
+        mark = _log_size(log)
+        mon.click(461, 312)
+        _settings_wait_after(log, mark, r"snipping: active window mode", 20)
+        time.sleep(0.4)
+        mon.click(230, 130)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 360x520", 30)
+        time.sleep(0.5)
+        # Rectangle mode: drag a 400x300 region like the quick shortcut does.
+        mark = _log_size(log)
+        mon.click(287, 198)
+        _settings_wait_after(log, mark, r"snipwin: mode rectangle", 20)
+        mark = _log_size(log)
+        mon.click(461, 312)
+        _settings_wait_after(log, mark, r"snipping: started", 20)
+        time.sleep(0.4)
+        mon.drag(200, 180, 400, 300)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 30)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-snipwin-done.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: snipwin -> fenetre, rectangle / fenetre active / plein ecran, delai 3 s, PNG /Images/Captures et presse-papiers")
+
+
 def run_neticon_scenario(iso, shot=None):
     disk = _fresh_disk("neticon")
     log, monp, qmpp = ("/tmp/wc-neticon.log", "/tmp/wc-neticon-mon", "/tmp/wc-neticon-qmp")
@@ -17547,6 +17622,9 @@ def main():
 
     if sc == "screenshot":
         run_screenshot_scenario(iso, shot)
+        return
+    if sc == "snipwin":
+        run_snipwin_scenario(iso, shot)
         return
 
     if sc == "neticon":
