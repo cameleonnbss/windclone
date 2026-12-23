@@ -112,6 +112,18 @@ static int setting_text_scale = 0; /* 0=100%, 1=125%, 2=150% */
 static int setting_contrast = 0;   /* high contrast mode */
 static int setting_volume = 54; /* 0..100 */
 static int setting_sound = 1; /* 1 enabled, 0 muted */
+#define APP_VOL_N 5
+static const char *const app_vol_keys[APP_VOL_N] = {
+    "calc", "notepad", "browser", "media", "system"
+};
+static const char *const app_vol_labels[APP_VOL_N] = {
+    "Calculatrice", "Bloc-notes", "Navigateur", "Lecteur multimedia", "Systeme"
+};
+static int setting_app_vol[APP_VOL_N] = { 100, 100, 100, 100, 100 };
+static int setting_audio_out = 0; /* 0 haut-parleurs, 1 casque */
+static int setting_audio_in = 0;  /* 0 microphone, 1 ligne */
+static int setting_startup_sound = 1;
+static int setting_notif_sound = 1;
 static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
 static int setting_lang = 1;   /* 0 français, 1 anglais */
@@ -911,8 +923,8 @@ static void page_apps(int x, int y, int w, int h)
 
 static void page_sound(int x, int y, int w, int h, int mx, int my)
 {
-    (void)h; (void)mx; (void)my;
-    heading(x, y, tr("sound"), "Volume de sortie et muet");
+    (void)h;
+    heading(x, y, tr("sound"), "Volume, applications, peripheriques et sons");
     card(x, y + 64, w, 230);
     gfx_text_ui_bold(x + 20, y + 86, tr("volume"), C_INK_S);
     int vx = x + 20, vw = w - 40 - 72;
@@ -941,6 +953,63 @@ static void page_sound(int x, int y, int w, int h, int mx, int my)
         gfx_fill(bx + 10, by + 12, 3, 8, C_WHITE_S);
         gfx_fill(bx + 13, by + 10, 3, 12, C_WHITE_S);
     }
+
+    /* Volume par application. */
+    gfx_text_ui_bold(x + 14, y + 302, "Volume par application", C_INK_S);
+    for (int i = 0; i < APP_VOL_N; i++) {
+        int ry = y + 324 + i * 20;
+        int track_x = x + 158, track_w = 220;
+        int nv = setting_app_vol[i];
+        char vb[8]; int vn = 0;
+        if (nv >= 100) { vb[vn++] = '1'; vb[vn++] = '0'; vb[vn++] = '0'; }
+        else { if (nv >= 10) vb[vn++] = (char)('0' + nv / 10); vb[vn++] = (char)('0' + nv % 10); }
+        vb[vn++] = '%'; vb[vn] = '\0';
+        gfx_text_ui(x + 14, ry + 4, app_vol_labels[i], C_INK_S);
+        gfx_round_rect(track_x, ry + 7, track_w, 6, 3, gfx_rgb(0xDD, 0xDD, 0xDD));
+        gfx_round_rect(track_x, ry + 7, track_w * nv / 100, 6, 3, C_ACCENT_S);
+        gfx_round_rect(track_x + track_w * nv / 100 - 4, ry + 3, 8, 14, 4, C_ACCENT_S);
+        gfx_text_ui(x + 436, ry + 4, vb, C_INK_S);
+        int mbx = x + 470, pbx = x + 494;
+        gfx_round_rect(mbx, ry + 1, 20, 18, 3, C_CARD_S);
+        gfx_round_rect(mbx, ry + 1, 20, 18, 3, C_BORDER_S);
+        gfx_text_ui(mbx + 7, ry + 5, "-", C_INK_S);
+        gfx_round_rect(pbx, ry + 1, 20, 18, 3, C_CARD_S);
+        gfx_round_rect(pbx, ry + 1, 20, 18, 3, C_BORDER_S);
+        gfx_text_ui(pbx + 6, ry + 5, "+", C_INK_S);
+    }
+
+    /* Entrees et sorties. */
+    gfx_text_ui_bold(x + 14, y + 432, "Sortie", C_INK_S);
+    gfx_text_ui_bold(x + 274, y + 432, "Entree", C_INK_S);
+    static const char *const outs[2] = { "Haut-parleurs (SB16)", "Casque" };
+    static const char *const ins[2] = { "Microphone (SB16)", "Ligne (SB16)" };
+    for (int i = 0; i < 2; i++) {
+        int oy = y + 454 + i * 24;
+        int osel = setting_audio_out == i;
+        gfx_round_rect(x + 14, oy, 240, 22, 4, osel ? C_ACCENT_S : C_CARD_S);
+        if (!osel) gfx_round_rect(x + 14, oy, 240, 22, 4, C_BORDER_S);
+        gfx_text_ui(x + 24, oy + 7, outs[i], osel ? C_WHITE_S : C_INK_S);
+        int isel = setting_audio_in == i;
+        gfx_round_rect(x + 274, oy, 240, 22, 4, isel ? C_ACCENT_S : C_CARD_S);
+        if (!isel) gfx_round_rect(x + 274, oy, 240, 22, 4, C_BORDER_S);
+        gfx_text_ui(x + 284, oy + 7, ins[i], isel ? C_WHITE_S : C_INK_S);
+    }
+
+    /* Test et interrupteurs de sons systeme. */
+    int ty = y + 524;
+    gfx_round_rect(x + 14, ty, 80, 26, 4, C_ACCENT_S);
+    gfx_text_ui(x + 14 + (80 - gfx_text_ui_width("Tester")) / 2, ty + 8, "Tester", C_WHITE_S);
+    int sbx = x + 104;
+    gfx_round_rect(sbx, ty, 160, 26, 4, setting_startup_sound ? C_ACCENT_S : C_CARD_S);
+    if (!setting_startup_sound) gfx_round_rect(sbx, ty, 160, 26, 4, C_BORDER_S);
+    gfx_text_ui(sbx + 8, ty + 8, setting_startup_sound ? "Sons demarrage : ON" : "Sons demarrage : OFF",
+                setting_startup_sound ? C_WHITE_S : C_INK_S);
+    int nbx = x + 272;
+    gfx_round_rect(nbx, ty, 170, 26, 4, setting_notif_sound ? C_ACCENT_S : C_CARD_S);
+    if (!setting_notif_sound) gfx_round_rect(nbx, ty, 170, 26, 4, C_BORDER_S);
+    gfx_text_ui(nbx + 8, ty + 8, setting_notif_sound ? "Sons notification : ON" : "Sons notification : OFF",
+                setting_notif_sound ? C_WHITE_S : C_INK_S);
+    (void)mx; (void)my;
 }
 
 static void page_accounts(int x, int y, int w, int h, int mx, int my)
@@ -1724,7 +1793,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
 
 static void settings_append(char *buf, int *p, const char *s)
 {
-    while (*s && *p < 1980) buf[(*p)++] = *s++;
+    while (*s && *p < 4000) buf[(*p)++] = *s++;
 }
 
 static void settings_ensure_profile(const char *name)
@@ -1811,7 +1880,7 @@ static void settings_save(void)
     vfs_remove("/settings.tmp");
     int64_t fd = vfs_open_flags("/settings.tmp", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
-    char buf[2048];
+    char buf[4096];
     int p = 0;
     settings_append(buf, &p, "[utilisateur]\nnom=");
     settings_append(buf, &p, setting_name);
@@ -1880,6 +1949,20 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_volume);
     settings_append(buf, &p, "\nsound=");
     settings_append_int(buf, &p, setting_sound);
+    for (int i = 0; i < APP_VOL_N; i++) {
+        settings_append(buf, &p, "\nappvol_");
+        settings_append(buf, &p, app_vol_keys[i]);
+        settings_append(buf, &p, "=");
+        settings_append_int(buf, &p, setting_app_vol[i]);
+    }
+    settings_append(buf, &p, "\naudio_out=");
+    settings_append_int(buf, &p, setting_audio_out);
+    settings_append(buf, &p, "\naudio_in=");
+    settings_append_int(buf, &p, setting_audio_in);
+    settings_append(buf, &p, "\nstartup_sound=");
+    settings_append_int(buf, &p, setting_startup_sound);
+    settings_append(buf, &p, "\nnotif_sound=");
+    settings_append_int(buf, &p, setting_notif_sound);
     settings_append(buf, &p, "\nssmin=");
     settings_append_int(buf, &p, setting_ss_min);
     settings_append(buf, &p, "\npower_screen=");
@@ -1988,6 +2071,11 @@ void settings_load(void)
     setting_sleep = 10;
     setting_volume = 54;
     setting_sound = 1;
+    for (int ai = 0; ai < APP_VOL_N; ai++) setting_app_vol[ai] = 100;
+    setting_audio_out = 0;
+    setting_audio_in = 0;
+    setting_startup_sound = 1;
+    setting_notif_sound = 1;
     setting_lang = 1;
     setting_time24 = 1;
     setting_app_txt = 0;
@@ -2028,7 +2116,7 @@ void settings_load(void)
     setting_dnd_start = 22;
     setting_dnd_end = 7;
 
-    char buf[2048];
+    char buf[4096];
     buf[0] = '\0';
     int have = 0;
     if (!fat16_present())
@@ -2037,8 +2125,8 @@ void settings_load(void)
     int from_settings_ini = (fd >= 0);
     if (fd < 0) fd = vfs_open("/etc/reglages.ini");
     if (fd >= 0) {
-        while (have < 2047) {
-            int64_t got = vfs_read(fd, buf + have, 2047 - have);
+        while (have < 4095) {
+            int64_t got = vfs_read(fd, buf + have, 4095 - have);
             if (got <= 0) break;
             have += (int)got;
         }
@@ -2051,8 +2139,8 @@ void settings_load(void)
     int from_fat = 0;
     if (fat_volume_count() > 0) {
         uint32_t fat_have = 0;
-        char fat_buf[2048];
-        int r = fat_read_file(0, "/settings.ini", fat_buf, 2047, &fat_have);
+        char fat_buf[4096];
+        int r = fat_read_file(0, "/settings.ini", fat_buf, 4095, &fat_have);
         if (r >= 0 && fat_have > 0) {
             fat_buf[fat_have] = '\0';
             /* FAT settings override initrd default */
@@ -2237,6 +2325,27 @@ void settings_load(void)
                 q += 6; setting_sound = 0;
                 while (*q >= '0' && *q <= '9') { setting_sound = setting_sound * 10 + (*q - '0'); q++; }
                 if (setting_sound > 1) setting_sound = 1;
+            } else if (strncmp(q, "appvol_", 7) == 0) {
+                const char *r = q + 7;
+                for (int ai = 0; ai < APP_VOL_N; ai++) {
+                    int kl = 0; while (app_vol_keys[ai][kl]) kl++;
+                    if (strncmp(r, app_vol_keys[ai], kl) == 0 && r[kl] == '=') {
+                        r += kl + 1; int v = 0;
+                        while (*r >= '0' && *r <= '9') { v = v * 10 + (*r - '0'); r++; }
+                        if (v < 0) v = 0;
+                        if (v > 100) v = 100;
+                        setting_app_vol[ai] = v;
+                        break;
+                    }
+                }
+            } else if (strncmp(q, "audio_out=", 10) == 0) {
+                q += 10; setting_audio_out = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "audio_in=", 9) == 0) {
+                q += 9; setting_audio_in = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "startup_sound=", 14) == 0) {
+                q += 14; setting_startup_sound = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "notif_sound=", 12) == 0) {
+                q += 12; setting_notif_sound = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "ssmin=", 6) == 0) {
                 q += 6; setting_ss_min = 0;
                 while (*q >= '0' && *q <= '9') { setting_ss_min = setting_ss_min * 10 + (*q - '0'); q++; }
@@ -2304,6 +2413,19 @@ void settings_load(void)
     gfx_set_contrast(setting_contrast);
     desktop_volume_set(setting_sound ? setting_volume : 0);
     audio_set_ui_enabled(setting_sound);
+    for (int ai = 0; ai < APP_VOL_N; ai++)
+        audio_app_volume_set(app_vol_keys[ai], setting_app_vol[ai]);
+    audio_set_startup_enabled(setting_startup_sound);
+    audio_set_notify_enabled(setting_notif_sound);
+    serial_write("settings: audio devices out=");
+    serial_write(setting_audio_out ? "headphones" : "speakers");
+    serial_write(" in=");
+    serial_write(setting_audio_in ? "line" : "mic");
+    serial_write(" startup=");
+    serial_write_dec((uint64_t)setting_startup_sound);
+    serial_write(" notif=");
+    serial_write_dec((uint64_t)setting_notif_sound);
+    serial_write("\n");
     serial_write("settings: sound volume=");
     serial_write_dec((uint64_t)setting_volume);
     serial_write(setting_sound ? " muted=0\n" : " muted=1\n");
@@ -3363,6 +3485,71 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             settings_set_sound(!setting_sound);
             return 1;
         }
+        /* Volumes par application. */
+        for (int i = 0; i < APP_VOL_N; i++) {
+            int ry = py + 324 + i * 20;
+            if (my >= ry && my < ry + 20) {
+                int tx = cx + 158, tw = 220;
+                if (mx >= tx && mx < tx + tw) {
+                    int v = (mx - tx) * 100 / tw;
+                    settings_set_app_volume(i, v);
+                    return 1;
+                }
+                int mbx = cx + 470, pbx = cx + 494;
+                if (mx >= mbx && mx < mbx + 20 && my >= ry + 1 && my < ry + 19) {
+                    settings_set_app_volume(i, setting_app_vol[i] - 10);
+                    return 1;
+                }
+                if (mx >= pbx && mx < pbx + 20 && my >= ry + 1 && my < ry + 19) {
+                    settings_set_app_volume(i, setting_app_vol[i] + 10);
+                    return 1;
+                }
+            }
+        }
+        /* Sortie audio. */
+        for (int i = 0; i < 2; i++) {
+            int oy = py + 454 + i * 24;
+            if (mx >= cx + 14 && mx < cx + 254 && my >= oy && my < oy + 22) {
+                setting_audio_out = i;
+                settings_save();
+                serial_write("settings: audio output ");
+                serial_write(i == 0 ? "speakers\n" : "headphones\n");
+                return 1;
+            }
+            if (mx >= cx + 274 && mx < cx + 514 && my >= oy && my < oy + 22) {
+                setting_audio_in = i;
+                settings_save();
+                serial_write("settings: audio input ");
+                serial_write(i == 0 ? "mic\n" : "line\n");
+                return 1;
+            }
+        }
+        /* Test, sons de demarrage et de notification. */
+        int ty = py + 524;
+        if (mx >= cx + 14 && mx < cx + 94 && my >= ty && my < ty + 26) {
+            serial_write("settings: sound test 440 Hz 120 ms\n");
+            if (audio_tone(440, 120) < 0)
+                serial_write("audio: test tone unavailable (no card)\n");
+            return 1;
+        }
+        if (mx >= cx + 104 && mx < cx + 264 && my >= ty && my < ty + 26) {
+            setting_startup_sound = setting_startup_sound ? 0 : 1;
+            audio_set_startup_enabled(setting_startup_sound);
+            settings_save();
+            serial_write("settings: startup sound ");
+            serial_write_dec((uint64_t)setting_startup_sound);
+            serial_write("\n");
+            return 1;
+        }
+        if (mx >= cx + 272 && mx < cx + 442 && my >= ty && my < ty + 26) {
+            setting_notif_sound = setting_notif_sound ? 0 : 1;
+            audio_set_notify_enabled(setting_notif_sound);
+            settings_save();
+            serial_write("settings: notif sound ");
+            serial_write_dec((uint64_t)setting_notif_sound);
+            serial_write("\n");
+            return 1;
+        }
         return 1;
     }
 
@@ -4022,6 +4209,29 @@ void settings_set_sound(int v)
     if (setting_sound) serial_write("settings: sound unmuted\n");
     else serial_write("settings: sound muted\n");
 }
+int settings_app_volume(int idx)
+{
+    if (idx < 0 || idx >= APP_VOL_N) return 100;
+    return setting_app_vol[idx];
+}
+void settings_set_app_volume(int idx, int v)
+{
+    if (idx < 0 || idx >= APP_VOL_N) return;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    setting_app_vol[idx] = v;
+    audio_app_volume_set(app_vol_keys[idx], v);
+    settings_save();
+    serial_write("settings: app volume ");
+    serial_write(app_vol_keys[idx]);
+    serial_write(" ");
+    serial_write_dec((uint64_t)v);
+    serial_write("\n");
+}
+int settings_audio_output(void) { return setting_audio_out; }
+int settings_audio_input(void) { return setting_audio_in; }
+int settings_startup_sound(void) { return setting_startup_sound; }
+int settings_notif_sound(void) { return setting_notif_sound; }
 int  settings_ss_min(void) { return setting_ss_min; }
 void settings_set_ss_min(int v)
 {

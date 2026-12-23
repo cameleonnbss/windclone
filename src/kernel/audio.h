@@ -91,4 +91,18 @@ void audio_ui_beep(unsigned hz, unsigned ms);
 void audio_set_ui_enabled(int on);
 int  audio_ui_enabled(void);
 
+/* Per-application volume (0..100), persisted by Settings. Unknown names
+ * default to 100; setting a name creates its mixer channel entry. */
+int  audio_app_volume_get(const char *app);
+void audio_app_volume_set(const char *app, int percent);
+
+/* Startup and notification sounds can be disabled separately from the
+ * global mute switch. audio_notify_sound() plays a short notification tone
+ * only when both the global mute is off and this option is enabled. */
+void audio_set_startup_enabled(int on);
+int  audio_startup_enabled(void);
+void audio_set_notify_enabled(int on);
+int  audio_notify_enabled(void);
+void audio_notify_sound(void);
+
 #endif

@@ -51,6 +51,7 @@ extern uint32_t term_bg_color;
 #include "net.h"
 #include "calcwin.h"
 #include "notewin.h"
+#include "sticky.h"
 static void open_fixed(int id);
 #include "font8.h"
 #include "gfx.h"
@@ -5850,6 +5851,7 @@ void desktop_notify(const char *title, const char *text, int icon)
 {
     if (notif_quiet_now()) { notif_hold_add(title, text, icon); return; }
     notif_push(title, text, icon);
+    audio_notify_sound();
 }
 static void notif_push_alarm(const char *t, const char *x, int icon, int alarm_idx)
 {
@@ -6170,6 +6172,7 @@ static void run_open_box(void)
     cal_close_panel();
     ctx_close();
 
+    sticky_blur();
     run_open = 1;
     run_len = 0;
     run_hist_pos = -1;
@@ -6199,6 +6202,7 @@ static void search_open_box(void)
     ctx_close();
     run_close();
 
+    sticky_blur();
     search_open = 1;
     search_len = 0;
     search_text[0] = '\0';
@@ -6682,6 +6686,8 @@ int desktop_shutdown_box_active(void) { return shutdown_box != 0; }
 int desktop_typing(void)
 {
     if (snip_mode) return 1;
+    if (screensaver_active) return 1;
+    if (sticky_typing()) return 1;
     int f = focused();
     int fk = f >= 0 ? wins[f].kind : -1;
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
@@ -6691,12 +6697,23 @@ int desktop_typing(void)
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
-                           fileclip_modal() || app);
+                           fileclip_modal() || uac_open || app);
 }
 
 int desktop_key_char(int ch)
 {
     if (snip_mode) return 0;
+    if (screensaver_active) {
+        screensaver_active = 0;
+        screensaver_shown = 0;
+        last_input_tick = timer_ticks();
+        painted_once = 0;
+        serial_write("wm: screen off wake key\n");
+        serial_write("wm: screensaver wake key\n");
+        klog("wm: screen off wake key");
+        login_lock();
+        return 1;
+    }
     if (shutdown_box) {
         if (ch == 27) { shutdown_box = 0; painted_once = 0; return 1; }
         if (ch == 'a' || ch == 'A') { shutdown_box = 0; painted_once = 0; power_shutdown(); }
@@ -6899,6 +6916,7 @@ int desktop_key_char(int ch)
             strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
             strcmp(line, "mspaint") != 0 && strcmp(line, "paint") != 0 &&
             strcmp(line, "weather") != 0 && strcmp(line, "meteo") != 0 &&
+            strcmp(line, "sticky") != 0 &&
             strcmp(line, "cmd") != 0 && strcmp(line, "command") != 0 &&
             strcmp(line, "explorer") != 0 && !vfs_exists(line)) {
             char binpath[RUN_TEXT_MAX + 8];
@@ -6973,6 +6991,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "notepad") == 0 || strcmp(line, "note") == 0) {
                 serial_write("shell: running 'notepad' from the prompt\n");
                 desktop_open_note(NULL);
+            } else if (strcmp(line, "sticky") == 0) {
+                serial_write("shell: running 'sticky' from the prompt\n");
+                desktop_open_sticky();
             } else if (strcmp(line, "weather") == 0 || strcmp(line, "meteo") == 0) {
                 serial_write("shell: running 'weather' from the prompt\n");
                 desktop_open_weather();
@@ -7092,6 +7113,13 @@ int desktop_key_char(int ch)
         run_dirty = 1;
     }
     return 1;
+    }
+
+    /* A focused sticky note owns the keyboard while no editor or modal field
+     * is above it; Escape releases it back to the desktop. */
+    if (sticky_typing() && sticky_key(ch)) {
+        painted_once = 0;
+        return 1;
     }
 
     if (desk_props_open) {
@@ -7505,8 +7533,11 @@ void desktop_key(int ev)
     if (screensaver_active) {
         screensaver_active = 0;
         screensaver_shown = 0;
+        last_input_tick = timer_ticks();
         painted_once = 0;
+        serial_write("wm: screen off wake key\n");
         serial_write("wm: screensaver wake key\n");
+        klog("wm: screen off wake key");
         klog("wm: screensaver wake key");
         login_lock();
         return;
@@ -8326,6 +8357,7 @@ static void launch_program(const char *p)
     if (strcmp(p, "media") == 0) { desktop_open_media(NULL); return; }
     if (strcmp(p, "imgview") == 0) { desktop_open_photo(NULL); return; }
     if (strcmp(p, "wordpad") == 0) { desktop_open_wordpad(NULL); return; }
+    if (strcmp(p, "sticky") == 0) { desktop_open_sticky(); return; }
     if (strcmp(p, "weather") == 0) { desktop_open_weather(); return; }
     if (strcmp(p, "recorder") == 0) { desktop_open_recorder(); return; }
     if (strcmp(p, "tasklist") == 0 || strcmp(p, "taskmgr") == 0) { desktop_open_taskmgr(); return; }
@@ -8394,6 +8426,11 @@ static void perform_menu_action(int action)
         if (strcmp(p, "wordpad") == 0) {
             serial_write("shell: launched 'wordpad' from the start menu\n");
             desktop_open_wordpad(NULL);
+            break;
+        }
+        if (strcmp(p, "sticky") == 0) {
+            serial_write("shell: launched 'sticky' from the start menu\n");
+            desktop_open_sticky();
             break;
         }
         if (strcmp(p, "weather") == 0) {
@@ -9642,6 +9679,14 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
+    /* Floating sticky notes sit above ordinary windows; a click inside one
+     * acts on the note, a click elsewhere releases the note's keyboard. */
+    if (sticky_click(mx, my, W, H)) {
+        painted_once = 0;
+        return;
+    }
+    sticky_blur();
+
     if (my >= H - TASKBAR_H) {
         /* The tray has two targets: the icons open quick settings, the clock
          * opens the notification and calendar flyout. Both are checked before
@@ -10633,6 +10678,12 @@ static void login_attempt(void)
     login_lockout_until = 0;
 
     if (login_has_pw) {
+        if (login_locked && login_pw_len == 0) {
+            login_err = 1;
+            serial_write("wm: unlock password required\n");
+            klog("wm: unlock password required");
+            return;
+        }
         uint8_t h[32];
         login_hash_of(login_pw, login_pw_len, h);
         if (memcmp(h, login_hash, 32) != 0) {
@@ -10650,6 +10701,10 @@ static void login_attempt(void)
                 klog("wm: login 30s lockout");
             }
             return;
+        }
+        if (login_locked) {
+            serial_write("wm: unlock password ok\n");
+            klog("wm: unlock password ok");
         }
         login_fail_count = 0;
     } else if (!login_locked && login_pw_len > 0) {
@@ -10842,6 +10897,7 @@ void desktop_account_load(void)
     }
     login_load_accounts();
     notif_load();
+    sticky_load();
     int idx = tmpfs_lookup("etc/hostname");
     if (idx >= 0) {
         /* store pcname not strictly needed for login */
@@ -10891,6 +10947,13 @@ void desktop_open_note(const char *path)
     notewin_open(path);
     painted_once = 0;
     serial_write("wm: note opened via shell\n");
+}
+
+void desktop_open_sticky(void)
+{
+    sticky_open();
+    painted_once = 0;
+    serial_write("wm: sticky opened\n");
 }
 
 /* Used by the Settings > Applications page to launch an installed program. */
@@ -11124,6 +11187,7 @@ static void login_lock(void)
     power_open = 0;
     clip_hist_open = 0;
     desk_props_open = 0;
+    sticky_blur();
     lock_wall_cycle = (lock_wall_cycle % 4) + 1;
     lock_screen_logged = 0;
     painted_once = 0;
@@ -11901,22 +11965,16 @@ void desktop_frame(void)
             screensaver_shown = 0;
             last_input_tick = timer_ticks();
             painted_once = 0;
+            serial_write("wm: screen off wake click\n");
             serial_write("wm: screensaver wake click\n");
+            klog("wm: screen off wake click");
             klog("wm: screensaver wake click");
             login_lock();
             return;
         }
+        /* Screen off: a clean black panel. Any key or click wakes it into
+         * the ordinary lock screen, which asks for the password if set. */
         gfx_fill(0, 0, W, H, gfx_rgb(0x00, 0x00, 0x00));
-        const uint32_t *lp = wc_icon_pixels(WC_ICON_SCREENSAVER, 64);
-        gfx_blit_argb(lp, 64, W/2 - 32, H/2 - 32);
-        {
-            const char *t = "WindClone";
-            gfx_text_ui_big(W/2 - gfx_text_ui_big_width(t)/2, H/2 + 48,
-                            t, gfx_rgb(0xFF, 0xFF, 0xFF));
-            const char *sub = "Appuyez sur une touche ou cliquez pour verrouiller";
-            gfx_text_ui(W/2 - gfx_text_ui_width(sub)/2, H/2 + 78,
-                        sub, gfx_rgb(0xAA, 0xAA, 0xAA));
-        }
         if (!screensaver_shown) {
             gfx_flip();
             screensaver_shown = 1;
@@ -11963,11 +12021,14 @@ void desktop_frame(void)
         if (!screensaver_active && last_input_tick != 0) {
             uint64_t idle = timer_ticks() - last_input_tick;
             uint64_t thresh = (uint64_t)settings_ss_min() * 60 * 100;
-            if (idle >= thresh) {
+            if (settings_ss_min() > 0 && idle >= thresh) {
                 screensaver_active = 1;
                 screensaver_shown = 0;
+                last_input_tick = timer_ticks();
                 painted_once = 0;
+                serial_write("wm: screen off\n");
                 serial_write("wm: screensaver on\n");
+                klog("wm: screen off");
                 klog("wm: screensaver on");
             }
         }
@@ -11984,9 +12045,12 @@ void desktop_frame(void)
     prev_left = left;
     if (screensaver_active && (press || right_press)) {
         screensaver_active = 0;
+        screensaver_shown = 0;
         last_input_tick = timer_ticks();
         painted_once = 0;
+        serial_write("wm: screen off wake click\n");
         serial_write("wm: screensaver wake click\n");
+        klog("wm: screen off wake click");
         klog("wm: screensaver wake click");
         login_lock();
         return;
@@ -12860,8 +12924,10 @@ void desktop_frame(void)
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
 
-    if (!fullscreen_program_active() && !fullscreen_photo_active())
+    if (!fullscreen_program_active() && !fullscreen_photo_active()) {
+        sticky_draw(mx, my, W, H);
         draw_taskbar(W, H);
+    }
     if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
         int tw = gfx_text_ui_width(tb_tip_title) + 24;
         if (tb_tip_count > 1) tw += 28;

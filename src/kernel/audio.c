@@ -58,6 +58,13 @@ static uint64_t pcm_chunk_end;    /* tick at which the current block ends */
 static int      volume_pct = 54;
 static int      mixer_applied = -1;
 static int      ui_sounds = 1;
+static int      startup_sound = 1;
+static int      notify_sound = 1;
+
+#define AUDIO_APP_MAX 8
+static char     app_names[AUDIO_APP_MAX][24];
+static int      app_vols[AUDIO_APP_MAX];
+static int      app_n;
 
 static void short_delay(void)
 {
@@ -582,6 +589,10 @@ int audio_queue_beep(unsigned hz, unsigned ms)
 
 int audio_startup_chime(void)
 {
+    if (!startup_sound) {
+        serial_write("audio: startup chime muted\n");
+        return 0;
+    }
     if (!present)
         return -1;
     static const unsigned notes[3] = { 523, 659, 784 };
@@ -723,6 +734,92 @@ void audio_set_ui_enabled(int on)
 int audio_ui_enabled(void)
 {
     return ui_sounds;
+}
+
+static int audio_app_name_eq(const char *a, const char *b)
+{
+    int i = 0;
+    while (a[i] && b[i]) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+        i++;
+    }
+    return a[i] == b[i];
+}
+
+static int audio_app_slot(const char *app, int create)
+{
+    if (!app || !app[0]) return -1;
+    for (int i = 0; i < app_n; i++)
+        if (audio_app_name_eq(app_names[i], app)) return i;
+    if (!create || app_n >= AUDIO_APP_MAX) return -1;
+    int i = app_n++;
+    int k = 0;
+    while (app[k] && k < 23) { app_names[i][k] = app[k]; k++; }
+    app_names[i][k] = '\0';
+    app_vols[i] = 100;
+    return i;
+}
+
+int audio_app_volume_get(const char *app)
+{
+    int i = audio_app_slot(app, 0);
+    return i >= 0 ? app_vols[i] : 100;
+}
+
+void audio_app_volume_set(const char *app, int percent)
+{
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    int i = audio_app_slot(app, 1);
+    if (i < 0) return;
+    app_vols[i] = percent;
+    serial_write("audio: app volume ");
+    serial_write(app_names[i]);
+    serial_write(" ");
+    serial_write_dec((uint64_t)percent);
+    serial_write("\n");
+}
+
+void audio_set_startup_enabled(int on)
+{
+    startup_sound = on ? 1 : 0;
+}
+
+int audio_startup_enabled(void)
+{
+    return startup_sound;
+}
+
+void audio_set_notify_enabled(int on)
+{
+    notify_sound = on ? 1 : 0;
+}
+
+int audio_notify_enabled(void)
+{
+    return notify_sound;
+}
+
+void audio_notify_sound(void)
+{
+    if (!notify_sound) {
+        serial_write("audio: notification muted (option off)\n");
+        return;
+    }
+    if (!ui_sounds || volume_pct == 0) {
+        serial_write("audio: notification muted (master)\n");
+        return;
+    }
+    if (!present) {
+        serial_write("audio: notification sound unavailable (no card)\n");
+        return;
+    }
+    serial_write("audio: notification sound\n");
+    if (!pcm_active)
+        (void)audio_queue_beep(880, 90);
 }
 
 /* Async (non-blocking) PCM16 playback used by vidplay's AAC track. Samples

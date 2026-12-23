@@ -21,6 +21,7 @@
 #include "shell.h"
 #include "string.h"
 #include "timer.h"
+#include "rtc.h"
 #include "vfs.h"
 #include "state.h"
 #include "vfs.h"
@@ -84,6 +85,32 @@ static int  ex_tab_active = 0;
 static char ex_tab_path[4][128];
 static char ex_filter[64];
 static int  ex_filter_len = 0;
+/* Filtres combinables avec la recherche par nom. Les jetons sont stables et
+ * journalises pour les scenarios : type all/dirs/docs/images/archives/apps,
+ * date all/today/7d/30d, size all/small/medium/large. */
+static int  ex_ftype = 0;
+static int  ex_fdate = 0;
+static int  ex_fsize = 0;
+
+static const char *ex_ftype_token(void) {
+    static const char *const t[6] = { "all", "dirs", "docs", "images", "archives", "apps" };
+    return t[ex_ftype < 0 || ex_ftype > 5 ? 0 : ex_ftype];
+}
+static const char *ex_fdate_token(void) {
+    static const char *const t[4] = { "all", "today", "7d", "30d" };
+    return t[ex_fdate < 0 || ex_fdate > 3 ? 0 : ex_fdate];
+}
+static const char *ex_fsize_token(void) {
+    static const char *const t[4] = { "all", "small", "medium", "large" };
+    return t[ex_fsize < 0 || ex_fsize > 3 ? 0 : ex_fsize];
+}
+static int ex_filters_active(void) {
+    return ex_filter_len > 0 || ex_ftype != 0 || ex_fdate != 0 || ex_fsize != 0;
+}
+static void ex_filters_reset(void) {
+    ex_filter[0] = '\0'; ex_filter_len = 0;
+    ex_ftype = 0; ex_fdate = 0; ex_fsize = 0;
+}
 static int  ex_page;
 static uint64_t ex_click_tick;
 static int  ex_click_row = -1;
@@ -1031,24 +1058,66 @@ static void ex_scan(void)
         r->dir = (de.flags & WC_ENTRY_DIR) != 0;
     }
 
-    /* filter by name (case-insensitive) */
-    if (ex_filter_len > 0) {
+    /* Filtres combines : nom (insensible a la casse), type, date de
+     * modification et taille. Ils portent uniquement sur le dossier courant. */
+    if (ex_filters_active()) {
+        uint64_t now = rtc_unix_now();
         int m = 0;
         for (int i = 0; i < n; i++) {
-            /* case-insensitive contains */
-            int found = 0;
-            for (int a = 0; ex_rows[i].name[a] && !found; a++) {
-                int ok = 1;
-                for (int b = 0; b < ex_filter_len; b++) {
-                    char c1 = ex_rows[i].name[a+b];
-                    char c2 = ex_filter[b];
-                    if (c1 >= 'A' && c1 <= 'Z') c1 += 32;
-                    if (c2 >= 'A' && c2 <= 'Z') c2 += 32;
-                    if (c1 != c2 || c1 == '\0') { ok = 0; break; }
+            struct ex_row *r = &ex_rows[i];
+            int ok = 1;
+            if (ex_filter_len > 0) {
+                int found = 0;
+                for (int a = 0; r->name[a] && !found; a++) {
+                    int hit = 1;
+                    for (int b = 0; b < ex_filter_len; b++) {
+                        char c1 = r->name[a+b];
+                        char c2 = ex_filter[b];
+                        if (c1 >= 'A' && c1 <= 'Z') c1 += 32;
+                        if (c2 >= 'A' && c2 <= 'Z') c2 += 32;
+                        if (c1 != c2 || c1 == '\0') { hit = 0; break; }
+                    }
+                    if (hit) found = 1;
                 }
-                if (ok) found = 1;
+                if (!found) ok = 0;
             }
-            if (found) { if (m != i) ex_rows[m] = ex_rows[i]; m++; }
+            if (ok && ex_ftype != 0) {
+                int tm = 0;
+                if (ex_ftype == 1) tm = r->dir;
+                else if (!r->dir) {
+                    const char *f = r->full;
+                    if (ex_ftype == 2) tm = ex_ends_with(f, ".txt") || ex_ends_with(f, ".md") ||
+                                           ex_ends_with(f, ".csv") || ex_ends_with(f, ".pdf") ||
+                                           ex_ends_with(f, ".rtf") || ex_ends_with(f, ".log");
+                    else if (ex_ftype == 3) tm = ex_ends_with(f, ".bmp") || ex_ends_with(f, ".png") ||
+                                                ex_ends_with(f, ".jpg") || ex_ends_with(f, ".jpeg") ||
+                                                ex_ends_with(f, ".gif");
+                    else if (ex_ftype == 4) tm = ex_ends_with(f, ".zip");
+                    else if (ex_ftype == 5) tm = ex_ends_with(f, ".exe") || ex_ends_with(f, ".bat") ||
+                                                ex_ends_with(f, ".com");
+                }
+                if (!tm) ok = 0;
+            }
+            if (ok && ex_fdate != 0) {
+                uint64_t mt = r->mtime;
+                if (!mt || !now) {
+                    /* mtime 0 = date inconnue : seule la date "Toutes" la montre. */
+                    ok = 0;
+                } else if (ex_fdate == 1) {
+                    if (now / 86400ULL != mt / 86400ULL) ok = 0;
+                } else if (ex_fdate == 2) {
+                    if (now > mt && now - mt > 7ULL * 86400ULL) ok = 0;
+                } else if (ex_fdate == 3) {
+                    if (now > mt && now - mt > 30ULL * 86400ULL) ok = 0;
+                }
+            }
+            if (ok && ex_fsize != 0) {
+                unsigned sz = r->size;
+                if (ex_fsize == 1 && !(sz < 1024u)) ok = 0;
+                else if (ex_fsize == 2 && !(sz >= 1024u && sz <= 10240u)) ok = 0;
+                else if (ex_fsize == 3 && !(sz > 10240u)) ok = 0;
+            }
+            if (ok) { if (m != i) ex_rows[m] = ex_rows[i]; m++; }
         }
         n = m;
     }
@@ -1094,6 +1163,33 @@ static void ex_scan(void)
         serial_write("\" ");
         serial_write_dec((uint64_t)n);
         serial_write(" results\n");
+    }
+    if (ex_filters_active()) {
+        const char *scol = ex_sort_col == 0 ? "name" : ex_sort_col == 1 ? "date" :
+                           ex_sort_col == 2 ? "type" : "size";
+        serial_write("explorer: search filter name=\"");
+        serial_write(ex_filter);
+        serial_write("\" type=");
+        serial_write(ex_ftype_token());
+        serial_write(" date=");
+        serial_write(ex_fdate_token());
+        serial_write(" size=");
+        serial_write(ex_fsize_token());
+        serial_write(" results=");
+        serial_write_dec((uint64_t)n);
+        serial_write(" sort=");
+        serial_write(scol);
+        serial_write(ex_sort_asc ? " asc\n" : " desc\n");
+        serial_write("explorer: search results ");
+        serial_write_dec((uint64_t)n);
+        serial_write("\n");
+        serial_write("explorer: search order");
+        int lim = n < 10 ? n : 10;
+        for (int i = 0; i < lim; i++) {
+            serial_write(" ");
+            serial_write(ex_rows[i].name);
+        }
+        serial_write("\n");
     }
     if (ex_sel >= ex_count)
         ex_sel = -1;
@@ -1518,7 +1614,7 @@ static void ex_tab_new_same(void)
     ex_copy(ex_hist[0], 96, ex_path);
     ex_hist_n = 1; ex_hist_i = 0;
     ex_sel = -1; ex_page = 0;
-    ex_filter[0] = '\0'; ex_filter_len = 0;
+    ex_filters_reset();
     ex_scan();
     klog("wm: explorer tab new %d", ex_tab_count);
     serial_write("explorer: tab new ");
@@ -4129,8 +4225,54 @@ void explorer_draw(int x, int y, int w, int h)
     if (ex_filter_len > 0)
         gfx_text_ui(cx0 + cw - 22, ay + 8, "x", C_MUTED_CHROME);
 
-    /* Column headings (details mode), then the rows / grid / list. */
-    int ly = ay + 40;
+    /* Panneau de filtres : visible pendant l'edition de la recherche. Les
+     * trois puces cyclent Type, Date et Taille sans deplacer la liste. */
+    if (ex_search_edit) {
+        int fx = cx0 + cw - 408;
+        int fy = ay + 36;
+        int fw = 400, fh = 74;
+        gfx_round_rect(fx - 2, fy - 2, fw + 4, fh + 4, 6, C_BORDER_CHROME);
+        gfx_round_rect(fx, fy, fw, fh, 5, C_CARD_CHROME);
+        gfx_round_rect(fx, fy, fw, fh, 5, C_BORDER_CHROME);
+        gfx_text_ui_bold(fx + 10, fy + 8, "Filtres", C_INK_CHROME);
+        gfx_text_ui(fx + 70, fy + 8, "Type, date de modification et taille", C_MUTED_CHROME);
+        static const char *const tl[6] = { "Tous", "Dossiers", "Docs", "Images", "Zips", "Apps" };
+        static const char *const dl[4] = { "Toutes", "Aujourd'hui", "7 jours", "30 jours" };
+        static const char *const sl[4] = { "Toutes", "< 1 Ko", "1-10 Ko", "> 10 Ko" };
+        char lab[40]; int n = 0;
+        const char *p = "Type: ";
+        while (*p) lab[n++] = *p++;
+        p = tl[ex_ftype < 0 || ex_ftype > 5 ? 0 : ex_ftype];
+        while (*p && n < 36) lab[n++] = *p++;
+        lab[n] = '\0';
+        int tx = fx + 8, ty = fy + 32;
+        gfx_round_rect(tx, ty, 122, 28, 4, ex_ftype ? C_ACTIVE_CHROME : C_BTN_CHROME);
+        gfx_round_rect(tx, ty, 122, 28, 4, ex_ftype ? C_ACCENT_CHROME : C_BORDER_CHROME);
+        gfx_text_ui(tx + 8, ty + 8, lab, ex_ftype ? C_ACCENT_CHROME : C_INK_CHROME);
+        n = 0; p = "Date: ";
+        while (*p) lab[n++] = *p++;
+        p = dl[ex_fdate < 0 || ex_fdate > 3 ? 0 : ex_fdate];
+        while (*p && n < 36) lab[n++] = *p++;
+        lab[n] = '\0';
+        tx = fx + 136;
+        gfx_round_rect(tx, ty, 120, 28, 4, ex_fdate ? C_ACTIVE_CHROME : C_BTN_CHROME);
+        gfx_round_rect(tx, ty, 120, 28, 4, ex_fdate ? C_ACCENT_CHROME : C_BORDER_CHROME);
+        gfx_text_ui(tx + 8, ty + 8, lab, ex_fdate ? C_ACCENT_CHROME : C_INK_CHROME);
+        n = 0; p = "Taille: ";
+        while (*p) lab[n++] = *p++;
+        p = sl[ex_fsize < 0 || ex_fsize > 3 ? 0 : ex_fsize];
+        while (*p && n < 36) lab[n++] = *p++;
+        lab[n] = '\0';
+        tx = fx + 262;
+        gfx_round_rect(tx, ty, 130, 28, 4, ex_fsize ? C_ACTIVE_CHROME : C_BTN_CHROME);
+        gfx_round_rect(tx, ty, 130, 28, 4, ex_fsize ? C_ACCENT_CHROME : C_BORDER_CHROME);
+        gfx_text_ui(tx + 8, ty + 8, lab, ex_fsize ? C_ACCENT_CHROME : C_INK_CHROME);
+    }
+
+    /* Column headings (details mode), then the rows / grid / list. While
+     * the filter panel is open, push the headings and rows below it so the
+     * two never draw over each other. */
+    int ly = ay + 40 + (ex_search_edit ? 78 : 0);
     int list_y = ly + 22;
     int avail = (cy + ch - EX_STATUS) - list_y;
     int vis = avail / EX_ROW_H;
@@ -5222,8 +5364,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         int _ay = cy + 8;
         if (my >= _ay && my < _ay + 30 && mx >= _cx0 + _cw - 194 && mx < _cx0 + _cw - 8) {
         if (ex_filter_len > 0 && mx >= _cx0 + _cw - 30) {
-            ex_filter[0] = '\0';
-            ex_filter_len = 0;
+            ex_filters_reset();
             ex_scan();
             ex_status_set(tr("ready"));
             klog("wm: explorer search cleared");
@@ -5238,13 +5379,46 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         }
     }
 
+    /* Filtres : puces Type / Date / Taille du panneau de recherche. */
+    if (ex_search_edit) {
+        int fx = x + EX_SIDE_W + (w - EX_SIDE_W) - 408;
+        int fy = cy + 8 + 36 + 32;
+        if (my >= fy && my < fy + 28 && mx >= fx + 8 && mx < fx + 130) {
+            ex_ftype = (ex_ftype + 1) % 6;
+            ex_page = 0;
+            serial_write("explorer: filter type=");
+            serial_write(ex_ftype_token());
+            serial_write("\n");
+            ex_scan();
+            return 1;
+        }
+        if (my >= fy && my < fy + 28 && mx >= fx + 136 && mx < fx + 256) {
+            ex_fdate = (ex_fdate + 1) % 4;
+            ex_page = 0;
+            serial_write("explorer: filter date=");
+            serial_write(ex_fdate_token());
+            serial_write("\n");
+            ex_scan();
+            return 1;
+        }
+        if (my >= fy && my < fy + 28 && mx >= fx + 262 && mx < fx + 392) {
+            ex_fsize = (ex_fsize + 1) % 4;
+            ex_page = 0;
+            serial_write("explorer: filter size=");
+            serial_write(ex_fsize_token());
+            serial_write("\n");
+            ex_scan();
+            return 1;
+        }
+    }
+
     /* Column headers: click to sort, click the active column to reverse. */
     {
         int _cx0 = x + EX_SIDE_W;
         int _cw = w - EX_SIDE_W;
         int list_cw = _cw - ex_preview_w(w);
         int ay = cy + 8;
-        int ly = ay + 40;
+        int ly = ay + 40 + (ex_search_edit ? 78 : 0);
         if (ex_view == 0 && mx >= _cx0 + 8 && mx < _cx0 + list_cw - 8 &&
             my >= ly && my < ly + 22) {
             int col;
@@ -5280,7 +5454,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 }
                 if (sr->navidx == -2) return 1;
                 if (sr->path[0] == '\0' && sr->depth > 0) return 1;
-                ex_filter[0] = '\0'; ex_filter_len = 0; ex_search_edit = 0;
+                ex_filters_reset(); ex_search_edit = 0;
                 ex_copy(ex_path, (int)sizeof ex_path, sr->path);
                 ex_hist_push(ex_path);
                 ex_path_save();
@@ -5720,7 +5894,7 @@ int explorer_key(int ch)
     }
 
     if (ex_search_edit) {
-        if (ch == 27) { ex_search_edit = 0; ex_filter[0]='\0'; ex_filter_len=0; ex_scan(); ex_status_set(tr("ready")); return 1; }
+        if (ch == 27) { ex_search_edit = 0; ex_filters_reset(); ex_scan(); ex_status_set(tr("ready")); return 1; }
         if (ch == '\n') { ex_search_edit = 0; return 1; }
         if (ch == '\b') { if (ex_filter_len > 0) { ex_filter_len--; ex_filter[ex_filter_len]='\0'; } ex_scan(); return 1; }
         if (ch >= 32 && ch < 127 && ex_filter_len < 63) {
@@ -5824,7 +5998,7 @@ void explorer_open_at(const char *path)
 {
     if (path == NULL || path[0] == '\0')
         return;
-    ex_filter[0] = '\0'; ex_filter_len = 0; ex_search_edit = 0;
+    ex_filters_reset(); ex_search_edit = 0;
     ex_copy(ex_path, (int)sizeof ex_path, path);
     if (strcmp(path, "docs") == 0)
         ex_path_restore();

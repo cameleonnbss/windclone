@@ -741,10 +741,7 @@ class Qmp:
     """
 
     def __init__(self, path):
-        self.s = socket.socket(socket.AF_UNIX)
-        self.s.settimeout(5)
-        self.s.connect(path)
-        time.sleep(0.2)
+        self.s = _unix_connect(path)
         self.reply()                       # the greeting, not a command result
         self.cmd("qmp_capabilities")
 
@@ -799,13 +796,53 @@ class Qmp:
             pass
 
 
+def _unix_connect(path, wait=30.0):
+    """Connect to a QEMU control socket, retrying until it is ready.
+
+    Under a busy host two QEMU boots can take several seconds to create the
+    socket or print the first prompt. A fixed five second connect/recv turned
+    that transient load into a failed scenario, so both the connect and the
+    greeting get a bounded retry with a short pause.
+    """
+    deadline = time.time() + wait
+    last = None
+    while time.time() < deadline:
+        sock = socket.socket(socket.AF_UNIX)
+        sock.settimeout(2.0)
+        try:
+            sock.connect(path)
+            return sock
+        except (OSError, socket.timeout) as exc:
+            last = exc
+            try:
+                sock.close()
+            except OSError:
+                pass
+            time.sleep(0.2)
+    raise SystemExit("cannot connect to QEMU socket %s: %s" % (path, last))
+
+
 class Monitor:
     def __init__(self, path):
-        self.s = socket.socket(socket.AF_UNIX)
+        self.s = _unix_connect(path)
         self.s.settimeout(5)
-        self.s.connect(path)
-        time.sleep(0.2)
-        self.s.recv(4096)
+        # Read the first HMP prompt, waiting for QEMU to answer. A silent
+        # socket during boot used to raise TimeoutError and abort the run.
+        deadline = time.time() + 30.0
+        while time.time() < deadline:
+            try:
+                chunk = self.s.recv(4096)
+                if chunk:
+                    break
+            except socket.timeout:
+                try:
+                    self.s.sendall(b"\n")
+                except OSError:
+                    pass
+                continue
+            except OSError as exc:
+                raise SystemExit("QEMU monitor closed during greeting: %s" % exc)
+        self.s.settimeout(5)
         self.qmp = None            # set by main(); chords need it, see key()
 
     def cmd(self, text):
@@ -13718,7 +13755,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.448 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.449 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13729,7 +13766,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.448, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.449, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15522,7 +15559,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.449\n")
+        fh.write("0.1.450\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -15542,8 +15579,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.448 remote=0\.1\.449 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.449", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.449 remote=0\.1\.450 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.450", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -15587,7 +15624,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.448, date de verification, bouton compare 0.1.449, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.449, date de verification, bouton compare 0.1.450, echec reseau clair et date conservee apres redemarrage")
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -17782,9 +17819,355 @@ def run_wordtable_scenario(iso, shot=None):
     print("    ok: wordtable -> tableau 2x2, ajout/suppression ligne et colonne, sauvegarde RTF et relecture du tableau")
 
 
+
+
+def run_exsearch_scenario(iso, shot=None):
+    """Explorer: search bar with name/type/date/size filters, sorted results
+    and column header sort in Details view."""
+    disk = _fresh_disk("exsearch")
+    log, monp, qmpp = ("/tmp/wc-exsearch.log", "/tmp/wc-exsearch-mon", "/tmp/wc-exsearch-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _ui_term_type(mon, W, H, "mkdir /docs/Filtre\n")
+        _settings_wait(log, r"shell: md docs/Filtre", 30)
+        for name, text in (("alpha.txt", "alpha"), ("beta.md", "beta"),
+                           ("img.png", "image"), ("a.zip", "archive"),
+                           ("app.exe", "programme")):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "echo %s > /docs/Filtre/%s\n" % (text, name))
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait(log, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/Filtre")
+        mon.key("ret")
+        _settings_wait(log, r"wm: explorer address docs/Filtre", 20)
+        _settings_wait(log, r"wm: explorer rows 5", 20)
+        time.sleep(0.4)
+        # Search by name: a -> alpha.txt, beta.md, a.zip, app.exe.
+        mark = _log_size(log)
+        mon.click(760, 187)
+        _settings_wait_after(log, mark, r"wm: explorer search edit", 20)
+        mon.type_text("a")
+        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=all date=all size=all results=4', 20)
+        time.sleep(0.3)
+        # Type filter: all -> dirs (0) -> docs (2: alpha.txt, beta.md).
+        mark = _log_size(log)
+        mon.click(520, 254)
+        _settings_wait_after(log, mark, r"explorer: filter type=dirs", 20)
+        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=dirs .* results=0', 20)
+        mark = _log_size(log)
+        mon.click(520, 254)
+        _settings_wait_after(log, mark, r"explorer: filter type=docs", 20)
+        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=all size=all results=2', 20)
+        # Date filter: today.
+        mark = _log_size(log)
+        mon.click(647, 254)
+        _settings_wait_after(log, mark, r"explorer: filter date=today", 20)
+        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=today size=all results=\d+', 20)
+        # Size filter: small.
+        mark = _log_size(log)
+        mon.click(778, 254)
+        _settings_wait_after(log, mark, r"explorer: filter size=small", 20)
+        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=today size=small results=\d+', 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exsearch.png")
+        # Close the filter panel and sort by clicking the column headers.
+        mon.key("ret")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(330, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 0", 20)
+        _settings_wait_after(log, mark, r'explorer: search filter name="a" type=docs date=today size=small .* sort=name ', 20)
+        mark = _log_size(log)
+        mon.click(500, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 3", 20)
+        mark = _log_size(log)
+        mon.click(600, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 2", 20)
+        mark = _log_size(log)
+        mon.click(700, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exsearch-tri.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exsearch -> recherche nom/type/date/taille, resultats filtres tries, tri par clic sur les en-tetes")
+
+
+def run_regimport_scenario(iso, shot=None):
+    """Registry editor: ready templates, export REGEDIT4, import with merge
+    confirmation and cancel."""
+    disk = _fresh_disk("regimport")
+    log, monp, qmpp = ("/tmp/wc-regimport.log", "/tmp/wc-regimport-mon", "/tmp/wc-regimport-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("regedit")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"uac: prompt regedit", 20)
+        mon.key("o")
+        _settings_wait_after(log, mark, r"uac: accepted", 20)
+        _settings_wait_after(log, mark, r"regedit: opened", 30)
+        time.sleep(0.4)
+        # Ready templates: associations (1), paths (2), appearance (3).
+        for key, name in (("1", "associations"), ("2", "paths"), ("3", "appearance")):
+            mark = _log_size(log)
+            mon.key(key)
+            _settings_wait_after(log, mark, r"regedit: template %s applied keys=\d+ values=4" % name, 20)
+            _settings_wait_after(log, mark, r"regedit: template value ", 20)
+        time.sleep(0.3)
+        # Select associations again and export it as REGEDIT4.
+        mark = _log_size(log)
+        mon.key("1")
+        _settings_wait_after(log, mark, r"regedit: template associations applied", 20)
+        mark = _log_size(log)
+        mon.key("o")
+        _settings_wait_after(log, mark, r"regedit: export format REGEDIT4", 20)
+        _settings_wait_after(log, mark, r"regedit: exported \d+ bytes \d+ keys \d+ values into /tmp/regedit\.reg", 20)
+        # Import: ask, cancel with N.
+        mark = _log_size(log)
+        mon.key("i")
+        _settings_wait_after(log, mark, r"regedit: import confirm /tmp/regedit\.reg", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-regimport-confirm.png")
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"regedit: import cancelled", 20)
+        # Import again and confirm the merge with Y.
+        mark = _log_size(log)
+        mon.key("i")
+        _settings_wait_after(log, mark, r"regedit: import confirm /tmp/regedit\.reg", 20)
+        mark = _log_size(log)
+        mon.key("y")
+        _settings_wait_after(log, mark, r"regedit: imported merged keys=\d+ values=\d+ updated=\d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-regimport.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: regimport -> modeles associations/chemins/apparence, export REGEDIT4, import avec confirmation, fusion et annulation")
+
+
+def run_soundpage_scenario(iso, shot=None):
+    """Settings Sound page: per-app volume, input/output devices, test button
+    and startup/notification sound switches persisted across reboot."""
+    disk = _fresh_disk("soundpage")
+    wav = "/tmp/wc-soundpage.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log1, mon1, qmp1 = ("/tmp/wc-soundpage-boot1.log",
+                        "/tmp/wc-soundpage-boot1-mon", "/tmp/wc-soundpage-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1, audio_wav=wav)
+    try:
+        _settings_wait(log1, r"audio: SB16 DSP ready", 30)
+        _ui_open_settings_page(mon, log1, 8, "sound")
+        time.sleep(0.4)
+        # Per-app volume: calc 50% on the slider, then minus/plus buttons.
+        mark = _log_size(log1)
+        mon.click(615, 446)
+        _settings_wait_after(log1, mark, r"settings: app volume calc \d+", 20)
+        _settings_wait_after(log1, mark, r"audio: app volume calc \d+", 20)
+        seg = open(log1, errors="replace").read()[mark:]
+        m = re.search(r"settings: app volume calc (\d+)", seg)
+        if not m or int(m.group(1)) not in range(45, 56):
+            raise SystemExit("soundpage: calc slider volume not near 50 (%s)" % (m.group(0) if m else "none"))
+        mark = _log_size(log1)
+        mon.click(827, 446)
+        _settings_wait_after(log1, mark, r"settings: app volume calc \d+", 20)
+        seg2 = open(log1, errors="replace").read()[mark:]
+        m2 = re.search(r"settings: app volume calc (\d+)", seg2)
+        if not m2 or int(m2.group(1)) >= int(m.group(1)):
+            raise SystemExit("soundpage: calc minus did not lower app volume")
+        mark = _log_size(log1)
+        mon.click(851, 466)
+        _settings_wait_after(log1, mark, r"settings: app volume notepad \d+", 20)
+        # Output/input devices.
+        mark = _log_size(log1)
+        mon.click(481, 601)
+        _settings_wait_after(log1, mark, r"settings: audio output headphones", 20)
+        mark = _log_size(log1)
+        mon.click(741, 601)
+        _settings_wait_after(log1, mark, r"settings: audio input line", 20)
+        # Test button.
+        mark = _log_size(log1)
+        mon.click(401, 649)
+        _settings_wait_after(log1, mark, r"settings: sound test 440 Hz 120 ms", 20)
+        _settings_wait_after(log1, mark, r"audio: (tone|test tone)", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-soundpage.png")
+        # Cut startup and notification sounds.
+        mark = _log_size(log1)
+        mon.click(531, 649)
+        _settings_wait_after(log1, mark, r"settings: startup sound 0", 20)
+        mark = _log_size(log1)
+        mon.click(704, 649)
+        _settings_wait_after(log1, mark, r"settings: notif sound 0", 20)
+        _settings_wait(log1, r"settings: saved", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-soundpage-muet.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-soundpage-boot2.log",
+                        "/tmp/wc-soundpage-boot2-mon", "/tmp/wc-soundpage-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, audio_wav=wav)
+    try:
+        _settings_wait(log2, r"settings: audio devices out=headphones in=line startup=0 notif=0", 30)
+        _settings_wait(log2, r"audio: app volume calc \d+", 30)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: soundpage -> volume par application, peripheriques entree/sortie, bouton test, sons demarrage/notification coupes et persistes")
+
+
+def run_idlelock_scenario(iso, shot=None):
+    """Idle auto-lock: 1 minute delay, screen off, keyboard wake to lock
+    screen and password required when the account has one."""
+    disk = _fresh_disk("idlelock")
+    log, monp, qmpp = ("/tmp/wc-idlelock.log", "/tmp/wc-idlelock-mon", "/tmp/wc-idlelock-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Set a password on the user account from Settings > Accounts.
+        _ui_open_settings_page(mon, log, 3, "accounts")
+        mark = _log_size(log)
+        mon.click(700, 570)
+        _settings_wait_after(log, mark, r"settings: editing password new", 20)
+        mon.type_text("secret")
+        mon.click(700, 600)
+        _settings_wait_after(log, mark, r"settings: editing password confirm", 20)
+        mon.type_text("secret")
+        mark = _log_size(log)
+        mon.click(700, 630)
+        _settings_wait_after(log, mark, r"account: password changed user=user", 20)
+        # Personalization: 1 minute idle delay.
+        _ui_open_settings_page(mon, log, 1, "personalization")
+        mark = _log_size(log)
+        mon.click(684, 565)
+        _settings_wait_after(log, mark, r"settings: screensaver delay 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        # Wait for the screen to turn off after the idle delay.
+        _settings_wait(log, r"wm: screen off", 90)
+        _settings_wait(log, r"wm: screensaver on", 10)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-idlelock-off.png")
+        # Wake with the keyboard: goes to the locked sign-in screen.
+        mark = _log_size(log)
+        mon.key("a")
+        _settings_wait_after(log, mark, r"wm: screen off wake key", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen ready wall=", 20)
+        _settings_wait_after(log, mark, r"wm: login locked", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        time.sleep(0.5)
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        mon.click(lx + 455, ly + 175)            # QWERTY layout
+        time.sleep(0.3)
+        # Empty Enter must not unlock an account with a password.
+        mon.key("ret")
+        _settings_wait(log, r"wm: unlock password required", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-idlelock-lock.png")
+        # Correct password unlocks.
+        mon.type_text("secret")
+        mon.key("ret")
+        _settings_wait(log, r"wm: unlock password ok", 20)
+        _settings_wait(log, r"wm: unlocked", 20)
+        _settings_wait(log, r"wm: login session user=user", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    print("    ok: idlelock -> delai d'inactivite reglable, ecran eteint, reveil clavier, mot de passe exige puis deverrouillage")
+
+
+def run_stickynotes_scenario(iso, shot=None):
+    """Sticky notes: colored floating windows, stacked, edited, persisted and
+    read back after a reboot."""
+    disk = _fresh_disk("stickynotes")
+    log1, mon1, qmp1 = ("/tmp/wc-stickynotes-boot1.log",
+                        "/tmp/wc-stickynotes-boot1-mon", "/tmp/wc-stickynotes-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log1, "sticky", r"wm: sticky new 1 color yellow", 30)
+        _settings_wait(log1, r"wm: sticky opened", 20)
+        mark = _log_size(log1)
+        mon.type_text("Bonjour")
+        _settings_wait_after(log1, mark, r'wm: sticky text 1 "Bonjour"', 20)
+        # Add a second note with the + button of note 1, then edit it.
+        mark = _log_size(log1)
+        mon.click(248, 112)
+        _settings_wait_after(log1, mark, r"wm: sticky new 2 color green x 110 y 126", 20)
+        mark = _log_size(log1)
+        mon.type_text("Deuxieme note")
+        _settings_wait_after(log1, mark, r'wm: sticky text 2 "Deuxieme note"', 20)
+        # Cycle note 2 color green -> pink.
+        mark = _log_size(log1)
+        mon.click(304, 138)
+        _settings_wait_after(log1, mark, r"wm: sticky color 2 pink", 20)
+        # Raise note 1 by clicking its visible left strip (note 2 overlaps it).
+        mark = _log_size(log1)
+        mon.click(95, 160)
+        _settings_wait_after(log1, mark, r"wm: sticky raised 1", 20)
+        _settings_wait(log1, r"wm: sticky saved 2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-stickynotes.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-stickynotes-boot2.log",
+                        "/tmp/wc-stickynotes-boot2-mon", "/tmp/wc-stickynotes-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"wm: sticky loaded 2", 30)
+        _wc_clean_desktop(mon2, W2, H2)
+        _settings_wait(log2, r'wm: sticky load 1 color yellow text "Bonjour"', 20)
+        _settings_wait(log2, r'wm: sticky load 2 color pink text "Deuxieme note"', 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-stickynotes-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: stickynotes -> notes flottantes colorees, empilees, contenu relu apres redemarrage")
+
+
 def main():
+    import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
+
+    # One lock per scenario: two different scenarios run side by side, but
+    # two copies of the same scenario wait instead of fighting over the same
+    # monitor, log and fixed test files. The lock is held for the whole run.
+    lock_path = "/tmp/wc-%s.lock" % sc
+    lock_fh = open(lock_path, "w")
+    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+
+    # Defaults are per scenario too, so running two scenarios without WM_MON
+    # / WM_LOG set no longer makes one delete or read the other's files.
+    global LOG, MON, QMP
+    if not os.environ.get("WM_LOG"):
+        LOG = "/tmp/wc-%s.log" % sc
+    if not os.environ.get("WM_MON"):
+        MON = "/tmp/wc-%s-mon" % sc
+    if not os.environ.get("WM_QMP"):
+        QMP = "/tmp/wc-%s-qmp" % sc
 
     if sc == "recordlist":
         run_recordlist_scenario(iso, shot)
@@ -17977,7 +18360,12 @@ def main():
             ("trayicons", run_trayicons_scenario),
             ("lockslide", run_lockslide_scenario),
             ("taskdetail", run_taskdetail_scenario),
-            ("wordtable", run_wordtable_scenario)]:
+            ("wordtable", run_wordtable_scenario),
+            ("exsearch", run_exsearch_scenario),
+            ("regimport", run_regimport_scenario),
+            ("soundpage", run_soundpage_scenario),
+            ("idlelock", run_idlelock_scenario),
+            ("stickynotes", run_stickynotes_scenario)]:
         if sc == name:
             fn(iso, shot)
             return
