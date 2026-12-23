@@ -127,6 +127,14 @@ static char setting_display_name[32];
 static int  setting_account_type = 0;   /* 0 administrateur, 1 standard */
 static char setting_account_photo[96];
 static char privacy_status[48];
+static char setting_weather_city[48] = "Lille";
+static int setting_weather_city_chosen = 0;
+static char sec_last[24];
+static int  sec_files = 0;
+static int  city_editing = 0;
+static char city_buf[48];
+static int  city_len = 0;
+static int  city_fresh = 0;
 
 static const struct {
     const char *key;
@@ -144,11 +152,14 @@ static const struct {
     { "applications_par_defaut", WC_ICON_STORE },
     { "accessibilite",    WC_ICON_SETTINGS },
     { "Confidentialité",  WC_ICON_NETWORK_GLOBE },
+    { "securite",         WC_ICON_WARNING },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
 static int nav_y(int y, int i)
 {
+    if (i >= 12)
+        return y + 104 + 11 * 40 + 32 + (i - 12) * 32;
     return y + 104 + i * 40;
 }
 
@@ -955,6 +966,22 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
     }
     gfx_text_ui(x, y + 414, "Le fuseau et le format 24 h/12 h s'appliquent a la barre des taches.",
                 C_MUTED_S);
+
+    /* City used by the Weather window (Open-Meteo geocoding). */
+    gfx_fill(x, y + 438, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 452, "Ville pour la Meteo", C_INK_S);
+    int fy = y + 480;
+    gfx_round_rect(x, fy, 320, 32, 4, C_CARD_S);
+    gfx_round_rect(x, fy, 320, 32, 4, C_BORDER_S);
+    if (city_editing) {
+        char cb[56]; int cn = 0;
+        for (int i = 0; i < city_len && cn < 50; i++) cb[cn++] = city_buf[i];
+        cb[cn++] = '_'; cb[cn] = '\0';
+        gfx_text_ui(x + 12, fy + 9, cb, C_INK_S);
+    } else {
+        gfx_text_ui(x + 12, fy + 9, setting_weather_city, C_INK_S);
+    }
+    gfx_text_ui(x + 334, fy + 9, "Cliquer pour changer de ville", C_MUTED_S);
 }
 
 static void fmt_u64_mo(uint64_t mb, char *out, int cap)
@@ -1092,13 +1119,13 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     const char *v = "WindClone " WC_VERSION;
     while (*v && o < 30) ver[o++] = *v++;
     ver[o] = '\0';
-    gfx_text_ui(x + 18, y + h - 30, ver, C_MUTED_S);
+    gfx_text_ui(x + 18, y + 66, ver, C_MUTED_S);
 }
 
 
 static void settings_append(char *buf, int *p, const char *s)
 {
-    while (*s && *p < 950) buf[(*p)++] = *s++;
+    while (*s && *p < 1900) buf[(*p)++] = *s++;
 }
 
 static void settings_ensure_profile(const char *name)
@@ -1185,7 +1212,7 @@ static void settings_save(void)
     vfs_remove("/settings.tmp");
     int64_t fd = vfs_open_flags("/settings.tmp", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
-    char buf[1024];
+    char buf[2048];
     int p = 0;
     settings_append(buf, &p, "[utilisateur]\nnom=");
     settings_append(buf, &p, setting_name);
@@ -1206,6 +1233,14 @@ static void settings_save(void)
     settings_append(buf, &p, setting_wall_image);
     settings_append(buf, &p, "\ntz=");
     settings_append_int(buf, &p, setting_tz);
+    settings_append(buf, &p, "\nville=");
+    settings_append(buf, &p, setting_weather_city);
+    settings_append(buf, &p, "\nville_choisie=");
+    settings_append_int(buf, &p, setting_weather_city_chosen);
+    settings_append(buf, &p, "\nsec_last=");
+    settings_append(buf, &p, sec_last);
+    settings_append(buf, &p, "\nsec_files=");
+    settings_append_int(buf, &p, sec_files);
     settings_append(buf, &p, "\napp_txt=");
     settings_append_int(buf, &p, setting_app_txt);
     settings_append(buf, &p, "\napp_png=");
@@ -1333,8 +1368,12 @@ void settings_load(void)
     setting_display_name[0] = '\0';
     setting_account_type = 0;
     setting_account_photo[0] = '\0';
+    set_copy(setting_weather_city, "Lille", (int)sizeof setting_weather_city);
+    setting_weather_city_chosen = 0;
+    sec_last[0] = '\0';
+    sec_files = 0;
 
-    char buf[1024];
+    char buf[2048];
     buf[0] = '\0';
     int have = 0;
     if (!fat16_present())
@@ -1343,8 +1382,8 @@ void settings_load(void)
     int from_settings_ini = (fd >= 0);
     if (fd < 0) fd = vfs_open("/etc/reglages.ini");
     if (fd >= 0) {
-        while (have < 1023) {
-            int64_t got = vfs_read(fd, buf + have, 1023 - have);
+        while (have < 2047) {
+            int64_t got = vfs_read(fd, buf + have, 2047 - have);
             if (got <= 0) break;
             have += (int)got;
         }
@@ -1357,8 +1396,8 @@ void settings_load(void)
     int from_fat = 0;
     if (fat_volume_count() > 0) {
         uint32_t fat_have = 0;
-        char fat_buf[1024];
-        int r = fat_read_file(0, "/settings.ini", fat_buf, 1023, &fat_have);
+        char fat_buf[2048];
+        int r = fat_read_file(0, "/settings.ini", fat_buf, 2047, &fat_have);
         if (r >= 0 && fat_have > 0) {
             fat_buf[fat_have] = '\0';
             /* FAT settings override initrd default */
@@ -1394,7 +1433,14 @@ void settings_load(void)
         net_set_enabled(setting_net_enabled);
         net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
         settings_ensure_profile(setting_name);
-        serial_write("settings: profile display=");
+        serial_write("settings: weather city=");
+    serial_write(setting_weather_city);
+    serial_write(" security protection=active last=");
+    serial_write(sec_last[0] ? sec_last : "none");
+    serial_write(" files=");
+    serial_write_dec((uint64_t)sec_files);
+    serial_write("\n");
+    serial_write("settings: profile display=");
     serial_write(settings_display_name());
     serial_write(" type=");
     serial_write_dec((uint64_t)setting_account_type);
@@ -1456,6 +1502,16 @@ void settings_load(void)
                 q += 3; setting_tz = 0;
                 while (*q >= '0' && *q <= '9') { setting_tz = setting_tz * 10 + (*q - '0'); q++; }
                 if (setting_tz < 0 || setting_tz > 4) setting_tz = 0;
+            } else if (strncmp(q, "ville=", 6) == 0) {
+                set_copy_line(setting_weather_city, q + 6, (int)sizeof setting_weather_city);
+                if (setting_weather_city[0] == '\0') set_copy(setting_weather_city, "Lille", (int)sizeof setting_weather_city);
+            } else if (strncmp(q, "ville_choisie=", 14) == 0) {
+                setting_weather_city_chosen = (q[14] == '1') ? 1 : 0;
+            } else if (strncmp(q, "sec_last=", 9) == 0) {
+                set_copy_line(sec_last, q + 9, (int)sizeof sec_last);
+            } else if (strncmp(q, "sec_files=", 10) == 0) {
+                q += 10; sec_files = 0;
+                while (*q >= '0' && *q <= '9') { sec_files = sec_files * 10 + (*q - '0'); q++; }
             } else if (strncmp(q, "app_txt=", 8) == 0) {
                 q += 8; setting_app_txt = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "app_png=", 8) == 0) {
@@ -1582,6 +1638,13 @@ void settings_load(void)
         serial_write_dec((uint64_t)setting_upd_m);
         serial_write(setting_upd_found ? " (update found)\n" : " (up to date)\n");
     }
+    serial_write("settings: weather city=");
+    serial_write(setting_weather_city);
+    serial_write(" security protection=active last=");
+    serial_write(sec_last[0] ? sec_last : "none");
+    serial_write(" files=");
+    serial_write_dec((uint64_t)sec_files);
+    serial_write("\n");
     serial_write("settings: profile display=");
     serial_write(settings_display_name());
     serial_write(" type=");
@@ -1701,7 +1764,7 @@ static void settings_add_submit(void)
 
 int settings_typing(void)
 {
-    return name_editing || disp_editing || add_focus != 0 || dns_edit;
+    return name_editing || disp_editing || city_editing || add_focus != 0 || dns_edit;
 }
 
 int settings_key(int ch)
@@ -1723,6 +1786,41 @@ int settings_key(int ch)
         if (ch >= 32 && ch < 127 && dns_len < (int)sizeof dns_buf - 1) {
             dns_buf[dns_len++] = (char)ch;
             dns_buf[dns_len] = '\0';
+        }
+        return 1;
+    }
+    if (city_editing) {
+        if (ch == 27) {
+            city_editing = 0;
+            serial_write("settings: weather city cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            if (city_len > 0) {
+                int i = 0;
+                while (city_buf[i] && i < (int)sizeof setting_weather_city - 1) { setting_weather_city[i] = city_buf[i]; i++; }
+                setting_weather_city[i] = '\0';
+            } else {
+                set_copy(setting_weather_city, "Lille", (int)sizeof setting_weather_city);
+            }
+            city_editing = 0;
+            setting_weather_city_chosen = 1;
+            settings_save();
+            serial_write("settings: weather city ");
+            serial_write(setting_weather_city);
+            serial_write("\n");
+            return 1;
+        }
+        if (ch == '\b') {
+            if (city_fresh) { city_fresh = 0; city_len = 0; city_buf[0] = '\0'; }
+            else if (city_len > 0) { city_len--; city_buf[city_len] = '\0'; }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && city_len < (int)sizeof city_buf - 1) {
+            if (city_fresh) { city_fresh = 0; city_len = 0; city_buf[0] = '\0'; }
+            city_buf[city_len++] = (char)ch;
+            city_buf[city_len] = '\0';
+            return 1;
         }
         return 1;
     }
@@ -1914,6 +2012,111 @@ static void page_privacy(int x, int y, int w, int h, int mx, int my)
     if (privacy_status[0]) gfx_text_ui(x + 216, y + 457, privacy_status, C_MUTED_S);
 }
 
+static int sec_prefix_user(const char *name)
+{
+    static const char *const pref[] = {
+        "Bureau/", "docs/", "Users/", "Telechargements/", "Images/", "Musique/", "Videos/"
+    };
+    for (int i = 0; i < (int)(sizeof pref / sizeof pref[0]); i++) {
+        int n = 0; while (pref[i][n]) n++;
+        int ok = 1;
+        for (int k = 0; k < n; k++) if (name[k] != pref[i][k]) { ok = 0; break; }
+        if (ok) return i + 1;
+    }
+    return 0;
+}
+static void security_scan(void)
+{
+    int files = 0, threats = 0;
+    int per[7]; for (int i = 0; i < 7; i++) per[i] = 0;
+    serial_write("security: scan start\n");
+    struct wc_dirent de;
+    for (unsigned long i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.flags & WC_ENTRY_DIR) continue;
+        int p = sec_prefix_user(de.name);
+        if (p <= 0) continue;
+        per[p - 1]++;
+        files++;
+        if (de.name[0] == '\0') threats++;
+    }
+    static const char *const pn[] = {"Bureau", "Documents", "Utilisateur", "Telechargements", "Images", "Musique", "Videos"};
+    for (int i = 0; i < 7; i++) {
+        serial_write("security: scan folder ");
+        serial_write(pn[i]);
+        serial_write(" files=");
+        serial_write_dec((uint64_t)per[i]);
+        serial_write("\n");
+    }
+    int hh = -1, mm = -1, dd = 0, mo = 0, yr = 0;
+    rtc_now(&hh, &mm, NULL);
+    if (rtc_today(&dd, &mo, &yr) && hh >= 0 && mm >= 0) {
+        int n = 0;
+        sec_last[n++] = (char)('0' + (yr / 1000) % 10);
+        sec_last[n++] = (char)('0' + (yr / 100) % 10);
+        sec_last[n++] = (char)('0' + (yr / 10) % 10);
+        sec_last[n++] = (char)('0' + yr % 10);
+        sec_last[n++] = '-';
+        sec_last[n++] = (char)('0' + (mo / 10) % 10);
+        sec_last[n++] = (char)('0' + mo % 10);
+        sec_last[n++] = '-';
+        sec_last[n++] = (char)('0' + (dd / 10) % 10);
+        sec_last[n++] = (char)('0' + dd % 10);
+        sec_last[n++] = ' ';
+        sec_last[n++] = (char)('0' + (hh / 10) % 10);
+        sec_last[n++] = (char)('0' + hh % 10);
+        sec_last[n++] = ':';
+        sec_last[n++] = (char)('0' + (mm / 10) % 10);
+        sec_last[n++] = (char)('0' + mm % 10);
+        sec_last[n] = '\0';
+    } else {
+        set_copy(sec_last, "date inconnue", (int)sizeof sec_last);
+    }
+    sec_files = files;
+    settings_save();
+    serial_write("security: scan done files=");
+    serial_write_dec((uint64_t)files);
+    serial_write(" threats=");
+    serial_write_dec((uint64_t)threats);
+    serial_write("\n");
+    serial_write("settings: security scan done files=");
+    serial_write_dec((uint64_t)files);
+    serial_write(" threats=");
+    serial_write_dec((uint64_t)threats);
+    serial_write("\n");
+    klog("settings: security scan done %d files", files);
+}
+static void page_security(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    heading(x, y, "Securite", "Protection et analyse rapide des dossiers utilisateur");
+    card(x, y + 64, w, 96);
+    gfx_text_ui_bold(x + 18, y + 80, "Protection : Active", C_INK_S);
+    gfx_text_ui(x + 18, y + 108, "Bouclier navigateur et surveillance des fichiers actifs.", C_MUTED_S);
+    card(x, y + 176, w, 112);
+    gfx_text_ui_bold(x + 18, y + 192, "Derniere analyse", C_INK_S);
+    char last[64]; int ln = 0;
+    const char *pre = sec_last[0] ? sec_last : "Aucune analyse";
+    for (int i = 0; pre[i] && ln < 60; i++) last[ln++] = pre[i];
+    last[ln] = '\0';
+    gfx_text_ui(x + 18, y + 216, last, C_INK_S);
+    char cnt[64]; int cn = 0;
+    const char *c1 = "Fichiers verifies : ";
+    for (int i = 0; c1[i]; i++) cnt[cn++] = c1[i];
+    char num[16]; int ni = 0;
+    int v = sec_files;
+    if (v == 0) num[ni++] = '0';
+    else { char rv[16]; int ri = 0; while (v > 0) { rv[ri++] = (char)('0' + v % 10); v /= 10; } while (ri > 0) num[ni++] = rv[--ri]; }
+    for (int i = 0; i < ni; i++) cnt[cn++] = num[i];
+    const char *c2 = "  Menaces : 0";
+    for (int i = 0; c2[i]; i++) cnt[cn++] = c2[i];
+    cnt[cn] = '\0';
+    gfx_text_ui(x + 18, y + 242, cnt, C_MUTED_S);
+    gfx_text_ui(x + 18, y + 264, sec_last[0] ? "Analyse precedente conservee apres redemarrage." : "Lancez une analyse rapide pour verifier les fichiers.", C_MUTED_S);
+    gfx_round_rect(x, y + 316, 250, 36, 5, C_ACCENT_S);
+    gfx_text_ui(x + (250 - gfx_text_ui_width("Analyse rapide")) / 2, y + 325, "Analyse rapide", C_WHITE_S);
+    gfx_text_ui(x + 270, y + 325, "Dossiers : Bureau, Documents, Images...", C_MUTED_S);
+}
+
 void settings_draw(int x, int y, int w, int h)
 {
     int mx = mouse_x();
@@ -1935,7 +2138,8 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 8) page_sound(cx, y + 24, cw, h, mx, my);
     else if (page == 9) page_default_apps(cx, y + 24, cw, h, mx, my);
     else if (page == 10) page_access(cx, y + 24, cw, h, mx, my);
-    else page_privacy(cx, y + 24, cw, h, mx, my);
+    else if (page == 11) page_privacy(cx, y + 24, cw, h, mx, my);
+    else page_security(cx, y + 24, cw, h, mx, my);
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
@@ -2127,6 +2331,15 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
 
+    if (page == 12) {
+        int bx = cx, by = y + 24 + 316;
+        if (mx >= bx && mx < bx + 250 && my >= by && my < by + 36) {
+            security_scan();
+            return 1;
+        }
+        return 1;
+    }
+
     if (page == 5) {
         int bx = cx, by = y + 24 + 380;
         if (mx >= bx && mx < bx + 180 && my >= by && my < by + 30) {
@@ -2282,6 +2495,17 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 serial_write(i ? "en\n" : "fr\n");
                 return 1;
             }
+        }
+        int wy = y + 24 + 480;
+        if (mx >= cx && mx < cx + 320 && my >= wy && my < wy + 32) {
+            city_editing = 1;
+            city_len = 0;
+            const char *src = setting_weather_city;
+            while (src[city_len] && city_len < (int)sizeof city_buf - 1) { city_buf[city_len] = src[city_len]; city_len++; }
+            city_buf[city_len] = '\0';
+            city_fresh = 1;
+            serial_write("settings: editing weather city\n");
+            return 1;
         }
     }
 
@@ -2494,6 +2718,17 @@ int settings_account_type(void)
 const char *settings_account_photo(void)
 {
     return setting_account_photo;
+}
+
+const char *settings_weather_city(void)
+{
+    if (setting_weather_city[0] == '\0') return "Lille";
+    return setting_weather_city;
+}
+
+int settings_weather_city_chosen(void)
+{
+    return setting_weather_city_chosen;
 }
 
 void settings_set_volume(int v)

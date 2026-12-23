@@ -13252,7 +13252,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.437 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.438 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13263,7 +13263,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.437, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.438, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -14092,6 +14092,384 @@ def run_accountphoto_scenario(iso, shot=None):
     print("    ok: accountphoto -> photo /Images/aube.png, nom affiche Alice, type Standard, cookies listes/effaces, persistance apres redemarrage")
 
 
+def run_notetabs_scenario(iso, shot=None):
+    """Notepad tabs: file name in the tab, + opens a document, x and Ctrl+W
+    close it, and a modified tab asks for confirmation first."""
+    disk = _fresh_disk("notetabs")
+    log, monp, qmpp = ("/tmp/wc-notetabs.log", "/tmp/wc-notetabs-mon", "/tmp/wc-notetabs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mon.key("ctrl-o")
+        _settings_wait_after(log, mark, r"wm: notewin dialog / \d+ entries", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/lisez-moi.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: notewin opened /docs/lisez-moi\.txt \d+ bytes", 20)
+        time.sleep(0.4)
+        # Click + in the tab bar: 2nd tab, same window.
+        mark = _log_size(log)
+        mon.click(297, 127)
+        _settings_wait_after(log, mark, r"notewin: tab new 2", 20)
+        time.sleep(0.3)
+        mon.type_text("Deuxieme document")
+        _settings_wait_after(log, mark, r"notewin: status line 1 col \d+", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-notetabs.png")
+        # First tab keeps the opened file name.
+        mark = _log_size(log)
+        mon.click(200, 127)
+        _settings_wait_after(log, mark, r"notewin: tab switch 1", 20)
+        time.sleep(0.3)
+        # Click x on the modified 2nd tab: confirmation, cancel with Escape.
+        mark = _log_size(log)
+        mon.click(438, 127)
+        _settings_wait_after(log, mark, r"notewin: tab close confirm", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-notetabs-confirm.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"notewin: tab close cancel", 20)
+        # Ctrl+W on the modified tab, then discard: tab count returns to 1.
+        mark = _log_size(log)
+        mon.key("ctrl-w")
+        _settings_wait_after(log, mark, r"notewin: tab close confirm", 20)
+        mark = _log_size(log)
+        mon.type_text("n")
+        _settings_wait_after(log, mark, r"notewin: tab close discard", 20)
+        _settings_wait_after(log, mark, r"notewin: tab closed 1", 20)
+        # + again, then close the clean tab with Ctrl+W (no confirmation).
+        mark = _log_size(log)
+        mon.click(297, 127)
+        _settings_wait_after(log, mark, r"notewin: tab new 2", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-w")
+        _settings_wait_after(log, mark, r"notewin: tab closed 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notetabs-final.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: notetabs -> nom de fichier dans l'onglet, +, croix, confirmation si modifie, Ctrl+W")
+
+
+def run_extabs_scenario(iso, shot=None):
+    """Explorer tabs: Ctrl+T duplicates the current folder, Ctrl+W closes the
+    tab, and each tab keeps its own Back/Forward history."""
+    disk = _fresh_disk("extabs")
+    log, monp, qmpp = ("/tmp/wc-extabs.log", "/tmp/wc-extabs-mon", "/tmp/wc-extabs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Tab 1 history: docs -> Bureau (Back brings docs back).
+        mark = _log_size(log)
+        mon.click(120, 219)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address Bureau\r?\n", 20)
+        # Ctrl+T opens a second tab on the same folder (Bureau).
+        mark = _log_size(log)
+        mon.key("ctrl-t")
+        _settings_wait_after(log, mark, r"explorer: tab new Bureau", 20)
+        _settings_wait_after(log, mark, r"wm: explorer tab new 2", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address Bureau\r?\n", 20)
+        # Tab 2 history: Bureau -> docs.
+        mark = _log_size(log)
+        mon.click(120, 309)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        # Switch to tab 1 by clicking the first tab: it is still on Bureau.
+        mark = _log_size(log)
+        mon.click(166, 108)
+        _settings_wait_after(log, mark, r"explorer: tab switch 1/2", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address Bureau\r?\n", 20)
+        # Back in tab 1 -> docs (its own history).
+        mark = _log_size(log)
+        mon.click(309, 187)
+        _settings_wait_after(log, mark, r"explorer: back", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        # Tab 2 is still on docs; its Back returns to Bureau.
+        mark = _log_size(log)
+        mon.click(288, 108)
+        _settings_wait_after(log, mark, r"explorer: tab switch 2/2", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        mark = _log_size(log)
+        mon.click(309, 187)
+        _settings_wait_after(log, mark, r"explorer: back", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address Bureau\r?\n", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-extabs.png")
+        # Ctrl+W closes tab 2, tab 1 stays on docs.
+        mark = _log_size(log)
+        mon.key("ctrl-w")
+        _settings_wait_after(log, mark, r"wm: explorer tab close 1", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        # + button opens another tab on the same folder, then close it.
+        mark = _log_size(log)
+        mon.click(240, 108)
+        _settings_wait_after(log, mark, r"explorer: tab new docs", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-w")
+        _settings_wait_after(log, mark, r"wm: explorer tab close 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-extabs-final.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: extabs -> Ctrl+T meme dossier, Ctrl+W ferme, historique Retour/Suivant propre a chaque onglet")
+
+
+def run_newtabpage_scenario(iso, shot=None):
+    """New tab page shows most-visited shortcuts; downloads list keeps name,
+    size, date and an Open button across a reboot."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-newtab-")
+    with open(os.path.join(webdir, "files.html"), "w") as fh:
+        fh.write('<html><head><title>Fichiers</title></head><body>'
+                 '<h1>Fichiers</h1>'
+                 '<p><a href="/demo.mp4">Video demo MP4</a></p>'
+                 '<p><a href="/demo.mjpeg">Video demo MJPEG</a></p>'
+                 '<p><a href="/demo.avi">Video demo AVI</a></p>'
+                 '<p><a href="/demo.jpg">Image demo JPEG</a></p>'
+                 '</body></html>')
+    with open(os.path.join(webdir, "second.html"), "w") as fh:
+        fh.write('<html><head><title>Deuxieme page</title></head><body>'
+                 '<h1>Deuxieme page</h1><p>Site visite recemment.</p></body></html>')
+    src = os.path.join(HERE, "..", "rootfs", "media", "demo.jpg")
+    if os.path.exists(src):
+        shutil.copyfile(src, os.path.join(webdir, "demo.jpg"))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("newtabpage")
+    log1, mon1, qmp1 = ("/tmp/wc-newtabpage-boot1.log",
+                        "/tmp/wc-newtabpage-boot1-mon",
+                        "/tmp/wc-newtabpage-boot1-qmp")
+    try:
+        proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+        try:
+            _wc_clean_desktop(mon, W, H)
+            mark = _log_size(log1)
+            _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/files.html\n")
+            _settings_wait_after(log1, mark, r"browser: title Fichiers", 90)
+            time.sleep(0.4)
+            mon.key("4")
+            _settings_wait_after(log1, mark, r"browser: downloaded \d+ bytes to /Telechargements/demo\.jpg", 60)
+            # Visit a second site so the new tab page has two shortcuts.
+            mark = _log_size(log1)
+            mon.key("ctrl-l")
+            time.sleep(0.2)
+            mon.type_text("http://10.0.2.2:8080/second.html\n")
+            _settings_wait_after(log1, mark, r"browser: title Deuxieme page", 60)
+            # Ctrl+T opens the New Tab page with shortcuts.
+            mark = _log_size(log1)
+            mon.key("ctrl-t")
+            _settings_wait_after(log1, mark, r"browser: tab new 2/2", 20)
+            _settings_wait_after(log1, mark, r"browser: home about:home", 20)
+            _settings_wait_after(log1, mark, r"browser: newtab shortcuts 2", 20)
+            _settings_wait_after(log1, mark, r"browser: newtab shortcut http://10\.0\.2\.2:8080/second\.html", 20)
+            time.sleep(0.4)
+            mon.key("tab")
+            time.sleep(0.3)
+            mon.move_to(450, 320)
+            time.sleep(0.3)
+            for _ in range(3):
+                mon.qmp.button("wheel-up", True)
+                time.sleep(0.08)
+                mon.qmp.button("wheel-up", False)
+                time.sleep(0.25)
+            time.sleep(0.5)
+            mon.shot("/tmp/wc-newtabpage.png")
+            # Downloads manager: date and Open button.
+            mark = _log_size(log1)
+            mon.click(302, 116)
+            _settings_wait_after(log1, mark, r"browser: downloads panel open 1", 20)
+            _settings_wait_after(log1, mark, r"browser: download list demo\.jpg \d+ TERMINE date=2026-08-21 05:", 20)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-newtabpage-downloads.png")
+        finally:
+            _wc_close(proc, mon)
+        time.sleep(0.5)
+        log2, mon2, qmp2 = ("/tmp/wc-newtabpage-boot2.log",
+                            "/tmp/wc-newtabpage-boot2-mon",
+                            "/tmp/wc-newtabpage-boot2-qmp")
+        proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+        try:
+            _wc_clean_desktop(mon2, W2, H2)
+            mark = _log_size(log2)
+            _ui_term_type(mon2, W2, H2, "browser\n")
+            _settings_wait_after(log2, mark, r"browser: status url=", 60)
+            mark = _log_size(log2)
+            mon2.key("ctrl-t")
+            _settings_wait_after(log2, mark, r"browser: tab new 2/2", 20)
+            _settings_wait_after(log2, mark, r"browser: home about:home", 20)
+            _settings_wait_after(log2, mark, r"browser: newtab shortcuts [2-9]", 20)
+            _settings_wait_after(log2, mark, r"browser: newtab shortcut http://10\.0\.2\.2:8080/files\.html", 20)
+            mark = _log_size(log2)
+            mon2.click(302, 116)
+            _settings_wait_after(log2, mark, r"browser: downloads panel open 1", 20)
+            _settings_wait_after(log2, mark, r"browser: download list demo\.jpg \d+ TERMINE date=2026-08-21 05:", 20)
+            time.sleep(0.5)
+            mon2.shot("/tmp/wc-newtabpage-reboot.png")
+            # Open button opens the file (imgview).
+            mark = _log_size(log2)
+            mon2.click(200, 160)
+            _settings_wait_after(log2, mark, r"browser: download open /Telechargements/demo\.jpg", 20)
+            _settings_wait_after(log2, mark, r"wm: program window opened 'imgview' pid \d+", 30)
+            time.sleep(0.5)
+            mon2.shot("/tmp/wc-newtabpage-ouvrir.png")
+        finally:
+            _wc_close(proc2, mon2)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: newtabpage -> raccourcis des sites visites, telechargements avec date et bouton Ouvrir conserves apres redemarrage")
+
+
+def run_weathernet_scenario(iso, shot=None):
+    """Weather uses the city chosen in Settings, fetches real JSON over the
+    network stack, and keeps the last known value visible when the network fails."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-weather-")
+    with open(os.path.join(webdir, "forecast.json"), "w") as fh:
+        fh.write('{"current":{"time":"2026-08-21T05:00","temperature_2m":12.5,'
+                 '"relative_humidity_2m":64,"wind_speed_10m":9.0,"weather_code":2},'
+                 '"daily":{"time":["2026-08-21","2026-08-22","2026-08-23"],'
+                 '"weather_code":[2,3,61],"temperature_2m_max":[15.0,16.0,14.0],'
+                 '"temperature_2m_min":[7.0,8.0,6.0]}}')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "18080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("weathernet")
+    log, monp, qmpp = ("/tmp/wc-weathernet.log", "/tmp/wc-weathernet-mon", "/tmp/wc-weathernet-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18080/forecast.json > /weather.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        # Choose the city in Settings (Date et langue page).
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        mark = _log_size(log)
+        mon.click(450, 605)
+        _settings_wait_after(log, mark, r"settings: editing weather city", 20)
+        mon.type_text("Lyon")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"settings: weather city Lyon", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-weathernet-settings.png")
+        bx, by = title_button((90, 56, 820, 640), 2)
+        mon.click(bx, by)
+        time.sleep(0.4)
+        # Weather window: fetch for Lyon, real data from the network.
+        mark = _ui_run_open(mon, log, "weather", r"wm: weather opened via shell", 30)
+        _settings_wait_after(log, mark, r"weather: opened", 20)
+        _settings_wait_after(log, mark, r"weather: city from settings Lyon", 20)
+        _settings_wait_after(log, mark, r"weather: fetch http://10\.0\.2\.2:18080/forecast\.json", 20)
+        _settings_wait_after(log, mark, r"weather: data temp=12\.5", 30)
+        _settings_wait_after(log, mark, r"weather: cache saved city=Lyon temp=12\.5", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-weathernet.png")
+        # Stop the server: refresh fails but the last known value stays.
+        web.terminate()
+        try:
+            web.wait(timeout=5)
+        except Exception:
+            web.kill()
+        mark = _log_size(log)
+        mon.key("r")
+        _settings_wait_after(log, mark, r"weather: refresh", 20)
+        _settings_wait_after(log, mark, r"weather: offline weather_offline_", 40)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-weathernet-offline.png")
+        # Close and reopen: cached value is loaded from disk, still visible offline.
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"weather: closed", 20)
+        mark = _ui_run_open(mon, log, "weather", r"wm: weather opened via shell", 30)
+        _settings_wait_after(log, mark, r"weather: cache loaded city=Lyon temp=12\.5", 20)
+        _settings_wait_after(log, mark, r"weather: offline weather_offline_", 40)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-weathernet-reopen.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        _wc_close(proc, mon)
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: weathernet -> ville choisie dans Parametres, donnees reseau 12.5 C, message hors ligne et derniere valeur conservee")
+
+
+def run_securityscan_scenario(iso, shot=None):
+    """Settings Security page shows protection, last scan and launches a quick
+    scan of user folders with a file count that persists across reboot."""
+    disk = _fresh_disk("securityscan")
+    log, monp, qmpp = ("/tmp/wc-securityscan.log", "/tmp/wc-securityscan-mon", "/tmp/wc-securityscan-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo scan > /docs/securite-utilisateur.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 12, "securite")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-securityscan-before.png")
+        mark = _log_size(log)
+        mon.click(450, 446)
+        _settings_wait_after(log, mark, r"security: scan start", 20)
+        _settings_wait_after(log, mark, r"security: scan folder Utilisateur files=\d+", 20)
+        _, sm = _settings_wait_after(log, mark, r"security: scan done files=(\d+) threats=0", 20)
+        files = int(sm.group(1))
+        if files <= 0:
+            raise SystemExit("securityscan: scan checked no files")
+        _settings_wait_after(log, mark, r"settings: security scan done files=" + str(files), 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-securityscan.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-securityscan-boot2.log",
+                        "/tmp/wc-securityscan-boot2-mon",
+                        "/tmp/wc-securityscan-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: weather city=Lille security protection=active last=\d{4}-\d{2}-\d{2} \d{2}:\d{2} files=" + str(files), 40)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 12, "securite")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-securityscan-reboot.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: securityscan -> page Securite, protection active, analyse rapide %d fichiers, date et compteur conserves apres redemarrage" % files)
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -14212,7 +14590,12 @@ def main():
             ("navsearch", run_navsearch_scenario),
             ("paintpipe", run_paintpipe_scenario),
             ("audiorec", run_audiorec_scenario),
-            ("accountphoto", run_accountphoto_scenario)]:
+            ("accountphoto", run_accountphoto_scenario),
+            ("notetabs", run_notetabs_scenario),
+            ("extabs", run_extabs_scenario),
+            ("newtabpage", run_newtabpage_scenario),
+            ("weathernet", run_weathernet_scenario),
+            ("securityscan", run_securityscan_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

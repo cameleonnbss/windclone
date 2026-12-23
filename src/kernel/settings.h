@@ -26,6 +26,8 @@ const char *settings_account_name(void);
 const char *settings_display_name(void);
 int  settings_account_type(void);      /* 0 administrateur, 1 standard */
 const char *settings_account_photo(void);
+const char *settings_weather_city(void);
+int settings_weather_city_chosen(void);
 
 /* Volume 0..100: applies to the compositor and is written to /settings.ini. */
 void settings_set_volume(int v);

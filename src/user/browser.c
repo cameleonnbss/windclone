@@ -113,6 +113,13 @@ static int dl_open, dl_sel, dl_n;
 static char dl_name[BR_DL_MAX][48];
 static char dl_path[BR_DL_MAX][96];
 static unsigned long dl_size[BR_DL_MAX];
+static char dl_date[BR_DL_MAX][24];
+/* Download history persisted in /browser.ini so dates survive a reboot. */
+static char dl_hist_name[BR_DL_MAX][48];
+static char dl_hist_date[BR_DL_MAX][24];
+static int dl_hist_n;
+static void ini_save(void);
+static void dl_record(const char *name);
 static int find_open, find_len, find_count, find_idx;
 static char find_query[BR_FIND_MAX];
 static int find_line[64], find_col[64], find_lenm[64];
@@ -2334,11 +2341,19 @@ static void render_dl_body(void)
         bn = app_dec(buf, bn, (unsigned long)(r + 1), sizeof buf);
         bn = app(buf, bn, "] ", sizeof buf);
         const char *nm = dl_name[r];
-        for (int j = 0; nm[j] != '\0' && bn < 26; j++) buf[bn++] = nm[j];
-        while (bn < 26) buf[bn++] = ' ';
-        bn = app_dec(buf, bn, dl_size[r], sizeof buf);
+        for (int j = 0; nm[j] != '\0' && bn < 22; j++) buf[bn++] = nm[j];
+        while (bn < 22) buf[bn++] = ' ';
+        char szb[16]; int szn = 0;
+        unsigned long sv = dl_size[r];
+        if (sv == 0) szb[szn++] = '0';
+        else { char t[20]; int ti = 0; while (sv) { t[ti++] = (char)('0' + sv % 10); sv /= 10; } while (ti) szb[szn++] = t[--ti]; }
+        for (int j = 0; j < 8 - szn; j++) buf[bn++] = ' ';
+        for (int j = 0; j < szn && bn < BR_COLS; j++) buf[bn++] = szb[j];
         bn = app(buf, bn, " o ", sizeof buf);
-        bn = app(buf, bn, dl_size[r] > 0 ? "TERMINE" : "VIDE", sizeof buf);
+        const char *dt = dl_date[r][0] ? dl_date[r] : "date inconnue";
+        for (int j = 0; dt[j] && bn < 49; j++) buf[bn++] = dt[j];
+        while (bn < 50) buf[bn++] = ' ';
+        bn = app(buf, bn, "[Ouvrir]", sizeof buf);
         buf[bn] = '\0';
         f_add(buf);
         f_ch('\n');
@@ -3983,6 +3998,8 @@ static unsigned long save_fetched_to_dir(const char *url, const char *dir, int n
     }
     wc_close(in);
     wc_close(out);
+    if (notify)
+        dl_record(name);
     char line[160];
     unsigned n = 0;
     n = app(line, n, "browser: downloaded ", sizeof line);
@@ -4062,6 +4079,64 @@ static int str_ends_ci(const char *s, const char *suf)
     return 1;
 }
 
+static void dl_put2(char *out, int *n, int v)
+{
+    out[(*n)++] = (char)('0' + (v / 10) % 10);
+    out[(*n)++] = (char)('0' + v % 10);
+}
+static void dl_stamp(char *out)
+{
+    struct wc_rtc r;
+    int n = 0;
+    if (wc_rtc(&r) != 0) {
+        scopy(out, 24, "date inconnue");
+        return;
+    }
+    int y = 2000 + r.year2;
+    out[n++] = (char)('0' + (y / 1000) % 10);
+    out[n++] = (char)('0' + (y / 100) % 10);
+    out[n++] = (char)('0' + (y / 10) % 10);
+    out[n++] = (char)('0' + y % 10);
+    out[n++] = '-';
+    dl_put2(out, &n, r.month);
+    out[n++] = '-';
+    dl_put2(out, &n, r.day);
+    out[n++] = ' ';
+    dl_put2(out, &n, r.hour);
+    out[n++] = ':';
+    dl_put2(out, &n, r.minute);
+    out[n] = '\0';
+}
+static void dl_record(const char *name)
+{
+    char stamp[24];
+    dl_stamp(stamp);
+    int idx = -1;
+    for (int i = 0; i < dl_hist_n; i++) {
+        if (seq(dl_hist_name[i], name)) { idx = i; break; }
+    }
+    if (idx < 0) {
+        if (dl_hist_n < BR_DL_MAX) dl_hist_n++;
+        idx = dl_hist_n - 1;
+    }
+    for (int i = idx; i > 0; i--) {
+        scopy(dl_hist_name[i], 48, dl_hist_name[i - 1]);
+        scopy(dl_hist_date[i], 24, dl_hist_date[i - 1]);
+    }
+    scopy(dl_hist_name[0], 48, name);
+    scopy(dl_hist_date[0], 24, stamp);
+    ini_save();
+}
+static void dl_date_for(const char *name, char *out, int cap)
+{
+    for (int i = 0; i < dl_hist_n; i++) {
+        if (seq(dl_hist_name[i], name)) {
+            scopy(out, cap, dl_hist_date[i]);
+            return;
+        }
+    }
+    scopy(out, cap, "date inconnue");
+}
 static void dl_scan(void)
 {
     dl_n = 0;
@@ -4082,6 +4157,7 @@ static void dl_scan(void)
         for (int j = 0; de.name[j] && pl < 94; j++) dl_path[dl_n][pl++] = de.name[j];
         dl_path[dl_n][pl] = '\0';
         dl_size[dl_n] = (unsigned long)de.size;
+        dl_date_for(dl_name[dl_n], dl_date[dl_n], 24);
         dl_n++;
     }
 }
@@ -4095,6 +4171,8 @@ static void dl_log_entry(int i)
     n = app_dec(line, n, dl_size[i], sizeof line);
     n = app(line, n, " ", sizeof line);
     n = app(line, n, dl_size[i] > 0 ? "TERMINE" : "VIDE", sizeof line);
+    n = app(line, n, " date=", sizeof line);
+    n = app(line, n, dl_date[i][0] ? dl_date[i] : "date inconnue", sizeof line);
     line[n++] = '\n';
     wc_write(STDOUT_FILENO, line, n);
 }
@@ -4228,16 +4306,26 @@ static void ini_save(void)
         n = ini_put_val(inibuf, n, BR_INI_MAX, recent_title[i]);
         n = ini_put(inibuf, n, BR_INI_MAX, "\n");
     }
+    n = ini_put(inibuf, n, BR_INI_MAX, "[downloads]\n");
+    for (int i = 0; i < dl_hist_n; i++) {
+        n = ini_put(inibuf, n, BR_INI_MAX, "name=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, dl_hist_name[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\ndate=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, dl_hist_date[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+    }
     long fd = wc_open_flags(BR_INI_PATH, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
     if (n > 0) wc_write(fd, inibuf, (unsigned long)n);
     wc_close(fd);
+    wc_disk_sync();
 }
 
 static void ini_load(void)
 {
     fav_n = 0;
     recent_n = 0;
+    dl_hist_n = 0;
     long fd = wc_open(BR_INI_PATH);
     if (fd < 0) return;
     unsigned n = 0;
@@ -4265,6 +4353,7 @@ static void ini_load(void)
         if (line[0] == '[') {
             if (starts(line, "[bookmarks]")) section = 1;
             else if (starts(line, "[history]")) section = 2;
+            else if (starts(line, "[downloads]")) section = 3;
             else section = 0;
             last = -1;
             continue;
@@ -4294,6 +4383,19 @@ static void ini_load(void)
                 }
             } else if (starts(line, "title=") && last >= 0) {
                 scopy(recent_title[last], BR_TITLE_MAX, line + 6);
+            }
+        } else if (section == 3) {
+            if (starts(line, "name=")) {
+                if (dl_hist_n < BR_DL_MAX && line[5] != '\0') {
+                    scopy(dl_hist_name[dl_hist_n], 48, line + 5);
+                    dl_hist_date[dl_hist_n][0] = '\0';
+                    last = dl_hist_n;
+                    dl_hist_n++;
+                } else {
+                    last = -1;
+                }
+            } else if (starts(line, "date=") && last >= 0) {
+                scopy(dl_hist_date[last], 24, line + 5);
             }
         }
     }
@@ -5917,11 +6019,25 @@ static void home_page(void)
         "<html><head><style>h1{text-align:center;color:#38bdf8}"
         "p{color:#f8fafc}.accent{color:#f472b6;font-weight:bold}"
         ".note{color:#fde68a;font-style:italic}a{color:#38bdf8}</style></head>"
-        "<body><h1>WindClone Edge</h1>"
-        "<p>Navigateur du systeme: HTML, CSS couleur, <span class=\"accent\">gras</span>, "
-        "<span class=\"note\">italique</span>, formulaires GET/POST, cookies, onglets et pages volumineuses.</p>"
+        "<body><h1>Nouvel onglet</h1>"
+        "<p>WindClone Edge - raccourcis des sites les plus visites.</p>"
         "<p>Ctrl+L ou clic adresse, Entree charger, Tab page/adresse, Ctrl+T nouvel onglet, Ctrl+Tab onglet suivant, Ctrl+W fermer.</p>"
         "<p>I affiche l'image (JPEG jusqu'a 1280x720), Entree lit la video ou le flux resolu, D telecharge, Ctrl+D favori, F suivant.</p>");
+    n = ini_put(homebuf, n, BR_INI_MAX, "<h2>Sites les plus visites</h2>");
+    if (recent_n == 0) {
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucune visite - les raccourcis apparaitront ici.</p>");
+    } else {
+        n = ini_put(homebuf, n, BR_INI_MAX, "<ul>");
+        for (int i = 0; i < recent_n && i < 6; i++) {
+            n = ini_put(homebuf, n, BR_INI_MAX, "<li><a href=\"");
+            n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "\">");
+            n = home_esc(homebuf, n, BR_INI_MAX,
+                         recent_title[i][0] ? recent_title[i] : recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "</a></li>");
+        }
+        n = ini_put(homebuf, n, BR_INI_MAX, "</ul>");
+    }
     n = ini_put(homebuf, n, BR_INI_MAX, "<h2>Signets</h2>");
     if (fav_n == 0) {
         n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucun signet - Ctrl+D pour ajouter la page.</p>");
@@ -5953,7 +6069,7 @@ static void home_page(void)
     }
     n = ini_put(homebuf, n, BR_INI_MAX, "</body></html>");
     render_html(homebuf);
-    scopy(title, sizeof title, "Accueil");
+    scopy(title, sizeof title, "Nouvel onglet");
     digest = wc_fnv1a(page, 0);
     tags = 1;
     addr[0] = '\0';
@@ -5966,12 +6082,22 @@ static void home_page(void)
     hist_n[tab_idx] = 0;
     hist_pos[tab_idx] = -1;
     scopy(tab_title[tab_idx], BR_TITLE_MAX, "Accueil");
-    scopy(status, sizeof status, "ACCUEIL - CTRL+L POUR UNE ADRESSE");
+    scopy(status, sizeof status, "NOUVEL ONGLET - CTRL+L POUR UNE ADRESSE");
     say_url("browser: home ", "about:home");
+    {
+        int ns = recent_n < 6 ? recent_n : 6;
+        char line[64];
+        unsigned ln = app(line, 0, "browser: newtab shortcuts ", sizeof line);
+        ln = app_dec(line, ln, (unsigned long)ns, sizeof line);
+        line[ln++] = '\n';
+        wc_write(STDOUT_FILENO, line, ln);
+    }
     for (int i = 0; i < fav_n; i++)
         say_url("browser: bookmark ", favs[i]);
-    for (int i = 0; i < recent_n; i++)
+    for (int i = 0; i < recent_n; i++) {
         say_url("browser: recent ", recent_url[i]);
+        if (i < 6) say_url("browser: newtab shortcut ", recent_url[i]);
+    }
     render_screen();
 }
 

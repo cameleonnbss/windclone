@@ -33,6 +33,7 @@
 #include "syscall.h"
 #include "vfs.h"
 #include "usermode.h"
+#include "disk.h"
 #include "proc.h"
 #include "paging.h"
 #include "idt.h"
@@ -668,6 +669,11 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_WM_WHEEL:
         f->rax = (uint64_t)(long)desktop_wheel_take((int)proc_current_pid());
+        break;
+
+    case SYS_DISK_SYNC:
+        disk_save();
+        f->rax = 0;
         break;
 
     case SYS_COOKIE_SESSION:

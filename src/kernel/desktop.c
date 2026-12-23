@@ -5977,6 +5977,7 @@ int desktop_key_char(int ch)
             strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
             strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
             strcmp(line, "mspaint") != 0 && strcmp(line, "paint") != 0 &&
+            strcmp(line, "weather") != 0 && strcmp(line, "meteo") != 0 &&
             strcmp(line, "cmd") != 0 && strcmp(line, "command") != 0 &&
             strcmp(line, "explorer") != 0 && !vfs_exists(line)) {
             char binpath[RUN_TEXT_MAX + 8];
@@ -6051,6 +6052,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "notepad") == 0 || strcmp(line, "note") == 0) {
                 serial_write("shell: running 'notepad' from the prompt\n");
                 desktop_open_note(NULL);
+            } else if (strcmp(line, "weather") == 0 || strcmp(line, "meteo") == 0) {
+                serial_write("shell: running 'weather' from the prompt\n");
+                desktop_open_weather();
             } else if (strcmp(line, "mspaint") == 0 || strcmp(line, "paint") == 0) {
                 serial_write("shell: running 'mspaint' from the prompt\n");
                 desktop_open_paint(NULL);
@@ -6253,6 +6257,7 @@ int desktop_key_char(int ch)
             if (ch == 'a' || ch == 'A') { explorer_restore_all(); painted_once = 0; return 1; }
             if (ch == 'e' || ch == 'E') { explorer_empty_prompt(); painted_once = 0; return 1; }
             if (ch == 1) { explorer_select_all(); painted_once = 0; return 1; } /* Ctrl+A */
+            if (ch == 20 || ch == 23) { explorer_key(ch); painted_once = 0; return 1; } /* Ctrl+T / Ctrl+W tabs */
             if (ch == 14) { explorer_new_folder(); painted_once = 0; return 1; } /* Ctrl+N (Ctrl+Shift+N) */
             if (ch == 8 || ch == 127) { explorer_go_parent(); painted_once = 0; return 1; } /* Backspace */
         }

@@ -125,7 +125,7 @@ static void note_status_caret(int *line, int *col)
 /* Multi-document tabs: the active document lives in the globals above and is
  * snapshotted into tabs[curtab] whenever the user switches, opens or closes a
  * tab. Four tabs keep the static footprint small (4 x 4 KiB). */
-#define NTABS 4
+#define NTABS 8
 struct ntab {
     char *buf;
     int buf_cap;
@@ -135,6 +135,7 @@ struct ntab {
 static struct ntab tabs[NTABS];
 static int ntab = 1;
 static int curtab = 0;
+static int tab_close_pending = 0;
 
 /* dialogs */
 enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_CLOSE, DLG_FIND, DLG_REPLACE };
@@ -166,7 +167,7 @@ static int redo_count = 0;
 #define NOTE_STATE "/notewin.session"
 static void tab_save(void);
 static void tab_load(int idx);
-static char note_sbuf[20000];
+static char note_sbuf[40000];
 static int note_sp;
 static void ns_put(const char *t){ while(t && *t && note_sp < (int)sizeof note_sbuf - 1) note_sbuf[note_sp++] = *t++; }
 static void ns_num(const char *label, int v){
@@ -224,7 +225,7 @@ static int ns_read_int(const char *line, const char *key, int *out){
     return 1;
 }
 static int note_state_load(void){
-    static char rbuf[20000];
+    static char rbuf[40000];
     int n = state_load(NOTE_STATE, rbuf, (int)sizeof rbuf);
     if (n <= 0) return 0;
     int p = 0, loaded = 0;
@@ -241,7 +242,7 @@ static int note_state_load(void){
         if (ns_read_int(line, "tabs=", &v)) { if (v < 1) v = 1; if (v > NTABS) v = NTABS; ntab = v; }
         else if (ns_read_int(line, "cur=", &v)) { saved_cur = v; }
         else if (ns_read_int(line, "font=", &v)) { if (v < 0 || v > 2) v = 0; font_sel = v; loaded_font = 1; }
-        else if (line[0] >= '0' && line[0] <= '3' && line[1] == 'b' && line[2] == 'u' && line[3] == 'f' && line[4] == '=') {
+        else if (line[0] >= '0' && line[0] <= '7' && line[1] == 'b' && line[2] == 'u' && line[3] == 'f' && line[4] == '=') {
             int ti = line[0] - '0';
             const char *num = line + 5;
             int blen = 0; while (*num >= '0' && *num <= '9') { blen = blen * 10 + (*num - '0'); num++; }
@@ -258,7 +259,7 @@ static int note_state_load(void){
             if (p < n && rbuf[p] == '\n') p++;
             loaded = 1;
             continue;
-        } else if (line[0] >= '0' && line[0] <= '3') {
+        } else if (line[0] >= '0' && line[0] <= '7') {
             int ti = line[0] - '0';
             if (ns_read_int(line + 1, "dirty=", &v)) tabs[ti].dirty = v;
             else if (ns_read_int(line + 1, "hasfile=", &v)) tabs[ti].has_file = v;
@@ -862,6 +863,42 @@ static void tab_close(void){
     serial_write("notewin: tab closed "); serial_write_dec((uint64_t)ntab); serial_write("\n");
 }
 
+static void note_base_name(const char *p, char *out, int cap)
+{
+    const char *b = p ? p : "";
+    for (const char *q = b; *q; q++)
+        if (*q == '/' || *q == '\\' || *q == ':') b = q + 1;
+    int i = 0;
+    while (b[i] && i < cap - 1) { out[i] = b[i]; i++; }
+    out[i] = '\0';
+}
+static void tab_label(int i, char *out, int cap)
+{
+    char base[64];
+    const char *fn = "";
+    int hf = 0, dty = 0;
+    if (i == curtab) { fn = filename; hf = has_file; dty = dirty; }
+    else if (i >= 0 && i < NTABS) { fn = tabs[i].filename; hf = tabs[i].has_file; dty = tabs[i].dirty; }
+    if (hf && fn[0]) note_base_name(fn, base, sizeof base);
+    else { const char *u = "Sans titre"; int k = 0; while (u[k] && k < 63) { base[k] = u[k]; k++; } base[k] = '\0'; }
+    int n = 0;
+    while (base[n] && n < cap - 2) { out[n] = base[n]; n++; }
+    if (dty && n < cap - 1) out[n++] = '*';
+    out[n] = '\0';
+}
+static void tab_close_request(int idx)
+{
+    if (idx < 0 || idx >= ntab) return;
+    if (idx != curtab) tab_switch(idx);
+    if (dirty) {
+        note_state_save();
+        tab_close_pending = 1;
+        dlg = DLG_CLOSE;
+        serial_write("notewin: tab close confirm\n");
+        return;
+    }
+    tab_close();
+}
 static void do_new(void){ reset_doc(); has_file=0; filename[0]='\0'; tab_save(); }
 static void do_open_path(const char *p){
     int fd = vfs_open(p);
@@ -962,8 +999,8 @@ void notewin_open(const char *path){
 }
 
 int notewin_active(void){ return active; }
-void notewin_close(void){ if(!active) return; note_state_save(); active=0; dlg=DLG_NONE; sel_anchor=-1; }
-int notewin_request_close(void){ if(!active) return 0; note_state_save(); if(dirty){ dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; } active=0; return 0; }
+void notewin_close(void){ if(!active) return; note_state_save(); active=0; dlg=DLG_NONE; sel_anchor=-1; tab_close_pending=0; }
+int notewin_request_close(void){ if(!active) return 0; note_state_save(); if(dirty){ tab_close_pending=0; dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; } active=0; return 0; }
 
 /* find */
 static int find_next(int from){
@@ -1319,12 +1356,18 @@ void notewin_key(int ch){
     if(ch==27){
         /* A single Escape cancels an open dialog at once; only inside the
          * document does it start a CSI key sequence. */
-        if(dlg==DLG_CLOSE){ serial_write("notewin: close cancel\n"); dlg=DLG_NONE; return; }
+        if(dlg==DLG_CLOSE){ serial_write(tab_close_pending ? "notewin: tab close cancel\n" : "notewin: close cancel\n"); tab_close_pending=0; dlg=DLG_NONE; return; }
         if(dlg==DLG_OPEN||dlg==DLG_SAVEAS||dlg==DLG_FIND||dlg==DLG_REPLACE){ dlg=DLG_NONE; return; }
         esc_state=1; esc_tick=timer_ticks(); return;
     }
 
     if(dlg==DLG_CLOSE){
+        if(tab_close_pending){
+            if(ch=='y'||ch=='Y'||ch=='\n'){ serial_write("notewin: tab close save\n"); do_save(); dlg=DLG_NONE; tab_close_pending=0; tab_close(); return; }
+            if(ch=='n'||ch=='N'){ serial_write("notewin: tab close discard\n"); dlg=DLG_NONE; tab_close_pending=0; tab_close(); return; }
+            if(ch==27){ serial_write("notewin: tab close cancel\n"); dlg=DLG_NONE; tab_close_pending=0; return; }
+            return;
+        }
         if(ch=='y'||ch=='Y'||ch=='\n'){ serial_write("notewin: close save\n"); do_save(); dlg=DLG_NONE; notewin_close(); return; }
         if(ch=='n'||ch=='N'){ serial_write("notewin: close discard\n"); dlg=DLG_NONE; notewin_close(); return; }
         if(ch==27){ serial_write("notewin: close cancel\n"); dlg=DLG_NONE; return; }
@@ -1404,8 +1447,8 @@ void notewin_key(int ch){
     if(ch==7){ /* Ctrl+G find next */ do_find(); return; }
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; serial_write("notewin: replace dialog opened\n"); return; }
     if(ch==20){ /* Ctrl+T new tab */ tab_new(); return; }
-    if(ch==23){ /* Ctrl+W close tab */ tab_close(); return; }
-    if(ch==17){ /* Ctrl+Q quit */ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); return; }
+    if(ch==23){ /* Ctrl+W close tab */ tab_close_request(curtab); return; }
+    if(ch==17){ /* Ctrl+Q quit */ tab_close_pending=0; if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); return; }
     if(ch=='\b'){ backspace(); return; }
     if(ch==127){ delete_char(); return; }
     if(ch=='\n'){ insert_char('\n'); return; }
@@ -1459,7 +1502,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
                 else if(i==5){ dlg=DLG_FIND; find_focus=0; }
                 else if(i==6){ font_menu=!font_menu; format_menu=0; }
                 else if(i==7){ format_menu=!format_menu; font_menu=0; }
-                else if(i==8){ if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
+                else if(i==8){ tab_close_pending=0; if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
                 return;
             }
             x+=lw+4;
@@ -1514,11 +1557,20 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         return;
     }
 
-    /* tab bar click */
+    /* tab bar click: tab label switches, the x closes, the + opens one. */
     if(my >= wy+24 && my < wy+46){
-        int tw = (ww-8)/4; if(tw<60) tw=60;
-        int ti = (mx-(wx+4))/tw;
-        if(ti>=0 && ti<ntab) tab_switch(ti);
+        int plusw = 26;
+        int tw = (ww-8-plusw-4)/ntab; if(tw>160) tw=160; if(tw<60) tw=60;
+        for(int i=0;i<ntab;i++){
+            int tx0=wx+4+i*tw;
+            if(mx>=tx0 && mx<tx0+tw-2){
+                if(mx>=tx0+tw-18) tab_close_request(i);
+                else tab_switch(i);
+                return;
+            }
+        }
+        int px=wx+4+ntab*tw;
+        if(mx>=px && mx<px+plusw) { tab_new(); return; }
         return;
     }
     /* text area click -> place caret */
@@ -1559,21 +1611,25 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_text_ui(bx+4,by+4,note_labels[i],N_INK);
         bx+=lw+4;
     }
-    /* tab bar */
+    /* tab bar: file name, dirty marker, close cross, and a + button. */
     {
-        int tw=(w-8)/4; if(tw<60) tw=60;
+        int plusw=26;
+        int tw=(w-8-plusw-4)/ntab; if(tw>160) tw=160; if(tw<60) tw=60;
         for(int i=0;i<ntab;i++){
             int tx0=x+4+i*tw;
             int active_tab=(i==curtab);
             gfx_fill(tx0,y+24,tw-2,22,active_tab?N_FIELD:N_TAB);
             gfx_frame(tx0,y+24,tw-2,22,N_EDGE);
-            char tl[32]; int ti=0;
-            const char *pre="Doc ";
-            for(int k=0;pre[k];k++) tl[ti++]=pre[k];
-            tl[ti++]=(char)('1'+i);
-            if(i==curtab && dirty) tl[ti++]='*';
-            tl[ti]='\0';
-            gfx_text_ui(tx0+6,y+29,tl,N_INK);
+            char tl[64];
+            tab_label(i,tl,sizeof tl);
+            gfx_text_ui_ellipsis(tx0+6,y+29,tl,tw-24,N_INK);
+            gfx_text_ui(tx0+tw-16,y+29,"x",N_MUTED);
+        }
+        int px=x+4+ntab*tw;
+        if(px+plusw<=x+w){
+            gfx_fill(px,y+24,plusw-2,22,N_BTN);
+            gfx_frame(px,y+24,plusw-2,22,N_EDGE);
+            gfx_text_ui(px+8,y+29,"+",N_INK);
         }
     }
     /* text area (the bottom 22 px are the status bar) */
@@ -1627,8 +1683,13 @@ void notewin_draw(int x,int y,int w,int h){
         int dx=x+w/4, dy=y+h/3, dw=w/2, dh=80;
         gfx_fill(dx,dy,dw,dh,N_DIALOG);
         gfx_frame(dx,dy,dw,dh,N_EDGE);
-        gfx_text_ui(dx+8,dy+8,"Enregistrer les modifications ?",N_INK);
-        gfx_text_ui(dx+8,dy+32,"Y: Enregistrer  N: Ne pas  Esc: Annuler",N_INK);
+        if(tab_close_pending){
+            gfx_text_ui(dx+8,dy+8,"Fermer l'onglet modifie ?",N_INK);
+            gfx_text_ui(dx+8,dy+32,"Y: Enregistrer  N: Fermer sans  Esc: Annuler",N_INK);
+        } else {
+            gfx_text_ui(dx+8,dy+8,"Enregistrer les modifications ?",N_INK);
+            gfx_text_ui(dx+8,dy+32,"Y: Enregistrer  N: Ne pas  Esc: Annuler",N_INK);
+        }
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
         int dx=x+10, dy=y+30, dw=w-20, dh=h-40;

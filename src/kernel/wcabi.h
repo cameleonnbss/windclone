@@ -246,6 +246,7 @@
 #define SYS_FETCH_RANGE 47      /* (url, secure, start, end) -> 0/queued or -err */
 /* Append PCM16 samples to the running stream queue (rate 4000..44100). */
 #define SYS_AUDIO_PCM16_APPEND 48 /* (samples, len, rate) -> 0 or -1 */
+#define SYS_DISK_SYNC          49 /* () flush VFS state to the data disk      */
 
 /* Structured result of the last kernel fetch: final URL status with HTTP code,
  * received body bytes, duration, certificate state and the failed stage.

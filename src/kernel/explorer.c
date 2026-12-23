@@ -118,6 +118,10 @@ static int  ex_recent_open = 0;
 static char ex_hist[16][96];
 static int  ex_hist_n;
 static int  ex_hist_i = -1;
+/* Per-tab Back/Forward history. ex_hist above is the active tab's view. */
+static char ex_tab_hist[4][16][96];
+static int  ex_tab_hist_n[4];
+static int  ex_tab_hist_i[4];
 
 /* Clickable breadcrumb segments: screen x, width, flat path. */
 static int  ex_crumb_n;
@@ -1414,6 +1418,87 @@ static void ex_hist_push(const char *path)
     ex_copy(ex_hist[ex_hist_n], 96, path);
     ex_hist_n++;
     ex_hist_i = ex_hist_n - 1;
+}
+
+static void ex_path_save(void);
+static void ex_tab_sync_hist(void)
+{
+    if (ex_tab_active < 0 || ex_tab_active >= 4) return;
+    ex_tab_hist_n[ex_tab_active] = ex_hist_n;
+    ex_tab_hist_i[ex_tab_active] = ex_hist_i;
+    for (int i = 0; i < ex_hist_n && i < 16; i++)
+        ex_copy(ex_tab_hist[ex_tab_active][i], 96, ex_hist[i]);
+}
+static void ex_tab_load_hist(void)
+{
+    if (ex_tab_active < 0 || ex_tab_active >= 4) return;
+    if (ex_tab_hist_n[ex_tab_active] <= 0) {
+        ex_copy(ex_tab_hist[ex_tab_active][0], 96, ex_path);
+        ex_tab_hist_n[ex_tab_active] = 1;
+        ex_tab_hist_i[ex_tab_active] = 0;
+    }
+    ex_hist_n = ex_tab_hist_n[ex_tab_active];
+    ex_hist_i = ex_tab_hist_i[ex_tab_active];
+    for (int i = 0; i < ex_hist_n; i++)
+        ex_copy(ex_hist[i], 96, ex_tab_hist[ex_tab_active][i]);
+}
+static void ex_tab_new_same(void)
+{
+    if (ex_tab_count >= 4) return;
+    ex_tab_sync_hist();
+    ex_tab_active = ex_tab_count;
+    ex_tab_count++;
+    ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
+    ex_copy(ex_tab_hist[ex_tab_active][0], 96, ex_path);
+    ex_tab_hist_n[ex_tab_active] = 1;
+    ex_tab_hist_i[ex_tab_active] = 0;
+    ex_copy(ex_hist[0], 96, ex_path);
+    ex_hist_n = 1; ex_hist_i = 0;
+    ex_sel = -1; ex_page = 0;
+    ex_filter[0] = '\0'; ex_filter_len = 0;
+    ex_scan();
+    klog("wm: explorer tab new %d", ex_tab_count);
+    serial_write("explorer: tab new ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write("\n");
+    serial_write("wm: explorer address ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write("\n");
+}
+static void ex_tab_switch_to(int t)
+{
+    if (t < 0 || t >= ex_tab_count || t == ex_tab_active) return;
+    ex_tab_sync_hist();
+    ex_tab_active = t;
+    ex_tab_load_hist();
+    ex_copy(ex_path, 96, ex_hist[ex_hist_i >= 0 ? ex_hist_i : 0]);
+    ex_path_save();
+    ex_sel = -1; ex_page = 0;
+    ex_scan();
+    serial_write("explorer: tab switch ");
+    serial_write_dec((uint64_t)(ex_tab_active + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)ex_tab_count);
+    serial_write("\n");
+    klog("wm: explorer tab switch %d/%d", ex_tab_active + 1, ex_tab_count);
+    serial_write("wm: explorer address ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write("\n");
+}
+static void ex_tab_close_active(void)
+{
+    if (ex_tab_count <= 1) return;
+    ex_tab_count--;
+    if (ex_tab_active >= ex_tab_count) ex_tab_active = ex_tab_count - 1;
+    ex_tab_load_hist();
+    ex_copy(ex_path, 96, ex_hist[ex_hist_i >= 0 ? ex_hist_i : 0]);
+    ex_path_save();
+    ex_sel = -1; ex_page = 0;
+    ex_scan();
+    klog("wm: explorer tab close %d", ex_tab_count);
+    serial_write("wm: explorer address ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
+    serial_write("\n");
 }
 
 static void ex_buf_str(char *buf, int *n, const char *s, int cap)
@@ -3440,10 +3525,14 @@ void explorer_draw(int x, int y, int w, int h)
         int tw = 120;
         uint32_t bg = (t == ex_tab_active) ? C_WHITE_CHROME : gfx_rgb(0xD8, 0xD8, 0xD8);
         gfx_round_rect(tabx, y + 2, tw, 20, 4, bg);
-        gfx_text_ui(tabx + 8, y + 7, ex_tab_path[t][0] ? ex_tab_path[t] : "Nouvel onglet", C_INK_CHROME);
+        gfx_text_ui_ellipsis(tabx + 8, y + 7, ex_tab_path[t][0] ? ex_tab_path[t] : "Nouvel onglet", tw - 26, C_INK_CHROME);
         /* close button */
         gfx_text_ui(tabx + tw - 14, y + 7, "x", C_MUTED_CHROME);
         tabx += tw + 4;
+    }
+    if (ex_tab_count < 4) {
+        gfx_round_rect(tabx, y + 2, 24, 20, 4, gfx_rgb(0xE8, 0xE8, 0xE8));
+        gfx_text_ui(tabx + 8, y + 7, "+", C_INK_CHROME);
     }
     /* Command bar. */
     gfx_fill(x, y + 24, w, EX_CMD_H - 24, C_WHITE_CHROME);
@@ -4139,34 +4228,19 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                 /* close button? */
                 if (mx >= tabx + tw - 16) {
                     if (ex_tab_count > 1) {
-                        ex_tab_count--;
-                        if (ex_tab_active >= ex_tab_count) ex_tab_active = ex_tab_count - 1;
-                        ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
-                        ex_path_save();
-                        ex_page = 0;
-                        ex_scan();
+                        if (t != ex_tab_active) ex_tab_switch_to(t);
+                        ex_tab_close_active();
                     }
                 } else {
-                    ex_tab_active = t;
-                    ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
-                    ex_path_save();
-                    ex_page = 0;
-                    ex_scan();
+                    ex_tab_switch_to(t);
                 }
                 return 1;
             }
             tabx += tw + 4;
         }
-        /* new tab button */
+        /* new tab button: opens on the current folder with a fresh history. */
         if (mx >= tabx && mx < tabx + 24) {
-            if (ex_tab_count < 4) {
-                ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
-                ex_tab_count++;
-                ex_tab_active = ex_tab_count - 1;
-                ex_tab_path[ex_tab_active][0] = '\0';
-                ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
-                ex_scan();
-            }
+            ex_tab_new_same();
             return 1;
         }
         return 1;
@@ -4872,29 +4946,12 @@ int explorer_key(int ch)
         klog("wm: explorer ctrl-v paste");
         return 1;
     }
-    if (ch == 20) { /* Ctrl+T new tab */
-        if (ex_tab_count < 4) {
-            /* sync current */
-            ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
-            ex_tab_count++;
-            ex_tab_active = ex_tab_count - 1;
-            ex_tab_path[ex_tab_active][0] = '\0';
-            ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
-            ex_scan();
-            klog("wm: explorer tab new %d", ex_tab_count);
-        }
+    if (ch == 20) { /* Ctrl+T new tab on the same folder */
+        ex_tab_new_same();
         return 1;
     }
     if (ch == 23) { /* Ctrl+W close tab */
-        if (ex_tab_count > 1) {
-            ex_tab_count--;
-            if (ex_tab_active >= ex_tab_count) ex_tab_active = ex_tab_count - 1;
-            ex_copy(ex_path, 96, ex_tab_path[ex_tab_active]);
-            ex_path_save();
-            ex_page = 0;
-            ex_scan();
-            klog("wm: explorer tab close %d", ex_tab_count);
-        }
+        ex_tab_close_active();
         return 1;
     }
     if (ch == 1 && !ex_addr_edit && !ex_search_edit && !ex_dlg && !ex_props) { /* Ctrl+A select all */

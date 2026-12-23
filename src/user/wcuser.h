@@ -420,6 +420,13 @@ static inline long wc_stdin_piped(void)
     return wc_call1(SYS_STDIN, 0);
 }
 
+/* Flush the VFS state files to the data disk now, so a browser state file
+ * written just before an abrupt power-off is on disk at the next boot. */
+static inline long wc_disk_sync(void)
+{
+    return wc_call1(SYS_DISK_SYNC, 0);
+}
+
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -
  * 1` is computed at compile time, which is also why the strings below are
  * arrays and not pointers. */

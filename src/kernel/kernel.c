@@ -699,7 +699,7 @@ void kmain(void)
              * being edited, so route those single keys through the desktop. */
             int explorer_shortcut = (gfx_up && !desktop_typing() && desktop_explorer_focused() && !explorer_typing() &&
                                     (ch == 'r' || ch == 'R' || ch == 'a' || ch == 'A' ||
-                                     ch == 'e' || ch == 'E' || ch == 1));
+                                     ch == 'e' || ch == 'E' || ch == 1 || ch == 20 || ch == 23));
             int power_confirm_active = desktop_power_confirm_active();
             int secure_active = desktop_secure_open_active();
             int shutdown_box_active = desktop_shutdown_box_active();

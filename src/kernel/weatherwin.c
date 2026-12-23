@@ -19,7 +19,9 @@
 #include "vfs.h"
 #include "timer.h"
 #include "net.h"
+#include "wcabi.h"
 #include "state.h"
+#include "settings.h"
 
 #define WX_GEO_BASE \
     "https://geocoding-api.open-meteo.com/v1/search?name="
@@ -220,6 +222,17 @@ static void fav_load(void)
         if (f >= 0) fav_active = f;
     }
     if (fav_active < 0 || fav_active >= fav_n) fav_active = 0;
+    if (settings_weather_city_chosen()) {
+        const char *sc = settings_weather_city();
+        int si = fav_find(sc);
+        if (si < 0 && fav_n < WX_FAV_MAX) { fav_add_raw(sc); si = fav_find(sc); }
+        if (si >= 0) {
+            fav_active = si;
+            serial_write("weather: city from settings ");
+            serial_write(sc);
+            serial_write("\n");
+        }
+    }
 }
 
 static void load_url(void)
@@ -435,6 +448,83 @@ static void clear_weather_data(void)
     w_updated[0] = '\0';
 }
 
+/* Last successful reading, persisted per city so an offline attempt still
+ * shows the last known temperature and conditions. */
+#define WX_CACHE "weather-cache.ini"
+static int wx_append(char *b, int n, int cap, const char *t)
+{
+    while (t && *t && n < cap - 1) b[n++] = *t++;
+    b[n] = '\0';
+    return n;
+}
+static void cache_save(void)
+{
+    char b[512];
+    int n = 0;
+    const char *ck = (fav_n > 0 && fav_active >= 0 && fav_active < fav_n) ? fav[fav_active] : w_city;
+    n = wx_append(b, n, sizeof b, "city=");
+    n = wx_append(b, n, sizeof b, ck);
+    n = wx_append(b, n, sizeof b, "\ntemp=");
+    n = wx_append(b, n, sizeof b, w_temp);
+    n = wx_append(b, n, sizeof b, "\nhum=");
+    n = wx_append(b, n, sizeof b, w_hum);
+    n = wx_append(b, n, sizeof b, "\nwind=");
+    n = wx_append(b, n, sizeof b, w_wind);
+    n = wx_append(b, n, sizeof b, "\nupdated=");
+    n = wx_append(b, n, sizeof b, w_updated);
+    char cb[16]; int cn = 0; int v = w_code;
+    if (v == 0) cb[cn++] = '0';
+    else { char t[12]; int ti = 0; while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; } while (ti > 0) cb[cn++] = t[--ti]; }
+    cb[cn] = '\0';
+    n = wx_append(b, n, sizeof b, "\ncode=");
+    n = wx_append(b, n, sizeof b, cb);
+    n = wx_append(b, n, sizeof b, "\n");
+    state_save("/" WX_CACHE, b, n);
+    serial_write("weather: cache saved city=");
+    serial_write(w_city);
+    serial_write(" temp=");
+    serial_write(w_temp);
+    serial_write("\n");
+}
+static int cache_load(const char *city)
+{
+    char b[512];
+    int n = state_load("/" WX_CACHE, b, (int)sizeof b - 1);
+    if (n <= 0) return 0;
+    b[n] = '\0';
+    char cc[48], tt[12], hh[12], ww[12], uu[16], cod[8];
+    cc[0] = tt[0] = hh[0] = ww[0] = uu[0] = cod[0] = '\0';
+    int p = 0;
+    while (p < n) {
+        int e = p; while (e < n && b[e] != '\n') e++;
+        char line[64]; int len = e - p; if (len > 62) len = 62;
+        for (int i = 0; i < len; i++) line[i] = b[p + i];
+        line[len] = '\0';
+        if (strncmp(line, "city=", 5) == 0) wcopy(cc, sizeof cc, line + 5);
+        else if (strncmp(line, "temp=", 5) == 0) wcopy(tt, sizeof tt, line + 5);
+        else if (strncmp(line, "hum=", 4) == 0) wcopy(hh, sizeof hh, line + 4);
+        else if (strncmp(line, "wind=", 5) == 0) wcopy(ww, sizeof ww, line + 5);
+        else if (strncmp(line, "updated=", 8) == 0) wcopy(uu, sizeof uu, line + 8);
+        else if (strncmp(line, "code=", 5) == 0) wcopy(cod, sizeof cod, line + 5);
+        p = e;
+        while (p < n && (b[p] == '\n' || b[p] == '\r')) p++;
+    }
+    if (strcmp(cc, city) != 0 || tt[0] == '\0') return 0;
+    wcopy(w_temp, sizeof w_temp, tt);
+    wcopy(w_hum, sizeof w_hum, hh);
+    wcopy(w_wind, sizeof w_wind, ww);
+    wcopy(w_updated, sizeof w_updated, uu);
+    w_code = 0;
+    for (const char *q = cod; *q; q++) if (*q >= '0' && *q <= '9') w_code = w_code * 10 + (*q - '0');
+    w_days = 0;
+    serial_write("weather: cache loaded city=");
+    serial_write(city);
+    serial_write(" temp=");
+    serial_write(w_temp);
+    serial_write("\n");
+    return 1;
+}
+
 static void switch_fav(int idx)
 {
     if (idx < 0 || idx >= fav_n) return;
@@ -447,6 +537,7 @@ static void switch_fav(int idx)
     clear_weather_data();
     state = 0;
     wcopy(w_city, sizeof w_city, fav[fav_active]);
+    cache_load(w_city);
     w_dirty = 1;
     load_url();
     start_fetch();
@@ -584,6 +675,7 @@ void weatherwin_open(void)
     search_active = 0; search_len = 0; search_buf[0] = '\0';
     fav_load();
     load_url();
+    cache_load(w_city);
     w_dirty = 1;
     serial_write("weather: opened\n");
     fav_log();
@@ -631,8 +723,17 @@ int weatherwin_tick(void)
         w_dirty = 1;
         return 1;
     }
+    {
+        struct wc_net_status nst;
+        net_status_info(&nst);
+        if (!nst.done || !nst.ok) {
+            set_offline(nst.done ? "weather_offline_unreach" : "weather_offline_net", "");
+            return 1;
+        }
+    }
     if (parse_file()) {
         state = 2;
+        cache_save();
         wcopy(status, sizeof status, tr("weather_updated"));
         w_dirty = 1;
         serial_write("weather: data temp=");
@@ -835,15 +936,42 @@ void weatherwin_draw(int x, int y, int w, int h)
         for (int i = 0; i < w_days && i < 3; i++)
             draw_forecast_card(x + 24 + i * (cw + 14), fy + 28, cw, 130, i);
     } else if (state == 3) {
-        gfx_round_rect(x + 24, cy, w - 48, 130, 8, gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_frame(x + 24, cy, w - 48, 130, gfx_rgb(0xD4, 0xDB, 0xE3));
+        gfx_round_rect(x + 24, cy, w - 48, 164, 8, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(x + 24, cy, w - 48, 164, gfx_rgb(0xD4, 0xDB, 0xE3));
         gfx_blit_argb(wc_icon_pixels(WC_ICON_WARNING, 32), 32, x + 40, cy + 18);
-        gfx_text_ui_bold(x + 84, cy + 18, tr("weather_offline"), gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui_bold(x + 84, cy + 18,
+                         w_temp[0] ? "Hors ligne - derniere valeur connue" : tr("weather_offline"),
+                         gfx_rgb(0x1A, 0x1A, 0x1A));
         gfx_text_ui_ellipsis(x + 84, cy + 44, w_error[0] ? w_error : tr("weather_offline_net"),
                              w - 140, gfx_rgb(0x5C, 0x5C, 0x5C));
-        gfx_text_ui(x + 84, cy + 68, tr("weather_offline_hint"), gfx_rgb(0x5C, 0x5C, 0x5C));
-        gfx_round_rect(x + 84, cy + 92, 120, 28, 5, gfx_rgb(0x00, 0x78, 0xD4));
-        gfx_text_ui(x + 96, cy + 98, tr("weather_retry"), gfx_rgb(0xFF, 0xFF, 0xFF));
+        if (w_temp[0]) {
+            char cl[128]; int cn = 0;
+            const char *pre = "Derniere valeur : ";
+            for (int i = 0; pre[i] && cn < 120; i++) cl[cn++] = pre[i];
+            const char *ct = code_text(w_code);
+            for (int i = 0; ct[i] && cn < 120; i++) cl[cn++] = ct[i];
+            cl[cn++] = ' '; cl[cn++] = '-'; cl[cn++] = ' ';
+            for (const char *q = w_temp; *q && cn < 120; q++) cl[cn++] = *q;
+            cl[cn++] = ' '; cl[cn++] = (char)0xC2; cl[cn++] = (char)0xB0; cl[cn++] = 'C';
+            if (w_wind[0]) {
+                const char *wp = "  vent ";
+                for (int i = 0; wp[i] && cn < 120; i++) cl[cn++] = wp[i];
+                for (const char *q = w_wind; *q && cn < 120; q++) cl[cn++] = *q;
+                const char *wu = " km/h";
+                for (int i = 0; wu[i] && cn < 120; i++) cl[cn++] = wu[i];
+            }
+            if (w_hum[0]) {
+                const char *hp = "  humidite ";
+                for (int i = 0; hp[i] && cn < 120; i++) cl[cn++] = hp[i];
+                for (const char *q = w_hum; *q && cn < 120; q++) cl[cn++] = *q;
+                cl[cn++] = '%';
+            }
+            cl[cn] = '\0';
+            gfx_text_ui_ellipsis(x + 84, cy + 70, cl, w - 140, gfx_rgb(0x1A, 0x1A, 0x1A));
+        }
+        gfx_text_ui(x + 84, cy + 96, tr("weather_offline_hint"), gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_round_rect(x + 84, cy + 124, 120, 28, 5, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(x + 96, cy + 130, tr("weather_retry"), gfx_rgb(0xFF, 0xFF, 0xFF));
     } else {
         gfx_text_ui(x + 24, cy, tr("weather_loading"), gfx_rgb(0x5C, 0x5C, 0x5C));
         for (int i = 0; i < 3; i++) {
