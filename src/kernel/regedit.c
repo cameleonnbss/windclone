@@ -22,9 +22,12 @@ struct rg_key {
     char name[32];
     int parent;
     int expanded;
+    int ro;        /* read-only (HKEY_LOCAL_MACHINE) */
+    int root;      /* 0 = HKEY_CURRENT_USER, 1 = HKEY_LOCAL_MACHINE */
     int nval;
     struct rg_val vals[RG_MAXVAL];
 };
+static int parse_root = 0, parse_ro = 0;
 
 static int active = 0;
 static struct rg_key keys[RG_MAXKEYS];
@@ -58,12 +61,13 @@ static void catn(char *d, int *n, int cap, const char *s)
     for (int i = 0; s && s[i] && *n < cap - 1; i++) d[(*n)++] = s[i];
     d[*n] = '\0';
 }
+static char lc(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
 static int contains(const char *hay, const char *needle)
 {
     if (!needle || !needle[0]) return 1;
     for (int i = 0; hay[i]; i++) {
         int j = 0;
-        while (needle[j] && hay[i+j] == needle[j]) j++;
+        while (needle[j] && lc(hay[i+j]) == lc(needle[j])) j++;
         if (!needle[j]) return 1;
     }
     return 0;
@@ -98,12 +102,14 @@ static int new_key(int parent, const char *name)
     cpyn(keys[id].name, 32, name);
     keys[id].parent = parent;
     keys[id].expanded = 1;
+    keys[id].ro = parent >= 0 ? keys[parent].ro : parse_ro;
+    keys[id].root = parent >= 0 ? keys[parent].root : parse_root;
     keys[id].nval = 0;
     return id;
 }
-static int ensure_path(const char *path)
+static int ensure_child_path(int base, const char *path)
 {
-    int cur = 0;
+    int cur = base;
     int i = 0;
     while (path[i]) {
         while (path[i] == '\\' || path[i] == '/' || path[i] == ' ') i++;
@@ -111,13 +117,23 @@ static int ensure_path(const char *path)
         char comp[32]; int k = 0;
         while (path[i] && path[i] != '\\' && path[i] != '/' && k < 31) comp[k++] = path[i++];
         comp[k] = '\0';
-        if (ceq(comp, "ORDINATEUR")) continue;
         int c = find_child(cur, comp);
         if (c < 0) c = new_key(cur, comp);
         if (c < 0) return cur;
         cur = c;
     }
     return cur;
+}
+static int ensure_path(const char *path)
+{
+    int cur = 0, i = 0;
+    while (path[i] == '\\' || path[i] == '/' || path[i] == ' ') i++;
+    char first[32]; int k = 0;
+    while (path[i] && path[i] != '\\' && path[i] != '/' && k < 31) first[k++] = path[i++];
+    first[k] = '\0';
+    if (ceq(first, "HKEY_LOCAL_MACHINE") || ceq(first, "HKLM")) cur = 1;
+    else if (!ceq(first, "HKEY_CURRENT_USER") && !ceq(first, "HKCU") && !ceq(first, "ORDINATEUR")) i = 0;
+    return ensure_child_path(cur, path + i);
 }
 static int key_path(int ki, char *out, int cap)
 {
@@ -158,26 +174,29 @@ static void collect(int ki)
 static void rebuild_vis(void)
 {
     nvis = 0;
-    if (nkeys > 0) collect(0);
+    for (int i = 0; i < nkeys; i++)
+        if (keys[i].parent < 0) collect(i);
 }
 static int has_children(int ki)
 {
     for (int i = 1; i < nkeys; i++) if (keys[i].parent == ki) return 1;
     return 0;
 }
-static void load_reg(void)
+static void add_val_pair(int cur, const char *key, const char *val)
 {
-    nkeys = 0;
-    new_key(-1, "ORDINATEUR");
-    int got = state_load("/settings.ini", raw, (int)sizeof raw);
-    if (got <= 0) {
-        settings_sync_file();
-        got = state_load("/settings.ini", raw, (int)sizeof raw);
-    }
+    if (cur < 0 || keys[cur].nval >= RG_MAXVAL) return;
+    struct rg_val *v = &keys[cur].vals[keys[cur].nval];
+    cpyn(v->key, 32, key);
+    cpyn(v->val, 64, val);
+    keys[cur].nval++;
+}
+static void parse_ini(const char *path, int base)
+{
+    int got = state_load(path, raw, (int)sizeof raw);
     if (got <= 0) return;
     if (got >= (int)sizeof raw) got = (int)sizeof raw - 1;
     raw[got] = '\0';
-    int p = 0, cur = -1;
+    int p = 0, cur = base, lineno = 0;
     while (raw[p]) {
         while (raw[p] == '\n' || raw[p] == '\r') p++;
         int e = p;
@@ -187,29 +206,66 @@ static void load_reg(void)
         int l = e - p; if (l < 0) l = 0; if (l > 159) l = 159;
         for (int i = 0; i < l; i++) line[i] = raw[p + i];
         line[l] = '\0';
+        if (line[0] == ';' || line[0] == '#') { p = e; if (raw[p] == '\r') p++; if (raw[p] == '\n') p++; continue; }
         if (line[0] == '[') {
             char nm[96]; int k = 0;
             for (int i = 1; i < l && line[i] != ']' && k < 95; i++) nm[k++] = line[i];
             nm[k] = '\0';
-            if (k > 0) cur = ensure_path(nm);
-        } else if (cur >= 0) {
+            if (k > 0) cur = ensure_child_path(base, nm);
+        } else if (l > 0) {
             int eq = -1;
             for (int i = 0; i < l; i++) if (line[i] == '=') { eq = i; break; }
-            if (eq > 0 && keys[cur].nval < RG_MAXVAL) {
-                struct rg_val *v = &keys[cur].vals[keys[cur].nval];
-                int k = 0;
-                for (int i = 0; i < eq && k < 31; i++) v->key[k++] = line[i];
-                v->key[k] = '\0';
-                k = 0;
-                for (int i = eq + 1; i < l && k < 63; i++) v->val[k++] = line[i];
-                v->val[k] = '\0';
-                keys[cur].nval++;
+            if (eq > 0) {
+                char k[32], v[64];
+                int kn = eq < 31 ? eq : 31;
+                for (int i = 0; i < kn; i++) k[i] = line[i];
+                k[kn] = '\0';
+                int vn = 0;
+                for (int i = eq + 1; i < l && vn < 63; i++) v[vn++] = line[i];
+                v[vn] = '\0';
+                add_val_pair(cur, k, v);
+            } else {
+                char k[32]; int kn = 0;
+                const char *pre = "ligne";
+                while (*pre && kn < 24) k[kn++] = *pre++;
+                char nb[8]; int nn = 0, t = lineno;
+                if (t == 0) nb[nn++] = '0';
+                while (t > 0 && nn < 8) { nb[nn++] = (char)('0' + t % 10); t /= 10; }
+                while (nn > 0 && kn < 31) k[kn++] = nb[--nn];
+                k[kn] = '\0';
+                add_val_pair(cur, k, line);
             }
         }
+        lineno++;
         p = e;
         if (raw[p] == '\r') p++;
         if (raw[p] == '\n') p++;
     }
+}
+static void load_reg(void)
+{
+    nkeys = 0;
+    parse_root = 0; parse_ro = 0;
+    new_key(-1, "HKEY_CURRENT_USER");
+    parse_root = 1; parse_ro = 1;
+    new_key(-1, "HKEY_LOCAL_MACHINE");
+    parse_root = 0; parse_ro = 0;
+    int hklm = 1;
+    int got = state_load("/settings.ini", raw, (int)sizeof raw);
+    if (got <= 0) {
+        settings_sync_file();
+    }
+    parse_ini("/settings.ini", 0);
+    int exp = find_child(hklm, "Explorateur");
+    if (exp < 0) exp = new_key(hklm, "Explorateur");
+    keys[exp].expanded = 1;
+    parse_ini("/explorer.ini", exp);
+    int bur = find_child(hklm, "Bureau");
+    if (bur < 0) bur = new_key(hklm, "Bureau");
+    keys[bur].expanded = 1;
+    parse_ini("/desktop.ini", bur);
+    keys[0].expanded = 1;
+    keys[1].expanded = 1;
 }
 static int is_bool_key(const char *key)
 {
@@ -272,11 +328,38 @@ static int hex_digit(int c)
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
+/* Path inside the INI file: HKEY_CURRENT_USER is dropped so the section
+ * names stay exactly the ones /settings.ini had before the registry view. */
+static int key_path_ini(int ki, char *out, int cap)
+{
+    int chain[64]; int n = 0;
+    int p = ki;
+    while (p >= 0 && keys[p].parent >= 0 && n < 64) { chain[n++] = p; p = keys[p].parent; }
+    int len = 0; out[0] = '\0';
+    for (int i = n - 1; i >= 0; i--) {
+        if (len) catn(out, &len, cap, "\\");
+        catn(out, &len, cap, keys[chain[i]].name);
+    }
+    return len;
+}
+static int sel_readonly(void)
+{
+    if (sel_key > 0 && sel_key < nkeys && keys[sel_key].ro) {
+        char p[256];
+        key_path(sel_key, p, sizeof p);
+        serial_write("regedit: read-only ");
+        serial_write(p);
+        serial_write("\n");
+        return 1;
+    }
+    return 0;
+}
 static void write_reg(void)
 {
     char p[256]; int n = 0;
     for (int i = 1; i < nkeys; i++) {
-        key_path(i, p, sizeof p);
+        if (keys[i].root != 0) continue;
+        key_path_ini(i, p, sizeof p);
         int len = (int)strlen(p);
         if (len > 0 && len < 200) {
             wbuf[n++] = '[';
@@ -450,6 +533,7 @@ static void collapse_left(void)
 }
 static void begin_edit(void)
 {
+    if (sel_readonly()) return;
     if (sel_key <= 0 || keys[sel_key].nval <= 0) return;
     const char *rawv = keys[sel_key].vals[sel_val].val;
     edit_binary = is_binary(rawv);
@@ -520,6 +604,7 @@ static void commit_edit(void)
 }
 static void add_value(void)
 {
+    if (sel_readonly()) return;
     if (sel_key <= 0) { serial_write("regedit: select a subkey first\n"); return; }
     if (keys[sel_key].nval >= RG_MAXVAL) { serial_write("regedit: value limit\n"); return; }
     char key[32]; cpyn(key, 32, "nouvelle");
@@ -538,6 +623,7 @@ static void add_value(void)
 }
 static void add_binary_value(void)
 {
+    if (sel_readonly()) return;
     if (sel_key <= 0) { serial_write("regedit: select a subkey first\n"); return; }
     if (keys[sel_key].nval >= RG_MAXVAL) { serial_write("regedit: value limit\n"); return; }
     char key[32]; cpyn(key, 32, "binaire");
@@ -556,6 +642,7 @@ static void add_binary_value(void)
 }
 static void toggle_mark(void)
 {
+    if (sel_readonly()) return;
     if (sel_key <= 0 || sel_key >= nkeys || keys[sel_key].nval <= 0) return;
     if (sel_val < 0 || sel_val >= 32 || sel_val >= keys[sel_key].nval) return;
     sel_mask ^= (1u << sel_val);
@@ -563,6 +650,7 @@ static void toggle_mark(void)
 }
 static void del_value(void)
 {
+    if (sel_readonly()) return;
     if (sel_key <= 0 || keys[sel_key].nval <= 0) return;
     if (sel_mask) {
         int n = keys[sel_key].nval;
@@ -581,6 +669,7 @@ static void del_value(void)
         sel_val = first >= 0 ? first : 0;
         clamp_sel();
         char pth[256]; key_path(sel_key, pth, sizeof pth);
+        /* full registry path shown in the header */
         serial_write("regedit: deleted ");
         serial_write_dec((uint64_t)removed);
         serial_write(" values ");
@@ -597,6 +686,7 @@ static void del_value(void)
 }
 static void add_key(void)
 {
+    if (sel_readonly()) return;
     int parent = sel_key;
     char nm[32]; cpyn(nm, 32, "CLE");
     for (int n = 1; find_child(parent, nm) >= 0 && n < 99; n++) {
@@ -618,6 +708,7 @@ static void mark_dead(int id, int *dead)
 }
 static void del_key(void)
 {
+    if (sel_readonly()) return;
     if (sel_key <= 0) { serial_write("regedit: cannot delete root\n"); return; }
     char p[256]; key_path(sel_key, p, sizeof p);
     serial_write("regedit: deleted key ");
@@ -665,15 +756,19 @@ static void commit_path(void)
         if (k > 0) nc++;
         if (path_buf[i] == '\\' || path_buf[i] == '/') i++;
     }
-    int start = 0;
-    if (nc > 0 && ceq(comps[0], "ORDINATEUR")) start = 1;
-    if (start >= nc) {
-        sel_key = 0; sel_val = 0; clamp_sel();
-        serial_write("regedit: jumped ORDINATEUR\n");
+    int cur = 0, ci = 0;
+    if (nc > 0 && ceq(comps[0], "ORDINATEUR")) ci = 1;
+    else if (nc > 0 && (ceq(comps[0], "HKEY_LOCAL_MACHINE") || ceq(comps[0], "HKLM"))) { cur = 1; ci = 1; }
+    else if (nc > 0 && (ceq(comps[0], "HKEY_CURRENT_USER") || ceq(comps[0], "HKCU"))) { cur = 0; ci = 1; }
+    if (ci >= nc) {
+        sel_key = cur; sel_val = 0;
+        for (int p = keys[cur].parent; p >= 0; p = keys[p].parent) keys[p].expanded = 1;
+        clamp_sel();
+        log_at("jumped", sel_key, -1);
         mode = 0;
         return;
     }
-    int cur = 0, ci = start, vi = -1;
+    int vi = -1;
     while (ci < nc) {
         int c = find_child(cur, comps[ci]);
         if (c >= 0) { cur = c; ci++; continue; }
@@ -733,12 +828,16 @@ void regedit_key(int ch)
                     if (search_buf[0] && (contains(keys[i].vals[v].key, search_buf) || contains(keys[i].vals[v].val, search_buf))) match = 1;
                 if (match) { count++; if (first < 0) first = i; }
             }
-            if (first >= 0) { sel_key = first; clamp_sel(); }
+            if (first >= 0) {
+                for (int p = keys[first].parent; p >= 0; p = keys[p].parent) keys[p].expanded = 1;
+                sel_key = first; sel_val = 0; clamp_sel();
+            }
             serial_write("regedit: search ");
             serial_write(search_buf);
             serial_write(" results ");
             serial_write_dec((uint64_t)count);
             serial_write("\n");
+            if (first >= 0) log_at("found", first, -1);
             search_mode = 0;
             return;
         }
@@ -856,6 +955,8 @@ void regedit_draw(int x, int y, int w, int h)
     if (sel_key > 0) {
         char hp[200]; key_path(sel_key, hp, sizeof hp);
         text(rx, y + 44, hp, gfx_rgb(0x00, 0x67, 0xC0));
+        if (keys[sel_key].ro)
+            text(rx + gfx_text_ui_width(hp) + 12, y + 44, "[lecture seule]", gfx_rgb(0xC6, 0x28, 0x28));
         for (int i = 0; i < keys[sel_key].nval; i++) {
             int ry = y + 64 + i * 24;
             if (i == sel_val) gfx_fill(x + RG_TREE + 6, ry, w - RG_TREE - 12, 22, gfx_rgb(0xDC, 0xE9, 0xF8));
