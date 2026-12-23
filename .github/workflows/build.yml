@@ -89,6 +89,26 @@ jobs:
           print('EXPLORERVIEW OK')
           PY
 
+      - name: Outil Capture d'écran (snipwin)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso snipwin captures/snipwin.png > /tmp/shot-snipwin.log 2>&1
+          echo "=== snipwin log ==="; cat /tmp/shot-snipwin.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-snipwin.log','rb').read().decode('latin-1','replace')
+          need = ["snipwin: opened", "snipwin: countdown done", "snipping: clipboard /Images/Captures/Capture_",
+                  "snipping: saved /Images/Captures/Capture_", "snipwin: saved /Images/Captures/Capture_",
+                  "snipping: active window mode", "snipping: saved /Images/Captures/Capture_",
+                  "wm: notification pushed"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: snipwin missing %s' % n)
+          print('SNIPWIN OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

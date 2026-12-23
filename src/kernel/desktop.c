@@ -80,6 +80,7 @@ static void open_fixed(int id);
 #include "eventlog.h"
 #include "controlwin.h"
 #include "regedit.h"
+#include "snipwin.h"
 #include "state.h"
 #include "tmpfs.h"
 #include "serial.h"
@@ -174,7 +175,7 @@ static int taskbar_hidden = 0;
 
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
-       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_PROGRAM };
+       WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_SNIP, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -193,7 +194,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        18
+#define WIN_FIXED        19
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -312,7 +313,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
                                 WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA,
                                 WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, WIN_RECORDER,
-                                WIN_CONTROL, WIN_REGEDIT, 18, 19, 20, 21, 22, 23 };  /* back -> front */
+                                WIN_CONTROL, WIN_REGEDIT, WIN_SNIP, 19, 20, 21, 22, 23, 24 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
 static int drag_was_max = 0;   /* press on a maximised title; restore on move */
@@ -1616,6 +1617,8 @@ int desktop_wants_frame(void)
         return 1;
     if (recorder_wants_frame())
         return 1;
+    if (snipwin_wants_frame())
+        return 1;
     if (eventlog_wants_frame())
         return 1;
     if (wall == NULL)
@@ -1711,6 +1714,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_SETTINGS) return WC_ICON_SETTINGS;
     if (kind == WIN_CONTROL) return WC_ICON_SETTINGS;
     if (kind == WIN_REGEDIT) return WC_ICON_FILE_GENERIC;
+    if (kind == WIN_SNIP) return WC_ICON_SCREENSAVER;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -3005,6 +3009,8 @@ static void draw_window(const struct window *w, int front)
         controlwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_REGEDIT)
         regedit_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_SNIP)
+        snipwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -5645,9 +5651,13 @@ static char notif_time[NOTIF_MAX][8];
 
 /* Screenshot region selection (Win+Shift+S). */
 extern int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap);
-static int snip_mode;
+extern int snip_last_w, snip_last_h;
+static int snip_mode;          /* 1 rectangle, 2 active window */
 static int snip_dragging;
 static int snip_x0, snip_y0, snip_x1, snip_y1;
+static int snip_full_stage;    /* 1 clean frame drawn, 2 capture next frame */
+static int snip_hover_ok;
+static int snip_hx, snip_hy, snip_hw, snip_hh;
 
 /* toast */
 static int toast_open;
@@ -5850,6 +5860,108 @@ void desktop_notify(const char *title, const char *text, int icon)
 {
     if (notif_quiet_now()) { notif_hold_add(title, text, icon); return; }
     notif_push(title, text, icon);
+}
+
+/* --- snipping tool helpers ----------------------------------------------- */
+static void snip_copy_clipboard(const char *path)
+{
+    if (!path) return;
+    int n = 0;
+    while (path[n] && n < 2047) { wc_clip[n] = path[n]; n++; }
+    wc_clip[n] = '\0';
+    wc_clip_len = n;
+    desktop_clipboard_history_push(wc_clip, wc_clip_len);
+    serial_write("snipping: clipboard ");
+    serial_write(path);
+    serial_write("\n");
+}
+
+static void snip_restore_tool(void)
+{
+    if (wins[WIN_SNIP].open) {
+        wins[WIN_SNIP].min = 0;
+        wins[WIN_SNIP].anim_min = 0;
+        raise_window(WIN_SNIP);
+        painted_once = 0;
+    }
+}
+
+/* Topmost visible window under a point, for the active-window capture mode. */
+static int snip_window_at(int mx, int my, int *rx, int *ry, int *rw, int *rh)
+{
+    for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+        int id = order[i];
+        struct window *w = &wins[id];
+        if (!w->open || w->min) continue;
+        if (w->kind == WIN_SNIP) continue;
+        if (w->desktop != -1 && w->desktop != current_desktop) continue;
+        if (mx < w->x || mx >= w->x + w->w || my < w->y || my >= w->y + w->h) continue;
+        *rx = w->x; *ry = w->y; *rw = w->w; *rh = w->h;
+        return 1;
+    }
+    return 0;
+}
+
+static void snip_finish_save(int ax, int ay, int sw, int sh)
+{
+    char path[128];
+    if (snip_save_region(ax, ay, sw, sh, path, (int)sizeof path)) {
+        int pw = snip_last_w, ph = snip_last_h;
+        serial_write("snipping: saved ");
+        serial_write(path);
+        serial_write(" ");
+        serial_write_dec((uint64_t)pw);
+        serial_write("x");
+        serial_write_dec((uint64_t)ph);
+        serial_write("\n");
+        snip_copy_clipboard(path);
+        desktop_notify("Capture d'ecran", "Image enregistree dans /Images/Captures", -1);
+        klog("wm: snip saved %s", path);
+        if (snipwin_active()) snipwin_saved(path, pw, ph);
+    } else {
+        serial_write("snipping: failed\n");
+        klog("wm: snip failed");
+    }
+    snip_restore_tool();
+}
+
+/* Called by the Snipping Tool window: hide the tool, then start the chosen
+ * capture mode. mode 0 = rectangle, 1 = active window, 2 = full screen. */
+void desktop_snip_begin(int mode)
+{
+    if (wins[WIN_SNIP].open) {
+        wins[WIN_SNIP].min = 1;
+        wins[WIN_SNIP].anim_min = 0;
+    }
+    snip_dragging = 0;
+    snip_x0 = snip_x1 = snip_y0 = snip_y1 = 0;
+    snip_hover_ok = 0;
+    if (mode == 0) {
+        snip_mode = 1;
+        serial_write("snipping: started\n");
+    } else if (mode == 1) {
+        snip_mode = 2;
+        serial_write("snipping: active window mode\n");
+    } else {
+        snip_mode = 0;
+        snip_full_stage = 1;
+        serial_write("snipping: fullscreen armed\n");
+    }
+    klog("wm: snip started for tool");
+    painted_once = 0;
+}
+
+/* Called by Win+Shift+S: quick rectangle capture, no tool window required. */
+static void snip_quick_start(void)
+{
+    snip_mode = 1;
+    snip_dragging = 0;
+    snip_x0 = snip_x1 = 0;
+    snip_y0 = snip_y1 = 0;
+    snip_hover_ok = 0;
+    serial_write("snipping: started\n");
+    klog("wm: snip started");
+    painted_once = 0;
 }
 static void notif_push_alarm(const char *t, const char *x, int icon, int alarm_idx)
 {
@@ -6687,7 +6799,8 @@ int desktop_typing(void)
     int app = (fk == WIN_CALC || fk == WIN_NOTE || fk == WIN_PAINT ||
                fk == WIN_TASKMGR || fk == WIN_MEDIA || fk == WIN_PHOTOS ||
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
-               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT);
+               fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
+               fk == WIN_SNIP);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open || explorer_typing() ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
                            icon_renaming || desktop_file_renaming || desk_props_open || clip_hist_open ||
@@ -6896,7 +7009,8 @@ int desktop_key_char(int ch)
             strcmp(line, "pdf") != 0 && strcmp(line, "eventlog") != 0 &&
             strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
             strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
-            strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
+            strcmp(line, "reg") != 0 && strcmp(line, "snip") != 0 &&
+            strcmp(line, "snippingtool") != 0 && strcmp(line, "browser") != 0 &&
             strcmp(line, "mspaint") != 0 && strcmp(line, "paint") != 0 &&
             strcmp(line, "weather") != 0 && strcmp(line, "meteo") != 0 &&
             strcmp(line, "cmd") != 0 && strcmp(line, "command") != 0 &&
@@ -6967,6 +7081,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "regedit") == 0 || strcmp(line, "reg") == 0) {
                 serial_write("shell: running 'regedit' from the prompt\n");
                 uac_request("regedit", 1);
+            } else if (strcmp(line, "snip") == 0 || strcmp(line, "snippingtool") == 0) {
+                serial_write("shell: running 'snip' from the prompt\n");
+                desktop_open_snip();
             } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
                 serial_write("shell: running 'browser' from the prompt\n");
                 shell_exec_line("browser");
@@ -7171,6 +7288,11 @@ int desktop_key_char(int ch)
         if (fk == WIN_REGEDIT) {
             regedit_key(ch);
             if (!regedit_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_SNIP) {
+            snipwin_key(ch);
+            if (!snipwin_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
         if (fk == WIN_EXPLORER) {
@@ -7387,6 +7509,9 @@ static void close_window(int id)
     if (w->kind == WIN_REGEDIT) {
         regedit_close();
     }
+    if (w->kind == WIN_SNIP) {
+        snipwin_close();
+    }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
         serial_write(w->title);
@@ -7518,21 +7643,17 @@ void desktop_key(int ev)
 
     if (ev == WC_SYS_SNIP) {
         serial_write("wm: shortcut Win+Shift+S\n");
-        snip_mode = 1;
-        snip_dragging = 0;
-        snip_x0 = snip_x1 = 0;
-        snip_y0 = snip_y1 = 0;
-        serial_write("snipping: started\n");
-        klog("wm: snip started");
-        painted_once = 0;
+        snip_quick_start();
         return;
     }
     if (snip_mode) {
         if (ev == WC_SYS_ESCAPE) {
             snip_mode = 0;
             snip_dragging = 0;
+            snip_hover_ok = 0;
             serial_write("snipping: cancelled\n");
             klog("wm: snip cancelled");
+            snip_restore_tool();
             painted_once = 0;
         }
         return;
@@ -8336,6 +8457,9 @@ static void launch_program(const char *p)
     if (strcmp(p, "regedit") == 0 || strcmp(p, "reg") == 0) {
         open_fixed(WIN_REGEDIT); regedit_open(); return;
     }
+    if (strcmp(p, "snip") == 0 || strcmp(p, "snippingtool") == 0) {
+        desktop_open_snip(); return;
+    }
     if (strcmp(p, "browser") == 0) {
         shell_exec_line("browser");
         klog("wm: taskbar launched %s", p);
@@ -8426,6 +8550,11 @@ static void perform_menu_action(int action)
             serial_write("shell: launched 'regedit' from the start menu\n");
             open_fixed(WIN_REGEDIT);
             regedit_open();
+            break;
+        }
+        if (strcmp(p, "snip") == 0 || strcmp(p, "snippingtool") == 0) {
+            serial_write("shell: launched 'snip' from the start menu\n");
+            desktop_open_snip();
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -10025,6 +10154,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_REGEDIT)
             regedit_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_SNIP)
+            snipwin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                          w->h - TITLE_H - 1);
         return;
     }
 
@@ -10312,8 +10444,15 @@ static void layout(void)
     wins[WIN_REGEDIT].x = 120;  wins[WIN_REGEDIT].y = 80;
     wins[WIN_REGEDIT].title = "Editeur de registre";
     wins[WIN_REGEDIT].task  = "Editeur de registre";
-    wins[WIN_REGEDIT].kind  = WIN_REGEDIT;
-    wins[WIN_REGEDIT].open  = 0;
+        wins[WIN_REGEDIT].kind = WIN_REGEDIT;
+    wins[WIN_REGEDIT].open = 0;
+
+    wins[WIN_SNIP].w = 560;  wins[WIN_SNIP].h = 400;
+    wins[WIN_SNIP].x = 180;  wins[WIN_SNIP].y = 100;
+    wins[WIN_SNIP].title = "Outil Capture d'écran";
+    wins[WIN_SNIP].task  = "Capture d'écran";
+    wins[WIN_SNIP].kind  = WIN_SNIP;
+    wins[WIN_SNIP].open  = 0;
 
     /* The program-window pool starts empty. `slot = -1` marks an unused entry
      * (0 is a real surface id, so it cannot be the default of a zeroed array);
@@ -10883,6 +11022,14 @@ void desktop_open_paint(const char *path)
 void desktop_note_recent(const char *path)
 {
     if (path && path[0]) desktop_recent_add(WIN_NOTE, path);
+}
+
+void desktop_open_snip(void)
+{
+    open_fixed(WIN_SNIP);
+    snipwin_open();
+    painted_once = 0;
+    serial_write("snipwin: opened via shell\n");
 }
 
 void desktop_open_note(const char *path)
@@ -11886,6 +12033,13 @@ void desktop_frame(void)
     if (!laid_out)
         layout();
 
+    /* Full-screen snipping capture: one frame was painted without the tool
+     * window, so the back buffer holds the clean desktop. Save it now. */
+    if (snip_full_stage == 2) {
+        snip_full_stage = 0;
+        snip_finish_save(0, 0, W, H);
+    }
+
     /* The shared file engine advances one queued task per frame and repaints
      * the progress window; the desktop also rescans /Bureau after a paste. */
     if (fileclip_tick())
@@ -12033,8 +12187,45 @@ void desktop_frame(void)
             }
         }
     }
-    int snip_frame = snip_mode;
-    if (snip_mode) {
+    int snip_frame = snip_mode || snip_full_stage;
+    if (snip_mode == 2) {
+        /* Active-window capture: highlight the window under the pointer, a
+         * click captures that window's outer rectangle. */
+        int hx = 0, hy = 0, hw = 0, hh = 0;
+        snip_hover_ok = snip_window_at(mx, my, &hx, &hy, &hw, &hh);
+        if (snip_hover_ok) { snip_hx = hx; snip_hy = hy; snip_hw = hw; snip_hh = hh; }
+        if (press && left) {
+            snip_dragging = 1;
+        } else if (press && !left) {
+            int ax = 0, ay = 0, sw = 0, sh = 0;
+            snip_mode = 0; snip_dragging = 0; snip_hover_ok = 0;
+            if (snip_window_at(mx, my, &ax, &ay, &sw, &sh))
+                snip_finish_save(ax, ay, sw, sh);
+            else {
+                serial_write("snipping: cancelled\n");
+                klog("wm: snip cancelled");
+                snip_restore_tool();
+            }
+            painted_once = 0;
+        } else if (snip_dragging && !left) {
+            int ax = 0, ay = 0, sw = 0, sh = 0;
+            snip_dragging = 0; snip_mode = 0; snip_hover_ok = 0;
+            if (snip_window_at(mx, my, &ax, &ay, &sw, &sh))
+                snip_finish_save(ax, ay, sw, sh);
+            else {
+                serial_write("snipping: cancelled\n");
+                klog("wm: snip cancelled");
+                snip_restore_tool();
+            }
+            painted_once = 0;
+        }
+        press = 0;
+        right_press = 0;
+        wheel = 0;
+        left = 0;
+        painted_once = 0;
+        snip_frame = 1;
+    } else if (snip_mode) {
         if (!snip_dragging) {
             if (press && left) {
                 snip_dragging = 1;
@@ -12058,28 +12249,15 @@ void desktop_frame(void)
             if (bx > W) bx = W;
             if (by > H) by = H;
             int sw = bx - ax, sh = by - ay;
+            snip_mode = 0;
+            snip_dragging = 0;
             if (sw >= 4 && sh >= 4) {
-                char path[128];
-                if (snip_save_region(ax, ay, sw, sh, path, (int)sizeof path)) {
-                    serial_write("snipping: saved ");
-                    serial_write(path);
-                    serial_write(" ");
-                    serial_write_dec((uint64_t)sw);
-                    serial_write("x");
-                    serial_write_dec((uint64_t)sh);
-                    serial_write("\n");
-                    desktop_notify("Capture d'ecran", "Image enregistree dans /Images/Captures", -1);
-                    klog("wm: snip saved %s", path);
-                } else {
-                    serial_write("snipping: failed\n");
-                    klog("wm: snip failed");
-                }
+                snip_finish_save(ax, ay, sw, sh);
             } else {
                 serial_write("snipping: cancelled\n");
                 klog("wm: snip cancelled");
+                snip_restore_tool();
             }
-            snip_mode = 0;
-            snip_dragging = 0;
             painted_once = 0;
         }
         press = 0;
@@ -12582,6 +12760,7 @@ void desktop_frame(void)
     int media_tick = mediawin_tick();
     int weather_tick = weatherwin_tick();
     int rec_tick = recorder_tick();
+    int snip_tick = snipwin_tick();
     settings_tick();
 
     /* Two kinds of structural frame, kept apart on purpose. An event frame is
@@ -12592,7 +12771,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || dragging || resizing || snap_now
-                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick
+                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (tv_open != prev_tv_open)
@@ -13165,7 +13344,14 @@ void desktop_frame(void)
         gfx_blend_rect(0, 0, W, H, gfx_rgb(0xFF, 0xC8, 0x64), 60);
     dnd_draw_overlay(mx, my, W, H);
     if (snip_mode) {
-        if (!snip_dragging) {
+        if (snip_mode == 2) {
+            gfx_blend_rect(0, 0, W, H, C_BLACK, 110);
+            if (snip_hover_ok && snip_hw > 0 && snip_hh > 0) {
+                gfx_frame(snip_hx, snip_hy, snip_hw, snip_hh, C_ACCENT);
+                gfx_frame(snip_hx + 1, snip_hy + 1, snip_hw - 2, snip_hh - 2, C_WHITE);
+                gfx_frame(snip_hx + 2, snip_hy + 2, snip_hw - 4, snip_hh - 4, C_ACCENT);
+            }
+        } else if (!snip_dragging) {
             gfx_blend_rect(0, 0, W, H, C_BLACK, 150);
         } else {
             int ax = snip_x0 < snip_x1 ? snip_x0 : snip_x1;
@@ -13183,7 +13369,9 @@ void desktop_frame(void)
             gfx_frame(ax, ay, bx - ax, by - ay, C_ACCENT);
             gfx_frame(ax + 1, ay + 1, bx - ax - 2, by - ay - 2, C_WHITE);
         }
-        const char *hint = "Choisissez une zone a capturer - Echap pour annuler";
+        const char *hint = snip_mode == 2
+            ? "Cliquez la fenetre a capturer - Echap pour annuler"
+            : "Choisissez une zone a capturer - Echap pour annuler";
         int hw = gfx_text_ui_width(hint);
         int hx = (W - hw) / 2;
         if (hx < 8) hx = 8;
@@ -13284,5 +13472,9 @@ void desktop_frame(void)
     prev_sw_open = sw_open;
     painted_once = 1;
     wall_painted_phase = phase;
+    if (snip_full_stage == 1) {
+        snip_full_stage = 2;
+        painted_once = 0;
+    }
 }
 
