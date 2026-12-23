@@ -59,5 +59,6 @@ void settings_set_time_24(int on);
 int  settings_anim(void);
 int  settings_upd_hour(void);
 int  settings_upd_minute(void);
+int  settings_default_app(int kind); /* 0 .txt, 1 .png, 2 .mp4 */
 
 #endif

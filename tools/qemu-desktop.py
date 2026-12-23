@@ -3517,17 +3517,17 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "navback":
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        mon.click(400, 160)
+        mon.click(400, 187)
         mon.type_text("C:/Utilisateurs/Utilisateur/Documents")
         mon.key("ret")
         wait_serial(r"wm: explorer address docs")
-        mon.click(400, 160)
+        mon.click(400, 187)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements")
         mon.key("ret")
         wait_serial(r"wm: explorer address tmp")
-        mon.click(125, 160)
+        mon.click(309, 187)
         wait_serial(r"wm: explorer address docs")
-        mon.click(161, 160)
+        mon.click(345, 187)
         wait_serial(r"wm: explorer address tmp")
 
     elif sc == "exselect":
@@ -12976,6 +12976,283 @@ def run_datelangue_scenario(iso, shot=None):
     print("    ok: datelangue -> fuseau Paris, 12 h et fond /Images/foret.png persistes apres redemarrage")
 
 
+def run_tasktooltip_scenario(iso, shot=None):
+    disk = _fresh_disk("tasktooltip")
+    log, monp, qmpp = ("/tmp/wc-tasktooltip.log", "/tmp/wc-tasktooltip-mon", "/tmp/wc-tasktooltip-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(3.0)
+        sx, _ = _wc_start_button(log, H)
+        tb_x = sx + (TB_BTN + TB_GAP) * 3
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip show Explorateur", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-tasktooltip.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: window minimised", 20)
+        mark = _log_size(log)
+        mon.click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: window restored from taskbar", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: tasktooltip -> infobulle Explorateur au survol, clic reduit, second clic restaure")
+
+
+def run_taskgroup_scenario(iso, shot=None):
+    disk = _fresh_disk("taskgroup")
+    log, monp, qmpp = ("/tmp/wc-taskgroup.log", "/tmp/wc-taskgroup-mon", "/tmp/wc-taskgroup-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mon.click(493, 104)                     # close boot About
+        time.sleep(0.35)
+        for n in range(2):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "hello\n")
+            _settings_wait_after(log, mark, r"wm: program window opened 'hello' pid \d+", 30)
+            time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(*title_button((tx, ty, tw, TERM_H), 2))
+        time.sleep(0.5)
+        sx, _ = _wc_start_button(log, H)
+        tb_x = sx + (TB_BTN + TB_GAP) * 3
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup hello 2", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup item 0 hello", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup item 1 hello", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskgroup-menu.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 88)        # first title in the group list
+        _settings_wait_after(log, mark, r"wm: taskgroup pick hello", 20)
+        mark = _log_size(log)
+        mon.click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskgroup minimise 2", 20)
+        _settings_wait_after(log, mark, r"wm: window minimised", 20)
+        mark = _log_size(log)
+        mon.click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: taskgroup restore 2", 20)
+        _settings_wait_after(log, mark, r"wm: window restored from taskbar", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskgroup -> deux fenetres hello groupees, menu liste les titres, reduit/restaure")
+
+
+def run_deskctx_scenario(iso, shot=None):
+    disk = _fresh_disk("deskctx")
+    log, monp, qmpp = ("/tmp/wc-deskctx.log", "/tmp/wc-deskctx-mon", "/tmp/wc-deskctx-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        icon_x, icon_y = ICON_X + ICON_W // 2, 108 + 30
+        mark = _log_size(log)
+        mon.right_click(icon_x, icon_y)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskctx-icone.png")
+        mark = _log_size(log)
+        mon.click(icon_x + 80, icon_y + 4 + 3 * 22 + 11)   # Proprietes
+        _settings_wait_after(log, mark, r"wm: proprietes ", 20)
+        mark = _log_size(log)
+        mon.right_click(icon_x, icon_y)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(icon_x + 80, icon_y + 4 + 1 * 22 + 11)   # Renommer
+        _settings_wait_after(log, mark, r"wm: icon rename ", 20)
+        mon.key("ret")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskctx-zone.png")
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 8 * 22 + 11)   # Trier par nom
+        _settings_wait_after(log, mark, r"wm: desktop sorted", 20)
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 11)            # Actualiser
+        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 4 * 22 + 11)   # Parametres d'affichage
+        _settings_wait_after(log, mark, r"wm: desktop display settings", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: deskctx -> icone Ouvrir/Renommer/Supprimer/Proprietes, zone Trier par nom/Actualiser/Parametres")
+
+
+def run_navhist_scenario(iso, shot=None):
+    disk = _fresh_disk("navhist")
+    log, monp, qmpp = ("/tmp/wc-navhist.log", "/tmp/wc-navhist-mon", "/tmp/wc-navhist-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        # Session history: Dossiers, Bureau, Documents.
+        for row, name in [(1, "Dossiers"), (0, "Bureau"), (3, "Documents")]:
+            mark = _log_size(log)
+            mon.click(120, 164 + 40 + row * 30 + 15)
+            _settings_wait_after(log, mark, r"explorer: nav pane select " + name, 20)
+            time.sleep(0.3)
+        # Back twice: Bureau then Dossiers.
+        mark = _log_size(log)
+        mon.click(309, 187)
+        _settings_wait_after(log, mark, r"explorer: back", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address Bureau\r?\n", 20)
+        mark = _log_size(log)
+        mon.click(309, 187)
+        _settings_wait_after(log, mark, r"explorer: back", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address C:\\", 20)
+        # Forward twice: Bureau then Documents.
+        mark = _log_size(log)
+        mon.click(345, 187)
+        _settings_wait_after(log, mark, r"explorer: forward", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address Bureau\r?\n", 20)
+        mark = _log_size(log)
+        mon.click(345, 187)
+        _settings_wait_after(log, mark, r"explorer: forward", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        # View: Details -> Grandes icones.
+        mark = _log_size(log)
+        mon.click(613, 187)
+        _settings_wait_after(log, mark, r"wm: explorer view 1", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name grandes icones", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-navhist.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: navhist -> Retour/Suivant gardent l'historique, vue Grandes icones alternee")
+
+
+def run_defapps_scenario(iso, shot=None):
+    disk = _fresh_disk("defapps")
+    log1, mon1, qmp1 = ("/tmp/wc-defapps-boot1.log", "/tmp/wc-defapps-boot1-mon", "/tmp/wc-defapps-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        mon.click(493, 104)                     # close boot About
+        time.sleep(0.35)
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/aaa.txt\n")
+        _settings_wait_after(log1, mark, r"shell: redirect '>' -> /docs/aaa\.txt", 20)
+        mark = _log_size(log1)
+        _ui_term_type(mon, W, H, "powershell\n")
+        _settings_wait_after(log1, mark, r"shell: powershell mode", 20)
+        for cmd, pat in [
+                ("Copy-Item /Images/foret.png /docs/aaa.png\n", r"shell: copied .*aaa\.png"),
+                ("Copy-Item /media/demo.mp4 /docs/aaa.mp4\n", r"shell: copied .*aaa\.mp4")]:
+            mark = _log_size(log1)
+            mon.type_text(cmd)
+            _settings_wait_after(log1, mark, pat, 30)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(*title_button((tx, ty, tw, TERM_H), 2))
+        time.sleep(0.5)
+        _ui_open_settings_page(mon, log1, 9, "applications_par_defaut")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-defapps-page.png")
+        # Choose WordPad (.txt), Photos (.png), Lecteur multimedia (.mp4).
+        for what, x, y in [("txt", 652, 252), ("png", 652, 356), ("mp4", 652, 460)]:
+            mark = _log_size(log1)
+            mon.click(x, y)
+            _settings_wait_after(log1, mark, r"settings: default app " + what + r" 1", 20)
+            _settings_wait_after(log1, mark, r"settings: saved", 20)
+            time.sleep(0.25)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-defapps-choix.png")
+        if shot:
+            mon.shot(shot)
+        # Explorer double-click must use the chosen apps.
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
+        time.sleep(0.5)
+        for row_y, what in [(291, "txt"), (265, "png"), (239, "mp4")]:
+            mark = _log_size(log1)
+            mon.double_click(300, row_y)
+            if what == "txt":
+                _settings_wait_after(log1, mark, r"wm: explorer default app txt wordpad", 20)
+                _settings_wait_after(log1, mark, r"wm: wordpad opened via shell", 20)
+            elif what == "png":
+                _settings_wait_after(log1, mark, r"wm: explorer default app png photos", 20)
+                _settings_wait_after(log1, mark, r"wm: photos opened via shell", 20)
+            else:
+                _settings_wait_after(log1, mark, r"wm: explorer default app mp4 media", 20)
+                _settings_wait_after(log1, mark, r"wm: media opened via shell", 20)
+            time.sleep(0.4)
+            if what != "mp4":
+                mark = _log_size(log1)
+                mon.key("alt-f4")
+                _settings_wait_after(log1, mark, r"wm: hotkey alt-f4", 20)
+                time.sleep(0.5)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-defapps-boot2.log", "/tmp/wc-defapps-boot2-mon", "/tmp/wc-defapps-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: loaded", 60)
+        txt2 = open(log2, errors="replace").read()
+        if "def_txt=1 def_png=1 def_mp4=1" not in txt2:
+            raise SystemExit("defapps reboot: default apps values missing")
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 9, "applications_par_defaut")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-defapps-redemarrage.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: defapps -> WordPad/Photos/Media choisis, persistes apres redemarrage, appliques au double-clic")
+
+
+def run_about_scenario(iso, shot=None):
+    disk = _fresh_disk("about")
+    log, monp, qmpp = ("/tmp/wc-about.log", "/tmp/wc-about-mon", "/tmp/wc-about-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 5, "about")
+        txt = open(log, errors="replace").read()
+        m = re.search(r"settings: about name=WindClone version=0\.1\.434 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        if not m:
+            raise SystemExit("about: missing name/version/build/memory line")
+        if int(m.group(2)) <= 0:
+            raise SystemExit("about: total memory not reported")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-about.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: about -> nom WindClone, version 0.1.434, date de compilation et memoire totale")
+
+
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
     shot = sys.argv[3] if len(sys.argv) > 3 else None
@@ -13049,7 +13326,13 @@ def main():
             ("paintools", run_paintools_scenario),
             ("calchistory", run_calchistory_scenario),
             ("exkeys", run_exkeys_scenario),
-            ("datelangue", run_datelangue_scenario)]:
+            ("datelangue", run_datelangue_scenario),
+            ("tasktooltip", run_tasktooltip_scenario),
+            ("taskgroup", run_taskgroup_scenario),
+            ("deskctx", run_deskctx_scenario),
+            ("navhist", run_navhist_scenario),
+            ("defapps", run_defapps_scenario),
+            ("about", run_about_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

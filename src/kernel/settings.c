@@ -88,6 +88,9 @@ static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
 static int setting_lang = 1;   /* 0 français, 1 anglais */
 static int setting_time24 = 1; /* 1 = 24 h, 0 = 12 h (AM/PM) */
+static int setting_app_txt = 0; /* 0 Bloc-notes, 1 WordPad */
+static int setting_app_png = 0; /* 0 Paint, 1 Photos */
+static int setting_app_mp4 = 0; /* 0 Lecteur video, 1 Lecteur multimedia */
 static int setting_ss_min = 5; /* screensaver timeout minutes */
 static int setting_res = 0; /* 0=800x600,1=1024x768,2=1280x720,3=1280x1024 */
 static int setting_net_enabled = 1; /* carte réseau active */
@@ -128,6 +131,7 @@ static const struct {
     { "display",          WC_ICON_PC },
     { "time_language",    WC_ICON_CLOCK },
     { "sound",            WC_ICON_TRAY_VOLUME },
+    { "applications_par_defaut", WC_ICON_STORE },
 };
 #define NAV_N ((int)(sizeof nav / sizeof nav[0]))
 
@@ -881,37 +885,85 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
                 C_MUTED_S);
 }
 
+static void fmt_u64_mo(uint64_t mb, char *out, int cap)
+{
+    char t[20]; int ti = 0;
+    if (!mb) t[ti++] = '0';
+    else { char r[20]; int ri = 0; while (mb) { r[ri++] = (char)('0' + mb % 10); mb /= 10; } while (ri) t[ti++] = r[--ri]; }
+    int o = 0;
+    for (int i = 0; i < ti && o < cap - 1; i++) out[o++] = t[i];
+    if (o < cap - 2) { out[o++] = ' '; out[o++] = 'M'; }
+    if (o < cap - 1) out[o++] = 'o';
+    out[o] = '\0';
+}
+
+static void settings_log_about(void)
+{
+    uint64_t total = pmm_total_frames();
+    uint64_t totmb = (total * 4096) / (1024 * 1024);
+    serial_write("settings: about name=WindClone version=" WC_VERSION " build=");
+    serial_write(__DATE__);
+    serial_write(" mem=");
+    serial_write_dec(totmb);
+    serial_write(" Mo\n");
+}
+
 static void page_about(int x, int y, int w, int h)
 {
     (void)h;
     heading(x, y, "A propos", "Informations sur WindClone");
-    card(x, y + 64, w, 240);
+    card(x, y + 64, w, 296);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 84);
     gfx_text_ui_bold(x + 86, y + 88, "WindClone", C_INK_S);
     gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
     row(x + 22, y + 148, w - 44, "Nom de l'utilisateur", setting_name);
     row(x + 22, y + 172, w - 44, "Nom du systeme", "WindClone");
-    row(x + 22, y + 196, w - 44, "Version", WC_VERSION);
-    row(x + 22, y + 220, w - 44, "Architecture", "x86_64");
+    row(x + 22, y + 196, w - 44, "Numero de version", WC_VERSION);
+    row(x + 22, y + 220, w - 44, "Date de compilation", __DATE__);
+    row(x + 22, y + 244, w - 44, "Architecture", "x86_64");
     uint64_t total = pmm_total_frames();
     uint64_t freem = pmm_free_frames();
     uint64_t totmb = (total * 4096) / (1024 * 1024);
     uint64_t usedmb = ((total > freem ? total - freem : 0) * 4096) / (1024 * 1024);
-    char mbuf[48]; int mn = 0;
-    const char *pre = "RAM utilisee : "; while (pre[mn]) { mbuf[mn] = pre[mn]; mn++; }
-    char t[16]; int ti = 0; uint64_t v = usedmb;
-    if (!v) t[ti++] = '0'; else { char r[16]; int ri = 0; while (v) { r[ri++] = (char)('0' + v % 10); v /= 10; } while (ri) t[ti++] = r[--ri]; }
-    for (int i = 0; i < ti; i++) mbuf[mn++] = t[i];
-    const char *mid = " / "; for (int i = 0; mid[i]; i++) mbuf[mn++] = mid[i];
-    ti = 0; v = totmb;
-    if (!v) t[ti++] = '0'; else { char r[16]; int ri = 0; while (v) { r[ri++] = (char)('0' + v % 10); v /= 10; } while (ri) t[ti++] = r[--ri]; }
-    for (int i = 0; i < ti; i++) mbuf[mn++] = t[i];
-    mbuf[mn++] = ' '; mbuf[mn++] = 'M'; mbuf[mn++] = 'o'; mbuf[mn] = '\0';
-    row(x + 22, y + 244, w - 44, "Memoire", mbuf);
+    char mbuf[32];
+    fmt_u64_mo(totmb, mbuf, sizeof mbuf);
+    row(x + 22, y + 268, w - 44, "Memoire totale", mbuf);
+    char ubuf[32]; fmt_u64_mo(usedmb, ubuf, sizeof ubuf);
+    row(x + 22, y + 292, w - 44, "Memoire utilisee", ubuf);
 
-    gfx_round_rect(x, y + 300, 180, 30, 4, C_ACCENT_S);
-    gfx_text_ui(x + (180 - gfx_text_ui_width("Rechercher des mises a jour")) / 2, y + 308,
+    gfx_round_rect(x, y + 380, 180, 30, 4, C_ACCENT_S);
+    gfx_text_ui(x + (180 - gfx_text_ui_width("Rechercher des mises a jour")) / 2, y + 388,
                 "Rechercher des mises a jour", C_WHITE_S);
+}
+
+static void page_default_apps(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    heading(x, y, tr("applications_par_defaut"), "Programme qui ouvre chaque type de fichier");
+    static const char *const ext_lbl[3] = { ".txt", ".png", ".mp4" };
+    static const char *const type_lbl[3] = { "Document texte", "Image", "Video" };
+    static const char *const opts[3][2] = {
+        { "Bloc-notes", "WordPad" },
+        { "Paint", "Photos" },
+        { "Lecteur video", "Lecteur multimedia" }
+    };
+    int vals[3] = { setting_app_txt, setting_app_png, setting_app_mp4 };
+    for (int k = 0; k < 3; k++) {
+        int ry = y + 82 + k * 104;
+        card(x, ry, w, 88);
+        gfx_text_ui_bold(x + 20, ry + 14, ext_lbl[k], C_INK_S);
+        gfx_text_ui(x + 86, ry + 14, type_lbl[k], C_MUTED_S);
+        for (int i = 0; i < 2; i++) {
+            int bx = x + 20 + i * 194, by = ry + 42;
+            int sel = vals[k] == i;
+            gfx_round_rect(bx, by, 182, 32, 4, sel ? C_ACCENT_S : C_CARD_S);
+            if (!sel) gfx_round_rect(bx, by, 182, 32, 4, C_BORDER_S);
+            gfx_text_ui(bx + (182 - gfx_text_ui_width(opts[k][i])) / 2, by + 9,
+                        opts[k][i], sel ? C_WHITE_S : C_INK_S);
+        }
+    }
+    gfx_text_ui(x, y + 408, "Le choix est conserve apres redemarrage et s'applique au double-clic dans l'Explorateur.",
+                C_MUTED_S);
 }
 
 
@@ -1071,6 +1123,12 @@ static void settings_save(void)
     settings_append(buf, &p, setting_wall_image);
     settings_append(buf, &p, "\ntz=");
     settings_append_int(buf, &p, setting_tz);
+    settings_append(buf, &p, "\napp_txt=");
+    settings_append_int(buf, &p, setting_app_txt);
+    settings_append(buf, &p, "\napp_png=");
+    settings_append_int(buf, &p, setting_app_png);
+    settings_append(buf, &p, "\napp_mp4=");
+    settings_append_int(buf, &p, setting_app_mp4);
     settings_append(buf, &p, "\naccent=");
     ni=0; v=setting_accent;
     if (v == 0) nbuf[ni++] = '0';
@@ -1169,6 +1227,9 @@ void settings_load(void)
     setting_sound = 1;
     setting_lang = 1;
     setting_time24 = 1;
+    setting_app_txt = 0;
+    setting_app_png = 0;
+    setting_app_mp4 = 0;
     setting_offset = 0;
     setting_net_enabled = 1;
     setting_net_dhcp = 1;
@@ -1285,6 +1346,12 @@ void settings_load(void)
                 q += 3; setting_tz = 0;
                 while (*q >= '0' && *q <= '9') { setting_tz = setting_tz * 10 + (*q - '0'); q++; }
                 if (setting_tz < 0 || setting_tz > 4) setting_tz = 0;
+            } else if (strncmp(q, "app_txt=", 8) == 0) {
+                q += 8; setting_app_txt = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_png=", 8) == 0) {
+                q += 8; setting_app_png = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "app_mp4=", 8) == 0) {
+                q += 8; setting_app_mp4 = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "accent=", 7) == 0) {
                 q += 7; setting_accent = 0;
                 while (*q >= '0' && *q <= '9') { setting_accent = setting_accent * 10 + (*q - '0'); q++; }
@@ -1415,6 +1482,12 @@ void settings_load(void)
         serial_write(" image=");
         serial_write(setting_wall_image);
     }
+    serial_write(" def_txt=");
+    serial_write_dec((uint64_t)setting_app_txt);
+    serial_write(" def_png=");
+    serial_write_dec((uint64_t)setting_app_png);
+    serial_write(" def_mp4=");
+    serial_write_dec((uint64_t)setting_app_mp4);
     serial_write("\n");
     serial_write("settings: loaded\n");
 }
@@ -1613,7 +1686,8 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 5) page_about(cx, y + 24, cw, h);
     else if (page == 6) page_display(cx, y + 24, cw, h, mx, my);
     else if (page == 7) page_time_language(cx, y + 24, cw, h, mx, my);
-    else page_sound(cx, y + 24, cw, h, mx, my);
+    else if (page == 8) page_sound(cx, y + 24, cw, h, mx, my);
+    else page_default_apps(cx, y + 24, cw, h, mx, my);
 }
 
 int settings_click(int x, int y, int w, int h, int mx, int my)
@@ -1629,6 +1703,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 serial_write("settings: page ");
                 serial_write(nav[i].key);
                 serial_write("\n");
+                if (i == 5) settings_log_about();
                 return 1;
             }
         }
@@ -1737,8 +1812,31 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
 
+    if (page == 9) {
+        int py = y + 24;
+        for (int k = 0; k < 3; k++) {
+            int ry = py + 82 + k * 104;
+            for (int i = 0; i < 2; i++) {
+                int bx = cx + 20 + i * 194, by = ry + 42;
+                if (mx >= bx && mx < bx + 182 && my >= by && my < by + 32) {
+                    if (k == 0) setting_app_txt = i;
+                    else if (k == 1) setting_app_png = i;
+                    else setting_app_mp4 = i;
+                    settings_save();
+                    serial_write("settings: default app ");
+                    serial_write(k == 0 ? "txt" : k == 1 ? "png" : "mp4");
+                    serial_write(" ");
+                    serial_write_dec((uint64_t)i);
+                    serial_write("\n");
+                    return 1;
+                }
+            }
+        }
+        return 1;
+    }
+
     if (page == 5) {
-        int bx = cx, by = y + 300;
+        int bx = cx, by = y + 24 + 380;
         if (mx >= bx && mx < bx + 180 && my >= by && my < by + 30) {
             settings_check_updates();
             return 1;
@@ -1995,6 +2093,7 @@ void settings_open_page(int p)
     page = p;
     scroll = 0;
     klog("wm: settings page %d", p);
+    if (p == 5) settings_log_about();
 }
 
 const char *settings_account_name(void)
@@ -2156,3 +2255,10 @@ int settings_upd_hour(void) { return setting_upd_h; }
 int settings_upd_minute(void) { return setting_upd_m; }
 
 void settings_sync_file(void) { settings_save(); }
+int settings_default_app(int kind)
+{
+    if (kind == 0) return setting_app_txt;
+    if (kind == 1) return setting_app_png;
+    if (kind == 2) return setting_app_mp4;
+    return 0;
+}

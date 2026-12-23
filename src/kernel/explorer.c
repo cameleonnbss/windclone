@@ -1093,6 +1093,42 @@ static void ex_open_file(const char *full)
         }
     }
 
+    /* Default apps chosen in Settings apply to .txt, .png and .mp4. */
+    {
+        int kind = -1;
+        if (ex_ends_with(full, ".txt")) kind = 0;
+        else if (ex_ends_with(full, ".png")) kind = 1;
+        else if (ex_ends_with(full, ".mp4")) kind = 2;
+        if (kind >= 0) {
+            int app = settings_default_app(kind);
+            if (kind == 0) {
+                if (app == 1) {
+                    serial_write("wm: explorer default app txt wordpad\n");
+                    desktop_open_wordpad(full);
+                    ex_status_set("WordPad ouvert");
+                    return;
+                }
+                serial_write("wm: explorer default app txt note\n");
+            } else if (kind == 1) {
+                if (app == 1) {
+                    serial_write("wm: explorer default app png photos\n");
+                    desktop_open_photo(full);
+                    ex_status_set(tr("photos_title"));
+                    return;
+                }
+                serial_write("wm: explorer default app png paint\n");
+            } else {
+                if (app == 1) {
+                    serial_write("wm: explorer default app mp4 media\n");
+                    desktop_open_media(full);
+                    ex_status_set("Lecteur multimedia ouvert");
+                    return;
+                }
+                serial_write("wm: explorer default app mp4 vidplay\n");
+            }
+        }
+    }
+
     if (ex_ends_with(full, ".txt")) {
         /* open in the graphical notepad */
         desktop_open_note(full);
@@ -1226,6 +1262,36 @@ static void ex_meta_apply(const char *path)
     serial_write("\n");
 }
 
+/* Record a visited folder in the session history. The list always contains
+ * the current location at ex_hist_i, so Back/Forward just move that cursor. */
+static void ex_hist_push(const char *path)
+{
+    if (path == NULL) return;
+    if (ex_hist_n <= 0 || ex_hist_i < 0 || ex_hist_i >= ex_hist_n) {
+        ex_copy(ex_hist[0], 96, path);
+        ex_hist_n = 1;
+        ex_hist_i = 0;
+        return;
+    }
+    if (strcmp(ex_hist[ex_hist_i], path) == 0)
+        return;
+    if (ex_hist_n >= 2 && ex_hist_i >= 1 && strcmp(ex_hist[ex_hist_i - 1], path) == 0) {
+        ex_hist_i--;
+        ex_hist_n = ex_hist_i + 1;
+        return;
+    }
+    if (ex_hist_i < ex_hist_n - 1)
+        ex_hist_n = ex_hist_i + 1;
+    if (ex_hist_n >= 16) {
+        for (int i = 1; i < 16; i++) ex_copy(ex_hist[i - 1], 96, ex_hist[i]);
+        ex_hist_n = 15;
+        ex_hist_i = 14;
+    }
+    ex_copy(ex_hist[ex_hist_n], 96, path);
+    ex_hist_n++;
+    ex_hist_i = ex_hist_n - 1;
+}
+
 static void ex_buf_str(char *buf, int *n, const char *s, int cap)
 {
     while (*s && *n < cap - 1) buf[(*n)++] = *s++;
@@ -1356,20 +1422,8 @@ static void ex_enter(int row)
         return;
     struct ex_row *r = &ex_rows[row];
     if (r->dir) {
-        /* Push current location onto history so Back can return. */
-        if (ex_hist_n == 0) {
-            ex_copy(ex_hist[0], 96, ex_path);
-            ex_hist_n = 1;
-            ex_hist_i = 0;
-        }
-        if (ex_hist_i < ex_hist_n - 1)
-            ex_hist_n = ex_hist_i + 1;
-        if (ex_hist_n < 16) {
-            ex_copy(ex_hist[ex_hist_n], 96, r->full);
-            ex_hist_n++;
-            ex_hist_i = ex_hist_n - 1;
-        }
         ex_copy(ex_path, (int)sizeof ex_path, r->full);
+        ex_hist_push(ex_path);
         ex_path_save();
         ex_sel = -1;
         ex_page = 0;
@@ -2583,25 +2637,8 @@ static void ex_address_commit(void)
     char parsed[96];
     ex_parse_path(ex_addr, parsed, (int)sizeof parsed);
     if (parsed[0] == '\0' || ex_is_dir(parsed)) {
-        char oldp[96];
-        ex_copy(oldp, (int)sizeof oldp, ex_path);
-        if (ex_hist_n == 0) {
-            ex_copy(ex_hist[0], 96, oldp);
-            ex_hist_n = 1;
-            ex_hist_i = 0;
-        }
-        if (strcmp(oldp, parsed) != 0) {
-            if (ex_hist_i < ex_hist_n - 1)
-                ex_hist_n = ex_hist_i + 1;
-            if (ex_hist_n < 16) {
-                ex_copy(ex_hist[ex_hist_n], 96, parsed);
-                ex_hist_n++;
-                ex_hist_i = ex_hist_n - 1;
-            }
-        } else {
-            /* same path: keep current index */
-        }
         ex_copy(ex_path, (int)sizeof ex_path, parsed);
+        ex_hist_push(ex_path);
         ex_path_save();
         ex_sel = -1;
         ex_page = 0;
@@ -3058,7 +3095,7 @@ static void ex_set_view(int v)
     serial_write_dec((uint64_t)ex_view);
     serial_write("\n");
     serial_write("wm: explorer view name ");
-    serial_write(ex_view == 0 ? "details" : ex_view == 2 ? "liste" : "icones");
+    serial_write(ex_view == 0 ? "details" : ex_view == 2 ? "liste" : "grandes icones");
     serial_write("\n");
 }
 
@@ -3143,6 +3180,7 @@ void explorer_draw(int x, int y, int w, int h)
     ex_win_h = h;
     ex_favs_ensure_loaded();
     ex_scan();
+    if (ex_hist_n <= 0) ex_hist_push(ex_path);
 
     /* Tab bar (Windows 11 style). */
     gfx_fill(x, y, w, 24, C_PANEL_CHROME);
@@ -3190,7 +3228,7 @@ void explorer_draw(int x, int y, int w, int h)
     /* Address bar: a back button, the breadcrumb, and a search field drawn as
      * a field because a search that does nothing is not worth a hit test. */
     int ay = cy + 8;
-    int back_on = ex_len(ex_path) > 0;
+    int back_on = (ex_hist_i > 0);
     int bhot = mx >= cx0 + 8 && mx < cx0 + 40 && my >= ay && my < ay + 30;
     if (bhot && back_on)
         gfx_round_rect(cx0 + 8, ay, 32, 30, 4, C_HOVER_CHROME);
@@ -3294,7 +3332,7 @@ void explorer_draw(int x, int y, int w, int h)
 
     /* View selector button. */
     int view_x = cx0 + cw - 260;
-    const char *view_labels[3] = { "D", "I", "L" };
+    const char *view_labels[3] = { "D", "G", "L" };
     gfx_round_rect(view_x, ay, 28, 30, 4, C_BTN_CHROME);
     gfx_round_rect(view_x, ay, 28, 30, 4, C_BORDER_CHROME);
     gfx_round_rect(view_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
@@ -3717,7 +3755,7 @@ void explorer_draw(int x, int y, int w, int h)
             gfx_blend_rect(vx + 4, vy + 4, 140, 74, C_BLACK_CHROME, 80);
             gfx_round_rect(vx, vy, 140, 74, 6, C_BORDER_CHROME);
             gfx_round_rect(vx + 1, vy + 1, 138, 72, 5, C_WHITE_CHROME);
-            const char *vlabels[3] = { "Détails", "Icônes", "Liste" };
+            const char *vlabels[3] = { "Détails", "Grandes icônes", "Liste" };
             for (int i = 0; i < 3; i++) {
                 int iy = vy + 4 + i * 22;
                 if (ex_view == i)
@@ -4061,6 +4099,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         int idx = (my - (cy + 40)) / 18;
         if (idx >= 0 && idx < ex_hist_n) {
             ex_copy(ex_path, (int)sizeof ex_path, ex_hist[idx]);
+            ex_hist_i = idx;
             ex_path_save();
             ex_sel = -1;
             ex_page = 0;
@@ -4085,21 +4124,8 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             if (mx >= ex_crumb_x[i] && mx < ex_crumb_x[i] + ex_crumb_w[i]) {
                 if (ex_crumb_path[i][0] != '\0' &&
                     strcmp(ex_crumb_path[i], ex_path) != 0) {
-                    char oldp[96];
-                    ex_copy(oldp, (int)sizeof oldp, ex_path);
-                    if (ex_hist_n == 0) {
-                        ex_copy(ex_hist[0], 96, oldp);
-                        ex_hist_n = 1;
-                        ex_hist_i = 0;
-                    }
-                    if (ex_hist_i < ex_hist_n - 1)
-                        ex_hist_n = ex_hist_i + 1;
-                    if (ex_hist_n < 16) {
-                        ex_copy(ex_hist[ex_hist_n], 96, ex_crumb_path[i]);
-                        ex_hist_n++;
-                        ex_hist_i = ex_hist_n - 1;
-                    }
                     ex_copy(ex_path, (int)sizeof ex_path, ex_crumb_path[i]);
+                    ex_hist_push(ex_path);
                     ex_path_save();
                     ex_sel = -1;
                     ex_page = 0;
@@ -4169,6 +4195,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
             int ry = cy + 40 + i * EX_NAV_H;
             if (my >= ry && my < ry + EX_NAV_H - 2) {
                 ex_copy(ex_path, (int)sizeof ex_path, ex_nav[i].path);
+                ex_hist_push(ex_path);
                 ex_path_save();
                 ex_sel = -1;
                 ex_page = 0;
@@ -4205,6 +4232,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     } else {
                         ex_path[0] = v.letter; ex_path[1] = ':'; ex_path[2] = '\0';
                     }
+                    ex_hist_push(ex_path);
                     ex_path_save();
                     ex_sel = -1;
                     ex_page = 0;
@@ -4238,6 +4266,7 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
                     return 1;
                 }
                 ex_copy(ex_path, (int)sizeof ex_path, ex_favs[i]);
+                ex_hist_push(ex_path);
                 ex_path_save();
                 ex_sel = -1;
                 ex_page = 0;
@@ -4658,6 +4687,7 @@ void explorer_open_at(const char *path)
         ex_path_restore();
     else
         ex_path_save();
+    ex_hist_push(ex_path);
     ex_sel = -1;
     ex_page = 0;
     ex_dlg = 0;
@@ -4775,6 +4805,7 @@ void explorer_go_parent(void) {
     if (len > 0) p[len-1] = '\0'; else p[0] = '\0';
     if (p[0] == '\0') ex_copy(ex_path, (int)sizeof ex_path, "");
     else ex_copy(ex_path, (int)sizeof ex_path, p);
+    ex_hist_push(ex_path);
     ex_path_save();
     ex_sel = -1;
     ex_page = 0;

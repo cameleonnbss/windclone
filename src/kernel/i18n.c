@@ -171,7 +171,7 @@ static const entry_t table[] = {
     { "memoire_vive", "Mémoire vive", "RAM" },
     { "ouvrez_lexplorateur_pour_gerer", "Ouvrez l'Explorateur pour gérer", "Open Explorer to manage" },
     { "parametres", "Paramètres", "Settings" },
-    { "parametres_daffichage", "Personnaliser", "Personalize" },
+    { "parametres_daffichage", "Paramètres d'affichage", "Display settings" },
     { "time_language", "Heure et langue", "Time & language" },
     { "place_dans_la_corbeille", "Placé dans la Corbeille", "Moved to Recycle Bin" },
     { "premier_demarrage__choisissez_le_clavier_et_un_mot_de_passe", "Premier démarrage : choisissez le clavier et un mot de passe.", "First boot: choose keyboard and password." },
