@@ -69,10 +69,10 @@
 #include "syscall.h"   /* struct syscall_frame — the saved context type */
 #include "elf.h"       /* struct elf_page + ELF_MAX_PAGES */
 
-#define PROC_MAX         8      /* resident processes at once */
+#define PROC_MAX         16     /* resident processes at once */
 #define PROC_NAME_MAX    24
 #define PROC_PAGES_MAX   (ELF_MAX_PAGES + 8)   /* image + the four stack pages */
-#define PROC_TABLES_MAX  24     /* P4 + PDPT + PD + per-2MiB page tables */
+#define PROC_TABLES_MAX  40     /* P4 + PDPT + PD + 32 per-2MiB page tables */
 #define PROC_KSTACK_SIZE (16 * 1024)   /* private kernel stack per task */
 #define PROC_KSTACK_GUARD 64            /* canary bytes at the stack bottom */
 #define PROC_PRIO_MIN    (-5)
@@ -260,6 +260,13 @@ void proc_input_nonblock(struct syscall_frame *f, uint64_t ubuf, uint64_t len);
  * something to read rather than to find nothing. No-op for any other state or
  * for a sleeper waiting on a child. */
 void proc_input_wake(int pid);
+
+/* Follow a window-manager focus change: when `pid` becomes the focused
+ * program and it is already asleep in read(0), transfer the keyboard claim
+ * to it (waking the previous owner with a zero-byte read). Called from the
+ * idle loop before key routing. Does nothing when `pid` has not asked for
+ * input yet, so a compute-only focused window still lets the prompt type. */
+void proc_input_focus(int pid);
 
 /* The pid of the running process, or 0 when the scheduler is not driving
  * anything. 0 is the honest answer for the boot self-check's usermode_run(),

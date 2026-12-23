@@ -60,3 +60,20 @@ close path, with a transient 76 KiB surface allocation each cycle:
 
 The heap now coalesces backwards as well as forwards and returns whole free
 pages at the tail of the arena to the frame allocator.
+
+## Scheduler and keyboard focus (0.1.450)
+
+- Scheduler tables raised to 16 processes and 40 user page tables, so several
+  program windows can run at once (shell, keys and three cpuhogs in the test).
+- Keyboard ring and per-owner queue raised from 64 to 256 bytes.
+- Input focus now follows the focused program window: the kernel hands the
+  keyboard to the program on top when it is blocked in read(), and keys typed
+  while an inactive non-reading window runs still reach the shell. A sleeping
+  reader keeps its queued bytes and is woken by the next keystroke when focus
+  returns; keys are never dropped silently when the owner queue is full.
+
+`python3 tools/qemu-desktop.py windclone.iso kerneltask` proves the case:
+keys (pid 14) sleeps in the background while three cpuhogs burn CPU in their
+windows; frames keep painting (158 -> 166), `tasklist` lists 5 processes, the
+shell runs commands with no key loss, and switching focus back to the keys
+window delivers `hello` whole (`keys: line 'hello' len 5 pid 14`).

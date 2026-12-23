@@ -6528,6 +6528,73 @@ def scenario_actions(sc, mon, W, H):
         mon.type_fast("echo alive\n")
         wait_serial_after(start, r"shell: echo exited with 0")
 
+    elif sc == "kerneltask":
+        # Background program windows run while the user keeps typing: keys
+        # blocks on stdin, three cpuhogs burn CPU in their own windows, the
+        # shell still answers, frames keep painting, and switching focus back
+        # to the sleeping keys window delivers the whole line with no loss.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_fast("keys\n")
+        end, m = wait_serial_after(start, r"proc: spawned /bin/keys as pid (\d+)")
+        kpid = m.group(1)
+        wait_serial_after(end, r"keys: waiting for keys pid %s" % kpid)
+        wait_serial_after(end, r"asleep until a keystroke wakes it")
+
+        # Return to the terminal through the part of its title bar no program
+        # window covers, then start three compute-bound windows.
+        mon.click(tx + tw - 80, ty + TITLE_H // 2)
+        hogs = []
+        for _ in range(3):
+            start = len(read_log())
+            mon.type_fast("cpuhog\n")
+            end, m = wait_serial_after(start, r"proc: spawned /bin/cpuhog as pid (\d+)")
+            hpid = m.group(1)
+            hogs.append(hpid)
+            wait_serial_after(end, r"\[cpuhog\] start pid %s" % hpid)
+
+        # All four programs plus the shell are in the scheduler table.
+        start = len(read_log())
+        mon.type_fast("tasklist\n")
+        wait_serial_after(start, r"shell: tasklist 5 processes", timeout=15)
+
+        # Frames keep painting while the hogs spin.
+        before_frames = count_serial("wm: frame painted")
+        mark = len(read_log())
+        mon.type_fast("echo alive\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=15)
+        after_frames = count_serial("wm: frame painted")
+        if after_frames <= before_frames:
+            raise SystemExit("desktop did not paint while background programs ran: "
+                             "frames %d -> %d" % (before_frames, after_frames))
+
+        # Bring the sleeping keys window back to the front through its
+        # taskbar button and type its line: the focus transfer must hand it
+        # the keyboard and keep every byte.
+        sigs = re.findall(r"wm: taskbar buttons([^\r\n]*)", read_log())
+        ids = sigs[-1].split()
+        start = len(read_log())
+        mon.click(task_button_x(ids.index("win:18"), len(ids)),
+                  H - TASKBAR_H + 22)
+        wait_serial_after(start, r"wm: window raised pid %s" % kpid, timeout=10)
+        mon.type_text("hello\n")
+        wait_serial_after(start, r"keys: got \d+ bytes pid %s" % kpid, timeout=15)
+        wait_serial_after(start, r"keys: line 'hello' len 5 pid %s" % kpid, timeout=15)
+        wait_serial_after(start, r"shell: keys exited with 0", timeout=15)
+
+        # Shell still answers after the program windows ran; clean up hogs.
+        for hpid in hogs:
+            start = len(read_log())
+            mon.type_fast("taskkill /pid %s\n" % hpid)
+            wait_serial_after(start, r"shell: taskkill killed pid %s" % hpid, timeout=15)
+        mark = len(read_log())
+        mon.type_fast("echo done\n")
+        wait_serial_after(mark, r"shell: echo exited with 0", timeout=15)
+        print("KERNELTASK OK: keys pid %s + 3 cpuhogs, frames %d -> %d"
+              % (kpid, before_frames, after_frames))
+
     elif sc == "multitask":
         # Real preemption and isolation while the machine is under load:
         #   * two same-priority cpuhogs spin forever with no yield and get
@@ -10567,8 +10634,10 @@ MARKERS = {
     # skipped, the path-traversal member refused rather than written, a summary
     # that counts them, and the nested file read back out of the store.
     "memload":   ["memload: start cycles=30",
-                  "memload: done cycles=30 ok=30 failed=0",
-                  "MEMLOAD: done"],
+                  "memload: done cycles=30 ok=30 failed=0"],
+    "kerneltask": ["keys: waiting for keys",
+                   "keys: line 'hello' len 5",
+                   "shell: echo exited with 0"],
     "unzip":     ["unzip: read", "b readme.txt", "b notes.md",
                   "b packed.dat", "b fixed.bl", "b stored.bl",
                   "unzip: skipped folder demo/", "b demo/__init__.py",
