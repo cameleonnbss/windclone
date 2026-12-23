@@ -13,6 +13,8 @@ int  photowin_active(void);
 void photowin_close(void);
 void photowin_draw(int x, int y, int w, int h);
 void photowin_click(int mx, int my, int wx, int wy, int ww, int wh);
+void photowin_drag(int mx, int my, int wx, int wy, int ww, int wh);
+void photowin_release(int mx, int my, int wx, int wy, int ww, int wh);
 void photowin_key(int ch);
 void photowin_wheel(int delta);
 void photowin_set_fullscreen(int on);

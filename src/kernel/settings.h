@@ -23,6 +23,9 @@ int  settings_key(int ch);
  * 0 Système, 1 Personnalisation, 2 Applications, 3 Comptes, 4 Réseau,
  * 5 Mises à jour. */
 void settings_open_page(int page);
+/* Open the manual date/time page (taskbar clock right-click > Ajuster). */
+void settings_open_datetime(void);
+int  settings_dst_auto(void);
 
 /* Current account name (never hardcoded at call sites). */
 const char *settings_account_name(void);

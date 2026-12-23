@@ -12694,14 +12694,14 @@ def run_securedesktop_scenario(iso, shot=None):
     print("    ok: securedesktop -> cancel, taskmgr, switch user, lock, shutdown")
 
 
-def _start_search_note(mon, log, W, H):
+def _start_search_note(mon, log, W, H, query="note"):
     txt = open(log, errors="replace").read()
     xs = re.findall(r"wm: start x (\d+)", txt)
     gx = int(xs[-1]) if xs else max(8, (W - (TB_BTN * 3 + TB_GAP * 2)) // 2)
     mon.click(gx + TB_BTN // 2, H - TASKBAR_H + 22)
     _settings_wait(log, r"wm: start menu opened", 20)
-    mon.type_text("note")
-    txt = _settings_wait(log, r"wm: start search note apps=(\d+) files=(\d+)", 20)
+    mon.type_text(query)
+    txt = _settings_wait(log, r"wm: start search " + query + r" apps=(\d+) files=(\d+)", 20)
     hs = re.findall(r"wm: start results groups[^\n]*height=(\d+)", txt)
     content_h = int(hs[-1]) if hs else 52
     h = MENU_HEADER_H + 34 + content_h + 8 + MENU_BTN_H + MENU_FOOTER_H
@@ -12712,9 +12712,9 @@ def _start_search_note(mon, log, W, H):
     return left, top, h, rx, ry
 
 
-def _start_ctx_item_xy(W, H, left, top, menu_h, rx, ry, item):
+def _start_ctx_item_xy(W, H, left, top, menu_h, rx, ry, item, rows=4):
     ctx_w = 300
-    ctx_h = 4 + 4 * 24 + 4      # open, pin start, pin taskbar, location
+    ctx_h = 4 + rows * 24 + 4   # default: open, pin start, pin taskbar, location
     cx = rx
     if cx + ctx_w > left + MENU_W:
         cx = left + MENU_W - ctx_w
@@ -15645,7 +15645,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.457 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.458 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15656,7 +15656,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.457, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.458, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15772,6 +15772,15 @@ def run_photobrowse_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: copied /Images/aube\.png -> /Bureau/aube\.jpg", 30)
         time.sleep(0.4)
         _wc_clean_desktop(mon, W, H)
+        # Default jpg app = Photos, so Explorer opens the picture in Photos.
+        _ui_open_settings_page(mon, log, 9, "applications_par_defaut")
+        mark = _log_size(log)
+        mon.click(560, 601)
+        _settings_wait_after(log, mark, r"settings: default app jpg 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: hotkey alt-f4", 20)
+        time.sleep(0.5)
         mark = _log_size(log)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
@@ -17730,7 +17739,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.458\n")
+        fh.write("0.1.459\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17750,8 +17759,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.457 remote=0\.1\.458 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.458", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.458 remote=0\.1\.459 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.459", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17795,7 +17804,392 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.457, date de verification, bouton compare 0.1.458, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.458, date de verification, bouton compare 0.1.459, echec reseau clair et date conservee apres redemarrage")
+
+def run_startctx_scenario(iso, shot=None):
+    """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
+    taches, Desinstaller vers la page Applications et Ouvrir l'emplacement."""
+    disk = _fresh_disk("startctx")
+    log, monp, qmpp = ("/tmp/wc-startctx.log", "/tmp/wc-startctx-mon", "/tmp/wc-startctx-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H, "whoami")
+        mark = _log_size(log)
+        mon.right_click(rx, ry)
+        _settings_wait_after(log, mark, r"wm: start menu context menu", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-startctx-menu.png")
+        # Item 0: Ouvrir
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 0, rows=5)
+        mark = _log_size(log)
+        mon.click(x, y)
+        _settings_wait_after(log, mark, r"start: context open whoami", 20)
+        _settings_wait_after(log, mark, r"shell: launched 'whoami' from the start menu", 20)
+        _settings_wait_after(log, mark, r"wm: program window opened 'whoami' pid", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: program window closed 'whoami'", 20)
+        time.sleep(0.4)
+        # Item 2: Epingler a la barre des taches
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H, "whoami")
+        mark = _log_size(log)
+        mon.right_click(rx, ry)
+        _settings_wait_after(log, mark, r"wm: start menu context menu", 20)
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 2, rows=5)
+        mark = _log_size(log)
+        mon.click(x, y)
+        _settings_wait_after(log, mark, r"wm: taskbar app pinned whoami", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
+        mon.key("esc")
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        time.sleep(0.4)
+        # Item 2 again: Desepingler
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H, "whoami")
+        mark = _log_size(log)
+        mon.right_click(rx, ry)
+        _settings_wait_after(log, mark, r"wm: start menu context menu", 20)
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 2, rows=5)
+        mark = _log_size(log)
+        mon.click(x, y)
+        _settings_wait_after(log, mark, r"wm: taskbar app unpinned whoami", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar unpinned", 20)
+        mon.key("esc")
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        time.sleep(0.4)
+        # Item 3: Desinstaller ouvre la page Applications de Parametres
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H, "whoami")
+        mark = _log_size(log)
+        mon.right_click(rx, ry)
+        _settings_wait_after(log, mark, r"wm: start menu context menu", 20)
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 3, rows=5)
+        mark = _log_size(log)
+        mon.click(x, y)
+        _settings_wait_after(log, mark, r"start: uninstall whoami", 20)
+        _settings_wait_after(log, mark, r"wm: start uninstall whoami", 20)
+        _settings_wait_after(log, mark, r"wm: settings page 4", 20)
+        _settings_wait_after(log, mark, r"settings: apps count=\d+", 20)
+        _settings_wait_after(log, mark, r"settings: app whoami size=\d+ system=0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-startctx-uninstall.png")
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Item 4: Ouvrir l'emplacement du fichier dans l'Explorateur (/bin)
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H, "whoami")
+        mark = _log_size(log)
+        mon.right_click(rx, ry)
+        _settings_wait_after(log, mark, r"wm: start menu context menu", 20)
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 4, rows=5)
+        mark = _log_size(log)
+        mon.click(x, y)
+        _settings_wait_after(log, mark, r"start: open location whoami", 20)
+        _settings_wait_after(log, mark, r"wm: start opened Explorateur", 20)
+        _settings_wait_after(log, mark, r"wm: explorer tab BIN", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-startctx-location.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: startctx -> clic droit application, Ouvrir, epingler/desepingler barre, Desinstaller vers Applications, Ouvrir l'emplacement dans l'Explorateur")
+
+
+def run_clockdatetime_scenario(iso, shot=None):
+    """Taskbar clock right-click > Ajuster la date et l'heure: manual time and
+    date, timezone, automatic DST; applied at once and kept after reboot."""
+    disk = _fresh_disk("clockdatetime")
+    log, monp, qmpp = ("/tmp/wc-clockdatetime.log", "/tmp/wc-clockdatetime-mon", "/tmp/wc-clockdatetime-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        clock = (W - 40, H - TASKBAR_H + 22)
+        mark = _log_size(log)
+        mon.right_click(*clock)
+        _settings_wait_after(log, mark, r"wm: clock context menu", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-clockdatetime-menu.png")
+        # Item of the clock context menu: right under the clock panel.
+        cxm = W - 126
+        cym = H - TASKBAR_H - 24
+        mark = _log_size(log)
+        mon.click(cxm, cym)
+        _settings_wait_after(log, mark, r"wm: clock adjust datetime", 20)
+        _settings_wait_after(log, mark, r"settings: page date_heure", 20)
+        _settings_wait_after(log, mark, r"settings: datetime opened", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-clockdatetime-page.png")
+        # Manual time 09:30 and date 15/07/2027 (summer, so automatic DST is active).
+        mark = _log_size(log)
+        mon.click(420, 210)
+        _settings_wait_after(log, mark, r"settings: editing datetime time", 20)
+        mon.type_text("0930")
+        mark = _log_size(log)
+        mon.click(600, 210)
+        _settings_wait_after(log, mark, r"settings: editing datetime date", 20)
+        mon.type_text("15072027")
+        mark = _log_size(log)
+        mon.click(777, 211)
+        _settings_wait_after(log, mark, r"settings: datetime set 15/07/2027 09:30", 20)
+        _settings_wait_after(log, mark, r"settings: time adjusted", 20)
+        _settings_wait_after(log, mark, r"settings: datetime now 15/07/2027 09:30", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        # Timezone Europe/Paris (index 1, UTC+1, row 0 column 1).
+        mark = _log_size(log)
+        mon.click(745, 358)
+        _settings_wait_after(log, mark, r"settings: timezone 1 offset 60 name=Europe/Paris", 20)
+        _settings_wait_after(log, mark, r"settings: dst auto off active=0 offset=0", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        # Automatic DST on: July -> +1h, local clock moves to 10:30 at once.
+        mark = _log_size(log)
+        mon.click(497, 539)
+        _settings_wait_after(log, mark, r"settings: dst auto on active=1 offset=3600", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        _settings_wait_after(log, mark, r"settings: datetime now 15/07/2027 11:30", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-clockdatetime-set.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-clockdatetime-boot2.log",
+                        "/tmp/wc-clockdatetime-boot2-mon", "/tmp/wc-clockdatetime-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        txt = _settings_wait(log2, r"settings: loaded", 60)
+        _settings_wait(log2, r"settings: timezone 1 offset 60 name=Europe/Paris", 20)
+        _settings_wait(log2, r"dst_auto=on", 20)
+        _settings_wait(log2, r"dst_offset=3600", 20)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.right_click(W2 - 40, H2 - TASKBAR_H + 22)
+        _settings_wait_after(log2, mark, r"wm: clock context menu", 20)
+        mark = _log_size(log2)
+        mon2.click(W2 - 126, H2 - TASKBAR_H - 24)
+        _settings_wait_after(log2, mark, r"settings: datetime opened", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-clockdatetime-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: clockdatetime -> clic droit horloge, heure/date manuelles, fuseau Europe/Paris, heure d'ete auto appliques et conserves apres redemarrage")
+
+
+def run_photocropflip_scenario(iso, shot=None):
+    """Photos: mouse crop with handles, horizontal and vertical flips, then save
+    the BMP with all transforms and reopen it."""
+    disk = _fresh_disk("photocropflip")
+    log, monp, qmpp = ("/tmp/wc-photocropflip.log", "/tmp/wc-photocropflip-mon", "/tmp/wc-photocropflip-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /Images/aube.png /Bureau/aube.jpg\n")
+        _settings_wait_after(log, mark, r"shell: copied /Images/aube\.png -> /Bureau/aube\.jpg", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        # Default jpg app = Photos, so Explorer opens the picture in Photos.
+        _ui_open_settings_page(mon, log, 9, "applications_par_defaut")
+        mark = _log_size(log)
+        mon.click(560, 601)
+        _settings_wait_after(log, mark, r"settings: default app jpg 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: hotkey alt-f4", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(120, 164 + 40 + 0 * 30 + 15)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(400, 239)
+        _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ (\d+)x(\d+) PNG", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        m = re.search(r"photo: show \S+ (\d+)x(\d+) PNG", txt)
+        ow, oh = int(m.group(1)), int(m.group(2))
+        time.sleep(0.5)
+        # Flip horizontal then vertical (row 0, x = wx + 610..680 / 686..756).
+        mark = _log_size(log)
+        mon.click(756, 114)
+        _settings_wait_after(log, mark, r"photo: flip horizontal 1", 20)
+        mark = _log_size(log)
+        mon.click(832, 114)
+        _settings_wait_after(log, mark, r"photo: flip vertical 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-photocropflip-flips.png")
+        # Recadrer (row 0 x = wx + 512..604), then drag a box in the picture.
+        mark = _log_size(log)
+        mon.click(669, 114)
+        _settings_wait_after(log, mark, r"photo: crop mode on", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.drag(380, 300, 180, 140)
+        _settings_wait_after(log, mark, r"photo: crop rect x0=(\d+) y0=(\d+) x1=(\d+) y1=(\d+) size=(\d+)x(\d+)", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        cm = re.search(r"photo: crop rect x0=\d+ y0=\d+ x1=\d+ y1=\d+ size=(\d+)x(\d+)", txt)
+        cw, ch = int(cm.group(1)), int(cm.group(2))
+        if cw <= 0 or ch <= 0 or cw >= ow or ch >= oh:
+            raise SystemExit("photocropflip: mouse crop box invalid: %dx%d in %dx%d" % (cw, ch, ow, oh))
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-photocropflip-crop.png")
+        # Appliquer (same button, crop mode).
+        mark = _log_size(log)
+        mon.click(669, 114)
+        _settings_wait_after(log, mark, r"photo: crop applied x0=\d+ y0=\d+ x1=\d+ y1=\d+ size=" + str(cw) + "x" + str(ch), 20)
+        time.sleep(0.4)
+        # Enregistrer: BMP keeps flips and crop.
+        mark = _log_size(log)
+        mon.click(566, 114)
+        _settings_wait_after(log, mark, r"photo: saved \S+ rot 0", 30)
+        _settings_wait_after(log, mark, r"photo: saved transforms rot=0 flipH=1 flipV=1 size=" + str(cw) + "x" + str(ch), 20)
+        _settings_wait_after(log, mark, r"photo: show \S+ " + str(cw) + "x" + str(ch) + r" BMP \d+ bytes zoom \d+% rot 0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-photocropflip-saved.png")
+        # Close and reopen from Explorer: the saved crop size persists.
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"photo: closed", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(400, 239)
+        _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ " + str(cw) + "x" + str(ch) + r" BMP \d+ bytes zoom \d+% rot 0", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-photocropflip-reopen.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: photocropflip -> recadrage souris a poignees, retourner H/V, Enregistrer garde tout dans le BMP apres reouverture")
+
+
+def run_pspipe_scenario(iso, shot=None):
+    """PowerShell Get-Process, Stop-Process, Select-Object, Sort-Object and
+    Measure-Object chained through the pipe."""
+    disk = _fresh_disk("pspipe")
+    log, monp, qmpp = ("/tmp/wc-pspipe.log", "/tmp/wc-pspipe-mon", "/tmp/wc-pspipe-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mon.click(493, 104)                     # close About so the terminal is clean
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.type_text("start calc\n")
+        _settings_wait_after(log, mark, r"shell: calc started, pid (\d+)", 25)
+        seg = open(log, errors="replace").read()[mark:]
+        calc_pid = int(re.search(r"shell: calc started, pid (\d+)", seg).group(1))
+        _settings_wait_after(log, mark, r"wm: program window opened 'calc' pid " + str(calc_pid), 20)
+        time.sleep(0.3)
+        mon.click(850, 500)                     # terminal body, clear of the calc window
+        time.sleep(0.3)
+        mon.type_text("powershell\n")
+        _settings_wait(log, r"shell: powershell mode", 20)
+        # Get-Process | Sort-Object Id | Select-Object -First 2
+        mark = _log_size(log)
+        mon.type_text("Get-Process | Sort-Object Id | Select-Object -First 2\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit 0", 30)
+        seg = open(log, errors="replace").read()[mark:]
+        if not re.search(r"shell: powershell Get-Process rows \d+", seg):
+            raise SystemExit("pspipe: Get-Process rows missing: %r" % seg[-500:])
+        if "shell: powershell Sort-Object rows" not in seg or "property Id asc" not in seg:
+            raise SystemExit("pspipe: Sort-Object Id asc missing: %r" % seg[-500:])
+        if not re.search(r"shell: powershell Select-Object rows 2", seg):
+            raise SystemExit("pspipe: Select-Object rows 2 missing: %r" % seg[-500:])
+        outs = re.findall(r"shell: powershell out ([^\r\n]*)", seg)
+        if len(outs) != 2:
+            raise SystemExit("pspipe: expected 2 rows from Select -First 2, got %r" % outs)
+        pids = []
+        for row in outs:
+            toks = row.split()
+            if len(toks) < 8 or not toks[5].isdigit():
+                raise SystemExit("pspipe: Get-Process row format unexpected: %r" % row)
+            pids.append(int(toks[5]))
+        if pids != sorted(pids):
+            raise SystemExit("pspipe: Sort-Object Id asc not sorted: %r" % pids)
+        # Get-Process | Measure-Object
+        mark = _log_size(log)
+        mon.type_text("Get-Process | Measure-Object\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit 0", 30)
+        seg = open(log, errors="replace").read()[mark:]
+        mm = re.search(r"shell: powershell Measure-Object count (\d+)", seg)
+        if not mm:
+            raise SystemExit("pspipe: Measure-Object count missing: %r" % seg[-500:])
+        nproc = int(mm.group(1))
+        outs = re.findall(r"shell: powershell out ([^\r\n]*)", seg)
+        if ("Count : %d" % nproc) not in [o.strip() for o in outs]:
+            raise SystemExit("pspipe: Measure Count row wrong: %r" % outs)
+        # Get-Process | Sort-Object Id -Descending (numeric descending order)
+        mark = _log_size(log)
+        mon.type_text("Get-Process | Sort-Object Id -Descending\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit 0", 30)
+        seg = open(log, errors="replace").read()[mark:]
+        if "property Id desc" not in seg:
+            raise SystemExit("pspipe: Sort-Object Id desc missing: %r" % seg[-600:])
+        outs = re.findall(r"shell: powershell out ([^\r\n]*)", seg)
+        if len(outs) < 2:
+            raise SystemExit("pspipe: Sort-Object desc gave too few rows: %r" % outs)
+        dpids = [int(o.split()[5]) for o in outs]
+        if dpids != sorted(dpids, reverse=True):
+            raise SystemExit("pspipe: Sort-Object Id desc not sorted: %r" % dpids)
+        # Get-Process | Select-Object -First 1 -Property Name,Id
+        mark = _log_size(log)
+        mon.type_text("Get-Process | Select-Object -First 1 -Property Name,Id\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit 0", 30)
+        seg = open(log, errors="replace").read()[mark:]
+        if not re.search(r"shell: powershell Select-Object rows 1", seg):
+            raise SystemExit("pspipe: Select-Object rows 1 missing: %r" % seg[-500:])
+        outs = re.findall(r"shell: powershell out ([^\r\n]*)", seg)
+        if len(outs) != 1 or "Name=" not in outs[0] or "Id=" not in outs[0]:
+            raise SystemExit("pspipe: Select-Object -Property projection wrong: %r" % outs)
+        # Get-Process | Measure-Object -Property Id
+        mark = _log_size(log)
+        mon.type_text("Get-Process | Measure-Object -Property Id\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit 0", 30)
+        seg = open(log, errors="replace").read()[mark:]
+        if not re.search(r"shell: powershell Measure-Object count \d+", seg):
+            raise SystemExit("pspipe: Measure-Object -Property Id count missing: %r" % seg[-500:])
+        outs = [o.strip() for o in re.findall(r"shell: powershell out ([^\r\n]*)", seg)]
+        for lab in ("Sum : ", "Average : ", "Minimum : ", "Maximum : "):
+            if not any(o.startswith(lab) for o in outs):
+                raise SystemExit("pspipe: Measure-Object -Property Id missing %s: %r" % (lab, outs))
+        # Stop-Process -Id 99999 must fail cleanly.
+        mark = _log_size(log)
+        mon.type_text("Stop-Process -Id 99999\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit 1", 25)
+        seg = open(log, errors="replace").read()[mark:]
+        if "shell: powershell Stop-Process failed absent" not in seg:
+            raise SystemExit("pspipe: Stop-Process absent failure missing: %r" % seg[-500:])
+        # Get-Process | Where-Object Name -Like calc | Stop-Process kills the child.
+        mark = _log_size(log)
+        mon.type_text("Get-Process | Where-Object Name -Like calc | Stop-Process\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit 0", 25)
+        seg = open(log, errors="replace").read()[mark:]
+        if not re.search(r"shell: powershell Stop-Process " + str(calc_pid) + r"\b", seg):
+            raise SystemExit("pspipe: Stop-Process did not kill calc pid %d: %r" % (calc_pid, seg[-600:]))
+        if not re.search(r"proc: killed pid " + str(calc_pid) + r" \(SIGKILL\) by shell", seg):
+            raise SystemExit("pspipe: kernel kill line for calc missing: %r" % seg[-600:])
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-pspipe.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.type_text("exit\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit mode", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: pspipe -> Get-Process, Sort-Object, Select-Object, Measure-Object, Stop-Process chaines par le tube")
+
 
 def run_lockattempts_scenario(iso, shot=None):
     """Power menu > Verrouiller: wrong passwords show the counter, the right
@@ -20779,11 +21173,11 @@ def run_startsearch_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: start menu opened", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-startsearch-recents.png")
-        # Query "cal" matches recent calc, app calc and file calendrier.txt.
+        # Query "cal" matches recent calc, apps calc and calendar, and file calendrier.txt.
         mark = _log_size(log)
         mon.type_text("cal")
-        _settings_wait_after(log, mark, r"wm: start search cal apps=1 files=2", 20)
-        _settings_wait_after(log, mark, r"wm: start results groups apps=1 files=2 settings=0 recent_apps=1 rows=4 height=\d+", 20)
+        _settings_wait_after(log, mark, r"wm: start search cal apps=2 files=2", 20)
+        _settings_wait_after(log, mark, r"wm: start results groups apps=2 files=2 settings=0 recent_apps=1 rows=5 height=\d+", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-startsearch.png")
         if shot:
@@ -21311,7 +21705,11 @@ def main():
             ("wordformat", run_wordformat_scenario),
             ("calcmem", run_calcmem_scenario),
             ("exviewopts", run_exviewopts_scenario),
-            ("safemode", run_safemode_scenario)]:
+            ("safemode", run_safemode_scenario),
+            ("startctx", run_startctx_scenario),
+            ("clockdatetime", run_clockdatetime_scenario),
+            ("photocropflip", run_photocropflip_scenario),
+            ("pspipe", run_pspipe_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

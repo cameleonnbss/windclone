@@ -4113,6 +4113,10 @@ static void draw_taskbar(int W, int H)
 #define CAL_ROW   32
 
 static int cal_open;
+static int clock_ctx_open;
+static int prev_clock_ctx_open;
+#define CLOCK_CTX_W 236
+#define CLOCK_CTX_H 36
 static int prev_cal_open;    /* last frame's state, for the structural repaint */
 static int cal_minute = -1;  /* the minute the panel last painted, -1 = none   */
 
@@ -4145,6 +4149,27 @@ static int cal_at(int mx, int my, int W, int H)
 static int cal_clock_at(int mx, int my, int W, int H)
 {
     return mx >= W - 104 && mx < W - SHOWDESK_W && my >= H - TASKBAR_H && my < H;
+}
+
+static void clock_ctx_rect(int W, int H, int *x, int *y)
+{
+    *x = W - CLOCK_CTX_W - 8;
+    *y = H - TASKBAR_H - CLOCK_CTX_H - 6;
+    if (*x < 4) *x = 4;
+    if (*y < 4) *y = 4;
+}
+
+static void draw_clock_ctx(void)
+{
+    int x, y;
+    clock_ctx_rect(gfx_width(), gfx_height(), &x, &y);
+    gfx_blend_rect(x + 4, y + 4, CLOCK_CTX_W, CLOCK_CTX_H, C_BLACK, 80);
+    gfx_round_rect(x, y, CLOCK_CTX_W, CLOCK_CTX_H, 6, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, CLOCK_CTX_W - 2, CLOCK_CTX_H - 2, 5, C_WHITE);
+    int mx = mouse_x(), my = mouse_y();
+    if (mx >= x && mx < x + CLOCK_CTX_W && my >= y && my < y + CLOCK_CTX_H)
+        gfx_round_rect(x + 2, y + 4, CLOCK_CTX_W - 4, CLOCK_CTX_H - 8, 4, C_HOVER);
+    gfx_text_ui(x + 12, y + 9, "Ajuster la date et l'heure", C_INK);
 }
 
 /* Which column a day falls in, 0 = Monday. The chip counts Sunday first and
@@ -6245,6 +6270,14 @@ static void handle_right_press(int mx, int my, int W, int H)
         if (!allow_max)
             return;
     }
+    if (clock_ctx_open) {
+        int x, y;
+        clock_ctx_rect(W, H, &x, &y);
+        int inside = mx >= x && mx < x + CLOCK_CTX_W && my >= y && my < y + CLOCK_CTX_H;
+        clock_ctx_open = 0;
+        painted_once = 0;
+        if (inside) return;
+    }
     if (ctx_open) {
         ctx_close();
         return;
@@ -6263,6 +6296,13 @@ static void handle_right_press(int mx, int my, int W, int H)
         anim_menu_start = 0;
     }
     cal_close_panel();
+    if (cal_clock_at(mx, my, W, H)) {
+        clock_ctx_open = 1;
+        painted_once = 0;
+        serial_write("wm: clock context menu\n");
+        klog("wm: clock context menu");
+        return;
+    }
 
     int id = -1;
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
@@ -8719,6 +8759,7 @@ void desktop_key(int ev)
         else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
         else if (run_open) { run_close(); }
         else if (ctx_open) { ctx_close(); }
+        else if (clock_ctx_open) { clock_ctx_open = 0; painted_once = 0; }
         else if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
         else if (notif_open) { notif_close(); klog("wm: notifications closed"); }
         else if (qs_open) { qs_open = 0; painted_once = 0; klog("wm: quick settings closed"); }
@@ -9045,6 +9086,14 @@ static void perform_menu_action(int action)
         open_fixed(WIN_SETTINGS);
         settings_open_page(p[0] >= '0' && p[0] <= '9' ? p[0] - '0' : 0);
         klog("wm: start opened Parametres");
+        break;
+    case SM_ACT_UNINSTALL:
+        open_fixed(WIN_SETTINGS);
+        settings_open_page(4);
+        serial_write("wm: start uninstall ");
+        serial_write(p);
+        serial_write("\n");
+        klog("wm: start uninstall %s", p);
         break;
     case SM_ACT_INSTALLER:
         installer_open();
@@ -9549,6 +9598,20 @@ static void handle_press(int mx, int my, int W, int H)
     rubber_armed = 0;
     rubber_active = 0;
     drag_restore = 0;
+    if (clock_ctx_open) {
+        int x, y;
+        clock_ctx_rect(W, H, &x, &y);
+        int hit = mx >= x && mx < x + CLOCK_CTX_W && my >= y && my < y + CLOCK_CTX_H;
+        clock_ctx_open = 0;
+        painted_once = 0;
+        if (hit) {
+            open_fixed(WIN_SETTINGS);
+            settings_open_datetime();
+            serial_write("wm: clock adjust datetime\n");
+            klog("wm: clock adjust datetime");
+        }
+        return;
+    }
     if (desk_props_open) {
         desk_props_click(mx, my, W, H);
         return;
@@ -13521,6 +13584,18 @@ void desktop_frame(void)
     }
     if (right_press && !login_active && !fileclip_modal())
         handle_right_press(mx, my, W, H);
+    {
+        struct window *wp = &wins[WIN_PHOTOS];
+        if (wp->open && !wp->min && !wp->fullscreen) {
+            int pfy = TITLE_H;
+            if (left)
+                photowin_drag(mx, my, wp->x + 1, wp->y + pfy, wp->w - 2,
+                              wp->h - pfy - 1);
+            else
+                photowin_release(mx, my, wp->x + 1, wp->y + pfy, wp->w - 2,
+                                 wp->h - pfy - 1);
+        }
+    }
 
     /* After the press, because the click is what starts a menu or a window
      * transition: this frame must already know it is structural. */
@@ -13541,7 +13616,7 @@ void desktop_frame(void)
      * no event asked for the frame, so its full-screen cost can never be
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
-    int structural = press || right_press || dragging || resizing || snap_now
+    int structural = press || right_press || clock_ctx_open || dragging || resizing || snap_now
                   || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick || clock_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
@@ -14136,6 +14211,8 @@ void desktop_frame(void)
         draw_search(W, H);
     if (ctx_open)
         draw_ctx();                    /* the second button's menu              */
+    if (clock_ctx_open)
+        draw_clock_ctx();
     draw_switcher(W, H);               /* and the switcher above everything */
     fileclip_draw(W, H);               /* overwrite prompt or progress window */
     if (night_light)
@@ -14310,6 +14387,8 @@ void desktop_frame(void)
     prev_cal_open = cal_open;
     prev_run_open = run_open;
     prev_ctx_open = ctx_open;
+    prev_clock_ctx_open = clock_ctx_open;
+    (void)prev_clock_ctx_open;
     run_dirty = 0;
     prev_sw_open = sw_open;
     painted_once = 1;
