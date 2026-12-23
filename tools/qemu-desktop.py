@@ -11667,15 +11667,16 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
-    args = ["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot",
-            "-rtc", "base=2026-08-21T05:37:13,clock=vm"]
+    args = ["qemu-system-x86_64", "-m", "512", "-display", "none", "-no-reboot"]
+    if not real_rtc:
+        args += ["-rtc", "base=2026-08-21T05:37:13,clock=vm"]
     if use_cd:
         args += ["-cdrom", iso]
     if disk:
@@ -11683,8 +11684,9 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None):
     if audio_wav:
         args += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                  "-device", "sb16,audiodev=snd0"]
-    args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
-             "-serial", "file:%s" % log,
+    if net:
+        args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0"]
+    args += ["-serial", "file:%s" % log,
              "-monitor", "unix:%s,server,nowait" % mon_path,
              "-qmp", "unix:%s,server,nowait" % qmp_path]
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -11723,9 +11725,10 @@ def _wc_close(proc, mon):
 
 
 def run_install_scenario(iso, shot=None):
-    """Install Windclone from the live ISO: no-disk refusal first, then a raw
-    write to a blank disk, then boot that disk alone without the CD."""
-    # 1. No disk at all: the screen says so and the live system stays usable.
+    """Install Windclone from the live ISO: no-disk refusal first, then the
+    multi-step wizard writes the base image to a blank disk, then that disk
+    boots alone without the CD."""
+    # 1. No disk at all: the wizard says so and the live system stays usable.
     log1, mon1, qmp1 = ("/tmp/wc-install-nodisk.log",
                         "/tmp/wc-install-nodisk-mon",
                         "/tmp/wc-install-nodisk-qmp")
@@ -11734,14 +11737,16 @@ def run_install_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 428 + 30)
         _settings_wait(log1, r"installer: opened", 20)
         _settings_wait(log1, r"wm: installer opened from icon", 20)
+        _settings_wait(log1, r"installer: payload \d+ bytes", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-installer-accueil.png")
         mon.key("ret")
+        _settings_wait(log1, r"installer: step keyboard", 20)
+        mon.key("ret")
         _settings_wait(log1, r"installer: no disk", 20)
+        _settings_wait(log1, r"installer: refused, no disk", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-installer-sans-disque.png")
-        mon.key("o")
-        _settings_wait(log1, r"installer: refused, no disk", 20)
         txt = open(log1, errors="replace").read()
         if "installer: writing" in txt or "installer: complete" in txt:
             raise SystemExit("install: no-disk case wrote to a disk")
@@ -11753,7 +11758,7 @@ def run_install_scenario(iso, shot=None):
         _wc_close(proc, mon)
     print("    ok: install -> no disk reported clearly, live desktop still answers")
 
-    # 2. Blank 64 MiB disk: install the base image and reboot from the disk.
+    # 2. Blank 64 MiB disk: walk the wizard with the default answers.
     disk = "/tmp/wc-install-scenario.img"
     try:
         os.remove(disk)
@@ -11769,15 +11774,24 @@ def run_install_scenario(iso, shot=None):
         mon2.double_click(ICON_X + ICON_W // 2, 428 + 30)
         _settings_wait(log2, r"installer: opened", 20)
         _settings_wait(log2, r"installer: payload \d+ bytes", 20)
-        mon2.key("ret")
-        _settings_wait(log2, r"installer: disk found", 20)
-        mon2.key("o")
-        _settings_wait(log2, r"installer: disk confirmed", 20)
-        time.sleep(0.5)
-        mon2.shot("/tmp/wc-installer-disque.png")
+        for step in ("keyboard", "disk", "partition"):
+            mark = _log_size(log2)
+            mon2.key("ret")
+            _settings_wait_after(log2, mark, r"installer: step " + step, 20)
+            if step == "disk":
+                _settings_wait_after(log2, mark, r"installer: disk found ", 20)
+                time.sleep(0.5)
+                mon2.shot("/tmp/wc-installer-disque.png")
+            mark = _log_size(log2)
+        mon2.key("ret")                      # partition -> account
+        _settings_wait(log2, r"installer: step account", 20)
+        _settings_wait(log2, r"installer: summary lang=fr keyboard=azerty disk=primary master partition=data0x99 user=user password=0", 10)
+        mon2.key("ret"); _settings_wait(log2, r"installer: step account password", 10)
+        mon2.key("ret"); _settings_wait(log2, r"installer: step summary", 10)
         mon2.key("ret")
         _settings_wait(log2, r"installer: installing", 20)
         _settings_wait(log2, r"installer: verify ok", 180)
+        _settings_wait(log2, r"installer: store seeded files=3", 30)
         _settings_wait(log2, r"installer: complete disk=", 30)
         time.sleep(0.5)
         mon2.shot("/tmp/wc-installer-termine.png")
@@ -11789,9 +11803,10 @@ def run_install_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
     base = open(os.path.join(ROOT, "build/windclone-base.iso"), "rb").read()
     got = open(disk, "rb").read(len(base))
-    if got != base:
+    # Identical to the base image except MBR entry 2 (the 0x99 data partition).
+    if got[:462] != base[:462] or got[478:] != base[478:] or got[462 + 4] != 0x99:
         raise SystemExit("install: disk image differs from build/windclone-base.iso")
-    print("    ok: install -> raw image written and verified on the blank disk")
+    print("    ok: install -> raw image written, verified and 0x99 data partition created")
 
     # 3. Boot the installed disk alone: no CD, no install payload needed.
     log3, mon3, qmp3 = ("/tmp/wc-install-boot3.log",
@@ -11800,6 +11815,9 @@ def run_install_scenario(iso, shot=None):
     proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3, qmp3, use_cd=False)
     try:
         _settings_wait(log3, r"boot: startup demo complete", 60)
+        txt3 = open(log3, errors="replace").read()
+        if "wm: account loaded from disk" not in txt3:
+            raise SystemExit("install: installed disk did not load the account from disk")
         time.sleep(0.5)
         mon3.shot("/tmp/wc-install-demarrage.png")
         mon3.double_click(ICON_X + ICON_W // 2, 108 + 30)
@@ -12628,6 +12646,87 @@ def _wc_clean_desktop(mon, W, H):
     tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
     mon.click(*title_button((tx, ty, tw, TERM_H), 2))
     time.sleep(0.35)
+
+
+def _shot_png(mon, path):
+    """QEMU screendump (PPM P6) converted to a real PNG using only stdlib."""
+    tmp = path + ".ppm"
+    mon.shot(tmp)
+    data = open(tmp, "rb").read()
+    pos = 0
+    tokens = []
+    while len(tokens) < 4:
+        while data[pos:pos + 1] in b" \t\r\n":
+            pos += 1
+        if data[pos:pos + 1] == b"#":
+            while data[pos:pos + 1] != b"\n":
+                pos += 1
+            continue
+        start = pos
+        while data[pos:pos + 1] not in b" \t\r\n":
+            pos += 1
+        tokens.append(data[start:pos])
+    w, h = int(tokens[1]), int(tokens[2])
+    pos += 1
+    raw = data[pos:pos + w * h * 3]
+    rows = b"".join(b"\x00" + raw[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    def chunk(tag, payload):
+        return (struct.pack(">I", len(payload)) + tag + payload +
+                struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff))
+    with open(path, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n")
+        fh.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        fh.write(chunk(b"IDAT", zlib.compress(rows, 6)))
+        fh.write(chunk(b"IEND", b""))
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+
+
+def run_safemode_scenario(iso, shot=None):
+    """Safe mode entry (mode sans echec): boots to the desktop with the
+    "Mode sans echec" banner, a plain single-colour backdrop (basic graphics)
+    and animations disabled, with user settings, OOBE, audio and network
+    skipped. The temporary ISO variant puts the safe mode entry first so the
+    real menu entry is the one booted."""
+    variant = "/tmp/wc-safemode.iso"
+    subprocess.run([os.path.join(ROOT, "tools", "mkiso-variant.sh"), variant, "mode sans echec"],
+                   cwd=ROOT, check=True)
+    log, monp, qmpp = ("/tmp/wc-safemode-scenario.log",
+                       "/tmp/wc-safemode-scenario-mon",
+                       "/tmp/wc-safemode-scenario-qmp")
+    proc, mon, W, H = _wc_boot(variant, None, log, monp, qmpp)
+    try:
+        txt = open(log, errors="replace").read()
+        for need in ("boot: safe mode active",
+                     "boot: safe mode basic graphics",
+                     "boot: safe mode skips settings and OOBE",
+                     "boot: safe mode skips audio and network",
+                     "wm: login session user=user",
+                     "gfx: desktop composited %dx%d" % (W, H)):
+            if need not in txt:
+                raise SystemExit("safemode: missing serial marker %r" % need)
+        if "net: link up" in txt or "audio: SB16 DSP ready" in txt:
+            raise SystemExit("safemode: network or audio initialised in safe mode")
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.5)
+        # Prove the desktop still reacts to input: open and close the Run dialog.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.key("esc")
+        time.sleep(0.5)
+        out = os.path.join(ROOT, "captures", "mode-sans-echec.png")
+        if shot:
+            out = shot
+        else:
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            _shot_png(mon, out)
+        print("    capture: captures/mode-sans-echec.png (bureau en mode sans echec, bandeau visible)")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: safemode -> desktop with banner, solid background, animations off, no audio/network")
 
 
 def run_detailsort_scenario(iso, shot=None):
@@ -20292,7 +20391,8 @@ def main():
             ("notegoto", run_notegoto_scenario),
             ("wordformat", run_wordformat_scenario),
             ("calcmem", run_calcmem_scenario),
-            ("exviewopts", run_exviewopts_scenario)]:
+            ("exviewopts", run_exviewopts_scenario),
+            ("safemode", run_safemode_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

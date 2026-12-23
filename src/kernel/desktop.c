@@ -43,6 +43,7 @@ int  wc_clip_len = 0;
 #include "i18n.h"
 #include "sha256.h"
 #include "disk.h"
+#include "sysinfo.h"
 
 extern char term_title_buf[96];
 extern uint32_t term_bg_color;
@@ -1370,6 +1371,13 @@ static void wall_render(int W, int H)
         return;
 
     gfx_set_target(wall, W, H);
+
+    /* Safe mode: plain single-colour backdrop, no wallpaper or animation. */
+    if (wc_safe_mode()) {
+        gfx_fill(0, 0, W, H, gfx_rgb(0x12, 0x28, 0x45));
+        gfx_set_target(NULL, 0, 0);
+        return;
+    }
 
     if (wall_image_path[0]) {
         int iw = 0, ih = 0;
@@ -2897,6 +2905,32 @@ static void desktop_load_layout(void)
     if (applied) serial_write("desktop: layout restored\n");
 }
 
+/* Boot-time notices drawn above the login screen and the desktop: disk
+ * corruption / fsck repair reported by disk_init(), and the safe mode tag. */
+static void draw_system_banner(int W)
+{
+    int y = 8;
+    const char *msg = disk_boot_message();
+    if (msg && msg[0]) {
+        int tw = gfx_text_ui_width(msg);
+        int bw = tw + 28;
+        int x = (W - bw) / 2;
+        if (x < 4) x = 4;
+        gfx_round_rect(x, y, bw, 26, 5, gfx_rgb(0xB0, 0x20, 0x20));
+        gfx_text_ui(x + 14, y + 6, msg, gfx_rgb(0xFF, 0xFF, 0xFF));
+        y += 30;
+    }
+    if (wc_safe_mode()) {
+        const char *sm = "Mode sans echec";
+        int tw = gfx_text_ui_width(sm);
+        int bw = tw + 28;
+        int x = (W - bw) / 2;
+        if (x < 4) x = 4;
+        gfx_round_rect(x, y, bw, 26, 5, gfx_rgb(0x99, 0x66, 0x00));
+        gfx_text_ui(x + 14, y + 6, sm, gfx_rgb(0xFF, 0xFF, 0xFF));
+    }
+}
+
 static void draw_status_content(const struct window *w)
 {
     int tx = w->x + 24;
@@ -2904,7 +2938,15 @@ static void draw_status_content(const struct window *w)
 
     icon_draw(WC_ICON_PC, tx, ty, 48);
     gfx_text_ui_big(tx + 62, ty - 2, "WindClone", C_INK);
-    gfx_text_ui(tx + 62, ty + 26, "Version " WC_VERSION, C_MUTED);
+    {
+        char vl[64]; int vn = 0;
+        const char *vp = "Version ";
+        for (int i = 0; vp[i] && vn < 60; i++) vl[vn++] = vp[i];
+        const char *vv = wc_version();
+        for (int i = 0; vv[i] && vn < 62; i++) vl[vn++] = vv[i];
+        vl[vn] = '\0';
+        gfx_text_ui(tx + 62, ty + 26, vl, C_MUTED);
+    }
     gfx_text_ui(tx + 62, ty + 44, tr("systeme_x86_64_ecrit_de_zero"), C_MUTED);
 
     ty += 70;
@@ -2919,7 +2961,7 @@ static void draw_status_content(const struct window *w)
     gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width("512 Mo"), ty, "512 Mo", C_INK);
     ty += 22;
     gfx_text_ui(tx, ty, "Version du noyau", C_MUTED);
-    gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width(WC_VERSION), ty, WC_VERSION, C_INK);
+    gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width(wc_version()), ty, wc_version(), C_INK);
     ty += 22;
     gfx_text_ui(tx, ty, "Architecture", C_MUTED);
     gfx_text_ui(w->x + w->w - 24 - gfx_text_ui_width("64 bits"), ty, "64 bits", C_INK);
@@ -12492,7 +12534,7 @@ static void draw_login(int W, int H)
     gfx_text_ui_bold(x + 40, y + 30, "WindClone", C_INK);
     gfx_text_ui(x + 40 + gfx_text_ui_width("WindClone") + 10, y + 30,
                 "BETA", C_ACCENT);
-    gfx_text_ui(x + LOGIN_W - 88, y + 30, WC_VERSION, C_MUTED);
+    gfx_text_ui(x + LOGIN_W - 24 - gfx_text_ui_width(wc_version()), y + 30, wc_version(), C_MUTED);
 
     gfx_round_rect(x + 40, y + 64, 64, 64, 32, gfx_rgb(0xE8, 0xF1, 0xFB));
     gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 48), 48, x + 48, y + 72);
@@ -14036,6 +14078,7 @@ void desktop_frame(void)
         } else {
             draw_login(W, H);
         }
+        draw_system_banner(W);
         draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full)
             gfx_flip();
@@ -14161,6 +14204,7 @@ void desktop_frame(void)
         gfx_frame(12, 12, bw, 30, C_WHITE);
         gfx_text_ui_bold(26, 20, mzb, C_WHITE);
     }
+    draw_system_banner(W);
     draw_cursor(mx, my, cursor_shape_id(cur_mask));
     dnd_draw_cursor_badge(mx, my);
 

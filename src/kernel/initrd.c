@@ -288,3 +288,56 @@ const uint8_t *initrd_install_image(uint64_t *size_out)
     }
     return NULL;
 }
+
+int initrd_has_module(const char *suffix)
+{
+    if (suffix == NULL || module_request.response == NULL)
+        return 0;
+    size_t tl = 0;
+    while (suffix[tl] != '\0') tl++;
+    for (uint64_t i = 0; i < module_request.response->module_count; i++) {
+        const struct limine_file *mod = module_request.response->modules[i];
+        if (mod == NULL || mod->path == NULL)
+            continue;
+        const char *p = mod->path;
+        size_t pl = 0;
+        while (p[pl] != '\0') pl++;
+        if (pl < tl)
+            continue;
+        int same = 1;
+        for (size_t k = 0; k < tl; k++)
+            if (p[pl - tl + k] != suffix[k]) { same = 0; break; }
+        if (same)
+            return 1;
+    }
+    return 0;
+}
+
+const uint8_t *initrd_module_find(const char *suffix, uint64_t *size_out)
+{
+    if (size_out != NULL)
+        *size_out = 0;
+    if (module_request.response == NULL)
+        return NULL;
+    size_t tl = 0;
+    while (suffix[tl] != '\0') tl++;
+    for (uint64_t i = 0; i < module_request.response->module_count; i++) {
+        const struct limine_file *mod = module_request.response->modules[i];
+        if (mod == NULL || mod->address == NULL || mod->path == NULL)
+            continue;
+        const char *p = mod->path;
+        size_t pl = 0;
+        while (p[pl] != '\0') pl++;
+        if (pl < tl)
+            continue;
+        int same = 1;
+        for (size_t k = 0; k < tl; k++)
+            if (p[pl - tl + k] != suffix[k]) { same = 0; break; }
+        if (!same)
+            continue;
+        if (size_out != NULL)
+            *size_out = mod->size;
+        return (const uint8_t *)mod->address;
+    }
+    return NULL;
+}

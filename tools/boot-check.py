@@ -47,11 +47,16 @@ cmd = [
     "-monitor", "unix:" + mon_path + ",server,nowait",
 ]
 
+qemu_data_dir = os.environ.get("QEMU_DATA_DIR", "")
+if qemu_data_dir:
+    cmd[1:1] = ["-L", qemu_data_dir]
+
 if uefi:
-    # Find OVMF
+    # Find OVMF: CODE/VARS pair, or the single-file OVMF.fd loaded with -bios
     ovmf_code = None
     ovmf_vars = None
-    for d in ["/usr/share/OVMF", "/usr/share/ovmf", "/usr/share/qemu"]:
+    ovmf_bios = None
+    for d in [os.environ.get("OVMF_DIR", ""), "/usr/share/OVMF", "/usr/share/ovmf", "/usr/share/qemu", "ovmf"]:
         if not os.path.isdir(d):
             continue
         for c in [os.path.join(d, "OVMF_CODE_4M.fd"), os.path.join(d, "OVMF_CODE.fd")]:
@@ -62,13 +67,14 @@ if uefi:
                 break
         if ovmf_code:
             break
-    if not ovmf_code:
+        b = os.path.join(d, "OVMF.fd")
+        if os.path.isfile(b):
+            ovmf_bios = b
+            break
+    if not ovmf_code and not ovmf_bios:
         print("skip: no OVMF firmware found")
         sys.exit(0)
-    vars_copy = "/tmp/wc-vars.fd"
-    import shutil
-    shutil.copy(ovmf_vars, vars_copy)
-    cmd = [
+    base_cmd = [
         "qemu-system-x86_64",
         "-cdrom", iso,
         "-m", "512",
@@ -76,8 +82,18 @@ if uefi:
         "-no-reboot",
         "-accel", "tcg,thread=multi",
         "-rtc", "base=2026-08-21T05:37:13,clock=vm",
-        "-drive", "if=pflash,format=raw,readonly=on,file=" + ovmf_code,
-        "-drive", "if=pflash,format=raw,file=" + vars_copy,
+    ]
+    if qemu_data_dir:
+        base_cmd[1:1] = ["-L", qemu_data_dir]
+    if ovmf_code:
+        vars_copy = "/tmp/wc-vars.fd"
+        import shutil
+        shutil.copy(ovmf_vars, vars_copy)
+        fw = ["-drive", "if=pflash,format=raw,readonly=on,file=" + ovmf_code,
+              "-drive", "if=pflash,format=raw,file=" + vars_copy]
+    else:
+        fw = ["-bios", ovmf_bios]
+    cmd = base_cmd + fw + [
         "-serial", "file:" + log_path,
         "-monitor", "unix:" + mon_path + ",server,nowait",
     ]

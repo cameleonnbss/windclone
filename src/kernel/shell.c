@@ -33,6 +33,7 @@
 #include "string.h"
 #include "timer.h"
 #include "version.h"
+#include "sysinfo.h"
 #include "fat.h"
 #include "fat16.h"
 #include "ata.h"
@@ -2107,7 +2108,17 @@ int shell_launch(const char *name)
 
 static void cmd_about(void)
 {
-    put_line("WINDCLONE " WC_VERSION " - X86_64");
+    {
+        char ab[64]; int n = 0;
+        const char *pre = "WINDCLONE ";
+        for (int i = 0; pre[i] && n < 50; i++) ab[n++] = pre[i];
+        const char *ver = wc_version();
+        for (int i = 0; ver[i] && n < 56; i++) ab[n++] = ver[i];
+        const char *suf = " - X86_64";
+        for (int i = 0; suf[i] && n < 62; i++) ab[n++] = suf[i];
+        ab[n] = '\0';
+        put_line(ab);
+    }
     put_line("KERNEL: C, ASM, SANS LIBC");
     put_line("RING 3 + INITRD + FRAMEBUFFER: OK");
     put_line_num("UPTIME: ", timer_ticks() / 100);

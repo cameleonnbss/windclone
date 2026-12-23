@@ -85,7 +85,7 @@ ULDFLAGS := -T linkers/user.ld -nostdlib -static -no-pie \
             -z max-page-size=0x1000 -z noexecstack \
             -Wl,--build-id=none -Wl,-s
 
-.PHONY: all kernel iso initrd run mbr run-mbr clean fetch-limine user check-icons
+.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso
 
 all: iso
 
@@ -179,7 +179,13 @@ initrd: build/initrd.tar
 
 iso: windclone.iso
 
-windclone.iso: build/kernel.elf $(INITRD) limine.conf tools/build-iso.sh \
+# Bootable USB disk image: the same BIOS+UEFI hybrid image, flagged bootable
+# on its first MBR entry, with its own manifest (build/usb-manifest.txt).
+usb: windclone.iso tools/build-usb.sh
+	./tools/build-usb.sh
+
+
+windclone.iso: build/kernel.elf $(INITRD) limine.conf config/autoinstall.cfg tools/build-iso.sh \
                limine/limine-bios-cd.bin limine/limine-uefi-cd.bin \
                limine/limine-bios.sys \
                limine/BOOTX64.EFI limine/BOOTIA32.EFI
@@ -193,6 +199,11 @@ limine/%: limine/limine-bios-cd.bin
 
 fetch-limine:
 	./tools/fetch-limine.sh
+
+# Boot the built windclone-<version>.iso in QEMU (BIOS + UEFI) and check
+# its name, manifest, labels and boot records.
+verify-iso: iso
+	./tools/verify-iso.sh
 
 # ---- educational MBR (pure assembly, not used by the ISO) ------------
 # stage-0 (MBR, 512 bytes at LBA0) loads stage-2 from LBA1 via BIOS

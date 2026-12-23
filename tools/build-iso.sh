@@ -2,15 +2,39 @@
 # WindClone — assemble a BIOS + UEFI hybrid ISO, following the official
 # Limine "BIOS/UEFI hybrid ISO creation" recipe (USAGE.md).
 #
-# The final ISO carries a second module, boot/install.img: a complete bootable
-# image of the base system. The installer writes that image raw to a disk, so
-# the disk boots without the CD. The base image is built first, without the
-# payload, to keep the installer from carrying a copy of itself.
+# The final live ISO is windclone-<version>.iso (version read from
+# src/kernel/version.h) with the ISO9660 volume label WINDCLONE_<version>
+# and application id "WindClone <version>". `windclone.iso` is a symlink to
+# it, kept for scripts and tests that use the historical name.
+#
+# Contents (documented in docs/ISO.md and build/iso-manifest.txt):
+#   /boot/kernel.elf            WindClone kernel (C + asm, freestanding)
+#   /boot/initrd.tar            rootfs/ + /bin userland programs (ustar)
+#   /boot/install.img           bootable base-system image (installer payload)
+#   /boot/limine.conf           boot menu: WindClone, resolutions, safe mode,
+#                               Installer WindClone
+#   /boot/limine-bios.sys       Limine BIOS stage 3
+#   /boot/safemode.flag         marker module: safe mode boot
+#   /boot/installer.flag        marker module: start installer wizard at boot
+#   /boot/autoinstall.cfg       answer file for the unattended install entry
+#   /boot/recovery.flag         marker module: recovery console at boot
+#   /limine-bios-cd.bin         El Torito BIOS boot image
+#   /limine-uefi-cd.bin         El Torito UEFI boot image
+#   /EFI/BOOT/BOOTX64.EFI       UEFI x86_64 loader
+#   /EFI/BOOT/BOOTIA32.EFI      UEFI x86 loader
+#
+# The base image (build/windclone-base.iso, written raw to the disk by the
+# installer) is built first without the payload so the installer never
+# carries a copy of itself; its limine.conf drops the /Installer entry and
+# every boot/install.img module line.
 #
 # Run from the repository root. SPDX-License-Identifier: MIT
 set -eu
 
-ISO="windclone.iso"
+VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
+[ -n "$VERSION" ] || { echo "[build-iso] cannot read WC_VERSION from src/kernel/version.h" >&2; exit 1; }
+VOLID=$(printf 'WINDCLONE_%s' "$VERSION" | tr 'a-z.' 'A-Z_')
+ISO="windclone-${VERSION}.iso"
 BASE_ISO="build/windclone-base.iso"
 KERNEL="build/kernel.elf"
 INITRD="build/initrd.tar"
@@ -34,6 +58,12 @@ assemble_isodir() {
     cp limine.conf                       isodir/boot/limine.conf
     cp "$LIMINE_DIR/limine-bios.sys"     isodir/boot/limine-bios.sys
 
+    # Marker modules read by the kernel through initrd_has_module().
+    printf 'safemode\n' > isodir/boot/safemode.flag
+    printf 'installer\n' > isodir/boot/installer.flag
+    printf 'recovery\n' > isodir/boot/recovery.flag
+    cp "${WC_AUTOINSTALL_CFG:-config/autoinstall.cfg}" isodir/boot/autoinstall.cfg
+
     # UEFI fallback loaders (also what the UEFI firmware loads from ESP)
     cp "$LIMINE_DIR/BOOTX64.EFI"         isodir/EFI/BOOT/BOOTX64.EFI
     cp "$LIMINE_DIR/BOOTIA32.EFI"        isodir/EFI/BOOT/BOOTIA32.EFI
@@ -44,9 +74,22 @@ assemble_isodir() {
 
     if [ "$with_install" = 1 ]; then
         cp "$BASE_ISO" isodir/boot/install.img
-        # Every boot entry gets the install image after its initrd module.
-        awk '{ print; if ($0 ~ /^[[:space:]]*module_path:[[:space:]]*boot\(\):\/boot\/initrd\.tar[[:space:]]*$/) print "    module_path: boot():/boot/install.img" }' \
-            limine.conf > isodir/boot/limine.conf
+    else
+        # Base image (installed system): drop the Installer entry and every
+        # boot/install.img module line so no entry points at a missing file.
+        awk '
+            BEGIN { skip = 0 }
+            /^\// {
+                if ($0 ~ /^\/Installer[[:space:]]/) { skip = 1; next }
+                if ($0 ~ /^\/WindClone \(installation automatique\)/) { skip = 1; next }
+                skip = 0
+            }
+            skip { next }
+            /^[[:space:]]*module_path:[[:space:]]*boot\(\):\/boot\/install\.img[[:space:]]*$/ { next }
+            /^[[:space:]]*module_path:[[:space:]]*boot\(\):\/boot\/autoinstall\.cfg[[:space:]]*$/ { next }
+            /^[[:space:]]*cmdline:[[:space:]]*autoinstall[[:space:]]*$/ { next }
+            { print }
+        ' limine.conf > isodir/boot/limine.conf
     fi
 }
 
@@ -54,7 +97,9 @@ build_iso() {
     out="$1"
     rm -f "$out"
     xorriso -as mkisofs -no-pad -R -r -J \
-        -V WINDCLONE \
+        -V "$VOLID" \
+        -A "WindClone ${VERSION}" \
+        -sysid "WINDCLONE" \
         -b limine-bios-cd.bin \
         -no-emul-boot -boot-load-size 4 -boot-info-table \
         --efi-boot limine-uefi-cd.bin \
@@ -82,7 +127,42 @@ assemble_isodir 0
 build_iso "$BASE_ISO"
 echo "[build-iso] wrote $BASE_ISO ($(wc -c < "$BASE_ISO") bytes)"
 
-# 2. Final live ISO: base + initrd + payload in one module.
+# 2. Final live ISO: base + initrd + payload + installer entry.
 assemble_isodir 1
 build_iso "$ISO"
 echo "[build-iso] wrote $ISO ($(wc -c < "$ISO") bytes)"
+
+# 3. Historical name used by scripts and tests: symlink to the versioned ISO.
+rm -f windclone.iso
+ln -s "$ISO" windclone.iso
+
+# 4. Manifest: what the image contains, its labels, boot entries and hashes.
+MANIFEST="build/iso-manifest.txt"
+{
+    echo "WindClone ISO manifest"
+    echo "version: $VERSION"
+    echo "iso: $ISO"
+    echo "size_bytes: $(wc -c < "$ISO")"
+    echo "sha256: $(sha256sum "$ISO" | awk '{print $1}')"
+    echo "volume_id: $VOLID"
+    echo "application_id: WindClone $VERSION"
+    echo "boot: hybrid BIOS (El Torito no-emul) + UEFI (El Torito + ESP), Limine"
+    echo "base_image: $BASE_ISO ($(wc -c < "$BASE_ISO") bytes)"
+    echo
+    echo "boot_entries:"
+    grep '^/' isodir/boot/limine.conf | sed 's/^/  /'
+    echo
+    echo "files:"
+    (cd isodir && find . -type f | sort | while read -r f; do
+        printf '  %10s  %s  %s\n' "$(wc -c < "$f")" "$(sha256sum "$f" | awk '{print $1}')" "${f#./}"
+    done)
+    echo
+    echo "marker modules:"
+    echo "  boot/safemode.flag        -> kernel safe mode"
+    echo "  boot/installer.flag       -> installer wizard starts at boot"
+    echo "  boot/autoinstall.cfg      -> unattended install answer file"
+    echo "  boot/recovery.flag        -> recovery console (fsck, MBR, boot repair)"
+} > "$MANIFEST"
+echo "[build-iso] wrote $MANIFEST"
+echo "[build-iso] boot menu:"
+grep '^/' isodir/boot/limine.conf | sed 's/^/    /'
