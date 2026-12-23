@@ -95,7 +95,15 @@ void kmalloc_init(void)
 
 void *kmalloc(size_t bytes_v)
 {
-    uint64_t bytes = ALIGN_UP(bytes_v, 16);
+    /* Reject a request larger than the whole arena before ALIGN_UP can wrap
+     * around and hand back a tiny block for a huge size (a classic overflow
+     * that turns an OOM into a silent heap corruption). */
+    if ((uint64_t)bytes_v > HEAP_MAX_SIZE) {
+        kerror("OOM kmalloc %u bytes exceeds the heap arena",
+               (unsigned)bytes_v);
+        return NULL;
+    }
+    uint64_t bytes = ALIGN_UP((uint64_t)bytes_v, 16);
     if (bytes == 0)
         bytes = 16;
 

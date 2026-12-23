@@ -22,6 +22,9 @@
 #include "syscall.h"
 #include "log.h"
 
+/* Framebuffer panic screen, defined in kernel.c next to panic(). */
+void kpanic_screen(const char *why);
+
 /* --- IDT descriptor layout (AMD64 vol.2, "Interrupt Descriptor") ---- */
 
 struct idt_entry {
@@ -281,7 +284,12 @@ void isr_handler(struct regs *r)
          * machine instead of pretending the program could be blamed. */
         serial_write("proc: an exception the program cannot own - machine halted\n");
     }
+    serial_write("\n==================== WINDCLONE KERNEL PANIC ====================\n");
+    serial_write("reason: unrecoverable CPU exception (see register dump above)\n");
+    serial_write("machine halted - no reboot loop; reset or power off to recover\n");
+    serial_write("================================================================\n");
     serial_write("exception is fatal - CPU halted (no reboot loop).\n");
+    kpanic_screen("UNRECOVERABLE CPU EXCEPTION");
     for (;;)
         hlt();
 }

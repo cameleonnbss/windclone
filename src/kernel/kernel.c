@@ -128,17 +128,42 @@ static void backtrace(uint64_t rbp, uint64_t top_rip)
     }
 }
 
+/* Paint a readable panic screen on the framebuffer. A halted machine that
+ * only writes to the serial port looks like a black screen in the QEMU
+ * window; the reason belongs where the user is looking, and the register
+ * dump stays on the serial console for diagnosis. Safe to call at any point:
+ * gfx_ready() is false before the framebuffer exists. */
+void kpanic_screen(const char *why)
+{
+    if (!gfx_ready())
+        return;
+    int w = gfx_width(), h = gfx_height();
+    gfx_fill(0, 0, w, h, 0x000000);
+    gfx_fill(0, 0, w, 72, 0x8B0000);
+    gfx_text_ui_big(28, 22, "KERNEL PANIC", 0xFFFFFF);
+    gfx_text_ui(28, 104, "WindClone stopped to protect your data.", 0xFFFFFF);
+    gfx_text_ui(28, 136, (char *)why, 0xFFFFFF);
+    gfx_text_ui(28, 180, "The machine is halted. Serial console holds the register dump.",
+                0xC0C0C0);
+    gfx_flip_rect(0, 0, w, h);
+}
+
 void panic(const char *why)
 {
     kerror("PANIC %s", why);
-    serial_write("\n[WINDCLONE] KERNEL PANIC: ");
+    serial_write("\n==================== WINDCLONE KERNEL PANIC ====================\n");
+    serial_write("[WINDCLONE] KERNEL PANIC: ");
     serial_write(why);
-    serial_write("\n");
+    serial_write("\nreason: ");
+    serial_write(why);
+    serial_write("\nmachine halted - no reboot loop; reset or power off to recover\n");
+    serial_write("================================================================\n");
     if (vga_available()) {
         kprint("KERNEL PANIC: ");
         kprint(why);
         kprint("\n");
     }
+    kpanic_screen(why);
     backtrace((uint64_t)(uintptr_t)__builtin_frame_address(0),
               (uint64_t)(uintptr_t)&panic);
     for (;;)
@@ -155,11 +180,15 @@ void kassert_fail(const char *file, int line, const char *expr)
     serial_write(":");
     serial_write_dec((uint64_t)line);
     serial_write("\n");
+    serial_write("reason: assertion failed: ");
+    serial_write(expr);
+    serial_write("\nmachine halted - no reboot loop\n");
     if (vga_available()) {
         kprint("ASSERT FAILED: ");
         kprint(expr);
         kprint("\n");
     }
+    kpanic_screen("ASSERTION FAILED");
     backtrace((uint64_t)(uintptr_t)__builtin_frame_address(0),
               (uint64_t)(uintptr_t)&kassert_fail);
     for (;;)
