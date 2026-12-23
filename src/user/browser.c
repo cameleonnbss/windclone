@@ -239,7 +239,7 @@ static char form_action[BR_URL_MAX];
 static char meta_desc[300];
 static char og_title[BR_TITLE_MAX];
 static char htmlbuf[4096];
-static int github_clean_mode;
+static int github_clean_mode, google_login_mode;
 static unsigned char img_file[BR_IMG_FILE_MAX];
 static unsigned char img_rgb[JPEG_MAX_W * JPEG_MAX_H * 3];
 static int img_w, img_h, img_loaded, img_mode;
@@ -2269,6 +2269,9 @@ static void f_blank(void)
     f_ch('\n');
 }
 
+/* Scrollbar state for the body rows: a thin track on the right of the text
+ * body with a movable thumb.  Disabled while a panel or image is shown. */
+
 static void f_body_line(const struct br_line *l)
 {
     int pad = 0;
@@ -2546,7 +2549,20 @@ static void render_screen(void)
         f_add("TELECHARGEMENTS: CLIC/ENTREE OUVRIR  J/ECHAP FERMER");
     else if (find_open)
         f_add("RECHERCHE: ENTREE SUIVANT  ECHAP FERMER");
-    else
+    else if (nlines > BR_BODY) {
+        /* Compact scrollbar at the end of the help row: thumb '#' moves
+         * with the page offset, '-' is the remaining track. */
+        f_add("CTRL+T/N/W ONGLET TAB URL R RELOAD I IMG V VIDEO ");
+        int track = 8;
+        int thumb = (BR_BODY * track) / nlines;
+        if (thumb < 1) thumb = 1;
+        if (thumb > track) thumb = track;
+        int thumb_pos = max_scroll > 0 ? (scroll * (track - thumb)) / max_scroll : 0;
+        f_ink(INK_WARN);
+        for (int k = 0; k < track; k++)
+            f_ch(k >= thumb_pos && k < thumb_pos + thumb ? '-' : '.');
+        f_ink(INK_DIM);
+    } else
         f_add("CTRL+T/N/W ONGLET  TAB URL  R RELOAD  I IMG  V VIDEO");
     f_ch('\n');
     if (find_open) {
@@ -3411,7 +3427,9 @@ static int build_youtube_embedded(const char *h, unsigned n)
             scopy(ids[count], sizeof ids[count], id);
             count++;
             if (count == 1) {
-                o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1><p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a> | <a href=\"https://www.youtube.com/results?search_query=trending\">Tendances</a></p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
             }
             o = h_app(htmlbuf, o, "<p><a href=\"/watch?v=", sizeof htmlbuf);
             o = h_app(htmlbuf, o, id, sizeof htmlbuf);
@@ -3888,7 +3906,8 @@ static void build_youtube_html(const char *json, const char *vid)
     unsigned n = 0;
     n = h_app(htmlbuf, n, "<html><head><title>", sizeof htmlbuf);
     n = h_app_esc(htmlbuf, n, t, sizeof htmlbuf);
-    n = h_app(htmlbuf, n, "</title></head><body><h1>YouTube</h1><h2>", sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
+    n = h_app(htmlbuf, n, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a></p><h2>", sizeof htmlbuf);
     n = h_app_esc(htmlbuf, n, t, sizeof htmlbuf);
     n = h_app(htmlbuf, n, "</h2><p>Chaine: ", sizeof htmlbuf);
     n = h_app_esc(htmlbuf, n, a, sizeof htmlbuf);
@@ -5323,11 +5342,13 @@ static int github_blob_rewrite(char *s, unsigned n, unsigned *newlen)
 /* Issues list: collect /owner/repo/issues/<id> links with their titles. */
 static int github_issues_rewrite(char *s, unsigned n, unsigned *newlen)
 {
-    if (html_find(s, n, "/issues/", 0) < 0 &&
-        html_find(s, n, "route-controller\" content=\"issues\"", 0) < 0)
-        return 0;
-    if (html_find(s, n, "route-controller\" content=\"issues\"", 0) < 0 &&
+    int has_route = html_find(s, n, "route-controller\" content=\"issues\"", 0) >= 0 ||
+                    html_find(s, n, "issuesIndexContentRoute", 0) >= 0;
+    if (!has_route &&
+        html_find(s, n, "issues/", 0) < 0 &&
         html_find(s, n, "Issues ·", 0) < 0)
+        return 0;
+    if (!has_route && html_find(s, n, "Issues ·", 0) < 0)
         return 0;
     char base[160] = "", rd[BR_URL_MAX] = "", br[48] = "";
     if (!gh_scan_links(s, n, base, sizeof base, rd, sizeof rd, br, sizeof br)) return 0;
@@ -5341,9 +5362,11 @@ static int github_issues_rewrite(char *s, unsigned n, unsigned *newlen)
     hn = h_app(head, hn, "</title></head><body><h1>Issues</h1>", sizeof head);
     for (unsigned i = 0; i < hn && out < maxout; i++) s[out++] = head[i];
     gh_nav_append(s, &out, maxout, base, rd, 0);
+    int count = 0;
+    char ids[24][BR_URL_MAX];
+    char labels[24][BR_TITLE_MAX];
+    /* Static HTML links first. */
     unsigned pos = 0;
-    int seen[24]; char ids[24][BR_URL_MAX]; int count = 0;
-    (void)seen;
     while (pos < n && count < 24) {
         int h = html_find(s, n, "href=\"/", pos);
         if (h < 0) break;
@@ -5355,7 +5378,7 @@ static int github_issues_rewrite(char *s, unsigned n, unsigned *newlen)
         if (pl >= sizeof path) continue;
         for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
         path[pl] = '\0';
-        int isp = html_find(path, (unsigned)pl, "/issues/", 0);
+        int isp = html_find(path, pl, "/issues/", 0);
         if (isp <= 0) continue;
         const char *num = path + isp + 8;
         int digits = 0;
@@ -5365,6 +5388,61 @@ static int github_issues_rewrite(char *s, unsigned n, unsigned *newlen)
         for (int k = 0; k < count; k++) if (seq(ids[k], path)) { dup = 1; break; }
         if (dup) continue;
         scopy(ids[count], sizeof ids[count], path);
+        labels[count][0] = '\0';
+        count++;
+    }
+    /* GitHub also embeds the issue list as JSON (permalink + issue title). */
+    pos = 0;
+    while (pos < n && count < 24) {
+        int p = html_find(s, n, "\"permalink\":\"https://github.com", pos);
+        if (p < 0) break;
+        unsigned st = (unsigned)p + 31;
+        unsigned en = st;
+        while (en < n && s[en] != '"' && en - st < BR_URL_MAX - 1) en++;
+        pos = en;
+        char path[BR_URL_MAX];
+        unsigned pl = en - st;
+        if (pl < 9 || pl >= sizeof path) continue;
+        for (unsigned i = 0; i < pl; i++) path[i] = s[st + i];
+        path[pl] = '\0';
+        int isp = html_find(path, pl, "/issues/", 0);
+        if (isp <= 0) continue;
+        const char *num = path + isp + 8;
+        int digits = 0;
+        while (num[digits] >= '0' && num[digits] <= '9') digits++;
+        if (digits == 0 || num[digits] != '\0') continue;
+        int dup = 0;
+        for (int k = 0; k < count; k++) if (seq(ids[k], path)) { dup = 1; break; }
+        if (dup) continue;
+        scopy(ids[count], sizeof ids[count], path);
+        labels[count][0] = '\0';
+        /* Title as uppercase title string in the same JSON object. */
+        unsigned lim = 1400;
+        unsigned back = (unsigned)p > lim ? (unsigned)p - lim : 0;
+        int tp = -1;
+        unsigned q = back;
+        while (q + 9 < (unsigned)p) {
+            int t = html_find(s, (unsigned)p, "\"title\":\"", q);
+            if (t < 0) break;
+            tp = t;
+            q = (unsigned)t + 9;
+        }
+        if (tp >= 0) {
+            unsigned ts = (unsigned)tp + 9, te = ts;
+            while (te < (unsigned)p && s[te] != '"' && te - ts < BR_TITLE_MAX - 1) {
+                if (s[te] == '\\' && te + 1 < (unsigned)p) { te += 2; continue; }
+                te++;
+            }
+            unsigned ll = te - ts;
+            if (ll < BR_TITLE_MAX) {
+                unsigned k = 0;
+                for (unsigned z = 0; z < ll && k < BR_TITLE_MAX - 1; z++) {
+                    if (s[ts + z] == '\\' && z + 1 < ll) z++;
+                    labels[count][k++] = s[ts + z];
+                }
+                labels[count][k] = '\0';
+            }
+        }
         count++;
     }
     if (count == 0) {
@@ -5372,15 +5450,26 @@ static int github_issues_rewrite(char *s, unsigned n, unsigned *newlen)
         for (unsigned i = 0; none[i] && out + 1 < maxout; i++) s[out++] = none[i];
     } else {
         for (int k = 0; k < count; k++) {
-            char row[BR_URL_MAX + 64];
+            char row[BR_URL_MAX + BR_TITLE_MAX + 96];
             unsigned rn = 0;
             rn = h_app(row, rn, "<p><a href=\"", sizeof row);
             rn = h_app_esc(row, rn, ids[k], sizeof row);
-            rn = h_app(row, rn, "\">Issue ", sizeof row);
-            const char *num = ids[k] + 1;
-            while (*num && !(num[0] == 'i' && num[1] == 's' && num[2] == 's' && num[3] == 'u' && num[4] == 'e' && num[5] == 's' && num[6] == '/')) num++;
-            rn = h_app_esc(row, rn, num + 7, sizeof row);
-            rn = h_app(row, rn, "</a></p>", sizeof row);
+            rn = h_app(row, rn, "\">", sizeof row);
+            if (labels[k][0]) {
+                rn = h_app_esc(row, rn, labels[k], sizeof row);
+                const char *suffix = " (issue ";
+                rn = h_app(row, rn, suffix, sizeof row);
+                const char *num = ids[k] + 1;
+                while (*num && !(num[0] == 'i' && num[1] == 's' && num[2] == 's' && num[3] == 'u' && num[4] == 'e' && num[5] == 's' && num[6] == '/')) num++;
+                rn = h_app_esc(row, rn, num + 7, sizeof row);
+                rn = h_app(row, rn, ")</a></p>", sizeof row);
+            } else {
+                rn = h_app(row, rn, "Issue ", sizeof row);
+                const char *num = ids[k] + 1;
+                while (*num && !(num[0] == 'i' && num[1] == 's' && num[2] == 's' && num[3] == 'u' && num[4] == 'e' && num[5] == 's' && num[6] == '/')) num++;
+                rn = h_app_esc(row, rn, num + 7, sizeof row);
+                rn = h_app(row, rn, "</a></p>", sizeof row);
+            }
             if (out + rn + 2 >= maxout) break;
             for (unsigned i = 0; i < rn; i++) s[out++] = row[i];
         }
@@ -5464,6 +5553,36 @@ static int github_releases_rewrite(char *s, unsigned n, unsigned *newlen)
     return 1;
 }
 
+/* Google's sign-in page is rendered by JavaScript (no plain <form> in the
+ * HTML). Build a compact server-side form so the account login page is usable
+ * in the browser; submitted credentials go to Google's own ServiceLogin URL. */
+static int google_login_rewrite(char *s, unsigned n, unsigned *newlen)
+{
+    (void)n;
+    char out[1600];
+    unsigned o = 0;
+    const char *p = "<html><head><title>Connexion Google</title></head><body>"
+        "<h1>Connexion Google</h1>"
+        "Connectez-vous avec votre compte Google pour YouTube.<br>"
+        "<form method=\"POST\" action=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">"
+        "Adresse e-mail ou telephone:<br>"
+        "<input type=\"text\" name=\"identifier\" placeholder=\"Email\"><br>"
+        "Mot de passe:<br>"
+        "<input type=\"password\" name=\"Passwd\" placeholder=\"Mot de passe\"><br>"
+        "<input type=\"submit\" name=\"signIn\" value=\"Se connecter\"><br>"
+        "</form>"
+        "Session conservee par les cookies persistants de WindClone.<br>"
+        "<a href=\"https://www.youtube.com/\">Retour a YouTube</a>"
+        "</body></html>";
+    while (*p && o + 1 < sizeof out) out[o++] = *p++;
+    out[o] = '\0';
+    if (o + 1 >= BR_PAGE_MAX) return 0;
+    for (unsigned i = 0; i < o; i++) s[i] = out[i];
+    s[o] = '\0';
+    *newlen = o;
+    return 1;
+}
+
 static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 {
     int gh = html_find(s, n, "github.com/", 0) >= 0 ||
@@ -5479,6 +5598,7 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 static void load_fetched(void)
 {
     github_clean_mode = 0;
+    google_login_mode = 0;
     if (!fetch_done && !nav_has_url)
         fetch_result();
     int r = read_fetched();
@@ -5525,7 +5645,15 @@ static void load_fetched(void)
 
     if (!nav_youtube && display[0] != '\0') {
         unsigned glen = 0;
-        if (github_clean_page(page, plen, &glen)) {
+        if (starts(display, "https://accounts.google.com/") ||
+            starts(display, "http://accounts.google.com/")) {
+            if (google_login_rewrite(page, plen, &glen)) {
+                plen = glen;
+                github_clean_mode = 1;
+                google_login_mode = 1;
+                log_str("browser: google login form", "");
+            }
+        } else if (github_clean_page(page, plen, &glen)) {
             plen = glen;
             github_clean_mode = 1;
             log_str("browser: github clean html", "");
@@ -5622,7 +5750,9 @@ static void load_fetched(void)
                     yt_fb = build_youtube_embedded(last_html, (unsigned)sl);
             }
         }
-        unsigned nlen = br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
+        /* The compact Google login form is static HTML: keep it byte-exact
+         * instead of running the DOM serializer over the form controls. */
+        unsigned nlen = google_login_mode ? 0 : br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
         if (nlen != 0)
             plen = nlen;
         {
