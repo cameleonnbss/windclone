@@ -49,4 +49,13 @@ int  disk_data_slot(void);
  * so a later sync or shutdown cannot put the store header back over sector 0. */
 void disk_detach_for_install(void);
 
+/* WindClone data partition (MBR type 0x99) support. The installer writes a
+ * second MBR partition holding the persistent store; the boot fsck validates
+ * the header and index and reports corruption through disk_boot_message(). */
+uint64_t disk_store_base(void);
+uint64_t disk_store_sectors(void);
+int  disk_has_data_partition(void);
+const char *disk_boot_message(void);
+int  disk_was_corrupt(void);
+
 #endif
