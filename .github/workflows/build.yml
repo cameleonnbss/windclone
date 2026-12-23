@@ -128,6 +128,26 @@ jobs:
           print('CALENDARWIN OK')
           PY
 
+      - name: Horloge (clockwin)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso clockwin captures/clockwin.png > /tmp/shot-clockwin.log 2>&1
+          echo "=== clockwin log ==="; cat /tmp/shot-clockwin.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-clockwin.log','rb').read().decode('latin-1','replace')
+          need = ["clock: opened", "clock: tab stopwatch", "clock: stopwatch start",
+                  "clock: stopwatch lap 1", "clock: stopwatch stop", "clock: stopwatch reset",
+                  "clock: timer plus 10", "clock: timer start 10 s", "clock: alarm beep",
+                  "clock: timer done", "wm: notification pushed Horloge"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: clockwin missing %s' % n)
+          print('CLOCKWIN OK')
+          PY
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
