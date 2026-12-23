@@ -5034,6 +5034,7 @@ static void draw_ctx(void)
 #define NOTIF_W   300
 #define NOTIF_ROW 40
 static char notif_title[NOTIF_MAX][32];
+static char notif_time[NOTIF_MAX][8];
 
 /* Screenshot region selection (Win+Shift+S). */
 extern int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap);
@@ -5051,6 +5052,77 @@ static int  notif_icon[NOTIF_MAX];
 static int  notif_alarm[NOTIF_MAX];
 static int  notif_alarm_init = 0;
 
+static void notif_save(void)
+{
+    char buf[2048]; int o = 0;
+    for (int i = 0; i < notif_count; i++) {
+        const char *tm = notif_time[i][0] ? notif_time[i] : "--:--";
+        for (int j = 0; tm[j] && o < 2000; j++) buf[o++] = tm[j];
+        if (o < 2000) buf[o++] = '|';
+        char num[8]; int ni = 0, v = notif_icon[i] + 1;
+        if (v == 0) num[ni++] = '0';
+        else { char t[8]; int ti = 0; while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; } while (ti > 0) num[ni++] = t[--ti]; }
+        num[ni] = '\0';
+        for (int j = 0; num[j] && o < 2000; j++) buf[o++] = num[j];
+        if (o < 2000) buf[o++] = '|';
+        for (int j = 0; notif_title[i][j] && o < 2000; j++) buf[o++] = notif_title[i][j];
+        if (o < 2000) buf[o++] = '|';
+        for (int j = 0; notif_text[i][j] && o < 2000; j++) buf[o++] = notif_text[i][j];
+        if (o < 2000) buf[o++] = '\n';
+    }
+    buf[o] = '\0';
+    int idx = tmpfs_lookup("notifications");
+    if (notif_count == 0) {
+        if (idx >= 0) tmpfs_remove("notifications");
+        disk_save();
+        return;
+    }
+    if (idx < 0) idx = tmpfs_create("notifications");
+    if (idx >= 0) {
+        tmpfs_set_owner(idx, "");
+        tmpfs_truncate(idx);
+        tmpfs_write(idx, 0, buf, (uint64_t)o);
+    }
+    disk_save();
+}
+
+static void notif_load(void)
+{
+    notif_count = 0;
+    for (int i = 0; i < NOTIF_MAX; i++) notif_alarm[i] = -1;
+    notif_alarm_init = 1;
+    int idx = tmpfs_lookup("notifications");
+    if (idx < 0) return;
+    const char *d = (const char *)tmpfs_data(idx);
+    uint64_t sz = tmpfs_size(idx);
+    char buf[2048];
+    if (!d || sz == 0 || sz >= sizeof buf) return;
+    memcpy(buf, d, (size_t)sz); buf[sz] = '\0';
+    char *p = buf;
+    while (*p && notif_count < NOTIF_MAX) {
+        char *nl = p; while (*nl && *nl != '\n') nl++;
+        char saved = *nl; *nl = '\0';
+        char *f[4]; int fi = 0; char *q = p; f[0] = q;
+        while (*q) { if (*q == '|') { *q = '\0'; if (fi < 3) f[++fi] = q + 1; } q++; }
+        if (fi >= 3) {
+            int i = notif_count++;
+            int j = 0; while (f[0][j] && j < 7) { notif_time[i][j] = f[0][j]; j++; } notif_time[i][j] = '\0';
+            int iv = 0; for (char *c = f[1]; *c; c++) if (*c >= '0' && *c <= '9') iv = iv * 10 + (*c - '0');
+            notif_icon[i] = iv - 1;
+            j = 0; while (f[2][j] && j < 31) { notif_title[i][j] = f[2][j]; j++; } notif_title[i][j] = '\0';
+            j = 0; while (f[3][j] && j < 63) { notif_text[i][j] = f[3][j]; j++; } notif_text[i][j] = '\0';
+            notif_alarm[i] = -1;
+        }
+        if (!saved) break;
+        p = nl + 1;
+    }
+    if (notif_count > 0) {
+        serial_write("notif: restored ");
+        serial_write_dec((uint64_t)notif_count);
+        serial_write("\n");
+    }
+}
+
 static void notif_push(const char *t, const char *x, int icon)
 {
     if (!notif_alarm_init) { for (int i = 0; i < NOTIF_MAX; i++) notif_alarm[i] = -1; notif_alarm_init = 1; }
@@ -5058,7 +5130,8 @@ static void notif_push(const char *t, const char *x, int icon)
         notif_count++;
     for (int i = notif_count - 1; i > 0; i--) {
         int j = 0;
-        while (t && 0) {}
+        for (j = 0; j < 7 && notif_time[i-1][j]; j++) notif_time[i][j] = notif_time[i-1][j];
+        notif_time[i][j] = '\0';
         for (j = 0; j < 31 && notif_title[i-1][j]; j++) notif_title[i][j] = notif_title[i-1][j];
         notif_title[i][j] = '\0';
         for (j = 0; j < 63 && notif_text[i-1][j]; j++) notif_text[i][j] = notif_text[i-1][j];
@@ -5067,6 +5140,14 @@ static void notif_push(const char *t, const char *x, int icon)
         notif_alarm[i] = notif_alarm[i-1];
     }
     notif_alarm[0] = -1;
+    int nh = 0, nm = 0, ns = 0;
+    rtc_now(&nh, &nm, &ns);
+    notif_time[0][0] = (char)('0' + (nh / 10) % 10);
+    notif_time[0][1] = (char)('0' + nh % 10);
+    notif_time[0][2] = ':';
+    notif_time[0][3] = (char)('0' + (nm / 10) % 10);
+    notif_time[0][4] = (char)('0' + nm % 10);
+    notif_time[0][5] = '\0';
     int j = 0;
     while (t && t[j] && j < 31) { notif_title[0][j] = t[j]; j++; }
     notif_title[0][j] = '\0';
@@ -5076,6 +5157,10 @@ static void notif_push(const char *t, const char *x, int icon)
     notif_icon[0] = icon;
     notif_last_push = timer_ticks();
     painted_once = 0;
+    notif_save();
+    serial_write("notif: saved ");
+    serial_write_dec((uint64_t)notif_count);
+    serial_write("\n");
     if (notif_count == 1)
         klog("wm: notification badge");
     klog("wm: notification pushed %s", t ? t : "");
@@ -5110,9 +5195,11 @@ static void notif_push_alarm(const char *t, const char *x, int icon, int alarm_i
 static void notif_clear(void)
 {
     notif_count = 0;
-    for (int i = 0; i < NOTIF_MAX; i++) notif_alarm[i] = -1;
+    for (int i = 0; i < NOTIF_MAX; i++) { notif_alarm[i] = -1; notif_title[i][0] = '\0'; notif_text[i][0] = '\0'; notif_time[i][0] = '\0'; }
     painted_once = 0;
+    notif_save();
     klog("wm: notifications cleared");
+    serial_write("notif: cleared\n");
 }
 
 static void notif_close(void)
@@ -8156,6 +8243,8 @@ static void handle_press(int mx, int my, int W, int H)
             toast_open = 0;
             notif_open = 1;
             painted_once = 0;
+            klog("wm: notifications opened");
+            serial_write("notif: opened\n");
             return;
         }
         toast_open = 0;
@@ -8194,6 +8283,8 @@ static void handle_press(int mx, int my, int W, int H)
                 }
                 for (int i = row; i < notif_count - 1; i++) {
                     int j;
+                    for (j = 0; j < 7 && notif_time[i+1][j]; j++) notif_time[i][j] = notif_time[i+1][j];
+                    notif_time[i][j] = '\0';
                     for (j = 0; j < 31 && notif_title[i+1][j]; j++) notif_title[i][j] = notif_title[i+1][j];
                     notif_title[i][j] = '\0';
                     for (j = 0; j < 63 && notif_text[i+1][j]; j++) notif_text[i][j] = notif_text[i+1][j];
@@ -8203,6 +8294,8 @@ static void handle_press(int mx, int my, int W, int H)
                 }
                 notif_count--;
                 notif_alarm[notif_count] = -1;
+                notif_save();
+                serial_write("notif: dismissed\n");
                 painted_once = 0;
                 /* open the related app */
                 if (nicon >= 0 && nicon < WIN_TOTAL) {
@@ -8529,6 +8622,7 @@ static void handle_press(int mx, int my, int W, int H)
             notif_open = !notif_open;
             painted_once = 0;
             klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
+            serial_write(notif_open ? "notif: opened\n" : "notif: closed\n");
             return;
         }
         /* Battery slot and the rest of the tray open quick settings too. */
@@ -9553,6 +9647,51 @@ int desktop_account_has_password(void)
     return login_has_pw;
 }
 
+int desktop_account_change_password(const char *oldp, const char *newp)
+{
+    int i = login_sel_account;
+    if (i < 0 || i >= login_account_count) return -3;
+    if (login_account_has_pw[i]) {
+        uint8_t h[32];
+        sha256_ctx c; sha256_init(&c);
+        sha256_update(&c, login_account_salt[i], 16);
+        const char *op = oldp ? oldp : "";
+        int ol = 0; while (op[ol]) ol++;
+        if (ol > 0) sha256_update(&c, op, (size_t)ol);
+        sha256_final(&c, h);
+        if (memcmp(h, login_account_hash[i], 32) != 0) {
+            serial_write("account: password wrong user=");
+            serial_write(login_account_names[i]);
+            serial_write("\n");
+            return -1;
+        }
+    } else if (oldp && oldp[0]) {
+        serial_write("account: password wrong user=");
+        serial_write(login_account_names[i]);
+        serial_write("\n");
+        return -1;
+    }
+    const char *np = newp ? newp : "";
+    int nl = 0; while (np[nl]) nl++;
+    if (nl == 0) return -2;
+    if (nl > 31) return -4;
+    for (int k = 0; k < 16; k++)
+        login_account_salt[i][k] = (uint8_t)(timer_ticks() + (uint64_t)i * 53 + (uint64_t)k * 37 + (unsigned char)np[0] * 11);
+    login_account_has_salt[i] = 1;
+    sha256_ctx c; sha256_init(&c);
+    sha256_update(&c, login_account_salt[i], 16);
+    sha256_update(&c, np, (size_t)nl);
+    sha256_final(&c, login_account_hash[i]);
+    login_account_has_pw[i] = 1;
+    login_sync_from_account(i);
+    login_save_accounts();
+    disk_save();
+    serial_write("account: password changed user=");
+    serial_write(login_account_names[i]);
+    serial_write("\n");
+    return 0;
+}
+
 void desktop_account_set_name(const char *name)
 {
     if (!name || !name[0]) return;
@@ -9658,6 +9797,7 @@ void desktop_account_load(void)
         login_save_accounts();
     }
     login_load_accounts();
+    notif_load();
     int idx = tmpfs_lookup("etc/hostname");
     if (idx >= 0) {
         /* store pcname not strictly needed for login */
@@ -11549,6 +11689,10 @@ void desktop_frame(void)
                 }
                 gfx_text_ui_bold(x + 32, ry, notif_title[i], C_INK);
                 gfx_text_ui(x + 32, ry + 16, notif_text[i], C_MUTED);
+                if (notif_time[i][0]) {
+                    int tw = gfx_text_ui_width(notif_time[i]);
+                    gfx_text_ui(x + NOTIF_W - 12 - tw, ry, notif_time[i], C_MUTED);
+                }
                 if (notif_alarm[i] >= 0) {
                     int by = ry + 12;
                     gfx_round_rect(x + 172, by, 50, 18, 4, C_ACCENT);

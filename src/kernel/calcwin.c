@@ -19,6 +19,12 @@ static int sci = 0;
 static int hist_open = 0;
 static int hist_sel = -1;
 static int result_shown = 0;   /* display holds a result: a digit starts fresh */
+static int conv = 0;           /* conversion mode: length, weight, temperature */
+static int conv_cat = 0;       /* 0 length, 1 weight, 2 temperature */
+static int conv_from = 1, conv_to = 3;
+static char conv_buf[24];
+static int conv_len = 0;
+static char conv_out[48];
 
 static char expr[256];
 static int expr_len = 0;
@@ -575,8 +581,204 @@ static void mem_clear(void){
     calc_save();
 }
 
+/* ---- unit conversion -------------------------------------------------- */
+typedef struct { const char *name; long long factor; } conv_unit;
+/* Factors are millionths of the base unit (metre or kilogram), so metric
+ * conversions stay exact instead of rounding a small fixed-point factor. */
+static const conv_unit conv_len_units[] = {
+    { "m", 1000000LL },
+    { "km", 1000000000LL },
+    { "cm", 10000LL },
+    { "mile", 1609344000LL },
+    { "pied", 304800LL },
+};
+static const conv_unit conv_wt_units[] = {
+    { "kg", 1000000LL },
+    { "g", 1000LL },
+    { "lb", 453592LL },
+    { "oz", 28350LL },
+    { "tonne", 1000000000LL },
+};
+static const char *conv_temp_names[] = { "\xC2\xB0" "C", "\xC2\xB0" "F", "K" };
+static int conv_ucount(void) { return conv_cat == 2 ? 3 : 5; }
+static const char *conv_uname(int i) {
+    if (conv_cat == 0) return conv_len_units[i].name;
+    if (conv_cat == 1) return conv_wt_units[i].name;
+    return conv_temp_names[i];
+}
+static long long conv_ufactor(int i) {
+    if (conv_cat == 0) return conv_len_units[i].factor;
+    return conv_wt_units[i].factor;
+}
+static const char *conv_cat_name(int c) {
+    return c == 0 ? "longueur" : c == 1 ? "poids" : "temperature";
+}
+static void conv_defaults(void) {
+    if (conv_cat == 0) { conv_from = 1; conv_to = 3; }
+    else if (conv_cat == 1) { conv_from = 0; conv_to = 2; }
+    else { conv_from = 0; conv_to = 1; }
+}
+static int conv_parse(const char *s, long long *out) {
+    int i = 0, neg = 0, fd = 0, any = 0, dot = 0;
+    long long ip = 0, frac = 0;
+    if (s[i] == '-') { neg = 1; i++; }
+    for (; s[i]; i++) {
+        char c = s[i];
+        if (c >= '0' && c <= '9') {
+            any = 1;
+            if (!dot) ip = ip * 10 + (c - '0');
+            else if (fd < 9) { frac = frac * 10 + (c - '0'); fd++; }
+        } else if (c == '.' && !dot) { dot = 1; }
+        else return 0;
+    }
+    if (!any) return 0;
+    long long v = ip * SCALE;
+    if (fd > 0) {
+        long long p10 = 1; for (int k = 0; k < fd; k++) p10 *= 10;
+        v += (frac * SCALE) / p10;
+    }
+    *out = neg ? -v : v;
+    return 1;
+}
+static void format_conv(long long r, char *out, int cap) {
+    int n = 0, neg = r < 0;
+    if (neg) r = -r;
+    long long ip = r / SCALE;
+    long long rem = r % SCALE;
+    int fr = (int)((rem * 1000 + SCALE / 2) / SCALE);
+    if (fr >= 1000) { ip++; fr -= 1000; }
+    if (neg) out[n++] = '-';
+    char tmp[32]; int ti = 0;
+    if (ip == 0) tmp[ti++] = '0';
+    else { char r2[32]; int rt = 0; long long m = ip; while (m > 0 && rt < 30) { r2[rt++] = (char)('0' + m % 10); m /= 10; } while (rt > 0) tmp[ti++] = r2[--rt]; }
+    for (int k = 0; k < ti && n < cap - 1; k++) out[n++] = tmp[k];
+    if (fr > 0 && n < cap - 1) {
+        char d[3]; d[0] = (char)('0' + fr / 100); d[1] = (char)('0' + (fr / 10) % 10); d[2] = (char)('0' + fr % 10);
+        int last = 2; while (last > 0 && d[last] == '0') last--;
+        out[n++] = ',';
+        for (int k = 0; k <= last && n < cap - 1; k++) out[n++] = d[k];
+    }
+    out[n] = '\0';
+}
+static long long conv_ratio(long long v, long long from, long long to) {
+    int neg = v < 0;
+    unsigned long long uv = neg ? (unsigned long long)(-v) : (unsigned long long)v;
+    unsigned __int128 n = (unsigned __int128)uv * (unsigned long long)from;
+    unsigned long long q = udiv128(n, (unsigned long long)to);
+    return neg ? -(long long)q : (long long)q;
+}
+static long long conv_to_base_temp(long long v) {
+    if (conv_from == 0) return v;
+    if (conv_from == 1) return ((v - 32 * SCALE) * 5) / 9;
+    return v - (27315 * SCALE) / 100;
+}
+static long long conv_from_base_temp(long long b) {
+    if (conv_to == 0) return b;
+    if (conv_to == 1) return (b * 9) / 5 + 32 * SCALE;
+    return b + (27315 * SCALE) / 100;
+}
+static void conv_update(int logit) {
+    conv_out[0] = '\0';
+    if (conv_len == 0) return;
+    long long v = 0;
+    if (!conv_parse(conv_buf, &v)) return;
+    long long res = conv_cat < 2
+        ? conv_ratio(v, conv_ufactor(conv_from), conv_ufactor(conv_to))
+        : conv_from_base_temp(conv_to_base_temp(v));
+    char num[48]; format_conv(res, num, (int)sizeof num);
+    int n = 0;
+    while (num[n] && n < 40) { conv_out[n] = num[n]; n++; }
+    conv_out[n++] = ' ';
+    const char *un = conv_uname(conv_to);
+    for (int k = 0; un[k] && n < 47; k++) conv_out[n++] = un[k];
+    conv_out[n] = '\0';
+    if (logit) {
+        serial_write("calc: conversion ");
+        serial_write(conv_buf);
+        serial_write(" ");
+        serial_write(conv_uname(conv_from));
+        serial_write(" = ");
+        serial_write(num);
+        serial_write(" ");
+        serial_write(un);
+        serial_write("\n");
+    }
+}
+static void conv_clear(void) {
+    conv_len = 0; conv_buf[0] = '\0'; conv_out[0] = '\0';
+}
+static void conv_input_char(char c) {
+    if (c == '-') {
+        if (conv_len != 0) return;
+    } else if (c == '.') {
+        for (int i = 0; i < conv_len; i++) if (conv_buf[i] == '.') return;
+        if (conv_len == 0) { conv_buf[conv_len++] = '0'; }
+    } else if (!(c >= '0' && c <= '9')) return;
+    if (conv_len >= (int)sizeof conv_buf - 1) return;
+    conv_buf[conv_len++] = c; conv_buf[conv_len] = '\0';
+    if (c == '-') { conv_out[0] = '\0'; return; }
+    conv_update(1);
+}
+static void conv_backspace(void) {
+    if (conv_len > 0) conv_buf[--conv_len] = '\0';
+    conv_update(conv_len > 0);
+}
+static void conv_set_cat(int cat) {
+    if (cat < 0 || cat > 2) return;
+    conv_cat = cat;
+    conv_defaults();
+    conv_clear();
+    serial_write("calc: conversion categorie ");
+    serial_write(conv_cat_name(cat));
+    serial_write("\n");
+}
+
+static void conv_cat_rect(int x, int y, int w, int h, int cat, int *bx, int *by, int *bw, int *bh) {
+    int disp_h = h / 3, gap = 4;
+    *bw = (w - 16 - 2 * gap) / 3;
+    *bx = x + 8 + cat * (*bw + gap);
+    *by = y + disp_h + 6;
+    *bh = 26;
+}
+static void conv_unit_rect(int x, int y, int w, int h, int row, int idx, int *bx, int *by, int *bw, int *bh) {
+    int disp_h = h / 3, gap = 4, n = conv_ucount();
+    int left = x + 8 + 34, avail = w - 16 - 34;
+    *bw = (avail - (n - 1) * gap) / n;
+    *bx = left + idx * (*bw + gap);
+    *by = y + disp_h + (row ? 68 : 38);
+    *bh = 24;
+}
+static void conv_key_rect(int x, int y, int w, int h, int r, int c, int *bx, int *by, int *bw, int *bh) {
+    int disp_h = h / 3, gap = 4;
+    int top = y + disp_h + 100;
+    *bw = (w - 16 - 3 * gap) / 4;
+    *bh = (h - disp_h - 100 - 8 - 3 * gap) / 4;
+    *bx = x + 8 + c * (*bw + gap);
+    *by = top + r * (*bh + gap);
+}
+static const char *conv_key_label(int r, int c) {
+    static const char *keys[4][4] = {
+        { "7", "8", "9", "C" },
+        { "4", "5", "6", "DEL" },
+        { "1", "2", "3", "Inverser" },
+        { "0", ".", "-", "Convertir" },
+    };
+    return keys[r][c];
+}
+static void conv_toggle(void) {
+    if (conv) {
+        conv = 0; sci = 0;
+        serial_write("calc: mode standard\n");
+    } else {
+        conv = 1; sci = 0; hist_open = 0;
+        conv_cat = 0; conv_defaults(); conv_clear();
+        serial_write("calc: mode conversion\n");
+    }
+    calc_save();
+}
+
 void calcwin_open(void){
-    active=1; clear_all(); hist_open=0; hist_sel=-1;
+    active=1; clear_all(); hist_open=0; hist_sel=-1; conv=0;
     calc_load();
     serial_write("calc: ready\n");
 }
@@ -591,6 +793,15 @@ void calcwin_close(void){
 void calcwin_key(int ch){
     if(!active) return;
     if(ch=='q'||ch=='Q'||ch==17){ calcwin_close(); return; }
+    if(ch=='u'||ch=='U'){ conv_toggle(); return; }
+    if(conv){
+        if(ch>='0'&&ch<='9'){ conv_input_char((char)ch); return; }
+        if(ch=='.'||ch=='-'){ conv_input_char((char)ch); return; }
+        if(ch=='\b'){ conv_backspace(); return; }
+        if(ch=='\n'||ch=='='){ conv_update(1); return; }
+        if(ch=='c'||ch=='C'||ch==27){ conv_clear(); serial_write("calc: cleared\n"); return; }
+        return;
+    }
     if(ch=='s'||ch=='S'){
         sci=!sci;
         calc_save();
@@ -633,12 +844,56 @@ static void btn_rect(int wx,int wy,int ww,int wh,int r,int c,int *x,int *y,int *
 
 void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     if(!active) return;
+    /* conversion toggle button below the history button */
+    int cvx=wx+ww-92, cvy=wy+34, cvw=84, cvh=20;
+    if(mx>=cvx&&mx<cvx+cvw&&my>=cvy&&my<cvy+cvh){ conv_toggle(); return; }
     /* history toggle button: top right of display */
     int hx=wx+ww-60, hy=wy+8, hw=52, hh=22;
-    if(mx>=hx&&mx<hx+hw&&my>=hy&&my<hy+hh){ hist_open=!hist_open; return; }
+    if(!conv && mx>=hx&&mx<hx+hw&&my>=hy&&my<hy+hh){ hist_open=!hist_open; return; }
     /* sci toggle */
     int sx=wx+8, sy=wy+8, sw=90, sh=22;
-    if(mx>=sx&&mx<sx+sw&&my>=sy&&my<sy+sh){ sci=!sci; calc_save(); serial_write(sci?"calc: mode scientifique\n":"calc: mode standard\n"); return; }
+    if(mx>=sx&&mx<sx+sw&&my>=sy&&my<sy+sh){
+        if (conv) { conv_toggle(); return; }
+        sci=!sci; calc_save(); serial_write(sci?"calc: mode scientifique\n":"calc: mode standard\n"); return;
+    }
+    if(conv){
+        for(int i=0;i<3;i++){
+            int bx,by,bw,bh; conv_cat_rect(wx,wy,ww,wh,i,&bx,&by,&bw,&bh);
+            if(mx>=bx&&mx<bx+bw&&my>=by&&my<by+bh){ conv_set_cat(i); return; }
+        }
+        int n=conv_ucount();
+        for(int row=0;row<2;row++){
+            for(int i=0;i<n;i++){
+                int bx,by,bw,bh; conv_unit_rect(wx,wy,ww,wh,row,i,&bx,&by,&bw,&bh);
+                if(mx>=bx&&mx<bx+bw&&my>=by&&my<by+bh){
+                    if(row==0) conv_from=i; else conv_to=i;
+                    serial_write("calc: conversion unite ");
+                    serial_write(row==0?"source ":"cible ");
+                    serial_write(conv_uname(i));
+                    serial_write("\n");
+                    conv_update(conv_len>0);
+                    return;
+                }
+            }
+        }
+        for(int r=0;r<4;r++){
+            for(int c=0;c<4;c++){
+                int bx,by,bw,bh; conv_key_rect(wx,wy,ww,wh,r,c,&bx,&by,&bw,&bh);
+                if(mx>=bx&&mx<bx+bw&&my>=by&&my<by+bh){
+                    const char *lab=conv_key_label(r,c);
+                    if(lab[0]>='0'&&lab[0]<='9'&&lab[1]=='\0') conv_input_char(lab[0]);
+                    else if(lab[0]=='.'&&lab[1]=='\0') conv_input_char('.');
+                    else if(lab[0]=='-'&&lab[1]=='\0') conv_input_char('-');
+                    else if(lab[0]=='C'&&lab[1]=='\0'){ conv_clear(); serial_write("calc: cleared\n"); }
+                    else if(lab[0]=='D'){ conv_backspace(); }
+                    else if(lab[0]=='I'){ int t=conv_from; conv_from=conv_to; conv_to=t; serial_write("calc: conversion inverse\n"); conv_update(conv_len>0); }
+                    else if(lab[0]=='C'&&lab[1]=='o'){ conv_update(1); }
+                    return;
+                }
+            }
+        }
+        return;
+    }
     /* memory buttons: M+, M-, MR, MC */
     if(my>=sy&&my<sy+sh){
         if(mx>=wx+104&&mx<wx+148){ mem_store(); return; }
@@ -698,6 +953,72 @@ void calcwin_draw(int x,int y,int w,int h){
     if(!active) return;
     /* background */
     gfx_fill(x,y,w,h,gfx_rgb(0xF3,0xF3,0xF3));
+    if(conv){
+        int disp_h=h/3;
+        gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
+        gfx_fill(x+8,y+8,90,22,gfx_rgb(0xE0,0xE0,0xE0));
+        gfx_frame(x+8,y+8,90,22,gfx_rgb(0xC0,0xC0,0xC0));
+        gfx_text_ui(x+14,y+14,"Standard",gfx_rgb(0,0,0));
+        gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0x00,0x78,0xD4));
+        gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0x00,0x60,0xC0));
+        gfx_text_ui(x+w-86,y+38,"Conversion",gfx_rgb(0xFF,0xFF,0xFF));
+        char inl[72]; int n=0; const char *pre="Valeur : ";
+        for(int i=0;pre[i];i++) inl[n++]=pre[i];
+        const char *src=conv_len?conv_buf:"0";
+        for(int i=0;src[i]&&n<56;i++) inl[n++]=src[i];
+        inl[n++]=' ';
+        const char *fu=conv_uname(conv_from);
+        for(int i=0;fu[i]&&n<66;i++) inl[n++]=fu[i];
+        inl[n]='\0';
+        gfx_text_ui(x+14,y+40,inl,gfx_rgb(0x55,0x55,0x55));
+        if(conv_out[0]){
+            char resl[64]; int rn=0; resl[rn++]='='; resl[rn++]=' ';
+            for(int i=0;conv_out[i]&&rn<62;i++) resl[rn++]=conv_out[i];
+            resl[rn]='\0';
+            int tw=gfx_text_ui_width(resl);
+            gfx_text_ui(x+w-14-tw,y+disp_h-28,resl,gfx_rgb(0,0,0));
+        } else {
+            const char *rh="= ?";
+            int tw=gfx_text_ui_width(rh);
+            gfx_text_ui(x+w-14-tw,y+disp_h-28,rh,gfx_rgb(0x88,0x88,0x88));
+        }
+        static const char *cats[3]={"Longueur","Poids","Temperature"};
+        for(int i=0;i<3;i++){
+            int bx,by,bw,bh; conv_cat_rect(x,y,w,h,i,&bx,&by,&bw,&bh);
+            int sel=conv_cat==i;
+            gfx_fill(bx,by,bw,bh,sel?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xE8,0xE8,0xE8));
+            gfx_frame(bx,by,bw,bh,gfx_rgb(0xB0,0xB0,0xB0));
+            const char *lab=cats[i];
+            int lw=gfx_text_ui_width(lab);
+            gfx_text_ui(bx+(bw-lw)/2,by+7,lab,sel?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0,0,0));
+        }
+        gfx_text_ui(x+10,y+disp_h+44,"De",gfx_rgb(0x55,0x55,0x55));
+        gfx_text_ui(x+10,y+disp_h+74,"Vers",gfx_rgb(0x55,0x55,0x55));
+        int un=conv_ucount();
+        for(int row=0;row<2;row++){
+            for(int i=0;i<un;i++){
+                int bx,by,bw,bh; conv_unit_rect(x,y,w,h,row,i,&bx,&by,&bw,&bh);
+                int sel=(row==0?conv_from:conv_to)==i;
+                gfx_fill(bx,by,bw,bh,sel?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xFF,0xFF,0xFF));
+                gfx_frame(bx,by,bw,bh,gfx_rgb(0xB0,0xB0,0xB0));
+                const char *lab=conv_uname(i);
+                int lw=gfx_text_ui_width(lab);
+                gfx_text_ui(bx+(bw-lw)/2,by+6,lab,sel?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0,0,0));
+            }
+        }
+        for(int r=0;r<4;r++){
+            for(int c=0;c<4;c++){
+                int bx,by,bw,bh; conv_key_rect(x,y,w,h,r,c,&bx,&by,&bw,&bh);
+                gfx_fill(bx,by,bw,bh,gfx_rgb(0xFF,0xFF,0xFF));
+                gfx_frame(bx,by,bw,bh,gfx_rgb(0xC0,0xC0,0xC0));
+                const char *lab=conv_key_label(r,c);
+                int lw=gfx_text_ui_width(lab);
+                gfx_text_ui(bx+(bw-lw)/2,by+(bh-12)/2,lab,gfx_rgb(0,0,0));
+            }
+        }
+        return;
+    }
     /* display area */
     int disp_h = h/3;
     gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
@@ -727,8 +1048,11 @@ void calcwin_draw(int x,int y,int w,int h){
     gfx_fill(x+248,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
     gfx_frame(x+248,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
     gfx_text_ui(x+254,y+14,"MC", gfx_rgb(0,0,0));
-    gfx_text_ui(x+14,y+40,"Clavier : 0-9 . + - * / ^ ( )  Entree =", gfx_rgb(0x88,0x88,0x88));
-    gfx_text_ui(x+14,y+54,"s: Standard/Scientifique  m/r/n: M+/MR/MC  c: effacer  q: fermer", gfx_rgb(0x88,0x88,0x88));
+    gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
+    gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
+    gfx_text_ui(x+w-84,y+38,"Conversion",gfx_rgb(0,0,0));
+    gfx_text_ui(x+14,y+40,"Clavier : 0-9 . + - * / Entree =", gfx_rgb(0x88,0x88,0x88));
+    gfx_text_ui(x+14,y+54,"s: mode  u: conv.  c: effacer  q: fermer", gfx_rgb(0x88,0x88,0x88));
     /* grid */
     int nr=nrows(), nc=ncols();
     for(int r=0;r<nr;r++){

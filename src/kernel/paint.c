@@ -40,6 +40,8 @@ static int tool = 0;   /* 0 pencil 1 line 2 rect 3 circle 4 fill 5 select 6 text
 static int clip_valid = 0;
 static int clip_x0, clip_y0, clip_w, clip_h;
 static int sel_x1, sel_y1, sel_dragging = 0;
+static int sel_moving = 0, sel_move_dx = 0, sel_move_dy = 0;
+static int sel_src_x0 = 0, sel_src_y0 = 0;
 static uint32_t clip_buf[CW * CH];
 static int text_edit = 0;
 static int text_x, text_y;
@@ -832,6 +834,22 @@ static void sel_normalize(int *x0, int *y0, int *w, int *h) {
     *x0 = ax; *y0 = ay; *w = bx - ax + 1; *h = by - ay + 1;
 }
 
+static void sel_move_apply(int nx, int ny) {
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    if (nx + clip_w > CW) nx = CW - clip_w;
+    if (ny + clip_h > CH) ny = CH - clip_h;
+    for (int i = 0; i < CW * CH; i++) canvas[i] = shape_backup[i];
+    for (int y = 0; y < clip_h; y++)
+        for (int x = 0; x < clip_w; x++)
+            canvas[(sel_src_y0 + y) * CW + sel_src_x0 + x] = 0xFFFFFFu;
+    for (int y = 0; y < clip_h; y++)
+        for (int x = 0; x < clip_w; x++)
+            canvas[(ny + y) * CW + nx + x] = clip_buf[y * clip_w + x];
+    clip_x0 = nx; clip_y0 = ny;
+    sel_x1 = nx + clip_w - 1; sel_y1 = ny + clip_h - 1;
+}
+
 static void sel_copy(void) {
     if (!clip_valid) { serial_write("paint: copy empty\n"); return; }
     for (int y = 0; y < clip_h; y++)
@@ -926,7 +944,7 @@ void paint_open(void) {
     copy_n(dlg_dir, "/docs", sizeof dlg_dir);
     color_idx = 0; brush = 2; eraser = 0; tool = 0;
     sample_color = 0; color_sampled = 0;
-    clip_valid = 0; sel_dragging = 0; text_edit = 0; text_len = 0; text_buf[0] = '\0';
+    clip_valid = 0; sel_dragging = 0; sel_moving = 0; text_edit = 0; text_len = 0; text_buf[0] = '\0';
     undo_n = 0;
     prev_x = -1; prev_y = -1; was_left = 0; stroke_pixels = 0; stroking = 0;
     esc_state = 0;
@@ -1363,6 +1381,21 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
                 return 1;
             }
             if (tool == 5) {
+                if (clip_valid && cx >= clip_x0 && cx < clip_x0 + clip_w &&
+                    cy >= clip_y0 && cy < clip_y0 + clip_h) {
+                    undo_push();
+                    for (int i = 0; i < CW * CH; i++) shape_backup[i] = canvas[i];
+                    for (int y = 0; y < clip_h; y++)
+                        for (int x = 0; x < clip_w; x++)
+                            clip_buf[y * clip_w + x] = canvas[(clip_y0 + y) * CW + clip_x0 + x];
+                    sel_src_x0 = clip_x0; sel_src_y0 = clip_y0;
+                    sel_move_dx = cx - clip_x0; sel_move_dy = cy - clip_y0;
+                    sel_moving = 1; sel_dragging = 0; stroking = 1;
+                    sel_move_apply(clip_x0, clip_y0);
+                    was_left = left;
+                    return 1;
+                }
+                clip_valid = 0; sel_moving = 0;
                 shape_x0 = cx; shape_y0 = cy;
                 sel_x1 = cx; sel_y1 = cy;
                 sel_dragging = 1;
@@ -1396,6 +1429,11 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         }
     } else if (left && stroking) {
         if (tool == 5) {
+            if (sel_moving) {
+                sel_move_apply(cx - sel_move_dx, cy - sel_move_dy);
+                was_left = left;
+                return 1;
+            }
             if (cx < 0) cx = 0;
             if (cx >= CW) cx = CW - 1;
             if (cy < 0) cy = 0;
@@ -1418,6 +1456,20 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         return 1;
     } else if (!left && was_left && stroking) {
         if (tool == 5) {
+            if (sel_moving) {
+                sel_moving = 0; sel_dragging = 0; stroking = 0;
+                serial_write("paint: move ");
+                serial_write_dec((uint64_t)clip_w);
+                serial_write("x");
+                serial_write_dec((uint64_t)clip_h);
+                serial_write(" to ");
+                serial_write_dec((uint64_t)clip_x0);
+                serial_write(",");
+                serial_write_dec((uint64_t)clip_y0);
+                serial_write("\n");
+                prev_x = -1; prev_y = -1; was_left = 0;
+                return 1;
+            }
             int sx, sy, sw, sh;
             sel_normalize(&sx, &sy, &sw, &sh);
             clip_x0 = sx; clip_y0 = sy; clip_w = sw; clip_h = sh; clip_valid = 1;

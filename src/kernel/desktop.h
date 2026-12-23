@@ -91,6 +91,7 @@ void desktop_trash_changed(void);
  * reboot until a writable disk exists. */
 int  desktop_account_has_password(void);
 void desktop_account_set_name(const char *name);
+int  desktop_account_change_password(const char *oldp, const char *newp);
 int  desktop_account_add(const char *name, const char *password);
 int  desktop_account_azerty(void);
 void desktop_account_load(void);

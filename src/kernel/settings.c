@@ -60,6 +60,12 @@ static int add_pw_len;
 static int add_focus;           /* 0 none, 1 name, 2 password */
 static char add_status[64];
 
+/* Password change form on the Accounts page. */
+static char pw_old[32], pw_new[32], pw_confirm[32];
+static int pw_len[3];
+static int pw_focus;             /* 0 none, 1 old, 2 new, 3 confirm */
+static char pw_status[64];
+
 /* Manual DNS field on the Network page. */
 static int dns_edit;
 static char dns_buf[16];
@@ -741,9 +747,9 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x + 176 + (180 - gfx_text_ui_width(disp_editing ? "Valider" : "Changer l'affichage")) / 2, y + 356,
                 disp_editing ? "Valider" : "Changer l'affichage", C_WHITE_S);
 
-    /* Add-account form: name plus optional password. */
+    /* Add-account form: name plus optional password (left column). */
     gfx_text_ui_bold(x, y + 392, "Ajouter un compte", C_INK_S);
-    int nfx = x, nfy = y + 416, nfw = w - 40, nfh = 24;
+    int nfx = x, nfy = y + 416, nfw = 254, nfh = 24;
     gfx_round_rect(nfx, nfy, nfw, nfh, 4, C_FIELD_S);
     gfx_round_rect(nfx, nfy, nfw, nfh, 4, add_focus == 1 ? C_ACCENT_S : C_BORDER_S);
     if (add_name_len > 0) gfx_text_ui(nfx + 8, nfy + 5, add_name, C_INK_S);
@@ -769,7 +775,32 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(x, y + 478, 160, 28, 4, C_ACCENT_S);
     gfx_text_ui(x + (160 - gfx_text_ui_width("Ajouter un compte")) / 2, y + 505 - 20,
                 "Ajouter un compte", C_WHITE_S);
-    if (add_status[0]) gfx_text_ui(x + 172, y + 484, add_status, C_MUTED_S);
+    if (add_status[0]) gfx_text_ui(x, y + 538, add_status, C_MUTED_S);
+
+    /* Password change form (right column). */
+    gfx_text_ui_bold(x + 266, y + 392, "Changer le mot de passe", C_INK_S);
+    const char *plabels[3] = { "Ancien mot de passe", "Nouveau mot de passe", "Confirmer le nouveau" };
+    char *pbufs[3] = { pw_old, pw_new, pw_confirm };
+    for (int i = 0; i < 3; i++) {
+        int fx = x + 266, fy = y + 416 + i * 30, fw = 234, fh = 24;
+        gfx_round_rect(fx, fy, fw, fh, 4, C_FIELD_S);
+        gfx_round_rect(fx, fy, fw, fh, 4, pw_focus == i + 1 ? C_ACCENT_S : C_BORDER_S);
+        if (pw_len[i] > 0) {
+            char mask[32]; int k = 0;
+            while (k < pw_len[i] && k < 31) { mask[k] = '*'; k++; }
+            mask[k] = '\0';
+            gfx_text_ui(fx + 8, fy + 5, mask, C_INK_S);
+            if (pw_focus == i + 1) gfx_fill(fx + 8 + gfx_text_ui_width(mask), fy + 3, 1, fh - 6, C_INK_S);
+        } else {
+            gfx_text_ui(fx + 8, fy + 5, plabels[i], C_MUTED_S);
+            if (pw_focus == i + 1) gfx_fill(fx + 8, fy + 3, 1, fh - 6, C_INK_S);
+        }
+        (void)pbufs;
+    }
+    gfx_round_rect(x + 266, y + 506, 180, 26, 4, C_ACCENT_S);
+    gfx_text_ui(x + 266 + (180 - gfx_text_ui_width("Changer le mot de passe")) / 2, y + 513,
+                "Changer le mot de passe", C_WHITE_S);
+    if (pw_status[0]) gfx_text_ui(x + 266, y + 538, pw_status, C_MUTED_S);
 }
 
 static void ip_to_str(const uint8_t *a, char *out)
@@ -1785,9 +1816,37 @@ static void settings_add_submit(void)
     }
 }
 
+static void settings_pw_submit(void)
+{
+    pw_old[pw_len[0]] = '\0'; pw_new[pw_len[1]] = '\0'; pw_confirm[pw_len[2]] = '\0';
+    const char *msg = NULL;
+    if (pw_len[1] == 0) {
+        msg = "Nouveau mot de passe requis";
+        serial_write("account: password refused empty\n");
+    } else if (strcmp(pw_new, pw_confirm) != 0) {
+        msg = "Les mots de passe ne correspondent pas";
+        serial_write("account: password refused mismatch\n");
+    } else {
+        int r = desktop_account_change_password(pw_old, pw_new);
+        if (r == -1) {
+            msg = "Ancien mot de passe incorrect";
+        } else if (r == 0) {
+            msg = "Mot de passe change";
+        } else {
+            msg = r == -2 ? "Nouveau mot de passe requis" : "Mot de passe refuse";
+        }
+    }
+    pw_len[0] = pw_len[1] = pw_len[2] = 0;
+    pw_old[0] = pw_new[0] = pw_confirm[0] = '\0';
+    pw_focus = 0;
+    int n = 0; while (msg && msg[n] && n < 63) { pw_status[n] = msg[n]; n++; }
+    pw_status[n] = '\0';
+    if (msg) { serial_write("settings: password status "); serial_write(msg); serial_write("\n"); }
+}
+
 int settings_typing(void)
 {
-    return name_editing || disp_editing || city_editing || add_focus != 0 || dns_edit;
+    return name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || dns_edit;
 }
 
 int settings_key(int ch)
@@ -1878,6 +1937,29 @@ int settings_key(int ch)
             disp_buf[disp_len++] = (char)ch;
             disp_buf[disp_len] = '\0';
             return 1;
+        }
+        return 1;
+    }
+    if (pw_focus != 0) {
+        char *bufs[3] = { pw_old, pw_new, pw_confirm };
+        char *buf = bufs[pw_focus - 1];
+        int *len = &pw_len[pw_focus - 1];
+        if (ch == 27) {
+            pw_focus = 0;
+            serial_write("settings: password edit cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            pw_focus = 0;
+            return 1;
+        }
+        if (ch == '\b') {
+            if (*len > 0) buf[--(*len)] = '\0';
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && *len < 31) {
+            buf[(*len)++] = (char)ch;
+            buf[*len] = '\0';
         }
         return 1;
     }
@@ -2810,11 +2892,28 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 return 1;
             }
         }
+        /* Password change fields and button (right column). */
+        for (int i = 0; i < 3; i++) {
+            int pfx2 = cx + 266, pfy2 = py + 416 + i * 30, pfw2 = 234, pfh2 = 24;
+            if (mx >= pfx2 && mx < pfx2 + pfw2 && my >= pfy2 && my < pfy2 + pfh2) {
+                pw_focus = i + 1;
+                name_editing = 0; disp_editing = 0; add_focus = 0;
+                pw_status[0] = '\0';
+                serial_write(i == 0 ? "settings: editing password old\n" :
+                             i == 1 ? "settings: editing password new\n" :
+                                      "settings: editing password confirm\n");
+                return 1;
+            }
+        }
+        if (mx >= cx + 266 && mx < cx + 446 && my >= py + 506 && my < py + 532) {
+            settings_pw_submit();
+            return 1;
+        }
         /* Add-account fields and button (coordinates kept stable). */
-        int nfx = cx, nfy = py + 416, nfw = cw - 40, nfh = 24;
+        int nfx = cx, nfy = py + 416, nfw = 254, nfh = 24;
         if (mx >= nfx && mx < nfx + nfw && my >= nfy && my < nfy + nfh) {
             add_focus = 1;
-            name_editing = 0; disp_editing = 0;
+            name_editing = 0; disp_editing = 0; pw_focus = 0;
             add_status[0] = '\0';
             serial_write("settings: editing new account name\n");
             return 1;
@@ -2822,13 +2921,14 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int pfx = cx, pfy = py + 446;
         if (mx >= pfx && mx < pfx + nfw && my >= pfy && my < pfy + nfh) {
             add_focus = 2;
-            name_editing = 0; disp_editing = 0;
+            name_editing = 0; disp_editing = 0; pw_focus = 0;
             add_status[0] = '\0';
             serial_write("settings: editing new account password\n");
             return 1;
         }
         int aby = py + 478;
         if (mx >= cx && mx < cx + 160 && my >= aby && my < aby + 28) {
+            pw_focus = 0;
             settings_add_submit();
             return 1;
         }
@@ -2836,7 +2936,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int fx2 = cx + 266, fw2 = 254, fy = py + 290, fh = 26;
         if (mx >= fx2 && mx < fx2 + fw2 && my >= fy && my < fy + fh) {
             disp_editing = 1;
-            name_editing = 0; add_focus = 0;
+            name_editing = 0; add_focus = 0; pw_focus = 0;
             disp_len = 0;
             const char *src = settings_display_name();
             int i = 0;
@@ -2881,7 +2981,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int fx = cx, fw = 254;
         if (mx >= fx && mx < fx + fw && my >= fy && my < fy + fh) {
             name_editing = 1;
-            disp_editing = 0; add_focus = 0;
+            disp_editing = 0; add_focus = 0; pw_focus = 0;
             name_len = 0;
             int i = 0;
             while (setting_name[i] && i < 31) { name_buf[i] = setting_name[i]; i++; }

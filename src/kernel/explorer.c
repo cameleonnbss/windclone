@@ -1623,7 +1623,8 @@ static int ex_path_restore(void)
     return 1;
 }
 
-static void ex_restore_one(const char *trashpath);
+static int ex_restore_one(const char *trashpath);
+static void ex_empty_prompt(void);
 
 static void ex_enter(int row)
 {
@@ -2011,7 +2012,6 @@ static void ex_paste(void)
 }
 
 static int ex_recycle(const char *src);
-static int ex_row_count(void);
 
 static int ex_confirming = 0;
 static int ex_emptying = 0;
@@ -2253,9 +2253,31 @@ static int ex_recycle(const char *src)
     return 1;
 }
 
-/* Restore the selected trash item to its original path. Missing parent
- * directories are created along the way. */
-static void ex_restore_one(const char *trashpath)
+/* True when a folder exists: either an explicit directory entry, or an
+ * implicit prefix of real entries (tmpfs keeps paths without an explicit
+ * parents list). */
+static int ex_dir_exists(const char *p)
+{
+    if (!p || !p[0]) return 1;
+    if (vfs_isdir(p) == 1) return 1;
+    const char *q = p;
+    while (*q == '/') q++;
+    if (!*q) return 1;
+    char pref[128]; int n = 0;
+    while (*q && n < 126) pref[n++] = *q++;
+    pref[n++] = '/'; pref[n] = '\0';
+    for (uint64_t i = 0;; i++) {
+        struct wc_dirent de;
+        if (vfs_dirent(i, &de) < 0) break;
+        if (strncmp(de.name, pref, (size_t)n) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Restore one trash item to its original path. When the original folder is
+ * gone the restore is refused with a clear message instead of silently
+ * recreating a tree the user removed. */
+static int ex_restore_one(const char *trashpath)
 {
     char side[140];
     ex_copy(side, (int)sizeof side, trashpath);
@@ -2270,32 +2292,24 @@ static void ex_restore_one(const char *trashpath)
         vfs_close(fd);
     }
     if (orig[0] == '\0') {
-        ex_status_set("Chemin d'origine inconnu");
+        ex_status_set("Emplacement d'origine introuvable");
         klog("wm: explorer restore no orig");
-        return;
+        serial_write("trash: restore missing orig dir (inconnu)\n");
+        return 0;
     }
-    /* create parent dirs */
     char parent[128];
     ex_copy(parent, (int)sizeof parent, orig);
-    /* strip last component */
     int last = -1;
     for (int i = 0; parent[i] != '\0'; i++)
         if (parent[i] == '/') last = i;
     if (last >= 0) parent[last] = '\0';
-    /* create each prefix dir */
-    char cur[128]; cur[0] = '\0';
-    const char *s = parent;
-    /* skip leading slash */
-    while (*s == '/') s++;
-    while (*s) {
-        char comp[64]; int ci = 0;
-        while (*s && *s != '/') { if (ci < 63) comp[ci++] = *s; s++; }
-        comp[ci] = '\0';
-        if (*s == '/') s++;
-        if (comp[0] == '\0') continue;
-        if (cur[0] != '\0') ex_join(cur, (int)sizeof cur, cur, comp);
-        else ex_copy(cur, (int)sizeof cur, comp);
-        if (vfs_isdir(cur) != 1) vfs_mkdir(cur);
+    if (parent[0] && !ex_dir_exists(parent)) {
+        ex_status_set("Emplacement d'origine introuvable");
+        serial_write("trash: restore missing orig dir ");
+        serial_write(parent);
+        serial_write("\n");
+        klog("wm: explorer restore missing orig dir %s", parent);
+        return 0;
     }
     char dest[128];
     ex_copy(dest, (int)sizeof dest, orig);
@@ -2342,7 +2356,8 @@ static void ex_restore_one(const char *trashpath)
         ex_status_set(r == WC_EEXIST ? tr("un_fichier_existe_deja_a_la_destination") :
                       "Restauration impossible");
         klog("wm: explorer restore refused %d", (int)r);
-        return;
+        serial_write("trash: restore refused\n");
+        return 0;
     }
     vfs_remove(side);
     disk_save();
@@ -2357,11 +2372,11 @@ static void ex_restore_one(const char *trashpath)
     serial_write("\n");
     desktop_trash_changed();
     ex_status_set(tr("restaure"));
+    return 1;
 }
 
 static void ex_restore_selected(void)
 {
-    /* collect selected indices */
     int any = 0;
     for (int i = 0; i < ex_count; i++) if (ex_selected[i]) any = 1;
     if (!any) {
@@ -2371,17 +2386,27 @@ static void ex_restore_selected(void)
         ex_status_set(tr("selectionnez_un_element"));
         return;
     }
-    /* restore in reverse order to keep indices valid */
-    for (int i = ex_count - 1; i >= 0; i--) {
+    char paths[EX_MAX][128]; int n = 0;
+    for (int i = 0; i < ex_count && n < EX_MAX; i++) {
         if (ex_selected[i]) {
-            char path[128];
-            ex_copy(path, (int)sizeof path, ex_rows[i].full);
-            ex_restore_one(path);
+            ex_copy(paths[n], (int)sizeof paths[n], ex_rows[i].full);
+            n++;
         }
+    }
+    int ok = 0, fail = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        if (ex_restore_one(paths[i])) ok++; else fail++;
     }
     for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
     ex_sel = -1;
     ex_scan();
+    if (fail > 0) ex_status_set(tr("emplacement_origine_introuvable"));
+    else if (ok > 0) ex_status_set(tr("restaure"));
+    serial_write("trash: restore selected ok=");
+    serial_write_dec((uint64_t)ok);
+    serial_write(" failed=");
+    serial_write_dec((uint64_t)fail);
+    serial_write("\n");
     serial_write("trash: count ");
     serial_write_dec((uint64_t)ex_trash_count());
     serial_write("\n");
@@ -2389,34 +2414,28 @@ static void ex_restore_selected(void)
 
 static void ex_restore_all(void)
 {
-    /* iterate a copy of the list */
-    int n = ex_row_count();
-    for (int i = 0; i < n; i++) {
-        /* find first non-dir entry */
+    ex_scan();
+    char items[EX_MAX][128]; int n = 0;
+    for (int i = 0; i < ex_count && n < EX_MAX; i++) {
+        ex_copy(items[n], (int)sizeof items[n], ex_rows[i].full);
+        n++;
     }
-    /* simpler: loop while trash has items */
-    for (int guard = 0; guard < 64; guard++) {
-        ex_scan();
-        if (ex_row_count() <= 0) break;
-        /* find first item */
-        int idx = 0;
-        if (ex_row_count() <= 0) break;
-        char p[128];
-        ex_copy(p, (int)sizeof p, ex_rows[idx].full);
-        ex_sel = idx;
-        ex_restore_one(p);
+    int ok = 0, fail = 0;
+    for (int k = 0; k < n; k++) {
+        if (ex_restore_one(items[k])) ok++; else fail++;
     }
     ex_sel = -1;
     ex_scan();
+    serial_write("trash: restore all ok=");
+    serial_write_dec((uint64_t)ok);
+    serial_write(" failed=");
+    serial_write_dec((uint64_t)fail);
+    serial_write("\n");
     serial_write("trash: count ");
     serial_write_dec((uint64_t)ex_trash_count());
     serial_write("\n");
-    ex_status_set(tr("tout_restaure"));
-}
-
-static int ex_row_count(void)
-{
-    return ex_count;
+    if (fail > 0) ex_status_set("Emplacement d'origine introuvable");
+    else ex_status_set(tr("tout_restaure"));
 }
 
 static void ex_remove_tree(const char *path)
@@ -3537,22 +3556,26 @@ void explorer_draw(int x, int y, int w, int h)
     /* Command bar. */
     gfx_fill(x, y + 24, w, EX_CMD_H - 24, C_WHITE_CHROME);
     int bx = x + 12;
-    ex_draw_button(bx, y + 27, 128, 30, tr("new_folder"), WC_ICON_ADD, 1, mx, my);
-    bx += 136;
-    ex_draw_button(bx, y + 27, 84, 30, tr("copy"), WC_ICON_COPY, ex_has_selection(), mx, my);
-    bx += 88;
-    ex_draw_button(bx, y + 27, 84, 30, tr("cut"), WC_ICON_CUT, ex_has_selection(), mx, my);
-    bx += 88;
-    ex_draw_button(bx, y + 27, 84, 30, tr("paste"), WC_ICON_COPY, fileclip_count() > 0, mx, my);
-    bx += 88;
-    ex_draw_button(bx, y + 27, 100, 30, tr("rename"), WC_ICON_RENAME, ex_has_selection(), mx, my);
-    bx += 104;
-    ex_draw_button(bx, y + 27, 100, 30, tr("delete"), WC_ICON_DELETE, ex_has_selection(), mx, my);
     if (strcmp(ex_path, tr("recycle_bin")) == 0) {
+        gfx_text_ui(x + 16, y + 38, "Corbeille", C_MUTED_CHROME);
+        int rx = x + w - 12 - 100;
+        ex_draw_button(rx, y + 27, 100, 30, "Restaurer", WC_ICON_COPY, ex_has_selection(), mx, my);
+        int ax = rx - 8 - 136;
+        ex_draw_button(ax, y + 27, 136, 30, "Restaurer tout", WC_ICON_COPY, ex_count > 0, mx, my);
+        int vx = ax - 8 - 152;
+        ex_draw_button(vx, y + 27, 152, 30, "Vider la corbeille", WC_ICON_DELETE, ex_count > 0, mx, my);
+    } else {
+        ex_draw_button(bx, y + 27, 128, 30, tr("new_folder"), WC_ICON_ADD, 1, mx, my);
+        bx += 136;
+        ex_draw_button(bx, y + 27, 84, 30, tr("copy"), WC_ICON_COPY, ex_has_selection(), mx, my);
+        bx += 88;
+        ex_draw_button(bx, y + 27, 84, 30, tr("cut"), WC_ICON_CUT, ex_has_selection(), mx, my);
+        bx += 88;
+        ex_draw_button(bx, y + 27, 84, 30, tr("paste"), WC_ICON_COPY, fileclip_count() > 0, mx, my);
+        bx += 88;
+        ex_draw_button(bx, y + 27, 100, 30, tr("rename"), WC_ICON_RENAME, ex_has_selection(), mx, my);
         bx += 104;
-        ex_draw_button(bx, y + 27, 100, 30, "Restaurer", WC_ICON_COPY, ex_has_selection(), mx, my);
-        bx += 104;
-        ex_draw_button(bx, y + 27, 84, 30, "Vider", WC_ICON_DELETE, ex_count > 0, mx, my);
+        ex_draw_button(bx, y + 27, 100, 30, tr("delete"), WC_ICON_DELETE, ex_has_selection(), mx, my);
     }
     gfx_fill(x, y + EX_CMD_H - 1, w, 1, C_BORDER_CHROME);
 
@@ -3964,6 +3987,10 @@ void explorer_draw(int x, int y, int w, int h)
             }
             sbuf[ri] = '\0';
             status = sbuf;
+        } else if (strcmp(ex_status, tr("ready")) != 0 &&
+                   strcmp(ex_status, tr("fichiers_trouves")) != 0 &&
+                   ex_status[0] != '\0') {
+            status = ex_status;
         } else {
         /* Status bar: item count + free space. */
         static char stbuf[128];
@@ -4468,6 +4495,24 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
 
     /* Command bar: the buttons are drawn at y+27..y+57. */
     if (my >= y + 27 && my < y + 57) {
+        if (strcmp(ex_path, tr("recycle_bin")) == 0) {
+            int rx = x + w - 12 - 100;
+            if (mx >= rx && mx < rx + 100 && ex_has_selection()) {
+                ex_restore_selected(); klog("wm: explorer restore btn");
+                return 1;
+            }
+            int ax = rx - 8 - 136;
+            if (mx >= ax && mx < ax + 136 && ex_count > 0) {
+                ex_restore_all(); klog("wm: explorer restore all btn");
+                return 1;
+            }
+            int vx = ax - 8 - 152;
+            if (mx >= vx && mx < vx + 152 && ex_count > 0) {
+                ex_empty_prompt();
+                return 1;
+            }
+            return 1;
+        }
         int bx = x + 12;
         if (mx >= bx && mx < bx + 128) { ex_new_folder(); return 1; }
         bx += 136;
@@ -4480,30 +4525,6 @@ int explorer_click(int x, int y, int w, int h, int mx, int my)
         if (mx >= bx && mx < bx + 100) { ex_rename(); return 1; }
         bx += 104;
         if (mx >= bx && mx < bx + 100) { ex_delete(); return 1; }
-        if (strcmp(ex_path, tr("recycle_bin")) == 0) {
-            bx += 104;
-            if (mx >= bx && mx < bx + 100 && ex_has_selection()) { ex_restore_selected(); klog("wm: explorer restore btn"); return 1; }
-            bx += 104;
-            if (mx >= bx && mx < bx + 84 && ex_count > 0) {
-                /* empty with confirm */
-                int cnt = 0;
-                ex_scan();
-                for (int i = 0; i < ex_count; i++) if (!ex_rows[i].dir) cnt++;
-                ex_confirming = 1; ex_emptying = 1; ex_confirm_len = 0; ex_confirm_buf[0] = '\0';
-                char msg[64]; const char *base = "Taper OUI pour vider ("; int o = 0;
-                for (int i = 0; base[i] && o < 48; i++) msg[o++] = base[i];
-                char num[8]; int ni = 0;
-                if (cnt == 0) num[ni++] = '0';
-                else { int t = cnt; char tmp[8]; int ti = 0; while (t > 0) { tmp[ti++] = (char)('0' + t % 10); t /= 10; } while (ti > 0) num[ni++] = tmp[--ti]; }
-                num[ni] = '\0';
-                for (int i = 0; num[i] && o < 56; i++) msg[o++] = num[i];
-                const char *suf = tr("_elements");
-                for (int i = 0; suf[i] && o < 62; i++) msg[o++] = suf[i];
-                msg[o] = '\0';
-                ex_status_set(msg);
-                return 1;
-            }
-        }
     }
 
     int cy = y + EX_CMD_H;

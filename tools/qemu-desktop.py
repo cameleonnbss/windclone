@@ -11406,15 +11406,9 @@ def run_loginmulti_scenario(iso, shot=None):
 
 
 def run_trashrestore_scenario(iso, shot=None):
-    """Delete a document, restore it to docs, delete it again and empty the
-    bin: the trash counter and the files must match after each action."""
-    disk = "/tmp/wc-trashrestore-scenario.img"
-    try:
-        os.remove(disk)
-    except FileNotFoundError:
-        pass
-    with open(disk, "wb") as fh:
-        fh.truncate(64 * 1024 * 1024)
+    """Recycle Bin: Restaurer, Restaurer tout, Vider la corbeille with
+    confirmation, and a clear message when the original folder is gone."""
+    disk = _fresh_disk("trashrestore")
     log1, mon1, qmp1 = ("/tmp/wc-trashrestore-boot1.log",
                         "/tmp/wc-trashrestore-boot1-mon",
                         "/tmp/wc-trashrestore-boot1-qmp")
@@ -11422,56 +11416,130 @@ def run_trashrestore_scenario(iso, shot=None):
     try:
         _ui_term_type(mon, W, H, "echo trashme > /docs/trashme.txt\n")
         _settings_wait(log1, r"shell: echo exited with 0", 30)
+        _ui_term_type(mon, W, H, "echo zzun > /docs/zz1.txt\n")
+        _settings_wait(log1, r"shell: echo exited with 0", 30)
+        _ui_term_type(mon, W, H, "echo zzdeux > /docs/zz2.txt\n")
+        _settings_wait(log1, r"shell: echo exited with 0", 30)
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.4)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log1, r"wm: explorer opened", 30)
-        time.sleep(0.4)
-        mon.click(400, 369)                     # row 5: trashme.txt
+        time.sleep(0.5)
+        # Recycle trashme.txt (row 5 = y 369), restore it with Restaurer.
+        mon.click(400, 369)
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
         mon.click(667, 138)
         _settings_wait(log1, r"wm: explorer recycle docs/trashme.txt -> Corbeille/trashme.txt", 20)
-        _settings_wait(log1, r"trash: moved trashme.txt", 10)
         _settings_wait(log1, r"trash: count 1", 10)
         mon.click(142, 279)                     # Corbeille sidebar
         _settings_wait(log1, r"wm: explorer address Corbeille", 20)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-trash-un.png")
         mon.click(400, 239)
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
-        mon.click(771, 138)                     # Restaurer
+        mon.click(798, 138)                     # Restaurer
         _settings_wait(log1, r"wm: explorer restore btn", 20)
         _settings_wait(log1, r"wm: explorer restore Corbeille/trashme.txt -> docs/trashme.txt", 20)
         _settings_wait(log1, r"trash: restored docs/trashme.txt", 10)
         _settings_wait(log1, r"trash: count 0", 10)
         mon.click(142, 309)                     # Documents sidebar
         _settings_wait(log1, r"explorer: nav pane select Documents", 20)
-        _settings_wait(log1, r"wm: explorer rows 6", 20)
+        _settings_wait(log1, r"wm: explorer rows 8", 20)
         time.sleep(0.4)
+        # Recycle zz1.txt then zz2.txt.
+        mon.click(400, 395)                     # row 6: zz1.txt
+        _settings_wait(log1, r"wm: explorer select zz1.txt", 20)
+        mon.click(667, 138)
+        _settings_wait(log1, r"wm: explorer recycle docs/zz1.txt -> Corbeille/zz1.txt", 20)
+        _settings_wait(log1, r"trash: count 1", 10)
+        time.sleep(0.3)
+        mon.click(400, 395)                     # now row 6: zz2.txt
+        _settings_wait(log1, r"wm: explorer select zz2.txt", 20)
+        mon.click(667, 138)
+        _settings_wait(log1, r"wm: explorer recycle docs/zz2.txt -> Corbeille/zz2.txt", 20)
+        _settings_wait(log1, r"trash: count 2", 10)
+        # Restaurer tout restores both items to Documents.
+        mon.click(142, 279)
+        _settings_wait(log1, r"wm: explorer address Corbeille", 20)
+        time.sleep(0.4)
+        mon.click(672, 138)                     # Restaurer tout
+        _settings_wait(log1, r"wm: explorer restore all btn", 20)
+        _settings_wait(log1, r"trash: restore all ok=2 failed=0", 20)
+        _settings_wait(log1, r"trash: count 0", 10)
+        mon.click(142, 309)
+        _settings_wait(log1, r"explorer: nav pane select Documents", 20)
+        _settings_wait(log1, r"wm: explorer rows 8", 20)
+        time.sleep(0.4)
+        # Recycle trashme.txt once more, then Vider la corbeille by button with confirmation.
         mon.click(400, 369)
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
         mon.click(667, 138)
-        _settings_wait(log1, r"wm: explorer recycle docs/trashme.txt -> Corbeille/trashme.txt", 20)
         _settings_wait(log1, r"trash: count 1", 10)
         mon.click(142, 279)
         _settings_wait(log1, r"wm: explorer address Corbeille", 20)
         time.sleep(0.4)
-        mon.type_text("e")
-        _settings_wait(log1, r"trash: empty prompt", 20)
-        _settings_wait(log1, r"wm: explorer empty confirm", 20)
+        mark = _log_size(log1)
+        mon.click(520, 138)                     # Vider la corbeille
+        _settings_wait_after(log1, mark, r"trash: empty prompt", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer empty confirm", 20)
         mon.type_text("OUI")
         mon.key("ret")
-        _settings_wait(log1, r"wm: explorer empty confirmed", 20)
-        _settings_wait(log1, r"trash: emptied 1", 10)
-        _settings_wait(log1, r"trash: count 0", 10)
+        _settings_wait_after(log1, mark, r"wm: explorer empty confirmed", 20)
+        _settings_wait_after(log1, mark, r"trash: emptied 1", 10)
+        _settings_wait_after(log1, mark, r"trash: count 0", 10)
         time.sleep(0.3)
         mon.shot("/tmp/wc-trash-vide.png")
-        mon.click(142, 309)                     # Documents sidebar
+        # Missing original folder: create /docs/origdir/orphan.txt, recycle it,
+        # remove the folder, then try to restore -> clear message, item stays.
+        mark = _log_size(log1)
+        _ui_run_open(mon, log1, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.type_text("mkdir /docs/origdir\n")
+        _settings_wait_after(log1, mark, r"shell: md .*origdir", 20)
+        mark = _log_size(log1)
+        mon.type_text("echo orphelin > /docs/origdir/orphan.txt\n")
+        _settings_wait_after(log1, mark, r"shell: echo exited with 0", 20)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(*title_button((tx, ty, tw, TERM_H), 2))
+        time.sleep(0.4)
+        mon.click(142, 309)                     # Documents (back from Corbeille)
         _settings_wait(log1, r"explorer: nav pane select Documents", 20)
-        _settings_wait(log1, r"wm: explorer rows 5", 20)
+        _settings_wait(log1, r"wm: explorer rows 8", 20)
+        time.sleep(0.4)
+        mon.double_click(400, 239)              # row 0: origdir folder
+        _settings_wait(log1, r"wm: explorer enter docs/origdir", 20)
+        _settings_wait(log1, r"wm: explorer rows 1", 20)
+        time.sleep(0.4)
+        mon.click(400, 239)
+        _settings_wait(log1, r"wm: explorer select orphan.txt", 20)
+        mon.click(667, 138)
+        _settings_wait(log1, r"wm: explorer recycle docs/origdir/orphan.txt -> Corbeille/orphan.txt", 20)
+        _settings_wait(log1, r"trash: count 1", 10)
+        _ui_run_open(mon, log1, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.type_text("rmdir /docs/origdir\n")
+        _settings_wait_after(log1, mark, r"shell: rd .*origdir", 20)
+        mon.click(*title_button((tx, ty, tw, TERM_H), 2))
+        time.sleep(0.4)
+        mon.click(142, 279)                     # Corbeille
+        _settings_wait(log1, r"wm: explorer address Corbeille", 20)
+        time.sleep(0.4)
+        mon.click(400, 239)
+        _settings_wait(log1, r"wm: explorer select orphan.txt", 20)
+        mark = _log_size(log1)
+        mon.click(798, 138)                     # Restaurer
+        _settings_wait_after(log1, mark, r"trash: restore missing orig dir .*origdir", 20)
+        _settings_wait_after(log1, mark, r"trash: restore selected ok=0 failed=1", 20)
+        _settings_wait_after(log1, mark, r"trash: count 1", 10)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-trash-absente.png")
         if shot:
             mon.shot(shot)
     finally:
         _settings_quit(proc, mon)
-    print("    ok: trashrestore -> restore to docs, count 1/0, empty removes file for good")
+    print("    ok: trashrestore -> Restaurer, Restaurer tout, Vider la corbeille avec confirmation OUI, et message clair si le dossier d'origine a disparu")
 
 
 def run_network_scenario(iso, shot=None):
@@ -13252,7 +13320,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.439 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.440 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -13263,7 +13331,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.439, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.440, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -14750,12 +14818,313 @@ def run_dlprogress_scenario(iso, shot=None):
     print("    ok: dlprogress -> barre + pourcentage + vitesse en barre d'etat, Annuler supprime le partiel, telechargement normal termine")
 
 
+def _boot_login_screen(iso, disk, log, mon_path, qmp_path):
+    for f in (log, mon_path, qmp_path):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+    proc = subprocess.Popen(
+        ["qemu-system-x86_64", "-cdrom", iso, "-m", "512",
+         "-display", "none", "-no-reboot",
+         "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+         "-drive", "file=%s,format=raw" % disk,
+         "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+         "-serial", "file:%s" % log,
+         "-monitor", "unix:%s,server,nowait" % mon_path,
+         "-qmp", "unix:%s,server,nowait" % qmp_path],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    txt = _settings_wait(log, r"gfx: desktop composited (\d+)x(\d+)", 120)
+    m = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
+    W, H = int(m.group(1)), int(m.group(2))
+    mon = Monitor(mon_path)
+    mon.qmp = Qmp(qmp_path)
+    _settings_wait(log, r"wm: login ready", 60)
+    time.sleep(0.5)
+    return proc, mon, W, H
+
+
+def run_notifcenter_scenario(iso, shot=None):
+    """Notification centre: history with title, text and time, Tout effacer,
+    and the history restored after a reboot."""
+    disk = _fresh_disk("notifcenter")
+    log1, mon1, qmp1 = ("/tmp/wc-notifcenter-boot1.log",
+                        "/tmp/wc-notifcenter-boot1-mon",
+                        "/tmp/wc-notifcenter-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
+        _settings_wait(log1, r"notif: saved 1", 20)
+        mark = _log_size(log1)
+        _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
+        _settings_wait_after(log1, mark, r"notif: saved 2", 20)
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.click(W - 119, H - TASKBAR_H + 8)
+        _settings_wait_after(log1, mark, r"notif: opened", 20)
+        _settings_wait_after(log1, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notifcenter.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-notifcenter-boot2.log",
+                        "/tmp/wc-notifcenter-boot2-mon",
+                        "/tmp/wc-notifcenter-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        txt = _settings_wait(log2, r"notif: restored 2", 45)
+        if "notif: saved" in txt:
+            raise SystemExit("notifcenter: restored history was overwritten at boot")
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.click(W2 - 119, H2 - TASKBAR_H + 8)
+        _settings_wait_after(log2, mark, r"notif: opened", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-notifcenter-redemarrage.png")
+        # Tout effacer button: panel is W-308..W-8, 2 rows -> y = H-48-152-8.
+        px = W2 - 300 - 8
+        py = H2 - TASKBAR_H - (2 * 40 + 72) - 8
+        mark = _log_size(log2)
+        mon2.click(px + 300 - 110 + 44, py + (2 * 40 + 72) - 28 + 11)
+        _settings_wait_after(log2, mark, r"notif: cleared", 20)
+        _settings_wait_after(log2, mark, r"wm: notifications cleared", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-notifcenter-vide.png")
+    finally:
+        _wc_close(proc2, mon2)
+    time.sleep(0.5)
+    log3, mon3, qmp3 = ("/tmp/wc-notifcenter-boot3.log",
+                        "/tmp/wc-notifcenter-boot3-mon",
+                        "/tmp/wc-notifcenter-boot3-qmp")
+    proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3, qmp3)
+    try:
+        time.sleep(1.0)
+        txt3 = open(log3, errors="replace").read()
+        if "notif: restored" in txt3:
+            raise SystemExit("notifcenter: cleared history came back after reboot")
+    finally:
+        _wc_close(proc3, mon3)
+    print("    ok: notifcenter -> panneau avec historique titre/texte/heure, Tout effacer, historique conserve puis vide apres redemarrage")
+
+
+def run_accounts_scenario(iso, shot=None):
+    """Parametres > Comptes: change display name and password. Wrong old
+    password shows a clear error, the new password signs in after reboot."""
+    disk = _fresh_disk("accounts2")
+    log1, mon1, qmp1 = ("/tmp/wc-accounts2-boot1.log",
+                        "/tmp/wc-accounts2-boot1-mon",
+                        "/tmp/wc-accounts2-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 3, "accounts")
+        # Display name for the Start menu.
+        mark = _log_size(log1)
+        mon.click(700, 415)
+        _settings_wait_after(log1, mark, r"settings: editing display name", 20)
+        mon.type_text("Alice")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"settings: display name Alice", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        # First password: empty old, new + confirm.
+        mark = _log_size(log1)
+        mon.click(700, 570)
+        _settings_wait_after(log1, mark, r"settings: editing password new", 20)
+        mon.type_text("secret")
+        mon.click(700, 600)
+        _settings_wait_after(log1, mark, r"settings: editing password confirm", 20)
+        mon.type_text("secret")
+        mark = _log_size(log1)
+        mon.click(700, 630)
+        _settings_wait_after(log1, mark, r"account: password changed user=user", 20)
+        _settings_wait_after(log1, mark, r"settings: password status Mot de passe change", 20)
+        # Wrong old password: clear error.
+        mark = _log_size(log1)
+        mon.click(700, 540)
+        _settings_wait_after(log1, mark, r"settings: editing password old", 20)
+        mon.type_text("mauvais")
+        mon.click(700, 570)
+        mon.type_text("abc")
+        mon.click(700, 600)
+        mon.type_text("abc")
+        mark = _log_size(log1)
+        mon.click(700, 630)
+        _settings_wait_after(log1, mark, r"account: password wrong user=user", 20)
+        _settings_wait_after(log1, mark, r"settings: password status Ancien mot de passe incorrect", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-accounts-erreur.png")
+        # Correct old password, new password with confirmation.
+        mark = _log_size(log1)
+        mon.click(700, 540)
+        _settings_wait_after(log1, mark, r"settings: editing password old", 20)
+        mon.type_text("secret")
+        mon.click(700, 570)
+        mon.type_text("nouveau")
+        mon.click(700, 600)
+        mon.type_text("nouveau")
+        mark = _log_size(log1)
+        mon.click(700, 630)
+        _settings_wait_after(log1, mark, r"account: password changed user=user", 20)
+        _settings_wait_after(log1, mark, r"settings: password status Mot de passe change", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-accounts.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-accounts2-boot2.log",
+                        "/tmp/wc-accounts2-boot2-mon",
+                        "/tmp/wc-accounts2-boot2-qmp")
+    proc2, mon2, W2, H2 = _boot_login_screen(iso, disk, log2, mon2, qmp2)
+    try:
+        txt = open(log2, errors="replace").read()
+        if "settings: profile display=Alice" not in txt:
+            raise SystemExit("accounts: display name Alice not restored after reboot")
+        lx, ly = max(0, (W2 - 640) // 2), max(0, (H2 - 460) // 2)
+        mark = _log_size(log2)
+        mon2.click(lx + 455, ly + 175)          # English (QWERTY)
+        _settings_wait_after(log2, mark, r"wm: login layout qwerty", 20)
+        mark = _log_size(log2)
+        mon2.type_text("secret")                # the old password must fail
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"wm: login refused", 20)
+        if "wm: login session user=user" in open(log2, errors="replace").read()[mark:]:
+            raise SystemExit("accounts: old password still opened the session")
+        mark = _log_size(log2)
+        mon2.type_text("nouveau")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"wm: login session .*password=1", 20)
+        _settings_wait_after(log2, mark, r"wm: login session user=user", 20)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: accounts -> nom affiche Alice, mauvais ancien mot de passe refuse clairement, nouveau mot de passe valable apres redemarrage")
+
+
+def run_paintselect_scenario(iso, shot=None):
+    """Paint: rectangular selection moved across the canvas, and paint bucket
+    fills a solid area. Pipette proves the moved pixels left the old spot."""
+    disk = _fresh_disk("paintselect")
+    log, monp, qmpp = ("/tmp/wc-paintselect.log", "/tmp/wc-paintselect-mon", "/tmp/wc-paintselect-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell")
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("c")                      # red
+        _settings_wait_after(log, mark, r"paint: color 1", 20)
+        mark = _log_size(log)
+        mon.type_text("3")                      # rectangle
+        _settings_wait_after(log, mark, r"paint: tool rect", 20)
+        mark = _log_size(log)
+        mon.drag(310 + 60, 233 + 50, 80, 60)    # canvas (60,50) -> (140,110)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        mark = _log_size(log)
+        mon.type_text("5")                      # paint bucket
+        _settings_wait_after(log, mark, r"paint: tool fill", 20)
+        mark = _log_size(log)
+        mon.click(310 + 100, 233 + 80)          # inside the rectangle
+        _settings_wait_after(log, mark, r"paint: fill [1-9]\d* pixels", 20)
+        # Select rectangle canvas (50,40)-(150,120), then move it by (80,60).
+        mark = _log_size(log)
+        mon.type_text("6")
+        _settings_wait_after(log, mark, r"paint: tool select", 20)
+        mark = _log_size(log)
+        mon.drag(310 + 50, 233 + 40, 100, 80)
+        _settings_wait_after(log, mark, r"paint: select 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.drag(310 + 100, 233 + 80, 80, 60)
+        _settings_wait_after(log, mark, r"paint: move 101x81 to 130,100", 20)
+        # Pipette: the moved red interior is at new spot, old spot is white.
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(310 + 180, 233 + 140)
+        _settings_wait_after(log, mark, r"paint: pipette 180,140 color=ff0000", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(310 + 100, 233 + 80)
+        _settings_wait_after(log, mark, r"paint: pipette 100,80 color=ffffff", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-paintselect.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: paintselect -> pot de peinture remplit le rectangle, selection 101x81 deplacee a 130,100, pipette confirme rouge au nouveau point et blanc a l'ancien")
+
+
+def run_calcunits_scenario(iso, shot=None):
+    """Calculator conversion mode: length, weight and temperature with unit
+    choices and correct results (1 km = 0,621 mile, 1 kg = 2,205 lb,
+    20 C = 68 F)."""
+    disk = _fresh_disk("calcunits")
+    log, monp, qmpp = ("/tmp/wc-calcunits.log", "/tmp/wc-calcunits-mon", "/tmp/wc-calcunits-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(500, 156)                     # Conversion button
+        _settings_wait_after(log, mark, r"calc: mode conversion", 20)
+        mark = _log_size(log)
+        mon.type_text("1")
+        _settings_wait_after(log, mark, r"calc: conversion 1 km = 0,621 mile", 20)
+        # Weight category: default kg -> lb, choose target g to prove unit clicks.
+        mark = _log_size(log)
+        mon.click(379, 293)
+        _settings_wait_after(log, mark, r"calc: conversion categorie poids", 20)
+        mark = _log_size(log)
+        mon.type_text("1")
+        _settings_wait_after(log, mark, r"calc: conversion 1 kg = 2,205 lb", 20)
+        mark = _log_size(log)
+        mon.click(334, 354)                    # target unit row, index 1: g
+        _settings_wait_after(log, mark, r"calc: conversion unite cible g", 20)
+        _settings_wait_after(log, mark, r"calc: conversion 1 kg = 1000 g", 20)
+        # Temperature category: C -> F, keypad input 20 -> 68 F, then K.
+        mark = _log_size(log)
+        mon.click(495, 293)
+        _settings_wait_after(log, mark, r"calc: conversion categorie temperature", 20)
+        mark = _log_size(log)
+        mon.click(508, 400)                    # keypad C
+        _settings_wait_after(log, mark, r"calc: cleared", 20)
+        mark = _log_size(log)
+        mon.click(336, 510)                    # keypad 2
+        mon.click(250, 564)                    # keypad 0
+        _settings_wait_after(log, mark, r"calc: conversion 20 °C = 68 °F", 20)
+        mark = _log_size(log)
+        mon.click(501, 354)                    # target unit K
+        _settings_wait_after(log, mark, r"calc: conversion unite cible K", 20)
+        _settings_wait_after(log, mark, r"calc: conversion 20 °C = 293,15 K", 20)
+        mark = _log_size(log)
+        mon.click(397, 354)                    # back to °F for the capture
+        _settings_wait_after(log, mark, r"calc: conversion 20 °C = 68 °F", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcunits.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calcunits -> conversion 1 km = 0,621 mile, 1 kg = 2,205 lb, 20 °C = 68 °F et 293,15 K, choix des unites")
+
+
 def run_updatepage_scenario(iso, shot=None):
     """Settings Update page shows installed version, last check date, checks an
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.440\n")
+        fh.write("0.1.441\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -14775,8 +15144,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.439 remote=0\.1\.440 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.440", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.440 remote=0\.1\.441 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.441", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -14820,7 +15189,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.439, date de verification, bouton compare 0.1.440, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.440, date de verification, bouton compare 0.1.441, echec reseau clair et date conservee apres redemarrage")
 
 def main():
     iso, sc = sys.argv[1], sys.argv[2]
@@ -14952,6 +15321,10 @@ def main():
             ("startfreq", run_startfreq_scenario),
             ("medialist", run_medialist_scenario),
             ("dlprogress", run_dlprogress_scenario),
+            ("notifcenter", run_notifcenter_scenario),
+            ("accounts", run_accounts_scenario),
+            ("paintselect", run_paintselect_scenario),
+            ("calcunits", run_calcunits_scenario),
             ("updatepage", run_updatepage_scenario)]:
         if sc == name:
             fn(iso, shot)
