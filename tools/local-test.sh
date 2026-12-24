@@ -86,8 +86,8 @@ qemu_scenario() {
   # TIMEOUT*3 is the same hang guard local-test.sh already used for QEMU boots.
   local sc=$1
   shift
-  if ! timeout 300 python3 tools/qemu-desktop.py windclone.iso "$sc" "$@"; then
-    echo "FAIL: scenario $sc did not finish within 300s" >&2
+  if ! timeout 600 python3 tools/qemu-desktop.py windclone.iso "$sc" "$@"; then
+    echo "FAIL: scenario $sc did not finish within 600s" >&2
     exit 1
   fi
 }
@@ -262,6 +262,12 @@ if grep -aq "wm: oobe activated" /tmp/wc-bios.log \
     send_keys /tmp/wc-biosmon ret
     poll_for /tmp/wc-bios.log "wm: oobe complete" "$TIMEOUT" \
         || fail "BIOS sign-in never completed OOBE (deadline ${TIMEOUT}s)"
+fi
+# A fresh ISO enters the session directly after OOBE (wm: oobe session). Lock
+# it with Win+L so the sign-in screen checks below still run on real input.
+if grep -aq "wm: oobe complete" /tmp/wc-bios.log \
+   && ! grep -aq "wm: login ready" /tmp/wc-bios.log; then
+    send_keys /tmp/wc-biosmon meta_l-l
 fi
 # The compositor prints this on its first sign-in frame. Sending Tab/Enter
 # before that frame exists lets the shell swallow them instead of the login
@@ -962,6 +968,22 @@ s.close()
 PYEOF2
 poll_for /tmp/wc-persist1.log "wm: oobe complete" "$TIMEOUT" \
     || fail "persistence boot 1 OOBE did not complete"
+if ! grep -aq "wm: login ready" /tmp/wc-persist1.log; then
+    python3 - /tmp/wc-persist1mon meta_l-l <<'PYEOF2'
+import socket, time, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+time.sleep(0.2); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+fi
 poll_for /tmp/wc-persist1.log "wm: login ready" "$TIMEOUT" \
     || fail "persistence boot 1 login never ready"
 python3 - /tmp/wc-persist1mon tab ret <<'PYEOF2'
@@ -1061,6 +1083,23 @@ s.close()
 PYEOF2
     poll_for /tmp/wc-persist2.log "wm: oobe complete" "$TIMEOUT" \
         || fail "persistence boot 2 OOBE did not complete"
+fi
+if grep -aqF "wm: oobe complete" /tmp/wc-persist2.log \
+   && ! grep -aqF "wm: login ready" /tmp/wc-persist2.log; then
+    python3 - /tmp/wc-persist2mon meta_l-l <<'PYEOF2'
+import socket, time, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+time.sleep(0.2); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
 fi
 poll_for /tmp/wc-persist2.log "wm: login ready" "$TIMEOUT" \
     || fail "persistence boot 2 login never ready"

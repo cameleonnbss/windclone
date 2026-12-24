@@ -3642,7 +3642,7 @@ static int taskbar_group_x(int W)
 
 /* --- stopwatch (daily-life app) ----------------------------------------
  * The clock flyout carries a stopwatch. The analog taskbar clock it used to
- * sit beside was replaced by the Windows 11 text clock in v0.1.466. */
+ * sit beside was replaced by the Windows 11 text clock in v0.1.478. */
 static int chrono_running;
 static uint64_t chrono_accum;
 static uint64_t chrono_t0;
@@ -3929,7 +3929,7 @@ static void mixer_click(int mx, int my, int W, int H)
     }
 }
 
-/* --- notification area geometry (v0.1.466) -----------------------------
+/* --- notification area geometry (v0.1.478) -----------------------------
  * The right side of the taskbar follows the Windows 11 order and rhythm:
  * chevron of hidden icons, network, volume, battery (only when one is
  * present), language indicator, clock/date on two right-aligned lines, the
@@ -9934,6 +9934,19 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
     if (snap_layout_open) {
+        /* The hover flyout opens while the pointer rests on the maximise
+         * button. A click on that same button must still toggle the window
+         * (restore after maximise) instead of only dismissing the flyout. */
+        int sw = snap_layout_win;
+        if (sw >= 0 && sw < WIN_TOTAL && wins[sw].open &&
+            title_button_at(&wins[sw], mx, my) == BTN_MAX) {
+            snap_layout_open = 0;
+            snap_layout_pinned = 0;
+            snap_layout_win = -1;
+            painted_once = 0;
+            set_maximised(&wins[sw], !wins[sw].max, W, H);
+            return;
+        }
         int x = snap_layout_x, y = snap_layout_y;
         int cw = 88, ch = 60, gap = 8;
         int sx = x + 12, sy = y + 30;

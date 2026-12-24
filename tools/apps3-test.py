@@ -268,7 +268,7 @@ def main():
     # ---------------- Paint: shapes, fill, undo, PNG save -------------------
     open_pin(m, W, H, 11, r"paint: opened")
     time.sleep(0.4)
-    OX, OY = 310, 233
+    OX, OY = 310, 236
     mark = len(read_log())
     m.key("3")
     wait_serial(r"paint: tool rect", 20, after=mark)

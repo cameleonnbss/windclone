@@ -1497,13 +1497,13 @@ def scenario_actions(sc, mon, W, H):
         # delete it permanently: OUI confirms, 'non' cancels.
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)      # Explorer
         wait_serial(r"wm: explorer opened")
-        mon.click(400, 239)                            # row 0: commandes.txt
+        mon.click(400, 245)                            # row 0: commandes.txt
         wait_serial(r"wm: explorer select commandes.txt")
         mon.click(291, 138)                            # Copier
         wait_serial(r"wm: explorer copy docs/commandes.txt")
         mon.click(467, 138)                            # Coller -> commandes - Copie.txt
         wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes - Copie.txt")
-        mon.click(400, 239)                            # select the copy (row 0 after sort)
+        mon.click(400, 245)                            # select the copy (row 0 after sort)
         wait_serial(r"wm: explorer select commandes - Copie.txt")
         mon.click(667, 138)                            # Supprimer (recycle)
         wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
@@ -1511,7 +1511,7 @@ def scenario_actions(sc, mon, W, H):
         # Open the Corbeille via the sidebar (index 5).
         mon.click(142, 278)
         time.sleep(0.5)
-        mon.click(400, 239)                            # select recycled file
+        mon.click(400, 245)                            # select recycled file
         time.sleep(0.3)
         mon.click(520, 138)                            # Vider la corbeille
         wait_serial(r"wm: explorer empty confirm")
@@ -1522,19 +1522,19 @@ def scenario_actions(sc, mon, W, H):
         # Second case: recycle another file, then cancel with 'non'.
         mon.click(142, 308)          # back to Documents sidebar
         time.sleep(0.5)
-        mon.click(400, 239)
+        mon.click(400, 245)
         wait_serial(r"wm: explorer select commandes.txt")
         mon.click(291, 138)
         wait_serial(r"wm: explorer copy docs/commandes.txt")
         mon.click(467, 138)
         wait_serial(r"wm: explorer paste docs/commandes.txt -> docs/commandes - Copie.txt")
-        mon.click(400, 239)
+        mon.click(400, 245)
         wait_serial(r"wm: explorer select commandes - Copie.txt")
         mon.click(667, 138)
         wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
         mon.click(142, 278)                            # Corbeille
         time.sleep(0.5)
-        mon.click(400, 239)
+        mon.click(400, 245)
         time.sleep(0.3)
         mon.click(520, 138)
         wait_serial(r"wm: explorer empty confirm")
@@ -1710,9 +1710,9 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"paint: opened")
         mon.key("c")                      # color 0 -> 1 (red)
         time.sleep(0.2)
-        # Paint is a real window at (150,70,640,500); client at (151,102,638,467),
-        # canvas 320x240 centred below the 36 px toolbar: origin (310,233).
-        mon.click(320, 243)                # canvas (10,10)
+        # Paint is a real window at (150,70,640,500); client at (151,108,638,461),
+        # canvas 320x240 centred below the 36 px toolbar: origin (310,236).
+        mon.click(320, 246)                # canvas (10,10)
         wait_serial(r"paint: stroke \d+ pixels")
         mon.key("s")                      # save (save-as dialog)
         wait_serial(r"paint: save as \(type name, Enter\)")
@@ -1739,7 +1739,7 @@ def scenario_actions(sc, mon, W, H):
 
         # Explorer window is at (100,64); the details list starts at y=234,
         # so row 0 (commandes.txt) has its centre at (400,247).
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         wait_serial(r"wm: explorer notewin docs/commandes\.txt")
         wait_serial(r"wm: notewin opened docs/commandes\.txt")
         time.sleep(0.3)
@@ -1766,7 +1766,7 @@ def scenario_actions(sc, mon, W, H):
         # Back to Explorer: copy a writable copy of commandes.txt there (the
         # archived original cannot be renamed), then select all, rename the
         # copy with F2 and send it to the Recycle Bin with Delete.
-        mon.click(400, 239)
+        mon.click(400, 245)
         wait_serial(r"wm: explorer select commandes\.txt")
         mark = len(read_log())
         mon.key("ctrl-c")
@@ -1776,12 +1776,12 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"wm: explorer paste docs/commandes\.txt -> docs/commandes - Copie\.txt")
         # The copy sorts before the original: row 0 is "commandes - Copie.txt".
         time.sleep(0.4)
-        mon.click(400, 239)
+        mon.click(400, 245)
         wait_serial(r"wm: explorer select commandes - Copie\.txt")
         mark = len(read_log())
         mon.key("ctrl-a")
         wait_serial_after(mark, r"wm: explorer select all")
-        mon.click(400, 239)
+        mon.click(400, 245)
         wait_serial_after(mark, r"wm: explorer select commandes - Copie\.txt")
         time.sleep(0.2)
         mark = len(read_log())
@@ -1792,7 +1792,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"wm: explorer rename docs/commandes - Copie\.txt -> docs/wsdel\.txt")
         # The renamed copy sorts last among the six docs rows (row 5).
         time.sleep(0.4)
-        mon.click(400, 369)
+        mon.click(400, 375)
         wait_serial(r"wm: explorer select wsdel\.txt")
         mark = len(read_log())
         mon.key("delete")
@@ -1914,7 +1914,7 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("travail")
         mon.key("ret")
         wait_serial(r"wm: explorer mkdir docs/travail")
-        mon.click(400, 265)
+        mon.click(400, 271)
         wait_serial(r"wm: explorer select commandes.txt")
         mon.click(291, 138)
         wait_serial(r"wm: explorer copy docs/commandes.txt")
@@ -3414,7 +3414,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(mark, r"wm: desktop properties closed")
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        mon.click(400, 239)                        # select commandes.txt
+        mon.click(400, 245)                        # select commandes.txt
         wait_serial(r"wm: explorer select commandes\.txt")
         mark = len(read_log())
         mon.key("alt-ret")
@@ -3603,7 +3603,7 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"wm: explorer mkdir docs/travail")
 
-        mon.click(400, 265)                            # row 1: commandes.txt
+        mon.click(400, 271)                            # row 1: commandes.txt
         wait_serial(r"wm: explorer select commandes.txt")
         mon.click(291, 138)                            # Copier
         wait_serial(r"wm: explorer copy docs/commandes.txt")
@@ -3625,7 +3625,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: fileclip conflict keepboth docs/travail/commandes.txt -> docs/commandes - Copie.txt")
         wait_serial(r"wm: explorer paste docs/travail/commandes.txt -> docs/commandes - Copie.txt")
 
-        mon.click(400, 265)                            # second row: the pasted copy
+        mon.click(400, 271)                            # second row: the pasted copy
         wait_serial(r"wm: explorer select commandes - Copie.txt")
         mon.click(667, 138)                            # Supprimer
         wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
@@ -3852,7 +3852,7 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial(r"wm: explorer mkdir tmp/cible")
 
-        mon.click(400, 265)                   # row 1: gros
+        mon.click(400, 271)                   # row 1: gros
         wait_serial(r"wm: explorer select gros")
         mon.click(291, 138)                   # Copier
         wait_serial(r"wm: explorer copy tmp/gros")
@@ -3867,14 +3867,14 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer rows 13")
 
         # Drag the first file out of the window, onto the desktop Recycle Bin.
-        mon.drag(400, 265, -346, 118)         # f01 (below the sous folder) to the bin
+        mon.drag(400, 271, -346, 118)         # f01 (below the sous folder) to the bin
         wait_serial(r"wm: explorer recycle tmp/gros - Copie/f01\.txt -> Corbeille/f01\.txt")
 
         # Back to the parent: drag the copied folder onto the empty folder.
         mon.click(142, 338)                    # Téléchargements (tmp)
         wait_serial(r"wm: explorer address tmp")
         time.sleep(0.4)
-        mon.drag(400, 291, 0, -52)            # gros - Copie -> cible
+        mon.drag(400, 297, 0, -52)            # gros - Copie -> cible
         wait_serial(r"wm: explorer drop tmp/gros - Copie -> tmp/cible/gros - Copie")
 
         mon.click(560, 185)
@@ -3922,18 +3922,18 @@ def scenario_actions(sc, mon, W, H):
         # a valid path, an unknown one, and the back button.
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        mon.click(400, 239)                            # row 0: commandes.txt
+        mon.click(400, 245)                            # row 0: commandes.txt
         wait_serial(r"wm: explorer select commandes.txt")
         mon.key("ctrl-a")
         wait_serial(r"wm: explorer select all")
-        mon.click(400, 239)                            # reset to single
+        mon.click(400, 245)                            # reset to single
         wait_serial(r"wm: explorer select commandes.txt")
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "ctrl"}}}])
-        mon.click(400, 265)                            # Ctrl+click row 1
+        mon.click(400, 271)                            # Ctrl+click row 1
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "ctrl"}}}])
         wait_serial(r"wm: explorer select demo.pdf")
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "shift"}}}])
-        mon.click(400, 291)                            # Shift+click row 2
+        mon.click(400, 297)                            # Shift+click row 2
         mon.qmp.cmd("input-send-event", events=[{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": "shift"}}}])
         wait_serial(r"wm: explorer select donnees.csv")
         mon.click(560, 185)                            # address bar: valid path
@@ -4412,8 +4412,8 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"calc: ready")
         mon.qmp.chord("meta_l")
         wait_serial(r"wm: start menu opened")
-        mon.type_text("notes")
-        wait_serial(r"wm: menu search notes")
+        mon.type_text("notes.txt")
+        wait_serial(r"wm: menu search notes\.txt")
         mon.key("ret")
         wait_serial(r"start: recent notes.txt")
     elif sc == "browserhttp":
@@ -5387,9 +5387,17 @@ def scenario_actions(sc, mon, W, H):
         # window router announces itself between them, so the program's bytes
         # are compared with both the markers and the whitespace taken out: the
         # letters, in order, are the claim.
-        flat = re.sub(r"\s+", "",
-                      re.sub(r"wm: routed output pid \d+", "",
-                             read_log()[mark:]))
+        # A slow TCG run can reach the caret marker before /bin/echo has
+        # written its routed output, so poll briefly for the bytes.
+        deadline = time.time() + 10
+        flat = ""
+        while time.time() < deadline:
+            flat = re.sub(r"\s+", "",
+                          re.sub(r"wm: routed output pid \d+", "",
+                                 read_log()[mark:]))
+            if "echodelta!" in flat:
+                break
+            time.sleep(0.1)
         if "echodelta!" not in flat:
             raise SystemExit("Home/End put the typed word in the wrong place: %r"
                              % flat[:120])
@@ -12426,7 +12434,7 @@ def run_trashrestore_scenario(iso, shot=None):
         mon.click(142, 279)                     # Corbeille sidebar
         _settings_wait(log1, r"wm: explorer address Corbeille", 20)
         time.sleep(0.4)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
         time.sleep(0.4)
         mon.click(798, 138)                     # Restaurer
@@ -12507,13 +12515,13 @@ def run_trashrestore_scenario(iso, shot=None):
         time.sleep(0.5)
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.double_click(400, 239)              # row 0: origdir folder
+        mon.double_click(400, 245)              # row 0: origdir folder
         _settings_wait_after(log1, mark, r"wm: explorer enter docs/origdir", 20)
         _settings_wait_after(log1, mark, r"wm: explorer rows 1", 20)
         time.sleep(0.5)
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait_after(log1, mark, r"wm: explorer select orphan.txt", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
@@ -12530,7 +12538,7 @@ def run_trashrestore_scenario(iso, shot=None):
         time.sleep(0.5)
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.click(400, 239)                     # row 0: origdir folder
+        mon.click(400, 245)                     # row 0: origdir folder
         _settings_wait_after(log1, mark, r"wm: explorer select origdir\b", 20)
         mark = _log_size(log1)
         mon.key("f2")
@@ -12546,7 +12554,7 @@ def run_trashrestore_scenario(iso, shot=None):
         time.sleep(0.5)
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait_after(log1, mark, r"wm: explorer select orphan.txt", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
@@ -13030,7 +13038,7 @@ def run_exmultiwindow_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer rows 4\d", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer select \S+", 20)
         mark = _log_size(log)
         mon.move_to(400, 300)
@@ -13411,11 +13419,11 @@ def run_dragbetween_scenario(iso, shot=None):
         mon.shot("/tmp/wc-dragbetween-before.png")
         mark = _log_size(log)
         # cible is row 0 (folder sorts first), source.txt is row 1.
-        mon.drag(400, 265, 0, -26)
+        mon.drag(400, 271, 0, -26)
         _settings_wait_after(log, mark, r"wm: explorer drop tmp/dragparent/source\.txt -> tmp/dragparent/cible/source\.txt", 20)
         _settings_wait_after(log, mark, r"explorer: drop move source\.txt", 20)
         time.sleep(0.4)
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         _settings_wait(log, r"wm: explorer enter tmp/dragparent/cible", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-dragbetween.png")
@@ -13449,7 +13457,7 @@ def run_dirprops_scenario(iso, shot=None):
         mon.key("ret")
         _settings_wait(log, r"wm: explorer address tmp", 20)
         time.sleep(0.4)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select arbre", 20)
         time.sleep(0.3)
         mark = _log_size(log)
@@ -13901,7 +13909,7 @@ def run_trashicon_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log, r"wm: explorer opened", 30)
         time.sleep(0.4)
-        mon.click(400, 369)                     # row 5: trashme.txt
+        mon.click(400, 375)                     # row 5: trashme.txt
         _settings_wait(log, r"wm: explorer select trashme.txt", 20)
         mark = _log_size(log)
         mon.click(667, 138)                     # Supprimer (recycle)
@@ -13919,7 +13927,7 @@ def run_trashicon_scenario(iso, shot=None):
         mon.click(142, 279)                     # Corbeille sidebar
         _settings_wait(log, r"wm: explorer address Corbeille", 20)
         time.sleep(0.4)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select trashme.txt", 20)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -13931,7 +13939,7 @@ def run_trashicon_scenario(iso, shot=None):
         mon.click(142, 309)                     # Documents sidebar
         _settings_wait(log, r"explorer: nav pane select Documents", 20)
         time.sleep(0.4)
-        mon.click(400, 369)
+        mon.click(400, 375)
         _settings_wait(log, r"wm: explorer select trashme.txt", 20)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -14369,7 +14377,7 @@ def run_paintools_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.key("7")
         _settings_wait_after(log, mark, r"paint: tool text", 20)
-        mon.click(480, 343)
+        mon.click(480, 346)
         _settings_wait_after(log, mark, r"paint: text at 170,110", 20)
         mon.type_text("Salut")
         mon.key("ret")
@@ -14469,12 +14477,12 @@ def run_exkeys_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 20)
         _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
         time.sleep(0.5)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select aaa\.txt", 20)
         mark = _log_size(log)
         mon.key("ctrl-a")
         _settings_wait_after(log, mark, r"wm: explorer select all", 20)
-        mon.click(400, 239)
+        mon.click(400, 245)
         time.sleep(0.3)
         mark = _log_size(log)
         mon.key("f2")
@@ -14483,7 +14491,7 @@ def run_exkeys_scenario(iso, shot=None):
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: explorer rename docs/aaa\.txt -> docs/bbb\.txt", 20)
         time.sleep(0.3)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select bbb\.txt", 20)
         mark = _log_size(log)
         mon.key("delete")
@@ -14499,7 +14507,7 @@ def run_exkeys_scenario(iso, shot=None):
         mon.click(142, 279)
         _settings_wait(log, r"wm: explorer address Corbeille", 20)
         time.sleep(0.5)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select bbb\.txt", 20)
         time.sleep(4.6)
         mon.shot("/tmp/wc-exkeys.png")
@@ -15450,7 +15458,7 @@ def run_fileundo_scenario(iso, shot=None):
 
         # A. Rename undo/redo in Explorer.
         goto("C:/docs/ren", "docs/ren", 1)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select ren\.txt", 15)
         mark = _log_size(log)
         mon.key("f2")
@@ -15464,7 +15472,7 @@ def run_fileundo_scenario(iso, shot=None):
 
         # B. Delete to Recycle Bin undo/redo.
         goto("C:/docs/del", "docs/del", 1)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select del\.txt", 15)
         mark = _log_size(log)
         mon.click(667, 138)
@@ -15476,7 +15484,7 @@ def run_fileundo_scenario(iso, shot=None):
         # C. Drag-move inside Explorer, then undo/redo.
         goto("C:/docs/mov", "docs/mov", 2)
         mark = _log_size(log)
-        mon.move_to(400, 265)
+        mon.move_to(400, 271)
         time.sleep(0.2)
         mon.qmp.button("left", True)
         time.sleep(0.25)
@@ -15492,13 +15500,13 @@ def run_fileundo_scenario(iso, shot=None):
 
         # D. Ctrl+C / Ctrl+V copy paste, then undo removes the copy, redo restores it.
         goto("C:/docs/paste", "docs/paste", 2)
-        mon.click(400, 265)
+        mon.click(400, 271)
         _settings_wait(log, r"wm: explorer select src\.txt", 15)
         mark = _log_size(log)
         mon.key("ctrl-c")
         _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+C", 15)
         mark = _log_size(log)
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer enter docs/paste/target", 15)
         _settings_wait_after(log, mark, r"wm: explorer rows 0", 15)
         time.sleep(0.3)
@@ -15544,7 +15552,7 @@ def run_fileundo_scenario(iso, shot=None):
         # F. Drag a file to the Recycle Bin sidebar, then undo the delete.
         goto("C:/docs/drag", "docs/drag", 1)
         mark = _log_size(log)
-        mon.move_to(400, 239)
+        mon.move_to(400, 245)
         time.sleep(0.2)
         mon.qmp.button("left", True)
         time.sleep(0.25)
@@ -15662,7 +15670,7 @@ def run_trashsort_scenario(iso, shot=None):
         # dates are distinct (zeta first, alpha second, middle third).
         for i, (sub, name) in enumerate((("a", "zeta.txt"), ("b", "alpha.txt"), ("c", "middle.txt"))):
             goto(sub)
-            mon.click(400, 239)
+            mon.click(400, 245)
             _settings_wait(log, r"wm: explorer select " + re.escape(name), 15)
             mark = _log_size(log)
             mon.click(667, 138)
@@ -15699,11 +15707,11 @@ def run_trashsort_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer order alpha\.txt middle\.txt zeta\.txt", 15)
         time.sleep(0.4)
         # Ctrl+click row 0 (alpha) and row 2 (zeta), then Restaurer both at once.
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select alpha\.txt", 15)
         mon.qmp.key_event("ctrl", True)
         time.sleep(0.25)
-        mon.click(400, 291)
+        mon.click(400, 297)
         time.sleep(0.25)
         mon.qmp.key_event("ctrl", False)
         _settings_wait(log, r"wm: explorer select zeta\.txt", 15)
@@ -15770,7 +15778,7 @@ def run_tabdrop_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 15)
         time.sleep(0.35)
         mark = _log_size(log)
-        mon.move_to(400, 291)
+        mon.move_to(400, 297)
         time.sleep(0.25)
         mon.qmp.button("left", True)
         time.sleep(0.25)
@@ -15796,7 +15804,7 @@ def run_tabdrop_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 15)
         time.sleep(0.35)
         mark = _log_size(log)
-        mon.move_to(400, 291)
+        mon.move_to(400, 297)
         time.sleep(0.2)
         mon.qmp.key_event("ctrl", True)
         time.sleep(0.25)
@@ -15980,7 +15988,7 @@ def run_photobrowse_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
         _settings_wait_after(log, mark, r"photo: show \S+ (\d+)x(\d+) PNG", 20)
         txt = open(log, errors="replace").read()[mark:]
@@ -16016,7 +16024,7 @@ def run_photobrowse_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"photo: closed", 20)
         time.sleep(0.5)
         mark = _log_size(log)
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
         _settings_wait_after(log, mark, r"photo: show \S+ " + str(oh) + "x" + str(ow) + r" BMP \d+ bytes zoom \d+% rot 0", 20)
         time.sleep(0.5)
@@ -16643,7 +16651,7 @@ def run_traynet2_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log, r"wm: explorer opened", 30)
         time.sleep(0.4)
-        mon.click(400, 369)
+        mon.click(400, 375)
         _settings_wait(log, r"wm: explorer select traytrash\.txt", 20)
         mark = _log_size(log)
         mon.click(667, 138)
@@ -16784,7 +16792,7 @@ def run_paintpipe_scenario(iso, shot=None):
         mon.click(211, 449)
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(350, 300)
+        mon.click(350, 303)
         _settings_wait_after(log, mark, r"paint: pipette 40,67 color=ff0000", 20)
         _settings_wait_after(log, mark, r"paint: tool pencil", 20)
         # Draw with the sampled colour.
@@ -17834,36 +17842,36 @@ def run_paintselect_scenario(iso, shot=None):
         mon.type_text("3")                      # rectangle
         _settings_wait_after(log, mark, r"paint: tool rect", 20)
         mark = _log_size(log)
-        mon.drag(310 + 60, 233 + 50, 80, 60)    # canvas (60,50) -> (140,110)
+        mon.drag(310 + 60, 236 + 50, 80, 60)    # canvas (60,50) -> (140,110)
         _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
         mark = _log_size(log)
         mon.type_text("5")                      # paint bucket
         _settings_wait_after(log, mark, r"paint: tool fill", 20)
         mark = _log_size(log)
-        mon.click(310 + 100, 233 + 80)          # inside the rectangle
+        mon.click(310 + 100, 236 + 80)          # inside the rectangle
         _settings_wait_after(log, mark, r"paint: fill [1-9]\d* pixels", 20)
         # Select rectangle canvas (50,40)-(150,120), then move it by (80,60).
         mark = _log_size(log)
         mon.type_text("6")
         _settings_wait_after(log, mark, r"paint: tool select", 20)
         mark = _log_size(log)
-        mon.drag(310 + 50, 233 + 40, 100, 80)
+        mon.drag(310 + 50, 236 + 40, 100, 80)
         _settings_wait_after(log, mark, r"paint: select 101x81 at 50,40", 20)
         mark = _log_size(log)
-        mon.drag(310 + 100, 233 + 80, 80, 60)
+        mon.drag(310 + 100, 236 + 80, 80, 60)
         _settings_wait_after(log, mark, r"paint: move 101x81 to 130,100", 20)
         # Pipette: the moved red interior is at new spot, old spot is white.
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(310 + 180, 233 + 140)
+        mon.click(310 + 180, 236 + 140)
         _settings_wait_after(log, mark, r"paint: pipette 180,140 color=ff0000", 20)
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(310 + 100, 233 + 80)
+        mon.click(310 + 100, 236 + 80)
         _settings_wait_after(log, mark, r"paint: pipette 100,80 color=ffffff", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-paintselect.png")
@@ -18437,7 +18445,7 @@ def run_photocropflip_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
         _settings_wait_after(log, mark, r"photo: show \S+ (\d+)x(\d+) PNG", 20)
         txt = open(log, errors="replace").read()[mark:]
@@ -18487,7 +18495,7 @@ def run_photocropflip_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"photo: closed", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
         _settings_wait_after(log, mark, r"photo: show \S+ " + str(cw) + "x" + str(ch) + r" BMP \d+ bytes zoom \d+% rot 0", 20)
         time.sleep(0.5)
@@ -18991,7 +18999,7 @@ def run_slideshow_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.double_click(400, 239)              # first image opens Photos
+        mon.double_click(400, 245)              # first image opens Photos
         _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
         _settings_wait_after(log, mark, r"photo: show \S+ \d+x\d+ PNG", 20)
         time.sleep(0.5)
@@ -19054,12 +19062,12 @@ def run_sendto_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
         _settings_wait_after(log, mark, r"wm: explorer rows 6", 20)
         time.sleep(0.4)
-        mon.click(400, 239)                     # row 0: aaa.txt (name order)
+        mon.click(400, 245)                     # row 0: aaa.txt (name order)
         _settings_wait(log, r"wm: explorer select aaa\.txt", 20)
 
         def send_to(target_y, label, dst):
             mark = _log_size(log)
-            mon.right_click(400, 239)
+            mon.right_click(400, 245)
             _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
             mon.click(450, 481)                 # Envoyer vers >
             _settings_wait_after(log, mark, r"wm: explorer context send menu", 20)
@@ -19076,7 +19084,7 @@ def run_sendto_scenario(iso, shot=None):
         send_to(524, "Images", "src/aaa\\.txt")
         send_to(480, "Bureau", "Bureau/aaa\\.txt")
         mark = _log_size(log)
-        mon.right_click(400, 239)
+        mon.right_click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
         mon.click(450, 348)                     # Proprietes (item 7)
         _settings_wait_after(log, mark, r"wm: explorer properties aaa\.txt", 20)
@@ -19209,7 +19217,7 @@ def run_dragcopy_scenario(iso, shot=None):
 
         # Ctrl + drag row 1 (copier.txt) onto row 0 (dest): copy.
         mark = _log_size(log)
-        mon.move_to(400, 265)
+        mon.move_to(400, 271)
         time.sleep(0.2)
         mon.qmp.key_event("ctrl", True)
         time.sleep(0.25)
@@ -19228,7 +19236,7 @@ def run_dragcopy_scenario(iso, shot=None):
 
         # No Ctrl: drag row 2 (deplacer.txt) onto row 0 (dest): move.
         mark = _log_size(log)
-        mon.move_to(400, 291)
+        mon.move_to(400, 297)
         time.sleep(0.2)
         mon.qmp.button("left", True)
         time.sleep(0.3)
@@ -19243,7 +19251,7 @@ def run_dragcopy_scenario(iso, shot=None):
 
         # Open dest: both copied and moved files are there.
         mark = _log_size(log)
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer enter tmp/dragcopy/dest", 20)
         _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
         time.sleep(0.5)
@@ -19273,13 +19281,13 @@ def run_paintresize_scenario(iso, shot=None):
         mon.type_text("3")
         _settings_wait_after(log, mark, r"paint: tool rect", 20)
         mark = _log_size(log)
-        mon.drag(310 + 60, 233 + 50, 80, 60)
+        mon.drag(310 + 60, 236 + 50, 80, 60)
         _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
         mark = _log_size(log)
         mon.type_text("5")
         _settings_wait_after(log, mark, r"paint: tool fill", 20)
         mark = _log_size(log)
-        mon.click(310 + 100, 233 + 80)
+        mon.click(310 + 100, 236 + 80)
         _settings_wait_after(log, mark, r"paint: fill [1-9]\d* pixels", 20)
 
         # Zoom 200 %, then pipette at logical (100,80) -> still red.
@@ -19655,7 +19663,7 @@ def run_photofullscreen_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.double_click(400, 239)
+        mon.double_click(400, 245)
         _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
         _settings_wait_after(log, mark, r"photo: show \S+ \d+x\d+ PNG", 20)
         _settings_wait_after(log, mark, r"photo: status \S+ 1/2 zoom 100%", 20)
@@ -19822,7 +19830,7 @@ def run_pdfexport_scenario(iso, shot=None):
         mon.type_text("3")
         _settings_wait_after(log, mark, r"paint: tool rect", 20)
         mark = _log_size(log)
-        mon.drag(310 + 60, 233 + 50, 80, 60)
+        mon.drag(310 + 60, 236 + 50, 80, 60)
         _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
         mark = _log_size(log)
         mon.click(392, 116)                     # PDF toolbar button
@@ -20455,7 +20463,7 @@ def run_quickaccess_scenario(iso, shot=None):
         time.sleep(0.4)
         # Right-click AaaProjets (row 0) and choose Épingler à Accès rapide.
         mark = _log_size(log1)
-        mon.right_click(400, 239)
+        mon.right_click(400, 245)
         _settings_wait_after(log1, mark, r"wm: explorer context menu AaaProjets", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-quickaccess-menu.png")
@@ -21875,7 +21883,7 @@ def run_exprops_scenario(iso, shot=None):
         mon.shot("/tmp/wc-exprops-renommage.png")
         # Properties on lot1.txt: General then Details.
         mark = _log_size(log)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer select lot1\.txt", 20)
         mark = _log_size(log)
         mon.key("alt-ret")
@@ -22150,11 +22158,11 @@ def run_fileprops_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer rows 6", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer select aaa\.txt", 20)
         # Right click > Properties (item 7 at y=370), General tab.
         mark = _log_size(log)
-        mon.right_click(400, 239)
+        mon.right_click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
         mon.click(450, 348)
         _settings_wait_after(log, mark, r"wm: explorer context properties", 20)
@@ -22180,7 +22188,7 @@ def run_fileprops_scenario(iso, shot=None):
         time.sleep(0.5)
         # Reopen and check Caché (checkbox at absolute 470,410).
         mark = _log_size(log)
-        mon.right_click(400, 239)
+        mon.right_click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
         mon.click(450, 348)
         _settings_wait_after(log, mark, r"wm: explorer properties aaa\.txt", 20)
@@ -22248,7 +22256,7 @@ def run_fileprops_scenario(iso, shot=None):
         _settings_wait_after(log2, mark, r"wm: explorer rows 6", 20)
         time.sleep(0.3)
         mark = _log_size(log2)
-        mon2.right_click(400, 239)
+        mon2.right_click(400, 245)
         _settings_wait_after(log2, mark, r"wm: explorer context menu aaa\.txt", 20)
         mon2.click(450, 348)
         _settings_wait_after(log2, mark, r"wm: explorer context properties", 20)
@@ -22667,7 +22675,7 @@ def run_paintclipresize_scenario(iso, shot=None):
         _ui_run_open(mon, log, "paint", r"wm: paint opened via shell")
         _settings_wait(log, r"paint: opened", 20)
         time.sleep(0.4)
-        ox, oy = 310, 233
+        ox, oy = 310, 236
         mark = _log_size(log)
         mon.type_text("c")
         _settings_wait_after(log, mark, r"paint: color 1", 20)
@@ -22734,18 +22742,18 @@ def run_paintclipresize_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"paint: image scaled from 320x240", 20)
         _settings_wait_after(log, mark, r"paint: changed", 20)
         time.sleep(0.4)
-        # The 160x120 drawing is centred: new origin (390,295). Red at (50,40), white at (10,10).
+        # The 160x120 drawing is centred: new origin (390,296). Red at (50,40), white at (10,10).
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(390 + 50, 293 + 40)
+        mon.click(390 + 50, 296 + 40)
         _settings_wait_after(log, mark, r"paint: pipette 50,40 color=ff0000", 20)
         mark = _log_size(log)
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(390 + 10, 293 + 10)
+        mon.click(390 + 10, 296 + 10)
         _settings_wait_after(log, mark, r"paint: pipette 10,10 color=ffffff", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-paintclipresize.png")
@@ -22957,7 +22965,7 @@ def run_exribbon_scenario(iso, shot=None):
 
         # Copier alpha.txt puis Coller.
         mark = _log_size(log)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer select alpha\.txt", 20)
         mark = _log_size(log)
         mon.click(291, 138)
@@ -22969,7 +22977,7 @@ def run_exribbon_scenario(iso, shot=None):
 
         # Couper zeta.txt puis Coller.
         mark = _log_size(log)
-        mon.click(400, 291)
+        mon.click(400, 297)
         _settings_wait_after(log, mark, r"wm: explorer select zeta\.txt", 20)
         mark = _log_size(log)
         mon.click(379, 138)
@@ -22981,7 +22989,7 @@ def run_exribbon_scenario(iso, shot=None):
 
         # Supprimer un exemplaire.
         mark = _log_size(log)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer select alpha - Copie\.txt", 20)
         mark = _log_size(log)
         mon.click(667, 138)
@@ -22990,7 +22998,7 @@ def run_exribbon_scenario(iso, shot=None):
 
         # Renommer alpha.txt.
         mark = _log_size(log)
-        mon.click(400, 239)
+        mon.click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer select alpha\.txt", 20)
         mark = _log_size(log)
         mon.click(503, 138)
