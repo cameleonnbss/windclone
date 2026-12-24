@@ -123,8 +123,11 @@ static int accent_idx;
 #define C_ACCENT      (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : accent_main)
 #define C_ACCENT_DEEP (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : accent_deep)
 #define C_CLOSE       (gfx_contrast_on() ? gfx_rgb(0xFF, 0x30, 0x30) : gfx_rgb(0xC4, 0x2B, 0x1C))
-#define C_TITLE       (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xF3, 0xF3, 0xF3)))
-#define C_TITLE_HOT   (gfx_contrast_on() ? gfx_rgb(0x30, 0x30, 0x00) : (ui_theme ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xFF, 0xFF, 0xFF)))
+/* Windows 11 Mica caption: a light grey strip in light mode and the same
+ * #202020 family as the dark body in dark mode, never a slab of accent blue.
+ * The accent stays on the focus rings, the taskbar indicator and selection. */
+#define C_TITLE       (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF3, 0xF3, 0xF3)))
+#define C_TITLE_HOT   (gfx_contrast_on() ? gfx_rgb(0x30, 0x30, 0x00) : (ui_theme ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xE5, 0xE5, 0xE5)))
 #define C_CAP_GLYPH   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (ui_theme ? gfx_rgb(0xE0, 0xE0, 0xE0) : gfx_rgb(0x1A, 0x1A, 0x1A)))
 #define C_BODY        (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 #define C_CONSOLE     gfx_rgb(0x0B, 0x12, 0x1B)
@@ -151,9 +154,9 @@ int taskbar_seconds = 0;
 int taskbar_small_icons = 0;
 int taskbar_autohide = 0;
 static int taskbar_hidden = 0;
-#define TITLE_H     32
+#define TITLE_H     38
 #define BTN_W       46
-#define BTN_H       32
+#define BTN_H       38
 #define BTN_DY      0          /* caption buttons fill the title bar */
 #define START_X     12
 #define START_W     110
@@ -1096,14 +1099,18 @@ static void draw_title_button(const struct window *w, int btn, int hover, int fr
     int by = w->y + BTN_DY;
 
     int console = (w->kind == WIN_TERM || w->kind == WIN_PROGRAM);
-    if (hover)
-        gfx_fill(bx, by, BTN_W, BTN_H,
-                 btn == BTN_CLOSE ? C_CLOSE
-                 : console ? gfx_rgb(0x33, 0x3B, 0x48)
-                 : front ? C_ACCENT : gfx_rgb(0xE8, 0xE8, 0xE8));
+    if (hover) {
+        if (btn == BTN_CLOSE)
+            gfx_round_corner(bx, by, BTN_W, BTN_H, WIN_RADIUS, 2, C_CLOSE);
+        else
+            gfx_fill(bx, by + 1, BTN_W, BTN_H - 1,
+                     console ? gfx_rgb(0x33, 0x3B, 0x48) : C_TITLE_HOT);
+    }
+    /* Windows 11 keeps the glyph neutral on the minimise and maximise buttons
+     * and goes white only on the red close fill; no accent blue on hover. */
     uint32_t fg = (hover && btn == BTN_CLOSE) ? C_WHITE
-                 : console ? gfx_rgb(0xD8, 0xDF, 0xE8)
-                 : front ? (gfx_contrast_on() ? C_BLACK : C_WHITE) : C_CAP_GLYPH;
+                 : console ? gfx_rgb(0xD8, 0xDF, 0xE8) : C_CAP_GLYPH;
+    (void)front;
 
     enum wc_icon glyph;
     if (btn == BTN_MIN)
@@ -1115,6 +1122,7 @@ static void draw_title_button(const struct window *w, int btn, int hover, int fr
 
     gfx_blit_argb_tint(wc_icon_pixels(glyph, 16), 16,
                        bx + (BTN_W - 16) / 2, by + (BTN_H - 16) / 2, fg);
+    (void)console;
 }
 
 /* Which button of this window's title bar is under (mx,my), BTN_NONE if
@@ -3107,14 +3115,15 @@ static void draw_window(const struct window *w, int front)
      * has no behind, and the extra pixels would poke into the taskbar. It is a
      * blend, not a navy slab, so it reads as a soft drop over the wallpaper the
      * way an overlapping window does on the desktop people actually use. */
+    int r = w->max ? 0 : WIN_RADIUS;
     if (!w->max && !w->fullscreen) {
         int cx, cy, cw, ch;
         gfx_get_clip(&cx, &cy, &cw, &ch);
-        /* A partial repaint of just this window clips the shadow to the
-         * body that is painted over it right away; skip the full-area blend. */
+        /* A partial repaint confined to the window body cannot touch the
+         * shadow; anything else recomposes the soft falloff around the frame. */
         if (!(cx >= w->x && cy >= w->y && cx + cw <= w->x + w->w &&
               cy + ch <= w->y + w->h))
-            gfx_blend_rect(w->x + 5, w->y + 6, w->w, w->h, C_BLACK, A_SHADOW);
+            gfx_shadow_round(w->x, w->y, w->w, w->h, WIN_RADIUS, 24, 8, 170);
     }
 
     /* Windows 11 corners: a rounded body with a one-pixel edge that follows the
@@ -3122,27 +3131,27 @@ static void draw_window(const struct window *w, int front)
      * r = 0, which every one of these primitives already treats as a plain fill,
      * so a full-screen window keeps its square edges without a single special
      * case in the drawing code. */
-    int r = w->max ? 0 : WIN_RADIUS;
     gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
                    console ? term_bg_color : C_BODY);
     if (!w->fullscreen) {
-        uint32_t cap_bg = console ? gfx_rgb(0x1B, 0x20, 0x28)
-                         : front ? C_ACCENT_DEEP : C_TITLE;
+        uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20) : C_TITLE;
         gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
                       cap_bg);
 
-        /* Windows 11 captions carry the app's own 16 px icon, then the title at
-         * 12-13 px. The old accent stripe down the left edge is gone: a modern
-         * window marks focus with the caption colour, not a painted rail. */
+        /* A caption is centred on the taller 38 px strip, with the app icon and
+         * a 13 px Selawik title on the same baseline; a hairline separates it
+         * from the body the way the Mica caption does on Windows 11. */
+        int cap_ty = w->y + (TITLE_H - 16) / 2;
         gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
-                      w->x + 12, w->y + 8);
+                      w->x + 12, cap_ty);
         /* A long title stops before the first caption button: text under a button
          * is text nobody can read and a click nobody means. */
-        gfx_text_ui_ellipsis(w->x + 34, w->y + 9, w->title,
+        gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
                              w->w - 34 - 3 * BTN_W - 10,
-                             console ? C_WHITE
-                             : front ? (gfx_contrast_on() ? C_BLACK : C_WHITE) : C_MUTED);
+                             console ? C_WHITE : front ? C_INK : C_MUTED);
+        gfx_fill(w->x + 1, w->y + TITLE_H - 1, w->w - 2, 1,
+                 console ? gfx_rgb(0x33, 0x33, 0x33) : C_CHROME_EDGE);
         for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
             draw_title_button(w, btn,
                               title_button_at(w, mx, my) == btn && front, front);
