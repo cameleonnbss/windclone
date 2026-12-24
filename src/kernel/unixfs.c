@@ -275,6 +275,10 @@ int unixfs_list(const char *path, struct wc_dirent *out, int cap,
     static struct uentry list[ULIST_MAX];
     int n = 0;
 
+    const char *flat = dir;
+    if (flat[0] == '/')
+        flat++;                 /* flat stores (initrd/tmpfs) have no leading slash */
+
     /* 1. Standard directories directly under `dir`. */
     for (unsigned i = 0; i < sizeof std_dirs / sizeof std_dirs[0]; i++) {
         const char *d = std_dirs[i];
@@ -320,16 +324,17 @@ int unixfs_list(const char *path, struct wc_dirent *out, int cap,
     {
         struct wc_dirent de;
         for (uint64_t i = 0; tmpfs_dirent(i, &de) == 0; i++)
-            add_flat_child(list, &n, dir, de.name, de.size, de.flags,
+            add_flat_child(list, &n, flat, de.name, de.size, de.flags,
                            filter_prefix);
     }
 
     /* 4. Archive entries. */
-    for (unsigned i = 0; initrd_count(); i++) {
+    unsigned nfiles = initrd_count();
+    for (unsigned i = 0; i < nfiles && i < 512; i++) {
         const struct initrd_file *f = initrd_at(i);
         if (f == NULL)
             break;
-        add_flat_child(list, &n, dir, f->name, f->size, 0, filter_prefix);
+        add_flat_child(list, &n, flat, f->name, f->size, 0, filter_prefix);
     }
 
     sort_list(list, n);

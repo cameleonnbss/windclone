@@ -1748,8 +1748,8 @@ int proc_wait(struct syscall_frame *f, uint64_t uout)
     p->wait_out = uout;
     p->blocked_on = BLOCK_CHILD;
     sched_switch(f, SWITCH_BLOCK, 0);
-    /* the switch never returns to this frame */
-    return WC_ECHILD;
+    /* sched_switch replaced *f with another process's context. */
+    return PROC_SWITCHED;
 }
 
 /* --- read(0): the keyboard, from ring 3 -----------------------------------

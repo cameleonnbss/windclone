@@ -226,6 +226,9 @@ void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2, int vector)
  * -WC_ECHILD when it has none. Blocking rewrites `f` like yield does, so the
  * syscall "returns" only when a child's exit wakes this process. Only valid
  * while the scheduler is driving the CPU. */
+/* Returned by blocking syscalls after sched_switch() has replaced *f with the
+ * next process's context. The caller must not write f->rax in that case. */
+#define PROC_SWITCHED 0x7ffffffe
 int  proc_wait(struct syscall_frame *f, uint64_t uout);
 
 /* kill(pid, sig) from ring 3 — one process ending another. Only SIGKILL is

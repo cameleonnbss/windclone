@@ -3121,8 +3121,87 @@ static int  shell_copy_file(const char *from, const char *to);
  * sync — and the buffer belongs to the caller, which is what lets a typed line
  * live in `input` and a script line live in `bat_line` while both go through
  * this one dispatcher. `origin` names which one it was. */
+/* Run /bin/sh in the terminal that is asking, not in a new program window.
+ * The synchronous launch path (pipe_running, no capture) drives the process
+ * to completion while its output lands in the terminal scrollback. */
+static int run_shell_line(const char *script, int have_c, const char *origin)
+{
+    const char *argv[3];
+    int argc;
+    if (have_c) {
+        argv[0] = "sh";
+        argv[1] = "-c";
+        argv[2] = script;
+        argc = 3;
+    } else {
+        argv[0] = "sh";
+        argv[1] = script;
+        argc = 2;
+    }
+    int save_running = pipe_running;
+    int save_capture = pipe_capture;
+    int save_slot = pipe_slot;
+    const char *save_in = pipe_in;
+    uint64_t save_len = pipe_in_len;
+    uint64_t save_pos = pipe_in_pos;
+    int save_bound = pipe_in_bound;
+    pipe_running = 1;
+    pipe_capture = 0;
+    pipe_in = NULL;
+    pipe_in_len = 0;
+    pipe_in_pos = 0;
+    pipe_in_bound = 0;
+    int r = launch(argc, argv, "running", origin);
+    pipe_running = save_running;
+    pipe_capture = save_capture;
+    pipe_slot = save_slot;
+    pipe_in = save_in;
+    pipe_in_len = save_len;
+    pipe_in_pos = save_pos;
+    pipe_in_bound = save_bound;
+    return r;
+}
+
+static int sh_try_raw(char *line, int len, const char *origin)
+{
+    if (!(len >= 2 && line[0] == 's' && line[1] == 'h' &&
+          (len == 2 || line[2] == ' ' || line[2] == '\t')))
+        return 0;
+    int p = 2;
+    while (p < len && (line[p] == ' ' || line[p] == '\t')) p++;
+    if (p >= len)
+        return 0;               /* bare `sh`: normal launcher (interactive window) */
+    int have_c = 0;
+    if (p + 2 <= len && line[p] == '-' && line[p + 1] == 'c' &&
+        (p + 2 == len || line[p + 2] == ' ' || line[p + 2] == '\t')) {
+        have_c = 1;
+        p += 2;
+        while (p < len && (line[p] == ' ' || line[p] == '\t')) p++;
+    }
+    int s = p, e = len;
+    while (e > s && (line[e - 1] == ' ' || line[e - 1] == '\t')) e--;
+    if (e - s >= 2 && ((line[s] == '"' && line[e - 1] == '"') ||
+                       (line[s] == '\'' && line[e - 1] == '\''))) {
+        s++; e--;
+    }
+    if (e <= s) {
+        put_line("sh: requires a command string");
+        return 1;
+    }
+    char script[SHELL_COLS + 1];
+    int sn = 0;
+    for (int i = s; i < e && sn < SHELL_COLS; i++)
+        script[sn++] = line[i];
+    script[sn] = '\0';
+    run_shell_line(script, have_c, origin);
+    return 1;
+}
+
 static void run_line(char *line, int len, const char *origin)
 {
+    if (sh_try_raw(line, len, origin))
+        return;
+
     /* PowerShell owns the rest of the raw line, quotes included. The ordinary
      * tokeniser below cuts on spaces and would turn `-Command "Get-ChildItem
      * /tmp"` into three words, so this one command is parsed before it. */
@@ -9011,6 +9090,8 @@ static int batch_run(char *work, int len)
 {
     if (bat_active && bat_exit_depth == bat_depth)
         return 0;
+    if (sh_try_raw(work, len, "from a batch file"))
+        return 1;
     serial_write("shell: batch exec '");
     serial_write(work);
     serial_write("'\n");
@@ -10006,6 +10087,10 @@ static int prompt_for_body(char *line, int len);
 
 static void prompt_run(char *work, int len)
 {
+    /* A POSIX-shell line carries its own operators and quotes; do not let the
+     * cmd redirection/pipe scanner eat them before /bin/sh sees the script. */
+    if (sh_try_raw(work, len, "from the prompt"))
+        return;
     if (is_word(work, "for")) {
         if (for_depth > 0) {
             serial_write("shell: prompt for refused - no nested for\n");

@@ -1489,13 +1489,17 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)sys_spawn(f->rdi, f->rsi, f->rdx);
         break;
 
-    case SYS_WAIT:
+    case SYS_WAIT: {
         /* The one call that may not return into the caller: proc_wait() either
          * reaps a zombie right here (result in rax, ordinary return) or saves
          * this frame and switches, so the iretq below resumes *another*
-         * process and this call "returns" only when a child's exit wakes it. */
-        f->rax = (uint64_t)proc_wait(f, f->rdi);
+         * process and this call "returns" only when a child's exit wakes it.
+         * After a switch, f holds the next process's context: leave rax alone. */
+        int wr = proc_wait(f, f->rdi);
+        if (wr != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)wr;
         break;
+    }
 
     case SYS_KILL:
         /* Ending somebody else is a table edit, not a switch — the victim is by

@@ -200,6 +200,22 @@ static int cmp_name(const char *a, const char *b)
     return (int)(unsigned char)*a - (int)(unsigned char)*b;
 }
 
+/* Unix-only commands live in /bin for the POSIX shell and the Linux command
+ * family, but they are not Windows-style desktop apps: keep the existing
+ * start-menu list (and its room budget) unchanged. */
+static int unix_only_bin(const char *base)
+{
+    static const char *const names[] = {
+        "sh", "cp", "mv", "rm", "mkdir", "rmdir", "touch", "grep",
+        "head", "tail", "wc", "uname", "env", "which", "tee", "sed",
+        "true", "false",
+    };
+    for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
+        if (cmp_name(base, names[i]) == 0)
+            return 1;
+    return 0;
+}
+
 static void scan(int H)
 {
     int room = (H - 48 - MENU_GAP - MENU_HEADER - 34 - 34 - MENU_FOOTER) / MENU_ITEM_H;
@@ -224,6 +240,7 @@ static void scan(int H)
             int l = 0;
             while (base[l] != '\0') l++;
             if (l >= MENU_NAME_MAX) continue;
+            if (unix_only_bin(base)) continue;
             for (int k = 0; k <= l; k++)
                 bin_cache[bin_cache_n][k] = base[k];
             bin_cache_n++;
