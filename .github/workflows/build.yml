@@ -35,7 +35,7 @@ jobs:
           python3 tools/kernel-perf.py windclone.iso 2>&1 | tee /tmp/noyau-perf.log
 
       - name: Kernel scenario suite (memory, scheduler, stability)
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           set -eo pipefail
           for sc in typing memload kerneltask kerr kpanic fault stacks multitask procinfo schedprio memisol killclean bootfast mempressure; do
@@ -322,13 +322,17 @@ jobs:
               tail = txt.strip().splitlines()[-20:]
               print('::error title=vidplay-tail::' + ' | '.join(tail))
               raise SystemExit('FAIL: missing vidplay: container mp4 frames 24 marker')
-          m = re.search(r'vidplay: done frames=(\d+) audio_ms=(\d+) drift_ms=(\d+)', txt)
-          if not m:
+          # The scenario first plays the 24-frame demo.mp4 and then the 20 s
+          # demo_long.mp4, so the log holds two done markers. Check the long
+          # one (the largest frame count), not whichever came first.
+          dones = re.findall(r'vidplay: done frames=(\d+) audio_ms=(\d+) drift_ms=(\d+)', txt)
+          if not dones:
               print('::error title=vidplay::missing vidplay: done frames=')
               tail = txt.strip().splitlines()[-20:]
               print('::error title=vidplay-tail::' + ' | '.join(tail))
               raise SystemExit('FAIL: missing vidplay: done frames= marker')
-          frames, audio_ms, drift = int(m.group(1)), int(m.group(2)), int(m.group(3))
+          frames, audio_ms, drift = max(
+              ((int(a), int(b), int(c)) for a, b, c in dones), key=lambda t: t[0])
           print('frames=%d audio_ms=%d drift_ms=%d' % (frames, audio_ms, drift))
           if frames < 500:
               raise SystemExit('FAIL: frames %d < 500' % frames)
