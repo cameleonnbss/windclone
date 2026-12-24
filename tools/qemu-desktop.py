@@ -20656,6 +20656,7 @@ def run_traywin11_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: tray volume", 20)
         _settings_wait_after(log, mark, r"wm: quick settings opened", 20)
         time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-traywin11-quick.png")
         mark = _log_size(log)
         mon.click(W - 46, H - 192)               # mute button in the flyout
         _settings_wait_after(log, mark, r"wm: mute on", 20)
