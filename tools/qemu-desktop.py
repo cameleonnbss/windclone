@@ -7109,7 +7109,7 @@ def scenario_actions(sc, mon, W, H):
         # All three finite hogs finish; the highest priority must end first.
         done_mark = len(read_log())
         wait_serial_after(done_mark, r"\[cpuhog\] done pid %d loops 300" % lo,
-                          timeout=600)
+                          timeout=360)
         body = read_log()[done_mark:]
         order = [int(x) for x in
                  re.findall(r"\[cpuhog\] done pid (\d+) loops 300", body)]
