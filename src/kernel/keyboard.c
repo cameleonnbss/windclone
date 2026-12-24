@@ -660,7 +660,7 @@ static void keyboard_decode(uint8_t sc)
      * letter is consumed like the Tab above: a desktop toggle must not leave
      * a 'd' in a command line or in a document. `win_chord` is what keeps the
      * Win release at the end of the chord from also toggling the start menu. */
-    if (base == 0x20 && win_down && !desktop_run_is_open()) {
+    if (base == 0x20 && win_down && !ctrl_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_DESKTOP);
         win_chord = 1;
         win_down = 0;
