@@ -17,6 +17,28 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAPTURES = os.path.join(ROOT, "captures")
 
 
+def iso_version():
+    """The version the ISO under test reports, read from the kernel header.
+
+    The update/upgrade scenarios serve a package for the next version and
+    assert that the running kernel reports the installed one. Hard-coding
+    0.1.447 made those scenarios fail on every later release for a reason
+    that had nothing to do with the updater."""
+    import re
+    path = os.path.join(ROOT, "src", "kernel", "version.h")
+    with open(path, "r", encoding="utf-8") as fh:
+        m = re.search(r'#define\s+WC_VERSION\s+"([^"]+)"', fh.read())
+    if not m:
+        raise SystemExit("WC_VERSION missing from %s" % path)
+    return m.group(1)
+
+
+def next_version(version):
+    parts = version.split(".")
+    parts[-1] = str(int(parts[-1]) + 1)
+    return ".".join(parts)
+
+
 def load_qd():
     path = os.path.join(ROOT, "tools", "qemu-desktop.py")
     spec = importlib.util.spec_from_file_location("wc_qemu_desktop", path)
