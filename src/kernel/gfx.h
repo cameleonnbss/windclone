@@ -60,6 +60,12 @@ void gfx_round_top(int x, int y, int w, int h, int r, uint32_t rgb);
 void gfx_round_corner(int x, int y, int w, int h, int r, int corners,
                       uint32_t rgb);
 
+/* Rounded rectangle filled with an alpha blend over what is already there:
+ * the acrylic panel primitive. The corners decline to write and the fill lets
+ * the blurred wallpaper through, so glass panels stay rounded and tinted. */
+void gfx_round_blend_rect(int x, int y, int w, int h, int r, uint32_t rgb,
+                          int alpha);
+
 /* Soft drop shadow around a rounded box: `spread` pixels of blur fading to
  * nothing, shifted down by `dy`, darkest at the box edge with peak alpha. */
 void gfx_shadow_round(int x, int y, int w, int h, int r, int spread, int dy,

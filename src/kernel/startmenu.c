@@ -28,9 +28,8 @@
 #define C_BORDER_M  (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0)))
 #define C_WHITE_M   (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 #define C_ACCENT_M  (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : gfx_rgb(0x00, 0x78, 0xD4))
-#define C_HOVER_M   (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xED, 0xF2, 0xF8)))
-#define C_PANEL_M   (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF6, 0xF6, 0xF6)))
-#define C_BLEND_M   (gfx_contrast_on() ? gfx_rgb(0x10, 0x10, 0x00) : (desktop_theme() ? gfx_rgb(0x1A, 0x1A, 0x1A) : gfx_rgb(0xFA, 0xFB, 0xFD)))
+#define C_HOVER_M   (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xEA, 0xEA, 0xEA)))
+#define C_PANEL_M   (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF3, 0xF3, 0xF3)))
 
 #define MENU_W       600
 #define MENU_HEADER  52
@@ -61,7 +60,7 @@ static const struct pin {
     { "Bloc-notes",   WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "note" },
     { "Navigateur",   WC_ICON_BROWSER,  SM_ACT_PROGRAM,  "browser" },
     { "Photos",       WC_ICON_PHOTOS,   SM_ACT_PROGRAM,  "imgview" },
-    { "Gestionnaire des tâches", WC_ICON_INFO, SM_ACT_PROGRAM, "tasklist" },
+    { "Gestionnaire des tâches", WC_ICON_SYSTEM, SM_ACT_PROGRAM, "tasklist" },
     { "WordPad",      WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "wordpad" },
     { "Météo",        WC_ICON_NETWORK_GLOBE, SM_ACT_PROGRAM, "weather" },
     { "Paint",        WC_ICON_PHOTOS,    SM_ACT_PAINT,     NULL },
@@ -1911,7 +1910,7 @@ static void draw_tile(int x, int y, int w, int h, int hot, const char *label,
                       enum wc_icon icon)
 {
     if (hot)
-        gfx_round_rect(x, y, w, h, 6, C_HOVER_M);
+        gfx_round_rect(x, y, w, h, 8, C_HOVER_M);
     int isz = (h >= 120) ? 40 : 32;
     int iy = (h < 70) ? y + 4 : (h >= 120 ? y + 16 : y + 10);
     gfx_blit_icon((int)icon, isz, x + (w - isz) / 2, iy);
@@ -1932,26 +1931,32 @@ void startmenu_draw(int W, int H, int slide)
     int h = startmenu_height(W, H);
     int mx = mouse_x(), my = mouse_y();
 
-    /* Real acrylic: blur what is behind the panel, then let a nearly opaque
-     * light fill through. On the photo wallpaper this reads as glass. */
+    /* Real acrylic, Windows 11 style: blur what is behind the panel twice, a
+     * soft rounded shadow underneath, then a rounded translucent tint so the
+     * wallpaper still colours the glass. High contrast stays opaque. */
     gfx_blur_rect(left, top, MENU_W, h);
-    gfx_blend_rect(left + 8, top + 10, MENU_W, h, gfx_rgb(0, 0, 0), 40);
-    gfx_round_rect(left, top, MENU_W, h, 8, C_BORDER_M);
-    gfx_round_rect(left + 1, top + 1, MENU_W - 2, h - 2, 7, C_PANEL_M);
-    gfx_blend_rect(left + 1, top + 1, MENU_W - 2, h - 2, C_BLEND_M, 225);
-
-    /* Search field. */
-    gfx_round_rect(left + 16, top + 12, MENU_W - 32, 30, 15, C_WHITE_M);
-    gfx_round_rect(left + 16, top + 12, MENU_W - 32, 30, 15, C_BORDER_M);
-    gfx_round_rect(left + 17, top + 13, MENU_W - 34, 28, 14, C_WHITE_M);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_SEARCH, 16), 16, left + 28, top + 19);
-    if (query_len > 0) {
-        gfx_text_ui(left + 52, top + 20, query, C_INK_M);
-        gfx_fill(left + 52 + gfx_text_ui_width(query), top + 19, 1, 15, C_INK_M);
+    gfx_blur_rect(left, top, MENU_W, h);
+    if (gfx_contrast_on()) {
+        gfx_round_rect(left, top, MENU_W, h, 12, C_PANEL_M);
     } else {
-        gfx_text_ui(left + 52, top + 20, tr("search"), C_MUTED_M);
+        gfx_shadow_round(left, top, MENU_W, h, 12, 28, 10, 150);
+        gfx_round_rect(left, top, MENU_W, h, 12, C_BORDER_M);
+        gfx_round_blend_rect(left + 1, top + 1, MENU_W - 2, h - 2, 11,
+                             C_PANEL_M, desktop_theme() ? 224 : 210);
     }
-    gfx_text_ui(left + MENU_W - 54, top + 20, tr("enter"), C_MUTED_M);
+
+    /* Search field: a 32 px pill at the top with the magnifier on the left and
+     * the Enter hint on the right. */
+    gfx_round_rect(left + 16, top + 10, MENU_W - 32, 32, 16, C_BORDER_M);
+    gfx_round_rect(left + 17, top + 11, MENU_W - 34, 30, 15, C_WHITE_M);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_SEARCH, 16), 16, left + 28, top + 18);
+    if (query_len > 0) {
+        gfx_text_ui(left + 52, top + 18, query, C_INK_M);
+        gfx_fill(left + 52 + gfx_text_ui_width(query), top + 17, 1, 15, C_INK_M);
+    } else {
+        gfx_text_ui(left + 52, top + 18, tr("search"), C_MUTED_M);
+    }
+    gfx_text_ui(left + MENU_W - 54, top + 18, tr("enter"), C_MUTED_M);
 
     if (query_len > 0) {
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_LEFT, 16), 16,
@@ -2122,9 +2127,8 @@ void startmenu_draw(int W, int H, int slide)
                 picon = program_icon(extra_pins[idx]);
             }
             draw_tile(tx, ty, tw, th, hot, plab, picon);
-            if (th >= 70)
-                gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16,
-                                   tx + tw - 22, ty + 6, C_ACCENT_M);
+            /* Pinned Windows 11 tiles carry no shortcut badge: the old blue
+             * square in every corner read as a stray artefact, not as a glyph. */
         }
 
         int ry = top + MENU_HEADER + 26 + grid_h + 28;

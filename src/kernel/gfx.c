@@ -338,6 +338,24 @@ void gfx_round_corner(int x, int y, int w, int h, int r, int corners,
     round_box_mask(x, y, w, h, r, corners, rgb);
 }
 
+void gfx_round_blend_rect(int x, int y, int w, int h, int r, uint32_t rgb,
+                          int alpha)
+{
+    if (fb == NULL || w <= 0 || h <= 0 || alpha <= 0)
+        return;
+    if (alpha >= 255) { round_box_mask(x, y, w, h, r, 15, rgb); return; }
+    if (r <= 0) { gfx_blend_rect(x, y, w, h, rgb, alpha); return; }
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    for (int row = 0; row < h; row++) {
+        int ins = 0;
+        if (row < r) ins = corner_inset(row, r);
+        else if (row >= h - r) ins = corner_inset(h - 1 - row, r);
+        if (ins * 2 >= w) continue;
+        gfx_blend_rect(x + ins, y + row, w - 2 * ins, 1, rgb, alpha);
+    }
+}
+
 static int gfx_isqrt(int v)
 {
     int r = 0, bit = 1 << 15;
