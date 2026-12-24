@@ -3390,10 +3390,19 @@ static int bat_path(const char *name, char *out, int cap)
 
     if (name == NULL || name[0] == '\0' || cap < BAT_PATH_MAX)
         return 0;
+    const char *nm = name;
+    if (nm[0] == '/' && nm[1] == 't' && nm[2] == 'm' && nm[3] == 'p' && nm[4] == '/')
+        nm += 5;
+    int nlen = 0;
+    while (nm[nlen] != '\0') nlen++;
+    if (nlen > 4 && nm[nlen - 4] == '.' &&
+        upper(nm[nlen - 3]) == 'B' && upper(nm[nlen - 2]) == 'A' &&
+        upper(nm[nlen - 1]) == 'T')
+        nlen -= 4;
     for (; *p != '\0'; p++)
         out[n++] = *p;
-    for (int i = 0; name[i] != '\0'; i++) {
-        char c = name[i];
+    for (int i = 0; i < nlen; i++) {
+        char c = nm[i];
         int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                  (c >= '0' && c <= '9') || c == '_';
         if (!ok || i >= BAT_NAME_MAX || n > cap - 6)
@@ -3805,6 +3814,18 @@ static int bat_expand(const char *in, char *out, int cap,
              * the same silent empty cmd gives, which is why `if "%1"==""` works
              * in a real Windows script. `%%1` was already folded above, so a
              * FOR variable named 1 (cmd forbids it) cannot reach this branch. */
+            if (in[i + 1] == '*') {
+                int first = 1;
+                for (int k = 1; k < BAT_ARGS; k++) {
+                    const char *a = args->v[k];
+                    if (a[0] == '\0') continue;
+                    if (!first && n < cap - 1) out[n++] = ' ';
+                    first = 0;
+                    while (*a != '\0' && n < cap - 1) out[n++] = *a++;
+                }
+                i += 2;
+                continue;
+            }
             if (in[i + 1] >= '0' && in[i + 1] <= '9') {
                 const char *a = args->v[in[i + 1] - '0'];
                 while (*a != '\0' && n < cap - 1)

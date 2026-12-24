@@ -87,6 +87,7 @@ void explorer_cut_inst(int inst);
 void explorer_paste_inst(int inst);
 void explorer_rename_selected_inst(int inst);
 void explorer_delete_selected_inst(int inst);
+void explorer_toggle_details_inst(int inst);
 void explorer_new_folder_inst(int inst);
 void explorer_select_all_inst(int inst);
 void explorer_go_parent_inst(int inst);

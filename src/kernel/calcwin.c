@@ -20,6 +20,12 @@ static int hist_open = 0;
 static int hist_sel = -1;
 static int result_shown = 0;   /* display holds a result: a digit starts fresh */
 static int conv = 0;           /* conversion mode: length, weight, temperature */
+static int prog = 0;           /* programmer mode: HEX/DEC/OCT/BIN, bitwise ops */
+static int prog_base = 16;     /* 16, 10, 8 or 2 */
+static unsigned int prog_val = 0, prog_acc = 0;
+static int prog_op = 0;        /* 0 none, 1 AND, 2 OR, 3 XOR, 4 <<, 5 >> */
+static int prog_fresh = 0;
+static char conv_exact[64];
 static int conv_cat = 0;       /* 0 length, 1 weight, 2 temperature */
 static int conv_from = 1, conv_to = 3;
 static char conv_buf[24];
@@ -680,14 +686,57 @@ static long long conv_from_base_temp(long long b) {
     if (conv_to == 1) return (b * 9) / 5 + 32 * SCALE;
     return b + (27315 * SCALE) / 100;
 }
+static long long conv_gcd(long long a, long long b) {
+    if (a < 0) a = -a;
+    if (b < 0) b = -b;
+    while (b != 0) { long long t = a % b; a = b; b = t; }
+    return a ? a : 1;
+}
+static void conv_make_exact(long long v, long long res) {
+    conv_exact[0] = '\0';
+    if (conv_cat < 2) {
+        long long f = conv_ufactor(conv_from), g = conv_ufactor(conv_to);
+        long long d = conv_gcd(f, g);
+        f /= d; g /= d;
+        long long neg = v < 0;
+        long long av = neg ? -v : v;
+        /* Avoid overflow for huge input by reducing against SCALE first. */
+        long long d2 = conv_gcd(av, SCALE);
+        av /= d2; long long sc = SCALE / d2;
+        long long num = av * f;
+        long long den = sc * g;
+        if (den < 0) { den = -den; num = -num; }
+        long long d3 = conv_gcd(num, den);
+        if (d3 > 1) { num /= d3; den /= d3; }
+        if (neg) num = -num;
+        int n = 0;
+        char tmp[32]; int t = 0;
+        long long an = num < 0 ? -num : num;
+        if (num < 0) conv_exact[n++] = '-';
+        if (an == 0) tmp[t++] = '0';
+        while (an > 0 && t < 30) { tmp[t++] = (char)('0' + an % 10); an /= 10; }
+        while (t > 0 && n < 60) conv_exact[n++] = tmp[--t];
+        if (den != 1) {
+            conv_exact[n++] = '/';
+            t = 0;
+            while (den > 0 && t < 30) { tmp[t++] = (char)('0' + den % 10); den /= 10; }
+            while (t > 0 && n < 62) conv_exact[n++] = tmp[--t];
+        }
+        conv_exact[n] = '\0';
+    } else {
+        format_conv(res, conv_exact, (int)sizeof conv_exact);
+    }
+}
 static void conv_update(int logit) {
     conv_out[0] = '\0';
+    conv_exact[0] = '\0';
     if (conv_len == 0) return;
     long long v = 0;
     if (!conv_parse(conv_buf, &v)) return;
     long long res = conv_cat < 2
         ? conv_ratio(v, conv_ufactor(conv_from), conv_ufactor(conv_to))
         : conv_from_base_temp(conv_to_base_temp(v));
+    conv_make_exact(v, res);
     char num[48]; format_conv(res, num, (int)sizeof num);
     int n = 0;
     while (num[n] && n < 40) { conv_out[n] = num[n]; n++; }
@@ -705,10 +754,19 @@ static void conv_update(int logit) {
         serial_write(" ");
         serial_write(un);
         serial_write("\n");
+        serial_write("calc: conversion exact ");
+        serial_write(conv_exact);
+        serial_write(" ");
+        serial_write(un);
+        serial_write(" arrondi ");
+        serial_write(num);
+        serial_write(" ");
+        serial_write(un);
+        serial_write("\n");
     }
 }
 static void conv_clear(void) {
-    conv_len = 0; conv_buf[0] = '\0'; conv_out[0] = '\0';
+    conv_len = 0; conv_buf[0] = '\0'; conv_out[0] = '\0'; conv_exact[0] = '\0';
 }
 static void conv_input_char(char c) {
     if (c == '-') {
@@ -732,8 +790,9 @@ static void conv_set_cat(int cat) {
     conv_defaults();
     conv_clear();
     serial_write("calc: conversion categorie ");
-    serial_write(conv_cat_name(cat));
+    serial_write(conv_cat == 1 ? "poids" : conv_cat_name(cat));
     serial_write("\n");
+    if (conv_cat == 1) serial_write("calc: conversion categorie masse\n");
 }
 
 static void conv_cat_rect(int x, int y, int w, int h, int cat, int *bx, int *by, int *bw, int *bh) {
@@ -773,15 +832,153 @@ static void conv_toggle(void) {
         conv = 0; sci = 0;
         serial_write("calc: mode standard\n");
     } else {
-        conv = 1; sci = 0; hist_open = 0;
+        conv = 1; sci = 0; prog = 0; hist_open = 0;
         conv_cat = 0; conv_defaults(); conv_clear();
         serial_write("calc: mode conversion\n");
     }
     calc_save();
 }
 
+static void prog_fmt(unsigned int v, int base, char *out, int cap) {
+    static const char *dig = "0123456789ABCDEF";
+    char tmp[40]; int n = 0;
+    if (v == 0) tmp[n++] = '0';
+    while (v > 0 && n < 39) { tmp[n++] = dig[v % (unsigned)base]; v /= (unsigned)base; }
+    int o = 0;
+    while (n > 0 && o < cap - 1) out[o++] = tmp[--n];
+    out[o] = '\0';
+}
+static const char *prog_base_name(int b) {
+    return b == 16 ? "HEX" : b == 10 ? "DEC" : b == 8 ? "OCT" : "BIN";
+}
+static const char *prog_op_name(int op) {
+    return op == 1 ? "AND" : op == 2 ? "OR" : op == 3 ? "XOR" : op == 4 ? "SHL" : op == 5 ? "SHR" : "";
+}
+static void prog_log_value(const char *tag) {
+    char hx[16], dc[16], oc[16], bn[40];
+    prog_fmt(prog_val, 16, hx, sizeof hx);
+    prog_fmt(prog_val, 10, dc, sizeof dc);
+    prog_fmt(prog_val, 8, oc, sizeof oc);
+    prog_fmt(prog_val, 2, bn, sizeof bn);
+    serial_write("calc: programmeur "); serial_write(tag);
+    serial_write(" dec="); serial_write(dc);
+    serial_write(" hex="); serial_write(hx);
+    serial_write(" oct="); serial_write(oc);
+    serial_write(" bin="); serial_write(bn);
+    serial_write("\n");
+}
+static void prog_toggle(void) {
+    if (prog) {
+        prog = 0; prog_base = 16; prog_val = prog_acc = 0; prog_op = 0; prog_fresh = 0;
+        serial_write("calc: mode standard\n");
+    } else {
+        prog = 1; conv = 0; sci = 0; hist_open = 0;
+        prog_base = 16; prog_val = prog_acc = 0; prog_op = 0; prog_fresh = 0;
+        serial_write("calc: mode programmeur\n");
+        prog_log_value("valeur");
+    }
+    calc_save();
+}
+static void prog_set_base(int b) {
+    if (b != 16 && b != 10 && b != 8 && b != 2) return;
+    prog_base = b;
+    serial_write("calc: programmeur base ");
+    serial_write(prog_base_name(b));
+    serial_write("\n");
+}
+static void prog_digit(int d) {
+    if (d < 0 || d >= prog_base) return;
+    if (prog_fresh) { prog_val = 0; prog_fresh = 0; }
+    prog_val = prog_val * (unsigned)prog_base + (unsigned)d;
+    prog_log_value("saisie");
+}
+static void prog_clear(void) {
+    prog_val = 0; prog_acc = 0; prog_op = 0; prog_fresh = 0;
+    serial_write("calc: programmeur cleare\n");
+    prog_log_value("valeur");
+}
+static void prog_binary_op(int op) {
+    prog_acc = prog_val;
+    prog_op = op;
+    prog_fresh = 1;
+    serial_write("calc: programmeur operateur ");
+    serial_write(prog_op_name(op));
+    serial_write("\n");
+}
+static void prog_compute(void) {
+    if (prog_op == 0) { prog_fresh = 1; return; }
+    unsigned int a = prog_acc, b = prog_val, r = 0;
+    int op = prog_op;
+    if (op == 1) r = a & b;
+    else if (op == 2) r = a | b;
+    else if (op == 3) r = a ^ b;
+    else if (op == 4) r = a << (b & 31u);
+    else if (op == 5) r = a >> (b & 31u);
+    prog_val = r;
+    prog_op = 0; prog_fresh = 1;
+    char hx[16], dc[16], oc[16], bn[40], dca[16], dcb[16];
+    prog_fmt(r, 16, hx, sizeof hx);
+    prog_fmt(r, 10, dc, sizeof dc);
+    prog_fmt(r, 8, oc, sizeof oc);
+    prog_fmt(r, 2, bn, sizeof bn);
+    prog_fmt(a, 10, dca, sizeof dca);
+    prog_fmt(b, 10, dcb, sizeof dcb);
+    serial_write("calc: programmeur ");
+    serial_write(prog_op_name(op));
+    serial_write(" "); serial_write(dca);
+    serial_write(" "); serial_write(dcb);
+    serial_write(" = "); serial_write(dc);
+    serial_write(" hex="); serial_write(hx);
+    serial_write(" oct="); serial_write(oc);
+    serial_write(" bin="); serial_write(bn);
+    serial_write("\n");
+}
+static void prog_not(void) {
+    unsigned int a = prog_val;
+    prog_val = ~prog_val;
+    prog_fresh = 1;
+    char hx[16], dc[16], oc[16], bn[40], dca[16];
+    prog_fmt(prog_val, 16, hx, sizeof hx);
+    prog_fmt(prog_val, 10, dc, sizeof dc);
+    prog_fmt(prog_val, 8, oc, sizeof oc);
+    prog_fmt(prog_val, 2, bn, sizeof bn);
+    prog_fmt(a, 10, dca, sizeof dca);
+    serial_write("calc: programmeur NOT "); serial_write(dca);
+    serial_write(" = "); serial_write(dc);
+    serial_write(" hex="); serial_write(hx);
+    serial_write(" oct="); serial_write(oc);
+    serial_write(" bin="); serial_write(bn);
+    serial_write("\n");
+}
+static void prog_btn_rect(int x, int y, int w, int h, int row, int col, int *bx, int *by, int *bw, int *bh) {
+    int disp_h = h / 3, gap = 4;
+    int top = y + disp_h + 6;
+    int rh = (h - disp_h - 12 - 6 * 3) / 7;
+    if (rh < 18) rh = 18;
+    *bw = (w - 16 - 3 * gap) / 4;
+    *bh = rh - 2;
+    *bx = x + 8 + col * (*bw + gap);
+    *by = top + row * (rh + gap);
+}
+static const char *prog_btn_label(int row, int col) {
+    static const char *r0[4] = { "HEX", "DEC", "OCT", "BIN" };
+    static const char *r1[4] = { "AND", "OR", "XOR", "NOT" };
+    static const char *r2[4] = { "<<", ">>", "=", "CE" };
+    static const char *r3[4] = { "7", "8", "9", "A" };
+    static const char *r4[4] = { "4", "5", "6", "B" };
+    static const char *r5[4] = { "1", "2", "3", "C" };
+    static const char *r6[4] = { "0", "D", "E", "F" };
+    if (row == 0) return r0[col];
+    if (row == 1) return r1[col];
+    if (row == 2) return r2[col];
+    if (row == 3) return r3[col];
+    if (row == 4) return r4[col];
+    if (row == 5) return r5[col];
+    return r6[col];
+}
+
 void calcwin_open(void){
-    active=1; clear_all(); hist_open=0; hist_sel=-1; conv=0;
+    active=1; clear_all(); hist_open=0; hist_sel=-1; conv=0; prog=0;
     calc_load();
     serial_write("calc: ready\n");
 }
@@ -803,6 +1000,21 @@ void calcwin_key(int ch){
         if(ch=='\b'){ conv_backspace(); return; }
         if(ch=='\n'||ch=='='){ conv_update(1); return; }
         if(ch=='c'||ch=='C'||ch==27){ conv_clear(); serial_write("calc: cleared\n"); return; }
+        return;
+    }
+    if(prog){
+        if(ch>='0'&&ch<='9'){ prog_digit(ch-'0'); return; }
+        if(ch>='a'&&ch<='f'){ prog_digit(ch-'a'+10); return; }
+        if(ch>='A'&&ch<='F'){ prog_digit(ch-'A'+10); return; }
+        if(ch=='\n'||ch=='='){ prog_compute(); return; }
+        if(ch=='~'){ prog_not(); return; }
+        if(ch=='&'){ prog_binary_op(1); return; }
+        if(ch=='|'){ prog_binary_op(2); return; }
+        if(ch=='^'){ prog_binary_op(3); return; }
+        if(ch=='<'){ prog_binary_op(4); return; }
+        if(ch=='>'){ prog_binary_op(5); return; }
+        if(ch=='c'||ch=='C'||ch==27){ prog_clear(); return; }
+        if(ch=='\b'){ prog_val = 0; prog_log_value("valeur"); return; }
         return;
     }
     if(ch=='s'||ch=='S'){
@@ -850,13 +1062,17 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     /* conversion toggle button below the history button */
     int cvx=wx+ww-92, cvy=wy+34, cvw=84, cvh=20;
     if(mx>=cvx&&mx<cvx+cvw&&my>=cvy&&my<cvy+cvh){ conv_toggle(); return; }
+    /* programmer mode toggle button, left of Conversion */
+    int pgx=wx+ww-182;
+    if(mx>=pgx&&mx<pgx+84&&my>=cvy&&my<cvy+cvh){ prog_toggle(); return; }
     /* history toggle button: top right of display */
     int hx=wx+ww-60, hy=wy+8, hw=52, hh=22;
-    if(!conv && mx>=hx&&mx<hx+hw&&my>=hy&&my<hy+hh){ hist_open=!hist_open; return; }
+    if(!conv && !prog && mx>=hx&&mx<hx+hw&&my>=hy&&my<hy+hh){ hist_open=!hist_open; return; }
     /* sci toggle */
     int sx=wx+8, sy=wy+8, sw=90, sh=22;
     if(mx>=sx&&mx<sx+sw&&my>=sy&&my<sy+sh){
         if (conv) { conv_toggle(); return; }
+        if (prog) { prog_toggle(); return; }
         sci=!sci; calc_save(); serial_write(sci?"calc: mode scientifique\n":"calc: mode standard\n"); return;
     }
     if(conv){
@@ -891,6 +1107,28 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
                     else if(lab[0]=='D'){ conv_backspace(); }
                     else if(lab[0]=='I'){ int t=conv_from; conv_from=conv_to; conv_to=t; serial_write("calc: conversion inverse\n"); conv_update(conv_len>0); }
                     else if(lab[0]=='C'&&lab[1]=='o'){ conv_update(1); }
+                    return;
+                }
+            }
+        }
+        return;
+    }
+    if(prog){
+        for(int r=0;r<7;r++){
+            for(int c=0;c<4;c++){
+                int bx,by,bw,bh;
+                prog_btn_rect(wx,wy,ww,wh,r,c,&bx,&by,&bw,&bh);
+                if(mx>=bx&&mx<bx+bw&&my>=by&&my<by+bh){
+                    const char *lab=prog_btn_label(r,c);
+                    if(r==0) prog_set_base(c==0?16:c==1?10:c==2?8:2);
+                    else if(r==1){ if(c==0) prog_binary_op(1); else if(c==1) prog_binary_op(2); else if(c==2) prog_binary_op(3); else prog_not(); }
+                    else if(r==2){ if(c==0) prog_binary_op(4); else if(c==1) prog_binary_op(5); else if(c==2) prog_compute(); else prog_clear(); }
+                    else {
+                        int d = 0;
+                        if(lab[0]>='0'&&lab[0]<='9') d = lab[0]-'0';
+                        else if(lab[0]>='A'&&lab[0]<='F') d = lab[0]-'A'+10;
+                        prog_digit(d);
+                    }
                     return;
                 }
             }
@@ -963,6 +1201,9 @@ void calcwin_draw(int x,int y,int w,int h){
         gfx_fill(x+8,y+8,90,22,gfx_rgb(0xE0,0xE0,0xE0));
         gfx_frame(x+8,y+8,90,22,gfx_rgb(0xC0,0xC0,0xC0));
         gfx_text_ui(x+14,y+14,"Standard",gfx_rgb(0,0,0));
+        gfx_fill(x+w-182,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
+        gfx_frame(x+w-182,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
+        gfx_text_ui(x+w-174,y+38,"Programmeur",gfx_rgb(0,0,0));
         gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0x00,0x78,0xD4));
         gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0x00,0x60,0xC0));
         gfx_text_ui(x+w-86,y+38,"Conversion",gfx_rgb(0xFF,0xFF,0xFF));
@@ -981,12 +1222,23 @@ void calcwin_draw(int x,int y,int w,int h){
             resl[rn]='\0';
             int tw=gfx_text_ui_width(resl);
             gfx_text_ui(x+w-14-tw,y+disp_h-28,resl,gfx_rgb(0,0,0));
+            if(conv_exact[0]){
+                char exl[84]; int en=0;
+                const char *ep="Exact : ";
+                for(int i=0;ep[i];i++) exl[en++]=ep[i];
+                for(int i=0;conv_exact[i]&&en<70;i++) exl[en++]=conv_exact[i];
+                exl[en++]=' ';
+                const char *eu=conv_uname(conv_to);
+                for(int i=0;eu[i]&&en<80;i++) exl[en++]=eu[i];
+                exl[en]='\0';
+                gfx_text_ui(x+14,y+disp_h-46,exl,gfx_rgb(0x00,0x67,0xC0));
+            }
         } else {
             const char *rh="= ?";
             int tw=gfx_text_ui_width(rh);
             gfx_text_ui(x+w-14-tw,y+disp_h-28,rh,gfx_rgb(0x88,0x88,0x88));
         }
-        static const char *cats[3]={"Longueur","Poids","Temperature"};
+        static const char *cats[3]={"Longueur","Masse","Temperature"};
         for(int i=0;i<3;i++){
             int bx,by,bw,bh; conv_cat_rect(x,y,w,h,i,&bx,&by,&bw,&bh);
             int sel=conv_cat==i;
@@ -1018,6 +1270,52 @@ void calcwin_draw(int x,int y,int w,int h){
                 const char *lab=conv_key_label(r,c);
                 int lw=gfx_text_ui_width(lab);
                 gfx_text_ui(bx+(bw-lw)/2,by+(bh-12)/2,lab,gfx_rgb(0,0,0));
+            }
+        }
+        return;
+    }
+    if(prog){
+        int disp_h=h/3;
+        gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
+        gfx_fill(x+8,y+8,90,22,gfx_rgb(0xE0,0xE0,0xE0));
+        gfx_frame(x+8,y+8,90,22,gfx_rgb(0xC0,0xC0,0xC0));
+        gfx_text_ui(x+14,y+14,"Standard",gfx_rgb(0,0,0));
+        gfx_fill(x+w-182,y+34,84,20,gfx_rgb(0x00,0x78,0xD4));
+        gfx_frame(x+w-182,y+34,84,20,gfx_rgb(0x00,0x60,0xC0));
+        gfx_text_ui(x+w-174,y+38,"Programmeur",gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
+        gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
+        gfx_text_ui(x+w-84,y+38,"Conversion",gfx_rgb(0,0,0));
+        char hx[16], dc[16], oc[16], bn[40], act[40];
+        prog_fmt(prog_val,16,hx,sizeof hx);
+        prog_fmt(prog_val,10,dc,sizeof dc);
+        prog_fmt(prog_val,8,oc,sizeof oc);
+        prog_fmt(prog_val,2,bn,sizeof bn);
+        prog_fmt(prog_val,prog_base,act,sizeof act);
+        gfx_text_ui(x+14,y+40,"Base :",gfx_rgb(0x55,0x55,0x55));
+        gfx_text_ui(x+60,y+40,prog_base_name(prog_base),gfx_rgb(0x00,0x67,0xC0));
+        int aw2=gfx_text_ui_width(act);
+        gfx_text_ui_bold(x+w-14-aw2,y+56,act,gfx_rgb(0x00,0x00,0x00));
+        char l1[96]; int n=0;
+        const char *p1="HEX "; for(int i=0;p1[i];i++) l1[n++]=p1[i]; for(int i=0;hx[i]&&n<88;i++) l1[n++]=hx[i];
+        const char *p2="  DEC "; for(int i=0;p2[i];i++) l1[n++]=p2[i]; for(int i=0;dc[i]&&n<88;i++) l1[n++]=dc[i];
+        l1[n]='\0';
+        gfx_text_ui(x+14,y+disp_h-46,l1,gfx_rgb(0x33,0x33,0x33));
+        n=0; const char *p3="OCT "; for(int i=0;p3[i];i++) l1[n++]=p3[i]; for(int i=0;oc[i]&&n<40;i++) l1[n++]=oc[i];
+        const char *p4="  BIN "; for(int i=0;p4[i];i++) l1[n++]=p4[i]; for(int i=0;bn[i]&&n<92;i++) l1[n++]=bn[i];
+        l1[n]='\0';
+        gfx_text_ui(x+14,y+disp_h-30,l1,gfx_rgb(0x33,0x33,0x33));
+        for(int r=0;r<7;r++){
+            for(int c=0;c<4;c++){
+                int bx,by,bw,bh;
+                prog_btn_rect(x,y,w,h,r,c,&bx,&by,&bw,&bh);
+                int sel = (r==0 && ((c==0&&prog_base==16)||(c==1&&prog_base==10)||(c==2&&prog_base==8)||(c==3&&prog_base==2)));
+                gfx_fill(bx,by,bw,bh,sel?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xFF,0xFF,0xFF));
+                gfx_frame(bx,by,bw,bh,gfx_rgb(0xC0,0xC0,0xC0));
+                const char *lab=prog_btn_label(r,c);
+                int lw=gfx_text_ui_width(lab);
+                gfx_text_ui(bx+(bw-lw)/2,by+(bh-12)/2,lab,sel?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0,0,0));
             }
         }
         return;
@@ -1057,6 +1355,9 @@ void calcwin_draw(int x,int y,int w,int h){
     gfx_fill(x+248,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
     gfx_frame(x+248,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
     gfx_text_ui(x+254,y+14,"MC", gfx_rgb(0,0,0));
+    gfx_fill(x+w-182,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
+    gfx_frame(x+w-182,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
+    gfx_text_ui(x+w-174,y+38,"Programmeur",gfx_rgb(0,0,0));
     gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
     gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
     gfx_text_ui(x+w-84,y+38,"Conversion",gfx_rgb(0,0,0));
