@@ -162,5 +162,5 @@ jobs:
           # and make_latest=true, so /releases/latest follows this tag.
           RID=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq .id)
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RID}" \
-            -F prerelease=false -F make_latest=true >/dev/null
+            -F prerelease=false -f make_latest=true >/dev/null
 
