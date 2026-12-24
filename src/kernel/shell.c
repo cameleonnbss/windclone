@@ -1050,6 +1050,12 @@ uint64_t shell_input_read(void *dst, uint64_t len)
  * pipeline stage is just another command line, so it goes through the same
  * door rather than a third copy that could drift. Declared here because the
  * parser sits above it in this file. */
+static int  bat_depth;
+static int  bat_exit_depth = -1;     /* EXIT /B arme pour ce niveau de script  */
+static int  bat_exit_code = 0;
+static int  bat_active;              /* un script s'execute (meme au niveau 0) */
+static int  shell_pause_wait = 0;    /* PAUSE attend une touche                */
+
 static void run_line(char *line, int len, const char *origin);
 static int do_type(const char *line);
 static void cmd_file(int argc, const char *const *argv);
@@ -3018,6 +3024,29 @@ static void run_line(char *line, int len, const char *origin)
         cmd_ver(argc, argv);
     else if (ci_equal(argv[0], "tree"))
         cmd_tree(argc, argv);
+    else if (ci_equal(argv[0], "pause")) {
+        put_line("APPUYEZ SUR UNE TOUCHE POUR CONTINUER...");
+        shell_pause_wait = 1;
+        serial_write("shell: pause waiting\n");
+    }
+    else if (ci_equal(argv[0], "setx")) {
+        /* gere plus bas par do_setx ; ce cas ne doit pas lancer /bin */
+    }
+    else if (ci_equal(argv[0], "exit") && argc >= 2 &&
+             (ci_equal(argv[1], "/b") || ci_equal(argv[1], "/B"))) {
+        int code = 0;
+        if (argc >= 3) {
+            int sign = 1; const char *p = argv[2];
+            if (*p == '-') { sign = -1; p++; }
+            while (*p >= '0' && *p <= '9') { code = code * 10 + (*p - '0'); p++; }
+            code *= sign;
+        }
+        shell_set_errorlevel(code);
+        serial_write("shell: exit /b ");
+        serial_write_dec((uint64_t)(code < 0 ? -code : code));
+        serial_write("\n");
+        if (bat_active) { bat_exit_code = code; bat_exit_depth = bat_depth; }
+    }
     else if (ci_equal(argv[0], "ipconfig"))
         cmd_ipconfig(argc, argv);
     else if (ci_equal(argv[0], "ping"))
@@ -3177,7 +3206,6 @@ struct bat_args {
  * file once per level and never re-reads it, so a CALL is a copy in RAM and not
  * a second trip through the VFS. */
 static char bat_pool[BAT_CALL_MAX + 1][BAT_MAX];
-static int  bat_depth;               /* the level bat_run_text() is inside     */
 
 /* Declared here because the batch dispatcher below and the prompt share them:
  * a block head, a CALL, and the two helpers that recognise their spelling. */
@@ -3391,11 +3419,17 @@ static void env_pop_to(int base)
  * is stated rather than hidden: it is the difference between this shell and one
  * that pretended to know. */
 static int last_errorlevel;
+static int keep_errorlevel;
 
 void shell_set_errorlevel(int code)
 {
     last_errorlevel = code;
 }
+
+/* Un EXIT /B de script fixe l'ERRORLEVEL du lot jusqu'a la commande suivante,
+ * meme si un programme lance par le script est reape apres coup. */
+void shell_hold_errorlevel(void) { keep_errorlevel = 1; }
+int shell_errorlevel_held(void) { return keep_errorlevel; }
 
 /* Write a signed decimal from the start of `out`, returning the length (0 when
  * there is no room for even one digit). %ERRORLEVEL% needs a signed one - a
@@ -3770,6 +3804,85 @@ static int do_set(const char *work, const char *who)
         serial_write("shell: ");
         serial_write(who);
         serial_write(" set refused - environment full or empty name\n");
+    }
+    return 1;
+}
+
+/* SETX NAME=VALUE (ou SETX NAME VALUE) : variable persistante dans
+ * /settings.ini, posee aussi dans l'environnement de la session. */
+static int do_setx(const char *work, const char *who)
+{
+    if (!is_word(work, "setx"))
+        return 0;
+    const char *arg = work + 4;
+    while (*arg == ' ') arg++;
+    if (*arg == '\0') {
+        int n = settings_setx_count();
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" setx list ");
+        serial_write_dec((uint64_t)n);
+        serial_write("\n");
+        for (int i = 0; i < n; i++) {
+            char nm[24], val[64];
+            if (!settings_setx_get_at(i, nm, sizeof nm, val, sizeof val)) continue;
+            put_line(nm);
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" setx ");
+            serial_write(nm);
+            serial_write("=");
+            serial_write(val);
+            serial_write("\n");
+        }
+        shell_set_errorlevel(0);
+        return 1;
+    }
+    char name[BAT_ENV_NAME];
+    const char *val = NULL;
+    const char *eq = NULL;
+    for (const char *q = arg; *q; q++) if (*q == '=') { eq = q; break; }
+    const char *sp = NULL;
+    for (const char *q = arg; *q; q++) if (*q == ' ') { sp = q; break; }
+    int nlen = 0;
+    if (eq != NULL && (sp == NULL || eq < sp)) {
+        nlen = (int)(eq - arg);
+        val = eq + 1;
+    } else if (sp != NULL) {
+        nlen = (int)(sp - arg);
+        val = sp;
+        while (*val == ' ') val++;
+    } else {
+        nlen = 0;
+    }
+    if (nlen <= 0 || nlen >= BAT_ENV_NAME) {
+        put_line("SETX ATTEND NOM=VALEUR");
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" setx refused - want NAME=VALUE\n");
+        shell_set_errorlevel(1);
+        return 1;
+    }
+    int k = 0;
+    for (; k < nlen; k++) name[k] = arg[k];
+    name[k] = '\0';
+    char folded[BAT_ENV_NAME];
+    upper_word(folded, sizeof folded, name, nlen);
+    if (settings_setx_set(folded, val) && env_set(name, nlen, val)) {
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" setx ");
+        serial_write(folded);
+        serial_write("=");
+        serial_write(val);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+    } else {
+        put_line("SETX IMPOSSIBLE : NOM OU VALEUR INVALIDE");
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" setx refused - invalid name or value\n");
+        shell_set_errorlevel(1);
     }
     return 1;
 }
@@ -5325,6 +5438,8 @@ static void cmd_title(int argc, const char *const *argv)
 {
     if (argc < 2) {
         desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
+        serial_write("shell: title default\n");
+        shell_set_errorlevel(0);
         return;
     }
     char buf[96];
@@ -5336,6 +5451,10 @@ static void cmd_title(int argc, const char *const *argv)
     }
     buf[n] = '\0';
     desktop_set_term_title(buf);
+    serial_write("shell: title ");
+    serial_write(buf);
+    serial_write("\n");
+    shell_set_errorlevel(0);
 }
 
 static void cmd_ver(int argc, const char *const *argv)
@@ -5344,41 +5463,181 @@ static void cmd_ver(int argc, const char *const *argv)
     put_line("WindClone [Version 0.1.99]");
 }
 
+static int tree_ci_cmp(const char *a, const char *b)
+{
+    while (*a && *b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return ca < cb ? -1 : 1;
+        a++; b++;
+    }
+    if (*a) return 1;
+    if (*b) return -1;
+    return 0;
+}
+
+#define TREE_DEPTH_MAX 8
+#define TREE_ITEMS_MAX 64
+static char tree_names[TREE_DEPTH_MAX][TREE_ITEMS_MAX][48];
+static unsigned char tree_isdir[TREE_DEPTH_MAX][TREE_ITEMS_MAX];
+static int tree_count[TREE_DEPTH_MAX];
+static int tree_dirs_total, tree_files_total;
+
+static void tree_collect(const char *path, int depth, int show_all)
+{
+    int dc = 0;
+    if (depth >= TREE_DEPTH_MAX) return;
+    char prefix[128]; int pn = 0;
+    for (int i = 0; path[i] && pn < 124; i++) prefix[pn++] = path[i];
+    if (pn > 0 && prefix[pn - 1] != '/') prefix[pn++] = '/';
+    prefix[pn] = '\0';
+    struct wc_dirent de;
+    for (uint64_t idx = 0; vfs_dirent(idx, &de) == 0; idx++) {
+        const char *rest = de.name;
+        if (strcmp(path, "/") == 0) {
+            if (rest[0] == '/') rest++;
+        } else {
+            int hit = 1;
+            for (int k = 0; k < pn; k++) if (de.name[k] != prefix[k]) { hit = 0; break; }
+            if (!hit) continue;
+            rest = de.name + pn;
+        }
+        if (*rest == '\0') continue;
+        char seg[48]; int sn = 0;
+        const char *q = rest;
+        while (*q && *q != '/' && sn < 47) seg[sn++] = *q++;
+        seg[sn] = '\0';
+        if (sn == 0) continue;
+        int has_sub = (*q == '/');
+        char full[160]; int fn = 0;
+        for (int k = 0; k < pn && fn < 154; k++) full[fn++] = prefix[k];
+        for (int k = 0; k < sn && fn < 158; k++) full[fn++] = seg[k];
+        full[fn] = '\0';
+        int isdir = has_sub || vfs_isdir(full) == 1;
+        if (!isdir && (*rest != '\0' && rest[sn] != '\0' && rest[sn] != '/')) continue;
+        if (!show_all && (seg[0] == '.' || vfs_is_hidden(full))) continue;
+        int dup = 0;
+        for (int i = 0; i < dc; i++) if (strcmp(tree_names[depth][i], seg) == 0) { dup = 1; break; }
+        if (dup || dc >= TREE_ITEMS_MAX) continue;
+        int k = 0;
+        while (seg[k]) { tree_names[depth][dc][k] = seg[k]; k++; }
+        tree_names[depth][dc][k] = '\0';
+        tree_isdir[depth][dc] = (unsigned char)(isdir ? 1 : 0);
+        dc++;
+    }
+    /* dossiers d'abord, puis alphabetique */
+    for (int i = 0; i < dc; i++) {
+        for (int j = i + 1; j < dc; j++) {
+            int swap = 0;
+            if (tree_isdir[depth][i] != tree_isdir[depth][j])
+                swap = tree_isdir[depth][j] > tree_isdir[depth][i];
+            else
+                swap = tree_ci_cmp(tree_names[depth][i], tree_names[depth][j]) > 0;
+            if (swap) {
+                char tn[48];
+                for (int k = 0; k < 48; k++) { tn[k] = tree_names[depth][i][k]; tree_names[depth][i][k] = tree_names[depth][j][k]; tree_names[depth][j][k] = tn[k]; }
+                unsigned char td = tree_isdir[depth][i];
+                tree_isdir[depth][i] = tree_isdir[depth][j];
+                tree_isdir[depth][j] = td;
+            }
+        }
+    }
+    tree_count[depth] = dc;
+}
+
+static void tree_print(int depth, const char *path, int show_all, int show_files)
+{
+    tree_collect(path, depth, show_all);
+    int dc = tree_count[depth];
+    for (int i = 0; i < dc; i++) {
+        const char *nm = tree_names[depth][i];
+        int isdir = tree_isdir[depth][i];
+        if (!isdir && !show_files) continue;
+        char row[SHELL_COLS + 1]; int n = 0;
+        for (int d = 0; d < depth && n < SHELL_COLS - 6; d++) {
+            row[n++] = '|'; row[n++] = ' '; row[n++] = ' '; row[n++] = ' ';
+        }
+        row[n++] = '+'; row[n++] = '-'; row[n++] = '-'; row[n++] = ' ';
+        for (int k = 0; nm[k] && n < SHELL_COLS; k++) row[n++] = nm[k];
+        if (isdir) { row[n++] = '/'; }
+        row[n] = '\0';
+        put_line(row);
+        if (isdir) {
+            tree_dirs_total++;
+            if (depth + 1 < TREE_DEPTH_MAX) {
+                char child[160]; int cn = 0;
+                for (int k = 0; path[k] && cn < 150; k++) child[cn++] = path[k];
+                if (cn > 0 && child[cn - 1] != '/') child[cn++] = '/';
+                for (int k = 0; nm[k] && cn < 156; k++) child[cn++] = nm[k];
+                child[cn] = '\0';
+                tree_print(depth + 1, child, show_all, show_files);
+            }
+        } else {
+            tree_files_total++;
+        }
+    }
+}
+
 static void cmd_tree(int argc, const char *const *argv)
 {
-    const char *arg = argc >= 2 ? argv[1] : NULL;
+    int show_all = 0, show_files = 0;
+    const char *arg = NULL;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (a[0] == '/' && a[1] != '\0') {
+            int opt = 1;
+            for (int k = 1; a[k]; k++) {
+                char c = a[k];
+                if (c == 'a' || c == 'A') show_all = 1;
+                else if (c == 'f' || c == 'F') show_files = 1;
+                else { opt = 0; break; }
+            }
+            if (opt) continue;
+        }
+        if (arg == NULL) arg = a;
+    }
     char path[96];
     if (shell_path(arg, path, sizeof path) != 0) {
         put_line("CHEMIN INVALIDE.");
+        serial_write("shell: tree refused - invalid path\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int exists = (strcmp(path, "/") == 0);
+    if (!exists) {
+        char prefix[128]; int pn = 0;
+        for (int i = 0; path[i] && pn < 124; i++) prefix[pn++] = path[i];
+        if (pn > 0 && prefix[pn - 1] != '/') prefix[pn++] = '/';
+        prefix[pn] = '\0';
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            int hit = 1;
+            for (int k = 0; k < pn; k++) if (de.name[k] != prefix[k]) { hit = 0; break; }
+            if (hit) { exists = 1; break; }
+        }
+        if (!exists && vfs_isdir(path) == 1) exists = 1;
+    }
+    if (!exists) {
+        put_line("CHEMIN INTROUVABLE.");
+        serial_write("shell: tree refused - no such directory ");
+        serial_write(path);
+        serial_write("\n");
+        shell_set_errorlevel(1);
         return;
     }
     put_line(path);
-    /* List direct children with indentation. */
-    struct wc_dirent de;
-    int plen = 0;
-    while (path[plen] != '\0') plen++;
-    char prefix[100];
-    for (int i = 0; i < plen && i < 90; i++) prefix[i] = path[i];
-    if (plen > 0 && prefix[plen-1] != '/') { prefix[plen] = '/'; plen++; }
-    prefix[plen] = '\0';
-    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
-        if (plen > 0) {
-            int hit = 1;
-            for (int k = 0; k < plen; k++) if (de.name[k] != prefix[k]) { hit = 0; break; }
-            if (!hit) continue;
-        }
-        const char *rest = de.name + plen;
-        if (*rest == '\0') continue;
-        int nested = 0;
-        for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
-        if (nested) continue;
-        char row[SHELL_COLS + 1];
-        int n = 0;
-        row[n++] = '|'; row[n++] = '-'; row[n++] = '-'; row[n++] = ' ';
-        for (int k = 0; rest[k] != '\0' && n < SHELL_COLS; k++) row[n++] = rest[k];
-        row[n] = '\0';
-        put_line(row);
-    }
+    tree_dirs_total = 0; tree_files_total = 0;
+    tree_print(0, path, show_all, show_files);
+    serial_write("shell: tree ");
+    serial_write(path);
+    serial_write(" dirs=");
+    serial_write_dec((uint64_t)tree_dirs_total);
+    serial_write(" files=");
+    serial_write_dec((uint64_t)tree_files_total);
+    serial_write(show_all ? " all=1" : " all=0");
+    serial_write(show_files ? " filesopt=1\n" : " filesopt=0\n");
+    shell_set_errorlevel(0);
 }
 
 static void cmd_ipconfig(int argc, const char *const *argv)
@@ -7594,7 +7853,7 @@ static int batch_builtin(const char *work)
     if (do_setlocal(work, "batch") || do_endlocal(work, "batch"))
         return 1;
 
-    if (do_set(work, "batch"))
+    if (do_set(work, "batch") || do_setx(work, "batch"))
         return 1;
 
     if (is_word(work, "rem")) {         /* cmd's comment word, alongside ';'      */
@@ -7851,6 +8110,8 @@ static int batch_for_body(char *line, int len);
 
 static int batch_run(char *work, int len)
 {
+    if (bat_active && bat_exit_depth == bat_depth)
+        return 0;
     serial_write("shell: batch exec '");
     serial_write(work);
     serial_write("'\n");
@@ -8470,15 +8731,17 @@ static void bat_run_text(const char *path, char *text, const char *name,
     int nret = 0;
     int ran = 0, lines = 0, jumps = 0;
     int saved_depth = bat_depth;
+    int saved_active = bat_active;
     int env_base = env_depth;
     int echo_saved = bat_echo_on;
     const char *p = text;
 
     bat_depth = depth;
+    bat_active = 1;
     bat_args_init(&args, name, argc, argv);
     bat_echo_on = 1;                 /* each script starts echoing, like cmd */
 
-    while (*p != '\0') {
+    while (*p != '\0' && bat_exit_depth != depth) {
         int l = 0;
         while (*p != '\0' && *p != '\n') {
             if (*p != '\r' && l < BAT_LINE_MAX - 1)
@@ -8650,6 +8913,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
             if (br < 0)
                 break;               /* the body could not be parsed: stop   */
             ran += br;
+            if (bat_exit_depth == depth) break;
             continue;
         }
 
@@ -8660,6 +8924,16 @@ static void bat_run_text(const char *path, char *text, const char *name,
          * `work` there, which is fine: this buffer is rewritten from `text` on
          * the next iteration. */
         ran += batch_run(work, wl);
+        if (bat_exit_depth == depth) break;
+    }
+
+    if (bat_exit_depth == depth) {
+        bat_exit_depth = -1;
+        shell_set_errorlevel(bat_exit_code);
+        shell_hold_errorlevel();
+        serial_write("shell: batch exit /b ");
+        serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+        serial_write("\n");
     }
 
     /* A setlocal the script forgot to close is scoped to the script, exactly
@@ -8673,6 +8947,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
     serial_write(path);
     serial_write("\n");
     bat_depth = saved_depth;
+    bat_active = saved_active;
 }
 
 /* CALL <script> [words...] from a script line or the prompt. The callee gets
@@ -8906,7 +9181,7 @@ static void prompt_run(char *work, int len)
     }
 
     if (!do_setlocal(work, "prompt") && !do_endlocal(work, "prompt") &&
-        !do_set(work, "prompt") && !do_type(work))
+        !do_set(work, "prompt") && !do_setx(work, "prompt") && !do_type(work))
         run_line(work, len, "from the prompt");
     redir_end();
     input_end();
@@ -8949,6 +9224,7 @@ static void execute(void)
          * the scrollback echo that already happened above. */
         char resolved[SHELL_COLS * 2 + 1];
         int rl = prompt_expand(input, resolved, sizeof resolved);
+        keep_errorlevel = 0;
         if (strcmp(resolved, input) != 0) {
             serial_write("shell: prompt exec '");
             serial_write(resolved);
@@ -9113,6 +9389,15 @@ void shell_init(void)
     shell_cwd[ci] = '\0';
     env_depth = 0;
     env_count = 0;
+    {
+        int sn = settings_setx_count();
+        for (int i = 0; i < sn; i++) {
+            char nm[24], val[64];
+            if (!settings_setx_get_at(i, nm, (int)sizeof nm, val, (int)sizeof val)) continue;
+            int nl = 0; while (nm[nl]) nl++;
+            env_set(nm, nl, val);
+        }
+    }
     ps_mode = 0;
     shell_child_count = 0;
 
@@ -9239,6 +9524,13 @@ static void hist_recall(int older)
 
 void shell_key(int c)
 {
+    if (shell_pause_wait) {
+        shell_pause_wait = 0;
+        shell_set_errorlevel(0);
+        serial_write("shell: pause resumed\n");
+        term.dirty = 1;
+        return;
+    }
     /* --- the extended keys, as the decoder spells them (v0.1.62) ---------
      * ESC [ A/B/C/D/H/F and ESC [ 3~/5~/6~ arrive here as ordinary bytes, so
      * this is a small state machine rather than a second input path. Nothing

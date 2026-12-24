@@ -70,6 +70,12 @@ static int pw_len[3];
 static int pw_focus;             /* 0 none, 1 old, 2 new, 3 confirm */
 static char pw_status[64];
 
+/* Options de connexion : code PIN a 4 chiffres du compte courant. */
+static char pin_buf[8];
+static int pin_len;
+static int pin_focus;
+static char pin_status[64];
+
 /* Manual DNS field on the Network page. */
 static int dns_edit;
 static char dns_buf[16];
@@ -191,6 +197,13 @@ static int  startpin_init = 0;
 static int  setting_dnd_on = 0;
 static int  setting_dnd_start = 22;
 static int  setting_dnd_end = 7;
+/* Variables SETX persistantes : lignes setx_<NOM>=<valeur> dans /settings.ini. */
+#define SETX_MAX 16
+#define SETX_NAME 24
+#define SETX_VAL 64
+static int  setx_n = 0;
+static char setx_names[SETX_MAX][SETX_NAME];
+static char setx_vals[SETX_MAX][SETX_VAL];
 /* Lot 30: per-application notification switches, persisted in [reseau]. */
 static const char *const notif_app_keys[5] = {
     "note", "wordpad", "browser", "download", "calendar"
@@ -1130,6 +1143,27 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(bx + (110 - gfx_text_ui_width(lbl)) / 2, by + 7,
                     lbl, sel ? C_WHITE_S : C_INK_S);
     }
+
+    /* Options de connexion : code PIN a quatre chiffres. */
+    gfx_text_ui_bold(x + 300, y + 134, "Options de connexion", C_INK_S);
+    gfx_round_rect(x + 300, y + 150, 64, 20, 4, C_FIELD_S);
+    gfx_round_rect(x + 300, y + 150, 64, 20, 4, pin_focus ? C_ACCENT_S : C_BORDER_S);
+    if (pin_len > 0) {
+        char pmask[8]; int pk = 0;
+        while (pk < pin_len && pk < 4) { pmask[pk] = '*'; pk++; }
+        pmask[pk] = '\0';
+        gfx_text_ui(x + 306, y + 154, pmask, C_INK_S);
+    } else {
+        gfx_text_ui(x + 306, y + 154, "PIN", C_MUTED_S);
+    }
+    gfx_round_rect(x + 368, y + 150, 66, 20, 4, C_ACCENT_S);
+    gfx_text_ui(x + 368 + (66 - gfx_text_ui_width("Definir")) / 2, y + 154, "Definir", C_WHITE_S);
+    gfx_round_rect(x + 438, y + 150, 66, 20, 4, C_CARD_S);
+    gfx_round_rect(x + 438, y + 150, 66, 20, 4, C_BORDER_S);
+    gfx_text_ui(x + 438 + (66 - gfx_text_ui_width("Effacer")) / 2, y + 154, "Effacer", C_INK_S);
+    const char *pstat = pin_status[0] ? pin_status :
+                        (desktop_account_has_pin() ? "PIN actif (4 chiffres)" : "Aucun PIN");
+    gfx_text_ui_ellipsis(x + 300, y + 172, pstat, w - 304, C_MUTED_S);
 
     gfx_text_ui_bold(x, y + 194, "Photo de profil (/Images)", C_INK_S);
     int item_y = y + 212, item_w = 98, item_h = 50;
@@ -2376,6 +2410,12 @@ static void settings_save(void)
         sb[si] = '\0';
         settings_append(buf, &p, sb);
     }
+    for (int i = 0; i < setx_n; i++) {
+        settings_append(buf, &p, "\nsetx_");
+        settings_append(buf, &p, setx_names[i]);
+        settings_append(buf, &p, "=");
+        settings_append(buf, &p, setx_vals[i]);
+    }
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
@@ -2483,6 +2523,7 @@ void settings_load(void)
     setting_dnd_on = 0;
     setting_dnd_start = 22;
     setting_dnd_end = 7;
+    setx_n = 0;
     for (int ai = 0; ai < 5; ai++) setting_notif_app[ai] = 1;
     upd_available = 0;
     upd_dl_pending = 0;
@@ -2803,6 +2844,30 @@ void settings_load(void)
                 set_copy_line(upd_result, q + 11, (int)sizeof upd_result);
             }
         }
+        if ((q == buf || q[-1] == '\n') && strncmp(q, "setx_", 5) == 0) {
+            const char *r = q + 5;
+            char nm[SETX_NAME]; int nk = 0;
+            while (*r && *r != '=' && *r != '\n' && *r != '\r' && nk < SETX_NAME - 1) {
+                char c = *r++;
+                if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+                nm[nk++] = c;
+            }
+            nm[nk] = '\0';
+            if (*r == '=' && nk > 0) {
+                r++;
+                int slot = -1;
+                for (int i = 0; i < setx_n; i++)
+                    if (strcmp(setx_names[i], nm) == 0) { slot = i; break; }
+                if (slot < 0 && setx_n < SETX_MAX) slot = setx_n++;
+                if (slot >= 0) {
+                    int vk = 0;
+                    while (*r && *r != '\n' && *r != '\r' && vk < SETX_VAL - 1)
+                        setx_vals[slot][vk++] = *r++;
+                    setx_vals[slot][vk] = '\0';
+                    for (int k = 0; k <= nk && k < SETX_NAME; k++) setx_names[slot][k] = nm[k];
+                }
+            }
+        }
         q++;
     }
 
@@ -3088,9 +3153,30 @@ static void settings_pw_submit(void)
     if (msg) { serial_write("settings: password status "); serial_write(msg); serial_write("\n"); }
 }
 
+static void settings_pin_submit(void)
+{
+    pin_buf[pin_len] = '\0';
+    int r = desktop_account_set_pin(pin_buf);
+    const char *msg;
+    if (r == 0) {
+        msg = "PIN defini";
+        serial_write("settings: pin status PIN defini\n");
+    } else {
+        msg = "PIN refuse : 4 chiffres requis";
+        serial_write("account: pin refused\n");
+        serial_write("settings: pin status PIN refuse : 4 chiffres requis\n");
+    }
+    pin_len = 0;
+    pin_buf[0] = '\0';
+    pin_focus = 0;
+    int n = 0;
+    while (msg && msg[n] && n < 63) { pin_status[n] = msg[n]; n++; }
+    pin_status[n] = '\0';
+}
+
 int settings_typing(void)
 {
-    return dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || dns_edit || wifi_edit;
+    return dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || pin_focus != 0 || dns_edit || wifi_edit;
 }
 
 int settings_key(int ch)
@@ -3227,6 +3313,28 @@ int settings_key(int ch)
             if (disp_fresh) { disp_fresh = 0; disp_len = 0; disp_buf[0] = '\0'; }
             disp_buf[disp_len++] = (char)ch;
             disp_buf[disp_len] = '\0';
+            return 1;
+        }
+        return 1;
+    }
+    if (pin_focus != 0) {
+        if (ch == 27) {
+            pin_focus = 0;
+            pin_len = 0; pin_buf[0] = '\0';
+            serial_write("settings: pin edit cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            settings_pin_submit();
+            return 1;
+        }
+        if (ch == '\b') {
+            if (pin_len > 0) pin_buf[--pin_len] = '\0';
+            return 1;
+        }
+        if (ch >= '0' && ch <= '9' && pin_len < 4) {
+            pin_buf[pin_len++] = (char)ch;
+            pin_buf[pin_len] = '\0';
             return 1;
         }
         return 1;
@@ -4934,6 +5042,32 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     if (page == 3) {
         int py = y + 24;
         wall_images_scan();
+        /* Options de connexion : saisie du PIN, Definition, Effacement. */
+        if (mx >= cx + 300 && mx < cx + 364 && my >= py + 150 && my < py + 170) {
+            pin_focus = 1;
+            pin_len = 0; pin_buf[0] = '\0';
+            name_editing = 0; disp_editing = 0; add_focus = 0; pw_focus = 0;
+            pin_status[0] = '\0';
+            serial_write("settings: editing pin\n");
+            return 1;
+        }
+        if (mx >= cx + 368 && mx < cx + 434 && my >= py + 150 && my < py + 170) {
+            name_editing = 0; disp_editing = 0; add_focus = 0; pw_focus = 0;
+            settings_pin_submit();
+            return 1;
+        }
+        if (mx >= cx + 438 && mx < cx + 504 && my >= py + 150 && my < py + 170) {
+            pin_focus = 0;
+            int had = desktop_account_has_pin();
+            desktop_account_clear_pin();
+            const char *msg = had ? "PIN supprime" : "Aucun PIN";
+            int n = 0; while (msg[n] && n < 63) { pin_status[n] = msg[n]; n++; }
+            pin_status[n] = '\0';
+            serial_write("settings: pin status ");
+            serial_write(msg);
+            serial_write("\n");
+            return 1;
+        }
         /* Profile photo choices plus "Aucune". */
         int item_y = py + 212, item_w = 98, item_h = 50;
         for (int i = 0; i <= wall_img_n; i++) {
@@ -5575,4 +5709,79 @@ void settings_dnd_set(int on, int start_h, int end_h)
     setting_dnd_start = start_h;
     setting_dnd_end = end_h;
     settings_save();
+}
+
+
+int settings_setx_count(void) { return setx_n; }
+
+int settings_setx_get_at(int idx, char *name, int ncap, char *val, int vcap)
+{
+    if (idx < 0 || idx >= setx_n) return 0;
+    if (name && ncap > 0) {
+        int k = 0;
+        while (setx_names[idx][k] && k < ncap - 1) { name[k] = setx_names[idx][k]; k++; }
+        name[k] = '\0';
+    }
+    if (val && vcap > 0) {
+        int k = 0;
+        while (setx_vals[idx][k] && k < vcap - 1) { val[k] = setx_vals[idx][k]; k++; }
+        val[k] = '\0';
+    }
+    return 1;
+}
+
+int settings_setx_get(const char *name, char *val, int cap)
+{
+    if (!name || !name[0]) return 0;
+    char nm[SETX_NAME]; int k = 0;
+    while (name[k] && k < SETX_NAME - 1) {
+        char c = name[k];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        nm[k] = c; k++;
+    }
+    nm[k] = '\0';
+    for (int i = 0; i < setx_n; i++) {
+        if (strcmp(setx_names[i], nm) == 0) {
+            if (val && cap > 0) {
+                int j = 0;
+                while (setx_vals[i][j] && j < cap - 1) { val[j] = setx_vals[i][j]; j++; }
+                val[j] = '\0';
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int settings_setx_set(const char *name, const char *value)
+{
+    if (!name || !name[0]) return 0;
+    char nm[SETX_NAME]; int k = 0;
+    while (name[k] && k < SETX_NAME - 1) {
+        char c = name[k];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return 0;
+        nm[k] = c; k++;
+    }
+    nm[k] = '\0';
+    if (k == 0) return 0;
+    int slot = -1;
+    for (int i = 0; i < setx_n; i++)
+        if (strcmp(setx_names[i], nm) == 0) { slot = i; break; }
+    if (slot < 0) {
+        if (setx_n >= SETX_MAX) return 0;
+        slot = setx_n++;
+    }
+    for (int i = 0; i <= k && i < SETX_NAME; i++) setx_names[slot][i] = nm[i];
+    const char *v = value ? value : "";
+    int j = 0;
+    while (v[j] && j < SETX_VAL - 1) { setx_vals[slot][j] = v[j]; j++; }
+    setx_vals[slot][j] = '\0';
+    settings_save();
+    serial_write("settings: setx ");
+    serial_write(nm);
+    serial_write("=");
+    serial_write(setx_vals[slot]);
+    serial_write("\n");
+    return 1;
 }

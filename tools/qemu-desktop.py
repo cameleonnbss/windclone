@@ -1393,11 +1393,11 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.5)
         mon.click(400, 239)                            # select recycled file
         time.sleep(0.3)
-        mon.click(667, 138)                            # Supprimer (permanent)
-        wait_serial(r"wm: explorer delete confirm")
+        mon.click(520, 138)                            # Vider la corbeille
+        wait_serial(r"wm: explorer empty confirm")
         mon.type_text("OUI")
         mon.key("ret")
-        wait_serial(r"wm: explorer delete confirmed")
+        wait_serial(r"wm: explorer empty confirmed")
 
         # Second case: recycle another file, then cancel with 'non'.
         mon.click(142, 308)          # back to Documents sidebar
@@ -1416,8 +1416,8 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.5)
         mon.click(400, 239)
         time.sleep(0.3)
-        mon.click(667, 138)
-        wait_serial(r"wm: explorer delete confirm")
+        mon.click(520, 138)
+        wait_serial(r"wm: explorer empty confirm")
         mon.type_text("non")
         mon.key("ret")
         wait_serial(r"wm: explorer delete cancelled")
@@ -4348,9 +4348,10 @@ def scenario_actions(sc, mon, W, H):
 
         mark = len(read_log())
         mon.key("meta_l")
-        # The Makefile USER_BINS list plus the two kernel windows the scan adds
-        # as real apps (Panneau de configuration and Editeur de registre).
-        want = len(user_programs()) + 2
+        # The Makefile USER_BINS list plus the six kernel windows the scan adds
+        # as real apps (calendrier, horloge, panneau de configuration, editeur
+        # de registre, capture d'ecran et lecteur video).
+        want = len(user_programs()) + 6
         _, m = wait_serial_after(
             mark, r"wm: start menu opened, (\d+) programs")
         opened_n = int(m.group(1))
@@ -7536,9 +7537,9 @@ def scenario_actions(sc, mon, W, H):
 
         start = len(read_log())
         mon.type_fast("dir D:/\n")
-        # The fresh ISO's OOBE mirror saves settings.ini (106 bytes) on the
-        # first FAT volume, so D:/ holds FROM16.TXT plus that settings file.
-        wait_serial_after(start, r"shell: dir D:/ shows 2 entries, 122 bytes",
+        # The fresh ISO's OOBE mirror saves settings.ini and clock.ini on the
+        # first FAT volume, so D:/ holds FROM16.TXT plus those two files.
+        wait_serial_after(start, r"shell: dir D:/ shows 3 entries, 961 bytes",
                           timeout=15)
         start = len(read_log())
         mon.type_fast("type D:/FROM16.TXT\n")
@@ -7557,11 +7558,11 @@ def scenario_actions(sc, mon, W, H):
         wait_serial_after(start, r"shell: copy exited with 0", timeout=15)
         # /bin/echo is shadowed by the FAT-aware shell echo builtin when a FAT
         # volume is mounted, so the host-visible business is re-listed here:
-        # FROM16, WRITE, COPY and settings.ini, 152 bytes total, prove the
+        # FROM16, WRITE, COPY, settings.ini and clock.ini, 991 bytes total, prove the
         # prompt, FAT driver and AHCI data path all survived the copy.
         start = len(read_log())
         mon.type_fast("dir D:/\n")
-        wait_serial_after(start, r"shell: dir D:/ shows 4 entries, 152 bytes",
+        wait_serial_after(start, r"shell: dir D:/ shows 5 entries, 991 bytes",
                           timeout=10)
 
     elif sc == "soundapi":
@@ -10439,7 +10440,7 @@ MARKERS = {
     # changes they own. The row command is read from the VFS, not asserted:
     # the marker only says a real /docs name reached the shell.
     "deleteoui": ["wm: explorer recycle docs/commandes - Copie.txt",
-                  "wm: explorer delete confirmed", "wm: explorer delete cancelled"],
+                  "wm: explorer empty confirmed", "wm: explorer delete cancelled"],
     "cmdpaste":  ["shell: interrupted", "note: copied",
                   "shell: note exited with 7",
                   "shell: pasted 'echo BONJOUR' (12 bytes)",
@@ -11392,7 +11393,7 @@ MARKERS = {
     "ahci":      ["ahci: SATA disk on port", "registered as ata slot 4",
                   "[ata] slot ahci0", "vol: D: FAT16 \"AHCI16\"",
                   "shell: volume D: FAT16 \"AHCI16\"",
-                  "shell: dir D:/ shows 2 entries", "hello from ahci",
+                  "shell: dir D:/ shows 3 entries", "hello from ahci",
                   "ahci write ok", "shell: copy exited with 0"],
     "audio":     ["audio: SB16 DSP ready at 0x220",
                   "audio: beep 440 Hz 400 ms -",
@@ -12248,17 +12249,24 @@ def run_trashrestore_scenario(iso, shot=None):
         _settings_wait(log1, r"shell: echo exited with 0", 30)
         _ui_term_type(mon, W, H, "echo zzdeux > /docs/zz2.txt\n")
         _settings_wait(log1, r"shell: echo exited with 0", 30)
+        _ui_term_type(mon, W, H, "mkdir /docs/origdir\n")
+        _settings_wait(log1, r"shell: md docs/origdir", 30)
+        _ui_term_type(mon, W, H, "echo orphelin > /docs/origdir/orphan.txt\n")
+        _settings_wait(log1, r"shell: echo exited with 0", 30)
         mon.qmp.chord("meta_l-d")
         time.sleep(0.4)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log1, r"wm: explorer opened", 30)
         time.sleep(0.5)
-        # Recycle trashme.txt (row 5 = y 369), restore it with Restaurer.
-        mon.click(400, 369)
+        # Recycle trashme.txt (row 6 = y 395, below the origdir folder), restore it with Restaurer.
+        time.sleep(0.35)
+        mon.click(400, 395)
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
+        time.sleep(0.35)
         mon.click(667, 138)
         _settings_wait(log1, r"wm: explorer recycle docs/trashme.txt -> Corbeille/trashme.txt", 20)
         _settings_wait(log1, r"trash: count 1", 10)
+        time.sleep(0.35)
         mon.click(142, 279)                     # Corbeille sidebar
         _settings_wait(log1, r"wm: explorer address Corbeille", 20)
         time.sleep(0.4)
@@ -12270,25 +12278,28 @@ def run_trashrestore_scenario(iso, shot=None):
         _settings_wait(log1, r"wm: explorer restore Corbeille/trashme.txt -> docs/trashme.txt", 20)
         _settings_wait(log1, r"trash: restored docs/trashme.txt", 10)
         _settings_wait(log1, r"trash: count 0", 10)
+        time.sleep(0.35)
         mon.click(142, 309)                     # Documents sidebar
         _settings_wait(log1, r"explorer: nav pane select Documents", 20)
-        _settings_wait(log1, r"wm: explorer rows 8", 20)
+        _settings_wait(log1, r"wm: explorer rows 9", 20)
         time.sleep(0.4)
         # Recycle zz1.txt then zz2.txt.
-        mon.click(400, 395)                     # row 6: zz1.txt
+        time.sleep(0.35)
+        mon.click(400, 421)                     # row 7: zz1.txt
         _settings_wait(log1, r"wm: explorer select zz1.txt", 20)
         time.sleep(0.4)
         mon.click(667, 138)
         _settings_wait(log1, r"wm: explorer recycle docs/zz1.txt -> Corbeille/zz1.txt", 20)
         _settings_wait(log1, r"trash: count 1", 10)
         time.sleep(0.3)
-        mon.click(400, 395)                     # now row 6: zz2.txt
+        mon.click(400, 421)                     # now row 7: zz2.txt
         _settings_wait(log1, r"wm: explorer select zz2.txt", 20)
         time.sleep(0.4)
         mon.click(667, 138)
         _settings_wait(log1, r"wm: explorer recycle docs/zz2.txt -> Corbeille/zz2.txt", 20)
         _settings_wait(log1, r"trash: count 2", 10)
         # Restaurer tout restores both items to Documents.
+        time.sleep(0.35)
         mon.click(142, 279)
         _settings_wait(log1, r"wm: explorer address Corbeille", 20)
         time.sleep(0.4)
@@ -12296,20 +12307,30 @@ def run_trashrestore_scenario(iso, shot=None):
         _settings_wait(log1, r"wm: explorer restore all btn", 20)
         _settings_wait(log1, r"trash: restore all ok=2 failed=0", 20)
         _settings_wait(log1, r"trash: count 0", 10)
+        mark = _log_size(log1)
+        time.sleep(0.35)
         mon.click(142, 309)
-        _settings_wait(log1, r"explorer: nav pane select Documents", 20)
-        _settings_wait(log1, r"wm: explorer rows 8", 20)
-        time.sleep(0.4)
+        _settings_wait_after(log1, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rows 9", 20)
+        time.sleep(0.5)
         # Recycle trashme.txt once more, then Vider la corbeille by button with confirmation.
-        mon.click(400, 369)
-        _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
-        time.sleep(0.4)
-        mon.click(667, 138)
-        _settings_wait(log1, r"trash: count 1", 10)
-        mon.click(142, 279)
-        _settings_wait(log1, r"wm: explorer address Corbeille", 20)
+        mark = _log_size(log1)
+        time.sleep(0.35)
+        mon.click(400, 395)
+        _settings_wait_after(log1, mark, r"wm: explorer select trashme.txt", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
+        time.sleep(0.35)
+        mon.click(667, 138)
+        _settings_wait_after(log1, mark, r"trash: count 1", 10)
+        _settings_wait_after(log1, mark, r"trash: icon full 1", 10)
+        mark = _log_size(log1)
+        time.sleep(0.35)
+        mon.click(142, 279)
+        _settings_wait_after(log1, mark, r"wm: explorer address Corbeille", 20)
+        time.sleep(0.5)
+        mark = _log_size(log1)
+        time.sleep(0.35)
         mon.click(520, 138)                     # Vider la corbeille
         _settings_wait_after(log1, mark, r"trash: empty prompt", 20)
         _settings_wait_after(log1, mark, r"wm: explorer empty confirm", 20)
@@ -12320,51 +12341,62 @@ def run_trashrestore_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"trash: count 0", 10)
         time.sleep(0.3)
         mon.shot("/tmp/wc-trash-vide.png")
-        # Missing original folder: create /docs/origdir/orphan.txt, recycle it,
-        # remove the folder, then try to restore -> clear message, item stays.
+        # Missing original folder: the origdir folder already holds orphan.txt;
+        # recycle orphan.txt, rename origdir away, then try to restore -> clear message, item stays.
         mark = _log_size(log1)
-        _ui_run_open(mon, log1, "cmd", r"shell: running 'cmd' from the prompt", 20)
-        time.sleep(0.3)
-        mark = _log_size(log1)
-        mon.type_text("mkdir /docs/origdir\n")
-        _settings_wait_after(log1, mark, r"shell: md .*origdir", 20)
-        mark = _log_size(log1)
-        mon.type_text("echo orphelin > /docs/origdir/orphan.txt\n")
-        _settings_wait_after(log1, mark, r"shell: echo exited with 0", 20)
-        tw = min(TERM_W, W - 40)
-        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
-        mon.click(*title_button((tx, ty, tw, TERM_H), 2))
-        time.sleep(0.4)
+        time.sleep(0.35)
         mon.click(142, 309)                     # Documents (back from Corbeille)
-        _settings_wait(log1, r"explorer: nav pane select Documents", 20)
-        _settings_wait(log1, r"wm: explorer rows 8", 20)
-        time.sleep(0.4)
+        _settings_wait_after(log1, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rows 8", 20)
+        time.sleep(0.5)
+        mark = _log_size(log1)
+        time.sleep(0.35)
         mon.double_click(400, 239)              # row 0: origdir folder
-        _settings_wait(log1, r"wm: explorer enter docs/origdir", 20)
-        _settings_wait(log1, r"wm: explorer rows 1", 20)
-        time.sleep(0.4)
+        _settings_wait_after(log1, mark, r"wm: explorer enter docs/origdir", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.5)
+        mark = _log_size(log1)
+        time.sleep(0.35)
         mon.click(400, 239)
-        _settings_wait(log1, r"wm: explorer select orphan.txt", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer select orphan.txt", 20)
         time.sleep(0.4)
+        mark = _log_size(log1)
+        time.sleep(0.35)
         mon.click(667, 138)
-        _settings_wait(log1, r"wm: explorer recycle docs/origdir/orphan.txt -> Corbeille/orphan.txt", 20)
-        _settings_wait(log1, r"trash: count 1", 10)
-        _ui_run_open(mon, log1, "cmd", r"shell: running 'cmd' from the prompt", 20)
-        time.sleep(0.3)
-        mark = _log_size(log1)
-        mon.type_text("rmdir /docs/origdir\n")
-        _settings_wait_after(log1, mark, r"shell: rd .*origdir", 20)
-        mon.click(*title_button((tx, ty, tw, TERM_H), 2))
+        _settings_wait_after(log1, mark, r"wm: explorer recycle docs/origdir/orphan.txt -> Corbeille/orphan.txt", 20)
+        _settings_wait_after(log1, mark, r"trash: count 1", 10)
         time.sleep(0.4)
+        mark = _log_size(log1)
+        time.sleep(0.35)
+        mon.click(142, 309)                     # Documents: rename origdir away
+        _settings_wait_after(log1, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer rows 8", 20)
+        time.sleep(0.5)
+        mark = _log_size(log1)
+        time.sleep(0.35)
+        mon.click(400, 239)                     # row 0: origdir folder
+        _settings_wait_after(log1, mark, r"wm: explorer select origdir\b", 20)
+        mark = _log_size(log1)
+        mon.key("f2")
+        _settings_wait_after(log1, mark, r"wm: explorer dialog rename", 20)
+        mon.type_text("origdir_bak")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: explorer rename docs/origdir -> docs/origdir_bak", 20)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        time.sleep(0.35)
         mon.click(142, 279)                     # Corbeille
-        _settings_wait(log1, r"wm: explorer address Corbeille", 20)
-        time.sleep(0.4)
+        _settings_wait_after(log1, mark, r"wm: explorer address Corbeille", 20)
+        time.sleep(0.5)
+        mark = _log_size(log1)
+        time.sleep(0.35)
         mon.click(400, 239)
-        _settings_wait(log1, r"wm: explorer select orphan.txt", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer select orphan.txt", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
+        time.sleep(0.35)
         mon.click(798, 138)                     # Restaurer
-        _settings_wait_after(log1, mark, r"trash: restore missing orig dir .*origdir", 20)
+        _settings_wait_after(log1, mark, r"trash: restore missing orig dir .*origdir\b", 20)
         _settings_wait_after(log1, mark, r"trash: restore selected ok=0 failed=1", 20)
         _settings_wait_after(log1, mark, r"trash: count 1", 10)
         time.sleep(0.4)
@@ -15645,7 +15677,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.460 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.461 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15656,7 +15688,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.460, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.461, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -17048,8 +17080,9 @@ def run_weathernet_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         # Choose the city in Settings (Date et langue page).
         _ui_open_settings_page(mon, log, 7, "time_language")
+        time.sleep(0.5)
         mark = _log_size(log)
-        mon.click(450, 605)
+        mon.click(450, 640)
         _settings_wait_after(log, mark, r"settings: editing weather city", 20)
         mon.type_text("Lyon")
         mon.key("ret")
@@ -17739,7 +17772,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.461\n")
+        fh.write("0.1.462\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17759,8 +17792,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.460 remote=0\.1\.461 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.461", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.461 remote=0\.1\.462 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.462", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17804,7 +17837,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.460, date de verification, bouton compare 0.1.461, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.461, date de verification, bouton compare 0.1.462, echec reseau clair et date conservee apres redemarrage")
 
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
@@ -18545,10 +18578,19 @@ def run_slideshow_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: copied /Images/aube\.png -> /Bureau/aube\.jpg", 30)
         time.sleep(0.4)
         _wc_clean_desktop(mon, W, H)
+        # Default jpg app = Photos, so Explorer opens the picture in Photos.
+        _ui_open_settings_page(mon, log, 9, "applications_par_defaut")
+        mark = _log_size(log)
+        mon.click(560, 601)
+        _settings_wait_after(log, mark, r"settings: default app jpg 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: hotkey alt-f4", 20)
+        time.sleep(0.5)
         mark = _log_size(log)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
-        time.sleep(0.3)
+        time.sleep(0.7)
         mark = _log_size(log)
         mon.click(120, 219)                     # Bureau in the nav pane
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
@@ -19200,10 +19242,19 @@ def run_photofullscreen_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: copied /Images/aube\.png -> /Bureau/aube\.jpg", 30)
         time.sleep(0.4)
         _wc_clean_desktop(mon, W, H)
+        # Default jpg app = Photos, so Explorer opens the picture in Photos.
+        _ui_open_settings_page(mon, log, 9, "applications_par_defaut")
+        mark = _log_size(log)
+        mon.click(560, 601)
+        _settings_wait_after(log, mark, r"settings: default app jpg 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: hotkey alt-f4", 20)
+        time.sleep(0.5)
         mark = _log_size(log)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
-        time.sleep(0.3)
+        time.sleep(0.7)
         mark = _log_size(log)
         mon.click(120, 219)                     # Bureau in the nav pane
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
@@ -19602,7 +19653,7 @@ def run_copypath_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.shot("/tmp/wc-copypath-menu.png")
         mark = _log_size(log)
-        mon.click(480, 481)
+        mon.click(480, 459)
         _settings_wait_after(log, mark, r"wm: explorer copy path C:\\(?:Users|Utilisateurs)\\user\\Documents\\MonDossier", 20)
         _settings_wait_after(log, mark, r"wm: explorer context copy path", 20)
         txt = open(log, errors="replace").read()[mark:]
@@ -19616,7 +19667,7 @@ def run_copypath_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer context menu ", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.click(480, 524)
+        mon.click(480, 502)
         _settings_wait_after(log, mark, r"wm: explorer copy path ", 20)
         txt = open(log, errors="replace").read()[mark:]
         pm = re.search(r"wm: explorer copy path ([^\n]+)", txt)
@@ -20013,7 +20064,7 @@ def run_quickaccess_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"wm: explorer context menu AaaProjets", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-quickaccess-menu.png")
-        mon.click(480, 503)
+        mon.click(480, 481)
         _settings_wait_after(log1, mark, r"explorer: quick pin docs/AaaProjets", 20)
         _settings_wait_after(log1, mark, r"explorer: quick add docs/AaaProjets", 20)
         time.sleep(0.5)
@@ -20228,7 +20279,7 @@ def run_ziptools_scenario(iso, shot=None):
         mon.right_click(400, 246)
         _settings_wait_after(log, mark, r"wm: explorer context menu Source", 20)
         time.sleep(0.3)
-        mon.click(460, 143)
+        mon.click(330, 148)
         _settings_wait_after(log, mark, r"explorer: zip menu compress Source", 20)
         _settings_wait_after(log, mark, r"explorer: zip compress docs/ZipWork/Source -> docs/ZipWork/Source\.zip files=2 bytes=\d+", 20)
         _settings_wait_after(log, mark, r"explorer: compressed docs/ZipWork/Source\.zip files=2 bytes=\d+", 20)
@@ -22205,6 +22256,456 @@ def run_multitaskpage_scenario(iso, shot=None):
     print("    ok: multitaskpage -> section Multitache, Snap Layouts/Alt+Tab/bureaux virtuels on/off, effet immediat et valeurs 0 gardees dans settings.ini apres redemarrage")
 
 
+
+def run_shelltree_scenario(iso, shot=None):
+    """Command prompt: TREE /a /f, WHERE, SET/SETX persistants, TITLE, COLOR,
+    PAUSE and EXIT /b with the right ERRORLEVEL."""
+    disk = _fresh_disk("shelltree")
+    log, monp, qmpp = ("/tmp/wc-shelltree.log", "/tmp/wc-shelltree-mon", "/tmp/wc-shelltree-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.15)
+
+        def send(cmd, pat, timeout=20):
+            mark = _log_size(log)
+            mon.type_fast(cmd + "\n")
+            _settings_wait_after(log, mark, pat, timeout)
+            return mark
+
+        def check_el(want):
+            mark = _log_size(log)
+            mon.type_fast("echo %errorlevel%\n")
+            _, m = _settings_wait_after(log, mark, r"shell: prompt exec 'echo (-?\d+)'", 20)
+            if m.group(1) != str(want):
+                raise SystemExit("shelltree: ERRORLEVEL %s, want %d" % (m.group(1), want))
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 20)
+
+        send("md /tmp/arbre", r"shell: md tmp/arbre\n")
+        send("md /tmp/arbre/sous", r"shell: md tmp/arbre/sous\n")
+        send("echo feuille > /tmp/arbre/a.txt", r"shell: echo exited with 0")
+        send("echo cache > /tmp/arbre/.cache", r"shell: echo exited with 0")
+        send("echo prof > /tmp/arbre/sous/b.txt", r"shell: echo exited with 0")
+        check_el(0)
+
+        # TREE without switch: folders only, hidden .cache skipped.
+        send("tree /tmp/arbre", r"shell: tree tmp/arbre dirs=1 files=0 all=0 filesopt=0")
+        check_el(0)
+        send("tree /f /tmp/arbre", r"shell: tree tmp/arbre dirs=1 files=2 all=0 filesopt=1")
+        check_el(0)
+        send("tree /a /f /tmp/arbre", r"shell: tree tmp/arbre dirs=1 files=3 all=1 filesopt=1")
+        time.sleep(0.3)
+        mon.click(556, 740)
+        time.sleep(0.25)
+        mon.click(900, 650)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-shelltree.png")
+        check_el(0)
+        send("tree /tmp/absent", r"shell: tree refused - no such directory tmp/absent")
+        check_el(1)
+
+        # WHERE.
+        send("where certutil", r"shell: where exited with 0")
+        check_el(0)
+        send("where nosuchprogram", r"shell: where exited with 1")
+        check_el(1)
+
+        # SET and persistent SETX.
+        send("set DEMO=abc", r"shell: prompt set DEMO=abc")
+        send("echo %DEMO%", r"shell: prompt exec 'echo abc'")
+        check_el(0)
+        mark = send("setx LAB=persist", r"shell: prompt setx LAB=persist")
+        _settings_wait_after(log, mark, r"settings: setx LAB=persist", 20)
+        check_el(0)
+        send("echo %LAB%", r"shell: prompt exec 'echo persist'")
+        check_el(0)
+        mark = send("setx", r"shell: prompt setx list 1")
+        _settings_wait_after(log, mark, r"shell: prompt setx LAB=persist", 20)
+        check_el(0)
+        mark = _log_size(log)
+        mon.type_fast("type /settings.ini\n")
+        _settings_wait_after(log, mark, r"shell: type /settings\.ini \(\d+ bytes\)", 20)
+        _settings_wait_after(log, mark, r"setx_LAB=persist", 20)
+        check_el(0)
+        send("setx BAD", r"shell: prompt setx refused - want NAME=VALUE")
+        check_el(1)
+
+        # TITLE and COLOR.
+        send("title MonTitre", r"shell: title MonTitre")
+        check_el(0)
+        send("color 1f", r"shell: color 1f")
+        check_el(0)
+
+        # PAUSE waits for one key, then resumes with 0.
+        mark = _log_size(log)
+        mon.type_fast("pause\n")
+        _settings_wait_after(log, mark, r"shell: pause waiting", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("spc")
+        _settings_wait_after(log, mark, r"shell: pause resumed", 20)
+        check_el(0)
+
+        # EXIT /b at the prompt and inside a batch file.
+        send("exit /b 7", r"shell: exit /b 7")
+        check_el(7)
+        mark = _log_size(log)
+        mon.type_fast("save script exitb nl echo avant nl exit /b 7 nl echo apres\n")
+        _settings_wait_after(log, mark, r"save: wrote \d+ bytes /tmp/exitb\.bat", 20)
+        mark = _log_size(log)
+        mon.type_fast("bat exitb\n")
+        _settings_wait_after(log, mark, r"shell: batch file /tmp/exitb\.bat", 20)
+        _settings_wait_after(log, mark, r"shell: batch exit /b 7", 20)
+        _settings_wait_after(log, mark, r"shell: batch ran \d+ commands from /tmp/exitb\.bat", 20)
+        seg = open(log, errors="replace").read()[mark:]
+        if "echo apres" in seg:
+            raise SystemExit("shelltree: batch continued after exit /b")
+        check_el(7)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: shelltree -> tree /a /f, where, set/setx persistant, title, color, pause, exit /b et ERRORLEVEL justes")
+
+
+def run_exribbon_scenario(iso, shot=None):
+    """Explorer Home ribbon: Copier, Couper, Coller, Renommer, Supprimer,
+    Nouveau dossier, Actualiser, Trier par and Affichage act on the folder."""
+    disk = _fresh_disk("exribbon")
+    log, monp, qmpp = ("/tmp/wc-exribbon.log", "/tmp/wc-exribbon-mon", "/tmp/wc-exribbon-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/Ruban\n")
+        _settings_wait_after(log, mark, r"shell: md docs/Ruban\n", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo un > /docs/Ruban/alpha.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo deux > /docs/Ruban/zeta.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/Ruban")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/Ruban", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        time.sleep(0.4)
+
+        # Copier alpha.txt puis Coller.
+        mark = _log_size(log)
+        mon.click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer select alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(291, 138)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/Ruban/alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(467, 138)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/Ruban/alpha\.txt -> .*alpha.*Copie", 20)
+        time.sleep(0.3)
+
+        # Couper zeta.txt puis Coller.
+        mark = _log_size(log)
+        mon.click(400, 291)
+        _settings_wait_after(log, mark, r"wm: explorer select zeta\.txt", 20)
+        mark = _log_size(log)
+        mon.click(379, 138)
+        _settings_wait_after(log, mark, r"wm: explorer cut docs/Ruban/zeta\.txt", 20)
+        mark = _log_size(log)
+        mon.click(467, 138)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/Ruban/zeta\.txt -> .*zeta.*Copie", 20)
+        time.sleep(0.3)
+
+        # Supprimer un exemplaire.
+        mark = _log_size(log)
+        mon.click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer select alpha - Copie\.txt", 20)
+        mark = _log_size(log)
+        mon.click(667, 138)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/Ruban/alpha - Copie\.txt", 20)
+        time.sleep(0.3)
+
+        # Renommer alpha.txt.
+        mark = _log_size(log)
+        mon.click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer select alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(503, 138)
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        mon.type_text("renomme.txt")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/Ruban/alpha\.txt -> docs/Ruban/renomme\.txt", 20)
+        time.sleep(0.3)
+
+        # Nouveau dossier.
+        mark = _log_size(log)
+        mon.click(151, 138)
+        _settings_wait_after(log, mark, r"wm: explorer dialog new folder", 20)
+        mon.type_text("DossierRibbon")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer mkdir docs/Ruban/DossierRibbon", 20)
+        time.sleep(0.3)
+
+        # Actualiser.
+        mark = _log_size(log)
+        mon.click(568, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon refresh", 20)
+
+        # Trier par : Date, Taille, puis Nom.
+        mark = _log_size(log)
+        mon.click(630, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon sort open", 20)
+        mark = _log_size(log)
+        mon.click(631, 192)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon sort date", 20)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 20)
+        mark = _log_size(log)
+        mon.click(630, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon sort open", 20)
+        mark = _log_size(log)
+        mon.click(631, 214)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon sort size", 20)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 20)
+        mark = _log_size(log)
+        mon.click(630, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon sort open", 20)
+        mark = _log_size(log)
+        mon.click(631, 170)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon sort name", 20)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc 1", 20)
+
+        # Affichage : Details, Icones, Liste, puis retour Details.
+        mark = _log_size(log)
+        mon.click(751, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-exribbon-menu.png")
+        mark = _log_size(log)
+        mon.click(777, 170)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view details", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name details", 20)
+        mark = _log_size(log)
+        mon.click(751, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
+        mark = _log_size(log)
+        mon.click(777, 192)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view icones", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name grandes icones", 20)
+        mark = _log_size(log)
+        mon.click(751, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
+        mark = _log_size(log)
+        mon.click(777, 214)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view liste", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name liste", 20)
+        mark = _log_size(log)
+        mon.click(751, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
+        mark = _log_size(log)
+        mon.click(777, 170)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view details", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exribbon.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exribbon -> ruban Accueil, copier/couper/coller, renommer, supprimer, nouveau dossier, actualiser, tri et affichage agissent")
+
+
+def run_noteencoding_scenario(iso, shot=None):
+    """Notepad saves ANSI, UTF-8, UTF-8 BOM and UTF-16 LE, then reads the
+    encoding back and shows it when each file is opened."""
+    disk = _fresh_disk("noteencoding")
+    log, monp, qmpp = ("/tmp/wc-noteencoding.log", "/tmp/wc-noteencoding-mon", "/tmp/wc-noteencoding-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # An ANSI fallback needs a file that is not valid UTF-8: copy a small
+        # binary from the archive so Notepad detects and decodes it as ANSI.
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.15)
+        mark = _log_size(log)
+        mon.type_fast("copy /src/pe42.exe /tmp/lisez-ansi.txt\n")
+        _settings_wait_after(log, mark, r"shell: copied /src/pe42\.exe -> /tmp/lisez-ansi\.txt \(\d+ bytes\)", 20)
+        time.sleep(0.2)
+
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        text = "abc\nxyz"
+        cases = [
+            ("UTF-8", "/docs/enc-utf8.txt", len(text), None),
+            ("UTF-8 BOM", "/docs/enc-bom.txt", len(text) + 3, (637, 185)),
+            ("UTF-16 LE", "/docs/enc-utf16.txt", 2 + len(text) * 2, (713, 185)),
+            ("ANSI", "/docs/enc-ansi.txt", len(text), (450, 185)),
+        ]
+        for idx, (ename, path, nbytes, btn) in enumerate(cases):
+            if idx > 0:
+                mark = _log_size(log)
+                mon.key("ctrl-n")
+                time.sleep(0.35)
+            mon.type_text(text)
+            _settings_wait_after(log, mark, r"notewin: status line 2 col \d+", 20)
+            mark = _log_size(log)
+            mon.key("ctrl-s")
+            _settings_wait_after(log, mark, r"wm: notewin dialog \S+ \d+ entries", 20)
+            _settings_wait_after(log, mark, r"notewin: saveas encoding=", 20)
+            if btn is not None:
+                mark = _log_size(log)
+                mon.click(btn[0], btn[1])
+                _settings_wait_after(log, mark, r"notewin: encoding " + re.escape(ename), 20)
+            mark = _log_size(log)
+            mon.click(569, 185)
+            _settings_wait_after(log, mark, r"notewin: eol LF", 20)
+            if ename == "UTF-16 LE":
+                time.sleep(0.25)
+                mon.shot("/tmp/wc-noteencoding-dialog.png")
+            mark = _log_size(log)
+            mon.type_text(path)
+            mon.key("ret")
+            _settings_wait_after(log, mark, r"wm: notewin dialog accept " + re.escape(path), 20)
+            pat = r"wm: notewin saved %s encoding=%s eol=LF bytes=%d" % (
+                re.escape(path), re.escape(ename), nbytes)
+            _settings_wait_after(log, mark, pat, 20)
+            _settings_wait_after(log, mark, r"notewin: status Enregistr", 20)
+            time.sleep(0.25)
+
+        reopen_cases = [
+            ("UTF-8", "/docs/enc-utf8.txt", len(text)),
+            ("UTF-8 BOM", "/docs/enc-bom.txt", len(text) + 3),
+            ("UTF-16 LE", "/docs/enc-utf16.txt", 2 + len(text) * 2),
+            ("ANSI", "/tmp/lisez-ansi.txt", None),
+        ]
+        for ename, path, nbytes in reopen_cases:
+            mark = _log_size(log)
+            mon.key("ctrl-o")
+            _settings_wait_after(log, mark, r"wm: notewin dialog \S+ \d+ entries", 20)
+            time.sleep(0.25)
+            mon.type_text(path)
+            mon.key("ret")
+            _settings_wait_after(log, mark, r"notewin: opened encoding " + re.escape(ename), 20)
+            size = r"\d+" if nbytes is None else str(nbytes)
+            pat = r"wm: notewin opened %s %s bytes encoding=%s" % (
+                re.escape(path), size, re.escape(ename))
+            _settings_wait_after(log, mark, pat, 20)
+            if ename == "UTF-16 LE":
+                time.sleep(0.35)
+                mon.shot("/tmp/wc-noteencoding.png")
+            time.sleep(0.2)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: noteencoding -> ANSI, UTF-8, UTF-8 BOM et UTF-16 LE enregistres puis relus et affiches")
+
+
+def run_loginpin_scenario(iso, shot=None):
+    """Settings > Comptes > Options de connexion: PIN 4 chiffres, changement
+    de mot de passe, connexion par PIN et verrouillage apres 5 essais rates."""
+    disk = _fresh_disk("loginpin")
+    log, monp, qmpp = ("/tmp/wc-loginpin.log", "/tmp/wc-loginpin-mon", "/tmp/wc-loginpin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 3, "accounts")
+        # PIN 1234: the desktop layout is QWERTY here.
+        mark = _log_size(log)
+        mon.click(675, 271)
+        _settings_wait_after(log, mark, r"settings: editing pin", 20)
+        mon.type_text("1234")
+        mark = _log_size(log)
+        mon.click(747, 271)
+        _settings_wait_after(log, mark, r"account: pin set user=user", 20)
+        _settings_wait_after(log, mark, r"settings: pin status PIN defini", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-loginpin-options.png")
+        # Changement du mot de passe du compte.
+        mark = _log_size(log)
+        mon.click(700, 570)
+        _settings_wait_after(log, mark, r"settings: editing password new", 20)
+        mon.type_text("secret")
+        mon.click(700, 600)
+        _settings_wait_after(log, mark, r"settings: editing password confirm", 20)
+        mon.type_text("secret")
+        mark = _log_size(log)
+        mon.click(700, 630)
+        _settings_wait_after(log, mark, r"account: password changed user=user", 20)
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.5)
+
+        def type_pin(code):
+            # The lock screen switches the keyboard to AZERTY: digits are the
+            # shifted top-row keys, exactly as a person types them.
+            for ch in code:
+                mon.key("shift-" + ch)
+
+        # Verrouiller, puis un mauvais PIN (1/5) et le bon PIN.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-l")
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-loginpin.png")
+        mark = _log_size(log)
+        type_pin("0000")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: login refused attempt 1", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        type_pin("1234")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: login pin ok user=user", 20)
+        _settings_wait_after(log, mark, r"wm: unlocked", 20)
+        _settings_wait_after(log, mark, r"wm: login session user=user", 20)
+        time.sleep(0.3)
+
+        # Verrouiller encore, puis 5 essais rates: compte verrouille 30 s.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-l")
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        time.sleep(0.3)
+        for n in range(1, 6):
+            mark = _log_size(log)
+            type_pin("0000")
+            mon.key("ret")
+            _settings_wait_after(log, mark, r"wm: login refused attempt %d" % n, 20)
+            if n == 5:
+                _settings_wait_after(log, mark, r"wm: account locked user=user attempts=5 lockout=30s", 20)
+            time.sleep(0.25)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-loginpin-locked.png")
+        mark = _log_size(log)
+        type_pin("1234")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: login locked out user=user", 20)
+        time.sleep(0.3)
+        seg = open(log, errors="replace").read()[mark:]
+        if "wm: unlocked" in seg or "wm: login pin ok" in seg:
+            raise SystemExit("loginpin: locked account accepted a PIN")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: loginpin -> PIN 4 chiffres defini et utilise au login, mot de passe change, compte verrouille apres 5 essais")
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -22227,6 +22728,18 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
+    if sc == "shelltree":
+        run_shelltree_scenario(iso, shot)
+        return
+    if sc == "exribbon":
+        run_exribbon_scenario(iso, shot)
+        return
+    if sc == "noteencoding":
+        run_noteencoding_scenario(iso, shot)
+        return
+    if sc == "loginpin":
+        run_loginpin_scenario(iso, shot)
+        return
     if sc == "shellcore":
         run_shellcore_scenario(iso, shot)
         return
