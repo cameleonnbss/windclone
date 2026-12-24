@@ -3646,7 +3646,7 @@ static int upd_ver_cmp(const char *a, const char *b)
 /* Public update channel: the GitHub Releases API of the repository.
  * A local file /update.url (or /maj.url) still overrides it so tests and a
  * private mirror can point at another version.txt. */
-#define UPD_PUBLIC_API_URL "https://api.github.com/repos/cameleonnbss/windclone/releases?per_page=30"
+#define UPD_PUBLIC_API_URL "https://api.github.com/repos/cameleonnbss/windclone/releases?per_page=10"
 #define UPD_PUBLIC_REPO_URL "https://github.com/cameleonnbss/windclone/releases/download"
 
 static void upd_read_url(char *out, int cap, char *source, int src_cap)
