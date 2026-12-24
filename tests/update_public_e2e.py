@@ -3,8 +3,8 @@
 A. Real network: boots the live ISO with network, opens Parametres > Mise a
    jour and clicks "Verifier les mises a jour" without any /update.url file.
    The kernel must fetch the real public GitHub Releases API over HTTPS
-   (https://api.github.com/repos/cameleonnbss/windclone/releases/latest) and
-   parse the `tag_name` field; the serial log proves channel=github and
+   (https://api.github.com/repos/cameleonnbss/windclone/releases?per_page=30) and
+   parse the releases list and keep the highest `tag_name`; the serial log proves channel=github and
    source=github.
 B. Network cut: boots the same ISO with no network device at all, clicks the
    same button, and the check must fail cleanly (no crash, no hang): the
@@ -22,7 +22,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as H
 
-API = "https://api.github.com/repos/cameleonnbss/windclone/releases/latest"
+API = "https://api.github.com/repos/cameleonnbss/windclone/releases?per_page=30"
 
 
 def main():

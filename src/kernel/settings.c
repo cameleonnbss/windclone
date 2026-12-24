@@ -3646,7 +3646,7 @@ static int upd_ver_cmp(const char *a, const char *b)
 /* Public update channel: the GitHub Releases API of the repository.
  * A local file /update.url (or /maj.url) still overrides it so tests and a
  * private mirror can point at another version.txt. */
-#define UPD_PUBLIC_API_URL "https://api.github.com/repos/cameleonnbss/windclone/releases/latest"
+#define UPD_PUBLIC_API_URL "https://api.github.com/repos/cameleonnbss/windclone/releases?per_page=30"
 #define UPD_PUBLIC_REPO_URL "https://github.com/cameleonnbss/windclone/releases/download"
 
 static void upd_read_url(char *out, int cap, char *source, int src_cap)
@@ -3688,31 +3688,53 @@ static const char *upd_find(const char *hay, const char *needle)
     return NULL;
 }
 
-/* Parse the `tag_name` field of the GitHub "latest release" JSON response
- * and turn "v0.1.448" into "0.1.448". */
+/* Parse every `tag_name` field in the GitHub releases-list JSON response
+ * (draft, prerelease or stable) and keep the highest version. The API order
+ * is not trusted: comparing tags guarantees an older release is never chosen
+ * over a newer one, and a prerelease newer than the installed version counts. */
 static int upd_extract_github_tag(const char *buf, char *out, int cap)
 {
-    const char *p = upd_find(buf, "\"tag_name\"");
-    if (!p) return 0;
-    p += 10;
-    while (*p && *p != ':' && *p != '"' && *p != '}' && *p != ',') p++;
-    if (*p != ':') return 0;
-    p++;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    if (*p != '"') return 0;
-    p++;
-    const char *q = p;
-    while (*q && *q != '"' && *q != '\n' && *q != '\r') q++;
-    if (*q != '"') return 0;
-    if (*p == 'v' || *p == 'V') p++;
-    int n = 0, digits = 0;
-    while (p < q && ((*p >= '0' && *p <= '9') || *p == '.')) {
-        if (*p >= '0' && *p <= '9') digits++;
-        if (n + 1 < cap) out[n++] = *p;
-        p++;
+    const char *scan = buf;
+    char best[32];
+    int found = 0;
+    best[0] = '\0';
+    while (scan && *scan) {
+        const char *p = upd_find(scan, "\"tag_name\"");
+        if (!p) break;
+        scan = p + 10;
+        while (*scan && *scan != ':' && *scan != '"' && *scan != '}' && *scan != ',') scan++;
+        if (*scan != ':') continue;
+        scan++;
+        while (*scan == ' ' || *scan == '\t' || *scan == '\r' || *scan == '\n') scan++;
+        if (*scan != '"') continue;
+        scan++;
+        const char *q = scan;
+        while (*q && *q != '"' && *q != '\n' && *q != '\r') q++;
+        if (*q != '"') continue;
+        const char *v = scan;
+        if (*v == 'v' || *v == 'V') v++;
+        char ver[32];
+        int n = 0, digits = 0;
+        while (v < q && ((*v >= '0' && *v <= '9') || *v == '.')) {
+            if (*v >= '0' && *v <= '9') digits++;
+            if (n + 1 < (int)sizeof ver) ver[n++] = *v;
+            v++;
+        }
+        ver[n] = '\0';
+        scan = q + 1;
+        if (n == 0 || digits == 0) continue;
+        if (!found || upd_ver_cmp(ver, best) > 0) {
+            int k = 0;
+            while (ver[k] != '\0' && k < (int)sizeof best - 1) { best[k] = ver[k]; k++; }
+            best[k] = '\0';
+            found = 1;
+        }
     }
-    out[n] = '\0';
-    return n > 0 && digits > 0;
+    if (!found) return 0;
+    int k = 0;
+    while (best[k] != '\0' && k < cap - 1) { out[k] = best[k]; k++; }
+    out[k] = '\0';
+    return 1;
 }
 
 static void settings_update_fail(const char *why, int code)
@@ -3984,13 +4006,13 @@ static void settings_update_poll(void)
     if (net_fetch_busy()) return;
     int code = http_last_code();
     if (code >= 200 && code < 400) {
-        static char buf[2048];
+        static char buf[65536];
         buf[0] = '\0';
         int64_t fd = vfs_open("/net/updver");
         if (fd >= 0) {
             int have = 0;
-            while (have < 2047) {
-                int64_t got = vfs_read(fd, buf + have, 2047 - have);
+            while (have < (int)sizeof buf - 1) {
+                int64_t got = vfs_read(fd, buf + have, (uint64_t)(sizeof buf - 1 - have));
                 if (got <= 0) break;
                 have += (int)got;
             }
@@ -3999,8 +4021,11 @@ static void settings_update_poll(void)
         }
         char remote[32];
         int github = upd_source[0] == 'g';
-        int parsed = github ? upd_extract_github_tag(buf, remote, (int)sizeof remote)
-                            : upd_extract_ver(buf, remote, (int)sizeof remote);
+        int parsed;
+        if (github || upd_find(buf, "\"tag_name\""))
+            parsed = upd_extract_github_tag(buf, remote, (int)sizeof remote);
+        else
+            parsed = upd_extract_ver(buf, remote, (int)sizeof remote);
         if (!parsed) {
             settings_update_fail(github ? "reponse API releases illisible"
                                         : "fichier de version illisible", code);

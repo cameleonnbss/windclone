@@ -17868,6 +17868,87 @@ def run_updatepage_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
     print("    ok: updatepage -> version 0.1.465 et date de build, A jour, Mise a jour disponible 0.1.466, hors ligne clair, aucune installation")
 
+def run_updateprerelease_scenario(iso, shot=None):
+    """GitHub releases list: a newer release marked prerelease is chosen,
+    and an older release is never proposed over the installed version."""
+    import re as _re
+    src = open(os.path.join(ROOT, "src", "kernel", "version.h")).read()
+    cur = _re.search(r'WC_VERSION\s+"([0-9]+)\.([0-9]+)\.([0-9]+)"', src)
+    if not cur:
+        raise SystemExit("updateprerelease: WC_VERSION missing")
+    a, b, c = (int(cur.group(i)) for i in (1, 2, 3))
+    ver = "%d.%d.%d" % (a, b, c)
+    nxt = "%d.%d.%d" % (a, b, c + 1)
+    webdir = tempfile.mkdtemp(prefix="wcweb-updpre-")
+    with open(os.path.join(webdir, "releases-pre.json"), "w") as fh:
+        fh.write('[{"tag_name":"v0.1.100","prerelease":false},'
+                 '{"tag_name":"v%s","prerelease":true},'
+                 '{"tag_name":"v%s","prerelease":false}]' % (nxt, ver))
+    with open(os.path.join(webdir, "releases-old.json"), "w") as fh:
+        fh.write('[{"tag_name":"v0.1.100","prerelease":false},'
+                 '{"tag_name":"v0.1.120","prerelease":true}]')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("updateprerelease")
+    log, monp, qmpp = ("/tmp/wc-updateprerelease.log",
+                       "/tmp/wc-updateprerelease-mon",
+                       "/tmp/wc-updateprerelease-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H,
+                      "echo http://10.0.2.2:18082/releases-pre.json > /update.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        mark = _log_size(log)
+        mon.click(480, 374)
+        _settings_wait_after(log, mark,
+                             r"settings: update online start http://10\.0\.2\.2:18082/releases-pre\.json", 20)
+        _settings_wait_after(log, mark,
+                             r"settings: update online ok installed=%s remote=%s available=1 source=server"
+                             % (_re.escape(ver), _re.escape(nxt)), 40)
+        _settings_wait_after(log, mark,
+                             r"settings: update last=.* result=Mise à jour disponible : %s" % _re.escape(nxt), 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-updateprerelease.png")
+        if shot:
+            mon.shot(shot)
+        # Only older releases in the list -> never propose a rollback.
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H,
+                      "echo http://10.0.2.2:18082/releases-old.json > /update.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(480, 374)
+        _settings_wait_after(log, mark,
+                             r"settings: update online ok installed=%s remote=0\.1\.120 newer_installed=1 source=server"
+                             % _re.escape(ver), 40)
+        _settings_wait_after(log, mark,
+                             r"settings: update last=.* result=Version en ligne plus ancienne : 0\.1\.120", 20)
+        txt = open(log, errors="replace").read()
+        if "settings: update download" in txt or "staged=1" in txt:
+            raise SystemExit("updateprerelease: une version plus ancienne a ete proposee")
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.kill()
+            web.wait(timeout=5)
+        except Exception:
+            pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: updateprerelease -> liste releases, prerelease %s choisie devant %s, liste ancienne jamais proposee" % (nxt, ver))
+
+
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
     taches, Desinstaller vers la page Applications et Ouvrir l'emplacement."""
@@ -23865,6 +23946,7 @@ def main():
             ("paintselect", run_paintselect_scenario),
             ("calcunits", run_calcunits_scenario),
             ("updatepage", run_updatepage_scenario),
+            ("updateprerelease", run_updateprerelease_scenario),
             ("cliphistory", run_cliphistory_scenario),
             ("storagepage", run_storagepage_scenario),
             ("uninstall", run_uninstall_scenario),

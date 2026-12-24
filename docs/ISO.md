@@ -69,8 +69,8 @@ BIOS (and UEFI when OVMF is installed).
   creates an MBR partition of type `0x99` for the persistent store and seeds it
   with `etc/accounts` (salted SHA-256) and `etc/keyboard`.
 - Public update channel: by default Settings > Mise à jour reads
-  `https://api.github.com/repos/cameleonnbss/windclone/releases/latest`
-  (`tag_name` `vX.Y.Z`), then downloads
+  `https://api.github.com/repos/cameleonnbss/windclone/releases?per_page=30`
+  (liste des releases, tag `vX.Y.Z` le plus récent y compris pré-release), then downloads
   `https://github.com/cameleonnbss/windclone/releases/download/v<ver>/update.wcup`
   and its `update.wcup.sha256`. The package SHA-256 is checked before staging;
   when no checksum file is available the WCUPD1 header hash is used. A cut or
