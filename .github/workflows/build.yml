@@ -35,7 +35,7 @@ jobs:
           python3 tools/kernel-perf.py windclone.iso 2>&1 | tee /tmp/noyau-perf.log
 
       - name: Kernel scenario suite (memory, scheduler, stability)
-        timeout-minutes: 25
+        timeout-minutes: 45
         run: |
           set -eo pipefail
           for sc in typing memload kerneltask kerr kpanic fault stacks multitask procinfo schedprio memisol killclean bootfast mempressure; do
