@@ -2231,43 +2231,65 @@ void startmenu_draw(int W, int H, int slide)
     gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16,
                        left + MENU_W - 46, fy + 14, C_INK_M);
 
-    /* Right-click context menu. */
+    /* Right-click context menu: rounded acrylic card with a soft shadow, a
+     * separator above the last row and a hover highlight that follows the
+     * pointer row by row. */
     if (ctx_open) {
         int ch = ctx_height_m();
         int cx = ctx_x, cy = ctx_y;
-        gfx_blur_rect(cx, cy, CTX_W_M, ch);
-        gfx_round_rect(cx, cy, CTX_W_M, ch, 6, C_BORDER_M);
-        gfx_round_rect(cx + 1, cy + 1, CTX_W_M - 2, ch - 2, 5, C_WHITE_M);
+        gfx_shadow_round(cx, cy, CTX_W_M, ch, 8, 22, 7, 150);
+        gfx_round_rect(cx, cy, CTX_W_M, ch, 8, C_BORDER_M);
+        if (gfx_contrast_on())
+            gfx_round_rect(cx + 1, cy + 1, CTX_W_M - 2, ch - 2, 7, C_WHITE_M);
+        else {
+            gfx_blur_rect(cx + 1, cy + 1, CTX_W_M - 2, ch - 2);
+            gfx_round_blend_rect(cx + 1, cy + 1, CTX_W_M - 2, ch - 2, 7,
+                                 C_WHITE_M, desktop_theme() ? 236 : 242);
+        }
         int y = cy + 4;
-        gfx_text_ui(cx + 12, y + 6, tr("open"), C_INK_M);
+#define CTX_HOVER_ROW() do { \
+            if (my >= y && my < y + 24 && mx >= cx + 4 && mx < cx + CTX_W_M - 4) \
+                gfx_round_rect(cx + 4, y, CTX_W_M - 8, 23, 5, C_HOVER_M); \
+        } while (0)
+        CTX_HOVER_ROW();
+        gfx_text_ui(cx + 14, y + 6, tr("open"), C_INK_M);
         y += 24;
         if (ctx_show_pin()) {
-            gfx_text_ui(cx + 12, y + 6, ctx_pinned ? tr("unpin") : tr("pin"), C_INK_M);
+            CTX_HOVER_ROW();
+            gfx_text_ui(cx + 14, y + 6, ctx_pinned ? tr("unpin") : tr("pin"), C_INK_M);
             y += 24;
         }
         if (ctx_show_tb()) {
-            gfx_text_ui(cx + 12, y + 6, ctx_tb_pinned ? "Désépingler" : "Épingler à la barre des tâches", C_INK_M);
+            CTX_HOVER_ROW();
+            gfx_text_ui(cx + 14, y + 6, ctx_tb_pinned ? "Désépingler" : "Épingler à la barre des tâches", C_INK_M);
             y += 24;
         }
         if (ctx_is_extra()) {
-            gfx_text_ui(cx + 12, y + 6, "Monter", C_INK_M);
+            CTX_HOVER_ROW();
+            gfx_text_ui(cx + 14, y + 6, "Monter", C_INK_M);
             y += 24;
-            gfx_text_ui(cx + 12, y + 6, "Descendre", C_INK_M);
+            CTX_HOVER_ROW();
+            gfx_text_ui(cx + 14, y + 6, "Descendre", C_INK_M);
             y += 24;
         }
         if (ctx_is_tile) {
             static const char *const szl[] = { "Petite", "Moyenne", "Grande" };
             for (int sz = 0; sz < 3; sz++) {
-                gfx_text_ui(cx + 12, y + 6, szl[sz], C_INK_M);
+                CTX_HOVER_ROW();
+                gfx_text_ui(cx + 14, y + 6, szl[sz], C_INK_M);
                 y += 24;
             }
         }
         if (ctx_show_uninstall()) {
-            gfx_text_ui(cx + 12, y + 6, "Désinstaller", C_INK_M);
+            CTX_HOVER_ROW();
+            gfx_text_ui(cx + 14, y + 6, "Désinstaller", C_INK_M);
             y += 24;
         }
-        gfx_fill(cx + 8, y + 2, CTX_W_M - 16, 1, C_BORDER_M);
+#undef CTX_HOVER_ROW
+        gfx_fill(cx + 10, y + 2, CTX_W_M - 20, 1, C_BORDER_M);
         y += 8;
-        gfx_text_ui(cx + 12, y + 6, tr("open_location"), C_INK_M);
+        if (my >= y && my < y + 24 && mx >= cx + 4 && mx < cx + CTX_W_M - 4)
+            gfx_round_rect(cx + 4, y, CTX_W_M - 8, 23, 5, C_HOVER_M);
+        gfx_text_ui(cx + 14, y + 6, tr("open_location"), C_INK_M);
     }
 }

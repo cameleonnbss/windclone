@@ -4234,12 +4234,12 @@ static void draw_clock_ctx(void)
 {
     int x, y;
     clock_ctx_rect(gfx_width(), gfx_height(), &x, &y);
-    gfx_blend_rect(x + 4, y + 4, CLOCK_CTX_W, CLOCK_CTX_H, C_BLACK, 80);
-    gfx_round_rect(x, y, CLOCK_CTX_W, CLOCK_CTX_H, 6, C_CHROME_EDGE);
-    gfx_round_rect(x + 1, y + 1, CLOCK_CTX_W - 2, CLOCK_CTX_H - 2, 5, C_WHITE);
+    gfx_shadow_round(x, y, CLOCK_CTX_W, CLOCK_CTX_H, 8, 20, 6, 140);
+    gfx_round_rect(x, y, CLOCK_CTX_W, CLOCK_CTX_H, 8, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, CLOCK_CTX_W - 2, CLOCK_CTX_H - 2, 7, C_BODY);
     int mx = mouse_x(), my = mouse_y();
     if (mx >= x && mx < x + CLOCK_CTX_W && my >= y && my < y + CLOCK_CTX_H)
-        gfx_round_rect(x + 2, y + 4, CLOCK_CTX_W - 4, CLOCK_CTX_H - 8, 4, C_HOVER);
+        gfx_round_rect(x + 4, y + 4, CLOCK_CTX_W - 8, CLOCK_CTX_H - 8, 5, C_HOVER);
     gfx_text_ui(x + 12, y + 9, "Ajuster la date et l'heure", C_INK);
 }
 
@@ -5899,7 +5899,7 @@ static void draw_ctx(void)
     int h = ctx_height();
     int hot = ctx_row_at(mouse_x(), mouse_y());
 
-    gfx_blend_rect(ctx_x + 6, ctx_y + 8, CTX_W, h, C_BLACK, A_SHADOW);
+    gfx_shadow_round(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, 22, 7, 150);
     gfx_round_rect(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, C_CHROME_EDGE);
     gfx_round_rect(ctx_x + 1, ctx_y + 1, CTX_W - 2, h - 2,
                    WIN_RADIUS - 1, C_BODY);
@@ -14213,8 +14213,9 @@ void desktop_frame(void)
     if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
         int cx, cy;
         tb_card_rect(W, H, &cx, &cy);
-        gfx_round_rect(cx, cy, TB_CARD_W, TB_CARD_H, 8, C_WHITE);
-        gfx_frame(cx, cy, TB_CARD_W, TB_CARD_H, C_CHROME_EDGE);
+        gfx_shadow_round(cx, cy, TB_CARD_W, TB_CARD_H, 10, 24, 8, 150);
+        gfx_round_rect(cx, cy, TB_CARD_W, TB_CARD_H, 10, C_CHROME_EDGE);
+        gfx_round_rect(cx + 1, cy + 1, TB_CARD_W - 2, TB_CARD_H - 2, 9, C_BODY);
         if (tb_thumb_ready) {
             gfx_blit_surface(tb_thumb_px, cx + 8, cy + 8, 244, 150, 244);
         } else {
@@ -14316,8 +14317,9 @@ void desktop_frame(void)
         int x, y;
         int mh = tb_ctx_height();
         tb_ctx_menu_rect(W, H, &x, &y);
-        gfx_round_rect(x, y, TB_CTX_W, mh, 6, C_WHITE);
-        gfx_frame(x, y, TB_CTX_W, mh, C_CHROME_EDGE);
+        gfx_shadow_round(x, y, TB_CTX_W, mh, 8, 22, 7, 150);
+        gfx_round_rect(x, y, TB_CTX_W, mh, 8, C_CHROME_EDGE);
+        gfx_round_rect(x + 1, y + 1, TB_CTX_W - 2, mh - 2, 7, C_BODY);
         const char *title = tb_ctx_app[0] ? tb_app_title(tb_ctx_app)
                           : (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) ? wins[tb_ctx_id].title : "";
         gfx_text_ui_ellipsis(x + 10, y + 7, title, TB_CTX_W - 20, C_INK);
@@ -14461,10 +14463,12 @@ void desktop_frame(void)
             int tw = 260, th = 56;
             int tx = W - tw - 8;
             int ty = H - TASKBAR_H - th - 8;
-            gfx_round_rect(tx, ty, tw, th, 8, C_WHITE);
-            gfx_frame(tx, ty, tw, th, C_CHROME_EDGE);
-            gfx_text_ui_bold(tx + 10, ty + 6, toast_title, C_INK);
-            gfx_text_ui(tx + 10, ty + 26, toast_text, C_MUTED);
+            gfx_shadow_round(tx, ty, tw, th, 10, 22, 7, 150);
+            gfx_round_rect(tx, ty, tw, th, 10, C_CHROME_EDGE);
+            gfx_round_rect(tx + 1, ty + 1, tw - 2, th - 2, 9, C_BODY);
+            gfx_round_rect(tx + 10, ty + 14, 3, th - 28, 2, C_ACCENT);
+            gfx_text_ui_bold(tx + 20, ty + 8, toast_title, C_INK);
+            gfx_text_ui(tx + 20, ty + 28, toast_text, C_MUTED);
         }
     }
     if (desk_props_open)
