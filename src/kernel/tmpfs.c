@@ -21,6 +21,7 @@ struct tfile {
     uint64_t mtime;      /* Unix seconds: source date kept across a copy */
     uint64_t ctime;      /* Unix seconds: creation date, kept across a copy */
     uint8_t  hidden;     /* set by ATTRIB +H */
+    uint8_t  readonly;   /* attributes dialog: refuse writes */
     uint8_t  data[TMPFS_FILE_MAX];
 };
 
@@ -206,6 +207,8 @@ int tmpfs_remove(const char *name)
     pool[idx].name[0] = '\0';
     pool[idx].owner[0] = '\0';
     pool[idx].size = 0;
+    pool[idx].hidden = 0;
+    pool[idx].readonly = 0;
     /* gen is deliberately left alone: it is the slot's history, not the file's,
      * and forgetting it here is what would let the next create hand a recycled
      * slot the same generation an old descriptor is still holding. */
@@ -396,11 +399,32 @@ void tmpfs_set_hidden(int idx, int hidden)
         f->hidden = hidden ? 1 : 0;
 }
 
+int tmpfs_hidden(int idx)
+{
+    struct tfile *f = slot(idx);
+    return f ? (int)f->hidden : 0;
+}
+
+void tmpfs_set_readonly(int idx, int readonly)
+{
+    struct tfile *f = slot(idx);
+    if (f)
+        f->readonly = readonly ? 1 : 0;
+}
+
+int tmpfs_readonly(int idx)
+{
+    struct tfile *f = slot(idx);
+    return f ? (int)f->readonly : 0;
+}
+
 int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
 {
     struct tfile *f = slot(idx);
     if (f == NULL)
         return WC_ENOENT;
+    if (f->readonly)
+        return WC_EPERM;
     if (buf == NULL)
         return WC_EFAULT;
     if (len == 0)

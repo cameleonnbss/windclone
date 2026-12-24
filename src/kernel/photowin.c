@@ -64,6 +64,21 @@ static int slide_paused;
 static uint64_t slide_next;
 static int scrolled;
 static char status[192];
+
+/* Lot 33: flip, crop and the mouse crop tool. Flips and an applied crop are
+ * baked into the raw rgb buffer at once, so save_current only has to bake the
+ * rotation as before; the file then holds every transform. */
+static int flip_h_state;
+static int flip_v_state;
+static int crop_mode;
+static int crop_active;
+static int crop_drag;          /* 0 none, 1 move, 2 new, 3..10 handles */
+static int crop_anchor_x, crop_anchor_y;
+static int crop_orig_x0, crop_orig_y0, crop_orig_x1, crop_orig_y1;
+static int crop_x0, crop_y0, crop_x1, crop_y1;
+static int ptr_down;
+static int last_img_x, last_img_y, last_img_w, last_img_h;
+static int last_img_bw, last_img_bh;
 static const int zooms[] = { 50, 75, 100, 150, 200 };
 static int sort_mode;          /* 0 name, 1 date (newest first) */
 static int slide_idx = 0;
@@ -506,6 +521,9 @@ static int load_current(void)
     have_image = 0;
     img_w = img_h = 0;
     img_fmt = 0;
+    crop_mode = 0; crop_active = 0; crop_drag = 0; ptr_down = 0;
+    flip_h_state = 0; flip_v_state = 0;
+    last_img_x = last_img_y = last_img_w = last_img_h = 0;
     if (sel < 0 || sel >= count) { build_status(); view_dirty = 1; return 0; }
     struct p_item *it = &items[sel];
     int len = 0;
@@ -628,6 +646,142 @@ static int load_current(void)
     return have_image;
 }
 
+static void view_dims(int *bw, int *bh)
+{
+    int quarter = (rot == 90 || rot == 270);
+    *bw = quarter ? img_h : img_w;
+    *bh = quarter ? img_w : img_h;
+}
+
+static void oriented_to_raw(int sx, int sy, int *ox, int *oy)
+{
+    if (rot == 0) { *ox = sx; *oy = sy; }
+    else if (rot == 90) { *ox = sy; *oy = img_h - 1 - sx; }
+    else if (rot == 180) { *ox = img_w - 1 - sx; *oy = img_h - 1 - sy; }
+    else { *ox = img_w - 1 - sy; *oy = sx; }
+}
+
+static void raw_to_oriented(int ox, int oy, int *sx, int *sy)
+{
+    if (rot == 0) { *sx = ox; *sy = oy; }
+    else if (rot == 90) { *sx = img_h - 1 - oy; *sy = ox; }
+    else if (rot == 180) { *sx = img_w - 1 - ox; *sy = img_h - 1 - oy; }
+    else { *sx = oy; *sy = img_w - 1 - ox; }
+}
+
+static void photo_flip(int horizontal)
+{
+    if (!active || !have_image) return;
+    int bw, bh;
+    view_dims(&bw, &bh);
+    for (int oy = 0; oy < img_h; oy++) {
+        for (int ox = 0; ox < img_w; ox++) {
+            int sx, sy;
+            raw_to_oriented(ox, oy, &sx, &sy);
+            int tsx = horizontal ? bw - 1 - sx : sx;
+            int tsy = horizontal ? sy : bh - 1 - sy;
+            int tx, ty;
+            oriented_to_raw(tsx, tsy, &tx, &ty);
+            int di = (oy * img_w + ox) * 3;
+            int si = (ty * img_w + tx) * 3;
+            if (di < si) {
+                uint8_t t0 = rgb[di], t1 = rgb[di + 1], t2 = rgb[di + 2];
+                rgb[di] = rgb[si]; rgb[di + 1] = rgb[si + 1]; rgb[di + 2] = rgb[si + 2];
+                rgb[si] = t0; rgb[si + 1] = t1; rgb[si + 2] = t2;
+            }
+        }
+    }
+    if (horizontal) flip_h_state = !flip_h_state;
+    else flip_v_state = !flip_v_state;
+    view_dirty = 1;
+    build_status();
+    if (horizontal) {
+        serial_write("photo: flip horizontal ");
+        serial_write_dec((uint64_t)flip_h_state);
+        serial_write("\n");
+    } else {
+        serial_write("photo: flip vertical ");
+        serial_write_dec((uint64_t)flip_v_state);
+        serial_write("\n");
+    }
+}
+
+static void crop_enter(void)
+{
+    if (!have_image) return;
+    crop_mode = 1;
+    crop_active = 0;
+    crop_drag = 0;
+    ptr_down = 0;
+    serial_write("photo: crop mode on\n");
+    build_status();
+}
+
+static void crop_apply(void)
+{
+    if (!have_image) { serial_write("photo: crop ignored\n"); return; }
+    int bw, bh;
+    view_dims(&bw, &bh);
+    int x0 = crop_x0, y0 = crop_y0, x1 = crop_x1, y1 = crop_y1;
+    if (!crop_active || x1 <= x0 || y1 <= y0) {
+        serial_write("photo: crop ignored\n");
+        return;
+    }
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > bw) x1 = bw;
+    if (y1 > bh) y1 = bh;
+    int cw = x1 - x0, ch = y1 - y0;
+    if (cw < 1 || ch < 1) { serial_write("photo: crop ignored\n"); return; }
+    /* raw[] is free between decodes and is larger than the rgb plane. */
+    for (int cy = 0; cy < ch; cy++) {
+        for (int cx = 0; cx < cw; cx++) {
+            int ox, oy;
+            oriented_to_raw(x0 + cx, y0 + cy, &ox, &oy);
+            if (ox < 0) ox = 0;
+            if (oy < 0) oy = 0;
+            if (ox >= img_w) ox = img_w - 1;
+            if (oy >= img_h) oy = img_h - 1;
+            const uint8_t *p = &rgb[((size_t)oy * img_w + ox) * 3];
+            uint8_t *d = &raw[((size_t)cy * cw + cx) * 3];
+            d[0] = p[0]; d[1] = p[1]; d[2] = p[2];
+        }
+    }
+    memcpy(rgb, raw, (size_t)cw * ch * 3);
+    img_w = cw;
+    img_h = ch;
+    rot = 0;
+    crop_active = 0;
+    crop_mode = 0;
+    crop_drag = 0;
+    ptr_down = 0;
+    view_dirty = 1;
+    build_status();
+    serial_write("photo: crop applied x0=");
+    serial_write_dec((uint64_t)x0);
+    serial_write(" y0=");
+    serial_write_dec((uint64_t)y0);
+    serial_write(" x1=");
+    serial_write_dec((uint64_t)x1);
+    serial_write(" y1=");
+    serial_write_dec((uint64_t)y1);
+    serial_write(" size=");
+    serial_write_dec((uint64_t)cw);
+    serial_write("x");
+    serial_write_dec((uint64_t)ch);
+    serial_write("\n");
+}
+
+static void crop_cancel(void)
+{
+    crop_mode = 0;
+    crop_active = 0;
+    crop_drag = 0;
+    ptr_down = 0;
+    serial_write("photo: crop canceled\n");
+    build_status();
+}
+
 static void rebuild_view(void)
 {
     view_dirty = 0;
@@ -731,6 +885,8 @@ static int save_current(void)
     vfs_close((int)fd);
     if (w != total) { serial_write("photo: save failed write\n"); return 0; }
     int oldrot = rot;
+    int oldfh = flip_h_state;
+    int oldfv = flip_v_state;
     it->size = (uint32_t)total;
     it->fmt = 0;
     rot = 0;
@@ -740,6 +896,17 @@ static int save_current(void)
     serial_write(it->path);
     serial_write(" rot ");
     serial_write_dec((uint64_t)oldrot);
+    serial_write("\n");
+    serial_write("photo: saved transforms rot=");
+    serial_write_dec((uint64_t)oldrot);
+    serial_write(" flipH=");
+    serial_write_dec((uint64_t)oldfh);
+    serial_write(" flipV=");
+    serial_write_dec((uint64_t)oldfv);
+    serial_write(" size=");
+    serial_write_dec((uint64_t)ow);
+    serial_write("x");
+    serial_write_dec((uint64_t)oh);
     serial_write("\n");
     return 1;
 }
@@ -865,8 +1032,19 @@ void photowin_wheel(int delta)
 void photowin_key(int ch)
 {
     if (!active) return;
-    if (ch == 'q' || ch == 'Q' || ch == 27) { photowin_close(); return; }
+    if (ch == 27) {
+        if (crop_mode) { crop_cancel(); return; }
+        photowin_close();
+        return;
+    }
+    if (ch == 'q' || ch == 'Q') { photowin_close(); return; }
     if (count == 0) return;
+    if (ch == '\n' || ch == '\r') {
+        if (crop_mode) crop_apply();
+        return;
+    }
+    if (ch == 'h' || ch == 'H') { photo_flip(1); return; }
+    if (ch == 'v' || ch == 'V') { photo_flip(0); return; }
     if (ch == '\t' || ch == 's' || ch == 'S') { show_index(sel + 1, "next"); return; }
     if (ch == '\b' || ch == 'z' || ch == 'Z') { show_index(sel - 1, "prev"); return; }
     if (ch == '+' || ch == '=') {
@@ -901,10 +1079,55 @@ void photowin_key(int ch)
     if (ch == 'c' || ch == 'C') { interval_cycle(); return; }
 }
 
+static int crop_map_point(int mx, int my, int *bx, int *by)
+{
+    if (last_img_w <= 0 || last_img_h <= 0) return 0;
+    int bw, bh;
+    view_dims(&bw, &bh);
+    int x = (mx - last_img_x) * bw / last_img_w;
+    int y = (my - last_img_y) * bh / last_img_h;
+    if (x < 0) x = 0;
+    if (x > bw) x = bw;
+    if (y < 0) y = 0;
+    if (y > bh) y = bh;
+    *bx = x;
+    *by = y;
+    return 1;
+}
+
+static int crop_screen_rect(int *sx0, int *sy0, int *sx1, int *sy1)
+{
+    if (!crop_active || last_img_w <= 0 || last_img_h <= 0) return 0;
+    int bw, bh;
+    view_dims(&bw, &bh);
+    if (bw <= 0 || bh <= 0) return 0;
+    *sx0 = last_img_x + crop_x0 * last_img_w / bw;
+    *sy0 = last_img_y + crop_y0 * last_img_h / bh;
+    *sx1 = last_img_x + crop_x1 * last_img_w / bw;
+    *sy1 = last_img_y + crop_y1 * last_img_h / bh;
+    return 1;
+}
+
+static void crop_handle_pos(int h, int*x, int*y)
+{
+    int x0, y0, x1, y1;
+    if (!crop_screen_rect(&x0, &y0, &x1, &y1)) { *x = -1000; *y = -1000; return; }
+    int mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    switch (h) {
+    case 0: *x = x0; *y = y0; break;
+    case 1: *x = mx; *y = y0; break;
+    case 2: *x = x1; *y = y0; break;
+    case 3: *x = x1; *y = my; break;
+    case 4: *x = x1; *y = y1; break;
+    case 5: *x = mx; *y = y1; break;
+    case 6: *x = x0; *y = y1; break;
+    default: *x = x0; *y = my; break;
+    }
+}
+
 void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
 {
     (void)wh;
-    (void)ww;
     if (!active) return;
     if (my >= wy + 8 && my < wy + 34) {
         if (mx >= wx + 12 && mx < wx + 104) { if (count) show_index(sel - 1, "prev"); return; }
@@ -922,6 +1145,12 @@ void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
             return;
         }
         if (mx >= wx + 404 && mx < wx + 506) { save_current(); return; }
+        if (mx >= wx + 512 && mx < wx + 604) {
+            if (crop_mode) crop_apply(); else crop_enter();
+            return;
+        }
+        if (mx >= wx + 610 && mx < wx + 680) { photo_flip(1); return; }
+        if (mx >= wx + 686 && mx < wx + 756) { photo_flip(0); return; }
     }
     if (my >= wy + 42 && my < wy + 68) {
         if (mx >= wx + 12 && mx < wx + 56) {
@@ -948,9 +1177,139 @@ void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
         }
         if (mx >= wx + 538 && mx < wx + 616) { toggle_sort(); return; }
     }
+    if (crop_mode) {
+        if (last_img_w > 0 && my >= wy + 82 &&
+            mx >= last_img_x - 10 && mx <= last_img_x + last_img_w + 10 &&
+            my >= last_img_y - 10 && my <= last_img_y + last_img_h + 10) {
+            int bx, by;
+            if (!crop_map_point(mx, my, &bx, &by)) return;
+            int srx0 = 0, sry0 = 0, srx1 = 0, sry1 = 0;
+            int valid = crop_screen_rect(&srx0, &sry0, &srx1, &sry1) &&
+                        crop_x1 > crop_x0 && crop_y1 > crop_y0;
+            int handle = -1;
+            if (valid) {
+                for (int h = 0; h < 8; h++) {
+                    int hx, hy;
+                    crop_handle_pos(h, &hx, &hy);
+                    int dx = mx - hx, dy = my - hy;
+                    if (dx < 0) dx = -dx;
+                    if (dy < 0) dy = -dy;
+                    if (dx <= 8 && dy <= 8) { handle = h; break; }
+                }
+            }
+            crop_orig_x0 = crop_x0;
+            crop_orig_y0 = crop_y0;
+            crop_orig_x1 = crop_x1;
+            crop_orig_y1 = crop_y1;
+            crop_anchor_x = bx;
+            crop_anchor_y = by;
+            if (handle >= 0) {
+                crop_drag = 3 + handle;
+            } else if (valid && mx > srx0 + 2 && mx < srx1 - 2 &&
+                       my > sry0 + 2 && my < sry1 - 2) {
+                crop_drag = 1;
+            } else {
+                crop_drag = 2;
+                crop_x0 = crop_x1 = bx;
+                crop_y0 = crop_y1 = by;
+                crop_active = 1;
+            }
+            ptr_down = 1;
+        }
+        return;
+    }
     /* Click the bottom image thumbnails? Click lower area scrolls to next. */
     if (my >= wy + 82 && my < wy + 82 + 28 && mx >= wx + 12 && mx < wx + ww - 12) {
         scrolled = !scrolled;
+    }
+}
+
+void photowin_drag(int mx, int my, int wx, int wy, int ww, int wh)
+{
+    (void)wx; (void)wy; (void)ww; (void)wh;
+    if (!active || !crop_mode || !ptr_down || crop_drag == 0) return;
+    int bx, by;
+    if (!crop_map_point(mx, my, &bx, &by)) return;
+    int bw, bh;
+    view_dims(&bw, &bh);
+    if (crop_drag == 2) {
+        int x0 = crop_anchor_x < bx ? crop_anchor_x : bx;
+        int x1 = crop_anchor_x > bx ? crop_anchor_x : bx;
+        int y0 = crop_anchor_y < by ? crop_anchor_y : by;
+        int y1 = crop_anchor_y > by ? crop_anchor_y : by;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > bw) x1 = bw;
+        if (y1 > bh) y1 = bh;
+        crop_x0 = x0; crop_x1 = x1;
+        crop_y0 = y0; crop_y1 = y1;
+        crop_active = 1;
+    } else if (crop_drag == 1) {
+        int w = crop_orig_x1 - crop_orig_x0;
+        int h = crop_orig_y1 - crop_orig_y0;
+        int x0 = crop_orig_x0 + (bx - crop_anchor_x);
+        int y0 = crop_orig_y0 + (by - crop_anchor_y);
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x0 + w > bw) x0 = bw - w;
+        if (y0 + h > bh) y0 = bh - h;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        crop_x0 = x0; crop_x1 = x0 + w;
+        crop_y0 = y0; crop_y1 = y0 + h;
+    } else {
+        int h = crop_drag - 3;
+        int x0 = crop_orig_x0, y0 = crop_orig_y0;
+        int x1 = crop_orig_x1, y1 = crop_orig_y1;
+        if (h == 0 || h == 6 || h == 7) {
+            x0 = bx;
+        }
+        if (h == 2 || h == 3 || h == 4) {
+            x1 = bx;
+        }
+        if (h == 0 || h == 1 || h == 2) {
+            y0 = by;
+        }
+        if (h == 4 || h == 5 || h == 6) {
+            y1 = by;
+        }
+        if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+        if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > bw) x1 = bw;
+        if (y1 > bh) y1 = bh;
+        crop_x0 = x0; crop_y0 = y0;
+        crop_x1 = x1; crop_y1 = y1;
+    }
+}
+
+void photowin_release(int mx, int my, int wx, int wy, int ww, int wh)
+{
+    (void)mx; (void)my; (void)wx; (void)wy; (void)ww; (void)wh;
+    if (!active) return;
+    int was = crop_drag;
+    ptr_down = 0;
+    crop_drag = 0;
+    if (crop_mode && was != 0) {
+        if (crop_active && crop_x1 > crop_x0 && crop_y1 > crop_y0) {
+            serial_write("photo: crop rect x0=");
+            serial_write_dec((uint64_t)crop_x0);
+            serial_write(" y0=");
+            serial_write_dec((uint64_t)crop_y0);
+            serial_write(" x1=");
+            serial_write_dec((uint64_t)crop_x1);
+            serial_write(" y1=");
+            serial_write_dec((uint64_t)crop_y1);
+            serial_write(" size=");
+            serial_write_dec((uint64_t)(crop_x1 - crop_x0));
+            serial_write("x");
+            serial_write_dec((uint64_t)(crop_y1 - crop_y0));
+            serial_write("\n");
+        } else {
+            crop_active = 0;
+            serial_write("photo: crop rect ignored\n");
+        }
     }
 }
 
@@ -1025,17 +1384,23 @@ void photowin_draw(int x, int y, int w, int h)
         { 414, 52, 1, "10 s" },
         { 474, 56, 1, tr("photos_info") },
         { 538, 78, 1, sort_mode ? "Tri: Date" : "Tri: Nom" },
+        { 512, 92, 0, crop_mode ? "Appliquer" : "Recadrer" },
+        { 610, 70, 0, "Flip H" },
+        { 686, 70, 0, "Flip V" },
     };
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < (int)(sizeof btns / sizeof btns[0]); i++) {
         if (btns[i].bx >= w) break;
         int bw = btns[i].bw;
         if (btns[i].bx + bw > w - 10) bw = w - 10 - btns[i].bx;
         if (bw < 20) continue;
         int by = y + (btns[i].row ? 42 : 8);
-        gfx_fill(x + btns[i].bx, by, bw, 28, gfx_rgb(0xFA, 0xFA, 0xFA));
+        int on = (i == 14 && crop_mode) || (i == 15 && flip_h_state) || (i == 16 && flip_v_state);
+        uint32_t bg = on ? gfx_rgb(0x00, 0x67, 0xC0) : gfx_rgb(0xFA, 0xFA, 0xFA);
+        uint32_t fg = on ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A);
+        gfx_fill(x + btns[i].bx, by, bw, 28, bg);
         gfx_frame(x + btns[i].bx, by, bw, 28, gfx_rgb(0x80, 0x80, 0x80));
         gfx_text_ui_ellipsis(x + btns[i].bx + 8, by + 7, btns[i].label,
-                             bw - 14, gfx_rgb(0x1A, 0x1A, 0x1A));
+                             bw - 14, fg);
     }
     if (slideshow)
         gfx_text_ui(x + w - 126, y + 49,
@@ -1048,6 +1413,7 @@ void photowin_draw(int x, int y, int w, int h)
     if (ah < 1) ah = 1;
     gfx_fill(ax, ay, aw, ah, gfx_rgb(0x14, 0x17, 0x1C));
     if (view_dirty) rebuild_view();
+    last_img_x = last_img_y = last_img_w = last_img_h = 0;
     if (have_image && view_w > 0 && view_h > 0) {
         int dw = view_w, dh = view_h;
         if (dw > aw) { dh = dh * aw / dw; dw = aw; }
@@ -1056,12 +1422,37 @@ void photowin_draw(int x, int y, int w, int h)
         if (dh < 1) dh = 1;
         int dx = ax + (aw - dw) / 2;
         int dy = ay + (ah - dh) / 2;
+        last_img_x = dx; last_img_y = dy; last_img_w = dw; last_img_h = dh;
+        view_dims(&last_img_bw, &last_img_bh);
         if (dw == view_w && dh == view_h)
             gfx_blit_surface(view, dx, dy, view_w, view_h, view_w);
         else
             gfx_blit_surface_scaled(view, view_w, view_h, dx, dy, dw, dh);
     } else {
         gfx_text_ui(ax + 16, ay + 16, tr("photos_empty"), gfx_rgb(0xC0, 0xC0, 0xC0));
+    }
+    /* Crop overlay: dim outside the box, draw border and 8 handles. */
+    if (crop_mode && have_image && last_img_w > 0) {
+        int x0, y0, x1, y1;
+        if (crop_screen_rect(&x0, &y0, &x1, &y1) && x1 > x0 && y1 > y0) {
+            uint32_t dim = gfx_rgb(0x00, 0x00, 0x00);
+            if (y0 > last_img_y) gfx_blend_rect(last_img_x, last_img_y, last_img_w, y0 - last_img_y, dim, 130);
+            if (y1 < last_img_y + last_img_h) gfx_blend_rect(last_img_x, y1, last_img_w, last_img_y + last_img_h - y1, dim, 130);
+            if (x0 > last_img_x) gfx_blend_rect(last_img_x, y0, x0 - last_img_x, y1 - y0, dim, 130);
+            if (x1 < last_img_x + last_img_w) gfx_blend_rect(x1, y0, last_img_x + last_img_w - x1, y1 - y0, dim, 130);
+            gfx_frame(x0, y0, x1 - x0, y1 - y0, gfx_rgb(0xFF, 0xFF, 0xFF));
+            for (int h = 0; h < 8; h++) {
+                int hx, hy;
+                crop_handle_pos(h, &hx, &hy);
+                gfx_fill(hx - 4, hy - 4, 9, 9, gfx_rgb(0xFF, 0xFF, 0xFF));
+                gfx_frame(hx - 4, hy - 4, 9, 9, gfx_rgb(0x00, 0x67, 0xC0));
+            }
+        } else {
+            gfx_frame(last_img_x, last_img_y, last_img_w, last_img_h, gfx_rgb(0xFF, 0xFF, 0xFF));
+        }
+        gfx_fill(ax + 8, ay + ah - 26, 310, 22, gfx_rgb(0x10, 0x14, 0x1A));
+        gfx_text_ui(ax + 14, ay + ah - 21, "Glissez pour recadrer - Entree appliquer - Echap annuler",
+                    gfx_rgb(0xFF, 0xFF, 0xFF));
     }
 
     /* Info overlay */

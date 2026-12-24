@@ -137,6 +137,7 @@ static int  ctx_open = 0;
 static int  ctx_x = 0, ctx_y = 0;
 static int  ctx_action = SM_ACT_NONE;
 static char ctx_payload[MENU_NAME_MAX];
+static char ctx_run_payload[96];
 static int  ctx_pinned = 0;
 static int  ctx_tb = 0;
 static int  ctx_tb_pinned = 0;
@@ -1016,6 +1017,11 @@ static int extra_pin_index(const char *name)
 
 static int ctx_show_pin(void) { return ctx_action != SM_ACT_NONE && ctx_payload[0] != '\0'; }
 static int ctx_show_tb(void) { return ctx_action == SM_ACT_PROGRAM && ctx_payload[0] != '\0'; }
+static int ctx_show_uninstall(void)
+{
+    return ctx_action == SM_ACT_PROGRAM && ctx_payload[0] != '\0' &&
+           !settings_app_is_system(ctx_payload);
+}
 static int ctx_is_extra(void) { return ctx_show_pin() && extra_pin_index(ctx_payload) >= 0; }
 static int ctx_row_count(void)
 {
@@ -1024,6 +1030,7 @@ static int ctx_row_count(void)
     if (ctx_show_tb()) n++;
     if (ctx_is_extra()) n += 2;
     if (ctx_is_tile) n += 3;
+    if (ctx_show_uninstall()) n++;
     n++;
     return n;
 }
@@ -1073,6 +1080,9 @@ void startmenu_open(int W, int H)
     result_sel = 0;
     pending = 0;
     menu_top_y = startmenu_top(W, H);
+    serial_write("wm: start menu user ");
+    serial_write(settings_display_name());
+    serial_write("\n");
     klog("wm: start menu opened, %d programs", menu_count);
 }
 
@@ -1158,6 +1168,10 @@ int startmenu_right_click(int mx, int my, int W, int H)
             int j = 0;
             while (key[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = key[j]; j++; }
             ctx_payload[j] = '\0';
+            const char *runp = (k == 0 && pins[idx].payload != NULL) ? pins[idx].payload : key;
+            int rj = 0;
+            while (runp[rj] && rj < (int)sizeof ctx_run_payload - 1) { ctx_run_payload[rj] = runp[rj]; rj++; }
+            ctx_run_payload[rj] = '\0';
             ctx_pinned = 1;
             ctx_tb = (act == SM_ACT_PROGRAM && key[0] != '\0');
             ctx_tb_pinned = ctx_tb && desktop_taskbar_app_is_pinned(key);
@@ -1189,6 +1203,9 @@ int startmenu_right_click(int mx, int my, int W, int H)
                     int j = 0;
                     while (recent_apps[ri][j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = recent_apps[ri][j]; j++; }
                     ctx_payload[j] = '\0';
+                    int rj = 0;
+                    while (ctx_payload[rj] && rj < (int)sizeof ctx_run_payload - 1) { ctx_run_payload[rj] = ctx_payload[rj]; rj++; }
+                    ctx_run_payload[rj] = '\0';
                     ctx_is_tile = 0;
                     int svi = find_static_key(ctx_payload);
                     ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (svi >= 0 && !pin_hidden_static[svi]);
@@ -1212,6 +1229,9 @@ int startmenu_right_click(int mx, int my, int W, int H)
                     const char *nm = menu_names[which];
                     while (nm[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = nm[j]; j++; }
                     ctx_payload[j] = '\0';
+                    int rj = 0;
+                    while (ctx_payload[rj] && rj < (int)sizeof ctx_run_payload - 1) { ctx_run_payload[rj] = ctx_payload[rj]; rj++; }
+                    ctx_run_payload[rj] = '\0';
                     ctx_is_tile = 0;
                     int svi = find_static_key(ctx_payload);
                     ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (svi >= 0 && !pin_hidden_static[svi]);
@@ -1248,6 +1268,9 @@ int startmenu_right_click(int mx, int my, int W, int H)
                     const char *nm = menu_names[which];
                     while (nm[j] && j < MENU_NAME_MAX - 1) { ctx_payload[j] = nm[j]; j++; }
                     ctx_payload[j] = '\0';
+                    int rj = 0;
+                    while (ctx_payload[rj] && rj < (int)sizeof ctx_run_payload - 1) { ctx_run_payload[rj] = ctx_payload[rj]; rj++; }
+                    ctx_run_payload[rj] = '\0';
                     ctx_is_tile = 0;
                     int svi = find_static_key(ctx_payload);
                     ctx_pinned = (extra_pin_index(ctx_payload) >= 0) || (svi >= 0 && !pin_hidden_static[svi]);
@@ -1357,7 +1380,10 @@ int startmenu_click(int mx, int my, int W, int H)
             int row = 0;
             if (item == row++) {
                 ctx_open = 0;
-                choose(ctx_action, ctx_payload);
+                choose(ctx_action, ctx_run_payload[0] ? ctx_run_payload : ctx_payload);
+                serial_write("start: context open ");
+                serial_write(ctx_payload);
+                serial_write("\n");
                 return ctx_action;
             }
             if (ctx_show_pin() && item == row++) {
@@ -1458,8 +1484,19 @@ int startmenu_click(int mx, int my, int W, int H)
                     }
                 }
             }
+            if (ctx_show_uninstall() && item == row++) {
+                ctx_open = 0;
+                serial_write("start: uninstall ");
+                serial_write(ctx_payload);
+                serial_write("\n");
+                choose(SM_ACT_UNINSTALL, ctx_payload);
+                return SM_ACT_UNINSTALL;
+            }
             if (item == row) {
                 ctx_open = 0;
+                serial_write("start: open location ");
+                serial_write(ctx_payload);
+                serial_write("\n");
                 choose(SM_ACT_EXPLORER, "bin");
                 return SM_ACT_EXPLORER;
             }
@@ -2220,6 +2257,10 @@ void startmenu_draw(int W, int H, int slide)
                 gfx_text_ui(cx + 12, y + 6, szl[sz], C_INK_M);
                 y += 24;
             }
+        }
+        if (ctx_show_uninstall()) {
+            gfx_text_ui(cx + 12, y + 6, "Désinstaller", C_INK_M);
+            y += 24;
         }
         gfx_fill(cx + 8, y + 2, CTX_W_M - 16, 1, C_BORDER_M);
         y += 8;

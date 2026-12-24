@@ -98,6 +98,8 @@ static char setting_wifi_pw[32];
 
 static void set_copy(char *dst, const char *src, int cap);
 static void settings_save(void);
+static void settings_datetime_commit(void);
+static void page_datetime(int x, int y, int w, int h, int mx, int my);
 
 static int setting_wall = 1;
 static char setting_wall_image[96];
@@ -140,6 +142,11 @@ static long setting_offset = 0;  /* RTC adjustment, seconds */
 static char setting_name[32] = "user";
 static int setting_lang = 1;   /* 0 français, 1 anglais */
 static int setting_time24 = 1; /* 1 = 24 h, 0 = 12 h (AM/PM) */
+static int setting_dst_auto = 0; /* 1 = automatic daylight saving */
+static int dt_focus = 0;       /* 1 heure, 2 date */
+static int dt_fresh = 0;
+static char dt_time_buf[16];
+static char dt_date_buf[16];
 static int setting_first_day = 0; /* 0 lundi, 1 dimanche */
 static int setting_app_txt = 0; /* 0 Bloc-notes, 1 WordPad */
 static int setting_app_png = 0; /* 0 Paint, 1 Photos */
@@ -1646,6 +1653,175 @@ static void page_power(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x, y + 304, info, C_MUTED_S);
 }
 
+/* ---- manual date/time page (opened by the taskbar clock menu) ---------- */
+static void dt_put2(char *b, int *n, int v)
+{
+    b[(*n)++] = (char)('0' + (v / 10) % 10);
+    b[(*n)++] = (char)('0' + v % 10);
+}
+
+static void dt_current_values(int *hh, int *mm, int *d, int *mo, int *y)
+{
+    int h = -1, m = -1, s = -1, dd = -1, mmo = -1, yy = 0;
+    rtc_now(&h, &m, &s);
+    if (!rtc_today(&dd, &mmo, &yy)) { dd = -1; mmo = -1; yy = -1; }
+    *hh = h; *mm = m; *d = dd; *mo = mmo; *y = yy;
+}
+
+static void dt_format(int hh, int mm, int d, int mo, int y, char *tb, char *db)
+{
+    if (tb != NULL) {
+        if (hh < 0 || mm < 0) { tb[0] = '-'; tb[1] = '-'; tb[2] = ':'; tb[3] = '-'; tb[4] = '-'; tb[5] = '\0'; }
+        else { int n = 0; dt_put2(tb, &n, hh); tb[n++] = ':'; dt_put2(tb, &n, mm); tb[n] = '\0'; }
+    }
+    if (db != NULL) {
+        if (d < 0 || mo < 0 || y < 0) {
+            db[0] = '-'; db[1] = '-'; db[2] = '/'; db[3] = '-'; db[4] = '-'; db[5] = '/'; db[6] = '-'; db[7] = '-'; db[8] = '-'; db[9] = '-'; db[10] = '\0';
+        } else {
+            int n = 0; dt_put2(db, &n, d); db[n++] = '/'; dt_put2(db, &n, mo); db[n++] = '/';
+            db[n++] = (char)('0' + (y / 1000) % 10); db[n++] = (char)('0' + (y / 100) % 10);
+            db[n++] = (char)('0' + (y / 10) % 10); db[n++] = (char)('0' + y % 10); db[n] = '\0';
+        }
+    }
+}
+
+static void dt_log_now(void)
+{
+    int hh, mm, d, mo, y;
+    dt_current_values(&hh, &mm, &d, &mo, &y);
+    char tb[16], db[16];
+    dt_format(hh, mm, d, mo, y, tb, db);
+    serial_write("settings: datetime now ");
+    serial_write(db); serial_write(" "); serial_write(tb); serial_write("\n");
+}
+
+static void settings_datetime_commit(void)
+{
+    int ch, cm, cd, cmo, cy;
+    dt_current_values(&ch, &cm, &cd, &cmo, &cy);
+    int hh = ch, mm = cm, d = cd, mo = cmo, y = cy;
+    int tdig[16], tn = 0;
+    for (int i = 0; dt_time_buf[i] && tn < 16; i++)
+        if (dt_time_buf[i] >= '0' && dt_time_buf[i] <= '9') tdig[tn++] = dt_time_buf[i] - '0';
+    if (tn > 0) {
+        if (tn == 3) { hh = tdig[0]; mm = tdig[1] * 10 + tdig[2]; }
+        else if (tn == 4) { hh = tdig[0] * 10 + tdig[1]; mm = tdig[2] * 10 + tdig[3]; }
+        else {
+            serial_write("settings: datetime invalid\n");
+            return;
+        }
+    }
+    int ddig[16], dn = 0;
+    for (int i = 0; dt_date_buf[i] && dn < 16; i++)
+        if (dt_date_buf[i] >= '0' && dt_date_buf[i] <= '9') ddig[dn++] = dt_date_buf[i] - '0';
+    if (dn > 0) {
+        if (dn != 8) {
+            serial_write("settings: datetime invalid\n");
+            return;
+        }
+        d = ddig[0] * 10 + ddig[1];
+        mo = ddig[2] * 10 + ddig[3];
+        y = ddig[4] * 1000 + ddig[5] * 100 + ddig[6] * 10 + ddig[7];
+    }
+    if (rtc_set_local_datetime(y, mo, d, hh, mm) != 0) {
+        serial_write("settings: datetime invalid\n");
+        return;
+    }
+    setting_offset = rtc_get_offset();
+    dt_focus = 0;
+    dt_fresh = 0;
+    dt_time_buf[0] = '\0';
+    dt_date_buf[0] = '\0';
+    settings_save();
+    char tb[16], db[16];
+    dt_format(hh, mm, d, mo, y, tb, db);
+    serial_write("settings: datetime set ");
+    serial_write(db); serial_write(" "); serial_write(tb); serial_write("\n");
+    serial_write("settings: time adjusted\n");
+    dt_log_now();
+    desktop_request_paint();
+}
+
+static void dt_shift(long seconds)
+{
+    rtc_adjust_time((int)seconds);
+    setting_offset = rtc_get_offset();
+    settings_save();
+    serial_write("settings: time adjusted\n");
+    dt_log_now();
+    desktop_request_paint();
+}
+
+int settings_dst_auto(void) { return setting_dst_auto; }
+
+static void page_datetime(int x, int y, int w, int h, int mx, int my)
+{
+    (void)h; (void)mx; (void)my;
+    heading(x, y, "Date et heure", "Heure et date manuelles, fuseau horaire et heure d'ete automatique");
+    int hh, mm, d, mo, yy;
+    dt_current_values(&hh, &mm, &d, &mo, &yy);
+    char curT[16], curD[16];
+    dt_format(hh, mm, d, mo, yy, curT, curD);
+
+    gfx_text_ui_bold(x, y + 58, "Heure (HH:MM)", C_INK_S);
+    gfx_text_ui_bold(x + 166, y + 58, "Date (JJ/MM/AAAA)", C_INK_S);
+    gfx_round_rect(x, y + 82, 150, 34, 4, C_FIELD_S);
+    gfx_round_rect(x, y + 82, 150, 34, 4, dt_focus == 1 ? C_ACCENT_S : C_BORDER_S);
+    if (dt_focus == 1) {
+        char b[20]; int bn = 0;
+        for (int i = 0; dt_time_buf[i] && bn < 16; i++) b[bn++] = dt_time_buf[i];
+        b[bn++] = '_'; b[bn] = '\0';
+        gfx_text_ui(x + 10, y + 91, b, C_INK_S);
+    } else gfx_text_ui(x + 10, y + 91, curT, C_INK_S);
+    gfx_round_rect(x + 166, y + 82, 180, 34, 4, C_FIELD_S);
+    gfx_round_rect(x + 166, y + 82, 180, 34, 4, dt_focus == 2 ? C_ACCENT_S : C_BORDER_S);
+    if (dt_focus == 2) {
+        char b[20]; int bn = 0;
+        for (int i = 0; dt_date_buf[i] && bn < 16; i++) b[bn++] = dt_date_buf[i];
+        b[bn++] = '_'; b[bn] = '\0';
+        gfx_text_ui(x + 176, y + 91, b, C_INK_S);
+    } else gfx_text_ui(x + 176, y + 91, curD, C_INK_S);
+    gfx_round_rect(x + 360, y + 82, 140, 34, 4, C_ACCENT_S);
+    gfx_text_ui(x + 360 + (140 - gfx_text_ui_width("Appliquer")) / 2, y + 91, "Appliquer", C_WHITE_S);
+
+    static const char *const qlabels[4] = { "-1 h", "+1 h", "-1 j", "+1 j" };
+    for (int i = 0; i < 4; i++) {
+        int qx = x + i * 86, qy = y + 128;
+        gfx_round_rect(qx, qy, 80, 28, 4, C_CARD_S);
+        gfx_round_rect(qx, qy, 80, 28, 4, C_BORDER_S);
+        gfx_text_ui(qx + (80 - gfx_text_ui_width(qlabels[i])) / 2, qy + 7, qlabels[i], C_INK_S);
+    }
+    char pv[80]; int pn = 0;
+    const char *pre = "Apercu : ";
+    for (int i = 0; pre[i]; i++) pv[pn++] = pre[i];
+    for (int i = 0; curD[i] && pn < 60; i++) pv[pn++] = curD[i];
+    pv[pn++] = ' ';
+    for (int i = 0; curT[i] && pn < 74; i++) pv[pn++] = curT[i];
+    pv[pn] = '\0';
+    gfx_text_ui(x, y + 170, pv, C_MUTED_S);
+
+    gfx_fill(x, y + 198, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 208, "Fuseau horaire", C_INK_S);
+    for (int i = 0; i < TZ_COUNT; i++) {
+        int bx = x + (i % 2) * 268;
+        int by = y + 232 + (i / 2) * 32;
+        int sel = (i == setting_tz);
+        gfx_round_rect(bx, by, 260, 28, 4, sel ? C_ACCENT_S : C_CARD_S);
+        if (!sel) gfx_round_rect(bx, by, 260, 28, 4, C_BORDER_S);
+        gfx_text_ui(bx + 10, by + 7, tz_labels[i], sel ? C_WHITE_S : C_INK_S);
+    }
+
+    gfx_fill(x, y + 376, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, y + 386, "Heure d'ete automatique", C_INK_S);
+    int on = setting_dst_auto;
+    gfx_round_rect(x, y + 410, 300, 34, 4, on ? C_ACCENT_S : C_CARD_S);
+    if (!on) gfx_round_rect(x, y + 410, 300, 34, 4, C_BORDER_S);
+    gfx_text_ui(x + 12, y + 419, on ? "Heure d'ete automatique : Oui" : "Heure d'ete automatique : Non",
+                on ? C_WHITE_S : C_INK_S);
+    gfx_text_ui(x, y + 452, "La date, l'heure et le fuseau s'appliquent tout de suite et restent dans /settings.ini.",
+                C_MUTED_S);
+}
+
 static void page_time_language(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
@@ -2122,6 +2298,8 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_first_day);
     settings_append(buf, &p, "\ndecalage=");
     settings_append_int(buf, &p, rtc_get_offset());
+    settings_append(buf, &p, "\ndst_auto=");
+    settings_append_int(buf, &p, setting_dst_auto);
     settings_append(buf, &p, "\nupd_h=");
     settings_append_int(buf, &p, setting_upd_h);
     settings_append(buf, &p, "\nupd_m=");
@@ -2209,6 +2387,7 @@ void settings_load(void)
     setting_wall_image[0] = '\0';
     setting_tz = 0;
     rtc_set_tz_offset(0);
+    rtc_set_dst_offset(0);
     setting_accent = 0;
     setting_anim = 1;
     setting_theme = 0;
@@ -2227,6 +2406,11 @@ void settings_load(void)
     setting_notif_sound = 1;
     setting_lang = 1;
     setting_time24 = 1;
+    setting_dst_auto = 0;
+    dt_focus = 0;
+    dt_fresh = 0;
+    dt_time_buf[0] = '\0';
+    dt_date_buf[0] = '\0';
     setting_first_day = 0;
     setting_app_txt = 0;
     setting_app_png = 0;
@@ -2565,6 +2749,8 @@ void settings_load(void)
                 setting_offset = 0;
                 while (*q >= '0' && *q <= '9') { setting_offset = setting_offset * 10 + (*q - '0'); q++; }
                 if (neg) setting_offset = -setting_offset;
+            } else if (strncmp(q, "dst_auto=", 9) == 0) {
+                q += 9; setting_dst_auto = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "upd_h=", 6) == 0) {
                 int neg = 0;
                 q += 6;
@@ -2618,6 +2804,7 @@ void settings_load(void)
     i18n_set_lang(setting_lang);
     rtc_set_offset(setting_offset);
     rtc_set_tz_offset((long)tz_offsets[setting_tz] * 60L);
+    rtc_apply_dst(setting_dst_auto);
     serial_write("settings: timezone ");
     serial_write_dec((uint64_t)setting_tz);
     serial_write(" offset ");
@@ -2628,6 +2815,10 @@ void settings_load(void)
     serial_write(setting_first_day ? "sun" : "mon");
     serial_write(" time24=");
     serial_write_dec((uint64_t)(setting_time24 ? 24 : 12));
+    serial_write(" dst_auto=");
+    serial_write(setting_dst_auto ? "on" : "off");
+    serial_write(" dst_offset=");
+    serial_write_dec((uint64_t)rtc_get_dst_offset());
     serial_write(" lang=");
     serial_write(setting_lang ? "en\n" : "fr\n");
     net_set_enabled(setting_net_enabled);
@@ -2858,11 +3049,38 @@ static void settings_pw_submit(void)
 
 int settings_typing(void)
 {
-    return name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || dns_edit || wifi_edit;
+    return dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || dns_edit || wifi_edit;
 }
 
 int settings_key(int ch)
 {
+    if (dt_focus) {
+        char *buf = dt_focus == 1 ? dt_time_buf : dt_date_buf;
+        if (ch == 27) {
+            dt_focus = 0; dt_fresh = 0;
+            serial_write("settings: datetime edit cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            settings_datetime_commit();
+            return 1;
+        }
+        if (ch == '\b') {
+            if (dt_fresh) { dt_fresh = 0; buf[0] = '\0'; }
+            else {
+                int l = 0; while (buf[l]) l++;
+                if (l > 0) buf[l - 1] = '\0';
+            }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127) {
+            int l = 0; while (buf[l]) l++;
+            int max = dt_focus == 1 ? 5 : 10;
+            if (dt_fresh) { dt_fresh = 0; l = 0; buf[0] = '\0'; }
+            if (l < max) { buf[l++] = (char)ch; buf[l] = '\0'; }
+        }
+        return 1;
+    }
     if (wifi_edit) {
         if (ch == 27) {
             wifi_edit = 0;
@@ -3821,7 +4039,8 @@ void settings_draw(int x, int y, int w, int h)
     else if (page == 13) page_update(cx, y + 24, cw, h, mx, my);
     else if (page == 14) page_notifications(cx, y + 24, cw, h, mx, my);
     else if (page == 15) page_storage(cx, y + 24, cw, h);
-    else page_power(cx, y + 24, cw, h, mx, my);
+    else if (page == 16) page_power(cx, y + 24, cw, h, mx, my);
+    else page_datetime(cx, y + 24, cw, h, mx, my);
 
     if (uninstall_confirm && page == 4) {
         int mw = 380, mh = 160;
@@ -3913,6 +4132,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 page = i;
                 scroll = 0;
                 uninstall_confirm = 0;
+                dt_focus = 0;
                 klog("wm: settings page %d", i);
                 serial_write("settings: page ");
                 serial_write(nav[i].key);
@@ -4458,6 +4678,72 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
 
+    if (page == 17) {
+        int py = y + 24;
+        if (mx >= cx && mx < cx + 150 && my >= py + 82 && my < py + 116) {
+            dt_focus = 1; dt_fresh = 1; dt_time_buf[0] = '\0';
+            serial_write("settings: editing datetime time\n");
+            return 1;
+        }
+        if (mx >= cx + 166 && mx < cx + 346 && my >= py + 82 && my < py + 116) {
+            dt_focus = 2; dt_fresh = 1; dt_date_buf[0] = '\0';
+            serial_write("settings: editing datetime date\n");
+            return 1;
+        }
+        if (mx >= cx + 360 && mx < cx + 500 && my >= py + 82 && my < py + 116) {
+            settings_datetime_commit();
+            return 1;
+        }
+        static const int qdelta[4] = { -3600, 3600, -86400, 86400 };
+        for (int i = 0; i < 4; i++) {
+            int qx = cx + i * 86, qy = py + 128;
+            if (mx >= qx && mx < qx + 80 && my >= qy && my < qy + 28) {
+                dt_focus = 0;
+                dt_shift(qdelta[i]);
+                return 1;
+            }
+        }
+        int tzy = py + 232;
+        for (int i = 0; i < TZ_COUNT; i++) {
+            int bx = cx + (i % 2) * 268;
+            int by = tzy + (i / 2) * 32;
+            if (mx >= bx && mx < bx + 260 && my >= by && my < by + 28) {
+                setting_tz = i;
+                rtc_set_tz_offset((long)tz_offsets[i] * 60L);
+                int active = rtc_apply_dst(setting_dst_auto);
+                settings_save();
+                serial_write("settings: timezone ");
+                serial_write_dec((uint64_t)i);
+                serial_write(" offset ");
+                serial_write_dec((uint64_t)tz_offsets[i]);
+                serial_write(" name=");
+                serial_write(tz_names[i]);
+                serial_write("\n");
+                serial_write("settings: dst auto ");
+                serial_write(setting_dst_auto ? "on" : "off");
+                serial_write(" active="); serial_write_dec((uint64_t)active);
+                serial_write(" offset="); serial_write_dec((uint64_t)rtc_get_dst_offset());
+                serial_write("\n");
+                desktop_request_paint();
+                return 1;
+            }
+        }
+        if (mx >= cx && mx < cx + 300 && my >= py + 410 && my < py + 444) {
+            setting_dst_auto = setting_dst_auto ? 0 : 1;
+            int active = rtc_apply_dst(setting_dst_auto);
+            settings_save();
+            serial_write("settings: dst auto ");
+            serial_write(setting_dst_auto ? "on" : "off");
+            serial_write(" active="); serial_write_dec((uint64_t)active);
+            serial_write(" offset="); serial_write_dec((uint64_t)rtc_get_dst_offset());
+            serial_write("\n");
+            dt_log_now();
+            desktop_request_paint();
+            return 1;
+        }
+        return 1;
+    }
+
     if (page == 7) {
         int tzy = y + 24 + 252;
         for (int i = 0; i < TZ_COUNT; i++) {
@@ -4759,14 +5045,34 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 void settings_open_page(int p)
 {
     if (p < 0) p = 0;
-    if (p > 16) p = 13;
+    if (p > 17) p = 13;
     page = p;
     scroll = 0;
     uninstall_confirm = 0;
+    dt_focus = 0;
     klog("wm: settings page %d", p);
     if (p == 5) settings_log_about();
     if (p == 4) apps_log_list();
     if (p == 15) storage_log();
+    if (p == 17) {
+        serial_write("settings: page date_heure\n");
+        serial_write("settings: datetime opened\n");
+    }
+}
+
+/* Open the manual date/time page from the taskbar clock context menu. */
+void settings_open_datetime(void)
+{
+    page = 17;
+    scroll = 0;
+    uninstall_confirm = 0;
+    dt_focus = 0;
+    dt_fresh = 0;
+    dt_time_buf[0] = '\0';
+    dt_date_buf[0] = '\0';
+    klog("wm: settings page 17");
+    serial_write("settings: page date_heure\n");
+    serial_write("settings: datetime opened\n");
 }
 
 const char *settings_account_name(void)

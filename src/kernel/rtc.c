@@ -43,12 +43,37 @@ static int mday = -1, rmonth = -1, ryear = -1;
 static long rtc_offset_sec = 0;                   /* user time adjustment          */
 
 static long rtc_tz_sec = 0;
+static long rtc_dst_sec = 0;
 
 void rtc_set_offset(long seconds) { rtc_offset_sec = seconds; }
 long rtc_get_offset(void) { return rtc_offset_sec; }
 void rtc_adjust_time(int delta_seconds) { rtc_offset_sec += delta_seconds; }
 void rtc_set_tz_offset(long seconds) { rtc_tz_sec = seconds; }
 long rtc_get_tz_offset(void) { return rtc_tz_sec; }
+void rtc_set_dst_offset(long seconds) { rtc_dst_sec = seconds; }
+long rtc_get_dst_offset(void) { return rtc_dst_sec; }
+
+/* Automatic daylight saving: northern-hemisphere rule used by the settings
+ * page, April through October adds one hour to the displayed clock. Called
+ * after the timezone is set, so the decision is made on the displayed date. */
+int rtc_dst_active_now(void)
+{
+    int d, mo, y;
+    if (!rtc_today(&d, &mo, &y))
+        return 0;
+    return (mo >= 4 && mo <= 10) ? 1 : 0;
+}
+
+int rtc_apply_dst(int enabled)
+{
+    if (!enabled) {
+        rtc_dst_sec = 0;
+        return 0;
+    }
+    int active = rtc_dst_active_now();
+    rtc_dst_sec = active ? 3600L : 0;
+    return active;
+}
 
 /* Add the user offset to a chip reading. Handles day rollover in both
  * directions so moving the hour across midnight moves the date too. */
@@ -56,7 +81,7 @@ static void apply_offset(int *h, int *m, int *s, int *dd, int *mo, int *yy)
 {
     long total, days;
 
-    long off = rtc_offset_sec + rtc_tz_sec;
+    long off = rtc_offset_sec + rtc_tz_sec + rtc_dst_sec;
     if (off == 0)
         return;
     total = (long)(*h) * 3600L + (long)(*m) * 60L + (long)(*s) + off;
@@ -257,6 +282,40 @@ int rtc_today(int *dd, int *mo, int *year)
     if (mo) *mo = m;
     if (year) *year = y2 <= 69 ? 2000 + y2 : 1900 + y2;
     return 1;
+}
+
+static long rtc_civil_days(int y, int m, int d)
+{
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    int yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (long)era * 146097L + doe - 719468L;
+}
+
+/* Set the visible local date and time by moving the user offset relative to
+ * the chip. The chip keeps ticking, the settings page stores the resulting
+ * offset, and the tray/calendar/date tools all read the same clock. */
+int rtc_set_local_datetime(int year, int mon, int day, int hh, int mm)
+{
+    if (year < 1970 || year > 2099 || mon < 1 || mon > 12 ||
+        day < 1 || day > rtc_month_days(year, mon) ||
+        hh < 0 || hh > 23 || mm < 0 || mm > 59)
+        return -1;
+    int cd, cm, cy;
+    if (!rtc_today(&cd, &cm, &cy))
+        return -1;
+    int ch, cmin, cs;
+    rtc_now(&ch, &cmin, &cs);
+    if (ch < 0 || cmin < 0 || cs < 0)
+        return -1;
+    long cur = rtc_civil_days(cy, cm, cd) * 86400L +
+               (long)ch * 3600L + (long)cmin * 60L + (long)cs;
+    long tgt = rtc_civil_days(year, mon, day) * 86400L +
+               (long)hh * 3600L + (long)mm * 60L;
+    rtc_offset_sec += tgt - cur;
+    return 0;
 }
 
 uint64_t rtc_unix_now(void)

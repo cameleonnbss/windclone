@@ -5775,37 +5775,310 @@ static int ps_get_child(const char *const *w, int n, struct ps_rows *out)
     return 0;
 }
 
-static int ps_get_process(struct ps_rows *out)
+static int ps_get_process(const char *const *w, int n, struct ps_rows *out)
 {
     char row[PS_COL];
     struct proc_info list[PROC_MAX];
     int count = proc_list(list, PROC_MAX);
     const char *prefix = "0 0 0 0 0.00 ";
+    const char *name = ps_arg(w, n, "-Name");
+    const char *idf = ps_arg(w, n, "-Id");
+    if (name == NULL && idf == NULL) {
+        for (int i = 1; i < n; i++) {
+            if (w[i][0] != '-') {
+                name = w[i];
+                break;
+            }
+        }
+    }
 
     for (int i = 0; i < count; i++) {
         const char *nm = list[i].name;
         if (strcmp(nm, "shell") == 0)
             nm = "windclone-shell";
-        int n = 0;
-        for (const char *pre = prefix; *pre != '\0' && n < PS_COL - 1; pre++)
-            row[n++] = *pre;
-        n = dec_into(row, n, (unsigned long)list[i].pid, PS_COL);
-        if (n < PS_COL - 2) {
-            row[n++] = ' ';
-            row[n++] = '0';
+        if (name != NULL && !ps_wild(name, nm) && !ps_ci(name, nm))
+            continue;
+        if (idf != NULL && list[i].pid != (int)shell_ulong(idf))
+            continue;
+        int at = 0;
+        for (const char *pre = prefix; *pre != '\0' && at < PS_COL - 1; pre++)
+            row[at++] = *pre;
+        at = dec_into(row, at, (unsigned long)list[i].pid, PS_COL);
+        if (at < PS_COL - 2) {
+            row[at++] = ' ';
+            row[at++] = '0';
         }
-        if (n < PS_COL - 2) {
-            row[n++] = ' ';
+        if (at < PS_COL - 2) {
+            row[at++] = ' ';
         }
-        for (int k = 0; nm[k] != '\0' && n < PS_COL - 1; k++)
-            row[n++] = nm[k];
-        row[n] = '\0';
+        for (int k = 0; nm[k] != '\0' && at < PS_COL - 1; k++)
+            row[at++] = nm[k];
+        row[at] = '\0';
         ps_add(out, row);
     }
     serial_write("shell: powershell Get-Process rows ");
     serial_write_dec((uint64_t)out->n);
     serial_write("\n");
     return 0;
+}
+
+/* --- PowerShell property helpers --------------------------------------- */
+static int ps_is_num(const char *s)
+{
+    if (s == NULL || *s == '\0')
+        return 0;
+    if (*s == '-' || *s == '+')
+        s++;
+    int digits = 0, dot = 0;
+    while (*s != '\0') {
+        if (*s >= '0' && *s <= '9') digits = 1;
+        else if (*s == '.' && !dot) dot = 1;
+        else return 0;
+        s++;
+    }
+    return digits;
+}
+
+static long long ps_num(const char *s)
+{
+    long long sign = 1;
+    if (*s == '-') { sign = -1; s++; }
+    else if (*s == '+') s++;
+    long long v = 0;
+    while (*s >= '0' && *s <= '9') {
+        v = v * 10 + (*s - '0');
+        s++;
+    }
+    return v * sign;
+}
+
+/* Whitespace token `idx` of a row (0-based); returns length or -1. */
+static int ps_token(const char *row, int idx, char *out, int cap)
+{
+    int cur = 0, o = 0;
+    const char *p = row;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0') break;
+        if (cur == idx) {
+            while (*p != '\0' && *p != ' ' && *p != '\t' && o < cap - 1)
+                out[o++] = *p++;
+            out[o] = '\0';
+            return o;
+        }
+        while (*p != '\0' && *p != ' ' && *p != '\t') p++;
+        cur++;
+    }
+    if (cap > 0) out[0] = '\0';
+    return -1;
+}
+
+static int ps_count_tokens(const char *row)
+{
+    int n = 0;
+    const char *p = row;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0') break;
+        n++;
+        while (*p != '\0' && *p != ' ' && *p != '\t') p++;
+    }
+    return n;
+}
+
+static void ps_last_token(const char *row, char *out, int cap)
+{
+    const char *last = row;
+    for (const char *p = row; *p != '\0'; p++)
+        if (*p == ' ' || *p == '\t') {
+            const char *q = p;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q != '\0') last = q;
+        }
+    int o = 0;
+    while (*last != '\0' && *last != ' ' && *last != '\t' && o < cap - 1)
+        out[o++] = *last++;
+    out[o] = '\0';
+}
+
+/* Read a named property from one text row. Process rows carry PID in the
+ * sixth column (`0 0 0 0 0.00 PID 0 name`), child rows carry size in the
+ * second column (`-a---- size name`), and projected rows are `Key=value`. */
+static int ps_prop_value(const char *row, const char *prop, char *out, int cap)
+{
+    if (cap < 2) return 0;
+    out[0] = '\0';
+    if (row == NULL || prop == NULL || prop[0] == '\0')
+        return 0;
+    /* Projected row: look for a matching Key=Value token first. */
+    {
+        int nt = ps_count_tokens(row);
+        for (int i = 0; i < nt; i++) {
+            char tok[PS_COL];
+            ps_token(row, i, tok, (int)sizeof tok);
+            int eq = -1;
+            for (int k = 0; tok[k] != '\0'; k++)
+                if (tok[k] == '=') { eq = k; break; }
+            if (eq > 0) {
+                char key[32];
+                int kn = eq < 31 ? eq : 31;
+                for (int k = 0; k < kn; k++) key[k] = tok[k];
+                key[kn] = '\0';
+                if (ps_ci(key, prop)) {
+                    int o = 0;
+                    for (int k = eq + 1; tok[k] != '\0' && o < cap - 1; k++)
+                        out[o++] = tok[k];
+                    out[o] = '\0';
+                    return o > 0;
+                }
+            }
+        }
+    }
+    if (ps_ci(prop, "Name") || ps_ci(prop, "ProcessName") ||
+        ps_ci(prop, "FullName")) {
+        ps_last_token(row, out, cap);
+        return out[0] != '\0';
+    }
+    int nt = ps_count_tokens(row);
+    if (ps_ci(prop, "Id") || ps_ci(prop, "PID")) {
+        if (nt >= 8) {
+            ps_token(row, 5, out, cap);
+            return out[0] != '\0';
+        }
+        for (int i = 0; i < nt; i++) {
+            char tok[PS_COL];
+            ps_token(row, i, tok, (int)sizeof tok);
+            if (ps_is_num(tok)) {
+                int o = 0;
+                for (int k = 0; tok[k] != '\0' && o < cap - 1; k++)
+                    out[o++] = tok[k];
+                out[o] = '\0';
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (ps_ci(prop, "Length") || ps_ci(prop, "Size")) {
+        for (int i = 0; i < nt; i++) {
+            char tok[PS_COL];
+            ps_token(row, i, tok, (int)sizeof tok);
+            if (ps_is_num(tok) && !(ps_ci(tok, "0.00"))) {
+                int o = 0;
+                for (int k = 0; tok[k] != '\0' && o < cap - 1; k++)
+                    out[o++] = tok[k];
+                out[o] = '\0';
+                return 1;
+            }
+        }
+        return 0;
+    }
+    /* Unknown property: try the last token so the caller gets something
+     * useful rather than an empty row. */
+    ps_last_token(row, out, cap);
+    return out[0] != '\0';
+}
+
+static void ps_put_ll(char *row, int *at, long long v, int cap)
+{
+    if (v < 0) {
+        if (*at < cap - 1) row[(*at)++] = '-';
+        v = -v;
+    }
+    *at = dec_into(row, *at, (unsigned long)v, cap);
+}
+
+static void ps_add_ll(struct ps_rows *out, const char *label, long long v)
+{
+    char row[PS_COL];
+    int at = 0;
+    for (const char *p = label; *p != '\0' && at < PS_COL - 1; p++)
+        row[at++] = *p;
+    ps_put_ll(row, &at, v, PS_COL);
+    row[at] = '\0';
+    ps_add(out, row);
+}
+
+static int ps_stop_pid(int pid)
+{
+    if (pid <= 0) {
+        ps_error("Stop-Process: PID invalide.");
+        serial_write("shell: powershell Stop-Process failed pid\n");
+        return 1;
+    }
+    if (pid == proc_shell_pid()) {
+        ps_error("Stop-Process: le shell ne peut pas etre arrete.");
+        serial_write("shell: powershell Stop-Process failed shell\n");
+        return 1;
+    }
+    if (!proc_pid_live(pid)) {
+        ps_error("Stop-Process: aucun processus a ce PID.");
+        serial_write("shell: powershell Stop-Process failed absent\n");
+        return 1;
+    }
+    int r = proc_kill_kernel(pid, "shell");
+    if (r == 0) {
+        serial_write("shell: powershell Stop-Process ");
+        serial_write_dec((uint64_t)pid);
+        serial_write("\n");
+        return 0;
+    }
+    ps_error("Stop-Process: refus.");
+    serial_write("shell: powershell Stop-Process failed rc ");
+    serial_write_signed((int64_t)r);
+    serial_write("\n");
+    return 1;
+}
+
+static int ps_stop_process(const char *const *w, int n,
+                           struct ps_rows *in, struct ps_rows *out)
+{
+    (void)out;
+    const char *idarg = ps_arg(w, n, "-Id");
+    const char *name = ps_arg(w, n, "-Name");
+    if (idarg != NULL)
+        return ps_stop_pid((int)shell_ulong(idarg));
+    if (name != NULL) {
+        struct proc_info list[PROC_MAX];
+        int count = proc_list(list, PROC_MAX);
+        int matched = 0, failed = 0;
+        for (int i = 0; i < count; i++) {
+            const char *nm = list[i].name;
+            if (strcmp(nm, "shell") == 0)
+                nm = "windclone-shell";
+            if (!ps_wild(name, nm) && !ps_ci(name, nm))
+                continue;
+            matched++;
+            if (ps_stop_pid(list[i].pid) != 0)
+                failed = 1;
+        }
+        if (matched == 0) {
+            ps_error("Stop-Process: aucun processus trouve.");
+            serial_write("shell: powershell Stop-Process failed no match\n");
+            return 1;
+        }
+        return failed;
+    }
+    if (in->n > 0) {
+        int any = 0, failed = 0;
+        for (int i = 0; i < in->n; i++) {
+            char v[PS_COL];
+            if (!ps_prop_value(in->row[i], "Id", v, (int)sizeof v) ||
+                !ps_is_num(v))
+                continue;
+            any = 1;
+            if (ps_stop_pid((int)ps_num(v)) != 0)
+                failed = 1;
+        }
+        if (any)
+            return failed;
+    }
+    for (int i = 1; i < n; i++) {
+        if (w[i][0] >= '0' && w[i][0] <= '9')
+            return ps_stop_pid((int)shell_ulong(w[i]));
+    }
+    ps_error("Stop-Process: -Id ou -Name attendu.");
+    serial_write("shell: powershell Stop-Process failed usage\n");
+    return 1;
 }
 
 static int ps_new_item(const char *const *w, int n)
@@ -5976,7 +6249,10 @@ static int ps_run_stage(const char *const *w, int n,
         ps_ci(w[0], "ls") || ps_ci(w[0], "dir"))
         return ps_get_child(w, n, out);
     if (ps_ci(w[0], "Get-Process") || ps_ci(w[0], "gps") || ps_ci(w[0], "ps"))
-        return ps_get_process(out);
+        return ps_get_process(w, n, out);
+    if (ps_ci(w[0], "Stop-Process") || ps_ci(w[0], "spps") ||
+        ps_ci(w[0], "kill"))
+        return ps_stop_process(w, n, in, out);
     if (ps_ci(w[0], "Set-Location") || ps_ci(w[0], "sl") || ps_ci(w[0], "cd")) {
         const char *p = ps_arg(w, n, "-Path");
         if (p == NULL)
@@ -6180,40 +6456,184 @@ static int ps_run_stage(const char *const *w, int n,
     }
     if (ps_ci(w[0], "Select-Object") || ps_ci(w[0], "select")) {
         const char *first = ps_arg(w, n, "-First");
-        int max = in->n;
-        if (first != NULL)
-            max = (int)shell_ulong(first);
-        if (max < 0) max = 0;
-        for (int i = 0; i < in->n && i < max; i++)
-            ps_add(out, in->row[i]);
+        const char *last = ps_arg(w, n, "-Last");
+        const char *skip = ps_arg(w, n, "-Skip");
+        const char *expand = ps_arg(w, n, "-ExpandProperty");
+        const char *proparg = ps_arg(w, n, "-Property");
+        int start = 0, end = in->n;
+        if (skip != NULL) {
+            int v = (int)shell_ulong(skip);
+            if (v > end) v = end;
+            if (v > 0) start = v;
+        }
+        if (first != NULL) {
+            int v = (int)shell_ulong(first);
+            if (v < 0) v = 0;
+            if (start + v < end) end = start + v;
+        }
+        if (last != NULL) {
+            int v = (int)shell_ulong(last);
+            if (v < 0) v = 0;
+            int ns = end - v;
+            if (ns > start) start = ns;
+        }
+        char props[8][32];
+        int np = 0;
+        const char *srcprops = expand != NULL ? expand : proparg;
+        if (srcprops != NULL) {
+            int pi = 0;
+            while (srcprops[pi] != '\0' && np < 8) {
+                while (srcprops[pi] == ' ' || srcprops[pi] == ',')
+                    pi++;
+                if (srcprops[pi] == '\0') break;
+                int pl = 0;
+                while (srcprops[pi] != '\0' && srcprops[pi] != ',' &&
+                       srcprops[pi] != ' ' && pl < 31) {
+                    props[np][pl++] = srcprops[pi++];
+                }
+                props[np][pl] = '\0';
+                if (pl > 0) np++;
+            }
+        }
+        for (int i = start; i < end; i++) {
+            if (np == 0) {
+                ps_add(out, in->row[i]);
+                continue;
+            }
+            if (expand != NULL) {
+                char val[PS_COL];
+                ps_prop_value(in->row[i], props[0], val, (int)sizeof val);
+                ps_add(out, val);
+                continue;
+            }
+            char line[PS_COL];
+            int o = 0;
+            for (int p = 0; p < np; p++) {
+                char val[PS_COL];
+                ps_prop_value(in->row[i], props[p], val, (int)sizeof val);
+                if (p > 0 && o < PS_COL - 1) line[o++] = ' ';
+                for (int k = 0; props[p][k] != '\0' && o < PS_COL - 1; k++)
+                    line[o++] = props[p][k];
+                if (o < PS_COL - 1) line[o++] = '=';
+                for (int k = 0; val[k] != '\0' && o < PS_COL - 1; k++)
+                    line[o++] = val[k];
+            }
+            line[o] = '\0';
+            ps_add(out, line);
+        }
+        serial_write("shell: powershell Select-Object rows ");
+        serial_write_dec((uint64_t)out->n);
+        serial_write("\n");
         return 0;
     }
     if (ps_ci(w[0], "Sort-Object") || ps_ci(w[0], "sort")) {
+        const char *prop = ps_arg(w, n, "-Property");
+        if (prop == NULL) {
+            for (int i = 1; i < n; i++) {
+                if (w[i][0] != '-' &&
+                    !(i > 1 && ps_ci(w[i - 1], "-Property"))) {
+                    prop = w[i];
+                    break;
+                }
+            }
+        }
+        int desc = ps_has(w, n, "-Descending");
         for (int i = 0; i < in->n; i++)
             ps_add(out, in->row[i]);
-        for (int i = 0; i < out->n; i++)
-            for (int j = i + 1; j < out->n; j++)
-                if (strcmp(out->row[i], out->row[j]) > 0) {
-                    char t[PS_COL];
-                    memcpy(t, out->row[i], PS_COL);
-                    memcpy(out->row[i], out->row[j], PS_COL);
-                    memcpy(out->row[j], t, PS_COL);
+        for (int i = 1; i < out->n; i++) {
+            char key[PS_COL];
+            memcpy(key, out->row[i], PS_COL);
+            int j = i - 1;
+            while (j >= 0) {
+                char a[PS_COL], b[PS_COL];
+                if (prop != NULL) {
+                    ps_prop_value(out->row[j], prop, a, (int)sizeof a);
+                    ps_prop_value(key, prop, b, (int)sizeof b);
+                } else {
+                    int al = 0, bl = 0;
+                    while (out->row[j][al] && al < PS_COL - 1) { a[al] = out->row[j][al]; al++; }
+                    a[al] = '\0';
+                    while (key[bl] && bl < PS_COL - 1) { b[bl] = key[bl]; bl++; }
+                    b[bl] = '\0';
                 }
+                int cmp;
+                if (ps_is_num(a) && ps_is_num(b)) {
+                    long long va = ps_num(a), vb = ps_num(b);
+                    cmp = va < vb ? -1 : (va > vb ? 1 : 0);
+                } else {
+                    cmp = ci_equal(a, b) ? 0 : (strcmp(a, b) > 0 ? 1 : -1);
+                }
+                if (desc) cmp = -cmp;
+                if (cmp <= 0) break;
+                memcpy(out->row[j + 1], out->row[j], PS_COL);
+                j--;
+            }
+            memcpy(out->row[j + 1], key, PS_COL);
+        }
+        serial_write("shell: powershell Sort-Object rows ");
+        serial_write_dec((uint64_t)out->n);
+        if (prop != NULL) {
+            serial_write(" property ");
+            serial_write(prop);
+        }
+        serial_write(desc ? " desc\n" : " asc\n");
         return 0;
     }
     if (ps_ci(w[0], "Measure-Object") || ps_ci(w[0], "measure")) {
-        char row[PS_COL];
-        int n2 = 0;
-        const char *pre = "Count : ";
-        for (; *pre != '\0'; pre++)
-            row[n2++] = *pre;
-        n2 = dec_into(row, n2, (unsigned long)in->n, PS_COL);
-        row[n2] = '\0';
-        ps_add(out, row);
+        const char *prop = ps_arg(w, n, "-Property");
+        int wsum = ps_has(w, n, "-Sum");
+        int wavg = ps_has(w, n, "-Average");
+        int wmin = ps_has(w, n, "-Minimum");
+        int wmax = ps_has(w, n, "-Maximum");
+        if (prop != NULL && !wsum && !wavg && !wmin && !wmax) {
+            wsum = wavg = wmin = wmax = 1;
+        }
+        long long sum = 0, minv = 0, maxv = 0;
+        int nums = 0;
+        if (prop != NULL) {
+            for (int i = 0; i < in->n; i++) {
+                char v[PS_COL];
+                if (!ps_prop_value(in->row[i], prop, v, (int)sizeof v) ||
+                    !ps_is_num(v))
+                    continue;
+                long long x = ps_num(v);
+                if (nums == 0) minv = maxv = x;
+                else {
+                    if (x < minv) minv = x;
+                    if (x > maxv) maxv = x;
+                }
+                sum += x;
+                nums++;
+            }
+        }
+        ps_add_ll(out, "Count : ", (long long)in->n);
+        if (wsum) ps_add_ll(out, "Sum : ", sum);
+        if (wavg) {
+            long long q = nums > 0 ? sum / nums : 0;
+            long long rem = nums > 0 ? sum % nums : 0;
+            char row[PS_COL];
+            int at = 0;
+            const char *lab = "Average : ";
+            for (const char *p = lab; *p != '\0' && at < PS_COL - 1; p++)
+                row[at++] = *p;
+            ps_put_ll(row, &at, q, PS_COL);
+            if (rem < 0) rem = -rem;
+            if (rem != 0 && at < PS_COL - 2) {
+                row[at++] = '.';
+                row[at++] = (char)('0' + (rem * 10 / nums) % 10);
+            }
+            row[at] = '\0';
+            ps_add(out, row);
+        }
+        if (wmin) ps_add_ll(out, "Minimum : ", nums > 0 ? minv : 0);
+        if (wmax) ps_add_ll(out, "Maximum : ", nums > 0 ? maxv : 0);
+        serial_write("shell: powershell Measure-Object count ");
+        serial_write_dec((uint64_t)in->n);
+        serial_write("\n");
         return 0;
     }
     if (ps_ci(w[0], "Get-Help") || ps_ci(w[0], "help")) {
-        ps_add(out, "cmdlets: Get-ChildItem Get-Process Set-Location Get-Location");
+        ps_add(out, "cmdlets: Get-ChildItem Get-Process Stop-Process Set-Location Get-Location");
         ps_add(out, "         New-Item Remove-Item Copy-Item Move-Item Get-Content");
         ps_add(out, "         Set-Content Write-Host Get-Service Get-Date");
         ps_add(out, "         Write-Output Where-Object Select-Object Sort-Object");
@@ -6230,7 +6650,7 @@ static int ps_run_stage(const char *const *w, int n,
 
 static int ps_pipeline(char *line)
 {
-    char *stage[4];
+    char *stage[12];
     int nstage = 0;
     char *start = line;
     int quote = 0;
@@ -6242,8 +6662,8 @@ static int ps_pipeline(char *line)
             else if (quote == *p)
                 quote = 0;
         } else if (*p == '|' && quote == 0) {
-            if (nstage >= 3) {
-                ps_error("PowerShell: 3 etapes maximum.");
+            if (nstage >= 11) {
+                ps_error("PowerShell: 12 etapes maximum.");
                 return 1;
             }
             *p = '\0';

@@ -152,6 +152,9 @@ int64_t vfs_set_ctime(const char *path, uint64_t ctime);
  * for a read-only archive name). A copy calls this with the source's value. */
 int64_t vfs_set_mtime(const char *path, uint64_t mtime);
 int64_t vfs_set_hidden(const char *path, int hidden);
+int vfs_is_hidden(const char *path);
+int64_t vfs_set_readonly(const char *path, int readonly);
+int vfs_is_readonly(const char *path);
 
 /* Is this path owned by the writable store? The archive is read-only, and the
  * Explorer needs that answer to refuse a cut without refusing a copy. */

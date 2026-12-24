@@ -75,4 +75,15 @@ void rtc_adjust_time(int delta_seconds);
 void rtc_set_tz_offset(long seconds);
 long rtc_get_tz_offset(void);
 
+/* Automatic daylight saving offset, kept apart from the timezone so turning
+ * the option off restores the exact manual clock. */
+void rtc_set_dst_offset(long seconds);
+long rtc_get_dst_offset(void);
+int  rtc_apply_dst(int enabled);
+int  rtc_dst_active_now(void);
+
+/* Set the displayed local date and time by adjusting the user offset.
+ * Returns 0 on success and -1 for an invalid date/time or silent chip. */
+int  rtc_set_local_datetime(int year, int mon, int day, int hh, int mm);
+
 #endif

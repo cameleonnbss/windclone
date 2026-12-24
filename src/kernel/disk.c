@@ -391,6 +391,18 @@ void disk_init(void)
         uint32_t mtime32 = get_u32(e + 120);
         if (ctime32 != 0) tmpfs_set_ctime(idx, (uint64_t)ctime32);
         if (mtime32 != 0) tmpfs_set_mtime(idx, (uint64_t)mtime32);
+        uint8_t attr = e[122];
+        if (attr & 1) tmpfs_set_hidden(idx, 1);
+        if (attr & 2) tmpfs_set_readonly(idx, 1);
+        if (attr != 0) {
+            serial_write("disk_load: attrs /");
+            serial_write(name);
+            serial_write(" hidden=");
+            print_u64(attr & 1 ? 1 : 0);
+            serial_write(" readonly=");
+            print_u64(attr & 2 ? 1 : 0);
+            serial_write("\n");
+        }
     }
     if (repaired_entries > 0) {
         serial_write("fsck: repaired ");
@@ -455,6 +467,7 @@ void disk_save(void)
         }
         put_u32(e + 116, (uint32_t)tmpfs_ctime(i));
         put_u32(e + 120, (uint32_t)tmpfs_mtime(i));
+        e[122] = (uint8_t)((tmpfs_hidden(i) ? 1 : 0) | (tmpfs_readonly(i) ? 2 : 0));
 
         if (!isdir && sz > 0) {
             uint8_t *d = tmpfs_data(i);
