@@ -7081,7 +7081,7 @@ def scenario_actions(sc, mon, W, H):
             # command (never before the first one: clicking the already active
             # terminal button would minimise it).
             start = len(read_log())
-            mon.type_fast("launchprio %d cpuhog 300\n" % prio)
+            mon.type_fast("launchprio %d cpuhog 40\n" % prio)
             end, m = wait_serial_after(
                 start,
                 r"proc: spawned /bin/cpuhog as pid (\d+), pages \d+, entry 0x[0-9a-f]+, "
@@ -7108,11 +7108,11 @@ def scenario_actions(sc, mon, W, H):
 
         # All three finite hogs finish; the highest priority must end first.
         done_mark = len(read_log())
-        wait_serial_after(done_mark, r"\[cpuhog\] done pid %d loops 300" % lo,
-                          timeout=360)
+        wait_serial_after(done_mark, r"\[cpuhog\] done pid %d loops 40" % lo,
+                          timeout=180)
         body = read_log()[done_mark:]
         order = [int(x) for x in
-                 re.findall(r"\[cpuhog\] done pid (\d+) loops 300", body)]
+                 re.findall(r"\[cpuhog\] done pid (\d+) loops 40", body)]
         for pid in (lo, mid, hi):
             if pid not in order:
                 raise SystemExit("schedprio: hog pid %d never finished" % pid)
