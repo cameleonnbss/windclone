@@ -1123,7 +1123,7 @@ jobs:
           release_id=$(echo "$resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('id',''))")
           if [ -z "$release_id" ]; then
             echo "Creating release v$v"
-            create_resp=$(curl -s -X POST               -H "Authorization: Bearer $GH_TOKEN"               -H "Content-Type: application/json"               "https://api.github.com/repos/${{ github.repository }}/releases"               -d "{\"tag_name\":\"v$v\",\"target_commitish\":\"main\",\"name\":\"WindClone $v\",\"body\":\"Release $v\"}")
+            create_resp=$(curl -s -X POST               -H "Authorization: Bearer $GH_TOKEN"               -H "Content-Type: application/json"               "https://api.github.com/repos/${{ github.repository }}/releases"               -d "{\"tag_name\":\"v$v\",\"target_commitish\":\"main\",\"name\":\"WindClone $v\",\"body\":\"Release $v\",\"prerelease\":false,\"make_latest\":\"true\"}")
             release_id=$(echo "$create_resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('id',''))")
             upload_url=$(echo "$create_resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('upload_url','').split('{')[0])")
           else
@@ -1131,6 +1131,8 @@ jobs:
             upload_url=$(echo "$resp" | python3 -c "import sys,json; print(json.load(sys.stdin).get('upload_url','').split('{')[0])")
           fi
           echo "release_id=$release_id upload_url=$upload_url"
+          # Keep the newest version as the latest release, never a prerelease.
+          curl -s -X PATCH -H "Authorization: Bearer $GH_TOKEN"             -H "Content-Type: application/json"             "https://api.github.com/repos/${{ github.repository }}/releases/$release_id"             -d '{"prerelease":false,"make_latest":"true"}' >/dev/null
           # Delete existing asset if present
           asset_id=$(curl -s -H "Authorization: Bearer $GH_TOKEN"             "https://api.github.com/repos/${{ github.repository }}/releases/$release_id/assets" |             python3 -c "import sys,json; assets=json.load(sys.stdin); print(next((a['id'] for a in assets if a['name']=='windclone.iso'),''))")
           if [ -n "$asset_id" ]; then

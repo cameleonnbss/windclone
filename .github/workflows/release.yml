@@ -149,17 +149,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          # Releases below 1.0 are beta: mark them as prerelease per the
-          # project versioning rule.
-          case "$TAG" in v0.*) PRERELEASE="--prerelease" ;; *) PRERELEASE="" ;; esac
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               "windclone-${TAG}.iso" SHA256SUMS update.wcup update.wcup.sha256 version.txt --clobber
-            if [ -n "$PRERELEASE" ]; then gh release edit "$TAG" --prerelease; fi
           else
             gh release create "$TAG" \
               "windclone-${TAG}.iso" SHA256SUMS update.wcup update.wcup.sha256 version.txt \
               --title "WindClone ${TAG}" \
-              --generate-notes $PRERELEASE
+              --generate-notes
           fi
+          # Every published version is the latest release: no prerelease flag
+          # and make_latest=true, so /releases/latest follows this tag.
+          RID=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq .id)
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RID}" \
+            -F prerelease=false -F make_latest=true >/dev/null
 
