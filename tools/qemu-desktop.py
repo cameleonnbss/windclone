@@ -358,6 +358,7 @@ KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           "+": "shift-equal", "*": "shift-8",
           "@": "shift-2", ";": "semicolon", ":": "shift-semicolon",
           ",": "comma", "~": "shift-grave_accent",
+          "'": "apostrophe", '"': "shift-apostrophe",
           # cmd's FOR item list is spelled IN (a b), and the storage path of a
           # script is not the only place a parenthesis is typed. The kernel
           # already decodes both over the shifted 9 and 0 make codes, and QMP
@@ -15677,7 +15678,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.461 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.462 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15688,7 +15689,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.461, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.462, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -17768,11 +17769,15 @@ def run_calcunits_scenario(iso, shot=None):
 
 
 def run_updatepage_scenario(iso, shot=None):
-    """Settings Update page shows installed version, last check date, checks an
-    online version file, and shows a clear message when the network fails."""
+    """Parametres > Mise a jour Windows: version installee et date de build,
+    bouton Rechercher des mises a jour, etat A jour puis Mise a jour disponible,
+    message hors ligne clair, aucune installation lancee."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
-    with open(os.path.join(webdir, "version.txt"), "w") as fh:
+    verpath = os.path.join(webdir, "version.txt")
+    with open(verpath, "w") as fh:
         fh.write("0.1.462\n")
+    with open(os.path.join(webdir, "version2.txt"), "w") as fh:
+        fh.write("0.1.463\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17787,13 +17792,31 @@ def run_updatepage_scenario(iso, shot=None):
         time.sleep(0.3)
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        _settings_wait(log, r"settings: update page installed=0\.1\.462 build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-updatepage-before.png")
+        # Same version online -> A jour.
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.461 remote=0\.1\.462 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.462", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.462 remote=0\.1\.462 up_to_date=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=À jour", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-updatepage-ajour.png")
+        # Newer version online on a second URL -> Mise a jour disponible.
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18082/version2.txt > /update.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(480, 374)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.462 remote=0\.1\.463 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.463", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17803,6 +17826,7 @@ def run_updatepage_scenario(iso, shot=None):
         _ui_term_type(mon, W, H, "echo http://10.0.2.2:18099/version.txt > /update.url\n")
         _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
         time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 13, "mise_a_jour")
         time.sleep(0.3)
         mark = _log_size(log)
@@ -17812,6 +17836,9 @@ def run_updatepage_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"settings: saved", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage-fail.png")
+        full = open(log, errors="replace").read()
+        if "settings: update download" in full or "staged=1" in full:
+            raise SystemExit("updatepage: page lance une installation")
         if shot:
             mon.shot(shot)
     finally:
@@ -17837,7 +17864,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.461, date de verification, bouton compare 0.1.462, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.462 et date de build, A jour, Mise a jour disponible 0.1.463, hors ligne clair, aucune installation")
 
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
@@ -20085,7 +20112,7 @@ def run_quickaccess_scenario(iso, shot=None):
         time.sleep(0.5)
         mon2.shot("/tmp/wc-quickaccess-redemarrage.png")
         mark = _log_size(log2)
-        mon2.click(150, 500)                    # AaaProjets row in Accès rapide
+        mon2.click(150, 524)                    # AaaProjets row in Accès rapide
         _settings_wait_after(log2, mark, r"explorer: quick open docs/AaaProjets", 20)
         time.sleep(0.4)
         mon2.shot("/tmp/wc-quickaccess-ouvert.png")
@@ -22706,6 +22733,222 @@ def run_loginpin_scenario(iso, shot=None):
         _wc_close(proc, mon)
     print("    ok: loginpin -> PIN 4 chiffres defini et utilise au login, mot de passe change, compte verrouille apres 5 essais")
 
+def run_exlibs_scenario(iso, shot=None):
+    """Explorer: five libraries mapped to real folders with type icons and
+    item counts, plus Acces rapide > Fichiers recents (20 newest by mtime)."""
+    disk = _fresh_disk("exlibs")
+    log, monp, qmpp = ("/tmp/wc-exlibs.log", "/tmp/wc-exlibs-mon", "/tmp/wc-exlibs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Set the guest clock after the build date so new files really are the
+        # newest ones in the VFS (archive files keep their host build mtime).
+        mon.right_click(W - 40, H - TASKBAR_H + 22)
+        _settings_wait(log, r"wm: clock context menu", 20)
+        mon.click(W - 126, H - TASKBAR_H - 24)
+        _settings_wait(log, r"settings: datetime opened", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(420, 210)
+        _settings_wait_after(log, mark, r"settings: editing datetime time", 20)
+        mon.type_text("0930")
+        mark = _log_size(log)
+        mon.click(600, 210)
+        _settings_wait_after(log, mark, r"settings: editing datetime date", 20)
+        mon.type_text("15072027")
+        mark = _log_size(log)
+        mon.click(777, 211)
+        _settings_wait_after(log, mark, r"settings: datetime set 15/07/2027 09:30", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.3)
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo ancien > /docs/zz-old.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(1.3)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo recent > /docs/zz-new.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer status items=7", 20)
+        time.sleep(0.4)
+        libs = [
+            (3, "Documents", "docs", 7),
+            (5, "Images", "Images", 4),
+            (6, "Musique", "Musique", 1),
+            (7, "Vidéos", "Vidéos", 2),
+            (4, "Téléchargements", "tmp", 1),
+        ]
+        for row, label, path, items in libs:
+            mark = _log_size(log)
+            mon.click(142, 204 + row * 30 + 15)
+            _settings_wait_after(log, mark, r"explorer: nav pane select " + label, 20)
+            _settings_wait_after(log, mark, r"explorer: library " + label +
+                                 r" path=" + path + r" items=" + str(items), 20)
+            time.sleep(0.4)
+        # Acces rapide > Fichiers recents, always the first entry.
+        mark = _log_size(log)
+        mon.click(142, 204 + 8 * 30 + 4 + 16 + 12)
+        _settings_wait_after(log, mark, r"explorer: quick open recent", 20)
+        _settings_wait_after(log, mark, r"explorer: recent files count=20", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        m = re.search(r"explorer: recent files order ([^\r\n]+)", txt)
+        if not m:
+            raise SystemExit("exlibs: recent files order missing")
+        order = m.group(1).split()
+        if len(order) != 20:
+            raise SystemExit("exlibs: recent order length %d" % len(order))
+        if "docs/zz-new.txt" not in order or "docs/zz-old.txt" not in order:
+            raise SystemExit("exlibs: recent files missing test files: %r" % order)
+        if order.index("docs/zz-new.txt") >= order.index("docs/zz-old.txt"):
+            raise SystemExit("exlibs: recent files not sorted by mtime: %r" % order)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exlibs-recents.png")
+        # Return to Documents for the library screenshot.
+        mark = _log_size(log)
+        mon.click(142, 204 + 3 * 30 + 15)
+        _settings_wait_after(log, mark, r"explorer: library Documents path=docs items=7", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exlibs.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exlibs -> Documents/Images/Musique/Vidéos/Téléchargements mappés avec icône et compteur, Fichiers récents = 20 plus récents triés")
+
+
+def run_taskbarclock_scenario(iso, shot=None):
+    """Taskbar: right-click clock opens Ajuster la date et l'heure (page Heure
+    et langue); right-click volume opens a simple per-application mixer."""
+    disk = _fresh_disk("taskbarclock")
+    log, monp, qmpp = ("/tmp/wc-taskbarclock.log", "/tmp/wc-taskbarclock-mon", "/tmp/wc-taskbarclock-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.right_click(W - 40, H - TASKBAR_H + 22)
+        _settings_wait_after(log, mark, r"wm: clock context menu", 20)
+        time.sleep(0.35)
+        mon.shot("/tmp/wc-taskbarclock-menu.png")
+        mark = _log_size(log)
+        mon.click(W - 126, H - TASKBAR_H - 24)
+        _settings_wait_after(log, mark, r"wm: clock adjust datetime", 20)
+        _settings_wait_after(log, mark, r"settings: page date_heure", 20)
+        _settings_wait_after(log, mark, r"settings: datetime opened", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskbarclock-datetime.png")
+        mon.qmp.chord("alt-f4")
+        time.sleep(0.5)
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(W - 172, H - TASKBAR_H + 22)
+        _, mm = _settings_wait_after(log, mark, r"wm: volume mixer opened apps=(\d+)", 20)
+        napps = int(mm.group(1))
+        if napps < 1:
+            raise SystemExit("taskbarclock: mixer lists no open app")
+        mx0 = W - 320 - 12
+        mh = 42 + napps * 40 + 8
+        my0 = H - TASKBAR_H - mh - 8
+        ry = my0 + 40
+        # Slider of the first open application, then mute toggle.
+        mark = _log_size(log)
+        mon.click(mx0 + 14 + 90, ry + 24)
+        _settings_wait_after(log, mark, r"wm: mixer app .+ volume \d+", 20)
+        mark = _log_size(log)
+        mon.click(mx0 + 320 - 52 + 14, ry - 3 + 11)
+        _settings_wait_after(log, mark, r"wm: mixer app .+ mute on", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-taskbarclock-mixer.png")
+        mark = _log_size(log)
+        mon.click(mx0 + 320 - 52 + 14, ry - 3 + 11)
+        _settings_wait_after(log, mark, r"wm: mixer app .+ mute off", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskbarclock -> clic droit horloge ouvre Ajuster la date et l'heure (page Heure et langue), clic droit volume ouvre le melangeur par application")
+
+
+def run_shellredirect_scenario(iso, shot=None):
+    """Command prompt: > and >>, | pipe, find/findstr filtering and a correct
+    ERRORLEVEL for each command."""
+    disk = _fresh_disk("shellredirect")
+    log, monp, qmpp = ("/tmp/wc-shellredirect.log", "/tmp/wc-shellredirect-mon", "/tmp/wc-shellredirect-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.15)
+
+        def send(cmd, pat, timeout=20):
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            time.sleep(0.12)
+            mark = _log_size(log)
+            mon.type_fast(cmd + "\n")
+            _settings_wait_after(log, mark, pat, timeout)
+            return mark
+
+        def check_el(want):
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            time.sleep(0.12)
+            mark = _log_size(log)
+            mon.type_fast("echo %errorlevel%\n")
+            _, m = _settings_wait_after(log, mark, r"shell: prompt exec 'echo (-?\d+)'", 20)
+            if m.group(1) != str(want):
+                raise SystemExit("shellredirect: ERRORLEVEL %s, want %d" % (m.group(1), want))
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 20)
+
+        send("echo alpha > /tmp/sr.txt", r"shell: redirect '>' -> /tmp/sr\.txt fd \d+")
+        time.sleep(0.3)
+        check_el(0)
+        send("findstr alpha /tmp/sr.txt", r"shell: findstr pattern=\"alpha\" matches=1")
+        check_el(0)
+        send("echo beta >> /tmp/sr.txt", r"shell: redirect '>>' -> /tmp/sr\.txt fd \d+")
+        time.sleep(0.3)
+        send("findstr alpha /tmp/sr.txt", r"shell: findstr pattern=\"alpha\" matches=1")
+        check_el(0)
+        send("findstr /n beta /tmp/sr.txt", r"shell: findstr pattern=\"beta\" matches=1")
+        check_el(0)
+        send("type /tmp/sr.txt", r"shell: type /tmp/sr\.txt \(11 bytes\)")
+        check_el(0)
+        # Pipe with find and quoted pattern, then findstr on the same listing.
+        send("dir | find \".txt\"", r"find: [1-9]\d* matches")
+        check_el(0)
+        send("dir | findstr \".txt\"", r"shell: findstr pattern=\"\.txt\" matches=[1-9]\d*")
+        _settings_wait(log, r"shell: findstr exited with 0", 10)
+        check_el(0)
+        # findstr output redirected, then filtered again.
+        send("findstr alpha /tmp/sr.txt > /tmp/sr2.txt", r"shell: redirect closed fd \d+")
+        send("type /tmp/sr2.txt", r"shell: type /tmp/sr2\.txt \(6 bytes\)")
+        check_el(0)
+        send("findstr beta /tmp/sr2.txt", r"shell: findstr pattern=\"beta\" matches=0")
+        check_el(1)
+        send("type /tmp/sr.txt | findstr zzz", r"shell: findstr exited with 1")
+        check_el(1)
+        send("findstr", r"shell: findstr exited with 2")
+        check_el(2)
+        time.sleep(0.3)
+        mon.click(tx + tw // 2, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-shellredirect.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: shellredirect -> > et >>, tube |, find/findstr avec motif entre guillemets et ERRORLEVEL 0/1/2 justes")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -22739,6 +22982,15 @@ def main():
         return
     if sc == "loginpin":
         run_loginpin_scenario(iso, shot)
+        return
+    if sc == "exlibs":
+        run_exlibs_scenario(iso, shot)
+        return
+    if sc == "taskbarclock":
+        run_taskbarclock_scenario(iso, shot)
+        return
+    if sc == "shellredirect":
+        run_shellredirect_scenario(iso, shot)
         return
     if sc == "shellcore":
         run_shellcore_scenario(iso, shot)

@@ -54,7 +54,7 @@ static void ata_delay(const struct ata_slot *d)
 
 static int ata_wait_not_busy(const struct ata_slot *d, uint8_t *status_out)
 {
-    for (int i = 0; i < 2000000; i++) {
+    for (int i = 0; i < 50000000; i++) {
         uint8_t s = inb(d->io + ATA_REG_STATUS);
         if (s == 0xFF)
             return -1;              /* floating bus: no controller/device */
@@ -69,7 +69,7 @@ static int ata_wait_not_busy(const struct ata_slot *d, uint8_t *status_out)
 
 static int ata_wait_drq(const struct ata_slot *d, uint8_t *status_out)
 {
-    for (int i = 0; i < 2000000; i++) {
+    for (int i = 0; i < 50000000; i++) {
         uint8_t s = inb(d->io + ATA_REG_STATUS);
         if (s & (ATA_SR_ERR | ATA_SR_DF)) {
             if (status_out)

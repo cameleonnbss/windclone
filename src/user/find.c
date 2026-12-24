@@ -374,7 +374,13 @@ void _start(int argc, char **argv)
     pat_len = 0;
     {
         const char *p = argv[i];
-        while (p[pat_len] != '\0' && pat_len < FIND_PAT_MAX - 1) {
+        unsigned plen = 0;
+        while (p[plen] != '\0') plen++;
+        if (plen >= 2 && p[0] == '"' && p[plen - 1] == '"') {
+            p++;
+            plen -= 2;
+        }
+        while (pat_len < plen && pat_len < FIND_PAT_MAX - 1) {
             pat[pat_len] = p[pat_len];
             pat_len++;
         }
