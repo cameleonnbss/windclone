@@ -462,6 +462,10 @@ static int laid_out;
 static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int qs_open, power_open, prev_qs_open, prev_power_open;
+static int mixer_open;
+static int mixer_vol[WIN_TOTAL];
+static int mixer_mute[WIN_TOTAL];
+static int mixer_ready;
 static int night_light = 0;
 /* Accessibility magnifier: 100 = off, otherwise 200/300/400 %. The viewport
  * is derived from the cursor so the visible zone follows the pointer. */
@@ -3868,6 +3872,117 @@ static int tray_app_ids(int *ids, int cap)
     return n;
 }
 
+/* --- simple per-application volume mixer (lot 37) --------------------- */
+#define MIXER_W 320
+#define MIXER_ROW 40
+static void mixer_ensure(void)
+{
+    if (mixer_ready) return;
+    for (int i = 0; i < WIN_TOTAL; i++) { mixer_vol[i] = 100; mixer_mute[i] = 0; }
+    mixer_ready = 1;
+}
+
+static void mixer_rect(int W, int H, int *x, int *y, int *h)
+{
+    int ids[8];
+    int n = tray_app_ids(ids, 8);
+    int hh = 42 + (n > 0 ? n : 1) * MIXER_ROW + 8;
+    *x = W - MIXER_W - 12;
+    if (*x < 4) *x = 4;
+    *y = H - TASKBAR_H - hh - 8;
+    if (*y < 4) *y = 4;
+    if (h) *h = hh;
+}
+
+static void draw_mixer(int W, int H)
+{
+    mixer_ensure();
+    int x, y, mh;
+    mixer_rect(W, H, &x, &y, &mh);
+    int mx = mouse_x(), my = mouse_y();
+    int ids[8];
+    int n = tray_app_ids(ids, 8);
+    gfx_blend_rect(x + 4, y + 4, MIXER_W, mh, C_BLACK, 80);
+    gfx_round_rect(x, y, MIXER_W, mh, 8, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, MIXER_W - 2, mh - 2, 7, C_WHITE);
+    gfx_blend_rect(x + 1, y + 1, MIXER_W - 2, mh - 2, gfx_rgb(0xFB, 0xFC, 0xFE), 230);
+    gfx_text_ui_bold(x + 14, y + 12, "Mélangeur de volume", C_INK);
+    gfx_text_ui(x + MIXER_W - 14 - gfx_text_ui_width("Par application"), y + 12,
+                "Par application", C_MUTED);
+    if (n == 0) {
+        gfx_text_ui(x + 14, y + 48, "Aucune application ouverte", C_MUTED);
+        return;
+    }
+    for (int k = 0; k < n; k++) {
+        int id = ids[k];
+        const char *title = wins[id].title ? wins[id].title : "Application";
+        int ry = y + 40 + k * MIXER_ROW;
+        gfx_text_ui_ellipsis(x + 14, ry, title, MIXER_W - 80, C_INK);
+        int mbx = x + MIXER_W - 52, mby = ry - 3;
+        int mhot = mx >= mbx && mx < mbx + 28 && my >= mby && my < mby + 22;
+        if (mhot) gfx_round_rect(mbx, mby, 28, 22, 4, C_HOVER);
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_TRAY_VOLUME, 16), 16, mbx + 6, mby + 3,
+                           mixer_mute[id] ? gfx_rgb(0xC4, 0x2B, 0x1C) : C_INK);
+        if (mixer_mute[id]) {
+            for (int i = 2; i < 13; i++) gfx_fill(mbx + i + 2, mby + 18 - i, 2, 2, gfx_rgb(0xC4, 0x2B, 0x1C));
+        }
+        int sx = x + 14, sw = MIXER_W - 76, sy = ry + 24;
+        int v = mixer_mute[id] ? 0 : mixer_vol[id];
+        gfx_round_rect(sx, sy, sw, 5, 2, gfx_rgb(0xD6, 0xD6, 0xD6));
+        gfx_round_rect(sx, sy, sw * v / 100, 5, 2, mixer_mute[id] ? C_MUTED : C_ACCENT);
+        int kx = sx + sw * v / 100 - 6;
+        if (kx < sx - 6) kx = sx - 6;
+        gfx_round_rect(kx, sy - 5, 12, 14, 6, C_ACCENT_DEEP);
+        gfx_round_rect(kx + 2, sy - 3, 8, 10, 4, C_WHITE);
+    }
+}
+
+static void mixer_click(int mx, int my, int W, int H)
+{
+    mixer_ensure();
+    int x, y, mh;
+    mixer_rect(W, H, &x, &y, &mh);
+    if (mx < x || mx >= x + MIXER_W || my < y || my >= y + mh) {
+        mixer_open = 0;
+        painted_once = 0;
+        klog("wm: volume mixer closed");
+        return;
+    }
+    int ids[8];
+    int n = tray_app_ids(ids, 8);
+    for (int k = 0; k < n; k++) {
+        int id = ids[k];
+        int ry = y + 40 + k * MIXER_ROW;
+        const char *title = wins[id].title ? wins[id].title : "Application";
+        int mbx = x + MIXER_W - 52, mby = ry - 3;
+        if (mx >= mbx && mx < mbx + 28 && my >= mby && my < mby + 22) {
+            mixer_mute[id] = !mixer_mute[id];
+            serial_write("wm: mixer app ");
+            serial_write(title);
+            serial_write(mixer_mute[id] ? " mute on\n" : " mute off\n");
+            klog("wm: mixer app %s mute=%d", title, mixer_mute[id]);
+            painted_once = 0;
+            return;
+        }
+        int sx = x + 14, sw = MIXER_W - 76, sy = ry + 24;
+        if (mx >= sx && mx < sx + sw && my >= sy - 8 && my < sy + 14) {
+            int v = (mx - sx) * 100 / sw;
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            mixer_vol[id] = v;
+            if (v > 0) mixer_mute[id] = 0;
+            serial_write("wm: mixer app ");
+            serial_write(title);
+            serial_write(" volume ");
+            serial_write_dec((uint64_t)v);
+            serial_write("\n");
+            klog("wm: mixer app %s volume=%d", title, v);
+            painted_once = 0;
+            return;
+        }
+    }
+}
+
 static void draw_taskbar(int W, int H)
 {
     if (taskbar_hidden) return;
@@ -6296,6 +6411,24 @@ static void handle_right_press(int mx, int my, int W, int H)
         anim_menu_start = 0;
     }
     cal_close_panel();
+    if (mixer_open) { mixer_open = 0; painted_once = 0; }
+    if (on_taskbar && mx >= W - 186 && mx < W - 158) {
+        if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+        if (power_open) power_open = 0;
+        if (notif_open) notif_open = 0;
+        clock_ctx_open = 0;
+        mixer_ensure();
+        mixer_open = 1;
+        painted_once = 0;
+        int mids[8];
+        int mn = tray_app_ids(mids, 8);
+        serial_write("wm: volume mixer opened apps=");
+        serial_write_dec((uint64_t)mn);
+        serial_write("\n");
+        klog("wm: volume mixer opened");
+        return;
+    }
     if (cal_clock_at(mx, my, W, H)) {
         clock_ctx_open = 1;
         painted_once = 0;
@@ -9653,6 +9786,10 @@ static void handle_press(int mx, int my, int W, int H)
             serial_write("wm: clock adjust datetime\n");
             klog("wm: clock adjust datetime");
         }
+        return;
+    }
+    if (mixer_open) {
+        mixer_click(mx, my, W, H);
         return;
     }
     if (desk_props_open) {
@@ -13951,6 +14088,11 @@ void desktop_frame(void)
             qs_rect(W, H, &qx, &qy);
             dmg_add(W, H, qx, qy, QS_W, QS_H);
         }
+        if (mixer_open) {
+            int mx0, my0, mh0;
+            mixer_rect(W, H, &mx0, &my0, &mh0);
+            dmg_add(W, H, mx0, my0, MIXER_W, mh0);
+        }
         if (power_open) {
             int px, py;
             power_rect(W, H, &px, &py);
@@ -14413,6 +14555,8 @@ void desktop_frame(void)
         draw_calendar(W, H);           /* the flyout hangs above the bar    */
     if (qs_open)
         draw_quicksettings(W, H);
+    if (mixer_open)
+        draw_mixer(W, H);
     if (tv_open)
         draw_taskview(W, H);
     if (power_open)

@@ -1230,6 +1230,7 @@ static void cmd_help(void)
     put_line("  COPY <A> <B>   DUPLIE UN FICHIER OCTET PAR OCTET");
     put_line("  FC <A> <B>     COMPARE DEUX FICHIERS (COMME CMD)");
     put_line("  FIND /I /N <CH> <F>  CHERCHE UN TEXTE (COMME CMD)");
+    put_line("  FINDSTR [/I] [/N] [/V] <CH> [F]  FILTRE UN FICHIER OU UN TUBE");
     put_line("  SORT /R <F>   TRIE LES LIGNES DUN FICHIER (COMME CMD)");
     put_line("  CERTUTIL -HASHFILE <F>  EMPREINTE SHA256 DUN FICHIER (COMME CMD)");
     put_line("  WHERE <NOM>    MONTRE LE CHEMIN DUN PROGRAMME (COMME CMD)");
@@ -2624,6 +2625,162 @@ static void cmd_dir2(int argc, const char *const *argv)
     shell_set_errorlevel(0);
 }
 
+/* findstr: filter text from a file or a pipe. Default is case-insensitive,
+ * like cmd's findstr; /i, /n and /v are accepted. ERRORLEVEL is 0 when at
+ * least one line matched, 1 when none matched, 2 on a bad command line or an
+ * unreadable file. */
+static int findstr_fold(int c)
+{
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+static int findstr_has(const char *line, int ll, const char *pat, int pl, int icase)
+{
+    if (pl <= 0 || pl > ll) return 0;
+    for (int i = 0; i + pl <= ll; i++) {
+        int j = 0;
+        for (; j < pl; j++) {
+            int a = (unsigned char)line[i + j];
+            int b = (unsigned char)pat[j];
+            if (icase) { a = findstr_fold(a); b = findstr_fold(b); }
+            if (a != b) break;
+        }
+        if (j == pl) return 1;
+    }
+    return 0;
+}
+
+static int findstr_scan(const char *buf, int len, const char *pat, int pl,
+                        int icase, int numbers, int invert, const char *prefix)
+{
+    int matches = 0, lineno = 0, start = 0;
+    for (int i = 0; i <= len; i++) {
+        if (i < len && buf[i] != '\n') continue;
+        int ll = i - start;
+        if (ll > 0 && buf[start + ll - 1] == '\r') ll--;
+        lineno++;
+        int hit = findstr_has(buf + start, ll, pat, pl, icase);
+        if ((hit ^ invert) != 0) {
+            char out[256]; int o = 0;
+            if (numbers) {
+                char dig[12]; int d = 0; int v = lineno;
+                if (v == 0) dig[d++] = '0';
+                while (v > 0) { dig[d++] = (char)('0' + v % 10); v /= 10; }
+                while (d > 0 && o < 250) out[o++] = dig[--d];
+                if (o < 250) out[o++] = ':';
+                if (o < 250) out[o++] = ' ';
+            }
+            if (prefix && prefix[0]) {
+                for (int k = 0; prefix[k] && o < 250; k++) out[o++] = prefix[k];
+            }
+            for (int k = 0; k < ll && o < 254; k++) out[o++] = buf[start + k];
+            out[o] = '\0';
+            put_line(out);
+            matches++;
+        }
+        start = i + 1;
+    }
+    return matches;
+}
+
+static void cmd_findstr(int argc, const char *const *argv)
+{
+    int icase = 1, numbers = 0, invert = 0;
+    const char *pat = NULL;
+    int argi = 1;
+    while (argi < argc) {
+        const char *a = argv[argi];
+        if (a[0] == '/' && a[1] != '\0' && a[2] == '\0') {
+            char f = (char)findstr_fold((unsigned char)a[1]);
+            if (f == 'i') { icase = 1; argi++; continue; }
+            if (f == 'n') { numbers = 1; argi++; continue; }
+            if (f == 'v') { invert = 1; argi++; continue; }
+        }
+        if ((a[0] == '/' && (a[1] == 'c' || a[1] == 'C') && a[2] == ':')) {
+            pat = a + 3;
+            argi++;
+            break;
+        }
+        break;
+    }
+    if (!pat && argi < argc) { pat = argv[argi++]; }
+    char patbuf[128]; int pl = 0;
+    if (!pat) {
+        put_line("FINDSTR: MOTIF MANQUANT.");
+        serial_write("shell: findstr refused - missing pattern\n");
+        shell_set_errorlevel(2);
+        serial_write("shell: findstr exited with 2\n");
+        return;
+    }
+    int pstart = 0, pend = 0;
+    while (pat[pend]) pend++;
+    if (pend >= 2 && pat[0] == '"' && pat[pend - 1] == '"') { pstart = 1; pend--; }
+    while (pstart < pend && pl < (int)sizeof patbuf - 1) patbuf[pl++] = pat[pstart++];
+    patbuf[pl] = '\0';
+    int matches = 0, errors = 0;
+    if (argi >= argc) {
+        if (pipe_in != NULL) {
+            matches += findstr_scan(pipe_in, (int)pipe_in_len, patbuf, pl, icase, numbers, invert, "");
+            serial_write("shell: findstr source=pipe matches=");
+            serial_write_dec((uint64_t)matches);
+            serial_write("\n");
+        } else {
+            put_line("FINDSTR: FICHIER OU TUBE REQUIS.");
+            serial_write("shell: findstr refused - no input\n");
+            errors++;
+        }
+    } else {
+        for (; argi < argc; argi++) {
+            const char *fp = argv[argi];
+            int use_pipe = (fp[0] == '-' && fp[1] == '\0');
+            char data[4096]; int len = 0;
+            if (use_pipe) {
+                if (pipe_in == NULL) { errors++; continue; }
+                len = (int)pipe_in_len;
+                if (len > (int)sizeof data) len = (int)sizeof data;
+                for (int k = 0; k < len; k++) data[k] = pipe_in[k];
+            } else {
+                int64_t fd = vfs_open(fp);
+                char sp[128];
+                if (fd < 0 && shell_path(fp, sp, (int)sizeof sp) == 0) fd = vfs_open(sp);
+                if (fd < 0) {
+                    put_line("FINDSTR: FICHIER INTROUVABLE.");
+                    serial_write("shell: findstr cannot open ");
+                    serial_write(fp);
+                    serial_write("\n");
+                    errors++;
+                    continue;
+                }
+                for (;;) {
+                    if (len >= (int)sizeof data) break;
+                    int64_t got = vfs_read((int)fd, data + len, (uint64_t)(sizeof data - len));
+                    if (got <= 0) break;
+                    len += (int)got;
+                }
+                vfs_close((int)fd);
+            }
+            int m = findstr_scan(data, len, patbuf, pl, icase, numbers, invert, "");
+            matches += m;
+            serial_write("shell: findstr source=");
+            serial_write(use_pipe ? "pipe" : fp);
+            serial_write(" matches=");
+            serial_write_dec((uint64_t)m);
+            serial_write("\n");
+        }
+    }
+    serial_write("shell: findstr pattern=\"");
+    serial_write(patbuf);
+    serial_write("\" matches=");
+    serial_write_dec((uint64_t)matches);
+    serial_write("\n");
+    int code = errors > 0 ? 2 : (matches > 0 ? 0 : 1);
+    shell_set_errorlevel(code);
+    serial_write("shell: findstr exited with ");
+    serial_write_dec((uint64_t)code);
+    serial_write("\n");
+}
+
 static void cmd_attrib(int argc, const char *const *argv)
 {
     if (argc < 3) {
@@ -3024,6 +3181,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_ver(argc, argv);
     else if (ci_equal(argv[0], "tree"))
         cmd_tree(argc, argv);
+    else if (ci_equal(argv[0], "findstr"))
+        cmd_findstr(argc, argv);
     else if (ci_equal(argv[0], "pause")) {
         put_line("APPUYEZ SUR UNE TOUCHE POUR CONTINUER...");
         shell_pause_wait = 1;

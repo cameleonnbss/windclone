@@ -3800,7 +3800,7 @@ static void upd_stage_result(int sha_checked, const char *pver)
     desktop_request_paint();
 }
 
-static void settings_update_download_start(void)
+static void __attribute__((unused)) settings_update_download_start(void)
 {
     if (upd_dl_pending) return;
     if (upd_staged) {
@@ -4029,7 +4029,7 @@ static void settings_update_poll(void)
             serial_write(upd_source[0] ? upd_source : "server");
             serial_write("\n");
         } else if (cmp == 0) {
-            set_copy(upd_result, "WindClone est à jour", (int)sizeof upd_result);
+            set_copy(upd_result, "À jour", (int)sizeof upd_result);
             upd_available = 0;
             serial_write("settings: update online ok installed=");
             serial_write(wc_version());
@@ -4094,8 +4094,19 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     (void)h; (void)mx; (void)my;
     settings_update_poll();
     settings_update_download_poll();
-    heading(x, y, "Mise à jour", "Version installee, telechargement et installation au redemarrage");
-    card(x, y + 64, w, 144);
+    static int page_logged;
+    if (!page_logged) {
+        page_logged = 1;
+        serial_write("settings: update page installed=");
+        serial_write(wc_version());
+        serial_write(" build=");
+        serial_write(__DATE__);
+        serial_write(" ");
+        serial_write(__TIME__);
+        serial_write("\n");
+    }
+    heading(x, y, "Mise à jour Windows", "Version installee et recherche de la derniere version en ligne");
+    card(x, y + 64, w, 176);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_UPDATE, 48), 48, x + 22, y + 84);
     gfx_text_ui_bold(x + 86, y + 84, "WindClone", C_INK_S);
     char vline[80]; int vn = 0;
@@ -4104,7 +4115,14 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     const char *ver = wc_version();
     for (int i = 0; ver[i] && vn < 78; i++) vline[vn++] = ver[i];
     vline[vn] = '\0';
-    gfx_text_ui(x + 86, y + 106, vline, C_MUTED_S);
+    gfx_text_ui(x + 86, y + 106, vline, C_INK_S);
+    char bline[96]; int bn = 0;
+    const char *bpre = "Date de build : ";
+    for (int i = 0; bpre[i] && bn < 60; i++) bline[bn++] = bpre[i];
+    const char *bd = __DATE__ " " __TIME__;
+    for (int i = 0; bd[i] && bn < 94; i++) bline[bn++] = bd[i];
+    bline[bn] = '\0';
+    gfx_text_ui(x + 86, y + 128, bline, C_MUTED_S);
     char lastline[80];
     int ln = 0;
     const char *pre = "Dernière vérification : ";
@@ -4112,22 +4130,15 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     const char *lv = upd_last[0] ? upd_last : "jamais";
     for (int i = 0; lv[i] && ln < 78; i++) lastline[ln++] = lv[i];
     lastline[ln] = '\0';
-    gfx_text_ui(x + 86, y + 132, lastline, C_MUTED_S);
-    gfx_text_ui_ellipsis(x + 22, y + 168, upd_result[0] ? upd_result : "Aucune vérification effectuée", w - 44,
+    gfx_text_ui(x + 86, y + 150, lastline, C_MUTED_S);
+    gfx_text_ui_bold(x + 22, y + 194, "État :", C_INK_S);
+    gfx_text_ui_ellipsis(x + 90, y + 194, upd_result[0] ? upd_result : "Aucune vérification effectuée", w - 112,
                          upd_result[0] ? C_INK_S : C_MUTED_S);
     gfx_round_rect(x, y + 244, 270, 36, 5, C_ACCENT_S);
-    gfx_text_ui(x + (270 - gfx_text_ui_width("Vérifier les mises à jour")) / 2, y + 253,
-                "Vérifier les mises à jour", C_WHITE_S);
-    int can_dl = (upd_available && !upd_staged) || upd_dl_pending;
-    int dx = x + 282;
-    gfx_round_rect(dx, y + 244, 300, 36, 5, can_dl ? C_ACCENT_S : C_BORDER_S);
-    const char *dl_label = upd_staged ? "Mise à jour prête : redémarrer" :
-                           upd_dl_pending ? "Téléchargement en cours..." :
-                           "Télécharger la mise à jour";
-    gfx_text_ui(dx + (300 - gfx_text_ui_width(dl_label)) / 2, y + 253,
-                dl_label, (can_dl || upd_staged) ? C_WHITE_S : C_MUTED_S);
-    gfx_text_ui(x, y + 300, "Compare la version installee avec l'API publique des releases GitHub.", C_MUTED_S);
-    gfx_text_ui(x, y + 324, "Le paquet et son empreinte SHA-256 sont verifies avant le redemarrage.", C_MUTED_S);
+    const char *btn = "Rechercher des mises à jour";
+    gfx_text_ui(x + (270 - gfx_text_ui_width(btn)) / 2, y + 253, btn, C_WHITE_S);
+    gfx_text_ui(x, y + 300, "Vérifie la dernière version en ligne (GitHub ou serveur configuré).", C_MUTED_S);
+    gfx_text_ui(x, y + 324, "Aucune installation n'est lancée depuis cette page.", C_MUTED_S);
 }
 
 static void page_security(int x, int y, int w, int h, int mx, int my)
@@ -4599,11 +4610,6 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int bx = cx, by = y + 24 + 244;
         if (mx >= bx && mx < bx + 270 && my >= by && my < by + 36) {
             settings_update_start();
-            return 1;
-        }
-        int dx = cx + 282;
-        if (mx >= dx && mx < dx + 300 && my >= by && my < by + 36) {
-            settings_update_download_start();
             return 1;
         }
         return 1;
