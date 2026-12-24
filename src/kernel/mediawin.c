@@ -1278,7 +1278,7 @@ static void draw_transport(int x, int y, int w, int h)
     while (nl > 0 && vn < 20) vb[vn++] = num[--nl];
     if (vn < 22) vb[vn++] = '%';
     vb[vn] = '\0';
-    gfx_text_ui(vx, pby + 20, vb, w11_muted());
+    gfx_text_ui(vx, pby - 15, vb, w11_muted());
 }
 
 static void draw_status_bar(int x, int y, int w, int h)
