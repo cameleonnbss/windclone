@@ -167,6 +167,7 @@ struct ntab {
     char *buf;
     int buf_cap;
     int buf_len, caret, scroll, dirty, has_file, sel_anchor, find_match;
+    int enc;
     char filename[128];
 };
 static struct ntab tabs[NTABS];
@@ -189,8 +190,13 @@ static int dlg_count = 0;
 static int dlg_sel = 0;
 static int dlg_overwrite = 0;
 static char dlg_overwrite_target[128];
+/* 0 UTF-8, 1 ANSI, 2 UTF-8 avec BOM, 3 UTF-16 LE */
 static int save_ansi = 0;
 static int save_crlf = 1;
+static int doc_enc = 0;
+static const char *note_enc_name(int e) {
+    return e == 1 ? "ANSI" : e == 2 ? "UTF-8 BOM" : e == 3 ? "UTF-16 LE" : "UTF-8";
+}
 static char saved_msg[32];
 static uint64_t saved_msg_until = 0;
 static char find_text[64];
@@ -367,6 +373,7 @@ static int buf_ensure(int need){
 }
 
 static void reset_doc(void){
+    doc_enc = 0;
     if (!buf) buf_ensure(4096);
     buf_len=0; if (buf) buf[0]='\0'; caret=0; scroll=0; dirty=0;
     sel_anchor=-1; find_match=-1; vcount=0;
@@ -919,7 +926,7 @@ static void open_dialog(int kind,const char *dir){
     log_dlg_dir();
     if(kind==DLG_SAVEAS){
         serial_write("notewin: saveas encoding=");
-        serial_write(save_ansi?"ANSI":"UTF-8");
+        serial_write(note_enc_name(save_ansi));
         serial_write(" eol=");
         serial_write(save_crlf?"CRLF":"LF");
         serial_write("\n");
@@ -947,6 +954,7 @@ static void tab_load(int idx){
     for (int i = 0; i <= t->buf_len; i++) buf[i] = t->buf ? t->buf[i] : 0;
     buf_len=t->buf_len; caret=t->caret; scroll=t->scroll; dirty=t->dirty;
     has_file=t->has_file; sel_anchor=t->sel_anchor; find_match=t->find_match;
+    doc_enc=t->enc; save_ansi=t->enc;
     vcount=0;
     undo_reset();
     int i=0; while(t->filename[i] && i<127){ filename[i]=t->filename[i]; i++; } filename[i]='\0';
@@ -1018,7 +1026,61 @@ static void tab_close_request(int idx)
     }
     tab_close();
 }
-static void do_new(void){ reset_doc(); has_file=0; filename[0]='\0'; tab_save(); }
+static void do_new(void){ reset_doc(); doc_enc=0; save_ansi=0; has_file=0; filename[0]='\0'; tab_save(); }
+static int note_is_utf8_valid(const unsigned char *b, int n)
+{
+    int i = 0;
+    while (i < n) {
+        unsigned c = b[i];
+        if (c < 0x80) { i++; continue; }
+        if ((c & 0xE0) == 0xC0) {
+            if (i + 1 >= n || (b[i+1] & 0xC0) != 0x80) return 0;
+            if (c < 0xC2) return 0;
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 >= n || (b[i+1] & 0xC0) != 0x80 || (b[i+2] & 0xC0) != 0x80) return 0;
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            if (i + 3 >= n || (b[i+1] & 0xC0) != 0x80 || (b[i+2] & 0xC0) != 0x80 ||
+                (b[i+3] & 0xC0) != 0x80) return 0;
+            i += 4;
+        } else return 0;
+    }
+    return 1;
+}
+
+static unsigned note_cp1252(unsigned c)
+{
+    switch (c) {
+    case 0x80: return 0x20AC; case 0x82: return 0x201A; case 0x83: return 0x0192;
+    case 0x84: return 0x201E; case 0x85: return 0x2026; case 0x86: return 0x2020;
+    case 0x87: return 0x2021; case 0x88: return 0x02C6; case 0x89: return 0x2030;
+    case 0x8A: return 0x0160; case 0x8B: return 0x2039; case 0x8C: return 0x0152;
+    case 0x8E: return 0x017D; case 0x91: return 0x2018; case 0x92: return 0x2019;
+    case 0x93: return 0x201C; case 0x94: return 0x201D; case 0x95: return 0x2022;
+    case 0x96: return 0x2013; case 0x97: return 0x2014; case 0x98: return 0x02DC;
+    case 0x99: return 0x2122; case 0x9A: return 0x0161; case 0x9B: return 0x203A;
+    case 0x9C: return 0x0153; case 0x9E: return 0x017E; case 0x9F: return 0x0178;
+    default: return c;
+    }
+}
+
+static int note_put_utf8(char *out, int cap, int o, unsigned cp)
+{
+    if (cp < 0x80) {
+        if (o < cap) out[o++] = (char)cp;
+    } else if (cp < 0x800) {
+        if (o + 1 < cap) { out[o++] = (char)(0xC0 | (cp >> 6)); out[o++] = (char)(0x80 | (cp & 0x3F)); }
+    } else {
+        if (o + 2 < cap) {
+            out[o++] = (char)(0xE0 | (cp >> 12));
+            out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            out[o++] = (char)(0x80 | (cp & 0x3F));
+        }
+    }
+    return o;
+}
+
 static void do_open_path(const char *p){
     int fd = vfs_open(p);
     if(fd<0) return;
@@ -1037,19 +1099,95 @@ static void do_open_path(const char *p){
         if (too_big) break;
     }
     vfs_close(fd);
+    int raw_total = total;
+    int enc = 0;
+    unsigned char *raw = (unsigned char *)buf;
+    if (total >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) {
+        enc = 2;
+        for (int i = 3; i < total; i++) buf[i - 3] = buf[i];
+        total -= 3;
+    } else if (total >= 2 && raw[0] == 0xFF && raw[1] == 0xFE) {
+        enc = 3;
+        int in = 2;
+        int outlen = 0;
+        int cap = (total - 2) * 2 + 4;
+        if (cap > DOC_MAX) cap = DOC_MAX;
+        char *tmp = (char *)kmalloc(cap);
+        if (tmp) {
+            while (in + 1 < total && outlen < cap - 4) {
+                unsigned lo = raw[in], hi = raw[in + 1];
+                in += 2;
+                unsigned cp = lo | (hi << 8);
+                if (cp >= 0xD800 && cp <= 0xDBFF && in + 1 < total) {
+                    unsigned lo2 = raw[in], hi2 = raw[in + 1];
+                    unsigned cp2 = lo2 | (hi2 << 8);
+                    if (cp2 >= 0xDC00 && cp2 <= 0xDFFF) {
+                        in += 2;
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (cp2 - 0xDC00);
+                    }
+                }
+                if (cp < 0x80) {
+                    if (outlen < cap) tmp[outlen++] = (char)cp;
+                } else if (cp < 0x800) {
+                    tmp[outlen++] = (char)(0xC0 | (cp >> 6));
+                    tmp[outlen++] = (char)(0x80 | (cp & 0x3F));
+                } else if (cp < 0x10000) {
+                    tmp[outlen++] = (char)(0xE0 | (cp >> 12));
+                    tmp[outlen++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    tmp[outlen++] = (char)(0x80 | (cp & 0x3F));
+                } else {
+                    tmp[outlen++] = (char)(0xF0 | (cp >> 18));
+                    tmp[outlen++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                    tmp[outlen++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    tmp[outlen++] = (char)(0x80 | (cp & 0x3F));
+                }
+            }
+            if (buf_ensure(outlen + 1)) {
+                for (int i = 0; i < outlen; i++) buf[i] = tmp[i];
+                buf_len = outlen;
+            } else buf_len = 0;
+            kfree(tmp);
+        } else buf_len = 0;
+        total = buf_len;
+    } else if (!note_is_utf8_valid(raw, total)) {
+        enc = 1;
+        int outlen = 0;
+        int cap = total * 2 + 4;
+        if (cap > DOC_MAX) cap = DOC_MAX;
+        char *tmp = (char *)kmalloc(cap);
+        if (tmp) {
+            for (int i = 0; i < total && outlen < cap - 4; i++) {
+                unsigned cp = raw[i] < 0x80 ? raw[i] : note_cp1252(raw[i]);
+                outlen = note_put_utf8(tmp, cap, outlen, cp);
+            }
+            if (buf_ensure(outlen + 1)) {
+                for (int i = 0; i < outlen; i++) buf[i] = tmp[i];
+                buf_len = outlen;
+            } else buf_len = 0;
+            kfree(tmp);
+        } else buf_len = 0;
+        total = buf_len;
+    }
     buf_len = total;
     if (buf && buf_cap > 0) buf[buf_len] = '\0';
     caret = 0; dirty = 0;
     undo_reset();
+    doc_enc = enc;
+    save_ansi = enc;
     if (too_big) serial_write("notewin: file too large, truncated at limit\n");
     set_filename(p); has_file = 1;
     desktop_note_recent(p);
     tab_save();
+    serial_write("notewin: opened encoding ");
+    serial_write(note_enc_name(enc));
+    serial_write("\n");
     serial_write("wm: notewin opened ");
     serial_write(p);
     serial_write(" ");
-    serial_write_dec((uint64_t)total);
-    serial_write(" bytes\n");
+    serial_write_dec((uint64_t)raw_total);
+    serial_write(" bytes encoding=");
+    serial_write(note_enc_name(enc));
+    serial_write("\n");
 }
 
 void notewin_drop_file(const char *path)
@@ -1100,11 +1238,67 @@ static int ansi_byte(unsigned cp)
     }
 }
 
+static int saved_flush(int fd, unsigned char *out, int *on, int *total)
+{
+    if (*on <= 0) return 0;
+    if (vfs_write(fd, out, (uint64_t)*on) != *on) return -1;
+    *total += *on;
+    *on = 0;
+    return 0;
+}
+
+static int saved_cp(int fd, unsigned char *out, int *on, int *total, unsigned cp, int enc)
+{
+    if (enc == 3) {
+        if (*on >= 508) { if (saved_flush(fd, out, on, total) < 0) return -1; }
+        if (cp <= 0xFFFF) {
+            out[(*on)++] = (unsigned char)(cp & 0xFF);
+            out[(*on)++] = (unsigned char)((cp >> 8) & 0xFF);
+        } else {
+            cp -= 0x10000;
+            unsigned hi = 0xD800 + (cp >> 10);
+            unsigned lo = 0xDC00 + (cp & 0x3FF);
+            out[(*on)++] = (unsigned char)(hi & 0xFF); out[(*on)++] = (unsigned char)(hi >> 8);
+            out[(*on)++] = (unsigned char)(lo & 0xFF); out[(*on)++] = (unsigned char)(lo >> 8);
+        }
+        return 0;
+    }
+    if (enc == 1) {
+        if (*on >= 511) { if (saved_flush(fd, out, on, total) < 0) return -1; }
+        out[(*on)++] = (unsigned char)ansi_byte(cp);
+        return 0;
+    }
+    if (cp < 0x80) {
+        if (*on >= 511) { if (saved_flush(fd, out, on, total) < 0) return -1; }
+        out[(*on)++] = (unsigned char)cp;
+    } else if (cp < 0x800) {
+        if (*on >= 510) { if (saved_flush(fd, out, on, total) < 0) return -1; }
+        out[(*on)++] = (unsigned char)(0xC0 | (cp >> 6));
+        out[(*on)++] = (unsigned char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        if (*on >= 509) { if (saved_flush(fd, out, on, total) < 0) return -1; }
+        out[(*on)++] = (unsigned char)(0xE0 | (cp >> 12));
+        out[(*on)++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*on)++] = (unsigned char)(0x80 | (cp & 0x3F));
+    } else {
+        if (*on >= 508) { if (saved_flush(fd, out, on, total) < 0) return -1; }
+        out[(*on)++] = (unsigned char)(0xF0 | (cp >> 18));
+        out[(*on)++] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F));
+        out[(*on)++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*on)++] = (unsigned char)(0x80 | (cp & 0x3F));
+    }
+    return 0;
+}
+
 static int write_saved_text(int fd)
 {
     unsigned char out[512];
-    int on = 0;
-    int total = 0;
+    int on = 0, total = 0;
+    if (save_ansi == 2) {
+        out[on++] = 0xEF; out[on++] = 0xBB; out[on++] = 0xBF;
+    } else if (save_ansi == 3) {
+        out[on++] = 0xFF; out[on++] = 0xFE;
+    }
     int i = 0;
     while (i < buf_len) {
         unsigned char c = (unsigned char)buf[i++];
@@ -1121,32 +1315,24 @@ static int write_saved_text(int fd)
                      ((unsigned)((unsigned char)buf[i] & 0x3F) << 6) |
                      ((unsigned char)buf[i + 1] & 0x3F);
                 i += 2;
+            } else if ((c & 0xF8) == 0xF0 && i + 2 < buf_len &&
+                       ((unsigned char)buf[i] & 0xC0) == 0x80 &&
+                       ((unsigned char)buf[i + 1] & 0xC0) == 0x80 &&
+                       ((unsigned char)buf[i + 2] & 0xC0) == 0x80) {
+                cp = ((unsigned)(c & 0x07) << 18) |
+                     ((unsigned)((unsigned char)buf[i] & 0x3F) << 12) |
+                     ((unsigned)((unsigned char)buf[i + 1] & 0x3F) << 6) |
+                     ((unsigned char)buf[i + 2] & 0x3F);
+                i += 3;
             }
         }
         if (cp == '\n' && save_crlf) {
-            if (on >= 510) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
-            out[on++] = '\r';
+            if (saved_cp(fd, out, &on, &total, '\r', save_ansi) < 0) return -1;
         }
-        if (save_ansi) {
-            int b = ansi_byte(cp);
-            if (on >= 511) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
-            out[on++] = (unsigned char)b;
-        } else if (cp < 0x80) {
-            if (on >= 511) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
-            out[on++] = (unsigned char)cp;
-        } else if (cp < 0x800) {
-            if (on >= 510) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
-            out[on++] = (unsigned char)(0xC0 | (cp >> 6));
-            out[on++] = (unsigned char)(0x80 | (cp & 0x3F));
-        } else {
-            if (on >= 509) { if (vfs_write(fd, out, (uint64_t)on) != on) return -1; total += on; on = 0; }
-            out[on++] = (unsigned char)(0xE0 | (cp >> 12));
-            out[on++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
-            out[on++] = (unsigned char)(0x80 | (cp & 0x3F));
-        }
+        if (saved_cp(fd, out, &on, &total, cp, save_ansi) < 0) return -1;
     }
-    if (on > 0 && vfs_write(fd, out, (uint64_t)on) != on) return -1;
-    return total + on;
+    if (saved_flush(fd, out, &on, &total) < 0) return -1;
+    return total;
 }
 
 static void do_save(void){
@@ -1176,11 +1362,12 @@ static void do_save(void){
         vfs_close(fd);
         if(written < 0) written = 0;
         dirty=0;
+        doc_enc = save_ansi;
         disk_save();
         serial_write("wm: notewin saved ");
         serial_write(p);
         serial_write(" encoding=");
-        serial_write(save_ansi ? "ANSI" : "UTF-8");
+        serial_write(note_enc_name(save_ansi));
         serial_write(" eol=");
         serial_write(save_crlf ? "CRLF" : "LF");
         serial_write(" bytes=");
@@ -1878,10 +2065,12 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
             return;
         }
         if(dlg==DLG_SAVEAS && my>=dy+52 && my<dy+52+22){
-            if(mx>=dx+230 && mx<dx+290){ save_ansi=0; serial_write("notewin: encoding UTF-8\n"); return; }
-            if(mx>=dx+294 && mx<dx+344){ save_ansi=1; serial_write("notewin: encoding ANSI\n"); return; }
+            if(mx>=dx+230 && mx<dx+290){ save_ansi=0; doc_enc=0; serial_write("notewin: encoding UTF-8\n"); return; }
+            if(mx>=dx+294 && mx<dx+344){ save_ansi=1; doc_enc=1; serial_write("notewin: encoding ANSI\n"); return; }
             if(mx>=dx+356 && mx<dx+412){ save_crlf=1; serial_write("notewin: eol CRLF\n"); return; }
             if(mx>=dx+416 && mx<dx+460){ save_crlf=0; serial_write("notewin: eol LF\n"); return; }
+            if(mx>=dx+470 && mx<dx+542){ save_ansi=2; doc_enc=2; serial_write("notewin: encoding UTF-8 BOM\n"); return; }
+            if(mx>=dx+546 && mx<dx+618){ save_ansi=3; doc_enc=3; serial_write("notewin: encoding UTF-16 LE\n"); return; }
         }
         int by=dy+dh-28;
         int okx=dx+dw-176, cx=dx+dw-88;
@@ -2095,18 +2284,24 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_text_ui(dx+102,dy+57,"Nouveau dossier",N_INK);
         if(dlg==DLG_SAVEAS){
             uint32_t acc=gfx_rgb(0x00,0x78,0xD4);
-            gfx_fill(dx+230,dy+52,60,22,save_ansi?N_BTN:acc);
+            gfx_fill(dx+230,dy+52,60,22,save_ansi==0?acc:N_BTN);
             gfx_frame(dx+230,dy+52,60,22,N_EDGE);
-            gfx_text_ui(dx+240,dy+57,"UTF-8",save_ansi?N_INK:gfx_rgb(0xFF,0xFF,0xFF));
-            gfx_fill(dx+294,dy+52,50,22,save_ansi?acc:N_BTN);
+            gfx_text_ui(dx+240,dy+57,"UTF-8",save_ansi==0?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
+            gfx_fill(dx+294,dy+52,50,22,save_ansi==1?acc:N_BTN);
             gfx_frame(dx+294,dy+52,50,22,N_EDGE);
-            gfx_text_ui(dx+303,dy+57,"ANSI",save_ansi?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
+            gfx_text_ui(dx+303,dy+57,"ANSI",save_ansi==1?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
             gfx_fill(dx+356,dy+52,56,22,save_crlf?acc:N_BTN);
             gfx_frame(dx+356,dy+52,56,22,N_EDGE);
             gfx_text_ui(dx+365,dy+57,"CRLF",save_crlf?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
             gfx_fill(dx+416,dy+52,44,22,save_crlf?N_BTN:acc);
             gfx_frame(dx+416,dy+52,44,22,N_EDGE);
             gfx_text_ui(dx+427,dy+57,"LF",save_crlf?N_INK:gfx_rgb(0xFF,0xFF,0xFF));
+            gfx_fill(dx+470,dy+52,72,22,save_ansi==2?acc:N_BTN);
+            gfx_frame(dx+470,dy+52,72,22,N_EDGE);
+            gfx_text_ui(dx+476,dy+57,"UTF-8 BOM",save_ansi==2?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
+            gfx_fill(dx+546,dy+52,72,22,save_ansi==3?acc:N_BTN);
+            gfx_frame(dx+546,dy+52,72,22,N_EDGE);
+            gfx_text_ui(dx+553,dy+57,"UTF-16 LE",save_ansi==3?gfx_rgb(0xFF,0xFF,0xFF):N_INK);
         } else {
             gfx_text_ui(dx+230,dy+57,"Dossiers et fichiers :",N_MUTED);
         }
@@ -2287,8 +2482,13 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_text_ui(x + 8, sy + 4, sb, N_INK);
         if(saved_msg[0] && timer_ticks() < saved_msg_until)
             gfx_text_ui(x + w/2 - gfx_text_ui_width(saved_msg)/2, sy + 4, saved_msg, gfx_rgb(0x10,0x7C,0x10));
-        const char *enc = save_ansi ? "Encodage : ANSI" : "Encodage : UTF-8";
-        gfx_text_ui(x + w - 8 - gfx_text_ui_width(enc), sy + 4, enc, N_MUTED);
+        char encbuf[48]; int en = 0;
+        const char *epre = "Encodage : ";
+        while (*epre && en < 40) encbuf[en++] = *epre++;
+        const char *enm = note_enc_name(doc_enc);
+        while (*enm && en < 46) encbuf[en++] = *enm++;
+        encbuf[en] = '\0';
+        gfx_text_ui(x + w - 8 - gfx_text_ui_width(encbuf), sy + 4, encbuf, N_MUTED);
     }
     if (drop_pending) {
         int dx = x + w/4, dy = y + h/3, dw = w/2, dh = 98;

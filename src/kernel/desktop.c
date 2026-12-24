@@ -11328,6 +11328,8 @@ static uint8_t login_account_salt[MAX_ACCOUNTS][16];
 static int login_account_has_salt[MAX_ACCOUNTS];
 static uint8_t login_account_hash[MAX_ACCOUNTS][32];
 static int login_account_has_pw[MAX_ACCOUNTS];
+static uint8_t login_account_pin_hash[MAX_ACCOUNTS][32];
+static int login_account_has_pin[MAX_ACCOUNTS];
 static int login_account_count = 0;
 static int login_sel_account = 0;
 static int login_create_mode = 0;
@@ -11396,10 +11398,10 @@ static void login_load_accounts(void)
                 while (*nl && *nl != '\n') nl++;
                 *nl = '\0';
                 /* parse fields */
-                char *f[5]; int fi = 0; char *q = p;
+                char *f[8]; int fi = 0; char *q = p;
                 f[0] = q;
                 while (*q) {
-                    if (*q == '|') { *q = '\0'; f[++fi] = q + 1; }
+                    if (*q == '|') { *q = '\0'; if (fi < 7) f[++fi] = q + 1; }
                     q++;
                 }
                 if (fi >= 4 && f[0][0] != '\0') {
@@ -11414,6 +11416,12 @@ static void login_load_accounts(void)
                     login_account_has_salt[i] = 1;
                     from_hex(f[3], login_account_hash[i], 32);
                     login_account_has_pw[i] = (f[4][0] == '1');
+                    login_account_has_pin[i] = 0;
+                    memset(login_account_pin_hash[i], 0, 32);
+                    if (fi >= 6) {
+                        login_account_has_pin[i] = (f[5][0] == '1');
+                        if (fi >= 6 && f[6][0]) from_hex(f[6], login_account_pin_hash[i], 32);
+                    }
                 }
                 p = nl + 1;
             }
@@ -11427,6 +11435,8 @@ static void login_load_accounts(void)
         login_account_avatars[0] = 0;
         login_account_has_salt[0] = 0;
         login_account_has_pw[0] = 0;
+        login_account_has_pin[0] = 0;
+        memset(login_account_pin_hash[0], 0, 32);
         login_account_count = 1;
     }
     login_sel_account = 0;
@@ -11456,6 +11466,11 @@ static void login_save_accounts(void)
         for (int j = 0; hex[j]; j++) buf[o++] = hex[j];
         buf[o++] = '|';
         buf[o++] = login_account_has_pw[i] ? '1' : '0';
+        buf[o++] = '|';
+        buf[o++] = login_account_has_pin[i] ? '1' : '0';
+        buf[o++] = '|';
+        to_hex(login_account_pin_hash[i], 32, hex);
+        for (int j = 0; hex[j]; j++) buf[o++] = hex[j];
         buf[o++] = '\n';
     }
     buf[o] = '\0';
@@ -11480,6 +11495,63 @@ static void login_hash_of(const char *s, int n, uint8_t out[32])
     sha256_final(&c, out);
 }
 
+static void login_pin_hash_for(int i, const char *pin, int n, uint8_t out[32])
+{
+    sha256_ctx c;
+    sha256_init(&c);
+    if (i >= 0 && i < login_account_count && login_account_has_salt[i])
+        sha256_update(&c, login_account_salt[i], 16);
+    sha256_update(&c, "pin:", 4);
+    sha256_update(&c, pin, (size_t)n);
+    sha256_final(&c, out);
+}
+
+int desktop_account_has_pin(void)
+{
+    int i = login_sel_account;
+    if (i < 0 || i >= login_account_count) return 0;
+    return login_account_has_pin[i] ? 1 : 0;
+}
+
+int desktop_account_set_pin(const char *pin)
+{
+    int i = login_sel_account;
+    if (i < 0 || i >= login_account_count) return -3;
+    if (!pin) return -1;
+    int n = 0; while (pin[n]) n++;
+    if (n != 4) return -1;
+    for (int k = 0; k < 4; k++)
+        if (pin[k] < '0' || pin[k] > '9') return -1;
+    if (!login_account_has_salt[i]) {
+        for (int k = 0; k < 16; k++)
+            login_account_salt[i][k] = (uint8_t)(timer_ticks() + (uint64_t)i * 53 + (uint64_t)k * 37 + (unsigned char)pin[0] * 7);
+        login_account_has_salt[i] = 1;
+    }
+    login_pin_hash_for(i, pin, 4, login_account_pin_hash[i]);
+    login_account_has_pin[i] = 1;
+    login_save_accounts();
+    login_sync_from_account(i);
+    disk_save();
+    serial_write("account: pin set user=");
+    serial_write(login_account_names[i]);
+    serial_write("\n");
+    return 0;
+}
+
+int desktop_account_clear_pin(void)
+{
+    int i = login_sel_account;
+    if (i < 0 || i >= login_account_count) return -3;
+    login_account_has_pin[i] = 0;
+    memset(login_account_pin_hash[i], 0, 32);
+    login_save_accounts();
+    disk_save();
+    serial_write("account: pin cleared user=");
+    serial_write(login_account_names[i]);
+    serial_write("\n");
+    return 0;
+}
+
 static void login_rects(int W, int H, int *x, int *y)
 {
     *x = (W - LOGIN_W) / 2;
@@ -11494,12 +11566,59 @@ static void login_attempt(void)
         login_err = 1;
         login_pw_len = 0;
         login_pw[0] = '\0';
+        serial_write("wm: login locked out user=");
+        serial_write(login_account_names[login_sel_account]);
+        serial_write("\n");
         klog("wm: login locked out");
         return;
     }
-    login_lockout_until = 0;
+    if (login_lockout_until != 0) {
+        login_lockout_until = 0;
+        login_fail_count = 0;
+    }
 
-    if (login_has_pw) {
+    int sel = login_sel_account;
+    int has_pin = (sel >= 0 && sel < login_account_count && login_account_has_pin[sel]);
+    int pin_tried = 0, pin_ok = 0;
+    if (has_pin) {
+        if (login_pw_len == 4) {
+            int digits = 1;
+            for (int k = 0; k < 4; k++)
+                if (login_pw[k] < '0' || login_pw[k] > '9') digits = 0;
+            if (digits) {
+                pin_tried = 1;
+                uint8_t ph[32];
+                login_pin_hash_for(sel, login_pw, 4, ph);
+                if (memcmp(ph, login_account_pin_hash[sel], 32) == 0) pin_ok = 1;
+            }
+        } else if (!login_account_has_pw[sel] && login_pw_len > 0) {
+            pin_tried = 1;
+        }
+    }
+    if (pin_ok) {
+        login_fail_count = 0;
+        serial_write("wm: login pin ok user=");
+        serial_write(login_account_names[sel]);
+        serial_write("\n");
+        klog("wm: login pin ok");
+    } else if (pin_tried) {
+        login_fail_count++;
+        login_err = 1;
+        login_pw_len = 0;
+        login_pw[0] = '\0';
+        serial_write("wm: login refused attempt ");
+        serial_write_dec((uint64_t)login_fail_count);
+        serial_write("\n");
+        klog("wm: login refused");
+        if (login_fail_count >= 5) {
+            login_lockout_until = timer_ticks() + 3000;
+            serial_write("wm: account locked user=");
+            serial_write(login_account_names[sel]);
+            serial_write(" attempts=5 lockout=30s\n");
+            klog("wm: account locked after 5 attempts");
+        }
+        return;
+    } else if (login_has_pw) {
         if (login_locked && login_pw_len == 0) {
             login_err = 1;
             serial_write("wm: unlock password required\n");
@@ -11517,10 +11636,12 @@ static void login_attempt(void)
             serial_write_dec((uint64_t)login_fail_count);
             serial_write("\n");
             klog("wm: login refused");
-            if (login_fail_count >= 3) {
+            if (login_fail_count >= 5) {
                 login_lockout_until = timer_ticks() + 3000;
-                login_fail_count = 0;
-                klog("wm: login 30s lockout");
+                serial_write("wm: account locked user=");
+                serial_write(login_account_names[sel]);
+                serial_write(" attempts=5 lockout=30s\n");
+                klog("wm: account locked after 5 attempts");
             }
             return;
         }
@@ -11529,7 +11650,12 @@ static void login_attempt(void)
             klog("wm: unlock password ok");
         }
         login_fail_count = 0;
-    } else if (!login_locked && login_pw_len > 0) {
+    } else if (has_pin && login_locked && login_pw_len == 0) {
+        login_err = 1;
+        serial_write("wm: unlock password required\n");
+        klog("wm: unlock password required");
+        return;
+    } else if (!login_locked && !has_pin && login_pw_len > 0) {
         if (!login_has_salt) {
             for (int i = 0; i < 16; i++) login_salt[i] = (uint8_t)(timer_ticks() + i * 37);
             login_has_salt = 1;
@@ -11562,7 +11688,6 @@ static void login_attempt(void)
     serial_write("\n");
     klog("wm: login session");
 }
-
 int desktop_account_has_password(void)
 {
     return login_has_pw;
@@ -11596,9 +11721,11 @@ int desktop_account_change_password(const char *oldp, const char *newp)
     int nl = 0; while (np[nl]) nl++;
     if (nl == 0) return -2;
     if (nl > 31) return -4;
-    for (int k = 0; k < 16; k++)
-        login_account_salt[i][k] = (uint8_t)(timer_ticks() + (uint64_t)i * 53 + (uint64_t)k * 37 + (unsigned char)np[0] * 11);
-    login_account_has_salt[i] = 1;
+    if (!login_account_has_salt[i]) {
+        for (int k = 0; k < 16; k++)
+            login_account_salt[i][k] = (uint8_t)(timer_ticks() + (uint64_t)i * 53 + (uint64_t)k * 37 + (unsigned char)np[0] * 11);
+        login_account_has_salt[i] = 1;
+    }
     sha256_ctx c; sha256_init(&c);
     sha256_update(&c, login_account_salt[i], 16);
     sha256_update(&c, np, (size_t)nl);
@@ -11668,6 +11795,8 @@ int desktop_account_add(const char *name, const char *password)
     if (pl > 0) sha256_update(&c, pw, (size_t)pl);
     sha256_final(&c, login_account_hash[i]);
     login_account_has_pw[i] = pl > 0 ? 1 : 0;
+    login_account_has_pin[i] = 0;
+    memset(login_account_pin_hash[i], 0, 32);
     login_save_accounts();
     settings_ensure_account_profile(name);
     serial_write("wm: account added ");
@@ -12267,6 +12396,8 @@ static void login_key(int ch)
                         login_account_has_salt[i] = login_account_has_salt[i+1];
                         memcpy(login_account_hash[i], login_account_hash[i+1], 32);
                         login_account_has_pw[i] = login_account_has_pw[i+1];
+                        memcpy(login_account_pin_hash[i], login_account_pin_hash[i+1], 32);
+                        login_account_has_pin[i] = login_account_has_pin[i+1];
                     }
                     login_account_count--;
                     if (login_sel_account >= login_account_count) login_sel_account = login_account_count - 1;
@@ -12328,6 +12459,8 @@ static void login_key(int ch)
                 sha256_update(&c, login_pw, login_pw_len);
                 sha256_final(&c, login_account_hash[i]);
                 login_account_has_pw[i] = (login_pw_len > 0);
+                login_account_has_pin[i] = 0;
+                memset(login_account_pin_hash[i], 0, 32);
                 login_save_accounts();
             }
             login_create_mode = 0;
@@ -12649,7 +12782,10 @@ static void draw_login(int W, int H)
                     y + 168, tr("francais_azerty"), C_WHITE);
         gfx_text_ui(x + 322 + (266 - gfx_text_ui_width("English (QWERTY)")) / 2,
                     y + 168, "English (QWERTY)", C_WHITE);
-        gfx_text_ui(x + 40, y + 214, "Mot de passe", gfx_rgb(0xD8, 0xE2, 0xEE));
+        gfx_text_ui(x + 40, y + 214,
+                    login_sel_account >= 0 && login_sel_account < login_account_count &&
+                    login_account_has_pin[login_sel_account] ?
+                    "Mot de passe ou code PIN (4 chiffres)" : "Mot de passe", gfx_rgb(0xD8, 0xE2, 0xEE));
         gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5, gfx_rgb(0x24, 0x2C, 0x38));
         {
             char mask[65];
@@ -12772,7 +12908,10 @@ static void draw_login(int W, int H)
                 !login_azerty ? C_WHITE : C_INK);
 
     if (login_create_mode != 2) {
-    gfx_text_ui(x + 40, y + 214, "Mot de passe (facultatif)", C_INK);
+    gfx_text_ui(x + 40, y + 214,
+                login_sel_account >= 0 && login_sel_account < login_account_count &&
+                login_account_has_pin[login_sel_account] ?
+                "Mot de passe ou code PIN (4 chiffres)" : "Mot de passe (facultatif)", C_INK);
     gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5, C_WHITE);
     gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5,
                    login_err ? gfx_rgb(0xC4, 0x2B, 0x1C) : C_CHROME_EDGE);
@@ -12783,15 +12922,15 @@ static void draw_login(int W, int H)
     gfx_text_ui(x + 54, y + 248, mask, C_INK);
     gfx_fill(x + 54 + gfx_text_ui_width(mask), y + 247, 1, 18, C_INK);
     if (login_lockout_until != 0 && timer_ticks() < login_lockout_until) {
-        gfx_text_ui(x + 40, y + 306, "Trop d'erreurs. Reessayez dans 30 s.",
+        gfx_text_ui(x + 40, y + 306, "Compte verrouille apres 5 essais. Reessayez dans 30 s.",
                     gfx_rgb(0xC4, 0x2B, 0x1C));
     } else if (login_err) {
         char el[72]; int en = 0;
-        const char *pre = "Mot de passe incorrect (tentative ";
+        const char *pre = "Mot de passe ou PIN incorrect (tentative ";
         for (int i = 0; pre[i]; i++) el[en++] = pre[i];
         int v = login_fail_count > 0 ? login_fail_count : 1;
         el[en++] = (char)('0' + v);
-        const char *suf = "/3)";
+        const char *suf = "/5)";
         for (int i = 0; suf[i]; i++) el[en++] = suf[i];
         el[en] = '\0';
         gfx_text_ui(x + 40, y + 306, el, gfx_rgb(0xC4, 0x2B, 0x1C));
