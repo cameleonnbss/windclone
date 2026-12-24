@@ -465,6 +465,7 @@ static int laid_out;
 static int prev_mx = -1, prev_my = -1;
 static int prev_menu_open;
 static int qs_open, power_open, prev_qs_open, prev_power_open;
+static int tray_hidden_open, prev_tray_hidden_open;
 static int mixer_open;
 static int mixer_vol[WIN_TOTAL];
 static int mixer_mute[WIN_TOTAL];
@@ -3639,6 +3640,9 @@ static int taskbar_group_x(int W)
     return x;
 }
 
+/* --- stopwatch (daily-life app) ----------------------------------------
+ * The clock flyout carries a stopwatch. The analog taskbar clock it used to
+ * sit beside was replaced by the Windows 11 text clock in v0.1.466. */
 static int chrono_running;
 static uint64_t chrono_accum;
 static uint64_t chrono_t0;
@@ -3925,6 +3929,89 @@ static void mixer_click(int mx, int my, int W, int H)
     }
 }
 
+/* --- notification area geometry (v0.1.466) -----------------------------
+ * The right side of the taskbar follows the Windows 11 order and rhythm:
+ * chevron of hidden icons, network, volume, battery (only when one is
+ * present), language indicator, clock/date on two right-aligned lines, the
+ * notification bell and the thin Show desktop strip at the far right edge.
+ * Every slot is a fixed box on the bar, so drawing and hit-testing read the
+ * same numbers and a clickable target can never drift away from its glyph. */
+#define TRAY_SLOT    32
+#define TRAY_BELL_W  34
+#define TRAY_CLOCK_W 88
+#define TRAY_LANG_W  40
+#define TRAY_ICON    16
+
+static int tray_bell_x(int W)  { return W - SHOWDESK_W - TRAY_BELL_W; }
+static int tray_clock_x(int W) { return tray_bell_x(W) - TRAY_CLOCK_W; }
+static int tray_lang_x(int W)  { return tray_clock_x(W) - TRAY_LANG_W; }
+/* No ACPI battery driver exists in this kernel, so the machine reports no
+ * battery and Windows 11 shows no battery icon on it. The slot is reserved
+ * in the arithmetic above the instant a battery becomes present. */
+static int tray_battery_present(void) { return 0; }
+static int tray_battery_x(int W) {
+    int x = tray_lang_x(W) - TRAY_SLOT;
+    return tray_battery_present() ? x : 0;
+}
+static int tray_volume_x(int W) {
+    int x = tray_lang_x(W);
+    if (tray_battery_present()) x -= TRAY_SLOT;
+    return x - TRAY_SLOT;
+}
+static int tray_network_x(int W) { return tray_volume_x(W) - TRAY_SLOT; }
+static int tray_chevron_x(int W) { return tray_network_x(W) - TRAY_SLOT; }
+
+/* The hidden-icons flyout: a 4-column grid of 36 px cells above the chevron.
+ * First cell is the Recycle Bin (whose icon mirrors the bin's real state),
+ * then one cell per open window, the same entries the old taskbar row
+ * carried inline. */
+#define HIDDEN_COLS 4
+#define HIDDEN_CELL 36
+#define HIDDEN_STEP 40
+#define HIDDEN_PAD  10
+static void tray_hidden_rect(int W, int H, int n, int *x, int *y, int *w, int *h)
+{
+    int rows = (n + HIDDEN_COLS - 1) / HIDDEN_COLS;
+    if (rows < 1) rows = 1;
+    *w = HIDDEN_COLS * HIDDEN_CELL + (HIDDEN_COLS - 1) * (HIDDEN_STEP - HIDDEN_CELL) + 2 * HIDDEN_PAD;
+    *h = rows * HIDDEN_CELL + (rows - 1) * (HIDDEN_STEP - HIDDEN_CELL) + 2 * HIDDEN_PAD;
+    *x = tray_chevron_x(W) + TRAY_SLOT / 2 - *w / 2;
+    if (*x < 8) *x = 8;
+    *y = H - TASKBAR_H - *h - 8;
+    if (*y < 4) *y = 4;
+}
+
+static void draw_tray_hidden(int W, int H)
+{
+    int ids[12];
+    int tn = tray_app_ids(ids, 12);
+    int n = 1 + tn;
+    int x, y, w, h;
+    tray_hidden_rect(W, H, n, &x, &y, &w, &h);
+    int mx = mouse_x(), my = mouse_y();
+
+    gfx_blur_rect(x, y, w, h);
+    gfx_blend_rect(x + 3, y + 4, w, h, C_BLACK, 52);
+    gfx_round_rect(x, y, w, h, 8, C_CHROME_EDGE);
+    gfx_round_rect(x + 1, y + 1, w - 2, h - 2, 7, C_BODY);
+    for (int i = 0; i < n; i++) {
+        int col = i % HIDDEN_COLS, row = i / HIDDEN_COLS;
+        int cx = x + HIDDEN_PAD + col * HIDDEN_STEP;
+        int cy = y + HIDDEN_PAD + row * HIDDEN_STEP;
+        if (mx >= cx && mx < cx + HIDDEN_CELL && my >= cy && my < cy + HIDDEN_CELL)
+            gfx_round_rect(cx, cy, HIDDEN_CELL, HIDDEN_CELL, 5, C_HOVER);
+        const uint32_t *px;
+        if (i == 0) {
+            px = wc_icon_pixels(desktop_trash_icon_count() > 0 ? WC_ICON_TRASH_FULL
+                                                               : WC_ICON_TRASH, 24);
+        } else {
+            struct window *tw = &wins[ids[i - 1]];
+            px = wc_icon_pixels(window_icon_for(tw->title, tw->kind), 24);
+        }
+        gfx_blit_argb(px, 24, cx + (HIDDEN_CELL - 24) / 2, cy + (HIDDEN_CELL - 24) / 2);
+    }
+}
+
 static void draw_taskbar(int W, int H)
 {
     if (taskbar_hidden) return;
@@ -4038,11 +4125,11 @@ static void draw_taskbar(int W, int H)
         }
     }
 
-    /* Tray: trash, network, volume, battery and notifications, all in 24 px
-     * slots aligned on the same baseline so they read clearly at 1024x768. */
-    int ty = y + 12;
-    int trashx = W - 242;
-    int netx = W - 210, volx = W - 182, batx = W - 154, bellx = W - 126;
+    /* Notification area, in Windows 11 order from the right edge: the Show
+     * desktop strip, the notification bell, the clock/date block, the language
+     * indicator, the battery (only when present), volume, network and the
+     * chevron of hidden icons. Icons are 16 px in 32 px slots with a rounded
+     * hover highlight, like the Windows 11 tray at 100 % scale. */
     int net_up = net_link_up();
     static int tray_net_last = -1;
     if (net_up != tray_net_last) {
@@ -4051,11 +4138,25 @@ static void draw_taskbar(int W, int H)
                             : "wm: tray net icon disconnected\n");
         klog(net_up ? "wm: tray net icon connected" : "wm: tray net icon disconnected");
     }
-    /* One mini icon per open application window, left of the trash slot.
-     * A click brings that window back to the front. */
+    int bat_present = tray_battery_present();
+    static int tray_layout_last = -1;
+    int tray_sig = (net_up ? 1 : 0) | (bat_present ? 2 : 0);
+    if (tray_sig != tray_layout_last) {
+        tray_layout_last = tray_sig;
+        serial_write("wm: tray items chevron network volume ");
+        if (bat_present) serial_write("battery ");
+        serial_write("language clock bell showdesk\n");
+        klog("wm: tray items chevron network volume%s language clock bell showdesk",
+             bat_present ? " battery" : "");
+        if (!bat_present) {
+            serial_write("wm: tray battery absent\n");
+            klog("wm: tray battery absent");
+        }
+    }
+    /* Count of open application windows, drawn in the chevron flyout. */
     {
-        int tids[6];
-        int tn = tray_app_ids(tids, 6);
+        int tids[12];
+        int tn = tray_app_ids(tids, 12);
         static int tray_apps_last = -1;
         if (tn != tray_apps_last) {
             tray_apps_last = tn;
@@ -4063,75 +4164,77 @@ static void draw_taskbar(int W, int H)
             serial_write_dec((uint64_t)tn);
             serial_write("\n");
         }
-        for (int k = 0; k < tn; k++) {
-            int ax = W - 246 - 22 * (k + 1);
-            struct window *tw = &wins[tids[k]];
-            const uint32_t *ap = wc_icon_pixels(window_icon_for(tw->title, tw->kind), 16);
-            /* Full-colour app icons: a tinted silhouette turned the folder,
-             * gear and terminal into unreadable dark blobs in the tray. */
-            gfx_blit_argb(ap, 16, ax, ty + 2);
-            if (tw->min)
-                gfx_fill(ax + 2, ty + 20, 12, 2, C_ACCENT);
-        }
     }
-    const uint32_t *trashpx = wc_icon_pixels(desktop_trash_icon_count() > 0 ?
-                                             WC_ICON_TRASH_FULL : WC_ICON_TRASH, 24);
-    gfx_blit_argb_tint(trashpx, 24, trashx, ty, C_INK);
-    const uint32_t *netpx = wc_icon_pixels(net_up ? WC_ICON_ETHERNET : WC_ICON_NETWORK_GLOBE, 24);
-    const uint32_t *volpx = wc_icon_pixels(WC_ICON_TRAY_VOLUME, 24);
-    const uint32_t *batpx = wc_icon_pixels(WC_ICON_TRAY_BATTERY, 24);
-    int nx0 = W - 214, nx1 = W - 186;
-    int vx1 = W - 158;
-    int bx0 = W - 158, bx1 = W - 130;
-    int nx = mx;
-    if (qs_open) gfx_round_rect(W - 214, y + 8, 130, TASKBAR_H - 16, 5, C_HOVER);
-    if (qs_open && nx >= nx0 && nx < vx1)
-        gfx_round_rect(W - 214, y + 8, 56, TASKBAR_H - 16, 5, C_HOVER);
-    gfx_blit_argb_tint(netpx, 24, netx, ty, C_INK);
-    gfx_round_rect(netx + 17, ty + 17, 7, 7, 3, net_up ? gfx_rgb(0x10, 0x7C, 0x10)
-                                                       : gfx_rgb(0xC4, 0x2B, 0x1C));
-    gfx_blit_argb_tint(volpx, 24, volx, ty, C_INK);
-    if (!settings_sound()) {
-        for (int i = 3; i < 21; i++) gfx_fill(volx + i, ty + 21 - i, 3, 3, C_TASKBAR);
-        for (int i = 4; i < 20; i++) gfx_fill(volx + i, ty + 20 - i, 2, 2, gfx_rgb(0xC4, 0x2B, 0x1C));
+
+    int iy = y + (TASKBAR_H - TRAY_ICON) / 2;
+    int chev_x = tray_chevron_x(W), net_x = tray_network_x(W), vol_x = tray_volume_x(W);
+    int lang_x = tray_lang_x(W), clk_x = tray_clock_x(W), bell_x = tray_bell_x(W);
+    int bat_x = tray_battery_x(W);
+    int on_bar = my >= y && my < y + TASKBAR_H;
+
+    /* Hidden icons chevron. */
+    int hot_chev = on_bar && mx >= chev_x && mx < chev_x + TRAY_SLOT;
+    if (hot_chev || tray_hidden_open)
+        gfx_round_rect(chev_x + 4, y + 6, TRAY_SLOT - 8, TASKBAR_H - 12, 4, C_HOVER);
+    gfx_blit_argb_tint(wc_icon_pixels(tray_hidden_open ? WC_ICON_CHEVRON_DOWN
+                                                       : WC_ICON_CHEVRON_UP, TRAY_ICON),
+                       TRAY_ICON, chev_x + (TRAY_SLOT - TRAY_ICON) / 2, iy, C_INK);
+
+    /* Network: Ethernet when the link is up, globe when it is down. */
+    int hot_net = on_bar && mx >= net_x && mx < net_x + TRAY_SLOT;
+    if (hot_net)
+        gfx_round_rect(net_x + 4, y + 6, TRAY_SLOT - 8, TASKBAR_H - 12, 4, C_HOVER);
+    gfx_blit_argb_tint(wc_icon_pixels(net_up ? WC_ICON_ETHERNET : WC_ICON_NETWORK_GLOBE,
+                                      TRAY_ICON),
+                       TRAY_ICON, net_x + (TRAY_SLOT - TRAY_ICON) / 2, iy, C_INK);
+
+    /* Volume: speaker, or the Windows 11 muted speaker glyph when sound is off. */
+    int hot_vol = on_bar && mx >= vol_x && mx < vol_x + TRAY_SLOT;
+    if (hot_vol || (qs_open && !bat_present))
+        gfx_round_rect(vol_x + 4, y + 6, TRAY_SLOT - 8, TASKBAR_H - 12, 4, C_HOVER);
+    gfx_blit_argb_tint(wc_icon_pixels(settings_sound() ? WC_ICON_TRAY_VOLUME
+                                                       : WC_ICON_TRAY_MUTE, TRAY_ICON),
+                       TRAY_ICON, vol_x + (TRAY_SLOT - TRAY_ICON) / 2, iy, C_INK);
+
+    /* Battery: only drawn when the machine actually reports one. */
+    if (bat_present) {
+        int hot_bat = on_bar && mx >= bat_x && mx < bat_x + TRAY_SLOT;
+        if (hot_bat || qs_open)
+            gfx_round_rect(bat_x + 4, y + 6, TRAY_SLOT - 8, TASKBAR_H - 12, 4, C_HOVER);
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_TRAY_BATTERY, TRAY_ICON),
+                           TRAY_ICON, bat_x + (TRAY_SLOT - TRAY_ICON) / 2, iy, C_INK);
     }
-    gfx_blit_argb_tint(batpx, 24, batx, ty, C_INK);
-    /* Bell: the notification area shows a real bell glyph, not the blue info
-     * circle the icon table happens to carry. */
-    gfx_round_rect(bellx + 6, ty + 3, 12, 11, 6, C_INK);
-    gfx_fill(bellx + 4, ty + 12, 16, 2, C_INK);
-    gfx_round_rect(bellx + 4, ty + 14, 3, 3, 1, C_INK);
-    gfx_round_rect(bellx + 17, ty + 14, 3, 3, 1, C_INK);
-    gfx_round_rect(bellx + 10, ty + 17, 4, 3, 1, C_INK);
-    if (notif_count > 0) {
-        int bx = bellx + 15, by = ty - 3;
-        gfx_round_rect(bx, by, 14, 14, 7, gfx_rgb(0xE8, 0x11, 0x23));
-        char nbuf[4]; int ni = 0;
-        int v = notif_count;
-        if (v > 9) v = 9;
-        nbuf[ni++] = (char)('0' + v);
-        nbuf[ni] = '\0';
-        gfx_text_ui(bx + (14 - gfx_text_ui_width(nbuf)) / 2, by + 1, nbuf, C_WHITE);
-        static int badge_logged;
-        if (!badge_logged) { badge_logged = 1; klog("wm: notification badge"); }
+
+    /* Language indicator: FRA on AZERTY, ENG on QWERTY. */
+    int hot_lang = on_bar && mx >= lang_x && mx < lang_x + TRAY_LANG_W;
+    if (hot_lang)
+        gfx_round_rect(lang_x + 4, y + 6, TRAY_LANG_W - 8, TASKBAR_H - 12, 4, C_HOVER);
+    {
+        const char *lang = keyboard_layout() ? "FRA" : "ENG";
+        gfx_text_ui(lang_x + (TRAY_LANG_W - gfx_text_ui_width(lang)) / 2,
+                    y + 13, lang, C_INK);
     }
-    (void)bx0; (void)bx1; (void)nx1;
 
     /* The tray clock is the CMOS time, read fresh, not a string that was true
      * the day the desktop was written. When the chip does not answer the tray
      * shows dashes - a clock with nothing behind it is not allowed to invent
-     * 12:00 and wear it as if it were the hour. */
+     * 12:00 and wear it as if it were the hour. Time sits above the date, both
+     * right-aligned and both in the primary text colour, as in Windows 11. */
     static int logged_tf = -1, logged_tz = -1;
     int tf = settings_time_24() ? 24 : 12;
     if (logged_tf != tf) { logged_tf = tf; klog("wm: taskbar clock format %d", tf); }
     int tzmin = (int)(rtc_get_tz_offset() / 60);
     if (logged_tz != tzmin) { logged_tz = tzmin; klog("wm: taskbar clock tz offset %d", tzmin); }
-    int hh, mm;
-    rtc_now(&hh, &mm, NULL);
+    int hh, mm, ss0;
+    rtc_now(&hh, &mm, &ss0);
+    int hot_clk = on_bar && mx >= clk_x && mx < clk_x + TRAY_CLOCK_W;
+    if (hot_clk || cal_open)
+        gfx_round_rect(clk_x + 2, y + 4, TRAY_CLOCK_W - 4, TASKBAR_H - 8, 4, C_HOVER);
     char clk[16];
     settings_format_time(hh, mm, settings_time_24(), clk, (int)sizeof clk);
-    int clock_x = W - 12 - gfx_text_ui_width(clk);
-    gfx_text_ui(clock_x, y + 4, clk, C_INK);
+    int clock_tx = clk_x + TRAY_CLOCK_W - 8 - gfx_text_ui_width(clk);
+    if (clock_tx < clk_x) clock_tx = clk_x;
+    gfx_text_ui(clock_tx, y + 4, clk, C_INK);
 
     int dd, mo, yy;
     /* The chip stores two digits; the tray shows the same four-digit year as
@@ -4150,15 +4253,35 @@ static void draw_taskbar(int W, int H)
     if (dd > 0 && mo > 0) {
         char date[16];
         settings_format_date(yy, mo, dd, date, (int)sizeof date);
-        int date_x = W - 12 - gfx_text_ui_width(date);
-        if (date_x < 0) date_x = 0;
-        gfx_text_ui(date_x, y + 20, date, C_MUTED);
+        int date_tx = clk_x + TRAY_CLOCK_W - 8 - gfx_text_ui_width(date);
+        if (date_tx < clk_x) date_tx = clk_x;
+        gfx_text_ui(date_tx, y + 20, date, C_INK);
     }
-    /* Thin Show desktop button at the far right edge of the taskbar. */
-    if (mx >= W - SHOWDESK_W && mx < W) {
-        gfx_round_rect(W - 8, y + 8, 6, TASKBAR_H - 16, 2, C_HOVER);
+
+    /* Notification bell, with the red unread badge when notifications wait. */
+    int hot_bell = on_bar && mx >= bell_x && mx < bell_x + TRAY_BELL_W;
+    if (hot_bell || notif_open)
+        gfx_round_rect(bell_x + 2, y + 6, TRAY_BELL_W - 4, TASKBAR_H - 12, 4, C_HOVER);
+    int bell_ix = bell_x + (TRAY_BELL_W - TRAY_ICON) / 2;
+    gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_TRAY_BELL, TRAY_ICON),
+                       TRAY_ICON, bell_ix, iy, C_INK);
+    if (notif_count > 0) {
+        int bx = bell_ix + 8, by = y + 10;
+        gfx_round_rect(bx, by, 14, 14, 7, gfx_rgb(0xE8, 0x11, 0x23));
+        char nbuf[4];
+        int v = notif_count > 9 ? 9 : notif_count;
+        nbuf[0] = (char)('0' + v);
+        nbuf[1] = '\0';
+        gfx_text_ui(bx + (14 - gfx_text_ui_width(nbuf)) / 2, by + 1, nbuf, C_WHITE);
+        static int badge_logged;
+        if (!badge_logged) { badge_logged = 1; klog("wm: notification badge"); }
     }
-    gfx_fill(W - 5, y + 14, 2, TASKBAR_H - 28, C_MUTED);
+
+    /* Thin Show desktop strip at the far right edge; its handle shows on hover. */
+    int hot_sd = mx >= W - SHOWDESK_W && mx < W && on_bar;
+    if (hot_sd)
+        gfx_round_rect(W - SHOWDESK_W + 2, y + 4, SHOWDESK_W - 4, TASKBAR_H - 8, 2, C_HOVER);
+    gfx_fill(W - 5, y + 14, 2, TASKBAR_H - 28, hot_sd ? C_INK : C_MUTED);
 }
 
 /* --- the taskbar calendar (v0.1.72) ------------------------------------
@@ -4219,7 +4342,8 @@ static int cal_at(int mx, int my, int W, int H)
  * the last thing in the tray is clickable and nothing else is. */
 static int cal_clock_at(int mx, int my, int W, int H)
 {
-    return mx >= W - 104 && mx < W - SHOWDESK_W && my >= H - TASKBAR_H && my < H;
+    return mx >= tray_clock_x(W) && mx < tray_clock_x(W) + TRAY_CLOCK_W &&
+           my >= H - TASKBAR_H && my < H;
 }
 
 static void clock_ctx_rect(int W, int H, int *x, int *y)
@@ -6368,7 +6492,8 @@ static void handle_right_press(int mx, int my, int W, int H)
     }
     cal_close_panel();
     if (mixer_open) { mixer_open = 0; painted_once = 0; }
-    if (on_taskbar && mx >= W - 186 && mx < W - 158) {
+    if (tray_hidden_open) { tray_hidden_open = 0; painted_once = 0; }
+    if (on_taskbar && mx >= tray_volume_x(W) && mx < tray_volume_x(W) + TRAY_SLOT) {
         if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
         if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
         if (power_open) power_open = 0;
@@ -8180,8 +8305,14 @@ void desktop_key(int ev)
      * first. The Alt release is exempt: it ends the switcher, and a panel
      * dismissed by letting go of a modifier a user pressed minutes earlier
      * would be surprising. */
-    if (ev != WC_SYS_ALT_UP)
+    if (ev != WC_SYS_ALT_UP) {
         cal_close_panel();
+        if (tray_hidden_open) {
+            tray_hidden_open = 0;
+            painted_once = 0;
+            klog("wm: tray hidden closed");
+        }
+    }
 
     if (login_active)
         return;                /* the lock screen owns every desktop chord */
@@ -9731,6 +9862,55 @@ static void handle_press(int mx, int my, int W, int H)
     rubber_armed = 0;
     rubber_active = 0;
     drag_restore = 0;
+    /* The hidden-icons flyout owns the press while it is open: a cell runs its
+     * action, anywhere else dismisses the panel and stops there. */
+    if (tray_hidden_open) {
+        int ids[12];
+        int tn = tray_app_ids(ids, 12);
+        int n = 1 + tn;
+        int px, py, pw, ph;
+        tray_hidden_rect(W, H, n, &px, &py, &pw, &ph);
+        int col = (mx - (px + HIDDEN_PAD)) / HIDDEN_STEP;
+        int row = (my - (py + HIDDEN_PAD)) / HIDDEN_STEP;
+        int cx = px + HIDDEN_PAD + col * HIDDEN_STEP;
+        int cy = py + HIDDEN_PAD + row * HIDDEN_STEP;
+        int inside = row >= 0 && col >= 0 && col < HIDDEN_COLS && row * HIDDEN_COLS + col < n &&
+                     mx >= cx && mx < cx + HIDDEN_CELL && my >= cy && my < cy + HIDDEN_CELL;
+        if (inside) {
+            int idx = row * HIDDEN_COLS + col;
+            tray_hidden_open = 0;
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) power_open = 0;
+            if (idx == 0) {
+                open_fixed(WIN_TRASH);
+                serial_write("wm: tray trash\n");
+                klog("wm: tray trash opened");
+            } else {
+                int id = ids[idx - 1];
+                struct window *tw = &wins[id];
+                tw->min = 0;
+                raise_window(id);
+                serial_write("wm: tray app click ");
+                serial_write(tw->title ? tw->title : "");
+                serial_write(" pid ");
+                serial_write_dec((uint64_t)(tw->pid > 0 ? tw->pid : 0));
+                serial_write("\n");
+                serial_write("wm: tray app activate ");
+                serial_write(tw->title ? tw->title : "");
+                serial_write("\n");
+                klog("wm: tray app clicked");
+            }
+            painted_once = 0;
+            return;
+        }
+        tray_hidden_open = 0;
+        painted_once = 0;
+        serial_write("wm: tray hidden closed\n");
+        klog("wm: tray hidden closed");
+        return;
+    }
     if (clock_ctx_open) {
         int x, y;
         clock_ctx_rect(W, H, &x, &y);
@@ -10118,6 +10298,7 @@ static void handle_press(int mx, int my, int W, int H)
         if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
         if (power_open) { power_open = 0; klog("wm: power menu closed"); }
         if (cal_open) cal_close_panel();
+        if (tray_hidden_open) { tray_hidden_open = 0; painted_once = 0; }
         if (tv_open) { tv_open = 0; painted_once = 0; }
         if (notif_open) notif_close();
         serial_write("wm: taskbar show desktop button\n");
@@ -10151,6 +10332,14 @@ static void handle_press(int mx, int my, int W, int H)
         int h = notif_count > 0 ? notif_count * NOTIF_ROW + 72 : 60;
         int y = H - TASKBAR_H - h - 8;
         if (y < 4) y = 4;
+        /* A second click on the bell closes the panel it opened. */
+        if (my >= H - TASKBAR_H && mx >= tray_bell_x(W) &&
+            mx < tray_bell_x(W) + TRAY_BELL_W) {
+            notif_close();
+            klog("wm: notifications closed");
+            serial_write("notif: closed\n");
+            return;
+        }
         /* Ne pas deranger toggle (header right). */
         if (mx >= x + NOTIF_W - 130 && mx < x + NOTIF_W - 10 &&
             my >= y + 5 && my < y + 27) {
@@ -10527,64 +10716,40 @@ static void handle_press(int mx, int my, int W, int H)
     sticky_blur();
 
     if (my >= H - TASKBAR_H) {
-        /* The tray has two targets: the icons open quick settings, the clock
-         * opens the notification and calendar flyout. Both are checked before
-         * the start button, which does not reach this far right. */
-        /* Tray application icons: bring the matching window to the front. */
-        {
-            int tids[6];
-            int tn = tray_app_ids(tids, 6);
-            for (int k = 0; k < tn; k++) {
-                int ax = W - 246 - 22 * (k + 1);
-                if (mx >= ax - 2 && mx < ax + 18) {
-                    int id = tids[k];
-                    struct window *tw = &wins[id];
-                    if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
-                    if (cal_open) cal_close_panel();
-                    if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
-                    if (power_open) power_open = 0;
-                    tw->min = 0;
-                    raise_window(id);
-                    painted_once = 0;
-                    serial_write("wm: tray app click ");
-                    serial_write(tw->title ? tw->title : "");
-                    serial_write(" pid ");
-                    serial_write_dec((uint64_t)(tw->pid > 0 ? tw->pid : 0));
-                    serial_write("\n");
-                    serial_write("wm: tray app activate ");
-                    serial_write(tw->title ? tw->title : "");
-                    serial_write("\n");
-                    klog("wm: tray app clicked");
-                    return;
-                }
-            }
-        }
-        /* Trash: opens the Recycle Bin window; the icon itself shows full/empty. */
-        if (mx >= W - 246 && mx < W - 214) {
+        /* Notification area targets, each on its painted slot: chevron for the
+         * hidden icons, network, volume, battery (when present), language,
+         * clock/date and the notification bell. Show desktop was handled above. */
+        int chev_x = tray_chevron_x(W), net_x = tray_network_x(W);
+        int vol_x = tray_volume_x(W), lang_x = tray_lang_x(W);
+        int bell_x = tray_bell_x(W), bat_x = tray_battery_x(W);
+        if (mx >= chev_x && mx < chev_x + TRAY_SLOT) {
             if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
             if (cal_open) cal_close_panel();
             if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
             if (power_open) power_open = 0;
-            open_fixed(WIN_TRASH);
-            serial_write("wm: tray trash\n");
-            klog("wm: tray trash opened");
+            if (notif_open) notif_open = 0;
+            tray_hidden_open = !tray_hidden_open;
+            painted_once = 0;
+            serial_write(tray_hidden_open ? "wm: tray hidden opened\n" : "wm: tray hidden closed\n");
+            klog(tray_hidden_open ? "wm: tray hidden opened" : "wm: tray hidden closed");
             return;
         }
         /* Network: state marker and the control panel connection page. */
-        if (mx >= W - 214 && mx < W - 186) {
+        if (mx >= net_x && mx < net_x + TRAY_SLOT) {
             serial_write(net_link_up() ? "wm: tray net connected\n" : "wm: tray net disconnected\n");
             if (startmenu_is_open()) startmenu_close();
             anim_menu_start = 0;
             if (cal_open) cal_close_panel();
             if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
             if (power_open) power_open = 0;
+            if (notif_open) notif_open = 0;
             open_fixed(WIN_CONTROL);
             controlwin_open_page(3);
             klog("wm: network panel opened");
             return;
         }
         /* Volume: quick settings carries the real 0..100 slider and mute button. */
-        if (mx >= W - 186 && mx < W - 158) {
+        if (mx >= vol_x && mx < vol_x + TRAY_SLOT) {
             serial_write("wm: tray volume\n");
             if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
             if (cal_open) cal_close_panel();
@@ -10595,32 +10760,44 @@ static void handle_press(int mx, int my, int W, int H)
             klog(qs_open ? "wm: quick settings opened" : "wm: quick settings closed");
             return;
         }
-        /* Bell icon opens notifications. */
-        if (mx >= W - 132 && mx < W - 104) {
+        /* Battery slot (only reachable when a battery is present). */
+        if (tray_battery_present() && mx >= bat_x && mx < bat_x + TRAY_SLOT) {
+            serial_write("wm: tray battery\n");
             if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
             if (cal_open) cal_close_panel();
-            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
-            notif_open = !notif_open;
-            painted_once = 0;
-            klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
-            serial_write(notif_open ? "notif: opened\n" : "notif: closed\n");
-            return;
-        }
-        /* Battery slot and the rest of the tray open quick settings too. */
-        if (mx >= W - 158 && mx < W - 104) {
-            if (startmenu_is_open())
-                startmenu_close();
-            anim_menu_start = 0;
-            power_open = 0;
+            if (power_open) power_open = 0;
+            if (notif_open) notif_open = 0;
             qs_open = !qs_open;
             painted_once = 0;
             klog(qs_open ? "wm: quick settings opened" : "wm: quick settings closed");
             return;
         }
+        /* Language indicator: switches the real keyboard layout AZERTY <-> QWERTY. */
+        if (mx >= lang_x && mx < lang_x + TRAY_LANG_W) {
+            int az = keyboard_layout() ? 0 : 1;
+            keyboard_set_layout(az);
+            serial_write(az ? "wm: tray lang azerty\n" : "wm: tray lang qwerty\n");
+            klog(az ? "wm: tray lang azerty" : "wm: tray lang qwerty");
+            painted_once = 0;
+            return;
+        }
         if (cal_clock_at(mx, my, W, H)) {
             if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
             if (power_open) { power_open = 0; klog("wm: power menu closed"); }
+            if (notif_open) notif_open = 0;
             cal_open_panel();
+            return;
+        }
+        /* Bell icon opens notifications. */
+        if (mx >= bell_x && mx < bell_x + TRAY_BELL_W) {
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) power_open = 0;
+            notif_open = !notif_open;
+            painted_once = 0;
+            klog(notif_open ? "wm: notifications opened" : "wm: notifications closed");
+            serial_write(notif_open ? "notif: opened\n" : "notif: closed\n");
             return;
         }
         int id = task_button_at(mx, my, W, H);
@@ -13936,6 +14113,7 @@ void desktop_frame(void)
                   || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick || clock_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
+                  || (tray_hidden_open != prev_tray_hidden_open)
                   || (tv_open != prev_tv_open)
                   || (power_open != prev_power_open)
                   || (cal_open != prev_cal_open)
@@ -14044,6 +14222,13 @@ void desktop_frame(void)
             int qx, qy;
             qs_rect(W, H, &qx, &qy);
             dmg_add(W, H, qx, qy, QS_W, QS_H);
+        }
+        if (tray_hidden_open) {
+            int ids[12];
+            int n = 1 + tray_app_ids(ids, 12);
+            int hx, hy, hw, hh;
+            tray_hidden_rect(W, H, n, &hx, &hy, &hw, &hh);
+            dmg_add(W, H, hx, hy, hw, hh);
         }
         if (mixer_open) {
             int mx0, my0, mh0;
@@ -14512,6 +14697,8 @@ void desktop_frame(void)
         painted_once = 1;
         return;
     }
+    if (tray_hidden_open)
+        draw_tray_hidden(W, H);        /* hidden icons hang above the chevron */
     if (cal_open)
         draw_calendar(W, H);           /* the flyout hangs above the bar    */
     if (qs_open)
@@ -14709,6 +14896,7 @@ void desktop_frame(void)
     prev_my = my;
     prev_menu_open = startmenu_is_open();
     prev_qs_open = qs_open;
+    prev_tray_hidden_open = tray_hidden_open;
     prev_tv_open = tv_open;
     prev_power_open = power_open;
     prev_cal_open = cal_open;

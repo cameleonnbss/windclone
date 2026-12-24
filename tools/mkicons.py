@@ -104,7 +104,11 @@ ICONS = [
     ("WIFI",          "glyph", 0xE701, "Wi-Fi : zone de notification, Réglages rapides"),
     ("ETHERNET",      "glyph", 0xE839, "Ethernet : zone de notification, Réglages rapides"),
     ("TRAY_VOLUME",   "glyph", 0xE767, "Son : zone de notification"),
+    ("TRAY_MUTE",     "glyph", 0xE74F, "Son coupe : zone de notification"),
+    ("TRAY_BELL",     "glyph", 0xEA8F, "Notifications : cloche de la zone de notification"),
     ("TRAY_BATTERY",  "glyph", 0xE850, "Batterie : zone de notification"),
+    ("CHEVRON_UP",    "glyph", 0xE70E, "Icones masquees : chevron de la zone de notification"),
+    ("CHEVRON_DOWN",  "glyph", 0xE70D, "Icones masquees deployees : chevron de la zone de notification"),
     ("NETWORK_GLOBE", "glyph", 0xE774, "Réseau (globe) : Réglages rapides, Paramètres"),
     ("CHEVRON_LEFT",  "glyph", 0xE76B, "Chevron gauche : volet de l'Explorateur, listes"),
     ("CHEVRON_RIGHT", "glyph", 0xE76C, "Chevron droit : lignes de l'Explorateur, Paramètres"),
@@ -187,6 +191,8 @@ BLURB = {
     "WIFI": "Éventail Wi-Fi (U+E701)",
     "ETHERNET": "Prise Ethernet (U+E839)",
     "TRAY_VOLUME": "Haut-parleur de la barre (U+E767)",
+    "TRAY_MUTE": "Haut-parleur coupe de la barre (U+E74F)",
+    "TRAY_BELL": "Cloche des notifications de la barre (U+EA8F)",
     "TRAY_BATTERY": "Pile pleine de la barre (U+E850)",
     "NETWORK_GLOBE": "Globe réseau (U+E774)",
     "CHEVRON_LEFT": "Chevron (U+E76B)",
@@ -298,6 +304,10 @@ def write_header(ids):
         for name in ids:
             f.write("    WC_ICON_%s,\n" % name)
         f.write("    WC_ICON_COUNT\n};\n\n"
+                "/* The stored size (16, 24, 32, 48 or 64) wc_icon_pixels() returns for a\n"
+                " * requested size. A caller that blits the array must use this side as its\n"
+                " * stride, not the requested size: asking for 44 px returns the 48 px art. */\n"
+                "int wc_icon_side(int size);\n\n"
                 "/* The nearest stored size (16, 24, 32, 48 or 64) as an ARGB array.\n"
                 " * Never NULL: an unknown id falls back to the generic file icon of\n"
                 " * the same size, which is itself one of the real ICO files. */\n"
