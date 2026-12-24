@@ -51,6 +51,10 @@ int shell_launch(const char *name);
  * built-in leaves it alone, because a built-in has no exit code to report. */
 void shell_set_errorlevel(int code);
 
+/* Position the prompt in an existing folder (Explorer "Open in Terminal").
+ * Returns 0 on success, -1 when the path is not a directory. */
+int shell_set_cwd(const char *path);
+
 /* Paint the grid at (x,y); `width` is for wrapping the input line. */
 void shell_draw(int x, int y, int width);
 

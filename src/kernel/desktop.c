@@ -634,7 +634,7 @@ int desktop_ctrl_shortcut_owned(void)
     if (id < 0)
         return 0;
     int k = wins[id].kind;
-    return k == WIN_EXPLORER || k == WIN_WORDPAD || k == WIN_NOTE;
+    return k == WIN_EXPLORER || k == WIN_WORDPAD || k == WIN_NOTE || k == WIN_PAINT;
 }
 
 int desktop_key_pid(void)
@@ -6314,6 +6314,11 @@ static void handle_right_press(int mx, int my, int W, int H)
             continue;
         if (my < w->y + TITLE_H) {
             id = order[i];
+            if (title_button_at(w, mx, my) == BTN_MAX && !settings_mt_snap()) {
+                serial_write("wm: maximize right click\n");
+                serial_write("wm: snap layouts disabled\n");
+                return;
+            }
             if (title_button_at(w, mx, my) == BTN_MAX) {
                 snap_layout_open = 1;
                 snap_layout_pinned = 1;
@@ -7671,6 +7676,23 @@ int desktop_key_char(int ch)
         if (fk == WIN_EXPLORER) {
             int ei = wins[fid].ex_inst;
             int r = 1;
+            if (!explorer_typing_inst(ei)) {
+                static int ex_csi = 0;
+                if (ex_csi == 0 && ch == 27) { ex_csi = 1; return 1; }
+                if (ex_csi == 1) {
+                    if (ch == '[') { ex_csi = 2; return 1; }
+                    ex_csi = 0;
+                } else if (ex_csi == 2) {
+                    ex_csi = 0;
+                    if (ch == 'A' || ch == 'B' || ch == 'C' || ch == 'D' || ch == '\n') {
+                        explorer_tree_key_inst(ei, ch);
+                        painted_once = 0;
+                        return 1;
+                    }
+                } else if (ch == '\n') {
+                    if (explorer_tree_key_inst(ei, ch)) { painted_once = 0; return 1; }
+                }
+            }
             if (ch == 'r' || ch == 'R') explorer_restore_selected_inst(ei);
             else if (ch == 'a' || ch == 'A') explorer_restore_all_inst(ei);
             else if (ch == 'e' || ch == 'E') explorer_empty_prompt_inst(ei);
@@ -8102,6 +8124,7 @@ void desktop_key(int ev)
     case WC_SYS_ALT_TAB:
         serial_write("wm: hotkey alt-tab\n");
         painted_once = 0;
+        if (!settings_mt_alttab()) { serial_write("wm: alt-tab disabled\n"); break; }
         if (!sw_open) {
             /* Freeze the ring: front to back, visible windows only. Minimised
              * ones are in the taskbar and closed ones do not exist; a switcher
@@ -8137,6 +8160,7 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_ALT_TAB_BACK:
+        if (!settings_mt_alttab()) { serial_write("wm: alt-tab disabled\n"); break; }
         if (!sw_open) {
             sw_n = 0;
             for (int i = WIN_TOTAL - 1; i >= 0; i--) {
@@ -8359,6 +8383,7 @@ void desktop_key(int ev)
     }
 
     case WC_SYS_NEWDESKTOP:
+        if (!settings_mt_vdesk()) { serial_write("wm: virtual desktops disabled\n"); break; }
         if (desktop_count < VDESK_MAX) {
             desktop_count++;
             current_desktop = desktop_count - 1;
@@ -8371,6 +8396,7 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_PREVDESKTOP:
+        if (!settings_mt_vdesk()) { serial_write("wm: virtual desktops disabled\n"); break; }
         if (current_desktop > 0) current_desktop--;
         else current_desktop = desktop_count - 1;
         serial_write("wm: virtual desktop prev\n");
@@ -8381,6 +8407,7 @@ void desktop_key(int ev)
         break;
 
     case WC_SYS_NEXTDESKTOP:
+        if (!settings_mt_vdesk()) { serial_write("wm: virtual desktops disabled\n"); break; }
         if (current_desktop < desktop_count - 1) current_desktop++;
         else current_desktop = 0;
         serial_write("wm: virtual desktop next\n");
@@ -8392,6 +8419,7 @@ void desktop_key(int ev)
 
     case WC_SYS_SNAP_LAYOUT: {
         serial_write("wm: shortcut Win+Z\n");
+        if (!settings_mt_snap()) { serial_write("wm: snap layouts disabled\n"); break; }
         if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
         if (tv_open) { tv_open = 0; painted_once = 0; }
         int id = focused();
@@ -8618,6 +8646,7 @@ void desktop_key(int ev)
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(3); painted_once = 0; }
             else if (fid >= 0 && wins[fid].kind == WIN_NOTE) { notewin_key(3); painted_once = 0; }
+            else if (fid >= 0 && wins[fid].kind == WIN_PAINT) { paint_key(3); painted_once = 0; }
             else if (fid >= 0 && wins[fid].kind == WIN_PROGRAM) {
                 int tp = desktop_key_pid();
                 if (tp > 0 && keyboard_owner() == tp) { keyboard_push(3); proc_input_wake(tp); }
@@ -8638,6 +8667,7 @@ void desktop_key(int ev)
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(22); painted_once = 0; }
             else if (fid >= 0 && wins[fid].kind == WIN_NOTE) { notewin_key(22); painted_once = 0; }
+            else if (fid >= 0 && wins[fid].kind == WIN_PAINT) { paint_key(22); painted_once = 0; }
             else if (fid >= 0 && wins[fid].kind == WIN_PROGRAM) {
                 int tp = desktop_key_pid();
                 if (tp > 0 && keyboard_owner() == tp) { keyboard_push(22); proc_input_wake(tp); }
@@ -8656,6 +8686,7 @@ void desktop_key(int ev)
             int fid = focused();
             if (fid >= 0 && wins[fid].kind == WIN_WORDPAD) { wordpad_key(24); painted_once = 0; }
             else if (fid >= 0 && wins[fid].kind == WIN_NOTE) { notewin_key(24); painted_once = 0; }
+            else if (fid >= 0 && wins[fid].kind == WIN_PAINT) { paint_key(24); painted_once = 0; }
             else if (fid >= 0 && wins[fid].kind == WIN_PROGRAM) {
                 int tp = desktop_key_pid();
                 if (tp > 0 && keyboard_owner() == tp) { keyboard_push(24); proc_input_wake(tp); }
@@ -10137,6 +10168,7 @@ static void handle_press(int mx, int my, int W, int H)
         int dstart_x = (W - (dtotal * (dthumb_w + dgap) - dgap)) / 2;
         if (dstart_x < 10) dstart_x = 10;
         int dy = 60;
+        if (settings_mt_vdesk())
         for (int d = 0; d < desktop_count; d++) {
             int dx = dstart_x + d * (dthumb_w + dgap);
             if (mx >= dx && mx < dx + dthumb_w && my >= dy && my < dy + dthumb_h) {
@@ -10153,7 +10185,7 @@ static void handle_press(int mx, int my, int W, int H)
             }
         }
         /* New desktop button. */
-        {
+        if (settings_mt_vdesk()) {
             int dx = dstart_x + desktop_count * (dthumb_w + dgap);
             if (mx >= dx && mx < dx + dthumb_w && my >= dy && my < dy + dthumb_h) {
                 if (desktop_count < VDESK_MAX) {
@@ -11914,6 +11946,28 @@ void desktop_open_eventlog(void)
 }
 
 char term_title_buf[96] = "C:\\Windows\\System32\\cmd.exe";
+void desktop_open_terminal_at(const char *path)
+{
+    char full[128];
+    int fi = 0;
+    if (path && path[0] != '\0') {
+        int absolute = path[0] == '/' || path[0] == '\\' ||
+                       (path[1] == ':');
+        if (!absolute && fi < (int)sizeof full - 1) full[fi++] = '/';
+        for (int i = 0; path[i] && fi < (int)sizeof full - 1; i++)
+            full[fi++] = path[i];
+    }
+    full[fi] = '\0';
+    int r = fi > 0 ? shell_set_cwd(full) : -1;
+    wins[WIN_TERM].open = 1;
+    wins[WIN_TERM].min = 0;
+    raise_window(WIN_TERM);
+    serial_write("wm: terminal opened at ");
+    serial_write(full);
+    serial_write(r == 0 ? " cwd=ok\n" : " cwd=refused\n");
+    painted_once = 0;
+}
+
 void desktop_set_term_title(const char *t)
 {
     int n = 0;
@@ -13447,7 +13501,7 @@ void desktop_frame(void)
      * while opens a popup of snap zones. */
     {
         int hover_win = -1;
-        if (!snap_layout_open) {
+        if (!snap_layout_open && settings_mt_snap()) {
             for (int i = WIN_TOTAL - 1; i >= 0; i--) {
                 if (!wins[i].open || wins[i].min) continue;
                 if (title_button_at(&wins[i], mx, my) == BTN_MAX) {

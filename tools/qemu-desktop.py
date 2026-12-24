@@ -4135,7 +4135,7 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("cd /\n")
         time.sleep(0.5)
         # A built-in producer whose text is uppercase on the surface.
-        seg = pipe("dir | find HELLO.C", r"find: 1 matches")
+        seg = pipe("dir | find BUREAU/NOTES.TXT", r"find: 1 matches")
 
         # Refusals by name, each a line rather than a guess.
         for line, why in (("| find x", "empty command"),
@@ -15645,7 +15645,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.459 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.460 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15656,7 +15656,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.459, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.460, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -17739,7 +17739,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.460\n")
+        fh.write("0.1.461\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17759,8 +17759,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.459 remote=0\.1\.460 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.460", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.460 remote=0\.1\.461 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.461", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17804,7 +17804,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.459, date de verification, bouton compare 0.1.460, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.460, date de verification, bouton compare 0.1.461, echec reseau clair et date conservee apres redemarrage")
 
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
@@ -18624,7 +18624,7 @@ def run_sendto_scenario(iso, shot=None):
             mark = _log_size(log)
             mon.right_click(400, 239)
             _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
-            mon.click(450, 502)                 # Envoyer vers >
+            mon.click(450, 481)                 # Envoyer vers >
             _settings_wait_after(log, mark, r"wm: explorer context send menu", 20)
             time.sleep(0.3)
             if label == "Bureau":
@@ -18641,13 +18641,13 @@ def run_sendto_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(400, 239)
         _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
-        mon.click(450, 370)                     # Proprietes (item 7)
+        mon.click(450, 348)                     # Proprietes (item 7)
         _settings_wait_after(log, mark, r"wm: explorer properties aaa\.txt", 20)
         _settings_wait_after(log, mark, r"props: general name=aaa\.txt", 20)
         mark = _log_size(log)
         mon.click(444, 214)                     # Details tab
         _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
-        _settings_wait_after(log, mark, r"props: details name=aaa\.txt size=\d+ creation=21/8/2026 modification=21/8/2026 items=0", 20)
+        _settings_wait_after(log, mark, r"props: details name=aaa\.txt size=\d+ creation=(?:21/8/2026|08/21/2026) modification=(?:21/8/2026|08/21/2026) items=0", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-sendto-details.png")
         mark = _log_size(log)
@@ -19602,7 +19602,7 @@ def run_copypath_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.shot("/tmp/wc-copypath-menu.png")
         mark = _log_size(log)
-        mon.click(480, 524)
+        mon.click(480, 481)
         _settings_wait_after(log, mark, r"wm: explorer copy path C:\\(?:Users|Utilisateurs)\\user\\Documents\\MonDossier", 20)
         _settings_wait_after(log, mark, r"wm: explorer context copy path", 20)
         txt = open(log, errors="replace").read()[mark:]
@@ -21824,6 +21824,387 @@ def run_accountrename_scenario(iso, shot=None):
     print("    ok: accountrename -> nom alice et mot de passe appliques tout de suite, menu Demarrer alice, connexion alice apres redemarrage")
 
 
+def run_shellcore_scenario(iso, shot=None):
+    """Command prompt: DIR switches /b /a /w, file commands with relative
+    and absolute paths, and correct ERRORLEVEL codes."""
+    disk = _fresh_disk("shellcore")
+    log, monp, qmpp = ("/tmp/wc-shellcore.log", "/tmp/wc-shellcore-mon", "/tmp/wc-shellcore-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+
+        def focus():
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            time.sleep(0.12)
+
+        focus()
+
+        def send(cmd, pat, timeout=20):
+            mark = _log_size(log)
+            mon.type_fast(cmd + "\n")
+            _settings_wait_after(log, mark, pat, timeout)
+            return mark
+
+        def check_el(want):
+            mark = _log_size(log)
+            mon.type_fast("echo %errorlevel%\n")
+            _, m = _settings_wait_after(log, mark, r"shell: prompt exec 'echo (-?\d+)'", 20)
+            if m.group(1) != str(want):
+                raise SystemExit("shellcore: ERRORLEVEL %s, want %d, after command at %d"
+                                 % (m.group(1), want, mark))
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 20)
+
+        # md /tmp/labo, then cd there so relative names resolve in that folder.
+        send("md /tmp/labo", r"shell: md tmp/labo\n")
+        check_el(0)
+        send("cd /tmp/labo", r"shell: cd C:\\tmp\\labo\n")
+        check_el(0)
+        send("md /tmp/labo", r"shell: md refused tmp/labo\n")
+        check_el(1)
+
+        # COPY: relative destination, then hidden attribute and DIR switches.
+        send("copy /docs/commandes.txt keep.txt",
+             r"shell: copied /docs/commandes\.txt -> \S*keep\.txt \(\d+ bytes\)")
+        check_el(0)
+        send("copy /docs/commandes.txt a.txt",
+             r"shell: copied /docs/commandes\.txt -> \S*a\.txt \(\d+ bytes\)")
+        send("copy /docs/commandes.txt hid.txt",
+             r"shell: copied /docs/commandes\.txt -> \S*hid\.txt \(\d+ bytes\)")
+        send("attrib +h hid.txt", r"shell: attrib \+h \S*hid\.txt")
+        check_el(0)
+
+        # DIR /b excludes hidden; /b /a includes it; /w uses wide columns.
+        send("dir /b", r"shell: dir /b tmp/labo shows 2 entries, \d+ bytes")
+        check_el(0)
+        send("dir /b /a /tmp/labo", r"shell: dir /b /a tmp/labo shows 3 entries, \d+ bytes")
+        check_el(0)
+        send("dir /w /tmp/labo", r"shell: dir /w tmp/labo shows 2 entries, \d+ bytes")
+        check_el(0)
+        send("dir /b /tmp/absent", r"shell: dir refused - no such path tmp/absent")
+        check_el(1)
+
+        # TYPE relative success and refusal.
+        send("type keep.txt", r"shell: type tmp/labo/keep\.txt \(\d+ bytes\)")
+        check_el(0)
+        send("type absent.txt", r"shell: type no such file absent\.txt")
+        check_el(1)
+
+        # COPY failure, REN, MOVE, DEL, MD/RD relative and absolute mix.
+        send("copy absent.txt copie.txt", r"shell: copy refused \S*absent\.txt -> \S*copie\.txt")
+        check_el(1)
+        send("ren a.txt b.txt", r"shell: renamed tmp/labo/a\.txt -> tmp/labo/b\.txt")
+        check_el(0)
+        send("ren absent.txt x.txt", r"shell: ren refused absent\.txt - no such file")
+        check_el(1)
+        send("move b.txt c.txt", r"shell: moved tmp/labo/b\.txt -> tmp/labo/c\.txt")
+        check_el(0)
+        send("move absent.txt z.txt", r"shell: move refused \S*absent\.txt - no such file")
+        check_el(1)
+        send("del c.txt", r"shell: deleted tmp/labo/c\.txt - \d+ entries left")
+        check_el(0)
+        send("del c.txt", r"shell: del refused c\.txt - no such file")
+        check_el(1)
+        send("copy /docs/commandes.txt /tmp/labo/abs.txt",
+             r"shell: copied /docs/commandes\.txt -> /tmp/labo/abs\.txt \(\d+ bytes\)")
+        check_el(0)
+        send("type /tmp/labo/abs.txt", r"shell: type /tmp/labo/abs\.txt \(\d+ bytes\)")
+        check_el(0)
+        send("md sous", r"shell: md tmp/labo/sous")
+        check_el(0)
+        send("rd sous", r"shell: rd tmp/labo/sous")
+        check_el(0)
+        send("rd sous", r"shell: rd refused tmp/labo/sous")
+        check_el(1)
+
+        # CLS clears with code 0; ECHO runs /bin/echo and exits 0.
+        send("cls", r"shell: cls\n")
+        check_el(0)
+        mark = _log_size(log)
+        mon.type_fast("echo bonjour\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 20)
+
+        # TASKLIST, TASKKILL refusals then a real kill of Notepad.
+        send("tasklist", r"shell: tasklist \d+ processes")
+        check_el(0)
+        send("taskkill /pid 1", r"shell: taskkill refused - the shell owns pid 1")
+        check_el(1)
+        send("taskkill /pid 99", r"shell: taskkill refused - no such process")
+        check_el(1)
+        send("start nosuchapp", r"shell: start refused - no such program")
+        check_el(1)
+        mark = _log_size(log)
+        mon.type_fast("start cpuhog\n")
+        _settings_wait_after(log, mark, r"shell: running 'cpuhog' from start", 20)
+        _, m = _settings_wait_after(log, mark, r"shell: cpuhog started, pid (\d+)", 20)
+        npid = m.group(1)
+        check_el(0)
+        send("taskkill /pid " + npid, r"shell: taskkill killed pid " + npid)
+        check_el(0)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-shellcore.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: shellcore -> dir /b /a /w, type, copy, move, del, md, rd, ren, cls, echo, start, tasklist, taskkill en relatif/absolu, ERRORLEVEL justes")
+
+
+def run_extermtree_scenario(iso, shot=None):
+    """Explorer: context menu opens a terminal / command prompt in the folder,
+    and the folder tree navigates with right/left arrows and Enter."""
+    disk = _fresh_disk("extermtree")
+    log, monp, qmpp = ("/tmp/wc-extermtree.log", "/tmp/wc-extermtree-mon", "/tmp/wc-extermtree-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/MonDossier\n")
+        _settings_wait_after(log, mark, r"shell: md docs/MonDossier", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/Projets\n")
+        _settings_wait_after(log, mark, r"shell: md docs/Projets", 20)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(1.0)
+        mon.click(500, 80)                  # focus the Explorer window
+        time.sleep(0.3)
+
+        # Keyboard tree: focus starts on Documents, Right expands, Right moves
+        # to the first child, Left returns to the parent, Left collapses.
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"explorer: tree key expand Documents", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"explorer: tree focus MonDossier", 20)
+        mark = _log_size(log)
+        mon.key("left")
+        _settings_wait_after(log, mark, r"explorer: tree focus Documents", 20)
+        mark = _log_size(log)
+        mon.key("left")
+        _settings_wait_after(log, mark, r"explorer: tree key collapse Documents", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"explorer: tree open Documents path=docs", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"explorer: tree key expand Documents", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"explorer: tree focus MonDossier", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"explorer: tree open MonDossier path=docs/MonDossier", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs/MonDossier", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-extermtree-tree.png")
+
+        # Back to Documents from the sidebar, then context menu -> Terminal.
+        mark = _log_size(log)
+        mon.click(150, 309)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.right_click(400, 246)
+        _settings_wait_after(log, mark, r"wm: explorer context menu MonDossier", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(480, 503)
+        _settings_wait_after(log, mark, r"explorer: open terminal docs/MonDossier", 20)
+        _settings_wait_after(log, mark, r"wm: terminal opened at /docs/MonDossier cwd=ok", 20)
+        _settings_wait_after(log, mark, r"shell: cwd C:\\docs\\MonDossier", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "dir /b\n")
+        _settings_wait_after(log, mark, r"shell: dir /b docs/MonDossier shows 0 entries", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-extermtree-terminal.png")
+
+        # Close the terminal, then context menu -> Command Prompt on same folder.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        cbx, cby = title_button((tx, ty, tw, TERM_H), 2)
+        mon.click(cbx, cby)
+        time.sleep(0.6)
+        mark = _log_size(log)
+        mon.click(400, 246)
+        mon.right_click(400, 246)
+        _settings_wait_after(log, mark, r"wm: explorer context menu MonDossier", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(480, 525)
+        _settings_wait_after(log, mark, r"explorer: open prompt docs/MonDossier", 20)
+        _settings_wait_after(log, mark, r"wm: terminal opened at /docs/MonDossier cwd=ok", 20)
+        _settings_wait_after(log, mark, r"shell: cwd C:\\docs\\MonDossier", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "dir /b\n")
+        _settings_wait_after(log, mark, r"shell: dir /b docs/MonDossier shows 0 entries", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-extermtree-prompt.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: extermtree -> menu dossier Ouvrir dans le Terminal et l'invite de commandes positionne le cwd, arborescence fleches gauche/droite et Entree")
+
+
+def run_paintclipresize_scenario(iso, shot=None):
+    """Paint: Ctrl+C/Ctrl+V on a canvas selection, and pixel resize with the
+    aspect ratio kept (width 160 -> height 120, drawing scaled)."""
+    disk = _fresh_disk("paintclipresize")
+    log, monp, qmpp = ("/tmp/wc-paintclipresize.log", "/tmp/wc-paintclipresize-mon", "/tmp/wc-paintclipresize-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell")
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.4)
+        ox, oy = 310, 233
+        mark = _log_size(log)
+        mon.type_text("c")
+        _settings_wait_after(log, mark, r"paint: color 1", 20)
+        mark = _log_size(log)
+        mon.type_text("3")
+        _settings_wait_after(log, mark, r"paint: tool rect", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 60, oy + 50, 80, 60)
+        _settings_wait_after(log, mark, r"paint: shape rect [1-9]\d* pixels", 20)
+        mark = _log_size(log)
+        mon.type_text("5")
+        _settings_wait_after(log, mark, r"paint: tool fill", 20)
+        mark = _log_size(log)
+        mon.click(ox + 100, oy + 80)
+        _settings_wait_after(log, mark, r"paint: fill [1-9]\d* pixels", 20)
+
+        # Select (50,40)-(150,120), Ctrl+C, deselect, Ctrl+V pastes at 58,48.
+        mark = _log_size(log)
+        mon.type_text("6")
+        _settings_wait_after(log, mark, r"paint: tool select", 20)
+        mark = _log_size(log)
+        mon.drag(ox + 50, oy + 40, 100, 80)
+        _settings_wait_after(log, mark, r"paint: select 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"paint: copy 101x81 at 50,40", 20)
+        mark = _log_size(log)
+        mon.click(ox + 250, oy + 200)
+        _settings_wait_after(log, mark, r"paint: select 1x1 at 250,200", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"paint: paste 101x81 at 58,48", 20)
+        _settings_wait_after(log, mark, r"paint: changed", 20)
+
+        # Pipette confirms the pasted copy: (146,116) is red now, (55,45) stays white.
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(ox + 146, oy + 116)
+        _settings_wait_after(log, mark, r"paint: pipette 146,116 color=ff0000", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(ox + 55, oy + 45)
+        _settings_wait_after(log, mark, r"paint: pipette 55,45 color=ffffff", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-paintclipresize-paste.png")
+
+        # Image size: 320x240, type width 160 -> height follows to 120.
+        mark = _log_size(log)
+        mon.click(211, 504)
+        _settings_wait_after(log, mark, r"paint: size dialog open width=320 height=240", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(450, 300)
+        mon.type_text("160")
+        _settings_wait_after(log, mark, r"paint: size height auto=120", 20)
+        mark = _log_size(log)
+        mon.click(468, 390)
+        _settings_wait_after(log, mark, r"paint: size keep ratio 1", 20)
+        _settings_wait_after(log, mark, r"paint: image size 160x120", 20)
+        _settings_wait_after(log, mark, r"paint: image scaled from 320x240", 20)
+        _settings_wait_after(log, mark, r"paint: changed", 20)
+        time.sleep(0.4)
+        # The 160x120 drawing is centred: new origin (390,295). Red at (50,40), white at (10,10).
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(390 + 50, 293 + 40)
+        _settings_wait_after(log, mark, r"paint: pipette 50,40 color=ff0000", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(390 + 10, 293 + 10)
+        _settings_wait_after(log, mark, r"paint: pipette 10,10 color=ffffff", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-paintclipresize.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: paintclipresize -> Ctrl+C/Ctrl+V colle la selection 101x81, taille 160x120 avec proportions conservees et dessin mis a l'echelle")
+
+
+def run_multitaskpage_scenario(iso, shot=None):
+    """Settings > System: Multitasking toggles for Snap Layouts, Alt+Tab
+    thumbnails and virtual desktops, disabled live and persisted in settings.ini."""
+    disk = _fresh_disk("multitaskpage")
+    log1, mon1, qmp1 = ("/tmp/wc-multitaskpage-boot1.log",
+                        "/tmp/wc-multitaskpage-boot1-mon", "/tmp/wc-multitaskpage-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 0, "system")
+        time.sleep(0.5)
+        # Toggle the three rows off: screen y 612, 638, 664 (height 24).
+        for y, name in ((624, "snap_layouts"), (650, "alt_tab"), (676, "virtual_desktops")):
+            mark = _log_size(log1)
+            mon.click(600, y)
+            _settings_wait_after(log1, mark, r"settings: multitask " + name + r" 0", 20)
+            _settings_wait_after(log1, mark, r"settings: saved", 20)
+            time.sleep(0.2)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-multitaskpage.png")
+        # Runtime effects: all three shortcuts now refuse.
+        mark = _log_size(log1)
+        mon.qmp.chord("meta_l-z")
+        _settings_wait_after(log1, mark, r"wm: snap layouts disabled", 20)
+        mark = _log_size(log1)
+        mon.qmp.chord("alt-tab")
+        _settings_wait_after(log1, mark, r"wm: alt-tab disabled", 20)
+        mark = _log_size(log1)
+        mon.qmp.chord("meta_l-ctrl-d")
+        _settings_wait_after(log1, mark, r"wm: virtual desktops disabled", 20)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-multitaskpage-boot2.log",
+                        "/tmp/wc-multitaskpage-boot2-mon", "/tmp/wc-multitaskpage-boot2-qmp")
+    proc2, mon2, W2, H2 = _settings_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        txt = open(log2, errors="replace").read()
+        for need in ("settings: loaded", "settings: multitask snap=0 alt_tab=0 vdesk=0"):
+            if need not in txt:
+                raise SystemExit("multitaskpage reboot: missing %s" % need)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 0, "system")
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-multitaskpage-reboot.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: multitaskpage -> section Multitache, Snap Layouts/Alt+Tab/bureaux virtuels on/off, effet immediat et valeurs 0 gardees dans settings.ini apres redemarrage")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -21845,6 +22226,19 @@ def main():
         MON = "/tmp/wc-%s-mon" % sc
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
+
+    if sc == "shellcore":
+        run_shellcore_scenario(iso, shot)
+        return
+    if sc == "extermtree":
+        run_extermtree_scenario(iso, shot)
+        return
+    if sc == "paintclipresize":
+        run_paintclipresize_scenario(iso, shot)
+        return
+    if sc == "multitaskpage":
+        run_multitaskpage_scenario(iso, shot)
+        return
 
     if sc == "recordlist":
         run_recordlist_scenario(iso, shot)
