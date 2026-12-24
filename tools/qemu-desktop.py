@@ -712,6 +712,23 @@ JS_BODY = (
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def _wc_version():
+    """Read the one version source (src/kernel/version.h) so the about and
+    update pages stay testable across version bumps."""
+    path = os.path.join(HERE, "..", "src", "kernel", "version.h")
+    with open(path, encoding="utf-8") as fh:
+        m = re.search(r'#define\s+WC_VERSION\s+"([0-9]+\.[0-9]+\.[0-9]+)"', fh.read())
+    if not m:
+        raise SystemExit("version.h: WC_VERSION not found")
+    return m.group(1)
+
+
+def _wc_next_version(v):
+    parts = v.split(".")
+    parts[-1] = str(int(parts[-1]) + 1)
+    return ".".join(parts)
+
+
 def count_serial(pattern):
     """How many times the serial log already says `pattern`. A marker that a
     later step also produces cannot be proven with `wait_serial` alone - re.search
@@ -15996,6 +16013,7 @@ def run_tabdrop_scenario(iso, shot=None):
 
 
 def run_about_scenario(iso, shot=None):
+    ver = _wc_version()
     disk = _fresh_disk("about")
     log, monp, qmpp = ("/tmp/wc-about.log", "/tmp/wc-about-mon", "/tmp/wc-about-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
