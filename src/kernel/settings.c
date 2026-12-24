@@ -3800,7 +3800,7 @@ static void upd_stage_result(int sha_checked, const char *pver)
     desktop_request_paint();
 }
 
-static void __attribute__((unused)) settings_update_download_start(void)
+static void settings_update_download_start(void)
 {
     if (upd_dl_pending) return;
     if (upd_staged) {
@@ -4137,6 +4137,17 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(x, y + 244, 270, 36, 5, C_ACCENT_S);
     const char *btn = "Rechercher des mises à jour";
     gfx_text_ui(x + (270 - gfx_text_ui_width(btn)) / 2, y + 253, btn, C_WHITE_S);
+    /* The package download is a real command of this page again: the
+     * updater still verifies the header hash and the detached SHA-256, but
+     * without this button the only way to stage an update was gone. */
+    int can_dl = (upd_available && !upd_staged) || upd_dl_pending;
+    int dx = x + 282;
+    gfx_round_rect(dx, y + 244, 300, 36, 5, can_dl ? C_ACCENT_S : C_BORDER_S);
+    const char *dl_label = upd_staged ? "Mise à jour prête : redémarrer" :
+                           upd_dl_pending ? "Téléchargement en cours..." :
+                           "Télécharger la mise à jour";
+    gfx_text_ui(dx + (300 - gfx_text_ui_width(dl_label)) / 2, y + 253,
+                dl_label, (can_dl || upd_staged) ? C_WHITE_S : C_MUTED_S);
     gfx_text_ui(x, y + 300, "Vérifie la dernière version en ligne (GitHub ou serveur configuré).", C_MUTED_S);
     gfx_text_ui(x, y + 324, "Aucune installation n'est lancée depuis cette page.", C_MUTED_S);
 }
@@ -4610,6 +4621,11 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         int bx = cx, by = y + 24 + 244;
         if (mx >= bx && mx < bx + 270 && my >= by && my < by + 36) {
             settings_update_start();
+            return 1;
+        }
+        int dx = cx + 282;
+        if (mx >= dx && mx < dx + 300 && my >= by && my < by + 36) {
+            settings_update_download_start();
             return 1;
         }
         return 1;
