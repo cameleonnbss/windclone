@@ -166,7 +166,7 @@ static char input[SHELL_COLS + 1];
 
 /* cmd.exe colours: default light gray on black. `color` rewrites both. */
 static uint32_t term_fg_color = 0xC0C0C0;
-uint32_t term_bg_color = 0x000000;
+uint32_t term_bg_color = 0x0C0C0C;
 static int  input_len;
 /* Where the next typed character goes (v0.1.62). The prompt used to be
  * append-only - input_len was both the end of the line and the caret - which is
@@ -5928,7 +5928,7 @@ static void cmd_color(int argc, const char *const *argv)
 {
     if (argc < 2) {
         term_fg_color = 0xC0C0C0;
-        term_bg_color = 0x000000;
+        term_bg_color = 0x0C0C0C;
         surf_clear(&term);
         put_line("COULEUR PAR DEFAUT.");
         serial_write("shell: color default\n");
@@ -7716,7 +7716,7 @@ static int ps_exec_line(char *line)
 
     if (ps_ci(line, "exit") || ps_ci(line, "quit")) {
         ps_mode = 0;
-        term_bg_color = 0x000000;
+        term_bg_color = 0x0C0C0C;
         term_fg_color = 0xC0C0C0;
         desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
         surf_clear(&term);
