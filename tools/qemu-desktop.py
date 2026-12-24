@@ -272,6 +272,28 @@ QMP = os.environ.get("WM_QMP", "/tmp/wc-wmqmp")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def wc_version():
+    """The version src/kernel/version.h declares; the kernel and the tests
+    read the same header so a version bump never leaves a fixture behind."""
+    with open(os.path.join(ROOT, "src/kernel/version.h"), encoding="utf-8") as fh:
+        m = re.search(r'WC_VERSION\s+"([^"]+)"', fh.read())
+    if not m:
+        raise SystemExit("src/kernel/version.h has no WC_VERSION")
+    return m.group(1)
+
+
+def wc_next_version(v=None):
+    if v is None:
+        v = wc_version()
+    parts = v.split(".")
+    return ".".join(parts[:-1] + [str(int(parts[-1]) + 1)])
+
+
+def _wc_release_versions():
+    v = wc_version()
+    return re.escape(v), re.escape(wc_next_version(v))
+
+
 def user_programs():
     """The Makefile's USER_BINS list: the oracle for how many /bin entries the
     start menu must show. Deriving it here instead of writing the number down
@@ -290,6 +312,103 @@ def user_programs():
 STATUS_W, STATUS_H = 400, 340
 TERM_W, TERM_H = 600, 380
 TASKBAR_H, TITLE_H = 48, 32
+# Notification area geometry, copied from src/kernel/desktop.c (TRAY_*): the
+# right side of the taskbar is a row of fixed slots so every scenario clicks
+# a box the kernel actually painted.
+SHOWDESK_W = 10
+TRAY_SLOT = 32
+TRAY_BELL_W = 34
+TRAY_CLOCK_W = 88
+TRAY_LANG_W = 40
+TRAY_VISIBLE_ICON = 16
+HIDDEN_COLS, HIDDEN_CELL, HIDDEN_STEP, HIDDEN_PAD = 4, 36, 40, 10
+
+
+def tray_bell_x(W):
+    return W - SHOWDESK_W - TRAY_BELL_W
+
+
+def tray_clock_x(W):
+    return tray_bell_x(W) - TRAY_CLOCK_W
+
+
+def tray_lang_x(W):
+    return tray_clock_x(W) - TRAY_LANG_W
+
+
+def tray_battery_present():
+    """The kernel has no ACPI battery driver, so no battery is reported."""
+    return False
+
+
+def tray_battery_x(W):
+    return tray_lang_x(W) - TRAY_SLOT if tray_battery_present() else 0
+
+
+def tray_volume_x(W):
+    x = tray_lang_x(W)
+    if tray_battery_present():
+        x -= TRAY_SLOT
+    return x - TRAY_SLOT
+
+
+def tray_network_x(W):
+    return tray_volume_x(W) - TRAY_SLOT
+
+
+def tray_chevron_x(W):
+    return tray_network_x(W) - TRAY_SLOT
+
+
+def tray_pos(which, W, H):
+    """Centre of a notification-area slot on the bottom taskbar."""
+    y = H - TASKBAR_H // 2
+    if which == "showdesk":
+        return (W - 5, y)
+    if which == "bell":
+        return (tray_bell_x(W) + TRAY_BELL_W // 2, y)
+    if which == "clock":
+        return (tray_clock_x(W) + TRAY_CLOCK_W // 2, y)
+    if which == "lang":
+        return (tray_lang_x(W) + TRAY_LANG_W // 2, y)
+    if which == "volume":
+        return (tray_volume_x(W) + TRAY_SLOT // 2, y)
+    if which == "network":
+        return (tray_network_x(W) + TRAY_SLOT // 2, y)
+    if which == "chevron":
+        return (tray_chevron_x(W) + TRAY_SLOT // 2, y)
+    raise ValueError(which)
+
+
+def tray_hidden_rect(W, H, nitems):
+    """Hidden-icons flyout: 4-column grid above the chevron."""
+    rows = max(1, (nitems + HIDDEN_COLS - 1) // HIDDEN_COLS)
+    w = (HIDDEN_COLS * HIDDEN_CELL + (HIDDEN_COLS - 1) * (HIDDEN_STEP - HIDDEN_CELL)
+         + 2 * HIDDEN_PAD)
+    h = rows * HIDDEN_CELL + (rows - 1) * (HIDDEN_STEP - HIDDEN_CELL) + 2 * HIDDEN_PAD
+    x = tray_chevron_x(W) + TRAY_SLOT // 2 - w // 2
+    if x < 8:
+        x = 8
+    y = H - TASKBAR_H - h - 8
+    if y < 4:
+        y = 4
+    return x, y, w, h
+
+
+def tray_hidden_item_pos(W, H, idx, nitems):
+    x, y, _, _ = tray_hidden_rect(W, H, nitems)
+    col, row = idx % HIDDEN_COLS, idx // HIDDEN_COLS
+    return (x + HIDDEN_PAD + col * HIDDEN_STEP + HIDDEN_CELL // 2,
+            y + HIDDEN_PAD + row * HIDDEN_STEP + HIDDEN_CELL // 2)
+
+
+def tray_hidden_nitems(log=None):
+    """1 (Recycle Bin) + the open-window count the kernel last logged."""
+    txt = log if isinstance(log, str) else read_log()
+    found = re.findall(r"wm: tray apps (\d+)", txt)
+    return 1 + (int(found[-1]) if found else 0)
+
+
 BTN_W, BTN_DY, BTN_H = 46, 0, 32
 TASK_X, TASK_W, TASK_GAP = 132, 168, 6
 START_X, START_W = 12, 110
@@ -1816,13 +1935,13 @@ def scenario_actions(sc, mon, W, H):
         mon.click(W - 60, 30)
         wait_serial(r"wm: start menu closed")
 
-        mon.click(W - 40, H - TASKBAR_H + 22)
+        mon.click(*tray_pos("clock", W, H))
         wait_serial(r"wm: calendar opened")
         mon.shot("/tmp/wc-ui-notifications.png")
-        mon.click(W - 40, H - TASKBAR_H + 22)
+        mon.click(*tray_pos("clock", W, H))
         wait_serial(r"wm: calendar closed")
 
-        mon.click(W - 160, H - TASKBAR_H + 24)
+        mon.click(*tray_pos("volume", W, H))
         wait_serial(r"wm: quick settings opened")
         mon.shot("/tmp/wc-ui-quicksettings.png")
         mon.click(420, 420)
@@ -3147,7 +3266,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "quicksettings":
         # The tray icons open the Windows 11 quick settings panel, its toggles
         # are live, and a slider click lands on the value under the pointer.
-        mon.click(W - 160, H - TASKBAR_H + 24)
+        mon.click(*tray_pos("volume", W, H))
         wait_serial(r"wm: quick settings opened")
         mon.click(W - 304, H - 442)                     # Wi-Fi tile
         wait_serial(r"wm: quickset wifi off")
@@ -3159,7 +3278,7 @@ def scenario_actions(sc, mon, W, H):
         # Volume tray icon opens quick settings with a real 0..100 slider and
         # a mute toggle that flips both settings and the audio output.
         mark = len(read_log())
-        mon.click(W - 170, H - TASKBAR_H + 24)      # volume icon
+        mon.click(*tray_pos("volume", W, H))      # volume icon
         wait_serial_after(mark, r"wm: tray volume")
         wait_serial_after(mark, r"wm: quick settings opened")
         mon.click(W - 192, H - 179)                 # volume slider ~50 %
@@ -3176,7 +3295,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "traynet":
         # Network tray icon reports the live state and opens the network page.
         mark = len(read_log())
-        mon.click(W - 200, H - TASKBAR_H + 24)      # network icon
+        mon.click(*tray_pos("network", W, H))      # network icon
         wait_serial_after(mark, r"wm: tray net connected")
         wait_serial_after(mark, r"wm: network panel opened")
 
@@ -3399,14 +3518,14 @@ def scenario_actions(sc, mon, W, H):
 
     elif sc == "barcheck":
         # Visual check captures: taskbar with volume flyout, then calendar.
-        mon.click(W - 170, H - TASKBAR_H + 24)
+        mon.click(*tray_pos("volume", W, H))
         wait_serial(r"wm: tray volume")
         wait_serial(r"wm: quick settings opened")
         time.sleep(0.6)
         mon.shot("/tmp/wc-bar-volume.png")
         mon.click(420, 420)
         wait_serial(r"wm: quick settings closed")
-        mon.click(W - 40, H - TASKBAR_H + 22)
+        mon.click(*tray_pos("clock", W, H))
         wait_serial(r"wm: calendar opened")
         time.sleep(0.6)
         mon.shot("/tmp/wc-bar-calendar.png")
@@ -3441,7 +3560,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: run 'calc'")
         wait_serial(r"calc: ready")
         # Open notification centre and clear all.
-        mon.click(W - 119, H - TASKBAR_H + 8)
+        mon.click(*tray_pos("bell", W, H))
         wait_serial(r"wm: notifications opened")
     elif sc == "shutdown":
         mon.click(*start_button())
@@ -4571,7 +4690,7 @@ def scenario_actions(sc, mon, W, H):
         year = 2000 + yy if yy <= 69 else 1900 + yy
         days = calendar.monthrange(year, month)[1]
         column = datetime.date(year, month, 1).weekday()
-        clock = (W - 40, H - TASKBAR_H + 22)
+        clock = tray_pos("clock", W, H)
 
         mark = len(read_log())
         mon.click(*clock)
@@ -15680,7 +15799,9 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.465 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        ver_re, _ = _wc_release_versions()
+        m = re.search(r"settings: about name=WindClone version=" + ver_re +
+                      r" build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15691,7 +15812,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.465, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version %s, date de compilation et memoire totale" % wc_version())
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -15706,7 +15827,7 @@ def run_calendarpanel_scenario(iso, shot=None):
             raise SystemExit("calendarpanel: no rtc date")
         day, month, yy = (int(rm.group(i)) for i in (1, 2, 3))
         year = 2000 + yy if yy <= 69 else 1900 + yy
-        clock = (W - 40, H - TASKBAR_H + 22)
+        clock = tray_pos("clock", W, H)
         mark = _log_size(log)
         mon.click(*clock)
         _settings_wait_after(log, mark, r"wm: calendar opened " + str(month) + r"/" + str(year) +
@@ -16429,7 +16550,7 @@ def run_neticon_scenario(iso, shot=None):
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
-        mon.click(W - 200, H - TASKBAR_H + 24)
+        mon.click(*tray_pos("network", W, H))
         _settings_wait_after(log, mark, r"wm: tray net connected", 20)
         _settings_wait_after(log, mark, r"wm: network panel opened", 30)
         _settings_wait_after(log, mark, r"control: page reseau", 20)
@@ -16499,9 +16620,13 @@ def run_traynet2_scenario(iso, shot=None):
         mon.click(bx, by)
         time.sleep(0.5)
         mon.shot("/tmp/wc-traynet2-full.png")
-        # Trash tray click opens the Recycle Bin window.
+        # Trash lives in the hidden-icons flyout: chevron opens it, the first
+        # cell (Recycle Bin) opens the Recycle Bin window.
         mark = _log_size(log)
-        mon.click(W - 230, H - TASKBAR_H + 24)
+        mon.click(*tray_pos("chevron", W, H))
+        _settings_wait_after(log, mark, r"wm: tray hidden opened", 20)
+        time.sleep(0.3)
+        mon.click(*tray_hidden_item_pos(W, H, 0, tray_hidden_nitems(log)))
         _settings_wait_after(log, mark, r"wm: tray trash", 20)
         _settings_wait_after(log, mark, r"wm: tray trash opened", 20)
         time.sleep(0.4)
@@ -16511,7 +16636,7 @@ def run_traynet2_scenario(iso, shot=None):
         time.sleep(0.4)
         # Network tray click opens the control panel on the network page.
         mark = _log_size(log)
-        mon.click(W - 200, H - TASKBAR_H + 24)
+        mon.click(*tray_pos("network", W, H))
         _settings_wait_after(log, mark, r"wm: network panel opened", 30)
         _settings_wait_after(log, mark, r"control: page reseau", 20)
         time.sleep(0.4)
@@ -17513,7 +17638,7 @@ def run_notifcenter_scenario(iso, shot=None):
         mon.qmp.chord("meta_l-d")
         time.sleep(0.4)
         mark = _log_size(log1)
-        mon.click(W - 119, H - TASKBAR_H + 8)
+        mon.click(*tray_pos("bell", W, H))
         _settings_wait_after(log1, mark, r"notif: opened", 20)
         _settings_wait_after(log1, mark, r"wm: notifications opened", 20)
         time.sleep(0.4)
@@ -17533,7 +17658,7 @@ def run_notifcenter_scenario(iso, shot=None):
             raise SystemExit("notifcenter: restored history was overwritten at boot")
         _wc_clean_desktop(mon2, W2, H2)
         mark = _log_size(log2)
-        mon2.click(W2 - 119, H2 - TASKBAR_H + 8)
+        mon2.click(*tray_pos("bell", W2, H2))
         _settings_wait_after(log2, mark, r"notif: opened", 20)
         time.sleep(0.4)
         mon2.shot("/tmp/wc-notifcenter-redemarrage.png")
@@ -17775,11 +17900,13 @@ def run_updatepage_scenario(iso, shot=None):
     bouton Rechercher des mises a jour, etat A jour puis Mise a jour disponible,
     message hors ligne clair, aucune installation lancee."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
+    cur_ver = wc_version()
+    nxt_ver = wc_next_version(cur_ver)
     verpath = os.path.join(webdir, "version.txt")
     with open(verpath, "w") as fh:
-        fh.write("0.1.465\n")
+        fh.write(cur_ver + "\n")
     with open(os.path.join(webdir, "version2.txt"), "w") as fh:
-        fh.write("0.1.466\n")
+        fh.write(nxt_ver + "\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17794,14 +17921,17 @@ def run_updatepage_scenario(iso, shot=None):
         time.sleep(0.3)
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 13, "mise_a_jour")
-        _settings_wait(log, r"settings: update page installed=0\.1\.465 build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
+        ver_re, nxt_re = _wc_release_versions()
+        _settings_wait(log, r"settings: update page installed=" + ver_re +
+                       r" build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-updatepage-before.png")
         # Same version online -> A jour.
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.465 remote=0\.1\.465 up_to_date=1", 40)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=" + ver_re +
+                             r" remote=" + ver_re + r" up_to_date=1", 40)
         _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=À jour", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-updatepage-ajour.png")
@@ -17817,8 +17947,9 @@ def run_updatepage_scenario(iso, shot=None):
         time.sleep(0.3)
         mark = _log_size(log)
         mon.click(480, 374)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.465 remote=0\.1\.466 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.466", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=" + ver_re +
+                             r" remote=" + nxt_re + r" available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : " + nxt_re, 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17866,7 +17997,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.465 et date de build, A jour, Mise a jour disponible 0.1.466, hors ligne clair, aucune installation")
+    print("    ok: updatepage -> version %s et date de build, A jour, Mise a jour disponible %s, hors ligne clair, aucune installation" % (cur_ver, nxt_ver))
 
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
@@ -17969,7 +18100,7 @@ def run_clockdatetime_scenario(iso, shot=None):
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         _wc_clean_desktop(mon, W, H)
-        clock = (W - 40, H - TASKBAR_H + 22)
+        clock = tray_pos("clock", W, H)
         mark = _log_size(log)
         mon.right_click(*clock)
         _settings_wait_after(log, mark, r"wm: clock context menu", 20)
@@ -18029,7 +18160,7 @@ def run_clockdatetime_scenario(iso, shot=None):
         _settings_wait(log2, r"dst_offset=3600", 20)
         _wc_clean_desktop(mon2, W2, H2)
         mark = _log_size(log2)
-        mon2.right_click(W2 - 40, H2 - TASKBAR_H + 22)
+        mon2.right_click(*tray_pos("clock", W2, H2))
         _settings_wait_after(log2, mark, r"wm: clock context menu", 20)
         mark = _log_size(log2)
         mon2.click(W2 - 126, H2 - TASKBAR_H - 24)
@@ -20208,7 +20339,7 @@ def run_notifquiet_scenario(iso, shot=None):
         px = W - 300 - 8
         py = H - TASKBAR_H - (1 * 40 + 72) - 8
         mark = _log_size(log1)
-        mon.click(W - 119, H - TASKBAR_H + 8)
+        mon.click(*tray_pos("bell", W, H))
         _settings_wait_after(log1, mark, r"notif: opened", 20)
         _settings_wait_after(log1, mark, r"wm: notifications opened", 20)
         mark = _log_size(log1)
@@ -20234,7 +20365,7 @@ def run_notifquiet_scenario(iso, shot=None):
             raise SystemExit("notifquiet: notification was saved during quiet hours")
         # Open the panel and turn DND off: held notification is released.
         mark = _log_size(log1)
-        mon.click(W - 119, H - TASKBAR_H + 8)
+        mon.click(*tray_pos("bell", W, H))
         _settings_wait_after(log1, mark, r"notif: opened", 20)
         mon.click(px + 300 - 70, py + 16)
         _settings_wait_after(log1, mark, r"notif: dnd off 21-8", 20)
@@ -20394,28 +20525,32 @@ def run_trayicons_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: tray apps 2", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-trayicons-apps.png")
-        # First application icon (leftmost, at W-268..W-250).
+        # The open-window icons live in the chevron flyout (after the Recycle
+        # Bin cell); clicking one brings its window to the front.
         mark = _log_size(log)
-        mon.click(W - 246 - 22 + 8, H - 26)
+        mon.click(*tray_pos("chevron", W, H))
+        _settings_wait_after(log, mark, r"wm: tray hidden opened", 20)
+        time.sleep(0.3)
+        mon.click(*tray_hidden_item_pos(W, H, 1, tray_hidden_nitems(log)))
         _settings_wait_after(log, mark, r"wm: tray app click .+ pid \d+", 20)
         _settings_wait_after(log, mark, r"wm: tray app activate .+", 20)
         time.sleep(0.3)
         # Clock -> calendar.
         mark = _log_size(log)
-        mon.click(W - 40, H - TASKBAR_H + 22)
+        mon.click(*tray_pos("clock", W, H))
         _settings_wait_after(log, mark, r"wm: calendar opened \d+/\d+", 20)
         mark = _log_size(log)
-        mon.click(W - 40, H - TASKBAR_H + 22)
+        mon.click(*tray_pos("clock", W, H))
         _settings_wait_after(log, mark, r"wm: calendar closed", 20)
         # Network -> network panel.
         mark = _log_size(log)
-        mon.click(W - 198, H - 26)
+        mon.click(*tray_pos("network", W, H))
         _settings_wait_after(log, mark, r"wm: tray net connected", 20)
         _settings_wait_after(log, mark, r"wm: network panel opened", 20)
         time.sleep(0.3)
         # Volume -> quick settings panel.
         mark = _log_size(log)
-        mon.click(W - 172, H - 26)
+        mon.click(*tray_pos("volume", W, H))
         _settings_wait_after(log, mark, r"wm: tray volume", 20)
         _settings_wait_after(log, mark, r"wm: quick settings opened", 20)
         time.sleep(0.5)
@@ -20425,6 +20560,158 @@ def run_trayicons_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: trayicons -> une icone par fenetre, clic ramene la fenetre, horloge calendrier, reseau panneau reseau, volume panneau volume")
+
+
+def _traywin11_zoom(src, dst, W, H):
+    """Enlarge the right end of the taskbar 3x for a readable capture."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return
+    im = Image.open(src)
+    x0 = max(0, tray_chevron_x(W) - 14)
+    y0 = H - TASKBAR_H - 10
+    crop = im.crop((x0, y0, W, H))
+    crop = crop.resize((crop.width * 3, crop.height * 3), Image.NEAREST)
+    crop.save(dst)
+
+
+def run_traywin11_scenario(iso, shot=None):
+    """Windows 11 notification area: chevron and hidden-icons flyout, network,
+    volume with the mute glyph, battery absent when none is reported, language
+    indicator toggling the real layout (FRA/ENG), two-line right-aligned
+    clock/date opening the calendar, notification bell and Show desktop."""
+    disk = _fresh_disk("traywin11")
+    log, monp, qmpp = ("/tmp/wc-traywin11.log", "/tmp/wc-traywin11-mon", "/tmp/wc-traywin11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _mc_wait = _settings_wait
+        _mc_wait(log, r"wm: tray items chevron network volume language clock bell showdesk", 30)
+        _mc_wait(log, r"wm: tray battery absent", 30)
+        # French UI: the taskbar date uses the French order (21/08/2026),
+        # like the calendar and the rest of the desktop. The keyboard layout
+        # is independent and stays QWERTY for the typed commands below.
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(407, 291)
+        _settings_wait_after(log, mark, r"settings: language fr", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar date lang=fr", 20)
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Launch two programs while the layout is QWERTY: they become the
+        # application cells of the hidden-icons flyout.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("calc")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"calc: ready", 25)
+        _settings_wait_after(log, mark, r"wm: tray apps 2", 20)
+        # Language indicator: QWERTY (ENG) -> AZERTY (FRA) and back.
+        mark = _log_size(log)
+        mon.click(*tray_pos("lang", W, H))
+        _settings_wait_after(log, mark, r"keyboard: layout azerty", 20)
+        _settings_wait_after(log, mark, r"wm: tray lang azerty", 20)
+        time.sleep(0.3)
+        mon.click(*tray_pos("lang", W, H))
+        _settings_wait_after(log, mark, r"keyboard: layout qwerty", 20)
+        _settings_wait_after(log, mark, r"wm: tray lang qwerty", 20)
+        mon.click(*tray_pos("lang", W, H))
+        _settings_wait_after(log, mark, r"keyboard: layout azerty", 20)
+        time.sleep(0.3)
+        # Chevron -> hidden-icons flyout; first app cell raises its window.
+        mark = _log_size(log)
+        mon.click(*tray_pos("chevron", W, H))
+        _settings_wait_after(log, mark, r"wm: tray hidden opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-traywin11-hidden.png")
+        mark = _log_size(log)
+        mon.click(*tray_hidden_item_pos(W, H, 1, tray_hidden_nitems(log)))
+        _settings_wait_after(log, mark, r"wm: tray app click .+ pid \d+", 20)
+        _settings_wait_after(log, mark, r"wm: tray app activate .+", 20)
+        time.sleep(0.3)
+        # Reopen and click the Recycle Bin cell (index 0).
+        mark = _log_size(log)
+        mon.click(*tray_pos("chevron", W, H))
+        _settings_wait_after(log, mark, r"wm: tray hidden opened", 20)
+        time.sleep(0.3)
+        mon.click(*tray_hidden_item_pos(W, H, 0, tray_hidden_nitems(log)))
+        _settings_wait_after(log, mark, r"wm: tray trash", 20)
+        _settings_wait_after(log, mark, r"wm: tray trash opened", 20)
+        time.sleep(0.3)
+        bx, by = title_button(((W - 360) // 2, H - TASKBAR_H - 230 - 90, 360, 230), 2)
+        mon.click(bx, by)
+        time.sleep(0.3)
+        # Hover highlight on the volume slot.
+        mon.move_to(*tray_pos("volume", W, H))
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-traywin11-hover.png")
+        # Volume opens Quick Settings; mute shows the muted speaker glyph.
+        mark = _log_size(log)
+        mon.click(*tray_pos("volume", W, H))
+        _settings_wait_after(log, mark, r"wm: tray volume", 20)
+        _settings_wait_after(log, mark, r"wm: quick settings opened", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(W - 46, H - 192)               # mute button in the flyout
+        _settings_wait_after(log, mark, r"wm: mute on", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-traywin11-mute.png")
+        mon.click(W - 46, H - 192)
+        _settings_wait_after(log, mark, r"wm: mute off", 20)
+        mon.click(300, 200)
+        _settings_wait_after(log, mark, r"wm: quick settings closed", 20)
+        # Bell opens the notification centre and a second click closes it.
+        mark = _log_size(log)
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"notif: opened", 20)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-traywin11-notif.png")
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"notif: closed", 20)
+        _settings_wait_after(log, mark, r"wm: notifications closed", 20)
+        # Clock/date opens the calendar; the same click closes it again.
+        mark = _log_size(log)
+        mon.click(*tray_pos("clock", W, H))
+        _settings_wait_after(log, mark, r"wm: calendar opened \d+/\d+", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-traywin11-calendar.png")
+        mon.click(*tray_pos("clock", W, H))
+        _settings_wait_after(log, mark, r"wm: calendar closed", 20)
+        # Network icon opens the network page of Control Panel.
+        mark = _log_size(log)
+        mon.click(*tray_pos("network", W, H))
+        _settings_wait_after(log, mark, r"wm: network panel opened", 30)
+        _settings_wait_after(log, mark, r"control: page reseau", 20)
+        time.sleep(0.3)
+        bx, by = title_button((110, 70, 780, 520), 2)
+        mon.click(bx, by)
+        time.sleep(0.3)
+        # Show desktop minimises everything; capture the clean desktop, then
+        # a 3x crop of the right end of the taskbar, and restore the windows.
+        mark = _log_size(log)
+        mon.click(*tray_pos("showdesk", W, H))
+        _settings_wait_after(log, mark, r"wm: taskbar show desktop button", 20)
+        _settings_wait_after(log, mark, r"wm: show desktop", 20)
+        time.sleep(0.5)
+        mon.move_to(W // 2, H // 2)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-traywin11-desktop.png")
+        _traywin11_zoom("/tmp/wc-traywin11-desktop.png",
+                        "/tmp/wc-traywin11-zoom.png", W, H)
+        if shot:
+            _shot_png(mon, shot)
+        mon.click(*tray_pos("showdesk", W, H))
+        _settings_wait_after(log, mark, r"wm: windows restored", 20)
+        time.sleep(0.3)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: traywin11 -> ordre Win11 (chevron, reseau, volume, langue, horloge, cloche, afficher le bureau), panneau icones cachees, FRA/ENG, sourdine, calendrier, notifications")
 
 
 def run_lockslide_scenario(iso, shot=None):
@@ -22745,7 +23032,7 @@ def run_exlibs_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         # Set the guest clock after the build date so new files really are the
         # newest ones in the VFS (archive files keep their host build mtime).
-        mon.right_click(W - 40, H - TASKBAR_H + 22)
+        mon.right_click(*tray_pos("clock", W, H))
         _settings_wait(log, r"wm: clock context menu", 20)
         mon.click(W - 126, H - TASKBAR_H - 24)
         _settings_wait(log, r"settings: datetime opened", 20)
@@ -22834,7 +23121,7 @@ def run_taskbarclock_scenario(iso, shot=None):
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
-        mon.right_click(W - 40, H - TASKBAR_H + 22)
+        mon.right_click(*tray_pos("clock", W, H))
         _settings_wait_after(log, mark, r"wm: clock context menu", 20)
         time.sleep(0.35)
         mon.shot("/tmp/wc-taskbarclock-menu.png")
@@ -22850,7 +23137,7 @@ def run_taskbarclock_scenario(iso, shot=None):
         _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.right_click(W - 172, H - TASKBAR_H + 22)
+        mon.right_click(*tray_pos("volume", W, H))
         _, mm = _settings_wait_after(log, mark, r"wm: volume mixer opened apps=(\d+)", 20)
         napps = int(mm.group(1))
         if napps < 1:
@@ -23886,6 +24173,7 @@ def main():
             ("notifquiet", run_notifquiet_scenario),
             ("ziptools", run_ziptools_scenario),
             ("trayicons", run_trayicons_scenario),
+            ("traywin11", run_traywin11_scenario),
             ("lockslide", run_lockslide_scenario),
             ("taskdetail", run_taskdetail_scenario),
             ("wordtable", run_wordtable_scenario),

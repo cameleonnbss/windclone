@@ -610,6 +610,35 @@ jobs:
             /tmp/wc-wm.log
           if-no-files-found: ignore
 
+      - name: Zone de notification Windows 11 (traywin11)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          python3 tools/qemu-desktop.py windclone.iso traywin11 captures/traywin11.png > /tmp/shot-traywin11.log 2>&1
+          echo "=== traywin11 log ==="; cat /tmp/shot-traywin11.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-traywin11.log','rb').read().decode('latin-1','replace')
+          need = ["wm: tray items chevron network volume language clock bell showdesk",
+                  "wm: tray battery absent",
+                  "wm: tray hidden opened", "wm: tray trash opened",
+                  "wm: tray app activate",
+                  "keyboard: layout azerty", "keyboard: layout qwerty",
+                  "wm: tray lang azerty", "wm: tray lang qwerty",
+                  "wm: tray volume", "wm: quick settings opened",
+                  "wm: mute on", "wm: mute off", "wm: quick settings closed",
+                  "notif: opened", "notif: closed", "wm: notifications closed",
+                  "wm: calendar opened", "wm: calendar closed",
+                  "wm: network panel opened", "control: page reseau",
+                  "wm: taskbar show desktop button", "wm: show desktop",
+                  "wm: windows restored"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: traywin11 missing %s' % n)
+          print('TRAYWIN11 OK')
+          PY
+
       - name: Start menu / taskbar / notifications (starttask)
         timeout-minutes: 5
         continue-on-error: true
