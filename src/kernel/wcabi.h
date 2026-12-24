@@ -275,6 +275,14 @@
 #define SYS_UNAME      69   /* (struct wc_utsname *out) -> 0 or -err          */
 #define SYS_PROC_LIST  70   /* (struct wc_proc_entry *out, cap) -> count      */
 #define SYS_RENAME     71   /* (oldpath, newpath) -> 0 or -err                */
+#define SYS_ACCESS     72   /* (path, mode) -> 0 or -err                      */
+#define SYS_TRUNCATE   73   /* (path, length) -> 0/-err (length 0 truncates)  */
+#define SYS_FSYNC      74   /* (fd) -> 0 or -err                              */
+
+#define WC_F_OK 0
+#define WC_X_OK 1
+#define WC_W_OK 2
+#define WC_R_OK 4
 
 /* --- Unix stat / uname / process listing ------------------------------- */
 #define WC_DT_REG 1

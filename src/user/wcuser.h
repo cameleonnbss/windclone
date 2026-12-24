@@ -544,6 +544,21 @@ static inline long wc_rename(const char *from, const char *to)
     return wc_call2(SYS_RENAME, (long)from, (long)to);
 }
 
+static inline long wc_access(const char *path, long mode)
+{
+    return wc_call2(SYS_ACCESS, (long)path, mode);
+}
+
+static inline long wc_truncate(const char *path, unsigned long len)
+{
+    return wc_call2(SYS_TRUNCATE, (long)path, (long)len);
+}
+
+static inline long wc_fsync(long fd)
+{
+    return wc_call1(SYS_FSYNC, fd);
+}
+
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -
  * 1` is computed at compile time, which is also why the strings below are
  * arrays and not pointers. */

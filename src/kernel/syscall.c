@@ -1615,6 +1615,66 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_ACCESS: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) {
+            f->rax = (uint64_t)er;
+            break;
+        }
+        uint64_t mode = f->rsi;
+        if ((mode & ~(uint64_t)(WC_R_OK | WC_W_OK | WC_X_OK)) != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        struct wc_stat st;
+        int64_t sr = vfs_stat(path, &st);
+        if (sr < 0) {
+            f->rax = (uint64_t)sr;
+            break;
+        }
+        int ok = 1;
+        if ((mode & WC_R_OK) && (st.mode & 0444u) == 0) ok = 0;
+        if ((mode & WC_W_OK) && (st.mode & 0222u) == 0) ok = 0;
+        if ((mode & WC_X_OK) && (st.mode & 0111u) == 0) ok = 0;
+        f->rax = ok ? 0 : (uint64_t)(int64_t)WC_EPERM;
+        break;
+    }
+
+    case SYS_TRUNCATE: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) {
+            f->rax = (uint64_t)er;
+            break;
+        }
+        if (f->rsi != 0) {
+            /* Only truncation to zero is supported: tmpfs grows a file by
+             * writing, never by a separate length edit. */
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_TRUNC);
+        if (fd < 0) {
+            f->rax = (uint64_t)fd;
+            break;
+        }
+        vfs_close((int)fd);
+        f->rax = 0;
+        break;
+    }
+
+    case SYS_FSYNC: {
+        struct proc *curp = proc_current_proc();
+        int fd = (int)f->rdi;
+        if (curp == NULL || fd < 0 || fd >= PROC_FD_MAX ||
+            curp->fds[fd].kind == PFD_FREE)
+            f->rax = (uint64_t)(int64_t)WC_EBADF;
+        else
+            f->rax = 0;             /* VFS writes are immediate in RAM */
+        break;
+    }
+
     default:
         serial_write("syscall: unknown call ");
         serial_write_dec(f->rax);

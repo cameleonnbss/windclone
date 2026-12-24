@@ -27,7 +27,7 @@ static int which_one(const char *name, const char *path)
             dir[n] = '\0';
             if (n > 0) {
                 ut_join(full, sizeof full, dir, name);
-                if (ut_exists(full) && !ut_is_dir(full)) {
+                if (wc_access(full, WC_X_OK) == 0 && !ut_is_dir(full)) {
                     wc_write(STDOUT_FILENO, full, wc_strlen(full));
                     wc_write(STDOUT_FILENO, "\n", 1);
                     return 0;

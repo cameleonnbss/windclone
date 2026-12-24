@@ -54,7 +54,9 @@ void _start(int argc, char **argv)
             if (ut_write_all(fds[k], buf, (int)n) != 0)
                 rc = 1;
     }
-    for (int k = 0; k < nf; k++)
+    for (int k = 0; k < nf; k++) {
+        (void)wc_fsync(fds[k]);
         wc_close(fds[k]);
+    }
     wc_exit(rc);
 }
