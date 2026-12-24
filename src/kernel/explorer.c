@@ -385,6 +385,9 @@ static const struct ex_alias {
 } ex_aliases[] = {
     { "docs",      "Utilisateurs/@USER@/Documents" },
     { "tmp",       "Utilisateurs/@USER@/Telechargements" },
+    { "Images",    "Utilisateurs/@USER@/Images" },
+    { "Musique",   "Utilisateurs/@USER@/Musique" },
+    { "Vidéos",    "Utilisateurs/@USER@/Vidéos" },
     { "src",       "Utilisateurs/@USER@/Images" },
     { "bin",       "Program Files" },
     { "etc",       "Windows/System32" },
@@ -406,10 +409,46 @@ static const struct ex_nav_item {
     { "recycle_bin","Corbeille",      "Corbeille", WC_ICON_TRASH     },
     { "documents",  "Documents",      "docs",      WC_ICON_DOCUMENTS },
     { "downloads",  "Téléchargements","tmp",       WC_ICON_DOWNLOAD  },
-    { "pictures",   "Images",         "src",       WC_ICON_PICTURES  },
-    { "programs",   "Programmes",     "bin",       WC_ICON_FILE_EXE  },
-    { "config",     "Configuration",  "etc",       WC_ICON_SETTINGS  },
+    { "pictures",   "Images",         "Images",    WC_ICON_PICTURES  },
+    { "music",      "Musique",        "Musique",   WC_ICON_FILE_AUDIO },
+        { "videos",    "Vidéos",         "Vidéos",    WC_ICON_FILE_VIDEO },
 };
+
+static int ex_is_library(int navidx)
+{
+    return navidx >= 3 && navidx <= 7;
+}
+
+static void ex_lib_ensure(void)
+{
+    for (int i = 0; i < EX_NAV_N; i++) {
+        if (!ex_is_library(i)) continue;
+        const char *p = ex_nav[i].path;
+        if (p[0] && vfs_isdir(p) != 1)
+            (void)vfs_mkdir(p);
+    }
+}
+
+static int ex_lib_count(const char *path)
+{
+    if (!path || !path[0]) return 0;
+    char prefix[104];
+    int pl = 0;
+    while (path[pl] && pl < 90) { prefix[pl] = path[pl]; pl++; }
+    prefix[pl++] = '/';
+    prefix[pl] = '\0';
+    int n = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        if (de.namelen <= (uint64_t)pl || strncmp(de.name, prefix, (size_t)pl) != 0) continue;
+        const char *rest = de.name + pl;
+        if (*rest == '\0') continue;
+        int nested = 0;
+        for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
+        if (!nested) n++;
+    }
+    return n;
+}
 
 /* Left folder tree: Bureau, Documents, Images and Telechargements expand to
  * show their real subfolders. Rows are generated lazily from the VFS so a
@@ -534,6 +573,10 @@ static int ex_side_row_count(void)
 
 static void ex_display_path(const char *path, char *out, int cap)
 {
+    if (strcmp(path, "recent") == 0) {
+        ex_copy(out, cap, "Fichiers récents");
+        return;
+    }
     int o = 0;
     if (path[0] && path[1] == ':' &&
         ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))) {
@@ -674,7 +717,9 @@ static int ex_parse_path(const char *in, char *out, int cap)
         static const struct { const char *name; const char *flat; } alt[] = {
             { "docs", "docs" }, { "Documents", "docs" },
             { "Downloads", "tmp" }, { "Telechargements", "tmp" },
-            { "Pictures", "src" }, { "Images", "src" },
+            { "Pictures", "Images" }, { "Images", "Images" },
+            { "Musique", "Musique" }, { "Music", "Musique" },
+            { "Vidéos", "Vidéos" }, { "Videos", "Vidéos" },
             { "Desktop", "Bureau" }, { "Bureau", "Bureau" },
         };
         for (int i = 0; i < (int)(sizeof alt / sizeof alt[0]); i++) {
@@ -702,6 +747,7 @@ static const char *ex_base(const char *full)
 /* The parent of the current path, or the path itself at a root. */
 static const char *ex_tab_name(void)
 {
+    if (strcmp(ex_path, "recent") == 0) return "RECENT";
     if (ex_has_prefix(ex_path, "bin")) return "BIN";
     if (ex_has_prefix(ex_path, "etc")) return "ETC";
     if (ex_has_prefix(ex_path, "src")) return "SRC";
@@ -779,9 +825,70 @@ static void ex_unique(char *out, int cap, const char *base, const char *name)
 /* Two passes over the VFS: collect the direct children of the current path,
  * then sort folders first and names after. The store has no readdir cursor to
  * seek back, but a hundred names cost nothing. */
+static void ex_scan_recent(void)
+{
+    ex_lib_ensure();
+    int n = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && n < EX_MAX; i++) {
+        if (de.namelen == 0 || (de.flags & WC_ENTRY_DIR)) continue;
+        if (de.flags & WC_ENTRY_HIDDEN) continue;
+        const char *nm = de.name;
+        if (strcmp(nm, "net/fetched") == 0 || strcmp(nm, "net/updver") == 0 ||
+            strcmp(nm, "net/updpkg") == 0 || strcmp(nm, "net/updsha") == 0)
+            continue;
+        if (!ex_show_hidden && nm[0] == '.') continue;
+        uint64_t mt = vfs_mtime(de.name);
+        if (!mt) continue;
+        struct ex_row *r = &ex_rows[n++];
+        const char *base = de.name;
+        for (const char *q = de.name; *q; q++) if (*q == '/') base = q + 1;
+        ex_copy(r->name, (int)sizeof r->name, base);
+        ex_copy(r->full, (int)sizeof r->full, de.name);
+        r->orig[0] = '\0';
+        r->size = (unsigned)de.size;
+        r->mtime = mt;
+        r->dir = 0;
+        r->hidden = 0;
+    }
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            int swap = ex_rows[j].mtime > ex_rows[i].mtime;
+            if (!swap && ex_rows[j].mtime == ex_rows[i].mtime)
+                swap = ex_natcmp(ex_rows[j].name, ex_rows[i].name) < 0;
+            if (swap) {
+                struct ex_row t = ex_rows[i];
+                ex_rows[i] = ex_rows[j];
+                ex_rows[j] = t;
+            }
+        }
+    }
+    if (n > 20) n = 20;
+    ex_count = n;
+    ex_sel = -1;
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+    ex_status_set("Fichiers récents");
+    serial_write("explorer: recent files count=");
+    serial_write_dec((uint64_t)n);
+    serial_write("\n");
+    if (n > 0) {
+        serial_write("explorer: recent files order");
+        for (int i = 0; i < n; i++) {
+            serial_write(" ");
+            serial_write(ex_rows[i].full);
+        }
+        serial_write("\n");
+    }
+}
+
 static void ex_scan(void)
 {
     ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
+    if (strcmp(ex_path, "recent") == 0) {
+        ex_scan_recent();
+        return;
+    }
+    ex_lib_ensure();
     if (ex_path[0] == '\0' && !ex_net_fetching) {
         static int logged = 0;
         if (!logged && volume_count() > 1) {
@@ -1678,7 +1785,7 @@ static void ex_path_save(void);
 
 static void ex_quick_add(const char *path)
 {
-    if (!path || !path[0] || strcmp(path, "net") == 0) return;
+    if (!path || !path[0] || strcmp(path, "net") == 0 || strcmp(path, "recent") == 0) return;
     int idx = -1;
     for (int i = 0; i < ex_quick_n; i++)
         if (strcmp(ex_quick[i], path) == 0) { idx = i; break; }
@@ -1703,7 +1810,8 @@ static void ex_quick_add(const char *path)
 
 static int ex_quick_block(void)
 {
-    return ex_quick_n > 0 ? 18 + ex_quick_n * 24 + 4 : 0;
+    /* « Fichiers récents » is always shown at the top of Accès rapide. */
+    return 18 + (ex_quick_n + 1) * 24 + 4;
 }
 
 static void ex_tab_sync_hist(void)
@@ -3904,10 +4012,16 @@ int explorer_drop_target_inst(int inst, int x, int y, int w, int h, int mx, int 
         }
         int qhdr = cy + 40 + side_n * EX_NAV_H + 4;
         int q0 = qhdr + 16;
-        if (ex_quick_n > 0 && my >= q0 && my < q0 + ex_quick_n * 24) {
+        if (my >= q0 && my < q0 + (ex_quick_n + 1) * 24) {
             int qi = (my - q0) / 24;
-            if (qi >= 0 && qi < ex_quick_n) {
-                ex_copy(folder, foldcap, ex_quick[qi]);
+            if (qi == 0) {
+                ex_copy(folder, foldcap, "recent");
+                *hx = x + 8; *hy = q0;
+                *hw = EX_SIDE_W - 16; *hh = 24;
+                return 1;
+            }
+            if (qi > 0 && qi <= ex_quick_n) {
+                ex_copy(folder, foldcap, ex_quick[qi - 1]);
                 *hx = x + 8; *hy = q0 + qi * 24;
                 *hw = EX_SIDE_W - 16; *hh = 24;
                 return 1;
@@ -4024,8 +4138,20 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
         else if (hot)
             gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 5, C_HOVER_CHROME);
         if (r->depth == 0) {
+            int islib = ex_is_library(r->navidx);
             gfx_blit_argb(wc_icon_pixels(ex_nav[r->navidx].icon, 16), 16, x + 16, ry + 6);
-            gfx_text_ui_ellipsis(x + 42, ry + 7, r->label, EX_SIDE_W - 86, C_INK_CHROME);
+            gfx_text_ui_ellipsis(x + 42, ry + 7, r->label, islib ? EX_SIDE_W - 116 : EX_SIDE_W - 86, C_INK_CHROME);
+            if (islib) {
+                char cbuf[12]; int cbn = 0;
+                int cv = ex_lib_count(ex_nav[r->navidx].path);
+                char rev[12]; int rv = 0;
+                if (cv == 0) cbuf[cbn++] = '0';
+                else { while (cv > 0) { rev[rv++] = (char)('0' + cv % 10); cv /= 10; } while (rv > 0) cbuf[cbn++] = rev[--rv]; }
+                cbuf[cbn] = '\0';
+                int cw = gfx_text_ui_width(cbuf);
+                int cx = x + EX_SIDE_W - (r->treeidx >= 0 ? 54 : 26) - cw;
+                if (cx > x + 42) gfx_text_ui(cx, ry + 7, cbuf, C_MUTED_CHROME);
+            }
             if (r->treeidx >= 0) {
                 int tx = x + EX_SIDE_W - 48;
                 if (ex_tree_open[r->treeidx]) {
@@ -4050,23 +4176,32 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
     }
 
     int qhdr = y + 40 + side_n * EX_NAV_H + 4;
-    if (ex_quick_n > 0) {
-        gfx_text_ui_bold(x + 16, qhdr, tr("quick_access"), C_MUTED_CHROME);
-        for (int i = 0; i < ex_quick_n; i++) {
-            int ry = qhdr + 16 + i * 24;
-            int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 24;
-            int active = strcmp(ex_path, ex_quick[i]) == 0;
-            if (active)
-                gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, C_ACTIVE_CHROME);
-            else if (hot)
-                gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, C_HOVER_CHROME);
-            gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, x + 16, ry + 4);
-            const char *nm = ex_quick[i];
-            const char *b = nm;
-            for (const char *p = nm; *p; p++) if (*p == '/') b = p + 1;
-            if (b[0] == '\0') b = nm;
-            gfx_text_ui_ellipsis(x + 42, ry + 4, b, EX_SIDE_W - 70, C_INK_CHROME);
-        }
+    gfx_text_ui_bold(x + 16, qhdr, tr("quick_access"), C_MUTED_CHROME);
+    {
+        int ry = qhdr + 16;
+        int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 24;
+        int active = strcmp(ex_path, "recent") == 0;
+        if (active)
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, C_ACTIVE_CHROME);
+        else if (hot)
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, C_HOVER_CHROME);
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_CLOCK, 16), 16, x + 16, ry + 4);
+        gfx_text_ui_ellipsis(x + 42, ry + 4, "Fichiers récents", EX_SIDE_W - 70, C_INK_CHROME);
+    }
+    for (int i = 0; i < ex_quick_n; i++) {
+        int ry = qhdr + 16 + (i + 1) * 24;
+        int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 && my >= ry && my < ry + 24;
+        int active = strcmp(ex_path, ex_quick[i]) == 0;
+        if (active)
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, C_ACTIVE_CHROME);
+        else if (hot)
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, 24, 5, C_HOVER_CHROME);
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, x + 16, ry + 4);
+        const char *nm = ex_quick[i];
+        const char *b = nm;
+        for (const char *p = nm; *p; p++) if (*p == '/') b = p + 1;
+        if (b[0] == '\0') b = nm;
+        gfx_text_ui_ellipsis(x + 42, ry + 4, b, EX_SIDE_W - 70, C_INK_CHROME);
     }
     int drive_hdr_y = y + 40 + side_n * EX_NAV_H + 12 + ex_quick_block();
     gfx_text_ui_bold(x + 16, drive_hdr_y, tr("drives"), C_MUTED_CHROME);
@@ -6582,16 +6717,35 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                 serial_write("explorer: nav pane select ");
                 serial_write(sr->depth > 0 ? sr->label : ex_nav[sr->navidx].label);
                 serial_write("\n");
+                if (sr->depth == 0 && ex_is_library(sr->navidx)) {
+                    serial_write("explorer: library ");
+                    serial_write(ex_nav[sr->navidx].label);
+                    serial_write(" path=");
+                    serial_write(ex_nav[sr->navidx].path);
+                    serial_write(" items=");
+                    serial_write_dec((uint64_t)ex_lib_count(ex_nav[sr->navidx].path));
+                    serial_write("\n");
+                }
                 return 1;
             }
         }
-        /* Acces rapide: recent and pinned folders. */
+        /* Acces rapide: Fichiers recents then pinned/recent folders. */
         {
             int qhdr = cy + 40 + side_n * EX_NAV_H + 4;
             int q0 = qhdr + 16;
+            if (my >= q0 && my < q0 + 24) {
+                ex_filters_reset(); ex_search_edit = 0;
+                ex_copy(ex_path, (int)sizeof ex_path, "recent");
+                ex_sel = -1; ex_page = 0;
+                ex_scan();
+                serial_write("explorer: quick open recent\n");
+                klog("wm: explorer recent files");
+                return 1;
+            }
             for (int i = 0; i < ex_quick_n; i++) {
-                int ry = q0 + i * 24;
+                int ry = q0 + (i + 1) * 24;
                 if (my >= ry && my < ry + 24) {
+                    ex_filters_reset(); ex_search_edit = 0;
                     ex_copy(ex_path, (int)sizeof ex_path, ex_quick[i]);
                     ex_hist_push(ex_path);
                     ex_path_save();
@@ -7307,7 +7461,7 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
     /* Favorites: right-click removes. */
     if (mx < x + EX_SIDE_W) {
         ex_favs_ensure_loaded();
-        int fav_header_y = cy + 40 + 8 * EX_NAV_H + 12 + ex_quick_block() + 22 + (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
+        int fav_header_y = cy + 40 + EX_NAV_N * EX_NAV_H + 12 + ex_quick_block() + 22 + (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
         int fav0 = fav_header_y + 20;
         for (int i = 0; i < ex_fav_n; i++) {
             int ry = fav0 + i * 26;
