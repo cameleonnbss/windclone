@@ -159,6 +159,9 @@ static int setting_app_pdf = 0; /* 0 Visionneuse PDF, 1 Navigateur */
 static int setting_app_zip = 0; /* 0 Decompresseur, 1 Explorateur */
 static int setting_ss_min = 5; /* screensaver timeout minutes */
 static int setting_taskbar_auto = 0; /* taskbar auto-hide */
+static int setting_mt_snap = 1;      /* Snap Layouts */
+static int setting_mt_alttab = 1;    /* Alt+Tab thumbnails */
+static int setting_mt_vdesk = 1;     /* virtual desktops */
 static int setting_screen_off = 5;   /* screen off delay in minutes, 0 never */
 static int setting_sleep = 10;       /* sleep delay in minutes, 0 never */
 static int setting_res = 0; /* 0=800x600,1=1024x768,2=1280x720,3=1280x1024 */
@@ -369,18 +372,33 @@ static void wall_img_thumb(const char *path, int tx, int ty, int tw, int th)
     }
 }
 
+static void mt_toggle(int x, int y, int w, const char *label, const char *desc, int on)
+{
+    gfx_round_rect(x, y, w, 24, 5, C_CARD_S);
+    gfx_round_rect(x, y, w, 24, 5, C_BORDER_S);
+    gfx_text_ui(x + 12, y + 5, label, C_INK_S);
+    int dw = gfx_text_ui_width(desc);
+    if (dw < w - 92) gfx_text_ui(x + w - 64 - dw, y + 5, desc, C_MUTED_S);
+    int tx = x + w - 54, ty = y + 2;
+    gfx_round_rect(tx, ty, 44, 20, 10, on ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
+    gfx_round_rect(tx + (on ? 24 : 2), ty + 2, 16, 16, 8, C_WHITE_S);
+}
+
 static void page_system(int x, int y, int w, int h, int mx, int my)
 {
     (void)h;
     (void)mx;
     (void)my;
     heading(x, y, tr("system"), tr("about_pc"));
-    card(x, y + 64, w, 190);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 84);
-    gfx_text_ui_bold(x + 86, y + 88, "WINDCLONE-PC", C_INK_S);
-    gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
-    row(x + 22, y + 148, w - 44, tr("processor"), "x86_64, 1 cœur");
-    row(x + 22, y + 172, w - 44, tr("memory"), "512 Mo");
+    card(x, y + 48, w, 136);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 60);
+    gfx_text_ui_bold(x + 86, y + 64, "WINDCLONE-PC", C_INK_S);
+    gfx_text_ui(x + 86, y + 84, "Ordinateur de bureau", C_MUTED_S);
+    int colw = (w - 44) / 2;
+    row(x + 22, y + 110, colw - 12, tr("processor"), "x86_64, 1 cœur");
+    row(x + 22 + colw, y + 110, colw - 12, tr("memory"), "512 Mo");
+    row(x + 22, y + 132, colw - 12, tr("kernel"), "Monolithique, ring 0/3");
+    row(x + 22 + colw, y + 132, colw - 12, tr("graphics"), "Logicielle (framebuffer)");
     {
         char vb[48]; int vn = 0;
         const char *vp = "WindClone ";
@@ -388,19 +406,16 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
         const char *vv = wc_version();
         for (int i = 0; vv[i] && vn < 47; i++) vb[vn++] = vv[i];
         vb[vn] = '\0';
-        row(x + 22, y + 196, w - 44, tr("edition"), vb);
+        row(x + 22, y + 154, colw - 12, tr("edition"), vb);
     }
-    row(x + 22, y + 220, w - 44, tr("kernel"), "Monolithique, ring 0/3");
-    row(x + 22, y + 244, w - 44, tr("graphics"), "Logicielle (framebuffer)");
-    serial_write("sysinfo: gpu logiciel\n");
 
-    gfx_text_ui_bold(x, y + 280, tr("specifications_de_lappareil"), C_INK_S);
-    gfx_text_ui(x, y + 304, tr("aucun_disque_dur__le_systeme_demarre_du_dvd"), C_MUTED_S);
-    gfx_text_ui(x, y + 324, tr("les_fichiers_sont_en_memoire_et_disparaissent_a_larret"), C_MUTED_S);
+    gfx_text_ui_bold(x, y + 196, tr("specifications_de_lappareil"), C_INK_S);
+    gfx_text_ui(x, y + 216, tr("aucun_disque_dur__le_systeme_demarre_du_dvd"), C_MUTED_S);
+    gfx_text_ui(x, y + 232, tr("les_fichiers_sont_en_memoire_et_disparaissent_a_larret"), C_MUTED_S);
 
-    /* Resolution (read-only: fixed by the bootloader). */
-    int ry = y + 340;
-    gfx_fill(x, ry - 4, w, 1, C_BORDER_S);
+    /* Display section: read-only resolution fixed by the bootloader. */
+    int ry = y + 254;
+    gfx_fill(x, ry - 6, w, 1, C_BORDER_S);
     gfx_text_ui_bold(x, ry, tr("display"), C_INK_S);
     char rbuf[32];
     int rw = gfx_width();
@@ -416,13 +431,12 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
     rbuf[rp++] = (char)('0' + rw / 10); rw %= 10;
     rbuf[rp++] = (char)('0' + rw);
     rbuf[rp] = 0;
-    gfx_text_ui(x, ry + 24, tr("resolution"), C_MUTED_S);
-    gfx_text_ui(x + 130, ry + 24, rbuf, C_INK_S);
-    gfx_text_ui(x, ry + 44, tr("bootloader_fixed"), C_MUTED_S);
+    gfx_text_ui(x, ry + 20, tr("resolution"), C_MUTED_S);
+    gfx_text_ui(x + 130, ry + 20, rbuf, C_INK_S);
+    gfx_text_ui(x + 300, ry + 20, tr("bootloader_fixed"), C_MUTED_S);
 
-    /* Real controls for the clock and the volume. The offset is stored in
-     * /settings.ini, so the hour set here survives a reboot. */
-    int cy = y + 356;
+    /* Real controls for the clock and the volume. */
+    int cy = y + 296;
     gfx_fill(x, cy - 8, w, 1, C_BORDER_S);
     gfx_text_ui_bold(x, cy, tr("time_volume"), C_INK_S);
     int hh = -1, mm = -1;
@@ -437,31 +451,31 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
         tbuf[0] = '-'; tbuf[1] = '-'; tbuf[2] = ':'; tbuf[3] = '-'; tbuf[4] = '-';
         tbuf[5] = '\0';
     }
-    gfx_text_ui(x, cy + 26, tr("system_time"), C_MUTED_S);
-    gfx_text_ui(x + 130, cy + 26, tbuf, C_INK_S);
+    gfx_text_ui(x, cy + 22, tr("system_time"), C_MUTED_S);
+    gfx_text_ui(x + 130, cy + 22, tbuf, C_INK_S);
     static const char *const tlabels[4] = { "-1 h", "+1 h", "-5 min", "+5 min" };
     for (int i = 0; i < 4; i++) {
-        int bx = x + i * 72;
-        gfx_round_rect(bx, cy + 50, 66, 26, 4, C_CARD_S);
-        gfx_round_rect(bx, cy + 50, 66, 26, 4, C_BORDER_S);
-        gfx_text_ui(bx + (66 - gfx_text_ui_width(tlabels[i])) / 2, cy + 57,
+        int bx = x + 220 + i * 68;
+        gfx_round_rect(bx, cy + 16, 62, 24, 4, C_CARD_S);
+        gfx_round_rect(bx, cy + 16, 62, 24, 4, C_BORDER_S);
+        gfx_text_ui(bx + (62 - gfx_text_ui_width(tlabels[i])) / 2, cy + 22,
                     tlabels[i], C_INK_S);
     }
-    gfx_text_ui(x, cy + 98, tr("volume"), C_MUTED_S);
+    gfx_text_ui(x, cy + 52, tr("volume"), C_MUTED_S);
     int vx = x + 70, vw = w - 70 - 54;
     if (vw < 40) vw = 40;
-    gfx_round_rect(vx, cy + 103, vw, 8, 4, gfx_rgb(0xDD, 0xDD, 0xDD));
-    gfx_round_rect(vx, cy + 103, vw * setting_volume / 100, 8, 4, C_ACCENT_S);
-    gfx_round_rect(vx + vw * setting_volume / 100 - 6, cy + 98, 12, 12, 6, C_ACCENT_S);
+    gfx_round_rect(vx, cy + 57, vw, 8, 4, gfx_rgb(0xDD, 0xDD, 0xDD));
+    gfx_round_rect(vx, cy + 57, vw * setting_volume / 100, 8, 4, C_ACCENT_S);
+    gfx_round_rect(vx + vw * setting_volume / 100 - 6, cy + 52, 12, 12, 6, C_ACCENT_S);
     char pbuf[8];
     int pv = setting_volume, pn = 0;
     if (pv >= 100) { pbuf[pn++] = '1'; pbuf[pn++] = '0'; pbuf[pn++] = '0'; }
     else { if (pv >= 10) pbuf[pn++] = (char)('0' + pv / 10); pbuf[pn++] = (char)('0' + pv % 10); }
     pbuf[pn++] = ' '; pbuf[pn++] = '%'; pbuf[pn] = '\0';
-    gfx_text_ui(x + w - gfx_text_ui_width(pbuf), cy + 98, pbuf, C_INK_S);
+    gfx_text_ui(x + w - gfx_text_ui_width(pbuf), cy + 52, pbuf, C_INK_S);
 
-    /* Language. */
-    int ly = cy + 130;
+    /* Language and desktop icon size share one compact band. */
+    int ly = cy + 108;
     gfx_fill(x, ly - 8, w, 1, C_BORDER_S);
     gfx_text_ui_bold(x, ly, tr("language"), C_INK_S);
     static const char *const llabels[2] = { "Français", "English" };
@@ -469,25 +483,30 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
         int bx = x + i * 100;
         uint32_t bg = (i == setting_lang) ? C_ACCENT_S : C_CARD_S;
         uint32_t fg = (i == setting_lang) ? C_WHITE_S : C_INK_S;
-        gfx_round_rect(bx, ly + 24, 90, 26, 4, bg);
-        if (i != setting_lang) gfx_round_rect(bx, ly + 24, 90, 26, 4, C_BORDER_S);
-        gfx_text_ui(bx + (90 - gfx_text_ui_width(llabels[i])) / 2, ly + 31, llabels[i], fg);
+        gfx_round_rect(bx, ly + 22, 90, 24, 4, bg);
+        if (i != setting_lang) gfx_round_rect(bx, ly + 22, 90, 24, 4, C_BORDER_S);
+        gfx_text_ui(bx + (90 - gfx_text_ui_width(llabels[i])) / 2, ly + 28, llabels[i], fg);
     }
-    gfx_text_ui(x, ly + 62, tr("restart_needed"), C_MUTED_S);
-
-    /* Desktop icon size. */
-    int iy = ly + 80;
-    gfx_fill(x, iy - 8, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, iy, "Taille des icones du bureau", C_INK_S);
+    gfx_text_ui(x, ly + 54, tr("restart_needed"), C_MUTED_S);
+    int ix = x + 250;
+    gfx_text_ui_bold(ix, ly, "Taille des icones du bureau", C_INK_S);
     static const char *const isz_labels[3] = { "Petites", "Moyennes", "Grandes" };
     for (int i = 0; i < 3; i++) {
-        int bx = x + i * 110;
+        int bx = ix + i * 96;
         uint32_t bg = (i == desktop_icon_size) ? C_ACCENT_S : C_CARD_S;
         uint32_t fg = (i == desktop_icon_size) ? C_WHITE_S : C_INK_S;
-        gfx_round_rect(bx, iy + 24, 100, 26, 4, bg);
-        if (i != desktop_icon_size) gfx_round_rect(bx, iy + 24, 100, 26, 4, C_BORDER_S);
-        gfx_text_ui(bx + (100 - gfx_text_ui_width(isz_labels[i])) / 2, iy + 31, isz_labels[i], fg);
+        gfx_round_rect(bx, ly + 22, 88, 24, 4, bg);
+        if (i != desktop_icon_size) gfx_round_rect(bx, ly + 22, 88, 24, 4, C_BORDER_S);
+        gfx_text_ui(bx + (88 - gfx_text_ui_width(isz_labels[i])) / 2, ly + 28, isz_labels[i], fg);
     }
+
+    /* Multitasking: Snap Layouts, Alt+Tab thumbnails and virtual desktops. */
+    int my2 = y + 476;
+    gfx_fill(x, my2 - 8, w, 1, C_BORDER_S);
+    gfx_text_ui_bold(x, my2, "Multitache", C_INK_S);
+    mt_toggle(x, my2 + 24, w, "Snap Layouts", "Alignement des fenetres", setting_mt_snap);
+    mt_toggle(x, my2 + 50, w, "Alt+Tab (vignettes)", "Apercu des fenetres", setting_mt_alttab);
+    mt_toggle(x, my2 + 76, w, "Bureaux virtuels", "Bureau supplementaire", setting_mt_vdesk);
 }
 
 static void page_personalisation(int x, int y, int w, int h, int mx, int my)
@@ -2288,6 +2307,12 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_sleep);
     settings_append(buf, &p, "\ntaskbar_auto=");
     settings_append_int(buf, &p, setting_taskbar_auto);
+    settings_append(buf, &p, "\nmultitache_snap=");
+    settings_append_int(buf, &p, setting_mt_snap);
+    settings_append(buf, &p, "\nmultitache_alttab=");
+    settings_append_int(buf, &p, setting_mt_alttab);
+    settings_append(buf, &p, "\nmultitache_vdesk=");
+    settings_append_int(buf, &p, setting_mt_vdesk);
     settings_append(buf, &p, "\nres=");
     settings_append_int(buf, &p, setting_res);
     settings_append(buf, &p, "\nlang=");
@@ -2395,6 +2420,9 @@ void settings_load(void)
     setting_text_scale = 0;
     setting_contrast = 0;
     setting_taskbar_auto = 0;
+    setting_mt_snap = 1;
+    setting_mt_alttab = 1;
+    setting_mt_vdesk = 1;
     setting_screen_off = 5;
     setting_sleep = 10;
     setting_volume = 54;
@@ -2728,6 +2756,12 @@ void settings_load(void)
                 if (setting_sleep != 0 && setting_sleep != 1 && setting_sleep != 5 && setting_sleep != 10 && setting_sleep != 30) setting_sleep = 10;
             } else if (strncmp(q, "taskbar_auto=", 13) == 0) {
                 q += 13; setting_taskbar_auto = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "multitache_snap=", 16) == 0) {
+                q += 16; setting_mt_snap = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "multitache_alttab=", 18) == 0) {
+                q += 18; setting_mt_alttab = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "multitache_vdesk=", 17) == 0) {
+                q += 17; setting_mt_vdesk = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "res=", 4) == 0) {
                 q += 4; setting_res = 0;
                 while (*q >= '0' && *q <= '9') { setting_res = setting_res * 10 + (*q - '0'); q++; }
@@ -2936,6 +2970,13 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_sleep);
     serial_write(" taskbar_auto=");
     serial_write_dec((uint64_t)setting_taskbar_auto);
+    serial_write("\n");
+    serial_write("settings: multitask snap=");
+    serial_write_dec((uint64_t)setting_mt_snap);
+    serial_write(" alt_tab=");
+    serial_write_dec((uint64_t)setting_mt_alttab);
+    serial_write(" vdesk=");
+    serial_write_dec((uint64_t)setting_mt_vdesk);
     serial_write("\n");
     settings_wifi_reconnect_boot();
     serial_write("settings: loaded\n");
@@ -4149,11 +4190,12 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     int cw = w - SIDE_W - 56;
 
     if (page == 0) {
-        int cy = y + 24 + 356;
+        int py = y + 24;
+        int cy = py + 296;
         static const int tdelta[4] = { -3600, 3600, -300, 300 };
         for (int i = 0; i < 4; i++) {
-            int bx = cx + i * 72;
-            if (mx >= bx && mx < bx + 66 && my >= cy + 50 && my < cy + 76) {
+            int bx = cx + 220 + i * 68;
+            if (mx >= bx && mx < bx + 62 && my >= cy + 16 && my < cy + 40) {
                 rtc_adjust_time(tdelta[i]);
                 setting_offset = rtc_get_offset();
                 settings_save();
@@ -4163,17 +4205,16 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         }
         int vx = cx + 70, vw = cw - 70 - 54;
         if (vw < 40) vw = 40;
-        if (mx >= vx && mx < vx + vw && my >= cy + 96 && my < cy + 118) {
+        if (mx >= vx && mx < vx + vw && my >= cy + 50 && my < cy + 72) {
             int v = (mx - vx) * 100 / vw;
             settings_set_volume(v);
             serial_write("settings: volume set\n");
             return 1;
         }
-        /* Language selector. */
-        int ly = cy + 130;
+        int ly = cy + 108;
         for (int i = 0; i < 2; i++) {
             int bx = cx + i * 100;
-            if (mx >= bx && mx < bx + 90 && my >= ly + 24 && my < ly + 50) {
+            if (mx >= bx && mx < bx + 90 && my >= ly + 22 && my < ly + 46) {
                 setting_lang = i;
                 i18n_set_lang(i);
                 settings_save();
@@ -4181,15 +4222,30 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 return 1;
             }
         }
-        /* Desktop icon size. */
-        int ciy = cy + 210;
+        int ix = cx + 250;
         for (int i = 0; i < 3; i++) {
-            int cbx = cx + i * 110;
-            if (mx >= cbx && mx < cbx + 100 && my >= ciy + 24 && my < ciy + 50) {
+            int bx = ix + i * 96;
+            if (mx >= bx && mx < bx + 88 && my >= ly + 22 && my < ly + 46) {
                 desktop_set_icon_size(i);
                 settings_save();
                 serial_write("settings: icon size ");
                 serial_write_dec((uint64_t)i);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        int my2 = py + 476;
+        int rows[3] = { my2 + 24, my2 + 50, my2 + 76 };
+        for (int i = 0; i < 3; i++) {
+            if (mx >= cx && mx < cx + cw && my >= rows[i] && my < rows[i] + 24) {
+                int on;
+                if (i == 0) { setting_mt_snap = !setting_mt_snap; on = setting_mt_snap; }
+                else if (i == 1) { setting_mt_alttab = !setting_mt_alttab; on = setting_mt_alttab; }
+                else { setting_mt_vdesk = !setting_mt_vdesk; on = setting_mt_vdesk; }
+                settings_save();
+                serial_write("settings: multitask ");
+                serial_write(i == 0 ? "snap_layouts " : (i == 1 ? "alt_tab " : "virtual_desktops "));
+                serial_write_dec((uint64_t)on);
                 serial_write("\n");
                 return 1;
             }
@@ -5429,6 +5485,12 @@ void settings_set_time_24(int on) {
     serial_write("settings: time format ");
     serial_write(setting_time24 ? "24\n" : "12\n");
 }
+int settings_mt_snap(void) { return setting_mt_snap; }
+int settings_mt_alttab(void) { return setting_mt_alttab; }
+int settings_mt_vdesk(void) { return setting_mt_vdesk; }
+void settings_set_mt_snap(int on) { setting_mt_snap = on ? 1 : 0; }
+void settings_set_mt_alttab(int on) { setting_mt_alttab = on ? 1 : 0; }
+void settings_set_mt_vdesk(int on) { setting_mt_vdesk = on ? 1 : 0; }
 int settings_anim(void) { return setting_anim; }
 int settings_upd_hour(void) { return setting_upd_h; }
 int settings_upd_minute(void) { return setting_upd_m; }

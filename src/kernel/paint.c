@@ -42,12 +42,16 @@ static int size_field = 0;
 static char size_buf[2][8];
 static int size_len[2];
 static int size_fresh[2];
+static int size_keep = 1;      /* keep aspect ratio while resizing */
+static int size_last_field = 0;
 static int color_idx = 0;
 static int brush = 2;
 static int eraser = 0;
 static int tool = 0;   /* 0 pencil 1 line 2 rect 3 circle 4 fill 5 select 6 text 7 pipette */
 static int clip_valid = 0;
 static int clip_x0, clip_y0, clip_w, clip_h;
+static int clip_data_valid = 0;
+static int clip_data_x0, clip_data_y0, clip_data_w, clip_data_h;
 static int sel_x1, sel_y1, sel_dragging = 0;
 static int sel_moving = 0, sel_move_dx = 0, sel_move_dy = 0;
 static int sel_src_x0 = 0, sel_src_y0 = 0;
@@ -184,8 +188,35 @@ static int size_field_val(int f) {
     return v;
 }
 
+static int size_clamp_dim(int f, int v) {
+    int lo = 16, hi = f ? CH : CW;
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+}
+
+static void size_sync_other(int f) {
+    if (!size_keep) return;
+    int base_w = img_w, base_h = img_h;
+    if (base_w <= 0 || base_h <= 0) return;
+    int v = size_field_val(f);
+    if (v < 16) return;
+    int o = f ? 0 : 1;
+    int ov;
+    if (f == 0) ov = (v * base_h + base_w / 2) / base_w;
+    else ov = (v * base_w + base_h / 2) / base_h;
+    ov = size_clamp_dim(o, ov);
+    int before = size_field_val(o);
+    if (ov != before) {
+        size_field_set(o, ov);
+        serial_write(o ? "paint: size height auto=" : "paint: size width auto=");
+        serial_write_dec((uint64_t)ov);
+        serial_write("\n");
+    }
+}
+
 static void size_dialog_open(void) {
-    size_dlg = 1; size_field = 0;
+    size_dlg = 1; size_field = 0; size_last_field = 0;
     size_field_set(0, img_w);
     size_field_set(1, img_h);
     serial_write("paint: size dialog open width=");
@@ -196,18 +227,47 @@ static void size_dialog_open(void) {
 }
 
 static void size_dialog_apply(void) {
-    int w = size_field_val(0), h = size_field_val(1);
-    if (w < 16) w = 16;
-    if (w > CW) w = CW;
-    if (h < 16) h = 16;
-    if (h > CH) h = CH;
+    int old_w = img_w, old_h = img_h;
+    int w = size_clamp_dim(0, size_field_val(0));
+    int h = size_clamp_dim(1, size_field_val(1));
+    if (size_keep && old_w > 0 && old_h > 0) {
+        if (size_last_field == 1) {
+            h = size_clamp_dim(1, h);
+            w = size_clamp_dim(0, (h * old_w + old_h / 2) / old_h);
+        } else {
+            w = size_clamp_dim(0, w);
+            h = size_clamp_dim(1, (w * old_h + old_w / 2) / old_w);
+        }
+    }
+    for (int i = 0; i < CW * CH; i++) shape_backup[i] = canvas[i];
+    for (int i = 0; i < CW * CH; i++) canvas[i] = 0xFFFFFF;
+    for (int y = 0; y < h; y++) {
+        int sy = old_h > 0 ? (y * old_h) / h : 0;
+        if (sy >= old_h) sy = old_h - 1;
+        if (sy < 0) sy = 0;
+        for (int x = 0; x < w; x++) {
+            int sx = old_w > 0 ? (x * old_w) / w : 0;
+            if (sx >= old_w) sx = old_w - 1;
+            if (sx < 0) sx = 0;
+            canvas[y * CW + x] = shape_backup[sy * CW + sx];
+        }
+    }
     img_w = w; img_h = h;
     img_clear_outside();
+    clip_valid = 0;
     size_dlg = 0;
+    serial_write("paint: size keep ratio ");
+    serial_write_dec((uint64_t)(size_keep ? 1 : 0));
+    serial_write("\n");
     serial_write("paint: image size ");
     serial_write_dec((uint64_t)img_w);
     serial_write("x");
     serial_write_dec((uint64_t)img_h);
+    serial_write("\n");
+    serial_write("paint: image scaled from ");
+    serial_write_dec((uint64_t)old_w);
+    serial_write("x");
+    serial_write_dec((uint64_t)old_h);
     serial_write("\n");
     paint_dirty = 1; serial_write("paint: changed\n");
 }
@@ -233,14 +293,17 @@ static void size_dialog_key(int ch) {
     }
     if (ch == '\n' || ch == '\r') { size_dialog_apply(); return; }
     int f = size_field;
+    size_last_field = f;
     if (ch == '\b' || ch == 127) {
         if (size_len[f] > 0) { size_len[f]--; size_buf[f][size_len[f]] = '\0'; }
         size_fresh[f] = 0;
+        size_sync_other(f);
         return;
     }
     if (ch >= '0' && ch <= '9') {
         if (size_fresh[f]) { size_len[f] = 0; size_buf[f][0] = '\0'; size_fresh[f] = 0; }
         if (size_len[f] < 5) { size_buf[f][size_len[f]++] = (char)ch; size_buf[f][size_len[f]] = '\0'; }
+        size_sync_other(f);
     }
 }
 
@@ -1037,10 +1100,13 @@ static void sel_move_apply(int nx, int ny) {
 }
 
 static void sel_copy(void) {
-    if (!clip_valid) { serial_write("paint: copy empty\n"); return; }
+    if (!clip_valid || clip_w <= 0 || clip_h <= 0) { serial_write("paint: copy empty\n"); return; }
     for (int y = 0; y < clip_h; y++)
         for (int x = 0; x < clip_w; x++)
             clip_buf[y * clip_w + x] = canvas[(clip_y0 + y) * CW + clip_x0 + x];
+    clip_data_valid = 1;
+    clip_data_x0 = clip_x0; clip_data_y0 = clip_y0;
+    clip_data_w = clip_w; clip_data_h = clip_h;
     serial_write("paint: copy ");
     serial_write_dec((uint64_t)clip_w);
     serial_write("x");
@@ -1053,28 +1119,29 @@ static void sel_copy(void) {
 }
 
 static void sel_paste(void) {
-    if (!clip_valid) { serial_write("paint: paste empty\n"); return; }
-    int px = clip_x0 + 8, py = clip_y0 + 8;
-    if (px + clip_w > CW) px = CW - clip_w;
-    if (py + clip_h > CH) py = CH - clip_h;
+    if (!clip_data_valid || clip_data_w <= 0 || clip_data_h <= 0) { serial_write("paint: paste empty\n"); return; }
+    int w = clip_data_w, h = clip_data_h;
+    int px = clip_data_x0 + 8, py = clip_data_y0 + 8;
+    if (px + w > CW) px = CW - w;
+    if (py + h > CH) py = CH - h;
     if (px < 0) px = 0;
     if (py < 0) py = 0;
     undo_push();
-    for (int y = 0; y < clip_h; y++) {
-        for (int x = 0; x < clip_w; x++) {
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
             int dx = px + x, dy = py + y;
             if (dx < 0 || dy < 0 || dx >= CW || dy >= CH) continue;
-            canvas[dy * CW + dx] = clip_buf[y * clip_w + x];
+            canvas[dy * CW + dx] = clip_buf[y * clip_data_w + x];
         }
     }
-    clip_x0 = px; clip_y0 = py;
+    clip_x0 = px; clip_y0 = py; clip_w = w; clip_h = h;
     shape_x0 = px; shape_y0 = py;
-    sel_x1 = px + clip_w - 1; sel_y1 = py + clip_h - 1;
+    sel_x1 = px + w - 1; sel_y1 = py + h - 1;
     clip_valid = 1;
     serial_write("paint: paste ");
-    serial_write_dec((uint64_t)clip_w);
+    serial_write_dec((uint64_t)w);
     serial_write("x");
-    serial_write_dec((uint64_t)clip_h);
+    serial_write_dec((uint64_t)h);
     serial_write(" at ");
     serial_write_dec((uint64_t)px);
     serial_write(",");
@@ -1157,7 +1224,7 @@ void paint_drop_file(const char *path)
 /* ---- drawing helpers ---- */
 void paint_open(void) {
     active = 1;
-    img_w = CW; img_h = CH; zoom_pct = 100; size_dlg = 0;
+    img_w = CW; img_h = CH; zoom_pct = 100; size_dlg = 0; clip_data_valid = 0;
     canvas_clear();
     filename[0] = '\0'; filename_len = 0; has_file = 0;
     dialog = 0; dlg_buf[0] = '\0'; dlg_len = 0; dlg_sel = 0;
@@ -1533,36 +1600,44 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         int dx, dy;
         size_dlg_geometry(wx, wy, ww, wh, &dx, &dy);
         if (mx >= dx + 116 && mx < dx + 200 && my >= dy + 52 && my < dy + 76) {
-            size_field = 0; size_fresh[0] = 1; was_left = left; return 1;
+            size_field = 0; size_last_field = 0; size_fresh[0] = 1; was_left = left; return 1;
         }
         if (mx >= dx + 116 && mx < dx + 200 && my >= dy + 86 && my < dy + 110) {
-            size_field = 1; size_fresh[1] = 1; was_left = left; return 1;
+            size_field = 1; size_last_field = 1; size_fresh[1] = 1; was_left = left; return 1;
+        }
+        if (mx >= dx + 14 && mx < dx + 220 && my >= dy + 112 && my < dy + 138) {
+            size_keep = !size_keep;
+            serial_write("paint: size keep ratio ");
+            serial_write_dec((uint64_t)(size_keep ? 1 : 0));
+            serial_write("\n");
+            if (size_keep) size_sync_other(size_last_field);
+            was_left = left; return 1;
         }
         int f = (my >= dy + 52 && my < dy + 76) ? 0 : ((my >= dy + 86 && my < dy + 110) ? 1 : -1);
         if (f >= 0 && my >= (f ? dy + 86 : dy + 52) && my < (f ? dy + 110 : dy + 76)) {
             if (mx >= dx + 206 && mx < dx + 230) {
+                size_last_field = f;
                 int v = size_field_val(f);
                 if (v <= 0) v = f ? img_h : img_w;
                 v -= 8;
-                if (v < 16) v = 16;
-                if (v > (f ? CH : CW)) v = (f ? CH : CW);
+                v = size_clamp_dim(f, v);
                 size_field_set(f, v);
                 serial_write(f ? "paint: size height " : "paint: size width ");
                 serial_write_dec((uint64_t)v);
                 serial_write("\n");
-                was_left = left; return 1;
+                size_sync_other(f);
             }
             if (mx >= dx + 234 && mx < dx + 258) {
+                size_last_field = f;
                 int v = size_field_val(f);
                 if (v <= 0) v = f ? img_h : img_w;
                 v += 8;
-                if (v < 16) v = 16;
-                if (v > (f ? CH : CW)) v = (f ? CH : CW);
+                v = size_clamp_dim(f, v);
                 size_field_set(f, v);
                 serial_write(f ? "paint: size height " : "paint: size width ");
                 serial_write_dec((uint64_t)v);
                 serial_write("\n");
-                was_left = left; return 1;
+                size_sync_other(f);
             }
         }
         if (mx >= dx + 116 && mx < dx + 200 && my >= dy + 140 && my < dy + 166) {
@@ -2038,6 +2113,10 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_text_ui(dx + 214, dy + 90, "-", P_INK);
         gfx_fill(dx + 234, dy + 86, 24, 24, P_BTN); gfx_frame(dx + 234, dy + 86, 24, 24, P_EDGE);
         gfx_text_ui(dx + 241, dy + 89, "+", P_INK);
+        gfx_fill(dx + 14, dy + 116, 14, 14, P_FIELD);
+        gfx_frame(dx + 14, dy + 116, 14, 14, P_EDGE);
+        if (size_keep) gfx_fill(dx + 18, dy + 120, 6, 6, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(dx + 34, dy + 117, "Conserver les proportions", P_INK);
         gfx_fill(dx + 116, dy + 140, 84, 26, gfx_rgb(0x00, 0x78, 0xD4));
         gfx_text_ui(dx + 142, dy + 146, "Appliquer", gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_fill(dx + 208, dy + 140, 84, 26, P_BTN); gfx_frame(dx + 208, dy + 140, 84, 26, P_EDGE);

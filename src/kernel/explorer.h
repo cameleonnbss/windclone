@@ -77,6 +77,7 @@ int  explorer_right_click_inst(int inst, int x, int y, int w, int h, int mx, int
 void explorer_wheel_inst(int inst, int x, int y, int w, int h, int mx, int my, int delta);
 int  explorer_typing_inst(int inst);
 int  explorer_key_inst(int inst, int ch);
+int  explorer_tree_key_inst(int inst, int ch); /* arrows/Enter on the folder tree */
 void explorer_open_at_inst(int inst, const char *path);
 void explorer_reset_instance(int inst);
 int  explorer_take_close(int inst);
