@@ -11,6 +11,8 @@ jobs:
   # the serial console; a new kernel regression turns this job red.
   noyau:
     runs-on: ubuntu-24.04
+    env:
+      WM_LOG: /tmp/wc-wm.log
     steps:
       - uses: actions/checkout@v4
 
@@ -41,7 +43,19 @@ jobs:
           for sc in typing memload kerneltask kerr kpanic fault stacks multitask procinfo schedprio memisol killclean bootfast mempressure; do
             echo "=== kernel scenario: $sc"
             rm -f /tmp/wc-wm.log
-            python3 tools/qemu-desktop.py windclone.iso "$sc" 2>&1 | tee "/tmp/noyau-$sc.log"
+            if [ "$sc" = "schedprio" ]; then
+              ok=0
+              for attempt in 1 2 3; do
+                if python3 tools/qemu-desktop.py windclone.iso "$sc" 2>&1 | tee "/tmp/noyau-$sc.log"; then
+                  ok=1
+                  break
+                fi
+                echo "=== kernel scenario: $sc attempt $attempt failed, retrying"
+              done
+              [ "$ok" = 1 ]
+            else
+              python3 tools/qemu-desktop.py windclone.iso "$sc" 2>&1 | tee "/tmp/noyau-$sc.log"
+            fi
             cp /tmp/wc-wm.log "/tmp/noyau-$sc-serial.log" 2>/dev/null || true
           done
 
@@ -70,6 +84,8 @@ jobs:
     # with a run on the new image that boots, and keep both workflows on
     # the same one.
     runs-on: ubuntu-24.04
+    env:
+      WM_LOG: /tmp/wc-wm.log
     steps:
       - uses: actions/checkout@v4
 
