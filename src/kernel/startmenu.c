@@ -1914,7 +1914,7 @@ static void draw_tile(int x, int y, int w, int h, int hot, const char *label,
         gfx_round_rect(x, y, w, h, 6, C_HOVER_M);
     int isz = (h >= 120) ? 40 : 32;
     int iy = (h < 70) ? y + 4 : (h >= 120 ? y + 16 : y + 10);
-    gfx_blit_argb(wc_icon_pixels(icon, isz), isz, x + (w - isz) / 2, iy);
+    gfx_blit_icon((int)icon, isz, x + (w - isz) / 2, iy);
     /* A longer name is cut with three dots in the tile, centred, so it cannot
      * reach the tile beside it. */
     int ly = y + h - 22;
@@ -2017,7 +2017,7 @@ void startmenu_draw(int W, int H, int slide)
                         ic = WC_ICON_SETTINGS;
                     }
                 }
-                gfx_blit_argb(wc_icon_pixels(ic, 14), 14, rx + 3, ry + 1);
+                gfx_blit_icon((int)ic, 14, rx + 3, ry + 1);
                 gfx_text_ui_ellipsis(rx + 21, ry + 2, label, colw - 26, C_INK_M);
             }
             base += g->count;

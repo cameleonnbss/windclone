@@ -88,7 +88,14 @@ def uses():
             if os.path.abspath(path) in generated:
                 continue
             rel = os.path.relpath(path, ROOT)
-            for n, line in enumerate(read(path).splitlines(), 1):
+            text = read(path)
+            # A mention in a comment is not a call site: strip block and line
+            # comments before looking for WC_ICON_*, keeping line numbers.
+            text = re.sub(r"/\*.*?\*/",
+                          lambda m: re.sub(r"[^\n]", " ", m.group(0)),
+                          text, flags=re.S)
+            for n, line in enumerate(text.splitlines(), 1):
+                line = line.split("//", 1)[0]
                 for m in re.finditer(r"WC_ICON_([A-Z0-9_]+)", line):
                     if is_icon(m.group(1)):
                         out.setdefault(m.group(1), []).append("%s:%d" % (rel, n))
@@ -164,8 +171,7 @@ def main():
             why = placeholder_reason(name, size, px)
             if why:
                 fail("WC_ICON_%s at %d px is a placeholder: %s" % (name, size, why))
-            digest = hash(tuple(px))
-            key = (digest, len(px))
+            key = tuple(px)
             if key in seen:
                 fail("WC_ICON_%s at %d px is the same image as WC_ICON_%s"
                      % (name, size, seen[key]))
@@ -206,6 +212,9 @@ def main():
                 row = [l for l in md.splitlines() if "`WC_ICON_%s`" % name in l]
                 if row and "**UNUSED**" in row[0]:
                     fail("ICONS.md marks WC_ICON_%s as unused" % name)
+        for listed in set(re.findall(r"`WC_ICON_([A-Z0-9_]+)`", md)):
+            if is_icon(listed) and listed not in ids:
+                fail("ICONS.md lists WC_ICON_%s but it is not in the enum" % listed)
 
     report(len(ids), len(data))
 

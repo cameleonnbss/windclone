@@ -347,12 +347,14 @@ def write_c(icons):
                     f.write("    " + ",".join(row) + ",\n")
                 f.write("};\n\n")
 
-        f.write("const uint32_t *wc_icon_pixels(enum wc_icon id, int size)\n{\n"
-                "    if (size >= 64) size = 64;\n"
-                "    else if (size >= 48) size = 48;\n"
-                "    else if (size >= 32) size = 32;\n"
-                "    else if (size >= 24) size = 24;\n"
-                "    else size = 16;\n\n"
+        f.write("int wc_icon_side(int size)\n{\n"
+                "    if (size >= 64) return 64;\n"
+                "    if (size >= 48) return 48;\n"
+                "    if (size >= 32) return 32;\n"
+                "    if (size >= 24) return 24;\n"
+                "    return 16;\n}\n\n"
+                "const uint32_t *wc_icon_pixels(enum wc_icon id, int size)\n{\n"
+                "    size = wc_icon_side(size);\n\n"
                 "    switch (id) {\n")
         for name in ids:
             f.write("    case WC_ICON_%s:\n" % name)

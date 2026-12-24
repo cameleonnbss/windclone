@@ -1775,7 +1775,7 @@ static int name_is(const char *a, const char *b)
  * which ID a window kind maps to. */
 static void icon_draw(enum wc_icon id, int x, int y, int s)
 {
-    gfx_blit_argb(wc_icon_pixels(id, s), s, x, y);
+    gfx_blit_icon((int)id, s, x, y);
 }
 
 /* One mapping from a window to its icon, used by the title bar, the taskbar
@@ -2681,7 +2681,7 @@ static void dnd_draw_overlay(int mx, int my, int W, int H)
     gfx_blend_rect(gx, gy, 190, 32, gfx_rgb(0xFF, 0xFF, 0xFF), 225);
     gfx_round_rect(gx, gy, 190, 32, 5, edge);
     gfx_round_rect(gx + 1, gy + 1, 188, 30, 4, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_blit_argb(wc_icon_pixels(ic, 20), 20, gx + 6, gy + 6);
+    gfx_blit_icon((int)ic, 20, gx + 6, gy + 6);
     gfx_text_ui_ellipsis(gx + 32, gy + 10, label, 150, gfx_rgb(0x1A, 0x1A, 0x1A));
 }
 
@@ -4827,7 +4827,7 @@ static void draw_calendar(int W, int H)
     gfx_round_rect(x + 14, cardy, CAL_W - 28, 216, 6, C_WHITE);
     gfx_round_rect(x + 14, cardy, CAL_W - 28, 216, 6, C_CHROME_EDGE);
     gfx_round_rect(x + 15, cardy + 1, CAL_W - 30, 214, 5, C_WHITE);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_CLOCK, 20), 20, x + 18, cardy + 3);
+    gfx_blit_icon(WC_ICON_CLOCK, 20, x + 18, cardy + 3);
     gfx_text_ui_bold(x + 44, cardy + 6, "ALARMES", C_INK);
     gfx_round_rect(x + CAL_W - 96, cardy + 4, 78, 22, 4, C_ACCENT);
     gfx_text_ui(x + CAL_W - 96 + (78 - gfx_text_ui_width("AJOUTER")) / 2, cardy + 8, "AJOUTER", C_WHITE);
@@ -14339,7 +14339,7 @@ void desktop_frame(void)
                 gfx_text_ui(pinx + 7, ry + 6, "P", clip_hist_pinned[i] ? C_WHITE : C_INK);
                 gfx_round_rect(delx, ry + 2, 22, 22, 4, dh ? C_HOVER : C_BODY);
                 gfx_frame(delx, ry + 2, 22, 22, C_CHROME_EDGE);
-                gfx_blit_argb(wc_icon_pixels(WC_ICON_TITLE_CLOSE, 12), 12, delx + 5, ry + 7);
+                gfx_blit_icon_tint(WC_ICON_TITLE_CLOSE, 12, delx + 5, ry + 7, C_INK);
             }
         }
         {
