@@ -1877,6 +1877,38 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-github.png")
         print("GITHUBSHOT OK: title=%s" % title)
 
+    elif sc == "cssheavy":
+        # Real CSS-heavy page: python.org with its external stylesheets fetched
+        # by the graphical renderer and a screenshot of the result.
+        for _launch in range(2):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.4)
+        mark = len(read_log())
+        mon.type_text("https://www.python.org/\n")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.python\.org/", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=180)
+        mark, t = wait_serial_after(mark, r"browser: title (.+)", timeout=30)
+        title = t.group(1).strip()
+        if title == "Sans titre":
+            raise SystemExit("CSS-heavy page loaded without a title")
+        # Let the external stylesheet pump finish and repaint.
+        time.sleep(9.0)
+        mon.shot("/tmp/wc-cssheavy.png")
+        print("CSSHEAVY OK: title=%s" % title)
+
     elif sc == "githubpages":
         # Real GitHub repository pages: clean reader view with working tabs
         # (Code, Issues, Pull requests, Releases, README), clickable lists and
@@ -10972,6 +11004,7 @@ MARKERS = {
                     "vidplay: first frame at",
                     "vidplay: done frames="],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
+    "cssheavy": ["browser: rendered", "browser: navigate https://www.python.org/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",

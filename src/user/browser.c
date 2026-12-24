@@ -2425,6 +2425,7 @@ static int fetch_url(const char *input, int kind);
 static unsigned long read_net_into(unsigned char *buf, unsigned long cap);
 static void submit_form(void);
 static void browser_play_inline(const char *vurl, const char *aurl);
+static void render_screen(void);
 #include "browser_gfx.c"
 #include "browser_gfx_ui.c"
 #include "browser_sites.c"
@@ -7760,6 +7761,7 @@ void _start(int argc, char **argv)
             }
         }
         gfx_pump_images();
+        gfx_pump_css();
         wc_sched_yield();
     }
     wc_exit(0);
