@@ -534,6 +534,16 @@ static inline long wc_proc_list(struct wc_proc_entry *out, long cap)
     return wc_call2(SYS_PROC_LIST, (long)out, cap);
 }
 
+static inline long wc_unlink(const char *path)
+{
+    return wc_call1(SYS_UNLINK, (long)path);
+}
+
+static inline long wc_rename(const char *from, const char *to)
+{
+    return wc_call2(SYS_RENAME, (long)from, (long)to);
+}
+
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -
  * 1` is computed at compile time, which is also why the strings below are
  * arrays and not pointers. */

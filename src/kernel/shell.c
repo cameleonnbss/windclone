@@ -3162,6 +3162,49 @@ static int run_shell_line(const char *script, int have_c, const char *origin)
     return r;
 }
 
+/* Unix-only tool names that cmd does not own as built-ins: typing one at the
+ * cmd prompt runs /bin/<name> synchronously in this terminal. cmd built-ins
+ * (mkdir, rmdir, cp, ps, kill) keep their cmd behaviour from the prompt;
+ * `sh -c ...` reaches the /bin versions through $PATH. */
+static int unix_direct_cmd(const char *name)
+{
+    static const char *const names[] = {
+        "mv", "rm", "touch", "grep", "head", "tail", "wc", "uname",
+        "env", "which", "tee", "sed",
+    };
+    for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
+        if (strcmp(name, names[i]) == 0)
+            return 1;
+    return 0;
+}
+
+static int run_unix_program(int argc, const char *const *argv,
+                            const char *origin)
+{
+    int save_running = pipe_running;
+    int save_capture = pipe_capture;
+    int save_slot = pipe_slot;
+    const char *save_in = pipe_in;
+    uint64_t save_len = pipe_in_len;
+    uint64_t save_pos = pipe_in_pos;
+    int save_bound = pipe_in_bound;
+    pipe_running = 1;
+    pipe_capture = 0;
+    pipe_in = NULL;
+    pipe_in_len = 0;
+    pipe_in_pos = 0;
+    pipe_in_bound = 0;
+    int r = launch(argc, argv, "running", origin);
+    pipe_running = save_running;
+    pipe_capture = save_capture;
+    pipe_slot = save_slot;
+    pipe_in = save_in;
+    pipe_in_len = save_len;
+    pipe_in_pos = save_pos;
+    pipe_in_bound = save_bound;
+    return r;
+}
+
 static int sh_try_raw(char *line, int len, const char *origin)
 {
     if (!(len >= 2 && line[0] == 's' && line[1] == 'h' &&
@@ -3234,6 +3277,10 @@ static void run_line(char *line, int len, const char *origin)
 
     if (argc == 0)
         return;                       /* nothing but spaces */
+    if (unix_direct_cmd(argv[0])) {
+        run_unix_program(argc, argv, origin);
+        return;
+    }
     if (ci_equal(argv[0], "help"))
         cmd_help();
     else if (ci_equal(argv[0], "run")) {

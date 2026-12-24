@@ -274,6 +274,7 @@
 #define SYS_RMDIR      68   /* (path) -> 0 or -err                            */
 #define SYS_UNAME      69   /* (struct wc_utsname *out) -> 0 or -err          */
 #define SYS_PROC_LIST  70   /* (struct wc_proc_entry *out, cap) -> count      */
+#define SYS_RENAME     71   /* (oldpath, newpath) -> 0 or -err                */
 
 /* --- Unix stat / uname / process listing ------------------------------- */
 #define WC_DT_REG 1

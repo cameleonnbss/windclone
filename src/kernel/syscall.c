@@ -565,7 +565,7 @@ static int64_t sys_uname(uint64_t uout)
     struct wc_utsname u;
     memset(&u, 0, sizeof u);
     const char *vals[6] = {
-        "WindClone", "windclone", WC_VERSION, "WindClone Unix #1",
+        "Linux", "windclone", WC_VERSION, "WindClone Unix #1",
         "x86_64", "(none)"
     };
     char *fields[6] = { u.sysname, u.nodename, u.release, u.version,
@@ -1605,6 +1605,15 @@ void syscall_handler(struct syscall_frame *f)
     case SYS_PROC_LIST:
         f->rax = (uint64_t)sys_proc_list(f->rdi, f->rsi);
         break;
+
+    case SYS_RENAME: {
+        char from[USER_PATH_MAX], to[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, from, sizeof from);
+        if (er >= 0)
+            er = copy_user_path_resolved(f->rsi, to, sizeof to);
+        f->rax = er < 0 ? (uint64_t)er : (uint64_t)vfs_rename(from, to);
+        break;
+    }
 
     default:
         serial_write("syscall: unknown call ");
