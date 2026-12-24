@@ -136,6 +136,13 @@ void gfx_blit_argb(const uint32_t *px, int size, int x, int y);
  * coloured at the call site, so a hover state is a colour, not an asset. */
 void gfx_blit_argb_tint(const uint32_t *px, int size, int x, int y, uint32_t rgb);
 
+/* An icon by id, at the requested box size. The icon tables store only 16,
+ * 24, 32, 48 and 64 px; this helper asks for the stored art and scales it to
+ * the box when the two differ, so a 44 px desktop tile uses the 48 px array
+ * with the correct 48 px stride instead of shearing the image. */
+void gfx_blit_icon(int id, int size, int x, int y);
+void gfx_blit_icon_tint(int id, int size, int x, int y, uint32_t rgb);
+
 /* Print `s` on one line of at most `maxw` pixels: as-is when it fits, else cut
  * with three dots. A name in a list column must never overlap the next column. */
 void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb);

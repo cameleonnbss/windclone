@@ -21,6 +21,7 @@
 #include <limine.h>
 
 #include "gfx.h"
+#include "icons.h"
 #include "font8.h"
 #include "uifont.h"
 #include "uifont20.h"
@@ -964,6 +965,48 @@ void gfx_blit_argb_tint(const uint32_t *px, int size, int x, int y, uint32_t rgb
                 gfx_blend_pixel(x + col, y + row, rgb, a);
         }
     }
+}
+
+/* The icon tables are stored at 16/24/32/48/64 px only. A caller asking for
+ * 44 or 56 px still gets one of those arrays, so the source side and the
+ * destination box are two different numbers. This nearest-neighbour pass
+ * keeps the requested box and the real artwork aligned; reading a 48 px row
+ * with a 44 px stride is what made the old desktop tiles look like noise. */
+static void gfx_blit_argb_scaled(const uint32_t *px, int src, int x, int y,
+                                int dst, uint32_t tint, int use_tint)
+{
+    if (px == NULL || src <= 0 || dst <= 0)
+        return;
+    for (int row = 0; row < dst; row++) {
+        int sy = row * src / dst;
+        const uint32_t *s = px + sy * src;
+        for (int col = 0; col < dst; col++) {
+            uint32_t p = s[col * src / dst];
+            int a = (int)(p >> 24);
+            if (a > 0)
+                gfx_blend_pixel(x + col, y + row, use_tint ? tint : (p & 0xFFFFFFu), a);
+        }
+    }
+}
+
+void gfx_blit_icon(int id, int size, int x, int y)
+{
+    int side = wc_icon_side(size);
+    const uint32_t *px = wc_icon_pixels((enum wc_icon)id, size);
+    if (side == size)
+        gfx_blit_argb(px, size, x, y);
+    else
+        gfx_blit_argb_scaled(px, side, x, y, size, 0, 0);
+}
+
+void gfx_blit_icon_tint(int id, int size, int x, int y, uint32_t rgb)
+{
+    int side = wc_icon_side(size);
+    const uint32_t *px = wc_icon_pixels((enum wc_icon)id, size);
+    if (side == size)
+        gfx_blit_argb_tint(px, size, x, y, rgb);
+    else
+        gfx_blit_argb_scaled(px, side, x, y, size, rgb, 1);
 }
 
 /* Text that must never run out of its box: print it if it fits, otherwise cut
