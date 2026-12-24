@@ -216,6 +216,8 @@ static char ex_props_parent[96];
 static unsigned ex_props_size;
 static int  ex_props_dir;
 static int  ex_props_writable;
+static int  ex_props_readonly;
+static int  ex_props_hidden;
 static int  ex_props_items;
 static unsigned ex_props_total;
 static char ex_props_date[16];
@@ -4285,12 +4287,16 @@ static void ex_props_open(int idx)
         ex_props_size = ex_rows[idx].size;
         ex_props_dir = ex_rows[idx].dir;
         ex_props_writable = vfs_writable(ex_rows[idx].full);
+        ex_props_readonly = vfs_is_readonly(ex_rows[idx].full);
+        ex_props_hidden = vfs_is_hidden(ex_rows[idx].full);
     } else {
         ex_copy(ex_props_name, (int)sizeof ex_props_name, ex_path[0] ? ex_path : "C:");
         ex_copy(ex_props_path, (int)sizeof ex_props_path, ex_path);
         ex_props_size = 0;
         ex_props_dir = 1;
         ex_props_writable = 0;
+        ex_props_readonly = vfs_is_readonly(ex_props_path);
+        ex_props_hidden = vfs_is_hidden(ex_props_path);
     }
     /* Folder totals. */
     ex_props_items = 0;
@@ -4370,11 +4376,20 @@ static void ex_props_open(int idx)
         else
             ex_copy(ex_props_type, (int)sizeof ex_props_type,
                     ex_props_dir ? "Dossier de fichiers" : "Fichier");
-        if (ex_props_writable)
+        if (ex_props_readonly)
+            ex_copy(ex_props_attr, (int)sizeof ex_props_attr, "Lecture seule");
+        else if (ex_props_writable)
             ex_copy(ex_props_attr, (int)sizeof ex_props_attr,
                     ex_props_dir ? "Dossier, lecture/ecriture" : "Archive, lecture/ecriture");
         else
             ex_copy(ex_props_attr, (int)sizeof ex_props_attr, "Lecture seule");
+        if (ex_props_hidden) {
+            int al = 0; while (ex_props_attr[al] && al < 40) al++;
+            const char *hs = ", caché";
+            for (int hi = 0; hs[hi] && al < (int)sizeof ex_props_attr - 1; hi++)
+                ex_props_attr[al++] = hs[hi];
+            ex_props_attr[al] = '\0';
+        }
         serial_write("props: general name="); serial_write(ex_props_name);
         serial_write(" type="); serial_write(ex_props_type);
         serial_write(" size=");
@@ -4384,12 +4399,15 @@ static void ex_props_open(int idx)
         serial_write(" date="); serial_write(ex_props_date);
         serial_write(" creation="); serial_write(ex_props_cdate);
         serial_write(" attributes=");
-        serial_write(ex_props_writable ? (ex_props_dir ? "dossier,writable" : "archive,writable")
-                                       : "readonly");
+        serial_write(ex_props_readonly ? "readonly"
+                    : (ex_props_writable ? (ex_props_dir ? "dossier,writable" : "archive,writable")
+                                         : "readonly"));
+        if (ex_props_hidden) serial_write(",hidden");
         serial_write(" tabs general details security\n");
         serial_write("props: attributes name="); serial_write(ex_props_name);
-        serial_write(" readonly="); serial_write_dec((uint64_t)!ex_props_writable);
-        serial_write(" hidden=0 archive="); serial_write_dec((uint64_t)!ex_props_dir);
+        serial_write(" readonly="); serial_write_dec((uint64_t)ex_props_readonly);
+        serial_write(" hidden="); serial_write_dec((uint64_t)ex_props_hidden);
+        serial_write(" archive="); serial_write_dec((uint64_t)!ex_props_dir);
         serial_write(" dir="); serial_write_dec((uint64_t)ex_props_dir);
         serial_write("\n");
     }
@@ -4485,17 +4503,6 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(px + 20, ry, "Taille", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
         ry += 24;
-        if (ex_props_dir) {
-            char cnt[32]; int n = 0;
-            char t2[16]; int t = 0; int v = ex_props_items;
-            if (v == 0) t2[t++] = '0';
-            while (v > 0) { t2[t++] = (char)('0' + v % 10); v /= 10; }
-            while (t > 0) cnt[n++] = t2[--t];
-            cnt[n] = '\0';
-            gfx_text_ui(px + 20, ry, "Éléments", C_MUTED_CHROME);
-            gfx_text_ui(px + 130, ry, cnt, C_INK_CHROME);
-            ry += 24;
-        }
         gfx_text_ui(px + 20, ry, "Date de création", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, ex_props_cdate, C_INK_CHROME);
         ry += 24;
@@ -4504,6 +4511,21 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
         ry += 24;
         gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
         gfx_text_ui_ellipsis(px + 130, ry, ex_props_attr, pw - 150, C_INK_CHROME);
+        /* Real attribute checkboxes. */
+        int cbx = px + 20, cby = py + 244;
+        gfx_round_rect(cbx, cby, 14, 14, 2, C_WHITE_CHROME);
+        gfx_frame(cbx, cby, 14, 14, C_BORDER_CHROME);
+        if (ex_props_readonly) {
+            gfx_fill(cbx + 3, cby + 3, 8, 8, C_ACCENT_CHROME);
+        }
+        gfx_text_ui(cbx + 20, cby, "Lecture seule", C_INK_CHROME);
+        int cb2 = px + 190;
+        gfx_round_rect(cb2, cby, 14, 14, 2, C_WHITE_CHROME);
+        gfx_frame(cb2, cby, 14, 14, C_BORDER_CHROME);
+        if (ex_props_hidden) {
+            gfx_fill(cb2 + 3, cby + 3, 8, 8, C_ACCENT_CHROME);
+        }
+        gfx_text_ui(cb2 + 20, cby, "Caché", C_INK_CHROME);
     } else if (ex_props_tab == 1) {
         gfx_text_ui(px + 20, ry, "Type", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, typebuf, C_INK_CHROME);
@@ -6098,6 +6120,35 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
         if (px < x + 4) px = x + 4;
         if (py < y + 4) py = y + 4;
+        if (ex_props_tab == 0 && my >= py + 242 && my < py + 262) {
+            int hit_ro = (mx >= px + 18 && mx < px + 150);
+            int hit_hd = (mx >= px + 188 && mx < px + 290);
+            if (hit_ro || hit_hd) {
+                if (hit_ro) {
+                    ex_props_readonly = !ex_props_readonly;
+                    vfs_set_readonly(ex_props_path, ex_props_readonly);
+                    serial_write("props: set readonly ");
+                    serial_write(ex_props_readonly ? "on " : "off ");
+                    serial_write(ex_props_name);
+                    serial_write("\n");
+                } else {
+                    ex_props_hidden = !ex_props_hidden;
+                    vfs_set_hidden(ex_props_path, ex_props_hidden);
+                    serial_write("props: set hidden ");
+                    serial_write(ex_props_hidden ? "on " : "off ");
+                    serial_write(ex_props_name);
+                    serial_write("\n");
+                }
+                disk_save();
+                serial_write("props: attributes name="); serial_write(ex_props_name);
+                serial_write(" readonly="); serial_write_dec((uint64_t)ex_props_readonly);
+                serial_write(" hidden="); serial_write_dec((uint64_t)ex_props_hidden);
+                serial_write(" archive="); serial_write_dec((uint64_t)!ex_props_dir);
+                serial_write(" dir="); serial_write_dec((uint64_t)ex_props_dir);
+                serial_write("\n");
+                return 1;
+            }
+        }
         if (mx >= px && mx < px + pw && my >= py && my < py + ph &&
             my >= py + 42 && my < py + 66) {
             int tab = (mx - (px + 18)) / 112;
@@ -6116,8 +6167,10 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
                     serial_write(" type="); serial_write(ex_props_type);
                     serial_write(" path="); serial_write(ex_props_path);
                     serial_write(" attributes=");
-                    serial_write(ex_props_writable ? (ex_props_dir ? "dossier,writable" : "archive,writable")
-                                                   : "readonly");
+                    serial_write(ex_props_readonly ? "readonly"
+                                : (ex_props_writable ? (ex_props_dir ? "dossier,writable" : "archive,writable")
+                                                     : "readonly"));
+                    if (ex_props_hidden) serial_write(",hidden");
                     serial_write("\n");
                 }
                 return 1;

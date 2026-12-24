@@ -6462,7 +6462,7 @@ static void handle_right_press(int mx, int my, int W, int H)
  */
 
 #define RUN_W       420
-#define RUN_H       148
+#define RUN_H       176
 #define RUN_TEXT_MAX 60
 
 #define SEARCH_W    420
@@ -6741,6 +6741,12 @@ static void draw_run(int W, int H)
         gfx_text_ui(x + 18, y + 86, run_error_msg, gfx_rgb(0xC4, 0x2B, 0x1C));
     gfx_text_ui(x + 18, y + 106, "ENTREE LANCE - ECHAP FERME", C_MUTED);
     gfx_text_ui(x + 18, y + 123, "NOTEPAD, EXPLORER, CMD OU UN CHEMIN DE FICHIER.", C_MUTED);
+    int okx = x + RUN_W - 18 - 88, oky = y + RUN_H - 36;
+    int cxl = okx - 8 - 88;
+    gfx_round_rect(cxl, oky, 88, 26, 4, C_CHROME_EDGE);
+    gfx_text_ui(cxl + (88 - gfx_text_ui_width("Annuler")) / 2, oky + 6, "Annuler", C_INK);
+    gfx_round_rect(okx, oky, 88, 26, 4, C_ACCENT_DEEP);
+    gfx_text_ui(okx + (88 - gfx_text_ui_width("OK")) / 2, oky + 6, "OK", C_WHITE);
 }
 
 static void search_rect(int W, int H, int *x, int *y)
@@ -7318,6 +7324,7 @@ int desktop_key_char(int ch)
             strcmp(line, "eventvwr") != 0 && strcmp(line, "control") != 0 &&
             strcmp(line, "panneau") != 0 && strcmp(line, "regedit") != 0 &&
             strcmp(line, "reg") != 0 && strcmp(line, "browser") != 0 &&
+            strcmp(line, "msinfo") != 0 && strcmp(line, "msinfo32") != 0 &&
             strcmp(line, "devmgr") != 0 && strcmp(line, "gestionnaire") != 0 &&
             strcmp(line, "explorer2") != 0 &&
             strcmp(line, "snip") != 0 &&
@@ -7401,6 +7408,11 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "regedit") == 0 || strcmp(line, "reg") == 0) {
                 serial_write("shell: running 'regedit' from the prompt\n");
                 uac_request("regedit", 1);
+            } else if (strcmp(line, "msinfo") == 0 || strcmp(line, "msinfo32") == 0) {
+                serial_write("shell: running 'msinfo' from the prompt\n");
+                open_fixed(WIN_STATUS);
+                wins[WIN_STATUS].title = "Informations système";
+                serial_write("msinfo: opened\n");
             } else if (strcmp(line, "snip") == 0 || strcmp(line, "snippingtool") == 0) {
                 serial_write("shell: running 'snip' from the prompt\n");
                 desktop_open_snip();
@@ -9918,8 +9930,22 @@ static void handle_press(int mx, int my, int W, int H)
     if (run_open) {
         int rx, ry;
         run_rect(W, H, &rx, &ry);
-        if (mx < rx || mx >= rx + RUN_W || my < ry || my >= ry + RUN_H)
+        if (mx < rx || mx >= rx + RUN_W || my < ry || my >= ry + RUN_H) {
             run_close();
+            return;
+        }
+        int okx = rx + RUN_W - 18 - 88, oky = ry + RUN_H - 36;
+        int cxl = okx - 8 - 88;
+        if (mx >= okx && mx < okx + 88 && my >= oky && my < oky + 26) {
+            serial_write("wm: run click ok\n");
+            desktop_key_char('\n');
+            return;
+        }
+        if (mx >= cxl && mx < cxl + 88 && my >= oky && my < oky + 26) {
+            serial_write("wm: run click cancel\n");
+            run_close();
+            return;
+        }
         return;
     }
 
@@ -11564,6 +11590,9 @@ void desktop_account_set_name(const char *name)
     while (name[j] && j < 31) { login_account_names[i][j] = name[j]; j++; }
     login_account_names[i][j] = '\0';
     login_save_accounts();
+    serial_write("account: renamed ");
+    serial_write(login_account_names[i]);
+    serial_write("\n");
 }
 
 int desktop_account_add(const char *name, const char *password)

@@ -1080,6 +1080,9 @@ void startmenu_open(int W, int H)
     result_sel = 0;
     pending = 0;
     menu_top_y = startmenu_top(W, H);
+    serial_write("wm: start menu user ");
+    serial_write(settings_display_name());
+    serial_write("\n");
     klog("wm: start menu opened, %d programs", menu_count);
 }
 

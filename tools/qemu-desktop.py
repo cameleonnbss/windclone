@@ -15645,7 +15645,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.458 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.459 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15656,7 +15656,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.458, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.459, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -17739,7 +17739,7 @@ def run_updatepage_scenario(iso, shot=None):
     online version file, and shows a clear message when the network fails."""
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write("0.1.459\n")
+        fh.write("0.1.460\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17759,8 +17759,8 @@ def run_updatepage_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.458 remote=0\.1\.459 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.459", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.459 remote=0\.1\.460 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.460", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17804,7 +17804,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.458, date de verification, bouton compare 0.1.459, echec reseau clair et date conservee apres redemarrage")
+    print("    ok: updatepage -> version 0.1.459, date de verification, bouton compare 0.1.460, echec reseau clair et date conservee apres redemarrage")
 
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
@@ -21433,6 +21433,397 @@ def run_clippin_scenario(iso, shot=None):
     print("    ok: clippin -> Win+V, epinglage, suppression, historique et epingle conserves apres redemarrage")
 
 
+
+def run_runapps_scenario(iso, shot=None):
+    """Win+R Run dialog with clickable OK/Cancel buttons: notepad, calc,
+    control, explorer, cmd, regedit (UAC), msinfo, and a clear error for an
+    unknown command."""
+    disk = _fresh_disk("runapps")
+    log, monp, qmpp = ("/tmp/wc-runapps.log", "/tmp/wc-runapps-mon", "/tmp/wc-runapps-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        ok_x, ok_y = (W - 420) // 2 + 420 - 18 - 44, (H - 48 - 176) // 2 + 176 - 36 + 13
+        cancel_x = (W - 420) // 2 + 420 - 18 - 88 - 8 - 44
+        def open_run():
+            mark = _log_size(log)
+            mon.qmp.chord("meta_l-r")
+            _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+            return mark
+        # notepad via clickable OK.
+        open_run()
+        mon.type_text("notepad")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"wm: run click ok", 20)
+        _settings_wait_after(log, mark, r"shell: running 'notepad' from the prompt", 20)
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        # calc via OK.
+        open_run()
+        mon.type_text("calc")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"shell: running 'calc' from the prompt", 20)
+        _settings_wait_after(log, mark, r"calc: ready", 25)
+        # control via OK.
+        open_run()
+        mon.type_text("control")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"shell: running 'control' from the prompt", 20)
+        _settings_wait_after(log, mark, r"control: opened", 20)
+        # explorer via OK.
+        open_run()
+        mon.type_text("explorer")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"shell: running 'explorer' from the prompt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=", 20)
+        # cmd via OK.
+        open_run()
+        mon.type_text("cmd")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"shell: running 'cmd' from the prompt", 20)
+        # regedit via OK then UAC accept.
+        open_run()
+        mon.type_text("regedit")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"shell: running 'regedit' from the prompt", 20)
+        _settings_wait_after(log, mark, r"uac: prompt regedit", 20)
+        mon.key("o")
+        _settings_wait_after(log, mark, r"uac: accepted", 20)
+        _settings_wait_after(log, mark, r"regedit: opened", 20)
+        # msinfo via OK opens the system information window.
+        open_run()
+        mon.type_text("msinfo")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"shell: running 'msinfo' from the prompt", 20)
+        _settings_wait_after(log, mark, r"msinfo: opened", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-runapps-msinfo.png")
+        # Unknown command: clear error, dialog stays open, Annuler closes it.
+        open_run()
+        mon.type_text("inconnu")
+        mark = _log_size(log)
+        mon.click(ok_x, ok_y)
+        _settings_wait_after(log, mark, r"wm: run error not found 'inconnu'", 20)
+        if "wm: run 'inconnu'" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("runapps: unknown command was launched")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-runapps.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.click(cancel_x, ok_y)
+        _settings_wait_after(log, mark, r"wm: run click cancel", 20)
+        _settings_wait_after(log, mark, r"wm: run dialog closed", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: runapps -> Win+R, OK/Annuler, notepad/calc/control/explorer/cmd/regedit/msinfo et erreur claire pour commande inconnue")
+
+
+def run_fileprops_scenario(iso, shot=None):
+    """Explorer Properties > General: real Lecture seule and Caché attributes.
+    Read-only refuses writes; hidden masks the file until hidden files are shown;
+    both persist after reboot."""
+    disk = _fresh_disk("fileprops")
+    log, monp, qmpp = ("/tmp/wc-fileprops.log", "/tmp/wc-fileprops-mon", "/tmp/wc-fileprops-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/aaa.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /docs/aaa\.txt", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(140, 308)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 6", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer select aaa\.txt", 20)
+        # Right click > Properties (item 7 at y=370), General tab.
+        mark = _log_size(log)
+        mon.right_click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
+        mon.click(450, 348)
+        _settings_wait_after(log, mark, r"wm: explorer context properties", 20)
+        _settings_wait_after(log, mark, r"wm: explorer properties aaa\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=aaa\.txt type=.* size=8 items=0 date=\d{1,2}/\d{1,2}/\d{4} creation=\d{1,2}/\d{1,2}/\d{4} attributes=archive,writable tabs general details security", 20)
+        _settings_wait_after(log, mark, r"props: attributes name=aaa\.txt readonly=0 hidden=0 archive=1 dir=0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-fileprops-general.png")
+        # Check Lecture seule (checkbox at absolute 300,410).
+        mark = _log_size(log)
+        mon.click(300, 410)
+        _settings_wait_after(log, mark, r"props: set readonly on aaa\.txt", 20)
+        _settings_wait_after(log, mark, r"props: attributes name=aaa\.txt readonly=1 hidden=0 archive=1 dir=0", 20)
+        time.sleep(0.3)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        # Writing to the read-only file must be refused.
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo modifie > /docs/aaa.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect refused - cannot open '/docs/aaa\.txt' \(-", 20)
+        mon.key("alt-f4")                      # close cmd so Explorer is unobstructed
+        time.sleep(0.5)
+        # Reopen and check Caché (checkbox at absolute 470,410).
+        mark = _log_size(log)
+        mon.right_click(400, 239)
+        _settings_wait_after(log, mark, r"wm: explorer context menu aaa\.txt", 20)
+        mon.click(450, 348)
+        _settings_wait_after(log, mark, r"wm: explorer properties aaa\.txt", 20)
+        mark = _log_size(log)
+        mon.click(470, 410)
+        _settings_wait_after(log, mark, r"props: set hidden on aaa\.txt", 20)
+        _settings_wait_after(log, mark, r"props: attributes name=aaa\.txt readonly=1 hidden=1 archive=1 dir=0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-fileprops-hidden.png")
+        if shot:
+            mon.shot(shot)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        # Hidden file masked in the folder: 5 default files instead of 6.
+        mark = _log_size(log)
+        mon.click(140, 308)
+        _settings_wait_after(log, mark, r"wm: explorer rows 5", 20)
+        # Show hidden files from the View menu: the file returns.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mon.click(660, 511)
+        _settings_wait_after(log, mark, r"wm: explorer context view menu", 20)
+        mon.click(530, 524)
+        _settings_wait_after(log, mark, r"wm: explorer view menu show hidden", 20)
+        _settings_wait_after(log, mark, r"wm: explorer show hidden on", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 6", 20)
+        time.sleep(0.4)
+        # Turn the view preference back off, so the reboot starts masked.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mon.click(660, 511)
+        _settings_wait_after(log, mark, r"wm: explorer context view menu", 20)
+        mon.click(530, 524)
+        _settings_wait_after(log, mark, r"wm: explorer show hidden off", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 5", 20)
+        time.sleep(0.3)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Reboot: attributes survive and still apply.
+    log2, mon2, qmp2 = ("/tmp/wc-fileprops-boot2.log",
+                        "/tmp/wc-fileprops-boot2-mon", "/tmp/wc-fileprops-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"disk_load: attrs .*aaa\.txt hidden=1 readonly=1", 45)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log2, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.click(140, 308)
+        _settings_wait_after(log2, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log2, mark, r"wm: explorer rows 5", 20)
+        # Show hidden files again to select and inspect the file.
+        mark = _log_size(log2)
+        mon2.right_click(600, 430)
+        _settings_wait_after(log2, mark, r"wm: explorer context menu", 20)
+        mon2.click(660, 511)
+        _settings_wait_after(log2, mark, r"wm: explorer context view menu", 20)
+        mon2.click(530, 524)
+        _settings_wait_after(log2, mark, r"wm: explorer show hidden on", 20)
+        _settings_wait_after(log2, mark, r"wm: explorer rows 6", 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.right_click(400, 239)
+        _settings_wait_after(log2, mark, r"wm: explorer context menu aaa\.txt", 20)
+        mon2.click(450, 348)
+        _settings_wait_after(log2, mark, r"wm: explorer context properties", 20)
+        _settings_wait_after(log2, mark, r"props: attributes name=aaa\.txt readonly=1 hidden=1 archive=1 dir=0", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-fileprops-redemarrage.png")
+        mon2.click(500, 400)
+        _settings_wait_after(log2, mark, r"wm: explorer properties closed", 20)
+        # Still read-only after reboot.
+        _ui_run_open(mon2, log2, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        mark = _log_size(log2)
+        _ui_term_type(mon2, W2, H2, "echo encore > /docs/aaa.txt\n")
+        _settings_wait_after(log2, mark, r"shell: redirect refused - cannot open '/docs/aaa\.txt' \(-", 20)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: fileprops -> clic droit Proprietes, General complet, Lecture seule refuse l'ecriture, Caché masque puis show hidden, persistance apres redemarrage")
+
+
+def run_notereplace_scenario(iso, shot=None):
+    """Notepad Find/Replace with case and whole-word options and a replacement
+    counter."""
+    disk = _fresh_disk("notereplace")
+    log, monp, qmpp = ("/tmp/wc-notereplace.log", "/tmp/wc-notereplace-mon", "/tmp/wc-notereplace-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.4)
+        mon.type_text("chat Chat chatelier chat")
+        time.sleep(0.3)
+        # Find dialog: Rechercher suivant, case then whole-word options.
+        mark = _log_size(log)
+        mon.key("ctrl-f")
+        _settings_wait_after(log, mark, r"notewin: find dialog opened", 20)
+        mon.type_text("chat")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: find chat at 0 \(4 occurrences\)", 20)
+        mark = _log_size(log)
+        mon.click(200, 242)                   # Respecter la casse
+        _settings_wait_after(log, mark, r"notewin: find case 1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: find chat at 10 \(3 occurrences\)", 20)
+        mark = _log_size(log)
+        mon.click(400, 242)                   # Mot entier
+        _settings_wait_after(log, mark, r"notewin: find word 1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: find chat at 20 \(2 occurrences\)", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notereplace-rechercher.png")
+        mon.key("esc")
+        # Replace dialog: find, then Tab to replacement field.
+        mark = _log_size(log)
+        mon.key("ctrl-h")
+        _settings_wait_after(log, mark, r"notewin: replace dialog opened", 20)
+        mon.key("tab")
+        mon.type_text("chien")
+        # Options still on: one then all replace only whole words with matching case.
+        mark = _log_size(log)
+        mon.click(184, 216)
+        _settings_wait_after(log, mark, r"notewin: replace one at 20 \(1 restantes\)", 20)
+        _settings_wait_after(log, mark, r"notewin: replace count 1", 20)
+        mark = _log_size(log)
+        mon.click(297, 216)
+        _settings_wait_after(log, mark, r"notewin: replace all 1 occurrences", 20)
+        _settings_wait_after(log, mark, r"notewin: replace count 2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-notereplace-options.png")
+        # Turn both options off: remaining Chat and chatelier are replaced.
+        mark = _log_size(log)
+        mon.click(200, 242)
+        _settings_wait_after(log, mark, r"notewin: find case 0", 20)
+        mark = _log_size(log)
+        mon.click(400, 242)
+        _settings_wait_after(log, mark, r"notewin: find word 0", 20)
+        mark = _log_size(log)
+        mon.click(297, 216)
+        _settings_wait_after(log, mark, r"notewin: replace all 2 occurrences", 20)
+        _settings_wait_after(log, mark, r"notewin: replace count 4", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-notereplace.png")
+        if shot:
+            mon.shot(shot)
+        mon.key("esc")
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"notewin: selected all 28", 20)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: notereplace -> Rechercher suivant, casse et mot entier, Remplacer/Remplacer tout avec compteur 1,2,4")
+
+
+def run_accountrename_scenario(iso, shot=None):
+    """Settings > Accounts: rename the account and set a password, applied at
+    once in the Start menu and kept for sign-in after reboot."""
+    disk = _fresh_disk("accountrename")
+    log1, mon1, qmp1 = ("/tmp/wc-accountrename-boot1.log",
+                        "/tmp/wc-accountrename-boot1-mon", "/tmp/wc-accountrename-boot1-qmp")
+    proc, mon, W, H = _settings_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log1, 3, "accounts")
+        # Rename the account (left field at 300,415).
+        mark = _log_size(log1)
+        mon.click(400, 415)
+        _settings_wait_after(log1, mark, r"settings: editing account name", 20)
+        mon.type_text("alice")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"settings: account name alice", 20)
+        _settings_wait_after(log1, mark, r"account: renamed alice", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        # Password: empty old, new + confirmation.
+        mark = _log_size(log1)
+        mon.click(700, 570)
+        _settings_wait_after(log1, mark, r"settings: editing password new", 20)
+        mon.type_text("secret")
+        mon.click(700, 600)
+        _settings_wait_after(log1, mark, r"settings: editing password confirm", 20)
+        mon.type_text("secret")
+        mark = _log_size(log1)
+        mon.click(700, 630)
+        _settings_wait_after(log1, mark, r"account: password changed user=alice", 20)
+        _settings_wait_after(log1, mark, r"settings: password status Mot de passe change", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-accountrename-parametres.png")
+        # Start menu shows the new name immediately.
+        sx, sy = _wc_start_button(log1, H)
+        mark = _log_size(log1)
+        mon.click(sx, sy)
+        _settings_wait_after(log1, mark, r"wm: start menu opened", 20)
+        _settings_wait_after(log1, mark, r"wm: start menu user alice", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-accountrename-demarrer.png")
+        mon.click(sx, sy)
+        _settings_wait_after(log1, mark, r"wm: start menu closed", 20)
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    # Reboot to the sign-in screen: new account name listed, new password works.
+    log2, mon2, qmp2 = ("/tmp/wc-accountrename-boot2.log",
+                        "/tmp/wc-accountrename-boot2-mon", "/tmp/wc-accountrename-boot2-qmp")
+    proc2, mon2, W2, H2 = _boot_login_screen(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"wm: login accounts alice", 45)
+        _settings_wait(log2, r"settings: profile display=alice", 45)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-accountrename-connexion.png")
+        lx, ly = max(0, (W2 - 640) // 2), max(0, (H2 - 460) // 2)
+        mark = _log_size(log2)
+        mon2.click(lx + 455, ly + 175)         # English (QWERTY)
+        _settings_wait_after(log2, mark, r"wm: login layout qwerty", 20)
+        mark = _log_size(log2)
+        mon2.type_text("secret")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"wm: login session user=alice", 25)
+        _settings_wait_after(log2, mark, r"password=1", 20)
+        time.sleep(1.5)
+        sx2, sy2 = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx2, sy2)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        _settings_wait_after(log2, mark, r"wm: start menu user alice", 20)
+        time.sleep(0.5)
+        mon2.shot("/tmp/wc-accountrename-apres.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _settings_quit(proc2, mon2)
+    print("    ok: accountrename -> nom alice et mot de passe appliques tout de suite, menu Demarrer alice, connexion alice apres redemarrage")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -21709,7 +22100,11 @@ def main():
             ("startctx", run_startctx_scenario),
             ("clockdatetime", run_clockdatetime_scenario),
             ("photocropflip", run_photocropflip_scenario),
-            ("pspipe", run_pspipe_scenario)]:
+            ("pspipe", run_pspipe_scenario),
+            ("runapps", run_runapps_scenario),
+            ("fileprops", run_fileprops_scenario),
+            ("notereplace", run_notereplace_scenario),
+            ("accountrename", run_accountrename_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

@@ -198,6 +198,9 @@ static int find_len = 0;
 static char repl_text[64];
 static int repl_len = 0;
 static int find_focus = 0; /* 0=find,1=replace */
+static int find_match_case = 0;
+static int find_whole_word = 0;
+static int repl_count = 0;
 static char goto_buf[12];
 static int goto_len = 0;
 
@@ -1308,12 +1311,28 @@ void notewin_close(void){ if(!active) return; note_state_save(); active=0; dlg=D
 int notewin_request_close(void){ if(!active) return 0; note_state_save(); if(dirty){ tab_close_pending=0; dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; } active=0; return 0; }
 
 /* find */
+static int note_word_ch(char c){
+    return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_';
+}
+static char note_lower_ch(char c){ return (c>='A'&&c<='Z') ? (char)(c+32) : c; }
+static int note_match_at(int i){
+    if(i<0 || i+find_len>buf_len) return 0;
+    if(find_whole_word){
+        if(i>0 && note_word_ch(buf[i-1])) return 0;
+        if(i+find_len<buf_len && note_word_ch(buf[i+find_len])) return 0;
+    }
+    for(int j=0;j<find_len;j++){
+        char a=buf[i+j], b=find_text[j];
+        if(!find_match_case){ a=note_lower_ch(a); b=note_lower_ch(b); }
+        if(a!=b) return 0;
+    }
+    return 1;
+}
 static int find_next(int from){
     if(find_len==0) return -1;
+    if(from<0) from=0;
     for(int i=from;i+find_len<=buf_len;i++){
-        int ok=1;
-        for(int j=0;j<find_len;j++) if(buf[i+j]!=find_text[j]){ok=0;break;}
-        if(ok) return i;
+        if(note_match_at(i)) return i;
     }
     return -1;
 }
@@ -1370,8 +1389,10 @@ static void do_replace_one(void){
     dirty=1;
     /* record inserted */
     push_undo(OP_INS, pos, repl_text, repl_len);
+    repl_count++;
     serial_write("notewin: replace one at "); serial_write_dec((uint64_t)pos);
     serial_write(" ("); serial_write_dec((uint64_t)find_count()); serial_write(" restantes)\n");
+    serial_write("notewin: replace count "); serial_write_dec((uint64_t)repl_count); serial_write("\n");
 }
 
 static void do_replace_all(void){
@@ -1394,8 +1415,10 @@ static void do_replace_all(void){
         replaced++;
         dirty = 1;
     }
+    repl_count += replaced;
     serial_write("notewin: replace all "); serial_write_dec((uint64_t)replaced);
     serial_write(" occurrences\n");
+    serial_write("notewin: replace count "); serial_write_dec((uint64_t)repl_count); serial_write("\n");
     caret = 0;
     /* record as one delete (old) + one insert (new) */
     push_undo(OP_DEL, 0, oldbuf, oldlen);
@@ -1772,13 +1795,13 @@ void notewin_key(int ch){
     if(ch==25){ /* Ctrl+Y redo */
         do_redo(); return;
     }
-    if(ch==6){ /* Ctrl+F find */ dlg=DLG_FIND; find_focus=0; serial_write("notewin: find dialog opened\n"); return; }
+    if(ch==6){ /* Ctrl+F find */ dlg=DLG_FIND; find_focus=0; repl_count=0; serial_write("notewin: find dialog opened\n"); return; }
     if(ch==7){ /* Ctrl+G aller a la ligne */
         dlg=DLG_GOTO; goto_len=0; goto_buf[0]='\0';
         serial_write("notewin: goto dialog opened\n");
         return;
     }
-    if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; serial_write("notewin: replace dialog opened\n"); return; }
+    if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; repl_count=0; serial_write("notewin: replace dialog opened\n"); return; }
     if(ch==20){ /* Ctrl+T new tab */ tab_new(); return; }
     if(ch==23){ /* Ctrl+W close tab */ tab_close_request(curtab); return; }
     if(ch==17){ /* Ctrl+Q quit */ tab_close_pending=0; if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); return; }
@@ -1892,10 +1915,22 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
         int dx=wx+10, dy=wy+30, dw=ww-20;
         if(mx>=dx+80 && mx<dx+dw-10 && my>=dy+26 && my<dy+44){ find_focus=0; return; }
         if(dlg==DLG_REPLACE && mx>=dx+80 && mx<dx+dw-10 && my>=dy+48 && my<dy+66){ find_focus=1; return; }
+        if(my>=dy+112 && my<dy+132){
+            if(mx>=dx+4 && mx<dx+170){
+                find_match_case=!find_match_case;
+                serial_write("notewin: find case "); serial_write_dec((uint64_t)find_match_case); serial_write("\n");
+                return;
+            }
+            if(mx>=dx+178 && mx<dx+320){
+                find_whole_word=!find_whole_word;
+                serial_write("notewin: find word "); serial_write_dec((uint64_t)find_whole_word); serial_write("\n");
+                return;
+            }
+        }
         int by=dy+82, bh=24;
         if(dlg==DLG_FIND){
-            if(mx>=dx+8 && mx<dx+88 && my>=by && my<by+bh){ do_find(); return; }
-            if(mx>=dx+96 && mx<dx+176 && my>=by && my<by+bh){ dlg=DLG_NONE; return; }
+            if(mx>=dx+8 && mx<dx+118 && my>=by && my<by+bh){ do_find(); return; }
+            if(mx>=dx+126 && mx<dx+206 && my>=by && my<by+bh){ dlg=DLG_NONE; return; }
         } else {
             if(mx>=dx+8 && mx<dx+98 && my>=by && my<by+bh){ do_replace_one(); return; }
             if(mx>=dx+106 && mx<dx+226 && my>=by && my<by+bh){ do_replace_all(); return; }
@@ -2125,7 +2160,7 @@ void notewin_draw(int x,int y,int w,int h){
         gfx_text_ui(dx+8,dy+dh-20,"Entree: aller a la ligne  Esc: fermer",N_MUTED);
     }
     if(dlg==DLG_FIND||dlg==DLG_REPLACE){
-        int dx=x+10, dy=y+30, dw=w-20, dh=124;
+        int dx=x+10, dy=y+30, dw=w-20, dh=176;
         gfx_fill(dx,dy,dw,dh,N_DIALOG);
         gfx_frame(dx,dy,dw,dh,N_EDGE);
         gfx_text_ui(dx+8,dy+8, dlg==DLG_FIND?"Rechercher":"Remplacer", N_INK);
@@ -2154,10 +2189,10 @@ void notewin_draw(int x,int y,int w,int h){
         }
         int by=dy+82;
         if(dlg==DLG_FIND){
-            gfx_fill(dx+8,by,80,24,gfx_rgb(0x00,0x78,0xD4));
-            gfx_text_ui(dx+18,by+6,"Suivant",gfx_rgb(0xFF,0xFF,0xFF));
-            gfx_fill(dx+96,by,80,24,N_BTN); gfx_frame(dx+96,by,80,24,N_EDGE);
-            gfx_text_ui(dx+106,by+6,"Fermer",N_INK);
+            gfx_fill(dx+8,by,110,24,gfx_rgb(0x00,0x78,0xD4));
+            gfx_text_ui(dx+14,by+6,"Rechercher suivant",gfx_rgb(0xFF,0xFF,0xFF));
+            gfx_fill(dx+126,by,80,24,N_BTN); gfx_frame(dx+126,by,80,24,N_EDGE);
+            gfx_text_ui(dx+136,by+6,"Fermer",N_INK);
         } else {
             gfx_fill(dx+8,by,90,24,gfx_rgb(0x00,0x78,0xD4));
             gfx_text_ui(dx+16,by+6,"Remplacer",gfx_rgb(0xFF,0xFF,0xFF));
@@ -2165,6 +2200,25 @@ void notewin_draw(int x,int y,int w,int h){
             gfx_text_ui(dx+114,by+6,"Remplacer tout",N_INK);
             gfx_fill(dx+234,by,80,24,N_BTN); gfx_frame(dx+234,by,80,24,N_EDGE);
             gfx_text_ui(dx+246,by+6,"Fermer",N_INK);
+        }
+        /* Options: respect de la casse et mot entier. */
+        int oy=dy+114;
+        gfx_fill(dx+8,oy,14,14,N_FIELD); gfx_frame(dx+8,oy,14,14,N_EDGE);
+        if(find_match_case) gfx_fill(dx+11,oy+3,8,8,N_INK);
+        gfx_text_ui(dx+28,oy,"Respecter la casse",N_INK);
+        gfx_fill(dx+182,oy,14,14,N_FIELD); gfx_frame(dx+182,oy,14,14,N_EDGE);
+        if(find_whole_word) gfx_fill(dx+185,oy+3,8,8,N_INK);
+        gfx_text_ui(dx+202,oy,"Mot entier",N_INK);
+        if(dlg==DLG_REPLACE){
+            char rc[40]; int ri=0;
+            const char *rp="Remplacements : ";
+            for(int k=0;rp[k];k++) rc[ri++]=rp[k];
+            char t[16]; int ti=0, v=repl_count;
+            if(v==0) t[ti++]='0';
+            while(v>0){ t[ti++]=(char)('0'+v%10); v/=10; }
+            while(ti>0) rc[ri++]=t[--ti];
+            rc[ri]='\0';
+            gfx_text_ui(dx+8,dy+136,rc,gfx_rgb(0x00,0x78,0xD4));
         }
         gfx_text_ui(dx+8,dy+dh-20,"Entree: suivant/remplacer  Tab: champ  Esc: fermer",N_MUTED);
     }

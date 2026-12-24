@@ -322,9 +322,11 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     } else if (create && excl) {
         return WC_EEXIST;         /* O_EXCL only means something next to O_CREAT,
                                    * and this is the case it exists for */
-    } else if (trunc && want_write) {
-        tmpfs_truncate(idx);
     }
+    if (want_write && tmpfs_readonly(idx))
+        return WC_EPERM;          /* attribute Lecture seule refuses writes */
+    if (trunc && want_write && idx >= 0)
+        tmpfs_truncate(idx);
     /* O_TRUNC on a read-only open is ignored rather than obeyed. A flag that
      * destroyed a file the caller could not write to would be data loss with
      * a permission error stapled on the front of it. */
@@ -620,6 +622,39 @@ int64_t vfs_set_hidden(const char *path, int hidden)
     if (idx < 0)
         return WC_ENOENT;
     tmpfs_set_hidden(idx, hidden);
+    return 0;
+}
+
+static int vfs_tmpfs_attr_idx(const char *path)
+{
+    if (path == NULL || path[0] == '\0') return -1;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    if (route_path(path, scratch, sizeof scratch, &rpath, &fatvol) < 0) return -1;
+    if (fatvol >= 0 || initrd_find(rpath) != NULL) return -1;
+    char name[TMPFS_NAME_MAX];
+    if (tmpfs_norm(rpath, name, sizeof name) != 0) return -1;
+    return tmpfs_lookup(name);
+}
+
+int vfs_is_hidden(const char *path)
+{
+    int idx = vfs_tmpfs_attr_idx(path);
+    return idx >= 0 ? tmpfs_hidden(idx) : 0;
+}
+
+int vfs_is_readonly(const char *path)
+{
+    int idx = vfs_tmpfs_attr_idx(path);
+    return idx >= 0 ? tmpfs_readonly(idx) : 0;
+}
+
+int64_t vfs_set_readonly(const char *path, int readonly)
+{
+    int idx = vfs_tmpfs_attr_idx(path);
+    if (idx < 0) return WC_EPERM;
+    tmpfs_set_readonly(idx, readonly);
     return 0;
 }
 
