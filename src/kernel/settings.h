@@ -117,4 +117,10 @@ int  settings_dnd_start_h(void);
 int  settings_dnd_end_h(void);
 void settings_dnd_set(int on, int start_h, int end_h);
 
+/* Variables d'environnement persistantes (SETX), stockees dans /settings.ini. */
+int  settings_setx_count(void);
+int  settings_setx_get(const char *name, char *val, int cap);
+int  settings_setx_get_at(int idx, char *name, int ncap, char *val, int vcap);
+int  settings_setx_set(const char *name, const char *value);
+
 #endif

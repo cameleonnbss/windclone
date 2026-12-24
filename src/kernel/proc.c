@@ -1702,7 +1702,8 @@ static void proc_reap_live(void)
         /* And the shell remembers it, because cmd's %ERRORLEVEL% is exactly this
          * number: the code of the last program that finished. Handing it over here
          * is why the reference can answer on the next line typed. */
-        shell_set_errorlevel(p->exit_code);
+        if (!shell_errorlevel_held())
+            shell_set_errorlevel(p->exit_code);
 
         proc_free_space(p);
         p->state = PROC_FREE;

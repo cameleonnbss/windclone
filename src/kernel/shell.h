@@ -50,6 +50,8 @@ int shell_launch(const char *name);
  * or external command"). The shell answers the reference from this state; a
  * built-in leaves it alone, because a built-in has no exit code to report. */
 void shell_set_errorlevel(int code);
+void shell_hold_errorlevel(void);
+int  shell_errorlevel_held(void);
 
 /* Position the prompt in an existing folder (Explorer "Open in Terminal").
  * Returns 0 on success, -1 when the path is not a directory. */
