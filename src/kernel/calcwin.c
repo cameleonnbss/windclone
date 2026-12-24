@@ -21,6 +21,11 @@ static int hist_sel = -1;
 static int result_shown = 0;   /* display holds a result: a digit starts fresh */
 static int conv = 0;           /* conversion mode: length, weight, temperature */
 static int prog = 0;           /* programmer mode: HEX/DEC/OCT/BIN, bitwise ops */
+static int date_mode = 0;      /* mode date: difference entre deux dates */
+static char date_a[9] = "";    /* jjmmaaaa */
+static char date_b[9] = "";
+static int date_focus = 0;
+static char date_result[64] = "";
 static int prog_base = 16;     /* 16, 10, 8 or 2 */
 static unsigned int prog_val = 0, prog_acc = 0;
 static int prog_op = 0;        /* 0 none, 1 AND, 2 OR, 3 XOR, 4 <<, 5 >> */
@@ -609,22 +614,34 @@ static const conv_unit conv_wt_units[] = {
     { "tonne", 1000000000LL },
 };
 static const char *conv_temp_names[] = { "\xC2\xB0" "C", "\xC2\xB0" "F", "K" };
+/* Taux hors ligne fixes, 1 unite = facteur EUR (SCALE = 1). */
+static const conv_unit conv_cur_units[] = {
+    { "EUR", 16777216LL },
+    { "USD", 15435039LL },
+    { "GBP", 19629343LL },
+    { "CHF", 17448305LL },
+    { "JPY", 104019LL },
+};
 static int conv_ucount(void) { return conv_cat == 2 ? 3 : 5; }
 static const char *conv_uname(int i) {
     if (conv_cat == 0) return conv_len_units[i].name;
     if (conv_cat == 1) return conv_wt_units[i].name;
+    if (conv_cat == 3) return conv_cur_units[i].name;
     return conv_temp_names[i];
 }
 static long long conv_ufactor(int i) {
     if (conv_cat == 0) return conv_len_units[i].factor;
-    return conv_wt_units[i].factor;
+    if (conv_cat == 1) return conv_wt_units[i].factor;
+    if (conv_cat == 3) return conv_cur_units[i].factor;
+    return 1;
 }
 static const char *conv_cat_name(int c) {
-    return c == 0 ? "longueur" : c == 1 ? "poids" : "temperature";
+    return c == 0 ? "longueur" : c == 1 ? "poids" : c == 2 ? "temperature" : "devises";
 }
 static void conv_defaults(void) {
     if (conv_cat == 0) { conv_from = 1; conv_to = 3; }
     else if (conv_cat == 1) { conv_from = 0; conv_to = 2; }
+    else if (conv_cat == 3) { conv_from = 0; conv_to = 1; }
     else { conv_from = 0; conv_to = 1; }
 }
 static int conv_parse(const char *s, long long *out) {
@@ -694,7 +711,7 @@ static long long conv_gcd(long long a, long long b) {
 }
 static void conv_make_exact(long long v, long long res) {
     conv_exact[0] = '\0';
-    if (conv_cat < 2) {
+    if (conv_cat < 2 || conv_cat == 3) {
         long long f = conv_ufactor(conv_from), g = conv_ufactor(conv_to);
         long long d = conv_gcd(f, g);
         f /= d; g /= d;
@@ -733,7 +750,7 @@ static void conv_update(int logit) {
     if (conv_len == 0) return;
     long long v = 0;
     if (!conv_parse(conv_buf, &v)) return;
-    long long res = conv_cat < 2
+    long long res = (conv_cat < 2 || conv_cat == 3)
         ? conv_ratio(v, conv_ufactor(conv_from), conv_ufactor(conv_to))
         : conv_from_base_temp(conv_to_base_temp(v));
     conv_make_exact(v, res);
@@ -785,7 +802,7 @@ static void conv_backspace(void) {
     conv_update(conv_len > 0);
 }
 static void conv_set_cat(int cat) {
-    if (cat < 0 || cat > 2) return;
+    if (cat < 0 || cat > 3) return;
     conv_cat = cat;
     conv_defaults();
     conv_clear();
@@ -793,6 +810,7 @@ static void conv_set_cat(int cat) {
     serial_write(conv_cat == 1 ? "poids" : conv_cat_name(cat));
     serial_write("\n");
     if (conv_cat == 1) serial_write("calc: conversion categorie masse\n");
+    if (conv_cat == 3) serial_write("calc: conversion devises hors ligne\n");
 }
 
 static void conv_cat_rect(int x, int y, int w, int h, int cat, int *bx, int *by, int *bw, int *bh) {
@@ -826,6 +844,88 @@ static const char *conv_key_label(int r, int c) {
         { "0", ".", "-", "Convertir" },
     };
     return keys[r][c];
+}
+static void conv_cur_rect(int x, int y, int w, int h, int *bx, int *by, int *bw, int *bh) {
+    (void)h;
+    *bx = x + w - 268; *by = y + 34; *bw = 78; *bh = 20;
+}
+
+/* date mode */
+static int date_days_from_civil(int d, int m, int y) {
+    if (m <= 2) { y--; m += 12; }
+    int era = (y >= 0 ? y : y - 399) / 400;
+    int yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+static int date_valid(const char *s, int *d, int *m, int *y) {
+    int n = 0; while (s[n]) n++;
+    if (n != 8) return 0;
+    *d = (s[0]-'0')*10 + (s[1]-'0');
+    *m = (s[2]-'0')*10 + (s[3]-'0');
+    *y = (s[4]-'0')*1000 + (s[5]-'0')*100 + (s[6]-'0')*10 + (s[7]-'0');
+    if (*y < 1 || *y > 9999 || *m < 1 || *m > 12 || *d < 1) return 0;
+    static const int mdays[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    int md = mdays[*m-1];
+    if (*m == 2) {
+        int leap = (*y % 4 == 0 && *y % 100 != 0) || (*y % 400 == 0);
+        if (leap) md = 29;
+    }
+    return *d <= md;
+}
+static void date_fmt(const char *s, char *out) {
+    int n = 0; while (s[n] && n < 8) n++;
+    if (n != 8) { out[0] = '?'; out[1] = '\0'; return; }
+    int o = 0;
+    out[o++] = s[0]; out[o++] = s[1]; out[o++] = '/';
+    out[o++] = s[2]; out[o++] = s[3]; out[o++] = '/';
+    for (int i = 4; i < 8; i++) out[o++] = s[i];
+    out[o] = '\0';
+}
+static void date_compute(void) {
+    int d1, m1, y1, d2, m2, y2;
+    if (!date_valid(date_a, &d1, &m1, &y1) || !date_valid(date_b, &d2, &m2, &y2)) {
+        date_result[0] = '?'; date_result[1] = '\0';
+        serial_write("calc: date invalide\n");
+        return;
+    }
+    int days = date_days_from_civil(d2, m2, y2) - date_days_from_civil(d1, m1, y1);
+    if (days < 0) days = -days;
+    char fa[12], fb[12]; date_fmt(date_a, fa); date_fmt(date_b, fb);
+    serial_write("calc: date difference ");
+    serial_write(fa); serial_write(" - "); serial_write(fb);
+    serial_write(" = ");
+    serial_write_dec((uint64_t)days);
+    serial_write(" jours\n");
+    int n = 0; char tmp[12]; int t = 0;
+    if (days == 0) tmp[t++] = '0';
+    while (days > 0 && t < 11) { tmp[t++] = (char)('0' + days % 10); days /= 10; }
+    while (t > 0 && n < 60) date_result[n++] = tmp[--t];
+    const char *suf = " jours"; for (int i = 0; suf[i] && n < 62; i++) date_result[n++] = suf[i];
+    date_result[n] = '\0';
+}
+static void date_input(int ch) {
+    char *f = date_focus ? date_b : date_a;
+    int n = 0; while (f[n]) n++;
+    if (ch >= '0' && ch <= '9') {
+        if (n < 8) { f[n++] = (char)ch; f[n] = '\0'; }
+        date_result[0] = '\0';
+    } else if (ch == '\b' || ch == 127) {
+        if (n > 0) f[--n] = '\0';
+        date_result[0] = '\0';
+    }
+}
+static void date_toggle(void) {
+    if (date_mode) {
+        date_mode = 0;
+        serial_write("calc: mode standard\n");
+    } else {
+        date_mode = 1; conv = 0; prog = 0; hist_open = 0;
+        date_result[0] = '\0';
+        serial_write("calc: mode date\n");
+        serial_write("calc: date champs Du/Au\n");
+    }
 }
 static void conv_toggle(void) {
     if (conv) {
@@ -993,8 +1093,19 @@ void calcwin_close(void){
 void calcwin_key(int ch){
     if(!active) return;
     if(ch=='q'||ch=='Q'||ch==17){ calcwin_close(); return; }
+    if(date_mode){
+        if(ch >= '0' && ch <= '9'){ date_input(ch); return; }
+        if(ch == '\b' || ch == 127){ date_input(ch); return; }
+        if(ch == '\t' || ch == 't' || ch == 'T'){ date_focus = date_focus ? 0 : 1; serial_write(date_focus ? "calc: date champ Au\n" : "calc: date champ Du\n"); return; }
+        if(ch == '\n' || ch == '='){ date_compute(); return; }
+        if(ch == 'c' || ch == 'C' || ch == 27){ date_a[0]='\0'; date_b[0]='\0'; date_focus=0; date_result[0]='\0'; serial_write("calc: cleared\n"); return; }
+        if(ch == 'd' || ch == 'D'){ date_toggle(); return; }
+        return;
+    }
+    if(ch=='d'||ch=='D'){ date_toggle(); return; }
     if(ch=='u'||ch=='U'){ conv_toggle(); return; }
     if(conv){
+        if(ch=='v'||ch=='V'){ conv_set_cat(conv_cat == 3 ? 0 : 3); return; }
         if(ch>='0'&&ch<='9'){ conv_input_char((char)ch); return; }
         if(ch=='.'||ch=='-'){ conv_input_char((char)ch); return; }
         if(ch=='\b'){ conv_backspace(); return; }
@@ -1028,6 +1139,21 @@ void calcwin_key(int ch){
         serial_write(hist_open?"calc: historique ouvert\n":"calc: historique ferme\n");
         return;
     }
+    if(ch=='l'||ch=='L'){
+        int hi = (hist_sel >= 0 && hist_sel < hist_n) ? hist_sel : 0;
+        if (hist_n <= 0) { serial_write("calc: historique aucune selection\n"); return; }
+        char tmp[256]; int ti = 0;
+        while (hist[hi][ti] && hist[hi][ti] != '=' && ti < 254) { tmp[ti] = hist[hi][ti]; ti++; }
+        while (ti > 0 && tmp[ti-1] == ' ') ti--;
+        tmp[ti] = '\0';
+        for (int i = 0; i <= ti; i++) expr[i] = tmp[i];
+        expr_len = ti; disp[0] = '\0'; result_shown = 0; err = 0;
+        serial_write("calc: historique expression ");
+        serial_write(expr);
+        serial_write("\n");
+        calc_save();
+        return;
+    }
     if(ch=='c'||ch=='C'){ clear_all(); serial_write("calc: cleared\n"); return; }
     if(ch=='m'||ch=='M'){ mem_store(); return; }
     if(ch=='r'||ch=='R'){ mem_recall(); return; }
@@ -1059,6 +1185,21 @@ static void btn_rect(int wx,int wy,int ww,int wh,int r,int c,int *x,int *y,int *
 
 void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     if(!active) return;
+    if(date_mode){
+        int fx=wx+12, fy=wy+ (wh/3) + 16;
+        if(mx>=fx && mx<fx+ww-24 && my>=fy && my<fy+46){
+            date_focus = (my >= fy + 24) ? 1 : 0;
+            serial_write(date_focus ? "calc: date champ Au\n" : "calc: date champ Du\n");
+            return;
+        }
+        int bx=wx+8, by=wy+wh-40, bw=ww-16, bh=26;
+        if(mx>=bx && mx<bx+bw && my>=by && my<by+bh){ date_compute(); return; }
+        return;
+    }
+    /* date button in standard mode (left, second row) */
+    if(!conv && !prog && mx>=wx+8 && mx<wx+84 && my>=wy+34 && my<wy+54){
+        date_toggle(); return;
+    }
     /* conversion toggle button below the history button */
     int cvx=wx+ww-92, cvy=wy+34, cvw=84, cvh=20;
     if(mx>=cvx&&mx<cvx+cvw&&my>=cvy&&my<cvy+cvh){ conv_toggle(); return; }
@@ -1076,6 +1217,8 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
         sci=!sci; calc_save(); serial_write(sci?"calc: mode scientifique\n":"calc: mode standard\n"); return;
     }
     if(conv){
+        int cbx,cby,cbw,cbh; conv_cur_rect(wx,wy,ww,wh,&cbx,&cby,&cbw,&cbh);
+        if(mx>=cbx&&mx<cbx+cbw&&my>=cby&&my<cby+cbh){ conv_set_cat(conv_cat == 3 ? 0 : 3); return; }
         for(int i=0;i<3;i++){
             int bx,by,bw,bh; conv_cat_rect(wx,wy,ww,wh,i,&bx,&by,&bw,&bh);
             if(mx>=bx&&mx<bx+bw&&my>=by&&my<by+bh){ conv_set_cat(i); return; }
@@ -1194,6 +1337,37 @@ void calcwin_draw(int x,int y,int w,int h){
     if(!active) return;
     /* background */
     gfx_fill(x,y,w,h,gfx_rgb(0xF3,0xF3,0xF3));
+    if(date_mode){
+        int disp_h=h/3;
+        gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
+        gfx_fill(x+8,y+8,90,22,gfx_rgb(0x00,0x78,0xD4));
+        gfx_frame(x+8,y+8,90,22,gfx_rgb(0x00,0x60,0xC0));
+        gfx_text_ui(x+14,y+14,"Date",gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_text_ui(x+12,y+40,"Du :",gfx_rgb(0x55,0x55,0x55));
+        gfx_text_ui(x+12,y+62,"Au :",gfx_rgb(0x55,0x55,0x55));
+        char fa[12], fb[12]; date_fmt(date_a, fa); date_fmt(date_b, fb);
+        if(!date_a[0]) { fa[0]='j'; fa[1]='j'; fa[2]='/'; fa[3]='m'; fa[4]='m'; fa[5]='/'; fa[6]='a'; fa[7]='a'; fa[8]='a'; fa[9]='a'; fa[10]='\0'; }
+        if(!date_b[0]) { fb[0]='j'; fb[1]='j'; fb[2]='/'; fb[3]='m'; fb[4]='m'; fb[5]='/'; fb[6]='a'; fb[7]='a'; fb[8]='a'; fb[9]='a'; fb[10]='\0'; }
+        int fx=x+12, fy=y+(h/3)+16;
+        gfx_fill(fx,fy,w-24,20,date_focus==0?gfx_rgb(0xE8,0xF4,0xFF):gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(fx,fy,w-24,20,date_focus==0?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xC0,0xC0,0xC0));
+        gfx_text_ui(fx+6,fy+4,fa,gfx_rgb(0,0,0));
+        gfx_fill(fx,fy+26,w-24,20,date_focus==1?gfx_rgb(0xE8,0xF4,0xFF):gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(fx,fy+26,w-24,20,date_focus==1?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xC0,0xC0,0xC0));
+        gfx_text_ui(fx+6,fy+30,fb,gfx_rgb(0,0,0));
+        if(date_result[0]){
+            int tw=gfx_text_ui_width(date_result);
+            gfx_text_ui(x+w-14-tw,y+disp_h-28,date_result,gfx_rgb(0,0,0));
+        } else {
+            gfx_text_ui(x+14,y+disp_h-28,"Difference entre deux dates",gfx_rgb(0x77,0x77,0x77));
+        }
+        int bx=x+8, by=y+h-40, bw=w-16, bh=26;
+        gfx_fill(bx,by,bw,bh,gfx_rgb(0x00,0x78,0xD4));
+        gfx_text_ui(bx+(bw-gfx_text_ui_width("Calculer la difference"))/2,by+7,"Calculer la difference",gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_text_ui(x+12,y+h/3+80,"Saisir jjmmaaaa, Tab: champ, Entree: calculer",gfx_rgb(0x77,0x77,0x77));
+        return;
+    }
     if(conv){
         int disp_h=h/3;
         gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
@@ -1207,6 +1381,13 @@ void calcwin_draw(int x,int y,int w,int h){
         gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0x00,0x78,0xD4));
         gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0x00,0x60,0xC0));
         gfx_text_ui(x+w-86,y+38,"Conversion",gfx_rgb(0xFF,0xFF,0xFF));
+        {
+            int cbx,cby,cbw,cbh; conv_cur_rect(x,y,w,h,&cbx,&cby,&cbw,&cbh);
+            int selc = conv_cat == 3;
+            gfx_fill(cbx,cby,cbw,cbh,selc?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xE8,0xE8,0xE8));
+            gfx_frame(cbx,cby,cbw,cbh,gfx_rgb(0xB0,0xB0,0xB0));
+            gfx_text_ui(cbx+12,cby+4,"Devises",selc?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0,0,0));
+        }
         char inl[72]; int n=0; const char *pre="Valeur : ";
         for(int i=0;pre[i];i++) inl[n++]=pre[i];
         const char *src=conv_len?conv_buf:"0";
@@ -1361,8 +1542,10 @@ void calcwin_draw(int x,int y,int w,int h){
     gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
     gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
     gfx_text_ui(x+w-84,y+38,"Conversion",gfx_rgb(0,0,0));
-    gfx_text_ui(x+14,y+40,"Clavier : 0-9 . + - * / Entree =", gfx_rgb(0x88,0x88,0x88));
-    gfx_text_ui(x+14,y+54,"s: mode  u: conv.  c: effacer  q: fermer", gfx_rgb(0x88,0x88,0x88));
+    gfx_fill(x+8,y+34,76,20,gfx_rgb(0xE8,0xE8,0xE8));
+    gfx_frame(x+8,y+34,76,20,gfx_rgb(0xC0,0xC0,0xC0));
+    gfx_text_ui(x+32,y+38,"Date",gfx_rgb(0,0,0));
+    gfx_text_ui(x+14,y+58,"s: sci  u: conv  d: date  l: expr  c: effacer", gfx_rgb(0x88,0x88,0x88));
     /* grid */
     int nr=nrows(), nc=ncols();
     for(int r=0;r<nr;r++){
@@ -1381,6 +1564,7 @@ void calcwin_draw(int x,int y,int w,int h){
         gfx_fill(px,py,w/2,h-disp_h,gfx_rgb(0xFA,0xFA,0xFA));
         gfx_frame(px,py,w/2,h-disp_h,gfx_rgb(0xD0,0xD0,0xD0));
         gfx_text_ui(px+6,py+6,"Historique",gfx_rgb(0,0,0));
+        gfx_text_ui(px+w/2-58,py+6,"L: expression",gfx_rgb(0x00,0x78,0xD4));
         int maxrows=(h - disp_h - 24 - 40)/18;
         if(maxrows<1) maxrows=1;
         if(hist_n==0) gfx_text_ui(px+6,py+24,"Aucun calcul",gfx_rgb(0x77,0x77,0x77));

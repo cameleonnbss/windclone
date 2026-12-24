@@ -32,6 +32,7 @@
 #include "fileclip.h"
 #include "photowin.h"
 #include "ziptools.h"
+#include "printpreview.h"
 
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
@@ -85,6 +86,11 @@ static int  ex_show_hidden = 0; /* show dotfiles and hidden entries */
 static int  ex_preview_on = 0;   /* preview pane toggled from the ribbon */
 static int  ex_rib_sort_open = 0; /* menu Trier par du ruban Accueil */
 static int  ex_rib_view_open = 0; /* menu Affichage du ruban Accueil */
+static int  ex_rib_tab = 0;       /* 0 Accueil, 1 Partage */
+static int  ex_rib_send_open = 0; /* sous-menu Envoyer vers du ruban Partage */
+static int  ex_details_opts = 0;  /* options du volet de details */
+static int  ex_details_rows = 1;  /* 0 compacte, 1 normale, 2 grande */
+static int  ex_preview_read = 1;  /* apercu lisible (retour a la ligne) */
 static int ex_preview_w(int w) { return (ex_preview_on && w >= 700) ? 220 : 0; }
 static void ex_details_set(int on);
 static int  ex_tab_count = 1;
@@ -4911,6 +4917,78 @@ static void ex_details_set(int on)
     klog(on ? "wm: explorer details on" : "wm: explorer details off");
 }
 
+static int ex_primary_sel(void)
+{
+    if (ex_sel >= 0 && ex_sel < ex_count) return ex_sel;
+    for (int i = 0; i < ex_count; i++) if (ex_selected[i]) return i;
+    return -1;
+}
+
+static const char *ex_rows_name(int r)
+{
+    return (r == 0) ? "compacte" : (r == 2) ? "grande" : "normale";
+}
+
+static void ex_rib_share(void)
+{
+    int idx = ex_primary_sel();
+    if (idx < 0) { ex_status_set(tr("selectionnez_un_element")); return; }
+    char win[256];
+    ex_display_path(ex_rows[idx].full, win, (int)sizeof win);
+    int n = 0;
+    while (win[n] && n < 2047) { wc_clip[n] = win[n]; n++; }
+    wc_clip[n] = '\0';
+    wc_clip_len = n;
+    desktop_clipboard_history_push(wc_clip, wc_clip_len);
+    serial_write("wm: explorer share ");
+    serial_write(win);
+    serial_write("\n");
+    klog("wm: explorer share %s", win);
+    ex_status_set("Partage: chemin copie");
+}
+
+static void ex_rib_print(void)
+{
+    int idx = ex_primary_sel();
+    if (idx < 0) { ex_status_set(tr("selectionnez_un_element")); return; }
+    const char *full = ex_rows[idx].full;
+    const char *base = ex_base(full);
+    static char body[2048];
+    int bn = 0;
+    const char *hdr = "WindClone - Impression Explorateur\nFichier: ";
+    for (int i = 0; hdr[i] && bn < (int)sizeof body - 4; i++) body[bn++] = hdr[i];
+    for (int i = 0; full[i] && bn < 128; i++) body[bn++] = full[i];
+    body[bn++] = '\n'; body[bn] = '\0';
+    if (!ex_rows[idx].dir && ex_ends_with(full, ".txt")) {
+        int fd = vfs_open(full);
+        if (fd >= 0) {
+            int got = (int)vfs_read(fd, body + bn, (uint64_t)(sizeof body - bn - 2));
+            vfs_close(fd);
+            if (got > 0) bn += got;
+        }
+    } else {
+        const char *tp = "Element: ";
+        for (int i = 0; tp[i] && bn < (int)sizeof body - 20; i++) body[bn++] = tp[i];
+        for (int i = 0; base[i] && bn < (int)sizeof body - 20; i++) body[bn++] = base[i];
+        body[bn++] = '\n'; body[bn] = '\0';
+    }
+    char path[160]; int bytes = 0;
+    if (printpreview_emit("explorer", base, body, bn, path, (int)sizeof path, &bytes) == 0) {
+        serial_write("wm: explorer print ");
+        serial_write(full);
+        serial_write("\n");
+        serial_write("explorer: print ");
+        serial_write(path);
+        serial_write(" bytes=");
+        serial_write_dec((uint64_t)bytes);
+        serial_write("\n");
+        ex_status_set("Impression envoyee");
+    } else {
+        serial_write("wm: explorer print failed\n");
+        ex_status_set("Impression impossible");
+    }
+}
+
 static void ex_set_view(int v)
 {
     if (v < 0) v = 0;
@@ -5054,8 +5132,10 @@ static void explorer_draw_body(int x, int y, int w, int h)
     }
     /* Command bar: onglet Accueil et ruban compact. */
     gfx_fill(x, y + 24, w, EX_CMD_H - 24, C_WHITE_CHROME);
-    gfx_text_ui_bold(x + w - 72, y + 7, "Accueil", C_ACCENT_CHROME);
-    gfx_fill(x + w - 72, y + 21, 54, 2, C_ACCENT_CHROME);
+    gfx_text_ui_bold(x + w - 146, y + 7, "Partage", ex_rib_tab == 1 ? C_ACCENT_CHROME : C_MUTED_CHROME);
+    if (ex_rib_tab == 1) gfx_fill(x + w - 146, y + 21, 56, 2, C_ACCENT_CHROME);
+    gfx_text_ui_bold(x + w - 72, y + 7, "Accueil", ex_rib_tab == 0 ? C_ACCENT_CHROME : C_MUTED_CHROME);
+    if (ex_rib_tab == 0) gfx_fill(x + w - 72, y + 21, 54, 2, C_ACCENT_CHROME);
     if (strcmp(ex_path, tr("recycle_bin")) == 0) {
         gfx_text_ui(x + 16, y + 38, "Corbeille", C_MUTED_CHROME);
         int rx = x + w - 12 - 100;
@@ -5064,6 +5144,12 @@ static void explorer_draw_body(int x, int y, int w, int h)
         ex_draw_button(ax, y + 27, 136, 30, "Restaurer tout", WC_ICON_COPY, ex_count > 0, mx, my);
         int vx = ax - 8 - 152;
         ex_draw_button(vx, y + 27, 152, 30, "Vider la corbeille", WC_ICON_DELETE, ex_count > 0, mx, my);
+    } else if (ex_rib_tab == 1) {
+        int ry = y + 27;
+        ex_draw_ribbon_button(x + 8, ry, 96, 30, "Partager", ex_has_selection(), 0, mx, my);
+        ex_draw_ribbon_button(x + 112, ry, 112, 30, "Envoyer vers", ex_has_selection(), ex_rib_send_open, mx, my);
+        ex_draw_ribbon_button(x + 232, ry, 92, 30, "Imprimer", ex_has_selection(), 0, mx, my);
+        ex_draw_ribbon_button(x + 332, ry, 144, 30, "Copier le chemin", ex_has_selection(), 0, mx, my);
     } else {
         int ry = y + 27;
         ex_draw_ribbon_button(x + 8, ry, 84, 30, tr("new_folder"), 1, 0, mx, my);
@@ -5787,17 +5873,21 @@ static void explorer_draw_body(int x, int y, int w, int h)
                         vfs_close(fd);
                         if (got < 0) got = 0;
                         pvbuf[got] = '\0';
+                        int pv_lh = ex_details_rows == 0 ? 12 : ex_details_rows == 2 ? 20 : 15;
+                        int pv_cols = ex_preview_read ? ((preview_w - 24) / 6) : 18;
+                        if (pv_cols < 8) pv_cols = 8;
+                        if (ex_preview_read) gfx_text_ui(px + preview_w - 82, pvhead, "Lisible", C_MUTED_CHROME);
                         int line_x = px + 12, line_y = ytxt, col = 0;
                         for (int i = 0; i <= got; i++) {
                             char ch = pvbuf[i];
                             if (ch == '\r') continue;
                             if (ch == '\n' || ch == '\0') {
-                                line_x = px + 12; line_y += 15; col = 0;
+                                line_x = px + 12; line_y += pv_lh; col = 0;
                                 if (ch == '\0' || line_y > bottom) break;
                                 continue;
                             }
                             if (line_y > bottom) break;
-                            if (col >= 24) { line_x = px + 12; line_y += 15; col = 0; }
+                            if (col >= pv_cols) { line_x = px + 12; line_y += pv_lh; col = 0; }
                             if (line_y > bottom) break;
                             char one[2]; one[0] = ch; one[1] = '\0';
                             gfx_text_ui(line_x, line_y, one, C_INK_CHROME);
@@ -5901,15 +5991,59 @@ static void explorer_draw_body(int x, int y, int w, int h)
                 gfx_text_ui(rx + mw - 18, iy + 5, ex_sort_asc ? "A" : "D", C_ACCENT_CHROME);
         }
     }
-    if (ex_rib_view_open) {
-        int rx = x + 606, ry = y + 59, mw = 140, ih = 22;
-        const char *labs[4] = { "Details", "Icones", "Liste", "Volet de details" };
+    if (ex_rib_send_open) {
+        int rx = x + 112, ry = y + 59, mw = 150, ih = 22;
+        const char *labs[3] = { "Bureau", "Documents", "Images" };
+        gfx_blend_rect(rx + 4, ry + 4, mw, ih * 3 + 8, C_BLACK_CHROME, 80);
+        gfx_round_rect(rx, ry, mw, ih * 3 + 8, 6, C_BORDER_CHROME);
+        gfx_round_rect(rx + 1, ry + 1, mw - 2, ih * 3 + 6, 5, C_WHITE_CHROME);
+        for (int i = 0; i < 3; i++) {
+            int iy = ry + 4 + i * ih;
+            if (mx >= rx && mx < rx + mw && my >= iy && my < iy + ih)
+                gfx_fill(rx + 2, iy, mw - 4, ih, C_HOVER_CHROME);
+            gfx_text_ui(rx + 12, iy + 5, labs[i], C_INK_CHROME);
+        }
+    }
+    if (ex_details_opts) {
+        int rx = x + w - 246, ry = y + 59, mw = 236, ih = 22;
+        char l0[48], l1[64], l2[64];
+        int n0 = 0; const char *p0 = ex_preview_on ? "Masquer le volet de details" : "Afficher le volet de details";
+        for (int i = 0; p0[i] && n0 < 46; i++) l0[n0++] = p0[i];
+        l0[n0] = '\0';
+        int n1 = 0; const char *p1 = "Taille des lignes : ";
+        for (int i = 0; p1[i] && n1 < 60; i++) l1[n1++] = p1[i];
+        const char *rn = ex_rows_name(ex_details_rows);
+        for (int i = 0; rn[i] && n1 < 62; i++) l1[n1++] = rn[i];
+        l1[n1] = '\0';
+        int n2 = 0; const char *p2 = "Apercu lisible : ";
+        for (int i = 0; p2[i] && n2 < 60; i++) l2[n2++] = p2[i];
+        const char *rd = ex_preview_read ? "Oui" : "Non";
+        for (int i = 0; rd[i] && n2 < 62; i++) l2[n2++] = rd[i];
+        l2[n2] = '\0';
+        const char *labs[4] = { l0, l1, l2, "Fermer" };
         gfx_blend_rect(rx + 4, ry + 4, mw, ih * 4 + 8, C_BLACK_CHROME, 80);
         gfx_round_rect(rx, ry, mw, ih * 4 + 8, 6, C_BORDER_CHROME);
         gfx_round_rect(rx + 1, ry + 1, mw - 2, ih * 4 + 6, 5, C_WHITE_CHROME);
         for (int i = 0; i < 4; i++) {
             int iy = ry + 4 + i * ih;
-            int active = (i < 3) ? (ex_view == i) : ex_preview_on;
+            if ((i == 0 && ex_preview_on) || (i == 2 && ex_preview_read))
+                gfx_fill(rx + 2, iy, mw - 4, ih, C_ACTIVE_CHROME);
+            if (mx >= rx && mx < rx + mw && my >= iy && my < iy + ih)
+                gfx_fill(rx + 2, iy, mw - 4, ih, C_HOVER_CHROME);
+            gfx_text_ui(rx + 12, iy + 5, labs[i], C_INK_CHROME);
+            if (i == 0 || i == 2)
+                gfx_text_ui(rx + mw - 18, iy + 5, "*", C_ACCENT_CHROME);
+        }
+    }
+    if (ex_rib_view_open) {
+        int rx = x + 606, ry = y + 59, mw = 176, ih = 22;
+        const char *labs[5] = { "Details", "Icones", "Liste", "Volet de details", "Options du volet..." };
+        gfx_blend_rect(rx + 4, ry + 4, mw, ih * 5 + 8, C_BLACK_CHROME, 80);
+        gfx_round_rect(rx, ry, mw, ih * 5 + 8, 6, C_BORDER_CHROME);
+        gfx_round_rect(rx + 1, ry + 1, mw - 2, ih * 5 + 6, 5, C_WHITE_CHROME);
+        for (int i = 0; i < 5; i++) {
+            int iy = ry + 4 + i * ih;
+            int active = (i < 3) ? (ex_view == i) : (i == 3 ? ex_preview_on : ex_details_opts);
             if (active)
                 gfx_fill(rx + 2, iy, mw - 4, ih, C_ACTIVE_CHROME);
             if (mx >= rx && mx < rx + mw && my >= iy && my < iy + ih)
@@ -6128,6 +6262,25 @@ static int explorer_middle_click_body(int x, int y, int w, int h, int mx, int my
 static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
 {
     if (my >= y && my < y + 24) {
+        /* Ribbon tab labels live in the top bar, right of the explorer tabs. */
+        if (mx >= x + w - 150) {
+            if (mx >= x + w - 146 && mx < x + w - 82) {
+                if (ex_rib_tab != 1) {
+                    ex_rib_tab = 1;
+                    serial_write("wm: explorer ribbon tab partage\n");
+                    klog("wm: explorer ribbon tab partage");
+                }
+                ex_rib_sort_open = 0; ex_rib_view_open = 0; ex_rib_send_open = 0;
+            } else if (mx >= x + w - 74 && mx < x + w - 10) {
+                if (ex_rib_tab != 0) {
+                    ex_rib_tab = 0;
+                    serial_write("wm: explorer ribbon tab accueil\n");
+                    klog("wm: explorer ribbon tab accueil");
+                }
+                ex_rib_send_open = 0;
+            }
+            return 1;
+        }
         int tabx = x + 4;
         for (int t = 0; t < ex_tab_count; t++) {
             int tw = 120;
@@ -6153,6 +6306,21 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         }
         return 1;
     }
+    if (ex_rib_send_open) {
+        int rx = x + 112, ry = y + 59, mw = 150, ih = 22;
+        if (mx >= rx && mx < rx + mw && my >= ry + 4 && my < ry + 4 + ih * 3) {
+            int it = (my - (ry + 4)) / ih;
+            const char *tg[3] = { "Bureau", "docs", "src" };
+            const char *lb[3] = { "Bureau", "Documents", "Images" };
+            ex_rib_send_open = 0;
+            ex_send_selected(tg[it], lb[it]);
+            serial_write("wm: explorer ribbon send ");
+            serial_write(lb[it]);
+            serial_write("\n");
+            return 1;
+        }
+        ex_rib_send_open = 0;
+    }
     if (ex_rib_sort_open || ex_rib_view_open) {
         if (ex_rib_sort_open) {
             int rx = x + 502, ry = y + 59, mw = 150, ih = 22;
@@ -6168,13 +6336,19 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             }
         }
         if (ex_rib_view_open) {
-            int rx = x + 606, ry = y + 59, mw = 140, ih = 22;
-            if (mx >= rx && mx < rx + mw && my >= ry + 4 && my < ry + 4 + ih * 4) {
+            int rx = x + 606, ry = y + 59, mw = 176, ih = 22;
+            if (mx >= rx && mx < rx + mw && my >= ry + 4 && my < ry + 4 + ih * 5) {
                 int it = (my - (ry + 4)) / ih;
                 ex_rib_view_open = 0;
                 if (it == 3) {
                     ex_details_set(!ex_preview_on);
                     serial_write("wm: explorer ribbon view details\n");
+                    return 1;
+                }
+                if (it == 4) {
+                    ex_details_opts = 1;
+                    serial_write("wm: explorer details options open\n");
+                    klog("wm: explorer details options open");
                     return 1;
                 }
                 ex_set_view(it);
@@ -6571,6 +6745,48 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         ex_address_commit();
     }
 
+    /* Ribbon tab labels live in the top bar, right of the explorer tabs. */
+    if (my >= y && my < y + 24 && mx >= x + w - 150) {
+        if (mx >= x + w - 146 && mx < x + w - 82) {
+            if (ex_rib_tab != 1) {
+                ex_rib_tab = 1;
+                serial_write("wm: explorer ribbon tab partage\n");
+                klog("wm: explorer ribbon tab partage");
+            }
+            ex_rib_sort_open = 0; ex_rib_view_open = 0; ex_rib_send_open = 0;
+        } else if (mx >= x + w - 74 && mx < x + w - 10) {
+            if (ex_rib_tab != 0) {
+                ex_rib_tab = 0;
+                serial_write("wm: explorer ribbon tab accueil\n");
+                klog("wm: explorer ribbon tab accueil");
+            }
+            ex_rib_send_open = 0;
+        }
+        return 1;
+    }
+    if (ex_details_opts) {
+        int rx = x + w - 246, ry = y + 59, mw = 236, ih = 22;
+        if (mx >= rx && mx < rx + mw && my >= ry + 4 && my < ry + 4 + ih * 4) {
+            int it = (my - (ry + 4)) / ih;
+            if (it == 0) {
+                ex_details_set(!ex_preview_on);
+                serial_write("wm: explorer details options toggle\n");
+            } else if (it == 1) {
+                ex_details_rows = (ex_details_rows + 1) % 3;
+                serial_write("wm: explorer details rows ");
+                serial_write(ex_rows_name(ex_details_rows));
+                serial_write("\n");
+            } else if (it == 2) {
+                ex_preview_read = !ex_preview_read;
+                serial_write(ex_preview_read ? "wm: explorer details readable on\n" : "wm: explorer details readable off\n");
+            } else {
+                ex_details_opts = 0;
+                serial_write("wm: explorer details options close\n");
+            }
+            return 1;
+        }
+        ex_details_opts = 0;
+    }
     /* Command bar: the buttons are drawn at y+27..y+57. */
     if (my >= y + 27 && my < y + 57) {
         if (strcmp(ex_path, tr("recycle_bin")) == 0) {
@@ -6587,6 +6803,22 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             int vx = ax - 8 - 152;
             if (mx >= vx && mx < vx + 152 && ex_count > 0) {
                 ex_empty_prompt();
+                return 1;
+            }
+            return 1;
+        }
+        if (ex_rib_tab == 1) {
+            if (mx >= x + 8 && mx < x + 104) { ex_rib_share(); return 1; }
+            if (mx >= x + 112 && mx < x + 224) {
+                ex_rib_send_open = ex_rib_send_open ? 0 : 1;
+                serial_write(ex_rib_send_open ? "wm: explorer ribbon send open\n" : "wm: explorer ribbon send close\n");
+                return 1;
+            }
+            if (mx >= x + 232 && mx < x + 324) { ex_rib_print(); return 1; }
+            if (mx >= x + 332 && mx < x + 476) {
+                int idx = ex_primary_sel();
+                if (idx >= 0) ex_copy_path_idx(idx);
+                else ex_status_set(tr("selectionnez_un_element"));
                 return 1;
             }
             return 1;
