@@ -1,10 +1,10 @@
 """In-place upgrade scenario (mise a niveau sur place).
 
-Installs the previous version (0.1.447, the ISO built from this tree) with
+Installs the current ISO version (read from src/kernel/version.h) with
 the wizard, boots the installed disk without the CD, creates user content
 (a document, settings: dark theme + green accent, a browser cookie, a
 snipping-tool screenshot), then points the update page at a simulated mirror
-serving the next package (NEW = 0.1.448) with its detached SHA-256. The
+serving the next package (one patch above the ISO version) with its detached SHA-256. The
 package is downloaded and staged, the disk is rebooted without the CD, the
 kernel applies the package at boot, and the test checks that:
   - every user file (document, cookie, screenshot, settings, accounts) is
@@ -27,8 +27,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as H
 
-OLD = "0.1.447"
-NEW = "0.1.448"
+OLD = H.iso_version()
+NEW = H.next_version(OLD)
 PORT = 8080
 
 

@@ -22,8 +22,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as H
 
-OLD = "0.1.447"
-NEW = "0.1.448"
+OLD = H.iso_version()
+NEW = H.next_version(OLD)
 PORT_BAD = 18084
 PORT_GOOD = 18083
 PORT_BADSIG = 18085
