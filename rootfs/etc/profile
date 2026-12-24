@@ -1,0 +1,6 @@
+# WindClone Unix profile, read by /bin/sh at startup.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export HOME=/home/user
+export USER=user
+export SHELL=/bin/sh
+export TERM=windclone

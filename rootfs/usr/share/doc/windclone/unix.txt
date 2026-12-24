@@ -1,0 +1,5 @@
+WindClone Unix base tree.
+Standard directories: /bin /sbin /etc /usr /lib /var /tmp /proc /sys
+/dev /home /root.
+See /etc/passwd, /etc/group, /etc/hosts, /etc/fstab, /etc/os-release
+and /etc/profile.

@@ -1,0 +1,8 @@
+NAME="WindClone"
+PRETTY_NAME="WindClone Unix"
+ID=windclone
+ID_LIKE=linux
+VERSION_CODENAME=unix
+HOME_URL="https://github.com/cameleonnbss/windclone"
+SUPPORT_URL="https://github.com/cameleonnbss/windclone"
+BUG_REPORT_URL="https://github.com/cameleonnbss/windclone/issues"
