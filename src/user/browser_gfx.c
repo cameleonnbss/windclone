@@ -647,6 +647,16 @@ static int g_rules_n;
 static int g_css_order;
 static const char *g_extra_css;
 
+/* External stylesheets: collected while parsing <link rel=stylesheet>,
+ * downloaded one by one from the main loop, then parsed on the next frame. */
+#define GCSS_LINKS 2
+#define GCSS_CAP (40 * 1024)
+static char g_css_links[GCSS_LINKS][BR_URL_MAX];
+static int g_css_links_n;
+static char g_css_cache[GCSS_LINKS][GCSS_CAP];
+static int g_css_cache_len[GCSS_LINKS];
+static char g_css_cache_url[GCSS_LINKS][BR_URL_MAX];
+
 static void g_css_trim(const char **s, int *len)
 {
     while (*len > 0 && (**s == ' ' || **s == '\t' || **s == '\n' || **s == '\r')) {
@@ -2711,6 +2721,7 @@ static void g_frame_reset(void)
     g_items_n = 0; g_pool_n = 0; g_hits_n = 0; g_hrefs_n = 0;
     gd_n = 0; gd_txt_n = 0; gd_attr_n = 0;
     g_pending_n = 0;
+    g_css_links_n = 0;
     g_page_h = 0;
     g_page_bg = 0xffffff;
     g_rules_n = 0;
@@ -2883,6 +2894,35 @@ static void g_build_dom(const char *s, int len)
             ni = gd_new(1, nm, nl, par);
             if (ni >= 0) {
                 g_parse_attrs(ni, s + attrs_s, ti - attrs_s);
+                if (seq(nm, "link")) {
+                    char rel[32], href[BR_URL_MAX], res[BR_URL_MAX];
+                    rel[0] = href[0] = '\0';
+                    gd_get_attr(ni, "rel", rel, sizeof rel);
+                    gd_get_attr(ni, "href", href, sizeof href);
+                    int cssrel = 0;
+                    for (const char *q = rel; *q && !cssrel; q++) {
+                        int k = 0;
+                        while (k < 10 && q[k]) {
+                            char a = q[k];
+                            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+                            if (a != "stylesheet"[k]) break;
+                            k++;
+                        }
+                        if (k == 10) cssrel = 1;
+                    }
+                    if (cssrel && href[0] && g_css_links_n < GCSS_LINKS) {
+                        resolve_link(href, res);
+                        if (starts(res, "http://") || starts(res, "https://")) {
+                            int dup = 0;
+                            for (int z = 0; z < g_css_links_n; z++)
+                                if (seq(g_css_links[z], res)) { dup = 1; break; }
+                            if (!dup) {
+                                scopy(g_css_links[g_css_links_n], BR_URL_MAX, res);
+                                g_css_links_n++;
+                            }
+                        }
+                    }
+                }
                 /* Raw text elements: capture style, skip script content. */
                 const char *close_p = te + 1;
                 if (seq(nm, "style")) {
@@ -2974,6 +3014,7 @@ static void g_layout_page(void)
     /* Find html or body children of document. */
     int body = -1, html = -1;
     for (int c = gd[gd_root].first; c >= 0; c = gd[c].next) {
+        if (gd[c].type != 1) continue;
         if (gd_tag_is(c, "html")) html = c;
         else if (gd_tag_is(c, "body")) body = c;
         else if (gd_tag_is(c, "head") || gd_tag_is(c, "style") || gd_tag_is(c, "script") ||
@@ -2984,8 +3025,10 @@ static void g_layout_page(void)
         g_style_for(html, 0, &root);
         rp = &root;
         if (body < 0) {
-            for (int c = gd[html].first; c >= 0; c = gd[c].next)
+            for (int c = gd[html].first; c >= 0; c = gd[c].next) {
+                if (gd[c].type != 1) continue;
                 if (gd_tag_is(c, "body")) { body = c; break; }
+            }
         }
     } else if (body < 0) {
         body = gd_root;
@@ -3033,6 +3076,16 @@ static void gfx_rebuild(void)
     if (g_extra_css) g_css_parse(g_extra_css, slen(g_extra_css), 0);
     int base_order = g_rules_n;
     g_build_dom(s, len);
+    /* Apply downloaded external stylesheets after the page's own <style>
+     * blocks; inline style attributes still take precedence. */
+    for (int ci = 0; ci < g_css_links_n && g_rules_n < GR_MAX; ci++) {
+        for (int cs = 0; cs < GCSS_LINKS; cs++) {
+            if (g_css_cache_len[cs] > 0 && seq(g_css_cache_url[cs], g_css_links[ci])) {
+                g_css_parse(g_css_cache[cs], g_css_cache_len[cs], 0);
+                break;
+            }
+        }
+    }
     /* CSS from <style> blocks was added while parsing; make sure order starts after
        the extra sheet even if g_rules_n moved. Parsing during DOM build used lc
        starting at 0: rules are still ordered before/after by insertion. */
@@ -3041,6 +3094,47 @@ static void gfx_rebuild(void)
     g_built_len = len;
     g_built_focus = field_focus;
     g_dirty = 0;
+}
+
+/* Fetch one pending external stylesheet, then ask for a repaint. */
+static void gfx_pump_css(void)
+{
+    if (g_dry) return;
+    if (!page_mode || fav_page || dl_open || addr_edit || img_mode) return;
+    if (g_css_links_n <= 0) return;
+    for (int i = 0; i < g_css_links_n; i++) {
+        const char *url = g_css_links[i];
+        int slot = -1, loaded = 0;
+        for (int s = 0; s < GCSS_LINKS; s++) {
+            if (seq(g_css_cache_url[s], url)) {
+                if (g_css_cache_len[s] != 0) { loaded = 1; break; }
+                slot = s;
+                break;
+            }
+        }
+        if (loaded) continue;
+        if (slot < 0) {
+            for (int s = 0; s < GCSS_LINKS; s++)
+                if (g_css_cache_url[s][0] == '\0') { slot = s; break; }
+        }
+        if (slot < 0) {
+            for (int s = 0; s < GCSS_LINKS; s++)
+                if (g_css_cache_len[s] < 0) { slot = s; break; }
+        }
+        if (slot < 0) slot = 0;
+        scopy(g_css_cache_url[slot], BR_URL_MAX, url);
+        g_css_cache_len[slot] = -1;
+        g_css_cache[slot][0] = '\0';
+        if (fetch_sync(url) == 0) {
+            unsigned long fl = read_net_into((unsigned char *)g_img_file, GCSS_CAP);
+            if (fl > GCSS_CAP) fl = GCSS_CAP;
+            for (unsigned long k = 0; k < fl; k++) g_css_cache[slot][k] = (char)g_img_file[k];
+            if (fl > 0) g_css_cache_len[slot] = (int)fl;
+        }
+        g_dirty = 1;
+        render_screen();
+        return;
+    }
 }
 
 /* --- painting items to the canvas ------------------------------------- */
