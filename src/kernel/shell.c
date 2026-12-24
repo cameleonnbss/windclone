@@ -1055,6 +1055,10 @@ static int  bat_exit_depth = -1;     /* EXIT /B arme pour ce niveau de script  *
 static int  bat_exit_code = 0;
 static int  bat_active;              /* un script s'execute (meme au niveau 0) */
 static int  shell_pause_wait = 0;    /* PAUSE attend une touche                */
+static char more_buf[4096];
+static int  more_len = 0, more_pos = 0, more_page = 0, more_pages = 1;
+static int  more_wait = 0;
+static void more_show_next(void);    /* pagination de MORE                     */
 
 static void run_line(char *line, int len, const char *origin);
 static int do_type(const char *line);
@@ -2698,8 +2702,25 @@ static void cmd_findstr(int argc, const char *const *argv)
             if (f == 'v') { invert = 1; argi++; continue; }
         }
         if ((a[0] == '/' && (a[1] == 'c' || a[1] == 'C') && a[2] == ':')) {
-            pat = a + 3;
+            /* /c:"..." garde le motif litteral, meme si le tokeniseur a coupe
+             * la chaine entre guillemets en plusieurs mots. */
+            static char cbuf[256];
+            int cn = 0;
+            const char *src = a + 3;
+            while (*src && cn < 250) cbuf[cn++] = *src++;
             argi++;
+            if (cn > 0 && cbuf[0] == '"') {
+                int closed = (cn >= 2 && cbuf[cn - 1] == '"');
+                while (!closed && argi < argc && cn < 250) {
+                    cbuf[cn++] = ' ';
+                    const char *q = argv[argi++];
+                    int ql = 0;
+                    while (q[ql] && cn < 250) { cbuf[cn++] = q[ql++]; }
+                    if (ql > 0 && cbuf[cn - 1] == '"') closed = 1;
+                }
+            }
+            cbuf[cn] = '\0';
+            pat = cbuf;
             break;
         }
         break;
@@ -3009,6 +3030,7 @@ static void cmd_move(int argc, const char *const *argv)
 static void cmd_cd(int argc, const char *const *argv);
 static void cmd_md(int argc, const char *const *argv);
 static void cmd_type(int argc, const char *const *argv);
+static void cmd_more(int argc, const char *const *argv);
 static void cmd_rd(int argc, const char *const *argv);
 static void cmd_copy(int argc, const char *const *argv);
 static void cmd_start(int argc, const char *const *argv);
@@ -3169,6 +3191,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_attrib(argc, argv);
     else if (ci_equal(argv[0], "type"))
         cmd_type(argc, argv);
+    else if (ci_equal(argv[0], "more"))
+        cmd_more(argc, argv);
     else if (ci_equal(argv[0], "ren") || ci_equal(argv[0], "rename"))
         cmd_ren(argc, argv);
     else if (ci_equal(argv[0], "move"))
@@ -4576,6 +4600,104 @@ static void cmd_type(int argc, const char *const *argv)
     serial_write("shell: type ");
     serial_write(path);
     serial_write("\n");
+}
+
+static void more_show_next(void)
+{
+    if (more_page >= more_pages) { more_wait = 0; return; }
+    int rows = 8;
+    more_page++;
+    char line[SHELL_COLS + 1];
+    for (int r = 0; r < rows && more_pos < more_len; r++) {
+        int k = 0;
+        while (more_pos < more_len && more_buf[more_pos] != '\n') {
+            char c = more_buf[more_pos++];
+            if (c != '\r' && k < SHELL_COLS) line[k++] = c;
+        }
+        if (more_pos < more_len && more_buf[more_pos] == '\n') more_pos++;
+        line[k] = '\0';
+        put_line(line);
+    }
+    serial_write("shell: more page ");
+    serial_write_dec((uint64_t)more_page);
+    serial_write("/");
+    serial_write_dec((uint64_t)more_pages);
+    serial_write("\n");
+    if (more_pos < more_len) {
+        more_wait = 1;
+        put_line("-- PLUS -- (ENTREE: SUITE, Q: QUITTER)");
+        serial_write("shell: more pause page ");
+        serial_write_dec((uint64_t)more_page);
+        serial_write("/");
+        serial_write_dec((uint64_t)more_pages);
+        serial_write("\n");
+    } else {
+        more_wait = 0;
+        serial_write("shell: more done pages=");
+        serial_write_dec((uint64_t)more_page);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+    }
+}
+
+static void cmd_more(int argc, const char *const *argv)
+{
+    static char fbuf[4096];
+    more_len = 0; more_pos = 0; more_page = 0; more_wait = 0;
+    if (argc < 2) {
+        if (pipe_in != NULL) {
+            int n = (int)pipe_in_len;
+            if (n > (int)sizeof fbuf - 1) n = (int)sizeof fbuf - 1;
+            for (int i = 0; i < n; i++) fbuf[i] = pipe_in[i];
+            fbuf[n] = '\0'; more_len = n;
+            serial_write("shell: more source=pipe\n");
+        } else {
+            put_line("USAGE: MORE <FICHIER>");
+            shell_set_errorlevel(1);
+            serial_write("shell: more refused\n");
+            return;
+        }
+    } else {
+        char path[128];
+        if (shell_path(argv[1], path, (int)sizeof path) != 0) {
+            put_line("CHEMIN INVALIDE.");
+            shell_set_errorlevel(1);
+            return;
+        }
+        int fd = vfs_open(path);
+        if (fd < 0) {
+            put_line("FICHIER INTROUVABLE.");
+            shell_set_errorlevel(1);
+            serial_write("shell: more missing ");
+            serial_write(path);
+            serial_write("\n");
+            return;
+        }
+        int got = (int)vfs_read(fd, fbuf, sizeof fbuf - 1);
+        vfs_close(fd);
+        if (got < 0) got = 0;
+        fbuf[got] = '\0'; more_len = got;
+        serial_write("shell: more file ");
+        serial_write(path);
+        serial_write("\n");
+    }
+    int lines = 0;
+    for (int i = 0; i < more_len; i++) if (fbuf[i] == '\n' || i == more_len - 1) lines++;
+    if (more_len == 0) lines = 0;
+    more_buf[0] = '\0';
+    for (int i = 0; i < more_len && i < (int)sizeof more_buf - 1; i++) more_buf[i] = fbuf[i];
+    if (more_len < 0) more_len = 0;
+    if (more_len > (int)sizeof more_buf - 1) more_len = (int)sizeof more_buf - 1;
+    more_buf[more_len] = '\0';
+    more_pages = (lines + 7) / 8;
+    if (more_pages < 1) more_pages = 1;
+    serial_write("shell: more lines=");
+    serial_write_dec((uint64_t)lines);
+    serial_write(" pages=");
+    serial_write_dec((uint64_t)more_pages);
+    serial_write("\n");
+    if (lines == 0) { shell_set_errorlevel(0); more_pages = 0; return; }
+    more_show_next();
 }
 
 static void cmd_rd(int argc, const char *const *argv)
@@ -8148,6 +8270,249 @@ static int for_subst(const char *body, char var, const char *item,
  * same number `batch ran N commands` has always counted - with 0 for a loop
  * that ran only built-ins, an empty list, or a refusal. `exec` runs one
  * already-substituted command and returns how many programs it started. */
+static int for_ci_prefix(const char *s, const char *kw)
+{
+    int i = 0;
+    for (; kw[i]; i++) {
+        char a = s[i], b = kw[i];
+        if (a >= 'a' && a <= 'z') a = (char)(a - 32);
+        if (b >= 'a' && b <= 'z') b = (char)(b - 32);
+        if (a != b) return 0;
+    }
+    return i;
+}
+
+static int for_parse_tokens(const char *s, int *toks, int max)
+{
+    int n = 0;
+    while (*s && n < max) {
+        while (*s == ' ' || *s == ',') s++;
+        if (!(*s >= '1' && *s <= '9')) break;
+        int a = 0;
+        while (*s >= '0' && *s <= '9') { a = a * 10 + (*s - '0'); s++; }
+        if (*s == '-') {
+            s++;
+            int b = 0;
+            while (*s >= '0' && *s <= '9') { b = b * 10 + (*s - '0'); s++; }
+            if (b < a || b > 32) b = a;
+            for (int v = a; v <= b && n < max; v++) toks[n++] = v;
+        } else if (a >= 1 && a <= 32 && n < max) {
+            toks[n++] = a;
+        }
+        while (*s == ' ' || *s == ',') s++;
+        if (*s == '\0') break;
+    }
+    if (n == 0) { toks[0] = 1; n = 1; }
+    return n;
+}
+
+static int for_multi_subst(const char *body, char base_var, int nvals,
+                           char vals[][64], char *out, int cap)
+{
+    int n = 0;
+    for (int i = 0; body[i] != '\0'; ) {
+        if (body[i] == '%') {
+            int k = i + 1;
+            if (body[k] == '%') k++;
+            char ch = body[k];
+            int idx = (ch >= 'A' && ch <= 'Z') ? ch - base_var : -1;
+            if (idx < 0 && ch >= 'a' && ch <= 'z') idx = ch - (base_var + 32);
+            char next = body[k + 1];
+            int namechar = (next >= 'A' && next <= 'Z') || (next >= 'a' && next <= 'z') ||
+                           (next >= '0' && next <= '9') || next == '_';
+            if (idx >= 0 && idx < nvals && !namechar) {
+                for (int j = 0; vals[idx][j]; j++) {
+                    if (n >= cap - 1) return -1;
+                    out[n++] = vals[idx][j];
+                }
+                i = k + 1;
+                continue;
+            }
+        }
+        if (n >= cap - 1) return -1;
+        out[n++] = body[i++];
+    }
+    out[n] = '\0';
+    return n;
+}
+
+static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int len))
+{
+    while (*p == ' ') p++;
+    char delims[16]; int dn = 0;
+    delims[dn++] = ' '; delims[dn++] = '\t'; delims[dn] = '\0';
+    int toks[8]; int ntoks = 1; toks[0] = 1;
+    if (*p == '"') {
+        p++;
+        const char *ob = p;
+        while (*p && *p != '"') p++;
+        int ol = (int)(p - ob);
+        if (*p == '"') p++;
+        char opt[128]; int on = 0;
+        for (int i = 0; i < ol && on < 127; i++) opt[on++] = ob[i];
+        opt[on] = '\0';
+        int i = 0;
+        while (i < on) {
+            while (i < on && opt[i] == ' ') i++;
+            int k = for_ci_prefix(opt + i, "delims=");
+            if (k > 0) {
+                i += k; dn = 0;
+                while (i < on && opt[i] != ' ' && dn < 15) delims[dn++] = opt[i++];
+                if (dn == 0) { delims[dn++] = ' '; delims[dn++] = '\t'; }
+                delims[dn] = '\0';
+                continue;
+            }
+            k = for_ci_prefix(opt + i, "tokens=");
+            if (k > 0) {
+                i += k;
+                int j = i;
+                while (j < on && opt[j] != ' ') j++;
+                char tb[32]; int tn = 0;
+                for (int x = i; x < j && tn < 31; x++) tb[tn++] = opt[x];
+                tb[tn] = '\0';
+                ntoks = for_parse_tokens(tb, toks, 8);
+                i = j;
+                continue;
+            }
+            while (i < on && opt[i] != ' ') i++;
+        }
+    }
+    while (*p == ' ') p++;
+    char var = 0;
+    int vl = for_var(p, &var);
+    if (vl == 0) return for_refused(who, "/F loop variable must be %X");
+    p += vl;
+    while (*p == ' ') p++;
+    if (for_ci_prefix(p, "in") == 2) p += 2; else return for_refused(who, "/F expected IN");
+    while (*p == ' ') p++;
+    if (*p != '(') return for_refused(who, "/F expected a file name");
+    p++;
+    while (*p == ' ') p++;
+    char fname[128]; int fn = 0;
+    while (*p && *p != ')' && *p != ' ' && fn < 127) fname[fn++] = *p++;
+    fname[fn] = '\0';
+    while (*p && *p != ')') p++;
+    if (*p != ')') return for_refused(who, "/F unterminated file list");
+    p++;
+    while (*p == ' ') p++;
+    if (for_ci_prefix(p, "do") != 2) return for_refused(who, "/F expected DO");
+    p += 2;
+    while (*p == ' ') p++;
+    if (*p == '\0') return for_refused(who, "/F no command after DO");
+    const char *body = p;
+
+    char path[160];
+    if (fname[0] == '"') {
+        int l = 0; while (fname[l]) l++;
+        if (l >= 2 && fname[l-1] == '"') { fname[l-1] = '\0'; for (int i = 0; i < l; i++) fname[i] = fname[i+1]; }
+    }
+    if (shell_path(fname, path, (int)sizeof path) != 0) return for_refused(who, "/F bad file name");
+    int fd = vfs_open(path);
+    if (fd < 0) {
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" for /f refused - file not found ");
+        serial_write(path);
+        serial_write("\n");
+        put_line("FICHIER INTROUVABLE POUR FOR /F.");
+        return 0;
+    }
+    static char fdata[4096];
+    int got = (int)vfs_read(fd, fdata, sizeof fdata - 1);
+    vfs_close(fd);
+    if (got < 0) got = 0;
+    fdata[got] = '\0';
+    int lines = 0;
+    for (int i = 0; i < got; i++) if (fdata[i] == '\n' || i == got - 1) lines++;
+    if (got == 0) lines = 0;
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" for /f file=");
+    serial_write(path);
+    serial_write(" lines=");
+    serial_write_dec((uint64_t)lines);
+    serial_write(" delims=");
+    serial_write(delims);
+    serial_write(" tokens=");
+    for (int i = 0; i < ntoks; i++) {
+        if (i) serial_write(",");
+        serial_write_dec((uint64_t)toks[i]);
+    }
+    serial_write("\n");
+
+    int executed = 0, started = 0, pos = 0;
+    char tmp[BAT_LINE_MAX];
+    char vals[8][64];
+    while (pos < got) {
+        int st = pos;
+        while (pos < got && fdata[pos] != '\n') pos++;
+        int en = pos;
+        if (pos < got && fdata[pos] == '\n') pos++;
+        if (en > st && fdata[en-1] == '\r') en--;
+        if (en == st) continue;
+        /* split into fields on delimiters */
+        char fields[32][64]; int fcount = 0;
+        int q = st;
+        while (q < en && fcount < 32) {
+            while (q < en) {
+                int isdel = 0;
+                for (int d = 0; d < dn; d++) if (fdata[q] == delims[d]) { isdel = 1; break; }
+                if (!isdel) break;
+                q++;
+            }
+            if (q >= en) break;
+            int fl = 0;
+            while (q < en && fl < 63) {
+                int isdel = 0;
+                for (int d = 0; d < dn; d++) if (fdata[q] == delims[d]) { isdel = 1; break; }
+                if (isdel) break;
+                fields[fcount][fl++] = fdata[q++];
+            }
+            fields[fcount][fl] = '\0';
+            fcount++;
+            while (q < en) {
+                int isdel = 0;
+                for (int d = 0; d < dn; d++) if (fdata[q] == delims[d]) { isdel = 1; break; }
+                if (!isdel) break;
+                q++;
+            }
+        }
+        for (int t = 0; t < ntoks; t++) {
+            int ti = toks[t] - 1;
+            int fl = 0;
+            if (ti >= 0 && ti < fcount) {
+                while (fields[ti][fl] && fl < 63) { vals[t][fl] = fields[ti][fl]; fl++; }
+            }
+            vals[t][fl] = '\0';
+        }
+        int tl = for_multi_subst(body, var, ntoks, vals, tmp, (int)sizeof tmp);
+        if (tl < 0) {
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" for /f refused - command too long\n");
+            continue;
+        }
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" for ");
+        serial_write_dec((uint64_t)(executed + 1));
+        serial_write(" '");
+        serial_write(vals[0]);
+        serial_write("' -> '");
+        serial_write(tmp);
+        serial_write("'\n");
+        int r = exec(tmp, tl);
+        executed++;
+        if (r > 0) started += r;
+    }
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" for ran ");
+    serial_write_dec((uint64_t)executed);
+    serial_write(" commands\n");
+    return started;
+}
+
 static int do_for(char *work, int *len, const char *who,
                   int (*exec)(char *line, int len))
 {
@@ -8158,6 +8523,11 @@ static int do_for(char *work, int *len, const char *who,
     while (*p == ' ')
         p++;
 
+    if (*p == '/' && (p[1] == 'f' || p[1] == 'F') && (p[2] == ' ' || p[2] == '\t' || p[2] == '"')) {
+        int r = do_for_f(p + 2, who, exec);
+        *len = 0;
+        return r;
+    }
     if (*p == '/') {
         for_refused(who, "options are not supported");
         *len = 0;
@@ -9708,6 +10078,17 @@ void shell_key(int c)
         shell_pause_wait = 0;
         shell_set_errorlevel(0);
         serial_write("shell: pause resumed\n");
+        term.dirty = 1;
+        return;
+    }
+    if (more_wait) {
+        if (c == 'q' || c == 'Q') {
+            more_wait = 0; more_pos = more_len;
+            serial_write("shell: more quit\n");
+            shell_set_errorlevel(0);
+        } else {
+            more_show_next();
+        }
         term.dirty = 1;
         return;
     }

@@ -15678,7 +15678,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.463 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.464 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15689,7 +15689,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.463, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.464, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -17775,9 +17775,9 @@ def run_updatepage_scenario(iso, shot=None):
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     verpath = os.path.join(webdir, "version.txt")
     with open(verpath, "w") as fh:
-        fh.write("0.1.463\n")
-    with open(os.path.join(webdir, "version2.txt"), "w") as fh:
         fh.write("0.1.464\n")
+    with open(os.path.join(webdir, "version2.txt"), "w") as fh:
+        fh.write("0.1.465\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17792,14 +17792,14 @@ def run_updatepage_scenario(iso, shot=None):
         time.sleep(0.3)
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 13, "mise_a_jour")
-        _settings_wait(log, r"settings: update page installed=0\.1\.463 build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
+        _settings_wait(log, r"settings: update page installed=0\.1\.464 build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-updatepage-before.png")
         # Same version online -> A jour.
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.463 remote=0\.1\.463 up_to_date=1", 40)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.464 remote=0\.1\.464 up_to_date=1", 40)
         _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=À jour", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-updatepage-ajour.png")
@@ -17815,8 +17815,8 @@ def run_updatepage_scenario(iso, shot=None):
         time.sleep(0.3)
         mark = _log_size(log)
         mon.click(480, 374)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.463 remote=0\.1\.464 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.464", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.464 remote=0\.1\.465 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.465", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17864,7 +17864,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.463 et date de build, A jour, Mise a jour disponible 0.1.464, hors ligne clair, aucune installation")
+    print("    ok: updatepage -> version 0.1.464 et date de build, A jour, Mise a jour disponible 0.1.465, hors ligne clair, aucune installation")
 
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
@@ -22949,6 +22949,309 @@ def run_shellredirect_scenario(iso, shot=None):
     print("    ok: shellredirect -> > et >>, tube |, find/findstr avec motif entre guillemets et ERRORLEVEL 0/1/2 justes")
 
 
+
+def run_expartage_scenario(iso, shot=None):
+    """Explorer: onglet Partage (Partager, Envoyer vers, Imprimer, Copier le
+    chemin) et options du volet de details (afficher/masquer, taille des
+    lignes, apercu lisible)."""
+    disk = _fresh_disk("expartage")
+    log, monp, qmpp = ("/tmp/wc-expartage.log", "/tmp/wc-expartage-mon", "/tmp/wc-expartage-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour partage > /docs/partage.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer status items=\d+ total=\d+", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(330, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
+        _settings_wait_after(log, mark, r"wm: explorer order ", 20)
+        time.sleep(0.2)
+        txt = open(log, errors="replace").read()
+        m = re.search(r"wm: explorer order ([^\r\n]+)", txt)
+        if not m:
+            raise SystemExit("expartage: explorer order missing")
+        names = m.group(1).split()
+        if "partage.txt" not in names:
+            raise SystemExit("expartage: partage.txt missing from %r" % names)
+        row_y = 226 + names.index("partage.txt") * 26 + 13
+        mark = _log_size(log)
+        mon.click(320, row_y)
+        _settings_wait_after(log, mark, r"wm: explorer select partage\.txt", 20)
+        # Onglet Partage.
+        mark = _log_size(log)
+        mon.click(735, 106)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon tab partage", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-expartage.png")
+        # Partager: copie le chemin dans le presse-papiers.
+        mark = _log_size(log)
+        mon.click(150, 138)
+        _settings_wait_after(log, mark, r"wm: explorer share .*partage\.txt", 20)
+        # Envoyer vers > Bureau.
+        mark = _log_size(log)
+        mon.click(260, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon send open", 20)
+        mon.click(270, 170)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon send Bureau", 20)
+        _settings_wait_after(log, mark, r"explorer: send Bureau partage\.txt", 20)
+        # Imprimer: fichier dans /Impression.
+        mark = _log_size(log)
+        mon.click(370, 138)
+        _settings_wait_after(log, mark, r"explorer: print /Impression/partage-\d{8}-\d{4}\.txt bytes=\d+", 20)
+        # Copier le chemin.
+        mark = _log_size(log)
+        mon.click(480, 138)
+        _settings_wait_after(log, mark, r"wm: explorer copy path .*partage\.txt", 20)
+        # Retour a Accueil puis Affichage > Options du volet...
+        mark = _log_size(log)
+        mon.click(810, 106)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon tab accueil", 20)
+        mark = _log_size(log)
+        mon.click(750, 138)
+        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
+        mark = _log_size(log)
+        mon.click(750, 258)
+        _settings_wait_after(log, mark, r"wm: explorer details options open", 20)
+        mark = _log_size(log)
+        mon.click(700, 170)
+        _settings_wait_after(log, mark, r"wm: explorer details on", 20)
+        mark = _log_size(log)
+        mon.click(700, 192)
+        _settings_wait_after(log, mark, r"wm: explorer details rows grande", 20)
+        mark = _log_size(log)
+        mon.click(700, 192)
+        _settings_wait_after(log, mark, r"wm: explorer details rows compacte", 20)
+        mark = _log_size(log)
+        mon.click(700, 192)
+        _settings_wait_after(log, mark, r"wm: explorer details rows normale", 20)
+        mark = _log_size(log)
+        mon.click(700, 214)
+        _settings_wait_after(log, mark, r"wm: explorer details readable off", 20)
+        mark = _log_size(log)
+        mon.click(700, 214)
+        _settings_wait_after(log, mark, r"wm: explorer details readable on", 20)
+        mark = _log_size(log)
+        mon.click(700, 236)
+        _settings_wait_after(log, mark, r"wm: explorer details options close", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-expartage-options.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: expartage -> onglet Partage (Partager, Envoyer vers, Imprimer, Copier le chemin) et options du volet details (afficher, taille des lignes, apercu lisible)")
+
+
+def run_noteprint_scenario(iso, shot=None):
+    """Bloc-notes: impression reelle dans /Impression avec en-tete date et
+    pied de page numero/date, apercu avant impression pagine, et choix de
+    l'imprimante par defaut."""
+    disk = _fresh_disk("noteprint")
+    log, monp, qmpp = ("/tmp/wc-noteprint.log", "/tmp/wc-noteprint-mon", "/tmp/wc-noteprint-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        text = "".join("Ligne %02d du document WindClone\n" % i for i in range(1, 21))
+        mark = _log_size(log)
+        mon.type_text(text)
+        _settings_wait_after(log, mark, r"notewin: status line 20 col \d+ encoding UTF-8", 25)
+        time.sleep(0.3)
+        # Imprimer (en-tete date, pied de page numero/date, 2 pages).
+        mark = _log_size(log)
+        mon.click(693, 104)
+        _settings_wait_after(log, mark, r"notewin: printer Imprimante PDF WindClone", 20)
+        _settings_wait_after(log, mark, r"notewin: print /Impression/sans_titre-\d{8}-\d{4}\.txt bytes=\d+ pages=2 header=date footer=page,date", 20)
+        _settings_wait_after(log, mark, r"notewin: status Imprime", 20)
+        # Apercu avant impression.
+        mark = _log_size(log)
+        mon.click(747, 104)
+        _settings_wait_after(log, mark, r"notewin: preview open pages=2", 20)
+        _settings_wait_after(log, mark, r"notewin: preview page 1/2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-noteprint-preview.png")
+        # Choix de l'imprimante par defaut depuis l'apercu.
+        mark = _log_size(log)
+        mon.click(420, 500)
+        _settings_wait_after(log, mark, r"notewin: printer set Microsoft Print to PDF", 20)
+        _settings_wait_after(log, mark, r"notewin: default printer Microsoft Print to PDF", 20)
+        # Imprimer depuis l'apercu avec la nouvelle imprimante.
+        mark = _log_size(log)
+        mon.click(540, 500)
+        _settings_wait_after(log, mark, r"notewin: preview close", 20)
+        _settings_wait_after(log, mark, r"notewin: printer Microsoft Print to PDF", 20)
+        _settings_wait_after(log, mark, r"notewin: print /Impression/sans_titre-\d{8}-\d{4}\.txt bytes=\d+ pages=2 header=date footer=page,date", 20)
+        # Page suivante dans l'apercu.
+        mark = _log_size(log)
+        mon.click(747, 104)
+        _settings_wait_after(log, mark, r"notewin: preview page 1/2", 20)
+        mark = _log_size(log)
+        mon.click(260, 500)
+        _settings_wait_after(log, mark, r"notewin: preview page 2/2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-noteprint-preview2.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"notewin: preview close", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-noteprint.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: noteprint -> impression /Impression avec en-tete date et pied numero/date, apercu 2 pages, imprimante par defaut changee")
+
+
+def run_calcdates_scenario(iso, shot=None):
+    """Calculatrice: historique avec rappel d'une expression precedente,
+    conversion de devises hors ligne, mode date (difference entre deux dates)."""
+    disk = _fresh_disk("calcdates")
+    log, monp, qmpp = ("/tmp/wc-calcdates.log", "/tmp/wc-calcdates-mon", "/tmp/wc-calcdates-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        time.sleep(0.4)
+        # Historique: calcul puis rappel de l'expression (pas seulement du resultat).
+        mark = _log_size(log)
+        mon.type_text("12+30=")
+        _settings_wait_after(log, mark, r"calc: 12 \+ 30 = 42", 20)
+        mark = _log_size(log)
+        mon.type_text("h")
+        _settings_wait_after(log, mark, r"calc: historique ouvert", 20)
+        mark = _log_size(log)
+        mon.type_text("l")
+        _settings_wait_after(log, mark, r"calc: historique expression 12\+30", 20)
+        mark = _log_size(log)
+        mon.type_text("=")
+        _settings_wait_after(log, mark, r"calc: 12 \+ 30 = 42", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-calcdates-histoire.png")
+        # Conversion de devises hors ligne: 100 EUR -> USD.
+        mark = _log_size(log)
+        mon.type_text("u")
+        _settings_wait_after(log, mark, r"calc: mode conversion", 20)
+        mark = _log_size(log)
+        mon.type_text("v")
+        _settings_wait_after(log, mark, r"calc: conversion categorie devises", 20)
+        _settings_wait_after(log, mark, r"calc: conversion devises hors ligne", 20)
+        mark = _log_size(log)
+        mon.type_text("100")
+        _settings_wait_after(log, mark, r"calc: conversion 100 EUR = 108,696 USD", 20)
+        _settings_wait_after(log, mark, r"calc: conversion exact \S+ USD arrondi 108,696 USD", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcdates-devises.png")
+        # Mode date: 01/01/2026 -> 31/01/2026 = 30 jours.
+        mark = _log_size(log)
+        mon.type_text("u")
+        _settings_wait_after(log, mark, r"calc: mode standard", 20)
+        mark = _log_size(log)
+        mon.type_text("d")
+        _settings_wait_after(log, mark, r"calc: mode date", 20)
+        _settings_wait_after(log, mark, r"calc: date champs Du/Au", 20)
+        mon.type_text("01012026")
+        mark = _log_size(log)
+        mon.type_text("t")
+        _settings_wait_after(log, mark, r"calc: date champ Au", 20)
+        mon.type_text("31012026")
+        mark = _log_size(log)
+        mon.type_text("=")
+        _settings_wait_after(log, mark, r"calc: date difference 01/01/2026 - 31/01/2026 = 30 jours", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcdates-date.png")
+        mon.shot("/tmp/wc-calcdates.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calcdates -> rappel expression 12+30, devises hors ligne 100 EUR = 108,696 USD, mode date 01/01/2026 au 31/01/2026 = 30 jours")
+
+
+def run_shellfor_scenario(iso, shot=None):
+    """Invite: for /f sur un fichier avec delims et tokens, findstr /i /n /c,
+    more pagine, fc comparaison de deux fichiers."""
+    disk = _fresh_disk("shellfor")
+    log, monp, qmpp = ("/tmp/wc-shellfor.log", "/tmp/wc-shellfor-mon", "/tmp/wc-shellfor-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.15)
+
+        def send(cmd, pat, timeout=25):
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            time.sleep(0.12)
+            mark = _log_size(log)
+            mon.type_fast(cmd + "\n")
+            _settings_wait_after(log, mark, pat, timeout)
+            return mark
+
+        # Copie courte du CSV (la ligne de commande est limitee a 62 colonnes).
+        send("copy /docs/donnees.csv /tmp/d.csv", r"shell: copied /docs/donnees\.csv -> /tmp/d\.csv \(\d+ bytes\)")
+        # FOR /F sur fichier, delimiteur point-virgule, tokens 1 et 2.
+        m = send('for /f "delims=; tokens=1,2" %a in (/tmp/d.csv) do echo %a-%b',
+                 r"shell: prompt for /f file=tmp/d\.csv lines=5 delims=; tokens=1,2")
+        _settings_wait_after(log, m, r"shell: prompt for 1 'nom' -> 'echo nom-categorie'", 20)
+        _settings_wait_after(log, m, r"shell: prompt for 5 'reseau' -> 'echo reseau-carte'", 20)
+        _settings_wait_after(log, m, r"shell: prompt for ran 5 commands", 25)
+        time.sleep(1.0)
+        # tokens=2 seul.
+        m = send('for /f "delims=; tokens=2" %a in (/tmp/d.csv) do echo %a',
+                 r"shell: prompt for /f file=tmp/d\.csv lines=5 delims=; tokens=2")
+        _settings_wait_after(log, m, r"shell: prompt for 1 'categorie' -> 'echo categorie'", 20)
+        _settings_wait_after(log, m, r"shell: prompt for ran 5 commands", 25)
+        time.sleep(1.0)
+        # findstr /i /n /c:"..." avec motif contenant des espaces.
+        m = send('findstr /i /n /c:"windclone" /docs/commandes.txt',
+                 r'shell: findstr pattern="windclone" matches=1')
+        _settings_wait_after(log, m, r"shell: findstr exited with 0", 20)
+        m = send('findstr /i /n /c:"liste les fichiers" /docs/commandes.txt',
+                 r'shell: findstr pattern="liste les fichiers" matches=1')
+        _settings_wait_after(log, m, r"shell: findstr exited with 0", 20)
+        # more sur docs/commandes.txt (16 lignes): 2 pages, Entree pour la suite.
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.12)
+        m = _log_size(log)
+        mon.type_fast("more /docs/commandes.txt\n")
+        _settings_wait_after(log, m, r"shell: more file docs/commandes\.txt", 20)
+        _settings_wait_after(log, m, r"shell: more lines=16 pages=2", 20)
+        _settings_wait_after(log, m, r"shell: more page 1/2", 20)
+        _settings_wait_after(log, m, r"shell: more pause page 1/2", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-shellfor-more.png")
+        m = _log_size(log)
+        mon.type_fast("\n")
+        _settings_wait_after(log, m, r"shell: more page 2/2", 20)
+        _settings_wait_after(log, m, r"shell: more done pages=2", 20)
+        # fc: deux fichiers identiques puis de tailles differentes.
+        m = send("fc /docs/lisez-moi.txt /docs/lisez-moi.txt", r"fc: no differences encountered")
+        _settings_wait_after(log, m, r"shell: fc exited with 0", 20)
+        m = send("fc /docs/lisez-moi.txt /docs/commandes.txt", r"fc: sizes differ by 83 bytes")
+        _settings_wait_after(log, m, r"fc: comparison failed", 20)
+        _settings_wait_after(log, m, r"shell: fc exited with 1", 20)
+        time.sleep(0.3)
+        mon.click(tx + tw // 2, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-shellfor.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: shellfor -> for /f delims/tokens sur fichier, findstr /i /n /c, more pagine 2 pages, fc fichiers egaux/differents")
+
+
 def run_exdetailpane_scenario(iso, shot=None):
     """Explorer: details pane on the right (Ctrl+Shift+P and Affichage entry),
     metadata for the selected file (name, type, size, date, readonly, image
@@ -23616,7 +23919,11 @@ def main():
             ("exdetailpane", run_exdetailpane_scenario),
             ("wordpagesetup", run_wordpagesetup_scenario),
             ("calcconvert", run_calcconvert_scenario),
-            ("batchargs", run_batchargs_scenario)]:
+            ("batchargs", run_batchargs_scenario),
+            ("expartage", run_expartage_scenario),
+            ("noteprint", run_noteprint_scenario),
+            ("calcdates", run_calcdates_scenario),
+            ("shellfor", run_shellfor_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

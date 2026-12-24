@@ -14,6 +14,7 @@
 #include "state.h"
 #include "rtc.h"
 #include "pdfout.h"
+#include "printpreview.h"
 
 #define N_BG     (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF5, 0xF5, 0xF5))
 #define N_BAR    (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xEE, 0xEE, 0xEE))
@@ -65,10 +66,18 @@ static int zoom_pct = 100;
 static const int zoom_levels[6] = { 75, 100, 125, 150, 175, 200 };
 static int zoom_idx = 1;
 static const char *const font_names[3] = { "Selawik", "Grande", "Gras" };
-static const char *const note_labels[10] = {
+static const char *const note_labels[12] = {
     "Nouveau", "Ouvrir", "Enregistrer", "Annuler",
-    "Rétablir", "Rechercher", "Police", "Format", "Fermer", "PDF"
+    "Rétablir", "Rechercher", "Police", "Format", "Fermer", "PDF",
+    "Imprimer", "Apercu"
 };
+static int printer_sel = 0;
+static const char *const printer_names[3] = {
+    "Imprimante PDF WindClone", "Microsoft Print to PDF", "Imprimante Bureau"
+};
+static int print_preview = 0;
+static int preview_page = 0;
+static int preview_pages = 1;
 
 static int n_line_h(void)
 {
@@ -1447,6 +1456,178 @@ static void do_pdf_export(void){
     }
 }
 
+
+static void note_date_str(char *out, int cap)
+{
+    int d=1, mo=1, yr=2026, hh=0, mi=0, ss=0;
+    rtc_today(&d,&mo,&yr); rtc_now(&hh,&mi,&ss);
+    int n=0;
+    if(n<cap-1) out[n++]=(char)('0'+(d/10)%10);
+    if(n<cap-1) out[n++]=(char)('0'+d%10);
+    if(n<cap-1) out[n++]='/';
+    if(n<cap-1) out[n++]=(char)('0'+(mo/10)%10);
+    if(n<cap-1) out[n++]=(char)('0'+mo%10);
+    if(n<cap-1) out[n++]='/';
+    int y=yr;
+    char ds[8]; int dn=0;
+    if(y==0) ds[dn++]='0';
+    while(y>0 && dn<6){ ds[dn++]=(char)('0'+y%10); y/=10; }
+    while(dn>0 && n<cap-1) out[n++]=ds[--dn];
+    if(n<cap-1) out[n++]=' ';
+    if(n<cap-1) out[n++]=(char)('0'+(hh/10)%10);
+    if(n<cap-1) out[n++]=(char)('0'+hh%10);
+    if(n<cap-1) out[n++]=':';
+    if(n<cap-1) out[n++]=(char)('0'+(mi/10)%10);
+    if(n<cap-1) out[n++]=(char)('0'+mi%10);
+    if (n < cap) out[n]='\0';
+}
+
+static void note_append(char *out, int *n, int cap, const char *t)
+{
+    for (int i=0; t && t[i] && *n < cap-1; i++) out[(*n)++]=t[i];
+}
+static void note_append_num(char *out, int *n, int cap, int v)
+{
+    char t[12]; int ti=0;
+    if(v==0) t[ti++]='0';
+    while(v>0 && ti<11){ t[ti++]=(char)('0'+v%10); v/=10; }
+    while(ti>0 && *n<cap-1) out[(*n)++]=t[--ti];
+}
+
+/* Split the document into wrapped printable lines. */
+static int note_print_lines(int *starts, int *lens, int max)
+{
+    int n=0, i=0;
+    while (i <= buf_len && n < max) {
+        int st=i, col=0;
+        while (i < buf_len && buf[i] != '\n' && col < 68) { i++; col++; }
+        starts[n]=st; lens[n]=i-st; n++;
+        if (i < buf_len && buf[i]=='\n') i++;
+        else if (i == st && i < buf_len) i++;
+        if (i >= buf_len) break;
+    }
+    if (n==0) { starts[0]=0; lens[0]=0; n=1; }
+    return n;
+}
+
+static int note_build_pages(char *out, int cap, int *pages_out)
+{
+    static int pstart[512], plen[512];
+    int nl = note_print_lines(pstart, plen, 512);
+    int body_lines = 16;
+    int pages = (nl + body_lines - 1) / body_lines;
+    if (pages < 1) pages = 1;
+    if (pages > 64) pages = 64;
+    char date[40]; note_date_str(date, sizeof date);
+    const char *name = (has_file && filename[0]) ? filename : "sans_titre.txt";
+    int n=0;
+    for (int p=0; p<pages; p++) {
+        note_append(out,&n,cap,"WindClone - Bloc-notes\nDocument: ");
+        note_append(out,&n,cap,name);
+        note_append(out,&n,cap,"\nDate: ");
+        note_append(out,&n,cap,date);
+        note_append(out,&n,cap,"\n\n");
+        int first = p*body_lines, last = first+body_lines;
+        if (last > nl) last = nl;
+        for (int li=first; li<last; li++) {
+            for (int k=0; k<plen[li] && n<cap-2; k++) {
+                char c = buf[pstart[li]+k];
+                out[n++] = (c=='\t') ? ' ' : c;
+            }
+            if (n<cap-1) out[n++]='\n';
+        }
+        note_append(out,&n,cap,"\nPage ");
+        note_append_num(out,&n,cap,p+1);
+        note_append(out,&n,cap,"/");
+        note_append_num(out,&n,cap,pages);
+        note_append(out,&n,cap," - ");
+        note_append(out,&n,cap,date);
+        note_append(out,&n,cap,"\n");
+        if (p+1<pages) { note_append(out,&n,cap,"\f\n"); }
+    }
+    if (pages_out) *pages_out = pages;
+    return n;
+}
+
+static void do_print_real(void)
+{
+    static char pb[32768];
+    int pages=1;
+    int n = note_build_pages(pb, (int)sizeof pb, &pages);
+    char path[160]; int bytes=0;
+    if (printpreview_emit("notepad", has_file ? filename : "sans_titre.txt", pb, n,
+                          path, (int)sizeof path, &bytes) == 0) {
+        serial_write("notewin: printer ");
+        serial_write(printer_names[printer_sel]);
+        serial_write("\n");
+        serial_write("notewin: print ");
+        serial_write(path);
+        serial_write(" bytes=");
+        serial_write_dec((uint64_t)bytes);
+        serial_write(" pages=");
+        serial_write_dec((uint64_t)pages);
+        serial_write(" header=date footer=page,date\n");
+        { const char *m="Imprime"; int k=0; while(m[k] && k<31){ saved_msg[k]=m[k]; k++; } saved_msg[k]='\0'; }
+        saved_msg_until = timer_ticks() + 300;
+        serial_write("notewin: status Imprime\n");
+    } else {
+        serial_write("notewin: print failed\n");
+    }
+}
+
+static void note_preview_open(void)
+{
+    int pages=1;
+    note_build_pages((char *)0, 0, &pages);
+    preview_pages = pages;
+    preview_page = 0;
+    print_preview = 1;
+    serial_write("notewin: preview open pages=");
+    serial_write_dec((uint64_t)pages);
+    serial_write("\n");
+    serial_write("notewin: preview page 1/");
+    serial_write_dec((uint64_t)pages);
+    serial_write("\n");
+}
+
+static void note_preview_close(void)
+{
+    if (!print_preview) return;
+    print_preview = 0;
+    serial_write("notewin: preview close\n");
+}
+
+static void note_preview_step(int d)
+{
+    if (!print_preview) return;
+    int np = preview_page + d;
+    if (np < 0) np = 0;
+    if (np >= preview_pages) np = preview_pages - 1;
+    if (np == preview_page) return;
+    preview_page = np;
+    serial_write("notewin: preview page ");
+    serial_write_dec((uint64_t)(preview_page+1));
+    serial_write("/");
+    serial_write_dec((uint64_t)preview_pages);
+    serial_write("\n");
+}
+
+static void note_printer_cycle(void)
+{
+    printer_sel = (printer_sel + 1) % 3;
+    char pb[96]; int n=0;
+    note_append(pb,&n,(int)sizeof pb,"printer=");
+    note_append(pb,&n,(int)sizeof pb,printer_names[printer_sel]);
+    note_append(pb,&n,(int)sizeof pb,"\n");
+    state_save("/printer.ini", pb, n);
+    serial_write("notewin: printer set ");
+    serial_write(printer_names[printer_sel]);
+    serial_write("\n");
+    serial_write("notewin: default printer ");
+    serial_write(printer_names[printer_sel]);
+    serial_write("\n");
+}
+
 void notewin_save_direct(void){
     if(!active) return;
     const char *prev = (has_file && filename[0]) ? filename : "sans_titre.txt";
@@ -1485,6 +1666,13 @@ void notewin_open(const char *path){
     active=1;
     ntab=1; curtab=0;
     font_sel=0; font_menu=0; format_menu=0; zoom_idx=1; zoom_pct=100;
+    print_preview=0;
+    { char pb[96]; int pl=state_load("/printer.ini", pb, (int)sizeof pb - 1);
+      if (pl > 8) { pb[pl]='\0'; for (int pi=0; pi<3; pi++) {
+          const char *nm=printer_names[pi]; int k=0, ok=1;
+          while (nm[k]) { if (pb[8+k]!=nm[k]) { ok=0; break; } k++; }
+          if (ok && (pb[8+k]=='\n' || pb[8+k]=='\0' || pb[8+k]=='\r')) printer_sel=pi;
+      } } }
     status_logged=0; status_last_line=-1; status_last_col=-1;
     status_last_lines=-1; status_last_words=-1; status_last_chars=-1;
     reset_doc(); has_file=0; filename[0]='\0';
@@ -1817,6 +2005,12 @@ static void page_move(int dir){
 
 void notewin_key(int ch){
     if(!active) return;
+    if(print_preview){
+        if(ch==27){ note_preview_close(); return; }
+        if(ch=='p'||ch=='P'||ch==10||ch=='\n'){ note_preview_close(); do_print_real(); return; }
+        if(ch==6 || ch==3){ note_preview_step(1); return; } /* PageDown sequence? handled below too */
+        return;
+    }
     if(drop_pending){
         if(ch=='y'||ch=='Y'||ch=='o'||ch=='O'||ch=='\n'){
             drop_pending=0;
@@ -1862,6 +2056,11 @@ void notewin_key(int ch){
         if(ch==';'){ esc_semi=1; esc_p2=0; return; }
         esc_state=0;
         int shift = esc_semi && esc_p2>0 && (((esc_p2-1)&1)!=0);
+        if(print_preview){
+            if(ch=='~' && esc_p1==6) note_preview_step(1);
+            else if(ch=='~' && esc_p1==5) note_preview_step(-1);
+            return;
+        }
         if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
             if(ch=='A'){ if(dlg_sel>0) dlg_select_row(dlg_sel-1); }
             else if(ch=='B'){ if(dlg_sel<dlg_count-1) dlg_select_row(dlg_sel+1); }
@@ -1970,6 +2169,7 @@ void notewin_key(int ch){
         do_paste(); return;
     }
     if(ch==14){ /* Ctrl+N new */ do_new(); return; }
+    if(ch==16){ /* Ctrl+P print */ do_print_real(); return; }
     if(ch==15){ /* Ctrl+O open */ open_dialog(DLG_OPEN,"/"); return; }
     if(ch==19){ /* Ctrl+S save */
         if(!has_file){ open_dialog(DLG_SAVEAS,"/tmp"); }
@@ -2003,6 +2203,16 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     (void)ww;(void)wh;
     if(!active) return;
     /* menu bar buttons at top: y in [wy, wy+24) */
+    if(print_preview){
+        int dx=wx+30, dy=wy+36, dw=ww-60, dh=wh-72;
+        int by=dy+dh-34;
+        if(mx>=dx+dw-430 && mx<dx+dw-310 && my>=by && my<by+24){ note_printer_cycle(); return; }
+        if(mx>=dx+dw-300 && mx<dx+dw-190 && my>=by && my<by+24){ note_preview_close(); do_print_real(); return; }
+        if(mx>=dx+dw-180 && mx<dx+dw-80 && my>=by && my<by+24){ note_preview_close(); return; }
+        if(mx>=dx+10 && mx<dx+70 && my>=by && my<by+24){ note_preview_step(-1); return; }
+        if(mx>=dx+80 && mx<dx+140 && my>=by && my<by+24){ note_preview_step(1); return; }
+        return;
+    }
     if(format_menu){
         int px=note_format_x(wx), py=wy+26, mw=250, mh=32;
         if(mx>=px && mx<px+mw && my>=py && my<py+mh){
@@ -2034,7 +2244,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
     }
     if(my >= wy && my < wy+24){
         int x=wx+4;
-        for(int i=0;i<10;i++){
+        for(int i=0;i<12;i++){
             int lw = gfx_text_ui_width(note_labels[i])+8;
             if(mx>=x && mx<x+lw){
                 if(i==0) do_new();
@@ -2047,6 +2257,8 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
                 else if(i==7){ format_menu=!format_menu; font_menu=0; }
                 else if(i==8){ tab_close_pending=0; if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
                 else if(i==9){ do_pdf_export(); }
+                else if(i==10){ do_print_real(); }
+                else if(i==11){ note_preview_open(); }
                 return;
             }
             x+=lw+4;
@@ -2175,7 +2387,7 @@ void notewin_draw(int x,int y,int w,int h){
     int by=y+2;
     gfx_fill(x,by,w,22,N_BAR);
     int bx=x+4;
-    for(int i=0;i<10;i++){
+    for(int i=0;i<12;i++){
         int lw=gfx_text_ui_width(note_labels[i])+8;
         uint32_t bg = ((i==6 && font_menu) || (i==7 && format_menu)) ? N_SEL : N_BTN;
         gfx_fill(bx,by+2,lw,18,bg);
@@ -2249,6 +2461,68 @@ void notewin_draw(int x,int y,int w,int h){
         yy+=line_h; drawn++;
     }
     (void)0;
+    if(print_preview){
+        int dx=x+30, dy=y+36, dw=w-60, dh=h-72;
+        if(dx<x+4) dx=x+4;
+        if(dy<y+4) dy=y+4;
+        gfx_fill(dx,dy,dw,dh,gfx_rgb(0xE8,0xE8,0xE8));
+        gfx_frame(dx,dy,dw,dh,N_EDGE);
+        gfx_fill(dx,dy,dw,24,gfx_rgb(0x00,0x78,0xD4));
+        gfx_text_ui(dx+8,dy+6,"Apercu avant impression",gfx_rgb(0xFF,0xFF,0xFF));
+        /* page sheet */
+        int sx=dx+24, sy=dy+38, sw=dw-48, sh=dh-82;
+        if(sw<100) sw=100;
+        gfx_fill(sx,sy,sw,sh,gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_frame(sx,sy,sw,sh,N_EDGE);
+        char date[40]; note_date_str(date,sizeof date);
+        char hdr[160]; int hn=0;
+        note_append(hdr,&hn,(int)sizeof hdr,"WindClone - Bloc-notes | ");
+        note_append(hdr,&hn,(int)sizeof hdr,has_file && filename[0] ? filename : "sans_titre.txt");
+        note_append(hdr,&hn,(int)sizeof hdr," | ");
+        note_append(hdr,&hn,(int)sizeof hdr,date);
+        hdr[hn]='\0';
+        gfx_text_ui_ellipsis(sx+8,sy+8,hdr,sw-16,gfx_rgb(0x55,0x55,0x55));
+        gfx_fill(sx+8,sy+24,sw-16,1,N_EDGE);
+        static int ps[512], pl[512];
+        int nl = note_print_lines(ps,pl,512);
+        int first = preview_page*16, last = first+16;
+        if(last>nl) last=nl;
+        int yy2=sy+32;
+        for(int li=first; li<last; li++){
+            char line[80]; int ln2=0;
+            for(int k=0;k<pl[li] && ln2<78;k++){ char c=buf[ps[li]+k]; line[ln2++]=(c=='\t')?' ':c; }
+            line[ln2]='\0';
+            gfx_text_ui_ellipsis(sx+8,yy2,line,sw-16,N_INK);
+            yy2+=14;
+        }
+        gfx_fill(sx+8,sy+sh-22,sw-16,1,N_EDGE);
+        char ftr[96]; int fn2=0;
+        note_append(ftr,&fn2,(int)sizeof ftr,"Page ");
+        note_append_num(ftr,&fn2,(int)sizeof ftr,preview_page+1);
+        note_append(ftr,&fn2,(int)sizeof ftr,"/");
+        note_append_num(ftr,&fn2,(int)sizeof ftr,preview_pages);
+        note_append(ftr,&fn2,(int)sizeof ftr," - ");
+        note_append(ftr,&fn2,(int)sizeof ftr,date);
+        ftr[fn2]='\0';
+        gfx_text_ui_ellipsis(sx+8,sy+sh-18,ftr,sw-16,gfx_rgb(0x55,0x55,0x55));
+        char pr[160]; int pn2=0;
+        note_append(pr,&pn2,(int)sizeof pr,"Imprimante par defaut : ");
+        note_append(pr,&pn2,(int)sizeof pr,printer_names[printer_sel]);
+        pr[pn2]='\0';
+        gfx_text_ui_ellipsis(dx+10,dy+dh-58,pr,dw-20,N_INK);
+        int by=dy+dh-34;
+        gfx_fill(dx+10,by,60,24,N_BTN); gfx_frame(dx+10,by,60,24,N_EDGE);
+        gfx_text_ui(dx+18,by+6,"<",N_INK);
+        gfx_fill(dx+80,by,60,24,N_BTN); gfx_frame(dx+80,by,60,24,N_EDGE);
+        gfx_text_ui(dx+88,by+6,">",N_INK);
+        gfx_fill(dx+dw-430,by,120,24,N_BTN); gfx_frame(dx+dw-430,by,120,24,N_EDGE);
+        gfx_text_ui(dx+dw-420,by+6,"Imprimante",N_INK);
+        gfx_fill(dx+dw-300,by,110,24,gfx_rgb(0x00,0x78,0xD4));
+        gfx_text_ui(dx+dw-288,by+6,"Imprimer",gfx_rgb(0xFF,0xFF,0xFF));
+        gfx_fill(dx+dw-180,by,100,24,N_BTN); gfx_frame(dx+dw-180,by,100,24,N_EDGE);
+        gfx_text_ui(dx+dw-160,by+6,"Fermer",N_INK);
+        return;
+    }
     /* dialogs */
     if(dlg==DLG_CLOSE){
         int dx=x+w/4, dy=y+h/3, dw=w/2, dh=80;
