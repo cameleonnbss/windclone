@@ -15689,7 +15689,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.464, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.465, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -17775,9 +17775,9 @@ def run_updatepage_scenario(iso, shot=None):
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     verpath = os.path.join(webdir, "version.txt")
     with open(verpath, "w") as fh:
-        fh.write("0.1.464\n")
-    with open(os.path.join(webdir, "version2.txt"), "w") as fh:
         fh.write("0.1.465\n")
+    with open(os.path.join(webdir, "version2.txt"), "w") as fh:
+        fh.write("0.1.466\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17864,7 +17864,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.464 et date de build, A jour, Mise a jour disponible 0.1.465, hors ligne clair, aucune installation")
+    print("    ok: updatepage -> version 0.1.465 et date de build, A jour, Mise a jour disponible 0.1.466, hors ligne clair, aucune installation")
 
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des

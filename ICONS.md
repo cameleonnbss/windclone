@@ -21,66 +21,66 @@ A size the ICO already carries is used as-is (Windows' own pixels); 64 px comes 
 
 | # | Name | Shows | Source file | Sizes | Where it appears |
 |---|---|---|---|---|---|
-| 1 | `WC_ICON_PC` | Tour PC | `assets/icons/windows/devices/computercase.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1152`<br>`src/kernel/desktop.c:1210`<br>`src/kernel/desktop.c:1727`<br>`src/kernel/explorer.c:796`<br>`src/kernel/settings.c:97`<br>`src/kernel/startmenu.c:55` |
-| 2 | `WC_ICON_EXPLORER` | Dossier Explorateur (jaune) | `assets/icons/windows/folders/explorer.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1155`<br>`src/kernel/desktop.c:1162`<br>`src/kernel/settings.c:198`<br>`src/kernel/startmenu.c:48`<br>`src/kernel/startmenu.c:559` |
-| 3 | `WC_ICON_SETTINGS` | Engrenage | `assets/icons/windows/applications/settings.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1156`<br>`src/kernel/desktop.c:2635`<br>`src/kernel/explorer.c:773`<br>`src/kernel/startmenu.c:49` |
-| 4 | `WC_ICON_TRASH` | Corbeille vide | `assets/icons/windows/objects/recyclebinempty.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1153`<br>`src/kernel/desktop.c:1266`<br>`src/kernel/explorer.c:774`<br>`src/kernel/startmenu.c:51` |
-| 5 | `WC_ICON_TRASH_FULL` | Corbeille pleine | `assets/icons/windows/objects/recyclebinfull.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1153`<br>`src/kernel/desktop.c:1266` |
-| 6 | `WC_ICON_TERMINAL` | Console | `assets/icons/windows/applications/terminal.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1154`<br>`src/kernel/settings.c:197`<br>`src/kernel/startmenu.c:50` |
-| 7 | `WC_ICON_CALC` | Calculatrice | `assets/icons/windows/applications/calculator.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1157`<br>`src/kernel/settings.c:193`<br>`src/kernel/startmenu.c:47`<br>`src/kernel/startmenu.c:419` |
-| 8 | `WC_ICON_NOTEPAD` | Bloc-notes | `assets/icons/windows/applications/notepad.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1159`<br>`src/kernel/settings.c:194`<br>`src/kernel/startmenu.c:52`<br>`src/kernel/startmenu.c:420` |
-| 9 | `WC_ICON_BROWSER` | Navigateur | `assets/icons/windows/applications/edge.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1158`<br>`src/kernel/settings.c:195`<br>`src/kernel/startmenu.c:53`<br>`src/kernel/startmenu.c:421` |
-| 10 | `WC_ICON_PHOTOS` | Photos | `assets/icons/windows/applications/photos.ico` | 16, 24, 32, 48, 64 | `src/kernel/settings.c:196`<br>`src/kernel/startmenu.c:54` |
-| 11 | `WC_ICON_STORE` | Sac de courses | `assets/icons/windows/applications/store.ico` | 16, 24, 32, 48, 64 | `src/kernel/settings.c:42`<br>`src/kernel/startmenu.c:433` |
-| 12 | `WC_ICON_CALENDAR` | Calendrier | `assets/icons/windows/applications/calendar.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1758` |
-| 13 | `WC_ICON_FOLDER` | Dossier | `assets/icons/windows/folders/folder.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:971`<br>`src/kernel/explorer.c:1005`<br>`src/kernel/explorer.c:1028`<br>`src/kernel/startmenu.c:425` |
-| 14 | `WC_ICON_FILE_TEXT` | Feuille de texte | `assets/icons/windows/files/text.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1161`<br>`src/kernel/explorer.c:1046`<br>`src/kernel/startmenu.c:423`<br>`src/kernel/startmenu.c:424` |
-| 15 | `WC_ICON_FILE_DOC` | Document | `assets/icons/windows/files/document.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:1046` |
-| 16 | `WC_ICON_FILE_IMAGE` | Image | `assets/icons/windows/files/image.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1160`<br>`src/kernel/explorer.c:1036`<br>`src/kernel/startmenu.c:422` |
-| 17 | `WC_ICON_FILE_AUDIO` | Note de musique | `assets/icons/windows/files/audio.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:1039` |
-| 18 | `WC_ICON_FILE_VIDEO` | Film | `assets/icons/windows/files/video.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:1042` |
-| 19 | `WC_ICON_FILE_ZIP` | Archive zippée | `assets/icons/windows/folders/zip.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:1032`<br>`src/kernel/startmenu.c:428` |
-| 20 | `WC_ICON_FILE_EXE` | Fenêtre avec engrenage | `assets/icons/windows/files/windowexecutable.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:772`<br>`src/kernel/explorer.c:1030`<br>`src/kernel/startmenu.c:442` |
-| 21 | `WC_ICON_FILE_GENERIC` | Feuille blanche | `assets/icons/windows/files/generic.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1163`<br>`src/kernel/startmenu.c:514` |
-| 22 | `WC_ICON_SEARCH` | Loupe | `assets/icons/windows/objects/magnifier.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:987`<br>`src/kernel/startmenu.c:57`<br>`src/kernel/startmenu.c:426`<br>`src/kernel/startmenu.c:427`<br>`src/kernel/startmenu.c:481` |
-| 23 | `WC_ICON_USER` | Silhouette | `assets/icons/windows/emblems/user.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:3378`<br>`src/kernel/settings.c:43`<br>`src/kernel/settings.c:217`<br>`src/kernel/settings.c:267`<br>`src/kernel/startmenu.c:432`<br>`src/kernel/startmenu.c:570` |
-| 24 | `WC_ICON_NETWORK` | Écran réseau | `assets/icons/windows/devices/monitors/network.ico` | 16, 24, 32, 48, 64 | `src/kernel/settings.c:44` |
-| 25 | `WC_ICON_DESKTOP` | Écran du bureau | `assets/icons/windows/folders/desktop.ico` | 16, 24, 32, 48, 64 | `src/kernel/startmenu.c:56`<br>`src/kernel/startmenu.c:527` |
-| 26 | `WC_ICON_COPY` | Deux feuilles | `assets/icons/windows/files/copy.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:939`<br>`src/kernel/explorer.c:943` |
-| 27 | `WC_ICON_CUT` | Ciseaux | `assets/icons/windows/objects/scissors.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:941` |
-| 28 | `WC_ICON_DELETE` | Croix | `assets/icons/windows/emblems/delete.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:947` |
-| 29 | `WC_ICON_DOCUMENTS` | Dossier Documents | `assets/icons/windows/folders/documents.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:769`<br>`src/kernel/startmenu.c:58`<br>`src/kernel/startmenu.c:543` |
-| 30 | `WC_ICON_DOWNLOAD` | Dossier Téléchargements | `assets/icons/windows/folders/downloads.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:770`<br>`src/kernel/startmenu.c:543` |
-| 31 | `WC_ICON_PICTURES` | Dossier Images | `assets/icons/windows/folders/pictures.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:771` |
-| 32 | `WC_ICON_DRIVE` | Disque dur | `assets/icons/windows/devices/drives/drive.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1232` |
-| 33 | `WC_ICON_CLOCK` | Cadran d'horloge | `assets/icons/windows/emblems/time.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1778`<br>`src/kernel/startmenu.c:430`<br>`src/kernel/startmenu.c:431` |
-| 34 | `WC_ICON_SYSTEM` | Écran | `assets/icons/windows/devices/monitors/monitor.ico` | 16, 24, 32, 48, 64 | `src/kernel/settings.c:40` |
-| 35 | `WC_ICON_PERSONALIZATION` | Écran et motif | `assets/icons/windows/devices/monitors/personalization.ico` | 16, 24, 32, 48, 64 | `src/kernel/settings.c:41` |
-| 36 | `WC_ICON_UPDATE` | Flèches de rafraîchissement | `assets/icons/windows/emblems/refresh.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2734`<br>`src/kernel/settings.c:45` |
-| 37 | `WC_ICON_INFO` | Bulle i | `assets/icons/windows/emblems/info.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:891`<br>`src/kernel/startmenu.c:429` |
-| 38 | `WC_ICON_WARNING` | Panneau d'avertissement | `assets/icons/windows/emblems/alert.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:1080` |
-| 39 | `WC_ICON_ERROR` | Cercle rouge | `assets/icons/windows/emblems/error.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:1083` |
-| 40 | `WC_ICON_SHORTCUT` | Flèche de raccourci | `assets/icons/windows/emblems/shortcut.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1198` |
-| 41 | `WC_ICON_SCREENSAVER` | Écran et motif | `assets/icons/windows/devices/monitors/screensaver.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2594` |
-| 42 | `WC_ICON_ACCESSIBILITY` | Bonhomme accessibilité | `assets/icons/windows/emblems/accessibility.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2594` |
-| 43 | `WC_ICON_WIFI` | Éventail Wi-Fi (U+E701) | Segoe Fluent Icons `U+E701` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2593` |
-| 44 | `WC_ICON_ETHERNET` | Prise Ethernet (U+E839) | Segoe Fluent Icons `U+E839` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1526` |
-| 45 | `WC_ICON_TRAY_VOLUME` | Haut-parleur de la barre (U+E767) | Segoe Fluent Icons `U+E767` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1527` |
-| 46 | `WC_ICON_TRAY_BATTERY` | Pile pleine de la barre (U+E850) | Segoe Fluent Icons `U+E850` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1528`<br>`src/kernel/desktop.c:2632` |
-| 47 | `WC_ICON_NETWORK_GLOBE` | Globe réseau (U+E774) | Segoe Fluent Icons `U+E774` | 16, 24, 32, 48, 64 | `src/kernel/settings.c:237` |
-| 48 | `WC_ICON_CHEVRON_LEFT` | Chevron (U+E76B) | Segoe Fluent Icons `U+E76B` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:1101`<br>`src/kernel/startmenu.c:491` |
-| 49 | `WC_ICON_CHEVRON_RIGHT` | Chevron (U+E76C) | Segoe Fluent Icons `U+E76C` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:1104`<br>`src/kernel/startmenu.c:561` |
-| 50 | `WC_ICON_ARROW_BACK` | Flèche retour (U+E72B) | Segoe Fluent Icons `U+E72B` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:964` |
-| 51 | `WC_ICON_TITLE_MIN` | Trait horizontal (U+E921) | Segoe Fluent Icons `U+E921` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:586` |
-| 52 | `WC_ICON_TITLE_MAX` | Carré (U+E922) | Segoe Fluent Icons `U+E922` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:588` |
-| 53 | `WC_ICON_TITLE_RESTORE` | Deux carrés (U+E923) | Segoe Fluent Icons `U+E923` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:588` |
-| 54 | `WC_ICON_TITLE_CLOSE` | Croix (U+E8BB) | Segoe Fluent Icons `U+E8BB` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:590` |
-| 55 | `WC_ICON_POWER` | Cercle et trait (U+E7E8) | Segoe Fluent Icons `U+E7E8` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2734`<br>`src/kernel/startmenu.c:582` |
-| 56 | `WC_ICON_RENAME` | Curseur et champ (U+E8AC) | Segoe Fluent Icons `U+E8AC` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:945` |
-| 57 | `WC_ICON_ADD` | Plus (U+E710) | Segoe Fluent Icons `U+E710` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:937` |
-| 58 | `WC_ICON_BLUETOOTH` | Logo Bluetooth (U+E702) | Segoe Fluent Icons `U+E702` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2593` |
-| 59 | `WC_ICON_AIRPLANE` | Avion (U+E709) | Segoe Fluent Icons `U+E709` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2593` |
-| 60 | `WC_ICON_PROJECT` | Écran et flèche (U+E8DD) | Segoe Fluent Icons `U+E8DD` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2594` |
+| 1 | `WC_ICON_PC` | Tour PC | `assets/icons/windows/devices/computercase.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1796`<br>`src/kernel/desktop.c:2943`<br>`src/kernel/settings.c:261`<br>`src/kernel/settings.c:407`<br>`src/kernel/settings.c:2000` |
+| 2 | `WC_ICON_EXPLORER` | Dossier Explorateur (jaune) | `assets/icons/windows/folders/explorer.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1799`<br>`src/kernel/desktop.c:1824`<br>`src/kernel/desktop.c:6751`<br>`src/kernel/startmenu.c:57`<br>`src/kernel/startmenu.c:2179` |
+| 3 | `WC_ICON_SETTINGS` | Engrenage | `assets/icons/windows/applications/settings.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1811`<br>`src/kernel/desktop.c:1812`<br>`src/kernel/desktop.c:1814`<br>`src/kernel/desktop.c:6749`<br>`src/kernel/desktop.c:6772`<br>`src/kernel/desktop.c:9440`<br>`src/kernel/settings.c:265`<br>`src/kernel/startmenu.c:58`<br>`src/kernel/startmenu.c:1893`<br>`src/kernel/startmenu.c:2017` |
+| 4 | `WC_ICON_TRASH` | Corbeille vide | `assets/icons/windows/objects/recyclebinempty.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1797`<br>`src/kernel/desktop.c:3042`<br>`src/kernel/desktop.c:4126`<br>`src/kernel/explorer.c:416`<br>`src/kernel/startmenu.c:2133` |
+| 5 | `WC_ICON_TRASH_FULL` | Corbeille pleine | `assets/icons/windows/objects/recyclebinfull.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1797`<br>`src/kernel/desktop.c:3042`<br>`src/kernel/desktop.c:4126` |
+| 6 | `WC_ICON_TERMINAL` | Console | `assets/icons/windows/applications/terminal.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1798`<br>`src/kernel/desktop.c:6747`<br>`src/kernel/settings.c:853` |
+| 7 | `WC_ICON_CALC` | Calculatrice | `assets/icons/windows/applications/calculator.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1800`<br>`src/kernel/desktop.c:1819`<br>`src/kernel/settings.c:846`<br>`src/kernel/startmenu.c:56`<br>`src/kernel/startmenu.c:1873` |
+| 8 | `WC_ICON_NOTEPAD` | Bloc-notes | `assets/icons/windows/applications/notepad.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1793`<br>`src/kernel/desktop.c:1801`<br>`src/kernel/desktop.c:1809`<br>`src/kernel/desktop.c:1821`<br>`src/kernel/desktop.c:6750`<br>`src/kernel/settings.c:845`<br>`src/kernel/startmenu.c:61`<br>`src/kernel/startmenu.c:65`<br>`src/kernel/startmenu.c:1875`<br>`src/kernel/startmenu.c:1878` |
+| 9 | `WC_ICON_BROWSER` | Navigateur | `assets/icons/windows/applications/edge.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1820`<br>`src/kernel/settings.c:847`<br>`src/kernel/startmenu.c:62`<br>`src/kernel/startmenu.c:1876` |
+| 10 | `WC_ICON_PHOTOS` | Photos | `assets/icons/windows/applications/photos.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1802`<br>`src/kernel/desktop.c:1806`<br>`src/kernel/desktop.c:6748`<br>`src/kernel/settings.c:848`<br>`src/kernel/startmenu.c:63`<br>`src/kernel/startmenu.c:67` |
+| 11 | `WC_ICON_STORE` | Sac de courses | `assets/icons/windows/applications/store.ico` | 16, 24, 32, 48, 64 | `src/kernel/settings.c:259`<br>`src/kernel/settings.c:264`<br>`src/kernel/settings.c:851`<br>`src/kernel/startmenu.c:1892` |
+| 12 | `WC_ICON_CALENDAR` | Calendrier | `assets/icons/windows/applications/calendar.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1816`<br>`src/kernel/desktop.c:4930`<br>`src/kernel/startmenu.c:1896` |
+| 13 | `WC_ICON_FOLDER` | Dossier | `assets/icons/windows/folders/folder.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1896`<br>`src/kernel/desktop.c:5193`<br>`src/kernel/desktop.c:6791`<br>`src/kernel/explorer.c:415`<br>`src/kernel/explorer.c:4175`<br>`src/kernel/explorer.c:4206`<br>`src/kernel/explorer.c:4626`<br>`src/kernel/explorer.c:5199`<br>`src/kernel/explorer.c:5446`<br>`src/kernel/explorer.c:5470`<br>`src/kernel/explorer.c:5511`<br>`src/kernel/startmenu.c:1884` |
+| 14 | `WC_ICON_FILE_TEXT` | Feuille de texte | `assets/icons/windows/files/text.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1823`<br>`src/kernel/desktop.c:1903`<br>`src/kernel/explorer.c:5482`<br>`src/kernel/explorer.c:5529`<br>`src/kernel/startmenu.c:1882`<br>`src/kernel/startmenu.c:1883` |
+| 15 | `WC_ICON_FILE_DOC` | Document | `assets/icons/windows/files/document.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1911`<br>`src/kernel/explorer.c:5482`<br>`src/kernel/explorer.c:5529`<br>`src/kernel/startmenu.c:1881` |
+| 16 | `WC_ICON_FILE_IMAGE` | Image | `assets/icons/windows/files/image.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1822`<br>`src/kernel/desktop.c:1905`<br>`src/kernel/explorer.c:5475`<br>`src/kernel/explorer.c:5519`<br>`src/kernel/startmenu.c:1877` |
+| 17 | `WC_ICON_FILE_AUDIO` | Note de musique | `assets/icons/windows/files/audio.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1792`<br>`src/kernel/desktop.c:1807`<br>`src/kernel/desktop.c:1907`<br>`src/kernel/explorer.c:420`<br>`src/kernel/explorer.c:5477`<br>`src/kernel/explorer.c:5522`<br>`src/kernel/mediawin.c:1300`<br>`src/kernel/mediawin.c:1363`<br>`src/kernel/settings.c:849`<br>`src/kernel/startmenu.c:60`<br>`src/kernel/startmenu.c:1880` |
+| 18 | `WC_ICON_FILE_VIDEO` | Film | `assets/icons/windows/files/video.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1791`<br>`src/kernel/desktop.c:1805`<br>`src/kernel/desktop.c:1818`<br>`src/kernel/desktop.c:1909`<br>`src/kernel/explorer.c:421`<br>`src/kernel/explorer.c:5479`<br>`src/kernel/explorer.c:5525`<br>`src/kernel/mediawin.c:1300`<br>`src/kernel/mediawin.c:1362`<br>`src/kernel/settings.c:850`<br>`src/kernel/startmenu.c:59`<br>`src/kernel/startmenu.c:1874`<br>`src/kernel/startmenu.c:1898` |
+| 19 | `WC_ICON_FILE_ZIP` | Archive zippée | `assets/icons/windows/folders/zip.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1913`<br>`src/kernel/explorer.c:5472`<br>`src/kernel/explorer.c:5515`<br>`src/kernel/startmenu.c:1887` |
+| 20 | `WC_ICON_FILE_EXE` | Fenêtre avec engrenage | `assets/icons/windows/files/windowexecutable.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1915`<br>`src/kernel/explorer.c:5471`<br>`src/kernel/explorer.c:5513`<br>`src/kernel/settings.c:854`<br>`src/kernel/startmenu.c:1907` |
+| 21 | `WC_ICON_FILE_GENERIC` | Feuille blanche | `assets/icons/windows/files/generic.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1813`<br>`src/kernel/desktop.c:1825`<br>`src/kernel/desktop.c:1900`<br>`src/kernel/desktop.c:1916`<br>`src/kernel/desktop.c:2664`<br>`src/kernel/desktop.c:2694`<br>`src/kernel/desktop.c:5193`<br>`src/kernel/explorer.c:4626`<br>`src/kernel/startmenu.c:1894`<br>`src/kernel/startmenu.c:1991`<br>`src/kernel/startmenu.c:2011`<br>`src/kernel/startmenu.c:2068` |
+| 22 | `WC_ICON_SEARCH` | Loupe | `assets/icons/windows/objects/magnifier.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:5328`<br>`src/kernel/explorer.c:5709`<br>`src/kernel/startmenu.c:1885`<br>`src/kernel/startmenu.c:1886`<br>`src/kernel/startmenu.c:1947` |
+| 23 | `WC_ICON_USER` | Silhouette | `assets/icons/windows/emblems/user.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9627`<br>`src/kernel/desktop.c:12975`<br>`src/kernel/settings.c:258`<br>`src/kernel/settings.c:1116`<br>`src/kernel/settings.c:2117`<br>`src/kernel/startmenu.c:1891`<br>`src/kernel/startmenu.c:2211` |
+| 24 | `WC_ICON_NETWORK` | Écran réseau | `assets/icons/windows/devices/monitors/network.ico` | 16, 24, 32, 48, 64 | `src/kernel/settings.c:257` |
+| 25 | `WC_ICON_DESKTOP` | Écran du bureau | `assets/icons/windows/folders/desktop.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:414`<br>`src/kernel/startmenu.c:2034`<br>`src/kernel/startmenu.c:2081` |
+| 26 | `WC_ICON_COPY` | Deux feuilles | `assets/icons/windows/files/copy.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:5142`<br>`src/kernel/explorer.c:5144`<br>`src/kernel/explorer.c:6110` |
+| 27 | `WC_ICON_CUT` | Ciseaux | `assets/icons/windows/objects/scissors.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:6111` |
+| 28 | `WC_ICON_DELETE` | Croix | `assets/icons/windows/emblems/delete.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:5146`<br>`src/kernel/explorer.c:6113` |
+| 29 | `WC_ICON_DOCUMENTS` | Dossier Documents | `assets/icons/windows/folders/documents.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1808`<br>`src/kernel/desktop.c:6791`<br>`src/kernel/explorer.c:417`<br>`src/kernel/startmenu.c:2133` |
+| 30 | `WC_ICON_DOWNLOAD` | Dossier Téléchargements | `assets/icons/windows/folders/downloads.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:418`<br>`src/kernel/startmenu.c:2133` |
+| 31 | `WC_ICON_PICTURES` | Dossier Images | `assets/icons/windows/folders/pictures.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:419` |
+| 32 | `WC_ICON_DRIVE` | Disque dur | `assets/icons/windows/devices/drives/drive.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1790`<br>`src/kernel/desktop.c:2973`<br>`src/kernel/explorer.c:4230`<br>`src/kernel/settings.c:2132` |
+| 33 | `WC_ICON_CLOCK` | Cadran d'horloge | `assets/icons/windows/emblems/time.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1817`<br>`src/kernel/desktop.c:4614`<br>`src/kernel/desktop.c:4830`<br>`src/kernel/desktop.c:4961`<br>`src/kernel/explorer.c:4195`<br>`src/kernel/settings.c:262`<br>`src/kernel/startmenu.c:1889`<br>`src/kernel/startmenu.c:1890`<br>`src/kernel/startmenu.c:1897` |
+| 34 | `WC_ICON_SYSTEM` | Écran | `assets/icons/windows/devices/monitors/monitor.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1795`<br>`src/kernel/desktop.c:1803`<br>`src/kernel/desktop.c:1804`<br>`src/kernel/settings.c:255` |
+| 35 | `WC_ICON_PERSONALIZATION` | Écran et motif | `assets/icons/windows/devices/monitors/personalization.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9383`<br>`src/kernel/settings.c:256` |
+| 36 | `WC_ICON_UPDATE` | Flèches de rafraîchissement | `assets/icons/windows/emblems/refresh.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9628`<br>`src/kernel/settings.c:268`<br>`src/kernel/settings.c:4110` |
+| 37 | `WC_ICON_INFO` | Bulle i | `assets/icons/windows/emblems/info.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:4131`<br>`src/kernel/explorer.c:4424`<br>`src/kernel/settings.c:260`<br>`src/kernel/settings.c:269`<br>`src/kernel/startmenu.c:64`<br>`src/kernel/startmenu.c:1888` |
+| 38 | `WC_ICON_WARNING` | Panneau d'avertissement | `assets/icons/windows/emblems/alert.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:5711`<br>`src/kernel/settings.c:267`<br>`src/kernel/weatherwin.c:941` |
+| 39 | `WC_ICON_ERROR` | Cercle rouge | `assets/icons/windows/emblems/error.ico` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:5714` |
+| 40 | `WC_ICON_SHORTCUT` | Flèche de raccourci | `assets/icons/windows/emblems/shortcut.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:2742`<br>`src/kernel/explorer.c:4254`<br>`src/kernel/explorer.c:5304`<br>`src/kernel/startmenu.c:2126` |
+| 41 | `WC_ICON_SCREENSAVER` | Écran et motif | `assets/icons/windows/devices/monitors/screensaver.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1815`<br>`src/kernel/desktop.c:9382`<br>`src/kernel/startmenu.c:1895` |
+| 42 | `WC_ICON_ACCESSIBILITY` | Bonhomme accessibilité | `assets/icons/windows/emblems/accessibility.ico` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9382` |
+| 43 | `WC_ICON_WIFI` | Éventail Wi-Fi (U+E701) | Segoe Fluent Icons `U+E701` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9381` |
+| 44 | `WC_ICON_ETHERNET` | Prise Ethernet (U+E839) | Segoe Fluent Icons `U+E839` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:4128` |
+| 45 | `WC_ICON_TRAY_VOLUME` | Haut-parleur de la barre (U+E767) | Segoe Fluent Icons `U+E767` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:3924`<br>`src/kernel/desktop.c:4129`<br>`src/kernel/desktop.c:9415`<br>`src/kernel/settings.c:263` |
+| 46 | `WC_ICON_TRAY_BATTERY` | Pile pleine de la barre (U+E850) | Segoe Fluent Icons `U+E850` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:4130`<br>`src/kernel/desktop.c:9437` |
+| 47 | `WC_ICON_NETWORK_GLOBE` | Globe réseau (U+E774) | Segoe Fluent Icons `U+E774` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1794`<br>`src/kernel/desktop.c:1810`<br>`src/kernel/desktop.c:4128`<br>`src/kernel/settings.c:266`<br>`src/kernel/settings.c:1428`<br>`src/kernel/startmenu.c:66`<br>`src/kernel/startmenu.c:1879`<br>`src/kernel/weatherwin.c:875` |
+| 48 | `WC_ICON_CHEVRON_LEFT` | Chevron (U+E76B) | Segoe Fluent Icons `U+E76B` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:5778`<br>`src/kernel/startmenu.c:1957`<br>`src/kernel/startmenu.c:2037` |
+| 49 | `WC_ICON_CHEVRON_RIGHT` | Chevron (U+E76C) | Segoe Fluent Icons `U+E76C` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:5192`<br>`src/kernel/explorer.c:5781`<br>`src/kernel/startmenu.c:2181` |
+| 50 | `WC_ICON_ARROW_BACK` | Flèche retour (U+E72B) | Segoe Fluent Icons `U+E72B` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:5185` |
+| 51 | `WC_ICON_TITLE_MIN` | Trait horizontal (U+E921) | Segoe Fluent Icons `U+E921` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1110` |
+| 52 | `WC_ICON_TITLE_MAX` | Carré (U+E922) | Segoe Fluent Icons `U+E922` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1112` |
+| 53 | `WC_ICON_TITLE_RESTORE` | Deux carrés (U+E923) | Segoe Fluent Icons `U+E923` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1112` |
+| 54 | `WC_ICON_TITLE_CLOSE` | Croix (U+E8BB) | Segoe Fluent Icons `U+E8BB` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:1114`<br>`src/kernel/desktop.c:14342` |
+| 55 | `WC_ICON_POWER` | Cercle et trait (U+E7E8) | Segoe Fluent Icons `U+E7E8` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9628`<br>`src/kernel/settings.c:2110`<br>`src/kernel/startmenu.c:2227` |
+| 56 | `WC_ICON_RENAME` | Curseur et champ (U+E8AC) | Segoe Fluent Icons `U+E8AC` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:6112` |
+| 57 | `WC_ICON_ADD` | Plus (U+E710) | Segoe Fluent Icons `U+E710` | 16, 24, 32, 48, 64 | `src/kernel/explorer.c:6114` |
+| 58 | `WC_ICON_BLUETOOTH` | Logo Bluetooth (U+E702) | Segoe Fluent Icons `U+E702` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9381` |
+| 59 | `WC_ICON_AIRPLANE` | Avion (U+E709) | Segoe Fluent Icons `U+E709` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9381` |
+| 60 | `WC_ICON_PROJECT` | Écran et flèche (U+E8DD) | Segoe Fluent Icons `U+E8DD` | 16, 24, 32, 48, 64 | `src/kernel/desktop.c:9382` |
 
 ## Rules the build checks
 

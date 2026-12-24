@@ -977,7 +977,7 @@ static void page_apps(int x, int y, int w, int h)
         int col = pos / 13, row = pos % 13;
         int rx = x + 12 + col * colw;
         int ry = y + 100 + row * 26;
-        gfx_blit_argb(wc_icon_pixels(app_icon(app_names[idx]), 20), 20, rx, ry - 1);
+        gfx_blit_icon((int)app_icon(app_names[idx]), 20, rx, ry - 1);
         char disp[26]; int dl = 0;
         while (app_names[idx][dl] && dl < 10) { disp[dl] = app_names[idx][dl]; dl++; }
         disp[dl] = '\0';

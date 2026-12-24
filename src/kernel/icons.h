@@ -78,6 +78,11 @@ enum wc_icon {
     WC_ICON_COUNT
 };
 
+/* The stored size (16, 24, 32, 48 or 64) wc_icon_pixels() returns for a
+ * requested size. A caller that blits the array must use this side as its
+ * stride, not the requested size: asking for 44 px returns the 48 px art. */
+int wc_icon_side(int size);
+
 /* The nearest stored size (16, 24, 32, 48 or 64) as an ARGB array.
  * Never NULL: an unknown id falls back to the generic file icon of
  * the same size, which is itself one of the real ICO files. */

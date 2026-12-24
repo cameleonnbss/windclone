@@ -5534,10 +5534,10 @@ static void explorer_draw_body(int x, int y, int w, int h)
                     gfx_blit_argb(th, EX_THUMB, cx0 + 20 - (EX_THUMB - isz) / 2,
                                   ry + (EX_ROW_H - EX_THUMB) / 2);
                 else
-                    gfx_blit_argb(wc_icon_pixels(ic, isz), isz, cx0 + 20,
+                    gfx_blit_icon((int)ic, isz, cx0 + 20,
                                   ry + (EX_ROW_H - isz) / 2);
             } else {
-                gfx_blit_argb(wc_icon_pixels(ic, isz), isz, cx0 + 20,
+                gfx_blit_icon((int)ic, isz, cx0 + 20,
                               ry + (EX_ROW_H - isz) / 2);
             }
 
@@ -6103,7 +6103,22 @@ static void explorer_draw_body(int x, int y, int w, int h)
                 int iy = y + myr + 4 + i * item_h;
                 if ((i == 12 && ex_ctx_view) || (i == 13 && ex_ctx_send))
                     gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
-                gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_INK_CHROME);
+                /* Windows 11 paints the file commands with their real icons;
+                 * these are the same Windows ICO/glyph assets the ribbon and
+                 * the taskbar use, never a drawn stand-in. */
+                int ci = -1;
+                if (i == 2) ci = WC_ICON_COPY;
+                else if (i == 3) ci = WC_ICON_CUT;
+                else if (i == 5) ci = WC_ICON_RENAME;
+                else if (i == 6) ci = WC_ICON_DELETE;
+                else if (i == 8) ci = WC_ICON_ADD;
+                if (ci >= 0) {
+                    if (wc_icon_is_mask((enum wc_icon)ci))
+                        gfx_blit_icon_tint(ci, 16, x + mxr + 8, iy + 3, C_INK_CHROME);
+                    else
+                        gfx_blit_icon(ci, 16, x + mxr + 8, iy + 3);
+                }
+                gfx_text_ui(x + mxr + (ci >= 0 ? 30 : 10), iy + 5, items[i], C_INK_CHROME);
                 if (i == 12 || i == 13)
                     gfx_text_ui(x + mxr + menu_w - 16, iy + 5, ">", C_MUTED_CHROME);
             }
