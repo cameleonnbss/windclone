@@ -37,7 +37,6 @@
 #define HTTP_PORT     8080      /* the harness http.server on the host loopback */
 #define RESP_MAX      8454144    /* the whole response, headers and body (8 MiB+) */
 #define FETCH_NAME    "net/fetched"
-#define SETTLE_LIMIT  16u       /* idle visits before we call a response done   */
 #define URL_MAX       2048
 #define NAME_MAX      64
 
@@ -46,7 +45,6 @@ enum { H_IDLE, H_REQ, H_DONE, H_FAILED };
 static int      hstate;
 static uint8_t  resp[RESP_MAX];
 static int      resp_len;
-static int      settled;
 static int      req_sent;
 
 /* Streaming state: write body chunks to VFS as they arrive */
@@ -98,7 +96,6 @@ void http_cancel(void)
     tcp_close();
     hstate = H_IDLE;
     resp_len = 0;
-    settled = 0;
     req_sent = 0;
     stream_idx = -1;
     stream_body_start = -1;
@@ -903,7 +900,6 @@ void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     http_cookie_context(host, url, 0);
 
     resp_len = 0;
-    settled = 0;
     req_sent = 0;
     http_reset_result();
     hstate = H_REQ;
@@ -986,6 +982,51 @@ int http_is_chunked(const uint8_t *r, int body)
                 return 1;
             }
         }
+    }
+    return 0;
+}
+
+/* Walk the chunk-size lines and body bytes from `body` to the end of `r`.
+ * A response with Transfer-Encoding: chunked is complete only once the
+ * zero-size terminating chunk arrives; an idle tick is not an end marker. */
+int http_chunked_complete(const uint8_t *r, int n)
+{
+    int body = http_body_start(r, n);
+    if (body < 0 || !http_is_chunked(r, body))
+        return 0;
+    const uint8_t *p = r + body;
+    const uint8_t *end = r + n;
+    while (p < end) {
+        int sz = 0, digits = 0;
+        while (p < end && *p != '\r' && *p != '\n') {
+            uint8_t c = *p++;
+            if (c == ';') {
+                while (p < end && *p != '\r' && *p != '\n') p++;
+                break;
+            }
+            if (c >= '0' && c <= '9') sz = sz * 16 + (c - '0');
+            else if (c >= 'a' && c <= 'f') sz = sz * 16 + (c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') sz = sz * 16 + (c - 'A' + 10);
+            else return 0;
+            digits++;
+        }
+        if (digits == 0 || p >= end)
+            return 0;
+        if (*p == '\r') {
+            p++;
+            if (p >= end)
+                return 0;
+        }
+        if (*p != '\n')
+            return 0;
+        p++;
+        if (sz == 0)
+            return 1;
+        if (p + sz > end)
+            return 0;
+        p += sz;
+        if (p < end && *p == '\r') p++;
+        if (p < end && *p == '\n') p++;
     }
     return 0;
 }
@@ -1294,18 +1335,17 @@ int http_visit(void)
                 progress_bytes = stream_written;
             }
         }
-        settled = 0;
-    } else if (resp_len > 0)
-        settled++;
+    }
 
     int status = http_status(resp, resp_len);
     int body = http_body_start(resp, resp_len);
     int clen = (body >= 0) ? http_content_length(resp, body) : -1;
-    int complete = (clen >= 0 && body >= 0 && resp_len - body >= clen);
+    int chunked = (body >= 0) && http_is_chunked(resp, body);
+    int complete = (clen >= 0 && body >= 0 && resp_len - body >= clen)
+                   || (chunked && http_chunked_complete(resp, resp_len));
     if (status >= 100 && status < 600 && body >= 0
         && (complete || tcp_peer_closed()
-            || resp_len >= RESP_MAX - 2048
-            || (clen < 0 && settled >= (int)SETTLE_LIMIT))) {
+            || resp_len >= RESP_MAX - 2048)) {
         klog("http: status %d, %d bytes read - first web fetch over tcp: %s",
              status, resp_len, url);
         last_code = status;

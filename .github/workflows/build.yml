@@ -52,7 +52,10 @@ jobs:
                 fi
                 echo "=== kernel scenario: $sc attempt $attempt failed, retrying"
               done
-              [ "$ok" = 1 ]
+              if [ "$ok" != 1 ]; then
+                cp /tmp/wc-wm.log "/tmp/noyau-$sc-serial.log" 2>/dev/null || true
+                exit 1
+              fi
             else
               python3 tools/qemu-desktop.py windclone.iso "$sc" 2>&1 | tee "/tmp/noyau-$sc.log"
             fi
@@ -1110,7 +1113,7 @@ jobs:
           path: windclone.iso
 
       - name: Attach ISO to release
-        if: success()
+        if: success() && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

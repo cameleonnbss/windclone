@@ -7074,28 +7074,59 @@ def scenario_actions(sc, mon, W, H):
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
 
+        # A single batch script launches all three hogs back to back: typing
+        # three commands at the keyboard let the first (lowest-priority) hog
+        # finish its 300 rounds on a fast host before the last launch landed.
+        # The three spawns now happen within milliseconds of each other, so
+        # the finish order measures the scheduler, not the typing delay.
+        script = ("launchprio 7 cpuhog 300\n"
+                  "launchprio 0 cpuhog 300\n"
+                  "launchprio -5 cpuhog 300\n")
+        # The shell input line is 62 bytes, so build the script in three steps:
+        # save the first line, then append the other two with echo >>.
         done_mark = len(read_log())
-        pids = {}
-        for prio in (7, 0, -5):
-            # After a launch the new program window owns keyboard focus; bring
-            # the terminal back through its taskbar button before the next
-            # command (never before the first one: clicking the already active
-            # terminal button would minimise it).
+        mon.type_fast("save script sp launchprio 7 cpuhog 300\n")
+        _, m = wait_serial_after(
+            done_mark, r"save: wrote (\d+) bytes /tmp/sp\.bat pid (\d+)",
+            timeout=15)
+        if int(m.group(1)) != len("launchprio 7 cpuhog 300\n"):
+            raise SystemExit("schedprio: script first line landed as %s bytes"
+                             % m.group(1))
+        for cmdline in ("echo launchprio 0 cpuhog 300 >> /tmp/sp.bat\n",
+                        "echo launchprio -5 cpuhog 300 >> /tmp/sp.bat\n"):
             start = len(read_log())
-            mon.type_fast("launchprio %d cpuhog 300\n" % prio)
-            end, m = wait_serial_after(
-                start,
-                r"proc: spawned /bin/cpuhog as pid (\d+), pages \d+, entry 0x[0-9a-f]+, "
-                r"prio (-?\d+), level (\d+), quantum (\d+)t",
-                timeout=15)
-            pid, seen_prio, level, quantum = (int(x) for x in m.groups())
-            if seen_prio != prio:
-                raise SystemExit("schedprio: spawned prio %d != %d"
-                                 % (seen_prio, prio))
-            end, _ = wait_serial_after(end, r"shell: launchprio priority -?\d+", timeout=10)
-            wait_serial_after(end, r"\[cpuhog\] start pid %d" % pid, timeout=10)
-            pids[prio] = pid
+            mon.type_fast(cmdline)
+            wait_serial_after(start, r"shell: redirect '>>' -> /tmp/sp\.bat fd \d+",
+                              timeout=10)
+            wait_serial_after(start,
+                              r"shell: redirect closed fd \d+ pid \d+ code 0",
+                              timeout=15)
+        start = len(read_log())
+        mon.type_fast("type /tmp/sp.bat\n")
+        _, mt = wait_serial_after(
+            start, r"shell: type /tmp/sp\.bat \((\d+) bytes\)", timeout=10)
+        if int(mt.group(1)) != len(script):
+            raise SystemExit("schedprio: script is %s bytes, want %d"
+                             % (mt.group(1), len(script)))
+        done_mark = len(read_log())
+        mon.type_fast("bat sp\n")
+        wait_serial_after(done_mark, r"shell: batch ran 3 commands from /tmp/sp\.bat",
+                          timeout=20)
+        body = read_log()[done_mark:]
+        spawned = re.findall(
+            r"proc: spawned /bin/cpuhog as pid (\d+), pages \d+, entry 0x[0-9a-f]+, "
+            r"prio (-?\d+), level (\d+), quantum (\d+)t", body)
+        if len(spawned) != 3:
+            raise SystemExit("schedprio: saw %d spawns, want 3: %r"
+                             % (len(spawned), spawned))
+        pids = {int(prio): int(pid) for pid, prio, level, quantum in spawned}
+        for prio in (7, 0, -5):
+            if prio not in pids:
+                raise SystemExit("schedprio: no hog spawned at prio %d" % prio)
         lo, mid, hi = pids[7], pids[0], pids[-5]
+        for pid in (lo, mid, hi):
+            wait_serial_after(done_mark, r"\[cpuhog\] start pid %d" % pid,
+                              timeout=15)
 
         # The desktop and keyboard must stay live while all three spin.
         before_frames = count_serial("wm: frame painted")
@@ -7108,16 +7139,19 @@ def scenario_actions(sc, mon, W, H):
                              % (before_frames, after_frames))
 
         # All three finite hogs finish; the highest priority must end first.
-        # done_mark sits before the launches so a hog that already finished
-        # before "echo alive" is still part of the order (not waited for in vain).
-        wait_serial_after(done_mark, r"\[cpuhog\] done pid %d loops 300" % lo,
-                          timeout=180)
-        body = read_log()[done_mark:]
-        order = [int(x) for x in
-                 re.findall(r"\[cpuhog\] done pid (\d+) loops 300", body)]
-        for pid in (lo, mid, hi):
-            if pid not in order:
-                raise SystemExit("schedprio: hog pid %d never finished" % pid)
+        # Wait for all three lines (not just the low one) so a slow serial
+        # writer cannot report a hog as "never finished" while it still runs.
+        deadline = time.time() + 240
+        while True:
+            body = read_log()[done_mark:]
+            order = [int(x) for x in
+                     re.findall(r"\[cpuhog\] done pid (\d+) loops 300", body)]
+            missing = [pid for pid in (lo, mid, hi) if pid not in order]
+            if not missing:
+                break
+            if time.time() > deadline:
+                raise SystemExit("schedprio: hog pid %d never finished" % missing[0])
+            time.sleep(0.25)
         if order[0] != hi:
             raise SystemExit("schedprio: highest priority did not finish first: %r"
                              % order)
