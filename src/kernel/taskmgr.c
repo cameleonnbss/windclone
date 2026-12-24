@@ -812,10 +812,10 @@ void taskmgr_draw(int x, int y, int w, int h) {
     uint64_t total = pmm_total_frames();
     uint64_t freef = pmm_free_frames();
     uint64_t used = (total > freef) ? total - freef : 0;
-    int barx = x + 10, bary = y + 42, barw = w - 20, barh = 10;
-    gfx_round_rect(barx, bary, barw, barh, 5, w11_track());
+    int barx = x + 10, bary = y + 58, barw = w - 20, barh = 6;
+    gfx_round_rect(barx, bary, barw, barh, 3, w11_track());
     int usedw = (total > 0) ? (int)((used * (uint64_t)barw) / total) : 0;
-    if (usedw > 0) gfx_round_rect(barx, bary, usedw < barh ? barh : usedw, barh, 5, w11_accent());
+    if (usedw > 0) gfx_round_rect(barx, bary, usedw < barh ? barh : usedw, barh, 3, w11_accent());
     gfx_frame(barx, bary, barw, barh, TM_EDGE);
     char membuf[64]; int mi = 0;
     const char *lab = tr("memoire__");
@@ -842,7 +842,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
     const char *mb2 = " Mo";
     for (int i = 0; mb2[i] && mi < 80; i++) membuf[mi++] = mb2[i];
     membuf[mi] = '\0';
-    gfx_text_ui(x + 10, y + 48, membuf, TM_MUTED);
+    gfx_text_ui(x + 10, y + 42, membuf, TM_MUTED);
     {
         char cpub[32]; int ci = 0;
         const char *cl = tr("cpu");
@@ -855,7 +855,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
         while (v > 0 && ti2 < 7) { t2[ti2++] = (char)('0' + v % 10); v /= 10; }
         while (ti2 > 0 && ci < 28) cpub[ci++] = t2[--ti2];
         cpub[ci++] = '%'; cpub[ci] = '\0';
-        gfx_text_ui(x + w - 120, y + 48, cpub, TM_MUTED);
+        gfx_text_ui(x + w - 120, y + 42, cpub, TM_MUTED);
     }
 
     int cy = y + 76;

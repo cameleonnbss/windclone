@@ -77,21 +77,33 @@ def search_cmd(q, pat, timeout=12):
     m.key("esc")
 
 APPS = [
-    ("calculatrice", "run", "calc", r"shell: running 'calc' from the prompt"),
-    ("explorateur", "run", "explorer", r"wm: explorer tab"),
-    ("lecteur-multimedia", "run", "media", r"shell: running 'media' from the prompt"),
-    ("bloc-notes", "run", "notepad", r"shell: running 'notepad' from the prompt"),
-    ("paint", "run", "paint", r"shell: running 'mspaint' from the prompt"),
-    ("photos", "search", "photos", r"shell: launched 'imgview' from the start menu"),
-    ("gestionnaire-taches", "search", "gestion", r"shell: launched 'tasklist' from the start menu"),
-    ("wordpad", "search", "wordpad", r"shell: launched 'wordpad' from the start menu"),
-    ("parametres", "search", "param", r"wm: settings page"),
+    # slug, pinned Start tile index
+    ("calculatrice", 0),
+    ("explorateur", 1),
+    ("parametres", 2),
+    ("lecteur-multimedia", 3),
+    ("bloc-notes", 5),
+    ("photos", 7),
+    ("gestionnaire-taches", 8),
+    ("wordpad", 9),
+    ("paint", 11),
 ]
 only = sys.argv[4].split(",") if len(sys.argv) > 4 else None
-for slug, how, arg, pat in APPS:
+def open_tile(idx):
+    mark = len(at.read_log(LOG))
+    m.click(*qd.start_button())
+    at.wait_serial(LOG, r"wm: start menu opened", 10, after=mark)
+    # Pinned tile centres read from a real 1024x768 Start menu capture.
+    xs = [325, 455, 584, 714]
+    ys = [187, 280, 373]
+    x = xs[idx % 4] + (W - 1024) // 2
+    y = ys[idx // 4] + (H - 768) // 2
+    m.click(x, y)
+    time.sleep(1.4)
+
+for slug, idx in APPS:
     if only and slug not in only: continue
-    if how == "run": run_cmd(arg, pat)
-    else: search_cmd(arg, pat)
+    open_tile(idx)
     shot(slug)
     m.key("alt-f4")
     time.sleep(0.7)
