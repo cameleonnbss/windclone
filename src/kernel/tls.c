@@ -649,13 +649,15 @@ static int build_request(uint8_t *b, int cap)
     while (*m && n + 1 < cap) b[n++] = (uint8_t)*m++;
     for (int i = 0; url[i] != '\0' && n + 1 < cap; i++)
         b[n++] = (uint8_t)url[i];
-    static const char h2[] = " HTTP/1.0\r\nHost: ";
+    static const char h2[] = " HTTP/1.1\r\nHost: ";
     for (int i = 0; h2[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)host[i];
     static const char hua[] = "\r\nUser-Agent: WindClone\r\nAccept: application/json, text/plain, */*";
     for (int i = 0; hua[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hua[i];
     static const char hacc[] = "\r\nAccept-Encoding: gzip, deflate";
     for (int i = 0; hacc[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hacc[i];
+    static const char hconn[] = "\r\nConnection: close";
+    for (int i = 0; hconn[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hconn[i];
     if (range_hi > range_lo || range_lo > 0) {
         static const char hr[] = "\r\nRange: bytes=";
         for (int i = 0; hr[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hr[i];

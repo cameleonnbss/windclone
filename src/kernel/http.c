@@ -1,4 +1,4 @@
-/* WindClone — the HTTP/1.0 client, now a customer of the TCP stream.
+/* WindClone — the HTTP/1.1 client, now a customer of the TCP stream.
  *
  * This is the code that used to live inside tcp.c. v0.1.67 split it out for
  * one reason: TLS speaks a different protocol on the same connection, and a
@@ -807,13 +807,15 @@ static int build_request(uint8_t *out, int cap)
     const char *m = post_len > 0 ? "POST " : "GET ";
     while (*m && n + 1 < cap) out[n++] = (uint8_t)*m++;
     for (int i = 0; url[i] && n + 1 < cap; i++) out[n++] = (uint8_t)url[i];
-    static const char h2[] = " HTTP/1.0\r\nHost: ";
+    static const char h2[] = " HTTP/1.1\r\nHost: ";
     for (int i = 0; h2[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] && n + 1 < cap; i++) out[n++] = (uint8_t)host[i];
     static const char hua[] = "\r\nUser-Agent: WindClone\r\nAccept: application/json, text/plain, */*";
     for (int i = 0; hua[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hua[i];
     static const char hacc[] = "\r\nAccept-Encoding: gzip, deflate";
     for (int i = 0; hacc[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hacc[i];
+    static const char hconn[] = "\r\nConnection: close";
+    for (int i = 0; hconn[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hconn[i];
     if (range_hi > range_lo || range_lo > 0) {
         static const char hr[] = "\r\nRange: bytes=";
         for (int i = 0; hr[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hr[i];
