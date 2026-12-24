@@ -154,8 +154,11 @@ build/%: build/%.o linkers/user.ld
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
-build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o
+build/browser.o: src/user/browser_gfx.c src/user/browser_gfx_ui.c src/user/browser_sites.c src/user/gfxfont.c src/user/gfxfont.h
+build/gfxfont.o: src/user/gfxfont.c src/user/gfxfont.h
+
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o
 
 build/hog: build/hog.o linkers/hog.ld
 	$(CC) -T linkers/hog.ld -nostdlib -static -no-pie \
