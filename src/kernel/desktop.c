@@ -3127,10 +3127,29 @@ static void draw_window(const struct window *w, int front)
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
                    console ? term_bg_color : C_BODY);
     if (!w->fullscreen) {
-        uint32_t cap_bg = console ? gfx_rgb(0x1B, 0x20, 0x28)
+        uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20)
                          : front ? C_ACCENT_DEEP : C_TITLE;
         gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
                       cap_bg);
+
+        /* Windows Terminal style caption: one rounded active tab that holds the
+         * icon and the title, an accent underline, then the new-tab "+" and the
+         * tab menu chevron. Console windows only. */
+        if (console) {
+            int avail = w->w - 3 * BTN_W - 92;
+            if (avail < 90) avail = 90;
+            int tw = gfx_text_ui_width(w->title) + 54;
+            if (tw > avail) tw = avail;
+            gfx_round_top(w->x + 8, w->y + 3, tw, TITLE_H - 3, 7,
+                          gfx_rgb(0x2D, 0x2D, 0x2D));
+            gfx_round_top(w->x + 8 + 10, w->y + TITLE_H - 3, tw - 20, 2, 0,
+                          gfx_rgb(0x60, 0xCD, 0xFF));
+            int nx = w->x + 8 + tw + 12;
+            if (nx + 60 < w->x + w->w - 3 * BTN_W) {
+                gfx_text_ui(nx, w->y + 8, "+", gfx_rgb(0xCF, 0xCF, 0xCF));
+                gfx_text_ui(nx + 28, w->y + 8, "v", gfx_rgb(0xCF, 0xCF, 0xCF));
+            }
+        }
 
         /* Windows 11 captions carry the app's own 16 px icon, then the title at
          * 12-13 px. The old accent stripe down the left edge is gone: a modern
