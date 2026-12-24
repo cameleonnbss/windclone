@@ -119,7 +119,7 @@ static int accent_idx;
 
 #define C_WALL_TOP    (ui_theme ? gfx_rgb(0x1A, 0x1A, 0x2E) : gfx_rgb(0x2E, 0x6F, 0xD6))
 #define C_WALL_BOTTOM (ui_theme ? gfx_rgb(0x05, 0x05, 0x10) : gfx_rgb(0x0A, 0x27, 0x5E))
-#define C_TASKBAR     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x1F, 0x1F, 0x1F) : gfx_rgb(0xF3, 0xF3, 0xF3)))
+#define C_TASKBAR     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (ui_theme ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF3, 0xF3, 0xF3)))
 #define C_ACCENT      (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : accent_main)
 #define C_ACCENT_DEEP (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : accent_deep)
 #define C_CLOSE       (gfx_contrast_on() ? gfx_rgb(0xFF, 0x30, 0x30) : gfx_rgb(0xC4, 0x2B, 0x1C))
@@ -3639,73 +3639,6 @@ static int taskbar_group_x(int W)
     return x;
 }
 
-/* --- analog clock and stopwatch (daily-life app) -----------------------
- * The notification area carries a live analog clock drawn from the RTC, and
- * the clock flyout adds its stopwatch. No libm: the 60 direction vectors are
- * an integer table (scale 1024), so the hands are exact on the soft-float
- * kernel too. */
-static const short clk_sin[60] = {
-    0, 107, 213, 316, 416, 512, 602, 685, 761, 828, 887, 935, 974, 1002, 1018, 1024,
-    1018, 1002, 974, 935, 887, 828, 761, 685, 602, 512, 416, 316, 213, 107, 0, -107,
-    -213, -316, -416, -512, -602, -685, -761, -828, -887, -935, -974, -1002, -1018, -1024,
-    -1018, -1002, -974, -935, -887, -828, -761, -685, -602, -512, -416, -316, -213, -107
-};
-static const short clk_cos[60] = {
-    1024, 1018, 1002, 974, 935, 887, 828, 761, 685, 602, 512, 416, 316, 213, 107, 0,
-    -107, -213, -316, -416, -512, -602, -685, -761, -828, -887, -935, -974, -1002, -1018,
-    -1024, -1018, -1002, -974, -935, -887, -828, -761, -685, -602, -512, -416, -316, -213, -107,
-    0, 107, 213, 316, 416, 512, 602, 685, 761, 828, 887, 935, 974, 1002, 1018
-};
-
-static void clk_disc(int cx, int cy, int r, uint32_t rgb)
-{
-    for (int dy = -r; dy <= r; dy++)
-        for (int dx = -r; dx <= r; dx++)
-            if (dx * dx + dy * dy <= r * r) gfx_pixel(cx + dx, cy + dy, rgb);
-}
-
-static void clk_line(int x0, int y0, int x1, int y1, uint32_t rgb)
-{
-    int dx = x1 - x0, dy = y1 - y0;
-    int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
-    if (dx < 0) dx = -dx;
-    if (dy < 0) dy = -dy;
-    int err = dx - dy;
-    for (;;) {
-        gfx_pixel(x0, y0, rgb);
-        if (x0 == x1 && y0 == y1) break;
-        int e2 = 2 * err;
-        if (e2 > -dy) { err -= dy; x0 += sx; }
-        if (e2 < dx) { err += dx; y0 += sy; }
-    }
-}
-
-static void draw_analog_clock(int cx, int cy, int r, int hh, int mm, int ss)
-{
-    clk_disc(cx, cy, r, C_ACCENT_DEEP);
-    clk_disc(cx, cy, r - 1, gfx_rgb(0xFB, 0xFC, 0xFE));
-    /* Heavier marks at 12, 3, 6 and 9. */
-    for (int k = 0; k < 12; k++) {
-        int idx = k * 5;
-        int px = cx + clk_sin[idx] * (r - 3) / 1024;
-        int py = cy - clk_cos[idx] * (r - 3) / 1024;
-        gfx_pixel(px, py, (k % 3 == 0) ? C_INK : C_MUTED);
-    }
-    if (hh < 0 || mm < 0) return;
-    if (ss < 0) ss = 0;
-    if (hh > 12) hh -= 12;
-    int hi = ((hh * 5) + mm / 12) % 60;
-    int mi = mm % 60;
-    int si = ss % 60;
-    clk_line(cx, cy, cx + clk_sin[hi] * (r * 50 / 100) / 1024,
-             cy - clk_cos[hi] * (r * 50 / 100) / 1024, C_INK);
-    clk_line(cx, cy, cx + clk_sin[mi] * (r * 72 / 100) / 1024,
-             cy - clk_cos[mi] * (r * 72 / 100) / 1024, C_INK);
-    clk_line(cx, cy, cx + clk_sin[si] * (r * 80 / 100) / 1024,
-             cy - clk_cos[si] * (r * 80 / 100) / 1024, gfx_rgb(0xC4, 0x2B, 0x1C));
-    gfx_pixel(cx, cy, C_INK);
-}
-
 static int chrono_running;
 static uint64_t chrono_accum;
 static uint64_t chrono_t0;
@@ -3999,12 +3932,17 @@ static void draw_taskbar(int W, int H)
     int mx = mouse_x();
     int my = mouse_y();
 
-    /* Acrylic: blur the bottom strip of whatever is behind it, then let a
-     * light fill through at 88%. This is what makes the photo wallpaper read
-     * under the bar instead of being cut off by a grey slab. */
-    gfx_blur_rect(0, y, W, TASKBAR_H);
-    gfx_blend_rect(0, y, W, TASKBAR_H, C_TASKBAR, 225);
-    gfx_fill(0, y, W, 1, gfx_rgb(0xE5, 0xE5, 0xE5));
+    /* Acrylic: two blur passes over the strip behind the bar, then a lighter
+     * fill so the wallpaper still shows through as colour. A hairline along
+     * the top edge is the only border Windows 11 puts on its taskbar. */
+    if (gfx_contrast_on()) {
+        gfx_fill(0, y, W, TASKBAR_H, C_TASKBAR);
+    } else {
+        gfx_blur_rect(0, y, W, TASKBAR_H);
+        gfx_blur_rect(0, y, W, TASKBAR_H);
+        gfx_blend_rect(0, y, W, TASKBAR_H, C_TASKBAR, ui_theme ? 208 : 196);
+        gfx_blend_rect(0, y, W, 1, ui_theme ? C_WHITE : C_BLACK, ui_theme ? 22 : 20);
+    }
 
     int x = taskbar_group_x(W);
 
@@ -4068,7 +4006,9 @@ static void draw_taskbar(int W, int H)
             if (btns[bi].kind == 0) {
                 gfx_blit_argb(wc_icon_pixels(window_icon_for(tb_app_pins[btns[bi].app_idx], WIN_PROGRAM), 24), 24,
                               x + 10, y + 10);
-                gfx_round_rect(x + TB_BTN / 2 - 2, y + TASKBAR_H - 4, 4, 3, 2, gfx_rgb(0x99, 0x99, 0x99));
+                /* A pinned app that is not running carries no indicator in
+                 * Windows 11; only a running or focused window lights the
+                 * pill under its icon. */
             } else {
                 int id = btns[bi].id;
                 struct window *w = &wins[id];
@@ -4089,9 +4029,10 @@ static void draw_taskbar(int W, int H)
                 for (int k = 0; k < btns[bi].n; k++)
                     if (wins[btns[bi].ids[k]].open) running = 1;
                 if (active)
-                    gfx_round_rect(cx - 8, y + TASKBAR_H - 4, 16, 3, 2, C_ACCENT);
+                    gfx_round_rect(cx - 8, y + TASKBAR_H - 5, 16, 3, 2, C_ACCENT);
                 else if (running)
-                    gfx_round_rect(cx - 3, y + TASKBAR_H - 4, 6, 3, 2, gfx_rgb(0x8A, 0x97, 0xA8));
+                    gfx_round_rect(cx - (hot ? 8 : 3), y + TASKBAR_H - 5, hot ? 16 : 6, 3, 2,
+                                   gfx_rgb(0x8A, 0x97, 0xA8));
             }
             x += TB_BTN + TB_GAP;
         }
@@ -4126,7 +4067,9 @@ static void draw_taskbar(int W, int H)
             int ax = W - 246 - 22 * (k + 1);
             struct window *tw = &wins[tids[k]];
             const uint32_t *ap = wc_icon_pixels(window_icon_for(tw->title, tw->kind), 16);
-            gfx_blit_argb_tint(ap, 16, ax, ty + 2, C_INK);
+            /* Full-colour app icons: a tinted silhouette turned the folder,
+             * gear and terminal into unreadable dark blobs in the tray. */
+            gfx_blit_argb(ap, 16, ax, ty + 2);
             if (tw->min)
                 gfx_fill(ax + 2, ty + 20, 12, 2, C_ACCENT);
         }
@@ -4137,7 +4080,6 @@ static void draw_taskbar(int W, int H)
     const uint32_t *netpx = wc_icon_pixels(net_up ? WC_ICON_ETHERNET : WC_ICON_NETWORK_GLOBE, 24);
     const uint32_t *volpx = wc_icon_pixels(WC_ICON_TRAY_VOLUME, 24);
     const uint32_t *batpx = wc_icon_pixels(WC_ICON_TRAY_BATTERY, 24);
-    const uint32_t *bellpx = wc_icon_pixels(WC_ICON_INFO, 24);
     int nx0 = W - 214, nx1 = W - 186;
     int vx1 = W - 158;
     int bx0 = W - 158, bx1 = W - 130;
@@ -4154,16 +4096,22 @@ static void draw_taskbar(int W, int H)
         for (int i = 4; i < 20; i++) gfx_fill(volx + i, ty + 20 - i, 2, 2, gfx_rgb(0xC4, 0x2B, 0x1C));
     }
     gfx_blit_argb_tint(batpx, 24, batx, ty, C_INK);
-    gfx_blit_argb_tint(bellpx, 24, bellx, ty, C_INK);
+    /* Bell: the notification area shows a real bell glyph, not the blue info
+     * circle the icon table happens to carry. */
+    gfx_round_rect(bellx + 6, ty + 3, 12, 11, 6, C_INK);
+    gfx_fill(bellx + 4, ty + 12, 16, 2, C_INK);
+    gfx_round_rect(bellx + 4, ty + 14, 3, 3, 1, C_INK);
+    gfx_round_rect(bellx + 17, ty + 14, 3, 3, 1, C_INK);
+    gfx_round_rect(bellx + 10, ty + 17, 4, 3, 1, C_INK);
     if (notif_count > 0) {
-        int bx = bellx + 17, by = ty - 2;
-        gfx_fill(bx, by, 12, 12, gfx_rgb(0xE8, 0x11, 0x23));
+        int bx = bellx + 15, by = ty - 3;
+        gfx_round_rect(bx, by, 14, 14, 7, gfx_rgb(0xE8, 0x11, 0x23));
         char nbuf[4]; int ni = 0;
         int v = notif_count;
         if (v > 9) v = 9;
         nbuf[ni++] = (char)('0' + v);
         nbuf[ni] = '\0';
-        gfx_text_ui(bx + 3, by + 1, nbuf, C_WHITE);
+        gfx_text_ui(bx + (14 - gfx_text_ui_width(nbuf)) / 2, by + 1, nbuf, C_WHITE);
         static int badge_logged;
         if (!badge_logged) { badge_logged = 1; klog("wm: notification badge"); }
     }
@@ -4178,9 +4126,8 @@ static void draw_taskbar(int W, int H)
     if (logged_tf != tf) { logged_tf = tf; klog("wm: taskbar clock format %d", tf); }
     int tzmin = (int)(rtc_get_tz_offset() / 60);
     if (logged_tz != tzmin) { logged_tz = tzmin; klog("wm: taskbar clock tz offset %d", tzmin); }
-    int hh, mm, ss0;
-    rtc_now(&hh, &mm, &ss0);
-    draw_analog_clock(W - 86, y + 24, 12, hh, mm, ss0);
+    int hh, mm;
+    rtc_now(&hh, &mm, NULL);
     char clk[16];
     settings_format_time(hh, mm, settings_time_24(), clk, (int)sizeof clk);
     int clock_x = W - 12 - gfx_text_ui_width(clk);
