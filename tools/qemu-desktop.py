@@ -17868,6 +17868,126 @@ def run_updatepage_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
     print("    ok: updatepage -> version 0.1.465 et date de build, A jour, Mise a jour disponible 0.1.466, hors ligne clair, aucune installation")
 
+def run_winfidelity_scenario(iso, shot=None):
+    """Lot 41: PowerShell Get-Service/Start-Process/Get-Content/Out-File/
+    Test-Path (-Path/-Name) and cmd if exist/attrib/xcopy/robocopy/for %%i in (*)."""
+    disk = _fresh_disk("winfidelity")
+    log, monp, qmpp = ("/tmp/wc-winfidelity.log", "/tmp/wc-winfidelity-mon",
+                       "/tmp/wc-winfidelity-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_term_type(mon, W, H, "powershell\n")
+        _settings_wait(log, r"shell: powershell mode", 20)
+
+        def send(text, pat, timeout=30):
+            mark = _log_size(log)
+            mon.type_text(text)
+            _settings_wait_after(log, mark, pat, timeout)
+            return mark
+
+        send("New-Item -ItemType Directory -Path /tmp -Name wc41\n",
+             r"shell: powershell New-Item .*tmp/wc41")
+        send("Set-Location -Path /tmp/wc41\n",
+             r"shell: powershell Set-Location C:.*wc41")
+        send("Set-Content -Path a.txt -Value bonjour\n",
+             r"shell: powershell Set-Content .*tmp/wc41/a\.txt")
+        m = send("Get-Content -Path a.txt\n",
+                 r"shell: powershell Get-Content .*tmp/wc41/a\.txt rows 1")
+        time.sleep(0.3)
+        if "shell: powershell out bonjour" not in open(log, errors="replace").read()[m:]:
+            raise SystemExit("winfidelity: Get-Content -Path did not print bonjour")
+        m = send("Test-Path -Path a.txt\n",
+                 r"shell: powershell Test-Path .*tmp/wc41/a\.txt true")
+        time.sleep(0.3)
+        if "shell: powershell out True" not in open(log, errors="replace").read()[m:]:
+            raise SystemExit("winfidelity: Test-Path true missing True row")
+        m = send("Test-Path -Path absent.txt\n",
+                 r"shell: powershell Test-Path .*tmp/wc41/absent\.txt false")
+        time.sleep(0.3)
+        if "shell: powershell out False" not in open(log, errors="replace").read()[m:]:
+            raise SystemExit("winfidelity: Test-Path false missing False row")
+        send("Out-File -FilePath out.txt -Value salut\n",
+             r"shell: powershell Out-File .*tmp/wc41/out\.txt rows 1")
+        send("Out-File -FilePath out.txt -Value encore -Append\n",
+             r"shell: powershell Out-File .*tmp/wc41/out\.txt rows 1")
+        m = send("Get-Content -Path out.txt\n",
+                 r"shell: powershell Get-Content .*tmp/wc41/out\.txt rows 2")
+        time.sleep(0.3)
+        seg = open(log, errors="replace").read()[m:]
+        if "shell: powershell out salut" not in seg or "shell: powershell out encore" not in seg:
+            raise SystemExit("winfidelity: Out-File append rows missing: %r" % seg[-400:])
+        m = send("Get-Service -Name Spooler\n",
+                 r"shell: powershell Get-Service rows 3")
+        time.sleep(0.3)
+        seg = open(log, errors="replace").read()[m:]
+        if "shell: powershell out " not in seg or "Spooler" not in seg or "w32time" in seg:
+            raise SystemExit("winfidelity: Get-Service -Name filter wrong: %r" % seg[-400:])
+        m = send("Get-Process -Name windclone-shell\n",
+                 r"shell: powershell Get-Process rows [1-9]")
+        time.sleep(0.3)
+        seg = open(log, errors="replace").read()[m:]
+        if "windclone-shell" not in seg:
+            raise SystemExit("winfidelity: Get-Process -Name wrong: %r" % seg[-400:])
+        mark = _log_size(log)
+        mon.type_text("Start-Process -FilePath hello\n")
+        _settings_wait_after(log, mark, r"shell: powershell Start-Process hello", 20)
+        _settings_wait_after(log, mark, r"shell: running 'hello' from powershell", 20)
+        _settings_wait_after(log, mark, r"shell: hello ran and returned", 30)
+        mark = _log_size(log)
+        mon.type_text("exit\n")
+        _settings_wait_after(log, mark, r"shell: powershell exit mode", 20)
+
+        # cmd: if exist, attrib, xcopy, robocopy, for %%i in (*).
+        _wc_clean_desktop(mon, W, H)
+        _ui_term_type(mon, W, H, "md /tmp/wc41src\n")
+        _settings_wait(log, r"shell: md .*wc41src", 20)
+        for src, dst in (("/docs/lisez-moi.txt", "/tmp/wc41src/a.txt"),
+                         ("/docs/notes.md", "/tmp/wc41src/b.txt")):
+            mark = _log_size(log)
+            mon.type_fast("copy %s %s\n" % (src, dst))
+            _settings_wait_after(log, mark, r"shell: copied .*wc41src/" + re.escape(dst.rsplit("/", 1)[1]), 20)
+        mark = _log_size(log)
+        mon.type_fast("xcopy /y /s /tmp/wc41src /tmp/wc41dst\n")
+        _settings_wait_after(log, mark, r"shell: xcopy .*wc41src -> .*wc41dst files=2 bytes=\d+", 30)
+        mark = _log_size(log)
+        mon.type_fast("robocopy /e /tmp/wc41src /tmp/wc41rob\n")
+        _settings_wait_after(log, mark, r"shell: robocopy .*wc41src -> .*wc41rob files=2 bytes=\d+", 30)
+        mark = _log_size(log)
+        mon.type_fast("if exist /tmp/wc41dst/a.txt echo xcopy-ok\n")
+        _settings_wait_after(log, mark, r"shell: prompt if true 'echo xcopy-ok'", 20)
+        mark = _log_size(log)
+        mon.type_fast("attrib +h /tmp/wc41src/a.txt\n")
+        _settings_wait_after(log, mark, r"shell: attrib \+h .*wc41src/a\.txt", 20)
+        mark = _log_size(log)
+        mon.type_fast("attrib -h /tmp/wc41src/a.txt\n")
+        _settings_wait_after(log, mark, r"shell: attrib -h .*wc41src/a\.txt", 20)
+        mark = _log_size(log)
+        mon.type_fast("cd /tmp/wc41src\n")
+        _settings_wait_after(log, mark, r"shell: cd .*wc41src", 20)
+        mark = _log_size(log)
+        mon.type_fast("for %i in (*.txt) do echo %i\n")
+        _settings_wait_after(log, mark, r"shell: prompt for \d+ 'a\.txt' -> 'echo a\.txt'", 20)
+        _settings_wait_after(log, mark, r"shell: prompt for \d+ 'b\.txt' -> 'echo b\.txt'", 20)
+        _settings_wait_after(log, mark, r"shell: prompt for ran 2 commands", 20)
+        mark = _log_size(log)
+        mon.type_text("save script wild for %%i in (*.txt) do echo %%i\n")
+        _settings_wait_after(log, mark, r"save: wrote \d+ bytes /tmp/wild\.bat", 20)
+        mark = _log_size(log)
+        mon.type_fast("bat wild\n")
+        _settings_wait_after(log, mark, r"shell: batch exec 'for %i in \(\*\.txt\) do echo %i'", 20)
+        _settings_wait_after(log, mark, r"shell: batch for \d+ 'a\.txt' -> 'echo a\.txt'", 20)
+        _settings_wait_after(log, mark, r"shell: batch for \d+ 'b\.txt' -> 'echo b\.txt'", 20)
+        _settings_wait_after(log, mark, r"shell: batch for ran 2 commands", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-winfidelity.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: winfidelity -> PowerShell Get-Service/Start-Process/Get-Content/Out-File/Test-Path, cmd if exist/attrib/xcopy/robocopy/for %%i in (*)")
+
+
 def run_updateprerelease_scenario(iso, shot=None):
     """GitHub releases list: a newer release marked prerelease is chosen,
     and an older release is never proposed over the installed version."""
@@ -23947,6 +24067,7 @@ def main():
             ("calcunits", run_calcunits_scenario),
             ("updatepage", run_updatepage_scenario),
             ("updateprerelease", run_updateprerelease_scenario),
+            ("winfidelity", run_winfidelity_scenario),
             ("cliphistory", run_cliphistory_scenario),
             ("storagepage", run_storagepage_scenario),
             ("uninstall", run_uninstall_scenario),

@@ -176,7 +176,7 @@ local accounts shown are `user`, `bob` and `visiteur`.
 | Panels | Quick settings, notification centre, calendar and power menu. |
 | Files | Read-only boot archive plus a writable RAM store. Files are shared between processes. |
 | Processes | Real ring-3 processes, `spawn`, `wait`, `kill`, scheduling and reaping. |
-| Command line | `cmd`-style commands, redirection, pipes and batch files. PowerShell mode covers `Get-ChildItem`, `Get-Process`, `Set-Location`, `New-Item`, `Remove-Item`, `Copy-Item`, `Get-Content`, `Write-Output` and text pipelines. |
+| Command line | `cmd`-style commands, redirection, pipes and batch files. PowerShell mode covers `Get-ChildItem`, `Get-Process`, `Get-Service`, `Start-Process`, `Get-Content`, `Out-File`, `Test-Path`, `Set-Location`, `New-Item`, `Remove-Item`, `Copy-Item`, `Write-Output` and text pipelines (`-Path`/`-Name`). cmd mode covers `if exist`, `attrib`, `xcopy`, `robocopy` and `for %%i in (*)` wildcards. |
 | Browser | Real HTTP and HTTPS fetches, embedded root CAs with certificate verification, gzip/deflate decoding, Duktape 2.7.0 JavaScript with DOM and modern APIs (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, ES modules), `createElementNS` and SVG attributes, cookies, forms with persistent sign-in, tabs, favorites bar, downloads list, find in page (`Ctrl+F`), page zoom, history, editable URL bar and back/forward/reload. |
 | YouTube | The home page shows its video grid (thumbnails, titles, channels, clickable links). Real DASH streams are resolved through InnerTube; the video player decodes fMP4/H.264 video and separate AAC audio. |
 | Networking | e1000 NIC, ARP, ICMP, DHCP, DNS with a manual DNS server in Settings, TCP and TLS 1.2 for the browser and shell commands. |

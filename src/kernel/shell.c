@@ -3033,6 +3033,8 @@ static void cmd_type(int argc, const char *const *argv);
 static void cmd_more(int argc, const char *const *argv);
 static void cmd_rd(int argc, const char *const *argv);
 static void cmd_copy(int argc, const char *const *argv);
+static void cmd_xcopy(int argc, const char *const *argv);
+static void cmd_robocopy(int argc, const char *const *argv);
 static void cmd_start(int argc, const char *const *argv);
 static void cmd_tasklist(void);
 static void cmd_taskkill(int argc, const char *const *argv);
@@ -3183,6 +3185,10 @@ static void run_line(char *line, int len, const char *origin)
         cmd_md(argc, argv);
     else if (ci_equal(argv[0], "copy") || ci_equal(argv[0], "cp"))
         cmd_copy(argc, argv);
+    else if (ci_equal(argv[0], "xcopy"))
+        cmd_xcopy(argc, argv);
+    else if (ci_equal(argv[0], "robocopy"))
+        cmd_robocopy(argc, argv);
     else if (ci_equal(argv[0], "rd") || ci_equal(argv[0], "rmdir"))
         cmd_rd(argc, argv);
     else if (ci_equal(argv[0], "del") || ci_equal(argv[0], "erase"))
@@ -4872,6 +4878,108 @@ cmd_copy(int argc, const char *const *argv)
         serial_write("\n");
         shell_set_errorlevel(1);
     }
+}
+
+static int copy_is_switch(const char *s)
+{
+    if (s == NULL || (s[0] != '/' && s[0] != '-') || s[1] == '\0' || s[2] != '\0')
+        return 0;
+    const char *sw = "seyiqhrlofvpdwkabgcxn";
+    char c = s[1];
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    for (int i = 0; sw[i] != '\0'; i++)
+        if (c == sw[i])
+            return 1;
+    return 0;
+}
+
+static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
+{
+    const char *src = NULL, *dst = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (copy_is_switch(argv[i]))
+            continue;
+        if (src == NULL) src = argv[i];
+        else if (dst == NULL) { dst = argv[i]; break; }
+    }
+    if (src == NULL || dst == NULL) {
+        put_line(cmd[0] == 'x' ? "USAGE: XCOPY <SOURCE> <DESTINATION> [/S] [/Y]" :
+                                 "USAGE: ROBOCOPY <SOURCE> <DESTINATION> [/E]");
+        serial_write("shell: ");
+        serial_write(cmd);
+        serial_write(" refused - usage\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    char from[160], to[160];
+    if (shell_path(src, from, sizeof from) != 0 || shell_path(dst, to, sizeof to) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        serial_write("shell: ");
+        serial_write(cmd);
+        serial_write(" refused - bad path\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (!vfs_exists(from) && !shell_is_dir(from)) {
+        put_line("FICHIER SOURCE INTROUVABLE.");
+        serial_write("shell: ");
+        serial_write(cmd);
+        serial_write(" refused - missing source ");
+        serial_write(from);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (!shell_is_dir(from) && shell_is_dir(to)) {
+        char joined[192];
+        int n = 0;
+        for (int i = 0; to[i] != '\0' && n < (int)sizeof joined - 2; i++) joined[n++] = to[i];
+        if (n > 0 && joined[n - 1] != '/') joined[n++] = '/';
+        const char *base = shell_base(from);
+        for (int i = 0; base[i] != '\0' && n < (int)sizeof joined - 1; i++) joined[n++] = base[i];
+        joined[n] = '\0';
+        int k = 0; while (joined[k] != '\0' && k < (int)sizeof to - 1) { to[k] = joined[k]; k++; }
+        to[k] = '\0';
+    }
+    unsigned files = 0;
+    uint64_t bytes = 0;
+    int64_t r = vfs_copy_path(from, to, &files, &bytes);
+    if (r < 0) {
+        put_line("COPIE IMPOSSIBLE.");
+        serial_write("shell: ");
+        serial_write(cmd);
+        serial_write(" failed ");
+        serial_write(from);
+        serial_write(" -> ");
+        serial_write(to);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    serial_write("shell: ");
+    serial_write(cmd);
+    serial_write(" ");
+    serial_write(from);
+    serial_write(" -> ");
+    serial_write(to);
+    serial_write(" files=");
+    serial_write_dec((uint64_t)files);
+    serial_write(" bytes=");
+    serial_write_dec(bytes);
+    serial_write("\n");
+    put_line(cmd[0] == 'x' ? "XCOPY TERMINE." : "ROBOCOPY TERMINE.");
+    disk_save();
+    shell_set_errorlevel(0);
+}
+
+static void cmd_xcopy(int argc, const char *const *argv)
+{
+    cmd_xtree("xcopy", argc, argv);
+}
+
+static void cmd_robocopy(int argc, const char *const *argv)
+{
+    cmd_xtree("robocopy", argc, argv);
 }
 
 static void cmd_start(int argc, const char *const *argv)
@@ -6859,6 +6967,160 @@ static void ps_error(const char *msg)
     term_fg_color = saved;
 }
 
+static int ps_get_service(const char *const *w, int n, struct ps_rows *out)
+{
+    const char *name = ps_arg(w, n, "-Name");
+    if (name == NULL) {
+        for (int i = 1; i < n; i++)
+            if (w[i][0] != '-' && !(i > 1 && ps_ci(w[i - 1], "-Name"))) {
+                name = w[i];
+                break;
+            }
+    }
+    static const char *svc_name[] = { "w32time", "Spooler" };
+    static const char *svc_disp[] = { "Windows Time", "Print Spooler" };
+    ps_add(out, "Status   Name               DisplayName");
+    ps_add(out, "------   ----               -----------");
+    for (int i = 0; i < 2; i++) {
+        if (name != NULL && !ps_wild(name, svc_name[i]) && !ps_ci(name, svc_name[i]))
+            continue;
+        char row[PS_COL];
+        int o = 0;
+        const char *pre = "Running  ";
+        for (const char *q = pre; *q && o < PS_COL - 1; q++) row[o++] = *q;
+        for (const char *q = svc_name[i]; *q && o < 16; q++) row[o++] = *q;
+        while (o < 27 && o < PS_COL - 1) row[o++] = ' ';
+        for (const char *q = svc_disp[i]; *q && o < PS_COL - 1; q++) row[o++] = *q;
+        row[o] = '\0';
+        ps_add(out, row);
+    }
+    serial_write("shell: powershell Get-Service rows ");
+    serial_write_dec((uint64_t)out->n);
+    serial_write("\n");
+    return 0;
+}
+
+static int ps_test_path(const char *const *w, int n, struct ps_rows *out)
+{
+    const char *path = ps_arg(w, n, "-Path");
+    if (path == NULL) {
+        for (int i = 1; i < n; i++)
+            if (w[i][0] != '-') { path = w[i]; break; }
+    }
+    if (path == NULL) {
+        ps_error("Test-Path: -Path attendu.");
+        return 1;
+    }
+    char abs[96];
+    if (shell_path(path, abs, sizeof abs) != 0) {
+        ps_error("Test-Path: chemin invalide.");
+        return 1;
+    }
+    int exists = vfs_exists(abs) || shell_is_dir(abs);
+    ps_add(out, exists ? "True" : "False");
+    serial_write("shell: powershell Test-Path ");
+    serial_write(abs);
+    serial_write(exists ? " true\n" : " false\n");
+    return 0;
+}
+
+static int ps_out_file(const char *const *w, int n, struct ps_rows *in)
+{
+    const char *path = ps_arg(w, n, "-FilePath");
+    if (path == NULL) path = ps_arg(w, n, "-Path");
+    const char *value = ps_arg(w, n, "-Value");
+    if (value == NULL) value = ps_arg(w, n, "-InputObject");
+    if (path == NULL) {
+        for (int i = 1; i < n; i++)
+            if (w[i][0] != '-' && !(i > 1 && ps_ci(w[i - 1], "-Value"))) { path = w[i]; break; }
+    }
+    if (path == NULL) {
+        ps_error("Out-File: -FilePath attendu.");
+        return 1;
+    }
+    char abs[96];
+    if (shell_path(path, abs, sizeof abs) != 0) {
+        ps_error("Out-File: chemin invalide.");
+        return 1;
+    }
+    int append = ps_has(w, n, "-Append");
+    static char content[16384];
+    int o = 0;
+    if (append) {
+        int fd = vfs_open(abs);
+        if (fd >= 0) {
+            int64_t got = vfs_read(fd, content, sizeof content - 1);
+            if (got > 0) o = (int)got;
+            vfs_close(fd);
+        }
+    }
+    int rows = 0;
+    if (in->n > 0) {
+        for (int i = 0; i < in->n; i++) {
+            for (int k = 0; in->row[i][k] != '\0' && o < (int)sizeof content - 2; k++)
+                content[o++] = in->row[i][k];
+            content[o++] = '\n';
+            rows++;
+        }
+    } else if (value != NULL) {
+        for (int k = 0; value[k] != '\0' && o < (int)sizeof content - 2; k++)
+            content[o++] = value[k];
+        content[o++] = '\n';
+        rows = 1;
+    }
+    content[o] = '\0';
+    int fd = vfs_open_flags(abs, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) {
+        ps_error("Out-File: ecriture impossible.");
+        return 1;
+    }
+    if (o > 0 && vfs_write(fd, content, (uint64_t)o) != o) {
+        vfs_close(fd);
+        ps_error("Out-File: ecriture incomplete.");
+        return 1;
+    }
+    vfs_close(fd);
+    serial_write("shell: powershell Out-File ");
+    serial_write(abs);
+    serial_write(" rows ");
+    serial_write_dec((uint64_t)rows);
+    serial_write("\n");
+    return 0;
+}
+
+static int ps_start_process(const char *const *w, int n)
+{
+    const char *file = ps_arg(w, n, "-FilePath");
+    if (file == NULL) {
+        for (int i = 1; i < n; i++)
+            if (w[i][0] != '-') { file = w[i]; break; }
+    }
+    if (file == NULL) {
+        ps_error("Start-Process: -FilePath ou nom attendu.");
+        return 1;
+    }
+    const char *use = file;
+    for (const char *q = file; *q != '\0'; q++)
+        if (*q == '/' || *q == '\\') use = shell_base(file);
+    const char *av[8];
+    int ac = 0;
+    av[ac++] = use;
+    for (int i = 1; i < n && ac < 8; i++) {
+        if (ps_ci(w[i], "-ArgumentList")) {
+            for (int j = i + 1; j < n && ac < 8; j++) {
+                if (w[j][0] == '-') break;
+                av[ac++] = w[j];
+            }
+            break;
+        }
+    }
+    serial_write("shell: powershell Start-Process ");
+    serial_write(use);
+    serial_write("\n");
+    int r = launch(ac, av, "running", "from powershell");
+    return r == 0 ? 0 : 1;
+}
+
 static int ps_run_stage(const char *const *w, int n,
                         struct ps_rows *in, struct ps_rows *out)
 {
@@ -6903,12 +7165,17 @@ static int ps_run_stage(const char *const *w, int n,
         ps_add(out, line);
         return 0;
     }
-    if (ps_ci(w[0], "Get-Service")) {
-        ps_add(out, "Status   Name               DisplayName");
-        ps_add(out, "------   ----               -----------");
-        ps_add(out, "Running  w32time            Windows Time");
-        ps_add(out, "Running  Spooler            Print Spooler");
-        return 0;
+    if (ps_ci(w[0], "Get-Service") || ps_ci(w[0], "gsv"))
+        return ps_get_service(w, n, out);
+    if (ps_ci(w[0], "Test-Path")) {
+        return ps_test_path(w, n, out);
+    }
+    if (ps_ci(w[0], "Out-File")) {
+        return ps_out_file(w, n, in);
+    }
+    if (ps_ci(w[0], "Start-Process") || ps_ci(w[0], "saps") ||
+        ps_ci(w[0], "start")) {
+        return ps_start_process(w, n);
     }
     if (ps_ci(w[0], "Get-Date")) {
         ps_add(out, "Sunday, December 13, 2026 12:00:00");
@@ -7256,8 +7523,9 @@ static int ps_run_stage(const char *const *w, int n,
     if (ps_ci(w[0], "Get-Help") || ps_ci(w[0], "help")) {
         ps_add(out, "cmdlets: Get-ChildItem Get-Process Stop-Process Set-Location Get-Location");
         ps_add(out, "         New-Item Remove-Item Copy-Item Move-Item Get-Content");
-        ps_add(out, "         Set-Content Write-Host Get-Service Get-Date");
-        ps_add(out, "         Write-Output Where-Object Select-Object Sort-Object");
+        ps_add(out, "         Set-Content Write-Host Get-Service Test-Path Out-File");
+        ps_add(out, "         Start-Process Get-Date Write-Output Where-Object");
+        ps_add(out, "         Select-Object Sort-Object");
         ps_add(out, "         Measure-Object Clear-Host; exit leaves PowerShell.");
         return 0;
     }
@@ -8513,6 +8781,71 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     return started;
 }
 
+static int for_wild_match(const char *pat, const char *s)
+{
+    while (*pat != '\0') {
+        if (*pat == '*') {
+            pat++;
+            if (*pat == '\0') return 1;
+            while (*s != '\0') {
+                if (for_wild_match(pat, s)) return 1;
+                s++;
+            }
+            return for_wild_match(pat, s);
+        }
+        if (*pat == '?') {
+            if (*s == '\0') return 0;
+            pat++; s++;
+            continue;
+        }
+        if (upper(*pat) != upper(*s)) return 0;
+        pat++; s++;
+    }
+    return *s == '\0';
+}
+
+/* Expand a wildcard item (for %%i in (*.txt)) against the current directory.
+ * Immediate children only, like cmd without /S; names are returned bare. */
+static int for_wild_expand(const char *pat, char items[FOR_MAX_ITEMS][FOR_ITEM_MAX],
+                           int *n, const char *who)
+{
+    char cwd[160];
+    if (shell_path("", cwd, sizeof cwd) != 0) return 0;
+    if (cwd[0] == '\0') { cwd[0] = '/'; cwd[1] = '\0'; }
+    char prefix[192];
+    int pn = 0;
+    while (cwd[pn] != '\0' && pn < (int)sizeof prefix - 2) { prefix[pn] = cwd[pn]; pn++; }
+    if (pn == 0) prefix[pn++] = '/';
+    else if (prefix[pn - 1] != '/') prefix[pn++] = '/';
+    prefix[pn] = '\0';
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        int hit = 1;
+        for (int k = 0; k < pn; k++)
+            if (de.name[k] != prefix[k]) { hit = 0; break; }
+        if (!hit) continue;
+        const char *rest = de.name + pn;
+        if (*rest == '\0') continue;
+        int nested = 0;
+        for (const char *q = rest; *q != '\0'; q++)
+            if (*q == '/') { nested = 1; break; }
+        if (nested) continue;
+        if (!for_wild_match(pat, rest)) continue;
+        int rl = 0; while (rest[rl] != '\0') rl++;
+        if (*n >= FOR_MAX_ITEMS) {
+            for_refused(who, "more than 8 items");
+            return -1;
+        }
+        if (rl >= FOR_ITEM_MAX) {
+            for_refused(who, "an item is longer than 15 characters");
+            return -1;
+        }
+        for (int k = 0; k <= rl; k++) items[*n][k] = rest[k];
+        (*n)++;
+    }
+    return 0;
+}
+
 static int do_for(char *work, int *len, const char *who,
                   int (*exec)(char *line, int len))
 {
@@ -8578,19 +8911,35 @@ static int do_for(char *work, int *len, const char *who,
             *len = 0;
             return 0;
         }
+        char raw[128];
+        int rm = 0, wild = 0;
+        while (*p != '\0' && *p != ' ' && *p != ',' && *p != ';' && *p != ')') {
+            if (*p == '*' || *p == '?') wild = 1;
+            if (rm < (int)sizeof raw - 1) raw[rm++] = *p;
+            p++;
+        }
+        raw[rm] = '\0';
+        if (wild) {
+            if (for_wild_expand(raw, items, &n, who) < 0) {
+                *len = 0;
+                return 0;
+            }
+            continue;
+        }
         if (n >= FOR_MAX_ITEMS) {
             for_refused(who, "more than 8 items");
             *len = 0;
             return 0;
         }
         int m = 0;
-        while (*p != '\0' && *p != ' ' && *p != ',' && *p != ';' && *p != ')') {
+        while (raw[m] != '\0') {
             if (m >= FOR_ITEM_MAX - 1) {
                 for_refused(who, "an item is longer than 15 characters");
                 *len = 0;
                 return 0;
             }
-            items[n][m++] = *p++;
+            items[n][m] = raw[m];
+            m++;
         }
         items[n][m] = '\0';
         n++;
