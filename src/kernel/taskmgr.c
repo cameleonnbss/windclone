@@ -665,7 +665,7 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
     if (mx >= x + 112 && mx < x + 224 && my >= by && my < by + 26) { do_kill_selected(); return; }
     if (mx >= x + 232 && mx < x + 332 && my >= by && my < by + 26) { set_tab(TM_TAB_USERS); return; }
     if (mx >= x + 340 && mx < x + 420 && my >= by && my < by + 26) { set_tab(TM_TAB_DETAILS); return; }
-    int cy = y + 76;
+    int cy = y + 70;
     int ly = y + 86;
     if (tab == TM_TAB_DETAILS) {
         if (my >= cy - 4 && my < cy + 16) {
@@ -812,7 +812,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
     uint64_t total = pmm_total_frames();
     uint64_t freef = pmm_free_frames();
     uint64_t used = (total > freef) ? total - freef : 0;
-    int barx = x + 10, bary = y + 58, barw = w - 20, barh = 6;
+    int barx = x + 10, bary = y + 54, barw = w - 20, barh = 5;
     gfx_round_rect(barx, bary, barw, barh, 3, w11_track());
     int usedw = (total > 0) ? (int)((used * (uint64_t)barw) / total) : 0;
     if (usedw > 0) gfx_round_rect(barx, bary, usedw < barh ? barh : usedw, barh, 3, w11_accent());
@@ -858,7 +858,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
         gfx_text_ui(x + w - 120, y + 42, cpub, TM_MUTED);
     }
 
-    int cy = y + 76;
+    int cy = y + 70;
     int by = y + h - 36;
     if (tab == TM_TAB_START) {
         gfx_round_rect(x + 6, cy - 4, w - 12, 20, 5, TM_PANEL);
