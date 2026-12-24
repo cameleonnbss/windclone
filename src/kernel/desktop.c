@@ -7832,6 +7832,7 @@ int desktop_key_char(int ch)
             else if (ch == 1) explorer_select_all_inst(ei); /* Ctrl+A */
             else if (ch == 12 || ch == 20 || ch == 23) explorer_key_inst(ei, ch); /* Ctrl+L/T/W */
             else if (ch == 14) explorer_new_folder_inst(ei); /* Ctrl+Shift+N */
+            else if (ch == 16) explorer_toggle_details_inst(ei); /* Ctrl+Shift+P */
             else if (ch == 8 || ch == 127) explorer_go_parent_inst(ei); /* Backspace */
             else r = 0;
             if (r) {

@@ -50,7 +50,11 @@ static int vlen[WP_LINES];
 static int vcount;
 static int vcols = 80;
 
-static int dl;                 /* 0 none, 1 save, 2 open, 3 close confirm, 4 image */
+static int dl;                 /* 0 none, 1 save, 2 open, 3 close confirm, 4 image, 5 page setup */
+static int page_paper;         /* 0 A4, 1 Letter */
+static int page_land;          /* 0 portrait, 1 paysage */
+static int page_margin = 20;   /* millimetres: 10, 20 or 30 */
+static int dlg_paper, dlg_land, dlg_margin;
 static int preview_mode;
 static int preview_page;
 static int preview_pages = 1;
@@ -78,6 +82,44 @@ static int dlg_mode;           /* for save: 0 txt, 1 rtf */
 static int esc_state;
 static int esc_tick;
 static int esc_p1, esc_p2, esc_semi;
+
+static void rebuild(void);
+static void wp_page_dims(int *pw, int *ph)
+{
+    int w = page_paper ? 12240 : 11906;
+    int h = page_paper ? 15840 : 16838;
+    if (page_land) { int t = w; w = h; h = t; }
+    *pw = w; *ph = h;
+}
+
+static void wp_page_log(const char *tag)
+{
+    serial_write("wordpad: page setup ");
+    serial_write(tag);
+    serial_write(" paper=");
+    serial_write(page_paper ? "letter" : "a4");
+    serial_write(" orientation=");
+    serial_write(page_land ? "paysage" : "portrait");
+    serial_write(" margin=");
+    serial_write_dec((uint64_t)page_margin);
+    serial_write("\n");
+}
+
+static void wp_page_defaults(void)
+{
+    page_paper = 0; page_land = 0; page_margin = 20;
+}
+
+static void wp_page_apply(void)
+{
+    page_paper = dlg_paper ? 1 : 0;
+    page_land = dlg_land ? 1 : 0;
+    page_margin = dlg_margin == 10 || dlg_margin == 30 ? dlg_margin : 20;
+    dl = 0;
+    dirty = 1;
+    wp_page_log("applied");
+    rebuild();
+}
 
 static int prefix_w(char *s, int n)
 {
@@ -479,9 +521,17 @@ static void wp_insert_image(const char *path)
 /* Build a simple RTF document from the plain text. */
 static int build_rtf(char *out, int cap)
 {
-    static const char hdr[] = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\fs24 ";
     int o = 0;
-    for (int i = 0; hdr[i] && o < cap - 8; i++) out[o++] = hdr[i];
+    o = wp_app(out, cap, o, "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}");
+    int pwi, phi; wp_page_dims(&pwi, &phi);
+    int mtw = page_margin * 567 / 10;
+    o = wp_app(out, cap, o, "\\paperw"); o = wp_appnum(out, cap, o, pwi);
+    o = wp_app(out, cap, o, "\\paperh"); o = wp_appnum(out, cap, o, phi);
+    o = wp_app(out, cap, o, "\\margl"); o = wp_appnum(out, cap, o, mtw);
+    o = wp_app(out, cap, o, "\\margr"); o = wp_appnum(out, cap, o, mtw);
+    o = wp_app(out, cap, o, "\\margt"); o = wp_appnum(out, cap, o, mtw);
+    o = wp_app(out, cap, o, "\\margb"); o = wp_appnum(out, cap, o, mtw);
+    o = wp_app(out, cap, o, "\\fs24 ");
     uint8_t curf = 0, curs = 1, cura = 0;
     int para_start = 1;
     for (int i = 0; i < len && o < cap - 8; i++) {
@@ -576,6 +626,7 @@ static void save_to(const char *path, int rtf)
             log_path("saved", target, rn);
             serial_write("wordpad: format rtf\n");
             wp_log_format("saved");
+            wp_page_log("saved");
         }
     } else {
         r = write_all(target, buf, len);
@@ -600,6 +651,8 @@ static int load_rtf(const char *data, int n)
     uint8_t cfmt = 0, csize = 1, calign = 0;
     uint8_t clist = 0, cindent = 0;
     int o = 0, i = 0;
+    int r_pw = 0, r_ph = 0, r_ml = 0, r_mr = 0, r_mt = 0, r_mb = 0;
+    int r_seen = 0;
     while (i < n && o < WP_MAX - 1) {
         char ch = data[i];
         if (ch == '{') {
@@ -730,6 +783,18 @@ static int load_rtf(const char *data, int n)
                     calign = 2;
                 } else if (strcmp(word, "qj") == 0) {
                     calign = 3;
+                } else if (strcmp(word, "paperw") == 0 && has) {
+                    r_pw = val; r_seen = 1;
+                } else if (strcmp(word, "paperh") == 0 && has) {
+                    r_ph = val; r_seen = 1;
+                } else if (strcmp(word, "margl") == 0 && has) {
+                    r_ml = val; r_seen = 1;
+                } else if (strcmp(word, "margr") == 0 && has) {
+                    r_mr = val; r_seen = 1;
+                } else if (strcmp(word, "margt") == 0 && has) {
+                    r_mt = val; r_seen = 1;
+                } else if (strcmp(word, "margb") == 0 && has) {
+                    r_mb = val; r_seen = 1;
                 }
             } else {
                 i++;
@@ -742,6 +807,19 @@ static int load_rtf(const char *data, int n)
         i++;
     }
     buf[o] = '\0';
+    if (r_seen) {
+        int w = r_pw ? r_pw : 11906, h = r_ph ? r_ph : 16838;
+        page_land = w > h;
+        int shortw = w < h ? w : h;
+        page_paper = (shortw >= 12200) ? 1 : 0;
+        int ml = r_ml ? r_ml : (r_mr ? r_mr : 1134);
+        int mt = r_mt ? r_mt : (r_mb ? r_mb : 1134);
+        int mtw = ml > mt ? ml : mt;
+        if (mtw <= 800) page_margin = 10;
+        else if (mtw >= 1400) page_margin = 30;
+        else page_margin = 20;
+        wp_page_log("loaded");
+    }
     return o;
 }
 
@@ -767,6 +845,7 @@ static void open_path(const char *path)
     tmp[n] = '\0';
     wp_image_clear();
     wp_table_clear();
+    wp_page_defaults();
     /* UTF-16LE with BOM is converted to plain text. */
     if (n >= 2 && (unsigned char)tmp[0] == 0xFF && (unsigned char)tmp[1] == 0xFE) {
         int o = 0;
@@ -813,6 +892,7 @@ void wordpad_open(const char *path)
     preview_page = 0;
     preview_pages = 1;
     esc_state = 0;
+    wp_page_defaults();
     wp_image_clear();
     wp_table_clear();
     buf[0] = '\0';
@@ -1105,6 +1185,11 @@ void wordpad_key(int ch)
         esc_state = 0;
         if (dl) dl = 0;
     }
+    if (dl == 5) {
+        if (ch == 27) { dl = 0; serial_write("wordpad: page setup annule\n"); return; }
+        if (ch == '\n' || ch == '\r') { wp_page_apply(); return; }
+        return;
+    }
     if (dl == 3) {
         if (ch == 'y' || ch == 'Y') { if (has_file) save_to(filename, ends_ci(filename, ".rtf")); dl = 0; active = 0; return; }
         if (ch == 'n' || ch == 'N') { dl = 0; active = 0; return; }
@@ -1221,6 +1306,33 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
             if (rx >= 148 && rx < 278) { wp_prev_step(1); return; }
             if (rx >= 294 && rx < 382) { wp_prev_print(); return; }
             if (rx >= 390 && rx < 470) { wp_prev_close(); return; }
+        }
+        return;
+    }
+    if (dl == 5) {
+        int dw = 420, dh = 230;
+        int dx = wx + (ww - dw) / 2, dy = wy + 120;
+        if (my >= dy + 40 && my < dy + 66) {
+            if (mx >= dx + 90 && mx < dx + 176) { dlg_paper = 0; return; }
+            if (mx >= dx + 186 && mx < dx + 272) { dlg_paper = 1; return; }
+        }
+        if (my >= dy + 76 && my < dy + 102) {
+            if (mx >= dx + 90 && mx < dx + 190) { dlg_land = 0; return; }
+            if (mx >= dx + 200 && mx < dx + 300) { dlg_land = 1; return; }
+        }
+        if (my >= dy + 112 && my < dy + 138) {
+            if (mx >= dx + 90 && mx < dx + 172) { dlg_margin = 10; return; }
+            if (mx >= dx + 180 && mx < dx + 262) { dlg_margin = 20; return; }
+            if (mx >= dx + 270 && mx < dx + 352) { dlg_margin = 30; return; }
+        }
+        int by = dy + dh - 38;
+        if (my >= by && my < by + 26) {
+            if (mx >= dx + dw - 200 && mx < dx + dw - 110) { wp_page_apply(); return; }
+            if (mx >= dx + dw - 100 && mx < dx + dw - 12) {
+                dl = 0;
+                serial_write("wordpad: page setup annule\n");
+                return;
+            }
         }
         return;
     }
@@ -1344,6 +1456,12 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
             if (mx >= fbx && mx < fbx + 70) { wp_toggle_list(1); return; }
             if (mx >= fbx + 76 && mx < fbx + 146) { wp_toggle_list(2); return; }
             if (mx >= fbx + 152 && mx < fbx + 222) { wp_toggle_indent(); return; }
+            if (mx >= fbx + 230 && mx < fbx + 330) {
+                dl = 5;
+                dlg_paper = page_paper; dlg_land = page_land; dlg_margin = page_margin;
+                serial_write("wordpad: page setup dialog\n");
+                return;
+            }
         }
     }
     /* Table and print-preview buttons: bottom right above status bar. */
@@ -1440,7 +1558,10 @@ static void wp_draw_preview(int x, int y, int w, int h)
     int aw = w - 32, ah = h - 56 - 16;
     if (aw < 80) aw = 80;
     if (ah < 80) ah = 80;
-    int pw = 440, phh = 560;
+    int pwi, phi; wp_page_dims(&pwi, &phi);
+    int pw = 440, phh = 440 * phi / pwi;
+    if (phh > 640) phh = 640;
+    if (phh < 240) phh = 240;
     int dw = aw, dh = ah;
     if (dw * phh > dh * pw) dw = dh * pw / phh;
     else dh = dw * phh / pw;
@@ -1451,32 +1572,52 @@ static void wp_draw_preview(int x, int y, int w, int h)
     gfx_fill(dx + 4, dy + 4, dw, dh, gfx_rgb(0xB8, 0xBC, 0xC4));
     gfx_fill(dx, dy, dw, dh, gfx_rgb(0xFF, 0xFF, 0xFF));
     gfx_frame(dx, dy, dw, dh, gfx_rgb(0x90, 0x94, 0x9C));
+    int paper_w_mm = page_paper ? (page_land ? 279 : 216) : (page_land ? 297 : 210);
+    int paper_h_mm = page_paper ? (page_land ? 216 : 279) : (page_land ? 210 : 297);
+    int mgx = dw * page_margin / paper_w_mm;
+    int mgy = dh * page_margin / paper_h_mm;
+    if (mgx < 6) mgx = 6;
+    if (mgy < 6) mgy = 6;
+    gfx_frame(dx + mgx, dy + mgy, dw - 2 * mgx, dh - 2 * mgy, gfx_rgb(0xDC, 0xE0, 0xE6));
     rebuild();
+    char setup[64]; int sn = 0;
+    const char *pnm = page_paper ? "Letter" : "A4";
+    for (int i = 0; pnm[i]; i++) setup[sn++] = pnm[i];
+    setup[sn++] = ' '; setup[sn++] = '-'; setup[sn++] = ' ';
+    const char *onm = page_land ? "Paysage" : "Portrait";
+    for (int i = 0; onm[i]; i++) setup[sn++] = onm[i];
+    const char *ms = " - marges ";
+    for (int i = 0; ms[i]; i++) setup[sn++] = ms[i];
+    int mv = page_margin, md[4], mdc = 0;
+    if (mv == 0) md[mdc++] = 0;
+    while (mv > 0 && mdc < 4) { md[mdc++] = mv % 10; mv /= 10; }
+    while (mdc > 0 && sn < 58) setup[sn++] = (char)('0' + md[--mdc]);
+    setup[sn++] = ' '; setup[sn++] = 'm'; setup[sn++] = 'm'; setup[sn] = '\0';
     const char *title = has_file ? filename : "Sans titre";
-    gfx_text_ui_ellipsis(dx + 22, dy + 20, title, dw - 44, gfx_rgb(0x5C, 0x5C, 0x5C));
-    gfx_fill(dx + 22, dy + 38, dw - 44, 1, gfx_rgb(0xD0, 0xD0, 0xD0));
-    int lh = (dh - 92) / WP_PREV_LINES;
-    if (lh < 10) lh = 10;
+    gfx_text_ui_ellipsis(dx + mgx + 4, dy + 8, title, dw - 2 * mgx - 8, gfx_rgb(0x5C, 0x5C, 0x5C));
+    gfx_text_ui(dx + mgx + 4, dy + 22, setup, gfx_rgb(0x00, 0x67, 0xC0));
+    int lh = (dh - 2 * mgy - 16) / WP_PREV_LINES;
+    if (lh < 8) lh = 8;
     if (lh > 16) lh = 16;
     int first = preview_page * WP_PREV_LINES;
     int last = first + WP_PREV_LINES;
     if (last > vcount) last = vcount;
-    int ly = dy + 50;
+    int ly = dy + mgy + 4;
     char tmp[512];
-    for (int li = first; li < last && ly + 12 < dy + dh - 24; li++, ly += lh) {
+    int maxc = (dw - 2 * mgx - 12) / 7;
+    if (maxc > 510) maxc = 510;
+    if (maxc < 4) maxc = 4;
+    for (int li = first; li < last && ly + lh <= dy + dh - mgy; li++, ly += lh) {
         int st = vstart[li], ln = vlen[li];
-        int maxc = (dw - 44) / 7;
-        if (maxc > 510) maxc = 510;
-        if (maxc < 4) maxc = 4;
         int n = ln < maxc ? ln : maxc;
         for (int k = 0; k < n; k++) {
             char c = buf[st + k];
             tmp[k] = (c == '\t') ? ' ' : c;
         }
         tmp[n] = '\0';
-        gfx_text_ui_ellipsis(dx + 22, ly, tmp, dw - 44, gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui_ellipsis(dx + mgx + 4, ly, tmp, dw - 2 * mgx - 8, gfx_rgb(0x1A, 0x1A, 0x1A));
     }
-    gfx_text_ui(dx + (dw - gfx_text_ui_width(pg)) / 2, dy + dh - 20, pg,
+    gfx_text_ui(dx + (dw - gfx_text_ui_width(pg)) / 2, dy + dh - 16, pg,
                 gfx_rgb(0x5C, 0x5C, 0x5C));
 }
 
@@ -1484,7 +1625,13 @@ void wordpad_draw(int x, int y, int w, int h)
 {
     if (!active) return;
     if (preview_mode) { wp_draw_preview(x, y, w, h); return; }
-    int newcols = (w - 28) / 7;
+    int paper_ratio = 1000;
+    if (page_paper) paper_ratio = page_land ? 1331 : 1028;
+    else paper_ratio = page_land ? 1414 : 1000;
+    int moff = (20 - page_margin) * 2;
+    int content_w = (w - 28 + moff) * paper_ratio / 1000;
+    if (content_w < 56) content_w = 56;
+    int newcols = content_w / 7;
     if (newcols < 8) newcols = 8;
     if (newcols != vcols) {
         vcols = newcols;
@@ -1537,6 +1684,13 @@ void wordpad_draw(int x, int y, int w, int h)
             gfx_text_ui(fbx + fb[i].dx + 8, fby + 6, fb[i].label, fg);
         }
     }
+    /* Mise en page button, between list controls and the right-hand buttons. */
+    {
+        int pgbx = x + 10 + 230, pgby = y + h - 62;
+        gfx_fill(pgbx, pgby, 100, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
+        gfx_frame(pgbx, pgby, 100, 26, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(pgbx + 7, pgby + 6, "Mise en page", gfx_rgb(0x1A, 0x1A, 0x1A));
+    }
     /* size selector */
     const char *sizes[3] = { "P", "M", "G" };
     for (int i = 0; i < 3; i++) {
@@ -1561,6 +1715,20 @@ void wordpad_draw(int x, int y, int w, int h)
     if (ah < 1) ah = 1;
     gfx_fill(ax, ay, aw, ah, gfx_rgb(0xFF, 0xFF, 0xFF));
     gfx_frame(ax, ay, aw, ah, gfx_rgb(0xC8, 0xCC, 0xD2));
+    {
+        int gx = ax + 8 + (page_margin - 20);
+        if (gx < ax + 2) gx = ax + 2;
+        int gr = ax + aw - 8 - (page_margin - 20);
+        if (gr > ax + aw - 2) gr = ax + aw - 2;
+        if (gr <= gx + 20) gr = gx + 20;
+        gfx_fill(gx, ay + 3, 1, ah - 6, gfx_rgb(0xD8, 0xDC, 0xE2));
+        gfx_fill(gr, ay + 3, 1, ah - 6, gfx_rgb(0xD8, 0xDC, 0xE2));
+        if (page_margin != 20) {
+            int gy = ay + 6 + (page_margin - 20) / 2;
+            if (gy > ay + ah - 4) gy = ay + ah - 4;
+            gfx_fill(gx, gy, gr - gx, 1, gfx_rgb(0xE4, 0xE7, 0xEC));
+        }
+    }
     rebuild();
     int lines_per_page = (ah - 12) / 16;
     if (lines_per_page < 1) lines_per_page = 1;
@@ -1745,10 +1913,65 @@ void wordpad_draw(int x, int y, int w, int h)
     if (dirty) { line[n++] = ' '; line[n++] = '*'; }
     line[n] = '\0';
     gfx_text_ui(ax + 2, y + h - 22, line, gfx_rgb(0x1A, 0x1A, 0x1A));
-    gfx_text_ui(ax + aw - 150, y + h - 22, status, gfx_rgb(0x5C, 0x5C, 0x5C));
+    {
+        char pl[48]; int pn = 0;
+        const char *pp = page_paper ? "Letter" : "A4";
+        for (int i = 0; pp[i]; i++) pl[pn++] = pp[i];
+        pl[pn++] = ' ';
+        const char *oo = page_land ? "Paysage" : "Portrait";
+        for (int i = 0; oo[i]; i++) pl[pn++] = oo[i];
+        const char *mm = " mm";
+        for (int i = 0; mm[i]; i++) pl[pn++] = mm[i];
+        pl[pn] = '\0';
+        char ml[48]; int mn = 0;
+        const char *mp = "Marges ";
+        for (int i = 0; mp[i]; i++) ml[mn++] = mp[i];
+        int mv = page_margin, mdig[4], md = 0;
+        if (mv == 0) mdig[md++] = 0;
+        while (mv > 0 && md < 4) { mdig[md++] = mv % 10; mv /= 10; }
+        while (md > 0 && mn < 40) ml[mn++] = (char)('0' + mdig[--md]);
+        for (int i = 0; mm[i]; i++) ml[mn++] = mm[i];
+        ml[mn] = '\0';
+        gfx_text_ui(ax + aw - 330, y + h - 22, pl, gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(ax + aw - 220, y + h - 22, ml, gfx_rgb(0x5C, 0x5C, 0x5C));
+    }
+    gfx_text_ui(ax + aw - 110, y + h - 22, status, gfx_rgb(0x5C, 0x5C, 0x5C));
 
     /* Dialog */
-    if (dl) {
+    if (dl == 5) {
+        int dw = 420, dh = 230;
+        int dx = x + (w - dw) / 2, dy = y + 120;
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 50);
+        gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF6, 0xF7, 0xF9));
+        gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
+        gfx_text_ui_bold(dx + 14, dy + 12, "Mise en page", gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui(dx + 14, dy + 48, "Papier", gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(dx + 14, dy + 84, "Orientation", gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(dx + 14, dy + 120, "Marges", gfx_rgb(0x5C, 0x5C, 0x5C));
+        struct { int x, y, w, on; const char *lab; } pb[7] = {
+            { 90, 40, 86, dlg_paper == 0, "A4" },
+            { 186, 40, 86, dlg_paper == 1, "Letter" },
+            { 90, 76, 100, dlg_land == 0, "Portrait" },
+            { 200, 76, 100, dlg_land == 1, "Paysage" },
+            { 90, 112, 82, dlg_margin == 10, "Etroite" },
+            { 180, 112, 82, dlg_margin == 20, "Normale" },
+            { 270, 112, 82, dlg_margin == 30, "Large" },
+        };
+        for (int i = 0; i < 7; i++) {
+            int bx = dx + pb[i].x, by = dy + pb[i].y;
+            gfx_fill(bx, by, pb[i].w, 26, pb[i].on ? gfx_rgb(0x00, 0x67, 0xC0) : gfx_rgb(0xFA, 0xFA, 0xFA));
+            gfx_frame(bx, by, pb[i].w, 26, gfx_rgb(0x80, 0x80, 0x80));
+            int lw = gfx_text_ui_width(pb[i].lab);
+            gfx_text_ui(bx + (pb[i].w - lw) / 2, by + 7, pb[i].lab,
+                        pb[i].on ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A));
+        }
+        int by = dy + dh - 38;
+        gfx_fill(dx + dw - 200, by, 90, 26, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(dx + dw - 188, by + 5, tr("ok"), gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_fill(dx + dw - 100, by, 88, 26, gfx_rgb(0xEA, 0xEA, 0xEA));
+        gfx_frame(dx + dw - 100, by, 88, 26, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(dx + dw - 84, by + 5, tr("cancel"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    } else if (dl) {
         int dw = 420, dh = 150;
         int dx = x + (w - dw) / 2, dy = y + 120;
         gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 50);
