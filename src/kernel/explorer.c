@@ -37,12 +37,12 @@
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
  * desktop's private header to draw a list. */
-#define C_INK_CHROME    (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
-#define C_MUTED_CHROME  (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
-#define C_BORDER_CHROME (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0)))
+#define C_INK_CHROME    (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A)))
+#define C_MUTED_CHROME  (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xB0, 0xB0, 0xB0) : gfx_rgb(0x5F, 0x5F, 0x5F)))
+#define C_BORDER_CHROME (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0x3D, 0x3D, 0x3D) : gfx_rgb(0xE5, 0xE5, 0xE5)))
 #define C_WHITE_CHROME  (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 #define C_BLACK_CHROME  gfx_rgb(0x00, 0x00, 0x00)
-#define C_ACCENT_CHROME (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : gfx_rgb(0x00, 0x78, 0xD4))
+#define C_ACCENT_CHROME (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : desktop_accent_color())
 #define C_SIDE_CHROME   (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x25, 0x25, 0x25) : gfx_rgb(0xF7, 0xF7, 0xF7)))
 #define C_HOVER_CHROME  (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xED, 0xED, 0xED)))
 #define C_ACTIVE_CHROME (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xE8, 0xF1, 0xFB)))
@@ -5111,7 +5111,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
     int tabx = x + 4;
     for (int t = 0; t < ex_tab_count; t++) {
         int tw = 120;
-        uint32_t bg = (t == ex_tab_active) ? C_WHITE_CHROME : gfx_rgb(0xD8, 0xD8, 0xD8);
+        uint32_t bg = (t == ex_tab_active) ? C_WHITE_CHROME
+                    : (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xD8, 0xD8, 0xD8));
         if (ex_tab_drag_active && t == ex_tab_drag_from) bg = C_HOVER_CHROME;
         if (ex_tab_drop_hot == t) bg = C_SEL_CHROME;
         gfx_round_rect(tabx, y + 2, tw, 20, 4, bg);
@@ -5127,7 +5128,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
         gfx_fill(ix + 90, y + 2, 3, 20, C_ACCENT_CHROME);
     }
     if (ex_tab_count < 4) {
-        gfx_round_rect(tabx, y + 2, 24, 20, 4, gfx_rgb(0xE8, 0xE8, 0xE8));
+        gfx_round_rect(tabx, y + 2, 24, 20, 4,
+                       desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xE8, 0xE8, 0xE8));
         gfx_text_ui(tabx + 8, y + 7, "+", C_INK_CHROME);
     }
     /* Command bar: onglet Accueil et ruban compact. */
@@ -5705,12 +5707,13 @@ static void explorer_draw_body(int x, int y, int w, int h)
         /* A warning or an error in the status line carries the Windows badge
          * that means it, so the message is not only a colour change. */
         enum wc_icon badge = WC_ICON_COUNT;
+        int warn = ex_contains(status, "introuvable") ||
+                   ex_contains(status, tr("annule")) ||
+                   ex_contains(status, "protege") ||
+                   ex_contains(status, "impossible");
         if (ex_filter_len > 0)
             badge = WC_ICON_SEARCH;
-        else if (status != ex_status)
-            badge = WC_ICON_WARNING;
-        else if (ex_contains(status, "introuvable") ||
-                 ex_contains(status, tr("annule")))
+        else if (warn)
             badge = WC_ICON_ERROR;
         if (badge != WC_ICON_COUNT)
             gfx_blit_argb(wc_icon_pixels(badge, 16), 16, cx0 + 12, sy + 6);
@@ -5718,21 +5721,21 @@ static void explorer_draw_body(int x, int y, int w, int h)
         int stmax = cx0 + list_cw - 12 - stx - 250;
         if (stmax < 40) stmax = 40;
         gfx_text_ui_ellipsis(stx, sy + 7, status, stmax,
-                    (ex_filter_len == 0 && status != ex_status) ? gfx_rgb(0xB0, 0x4A, 0x00) : C_MUTED_CHROME);
+                    warn ? gfx_rgb(0xB0, 0x4A, 0x00) : C_MUTED_CHROME);
     }
     /* count */
     char cnt[96]; int ci=0;
-    /* number */
-    int n=ex_count; char tmp[12]; int ti=0;
-    if(n==0) tmp[ti++]='0';
-    else { int m=n; char r[12]; int rt=0; while(m>0){r[rt++]='0'+m%10;m/=10;} while(rt>0) tmp[ti++]=r[--rt]; }
-    tmp[ti]='\0';
-    for(int i=0;tmp[i];i++) cnt[ci++]=tmp[i];
-    const char *suf = tr("_elements");
-    for(int i=0;suf[i];i++) cnt[ci++]=suf[i];
     int selc = 0;
     for (int i = 0; i < ex_count; i++) if (ex_selected[i]) selc++;
     if (selc > 0) {
+        /* number */
+        int n=ex_count; char tmp[12]; int ti=0;
+        if(n==0) tmp[ti++]='0';
+        else { int m=n; char r[12]; int rt=0; while(m>0){r[rt++]='0'+m%10;m/=10;} while(rt>0) tmp[ti++]=r[--rt]; }
+        tmp[ti]='\0';
+        for(int i=0;tmp[i];i++) cnt[ci++]=tmp[i];
+        const char *suf = tr("_elements");
+        for(int i=0;suf[i];i++) cnt[ci++]=suf[i];
         const char *sep = ", ";
         for (int i = 0; sep[i]; i++) cnt[ci++] = sep[i];
         /* number */
@@ -5751,12 +5754,12 @@ static void explorer_draw_body(int x, int y, int w, int h)
         char tsz[20];
         if (totale > 4294967295ULL) totale = 4294967295ULL;
         ex_fmt_size((unsigned)totale, tsz);
-        const char *tl = " - Taille totale ";
+        const char *tl = ci ? " - Taille totale " : "Taille totale ";
         for (int i = 0; tl[i] && ci < 60; i++) cnt[ci++] = tl[i];
         for (int i = 0; tsz[i] && ci < 70; i++) cnt[ci++] = tsz[i];
     }
     cnt[ci]='\0';
-    gfx_text_ui(cx0 + list_cw - gfx_text_ui_width(cnt) - 12, sy + 7, cnt, C_MUTED_CHROME);
+    gfx_text_ui(cx0 + list_cw - 126 - gfx_text_ui_width(cnt), sy + 7, cnt, C_MUTED_CHROME);
     int pages = (ex_count + vis - 1) / vis;
     if (pages < 1) pages = 1;
     int curpage = ex_page / vis + 1;

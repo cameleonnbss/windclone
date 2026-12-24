@@ -291,11 +291,11 @@ static int corner_inset(int dy, int r)
     return inset;
 }
 
-/* `top` and `bottom` pick which corners are rounded: the title bar's pair, a
- * panel's four, or neither (which is then just a fill). The rows in the middle
- * of the box are always full width. */
-static void round_box(int x, int y, int w, int h, int r, int top, int bottom,
-                      uint32_t rgb)
+/* `corners` picks which corners are rounded: bit 0 top-left, bit 1 top-right,
+ * bit 2 bottom-left, bit 3 bottom-right. The rows in the middle of the box are
+ * always full width. */
+static void round_box_mask(int x, int y, int w, int h, int r, int corners,
+                           uint32_t rgb)
 {
     if (fb == NULL || w <= 0 || h <= 0)
         return;
@@ -305,25 +305,135 @@ static void round_box(int x, int y, int w, int h, int r, int top, int bottom,
     if (r <= 0) { gfx_fill(x, y, w, h, rgb); return; }
 
     for (int row = 0; row < h; row++) {
-        int inset = 0;
-        if (top && row < r)
-            inset = corner_inset(row, r);
-        else if (bottom && row >= h - r)
-            inset = corner_inset(h - 1 - row, r);
-        if (inset * 2 >= w)
+        int il = 0, ir = 0;
+        if (row < r) {
+            int ins = corner_inset(row, r);
+            if (corners & 1) il = ins;
+            if (corners & 2) ir = ins;
+        }
+        if (row >= h - r) {
+            int ins = corner_inset(h - 1 - row, r);
+            if (corners & 4) il = ins;
+            if (corners & 8) ir = ins;
+        }
+        if (il + ir >= w)
             continue;                       /* nothing of this row survives */
-        gfx_fill(x + inset, y + row, w - 2 * inset, 1, rgb);
+        gfx_fill(x + il, y + row, w - il - ir, 1, rgb);
     }
 }
 
 void gfx_round_rect(int x, int y, int w, int h, int r, uint32_t rgb)
 {
-    round_box(x, y, w, h, r, 1, 1, rgb);
+    round_box_mask(x, y, w, h, r, 15, rgb);
 }
 
 void gfx_round_top(int x, int y, int w, int h, int r, uint32_t rgb)
 {
-    round_box(x, y, w, h, r, 1, 0, rgb);
+    round_box_mask(x, y, w, h, r, 3, rgb);
+}
+
+void gfx_round_corner(int x, int y, int w, int h, int r, int corners,
+                      uint32_t rgb)
+{
+    round_box_mask(x, y, w, h, r, corners, rgb);
+}
+
+void gfx_round_blend_rect(int x, int y, int w, int h, int r, uint32_t rgb,
+                          int alpha)
+{
+    if (fb == NULL || w <= 0 || h <= 0 || alpha <= 0)
+        return;
+    if (alpha >= 255) { round_box_mask(x, y, w, h, r, 15, rgb); return; }
+    if (r <= 0) { gfx_blend_rect(x, y, w, h, rgb, alpha); return; }
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    for (int row = 0; row < h; row++) {
+        int ins = 0;
+        if (row < r) ins = corner_inset(row, r);
+        else if (row >= h - r) ins = corner_inset(h - 1 - row, r);
+        if (ins * 2 >= w) continue;
+        gfx_blend_rect(x + ins, y + row, w - 2 * ins, 1, rgb, alpha);
+    }
+}
+
+static int gfx_isqrt(int v)
+{
+    int r = 0, bit = 1 << 15;
+    while (bit > v)
+        bit >>= 1;
+    while (bit != 0) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 1;
+    }
+    return r;
+}
+
+/* Signed distance to a rounded rectangle, blurred outward. Edge bands use the
+ * linear distance; only the four corner squares need the square root, so the
+ * shadow stays cheap under emulation while every pixel blends once over the
+ * wallpaper. */
+void gfx_shadow_round(int x, int y, int w, int h, int r, int spread, int dy,
+                      int alpha)
+{
+    if (fb == NULL || w <= 0 || h <= 0 || spread <= 0 || alpha <= 0)
+        return;
+    if (r < 0) r = 0;
+    int bx0 = x - spread, by0 = y + dy - spread;
+    int bx1 = x + w + spread, by1 = y + h + dy + spread;
+    if (bx0 < cl_x0) bx0 = cl_x0;
+    if (by0 < cl_y0) by0 = cl_y0;
+    if (bx1 > cl_x1) bx1 = cl_x1;
+    if (by1 > cl_y1) by1 = cl_y1;
+    if (bx0 >= bx1 || by0 >= by1)
+        return;
+
+    int cx = x + w / 2, cy = y + dy + h / 2;
+    int hx = w / 2 - r, hy = h / 2 - r;
+    if (hx < 0) hx = 0;
+    if (hy < 0) hy = 0;
+    int denom = spread * spread;
+
+    for (int py = by0; py < by1; py++) {
+        uint32_t *line = tgt != NULL
+            ? tgt + (uint32_t)py * (uint32_t)tgt_stride
+            : (uint32_t *)fb + (uint32_t)py * stride_px;
+        int ddy = py - cy;
+        if (ddy < 0) ddy = -ddy;
+        int ay = ddy - hy;
+        for (int px = bx0; px < bx1; px++) {
+            int ddx = px - cx;
+            if (ddx < 0) ddx = -ddx;
+            int ax = ddx - hx;
+            int sdf;
+            if (ax <= 0 && ay <= 0)
+                continue;                   /* inside: the window covers it */
+            if (ay <= 0)
+                sdf = ax - r;
+            else if (ax <= 0)
+                sdf = ay - r;
+            else
+                sdf = gfx_isqrt(ax * ax + ay * ay) - r;
+            if (sdf <= 0 || sdf >= spread)
+                continue;
+            int t = spread - sdf;
+            int a = alpha * t * t / denom;
+            if (a <= 0)
+                continue;
+            uint32_t d = line[px];
+            int dr = (int)((d >> 16) & 0xFF);
+            int dg = (int)((d >> 8) & 0xFF);
+            int db = (int)(d & 0xFF);
+            dr = (dr * (255 - a) + 127) / 255;
+            dg = (dg * (255 - a) + 127) / 255;
+            db = (db * (255 - a) + 127) / 255;
+            line[px] = gfx_rgb((uint8_t)dr, (uint8_t)dg, (uint8_t)db);
+        }
+    }
 }
 
 void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int stride)
