@@ -20,6 +20,8 @@
 #include "disk.h"
 #include "fat.h"
 #include "proc.h"
+#include "unixfs.h"
+#include "procfs.h"
 
 /* FAT files opened through the VFS are buffered in one static buffer per
  * descriptor and flushed (whole file, atomically via the FAT driver) on
@@ -41,6 +43,10 @@ struct open_file {
     int             fat;       /* 1 = backed by a FAT volume */
     int             fat_vol;
     int             fat_dirty;
+    int             refs;      /* descriptor references (dup/fork share it) */
+    int             procfs;    /* 1 = virtual /proc or /sys file               */
+    int             append;    /* WC_O_APPEND: write at current end             */
+    char            proc_path[TMPFS_NAME_MAX];
     char            fat_path[VFS_FAT_PATH_MAX];
 };
 
@@ -138,6 +144,8 @@ static struct open_file *live_file(int fd)
 
 static uint64_t current_size(const struct open_file *f)
 {
+    if (f->procfs)
+        return procfs_size(f->proc_path);
     if (f->fat)
         return f->size;
     return f->tidx >= 0 ? tmpfs_size(f->tidx) : f->size;
@@ -187,6 +195,7 @@ static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags)
     uint8_t *buf = fat_bufs[slot_i];
     memset(f, 0, sizeof *f);
     f->used = 1;
+    f->refs = 1;
     f->owner = vfs_owner();
 
     uint64_t size = exists ? e.size : 0;
@@ -241,6 +250,7 @@ static struct open_file *reserve(void)
     for (int i = 0; i < VFS_MAX_OPEN; i++) {
         if (slots[i].used)
             continue;
+        memset(&slots[i], 0, sizeof slots[i]);
         slots[i].used = 1;
         live++;
         return &slots[i];
@@ -270,6 +280,35 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     const int create = (flags & WC_O_CREAT) != 0;
     const int excl   = (flags & WC_O_EXCL) != 0;
     const int trunc  = (flags & WC_O_TRUNC) != 0;
+    const int append = (flags & WC_O_APPEND) != 0;
+
+    /* Virtual /proc and /sys files: read-only, generated on demand. */
+    if (procfs_exists(path)) {
+        if (want_write)
+            return WC_EPERM;
+        if (create && excl)
+            return WC_EEXIST;
+        if (procfs_isdir(path))
+            return WC_EISDIR;
+        struct open_file *f = reserve();
+        if (f == NULL)
+            return WC_EMFILE;
+        f->refs = 1;
+        f->owner = vfs_owner();
+        f->procfs = 1;
+        f->tidx = -1;
+        f->size = procfs_size(path);
+        size_t pl = strlen(path);
+        if (pl >= sizeof f->proc_path)
+            pl = sizeof f->proc_path - 1;
+        memcpy(f->proc_path, path, pl);
+        f->proc_path[pl] = '\0';
+        return (int64_t)(3 + (int)(f - slots));
+    }
+
+    /* A directory is never a byte stream. */
+    if (unixfs_isdir(path) == 1)
+        return WC_EISDIR;
 
     char name[TMPFS_NAME_MAX];
     const struct initrd_file *file = initrd_find(path);
@@ -288,6 +327,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         struct open_file *f = reserve();
         if (f == NULL)
             return WC_EMFILE;
+        f->refs     = 1;
         f->owner    = vfs_owner();
         f->data     = file->data;
         f->writable = NULL;
@@ -306,12 +346,8 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
 
     int idx = tmpfs_lookup(name);
     int made_it = 0;
-    if (idx >= 0 && tmpfs_isdir(name) == 1 && want_write) {
-        /* Opening a directory for writing is not a file operation. Windows
-         * says "access denied" and so does this, rather than storing bytes in
-         * a name that only exists to group other names. */
-        return WC_EPERM;
-    }
+    if (idx >= 0 && tmpfs_isdir(name) == 1)
+        return WC_EISDIR;
     if (idx < 0) {
         if (!create)
             return WC_ENOENT;
@@ -323,8 +359,9 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         return WC_EEXIST;         /* O_EXCL only means something next to O_CREAT,
                                    * and this is the case it exists for */
     }
-    if (want_write && tmpfs_readonly(idx))
-        return WC_EPERM;          /* attribute Lecture seule refuses writes */
+    if (want_write && (tmpfs_readonly(idx) ||
+                       (tmpfs_mode(idx) && (tmpfs_mode(idx) & 0222u) == 0)))
+        return WC_EPERM;          /* attribute Lecture seule or chmod 444 */
     if (trunc && want_write && idx >= 0)
         tmpfs_truncate(idx);
     /* O_TRUNC on a read-only open is ignored rather than obeyed. A flag that
@@ -341,13 +378,15 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
             tmpfs_remove(name);
         return WC_EMFILE;
     }
+    f->refs     = 1;
     f->owner    = vfs_owner();
     f->data     = tmpfs_data(idx);
     f->writable = want_write ? tmpfs_data(idx) : NULL;
     f->tidx     = idx;
     f->gen      = tmpfs_gen(idx);
     f->size     = tmpfs_size(idx);
-    f->offset   = 0;
+    f->append   = append && want_write;
+    f->offset   = f->append ? current_size(f) : 0;
     return (int64_t)(3 + (int)(f - slots));
 }
 
@@ -361,6 +400,8 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
 
     /* A read past the end is 0 bytes, not an error: that is how a caller
      * loop finds EOF without special-casing the last chunk. */
+    if (f->procfs)
+        return procfs_read(f->proc_path, off, buf, len);
     const uint64_t size = current_size(f);
     if (off >= size)
         return 0;
@@ -498,12 +539,7 @@ int vfs_exists(const char *path)
         struct fat_entry e;
         return fat_stat(fatvol, rpath, &e) == FAT_OK ? 1 : 0;
     }
-    if (initrd_find(rpath) != NULL)
-        return 1;
-    char name[TMPFS_NAME_MAX];
-    if (tmpfs_norm(rpath, name, sizeof name) != 0)
-        return 0;
-    return tmpfs_lookup(name) >= 0 ? 1 : 0;
+    return unixfs_exists(rpath);
 }
 
 /* One entry of the file layer by position. The writable store comes first and
@@ -696,8 +732,10 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
         return WC_EBADF;
     if (buf == NULL)
         return WC_EFAULT;
-    if (f->writable == NULL)
-        return WC_EBADF;      /* opened read-only: the same answer Linux gives */
+    if (f->procfs || f->writable == NULL)
+        return WC_EBADF;      /* read-only object or read-only open */
+    if (f->append)
+        f->offset = current_size(f);
 
     if (f->fat) {
         if (len == 0) return 0;
@@ -728,6 +766,10 @@ int64_t vfs_close(int fd)
     struct open_file *f = slot_of(fd);
     if (f == NULL)
         return WC_EBADF;
+    if (f->refs > 1) {
+        f->refs--;
+        return 0;
+    }
 
     int64_t result = 0;
     if (f->fat && f->fat_dirty) {
@@ -747,8 +789,21 @@ int64_t vfs_close(int fd)
     f->size = f->offset = 0;
     f->fat = 0;
     f->fat_dirty = 0;
+    f->refs = 0;
+    f->procfs = 0;
+    f->append = 0;
+    f->proc_path[0] = '\0';
     live--;
     return result;
+}
+
+int vfs_ref(int fd)
+{
+    struct open_file *f = slot_of(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    f->refs++;
+    return 0;
 }
 
 int64_t vfs_size(int fd)
@@ -833,18 +888,50 @@ int64_t vfs_remove(const char *path)
         return fat_delete(fatvol, rpath);
     }
     char name[TMPFS_NAME_MAX];
+    if (unixfs_is_std_dir(rpath) || procfs_exists(rpath))
+        return WC_EPERM;
 
     int64_t r = store_only(rpath, name, sizeof name);
     if (r < 0)
         return r;
 
     int idx = tmpfs_lookup(name);
-    if (idx < 0)
+    if (idx < 0) {
+        if (unixfs_isdir(rpath) == 1)
+            return WC_EPERM;          /* archive directory stays read-only */
         return WC_ENOENT;
+    }
     if (holds_file(idx))
         return WC_EBUSY;
     if (tmpfs_isdir(name) == 1 && tmpfs_has_children(name))
         return WC_EBUSY;              /* Explorer says "dossier non vide" */
+    return tmpfs_remove(name);
+}
+
+int64_t vfs_rmdir(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0 || unixfs_is_std_dir(rpath) || procfs_exists(rpath))
+        return WC_EPERM;
+    char name[TMPFS_NAME_MAX];
+    int64_t r = store_only(rpath, name, sizeof name);
+    if (r < 0)
+        return r;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0)
+        return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
+    if (tmpfs_isdir(name) != 1)
+        return WC_ENOTDIR;
+    if (tmpfs_has_children(name))
+        return WC_ENOTEMPTY;
+    if (holds_file(idx))
+        return WC_EBUSY;
     return tmpfs_remove(name);
 }
 
@@ -862,6 +949,8 @@ int64_t vfs_mkdir(const char *path)
         return fat_mkdir(fatvol, rpath);
     }
     char name[TMPFS_NAME_MAX];
+    if (unixfs_isdir(rpath) == 1 || procfs_exists(rpath))
+        return WC_EEXIST;
 
     int64_t r = store_only(rpath, name, sizeof name);
     if (r < 0)
@@ -871,6 +960,78 @@ int64_t vfs_mkdir(const char *path)
      * worked and every later one created a directory but showed an error. */
     int made = tmpfs_mkdir(name);
     return made < 0 ? made : 0;
+}
+
+int64_t vfs_stat(const char *path, struct wc_stat *st)
+{
+    if (path == NULL || path[0] == '\0' || st == NULL)
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0)
+        return WC_ENOENT;
+    return unixfs_stat(rpath, st);
+}
+
+int64_t vfs_chmod(const char *path, uint32_t mode)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0 || initrd_find(rpath) != NULL ||
+        unixfs_is_std_dir(rpath) || procfs_exists(rpath))
+        return WC_EPERM;
+    char name[TMPFS_NAME_MAX];
+    rr = tmpfs_norm(rpath, name, sizeof name);
+    if (rr != 0) return rr;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0)
+        return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
+    uint32_t type = tmpfs_isdir(name) == 1 ? WC_S_IFDIR : WC_S_IFREG;
+    tmpfs_set_mode(idx, type | (mode & 0777u));
+    return 0;
+}
+
+int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)
+{
+    if (path == NULL || path[0] == '\0' || out == NULL)
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0)
+        return WC_ENOTDIR;
+    return unixfs_readdir(rpath, index, out);
+}
+
+int64_t vfs_seek(int fd, int64_t off, int whence)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    int64_t base;
+    if (whence == WC_SEEK_SET)
+        base = 0;
+    else if (whence == WC_SEEK_CUR)
+        base = (int64_t)f->offset;
+    else if (whence == WC_SEEK_END)
+        base = (int64_t)current_size(f);
+    else
+        return WC_EINVAL;
+    int64_t target = base + off;
+    if (target < 0)
+        return WC_EINVAL;
+    f->offset = (uint64_t)target;
+    return target;
 }
 
 /* --- recursive copy --------------------------------------------------- */
@@ -1101,8 +1262,6 @@ int64_t vfs_copy_path(const char *from, const char *to,
 
 int vfs_isdir(const char *path)
 {
-    char name[TMPFS_NAME_MAX];
-
     if (path == NULL || path[0] == '\0')
         return 0;
     char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
@@ -1118,11 +1277,7 @@ int vfs_isdir(const char *path)
         if (sr != FAT_OK) return -1;
         return e.is_dir ? 1 : 0;
     }
-    if (initrd_find(rpath) != NULL)
-        return 0;
-    if (tmpfs_norm(rpath, name, sizeof name) != 0)
-        return -1;
-    return tmpfs_isdir(name);
+    return unixfs_isdir(rpath);
 }
 
 static int64_t remove_tmpfs_tree(const char *path)

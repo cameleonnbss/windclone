@@ -315,9 +315,10 @@ void irq_handler(struct regs *r)
             return;
     }
 
-    if (irq == 0)
+    if (irq == 0) {
         timer_tick();
-    else if (irq == 1)
+        proc_sleep_tick();         /* wake sleep() deadlines on the tick */
+    } else if (irq == 1)
         keyboard_irq();
     else if (irq == 12)
         mouse_irq();          /* PS/2 aux channel */

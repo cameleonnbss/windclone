@@ -46,7 +46,7 @@
 /* fd 3 .. 3+VFS_MAX_OPEN-1. Small on purpose: there is no process table to
  * grow into yet, and a fixed array is what lets a syscall path allocate
  * nothing while interrupts stay enabled. */
-#define VFS_MAX_OPEN 8
+#define VFS_MAX_OPEN 24
 
 /* Called after initrd_init(): the descriptor table itself has no backing
  * store, only slots. */
@@ -178,6 +178,14 @@ int64_t vfs_dirent(uint64_t index, struct wc_dirent *out);
  * `2>` existed; the shell's router uses it to send stderr somewhere else. */
 typedef void (*vfs_sink_fn)(int fd, const char *data, uint64_t len);
 void vfs_set_console_sink(vfs_sink_fn fn);
+
+/* Unix compatibility layer: shared references, stat, chmod, directories. */
+int vfs_ref(int fd);
+int64_t vfs_stat(const char *path, struct wc_stat *st);
+int64_t vfs_chmod(const char *path, uint32_t mode);
+int64_t vfs_rmdir(const char *path);
+int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out);
+int64_t vfs_seek(int fd, int64_t off, int whence);
 
 /* Live descriptors, for the boot report and for leaking tests. */
 unsigned vfs_open_count(void);

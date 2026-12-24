@@ -20,6 +20,10 @@
 #include "log.h"         /* kerror: fault journal entries */
 #include "gdt.h"         /* per-task RSP0 (kernel stack per TSS) */
 #include "net.h"         /* net_udp_release_pid: close sockets owned by a dead pid */
+#include "fds.h"
+#include "pipes.h"
+#include "timer.h"
+#include "unixfs.h"
 
 void panic(const char *why);
 
@@ -125,6 +129,7 @@ static int visit_slices;
 /* Defined with the async block below, but used by the switch and the tick's
  * preempt, so it is forward-declared here. */
 static void sched_unwind_to_idle(int free_idx);
+static void sched_switch(struct syscall_frame *f, int mode, int code);
 
 /* --- helpers ---------------------------------------------------------- */
 
@@ -139,6 +144,73 @@ static void name_copy(char *dst, const char *src)
     for (; i + 1 < PROC_NAME_MAX && src[i]; i++)
         dst[i] = src[i];
     dst[i] = '\0';
+}
+
+/* --- per-process environment (Unix layer) ----------------------------- */
+
+static void small_copy(char *dst, unsigned cap, const char *src)
+{
+    unsigned i = 0;
+    if (cap == 0)
+        return;
+    if (src != NULL)
+        for (; i + 1 < cap && src[i]; i++)
+            dst[i] = src[i];
+    dst[i] = '\0';
+}
+
+static int env_find(struct proc *p, const char *name)
+{
+    for (int i = 0; i < PROC_ENV_MAX; i++) {
+        if (!p->env[i].used)
+            continue;
+        if (strncmp(p->env[i].name, name, PROC_ENV_NAME) == 0 &&
+            p->env[i].name[PROC_ENV_NAME - 1] == '\0')
+            return i;
+        if (strcmp(p->env[i].name, name) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static int env_set_in(struct proc *p, const char *name, const char *value)
+{
+    if (name == NULL || name[0] == '\0' || strlen(name) >= PROC_ENV_NAME)
+        return WC_EINVAL;
+    for (const char *s = name; *s; s++)
+        if (*s == '=')
+            return WC_EINVAL;
+    int idx = env_find(p, name);
+    if (idx < 0) {
+        if (value == NULL)
+            return 0;
+        for (int i = 0; i < PROC_ENV_MAX; i++) {
+            if (!p->env[i].used) { idx = i; break; }
+        }
+        if (idx < 0)
+            return WC_ENOSPC;
+        p->env[idx].used = 1;
+    }
+    if (value == NULL) {
+        p->env[idx].used = 0;
+        p->env[idx].name[0] = '\0';
+        p->env[idx].value[0] = '\0';
+        return 0;
+    }
+    small_copy(p->env[idx].name, PROC_ENV_NAME, name);
+    small_copy(p->env[idx].value, PROC_ENV_VALUE, value);
+    return 0;
+}
+
+static void env_default(struct proc *p)
+{
+    memset(p->env, 0, sizeof p->env);
+    env_set_in(p, "PATH", "/bin:/sbin:/usr/bin:/usr/sbin");
+    env_set_in(p, "HOME", "/home/user");
+    env_set_in(p, "USER", "user");
+    env_set_in(p, "LOGNAME", "user");
+    env_set_in(p, "SHELL", "/bin/sh");
+    env_set_in(p, "TERM", "windclone");
 }
 
 /* Write `len` bytes of a kernel buffer into the process's page tables at `va`,
@@ -171,6 +243,21 @@ static int proc_poke(uint64_t va, const void *src, uint64_t len)
 static int proc_setup_stack(struct proc *p, int argc,
                             const char *const *argv, uint64_t *rsp_out)
 {
+    static uint64_t envptrs[PROC_ENV_MAX];
+    static char envtmp[PROC_ENV_MAX][PROC_ENV_NAME + PROC_ENV_VALUE + 2];
+    int envc = 0;
+    for (int i = 0; i < PROC_ENV_MAX; i++) {
+        if (!p->env[i].used || p->env[i].name[0] == '\0')
+            continue;
+        unsigned k = 0;
+        const char *s = p->env[i].name;
+        while (*s && k + 1 < sizeof envtmp[0]) envtmp[envc][k++] = *s++;
+        if (k + 1 < sizeof envtmp[0]) envtmp[envc][k++] = '=';
+        s = p->env[i].value;
+        while (*s && k + 1 < sizeof envtmp[0]) envtmp[envc][k++] = *s++;
+        envtmp[envc][k] = '\0';
+        envc++;
+    }
     uint64_t pages = USER_STACK_SIZE / 4096;
     for (uint64_t i = 0; i < pages; i++) {
         uint64_t va = USER_STACK_TOP - (i + 1) * 4096;
@@ -192,9 +279,9 @@ static int proc_setup_stack(struct proc *p, int argc,
     }
 
     /* Same psABI shape as usermode.c build_stack(): strings top-down, then the
-     * argc / argv[] / envp NULL / auxv word table, 16-byte aligned for entry. */
+     * argc / argv[] / envp[] / auxv word table, 16-byte aligned for entry. */
     uint64_t ptrs[USER_ARG_MAX];
-    uint64_t words = 1 + (uint64_t)argc + 1 + 1 + 2;
+    uint64_t words = 1 + (uint64_t)argc + 1 + (uint64_t)envc + 1 + 2;
     uint64_t floor = USER_STACK_BOTTOM + 16;
     uint64_t sp = USER_STACK_TOP - 16;
 
@@ -206,6 +293,15 @@ static int proc_setup_stack(struct proc *p, int argc,
         if (proc_poke(sp, argv[i], l) != 0)
             return -1;
         ptrs[i] = sp;
+    }
+    for (int i = envc - 1; i >= 0; i--) {
+        uint64_t l = strlen(envtmp[i]) + 1;
+        if (sp - l < floor + words * 8)
+            return -1;
+        sp -= l;
+        if (proc_poke(sp, envtmp[i], l) != 0)
+            return -1;
+        envptrs[i] = sp;
     }
 
     sp &= ~7ULL;
@@ -221,13 +317,15 @@ static int proc_setup_stack(struct proc *p, int argc,
     if (sp < floor)
         return -1;
 
-    uint64_t table_words[USER_ARG_MAX + 5];
+    uint64_t table_words[USER_ARG_MAX + PROC_ENV_MAX + 5];
     uint64_t w = 0;
     table_words[w++] = (uint64_t)argc;
     for (int i = 0; i < argc; i++)
         table_words[w++] = ptrs[i];
     table_words[w++] = 0;   /* argv[argc] */
-    table_words[w++] = 0;   /* envp[0]    */
+    for (int i = 0; i < envc; i++)
+        table_words[w++] = envptrs[i];
+    table_words[w++] = 0;   /* envp[envc] */
     table_words[w++] = 0;   /* auxv AT_NULL */
     table_words[w++] = 0;
     if (proc_poke(sp, table_words, w * 8) != 0)
@@ -240,15 +338,8 @@ static int proc_setup_stack(struct proc *p, int argc,
 /* Reclaim a dead process's memory. Leaf frames first (image + stack), then the
  * private page-tree nodes. Never call this while the freed table is loaded in
  * CR3 — every caller switches away first. */
-static void proc_free_space(struct proc *p)
+static void proc_free_mem(struct proc *p)
 {
-    /* Sockets and open files are per-pid resources: a dead program must not
-     * leave a bound UDP port or a file-table slot behind. Both releases are
-     * no-ops for the shell and for pids with none. */
-    if (p->pid > 0) {
-        vfs_release_pid(p->pid);
-        net_udp_release_pid(p->pid);
-    }
     for (unsigned i = 0; i < p->npages; i++)
         if (p->pages[i].phys != 0)
             pmm_free_frame(p->pages[i].phys);
@@ -257,6 +348,22 @@ static void proc_free_space(struct proc *p)
     p->ntables = 0;
     p->cr3 = 0;
     p->p4_virt = 0;
+}
+
+static void proc_free_space(struct proc *p)
+{
+    /* Per-process descriptors, environment and cwd go with the process. */
+    fds_release_all(p->fds);
+    if (p->pid > 0)
+        net_udp_release_pid(p->pid);
+    proc_free_mem(p);
+    memset(p->env, 0, sizeof p->env);
+    p->cwd[0] = '\0';
+    p->sleep_until = 0;
+    p->pipe_armed = 0;
+    p->pipe_id = -1;
+    p->pipe_wait = 0;
+    p->blocked_on = BLOCK_NONE;
 }
 
 /* Is [addr, addr+len) a buffer the *running* process can write — mapped in
@@ -478,6 +585,11 @@ int proc_create(const char *path, int argc, const char *const *argv,
         return -1;
     }
 
+    memset(p, 0, sizeof *p);
+    fds_init(p->fds);
+    env_default(p);
+    p->cwd[0] = '/'; p->cwd[1] = '\0';
+    p->pipe_id = -1;
     p->npages = 0;
     p->ntables = 0;
     p->state = PROC_FREE;
@@ -592,6 +704,404 @@ int proc_create(const char *path, int argc, const char *const *argv,
     return p->pid;
 }
 
+/* --- Unix process calls ------------------------------------------------ */
+
+struct proc *proc_current_proc(void)
+{
+    return current >= 0 ? &table[current] : NULL;
+}
+
+const char *proc_current_name(void)
+{
+    if (current >= 0 && table[current].name[0] != '\0')
+        return table[current].name;
+    return "shell";
+}
+
+const char *proc_state_name(int state)
+{
+    switch (state) {
+    case PROC_FREE:    return "free";
+    case PROC_READY:   return "ready";
+    case PROC_RUNNING: return "running";
+    case PROC_EXITED:  return "zombie";
+    case PROC_BLOCKED: return "blocked";
+    case PROC_KERNEL:  return "kernel";
+    default:           return "unknown";
+    }
+}
+
+int proc_current_state(void)
+{
+    return current >= 0 ? table[current].state : PROC_KERNEL;
+}
+
+const char *proc_getcwd(void)
+{
+    if (current >= 0 && table[current].cwd[0] != '\0')
+        return table[current].cwd;
+    return "/";
+}
+
+int proc_setcwd(const char *path)
+{
+    if (current < 0)
+        return WC_ENOSYS;
+    if (path == NULL || path[0] != '/')
+        return WC_EINVAL;
+    unsigned l = (unsigned)strlen(path);
+    if (l >= PROC_CWD_MAX)
+        return WC_ENAMETOOLONG;
+    memcpy(table[current].cwd, path, l + 1);
+    (void)env_set_in(&table[current], "PWD", path);
+    return 0;
+}
+
+int proc_env_get(const char *name, char *out, int cap)
+{
+    if (current < 0)
+        return WC_ENOSYS;
+    if (name == NULL || out == NULL || cap <= 0)
+        return WC_EINVAL;
+    int idx = env_find(&table[current], name);
+    if (idx < 0)
+        return WC_ENOENT;
+    unsigned l = (unsigned)strlen(table[current].env[idx].value);
+    if ((int)l + 1 > cap)
+        return WC_ERANGE;
+    memcpy(out, table[current].env[idx].value, l + 1);
+    return 0;
+}
+
+int proc_env_set(const char *name, const char *value)
+{
+    if (current < 0)
+        return WC_ENOSYS;
+    return env_set_in(&table[current], name, value);
+}
+
+int proc_env_at(int index, char *out, int cap)
+{
+    if (current < 0)
+        return WC_ENOSYS;
+    if (out == NULL || cap <= 0 || index < 0)
+        return WC_EINVAL;
+    int seen = 0;
+    for (int i = 0; i < PROC_ENV_MAX; i++) {
+        if (!table[current].env[i].used || table[current].env[i].name[0] == '\0')
+            continue;
+        if (seen++ != index)
+            continue;
+        unsigned k = 0;
+        const char *s = table[current].env[i].name;
+        while (*s) {
+            if ((int)k + 2 > cap) return WC_ERANGE;
+            out[k++] = *s++;
+        }
+        if ((int)k + 2 > cap) return WC_ERANGE;
+        out[k++] = '=';
+        s = table[current].env[i].value;
+        while (*s) {
+            if ((int)k + 2 > cap) return WC_ERANGE;
+            out[k++] = *s++;
+        }
+        out[k] = '\0';
+        return 0;
+    }
+    return WC_ENOENT;
+}
+
+int proc_fork(struct syscall_frame *f)
+{
+    if (!sched_active || current < 0)
+        return WC_EPERM;
+    struct proc *par = &table[current];
+    if (par->state != PROC_RUNNING)
+        return WC_EINVAL;
+
+    int slot = -1;
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (table[i].state == PROC_FREE) { slot = i; break; }
+    }
+    if (slot < 0)
+        return WC_EAGAIN;
+
+    struct proc *ch = &table[slot];
+    memset(ch, 0, sizeof *ch);
+    ch->state = PROC_FREE;
+    ch->pipe_id = -1;
+    fds_clone(ch->fds, par->fds);
+    memcpy(ch->env, par->env, sizeof ch->env);
+    memcpy(ch->cwd, par->cwd, sizeof ch->cwd);
+    memcpy(ch->name, par->name, sizeof ch->name);
+    ch->priority = par->priority;
+    ch->parent = par->pid;
+
+    uint64_t *old_working = paging_get_working();
+    paging_set_table_sink(ch->tables, &ch->ntables, PROC_TABLES_MAX);
+    uint64_t cr3 = paging_clone_address_space();
+    if (cr3 == 0) {
+        paging_set_table_sink(NULL, NULL, 0);
+        paging_free_table_frames(ch->tables, ch->ntables);
+        ch->ntables = 0;
+        fds_release_all(ch->fds);
+        return WC_ENOMEM;
+    }
+    ch->cr3 = cr3;
+    ch->p4_virt = (uint64_t)(uintptr_t)pmm_phys_to_virt(cr3);
+    paging_set_working((uint64_t *)(uintptr_t)ch->p4_virt);
+
+    int ok = 1;
+    for (unsigned i = 0; i < par->npages; i++) {
+        if (ch->npages >= PROC_PAGES_MAX) { ok = 0; break; }
+        uint64_t phys = pmm_alloc_frame();
+        if (phys == 0) { ok = 0; break; }
+        if (par->pages[i].phys == 0) { pmm_free_frame(phys); ok = 0; break; }
+        memcpy((void *)(uintptr_t)pmm_phys_to_virt(phys),
+               (const void *)(uintptr_t)pmm_phys_to_virt(par->pages[i].phys),
+               4096);
+        uint64_t flags = PTE_USER | (par->pages[i].writable ? PTE_WRITE : 0);
+        paging_map_page(par->pages[i].va, phys, flags);
+        ch->pages[ch->npages].va = par->pages[i].va;
+        ch->pages[ch->npages].phys = phys;
+        ch->pages[ch->npages].writable = par->pages[i].writable;
+        ch->npages++;
+    }
+    paging_set_table_sink(NULL, NULL, 0);
+    paging_set_working(old_working);
+    if (!ok) {
+        proc_free_mem(ch);
+        fds_release_all(ch->fds);
+        ch->state = PROC_FREE;
+        return WC_ENOMEM;
+    }
+
+    ch->ctx = *f;
+    ch->ctx.rax = 0;                 /* fork() returns 0 in the child */
+    fx_save_area(ch->fxstate);
+    ch->fx_valid = 1;
+    ch->priority = proc_prio_clamp(par->priority);
+    ch->slice_left = proc_quantum_ticks(ch->priority);
+    ch->vruntime = sched_min_vtime();
+    ch->pid = next_pid++;
+    ch->state = PROC_READY;
+    kstack_bind(ch, slot);
+
+    serial_write("proc: forked pid ");
+    serial_write_dec((uint64_t)ch->pid);
+    serial_write(" from ");
+    serial_write_dec((uint64_t)par->pid);
+    serial_write("\n");
+    return ch->pid;
+}
+
+int proc_exec(struct syscall_frame *f, const char *path, int argc,
+              const char *const *argv, const char *const *envp, int envc)
+{
+    if (!sched_active || current < 0)
+        return WC_EPERM;
+    if (path == NULL || path[0] == '\0' || argc < 0 || argc > USER_ARG_MAX)
+        return WC_EINVAL;
+
+    static struct proc tmp;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.pipe_id = -1;
+    env_default(&tmp);
+    if (envp != NULL) {
+        memset(tmp.env, 0, sizeof tmp.env);
+        for (int i = 0; i < envc && i < PROC_ENV_MAX; i++) {
+            const char *s = envp[i];
+            if (s == NULL)
+                continue;
+            unsigned nl = 0;
+            while (s[nl] != '\0' && s[nl] != '=')
+                nl++;
+            if (s[nl] != '=' || nl == 0 || nl >= PROC_ENV_NAME)
+                continue;
+            char nm[PROC_ENV_NAME];
+            for (unsigned k = 0; k < nl; k++) nm[k] = s[k];
+            nm[nl] = '\0';
+            (void)env_set_in(&tmp, nm, s + nl + 1);
+        }
+    }
+
+    struct proc *p = &table[current];
+    uint64_t *old_working = paging_get_working();
+    paging_set_table_sink(tmp.tables, &tmp.ntables, PROC_TABLES_MAX);
+    uint64_t cr3 = paging_clone_address_space();
+    if (cr3 == 0) {
+        paging_set_table_sink(NULL, NULL, 0);
+        paging_free_table_frames(tmp.tables, tmp.ntables);
+        return WC_ENOMEM;
+    }
+    tmp.cr3 = cr3;
+    tmp.p4_virt = (uint64_t)(uintptr_t)pmm_phys_to_virt(cr3);
+    paging_set_working((uint64_t *)(uintptr_t)tmp.p4_virt);
+
+    int64_t fd = vfs_open(path);
+    if (fd < 0) {
+        paging_set_table_sink(NULL, NULL, 0);
+        paging_set_working(old_working);
+        proc_free_mem(&tmp);
+        return (int)fd;
+    }
+
+    struct elf_report rep;
+    memset(&rep, 0, sizeof rep);
+    uint64_t rsp = 0;
+    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096);
+    unsigned image_cap = PROC_MEM_LIMIT_PAGES > stack_pages
+                       ? PROC_MEM_LIMIT_PAGES - stack_pages : 0;
+    int rc = elf_load_pages((int)fd, &rep, tmp.pages, image_cap, &tmp.npages);
+    vfs_close((int)fd);
+    if (rc == 0)
+        rc = proc_setup_stack(&tmp, argc, argv, &rsp);
+    paging_set_table_sink(NULL, NULL, 0);
+    if (rc != 0) {
+        paging_set_working(old_working);
+        proc_free_mem(&tmp);
+        return WC_ENOEXEC;
+    }
+
+    /* Commit: switch to the fresh address space, then release the old one. */
+    paging_switch(tmp.cr3);
+    proc_free_mem(p);
+    for (unsigned i = 0; i < tmp.npages; i++)
+        p->pages[i] = tmp.pages[i];
+    p->npages = tmp.npages;
+    for (unsigned i = 0; i < tmp.ntables; i++)
+        p->tables[i] = tmp.tables[i];
+    p->ntables = tmp.ntables;
+    p->cr3 = tmp.cr3;
+    p->p4_virt = tmp.p4_virt;
+    memcpy(p->env, tmp.env, sizeof p->env);
+    name_copy(p->name, path);
+    p->sleep_until = 0;
+    p->pipe_armed = 0;
+    p->pipe_wait = 0;
+    p->pipe_id = -1;
+    p->blocked_on = BLOCK_NONE;
+    p->wake_pending = 0;
+    p->in_ready = 0;
+    p->in_buf = 0;
+    p->in_len = 0;
+    if (fx_template_valid) {
+        fx_load_area(fx_template);
+        p->fx_valid = 1;
+    } else {
+        p->fx_valid = 0;
+    }
+
+    memset(f, 0, sizeof *f);
+    f->rip = rep.entry;
+    f->user_rsp = rsp;
+    f->rflags = PROC_USER_FLAGS;
+    f->cs = PROC_USER_CS;
+    f->user_ss = PROC_USER_SS;
+    f->vector = 0x80;
+    f->rdi = (uint64_t)argc;
+    f->rsi = rsp + 8;
+    f->rax = 0;
+    p->ctx = *f;
+    return 0;
+}
+
+int proc_sleep(struct syscall_frame *f, uint64_t ms)
+{
+    if (!sched_active || current < 0)
+        return WC_ENOSYS;
+    if (ms == 0)
+        return 0;
+    uint64_t ticks = (ms + 9) / 10;
+    if (ticks == 0)
+        ticks = 1;
+    struct proc *p = &table[current];
+    p->sleep_until = timer_ticks() + ticks;
+    p->blocked_on = BLOCK_SLEEP;
+    sched_switch(f, SWITCH_BLOCK, 0);
+    return 0;                       /* not reached */
+}
+
+void proc_sleep_tick(void)
+{
+    uint64_t now = timer_ticks();
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state != PROC_BLOCKED || p->blocked_on != BLOCK_SLEEP)
+            continue;
+        if (p->sleep_until > now)
+            continue;
+        p->state = PROC_READY;
+        p->blocked_on = BLOCK_NONE;
+        p->sleep_until = 0;
+        p->ctx.rax = 0;
+        p->vruntime = sched_min_vtime();
+    }
+}
+
+void proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
+                     int fd, uint64_t buf, uint64_t len)
+{
+    if (!sched_active || current < 0)
+        return;
+    struct proc *p = &table[current];
+    p->blocked_on = BLOCK_PIPE;
+    p->pipe_armed = 1;
+    p->pipe_wait = is_write ? 2 : 1;
+    p->pipe_id = pipe_id;
+    p->pipe_fd = fd;
+    p->pipe_buf = buf;
+    p->pipe_len = len;
+    sched_switch(f, SWITCH_BLOCK, 0);
+}
+
+void proc_pipe_wake(int pipe_id, int for_write)
+{
+    if (pipe_id < 0)
+        return;
+    uint64_t v = sched_min_vtime();
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state != PROC_BLOCKED || p->blocked_on != BLOCK_PIPE ||
+            !p->pipe_armed || p->pipe_id != pipe_id)
+            continue;
+        if (p->pipe_wait != (for_write ? 2 : 1))
+            continue;
+        p->state = PROC_READY;
+        p->blocked_on = BLOCK_NONE;
+        p->vruntime = v;
+        p->ctx.rax = 0;
+    }
+}
+
+int proc_list_entries(struct wc_proc_entry *out, int cap)
+{
+    if (out == NULL || cap <= 0)
+        return 0;
+    int n = 0;
+    for (int i = 0; i < PROC_MAX && n < cap; i++) {
+        struct proc *p = &table[i];
+        if (p->state == PROC_FREE)
+            continue;
+        out[n].pid = p->pid;
+        out[n].ppid = p->parent;
+        out[n].state = p->state;
+        out[n].reserved = 0;
+        const char *base = p->name;
+        for (const char *s = p->name; *s; s++)
+            if (*s == '/')
+                base = s + 1;
+        unsigned k = 0;
+        while (base[k] && k + 1 < sizeof out[n].name) {
+            out[n].name[k] = base[k];
+            k++;
+        }
+        out[n].name[k] = '\0';
+        n++;
+    }
+    return n;
+}
+
 int proc_spawn_path(const char *path)
 {
     const char *argv[1] = { path };
@@ -626,6 +1136,10 @@ int proc_shell_start(void)
             continue;
         struct proc *p = &table[i];
         memset(p, 0, sizeof *p);
+        fds_init(p->fds);
+        env_default(p);
+        p->cwd[0] = '/'; p->cwd[1] = '\0';
+        p->pipe_id = -1;
         kstack_bind(p, i);
         p->pid = next_pid++;          /* 1, because the shell is claimed first */
         p->state = PROC_KERNEL;
@@ -677,6 +1191,11 @@ static void wakeup_deliver(struct proc *q, struct syscall_frame *f)
             memcpy((void *)(uintptr_t)q->wait_out, &q->wake_code, sizeof(int));
     }
 
+    if (q->pipe_armed) {
+        unix_pipe_resume(q, f);
+        return;
+    }
+
     if (!q->in_ready)
         return;
     /* in_ready 2 means the keyboard was claimed by somebody else while this
@@ -714,6 +1233,11 @@ static void proc_release_keys(struct proc *p)
     p->in_buf = 0;
     p->in_len = 0;
     p->in_ready = 0;
+    if (p->pipe_armed) {
+        p->pipe_armed = 0;
+        p->pipe_buf = 0;
+        p->pipe_len = 0;
+    }
 
     if (p->pid != 0 && keyboard_owner() == p->pid) {
         keyboard_own(0);
@@ -950,15 +1474,23 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
      * still runs because this path unwinds to it. Calling that a deadlock would
      * be the same kind of lie as calling a parked car a crashed one, so the two
      * sleepers are named apart. */
-    int blocked = 0, input = 0;
+    int blocked = 0, input = 0, benign = 0;
     for (int i = 0; i < PROC_MAX; i++) {
         if (table[i].state != PROC_BLOCKED)
             continue;
         blocked++;
-        if (table[i].blocked_on == BLOCK_INPUT)
+        if (table[i].blocked_on == BLOCK_INPUT) {
             input++;
+            benign++;
+        } else if (table[i].blocked_on == BLOCK_SLEEP) {
+            benign++;
+        }
     }
-    if (blocked && input == blocked) {
+    if (blocked && benign == blocked) {
+        if (input == 0)
+            ; /* pure sleepers wait for the timer, not a deadlock */
+        else {
+        }
         /* Named, and only once per process. A reader blocks once for every
          * character it is handed, so a report printed at each one would be a line
          * per keystroke — the same fact said forty times a second, which hides the
@@ -1403,8 +1935,9 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
 {
     if (!sched_active || current < 0)
         return WC_EPERM;        /* no table to kill from outside the scheduler */
-    if (sig != SIGKILL)
-        return WC_EINVAL;       /* there is no delivery, so no other signal */
+    if (sig != SIGKILL && sig != SIGTERM && sig != SIGINT && sig != SIGHUP &&
+        sig != SIGQUIT && sig != SIGUSR1)
+        return WC_EINVAL;       /* simple termination signals only */
 
     int t = -1;
     for (int i = 0; i < PROC_MAX; i++) {

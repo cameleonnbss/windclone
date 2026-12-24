@@ -96,6 +96,7 @@
 #define WC_O_CREAT    0x40    /* 0100: make the file if it is not there      */
 #define WC_O_TRUNC    0x200   /* 01000: throw away what is already in it     */
 #define WC_O_EXCL     0x400   /* 04000: fail if O_CREAT finds it already there */
+#define WC_O_APPEND   0x800   /* 02000: every write goes to the current end    */
 
 /* net_addr(buf, len) — the fourteenth call, added with v0.1.31's browser. The
  * address bar of a browser must show the request the *machine* actually put on
@@ -250,6 +251,66 @@
 #define SYS_NET_CANCEL         50 /* () cancel the running fetch              */
 #define SYS_UNLINK             51 /* (path) -> 0 or -err                      */
 
+/* --- Unix/Linux compatibility calls (v0.1.467) -------------------------
+ * New numbers are appended; 1..51 above stay frozen.  The argument
+ * registers stay rdi, rsi, rdx, r10 and results keep the -WC_* convention.
+ */
+#define SYS_FORK       52   /* () -> child pid to parent, 0 to child          */
+#define SYS_EXEC       53   /* (path, argc, argv, envp) -> does not return on ok */
+#define SYS_PIPE       54   /* (int fds[2]) -> 0 or -err                      */
+#define SYS_DUP        55   /* (oldfd) -> new fd                              */
+#define SYS_DUP2       56   /* (oldfd, newfd) -> newfd                        */
+#define SYS_STAT       57   /* (path, struct wc_stat *out) -> 0 or -err       */
+#define SYS_MKDIR      58   /* (path, mode) -> 0 or -err                      */
+#define SYS_READDIR    59   /* (path, index, struct wc_dirent *out) -> 0/-err */
+#define SYS_CHMOD      60   /* (path, mode) -> 0 or -err                      */
+#define SYS_GETENV     61   /* (name, buf, len) -> 0, -ENOENT or -ERANGE      */
+#define SYS_SETENV     62   /* (name, value) -> 0 or -err; value 0 unsets     */
+#define SYS_GETENV_AT  63   /* (index, buf, len) -> 0, "NAME=VALUE"           */
+#define SYS_SLEEP      64   /* (milliseconds) -> 0 after the wait             */
+#define SYS_CHDIR      65   /* (path) -> 0 or -err                            */
+#define SYS_GETCWD     66   /* (buf, len) -> 0 with NUL-terminated cwd        */
+#define SYS_LSEEK      67   /* (fd, offset, whence) -> new offset or -err     */
+#define SYS_RMDIR      68   /* (path) -> 0 or -err                            */
+#define SYS_UNAME      69   /* (struct wc_utsname *out) -> 0 or -err          */
+#define SYS_PROC_LIST  70   /* (struct wc_proc_entry *out, cap) -> count      */
+
+/* --- Unix stat / uname / process listing ------------------------------- */
+#define WC_DT_REG 1
+#define WC_DT_DIR 2
+#define WC_S_IFDIR 0040000u
+#define WC_S_IFREG 0100000u
+
+struct wc_stat {
+    uint64_t size;
+    uint64_t mtime;                 /* Unix seconds                           */
+    uint64_t ctime;
+    uint32_t mode;                  /* type bits + permission bits            */
+    uint32_t type;                  /* 0 regular, WC_ENTRY_DIR directory      */
+    uint64_t reserved;
+};
+
+struct wc_utsname {
+    char sysname[65];
+    char nodename[65];
+    char release[65];
+    char version[65];
+    char machine[65];
+    char domain[65];
+};
+
+struct wc_proc_entry {
+    int32_t pid;
+    int32_t ppid;
+    int32_t state;
+    int32_t reserved;
+    char    name[24];
+};
+
+#define WC_SEEK_SET 0
+#define WC_SEEK_CUR 1
+#define WC_SEEK_END 2
+
 /* Structured result of the last kernel fetch: final URL status with HTTP code,
  * received body bytes, duration, certificate state and the failed stage.
  * Written into a caller-owned struct (checked like wc_net_tls). */
@@ -344,10 +405,17 @@ struct wc_rtc {
  * page fault, -4 for an illegal instruction and -8 for a division by zero, and
  * a window's "finished" row says the same. These are exit codes, not signals
  * delivered to a handler. */
-#define SIGKILL       9
-#define SIGSEGV      11                /* page fault, protection fault */
+#define SIGHUP        1
+#define SIGINT        2
+#define SIGQUIT       3
 #define SIGILL        4                /* invalid opcode               */
 #define SIGFPE        8                /* divide error                 */
+#define SIGKILL       9
+#define SIGUSR1      10
+#define SIGSEGV      11                /* page fault, protection fault */
+#define SIGPIPE      13
+#define SIGTERM      15
+#define SIGCHLD      17
 
 /* --- directory entries ------------------------------------------------- */
 /* One file's metadata, copied to the caller by SYS_GETDIRENT. Fixed size and
@@ -379,16 +447,23 @@ struct wc_dirent {
  * program can test `rax < 0` without knowing the table. */
 #define WC_EPERM    (-1)
 #define WC_ENOENT   (-2)
+#define WC_ENOEXEC  (-8)
 #define WC_ESRCH    (-3)                /* no such process               */
 #define WC_EBADF    (-9)
 #define WC_ECHILD   (-10)               /* no children to wait for   */
 #define WC_EAGAIN   (-11)               /* try again: resource not ready */
+#define WC_ENOMEM   (-12)
 #define WC_EFAULT   (-14)
+#define WC_ENOTDIR  (-20)
+#define WC_EISDIR   (-21)
+#define WC_EPIPE    (-32)
+#define WC_ENOTEMPTY (-39)
 #define WC_EBUSY    (-16)                /* somebody else is using it now */
 #define WC_EEXIST   (-17)               /* the name is already taken    */
 #define WC_EINVAL   (-22)
 #define WC_EMFILE   (-24)
 #define WC_ENOSPC   (-28)               /* the writable store is full   */
+#define WC_ESPIPE   (-29)               /* lseek on a pipe/console      */
 #define WC_ENAMETOOLONG (-36)
 #define WC_ENOSYS   (-38)
 #define WC_ERANGE   (-75)
