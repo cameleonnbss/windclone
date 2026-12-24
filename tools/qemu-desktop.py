@@ -15678,7 +15678,7 @@ def run_about_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 5, "about")
         txt = open(log, errors="replace").read()
-        m = re.search(r"settings: about name=WindClone version=0\.1\.462 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
+        m = re.search(r"settings: about name=WindClone version=0\.1\.463 build=([A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4}) mem=(\d+) Mo", txt)
         if not m:
             raise SystemExit("about: missing name/version/build/memory line")
         if int(m.group(2)) <= 0:
@@ -15689,7 +15689,7 @@ def run_about_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: about -> nom WindClone, version 0.1.462, date de compilation et memoire totale")
+    print("    ok: about -> nom WindClone, version 0.1.463, date de compilation et memoire totale")
 
 
 def run_calendarpanel_scenario(iso, shot=None):
@@ -17775,9 +17775,9 @@ def run_updatepage_scenario(iso, shot=None):
     webdir = tempfile.mkdtemp(prefix="wcweb-updatepage-")
     verpath = os.path.join(webdir, "version.txt")
     with open(verpath, "w") as fh:
-        fh.write("0.1.462\n")
-    with open(os.path.join(webdir, "version2.txt"), "w") as fh:
         fh.write("0.1.463\n")
+    with open(os.path.join(webdir, "version2.txt"), "w") as fh:
+        fh.write("0.1.464\n")
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "wcweb.py"), "18082", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -17792,14 +17792,14 @@ def run_updatepage_scenario(iso, shot=None):
         time.sleep(0.3)
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 13, "mise_a_jour")
-        _settings_wait(log, r"settings: update page installed=0\.1\.462 build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
+        _settings_wait(log, r"settings: update page installed=0\.1\.463 build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-updatepage-before.png")
         # Same version online -> A jour.
         mark = _log_size(log)
         mon.click(480, 374)
         _settings_wait_after(log, mark, r"settings: update online start http://10\.0\.2\.2:18082/version\.txt", 20)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.462 remote=0\.1\.462 up_to_date=1", 40)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.463 remote=0\.1\.463 up_to_date=1", 40)
         _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=À jour", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-updatepage-ajour.png")
@@ -17815,8 +17815,8 @@ def run_updatepage_scenario(iso, shot=None):
         time.sleep(0.3)
         mark = _log_size(log)
         mon.click(480, 374)
-        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.462 remote=0\.1\.463 available=1", 40)
-        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.463", 20)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=0\.1\.463 remote=0\.1\.464 available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=2026-08-21 05:\d{2} result=Mise à jour disponible : 0\.1\.464", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-updatepage.png")
         # Failure: point /update.url to an unreachable port and check again.
@@ -17864,7 +17864,7 @@ def run_updatepage_scenario(iso, shot=None):
         mon2.shot("/tmp/wc-updatepage-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: updatepage -> version 0.1.462 et date de build, A jour, Mise a jour disponible 0.1.463, hors ligne clair, aucune installation")
+    print("    ok: updatepage -> version 0.1.463 et date de build, A jour, Mise a jour disponible 0.1.464, hors ligne clair, aucune installation")
 
 def run_startctx_scenario(iso, shot=None):
     """Start menu app context menu: Ouvrir, Epingler/Desepingler la barre des
@@ -22949,6 +22949,355 @@ def run_shellredirect_scenario(iso, shot=None):
     print("    ok: shellredirect -> > et >>, tube |, find/findstr avec motif entre guillemets et ERRORLEVEL 0/1/2 justes")
 
 
+def run_exdetailpane_scenario(iso, shot=None):
+    """Explorer: details pane on the right (Ctrl+Shift+P and Affichage entry),
+    metadata for the selected file (name, type, size, date, readonly, image
+    dimensions), hide/show without breaking the list."""
+    disk = _fresh_disk("exdetailpane")
+    log, monp, qmpp = ("/tmp/wc-exdetailpane.log", "/tmp/wc-exdetailpane-mon", "/tmp/wc-exdetailpane-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /Images/aube.png /docs/aube.png\n")
+        _settings_wait_after(log, mark, r"shell: copied .*aube\.png", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo lecture seule > /docs/ro.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /docs/ro\.txt", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer status items=\d+ total=\d+", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(120, 309)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
+        mark = _log_size(log)
+        mon.click(330, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
+        _settings_wait_after(log, mark, r"wm: explorer order ", 20)
+        time.sleep(0.3)
+        txt = open(log, errors="replace").read()
+        m = re.search(r"wm: explorer order ([^\r\n]+)", txt)
+        if not m:
+            raise SystemExit("exdetailpane: explorer order missing")
+        names = m.group(1).split()
+        def row_y(name):
+            idx = names.index(name)
+            return 226 + idx * 26 + 13
+        # Ctrl+Shift+P shows the details pane.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-shift-p")
+        _settings_wait_after(log, mark, r"wm: explorer details on", 20)
+        # Image: name, type, size, date, readonly and dimensions.
+        mark = _log_size(log)
+        mon.click(320, row_y("aube.png"))
+        _settings_wait_after(log, mark, r"wm: explorer preview image aube\.png", 20)
+        _settings_wait_after(log, mark, r"wm: explorer details selection name=aube\.png type=Image size=\d+ readonly=0 modified=\d{2}/\d{2}/\d{4} dims=\d+x\d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exdetailpane-image.png")
+        # Hide via context menu Affichage > Volet de details: list still works.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mon.click(660, 511)
+        _settings_wait_after(log, mark, r"wm: explorer context view menu", 20)
+        mark = _log_size(log)
+        mon.click(530, 415)
+        _settings_wait_after(log, mark, r"wm: explorer details off", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exdetailpane-off.png")
+        mark = _log_size(log)
+        mon.click(320, row_y("lisez-moi.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer select lisez-moi\.txt", 20)
+        # Show again from the same menu entry.
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mon.click(660, 511)
+        _settings_wait_after(log, mark, r"wm: explorer context view menu", 20)
+        mark = _log_size(log)
+        mon.click(530, 415)
+        _settings_wait_after(log, mark, r"wm: explorer details on", 20)
+        mark = _log_size(log)
+        mon.click(320, row_y("lisez-moi.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer details selection name=lisez-moi\.txt type=Document texte size=\d+ readonly=0 modified=\d{2}/\d{2}/\d{4} dims=-", 20)
+        # Set readonly on ro.txt through Properties, then select it.
+        mark = _log_size(log)
+        mon.click(320, row_y("ro.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer select ro\.txt", 20)
+        mon.right_click(320, row_y("ro.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer context menu ro\.txt", 20)
+        mon.click(370, 348)
+        _settings_wait_after(log, mark, r"wm: explorer properties ro\.txt", 20)
+        mark = _log_size(log)
+        mon.click(300, 410)
+        _settings_wait_after(log, mark, r"props: set readonly on ro\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer details selection name=ro\.txt type=Document texte size=\d+ readonly=1 modified=\d{2}/\d{2}/\d{4} dims=-", 20)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exdetailpane-ro.png")
+        mon.click(320, row_y("aube.png"))
+        _settings_wait(log, r"wm: explorer select aube\.png", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exdetailpane.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exdetailpane -> volet details Ctrl+Maj+P et menu Affichage, nom/type/taille/date/lecture seule/dimensions, masquer/afficher sans casser la liste")
+
+
+def run_wordpagesetup_scenario(iso, shot=None):
+    """WordPad: Page setup dialog (paper A4/Letter, portrait/landscape,
+    margins) applies to the view, is written in the RTF and reloads, and the
+    print preview shows the page with those margins."""
+    disk = _fresh_disk("wordpagesetup")
+    log, monp, qmpp = ("/tmp/wc-wordpagesetup.log", "/tmp/wc-wordpagesetup-mon", "/tmp/wc-wordpagesetup-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_start_pin(mon, log, W, H, 9, r"wordpad: opened new", 30)
+        time.sleep(0.4)
+        mon.click(320, 320)
+        mon.type_text("Rapport WindClone\nDeuxieme ligne pour verifier les marges de la page")
+        _settings_wait(log, r"wordpad: caret \d+", 20)
+        mark = _log_size(log)
+        mon.click(390, 565)                    # Mise en page button
+        _settings_wait_after(log, mark, r"wordpad: page setup dialog", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-wordpagesetup-dialog.png")
+        mark = _log_size(log)
+        mon.click(499, 260)                    # Paper: Letter
+        mon.click(520, 296)                    # Orientation: Paysage
+        mon.click(581, 332)                    # Margin: Large (30)
+        mon.click(535, 412)                    # OK
+        _settings_wait_after(log, mark, r"wordpad: page setup applied paper=letter orientation=paysage margin=30", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-wordpagesetup.png")
+        # Preview shows the page with margins.
+        mark = _log_size(log)
+        mon.click(698, 565)
+        _settings_wait_after(log, mark, r"wordpad: preview open pages=\d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-wordpagesetup-preview.png")
+        mark = _log_size(log)
+        mon.click(531, 109)                    # Fermer
+        _settings_wait_after(log, mark, r"wordpad: preview close", 20)
+        # Save RTF, new, reopen: the settings come back from the file.
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wordpad: save dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/docs/pagesetup.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: saved /docs/pagesetup\.rtf \(\d+ bytes\)", 20)
+        _settings_wait_after(log, mark, r"wordpad: page setup saved paper=letter orientation=paysage margin=30", 20)
+        mark = _log_size(log)
+        mon.click(141, 102)                    # Nouveau
+        _settings_wait_after(log, mark, r"wordpad: new", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-o")
+        _settings_wait_after(log, mark, r"wordpad: open dialog", 20)
+        mon.click(370, 277)
+        mon.type_text("/docs/pagesetup.rtf")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wordpad: opened /docs/pagesetup\.rtf", 20)
+        _settings_wait_after(log, mark, r"wordpad: page setup loaded paper=letter orientation=paysage margin=30", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-wordpagesetup-reloaded.png")
+        mark = _log_size(log)
+        mon.click(698, 565)
+        _settings_wait_after(log, mark, r"wordpad: preview open pages=\d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-wordpagesetup-preview-reloaded.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: wordpagesetup -> boite Mise en page (Letter, paysage, marges 30), affichage et apercu avec marges, RTF recharge")
+
+
+def run_calcconvert_scenario(iso, shot=None):
+    """Calculator: unit conversion (length, mass, temperature; exact and rounded
+    results) and programmer mode (HEX/DEC/OCT/BIN, AND OR XOR NOT, shifts)."""
+    disk = _fresh_disk("calcconvert")
+    log, monp, qmpp = ("/tmp/wc-calcconvert.log", "/tmp/wc-calcconvert-mon", "/tmp/wc-calcconvert-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(500, 156)                    # Conversion
+        _settings_wait_after(log, mark, r"calc: mode conversion", 20)
+        mark = _log_size(log)
+        mon.type_text("1")
+        _settings_wait_after(log, mark, r"calc: conversion 1 km = 0,621 mile", 20)
+        _settings_wait_after(log, mark, r"calc: conversion exact \S+ mile arrondi 0,621 mile", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcconvert.png")
+        mark = _log_size(log)
+        mon.click(379, 293)                    # Masse
+        _settings_wait_after(log, mark, r"calc: conversion categorie poids", 20)
+        _settings_wait_after(log, mark, r"calc: conversion categorie masse", 20)
+        mark = _log_size(log)
+        mon.type_text("1")
+        _settings_wait_after(log, mark, r"calc: conversion 1 kg = 2,205 lb", 20)
+        _settings_wait_after(log, mark, r"calc: conversion exact \S+ lb arrondi 2,205 lb", 20)
+        mark = _log_size(log)
+        mon.click(334, 354)                    # target g
+        _settings_wait_after(log, mark, r"calc: conversion 1 kg = 1000 g", 20)
+        _settings_wait_after(log, mark, r"calc: conversion exact 1000 g arrondi 1000 g", 20)
+        mark = _log_size(log)
+        mon.click(495, 293)                    # Temperature
+        _settings_wait_after(log, mark, r"calc: conversion categorie temperature", 20)
+        mark = _log_size(log)
+        mon.click(508, 400)                    # C
+        _settings_wait_after(log, mark, r"calc: cleared", 20)
+        mark = _log_size(log)
+        mon.click(336, 510)                    # 2
+        mon.click(250, 564)                    # 0
+        _settings_wait_after(log, mark, r"calc: conversion 20 °C = 68 °F", 20)
+        _settings_wait_after(log, mark, r"calc: conversion exact 68 °F arrondi 68 °F", 20)
+        # Programmer mode.
+        mark = _log_size(log)
+        mon.click(419, 156)
+        _settings_wait_after(log, mark, r"calc: mode programmeur", 20)
+        mark = _log_size(log)
+        mon.type_text("f")
+        _settings_wait_after(log, mark, r"calc: programmeur saisie dec=15 ", 20)
+        mon.click(250, 347)                    # AND
+        mon.type_text("3")
+        mon.click(422, 393)                    # =
+        _settings_wait_after(log, mark, r"calc: programmeur AND 15 3 = 3 hex=3 oct=3 bin=11", 20)
+        mark = _log_size(log)
+        mon.click(508, 393)                    # CE
+        _settings_wait_after(log, mark, r"calc: programmeur cleare", 20)
+        mon.click(336, 301)                    # DEC
+        _settings_wait_after(log, mark, r"calc: programmeur base DEC", 20)
+        mark = _log_size(log)
+        mon.type_text("12")
+        mon.click(336, 347)                    # OR
+        mon.type_text("3")
+        mon.click(422, 393)                    # =
+        _settings_wait_after(log, mark, r"calc: programmeur OR 12 3 = 15 hex=F oct=17 bin=1111", 20)
+        mark = _log_size(log)
+        mon.click(508, 393)                    # CE
+        _settings_wait_after(log, mark, r"calc: programmeur cleare", 20)
+        mon.type_text("5")
+        mon.click(508, 347)                    # NOT
+        _settings_wait_after(log, mark, r"calc: programmeur NOT 5 = 4294967290 hex=FFFFFFFA oct=37777777772 bin=[01]+", 20)
+        mark = _log_size(log)
+        mon.click(508, 393)                    # CE
+        _settings_wait_after(log, mark, r"calc: programmeur cleare", 20)
+        mon.click(250, 301)                    # HEX
+        _settings_wait_after(log, mark, r"calc: programmeur base HEX", 20)
+        mark = _log_size(log)
+        mon.type_text("ff")
+        mon.click(422, 347)                    # XOR
+        mon.type_text("f")
+        mon.click(422, 393)                    # =
+        _settings_wait_after(log, mark, r"calc: programmeur XOR 255 15 = 240 hex=F0 oct=360 bin=11110000", 20)
+        mark = _log_size(log)
+        mon.click(508, 393)                    # CE
+        _settings_wait_after(log, mark, r"calc: programmeur cleare", 20)
+        mon.click(336, 301)                    # DEC
+        _settings_wait_after(log, mark, r"calc: programmeur base DEC", 20)
+        mark = _log_size(log)
+        mon.type_text("1")
+        mon.click(250, 393)                    # <<
+        mon.type_text("4")
+        mon.click(422, 393)                    # =
+        _settings_wait_after(log, mark, r"calc: programmeur SHL 1 4 = 16 hex=10 oct=20 bin=10000", 20)
+        mark = _log_size(log)
+        mon.click(508, 393)                    # CE
+        _settings_wait_after(log, mark, r"calc: programmeur cleare", 20)
+        mon.type_text("32")
+        mon.click(336, 393)                    # >>
+        mon.type_text("3")
+        mon.click(422, 393)                    # =
+        _settings_wait_after(log, mark, r"calc: programmeur SHR 32 3 = 4 hex=4 oct=4 bin=100", 20)
+        mark = _log_size(log)
+        mon.click(508, 301)                    # BIN
+        _settings_wait_after(log, mark, r"calc: programmeur base BIN", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcconvert-programmeur.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calcconvert -> conversion longueur/masse/temperature exacte et arrondie, mode programmeur HEX/DEC/OCT/BIN, AND OR XOR NOT, decalages")
+
+
+def run_batchargs_scenario(iso, shot=None):
+    """Batch files: %1 %2 %*, call to another .bat, goto/label, if exist,
+    if errorlevel, and ERRORLEVEL kept on exit."""
+    disk = _fresh_disk("batchargs")
+    log, monp, qmpp = ("/tmp/wc-batchargs.log", "/tmp/wc-batchargs-mon", "/tmp/wc-batchargs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "save script h @echo off nl echo helper ^%1 ^%2 ^%*\n")
+        _settings_wait_after(log, mark, r"save: wrote \d+ bytes /tmp/h\.bat", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo exit /b 3 >> /tmp/h.bat\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>>' -> /tmp/h\.bat fd \d+", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "save script m @echo off nl echo principal ^%1 ^%2 ^%*\n")
+        _settings_wait_after(log, mark, r"save: wrote \d+ bytes /tmp/m\.bat", 20)
+        for line in ("echo call h.bat A B >> /tmp/m.bat",
+                     "echo if errorlevel 1 echo echec-code >> /tmp/m.bat",
+                     "echo if exist /tmp/h.bat echo helper-present >> /tmp/m.bat",
+                     "echo goto fin >> /tmp/m.bat",
+                     "echo echo saute >> /tmp/m.bat",
+                     "echo :fin >> /tmp/m.bat",
+                     "echo echo fin-label >> /tmp/m.bat",
+                     "echo exit /b 0 >> /tmp/m.bat"):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, line + "\n")
+            _settings_wait_after(log, mark, r"shell: redirect '>>' -> /tmp/m\.bat fd \d+", 20)
+        mark = _log_size(log)
+        mon.type_fast("bat m un deux\n")
+        _settings_wait_after(log, mark, r"shell: batch file /tmp/m\.bat \(\d+ bytes\)", 20)
+        _settings_wait_after(log, mark, r"shell: batch exec 'echo principal un deux un deux'", 20)
+        _settings_wait_after(log, mark, r"shell: batch call /tmp/h\.bat \(\d+ bytes\) level 1 args 2", 20)
+        _settings_wait_after(log, mark, r"shell: batch exec 'echo helper A B A B'", 20)
+        _settings_wait_after(log, mark, r"shell: batch exit /b 3", 20)
+        _settings_wait_after(log, mark, r"shell: batch call done /tmp/h\.bat", 20)
+        _settings_wait_after(log, mark, r"shell: batch if true 'echo echec-code'", 20)
+        _settings_wait_after(log, mark, r"shell: batch if true 'echo helper-present'", 20)
+        _settings_wait_after(log, mark, r"shell: batch goto 'FIN' -> line \d+", 20)
+        _settings_wait_after(log, mark, r"shell: batch exit /b 0", 20)
+        _settings_wait_after(log, mark, r"shell: batch ran \d+ commands from /tmp/m\.bat", 20)
+        seg = open(log, errors="replace").read()[mark:]
+        if "echo saute" in seg:
+            raise SystemExit("batchargs: goto did not skip the line after the jump")
+        mark = _log_size(log)
+        mon.type_fast("echo %errorlevel%\n")
+        _settings_wait_after(log, mark, r"shell: prompt exec 'echo 0'", 20)
+        mark = _log_size(log)
+        mon.type_fast("bat h X Y\n")
+        _settings_wait_after(log, mark, r"shell: batch file /tmp/h\.bat \(\d+ bytes\)", 20)
+        _settings_wait_after(log, mark, r"shell: batch exec 'echo helper X Y X Y'", 20)
+        _settings_wait_after(log, mark, r"shell: batch exit /b 3", 20)
+        _settings_wait_after(log, mark, r"shell: batch ran \d+ commands from /tmp/h\.bat", 20)
+        mark = _log_size(log)
+        mon.type_fast("echo %errorlevel%\n")
+        _settings_wait_after(log, mark, r"shell: prompt exec 'echo 3'", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-batchargs.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: batchargs -> %1 %2 %* dans script et appel, call vers .bat, goto/etiquette, if exist, if errorlevel, ERRORLEVEL 0/3 en sortie")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -23263,7 +23612,11 @@ def main():
             ("runapps", run_runapps_scenario),
             ("fileprops", run_fileprops_scenario),
             ("notereplace", run_notereplace_scenario),
-            ("accountrename", run_accountrename_scenario)]:
+            ("accountrename", run_accountrename_scenario),
+            ("exdetailpane", run_exdetailpane_scenario),
+            ("wordpagesetup", run_wordpagesetup_scenario),
+            ("calcconvert", run_calcconvert_scenario),
+            ("batchargs", run_batchargs_scenario)]:
         if sc == name:
             fn(iso, shot)
             return
