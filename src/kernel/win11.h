@@ -154,8 +154,8 @@ static inline void w11_button(int x, int y, int w, int h, const char *label,
     uint32_t ink = (primary && enabled) ? (gfx_contrast_on() ? gfx_rgb(0, 0, 0) : w11_white()) : w11_ink();
     if (!enabled) ink = w11_muted();
     int lw = gfx_text_ui_width(label);
-    if (lw > w - 10) lw = w - 10;
-    gfx_text_ui_ellipsis(x + (w - lw) / 2, y + (h - 14) / 2, label, w - 8, ink);
+    if (lw > w - 4) lw = w - 4;
+    gfx_text_ui_ellipsis(x + (w - lw) / 2, y + (h - 14) / 2, label, w - 2, ink);
 }
 
 /* Small square icon button: 32x32 with hover pill. */
