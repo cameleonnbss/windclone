@@ -905,7 +905,7 @@ void wordpad_open(const char *path)
 }
 
 int wordpad_active(void) { return active; }
-int wordpad_request_close(void) { if (!active) return 0; if (dirty) { dl = 3; return 1; } active = 0; return 0; }
+int wordpad_request_close(void) { if (!active) return 0; if (dirty) { dl = 3; return 1; } return 0; }
 void wordpad_close(void)
 {
     if (!active) return;

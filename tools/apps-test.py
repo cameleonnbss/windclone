@@ -73,6 +73,10 @@ def boot(iso, disk, log, mon, qmp):
     if "wm: oobe activated" in read_log(log) and "wm: oobe complete" not in read_log(log):
         m.key("ret")
         wait_serial(log, r"wm: oobe complete", 30)
+    # After OOBE the merged look flow enters the session directly (wm: oobe
+    # session); lock it with Win+L so the sign-in screen still runs.
+    if "wm: login ready" not in read_log(log):
+        m.qmp.chord("meta_l-l")
     wait_serial(log, r"wm: login ready", 120)
     lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
     m.click(lx + 455, ly + 175)
@@ -91,6 +95,11 @@ def shutdown(m, W, H, log):
     wait_serial(log, r"wm: power menu opened", 30)
     try:
         m.click(W - 117, H - 81)
+    except BrokenPipeError:
+        pass
+    wait_serial(log, r"wm: power shutdown confirm", 30)
+    try:
+        m.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)   # Oui
     except BrokenPipeError:
         pass
     wait_serial(log, r"power: shutdown requested|power: ACPI S5", 30)
@@ -118,7 +127,7 @@ def quit(proc, mon, qmp, m):
 def tile_xy(W, H, index):
     """Centre of pinned Start-menu tile `index` (4 columns, 3 rows)."""
     left = max(8, (W - 600) // 2)
-    height = 52 + 26 + 3 * 88 + 2 * 6 + 28 + 64 + 10 + 34 + 48
+    height = qd.MENU_PIN_H
     top = max(4, H - 48 - 8 - height)
     grid_x = left + (600 - (4 * 120 + 3 * 6)) // 2
     col, row = index % 4, index // 4
@@ -216,9 +225,9 @@ def main():
     time.sleep(0.8)
     m.shot("/tmp/wc-app-explorer.png")
     mark = len(read_log(LOG1))
-    m.right_click(500, 212)
+    m.right_click(500, 245)
     wait_serial(LOG1, r"wm: explorer context menu", 30, after=mark)
-    m.click(520, 359)
+    m.click(520, 348)
     wait_serial(LOG1, r"wm: explorer properties ", 30, after=mark)
     m.shot("/tmp/wc-app-explorer-props.png")
     m.click(500, 400)
@@ -235,10 +244,10 @@ def main():
     wait_serial(LOG1, r"wm: settings page 0", 30, after=mark)
     time.sleep(0.3)
     mark = len(read_log(LOG1))
-    m.click(452, 531)                          # +1 h
+    m.click(666, 442)                          # +1 h
     wait_serial(LOG1, r"settings: time adjusted", 30, after=mark)
     mark = len(read_log(LOG1))
-    m.click(724, 575)                          # volume bar ~75%
+    m.click(724, 475)                          # volume bar ~75%
     wait_serial(LOG1, r"settings: volume set", 30, after=mark)
     wait_serial(LOG1, r"wm: volume \d+", 30, after=mark)
     mark = len(read_log(LOG1))
@@ -246,7 +255,7 @@ def main():
     wait_serial(LOG1, r"wm: settings page 3", 30, after=mark)
     time.sleep(0.3)
     mark = len(read_log(LOG1))
-    m.click(595, 413)                          # account name field
+    m.click(400, 415)                          # account name field
     wait_serial(LOG1, r"settings: editing account name", 30, after=mark)
     m.type_text("userPC\n")
     wait_serial(LOG1, r"settings: account name userPC", 30, after=mark)

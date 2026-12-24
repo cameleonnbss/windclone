@@ -3671,17 +3671,11 @@ static void chrono_toggle(void)
 
 static int cal_open;
 static int cal_month_off;
-static uint64_t clock_last_tick = 0;
 static int clock_wants_frame(void)
 {
-    /* The tray clock shows the chip's time and must not freeze between
-     * events: repaint at least once a second so the hour, minute and second
-     * hands and digits advance. The calendar flyout's chronograph still asks
-     * for its own frames when it is running. */
-    if (timer_ticks() - clock_last_tick >= 100) {
-        clock_last_tick = timer_ticks();
-        return 1;
-    }
+    /* The animated wallpaper already repaints the desktop several times a
+     * second, which advances the analog tray clock's second hand. Only the
+     * calendar flyout's chronograph asks for extra frames of its own. */
     return cal_open && chrono_running;
 }
 

@@ -48,6 +48,8 @@ def main():
     m = qd.Monitor(MON); m.qmp = qd.Qmp(QMP)
     if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
         m.key("ret"); wait_serial(r"wm: oobe complete", 30)
+    if "wm: login ready" not in read_log():
+        m.qmp.chord("meta_l-l")
     wait_serial(r"wm: login ready", 120)
     lx, ly = max(0, (W - 640)//2), max(0, (H - 460)//2)
     m.click(lx + 455, ly + 175); time.sleep(0.5); m.key("ret")
