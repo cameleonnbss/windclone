@@ -965,7 +965,23 @@ class Monitor:
         self.s.settimeout(5)
         self.qmp = None            # set by main(); chords need it, see key()
 
-    def cmd(self, text):
+    def flip_count(self):
+        return read_log().count("gfx: flip ")
+
+    def wait_flips(self, target, timeout=20.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.flip_count() >= target:
+                return
+            time.sleep(0.06)
+
+    def wait_frames(self, n=2, timeout=20.0):
+        """Wait for `n` new compositor flips. Under parallel QEMU load one
+        frame can take longer than a fixed sleep, and a press, move and release
+        that all fall between two frames are coalesced by the desktop loop."""
+        self.wait_flips(self.flip_count() + n, timeout)
+
+    def cmd(self, text, settle=0.12):
         # Route the left button through QMP when it is available: HMP's
         # mouse_button only flips QEMU's cached state, and under parallel load
         # the following mouse_move can overtake it so a drag's press is seen
@@ -974,12 +990,32 @@ class Monitor:
             val = text.split()[1]
             if val == "1":
                 self.qmp.button("left", True)
+                self.wait_frames(2)
                 return
             if val == "0":
                 self.qmp.button("left", False)
+                self.wait_frames(2)
                 return
         self.s.sendall(text.encode() + b"\n")
-        time.sleep(0.12)
+        # Wait for the HMP prompt so the command has really reached QEMU
+        # before the next one (possibly on the QMP socket) is sent. A fixed
+        # sleep here let mouse moves and button events reorder under load.
+        deadline = time.time() + 5.0
+        buf = b""
+        while time.time() < deadline:
+            self.s.settimeout(max(0.05, deadline - time.time()))
+            try:
+                chunk = self.s.recv(4096)
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            if b"(qemu)" in buf:
+                break
+        self.s.settimeout(5)
+        if settle:
+            time.sleep(settle)
 
     def move_rel(self, dx, dy):
         """QEMU clamps one packet to a signed byte, so walk there in steps."""
@@ -999,15 +1035,16 @@ class Monitor:
 
     def click(self, x, y):
         self.move_to(x, y)
-        time.sleep(0.08)
+        time.sleep(0.25)
         if self.qmp is not None:
             self.qmp.button("left", True)
+            time.sleep(0.12)
             self.qmp.button("left", False)
         else:
             self.cmd("mouse_button 1")
             time.sleep(0.25)
             self.cmd("mouse_button 0")
-        time.sleep(0.2)
+        time.sleep(0.15)
 
     def right_click(self, x, y):
         """The context-menu button, pressed and released through QMP's named
@@ -1016,10 +1053,11 @@ class Monitor:
         if self.qmp is None:
             raise SystemExit("a right click needs the QMP channel")
         self.move_to(x, y)
-        self.qmp.button("right", True)
-        time.sleep(0.2)
-        self.qmp.button("right", False)
         time.sleep(0.25)
+        self.qmp.button("right", True)
+        time.sleep(0.12)
+        self.qmp.button("right", False)
+        time.sleep(0.15)
 
     def double_click(self, x, y):
         """Two presses close in time and place, the way a person does it.
@@ -1030,30 +1068,39 @@ class Monitor:
         when the human monitor is slow under parallel load.
         """
         self.move_to(x, y)
-        time.sleep(0.1)
+        time.sleep(0.25)
         if self.qmp is not None:
+            base = self.flip_count()
             self.qmp.button("left", True)
+            time.sleep(0.08)
             self.qmp.button("left", False)
+            # Two flips from before the press guarantee one frame that both
+            # started and read the press; one frame interval later the second
+            # press still lands inside the kernel's 80-tick window.
+            self.wait_flips(base + 2)
             self.qmp.button("left", True)
+            time.sleep(0.08)
             self.qmp.button("left", False)
         else:
             self.cmd("mouse_button 1")
             time.sleep(0.04)
             self.cmd("mouse_button 0")
-            time.sleep(0.04)
+            self.wait_frames(2)
             self.cmd("mouse_button 1")
             time.sleep(0.04)
             self.cmd("mouse_button 0")
-        time.sleep(0.25)
+        time.sleep(0.1)
 
     def drag(self, x0, y0, dx, dy):
         self.move_to(x0, y0)
-        time.sleep(0.08)
+        time.sleep(0.25)
         if self.qmp is not None:
             self.qmp.button("left", True)
-            time.sleep(0.12)
+            # Let the desktop consume the press and, after the move, apply the
+            # drag/resize while the button is still down; then release.
+            self.wait_frames(2)
             self.move_rel(dx, dy)
-            time.sleep(0.15)
+            self.wait_frames(2)
             self.qmp.button("left", False)
         else:
             self.cmd("mouse_button 1")
@@ -1061,7 +1108,7 @@ class Monitor:
             self.move_rel(dx, dy)
             time.sleep(0.25)
             self.cmd("mouse_button 0")
-        time.sleep(0.2)
+        self.wait_frames(2)
 
     def wheel(self, dz=1):
         """Wheel notch through HMP mouse_move's optional third argument."""
@@ -1114,12 +1161,12 @@ class Monitor:
         slash and newline are used here; anything else goes through key()."""
         for ch in text:
             if ch == "\n":
-                self.s.sendall(b"sendkey ret\n")
+                self.cmd("sendkey ret", settle=0)
                 time.sleep(0.06)
                 continue
             if "a" <= ch <= "z" or "0" <= ch <= "9" or ch in " /":
                 name = KEYMAP.get(ch, ch)
-                self.s.sendall(("sendkey %s\n" % name).encode())
+                self.cmd("sendkey %s" % name, settle=0)
                 time.sleep(0.025)
                 continue
             if "A" <= ch <= "Z":
