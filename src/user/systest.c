@@ -267,6 +267,47 @@ static int test_sys_tree(void)
     return 0;
 }
 
+static int test_truncate(void)
+{
+    const char *path = "/tmp/systest-trunc";
+    long fd = wc_open_flags(path, WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 1;
+    if (wc_write(fd, "abcdef", 6) != 6) {
+        wc_close(fd);
+        return 2;
+    }
+    wc_close(fd);
+    if (wc_truncate(path, 3) != 0)
+        return 3;
+    char buf[16];
+    if (read_all(path, buf, sizeof buf) != 3 || !wc_streq(buf, "abc"))
+        return 4;
+    if (wc_truncate(path, 8) != 0)
+        return 5;
+    struct wc_stat st;
+    if (wc_stat(path, &st) != 0 || st.size != 8)
+        return 6;
+    fd = wc_open(path);
+    if (fd < 0)
+        return 7;
+    long n = wc_read(fd, buf, 8);
+    wc_close(fd);
+    if (n != 8 || buf[2] != 'c' || buf[3] != 0 || buf[7] != 0)
+        return 8;
+    if (wc_truncate(path, 0) != 0)
+        return 9;
+    if (wc_stat(path, &st) != 0 || st.size != 0)
+        return 10;
+    if (wc_truncate("/tmp/systest-nope", 4) != WC_ENOENT)
+        return 11;
+    if (wc_truncate("/etc/motd", 4) != WC_EPERM)
+        return 12;
+    wc_unlink(path);
+    out("systest: truncate ok\n");
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -275,6 +316,7 @@ void _start(int argc, char **argv)
     if ((r = test_proc_maps()) != 0) { out("systest: FAIL proc maps\n"); wc_exit(r); }
     if ((r = test_sys_write()) != 0) { out("systest: FAIL sys write\n"); wc_exit(r); }
     if ((r = test_sys_tree()) != 0) { out("systest: FAIL sys tree\n"); wc_exit(r); }
+    if ((r = test_truncate()) != 0) { out("systest: FAIL truncate\n"); wc_exit(r); }
     out("systest: ALL OK\n");
     wc_exit(0);
 }

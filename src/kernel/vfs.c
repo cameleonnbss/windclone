@@ -1056,6 +1056,25 @@ int64_t vfs_set_readonly(const char *path, int readonly)
     return 0;
 }
 
+int64_t vfs_truncate(const char *path, uint64_t len)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0 || initrd_find(rpath) != NULL)
+        return WC_EPERM;
+    char name[TMPFS_NAME_MAX];
+    rr = tmpfs_norm(rpath, name, sizeof name);
+    if (rr != 0) return rr;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0) return WC_ENOENT;
+    return tmpfs_resize(idx, len);
+}
+
 int64_t vfs_dirent(uint64_t index, struct wc_dirent *out)
 {
     if (out == NULL)

@@ -361,6 +361,28 @@ void tmpfs_truncate(int idx)
         f->size = 0;
 }
 
+int64_t tmpfs_resize(int idx, uint64_t len)
+{
+    struct tfile *f = slot(idx);
+    if (f == NULL)
+        return WC_ENOENT;
+    if (f->isdir)
+        return WC_EISDIR;
+    if (f->readonly || (f->mode && (f->mode & 0222u) == 0))
+        return WC_EPERM;
+    uint64_t cap = file_cap(f);
+    if (len > cap)
+        return WC_ENOSPC;
+    uint8_t *base = file_data(f);
+    if (len > f->size)
+        memset(base + f->size, 0, (size_t)(len - f->size));
+    else if (len < f->size)
+        memset(base + len, 0, (size_t)(f->size - len));
+    f->size = len;
+    f->mtime = rtc_unix_now();
+    return 0;
+}
+
 const char *tmpfs_owner(int idx)
 {
     struct tfile *f = slot(idx);

@@ -100,6 +100,7 @@ uint8_t    *tmpfs_data(int idx);
 uint64_t    tmpfs_size(int idx);
 uint64_t    tmpfs_capacity(int idx);
 void        tmpfs_truncate(int idx);
+int64_t     tmpfs_resize(int idx, uint64_t len);
 
 /* Set or clear the owning account of an entry. "" makes it shared/system; the
  * owner is persisted in the disk index so isolation survives a reboot. */

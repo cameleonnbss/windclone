@@ -14017,6 +14017,7 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"systest: proc maps ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: sys hostname write ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: sys tree ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: truncate ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: ALL OK", 30)
         wait_serial_after(mark, r"shell: systest exited with 0", 30)
         mark = len(read_log())

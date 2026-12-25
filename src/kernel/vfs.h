@@ -171,6 +171,7 @@ int64_t vfs_set_hidden(const char *path, int hidden);
 int vfs_is_hidden(const char *path);
 int64_t vfs_set_readonly(const char *path, int readonly);
 int vfs_is_readonly(const char *path);
+int64_t vfs_truncate(const char *path, uint64_t len);
 
 /* Is this path owned by the writable store? The archive is read-only, and the
  * Explorer needs that answer to refuse a cut without refusing a copy. */

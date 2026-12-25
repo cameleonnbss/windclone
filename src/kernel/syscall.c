@@ -2342,19 +2342,7 @@ void syscall_handler(struct syscall_frame *f)
             f->rax = (uint64_t)er;
             break;
         }
-        if (f->rsi != 0) {
-            /* Only truncation to zero is supported: tmpfs grows a file by
-             * writing, never by a separate length edit. */
-            f->rax = (uint64_t)(int64_t)WC_EINVAL;
-            break;
-        }
-        int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_TRUNC);
-        if (fd < 0) {
-            f->rax = (uint64_t)fd;
-            break;
-        }
-        vfs_close((int)fd);
-        f->rax = 0;
+        f->rax = (uint64_t)vfs_truncate(path, f->rsi);
         break;
     }
 
