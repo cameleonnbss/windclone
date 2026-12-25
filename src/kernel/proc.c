@@ -30,6 +30,7 @@
 
 void panic(const char *why);
 extern void unix_fcntl_release_pid(int pid);
+extern void unix_fcntl_abort_pid(int pid);
 
 /* The privilege handover, provided by stubs.asm. usermode_enter() stashes the
  * kernel's rsp/rbp and iretq's into ring 3; user_exit_to_kernel() restores them
@@ -441,6 +442,7 @@ static void proc_free_space(struct proc *p)
     p->poll_armed = 0;
     p->poll_n = 0;
     p->poll_deadline = 0;
+    p->fcntl_armed = 0;
 }
 
 /* Is [addr, addr+len) a buffer the *running* process can write — mapped in
@@ -1071,6 +1073,7 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->poll_armed = 0;
     p->poll_n = 0;
     p->poll_deadline = 0;
+    p->fcntl_armed = 0;
     memcpy(p->env, tmp.env, sizeof p->env);
     name_copy(p->name, path);
     p->sleep_until = 0;
@@ -1189,6 +1192,28 @@ void proc_poll_block(struct syscall_frame *f)
     struct proc *p = &table[current];
     p->blocked_on = BLOCK_POLL;
     sched_switch(f, SWITCH_BLOCK, 0);
+}
+
+void proc_fcntl_block(struct syscall_frame *f)
+{
+    if (!sched_active || current < 0)
+        return;
+    struct proc *p = &table[current];
+    p->blocked_on = BLOCK_FCNTL;
+    sched_switch(f, SWITCH_BLOCK, 0);
+}
+
+void proc_fcntl_wake_pid(int pid)
+{
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->pid != pid || p->state != PROC_BLOCKED ||
+            p->blocked_on != BLOCK_FCNTL || !p->fcntl_armed)
+            continue;
+        p->state = PROC_READY;
+        p->blocked_on = BLOCK_NONE;
+        p->vruntime = proc_min_vtime();
+    }
 }
 
 void proc_poll_notify(void)
@@ -1585,8 +1610,17 @@ static void wakeup_deliver(struct proc *q, struct syscall_frame *f)
             q->poll_n = 0;
             q->poll_deadline = 0;
         }
+        if (q->fcntl_armed) {
+            unix_fcntl_abort_pid(q->pid);
+            q->fcntl_armed = 0;
+        }
         f->rax = (uint64_t)(int64_t)WC_EINTR;
     } else {
+        if (q->fcntl_armed) {
+            q->fcntl_armed = 0;
+            f->rax = 0;              /* lock was granted by the unlocking pid */
+            goto sig_check;
+        }
         if (q->poll_armed) {
             unix_poll_resume(q, f);
             goto sig_check;

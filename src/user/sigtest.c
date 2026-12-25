@@ -97,6 +97,41 @@ static int test_fcntl(void)
     }
     st = 0;
     if (wc_waitpid(pid, &st, 0) != pid || st != 0) return 20;
+
+    /* F_SETLKW must block until the child releases the lock, not spin-fail. */
+    volatile int *ready = (volatile int *)wc_mmap(0, 4096,
+        WC_PROT_READ | WC_PROT_WRITE,
+        WC_MAP_SHARED | WC_MAP_ANONYMOUS, -1, 0);
+    if (ready == WC_MAP_FAILED) return 21;
+    *ready = 0;
+    pid = wc_fork();
+    if (pid < 0) return 22;
+    if (pid == 0) {
+        struct wc_flock c;
+        zero(&c, sizeof c);
+        c.l_type = WC_F_WRLCK;
+        c.l_whence = WC_SEEK_SET;
+        c.l_len = 0;
+        if (wc_fcntl(lfd2, WC_F_SETLK, (long)&c) != 0) wc_exit(23);
+        *ready = 1;
+        wc_sleep(150);
+        c.l_type = WC_F_UNLCK;
+        if (wc_fcntl(lfd2, WC_F_SETLK, (long)&c) != 0) wc_exit(25);
+        wc_exit(0);
+    }
+    for (int spin = 0; spin < 1000 && *ready == 0; spin++)
+        wc_sleep(1);
+    if (*ready == 0) return 26;
+    lk.l_type = WC_F_WRLCK;
+    unsigned long t0 = wc_ticks();
+    long wr = wc_fcntl(lfd1, WC_F_SETLKW, (long)&lk);
+    unsigned long waited = wc_ticks() - t0;
+    if (wr != 0) return 27;
+    if (waited < 8) return 28;          /* 150 ms at 100 Hz must be visible */
+    st = 0;
+    if (wc_waitpid(pid, &st, 0) != pid || st != 0) return 29;
+    lk.l_type = WC_F_UNLCK;
+    if (wc_fcntl(lfd1, WC_F_SETLK, (long)&lk) != 0) return 30;
     wc_close(fd); wc_close(fd2); wc_close(lfd1); wc_close(lfd2);
     wc_unlink(path);
     out("sigtest: fcntl ok\n");

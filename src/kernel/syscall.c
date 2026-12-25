@@ -130,11 +130,87 @@ static int lock_overlap(int64_t a0, int64_t a1, int64_t b0, int64_t b1)
     return a0 < b1 && b0 < a1;
 }
 
+/* Processes asleep in F_SETLKW (v0.1.506): one slot per waiter, keyed by
+ * pid. A waiter is granted its lock directly when an unlock frees the range,
+ * then made runnable; wakeup_deliver() answers its syscall with 0. */
+struct wc_lock_waiter {
+    int used;
+    uint64_t key;
+    int pid;
+    int type;
+    int64_t start;
+    int64_t end;
+};
+#define WC_LOCK_WAIT_MAX 32
+static struct wc_lock_waiter wc_waiters[WC_LOCK_WAIT_MAX];
+
+static int lock_conflicts(uint64_t key, int pid, int type, int64_t st, int64_t en)
+{
+    for (int i = 0; i < WC_LOCK_MAX; i++) {
+        struct wc_kern_lock *l = &wc_locks[i];
+        if (!l->used || l->key != key || l->pid == pid)
+            continue;
+        if (!lock_overlap(st, en, l->start, l->end))
+            continue;
+        if (type == WC_F_WRLCK || l->type == WC_F_WRLCK)
+            return 1;
+    }
+    return 0;
+}
+
+static void unix_fcntl_grant_waiters(uint64_t key)
+{
+    for (int w = 0; w < WC_LOCK_WAIT_MAX; w++) {
+        struct wc_lock_waiter *wt = &wc_waiters[w];
+        if (!wt->used || wt->key != key)
+            continue;
+        if (lock_conflicts(key, wt->pid, wt->type, wt->start, wt->end))
+            continue;
+        /* Drop the waiter's own overlapping locks (lock upgrade/downgrade). */
+        for (int i = 0; i < WC_LOCK_MAX; i++)
+            if (wc_locks[i].used && wc_locks[i].key == key &&
+                wc_locks[i].pid == wt->pid &&
+                lock_overlap(wt->start, wt->end, wc_locks[i].start, wc_locks[i].end))
+                wc_locks[i].used = 0;
+        int slot = -1;
+        for (int i = 0; i < WC_LOCK_MAX; i++)
+            if (!wc_locks[i].used) { slot = i; break; }
+        if (slot < 0)
+            continue;
+        wc_locks[slot].used = 1;
+        wc_locks[slot].key = key;
+        wc_locks[slot].pid = wt->pid;
+        wc_locks[slot].type = wt->type;
+        wc_locks[slot].start = wt->start;
+        wc_locks[slot].end = wt->end;
+        int pid = wt->pid;
+        wt->used = 0;
+        proc_fcntl_wake_pid(pid);
+    }
+}
+
+void unix_fcntl_abort_pid(int pid)
+{
+    for (int i = 0; i < WC_LOCK_WAIT_MAX; i++)
+        if (wc_waiters[i].used && wc_waiters[i].pid == pid)
+            wc_waiters[i].used = 0;
+}
+
 void unix_fcntl_release_pid(int pid)
 {
+    for (int i = 0; i < WC_LOCK_WAIT_MAX; i++)
+        if (wc_waiters[i].used && wc_waiters[i].pid == pid)
+            wc_waiters[i].used = 0;
     for (int i = 0; i < WC_LOCK_MAX; i++)
-        if (wc_locks[i].used && wc_locks[i].pid == pid)
+        if (wc_locks[i].used && wc_locks[i].pid == pid) {
+            uint64_t key = wc_locks[i].key;
             wc_locks[i].used = 0;
+            unix_fcntl_grant_waiters(key);
+        }
+    /* A waiter may also have been blocked on a key whose holder is this pid. */
+    for (int w = 0; w < WC_LOCK_WAIT_MAX; w++)
+        if (wc_waiters[w].used)
+            unix_fcntl_grant_waiters(wc_waiters[w].key);
 }
 
 static void unix_fcntl_release_key(int pid, uint64_t key)
@@ -142,6 +218,7 @@ static void unix_fcntl_release_key(int pid, uint64_t key)
     for (int i = 0; i < WC_LOCK_MAX; i++)
         if (wc_locks[i].used && wc_locks[i].pid == pid && wc_locks[i].key == key)
             wc_locks[i].used = 0;
+    unix_fcntl_grant_waiters(key);
 }
 
 static uint8_t sys_bounce[USER_BUF_MAX];
@@ -607,7 +684,8 @@ static int lock_range_for(struct proc *cur, int vfd, const struct wc_flock *fl,
     return 0;
 }
 
-static int64_t sys_fcntl_impl(uint64_t fd, uint64_t cmd, uint64_t arg)
+static int64_t sys_fcntl_impl(struct syscall_frame *f, uint64_t fd, uint64_t cmd,
+                              uint64_t arg)
 {
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
@@ -706,16 +784,28 @@ static int64_t sys_fcntl_impl(uint64_t fd, uint64_t cmd, uint64_t arg)
                     lock_overlap(st, en, l->start, l->end))
                     l->used = 0;
             }
+            unix_fcntl_grant_waiters(key);
             return 0;
         }
-        for (int i = 0; i < WC_LOCK_MAX; i++) {
-            struct wc_kern_lock *l = &wc_locks[i];
-            if (!l->used || l->key != key || l->pid == cur->pid)
-                continue;
-            if (!lock_overlap(st, en, l->start, l->end))
-                continue;
-            if (fl.l_type == WC_F_WRLCK || l->type == WC_F_WRLCK)
+        if (lock_conflicts(key, cur->pid, fl.l_type, st, en)) {
+            if (cmd != WC_F_SETLKW)
                 return WC_EAGAIN;
+            if (f == NULL || !proc_scheduler_active())
+                return WC_EAGAIN;
+            int slot = -1;
+            for (int w = 0; w < WC_LOCK_WAIT_MAX; w++)
+                if (!wc_waiters[w].used) { slot = w; break; }
+            if (slot < 0)
+                return WC_ENOSPC;
+            wc_waiters[slot].used = 1;
+            wc_waiters[slot].key = key;
+            wc_waiters[slot].pid = cur->pid;
+            wc_waiters[slot].type = fl.l_type;
+            wc_waiters[slot].start = st;
+            wc_waiters[slot].end = en;
+            cur->fcntl_armed = 1;
+            proc_fcntl_block(f);
+            return PROC_SWITCHED;
         }
         for (int i = 0; i < WC_LOCK_MAX; i++) {
             struct wc_kern_lock *l = &wc_locks[i];
@@ -2361,9 +2451,12 @@ void syscall_handler(struct syscall_frame *f)
                                            f->r10, f->r8);
         break;
 
-    case SYS_FCNTL:
-        f->rax = (uint64_t)sys_fcntl_impl(f->rdi, f->rsi, f->rdx);
+    case SYS_FCNTL: {
+        int64_t fr = sys_fcntl_impl(f, f->rdi, f->rsi, f->rdx);
+        if (fr != PROC_SWITCHED)
+            f->rax = (uint64_t)fr;
         break;
+    }
 
     case SYS_SIGACTION: {
         struct wc_sigaction act, old;

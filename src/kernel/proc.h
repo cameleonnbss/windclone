@@ -124,6 +124,7 @@ enum proc_state {
 #define BLOCK_PIPE   4               /* asleep on a full/empty pipe end          */
 #define BLOCK_SIGNAL 5               /* asleep in sigsuspend()/sigwait()         */
 #define BLOCK_POLL   6               /* asleep in poll()/select()                */
+#define BLOCK_FCNTL  7               /* asleep in F_SETLKW() waiting on a lock   */
 
 /* Signal state carried per process (v0.1.492). */
 #define PROC_SIG_MAX    32
@@ -236,6 +237,7 @@ struct proc {
     uint64_t poll_user_fds;
     uint64_t poll_ur, poll_uw, poll_ue;
     uint64_t poll_deadline;
+    int      fcntl_armed;        /* 1 = F_SETLKW blocked, resume returns 0 */
     unsigned char fxstate[512] __attribute__((aligned(16))); /* XMM/FPU save area */
     int      fx_valid;
 };
@@ -307,6 +309,8 @@ int  proc_pid_maps(int pid, char *out, unsigned cap);
 /* --- poll / select waiters (v0.1.493) ---------------------------------- */
 void proc_poll_block(struct syscall_frame *f);
 void proc_poll_notify(void);
+void proc_fcntl_block(struct syscall_frame *f);
+void proc_fcntl_wake_pid(int pid);
 int  unix_poll_ready(struct proc *p);
 void unix_poll_resume(struct proc *q, struct syscall_frame *f);
 int  proc_getpgid(int pid);
