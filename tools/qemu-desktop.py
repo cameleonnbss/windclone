@@ -1012,13 +1012,13 @@ class Monitor:
         presses here is roughly a third of a second.
         """
         self.move_to(x, y)
-        time.sleep(0.15)
+        time.sleep(0.1)
+        # No sleeps between the button commands: the monitor round trips
+        # already pace them, and extra sleeps can push the second press past
+        # the kernel's double-click window on a busy host.
         self.cmd("mouse_button 1")
-        time.sleep(0.06)
         self.cmd("mouse_button 0")
-        time.sleep(0.06)
         self.cmd("mouse_button 1")
-        time.sleep(0.06)
         self.cmd("mouse_button 0")
         time.sleep(0.25)
 
