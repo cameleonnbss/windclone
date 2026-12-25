@@ -47,6 +47,11 @@ def main():
     m = qd.Monitor(MON); m.qmp = qd.Qmp(QMP)
     # wait for login screen
     try:
+        if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
+            m.key("ret")
+            wait_serial(r"wm: oobe complete", 30)
+        if "wm: login ready" not in read_log():
+            m.qmp.chord("meta_l-l")
         wait_serial(r"wm: login ready", 120)
         print("login-test: OK login screen shown")
     except SystemExit as e:

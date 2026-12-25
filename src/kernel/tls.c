@@ -101,7 +101,6 @@ static uint8_t  transcript[TR_MAX];
 static int      tr_len;
 static uint8_t  app[APP_MAX];
 static int      app_len;
-static int      settled;
 
 /* Streaming state */
 static int      tls_stream_idx = -1;
@@ -650,13 +649,15 @@ static int build_request(uint8_t *b, int cap)
     while (*m && n + 1 < cap) b[n++] = (uint8_t)*m++;
     for (int i = 0; url[i] != '\0' && n + 1 < cap; i++)
         b[n++] = (uint8_t)url[i];
-    static const char h2[] = " HTTP/1.0\r\nHost: ";
+    static const char h2[] = " HTTP/1.1\r\nHost: ";
     for (int i = 0; h2[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)host[i];
     static const char hua[] = "\r\nUser-Agent: WindClone\r\nAccept: application/json, text/plain, */*";
     for (int i = 0; hua[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hua[i];
     static const char hacc[] = "\r\nAccept-Encoding: gzip, deflate";
     for (int i = 0; hacc[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hacc[i];
+    static const char hconn[] = "\r\nConnection: close";
+    for (int i = 0; hconn[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hconn[i];
     if (range_hi > range_lo || range_lo > 0) {
         static const char hr[] = "\r\nRange: bytes=";
         for (int i = 0; hr[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hr[i];
@@ -1153,7 +1154,7 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     hello_sent = get_sent = peer_closed = 0;
     enc_read = enc_write = 0;
     client_seq = server_seq = 0;
-    raw_len = hs_len = tr_len = app_len = settled = 0;
+    raw_len = hs_len = tr_len = app_len = 0;
     tls_stream_idx = -1;
     tls_stream_body_start = -1;
     tls_stream_written = 0;
@@ -1289,7 +1290,6 @@ int tls_visit(void)
         klog("tls: client hello sent - rsa/ecdsa cipher suites, p-256, rsa/ecdsa-sha256");
     }
 
-    int got = 0;
     for (;;) {
         uint8_t b[600];
         int n = tcp_read(b, (int)sizeof b);
@@ -1309,12 +1309,7 @@ int tls_visit(void)
         }
         memcpy(raw + raw_len, b, (size_t)n);
         raw_len += n;
-        got = 1;
     }
-    if (got)
-        settled = 0;
-    else if (app_len > 0)
-        settled++;
 
     if (process_records() < 0)
         return 1;
@@ -1343,10 +1338,11 @@ int tls_visit(void)
         int status = http_status(app, app_len);
         int body = http_body_start(app, app_len);
         int clen = body >= 0 ? http_content_length(app, body) : -1;
-        int complete = clen >= 0 && body >= 0 && app_len - body >= clen;
+        int chunked = (body >= 0) && http_is_chunked(app, body);
+        int complete = (clen >= 0 && body >= 0 && app_len - body >= clen)
+                       || (chunked && http_chunked_complete(app, app_len));
         if (status >= 100 && status < 600 && body >= 0
-            && (complete || peer_closed || app_len >= APP_MAX - 2048
-                || (clen < 0 && settled >= 4000))) {
+            && (complete || peer_closed || app_len >= APP_MAX - 2048)) {
             klog("https: status %d, %d bytes read - %s", status, app_len, url);
             if (tls_stream_idx >= 0 && !tls_stream_chunked && !(status >= 300 && status < 400)) {
                 http_cookie_observe(app, app_len);

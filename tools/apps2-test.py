@@ -80,6 +80,10 @@ def boot(iso, disk):
     if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
         m.key("ret")
         wait_serial(r"wm: oobe complete", 30)
+    # After OOBE the merged look flow enters the session directly; lock it with
+    # Win+L so the sign-in screen still runs.
+    if "wm: login ready" not in read_log():
+        m.qmp.chord("meta_l-l")
     wait_serial(r"wm: login ready", 120)
     lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
     m.click(lx + 455, ly + 175)
@@ -109,7 +113,7 @@ def quit(proc, m):
 
 def tile_xy(W, H, index):
     left = max(8, (W - 600) // 2)
-    height = 52 + 26 + 3 * 88 + 2 * 6 + 28 + 64 + 10 + 34 + 48
+    height = qd.MENU_PIN_H
     top = max(4, H - 48 - 8 - height)
     grid_x = left + (600 - (4 * 120 + 3 * 6)) // 2
     col, row = index % 4, index // 4
@@ -201,7 +205,7 @@ def main():
     m.click(330, 525)                        # Terminer
     wait_serial(r"taskmgr: killed process", 20, after=mark)
     wait_serial(r"taskmgr: process gone", 20, after=mark)
-    wait_serial(r"wm: program window pid \d+ finished code -9", 20, after=mark)
+    wait_serial(r"wm: program window closed 'keys' pid \d+", 20, after=mark)
     wait_serial(r"taskmgr: listed 1 processes", 20, after=mark)
     txk, tyk = qd.title_button((170, 90, 600, 460), 2)
     m.click(txk, tyk)
@@ -303,17 +307,17 @@ def main():
     wait_serial(r"wm: explorer opened", 30, after=mark)
     time.sleep(0.6)
     mark = len(read_log())
-    m.right_click(400, 215)
+    m.right_click(400, 245)
     wait_serial(r"wm: explorer context menu", 20, after=mark)
     time.sleep(0.3)
     m.shot("/tmp/wc-app2-explorer-context.png")
     mark = len(read_log())
-    m.click(480, 406)                        # Actualiser (item 8)
+    m.click(480, 436)                        # Actualiser (item 11)
     wait_serial(r"wm: explorer context refresh", 20, after=mark)
     mark = len(read_log())
-    m.right_click(400, 215)
+    m.right_click(400, 245)
     wait_serial(r"wm: explorer context menu", 20, after=mark)
-    m.click(480, 384)                        # Nouveau dossier (item 7)
+    m.click(480, 370)                        # Nouveau dossier (item 8)
     wait_serial(r"wm: explorer context new folder", 20, after=mark)
     wait_serial(r"wm: explorer dialog new folder", 20, after=mark)
     m.type_text("DossierTest\n")

@@ -83,6 +83,10 @@ def boot(iso, disk):
     if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
         m.key("ret")
         wait_serial(r"wm: oobe complete", 30)
+    # After OOBE the merged look flow enters the session directly; lock it with
+    # Win+L so the sign-in screen still runs.
+    if "wm: login ready" not in read_log():
+        m.qmp.chord("meta_l-l")
     wait_serial(r"wm: login ready", 120)
     lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
     m.click(lx + 455, ly + 175)
@@ -112,7 +116,7 @@ def quit(proc, m):
 
 def tile_xy(W, H, index):
     left = max(8, (W - 600) // 2)
-    height = 52 + 26 + 3 * 88 + 2 * 6 + 28 + 64 + 10 + 34 + 48
+    height = qd.MENU_PIN_H
     top = max(4, H - 48 - 8 - height)
     grid_x = left + (600 - (4 * 120 + 3 * 6)) // 2
     col, row = index % 4, index // 4
@@ -221,11 +225,19 @@ def main():
         wait_serial(r"notewin: find second at 0", 20, after=mark)
         time.sleep(0.3)
         m.shot("/tmp/wc-app4-notepad-tabs.png")
+        m.key("esc")
+        time.sleep(0.15)
         mark = len(read_log())
         m.key("ctrl-w")
+        wait_serial(r"notewin: tab close confirm", 20, after=mark)
+        mark = len(read_log())
+        m.type_text("n")
+        wait_serial(r"notewin: tab close discard", 20, after=mark)
         wait_serial(r"notewin: tab closed 1", 20, after=mark)
+        mark = len(read_log())
         close_window(m, (120, 60, 700, 500))
         m.key("n")
+        wait_serial(r"wm: window closed", 20, after=mark)
         time.sleep(0.4)
 
         # ---------------- Task manager: CPU refresh ------------------------

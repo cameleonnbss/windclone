@@ -152,7 +152,7 @@ def launch_vm(qd, iso, disk, log, mon_path, qmp_path, use_cd=True, net=True,
     deadline = time.time() + 10.0
     while time.time() < deadline and not os.path.exists(mon_path):
         time.sleep(0.1)
-    mon = qd.Monitor(mon_path)
+    mon = qd.Monitor(mon_path, log)
     mon.qmp = qd.Qmp(qmp_path)
     return proc, mon
 

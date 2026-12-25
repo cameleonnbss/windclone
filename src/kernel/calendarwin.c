@@ -225,7 +225,9 @@ int calendarwin_tick(void)
     int notify = 0;
     for (int i = 0; i < ev_count; i++) {
         if (evs[i].reminded) continue;
-        if (strcmp(evs[i].date, ds) == 0 && strcmp(evs[i].time, ts) == 0) {
+        /* Fire at the event's minute, or catch up if the UI was still busy
+         * when that minute rolled over. */
+        if (strcmp(evs[i].date, ds) == 0 && strcmp(evs[i].time, ts) <= 0) {
             evs[i].reminded = 1;
             serial_write("calendar: reminder ");
             serial_write(evs[i].title);

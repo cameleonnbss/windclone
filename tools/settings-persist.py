@@ -52,6 +52,10 @@ def login(mon, qmp, W, H, log):
             time.sleep(0.5)
             if "wm: oobe complete" in open(log, errors="replace").read():
                 break
+    # After OOBE the merged look flow enters the session directly; lock it with
+    # Win+L so the sign-in screen still runs.
+    if "wm: login ready" not in open(log, errors="replace").read():
+        m.qmp.chord("meta_l-l")
     for _ in range(120):
         time.sleep(0.5)
         if "wm: login ready" in open(log, errors="replace").read():
@@ -149,6 +153,11 @@ def shutdown(m, W, H, log):
     wait_serial(log, r"wm: power menu opened", 30)
     try:
         m.click(W - 117, H - 81)
+    except BrokenPipeError:
+        pass
+    wait_serial(log, r"wm: power shutdown confirm", 30)
+    try:
+        m.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)   # Oui
     except BrokenPipeError:
         pass
     wait_serial(log, r"power: shutdown requested|power: ACPI S5", 30)

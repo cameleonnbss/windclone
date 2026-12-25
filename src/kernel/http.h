@@ -51,6 +51,8 @@ int http_status(const uint8_t *resp, int len);
 /* Index one past the header terminator, or -1 while the headers are partial. */
 int http_body_start(const uint8_t *resp, int len);
 int http_is_chunked(const uint8_t *r, int body);
+/* 1 once the complete chunked body (through the zero-size chunk) is present. */
+int http_chunked_complete(const uint8_t *r, int n);
 /* 1 = gzip, 2 = deflate, 0 = identity from Content-Encoding in headers. */
 int http_content_encoding(const uint8_t *r, int body);
 

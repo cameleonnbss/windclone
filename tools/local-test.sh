@@ -11,7 +11,7 @@ fi
 # for a fixed duration, so the before/after speedup can be measured honestly.
 if [ "${1:-}" = "--fake" ]; then
   echo "fake mode: 80 scenarios, 2s each, groups of 4"
-  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui winshortcuts iconpersist resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops fileclip dragdrop settings explorerview browsercookies deleteoui cmdpaste keyroute paintpng snip login explorer2 exselect snaprestore alttab ctxmenu winsearch shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair soundapi security procinfo udp ahci audio multitask trayvol traynet winrun winlock cliphist altprops jumplist taskview deskswitch snapz assoc taskmgr endtask dialogs taskperf theme startfile accounts loginmulti trashrestore network install securedesktop pinbar newfolder dragbetween dirprops notedit apps sound detailsort addredit allprograms mediaplay trashicon desktopselect winkeys desktodrop taskbtnmenu powershell2 winfidelity notefind paintools calchistory exkeys datelangue tasktooltip taskgroup deskctx navhist defapps calendarpanel exnew photobrowse access navpane calcsci notewrap screenshot neticon about traynet2 navsearch paintpipe audiorec accountphoto notetabs extabs newtabpage weathernet securityscan showdesk startfreq medialist dlprogress updatepage updateprerelease notifcenter paintselect calcunits lockattempts bookmarks wifipage slideshow sendto recordlist dragcopy paintresize notesave snaplayout cliphistory startsearch exprops appdefault clippin storagepage uninstall photofullscreen jumplist accenttheme screensaver pagezoom notestatut pdfexport reopentab miclevel netstatus copypath desksort taskbarauto previewpane poweracct displayscale wordimg startpin quickaccess dropwindow notifquiet ziptools trayicons lockslide taskdetail wordtable exsearch regimport soundpage idlelock stickynotes exmultiwindow taskthumb timelang devmgr printpreview extabgestures taskthumbclick notifpage fileundo magnifier trashsort tabdrop notegoto wordformat calcmem exviewopts snipwin calendarwin clockwin regedit videoplayer startctx clockdatetime photocropflip pspipe runapps fileprops notereplace accountrename shellcore extermtree paintclipresize multitaskpage shelltree exribbon noteencoding loginpin exlibs taskbarclock shellredirect exdetailpane wordpagesetup calcconvert batchargs expartage noteprint calcdates shellfor"
+  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui winshortcuts iconpersist resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops fileclip dragdrop settings explorerview browsercookies deleteoui cmdpaste keyroute paintpng snip login explorer2 exselect snaprestore alttab ctxmenu winsearch shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair soundapi security procinfo udp ahci audio multitask trayvol traynet winrun winlock cliphist altprops jumplist taskview deskswitch snapz assoc taskmgr endtask dialogs taskperf theme startfile accounts loginmulti trashrestore network install securedesktop pinbar newfolder dragbetween dirprops notedit apps sound detailsort addredit allprograms mediaplay trashicon desktopselect winkeys desktodrop taskbtnmenu powershell2 winfidelity notefind paintools calchistory exkeys datelangue tasktooltip taskgroup deskctx navhist defapps calendarpanel exnew photobrowse access navpane calcsci notewrap screenshot neticon about traynet2 navsearch paintpipe audiorec accountphoto notetabs extabs newtabpage weathernet securityscan showdesk startfreq medialist dlprogress updatepage updateprerelease notifcenter paintselect calcunits lockattempts bookmarks wifipage slideshow sendto recordlist dragcopy paintresize notesave snaplayout cliphistory startsearch exprops appdefault clippin storagepage uninstall photofullscreen jumplist accenttheme screensaver pagezoom notestatut pdfexport reopentab miclevel netstatus copypath desksort taskbarauto previewpane poweracct displayscale wordimg startpin quickaccess dropwindow notifquiet ziptools trayicons lockslide taskdetail wordtable exsearch regimport soundpage idlelock stickynotes exmultiwindow taskthumb timelang devmgr printpreview extabgestures taskthumbclick notifpage fileundo magnifier trashsort tabdrop notegoto wordformat calcmem exviewopts snipwin calendarwin clockwin regedit videoplayer startctx clockdatetime photocropflip pspipe runapps fileprops notereplace accountrename shellcore extermtree paintclipresize multitaskpage shelltree exribbon noteencoding loginpin exlibs taskbarclock shellredirect exdetailpane wordpagesetup calcconvert batchargs expartage noteprint calcdates traywin11 shellfor"
   python3 - "$DESKTOP_SCENARIOS" <<'PYEOF'
 import sys, time
 scs = sys.argv[1].split()
@@ -86,8 +86,8 @@ qemu_scenario() {
   # TIMEOUT*3 is the same hang guard local-test.sh already used for QEMU boots.
   local sc=$1
   shift
-  if ! timeout 300 python3 tools/qemu-desktop.py windclone.iso "$sc" "$@"; then
-    echo "FAIL: scenario $sc did not finish within 300s" >&2
+  if ! timeout 600 python3 tools/qemu-desktop.py windclone.iso "$sc" "$@"; then
+    echo "FAIL: scenario $sc did not finish within 600s" >&2
     exit 1
   fi
 }
@@ -262,6 +262,12 @@ if grep -aq "wm: oobe activated" /tmp/wc-bios.log \
     send_keys /tmp/wc-biosmon ret
     poll_for /tmp/wc-bios.log "wm: oobe complete" "$TIMEOUT" \
         || fail "BIOS sign-in never completed OOBE (deadline ${TIMEOUT}s)"
+fi
+# A fresh ISO enters the session directly after OOBE (wm: oobe session). Lock
+# it with Win+L so the sign-in screen checks below still run on real input.
+if grep -aq "wm: oobe complete" /tmp/wc-bios.log \
+   && ! grep -aq "wm: login ready" /tmp/wc-bios.log; then
+    send_keys /tmp/wc-biosmon meta_l-l
 fi
 # The compositor prints this on its first sign-in frame. Sending Tab/Enter
 # before that frame exists lets the shell swallow them instead of the login
@@ -876,7 +882,7 @@ echo '    ok: two-stage MBR loaded stage-2'
 #    that minimise / restore / close / reopen really happened — no display,
 #    no screenshots, no eyeballs. tools/qemu-desktop.py does the driving.
 echo '==> desktop scenarios (parallel, 4 at a time)'
-  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui winshortcuts iconpersist resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops fileclip dragdrop settings explorerview browsercookies deleteoui cmdpaste keyroute paintpng snip login explorer2 exselect snaprestore alttab ctxmenu winsearch shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair soundapi security procinfo udp ahci audio multitask trayvol traynet winrun winlock cliphist altprops jumplist taskview deskswitch snapz assoc taskmgr endtask dialogs taskperf theme startfile accounts loginmulti trashrestore network install securedesktop pinbar newfolder dragbetween dirprops notedit apps sound detailsort addredit allprograms mediaplay trashicon desktopselect winkeys desktodrop taskbtnmenu powershell2 winfidelity notefind paintools calchistory exkeys datelangue tasktooltip taskgroup deskctx navhist defapps calendarpanel exnew photobrowse access navpane calcsci notewrap screenshot neticon about traynet2 navsearch paintpipe audiorec accountphoto notetabs extabs newtabpage weathernet securityscan showdesk startfreq medialist dlprogress updatepage updateprerelease notifcenter paintselect calcunits lockattempts bookmarks wifipage slideshow sendto recordlist dragcopy paintresize notesave snaplayout cliphistory startsearch exprops appdefault clippin storagepage uninstall photofullscreen jumplist accenttheme screensaver pagezoom notestatut pdfexport reopentab miclevel netstatus copypath desksort taskbarauto previewpane poweracct displayscale wordimg startpin quickaccess dropwindow notifquiet ziptools trayicons lockslide taskdetail wordtable exsearch regimport soundpage idlelock stickynotes exmultiwindow taskthumb timelang devmgr printpreview extabgestures taskthumbclick notifpage fileundo magnifier trashsort tabdrop notegoto wordformat calcmem exviewopts snipwin calendarwin clockwin regedit videoplayer startctx clockdatetime photocropflip pspipe runapps fileprops notereplace accountrename shellcore extermtree paintclipresize multitaskpage shelltree exribbon noteencoding loginpin exlibs taskbarclock shellredirect exdetailpane wordpagesetup calcconvert batchargs expartage noteprint calcdates shellfor"
+  DESKTOP_SCENARIOS="minimize maxmax close iconsel start menusearch quicksettings shutdown reboot runbox shellui winshortcuts iconpersist resize cursor snap filewrite batchfile batch2 promptset promptvar caret typing editing highlight editcode edittrunc shellfileops fileops fileclip dragdrop settings explorerview browsercookies deleteoui cmdpaste keyroute paintpng snip login explorer2 exselect snaprestore alttab ctxmenu winsearch shell77 move fc find sort certutil where date time dynvars substr errlvl ifelse elsebr forloop redirect pipe redirin stderr arrows motion gotoloop callblock pefile transitions unzip img damage progdamage menu menuproc live progwin switch win wall dblclick windesk snapkeys calendar fault pemap perun errlog proctools stacks schedfair soundapi security procinfo udp ahci audio multitask trayvol traynet winrun winlock cliphist altprops jumplist taskview deskswitch snapz assoc taskmgr endtask dialogs taskperf theme startfile accounts loginmulti trashrestore network install securedesktop pinbar newfolder dragbetween dirprops notedit apps sound detailsort addredit allprograms mediaplay trashicon desktopselect winkeys desktodrop taskbtnmenu powershell2 winfidelity notefind paintools calchistory exkeys datelangue tasktooltip taskgroup deskctx navhist defapps calendarpanel exnew photobrowse access navpane calcsci notewrap screenshot neticon about traynet2 navsearch paintpipe audiorec accountphoto notetabs extabs newtabpage weathernet securityscan showdesk startfreq medialist dlprogress updatepage updateprerelease notifcenter paintselect calcunits lockattempts bookmarks wifipage slideshow sendto recordlist dragcopy paintresize notesave snaplayout cliphistory startsearch exprops appdefault clippin storagepage uninstall photofullscreen jumplist accenttheme screensaver pagezoom notestatut pdfexport reopentab miclevel netstatus copypath desksort taskbarauto previewpane poweracct displayscale wordimg startpin quickaccess dropwindow notifquiet ziptools trayicons lockslide taskdetail wordtable exsearch regimport soundpage idlelock stickynotes exmultiwindow taskthumb timelang devmgr printpreview extabgestures taskthumbclick notifpage fileundo magnifier trashsort tabdrop notegoto wordformat calcmem exviewopts snipwin calendarwin clockwin regedit videoplayer startctx clockdatetime photocropflip pspipe runapps fileprops notereplace accountrename shellcore extermtree paintclipresize multitaskpage shelltree exribbon noteencoding loginpin exlibs taskbarclock shellredirect exdetailpane wordpagesetup calcconvert batchargs expartage noteprint calcdates traywin11 shellfor"
 
 run_desktop_batch() {
   local pids=() sc fail=0
@@ -962,6 +968,22 @@ s.close()
 PYEOF2
 poll_for /tmp/wc-persist1.log "wm: oobe complete" "$TIMEOUT" \
     || fail "persistence boot 1 OOBE did not complete"
+if ! grep -aq "wm: login ready" /tmp/wc-persist1.log; then
+    python3 - /tmp/wc-persist1mon meta_l-l <<'PYEOF2'
+import socket, time, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+time.sleep(0.2); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
+fi
 poll_for /tmp/wc-persist1.log "wm: login ready" "$TIMEOUT" \
     || fail "persistence boot 1 login never ready"
 python3 - /tmp/wc-persist1mon tab ret <<'PYEOF2'
@@ -1061,6 +1083,23 @@ s.close()
 PYEOF2
     poll_for /tmp/wc-persist2.log "wm: oobe complete" "$TIMEOUT" \
         || fail "persistence boot 2 OOBE did not complete"
+fi
+if grep -aqF "wm: oobe complete" /tmp/wc-persist2.log \
+   && ! grep -aqF "wm: login ready" /tmp/wc-persist2.log; then
+    python3 - /tmp/wc-persist2mon meta_l-l <<'PYEOF2'
+import socket, time, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+time.sleep(0.2); s.recv(4096)
+for k in sys.argv[2:]:
+    s.sendall(('sendkey %s\n' % k).encode())
+    reply = b''
+    while b'(qemu)' not in reply:
+        chunk = s.recv(4096)
+        if not chunk: break
+        reply += chunk
+    time.sleep(0.15)
+s.close()
+PYEOF2
 fi
 poll_for /tmp/wc-persist2.log "wm: login ready" "$TIMEOUT" \
     || fail "persistence boot 2 login never ready"

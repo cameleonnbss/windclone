@@ -562,12 +562,13 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
 
     int ay = y + 90 + th + 40;
     gfx_text_ui_bold(x, ay, "Couleur d'accent", C_INK_S);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int cx = x + 22 + i * 38, cy = ay + 36;
-        uint32_t col = i == 0 ? gfx_rgb(0x00, 0x67, 0xC0)
+        uint32_t col = i == 0 ? gfx_rgb(0x00, 0x78, 0xD4)
                      : i == 1 ? gfx_rgb(0x10, 0x7C, 0x10)
                      : i == 2 ? gfx_rgb(0x71, 0x4C, 0xB0)
-                              : gfx_rgb(0xC2, 0x4B, 0x0C);
+                     : i == 3 ? gfx_rgb(0xC2, 0x4B, 0x0C)
+                              : gfx_rgb(0xD1, 0x34, 0x38);
         if (i == desktop_accent_index())
             gfx_round_rect(cx - 14, cy - 14, 28, 28, 14, C_INK_S);
         gfx_round_rect(cx - 11, cy - 11, 22, 22, 11, col);
@@ -4713,7 +4714,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             }
         }
         int ay = y + 24 + 90 + th + 40;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             int ox = cx + 22 + i * 38, oy = ay + 36;
             int dx = mx - ox, dy = my - oy;
             if (dx * dx + dy * dy <= 144) {

@@ -157,6 +157,9 @@ build/%: build/%.o linkers/user.ld
 build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o
 
+# vidplay_embed.c is included by these three programs, not compiled alone.
+build/browser.o build/vidplay.o build/vptest.o: src/user/vidplay_embed.c src/user/vidplay_stream.h
+
 build/hog: build/hog.o linkers/hog.ld
 	$(CC) -T linkers/hog.ld -nostdlib -static -no-pie \
 	    -z max-page-size=0x1000 -z noexecstack \

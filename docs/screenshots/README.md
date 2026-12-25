@@ -4,6 +4,36 @@ Each PNG here is the framebuffer of a QEMU run, captured after real PS/2 mouse
 and keyboard input (the monitor sequence of `tools/qemu-desktop.py`). They are
 not mock-ups.
 
+The 0.1.478 set (notification area, Windows 11 layout, scenario `traywin11`,
+captured on the tray branch before the 0.1.478 release):
+
+| File | Scenario |
+|---|---|
+| `barre-notification.png` | Full desktop with the new notification area: chevron, network, volume, FRA language, two-line right-aligned clock/date, bell and Show desktop |
+| `barre-notification-zoom.png` | Right end of the taskbar enlarged 3x from the capture above |
+| `barre-notification-survol.png` | Hover highlight on the volume slot |
+| `barre-notification-cachees.png` | Hidden-icons flyout opened by the chevron: Recycle Bin and open windows |
+| `barre-notification-quick.png` | Quick settings opened from the volume icon |
+| `barre-notification-cloche.png` | Notification centre opened by the bell |
+| `barre-notification-calendrier.png` | Calendar flyout opened by a click on the clock/date |
+
+The 0.1.478 visual refresh set (rounded windows, Mica title bars, acrylic
+taskbar, Start menu, context menus, light/dark themes and red accent) is in
+`captures/look/`; see `captures/look/README.md` for the before/after table:
+
+| File | View |
+|---|---|
+| `captures/look/avant-*.png` | Before the refresh (0.1.465 baseline): desktop, Explorer, Start menu |
+| `captures/look/apres-bureau.png` | Desktop after the refresh: rounded windows, glass taskbar |
+| `captures/look/apres-fenetre.png` | Explorer with the 38 px title bar |
+| `captures/look/apres-fermer-survol.png` | Red Close button on hover |
+| `captures/look/apres-menu.png` | Rounded, translucent Start menu |
+| `captures/look/apres-menu-contexte.png` | Context menu on a Start menu app |
+| `captures/look/apres-contexte.png` | Desktop context menu with rounded hover |
+| `captures/look/apres-sombre-accent-rouge.png` | Dark theme with red accent #D13438 |
+| `captures/look/apres-sombre-menu.png` | Dark Start menu |
+| `captures/look/apres-sombre-contexte.png` | Dark Explorer and context menu |
+
 The 0.1.430 set (beta):
 
 | File | Scenario |
@@ -55,5 +85,5 @@ The account names in the captures are the default local account `user` and the
 test accounts `bob` and `visiteur`. No user name from a real person is stored
 or shown.
 
-The captures come from a 1024x768 framebuffer with beta builds from 0.1.42x up
-to `0.1.430`. The source captures are kept in `captures/`.
+The captures come from a 1024x768 framebuffer with builds from 0.1.42x up
+to `0.1.478`. The source captures are kept in `captures/`.

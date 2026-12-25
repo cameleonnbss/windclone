@@ -6220,9 +6220,21 @@ static void load_fetched(void)
                     yt_fb = build_youtube_embedded(last_html, (unsigned)sl);
             }
         }
+        /* The compact YouTube home built from ytInitialData is already a
+         * clean readable page: skip the site's huge JS bundle, which can
+         * exhaust the script budget and crash the JS heap. */
+        if (yt_fb) {
+            unsigned hl = (unsigned)slen(htmlbuf);
+            if (hl > 0 && hl <= BR_PAGE_MAX) {
+                for (unsigned z = 0; z < hl; z++) page[z] = htmlbuf[z];
+                page[hl] = '\0';
+                plen = hl;
+                yt_fb = 2;
+            }
+        }
         /* The compact Google login form is static HTML: keep it byte-exact
          * instead of running the DOM serializer over the form controls. */
-        unsigned nlen = google_login_mode ? 0 : br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
+        unsigned nlen = (google_login_mode || yt_fb == 2) ? 0 : br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
         if (nlen != 0)
             plen = nlen;
         {

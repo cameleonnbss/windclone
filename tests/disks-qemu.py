@@ -52,7 +52,7 @@ def start_vm(iso, work, tag, d16, d32, dmbr, shot=None):
     if not m:
         raise SystemExit("no framebuffer size in %s" % log)
     W, H = int(m.group(1)), int(m.group(2))
-    mon = qd.Monitor(monp)
+    mon = qd.Monitor(monp, log)
     mon.qmp = qd.Qmp(qmpp)
     # First boot on a fresh ISO shows OOBE (default name "user"): press
     # Enter once, as a user does, before the sign-in screen.

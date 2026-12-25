@@ -82,6 +82,10 @@ def boot(iso, disk):
     if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
         m.key("ret")
         wait_serial(r"wm: oobe complete", 30)
+    # After OOBE the merged look flow enters the session directly; lock it with
+    # Win+L so the sign-in screen still runs.
+    if "wm: login ready" not in read_log():
+        m.qmp.chord("meta_l-l")
     wait_serial(r"wm: login ready", 120)
     lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
     m.click(lx + 455, ly + 175)
@@ -111,7 +115,7 @@ def quit(proc, m):
 
 def tile_xy(W, H, index):
     left = max(8, (W - 600) // 2)
-    height = 52 + 26 + 3 * 88 + 2 * 6 + 28 + 64 + 10 + 34 + 48
+    height = qd.MENU_PIN_H
     top = max(4, H - 48 - 8 - height)
     grid_x = left + (600 - (4 * 120 + 3 * 6)) // 2
     col, row = index % 4, index // 4
@@ -268,7 +272,7 @@ def main():
     # ---------------- Paint: shapes, fill, undo, PNG save -------------------
     open_pin(m, W, H, 11, r"paint: opened")
     time.sleep(0.4)
-    OX, OY = 310, 233
+    OX, OY = 310, 236
     mark = len(read_log())
     m.key("3")
     wait_serial(r"paint: tool rect", 20, after=mark)
@@ -314,18 +318,14 @@ def main():
     open_pin(m, W, H, 1, r"wm: start opened Explorateur")
     time.sleep(0.5)
     mark = len(read_log())
-    m.click(150, 260)                         # sidebar "src"
-    wait_serial(r"wm: explorer tab [sS][rR][cC]", 20, after=mark)
-    time.sleep(0.5)
-    mark = len(read_log())
-    m.click(740, 162)                         # search box
+    m.click(760, 187)                         # search box
     wait_serial(r"wm: explorer search edit", 20, after=mark)
-    m.type_text("LOGO")
-    wait_serial(r'wm: explorer search "LOGO" (\d+) results', 20)
+    m.type_text("LISEZ")
+    wait_serial(r'wm: explorer search "LISEZ" 1 results', 20)
     time.sleep(0.3)
     m.shot("/tmp/wc-app3-search.png")
     m.type_text("ZZ")
-    wait_serial(r'wm: explorer search "LOGOZZ" 0 results', 20)
+    wait_serial(r'wm: explorer search "LISEZZ" 0 results', 20)
     close_window(m, (100, 64, 760, 480))
     time.sleep(0.2)
 
