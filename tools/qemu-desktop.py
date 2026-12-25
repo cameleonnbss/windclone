@@ -11883,22 +11883,41 @@ def _settings_quit(proc, mon):
 
 
 def _settings_boot(iso, disk, log, mon_path, qmp_path):
-    for f in (log, mon_path, qmp_path):
-        try:
-            os.remove(f)
-        except FileNotFoundError:
-            pass
-    proc = subprocess.Popen(
-        ["qemu-system-x86_64", "-cdrom", iso, "-m", "512",
-         "-display", "none", "-no-reboot",
-         "-rtc", "base=2026-08-21T05:37:13,clock=vm",
-         "-drive", "file=%s,format=raw" % disk,
-         "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
-         "-serial", "file:%s" % log,
-         "-monitor", "unix:%s,server,nowait" % mon_path,
-         "-qmp", "unix:%s,server,nowait" % qmp_path],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    txt = _settings_wait(log, r"gfx: desktop composited (\d+)x(\d+)", 120)
+    txt = ""
+    for attempt in range(4):
+        for f in (log, mon_path, qmp_path):
+            try:
+                os.remove(f)
+            except FileNotFoundError:
+                pass
+        proc = subprocess.Popen(
+            ["qemu-system-x86_64", "-cdrom", iso, "-m", "512",
+             "-display", "none", "-no-reboot",
+             "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+             "-drive", "file=%s,format=raw" % disk,
+             "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+             "-serial", "file:%s" % log,
+             "-monitor", "unix:%s,server,nowait" % mon_path,
+             "-qmp", "unix:%s,server,nowait" % qmp_path],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break          # QEMU died before the desktop: try a fresh one
+            try:
+                txt = open(log, errors="replace").read()
+            except OSError:
+                txt = ""
+            if "gfx: desktop composited" in txt:
+                break
+            time.sleep(0.25)
+        if "gfx: desktop composited" in txt:
+            break
+        if proc.poll() is None:
+            break              # still running but silent: keep the old timeout
+    if "gfx: desktop composited" not in txt:
+        raise SystemExit("settings scenario: serial never said "
+                         "gfx: desktop composited (\\d+)x(\\d+) (%s)" % log)
     m = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
     W, H = int(m.group(1)), int(m.group(2))
     mon = Monitor(mon_path, log)
