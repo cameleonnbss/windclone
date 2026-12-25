@@ -289,6 +289,12 @@
 #define SYS_MPROTECT   83   /* (addr, len, prot) -> 0 or -err                 */
 #define SYS_POLL       84   /* (struct wc_pollfd *, nfds, timeout_ms) -> n    */
 #define SYS_SELECT     85   /* (nfds, rfdset, wfdset, efdset, timeval *) -> n */
+#define SYS_SETPGID    86   /* (pid, pgid) -> 0 or -err                       */
+#define SYS_GETPGID    87   /* (pid) -> pgid or -err                          */
+#define SYS_TCSETPGRP  88   /* (fd, pgid) -> 0 or -err                        */
+#define SYS_TCGETPGRP  89   /* (fd) -> foreground pgid                        */
+#define SYS_WAITPID    90   /* (pid, status *, options) -> pid / 0 / -err     */
+#define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- mmap / poll / select (v0.1.488) ----------------------------------- */
 #define WC_PROT_NONE   0

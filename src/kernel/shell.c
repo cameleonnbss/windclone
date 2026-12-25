@@ -1980,10 +1980,10 @@ static int launch(int argc, const char *const *argv,
         if (std_in_open)
             std_in_owner = stage_pid;
 
-        while (proc_live_count() > 0 && guard++ < PIPE_SPIN_MAX)
+        while (proc_pid_live(stage_pid) && guard++ < PIPE_SPIN_MAX)
             proc_sched_visit();
 
-        if (proc_live_count() > 0) {
+        if (proc_pid_live(stage_pid)) {
             /* A stage that is still alive has stopped reading its input and is
              * not going to be given more. Say so and give the prompt back:
              * leaving this call spinning would freeze a desktop with no visible
@@ -3172,7 +3172,7 @@ static int unix_direct_cmd(const char *name)
         "mv", "rm", "touch", "grep", "head", "tail", "wc", "uname",
         "env", "which", "tee", "sed", "rusthello",
         "ln", "readlink", "stat", "chmod", "chown", "umask",
-        "posixdemo",
+        "posixdemo", "sleep",
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
         if (strcmp(name, names[i]) == 0)

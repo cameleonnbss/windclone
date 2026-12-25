@@ -875,6 +875,16 @@ void kmain_c(void)
              * reach the shell prompt behind it. On the text console there is
              * no focus to consult and the claimed owner stands by itself. */
             if (target > 0 && (!gfx_up || keyboard_owner() == target)) {
+                /* Ctrl+C in a program window goes to the foreground job's
+                 * process group, not to the shell sitting in waitpid(). */
+                int fgpg = proc_tty_get_fg();
+                if (ch == 3 && fgpg > 0 && proc_pgid_of_pid(target) != fgpg &&
+                    proc_signal_group_kernel(fgpg, SIGINT) == 0) {
+                    serial_write("shell: ctrl-c group ");
+                    serial_write_dec((uint64_t)fgpg);
+                    serial_write("\n");
+                    continue;
+                }
                 if (keyboard_push(ch))
                     proc_input_wake(target);
                 /* The owning program keeps the byte even when its ring is

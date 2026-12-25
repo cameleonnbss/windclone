@@ -1801,6 +1801,30 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)sys_spawn(f->rdi, f->rsi, f->rdx);
         break;
 
+    case SYS_WAITPID: {
+        int wr = proc_waitpid(f, (int)f->rdi, f->rsi, (int)f->rdx);
+        if (wr != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)wr;
+        break;
+    }
+
+    case SYS_SETPGID:
+        f->rax = (uint64_t)proc_setpgid((int)f->rdi, (int)f->rsi);
+        break;
+
+    case SYS_GETPGID:
+        f->rax = (uint64_t)proc_getpgid((int)f->rdi);
+        break;
+
+    case SYS_TCSETPGRP:
+        proc_tty_set_fg((int)f->rsi);
+        f->rax = 0;
+        break;
+
+    case SYS_TCGETPGRP:
+        f->rax = (uint64_t)proc_tty_get_fg();
+        break;
+
     case SYS_WAIT: {
         /* The one call that may not return into the caller: proc_wait() either
          * reaps a zombie right here (result in rax, ordinary return) or saves
@@ -1813,14 +1837,24 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
-    case SYS_KILL:
+    case SYS_KILL: {
         /* Ending somebody else is a table edit, not a switch — the victim is by
          * definition not on the CPU, so the call returns into the killer with
          * 0 or -WC_ESRCH/-WC_EINVAL like any other. The exception is self-kill:
          * proc_kill() routes that through the exit arm and never returns, so
-         * the assignment below simply does not happen for the caller. */
-        f->rax = (uint64_t)proc_kill((int)f->rdi, (int)f->rsi, f);
+         * the assignment below simply does not happen for the caller. Negative
+         * pid names a process group, zero the caller's own group. */
+        int kpid = (int)f->rdi;
+        int ksig = (int)f->rsi;
+        struct proc *kcur = proc_current_proc();
+        if (kpid < -1)
+            f->rax = (uint64_t)proc_signal_group(-kpid, ksig);
+        else if (kpid == 0 && kcur != NULL)
+            f->rax = (uint64_t)proc_signal_group(kcur->pgid, ksig);
+        else
+            f->rax = (uint64_t)proc_kill(kpid, ksig, f);
         break;
+    }
 
     case SYS_EXIT:
         /* Under the scheduler, exit retires the process and moves on; it only

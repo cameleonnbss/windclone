@@ -642,6 +642,31 @@ static inline long wc_poll(struct wc_pollfd *fds, unsigned long nfds,
     return wc_call3(SYS_POLL, (long)fds, (long)nfds, timeout_ms);
 }
 
+static inline long wc_waitpid(long pid, int *code_out, long options)
+{
+    return wc_call3(SYS_WAITPID, pid, (long)code_out, options);
+}
+
+static inline long wc_setpgid(long pid, long pgid)
+{
+    return wc_call2(SYS_SETPGID, pid, pgid);
+}
+
+static inline long wc_getpgid(long pid)
+{
+    return wc_call1(SYS_GETPGID, pid);
+}
+
+static inline long wc_tcsetpgrp(long fd, long pgid)
+{
+    return wc_call2(SYS_TCSETPGRP, fd, pgid);
+}
+
+static inline long wc_tcgetpgrp(long fd)
+{
+    return wc_call1(SYS_TCGETPGRP, fd);
+}
+
 static inline long wc_select(long nfds, unsigned long *rfds,
                              unsigned long *wfds, unsigned long *efds,
                              struct wc_timeval *tv)

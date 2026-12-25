@@ -364,6 +364,7 @@ static void proc_free_space(struct proc *p)
     p->pipe_id = -1;
     p->pipe_wait = 0;
     p->blocked_on = BLOCK_NONE;
+    p->wait_pid = 0;
 }
 
 /* Is [addr, addr+len) a buffer the *running* process can write — mapped in
@@ -678,6 +679,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     p->cpu_ticks = 0;
     p->exit_code = 0;
     p->pid = next_pid++;
+    p->pgid = p->pid;
     /* Sample the runnable set BEFORE publishing the new task as READY. The
      * previous order included the slot itself with its stale (zero) vruntime,
      * so every newborn started at 0 and monopolised the CPU until it caught
@@ -837,6 +839,7 @@ int proc_fork(struct syscall_frame *f)
     memcpy(ch->cwd, par->cwd, sizeof ch->cwd);
     ch->umask = par->umask;
     ch->mmap_next = par->mmap_next;
+    ch->pgid = par->pgid;
     memcpy(ch->name, par->name, sizeof ch->name);
     ch->priority = par->priority;
     ch->parent = par->pid;
@@ -1149,6 +1152,7 @@ int proc_shell_start(void)
         p->pipe_id = -1;
         kstack_bind(p, i);
         p->pid = next_pid++;          /* 1, because the shell is claimed first */
+        p->pgid = p->pid;
         p->state = PROC_KERNEL;
         p->priority = PROC_PRIO_DEFAULT;
         name_copy(p->name, "shell");
@@ -1275,6 +1279,15 @@ static void proc_release_keys(struct proc *p)
  * table slot until the sweep. With the retirement below there is only ever one
  * place a promise lives — the parent that holds it — so the flag is gone rather
  * than kept as a decoration. */
+static int wait_filter_matches(int filter, const struct proc *c)
+{
+    if (filter == 0)
+        return 1;
+    if (filter > 0)
+        return c->pid == filter;
+    return c->pgid == -filter;
+}
+
 static void wake_parent(int c, int code)
 {
     struct proc *cc = &table[c];
@@ -1286,6 +1299,8 @@ static void wake_parent(int c, int code)
             continue;
         if (pp->state == PROC_BLOCKED && pp->blocked_on == BLOCK_CHILD &&
             !pp->wake_pending) {
+            if (!wait_filter_matches(pp->wait_pid, cc))
+                return;         /* waiting for a different child */
             int pid = cc->pid;
             uint64_t v = sched_min_vtime();
             pp->state = PROC_READY;
@@ -1293,6 +1308,7 @@ static void wake_parent(int c, int code)
             pp->ctx.rax = (uint64_t)pid;
             pp->wake_code = code;
             pp->wake_pending = 1;
+            pp->wait_pid = 0;
 
             /* The promise has been made, so the zombie has been answered.
              * Everything a slot kept alive for — its pid and its exit code — is
@@ -1481,7 +1497,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
      * still runs because this path unwinds to it. Calling that a deadlock would
      * be the same kind of lie as calling a parked car a crashed one, so the two
      * sleepers are named apart. */
-    int blocked = 0, input = 0, benign = 0;
+    int blocked = 0, input = 0, sleepers = 0, benign = 0;
     for (int i = 0; i < PROC_MAX; i++) {
         if (table[i].state != PROC_BLOCKED)
             continue;
@@ -1490,9 +1506,15 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
             input++;
             benign++;
         } else if (table[i].blocked_on == BLOCK_SLEEP) {
+            sleepers++;
             benign++;
         }
     }
+    /* A process waiting for a child that is itself asleep is not deadlocked:
+     * the timer will wake the sleeper, which then exits and wakes its parent.
+     * Only a blocked set with no timer input and no key input is a true cycle. */
+    if (blocked && benign < blocked && sleepers > 0)
+        benign = blocked;
     if (blocked && benign == blocked) {
         if (input == 0)
             ; /* pure sleepers wait for the timer, not a deadlock */
@@ -1753,10 +1775,150 @@ int proc_wait(struct syscall_frame *f, uint64_t uout)
     if (uout != 0 && !user_write_ok(uout, sizeof(int)))
         return WC_EFAULT;
     p->wait_out = uout;
+    p->wait_pid = 0;
     p->blocked_on = BLOCK_CHILD;
     sched_switch(f, SWITCH_BLOCK, 0);
     /* sched_switch replaced *f with another process's context. */
     return PROC_SWITCHED;
+}
+
+int proc_waitpid(struct syscall_frame *f, int pid, uint64_t uout, int options)
+{
+    if (!sched_active || current < 0)
+        return WC_ECHILD;
+    struct proc *p = &table[current];
+    int filter;
+    if (pid == 0)
+        filter = p->pgid > 0 ? -p->pgid : 0;
+    else if (pid == -1)
+        filter = 0;
+    else
+        filter = pid;
+
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *z = &table[i];
+        if (z->state != PROC_EXITED || z->parent != p->pid)
+            continue;
+        if (!wait_filter_matches(filter, z))
+            continue;
+        int zpid = z->pid, code = z->exit_code;
+        if (uout != 0) {
+            if (!user_write_ok(uout, sizeof code))
+                return WC_EFAULT;
+            memcpy((void *)(uintptr_t)uout, &code, sizeof code);
+        }
+        z->state = PROC_FREE;
+        z->parent = 0;
+        z->wait_out = 0;
+        z->wake_pending = 0;
+        return zpid;
+    }
+
+    int live = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *c = &table[i];
+        if (c->parent != p->pid || !wait_filter_matches(filter, c))
+            continue;
+        if (c->state == PROC_READY || c->state == PROC_RUNNING ||
+            c->state == PROC_BLOCKED)
+            live = 1;
+    }
+    if (!live)
+        return WC_ECHILD;
+    if (options & WC_WNOHANG)
+        return 0;
+    if (uout != 0 && !user_write_ok(uout, sizeof(int)))
+        return WC_EFAULT;
+    p->wait_out = uout;
+    p->wait_pid = filter;
+    p->blocked_on = BLOCK_CHILD;
+    sched_switch(f, SWITCH_BLOCK, 0);
+    return PROC_SWITCHED;
+}
+
+/* --- process groups and the terminal foreground job (v0.1.489) --------- */
+static int tty_fg_pgid;
+
+void proc_tty_set_fg(int pgid)
+{
+    tty_fg_pgid = pgid > 0 ? pgid : 0;
+}
+
+int proc_tty_get_fg(void)
+{
+    return tty_fg_pgid;
+}
+
+int proc_pgid_of_pid(int pid)
+{
+    for (int i = 0; i < PROC_MAX; i++)
+        if (table[i].state != PROC_FREE && table[i].pid == pid && pid > 0)
+            return table[i].pgid;
+    return 0;
+}
+
+int proc_setpgid(int pid, int pgid)
+{
+    if (!sched_active || current < 0)
+        return WC_EPERM;
+    struct proc *cur = &table[current];
+    int target = pid == 0 ? cur->pid : pid;
+    struct proc *t = NULL;
+    for (int i = 0; i < PROC_MAX; i++)
+        if (table[i].state != PROC_FREE && table[i].pid == target)
+            t = &table[i];
+    if (t == NULL || t->state == PROC_KERNEL)
+        return WC_ESRCH;
+    if (target != cur->pid && t->parent != cur->pid)
+        return WC_EPERM;
+    int newpg = pgid == 0 ? target : pgid;
+    if (newpg <= 0 || newpg >= 0x7FFFFFFF)
+        return WC_EINVAL;
+    t->pgid = newpg;
+    return 0;
+}
+
+int proc_getpgid(int pid)
+{
+    if (!sched_active || current < 0)
+        return WC_ESRCH;
+    int target = pid == 0 ? table[current].pid : pid;
+    struct proc *t = NULL;
+    for (int i = 0; i < PROC_MAX; i++)
+        if (table[i].state != PROC_FREE && table[i].pid == target)
+            t = &table[i];
+    if (t == NULL)
+        return WC_ESRCH;
+    return t->pgid;
+}
+
+int proc_signal_group(int pgid, int sig)
+{
+    if (!sched_active || current < 0 || pgid <= 0)
+        return WC_EINVAL;
+    int pids[PROC_MAX];
+    int n = 0;
+    int self = table[current].pid;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *v = &table[i];
+        if (v->state == PROC_FREE || v->state == PROC_EXITED ||
+            v->state == PROC_KERNEL || v->pid == self)
+            continue;
+        if (v->pgid == pgid)
+            pids[n++] = v->pid;
+    }
+    int killed = 0;
+    for (int i = 0; i < n; i++)
+        if (proc_kill(pids[i], sig, NULL) == 0)
+            killed++;
+    serial_write("proc: signal ");
+    serial_write_dec((uint64_t)sig);
+    serial_write(" to group ");
+    serial_write_dec((uint64_t)pgid);
+    serial_write(" killed ");
+    serial_write_dec((uint64_t)killed);
+    serial_write("\n");
+    return killed > 0 ? 0 : WC_ESRCH;
 }
 
 /* --- read(0): the keyboard, from ring 3 -----------------------------------
@@ -2361,8 +2523,17 @@ void proc_sched_visit(void)
         /* Nothing runnable right now, but a visit is cheap and this is how a
          * just-exited orphan gets reaped when its group has no READY member
          * left to notice it. Reap and go; live-but-blocked processes stay
-         * untouched for a later visit. */
+         * untouched for a later visit. If a sleeper is waiting on a timer and
+         * the shell is driving us in a tight loop, sleep until the next tick so
+         * a foreground `sleep` or `fg` does not burn the loop guard in a blink. */
         proc_reap_live();
+        int sleepers = 0;
+        for (int i = 0; i < PROC_MAX; i++)
+            if (table[i].state == PROC_BLOCKED &&
+                table[i].blocked_on == BLOCK_SLEEP)
+                sleepers = 1;
+        if (sleepers)
+            __asm__ volatile("sti; hlt" : : : "memory");
         return;
     }
 
@@ -2409,7 +2580,7 @@ void proc_sched_visit(void)
 }
 
 
-int proc_kill_kernel(int pid, const char *who)
+static int proc_kill_kernel_sig(int pid, int sig, const char *who)
 {
     if (pid <= 0)
         return WC_ESRCH;
@@ -2428,20 +2599,23 @@ int proc_kill_kernel(int pid, const char *who)
 
     serial_write("proc: killed pid ");
     serial_write_dec((uint64_t)pid);
-    serial_write(" (SIGKILL) by ");
+    if (sig == SIGINT)
+        serial_write(" (SIGINT) by ");
+    else
+        serial_write(" (SIGKILL) by ");
     serial_write(who != NULL ? who : "kernel");
     serial_write("\n");
 
     struct proc *v = &table[t];
     v->state = PROC_EXITED;
-    v->exit_code = -SIGKILL;
-    record_exit(v->pid, -SIGKILL);
+    v->exit_code = -sig;
+    record_exit(v->pid, -sig);
     v->wait_out = 0;
     v->wake_pending = 0;
     proc_release_keys(v);
     proc_free_space(v);
     proc_adopt_children(t);
-    wake_parent(t, -SIGKILL);
+    wake_parent(t, -sig);
     /* If no parent was waiting, the slot stays EXITED; retire it now so
      * callers like taskmgr see the process gone. */
     if (table[t].state == PROC_EXITED) {
@@ -2454,6 +2628,42 @@ int proc_kill_kernel(int pid, const char *who)
         table[t].name[0] = '\0';
     }
     return 0;
+}
+
+int proc_kill_kernel(int pid, const char *who)
+{
+    return proc_kill_kernel_sig(pid, SIGKILL, who);
+}
+
+/* Ctrl+C from the idle loop has no running process to switch out of, so it
+ * cannot use proc_kill(); it retires every member of the foreground group
+ * directly, waking the shell blocked in waitpid() along the way. */
+int proc_signal_group_kernel(int pgid, int sig)
+{
+    if (pgid <= 0)
+        return WC_EINVAL;
+    int pids[PROC_MAX];
+    int n = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *v = &table[i];
+        if (v->state == PROC_FREE || v->state == PROC_EXITED ||
+            v->state == PROC_KERNEL)
+            continue;
+        if (v->pgid == pgid)
+            pids[n++] = v->pid;
+    }
+    int killed = 0;
+    for (int i = 0; i < n; i++)
+        if (proc_kill_kernel_sig(pids[i], sig, "tty") == 0)
+            killed++;
+    serial_write("proc: signal ");
+    serial_write_dec((uint64_t)sig);
+    serial_write(" to group ");
+    serial_write_dec((uint64_t)pgid);
+    serial_write(" killed ");
+    serial_write_dec((uint64_t)killed);
+    serial_write("\n");
+    return killed > 0 ? 0 : WC_ESRCH;
 }
 
 int proc_set_priority(int pid, int priority)
