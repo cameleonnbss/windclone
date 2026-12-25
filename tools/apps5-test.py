@@ -27,7 +27,9 @@ LOG, MON, QMP = "/tmp/wc-app5-1.log", "/tmp/wc-app5-1-mon", "/tmp/wc-app5-1-qmp"
 PROC = [None]
 
 CAMERA_RECT = (120, 70, 780, 560)
-ICON_CAMERA = (214, 58)
+CONTACTS_RECT = (130, 90, 760, 520)
+ICON_CAMERA = (294, 58)
+ICON_CONTACTS = (374, 58)
 
 
 def spawn(iso, disk):
@@ -208,21 +210,62 @@ def test_camera(m, W, H):
     close_window(m, CAMERA_RECT, r"camera: closed")
 
 
+def test_contacts(m, W, H):
+    # --- Desktop icon launch, list, contact card and call action ---
+    open_from_desktop(m, ICON_CONTACTS, r"contacts: opened")
+    wait_serial(r"contacts: (seeded defaults in|loaded \d+ contacts from) /Users/user/contacts\.txt")
+    wait_serial(r"contacts: fiche Amina Diallo phone=\+33 6 12 34 56 78")
+    x, y, w, h = CONTACTS_RECT
+    cx, cy = x + 1, y + qd.TITLE_H
+    # Deuxième contact de la liste.
+    mark = len(read_log())
+    m.click(cx + 100, cy + 64 + 56 + 26)
+    wait_serial(r"contacts: select Camille Martin", 10, after=mark)
+    wait_serial(r"contacts: fiche Camille Martin phone=\+33 6 24 55 10 09 email=camille\.martin@exemple\.fr", 10, after=mark)
+    # Bouton Appeler de la fiche.
+    cw, ch = w - 2, h - qd.TITLE_H - 1
+    bx = cx + 246 + 24 + 24
+    by = cy + 20 + (ch - 40) - 56
+    mark = len(read_log())
+    m.click(bx + 74, by + 18)
+    wait_serial(r"contacts: call Camille Martin \+33 6 24 55 10 09", 10, after=mark)
+    wait_serial(r"calllog: added Camille Martin duration=0s outgoing=1 calls=1", 10, after=mark)
+    wait_serial(r"calllog: saved 1 calls in /Users/user/calls\.txt", 10, after=mark)
+    wait_serial(r"contacts: journal 1 calls", 10, after=mark)
+    time.sleep(0.4)
+    close_window(m, CONTACTS_RECT, r"contacts: closed")
+    # --- Start menu launch, keyboard selection then call ---
+    open_from_start(m, "contacts", r"contacts: opened")
+    mark = len(read_log())
+    m.click(cx + 100, cy + 64 + 26)
+    wait_serial(r"contacts: select Amina Diallo", 10, after=mark)
+    mark = len(read_log())
+    m.key("tab")
+    wait_serial(r"contacts: select Camille Martin", 10, after=mark)
+    m.key("c")
+    wait_serial(r"contacts: call Camille Martin", 10, after=mark)
+    wait_serial(r"calllog: saved 2 calls in /Users/user/calls\.txt", 10, after=mark)
+    wait_serial(r"contacts: journal 2 calls", 10, after=mark)
+    time.sleep(0.4)
+    close_window(m, CONTACTS_RECT, r"contacts: closed")
+
+
 def main():
     if len(sys.argv) < 2:
         print("usage: apps5-test.py <iso> [disk]", file=sys.stderr)
         sys.exit(2)
     iso = sys.argv[1]
     disk = sys.argv[2] if len(sys.argv) > 2 else "/tmp/wc-app5-disk.img"
-    if not os.path.exists(disk) or len(sys.argv) > 2:
-        with open(disk, "wb") as fh:
-            fh.truncate(64 * 1024 * 1024)
+    with open(disk, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
 
     proc, W, H, m = boot(iso, disk)
     qd.LOG = LOG
     try:
         test_camera(m, W, H)
         print("apps5-test: OK camera")
+        test_contacts(m, W, H)
+        print("apps5-test: OK contacts")
     finally:
         quit(proc, m)
 

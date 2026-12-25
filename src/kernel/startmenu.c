@@ -186,6 +186,7 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "clock", "Horloge" },
         { "video", "Lecteur vidéo" },
         { "camera", "Caméra" },
+        { "contacts", "Contacts" },
         { "certutil", "Certificats" }, { "whoami", "Utilisateur" },
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
@@ -268,7 +269,7 @@ static void scan(int H)
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
-        static const char *const kernel_apps[] = { "control", "regedit", "snip", "calendar", "clock", "video", "camera" };
+        static const char *const kernel_apps[] = { "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]); a++) {
             if (menu_count >= room) break;
             const char *v = kernel_apps[a];
@@ -1915,6 +1916,7 @@ static enum wc_icon program_icon(const char *name)
         { "clock",    WC_ICON_CLOCK },
         { "video",    WC_ICON_FILE_VIDEO },
         { "camera",   WC_ICON_CAMERA },
+        { "contacts", WC_ICON_CONTACTS },
     };
 
     for (int i = 0; i < (int)(sizeof table / sizeof table[0]); i++) {
