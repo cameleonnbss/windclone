@@ -6,7 +6,9 @@
  *   > >> < redirections, 2> 2>> 2>&1
  *   | pipes, && and || lists, ; and newline separators
  *   * and ? pathname globbing from readdir()
- *   builtins: cd, pwd, export, echo, exit, unset, true, false
+ *   builtins: cd, pwd, export, echo, exit, unset, umask, jobs, fg, bg,
+ *             true, false
+ *   job control: cmd &, jobs, fg, bg, process groups and Ctrl+C
  *
  * Modes: sh -c "script", sh script, or interactive / stdin script.
  * No malloc, no libc: fixed static pools sized for shell command lines.
@@ -28,7 +30,7 @@
 #define ENV_LINE_MAX    131
 
 enum {
-    T_WORD = 1, T_PIPE, T_AND, T_OR, T_SEMI,
+    T_WORD = 1, T_PIPE, T_AND, T_OR, T_SEMI, T_BG,
     T_GT, T_GTGT, T_LT, T_2GT, T_2GTGT, T_2GTA1,
 };
 
@@ -71,6 +73,23 @@ static int shell_exit_flag;
 static int shell_exit_code;
 static int in_child_process;
 static const char *shell_name = "sh";
+static int interactive_shell;
+static long shell_pgid;
+static long last_bg_pid;
+
+#define SH_JOB_MAX 8
+struct sh_job {
+    int used;
+    int pgid;
+    int pids[SH_MAX_STAGES];
+    int npids;
+    int reaped;
+    int done;
+    int last_code;
+    char cmd[80];
+};
+static struct sh_job jobs[SH_JOB_MAX];
+static int status_from_code(int code);
 
 /* --- small helpers ---------------------------------------------------- */
 
@@ -355,7 +374,7 @@ static void lex_script(const char *s)
             emit_token(T_2GT, 0, 0); i += 2; continue;
         }
         if (c == '&') {
-            emit_token(T_SEMI, 0, 0);
+            emit_token(T_BG, 0, 0);
             i++;
             continue;
         }
@@ -429,6 +448,11 @@ static void expand_dollar(const char *raw, int *ip, char *out, int *o, int cap)
     }
     if (raw[j] == '$') {
         app_num(out, o, cap, wc_getpid());
+        *ip = j + 1;
+        return;
+    }
+    if (raw[j] == '!') {
+        app_num(out, o, cap, last_bg_pid);
         *ip = j + 1;
         return;
     }
@@ -900,6 +924,163 @@ static int builtin_unset(int argc, char **argv)
     return 0;
 }
 
+static void reap_jobs(void)
+{
+    for (int j = 0; j < SH_JOB_MAX; j++) {
+        struct sh_job *jb = &jobs[j];
+        if (!jb->used || jb->done)
+            continue;
+        while (jb->reaped < jb->npids) {
+            int code = 0;
+            long r = wc_waitpid(-(long)jb->pgid, &code, WC_WNOHANG);
+            if (r <= 0)
+                break;
+            jb->reaped++;
+            jb->last_code = code;
+        }
+        if (jb->reaped >= jb->npids)
+            jb->done = 1;
+    }
+}
+
+static int pick_job(const char *arg)
+{
+    if (arg == 0 || arg[0] == '\0') {
+        for (int j = SH_JOB_MAX - 1; j >= 0; j--)
+            if (jobs[j].used)
+                return j;
+        return -1;
+    }
+    if (arg[0] == '%')
+        arg++;
+    if (arg[0] < '1' || arg[0] > '9')
+        return -1;
+    int n = 0;
+    for (int i = 0; arg[i] != '\0'; i++) {
+        if (arg[i] < '0' || arg[i] > '9')
+            return -1;
+        n = n * 10 + (arg[i] - '0');
+        if (n > SH_JOB_MAX)
+            return -1;
+    }
+    return (n >= 1 && jobs[n - 1].used) ? n - 1 : -1;
+}
+
+static void job_print(int j, const char *state)
+{
+    out_str(STDOUT_FILENO, "[");
+    wc_put_dec(STDOUT_FILENO, (unsigned long)(j + 1));
+    out_str(STDOUT_FILENO, "] ");
+    out_str(STDOUT_FILENO, state);
+    out_str(STDOUT_FILENO, "  ");
+    out_str(STDOUT_FILENO, jobs[j].cmd);
+    out_str(STDOUT_FILENO, "\n");
+}
+
+static int builtin_jobs(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    reap_jobs();
+    for (int j = 0; j < SH_JOB_MAX; j++) {
+        if (!jobs[j].used)
+            continue;
+        job_print(j, jobs[j].done ? "Done" : "Running");
+        if (jobs[j].done)
+            jobs[j].used = 0;
+    }
+    return 0;
+}
+
+static int builtin_fg(int argc, char **argv)
+{
+    reap_jobs();
+    int j = pick_job(argc > 1 ? argv[1] : 0);
+    if (j < 0) {
+        err_str("sh: fg: no current job\n");
+        return 1;
+    }
+    struct sh_job *jb = &jobs[j];
+    if (jb->done) {
+        job_print(j, "Done");
+        int st = status_from_code(jb->last_code);
+        jb->used = 0;
+        return st;
+    }
+    if (interactive_shell)
+        (void)wc_tcsetpgrp(0, jb->pgid);
+    int code = 0;
+    while (jb->reaped < jb->npids) {
+        long r = wc_waitpid(-(long)jb->pgid, &code, 0);
+        if (r < 0) {
+            if (r == -WC_EAGAIN)
+                continue;
+            break;
+        }
+        jb->reaped++;
+        jb->last_code = code;
+    }
+    if (interactive_shell)
+        (void)wc_tcsetpgrp(0, shell_pgid);
+    int st = status_from_code(jb->last_code);
+    jb->used = 0;
+    if (jb->last_code < 0)
+        out_str(STDOUT_FILENO, "\n");
+    last_status = st;
+    return st;
+}
+
+static int builtin_bg(int argc, char **argv)
+{
+    reap_jobs();
+    int j = pick_job(argc > 1 ? argv[1] : 0);
+    if (j < 0) {
+        err_str("sh: bg: no current job\n");
+        return 1;
+    }
+    if (jobs[j].done) {
+        job_print(j, "Done");
+        jobs[j].used = 0;
+        return 0;
+    }
+    job_print(j, "Running");
+    return 0;
+}
+
+static int builtin_umask(int argc, char **argv)
+{
+    if (argc <= 1) {
+        long m = wc_umask(-1) & 0777;
+        char out[5];
+        out[0] = '0';
+        out[1] = (char)('0' + ((m >> 6) & 7));
+        out[2] = (char)('0' + ((m >> 3) & 7));
+        out[3] = (char)('0' + (m & 7));
+        out[4] = '\0';
+        out_str(STDOUT_FILENO, out);
+        out_str(STDOUT_FILENO, "\n");
+        return 0;
+    }
+    long v = 0;
+    const char *s = argv[1];
+    if (s == 0 || s[0] == '\0') {
+        err_str("sh: umask: invalid mask\n");
+        return 1;
+    }
+    for (int i = 0; s[i] != '\0'; i++) {
+        if (s[i] < '0' || s[i] > '7') {
+            err2("sh: umask: ", s, ": invalid mask");
+            return 1;
+        }
+        v = (v << 3) | (s[i] - '0');
+        if (v > 0777) {
+            err2("sh: umask: ", s, ": invalid mask");
+            return 1;
+        }
+    }
+    (void)wc_umask(v);
+    return 0;
+}
+
 static int builtin_exit(int argc, char **argv)
 {
     int code = last_status;
@@ -918,6 +1099,8 @@ static int is_builtin(const char *name)
     return wc_streq(name, "cd") || wc_streq(name, "pwd") ||
            wc_streq(name, "export") || wc_streq(name, "echo") ||
            wc_streq(name, "exit") || wc_streq(name, "unset") ||
+           wc_streq(name, "umask") || wc_streq(name, "jobs") ||
+           wc_streq(name, "fg") || wc_streq(name, "bg") ||
            wc_streq(name, "true") || wc_streq(name, "false");
 }
 
@@ -931,6 +1114,10 @@ static int run_builtin(struct stage_cmd *c, int child)
     if (wc_streq(n, "echo")) return builtin_echo(c->argc, c->argv);
     if (wc_streq(n, "exit")) return builtin_exit(c->argc, c->argv);
     if (wc_streq(n, "unset")) return builtin_unset(c->argc, c->argv);
+    if (wc_streq(n, "umask")) return builtin_umask(c->argc, c->argv);
+    if (wc_streq(n, "jobs")) return builtin_jobs(c->argc, c->argv);
+    if (wc_streq(n, "fg")) return builtin_fg(c->argc, c->argv);
+    if (wc_streq(n, "bg")) return builtin_bg(c->argc, c->argv);
     if (wc_streq(n, "true")) return 0;
     if (wc_streq(n, "false")) return 1;
     return 127;
@@ -982,18 +1169,6 @@ static int status_from_code(int code)
     if (code < 0)
         return 128 + (-code);
     return code & 0xFF;
-}
-
-static int wait_one(void)
-{
-    int code = 0;
-    long r;
-    do {
-        r = wc_wait(&code);
-    } while (r == -WC_EAGAIN);
-    if (r < 0)
-        return 127;
-    return status_from_code(code);
 }
 
 /* --- pipeline / list execution ---------------------------------------- */
@@ -1055,6 +1230,7 @@ static int run_single_stage(int ts, int te)
 
     long pid = wc_fork();
     if (pid == 0) {
+        (void)wc_setpgid(0, 0);
         if (has_redirs(&c) && apply_redirs(&c) < 0)
             wc_exit(1);
         exec_external(&c);
@@ -1064,7 +1240,21 @@ static int run_single_stage(int ts, int te)
         err_str("sh: fork failed\n");
         return 1;
     }
-    return wait_one();
+    (void)wc_setpgid(pid, pid);
+    if (interactive_shell)
+        (void)wc_tcsetpgrp(0, pid);
+    int code = 0;
+    long r;
+    do {
+        r = wc_waitpid(pid, &code, 0);
+    } while (r == -WC_EAGAIN);
+    if (interactive_shell)
+        (void)wc_tcsetpgrp(0, shell_pgid);
+    if (r < 0)
+        return 127;
+    if (code < 0)
+        out_str(STDOUT_FILENO, "\n");
+    return status_from_code(code);
 }
 
 static int exec_pipeline_range(int start, int stop)
@@ -1106,10 +1296,12 @@ static int exec_pipeline_range(int start, int stop)
     }
 
     long pids[SH_MAX_STAGES];
+    long first_pid = 0;
     for (int k = 0; k < stages; k++) {
         long pid = wc_fork();
         if (pid == 0) {
             in_child_process = 1;
+            (void)wc_setpgid(0, k == 0 ? 0 : first_pid);
             if (k > 0)
                 wc_dup2(pipes[k - 1][0], STDIN_FILENO);
             if (k < stages - 1)
@@ -1140,10 +1332,13 @@ static int exec_pipeline_range(int start, int stop)
             }
             for (int j = 0; j < k; j++) {
                 int dummy;
-                wc_wait(&dummy);
+                (void)wc_waitpid(pids[j], &dummy, 0);
             }
             return 1;
         }
+        if (k == 0)
+            first_pid = pid;
+        (void)wc_setpgid(pid, first_pid);
         pids[k] = pid;
     }
 
@@ -1151,29 +1346,162 @@ static int exec_pipeline_range(int start, int stop)
         wc_close(pipes[k][0]);
         wc_close(pipes[k][1]);
     }
+    if (interactive_shell)
+        (void)wc_tcsetpgrp(0, first_pid);
 
-    int reaped = 0;
     int last_code = 0;
-    while (reaped < stages) {
+    for (int k = 0; k < stages; k++) {
         int code = 0;
-        long r = wc_wait(&code);
-        if (r < 0) {
-            if (r == -WC_EAGAIN)
-                continue;
-            break;
-        }
-        reaped++;
+        long r;
+        do {
+            r = wc_waitpid(pids[k], &code, 0);
+        } while (r == -WC_EAGAIN);
         if (r == pids[stages - 1])
             last_code = code;
     }
+    if (interactive_shell)
+        (void)wc_tcsetpgrp(0, shell_pgid);
+    if (last_code < 0)
+        out_str(STDOUT_FILENO, "\n");
     return status_from_code(last_code);
+}
+
+static int job_add(long pgid, const long *pids, int npids, int start, int stop)
+{
+    int slot = -1;
+    for (int j = 0; j < SH_JOB_MAX; j++)
+        if (!jobs[j].used) { slot = j; break; }
+    if (slot < 0)
+        return -1;
+    struct sh_job *jb = &jobs[slot];
+    jb->used = 1;
+    jb->pgid = (int)pgid;
+    jb->npids = npids;
+    jb->reaped = 0;
+    jb->done = 0;
+    jb->last_code = 0;
+    for (int k = 0; k < npids && k < SH_MAX_STAGES; k++)
+        jb->pids[k] = (int)pids[k];
+    int o = 0;
+    for (int t = start; t < stop && o + 2 < (int)sizeof jb->cmd; t++) {
+        const char *s = toks[t].raw;
+        if (o > 0)
+            jb->cmd[o++] = ' ';
+        for (int k = 0; s[k] != '\0' && o + 2 < (int)sizeof jb->cmd; k++)
+            jb->cmd[o++] = s[k];
+    }
+    if (o + 2 < (int)sizeof jb->cmd) {
+        jb->cmd[o++] = ' ';
+        jb->cmd[o++] = '&';
+    }
+    jb->cmd[o] = '\0';
+    return slot;
+}
+
+static int exec_pipeline_background(int start, int stop)
+{
+    int stages = 0;
+    int starts[SH_MAX_STAGES], ends[SH_MAX_STAGES];
+    int s = start;
+    for (int i = start; i <= stop; i++) {
+        if (i == stop || toks[i].type == T_PIPE) {
+            if (stages >= SH_MAX_STAGES) {
+                err_str("sh: too many pipeline stages\n");
+                return 2;
+            }
+            starts[stages] = s;
+            ends[stages] = i;
+            stages++;
+            s = i + 1;
+        }
+    }
+    for (int k = 0; k < stages; k++) {
+        if (starts[k] >= ends[k]) {
+            err_str("sh: syntax error near '|'\n");
+            return 2;
+        }
+    }
+    int pipes[SH_MAX_STAGES - 1][2];
+    for (int k = 0; k < stages - 1; k++) {
+        if (wc_pipe(pipes[k]) < 0) {
+            err_str("sh: pipe failed\n");
+            for (int j = 0; j < k; j++) {
+                wc_close(pipes[j][0]);
+                wc_close(pipes[j][1]);
+            }
+            return 1;
+        }
+    }
+    long pids[SH_MAX_STAGES];
+    long pgid = 0;
+    for (int k = 0; k < stages; k++) {
+        long pid = wc_fork();
+        if (pid == 0) {
+            in_child_process = 1;
+            (void)wc_setpgid(0, k == 0 ? 0 : pgid);
+            if (k > 0)
+                wc_dup2(pipes[k - 1][0], STDIN_FILENO);
+            if (k < stages - 1)
+                wc_dup2(pipes[k][1], STDOUT_FILENO);
+            for (int j = 0; j < stages - 1; j++) {
+                wc_close(pipes[j][0]);
+                wc_close(pipes[j][1]);
+            }
+            struct stage_cmd c;
+            if (parse_stage(starts[k], ends[k], &c) < 0)
+                wc_exit(2);
+            if (has_redirs(&c) && apply_redirs(&c) < 0)
+                wc_exit(1);
+            if (c.argc == 0)
+                wc_exit(0);
+            if (is_builtin(c.argv[0])) {
+                int st = run_builtin(&c, 1);
+                wc_exit(st);
+            }
+            exec_external(&c);
+            wc_exit(127);
+        }
+        if (pid < 0) {
+            err_str("sh: fork failed\n");
+            for (int j = 0; j < stages - 1; j++) {
+                wc_close(pipes[j][0]);
+                wc_close(pipes[j][1]);
+            }
+            for (int j = 0; j < k; j++) {
+                int dummy;
+                (void)wc_waitpid(pids[j], &dummy, 0);
+            }
+            return 1;
+        }
+        pids[k] = pid;
+        if (pgid == 0)
+            pgid = pid;
+        (void)wc_setpgid(pid, pgid);
+    }
+    for (int k = 0; k < stages - 1; k++) {
+        wc_close(pipes[k][0]);
+        wc_close(pipes[k][1]);
+    }
+    int slot = job_add(pgid, pids, stages, start, stop);
+    if (slot < 0) {
+        err_str("sh: too many jobs\n");
+        return 1;
+    }
+    last_bg_pid = pgid;
+    out_str(STDOUT_FILENO, "[");
+    wc_put_dec(STDOUT_FILENO, (unsigned long)(slot + 1));
+    out_str(STDOUT_FILENO, "] ");
+    wc_put_dec(STDOUT_FILENO, (unsigned long)pgid);
+    out_str(STDOUT_FILENO, "\n");
+    return 0;
 }
 
 static int skip_pipeline(int *pos, int end)
 {
     int stop = *pos;
     while (stop < end && toks[stop].type != T_AND &&
-           toks[stop].type != T_OR && toks[stop].type != T_SEMI)
+           toks[stop].type != T_OR && toks[stop].type != T_SEMI &&
+           toks[stop].type != T_BG)
         stop++;
     *pos = stop;
     return last_status;
@@ -1184,10 +1512,13 @@ static int exec_pipeline_advance(int *pos, int end)
     int start = *pos;
     int stop = start;
     while (stop < end && toks[stop].type != T_AND &&
-           toks[stop].type != T_OR && toks[stop].type != T_SEMI)
+           toks[stop].type != T_OR && toks[stop].type != T_SEMI &&
+           toks[stop].type != T_BG)
         stop++;
     *pos = stop;
-    int st = exec_pipeline_range(start, stop);
+    int bg = (stop < end && toks[stop].type == T_BG);
+    int st = bg ? exec_pipeline_background(start, stop)
+                : exec_pipeline_range(start, stop);
     last_status = st;
     return st;
 }
@@ -1214,7 +1545,7 @@ static int exec_sequence(int *pos, int end)
 {
     int status = last_status;
     while (*pos < end) {
-        while (*pos < end && toks[*pos].type == T_SEMI)
+        while (*pos < end && (toks[*pos].type == T_SEMI || toks[*pos].type == T_BG))
             (*pos)++;
         if (*pos >= end)
             break;
@@ -1224,7 +1555,8 @@ static int exec_sequence(int *pos, int end)
             break;
         if (*pos < end && toks[*pos].type == T_SEMI)
             (*pos)++;
-        else if (*pos < end && toks[*pos].type != T_AND && toks[*pos].type != T_OR)
+        else if (*pos < end && toks[*pos].type != T_AND &&
+                 toks[*pos].type != T_OR && toks[*pos].type != T_BG)
             (*pos)++;
     }
     return status;
@@ -1285,8 +1617,13 @@ static void run_stdin_all(void)
 
 static void interactive_loop(void)
 {
+    interactive_shell = 1;
+    shell_pgid = wc_getpid();
+    (void)wc_setpgid(0, shell_pgid);
+    (void)wc_tcsetpgrp(0, shell_pgid);
     char line[1024];
     for (;;) {
+        reap_jobs();
         out_str(STDOUT_FILENO, "$ ");
         int len = 0;
         for (;;) {
@@ -1362,6 +1699,7 @@ void _start(int argc, char **argv)
         wc_exit(code & 0xFF);
     }
 
+    shell_pgid = wc_getpid();
     if (wc_stdin_piped()) {
         run_stdin_all();
         wc_exit((shell_exit_flag ? shell_exit_code : last_status) & 0xFF);

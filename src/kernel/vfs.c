@@ -64,6 +64,325 @@ static int vfs_owner(void)
     return pid > 0 ? pid : proc_shell_pid();
 }
 
+static int holds_file(int idx);
+
+/* --- small link table (symlinks and hard links) ------------------------- */
+#define VFS_LINKS_MAX 32
+#define VFS_LINK_TARGET 160
+struct vfs_link {
+    int used;
+    int symlink;
+    char path[VFS_LINK_PATH];      /* flat, no leading slash */
+    char target[VFS_LINK_TARGET];  /* raw symlink target or flat hardlink */
+};
+static struct vfs_link links[VFS_LINKS_MAX];
+
+static int link_flat(const char *in, char *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap < 2)
+        return WC_EINVAL;
+    size_t n = 0;
+    const char *p = in;
+    while (*p == '/')
+        p++;
+    while (*p != '\0') {
+        if (*p == '/') {
+            while (*p == '/')
+                p++;
+            if (*p == '\0')
+                break;
+            if (n + 1 >= cap)
+                return WC_ENAMETOOLONG;
+            out[n++] = '/';
+            continue;
+        }
+        if (n + 1 >= cap)
+            return WC_ENAMETOOLONG;
+        out[n++] = *p++;
+    }
+    while (n > 0 && out[n - 1] == '/')
+        n--;
+    out[n] = '\0';
+    return 0;
+}
+
+static int link_find_flat(const char *flat)
+{
+    for (int i = 0; i < VFS_LINKS_MAX; i++)
+        if (links[i].used && strcmp(links[i].path, flat) == 0)
+            return i;
+    return -1;
+}
+
+static int link_find(const char *path)
+{
+    char flat[VFS_LINK_PATH];
+    if (link_flat(path, flat, sizeof flat) != 0 || flat[0] == '\0')
+        return -1;
+    return link_find_flat(flat);
+}
+
+int vfs_link_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < VFS_LINKS_MAX; i++)
+        if (links[i].used)
+            n++;
+    return n;
+}
+
+int vfs_link_at(int idx, char *path, size_t cap, int *symlink, uint64_t *size)
+{
+    int seen = 0;
+    for (int i = 0; i < VFS_LINKS_MAX; i++) {
+        if (!links[i].used)
+            continue;
+        if (seen++ != idx)
+            continue;
+        if (path != NULL && cap > 0) {
+            size_t n = strlen(links[i].path);
+            if (n >= cap)
+                n = cap - 1;
+            memcpy(path, links[i].path, n);
+            path[n] = '\0';
+        }
+        if (symlink != NULL)
+            *symlink = links[i].symlink;
+        if (size != NULL)
+            *size = strlen(links[i].target);
+        return 0;
+    }
+    return WC_ENOENT;
+}
+
+static int link_add(const char *path, const char *target, int symlink)
+{
+    char flat[VFS_LINK_PATH];
+    int rr = link_flat(path, flat, sizeof flat);
+    if (rr < 0)
+        return rr;
+    if (flat[0] == '\0')
+        return WC_EINVAL;
+    if (target == NULL || target[0] == '\0')
+        return WC_EINVAL;
+    int tl = (int)strlen(target);
+    if (tl >= VFS_LINK_TARGET)
+        return WC_ENAMETOOLONG;
+    for (int i = 0; i < VFS_LINKS_MAX; i++) {
+        if (!links[i].used) {
+            links[i].used = 1;
+            links[i].symlink = symlink;
+            memcpy(links[i].path, flat, strlen(flat) + 1);
+            memcpy(links[i].target, target, (size_t)tl + 1);
+            return 0;
+        }
+    }
+    return WC_ENOSPC;
+}
+
+static void link_retarget_flat(const char *oldflat, const char *newflat)
+{
+    for (int i = 0; i < VFS_LINKS_MAX; i++)
+        if (links[i].used && !links[i].symlink &&
+            strcmp(links[i].target, oldflat) == 0) {
+            size_t n = strlen(newflat);
+            if (n < VFS_LINK_TARGET) {
+                memcpy(links[i].target, newflat, n + 1);
+            }
+        }
+}
+
+/* Follow links component by component. `follow_final` chooses whether the
+ * last component is followed (stat/open) or kept (mkdir/unlink of a link). */
+int vfs_resolve_links(const char *in, char *out, size_t cap, int follow_final)
+{
+    char cur[512];
+    if (in == NULL || out == NULL || cap < 2)
+        return WC_EINVAL;
+    if (unixfs_resolve(in, "/", cur, (unsigned)sizeof cur) < 0)
+        return WC_ENAMETOOLONG;
+    for (int depth = 0; depth < 10; depth++) {
+        char built[VFS_LINK_PATH];
+        size_t bl = 1;
+        built[0] = '/';
+        built[1] = '\0';
+        const char *p = cur;
+        while (*p == '/')
+            p++;
+        int changed = 0;
+        while (*p != '\0') {
+            while (*p == '/')
+                p++;
+            if (*p == '\0')
+                break;
+            const char *st = p;
+            while (*p != '\0' && *p != '/')
+                p++;
+            size_t cl = (size_t)(p - st);
+            if (bl > 1) {
+                if (bl + 1 >= sizeof built)
+                    return WC_ENAMETOOLONG;
+                built[bl++] = '/';
+            }
+            if (bl + cl >= sizeof built)
+                return WC_ENAMETOOLONG;
+            for (size_t k = 0; k < cl; k++)
+                built[bl++] = st[k];
+            built[bl] = '\0';
+            int li = link_find(built);
+            int is_last = (*p == '\0');
+            if (li >= 0 && (follow_final || !is_last)) {
+                char joined[512];
+                size_t j = 0;
+                if (links[li].symlink && links[li].target[0] != '/') {
+                    /* Relative target: resolve against the link's directory. */
+                    size_t last_slash = 0;
+                    for (size_t k = 0; built[k] != '\0'; k++)
+                        if (built[k] == '/')
+                            last_slash = k;
+                    if (last_slash == 0)
+                        joined[j++] = '/';
+                    else {
+                        for (size_t k = 0; k < last_slash; k++)
+                            joined[j++] = built[k];
+                        joined[j++] = '/';
+                    }
+                } else {
+                    joined[j++] = '/';
+                }
+                const char *t = links[li].target;
+                if (t[0] == '/' && links[li].symlink) {
+                    j = 0;
+                    joined[j++] = '/';
+                    t++;
+                }
+                while (*t != '\0' && j + 1 < sizeof joined)
+                    joined[j++] = *t++;
+                if (*p != '\0') {
+                    while (*p != '\0' && j + 1 < sizeof joined)
+                        joined[j++] = *p++;
+                }
+                joined[j] = '\0';
+                if (unixfs_resolve(joined, "/", cur, (unsigned)sizeof cur) < 0)
+                    return WC_ENAMETOOLONG;
+                changed = 1;
+                break;
+            }
+        }
+        if (!changed) {
+            size_t n = strlen(cur);
+            if (n >= cap)
+                return WC_ENAMETOOLONG;
+            memcpy(out, cur, n + 1);
+            return 0;
+        }
+    }
+    return WC_ELOOP;
+}
+
+int64_t vfs_symlink(const char *target, const char *linkpath)
+{
+    if (target == NULL || target[0] == '\0' || linkpath == NULL || linkpath[0] == '\0')
+        return WC_EINVAL;
+    if (link_find(linkpath) >= 0 || unixfs_exists(linkpath) || procfs_exists(linkpath))
+        return WC_EEXIST;
+    return link_add(linkpath, target, 1);
+}
+
+int64_t vfs_link(const char *oldpath, const char *newpath)
+{
+    if (oldpath == NULL || oldpath[0] == '\0' || newpath == NULL || newpath[0] == '\0')
+        return WC_EINVAL;
+    char resolved[512];
+    int rr = vfs_resolve_links(oldpath, resolved, sizeof resolved, 1);
+    if (rr < 0)
+        return rr;
+    struct wc_stat st;
+    if (vfs_stat(resolved, &st) < 0)
+        return WC_ENOENT;
+    if (st.type == WC_ENTRY_DIR)
+        return WC_EPERM;
+    if (link_find(newpath) >= 0 || unixfs_exists(newpath) || procfs_exists(newpath))
+        return WC_EEXIST;
+    char flat[VFS_LINK_PATH];
+    rr = link_flat(resolved, flat, sizeof flat);
+    if (rr < 0)
+        return rr;
+    return link_add(newpath, flat, 0);
+}
+
+int64_t vfs_readlink(const char *path, char *buf, size_t cap)
+{
+    int li = link_find(path);
+    if (li < 0 || !links[li].symlink)
+        return WC_EINVAL;
+    size_t n = strlen(links[li].target);
+    if (buf == NULL || cap == 0)
+        return WC_EINVAL;
+    if (n >= cap)
+        n = cap - 1;
+    memcpy(buf, links[li].target, n);
+    buf[n] = '\0';
+    return (int64_t)strlen(links[li].target);
+}
+
+int64_t vfs_lstat(const char *path, struct wc_stat *st)
+{
+    if (path == NULL || path[0] == '\0' || st == NULL)
+        return WC_EINVAL;
+    int li = link_find(path);
+    if (li >= 0) {
+        if (links[li].symlink) {
+            memset(st, 0, sizeof *st);
+            st->size = strlen(links[li].target);
+            st->mode = 0120777u;
+            st->type = WC_ENTRY_LINK;
+            return 0;
+        }
+        char resolved[512];
+        int rr = vfs_resolve_links(path, resolved, sizeof resolved, 1);
+        if (rr < 0)
+            return rr;
+        return vfs_stat(resolved, st);
+    }
+    return vfs_stat(path, st);
+}
+
+/* Move a canonical tmpfs file to its first hard-link name before the old name
+ * is removed, so the last remaining name keeps the bytes. */
+static int link_promote_remove(const char *rpath, const char *flat)
+{
+    int alias = -1;
+    for (int i = 0; i < VFS_LINKS_MAX; i++)
+        if (links[i].used && !links[i].symlink &&
+            strcmp(links[i].target, flat) == 0) {
+            alias = i;
+            break;
+        }
+    if (alias < 0)
+        return 0;
+    (void)rpath;
+    char oldname[TMPFS_NAME_MAX];
+    if (tmpfs_norm(flat, oldname, sizeof oldname) != 0)
+        return 0;
+    int idx = tmpfs_lookup(oldname);
+    if (idx < 0)
+        return 0;
+    if (holds_file(idx))
+        return WC_EBUSY;
+    const char *newname = links[alias].path;
+    if (tmpfs_lookup(newname) >= 0)
+        return WC_EEXIST;
+    int rr = tmpfs_rename(oldname, newname);
+    if (rr < 0)
+        return rr;
+    char promoted[VFS_LINK_PATH];
+    memcpy(promoted, newname, strlen(newname) + 1);
+    links[alias].used = 0;
+    link_retarget_flat(flat, promoted);
+    return 1;
+}
+
 /* Route a path to the flat store/archive or to a FAT volume.
  * scratch receives the stripped path when the input carried a drive prefix.
  * Returns 0 with *out and *fatvol set (=-1 for non-FAT), or a negative
@@ -107,6 +426,7 @@ static int route_path(const char *path, char *scratch, size_t cap,
 void vfs_init(void)
 {
     memset(slots, 0, sizeof slots);
+    memset(links, 0, sizeof links);
     live = 0;
     tmpfs_init();
     serial_write("vfs: descriptor table live (fd 0/1/2 = console, fd 3+ = "
@@ -274,6 +594,11 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     path = rpath;
     if (path[0] == '\0')
         return WC_EINVAL;
+    char lpath[512];
+    int lr = vfs_resolve_links(path, lpath, sizeof lpath, 1);
+    if (lr < 0)
+        return lr;
+    path = lpath;
 
     const uint64_t mode = flags & WC_O_ACCMODE;
     const int want_write = mode != WC_O_RDONLY;
@@ -539,6 +864,11 @@ int vfs_exists(const char *path)
         struct fat_entry e;
         return fat_stat(fatvol, rpath, &e) == FAT_OK ? 1 : 0;
     }
+    if (link_find(rpath) >= 0)
+        return 1;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
+        rpath = lp;
     return unixfs_exists(rpath);
 }
 
@@ -887,6 +1217,14 @@ int64_t vfs_remove(const char *path)
         if (rpath[0] == '\0') return WC_EPERM;
         return fat_delete(fatvol, rpath);
     }
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 0) == 0)
+        rpath = lp;
+    int li = link_find(rpath);
+    if (li >= 0) {
+        links[li].used = 0;           /* remove the link itself */
+        return 0;
+    }
     char name[TMPFS_NAME_MAX];
     if (unixfs_is_std_dir(rpath) || procfs_exists(rpath))
         return WC_EPERM;
@@ -905,6 +1243,15 @@ int64_t vfs_remove(const char *path)
         return WC_EBUSY;
     if (tmpfs_isdir(name) == 1 && tmpfs_has_children(name))
         return WC_EBUSY;              /* Explorer says "dossier non vide" */
+    char flat[VFS_LINK_PATH];
+    if (link_flat(rpath, flat, sizeof flat) == 0 && flat[0] != '\0' &&
+        tmpfs_isdir(name) != 1) {
+        int pr = link_promote_remove(rpath, flat);
+        if (pr < 0)
+            return pr;
+        if (pr == 1)
+            return 0;
+    }
     return tmpfs_remove(name);
 }
 
@@ -919,6 +1266,11 @@ int64_t vfs_rmdir(const char *path)
     if (rr < 0) return rr;
     if (fatvol >= 0 || unixfs_is_std_dir(rpath) || procfs_exists(rpath))
         return WC_EPERM;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 0) == 0)
+        rpath = lp;
+    if (link_find(rpath) >= 0)
+        return WC_ENOTDIR;
     char name[TMPFS_NAME_MAX];
     int64_t r = store_only(rpath, name, sizeof name);
     if (r < 0)
@@ -948,6 +1300,11 @@ int64_t vfs_mkdir(const char *path)
         if (rpath[0] == '\0') return WC_EEXIST;
         return fat_mkdir(fatvol, rpath);
     }
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 0) == 0)
+        rpath = lp;
+    if (link_find(rpath) >= 0)
+        return WC_EEXIST;
     char name[TMPFS_NAME_MAX];
     if (unixfs_isdir(rpath) == 1 || procfs_exists(rpath))
         return WC_EEXIST;
@@ -973,6 +1330,9 @@ int64_t vfs_stat(const char *path, struct wc_stat *st)
     if (rr < 0) return rr;
     if (fatvol >= 0)
         return WC_ENOENT;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
+        rpath = lp;
     return unixfs_stat(rpath, st);
 }
 
@@ -988,6 +1348,9 @@ int64_t vfs_chmod(const char *path, uint32_t mode)
     if (fatvol >= 0 || initrd_find(rpath) != NULL ||
         unixfs_is_std_dir(rpath) || procfs_exists(rpath))
         return WC_EPERM;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
+        rpath = lp;
     char name[TMPFS_NAME_MAX];
     rr = tmpfs_norm(rpath, name, sizeof name);
     if (rr != 0) return rr;
@@ -996,6 +1359,31 @@ int64_t vfs_chmod(const char *path, uint32_t mode)
         return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
     uint32_t type = tmpfs_isdir(name) == 1 ? WC_S_IFDIR : WC_S_IFREG;
     tmpfs_set_mode(idx, type | (mode & 0777u));
+    return 0;
+}
+
+int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0 || initrd_find(rpath) != NULL ||
+        unixfs_is_std_dir(rpath) || procfs_exists(rpath))
+        return WC_EPERM;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
+        rpath = lp;
+    char name[TMPFS_NAME_MAX];
+    rr = tmpfs_norm(rpath, name, sizeof name);
+    if (rr != 0) return rr;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0)
+        return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
+    tmpfs_set_uidgid(idx, uid, gid);
     return 0;
 }
 
@@ -1010,6 +1398,9 @@ int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)
     if (rr < 0) return rr;
     if (fatvol >= 0)
         return WC_ENOTDIR;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
+        rpath = lp;
     return unixfs_readdir(rpath, index, out);
 }
 
@@ -1277,6 +1668,9 @@ int vfs_isdir(const char *path)
         if (sr != FAT_OK) return -1;
         return e.is_dir ? 1 : 0;
     }
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
+        rpath = lp;
     return unixfs_isdir(rpath);
 }
 
@@ -1331,6 +1725,14 @@ int64_t vfs_remove_tree(const char *path)
         if (rpath[0] == '\0') return WC_EPERM;
         return fat_delete_tree(fatvol, rpath);
     }
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 0) == 0)
+        rpath = lp;
+    int li = link_find(rpath);
+    if (li >= 0) {
+        links[li].used = 0;
+        return 0;
+    }
     return remove_tmpfs_tree(path);
 }
 
@@ -1369,6 +1771,29 @@ int64_t vfs_rename(const char *from, const char *to)
         return vfs_remove(from);
     }
 
+    char rfa[512], rta[512];
+    if (vfs_resolve_links(rf, rfa, sizeof rfa, 0) == 0)
+        rf = rfa;
+    if (vfs_resolve_links(rt, rta, sizeof rta, 0) == 0)
+        rt = rta;
+    int sli = link_find(rf);
+    if (sli >= 0) {
+        if (link_find(rt) >= 0 || unixfs_exists(rt) || procfs_exists(rt))
+            return WC_EEXIST;
+        char oldflat[VFS_LINK_PATH], newflat[VFS_LINK_PATH];
+        int rr1 = link_flat(rf, oldflat, sizeof oldflat);
+        int rr2 = link_flat(rt, newflat, sizeof newflat);
+        if (rr1 < 0) return rr1;
+        if (rr2 < 0) return rr2;
+        if (newflat[0] == '\0') return WC_EINVAL;
+        memcpy(links[sli].path, newflat, strlen(newflat) + 1);
+        if (!links[sli].symlink)
+            link_retarget_flat(oldflat, newflat);
+        return 0;
+    }
+    if (link_find(rt) >= 0)
+        return WC_EEXIST;
+
     char a[TMPFS_NAME_MAX], b[TMPFS_NAME_MAX];
 
     int64_t r = store_only(rf, a, sizeof a);
@@ -1396,5 +1821,12 @@ int64_t vfs_rename(const char *from, const char *to)
     if (tmpfs_lookup(b) >= 0)
         return WC_EEXIST;
 
-    return tmpfs_rename(a, b);
+    r = tmpfs_rename(a, b);
+    if (r == 0) {
+        char oldflat[VFS_LINK_PATH], newflat[VFS_LINK_PATH];
+        if (link_flat(a, oldflat, sizeof oldflat) == 0 &&
+            link_flat(b, newflat, sizeof newflat) == 0)
+            link_retarget_flat(oldflat, newflat);
+    }
+    return r;
 }

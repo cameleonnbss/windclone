@@ -84,6 +84,8 @@
  * and is charged by the timer to a task that actually runs. Crossing it ends
  * only that task with -SIGKILL; the 8 process slots are the global cap. */
 #define PROC_MEM_LIMIT_PAGES  PROC_PAGES_MAX
+#define PROC_MMAP_BASE  0x10000000ULL   /* 256 MiB, below the 2 GiB user window */
+#define PROC_MMAP_LIMIT 0x18000000ULL   /* 384 MiB                              */
 #define PROC_CPU_LIMIT_TICKS  6000
 
 enum proc_state {
@@ -142,6 +144,8 @@ struct proc {
     unsigned ntables;
     int      exit_code;
     int      parent;                /* pid that may reap this zombie; 0 = none  */
+    int      pgid;                  /* process group (job control)            */
+    int      wait_pid;              /* waitpid filter: >0 pid, <0 pgid, 0 any */
     uint64_t wait_out;              /* blocked waiter's int *user pointer, or 0 */
     int      wake_code;             /* exit code staged for that pointer        */
     int      wake_pending;          /* 1 = a child's death has already promised
@@ -177,6 +181,8 @@ struct proc {
         char    value[PROC_ENV_VALUE];
     } env[PROC_ENV_MAX];
     char     cwd[PROC_CWD_MAX];
+    uint32_t umask;              /* permission bits cleared on create      */
+    uint64_t mmap_next;          /* next free address for mmap()           */
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */
     int      pipe_wait;          /* 1 = read, 2 = write while BLOCK_PIPE     */
     int      pipe_id;
@@ -230,6 +236,13 @@ void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2, int vector)
  * next process's context. The caller must not write f->rax in that case. */
 #define PROC_SWITCHED 0x7ffffffe
 int  proc_wait(struct syscall_frame *f, uint64_t uout);
+int  proc_waitpid(struct syscall_frame *f, int pid, uint64_t uout, int options);
+int  proc_setpgid(int pid, int pgid);
+int  proc_getpgid(int pid);
+int  proc_pgid_of_pid(int pid);
+int  proc_signal_group(int pgid, int sig);
+void proc_tty_set_fg(int pgid);
+int  proc_tty_get_fg(void);
 
 /* kill(pid, sig) from ring 3 — one process ending another. Only SIGKILL is
  * implemented (there is no delivery, no masking, no handler: this is
@@ -261,6 +274,7 @@ int  proc_kill(int pid, int sig, struct syscall_frame *f);
  * log line; proc_kill_from_kernel() keeps the original taskmgr spelling. */
 int  proc_kill_from_kernel(int pid);
 int  proc_kill_kernel(int pid, const char *who);
+int  proc_signal_group_kernel(int pgid, int sig);
 
 /* --- the keyboard, seen from the process table -------------------------
  * The other half of `read(0)`. keyboard.c holds the bytes; these two say what

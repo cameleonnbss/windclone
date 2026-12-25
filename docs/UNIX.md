@@ -56,23 +56,38 @@ Base files in `/etc`: `passwd`, `group`, `hosts`, `fstab`, `os-release`,
 
 Writable files live in tmpfs (up to 64 files, 512 KiB per file, modes
 enforced). Archive files are read-only; `cp` copies them into writable storage.
+Each entry carries `uid` and `gid` (default `0:0`); `chown` and `chmod` change
+them, `stat` shows them, and each process has a `umask` (default `0022`) applied
+when it creates files (`0666 & ~umask`) and directories. Symbolic links
+(`ln -s`, `readlink`, up to 10 hops with `ELOOP`) and hard links (`ln`) are
+resolved by the VFS for open, stat, directory listing, mkdir/rmdir, remove,
+rename and permission tools; removing one name of a hard-linked tmpfs file keeps
+the data until the last name is gone.
 
 ## `/proc` and `/sys`
 
-Minimal virtual files, generated on read:
+Virtual files and directories generated on every read from live kernel state
+(process table, PMM frame counters, timer ticks, CPUID, `WC_VERSION`):
 
 | Path | Content |
 |---|---|
 | `/proc/cpuinfo` | CPU model, vendor and feature list from `cpuid` |
-| `/proc/meminfo` | Total, free and used physical frames |
+| `/proc/meminfo` | Total, free, available and used physical memory |
 | `/proc/uptime` | Seconds since boot with two decimals |
-| `/proc/self` | Current process pid, ppid, name and state |
+| `/proc/self` | Current process pid, ppid, name, state and cwd |
 | `/proc/version` | Kernel name and WindClone version |
 | `/proc/filesystems` | Filesystem names understood by the VFS |
+| `/proc/processes` | Snapshot table: PID, PPID, state and name |
+| `/proc/<pid>/` | One directory per live process, listed with `/proc/*` |
+| `/proc/<pid>/status` | Name, state, pid, ppid, group, uid/gid, VmSize/VmRSS |
+| `/proc/<pid>/stat` | One-line pid, comm, state, ppid, pgrp, priority, RSS |
+| `/proc/<pid>/comm` | Process name |
+| `/proc/<pid>/cmdline` | Process command name |
 | `/sys/kernel/version` | WindClone version |
 | `/sys/kernel/osrelease` | Release string (same version) |
 | `/sys/kernel/ostype` | `Linux` |
 | `/sys/kernel/hostname` | `windclone` |
+| `/sys/kernel/uptime` | Seconds since boot with two decimals |
 
 Directories `/sys/class` and `/sys/devices` exist as empty placeholders.
 Read-only modes are reported (`0444` for files, `0555` for directories).
@@ -120,10 +135,27 @@ Existing calls `1..51` are unchanged. Unix calls appended in `wcabi.h`:
 | 72 | `access` | Test existence and read/write/execute bits (`F_OK`, `R_OK`, `W_OK`, `X_OK`) |
 | 73 | `truncate` | Truncate a tmpfs file to length 0 (other lengths return `-EINVAL`) |
 | 74 | `fsync` | Validate a descriptor; VFS writes are already in RAM, returns 0 |
+| 75 | `lstat` | Like `stat` but does not follow a final symbolic link |
+| 76 | `symlink` | Create a symbolic link (`target` stored in the VFS link table) |
+| 77 | `readlink` | Read a symbolic link target |
+| 78 | `link` | Create a hard link (tmpfs files keep data until last name) |
+| 79 | `chown` | Change uid/gid of a tmpfs entry (`-1` keeps a field) |
+| 80 | `umask` | Set or query the calling process creation mask |
+| 81 | `mmap` | Map anonymous or file-backed pages (`PROT_*`, `MAP_*`) |
+| 82 | `munmap` | Unmap a mapped range |
+| 83 | `mprotect` | Change protection of a mapped range |
+| 84 | `poll` | Poll descriptors with millisecond timeout (`struct wc_pollfd`) |
+| 85 | `select` | Wait on read/write/exception fd sets (`struct wc_timeval`) |
+| 86 | `setpgid` | Put a process or group in a process group |
+| 87 | `getpgid` | Query a process group |
+| 88 | `tcsetpgrp` | Set the terminal foreground process group |
+| 89 | `tcgetpgrp` | Read the terminal foreground process group |
+| 90 | `waitpid` | Wait for a pid, a group (`< 0`), or any child (`-1`), with `WNOHANG` |
 
 Existing `kill` accepts `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGKILL`, `SIGUSR1`
-and `SIGTERM`; delivery terminates the target. `wait` reaps children and
-returns the exit status.
+and `SIGTERM`; delivery terminates the target. Negative pid targets a process
+group and zero the caller's group. `wait` and `waitpid` reap children and
+return the exit status (`-signal` when killed).
 
 ## `/bin/sh`
 
@@ -131,13 +163,17 @@ returns the exit status.
 C program in userland. It supports:
 
 - words and quoting (`'...'`, `"..."`, backslash);
-- variables, `$NAME`, `${NAME}`, `$?`, `$$`, `$0`, and `export NAME=VALUE`;
+- variables, `$NAME`, `${NAME}`, `$?`, `$$`, `$0`, `$!`, and `export NAME=VALUE`;
 - `PATH` lookup with `fork`/`exec`/`wait`; environment passed to children;
 - redirections `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`;
 - pipelines up to 8 stages (`a | b | c`);
 - lists `;`, newline, `&&` and `||`;
 - `*` and `?` globbing through `readdir`;
-- built-ins `cd`, `pwd`, `export`, `echo`, `exit`, `unset`, `true`, `false`;
+- job control in pipelines and interactive mode: `cmd &`, `jobs`, `fg [n]`,
+  `bg [n]`; each job runs in its own process group and `Ctrl+C` in an
+  interactive shell window sends `SIGINT` to the foreground group;
+- built-ins `cd`, `pwd`, `export`, `echo`, `exit`, `unset`, `true`, `false`,
+  `umask`, `jobs`, `fg`, `bg`;
 - modes: `-c "script"`, script file, piped/stdin script, interactive loop
   loading `/etc/profile`.
 
@@ -176,8 +212,14 @@ required by the BIOS/UEFI boot checks.
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
+`ln readlink stat chmod chown umask posixdemo sleep`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
+- `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
+  type, size, link target), `chmod MODE PATH`, `chown UID[:GID] PATH`,
+  `umask [MODE]`
+- `posixdemo` exercises real `mmap`, `poll` and `select`; `sleep SECONDS`
+  accepts integers or decimals (e.g. `sleep 1.5`)
 - `grep [-i] [-n] [-v] [-c] PATTERN [FILE...]` (basic `^ $ . *` patterns)
 - `head [-n N]`, `tail [-n N]`, `wc [-lwc]` (files or stdin)
 - `uname [-a|-s|-n|-r|-v|-m]` (reports `Linux`, host `windclone`)
@@ -235,16 +277,18 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can
   be created, renamed or removed.
-- No symlinks, hard links, ownership (`chown`), `umask`, `fcntl`, `poll`/
-  `select`, `mmap`, or job control (`&`, `Ctrl+C` to a foreground group).
-- Signals have default terminate action only; no handlers, masks or process
-  groups.
+- `fcntl` is not implemented; `poll`/`select` wait with a timeout and do not
+  wake early on an event.
+- Signals have default terminate action only; no handlers, masks or `sigaction`.
+- `mmap` covers anonymous and VFS file mappings up to 2 MiB; no shared
+  writable file mappings and no demand paging.
 - ELF loader does not support `ET_DYN`/PIE, dynamic linking, relocations or NX
   pages.
 - `truncate` only shortens a file to zero; `sed` patterns are literal, not
   full POSIX regular expressions; `grep` supports a small basic subset.
-- `/proc` and `/sys` expose a fixed minimal set of files, no per-pid
-  directories or writable knobs.
+- `/proc` and `/sys` are read-only virtual views: per-pid `status`, `stat`,
+  `comm` and `cmdline` exist, but no `fd`, `maps` or sysctl/sysfs writable
+  knobs; `/sys/class` and `/sys/devices` remain empty.
 - Command lines at the cmd prompt are 62 columns; interactive readline
   features (history recall, completion) are basic.
 - The Rust component is optional and requires a Rust toolchain with the

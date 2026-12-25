@@ -278,6 +278,53 @@
 #define SYS_ACCESS     72   /* (path, mode) -> 0 or -err                      */
 #define SYS_TRUNCATE   73   /* (path, length) -> 0/-err (length 0 truncates)  */
 #define SYS_FSYNC      74   /* (fd) -> 0 or -err                              */
+#define SYS_LSTAT      75   /* (path, struct wc_stat *out) -> 0 or -err       */
+#define SYS_SYMLINK    76   /* (target, linkpath) -> 0 or -err                */
+#define SYS_READLINK   77   /* (path, buf, len) -> target length or -err      */
+#define SYS_LINK       78   /* (oldpath, newpath) -> 0 or -err                */
+#define SYS_CHOWN      79   /* (path, uid, gid) -> 0 or -err; -1 keeps field  */
+#define SYS_UMASK      80   /* (mask) -> old mask; (uint64)-1 queries only    */
+#define SYS_MMAP       81   /* (addr, len, prot, flags, fd, offset) -> addr   */
+#define SYS_MUNMAP     82   /* (addr, len) -> 0 or -err                       */
+#define SYS_MPROTECT   83   /* (addr, len, prot) -> 0 or -err                 */
+#define SYS_POLL       84   /* (struct wc_pollfd *, nfds, timeout_ms) -> n    */
+#define SYS_SELECT     85   /* (nfds, rfdset, wfdset, efdset, timeval *) -> n */
+#define SYS_SETPGID    86   /* (pid, pgid) -> 0 or -err                       */
+#define SYS_GETPGID    87   /* (pid) -> pgid or -err                          */
+#define SYS_TCSETPGRP  88   /* (fd, pgid) -> 0 or -err                        */
+#define SYS_TCGETPGRP  89   /* (fd) -> foreground pgid                        */
+#define SYS_WAITPID    90   /* (pid, status *, options) -> pid / 0 / -err     */
+#define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
+
+/* --- mmap / poll / select (v0.1.488) ----------------------------------- */
+#define WC_PROT_NONE   0
+#define WC_PROT_READ   1
+#define WC_PROT_WRITE  2
+#define WC_PROT_EXEC   4
+#define WC_MAP_SHARED    1
+#define WC_MAP_PRIVATE   2
+#define WC_MAP_FIXED     0x10
+#define WC_MAP_ANONYMOUS 0x20
+#define WC_MAP_FAILED  ((void *)-1)
+
+#define WC_POLLIN    0x0001
+#define WC_POLLOUT   0x0004
+#define WC_POLLERR   0x0008
+#define WC_POLLHUP   0x0010
+#define WC_POLLNVAL  0x0020
+#define WC_POLLRDNORM 0x0040
+#define WC_POLLWRNORM 0x0100
+
+struct wc_pollfd {
+    int32_t fd;
+    int16_t events;
+    int16_t revents;
+};
+
+struct wc_timeval {
+    int64_t tv_sec;
+    int64_t tv_usec;
+};
 
 #define WC_F_OK 0
 #define WC_X_OK 1
@@ -289,6 +336,7 @@
 #define WC_DT_DIR 2
 #define WC_S_IFDIR 0040000u
 #define WC_S_IFREG 0100000u
+#define WC_S_IFLNK 0120000u
 
 struct wc_stat {
     uint64_t size;
@@ -296,7 +344,8 @@ struct wc_stat {
     uint64_t ctime;
     uint32_t mode;                  /* type bits + permission bits            */
     uint32_t type;                  /* 0 regular, WC_ENTRY_DIR directory      */
-    uint64_t reserved;
+    uint32_t uid;                   /* owner uid (chown)                      */
+    uint32_t gid;                   /* owner gid (chown)                      */
 };
 
 struct wc_utsname {
@@ -446,6 +495,7 @@ struct wc_dirent {
 
 #define WC_ENTRY_DIR 1
 #define WC_ENTRY_HIDDEN 2
+#define WC_ENTRY_LINK 4
 
 /* --- the three standard descriptors ----------------------------------- */
 #define STDIN_FILENO   0
@@ -462,6 +512,7 @@ struct wc_dirent {
 #define WC_ECHILD   (-10)               /* no children to wait for   */
 #define WC_EAGAIN   (-11)               /* try again: resource not ready */
 #define WC_ENOMEM   (-12)
+#define WC_EACCES   (-13)
 #define WC_EFAULT   (-14)
 #define WC_ENOTDIR  (-20)
 #define WC_EISDIR   (-21)
@@ -475,6 +526,7 @@ struct wc_dirent {
 #define WC_ESPIPE   (-29)               /* lseek on a pipe/console      */
 #define WC_ENAMETOOLONG (-36)
 #define WC_ENOSYS   (-38)
+#define WC_ELOOP    (-40)                /* too many symbolic links */
 #define WC_ERANGE   (-75)
 
 #endif
