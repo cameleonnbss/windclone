@@ -481,3 +481,22 @@ report on `/tmp/sysinfo.txt`.
 `report saved: /tmp/sysinfo.txt`, existing `PYTEST sysinfo` / `PYTEST mem`)
 alongside the other script markers; `tools/local-test.sh` requires the same
 report lines in the startup boot log.
+
+## Rust update package verifier: wc_update used by update.c (0.1.505)
+
+`rust/wc_update.rs` is a no_std Rust module that owns verification of staged
+`WCUPD1` update packages: header parsing (`version=`, `sha256=`, `length=`,
+CRLF-tolerant line scanner), the version rule shared with `sysinfo.c`, payload
+bounds checks, SHA-256 (FIPS 180-4, no allocation) over the payload and exact
+64-character lowercase comparison against the declared digest. The C wrapper
+`update_verify_package()` in `src/kernel/update.c` now calls the Rust C ABI
+`wc_upd_verify()`, so both the Settings Update page and the boot-time
+`/update/staged.pkg` apply path use the Rust verifier. The Rust code uses
+checked helper bounds and no libcore panic/bcmp calls, so the kernel links
+without new runtime symbols.
+
+`make test-rust` adds `build/wc_update_test` (SHA-256 vectors including the
+two-block padding case, valid package, bad magic/version, length errors, hash
+mismatch, CRLF header and C ABI null handling). The boot self-test prints
+`rust: wc_update selftest ...` and `step: rust update ok (wc_update no_std
+package verifier for update.c)`, and `tools/local-test.sh` requires them.

@@ -1026,6 +1026,7 @@ void kmain_c(void)
                 rust_clock_selftest();
                 rust_keys_selftest();
                 sched_selftest();
+                update_rust_selftest();
 
                 /* Assembly hot paths: byte-copy selftest + kernel-side
                  * microbenchmark, then the ring-3 syscall benchmark. */

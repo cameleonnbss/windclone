@@ -362,6 +362,8 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
             "rust: wc_sched selftest (process scheduling policy)" \
             "step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)" \
+            "rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)" \
+            "step: rust update ok (wc_update no_std package verifier for update.c)" \
             "asmbench: user selftest ok" \
             "step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)" \
             "step: asm ok (asm byte copies + syscall fast path, benchmarked)" \
@@ -870,6 +872,8 @@ else
             "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
             "rust: wc_sched selftest (process scheduling policy)" \
             "step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)" \
+            "rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)" \
+            "step: rust update ok (wc_update no_std package verifier for update.c)" \
                 "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
             "cxx: explorer filter selftest (query + type/date/size, C++17)" \
             "cxx: query substring/wildcard/AND/exclude and type/date/size filters ok" \

@@ -39,4 +39,7 @@ int update_verify_package(const uint8_t *buf, int len,
  *  - applies /update/staged.pkg if present and valid. */
 void update_boot(void);
 
+/* Boot self-test of the Rust package verifier (rust/wc_update.rs). */
+void update_rust_selftest(void);
+
 #endif
