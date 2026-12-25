@@ -17,7 +17,9 @@ void _start(int argc, char **argv)
 
     char *kargv[2];
     kargv[0] = "bell";
-    kargv[1] = "80";
+    /* Long enough for a loaded or fast host to still see this process
+     * blocked in tasklist while the bell child runs. */
+    kargv[1] = "800";
     long kid = wc_spawn_args("/bin/bell", 2, kargv);
 
     char line[80];
