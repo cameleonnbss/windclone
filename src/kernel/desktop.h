@@ -121,6 +121,7 @@ void desktop_open_snip(void);
 void desktop_open_calendar(void);
 void desktop_open_clock(void);
 void desktop_open_video(void);
+void desktop_open_camera(void);
 void desktop_snip_begin(int mode);
 void desktop_launch_app(const char *name);
 void desktop_open_file(const char *path);
