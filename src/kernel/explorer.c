@@ -12,6 +12,7 @@
 #include "explorer.h"
 #include "win11.h"
 #include "explorer_nat.h"
+#include "explorer_filter.h"
 #include "settings.h"
 #include "disk.h"
 #include "fat.h"
@@ -1217,59 +1218,13 @@ static void ex_scan(void)
         int m = 0;
         for (int i = 0; i < n; i++) {
             struct ex_row *r = &ex_rows[i];
-            int ok = 1;
-            if (ex_filter_len > 0) {
-                int found = 0;
-                for (int a = 0; r->name[a] && !found; a++) {
-                    int hit = 1;
-                    for (int b = 0; b < ex_filter_len; b++) {
-                        char c1 = r->name[a+b];
-                        char c2 = ex_filter[b];
-                        if (c1 >= 'A' && c1 <= 'Z') c1 += 32;
-                        if (c2 >= 'A' && c2 <= 'Z') c2 += 32;
-                        if (c1 != c2 || c1 == '\0') { hit = 0; break; }
-                    }
-                    if (hit) found = 1;
-                }
-                if (!found) ok = 0;
+            /* Whole filter pipeline is C++ (explorer_filter.cpp): query
+             * substring/wildcards/AND/exclusions plus type, date and size. */
+            if (ex_filter_match(r->name, r->full, r->dir, r->mtime, r->size,
+                                ex_filter, ex_ftype, ex_fdate, ex_fsize, now)) {
+                if (m != i) ex_rows[m] = ex_rows[i];
+                m++;
             }
-            if (ok && ex_ftype != 0) {
-                int tm = 0;
-                if (ex_ftype == 1) tm = r->dir;
-                else if (!r->dir) {
-                    const char *f = r->full;
-                    if (ex_ftype == 2) tm = ex_ends_with(f, ".txt") || ex_ends_with(f, ".md") ||
-                                           ex_ends_with(f, ".csv") || ex_ends_with(f, ".pdf") ||
-                                           ex_ends_with(f, ".rtf") || ex_ends_with(f, ".log");
-                    else if (ex_ftype == 3) tm = ex_ends_with(f, ".bmp") || ex_ends_with(f, ".png") ||
-                                                ex_ends_with(f, ".jpg") || ex_ends_with(f, ".jpeg") ||
-                                                ex_ends_with(f, ".gif");
-                    else if (ex_ftype == 4) tm = ex_ends_with(f, ".zip");
-                    else if (ex_ftype == 5) tm = ex_ends_with(f, ".exe") || ex_ends_with(f, ".bat") ||
-                                                ex_ends_with(f, ".com");
-                }
-                if (!tm) ok = 0;
-            }
-            if (ok && ex_fdate != 0) {
-                uint64_t mt = r->mtime;
-                if (!mt || !now) {
-                    /* mtime 0 = date inconnue : seule la date "Toutes" la montre. */
-                    ok = 0;
-                } else if (ex_fdate == 1) {
-                    if (now / 86400ULL != mt / 86400ULL) ok = 0;
-                } else if (ex_fdate == 2) {
-                    if (now > mt && now - mt > 7ULL * 86400ULL) ok = 0;
-                } else if (ex_fdate == 3) {
-                    if (now > mt && now - mt > 30ULL * 86400ULL) ok = 0;
-                }
-            }
-            if (ok && ex_fsize != 0) {
-                unsigned sz = r->size;
-                if (ex_fsize == 1 && !(sz < 1024u)) ok = 0;
-                else if (ex_fsize == 2 && !(sz >= 1024u && sz <= 10240u)) ok = 0;
-                else if (ex_fsize == 3 && !(sz > 10240u)) ok = 0;
-            }
-            if (ok) { if (m != i) ex_rows[m] = ex_rows[i]; m++; }
         }
         n = m;
     }
@@ -4523,10 +4478,12 @@ static void ex_draw_ribbon_button(int x, int y, int w, int h, const char *label,
                                   int enabled, int active, int mx, int my)
 {
     int hot = enabled && mx >= x && mx < x + w && my >= y && my < y + h;
-    if (active)
-        gfx_round_rect(x, y, w, h, 5, C_ACTIVE_CHROME);
-    else if (hot)
-        gfx_round_rect(x, y, w, h, 5, C_HOVER_CHROME);
+    if (active) {
+        w11_box(x, y, w, h, 6, C_ACTIVE_CHROME, C_ACCENT_CHROME);
+        gfx_fill(x + 10, y + h - 2, w - 20, 2, C_ACCENT_CHROME);
+    } else if (hot) {
+        gfx_round_rect(x, y, w, h, 6, C_HOVER_CHROME);
+    }
     uint32_t ink = enabled ? C_INK_CHROME : gfx_rgb(0x9A, 0x9A, 0x9A);
     int tw = gfx_text_ui_width(label);
     if (tw > w - 4) {
@@ -5337,15 +5294,15 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (ex_hist_n <= 0) ex_hist_push(ex_path);
 
     /* Tab bar (Windows 11 style). */
-    gfx_fill(x, y, w, 24, w11_side());
+    gfx_fill(x, y, w, 24, w11_layer());
     int tabx = x + 4;
     int tmx = mouse_x(), tmy = mouse_y();
     for (int t = 0; t < ex_tab_count; t++) {
         int tw = 122;
         int hot = tmx >= tabx && tmx < tabx + tw && tmy >= y + 2 && tmy < y + 23;
         if (t == ex_tab_active) {
-            w11_box(tabx, y + 2, tw, 21, 6, C_WHITE_CHROME, C_BORDER_CHROME);
-            gfx_fill(tabx + 2, y + 2, tw - 4, 2, C_ACCENT_CHROME);
+            w11_box(tabx, y + 2, tw, 21, 7, C_WHITE_CHROME, C_BORDER_CHROME);
+            gfx_round_rect(tabx + 8, y + 2, tw - 16, 2, 1, C_ACCENT_CHROME);
         } else if (ex_tab_drop_hot == t || (ex_tab_drag_active && t == ex_tab_drag_from) || hot) {
             gfx_round_rect(tabx, y + 2, tw, 21, 6, ex_tab_drop_hot == t ? C_SEL_CHROME : C_HOVER_CHROME);
         }
@@ -5364,12 +5321,14 @@ static void explorer_draw_body(int x, int y, int w, int h)
         gfx_text_ui(tabx + 8, y + 7, "+", C_INK_CHROME);
     }
     /* Command bar: onglet Accueil et ruban compact. */
-    gfx_fill(x, y + 24, w, EX_CMD_H - 24, C_WHITE_CHROME);
+    gfx_fill(x, y + 24, w, EX_CMD_H - 24, w11_layer());
     w11_separator(x, y + 24, w);
+    if (ex_rib_tab == 1) gfx_round_rect(x + w - 152, y + 3, 64, 20, 6, C_ACTIVE_CHROME);
     gfx_text_ui_bold(x + w - 146, y + 7, "Partage", ex_rib_tab == 1 ? C_ACCENT_CHROME : C_MUTED_CHROME);
-    if (ex_rib_tab == 1) gfx_fill(x + w - 146, y + 21, 56, 2, C_ACCENT_CHROME);
+    if (ex_rib_tab == 1) gfx_fill(x + w - 140, y + 21, 40, 2, C_ACCENT_CHROME);
+    if (ex_rib_tab == 0) gfx_round_rect(x + w - 78, y + 3, 66, 20, 6, C_ACTIVE_CHROME);
     gfx_text_ui_bold(x + w - 72, y + 7, "Accueil", ex_rib_tab == 0 ? C_ACCENT_CHROME : C_MUTED_CHROME);
-    if (ex_rib_tab == 0) gfx_fill(x + w - 72, y + 21, 54, 2, C_ACCENT_CHROME);
+    if (ex_rib_tab == 0) gfx_fill(x + w - 66, y + 21, 42, 2, C_ACCENT_CHROME);
     if (strcmp(ex_path, tr("recycle_bin")) == 0) {
         gfx_text_ui(x + 16, y + 38, "Corbeille", C_MUTED_CHROME);
         int rx = x + w - 12 - 100;
@@ -5395,8 +5354,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
         ex_draw_ribbon_button(x + 502, ry, 56, 30, "Trier par", 1, ex_rib_sort_open, mx, my);
         ex_draw_ribbon_button(x + 562, ry, 56, 30, tr("delete"), ex_has_selection(), 0, mx, my);
         ex_draw_ribbon_button(x + 622, ry, 58, 30, "Affichage", 1, ex_rib_view_open, mx, my);
-        /* Apercu reste a droite du ruban, a la meme place pour le clic. */
-        ex_draw_ribbon_button(x + w - 74, ry, 68, 30, "Apercu", 1, ex_preview_on, mx, my);
+        /* Le volet de details reste a droite du ruban, meme zone de clic. */
+        ex_draw_ribbon_button(x + w - 74, ry, 68, 30, "Détails", 1, ex_preview_on, mx, my);
     }
     gfx_fill(x, y + EX_CMD_H - 1, w, 1, C_BORDER_CHROME);
 
@@ -6015,10 +5974,10 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (preview_w > 0) {
         int px = cx0 + list_cw;
         int py = y + EX_CMD_H + 8;
-        int ph = h - EX_CMD_H - 16;
-        gfx_fill(px, py, preview_w, ph, C_CARD_CHROME);
-        gfx_fill(px, py, 1, ph, C_BORDER_CHROME);
-        gfx_text_ui_bold(px + 12, py + 12, "Volet de details", C_INK_CHROME);
+        int ph = h - EX_CMD_H - EX_STATUS - 12;
+        w11_panel(px, py, preview_w, ph, 8);
+        gfx_fill(px + 12, py + 30, preview_w - 24, 1, C_BORDER_CHROME);
+        gfx_text_ui_bold(px + 12, py + 11, "Détails", C_INK_CHROME);
         int nsel = 0, seli = -1;
         for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { nsel++; seli = i; }
         if (nsel == 1 && seli >= 0) {

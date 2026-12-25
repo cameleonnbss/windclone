@@ -43,7 +43,9 @@
 #include "usermode.h"
 #include "rust_text.h"
 #include "rust_clock.h"
+#include "rust_keys.h"
 #include "explorer_nat.h"
+#include "explorer_filter.h"
 #include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
@@ -1009,14 +1011,17 @@ void kmain_c(void)
                     serial_write("step: cxx ok (C++ objects, RAII, exceptions in ring 3)\n");
                 }
 
-                /* C++ kernel component: Explorer's natural-order sort. */
+                /* C++ kernel components: Explorer natural-order sort and
+                 * the search/filter engine used by ex_scan(). */
                 explorer_nat_selftest();
+                explorer_filter_selftest();
 
                 /* Rust kernel modules: safe UTF-8 validation + code points
                  * (wc_text) and the Gregorian calendar service (wc_clock,
                  * used by rtc.c for month lengths, weekdays, civil days). */
                 rust_text_selftest();
                 rust_clock_selftest();
+                rust_keys_selftest();
 
                 /* Assembly hot paths: byte-copy selftest + kernel-side
                  * microbenchmark, then the ring-3 syscall benchmark. */
@@ -1041,6 +1046,10 @@ void kmain_c(void)
                         "/tests/python/sort.py",
                         "/tests/python/dict.py",
                         "/tests/python/strings.py",
+                        "/tests/python/float.py",
+                        "/tests/python/slices.py",
+                        "/tests/python/imports.py",
+                        "/tests/python/iofile.py",
                     };
                     serial_write("py: MicroPython scripts\n");
                     for (unsigned pi = 0;
@@ -1074,6 +1083,9 @@ void kmain_c(void)
                         "sh", "-c",
                         "/bin/mpy /tests/python/strings.py"
                         " && /bin/mpy -c \"print('PYTEST sh:', 6*7)\""
+                        " && echo \"print('PYTEST repl:', 1.5+2)\" | /bin/mpy"
+                        " && /bin/mpy /lib/python/sysinfo.py"
+                        " && /bin/mpy /lib/python/wordcount.py /etc/motd"
                     };
                     if (proc_create("/bin/sh", 3, sh_argv, 0) < 0)
                         panic("py: cannot create /bin/sh process");

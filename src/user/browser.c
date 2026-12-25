@@ -302,6 +302,8 @@ static int cur_bold, cur_italic;
 static char frame[BR_FRAME_MAX];
 static unsigned fn;
 
+static void gfx_invalidate(void);
+
 static int slen(const char *s)
 {
     int n = 0;
@@ -1241,6 +1243,27 @@ static int origin_len(const char *u)
     return i;
 }
 
+/* Drop the default port the kernel prints in its last-address record so the
+ * address bar shows https://host/path instead of https://host:443/path. */
+static void strip_default_port(char *u)
+{
+    const char *port;
+    int sl;
+    if (starts(u, "https://")) { port = ":443"; sl = 8; }
+    else if (starts(u, "http://")) { port = ":80"; sl = 7; }
+    else return;
+    char *c = u + sl;
+    while (*c && *c != '/' && *c != ':') c++;
+    if (*c != ':') return;
+    int pl = slen(port);
+    for (int i = 0; i < pl; i++)
+        if (c[i] != port[i]) return;
+    char *after = c + pl;
+    if (*after != '/' && *after != '\0') return;
+    int rest = slen(after);
+    for (int i = 0; i <= rest; i++) c[i] = after[i];
+}
+
 static void resolve_link(const char *href, char *out)
 {
     if (href[0] == '\0') {
@@ -2098,6 +2121,7 @@ static void reader_render(const char *s, unsigned slen_in,
 static void render_html(const char *s)
 {
     const char *p = s;
+    gfx_invalidate();
     fav_page = 0;
     if (s != htmlbuf) page[plen] = '\0';
     nlines = 0;
@@ -2394,6 +2418,18 @@ static void render_dl_body(void)
     }
 }
 
+/* Graphical renderer (browser_gfx.c + browser_gfx_ui.c). Placed here so it
+ * sees every browser state global, the helpers above and the link resolver. */
+static int fetch_sync(const char *url);
+static int fetch_url(const char *input, int kind);
+static unsigned long read_net_into(unsigned char *buf, unsigned long cap);
+static void submit_form(void);
+static void browser_play_inline(const char *vurl, const char *aurl);
+static void render_screen(void);
+#include "browser_gfx.c"
+#include "browser_gfx_ui.c"
+#include "browser_sites.c"
+
 static void render_screen(void)
 {
     if (img_mode && img_loaded) {
@@ -2420,6 +2456,9 @@ static void render_screen(void)
     if (max_scroll < 0) max_scroll = 0;
     if (scroll > max_scroll) scroll = max_scroll;
     if (scroll < 0) scroll = 0;
+
+    if (gfx_present())
+        return;
 
     fn = 0;
     f_ch('\f');
@@ -3003,7 +3042,7 @@ static void log_fetch_success(const char *url)
 
 static void log_cleaned_text(void)
 {
-    char txt[170];
+    char txt[720];
     int n = 0;
     for (int i = 0; i < nlines && n < (int)sizeof txt - 8; i++) {
         if (lines[i].len <= 0) continue;
@@ -3022,7 +3061,7 @@ static void log_cleaned_text(void)
         txt[n++] = '.'; txt[n++] = '.'; txt[n++] = '.';
     }
     txt[n] = '\0';
-    char line[224];
+    char line[800];
     unsigned ln = app(line, 0, "browser: text ", sizeof line);
     ln = app(line, ln, txt, sizeof line);
     line[ln] = '\n';
@@ -6068,6 +6107,8 @@ static void load_fetched(void)
     if (!nav_has_url) {
         if (wc_net_addr(net, sizeof net) != 0)
             net[0] = '\0';
+        else
+            strip_default_port(net);
     }
     const char *display = nav_has_url ? nav_url : net;
 
@@ -6686,9 +6727,10 @@ static int fetch_url(const char *input, int kind)
         return -1;
     }
 
-    {
+    if (!nav_youtube) {
         char fin[BR_URL_MAX];
         if (wc_net_addr(fin, sizeof fin) == 0 && fin[0] != '\0') {
+            strip_default_port(fin);
             scopy(nav_url, sizeof nav_url, fin);
             scopy(addr, sizeof addr, fin);
             addr_len = slen(addr);
@@ -6766,6 +6808,7 @@ static int fetch_post(const char *input, const char *body, int blen)
     {
         char fin[BR_URL_MAX];
         if (wc_net_addr(fin, sizeof fin) == 0 && fin[0] != '\0') {
+            strip_default_port(fin);
             scopy(nav_url, sizeof nav_url, fin);
             scopy(addr, sizeof addr, fin);
             addr_len = slen(addr);
@@ -7132,6 +7175,8 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         }
         return;
     }
+    if (!img_mode && gfx_click(pi->click_x, pi->click_y))
+        return;
     if (!img_mode) {
         /* Row 0 is the tab band: four 15-column slots. */
         if (row == 0) {
@@ -7727,6 +7772,8 @@ void _start(int argc, char **argv)
                     render_screen();
             }
         }
+        gfx_pump_images();
+        gfx_pump_css();
         wc_sched_yield();
     }
     wc_exit(0);

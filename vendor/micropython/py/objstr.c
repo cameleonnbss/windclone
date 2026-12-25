@@ -466,10 +466,29 @@ static mp_obj_t bytes_subscr(mp_obj_t self_in, mp_obj_t index, mp_obj_t value) {
         #if MICROPY_PY_BUILTINS_SLICE
         if (mp_obj_is_type(index, &mp_type_slice)) {
             mp_bound_slice_t slice;
-            if (!mp_seq_get_fast_slice_indexes(self_len, index, &slice)) {
-                mp_raise_NotImplementedError(MP_ERROR_TEXT("only slices with step=1 (aka None) are supported"));
+            if (mp_seq_get_fast_slice_indexes(self_len, index, &slice)) {
+                return mp_obj_new_str_of_type(type, self_data + slice.start, slice.stop - slice.start);
             }
-            return mp_obj_new_str_of_type(type, self_data + slice.start, slice.stop - slice.start);
+            // Extended slice (step != 1): copy the picked bytes in order.
+            mp_int_t count = 0;
+            if (slice.step > 0) {
+                for (mp_int_t i = slice.start; i < slice.stop; i += slice.step)
+                    count++;
+            } else {
+                for (mp_int_t i = slice.start; i >= slice.stop; i += slice.step)
+                    count++;
+            }
+            vstr_t vstr;
+            vstr_init_len(&vstr, (size_t)count);
+            mp_int_t k = 0;
+            if (slice.step > 0) {
+                for (mp_int_t i = slice.start; i < slice.stop; i += slice.step)
+                    vstr.buf[k++] = (char)self_data[i];
+            } else {
+                for (mp_int_t i = slice.start; i >= slice.stop; i += slice.step)
+                    vstr.buf[k++] = (char)self_data[i];
+            }
+            return mp_obj_new_str_type_from_vstr(type, &vstr);
         }
         #endif
         size_t index_val = mp_get_index(type, self_len, index, false);

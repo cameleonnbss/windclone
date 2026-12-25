@@ -1105,8 +1105,11 @@ static int64_t sys_getcwd(uint64_t ubuf, uint64_t len)
 static int64_t sys_lseek(uint64_t fd, uint64_t off, uint64_t whence)
 {
     struct proc *cur = proc_current_proc();
-    if (cur == NULL)
-        return WC_EBADF;
+    if (cur == NULL) {
+        if (whence > WC_SEEK_END)
+            return WC_EINVAL;
+        return vfs_seek((int)fd, (int64_t)off, (int)whence);
+    }
     struct pfd *pf = fds_get(cur->fds, (int)fd);
     if (pf == NULL || pf->kind != PFD_VFS)
         return WC_ESPIPE;

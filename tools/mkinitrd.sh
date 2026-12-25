@@ -41,6 +41,11 @@ if [ -d tests/python ]; then
     mkdir -p "$STAGE/tests/python"
     cp tests/python/*.py "$STAGE/tests/python/"
 fi
+# Embedded Python standard library / OS utilities (/lib/python on sys.path).
+if [ -d lib/python ]; then
+    mkdir -p "$STAGE/lib/python"
+    cp lib/python/*.py "$STAGE/lib/python/"
+fi
 
 # Optional Rust component (present when rustc built it).
 if [ -f build/rusthello ]; then

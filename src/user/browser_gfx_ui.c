@@ -1,0 +1,706 @@
+/* WindClone — browser window chrome, raster emission and hit testing.
+ * Included by browser.c right after browser_gfx.c. */
+
+static void render_screen(void);
+static void gfx_pump_images_pause(void);
+static void gfx_pump_images_resume(void);
+static int g_site_kind;      /* 0 generic, 1 custom site painter, 2 generic below header */
+static int g_body_shift;     /* vertical offset of generic items (GitHub blob) */
+static int gfx_site_detect(void);
+static int gfx_site_prepare(void);
+static void gfx_site_paint_custom(int oy);
+static void gfx_site_paint_blob_header(int oy);
+static int gfx_site_click_custom(int x, int by);
+
+static int gfx_win_ok(void)
+{
+    struct wc_pointer_info pi;
+    return wc_wm_pointer(&pi) == 0;
+}
+
+static void gfx_invalidate(void)
+{
+    g_dirty = 1;
+}
+
+static char gfx_hexd(unsigned v)
+{
+    static const char d[] = "0123456789abcdef";
+    return d[v & 15];
+}
+
+/* Send the 612x368 RGB canvas as an RS 'S' image record after a form feed. */
+static void gfx_emit_frame(void)
+{
+    char hdr[10];
+    hdr[0] = 0x1E;
+    hdr[1] = 'S';
+    hdr[2] = gfx_hexd((unsigned)GFX_W >> 12);
+    hdr[3] = gfx_hexd((unsigned)GFX_W >> 8);
+    hdr[4] = gfx_hexd((unsigned)GFX_W >> 4);
+    hdr[5] = gfx_hexd((unsigned)GFX_W);
+    hdr[6] = gfx_hexd((unsigned)GFX_H >> 12);
+    hdr[7] = gfx_hexd((unsigned)GFX_H >> 8);
+    hdr[8] = gfx_hexd((unsigned)GFX_H >> 4);
+    hdr[9] = gfx_hexd((unsigned)GFX_H);
+    wc_write(STDOUT_FILENO, "\f", 1);
+    wc_write(STDOUT_FILENO, hdr, sizeof hdr);
+    char out[4095];
+    unsigned on = 0;
+    for (int i = 0; i < GFX_W * GFX_H; i++) {
+        uint32_t c = gfx_fb[i];
+        out[on++] = (char)((c >> 16) & 255);
+        out[on++] = (char)((c >> 8) & 255);
+        out[on++] = (char)(c & 255);
+        if (on >= sizeof out - 3) {
+            long w = wc_write(STDOUT_FILENO, out, on);
+            if (w <= 0) return;
+            on = 0;
+        }
+    }
+    if (on > 0) wc_write(STDOUT_FILENO, out, on);
+}
+
+/* --- chrome ----------------------------------------------------------- */
+#define CH_BG 0x23272f
+#define CH_BG2 0x2b303b
+#define CH_LINE 0x3b4252
+#define CH_TEXT 0xe5e7eb
+#define CH_DIM 0x94a3b8
+#define CH_ACCENT 0x60a5fa
+
+static void gf_px(int x, int y, uint32_t c)
+{
+    if (x >= 0 && x < GFX_W && y >= 0 && y < GFX_H)
+        gfx_fb[y * GFX_W + x] = c;
+}
+
+static void gfx_mask(int x, int y, const char *const *rows, int n, uint32_t color)
+{
+    for (int r = 0; r < n; r++) {
+        const char *s = rows[r];
+        for (int c = 0; s[c]; c++)
+            if (s[c] == '#') gf_px(x + c, y + r, color);
+    }
+}
+
+static const char *const ico_back[] = {
+    "....##...", "...##....", "..##.....", ".##......", "##.......",
+    "##.......", ".##......", "..##.....", "...##...."
+};
+static const char *const ico_fwd[] = {
+    "...##....", "....##...", ".....##..", "......##.", ".......##",
+    ".......##", "......##.", ".....##..", "....##..."
+};
+static const char *const ico_reload[] = {
+    "..#####..", ".##...##.", "##.....##", "##.......", "##....##.",
+    ".##...##.", "..#####..", "....##...", "...##...."
+};
+static const char *const ico_star[] = {
+    "....#....", "...###...", "#########", ".#######.", "..#####..",
+    "..##.##..", ".##...##.", ".#.....#."
+};
+static const char *const ico_dl[] = {
+    "....#....", "....#....", ".#######.", "..#####..", "...###...",
+    "....#....", ".........", "#########"
+};
+static const char *const ico_list[] = {
+    "###.###..", "###.###..", "###.###..", ".........", "###.###..",
+    "###.###..", ".........", "###.###.."
+};
+static const char *const ico_lock[] = {
+    "..###....", ".#...#...", ".#...#...", "#######..", "###.###..",
+    "###.###..", "###.###..", "#######.."
+};
+static const char *const ico_page[] = {
+    "#######..", "##...##..", "####.##..", "##...##..", "##..... .",
+    "##...##..", "##...##..", "#######.."
+};
+static const char *const ico_play[] = {
+    "##.......", "####.....", "######...", "########.", "######...",
+    "####.....", "##.......", "........."
+};
+
+static void gfx_text_clip(int x, int y, const char *s, int font, uint32_t color, int maxw)
+{
+    int len = slen(s);
+    int w = gf_text_w(s, len, font, 0);
+    if (w <= maxw) { gf_draw_text(x, y, s, len, font, color, 0, 0, 0); return; }
+    int end = 0, acc = 0;
+    while (end < len) {
+        int used;
+        unsigned cp = gf_utf8_next(s + end, len - end, &used);
+        (void)cp;
+        if (used <= 0) used = 1;
+        int cw = gf_text_w(s + end, used, font, 0);
+        if (acc + cw > maxw - 6) break;
+        acc += cw;
+        end += used;
+    }
+    if (end > 0) {
+        char buf[160];
+        int n = end < 159 ? end : 159;
+        for (int i = 0; i < n; i++) buf[i] = s[i];
+        buf[n++] = '.';
+        buf[n++] = '.';
+        buf[n] = '\0';
+        gf_draw_text(x, y, buf, n, font, color, 0, 0, 0);
+    }
+}
+
+static const char *gfx_tab_title(int t)
+{
+    if (t == tab_idx) return tab_title[t][0] ? tab_title[t] : "Nouvel onglet";
+    if (t >= 0 && t < BR_TAB_MAX && tab_saved[t] && tab_store[t].title[0])
+        return tab_store[t].title;
+    if (tab_title[t][0]) return tab_title[t];
+    if (tab_url[t][0]) return tab_url[t];
+    return "Nouvel onglet";
+}
+
+static void gfx_draw_chrome(void)
+{
+    /* Tab strip: y 0..10, four 90px slots (legacy click columns line up). */
+    gf_fill(0, 0, GFX_W, 11, 0x181c24);
+    for (int t = 0; t < 4; t++) {
+        int x = t * 90;
+        if (t < tab_count) {
+            int active = t == tab_idx;
+            gf_rrect_fill(x + 1, active ? 1 : 2, 88, active ? 11 : 10, 4,
+                          active ? 0x343b4a : 0x222733);
+            uint32_t dot = active ? CH_ACCENT : 0x64748b;
+            gf_rrect_fill(x + 7, 4, 5, 5, 2, dot);
+            const char *tt = gfx_tab_title(t);
+            gfx_text_clip(x + 16, -1, tt, 0, active ? 0xf8fafc : 0xb6c2d4, 68);
+            if (tab_muted[t]) {
+                gf_fill(x + 76, 3, 3, 6, 0xf59e0b);
+                gf_fill(x + 81, 3, 2, 6, 0xf59e0b);
+            }
+            if (active) gf_fill(x + 8, 10, 74, 1, CH_ACCENT);
+        } else {
+            /* empty slot: subtle separator */
+            gf_fill(x, 3, 1, 6, 0x262c38);
+        }
+    }
+    gf_rrect_fill(366, 2, 18, 9, 3, 0x2b3240);
+    gf_fill(374, 3, 1, 7, CH_DIM);
+    gf_fill(371, 6, 7, 1, CH_DIM);
+    /* right side of the tab strip: new-tab hint / zoom */
+    if (tab_count < 4) gfx_text_clip(390, -1, "Ctrl+T nouvel onglet", 0, 0x64748b, 200);
+
+    /* Toolbar: y 11..21 (buttons), y 22..32 (address + favorite button). */
+    gf_fill(0, 11, GFX_W, 22, CH_BG2);
+    gf_fill(0, 10, GFX_W, 1, CH_LINE);
+    gfx_mask(5, 12, ico_back, 9, CH_TEXT);
+    gfx_mask(37, 12, ico_fwd, 9, CH_TEXT);
+    gfx_mask(67, 12, ico_reload, 9, CH_TEXT);
+    gfx_mask(102, 12, ico_star, 8, fav_bar ? CH_ACCENT : CH_DIM);
+    gfx_mask(133, 12, ico_dl, 8, dl_open ? 0xf59e0b : CH_DIM);
+    gfx_mask(166, 12, ico_list, 8, fav_page ? 0xf59e0b : CH_TEXT);
+    gf_draw_text(178, 11, "Favoris", 7, 0, CH_TEXT, 0, 0, 0);
+    /* status strip on the right of the toolbar row */
+    {
+        char s[96];
+        int sn = 0;
+        if (dl_busy) {
+            char pl[80];
+            dl_progress_text(pl, (int)sizeof pl);
+            for (int i = 0; pl[i] && sn < 90; i++) s[sn++] = pl[i];
+        } else if (fetch_done && page_mode) {
+            const char *k = "HTTP";
+            if (current_secure) k = "HTTPS";
+            for (int i = 0; k[i]; i++) s[sn++] = k[i];
+            if (!fetch_ok) s[sn++] = ' ';
+            if (!fetch_ok) s[sn++] = '!';
+            if (fetch_code > 0) {
+                char d[12]; int dn = 0, v = fetch_code;
+                if (v == 0) d[dn++] = '0';
+                while (v > 0 && dn < 11) { d[dn++] = (char)('0' + v % 10); v /= 10; }
+                s[sn++] = ' ';
+                while (dn > 0) s[sn++] = d[--dn];
+            }
+            if (fetch_ok) {
+                unsigned long kb = (fetch_bytes + 512) / 1024;
+                char d[16]; int dn = 0;
+                if (kb == 0) d[dn++] = '0';
+                while (kb > 0 && dn < 15) { d[dn++] = (char)('0' + kb % 10); kb /= 10; }
+                s[sn++] = ' '; s[sn++] = ' '; /* sep */
+                s[sn++] = ' ';
+                while (dn > 0) s[sn++] = d[--dn];
+                s[sn++] = 'k';
+                s[sn++] = 'o';
+                if (fetch_ms > 0) {
+                    char t[16]; int tn = 0; unsigned long ms = fetch_ms;
+                    while (ms > 0 && tn < 15) { t[tn++] = (char)('0' + ms % 10); ms /= 10; }
+                    s[sn++] = ' ';
+                    while (tn > 0) s[sn++] = t[--tn];
+                    s[sn++] = 'm'; s[sn++] = 's';
+                }
+            } else if (fetch_stage) {
+                const char *sl = stage_label(fetch_stage);
+                s[sn++] = ' ';
+                for (int i = 0; sl[i] && sn < 90; i++) s[sn++] = sl[i];
+            }
+        } else if (status[0]) {
+            for (int i = 0; status[i] && sn < 90; i++) s[sn++] = status[i];
+        } else {
+            const char *h = current_secure ? "Connexion chiffree" : "WindClone";
+            for (int i = 0; h[i]; i++) s[sn++] = h[i];
+        }
+        s[sn] = '\0';
+        gfx_text_clip(222, 11, s, 0, current_secure ? 0x86efac : CH_DIM, 385);
+    }
+    /* address pill */
+    gf_rrect_fill(4, 22, 326, 11, 5, 0x11151d);
+    gf_rrect_border(4, 22, 326, 11, 5, 1, addr_edit ? CH_ACCENT : 0x3a4354);
+    gfx_mask(10, 23, current_secure ? ico_lock : ico_page, 8,
+             current_secure ? 0x86efac : CH_DIM);
+    {
+        const char *u = addr;
+        if (!addr[0] && current_url[0]) u = current_url;
+        if (!u[0]) u = "about:home";
+        int ul = slen(u);
+        int maxw = 282;
+        if (addr_edit) {
+            /* show tail so the caret is always visible */
+            int start = 0;
+            while (start < ul && gf_text_w(u + start, ul - start, 0, 0) > maxw - 8) start++;
+            gf_draw_text(24, 21, u + start, ul - start, 0, 0xf8fafc, 0, 0, 0);
+            int cw = gf_text_w(u + start, ul - start, 0, 0);
+            gf_fill(24 + cw + 1, 23, 1, 9, CH_ACCENT);
+        } else {
+            gfx_text_clip(24, 21, u, 0, 0xe2e8f0, maxw);
+        }
+    }
+    /* favourite action area (legacy click zone starts at x=336) */
+    gf_rrect_fill(338, 22, 84, 11, 5, 0x343b4a);
+    gf_rrect_border(338, 22, 84, 11, 5, 1, 0x465066);
+    gfx_mask(345, 24, ico_star, 8, 0xfbbf24);
+    gf_draw_text(358, 21, "Favori", 6, 0, CH_TEXT, 0, 0, 0);
+    /* zoom indicator on the right */
+    {
+        char zb[20]; int zn = 0;
+        int v = zoom_pct;
+        char d[8]; int dn = 0;
+        if (v == 0) d[dn++] = '0';
+        while (v > 0 && dn < 7) { d[dn++] = (char)('0' + v % 10); v /= 10; }
+        while (dn > 0) zb[zn++] = d[--dn];
+        zb[zn++] = '%';
+        gf_draw_text(GFX_W - 14 - zn * 6, 21, zb, zn, 0, CH_DIM, 0, 0, 0);
+    }
+
+    /* Status strip: y 33..43 */
+    gf_fill(0, 33, GFX_W, 11, 0x222731);
+    if (dl_open) {
+        char dh[96]; int dn = 0;
+        const char *ds = "Téléchargements";
+        for (int i = 0; ds[i]; i++) dh[dn++] = ds[i];
+        dh[dn++] = ' '; dh[dn++] = '-'; dh[dn++] = ' ';
+        dn = (int)app_dec(dh, (unsigned)dn, (unsigned long)dl_n, sizeof dh);
+        const char *hint = " fichier(s)  -  clic: ouvrir  -  J / Échap: fermer";
+        for (int i = 0; hint[i] && dn < 90; i++) dh[dn++] = hint[i];
+        dh[dn] = '\0';
+        gfx_text_clip(8, 32, dh, 0, 0xfbbf24, 560);
+    } else if (find_open) {
+        gf_rrect_fill(380, 34, 224, 9, 4, 0x11151d);
+        char fb[96]; int fn2 = 0;
+        const char *pre = "Trouver: ";
+        for (int i = 0; pre[i]; i++) fb[fn2++] = pre[i];
+        for (int i = 0; find_query[i] && fn2 < 70; i++) fb[fn2++] = find_query[i];
+        if (find_count > 0) {
+            fb[fn2++] = ' '; fb[fn2++] = ' ';
+            char d[10]; int dn = 0, v = find_idx + 1;
+            while (v > 0 && dn < 9) { d[dn++] = (char)('0' + v % 10); v /= 10; }
+            while (dn > 0) fb[fn2++] = d[--dn];
+            fb[fn2++] = '/';
+            dn = 0; v = find_count;
+            while (v > 0 && dn < 9) { d[dn++] = (char)('0' + v % 10); v /= 10; }
+            while (dn > 0) fb[fn2++] = d[--dn];
+        }
+        fb[fn2] = '\0';
+        gfx_text_clip(386, 32, fb, 0, 0xfbbf24, 212);
+    } else {
+        const char *st = status[0] ? status : "PAGE CHARGEE";
+        gfx_text_clip(8, 32, st, 0, 0x94a3b8, 330);
+        if (g_page_h > GFX_BODY_H && page_mode) {
+            /* scroll position hint */
+            char sb[40]; int sn = 0;
+            const char *l = "Défilement ";
+            for (int i = 0; l[i]; i++) sb[sn++] = l[i];
+            char d[10]; int dn = 0; int v = scroll * 11 + GFX_BODY_H;
+            if (v > g_page_h) v = g_page_h;
+            if (v == 0) d[dn++] = '0';
+            while (v > 0 && dn < 9) { d[dn++] = (char)('0' + v % 10); v /= 10; }
+            while (dn > 0) sb[sn++] = d[--dn];
+            sb[sn++] = '/';
+            dn = 0; v = g_page_h;
+            while (v > 0 && dn < 9) { d[dn++] = (char)('0' + v % 10); v /= 10; }
+            while (dn > 0) sb[sn++] = d[--dn];
+            sb[sn++] = ' ';
+            sb[sn++] = 'p'; sb[sn++] = 'x';
+            gf_draw_text(440, 32, sb, sn, 0, 0x64748b, 0, 0, 0);
+        }
+    }
+
+    /* Favourites bar: y 44..54 */
+    gf_fill(0, 44, GFX_W, 11, 0x1f242d);
+    gf_fill(0, 43, GFX_W, 1, CH_LINE);
+    if (fav_bar) {
+        if (fav_n == 0) {
+            gf_draw_text(8, 43, "Aucun favori - Ctrl+D pour ajouter cette page", 46, 0, 0x64748b, 0, 0, 0);
+        } else {
+            for (int i = 0; i < fav_n && i < 4; i++) {
+                int x = i * 90 + 2;
+                gf_rrect_fill(x, 45, 86, 9, 3, 0x2a303c);
+                gf_rrect_fill(x + 4, 48, 4, 4, 1, CH_ACCENT);
+                const char *tt = fav_title[i][0] ? fav_title[i] : favs[i];
+                gfx_text_clip(x + 11, 43, tt, 0, 0xcbd5e1, 70);
+            }
+        }
+    }
+    gf_fill(0, 54, GFX_W, 1, CH_LINE);
+}
+
+/* --- internal pages / overlays ---------------------------------------- */
+static void gfx_draw_downloads(void)
+{
+    gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
+    gf_fill(0, GFX_BODY_Y, GFX_W, GFX_BODY_H, 0xffffff);
+    if (dl_n == 0) {
+        gf_draw_text(14, GFX_BODY_Y + 8, "Aucun téléchargement", 20, 1, 0x6e7781, 0, 1, 0);
+    }
+    for (int i = 0; i < dl_n && i < 24; i++) {
+        int y = GFX_BODY_Y + i * 11;
+        if (i == dl_sel) gf_fill(2, y, GFX_W - 4, 10, 0xeff6ff);
+        else if (i & 1) gf_fill(2, y, GFX_W - 4, 10, 0xf8fafc);
+        gf_rrect_fill(6, y + 1, 28, 9, 3, 0xe0e7ef);
+        gf_draw_text(9, y - 1, "Ouvrir", 6, 0, 0x0969da, 0, 0, 0);
+        char nb[48];
+        int nn = 0;
+        const char *nm = dl_name[i];
+        for (int k = 0; nm[k] && k < 34; k++) nb[nn++] = nm[k];
+        nb[nn] = '\0';
+        gf_draw_text(42, y - 1, nb, nn, 1, 0x1f2328, 1, 0, 0);
+        char sz[24]; int sn = 0;
+        unsigned long v = dl_size[i];
+        char d[20]; int dn = 0;
+        if (v == 0) d[dn++] = '0';
+        while (v > 0 && dn < 19) { d[dn++] = (char)('0' + v % 10); v /= 10; }
+        while (dn > 0) sz[sn++] = d[--dn];
+        sz[sn++] = ' '; sz[sn++] = 'o';
+        gf_draw_text(280, y - 1, sz, sn, 0, 0x57606a, 0, 0, 0);
+        if (dl_date[i][0]) gf_draw_text(360, y - 1, dl_date[i], slen(dl_date[i]), 0, 0x6e7781, 0, 0, 0);
+        gf_draw_text(520, y - 1, "TERMINE", 7, 0, 0x1a7f37, 1, 0, 0);
+    }
+    gf_clip_set(0, 0, GFX_W, GFX_H);
+}
+
+static void gfx_draw_favorites(void)
+{
+    gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
+    gf_fill(0, GFX_BODY_Y, GFX_W, GFX_BODY_H, 0xffffff);
+    gf_fill(0, GFX_BODY_Y, GFX_W, 11, 0xf6f8fa);
+    gf_fill(0, GFX_BODY_Y + 10, GFX_W, 1, 0xd0d7de);
+    gf_draw_text(8, GFX_BODY_Y - 2, "Favoris", 7, 0, 0x1f2328, 1, 0, 0);
+    {
+        char c[64]; int cn = 0;
+        cn = (int)app(c, 0, " - ", (unsigned)sizeof c);
+        cn = (int)app_dec(c, (unsigned)cn, (unsigned long)fav_n, (unsigned)sizeof c);
+        cn = (int)app(c, (unsigned)cn, " lien(s)  -  clic: ouvrir, bouton Retirer: supprimer",
+                      (unsigned)sizeof c);
+        gf_draw_text(58, GFX_BODY_Y - 2, c, cn, 0, 0x57606a, 0, 0, 0);
+    }
+    if (fav_n == 0) {
+        gf_draw_text(12, GFX_BODY_Y + 16, "Aucun favori - utilisez l'étoile pour ajouter une page.",
+                     55, 1, 0x6e7781, 0, 1, 0);
+    }
+    for (int i = 0; i < fav_n && i < 24; i++) {
+        int y = GFX_BODY_Y + 11 + i * 11;
+        if (i & 1) gf_fill(2, y, GFX_W - 4, 10, 0xf8fafc);
+        gf_rrect_fill(8, y + 1, 12, 9, 2, 0xe0e7ef);
+        char num[4]; num[0] = (char)('1' + (i < 9 ? i : 8)); num[1] = '\0';
+        gf_draw_text(11, y - 1, num, 1, 0, 0x0969da, 1, 0, 0);
+        const char *tt = fav_title[i][0] ? fav_title[i] : favs[i];
+        int tl = slen(tt);
+        char tb[72];
+        if (tl > 68) tl = 68;
+        for (int k = 0; k < tl; k++) tb[k] = tt[k];
+        tb[tl] = '\0';
+        gf_draw_text(26, y - 1, tb, tl, 1, 0x0969da, 0, 0, 1);
+        const char *u = favs[i];
+        gfx_text_clip(330, y - 1, u, 0, 0x6e7781, 120);
+        gf_rrect_fill(460, y + 1, 44, 9, 3, 0xfde8e8);
+        gf_draw_text(465, y - 1, "Retirer", 7, 0, 0xcf222e, 1, 0, 0);
+    }
+    gf_clip_set(0, 0, GFX_W, GFX_H);
+}
+
+static void gfx_draw_find_box(void)
+{
+    if (!find_open) return;
+    gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
+    gf_rrect_fill(360, GFX_BODY_Y + 6, 246, 22, 6, 0xffffff);
+    gf_rrect_border(360, GFX_BODY_Y + 6, 246, 22, 6, 1, 0x0969da);
+    char s[96]; int n = 0;
+    const char *pre = "Rechercher : ";
+    for (int i = 0; pre[i]; i++) s[n++] = pre[i];
+    for (int i = 0; find_query[i] && n < 70; i++) s[n++] = find_query[i];
+    s[n] = '\0';
+    gf_draw_text(368, GFX_BODY_Y + 8, s, n, 1, 0x1f2328, 0, 0, 0);
+    int cw = gf_text_w(s, n, 1, 0);
+    gf_fill(368 + cw + 1, GFX_BODY_Y + 11, 1, 12, 0x0969da);
+    if (find_count > 0) {
+        char r[24]; int rn = 0;
+        rn = (int)app_dec(r, 0, (unsigned long)find_count, sizeof r);
+        rn = (int)app(r, (unsigned)rn, " résultat(s)", (unsigned)sizeof r);
+        gf_draw_text(368 + cw + 12, GFX_BODY_Y + 8, r, rn, 0, 0x57606a, 0, 0, 0);
+    }
+    gf_clip_set(0, 0, GFX_W, GFX_H);
+}
+
+static void gfx_draw_scrollbar(void)
+{
+    if (!page_mode || fav_page || dl_open || g_page_h <= GFX_BODY_H) return;
+    int track_h = GFX_BODY_H - 4;
+    int x = GFX_W - 8;
+    gf_rrect_fill(x, GFX_BODY_Y + 2, 6, track_h, 3, 0xe5e7eb);
+    int max_scroll = g_page_h - GFX_BODY_H;
+    int thumb = track_h * GFX_BODY_H / g_page_h;
+    if (thumb < 26) thumb = 26;
+    if (thumb > track_h) thumb = track_h;
+    int sp = scroll * 11;
+    if (sp > max_scroll) sp = max_scroll;
+    if (sp < 0) sp = 0;
+    int pos = max_scroll > 0 ? sp * (track_h - thumb) / max_scroll : 0;
+    gf_rrect_fill(x, GFX_BODY_Y + 2 + pos, 6, thumb, 3, 0x94a3b8);
+}
+
+/* --- present ---------------------------------------------------------- */
+static const char *gfx_home_css(void)
+{
+    return "html,body{background:#0f172a;color:#e2e8f0}"
+           "body{padding-top:6px}"
+           "h1{color:#f8fafc;text-align:center;font-size:28px;margin-top:12px;margin-bottom:6px}"
+           "h2{color:#e2e8f0;font-size:17px;margin-top:14px;margin-bottom:6px}"
+           "p{color:#94a3b8;text-align:center;margin-top:6px;margin-bottom:6px}"
+           "a{color:#60a5fa;text-decoration:none}"
+           "ul{padding-left:140px;margin-top:2px;margin-bottom:4px}"
+           "li{color:#cbd5e1;margin-bottom:2px}";
+}
+
+/* lazy image loading budget */
+static int g_img_loads;
+static int g_img_last_len = -1;
+
+static void gfx_build_if_needed(void)
+{
+    if (g_dry) return;
+    if (!fav_page && page_mode && g_dirty) {
+        g_extra_css = 0;
+        g_site_kind = 0;
+        g_body_shift = 0;
+        if (gfx_site_detect()) {
+            int pr = gfx_site_prepare();
+            if (pr == 1) {
+                g_site_kind = 1;
+                g_built_len = (int)last_html_len;
+                g_built_focus = field_focus;
+                g_dirty = 0;
+                return;
+            }
+            if (pr == 2) {
+                g_site_kind = 2;
+                gfx_rebuild();
+                g_page_h += g_body_shift;
+                if (g_built_len != g_img_last_len) {
+                    g_img_last_len = g_built_len;
+                    g_img_loads = 0;
+                }
+                return;
+            }
+        }
+        if (starts(addr, "about:") || (title[0] && seq(title, "Nouvel onglet")))
+            g_extra_css = gfx_home_css();
+        gfx_rebuild();
+        if (g_built_len != g_img_last_len) {
+            g_img_last_len = g_built_len;
+            g_img_loads = 0;
+        }
+    }
+}
+
+static int gfx_present(void)
+{
+    if (img_mode && img_loaded) return 0;
+    if (!gfx_win_ok()) return 0;
+    gfx_build_if_needed();
+    gf_clip_reset();
+    gf_fill(0, 0, GFX_W, GFX_H, CH_BG);
+    gfx_draw_chrome();
+    int sp = scroll * 11;
+    if (page_mode && !fav_page && !dl_open) {
+        int maxs = g_page_h - GFX_BODY_H;
+        if (maxs < 0) maxs = 0;
+        if (sp > maxs) sp = maxs;
+        if (sp < 0) sp = 0;
+    }
+    gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
+    if (dl_open) {
+        gfx_draw_downloads();
+    } else if (fav_page && page_mode) {
+        gfx_draw_favorites();
+    } else if (page_mode) {
+        gf_fill(0, GFX_BODY_Y, GFX_W, GFX_BODY_H, g_page_bg);
+        if (g_site_kind == 1) {
+            gfx_site_paint_custom(GFX_BODY_Y - sp);
+        } else if (g_site_kind == 2) {
+            gfx_site_paint_blob_header(GFX_BODY_Y - sp);
+            g_paint_items(0, GFX_BODY_Y - sp + g_body_shift);
+        } else {
+            g_paint_items(0, GFX_BODY_Y - sp);
+            if (g_items_n == 0 && last_html[0] == '\0') {
+                gf_draw_text(20, GFX_BODY_Y + 20, "Page vide", 9, 1, 0x6e7781, 0, 1, 0);
+            }
+        }
+        gfx_draw_scrollbar();
+        gfx_draw_find_box();
+        if (page_mode && !fav_page && !dl_open) {
+            int lines = BR_BODY + (g_page_h > GFX_BODY_H ? (g_page_h - GFX_BODY_H + 10) / 11 : 0);
+            if (lines < BR_BODY) lines = BR_BODY;
+            nlines = lines;
+        }
+    } else {
+        /* address mode: dashed canvas with hints */
+        gf_fill(0, GFX_BODY_Y, GFX_W, GFX_BODY_H, 0x11151d);
+        gf_draw_text(24, GFX_BODY_Y + 24, "Mode adresse", 12, 2, 0xf8fafc, 1, 0, 0);
+        gf_draw_text(24, GFX_BODY_Y + 56, "Tapez une adresse puis Entrée pour naviguer.", 45, 1, 0x94a3b8, 0, 0, 0);
+        gf_draw_text(24, GFX_BODY_Y + 80, "Tab: revenir à la page  -  Ctrl+L: adresse  -  Ctrl+T: onglet", 59, 0, 0x64748b, 0, 0, 0);
+    }
+    gf_clip_set(0, 0, GFX_W, GFX_H);
+    gfx_emit_frame();
+    return 1;
+}
+
+/* --- interaction ------------------------------------------------------ */
+static int gfx_click(int x, int y)
+{
+    if (img_mode || !page_mode) return 0;
+    if (x < 0 || y < GFX_BODY_Y || x >= GFX_W || y >= GFX_H) return 0;
+    if (dl_open) {
+        int row = (y - GFX_BODY_Y) / 11;
+        if (row >= 0 && row < dl_n) {
+            dl_sel = row;
+            dl_open_entry(row);
+            return 1;
+        }
+        return 0;
+    }
+    if (fav_page) {
+        if (y < GFX_BODY_Y + 11) return 0;
+        int row = (y - GFX_BODY_Y - 11) / 11;
+        if (row >= 0 && row < fav_n) {
+            /* the legacy remove zone starts at column 56 (x=336); the red
+               Retirer button sits there so the visual and the zone agree. */
+            if (x >= 336) { fav_remove(row); return 1; }
+            char u[BR_URL_MAX];
+            scopy(u, sizeof u, favs[row]);
+            say_url("browser: favorites page click ", u);
+            say_url("browser: favorite open ", u);
+            fetch_url(u, 0);
+            return 1;
+        }
+        return 0;
+    }
+    if (addr_edit) return 0;
+    if (g_dirty) gfx_build_if_needed();
+    int sp = scroll * 11;
+    int oy = GFX_BODY_Y - sp;
+    int py = y - oy;
+    if (g_site_kind) {
+        int by = y - GFX_BODY_Y + sp;
+        if (gfx_site_click_custom(x, by)) return 1;
+        if (g_site_kind == 1) return 1;
+    }
+    int qy = py - g_body_shift;
+    /* form fields / buttons */
+    for (int i = 0; i < g_items_n; i++) {
+        struct g_item *it = &g_items[i];
+        if (it->type != GI_FIELD) continue;
+        if (x < it->x || x >= it->x + it->w || qy < it->y || qy >= it->y + it->h) continue;
+        int kind = it->flags;
+        if (kind == 0) {
+            int fi = it->field;
+            if (fi < 0xFFF0 && fi >= 0 && fi < BR_FIELD_MAX) {
+                field_focus = fi;
+                field_active = 1;
+                addr_edit = 0;
+                scopy(status, sizeof status, "CHAMP ACTIF - ENTREE POUR VALIDER");
+                render_screen();
+            }
+            return 1;
+        }
+        if (kind == 10 || kind == 11 || kind == 14 || kind == 15) {
+            if (kind == 14 || kind == 15) return 1;
+            submit_form();
+            return 1;
+        }
+        return 1;
+    }
+    /* links (topmost first) */
+    for (int i = g_hits_n - 1; i >= 0; i--) {
+        struct g_hit *h = &g_hits[i];
+        if (h->link >= g_hrefs_n) continue;
+        if (x >= h->x && x < h->x + h->w && qy >= h->y && qy < h->y + h->h) {
+            char u[BR_URL_MAX];
+            scopy(u, sizeof u, g_hrefs[h->link]);
+            say_url("browser: link click ", u);
+            if (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
+                starts(u, "ytsearch:") || starts(u, "about:"))
+                fetch_url(u, 0);
+            return 1;
+        }
+    }
+    /* video box */
+    for (int i = 0; i < g_items_n; i++) {
+        struct g_item *it = &g_items[i];
+        if (it->type != GI_VIDEO) continue;
+        if (x < it->x || x >= it->x + it->w || qy < it->y || qy >= it->y + it->h) continue;
+        char vurl[YT_URL_MAX];
+        vurl[0] = '\0';
+        if (video_url[0]) scopy(vurl, sizeof vurl, video_url);
+        else if (yt_stream[0]) scopy(vurl, sizeof vurl, yt_stream);
+        if (vurl[0]) {
+            say_url("browser: video click ", vurl);
+            gfx_pump_images_pause();
+            browser_play_inline(vurl, yt_audio_url);
+            gfx_pump_images_resume();
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* --- lazy image pump -------------------------------------------------- */
+static int g_img_paused;
+
+static void gfx_pump_images_pause(void) { g_img_paused = 1; }
+static void gfx_pump_images_resume(void) { g_img_paused = 0; }
+
+static void gfx_pump_images(void)
+{
+    if (g_img_paused || img_mode) return;
+    if (!page_mode || fav_page || dl_open || addr_edit) return;
+    if (g_pending_n <= 0) return;
+    if (g_img_loads >= 12) return;
+    struct g_pending_img p;
+    p = g_pending[0];
+    /* drop the pending entry before loading so a failure is not retried forever */
+    for (int i = 1; i < g_pending_n; i++) g_pending[i - 1] = g_pending[i];
+    g_pending_n--;
+    if (gfx_img_lookup(p.url) >= 0 || gfx_img_failed(p.url)) return;
+    gfx_img_load(p.url, p.maxw, p.maxh);
+    g_img_loads++;
+    g_dirty = 1;
+    render_screen();
+}
+

@@ -348,14 +348,26 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "expr: error: division by zero" "expr: error: syntax error" \
             "step: cxx ok (C++ objects, RAII, exceptions in ring 3)" \
             "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
+            "cxx: explorer filter selftest (query + type/date/size, C++17)" \
+            "cxx: query substring/wildcard/AND/exclude and type/date/size filters ok" \
+            "step: cxx explorer filter ok (C++ query matcher + type/date/size filters)" \
             "rust: wc_text selftest (safe UTF-8 validation + codepoints)" \
             "rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation" \
             "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
             "step: rust clock ok (wc_clock no_std calendar service for RTC)" \
+            "rust: wc_keys selftest (keyboard layout + CSI encoder)" \
+            "rust: valid QWERTY/AZERTY/shift/caps/ctrl+Z/Y and CSI arrows/Delete/PgUp; rejected unknown scancode" \
+            "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
             "asmbench: user selftest ok" \
             "step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)" \
             "step: asm ok (asm byte copies + syscall fast path, benchmarked)" \
             "PYTEST hello: WindClone 14 9" "PYTEST sh: 42" \
+            "PYTEST float: 3.75 2.5 10.0 7.0 3.5" \
+            "PYTEST slice str: wncoe enolcdniw idl eocnw" \
+            "PYTEST import: 8 42 modtest wclib 1 2.0" \
+            "PYTEST io: 28 hello windclone 2 second line True True" \
+            "PYTEST repl: 3.5" "PYTEST sysinfo: windclone uptime " \
+            "PYTEST wc: 9 74 396 /etc/motd" \
             "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \
             "\\[motd\\] closed. bytes read: " \
@@ -848,7 +860,13 @@ else
                 "step: adoption ok (an orphan is re-parented and its exit code comes back)" \
                 "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
                 "step: rust clock ok (wc_clock no_std calendar service for RTC)" \
+            "rust: wc_keys selftest (keyboard layout + CSI encoder)" \
+            "rust: valid QWERTY/AZERTY/shift/caps/ctrl+Z/Y and CSI arrows/Delete/PgUp; rejected unknown scancode" \
+            "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
                 "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
+            "cxx: explorer filter selftest (query + type/date/size, C++17)" \
+            "cxx: query substring/wildcard/AND/exclude and type/date/size filters ok" \
+            "step: cxx explorer filter ok (C++ query matcher + type/date/size filters)" \
                 "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
                 "boot: startup demo complete" \
                 "gfx: framebuffer" "gfx: desktop composited" \

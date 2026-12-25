@@ -26,22 +26,23 @@ INC += -I$(REPO)/src/kernel
 INC += -I$(REPO)/src/user
 
 CFLAGS += $(INC) -std=gnu11 -Os -Wall -Wno-unused-parameter -Wno-sign-compare \
-    -ffreestanding -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-sse2 -mno-avx \
-    -mno-mmx -mno-80387 -msoft-float -fno-stack-protector \
-    -fno-asynchronous-unwind-tables -fno-builtin -DNDEBUG -fno-omit-frame-pointer
+    -ffreestanding -fno-pic -fno-pie -mno-red-zone -msse2 -mfpmath=sse \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
+    -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -DNDEBUG -fno-omit-frame-pointer
 CSUPEROPT = -Os
 LDFLAGS += -T $(REPO)/linkers/user.ld -nostdlib -static -no-pie \
     -z max-page-size=0x1000 -z noexecstack -Wl,--build-id=none -Wl,-s
 LD = $(CC)
 
-SRC_C = main.c port.c
+SRC_C = main.c port.c math.c
 SRC_QSTR += main.c port.c
+LGCC := $(shell $(CC) -print-libgcc-file-name)
 OBJ += $(addprefix $(BUILD)/, $(SRC_C:.c=.o))
 OBJ += $(PY_CORE_O)
 
 all: $(BUILD)/mpy
 
 $(BUILD)/mpy: $(OBJ) $(REPO)/linkers/user.ld
-	$(CC) $(LDFLAGS) -o $@ $(OBJ)
+	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LGCC)
 
 include $(TOP)/py/mkrules.mk

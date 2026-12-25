@@ -24,7 +24,7 @@ KERNEL_SRC := $(wildcard src/kernel/*.c)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
-KERNEL_CXX_OBJ := build/explorer_nat.o
+KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o
 
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
@@ -38,10 +38,15 @@ INITRD       := build/initrd.tar
 USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/mpy
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
-# Optional Rust component: built when rustc is present, skipped otherwise so
-# the C/asm build never depends on a Rust toolchain being installed.
-RUSTC_AVAIL := $(shell command -v rustc 2>/dev/null || (test -x /tmp/rust/cargo/bin/rustc && echo yes))
-ifneq ($(RUSTC_AVAIL),)
+# Optional Rust component: built only when rustc and the bare-metal target
+# core library are installed, skipped otherwise so the C/asm build never
+# depends on a Rust toolchain being installed. Checking the target library
+# here (like tools/build-rust.sh does) matters: a distro rustc alone skips
+# the build, and without this check the missing build/rusthello would make
+# initrd and the ISO look out of date on every make invocation.
+RUSTC_BIN := $(shell command -v rustc 2>/dev/null || (test -x /tmp/rust/cargo/bin/rustc && echo /tmp/rust/cargo/bin/rustc))
+RUSTC_TARGET_LIBDIR := $(shell if [ -n "$(RUSTC_BIN)" ]; then t=$$($(if $(filter /tmp/rust/%,$(RUSTC_BIN)),RUSTUP_HOME=/tmp/rust/rustup CARGO_HOME=/tmp/rust/cargo,) "$(RUSTC_BIN)" --print target-libdir --target x86_64-unknown-none 2>/dev/null); ls "$$t"/libcore-*.rlib >/dev/null 2>&1 && echo yes; fi)
+ifneq ($(RUSTC_TARGET_LIBDIR),)
 USER_BINS += build/rusthello
 endif
 
@@ -145,7 +150,7 @@ RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
                -C relocation-model=static -C code-model=kernel \
                -C target-feature=-sse,-sse2,-avx
 
-build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs
+build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs rust/wc_keys.rs
 	@mkdir -p build
 	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
 	    $(RUSTC_FLAGS) $<
@@ -162,6 +167,12 @@ KERNEL_CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Werror \
                   -fno-use-cxa-atexit -Isrc/kernel -Isrc/user -MMD -MP
 
 build/explorer_nat.o: src/kernel/explorer_nat.cpp src/kernel/explorer_nat.hpp src/kernel/explorer_nat.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+# Explorer search/filter engine (v0.1.500): query tokens/wildcards/exclusions
+# and type/date/size filters, shared between kernel and host tests.
+build/explorer_filter.o: src/kernel/explorer_filter.cpp src/kernel/explorer_filter.hpp src/kernel/explorer_filter.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -251,9 +262,14 @@ build/explorer_nat_test: tests/cxx/explorer_nat_test.cpp src/kernel/explorer_nat
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_nat_test.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test
+build/explorer_filter_test: tests/cxx/explorer_filter_test.cpp src/kernel/explorer_filter.hpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_filter_test.cpp
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test
 	./build/expr_host_test
 	./build/explorer_nat_test
+	./build/explorer_filter_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -269,14 +285,22 @@ build/wc_clock_test: rust/wc_clock.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-test-rust: build/wc_text_test build/wc_clock_test
+build/wc_keys_test: rust/wc_keys.rs
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test -O -o $@ $<
+
+test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test
 	./build/wc_text_test
 	./build/wc_clock_test
+	./build/wc_keys_test
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
-build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o
+build/browser.o: src/user/browser_gfx.c src/user/browser_gfx_ui.c src/user/browser_sites.c src/user/gfxfont.c src/user/gfxfont.h
+build/gfxfont.o: src/user/gfxfont.c src/user/gfxfont.h
+
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o
 
 # vidplay_embed.c is included by these three programs, not compiled alone.
 build/browser.o build/vidplay.o build/vptest.o: src/user/vidplay_embed.c src/user/vidplay_stream.h
@@ -293,7 +317,7 @@ build/hog: build/hog.o linkers/hog.ld
 
 user: $(USER_BINS)
 
-build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) $(wildcard tests/python/*.py)
+build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
 	@mkdir -p build
 	./tools/mkinitrd.sh $(INITRD)
 

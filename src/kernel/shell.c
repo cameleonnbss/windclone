@@ -1295,11 +1295,14 @@ struct program {
                               * *parsed* by the kernel, not that a program wrote
                               * a byte — the serial port already knows about the
                               * byte, and CI would grep that just as easily.     */
-    int      image_logged;   /* emit "wm: image ... pid" only once, same rule:
+    int      image_logged;   /* emit "wm: image ... pid" once per picture size:
                               * a program that repaints a picture every frame
                               * would otherwise bury the log in one line per
                               * frame, and the fact worth testing is that a whole
-                              * RGB24 record was received and can be blitted.    */
+                              * RGB24 record was received and can be blitted. A
+                              * new size (page raster then a photo) is a new fact
+                              * and is logged again.                                */
+    int      image_w, image_h; /* last logged picture dimensions           */
     int      out_fd;         /* redirect target for write(1), -1 = window/term  */
     /* stderr, since v0.1.64: its own file, or stdout's sink when `2>&1`
      * merged them. `err_to_out` without a file is the merge case and lands
@@ -1580,9 +1583,13 @@ static void program_paint(struct program *pr, const char *data, uint64_t len)
          * kernel saying the RGB24 record closed and can be blitted, keyed to the
          * dimensions it parsed rather than the ones the program claims, so the
          * line is a fact about what landed in the buffer. */
-        if (pr->s.saw_image && !pr->image_logged) {
+        if (pr->s.saw_image) {
             pr->s.saw_image = 0;
+            if (!pr->image_logged || pr->s.rw != pr->image_w ||
+                pr->s.rh != pr->image_h) {
             pr->image_logged = 1;
+            pr->image_w = pr->s.rw;
+            pr->image_h = pr->s.rh;
             serial_write("wm: image ");
             serial_write_dec((uint64_t)pr->s.rw);
             serial_write("x");
@@ -1590,6 +1597,7 @@ static void program_paint(struct program *pr, const char *data, uint64_t len)
             serial_write(" pid ");
             serial_write_dec((uint64_t)pr->pid);
             serial_write("\n");
+            }
         }
     }
 }
@@ -1715,6 +1723,8 @@ int shell_program_open(const char *name, int pid)
         pr->screen_logged = 0;
         pr->color_logged = 0;
         pr->image_logged = 0;
+        pr->image_w = 0;
+        pr->image_h = 0;
         pr->out_fd = -1;
         pr->err_fd = -1;
         pr->err_to_out = 0;

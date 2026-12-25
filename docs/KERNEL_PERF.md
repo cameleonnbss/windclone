@@ -327,3 +327,92 @@ file open/read/close and exit through `src/user/wcuser.h` syscalls.
 - `make test-python` boots the ISO headless and checks all 15 script markers
   and the `step: python ok ...` line. BIOS and UEFI boot checks require the
   same happy marker.
+
+## Fix: VFS release log on process exit (0.1.491)
+
+`proc_free_space()` now counts the PFD_VFS descriptors of the exiting process
+before `fds_release_all()` and logs `vfs: released N fd(s) for pid P`, as
+`vfs_release_pid()` did before the per-process fd table. The `killclean` CI
+scenario waits for that line; without it every cycle was a miss even though
+the VFS slot was freed, so the window pool filled and the scenario failed.
+Local `killclean`: 20/20 kills, 0 misses, 0 leaks.
+
+## MicroPython complete: floats, Disk imports, REPL, slices (0.1.498)
+
+`/bin/mpy` now enables `MICROPY_FLOAT_IMPL_DOUBLE`, external imports, `open()`
+and the REPL helper. Float arithmetic uses SSE2 because the x86_64 SysV ABI
+passes doubles in XMM registers (Duktape already does this, and the scheduler
+saves/restores the 512-byte FXSAVE area per process). `math.c` provides
+`floor`, `ceil`, `nearbyint`, `fabs`, `copysign`, `fmod`, `sqrt`, `pow`,
+`nan` so no libm is linked; the Python `math` module stays off.
+`build/mpy` is 147,965 bytes of text, 32 bytes of data and 656,256 bytes of
+BSS (512 KiB GC heap + 128 KiB script buffer).
+
+- `mp_import_stat` / `mp_lexer_new_from_file` read modules from the WindClone
+  VFS (64 KiB module buffer); `sys.path` is `""`, `/lib/python`,
+  `/tests/python` and `sys.argv` reflects argc/argv.
+- `open()` is a real MicroPython stream object (`read`, `readinto`,
+  `readline`, `readlines`, `write`, `seek`, `tell`, `flush`, `close`,
+  context manager) over `wc_open_flags`/`wc_read`/`wc_write`/`wc_lseek`.
+- `objstr.c` and `objtuple.c` accept extended slices (step != 1) for str,
+  bytes and tuple; list already used `mp_seq_extract_slice`.
+- `mpy` with no argument runs a line REPL on the terminal (`>>> `, `... `
+  continuation via `mp_repl_continue_with_input`/`MP_PARSE_SINGLE_INPUT`,
+  Ctrl+C, Ctrl+D, backspace). A pipe suppresses prompts/echo, so
+  `echo '1.5+2' | mpy` prints `3.5`.
+- `lib/python/{wclib,sysinfo,wordcount}.py` are packed into `/lib/python`
+  and tested at boot; `/tmp/mpy_io.txt` exercises write/seek/readback.
+- `sys_lseek` also supports the legacy non-process path (raw VFS fd) used by
+  boot `usermode_run` self-tests.
+
+The new boot markers are checked by `make test-python` (30 markers); the
+interactive REPL is checked by the `mpyrepl` scenario of `tools/qemu-desktop.py`
+(prompt, `1.5+2` -> `3.5`, `PYTEST replui: 42`, `for` block continuation).
+
+## Rust keyboard service: wc_keys (0.1.499)
+
+`rust/wc_keys.rs` is the third no_std Rust module in the kernel image (built as
+a module of the `wc_text` crate, one panic handler). It owns the hot IRQ1
+decode logic that used to sit in four C tables inside `keyboard.c`:
+
+- `wc_kbd_char(sc, layout, shift, caps, ctrl)` translates set-1 make scancodes
+  with the US QWERTY and French AZERTY tables (AZERTY falls back to US for keys
+  it does not remap), applies Shift/Caps Lock, turns Ctrl+letter into the
+  control byte 1..26, and returns sentinels for Ctrl+Z / Ctrl+Y (Undo/Redo
+  system events) or NONE for modifiers/unknown keys/Ctrl+non-letter.
+- `wc_kbd_csi(base, mods, out, cap)` encodes arrows, Home/End, Delete, PageUp
+  and PageDown as xterm CSI sequences with the Shift=1/Alt=2/Ctrl=4 modifier
+  parameter, refusing too-small buffers.
+- `src/kernel/rust_keys.c` exposes the C ABI and a boot selftest;
+  `keyboard.c` calls `rust_kbd_char()` for characters and `rust_kbd_csi()` in
+  `kb_extended()`. Modifier tracking and desktop chords stay in C.
+- `make test-rust` adds `build/wc_keys_test` (QWERTY/AZERTY/shift/caps/Ctrl
+  rules, all CSI finals and modifier parameters, C ABI buffer contract). The
+  boot selftest prints `rust: wc_keys selftest ...` and `step: rust keys ok
+  (wc_keys no_std keyboard layout + CSI encoder)`; the `login` desktop scenario
+  re-checks QWERTY then AZERTY typing through the new Rust decoder.
+
+## C++ Explorer search/filter engine (0.1.500)
+
+`src/kernel/explorer_filter.hpp/.cpp` is a freestanding C++17 component that
+owns Explorer's whole filter pipeline. `explorer.c` calls `ex_filter_match()`
+from `ex_scan()` for every row instead of the old inline substring/type/date/
+size checks. It adds real query features while keeping the previous
+single-token substring behaviour:
+
+- whitespace-separated tokens are ANDed, `*` and `?` are wildcards, and
+  `-term` / `!term` exclude matching names (case-insensitive ASCII);
+- type filter: directories, documents (txt/md/csv/pdf/rtf/log), images
+  (bmp/png/jpg/jpeg/gif), archives (zip), applications (exe/bat/com);
+- date filter: today, last 7 days, last 30 days (mtime 0 never matches a
+  bounded date);
+- size filter: small (<1 KiB), medium (1-10 KiB), large (>10 KiB).
+
+`build/explorer_filter.o` links into the kernel under the same freestanding
+C++ flags as `explorer_nat` (`-fno-exceptions -fno-rtti`, no libstdc++).
+`make test-cxx` adds `tests/cxx/explorer_filter_test.cpp` (hosted g++ on the
+same header), and the boot self-test prints `cxx: explorer filter selftest
+...`, `cxx: query substring/wildcard/AND/exclude and type/date/size filters ok`
+and `step: cxx explorer filter ok (C++ query matcher + type/date/size filters)`.
+The existing `exsearch` desktop scenario re-validates the integrated Explorer
+search panel.

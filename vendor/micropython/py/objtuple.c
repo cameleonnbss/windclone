@@ -188,11 +188,29 @@ mp_obj_t mp_obj_tuple_subscr(mp_obj_t self_in, mp_obj_t index, mp_obj_t value) {
         #if MICROPY_PY_BUILTINS_SLICE
         if (mp_obj_is_type(index, &mp_type_slice)) {
             mp_bound_slice_t slice;
-            if (!mp_seq_get_fast_slice_indexes(self->len, index, &slice)) {
-                mp_raise_NotImplementedError(MP_ERROR_TEXT("only slices with step=1 (aka None) are supported"));
+            if (mp_seq_get_fast_slice_indexes(self->len, index, &slice)) {
+                mp_obj_tuple_t *res = MP_OBJ_TO_PTR(mp_obj_new_tuple(slice.stop - slice.start, NULL));
+                mp_seq_copy(res->items, self->items + slice.start, res->len, mp_obj_t);
+                return MP_OBJ_FROM_PTR(res);
             }
-            mp_obj_tuple_t *res = MP_OBJ_TO_PTR(mp_obj_new_tuple(slice.stop - slice.start, NULL));
-            mp_seq_copy(res->items, self->items + slice.start, res->len, mp_obj_t);
+            // Extended slice (step != 1).
+            mp_int_t count = 0;
+            if (slice.step > 0) {
+                for (mp_int_t i = slice.start; i < slice.stop; i += slice.step)
+                    count++;
+            } else {
+                for (mp_int_t i = slice.start; i >= slice.stop; i += slice.step)
+                    count++;
+            }
+            mp_obj_tuple_t *res = MP_OBJ_TO_PTR(mp_obj_new_tuple((size_t)count, NULL));
+            mp_int_t k = 0;
+            if (slice.step > 0) {
+                for (mp_int_t i = slice.start; i < slice.stop; i += slice.step)
+                    res->items[k++] = self->items[i];
+            } else {
+                for (mp_int_t i = slice.start; i >= slice.stop; i += slice.step)
+                    res->items[k++] = self->items[i];
+            }
             return MP_OBJ_FROM_PTR(res);
         }
         #endif

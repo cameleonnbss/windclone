@@ -712,6 +712,23 @@ JS_BODY = (
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def _wc_version():
+    """Read the one version source (src/kernel/version.h) so the about and
+    update pages stay testable across version bumps."""
+    path = os.path.join(HERE, "..", "src", "kernel", "version.h")
+    with open(path, encoding="utf-8") as fh:
+        m = re.search(r'#define\s+WC_VERSION\s+"([0-9]+\.[0-9]+\.[0-9]+)"', fh.read())
+    if not m:
+        raise SystemExit("version.h: WC_VERSION not found")
+    return m.group(1)
+
+
+def _wc_next_version(v):
+    parts = v.split(".")
+    parts[-1] = str(int(parts[-1]) + 1)
+    return ".".join(parts)
+
+
 def count_serial(pattern):
     """How many times the serial log already says `pattern`. A marker that a
     later step also produces cannot be proven with `wait_serial` alone - re.search
@@ -2065,6 +2082,38 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(2.0)
         mon.shot("/tmp/wc-github.png")
         print("GITHUBSHOT OK: title=%s" % title)
+
+    elif sc == "cssheavy":
+        # Real CSS-heavy page: python.org with its external stylesheets fetched
+        # by the graphical renderer and a screenshot of the result.
+        for _launch in range(2):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.4)
+        mark = len(read_log())
+        mon.type_text("https://www.python.org/\n")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.python\.org/", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=180)
+        mark, t = wait_serial_after(mark, r"browser: title (.+)", timeout=30)
+        title = t.group(1).strip()
+        if title == "Sans titre":
+            raise SystemExit("CSS-heavy page loaded without a title")
+        # Let the external stylesheet pump finish and repaint.
+        time.sleep(9.0)
+        mon.shot("/tmp/wc-cssheavy.png")
+        print("CSSHEAVY OK: title=%s" % title)
 
     elif sc == "githubpages":
         # Real GitHub repository pages: clean reader view with working tabs
@@ -11241,6 +11290,7 @@ MARKERS = {
                     "vidplay: first frame at",
                     "vidplay: done frames="],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
+    "cssheavy": ["browser: rendered", "browser: navigate https://www.python.org/"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
@@ -16044,6 +16094,7 @@ def run_tabdrop_scenario(iso, shot=None):
 
 
 def run_about_scenario(iso, shot=None):
+    ver = _wc_version()
     disk = _fresh_disk("about")
     log, monp, qmpp = ("/tmp/wc-about.log", "/tmp/wc-about-mon", "/tmp/wc-about-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
@@ -24236,6 +24287,48 @@ def run_shellfor_scenario(iso, shot=None):
     print("    ok: shellfor -> for /f delims/tokens sur fichier, findstr /i /n /c, more pagine 2 pages, fc fichiers egaux/differents")
 
 
+def run_mpyrepl_scenario(iso, shot=None):
+    """MicroPython REPL interactif dans le terminal: prompt, expression,
+    bloc multiligne (continuation), sortie vers le serial."""
+    disk = _fresh_disk("mpyrepl")
+    log, monp, qmpp = "/tmp/wc-mpyrepl.log", "/tmp/wc-mpyrepl-mon", "/tmp/wc-mpyrepl-qmp"
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.type_fast("mpy\n")
+        _settings_wait_after(log, mark, r"MicroPython 1\.24\.1 on WindClone", 20)
+        _settings_wait_after(log, mark, r">>> ", 10)
+        mark = _log_size(log)
+        mon.type_fast("1.5+2\n")
+        _settings_wait_after(log, mark, r"3\.5", 15)
+        mark = _log_size(log)
+        mon.type_fast("print('PYTEST replui:', 6*7)\n")
+        _settings_wait_after(log, mark, r"PYTEST replui: 42", 15)
+        mark = _log_size(log)
+        mon.type_fast("for i in range(3):\n")
+        _settings_wait_after(log, mark, r"\.\.\. ", 15)
+        mark = _log_size(log)
+        mon.type_fast("    print('repl loop', i)\n")
+        _settings_wait_after(log, mark, r"\.\.\. ", 15)
+        mark = _log_size(log)
+        mon.type_fast("\n")
+        _settings_wait_after(log, mark, r"repl loop 0", 15)
+        _settings_wait_after(log, mark, r"repl loop 2", 15)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: mpyrepl -> prompt, expression, bloc multiligne dans le terminal")
+
+
 def run_exdetailpane_scenario(iso, shot=None):
     """Explorer: details pane on the right (Ctrl+Shift+P and Affichage entry),
     metadata for the selected file (name, type, size, date, readonly, image
@@ -24917,7 +25010,8 @@ def main():
             ("expartage", run_expartage_scenario),
             ("noteprint", run_noteprint_scenario),
             ("calcdates", run_calcdates_scenario),
-            ("shellfor", run_shellfor_scenario)]:
+            ("shellfor", run_shellfor_scenario),
+            ("mpyrepl", run_mpyrepl_scenario)]:
         if sc == name:
             fn(iso, shot)
             return
