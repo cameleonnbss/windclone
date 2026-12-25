@@ -278,6 +278,10 @@
 #define SYS_ACCESS     72   /* (path, mode) -> 0 or -err                      */
 #define SYS_TRUNCATE   73   /* (path, length) -> 0/-err (length 0 truncates)  */
 #define SYS_FSYNC      74   /* (fd) -> 0 or -err                              */
+#define SYS_LSTAT      75   /* (path, struct wc_stat *out) -> 0 or -err       */
+#define SYS_SYMLINK    76   /* (target, linkpath) -> 0 or -err                */
+#define SYS_READLINK   77   /* (path, buf, len) -> target length or -err      */
+#define SYS_LINK       78   /* (oldpath, newpath) -> 0 or -err                */
 
 #define WC_F_OK 0
 #define WC_X_OK 1
@@ -289,6 +293,7 @@
 #define WC_DT_DIR 2
 #define WC_S_IFDIR 0040000u
 #define WC_S_IFREG 0100000u
+#define WC_S_IFLNK 0120000u
 
 struct wc_stat {
     uint64_t size;
@@ -446,6 +451,7 @@ struct wc_dirent {
 
 #define WC_ENTRY_DIR 1
 #define WC_ENTRY_HIDDEN 2
+#define WC_ENTRY_LINK 4
 
 /* --- the three standard descriptors ----------------------------------- */
 #define STDIN_FILENO   0
@@ -475,6 +481,7 @@ struct wc_dirent {
 #define WC_ESPIPE   (-29)               /* lseek on a pipe/console      */
 #define WC_ENAMETOOLONG (-36)
 #define WC_ENOSYS   (-38)
+#define WC_ELOOP    (-40)                /* too many symbolic links */
 #define WC_ERANGE   (-75)
 
 #endif

@@ -559,6 +559,26 @@ static inline long wc_fsync(long fd)
     return wc_call1(SYS_FSYNC, fd);
 }
 
+static inline long wc_lstat(const char *path, struct wc_stat *st)
+{
+    return wc_call2(SYS_LSTAT, (long)path, (long)st);
+}
+
+static inline long wc_symlink(const char *target, const char *linkpath)
+{
+    return wc_call2(SYS_SYMLINK, (long)target, (long)linkpath);
+}
+
+static inline long wc_readlink(const char *path, char *buf, unsigned long len)
+{
+    return wc_call3(SYS_READLINK, (long)path, (long)buf, (long)len);
+}
+
+static inline long wc_link(const char *oldpath, const char *newpath)
+{
+    return wc_call2(SYS_LINK, (long)oldpath, (long)newpath);
+}
+
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -
  * 1` is computed at compile time, which is also why the strings below are
  * arrays and not pointers. */

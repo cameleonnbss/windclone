@@ -1675,6 +1675,67 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_LSTAT: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        if (!user_ptr_ok(f->rsi, sizeof(struct wc_stat), 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        struct wc_stat st;
+        int64_t r = vfs_lstat(path, &st);
+        if (r < 0) { f->rax = (uint64_t)r; break; }
+        f->rax = copy_to_user_buf(f->rsi, &st, sizeof st) ? 0
+                                                           : (uint64_t)(int64_t)WC_EFAULT;
+        break;
+    }
+
+    case SYS_SYMLINK: {
+        char target[192], linkpath[USER_PATH_MAX];
+        int64_t er = copy_user_path(f->rdi, target, sizeof target);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_resolved(f->rsi, linkpath, sizeof linkpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_symlink(target, linkpath);
+        break;
+    }
+
+    case SYS_READLINK: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        uint64_t len = f->rdx;
+        if (len == 0 || f->rsi == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        char tbuf[192];
+        int64_t r = vfs_readlink(path, tbuf, sizeof tbuf);
+        if (r < 0) { f->rax = (uint64_t)r; break; }
+        uint64_t n = (uint64_t)r;
+        if (n > len) n = len;
+        if (!copy_to_user_buf(f->rsi, tbuf, (size_t)n)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        char zero = '\0';
+        if (n < len)
+            (void)copy_to_user_buf(f->rsi + n, &zero, 1);
+        f->rax = n;
+        break;
+    }
+
+    case SYS_LINK: {
+        char oldpath[USER_PATH_MAX], newpath[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, oldpath, sizeof oldpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_resolved(f->rsi, newpath, sizeof newpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_link(oldpath, newpath);
+        break;
+    }
+
     default:
         serial_write("syscall: unknown call ");
         serial_write_dec(f->rax);

@@ -3171,6 +3171,7 @@ static int unix_direct_cmd(const char *name)
     static const char *const names[] = {
         "mv", "rm", "touch", "grep", "head", "tail", "wc", "uname",
         "env", "which", "tee", "sed", "rusthello",
+        "ln", "readlink", "stat",
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
         if (strcmp(name, names[i]) == 0)

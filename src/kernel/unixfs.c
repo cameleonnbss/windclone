@@ -328,6 +328,17 @@ int unixfs_list(const char *path, struct wc_dirent *out, int cap,
                            filter_prefix);
     }
 
+    /* 3b. Symbolic and hard links from the VFS link table. */
+    for (int li = 0; ; li++) {
+        char lpath[VFS_LINK_PATH];
+        int sym = 0;
+        uint64_t sz = 0;
+        if (vfs_link_at(li, lpath, sizeof lpath, &sym, &sz) < 0)
+            break;
+        add_flat_child(list, &n, flat, lpath, sz,
+                       sym ? WC_ENTRY_LINK : 0, filter_prefix);
+    }
+
     /* 4. Archive entries. */
     unsigned nfiles = initrd_count();
     for (unsigned i = 0; i < nfiles && i < 512; i++) {

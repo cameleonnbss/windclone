@@ -113,6 +113,8 @@ int64_t vfs_mkdir(const char *path);
 
 /* Is this path a store directory? 1 yes, 0 no (a file or the archive), -1 no
  * such path. */
+/* Path following: resolve links and return the target path, or -WC_ELOOP. */
+int vfs_resolve_links(const char *path, char *out, size_t cap, int follow_final);
 int vfs_isdir(const char *path);
 
 /* Rename inside the writable store — REN's whole claim: the bytes stay, the
@@ -123,6 +125,19 @@ int vfs_isdir(const char *path);
  * has no question to ask, so it refuses. Renaming a file onto its own name
  * succeeds and does nothing. */
 int64_t vfs_rename(const char *from, const char *to);
+
+/* --- symbolic and hard links (v0.1.486) -------------------------------
+ * Links live in a small VFS table above the flat stores. A symlink stores a
+ * target string and is followed component by component; a hard link stores
+ * another path for the same file. lstat reports a symlink itself, readlink
+ * returns its target. */
+#define VFS_LINK_PATH 128
+int64_t vfs_symlink(const char *target, const char *linkpath);
+int64_t vfs_link(const char *oldpath, const char *newpath);
+int64_t vfs_readlink(const char *path, char *buf, size_t cap);
+int64_t vfs_lstat(const char *path, struct wc_stat *st);
+int vfs_link_count(void);
+int vfs_link_at(int idx, char *path, size_t cap, int *symlink, uint64_t *size);
 
 /* Copy one file, or a whole directory tree, into the writable store. `from`
  * may be an archive file; a directory must live in tmpfs because the archive
