@@ -47,6 +47,7 @@
 #include "sched.h"
 #include "explorer_nat.h"
 #include "explorer_filter.h"
+#include "explorer_detail.h"
 #include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
@@ -1016,6 +1017,7 @@ void kmain_c(void)
                  * the search/filter engine used by ex_scan(). */
                 explorer_nat_selftest();
                 explorer_filter_selftest();
+                explorer_detail_selftest();
 
                 /* Rust kernel modules: safe UTF-8 validation + code points
                  * (wc_text) and the Gregorian calendar service (wc_clock,

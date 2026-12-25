@@ -434,3 +434,28 @@ vruntime selection, tie cursor, exclusions, min vruntime, preemption rule).
 The boot self-test prints `rust: wc_sched selftest ...` and
 `step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)`.
 The `login` desktop scenario re-validates a full boot with the new scheduler.
+
+## C++ Explorer detail view: columns and sorting (0.1.503)
+
+`src/kernel/explorer_detail.hpp/.cpp` is a freestanding C++17 component that
+owns Explorer's detail view column model and row sorting. Explorer's headers,
+cell positions, header click zones and row order now come from this component
+instead of hardcoded values in `explorer.c`:
+
+- normal folder columns: Nom (x 44, w 130), Taille (178, 66), Type (250, 106),
+  Date (360, 145), with sort keys 0/3/2/1 and click thresholds at 178/250/360;
+- recycle-bin columns: Nom (44, 124), Emplacement d'origine (180, 160, hit
+  172), Date de suppression (350, 132, hit 344), Taille (490, 80, hit 482),
+  with sort keys 0/4/1/3;
+- sorting: stable insertion sort over indices, directories first, then the
+  active column ascending or descending (name/type/orig natural order, date/
+  size numeric), with a natural name tie-break.
+
+`ex_scan()` builds the key view, calls `ex_detail_sort_order()` and applies
+the returned permutation in place; drawing and click handling call
+`ex_detail_columns()` / `ex_detail_hit_column()`. `make test-cxx` adds
+`tests/cxx/explorer_detail_test.cpp` (columns, hit zones, all sort columns,
+directions, directory-first rule, natural ties). The boot self-test prints
+`cxx: explorer detail selftest ...` and `step: cxx explorer detail ok`.
+The `exsearch` desktop scenario re-validates filtered results, header clicks
+and row order with the C++ component.
