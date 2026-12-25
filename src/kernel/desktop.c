@@ -87,6 +87,7 @@ static void open_fixed(int id);
 #include "calendarwin.h"
 #include "camera.h"
 #include "contacts.h"
+#include "phone.h"
 #include "clockwin.h"
 #include "videowin.h"
 #include "state.h"
@@ -187,7 +188,7 @@ static int taskbar_hidden = 0;
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
        WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
-       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PROGRAM };
+       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -206,7 +207,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        26
+#define WIN_FIXED        27
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -341,7 +342,7 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_PHOTOS, WIN_PDF, WIN_WORDPAD, WIN_WEATHER, WIN_RECORDER,
                                 WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
                                 WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO,
-                                WIN_CAMERA, WIN_CONTACTS, 26, 27, 28, 29, 30, 31 };  /* back -> front */
+                                WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, 27, 28, 29, 30, 31, 32 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
 static int drag_was_max = 0;   /* press on a maximised title; restore on move */
@@ -1829,6 +1830,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_VIDEO) return WC_ICON_FILE_VIDEO;
     if (kind == WIN_CAMERA) return WC_ICON_CAMERA;
     if (kind == WIN_CONTACTS) return WC_ICON_CONTACTS;
+    if (kind == WIN_PHONE) return WC_ICON_PHONE;
     if (name_is(title, "calc"))         return WC_ICON_CALC;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -1869,6 +1871,7 @@ static struct {
     { 28, 428, "Installer Windclone", WIN_PROGRAM, 1 },
     { 268, 28, "Caméra",  WIN_CAMERA, 1 },
     { 348, 28, "Contacts", WIN_CONTACTS, 1 },
+    { 428, 28, "Téléphone", WIN_PHONE, 1 },
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
 static int icon_removed[12];
@@ -3226,6 +3229,8 @@ static void draw_window(const struct window *w, int front)
         camerawin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CONTACTS)
         contactswin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_PHONE)
+        phonewin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -7328,7 +7333,8 @@ int desktop_typing(void)
                fk == WIN_WORDPAD || fk == WIN_WEATHER || fk == WIN_RECORDER ||
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
                fk == WIN_DEVMGR || fk == WIN_SNIP || fk == WIN_CALENDAR || fk == WIN_CLOCK ||
-               fk == WIN_VIDEO || fk == WIN_CAMERA || fk == WIN_CONTACTS);
+               fk == WIN_VIDEO || fk == WIN_CAMERA || fk == WIN_CONTACTS ||
+               fk == WIN_PHONE);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open ||
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
@@ -7674,6 +7680,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "contacts") == 0) {
                 serial_write("shell: running 'contacts' from the prompt\n");
                 desktop_open_contacts();
+            } else if (strcmp(line, "phone") == 0 || strcmp(line, "telephone") == 0) {
+                serial_write("shell: running 'phone' from the prompt\n");
+                desktop_open_phone();
             } else if (line[0] == 'b' && line[1] == 'r' && line[2] == 'o' && line[3] == 'w' && line[4] == 's' && line[5] == 'e' && line[6] == 'r' && line[7] == '\0') {
                 serial_write("shell: running 'browser' from the prompt\n");
                 shell_exec_line("browser");
@@ -7927,6 +7936,11 @@ int desktop_key_char(int ch)
             if (!contactswin_active()) close_window(fid); else painted_once = 0;
             return 1;
         }
+        if (fk == WIN_PHONE) {
+            phonewin_key(ch);
+            if (!phonewin_active()) close_window(fid); else painted_once = 0;
+            return 1;
+        }
         if (fk == WIN_EXPLORER) {
             int ei = wins[fid].ex_inst;
             int r = 1;
@@ -8034,6 +8048,7 @@ int desktop_key_char(int ch)
             if (w->kind == WIN_EXPLORER) explorer_open_at("docs");
             if (w->kind == WIN_CAMERA) camerawin_open();
             if (w->kind == WIN_CONTACTS) contactswin_open();
+            if (w->kind == WIN_PHONE) phonewin_open();
             w->open = 1; w->min = 0; w->anim_min = 0;
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS || w->kind == WIN_PROGRAM)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
@@ -8195,6 +8210,9 @@ static void close_window(int id)
     }
     if (w->kind == WIN_CONTACTS) {
         contactswin_close();
+    }
+    if (w->kind == WIN_PHONE) {
+        phonewin_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -9247,6 +9265,7 @@ static void launch_program(const char *p)
     }
     if (strcmp(p, "camera") == 0) { desktop_open_camera(); return; }
     if (strcmp(p, "contacts") == 0) { desktop_open_contacts(); return; }
+    if (strcmp(p, "phone") == 0 || strcmp(p, "telephone") == 0) { desktop_open_phone(); return; }
     if (strcmp(p, "browser") == 0) {
         shell_exec_line("browser");
         klog("wm: taskbar launched %s", p);
@@ -9376,6 +9395,11 @@ static void perform_menu_action(int action)
         if (strcmp(p, "contacts") == 0) {
             serial_write("shell: launched 'contacts' from the start menu\n");
             desktop_open_contacts();
+            break;
+        }
+        if (strcmp(p, "phone") == 0 || strcmp(p, "telephone") == 0) {
+            serial_write("shell: launched 'phone' from the start menu\n");
+            desktop_open_phone();
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -11227,6 +11251,9 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_CONTACTS)
             contactswin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                               w->h - TITLE_H - 1);
+        else if (w->kind == WIN_PHONE)
+            phonewin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
+                           w->h - TITLE_H - 1);
         return;
     }
 
@@ -11319,6 +11346,7 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_EXPLORER) explorer_open_at("docs");
             if (w->kind == WIN_CAMERA) camerawin_open();
             if (w->kind == WIN_CONTACTS) contactswin_open();
+            if (w->kind == WIN_PHONE) phonewin_open();
             w->open = 1;
             w->min = 0;
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
@@ -11560,6 +11588,13 @@ static void layout(void)
     wins[WIN_CONTACTS].task  = "Contacts";
     wins[WIN_CONTACTS].kind  = WIN_CONTACTS;
     wins[WIN_CONTACTS].open  = 0;
+
+    wins[WIN_PHONE].w = 760; wins[WIN_PHONE].h = 540;
+    wins[WIN_PHONE].x = 140; wins[WIN_PHONE].y = 80;
+    wins[WIN_PHONE].title = "Téléphone";
+    wins[WIN_PHONE].task  = "Téléphone";
+    wins[WIN_PHONE].kind  = WIN_PHONE;
+    wins[WIN_PHONE].open  = 0;
 
     wins[WIN_DEVMGR].w = 780;  wins[WIN_DEVMGR].h = 520;
     wins[WIN_DEVMGR].x = 120;  wins[WIN_DEVMGR].y = 75;
@@ -12352,6 +12387,14 @@ void desktop_open_contacts(void)
     contactswin_open();
     painted_once = 0;
     serial_write("contacts: opened via shell\n");
+}
+
+void desktop_open_phone(void)
+{
+    open_fixed(WIN_PHONE);
+    phonewin_open();
+    painted_once = 0;
+    serial_write("phone: opened via shell\n");
 }
 
 void desktop_open_note(const char *path)
@@ -14257,6 +14300,7 @@ void desktop_frame(void)
     int cal_tick = calendarwin_tick();
     int clock_tick = clockwin_tick();
     int camera_tick = camerawin_tick();
+    int phone_tick = phonewin_tick();
     settings_tick();
 
     /* Two kinds of structural frame, kept apart on purpose. An event frame is
@@ -14267,7 +14311,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || clock_ctx_open || dragging || resizing || snap_now
-                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick || clock_tick || camera_tick
+                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick || clock_tick || camera_tick || phone_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (tray_hidden_open != prev_tray_hidden_open)
