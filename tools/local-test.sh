@@ -348,6 +348,9 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "expr: error: division by zero" "expr: error: syntax error" \
             "step: cxx ok (C++ objects, RAII, exceptions in ring 3)" \
             "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
+            "cxx: explorer filter selftest (query + type/date/size, C++17)" \
+            "cxx: query substring/wildcard/AND/exclude and type/date/size filters ok" \
+            "step: cxx explorer filter ok (C++ query matcher + type/date/size filters)" \
             "rust: wc_text selftest (safe UTF-8 validation + codepoints)" \
             "rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation" \
             "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
@@ -861,6 +864,9 @@ else
             "rust: valid QWERTY/AZERTY/shift/caps/ctrl+Z/Y and CSI arrows/Delete/PgUp; rejected unknown scancode" \
             "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
                 "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
+            "cxx: explorer filter selftest (query + type/date/size, C++17)" \
+            "cxx: query substring/wildcard/AND/exclude and type/date/size filters ok" \
+            "step: cxx explorer filter ok (C++ query matcher + type/date/size filters)" \
                 "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
                 "boot: startup demo complete" \
                 "gfx: framebuffer" "gfx: desktop composited" \

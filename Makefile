@@ -24,7 +24,7 @@ KERNEL_SRC := $(wildcard src/kernel/*.c)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
-KERNEL_CXX_OBJ := build/explorer_nat.o
+KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o
 
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
@@ -165,6 +165,12 @@ build/explorer_nat.o: src/kernel/explorer_nat.cpp src/kernel/explorer_nat.hpp sr
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
+# Explorer search/filter engine (v0.1.500): query tokens/wildcards/exclusions
+# and type/date/size filters, shared between kernel and host tests.
+build/explorer_filter.o: src/kernel/explorer_filter.cpp src/kernel/explorer_filter.hpp src/kernel/explorer_filter.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) linkers/kernel.ld
 	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ)
 
@@ -251,9 +257,14 @@ build/explorer_nat_test: tests/cxx/explorer_nat_test.cpp src/kernel/explorer_nat
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_nat_test.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test
+build/explorer_filter_test: tests/cxx/explorer_filter_test.cpp src/kernel/explorer_filter.hpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_filter_test.cpp
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test
 	./build/expr_host_test
 	./build/explorer_nat_test
+	./build/explorer_filter_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script

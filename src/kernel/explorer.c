@@ -12,6 +12,7 @@
 #include "explorer.h"
 #include "win11.h"
 #include "explorer_nat.h"
+#include "explorer_filter.h"
 #include "settings.h"
 #include "disk.h"
 #include "fat.h"
@@ -1217,59 +1218,13 @@ static void ex_scan(void)
         int m = 0;
         for (int i = 0; i < n; i++) {
             struct ex_row *r = &ex_rows[i];
-            int ok = 1;
-            if (ex_filter_len > 0) {
-                int found = 0;
-                for (int a = 0; r->name[a] && !found; a++) {
-                    int hit = 1;
-                    for (int b = 0; b < ex_filter_len; b++) {
-                        char c1 = r->name[a+b];
-                        char c2 = ex_filter[b];
-                        if (c1 >= 'A' && c1 <= 'Z') c1 += 32;
-                        if (c2 >= 'A' && c2 <= 'Z') c2 += 32;
-                        if (c1 != c2 || c1 == '\0') { hit = 0; break; }
-                    }
-                    if (hit) found = 1;
-                }
-                if (!found) ok = 0;
+            /* Whole filter pipeline is C++ (explorer_filter.cpp): query
+             * substring/wildcards/AND/exclusions plus type, date and size. */
+            if (ex_filter_match(r->name, r->full, r->dir, r->mtime, r->size,
+                                ex_filter, ex_ftype, ex_fdate, ex_fsize, now)) {
+                if (m != i) ex_rows[m] = ex_rows[i];
+                m++;
             }
-            if (ok && ex_ftype != 0) {
-                int tm = 0;
-                if (ex_ftype == 1) tm = r->dir;
-                else if (!r->dir) {
-                    const char *f = r->full;
-                    if (ex_ftype == 2) tm = ex_ends_with(f, ".txt") || ex_ends_with(f, ".md") ||
-                                           ex_ends_with(f, ".csv") || ex_ends_with(f, ".pdf") ||
-                                           ex_ends_with(f, ".rtf") || ex_ends_with(f, ".log");
-                    else if (ex_ftype == 3) tm = ex_ends_with(f, ".bmp") || ex_ends_with(f, ".png") ||
-                                                ex_ends_with(f, ".jpg") || ex_ends_with(f, ".jpeg") ||
-                                                ex_ends_with(f, ".gif");
-                    else if (ex_ftype == 4) tm = ex_ends_with(f, ".zip");
-                    else if (ex_ftype == 5) tm = ex_ends_with(f, ".exe") || ex_ends_with(f, ".bat") ||
-                                                ex_ends_with(f, ".com");
-                }
-                if (!tm) ok = 0;
-            }
-            if (ok && ex_fdate != 0) {
-                uint64_t mt = r->mtime;
-                if (!mt || !now) {
-                    /* mtime 0 = date inconnue : seule la date "Toutes" la montre. */
-                    ok = 0;
-                } else if (ex_fdate == 1) {
-                    if (now / 86400ULL != mt / 86400ULL) ok = 0;
-                } else if (ex_fdate == 2) {
-                    if (now > mt && now - mt > 7ULL * 86400ULL) ok = 0;
-                } else if (ex_fdate == 3) {
-                    if (now > mt && now - mt > 30ULL * 86400ULL) ok = 0;
-                }
-            }
-            if (ok && ex_fsize != 0) {
-                unsigned sz = r->size;
-                if (ex_fsize == 1 && !(sz < 1024u)) ok = 0;
-                else if (ex_fsize == 2 && !(sz >= 1024u && sz <= 10240u)) ok = 0;
-                else if (ex_fsize == 3 && !(sz > 10240u)) ok = 0;
-            }
-            if (ok) { if (m != i) ex_rows[m] = ex_rows[i]; m++; }
         }
         n = m;
     }

@@ -391,3 +391,28 @@ decode logic that used to sit in four C tables inside `keyboard.c`:
   boot selftest prints `rust: wc_keys selftest ...` and `step: rust keys ok
   (wc_keys no_std keyboard layout + CSI encoder)`; the `login` desktop scenario
   re-checks QWERTY then AZERTY typing through the new Rust decoder.
+
+## C++ Explorer search/filter engine (0.1.500)
+
+`src/kernel/explorer_filter.hpp/.cpp` is a freestanding C++17 component that
+owns Explorer's whole filter pipeline. `explorer.c` calls `ex_filter_match()`
+from `ex_scan()` for every row instead of the old inline substring/type/date/
+size checks. It adds real query features while keeping the previous
+single-token substring behaviour:
+
+- whitespace-separated tokens are ANDed, `*` and `?` are wildcards, and
+  `-term` / `!term` exclude matching names (case-insensitive ASCII);
+- type filter: directories, documents (txt/md/csv/pdf/rtf/log), images
+  (bmp/png/jpg/jpeg/gif), archives (zip), applications (exe/bat/com);
+- date filter: today, last 7 days, last 30 days (mtime 0 never matches a
+  bounded date);
+- size filter: small (<1 KiB), medium (1-10 KiB), large (>10 KiB).
+
+`build/explorer_filter.o` links into the kernel under the same freestanding
+C++ flags as `explorer_nat` (`-fno-exceptions -fno-rtti`, no libstdc++).
+`make test-cxx` adds `tests/cxx/explorer_filter_test.cpp` (hosted g++ on the
+same header), and the boot self-test prints `cxx: explorer filter selftest
+...`, `cxx: query substring/wildcard/AND/exclude and type/date/size filters ok`
+and `step: cxx explorer filter ok (C++ query matcher + type/date/size filters)`.
+The existing `exsearch` desktop scenario re-validates the integrated Explorer
+search panel.

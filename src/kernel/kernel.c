@@ -45,6 +45,7 @@
 #include "rust_clock.h"
 #include "rust_keys.h"
 #include "explorer_nat.h"
+#include "explorer_filter.h"
 #include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
@@ -1010,8 +1011,10 @@ void kmain_c(void)
                     serial_write("step: cxx ok (C++ objects, RAII, exceptions in ring 3)\n");
                 }
 
-                /* C++ kernel component: Explorer's natural-order sort. */
+                /* C++ kernel components: Explorer natural-order sort and
+                 * the search/filter engine used by ex_scan(). */
                 explorer_nat_selftest();
+                explorer_filter_selftest();
 
                 /* Rust kernel modules: safe UTF-8 validation + code points
                  * (wc_text) and the Gregorian calendar service (wc_clock,
