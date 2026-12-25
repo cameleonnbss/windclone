@@ -6601,7 +6601,7 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("the second page round-tripped to 0x%s but the "
                              "served body digests to 0x%s - the bytes are not "
                              "the same" % (d.group(3), want))
-        mark, a = wait_serial_after(mark, r"browser: at (\S+)")
+        mark, a = wait_serial_after(mark, r"browser: at ([^\r\n]+)\r?\n")
         if a.group(1) != "http://10.0.2.2:8080/second.html":
             raise SystemExit("the address bar showed %s, not the address the "
                              "kernel put on the wire" % a.group(1))
