@@ -1192,7 +1192,7 @@ void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh)
     int list_y = wy + 62;
     if (my >= list_y - 4 && my < list_y + 18) {
         if (mx >= plx && mx < plx + 150) { pl_play(); return; }
-        if (mx >= plx + 160 && mx < plx + 238) { pl_toggle_loop(); return; }
+        if (mx >= plx + 150 && mx < plx + 238) { pl_toggle_loop(); return; }
     }
     /* Playlist rows. */
     if (my >= list_y + 22 && mx >= plx && mx < wx + ww - 12) {
@@ -1376,8 +1376,13 @@ void mediawin_draw(int x, int y, int w, int h)
     /* Playlist panel */
     w11_panel(plx, list_y - 4, 238, rows * 26 + 8, 8);
     gfx_text_ui_bold(plx + 12, list_y + 2, tr("media_playlist"), w11_ink());
-    gfx_text_ui(plx + 164, list_y + 2, pl_loop ? tr("media_loop_on") : tr("media_loop_off"),
-                pl_loop ? w11_accent() : w11_muted());
+    const char *loop_label = pl_loop ? tr("media_loop_on") : tr("media_loop_off");
+    int loop_w = gfx_text_ui_width(loop_label);
+    int loop_x = plx + 238 - 10 - loop_w;
+    int loop_min = plx + 12 + gfx_text_ui_bold_width(tr("media_playlist")) + 8;
+    if (loop_x < loop_min) loop_x = loop_min;
+    gfx_text_ui_ellipsis(loop_x, list_y + 2, loop_label, plx + 228 - loop_x,
+                         pl_loop ? w11_accent() : w11_muted());
     if (pl_n == 0)
         gfx_text_ui(plx + 8, list_y + 26, tr("media_playlist_empty"), w11_muted());
     int pl_rows = (rows * 26 - 22) / 22;
