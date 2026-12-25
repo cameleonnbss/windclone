@@ -13223,8 +13223,10 @@ def run_exmultiwindow_scenario(iso, shot=None):
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         mark = _log_size(log)
-        _ui_term_type(mon, W, H, "copy /docs/commandes.txt /tmp/glisse.txt\n")
-        _settings_wait_after(log, mark, r"shell: copied /docs/commandes\.txt -> /tmp/glisse\.txt \(486 bytes\)", 30)
+        _ui_term_type(mon, W, H, "md /tmp/exmulti\n")
+        _settings_wait_after(log, mark, r"shell: md tmp/exmulti", 30)
+        _ui_term_type(mon, W, H, "copy /docs/commandes.txt /tmp/exmulti/glisse.txt\n")
+        _settings_wait_after(log, mark, r"shell: copied /docs/commandes\.txt -> /tmp/exmulti/glisse\.txt \(486 bytes\)", 30)
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
@@ -13237,7 +13239,11 @@ def run_exmultiwindow_scenario(iso, shot=None):
         mon.type_text("C:/Program Files")
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: explorer address bin", 20)
-        _settings_wait_after(log, mark, r"wm: explorer rows 4\d", 20)
+        # /bin now has 64+ entries (Unix base, 75 on 0.1.501), no longer the
+        # 4x of the old ISO; wait for a real listing and require a large count.
+        _, rows_m = _settings_wait_after(log, mark, r"wm: explorer rows (\d+)", 20)
+        if int(rows_m.group(1)) < 64:
+            raise SystemExit("exmultiwindow: expected a large /bin listing, got rows %s" % rows_m.group(1))
         time.sleep(0.4)
         mark = _log_size(log)
         mon.click(400, 245)
@@ -13263,13 +13269,13 @@ def run_exmultiwindow_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.qmp.chord("ctrl-l")
         _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
-        mon.type_text("C:/Users/user/Downloads")
+        mon.type_text("C:/Users/user/Downloads/exmulti")
         mon.key("ret")
-        _settings_wait_after(log, mark, r"wm: explorer inst 2 path=tmp rows=2", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inst 2 path=tmp/exmulti rows=1", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.click(520, 321)
-        _settings_wait_after(log, mark, r"wm: explorer inst 2 path=tmp rows=2 sel=2 page=0", 20)
+        mon.click(520, 310)
+        _settings_wait_after(log, mark, r"wm: explorer select glisse\.txt", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-exmultiwindow.png")
         if shot:
@@ -13288,9 +13294,9 @@ def run_exmultiwindow_scenario(iso, shot=None):
         mon.key("alt-tab")
         _settings_wait_after(log, mark, r"wm: switched to 'Explorateur de fichiers \(2\)'", 20)
         time.sleep(0.4)
-        # Drag demo.bat from window 2 (tmp) into window 1 (docs, left pane).
+        # Drag glisse.txt from window 2 (tmp/exmulti) into window 1 (docs).
         mark = _log_size(log)
-        mon.drag(520, 321, -370, -21)
+        mon.drag(520, 310, -370, 11)
         _settings_wait_after(log, mark, r"wm: explorer drop .*glisse\.txt -> .*glisse\.txt", 20)
         _settings_wait_after(log, mark, r"explorer: drop move glisse\.txt", 20)
         time.sleep(0.4)
