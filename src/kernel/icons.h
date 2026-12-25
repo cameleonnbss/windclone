@@ -31,6 +31,7 @@ enum wc_icon {
     WC_ICON_CONTACTS,
     WC_ICON_PHONE,
     WC_ICON_TODO,
+    WC_ICON_CALC_APP,
     WC_ICON_FOLDER,
     WC_ICON_FILE_TEXT,
     WC_ICON_FILE_DOC,

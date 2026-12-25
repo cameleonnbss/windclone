@@ -1177,7 +1177,7 @@ static void btn_rect(int wx,int wy,int ww,int wh,int r,int c,int *x,int *y,int *
     int pad=6; int top=wy+ (wh/3); /* display area top third */
     /* grid area */
     int gx=wx+pad, gy=top+pad;
-    int gw=ww-2*pad, gh=wh-top-2*pad;
+    int gw=ww-2*pad, gh=wh - (wh/3) - 2*pad;
     if(hist_open){ gw=ww/2-2*pad; }
     int nr=nrows(), nc=ncols();
     int bw=gw/nc, bh=gh/nr;
@@ -1209,7 +1209,11 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     if(mx>=pgx&&mx<pgx+84&&my>=cvy&&my<cvy+cvh){ prog_toggle(); return; }
     /* history toggle button: top right of display */
     int hx=wx+ww-60, hy=wy+8, hw=52, hh=22;
-    if(!conv && !prog && mx>=hx&&mx<hx+hw&&my>=hy&&my<hy+hh){ hist_open=!hist_open; return; }
+    if(!conv && !prog && mx>=hx&&mx<hx+hw&&my>=hy&&my<hy+hh){
+        hist_open=!hist_open;
+        serial_write(hist_open ? "calc: historique ouvert\n" : "calc: historique ferme\n");
+        return;
+    }
     /* sci toggle */
     int sx=wx+8, sy=wy+8, sw=90, sh=22;
     if(mx>=sx&&mx<sx+sw&&my>=sy&&my<sy+sh){

@@ -1811,7 +1811,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_TRASH)    return desktop_trash_icon_count() > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH;
     if (kind == WIN_TERM)     return WC_ICON_TERMINAL;
     if (kind == WIN_EXPLORER) return WC_ICON_EXPLORER;
-    if (kind == WIN_CALC) return WC_ICON_CALC;
+    if (kind == WIN_CALC) return WC_ICON_CALC_APP;
     if (kind == WIN_NOTE) return WC_ICON_NOTEPAD;
     if (kind == WIN_PAINT) return WC_ICON_PHOTOS;
     if (kind == WIN_TASKMGR) return WC_ICON_SYSTEM;
@@ -1834,7 +1834,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_CONTACTS) return WC_ICON_CONTACTS;
     if (kind == WIN_PHONE) return WC_ICON_PHONE;
     if (kind == WIN_TODO) return WC_ICON_TODO;
-    if (name_is(title, "calc"))         return WC_ICON_CALC;
+    if (name_is(title, "calc"))         return WC_ICON_CALC_APP;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
     if (name_is(title, "imgview"))      return WC_ICON_FILE_IMAGE;
@@ -1876,9 +1876,10 @@ static struct {
     { 108, 512, "Contacts", WIN_CONTACTS, 1 },
     { 28, 586, "Téléphone", WIN_PHONE, 1 },
     { 108, 586, "To Do", WIN_TODO, 1 },
+    { 188, 512, "Calculatrice", WIN_CALC, 1 },
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
-static int icon_removed[12];
+static int icon_removed[16];
 
 static int shell_icon_is_installer(int i)
 {
@@ -8064,6 +8065,17 @@ int desktop_key_char(int ch)
             if (w->kind == WIN_CONTACTS) contactswin_open();
             if (w->kind == WIN_PHONE) phonewin_open();
             if (w->kind == WIN_TODO) todowin_open();
+            if (w->kind == WIN_CALC) {
+                open_fixed(WIN_CALC);
+                calcwin_open();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return 1;
+            }
             w->open = 1; w->min = 0; w->anim_min = 0;
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS || w->kind == WIN_PROGRAM)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
@@ -11375,6 +11387,17 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_CONTACTS) contactswin_open();
             if (w->kind == WIN_PHONE) phonewin_open();
             if (w->kind == WIN_TODO) todowin_open();
+            if (w->kind == WIN_CALC) {
+                open_fixed(WIN_CALC);
+                calcwin_open();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
             w->open = 1;
             w->min = 0;
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)

@@ -52,7 +52,7 @@ static const struct pin {
     int action;
     const char *payload;
 } pins[] = {
-    { "Calculatrice", WC_ICON_CALC,     SM_ACT_PROGRAM,  "calc" },
+    { "Calculatrice", WC_ICON_CALC_APP, SM_ACT_PROGRAM,  "calc" },
     { "Explorateur",  WC_ICON_EXPLORER, SM_ACT_EXPLORER, "docs" },
     { "Paramètres",   WC_ICON_SETTINGS, SM_ACT_SETTINGS, "1" },
     { "Lecteur multimédia", WC_ICON_FILE_VIDEO, SM_ACT_PROGRAM, "media" },
@@ -1891,7 +1891,7 @@ static enum wc_icon program_icon(const char *name)
         const char *name;
         enum wc_icon icon;
     } table[] = {
-        { "calc",     WC_ICON_CALC },
+        { "calc",     WC_ICON_CALC_APP },
         { "media",    WC_ICON_FILE_VIDEO },
         { "note",     WC_ICON_NOTEPAD },
         { "browser",  WC_ICON_BROWSER },
