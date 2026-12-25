@@ -14132,15 +14132,16 @@ def run_desktodrop_scenario(iso, shot=None):
         mon.drag(300, 80, 160, 80)
         time.sleep(0.6)
         mark = _log_size(log)
-        # Desktop glisse.txt (134,58) -> cible folder row in moved Explorer (560,319).
-        mon.drag(134, 58, 426, 261)
+        # Desktop glisse.txt (134,58) -> cible folder row in moved Explorer
+        # (row 0, centre y=332 under the 38 px title bar).
+        mon.drag(134, 58, 426, 275)
         _settings_wait_after(log, mark, r"wm: explorer drop /Bureau/glisse\.txt -> docs/cible/glisse\.txt", 25)
         _settings_wait_after(log, mark, r"explorer: drop move glisse\.txt", 20)
         time.sleep(0.4)
         if "glisse.txt at" in open(log, errors="replace").read()[mark:]:
             raise SystemExit("desktodrop: glisse.txt stayed on the desktop after the move")
         # Open cible and prove the file arrived in the folder.
-        mon.double_click(560, 319)
+        mon.double_click(560, 333)
         _settings_wait(log, r"wm: explorer enter docs/cible", 20)
         _settings_wait(log, r"wm: explorer rows 1", 20)
         time.sleep(0.5)
@@ -15142,7 +15143,7 @@ def run_defapps_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
         time.sleep(0.5)
-        for row_y, what in [(291, "txt"), (265, "png"), (239, "mp4")]:
+        for row_y, what in [(304, "txt"), (278, "png"), (252, "mp4")]:
             mark = _log_size(log1)
             mon.double_click(300, row_y)
             if what == "txt":
@@ -16282,6 +16283,7 @@ def run_screenshot_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.drag(200, 180, 400, 300)
         _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 30)
+        _settings_wait_after(log, mark, r"wm: notification pushed", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-screenshot-saved.png")
         if shot:
