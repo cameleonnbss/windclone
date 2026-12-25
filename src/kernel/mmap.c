@@ -189,7 +189,8 @@ int proc_page_fault_demand(uint64_t addr, int write)
     uint64_t *old = paging_get_working();
     paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
     paging_set_table_sink(p->tables, &p->ntables, PROC_TABLES_MAX);
-    uint64_t pte = PTE_USER | ((v->prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
+    uint64_t pte = PTE_USER | ((v->prot & WC_PROT_WRITE) ? PTE_WRITE : 0) |
+                   ((v->prot & WC_PROT_EXEC) ? 0 : PTE_NX);
     paging_map_page(va, phys, pte);
     paging_set_table_sink(NULL, NULL, 0);
     paging_set_working(old);
@@ -198,6 +199,7 @@ int proc_page_fault_demand(uint64_t addr, int write)
     p->pages[p->npages].phys = phys;
     p->pages[p->npages].writable = (v->prot & WC_PROT_WRITE) ? 1 : 0;
     p->pages[p->npages].shared = shared;
+    p->pages[p->npages].exec = (v->prot & WC_PROT_EXEC) ? 1 : 0;
     p->npages++;
     return 1;
 }
@@ -439,9 +441,11 @@ int64_t proc_mprotect_region(struct proc *p, uint64_t addr, uint64_t len,
             paging_set_working(old);
             return WC_ENOMEM;
         }
-        uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
+        uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0) |
+                       ((prot & WC_PROT_EXEC) ? 0 : PTE_NX);
         paging_map_page(va, phys, pte);
         p->pages[i].writable = (prot & WC_PROT_WRITE) ? 1 : 0;
+        p->pages[i].exec = (prot & WC_PROT_EXEC) ? 1 : 0;
         changed++;
     }
     (void)changed;

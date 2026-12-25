@@ -113,6 +113,7 @@ struct elf_page {
     uint64_t phys;
     int      writable;
     int      shared;      /* 1 = frame owned by the mmap shared pool */
+    int      exec;        /* 1 = may execute (PF_X); else mapped NX */
 };
 
 struct elf_report {

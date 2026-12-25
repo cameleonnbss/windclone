@@ -74,7 +74,7 @@ static int map_stack(void)
         }
         /* Never let a recycled stack frame leak a previous program's bytes. */
         memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
-        paging_map_page(va, phys, PTE_WRITE | PTE_USER);
+        paging_map_page(va, phys, PTE_WRITE | PTE_USER | PTE_NX);
     }
 
     /* User TLS anchor page below the stack: FS base points here, so the
@@ -89,7 +89,7 @@ static int map_stack(void)
         }
     }
     memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
-    paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER);
+    paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER | PTE_NX);
     return 0;
 }
 

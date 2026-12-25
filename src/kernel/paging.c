@@ -134,6 +134,14 @@ uint64_t paging_flags(uint64_t virt)
 
 void paging_init(void)
 {
+    /* 0. Enable EFER.NXE so the NX bit in leaf entries is honoured. */
+    uint32_t efer_lo, efer_hi;
+    __asm__ volatile("rdmsr" : "=a"(efer_lo), "=d"(efer_hi) : "c"(0xC0000080u));
+    if (!(efer_lo & (1u << 11))) {
+        efer_lo |= (1u << 11);
+        __asm__ volatile("wrmsr" : : "c"(0xC0000080u), "a"(efer_lo), "d"(efer_hi));
+    }
+
     /* 1. Where is Limine's P4 right now? CR3 holds its physical base. */
     uint64_t cr3;
     __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));

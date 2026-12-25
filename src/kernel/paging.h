@@ -22,6 +22,7 @@
 #define PTE_PCD       0x010ULL   /* cache-disable: mandatory for MMIO     */
 #define PTE_PS        0x080ULL   /* "huge page" (2 MiB / 1 GiB) marker    */
 #define PTE_ADDR_MASK 0x000FFFFFFFFFF000ULL
+#define PTE_NX        0x8000000000000000ULL   /* no-execute (EFER.NXE)  */
 
 /* Build our P4 (copying Limine's higher-half entries), map the VGA
  * text window, and load the new CR3. Requires pmm_init() first. */

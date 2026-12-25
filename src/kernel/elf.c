@@ -71,17 +71,18 @@ static void reject(const char *why, uint64_t detail)
 }
 
 static int remember_page(struct elf_page *pages, unsigned *count, unsigned cap,
-                         uint64_t va, uint64_t phys, int writable)
+                         uint64_t va, uint64_t phys, int writable, int exec)
 {
     for (unsigned i = 0; i < *count; i++) {
         if (pages[i].va == va) {
-            /* Shared boundary page: if either segment wants it writable, it
-             * stays writable. A leaf cannot be two things at once, and
-             * refusing to load the program is worse than one permissive bit
-             * on one page — which is also what Linux's mprotect-on-the-last
-             * mapping of a shared page ends up doing. */
+            /* Shared boundary page: if either segment wants it writable or
+             * executable, it stays so. A leaf cannot be two things at once,
+             * and refusing to load the program is worse than one permissive
+             * bit on one page. */
             if (writable)
                 pages[i].writable = 1;
+            if (exec)
+                pages[i].exec = 1;
             return 0;
         }
     }
@@ -91,6 +92,7 @@ static int remember_page(struct elf_page *pages, unsigned *count, unsigned cap,
     pages[*count].phys = phys;
     pages[*count].writable = writable;
     pages[*count].shared = 0;
+    pages[*count].exec = exec;
     (*count)++;
     return 0;
 }
@@ -118,11 +120,11 @@ static int check_header(const struct elf64_ehdr *eh, uint64_t file_size)
         reject("only little-endian images are loadable", eh->e_ident[EI_DATA]);
         return -1;
     }
-    if (eh->e_type != ET_EXEC) {
-        /* ET_DYN would need a load base plus relocation processing; a .o or a
-         * core file has no entry contract at all. Say which, because "elf
-         * rejected" with no reason is how a week disappears. */
-        reject("image is not ET_EXEC (PIE/ET_DYN needs relocations)", eh->e_type);
+    if (eh->e_type != ET_EXEC && eh->e_type != ET_DYN) {
+        /* ET_DYN (PIE) is accepted now: it gets a load base and its RELATIVE
+         * relocations are applied. A .o or a core file has no entry contract
+         * at all. */
+        reject("image is neither ET_EXEC nor ET_DYN", eh->e_type);
         return -1;
     }
     if (eh->e_machine != EM_X86_64) {
@@ -243,7 +245,8 @@ static int fill_segment(int fd, const struct elf64_phdr *ph,
         }
         uint8_t *kv = pmm_phys_to_virt(phys);
         if (remember_page(pages, count, cap, va, phys,
-                          (ph->p_flags & PF_W) != 0) != 0) {
+                          (ph->p_flags & PF_W) != 0,
+                          (ph->p_flags & PF_X) != 0) != 0) {
             reject("image needs more pages than the loader allows", va);
             return -1;
         }
@@ -284,6 +287,120 @@ static int fill_segment(int fd, const struct elf64_phdr *ph,
     return 0;
 }
 
+/* Read bytes of the loaded image through its own page list (higher-half
+ * direct map), for the dynamic table and relocation entries. */
+static int image_read(const struct elf_page *pages, unsigned count,
+                      uint64_t va, void *dst, uint64_t len)
+{
+    uint8_t *out = (uint8_t *)dst;
+    while (len) {
+        uint64_t page = va & PAGE_MASK;
+        uint64_t off = va & ~PAGE_MASK;
+        uint64_t n = PAGE_SIZE - off;
+        if (n > len)
+            n = len;
+        const struct elf_page *pg = NULL;
+        for (unsigned i = 0; i < count; i++)
+            if (pages[i].va == page) { pg = &pages[i]; break; }
+        if (pg == NULL || pg->phys == 0)
+            return -1;
+        memcpy(out, (const uint8_t *)(uintptr_t)pmm_phys_to_virt(pg->phys) + off,
+               (size_t)n);
+        out += n;
+        va += n;
+        len -= n;
+    }
+    return 0;
+}
+
+static int image_write_u64(const struct elf_page *pages, unsigned count,
+                           uint64_t va, uint64_t val)
+{
+    uint64_t page = va & PAGE_MASK;
+    uint64_t off = va & ~PAGE_MASK;
+    if (off > PAGE_SIZE - sizeof(uint64_t))
+        return -1;
+    for (unsigned i = 0; i < count; i++) {
+        if (pages[i].va != page || pages[i].phys == 0)
+            continue;
+        memcpy((uint8_t *)(uintptr_t)pmm_phys_to_virt(pages[i].phys) + off,
+               &val, sizeof val);
+        return 0;
+    }
+    return -1;
+}
+
+#define PT_DYNAMIC   2
+#define DT_NULL      0
+#define DT_RELA      7
+#define DT_RELASZ    8
+#define DT_RELAENT   9
+#define R_X86_64_NONE     0
+#define R_X86_64_RELATIVE 8
+
+struct elf64_dyn {
+    int64_t  d_tag;
+    uint64_t d_val;
+};
+
+struct elf64_rela {
+    uint64_t r_offset;
+    uint64_t r_info;
+    int64_t  r_addend;
+};
+
+static int apply_pie_relocs(uint64_t dyn_va, uint64_t dyn_sz, uint64_t bias,
+                            const struct elf_page *pages, unsigned count)
+{
+    if (dyn_va == 0 || dyn_sz == 0)
+        return 0;
+    uint64_t rela_va = 0, rela_sz = 0, rela_ent = sizeof(struct elf64_rela);
+    for (uint64_t off = 0; off + sizeof(struct elf64_dyn) <= dyn_sz;
+         off += sizeof(struct elf64_dyn)) {
+        struct elf64_dyn d;
+        if (image_read(pages, count, dyn_va + off, &d, sizeof d) != 0) {
+            reject("dynamic segment is outside the image", dyn_va + off);
+            return -1;
+        }
+        if (d.d_tag == DT_NULL)
+            break;
+        if (d.d_tag == DT_RELA)
+            rela_va = d.d_val;
+        else if (d.d_tag == DT_RELASZ)
+            rela_sz = d.d_val;
+        else if (d.d_tag == DT_RELAENT)
+            rela_ent = d.d_val;
+    }
+    if (rela_va == 0 || rela_sz == 0)
+        return 0;
+    if (rela_ent != sizeof(struct elf64_rela) ||
+        rela_sz % sizeof(struct elf64_rela) != 0) {
+        reject("unsupported RELA table shape", rela_sz);
+        return -1;
+    }
+    for (uint64_t off = 0; off < rela_sz; off += sizeof(struct elf64_rela)) {
+        struct elf64_rela r;
+        if (image_read(pages, count, rela_va + bias + off, &r, sizeof r) != 0) {
+            reject("relocation entry is outside the image", rela_va + off);
+            return -1;
+        }
+        uint32_t type = (uint32_t)(r.r_info & 0xFFFFFFFFULL);
+        if (type == R_X86_64_NONE)
+            continue;
+        if (type != R_X86_64_RELATIVE) {
+            reject("unsupported PIE relocation type", type);
+            return -1;
+        }
+        uint64_t target = r.r_offset + bias;
+        uint64_t value = (uint64_t)r.r_addend + bias;
+        if (image_write_u64(pages, count, target, value) != 0) {
+            reject("relocation target is outside the image", target);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int entry_is_mapped(const struct elf_page *pages, unsigned count,
                            uint64_t entry)
 {
@@ -302,8 +419,10 @@ static int entry_is_mapped(const struct elf_page *pages, unsigned count,
 static int elf_load_core(int fd, struct elf_report *rep,
                          struct elf_page *pages, unsigned *count, unsigned cap)
 {
+    struct elf64_phdr raw_segs[ELF_MAX_SEGMENTS];
     struct elf64_phdr segs[ELF_MAX_SEGMENTS];
     unsigned seg_count = 0;
+    uint64_t dyn_va = 0, dyn_sz = 0;
     struct elf64_ehdr eh;
 
     memset(rep, 0, sizeof *rep);
@@ -332,6 +451,11 @@ static int elf_load_core(int fd, struct elf_report *rep,
             reject("cannot read program header", i);
             return -1;
         }
+        if (ph.p_type == PT_DYNAMIC) {
+            dyn_va = ph.p_vaddr;
+            dyn_sz = ph.p_filesz;
+            continue;
+        }
         if (ph.p_type != PT_LOAD)
             continue;
         /* ld lists an empty .bss as a PT_LOAD that asks for no memory and
@@ -343,14 +467,39 @@ static int elf_load_core(int fd, struct elf_report *rep,
          * p_memsz < p_filesz above is exactly that check. */
         if (ph.p_memsz == 0 && ph.p_filesz == 0)
             continue;
-        if (check_segment(&ph, (uint64_t)size) != 0)
+        if (seg_count >= ELF_MAX_SEGMENTS) {
+            reject("too many PT_LOAD segments", seg_count);
             return -1;
-        segs[seg_count++] = ph;
+        }
+        raw_segs[seg_count++] = ph;
     }
 
     if (seg_count == 0) {
         reject("image has no PT_LOAD segment", 0);
         return -1;
+    }
+
+    /* ET_DYN has no fixed address: pick a page-aligned load bias so the lowest
+     * segment starts at USER_BASE (or keep the link address if it is already
+     * in the user window). ET_EXEC keeps bias 0. */
+    uint64_t bias = 0;
+    if (eh.e_type == ET_DYN) {
+        uint64_t minva = raw_segs[0].p_vaddr;
+        for (unsigned i = 1; i < seg_count; i++)
+            if (raw_segs[i].p_vaddr < minva)
+                minva = raw_segs[i].p_vaddr;
+        uint64_t minpage = minva & PAGE_MASK;
+        if (minpage < USER_BASE || minpage >= USER_ADDR_LIMIT)
+            bias = USER_BASE - minpage;
+    }
+    if (dyn_va != 0)
+        dyn_va += bias;
+
+    for (unsigned i = 0; i < seg_count; i++) {
+        segs[i] = raw_segs[i];
+        segs[i].p_vaddr += bias;
+        if (check_segment(&segs[i], (uint64_t)size) != 0)
+            return -1;
     }
 
     for (unsigned i = 0; i < seg_count; i++) {
@@ -359,15 +508,22 @@ static int elf_load_core(int fd, struct elf_report *rep,
             return -1;
     }
 
-    if (!entry_is_mapped(pages, *count, eh.e_entry)) {
-        reject("e_entry is outside every mapped segment", eh.e_entry);
+    if (eh.e_type == ET_DYN &&
+        apply_pie_relocs(dyn_va, dyn_sz, bias, pages, *count) != 0)
+        return -1;
+
+    uint64_t entry = eh.e_entry + bias;
+    if (!entry_is_mapped(pages, *count, entry)) {
+        reject("e_entry is outside every mapped segment", entry);
         return -1;
     }
 
     /* Pass 2: lower the flags the file asked for. Nothing writes to these
-     * pages again, so the read-only code pages stay that way for the run. */
+     * pages again, so read-only code stays read-only and non-PF_X pages get
+     * NX (data, rodata, bss; the stack and mmap are NX too). */
     for (unsigned i = 0; i < *count; i++) {
-        uint64_t flags = PTE_USER | (pages[i].writable ? PTE_WRITE : 0);
+        uint64_t flags = PTE_USER | (pages[i].writable ? PTE_WRITE : 0) |
+                         (pages[i].exec ? 0 : PTE_NX);
         uint64_t phys = paging_translate(pages[i].va);
         if (phys == 0) {
             reject("page vanished between mapping and protection", pages[i].va);
@@ -378,7 +534,7 @@ static int elf_load_core(int fd, struct elf_report *rep,
             rep->ro_pages++;
     }
 
-    rep->entry    = eh.e_entry;
+    rep->entry    = entry;
     rep->segments = seg_count;
     rep->pages    = *count;
 

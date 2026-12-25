@@ -290,10 +290,11 @@ static int proc_setup_stack(struct proc *p, int argc,
         return -1;
     }
     memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
-    paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER);
+    paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER | PTE_NX);
     p->pages[p->npages].va = USER_TLS_ADDR;
     p->pages[p->npages].phys = tls_phys;
     p->pages[p->npages].writable = 1;
+    p->pages[p->npages].exec = 0;
     p->npages++;
 
     static uint64_t envptrs[PROC_ENV_MAX];
@@ -324,10 +325,11 @@ static int proc_setup_stack(struct proc *p, int argc,
         /* A fresh frame can hold a dead task's leftovers; zero every stack
          * page before a single argument byte is written. */
         memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
-        paging_map_page(va, phys, PTE_WRITE | PTE_USER);
+        paging_map_page(va, phys, PTE_WRITE | PTE_USER | PTE_NX);
         p->pages[p->npages].va = va;
         p->pages[p->npages].phys = phys;
         p->pages[p->npages].writable = 1;
+        p->pages[p->npages].exec = 0;
         p->npages++;
     }
 
@@ -941,12 +943,14 @@ int proc_fork(struct syscall_frame *f)
                    (const void *)(uintptr_t)pmm_phys_to_virt(par->pages[i].phys),
                    4096);
         }
-        uint64_t flags = PTE_USER | (par->pages[i].writable ? PTE_WRITE : 0);
+        uint64_t flags = PTE_USER | (par->pages[i].writable ? PTE_WRITE : 0) |
+                         (par->pages[i].exec ? 0 : PTE_NX);
         paging_map_page(par->pages[i].va, phys, flags);
         ch->pages[ch->npages].va = par->pages[i].va;
         ch->pages[ch->npages].phys = phys;
         ch->pages[ch->npages].writable = par->pages[i].writable;
         ch->pages[ch->npages].shared = par->pages[i].shared;
+        ch->pages[ch->npages].exec = par->pages[i].exec;
         ch->npages++;
     }
     paging_set_table_sink(NULL, NULL, 0);

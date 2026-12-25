@@ -14007,6 +14007,7 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"mmaptest: shared anon fork ok", 60)
         mark, _ = wait_serial_after(mark, r"mmaptest: shared file ok", 60)
         mark, _ = wait_serial_after(mark, r"mmaptest: private file ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: msync ok", 60)
         mark, _ = wait_serial_after(mark, r"mmaptest: mprotect ok", 60)
         mark, _ = wait_serial_after(mark, r"mmaptest: ALL OK", 30)
         wait_serial_after(mark, r"shell: mmaptest exited with 0", 30)
@@ -14018,6 +14019,12 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"systest: sys tree ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: ALL OK", 30)
         wait_serial_after(mark, r"shell: systest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("pietest\n")
+        mark, _ = wait_serial_after(mark, r"pietest: pie reloc ok", 60)
+        mark, _ = wait_serial_after(mark, r"pietest: nx ok", 60)
+        mark, _ = wait_serial_after(mark, r"pietest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: pietest exited with 0", 30)
         if shot:
             mon.shot(shot)
     finally:
