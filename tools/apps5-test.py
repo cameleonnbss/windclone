@@ -28,8 +28,10 @@ PROC = [None]
 
 CAMERA_RECT = (120, 70, 780, 560)
 CONTACTS_RECT = (130, 90, 760, 520)
+PHONE_RECT = (140, 80, 760, 540)
 ICON_CAMERA = (294, 58)
 ICON_CONTACTS = (374, 58)
+ICON_PHONE = (454, 58)
 
 
 def spawn(iso, disk):
@@ -250,6 +252,46 @@ def test_contacts(m, W, H):
     close_window(m, CONTACTS_RECT, r"contacts: closed")
 
 
+def test_phone(m, W, H):
+    # --- Start menu launch, call simulation and call log ---
+    open_from_start(m, "phone", r"phone: opened")
+    wait_serial(r"phone: journal 2 calls")
+    x, y, w, h = PHONE_RECT
+    cx, cy = x + 1, y + qd.TITLE_H
+    # Sélection du troisième contact (Hugo Bernard).
+    mark = len(read_log())
+    m.click(cx + 100, cy + 56 + 2 * 56 + 26)
+    wait_serial(r"phone: select Hugo Bernard", 10, after=mark)
+    # Bouton Appeler puis Raccrocher après une seconde d'appel simulé.
+    bx, by = cx + 258, cy + 188
+    mark = len(read_log())
+    m.click(bx + 93, by + 20)
+    wait_serial(r"phone: calling Hugo Bernard \+33 7 08 77 62 41", 10, after=mark)
+    time.sleep(1.3)
+    m.click(bx + 93, by + 20)
+    wait_serial(r"phone: call ended Hugo Bernard duration=\d+s", 10, after=mark)
+    wait_serial(r"calllog: added Hugo Bernard duration=\d+s outgoing=1 calls=3", 10, after=mark)
+    wait_serial(r"calllog: saved 3 calls in /Users/user/calls\.txt", 10, after=mark)
+    wait_serial(r"phone: journal 3 calls", 10, after=mark)
+    time.sleep(0.4)
+    close_window(m, PHONE_RECT, r"phone: closed")
+    # --- Desktop icon launch, keyboard selection and call ---
+    open_from_desktop(m, ICON_PHONE, r"phone: opened")
+    wait_serial(r"phone: journal 3 calls")
+    mark = len(read_log())
+    m.key("2")
+    wait_serial(r"phone: select Camille Martin", 10, after=mark)
+    m.key("c")
+    wait_serial(r"phone: calling Camille Martin \+33 6 24 55 10 09", 10, after=mark)
+    time.sleep(0.5)
+    m.key("c")
+    wait_serial(r"phone: call ended Camille Martin duration=\d+s", 10, after=mark)
+    wait_serial(r"calllog: saved 4 calls in /Users/user/calls\.txt", 10, after=mark)
+    wait_serial(r"phone: journal 4 calls", 10, after=mark)
+    time.sleep(0.4)
+    close_window(m, PHONE_RECT, r"phone: closed")
+
+
 def main():
     if len(sys.argv) < 2:
         print("usage: apps5-test.py <iso> [disk]", file=sys.stderr)
@@ -266,6 +308,8 @@ def main():
         print("apps5-test: OK camera")
         test_contacts(m, W, H)
         print("apps5-test: OK contacts")
+        test_phone(m, W, H)
+        print("apps5-test: OK phone")
     finally:
         quit(proc, m)
 
