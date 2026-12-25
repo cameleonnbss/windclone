@@ -7683,7 +7683,10 @@ def scenario_actions(sc, mon, W, H):
         pids = []
         for _ in range(2):
             start = len(read_log())
-            mon.type_fast("bell 1200\n")
+            # Under KVM two bells share the vCPU and 1200 rounds finish in
+            # about one guest second, before the task manager can list and
+            # kill them. 6000 rounds keep both alive through the sampling.
+            mon.type_fast("bell 6000\n")
             end, m = wait_serial_after(start, r"proc: spawned /bin/bell as pid (\d+)")
             pid = m.group(1)
             pids.append(pid)
