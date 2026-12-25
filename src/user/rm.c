@@ -32,10 +32,18 @@ void _start(int argc, char **argv)
     }
     int rc = 0;
     for (; i < argc; i++) {
-        if (!ut_exists(argv[i])) {
+        struct wc_stat lst;
+        if (wc_lstat(argv[i], &lst) != 0) {
             if (!force) {
                 ut_err2("rm: cannot remove '", argv[i]);
                 ut_err("rm: No such file or directory\n");
+                rc = 1;
+            }
+            continue;
+        }
+        if (lst.type == WC_ENTRY_LINK || (lst.mode & WC_S_IFLNK) == WC_S_IFLNK) {
+            if (wc_unlink(argv[i]) != 0) {
+                ut_err2("rm: cannot remove '", argv[i]);
                 rc = 1;
             }
             continue;

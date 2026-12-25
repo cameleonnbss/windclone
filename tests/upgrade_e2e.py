@@ -159,9 +159,22 @@ def main():
             qd._settings_wait_after(log3, mark, r"settings: update staged for reboot", 20)
             time.sleep(0.5)
             capture(mon, "mise-a-niveau-paquet.png", "paquet %s telecharge et verifie (SHA-256), pret pour le redemarrage" % NEW)
+            # Same button reboots for real this time, keeping files, settings
+            # and cookies on the installed disk.
+            mark = qd._log_size(log3)
+            try:
+                mon.click(808, 374)               # Redémarrer pour mettre à jour
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            qd._settings_wait_after(log3, mark, r"settings: update reboot requested", 20)
+            qd._settings_wait_after(log3, mark, r"power: reboot requested", 20)
+            try:
+                proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                raise SystemExit("upgrade: staged button did not reset the machine")
         finally:
             qd._wc_close(proc, mon)
-        print("    ok: update -> package %s staged on the %s disk (SHA-256 verified)" % (NEW, OLD))
+        print("    ok: update -> package %s staged on the %s disk (SHA-256 verified), bouton Redémarrer pour mettre à jour -> reset réel" % (NEW, OLD))
         time.sleep(0.5)
 
         # 4. Reboot the installed disk alone: the package is applied at boot.

@@ -23,6 +23,9 @@ struct tfile {
     uint8_t  hidden;     /* set by ATTRIB +H */
     uint8_t  readonly;   /* attributes dialog: refuse writes */
     uint16_t mode;       /* Unix mode: type + permission bits      */
+    uint16_t pad_mode;
+    uint32_t uid;        /* numeric owner and group (chown)        */
+    uint32_t gid;
     uint8_t  data[TMPFS_FILE_MAX];
 };
 
@@ -164,6 +167,8 @@ int tmpfs_create(const char *name)
         pool[i].hidden = 0;
         pool[i].readonly = 0;
         pool[i].mode = 0100644;
+        pool[i].uid = 0;
+        pool[i].gid = 0;
         pool[i].mtime = rtc_unix_now();
         pool[i].ctime = pool[i].mtime;
         live++;
@@ -437,6 +442,29 @@ void tmpfs_set_mode(int idx, uint32_t mode)
     struct tfile *f = slot(idx);
     if (f)
         f->mode = (uint16_t)mode;
+}
+
+uint32_t tmpfs_uid(int idx)
+{
+    struct tfile *f = slot(idx);
+    return f ? f->uid : 0;
+}
+
+uint32_t tmpfs_gid(int idx)
+{
+    struct tfile *f = slot(idx);
+    return f ? f->gid : 0;
+}
+
+void tmpfs_set_uidgid(int idx, uint32_t uid, uint32_t gid)
+{
+    struct tfile *f = slot(idx);
+    if (!f)
+        return;
+    if (uid != 0xFFFFFFFFu)
+        f->uid = uid;
+    if (gid != 0xFFFFFFFFu)
+        f->gid = gid;
 }
 
 int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)

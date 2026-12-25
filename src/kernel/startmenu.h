@@ -31,6 +31,7 @@ void startmenu_refresh_uninstalled(void);
 void startmenu_open(int W, int H);
 void startmenu_close(void);
 int  startmenu_is_open(void);
+int  startmenu_query_active(void);
 void startmenu_draw(int W, int H, int slide);
 int  startmenu_inside(int mx, int my, int W, int H);
 

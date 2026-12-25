@@ -163,6 +163,35 @@ static inline long wc_fetch(const char *url, long secure)
     return wc_call2(SYS_FETCH, (long)url, secure ? 1 : 0);
 }
 
+static inline long wc_call5(long nr, long a0, long a1, long a2, long a3,
+                            long a4)
+{
+    register long r10 __asm__("r10") = a3;
+    register long r8 __asm__("r8") = a4;
+    long ret;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(nr), "D"(a0), "S"(a1), "d"(a2),
+                       "r"(r10), "r"(r8)
+                     : "memory");
+    return ret;
+}
+
+static inline long wc_call6(long nr, long a0, long a1, long a2, long a3,
+                            long a4, long a5)
+{
+    register long r10 __asm__("r10") = a3;
+    register long r8 __asm__("r8") = a4;
+    register long r9 __asm__("r9") = a5;
+    long ret;
+    __asm__ volatile("int $0x80"
+                     : "=a"(ret)
+                     : "a"(nr), "D"(a0), "S"(a1), "d"(a2),
+                       "r"(r10), "r"(r8), "r"(r9)
+                     : "memory");
+    return ret;
+}
+
 static inline long wc_call4(long nr, long a0, long a1, long a2, long a3)
 {
     register long r10 __asm__("r10") = a3;
@@ -557,6 +586,93 @@ static inline long wc_truncate(const char *path, unsigned long len)
 static inline long wc_fsync(long fd)
 {
     return wc_call1(SYS_FSYNC, fd);
+}
+
+static inline long wc_lstat(const char *path, struct wc_stat *st)
+{
+    return wc_call2(SYS_LSTAT, (long)path, (long)st);
+}
+
+static inline long wc_symlink(const char *target, const char *linkpath)
+{
+    return wc_call2(SYS_SYMLINK, (long)target, (long)linkpath);
+}
+
+static inline long wc_readlink(const char *path, char *buf, unsigned long len)
+{
+    return wc_call3(SYS_READLINK, (long)path, (long)buf, (long)len);
+}
+
+static inline long wc_link(const char *oldpath, const char *newpath)
+{
+    return wc_call2(SYS_LINK, (long)oldpath, (long)newpath);
+}
+
+static inline long wc_chown(const char *path, long uid, long gid)
+{
+    return wc_call3(SYS_CHOWN, (long)path, uid, gid);
+}
+
+static inline long wc_umask(long mask)
+{
+    return wc_call1(SYS_UMASK, mask);
+}
+
+static inline void *wc_mmap(void *addr, unsigned long len, long prot,
+                            long flags, long fd, unsigned long offset)
+{
+    long r = wc_call6(SYS_MMAP, (long)addr, (long)len, prot, flags, fd,
+                      (long)offset);
+    return (void *)r;
+}
+
+static inline long wc_munmap(void *addr, unsigned long len)
+{
+    return wc_call2(SYS_MUNMAP, (long)addr, (long)len);
+}
+
+static inline long wc_mprotect(void *addr, unsigned long len, long prot)
+{
+    return wc_call3(SYS_MPROTECT, (long)addr, (long)len, prot);
+}
+
+static inline long wc_poll(struct wc_pollfd *fds, unsigned long nfds,
+                           long timeout_ms)
+{
+    return wc_call3(SYS_POLL, (long)fds, (long)nfds, timeout_ms);
+}
+
+static inline long wc_waitpid(long pid, int *code_out, long options)
+{
+    return wc_call3(SYS_WAITPID, pid, (long)code_out, options);
+}
+
+static inline long wc_setpgid(long pid, long pgid)
+{
+    return wc_call2(SYS_SETPGID, pid, pgid);
+}
+
+static inline long wc_getpgid(long pid)
+{
+    return wc_call1(SYS_GETPGID, pid);
+}
+
+static inline long wc_tcsetpgrp(long fd, long pgid)
+{
+    return wc_call2(SYS_TCSETPGRP, fd, pgid);
+}
+
+static inline long wc_tcgetpgrp(long fd)
+{
+    return wc_call1(SYS_TCGETPGRP, fd);
+}
+
+static inline long wc_select(long nfds, unsigned long *rfds,
+                             unsigned long *wfds, unsigned long *efds,
+                             struct wc_timeval *tv)
+{
+    return wc_call5(SYS_SELECT, nfds, (long)rfds, (long)wfds, (long)efds,
+                    (long)tv);
 }
 
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -

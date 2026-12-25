@@ -137,9 +137,26 @@ def main():
             qd._settings_wait_after(log, mark, r"settings: update staged for reboot", 20)
             time.sleep(0.5)
             capture(mon, "mise-a-jour-447-telechargee.png", "paquet verifie (SHA-256 du paquet) et pret pour le redemarrage")
+            # The staged button now really reboots the machine ("Redémarrer
+            # pour mettre à jour"): power_reboot syncs the store and resets.
+            mark = qd._log_size(log)
+            try:
+                mon.click(808, 374)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                # The reset lands while the button-up event is sent.
+                pass
+            qd._settings_wait_after(log, mark, r"settings: update apply requested", 20)
+            qd._settings_wait_after(log, mark, r"settings: update reboot requested", 20)
+            qd._settings_wait_after(log, mark, r"power: reboot requested", 20)
+            qd._settings_wait_after(log, mark, r"power: syncing open files", 20)
+            try:
+                proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                raise SystemExit("update: staged button did not reset the machine")
         finally:
             qd._wc_close(proc, mon)
         print("    ok: update -> version %s detected, bad header SHA-256 and bad detached checksum rejected, good package verified (source=checksum-file) and staged" % NEW)
+        print("    ok: update -> bouton Redémarrer pour mettre à jour -> reset réel de la machine")
         time.sleep(0.5)
 
         # Reboot: update_boot applies the staged package before the desktop.

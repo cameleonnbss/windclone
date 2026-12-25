@@ -81,6 +81,14 @@ static inline int ut_exists(const char *path)
     return wc_stat(path, &st) == 0;
 }
 
+static inline int ut_is_symlink(const char *path)
+{
+    struct wc_stat st;
+    if (wc_lstat(path, &st) != 0)
+        return 0;
+    return st.type == WC_ENTRY_LINK || (st.mode & WC_S_IFLNK) == WC_S_IFLNK;
+}
+
 static inline long ut_read_fd(long fd, char *buf, int cap)
 {
     int n = 0;
@@ -155,6 +163,8 @@ static inline int ut_copy_file(const char *src, const char *dst, int append)
 /* Remove a file, or a directory and everything under it. */
 static inline int ut_remove_tree(const char *path)
 {
+    if (ut_is_symlink(path))
+        return (int)wc_unlink(path);
     if (!ut_is_dir(path))
         return (int)wc_unlink(path);
     struct wc_dirent de;
