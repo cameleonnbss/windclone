@@ -20655,6 +20655,124 @@ def run_quickaccess_scenario(iso, shot=None):
     print("    ok: quickaccess -> dossiers recents, Epingler a Acces rapide, liste /explorer.ini restauree")
 
 
+def run_quicksetreal_scenario(iso, shot=None):
+    """Lot 42: real quick actions (Wi-Fi, mode avion, Ne pas deranger,
+    luminosite, projeter, veilleuse) with visible effects and persistence
+    across a real reboot."""
+    disk = _fresh_disk("quicksetreal")
+    log1, mon1, qmp1 = ("/tmp/wc-quicksetreal-boot1.log",
+                        "/tmp/wc-quicksetreal-boot1-mon",
+                        "/tmp/wc-quicksetreal-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log1)
+        mon.click(*tray_pos("volume", W, H))
+        _settings_wait_after(log1, mark, r"wm: quick settings opened", 20)
+
+        # Wi-Fi: radio off/on is real and persisted.
+        mark = _log_size(log1)
+        mon.click(W - 304, H - 442)             # Wi-Fi tile
+        _settings_wait_after(log1, mark, r"wm: quickset wifi off", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio off", 20)
+        _settings_wait_after(log1, mark, r"settings: wifi off", 20)
+        _settings_wait_after(log1, mark, r"settings: saved", 20)
+        mark = _log_size(log1)
+        mon.click(W - 304, H - 442)
+        _settings_wait_after(log1, mark, r"wm: quickset wifi on", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio on", 20)
+        _settings_wait_after(log1, mark, r"settings: wifi on", 20)
+
+        # Airplane mode disables the network stack and radios, then restores them.
+        mark = _log_size(log1)
+        mon.click(W - 80, H - 433)              # Mode avion tile
+        _settings_wait_after(log1, mark, r"wm: quickset airplane on", 20)
+        _settings_wait_after(log1, mark, r"settings: airplane on", 20)
+        _settings_wait_after(log1, mark, r"settings: reseau desactive", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio off", 20)
+        mark = _log_size(log1)
+        mon.click(W - 80, H - 433)
+        _settings_wait_after(log1, mark, r"wm: quickset airplane off", 20)
+        _settings_wait_after(log1, mark, r"settings: airplane off", 20)
+        _settings_wait_after(log1, mark, r"settings: reseau actif", 20)
+        _settings_wait_after(log1, mark, r"wifi: radio on", 20)
+
+        # Bluetooth on (persisted).
+        mark = _log_size(log1)
+        mon.click(W - 192, H - 433)
+        _settings_wait_after(log1, mark, r"wm: quickset bluetooth on", 20)
+        _settings_wait_after(log1, mark, r"settings: bluetooth on", 20)
+
+        # Ne pas deranger tile uses the same setting as the bell header.
+        mark = _log_size(log1)
+        mon.click(W - 192, H - 293)
+        _settings_wait_after(log1, mark, r"wm: quickset dnd on", 20)
+        _settings_wait_after(log1, mark, r"notif: dnd on 22-7", 20)
+
+        # Real brightness slider -> dark veil overlay + persisted value.
+        mark = _log_size(log1)
+        mon.click(W - 192, H - 223)
+        _settings_wait_after(log1, mark, r"wm: brightness 50", 20)
+        _settings_wait_after(log1, mark, r"settings: brightness 50", 20)
+
+        # Night light overlay on (persisted).
+        mark = _log_size(log1)
+        mon.click(W - 304, H - 293)
+        _settings_wait_after(log1, mark, r"wm: quickset nightlight on", 20)
+        _settings_wait_after(log1, mark, r"settings: nightlight on", 20)
+
+        # Project: first click selects Duplicate instead of a dummy on/off.
+        mark = _log_size(log1)
+        mon.click(W - 80, H - 363)
+        _settings_wait_after(log1, mark, r"wm: quickset project on", 20)
+        _settings_wait_after(log1, mark, r"wm: project mode=1", 20)
+        _settings_wait_after(log1, mark, r"settings: projection 1", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-quicksetreal.png")
+        mon.click(420, 420)
+        _settings_wait_after(log1, mark, r"wm: quick settings closed", 20)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+
+    log2, mon2, qmp2 = ("/tmp/wc-quicksetreal-boot2.log",
+                        "/tmp/wc-quicksetreal-boot2-mon",
+                        "/tmp/wc-quicksetreal-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"settings: quickset wifi=on bt=on airplane=off saver=off accessibility=off projection=1 brightness=50 nightlight=on dnd=1", 40)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.click(*tray_pos("volume", W2, H2))
+        _settings_wait_after(log2, mark, r"wm: quick settings opened", 20)
+        # The first click on DND turns it off: the saved state was on.
+        mark = _log_size(log2)
+        mon2.click(W2 - 192, H2 - 293)
+        _settings_wait_after(log2, mark, r"wm: quickset dnd off", 20)
+        _settings_wait_after(log2, mark, r"notif: dnd off 22-7", 20)
+        # Project resumes from saved mode 1 and moves to mode 2.
+        mark = _log_size(log2)
+        mon2.click(W2 - 80, H2 - 363)
+        _settings_wait_after(log2, mark, r"wm: project mode=2", 20)
+        _settings_wait_after(log2, mark, r"wm: quickset project on", 20)
+        # Night light was on, so one click turns it off.
+        mark = _log_size(log2)
+        mon2.click(W2 - 304, H2 - 293)
+        _settings_wait_after(log2, mark, r"wm: quickset nightlight off", 20)
+        _settings_wait_after(log2, mark, r"settings: nightlight off", 20)
+        # Wi-Fi was on at boot, so one click turns its radio off.
+        mark = _log_size(log2)
+        mon2.click(W2 - 304, H2 - 442)
+        _settings_wait_after(log2, mark, r"wm: quickset wifi off", 20)
+        _settings_wait_after(log2, mark, r"wifi: radio off", 20)
+        mon2.click(420, 420)
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: quicksetreal -> Wi-Fi/avion/DND/luminosite 50/veilleuse/projection reels et persistes apres redemarrage")
+
+
 def run_dropwindow_scenario(iso, shot=None):
     """Desktop files dragged into Notepad/Paint open in the window; a dirty
     document asks before being replaced."""
@@ -24573,6 +24691,7 @@ def main():
             ("wordimg", run_wordimg_scenario),
             ("startpin", run_startpin_scenario),
             ("quickaccess", run_quickaccess_scenario),
+            ("quicksetreal", run_quicksetreal_scenario),
             ("dropwindow", run_dropwindow_scenario),
             ("notifquiet", run_notifquiet_scenario),
             ("ziptools", run_ziptools_scenario),

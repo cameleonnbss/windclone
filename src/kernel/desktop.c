@@ -470,7 +470,7 @@ static int mixer_open;
 static int mixer_vol[WIN_TOTAL];
 static int mixer_mute[WIN_TOTAL];
 static int mixer_ready;
-static int night_light = 0;
+
 /* Accessibility magnifier: 100 = off, otherwise 200/300/400 %. The viewport
  * is derived from the cursor so the visible zone follows the pointer. */
 static int magnify_zoom = 100;
@@ -9395,9 +9395,7 @@ static void perform_menu_action(int action)
 #define QS_TILE_W 104
 #define QS_TILE_H 62
 
-static int qs_wifi = 1, qs_bt = 0, qs_air = 0;
-static int qs_saver = 0, qs_access = 0, qs_project = 0;
-static int qs_bright = 72;
+
 
 static void qs_rect(int W, int H, int *x, int *y)
 {
@@ -9449,42 +9447,56 @@ static void draw_quicksettings(int W, int H)
     gfx_text_ui(x + QS_W - 18 - gfx_text_ui_width(tr("parametres")) - 20,
                 y + 14, tr("parametres"), C_MUTED);
 
-    static const char *const names[7] = {
+    static const char *const names[8] = {
         "Wi-Fi", "Bluetooth", "Mode avion",
         "Économiseur", "Accessibilité", "Projeter",
-        "Veilleuse"
+        "Veilleuse", "Ne pas déranger"
     };
-    static const char *const states[7] = {
-        "Connecté", "Inactif", "Inactif", "Inactif", "Inactif", "Inactif",
-        "Inactif"
-    };
-    static const enum wc_icon icons[7] = {
+    static const enum wc_icon icons[8] = {
         WC_ICON_WIFI, WC_ICON_BLUETOOTH, WC_ICON_AIRPLANE,
         WC_ICON_SCREENSAVER, WC_ICON_ACCESSIBILITY, WC_ICON_PROJECT,
-        WC_ICON_PERSONALIZATION
+        WC_ICON_PERSONALIZATION, WC_ICON_TRAY_BELL
     };
-    int on[7] = { qs_wifi, qs_bt, qs_air, qs_saver, qs_access, qs_project,
-                  night_light };
+    int pmode = settings_project();
+    int on[8] = { settings_wifi_enabled(), settings_bt(), settings_airplane(),
+                  settings_saver(), settings_accessibility(), pmode != 0,
+                  settings_night_light(), settings_dnd() };
+    const char *st[8] = {
+        settings_wifi_connected() && settings_wifi_current()[0] ? settings_wifi_current() : "Actif",
+        "Actif", "Actif", "Actif", "Actif",
+        pmode == 1 ? "Dupliquer" : pmode == 2 ? "Étendre" : "Écran 2",
+        "Active", "Actif"
+    };
 
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         int col = i % 3, row = i / 3;
         int tx = x + 16 + col * (QS_TILE_W + QS_GAP);
         int ty = y + 44 + row * (QS_TILE_H + QS_GAP);
         int hot = mx >= tx && mx < tx + QS_TILE_W && my >= ty && my < ty + QS_TILE_H;
-        qs_draw_tile(tx, ty, names[i], on[i] ? states[i] : "Inactif",
+        qs_draw_tile(tx, ty, names[i], on[i] ? st[i] : "Inactif",
                      icons[i], on[i], hot);
     }
 
     /* Brightness and volume: real sliders, 0..100, changed by a click. */
     int sy = y + 44 + 3 * QS_TILE_H + QS_GAP + 22;
-    gfx_text_ui(x + 18, sy, "Luminosite (non disponible)", C_MUTED);
+    int bright = settings_brightness();
+    gfx_text_ui(x + 18, sy, "Luminosité", C_INK);
+    {
+        char bb[16]; int bn = 0;
+        int bv = bright;
+        char rev[8]; int rn = 0;
+        if (bv == 0) rev[rn++] = '0'; else while (bv > 0) { rev[rn++] = (char)('0' + bv % 10); bv /= 10; }
+        while (rn > 0) bb[bn++] = rev[--rn];
+        bb[bn++] = ' '; bb[bn++] = '%'; bb[bn] = '\0';
+        gfx_text_ui(x + QS_W - 18 - gfx_text_ui_width(bb), sy, bb, C_MUTED);
+    }
     gfx_round_rect(x + 18, sy + 20, QS_W - 36, 6, 3, gfx_rgb(0xD6, 0xD6, 0xD6));
-    gfx_round_rect(x + 18, sy + 20, (QS_W - 36) * qs_bright / 100, 6, 3, C_ACCENT);
-    gfx_round_rect(x + 18 + (QS_W - 36) * qs_bright / 100 - 7, sy + 15, 14, 14, 7,
+    gfx_round_rect(x + 18, sy + 20, (QS_W - 36) * bright / 100, 6, 3, C_ACCENT);
+    gfx_round_rect(x + 18 + (QS_W - 36) * bright / 100 - 7, sy + 15, 14, 14, 7,
                    C_WHITE);
-    gfx_round_rect(x + 18 + (QS_W - 36) * qs_bright / 100 - 8, sy + 14, 16, 16, 8,
+    gfx_round_rect(x + 18 + (QS_W - 36) * bright / 100 - 8, sy + 14, 16, 16, 8,
                    C_ACCENT_DEEP);
-    gfx_round_rect(x + 18 + (QS_W - 36) * qs_bright / 100 - 6, sy + 16, 12, 12, 6,
+    gfx_round_rect(x + 18 + (QS_W - 36) * bright / 100 - 6, sy + 16, 12, 12, 6,
                    C_WHITE);
 
     sy += 56;
@@ -9543,32 +9555,62 @@ static int qs_click(int mx, int my, int W, int H)
         return 1;
     }
 
-    int on[7] = { qs_wifi, qs_bt, qs_air, qs_saver, qs_access, qs_project,
-                  night_light };
-    for (int i = 0; i < 7; i++) {
+    int on[8] = { settings_wifi_enabled(), settings_bt(), settings_airplane(),
+                  settings_saver(), settings_accessibility(), settings_project() != 0,
+                  settings_night_light(), settings_dnd() };
+    for (int i = 0; i < 8; i++) {
         int col = i % 3, row = i / 3;
         int tx = x + 16 + col * (QS_TILE_W + QS_GAP);
         int ty = y + 44 + row * (QS_TILE_H + QS_GAP);
         if (mx >= tx && mx < tx + QS_TILE_W && my >= ty && my < ty + QS_TILE_H) {
-            on[i] = !on[i];
-            qs_wifi = on[0]; qs_bt = on[1]; qs_air = on[2];
-            qs_saver = on[3]; qs_access = on[4]; qs_project = on[5];
-            night_light = on[6];
-            static const char *const names[7] = {
+            int next = !on[i];
+            static const char *const names[8] = {
                 "wifi", "bluetooth", "airplane", "saver", "accessibility", "project",
-                "nightlight"
+                "nightlight", "dnd"
             };
+            if (i == 5) {
+                int mode = (settings_project() + 1) % 4;
+                settings_set_project(mode);
+                next = mode != 0;
+                serial_write("wm: project mode=");
+                serial_write_dec((uint64_t)mode);
+                serial_write("\n");
+            } else if (i == 0) {
+                settings_set_wifi_on(next);
+            } else if (i == 1) {
+                settings_set_bt(next);
+            } else if (i == 2) {
+                settings_set_airplane(next);
+            } else if (i == 3) {
+                settings_set_saver(next);
+            } else if (i == 4) {
+                settings_set_accessibility(next);
+            } else if (i == 6) {
+                settings_set_night_light(next);
+            } else {
+                settings_dnd_set(next, settings_dnd_start_h(), settings_dnd_end_h());
+                serial_write(next ? "notif: dnd on " : "notif: dnd off ");
+                serial_write_dec((uint64_t)settings_dnd_start_h());
+                serial_write("-");
+                serial_write_dec((uint64_t)settings_dnd_end_h());
+                serial_write("\n");
+                if (!next) notif_quiet_flush();
+            }
+            on[i] = next;
             klog("wm: quickset %s %s", names[i], on[i] ? "on" : "off");
+            painted_once = 0;
             return 1;
         }
     }
 
     int sy = y + 44 + 3 * QS_TILE_H + QS_GAP + 22;
     if (my >= sy + 8 && my < sy + 34 && mx >= x + 18 && mx < x + QS_W - 18) {
-        qs_bright = (mx - x - 18) * 100 / (QS_W - 36);
-        if (qs_bright < 0) qs_bright = 0;
-        if (qs_bright > 100) qs_bright = 100;
-        klog("wm: brightness %d", qs_bright);
+        int v = (mx - x - 18) * 100 / (QS_W - 36);
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        settings_set_brightness(v);
+        klog("wm: brightness %d", v);
+        painted_once = 0;
         return 1;
     }
     sy += 56;
@@ -9588,7 +9630,7 @@ static int qs_click(int mx, int my, int W, int H)
         klog("wm: volume %d", v);
         return 1;
     }
-    int ty2 = (y + 44 + 2 * QS_TILE_H + QS_GAP + 22) + 56 + 40;
+    int ty2 = (y + 44 + 3 * QS_TILE_H + QS_GAP + 22) + 56 + 40;
     if (mx >= x + 18 && mx < x + QS_W - 18) {
         if (my >= ty2 && my < ty2 + 16) { settings_set_sound(!settings_sound()); audio_set_ui_enabled(settings_sound()); klog("wm: quickset sound %s", settings_sound() ? "on" : "off"); return 1; }
         if (my >= ty2 + 18 && my < ty2 + 34) { settings_toggle_theme(); klog("wm: quickset theme"); return 1; }
@@ -14708,6 +14750,20 @@ void desktop_frame(void)
         draw_tray_hidden(W, H);        /* hidden icons hang above the chevron */
     if (cal_open)
         draw_calendar(W, H);           /* the flyout hangs above the bar    */
+    {
+        int pm = settings_project();
+        if (pm == 3) {
+            gfx_fill(0, 0, W, H, C_BLACK);
+            const char *pl = "Écran 2 uniquement — projection active";
+            gfx_text_ui((W - gfx_text_ui_width(pl)) / 2, H / 2 - 10, pl, C_WHITE);
+        } else if (pm > 0) {
+            const char *pl = pm == 1 ? "Projection : Dupliquer" : "Projection : Étendre";
+            int pw = gfx_text_ui_width(pl) + 28;
+            int px = (W - pw) / 2;
+            gfx_round_rect(px, 12, pw, 28, 6, C_BLACK);
+            gfx_text_ui(px + 14, 19, pl, C_WHITE);
+        }
+    }
     if (qs_open)
         draw_quicksettings(W, H);
     if (mixer_open)
@@ -14736,8 +14792,16 @@ void desktop_frame(void)
         draw_clock_ctx();
     draw_switcher(W, H);               /* and the switcher above everything */
     fileclip_draw(W, H);               /* overwrite prompt or progress window */
-    if (night_light)
+    if (settings_night_light())
         gfx_blend_rect(0, 0, W, H, gfx_rgb(0xFF, 0xC8, 0x64), 60);
+    {
+        int br = settings_brightness();
+        if (br < 100) {
+            int alpha = (100 - br) * 2;
+            if (alpha > 200) alpha = 200;
+            if (alpha > 0) gfx_blend_rect(0, 0, W, H, C_BLACK, alpha);
+        }
+    }
     dnd_draw_overlay(mx, my, W, H);
     if (snip_mode) {
         if (snip_mode == 2) {
