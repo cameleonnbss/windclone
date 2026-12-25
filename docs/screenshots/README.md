@@ -81,14 +81,14 @@ The 0.1.430 set (beta):
 | `parametres-son.png` | Settings > Son with the volume slider |
 | `parametres-son-muet.png` | Settings > Son with mute enabled |
 
-The 0.1.472 Unix base set (captured from QEMU with the Windows cmd terminal
-still the default shell):
+The Unix base set, regenerated at 0.1.502 with the `unixshots` scenario
+(captured from QEMU with the Windows cmd terminal still the default shell):
 
-| File | Scenario |
+| File | Contents |
 |---|---|
 | `unix-shell.png` | `/bin/sh` in the cmd terminal: variables, `cd`/`pwd`, redirects, pipes, `&&`/`||`, globbing |
 | `unix-tools.png` | Unix tools in `/bin`: `uname -a`, `which ls`, `wc -l`, `head -n`, and the Rust `/bin/rusthello` |
-| `unix-proc-sys.png` | `/proc` and `/sys`: `/proc/*` glob, uptime, meminfo, self, `sys/kernel/ostype` and `osrelease` (the current kernel also exposes dynamic `/proc/<pid>/status`, `stat`, `comm` and `cmdline`) |
+| `unix-proc-sys.png` | writable `/sys/kernel/hostname`, `/sys/class/*` and `/sys/devices/*` entries, and `/bin/systest` (which checks `/proc/<pid>/fd`, `/proc/<pid>/maps`, hostname write and the sysfs tree) |
 | `unix-elf-rust.png` | ELF loader launching `/bin/hello`, the Rust component, `sed` and `ps` through `sh` |
 
 The account names in the captures are the default local account `user` and the
@@ -96,4 +96,6 @@ test accounts `bob` and `visiteur`. No user name from a real person is stored
 or shown.
 
 The captures come from a 1024x768 framebuffer with builds from 0.1.42x up
-to `0.1.478`. The source captures are kept in `captures/`.
+to `0.1.502`. The Unix set is regenerated with
+`python3 tools/qemu-desktop.py windclone.iso unixshots`. The source captures
+are kept in `captures/`.
