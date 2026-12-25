@@ -17145,6 +17145,120 @@ def run_accountphoto_scenario(iso, shot=None):
     print("    ok: accountphoto -> photo /Images/aube.png, nom affiche Alice, type Standard, cookies listes/effaces, persistance apres redemarrage")
 
 
+def run_tabreboot_scenario(iso, shot=None):
+    """Notepad and Explorer tabs, their active tab and folders survive a real
+    reboot through the power menu; closing the active Notepad tab persists too."""
+    disk = _fresh_disk("tabreboot")
+    log1, mon1, qmp1 = ("/tmp/wc-tabreboot-boot1.log",
+                        "/tmp/wc-tabreboot-boot1-mon", "/tmp/wc-tabreboot-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 40)
+        mon.key("ctrl-o")
+        _settings_wait_after(log1, mark, r"wm: notewin dialog / \d+ entries", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/lisez-moi.txt")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"wm: notewin opened /docs/lisez-moi\.txt \d+ bytes", 20)
+        time.sleep(0.3)
+        # Second tab with unsaved text, then switch back to tab 1: active tab
+        # and both documents must survive the reboot.
+        mark = _log_size(log1)
+        mon.key("ctrl-t")
+        _settings_wait_after(log1, mark, r"notewin: tab new 2", 20)
+        time.sleep(0.3)
+        mon.type_text("Deuxieme document")
+        _settings_wait_after(log1, mark, r"notewin: status line 1 col \d+", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(200, 127)
+        _settings_wait_after(log1, mark, r"notewin: tab switch 1", 20)
+        time.sleep(0.3)
+        # Explorer: tab 1 on Bureau, tab 2 on Documents, active back on tab 1.
+        mark = _log_size(log1)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log1)
+        mon.click(120, 219)
+        _settings_wait_after(log1, mark, r"explorer: nav pane select Bureau", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer address Bureau\r?\n", 20)
+        mark = _log_size(log1)
+        mon.key("ctrl-t")
+        _settings_wait_after(log1, mark, r"explorer: tab new Bureau", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer tab new 2", 20)
+        mark = _log_size(log1)
+        mon.click(120, 309)
+        _settings_wait_after(log1, mark, r"wm: explorer address docs\r?\n", 20)
+        mark = _log_size(log1)
+        mon.click(166, 108)
+        _settings_wait_after(log1, mark, r"explorer: tab switch 1/2", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer address Bureau\r?\n", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-tabreboot-avant.png")
+        # Real reboot from the Start menu power menu.
+        sx, sy = _wc_start_button(log1, H)
+        mark = _log_size(log1)
+        mon.click(sx, sy)
+        _settings_wait_after(log1, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait_after(log1, mark, r"wm: power menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(W - 117, H - TASKBAR_H - 67)
+        _settings_wait_after(log1, mark, r"wm: power reboot confirm", 20)
+        time.sleep(0.2)
+        mark = _log_size(log1)
+        try:
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        _settings_wait_after(log1, mark, r"power: reboot requested", 20)
+        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2, qmp2 = ("/tmp/wc-tabreboot-boot2.log",
+                        "/tmp/wc-tabreboot-boot2-mon", "/tmp/wc-tabreboot-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _ui_run_open(mon2, log2, "notepad", r"wm: note opened via shell", 40)
+        _settings_wait_after(log2, mark, r"notewin: session restored 2 tabs \d+ bytes", 20)
+        _settings_wait_after(log2, mark, r"notewin: session restored active tab 1", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-tabreboot-note.png")
+        # Closing the clean restored tab 1 leaves the second document.
+        mark = _log_size(log2)
+        mon2.key("ctrl-w")
+        _settings_wait_after(log2, mark, r"notewin: tab closed 1", 20)
+        mark = _log_size(log2)
+        mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log2, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log2, mark, r"explorer: tabs restored 2 active 1", 20)
+        _settings_wait_after(log2, mark, r"wm: explorer tabs restored 2 active 1", 20)
+        _settings_wait_after(log2, mark, r"wm: explorer address Bureau\r?\n", 20)
+        time.sleep(0.4)
+        mark = _log_size(log2)
+        mon2.click(288, 108)
+        _settings_wait_after(log2, mark, r"explorer: tab switch 2/2", 20)
+        _settings_wait_after(log2, mark, r"wm: explorer address docs\r?\n", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-tabreboot-explorer.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: tabreboot -> onglets Bloc-notes (2, onglet actif 1) et Explorateur (2, actif 1, Bureau/docs) restaures apres redemarrage reel")
+
+
 def run_notetabs_scenario(iso, shot=None):
     """Notepad tabs: file name in the tab, + opens a document, x and Ctrl+W
     close it, and a modified tab asks for confirmation first."""
@@ -24672,6 +24786,7 @@ def main():
             ("audiorec", run_audiorec_scenario),
             ("accountphoto", run_accountphoto_scenario),
             ("notetabs", run_notetabs_scenario),
+            ("tabreboot", run_tabreboot_scenario),
             ("extabs", run_extabs_scenario),
             ("newtabpage", run_newtabpage_scenario),
             ("weathernet", run_weathernet_scenario),

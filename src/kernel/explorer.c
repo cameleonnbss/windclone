@@ -174,6 +174,19 @@ static int  ex_hist_i = -1;
 static char ex_tab_hist[4][16][96];
 static int  ex_tab_hist_n[4];
 static int  ex_tab_hist_i[4];
+/* Tabs and their histories saved in /explorer.ini for each Explorer window. */
+struct ex_saved_tabset {
+    int valid;
+    int count, active;
+    char path[4][128];
+    char hist[4][16][96];
+    int hist_n[4], hist_i[4];
+};
+static struct ex_saved_tabset ex_saved_tabs[2];
+static int ex_saved_tabs_loaded = 0;
+static int ex_live[2];
+static int ex_saved_tabs_parse_file(void);
+static int ex_saved_tabs_apply(int inst);
 /* Lot 30: tab drag reorder, middle-click close and last-closed reopen. */
 static int  ex_tab_drag_from = -1, ex_tab_drag_x0, ex_tab_drag_active, ex_tab_drag_target = -1;
 static int  ex_tab_drop_hot = -1;
@@ -1829,6 +1842,42 @@ static void ex_tab_sync_hist(void)
     for (int i = 0; i < ex_hist_n && i < 16; i++)
         ex_copy(ex_tab_hist[ex_tab_active][i], 96, ex_hist[i]);
 }
+static void ex_tabs_save_live(int inst)
+{
+    if (inst < 0 || inst > 1) inst = 0;
+    if (!ex_live[inst]) return;
+    ex_tab_sync_hist();
+    if (ex_tab_active >= 0 && ex_tab_active < 4)
+        ex_copy(ex_tab_path[ex_tab_active], 128, ex_path);
+    struct ex_saved_tabset *s = &ex_saved_tabs[inst];
+    s->valid = 1;
+    s->count = ex_tab_count < 1 ? 1 : (ex_tab_count > 4 ? 4 : ex_tab_count);
+    s->active = ex_tab_active < 0 ? 0 : ex_tab_active;
+    if (s->active >= s->count) s->active = s->count - 1;
+    for (int i = 0; i < 4; i++) {
+        s->path[i][0] = '\0';
+        s->hist_n[i] = 0;
+        s->hist_i[i] = 0;
+        for (int j = 0; j < 16; j++) s->hist[i][j][0] = '\0';
+    }
+    for (int i = 0; i < s->count; i++) {
+        ex_copy(s->path[i], 128, ex_tab_path[i]);
+        int hn = ex_tab_hist_n[i];
+        if (hn < 0) hn = 0;
+        if (hn > 16) hn = 16;
+        if (hn <= 0) {
+            ex_copy(s->hist[i][0], 96, s->path[i]);
+            hn = 1;
+            ex_tab_hist_i[i] = 0;
+        }
+        s->hist_n[i] = hn;
+        int hi = ex_tab_hist_i[i];
+        if (hi < 0 || hi >= hn) hi = hn - 1;
+        s->hist_i[i] = hi;
+        for (int j = 0; j < hn; j++)
+            ex_copy(s->hist[i][j], 96, ex_tab_hist[i][j]);
+    }
+}
 static void ex_tab_load_hist(void)
 {
     if (ex_tab_active < 0 || ex_tab_active >= 4) return;
@@ -1917,6 +1966,7 @@ static void ex_tab_new_same(void)
     ex_sel = -1; ex_page = 0;
     ex_filters_reset();
     ex_scan();
+    ex_path_save();
     klog("wm: explorer tab new %d", ex_tab_count);
     serial_write("explorer: tab new ");
     serial_write(ex_path[0] ? ex_path : "C:\\");
@@ -2025,8 +2075,59 @@ static void ex_buf_dec(char *buf, int *n, unsigned v, int cap)
     while (d > 0 && *n < cap - 1) buf[(*n)++] = tmp[--d];
 }
 
+static void ex_tabs_append(char *buf, int *n, int cap)
+{
+    for (int inst = 0; inst < 2; inst++) {
+        struct ex_saved_tabset *s = &ex_saved_tabs[inst];
+        if (!s->valid) continue;
+        ex_buf_str(buf, n, "i", cap);
+        ex_buf_dec(buf, n, (unsigned)inst, cap);
+        ex_buf_str(buf, n, "tabs=", cap);
+        ex_buf_dec(buf, n, (unsigned)s->count, cap);
+        ex_buf_str(buf, n, "/", cap);
+        ex_buf_dec(buf, n, (unsigned)s->active, cap);
+        ex_buf_str(buf, n, "\n", cap);
+        for (int i = 0; i < s->count; i++) {
+            ex_buf_str(buf, n, "i", cap);
+            ex_buf_dec(buf, n, (unsigned)inst, cap);
+            ex_buf_str(buf, n, "tab", cap);
+            ex_buf_dec(buf, n, (unsigned)i, cap);
+            ex_buf_str(buf, n, "=", cap);
+            ex_buf_str(buf, n, s->path[i], cap);
+            ex_buf_str(buf, n, "\n", cap);
+            ex_buf_str(buf, n, "i", cap);
+            ex_buf_dec(buf, n, (unsigned)inst, cap);
+            ex_buf_str(buf, n, "tab", cap);
+            ex_buf_dec(buf, n, (unsigned)i, cap);
+            ex_buf_str(buf, n, "hn=", cap);
+            ex_buf_dec(buf, n, (unsigned)s->hist_n[i], cap);
+            ex_buf_str(buf, n, "\n", cap);
+            ex_buf_str(buf, n, "i", cap);
+            ex_buf_dec(buf, n, (unsigned)inst, cap);
+            ex_buf_str(buf, n, "tab", cap);
+            ex_buf_dec(buf, n, (unsigned)i, cap);
+            ex_buf_str(buf, n, "hi=", cap);
+            ex_buf_dec(buf, n, (unsigned)s->hist_i[i], cap);
+            ex_buf_str(buf, n, "\n", cap);
+            for (int j = 0; j < s->hist_n[i]; j++) {
+                ex_buf_str(buf, n, "i", cap);
+                ex_buf_dec(buf, n, (unsigned)inst, cap);
+                ex_buf_str(buf, n, "tab", cap);
+                ex_buf_dec(buf, n, (unsigned)i, cap);
+                ex_buf_str(buf, n, "h", cap);
+                ex_buf_dec(buf, n, (unsigned)j, cap);
+                ex_buf_str(buf, n, "=", cap);
+                ex_buf_str(buf, n, s->hist[i][j], cap);
+                ex_buf_str(buf, n, "\n", cap);
+            }
+        }
+    }
+}
+
 static void ex_path_save(void)
 {
+    if (!ex_saved_tabs_loaded) ex_saved_tabs_parse_file();
+    ex_tabs_save_live(ex_cur_inst);
     /* A path change first adopts that folder's own view/sort, then records
      * the current state under it. View/sort clicks keep the same path and
      * only update the entry. */
@@ -2038,7 +2139,7 @@ static void ex_path_save(void)
     ex_last_valid = 1;
     ex_copy(ex_last_path, (int)sizeof ex_last_path, ex_path);
 
-    static char buf[2048];
+    static char buf[32768];
     int n = 0;
     int cap = (int)sizeof buf;
     ex_buf_str(buf, &n, "path=", cap);
@@ -2075,14 +2176,15 @@ static void ex_path_save(void)
         ex_buf_str(buf, &n, ex_quick[i], cap);
         ex_buf_str(buf, &n, "\n", cap);
     }
+    ex_tabs_append(buf, &n, cap);
     buf[n] = '\0';
     state_save(EX_STATE, buf, n);
 }
 
 static int ex_path_restore(void)
 {
-    static char buf[2048];
-    int len = state_load(EX_STATE, buf, (int)sizeof buf);
+    static char buf[32768];
+    int len = state_load(EX_STATE, buf, (int)sizeof buf - 1);
     if (len <= 0) return 0;
     char p[96]; int pn = 0, have_path = 0;
     int gview = ex_view, gsort = 0, gasc = 1;
@@ -2188,6 +2290,157 @@ static int ex_path_restore(void)
     serial_write_dec((uint64_t)ex_show_ext);
     serial_write(" hidden ");
     serial_write_dec((uint64_t)ex_show_hidden);
+    serial_write("\n");
+    return 1;
+}
+
+static int ex_read_uint_str(const char **pp, int *out)
+{
+    const char *p = *pp;
+    if (*p < '0' || *p > '9') return 0;
+    int v = 0;
+    while (*p >= '0' && *p <= '9') {
+        if (v < 1000000) v = v * 10 + (*p - '0');
+        p++;
+    }
+    *pp = p;
+    *out = v;
+    return 1;
+}
+
+static int ex_saved_tabs_parse_file(void)
+{
+    ex_saved_tabs_loaded = 1;
+    for (int inst = 0; inst < 2; inst++) {
+        struct ex_saved_tabset *s = &ex_saved_tabs[inst];
+        s->valid = 0; s->count = 1; s->active = 0;
+        for (int i = 0; i < 4; i++) {
+            s->path[i][0] = '\0';
+            s->hist_n[i] = 0; s->hist_i[i] = 0;
+            for (int j = 0; j < 16; j++) s->hist[i][j][0] = '\0';
+        }
+    }
+    static char rbuf[32768];
+    int len = state_load(EX_STATE, rbuf, (int)sizeof rbuf - 1);
+    if (len <= 0) return 0;
+    int pos = 0;
+    while (pos < len) {
+        int e = pos;
+        while (e < len && rbuf[e] != '\n' && rbuf[e] != '\r') e++;
+        int ll = e - pos;
+        if (ll > 250) ll = 250;
+        char line[256];
+        for (int i = 0; i < ll; i++) line[i] = rbuf[pos + i];
+        line[ll] = '\0';
+        const char *p = line;
+        if (p[0] == 'i' && (p[1] == '0' || p[1] == '1')) {
+            int inst = p[1] - '0';
+            p += 2;
+            struct ex_saved_tabset *s = &ex_saved_tabs[inst];
+            if (strncmp(p, "tabs=", 5) == 0) {
+                p += 5;
+                int cnt = 0, act = 0;
+                if (ex_read_uint_str(&p, &cnt) && *p == '/') {
+                    p++;
+                    if (ex_read_uint_str(&p, &act)) {
+                        s->count = cnt; s->active = act; s->valid = 1;
+                    }
+                }
+            } else if (strncmp(p, "tab", 3) == 0) {
+                p += 3;
+                int tab = -1;
+                if (!ex_read_uint_str(&p, &tab) || tab < 0 || tab > 3) {
+                    /* ignore malformed tab line */
+                } else if (*p == '=') {
+                    ex_copy(s->path[tab], 128, p + 1);
+                } else if (*p == 'h') {
+                    p++;
+                    if (p[0] == 'n' && p[1] == '=') {
+                        p += 2;
+                        int v = 0;
+                        if (ex_read_uint_str(&p, &v)) s->hist_n[tab] = v;
+                    } else if (p[0] == 'i' && p[1] == '=') {
+                        p += 2;
+                        int v = 0;
+                        if (ex_read_uint_str(&p, &v)) s->hist_i[tab] = v;
+                    } else {
+                        int j = -1;
+                        if (ex_read_uint_str(&p, &j) && j >= 0 && j < 16 && *p == '=')
+                            ex_copy(s->hist[tab][j], 96, p + 1);
+                    }
+                }
+            }
+        }
+        pos = e;
+        while (pos < len && (rbuf[pos] == '\n' || rbuf[pos] == '\r')) pos++;
+    }
+    int any = 0;
+    for (int inst = 0; inst < 2; inst++) {
+        struct ex_saved_tabset *s = &ex_saved_tabs[inst];
+        if (!s->valid) continue;
+        any = 1;
+        if (s->count < 1) s->count = 1;
+        if (s->count > 4) s->count = 4;
+        if (s->active < 0) s->active = 0;
+        if (s->active >= s->count) s->active = s->count - 1;
+        for (int i = 0; i < s->count; i++) {
+            int hn = s->hist_n[i];
+            if (hn < 0) hn = 0;
+            if (hn > 16) hn = 16;
+            if (hn <= 0) {
+                ex_copy(s->hist[i][0], 96, s->path[i]);
+                hn = 1;
+                s->hist_i[i] = 0;
+            }
+            s->hist_n[i] = hn;
+            int hi = s->hist_i[i];
+            if (hi < 0 || hi >= hn) hi = hn - 1;
+            s->hist_i[i] = hi;
+        }
+    }
+    return any;
+}
+
+static int ex_saved_tabs_apply(int inst)
+{
+    if (inst < 0 || inst > 1) inst = 0;
+    if (!ex_saved_tabs_loaded) ex_saved_tabs_parse_file();
+    struct ex_saved_tabset *s = &ex_saved_tabs[inst];
+    if (!s->valid) return 0;
+    ex_tab_count = s->count;
+    ex_tab_active = s->active;
+    for (int i = 0; i < 4; i++) {
+        ex_copy(ex_tab_path[i], 128, i < s->count ? s->path[i] : "");
+        ex_tab_hist_n[i] = i < s->count ? s->hist_n[i] : 0;
+        ex_tab_hist_i[i] = i < s->count ? s->hist_i[i] : -1;
+        for (int j = 0; j < 16; j++)
+            ex_copy(ex_tab_hist[i][j], 96, (i < s->count && j < s->hist_n[i]) ? s->hist[i][j] : "");
+    }
+    ex_copy(ex_path, (int)sizeof ex_path, ex_tab_path[ex_tab_active]);
+    ex_hist_n = ex_tab_hist_n[ex_tab_active];
+    ex_hist_i = ex_tab_hist_i[ex_tab_active];
+    if (ex_hist_n <= 0 || ex_hist_i < 0 || ex_hist_i >= ex_hist_n) {
+        ex_copy(ex_hist[0], 96, ex_path);
+        ex_hist_n = 1; ex_hist_i = 0;
+    }
+    for (int i = 0; i < ex_hist_n; i++)
+        ex_copy(ex_hist[i], 96, ex_tab_hist[ex_tab_active][i]);
+    ex_tab_drag_from = -1; ex_tab_drag_active = 0; ex_tab_drag_target = -1;
+    serial_write("explorer: tabs restored ");
+    serial_write_dec((uint64_t)ex_tab_count);
+    serial_write(" active ");
+    serial_write_dec((uint64_t)(ex_tab_active + 1));
+    serial_write("\n");
+    for (int i = 0; i < ex_tab_count; i++) {
+        serial_write("explorer: tab restored ");
+        serial_write_dec((uint64_t)(i + 1));
+        serial_write(" ");
+        serial_write(ex_tab_path[i][0] ? ex_tab_path[i] : "C:\\");
+        serial_write("\n");
+    }
+    klog("wm: explorer tabs restored %d active %d", ex_tab_count, ex_tab_active + 1);
+    serial_write("wm: explorer address ");
+    serial_write(ex_path[0] ? ex_path : "C:\\");
     serial_write("\n");
     return 1;
 }
@@ -7752,10 +8005,15 @@ static void ex_open_at_do(const char *path)
         return;
     ex_filters_reset(); ex_search_edit = 0;
     ex_copy(ex_path, (int)sizeof ex_path, path);
-    if (strcmp(path, "docs") == 0 && ex_cur_inst == 0)
+    if (strcmp(path, "docs") == 0 && ex_cur_inst == 0) {
         ex_path_restore();
-    else
+        ex_saved_tabs_apply(0);
+    } else if (strcmp(path, "docs") == 0 && ex_cur_inst == 1) {
+        if (!ex_saved_tabs_apply(1))
+            ex_path_save();
+    } else {
         ex_path_save();
+    }
     ex_hist_push(ex_path);
     ex_sel = -1;
     ex_page = 0;
@@ -7769,6 +8027,7 @@ void explorer_reset_instance(int inst)
 {
     if (inst < 0 || inst > 1) return;
     if (ex_st_valid[ex_cur_inst]) ex_state_capture(&ex_st[ex_cur_inst]);
+    ex_live[inst] = 0;
     ex_cur_inst = inst;
     ex_state_default();
     ex_st_valid[inst] = 1;
@@ -7776,9 +8035,23 @@ void explorer_reset_instance(int inst)
     ex_save_current();
 }
 
+void explorer_session_save(void)
+{
+    int inst = ex_cur_inst;
+    if (!ex_live[inst]) {
+        if (ex_live[0]) inst = 0;
+        else if (ex_live[1]) inst = 1;
+        else return;
+        ex_inst_enter(inst);
+    }
+    ex_path_save();
+}
+
 void explorer_open_at_inst(int inst, const char *path)
 {
     ex_inst_enter(inst);
+    if (inst < 0 || inst > 1) inst = 0;
+    ex_live[inst] = 1;
     ex_open_at_do(path);
     if (inst > 0) {
         ex_scan();

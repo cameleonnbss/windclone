@@ -250,9 +250,9 @@ static void note_state_save(void){
     for (int i = 0; i < ntab; i++) {
         struct ntab *t = &tabs[i];
         char lab[16];
-        const char *keys[5] = { "dirty=", "hasfile=", "caret=", "scroll=", "len=" };
-        int vals[5] = { t->dirty, t->has_file, t->caret, t->scroll, t->buf_len };
-        for (int k = 0; k < 5; k++) {
+        const char *keys[6] = { "dirty=", "hasfile=", "caret=", "scroll=", "len=", "enc=" };
+        int vals[6] = { t->dirty, t->has_file, t->caret, t->scroll, t->buf_len, t->enc };
+        for (int k = 0; k < 6; k++) {
             lab[0] = (char)('0' + i); lab[1] = '\0';
             int x = 0; char buf[16];
             while (lab[x]) { buf[x] = lab[x]; x++; }
@@ -328,6 +328,7 @@ static int note_state_load(void){
             else if (ns_read_int(line + 1, "hasfile=", &v)) tabs[ti].has_file = v;
             else if (ns_read_int(line + 1, "caret=", &v)) { tabs[ti].caret = v; }
             else if (ns_read_int(line + 1, "scroll=", &v)) tabs[ti].scroll = v;
+            else if (ns_read_int(line + 1, "enc=", &v)) { if (v < 0 || v > 3) v = 0; tabs[ti].enc = v; }
             else if (strncmp(line + 1, "file=", 5) == 0) {
                 const char *f = line + 6; int q = 0;
                 while (f[q] && q < 127) { tabs[ti].filename[q] = f[q]; q++; }
@@ -345,6 +346,9 @@ static int note_state_load(void){
     serial_write(" tabs ");
     serial_write_dec((uint64_t)buf_len);
     serial_write(" bytes\n");
+    serial_write("notewin: session restored active tab ");
+    serial_write_dec((uint64_t)(curtab + 1));
+    serial_write("\n");
     if (loaded_font) {
         serial_write("notewin: font restored ");
         serial_write_dec((uint64_t)font_sel);
@@ -971,6 +975,7 @@ static void tab_load(int idx){
 static void tab_switch(int idx){
     if(idx<0 || idx>=ntab || idx==curtab) return;
     tab_save(); curtab=idx; tab_load(curtab);
+    note_state_save();
     serial_write("notewin: tab switch "); serial_write_dec((uint64_t)(curtab+1)); serial_write("\n");
 }
 static void tab_new(void){
@@ -988,11 +993,17 @@ static void tab_new(void){
 static void tab_close(void){
     if(ntab<=1){
         reset_doc(); has_file=0; filename[0]='\0'; tab_save();
+        note_state_save();
         serial_write("notewin: tab cleared 1\n");
         return;
     }
+    if (tabs[curtab].buf) { kfree(tabs[curtab].buf); tabs[curtab].buf = NULL; }
     for(int i=curtab;i<ntab-1;i++) tabs[i]=tabs[i+1];
     ntab--;
+    if (tabs[ntab].buf) tabs[ntab].buf = NULL;
+    tabs[ntab].buf_cap = tabs[ntab].buf_len = 0;
+    tabs[ntab].caret = tabs[ntab].scroll = tabs[ntab].dirty = tabs[ntab].has_file = 0;
+    tabs[ntab].filename[0] = '\0';
     if(curtab>=ntab) curtab=ntab-1;
     tab_load(curtab);
     note_state_save();
@@ -1035,7 +1046,7 @@ static void tab_close_request(int idx)
     }
     tab_close();
 }
-static void do_new(void){ reset_doc(); doc_enc=0; save_ansi=0; has_file=0; filename[0]='\0'; tab_save(); }
+static void do_new(void){ reset_doc(); doc_enc=0; save_ansi=0; has_file=0; filename[0]='\0'; tab_save(); note_state_save(); }
 static int note_is_utf8_valid(const unsigned char *b, int n)
 {
     int i = 0;
@@ -1187,6 +1198,7 @@ static void do_open_path(const char *p){
     set_filename(p); has_file = 1;
     desktop_note_recent(p);
     tab_save();
+    note_state_save();
     serial_write("notewin: opened encoding ");
     serial_write(note_enc_name(enc));
     serial_write("\n");
@@ -1682,6 +1694,7 @@ void notewin_open(const char *path){
 }
 
 int notewin_active(void){ return active; }
+void notewin_session_save(void){ if(active) note_state_save(); }
 void notewin_close(void){ if(!active) return; note_state_save(); active=0; dlg=DLG_NONE; sel_anchor=-1; tab_close_pending=0; }
 int notewin_request_close(void){ if(!active) return 0; note_state_save(); if(dirty){ tab_close_pending=0; dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; } active=0; return 0; }
 
