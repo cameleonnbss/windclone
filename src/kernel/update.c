@@ -5,79 +5,71 @@
 #include "tmpfs.h"
 #include "disk.h"
 #include "state.h"
-#include "sha256.h"
 #include "sysinfo.h"
 #include "serial.h"
 #include "string.h"
+#include "kassert.h"
 
-static const char *hexd = "0123456789abcdef";
-
-/* Parse one header line "key=value\n" from buf[pos..len]. Returns 1 and
- * advances pos past the newline when found, 0 when no more lines. */
-static int next_line(const uint8_t *buf, int len, int *pos, char *line, int cap)
-{
-    int p = *pos, n = 0;
-    if (p >= len) return 0;
-    while (p < len && buf[p] != '\n' && n < cap - 1) line[n++] = (char)buf[p++];
-    line[n] = '\0';
-    if (p < len && buf[p] == '\n') p++;
-    *pos = p;
-    if (n > 0 && line[n - 1] == '\r') line[n - 1] = '\0';
-    return 1;
-}
+/* rust/wc_update.rs: header parsing, version/length checks and SHA-256 over
+ * the payload are implemented in no_std Rust and reached through this C ABI. */
+extern int wc_upd_verify(const uint8_t *buf, int len, char *ver_out,
+                         int ver_cap, int *payload_off, int *payload_len);
 
 int update_verify_package(const uint8_t *buf, int len,
                           char *ver_out, int ver_cap,
                           int *payload_off, int *payload_len)
 {
-    if (!buf || len < 16 || !ver_out || ver_cap < 2)
-        return UPDATE_VERIFY_FORMAT;
-    int pos = 0;
-    char line[160];
-    if (!next_line(buf, len, &pos, line, sizeof line)) return UPDATE_VERIFY_FORMAT;
-    if (strcmp(line, "WCUPD1") != 0) return UPDATE_VERIFY_FORMAT;
+    return wc_upd_verify(buf, len, ver_out, ver_cap, payload_off, payload_len);
+}
 
-    char ver[24]; ver[0] = '\0';
-    char sha[72]; sha[0] = '\0';
-    int plen = -1;
-    while (next_line(buf, len, &pos, line, sizeof line)) {
-        if (line[0] == '\0') break;             /* blank line before payload */
-        if (strncmp(line, "version=", 8) == 0) {
-            int i = 0;
-            while (line[8 + i] && i < (int)sizeof ver - 1) { ver[i] = line[8 + i]; i++; }
-            ver[i] = '\0';
-        } else if (strncmp(line, "sha256=", 7) == 0) {
-            int i = 0;
-            while (line[7 + i] && i < (int)sizeof sha - 1) { sha[i] = line[7 + i]; i++; }
-            sha[i] = '\0';
-        } else if (strncmp(line, "length=", 7) == 0) {
-            plen = 0;
-            const char *q = line + 7;
-            while (*q >= '0' && *q <= '9') { plen = plen * 10 + (*q - '0'); q++; }
-        }
+/* Boot self-test: a one-byte package with SHA-256("x") must verify; a bad
+ * magic, a wrong length and a corrupted payload must each fail with the same
+ * codes the Update page and boot apply path check. */
+void update_rust_selftest(void)
+{
+    static const char pkg[] =
+        "WCUPD1\n"
+        "version=0.1.999\n"
+        "sha256=2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881\n"
+        "length=1\n"
+        "\n"
+        "x";
+    char ver[32];
+    int off = 0, plen = 0;
+    int r = update_verify_package((const uint8_t *)pkg, (int)sizeof pkg - 1,
+                                  ver, (int)sizeof ver, &off, &plen);
+    if (r != UPDATE_VERIFY_OK || strcmp(ver, "0.1.999") != 0 ||
+        plen != 1 || pkg[off] != 'x') {
+        serial_write("rust: wc_update selftest valid package failed\n");
+        panic("rust: wc_update selftest failed");
     }
-    if (!wc_version_valid(ver) || plen < 0) return UPDATE_VERIFY_FORMAT;
-    if (plen == 0 || pos + plen > len) return UPDATE_VERIFY_LENGTH;
-
-    uint8_t digest[32];
-    sha256_ctx c;
-    sha256_init(&c);
-    sha256_update(&c, buf + pos, (size_t)plen);
-    sha256_final(&c, digest);
-    char got[65];
-    for (int i = 0; i < 32; i++) {
-        got[i * 2] = hexd[digest[i] >> 4];
-        got[i * 2 + 1] = hexd[digest[i] & 15];
+    char bad[sizeof pkg];
+    memcpy(bad, pkg, sizeof pkg);
+    bad[0] = 'X';
+    if (update_verify_package((const uint8_t *)bad, (int)sizeof pkg - 1,
+                              ver, (int)sizeof ver, &off, &plen) != UPDATE_VERIFY_FORMAT) {
+        serial_write("rust: wc_update selftest bad magic failed\n");
+        panic("rust: wc_update selftest failed");
     }
-    got[64] = '\0';
-    if (strcmp(got, sha) != 0) return UPDATE_VERIFY_HASH;
-
-    int i = 0;
-    while (ver[i] && i < ver_cap - 1) { ver_out[i] = ver[i]; i++; }
-    ver_out[i] = '\0';
-    if (payload_off) *payload_off = pos;
-    if (payload_len) *payload_len = plen;
-    return UPDATE_VERIFY_OK;
+    memcpy(bad, pkg, sizeof pkg);
+    bad[sizeof pkg - 2] = 'y';            /* payload byte before NUL */
+    if (update_verify_package((const uint8_t *)bad, (int)sizeof pkg - 1,
+                              ver, (int)sizeof ver, &off, &plen) != UPDATE_VERIFY_HASH) {
+        serial_write("rust: wc_update selftest bad hash failed\n");
+        panic("rust: wc_update selftest failed");
+    }
+    static const char badlen[] =
+        "WCUPD1\nversion=0.1.999\n"
+        "sha256=2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881\n"
+        "length=99\n\nx";
+    if (update_verify_package((const uint8_t *)badlen, (int)sizeof badlen - 1,
+                              ver, (int)sizeof ver, &off, &plen) != UPDATE_VERIFY_LENGTH) {
+        serial_write("rust: wc_update selftest bad length failed\n");
+        panic("rust: wc_update selftest failed");
+    }
+    serial_write("rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)\n");
+    serial_write("rust: valid package ok; rejected bad magic, bad length and corrupted payload\n");
+    serial_write("step: rust update ok (wc_update no_std package verifier for update.c)\n");
 }
 
 /* Extract a ustar archive from payload into tmpfs (files only; directories

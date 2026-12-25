@@ -13,6 +13,7 @@
 #include "win11.h"
 #include "explorer_nat.h"
 #include "explorer_filter.h"
+#include "explorer_detail.h"
 #include "settings.h"
 #include "disk.h"
 #include "fat.h"
@@ -127,6 +128,16 @@ static void ex_filters_reset(void) {
     ex_filter[0] = '\0'; ex_filter_len = 0;
     ex_ftype = 0; ex_fdate = 0; ex_fsize = 0;
 }
+/* Column lookup in the C++ detail-view model (explorer_detail.cpp). */
+static const struct ex_detail_col *ex_detail_col_key(
+    const struct ex_detail_col *cols, int n, int key)
+{
+    for (int i = 0; i < n; i++)
+        if (cols[i].key == key)
+            return &cols[i];
+    return cols;
+}
+
 static int  ex_page;
 static uint64_t ex_click_tick;
 static int  ex_click_row = -1;
@@ -1229,39 +1240,43 @@ static void ex_scan(void)
         n = m;
     }
 
-    for (int i = 0; i < n; i++) {
-        for (int j = i + 1; j < n; j++) {
-            int swap = 0;
-            if (ex_rows[i].dir != ex_rows[j].dir)
-                swap = ex_rows[j].dir > ex_rows[i].dir;
-            else {
-                int cmp = 0;
-                if (ex_sort_col == 0) {
-                    cmp = ex_natcmp(ex_rows[i].name, ex_rows[j].name);
-                } else if (ex_sort_col == 1) {
-                    /* modified date, oldest first when ascending */
-                    if (ex_rows[i].mtime < ex_rows[j].mtime) cmp = -1;
-                    else if (ex_rows[i].mtime > ex_rows[j].mtime) cmp = 1;
-                    if (cmp == 0) cmp = ex_natcmp(ex_rows[i].name, ex_rows[j].name);
-                } else if (ex_sort_col == 2) {
-                    cmp = ex_natcmp(ex_type_label(&ex_rows[i]),
-                                    ex_type_label(&ex_rows[j]));
-                    if (cmp == 0) cmp = ex_natcmp(ex_rows[i].name, ex_rows[j].name);
-                } else if (ex_sort_col == 4) {
-                    cmp = ex_natcmp(ex_rows[i].orig, ex_rows[j].orig);
-                    if (cmp == 0) cmp = ex_natcmp(ex_rows[i].name, ex_rows[j].name);
-                } else {
-                    if (ex_rows[i].size < ex_rows[j].size) cmp = -1;
-                    else if (ex_rows[i].size > ex_rows[j].size) cmp = 1;
-                    if (cmp == 0) cmp = ex_natcmp(ex_rows[i].name, ex_rows[j].name);
-                }
-                if (ex_sort_asc) swap = cmp > 0;
-                else swap = cmp < 0;
+    /* Detail-view sorting is the C++ wcex::detail_sort_order component
+     * (explorer_detail.cpp): directories first, then the active column with
+     * a natural name tie-break. Build its key view and apply the returned
+     * permutation in place. */
+    {
+        static struct ex_detail_key keys[EX_MAX];
+        static int order[EX_MAX];
+        static unsigned char moved[EX_MAX];
+        for (int i = 0; i < n; i++) {
+            keys[i].name = ex_rows[i].name;
+            keys[i].type = ex_type_label(&ex_rows[i]);
+            keys[i].orig = ex_rows[i].orig;
+            keys[i].mtime = ex_rows[i].mtime;
+            keys[i].size = ex_rows[i].size;
+            keys[i].is_dir = ex_rows[i].dir ? 1 : 0;
+        }
+        ex_detail_sort_order(keys, n, ex_sort_col, ex_sort_asc, order);
+        for (int i = 0; i < n; i++)
+            moved[i] = 0;
+        for (int i = 0; i < n; i++) {
+            if (moved[i])
+                continue;
+            if (order[i] == i) {
+                moved[i] = 1;
+                continue;
             }
-            if (swap) {
-                struct ex_row t = ex_rows[i];
-                ex_rows[i] = ex_rows[j];
-                ex_rows[j] = t;
+            struct ex_row tmp = ex_rows[i];
+            int cur = i;
+            for (;;) {
+                int src = order[cur];
+                moved[cur] = 1;
+                if (src == i) {
+                    ex_rows[cur] = tmp;
+                    break;
+                }
+                ex_rows[cur] = ex_rows[src];
+                cur = src;
             }
         }
     }
@@ -1396,7 +1411,7 @@ static void ex_open_file(const char *full)
 
     if (ex_ends_with(full, ".exe")) {
         /* A real PE32+ program is handed to the PE loader through the shell's
-         * perun verb (v0.1.502); a file that is not an MZ image keeps the
+         * perun verb (v0.1.508); a file that is not an MZ image keeps the
          * internal /bin app fallback below. */
         if (vfs_exists(full)) {
             int64_t pfd = vfs_open(full);
@@ -5604,45 +5619,22 @@ static void explorer_draw_body(int x, int y, int w, int h)
     int shown = (ex_view == 1) ? icon_rows : vis;
 
     int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0;
-    if (ex_view == 0 && is_bin) {
-        gfx_text_ui(cx0 + 44, ly, "Nom", C_MUTED_CHROME);
-        if (ex_sort_col == 0)
-            gfx_text_ui(cx0 + 44 + gfx_text_ui_width("Nom") + 6, ly,
-                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
-        gfx_text_ui(cx0 + 180, ly, "Emplacement d'origine", C_MUTED_CHROME);
-        if (ex_sort_col == 4)
-            gfx_text_ui(cx0 + 180 + gfx_text_ui_width("Emplacement d'origine") + 4, ly,
-                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
-        gfx_text_ui(cx0 + 350, ly, "Date de suppression", C_MUTED_CHROME);
-        if (ex_sort_col == 1)
-            gfx_text_ui(cx0 + 350 + gfx_text_ui_width("Date de suppression") + 4, ly,
-                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
-        gfx_text_ui(cx0 + 490, ly, "Taille", C_MUTED_CHROME);
-        if (ex_sort_col == 3)
-            gfx_text_ui(cx0 + 490 + gfx_text_ui_width("Taille") + 4, ly,
-                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
-        gfx_fill(cx0 + 8, ly + 18, list_cw - 16, 1, C_BORDER_CHROME);
-    } else if (ex_view == 0) {
-        gfx_text_ui(cx0 + 44, ly, "Nom", C_MUTED_CHROME);
-        if (ex_sort_col == 0)
-            gfx_text_ui(cx0 + 44 + gfx_text_ui_width("Nom") + 6, ly,
-                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
-        gfx_text_ui(cx0 + 178, ly, "Taille", C_MUTED_CHROME);
-        if (ex_sort_col == 3)
-            gfx_text_ui(cx0 + 178 + gfx_text_ui_width("Taille") + 6, ly,
-                        ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
-        gfx_text_ui(cx0 + 250, ly, "Type", C_MUTED_CHROME);
-        if (ex_sort_col == 2)
-            gfx_text_ui(cx0 + 250 + gfx_text_ui_width("Type") + 6,
-                        ly, ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
-        gfx_text_ui(cx0 + 360, ly, "Date", C_MUTED_CHROME);
-        if (ex_sort_col == 1)
-            gfx_text_ui(cx0 + 360 + gfx_text_ui_width("Date") + 6,
-                        ly, ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
-        gfx_fill(cx0 + 8, ly + 18, list_cw - 16, 1, C_BORDER_CHROME);
-    } else {
-        gfx_fill(cx0 + 8, ly + 18, list_cw - 16, 1, C_BORDER_CHROME);
+    /* Column headings come from the C++ detail-view model: normal folders
+     * show Nom/Taille/Type/Date, the recycle bin shows Nom/Emplacement
+     * d'origine/Date de suppression/Taille. The active sort column gets the
+     * arrow at its title's right edge. */
+    const struct ex_detail_col *ex_cols = 0;
+    int ex_ndetail = ex_detail_columns(is_bin ? 1 : 0, &ex_cols);
+    if (ex_view == 0) {
+        for (int ci = 0; ci < ex_ndetail; ci++) {
+            int cx = cx0 + ex_cols[ci].x;
+            gfx_text_ui(cx, ly, ex_cols[ci].title, C_MUTED_CHROME);
+            if (ex_sort_col == ex_cols[ci].key)
+                gfx_text_ui(cx + gfx_text_ui_width(ex_cols[ci].title) + ex_cols[ci].gap,
+                            ly, ex_sort_asc ? "▲" : "▼", C_ACCENT_CHROME);
+        }
     }
+    gfx_fill(cx0 + 8, ly + 18, list_cw - 16, 1, C_BORDER_CHROME);
 
     ex_list_y = list_y;
     ex_vis = shown;
@@ -5663,6 +5655,12 @@ static void explorer_draw_body(int x, int y, int w, int h)
                     list_y + 118, "Utilisez Nouveau dossier pour commencer",
                     C_MUTED_CHROME);
     }
+
+    const struct ex_detail_col *dc_name = ex_detail_col_key(ex_cols, ex_ndetail, 0);
+    const struct ex_detail_col *dc_size = ex_detail_col_key(ex_cols, ex_ndetail, 3);
+    const struct ex_detail_col *dc_type = ex_detail_col_key(ex_cols, ex_ndetail, 2);
+    const struct ex_detail_col *dc_date = ex_detail_col_key(ex_cols, ex_ndetail, 1);
+    const struct ex_detail_col *dc_orig = ex_detail_col_key(ex_cols, ex_ndetail, 4);
 
     if (ex_view == 1) {
         /* Large icons: a grid of 48 px tiles with the name underneath. */
@@ -5754,46 +5752,52 @@ static void explorer_draw_body(int x, int y, int w, int h)
 
             if (ex_view == 0 && is_bin) {
                 if (ex_inline && i == ex_sel) {
-                    gfx_fill(cx0 + 42, ry + 3, 124, 20, C_WHITE_CHROME);
-                    gfx_frame(cx0 + 42, ry + 3, 124, 20, C_ACCENT_CHROME);
-                    gfx_text_ui_ellipsis(cx0 + 46, ry + 6, ex_inline_buf, 116, C_INK_CHROME);
+                    gfx_fill(cx0 + dc_name->x - 2, ry + 3, dc_name->width, 20, C_WHITE_CHROME);
+                    gfx_frame(cx0 + dc_name->x - 2, ry + 3, dc_name->width, 20, C_ACCENT_CHROME);
+                    gfx_text_ui_ellipsis(cx0 + dc_name->x + 2, ry + 6, ex_inline_buf,
+                                         dc_name->width - 8, C_INK_CHROME);
                 } else {
                     { char lbuf[72]; ex_row_label(&ex_rows[i], lbuf, (int)sizeof lbuf);
-                      gfx_text_ui_ellipsis(cx0 + 44, ry + 6, lbuf, 124, C_INK_CHROME); }
+                      gfx_text_ui_ellipsis(cx0 + dc_name->x, ry + 6, lbuf,
+                                           dc_name->width, C_INK_CHROME); }
                 }
-                gfx_text_ui_ellipsis(cx0 + 180, ry + 6,
-                                     ex_rows[i].orig[0] ? ex_rows[i].orig : "-", 160,
-                                     C_MUTED_CHROME);
+                gfx_text_ui_ellipsis(cx0 + dc_orig->x, ry + 6,
+                                     ex_rows[i].orig[0] ? ex_rows[i].orig : "-",
+                                     dc_orig->width, C_MUTED_CHROME);
                 char date[24];
                 ex_fmt_date(ex_rows[i].mtime, date, (int)sizeof date);
-                gfx_text_ui_ellipsis(cx0 + 350, ry + 6, date, 132, C_MUTED_CHROME);
+                gfx_text_ui_ellipsis(cx0 + dc_date->x, ry + 6, date,
+                                     dc_date->width, C_MUTED_CHROME);
                 if (!ex_rows[i].dir) {
                     char sz[20];
                     ex_fmt_size(ex_rows[i].size, sz);
-                    gfx_text_ui(cx0 + 490, ry + 6, sz, C_MUTED_CHROME);
+                    gfx_text_ui(cx0 + dc_size->x, ry + 6, sz, C_MUTED_CHROME);
                 }
             } else if (ex_view == 0) {
                 if (ex_inline && i == ex_sel) {
-                    gfx_fill(cx0 + 42, ry + 3, 130, 20, C_WHITE_CHROME);
-                    gfx_frame(cx0 + 42, ry + 3, 130, 20, C_ACCENT_CHROME);
-                    gfx_text_ui_ellipsis(cx0 + 46, ry + 6, ex_inline_buf, 122,
-                                         C_INK_CHROME);
-                    gfx_fill(cx0 + 46 + gfx_text_ui_width(ex_inline_buf), ry + 6, 1, 14,
-                             C_INK_CHROME);
+                    gfx_fill(cx0 + dc_name->x - 2, ry + 3, dc_name->width, 20, C_WHITE_CHROME);
+                    gfx_frame(cx0 + dc_name->x - 2, ry + 3, dc_name->width, 20, C_ACCENT_CHROME);
+                    gfx_text_ui_ellipsis(cx0 + dc_name->x + 2, ry + 6, ex_inline_buf,
+                                         dc_name->width - 8, C_INK_CHROME);
+                    gfx_fill(cx0 + dc_name->x + 2 + gfx_text_ui_width(ex_inline_buf),
+                             ry + 6, 1, 14, C_INK_CHROME);
                 } else {
                     { char lbuf[72]; ex_row_label(&ex_rows[i], lbuf, (int)sizeof lbuf);
-                      gfx_text_ui_ellipsis(cx0 + 44, ry + 6, lbuf, 130, C_INK_CHROME); }
+                      gfx_text_ui_ellipsis(cx0 + dc_name->x, ry + 6, lbuf,
+                                           dc_name->width, C_INK_CHROME); }
                 }
                 if (!ex_rows[i].dir) {
                     char sz[20];
                     ex_fmt_size(ex_rows[i].size, sz);
-                    gfx_text_ui(cx0 + 178, ry + 6, sz, C_MUTED_CHROME);
+                    gfx_text_ui(cx0 + dc_size->x, ry + 6, sz, C_MUTED_CHROME);
                 }
-                gfx_text_ui_ellipsis(cx0 + 250, ry + 6,
-                                     ex_type_label(&ex_rows[i]), 106, C_MUTED_CHROME);
+                gfx_text_ui_ellipsis(cx0 + dc_type->x, ry + 6,
+                                     ex_type_label(&ex_rows[i]), dc_type->width,
+                                     C_MUTED_CHROME);
                 char date[24];
                 ex_fmt_date(ex_rows[i].mtime, date, (int)sizeof date);
-                gfx_text_ui_ellipsis(cx0 + 360, ry + 6, date, 145, C_MUTED_CHROME);
+                gfx_text_ui_ellipsis(cx0 + dc_date->x, ry + 6, date,
+                                     dc_date->width, C_MUTED_CHROME);
             } else {
                 /* List view: small icon and name only. */
                 if (ex_inline && i == ex_sel) {
@@ -7217,19 +7221,8 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         int ly = ay + 40 + (ex_search_edit ? 78 : 0);
         if (ex_view == 0 && mx >= _cx0 + 8 && mx < _cx0 + list_cw - 8 &&
             my >= ly && my < ly + 22) {
-            int col;
-            if (strcmp(ex_path, tr("recycle_bin")) == 0) {
-                if (mx < _cx0 + 172) col = 0;
-                else if (mx < _cx0 + 344) col = 4;
-                else if (mx < _cx0 + 482) col = 1;
-                else col = 3;
-            } else {
-                if (mx < _cx0 + 178) col = 0;
-                else if (mx < _cx0 + 250) col = 3;
-                else if (mx < _cx0 + 360) col = 2;
-                else col = 1;
-            }
-            ex_sort_by(col);
+            int is_bin = strcmp(ex_path, tr("recycle_bin")) == 0;
+            ex_sort_by(ex_detail_hit_column(is_bin ? 1 : 0, mx - _cx0));
             return 1;
         }
     }

@@ -1,4 +1,4 @@
-/* WindClone — the minimal Win32 runtime (v0.1.502). See win32.h.
+/* WindClone — the minimal Win32 runtime (v0.1.508). See win32.h.
  *
  * Every function here is reached through SYS_WIN32 from a stub in WIN32.DLL.
  * The Windows x64 calling convention puts the first four arguments in rcx,

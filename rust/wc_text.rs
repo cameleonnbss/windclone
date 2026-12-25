@@ -28,6 +28,18 @@ mod wc_clock;
 #[allow(dead_code)]
 mod wc_keys;
 
+// The process scheduler policy (rust/wc_sched.rs) is called by sched.c for
+// weights, levels, quanta, the READY pick and the preemption rule.
+#[path = "wc_sched.rs"]
+#[allow(dead_code)]
+mod wc_sched;
+
+// The staged update package verifier (rust/wc_update.rs) is called by
+// update.c: header parsing, version check, bounds and SHA-256 verification.
+#[path = "wc_update.rs"]
+#[allow(dead_code)]
+mod wc_update;
+
 #[cfg(not(test))]
 extern "C" {
     /// Implemented in src/kernel/rust_text.c: reports the panic and halts.

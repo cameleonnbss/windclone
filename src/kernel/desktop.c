@@ -1872,10 +1872,10 @@ static struct {
     { 28, 268, "Navigateur",  WIN_PROGRAM,  1 },
     { 28, 348, "Corbeille",   WIN_TRASH,    0 },
     { 28, 428, "Installer Windclone", WIN_PROGRAM, 1 },
-    { 268, 28, "Caméra",  WIN_CAMERA, 1 },
-    { 348, 28, "Contacts", WIN_CONTACTS, 1 },
-    { 428, 28, "Téléphone", WIN_PHONE, 1 },
-    { 508, 28, "To Do", WIN_TODO, 1 },
+    { 28, 512, "Caméra",  WIN_CAMERA, 1 },
+    { 108, 512, "Contacts", WIN_CONTACTS, 1 },
+    { 28, 586, "Téléphone", WIN_PHONE, 1 },
+    { 108, 586, "To Do", WIN_TODO, 1 },
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
 static int icon_removed[12];

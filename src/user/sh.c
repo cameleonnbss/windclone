@@ -1125,12 +1125,50 @@ static int run_builtin(struct stage_cmd *c, int child)
 
 /* --- external command execution --------------------------------------- */
 
+/* A script whose first line is #!/bin/mpy runs on the embedded interpreter.
+ * Returns 1 when the file was such a script and wc_exec was attempted, so
+ * the caller reports the usual "cannot execute" only if the exec failed. */
+static int try_mpy_script(struct stage_cmd *c, const char *path, char **envp)
+{
+    long fd = wc_open(path);
+    if (fd < 0)
+        return 0;
+    char head[48];
+    long got = wc_read(fd, head, sizeof head - 1);
+    wc_close(fd);
+    if (got < 3 || head[0] != '#' || head[1] != '!')
+        return 0;
+    int i = 2;
+    while (i < got && (head[i] == ' ' || head[i] == '\t'))
+        i++;
+    static const char want[] = "/bin/mpy";
+    int n = (int)sizeof(want) - 1;
+    if (i + n > got)
+        return 0;
+    for (int k = 0; k < n; k++)
+        if (head[i + k] != want[k])
+            return 0;
+    if (i + n < got && head[i + n] != '\n' && head[i + n] != '\r' &&
+        head[i + n] != ' ' && head[i + n] != '\t')
+        return 0;
+    char *nargv[SH_ARGS_MAX + 2];
+    int na = 0;
+    nargv[na++] = (char *)"/bin/mpy";
+    nargv[na++] = (char *)path;
+    for (int k = 1; k < c->argc && na < SH_ARGS_MAX + 1; k++)
+        nargv[na++] = c->argv[k];
+    nargv[na] = 0;
+    wc_exec("/bin/mpy", na, nargv, envp);
+    return 1;
+}
+
 static void exec_external(struct stage_cmd *c)
 {
     build_env_ptrs();
     const char *name = c->argv[0];
     if (find_ch(name, '/') != 0) {
-        wc_exec(name, c->argc, c->argv, env_ptrs);
+        if (!try_mpy_script(c, name, env_ptrs))
+            wc_exec(name, c->argc, c->argv, env_ptrs);
         err2("sh: ", name, ": cannot execute");
         wc_exit(127);
     }
@@ -1154,7 +1192,8 @@ static void exec_external(struct stage_cmd *c)
             cand[o++] = '/';
             cand[o] = '\0';
             app_strn(cand, &o, sizeof cand, name);
-            wc_exec(cand, c->argc, c->argv, env_ptrs);
+            if (!try_mpy_script(c, cand, env_ptrs))
+                wc_exec(cand, c->argc, c->argv, env_ptrs);
         }
         if (colon == 0)
             break;

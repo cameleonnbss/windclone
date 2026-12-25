@@ -1,4 +1,4 @@
-/* WindClone — the PE32+ loader that actually runs a Windows program (v0.1.502).
+/* WindClone — the PE32+ loader that actually runs a Windows program (v0.1.508).
  *
  * pe.c read a PE header and said what the file was. This file maps it:
  *
@@ -622,7 +622,7 @@ static int build_thunk(uint64_t entry, const uint64_t *callbacks, unsigned ncb)
         return -1;
     b += 0x100;
     n = 0;
-    emit8(b, &n, 0xB8); emit32(b, &n, 92);        /* mov eax, SYS_WIN32_RET */
+    emit8(b, &n, 0xB8); emit32(b, &n, SYS_WIN32_RET); /* mov eax, SYS_WIN32_RET */
     emit8(b, &n, 0xCD); emit8(b, &n, 0x80);
     emit8(b, &n, 0xF4);
     return 0;

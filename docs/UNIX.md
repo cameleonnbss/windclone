@@ -83,14 +83,28 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/<pid>/stat` | One-line pid, comm, state, ppid, pgrp, priority, RSS |
 | `/proc/<pid>/comm` | Process name |
 | `/proc/<pid>/cmdline` | Process command name |
+| `/proc/<pid>/fd` | Directory of the process's open descriptors (`0`, `1`, `2`, pipes, open files) |
+| `/proc/<pid>/fd/<n>` | Symbolic link readable with `readlink`: `/dev/console`, `pipe:[id]` or the opened path |
+| `/proc/<pid>/maps` | Mappings: VMA ranges (perms, offset, `[anon]`/`[file]`) and image/`[stack]` ranges |
 | `/sys/kernel/version` | WindClone version |
 | `/sys/kernel/osrelease` | Release string (same version) |
 | `/sys/kernel/ostype` | `Linux` |
-| `/sys/kernel/hostname` | `windclone` |
+| `/sys/kernel/hostname` | Hostname, default `windclone`; writable with `open`/`write`, updates `uname` |
 | `/sys/kernel/uptime` | Seconds since boot with two decimals |
 
-Directories `/sys/class` and `/sys/devices` exist as empty placeholders.
-Read-only modes are reported (`0444` for files, `0555` for directories).
+`/sys/class` and `/sys/devices` describe the hardware the kernel knows about:
+
+- `/sys/class/net/eth0` (`address`, `operstate`, `mtu`, `type`, `uevent`),
+  `/sys/class/tty/{tty0,ttyS0}`, `/sys/class/block/sr0` (`dev`, `ro`, `size`),
+  `/sys/class/graphics/fb0`, `/sys/class/input/input0`, `/sys/class/rtc/rtc0`;
+- `/sys/devices/platform` (`serial8250/tty/ttyS0`, `i8042/serio0/input/input0`),
+  `/sys/devices/pci0000:00/0000:00:01.0` (virtual e1000 network device),
+  `/sys/devices/virtual` (block, tty, graphics) and `/sys/devices/system/cpu/cpu0`.
+
+Most virtual files are read-only (`0444`, directories `0555`). The writable
+sysfs knob is `0644`; writing trims the trailing newline, keeps at most 63
+characters and returns the byte count written. Opening another sysfs file for
+writing returns `-EPERM`.
 
 ## ELF loader
 
@@ -151,11 +165,38 @@ Existing calls `1..51` are unchanged. Unix calls appended in `wcabi.h`:
 | 88 | `tcsetpgrp` | Set the terminal foreground process group |
 | 89 | `tcgetpgrp` | Read the terminal foreground process group |
 | 90 | `waitpid` | Wait for a pid, a group (`< 0`), or any child (`-1`), with `WNOHANG` |
+| 91 | `fcntl` | `F_GETFD`/`F_SETFD`, `F_GETFL`/`F_SETFL` (`O_NONBLOCK`), `F_DUPFD`, `F_GETLK`/`F_SETLK`/`F_SETLKW` advisory locks per pid |
+| 92 | `sigaction` | Install a handler, blocked mask and flags for a signal |
+| 93 | `sigprocmask` | Read or change the calling process's blocked signal mask |
+| 94 | `sigsuspend` | Atomically install a mask and sleep until a signal arrives |
+| 95 | `sigwait` | Wait for one signal from a set |
+| 96 | `sigreturn` | Return from a user handler through the kernel trampoline |
 
-Existing `kill` accepts `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGKILL`, `SIGUSR1`
-and `SIGTERM`; delivery terminates the target. Negative pid targets a process
-group and zero the caller's group. `wait` and `waitpid` reap children and
-return the exit status (`-signal` when killed).
+Signals `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGILL`, `SIGABRT`, `SIGFPE`,
+`SIGKILL`, `SIGSEGV`, `SIGPIPE`, `SIGALRM`, `SIGUSR1`, `SIGUSR2`, `SIGTERM`,
+`SIGCHLD`, `SIGCONT` and `SIGSTOP` are understood. A handler installed with
+`sigaction` runs in ring 3 on the user stack through a kernel trampoline; the
+saved frame and mask live in the process, `sigreturn` restores both, and a
+blocked signal stays pending until unblocked. Without a handler, `SIGKILL`,
+`SIGTERM`, `SIGINT` and the other terminating signals end the target with
+`-signal`; negative pid targets a process group and zero the caller's group.
+`sigsuspend` and `sigwait` sleep until a signal is delivered, and `wait` /
+`waitpid` reap children and return the exit status. `/bin/sigtest` covers
+fcntl and signals.
+
+`poll` and `select` sleep on the requested descriptors and wake as soon as an
+descriptor becomes ready: readable/writable pipe ends, pipe close/HUP,
+console input, sockets and an expired timeout. The request is snapshotted in
+the process and resumed under its own page tables; `/bin/polltest` proves the
+immediate wake-up. `mmap` uses per-process VMAs with demand paging, so anonymous
+or file mappings larger than 2 MiB only allocate frames on first touch.
+`MAP_SHARED` anonymous mappings are shared across `fork`; `MAP_SHARED` file
+mappings share pages between processes, are visible on both sides and are
+written back to the file on `munmap` or process exit. `mprotect` changes
+protection on a mapped range and `/bin/mmaptest` covers the large range,
+shared anonymous, shared file, private file and mprotect cases. `/bin/systest`
+covers `/proc/<pid>/fd`, `/proc/<pid>/maps`, the writable hostname and the
+`/sys/class` and `/sys/devices` trees.
 
 ## `/bin/sh`
 
@@ -285,7 +326,9 @@ make -j$(nproc)
 python3 tools/qemu-desktop.py windclone.iso sort
 python3 tools/qemu-desktop.py windclone.iso shellcore
 python3 tools/qemu-desktop.py windclone.iso powershell2
+python3 tools/qemu-desktop.py windclone.iso abi2
 python3 tools/qemu-desktop.py windclone.iso allprograms
+python3 tools/qemu-desktop.py windclone.iso unixshots
 ```
 
 QEMU captures are in `docs/screenshots/` (see the Unix section in
@@ -295,18 +338,16 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can
   be created, renamed or removed.
-- `fcntl` is not implemented; `poll`/`select` wait with a timeout and do not
-  wake early on an event.
-- Signals have default terminate action only; no handlers, masks or `sigaction`.
-- `mmap` covers anonymous and VFS file mappings up to 2 MiB; no shared
-  writable file mappings and no demand paging.
 - ELF loader does not support `ET_DYN`/PIE, dynamic linking, relocations or NX
   pages.
 - `truncate` only shortens a file to zero; `sed` patterns are literal, not
   full POSIX regular expressions; `grep` supports a small basic subset.
-- `/proc` and `/sys` are read-only virtual views: per-pid `status`, `stat`,
-  `comm` and `cmdline` exist, but no `fd`, `maps` or sysctl/sysfs writable
-  knobs; `/sys/class` and `/sys/devices` remain empty.
+- `/proc` and `/sys` expose the useful subset listed above: there is no
+  `/proc/sys` sysctl tree, no per-process `environ`, and only
+  `/sys/kernel/hostname` is writable.
+- `F_SETLKW` behaves like the non-blocking `F_SETLK` (no sleeping wait on a
+  held lock); `mmap` has no `msync` and file write-back happens on `munmap` or
+  exit.
 - Command lines at the cmd prompt are 62 columns; interactive readline
   features (history recall, completion) are basic.
 - The Rust component is optional and requires a Rust toolchain with the

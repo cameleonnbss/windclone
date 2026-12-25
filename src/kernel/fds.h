@@ -26,6 +26,7 @@ struct pfd {
     int kind;      /* PFD_*                                                  */
     int arg;       /* console stream (0/1/2), VFS fd, or pipe index          */
     int flags;     /* open flags for VFS entries                             */
+    int fdflags;   /* WC_FD_CLOEXEC and friends                              */
 };
 
 struct proc;
@@ -38,6 +39,7 @@ struct pfd *fds_get(struct pfd *t, int fd);
  * passes an already-owned vfs descriptor; for pipes the reference is added
  * here. Returns the new fd or -WC_EMFILE / -WC_EBADF. */
 int fds_alloc(struct pfd *t, int kind, int arg, int flags);
+int fds_dup_from(struct pfd *t, int oldfd, int minfd);
 
 /* dup(oldfd) when newfd < 0, dup2(oldfd, newfd) otherwise. Returns new fd. */
 int fds_dup(struct pfd *t, int oldfd, int newfd);

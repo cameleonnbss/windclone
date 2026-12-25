@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WindClone PE32+ / Win32 integration test (v0.1.502).
+"""WindClone PE32+ / Win32 integration test (v0.1.508).
 
 Boots the live ISO in QEMU, drives the real PS/2 keyboard through the QEMU
 monitor (the same path the other scenarios use) and runs the two example PE

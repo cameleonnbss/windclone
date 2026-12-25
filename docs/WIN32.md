@@ -1,4 +1,4 @@
-# Chargeur PE32+ et couche Win32 minimale (v0.1.502)
+# Chargeur PE32+ et couche Win32 minimale (v0.1.508)
 
 WindClone sait maintenant exécuter de vrais programmes Windows `.exe`
 (PE32+ AMD64) en espace utilisateur (ring 3), avec leurs propres pages, et
@@ -12,10 +12,10 @@ limité : un programme à la fois, synchrone, sans threads ni SEH.
 |---|---|
 | `src/kernel/win32_api.h` | Table unique des API : identifiant numérique, DLL, nom exporté. C'est la source de vérité pour les stubs de la DLL et les bibliothèques d'import. |
 | `tools/make-win32-dll.py` | Génère depuis `win32_api.h` : `build/win32_stubs.S` (un stub par API), `build/win32.def`, `build/kernel32.def`, `build/user32.def`, `build/gdi32.def`. |
-| `build/win32.dll` | Vraie DLL PE32+ produite par mingw-w64 (`dlltool` + `ld --dll`), base d'image `0x50000000`. Chaque stub fait `mov $id,%r10d; mov $91,%eax; int $0x80; ret`. |
+| `build/win32.dll` | Vraie DLL PE32+ produite par mingw-w64 (`dlltool` + `ld --dll`), base d'image `0x50000000`. Chaque stub fait `mov $id,%r10d; mov $97,%eax; int $0x80; ret`. |
 | `src/kernel/pe_run.c` | Chargeur PE32+ : lecture, sections, imports, relocations, TLS/TEB/PEB, allocation des pages ring 3, libération à la sortie. |
 | `src/kernel/win32.c` | Runtime noyau de la couche Win32 : implémentation des API, tas, fichiers, console, fenêtres et upcall `WM_PAINT`. |
-| `src/kernel/wcabi.h` | Nouveaux appels système : `SYS_WIN32` (91) et `SYS_WIN32_RET` (92). |
+| `src/kernel/wcabi.h` | Nouveaux appels système : `SYS_WIN32` (97) et `SYS_WIN32_RET` (98). |
 | `src/kernel/shell.c` | `perun <fichier.exe> [args]`, lancement direct d'un `*.exe`, `run`, et `explorer <chemin>` (même code que le double-clic de l'Explorateur). |
 | `src/kernel/explorer.c` | Un `.exe` MZ ouvert depuis l'Explorateur est passé à `perun <chemin>`; sinon l'ancien comportement est conservé. |
 | `tests/pe/hello_console.c`, `hello_console_tls.S` | Exemple console : imports, relocation DIR64, TLS avec callback, tas, fichiers, `GetTickCount`/`Sleep`, `ExitProcess(7)`. |
@@ -68,7 +68,7 @@ importée autre que `win32.dll`, ou un export forwarder.
    le TEB, et les callbacks TLS sont mémorisés.
 4. La ligne de commande et le tas sont mappés; le thunk d'entrée appelle les
    callbacks TLS (`DLL_PROCESS_ATTACH`) puis le point d'entrée.
-5. `usermode_enter()` passe en ring 3. `SYS_WIN32` (91) dispatche l'API
+5. `usermode_enter()` passe en ring 3. `SYS_WIN32` (97) dispatche l'API
    sélectionnée par `r10d`; les arguments Win64 restent dans
    `rcx/rdx/r8/r9`, le 5e argument est lu sur la pile utilisateur
    (`rsp + 0x28`), et le résultat est renvoyé dans `rax`.

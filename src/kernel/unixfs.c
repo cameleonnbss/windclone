@@ -391,9 +391,18 @@ int unixfs_stat(const char *path, struct wc_stat *st)
     memset(st, 0, sizeof *st);
 
     if (procfs_exists(path)) {
-        st->size = procfs_size(path);
-        st->mode = procfs_isdir(path) ? 0555 : 0444;
-        st->type = procfs_isdir(path) ? WC_ENTRY_DIR : 0;
+        if (procfs_islink(path)) {
+            char lb[160];
+            int64_t n = procfs_readlink(path, lb, sizeof lb);
+            st->size = n > 0 ? (uint64_t)n : 0;
+            st->mode = 0120777u;
+            st->type = WC_ENTRY_LINK;
+        } else {
+            st->size = procfs_size(path);
+            st->mode = procfs_isdir(path) ? 0555
+                      : (procfs_writable(path) ? 0644 : 0444);
+            st->type = procfs_isdir(path) ? WC_ENTRY_DIR : 0;
+        }
         st->mtime = 0;
         st->ctime = 0;
         return 0;

@@ -294,9 +294,54 @@
 #define SYS_TCSETPGRP  88   /* (fd, pgid) -> 0 or -err                        */
 #define SYS_TCGETPGRP  89   /* (fd) -> foreground pgid                        */
 #define SYS_WAITPID    90   /* (pid, status *, options) -> pid / 0 / -err     */
+#define SYS_FCNTL      91   /* (fd, cmd, arg) -> result or -err              */
+#define SYS_SIGACTION  92   /* (sig, act, oldact) -> 0 or -err               */
+#define SYS_SIGPROCMASK 93  /* (how, set, oldset) -> 0 or -err               */
+#define SYS_SIGSUSPEND 94   /* (mask) -> -EINTR after a handler              */
+#define SYS_SIGWAIT    95   /* (set, int *sig) -> 0 or -err                  */
+#define SYS_SIGRETURN  96   /* () internal: return from a user handler       */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
-/* --- Win32 runtime bridge (v0.1.502) -----------------------------------
+/* --- fcntl / signals (v0.1.492) --------------------------------------- */
+#define WC_F_DUPFD     0
+#define WC_F_GETFD     1
+#define WC_F_SETFD     2
+#define WC_F_GETFL     3
+#define WC_F_SETFL     4
+#define WC_F_GETLK     5
+#define WC_F_SETLK     6
+#define WC_F_SETLKW    7
+#define WC_FD_CLOEXEC  1
+#define WC_O_NONBLOCK  0x800
+#define WC_F_RDLCK     0
+#define WC_F_WRLCK     1
+#define WC_F_UNLCK     2
+
+struct wc_flock {
+    int16_t  l_type;
+    int16_t  l_whence;
+    int32_t  l_pid;
+    int64_t  l_start;
+    int64_t  l_len;
+    int32_t  l_reserved;
+    int32_t  l_pad;
+};
+
+#define WC_SIG_BLOCK   0
+#define WC_SIG_UNBLOCK 1
+#define WC_SIG_SETMASK 2
+#define WC_SIG_DFL     0ULL
+#define WC_SIG_IGN     1ULL
+#define WC_SIG_ERR     ((void *)-1)
+#define WC_SIG_BIT(s)  (1ULL << ((s) - 1))
+
+struct wc_sigaction {
+    uint64_t handler;   /* user function address, WC_SIG_DFL or WC_SIG_IGN */
+    uint64_t mask;      /* signals blocked while the handler runs            */
+    uint64_t flags;     /* reserved, must be zero                            */
+    uint64_t reserved;
+};
+/* --- Win32 runtime bridge (v0.1.508) -----------------------------------
  * A PE program never calls the kernel directly: every Win32 function it
  * imports is a stub inside WIN32.DLL that puts the API number (win32_api.h)
  * in r10 and raises SYS_WIN32. The Win32 arguments stay in the Windows x64
@@ -304,9 +349,10 @@
  * stub already saves, so one call number carries the whole API set. rdi and
  * rsi are unused by SYS_WIN32. SYS_WIN32_RET comes from the tiny user stub a
  * window procedure returns into after the kernel made an upcall for WM_PAINT:
- * it tells the handler the outer syscall frame can be resumed. */
-#define SYS_WIN32      91
-#define SYS_WIN32_RET  92
+ * it tells the handler the outer syscall frame can be resumed. 91 and 92 are
+ * already SYS_FCNTL and SYS_SIGACTION on main, so the bridge starts at 97. */
+#define SYS_WIN32      97
+#define SYS_WIN32_RET  98
 
 /* --- mmap / poll / select (v0.1.488) ----------------------------------- */
 #define WC_PROT_NONE   0
@@ -482,7 +528,11 @@ struct wc_rtc {
 #define SIGFPE        8                /* divide error                 */
 #define SIGKILL       9
 #define SIGUSR1      10
-#define SIGSEGV      11                /* page fault, protection fault */
+#define SIGUSR2      12
+#define SIGSEGV      11
+#define SIGALRM      14
+#define SIGCONT      18
+#define SIGSTOP      19                /* page fault, protection fault */
 #define SIGPIPE      13
 #define SIGTERM      15
 #define SIGCHLD      17
@@ -520,6 +570,7 @@ struct wc_dirent {
 #define WC_ENOENT   (-2)
 #define WC_ENOEXEC  (-8)
 #define WC_ESRCH    (-3)                /* no such process               */
+#define WC_EINTR    (-4)                /* interrupted by a signal       */
 #define WC_EBADF    (-9)
 #define WC_ECHILD   (-10)               /* no children to wait for   */
 #define WC_EAGAIN   (-11)               /* try again: resource not ready */

@@ -38,6 +38,7 @@ int fds_alloc(struct pfd *t, int kind, int arg, int flags)
         t[i].kind = kind;
         t[i].arg = arg;
         t[i].flags = flags;
+        t[i].fdflags = 0;
         if (kind == PFD_PIPE_R)
             pipe_ref_read(arg);
         else if (kind == PFD_PIPE_W)
@@ -55,6 +56,21 @@ static void add_ref(const struct pfd *e)
         pipe_ref_read(e->arg);
     else if (e->kind == PFD_PIPE_W)
         pipe_ref_write(e->arg);
+}
+
+int fds_dup_from(struct pfd *t, int oldfd, int minfd)
+{
+    if (t == NULL)
+        return WC_EBADF;
+    if (fds_get(t, oldfd) == NULL)
+        return WC_EBADF;
+    if (minfd < 0 || minfd >= PROC_FD_MAX)
+        return WC_EINVAL;
+    for (int i = minfd; i < PROC_FD_MAX; i++) {
+        if (t[i].kind == PFD_FREE)
+            return fds_dup(t, oldfd, i);
+    }
+    return WC_EMFILE;
 }
 
 int fds_dup(struct pfd *t, int oldfd, int newfd)
@@ -103,6 +119,7 @@ int fds_close(struct pfd *t, int fd)
     t[fd].kind = PFD_FREE;
     t[fd].arg = 0;
     t[fd].flags = 0;
+    t[fd].fdflags = 0;
 
     if (kind == PFD_VFS) {
         (void)vfs_close(arg);

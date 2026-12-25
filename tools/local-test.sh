@@ -351,6 +351,10 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "cxx: explorer filter selftest (query + type/date/size, C++17)" \
             "cxx: query substring/wildcard/AND/exclude and type/date/size filters ok" \
             "step: cxx explorer filter ok (C++ query matcher + type/date/size filters)" \
+            "cxx: explorer detail selftest (columns + sort, C++17)" \
+            "step: cxx explorer detail ok (C++ columns + sort shared with Explorer)" \
+            "cxx: notewin layout selftest (ribbon + tabs + editor metrics, C++17)" \
+            "step: cxx notewin layout ok (C++ layout engine shared with Bloc-notes)" \
             "rust: wc_text selftest (safe UTF-8 validation + codepoints)" \
             "rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation" \
             "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
@@ -358,6 +362,10 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "rust: wc_keys selftest (keyboard layout + CSI encoder)" \
             "rust: valid QWERTY/AZERTY/shift/caps/ctrl+Z/Y and CSI arrows/Delete/PgUp; rejected unknown scancode" \
             "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
+            "rust: wc_sched selftest (process scheduling policy)" \
+            "step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)" \
+            "rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)" \
+            "step: rust update ok (wc_update no_std package verifier for update.c)" \
             "asmbench: user selftest ok" \
             "step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)" \
             "step: asm ok (asm byte copies + syscall fast path, benchmarked)" \
@@ -367,6 +375,7 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "PYTEST import: 8 42 modtest wclib 1 2.0" \
             "PYTEST io: 28 hello windclone 2 second line True True" \
             "PYTEST repl: 3.5" "PYTEST sysinfo: windclone uptime " \
+            "WindClone system report" "report saved: /tmp/sysinfo.txt" \
             "PYTEST wc: 9 74 396 /etc/motd" \
             "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \
@@ -863,10 +872,18 @@ else
             "rust: wc_keys selftest (keyboard layout + CSI encoder)" \
             "rust: valid QWERTY/AZERTY/shift/caps/ctrl+Z/Y and CSI arrows/Delete/PgUp; rejected unknown scancode" \
             "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
+            "rust: wc_sched selftest (process scheduling policy)" \
+            "step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)" \
+            "rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)" \
+            "step: rust update ok (wc_update no_std package verifier for update.c)" \
                 "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
             "cxx: explorer filter selftest (query + type/date/size, C++17)" \
             "cxx: query substring/wildcard/AND/exclude and type/date/size filters ok" \
             "step: cxx explorer filter ok (C++ query matcher + type/date/size filters)" \
+            "cxx: explorer detail selftest (columns + sort, C++17)" \
+            "step: cxx explorer detail ok (C++ columns + sort shared with Explorer)" \
+            "cxx: notewin layout selftest (ribbon + tabs + editor metrics, C++17)" \
+            "step: cxx notewin layout ok (C++ layout engine shared with Bloc-notes)" \
                 "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
                 "boot: startup demo complete" \
                 "gfx: framebuffer" "gfx: desktop composited" \

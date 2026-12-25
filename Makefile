@@ -24,7 +24,7 @@ KERNEL_SRC := $(wildcard src/kernel/*.c)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
-KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o
+KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o
 
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
@@ -35,7 +35,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/mpy
+USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/mpy
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -150,7 +150,7 @@ RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
                -C relocation-model=static -C code-model=kernel \
                -C target-feature=-sse,-sse2,-avx
 
-build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs rust/wc_keys.rs
+build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs rust/wc_keys.rs rust/wc_sched.rs rust/wc_update.rs
 	@mkdir -p build
 	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
 	    $(RUSTC_FLAGS) $<
@@ -173,6 +173,18 @@ build/explorer_nat.o: src/kernel/explorer_nat.cpp src/kernel/explorer_nat.hpp sr
 # Explorer search/filter engine (v0.1.500): query tokens/wildcards/exclusions
 # and type/date/size filters, shared between kernel and host tests.
 build/explorer_filter.o: src/kernel/explorer_filter.cpp src/kernel/explorer_filter.hpp src/kernel/explorer_filter.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+# Explorer detail view (v0.1.503): column model, header hit test and sorting,
+# shared between the kernel and the hosted C++ test.
+build/explorer_detail.o: src/kernel/explorer_detail.cpp src/kernel/explorer_detail.hpp src/kernel/explorer_detail.h src/kernel/explorer_nat.hpp
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+# Notepad layout engine (v0.1.507): Fluent ribbon measurement/hit zones,
+# Font/Format dropdowns, tab strip, editor line height / wrap / caret column.
+build/notewin_layout.o: src/kernel/notewin_layout.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -266,10 +278,20 @@ build/explorer_filter_test: tests/cxx/explorer_filter_test.cpp src/kernel/explor
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_filter_test.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test
+build/explorer_detail_test: tests/cxx/explorer_detail_test.cpp src/kernel/explorer_detail.hpp src/kernel/explorer_detail.h src/kernel/explorer_nat.hpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_detail_test.cpp
+
+build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
+	./build/explorer_detail_test
+	./build/notewin_layout_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -289,10 +311,20 @@ build/wc_keys_test: rust/wc_keys.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test
+build/wc_sched_test: rust/wc_sched.rs
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test -O -o $@ $<
+
+build/wc_update_test: rust/wc_update.rs
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test -O -o $@ $<
+
+test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sched_test build/wc_update_test
 	./build/wc_text_test
 	./build/wc_clock_test
 	./build/wc_keys_test
+	./build/wc_sched_test
+	./build/wc_update_test
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
@@ -317,7 +349,7 @@ build/hog: build/hog.o linkers/hog.ld
 
 user: $(USER_BINS)
 
-# ---- minimal Win32 runtime (WIN32.DLL) + PE examples (v0.1.502) ------
+# ---- minimal Win32 runtime (WIN32.DLL) + PE examples (v0.1.508) ------
 # The runtime is a real PE32+ DLL assembled from stubs generated off
 # src/kernel/win32_api.h; the two example .exe files are freestanding C
 # compiled with mingw-w64 against import libraries generated from the same

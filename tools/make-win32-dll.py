@@ -5,7 +5,7 @@ Reads the one API table (src/kernel/win32_api.h) and writes into build/:
 
   win32_stubs.S      one tiny stub per Win32 function. The stub moves the
                      function's number into r10 (volatile in the Windows x64
-                     ABI) and raises SYS_WIN32 (91); the Win32 arguments stay
+                     ABI) and raises SYS_WIN32 (number read from wcabi.h); the Win32 arguments stay
                      in rcx, rdx, r8, r9 and the stack, untouched.
   win32.def          the DLL's export table, ordinal == API number.
   kernel32.def       import libraries for the example programs, one per DLL
@@ -27,6 +27,14 @@ HEADER = os.path.join(ROOT, "src", "kernel", "win32_api.h")
 OUT = os.path.join(ROOT, "build")
 
 RE_API = re.compile(r"^#define\s+WIN32_API_(\w+)\s+(\d+)\s*/\*\s*(\w+)\s*\*/")
+
+# The syscall number lives in one place: src/kernel/wcabi.h. 91 and 92 are
+# SYS_FCNTL and SYS_SIGACTION on main, so the Win32 bridge starts at 97.
+with open(os.path.join(ROOT, "src", "kernel", "wcabi.h"), encoding="utf-8") as _fh:
+    _m = re.search(r"#define\s+SYS_WIN32\s+(\d+)", _fh.read())
+    if not _m:
+        raise SystemExit("make-win32-dll: SYS_WIN32 missing from wcabi.h")
+    SYS_WIN32 = int(_m.group(1))
 
 
 def parse():
@@ -57,7 +65,7 @@ def main():
         for name, num, _dll in apis:
             fh.write(".globl %s\n%s:\n" % (name, name))
             fh.write("    mov $%d, %%r10d\n" % num)
-            fh.write("    mov $91, %eax\n")
+            fh.write("    mov $%d, %%eax\n" % SYS_WIN32)
             fh.write("    int $0x80\n")
             fh.write("    ret\n")
 

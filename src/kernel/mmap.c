@@ -1,0 +1,503 @@
+/* WindClone — mmap VMAs, demand paging and shared frames (v0.1.494).
+ * SPDX-License-Identifier: MIT */
+#include <stdint.h>
+#include <stddef.h>
+
+#include "mmap.h"
+#include "proc.h"
+#include "paging.h"
+#include "pmm.h"
+#include "vfs.h"
+#include "string.h"
+#include "wcabi.h"
+
+#define MMAP_SHARED_MAX 8192
+struct mmap_shared_slot {
+    int      used;
+    int      refs;
+    uint64_t tag;
+    uint64_t index;
+    uint64_t phys;
+};
+static struct mmap_shared_slot mpool[MMAP_SHARED_MAX];
+static uint64_t anon_seq;
+
+static struct mmap_shared_slot *pool_find(uint64_t tag, uint64_t index)
+{
+    for (int i = 0; i < MMAP_SHARED_MAX; i++)
+        if (mpool[i].used && mpool[i].tag == tag && mpool[i].index == index)
+            return &mpool[i];
+    return NULL;
+}
+
+static struct mmap_shared_slot *pool_find_phys(uint64_t phys)
+{
+    for (int i = 0; i < MMAP_SHARED_MAX; i++)
+        if (mpool[i].used && mpool[i].phys == phys)
+            return &mpool[i];
+    return NULL;
+}
+
+struct proc_vma *proc_find_vma(struct proc *p, uint64_t va)
+{
+    if (p == NULL)
+        return NULL;
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *v = &p->vma[i];
+        if (!v->used)
+            continue;
+        uint64_t end = v->start + v->pages * 0x1000ULL;
+        if (va >= v->start && va < end)
+            return v;
+    }
+    return NULL;
+}
+
+static int mprot_ok(uint64_t prot)
+{
+    return (prot & ~(uint64_t)(WC_PROT_READ | WC_PROT_WRITE | WC_PROT_EXEC)) == 0;
+}
+
+void unix_mmap_release_frame(uint64_t phys, int shared)
+{
+    if (phys == 0)
+        return;
+    if (!shared) {
+        pmm_free_frame(phys);
+        return;
+    }
+    struct mmap_shared_slot *s = pool_find_phys(phys);
+    if (s == NULL) {
+        pmm_free_frame(phys);
+        return;
+    }
+    if (--s->refs <= 0) {
+        pmm_free_frame(s->phys);
+        memset(s, 0, sizeof *s);
+    }
+}
+
+int unix_mmap_shared_addref(uint64_t phys)
+{
+    struct mmap_shared_slot *s = pool_find_phys(phys);
+    if (s == NULL)
+        return 0;
+    s->refs++;
+    return 1;
+}
+
+static int read_file_page(int vfd, uint64_t off, uint64_t phys)
+{
+    uint8_t *kp = (uint8_t *)(uintptr_t)pmm_phys_to_virt(phys);
+    memset(kp, 0, 0x1000);
+    if (vfd < 0)
+        return 0;
+    int64_t saved = vfs_seek(vfd, 0, WC_SEEK_CUR);
+    if (vfs_seek(vfd, (int64_t)off, WC_SEEK_SET) < 0) {
+        if (saved >= 0)
+            (void)vfs_seek(vfd, saved, WC_SEEK_SET);
+        return -1;
+    }
+    uint64_t got = 0;
+    while (got < 0x1000) {
+        int64_t n = vfs_read(vfd, kp + got, 0x1000 - got);
+        if (n <= 0)
+            break;
+        got += (uint64_t)n;
+    }
+    if (saved >= 0)
+        (void)vfs_seek(vfd, saved, WC_SEEK_SET);
+    return 0;
+}
+
+static void write_file_page(int vfd, uint64_t off, uint64_t phys)
+{
+    if (vfd < 0)
+        return;
+    uint8_t *kp = (uint8_t *)(uintptr_t)pmm_phys_to_virt(phys);
+    int64_t saved = vfs_seek(vfd, 0, WC_SEEK_CUR);
+    if (vfs_seek(vfd, (int64_t)off, WC_SEEK_SET) >= 0)
+        (void)vfs_write(vfd, kp, 0x1000);
+    if (saved >= 0)
+        (void)vfs_seek(vfd, saved, WC_SEEK_SET);
+}
+
+static uint64_t shared_page_get(struct proc_vma *v, uint64_t page_idx)
+{
+    uint64_t pool_idx = v->page_index + page_idx;
+    struct mmap_shared_slot *s = pool_find(v->tag, pool_idx);
+    if (s != NULL) {
+        s->refs++;
+        return s->phys;
+    }
+    int slot = -1;
+    for (int i = 0; i < MMAP_SHARED_MAX; i++)
+        if (!mpool[i].used) { slot = i; break; }
+    if (slot < 0)
+        return 0;
+    uint64_t phys = pmm_alloc_frame();
+    if (phys == 0)
+        return 0;
+    if (v->is_file && v->vfd >= 0)
+        (void)read_file_page(v->vfd, pool_idx * 0x1000ULL, phys);
+    else
+        memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 0x1000);
+    s = &mpool[slot];
+    s->used = 1;
+    s->refs = 1;
+    s->tag = v->tag;
+    s->index = pool_idx;
+    s->phys = phys;
+    return phys;
+}
+
+int proc_page_fault_demand(uint64_t addr, int write)
+{
+    struct proc *p = proc_current_proc();
+    if (p == NULL)
+        return 0;
+    uint64_t va = addr & ~0xFFFULL;
+    struct proc_vma *v = proc_find_vma(p, va);
+    if (v == NULL)
+        return 0;
+    if (write && !(v->prot & WC_PROT_WRITE))
+        return 0;
+    if (!(v->prot & (WC_PROT_READ | WC_PROT_WRITE | WC_PROT_EXEC)))
+        return 0;
+    if (p->npages >= PROC_PAGES_MAX)
+        return 0;
+    if (paging_flags(va) & PTE_PRESENT)
+        return 0;
+
+    uint64_t idx = (va - v->start) / 0x1000ULL;
+    uint64_t phys = 0;
+    int shared = v->shared ? 1 : 0;
+    if (shared) {
+        phys = shared_page_get(v, idx);
+        if (phys == 0)
+            return 0;
+    } else {
+        phys = pmm_alloc_frame();
+        if (phys == 0)
+            return 0;
+        if (v->is_file && v->vfd >= 0)
+            (void)read_file_page(v->vfd, v->file_off + idx * 0x1000ULL, phys);
+        else
+            memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 0x1000);
+    }
+
+    uint64_t *old = paging_get_working();
+    paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
+    paging_set_table_sink(p->tables, &p->ntables, PROC_TABLES_MAX);
+    uint64_t pte = PTE_USER | ((v->prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
+    paging_map_page(va, phys, pte);
+    paging_set_table_sink(NULL, NULL, 0);
+    paging_set_working(old);
+
+    p->pages[p->npages].va = va;
+    p->pages[p->npages].phys = phys;
+    p->pages[p->npages].writable = (v->prot & WC_PROT_WRITE) ? 1 : 0;
+    p->pages[p->npages].shared = shared;
+    p->npages++;
+    return 1;
+}
+
+int64_t proc_mmap_region(struct proc *p, uint64_t addr, uint64_t len,
+                         uint64_t prot, uint64_t flags, int vfd, uint64_t off)
+{
+    if (p == NULL)
+        return WC_ENOSYS;
+    if (len == 0 || !mprot_ok(prot))
+        return WC_EINVAL;
+    if ((off & 0xFFFULL) != 0)
+        return WC_EINVAL;
+    uint64_t pages = (len + 0xFFFULL) / 0x1000ULL;
+    if (pages == 0 || pages > (PROC_MMAP_LIMIT - PROC_MMAP_BASE) / 0x1000ULL)
+        return WC_ENOMEM;
+
+    int anon = (flags & WC_MAP_ANONYMOUS) != 0;
+    int shared = (flags & WC_MAP_SHARED) != 0;
+    if (!anon && (flags & WC_MAP_PRIVATE) && shared)
+        return WC_EINVAL;
+    if (!anon) {
+        if (vfd < 0)
+            return WC_EBADF;
+        if (vfs_ref(vfd) < 0)
+            return WC_EBADF;
+    }
+
+    uint64_t base;
+    if (flags & WC_MAP_FIXED) {
+        base = addr;
+        if ((base & 0xFFFULL) != 0 || base < PROC_MMAP_BASE ||
+            (base - PROC_MMAP_BASE) > (PROC_MMAP_LIMIT - PROC_MMAP_BASE) ||
+            pages * 0x1000ULL > PROC_MMAP_LIMIT - base) {
+            if (!anon) (void)vfs_close(vfd);
+            return WC_EINVAL;
+        }
+    } else {
+        base = p->mmap_next ? p->mmap_next : PROC_MMAP_BASE;
+        base = (base + 0xFFFULL) & ~0xFFFULL;
+        if (base < PROC_MMAP_BASE || base > PROC_MMAP_LIMIT ||
+            pages * 0x1000ULL > PROC_MMAP_LIMIT - base) {
+            if (!anon) (void)vfs_close(vfd);
+            return WC_ENOMEM;
+        }
+    }
+    uint64_t end = base + pages * 0x1000ULL;
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *v = &p->vma[i];
+        if (!v->used)
+            continue;
+        uint64_t vend = v->start + v->pages * 0x1000ULL;
+        if (base < vend && v->start < end) {
+            if (!anon) (void)vfs_close(vfd);
+            return WC_EINVAL;
+        }
+    }
+    int slot = -1;
+    for (int i = 0; i < PROC_VMA_MAX; i++)
+        if (!p->vma[i].used) { slot = i; break; }
+    if (slot < 0) {
+        if (!anon) (void)vfs_close(vfd);
+        return WC_ENOMEM;
+    }
+    struct proc_vma *v = &p->vma[slot];
+    memset(v, 0, sizeof *v);
+    v->used = 1;
+    v->prot = (uint8_t)prot;
+    v->shared = (uint8_t)shared;
+    v->is_file = anon ? 0 : 1;
+    v->vfd = anon ? -1 : vfd;
+    v->start = base;
+    v->pages = pages;
+    v->file_off = anon ? 0 : off;
+    if (shared) {
+        if (anon) {
+            if (anon_seq == 0)
+                anon_seq = 1;
+            v->tag = 0x8000000000000000ULL | (anon_seq++);
+            v->page_index = 0;
+        } else {
+            uint64_t key = 0;
+            int kr = vfs_file_key(vfd, &key);
+            if (kr < 0) {
+                vfs_close(vfd);
+                v->used = 0;
+                return kr;
+            }
+            v->tag = key;
+            v->page_index = off / 0x1000ULL;
+        }
+    }
+    if (end > p->mmap_next)
+        p->mmap_next = end;
+    return (int64_t)base;
+}
+
+/* Remove one tracked leaf from p->pages (order preserved). */
+static int proc_page_remove(struct proc *p, uint64_t va)
+{
+    for (unsigned i = 0; i < p->npages; i++) {
+        if (p->pages[i].va != va)
+            continue;
+        uint64_t phys = p->pages[i].phys;
+        int shared = p->pages[i].shared;
+        for (unsigned j = i + 1; j < p->npages; j++)
+            p->pages[j - 1] = p->pages[j];
+        p->npages--;
+        if (phys != 0)
+            unix_mmap_release_frame(phys, shared);
+        return 1;
+    }
+    return 0;
+}
+
+int64_t proc_munmap_region(struct proc *p, uint64_t addr, uint64_t len)
+{
+    if (p == NULL)
+        return WC_ENOSYS;
+    if ((addr & 0xFFFULL) != 0 || len == 0)
+        return WC_EINVAL;
+    uint64_t rlen = (len + 0xFFFULL) & ~0xFFFULL;
+    if (rlen < len || addr + rlen < addr)
+        return WC_EINVAL;
+    uint64_t start = addr, end = addr + rlen;
+    uint64_t *old = paging_get_working();
+    paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
+
+    for (int vi = 0; vi < PROC_VMA_MAX; vi++) {
+        struct proc_vma *v = &p->vma[vi];
+        if (!v->used)
+            continue;
+        uint64_t vstart = v->start;
+        uint64_t vend = vstart + v->pages * 0x1000ULL;
+        if (vend <= start || vstart >= end)
+            continue;
+        uint64_t lo = start > vstart ? start : vstart;
+        uint64_t hi = end < vend ? end : vend;
+        uint64_t file_off0 = v->file_off;
+        int is_file = v->is_file;
+        int shared = v->shared;
+        int vfd = v->vfd;
+        for (uint64_t va = lo; va < hi; va += 0x1000ULL) {
+            /* Locate the leaf before unmapping so a shared file page can be
+             * written back while its VMA still describes the offset. */
+            for (unsigned i = 0; i < p->npages; i++) {
+                if (p->pages[i].va != va)
+                    continue;
+                if (shared && is_file && p->pages[i].phys != 0) {
+                    uint64_t rel = va - vstart;
+                    if (rel < (uint64_t)(hi - lo) + (lo - vstart))
+                        write_file_page(vfd, file_off0 + rel, p->pages[i].phys);
+                }
+                break;
+            }
+            paging_unmap_page(va);
+            (void)proc_page_remove(p, va);
+        }
+        uint64_t lo_pages = (lo - vstart) / 0x1000ULL;
+        uint64_t hi_pages = (hi - vstart) / 0x1000ULL;
+        if (lo == vstart && hi == vend) {
+            if (v->vfd >= 0)
+                (void)vfs_close(v->vfd);
+            memset(v, 0, sizeof *v);
+        } else if (hi == vend) {
+            v->pages = lo_pages;
+        } else if (lo == vstart) {
+            uint64_t delta = hi_pages;
+            v->start = hi;
+            v->pages -= delta;
+            v->page_index += delta;
+            if (v->is_file)
+                v->file_off += delta * 0x1000ULL;
+        } else {
+            int free_slot = -1;
+            for (int j = 0; j < PROC_VMA_MAX; j++)
+                if (!p->vma[j].used) { free_slot = j; break; }
+            uint64_t left_pages = lo_pages;
+            if (free_slot >= 0) {
+                struct proc_vma *r = &p->vma[free_slot];
+                *r = *v;
+                r->start = hi;
+                r->pages = (vend - hi) / 0x1000ULL;
+                r->page_index = v->page_index + hi_pages;
+                if (r->is_file)
+                    r->file_off = v->file_off + hi_pages * 0x1000ULL;
+                if (r->vfd >= 0)
+                    (void)vfs_ref(r->vfd);
+                v->pages = left_pages;
+            } else {
+                /* No room to split: keep the left part only. */
+                v->pages = left_pages;
+            }
+        }
+    }
+    paging_set_working(old);
+    return 0;
+}
+
+int64_t proc_mprotect_region(struct proc *p, uint64_t addr, uint64_t len,
+                             uint64_t prot)
+{
+    if (p == NULL)
+        return WC_ENOSYS;
+    if ((addr & 0xFFFULL) != 0 || len == 0 || !mprot_ok(prot))
+        return WC_EINVAL;
+    uint64_t rlen = (len + 0xFFFULL) & ~0xFFFULL;
+    if (rlen < len || addr + rlen < addr)
+        return WC_EINVAL;
+    uint64_t end = addr + rlen;
+
+    for (uint64_t va = addr; va < end; va += 0x1000ULL) {
+        int known = proc_find_vma(p, va) != NULL;
+        if (!known) {
+            for (unsigned i = 0; i < p->npages; i++)
+                if (p->pages[i].va == va) { known = 1; break; }
+        }
+        if (!known)
+            return WC_ENOMEM;
+    }
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *v = &p->vma[i];
+        if (!v->used)
+            continue;
+        uint64_t vend = v->start + v->pages * 0x1000ULL;
+        if (v->start < end && addr < vend)
+            v->prot = (uint8_t)prot;
+    }
+
+    uint64_t *old = paging_get_working();
+    paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
+    int changed = 0;
+    for (unsigned i = 0; i < p->npages; i++) {
+        uint64_t va = p->pages[i].va;
+        if (va < addr || va >= end)
+            continue;
+        uint64_t phys = paging_translate(va);
+        if (phys == 0) {
+            paging_set_working(old);
+            return WC_ENOMEM;
+        }
+        uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
+        paging_map_page(va, phys, pte);
+        p->pages[i].writable = (prot & WC_PROT_WRITE) ? 1 : 0;
+        changed++;
+    }
+    (void)changed;
+    paging_set_working(old);
+    return 0;
+}
+
+void proc_mmap_cleanup(struct proc *p)
+{
+    if (p == NULL)
+        return;
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *v = &p->vma[i];
+        if (!v->used)
+            continue;
+        if (v->shared && v->is_file) {
+            for (unsigned pi = 0; pi < p->npages; pi++) {
+                struct elf_page *pg = &p->pages[pi];
+                if (!pg->shared || pg->phys == 0)
+                    continue;
+                if (pg->va < v->start ||
+                    pg->va >= v->start + v->pages * 0x1000ULL)
+                    continue;
+                uint64_t rel = pg->va - v->start;
+                write_file_page(v->vfd, v->file_off + rel, pg->phys);
+            }
+        }
+        if (v->vfd >= 0)
+            (void)vfs_close(v->vfd);
+        memset(v, 0, sizeof *v);
+    }
+}
+
+void proc_mmap_fork_cleanup(struct proc *p)
+{
+    if (p == NULL)
+        return;
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *v = &p->vma[i];
+        if (v->used && v->vfd >= 0)
+            (void)vfs_close(v->vfd);
+        memset(v, 0, sizeof *v);
+    }
+}
+
+void proc_mmap_fork_copy(struct proc *dst, struct proc *src)
+{
+    if (dst == NULL || src == NULL)
+        return;
+    memset(dst->vma, 0, sizeof dst->vma);
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *s = &src->vma[i];
+        if (!s->used)
+            continue;
+        dst->vma[i] = *s;
+        if (dst->vma[i].vfd >= 0)
+            (void)vfs_ref(dst->vma[i].vfd);
+    }
+}

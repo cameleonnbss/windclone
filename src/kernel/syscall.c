@@ -32,6 +32,7 @@
 
 #include "syscall.h"
 #include "vfs.h"
+#include "procfs.h"
 #include "usermode.h"
 #include "win32.h"
 #include "disk.h"
@@ -56,6 +57,7 @@
 #include "pipes.h"
 #include "unixfs.h"
 #include "version.h"
+#include "mmap.h"
 
 extern void syscall_stub(void);
 
@@ -112,6 +114,37 @@ static int user_ptr_ok(uint64_t addr, uint64_t len, int writable)
  * syscall border passes through one of these: the pages are checked with
  * user_ptr_ok() chunk by chunk, and the kernel itself only ever reads or
  * writes its own bounce buffer. Zero-copy is not worth a fault in ring 0. */
+/* Advisory record locks for fcntl() (whole-file or byte-range, per PID). */
+struct wc_kern_lock {
+    int used;
+    uint64_t key;
+    int pid;
+    int type;
+    int64_t start;   /* inclusive */
+    int64_t end;     /* exclusive, INT64_MAX for open-ended */
+};
+#define WC_LOCK_MAX 64
+static struct wc_kern_lock wc_locks[WC_LOCK_MAX];
+
+static int lock_overlap(int64_t a0, int64_t a1, int64_t b0, int64_t b1)
+{
+    return a0 < b1 && b0 < a1;
+}
+
+void unix_fcntl_release_pid(int pid)
+{
+    for (int i = 0; i < WC_LOCK_MAX; i++)
+        if (wc_locks[i].used && wc_locks[i].pid == pid)
+            wc_locks[i].used = 0;
+}
+
+static void unix_fcntl_release_key(int pid, uint64_t key)
+{
+    for (int i = 0; i < WC_LOCK_MAX; i++)
+        if (wc_locks[i].used && wc_locks[i].pid == pid && wc_locks[i].key == key)
+            wc_locks[i].used = 0;
+}
+
 static uint8_t sys_bounce[USER_BUF_MAX];
 static uint8_t sys_audio_bounce[AUDIO_PCM_MAX * 2] __attribute__((aligned(8)));
 static uint8_t sys_wav_bounce[AUDIO_WAV_MAX];
@@ -252,6 +285,8 @@ static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
         if (!copy_from_user_buf(sys_bounce, buf, len))
             return WC_EFAULT;
         int64_t n = pipe_try_write(pf->arg, sys_bounce, len);
+        if (n > 0)
+            proc_poll_notify();
         if (n == WC_EAGAIN && f != NULL && proc_scheduler_active() &&
             proc_current_proc() != NULL) {
             proc_pipe_block(f, 1, pf->arg, (int)fd, buf, len);
@@ -302,6 +337,8 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
             }
             return WC_EAGAIN;
         }
+        if (n > 0)
+            proc_poll_notify();
         if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
             return WC_EFAULT;
         return n;
@@ -368,6 +405,12 @@ static int64_t sys_close(uint64_t fd)
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return vfs_close((int)fd);
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf != NULL && pf->kind == PFD_VFS) {
+        uint64_t key = 0;
+        if (vfs_file_key(pf->arg, &key) == 0)
+            unix_fcntl_release_key(cur->pid, key);
+    }
     return fds_close(cur->fds, (int)fd);
 }
 
@@ -486,91 +529,26 @@ static int64_t sys_mmap_impl(uint64_t addr, uint64_t len, uint64_t prot,
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return WC_ENOSYS;
-    if (len == 0 || len > 0x200000ULL)
-        return len == 0 ? WC_EINVAL : WC_ENOMEM;
-    if ((off & 0xFFFULL) != 0)
+    if (len == 0 || (off & 0xFFFULL) != 0)
         return WC_EINVAL;
-    uint64_t pages = (len + 0xFFFULL) / 0x1000ULL;
-    if ((uint64_t)cur->npages + pages > PROC_PAGES_MAX)
-        return WC_ENOMEM;
-    uint64_t base = cur->mmap_next ? cur->mmap_next : PROC_MMAP_BASE;
-    base = (base + 0xFFFULL) & ~0xFFFULL;
-    if (base < PROC_MMAP_BASE || base + pages * 0x1000ULL > PROC_MMAP_LIMIT)
-        return WC_ENOMEM;
-    (void)addr;
-
+    if ((flags & WC_MAP_SHARED) && (flags & WC_MAP_PRIVATE))
+        return WC_EINVAL;
     int anon = (flags & WC_MAP_ANONYMOUS) != 0;
-    struct pfd *pf = NULL;
+    int vfd = -1;
     if (!anon) {
         if (fd >= PROC_FD_MAX)
             return WC_EBADF;
-        pf = fds_get(cur->fds, (int)fd);
-        if (pf == NULL || pf->kind != PFD_VFS)
+        struct pfd *pf = fds_get(cur->fds, (int)fd);
+        if (pf == NULL)
+            return WC_EBADF;
+        if (pf->kind != PFD_VFS)
             return WC_EACCES;
+        if ((flags & WC_MAP_SHARED) && (prot & WC_PROT_WRITE) &&
+            (pf->flags & WC_O_ACCMODE) == WC_O_RDONLY)
+            return WC_EACCES;
+        vfd = pf->arg;
     }
-    int64_t saved_off = -1;
-    if (pf != NULL) {
-        saved_off = vfs_seek(pf->arg, 0, WC_SEEK_CUR);
-        int64_t sk = vfs_seek(pf->arg, (int64_t)off, WC_SEEK_SET);
-        if (sk < 0) {
-            if (saved_off >= 0)
-                (void)vfs_seek(pf->arg, saved_off, WC_SEEK_SET);
-            return sk;
-        }
-    }
-
-    uint64_t *old_work = paging_get_working();
-    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
-    paging_set_table_sink(cur->tables, &cur->ntables, PROC_TABLES_MAX);
-    unsigned start_npages = cur->npages;
-    uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
-    int failed = 0;
-    for (uint64_t i = 0; i < pages; i++) {
-        uint64_t phys = pmm_alloc_frame();
-        if (phys == 0) {
-            failed = 1;
-            break;
-        }
-        uint8_t *kp = (uint8_t *)(uintptr_t)pmm_phys_to_virt(phys);
-        memset(kp, 0, 0x1000);
-        if (pf != NULL) {
-            uint64_t got = 0;
-            while (got < 0x1000) {
-                uint64_t want = 0x1000 - got;
-                if (want > USER_BUF_MAX)
-                    want = USER_BUF_MAX;
-                int64_t n = vfs_read(pf->arg, sys_bounce, want);
-                if (n <= 0)
-                    break;
-                memcpy(kp + got, sys_bounce, (size_t)n);
-                got += (uint64_t)n;
-            }
-        }
-        uint64_t va = base + i * 0x1000ULL;
-        paging_map_page(va, phys, pte);
-        cur->pages[cur->npages].va = va;
-        cur->pages[cur->npages].phys = phys;
-        cur->pages[cur->npages].writable = (prot & WC_PROT_WRITE) ? 1 : 0;
-        cur->npages++;
-    }
-    paging_set_table_sink(NULL, NULL, 0);
-    if (failed) {
-        while (cur->npages > start_npages) {
-            cur->npages--;
-            uint64_t va = cur->pages[cur->npages].va;
-            uint64_t phys = cur->pages[cur->npages].phys;
-            paging_unmap_page(va);
-            if (phys != 0)
-                pmm_free_frame(phys);
-        }
-    }
-    paging_set_working(old_work);
-    if (pf != NULL && saved_off >= 0)
-        (void)vfs_seek(pf->arg, saved_off, WC_SEEK_SET);
-    if (failed)
-        return WC_ENOMEM;
-    cur->mmap_next = base + pages * 0x1000ULL;
-    return (int64_t)base;
+    return proc_mmap_region(cur, addr, len, prot, flags, vfd, off);
 }
 
 static int64_t sys_munmap_impl(uint64_t addr, uint64_t len)
@@ -578,28 +556,7 @@ static int64_t sys_munmap_impl(uint64_t addr, uint64_t len)
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return WC_ENOSYS;
-    if ((addr & 0xFFFULL) != 0 || len == 0)
-        return WC_EINVAL;
-    uint64_t start = addr;
-    uint64_t end = addr + ((len + 0xFFFULL) & ~0xFFFULL);
-    uint64_t *old_work = paging_get_working();
-    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
-    for (unsigned i = 0; i < cur->npages; ) {
-        if (cur->pages[i].va < start || cur->pages[i].va >= end) {
-            i++;
-            continue;
-        }
-        uint64_t va = cur->pages[i].va;
-        uint64_t phys = cur->pages[i].phys;
-        paging_unmap_page(va);
-        if (phys != 0)
-            pmm_free_frame(phys);
-        for (unsigned j = i + 1; j < cur->npages; j++)
-            cur->pages[j - 1] = cur->pages[j];
-        cur->npages--;
-    }
-    paging_set_working(old_work);
-    return 0;
+    return proc_munmap_region(cur, addr, len);
 }
 
 static int64_t sys_mprotect_impl(uint64_t addr, uint64_t len, uint64_t prot)
@@ -607,29 +564,182 @@ static int64_t sys_mprotect_impl(uint64_t addr, uint64_t len, uint64_t prot)
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return WC_ENOSYS;
-    if ((addr & 0xFFFULL) != 0 || len == 0)
+    return proc_mprotect_region(cur, addr, len, prot);
+}
+
+/* --- fcntl (v0.1.492) -------------------------------------------------- */
+static int lock_range_for(struct proc *cur, int vfd, const struct wc_flock *fl,
+                          int64_t *start, int64_t *end)
+{
+    if (fl->l_whence < WC_SEEK_SET || fl->l_whence > WC_SEEK_END)
         return WC_EINVAL;
-    uint64_t end = addr + ((len + 0xFFFULL) & ~0xFFFULL);
-    for (uint64_t va = addr; va < end; va += 0x1000ULL) {
-        int found = 0;
-        for (unsigned i = 0; i < cur->npages; i++)
-            if (cur->pages[i].va == va) { found = 1; break; }
-        if (!found)
-            return WC_ENOMEM;
+    int64_t base = 0;
+    if (fl->l_whence == WC_SEEK_CUR) {
+        int64_t cur_off = vfs_seek(vfd, 0, WC_SEEK_CUR);
+        if (cur_off < 0)
+            return (int)cur_off;
+        base = cur_off;
+    } else if (fl->l_whence == WC_SEEK_END) {
+        int64_t sz = vfs_size(vfd);
+        if (sz < 0)
+            return (int)sz;
+        base = sz;
     }
-    uint64_t *old_work = paging_get_working();
-    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
-    uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
-    for (uint64_t va = addr; va < end; va += 0x1000ULL) {
-        uint64_t phys = paging_translate(va);
-        if (phys == 0) { paging_set_working(old_work); return WC_ENOMEM; }
-        paging_map_page(va, phys, pte);
-        for (unsigned i = 0; i < cur->npages; i++)
-            if (cur->pages[i].va == va)
-                cur->pages[i].writable = (prot & WC_PROT_WRITE) ? 1 : 0;
+    int64_t st = base + fl->l_start;
+    int64_t en;
+    if (fl->l_len == 0) {
+        en = 0x7FFFFFFFFFFFFFFFLL;
+    } else {
+        int64_t ln = fl->l_len;
+        if (ln < 0) {
+            st = st + ln;
+            en = st - ln;
+        } else {
+            en = st + ln;
+            if (en < st)
+                en = 0x7FFFFFFFFFFFFFFFLL;
+        }
     }
-    paging_set_working(old_work);
+    if (st < 0)
+        return WC_EINVAL;
+    *start = st;
+    *end = en;
+    (void)cur;
     return 0;
+}
+
+static int64_t sys_fcntl_impl(uint64_t fd, uint64_t cmd, uint64_t arg)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_EPERM;
+    if (fd >= PROC_FD_MAX)
+        return WC_EBADF;
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf == NULL)
+        return WC_EBADF;
+
+    switch (cmd) {
+    case WC_F_DUPFD:
+        return fds_dup_from(cur->fds, (int)fd, (int)arg);
+    case WC_F_GETFD:
+        return pf->fdflags;
+    case WC_F_SETFD:
+        pf->fdflags = (int)(arg & WC_FD_CLOEXEC);
+        return 0;
+    case WC_F_GETFL: {
+        int fl = 0;
+        if (pf->kind == PFD_VFS) {
+            fl = pf->flags & (WC_O_ACCMODE | WC_O_NONBLOCK);
+            int live = vfs_get_status_flags(pf->arg);
+            if (live > 0)
+                fl |= live;
+        } else if (pf->kind == PFD_PIPE_R) {
+            fl = WC_O_RDONLY;
+        } else if (pf->kind == PFD_PIPE_W) {
+            fl = WC_O_WRONLY;
+        } else if (pf->kind == PFD_CONSOLE) {
+            fl = pf->arg == 0 ? WC_O_RDONLY : WC_O_WRONLY;
+        }
+        fl |= pf->flags & WC_O_NONBLOCK;
+        return fl;
+    }
+    case WC_F_SETFL: {
+        uint64_t keep = (uint64_t)pf->flags &
+                        ~(uint64_t)(WC_O_APPEND | WC_O_NONBLOCK);
+        pf->flags = (int)(keep | (arg & (WC_O_APPEND | WC_O_NONBLOCK)));
+        if (pf->kind == PFD_VFS) {
+            int r = vfs_set_status_flags(pf->arg, (uint64_t)pf->flags);
+            if (r < 0)
+                return r;
+        }
+        return 0;
+    }
+    case WC_F_GETLK:
+    case WC_F_SETLK:
+    case WC_F_SETLKW: {
+        if (pf->kind != PFD_VFS)
+            return WC_EINVAL;
+        if (arg == 0 || !user_ptr_ok(arg, sizeof(struct wc_flock),
+                                     cmd == WC_F_SETLK || cmd == WC_F_SETLKW))
+            return WC_EFAULT;
+        struct wc_flock fl;
+        if (!copy_from_user_buf(&fl, arg, sizeof fl))
+            return WC_EFAULT;
+        if (fl.l_type != WC_F_RDLCK && fl.l_type != WC_F_WRLCK &&
+            fl.l_type != WC_F_UNLCK)
+            return WC_EINVAL;
+        uint64_t key = 0;
+        int kr = vfs_file_key(pf->arg, &key);
+        if (kr < 0)
+            return kr;
+        int64_t st = 0, en = 0;
+        int rr = lock_range_for(cur, pf->arg, &fl, &st, &en);
+        if (rr < 0)
+            return rr;
+        if (cmd == WC_F_GETLK) {
+            for (int i = 0; i < WC_LOCK_MAX; i++) {
+                struct wc_kern_lock *l = &wc_locks[i];
+                if (!l->used || l->key != key || l->pid == cur->pid)
+                    continue;
+                if (!lock_overlap(st, en, l->start, l->end))
+                    continue;
+                if (fl.l_type == WC_F_RDLCK && l->type == WC_F_RDLCK)
+                    continue;
+                fl.l_type = (int16_t)l->type;
+                fl.l_pid = l->pid;
+                fl.l_start = l->start;
+                fl.l_len = l->end == 0x7FFFFFFFFFFFFFFFLL ? 0 : l->end - l->start;
+                fl.l_whence = WC_SEEK_SET;
+                if (!copy_to_user_buf(arg, &fl, sizeof fl))
+                    return WC_EFAULT;
+                return 0;
+            }
+            fl.l_type = WC_F_UNLCK;
+            if (!copy_to_user_buf(arg, &fl, sizeof fl))
+                return WC_EFAULT;
+            return 0;
+        }
+        if (fl.l_type == WC_F_UNLCK) {
+            for (int i = 0; i < WC_LOCK_MAX; i++) {
+                struct wc_kern_lock *l = &wc_locks[i];
+                if (l->used && l->key == key && l->pid == cur->pid &&
+                    lock_overlap(st, en, l->start, l->end))
+                    l->used = 0;
+            }
+            return 0;
+        }
+        for (int i = 0; i < WC_LOCK_MAX; i++) {
+            struct wc_kern_lock *l = &wc_locks[i];
+            if (!l->used || l->key != key || l->pid == cur->pid)
+                continue;
+            if (!lock_overlap(st, en, l->start, l->end))
+                continue;
+            if (fl.l_type == WC_F_WRLCK || l->type == WC_F_WRLCK)
+                return WC_EAGAIN;
+        }
+        for (int i = 0; i < WC_LOCK_MAX; i++) {
+            struct wc_kern_lock *l = &wc_locks[i];
+            if (l->used && l->key == key && l->pid == cur->pid &&
+                lock_overlap(st, en, l->start, l->end))
+                l->used = 0;
+        }
+        for (int i = 0; i < WC_LOCK_MAX; i++) {
+            if (wc_locks[i].used)
+                continue;
+            wc_locks[i].used = 1;
+            wc_locks[i].key = key;
+            wc_locks[i].pid = cur->pid;
+            wc_locks[i].type = fl.l_type;
+            wc_locks[i].start = st;
+            wc_locks[i].end = en;
+            return 0;
+        }
+        return WC_ENOSPC;
+    }
+    default:
+        return WC_EINVAL;
+    }
 }
 
 /* --- poll / select (v0.1.488) ------------------------------------------ */
@@ -687,6 +797,107 @@ static int64_t poll_timeout(uint64_t ms)
     return (int64_t)ms;
 }
 
+static int poll_req_want_read(const struct wc_pollfd *p)
+{
+    return (p->events & (WC_POLLIN | WC_POLLRDNORM)) != 0;
+}
+static int poll_req_want_write(const struct wc_pollfd *p)
+{
+    return (p->events & (WC_POLLOUT | WC_POLLWRNORM)) != 0;
+}
+
+static int poll_req_revents(struct proc *p, const struct wc_pollfd *req)
+{
+    return fd_revents(p, req->fd, poll_req_want_read(req),
+                      poll_req_want_write(req));
+}
+
+/* Count ready events for a process's saved poll/select request without
+ * touching its user memory. Used by the wake-up path from other processes. */
+int unix_poll_ready(struct proc *p)
+{
+    if (p == NULL || !p->poll_armed)
+        return 0;
+    int ready = 0;
+    for (int i = 0; i < p->poll_n; i++) {
+        const struct wc_pollfd *req = &p->poll_req[i];
+        int rev = poll_req_revents(p, req);
+        if (p->poll_is_select) {
+            if (poll_req_want_read(req) &&
+                (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR)))
+                ready++;
+            if (poll_req_want_write(req) &&
+                (rev & (WC_POLLOUT | WC_POLLERR)))
+                ready++;
+        } else if (rev != 0) {
+            ready++;
+        }
+    }
+    return ready;
+}
+
+/* Finish a poll()/select() that blocked. The waiter's CR3 is live again, so
+ * recompute readiness, copy revents/fdsets back, and put the count in rax. */
+void unix_poll_resume(struct proc *q, struct syscall_frame *f)
+{
+    if (q == NULL || f == NULL)
+        return;
+    q->poll_armed = 0;
+    if (q->poll_is_select) {
+        uint64_t rout = 0, wout = 0;
+        int64_t count = 0;
+        for (int i = 0; i < q->poll_n; i++) {
+            const struct wc_pollfd *req = &q->poll_req[i];
+            int rev = poll_req_revents(q, req);
+            unsigned fd = (unsigned)req->fd;
+            if (fd >= 64)
+                continue;
+            if (poll_req_want_read(req) &&
+                (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR))) {
+                rout |= 1ULL << fd;
+                count++;
+            }
+            if (poll_req_want_write(req) &&
+                (rev & (WC_POLLOUT | WC_POLLERR))) {
+                wout |= 1ULL << fd;
+                count++;
+            }
+        }
+        int bad = 0;
+        if (q->poll_ur != 0 && !copy_to_user_buf(q->poll_ur, &rout, sizeof rout))
+            bad = 1;
+        if (q->poll_uw != 0 && !copy_to_user_buf(q->poll_uw, &wout, sizeof wout))
+            bad = 1;
+        if (q->poll_ue != 0) {
+            uint64_t eout = 0;
+            if (!copy_to_user_buf(q->poll_ue, &eout, sizeof eout))
+                bad = 1;
+        }
+        f->rax = bad ? (uint64_t)(int64_t)WC_EFAULT : (uint64_t)count;
+    } else {
+        int64_t ready = 0;
+        int bad = 0;
+        for (int i = 0; i < q->poll_n; i++) {
+            struct wc_pollfd req = q->poll_req[i];
+            int rev = poll_req_revents(q, &req);
+            req.revents = (int16_t)rev;
+            if (rev != 0)
+                ready++;
+            uint64_t dst = q->poll_user_fds + (uint64_t)i * sizeof(req) +
+                           offsetof(struct wc_pollfd, revents);
+            if (!copy_to_user_buf(dst, &req.revents, sizeof req.revents))
+                bad = 1;
+        }
+        f->rax = bad ? (uint64_t)(int64_t)WC_EFAULT : (uint64_t)ready;
+    }
+    q->poll_n = 0;
+    q->poll_is_select = 0;
+    q->poll_user_fds = 0;
+    q->poll_ur = q->poll_uw = q->poll_ue = 0;
+    q->poll_deadline = 0;
+    q->blocked_on = BLOCK_NONE;
+}
+
 static int64_t sys_poll_impl(struct syscall_frame *f, uint64_t ufds,
                              uint64_t nfds, int64_t timeout_ms)
 {
@@ -700,9 +911,8 @@ static int64_t sys_poll_impl(struct syscall_frame *f, uint64_t ufds,
         struct wc_pollfd p;
         if (!copy_from_user_buf(&p, ufds + i * sizeof p, sizeof p))
             return WC_EFAULT;
-        int want_read = (p.events & (WC_POLLIN | WC_POLLRDNORM)) != 0;
-        int want_write = (p.events & (WC_POLLOUT | WC_POLLWRNORM)) != 0;
-        p.revents = (int16_t)fd_revents(cur, p.fd, want_read, want_write);
+        p.revents = (int16_t)poll_req_revents(cur, &p);
+        cur->poll_req[i] = p;
         if (p.revents != 0)
             ready++;
         if (!copy_to_user_buf(ufds + i * sizeof p + offsetof(struct wc_pollfd, revents),
@@ -711,9 +921,21 @@ static int64_t sys_poll_impl(struct syscall_frame *f, uint64_t ufds,
     }
     if (ready == 0 && timeout_ms != 0) {
         int64_t ms = poll_timeout((uint64_t)timeout_ms);
-        if (ms > 0 && proc_scheduler_active())
-            return proc_sleep(f, (uint64_t)ms);
+        if (ms > 0 && proc_scheduler_active()) {
+            uint64_t ticks = (uint64_t)(ms + 9) / 10;
+            if (ticks == 0)
+                ticks = 1;
+            cur->poll_n = (int)nfds;
+            cur->poll_is_select = 0;
+            cur->poll_user_fds = ufds;
+            cur->poll_deadline = timer_ticks() + ticks;
+            cur->poll_armed = 1;
+            proc_poll_block(f);
+            return PROC_SWITCHED;
+        }
     }
+    cur->poll_n = 0;
+    cur->poll_armed = 0;
     return ready;
 }
 
@@ -724,6 +946,7 @@ static int64_t sys_select_impl(struct syscall_frame *f, uint64_t nfds,
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return WC_ENOSYS;
+    (void)f;
     if (nfds > 64)
         nfds = 64;
     uint64_t rin = 0, win = 0;
@@ -733,12 +956,22 @@ static int64_t sys_select_impl(struct syscall_frame *f, uint64_t nfds,
         return WC_EFAULT;
     uint64_t rout = 0, wout = 0;
     int64_t count = 0;
+    int k = 0;
     for (uint64_t fd = 0; fd < nfds; fd++) {
         int want_read = (rin >> fd) & 1;
         int want_write = (win >> fd) & 1;
         if (!want_read && !want_write)
             continue;
+        if (fd >= PROC_FD_MAX)
+            continue;
+        struct wc_pollfd req;
+        req.fd = (int32_t)fd;
+        req.events = (int16_t)((want_read ? WC_POLLIN : 0) |
+                               (want_write ? WC_POLLOUT : 0));
+        req.revents = 0;
         int rev = fd_revents(cur, (int)fd, want_read, want_write);
+        req.revents = (int16_t)rev;
+        cur->poll_req[k++] = req;
         if (want_read && (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR))) {
             rout |= 1ULL << fd;
             count++;
@@ -772,11 +1005,23 @@ static int64_t sys_select_impl(struct syscall_frame *f, uint64_t nfds,
             ms = tv.tv_sec * 1000 + (tv.tv_usec + 999) / 1000;
         }
         if (ms > 0 && proc_scheduler_active()) {
-            int64_t r = proc_sleep(f, (uint64_t)ms);
-            if (r < 0)
-                return r;
+            uint64_t ticks = (uint64_t)(ms + 9) / 10;
+            if (ticks == 0)
+                ticks = 1;
+            cur->poll_n = k;
+            cur->poll_is_select = 1;
+            cur->poll_ur = ur;
+            cur->poll_uw = uw;
+            cur->poll_ue = ue;
+            cur->poll_user_fds = 0;
+            cur->poll_deadline = timer_ticks() + ticks;
+            cur->poll_armed = 1;
+            proc_poll_block(f);
+            return PROC_SWITCHED;
         }
     }
+    cur->poll_n = 0;
+    cur->poll_armed = 0;
     return count;
 }
 
@@ -881,7 +1126,7 @@ static int64_t sys_uname(uint64_t uout)
     struct wc_utsname u;
     memset(&u, 0, sizeof u);
     const char *vals[6] = {
-        "Linux", "windclone", WC_VERSION, "WindClone Unix #1",
+        "Linux", procfs_hostname(), WC_VERSION, "WindClone Unix #1",
         "x86_64", "(none)"
     };
     char *fields[6] = { u.sysname, u.nodename, u.release, u.version,
@@ -1020,6 +1265,8 @@ void unix_pipe_resume(struct proc *q, struct syscall_frame *f)
     int64_t n = pipe_try_read(id, sys_bounce, len);
     if (n > 0 && !copy_to_user_buf(ubuf, sys_bounce, (uint64_t)n))
         n = WC_EFAULT;
+    if (n > 0)
+        proc_poll_notify();
     f->rax = (uint64_t)n;
 }
 
@@ -2123,6 +2370,70 @@ void syscall_handler(struct syscall_frame *f)
                                            f->r10, f->r8);
         break;
 
+    case SYS_FCNTL:
+        f->rax = (uint64_t)sys_fcntl_impl(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_SIGACTION: {
+        struct wc_sigaction act, old;
+        memset(&act, 0, sizeof act);
+        memset(&old, 0, sizeof old);
+        if (f->rdi < 1 || f->rdi > 31 || f->rdi == SIGKILL) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (f->rsi != 0) {
+            if (!copy_from_user_buf(&act, f->rsi, sizeof act)) {
+                f->rax = (uint64_t)(int64_t)WC_EFAULT;
+                break;
+            }
+        }
+        if (f->rdx != 0 && !user_ptr_ok(f->rdx, sizeof old, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = proc_sigaction_set((int)f->rdi, f->rsi != 0 ? &act : NULL,
+                                   f->rdx != 0 ? &old : NULL);
+        if (r == 0 && f->rdx != 0 &&
+            !copy_to_user_buf(f->rdx, &old, sizeof old))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGPROCMASK: {
+        uint64_t old = 0;
+        if (f->rdx != 0 && !user_ptr_ok(f->rdx, sizeof old, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = proc_sigprocmask_set((int)f->rdi, f->rsi,
+                                     f->rdx != 0 ? &old : NULL);
+        if (r == 0 && f->rdx != 0 &&
+            !copy_to_user_buf(f->rdx, &old, sizeof old))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGSUSPEND: {
+        int r = proc_sigsuspend(f, f->rdi);
+        if (r != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGWAIT: {
+        int r = proc_sigwait_block(f, f->rdi, f->rsi);
+        if (r != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGRETURN:
+        proc_sigreturn(f);
+        break;
+
     case SYS_LINK: {
         char oldpath[USER_PATH_MAX], newpath[USER_PATH_MAX];
         int64_t er = copy_user_path_resolved(f->rdi, oldpath, sizeof oldpath);
@@ -2141,5 +2452,13 @@ void syscall_handler(struct syscall_frame *f)
                proc_current_pid());
         f->rax = (uint64_t)WC_ENOSYS;
         break;
+    }
+
+    /* Signal delivery point: a pending unblocked signal is acted on before
+     * returning to ring 3, after the syscall result is in the saved frame. */
+    if (proc_scheduler_active()) {
+        int fsig = proc_signal_check_current(f);
+        if (fsig > 0)
+            proc_exit(f, -fsig);
     }
 }

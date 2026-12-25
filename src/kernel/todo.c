@@ -529,7 +529,7 @@ void todowin_draw(int x, int y, int w, int h)
         txt(fx + 10, fy + 10, "Nouvelle tâche... (Entrée pour ajouter)", w11_muted());
     }
     w11_button(fx + fw + 10, fy, 100, 36, "Ajouter", 0, input_active, 1);
-    txt(x + w - 186, y + h - 18, "N : ajouter  L : liste  D : échéance", w11_muted());
+    txt(x + w - 246, y + h - 18, "N : ajouter  L : liste  D : échéance", w11_muted());
 }
 
 void todowin_click(int mx, int my, int x, int y, int w, int h)

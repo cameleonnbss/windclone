@@ -90,6 +90,7 @@ static int remember_page(struct elf_page *pages, unsigned *count, unsigned cap,
     pages[*count].va = va;
     pages[*count].phys = phys;
     pages[*count].writable = writable;
+    pages[*count].shared = 0;
     (*count)++;
     return 0;
 }

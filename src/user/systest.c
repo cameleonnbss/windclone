@@ -1,0 +1,280 @@
+/* WindClone — /bin/systest: /proc/<pid>/fd, /proc/<pid>/maps and /sys.
+ * SPDX-License-Identifier: MIT */
+#include "utools.h"
+
+static void out(const char *s)
+{
+    wc_write(STDOUT_FILENO, s, wc_strlen(s));
+}
+
+static void dec(char *dst, long v)
+{
+    char rev[24];
+    int k = 0;
+    unsigned long u = (unsigned long)(v < 0 ? -v : v);
+    if (u == 0)
+        rev[k++] = '0';
+    while (u > 0) { rev[k++] = (char)('0' + u % 10); u /= 10; }
+    int o = 0;
+    if (v < 0) dst[o++] = '-';
+    while (k > 0) dst[o++] = rev[--k];
+    dst[o] = '\0';
+}
+
+static void hex(char *dst, unsigned long v)
+{
+    char rev[20];
+    int k = 0;
+    if (v == 0) rev[k++] = '0';
+    while (v > 0) { rev[k++] = "0123456789abcdef"[v & 15]; v >>= 4; }
+    int o = 0;
+    while (k > 0) dst[o++] = rev[--k];
+    dst[o] = '\0';
+}
+
+static int contains(const char *hay, const char *needle)
+{
+    unsigned nl = wc_strlen(needle);
+    if (nl == 0)
+        return 1;
+    for (unsigned i = 0; hay[i] != '\0'; i++) {
+        unsigned j = 0;
+        while (j < nl && hay[i + j] == needle[j])
+            j++;
+        if (j == nl)
+            return 1;
+    }
+    return 0;
+}
+
+static int read_all(const char *path, char *buf, unsigned cap)
+{
+    long fd = wc_open(path);
+    if (fd < 0)
+        return -1;
+    long n = wc_read(fd, buf, cap - 1);
+    wc_close(fd);
+    if (n < 0)
+        return -1;
+    buf[n] = '\0';
+    return (int)n;
+}
+
+static int find_entry(const char *dir, const char *want)
+{
+    struct wc_dirent de;
+    for (unsigned long i = 0; wc_readdir(dir, i, &de) == 0; i++) {
+        if (wc_streq(de.name, want))
+            return 1;
+    }
+    return 0;
+}
+
+static int test_proc_fd(void)
+{
+    long pid = wc_getpid();
+    /* build /proc/<pid>/fd */
+    char path[96];
+    const char *pre = "/proc/";
+    unsigned k = 0;
+    while (pre[k]) { path[k] = pre[k]; k++; }
+    char num[24];
+    dec(num, pid);
+    for (unsigned i = 0; num[i]; i++) path[k++] = num[i];
+    const char *post = "/fd";
+    for (unsigned i = 0; post[i]; i++) path[k++] = post[i];
+    path[k] = '\0';
+    if (!ut_is_dir(path))
+        return 1;
+
+    long f = wc_open_flags("/tmp/systest-fd", WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    if (f < 0)
+        return 2;
+    int pp[2];
+    if (wc_pipe(pp) != 0) {
+        wc_close(f);
+        return 3;
+    }
+    char fdn[24], pfn[24];
+    dec(fdn, f);
+    dec(pfn, pp[0]);
+    if (!find_entry(path, fdn) || !find_entry(path, pfn) ||
+        !find_entry(path, "0") || !find_entry(path, "1") ||
+        !find_entry(path, "2")) {
+        wc_close(f);
+        wc_close(pp[0]);
+        wc_close(pp[1]);
+        return 4;
+    }
+    /* readlink /proc/<pid>/fd/<file fd> -> opened path */
+    char linkp[112], target[128];
+    unsigned l = 0;
+    while (path[l]) { linkp[l] = path[l]; l++; }
+    linkp[l++] = '/';
+    for (unsigned i = 0; fdn[i]; i++) linkp[l++] = fdn[i];
+    linkp[l] = '\0';
+    target[0] = '\0';
+    long rl = wc_readlink(linkp, target, sizeof target);
+    if (rl <= 0 || !wc_streq(target, "/tmp/systest-fd")) {
+        wc_close(f);
+        wc_close(pp[0]);
+        wc_close(pp[1]);
+        return 5;
+    }
+    /* readlink pipe fd -> pipe:[id] */
+    l = 0;
+    while (path[l]) { linkp[l] = path[l]; l++; }
+    linkp[l++] = '/';
+    for (unsigned i = 0; pfn[i]; i++) linkp[l++] = pfn[i];
+    linkp[l] = '\0';
+    rl = wc_readlink(linkp, target, sizeof target);
+    if (rl <= 0 || !contains(target, "pipe:[")) {
+        wc_close(f);
+        wc_close(pp[0]);
+        wc_close(pp[1]);
+        return 6;
+    }
+    struct wc_stat st;
+    if (wc_lstat(linkp, &st) != 0 || st.type != WC_ENTRY_LINK) {
+        wc_close(f);
+        wc_close(pp[0]);
+        wc_close(pp[1]);
+        return 7;
+    }
+    wc_close(pp[0]);
+    wc_close(pp[1]);
+    wc_close(f);
+    wc_unlink("/tmp/systest-fd");
+    out("systest: proc fd ok\n");
+    return 0;
+}
+
+static int test_proc_maps(void)
+{
+    unsigned char *p = (unsigned char *)wc_mmap(0, 8192,
+        WC_PROT_READ | WC_PROT_WRITE,
+        WC_MAP_PRIVATE | WC_MAP_ANONYMOUS, -1, 0);
+    if (p == WC_MAP_FAILED)
+        return 1;
+    p[0] = 1;
+    p[4096] = 2;
+    long pid = wc_getpid();
+    char path[64];
+    unsigned k = 0;
+    const char *pre = "/proc/";
+    while (pre[k]) { path[k] = pre[k]; k++; }
+    char num[24];
+    dec(num, pid);
+    for (unsigned i = 0; num[i]; i++) path[k++] = num[i];
+    const char *post = "/maps";
+    for (unsigned i = 0; post[i]; i++) path[k++] = post[i];
+    path[k] = '\0';
+    char buf[3000];
+    if (read_all(path, buf, sizeof buf) <= 0) {
+        wc_munmap(p, 8192);
+        return 2;
+    }
+    char h[24];
+    hex(h, (unsigned long)p);
+    if (!contains(buf, h) || !contains(buf, "rw-p") ||
+        !contains(buf, "[anon]") || !contains(buf, "[stack]") ||
+        !contains(buf, "[image]")) {
+        wc_munmap(p, 8192);
+        return 3;
+    }
+    wc_munmap(p, 8192);
+    out("systest: proc maps ok\n");
+    return 0;
+}
+
+static int test_sys_write(void)
+{
+    char buf[128];
+    if (read_all("/sys/kernel/hostname", buf, sizeof buf) <= 0)
+        return 1;
+    if (!contains(buf, "windclone"))
+        return 2;
+    long fd = wc_open_flags("/sys/kernel/hostname", WC_O_WRONLY);
+    if (fd < 0)
+        return 3;
+    const char *name = "windclone-sys\n";
+    if (wc_write(fd, name, wc_strlen(name)) != (long)wc_strlen(name)) {
+        wc_close(fd);
+        return 4;
+    }
+    wc_close(fd);
+    if (read_all("/sys/kernel/hostname", buf, sizeof buf) <= 0)
+        return 5;
+    if (!wc_streq(buf, "windclone-sys\n"))
+        return 6;
+    struct wc_utsname u;
+    if (wc_uname(&u) != 0 || !wc_streq(u.nodename, "windclone-sys"))
+        return 7;
+    /* read-only sys files refuse writes */
+    if (wc_open_flags("/sys/kernel/ostype", WC_O_WRONLY) >= 0)
+        return 8;
+    /* restore the default name */
+    fd = wc_open_flags("/sys/kernel/hostname", WC_O_WRONLY);
+    if (fd < 0)
+        return 9;
+    const char *back = "windclone\n";
+    if (wc_write(fd, back, wc_strlen(back)) != (long)wc_strlen(back)) {
+        wc_close(fd);
+        return 10;
+    }
+    wc_close(fd);
+    out("systest: sys hostname write ok\n");
+    return 0;
+}
+
+static int test_sys_tree(void)
+{
+    if (!ut_is_dir("/sys/class") || !ut_is_dir("/sys/devices"))
+        return 1;
+    if (!ut_is_dir("/sys/class/net") || !ut_is_dir("/sys/class/net/eth0"))
+        return 2;
+    if (!ut_is_dir("/sys/class/tty/tty0") ||
+        !ut_is_dir("/sys/class/block/sr0"))
+        return 3;
+    char buf[128];
+    if (read_all("/sys/class/net/eth0/address", buf, sizeof buf) <= 0)
+        return 4;
+    if (!contains(buf, ":"))
+        return 5;
+    if (read_all("/sys/class/tty/tty0/active", buf, sizeof buf) <= 0)
+        return 6;
+    if (!ut_is_dir("/sys/devices/platform/serial8250/tty/ttyS0") ||
+        !ut_is_dir("/sys/devices/platform/i8042/serio0/input/input0"))
+        return 7;
+    if (read_all("/sys/devices/pci0000:00/0000:00:01.0/vendor",
+                 buf, sizeof buf) <= 0)
+        return 8;
+    if (!contains(buf, "0x8086"))
+        return 9;
+    if (!find_entry("/sys/class", "net") || !find_entry("/sys/class", "tty") ||
+        !find_entry("/sys/class", "block"))
+        return 10;
+    if (!find_entry("/sys/class/net", "eth0") ||
+        !find_entry("/sys/class/net/eth0", "address"))
+        return 11;
+    if (!find_entry("/sys/devices", "platform") ||
+        !find_entry("/sys/devices", "virtual"))
+        return 12;
+    if (!find_entry("/sys/devices/platform", "i8042") ||
+        !find_entry("/sys/devices/platform", "serial8250"))
+        return 13;
+    out("systest: sys tree ok\n");
+    return 0;
+}
+
+void _start(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    int r;
+    if ((r = test_proc_fd()) != 0) { out("systest: FAIL proc fd\n"); wc_exit(r); }
+    if ((r = test_proc_maps()) != 0) { out("systest: FAIL proc maps\n"); wc_exit(r); }
+    if ((r = test_sys_write()) != 0) { out("systest: FAIL sys write\n"); wc_exit(r); }
+    if ((r = test_sys_tree()) != 0) { out("systest: FAIL sys tree\n"); wc_exit(r); }
+    out("systest: ALL OK\n");
+    wc_exit(0);
+}

@@ -122,6 +122,14 @@ enum proc_state {
 #define BLOCK_INPUT  2               /* asleep in read(0): a keystroke wakes it  */
 #define BLOCK_SLEEP  3               /* asleep in sleep(): the timer wakes it    */
 #define BLOCK_PIPE   4               /* asleep on a full/empty pipe end          */
+#define BLOCK_SIGNAL 5               /* asleep in sigsuspend()/sigwait()         */
+#define BLOCK_POLL   6               /* asleep in poll()/select()                */
+
+/* Signal state carried per process (v0.1.492). */
+#define PROC_SIG_MAX    32
+#define PROC_SIG_DEPTH  8
+#define PROC_SIGTRAMP_ADDR 0x0F000000ULL
+#define WC_KILL_BIT(sig) (1ULL << ((sig) - 1))
 
 #define PROC_ENV_MAX   16
 #define PROC_ENV_NAME  24
@@ -131,6 +139,21 @@ enum proc_state {
 /* One process. The context is a whole syscall_frame: for a process that has
  * already run it is what the stub will pop on resume; for one that has not run
  * yet it is a synthetic frame whose rip/rsp land _start on its entry point. */
+/* One mmap() region (v0.1.494). Pages are materialised on first access. */
+#define PROC_VMA_MAX 32
+struct proc_vma {
+    uint8_t  used;
+    uint8_t  prot;
+    uint8_t  shared;
+    uint8_t  is_file;
+    int      vfd;             /* referenced VFS descriptor, -1 for anon */
+    uint64_t start;
+    uint64_t pages;
+    uint64_t file_off;        /* byte offset of start in file, anon 0      */
+    uint64_t page_index;      /* pool index of start (file off/4096 or anon base) */
+    uint64_t tag;             /* shared pool tag: file key or anon region */
+};
+
 struct proc {
     int      pid;
     int      state;
@@ -183,6 +206,7 @@ struct proc {
     char     cwd[PROC_CWD_MAX];
     uint32_t umask;              /* permission bits cleared on create      */
     uint64_t mmap_next;          /* next free address for mmap()           */
+    struct proc_vma vma[PROC_VMA_MAX];
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */
     int      pipe_wait;          /* 1 = read, 2 = write while BLOCK_PIPE     */
     int      pipe_id;
@@ -190,6 +214,28 @@ struct proc {
     int      pipe_armed;         /* 1 = resume must finish the pipe call     */
     uint64_t pipe_buf;           /* user buffer while blocked on a pipe      */
     uint64_t pipe_len;
+    uint64_t sig_handler[PROC_SIG_MAX];
+    uint64_t sig_mask[PROC_SIG_MAX];
+    uint64_t sig_pending;
+    uint64_t sig_blocked;
+    uint64_t sig_saved_blocked[PROC_SIG_DEPTH];
+    struct syscall_frame sig_frames[PROC_SIG_DEPTH];
+    int      sig_depth;
+    int      sig_wait_mode;      /* 0 none, 1 sigwait, 2 sigsuspend         */
+    uint64_t sig_wait_set;
+    uint64_t sig_wait_out;
+    uint64_t sig_suspend_old;
+    int      sig_interrupt;      /* blocked call must return EINTR          */
+    /* poll()/select() wait state (v0.1.493). The requested descriptors are
+     * snapshotted in kernel memory so a wake-up can test readiness without
+     * touching the waiter's user memory until its own CR3 is live. */
+    struct wc_pollfd poll_req[PROC_FD_MAX];
+    int      poll_n;
+    int      poll_armed;
+    int      poll_is_select;
+    uint64_t poll_user_fds;
+    uint64_t poll_ur, poll_uw, poll_ue;
+    uint64_t poll_deadline;
     unsigned char fxstate[512] __attribute__((aligned(16))); /* XMM/FPU save area */
     int      fx_valid;
 };
@@ -238,6 +284,31 @@ void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2, int vector)
 int  proc_wait(struct syscall_frame *f, uint64_t uout);
 int  proc_waitpid(struct syscall_frame *f, int pid, uint64_t uout, int options);
 int  proc_setpgid(int pid, int pgid);
+
+/* --- signals (v0.1.492) ------------------------------------------------ */
+/* Deliver the first pending unblocked signal to q, rewriting f when a user
+ * handler must run. Returns 0 when nothing was delivered, -1 when a handler
+ * frame was installed, or the signal number when the default action is fatal. */
+int  proc_sig_deliver(struct proc *q, struct syscall_frame *f);
+/* Delivery point for the running process: called at syscall return and on a
+ * timer tick. Returns 0 normally, -1 when a handler was entered, or a fatal
+ * signal number that the caller must turn into exit. */
+int  proc_signal_check_current(struct syscall_frame *f);
+int  proc_sigaction_set(int sig, const struct wc_sigaction *act,
+                        struct wc_sigaction *old);
+int  proc_sigprocmask_set(int how, uint64_t set, uint64_t *old);
+int  proc_sigsuspend(struct syscall_frame *f, uint64_t mask);
+int  proc_sigwait_block(struct syscall_frame *f, uint64_t set, uint64_t uout);
+void proc_sigreturn(struct syscall_frame *f);
+int  proc_fd_list(int pid, int *fds, int cap);
+int  proc_fd_target(int pid, int fd, char *out, unsigned cap);
+int  proc_pid_maps(int pid, char *out, unsigned cap);
+
+/* --- poll / select waiters (v0.1.493) ---------------------------------- */
+void proc_poll_block(struct syscall_frame *f);
+void proc_poll_notify(void);
+int  unix_poll_ready(struct proc *p);
+void unix_poll_resume(struct proc *q, struct syscall_frame *f);
 int  proc_getpgid(int pid);
 int  proc_pgid_of_pid(int pid);
 int  proc_signal_group(int pgid, int sig);

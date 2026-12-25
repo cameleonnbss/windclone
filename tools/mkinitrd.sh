@@ -28,7 +28,7 @@ mkdir -p "$(dirname "$OUT")"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin"
 cp -a "$ROOT"/. "$STAGE"/
-for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill mpy ln readlink stat chmod chown umask posixdemo sleep; do
+for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill mpy ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest; do
     if [ ! -f "build/$prog" ]; then
         echo "[mkinitrd] WARNING: build/$prog is missing, /bin/$prog will not exist" >&2
         continue
@@ -36,7 +36,7 @@ for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoa
     cp "build/$prog" "$STAGE/bin/$prog"
 done
 
-# Minimal Win32 runtime DLL and the two PE example programs (v0.1.502).
+# Minimal Win32 runtime DLL and the two PE example programs (v0.1.508).
 if [ -f build/win32.dll ]; then
     mkdir -p "$STAGE/win32"
     cp build/win32.dll "$STAGE/win32/win32.dll"
@@ -61,6 +61,11 @@ fi
 if [ -d lib/python ]; then
     mkdir -p "$STAGE/lib/python"
     cp lib/python/*.py "$STAGE/lib/python/"
+    # The system-report utility is a first-class /bin command too (shebang
+    # #!/bin/mpy); /bin/sh and the kernel shell run it on /bin/mpy.
+    if [ -f lib/python/sysinfo.py ]; then
+        cp lib/python/sysinfo.py "$STAGE/bin/sysinfo"
+    fi
 fi
 
 # Optional Rust component (present when rustc built it).

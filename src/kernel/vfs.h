@@ -202,9 +202,14 @@ int64_t vfs_chmod(const char *path, uint32_t mode);
 int64_t vfs_rmdir(const char *path);
 int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out);
 int64_t vfs_seek(int fd, int64_t off, int whence);
+int vfs_file_key(int fd, uint64_t *key);
+int vfs_set_status_flags(int fd, uint64_t flags);
 
 /* Live descriptors, for the boot report and for leaking tests. */
 unsigned vfs_open_count(void);
 int vfs_release_pid(int pid);
+
+int vfs_get_status_flags(int fd);
+int vfs_describe_fd(int fd, char *out, unsigned cap);
 
 #endif

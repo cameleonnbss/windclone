@@ -472,6 +472,7 @@ RESIZE_EDGE, MIN_W, MIN_H = 5, 200, 120
 # send-key holds down together.
 KEYMAP = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", "-": "minus",
           "_": "shift-minus", "=": "equal", "%": "shift-5", "^": "shift-6",
+          "$": "shift-4",
           # v0.1.73: the calculator's two shifted operators. QMP holds shift
           # over the key's own make code, the same channel the caret uses.
           "+": "shift-equal", "*": "shift-8",
@@ -13976,6 +13977,133 @@ def run_addredit_scenario(iso, shot=None):
     print("    ok: addredit -> /Users/user/docs opens docs, Alt+Up goes to parent")
 
 
+def run_abi2_scenario(iso, shot=None):
+    disk = _fresh_disk("abi2")
+    log, monp, qmpp = ("/tmp/wc-abi2.log", "/tmp/wc-abi2-mon", "/tmp/wc-abi2-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_text("sigtest\n")
+        mark, _ = wait_serial_after(mark, r"sigtest: fcntl ok", 60)
+        mark, _ = wait_serial_after(mark, r"sigtest: signals ok", 60)
+        mark, _ = wait_serial_after(mark, r"sigtest: ALL OK", 30)
+        mark, _ = wait_serial_after(mark, r"shell: sigtest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("polltest\n")
+        mark, _ = wait_serial_after(mark, r"polltest: poll wake ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: timeout ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: write wake ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: select wake ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: close wake ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: ALL OK", 30)
+        mark, _ = wait_serial_after(mark, r"shell: polltest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("mmaptest\n")
+        mark, _ = wait_serial_after(mark, r"mmaptest: large demand ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: shared anon fork ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: shared file ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: private file ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: mprotect ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: mmaptest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("systest\n")
+        mark, _ = wait_serial_after(mark, r"systest: proc fd ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: proc maps ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: sys hostname write ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: sys tree ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: systest exited with 0", 30)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: abi2 -> sigtest (fcntl + signals)")
+
+
+def run_unixshots_scenario(iso, shot=None):
+    """Regenerate the four Unix base captures in docs/screenshots/."""
+    disk = _fresh_disk("unixshots")
+    log, monp, qmpp = ("/tmp/wc-unixshots.log", "/tmp/wc-unixshots-mon",
+                       "/tmp/wc-unixshots-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Close the boot About window but keep the cmd terminal open: the
+        # captures show the terminal, unlike the feature-only captures.
+        mon.click(493, 104)
+        time.sleep(0.35)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.5)
+
+        def cmd(text, expect=r"exited with 0", timeout=30):
+            mark = len(read_log())
+            mon.type_text(text + "\n")
+            if expect:
+                wait_serial_after(mark, expect, timeout)
+            else:
+                time.sleep(0.6)
+
+        def shot_png(relpath):
+            _shot_png(mon, relpath)
+
+        cmd("cls", None)
+
+        # 1. POSIX shell: variables, cd/pwd, redirect, pipe, &&/||, glob.
+        for c in [
+            'sh -c "WINDCLONE=UNIX; echo $WINDCLONE"',
+            'sh -c "cd /tmp; pwd"',
+            'sh -c "echo a >/tmp/x; cat /tmp/x"',
+            'sh -c "echo abc | tee /tmp/t"',
+            'sh -c "false || echo or=ok"',
+            'sh -c "echo and=ok; true"',
+            'sh -c "echo /etc/pass*"',
+        ]:
+            cmd(c)
+        time.sleep(0.4)
+        shot_png("docs/screenshots/unix-shell.png")
+
+        # 2. Unix tools and the Rust component.
+        cmd("cls", None)
+        cmd("uname -a")
+        cmd("which ls")
+        cmd("wc -l /etc/passwd")
+        cmd("head -n 2 /etc/hosts")
+        cmd("rusthello unix", r"rusthello: exit 0")
+        time.sleep(0.4)
+        shot_png("docs/screenshots/unix-tools.png")
+
+        # 3. Writable /sys, sysfs tree, and systest for /proc fd/maps.
+        cmd("cls", None)
+        cmd('sh -c "echo lab >/sys/kernel/hostname"')
+        cmd('sh -c "cat /sys/kernel/hostname"')
+        cmd('sh -c "echo windclone >/sys/kernel/hostname"')
+        cmd('sh -c "echo /sys/class/*"')
+        cmd('sh -c "cat /sys/class/net/eth0/address"')
+        cmd('sh -c "echo /sys/devices/*"')
+        cmd('sh -c "/bin/systest"', r"systest: ALL OK")
+        time.sleep(0.4)
+        shot_png("docs/screenshots/unix-proc-sys.png")
+
+        # 4. ELF loader, Rust through sh, sed and ps.
+        cmd("cls", None)
+        cmd('sh -c "/bin/hello"')
+        cmd('sh -c "rusthello rings3"')
+        cmd('sh -c "echo foo | sed s/foo/bar/"')
+        cmd('sh -c "ps"')
+        cmd('sh -c "echo windclone >/sys/kernel/hostname"')
+        time.sleep(0.4)
+        shot_png("docs/screenshots/unix-elf-rust.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: unixshots -> docs/screenshots/unix-{shell,tools,proc-sys,elf-rust}.png")
+
+
 def run_allprograms_scenario(iso, shot=None):
     disk = _fresh_disk("allprograms")
     log, monp, qmpp = ("/tmp/wc-allprograms.log", "/tmp/wc-allprograms-mon", "/tmp/wc-allprograms-qmp")
@@ -24673,6 +24801,13 @@ def main():
     if sc == "shellredirect":
         run_shellredirect_scenario(iso, shot)
         return
+    if sc == "abi2":
+        run_abi2_scenario(iso, shot)
+        return
+    if sc == "unixshots":
+        run_unixshots_scenario(iso, shot)
+        return
+
     if sc == "shellcore":
         run_shellcore_scenario(iso, shot)
         return
@@ -24849,6 +24984,7 @@ def main():
             ("sound", run_sound_scenario),
             ("detailsort", run_detailsort_scenario),
             ("addredit", run_addredit_scenario),
+            ("abi2", run_abi2_scenario),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
             ("trashicon", run_trashicon_scenario),

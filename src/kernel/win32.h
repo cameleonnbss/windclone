@@ -1,4 +1,4 @@
-/* WindClone — the minimal Win32 runtime behind WIN32.DLL (v0.1.502).
+/* WindClone — the minimal Win32 runtime behind WIN32.DLL (v0.1.508).
  *
  * WIN32.DLL is a real PE32+ DLL the loader maps next to the program. Each
  * exported function is a four-instruction ring-3 stub that raises SYS_WIN32

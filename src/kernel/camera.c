@@ -242,7 +242,7 @@ void camerawin_draw(int x, int y, int w, int h)
     gfx_fill(x, by, w, 62, w11_layer());
     w11_separator(x, by, w);
     txt(x + 22, by + 12, mode_video ? "Mode vidéo" : "Mode photo", w11_ink());
-    txt(x + 22, by + 30, recording ? "Enregistrement en cours…" : "Aucune webcam détectée : aperçu de test",
+    txt(x + 22, by + 30, recording ? "Enregistrement en cours…" : "Aucune webcam - test",
         w11_muted());
     int sx = shutter_x(x, w), sy = shutter_y(y, h);
     if (mode_video && recording) {
