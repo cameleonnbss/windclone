@@ -500,3 +500,26 @@ two-block padding case, valid package, bad magic/version, length errors, hash
 mismatch, CRLF header and C ABI null handling). The boot self-test prints
 `rust: wc_update selftest ...` and `step: rust update ok (wc_update no_std
 package verifier for update.c)`, and `tools/local-test.sh` requires them.
+
+## C++ Notepad layout engine: ribbon, tabs and editor metrics (0.1.507)
+
+`src/kernel/notewin_layout.hpp` owns the Bloc-notes UI layout, and
+`notewin_layout.cpp` exposes it to `notewin.c` through `notewin_layout.h`.
+The Fluent ribbon is now a 12-button model whose widths come from a measured
+label callback (`gfx_text_ui_width` in the kernel): drawing and clicking both
+use the same button rects, hover/open highlights and accent underline, and
+the old `note_police_x()`/`note_format_x()` walks are replaced by the
+`Police`/`Format` dropdown anchors. The Font and Format dropdowns expose
+their panel rects and hit zones (row index / wrap toggle) from C++. The tab
+strip clamps tab width to 60..160 px and reports tab clicks, close zones and
+the plus button. The editor uses the C++ line-height rule (selected typeface
+and zoom, 8 px floor), wrap column count, and a caret-column hit test driven
+by the selected scaled font measure (`gfx_text_ui_*scaled_width`), so a click
+in the text area lands on the measured glyph midpoint. The module stays
+freestanding (no libstdc++, no exceptions/RTTI).
+
+`make test-cxx` adds `tests/cxx/notewin_layout_test.cpp` (ribbon widths and
+hit zones, dropdowns, tab strip clamping/close/plus, line height, wrap
+columns, caret columns with fake measures). The boot self-test prints
+`cxx: notewin layout selftest ...` and `step: cxx notewin layout ok ...`,
+and `tools/local-test.sh` requires them.

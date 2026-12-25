@@ -24,7 +24,7 @@ KERNEL_SRC := $(wildcard src/kernel/*.c)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
-KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o
+KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o
 
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
@@ -182,6 +182,12 @@ build/explorer_detail.o: src/kernel/explorer_detail.cpp src/kernel/explorer_deta
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
+# Notepad layout engine (v0.1.507): Fluent ribbon measurement/hit zones,
+# Font/Format dropdowns, tab strip, editor line height / wrap / caret column.
+build/notewin_layout.o: src/kernel/notewin_layout.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) linkers/kernel.ld
 	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ)
 
@@ -276,11 +282,16 @@ build/explorer_detail_test: tests/cxx/explorer_detail_test.cpp src/kernel/explor
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_detail_test.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test
+build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
 	./build/explorer_detail_test
+	./build/notewin_layout_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script

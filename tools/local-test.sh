@@ -353,6 +353,8 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "step: cxx explorer filter ok (C++ query matcher + type/date/size filters)" \
             "cxx: explorer detail selftest (columns + sort, C++17)" \
             "step: cxx explorer detail ok (C++ columns + sort shared with Explorer)" \
+            "cxx: notewin layout selftest (ribbon + tabs + editor metrics, C++17)" \
+            "step: cxx notewin layout ok (C++ layout engine shared with Bloc-notes)" \
             "rust: wc_text selftest (safe UTF-8 validation + codepoints)" \
             "rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation" \
             "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
@@ -880,6 +882,8 @@ else
             "step: cxx explorer filter ok (C++ query matcher + type/date/size filters)" \
             "cxx: explorer detail selftest (columns + sort, C++17)" \
             "step: cxx explorer detail ok (C++ columns + sort shared with Explorer)" \
+            "cxx: notewin layout selftest (ribbon + tabs + editor metrics, C++17)" \
+            "step: cxx notewin layout ok (C++ layout engine shared with Bloc-notes)" \
                 "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
                 "boot: startup demo complete" \
                 "gfx: framebuffer" "gfx: desktop composited" \
