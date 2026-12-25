@@ -23,6 +23,7 @@
 #include <stddef.h>
 
 #include "keyboard.h"
+#include "rust_keys.h"
 #include "desktop.h"
 #include "startmenu.h"
 #include "explorer.h"
@@ -100,59 +101,9 @@ static int kb_read(uint8_t *b)
 
 /* --- scan code set 1 -> US layout ------------------------------------- */
 
+/* Layout tables (US QWERTY, AZERTY, Shift, Caps, Ctrl) live in Rust:
+ * rust/wc_keys.rs, exposed through rust_kbd_char(). */
 #define MAP_SIZE 0x45   /* make codes we know stop at 0x44 (F10) */
-
-static const char map_plain[MAP_SIZE] = {
-    [0x01] = 27,
-    [0x02] = '1', [0x03] = '2', [0x04] = '3', [0x05] = '4', [0x06] = '5',
-    [0x07] = '6', [0x08] = '7', [0x09] = '8', [0x0A] = '9', [0x0B] = '0',
-    [0x0C] = '-', [0x0D] = '=', [0x0E] = '\b', [0x0F] = '\t',
-    [0x10] = 'q', [0x11] = 'w', [0x12] = 'e', [0x13] = 'r', [0x14] = 't',
-    [0x15] = 'y', [0x16] = 'u', [0x17] = 'i', [0x18] = 'o', [0x19] = 'p',
-    [0x1A] = '[', [0x1B] = ']', [0x1C] = '\n',
-    [0x1E] = 'a', [0x1F] = 's', [0x20] = 'd', [0x21] = 'f', [0x22] = 'g',
-    [0x23] = 'h', [0x24] = 'j', [0x25] = 'k', [0x26] = 'l',
-    [0x27] = ';', [0x28] = '\'', [0x29] = '`', [0x2B] = '\\',
-    [0x2C] = 'z', [0x2D] = 'x', [0x2E] = 'c', [0x2F] = 'v', [0x30] = 'b',
-    [0x31] = 'n', [0x32] = 'm', [0x33] = ',', [0x34] = '.', [0x35] = '/',
-    [0x39] = ' ',
-};
-
-/* French AZERTY. The scan code is the physical US position, so the letters
- * move and the number row becomes symbols; accented keys fall back to their
- * unaccented letter until the UI has a compose path. */
-static const char map_azerty[MAP_SIZE] = {
-    [0x01] = 27,
-    [0x02] = '&', [0x03] = 'e', [0x04] = '"', [0x05] = '\'',
-    [0x06] = '(', [0x07] = '-', [0x08] = 'e', [0x09] = '_',
-    [0x0A] = 'c', [0x0B] = 'a', [0x0C] = ')', [0x0D] = '=',
-    [0x0E] = '\b', [0x0F] = '\t',
-    [0x10] = 'a', [0x11] = 'z', [0x12] = 'e', [0x13] = 'r', [0x14] = 't',
-    [0x15] = 'y', [0x16] = 'u', [0x17] = 'i', [0x18] = 'o', [0x19] = 'p',
-    [0x1A] = '^', [0x1B] = '$', [0x1C] = '\n',
-    [0x1E] = 'q', [0x1F] = 's', [0x20] = 'd', [0x21] = 'f', [0x22] = 'g',
-    [0x23] = 'h', [0x24] = 'j', [0x25] = 'k', [0x26] = 'l', [0x27] = 'm',
-    [0x28] = 'u', [0x29] = '`', [0x2B] = '*',
-    [0x2C] = 'w', [0x2D] = 'x', [0x2E] = 'c', [0x2F] = 'v', [0x30] = 'b',
-    [0x31] = 'n', [0x32] = ',', [0x33] = ';', [0x34] = ':', [0x35] = '!',
-    [0x39] = ' ',
-};
-
-static const char map_azerty_shift[MAP_SIZE] = {
-    [0x01] = 27,
-    [0x02] = '1', [0x03] = '2', [0x04] = '3', [0x05] = '4',
-    [0x06] = '5', [0x07] = '6', [0x08] = '7', [0x09] = '8',
-    [0x0A] = '9', [0x0B] = '0', [0x0C] = '*', [0x0D] = '+',
-    [0x10] = 'A', [0x11] = 'Z', [0x12] = 'E', [0x13] = 'R', [0x14] = 'T',
-    [0x15] = 'Y', [0x16] = 'U', [0x17] = 'I', [0x18] = 'O', [0x19] = 'P',
-    [0x1A] = '~', [0x1B] = '$',
-    [0x1E] = 'Q', [0x1F] = 'S', [0x20] = 'D', [0x21] = 'F', [0x22] = 'G',
-    [0x23] = 'H', [0x24] = 'J', [0x25] = 'K', [0x26] = 'L', [0x27] = 'M',
-    [0x28] = '%', [0x2B] = '*',
-    [0x2C] = 'W', [0x2D] = 'X', [0x2E] = 'C', [0x2F] = 'V', [0x30] = 'B',
-    [0x31] = 'N', [0x32] = '?', [0x33] = '.', [0x34] = '/', [0x35] = '!',
-    [0x39] = ' ',
-};
 
 static int kb_azerty;
 
@@ -167,21 +118,6 @@ int keyboard_layout(void)
 {
     return kb_azerty;
 }
-
-static const char map_shift[MAP_SIZE] = {
-    [0x01] = 27,
-    [0x02] = '!', [0x03] = '@', [0x04] = '#', [0x05] = '$', [0x06] = '%',
-    [0x07] = '^', [0x08] = '&', [0x09] = '*', [0x0A] = '(', [0x0B] = ')',
-    [0x0C] = '_', [0x0D] = '+',
-    [0x10] = 'Q', [0x11] = 'W', [0x12] = 'E', [0x13] = 'R', [0x14] = 'T',
-    [0x15] = 'Y', [0x16] = 'U', [0x17] = 'I', [0x18] = 'O', [0x19] = 'P',
-    [0x1A] = '{', [0x1B] = '}',
-    [0x1E] = 'A', [0x1F] = 'S', [0x20] = 'D', [0x21] = 'F', [0x22] = 'G',
-    [0x23] = 'H', [0x24] = 'J', [0x25] = 'K', [0x26] = 'L',
-    [0x27] = ':', [0x28] = '"', [0x29] = '~', [0x2B] = '|',
-    [0x2C] = 'Z', [0x2D] = 'X', [0x2E] = 'C', [0x2F] = 'V', [0x30] = 'B',
-    [0x31] = 'N', [0x32] = 'M', [0x33] = '<', [0x34] = '>', [0x35] = '?',
-};
 
 static int shift_down, caps_lock;
 /* Left Ctrl (make 0x1D, break 0x9D in the translated stream). Tracked for the
@@ -390,57 +326,16 @@ static void kb_extended(uint8_t base)
         sys_push(WC_SYS_NAV_UP);
         return;
     }
-    /* Map the E0 make code to its CSI final byte and optional numeric
-     * parameter. Plain arrows/Home/End use a letter final; Delete/PageUp/
-     * PageDown use a number plus '~'. */
-    char final = 0;
-    int num = 0;   /* 0 = no numeric parameter */
-    switch (base) {
-    case 0x48: final = 'A'; break;   /* Up        */
-    case 0x50: final = 'B'; break;   /* Down      */
-    case 0x4D: final = 'C'; break;   /* Right     */
-    case 0x4B: final = 'D'; break;   /* Left      */
-    case 0x47: final = 'H'; break;   /* Home      */
-    case 0x4F: final = 'F'; break;   /* End       */
-    case 0x53: final = '~'; num = 3; break;  /* Delete    */
-    case 0x49: final = '~'; num = 5; break;  /* Page Up   */
-    case 0x51: final = '~'; num = 6; break;  /* Page Down */
-    default:
-        return;
-    }
-
-    /* Modifier parameter, xterm convention: Shift=1, Alt=2, Ctrl=4,
-     * summed and added to 1. With no modifier the parameter is omitted so
-     * the sequence stays the plain CSI form every consumer already parses. */
+    /* xterm CSI encoding for arrows/Home/End/Delete/PageUp/PageDown lives
+     * in Rust (rust/wc_keys.rs); modifier bits: Shift=1, Alt=2, Ctrl=4. */
     int mod = 0;
     if (shift_down) mod |= 1;
     if (alt_down)   mod |= 2;
     if (ctrl_down)  mod |= 4;
-
-    /* Build the full sequence into a small buffer. */
     char seq[16];
-    int n = 0;
-    seq[n++] = 0x1b;   /* ESC */
-    seq[n++] = '[';
-    if (mod != 0) {
-        /* numeric parameter (1 for arrows/Home/End) then ';mod' */
-        if (num != 0) {
-            if (num >= 10) seq[n++] = (char)('0' + num / 10);
-            seq[n++] = (char)('0' + num % 10);
-        } else {
-            seq[n++] = '1';
-        }
-        seq[n++] = ';';
-        int p = mod + 1;
-        if (p >= 10) seq[n++] = (char)('0' + p / 10);
-        seq[n++] = (char)('0' + p % 10);
-    } else if (num != 0) {
-        if (num >= 10) seq[n++] = (char)('0' + num / 10);
-        seq[n++] = (char)('0' + num % 10);
-    }
-    seq[n++] = final;
-    seq[n] = '\0';
-
+    int n = rust_kbd_csi(base, (unsigned)mod, seq, (int)sizeof seq);
+    if (n <= 0)
+        return;
     if (KB_QUEUE - 1 - ((kb_head + KB_QUEUE - kb_tail) % KB_QUEUE) < n)
         return;
     for (int i = 0; i < n; i++)
@@ -829,31 +724,15 @@ static void keyboard_decode(uint8_t sc)
         return;
     }
 
-    char c = shift_down ? map_shift[base] : map_plain[base];
-    if (kb_azerty) {
-        char az = shift_down ? map_azerty_shift[base] : map_azerty[base];
-        if (az != 0)
-            c = az;
-    }
-    if (c == 0)
+    /* Layout + Shift/Caps/Ctrl letter rules are in Rust (rust/wc_keys.rs).
+     * Ctrl+Z/Ctrl+Y come back as sentinels so the desktop maps them to its
+     * Undo/Redo events; Ctrl+non-letter is swallowed there, not typed. */
+    int mapped = rust_kbd_char(base, kb_azerty, shift_down, caps_lock, ctrl_down);
+    if (mapped == RUST_KBD_UNDO) { sys_push(WC_SYS_UNDO); return; }
+    if (mapped == RUST_KBD_REDO) { sys_push(WC_SYS_REDO); return; }
+    if (mapped <= 0)
         return;                    /* a modifier or an unknown: counted, not typed */
-
-    if (ctrl_down) {
-        /* Ctrl makes a letter name the control byte it stands for: Ctrl+A is 1
-         * ... Ctrl+Z is 26, the same convention every PC keyboard has used since
-         * the IBM XT, and the reason a program can be given a shortcut without
-         * inventing a key code of its own. Any other key held with Ctrl is
-         * swallowed rather than typed — a shortcut that also dropped a character
-         * into the document would be worse than no shortcut at all. */
-        char lower = (char)(c | 0x20);
-        if (lower < 'a' || lower > 'z')
-            return;
-        if (lower == 'z') { sys_push(WC_SYS_UNDO); return; }
-        if (lower == 'y') { sys_push(WC_SYS_REDO); return; }
-        c = (char)(lower - 'a' + 1);
-    } else if (caps_lock && c >= 'a' && c <= 'z') {
-        c = (char)(c - 'a' + 'A');
-    }
+    char c = (char)mapped;
 
     /* Enter, Backspace and Tab are control characters, and they are exactly what
      * a line editor needs, so they pass the printable-only filter — along with

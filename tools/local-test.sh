@@ -352,6 +352,9 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation" \
             "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
             "step: rust clock ok (wc_clock no_std calendar service for RTC)" \
+            "rust: wc_keys selftest (keyboard layout + CSI encoder)" \
+            "rust: valid QWERTY/AZERTY/shift/caps/ctrl+Z/Y and CSI arrows/Delete/PgUp; rejected unknown scancode" \
+            "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
             "asmbench: user selftest ok" \
             "step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)" \
             "step: asm ok (asm byte copies + syscall fast path, benchmarked)" \
@@ -854,6 +857,9 @@ else
                 "step: adoption ok (an orphan is re-parented and its exit code comes back)" \
                 "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
                 "step: rust clock ok (wc_clock no_std calendar service for RTC)" \
+            "rust: wc_keys selftest (keyboard layout + CSI encoder)" \
+            "rust: valid QWERTY/AZERTY/shift/caps/ctrl+Z/Y and CSI arrows/Delete/PgUp; rejected unknown scancode" \
+            "step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)" \
                 "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
                 "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
                 "boot: startup demo complete" \

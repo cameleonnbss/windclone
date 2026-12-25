@@ -22,6 +22,12 @@
 #[allow(dead_code)]
 mod wc_clock;
 
+// The PS/2 keyboard layout and CSI encoder (rust/wc_keys.rs) is the second
+// service module: IRQ1 decoding in src/kernel/keyboard.c calls its C ABI.
+#[path = "wc_keys.rs"]
+#[allow(dead_code)]
+mod wc_keys;
+
 #[cfg(not(test))]
 extern "C" {
     /// Implemented in src/kernel/rust_text.c: reports the panic and halts.

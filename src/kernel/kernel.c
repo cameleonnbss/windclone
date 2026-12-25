@@ -43,6 +43,7 @@
 #include "usermode.h"
 #include "rust_text.h"
 #include "rust_clock.h"
+#include "rust_keys.h"
 #include "explorer_nat.h"
 #include "asmproof.h"
 #include "version.h"
@@ -1017,6 +1018,7 @@ void kmain_c(void)
                  * used by rtc.c for month lengths, weekdays, civil days). */
                 rust_text_selftest();
                 rust_clock_selftest();
+                rust_keys_selftest();
 
                 /* Assembly hot paths: byte-copy selftest + kernel-side
                  * microbenchmark, then the ring-3 syscall benchmark. */

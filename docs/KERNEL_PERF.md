@@ -368,3 +368,26 @@ BSS (512 KiB GC heap + 128 KiB script buffer).
 The new boot markers are checked by `make test-python` (30 markers); the
 interactive REPL is checked by the `mpyrepl` scenario of `tools/qemu-desktop.py`
 (prompt, `1.5+2` -> `3.5`, `PYTEST replui: 42`, `for` block continuation).
+
+## Rust keyboard service: wc_keys (0.1.499)
+
+`rust/wc_keys.rs` is the third no_std Rust module in the kernel image (built as
+a module of the `wc_text` crate, one panic handler). It owns the hot IRQ1
+decode logic that used to sit in four C tables inside `keyboard.c`:
+
+- `wc_kbd_char(sc, layout, shift, caps, ctrl)` translates set-1 make scancodes
+  with the US QWERTY and French AZERTY tables (AZERTY falls back to US for keys
+  it does not remap), applies Shift/Caps Lock, turns Ctrl+letter into the
+  control byte 1..26, and returns sentinels for Ctrl+Z / Ctrl+Y (Undo/Redo
+  system events) or NONE for modifiers/unknown keys/Ctrl+non-letter.
+- `wc_kbd_csi(base, mods, out, cap)` encodes arrows, Home/End, Delete, PageUp
+  and PageDown as xterm CSI sequences with the Shift=1/Alt=2/Ctrl=4 modifier
+  parameter, refusing too-small buffers.
+- `src/kernel/rust_keys.c` exposes the C ABI and a boot selftest;
+  `keyboard.c` calls `rust_kbd_char()` for characters and `rust_kbd_csi()` in
+  `kb_extended()`. Modifier tracking and desktop chords stay in C.
+- `make test-rust` adds `build/wc_keys_test` (QWERTY/AZERTY/shift/caps/Ctrl
+  rules, all CSI finals and modifier parameters, C ABI buffer contract). The
+  boot selftest prints `rust: wc_keys selftest ...` and `step: rust keys ok
+  (wc_keys no_std keyboard layout + CSI encoder)`; the `login` desktop scenario
+  re-checks QWERTY then AZERTY typing through the new Rust decoder.
