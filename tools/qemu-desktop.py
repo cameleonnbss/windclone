@@ -11801,6 +11801,9 @@ def _settings_boot(iso, disk, log, mon_path, qmp_path):
         time.sleep(0.4)
         mon.key("ret")
         _settings_wait(log, r"wm: login session", 60)
+    # Let the startup demos finish before the scenario sends its first click:
+    # on a loaded host they can outlast OOBE and swallow early input.
+    _settings_wait(log, r"boot: startup demo complete", 90)
     time.sleep(0.5)
     return proc, mon, W, H
 
@@ -12697,6 +12700,9 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
         time.sleep(0.4)
         mon.key("ret")
         _settings_wait(log, r"wm: login session", 60)
+    # Let the startup demos finish before the scenario sends its first click:
+    # on a loaded host they can outlast OOBE and swallow early input.
+    _settings_wait(log, r"boot: startup demo complete", 90)
     time.sleep(0.5)
     return proc, mon, W, H
 
@@ -24738,6 +24744,9 @@ def main():
                 # frame, or a scenario that measures damage starts before any
                 # flip exists.
                 wait_serial_after(frame_mark, r"gfx: flip ")
+        # Let the startup demos finish before the scenario sends its first
+        # click: under parallel load they can outlast OOBE and swallow input.
+        wait_serial(r"boot: startup demo complete", 90)
         if sc == "shot":
             tw = min(TERM_W, W - 40)
             tx = W - tw - 48
