@@ -1007,9 +1007,9 @@ class Monitor:
     def double_click(self, x, y):
         """Two presses close in time and place, the way a person does it.
 
-        monitor commands each cost a round trip, so the four sleeps are short
-        on purpose: the kernel's window is 600 ms and the gap between the two
-        presses here is roughly a third of a second.
+        monitor commands each cost a round trip, so the four commands run back
+        to back: the kernel's window is 500 ms and extra sleeps can push the
+        second press past it on a busy host.
         """
         self.move_to(x, y)
         time.sleep(0.1)
@@ -24677,7 +24677,9 @@ def main():
                        "-device", "ide-hd,drive=ahcidisk,bus=ahci.0"]
     # SB16 audio device is always present so vidplay can test audio output.
     if audio_wav is None:
-        audio_wav = "/tmp/wc-audio.wav"
+        # One WAV file per scenario: four parallel scenarios must not open the
+        # same host file, or one QEMU can fail at startup on the shared path.
+        audio_wav = "/tmp/wc-audio-%s.wav" % sc
     qemu_extra += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                    "-device", "sb16,audiodev=snd0"]
     # Host-side UDP echo peer for the `udp` scenario: the guest reaches the
@@ -24716,24 +24718,45 @@ def main():
         rtc_base = "2025-01-01T00:00:00"
     elif sc in ("browserhttps", "browserca", "https_real", "tls", "tlscert"):
         rtc_base = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    proc = subprocess.Popen(
-        ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
-         "-rtc", "base=%s,clock=vm" % rtc_base,
-         "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
-         "-no-reboot", "-serial", "file:%s" % LOG,
-         "-monitor", "unix:%s,server,nowait" % MON,
-         "-qmp", "unix:%s,server,nowait" % QMP] + qemu_extra,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def launch_qemu():
+        for path in (LOG, MON, QMP):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        return subprocess.Popen(
+            ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
+             "-rtc", "base=%s,clock=vm" % rtc_base,
+             "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+             "-no-reboot", "-serial", "file:%s" % LOG,
+             "-monitor", "unix:%s,server,nowait" % MON,
+             "-qmp", "unix:%s,server,nowait" % QMP] + qemu_extra,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = None
     mon = None
 
     try:
-        # A CI runner boots this a lot slower than a laptop does, so the
-        # wait is generous; the desktop marker is what we wait for, not time.
-        for _ in range(240):
-            time.sleep(0.5)
-            if os.path.exists(LOG) and "gfx: desktop composited" in open(LOG).read():
+        booted = False
+        for _attempt in range(3):
+            proc = launch_qemu()
+            # A CI runner boots this a lot slower than a laptop does, so the
+            # wait is generous; the desktop marker is what we wait for, not time.
+            for _ in range(240):
+                time.sleep(0.5)
+                if proc.poll() is not None:
+                    break
+                if os.path.exists(LOG) and "gfx: desktop composited" in open(LOG).read():
+                    booted = True
+                    break
+            if booted:
                 break
-        else:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        if not booted:
             raise SystemExit("desktop never came up (%s)" % LOG)
 
         text = open(LOG, errors="replace").read()
@@ -24810,11 +24833,12 @@ def main():
             mon.close()
             if mon.qmp is not None:
                 mon.qmp.close()
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
         time.sleep(0.3)
         if tlsweb is not None:
             tlsweb.terminate()
