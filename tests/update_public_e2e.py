@@ -97,5 +97,24 @@ def main():
     print("UPDATE PUBLIC OK")
 
 
+def _print_serial_tail(path, limit=18):
+    print("--- serial tail %s ---" % path, file=sys.stderr)
+    try:
+        data = open(path, errors="replace").read().replace("\r", "\n")
+    except OSError as exc:
+        print("    (unreadable: %s)" % exc, file=sys.stderr)
+        return
+    lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
+    for ln in lines[-limit:]:
+        print("    " + ln[:240], file=sys.stderr)
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as exc:
+        if exc.code not in (0, None):
+            for _p in ("/tmp/wc-updatepublic-real.log",
+                       "/tmp/wc-updatepublic-nonet.log"):
+                _print_serial_tail(_p)
+        raise
