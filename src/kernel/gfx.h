@@ -53,6 +53,9 @@ void gfx_blend_rect(int x, int y, int w, int h, uint32_t rgb, int alpha);
  * bottom square, because that bottom edge joins the body it sits on. */
 void gfx_round_rect(int x, int y, int w, int h, int r, uint32_t rgb);
 void gfx_round_top(int x, int y, int w, int h, int r, uint32_t rgb);
+/* Same top rounding on the right corner only: a caption-button hover fills
+ * flush to the window edge and must follow the rounded corner, not square it. */
+void gfx_round_top_right(int x, int y, int w, int h, int r, uint32_t rgb);
 
 /* Copy a RAM surface (same 0xRRGGBB layout, `stride` pixels per row) into the
  * composition at (x,y), honouring the clip. This is how the wallpaper costs one

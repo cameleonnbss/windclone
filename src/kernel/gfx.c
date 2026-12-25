@@ -327,6 +327,23 @@ void gfx_round_top(int x, int y, int w, int h, int r, uint32_t rgb)
     round_box(x, y, w, h, r, 1, 0, rgb);
 }
 
+void gfx_round_top_right(int x, int y, int w, int h, int r, uint32_t rgb)
+{
+    if (fb == NULL || w <= 0 || h <= 0)
+        return;
+    if (r <= 0 || r > w / 2 || r > h / 2) {
+        if (r > w / 2) r = w / 2;
+        if (r > h / 2) r = h / 2;
+    }
+    if (r <= 0) { gfx_fill(x, y, w, h, rgb); return; }
+    for (int row = 0; row < h; row++) {
+        int inset = row < r ? corner_inset(row, r) : 0;
+        if (w - inset <= 0)
+            continue;
+        gfx_fill(x, y + row, w - inset, 1, rgb);
+    }
+}
+
 void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int stride)
 {
     if (fb == NULL || src == NULL || w <= 0 || h <= 0)

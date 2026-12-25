@@ -1096,14 +1096,23 @@ static void draw_title_button(const struct window *w, int btn, int hover, int fr
     int by = w->y + BTN_DY;
 
     int console = (w->kind == WIN_TERM || w->kind == WIN_PROGRAM);
-    if (hover)
-        gfx_fill(bx, by, BTN_W, BTN_H,
-                 btn == BTN_CLOSE ? C_CLOSE
-                 : console ? gfx_rgb(0x33, 0x3B, 0x48)
-                 : front ? C_ACCENT : gfx_rgb(0xE8, 0xE8, 0xE8));
+    int r = w->max ? 0 : WIN_RADIUS;
+    if (hover) {
+        uint32_t hot = btn == BTN_CLOSE ? C_CLOSE
+                     : console ? gfx_rgb(0x33, 0x3B, 0x48)
+                     : gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00)
+                     : ui_theme ? gfx_rgb(0x3A, 0x3A, 0x3A)
+                     : gfx_rgb(0xE8, 0xE8, 0xE8);
+        /* Close sits in the window's top-right corner: its hover must follow
+         * the Win11 rounded corner instead of painting a square over it. */
+        if (btn == BTN_CLOSE && r > 0)
+            gfx_round_top_right(bx, by, BTN_W, BTN_H, r, hot);
+        else
+            gfx_fill(bx, by, BTN_W, BTN_H, hot);
+    }
     uint32_t fg = (hover && btn == BTN_CLOSE) ? C_WHITE
-                 : console ? gfx_rgb(0xD8, 0xDF, 0xE8)
-                 : front ? (gfx_contrast_on() ? C_BLACK : C_WHITE) : C_CAP_GLYPH;
+                 : console ? (hover ? C_WHITE : gfx_rgb(0xD8, 0xDF, 0xE8))
+                 : front ? C_CAP_GLYPH : C_MUTED;
 
     enum wc_icon glyph;
     if (btn == BTN_MIN)
@@ -3127,8 +3136,7 @@ static void draw_window(const struct window *w, int front)
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
                    console ? term_bg_color : C_BODY);
     if (!w->fullscreen) {
-        uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20)
-                         : front ? C_ACCENT_DEEP : C_TITLE;
+        uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20) : C_TITLE;
         gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
                       cap_bg);
 
@@ -3160,8 +3168,7 @@ static void draw_window(const struct window *w, int front)
          * is text nobody can read and a click nobody means. */
         gfx_text_ui_ellipsis(w->x + 34, w->y + 9, w->title,
                              w->w - 34 - 3 * BTN_W - 10,
-                             console ? C_WHITE
-                             : front ? (gfx_contrast_on() ? C_BLACK : C_WHITE) : C_MUTED);
+                             console ? C_WHITE : front ? C_INK : C_MUTED);
         for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
             draw_title_button(w, btn,
                               title_button_at(w, mx, my) == btn && front, front);
