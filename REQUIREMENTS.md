@@ -18,8 +18,9 @@ still boots on anything.
 
 ```sh
 sudo apt-get install -y \
-  build-essential \   # gcc, ld, make, coreutils
-  nasm \              # assembler for src/boot/*.asm
+  build-essential \   # gcc, g++, ld, make, coreutils (g++ builds the C++ runtime)
+  nasm \              # assembler for src/boot/*.asm and src/kernel/*.asm
+  rustc \             # Rust kernel module (rust/wc_text.rs) + make test-rust
   xorriso \           # hybrid ISO-9660 masterizer (El Torito BIOS+UEFI)
   qemu-system-x86 \   # local + CI boot testing
   ovmf \              # UEFI firmware for QEMU testing
@@ -32,9 +33,15 @@ Other distros:
 * **Fedora:** `@development-tools nasm xorriso qemu-system-x86 ovmf curl`
 
 Minimum versions:
-* GCC ≥ 11 (needs `gnu11`, `-mcmodel=kernel` with `-no-pie`)
+* GCC ≥ 11 and g++ ≥ 11 (C++17 freestanding `/bin/expr` runtime; `g++ -print-file-name=libsupc++.a` must work)
+* Rust `rustc` ≥ 1.75 (edition 2021, `--emit=obj`, no cargo needed for the build; `make test-rust` uses the std test harness)
 * GNU Make ≥ 4.3
 * xorriso ≥ 1.5.4 (GNU ISO 9660 + El Torito + hybrid MBR support)
+
+Language component tests do not need QEMU: `make test-cxx` runs the C++
+expression core on the host, `make test-rust` runs the Rust `wc_text` module
+tests (exhaustive one-to-three-byte UTF-8 sequences plus four-byte edge
+boundaries). The full QEMU boot also exercises both in ring 0 / ring 3.
 
 ## 3. Third-party boot files (fetched, not built)
 
@@ -73,7 +80,7 @@ the roadmap leans on:
 2. x86_64 assembly basics (real vs long mode, `in`/`out`) → `src/boot/`
 3. Paging, GDT/IDT → roadmap phases 2–3 (OSDev wiki is the textbook)
 4. ELF file format → userland process loading
-5. Rust ownership (later, drivers) → roadmap phase 6
+5. Rust ownership and `no_std` → `rust/wc_text.rs` (UTF-8 validation shared with Notepad) and roadmap phase 6
 
 ## 7. CI
 

@@ -23,6 +23,7 @@
 #include "fds.h"
 #include "pipes.h"
 #include "timer.h"
+#include "perf.h"
 #include "unixfs.h"
 
 void panic(const char *why);
@@ -38,6 +39,11 @@ void panic(const char *why);
 extern void usermode_enter(uint64_t entry, uint64_t user_rsp,
                            uint64_t argc, uint64_t argv);
 extern void usermode_resume(struct syscall_frame *ctx);
+/* src/kernel/context_asm.asm: 176-byte syscall_frame copy (22 qwords). */
+extern void ctx_copy_asm(void *dst, const void *src);
+/* src/kernel/context_asm.asm: resume a saved frame directly (noreturn). */
+extern void ctx_resume_asm(const struct syscall_frame *ctx)
+    __attribute__((noreturn));
 extern void user_exit_to_kernel(void) __attribute__((noreturn));
 
 /* Ring-3 selectors, matching the GDT layout in gdt.c and the values
@@ -243,6 +249,22 @@ static int proc_poke(uint64_t va, const void *src, uint64_t len)
 static int proc_setup_stack(struct proc *p, int argc,
                             const char *const *argv, uint64_t *rsp_out)
 {
+    /* The user TLS anchor page below the stack (see usermode.h): zeroed and
+     * owned by this process, freed with the rest of p->pages on exit. */
+    if (p->npages >= PROC_MEM_LIMIT_PAGES)
+        return -1;
+    uint64_t tls_phys = pmm_alloc_frame();
+    if (tls_phys == 0) {
+        serial_write("proc: out of frames while building the stack\n");
+        return -1;
+    }
+    memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
+    paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER);
+    p->pages[p->npages].va = USER_TLS_ADDR;
+    p->pages[p->npages].phys = tls_phys;
+    p->pages[p->npages].writable = 1;
+    p->npages++;
+
     static uint64_t envptrs[PROC_ENV_MAX];
     static char envtmp[PROC_ENV_MAX][PROC_ENV_NAME + PROC_ENV_VALUE + 2];
     int envc = 0;
@@ -608,7 +630,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     struct elf_report rep;
     uint64_t rsp = 0;
     int rc = -1;
-    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096);
+    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096) + 1;  /* + TLS page */
     unsigned image_cap = PROC_MEM_LIMIT_PAGES > stack_pages
                        ? PROC_MEM_LIMIT_PAGES - stack_pages : 0;
     if (elf_load_pages((int)fd, &rep, p->pages, image_cap,
@@ -1411,8 +1433,9 @@ static void proc_adopt_children(int c)
  * mid-switch. */
 static void sched_switch(struct syscall_frame *f, int mode, int code)
 {
+    uint64_t sw_t0 = perf_rdtsc();
     int c = current;
-    table[c].ctx = *f;
+    ctx_copy_asm(&table[c].ctx, f);
     fx_save_area(table[c].fxstate);
     table[c].fx_valid = 1;
     if (mode == SWITCH_EXIT) {
@@ -1479,9 +1502,13 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
             fx_load_area(fx_template);
             q->fx_valid = 1;
         }
-        *f = q->ctx;
-        wakeup_deliver(q, f);      /* parent's CR3 is live: deliver now */
-        return;                    /* stub iretq resumes q */
+        /* ctx_resume_asm reloads q's 176-byte frame straight from the table
+         * (same iretq shape as the syscall stub epilogue), so the second copy
+         * - writing q->ctx back over the outgoing kernel stack - disappears.
+         * wakeup_deliver answers q's pending wait/read in q->ctx first. */
+        wakeup_deliver(q, &q->ctx);
+        perf_count_ctx(perf_rdtsc() - sw_t0);
+        ctx_resume_asm(&q->ctx);    /* iretq resumes q; never returns */
     }
 
     /* Nobody runnable. Either the last process exited (caller EXITED, every
@@ -1543,6 +1570,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
     paging_use_kernel();
     if (mode == SWITCH_EXIT)
         proc_free_space(&table[c]);
+    perf_count_ctx(perf_rdtsc() - sw_t0);
     current = -1;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     user_exit_to_kernel();

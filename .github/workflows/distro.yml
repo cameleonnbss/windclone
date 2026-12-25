@@ -15,7 +15,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential nasm xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
+            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
 
       - name: Fetch Limine boot files
         run: |
@@ -24,6 +24,9 @@ jobs:
 
       - name: Build WindClone ISO (windclone-<version>.iso)
         run: make -j"$(nproc)" iso
+
+      - name: Language component tests (C++ expression core + Rust wc_text)
+        run: make test-cxx test-rust
 
       - name: Verify ISO name, labels, manifest and QEMU BIOS/UEFI boot
         timeout-minutes: 12

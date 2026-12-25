@@ -16,6 +16,7 @@
 #include "io.h"
 #include "log.h"
 #include "serial.h"
+#include "rust_clock.h"
 
 #define RTC_INDEX   0x70      /* register to address, bit 7 clear = leave NMI alone */
 #define RTC_DATA    0x71      /* the byte behind that address                      */
@@ -286,12 +287,8 @@ int rtc_today(int *dd, int *mo, int *year)
 
 static long rtc_civil_days(int y, int m, int d)
 {
-    y -= m <= 2;
-    int era = (y >= 0 ? y : y - 399) / 400;
-    int yoe = y - era * 400;
-    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return (long)era * 146097L + doe - 719468L;
+    /* Gregorian day-number arithmetic lives in the Rust wc_clock service. */
+    return (long)rust_cal_civil_days(y, m, d);
 }
 
 /* Set the visible local date and time by moving the user offset relative to
@@ -327,12 +324,7 @@ uint64_t rtc_unix_now(void)
     rtc_now(&hh, &mm, &ss);
     if (hh < 0 || mm < 0 || ss < 0)
         return 0;
-    int yy = y - (mo <= 2 ? 1 : 0);
-    int era = (yy >= 0 ? yy : yy - 399) / 400;
-    int yoe = yy - era * 400;
-    int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    long long days = (long long)era * 146097 + doe - 719468;
+    long long days = rust_cal_civil_days(y, mo, d);
     if (days < 0)
         return 0;
     return (uint64_t)days * 86400ULL + (uint64_t)hh * 3600ULL +
@@ -373,30 +365,15 @@ void rtc_sync_epoch(uint64_t epoch)
  * century; the test is what makes the duplication safe, because it requires
  * the kernel's %DATE% and /bin/date's line to be the same string, and two
  * copies that drift apart would fail it loudly. */
-static int weekday_of(int y, int m, int d)
-{
-    static const int t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
-
-    if (m < 3)
-        y -= 1;
-    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
-}
-
 /* February is the only month whose length is a question, and the Gregorian
  * rule is the answer the calendar has used for four centuries: divisible by
  * four, except centuries, except every fourth century. A year that is not one
  * and a month that is not one are refused (0), because a grid built on a
- * nonsensical month has no honest number of rows. */
+ * nonsensical month has no honest number of rows. The arithmetic itself is
+ * the Rust wc_clock service (rust/wc_clock.rs). */
 int rtc_month_days(int year, int month)
 {
-    static const int days[12] = { 31, 28, 31, 30, 31, 30,
-                                  31, 31, 30, 31, 30, 31 };
-    int leap;
-
-    if (year < 1 || month < 1 || month > 12)
-        return 0;
-    leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    return days[month - 1] + (month == 2 && leap ? 1 : 0);
+    return rust_cal_month_days(year, month);
 }
 
 /* The weekday of a real date, or -1 for one that is not. month_days() is the
@@ -404,9 +381,7 @@ int rtc_month_days(int year, int month)
  * panel drawing a day the month does not have. */
 int rtc_weekday(int year, int month, int day)
 {
-    if (year < 1 || day < 1 || day > rtc_month_days(year, month))
-        return -1;
-    return weekday_of(year, month, day);
+    return rust_cal_weekday(year, month, day);
 }
 
 static void pad2(char *out, int *n, int v)
@@ -442,7 +417,10 @@ int rtc_fmt_date(char *out, int cap)
 
     if (!rtc_today(&d, &mo, &year) || cap < 15)
         return 0;
-    for (const char *p = days[weekday_of(year, mo, d)]; *p; p++)
+    int wd = rtc_weekday(year, mo, d);
+    if (wd < 0)
+        return 0;
+    for (const char *p = days[wd]; *p; p++)
         out[n++] = *p;
     out[n++] = ' ';
     pad2(out, &n, mo);

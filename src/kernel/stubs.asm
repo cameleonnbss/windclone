@@ -18,6 +18,7 @@ extern isr_handler      ; C: exception report; returns only when a ring-3 fault
                         ; below so the iretq at isr_common resumes another process
 extern irq_handler      ; C: void irq_handler(struct regs *) — IRQ in regs->vector
 extern syscall_handler  ; C: void syscall_handler(struct syscall_frame *)
+extern wc_timer_ticks   ; timer.c: volatile uint64_t, read by the SYS_TICKS fast path
 
 ; --- the 32 CPU exceptions -------------------------------------------
 ; %1 = vector. ISR_NOERR adds a dummy error code so the stack layout
@@ -336,6 +337,15 @@ usermode_resume:
 ; privilege change.
 global syscall_stub
 syscall_stub:
+    ; Fast path for SYS_TICKS (23): the answer is the kernel's tick counter,
+    ; so return it without pushing 15 GPRs or entering C. Only rax changes;
+    ; the CPU-pushed iretq frame is already in place and RFLAGS/IF come back
+    ; from it. Every other syscall falls through to the full frame below.
+    cmp rax, 23
+    jne .slow
+    mov rax, [rel wc_timer_ticks]
+    iretq
+.slow:
     push qword 0             ; no error code
     push qword 0x80          ; vector
     push rax

@@ -26,12 +26,24 @@ SECTIONS
         *(.text.*)
     }
 
+    /* C++ exceptions need the DWARF unwind tables and the exception landing
+     * pads (v0.1.479). They are read-only data, so they live in .rodata (the
+     * R segment of the ELF); C programs compiled with the usual no-unwind
+     * flags add nothing here. The trailing zero word is the FDE terminator
+     * __register_frame() expects at the end of the table. */
     .rodata : ALIGN(4096) {
         *(.rodata)
         *(.rodata.*)
+        *(.gcc_except_table .gcc_except_table.*)
+        . = ALIGN(8);
+        __EH_FRAME_BEGIN__ = .;
+        KEEP(*(.eh_frame))
+        LONG(0)
+        __EH_FRAME_END__ = .;
     }
 
     .data : ALIGN(4096) {
+        *(.data.rel.ro .data.rel.ro.*)
         *(.data)
         *(.data.*)
     }
@@ -55,9 +67,7 @@ SECTIONS
     /DISCARD/ : {
         *(.comment)
         *(.note.gnu.property)
-        *(.eh_frame)
         *(.eh_frame_hdr)
-        *(.gcc_except_table)
         *(.debug_*)
     }
 }

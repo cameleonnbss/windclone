@@ -23,6 +23,8 @@
 #include "../user/audio_aac.h"
 #include "desktop.h"
 #include "timer.h"
+#include "mouse.h"
+#include "win11.h"
 
 #define M_MAX 48
 #define M_NAME 64
@@ -1190,7 +1192,7 @@ void mediawin_click(int mx, int my, int wx, int wy, int ww, int wh)
     int list_y = wy + 62;
     if (my >= list_y - 4 && my < list_y + 18) {
         if (mx >= plx && mx < plx + 150) { pl_play(); return; }
-        if (mx >= plx + 160 && mx < plx + 238) { pl_toggle_loop(); return; }
+        if (mx >= plx + 150 && mx < plx + 238) { pl_toggle_loop(); return; }
     }
     /* Playlist rows. */
     if (my >= list_y + 22 && mx >= plx && mx < wx + ww - 12) {
@@ -1232,18 +1234,22 @@ static void draw_transport(int x, int y, int w, int h)
     int pby = y + h - 68;
     int pbx = x + 12, pbw = w - 174;
     if (pbw < 40) pbw = w - 24;
-    gfx_fill(pbx, pby, pbw, 10, gfx_rgb(0xC8, 0xCC, 0xD2));
-    gfx_frame(pbx, pby, pbw, 10, gfx_rgb(0x80, 0x80, 0x80));
+    gfx_round_rect(pbx, pby, pbw, 8, 4, w11_track());
     unsigned total = track_total_ms();
     unsigned elapsed = track_elapsed_ms();
     int permille = total > 0 ? (int)(((uint64_t)elapsed * 1000ULL) / total) : 0;
     if (permille > 1000) permille = 1000;
-    if (track_playing && permille > 0 && pbw > 2)
-        gfx_fill(pbx + 1, pby + 1, (pbw - 2) * permille / 1000, 8, gfx_rgb(0x00, 0x78, 0xD4));
-    if (track_playing && pbw > 2) {
+    if (track_playing && permille > 0 && pbw > 8) {
+        int fw = (pbw - 2) * permille / 1000;
+        if (fw < 8) fw = 8;
+        gfx_round_rect(pbx + 1, pby + 1, fw, 6, 3, w11_accent());
+    }
+    if (track_playing && pbw > 8) {
         int hx = pbx + 1 + (pbw - 2) * permille / 1000;
-        if (hx > pbx + 1) hx--;
-        gfx_fill(hx, pby - 2, 3, 14, gfx_rgb(0x00, 0x5A, 0xA0));
+        if (hx < pbx + 5) hx = pbx + 5;
+        if (hx > pbx + pbw - 5) hx = pbx + pbw - 5;
+        gfx_round_rect(hx - 6, pby - 2, 12, 12, 6, w11_accent());
+        gfx_round_rect(hx - 3, pby + 1, 6, 6, 3, w11_white());
     }
     char tb[32]; int n = 0;
     char a[12], b[12];
@@ -1255,18 +1261,13 @@ static void draw_transport(int x, int y, int w, int h)
     if (n < 25) tb[n++] = ' ';
     for (int i = 0; b[i] && n < 30; i++) tb[n++] = b[i];
     tb[n] = '\0';
-    gfx_text_ui(pbx, pby + 14, tb, gfx_rgb(0x33, 0x33, 0x33));
+    gfx_text_ui(pbx, pby + 14, tb, w11_muted());
     int vx = x + w - 152;
-    gfx_fill(vx, pby - 2, 22, 14, gfx_rgb(0xFA, 0xFA, 0xFA));
-    gfx_frame(vx, pby - 2, 22, 14, gfx_rgb(0x80, 0x80, 0x80));
-    gfx_text_ui(vx + 8, pby, "-", gfx_rgb(0, 0, 0));
-    gfx_fill(vx + 28, pby + 1, 86, 6, gfx_rgb(0xC8, 0xCC, 0xD2));
+    w11_button(vx, pby - 4, 24, 20, "-", 0, 0, 1);
+    gfx_round_rect(vx + 28, pby + 3, 86, 6, 3, w11_track());
     int vol = audio_volume();
-    gfx_fill(vx + 28, pby + 1, 86 * vol / 100, 6, gfx_rgb(0x00, 0x78, 0xD4));
-    gfx_frame(vx + 28, pby + 1, 86, 6, gfx_rgb(0x80, 0x80, 0x80));
-    gfx_fill(vx + 118, pby - 2, 22, 14, gfx_rgb(0xFA, 0xFA, 0xFA));
-    gfx_frame(vx + 118, pby - 2, 22, 14, gfx_rgb(0x80, 0x80, 0x80));
-    gfx_text_ui(vx + 125, pby, "+", gfx_rgb(0, 0, 0));
+    if (vol > 0) gfx_round_rect(vx + 28, pby + 3, 86 * vol / 100 < 6 ? 6 : 86 * vol / 100, 6, 3, w11_accent());
+    w11_button(vx + 118, pby - 4, 24, 20, "+", 0, 0, 1);
     char vb[24]; int vn = 0;
     const char *pre = "Vol ";
     for (int i = 0; pre[i]; i++) vb[vn++] = pre[i];
@@ -1277,14 +1278,14 @@ static void draw_transport(int x, int y, int w, int h)
     while (nl > 0 && vn < 20) vb[vn++] = num[--nl];
     if (vn < 22) vb[vn++] = '%';
     vb[vn] = '\0';
-    gfx_text_ui(vx, pby + 14, vb, gfx_rgb(0x33, 0x33, 0x33));
+    gfx_text_ui(vx, pby - 15, vb, w11_muted());
 }
 
 static void draw_status_bar(int x, int y, int w, int h)
 {
-    gfx_fill(x, y + h - 38, w, 38, gfx_rgb(0xE9, 0xEC, 0xF0));
-    gfx_fill(x, y + h - 38, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
-    gfx_text_ui_ellipsis(x + 12, y + h - 28, status, w - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_fill(x, y + h - 38, w, 38, w11_layer());
+    w11_separator(x, y + h - 38, w);
+    gfx_text_ui_ellipsis(x + 12, y + h - 27, status, w - 24, w11_muted());
 }
 
 void mediawin_draw(int x, int y, int w, int h)
@@ -1315,10 +1316,14 @@ void mediawin_draw(int x, int y, int w, int h)
         draw_status_bar(x, y, w, h);
         return;
     }
-    gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
+    gfx_fill(x, y, w, h, w11_bg());
     /* Toolbar */
-    gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
-    gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_fill(x, y, w, 46, w11_layer());
+    w11_separator(x, y + 45, w);
+    gfx_text_ui_bold(x + 14, y + 16, tr("media_title"), w11_ink());
+    int bx0 = 150;
+    int bx[7] = { bx0, bx0 + 74, bx0 + 148, bx0 + 226, bx0 + 306, bx0 + 380, bx0 + 456 };
+    int bw[7] = { 70, 70, 70, 76, 70, 70, 132 };
     const char *labels[7];
     labels[0] = (paused || track_playing) ? tr("media_pause") : tr("media_play");
     labels[1] = tr("media_prev");
@@ -1327,16 +1332,12 @@ void mediawin_draw(int x, int y, int w, int h)
     labels[4] = tr("media_remove");
     labels[5] = tr("media_clear");
     labels[6] = "Plein ecran";
-    int bx[7] = { 8, 82, 156, 232, 312, 386, 462 };
-    int bw[7] = { 70, 70, 70, 76, 70, 70, 146 };
+    int mx = mouse_x(), my = mouse_y();
     for (int i = 0; i < 7; i++) {
         if (x + bx[i] + bw[i] > x + w - 6) bw[i] = x + w - 6 - (x + bx[i]);
         if (bw[i] < 20) continue;
-        gfx_fill(x + bx[i], y + 8, bw[i], 28, i == 0 ? gfx_rgb(0x00, 0x78, 0xD4)
-                                                  : gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(x + bx[i], y + 8, bw[i], 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + bx[i] + 5, y + 15, labels[i],
-                    i == 0 ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A));
+        int hot = mx >= x + bx[i] && mx < x + bx[i] + bw[i] && my >= y + 8 && my < y + 36;
+        w11_button(x + bx[i], y + 8, bw[i], 28, labels[i], hot, i == 0, 1);
     }
     if (playing)
         gfx_text_ui(x + 330, y + 15, tr("media_playing"), gfx_rgb(0x10, 0x7C, 0x10));
@@ -1349,21 +1350,20 @@ void mediawin_draw(int x, int y, int w, int h)
     if (sel < scroll) scroll = sel;
     if (sel >= scroll + rows) scroll = sel - rows + 1;
     if (scroll < 0) scroll = 0;
-    gfx_fill(x + 12, list_y - 4, plx - 20 - x, rows * 26 + 8, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_frame(x + 12, list_y - 4, plx - 20 - x, rows * 26 + 8, gfx_rgb(0xC8, 0xCC, 0xD2));
+    w11_panel(x + 12, list_y - 4, plx - 20 - x, rows * 26 + 8, 8);
     if (count == 0) {
-        gfx_text_ui(x + 24, list_y + 12, tr("media_empty"), gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(x + 24, list_y + 12, tr("media_empty"), w11_muted());
     }
     for (int r = 0; r < rows && scroll + r < count; r++) {
         int i = scroll + r;
         int ry = list_y + r * 26;
         if (i == sel)
-            gfx_fill(x + 14, ry, plx - 24 - x, 24, gfx_rgb(0xCC, 0xE4, 0xF7));
+            gfx_round_rect(x + 16, ry, plx - 28 - x, 24, 5, w11_accent_soft());
         enum wc_icon ic = items[i].kind == 2 ? WC_ICON_FILE_VIDEO
                                              : WC_ICON_FILE_AUDIO;
         gfx_blit_argb(wc_icon_pixels(ic, 16), 16, x + 20, ry + 4);
         gfx_text_ui_ellipsis(x + 42, ry + 4, items[i].name, plx - 140 - x,
-                             gfx_rgb(0x1A, 0x1A, 0x1A));
+                             i == sel ? w11_accent_deep() : w11_ink());
         char sz[20]; int v = (int)items[i].size, t = 0;
         char tmp[12];
         if (v == 0) tmp[t++] = '0';
@@ -1371,24 +1371,27 @@ void mediawin_draw(int x, int y, int w, int h)
         int o = 0;
         while (t > 0) sz[o++] = tmp[--t];
         sz[o++] = ' '; sz[o++] = 'o'; sz[o++] = '\0';
-        gfx_text_ui(x + plx - 100, ry + 4, sz, gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(x + plx - 100, ry + 4, sz, w11_muted());
     }
     /* Playlist panel */
-    gfx_fill(plx, list_y - 4, 238, rows * 26 + 8, gfx_rgb(0xF8, 0xFA, 0xFC));
-    gfx_frame(plx, list_y - 4, 238, rows * 26 + 8, gfx_rgb(0xC8, 0xCC, 0xD2));
-    gfx_fill(plx + 1, list_y - 3, 236, 20, gfx_rgb(0xE0, 0xEC, 0xF8));
-    gfx_text_ui(plx + 6, list_y, tr("media_playlist"), gfx_rgb(0x1A, 0x1A, 0x1A));
-    gfx_text_ui(plx + 164, list_y, pl_loop ? tr("media_loop_on") : tr("media_loop_off"),
-                pl_loop ? gfx_rgb(0x00, 0x60, 0xB0) : gfx_rgb(0x66, 0x66, 0x66));
+    w11_panel(plx, list_y - 4, 238, rows * 26 + 8, 8);
+    gfx_text_ui_bold(plx + 12, list_y + 2, tr("media_playlist"), w11_ink());
+    const char *loop_label = pl_loop ? tr("media_loop_on") : tr("media_loop_off");
+    int loop_w = gfx_text_ui_width(loop_label);
+    int loop_x = plx + 238 - 10 - loop_w;
+    int loop_min = plx + 12 + gfx_text_ui_bold_width(tr("media_playlist")) + 8;
+    if (loop_x < loop_min) loop_x = loop_min;
+    gfx_text_ui_ellipsis(loop_x, list_y + 2, loop_label, plx + 228 - loop_x,
+                         pl_loop ? w11_accent() : w11_muted());
     if (pl_n == 0)
-        gfx_text_ui(plx + 8, list_y + 26, tr("media_playlist_empty"), gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(plx + 8, list_y + 26, tr("media_playlist_empty"), w11_muted());
     int pl_rows = (rows * 26 - 22) / 22;
     if (pl_rows < 1) pl_rows = 1;
     for (int r = 0; r < pl_n && r < pl_rows; r++) {
         int ry = list_y + 22 + r * 22;
         if (r == pl_sel)
-            gfx_fill(plx + 2, ry, 234, 20, gfx_rgb(0xCC, 0xE4, 0xF7));
-        gfx_text_ui_ellipsis(plx + 8, ry + 3, items[pl[r]].name, 220, gfx_rgb(0x1A, 0x1A, 0x1A));
+            gfx_round_rect(plx + 6, ry, 226, 20, 5, w11_accent_soft());
+        gfx_text_ui_ellipsis(plx + 8, ry + 3, items[pl[r]].name, 220, w11_ink());
     }
     /* Transport (clickable seek bar + volume) and metadata status. */
     draw_transport(x, y, w, h);

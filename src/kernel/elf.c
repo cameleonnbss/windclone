@@ -191,7 +191,9 @@ static int check_segment(const struct elf64_phdr *ph, uint64_t file_size)
         reject("segment reaches outside the user window", ph->p_vaddr);
         return -1;
     }
-    if (ph->p_vaddr < USER_STACK_TOP && last >= USER_STACK_BOTTOM) {
+    /* USER_TLS_ADDR is the anchor page just below the stack: an image that
+     * reached it would overwrite the TLS mapping, so the fence starts there. */
+    if (ph->p_vaddr < USER_STACK_TOP && last >= USER_TLS_ADDR) {
         reject("segment collides with the user stack", ph->p_vaddr);
         return -1;
     }
