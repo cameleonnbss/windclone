@@ -1020,6 +1020,57 @@ void kmain_c(void)
                     serial_write("step: asm ok (asm byte copies + syscall fast path, benchmarked)\n");
                 }
 
+                /* Python: the compiled MicroPython interpreter (/bin/mpy)
+                 * runs real scripts shipped in the initrd under
+                 * /tests/python; each must exit 0, and a failing script must
+                 * return nonzero with a traceback. */
+                {
+                    static const char *const py_scripts[] = {
+                        "/tests/python/hello.py",
+                        "/tests/python/fib.py",
+                        "/tests/python/sort.py",
+                        "/tests/python/dict.py",
+                        "/tests/python/strings.py",
+                    };
+                    serial_write("py: MicroPython scripts\n");
+                    for (unsigned pi = 0;
+                         pi < sizeof py_scripts / sizeof py_scripts[0]; pi++) {
+                        int py_code = -999;
+                        const char *py_argv[2] = { "mpy", py_scripts[pi] };
+                        if (usermode_run("/bin/mpy", &py_code, 2, py_argv) != 0 ||
+                            py_code != 0)
+                            panic("py: MicroPython script selftest failed");
+                    }
+                    int py_inline = 0;
+                    const char *py_inline_argv[3] = {
+                        "mpy", "-c", "print('PYTEST inline:', 6*7)"
+                    };
+                    if (usermode_run("/bin/mpy", &py_inline, 3, py_inline_argv) != 0 ||
+                        py_inline != 0)
+                        panic("py: MicroPython -c selftest failed");
+                    int py_bad = 0;
+                    const char *py_bad_argv[2] = {
+                        "mpy", "/tests/python/fail.py"
+                    };
+                    if (usermode_run("/bin/mpy", &py_bad, 2, py_bad_argv) != 0 ||
+                        py_bad == 0)
+                        panic("py: MicroPython error exit selftest failed");
+
+                    /* Usable from /bin/sh: run the POSIX shell as a process
+                     * (the same fork/exec path the terminal's `sh -c` uses)
+                     * and let it launch /bin/mpy. */
+                    serial_write("py: /bin/sh -c /bin/mpy\n");
+                    const char *sh_argv[3] = {
+                        "sh", "-c",
+                        "/bin/mpy /tests/python/strings.py"
+                        " && /bin/mpy -c \"print('PYTEST sh:', 6*7)\""
+                    };
+                    if (proc_create("/bin/sh", 3, sh_argv, 0) < 0)
+                        panic("py: cannot create /bin/sh process");
+                    proc_run_all();
+                    serial_write("step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)\n");
+                }
+
                 /* Phase 5's real prize: two programs alive at the same time.
                  * The loop above can only ever run one at a time — a second
                  * ELF would overwrite the first at 0x400000 — so a scheduler

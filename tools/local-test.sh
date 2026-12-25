@@ -355,6 +355,8 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "asmbench: user selftest ok" \
             "step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)" \
             "step: asm ok (asm byte copies + syscall fast path, benchmarked)" \
+            "PYTEST hello: WindClone 14 9" "PYTEST sh: 42" \
+            "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \
             "\\[motd\\] closed. bytes read: " \
             "\\[motd\\] read after close returned -9" \
@@ -847,6 +849,7 @@ else
                 "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
                 "step: rust clock ok (wc_clock no_std calendar service for RTC)" \
                 "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
+                "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
                 "boot: startup demo complete" \
                 "gfx: framebuffer" "gfx: desktop composited" \
                 "wm: wallpaper cached" "rtc: hardware clock"; do

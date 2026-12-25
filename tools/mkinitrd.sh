@@ -28,13 +28,19 @@ mkdir -p "$(dirname "$OUT")"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin"
 cp -a "$ROOT"/. "$STAGE"/
-for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill; do
+for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill mpy; do
     if [ ! -f "build/$prog" ]; then
         echo "[mkinitrd] WARNING: build/$prog is missing, /bin/$prog will not exist" >&2
         continue
     fi
     cp "build/$prog" "$STAGE/bin/$prog"
 done
+
+# Python test scripts used by the boot self-test and `make test-python`.
+if [ -d tests/python ]; then
+    mkdir -p "$STAGE/tests/python"
+    cp tests/python/*.py "$STAGE/tests/python/"
+fi
 
 # Optional Rust component (present when rustc built it).
 if [ -f build/rusthello ]; then

@@ -307,4 +307,23 @@ with `-ffreestanding -fno-exceptions -fno-rtti` (no libstdc++), and
 and all file-list sort modes. `make test-cxx` runs both the expression test
 and `build/explorer_nat_test`; the boot selftest prints `step: cxx explorer ok
 (C++ natural sort shared with Explorer)` and is required by BIOS/UEFI boot
-checks.
+  checks.
+
+## MicroPython interpreter in the ISO: /bin/mpy (0.1.490)
+
+The MicroPython 1.24.1 core is vendored under `vendor/micropython/py` (MIT)
+and built freestanding by `vendor/micropython/ports/windclone` with the same
+no-libc/no-SSE userland rules as the other programs, linking to an ELF64 at
+`0x400000`. `build/mpy` is 130,520 bytes of text, 32 bytes of data and 656,216
+bytes of BSS (512 KiB GC heap + 128 KiB script buffer). The port supplies its
+own `string.h`/`stdlib.h`/`stdio.h`/`unistd.h` shims and routes stdout, stdin,
+file open/read/close and exit through `src/user/wcuser.h` syscalls.
+
+- `/bin/mpy file.py`, `/bin/mpy -c "code"` and `/bin/mpy -` (stdin) are
+  available from cmd, `/bin/sh` and the Unix terminal.
+- Boot self-test runs `/tests/python/{hello,fib,sort,dict,strings}.py`,
+  an inline `-c` expression, `fail.py` (must exit nonzero with a traceback),
+  and `/bin/sh -c "/bin/mpy ..."` as a scheduled process.
+- `make test-python` boots the ISO headless and checks all 15 script markers
+  and the `step: python ok ...` line. BIOS and UEFI boot checks require the
+  same happy marker.

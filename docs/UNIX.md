@@ -141,6 +141,36 @@ C program in userland. It supports:
 - modes: `-c "script"`, script file, piped/stdin script, interactive loop
   loading `/etc/profile`.
 
+## Python: `/bin/mpy` (MicroPython 1.24.1)
+
+A real compiled Python interpreter is built into the ISO: the vendored
+MicroPython core (`vendor/micropython/py`, MIT) compiled freestanding with the
+port under `vendor/micropython/ports/windclone/` and linked as `/bin/mpy` at
+`0x400000` like the other programs. It has no libc, no SSE and a 512 KiB GC
+heap in BSS; floats are disabled (integer/string core features).
+
+Usage from cmd, `/bin/sh` or the Unix terminal:
+
+```
+sh -c "/bin/mpy /tests/python/hello.py"
+sh -c "/bin/mpy -c \"print(2 + 3 * 4)\""
+echo "print('hi')" | /bin/mpy -
+/bin/mpy /tests/python/fib.py
+```
+
+Supported: files, `-c code`, `-` (stdin), `print`, variables, integers,
+booleans, strings/lists/tuples/dicts/sets, slicing (step 1), functions,
+classes, comprehensions, exceptions/tracebacks and `range`, `len`, `sorted`,
+`sum`, `str`, `int`, etc. Modules/imports and floating point are disabled.
+
+`make test-python` boots the ISO headless and checks the script markers
+produced by the boot self-test: `/tests/python/hello.py`, `fib.py`, `sort.py`,
+`dict.py`, `strings.py`, an inline `-c` expression, a failing script
+(`fail.py`, nonzero exit with traceback) and one run through
+`/bin/sh -c "/bin/mpy ..."` as a scheduled process. The same marker
+`step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)` is
+required by the BIOS/UEFI boot checks.
+
 ## Base tools in `/bin`
 
 New Unix tools added by the Unix base:
