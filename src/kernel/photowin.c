@@ -1404,10 +1404,9 @@ void photowin_draw(int x, int y, int w, int h)
         int on = (i == 14 && crop_mode) || (i == 15 && flip_h_state) || (i == 16 && flip_v_state);
         int hot = mouse_x() >= x + btns[i].bx && mouse_x() < x + btns[i].bx + bw &&
                   mouse_y() >= by && mouse_y() < by + 28;
-        int prim = (i < 2) || on || (i == 7 && slideshow);
+        int prim = (i < 2) || on || (i == 7 && slideshow) ||
+                   (i == 8 && slideshow && slide_paused);
         w11_button(x + btns[i].bx, by, bw, 28, btns[i].label, hot, prim, 1);
-        if ((i == 7 && slideshow) || (i == 8 && slideshow && slide_paused))
-            w11_focus(x + btns[i].bx, by, bw, 28, 5);
     }
 
 

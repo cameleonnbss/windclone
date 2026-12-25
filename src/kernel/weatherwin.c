@@ -836,8 +836,8 @@ void weatherwin_click(int mx, int my, int wx, int wy, int ww, int wh)
         start_fetch();
         return;
     }
-    if (state == 3 && my >= wy + 136 + 90 && my < wy + 136 + 124 &&
-        mx >= wx + 80 && mx < wx + 210) {
+    if (state == 3 && my >= wy + 188 + 90 && my < wy + 188 + 124 &&
+        mx >= wx + 84 && mx < wx + 204) {
         serial_write("weather: retry\n");
         start_fetch();
         return;
@@ -1048,8 +1048,8 @@ void weatherwin_draw(int x, int y, int w, int h)
         }
     }
 
-    /* Barre des villes enregistrees au-dessus du pied de fenetre. */
-    {
+    /* Barre des villes enregistree, sur la page Meteo seulement. */
+    if (wx_tab == 0) {
         int by = y + h - 64;
         w11_box(x + 8, by - 2, w - 16, 32, 8, w11_layer(), w11_border());
         if (search_active) {

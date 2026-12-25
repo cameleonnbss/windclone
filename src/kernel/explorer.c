@@ -5766,7 +5766,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (preview_w > 0) {
         int px = cx0 + list_cw;
         int py = y + EX_CMD_H + 8;
-        int ph = h - EX_CMD_H - 16;
+        int ph = h - EX_CMD_H - EX_STATUS - 12;
         w11_panel(px, py, preview_w, ph, 8);
         gfx_fill(px + 12, py + 30, preview_w - 24, 1, C_BORDER_CHROME);
         gfx_text_ui_bold(px + 12, py + 11, "Détails", C_INK_CHROME);

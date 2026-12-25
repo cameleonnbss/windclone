@@ -9,7 +9,7 @@ def load(name, path):
 qd = load("qd", os.path.join(ROOT, "tools/qemu-desktop.py"))
 at = load("at", os.path.join(ROOT, "tools/apps-test.py"))
 
-iso = os.path.join(ROOT, "windclone.iso")
+iso = sys.argv[4] if len(sys.argv) > 4 else os.path.join(ROOT, "windclone.iso")
 res = sys.argv[1] if len(sys.argv) > 1 else "1024"
 prefix = sys.argv[2] if len(sys.argv) > 2 else "before"
 outdir = sys.argv[3] if len(sys.argv) > 3 else os.path.join(ROOT, "captures/apps-look/lot3", prefix)
@@ -49,7 +49,7 @@ qd.LOG = LOG
 
 def shot(name):
     ppm = "/tmp/lot3-%s-%s.ppm" % (res, name)
-    png = os.path.join(outdir, "%s-%s.png" % (prefix, name))
+    png = os.path.join(outdir, "%s-%s-%s.png" % (prefix, res, name))
     m.shot(ppm)
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", ppm, png], check=True)
     os.remove(ppm)
@@ -93,6 +93,7 @@ except SystemExit: pass
 m.click(750, 242)
 try: wait_serial_orig(LOG, r"wm: explorer details on", 5, after=mark)
 except SystemExit: pass
+m.click(360, 252)
 time.sleep(0.5)
 shot("explorateur-details")
 mark = len(at.read_log(LOG))
@@ -116,6 +117,15 @@ close_app()
 # Meteo
 run_cmd("weather", 2.5)
 shot("meteo")
+if prefix == "after":
+    mark = len(at.read_log(LOG))
+    m.key("n")
+    try: wait_serial_orig(LOG, r"weather: tab news", 5, after=mark)
+    except SystemExit: pass
+    time.sleep(0.5)
+    shot("meteo-actualites")
+    m.key("n")
+    time.sleep(0.3)
 close_app()
 
 # Recorder

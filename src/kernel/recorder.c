@@ -887,10 +887,10 @@ void recorder_draw(int x, int y, int w, int h)
         gfx_text_ui_bold(dx + 18, dy + 16, "Supprimer cet enregistrement ?", w11_ink());
         gfx_text_ui_ellipsis(dx + 18, dy + 46, files[sel_file], 340, w11_muted());
         gfx_text_ui(dx + 18, dy + 70, "Cette action est definitive.", w11_muted());
-        w11_box(dx + 18, dy + 120, 110, 30, 5, gfx_rgb(0xC4, 0x2B, 0x1C), gfx_rgb(0x8E, 0x1C, 0x12));
+        w11_box(dx, dy + 120, 110, 30, 5, gfx_rgb(0xC4, 0x2B, 0x1C), gfx_rgb(0x8E, 0x1C, 0x12));
         int lw = gfx_text_ui_width("Oui (O)");
-        gfx_text_ui(dx + 18 + (110 - lw) / 2, dy + 128, "Oui (O)", w11_white());
-        int nh = mx >= dx + 148 && mx < dx + 258 && my >= dy + 120 && my < dy + 150;
-        w11_button(dx + 148, dy + 120, 110, 30, "Non (N)", nh, 0, 1);
+        gfx_text_ui(dx + (110 - lw) / 2, dy + 128, "Oui (O)", w11_white());
+        int nh = mx >= dx + 130 && mx < dx + 240 && my >= dy + 120 && my < dy + 150;
+        w11_button(dx + 130, dy + 120, 110, 30, "Non (N)", nh, 0, 1);
     }
 }
