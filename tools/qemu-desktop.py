@@ -3775,9 +3775,10 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer opened")
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/source")
+        mark = len(read_log())
         mon.key("ret")
-        wait_serial(r"wm: explorer address tmp/source")
-        wait_serial(r"wm: explorer rows 3")
+        wait_serial_after(mark, r"wm: explorer address tmp/source")
+        wait_serial_after(mark, r"wm: explorer rows 3")
 
         mon.key("ctrl-a")
         wait_serial(r"wm: explorer select all")
@@ -3790,9 +3791,10 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.4)
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible")
+        mark = len(read_log())
         mon.key("ret")
-        wait_serial(r"wm: explorer address tmp/cible")
-        wait_serial(r"wm: explorer rows 0")
+        wait_serial_after(mark, r"wm: explorer address tmp/cible")
+        wait_serial_after(mark, r"wm: explorer rows 0")
 
         mark = len(read_log())
         mon.key("ctrl-v")
@@ -3820,16 +3822,19 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.4)
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible/sous")
+        mark = len(read_log())
         mon.key("ret")
-        wait_serial(r"wm: explorer address tmp/cible/sous")
-        wait_serial(r"wm: explorer rows 2")
+        wait_serial_after(mark, r"wm: explorer address tmp/cible/sous")
+        wait_serial_after(mark, r"wm: explorer rows 2")
         mon.click(142, 338)
         time.sleep(0.4)
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible")
+        mark = len(read_log())
         mon.key("ret")
-        wait_serial(r"wm: explorer address tmp/cible")
-        wait_serial(r"wm: explorer rows 3")
+        # Scope after Enter: tmp/cible and rows 3 were already logged earlier.
+        wait_serial_after(mark, r"wm: explorer address tmp/cible")
+        wait_serial_after(mark, r"wm: explorer rows 3")
 
         # Paste a second time: three conflicts, resolve keep-both then replace.
         mark = len(read_log())
@@ -3859,9 +3864,10 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.4)
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible/sous - Copie")
+        mark = len(read_log())
         mon.key("ret")
-        wait_serial(r"wm: explorer address tmp/cible/sous - Copie")
-        wait_serial(r"wm: explorer rows 2")
+        wait_serial_after(mark, r"wm: explorer address tmp/cible/sous - Copie")
+        wait_serial_after(mark, r"wm: explorer rows 2")
 
     elif sc == "dragdrop":
         # Full desktop drag and drop: move a shell icon freely, drop a desktop
