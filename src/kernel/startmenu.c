@@ -1112,10 +1112,9 @@ void startmenu_close(void)
     klog("wm: start menu closed");
 }
 
-int startmenu_is_open(void)
-{
-    return open_flag;
-}
+int startmenu_is_open(void) { return open_flag; }
+
+int startmenu_query_active(void) { return query_len > 0; }
 
 const char *startmenu_payload(void)
 {

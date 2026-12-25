@@ -80,6 +80,7 @@ int  explorer_key_inst(int inst, int ch);
 int  explorer_tree_key_inst(int inst, int ch); /* arrows/Enter on the folder tree */
 void explorer_open_at_inst(int inst, const char *path);
 void explorer_reset_instance(int inst);
+void explorer_session_save(void);
 int  explorer_take_close(int inst);
 const char *explorer_current_path_inst(int inst);
 void explorer_copy_inst(int inst);
