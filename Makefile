@@ -38,10 +38,15 @@ INITRD       := build/initrd.tar
 USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/mpy
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
-# Optional Rust component: built when rustc is present, skipped otherwise so
-# the C/asm build never depends on a Rust toolchain being installed.
-RUSTC_AVAIL := $(shell command -v rustc 2>/dev/null || (test -x /tmp/rust/cargo/bin/rustc && echo yes))
-ifneq ($(RUSTC_AVAIL),)
+# Optional Rust component: built only when rustc and the bare-metal target
+# core library are installed, skipped otherwise so the C/asm build never
+# depends on a Rust toolchain being installed. Checking the target library
+# here (like tools/build-rust.sh does) matters: a distro rustc alone skips
+# the build, and without this check the missing build/rusthello would make
+# initrd and the ISO look out of date on every make invocation.
+RUSTC_BIN := $(shell command -v rustc 2>/dev/null || (test -x /tmp/rust/cargo/bin/rustc && echo /tmp/rust/cargo/bin/rustc))
+RUSTC_TARGET_LIBDIR := $(shell if [ -n "$(RUSTC_BIN)" ]; then t=$$($(if $(filter /tmp/rust/%,$(RUSTC_BIN)),RUSTUP_HOME=/tmp/rust/rustup CARGO_HOME=/tmp/rust/cargo,) "$(RUSTC_BIN)" --print target-libdir --target x86_64-unknown-none 2>/dev/null); ls "$$t"/libcore-*.rlib >/dev/null 2>&1 && echo yes; fi)
+ifneq ($(RUSTC_TARGET_LIBDIR),)
 USER_BINS += build/rusthello
 endif
 
