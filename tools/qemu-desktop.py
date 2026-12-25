@@ -13949,6 +13949,16 @@ def run_allprograms_scenario(iso, shot=None):
             raise SystemExit("allprograms: list is not alphabetical: %r" % names[:12])
         time.sleep(0.4)
         mon.shot("/tmp/wc-allprograms-list.png")
+        # Typing while the all-apps list is open starts the same keyboard
+        # search; Esc clears the query and keeps the menu open on the list.
+        mark = _log_size(log)
+        mon.type_text("ca")
+        _settings_wait_after(log, mark, r"wm: start search ca apps=\d+ files=\d+", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: menu search cleared", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-allprograms-list-search.png")
         # Back to the pinned view, then keyboard search: two arrows select the
         # second result and Enter launches it (the selected row, not the first).
         mon.key("esc")

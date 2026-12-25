@@ -9018,7 +9018,10 @@ void desktop_key(int ev)
         else if (run_open) { run_close(); }
         else if (ctx_open) { ctx_close(); }
         else if (clock_ctx_open) { clock_ctx_open = 0; painted_once = 0; }
-        else if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+        else if (startmenu_is_open()) {
+            if (startmenu_query_active()) startmenu_key(27);
+            else { startmenu_close(); anim_menu_start = 0; }
+        }
         else if (notif_open) { notif_close(); klog("wm: notifications closed"); }
         else if (qs_open) { qs_open = 0; painted_once = 0; klog("wm: quick settings closed"); }
         else if (power_open) { power_open = 0; painted_once = 0; klog("wm: power menu closed"); }
