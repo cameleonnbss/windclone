@@ -25,6 +25,7 @@
 #include "timer.h"
 #include "perf.h"
 #include "unixfs.h"
+#include "sched.h"      /* scheduling policy in Rust (sched.c / wc_sched.rs) */
 
 void panic(const char *why);
 
@@ -442,68 +443,51 @@ static int proc_prio_clamp(int priority)
     return priority;
 }
 
-/* Weighted fair share: priority 0 weighs 8, -5 weighs 13, +7 weighs 1. */
+/* Scheduling policy lives in Rust (rust/wc_sched.rs) behind sched.c. These
+ * two thin entry points keep the existing proc.c call sites readable. */
 static uint64_t proc_weight(int priority)
 {
-    return (uint64_t)(8 - proc_prio_clamp(priority));
+    return sched_weight(priority);
 }
 
-/* Five scheduling levels mapped from the -5..7 priority range. Each level has
- * its own preemption quantum in 100 Hz ticks: the higher the level (lower
- * priority number), the longer the run before a same-or-lower level task may
- * take over. A higher level always preempts immediately. */
 static int proc_prio_level(int priority)
 {
-    int p = proc_prio_clamp(priority);
-    if (p <= -3) return 0;
-    if (p <= 0)  return 1;
-    if (p <= 2)  return 2;
-    if (p <= 4)  return 3;
-    return 4;
+    return sched_level(priority);
 }
 
 static int proc_quantum_ticks(int priority)
 {
-    static const int quantum[PROC_PRIO_LEVELS] = { 6, 4, 3, 2, 1 };
-    return quantum[proc_prio_level(priority)];
+    return sched_quantum(priority);
 }
 
 /* Lowest virtual runtime among runnable tasks, or 0 when none is runnable. A
- * task that wakes up starts at this value instead of carrying old credit. */
-static uint64_t sched_min_vtime(void)
+ * task that wakes up starts at this value instead of carrying old credit.
+ * The scan itself is wc_sched's min_vtime(); proc.c only supplies the view. */
+static uint64_t proc_min_vtime(void)
 {
-    int found = 0;
-    uint64_t best = 0;
+    uint8_t runnable[PROC_MAX];
+    uint64_t vt[PROC_MAX];
     for (int i = 0; i < PROC_MAX; i++) {
-        if (table[i].state != PROC_READY && table[i].state != PROC_RUNNING)
-            continue;
-        if (!found || table[i].vruntime < best) {
-            best = table[i].vruntime;
-            found = 1;
-        }
+        runnable[i] = (table[i].state == PROC_READY ||
+                       table[i].state == PROC_RUNNING) ? 1 : 0;
+        vt[i] = table[i].vruntime;
     }
-    return found ? best : 0;
+    return sched_min_vtime(runnable, vt, PROC_MAX);
 }
 
 /* The next process to run: weighted fair scheduling (smallest virtual runtime
  * wins, ties broken by the round-robin cursor), so a low priority number is
- * stronger but can never starve the others. -1 when nothing is READY. */
+ * stronger but can never starve the others. -1 when nothing is READY. The
+ * choice is wc_sched's pick_ready(); proc.c only supplies the READY view. */
 static int pick_ready_excluding(int from, int exclude)
 {
-    int best = -1;
-    uint64_t best_v = 0;
-    for (int k = 0; k < PROC_MAX; k++) {
-        int i = (from + k) % PROC_MAX;
-        if (i == exclude)
-            continue;
-        if (table[i].state != PROC_READY)
-            continue;
-        if (best < 0 || table[i].vruntime < best_v) {
-            best = i;
-            best_v = table[i].vruntime;
-        }
+    uint8_t ready[PROC_MAX];
+    uint64_t vt[PROC_MAX];
+    for (int i = 0; i < PROC_MAX; i++) {
+        ready[i] = table[i].state == PROC_READY ? 1 : 0;
+        vt[i] = table[i].vruntime;
     }
-    return best;
+    return sched_pick_ready(ready, vt, PROC_MAX, from, exclude);
 }
 
 static int pick_ready(int from)
@@ -719,7 +703,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
      * so every newborn started at 0 and monopolised the CPU until it caught
      * up with the existing tasks — a long-running hog lost most of its share
      * right after a normal process was spawned. */
-    uint64_t born_vtime = sched_min_vtime();
+    uint64_t born_vtime = proc_min_vtime();
     p->state = PROC_READY;
     p->vruntime = born_vtime;
     name_copy(p->name, path);
@@ -923,7 +907,7 @@ int proc_fork(struct syscall_frame *f)
     ch->fx_valid = 1;
     ch->priority = proc_prio_clamp(par->priority);
     ch->slice_left = proc_quantum_ticks(ch->priority);
-    ch->vruntime = sched_min_vtime();
+    ch->vruntime = proc_min_vtime();
     ch->pid = next_pid++;
     ch->state = PROC_READY;
     kstack_bind(ch, slot);
@@ -1077,7 +1061,7 @@ void proc_sleep_tick(void)
         p->blocked_on = BLOCK_NONE;
         p->sleep_until = 0;
         p->ctx.rax = 0;
-        p->vruntime = sched_min_vtime();
+        p->vruntime = proc_min_vtime();
     }
 }
 
@@ -1101,7 +1085,7 @@ void proc_pipe_wake(int pipe_id, int for_write)
 {
     if (pipe_id < 0)
         return;
-    uint64_t v = sched_min_vtime();
+    uint64_t v = proc_min_vtime();
     for (int i = 0; i < PROC_MAX; i++) {
         struct proc *p = &table[i];
         if (p->state != PROC_BLOCKED || p->blocked_on != BLOCK_PIPE ||
@@ -1336,7 +1320,7 @@ static void wake_parent(int c, int code)
             if (!wait_filter_matches(pp->wait_pid, cc))
                 return;         /* waiting for a different child */
             int pid = cc->pid;
-            uint64_t v = sched_min_vtime();
+            uint64_t v = proc_min_vtime();
             pp->state = PROC_READY;
             pp->vruntime = v;
             pp->ctx.rax = (uint64_t)pid;
@@ -1662,9 +1646,9 @@ int proc_timer_preempt(struct syscall_frame *f)
         table[c].slice_left--;
     int n = pick_ready_excluding(rr, c);
     if (n >= 0) {
-        int cur_level = proc_prio_level(table[c].priority);
-        int new_level = proc_prio_level(table[n].priority);
-        if (new_level >= cur_level && table[c].slice_left > 0)
+        int cur_level = sched_level(table[c].priority);
+        int new_level = sched_level(table[n].priority);
+        if (sched_keep_current(cur_level, new_level, table[c].slice_left))
             n = -1;                 /* current keeps the CPU for its quantum */
     }
     if (n < 0) {
@@ -2112,7 +2096,7 @@ void proc_input_wake(int pid)
             return;
         p->blocked_on = BLOCK_NONE;
         p->in_ready = 1;
-        p->vruntime = sched_min_vtime();
+        p->vruntime = proc_min_vtime();
         p->state = PROC_READY;
         return;
     }

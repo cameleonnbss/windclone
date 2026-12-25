@@ -44,6 +44,7 @@
 #include "rust_text.h"
 #include "rust_clock.h"
 #include "rust_keys.h"
+#include "sched.h"
 #include "explorer_nat.h"
 #include "explorer_filter.h"
 #include "asmproof.h"
@@ -1022,6 +1023,7 @@ void kmain_c(void)
                 rust_text_selftest();
                 rust_clock_selftest();
                 rust_keys_selftest();
+                sched_selftest();
 
                 /* Assembly hot paths: byte-copy selftest + kernel-side
                  * microbenchmark, then the ring-3 syscall benchmark. */

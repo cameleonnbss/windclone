@@ -416,3 +416,21 @@ same header), and the boot self-test prints `cxx: explorer filter selftest
 and `step: cxx explorer filter ok (C++ query matcher + type/date/size filters)`.
 The existing `exsearch` desktop scenario re-validates the integrated Explorer
 search panel.
+
+## Rust scheduler policy: wc_sched used by sched.c (0.1.502)
+
+`rust/wc_sched.rs` is a no_std Rust module that owns WindClone's scheduling
+policy: priority clamp/weight (priority -5 weighs 13, 0 weighs 8, +7 weighs
+1), five scheduling levels and their quanta (6/4/3/2/1 ticks), minimum
+virtual runtime, READY-task selection (smallest vruntime, round-robin cursor
+ties, exclusion), and the rule that a same-or-lower level task cannot preempt
+while the current quantum has ticks left. `src/kernel/sched.c` exposes it to
+C, and `src/kernel/proc.c` calls `sched.c` from `pick_ready_excluding()`,
+`proc_min_vtime()` and the timer-preemption decision in
+`proc_timer_preempt()`, so every scheduler choice goes through Rust.
+
+`make test-rust` builds and runs `build/wc_sched_test` (weights/levels/quanta,
+vruntime selection, tie cursor, exclusions, min vruntime, preemption rule).
+The boot self-test prints `rust: wc_sched selftest ...` and
+`step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)`.
+The `login` desktop scenario re-validates a full boot with the new scheduler.
