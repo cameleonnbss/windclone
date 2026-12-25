@@ -1367,11 +1367,15 @@ void photowin_draw(int x, int y, int w, int h)
         }
         return;
     }
-    /* Two-row toolbar: browse, rotate left/right and save first; zoom,
-     * slideshow, info, sort and interval second. */
+    /* Barre de commandes Fluent en deux rangees : navigation et edition en
+     * haut, zoom, diaporama, informations et tri en bas. Les zones de clic
+     * gardent exactement les memes coordonnees. */
     gfx_fill(x, y, w, 76, w11_layer());
     w11_separator(x, y + 75, w);
-    gfx_text_ui_bold(x + 14, y + 50, tr("photos_title"), w11_ink());
+    gfx_fill(x + 204, y + 10, 1, 56, w11_border());
+    gfx_fill(x + 508, y + 10, 1, 56, w11_border());
+    gfx_fill(x + 108, y + 10, 1, 56, w11_border());
+    gfx_fill(x + 468, y + 10, 1, 56, w11_border());
     struct { int bx, bw, row; const char *label; } btns[] = {
         { 12, 92, 0, tr("photos_prev") },
         { 110, 92, 0, tr("photos_next") },
@@ -1400,13 +1404,12 @@ void photowin_draw(int x, int y, int w, int h)
         int on = (i == 14 && crop_mode) || (i == 15 && flip_h_state) || (i == 16 && flip_v_state);
         int hot = mouse_x() >= x + btns[i].bx && mouse_x() < x + btns[i].bx + bw &&
                   mouse_y() >= by && mouse_y() < by + 28;
-        int prim = (i < 2) || on;
+        int prim = (i < 2) || on || (i == 7 && slideshow);
         w11_button(x + btns[i].bx, by, bw, 28, btns[i].label, hot, prim, 1);
+        if ((i == 7 && slideshow) || (i == 8 && slideshow && slide_paused))
+            w11_focus(x + btns[i].bx, by, bw, 28, 5);
     }
-    if (slideshow)
-        gfx_text_ui(x + w - 126, y + 49,
-                    slide_paused ? tr("photos_paused") : tr("photos_on"),
-                    slide_paused ? gfx_rgb(0xB0, 0x5A, 0x00) : gfx_rgb(0x10, 0x7C, 0x10));
+
 
     /* Picture area */
     int ax = x + 12, ay = y + 84, aw = w - 24, ah = h - 84 - 38;
@@ -1432,6 +1435,35 @@ void photowin_draw(int x, int y, int w, int h)
     } else {
         gfx_text_ui(ax + 16, ay + 16, tr("photos_empty"), gfx_rgb(0xC0, 0xC0, 0xC0));
     }
+    /* Bandeau de diaporama : nom du fichier et position dans la collection. */
+    if (slideshow && have_image && sel >= 0 && sel < count) {
+        char cap[140]; int cn = 0;
+        const char *p = "Diaporama  ";
+        while (*p && cn < 30) cap[cn++] = *p++;
+        char nb[12]; int nl = 0; unsigned v = (unsigned)(sel + 1);
+        if (v == 0) nb[nl++] = '0';
+        while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+        while (nl > 0 && cn < 50) cap[cn++] = nb[--nl];
+        cap[cn++] = '/'; nl = 0; v = (unsigned)count;
+        if (v == 0) nb[nl++] = '0';
+        while (v > 0 && nl < 11) { nb[nl++] = (char)('0' + v % 10); v /= 10; }
+        while (nl > 0 && cn < 70) cap[cn++] = nb[--nl];
+        cap[cn++] = ' '; cap[cn++] = ' '; cap[cn++] = '-'; cap[cn++] = ' '; cap[cn++] = ' ';
+        for (const char *q = items[sel].name; *q && cn < 132; q++) cap[cn++] = *q;
+        cap[cn] = '\0';
+        int tw = gfx_text_ui_width(cap);
+        if (tw > aw - 32) tw = aw - 32;
+        w11_box(ax + 12, ay + 12, tw + 24, 26, 13, gfx_rgb(0x18, 0x1C, 0x24), gfx_rgb(0x3A, 0x44, 0x54));
+        gfx_text_ui_ellipsis(ax + 24, ay + 18, cap, tw, gfx_rgb(0xFF, 0xFF, 0xFF));
+        const char *hint = slide_paused ? "Pause - Espace reprendre, Echap quitter"
+                                        : "Espace pause, F11 plein ecran, Echap quitter";
+        int hw = gfx_text_ui_width(hint);
+        if (hw > aw - 32) hw = aw - 32;
+        w11_box(ax + (aw - hw - 24) / 2, ay + ah - 38, hw + 24, 24, 12,
+                gfx_rgb(0x18, 0x1C, 0x24), gfx_rgb(0x3A, 0x44, 0x54));
+        gfx_text_ui_ellipsis(ax + (aw - hw - 24) / 2 + 12, ay + ah - 32, hint, hw, gfx_rgb(0xE8, 0xEC, 0xF2));
+    }
+
     /* Crop overlay: dim outside the box, draw border and 8 handles. */
     if (crop_mode && have_image && last_img_w > 0) {
         int x0, y0, x1, y1;
