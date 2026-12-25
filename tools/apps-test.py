@@ -246,12 +246,12 @@ def main():
     time.sleep(0.8)
     m.shot("/tmp/wc-app-explorer.png")
     mark = len(read_log(LOG1))
-    m.right_click(500, 230)
+    m.right_click(500, 245)
     wait_serial(LOG1, r"wm: explorer context menu", 30, after=mark)
-    m.click(560, 348)
+    m.click(520, 348)
     wait_serial(LOG1, r"wm: explorer properties ", 30, after=mark)
     m.shot("/tmp/wc-app-explorer-props.png")
-    m.click(530, 462)
+    m.click(500, 400)
     wait_serial(LOG1, r"wm: explorer properties closed", 30, after=mark)
 
     # --- Settings: theme, clock, volume, account rename -------------------
@@ -265,14 +265,14 @@ def main():
     wait_serial(LOG1, r"wm: settings page 0", 30, after=mark)
     time.sleep(0.3)
     mark = len(read_log(LOG1))
-    m.click(666, 436)                          # +1 h
+    m.click(666, 442)                          # +1 h
     wait_serial(LOG1, r"settings: time adjusted", 30, after=mark)
     mark = len(read_log(LOG1))
-    m.click(724, 468)                          # volume bar ~75%
+    m.click(724, 475)                          # volume bar ~75%
     wait_serial(LOG1, r"settings: volume set", 30, after=mark)
     wait_serial(LOG1, r"wm: volume \d+", 30, after=mark)
     mark = len(read_log(LOG1))
-    m.click(150, 308)                          # rail: Comptes
+    m.click(150, 314)                          # rail: Comptes
     wait_serial(LOG1, r"wm: settings page 3", 30, after=mark)
     time.sleep(0.3)
     mark = len(read_log(LOG1))

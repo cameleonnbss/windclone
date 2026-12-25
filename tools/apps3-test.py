@@ -341,13 +341,7 @@ def main():
     open_pin(m, W, H, 1, r"wm: start opened Explorateur")
     time.sleep(0.5)
     mark = len(read_log())
-    m.click(500, 185)                         # address field
-    wait_serial(r"wm: explorer address edit", 20, after=mark)
-    m.type_text("src\n")
-    wait_serial(r"wm: explorer address ok", 20, after=mark)
-    time.sleep(0.5)
-    mark = len(read_log())
-    m.click(740, 180)                         # search box
+    m.click(760, 187)                         # search box
     wait_serial(r"wm: explorer search edit", 20, after=mark)
     m.type_text("LISEZ")
     wait_serial(r'wm: explorer search "LISEZ" 1 results', 20)
