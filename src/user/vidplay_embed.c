@@ -3006,7 +3006,8 @@ void vidplay_main(int argc, char **argv)
             /* audio time in ms */
             unsigned long audio_ms = (unsigned long)cumulative_apos * 1000UL / 22050UL;
             /* target video frame based on audio time */
-            unsigned long target_frame = audio_ms * (unsigned long)v_fps / 1000UL;
+            unsigned long raw_target = audio_ms * (unsigned long)v_fps / 1000UL;
+            unsigned long target_frame = raw_target;
             if (vframe_n > 0)
                 target_frame = target_frame % (unsigned long)vframe_n;
             /* Log sync at mid and end */
@@ -3033,8 +3034,9 @@ void vidplay_main(int argc, char **argv)
                 redraw = 1;
                 step_pending = 1;
             }
-            /* Print 'played' when frame reaches last (once), before audio ends */
-            if (first_pass && frame >= vframe_n - 1) {
+            /* Print 'played' when the audio clock crosses the last frame
+             * (once), even if a slow poll skipped the exact last index. */
+            if (first_pass && raw_target >= (unsigned long)vframe_n - 1) {
                 unsigned long now = wc_ticks();
                 unsigned long dt = now - start;
                 unsigned long frames = (unsigned long)vframe_n;
