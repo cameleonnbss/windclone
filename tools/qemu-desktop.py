@@ -12140,19 +12140,25 @@ def run_browsercookies_scenario(iso, shot=None):
             time.sleep(0.5)
             mon.shot("/tmp/wc-browser-login.png")
             # Back returns to the preceding /login page; forward returns to /bienvenue.
+            # Scope every wait after the key that triggered it: the log already
+            # holds an older "title Connexion", and pressing Right while the
+            # back load is still running is read as Esc (stop the load).
+            m = _log_size(log1)
             mon.key("left")
-            _settings_wait(log1, r"browser: back http://10\.0\.2\.2:8080/login", 30)
-            _settings_wait(log1, r"browser: title Connexion", 30)
+            m, _ = _settings_wait_after(log1, m, r"browser: back http://10\.0\.2\.2:8080/login", 30)
+            m, _ = _settings_wait_after(log1, m, r"browser: title Connexion", 30)
             mon.key("right")
-            _settings_wait(log1, r"browser: forward http://10\.0\.2\.2:8080/bienvenue", 30)
-            _settings_wait(log1, r"browser: title Bienvenue user", 30)
-            _settings_wait(log1, r"browser: at http://10\.0\.2\.2:8080/bienvenue", 30)
+            m, _ = _settings_wait_after(log1, m, r"browser: forward http://10\.0\.2\.2:8080/bienvenue", 30)
+            # A finished load logs "at" before "title"; keep that order.
+            m, _ = _settings_wait_after(log1, m, r"browser: at http://10\.0\.2\.2:8080/bienvenue", 30)
+            m, _ = _settings_wait_after(log1, m, r"browser: title Bienvenue user", 30)
             # /scope-check is outside /bienvenue: wc_scope and wc_secure must not be sent.
+            m = _log_size(log1)
             mon.key("ctrl-l")
             time.sleep(0.3)
             mon.type_text("http://10.0.2.2:8080/scope-check\n")
-            _settings_wait(log1, r"browser: title Portee OK", 30)
-            _settings_wait(log1, r"browser: at http://10\.0\.2\.2:8080/scope-check", 30)
+            m, _ = _settings_wait_after(log1, m, r"browser: at http://10\.0\.2\.2:8080/scope-check", 30)
+            m, _ = _settings_wait_after(log1, m, r"browser: title Portee OK", 30)
             time.sleep(0.4)
             mon.shot("/tmp/wc-browser-cookie-scope.png")
         finally:
