@@ -1,60 +1,13 @@
-/* WindClone — freestanding string/memory helpers implementation.
+/* WindClone — freestanding string helpers still in C.
+ *
+ * The hot byte-copy primitives (memcpy, memmove, memset, memcmp, strlen) now
+ * live in src/kernel/string_asm.asm: they move 32 bytes per iteration and
+ * scan aligned words, with no SSE so they are safe before CR4.SSE is enabled.
+ * strcmp/strncmp stay here; they are not on the copy hot path.
+ *
  * SPDX-License-Identifier: MIT
  */
 #include "string.h"
-
-void *memset(void *dst, int c, size_t n)
-{
-    uint8_t *d = dst;
-    while (n-- > 0)
-        *d++ = (uint8_t)c;
-    return dst;
-}
-
-void *memcpy(void *dst, const void *src, size_t n)
-{
-    uint8_t *d = dst;
-    const uint8_t *s = src;
-    while (n-- > 0)
-        *d++ = *s++;
-    return dst;
-}
-
-void *memmove(void *dst, const void *src, size_t n)
-{
-    uint8_t *d = dst;
-    const uint8_t *s = src;
-    if (d < s) {
-        while (n-- > 0)
-            *d++ = *s++;
-    } else {
-        d += n;
-        s += n;
-        while (n-- > 0)
-            *--d = *--s;
-    }
-    return dst;
-}
-
-int memcmp(const void *a, const void *b, size_t n)
-{
-    const uint8_t *x = a, *y = b;
-    while (n-- > 0) {
-        if (*x != *y)
-            return (int)*x - (int)*y;
-        x++;
-        y++;
-    }
-    return 0;
-}
-
-size_t strlen(const char *s)
-{
-    const char *p = s;
-    while (*p != '\0')
-        p++;
-    return (size_t)(p - s);
-}
 
 int strcmp(const char *a, const char *b)
 {

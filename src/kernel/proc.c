@@ -23,6 +23,7 @@
 #include "fds.h"
 #include "pipes.h"
 #include "timer.h"
+#include "perf.h"
 #include "unixfs.h"
 
 void panic(const char *why);
@@ -38,6 +39,11 @@ void panic(const char *why);
 extern void usermode_enter(uint64_t entry, uint64_t user_rsp,
                            uint64_t argc, uint64_t argv);
 extern void usermode_resume(struct syscall_frame *ctx);
+/* src/kernel/context_asm.asm: 176-byte syscall_frame copy (22 qwords). */
+extern void ctx_copy_asm(void *dst, const void *src);
+/* src/kernel/context_asm.asm: resume a saved frame directly (noreturn). */
+extern void ctx_resume_asm(const struct syscall_frame *ctx)
+    __attribute__((noreturn));
 extern void user_exit_to_kernel(void) __attribute__((noreturn));
 
 /* Ring-3 selectors, matching the GDT layout in gdt.c and the values
@@ -1404,8 +1410,9 @@ static void proc_adopt_children(int c)
  * mid-switch. */
 static void sched_switch(struct syscall_frame *f, int mode, int code)
 {
+    uint64_t sw_t0 = perf_rdtsc();
     int c = current;
-    table[c].ctx = *f;
+    ctx_copy_asm(&table[c].ctx, f);
     fx_save_area(table[c].fxstate);
     table[c].fx_valid = 1;
     if (mode == SWITCH_EXIT) {
@@ -1472,9 +1479,13 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
             fx_load_area(fx_template);
             q->fx_valid = 1;
         }
-        *f = q->ctx;
-        wakeup_deliver(q, f);      /* parent's CR3 is live: deliver now */
-        return;                    /* stub iretq resumes q */
+        /* ctx_resume_asm reloads q's 176-byte frame straight from the table
+         * (same iretq shape as the syscall stub epilogue), so the second copy
+         * - writing q->ctx back over the outgoing kernel stack - disappears.
+         * wakeup_deliver answers q's pending wait/read in q->ctx first. */
+        wakeup_deliver(q, &q->ctx);
+        perf_count_ctx(perf_rdtsc() - sw_t0);
+        ctx_resume_asm(&q->ctx);    /* iretq resumes q; never returns */
     }
 
     /* Nobody runnable. Either the last process exited (caller EXITED, every
@@ -1530,6 +1541,7 @@ static void sched_switch(struct syscall_frame *f, int mode, int code)
     paging_use_kernel();
     if (mode == SWITCH_EXIT)
         proc_free_space(&table[c]);
+    perf_count_ctx(perf_rdtsc() - sw_t0);
     current = -1;
     gdt_set_irq_stack_top(gdt_boot_stack_top());
     user_exit_to_kernel();

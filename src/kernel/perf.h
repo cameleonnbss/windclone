@@ -23,6 +23,7 @@ void perf_report_boot(void);
 
 /* Counters updated by the kernel. */
 void perf_count_syscall(void);
+void perf_count_ctx(uint64_t cycles);
 void perf_count_frame(uint64_t ns);
 void perf_note_frame(uint64_t cycles);
 

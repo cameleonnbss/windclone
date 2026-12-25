@@ -350,6 +350,9 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "rust: wc_text selftest (safe UTF-8 validation + codepoints)" \
             "rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation" \
             "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
+            "asmbench: user selftest ok" \
+            "step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)" \
+            "step: asm ok (asm byte copies + syscall fast path, benchmarked)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \
             "\\[motd\\] closed. bytes read: " \
             "\\[motd\\] read after close returned -9" \
