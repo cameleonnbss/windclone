@@ -21329,10 +21329,13 @@ def run_taskdetail_scenario(iso, shot=None):
         mon.click(171 + 380, 122 + 427 - 36 + 13)
         _settings_wait_after(log, mark, r"taskmgr: tab details", 20)
         _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        _settings_wait_after(log, mark, r"taskmgr: details_row pid \d+ name \w+ cpu \d+% prio -?\d+ mem \d+K", 20)
         time.sleep(0.5)
-        # Sort by mémoire asc then desc, then by priorité asc.
+        # Sort by mémoire asc then desc, processeur asc then desc, priorité, nom.
         for sx, pat in [(171 + 300, r"taskmgr: details sort mem asc"),
                         (171 + 300, r"taskmgr: details sort mem desc"),
+                        (171 + 500, r"taskmgr: details sort cpu asc"),
+                        (171 + 500, r"taskmgr: details sort cpu desc"),
                         (171 + 400, r"taskmgr: details sort prio asc"),
                         (171 + 80, r"taskmgr: details sort name asc")]:
             mk = _log_size(log)
@@ -21370,7 +21373,7 @@ def run_taskdetail_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: taskdetail -> onglet Utilisateurs (session/memoire), onglet Details triable nom/PID/memoire/priorite, priorite changee par clic droit")
+    print("    ok: taskdetail -> onglet Utilisateurs (session/memoire), onglet Details triable nom/PID/memoire/priorite/processeur, priorite changee par clic droit")
 
 
 def run_notegoto_scenario(iso, shot=None):
