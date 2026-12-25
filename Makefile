@@ -15,12 +15,13 @@
 
 CC      ?= gcc
 CXX     ?= g++
+RUSTC   ?= rustc
 NASM    ?= nasm
 XORRISO ?= xorriso
 QEMU    ?= qemu-system-x86_64
 
 KERNEL_SRC := $(wildcard src/kernel/*.c)
-KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC))
+KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
 
@@ -126,6 +127,21 @@ build/%.asm.o: src/kernel/%.asm
 	@mkdir -p build
 	$(NASM) -f elf64 -o $@ $<
 
+# Rust kernel module (v0.1.480): rust/wc_text.rs is no_std safe-code UTF-8
+# validation shared with Notepad. rustc emits one relocatable object with no
+# SSE, kernel code model and abort panics; src/kernel/rust_text.c wraps it
+# with a C ABI and the panic/self-test glue. `make test-rust` runs the same
+# source under the hosted test harness.
+RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
+               -C debug-assertions=off -C overflow-checks=off \
+               -C relocation-model=static -C code-model=kernel \
+               -C target-feature=-sse,-sse2,-avx
+
+build/wc_text.o: rust/wc_text.rs
+	@mkdir -p build
+	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
+	    $(RUSTC_FLAGS) $<
+
 build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_ASM_OBJ) linkers/kernel.ld
 	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_ASM_OBJ)
 
@@ -192,8 +208,12 @@ build/expr_host_test: tests/cxx/expr_test.cpp src/user/cxx/expr_core.hpp
 test-cxx: build/expr_host_test
 	./build/expr_host_test
 
-test-rust:
-	@echo 'test-rust: no Rust module yet' >&2; exit 1
+build/wc_text_test: rust/wc_text.rs
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test -O -o $@ $<
+
+test-rust: build/wc_text_test
+	./build/wc_text_test
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.

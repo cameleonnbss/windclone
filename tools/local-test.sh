@@ -347,6 +347,9 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "expr: 2+3*4 = 14" "expr: (1+2)*3 = 9" \
             "expr: error: division by zero" "expr: error: syntax error" \
             "step: cxx ok (C++ objects, RAII, exceptions in ring 3)" \
+            "rust: wc_text selftest (safe UTF-8 validation + codepoints)" \
+            "rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation" \
+            "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \
             "\\[motd\\] closed. bytes read: " \
             "\\[motd\\] read after close returned -9" \
@@ -836,6 +839,7 @@ else
                 "\\[orphan\\] leaving now, I will not wait" \
                 "\\[nest\\] exiting pid" \
                 "step: adoption ok (an orphan is re-parented and its exit code comes back)" \
+                "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
                 "boot: startup demo complete" \
                 "gfx: framebuffer" "gfx: desktop composited" \
                 "wm: wallpaper cached" "rtc: hardware clock"; do

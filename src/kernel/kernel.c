@@ -41,6 +41,7 @@
 #include "fat16.h"
 #include "syscall.h"
 #include "usermode.h"
+#include "rust_text.h"
 #include "version.h"
 #include "sysinfo.h"
 #include "update.h"
@@ -994,6 +995,10 @@ void kmain_c(void)
                     }
                     serial_write("step: cxx ok (C++ objects, RAII, exceptions in ring 3)\n");
                 }
+
+                /* Rust kernel module: safe UTF-8 validation + code points.
+                 * The same module is called by Notepad when it opens a file. */
+                rust_text_selftest();
 
                 /* Phase 5's real prize: two programs alive at the same time.
                  * The loop above can only ever run one at a time — a second
