@@ -50,6 +50,14 @@ mkdir -p "$(dirname "$out")"
 
 # The target's prebuilt core library comes from:
 #   rustup target add x86_64-unknown-none
+# A plain distro rustc (apt install rustc) has no bare-metal target. Keep the
+# component optional there too: skip it cleanly instead of failing `make`.
+TARGET_LIBDIR=$("$RUSTC_BIN" --print target-libdir --target x86_64-unknown-none 2>/dev/null || true)
+if [ -z "$TARGET_LIBDIR" ] || ! ls "$TARGET_LIBDIR"/libcore-*.rlib >/dev/null 2>&1; then
+    echo "[rust] target x86_64-unknown-none not installed: skipping $out" >&2
+    exit 0
+fi
+
 "$RUSTC_BIN" \
     --edition 2021 \
     --target x86_64-unknown-none \
