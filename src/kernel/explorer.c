@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "explorer.h"
+#include "win11.h"
 #include "explorer_nat.h"
 #include "settings.h"
 #include "disk.h"
@@ -38,19 +39,19 @@
 /* Explorer's own copy of the shell palette. They are the same colours the
  * window manager uses; keeping them local means this module does not need the
  * desktop's private header to draw a list. */
-#define C_INK_CHROME    (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A)))
-#define C_MUTED_CHROME  (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xB0, 0xB0, 0xB0) : gfx_rgb(0x5F, 0x5F, 0x5F)))
-#define C_BORDER_CHROME (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0x3D, 0x3D, 0x3D) : gfx_rgb(0xE5, 0xE5, 0xE5)))
-#define C_WHITE_CHROME  (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF)))
+#define C_INK_CHROME w11_ink()
+#define C_MUTED_CHROME w11_muted()
+#define C_BORDER_CHROME w11_border()
+#define C_WHITE_CHROME w11_card()
 #define C_BLACK_CHROME  gfx_rgb(0x00, 0x00, 0x00)
-#define C_ACCENT_CHROME (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : desktop_accent_color())
-#define C_SIDE_CHROME   (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x25, 0x25, 0x25) : gfx_rgb(0xF7, 0xF7, 0xF7)))
-#define C_HOVER_CHROME  (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xED, 0xED, 0xED)))
-#define C_ACTIVE_CHROME (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xE8, 0xF1, 0xFB)))
-#define C_SEL_CHROME    (gfx_contrast_on() ? gfx_rgb(0x00, 0x50, 0x50) : (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xCC, 0xE4, 0xF7)))
-#define C_PANEL_CHROME  (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xEB, 0xEB, 0xEB)))
-#define C_BTN_CHROME    (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xFB, 0xFB, 0xFB)))
-#define C_CARD_CHROME   (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFA, 0xFB, 0xFD))
+#define C_ACCENT_CHROME w11_accent()
+#define C_SIDE_CHROME w11_side()
+#define C_HOVER_CHROME w11_hover()
+#define C_ACTIVE_CHROME w11_accent_soft()
+#define C_SEL_CHROME w11_accent_soft()
+#define C_PANEL_CHROME w11_layer()
+#define C_BTN_CHROME w11_control()
+#define C_CARD_CHROME w11_card()
 
 #define EX_ROW_H   26
 #define EX_MAX     256
@@ -4117,9 +4118,9 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
             active = (r->path[0] != '\0' && strcmp(ex_path, r->path) == 0);
         }
         if (active)
-            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 5, C_ACTIVE_CHROME);
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 6, C_ACTIVE_CHROME);
         else if (hot)
-            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 5, C_HOVER_CHROME);
+            gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 6, C_HOVER_CHROME);
         if (r->depth == 0) {
             int islib = ex_is_library(r->navidx);
             gfx_blit_argb(wc_icon_pixels(ex_nav[r->navidx].icon, 16), 16, x + 16, ry + 6);
@@ -5083,20 +5084,21 @@ static void explorer_draw_body(int x, int y, int w, int h)
     if (ex_hist_n <= 0) ex_hist_push(ex_path);
 
     /* Tab bar (Windows 11 style). */
-    gfx_fill(x, y, w, 24, C_PANEL_CHROME);
+    gfx_fill(x, y, w, 24, w11_side());
     int tabx = x + 4;
+    int tmx = mouse_x(), tmy = mouse_y();
     for (int t = 0; t < ex_tab_count; t++) {
-        int tw = 120;
-        uint32_t bg = (t == ex_tab_active) ? C_WHITE_CHROME
-                    : (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xD8, 0xD8, 0xD8));
-        if (ex_tab_drag_active && t == ex_tab_drag_from) bg = C_HOVER_CHROME;
-        if (ex_tab_drop_hot == t) bg = C_SEL_CHROME;
-        gfx_round_rect(tabx, y + 2, tw, 20, 4, bg);
-        if (ex_tab_drop_hot == t)
-            gfx_frame(tabx, y + 2, tw, 20, C_ACCENT_CHROME);
-        gfx_text_ui_ellipsis(tabx + 8, y + 7, ex_tab_path[t][0] ? ex_tab_path[t] : "Nouvel onglet", tw - 26, C_INK_CHROME);
-        /* close button */
-        gfx_text_ui(tabx + tw - 14, y + 7, "x", C_MUTED_CHROME);
+        int tw = 122;
+        int hot = tmx >= tabx && tmx < tabx + tw && tmy >= y + 2 && tmy < y + 23;
+        if (t == ex_tab_active) {
+            w11_box(tabx, y + 2, tw, 21, 6, C_WHITE_CHROME, C_BORDER_CHROME);
+            gfx_fill(tabx + 2, y + 2, tw - 4, 2, C_ACCENT_CHROME);
+        } else if (ex_tab_drop_hot == t || (ex_tab_drag_active && t == ex_tab_drag_from) || hot) {
+            gfx_round_rect(tabx, y + 2, tw, 21, 6, ex_tab_drop_hot == t ? C_SEL_CHROME : C_HOVER_CHROME);
+        }
+        if (ex_tab_drop_hot == t) gfx_frame(tabx, y + 2, tw, 21, C_ACCENT_CHROME);
+        gfx_text_ui_ellipsis(tabx + 8, y + 7, ex_tab_path[t][0] ? ex_tab_path[t] : "Nouvel onglet", tw - 28, C_INK_CHROME);
+        gfx_text_ui(tabx + tw - 16, y + 6, "x", hot ? C_INK_CHROME : C_MUTED_CHROME);
         tabx += tw + 4;
     }
     if (ex_tab_drag_active && ex_tab_drag_target >= 0 && ex_tab_drag_target < ex_tab_count) {
@@ -5104,12 +5106,13 @@ static void explorer_draw_body(int x, int y, int w, int h)
         gfx_fill(ix + 90, y + 2, 3, 20, C_ACCENT_CHROME);
     }
     if (ex_tab_count < 4) {
-        gfx_round_rect(tabx, y + 2, 24, 20, 4,
-                       desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xE8, 0xE8, 0xE8));
+        if (tmx >= tabx && tmx < tabx + 24 && tmy >= y + 2 && tmy < y + 23)
+            gfx_round_rect(tabx, y + 2, 24, 21, 6, C_HOVER_CHROME);
         gfx_text_ui(tabx + 8, y + 7, "+", C_INK_CHROME);
     }
     /* Command bar: onglet Accueil et ruban compact. */
     gfx_fill(x, y + 24, w, EX_CMD_H - 24, C_WHITE_CHROME);
+    w11_separator(x, y + 24, w);
     gfx_text_ui_bold(x + w - 146, y + 7, "Partage", ex_rib_tab == 1 ? C_ACCENT_CHROME : C_MUTED_CHROME);
     if (ex_rib_tab == 1) gfx_fill(x + w - 146, y + 21, 56, 2, C_ACCENT_CHROME);
     gfx_text_ui_bold(x + w - 72, y + 7, "Accueil", ex_rib_tab == 0 ? C_ACCENT_CHROME : C_MUTED_CHROME);
@@ -5170,10 +5173,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
     gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_RIGHT, 16), 16, cx0 + 52, ay + 7,
                        fwd_on ? C_INK_CHROME : C_MUTED_CHROME);
 
-    gfx_round_rect(cx0 + 82, ay, cw - 286, 30, 4, C_BTN_CHROME);
-    gfx_round_rect(cx0 + 82, ay, cw - 286, 30, 4,
-                   ex_addr_edit ? C_ACCENT_CHROME : C_BORDER_CHROME);
-    gfx_round_rect(cx0 + 83, ay + 1, cw - 288, 28, 3, C_WHITE_CHROME);
+    w11_box(cx0 + 82, ay, cw - 286, 30, 6, C_WHITE_CHROME,
+            ex_addr_edit ? C_ACCENT_CHROME : C_BORDER_CHROME);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, cx0 + 90, ay + 7);
     char crumb[128];
     if (ex_addr_edit)
@@ -5268,25 +5269,19 @@ static void explorer_draw_body(int x, int y, int w, int h)
     /* View selector button. */
     int view_x = cx0 + cw - 260;
     const char *view_labels[3] = { "D", "G", "L" };
-    gfx_round_rect(view_x, ay, 28, 30, 4, C_BTN_CHROME);
-    gfx_round_rect(view_x, ay, 28, 30, 4, C_BORDER_CHROME);
-    gfx_round_rect(view_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
+    w11_box(view_x, ay, 28, 30, 6, (mx>=view_x&&mx<view_x+28&&my>=ay&&my<ay+30)?w11_hover():C_WHITE_CHROME, C_BORDER_CHROME);
     gfx_text_ui(view_x + 9, ay + 7, view_labels[ex_view], C_INK_CHROME);
 
     /* Star button: pin/unpin the current folder as a favorite. */
     int star_x = cx0 + cw - 226;
     int star_on = (ex_fav_index(ex_path) >= 0);
-    gfx_round_rect(star_x, ay, 28, 30, 4, C_BTN_CHROME);
-    gfx_round_rect(star_x, ay, 28, 30, 4, C_BORDER_CHROME);
-    gfx_round_rect(star_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
+    w11_box(star_x, ay, 28, 30, 6, (mx>=star_x&&mx<star_x+28&&my>=ay&&my<ay+30)?w11_hover():C_WHITE_CHROME, C_BORDER_CHROME);
     gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SHORTCUT, 16), 16, star_x + 6, ay + 7,
                        star_on ? C_ACCENT_CHROME : C_MUTED_CHROME);
 
     /* Recent paths button (puce). */
     int rec_x = cx0 + cw - 196;
-    gfx_round_rect(rec_x, ay, 28, 30, 4, C_BTN_CHROME);
-    gfx_round_rect(rec_x, ay, 28, 30, 4, C_BORDER_CHROME);
-    gfx_round_rect(rec_x + 1, ay + 1, 26, 28, 3, C_WHITE_CHROME);
+    w11_box(rec_x, ay, 28, 30, 6, (mx>=rec_x&&mx<rec_x+28&&my>=ay&&my<ay+30)?w11_hover():C_WHITE_CHROME, C_BORDER_CHROME);
     gfx_text_ui(rec_x + 10, ay + 7, "•", C_INK_CHROME);
     if (ex_recent_open) {
         int ry = cy + 40;
@@ -5300,9 +5295,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
         }
     }
 
-    gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, C_BTN_CHROME);
-    gfx_round_rect(cx0 + cw - 194, ay, 186, 30, 4, C_BORDER_CHROME);
-    gfx_round_rect(cx0 + cw - 193, ay + 1, 184, 28, 3, C_WHITE_CHROME);
+    w11_box(cx0 + cw - 194, ay, 186, 30, 6, C_WHITE_CHROME,
+            (mx>=cx0+cw-194&&mx<cx0+cw-8&&my>=ay&&my<ay+30) ? C_ACCENT_CHROME : C_BORDER_CHROME);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_SEARCH, 16), 16, cx0 + cw - 184, ay + 7);
     if (ex_filter_len > 0 || ex_search_edit)
         gfx_text_ui(cx0 + cw - 162, ay + 8, ex_filter_len > 0 ? ex_filter : "|", C_INK_CHROME);
@@ -5482,9 +5476,9 @@ static void explorer_draw_body(int x, int y, int w, int h)
             int hot = mx >= cx0 + 8 && mx < cx0 + list_cw - 18 &&
                       my >= ry && my < ry + EX_ROW_H;
             if (ex_selected[i])
-                gfx_round_rect(cx0 + 8, ry, list_cw - 26, EX_ROW_H, 3, C_SEL_CHROME);
+                gfx_round_rect(cx0 + 8, ry, list_cw - 26, EX_ROW_H, 5, C_SEL_CHROME);
             else if (hot)
-                gfx_round_rect(cx0 + 8, ry, list_cw - 26, EX_ROW_H, 3, C_HOVER_CHROME);
+                gfx_round_rect(cx0 + 8, ry, list_cw - 26, EX_ROW_H, 5, C_HOVER_CHROME);
 
             enum wc_icon ic = ex_rows[i].dir ? WC_ICON_FOLDER :
                               ex_ends_with(ex_rows[i].full, ".exe")

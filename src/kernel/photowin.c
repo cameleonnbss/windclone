@@ -16,6 +16,8 @@
 #include "vfs.h"
 #include "timer.h"
 #include "disk.h"
+#include "mouse.h"
+#include "win11.h"
 
 #include "../user/inflate.h"
 #include "../user/jpeg.h"
@@ -1316,7 +1318,7 @@ void photowin_release(int mx, int my, int wx, int wy, int ww, int wh)
 void photowin_draw(int x, int y, int w, int h)
 {
     if (!active) return;
-    gfx_fill(x, y, w, h, gfx_rgb(0x20, 0x24, 0x2A));
+    gfx_fill(x, y, w, h, w11_bg());
     if (fullscreen) {
         int ax = x, ay = y, aw = w, ah = h;
         if (aw < 1) aw = 1;
@@ -1367,8 +1369,9 @@ void photowin_draw(int x, int y, int w, int h)
     }
     /* Two-row toolbar: browse, rotate left/right and save first; zoom,
      * slideshow, info, sort and interval second. */
-    gfx_fill(x, y, w, 76, gfx_rgb(0xE6, 0xE9, 0xEE));
-    gfx_fill(x, y + 75, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_fill(x, y, w, 76, w11_layer());
+    w11_separator(x, y + 75, w);
+    gfx_text_ui_bold(x + 14, y + 50, tr("photos_title"), w11_ink());
     struct { int bx, bw, row; const char *label; } btns[] = {
         { 12, 92, 0, tr("photos_prev") },
         { 110, 92, 0, tr("photos_next") },
@@ -1395,12 +1398,10 @@ void photowin_draw(int x, int y, int w, int h)
         if (bw < 20) continue;
         int by = y + (btns[i].row ? 42 : 8);
         int on = (i == 14 && crop_mode) || (i == 15 && flip_h_state) || (i == 16 && flip_v_state);
-        uint32_t bg = on ? gfx_rgb(0x00, 0x67, 0xC0) : gfx_rgb(0xFA, 0xFA, 0xFA);
-        uint32_t fg = on ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A);
-        gfx_fill(x + btns[i].bx, by, bw, 28, bg);
-        gfx_frame(x + btns[i].bx, by, bw, 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui_ellipsis(x + btns[i].bx + 8, by + 7, btns[i].label,
-                             bw - 14, fg);
+        int hot = mouse_x() >= x + btns[i].bx && mouse_x() < x + btns[i].bx + bw &&
+                  mouse_y() >= by && mouse_y() < by + 28;
+        int prim = (i < 2) || on;
+        w11_button(x + btns[i].bx, by, bw, 28, btns[i].label, hot, prim, 1);
     }
     if (slideshow)
         gfx_text_ui(x + w - 126, y + 49,
@@ -1411,7 +1412,7 @@ void photowin_draw(int x, int y, int w, int h)
     int ax = x + 12, ay = y + 84, aw = w - 24, ah = h - 84 - 38;
     if (aw < 1) aw = 1;
     if (ah < 1) ah = 1;
-    gfx_fill(ax, ay, aw, ah, gfx_rgb(0x14, 0x17, 0x1C));
+    gfx_round_rect(ax, ay, aw, ah, 8, gfx_rgb(0x14, 0x17, 0x1C));
     if (view_dirty) rebuild_view();
     last_img_x = last_img_y = last_img_w = last_img_h = 0;
     if (have_image && view_w > 0 && view_h > 0) {
@@ -1459,10 +1460,9 @@ void photowin_draw(int x, int y, int w, int h)
     if (info_open) {
         int ix = ax + 12, iy = ay + 12, iw = w - 60 < 420 ? w - 60 : 420, ih = 168;
         if (iw < 180) iw = 180;
-        gfx_fill(ix, iy, iw, ih, gfx_rgb(0xF6, 0xF7, 0xF9));
-        gfx_frame(ix, iy, iw, ih, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui_bold(ix + 12, iy + 10, tr("photos_info_title"), gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_text_ui_ellipsis(ix + 12, iy + 34, info_path, iw - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+        w11_panel(ix, iy, iw, ih, 8);
+        gfx_text_ui_bold(ix + 12, iy + 10, tr("photos_info_title"), w11_ink());
+        gfx_text_ui_ellipsis(ix + 12, iy + 34, info_path, iw - 24, w11_muted());
         char line[64]; int n = 0;
         const char *lab = tr("photos_dims");
         for (int i = 0; lab[i] && n < 30; i++) line[n++] = lab[i];
@@ -1478,14 +1478,14 @@ void photowin_draw(int x, int y, int w, int h)
         while (v > 0) { tbuf[tl++] = (char)('0' + v % 10); v /= 10; }
         while (tl > 0) line[n++] = tbuf[--tl];
         line[n] = '\0';
-        gfx_text_ui(ix + 12, iy + 56, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui(ix + 12, iy + 56, line, w11_ink());
         n = 0;
         const char *fl = tr("photos_format");
         for (int i = 0; fl[i] && n < 24; i++) line[n++] = fl[i];
         line[n++] = ' ';
         for (const char *p = fmt_name(img_fmt); *p && n < 50; p++) line[n++] = *p;
         line[n] = '\0';
-        gfx_text_ui(ix + 12, iy + 76, line, gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(ix + 12, iy + 76, line, w11_muted());
         if (sel >= 0 && sel < count) {
             n = 0;
             const char *sl = tr("photos_size");
@@ -1498,21 +1498,21 @@ void photowin_draw(int x, int y, int w, int h)
             while (t > 0 && n < 52) line[n++] = tmp[--t];
             line[n++] = ' '; line[n++] = 'o'; line[n++] = 'c'; line[n++] = 't';
             line[n++] = 's'; line[n] = '\0';
-            gfx_text_ui(ix + 12, iy + 96, line, gfx_rgb(0x5C, 0x5C, 0x5C));
+            gfx_text_ui(ix + 12, iy + 96, line, w11_muted());
         }
         if (meta_desc[0])
-            gfx_text_ui_ellipsis(ix + 12, iy + 116, meta_desc, iw - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+            gfx_text_ui_ellipsis(ix + 12, iy + 116, meta_desc, iw - 24, w11_ink());
         char dl[64]; int dn = 0;
         const char *dpre = "Date : ";
         while (*dpre) dl[dn++] = *dpre++;
         for (int i = 0; meta_date[i] && dn < 60; i++) dl[dn++] = meta_date[i];
         dl[dn] = '\0';
-        gfx_text_ui(ix + 12, iy + 136, dl, gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(ix + 12, iy + 136, dl, w11_muted());
     }
 
     /* Status bar */
-    gfx_fill(x, y + h - 38, w, 38, gfx_rgb(0xE9, 0xEC, 0xF0));
-    gfx_fill(x, y + h - 38, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
-    gfx_text_ui_ellipsis(x + 12, y + h - 28, status, w - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_fill(x, y + h - 38, w, 38, w11_layer());
+    w11_separator(x, y + h - 38, w);
+    gfx_text_ui_ellipsis(x + 12, y + h - 27, status, w - 24, w11_muted());
     (void)scrolled;
 }
