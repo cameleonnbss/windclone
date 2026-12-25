@@ -4096,6 +4096,10 @@ def scenario_actions(sc, mon, W, H):
             if exact is not None and n != exact:
                 raise SystemExit("type %s says %d bytes, want %d"
                                  % (path, n, exact))
+            # The header is printed before the file body: wait for a word
+            # from the body before reading the log, or a fast run reads it
+            # while the 256-byte chunks are still going out on the serial port.
+            wait_serial_after(mark, re.escape(want), timeout=30)
             seg = read_log()[mark:]
             if want not in seg:
                 raise SystemExit("type %s does not contain %r" % (path, want))
@@ -4250,7 +4254,7 @@ def scenario_actions(sc, mon, W, H):
         start = len(read_log())
         mon.type_text("type /tmp/p3\n")
         m = wait_serial_after(start, r"shell: type /tmp/p3 \((\d+) bytes\)")[1]
-        time.sleep(0.3)
+        wait_serial_after(start, r"sort: 4 lines sorted")
         seg = read_log()[start:]
         want = ["find: -", "find: 2 matches", "find: beta", "find: beta"]
         at = -1
@@ -5475,6 +5479,7 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.type_text("type /tmp/sorted.txt\n")
         m, _ = wait_serial_after(mark, r"shell: type /tmp/sorted\.txt \(\d+ bytes\)")
+        wait_serial_after(m, r"sort: gamma")
         seg = read_log()[m:]
         at = -1
         for line in sorted(x.decode() for x in spec_bytes.split(b"\n") if x):
