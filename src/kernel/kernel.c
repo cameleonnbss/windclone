@@ -43,6 +43,7 @@
 #include "usermode.h"
 #include "rust_text.h"
 #include "rust_clock.h"
+#include "explorer_nat.h"
 #include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
@@ -997,6 +998,9 @@ void kmain_c(void)
                     }
                     serial_write("step: cxx ok (C++ objects, RAII, exceptions in ring 3)\n");
                 }
+
+                /* C++ kernel component: Explorer's natural-order sort. */
+                explorer_nat_selftest();
 
                 /* Rust kernel modules: safe UTF-8 validation + code points
                  * (wc_text) and the Gregorian calendar service (wc_clock,

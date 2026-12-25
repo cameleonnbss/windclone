@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "explorer.h"
+#include "explorer_nat.h"
 #include "settings.h"
 #include "disk.h"
 #include "fat.h"
@@ -298,36 +299,11 @@ static int ex_ends_with(const char *s, const char *suffix)
 }
 
 /* Natural, case-insensitive compare: "f2" sorts before "f10", the way
- * Windows Explorer does. Digits are compared as numbers (leading zeros do not
- * change the value); a full tie falls back to a raw compare for stability. */
+ * Windows Explorer does. The implementation is the C++ wcex::NaturalOrder
+ * component in explorer_nat.cpp (shared with tests/cxx/explorer_nat_test.cpp). */
 static int ex_natcmp(const char *a, const char *b)
 {
-    const char *oa = a, *ob = b;
-    while (*a && *b) {
-        if (*a >= '0' && *a <= '9' && *b >= '0' && *b <= '9') {
-            while (*a == '0') a++;
-            while (*b == '0') b++;
-            const char *sa = a, *sb = b;
-            while (*sa >= '0' && *sa <= '9') sa++;
-            while (*sb >= '0' && *sb <= '9') sb++;
-            int la = (int)(sa - a), lb = (int)(sb - b);
-            if (la != lb) return la < lb ? -1 : 1;
-            while (a < sa) {
-                if (*a != *b) return *a < *b ? -1 : 1;
-                a++; b++;
-            }
-            continue;
-        }
-        char ca = *a, cb = *b;
-        if (ca >= 'A' && ca <= 'Z') ca += 32;
-        if (cb >= 'A' && cb <= 'Z') cb += 32;
-        if (ca != cb) return (unsigned char)ca < (unsigned char)cb ? -1 : 1;
-        a++; b++;
-    }
-    if (*a || *b) return *a ? 1 : -1;
-    if (strcmp(oa, ob) < 0) return -1;
-    if (strcmp(oa, ob) > 0) return 1;
-    return 0;
+    return ex_natcmp_c(a, b);
 }
 
 static const char *ex_type_label(const struct ex_row *r)

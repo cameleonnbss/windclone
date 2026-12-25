@@ -24,6 +24,7 @@ KERNEL_SRC := $(wildcard src/kernel/*.c)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
+KERNEL_CXX_OBJ := build/explorer_nat.o
 
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
@@ -149,8 +150,23 @@ build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs
 	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
 	    $(RUSTC_FLAGS) $<
 
-build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_ASM_OBJ) linkers/kernel.ld
-	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_ASM_OBJ)
+# C++ kernel component (v0.1.489): Explorer's natural-order comparator. Same
+# freestanding constraints as the C kernel (no SSE, kernel code model) plus
+# -fno-exceptions/-fno-rtti so no libstdc++ runtime is needed.
+KERNEL_CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Werror \
+                  -ffreestanding -fno-pic -fno-pie -no-pie -mno-red-zone \
+                  -mcmodel=kernel -mno-sse -mno-sse2 -mno-avx -mno-mmx \
+                  -mno-80387 -msoft-float -fno-stack-protector \
+                  -fno-asynchronous-unwind-tables -fno-builtin \
+                  -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+                  -fno-use-cxa-atexit -Isrc/kernel -Isrc/user -MMD -MP
+
+build/explorer_nat.o: src/kernel/explorer_nat.cpp src/kernel/explorer_nat.hpp src/kernel/explorer_nat.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) linkers/kernel.ld
+	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ)
 
 kernel: build/kernel.elf
 
@@ -217,8 +233,13 @@ build/expr_host_test: tests/cxx/expr_test.cpp src/user/cxx/expr_core.hpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/expr_test.cpp
 
-test-cxx: build/expr_host_test
+build/explorer_nat_test: tests/cxx/explorer_nat_test.cpp src/kernel/explorer_nat.hpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_nat_test.cpp
+
+test-cxx: build/expr_host_test build/explorer_nat_test
 	./build/expr_host_test
+	./build/explorer_nat_test
 
 build/wc_text_test: rust/wc_text.rs
 	@mkdir -p build

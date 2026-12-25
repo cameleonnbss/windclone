@@ -296,3 +296,15 @@ and `rtc_unix_now()` instead of carrying three copies of the date formulas.
 - The boot selftest prints `rust: wc_clock selftest ...` and
   `step: rust clock ok (wc_clock no_std calendar service for RTC)`; BIOS and
   UEFI boot checks require the marker.
+
+## C++ Explorer natural-order component (0.1.489)
+
+`src/kernel/explorer_nat.hpp` is a freestanding C++17 `wcex::NaturalOrder`
+component: natural digit ordering (`f2` before `f10`), case folding, leading
+zeros and byte-safe raw tie breaks. `explorer_nat.cpp` builds into the kernel
+with `-ffreestanding -fno-exceptions -fno-rtti` (no libstdc++), and
+`ex_natcmp_c()` replaces the C implementation used by Explorer's folder tree
+and all file-list sort modes. `make test-cxx` runs both the expression test
+and `build/explorer_nat_test`; the boot selftest prints `step: cxx explorer ok
+(C++ natural sort shared with Explorer)` and is required by BIOS/UEFI boot
+checks.
