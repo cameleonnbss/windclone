@@ -2432,7 +2432,7 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.6)
         # Default browser window 640x420 at (150,56): click inside the page,
         # which contains <video>, so the inline player starts.
-        mon.click(470, 250)
+        mon.click(470, 256)
         mark, _ = wait_serial_after(mark, r"browser: video click http://10\.0\.2\.2:8080/demo\.mp4", timeout=20)
         mark, _ = wait_serial_after(mark, r"vidplay: url http://10\.0\.2\.2:8080/demo\.mp4", timeout=30)
         mark, _ = wait_serial_after(mark, r"vidplay: container mp4 frames 24", timeout=90)
@@ -2442,15 +2442,15 @@ def scenario_actions(sc, mon, W, H):
         # Control row: content origin (164,100), yoff=292 -> y=392..402.
         # PLAY cols 0-6 (x~185), VOL+ cols 29-31 (x~347), MUTE cols 32-37
         # (x~372), FULL cols 38-43 (x~410).
-        mon.click(185, 397)
+        mon.click(185, 403)
         mark, _ = wait_serial_after(mark, r"video: pause", timeout=10)
-        mon.click(185, 397)
+        mon.click(185, 403)
         mark, _ = wait_serial_after(mark, r"video: play", timeout=10)
-        mon.click(347, 397)
+        mon.click(347, 403)
         mark, _ = wait_serial_after(mark, r"video: volume 80", timeout=10)
-        mon.click(372, 397)
+        mon.click(372, 403)
         mark, _ = wait_serial_after(mark, r"video: mute on", timeout=10)
-        mon.click(372, 397)
+        mon.click(372, 403)
         mark, _ = wait_serial_after(mark, r"video: mute off", timeout=10)
         # F11 enters fullscreen; Escape only leaves fullscreen, playback stays.
         mon.key("f11")
@@ -2838,7 +2838,7 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.3)
         # Click the first tab slot in the tab band: window at (150,56), content
         # origin (164,100), cell 6x11, slot 0 center column 7.
-        mon.click(206, 105)
+        mon.click(206, 111)
         mark, _ = wait_serial_after(mark, r"browser: tab switch 1/2", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/rich\.html", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=20)
@@ -2861,20 +2861,20 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
         mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
         # Click row 2 (address bar) and type an address at the keyboard.
-        mon.click(300, 127)
+        mon.click(300, 133)
         mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
         mon.type_text("http://10.0.2.2:8080/second.html\n")
         mark, _ = wait_serial_after(mark, r"browser: navigate http://10\.0\.2\.2:8080/second\.html", timeout=60)
         mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
         # Back button row 1, columns 0-4 (column 2); Forward columns 5-9 (7);
         # Reload columns 10-14 (12).
-        mon.click(178, 116)
+        mon.click(178, 122)
         mark, _ = wait_serial_after(mark, r"browser: back http://10\.0\.2\.2:8080/rich\.html", timeout=60)
         mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
-        mon.click(206, 116)
+        mon.click(206, 122)
         mark, _ = wait_serial_after(mark, r"browser: forward http://10\.0\.2\.2:8080/second\.html", timeout=60)
         mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
-        mon.click(236, 116)
+        mon.click(236, 122)
         mark, _ = wait_serial_after(mark, r"browser: reload http://10\.0\.2\.2:8080/second\.html", timeout=60)
         time.sleep(0.4)
         mon.shot("/tmp/wc-browser-navbar.png")
@@ -2889,7 +2889,7 @@ def scenario_actions(sc, mon, W, H):
         mark0 = len(read_log())
         mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
         mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
-        mon.click(300, 127)
+        mon.click(300, 133)
         mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
         mon.type_text("http://10.0.2.2:8080/second.html\n")
         mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
@@ -2903,13 +2903,13 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: tab switch 1/2", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/second\.html", timeout=20)
         # Back/Forward use the history kept with this tab.
-        mon.click(178, 116)
+        mon.click(178, 122)
         mark, _ = wait_serial_after(mark, r"browser: back http://10\.0\.2\.2:8080/rich\.html", timeout=60)
         mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
-        mon.click(206, 116)
+        mon.click(206, 122)
         mark, _ = wait_serial_after(mark, r"browser: forward http://10\.0\.2\.2:8080/second\.html", timeout=60)
         # Click slot 2 (second tab) in the band: its own page is restored.
-        mon.click(296, 105)
+        mon.click(296, 111)
         mark, _ = wait_serial_after(mark, r"browser: tab switch 2/2", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/rich\.html", timeout=20)
         time.sleep(0.4)
@@ -2927,12 +2927,12 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
         mon.key("ctrl-d")
         mark, _ = wait_serial_after(mark, r"browser: favorite http://10\.0\.2\.2:8080/rich\.html", timeout=20)
-        mon.click(300, 127)
+        mon.click(300, 133)
         mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
         mon.type_text("http://10.0.2.2:8080/second.html\n")
         mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
         # Row 4 slot 1 center: column 7 of the first 15-column slot.
-        mon.click(206, 149)
+        mon.click(206, 155)
         mark, _ = wait_serial_after(mark, r"browser: favorites bar click http://10\.0\.2\.2:8080/rich\.html", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: favorite open http://10\.0\.2\.2:8080/rich\.html", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
@@ -2955,11 +2955,11 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.3)
         mon.shot("/tmp/wc-browser-barre-off.png")
         # [F] button row 1, columns 16-20.
-        mon.click(272, 116)
+        mon.click(272, 122)
         mark, _ = wait_serial_after(mark, r"browser: favorites bar on", timeout=20)
         mon.key("ctrl-shift-b")
         mark, _ = wait_serial_after(mark, r"browser: favorites bar off", timeout=20)
-        mon.click(272, 116)
+        mon.click(272, 122)
         mark, _ = wait_serial_after(mark, r"browser: favorites bar on", timeout=20)
         time.sleep(0.3)
         mon.shot("/tmp/wc-browser-barre-on.png")
@@ -2976,13 +2976,13 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark0, r"browser: title Fichiers", timeout=90)
         mon.key("4")
         mark, _ = wait_serial_after(mark, r"browser: downloaded \d+ bytes to /Telechargements/demo\.jpg", timeout=60)
-        mon.click(302, 116)
+        mon.click(302, 122)
         mark, _ = wait_serial_after(mark, r"browser: downloads panel open 1", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: download list demo\.jpg \d+ TERMINE", timeout=20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-browser-telechargements.png")
         # Click the first download row (body row 1 = line 5, y=160).
-        mon.click(200, 160)
+        mon.click(200, 166)
         mark, _ = wait_serial_after(mark, r"browser: download open /Telechargements/demo\.jpg", timeout=20)
         mark, _ = wait_serial_after(mark, r"wm: program window opened 'imgview' pid \d+", timeout=30)
         time.sleep(0.3)
@@ -3003,12 +3003,12 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: download progress \d+% \d+ o/s demo\.jpg", timeout=30)
         mark, _ = wait_serial_after(mark, r"browser: downloaded \d+ bytes to /Telechargements/demo\.jpg", timeout=30)
         mark, _ = wait_serial_after(mark, r"browser: download progress 100% \d+ o/s demo\.jpg done", timeout=30)
-        mon.click(302, 116)
+        mon.click(302, 122)
         mark, _ = wait_serial_after(mark, r"browser: downloads panel open 1", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: download list demo\.jpg \d+ TERMINE", timeout=20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-downloads.png")
-        mon.click(200, 160)
+        mon.click(200, 166)
         mark, _ = wait_serial_after(mark, r"browser: download open /Telechargements/demo\.jpg", timeout=20)
         mark, _ = wait_serial_after(mark, r"wm: program window opened 'imgview' pid \d+", timeout=30)
         time.sleep(0.5)
@@ -3105,7 +3105,7 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: zoom 125%", timeout=20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-browser-zoom-125.png")
-        mon.click(300, 127)
+        mon.click(300, 133)
         mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
         mon.type_text("http://10.0.2.2:8080/second.html\n")
         mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
@@ -6554,9 +6554,14 @@ def scenario_actions(sc, mon, W, H):
             mark, m = wait_serial_after(
                 mark, r"wm: program window opened 'browser' pid (\d+)",
                 timeout=90)
-            mon.key("ctrl-l")
-            time.sleep(0.3)
-            mark = len(read_log())
+            mark, _ = wait_serial_after(
+                mark, r"browser: layout lines=\d+ cols=\d+", timeout=90)
+            time.sleep(0.4)
+            # Click the address bar: this also focuses the window, so the
+            # shortcut/key never lands on the terminal during browser startup.
+            mon.click(300, 133)
+            mark, _ = wait_serial_after(mark, r"browser: address click",
+                                        timeout=20)
             mon.type_text("https://10.0.2.2:8443/secure.html\n")
             mark, _ = wait_serial_after(
                 mark, r"browser: navigate https://10\.0\.2\.2:8443/secure\.html",
@@ -11797,8 +11802,15 @@ def _settings_boot(iso, disk, log, mon_path, qmp_path):
         time.sleep(0.25)
     if login_ready:
         lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
-        mon.click(lx + 455, ly + 175)
-        time.sleep(0.4)
+        for _ in range(4):
+            mon.click(lx + 455, ly + 175)
+            time.sleep(0.4)
+            try:
+                ltxt = open(log, errors="replace").read()
+            except OSError:
+                ltxt = ""
+            if "wm: login layout qwerty" in ltxt:
+                break
         mon.key("ret")
         _settings_wait(log, r"wm: login session", 60)
     # Let the startup demos finish before the scenario sends its first click:
@@ -12696,8 +12708,15 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
         time.sleep(0.25)
     if login_ready:
         lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
-        mon.click(lx + 455, ly + 175)
-        time.sleep(0.4)
+        for _ in range(4):
+            mon.click(lx + 455, ly + 175)
+            time.sleep(0.4)
+            try:
+                ltxt = open(log, errors="replace").read()
+            except OSError:
+                ltxt = ""
+            if "wm: login layout qwerty" in ltxt:
+                break
         mon.key("ret")
         _settings_wait(log, r"wm: login session", 60)
     # Let the startup demos finish before the scenario sends its first click:
@@ -17182,7 +17201,7 @@ def run_newtabpage_scenario(iso, shot=None):
             mon.shot("/tmp/wc-newtabpage.png")
             # Downloads manager: date and Open button.
             mark = _log_size(log1)
-            mon.click(302, 116)
+            mon.click(302, 122)
             _settings_wait_after(log1, mark, r"browser: downloads panel open 1", 20)
             _settings_wait_after(log1, mark, r"browser: download list demo\.jpg \d+ TERMINE date=2026-08-21 05:", 20)
             time.sleep(0.4)
@@ -17206,14 +17225,14 @@ def run_newtabpage_scenario(iso, shot=None):
             _settings_wait_after(log2, mark, r"browser: newtab shortcuts [2-9]", 20)
             _settings_wait_after(log2, mark, r"browser: newtab shortcut http://10\.0\.2\.2:8080/files\.html", 20)
             mark = _log_size(log2)
-            mon2.click(302, 116)
+            mon2.click(302, 122)
             _settings_wait_after(log2, mark, r"browser: downloads panel open 1", 20)
             _settings_wait_after(log2, mark, r"browser: download list demo\.jpg \d+ TERMINE date=2026-08-21 05:", 20)
             time.sleep(0.5)
             mon2.shot("/tmp/wc-newtabpage-reboot.png")
             # Open button opens the file (imgview).
             mark = _log_size(log2)
-            mon2.click(200, 160)
+            mon2.click(200, 166)
             _settings_wait_after(log2, mark, r"browser: download open /Telechargements/demo\.jpg", 20)
             _settings_wait_after(log2, mark, r"wm: program window opened 'imgview' pid \d+", 30)
             time.sleep(0.5)
@@ -17472,7 +17491,7 @@ def run_medialist_scenario(iso, shot=None):
         wf.writeframes(bytes((128 + int(40 * math.sin(2 * math.pi * 440 * i / 22050))) & 0xff
                              for i in range(6 * 22050)))
     web = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "18089", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     disk = _fresh_disk("medialist")
@@ -17488,7 +17507,7 @@ def run_medialist_scenario(iso, shot=None):
             _settings_wait(log, r"audio: SB16 DSP ready", 30)
             _wc_clean_desktop(mon, W, H)
             mark = _log_size(log)
-            _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/dl.html\n")
+            _ui_term_type(mon, W, H, "browser http://10.0.2.2:18089/dl.html\n")
             _settings_wait_after(log, mark, r"browser: title Longue piste", 60)
             time.sleep(0.3)
             mark = _log_size(log)
@@ -17616,7 +17635,7 @@ def run_dlprogress_scenario(iso, shot=None):
         mon.shot("/tmp/wc-dlprogress.png")
         # Click [ANNULER] at row 16, col 55 in the browser content.
         mark = _log_size(log)
-        mon.click(164 + 55 * 6 + 3, 100 + 16 * 11 + 5)
+        mon.click(164 + 55 * 6 + 3, 106 + 16 * 11 + 5)
         _settings_wait_after(log, mark, r"browser: download cancel click", 20)
         _settings_wait_after(log, mark, r"browser: download cancelled slow\.bin", 20)
         _settings_wait_after(log, mark, r"browser: download removed /Telechargements/slow\.bin", 20)
@@ -18726,7 +18745,7 @@ def run_googleauth_scenario(iso, shot=None):
             mark = _ui_run_open(mon, log1, "browser",
                                 r"wm: program window opened 'browser' pid", 40)
             time.sleep(0.5)
-            mon.click(300, 127)
+            mon.click(300, 133)
             _settings_wait(log1, r"browser: address click", 20)
             mon.type_text("http://10.0.2.2:8080/google-signin/identifier\n")
             _settings_wait(log1, r"browser: google step identifier", 60)
@@ -18816,7 +18835,7 @@ def run_googleauth_scenario(iso, shot=None):
             mark = _ui_run_open(mon2, log2, "browser",
                                 r"wm: program window opened 'browser' pid", 40)
             time.sleep(0.5)
-            mon2.click(300, 127)
+            mon2.click(300, 133)
             _settings_wait(log2, r"browser: address click", 20)
             mon2.type_text("http://10.0.2.2:8080/bienvenue\n")
             _settings_wait(log2, r"browser: title Bienvenue user", 60)
@@ -18856,36 +18875,36 @@ def run_bookmarks_scenario(iso, shot=None):
             _wc_clean_desktop(mon, W, H)
             _ui_run_open(mon, log1, "browser", r"wm: program window opened 'browser'", 40)
             time.sleep(0.5)
-            mon.click(300, 127)
+            mon.click(300, 133)
             _settings_wait(log1, r"browser: address click", 20)
             mon.type_text("http://10.0.2.2:8080/alpha.html\n")
             _settings_wait(log1, r"browser: title Alpha Page", 60)
             mark = _log_size(log1)
-            mon.click(523, 132)                 # star in the address bar
+            mon.click(523, 138)                 # star in the address bar
             _settings_wait_after(log1, mark, r"browser: star click", 20)
             _settings_wait_after(log1, mark, r"browser: favorite http://10\.0\.2\.2:8080/alpha\.html", 20)
-            mon.click(300, 127)
+            mon.click(300, 133)
             _settings_wait(log1, r"browser: address click", 20)
             mon.type_text("http://10.0.2.2:8080/beta.html\n")
             _settings_wait(log1, r"browser: title Beta Page", 60)
             mark = _log_size(log1)
-            mon.click(523, 132)
+            mon.click(523, 138)
             _settings_wait_after(log1, mark, r"browser: star click", 20)
             _settings_wait_after(log1, mark, r"browser: favorite http://10\.0\.2\.2:8080/beta\.html", 20)
-            mon.click(360, 116)                 # [Favoris] button, row 1
+            mon.click(360, 122)                 # [Favoris] button, row 1
             _settings_wait(log1, r"browser: favorites page open", 20)
             time.sleep(0.4)
             mon.shot("/tmp/wc-bookmarks.png")
             mark = _log_size(log1)
-            mon.click(240, 176)                 # first favorite line
+            mon.click(240, 182)                 # first favorite line
             _settings_wait_after(log1, mark, r"browser: favorites page click http://10\.0\.2\.2:8080/alpha\.html", 20)
             _settings_wait_after(log1, mark, r"browser: favorite open http://10\.0\.2\.2:8080/alpha\.html", 20)
             _settings_wait_after(log1, mark, r"browser: title Alpha Page", 60)
-            mon.click(360, 116)
+            mon.click(360, 122)
             _settings_wait(log1, r"browser: favorites page open", 20)
             time.sleep(0.3)
             mark = _log_size(log1)
-            mon.click(519, 176)                 # [X] on the first line
+            mon.click(519, 182)                 # [X] on the first line
             _settings_wait_after(log1, mark, r"browser: favorite remove http://10\.0\.2\.2:8080/alpha\.html", 20)
             time.sleep(0.4)
             mon.shot("/tmp/wc-bookmarks-supprime.png")
@@ -18901,12 +18920,12 @@ def run_bookmarks_scenario(iso, shot=None):
             _ui_run_open(mon2, log2, "browser", r"wm: program window opened 'browser'", 40)
             time.sleep(0.6)
             mark = _log_size(log2)
-            mon2.click(360, 116)
+            mon2.click(360, 122)
             _settings_wait_after(log2, mark, r"browser: favorites page open 1", 20)
             time.sleep(0.4)
             mon2.shot("/tmp/wc-bookmarks-redemarrage.png")
             mark = _log_size(log2)
-            mon2.click(240, 176)
+            mon2.click(240, 182)
             _settings_wait_after(log2, mark, r"browser: favorites page click http://10\.0\.2\.2:8080/beta\.html", 20)
             _settings_wait_after(log2, mark, r"browser: title Beta Page", 60)
             if shot:
@@ -18936,10 +18955,10 @@ def run_wifipage_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.shot("/tmp/wc-wifipage.png")
         mark = _log_size(log1)
-        mon.click(500, 553)                     # WindClone-5G row
+        mon.click(500, 559)                     # WindClone-5G row
         _settings_wait_after(log1, mark, r"settings: wifi select WindClone-5G", 20)
         mark = _log_size(log1)
-        mon.click(450, 617)                     # password field
+        mon.click(450, 623)                     # password field
         _settings_wait_after(log1, mark, r"settings: editing wifi password", 20)
         mon.type_text("mauvais")
         mon.key("ret")
@@ -18948,10 +18967,10 @@ def run_wifipage_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.shot("/tmp/wc-wifipage-erreur.png")
         mark = _log_size(log1)
-        mon.click(450, 617)
+        mon.click(450, 623)
         _settings_wait_after(log1, mark, r"settings: editing wifi password", 20)
         mon.type_text("windclone5g")
-        mon.click(650, 617)                     # Se connecter
+        mon.click(650, 623)                     # Se connecter
         _settings_wait_after(log1, mark, r"wifi: connected WindClone-5G", 20)
         _settings_wait_after(log1, mark, r"settings: wifi connected WindClone-5G", 20)
         _settings_wait_after(log1, mark, r"settings: saved", 20)
@@ -19308,7 +19327,7 @@ def run_paintresize_scenario(iso, shot=None):
         mon.type_text("8")
         _settings_wait_after(log, mark, r"paint: tool pipette", 20)
         mark = _log_size(log)
-        mon.click(467, 302)
+        mon.click(467, 308)
         _settings_wait_after(log, mark, r"paint: pipette 100,80 color=ff0000", 20)
         # Zoom 400 % and back to 100 %.
         mark = _log_size(log)
@@ -19888,12 +19907,12 @@ def run_reopentab_scenario(iso, shot=None):
             _wc_clean_desktop(mon, W, H)
             _ui_run_open(mon, log, "browser", r"wm: program window opened 'browser'", 40)
             time.sleep(0.5)
-            mon.click(300, 127)
+            mon.click(300, 133)
             _settings_wait(log, r"browser: address click", 20)
             mon.type_text(base + "/un.html\n")
             _settings_wait(log, r"browser: at " + base_esc + r"/un\.html", 60)
             _settings_wait(log, r"browser: title Page Un", 60)
-            mon.click(300, 127)
+            mon.click(300, 133)
             _settings_wait(log, r"browser: address click", 20)
             mon.type_text(base + "/deux.html\n")
             _settings_wait(log, r"browser: at " + base_esc + r"/deux\.html", 60)
@@ -19902,7 +19921,7 @@ def run_reopentab_scenario(iso, shot=None):
             mon.key("ctrl-t")
             _settings_wait(log, r"browser: tab new 2/2", 20)
             _settings_wait(log, r"browser: home about:home", 20)
-            mon.click(206, 105)
+            mon.click(206, 111)
             _settings_wait(log, r"browser: tab switch 1/2", 20)
             _settings_wait(log, r"browser: tab restore " + base_esc + r"/deux\.html", 20)
             mark = _log_size(log)
@@ -19921,19 +19940,19 @@ def run_reopentab_scenario(iso, shot=None):
             mon.shot("/tmp/wc-reopentab-rouvert.png")
             # The reopened tab still has the earlier page in its history.
             mark = _log_size(log)
-            mon.click(178, 116)                 # Back button
+            mon.click(178, 122)                 # Back button
             _settings_wait_after(log, mark, r"browser: back " + base_esc + r"/un\.html", 60)
             _settings_wait_after(log, mark, r"browser: title Page Un", 60)
             # Right click on the active (second) tab toggles its sound.
             mark = _log_size(log)
-            mon.right_click(296, 105)
+            mon.right_click(296, 111)
             _settings_wait_after(log, mark, r"browser: tab context 2", 20)
             _settings_wait_after(log, mark, r"browser: tab mute 2 on", 20)
             _settings_wait_after(log, mark, r"browser: tab muted 2", 20)
             time.sleep(0.4)
             mon.shot("/tmp/wc-reopentab-son-coupe.png")
             mark = _log_size(log)
-            mon.right_click(296, 105)
+            mon.right_click(296, 111)
             _settings_wait_after(log, mark, r"browser: tab context 2", 20)
             _settings_wait_after(log, mark, r"browser: tab mute 2 off", 20)
             _settings_wait_after(log, mark, r"browser: tab unmuted 2", 20)
@@ -20160,7 +20179,7 @@ def run_pagezoom_scenario(iso, shot=None):
             _wc_clean_desktop(mon, W, H)
             _ui_run_open(mon, log1, "browser", r"wm: program window opened 'browser'", 40)
             time.sleep(0.5)
-            mon.click(300, 127)
+            mon.click(300, 133)
             _settings_wait(log1, r"browser: address click", 20)
             mon.type_text("http://10.0.2.2:8080/alpha.html\n")
             _settings_wait(log1, r"browser: title Alpha Zoom", 60)
@@ -20172,7 +20191,7 @@ def run_pagezoom_scenario(iso, shot=None):
             _settings_wait_after(log1, mark, r"browser: zoom site 10\.0\.2\.2:8080 125%", 20)
             time.sleep(0.4)
             mon.shot("/tmp/wc-pagezoom-125.png")
-            mon.click(300, 127)
+            mon.click(300, 133)
             _settings_wait(log1, r"browser: address click", 20)
             mon.type_text("http://10.0.2.2:8080/beta.html\n")
             _settings_wait(log1, r"browser: zoom restored 10\.0\.2\.2:8080 125%", 60)
@@ -20195,14 +20214,14 @@ def run_pagezoom_scenario(iso, shot=None):
             _wc_clean_desktop(mon2, W2, H2)
             _ui_run_open(mon2, log2, "browser", r"wm: program window opened 'browser'", 40)
             time.sleep(0.5)
-            mon2.click(300, 127)
+            mon2.click(300, 133)
             _settings_wait(log2, r"browser: address click", 20)
             mon2.type_text("http://10.0.2.2:8080/alpha.html\n")
             _settings_wait(log2, r"browser: zoom restored 10\.0\.2\.2:8080 125%", 60)
             _settings_wait(log2, r"browser: title Alpha Zoom", 60)
             time.sleep(0.4)
             mon2.shot("/tmp/wc-pagezoom-redemarrage.png")
-            mon2.click(300, 127)
+            mon2.click(300, 133)
             _settings_wait(log2, r"browser: address click", 20)
             mon2.type_text("http://10.0.2.2:8080/beta.html\n")
             _settings_wait(log2, r"browser: zoom restored 10\.0\.2\.2:8080 125%", 60)
@@ -21919,7 +21938,7 @@ def run_exprops_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.shot("/tmp/wc-exprops-deux-fenetres.png")
         mark = _log_size(log)
-        mon.drag(300, 239, 950 - 300, 300 - 239)
+        mon.drag(300, 245, 950 - 300, 300 - 245)
         _settings_wait_after(log, mark, r"wm: dnd note docs/LotTests/lot1\.txt", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-exprops-drop.png")
