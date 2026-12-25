@@ -177,6 +177,7 @@ struct proc {
         char    value[PROC_ENV_VALUE];
     } env[PROC_ENV_MAX];
     char     cwd[PROC_CWD_MAX];
+    uint32_t umask;              /* permission bits cleared on create      */
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */
     int      pipe_wait;          /* 1 = read, 2 = write while BLOCK_PIPE     */
     int      pipe_id;

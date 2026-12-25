@@ -6,7 +6,7 @@
  *   > >> < redirections, 2> 2>> 2>&1
  *   | pipes, && and || lists, ; and newline separators
  *   * and ? pathname globbing from readdir()
- *   builtins: cd, pwd, export, echo, exit, unset, true, false
+ *   builtins: cd, pwd, export, echo, exit, unset, umask, true, false
  *
  * Modes: sh -c "script", sh script, or interactive / stdin script.
  * No malloc, no libc: fixed static pools sized for shell command lines.
@@ -900,6 +900,41 @@ static int builtin_unset(int argc, char **argv)
     return 0;
 }
 
+static int builtin_umask(int argc, char **argv)
+{
+    if (argc <= 1) {
+        long m = wc_umask(-1) & 0777;
+        char out[5];
+        out[0] = '0';
+        out[1] = (char)('0' + ((m >> 6) & 7));
+        out[2] = (char)('0' + ((m >> 3) & 7));
+        out[3] = (char)('0' + (m & 7));
+        out[4] = '\0';
+        out_str(STDOUT_FILENO, out);
+        out_str(STDOUT_FILENO, "\n");
+        return 0;
+    }
+    long v = 0;
+    const char *s = argv[1];
+    if (s == 0 || s[0] == '\0') {
+        err_str("sh: umask: invalid mask\n");
+        return 1;
+    }
+    for (int i = 0; s[i] != '\0'; i++) {
+        if (s[i] < '0' || s[i] > '7') {
+            err2("sh: umask: ", s, ": invalid mask");
+            return 1;
+        }
+        v = (v << 3) | (s[i] - '0');
+        if (v > 0777) {
+            err2("sh: umask: ", s, ": invalid mask");
+            return 1;
+        }
+    }
+    (void)wc_umask(v);
+    return 0;
+}
+
 static int builtin_exit(int argc, char **argv)
 {
     int code = last_status;
@@ -918,6 +953,7 @@ static int is_builtin(const char *name)
     return wc_streq(name, "cd") || wc_streq(name, "pwd") ||
            wc_streq(name, "export") || wc_streq(name, "echo") ||
            wc_streq(name, "exit") || wc_streq(name, "unset") ||
+           wc_streq(name, "umask") ||
            wc_streq(name, "true") || wc_streq(name, "false");
 }
 
@@ -931,6 +967,7 @@ static int run_builtin(struct stage_cmd *c, int child)
     if (wc_streq(n, "echo")) return builtin_echo(c->argc, c->argv);
     if (wc_streq(n, "exit")) return builtin_exit(c->argc, c->argv);
     if (wc_streq(n, "unset")) return builtin_unset(c->argc, c->argv);
+    if (wc_streq(n, "umask")) return builtin_umask(c->argc, c->argv);
     if (wc_streq(n, "true")) return 0;
     if (wc_streq(n, "false")) return 1;
     return 127;

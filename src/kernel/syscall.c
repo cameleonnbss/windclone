@@ -332,9 +332,15 @@ static int64_t sys_open_common(uint64_t upath, uint64_t flags, int has_flags)
     int64_t n = copy_user_path_resolved(upath, path, sizeof path);
     if (n < 0)
         return n;
+    struct wc_stat pre;
+    int existed = (vfs_lstat(path, &pre) == 0);
     int64_t vfd = vfs_open_flags(path, masked);
     if (vfd < 0)
         return vfd;
+    if ((masked & WC_O_CREAT) && !existed) {
+        uint32_t um = cur->umask & 0777u;
+        (void)vfs_chmod(path, 0666u & ~um);
+    }
     int fd = fds_alloc(cur->fds, PFD_VFS, (int)vfd, (int)masked);
     if (fd < 0) {
         vfs_close((int)vfd);
@@ -429,8 +435,11 @@ static int64_t sys_mkdir(uint64_t upath, uint64_t mode)
     if (n < 0)
         return n;
     int64_t r = vfs_mkdir(path);
-    if (r == 0 && (mode & 0777u) != 0)
-        (void)vfs_chmod(path, (uint32_t)(mode & 0777u));
+    if (r == 0 && (mode & 0777u) != 0) {
+        struct proc *cur = proc_current_proc();
+        uint32_t um = cur ? (cur->umask & 0777u) : 0022u;
+        (void)vfs_chmod(path, (uint32_t)(mode & 0777u) & ~um);
+    }
     return r;
 }
 
@@ -1723,6 +1732,23 @@ void syscall_handler(struct syscall_frame *f)
         if (n < len)
             (void)copy_to_user_buf(f->rsi + n, &zero, 1);
         f->rax = n;
+        break;
+    }
+
+    case SYS_CHOWN: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_chown(path, (uint32_t)f->rsi, (uint32_t)f->rdx);
+        break;
+    }
+
+    case SYS_UMASK: {
+        struct proc *cur = proc_current_proc();
+        uint32_t old = cur ? cur->umask : 0022u;
+        if (cur != NULL && f->rdi != (uint64_t)-1)
+            cur->umask = (uint32_t)f->rdi & 0777u;
+        f->rax = old;
         break;
     }
 

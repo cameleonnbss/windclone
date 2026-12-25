@@ -120,6 +120,11 @@ void        tmpfs_set_mode(int idx, uint32_t mode);
 uint64_t    tmpfs_ctime(int idx);
 void        tmpfs_set_ctime(int idx, uint64_t ctime);
 
+/* Numeric owner and group of an entry (chown). */
+uint32_t    tmpfs_uid(int idx);
+uint32_t    tmpfs_gid(int idx);
+void        tmpfs_set_uidgid(int idx, uint32_t uid, uint32_t gid);
+
 /* The slot's generation: a number that goes up every time that pool entry
  * becomes a *file*, and 0 while it is free. It exists for one reason — a slot
  * index is a position in an array, and a position can be reused by a different

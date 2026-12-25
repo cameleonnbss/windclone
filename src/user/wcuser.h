@@ -579,6 +579,16 @@ static inline long wc_link(const char *oldpath, const char *newpath)
     return wc_call2(SYS_LINK, (long)oldpath, (long)newpath);
 }
 
+static inline long wc_chown(const char *path, long uid, long gid)
+{
+    return wc_call3(SYS_CHOWN, (long)path, uid, gid);
+}
+
+static inline long wc_umask(long mask)
+{
+    return wc_call1(SYS_UMASK, mask);
+}
+
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -
  * 1` is computed at compile time, which is also why the strings below are
  * arrays and not pointers. */

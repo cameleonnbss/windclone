@@ -425,6 +425,8 @@ int unixfs_stat(const char *path, struct wc_stat *st)
             st->mtime = tmpfs_mtime(idx);
             st->ctime = tmpfs_ctime(idx);
             st->mode = tmpfs_mode(idx);
+            st->uid = tmpfs_uid(idx);
+            st->gid = tmpfs_gid(idx);
             st->type = tmpfs_isdir(name) == 1 ? WC_ENTRY_DIR : 0;
             if (tmpfs_isdir(name) == 1)
                 st->size = 0;

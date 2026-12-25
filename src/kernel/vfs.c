@@ -1362,6 +1362,31 @@ int64_t vfs_chmod(const char *path, uint32_t mode)
     return 0;
 }
 
+int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0 || initrd_find(rpath) != NULL ||
+        unixfs_is_std_dir(rpath) || procfs_exists(rpath))
+        return WC_EPERM;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
+        rpath = lp;
+    char name[TMPFS_NAME_MAX];
+    rr = tmpfs_norm(rpath, name, sizeof name);
+    if (rr != 0) return rr;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0)
+        return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
+    tmpfs_set_uidgid(idx, uid, gid);
+    return 0;
+}
+
 int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)
 {
     if (path == NULL || path[0] == '\0' || out == NULL)

@@ -589,6 +589,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     fds_init(p->fds);
     env_default(p);
     p->cwd[0] = '/'; p->cwd[1] = '\0';
+    p->umask = 0022u;
     p->pipe_id = -1;
     p->npages = 0;
     p->ntables = 0;
@@ -833,6 +834,7 @@ int proc_fork(struct syscall_frame *f)
     fds_clone(ch->fds, par->fds);
     memcpy(ch->env, par->env, sizeof ch->env);
     memcpy(ch->cwd, par->cwd, sizeof ch->cwd);
+    ch->umask = par->umask;
     memcpy(ch->name, par->name, sizeof ch->name);
     ch->priority = par->priority;
     ch->parent = par->pid;
@@ -1139,6 +1141,7 @@ int proc_shell_start(void)
         fds_init(p->fds);
         env_default(p);
         p->cwd[0] = '/'; p->cwd[1] = '\0';
+        p->umask = 0022u;
         p->pipe_id = -1;
         kstack_bind(p, i);
         p->pid = next_pid++;          /* 1, because the shell is claimed first */

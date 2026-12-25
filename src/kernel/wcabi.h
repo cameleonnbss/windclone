@@ -282,6 +282,8 @@
 #define SYS_SYMLINK    76   /* (target, linkpath) -> 0 or -err                */
 #define SYS_READLINK   77   /* (path, buf, len) -> target length or -err      */
 #define SYS_LINK       78   /* (oldpath, newpath) -> 0 or -err                */
+#define SYS_CHOWN      79   /* (path, uid, gid) -> 0 or -err; -1 keeps field  */
+#define SYS_UMASK      80   /* (mask) -> old mask; (uint64)-1 queries only    */
 
 #define WC_F_OK 0
 #define WC_X_OK 1
@@ -301,7 +303,8 @@ struct wc_stat {
     uint64_t ctime;
     uint32_t mode;                  /* type bits + permission bits            */
     uint32_t type;                  /* 0 regular, WC_ENTRY_DIR directory      */
-    uint64_t reserved;
+    uint32_t uid;                   /* owner uid (chown)                      */
+    uint32_t gid;                   /* owner gid (chown)                      */
 };
 
 struct wc_utsname {

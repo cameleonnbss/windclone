@@ -62,6 +62,10 @@ void _start(int argc, char **argv)
         wc_put_dec(STDOUT_FILENO, (unsigned long)st.size);
         wc_puts("\n  Mode: ");
         put_octal(st.mode);
+        wc_puts("\n  Uid: ");
+        wc_put_dec(STDOUT_FILENO, (unsigned long)st.uid);
+        wc_puts("  Gid: ");
+        wc_put_dec(STDOUT_FILENO, (unsigned long)st.gid);
         wc_puts("\n  Type: ");
         if (link)
             wc_puts("symbolic link");
