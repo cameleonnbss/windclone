@@ -1007,19 +1007,26 @@ class Monitor:
     def double_click(self, x, y):
         """Two presses close in time and place, the way a person does it.
 
-        monitor commands each cost a round trip, so the four commands run back
-        to back: the kernel's window is 500 ms and extra sleeps can push the
-        second press past it on a busy host.
+        The QMP path is used when available: its command cadence gives a
+        steady ~200 ms between the two presses, inside the kernel's 500 ms
+        window and far enough apart for the guest to see two packets even
+        when the human monitor is slow under parallel load.
         """
         self.move_to(x, y)
         time.sleep(0.1)
-        # No sleeps between the button commands: the monitor round trips
-        # already pace them, and extra sleeps can push the second press past
-        # the kernel's double-click window on a busy host.
-        self.cmd("mouse_button 1")
-        self.cmd("mouse_button 0")
-        self.cmd("mouse_button 1")
-        self.cmd("mouse_button 0")
+        if self.qmp is not None:
+            self.qmp.button("left", True)
+            self.qmp.button("left", False)
+            self.qmp.button("left", True)
+            self.qmp.button("left", False)
+        else:
+            self.cmd("mouse_button 1")
+            time.sleep(0.04)
+            self.cmd("mouse_button 0")
+            time.sleep(0.04)
+            self.cmd("mouse_button 1")
+            time.sleep(0.04)
+            self.cmd("mouse_button 0")
         time.sleep(0.25)
 
     def drag(self, x0, y0, dx, dy):
