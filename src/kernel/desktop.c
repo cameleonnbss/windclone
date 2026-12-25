@@ -11365,8 +11365,8 @@ static void layout(void)
 
 /* A program window's body is a 62-column scrollback (see SHELL_COLS), so it
  * needs that much width plus margins; short enough to leave room to cascade. */
-#define PROG_W 500
-#define PROG_H 240
+#define PROG_W 540
+#define PROG_H 360
 
 /* Open a window for a program the shell just launched: claim an unused entry in
  * the pool, cascade it so several are tellable apart, bind it to the shell's

@@ -25,6 +25,7 @@
 #include "font8.h"
 #include "uifont.h"
 #include "uifont20.h"
+#include "monofont.h"
 #include "kmalloc.h"
 #include "paging.h"
 #include "serial.h"
@@ -917,6 +918,25 @@ int gfx_text_ui_big_scaled_width(const char *s, int pct)
 {
     if (pct == 100) return text_atlas_width(s, uifont20_glyphs, uifont20_glyph_count);
     return text_atlas_scaled_width(s, uifont20_glyphs, uifont20_glyph_count, pct);
+}
+
+void gfx_text_mono(int x, int y, const char *s, uint32_t rgb)
+{
+    text_atlas(x, y, s, rgb, monofont_glyphs, monofont_glyph_count,
+               monofont_bitmap);
+}
+
+int gfx_text_mono_width(const char *s)
+{
+    int n = 0;
+    if (s == NULL)
+        return 0;
+    for (; *s != '\0'; ) {
+        char cp;
+        s = decode_utf8(s, &cp);
+        n++;
+    }
+    return n * GFX_MONO_ADVANCE;
 }
 
 void gfx_text_ui_bold_scaled(int x, int y, const char *s, uint32_t rgb, int pct)

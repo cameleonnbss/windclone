@@ -118,6 +118,15 @@ int  gfx_text_ui_bold_width(const char *s);
 void gfx_text_ui_big(int x, int y, const char *s, uint32_t rgb);
 int  gfx_text_ui_big_width(const char *s);
 
+/* Monospace terminal font: DejaVu Sans Mono 14 px, antialiased, 8 px cells
+ * and 17 px lines. Lowercase, accents and descenders stay readable at both
+ * 1024x768 and 1920x1080. Licence and generation: tools/fonts/DEJAVU-LICENSE.txt,
+ * tools/mkmonofont.py. */
+#define GFX_MONO_ADVANCE 8
+#define GFX_MONO_LINE_H  17
+void gfx_text_mono(int x, int y, const char *s, uint32_t rgb);
+int  gfx_text_mono_width(const char *s);
+
 /* Scaled variants for the Bloc-notes zoom. `pct` is 100 for the normal size;
  * the glyph atlas is nearest-neighbour scaled so the text really changes size. */
 void gfx_text_ui_scaled(int x, int y, const char *s, uint32_t rgb, int pct);
