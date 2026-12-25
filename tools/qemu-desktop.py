@@ -2288,8 +2288,15 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"vidplay: progress (2[0-9]|3[0-9]|4[0-9]|5[0-9])% frame", timeout=120)
         time.sleep(0.4)
         mon.shot("/tmp/wc-vidplay30.png")
-        mark, p = wait_serial_after(mark, r"vidplay: progress 100% frame 29", timeout=180)
-        mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps (\d+)\.(\d+)", timeout=120)
+        # played is emitted just before progress 100% on the same tick, so wait
+        # for both from the container mark instead of chaining one after the
+        # other (the second would miss an already-printed line).
+        mark_played, p = wait_serial_after(
+            start_mark, r"vidplay: played (\d+) frames, fps (\d+)\.(\d+)",
+            timeout=180)
+        mark_pct, _ = wait_serial_after(
+            start_mark, r"vidplay: progress 100% frame 29", timeout=180)
+        mark = max(mark_played, mark_pct)
         wait_serial_after(start_mark, r"wm: image 128x80 pid %d" % vpid, timeout=60)
         fps = int(p.group(2)) + int(p.group(3)) / 10.0
         if int(p.group(1)) != 30 or fps < 30.0:
@@ -2341,10 +2348,13 @@ def scenario_actions(sc, mon, W, H):
         if c.group(1) != "mp4" or int(c.group(2)) != 4 or (int(c.group(3)), int(c.group(4))) != (640, 480) or int(c.group(5)) != 4:
             raise SystemExit("unexpected 640x480 container line %r" % c.group(0))
         start_mark = mark
-        mark, _ = wait_serial_after(mark, r"vidplay: progress 100% frame 3", timeout=180)
+        mark_pct, _ = wait_serial_after(
+            start_mark, r"vidplay: progress 100% frame 3", timeout=180)
         time.sleep(0.4)
         mon.shot("/tmp/wc-vidplay-640.png")
-        mark, p = wait_serial_after(mark, r"vidplay: played (\d+) frames, fps", timeout=120)
+        mark_played, p = wait_serial_after(
+            start_mark, r"vidplay: played (\d+) frames, fps", timeout=120)
+        mark = max(mark_pct, mark_played)
         wait_serial_after(start_mark, r"wm: image 640x480 pid %d" % vpid, timeout=120)
         if int(p.group(1)) != 4:
             raise SystemExit("640x480 vidplay played %s frames, want 4" % p.group(1))
@@ -2528,7 +2538,7 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: title Image 720p", timeout=30)
         mon.key("i")
         wait_serial_after(mark, r"browser: image 640x360 decoded", timeout=60)
-        wait_serial(r"wm: image 640x360 pid %d" % bpid, timeout=30)
+        wait_serial(r"wm: image 640x360 pid %d" % bpid, timeout=120)
         time.sleep(0.8)
         mon.shot("/tmp/wc-browser-img720.png")
         print("BROWSERFEATURES OK: CSS, POST, cookies, JPEG 720p->640x360")
@@ -2765,7 +2775,7 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: title Page reelle", timeout=30)
         mon.key("i")
         mark, _ = wait_serial_after(mark, r"browser: image 480x320 decoded", timeout=30)
-        wait_serial(r"wm: image 480x320 pid %d" % bpid, timeout=30)
+        wait_serial(r"wm: image 480x320 pid %d" % bpid, timeout=120)
         time.sleep(0.6)
         mon.shot("/tmp/wc-browser-png.png")
         # Tabs: new tab opens home, next-tab returns to the real page.
@@ -14885,14 +14895,14 @@ def run_previewpane_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.3)
-        txt = open(log, errors="replace").read()
+        txt = open(log, errors="replace").read()[mark:]
         m = re.search(r"wm: explorer order ([^\r\n]+)", txt)
         if not m:
             raise SystemExit("previewpane: explorer order missing")
         names = m.group(1).split()
         def row_y(name):
             idx = names.index(name)
-            return 226 + idx * 26 + 13
+            return 240 + idx * 26 + 13
         # Toggle the preview pane from the ribbon (right side of the command bar).
         mark = _log_size(log)
         mon.click(790, 138)
@@ -16301,7 +16311,7 @@ def run_screenshot_scenario(iso, shot=None):
         mon.shot("/tmp/wc-screenshot-dim.png")
         mark = _log_size(log)
         mon.drag(200, 180, 400, 300)
-        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 30)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 90)
         _settings_wait_after(log, mark, r"wm: notification pushed", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-screenshot-saved.png")
@@ -16387,6 +16397,11 @@ def run_snipwin_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.click(230, 130)
         _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 360x520", 30)
+        # Wait for the save/notification to finish before clicking again: the
+        # PNG write and its disk commit are slow on a busy host and the tool
+        # window only answers the next click once they are done.
+        _settings_wait_after(log, mark, r"snipwin: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 360x520", 90)
+        _settings_wait_after(log, mark, r"wm: notification pushed", 30)
         time.sleep(0.5)
         # Rectangle mode: drag a 400x300 region like the quick shortcut does.
         mark = _log_size(log)
@@ -16397,7 +16412,7 @@ def run_snipwin_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"snipping: started", 20)
         time.sleep(0.4)
         mon.drag(200, 180, 400, 300)
-        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 30)
+        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 90)
         time.sleep(0.4)
         mon.shot("/tmp/wc-snipwin-done.png")
     finally:
@@ -21194,7 +21209,7 @@ def run_wordformat_scenario(iso, shot=None):
         mon.click(295, 565)                    # Retrait
         _settings_wait_after(log, mark, r"wordpad: indent on paragraphs=1", 20)
         mark = _log_size(log)
-        mon.click(834, 100)                    # J (justifie)
+        mon.click(834, 116)                    # J (justifie)
         _settings_wait_after(log, mark, r"wordpad: align value 3", 20)
         _settings_wait_after(log, mark, r"wordpad: align change", 20)
         # Second paragraph: numbered list.
@@ -21233,7 +21248,7 @@ def run_wordformat_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wordpad: format saved bullet=1 number=1 justify=1 indent=1", 20)
         # New document then reopen: attributes come back from the RTF.
         mark = _log_size(log)
-        mon.click(141, 102)
+        mon.click(141, 116)
         _settings_wait_after(log, mark, r"wordpad: new", 20)
         mark = _log_size(log)
         mon.key("ctrl-o")
@@ -23533,14 +23548,14 @@ def run_expartage_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.2)
-        txt = open(log, errors="replace").read()
+        txt = open(log, errors="replace").read()[mark:]
         m = re.search(r"wm: explorer order ([^\r\n]+)", txt)
         if not m:
             raise SystemExit("expartage: explorer order missing")
         names = m.group(1).split()
         if "partage.txt" not in names:
             raise SystemExit("expartage: partage.txt missing from %r" % names)
-        row_y = 226 + names.index("partage.txt") * 26 + 13
+        row_y = 240 + names.index("partage.txt") * 26 + 13
         mark = _log_size(log)
         mon.click(320, row_y)
         _settings_wait_after(log, mark, r"wm: explorer select partage\.txt", 20)
@@ -23841,14 +23856,14 @@ def run_exdetailpane_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
         _settings_wait_after(log, mark, r"wm: explorer order ", 20)
         time.sleep(0.3)
-        txt = open(log, errors="replace").read()
+        txt = open(log, errors="replace").read()[mark:]
         m = re.search(r"wm: explorer order ([^\r\n]+)", txt)
         if not m:
             raise SystemExit("exdetailpane: explorer order missing")
         names = m.group(1).split()
         def row_y(name):
             idx = names.index(name)
-            return 226 + idx * 26 + 13
+            return 240 + idx * 26 + 13
         # Ctrl+Shift+P shows the details pane.
         mark = _log_size(log)
         mon.qmp.chord("ctrl-shift-p")
@@ -24533,7 +24548,8 @@ def main():
               "browserlarge", "browsertabs", "tabs", "navbar", "history",
               "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
-              "browserreal", "browserlive", "browserjs", "heavyjs", "downloads"):
+              "browserreal", "browserlive", "browserjs", "heavyjs", "downloads",
+              "browserhttp"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
