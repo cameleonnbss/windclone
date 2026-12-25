@@ -282,6 +282,8 @@ static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
         if (!copy_from_user_buf(sys_bounce, buf, len))
             return WC_EFAULT;
         int64_t n = pipe_try_write(pf->arg, sys_bounce, len);
+        if (n > 0)
+            proc_poll_notify();
         if (n == WC_EAGAIN && f != NULL && proc_scheduler_active() &&
             proc_current_proc() != NULL) {
             proc_pipe_block(f, 1, pf->arg, (int)fd, buf, len);
@@ -332,6 +334,8 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
             }
             return WC_EAGAIN;
         }
+        if (n > 0)
+            proc_poll_notify();
         if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
             return WC_EFAULT;
         return n;
@@ -898,6 +902,107 @@ static int64_t poll_timeout(uint64_t ms)
     return (int64_t)ms;
 }
 
+static int poll_req_want_read(const struct wc_pollfd *p)
+{
+    return (p->events & (WC_POLLIN | WC_POLLRDNORM)) != 0;
+}
+static int poll_req_want_write(const struct wc_pollfd *p)
+{
+    return (p->events & (WC_POLLOUT | WC_POLLWRNORM)) != 0;
+}
+
+static int poll_req_revents(struct proc *p, const struct wc_pollfd *req)
+{
+    return fd_revents(p, req->fd, poll_req_want_read(req),
+                      poll_req_want_write(req));
+}
+
+/* Count ready events for a process's saved poll/select request without
+ * touching its user memory. Used by the wake-up path from other processes. */
+int unix_poll_ready(struct proc *p)
+{
+    if (p == NULL || !p->poll_armed)
+        return 0;
+    int ready = 0;
+    for (int i = 0; i < p->poll_n; i++) {
+        const struct wc_pollfd *req = &p->poll_req[i];
+        int rev = poll_req_revents(p, req);
+        if (p->poll_is_select) {
+            if (poll_req_want_read(req) &&
+                (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR)))
+                ready++;
+            if (poll_req_want_write(req) &&
+                (rev & (WC_POLLOUT | WC_POLLERR)))
+                ready++;
+        } else if (rev != 0) {
+            ready++;
+        }
+    }
+    return ready;
+}
+
+/* Finish a poll()/select() that blocked. The waiter's CR3 is live again, so
+ * recompute readiness, copy revents/fdsets back, and put the count in rax. */
+void unix_poll_resume(struct proc *q, struct syscall_frame *f)
+{
+    if (q == NULL || f == NULL)
+        return;
+    q->poll_armed = 0;
+    if (q->poll_is_select) {
+        uint64_t rout = 0, wout = 0;
+        int64_t count = 0;
+        for (int i = 0; i < q->poll_n; i++) {
+            const struct wc_pollfd *req = &q->poll_req[i];
+            int rev = poll_req_revents(q, req);
+            unsigned fd = (unsigned)req->fd;
+            if (fd >= 64)
+                continue;
+            if (poll_req_want_read(req) &&
+                (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR))) {
+                rout |= 1ULL << fd;
+                count++;
+            }
+            if (poll_req_want_write(req) &&
+                (rev & (WC_POLLOUT | WC_POLLERR))) {
+                wout |= 1ULL << fd;
+                count++;
+            }
+        }
+        int bad = 0;
+        if (q->poll_ur != 0 && !copy_to_user_buf(q->poll_ur, &rout, sizeof rout))
+            bad = 1;
+        if (q->poll_uw != 0 && !copy_to_user_buf(q->poll_uw, &wout, sizeof wout))
+            bad = 1;
+        if (q->poll_ue != 0) {
+            uint64_t eout = 0;
+            if (!copy_to_user_buf(q->poll_ue, &eout, sizeof eout))
+                bad = 1;
+        }
+        f->rax = bad ? (uint64_t)(int64_t)WC_EFAULT : (uint64_t)count;
+    } else {
+        int64_t ready = 0;
+        int bad = 0;
+        for (int i = 0; i < q->poll_n; i++) {
+            struct wc_pollfd req = q->poll_req[i];
+            int rev = poll_req_revents(q, &req);
+            req.revents = (int16_t)rev;
+            if (rev != 0)
+                ready++;
+            uint64_t dst = q->poll_user_fds + (uint64_t)i * sizeof(req) +
+                           offsetof(struct wc_pollfd, revents);
+            if (!copy_to_user_buf(dst, &req.revents, sizeof req.revents))
+                bad = 1;
+        }
+        f->rax = bad ? (uint64_t)(int64_t)WC_EFAULT : (uint64_t)ready;
+    }
+    q->poll_n = 0;
+    q->poll_is_select = 0;
+    q->poll_user_fds = 0;
+    q->poll_ur = q->poll_uw = q->poll_ue = 0;
+    q->poll_deadline = 0;
+    q->blocked_on = BLOCK_NONE;
+}
+
 static int64_t sys_poll_impl(struct syscall_frame *f, uint64_t ufds,
                              uint64_t nfds, int64_t timeout_ms)
 {
@@ -911,9 +1016,8 @@ static int64_t sys_poll_impl(struct syscall_frame *f, uint64_t ufds,
         struct wc_pollfd p;
         if (!copy_from_user_buf(&p, ufds + i * sizeof p, sizeof p))
             return WC_EFAULT;
-        int want_read = (p.events & (WC_POLLIN | WC_POLLRDNORM)) != 0;
-        int want_write = (p.events & (WC_POLLOUT | WC_POLLWRNORM)) != 0;
-        p.revents = (int16_t)fd_revents(cur, p.fd, want_read, want_write);
+        p.revents = (int16_t)poll_req_revents(cur, &p);
+        cur->poll_req[i] = p;
         if (p.revents != 0)
             ready++;
         if (!copy_to_user_buf(ufds + i * sizeof p + offsetof(struct wc_pollfd, revents),
@@ -922,9 +1026,21 @@ static int64_t sys_poll_impl(struct syscall_frame *f, uint64_t ufds,
     }
     if (ready == 0 && timeout_ms != 0) {
         int64_t ms = poll_timeout((uint64_t)timeout_ms);
-        if (ms > 0 && proc_scheduler_active())
-            return proc_sleep(f, (uint64_t)ms);
+        if (ms > 0 && proc_scheduler_active()) {
+            uint64_t ticks = (uint64_t)(ms + 9) / 10;
+            if (ticks == 0)
+                ticks = 1;
+            cur->poll_n = (int)nfds;
+            cur->poll_is_select = 0;
+            cur->poll_user_fds = ufds;
+            cur->poll_deadline = timer_ticks() + ticks;
+            cur->poll_armed = 1;
+            proc_poll_block(f);
+            return PROC_SWITCHED;
+        }
     }
+    cur->poll_n = 0;
+    cur->poll_armed = 0;
     return ready;
 }
 
@@ -935,6 +1051,7 @@ static int64_t sys_select_impl(struct syscall_frame *f, uint64_t nfds,
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return WC_ENOSYS;
+    (void)f;
     if (nfds > 64)
         nfds = 64;
     uint64_t rin = 0, win = 0;
@@ -944,12 +1061,22 @@ static int64_t sys_select_impl(struct syscall_frame *f, uint64_t nfds,
         return WC_EFAULT;
     uint64_t rout = 0, wout = 0;
     int64_t count = 0;
+    int k = 0;
     for (uint64_t fd = 0; fd < nfds; fd++) {
         int want_read = (rin >> fd) & 1;
         int want_write = (win >> fd) & 1;
         if (!want_read && !want_write)
             continue;
+        if (fd >= PROC_FD_MAX)
+            continue;
+        struct wc_pollfd req;
+        req.fd = (int32_t)fd;
+        req.events = (int16_t)((want_read ? WC_POLLIN : 0) |
+                               (want_write ? WC_POLLOUT : 0));
+        req.revents = 0;
         int rev = fd_revents(cur, (int)fd, want_read, want_write);
+        req.revents = (int16_t)rev;
+        cur->poll_req[k++] = req;
         if (want_read && (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR))) {
             rout |= 1ULL << fd;
             count++;
@@ -983,11 +1110,23 @@ static int64_t sys_select_impl(struct syscall_frame *f, uint64_t nfds,
             ms = tv.tv_sec * 1000 + (tv.tv_usec + 999) / 1000;
         }
         if (ms > 0 && proc_scheduler_active()) {
-            int64_t r = proc_sleep(f, (uint64_t)ms);
-            if (r < 0)
-                return r;
+            uint64_t ticks = (uint64_t)(ms + 9) / 10;
+            if (ticks == 0)
+                ticks = 1;
+            cur->poll_n = k;
+            cur->poll_is_select = 1;
+            cur->poll_ur = ur;
+            cur->poll_uw = uw;
+            cur->poll_ue = ue;
+            cur->poll_user_fds = 0;
+            cur->poll_deadline = timer_ticks() + ticks;
+            cur->poll_armed = 1;
+            proc_poll_block(f);
+            return PROC_SWITCHED;
         }
     }
+    cur->poll_n = 0;
+    cur->poll_armed = 0;
     return count;
 }
 
@@ -1228,6 +1367,8 @@ void unix_pipe_resume(struct proc *q, struct syscall_frame *f)
     int64_t n = pipe_try_read(id, sys_bounce, len);
     if (n > 0 && !copy_to_user_buf(ubuf, sys_bounce, (uint64_t)n))
         n = WC_EFAULT;
+    if (n > 0)
+        proc_poll_notify();
     f->rax = (uint64_t)n;
 }
 

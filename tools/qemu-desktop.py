@@ -13940,7 +13940,16 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"sigtest: fcntl ok", 60)
         mark, _ = wait_serial_after(mark, r"sigtest: signals ok", 60)
         mark, _ = wait_serial_after(mark, r"sigtest: ALL OK", 30)
-        wait_serial_after(mark, r"shell: sigtest exited with 0", 30)
+        mark, _ = wait_serial_after(mark, r"shell: sigtest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("polltest\n")
+        mark, _ = wait_serial_after(mark, r"polltest: poll wake ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: timeout ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: write wake ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: select wake ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: close wake ok", 60)
+        mark, _ = wait_serial_after(mark, r"polltest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: polltest exited with 0", 30)
         if shot:
             mon.shot(shot)
     finally:

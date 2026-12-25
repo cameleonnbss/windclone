@@ -424,6 +424,9 @@ static void proc_free_space(struct proc *p)
     p->sig_wait_set = 0;
     p->sig_wait_out = 0;
     p->sig_interrupt = 0;
+    p->poll_armed = 0;
+    p->poll_n = 0;
+    p->poll_deadline = 0;
 }
 
 /* Is [addr, addr+len) a buffer the *running* process can write — mapped in
@@ -1056,6 +1059,9 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->sig_wait_set = 0;
     p->sig_wait_out = 0;
     p->sig_interrupt = 0;
+    p->poll_armed = 0;
+    p->poll_n = 0;
+    p->poll_deadline = 0;
     memcpy(p->env, tmp.env, sizeof p->env);
     name_copy(p->name, path);
     p->sleep_until = 0;
@@ -1109,15 +1115,24 @@ void proc_sleep_tick(void)
     uint64_t now = timer_ticks();
     for (int i = 0; i < PROC_MAX; i++) {
         struct proc *p = &table[i];
-        if (p->state != PROC_BLOCKED || p->blocked_on != BLOCK_SLEEP)
+        if (p->state != PROC_BLOCKED)
             continue;
-        if (p->sleep_until > now)
+        if (p->blocked_on == BLOCK_SLEEP) {
+            if (p->sleep_until > now)
+                continue;
+            p->state = PROC_READY;
+            p->blocked_on = BLOCK_NONE;
+            p->sleep_until = 0;
+            p->ctx.rax = 0;
+            p->vruntime = sched_min_vtime();
             continue;
-        p->state = PROC_READY;
-        p->blocked_on = BLOCK_NONE;
-        p->sleep_until = 0;
-        p->ctx.rax = 0;
-        p->vruntime = sched_min_vtime();
+        }
+        if (p->blocked_on == BLOCK_POLL && p->poll_armed &&
+            p->poll_deadline != 0 && p->poll_deadline <= now) {
+            p->state = PROC_READY;
+            p->blocked_on = BLOCK_NONE;
+            p->vruntime = sched_min_vtime();
+        }
     }
 }
 
@@ -1152,7 +1167,33 @@ void proc_pipe_wake(int pipe_id, int for_write)
         p->state = PROC_READY;
         p->blocked_on = BLOCK_NONE;
         p->vruntime = v;
-        p->ctx.rax = 0;
+        if (p->blocked_on == BLOCK_NONE && !p->poll_armed)
+            p->ctx.rax = 0;
+    }
+    proc_poll_notify();
+}
+
+void proc_poll_block(struct syscall_frame *f)
+{
+    if (!sched_active || current < 0)
+        return;
+    struct proc *p = &table[current];
+    p->blocked_on = BLOCK_POLL;
+    sched_switch(f, SWITCH_BLOCK, 0);
+}
+
+void proc_poll_notify(void)
+{
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct proc *p = &table[i];
+        if (p->state != PROC_BLOCKED || p->blocked_on != BLOCK_POLL ||
+            !p->poll_armed)
+            continue;
+        if (unix_poll_ready(p) <= 0)
+            continue;
+        p->state = PROC_READY;
+        p->blocked_on = BLOCK_NONE;
+        p->vruntime = sched_min_vtime();
     }
 }
 
@@ -1530,8 +1571,17 @@ static void wakeup_deliver(struct proc *q, struct syscall_frame *f)
             q->in_len = 0;
             q->in_ready = 0;
         }
+        if (q->poll_armed) {
+            q->poll_armed = 0;
+            q->poll_n = 0;
+            q->poll_deadline = 0;
+        }
         f->rax = (uint64_t)(int64_t)WC_EINTR;
     } else {
+        if (q->poll_armed) {
+            unix_poll_resume(q, f);
+            goto sig_check;
+        }
         if (q->wake_pending) {
             q->wake_pending = 0;
             if (q->wait_out != 0 && user_write_ok(q->wait_out, sizeof(int)))
@@ -2426,14 +2476,15 @@ void proc_input_wake(int pid)
         struct proc *p = &table[i];
         if (p->pid != pid)
             continue;
-        if (p->state != PROC_BLOCKED || p->blocked_on != BLOCK_INPUT)
-            return;
-        p->blocked_on = BLOCK_NONE;
-        p->in_ready = 1;
-        p->vruntime = sched_min_vtime();
-        p->state = PROC_READY;
-        return;
+        if (p->state == PROC_BLOCKED && p->blocked_on == BLOCK_INPUT) {
+            p->blocked_on = BLOCK_NONE;
+            p->in_ready = 1;
+            p->vruntime = sched_min_vtime();
+            p->state = PROC_READY;
+        }
+        break;
     }
+    proc_poll_notify();
 }
 
 /* kill(pid, SIGKILL) — one process ending another, and the reason the process
@@ -2899,7 +2950,8 @@ void proc_sched_visit(void)
         int sleepers = 0;
         for (int i = 0; i < PROC_MAX; i++)
             if (table[i].state == PROC_BLOCKED &&
-                table[i].blocked_on == BLOCK_SLEEP)
+                (table[i].blocked_on == BLOCK_SLEEP ||
+                 (table[i].blocked_on == BLOCK_POLL && table[i].poll_armed)))
                 sleepers = 1;
         if (sleepers)
             __asm__ volatile("sti; hlt" : : : "memory");

@@ -123,6 +123,7 @@ enum proc_state {
 #define BLOCK_SLEEP  3               /* asleep in sleep(): the timer wakes it    */
 #define BLOCK_PIPE   4               /* asleep on a full/empty pipe end          */
 #define BLOCK_SIGNAL 5               /* asleep in sigsuspend()/sigwait()         */
+#define BLOCK_POLL   6               /* asleep in poll()/select()                */
 
 /* Signal state carried per process (v0.1.492). */
 #define PROC_SIG_MAX    32
@@ -209,6 +210,16 @@ struct proc {
     uint64_t sig_wait_out;
     uint64_t sig_suspend_old;
     int      sig_interrupt;      /* blocked call must return EINTR          */
+    /* poll()/select() wait state (v0.1.493). The requested descriptors are
+     * snapshotted in kernel memory so a wake-up can test readiness without
+     * touching the waiter's user memory until its own CR3 is live. */
+    struct wc_pollfd poll_req[PROC_FD_MAX];
+    int      poll_n;
+    int      poll_armed;
+    int      poll_is_select;
+    uint64_t poll_user_fds;
+    uint64_t poll_ur, poll_uw, poll_ue;
+    uint64_t poll_deadline;
     unsigned char fxstate[512] __attribute__((aligned(16))); /* XMM/FPU save area */
     int      fx_valid;
 };
@@ -273,6 +284,12 @@ int  proc_sigprocmask_set(int how, uint64_t set, uint64_t *old);
 int  proc_sigsuspend(struct syscall_frame *f, uint64_t mask);
 int  proc_sigwait_block(struct syscall_frame *f, uint64_t set, uint64_t uout);
 void proc_sigreturn(struct syscall_frame *f);
+
+/* --- poll / select waiters (v0.1.493) ---------------------------------- */
+void proc_poll_block(struct syscall_frame *f);
+void proc_poll_notify(void);
+int  unix_poll_ready(struct proc *p);
+void unix_poll_resume(struct proc *q, struct syscall_frame *f);
 int  proc_getpgid(int pid);
 int  proc_pgid_of_pid(int pid);
 int  proc_signal_group(int pgid, int sig);
