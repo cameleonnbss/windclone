@@ -336,3 +336,35 @@ before `fds_release_all()` and logs `vfs: released N fd(s) for pid P`, as
 scenario waits for that line; without it every cycle was a miss even though
 the VFS slot was freed, so the window pool filled and the scenario failed.
 Local `killclean`: 20/20 kills, 0 misses, 0 leaks.
+
+## MicroPython complete: floats, Disk imports, REPL, slices (0.1.496)
+
+`/bin/mpy` now enables `MICROPY_FLOAT_IMPL_DOUBLE`, external imports, `open()`
+and the REPL helper. Float arithmetic uses SSE2 because the x86_64 SysV ABI
+passes doubles in XMM registers (Duktape already does this, and the scheduler
+saves/restores the 512-byte FXSAVE area per process). `math.c` provides
+`floor`, `ceil`, `nearbyint`, `fabs`, `copysign`, `fmod`, `sqrt`, `pow`,
+`nan` so no libm is linked; the Python `math` module stays off.
+`build/mpy` is 147,965 bytes of text, 32 bytes of data and 656,256 bytes of
+BSS (512 KiB GC heap + 128 KiB script buffer).
+
+- `mp_import_stat` / `mp_lexer_new_from_file` read modules from the WindClone
+  VFS (64 KiB module buffer); `sys.path` is `""`, `/lib/python`,
+  `/tests/python` and `sys.argv` reflects argc/argv.
+- `open()` is a real MicroPython stream object (`read`, `readinto`,
+  `readline`, `readlines`, `write`, `seek`, `tell`, `flush`, `close`,
+  context manager) over `wc_open_flags`/`wc_read`/`wc_write`/`wc_lseek`.
+- `objstr.c` and `objtuple.c` accept extended slices (step != 1) for str,
+  bytes and tuple; list already used `mp_seq_extract_slice`.
+- `mpy` with no argument runs a line REPL on the terminal (`>>> `, `... `
+  continuation via `mp_repl_continue_with_input`/`MP_PARSE_SINGLE_INPUT`,
+  Ctrl+C, Ctrl+D, backspace). A pipe suppresses prompts/echo, so
+  `echo '1.5+2' | mpy` prints `3.5`.
+- `lib/python/{wclib,sysinfo,wordcount}.py` are packed into `/lib/python`
+  and tested at boot; `/tmp/mpy_io.txt` exercises write/seek/readback.
+- `sys_lseek` also supports the legacy non-process path (raw VFS fd) used by
+  boot `usermode_run` self-tests.
+
+The new boot markers are checked by `make test-python` (30 markers); the
+interactive REPL is checked by the `mpyrepl` scenario of `tools/qemu-desktop.py`
+(prompt, `1.5+2` -> `3.5`, `PYTEST replui: 42`, `for` block continuation).

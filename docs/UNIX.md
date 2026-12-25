@@ -182,8 +182,11 @@ C program in userland. It supports:
 A real compiled Python interpreter is built into the ISO: the vendored
 MicroPython core (`vendor/micropython/py`, MIT) compiled freestanding with the
 port under `vendor/micropython/ports/windclone/` and linked as `/bin/mpy` at
-`0x400000` like the other programs. It has no libc, no SSE and a 512 KiB GC
-heap in BSS; floats are disabled (integer/string core features).
+`0x400000` like the other programs. It has no libc and uses a 512 KiB GC
+heap in BSS. Floating point is double precision (SSE2, like Duktape; the
+kernel saves/restores each process's XMM state with FXSAVE/FXRSTOR), with
+the few libm entry points (`floor`, `nearbyint`, `pow`, `fmod`, `sqrt`)
+implemented in the port; the Python `math` module is off.
 
 Usage from cmd, `/bin/sh` or the Unix terminal:
 
@@ -192,20 +195,35 @@ sh -c "/bin/mpy /tests/python/hello.py"
 sh -c "/bin/mpy -c \"print(2 + 3 * 4)\""
 echo "print('hi')" | /bin/mpy -
 /bin/mpy /tests/python/fib.py
+/bin/mpy               # REPL interactif (prompt >>> / ...)
+/bin/mpy /lib/python/sysinfo.py
+/bin/mpy /lib/python/wordcount.py /etc/motd
 ```
 
-Supported: files, `-c code`, `-` (stdin), `print`, variables, integers,
-booleans, strings/lists/tuples/dicts/sets, slicing (step 1), functions,
-classes, comprehensions, exceptions/tracebacks and `range`, `len`, `sorted`,
-`sum`, `str`, `int`, etc. Modules/imports and floating point are disabled.
+Supported: files, `-c code`, `-` (stdin), `print`, variables, integers and
+floats, booleans, strings/bytes/lists/tuples/dicts/sets, extended slices
+with step (`s[::-1]`, `t[::2]`, `l[8:2:-2]`), functions, classes,
+comprehensions, exceptions/tracebacks, `open()` on the VFS with
+read/write/seek/readline/readlines, `import` from disk (`sys.path` contains
+`""`, `/lib/python` and `/tests/python`), `sys.argv`, and `range`, `len`,
+`sorted`, `sum`, `str`, `int`, `round`, etc.
+
+Two OS utilities are written in embedded Python and shipped in
+`/lib/python`: `sysinfo.py` (reads `/proc/version`, `/proc/uptime`,
+`/proc/meminfo`, `/sys/kernel/hostname`) and `wordcount.py FILE` (wc-style
+lines/words/bytes); `wclib.py` is an importable helper module. The REPL
+echoes input and prompts on a terminal, and stays quiet when stdin is a pipe.
 
 `make test-python` boots the ISO headless and checks the script markers
-produced by the boot self-test: `/tests/python/hello.py`, `fib.py`, `sort.py`,
-`dict.py`, `strings.py`, an inline `-c` expression, a failing script
-(`fail.py`, nonzero exit with traceback) and one run through
-`/bin/sh -c "/bin/mpy ..."` as a scheduled process. The same marker
-`step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)` is
-required by the BIOS/UEFI boot checks.
+produced by the boot self-test: the original scripts plus `float.py`,
+`slices.py`, `imports.py`, `iofile.py`, an inline `-c` expression, a failing
+script (`fail.py`, nonzero exit with traceback), one run through
+`/bin/sh -c "/bin/mpy ..."` (including a piped REPL line and both Python
+utilities) as a scheduled process. `python3 tools/qemu-desktop.py
+windclone.iso mpyrepl` drives the interactive REPL in the terminal (prompt,
+expression, multiline block). The same marker `step: python ok (MicroPython
+interpreter /bin/mpy, scripts via /bin/sh)` is required by the BIOS/UEFI
+boot checks.
 
 ## Base tools in `/bin`
 

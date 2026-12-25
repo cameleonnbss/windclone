@@ -1041,6 +1041,10 @@ void kmain_c(void)
                         "/tests/python/sort.py",
                         "/tests/python/dict.py",
                         "/tests/python/strings.py",
+                        "/tests/python/float.py",
+                        "/tests/python/slices.py",
+                        "/tests/python/imports.py",
+                        "/tests/python/iofile.py",
                     };
                     serial_write("py: MicroPython scripts\n");
                     for (unsigned pi = 0;
@@ -1074,6 +1078,9 @@ void kmain_c(void)
                         "sh", "-c",
                         "/bin/mpy /tests/python/strings.py"
                         " && /bin/mpy -c \"print('PYTEST sh:', 6*7)\""
+                        " && echo \"print('PYTEST repl:', 1.5+2)\" | /bin/mpy"
+                        " && /bin/mpy /lib/python/sysinfo.py"
+                        " && /bin/mpy /lib/python/wordcount.py /etc/motd"
                     };
                     if (proc_create("/bin/sh", 3, sh_argv, 0) < 0)
                         panic("py: cannot create /bin/sh process");

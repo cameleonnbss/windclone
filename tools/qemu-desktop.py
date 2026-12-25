@@ -24188,6 +24188,48 @@ def run_shellfor_scenario(iso, shot=None):
     print("    ok: shellfor -> for /f delims/tokens sur fichier, findstr /i /n /c, more pagine 2 pages, fc fichiers egaux/differents")
 
 
+def run_mpyrepl_scenario(iso, shot=None):
+    """MicroPython REPL interactif dans le terminal: prompt, expression,
+    bloc multiligne (continuation), sortie vers le serial."""
+    disk = _fresh_disk("mpyrepl")
+    log, monp, qmpp = "/tmp/wc-mpyrepl.log", "/tmp/wc-mpyrepl-mon", "/tmp/wc-mpyrepl-qmp"
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.type_fast("mpy\n")
+        _settings_wait_after(log, mark, r"MicroPython 1\.24\.1 on WindClone", 20)
+        _settings_wait_after(log, mark, r">>> ", 10)
+        mark = _log_size(log)
+        mon.type_fast("1.5+2\n")
+        _settings_wait_after(log, mark, r"3\.5", 15)
+        mark = _log_size(log)
+        mon.type_fast("print('PYTEST replui:', 6*7)\n")
+        _settings_wait_after(log, mark, r"PYTEST replui: 42", 15)
+        mark = _log_size(log)
+        mon.type_fast("for i in range(3):\n")
+        _settings_wait_after(log, mark, r"\.\.\. ", 15)
+        mark = _log_size(log)
+        mon.type_fast("    print('repl loop', i)\n")
+        _settings_wait_after(log, mark, r"\.\.\. ", 15)
+        mark = _log_size(log)
+        mon.type_fast("\n")
+        _settings_wait_after(log, mark, r"repl loop 0", 15)
+        _settings_wait_after(log, mark, r"repl loop 2", 15)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: mpyrepl -> prompt, expression, bloc multiligne dans le terminal")
+
+
 def run_exdetailpane_scenario(iso, shot=None):
     """Explorer: details pane on the right (Ctrl+Shift+P and Affichage entry),
     metadata for the selected file (name, type, size, date, readonly, image
@@ -24864,7 +24906,8 @@ def main():
             ("expartage", run_expartage_scenario),
             ("noteprint", run_noteprint_scenario),
             ("calcdates", run_calcdates_scenario),
-            ("shellfor", run_shellfor_scenario)]:
+            ("shellfor", run_shellfor_scenario),
+            ("mpyrepl", run_mpyrepl_scenario)]:
         if sc == name:
             fn(iso, shot)
             return

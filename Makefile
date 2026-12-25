@@ -293,7 +293,7 @@ build/hog: build/hog.o linkers/hog.ld
 
 user: $(USER_BINS)
 
-build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) $(wildcard tests/python/*.py)
+build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
 	@mkdir -p build
 	./tools/mkinitrd.sh $(INITRD)
 
