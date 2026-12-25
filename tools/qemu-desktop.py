@@ -24903,6 +24903,15 @@ def main():
             mon.shot(shot or "/tmp/windclone-desktop.png")
         else:
             scenario_actions(sc, mon, W, H)
+            # Some assertions read a klog entry that only reaches the serial
+            # port with the periodic log-ring dump (every 5 s). Give the last
+            # action a chance to surface before the emulator is closed.
+            deadline = time.time() + 7.0
+            while time.time() < deadline:
+                text_now = read_log()
+                if all(w in text_now for w in MARKERS[sc]):
+                    break
+                time.sleep(0.2)
             if shot:
                 mon.shot(shot)
     finally:
