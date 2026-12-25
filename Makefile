@@ -35,6 +35,13 @@ INITRD       := build/initrd.tar
 USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
+# Optional Rust component: built when rustc is present, skipped otherwise so
+# the C/asm build never depends on a Rust toolchain being installed.
+RUSTC_AVAIL := $(shell command -v rustc 2>/dev/null || (test -x /tmp/rust/cargo/bin/rustc && echo yes))
+ifneq ($(RUSTC_AVAIL),)
+USER_BINS += build/rusthello
+endif
+
 # Duktape (vendored, MIT) is the one userland object compiled with SSE2: its C
 # API passes doubles in XMM registers and the engine uses SSE2 arithmetic. The
 # kernel enables SSE at boot and switches FXSAVE state per process.
@@ -132,6 +139,11 @@ build/hello.o: src/user/hello.asm
 build/%.o: src/user/%.c $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(UCFLAGS) -c $< -o $@
+
+# Freestanding Rust component: src/rust/rusthello.rs -> build/rusthello.
+build/rusthello: src/rust/rusthello.rs tools/build-rust.sh linkers/user.ld
+	@mkdir -p build
+	./tools/build-rust.sh src/rust/rusthello.rs $@
 
 build/duktape.o: vendor/duktape/duktape.c vendor/duktape/duktape.h vendor/duktape/duk_config.h
 	@mkdir -p build

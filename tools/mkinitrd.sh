@@ -36,6 +36,13 @@ for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoa
     cp "build/$prog" "$STAGE/bin/$prog"
 done
 
+# Optional Rust component (present when rustc built it).
+if [ -f build/rusthello ]; then
+    cp build/rusthello "$STAGE/bin/rusthello"
+else
+    echo "[mkinitrd] note: /bin/rusthello skipped (rustc not installed)" >&2
+fi
+
 # "." makes tar emit relative entries (./etc/motd); the kernel strips the
 # leading "./" so lookups can use "/etc/motd". Directories become typeflag
 # '5' entries, which the parser skips.
