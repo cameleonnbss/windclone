@@ -70,29 +70,45 @@ def boot(iso, disk, log, mon, qmp):
     W, H = int(mm.group(1)), int(mm.group(2))
     m = qd.Monitor(mon)
     m.qmp = qd.Qmp(qmp)
-    if "wm: oobe activated" in read_log(log) and "wm: oobe complete" not in read_log(log):
+    oobe = "wm: oobe activated" in read_log(log) and "wm: oobe complete" not in read_log(log)
+    if oobe:
         m.key("ret")
         wait_serial(log, r"wm: oobe complete", 30)
-    wait_serial(log, r"wm: login ready", 120)
-    lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
-    m.click(lx + 455, ly + 175)
-    wait_serial(log, r"wm: login layout qwerty", 30)
-    m.key("ret")
-    wait_serial(log, r"wm: login session", 30)
+    # A fresh OOBE opens the session straight away; an existing disk shows the
+    # sign-in screen. Wait for either one instead of always demanding login.
+    direct = False
+    for _ in range(480):
+        txt = read_log(log)
+        if "wm: login ready" in txt:
+            break
+        if "wm: oobe session" in txt:
+            direct = True
+            break
+        time.sleep(0.25)
+    else:
+        raise SystemExit("serial never said wm: login ready or wm: oobe session (%s)" % log)
+    if not direct:
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        m.click(lx + 455, ly + 175)
+        wait_serial(log, r"wm: login layout qwerty", 30)
+        m.key("ret")
+        wait_serial(log, r"wm: login session", 30)
     time.sleep(1.5)
     return proc, W, H, m
 
 
 def shutdown(m, W, H, log):
     qd.LOG = log
-    m.click(*qd.start_button())
-    wait_serial(log, r"wm: start menu opened", 30)
+    open_start(m, log)
     m.click(qd.menu_x() + 600 - 35, qd.menu_pinned_show_y(H))
     wait_serial(log, r"wm: power menu opened", 30)
     try:
         m.click(W - 117, H - 81)
     except BrokenPipeError:
         pass
+    # The power menu opens a confirmation dialog; "Oui" answers it.
+    time.sleep(0.6)
+    m.key("y")
     wait_serial(log, r"power: shutdown requested|power: ACPI S5", 30)
 
 
@@ -118,17 +134,33 @@ def quit(proc, mon, qmp, m):
 def tile_xy(W, H, index):
     """Centre of pinned Start-menu tile `index` (4 columns, 3 rows)."""
     left = max(8, (W - 600) // 2)
-    height = 52 + 26 + 3 * 88 + 2 * 6 + 28 + 64 + 10 + 34 + 48
+    # Height from startmenu.c: header 52 + 26 + grid (3*88 + 2*6) + 28 + 3*32
+    # + 10 + frequency 76 + 34 + footer 48 = 646.
+    height = 52 + 26 + (3 * 88 + 2 * 6) + 28 + 3 * 32 + 10 + 76 + 34 + 48
     top = max(4, H - 48 - 8 - height)
     grid_x = left + (600 - (4 * 120 + 3 * 6)) // 2
     col, row = index % 4, index // 4
     return grid_x + col * 126 + 60, top + 52 + 26 + row * 94 + 44
 
 
-def open_pin(m, log, W, H, index, marker):
+def open_start(m, log, tries=6):
+    """Click Start until the menu reports open; the previous window may still
+    be finishing its close animation when the click lands."""
     mark = len(read_log(log))
-    m.click(*qd.start_button())
+    for _ in range(tries):
+        mark = len(read_log(log))
+        m.click(*qd.start_button())
+        for _ in range(40):
+            if "wm: start menu opened" in read_log(log)[mark:]:
+                return mark
+            time.sleep(0.1)
+        time.sleep(0.4)
     wait_serial(log, r"wm: start menu opened", 30, after=mark)
+    return mark
+
+
+def open_pin(m, log, W, H, index, marker):
+    mark = open_start(m, log)
     x, y = tile_xy(W, H, index)
     m.click(x, y)
     wait_serial(log, marker, 30, after=mark)
@@ -216,12 +248,12 @@ def main():
     time.sleep(0.8)
     m.shot("/tmp/wc-app-explorer.png")
     mark = len(read_log(LOG1))
-    m.right_click(500, 212)
+    m.right_click(500, 230)
     wait_serial(LOG1, r"wm: explorer context menu", 30, after=mark)
-    m.click(520, 359)
+    m.click(560, 348)
     wait_serial(LOG1, r"wm: explorer properties ", 30, after=mark)
     m.shot("/tmp/wc-app-explorer-props.png")
-    m.click(500, 400)
+    m.click(530, 462)
     wait_serial(LOG1, r"wm: explorer properties closed", 30, after=mark)
 
     # --- Settings: theme, clock, volume, account rename -------------------
@@ -235,18 +267,18 @@ def main():
     wait_serial(LOG1, r"wm: settings page 0", 30, after=mark)
     time.sleep(0.3)
     mark = len(read_log(LOG1))
-    m.click(452, 531)                          # +1 h
+    m.click(666, 436)                          # +1 h
     wait_serial(LOG1, r"settings: time adjusted", 30, after=mark)
     mark = len(read_log(LOG1))
-    m.click(724, 575)                          # volume bar ~75%
+    m.click(724, 468)                          # volume bar ~75%
     wait_serial(LOG1, r"settings: volume set", 30, after=mark)
     wait_serial(LOG1, r"wm: volume \d+", 30, after=mark)
     mark = len(read_log(LOG1))
-    m.click(150, 330)                          # rail: Comptes
+    m.click(150, 308)                          # rail: Comptes
     wait_serial(LOG1, r"wm: settings page 3", 30, after=mark)
     time.sleep(0.3)
     mark = len(read_log(LOG1))
-    m.click(595, 413)                          # account name field
+    m.click(470, 415)                          # account name field
     wait_serial(LOG1, r"settings: editing account name", 30, after=mark)
     m.type_text("userPC\n")
     wait_serial(LOG1, r"settings: account name userPC", 30, after=mark)

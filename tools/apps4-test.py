@@ -83,12 +83,24 @@ def boot(iso, disk):
     if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
         m.key("ret")
         wait_serial(r"wm: oobe complete", 30)
-    wait_serial(r"wm: login ready", 120)
-    lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
-    m.click(lx + 455, ly + 175)
-    wait_serial(r"wm: login layout qwerty", 30)
-    m.key("ret")
-    wait_serial(r"wm: login session", 30)
+    # Fresh OOBE lands in the session; an existing disk shows sign-in.
+    direct = False
+    for _ in range(480):
+        txt = read_log()
+        if "wm: login ready" in txt:
+            break
+        if "wm: oobe session" in txt:
+            direct = True
+            break
+        time.sleep(0.25)
+    else:
+        raise SystemExit("serial never said wm: login ready or wm: oobe session")
+    if not direct:
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        m.click(lx + 455, ly + 175)
+        wait_serial(r"wm: login layout qwerty", 30)
+        m.key("ret")
+        wait_serial(r"wm: login session", 30)
     time.sleep(1.5)
     return proc, W, H, m
 
@@ -112,17 +124,33 @@ def quit(proc, m):
 
 def tile_xy(W, H, index):
     left = max(8, (W - 600) // 2)
-    height = 52 + 26 + 3 * 88 + 2 * 6 + 28 + 64 + 10 + 34 + 48
+    # Height from startmenu.c: header 52 + 26 + grid (3*88 + 2*6) + 28 + 3*32
+    # + 10 + frequency 76 + 34 + footer 48 = 646.
+    height = 52 + 26 + (3 * 88 + 2 * 6) + 28 + 3 * 32 + 10 + 76 + 34 + 48
     top = max(4, H - 48 - 8 - height)
     grid_x = left + (600 - (4 * 120 + 3 * 6)) // 2
     col, row = index % 4, index // 4
     return grid_x + col * 126 + 60, top + 52 + 26 + row * 94 + 44
 
 
-def open_pin(m, W, H, index, marker):
+def open_start(m, tries=6):
+    """Click Start until the menu reports open; a closing window may still
+    swallow the first click."""
     mark = len(read_log())
-    m.click(*qd.start_button())
+    for _ in range(tries):
+        mark = len(read_log())
+        m.click(*qd.start_button())
+        for _ in range(40):
+            if "wm: start menu opened" in read_log()[mark:]:
+                return mark
+            time.sleep(0.1)
+        time.sleep(0.4)
     wait_serial(r"wm: start menu opened", 30, after=mark)
+    return mark
+
+
+def open_pin(m, W, H, index, marker):
+    mark = open_start(m)
     x, y = tile_xy(W, H, index)
     m.click(x, y)
     wait_serial(marker, 30, after=mark)
@@ -221,8 +249,12 @@ def main():
         wait_serial(r"notewin: find second at 0", 20, after=mark)
         time.sleep(0.3)
         m.shot("/tmp/wc-app4-notepad-tabs.png")
+        m.key("esc")                          # close find dialog
+        time.sleep(0.2)
         mark = len(read_log())
         m.key("ctrl-w")
+        wait_serial(r"notewin: tab close confirm", 20, after=mark)
+        m.key("n")                            # discard the tab's edits
         wait_serial(r"notewin: tab closed 1", 20, after=mark)
         close_window(m, (120, 60, 700, 500))
         m.key("n")
