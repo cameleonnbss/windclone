@@ -87,6 +87,11 @@ int pipe_writers(int id)
     return pipe_valid(id) ? pool[id].writers : 0;
 }
 
+int pipe_count(int id)
+{
+    return pipe_valid(id) ? (int)pool[id].count : 0;
+}
+
 int64_t pipe_try_read(int id, void *dst, uint64_t len)
 {
     if (!pipe_valid(id))

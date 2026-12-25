@@ -3172,6 +3172,7 @@ static int unix_direct_cmd(const char *name)
         "mv", "rm", "touch", "grep", "head", "tail", "wc", "uname",
         "env", "which", "tee", "sed", "rusthello",
         "ln", "readlink", "stat", "chmod", "chown", "umask",
+        "posixdemo",
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
         if (strcmp(name, names[i]) == 0)

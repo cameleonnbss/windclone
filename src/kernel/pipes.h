@@ -33,6 +33,7 @@ void pipe_unref_write(int id);
 int  pipe_readers(int id);
 int  pipe_writers(int id);
 int  pipe_valid(int id);
+int  pipe_count(int id);           /* bytes currently buffered, 0 if invalid */
 
 /* Non-blocking transfer:
  *   read  -> >0 bytes, 0 = EOF (empty and no writers), -WC_EAGAIN = would block

@@ -321,6 +321,11 @@ int keyboard_push(int ch)
     return 1;
 }
 
+int keyboard_pending(int pid)
+{
+    return pid == cap_owner && cap_head != cap_tail;
+}
+
 int keyboard_pop(int pid, void *buf, int len)
 {
     if (pid != cap_owner || buf == NULL || len <= 0)

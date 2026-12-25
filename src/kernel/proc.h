@@ -84,6 +84,8 @@
  * and is charged by the timer to a task that actually runs. Crossing it ends
  * only that task with -SIGKILL; the 8 process slots are the global cap. */
 #define PROC_MEM_LIMIT_PAGES  PROC_PAGES_MAX
+#define PROC_MMAP_BASE  0x10000000ULL   /* 256 MiB, below the 2 GiB user window */
+#define PROC_MMAP_LIMIT 0x18000000ULL   /* 384 MiB                              */
 #define PROC_CPU_LIMIT_TICKS  6000
 
 enum proc_state {
@@ -178,6 +180,7 @@ struct proc {
     } env[PROC_ENV_MAX];
     char     cwd[PROC_CWD_MAX];
     uint32_t umask;              /* permission bits cleared on create      */
+    uint64_t mmap_next;          /* next free address for mmap()           */
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */
     int      pipe_wait;          /* 1 = read, 2 = write while BLOCK_PIPE     */
     int      pipe_id;

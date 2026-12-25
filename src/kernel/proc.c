@@ -590,6 +590,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     env_default(p);
     p->cwd[0] = '/'; p->cwd[1] = '\0';
     p->umask = 0022u;
+    p->mmap_next = PROC_MMAP_BASE;
     p->pipe_id = -1;
     p->npages = 0;
     p->ntables = 0;
@@ -835,6 +836,7 @@ int proc_fork(struct syscall_frame *f)
     memcpy(ch->env, par->env, sizeof ch->env);
     memcpy(ch->cwd, par->cwd, sizeof ch->cwd);
     ch->umask = par->umask;
+    ch->mmap_next = par->mmap_next;
     memcpy(ch->name, par->name, sizeof ch->name);
     ch->priority = par->priority;
     ch->parent = par->pid;
@@ -976,6 +978,7 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->ntables = tmp.ntables;
     p->cr3 = tmp.cr3;
     p->p4_virt = tmp.p4_virt;
+    p->mmap_next = PROC_MMAP_BASE;
     memcpy(p->env, tmp.env, sizeof p->env);
     name_copy(p->name, path);
     p->sleep_until = 0;
@@ -1142,6 +1145,7 @@ int proc_shell_start(void)
         env_default(p);
         p->cwd[0] = '/'; p->cwd[1] = '\0';
         p->umask = 0022u;
+        p->mmap_next = PROC_MMAP_BASE;
         p->pipe_id = -1;
         kstack_bind(p, i);
         p->pid = next_pid++;          /* 1, because the shell is claimed first */

@@ -284,6 +284,41 @@
 #define SYS_LINK       78   /* (oldpath, newpath) -> 0 or -err                */
 #define SYS_CHOWN      79   /* (path, uid, gid) -> 0 or -err; -1 keeps field  */
 #define SYS_UMASK      80   /* (mask) -> old mask; (uint64)-1 queries only    */
+#define SYS_MMAP       81   /* (addr, len, prot, flags, fd, offset) -> addr   */
+#define SYS_MUNMAP     82   /* (addr, len) -> 0 or -err                       */
+#define SYS_MPROTECT   83   /* (addr, len, prot) -> 0 or -err                 */
+#define SYS_POLL       84   /* (struct wc_pollfd *, nfds, timeout_ms) -> n    */
+#define SYS_SELECT     85   /* (nfds, rfdset, wfdset, efdset, timeval *) -> n */
+
+/* --- mmap / poll / select (v0.1.488) ----------------------------------- */
+#define WC_PROT_NONE   0
+#define WC_PROT_READ   1
+#define WC_PROT_WRITE  2
+#define WC_PROT_EXEC   4
+#define WC_MAP_SHARED    1
+#define WC_MAP_PRIVATE   2
+#define WC_MAP_FIXED     0x10
+#define WC_MAP_ANONYMOUS 0x20
+#define WC_MAP_FAILED  ((void *)-1)
+
+#define WC_POLLIN    0x0001
+#define WC_POLLOUT   0x0004
+#define WC_POLLERR   0x0008
+#define WC_POLLHUP   0x0010
+#define WC_POLLNVAL  0x0020
+#define WC_POLLRDNORM 0x0040
+#define WC_POLLWRNORM 0x0100
+
+struct wc_pollfd {
+    int32_t fd;
+    int16_t events;
+    int16_t revents;
+};
+
+struct wc_timeval {
+    int64_t tv_sec;
+    int64_t tv_usec;
+};
 
 #define WC_F_OK 0
 #define WC_X_OK 1
@@ -471,6 +506,7 @@ struct wc_dirent {
 #define WC_ECHILD   (-10)               /* no children to wait for   */
 #define WC_EAGAIN   (-11)               /* try again: resource not ready */
 #define WC_ENOMEM   (-12)
+#define WC_EACCES   (-13)
 #define WC_EFAULT   (-14)
 #define WC_ENOTDIR  (-20)
 #define WC_EISDIR   (-21)

@@ -36,6 +36,8 @@
 #include "disk.h"
 #include "proc.h"
 #include "paging.h"
+#include "pmm.h"
+#include "keyboard.h"
 #include "idt.h"
 #include "serial.h"
 #include "audio.h"
@@ -474,6 +476,307 @@ static int64_t sys_chmod(uint64_t upath, uint64_t mode)
     if (n < 0)
         return n;
     return vfs_chmod(path, (uint32_t)(mode & 07777u));
+}
+
+/* --- mmap / munmap / mprotect (v0.1.488) -------------------------------- */
+static int64_t sys_mmap_impl(uint64_t addr, uint64_t len, uint64_t prot,
+                             uint64_t flags, uint64_t fd, uint64_t off)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    if (len == 0 || len > 0x200000ULL)
+        return len == 0 ? WC_EINVAL : WC_ENOMEM;
+    if ((off & 0xFFFULL) != 0)
+        return WC_EINVAL;
+    uint64_t pages = (len + 0xFFFULL) / 0x1000ULL;
+    if ((uint64_t)cur->npages + pages > PROC_PAGES_MAX)
+        return WC_ENOMEM;
+    uint64_t base = cur->mmap_next ? cur->mmap_next : PROC_MMAP_BASE;
+    base = (base + 0xFFFULL) & ~0xFFFULL;
+    if (base < PROC_MMAP_BASE || base + pages * 0x1000ULL > PROC_MMAP_LIMIT)
+        return WC_ENOMEM;
+    (void)addr;
+
+    int anon = (flags & WC_MAP_ANONYMOUS) != 0;
+    struct pfd *pf = NULL;
+    if (!anon) {
+        if (fd >= PROC_FD_MAX)
+            return WC_EBADF;
+        pf = fds_get(cur->fds, (int)fd);
+        if (pf == NULL || pf->kind != PFD_VFS)
+            return WC_EACCES;
+    }
+    int64_t saved_off = -1;
+    if (pf != NULL) {
+        saved_off = vfs_seek(pf->arg, 0, WC_SEEK_CUR);
+        int64_t sk = vfs_seek(pf->arg, (int64_t)off, WC_SEEK_SET);
+        if (sk < 0) {
+            if (saved_off >= 0)
+                (void)vfs_seek(pf->arg, saved_off, WC_SEEK_SET);
+            return sk;
+        }
+    }
+
+    uint64_t *old_work = paging_get_working();
+    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
+    paging_set_table_sink(cur->tables, &cur->ntables, PROC_TABLES_MAX);
+    unsigned start_npages = cur->npages;
+    uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
+    int failed = 0;
+    for (uint64_t i = 0; i < pages; i++) {
+        uint64_t phys = pmm_alloc_frame();
+        if (phys == 0) {
+            failed = 1;
+            break;
+        }
+        uint8_t *kp = (uint8_t *)(uintptr_t)pmm_phys_to_virt(phys);
+        memset(kp, 0, 0x1000);
+        if (pf != NULL) {
+            uint64_t got = 0;
+            while (got < 0x1000) {
+                uint64_t want = 0x1000 - got;
+                if (want > USER_BUF_MAX)
+                    want = USER_BUF_MAX;
+                int64_t n = vfs_read(pf->arg, sys_bounce, want);
+                if (n <= 0)
+                    break;
+                memcpy(kp + got, sys_bounce, (size_t)n);
+                got += (uint64_t)n;
+            }
+        }
+        uint64_t va = base + i * 0x1000ULL;
+        paging_map_page(va, phys, pte);
+        cur->pages[cur->npages].va = va;
+        cur->pages[cur->npages].phys = phys;
+        cur->pages[cur->npages].writable = (prot & WC_PROT_WRITE) ? 1 : 0;
+        cur->npages++;
+    }
+    paging_set_table_sink(NULL, NULL, 0);
+    if (failed) {
+        while (cur->npages > start_npages) {
+            cur->npages--;
+            uint64_t va = cur->pages[cur->npages].va;
+            uint64_t phys = cur->pages[cur->npages].phys;
+            paging_unmap_page(va);
+            if (phys != 0)
+                pmm_free_frame(phys);
+        }
+    }
+    paging_set_working(old_work);
+    if (pf != NULL && saved_off >= 0)
+        (void)vfs_seek(pf->arg, saved_off, WC_SEEK_SET);
+    if (failed)
+        return WC_ENOMEM;
+    cur->mmap_next = base + pages * 0x1000ULL;
+    return (int64_t)base;
+}
+
+static int64_t sys_munmap_impl(uint64_t addr, uint64_t len)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    if ((addr & 0xFFFULL) != 0 || len == 0)
+        return WC_EINVAL;
+    uint64_t start = addr;
+    uint64_t end = addr + ((len + 0xFFFULL) & ~0xFFFULL);
+    uint64_t *old_work = paging_get_working();
+    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
+    for (unsigned i = 0; i < cur->npages; ) {
+        if (cur->pages[i].va < start || cur->pages[i].va >= end) {
+            i++;
+            continue;
+        }
+        uint64_t va = cur->pages[i].va;
+        uint64_t phys = cur->pages[i].phys;
+        paging_unmap_page(va);
+        if (phys != 0)
+            pmm_free_frame(phys);
+        for (unsigned j = i + 1; j < cur->npages; j++)
+            cur->pages[j - 1] = cur->pages[j];
+        cur->npages--;
+    }
+    paging_set_working(old_work);
+    return 0;
+}
+
+static int64_t sys_mprotect_impl(uint64_t addr, uint64_t len, uint64_t prot)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    if ((addr & 0xFFFULL) != 0 || len == 0)
+        return WC_EINVAL;
+    uint64_t end = addr + ((len + 0xFFFULL) & ~0xFFFULL);
+    for (uint64_t va = addr; va < end; va += 0x1000ULL) {
+        int found = 0;
+        for (unsigned i = 0; i < cur->npages; i++)
+            if (cur->pages[i].va == va) { found = 1; break; }
+        if (!found)
+            return WC_ENOMEM;
+    }
+    uint64_t *old_work = paging_get_working();
+    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
+    uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
+    for (uint64_t va = addr; va < end; va += 0x1000ULL) {
+        uint64_t phys = paging_translate(va);
+        if (phys == 0) { paging_set_working(old_work); return WC_ENOMEM; }
+        paging_map_page(va, phys, pte);
+        for (unsigned i = 0; i < cur->npages; i++)
+            if (cur->pages[i].va == va)
+                cur->pages[i].writable = (prot & WC_PROT_WRITE) ? 1 : 0;
+    }
+    paging_set_working(old_work);
+    return 0;
+}
+
+/* --- poll / select (v0.1.488) ------------------------------------------ */
+static int fd_revents(struct proc *cur, int fd, int want_read, int want_write)
+{
+    struct pfd *pf = fds_get(cur->fds, fd);
+    if (pf == NULL)
+        return WC_POLLNVAL;
+    int r = 0;
+    if (pf->kind == PFD_CONSOLE) {
+        if (pf->arg == 0) {
+            if (want_read && keyboard_pending(cur->pid))
+                r |= WC_POLLIN;
+        } else if (want_write) {
+            r |= WC_POLLOUT;
+        }
+        return r;
+    }
+    if (pf->kind == PFD_VFS) {
+        if (want_read)
+            r |= WC_POLLIN;
+        if (want_write && (pf->flags & WC_O_ACCMODE) != WC_O_RDONLY)
+            r |= WC_POLLOUT;
+        return r;
+    }
+    if (pf->kind == PFD_PIPE_R) {
+        if (!pipe_valid(pf->arg))
+            return WC_POLLNVAL;
+        if (want_read) {
+            if (pipe_count(pf->arg) > 0)
+                r |= WC_POLLIN;
+            else if (pipe_writers(pf->arg) == 0)
+                r |= WC_POLLHUP;
+        }
+        return r;
+    }
+    if (pf->kind == PFD_PIPE_W) {
+        if (!pipe_valid(pf->arg))
+            return WC_POLLNVAL;
+        if (pipe_readers(pf->arg) == 0)
+            r |= WC_POLLERR | WC_POLLHUP;
+        else if (want_write && pipe_count(pf->arg) < PIPE_BUF_SIZE)
+            r |= WC_POLLOUT;
+        return r;
+    }
+    return WC_POLLNVAL;
+}
+
+static int64_t poll_timeout(uint64_t ms)
+{
+    if (ms == 0)
+        return 0;
+    if ((int64_t)ms < 0 || ms > 60000)
+        ms = 60000;
+    return (int64_t)ms;
+}
+
+static int64_t sys_poll_impl(struct syscall_frame *f, uint64_t ufds,
+                             uint64_t nfds, int64_t timeout_ms)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    if (nfds > PROC_FD_MAX)
+        return WC_EINVAL;
+    int64_t ready = 0;
+    for (uint64_t i = 0; i < nfds; i++) {
+        struct wc_pollfd p;
+        if (!copy_from_user_buf(&p, ufds + i * sizeof p, sizeof p))
+            return WC_EFAULT;
+        int want_read = (p.events & (WC_POLLIN | WC_POLLRDNORM)) != 0;
+        int want_write = (p.events & (WC_POLLOUT | WC_POLLWRNORM)) != 0;
+        p.revents = (int16_t)fd_revents(cur, p.fd, want_read, want_write);
+        if (p.revents != 0)
+            ready++;
+        if (!copy_to_user_buf(ufds + i * sizeof p + offsetof(struct wc_pollfd, revents),
+                              &p.revents, sizeof p.revents))
+            return WC_EFAULT;
+    }
+    if (ready == 0 && timeout_ms != 0) {
+        int64_t ms = poll_timeout((uint64_t)timeout_ms);
+        if (ms > 0 && proc_scheduler_active())
+            return proc_sleep(f, (uint64_t)ms);
+    }
+    return ready;
+}
+
+static int64_t sys_select_impl(struct syscall_frame *f, uint64_t nfds,
+                               uint64_t ur, uint64_t uw, uint64_t ue,
+                               uint64_t utv)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    if (nfds > 64)
+        nfds = 64;
+    uint64_t rin = 0, win = 0;
+    if (ur != 0 && !copy_from_user_buf(&rin, ur, sizeof rin))
+        return WC_EFAULT;
+    if (uw != 0 && !copy_from_user_buf(&win, uw, sizeof win))
+        return WC_EFAULT;
+    uint64_t rout = 0, wout = 0;
+    int64_t count = 0;
+    for (uint64_t fd = 0; fd < nfds; fd++) {
+        int want_read = (rin >> fd) & 1;
+        int want_write = (win >> fd) & 1;
+        if (!want_read && !want_write)
+            continue;
+        int rev = fd_revents(cur, (int)fd, want_read, want_write);
+        if (want_read && (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR))) {
+            rout |= 1ULL << fd;
+            count++;
+        }
+        if (want_write && (rev & (WC_POLLOUT | WC_POLLERR))) {
+            wout |= 1ULL << fd;
+            count++;
+        }
+    }
+    if (ur != 0 && !copy_to_user_buf(ur, &rout, sizeof rout))
+        return WC_EFAULT;
+    if (uw != 0 && !copy_to_user_buf(uw, &wout, sizeof wout))
+        return WC_EFAULT;
+    if (ue != 0) {
+        uint64_t eout = 0;
+        if (!copy_to_user_buf(ue, &eout, sizeof eout))
+            return WC_EFAULT;
+    }
+    if (count == 0) {
+        int64_t ms = 0;
+        if (utv == 0) {
+            ms = 60000;
+        } else {
+            struct wc_timeval tv;
+            if (!copy_from_user_buf(&tv, utv, sizeof tv))
+                return WC_EFAULT;
+            if (tv.tv_sec > 60) tv.tv_sec = 60;
+            if (tv.tv_sec < 0) tv.tv_sec = 0;
+            if (tv.tv_usec < 0) tv.tv_usec = 0;
+            if (tv.tv_usec > 999999) tv.tv_usec = 999999;
+            ms = tv.tv_sec * 1000 + (tv.tv_usec + 999) / 1000;
+        }
+        if (ms > 0 && proc_scheduler_active()) {
+            int64_t r = proc_sleep(f, (uint64_t)ms);
+            if (r < 0)
+                return r;
+        }
+    }
+    return count;
 }
 
 static int64_t sys_getenv(uint64_t uname, uint64_t ubuf, uint64_t len)
@@ -1751,6 +2054,28 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = old;
         break;
     }
+
+    case SYS_MMAP:
+        f->rax = (uint64_t)sys_mmap_impl(f->rdi, f->rsi, f->rdx, f->r10,
+                                         f->r8, f->r9);
+        break;
+
+    case SYS_MUNMAP:
+        f->rax = (uint64_t)sys_munmap_impl(f->rdi, f->rsi);
+        break;
+
+    case SYS_MPROTECT:
+        f->rax = (uint64_t)sys_mprotect_impl(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_POLL:
+        f->rax = (uint64_t)sys_poll_impl(f, f->rdi, f->rsi, (int64_t)f->rdx);
+        break;
+
+    case SYS_SELECT:
+        f->rax = (uint64_t)sys_select_impl(f, f->rdi, f->rsi, f->rdx,
+                                           f->r10, f->r8);
+        break;
 
     case SYS_LINK: {
         char oldpath[USER_PATH_MAX], newpath[USER_PATH_MAX];

@@ -45,6 +45,7 @@ void keyboard_own(int pid);        /* claim for `pid`; a new owner starts empty 
 int  keyboard_owner(void);         /* the claiming pid, or 0 for the console    */
 int  keyboard_push(int ch);        /* 1 = landed in the owner's ring, 0 = no owner */
 int  keyboard_pop(int pid, void *buf, int len); /* bytes copied, 0 if not owner */
+int  keyboard_pending(int pid);    /* 1 when pid owns keys and has bytes queued */
 
 /* --- system keys: the shortcuts a desktop owns, not a document ---------
  * A character is not enough to say "Alt+Tab": the chord has no printable
