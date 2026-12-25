@@ -4125,7 +4125,9 @@ def scenario_actions(sc, mon, W, H):
         if menu_done <= menu_start:
             raise SystemExit("menu transition did not span a tick: %d -> %d"
                              % (menu_start, menu_done))
-        if not re.search(ANIM_FLIP_RE, read_log()[mark:]):
+        try:
+            wait_serial_after(mark, ANIM_FLIP_RE, timeout=5)
+        except SystemExit:
             raise SystemExit("no [anim] flip between menu start and done")
         mon.shot(opened)
 
@@ -4142,7 +4144,12 @@ def scenario_actions(sc, mon, W, H):
         if open_done <= open_start:
             raise SystemExit("window transition did not span a tick: %d -> %d"
                              % (open_start, open_done))
-        if not re.search(ANIM_FLIP_RE, read_log()[mark:]):
+        # The done row is written just before the flip row of the same final
+        # motion frame; wait for that flip instead of reading the file in the
+        # tiny gap between the two serial writes.
+        try:
+            wait_serial_after(mark, ANIM_FLIP_RE, timeout=5)
+        except SystemExit:
             raise SystemExit("no [anim] flip between window start and done")
         # From the click, not from the done row: the program's own line can be
         # written before the slide finishes, and a search that started at done
