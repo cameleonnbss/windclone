@@ -2099,60 +2099,57 @@ void settings_check_updates(void)
     serial_write(setting_upd_found ? " update package found\n" : " up to date\n");
 }
 
+static void rail_row(int x, int ry, enum wc_icon icon, const char *label,
+                     int active, int hot)
+{
+    int rx = x + 10, rw = SIDE_W - 20;
+    if (active) {
+        gfx_round_rect(rx, ry + 1, rw, 34, 8, w11_is_dark() ? gfx_rgb(0x18, 0x18, 0x18) : gfx_rgb(0xE6, 0xE6, 0xE6));
+        w11_box(rx, ry, rw, 34, 8, C_CARD_S, C_BORDER_S);
+        gfx_round_rect(x + 12, ry + 7, 3, 20, 1, C_ACCENT_S);
+        gfx_round_rect(x + 24, ry + 5, 24, 24, 6, w11_accent_soft());
+    } else if (hot) {
+        gfx_round_rect(rx, ry, rw, 34, 8, C_HOT_S);
+    }
+    gfx_blit_argb(wc_icon_pixels(icon, 16), 16, x + 28, ry + 9);
+    if (active) gfx_text_ui_bold(x + 56, ry + 10, label, C_INK_S);
+    else gfx_text_ui_ellipsis(x + 56, ry + 10, label, SIDE_W - 68, C_INK_S);
+}
+
 static void draw_rail(int x, int y, int w, int h, int mx, int my)
 {
     (void)w;
     gfx_fill(x, y, SIDE_W, h, C_SIDE_S);
     gfx_fill(x + SIDE_W - 1, y, 1, h, C_BORDER_S);
 
-    /* Power page button in the rail header. */
+    /* Win11 account card at the top of the navigation pane. */
+    w11_box(x + 8, y + 7, SIDE_W - 16, 50, 8, C_CARD_S, C_BORDER_S);
     {
-        int pbx = x + SIDE_W - 42, pby = y + 14;
+        int pbx = x + SIDE_W - 44, pby = y + 18;
         int phot = mx >= pbx && mx < pbx + 28 && my >= pby && my < pby + 28;
-        if (page == 16) gfx_round_rect(pbx, pby, 28, 28, 5, C_HOVER_S);
-        else if (phot) gfx_round_rect(pbx, pby, 28, 28, 5, C_HOT_S);
+        if (page == 16) gfx_round_rect(pbx, pby, 28, 28, 6, C_HOVER_S);
+        else if (phot) gfx_round_rect(pbx, pby, 28, 28, 6, C_HOT_S);
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16, pbx + 6, pby + 6, C_INK_S);
     }
     if (setting_account_photo[0]) {
-        wall_img_thumb(setting_account_photo, x + 14, y + 12, 44, 44);
-        gfx_frame(x + 14, y + 12, 44, 44, C_ACCENT_S);
+        wall_img_thumb(setting_account_photo, x + 15, y + 13, 38, 38);
+        gfx_frame(x + 15, y + 13, 38, 38, C_ACCENT_S);
     } else {
-        gfx_round_rect(x + 14, y + 12, 44, 44, 22, gfx_rgb(0xE8, 0xF1, 0xFB));
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 24), 24, x + 24, y + 22);
+        gfx_round_rect(x + 15, y + 13, 38, 38, 19, w11_accent_soft());
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 24), 24, x + 22, y + 20);
     }
-    gfx_text_ui_ellipsis(x + 68, y + 18, settings_display_name(), SIDE_W - 76, C_INK_S);
-    gfx_text_ui(x + 68, y + 38, setting_account_type ? "Standard" : "Administrateur", C_MUTED_S);
+    gfx_text_ui_ellipsis(x + 62, y + 18, settings_display_name(), SIDE_W - 108, C_INK_S);
+    gfx_text_ui(x + 62, y + 38, setting_account_type ? "Standard" : "Administrateur", C_MUTED_S);
 
-    {
-        int ry = y + 60;
-        int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
-        int active = page == 15;
-        if (active) {
-            gfx_round_rect(x + 8, ry + 1, 3, 32, 1, C_ACCENT_S);
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 6, C_HOVER_S);
-        } else if (hot) {
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 6, C_HOT_S);
-        }
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_DRIVE, 16), 16, x + 28, ry + 9);
-        gfx_text_ui_ellipsis(x + 54, ry + 10, tr("stockage"), SIDE_W - 66, C_INK_S);
-    }
+    rail_row(x, y + 60, WC_ICON_DRIVE, tr("stockage"), page == 15,
+             mx >= x + 8 && mx < x + SIDE_W - 8 && my >= y + 60 && my < y + 96);
+    gfx_fill(x + 22, y + 99, SIDE_W - 44, 1, C_BORDER_S);
     for (int i = 0; i < NAV_N; i++) {
         int ry = nav_y(y, i);
         int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
-        int active = i == page;
-        if (active) {
-            gfx_round_rect(x + 8, ry + 1, 3, 32, 1, C_ACCENT_S);
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 6, C_HOVER_S);
-        } else if (hot) {
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 6, C_HOT_S);
-        }
-        gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 28, ry + 9);
-        if (active) gfx_text_ui_bold(x + 54, ry + 10, tr(nav[i].key), C_INK_S);
-        else gfx_text_ui_ellipsis(x + 54, ry + 10, tr(nav[i].key), SIDE_W - 66, C_INK_S);
+        rail_row(x, ry, nav[i].icon, tr(nav[i].key), i == page, hot);
     }
-
 }
-
 
 static void settings_append(char *buf, int *p, const char *s)
 {
