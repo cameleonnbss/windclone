@@ -25,8 +25,8 @@ jobs:
       - name: Build WindClone ISO (windclone-<version>.iso)
         run: make -j"$(nproc)" iso
 
-      - name: Language component tests (C++ expression core + Rust wc_text)
-        run: make test-cxx test-rust
+      - name: Language component tests (C++ core, Rust modules, Python interpreter)
+        run: make test-cxx test-rust test-python
 
       - name: Verify ISO name, labels, manifest and QEMU BIOS/UEFI boot
         timeout-minutes: 12

@@ -208,7 +208,7 @@ static int unix_only_bin(const char *base)
     static const char *const names[] = {
         "sh", "cp", "mv", "rm", "mkdir", "rmdir", "touch", "grep",
         "head", "tail", "wc", "uname", "env", "which", "tee", "sed",
-        "ps", "kill", "rusthello", "true", "false",
+        "ps", "kill", "rusthello", "mpy", "true", "false",
         "ln", "readlink", "stat", "chmod", "chown", "umask",
         "posixdemo", "sleep",
     };
@@ -1114,10 +1114,9 @@ void startmenu_close(void)
     klog("wm: start menu closed");
 }
 
-int startmenu_is_open(void)
-{
-    return open_flag;
-}
+int startmenu_is_open(void) { return open_flag; }
+
+int startmenu_query_active(void) { return query_len > 0; }
 
 const char *startmenu_payload(void)
 {

@@ -30,8 +30,8 @@ jobs:
       - name: Build kernel + ISO
         run: make -j"$(nproc)"
 
-      - name: Language component tests (C++ expression core + Rust wc_text)
-        run: make test-cxx test-rust
+      - name: Language component tests (C++ core, Rust modules, Python interpreter)
+        run: make test-cxx test-rust test-python
 
       - name: Kernel boot/perf audit (boot timings, heap, frame cost, benchmarks)
         timeout-minutes: 5
@@ -109,8 +109,8 @@ jobs:
       - name: Build kernel + ISO
         run: make -j"$(nproc)"
 
-      - name: Language component tests (C++ expression core + Rust wc_text)
-        run: make test-cxx test-rust
+      - name: Language component tests (C++ core, Rust modules, Python interpreter)
+        run: make test-cxx test-rust test-python
 
       # The whole suite lives in tools/local-test.sh — the same file a
       # contributor runs on their laptop (see docs/CONTRIBUTING.md). CI used

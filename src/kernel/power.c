@@ -22,6 +22,8 @@
 #include "pmm.h"
 #include "serial.h"
 #include "disk.h"
+#include "notewin.h"
+#include "explorer.h"
 
 static struct {
     int      found;
@@ -139,6 +141,8 @@ static int acpi_init(void)
 void power_shutdown(void)
 {
     serial_write("power: shutdown requested\n");
+    notewin_session_save();
+    explorer_session_save();
     serial_write("power: syncing open files\n");
     disk_sync_all();
     serial_write("power: shutdown screen shown\n");
@@ -165,6 +169,8 @@ void power_shutdown(void)
 void power_reboot(void)
 {
     serial_write("power: reboot requested\n");
+    notewin_session_save();
+    explorer_session_save();
     serial_write("power: syncing open files\n");
     disk_sync_all();
     serial_write("power: reboot screen shown\n");

@@ -24,6 +24,7 @@
 #include "net.h"
 #include "http.h"
 #include "pmm.h"
+#include "power.h"
 #include "rtc.h"
 #include "settings.h"
 #include "win11.h"
@@ -102,6 +103,14 @@ static int wifi_pw_len;
 static char wifi_status[72];
 static char setting_wifi_ssid[32];
 static char setting_wifi_pw[32];
+static int setting_wifi_on = 1;
+static int setting_bt_on = 0;
+static int setting_airplane = 0;
+static int setting_saver = 0;
+static int setting_accessibility = 0;
+static int setting_project = 0;
+static int setting_brightness = 100;
+static int setting_night_light = 0;
 
 static void set_copy(char *dst, const char *src, int cap);
 static void settings_save(void);
@@ -2390,6 +2399,22 @@ static void settings_save(void)
     settings_append(buf, &p, setting_wifi_ssid);
     settings_append(buf, &p, "\nwifi_pw=");
     settings_append(buf, &p, setting_wifi_pw);
+    settings_append(buf, &p, "\nwifi_on=");
+    settings_append_int(buf, &p, setting_wifi_on ? 1 : 0);
+    settings_append(buf, &p, "\nbt=");
+    settings_append_int(buf, &p, setting_bt_on ? 1 : 0);
+    settings_append(buf, &p, "\nairplane=");
+    settings_append_int(buf, &p, setting_airplane ? 1 : 0);
+    settings_append(buf, &p, "\nsaver=");
+    settings_append_int(buf, &p, setting_saver ? 1 : 0);
+    settings_append(buf, &p, "\naccessibility=");
+    settings_append_int(buf, &p, setting_accessibility ? 1 : 0);
+    settings_append(buf, &p, "\nprojection=");
+    settings_append_int(buf, &p, setting_project);
+    settings_append(buf, &p, "\nbrightness=");
+    settings_append_int(buf, &p, setting_brightness);
+    settings_append(buf, &p, "\nnightlight=");
+    settings_append_int(buf, &p, setting_night_light ? 1 : 0);
     settings_append(buf, &p, "\ndnd=");
     settings_append_int(buf, &p, setting_dnd_on ? 1 : 0);
     settings_append(buf, &p, "\ndnd_start=");
@@ -2503,6 +2528,14 @@ void settings_load(void)
     set_copy(setting_net_dns, "10.0.2.3", 16);
     setting_wifi_ssid[0] = '\0';
     setting_wifi_pw[0] = '\0';
+    setting_wifi_on = 1;
+    setting_bt_on = 0;
+    setting_airplane = 0;
+    setting_saver = 0;
+    setting_accessibility = 0;
+    setting_project = 0;
+    setting_brightness = 100;
+    setting_night_light = 0;
     wifi_sel = -1;
     wifi_connected = -1;
     wifi_status[0] = '\0';
@@ -2682,6 +2715,21 @@ void settings_load(void)
             else if (strncmp(q, "dns=", 4) == 0) set_copy_line(setting_net_dns, q + 4, 16);
             else if (strncmp(q, "wifi=", 5) == 0) set_copy_line(setting_wifi_ssid, q + 5, (int)sizeof setting_wifi_ssid);
             else if (strncmp(q, "wifi_pw=", 8) == 0) set_copy_line(setting_wifi_pw, q + 8, (int)sizeof setting_wifi_pw);
+            else if (strncmp(q, "wifi_on=", 8) == 0) setting_wifi_on = (q[8] == '1') ? 1 : 0;
+            else if (strncmp(q, "bt=", 3) == 0) setting_bt_on = (q[3] == '1') ? 1 : 0;
+            else if (strncmp(q, "airplane=", 9) == 0) setting_airplane = (q[9] == '1') ? 1 : 0;
+            else if (strncmp(q, "saver=", 6) == 0) setting_saver = (q[6] == '1') ? 1 : 0;
+            else if (strncmp(q, "accessibility=", 14) == 0) setting_accessibility = (q[14] == '1') ? 1 : 0;
+            else if (strncmp(q, "projection=", 11) == 0) {
+                setting_project = q[11] - '0';
+                if (setting_project < 0 || setting_project > 3) setting_project = 0;
+            } else if (strncmp(q, "brightness=", 11) == 0) {
+                setting_brightness = 0;
+                const char *r = q + 11;
+                while (*r >= '0' && *r <= '9') { setting_brightness = setting_brightness * 10 + (*r - '0'); r++; }
+                if (setting_brightness < 0) setting_brightness = 0;
+                if (setting_brightness > 100) setting_brightness = 100;
+            } else if (strncmp(q, "nightlight=", 11) == 0) setting_night_light = (q[11] == '1') ? 1 : 0;
         }
         if ((q == buf || q[-1] == '\n') && in_user) {
             if (strncmp(q, "nom=", 4) == 0) {
@@ -2926,6 +2974,7 @@ void settings_load(void)
     serial_write_dec((uint64_t)rtc_get_dst_offset());
     serial_write(" lang=");
     serial_write(setting_lang ? "en\n" : "fr\n");
+    if (setting_airplane) { setting_wifi_on = 0; setting_net_enabled = 0; }
     net_set_enabled(setting_net_enabled);
     if (net_config_set(setting_net_dhcp, setting_net_ip, setting_net_mask,
                        setting_net_gw, setting_net_dns) < 0) {
@@ -3049,7 +3098,32 @@ void settings_load(void)
     serial_write(" vdesk=");
     serial_write_dec((uint64_t)setting_mt_vdesk);
     serial_write("\n");
-    settings_wifi_reconnect_boot();
+    if (setting_wifi_on && !setting_airplane && setting_net_enabled)
+        settings_wifi_reconnect_boot();
+    else {
+        wifi_connected = -1;
+        wifi_status_set(setting_airplane ? "Mode avion" : "Desactive");
+        serial_write(setting_airplane ? "wifi: radio off (mode avion)\n" : "wifi: radio off\n");
+    }
+    serial_write("settings: quickset wifi=");
+    serial_write((setting_wifi_on && !setting_airplane) ? "on" : "off");
+    serial_write(" bt=");
+    serial_write(setting_bt_on ? "on" : "off");
+    serial_write(" airplane=");
+    serial_write(setting_airplane ? "on" : "off");
+    serial_write(" saver=");
+    serial_write(setting_saver ? "on" : "off");
+    serial_write(" accessibility=");
+    serial_write(setting_accessibility ? "on" : "off");
+    serial_write(" projection=");
+    serial_write_dec((uint64_t)setting_project);
+    serial_write(" brightness=");
+    serial_write_dec((uint64_t)setting_brightness);
+    serial_write(" nightlight=");
+    serial_write(setting_night_light ? "on" : "off");
+    serial_write(" dnd=");
+    serial_write_dec((uint64_t)(setting_dnd_on ? 1 : 0));
+    serial_write("\n");
     serial_write("settings: loaded\n");
 }
 
@@ -3814,7 +3888,7 @@ static void upd_stage_result(int sha_checked, const char *pver)
     upd_available = 0;
     char msg[160];
     int ml = 0;
-    const char *pre = "Mise à jour téléchargée et vérifiée — redémarrez pour installer ";
+    const char *pre = "Mise à jour téléchargée et vérifiée — prête pour redémarrage ";
     for (int i = 0; pre[i] && ml < (int)sizeof msg - 2; i++) msg[ml++] = pre[i];
     for (int i = 0; pver[i] && ml < (int)sizeof msg - 1; i++) msg[ml++] = pver[i];
     msg[ml] = '\0';
@@ -3832,7 +3906,7 @@ static void settings_update_download_start(void)
 {
     if (upd_dl_pending) return;
     if (upd_staged) {
-        set_copy(upd_result, "Mise à jour déjà prête : redémarrez pour installer", (int)sizeof upd_result);
+        set_copy(upd_result, "Mise à jour déjà prête : redémarrer pour mettre à jour", (int)sizeof upd_result);
         serial_write("settings: update already staged\n");
         return;
     }
@@ -4184,13 +4258,14 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     int can_dl = (upd_available && !upd_staged) || upd_dl_pending;
     int dx = x + 282;
     gfx_round_rect(dx, y + 244, 300, 36, 5, can_dl ? C_ACCENT_S : C_BORDER_S);
-    const char *dl_label = upd_staged ? "Mise à jour prête : redémarrer" :
+    const char *dl_label = upd_staged ? "Redémarrer pour mettre à jour" :
                            upd_dl_pending ? "Téléchargement en cours..." :
                            "Télécharger la mise à jour";
     gfx_text_ui(dx + (300 - gfx_text_ui_width(dl_label)) / 2, y + 253,
                 dl_label, (can_dl || upd_staged) ? C_WHITE_S : C_MUTED_S);
     gfx_text_ui(x, y + 300, "Vérifie la dernière version en ligne (GitHub ou serveur configuré).", C_MUTED_S);
-    gfx_text_ui(x, y + 324, "Aucune installation n'est lancée depuis cette page.", C_MUTED_S);
+    gfx_text_ui(x, y + 324, upd_staged ? "La mise à jour vérifiée s'installe au redémarrage." :
+                                          "Téléchargez la mise à jour, puis redémarrez pour l'installer.", C_MUTED_S);
 }
 
 static void page_security(int x, int y, int w, int h, int mx, int my)
@@ -4666,7 +4741,16 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         }
         int dx = cx + 282;
         if (mx >= dx && mx < dx + 300 && my >= by && my < by + 36) {
-            settings_update_download_start();
+            if (upd_staged || upd_dl_pending) {
+                if (upd_staged) {
+                    serial_write("settings: update apply requested\n");
+                    serial_write("settings: update reboot requested\n");
+                    klog("settings: update reboot for staged package");
+                    power_reboot();
+                }
+            } else {
+                settings_update_download_start();
+            }
             return 1;
         }
         return 1;
@@ -5501,10 +5585,126 @@ void settings_cycle_name(void)
 void settings_toggle_net(void)
 {
     setting_net_enabled = setting_net_enabled ? 0 : 1;
+    if (setting_net_enabled) setting_airplane = 0;
     net_set_enabled(setting_net_enabled);
     settings_save();
     serial_write("settings: reseau ");
     serial_write(setting_net_enabled ? "actif\n" : "desactive\n");
+}
+
+int settings_wifi_enabled(void) { return setting_wifi_on && !setting_airplane; }
+int settings_wifi_connected(void) { return wifi_connected >= 0 && settings_wifi_enabled(); }
+const char *settings_wifi_current(void)
+{
+    if (!settings_wifi_connected()) return "";
+    return wifi_nets[wifi_connected].ssid;
+}
+void settings_set_wifi_on(int on)
+{
+    if (on) {
+        if (setting_airplane) {
+            setting_airplane = 0;
+            setting_net_enabled = 1;
+            net_set_enabled(1);
+            serial_write("settings: airplane off\n");
+            serial_write("settings: reseau actif\n");
+        }
+        setting_wifi_on = 1;
+        serial_write("wifi: radio on\n");
+        if (wifi_connected < 0) {
+            settings_wifi_reconnect_boot();
+            if (wifi_connected < 0) wifi_status_set("Desactive");
+        }
+    } else {
+        setting_wifi_on = 0;
+        wifi_connected = -1;
+        wifi_status_set("Desactive");
+        serial_write("wifi: radio off\n");
+    }
+    settings_save();
+    serial_write("settings: wifi ");
+    serial_write(setting_wifi_on ? "on\n" : "off\n");
+    serial_write("settings: saved\n");
+}
+int settings_airplane(void) { return setting_airplane; }
+void settings_set_airplane(int on)
+{
+    setting_airplane = on ? 1 : 0;
+    if (on) {
+        setting_net_enabled = 0;
+        setting_wifi_on = 0;
+        setting_bt_on = 0;
+        wifi_connected = -1;
+        wifi_status_set("Mode avion");
+        net_set_enabled(0);
+        serial_write("wifi: radio off\n");
+        serial_write("settings: reseau desactive\n");
+        serial_write("settings: airplane on\n");
+    } else {
+        setting_net_enabled = 1;
+        setting_wifi_on = 1;
+        net_set_enabled(1);
+        serial_write("settings: airplane off\n");
+        serial_write("settings: reseau actif\n");
+        serial_write("wifi: radio on\n");
+        settings_wifi_reconnect_boot();
+        if (wifi_connected < 0) wifi_status_set("Desactive");
+    }
+    settings_save();
+    serial_write("settings: saved\n");
+}
+int settings_bt(void) { return setting_bt_on && !setting_airplane; }
+void settings_set_bt(int on)
+{
+    setting_bt_on = on ? 1 : 0;
+    settings_save();
+    serial_write("settings: bluetooth ");
+    serial_write(on ? "on\n" : "off\n");
+}
+int settings_saver(void) { return setting_saver; }
+void settings_set_saver(int on)
+{
+    setting_saver = on ? 1 : 0;
+    settings_save();
+    serial_write("settings: saver ");
+    serial_write(on ? "on\n" : "off\n");
+}
+int settings_accessibility(void) { return setting_accessibility; }
+void settings_set_accessibility(int on)
+{
+    setting_accessibility = on ? 1 : 0;
+    settings_save();
+    serial_write("settings: accessibility ");
+    serial_write(on ? "on\n" : "off\n");
+}
+int settings_project(void) { return setting_project; }
+void settings_set_project(int mode)
+{
+    if (mode < 0 || mode > 3) mode = 0;
+    setting_project = mode;
+    settings_save();
+    serial_write("settings: projection ");
+    serial_write_dec((uint64_t)mode);
+    serial_write("\n");
+}
+int settings_brightness(void) { return setting_brightness; }
+void settings_set_brightness(int v)
+{
+    if (v < 0) v = 0;
+    if (v >100) v = 100;
+    setting_brightness = v;
+    settings_save();
+    serial_write("settings: brightness ");
+    serial_write_dec((uint64_t)v);
+    serial_write("\n");
+}
+int settings_night_light(void) { return setting_night_light; }
+void settings_set_night_light(int on)
+{
+    setting_night_light = on ? 1 : 0;
+    settings_save();
+    serial_write("settings: nightlight ");
+    serial_write(on ? "on\n" : "off\n");
 }
 int settings_net_enabled(void) { return setting_net_enabled; }
 int settings_net_dhcp(void) { return setting_net_dhcp; }

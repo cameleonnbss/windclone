@@ -35,7 +35,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep
+USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/mpy
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
 # Optional Rust component: built when rustc is present, skipped otherwise so
@@ -113,7 +113,7 @@ CXX_SUPCXX := $(shell $(CXX) -print-file-name=libsupc++.a)
 CXX_EH     := $(shell $(CXX) -print-file-name=libgcc_eh.a)
 CXX_LIBGCC := $(shell $(CXX) -print-file-name=libgcc.a)
 
-.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust
+.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust test-python
 
 all: iso
 
@@ -228,6 +228,20 @@ build/expr: build/expr.o build/cxx_runtime.o linkers/user.ld
 	$(CXX) $(ULDFLAGS) -o $@ build/expr.o build/cxx_runtime.o \
 	    $(CXX_SUPCXX) $(CXX_EH) $(CXX_LIBGCC)
 
+# MicroPython (vendored, MIT) for ring-3 Python scripts: /bin/mpy. The
+# port's Makefile builds the py/ core with the same no-libc/no-SSE rules as
+# the other userland programs and links it against linkers/user.ld.
+MPY_DIR := vendor/micropython
+MPY_PORT := $(MPY_DIR)/ports/windclone
+MPY_DEPS := $(wildcard $(MPY_DIR)/py/*) $(wildcard $(MPY_PORT)/*.[ch]) \
+            $(wildcard $(MPY_PORT)/*.h) $(wildcard $(MPY_PORT)/shim/*.h) \
+            $(MPY_PORT)/Makefile linkers/user.ld
+
+build/mpy: $(MPY_DEPS)
+	@mkdir -p build/mpy-build
+	+$(MAKE) -C $(MPY_PORT) -s BUILD=$(CURDIR)/build/mpy-build
+	cp build/mpy-build/mpy $@
+
 # Host test for the C++ expression core: same header, hosted g++/libstdc++.
 build/expr_host_test: tests/cxx/expr_test.cpp src/user/cxx/expr_core.hpp
 	@mkdir -p build
@@ -240,6 +254,12 @@ build/explorer_nat_test: tests/cxx/explorer_nat_test.cpp src/kernel/explorer_nat
 test-cxx: build/expr_host_test build/explorer_nat_test
 	./build/expr_host_test
 	./build/explorer_nat_test
+
+# Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
+# c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
+# output markers.
+test-python: windclone.iso tools/test-python.py
+	python3 tools/test-python.py windclone.iso
 
 build/wc_text_test: rust/wc_text.rs
 	@mkdir -p build
@@ -273,7 +293,7 @@ build/hog: build/hog.o linkers/hog.ld
 
 user: $(USER_BINS)
 
-build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS)
+build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) $(wildcard tests/python/*.py)
 	@mkdir -p build
 	./tools/mkinitrd.sh $(INITRD)
 
