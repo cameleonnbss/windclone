@@ -24,6 +24,7 @@
 #include "net.h"
 #include "http.h"
 #include "pmm.h"
+#include "power.h"
 #include "rtc.h"
 #include "settings.h"
 #include "serial.h"
@@ -3811,7 +3812,7 @@ static void upd_stage_result(int sha_checked, const char *pver)
     upd_available = 0;
     char msg[160];
     int ml = 0;
-    const char *pre = "Mise à jour téléchargée et vérifiée — redémarrez pour installer ";
+    const char *pre = "Mise à jour téléchargée et vérifiée — prête pour redémarrage ";
     for (int i = 0; pre[i] && ml < (int)sizeof msg - 2; i++) msg[ml++] = pre[i];
     for (int i = 0; pver[i] && ml < (int)sizeof msg - 1; i++) msg[ml++] = pver[i];
     msg[ml] = '\0';
@@ -3829,7 +3830,7 @@ static void settings_update_download_start(void)
 {
     if (upd_dl_pending) return;
     if (upd_staged) {
-        set_copy(upd_result, "Mise à jour déjà prête : redémarrez pour installer", (int)sizeof upd_result);
+        set_copy(upd_result, "Mise à jour déjà prête : redémarrer pour mettre à jour", (int)sizeof upd_result);
         serial_write("settings: update already staged\n");
         return;
     }
@@ -4181,13 +4182,14 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     int can_dl = (upd_available && !upd_staged) || upd_dl_pending;
     int dx = x + 282;
     gfx_round_rect(dx, y + 244, 300, 36, 5, can_dl ? C_ACCENT_S : C_BORDER_S);
-    const char *dl_label = upd_staged ? "Mise à jour prête : redémarrer" :
+    const char *dl_label = upd_staged ? "Redémarrer pour mettre à jour" :
                            upd_dl_pending ? "Téléchargement en cours..." :
                            "Télécharger la mise à jour";
     gfx_text_ui(dx + (300 - gfx_text_ui_width(dl_label)) / 2, y + 253,
                 dl_label, (can_dl || upd_staged) ? C_WHITE_S : C_MUTED_S);
     gfx_text_ui(x, y + 300, "Vérifie la dernière version en ligne (GitHub ou serveur configuré).", C_MUTED_S);
-    gfx_text_ui(x, y + 324, "Aucune installation n'est lancée depuis cette page.", C_MUTED_S);
+    gfx_text_ui(x, y + 324, upd_staged ? "La mise à jour vérifiée s'installe au redémarrage." :
+                                          "Téléchargez la mise à jour, puis redémarrez pour l'installer.", C_MUTED_S);
 }
 
 static void page_security(int x, int y, int w, int h, int mx, int my)
@@ -4663,7 +4665,16 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         }
         int dx = cx + 282;
         if (mx >= dx && mx < dx + 300 && my >= by && my < by + 36) {
-            settings_update_download_start();
+            if (upd_staged || upd_dl_pending) {
+                if (upd_staged) {
+                    serial_write("settings: update apply requested\n");
+                    serial_write("settings: update reboot requested\n");
+                    klog("settings: update reboot for staged package");
+                    power_reboot();
+                }
+            } else {
+                settings_update_download_start();
+            }
             return 1;
         }
         return 1;
