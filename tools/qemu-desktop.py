@@ -943,8 +943,14 @@ def _unix_connect(path, wait=30.0):
 
 
 class Monitor:
-    def __init__(self, path):
+    def __init__(self, path, log_path=None):
         self.s = _unix_connect(path)
+        if log_path is None:
+            if path.endswith("-mon"):
+                log_path = path[:-4] + ".log"
+            else:
+                log_path = LOG
+        self.log_path = log_path
         self.s.settimeout(5)
         # Read the first HMP prompt, waiting for QEMU to answer. A silent
         # socket during boot used to raise TimeoutError and abort the run.
@@ -966,7 +972,11 @@ class Monitor:
         self.qmp = None            # set by main(); chords need it, see key()
 
     def flip_count(self):
-        return read_log().count("gfx: flip ")
+        try:
+            with open(self.log_path, errors="replace") as fh:
+                return fh.read().count("gfx: flip ")
+        except OSError:
+            return 0
 
     def wait_flips(self, target, timeout=20.0):
         deadline = time.time() + timeout
@@ -11875,7 +11885,7 @@ def _settings_boot(iso, disk, log, mon_path, qmp_path):
     txt = _settings_wait(log, r"gfx: desktop composited (\d+)x(\d+)", 120)
     m = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
     W, H = int(m.group(1)), int(m.group(2))
-    mon = Monitor(mon_path)
+    mon = Monitor(mon_path, log)
     mon.qmp = Qmp(qmp_path)
     txt = open(log, errors="replace").read()
     if "wm: oobe activated" in txt and "wm: oobe complete" not in txt:
@@ -12783,7 +12793,7 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
     txt = _settings_wait(log, r"gfx: desktop composited (\d+)x(\d+)", 120)
     m = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
     W, H = int(m.group(1)), int(m.group(2))
-    mon = Monitor(mon_path)
+    mon = Monitor(mon_path, log)
     mon.qmp = Qmp(qmp_path)
     txt = open(log, errors="replace").read()
     if "wm: oobe activated" in txt and "wm: oobe complete" not in txt:
@@ -17781,7 +17791,7 @@ def _boot_login_screen(iso, disk, log, mon_path, qmp_path):
     txt = _settings_wait(log, r"gfx: desktop composited (\d+)x(\d+)", 120)
     m = re.search(r"gfx: desktop composited (\d+)x(\d+)", txt)
     W, H = int(m.group(1)), int(m.group(2))
-    mon = Monitor(mon_path)
+    mon = Monitor(mon_path, log)
     mon.qmp = Qmp(qmp_path)
     _settings_wait(log, r"wm: login ready", 60)
     time.sleep(0.5)
