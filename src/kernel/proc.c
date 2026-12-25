@@ -27,6 +27,7 @@
 #include "unixfs.h"
 
 void panic(const char *why);
+extern void unix_fcntl_release_pid(int pid);
 
 /* The privilege handover, provided by stubs.asm. usermode_enter() stashes the
  * kernel's rsp/rbp and iretq's into ring 3; user_exit_to_kernel() restores them
@@ -136,6 +137,7 @@ static int visit_slices;
  * preempt, so it is forward-declared here. */
 static void sched_unwind_to_idle(int free_idx);
 static void sched_switch(struct syscall_frame *f, int mode, int code);
+static uint64_t sched_min_vtime(void);
 
 /* --- helpers ---------------------------------------------------------- */
 
@@ -217,6 +219,33 @@ static void env_default(struct proc *p)
     env_set_in(p, "LOGNAME", "user");
     env_set_in(p, "SHELL", "/bin/sh");
     env_set_in(p, "TERM", "windclone");
+}
+
+/* One executable page shared by every address space holds the three
+ * instructions a user handler returns through: mov rax, SYS_SIGRETURN;
+ * int 0x80; jmp $.  Keeping it in the kernel avoids asking every program to
+ * link a restorer of its own. */
+static uint64_t sig_tramp_phys;
+static void proc_sig_tramp_map(struct proc *p)
+{
+    if (p == NULL)
+        return;
+    if (sig_tramp_phys == 0) {
+        uint64_t phys = pmm_alloc_frame();
+        if (phys == 0)
+            return;
+        uint8_t *kp = (uint8_t *)(uintptr_t)pmm_phys_to_virt(phys);
+        static const uint8_t code[] = {
+            0x48, 0xc7, 0xc0, 0x60, 0x00, 0x00, 0x00, /* mov rax, 0x60 */
+            0xcd, 0x80,                               /* int 0x80      */
+            0xeb, 0xfe                                /* jmp $         */
+        };
+        memset(kp, 0, 0x1000);
+        for (unsigned i = 0; i < sizeof code; i++)
+            kp[i] = code[i];
+        sig_tramp_phys = phys;
+    }
+    paging_map_page(PROC_SIGTRAMP_ADDR, sig_tramp_phys, PTE_USER);
 }
 
 /* Write `len` bytes of a kernel buffer into the process's page tables at `va`,
@@ -375,6 +404,8 @@ static void proc_free_mem(struct proc *p)
 static void proc_free_space(struct proc *p)
 {
     /* Per-process descriptors, environment and cwd go with the process. */
+    if (p->pid > 0)
+        unix_fcntl_release_pid(p->pid);
     fds_release_all(p->fds);
     if (p->pid > 0)
         net_udp_release_pid(p->pid);
@@ -387,6 +418,12 @@ static void proc_free_space(struct proc *p)
     p->pipe_wait = 0;
     p->blocked_on = BLOCK_NONE;
     p->wait_pid = 0;
+    p->sig_pending = 0;
+    p->sig_depth = 0;
+    p->sig_wait_mode = 0;
+    p->sig_wait_set = 0;
+    p->sig_wait_out = 0;
+    p->sig_interrupt = 0;
 }
 
 /* Is [addr, addr+len) a buffer the *running* process can write — mapped in
@@ -626,6 +663,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     p->cr3 = cr3;
     p->p4_virt = (uint64_t)(uintptr_t)pmm_phys_to_virt(cr3);
     paging_set_working((uint64_t *)(uintptr_t)p->p4_virt);
+    proc_sig_tramp_map(p);
 
     struct elf_report rep;
     uint64_t rsp = 0;
@@ -862,6 +900,9 @@ int proc_fork(struct syscall_frame *f)
     ch->umask = par->umask;
     ch->mmap_next = par->mmap_next;
     ch->pgid = par->pgid;
+    memcpy(ch->sig_handler, par->sig_handler, sizeof ch->sig_handler);
+    memcpy(ch->sig_mask, par->sig_mask, sizeof ch->sig_mask);
+    ch->sig_blocked = par->sig_blocked;
     memcpy(ch->name, par->name, sizeof ch->name);
     ch->priority = par->priority;
     ch->parent = par->pid;
@@ -879,6 +920,7 @@ int proc_fork(struct syscall_frame *f)
     ch->cr3 = cr3;
     ch->p4_virt = (uint64_t)(uintptr_t)pmm_phys_to_virt(cr3);
     paging_set_working((uint64_t *)(uintptr_t)ch->p4_virt);
+    proc_sig_tramp_map(ch);
 
     int ok = 1;
     for (unsigned i = 0; i < par->npages; i++) {
@@ -966,6 +1008,7 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     tmp.cr3 = cr3;
     tmp.p4_virt = (uint64_t)(uintptr_t)pmm_phys_to_virt(cr3);
     paging_set_working((uint64_t *)(uintptr_t)tmp.p4_virt);
+    proc_sig_tramp_map(&tmp);
 
     int64_t fd = vfs_open(path);
     if (fd < 0) {
@@ -1004,6 +1047,15 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->cr3 = tmp.cr3;
     p->p4_virt = tmp.p4_virt;
     p->mmap_next = PROC_MMAP_BASE;
+    memset(p->sig_handler, 0, sizeof p->sig_handler);
+    memset(p->sig_mask, 0, sizeof p->sig_mask);
+    p->sig_pending = 0;
+    p->sig_blocked = 0;
+    p->sig_depth = 0;
+    p->sig_wait_mode = 0;
+    p->sig_wait_set = 0;
+    p->sig_wait_out = 0;
+    p->sig_interrupt = 0;
     memcpy(p->env, tmp.env, sizeof p->env);
     name_copy(p->name, path);
     p->sleep_until = 0;
@@ -1216,34 +1268,304 @@ int proc_shell_pid(void)
  * q->ctx instead would be lost on those paths — the copy has already happened.
  * A stale or unroutable pointer is dropped honestly: a switch is not an excuse
  * for a fault, and the process simply gets 0 bytes and can ask again. */
+static int sig_first(uint64_t m)
+{
+    for (int s = 1; s <= 31; s++)
+        if (m & WC_KILL_BIT(s))
+            return s;
+    return 0;
+}
+
+static int sig_default_fatal(int sig)
+{
+    if (sig == SIGCHLD || sig == SIGCONT)
+        return 0;
+    return 1;
+}
+
+static void sig_wake_blocked(struct proc *p)
+{
+    p->state = PROC_READY;
+    p->blocked_on = BLOCK_NONE;
+    p->vruntime = sched_min_vtime();
+}
+
+/* Called whenever a signal is queued for p.  Ignored/blocked signals stay
+ * pending without waking anybody; an actionable signal either satisfies a
+ * sigwait()/sigsuspend() waiter or interrupts a sleeping syscall. */
+static void proc_sig_notify(struct proc *p, int sig)
+{
+    if (p == NULL || sig < 1 || sig > 31)
+        return;
+    uint64_t bit = WC_KILL_BIT(sig);
+    p->sig_pending |= bit;
+    if (p->state != PROC_BLOCKED)
+        return;
+    if (p->sig_wait_mode == 1) {
+        if (p->sig_wait_set & bit)
+            sig_wake_blocked(p);
+        return;
+    }
+    if (p->sig_wait_mode == 2) {
+        if (p->sig_blocked & bit)
+            return;
+        if (p->sig_handler[sig] != WC_SIG_IGN)
+            sig_wake_blocked(p);
+        return;
+    }
+    if (p->sig_blocked & bit)
+        return;
+    uint64_t h = p->sig_handler[sig];
+    if (h == WC_SIG_IGN || (h == WC_SIG_DFL && !sig_default_fatal(sig)))
+        return;
+    p->sig_interrupt = 1;
+    sig_wake_blocked(p);
+}
+
+int proc_sig_deliver(struct proc *q, struct syscall_frame *f)
+{
+    if (q == NULL || f == NULL)
+        return 0;
+    for (int guard = 0; guard < PROC_SIG_MAX + 2; guard++) {
+        if (q->sig_wait_mode == 1) {
+            uint64_t hit = q->sig_pending & q->sig_wait_set;
+            if (hit) {
+                int sig = sig_first(hit);
+                q->sig_pending &= ~WC_KILL_BIT(sig);
+                q->sig_wait_mode = 0;
+                if (q->sig_wait_out != 0) {
+                    if (user_write_ok(q->sig_wait_out, sizeof(int)))
+                        memcpy((void *)(uintptr_t)q->sig_wait_out, &sig,
+                               sizeof(int));
+                    else {
+                        f->rax = (uint64_t)(int64_t)WC_EFAULT;
+                        return -1;
+                    }
+                }
+                f->rax = 0;
+                return -1;
+            }
+        }
+
+        uint64_t pend = q->sig_pending & ~q->sig_blocked;
+        if (pend == 0)
+            return 0;
+        int sig = sig_first(pend);
+        uint64_t bit = WC_KILL_BIT(sig);
+
+        if (q->sig_wait_mode == 2) {
+            q->sig_wait_mode = 0;
+            q->sig_blocked = q->sig_suspend_old;
+            f->rax = (uint64_t)(int64_t)WC_EINTR;
+        }
+
+        uint64_t h = q->sig_handler[sig];
+        if (h == WC_SIG_IGN) {
+            q->sig_pending &= ~bit;
+            continue;
+        }
+        if (h == WC_SIG_DFL) {
+            if (!sig_default_fatal(sig)) {
+                q->sig_pending &= ~bit;
+                continue;
+            }
+            q->sig_pending &= ~bit;
+            return sig;
+        }
+        if (q->sig_depth >= PROC_SIG_DEPTH) {
+            q->sig_pending &= ~bit;
+            return sig;
+        }
+        if (!user_range_ok(PROC_SIGTRAMP_ADDR, 8) ||
+            !(paging_flags(PROC_SIGTRAMP_ADDR) & (PTE_PRESENT | PTE_USER))) {
+            q->sig_pending &= ~bit;
+            return sig;
+        }
+        uint64_t sp = f->user_rsp - 8;
+        if (sp >= f->user_rsp || !user_write_ok(sp, 8)) {
+            q->sig_pending &= ~bit;
+            return sig;
+        }
+        *(uint64_t *)(uintptr_t)sp = PROC_SIGTRAMP_ADDR;
+        q->sig_frames[q->sig_depth] = *f;
+        q->sig_saved_blocked[q->sig_depth] = q->sig_blocked;
+        q->sig_depth++;
+        q->sig_pending &= ~bit;
+        q->sig_blocked |= bit | q->sig_mask[sig];
+        f->user_rsp = sp;
+        f->rip = h;
+        f->rdi = (uint64_t)sig;
+        f->rsi = 0;
+        f->rax = 0;
+        return -1;
+    }
+    return 0;
+}
+
+int proc_signal_check_current(struct syscall_frame *f)
+{
+    if (!sched_active || current < 0 || f == NULL)
+        return 0;
+    struct proc *p = &table[current];
+    if (p->state == PROC_FREE || p->state == PROC_EXITED || p->pid <= 0)
+        return 0;
+    return proc_sig_deliver(p, f);
+}
+
+int proc_sigaction_set(int sig, const struct wc_sigaction *act,
+                       struct wc_sigaction *old)
+{
+    if (!sched_active || current < 0)
+        return WC_EPERM;
+    if (sig < 1 || sig > 31 || sig == SIGKILL)
+        return WC_EINVAL;
+    struct proc *p = &table[current];
+    if (old != NULL) {
+        old->handler = p->sig_handler[sig];
+        old->mask = p->sig_mask[sig];
+        old->flags = 0;
+        old->reserved = 0;
+    }
+    if (act != NULL) {
+        if (act->handler != WC_SIG_IGN && act->handler != WC_SIG_DFL &&
+            act->handler < USER_BASE)
+            return WC_EINVAL;
+        p->sig_handler[sig] = act->handler;
+        p->sig_mask[sig] = act->mask & 0x7FFFFFFFULL & ~WC_KILL_BIT(SIGKILL);
+    }
+    return 0;
+}
+
+int proc_sigprocmask_set(int how, uint64_t set, uint64_t *old)
+{
+    if (!sched_active || current < 0)
+        return WC_EPERM;
+    if (how > WC_SIG_SETMASK)
+        return WC_EINVAL;
+    struct proc *p = &table[current];
+    if (old != NULL)
+        *old = p->sig_blocked;
+    set &= 0x7FFFFFFFULL & ~WC_KILL_BIT(SIGKILL);
+    if (how == WC_SIG_BLOCK)
+        p->sig_blocked |= set;
+    else if (how == WC_SIG_UNBLOCK)
+        p->sig_blocked &= ~set;
+    else
+        p->sig_blocked = set;
+    return 0;
+}
+
+int proc_sigsuspend(struct syscall_frame *f, uint64_t mask)
+{
+    if (!sched_active || current < 0)
+        return WC_EPERM;
+    struct proc *p = &table[current];
+    uint64_t old = p->sig_blocked;
+    uint64_t want = mask & 0x7FFFFFFFULL & ~WC_KILL_BIT(SIGKILL);
+    if (p->sig_pending & ~want) {
+        p->sig_blocked = old;
+        return WC_EINTR;
+    }
+    p->sig_wait_mode = 2;
+    p->sig_suspend_old = old;
+    p->sig_blocked = want;
+    p->blocked_on = BLOCK_SIGNAL;
+    sched_switch(f, SWITCH_BLOCK, 0);
+    return PROC_SWITCHED;
+}
+
+int proc_sigwait_block(struct syscall_frame *f, uint64_t set, uint64_t uout)
+{
+    if (!sched_active || current < 0)
+        return WC_EPERM;
+    struct proc *p = &table[current];
+    set &= 0x7FFFFFFFULL;
+    if (set == 0)
+        return WC_EINVAL;
+    if (uout != 0 && !user_write_ok(uout, sizeof(int)))
+        return WC_EFAULT;
+    uint64_t hit = p->sig_pending & set;
+    if (hit) {
+        int sig = sig_first(hit);
+        p->sig_pending &= ~WC_KILL_BIT(sig);
+        if (uout != 0)
+            memcpy((void *)(uintptr_t)uout, &sig, sizeof(int));
+        return 0;
+    }
+    p->sig_wait_mode = 1;
+    p->sig_wait_set = set;
+    p->sig_wait_out = uout;
+    p->blocked_on = BLOCK_SIGNAL;
+    sched_switch(f, SWITCH_BLOCK, 0);
+    return PROC_SWITCHED;
+}
+
+void proc_sigreturn(struct syscall_frame *f)
+{
+    if (!sched_active || current < 0)
+        return;
+    struct proc *p = &table[current];
+    if (p->sig_depth <= 0) {
+        f->rax = (uint64_t)(int64_t)WC_EINVAL;
+        return;
+    }
+    p->sig_depth--;
+    p->sig_blocked = p->sig_saved_blocked[p->sig_depth];
+    *f = p->sig_frames[p->sig_depth];
+}
+
 static void wakeup_deliver(struct proc *q, struct syscall_frame *f)
 {
-    if (q->wake_pending) {
-        q->wake_pending = 0;
-        if (q->wait_out != 0 && user_write_ok(q->wait_out, sizeof(int)))
-            memcpy((void *)(uintptr_t)q->wait_out, &q->wake_code, sizeof(int));
+    if (q->sig_interrupt) {
+        q->sig_interrupt = 0;
+        if (q->pipe_armed) {
+            q->pipe_armed = 0;
+            q->pipe_wait = 0;
+            q->pipe_id = -1;
+            q->pipe_buf = 0;
+            q->pipe_len = 0;
+        }
+        if (q->in_buf != 0 || q->in_ready != 0) {
+            q->in_buf = 0;
+            q->in_len = 0;
+            q->in_ready = 0;
+        }
+        f->rax = (uint64_t)(int64_t)WC_EINTR;
+    } else {
+        if (q->wake_pending) {
+            q->wake_pending = 0;
+            if (q->wait_out != 0 && user_write_ok(q->wait_out, sizeof(int)))
+                memcpy((void *)(uintptr_t)q->wait_out, &q->wake_code, sizeof(int));
+        }
+
+        if (q->pipe_armed) {
+            unix_pipe_resume(q, f);
+            goto sig_check;
+        }
+
+        if (q->in_ready) {
+            /* in_ready 2 means the keyboard was claimed by somebody else while this
+             * read slept: the answer is "nothing for you", and the reader can tell that
+             * apart from a zero-length read because it never asked for zero bytes. */
+            uint64_t n = 0;
+            if (q->in_ready == 1 && q->in_buf != 0 &&
+                user_write_ok(q->in_buf, q->in_len))
+                n = (uint64_t)keyboard_pop(q->pid, (void *)(uintptr_t)q->in_buf,
+                                           (int)(q->in_len > 4096ULL ? 4096ULL
+                                                                    : q->in_len));
+            q->in_ready = 0;
+            q->in_buf = 0;
+            q->in_len = 0;
+            f->rax = n;
+        }
     }
 
-    if (q->pipe_armed) {
-        unix_pipe_resume(q, f);
+sig_check: ;
+    int fsig = proc_sig_deliver(q, f);
+    if (fsig > 0) {
+        sched_switch(f, SWITCH_EXIT, -fsig);
         return;
     }
-
-    if (!q->in_ready)
-        return;
-    /* in_ready 2 means the keyboard was claimed by somebody else while this
-     * read slept: the answer is "nothing for you", and the reader can tell that
-     * apart from a zero-length read because it never asked for zero bytes. */
-    uint64_t n = 0;
-    if (q->in_ready == 1 && q->in_buf != 0 &&
-        user_write_ok(q->in_buf, q->in_len))
-        n = (uint64_t)keyboard_pop(q->pid, (void *)(uintptr_t)q->in_buf,
-                                   (int)(q->in_len > 4096ULL ? 4096ULL
-                                                            : q->in_len));
-    q->in_ready = 0;
-    q->in_buf = 0;
-    q->in_len = 0;
-    f->rax = n;
 }
 
 /* A process is dying: give back what the keyboard machinery remembers about it.
@@ -1646,6 +1968,14 @@ int proc_timer_preempt(struct syscall_frame *f)
      * only take over once the current quantum is spent. This keeps a spinning
      * low-priority program from freezing the desktop and keyboard while still
      * letting every level make progress. */
+    int psig = proc_signal_check_current(f);
+    if (psig > 0) {
+        sched_switch(f, SWITCH_EXIT, -psig);
+        return 1;
+    }
+    if (psig < 0)
+        table[c].ctx = *f;
+
     if (table[c].slice_left > 0)
         table[c].slice_left--;
     int n = pick_ready_excluding(rr, c);
@@ -2132,9 +2462,8 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
 {
     if (!sched_active || current < 0)
         return WC_EPERM;        /* no table to kill from outside the scheduler */
-    if (sig != SIGKILL && sig != SIGTERM && sig != SIGINT && sig != SIGHUP &&
-        sig != SIGQUIT && sig != SIGUSR1)
-        return WC_EINVAL;       /* simple termination signals only */
+    if (sig < 1 || sig > 31)
+        return WC_EINVAL;
 
     int t = -1;
     for (int i = 0; i < PROC_MAX; i++) {
@@ -2144,15 +2473,7 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
         }
     }
     if (t < 0 || table[t].state == PROC_EXITED)
-        return WC_ESRCH;        /* never existed, or already a zombie — which
-                                 * is not dead twice, it is waiting to be reaped */
-
-    /* The shell's slot is the one entry kill cannot take. It has no address
-     * space, no trap frame and nobody holding a CPU to end, so there is no
-     * "retire it where it stands" to do — and were it freed, every program
-     * this screen started would belong to a parent that no longer exists.
-     * EPERM rather than ESRCH, because the process really is in the table:
-     * refusing is honest, pretending it was never born is not. */
+        return WC_ESRCH;
     if (table[t].state == PROC_KERNEL) {
         serial_write("proc: refused to kill pid ");
         serial_write_dec((uint64_t)pid);
@@ -2160,30 +2481,50 @@ int proc_kill(int pid, int sig, struct syscall_frame *f)
         return WC_EPERM;
     }
 
-    /* Reported before either arm, because both are a killing and the log line
-     * is the kernel's own witness: for a self-kill the two pids are equal, and
-     * once the switch below runs there is no "by pid" left to print. */
+    struct proc *v = &table[t];
+    uint64_t bit = WC_KILL_BIT(sig);
+    int fatal_default = (v->sig_handler[sig] == WC_SIG_DFL &&
+                         sig_default_fatal(sig));
+    int waited = (v->sig_wait_mode == 1 && (v->sig_wait_set & bit));
+    int immediate = (sig == SIGKILL) ||
+                    (!waited && fatal_default && !(v->sig_blocked & bit) &&
+                     v->sig_wait_mode != 2);
+
+    if (!immediate) {
+        if (v->sig_handler[sig] == WC_SIG_IGN && !waited) {
+            v->sig_pending &= ~bit;
+            return 0;
+        }
+        if (fatal_default && !(v->sig_blocked & bit)) {
+            /* Default-fatal but target is inside sigsuspend with a mask that
+             * leaves it unblocked: queue it so the waiter is interrupted and
+             * dies at its next delivery point. */
+        }
+        proc_sig_notify(v, sig);
+        return 0;
+    }
+
     serial_write("proc: killed pid ");
     serial_write_dec((uint64_t)pid);
-    serial_write(" (SIGKILL) by pid ");
+    serial_write(" (signal ");
+    serial_write_dec((uint64_t)sig);
+    serial_write(") by pid ");
     serial_write_dec((uint64_t)table[current].pid);
     serial_write("\n");
 
     if (t == current) {
-        /* Self-kill: an ordinary exit whose code says it was killed. */
         sched_switch(f, SWITCH_EXIT, -sig);
         return WC_EPERM;        /* not reached */
     }
 
-    struct proc *v = &table[t];
     v->state = PROC_EXITED;
     v->exit_code = -sig;
     record_exit(v->pid, -sig);
     v->wait_out = 0;
-    v->wake_pending = 0;        /* a sleeper's pending wake dies with it */
-    proc_release_keys(v);       /* ditto a blocked read(0) and the keyboard claim */
-    proc_free_space(v);         /* safe: the victim's CR3 is not loaded */
-    proc_adopt_children(t);     /* same order as the exit arm: place, then tell */
+    v->wake_pending = 0;
+    proc_release_keys(v);
+    proc_free_space(v);
+    proc_adopt_children(t);
     wake_parent(t, -sig);
     return 0;
 }

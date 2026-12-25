@@ -675,6 +675,50 @@ static inline long wc_select(long nfds, unsigned long *rfds,
                     (long)tv);
 }
 
+/* --- fcntl / signals (v0.1.492) ---------------------------------------- */
+static inline long wc_fcntl(long fd, long cmd, long arg)
+{
+    return wc_call3(SYS_FCNTL, fd, cmd, arg);
+}
+
+static inline long wc_sigaction(long sig, const struct wc_sigaction *act,
+                                struct wc_sigaction *old)
+{
+    return wc_call3(SYS_SIGACTION, sig, (long)act, (long)old);
+}
+
+static inline long wc_sigprocmask(long how, unsigned long set,
+                                  unsigned long *old)
+{
+    return wc_call3(SYS_SIGPROCMASK, how, (long)set, (long)old);
+}
+
+static inline long wc_sigsuspend(unsigned long mask)
+{
+    return wc_call1(SYS_SIGSUSPEND, (long)mask);
+}
+
+static inline long wc_sigwait(unsigned long set, int *sig)
+{
+    return wc_call2(SYS_SIGWAIT, (long)set, (long)sig);
+}
+
+static inline long wc_raise(long sig)
+{
+    return wc_kill(wc_getpid(), sig);
+}
+
+static inline long wc_signal(long sig, void (*handler)(int))
+{
+    struct wc_sigaction sa, old;
+    sa.handler = (uint64_t)handler;
+    sa.mask = 0;
+    sa.flags = 0;
+    sa.reserved = 0;
+    long r = wc_sigaction(sig, &sa, &old);
+    return r < 0 ? r : (long)old.handler;
+}
+
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -
  * 1` is computed at compile time, which is also why the strings below are
  * arrays and not pointers. */

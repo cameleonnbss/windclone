@@ -13926,6 +13926,28 @@ def run_addredit_scenario(iso, shot=None):
     print("    ok: addredit -> /Users/user/docs opens docs, Alt+Up goes to parent")
 
 
+def run_abi2_scenario(iso, shot=None):
+    disk = _fresh_disk("abi2")
+    log, monp, qmpp = ("/tmp/wc-abi2.log", "/tmp/wc-abi2-mon", "/tmp/wc-abi2-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark = len(read_log())
+        mon.type_text("sigtest\n")
+        mark, _ = wait_serial_after(mark, r"sigtest: fcntl ok", 60)
+        mark, _ = wait_serial_after(mark, r"sigtest: signals ok", 60)
+        mark, _ = wait_serial_after(mark, r"sigtest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: sigtest exited with 0", 30)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: abi2 -> sigtest (fcntl + signals)")
+
+
 def run_allprograms_scenario(iso, shot=None):
     disk = _fresh_disk("allprograms")
     log, monp, qmpp = ("/tmp/wc-allprograms.log", "/tmp/wc-allprograms-mon", "/tmp/wc-allprograms-qmp")
@@ -24580,6 +24602,10 @@ def main():
     if sc == "shellredirect":
         run_shellredirect_scenario(iso, shot)
         return
+    if sc == "abi2":
+        run_abi2_scenario(iso, shot)
+        return
+
     if sc == "shellcore":
         run_shellcore_scenario(iso, shot)
         return
@@ -24756,6 +24782,7 @@ def main():
             ("sound", run_sound_scenario),
             ("detailsort", run_detailsort_scenario),
             ("addredit", run_addredit_scenario),
+            ("abi2", run_abi2_scenario),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
             ("trashicon", run_trashicon_scenario),

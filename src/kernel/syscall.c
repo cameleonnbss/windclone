@@ -111,6 +111,37 @@ static int user_ptr_ok(uint64_t addr, uint64_t len, int writable)
  * syscall border passes through one of these: the pages are checked with
  * user_ptr_ok() chunk by chunk, and the kernel itself only ever reads or
  * writes its own bounce buffer. Zero-copy is not worth a fault in ring 0. */
+/* Advisory record locks for fcntl() (whole-file or byte-range, per PID). */
+struct wc_kern_lock {
+    int used;
+    uint64_t key;
+    int pid;
+    int type;
+    int64_t start;   /* inclusive */
+    int64_t end;     /* exclusive, INT64_MAX for open-ended */
+};
+#define WC_LOCK_MAX 64
+static struct wc_kern_lock wc_locks[WC_LOCK_MAX];
+
+static int lock_overlap(int64_t a0, int64_t a1, int64_t b0, int64_t b1)
+{
+    return a0 < b1 && b0 < a1;
+}
+
+void unix_fcntl_release_pid(int pid)
+{
+    for (int i = 0; i < WC_LOCK_MAX; i++)
+        if (wc_locks[i].used && wc_locks[i].pid == pid)
+            wc_locks[i].used = 0;
+}
+
+static void unix_fcntl_release_key(int pid, uint64_t key)
+{
+    for (int i = 0; i < WC_LOCK_MAX; i++)
+        if (wc_locks[i].used && wc_locks[i].pid == pid && wc_locks[i].key == key)
+            wc_locks[i].used = 0;
+}
+
 static uint8_t sys_bounce[USER_BUF_MAX];
 static uint8_t sys_audio_bounce[AUDIO_PCM_MAX * 2] __attribute__((aligned(8)));
 static uint8_t sys_wav_bounce[AUDIO_WAV_MAX];
@@ -367,6 +398,12 @@ static int64_t sys_close(uint64_t fd)
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return vfs_close((int)fd);
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf != NULL && pf->kind == PFD_VFS) {
+        uint64_t key = 0;
+        if (vfs_file_key(pf->arg, &key) == 0)
+            unix_fcntl_release_key(cur->pid, key);
+    }
     return fds_close(cur->fds, (int)fd);
 }
 
@@ -629,6 +666,181 @@ static int64_t sys_mprotect_impl(uint64_t addr, uint64_t len, uint64_t prot)
     }
     paging_set_working(old_work);
     return 0;
+}
+
+/* --- fcntl (v0.1.492) -------------------------------------------------- */
+static int lock_range_for(struct proc *cur, int vfd, const struct wc_flock *fl,
+                          int64_t *start, int64_t *end)
+{
+    if (fl->l_whence < WC_SEEK_SET || fl->l_whence > WC_SEEK_END)
+        return WC_EINVAL;
+    int64_t base = 0;
+    if (fl->l_whence == WC_SEEK_CUR) {
+        int64_t cur_off = vfs_seek(vfd, 0, WC_SEEK_CUR);
+        if (cur_off < 0)
+            return (int)cur_off;
+        base = cur_off;
+    } else if (fl->l_whence == WC_SEEK_END) {
+        int64_t sz = vfs_size(vfd);
+        if (sz < 0)
+            return (int)sz;
+        base = sz;
+    }
+    int64_t st = base + fl->l_start;
+    int64_t en;
+    if (fl->l_len == 0) {
+        en = 0x7FFFFFFFFFFFFFFFLL;
+    } else {
+        int64_t ln = fl->l_len;
+        if (ln < 0) {
+            st = st + ln;
+            en = st - ln;
+        } else {
+            en = st + ln;
+            if (en < st)
+                en = 0x7FFFFFFFFFFFFFFFLL;
+        }
+    }
+    if (st < 0)
+        return WC_EINVAL;
+    *start = st;
+    *end = en;
+    (void)cur;
+    return 0;
+}
+
+static int64_t sys_fcntl_impl(uint64_t fd, uint64_t cmd, uint64_t arg)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_EPERM;
+    if (fd >= PROC_FD_MAX)
+        return WC_EBADF;
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf == NULL)
+        return WC_EBADF;
+
+    switch (cmd) {
+    case WC_F_DUPFD:
+        return fds_dup_from(cur->fds, (int)fd, (int)arg);
+    case WC_F_GETFD:
+        return pf->fdflags;
+    case WC_F_SETFD:
+        pf->fdflags = (int)(arg & WC_FD_CLOEXEC);
+        return 0;
+    case WC_F_GETFL: {
+        int fl = 0;
+        if (pf->kind == PFD_VFS) {
+            fl = pf->flags & (WC_O_ACCMODE | WC_O_NONBLOCK);
+            int live = vfs_get_status_flags(pf->arg);
+            if (live > 0)
+                fl |= live;
+        } else if (pf->kind == PFD_PIPE_R) {
+            fl = WC_O_RDONLY;
+        } else if (pf->kind == PFD_PIPE_W) {
+            fl = WC_O_WRONLY;
+        } else if (pf->kind == PFD_CONSOLE) {
+            fl = pf->arg == 0 ? WC_O_RDONLY : WC_O_WRONLY;
+        }
+        fl |= pf->flags & WC_O_NONBLOCK;
+        return fl;
+    }
+    case WC_F_SETFL: {
+        uint64_t keep = (uint64_t)pf->flags &
+                        ~(uint64_t)(WC_O_APPEND | WC_O_NONBLOCK);
+        pf->flags = (int)(keep | (arg & (WC_O_APPEND | WC_O_NONBLOCK)));
+        if (pf->kind == PFD_VFS) {
+            int r = vfs_set_status_flags(pf->arg, (uint64_t)pf->flags);
+            if (r < 0)
+                return r;
+        }
+        return 0;
+    }
+    case WC_F_GETLK:
+    case WC_F_SETLK:
+    case WC_F_SETLKW: {
+        if (pf->kind != PFD_VFS)
+            return WC_EINVAL;
+        if (arg == 0 || !user_ptr_ok(arg, sizeof(struct wc_flock),
+                                     cmd == WC_F_SETLK || cmd == WC_F_SETLKW))
+            return WC_EFAULT;
+        struct wc_flock fl;
+        if (!copy_from_user_buf(&fl, arg, sizeof fl))
+            return WC_EFAULT;
+        if (fl.l_type != WC_F_RDLCK && fl.l_type != WC_F_WRLCK &&
+            fl.l_type != WC_F_UNLCK)
+            return WC_EINVAL;
+        uint64_t key = 0;
+        int kr = vfs_file_key(pf->arg, &key);
+        if (kr < 0)
+            return kr;
+        int64_t st = 0, en = 0;
+        int rr = lock_range_for(cur, pf->arg, &fl, &st, &en);
+        if (rr < 0)
+            return rr;
+        if (cmd == WC_F_GETLK) {
+            for (int i = 0; i < WC_LOCK_MAX; i++) {
+                struct wc_kern_lock *l = &wc_locks[i];
+                if (!l->used || l->key != key || l->pid == cur->pid)
+                    continue;
+                if (!lock_overlap(st, en, l->start, l->end))
+                    continue;
+                if (fl.l_type == WC_F_RDLCK && l->type == WC_F_RDLCK)
+                    continue;
+                fl.l_type = (int16_t)l->type;
+                fl.l_pid = l->pid;
+                fl.l_start = l->start;
+                fl.l_len = l->end == 0x7FFFFFFFFFFFFFFFLL ? 0 : l->end - l->start;
+                fl.l_whence = WC_SEEK_SET;
+                if (!copy_to_user_buf(arg, &fl, sizeof fl))
+                    return WC_EFAULT;
+                return 0;
+            }
+            fl.l_type = WC_F_UNLCK;
+            if (!copy_to_user_buf(arg, &fl, sizeof fl))
+                return WC_EFAULT;
+            return 0;
+        }
+        if (fl.l_type == WC_F_UNLCK) {
+            for (int i = 0; i < WC_LOCK_MAX; i++) {
+                struct wc_kern_lock *l = &wc_locks[i];
+                if (l->used && l->key == key && l->pid == cur->pid &&
+                    lock_overlap(st, en, l->start, l->end))
+                    l->used = 0;
+            }
+            return 0;
+        }
+        for (int i = 0; i < WC_LOCK_MAX; i++) {
+            struct wc_kern_lock *l = &wc_locks[i];
+            if (!l->used || l->key != key || l->pid == cur->pid)
+                continue;
+            if (!lock_overlap(st, en, l->start, l->end))
+                continue;
+            if (fl.l_type == WC_F_WRLCK || l->type == WC_F_WRLCK)
+                return WC_EAGAIN;
+        }
+        for (int i = 0; i < WC_LOCK_MAX; i++) {
+            struct wc_kern_lock *l = &wc_locks[i];
+            if (l->used && l->key == key && l->pid == cur->pid &&
+                lock_overlap(st, en, l->start, l->end))
+                l->used = 0;
+        }
+        for (int i = 0; i < WC_LOCK_MAX; i++) {
+            if (wc_locks[i].used)
+                continue;
+            wc_locks[i].used = 1;
+            wc_locks[i].key = key;
+            wc_locks[i].pid = cur->pid;
+            wc_locks[i].type = fl.l_type;
+            wc_locks[i].start = st;
+            wc_locks[i].end = en;
+            return 0;
+        }
+        return WC_ENOSPC;
+    }
+    default:
+        return WC_EINVAL;
+    }
 }
 
 /* --- poll / select (v0.1.488) ------------------------------------------ */
@@ -2111,6 +2323,70 @@ void syscall_handler(struct syscall_frame *f)
                                            f->r10, f->r8);
         break;
 
+    case SYS_FCNTL:
+        f->rax = (uint64_t)sys_fcntl_impl(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_SIGACTION: {
+        struct wc_sigaction act, old;
+        memset(&act, 0, sizeof act);
+        memset(&old, 0, sizeof old);
+        if (f->rdi < 1 || f->rdi > 31 || f->rdi == SIGKILL) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (f->rsi != 0) {
+            if (!copy_from_user_buf(&act, f->rsi, sizeof act)) {
+                f->rax = (uint64_t)(int64_t)WC_EFAULT;
+                break;
+            }
+        }
+        if (f->rdx != 0 && !user_ptr_ok(f->rdx, sizeof old, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = proc_sigaction_set((int)f->rdi, f->rsi != 0 ? &act : NULL,
+                                   f->rdx != 0 ? &old : NULL);
+        if (r == 0 && f->rdx != 0 &&
+            !copy_to_user_buf(f->rdx, &old, sizeof old))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGPROCMASK: {
+        uint64_t old = 0;
+        if (f->rdx != 0 && !user_ptr_ok(f->rdx, sizeof old, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = proc_sigprocmask_set((int)f->rdi, f->rsi,
+                                     f->rdx != 0 ? &old : NULL);
+        if (r == 0 && f->rdx != 0 &&
+            !copy_to_user_buf(f->rdx, &old, sizeof old))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGSUSPEND: {
+        int r = proc_sigsuspend(f, f->rdi);
+        if (r != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGWAIT: {
+        int r = proc_sigwait_block(f, f->rdi, f->rsi);
+        if (r != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGRETURN:
+        proc_sigreturn(f);
+        break;
+
     case SYS_LINK: {
         char oldpath[USER_PATH_MAX], newpath[USER_PATH_MAX];
         int64_t er = copy_user_path_resolved(f->rdi, oldpath, sizeof oldpath);
@@ -2129,5 +2405,13 @@ void syscall_handler(struct syscall_frame *f)
                proc_current_pid());
         f->rax = (uint64_t)WC_ENOSYS;
         break;
+    }
+
+    /* Signal delivery point: a pending unblocked signal is acted on before
+     * returning to ring 3, after the syscall result is in the saved frame. */
+    if (proc_scheduler_active()) {
+        int fsig = proc_signal_check_current(f);
+        if (fsig > 0)
+            proc_exit(f, -fsig);
     }
 }

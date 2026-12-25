@@ -1404,6 +1404,56 @@ int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)
     return unixfs_readdir(rpath, index, out);
 }
 
+int vfs_file_key(int fd, uint64_t *key)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL || key == NULL)
+        return WC_EBADF;
+    uint64_t h = 1469598103934665603ULL;
+    if (f->procfs) {
+        h ^= 1;
+        for (const char *s = f->proc_path; *s; s++) {
+            h ^= (uint8_t)*s;
+            h *= 1099511628211ULL;
+        }
+        *key = h;
+        return 0;
+    }
+    if (f->fat) {
+        h ^= 2;
+        h ^= (uint64_t)(unsigned)f->fat_vol;
+        for (const char *s = f->fat_path; *s; s++) {
+            h ^= (uint8_t)*s;
+            h *= 1099511628211ULL;
+        }
+        *key = h;
+        return 0;
+    }
+    if (f->tidx >= 0) {
+        *key = 0x100000000ULL | (uint64_t)(unsigned)f->tidx;
+        return 0;
+    }
+    *key = 0x200000000ULL ^ (uint64_t)(uintptr_t)f->data;
+    return 0;
+}
+
+int vfs_set_status_flags(int fd, uint64_t flags)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    f->append = (flags & WC_O_APPEND) != 0;
+    return 0;
+}
+
+int vfs_get_status_flags(int fd)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    return f->append ? WC_O_APPEND : 0;
+}
+
 int64_t vfs_seek(int fd, int64_t off, int whence)
 {
     struct open_file *f = live_file(fd);
