@@ -2599,6 +2599,159 @@ int proc_current_pid(void)
     return current >= 0 ? table[current].pid : 0;
 }
 
+/* --- /proc/<pid>/fd and maps exports (v0.1.495) ----------------------- */
+static struct proc *proc_by_pid(int pid)
+{
+    for (int i = 0; i < PROC_MAX; i++)
+        if (table[i].state != PROC_FREE && table[i].pid == pid)
+            return &table[i];
+    return NULL;
+}
+
+int proc_fd_list(int pid, int *fds, int cap)
+{
+    struct proc *p = proc_by_pid(pid);
+    if (p == NULL)
+        return WC_ESRCH;
+    if (fds == NULL || cap <= 0)
+        return 0;
+    int n = 0;
+    if (p->state == PROC_EXITED)
+        return 0;
+    for (int i = 0; i < PROC_FD_MAX && n < cap; i++)
+        if (p->fds[i].kind != PFD_FREE)
+            fds[n++] = i;
+    return n;
+}
+
+int proc_fd_target(int pid, int fd, char *out, unsigned cap)
+{
+    struct proc *p = proc_by_pid(pid);
+    if (p == NULL)
+        return WC_ESRCH;
+    if (out == NULL || cap == 0)
+        return WC_EINVAL;
+    if (p->state == PROC_EXITED)
+        return WC_EBADF;
+    struct pfd *pf = fds_get(p->fds, fd);
+    if (pf == NULL)
+        return WC_EBADF;
+    char tmp[160];
+    tmp[0] = '\0';
+    if (pf->kind == PFD_CONSOLE) {
+        small_copy(tmp, sizeof tmp, "/dev/console");
+    } else if (pf->kind == PFD_PIPE_R || pf->kind == PFD_PIPE_W) {
+        small_copy(tmp, sizeof tmp, "pipe:[");
+        unsigned l = (unsigned)strlen(tmp);
+        char num[16];
+        int k = 0;
+        unsigned v = (unsigned)pf->arg;
+        if (v == 0) num[k++] = '0';
+        while (v > 0) { num[k++] = (char)('0' + v % 10); v /= 10; }
+        while (k > 0 && l + 1 < sizeof tmp) tmp[l++] = num[--k];
+        if (l + 1 < sizeof tmp) tmp[l++] = ']';
+        tmp[l] = '\0';
+    } else if (pf->kind == PFD_VFS) {
+        if (vfs_describe_fd(pf->arg, tmp, sizeof tmp) < 0)
+            small_copy(tmp, sizeof tmp, "file");
+    } else {
+        small_copy(tmp, sizeof tmp, "unknown");
+    }
+    unsigned l = (unsigned)strlen(tmp);
+    if (l >= cap) l = cap - 1;
+    memcpy(out, tmp, l);
+    out[l] = '\0';
+    return (int)l;
+}
+
+static void maps_put(char *out, unsigned cap, unsigned *n, const char *s)
+{
+    while (*s && *n + 1 < cap)
+        out[(*n)++] = *s++;
+    out[*n] = '\0';
+}
+static void maps_hex(char *out, unsigned cap, unsigned *n, uint64_t v)
+{
+    char d[20];
+    int k = 0;
+    if (v == 0) d[k++] = '0';
+    while (v > 0) { d[k++] = "0123456789abcdef"[v & 15]; v >>= 4; }
+    while (k > 0 && *n + 1 < cap) out[(*n)++] = d[--k];
+    out[*n] = '\0';
+}
+int proc_pid_maps(int pid, char *out, unsigned cap)
+{
+    struct proc *p = proc_by_pid(pid);
+    if (p == NULL)
+        return WC_ESRCH;
+    if (out == NULL || cap == 0)
+        return WC_EINVAL;
+    unsigned n = 0;
+    out[0] = '\0';
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *v = &p->vma[i];
+        if (!v->used)
+            continue;
+        uint64_t e = v->start + v->pages * 0x1000ULL;
+        maps_hex(out, cap, &n, v->start);
+        maps_put(out, cap, &n, "-");
+        maps_hex(out, cap, &n, e);
+        maps_put(out, cap, &n, " ");
+        char perm[5];
+        perm[0] = (v->prot & WC_PROT_READ) ? 'r' : '-';
+        perm[1] = (v->prot & WC_PROT_WRITE) ? 'w' : '-';
+        perm[2] = (v->prot & WC_PROT_EXEC) ? 'x' : '-';
+        perm[3] = v->shared ? 's' : 'p';
+        perm[4] = '\0';
+        maps_put(out, cap, &n, perm);
+        maps_put(out, cap, &n, " ");
+        maps_hex(out, cap, &n, v->file_off);
+        maps_put(out, cap, &n, " 00:00 0 ");
+        maps_put(out, cap, &n, v->is_file ? "[file]" : "[anon]");
+        maps_put(out, cap, &n, "\n");
+    }
+    /* Image and stack leaf pages that are not part of a VMA, grouped into
+     * contiguous ranges with the same protection. */
+    for (unsigned i = 0; i < p->npages; i++) {
+        uint64_t va = p->pages[i].va;
+        if (proc_find_vma(p, va) != NULL)
+            continue;
+        int prev = 0;
+        for (unsigned j = 0; j < p->npages; j++)
+            if (p->pages[j].va + 0x1000ULL == va &&
+                proc_find_vma(p, p->pages[j].va) == NULL)
+                prev = 1;
+        if (prev)
+            continue;
+        int w = p->pages[i].writable;
+        uint64_t end = va + 0x1000ULL;
+        for (;;) {
+            int found = 0;
+            for (unsigned j = 0; j < p->npages; j++) {
+                if (p->pages[j].va == end && p->pages[j].writable == w &&
+                    !p->pages[j].shared &&
+                    proc_find_vma(p, end) == NULL) {
+                    found = 1;
+                    break;
+                }
+            }
+            if (!found)
+                break;
+            end += 0x1000ULL;
+        }
+        maps_hex(out, cap, &n, va);
+        maps_put(out, cap, &n, "-");
+        maps_hex(out, cap, &n, end);
+        maps_put(out, cap, &n, w ? " rw-p 00000000 00:00 0 " : " r-xp 00000000 00:00 0 ");
+        if (end > USER_STACK_BOTTOM && va < USER_STACK_TOP)
+            maps_put(out, cap, &n, "[stack]");
+        else
+            maps_put(out, cap, &n, "[image]");
+        maps_put(out, cap, &n, "\n");
+    }
+    return (int)n;
+}
+
 int proc_get_info(int pid, struct wc_proc_info *out)
 {
     if (out == 0)

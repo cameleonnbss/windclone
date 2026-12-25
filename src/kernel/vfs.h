@@ -210,5 +210,6 @@ unsigned vfs_open_count(void);
 int vfs_release_pid(int pid);
 
 int vfs_get_status_flags(int fd);
+int vfs_describe_fd(int fd, char *out, unsigned cap);
 
 #endif

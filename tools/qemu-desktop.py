@@ -13959,6 +13959,14 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"mmaptest: mprotect ok", 60)
         mark, _ = wait_serial_after(mark, r"mmaptest: ALL OK", 30)
         wait_serial_after(mark, r"shell: mmaptest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("systest\n")
+        mark, _ = wait_serial_after(mark, r"systest: proc fd ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: proc maps ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: sys hostname write ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: sys tree ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: systest exited with 0", 30)
         if shot:
             mon.shot(shot)
     finally:

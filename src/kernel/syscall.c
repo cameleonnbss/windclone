@@ -32,6 +32,7 @@
 
 #include "syscall.h"
 #include "vfs.h"
+#include "procfs.h"
 #include "usermode.h"
 #include "disk.h"
 #include "proc.h"
@@ -1121,7 +1122,7 @@ static int64_t sys_uname(uint64_t uout)
     struct wc_utsname u;
     memset(&u, 0, sizeof u);
     const char *vals[6] = {
-        "Linux", "windclone", WC_VERSION, "WindClone Unix #1",
+        "Linux", procfs_hostname(), WC_VERSION, "WindClone Unix #1",
         "x86_64", "(none)"
     };
     char *fields[6] = { u.sysname, u.nodename, u.release, u.version,

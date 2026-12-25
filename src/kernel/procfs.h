@@ -17,5 +17,10 @@ int procfs_isdir(const char *path);
 uint64_t procfs_size(const char *path);
 int64_t procfs_read(const char *path, uint64_t off, void *buf, uint64_t len);
 int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out);
+int procfs_writable(const char *path);
+int64_t procfs_write(const char *path, const void *buf, uint64_t len);
+int64_t procfs_readlink(const char *path, char *buf, size_t cap);
+int procfs_islink(const char *path);
+const char *procfs_hostname(void);
 
 #endif

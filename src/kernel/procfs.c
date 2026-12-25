@@ -14,8 +14,117 @@
 #include "version.h"
 #include "string.h"
 
+static const char *strip(const char *p);
+
 #define PF_BUF 4096
-#define PROC_CHILD_MAX 4
+#define PROC_CHILD_MAX 8
+
+static char sys_hostname[64] = "windclone";
+
+const char *procfs_hostname(void)
+{
+    return sys_hostname;
+}
+
+/* Static sysfs tree describing the hardware the kernel knows about. */
+struct sys_node {
+    const char *path;
+    int isdir;
+    const char *data;
+};
+static const struct sys_node sys_nodes[] = {
+    /* /sys/class */
+    { "sys/class/net", 1, NULL },
+    { "sys/class/net/eth0", 1, NULL },
+    { "sys/class/net/eth0/address", 0, "52:54:00:12:34:56\n" },
+    { "sys/class/net/eth0/operstate", 0, "up\n" },
+    { "sys/class/net/eth0/mtu", 0, "1500\n" },
+    { "sys/class/net/eth0/type", 0, "1\n" },
+    { "sys/class/net/eth0/uevent", 0, "INTERFACE=eth0\nIFINDEX=2\n" },
+    { "sys/class/tty", 1, NULL },
+    { "sys/class/tty/tty0", 1, NULL },
+    { "sys/class/tty/tty0/active", 0, "1\n" },
+    { "sys/class/tty/ttyS0", 1, NULL },
+    { "sys/class/tty/ttyS0/type", 0, "serial\n" },
+    { "sys/class/block", 1, NULL },
+    { "sys/class/block/sr0", 1, NULL },
+    { "sys/class/block/sr0/dev", 0, "11:0\n" },
+    { "sys/class/block/sr0/ro", 0, "1\n" },
+    { "sys/class/block/sr0/size", 0, "0\n" },
+    { "sys/class/graphics", 1, NULL },
+    { "sys/class/graphics/fb0", 1, NULL },
+    { "sys/class/graphics/fb0/name", 0, "vga\n" },
+    { "sys/class/graphics/fb0/virtual_size", 0, "1024,768\n" },
+    { "sys/class/input", 1, NULL },
+    { "sys/class/input/input0", 1, NULL },
+    { "sys/class/input/input0/name", 0, "AT Translated Set 2 keyboard\n" },
+    { "sys/class/rtc", 1, NULL },
+    { "sys/class/rtc/rtc0", 1, NULL },
+    { "sys/class/rtc/rtc0/name", 0, "rtc_cmos\n" },
+    /* /sys/devices */
+    { "sys/devices/platform", 1, NULL },
+    { "sys/devices/platform/serial8250", 1, NULL },
+    { "sys/devices/platform/serial8250/uevent", 0, "DRIVER=serial8250\n" },
+    { "sys/devices/platform/serial8250/tty", 1, NULL },
+    { "sys/devices/platform/serial8250/tty/ttyS0", 1, NULL },
+    { "sys/devices/platform/serial8250/tty/ttyS0/dev", 0, "4:64\n" },
+    { "sys/devices/platform/i8042", 1, NULL },
+    { "sys/devices/platform/i8042/serio0", 1, NULL },
+    { "sys/devices/platform/i8042/serio0/input", 1, NULL },
+    { "sys/devices/platform/i8042/serio0/input/input0", 1, NULL },
+    { "sys/devices/platform/i8042/serio0/input/input0/name", 0, "AT Translated Set 2 keyboard\n" },
+    { "sys/devices/pci0000:00", 1, NULL },
+    { "sys/devices/pci0000:00/0000:00:01.0", 1, NULL },
+    { "sys/devices/pci0000:00/0000:00:01.0/vendor", 0, "0x8086\n" },
+    { "sys/devices/pci0000:00/0000:00:01.0/device", 0, "0x100e\n" },
+    { "sys/devices/pci0000:00/0000:00:01.0/net", 1, NULL },
+    { "sys/devices/pci0000:00/0000:00:01.0/net/eth0", 1, NULL },
+    { "sys/devices/pci0000:00/0000:00:01.0/net/eth0/address", 0, "52:54:00:12:34:56\n" },
+    { "sys/devices/virtual", 1, NULL },
+    { "sys/devices/virtual/block", 1, NULL },
+    { "sys/devices/virtual/block/sr0", 1, NULL },
+    { "sys/devices/virtual/block/sr0/dev", 0, "11:0\n" },
+    { "sys/devices/virtual/tty", 1, NULL },
+    { "sys/devices/virtual/tty/tty0", 1, NULL },
+    { "sys/devices/virtual/graphics", 1, NULL },
+    { "sys/devices/virtual/graphics/fb0", 1, NULL },
+    { "sys/devices/virtual/graphics/fb0/name", 0, "vga\n" },
+    { "sys/devices/system", 1, NULL },
+    { "sys/devices/system/cpu", 1, NULL },
+    { "sys/devices/system/cpu/cpu0", 1, NULL },
+    { "sys/devices/system/cpu/cpu0/uevent", 0, "MODALIAS=cpu:type:x86\n" },
+};
+
+static const struct sys_node *sys_node_find(const char *path)
+{
+    const char *p = strip(path);
+    for (unsigned i = 0; i < sizeof sys_nodes / sizeof sys_nodes[0]; i++)
+        if (strcmp(p, sys_nodes[i].path) == 0)
+            return &sys_nodes[i];
+    return NULL;
+}
+
+/* If `dir` is the parent of node path, write the basename into out. */
+static int sys_node_child(const char *dir, const char *nodepath,
+                          char *out, unsigned cap)
+{
+    const char *d = strip(dir);
+    size_t dl = strlen(d);
+    if (strncmp(nodepath, d, dl) != 0 || nodepath[dl] != '/')
+        return 0;
+    const char *rest = nodepath + dl + 1;
+    if (rest[0] == '\0')
+        return 0;
+    for (const char *q = rest; *q; q++)
+        if (*q == '/')
+            return 0;
+    unsigned l = (unsigned)strlen(rest);
+    if (l >= cap)
+        l = cap - 1;
+    memcpy(out, rest, l);
+    out[l] = '\0';
+    return 1;
+}
 
 static const char *strip(const char *p)
 {
@@ -42,7 +151,8 @@ static const char *sys_files[] = {
 static const char *proc_dirs[] = { "proc" };
 static const char *sys_dirs[] = { "sys", "sys/kernel", "sys/class",
                                    "sys/devices" };
-static const char *pid_files[] = { "status", "stat", "comm", "cmdline" };
+static const char *pid_files[] = { "status", "stat", "comm", "cmdline",
+                                   "maps", "fd" };
 
 static int in_list(const char *path, const char *const *list, unsigned n)
 {
@@ -94,7 +204,55 @@ static int parse_proc_pid(const char *path, int *pid, const char **rest)
 
 static int pid_file_ok(const char *file)
 {
+    if (strcmp(file, "fd") == 0)
+        return 0;
     return in_list(file, pid_files, sizeof pid_files / sizeof pid_files[0]);
+}
+
+static int proc_pid_fd_dir(const char *path, int *pid_out)
+{
+    int pid;
+    const char *rest = NULL;
+    if (!parse_proc_pid(path, &pid, &rest))
+        return 0;
+    if (rest == NULL || strcmp(rest, "fd") != 0)
+        return 0;
+    if (!proc_entry_find(pid, NULL))
+        return 0;
+    if (pid_out != NULL)
+        *pid_out = pid;
+    return 1;
+}
+
+static int proc_pid_fd_entry(const char *path, int *pid_out, int *fd_out)
+{
+    int pid;
+    const char *rest = NULL;
+    if (!parse_proc_pid(path, &pid, &rest))
+        return 0;
+    if (rest == NULL || strncmp(rest, "fd/", 3) != 0)
+        return 0;
+    const char *p = rest + 3;
+    int v = 0, digits = 0;
+    while (*p >= '0' && *p <= '9') {
+        if (digits >= 4)
+            return 0;
+        v = v * 10 + (*p - '0');
+        p++;
+        digits++;
+    }
+    if (digits == 0 || *p != '\0')
+        return 0;
+    if (!proc_entry_find(pid, NULL))
+        return 0;
+    char tmp[160];
+    if (proc_fd_target(pid, v, tmp, sizeof tmp) < 0)
+        return 0;
+    if (pid_out != NULL)
+        *pid_out = pid;
+    if (fd_out != NULL)
+        *fd_out = v;
+    return 1;
 }
 
 static int proc_pid_dir(const char *path)
@@ -139,6 +297,12 @@ int procfs_exists(const char *path)
         return 1;
     if (proc_pid_file(path, NULL))
         return 1;
+    if (proc_pid_fd_dir(path, NULL))
+        return 1;
+    if (proc_pid_fd_entry(path, NULL, NULL))
+        return 1;
+    if (sys_node_find(path) != NULL)
+        return 1;
     return 0;
 }
 
@@ -150,7 +314,63 @@ int procfs_isdir(const char *path)
         return 1;
     if (in_list(path, sys_dirs, sizeof sys_dirs / sizeof sys_dirs[0]))
         return 1;
-    return proc_pid_dir(path);
+    if (proc_pid_dir(path) || proc_pid_fd_dir(path, NULL))
+        return 1;
+    const struct sys_node *sn = sys_node_find(path);
+    if (sn != NULL)
+        return sn->isdir;
+    return 0;
+}
+
+int procfs_islink(const char *path)
+{
+    return path != NULL && proc_pid_fd_entry(path, NULL, NULL);
+}
+
+int procfs_writable(const char *path)
+{
+    return path != NULL && eq(path, "sys/kernel/hostname");
+}
+
+int64_t procfs_write(const char *path, const void *buf, uint64_t len)
+{
+    if (!procfs_writable(path))
+        return WC_EPERM;
+    if (buf == NULL && len > 0)
+        return WC_EFAULT;
+    if (len == 0)
+        return 0;
+    uint64_t orig = len;
+    const char *s = (const char *)buf;
+    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' ||
+                       s[len - 1] == ' ' || s[len - 1] == '\t'))
+        len--;
+    if (len == 0)
+        return WC_EINVAL;
+    if (len >= sizeof sys_hostname)
+        len = sizeof sys_hostname - 1;
+    memcpy(sys_hostname, s, (size_t)len);
+    sys_hostname[len] = '\0';
+    return (int64_t)orig;
+}
+
+int64_t procfs_readlink(const char *path, char *buf, size_t cap)
+{
+    int pid, fd;
+    if (!proc_pid_fd_entry(path, &pid, &fd))
+        return WC_EINVAL;
+    if (buf == NULL || cap == 0)
+        return WC_EINVAL;
+    char tmp[160];
+    int l = proc_fd_target(pid, fd, tmp, sizeof tmp);
+    if (l < 0)
+        return l;
+    size_t n = (size_t)l;
+    if (n >= cap)
+        n = cap - 1;
+    memcpy(buf, tmp, n);
+    buf[n] = '\0';
+    return l;
 }
 
 /* --- tiny append-only formatter --------------------------------------- */
@@ -313,8 +533,23 @@ static unsigned generate(char *out, unsigned cap, const char *path)
     if (proc_pid_file(path, &pid)) {
         const char *rest = "";
         parse_proc_pid(path, &pid, &rest);
+        if (strcmp(rest, "maps") == 0) {
+            char mb[2048];
+            if (proc_pid_maps(pid, mb, sizeof mb) >= 0)
+                sj(&b, mb);
+            return b.n;
+        }
         generate_pid_file(&b, pid, rest);
         return b.n;
+    }
+    {
+        int fdp = 0, fd = 0;
+        if (proc_pid_fd_entry(path, &fdp, &fd)) {
+            char tmp[160];
+            if (proc_fd_target(fdp, fd, tmp, sizeof tmp) >= 0)
+                sj(&b, tmp);
+            return b.n;
+        }
     }
 
     if (eq(path, "proc/cpuinfo")) {
@@ -391,12 +626,20 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         return b.n;
     }
     if (eq(path, "sys/kernel/hostname")) {
-        sj(&b, "windclone\n");
+        sj(&b, sys_hostname);
+        sj(&b, "\n");
         return b.n;
     }
     if (eq(path, "sys/kernel/uptime")) {
         fmt_uptime(&b); sj(&b, "\n");
         return b.n;
+    }
+    {
+        const struct sys_node *sn = sys_node_find(path);
+        if (sn != NULL && !sn->isdir && sn->data != NULL) {
+            sj(&b, sn->data);
+            return b.n;
+        }
     }
     return 0;
 }
@@ -494,9 +737,22 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
         rest[0] == '\0' && proc_entry_find(pid, NULL)) {
         if (index >= PROC_CHILD_MAX)
             return WC_ENOENT;
+        const char *nm = pid_files[index];
+        if (strcmp(nm, "fd") == 0)
+            return fill_de(out, nm, 0, 1);
         char child[96];
-        mk_child(child, sizeof child, dir, pid_files[index]);
-        return fill_de(out, pid_files[index], procfs_size(child), 0);
+        mk_child(child, sizeof child, dir, nm);
+        return fill_de(out, nm, procfs_size(child), 0);
+    }
+
+    if (proc_pid_fd_dir(dir, &pid)) {
+        int fds[64];
+        int n = proc_fd_list(pid, fds, 64);
+        if (n < 0 || index >= (uint64_t)n)
+            return WC_ENOENT;
+        char nm[16];
+        fmt_pid(nm, sizeof nm, fds[index]);
+        return fill_de(out, nm, 0, 0);
     }
 
     if (eq(dir, "sys")) {
@@ -515,6 +771,20 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
         char child[96];
         mk_child(child, sizeof child, dir, names[index]);
         return fill_de(out, names[index], procfs_size(child), 0);
+    }
+    {
+        char nm[WC_NAME_MAX];
+        for (unsigned i = 0; i < sizeof sys_nodes / sizeof sys_nodes[0]; i++) {
+            if (!sys_node_child(dir, sys_nodes[i].path, nm, sizeof nm))
+                continue;
+            if (index > 0) {
+                index--;
+                continue;
+            }
+            uint64_t sz = sys_nodes[i].isdir || sys_nodes[i].data == NULL
+                          ? 0 : (uint64_t)strlen(sys_nodes[i].data);
+            return fill_de(out, nm, sz, sys_nodes[i].isdir);
+        }
     }
     return WC_ENOENT;
 }

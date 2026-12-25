@@ -48,7 +48,19 @@ struct open_file {
     int             append;    /* WC_O_APPEND: write at current end             */
     char            proc_path[TMPFS_NAME_MAX];
     char            fat_path[VFS_FAT_PATH_MAX];
+    char            open_path[TMPFS_NAME_MAX];
 };
+
+static void set_open_path(struct open_file *f, const char *p)
+{
+    if (p == NULL)
+        p = "";
+    size_t n = strlen(p);
+    if (n >= sizeof f->open_path)
+        n = sizeof f->open_path - 1;
+    memcpy(f->open_path, p, n);
+    f->open_path[n] = '\0';
+}
 
 static struct open_file slots[VFS_MAX_OPEN];
 static uint8_t fat_bufs[VFS_MAX_OPEN][VFS_FAT_FILE_MAX];
@@ -313,6 +325,8 @@ int64_t vfs_link(const char *oldpath, const char *newpath)
 
 int64_t vfs_readlink(const char *path, char *buf, size_t cap)
 {
+    if (path != NULL && procfs_islink(path))
+        return procfs_readlink(path, buf, cap);
     int li = link_find(path);
     if (li < 0 || !links[li].symlink)
         return WC_EINVAL;
@@ -543,6 +557,7 @@ static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags)
     f->fat_vol = fv;
     f->fat_dirty = want_write && (trunc || !exists) ? 1 : 0;
     memcpy(f->fat_path, rel, strlen(rel) + 1);
+    set_open_path(f, rel);
     f->data = buf;
     f->writable = want_write ? buf : NULL;
     f->tidx = -1;
@@ -607,9 +622,10 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     const int trunc  = (flags & WC_O_TRUNC) != 0;
     const int append = (flags & WC_O_APPEND) != 0;
 
-    /* Virtual /proc and /sys files: read-only, generated on demand. */
+    /* Virtual /proc and /sys files: generated on demand; a few /sys knobs
+     * accept writes. */
     if (procfs_exists(path)) {
-        if (want_write)
+        if (want_write && !procfs_writable(path))
             return WC_EPERM;
         if (create && excl)
             return WC_EEXIST;
@@ -628,6 +644,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
             pl = sizeof f->proc_path - 1;
         memcpy(f->proc_path, path, pl);
         f->proc_path[pl] = '\0';
+        set_open_path(f, path);
         return (int64_t)(3 + (int)(f - slots));
     }
 
@@ -660,6 +677,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         f->gen      = 0;
         f->size     = file->size;
         f->offset   = 0;
+        set_open_path(f, path);
         return (int64_t)(3 + (int)(f - slots));
     }
 
@@ -712,6 +730,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     f->size     = tmpfs_size(idx);
     f->append   = append && want_write;
     f->offset   = f->append ? current_size(f) : 0;
+    set_open_path(f, path);
     return (int64_t)(3 + (int)(f - slots));
 }
 
@@ -1062,7 +1081,15 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
         return WC_EBADF;
     if (buf == NULL)
         return WC_EFAULT;
-    if (f->procfs || f->writable == NULL)
+    if (f->procfs) {
+        if (!procfs_writable(f->proc_path))
+            return WC_EBADF;
+        int64_t wr = procfs_write(f->proc_path, buf, len);
+        if (wr > 0)
+            f->offset += (uint64_t)wr;
+        return wr;
+    }
+    if (f->writable == NULL)
         return WC_EBADF;      /* read-only object or read-only open */
     if (f->append)
         f->offset = current_size(f);
@@ -1879,4 +1906,21 @@ int64_t vfs_rename(const char *from, const char *to)
             link_retarget_flat(oldflat, newflat);
     }
     return r;
+}
+
+int vfs_describe_fd(int fd, char *out, unsigned cap)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (out == NULL || cap == 0)
+        return WC_EINVAL;
+    const char *src = f->open_path[0] ? f->open_path :
+                      (f->procfs ? f->proc_path : "file");
+    unsigned l = (unsigned)strlen(src);
+    if (l >= cap)
+        l = cap - 1;
+    memcpy(out, src, l);
+    out[l] = '\0';
+    return 0;
 }

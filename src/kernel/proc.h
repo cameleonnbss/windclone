@@ -300,6 +300,9 @@ int  proc_sigprocmask_set(int how, uint64_t set, uint64_t *old);
 int  proc_sigsuspend(struct syscall_frame *f, uint64_t mask);
 int  proc_sigwait_block(struct syscall_frame *f, uint64_t set, uint64_t uout);
 void proc_sigreturn(struct syscall_frame *f);
+int  proc_fd_list(int pid, int *fds, int cap);
+int  proc_fd_target(int pid, int fd, char *out, unsigned cap);
+int  proc_pid_maps(int pid, char *out, unsigned cap);
 
 /* --- poll / select waiters (v0.1.493) ---------------------------------- */
 void proc_poll_block(struct syscall_frame *f);
