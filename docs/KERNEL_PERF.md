@@ -337,7 +337,7 @@ scenario waits for that line; without it every cycle was a miss even though
 the VFS slot was freed, so the window pool filled and the scenario failed.
 Local `killclean`: 20/20 kills, 0 misses, 0 leaks.
 
-## MicroPython complete: floats, Disk imports, REPL, slices (0.1.496)
+## MicroPython complete: floats, Disk imports, REPL, slices (0.1.498)
 
 `/bin/mpy` now enables `MICROPY_FLOAT_IMPL_DOUBLE`, external imports, `open()`
 and the REPL helper. Float arithmetic uses SSE2 because the x86_64 SysV ABI
