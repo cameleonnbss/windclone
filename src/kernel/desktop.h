@@ -124,6 +124,7 @@ void desktop_open_video(void);
 void desktop_open_camera(void);
 void desktop_open_contacts(void);
 void desktop_open_phone(void);
+void desktop_open_todo(void);
 void desktop_snip_begin(int mode);
 void desktop_launch_app(const char *name);
 void desktop_open_file(const char *path);

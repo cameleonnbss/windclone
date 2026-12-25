@@ -29,9 +29,11 @@ PROC = [None]
 CAMERA_RECT = (120, 70, 780, 560)
 CONTACTS_RECT = (130, 90, 760, 520)
 PHONE_RECT = (140, 80, 760, 540)
+TODO_RECT = (130, 85, 760, 520)
 ICON_CAMERA = (294, 58)
 ICON_CONTACTS = (374, 58)
 ICON_PHONE = (454, 58)
+ICON_TODO = (534, 58)
 
 
 def spawn(iso, disk):
@@ -292,6 +294,52 @@ def test_phone(m, W, H):
     close_window(m, PHONE_RECT, r"phone: closed")
 
 
+def test_todo(m, W, H):
+    # --- Desktop icon launch: lists, add, check, due date ---
+    open_from_desktop(m, ICON_TODO, r"todo: opened")
+    wait_serial(r"todo: seeded 4 tasks in /Users/user/todo\.txt")
+    wait_serial(r"todo: saved 4 tasks in /Users/user/todo\.txt")
+    x, y, w, h = TODO_RECT
+    cx, cy = x + 1, y + qd.TITLE_H
+    # Liste Travail (deuxième entrée de la barre latérale).
+    mark = len(read_log())
+    m.click(cx + 100, cy + 72 + 46 + 20)
+    wait_serial(r"todo: list travail", 10, after=mark)
+    # Bouton + Ajouter puis saisie clavier.
+    ax, ay = cx + w - 136, cy + 18
+    mark = len(read_log())
+    m.click(ax + 56, ay + 16)
+    wait_serial(r"todo: add focus", 10, after=mark)
+    m.type_text("Appeler le garage")
+    m.key("ret")
+    _, mm = wait_serial(r"todo: added Appeler le garage list=travail due=(\d{4}-\d{2}-\d{2}) tasks=5", 15, after=mark)
+    due0 = mm.group(1)
+    wait_serial(r"todo: saved 5 tasks in /Users/user/todo\.txt", 10, after=mark)
+    # Première ligne de Travail : cocher la tâche.
+    rx = cx + 228 + 18
+    rw = (w - 248) - 36
+    ty0 = cy + 82
+    mark = len(read_log())
+    m.click(rx + 26, ty0 + 26)
+    wait_serial(r"todo: toggle Envoyer le rapport hebdo done=1", 10, after=mark)
+    wait_serial(r"todo: saved 5 tasks in /Users/user/todo\.txt", 10, after=mark)
+    # Deuxième ligne : cliquer l'échéance pour la décaler d'un jour.
+    mark = len(read_log())
+    m.click(rx + rw - 63, ty0 + 58 + 26)
+    _, md = wait_serial(r"todo: due Appeler le garage (\d{4}-\d{2}-\d{2})", 10, after=mark)
+    assert md.group(1) != due0, "due date did not advance"
+    wait_serial(r"todo: saved 5 tasks in /Users/user/todo\.txt", 10, after=mark)
+    time.sleep(0.4)
+    close_window(m, TODO_RECT, r"todo: closed")
+    # --- Start menu launch: reload from /Users/user/todo.txt ---
+    open_from_start(m, "todo", r"todo: opened")
+    wait_serial(r"todo: loaded 5 tasks from /Users/user/todo\.txt")
+    wait_serial(r"todo: task \d+ list=travail done=1 due=\d{4}-\d{2}-\d{2} title=Envoyer le rapport hebdo")
+    wait_serial(r"todo: task \d+ list=travail done=0 due=\d{4}-\d{2}-\d{2} title=Appeler le garage")
+    time.sleep(0.4)
+    close_window(m, TODO_RECT, r"todo: closed")
+
+
 def main():
     if len(sys.argv) < 2:
         print("usage: apps5-test.py <iso> [disk]", file=sys.stderr)
@@ -310,6 +358,8 @@ def main():
         print("apps5-test: OK contacts")
         test_phone(m, W, H)
         print("apps5-test: OK phone")
+        test_todo(m, W, H)
+        print("apps5-test: OK todo")
     finally:
         quit(proc, m)
 
