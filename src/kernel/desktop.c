@@ -1813,7 +1813,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_EXPLORER) return WC_ICON_EXPLORER;
     if (kind == WIN_CALC) return WC_ICON_CALC_APP;
     if (kind == WIN_NOTE) return WC_ICON_NOTEPAD;
-    if (kind == WIN_PAINT) return WC_ICON_PHOTOS;
+    if (kind == WIN_PAINT) return WC_ICON_PAINT_APP;
     if (kind == WIN_TASKMGR) return WC_ICON_SYSTEM;
     if (kind == WIN_EVENTLOG) return WC_ICON_SYSTEM;
     if (kind == WIN_MEDIA) return WC_ICON_FILE_VIDEO;
@@ -1877,6 +1877,7 @@ static struct {
     { 28, 586, "Téléphone", WIN_PHONE, 1 },
     { 108, 586, "To Do", WIN_TODO, 1 },
     { 188, 512, "Calculatrice", WIN_CALC, 1 },
+    { 268, 512, "Paint", WIN_PAINT, 1 },
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
 static int icon_removed[16];
@@ -6862,7 +6863,7 @@ static void search_rebuild(void)
     /* Apps. */
     struct { const char *name; int icon; } apps[] = {
         { "Invite de commandes", WC_ICON_TERMINAL },
-        { "Paint", WC_ICON_PHOTOS },
+        { "Paint", WC_ICON_PAINT_APP },
         { "Paramètres", WC_ICON_SETTINGS },
         { "Bloc-notes", WC_ICON_NOTEPAD },
         { "Explorateur de fichiers", WC_ICON_EXPLORER },
@@ -11390,6 +11391,17 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_CALC) {
                 open_fixed(WIN_CALC);
                 calcwin_open();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
+            if (w->kind == WIN_PAINT) {
+                open_fixed(WIN_PAINT);
+                paint_open();
                 klog("wm: %s opened from icon", icons[i].label);
                 klog("wm: window opened from icon");
                 sel_icon = -1;

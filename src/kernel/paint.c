@@ -150,7 +150,7 @@ static int  has_file = 0;
 static int dialog = 0;
 static int dlg_overwrite = 0;
 static char dlg_overwrite_target[160];
-static char dlg_dir[128] = "/docs";
+static char dlg_dir[128] = "/Users/user";
 static char dlg_buf[128];
 static int  dlg_len = 0;
 static int  dlg_sel = 0;
@@ -518,7 +518,7 @@ static void dlg_goto(const char *dir) {
 static void dlg_open(int kind, const char *dir) {
     dialog = kind;
     if (dir && dir[0]) copy_n(dlg_dir, dir, sizeof dlg_dir);
-    else copy_n(dlg_dir, "/docs", sizeof dlg_dir);
+    else copy_n(dlg_dir, "/Users/user", sizeof dlg_dir);
     dlg_buf[0] = '\0'; dlg_len = 0; dlg_sel = 0;
     dlg_refresh();
     serial_write(kind == 1 ? "paint: save as (type name, Enter)\n"
@@ -1229,7 +1229,8 @@ void paint_open(void) {
     canvas_clear();
     filename[0] = '\0'; filename_len = 0; has_file = 0;
     dialog = 0; dlg_buf[0] = '\0'; dlg_len = 0; dlg_sel = 0;
-    copy_n(dlg_dir, "/docs", sizeof dlg_dir);
+    vfs_mkdir("/Users/user");
+    copy_n(dlg_dir, "/Users/user", sizeof dlg_dir);
     color_idx = 0; brush = 2; eraser = 0; tool = 0;
     sample_color = 0; color_sampled = 0;
     clip_valid = 0; sel_dragging = 0; sel_moving = 0; text_edit = 0; text_len = 0; text_buf[0] = '\0';
@@ -1240,6 +1241,7 @@ void paint_open(void) {
     paint_dirty = 0;
     drop_pending = 0;
     serial_write("paint: opened\n");
+    serial_write("paint: dossier enregistrement /Users/user\n");
 }
 void paint_open_file(const char *path) {
     paint_open();

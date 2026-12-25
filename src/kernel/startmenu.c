@@ -63,7 +63,7 @@ static const struct pin {
     { "Gestionnaire des tâches", WC_ICON_SYSTEM, SM_ACT_PROGRAM, "tasklist" },
     { "WordPad",      WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "wordpad" },
     { "Météo",        WC_ICON_NETWORK_GLOBE, SM_ACT_PROGRAM, "weather" },
-    { "Paint",        WC_ICON_PHOTOS,    SM_ACT_PAINT,     NULL },
+    { "Paint",        WC_ICON_PAINT_APP, SM_ACT_PAINT,     NULL },
 };
 #define PIN_N ((int)(sizeof pins / sizeof pins[0]))
 
