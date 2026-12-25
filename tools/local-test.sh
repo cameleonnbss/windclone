@@ -344,6 +344,9 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "tmpfs: write, read-back, eexist, eperm and stale-fd checks passed" \
             "elf64, entry" "hello from ring 3" \
             "step: userland ok (elf64 + ring 3 round trip)" \
+            "expr: 2+3*4 = 14" "expr: (1+2)*3 = 9" \
+            "expr: error: division by zero" "expr: error: syntax error" \
+            "step: cxx ok (C++ objects, RAII, exceptions in ring 3)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \
             "\\[motd\\] closed. bytes read: " \
             "\\[motd\\] read after close returned -9" \

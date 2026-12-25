@@ -303,6 +303,21 @@ static void cpu_enable_sse(void)
     __asm__ volatile("fninit\n\tldmxcsr %0" : : "m"(mxcsr_init) : "memory");
 }
 
+/* Point IA32_FS_BASE at the per-address-space TLS anchor page (mapped by
+ * usermode.c / proc.c at USER_TLS_ADDR). Ring-3 code built by the host
+ * compiler reads %fs:0x28 as its stack-protector canary; with FS base 0 that
+ * load faults at address 0x28. This is also the landing spot for future
+ * userland TLS, and every address space uses the same virtual page. */
+static void cpu_enable_user_tls(void)
+{
+    uint32_t lo = (uint32_t)(USER_TLS_ADDR & 0xFFFFFFFFULL);
+    uint32_t hi = (uint32_t)(USER_TLS_ADDR >> 32);
+    __asm__ volatile("wrmsr" : : "c"(0xC0000100u), "a"(lo), "d"(hi));
+    serial_write("cpu: user TLS base ");
+    serial_write_hex(USER_TLS_ADDR);
+    serial_write(" (fs:0x28 canary for C++ runtime)\n");
+}
+
 /* Limine enters us on a small boot stack that sits just above its own page
  * tables.  Our call chain is deep enough to cross into that table frame and
  * corrupt the kernel's P4 (seen when the kernel grew past 7 MiB of .bss).
@@ -439,6 +454,7 @@ void kmain_c(void)
 
     /* SSE state for the freestanding JavaScript engine (Duktape). */
     cpu_enable_sse();
+    cpu_enable_user_tls();
     proc_fx_init();
 
     /* 7. Phase 3 - input & devices. PCI first: pure port I/O, no
@@ -952,6 +968,32 @@ void kmain_c(void)
                     }
                 }
                 serial_write("step: userland ok (elf64 + ring 3 round trip)\n");
+
+                /* v0.1.479: the first C++ program, /bin/expr. It is a real
+                 * C++17 component (virtual Node tree, RAII UniquePtr, throw/
+                 * catch ExprError) linked against the freestanding runtime in
+                 * src/user/cxx/. The two valid inputs must exit 0; the two
+                 * error inputs must leave through the catch block with code 2
+                 * -- a C++ exception that fails to unwind would kill the run
+                 * with a negative fault code and stop the boot here. */
+                {
+                    static const struct { const char *expr; int code; } cxx_cases[] = {
+                        { "2+3*4", 0 },
+                        { "(1+2)*3", 0 },
+                        { "10/0", 2 },
+                        { "1+", 2 },
+                    };
+                    serial_write("cxx: ring 3 expression selftest (objects, RAII, exceptions)\n");
+                    for (unsigned ci = 0;
+                         ci < sizeof cxx_cases / sizeof cxx_cases[0]; ci++) {
+                        const char *cxx_argv[2] = { "expr", cxx_cases[ci].expr };
+                        int code = -999;
+                        if (usermode_run("/bin/expr", &code, 2, cxx_argv) != 0 ||
+                            code != cxx_cases[ci].code)
+                            panic("cxx: /bin/expr boot selftest failed");
+                    }
+                    serial_write("step: cxx ok (C++ objects, RAII, exceptions in ring 3)\n");
+                }
 
                 /* Phase 5's real prize: two programs alive at the same time.
                  * The loop above can only ever run one at a time — a second

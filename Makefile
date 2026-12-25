@@ -14,6 +14,7 @@
 # SPDX-License-Identifier: MIT
 
 CC      ?= gcc
+CXX     ?= g++
 NASM    ?= nasm
 XORRISO ?= xorriso
 QEMU    ?= qemu-system-x86_64
@@ -32,7 +33,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme
+USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
 # Duktape (vendored, MIT) is the one userland object compiled with SSE2: its C
@@ -85,7 +86,25 @@ ULDFLAGS := -T linkers/user.ld -nostdlib -static -no-pie \
             -z max-page-size=0x1000 -z noexecstack \
             -Wl,--build-id=none -Wl,-s
 
-.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso
+# C++ userland components (v0.1.479): real objects, RAII and C++ exceptions.
+# The program itself is compiled like the C programs (freestanding, no libc,
+# no libstdc++), but exceptions need unwind tables, so this rule keeps
+# .eh_frame/.gcc_except_table (see linkers/user.ld) and links the compiler's
+# C++ support library + unwinder. src/user/cxx/runtime.cpp supplies the glue
+# libsupc++ expects from a hosted C library (new/delete, __cxa_* hooks, ...).
+CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Werror \
+            -ffreestanding -fno-pic -fno-pie \
+            -mno-red-zone \
+            -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
+            -fno-stack-protector -fno-rtti -fexceptions \
+            -fasynchronous-unwind-tables -fno-builtin -fno-threadsafe-statics \
+            -fno-use-cxa-atexit \
+            -Isrc/kernel -Isrc/user -MMD -MP
+CXX_SUPCXX := $(shell $(CXX) -print-file-name=libsupc++.a)
+CXX_EH     := $(shell $(CXX) -print-file-name=libgcc_eh.a)
+CXX_LIBGCC := $(shell $(CXX) -print-file-name=libgcc.a)
+
+.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust
 
 all: iso
 
@@ -151,6 +170,30 @@ build/duk_asm.o: src/user/duk_asm.asm
 
 build/%: build/%.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ $<
+
+# First C++ program: /bin/expr (v0.1.479).
+build/cxx_runtime.o: src/user/cxx/runtime.cpp src/user/cxx/runtime.hpp $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/expr.o: src/user/expr.cpp src/user/cxx/runtime.hpp src/user/cxx/expr_core.hpp $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/expr: build/expr.o build/cxx_runtime.o linkers/user.ld
+	$(CXX) $(ULDFLAGS) -o $@ build/expr.o build/cxx_runtime.o \
+	    $(CXX_SUPCXX) $(CXX_EH) $(CXX_LIBGCC)
+
+# Host test for the C++ expression core: same header, hosted g++/libstdc++.
+build/expr_host_test: tests/cxx/expr_test.cpp src/user/cxx/expr_core.hpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/expr_test.cpp
+
+test-cxx: build/expr_host_test
+	./build/expr_host_test
+
+test-rust:
+	@echo 'test-rust: no Rust module yet' >&2; exit 1
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.

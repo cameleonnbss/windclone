@@ -171,6 +171,22 @@ static int proc_poke(uint64_t va, const void *src, uint64_t len)
 static int proc_setup_stack(struct proc *p, int argc,
                             const char *const *argv, uint64_t *rsp_out)
 {
+    /* The user TLS anchor page below the stack (see usermode.h): zeroed and
+     * owned by this process, freed with the rest of p->pages on exit. */
+    if (p->npages >= PROC_MEM_LIMIT_PAGES)
+        return -1;
+    uint64_t tls_phys = pmm_alloc_frame();
+    if (tls_phys == 0) {
+        serial_write("proc: out of frames while building the stack\n");
+        return -1;
+    }
+    memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
+    paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER);
+    p->pages[p->npages].va = USER_TLS_ADDR;
+    p->pages[p->npages].phys = tls_phys;
+    p->pages[p->npages].writable = 1;
+    p->npages++;
+
     uint64_t pages = USER_STACK_SIZE / 4096;
     for (uint64_t i = 0; i < pages; i++) {
         uint64_t va = USER_STACK_TOP - (i + 1) * 4096;
@@ -493,7 +509,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     struct elf_report rep;
     uint64_t rsp = 0;
     int rc = -1;
-    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096);
+    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096) + 1;  /* + TLS page */
     unsigned image_cap = PROC_MEM_LIMIT_PAGES > stack_pages
                        ? PROC_MEM_LIMIT_PAGES - stack_pages : 0;
     if (elf_load_pages((int)fd, &rep, p->pages, image_cap,

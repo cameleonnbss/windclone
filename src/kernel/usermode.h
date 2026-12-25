@@ -25,6 +25,12 @@
 #define USER_STACK_SIZE  0x80000ULL                     /* 512 KiB (JS engine needs room) */
 #define USER_STACK_BOTTOM (USER_STACK_TOP - USER_STACK_SIZE)
 
+/* One zeroed page just below the stack is the user TLS anchor: IA32_FS_BASE
+ * points at it, so %fs:0x28 is a valid stack-protector canary for ring-3 code
+ * built by the host compiler (libgcc_eh/libsupc++ used by the C++ runtime read
+ * it at function entry). Every address space maps the same virtual page. */
+#define USER_TLS_ADDR    (USER_STACK_BOTTOM - 0x1000ULL)
+
 /* Ceiling for a program's whole address space. The kernel and the HHDM live
  * at bit 47 and above, so the entire lower half is technically free; we stop
  * at 2 GiB to leave a wide, obvious gap and to keep every user address
