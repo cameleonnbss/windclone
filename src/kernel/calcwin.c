@@ -7,6 +7,7 @@
 #include "serial.h"
 #include "string.h"
 #include "state.h"
+#include "win11.h"
 
 #define SCALE (1LL << 24)      /* binary fixed point: multiply/divide need no libgcc */
 #define PI    52707179LL
@@ -1333,61 +1334,83 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     }
 }
 
+static int calc_is_op(const char *lab)
+{
+    if (!lab || !lab[0]) return 0;
+    if (lab[0] == '*' || lab[0] == '/' || lab[0] == '-' || lab[0] == '+' ||
+        lab[0] == '=' || lab[0] == '%') return 1;
+    return strcmp(lab, "1/x") == 0 || strcmp(lab, "x2") == 0 ||
+           strcmp(lab, "sqrt") == 0 || strcmp(lab, "+/-") == 0 ||
+           strcmp(lab, "x^y") == 0 || strcmp(lab, "CE") == 0 ||
+           strcmp(lab, "C") == 0 || strcmp(lab, "DEL") == 0;
+}
+
+static void calc_key(int bx, int by, int bw, int bh, const char *lab, int hot, int primary)
+{
+    if (!lab || !lab[0]) return;
+    int r = 5;
+    if (primary && !gfx_contrast_on()) {
+        gfx_round_rect(bx, by, bw, bh, r, hot ? w11_accent_deep() : w11_accent());
+        uint32_t ink = w11_is_dark() ? gfx_rgb(0x0A, 0x0A, 0x0A) : w11_white();
+        int lw = gfx_text_ui_bold_width(lab);
+        gfx_text_ui_bold(bx + (bw - lw) / 2, by + (bh - 14) / 2, lab, ink);
+        return;
+    }
+    if (primary) {
+        w11_box(bx, by, bw, bh, r, hot ? gfx_rgb(0xFF, 0xD7, 0x00) : gfx_rgb(0xFF, 0xC8, 0x00), gfx_rgb(0xFF, 0xD7, 0x00));
+        int lw = gfx_text_ui_bold_width(lab);
+        gfx_text_ui_bold(bx + (bw - lw) / 2, by + (bh - 14) / 2, lab, gfx_rgb(0, 0, 0));
+        return;
+    }
+    int isdigit = (lab[0] >= '0' && lab[0] <= '9' && lab[1] == '\0') ||
+                  (lab[0] == '.' && lab[1] == '\0') || strcmp(lab, "+/-") == 0;
+    uint32_t fill = isdigit ? w11_card() : w11_layer();
+    if (hot) fill = w11_hover();
+    w11_box(bx, by, bw, bh, r, fill, w11_border());
+    uint32_t ink = calc_is_op(lab) && !isdigit ? w11_ink() : w11_ink();
+    int lw = gfx_text_ui_width(lab);
+    gfx_text_ui(bx + (bw - lw) / 2, by + (bh - 14) / 2, lab, ink);
+}
+
 void calcwin_draw(int x,int y,int w,int h){
     if(!active) return;
-    /* background */
-    gfx_fill(x,y,w,h,gfx_rgb(0xF3,0xF3,0xF3));
-    if(date_mode){
-        int disp_h=h/3;
-        gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
-        gfx_fill(x+8,y+8,90,22,gfx_rgb(0x00,0x78,0xD4));
-        gfx_frame(x+8,y+8,90,22,gfx_rgb(0x00,0x60,0xC0));
-        gfx_text_ui(x+14,y+14,"Date",gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_text_ui(x+12,y+40,"Du :",gfx_rgb(0x55,0x55,0x55));
-        gfx_text_ui(x+12,y+62,"Au :",gfx_rgb(0x55,0x55,0x55));
+    int mx = mouse_x(), my = mouse_y();
+    int disp_h = h / 3;
+    gfx_fill(x, y, w, h, w11_bg());
+
+    if (date_mode) {
+        w11_panel(x + 8, y + 8, w - 16, disp_h - 12, 8);
+        w11_button(x + 14, y + 14, 82, 24, "Date", 0, 1, 1);
+        gfx_text_ui(x + 14, y + 48, "Du :", w11_muted());
+        gfx_text_ui(x + 14, y + 72, "Au :", w11_muted());
         char fa[12], fb[12]; date_fmt(date_a, fa); date_fmt(date_b, fb);
         if(!date_a[0]) { fa[0]='j'; fa[1]='j'; fa[2]='/'; fa[3]='m'; fa[4]='m'; fa[5]='/'; fa[6]='a'; fa[7]='a'; fa[8]='a'; fa[9]='a'; fa[10]='\0'; }
         if(!date_b[0]) { fb[0]='j'; fb[1]='j'; fb[2]='/'; fb[3]='m'; fb[4]='m'; fb[5]='/'; fb[6]='a'; fb[7]='a'; fb[8]='a'; fb[9]='a'; fb[10]='\0'; }
-        int fx=x+12, fy=y+(h/3)+16;
-        gfx_fill(fx,fy,w-24,20,date_focus==0?gfx_rgb(0xE8,0xF4,0xFF):gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(fx,fy,w-24,20,date_focus==0?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xC0,0xC0,0xC0));
-        gfx_text_ui(fx+6,fy+4,fa,gfx_rgb(0,0,0));
-        gfx_fill(fx,fy+26,w-24,20,date_focus==1?gfx_rgb(0xE8,0xF4,0xFF):gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(fx,fy+26,w-24,20,date_focus==1?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xC0,0xC0,0xC0));
-        gfx_text_ui(fx+6,fy+30,fb,gfx_rgb(0,0,0));
-        if(date_result[0]){
-            int tw=gfx_text_ui_width(date_result);
-            gfx_text_ui(x+w-14-tw,y+disp_h-28,date_result,gfx_rgb(0,0,0));
+        int fx = x + 70, fy = y + 44;
+        w11_box(fx, fy, w - 84, 22, 4, date_focus == 0 ? w11_field() : w11_card(), date_focus == 0 ? w11_accent() : w11_border_strong());
+        gfx_text_ui(fx + 8, fy + 4, fa, w11_ink());
+        w11_box(fx, fy + 26, w - 84, 22, 4, date_focus == 1 ? w11_field() : w11_card(), date_focus == 1 ? w11_accent() : w11_border_strong());
+        gfx_text_ui(fx + 8, fy + 30, fb, w11_ink());
+        if (date_result[0]) {
+            int tw = gfx_text_ui_bold_width(date_result);
+            gfx_text_ui_bold(x + w - 18 - tw, y + disp_h - 32, date_result, w11_ink());
         } else {
-            gfx_text_ui(x+14,y+disp_h-28,"Difference entre deux dates",gfx_rgb(0x77,0x77,0x77));
+            gfx_text_ui(x + 18, y + disp_h - 32, "Difference entre deux dates", w11_muted());
         }
-        int bx=x+8, by=y+h-40, bw=w-16, bh=26;
-        gfx_fill(bx,by,bw,bh,gfx_rgb(0x00,0x78,0xD4));
-        gfx_text_ui(bx+(bw-gfx_text_ui_width("Calculer la difference"))/2,by+7,"Calculer la difference",gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_text_ui(x+12,y+h/3+80,"Saisir jjmmaaaa, Tab: champ, Entree: calculer",gfx_rgb(0x77,0x77,0x77));
+        int bx = x + 10, by = y + h - 44, bw = w - 20, bh = 32;
+        w11_button(bx, by, bw, bh, "Calculer la difference", mx >= bx && mx < bx + bw && my >= by && my < by + bh, 1, 1);
+        gfx_text_ui(x + 14, y + disp_h + 92, "Saisir jjmmaaaa, Tab: champ, Entree: calculer", w11_muted());
         return;
     }
-    if(conv){
-        int disp_h=h/3;
-        gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
-        gfx_fill(x+8,y+8,90,22,gfx_rgb(0xE0,0xE0,0xE0));
-        gfx_frame(x+8,y+8,90,22,gfx_rgb(0xC0,0xC0,0xC0));
-        gfx_text_ui(x+14,y+14,"Standard",gfx_rgb(0,0,0));
-        gfx_fill(x+w-182,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
-        gfx_frame(x+w-182,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
-        gfx_text_ui(x+w-174,y+38,"Programmeur",gfx_rgb(0,0,0));
-        gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0x00,0x78,0xD4));
-        gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0x00,0x60,0xC0));
-        gfx_text_ui(x+w-86,y+38,"Conversion",gfx_rgb(0xFF,0xFF,0xFF));
-        {
-            int cbx,cby,cbw,cbh; conv_cur_rect(x,y,w,h,&cbx,&cby,&cbw,&cbh);
-            int selc = conv_cat == 3;
-            gfx_fill(cbx,cby,cbw,cbh,selc?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xE8,0xE8,0xE8));
-            gfx_frame(cbx,cby,cbw,cbh,gfx_rgb(0xB0,0xB0,0xB0));
-            gfx_text_ui(cbx+12,cby+4,"Devises",selc?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0,0,0));
-        }
+
+    if (conv) {
+        w11_panel(x + 8, y + 8, w - 16, disp_h - 12, 8);
+        w11_button(x + 14, y + 14, 82, 24, "Standard", mx >= x + 8 && mx < x + 98 && my >= y + 8 && my < y + 30, 0, 1);
+        w11_button(x + w - 184, y + 34, 84, 22, "Programmeur", 0, 0, 1);
+        w11_button(x + w - 94, y + 34, 84, 22, "Conversion", 0, 1, 1);
+        int cbx,cby,cbw,cbh; conv_cur_rect(x,y,w,h,&cbx,&cby,&cbw,&cbh);
+        int selc = conv_cat == 3;
+        w11_button(cbx, cby, cbw, cbh, "Devises", 0, selc, 1);
         char inl[72]; int n=0; const char *pre="Valeur : ";
         for(int i=0;pre[i];i++) inl[n++]=pre[i];
         const char *src=conv_len?conv_buf:"0";
@@ -1396,14 +1419,14 @@ void calcwin_draw(int x,int y,int w,int h){
         const char *fu=conv_uname(conv_from);
         for(int i=0;fu[i]&&n<66;i++) inl[n++]=fu[i];
         inl[n]='\0';
-        gfx_text_ui(x+14,y+40,inl,gfx_rgb(0x55,0x55,0x55));
-        if(conv_out[0]){
+        gfx_text_ui(x + 16, y + 42, inl, w11_muted());
+        if (conv_out[0]) {
             char resl[64]; int rn=0; resl[rn++]='='; resl[rn++]=' ';
             for(int i=0;conv_out[i]&&rn<62;i++) resl[rn++]=conv_out[i];
             resl[rn]='\0';
-            int tw=gfx_text_ui_width(resl);
-            gfx_text_ui(x+w-14-tw,y+disp_h-28,resl,gfx_rgb(0,0,0));
-            if(conv_exact[0]){
+            int tw = gfx_text_ui_bold_width(resl);
+            gfx_text_ui_bold(x + w - 16 - tw, y + disp_h - 34, resl, w11_ink());
+            if (conv_exact[0]) {
                 char exl[84]; int en=0;
                 const char *ep="Exact : ";
                 for(int i=0;ep[i];i++) exl[en++]=ep[i];
@@ -1412,172 +1435,143 @@ void calcwin_draw(int x,int y,int w,int h){
                 const char *eu=conv_uname(conv_to);
                 for(int i=0;eu[i]&&en<80;i++) exl[en++]=eu[i];
                 exl[en]='\0';
-                gfx_text_ui(x+14,y+disp_h-46,exl,gfx_rgb(0x00,0x67,0xC0));
+                gfx_text_ui(x + 16, y + disp_h - 56, exl, w11_accent());
             }
         } else {
-            const char *rh="= ?";
-            int tw=gfx_text_ui_width(rh);
-            gfx_text_ui(x+w-14-tw,y+disp_h-28,rh,gfx_rgb(0x88,0x88,0x88));
+            const char *rh = "= ?";
+            gfx_text_ui(x + w - 16 - gfx_text_ui_width(rh), y + disp_h - 34, rh, w11_muted());
         }
-        static const char *cats[3]={"Longueur","Masse","Temperature"};
-        for(int i=0;i<3;i++){
+        static const char *cats[3] = { "Longueur", "Masse", "Temperature" };
+        for (int i = 0; i < 3; i++) {
             int bx,by,bw,bh; conv_cat_rect(x,y,w,h,i,&bx,&by,&bw,&bh);
-            int sel=conv_cat==i;
-            gfx_fill(bx,by,bw,bh,sel?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xE8,0xE8,0xE8));
-            gfx_frame(bx,by,bw,bh,gfx_rgb(0xB0,0xB0,0xB0));
-            const char *lab=cats[i];
-            int lw=gfx_text_ui_width(lab);
-            gfx_text_ui(bx+(bw-lw)/2,by+7,lab,sel?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0,0,0));
+            int sel = conv_cat == i;
+            int hot = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+            if (sel) { gfx_round_rect(bx, by, bw, bh, 5, w11_accent()); }
+            else w11_button(bx, by, bw, bh, cats[i], hot, 0, 1);
+            int lw = gfx_text_ui_width(cats[i]);
+            if (sel) gfx_text_ui(bx + (bw - lw) / 2, by + 7, cats[i], w11_is_dark() ? gfx_rgb(0,0,0) : w11_white());
         }
-        gfx_text_ui(x+10,y+disp_h+44,"De",gfx_rgb(0x55,0x55,0x55));
-        gfx_text_ui(x+10,y+disp_h+74,"Vers",gfx_rgb(0x55,0x55,0x55));
-        int un=conv_ucount();
-        for(int row=0;row<2;row++){
-            for(int i=0;i<un;i++){
+        gfx_text_ui(x + 12, y + disp_h + 48, "De", w11_muted());
+        gfx_text_ui(x + 12, y + disp_h + 78, "Vers", w11_muted());
+        int un = conv_ucount();
+        for (int row = 0; row < 2; row++) {
+            for (int i = 0; i < un; i++) {
                 int bx,by,bw,bh; conv_unit_rect(x,y,w,h,row,i,&bx,&by,&bw,&bh);
-                int sel=(row==0?conv_from:conv_to)==i;
-                gfx_fill(bx,by,bw,bh,sel?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xFF,0xFF,0xFF));
-                gfx_frame(bx,by,bw,bh,gfx_rgb(0xB0,0xB0,0xB0));
-                const char *lab=conv_uname(i);
-                int lw=gfx_text_ui_width(lab);
-                gfx_text_ui(bx+(bw-lw)/2,by+6,lab,sel?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0,0,0));
+                int sel = (row == 0 ? conv_from : conv_to) == i;
+                int hot = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+                const char *lab = conv_uname(i);
+                if (sel) gfx_round_rect(bx, by, bw, bh, 5, w11_accent());
+                else w11_button(bx, by, bw, bh, lab, hot, 0, 1);
+                int lw = gfx_text_ui_width(lab);
+                if (sel) gfx_text_ui(bx + (bw - lw) / 2, by + 6, lab, w11_is_dark() ? gfx_rgb(0,0,0) : w11_white());
             }
         }
-        for(int r=0;r<4;r++){
-            for(int c=0;c<4;c++){
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 4; c++) {
                 int bx,by,bw,bh; conv_key_rect(x,y,w,h,r,c,&bx,&by,&bw,&bh);
-                gfx_fill(bx,by,bw,bh,gfx_rgb(0xFF,0xFF,0xFF));
-                gfx_frame(bx,by,bw,bh,gfx_rgb(0xC0,0xC0,0xC0));
-                const char *lab=conv_key_label(r,c);
-                int lw=gfx_text_ui_width(lab);
-                gfx_text_ui(bx+(bw-lw)/2,by+(bh-12)/2,lab,gfx_rgb(0,0,0));
+                int hot = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+                const char *lab = conv_key_label(r, c);
+                calc_key(bx, by, bw, bh, lab, hot, strcmp(lab, "=") == 0);
             }
         }
         return;
     }
-    if(prog){
-        int disp_h=h/3;
-        gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
-        gfx_fill(x+8,y+8,90,22,gfx_rgb(0xE0,0xE0,0xE0));
-        gfx_frame(x+8,y+8,90,22,gfx_rgb(0xC0,0xC0,0xC0));
-        gfx_text_ui(x+14,y+14,"Standard",gfx_rgb(0,0,0));
-        gfx_fill(x+w-182,y+34,84,20,gfx_rgb(0x00,0x78,0xD4));
-        gfx_frame(x+w-182,y+34,84,20,gfx_rgb(0x00,0x60,0xC0));
-        gfx_text_ui(x+w-174,y+38,"Programmeur",gfx_rgb(0xFF,0xFF,0xFF));
-        gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
-        gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
-        gfx_text_ui(x+w-84,y+38,"Conversion",gfx_rgb(0,0,0));
+
+    if (prog) {
+        w11_panel(x + 8, y + 8, w - 16, disp_h - 12, 8);
+        w11_button(x + 14, y + 14, 82, 24, "Standard", mx >= x + 8 && mx < x + 98 && my >= y + 8 && my < y + 30, 0, 1);
+        w11_button(x + w - 184, y + 34, 84, 22, "Programmeur", 0, 1, 1);
+        w11_button(x + w - 94, y + 34, 84, 22, "Conversion", 0, 0, 1);
         char hx[16], dc[16], oc[16], bn[40], act[40];
         prog_fmt(prog_val,16,hx,sizeof hx);
         prog_fmt(prog_val,10,dc,sizeof dc);
         prog_fmt(prog_val,8,oc,sizeof oc);
         prog_fmt(prog_val,2,bn,sizeof bn);
         prog_fmt(prog_val,prog_base,act,sizeof act);
-        gfx_text_ui(x+14,y+40,"Base :",gfx_rgb(0x55,0x55,0x55));
-        gfx_text_ui(x+60,y+40,prog_base_name(prog_base),gfx_rgb(0x00,0x67,0xC0));
-        int aw2=gfx_text_ui_width(act);
-        gfx_text_ui_bold(x+w-14-aw2,y+56,act,gfx_rgb(0x00,0x00,0x00));
+        gfx_text_ui(x + 16, y + 42, "Base :", w11_muted());
+        gfx_text_ui(x + 62, y + 42, prog_base_name(prog_base), w11_accent());
+        int aw2 = gfx_text_ui_bold_width(act);
+        gfx_text_ui_bold(x + w - 18 - aw2, y + 56, act, w11_ink());
         char l1[96]; int n=0;
         const char *p1="HEX "; for(int i=0;p1[i];i++) l1[n++]=p1[i]; for(int i=0;hx[i]&&n<88;i++) l1[n++]=hx[i];
         const char *p2="  DEC "; for(int i=0;p2[i];i++) l1[n++]=p2[i]; for(int i=0;dc[i]&&n<88;i++) l1[n++]=dc[i];
         l1[n]='\0';
-        gfx_text_ui(x+14,y+disp_h-46,l1,gfx_rgb(0x33,0x33,0x33));
+        gfx_text_ui(x + 16, y + disp_h - 48, l1, w11_muted());
         n=0; const char *p3="OCT "; for(int i=0;p3[i];i++) l1[n++]=p3[i]; for(int i=0;oc[i]&&n<40;i++) l1[n++]=oc[i];
         const char *p4="  BIN "; for(int i=0;p4[i];i++) l1[n++]=p4[i]; for(int i=0;bn[i]&&n<92;i++) l1[n++]=bn[i];
         l1[n]='\0';
-        gfx_text_ui(x+14,y+disp_h-30,l1,gfx_rgb(0x33,0x33,0x33));
-        for(int r=0;r<7;r++){
-            for(int c=0;c<4;c++){
+        gfx_text_ui(x + 16, y + disp_h - 32, l1, w11_muted());
+        for (int r = 0; r < 7; r++) {
+            for (int c = 0; c < 4; c++) {
                 int bx,by,bw,bh;
                 prog_btn_rect(x,y,w,h,r,c,&bx,&by,&bw,&bh);
-                int sel = (r==0 && ((c==0&&prog_base==16)||(c==1&&prog_base==10)||(c==2&&prog_base==8)||(c==3&&prog_base==2)));
-                gfx_fill(bx,by,bw,bh,sel?gfx_rgb(0x00,0x78,0xD4):gfx_rgb(0xFF,0xFF,0xFF));
-                gfx_frame(bx,by,bw,bh,gfx_rgb(0xC0,0xC0,0xC0));
-                const char *lab=prog_btn_label(r,c);
-                int lw=gfx_text_ui_width(lab);
-                gfx_text_ui(bx+(bw-lw)/2,by+(bh-12)/2,lab,sel?gfx_rgb(0xFF,0xFF,0xFF):gfx_rgb(0,0,0));
+                int sel = (r == 0 && ((c == 0 && prog_base == 16) || (c == 1 && prog_base == 10) || (c == 2 && prog_base == 8) || (c == 3 && prog_base == 2)));
+                int hot = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+                const char *lab = prog_btn_label(r, c);
+                if (sel) {
+                    gfx_round_rect(bx, by, bw, bh, 5, w11_accent());
+                    int lw = gfx_text_ui_width(lab);
+                    gfx_text_ui(bx + (bw - lw) / 2, by + (bh - 14) / 2, lab, w11_is_dark() ? gfx_rgb(0,0,0) : w11_white());
+                } else {
+                    calc_key(bx, by, bw, bh, lab, hot, (r == 2 && c == 2));
+                }
             }
         }
         return;
     }
-    /* display area */
-    int disp_h = h/3;
-    gfx_fill(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xFF,0xFF,0xFF));
-    gfx_frame(x+6,y+6,w-12,disp_h-12,gfx_rgb(0xD0,0xD0,0xD0));
-    /* memory indicator: a small M badge stays visible while memory is set */
-    if(mem_set){
-        gfx_fill(x+10,y+disp_h-26,18,18,gfx_rgb(0x00,0x78,0xD4));
-        gfx_frame(x+10,y+disp_h-26,18,18,gfx_rgb(0x00,0x60,0xC0));
-        gfx_text_ui(x+16,y+disp_h-22,"M",gfx_rgb(0xFF,0xFF,0xFF));
+
+    /* Standard / scientific display card. */
+    w11_panel(x + 8, y + 8, w - 16, disp_h - 10, 8);
+    if (mem_set) {
+        gfx_round_rect(x + 16, y + disp_h - 34, 20, 20, 5, w11_accent());
+        gfx_text_ui_bold(x + 22, y + disp_h - 30, "M", w11_is_dark() ? gfx_rgb(0,0,0) : w11_white());
     }
-    /* expression (small, top) */
-    gfx_text_ui(x+12,y+10,expr,gfx_rgb(0x55,0x55,0x55));
-    /* result (large, bottom right) */
-    const char *show = err ? "Impossible de diviser par zero" : (disp[0]?disp:(expr_len?expr:"0"));
-    int tw = gfx_text_ui_width(show);
-    gfx_text_ui(x+w-12-tw, y+disp_h-28, show, gfx_rgb(0x00,0x00,0x00));
-    /* toggles */
-    gfx_fill(x+8,y+8,90,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_frame(x+8,y+8,90,22,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+14,y+14, sci?"Scientifique":"Standard", gfx_rgb(0,0,0));
-    gfx_fill(x+w-60,y+8,52,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_frame(x+w-60,y+8,52,22,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+w-54,y+14,"Hist", gfx_rgb(0,0,0));
-    gfx_fill(x+104,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_frame(x+104,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+110,y+14,"M+", gfx_rgb(0,0,0));
-    gfx_fill(x+152,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_frame(x+152,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+158,y+14,"M-", gfx_rgb(0,0,0));
-    gfx_fill(x+200,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_frame(x+200,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+206,y+14,"MR", gfx_rgb(0,0,0));
-    gfx_fill(x+248,y+8,44,22,gfx_rgb(0xE0,0xE0,0xE0));
-    gfx_frame(x+248,y+8,44,22,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+254,y+14,"MC", gfx_rgb(0,0,0));
-    gfx_fill(x+w-182,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
-    gfx_frame(x+w-182,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+w-174,y+38,"Programmeur",gfx_rgb(0,0,0));
-    gfx_fill(x+w-92,y+34,84,20,gfx_rgb(0xE8,0xE8,0xE8));
-    gfx_frame(x+w-92,y+34,84,20,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+w-84,y+38,"Conversion",gfx_rgb(0,0,0));
-    gfx_fill(x+8,y+34,76,20,gfx_rgb(0xE8,0xE8,0xE8));
-    gfx_frame(x+8,y+34,76,20,gfx_rgb(0xC0,0xC0,0xC0));
-    gfx_text_ui(x+32,y+38,"Date",gfx_rgb(0,0,0));
-    gfx_text_ui(x+14,y+58,"s: sci  u: conv  d: date  l: expr  c: effacer", gfx_rgb(0x88,0x88,0x88));
-    /* grid */
-    int nr=nrows(), nc=ncols();
-    for(int r=0;r<nr;r++){
-        for(int c=0;c<nc;c++){
+    gfx_text_ui(x + 16, y + 44, expr, w11_muted());
+    const char *show = err ? "Impossible de diviser par zero" : (disp[0] ? disp : (expr_len ? expr : "0"));
+    int tw = gfx_text_ui_bold_width(show);
+    if (tw > w - 32) tw = w - 32;
+    gfx_text_ui_bold(x + w - 16 - tw, y + disp_h - 34, show, err ? w11_close() : w11_ink());
+
+    /* Mode and memory pills on top of the display card. */
+    w11_button(x + 8, y + 8, 90, 22, sci ? "Scientifique" : "Standard", 0, 1, 1);
+    w11_button(x + 104, y + 8, 42, 22, "M+", mx >= x + 104 && mx < x + 146 && my >= y + 8 && my < y + 30, 0, 1);
+    w11_button(x + 150, y + 8, 42, 22, "M-", mx >= x + 150 && mx < x + 194 && my >= y + 8 && my < y + 30, 0, 1);
+    w11_button(x + 196, y + 8, 42, 22, "MR", mx >= x + 196 && mx < x + 240 && my >= y + 8 && my < y + 30, 0, 1);
+    w11_button(x + 242, y + 8, 42, 22, "MC", mx >= x + 242 && mx < x + 286 && my >= y + 8 && my < y + 30, 0, 1);
+    w11_button(x + w - 66, y + 8, 52, 22, "Hist", mx >= x + w - 60 && mx < x + w - 8 && my >= y + 8 && my < y + 30, 0, hist_open);
+    w11_button(x + 8, y + 34, 76, 20, "Date", 0, 0, 1);
+    w11_button(x + w - 182, y + 34, 84, 20, "Programmeur", 0, 0, 1);
+    w11_button(x + w - 92, y + 34, 84, 20, "Conversion", 0, 0, 1);
+    gfx_text_ui(x + 14, y + 62, "s: sci  u: conv  d: date  l: expr  c: effacer", w11_muted());
+
+    /* Key grid: rounded tiles, operator column tinted, equals in accent. */
+    int nr = nrows(), nc = ncols();
+    for (int r = 0; r < nr; r++) {
+        for (int c = 0; c < nc; c++) {
             int bx,by,bw,bh; btn_rect(x,y,w,h,r,c,&bx,&by,&bw,&bh);
-            gfx_fill(bx,by,bw,bh,gfx_rgb(0xFF,0xFF,0xFF));
-            gfx_frame(bx,by,bw,bh,gfx_rgb(0xC0,0xC0,0xC0));
-            const char *lab=L(r,c);
-            int lw=gfx_text_ui_width(lab);
-            gfx_text_ui(bx+(bw-lw)/2, by+(bh-12)/2, lab, gfx_rgb(0,0,0));
+            const char *lab = L(r, c);
+            int hot = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+            calc_key(bx, by, bw, bh, lab, hot, strcmp(lab, "=") == 0);
         }
     }
-    /* history panel */
-    if(hist_open){
-        int px=x+w/2, py=y+disp_h;
-        gfx_fill(px,py,w/2,h-disp_h,gfx_rgb(0xFA,0xFA,0xFA));
-        gfx_frame(px,py,w/2,h-disp_h,gfx_rgb(0xD0,0xD0,0xD0));
-        gfx_text_ui(px+6,py+6,"Historique",gfx_rgb(0,0,0));
-        gfx_text_ui(px+w/2-58,py+6,"L: expression",gfx_rgb(0x00,0x78,0xD4));
-        int maxrows=(h - disp_h - 24 - 40)/18;
-        if(maxrows<1) maxrows=1;
-        if(hist_n==0) gfx_text_ui(px+6,py+24,"Aucun calcul",gfx_rgb(0x77,0x77,0x77));
-        for(int i=0;i<hist_n && i<maxrows;i++){
-            int ry=py+24+i*18;
-            if(i==hist_sel) gfx_fill(px+4,ry-2,w/2-8,16,gfx_rgb(0xCC,0xE4,0xF7));
-            gfx_text_ui(px+6,ry,hist[i],gfx_rgb(0x33,0x33,0x33));
+
+    /* History panel. */
+    if (hist_open) {
+        int px = x + w / 2, py = y + disp_h;
+        gfx_fill(px, py, w / 2, h - disp_h, w11_layer());
+        w11_panel(px + 6, py + 6, w / 2 - 12, h - disp_h - 12, 8);
+        gfx_text_ui_bold(px + 14, py + 14, "Historique", w11_ink());
+        gfx_text_ui(px + w / 2 - 82, py + 14, "L: expression", w11_accent());
+        int maxrows = (h - disp_h - 24 - 40) / 18;
+        if (maxrows < 1) maxrows = 1;
+        if (hist_n == 0) gfx_text_ui(px + 14, py + 38, "Aucun calcul", w11_muted());
+        for (int i = 0; i < hist_n && i < maxrows; i++) {
+            int ry = py + 38 + i * 18;
+            if (i == hist_sel) gfx_round_rect(px + 10, ry - 2, w / 2 - 20, 17, 4, w11_accent_soft());
+            gfx_text_ui(px + 14, ry, hist[i], i == hist_sel ? w11_accent() : w11_ink());
         }
-        int bx=px+8, by=y+h-34, bw=w/2-16, bh=26;
-        gfx_fill(bx,by,bw,bh, hist_sel>=0 && hist_sel<hist_n ? gfx_rgb(0x00,0x78,0xD4) : gfx_rgb(0xD8,0xD8,0xD8));
-        gfx_frame(bx,by,bw,bh,gfx_rgb(0xB0,0xB0,0xB0));
-        const char *rl="Reprendre";
-        gfx_text_ui(bx+(bw-gfx_text_ui_width(rl))/2,by+7,rl,
-                    hist_sel>=0 && hist_sel<hist_n ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x77,0x77,0x77));
+        int bx = px + 12, by = y + h - 40, bw = w / 2 - 24, bh = 28;
+        int ok = hist_sel >= 0 && hist_sel < hist_n;
+        w11_button(bx, by, bw, bh, "Reprendre", mx >= bx && mx < bx + bw && my >= by && my < by + bh, 1, ok);
     }
 }

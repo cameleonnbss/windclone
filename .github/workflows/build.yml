@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential nasm xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
+            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
 
       - name: Fetch Limine boot files
         run: |
@@ -29,6 +29,9 @@ jobs:
 
       - name: Build kernel + ISO
         run: make -j"$(nproc)"
+
+      - name: Language component tests (C++ expression core + Rust wc_text)
+        run: make test-cxx test-rust
 
       - name: Kernel boot/perf audit (boot timings, heap, frame cost, benchmarks)
         timeout-minutes: 5
@@ -96,7 +99,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential nasm xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
+            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
 
       - name: Fetch Limine boot files
         run: |
@@ -105,6 +108,9 @@ jobs:
 
       - name: Build kernel + ISO
         run: make -j"$(nproc)"
+
+      - name: Language component tests (C++ expression core + Rust wc_text)
+        run: make test-cxx test-rust
 
       # The whole suite lives in tools/local-test.sh — the same file a
       # contributor runs on their laptop (see docs/CONTRIBUTING.md). CI used

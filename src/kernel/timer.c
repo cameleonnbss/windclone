@@ -13,7 +13,9 @@
 #define PIT_CHANNEL0 0x40
 #define PIT_COMMAND  0x43
 
-static volatile uint64_t ticks;
+/* Exported so the assembly syscall fast path (stubs.asm, SYS_TICKS) can
+ * load the counter directly without pushing a full frame and calling C. */
+volatile uint64_t wc_timer_ticks;
 
 void timer_init(uint64_t hz)
 {
@@ -21,7 +23,7 @@ void timer_init(uint64_t hz)
     if (divisor == 0 || divisor > 0xFFFF)
         divisor = 0xFFFF;
 
-    ticks = 0;
+    wc_timer_ticks = 0;
 
     /* 0x36 = channel 0 | access lo-then-hi | mode 3 (square wave) */
     outb(PIT_COMMAND, 0x36);
@@ -33,10 +35,10 @@ void timer_init(uint64_t hz)
 
 void timer_tick(void)
 {
-    ticks++;
+    wc_timer_ticks++;
 }
 
 uint64_t timer_ticks(void)
 {
-    return ticks;
+    return wc_timer_ticks;
 }

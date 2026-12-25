@@ -17,16 +17,17 @@
 #include "desktop.h"
 #include "rtc.h"
 #include "pdfout.h"
+#include "win11.h"
 
-#define P_BG      (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xE8, 0xE8, 0xE8))
-#define P_TOOLBAR (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xDD, 0xDD, 0xDD))
-#define P_BTN     (desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xFA, 0xFA, 0xFA))
-#define P_INK     (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x00, 0x00, 0x00))
-#define P_MUTED   (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x60, 0x60, 0x60))
-#define P_EDGE    (desktop_theme() ? gfx_rgb(0x4A, 0x4A, 0x4A) : gfx_rgb(0x80, 0x80, 0x80))
-#define P_FIELD   (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF))
-#define P_DIALOG  (desktop_theme() ? gfx_rgb(0x28, 0x28, 0x28) : gfx_rgb(0xF5, 0xF5, 0xF5))
-#define P_SEL     (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xCC, 0xE4, 0xF7))
+#define P_BG w11_bg()
+#define P_TOOLBAR w11_layer()
+#define P_BTN w11_control()
+#define P_INK w11_ink()
+#define P_MUTED w11_muted()
+#define P_EDGE w11_border()
+#define P_FIELD w11_field()
+#define P_DIALOG w11_card()
+#define P_SEL w11_accent_soft()
 
 #define CW 320
 #define CH 240
@@ -1912,35 +1913,38 @@ void paint_draw(int x, int y, int w, int h) {
         if (dialog) dlg_close();
     }
     int W = w;
+    int mx = mouse_x(), my = mouse_y();
     gfx_fill(x, y, w, h, P_BG);
-    /* toolbar */
+    /* Fluent command bar: ghost buttons with hover pills, palette swatches. */
     gfx_fill(x, y, w, TOOLBAR, P_TOOLBAR);
-    gfx_fill(x, y + TOOLBAR - 1, w, 1, P_EDGE);
+    w11_separator(x, y + TOOLBAR - 1, w);
     const char *labels[5] = {"Nouveau", "Ouvrir", "Enreg.", "Enreg. sous", "PDF"};
     int bx[5] = {4, 56, 108, 160, 224};
     int bw[5] = {48, 48, 48, 64, 34};
     for (int i = 0; i < 5; i++) {
-        gfx_fill(x + bx[i], y + 4, bw[i], 28, P_BTN);
-        gfx_frame(x + bx[i], y + 4, bw[i], 28, P_EDGE);
-        gfx_text_ui(x + bx[i] + 5, y + 12, labels[i], P_INK);
+        int hot = mx >= x + bx[i] && mx < x + bx[i] + bw[i] && my >= y + 4 && my < y + 32;
+        w11_button(x + bx[i], y + 4, bw[i], 28, labels[i], hot, i == 2, 1);
     }
     int base = x + 268;
     for (int i = 0; i < 8; i++) {
         int sx = base + i * 24;
-        gfx_fill(sx, y + 8, 20, 20, gfx_rgb((COLORS[i] >> 16) & 0xFF, (COLORS[i] >> 8) & 0xFF, COLORS[i] & 0xFF));
-        if (i == color_idx && !eraser) gfx_frame(sx - 1, y + 7, 22, 22, gfx_rgb(0, 0, 0));
+        uint32_t col = gfx_rgb((COLORS[i] >> 16) & 0xFF, (COLORS[i] >> 8) & 0xFF, COLORS[i] & 0xFF);
+        if (i == color_idx && !eraser) gfx_round_rect(sx - 2, y + 6, 24, 24, 6, w11_accent());
+        gfx_round_rect(sx, y + 8, 20, 20, 4, col);
+        if (!(i == color_idx && !eraser)) gfx_frame(sx, y + 8, 20, 20, P_EDGE);
     }
     int tx = base + 8 * 24 + 8;
-    gfx_fill(tx, y + 8, 20, 20, P_BTN); gfx_frame(tx, y + 8, 20, 20, P_EDGE); gfx_text_ui(tx + 6, y + 12, "-", P_INK);
+    int hot = mx >= tx && mx < tx + 20 && my >= y + 8 && my < y + 28;
+    w11_button(tx, y + 8, 20, 20, "-", hot, 0, 1);
     tx += 24;
-    gfx_fill(tx, y + 8, 20, 20, P_BTN); gfx_frame(tx, y + 8, 20, 20, P_EDGE); gfx_text_ui(tx + 5, y + 12, "+", P_INK);
+    hot = mx >= tx && mx < tx + 20 && my >= y + 8 && my < y + 28;
+    w11_button(tx, y + 8, 20, 20, "+", hot, 0, 1);
     tx += 28;
-    gfx_fill(tx, y + 8, 48, 20, eraser ? gfx_rgb(0xFF, 0xA0, 0xA0) : P_BTN);
-    gfx_frame(tx, y + 8, 48, 20, P_EDGE);
-    gfx_text_ui(tx + 5, y + 12, "Gomme", P_INK);
+    hot = mx >= tx && mx < tx + 48 && my >= y + 8 && my < y + 28;
+    w11_button(tx, y + 8, 48, 20, "Gomme", hot, eraser, 1);
     tx += 52;
-    gfx_fill(tx, y + 8, 48, 20, P_BTN); gfx_frame(tx, y + 8, 48, 20, P_EDGE);
-    gfx_text_ui(tx + 5, y + 12, "Effacer", P_INK);
+    hot = mx >= tx && mx < tx + 48 && my >= y + 8 && my < y + 28;
+    w11_button(tx, y + 8, 48, 20, "Effacer", hot, 0, 1);
 
     /* left tool sidebar */
     const char *tlabels[10] = { tr("paint_tool_pencil"), tr("paint_tool_line"),
@@ -1953,31 +1957,34 @@ void paint_draw(int x, int y, int w, int h) {
         int sel = (i < 5 && tool == i && !eraser) || (i == 5 && eraser && tool == 0) ||
                   (i == 7 && tool == 5) || (i == 8 && tool == 6) ||
                   (i == 9 && tool == 7);
-        gfx_fill(tbx, ty, 96, 28, sel ? P_SEL : P_BTN);
-        gfx_frame(tbx, ty, 96, 28, P_EDGE);
-        gfx_text_ui(tbx + 8, ty + 8, tlabels[i], P_INK);
+        int hot = mx >= tbx && mx < tbx + 96 && my >= ty && my < ty + 28;
+        if (sel) {
+            gfx_round_rect(tbx, ty, 96, 28, 6, w11_accent_soft());
+            gfx_round_rect(tbx, ty + 4, 3, 20, 1, w11_accent());
+            gfx_text_ui_bold(tbx + 10, ty + 8, tlabels[i], P_INK);
+        } else {
+            if (hot) gfx_round_rect(tbx, ty, 96, 28, 6, w11_hover());
+            gfx_text_ui(tbx + 10, ty + 8, tlabels[i], P_INK);
+        }
     }
     gfx_text_ui(tbx, tby + 10 * 32 + 4, "1-8 E U I  Y/V", P_MUTED);
 
     /* image size and zoom controls under the tool column */
     int ctl_y = y + TOOLBAR + 12 + 10 * 32 + 22;
-    gfx_fill(x + 12, ctl_y, 96, 24, size_dlg ? P_SEL : P_BTN);
-    gfx_frame(x + 12, ctl_y, 96, 24, P_EDGE);
-    gfx_text_ui(x + 27, ctl_y + 5, "Taille...", P_INK);
+    w11_button(x + 12, ctl_y, 96, 24, "Taille...", mx >= x + 12 && mx < x + 108 && my >= ctl_y && my < ctl_y + 24, size_dlg, 1);
     static const int zvals[3] = { 100, 200, 400 };
     static const char *const zlabels[3] = { "100%", "200%", "400%" };
     for (int i = 0; i < 3; i++) {
         int zx = x + 12 + i * 32;
-        gfx_fill(zx, ctl_y + 28, 30, 22, zoom_pct == zvals[i] ? P_SEL : P_BTN);
-        gfx_frame(zx, ctl_y + 28, 30, 22, P_EDGE);
-        gfx_text_ui(zx + (30 - gfx_text_ui_width(zlabels[i])) / 2, ctl_y + 32, zlabels[i], P_INK);
+        w11_button(zx, ctl_y + 28, 30, 22, zlabels[i], mx >= zx && mx < zx + 30 && my >= ctl_y + 28 && my < ctl_y + 50, zoom_pct == zvals[i], 1);
     }
 
     /* canvas */
     int ox, oy, vw, vh;
     view_dims(&vw, &vh);
     canvas_origin(x, y, w, h, &ox, &oy);
-    gfx_frame(ox - 1, oy - 1, vw + 2, vh + 2, gfx_rgb(0x50, 0x50, 0x50));
+    gfx_round_rect(ox - 3, oy - 3, vw + 6, vh + 6, 6, w11_is_dark() ? gfx_rgb(0x15, 0x15, 0x15) : gfx_rgb(0xDD, 0xDD, 0xDD));
+    gfx_round_rect(ox - 1, oy - 1, vw + 2, vh + 2, 3, w11_border_strong());
     int cp[4]; gfx_get_clip(&cp[0], &cp[1], &cp[2], &cp[3]);
     int cx0 = ox, cy0 = oy, cx1 = ox + vw, cy1 = oy + vh;
     if (cp[0] > cx0) cx0 = cp[0];
@@ -2044,9 +2051,11 @@ void paint_draw(int x, int y, int w, int h) {
     status[si++] = '%';
     status[si] = '\0';
     int sy = y + h - 20;
-    gfx_text_ui(x + 12, sy, status, P_INK);
-    gfx_fill(x + w - 30, sy, 14, 14, cur_color());
-    gfx_frame(x + w - 30, sy, 14, 14, P_EDGE);
+    gfx_fill(x, sy - 3, w, 23, P_TOOLBAR);
+    w11_separator(x, sy - 3, w);
+    gfx_text_ui(x + 12, sy + 2, status, P_MUTED);
+    gfx_round_rect(x + w - 30, sy + 2, 14, 14, 3, cur_color());
+    gfx_frame(x + w - 30, sy + 2, 14, 14, P_EDGE);
     (void)W;
 
     /* file dialog */
@@ -2056,7 +2065,7 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_fill(dx, dy, dw, dh, P_DIALOG);
         gfx_frame(dx, dy, dw, dh, P_EDGE);
         gfx_text_ui(dx + 12, dy + 8, dialog == 1 ? "Enregistrer sous" : "Ouvrir", P_INK);
-        gfx_text_ui(dx + 12, dy + 24, dlg_dir, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_text_ui(dx + 12, dy + 24, dlg_dir, w11_accent());
         /* up + path field */
         gfx_fill(dx + 10, dy + 36, 74, 24, P_BTN);
         gfx_frame(dx + 10, dy + 36, 74, 24, P_EDGE);
@@ -2082,7 +2091,7 @@ void paint_draw(int x, int y, int w, int h) {
         }
         if (dlg_count == 0) gfx_text_ui(dx + 14, ly, "(dossier vide)", P_MUTED);
         int okx = dx + dw - 190, cx = dx + dw - 98, by = dy + dh - 34;
-        gfx_fill(okx, by, 84, 28, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_fill(okx, by, 84, 28, w11_accent());
         gfx_text_ui(okx + 14, by + 8, dialog == 1 ? "Enregistrer" : "Ouvrir", gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_fill(cx, by, 84, 28, P_BTN); gfx_frame(cx, by, 84, 28, P_EDGE);
         gfx_text_ui(cx + 18, by + 8, "Annuler", P_INK);
@@ -2100,10 +2109,10 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_text_ui(dx + 14, dy + 58, "Largeur (px)", P_INK);
         gfx_text_ui(dx + 14, dy + 92, "Hauteur (px)", P_INK);
         gfx_fill(dx + 116, dy + 52, 84, 24, P_FIELD);
-        gfx_frame(dx + 116, dy + 52, 84, 24, size_field == 0 ? gfx_rgb(0x00, 0x78, 0xD4) : P_EDGE);
+        gfx_frame(dx + 116, dy + 52, 84, 24, size_field == 0 ? w11_accent() : P_EDGE);
         gfx_text_ui(dx + 122, dy + 57, size_buf[0], P_INK);
         gfx_fill(dx + 116, dy + 86, 84, 24, P_FIELD);
-        gfx_frame(dx + 116, dy + 86, 84, 24, size_field == 1 ? gfx_rgb(0x00, 0x78, 0xD4) : P_EDGE);
+        gfx_frame(dx + 116, dy + 86, 84, 24, size_field == 1 ? w11_accent() : P_EDGE);
         gfx_text_ui(dx + 122, dy + 91, size_buf[1], P_INK);
         gfx_fill(dx + 206, dy + 52, 24, 24, P_BTN); gfx_frame(dx + 206, dy + 52, 24, 24, P_EDGE);
         gfx_text_ui(dx + 214, dy + 56, "-", P_INK);
@@ -2115,9 +2124,9 @@ void paint_draw(int x, int y, int w, int h) {
         gfx_text_ui(dx + 241, dy + 89, "+", P_INK);
         gfx_fill(dx + 14, dy + 116, 14, 14, P_FIELD);
         gfx_frame(dx + 14, dy + 116, 14, 14, P_EDGE);
-        if (size_keep) gfx_fill(dx + 18, dy + 120, 6, 6, gfx_rgb(0x00, 0x78, 0xD4));
+        if (size_keep) gfx_fill(dx + 18, dy + 120, 6, 6, w11_accent());
         gfx_text_ui(dx + 34, dy + 117, "Conserver les proportions", P_INK);
-        gfx_fill(dx + 116, dy + 140, 84, 26, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_fill(dx + 116, dy + 140, 84, 26, w11_accent());
         gfx_text_ui(dx + 142, dy + 146, "Appliquer", gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_fill(dx + 208, dy + 140, 84, 26, P_BTN); gfx_frame(dx + 208, dy + 140, 84, 26, P_EDGE);
         gfx_text_ui(dx + 232, dy + 146, "Annuler", P_INK);

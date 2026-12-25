@@ -951,9 +951,12 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
 *Goal: use the right tool per layer (the "asm/C/C++/Rust" promise).*
 
 - [ ] Rust driver scaffolding (no_std) behind a stable C ABI
+- [x] Rust no_std kernel module behind a C ABI: `rust/wc_text.rs` (safe UTF-8 validation + code points, used by Notepad, boot self-test, `make test-rust`) — v0.1.480
 - [ ] First driver rewritten in Rust: keyboard
-- [ ] C++ usable in userland (headers + libstdc++ subset or cxx shim)
+- [x] C++ usable in userland: freestanding runtime, RAII, virtual objects and real exceptions in ring 3 (`/bin/expr`, `make test-cxx`) — v0.1.479
 - [ ] `rustfmt`/`clippy` + `cargo` added to CI
+- [ ] More assembly on hot paths (syscall entry, context switch, byte copies)
+- [ ] Compiled Python for build tools or embedded utilities
 
 ## Phase 7 — Linux compatibility ⏳
 *The "Linux clone" part of the pitch.*

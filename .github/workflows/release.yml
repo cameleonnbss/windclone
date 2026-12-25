@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential nasm xorriso qemu-system-x86 ovmf dosfstools mtools
+            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools
 
       - name: Fetch Limine boot files
         run: |
@@ -45,6 +45,7 @@ jobs:
           python3 tools/check-icons.py
           make -j"$(nproc)"
           make build/mbr.img
+          make test-cxx test-rust
 
       - name: Bootability check (BIOS)
         run: |

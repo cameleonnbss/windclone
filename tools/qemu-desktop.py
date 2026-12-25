@@ -422,7 +422,7 @@ MENU_PIN_H = (MENU_HEADER_H + 26 + 3 * MENU_TILE_H + 2 * MENU_GRID_GAP
 # A program window as wm_open_program() cascades it: the first one lands at
 # (150,56) and is PROG_W wide (clamped to W-40), so its close button is where
 # title_button() says for a window at that rect.
-PROG_W, PROG_H = 500, 240
+PROG_W, PROG_H = 540, 360
 PROG_X0, PROG_Y0, PROG_STEP_X, PROG_STEP_Y = 150, 56, 24, 22
 # v0.1.14 window resizing. A border grab counts within RESIZE_EDGE pixels of
 # an edge, and a shrink stops at MIN_W x MIN_H. These mirror the kernel's

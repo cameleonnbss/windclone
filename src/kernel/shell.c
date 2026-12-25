@@ -61,8 +61,8 @@ static char fat_cwd_path[96];
 static uint16_t fat_cwd_cluster = 0;
 static int shell_path(const char *in, char *out, int cap);
 static int  ps_mode;
-#define LINE_H     11
-#define GLYPH_W    6              /* 5 columns of font + 1 of spacing (gfx.c) */
+#define LINE_H     GFX_MONO_LINE_H
+#define GLYPH_W    GFX_MONO_ADVANCE  /* fixed 8 px cell of the monospace atlas */
 
 /* One scrollback grid, and the code that writes and paints it, lifted out of
  * the terminal so it can be shared. The terminal is one instance; every
@@ -166,7 +166,7 @@ static char input[SHELL_COLS + 1];
 
 /* cmd.exe colours: default light gray on black. `color` rewrites both. */
 static uint32_t term_fg_color = 0xC0C0C0;
-uint32_t term_bg_color = 0x000000;
+uint32_t term_bg_color = 0x0C0C0C;
 static int  input_len;
 /* Where the next typed character goes (v0.1.62). The prompt used to be
  * append-only - input_len was both the end of the line and the caret - which is
@@ -403,7 +403,7 @@ static void surf_draw(const struct surface *s, int x, int y,
             run[len] = '\0';
 
             uint32_t ink = (a == 0) ? term_fg_color : color_ink[a];
-            gfx_text(x + start * GLYPH_W, y + yoff + r * LINE_H, run, ink, 1);
+            gfx_text_mono(x + start * GLYPH_W, y + yoff + r * LINE_H, run, ink);
         }
     }
 }
@@ -5928,7 +5928,7 @@ static void cmd_color(int argc, const char *const *argv)
 {
     if (argc < 2) {
         term_fg_color = 0xC0C0C0;
-        term_bg_color = 0x000000;
+        term_bg_color = 0x0C0C0C;
         surf_clear(&term);
         put_line("COULEUR PAR DEFAUT.");
         serial_write("shell: color default\n");
@@ -7716,7 +7716,7 @@ static int ps_exec_line(char *line)
 
     if (ps_ci(line, "exit") || ps_ci(line, "quit")) {
         ps_mode = 0;
-        term_bg_color = 0x000000;
+        term_bg_color = 0x0C0C0C;
         term_fg_color = 0xC0C0C0;
         desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
         surf_clear(&term);
@@ -10841,8 +10841,8 @@ void shell_draw(int x, int y, int width)
     int py = y + SHELL_ROWS * LINE_H + 2;
     char prompt[40];
     shell_prompt_text(prompt, sizeof prompt);
-    gfx_text(x, py, prompt, ps_mode ? gfx_rgb(0xFF, 0xD7, 0x66)
-                                    : term_fg_color, 1);
+    gfx_text_mono(x, py, prompt, ps_mode ? gfx_rgb(0xFF, 0xD7, 0x66)
+                                         : term_fg_color);
 
     /* The line is drawn in two halves with the block cursor between them, so the
      * caret sits where input_pos says: move Left and the block steps back over
@@ -10855,11 +10855,11 @@ void shell_draw(int x, int y, int width)
     for (i = 0; i < input_pos; i++)
         head[i] = input[i];
     head[i] = '\0';
-    int px = x + gfx_text_width(prompt, 1) + 6;
-    gfx_text(px, py, head, gfx_rgb(0xF8, 0xFA, 0xFC), 1);
-    int cx = px + gfx_text_width(head, 1);
-    gfx_fill(cx, py, 6, 8, gfx_rgb(0x22, 0xC5, 0x5E));
-    gfx_text(cx + 6, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC), 1);
+    int px = x + gfx_text_mono_width(prompt) + 6;
+    gfx_text_mono(px, py, head, gfx_rgb(0xF8, 0xFA, 0xFC));
+    int cx = px + gfx_text_mono_width(head);
+    gfx_fill(cx, py + 1, GLYPH_W, LINE_H - 3, gfx_rgb(0x22, 0xC5, 0x5E));
+    gfx_text_mono(cx + GLYPH_W, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC));
 }
 
 int shell_dirty(void)

@@ -76,6 +76,20 @@ static int map_stack(void)
         memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
         paging_map_page(va, phys, PTE_WRITE | PTE_USER);
     }
+
+    /* User TLS anchor page below the stack: FS base points here, so the
+     * stack-protector canary read in ring 3 (%fs:0x28) lands on a real page.
+     * This is what lets the host-built C++ support library run unchanged. */
+    uint64_t tls_phys = paging_translate(USER_TLS_ADDR);
+    if (tls_phys == 0) {
+        tls_phys = pmm_alloc_frame();
+        if (tls_phys == 0) {
+            serial_write("user: out of frames while building the stack\n");
+            return -1;
+        }
+    }
+    memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
+    paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER);
     return 0;
 }
 
