@@ -416,3 +416,68 @@ same header), and the boot self-test prints `cxx: explorer filter selftest
 and `step: cxx explorer filter ok (C++ query matcher + type/date/size filters)`.
 The existing `exsearch` desktop scenario re-validates the integrated Explorer
 search panel.
+
+## Rust scheduler policy: wc_sched used by sched.c (0.1.502)
+
+`rust/wc_sched.rs` is a no_std Rust module that owns WindClone's scheduling
+policy: priority clamp/weight (priority -5 weighs 13, 0 weighs 8, +7 weighs
+1), five scheduling levels and their quanta (6/4/3/2/1 ticks), minimum
+virtual runtime, READY-task selection (smallest vruntime, round-robin cursor
+ties, exclusion), and the rule that a same-or-lower level task cannot preempt
+while the current quantum has ticks left. `src/kernel/sched.c` exposes it to
+C, and `src/kernel/proc.c` calls `sched.c` from `pick_ready_excluding()`,
+`proc_min_vtime()` and the timer-preemption decision in
+`proc_timer_preempt()`, so every scheduler choice goes through Rust.
+
+`make test-rust` builds and runs `build/wc_sched_test` (weights/levels/quanta,
+vruntime selection, tie cursor, exclusions, min vruntime, preemption rule).
+The boot self-test prints `rust: wc_sched selftest ...` and
+`step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)`.
+The `login` desktop scenario re-validates a full boot with the new scheduler.
+
+## C++ Explorer detail view: columns and sorting (0.1.503)
+
+`src/kernel/explorer_detail.hpp/.cpp` is a freestanding C++17 component that
+owns Explorer's detail view column model and row sorting. Explorer's headers,
+cell positions, header click zones and row order now come from this component
+instead of hardcoded values in `explorer.c`:
+
+- normal folder columns: Nom (x 44, w 130), Taille (178, 66), Type (250, 106),
+  Date (360, 145), with sort keys 0/3/2/1 and click thresholds at 178/250/360;
+- recycle-bin columns: Nom (44, 124), Emplacement d'origine (180, 160, hit
+  172), Date de suppression (350, 132, hit 344), Taille (490, 80, hit 482),
+  with sort keys 0/4/1/3;
+- sorting: stable insertion sort over indices, directories first, then the
+  active column ascending or descending (name/type/orig natural order, date/
+  size numeric), with a natural name tie-break.
+
+`ex_scan()` builds the key view, calls `ex_detail_sort_order()` and applies
+the returned permutation in place; drawing and click handling call
+`ex_detail_columns()` / `ex_detail_hit_column()`. `make test-cxx` adds
+`tests/cxx/explorer_detail_test.cpp` (columns, hit zones, all sort columns,
+directions, directory-first rule, natural ties). The boot self-test prints
+`cxx: explorer detail selftest ...` and `step: cxx explorer detail ok`.
+The `exsearch` desktop scenario re-validates filtered results, header clicks
+and row order with the C++ component.
+
+## MicroPython serves the OS: /bin/sysinfo utility (0.1.504)
+
+`lib/python/sysinfo.py` is now a real system report utility installed as
+`/bin/sysinfo` in the initrd, with a `#!/bin/mpy` first line. It reads
+`/proc/version`, `/proc/uptime`, `/proc/meminfo` and `/sys/kernel/hostname`,
+prints a labelled report, and with an output path (the default startup passes
+`/tmp/sysinfo.txt`) writes the report to the writable store.
+
+The shell paths launch Python scripts like native commands: `/bin/sh`
+(`src/user/sh.c`) detects a `#!/bin/mpy` script in `exec_external()` and runs
+it on `/bin/mpy`; the kernel cmd shell (`src/kernel/shell.c`) does the same in
+`launch()`, keeping the utility name as argv[0] so the prompt, start menu and
+pipelines still say `sysinfo`. The default boot script now invokes
+`/bin/sysinfo /tmp/sysinfo.txt` and `head -1 /tmp/sysinfo.txt` through
+`/bin/sh`, so the Python utility runs by default in the image and leaves its
+report on `/tmp/sysinfo.txt`.
+
+`make test-python` checks the new markers (`WindClone system report`,
+`report saved: /tmp/sysinfo.txt`, existing `PYTEST sysinfo` / `PYTEST mem`)
+alongside the other script markers; `tools/local-test.sh` requires the same
+report lines in the startup boot log.

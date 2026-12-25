@@ -45,6 +45,11 @@ fi
 if [ -d lib/python ]; then
     mkdir -p "$STAGE/lib/python"
     cp lib/python/*.py "$STAGE/lib/python/"
+    # The system-report utility is a first-class /bin command too (shebang
+    # #!/bin/mpy); /bin/sh and the kernel shell run it on /bin/mpy.
+    if [ -f lib/python/sysinfo.py ]; then
+        cp lib/python/sysinfo.py "$STAGE/bin/sysinfo"
+    fi
 fi
 
 # Optional Rust component (present when rustc built it).

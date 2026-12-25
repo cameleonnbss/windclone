@@ -44,8 +44,10 @@
 #include "rust_text.h"
 #include "rust_clock.h"
 #include "rust_keys.h"
+#include "sched.h"
 #include "explorer_nat.h"
 #include "explorer_filter.h"
+#include "explorer_detail.h"
 #include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
@@ -1015,6 +1017,7 @@ void kmain_c(void)
                  * the search/filter engine used by ex_scan(). */
                 explorer_nat_selftest();
                 explorer_filter_selftest();
+                explorer_detail_selftest();
 
                 /* Rust kernel modules: safe UTF-8 validation + code points
                  * (wc_text) and the Gregorian calendar service (wc_clock,
@@ -1022,6 +1025,7 @@ void kmain_c(void)
                 rust_text_selftest();
                 rust_clock_selftest();
                 rust_keys_selftest();
+                sched_selftest();
 
                 /* Assembly hot paths: byte-copy selftest + kernel-side
                  * microbenchmark, then the ring-3 syscall benchmark. */
@@ -1084,7 +1088,8 @@ void kmain_c(void)
                         "/bin/mpy /tests/python/strings.py"
                         " && /bin/mpy -c \"print('PYTEST sh:', 6*7)\""
                         " && echo \"print('PYTEST repl:', 1.5+2)\" | /bin/mpy"
-                        " && /bin/mpy /lib/python/sysinfo.py"
+                        " && /bin/sysinfo /tmp/sysinfo.txt"
+                        " && /bin/head -1 /tmp/sysinfo.txt"
                         " && /bin/mpy /lib/python/wordcount.py /etc/motd"
                     };
                     if (proc_create("/bin/sh", 3, sh_argv, 0) < 0)

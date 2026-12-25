@@ -24,7 +24,7 @@ KERNEL_SRC := $(wildcard src/kernel/*.c)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
-KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o
+KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o
 
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
@@ -150,7 +150,7 @@ RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
                -C relocation-model=static -C code-model=kernel \
                -C target-feature=-sse,-sse2,-avx
 
-build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs rust/wc_keys.rs
+build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs rust/wc_keys.rs rust/wc_sched.rs
 	@mkdir -p build
 	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
 	    $(RUSTC_FLAGS) $<
@@ -173,6 +173,12 @@ build/explorer_nat.o: src/kernel/explorer_nat.cpp src/kernel/explorer_nat.hpp sr
 # Explorer search/filter engine (v0.1.500): query tokens/wildcards/exclusions
 # and type/date/size filters, shared between kernel and host tests.
 build/explorer_filter.o: src/kernel/explorer_filter.cpp src/kernel/explorer_filter.hpp src/kernel/explorer_filter.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+# Explorer detail view (v0.1.503): column model, header hit test and sorting,
+# shared between the kernel and the hosted C++ test.
+build/explorer_detail.o: src/kernel/explorer_detail.cpp src/kernel/explorer_detail.hpp src/kernel/explorer_detail.h src/kernel/explorer_nat.hpp
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -266,10 +272,15 @@ build/explorer_filter_test: tests/cxx/explorer_filter_test.cpp src/kernel/explor
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_filter_test.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test
+build/explorer_detail_test: tests/cxx/explorer_detail_test.cpp src/kernel/explorer_detail.hpp src/kernel/explorer_detail.h src/kernel/explorer_nat.hpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_detail_test.cpp
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
+	./build/explorer_detail_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -289,10 +300,15 @@ build/wc_keys_test: rust/wc_keys.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test
+build/wc_sched_test: rust/wc_sched.rs
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test -O -o $@ $<
+
+test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sched_test
 	./build/wc_text_test
 	./build/wc_clock_test
 	./build/wc_keys_test
+	./build/wc_sched_test
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
