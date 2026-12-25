@@ -42,6 +42,9 @@
 #include "syscall.h"
 #include "usermode.h"
 #include "rust_text.h"
+#include "rust_clock.h"
+#include "explorer_nat.h"
+#include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
 #include "update.h"
@@ -996,9 +999,26 @@ void kmain_c(void)
                     serial_write("step: cxx ok (C++ objects, RAII, exceptions in ring 3)\n");
                 }
 
-                /* Rust kernel module: safe UTF-8 validation + code points.
-                 * The same module is called by Notepad when it opens a file. */
+                /* C++ kernel component: Explorer's natural-order sort. */
+                explorer_nat_selftest();
+
+                /* Rust kernel modules: safe UTF-8 validation + code points
+                 * (wc_text) and the Gregorian calendar service (wc_clock,
+                 * used by rtc.c for month lengths, weekdays, civil days). */
                 rust_text_selftest();
+                rust_clock_selftest();
+
+                /* Assembly hot paths: byte-copy selftest + kernel-side
+                 * microbenchmark, then the ring-3 syscall benchmark. */
+                asmproof_boot();
+                {
+                    int asm_code = -999;
+                    const char *asm_argv[1] = { "asmbench" };
+                    if (usermode_run("/bin/asmbench", &asm_code, 1, asm_argv) != 0 ||
+                        asm_code != 0)
+                        panic("asm: /bin/asmbench boot selftest failed");
+                    serial_write("step: asm ok (asm byte copies + syscall fast path, benchmarked)\n");
+                }
 
                 /* Phase 5's real prize: two programs alive at the same time.
                  * The loop above can only ever run one at a time — a second

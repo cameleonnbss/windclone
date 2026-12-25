@@ -250,3 +250,61 @@ Changes:
   still painting frames and the shell still answering `echo alive`.
   Observed: `attempts 60 opened 6 refused 54 closed 6, free_frames 84528 ->
   84528, heap_live 6324224 -> 6324224, procs 0 -> 0`.
+
+## Assembly on hot paths: byte copies, syscall fast path, context frame (0.1.487)
+
+New `src/kernel/string_asm.asm` implements `memcpy`, `memmove`, `memset`,
+`memcmp` and `strlen` (qword loops, scalar only so the kernel still boots
+without SSE). New `src/kernel/context_asm.asm` holds `ctx_copy_asm` (176-byte
+frame copy) and `ctx_resume_asm` (direct ring-3 resume from a saved frame).
+`src/kernel/stubs.asm` handles `SYS_TICKS` (23) before pushing the GPR frame:
+it reads `wc_timer_ticks` and returns with a direct `iretq`.
+
+Before/after measured on the same QEMU TCG host with `rdtsc` (`/bin/asmbench`
+and `asmbench:` boot lines); values vary by roughly +-15% between boots:
+
+| Operation | Before (C) | After (asm) |
+|---|---:|---:|
+| `memcpy` 4096 B | 46879-51073 cycles/call | 4335-4427 cycles/call |
+| `memcpy` 64 B | 867-891 cycles/call | 180-276 cycles/call |
+| `memset` 4096 B | 24957-26667 cycles/call | 2340-3237 cycles/call |
+| `strlen` 255 B | 1950-2183 cycles/call | 471-592 cycles/call |
+| `ctx_copy_asm` 176 B | ~295 cycles/call (`rep movsq` C struct copy) | 244-299 cycles/call |
+| `SYS_TICKS` via `/bin/asmbench` | 2543-2755 cycles/call | 1837-2949 cycles/call |
+| `SYS_LANG` (full C path, reference) | 2951-2975 cycles/call | 3017-3644 cycles/call |
+
+`asmproof_boot()` runs a selftest of every byte routine (edges, tails,
+overlap, zero length) plus a 22-word context-frame copy check and prints
+`step: asm copy ok`; `/bin/asmbench` checks the user-visible fast path and
+prints `asmbench: user selftest ok` / `step: asm ok`. `sched_switch` now saves
+with `ctx_copy_asm` and resumes the next frame with `ctx_resume_asm`, removing
+the second 176-byte copy into the outgoing kernel stack. The boot `perf: ctx_avg`
+stays in the same 180-210k cycle range (CR3/FXRSTOR dominate under TCG), so the
+saving is reported per frame copy rather than as an end-to-end win.
+
+## Rust calendar service: wc_clock (0.1.488)
+
+`rust/wc_clock.rs` is a second no_std Rust module in the kernel image (built
+as a module of the `wc_text` crate so there is one Rust panic handler). It
+owner the Gregorian calendar arithmetic: leap years, month lengths, weekdays
+and civil day numbers. `src/kernel/rust_clock.c` exposes it to C, and `rtc.c`
+now calls it for `rtc_month_days()`, `rtc_weekday()`, `rtc_set_local_datetime()`
+and `rtc_unix_now()` instead of carrying three copies of the date formulas.
+
+- `make test-rust` runs `build/wc_text_test` and `build/wc_clock_test`
+  (leap years, February, known weekdays, invalid dates, epoch day numbers).
+- The boot selftest prints `rust: wc_clock selftest ...` and
+  `step: rust clock ok (wc_clock no_std calendar service for RTC)`; BIOS and
+  UEFI boot checks require the marker.
+
+## C++ Explorer natural-order component (0.1.489)
+
+`src/kernel/explorer_nat.hpp` is a freestanding C++17 `wcex::NaturalOrder`
+component: natural digit ordering (`f2` before `f10`), case folding, leading
+zeros and byte-safe raw tie breaks. `explorer_nat.cpp` builds into the kernel
+with `-ffreestanding -fno-exceptions -fno-rtti` (no libstdc++), and
+`ex_natcmp_c()` replaces the C implementation used by Explorer's folder tree
+and all file-list sort modes. `make test-cxx` runs both the expression test
+and `build/explorer_nat_test`; the boot selftest prints `step: cxx explorer ok
+(C++ natural sort shared with Explorer)` and is required by BIOS/UEFI boot
+checks.

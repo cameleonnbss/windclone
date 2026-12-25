@@ -33,6 +33,8 @@ static uint64_t calib_span;
 static uint64_t calib_end_tsc;
 
 static uint64_t syscall_count;
+static uint64_t ctx_count;
+static uint64_t ctx_tsc_total;
 static uint64_t frame_count;
 static uint64_t frame_tsc_total;
 static uint64_t frame_tsc_max;
@@ -136,6 +138,12 @@ void perf_count_syscall(void)
     syscall_count++;
 }
 
+void perf_count_ctx(uint64_t cycles)
+{
+    ctx_count++;
+    ctx_tsc_total += cycles;
+}
+
 void perf_count_frame(uint64_t ns)
 {
     (void)ns;
@@ -196,7 +204,11 @@ void perf_report(void)
     serial_write_dec(hs.free_calls);
     serial_write(" heap_blocks=");
     serial_write_dec(hs.blocks);
-    serial_write("\n");
+    serial_write(" ctx=");
+    serial_write_dec(ctx_count);
+    serial_write(" ctx_avg=");
+    serial_write_dec(ctx_count ? ctx_tsc_total / ctx_count : 0);
+    serial_write(" cycles\n");
 
     uint64_t free_frames = pmm_free_frames();
     serial_write("perf: pmm_free=");
