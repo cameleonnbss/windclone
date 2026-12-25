@@ -81,6 +81,16 @@ The 0.1.430 set (beta):
 | `parametres-son.png` | Settings > Son with the volume slider |
 | `parametres-son-muet.png` | Settings > Son with mute enabled |
 
+The 0.1.472 Unix base set (captured from QEMU with the Windows cmd terminal
+still the default shell):
+
+| File | Scenario |
+|---|---|
+| `unix-shell.png` | `/bin/sh` in the cmd terminal: variables, `cd`/`pwd`, redirects, pipes, `&&`/`||`, globbing |
+| `unix-tools.png` | Unix tools in `/bin`: `uname -a`, `which ls`, `wc -l`, `head -n`, and the Rust `/bin/rusthello` |
+| `unix-proc-sys.png` | `/proc` and `/sys`: `/proc/*` glob, uptime, meminfo, self, `sys/kernel/ostype` and `osrelease` |
+| `unix-elf-rust.png` | ELF loader launching `/bin/hello`, the Rust component, `sed` and `ps` through `sh` |
+
 The account names in the captures are the default local account `user` and the
 test accounts `bob` and `visiteur`. No user name from a real person is stored
 or shown.
