@@ -350,6 +350,7 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "rust: wc_text selftest (safe UTF-8 validation + codepoints)" \
             "rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation" \
             "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
+            "step: rust clock ok (wc_clock no_std calendar service for RTC)" \
             "asmbench: user selftest ok" \
             "step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)" \
             "step: asm ok (asm byte copies + syscall fast path, benchmarked)" \
@@ -843,6 +844,7 @@ else
                 "\\[nest\\] exiting pid" \
                 "step: adoption ok (an orphan is re-parented and its exit code comes back)" \
                 "step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)" \
+                "step: rust clock ok (wc_clock no_std calendar service for RTC)" \
                 "boot: startup demo complete" \
                 "gfx: framebuffer" "gfx: desktop composited" \
                 "wm: wallpaper cached" "rtc: hardware clock"; do

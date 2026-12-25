@@ -42,6 +42,7 @@
 #include "syscall.h"
 #include "usermode.h"
 #include "rust_text.h"
+#include "rust_clock.h"
 #include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
@@ -997,9 +998,11 @@ void kmain_c(void)
                     serial_write("step: cxx ok (C++ objects, RAII, exceptions in ring 3)\n");
                 }
 
-                /* Rust kernel module: safe UTF-8 validation + code points.
-                 * The same module is called by Notepad when it opens a file. */
+                /* Rust kernel modules: safe UTF-8 validation + code points
+                 * (wc_text) and the Gregorian calendar service (wc_clock,
+                 * used by rtc.c for month lengths, weekdays, civil days). */
                 rust_text_selftest();
+                rust_clock_selftest();
 
                 /* Assembly hot paths: byte-copy selftest + kernel-side
                  * microbenchmark, then the ring-3 syscall benchmark. */

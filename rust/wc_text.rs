@@ -15,6 +15,13 @@
 
 #![cfg_attr(not(test), no_std)]
 
+// The calendar service (rust/wc_clock.rs) is compiled as a module of this
+// crate so the kernel image carries one Rust panic handler. Its exported
+// wc_cal_* C symbols are called by src/kernel/rust_clock.c.
+#[path = "wc_clock.rs"]
+#[allow(dead_code)]
+mod wc_clock;
+
 #[cfg(not(test))]
 extern "C" {
     /// Implemented in src/kernel/rust_text.c: reports the panic and halts.

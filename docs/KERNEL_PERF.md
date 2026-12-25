@@ -281,3 +281,18 @@ with `ctx_copy_asm` and resumes the next frame with `ctx_resume_asm`, removing
 the second 176-byte copy into the outgoing kernel stack. The boot `perf: ctx_avg`
 stays in the same 180-210k cycle range (CR3/FXRSTOR dominate under TCG), so the
 saving is reported per frame copy rather than as an end-to-end win.
+
+## Rust calendar service: wc_clock (0.1.488)
+
+`rust/wc_clock.rs` is a second no_std Rust module in the kernel image (built
+as a module of the `wc_text` crate so there is one Rust panic handler). It
+owner the Gregorian calendar arithmetic: leap years, month lengths, weekdays
+and civil day numbers. `src/kernel/rust_clock.c` exposes it to C, and `rtc.c`
+now calls it for `rtc_month_days()`, `rtc_weekday()`, `rtc_set_local_datetime()`
+and `rtc_unix_now()` instead of carrying three copies of the date formulas.
+
+- `make test-rust` runs `build/wc_text_test` and `build/wc_clock_test`
+  (leap years, February, known weekdays, invalid dates, epoch day numbers).
+- The boot selftest prints `rust: wc_clock selftest ...` and
+  `step: rust clock ok (wc_clock no_std calendar service for RTC)`; BIOS and
+  UEFI boot checks require the marker.
