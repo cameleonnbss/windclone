@@ -19,6 +19,8 @@
 #include "audio.h"
 #include "state.h"
 #include "timer.h"
+#include "win11.h"
+#include "mouse.h"
 
 #define REC_RATE 8000u
 #define REC_MS   100u
@@ -723,9 +725,12 @@ void recorder_click(int mx, int my, int wx, int wy, int ww, int wh)
 void recorder_draw(int x, int y, int w, int h)
 {
     if (!active) return;
-    gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
-    gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
-    gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    int mx = mouse_x(), my = mouse_y();
+    gfx_fill(x, y, w, h, w11_bg());
+
+    /* Barre de commandes Fluent : memes zones de clic que l'ancien ruban. */
+    gfx_fill(x, y, w, 46, w11_layer());
+    w11_separator(x, y + 45, w);
     const char *labels[4];
     labels[0] = tr("recorder_record");
     labels[1] = tr("recorder_play");
@@ -733,34 +738,40 @@ void recorder_draw(int x, int y, int w, int h)
     labels[3] = tr("recorder_pause");
     int bx[4] = { 12, 132, 252, 372 };
     for (int i = 0; i < 4; i++) {
-        gfx_fill(x + bx[i], y + 8, 112, 28, i == 0 ? gfx_rgb(0xC4, 0x2B, 0x1C)
-                                                   : gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(x + bx[i], y + 8, 112, 28, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + bx[i] + 10, y + 15, labels[i],
-                    i == 0 ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A));
+        int hot = mx >= x + bx[i] && mx < x + bx[i] + 112 && my >= y + 8 && my < y + 36;
+        if (i == 0) {
+            w11_box(x + bx[i], y + 8, 112, 28, 6,
+                    hot ? gfx_rgb(0xD8, 0x36, 0x24) : gfx_rgb(0xC4, 0x2B, 0x1C),
+                    gfx_rgb(0x8E, 0x1C, 0x12));
+            int lw = gfx_text_ui_width(labels[0]);
+            gfx_text_ui(x + bx[i] + (112 - lw) / 2, y + 15, labels[0], w11_white());
+        } else {
+            w11_button(x + bx[i], y + 8, 112, 28, labels[i], hot, 0, 1);
+        }
     }
-    if (rec_state == 1)
-        gfx_text_ui(x + 500, y + 15, "REC", gfx_rgb(0xC4, 0x2B, 0x1C));
-    else if (rec_state == 2)
-        gfx_text_ui(x + 500, y + 15, tr("recorder_paused_short"), gfx_rgb(0x1A, 0x1A, 0x1A));
+    int shx = x + 500;
+    if (rec_state == 1) {
+        gfx_round_rect(shx, y + 15, 8, 8, 4, gfx_rgb(0xC4, 0x2B, 0x1C));
+        gfx_text_ui(shx + 14, y + 13, "REC", gfx_rgb(0xC4, 0x2B, 0x1C));
+    } else if (rec_state == 2)
+        gfx_text_ui(shx, y + 13, tr("recorder_paused_short"), w11_muted());
     else if (playing)
-        gfx_text_ui(x + 500, y + 15, tr("recorder_playing"), gfx_rgb(0x10, 0x7C, 0x10));
+        gfx_text_ui(shx, y + 13, tr("recorder_playing"), gfx_rgb(0x0A, 0x7A, 0x3A));
     else if (play_paused)
-        gfx_text_ui(x + 500, y + 15, tr("recorder_paused_short"), gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui(shx, y + 13, tr("recorder_paused_short"), w11_muted());
 
-    /* Waveform panel on the left. */
+    /* Panneau de forme d'onde a gauche. */
     int lx = x + w - REC_LIST_W - 12, ly = y + 62, lh = h - 62 - 44;
     int px = x + 12, py = y + 62, pw = lx - px - 8, ph = lh;
     if (pw < 40) pw = 40;
     if (ph < 40) ph = 40;
-    gfx_fill(px, py, pw, ph, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_frame(px, py, pw, ph, gfx_rgb(0xC8, 0xCC, 0xD2));
+    w11_panel(px, py, pw, ph, 10);
     int mid = py + ph / 2;
-    gfx_fill(px + 1, mid, pw - 2, 1, gfx_rgb(0xE0, 0xE0, 0xE0));
+    gfx_fill(px + 12, mid, pw - 24, 1, w11_border());
     if (pcm_len == 0) {
-        gfx_text_ui(px + 12, py + 12, tr("recorder_empty"), gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui(px + 16, py + 16, tr("recorder_empty"), w11_muted());
     } else {
-        int cols = pw - 8;
+        int cols = pw - 24;
         if (cols < 1) cols = 1;
         for (int c = 0; c < cols; c++) {
             unsigned i0 = (unsigned)((uint64_t)c * pcm_len / (unsigned)cols);
@@ -773,34 +784,33 @@ void recorder_draw(int x, int y, int w, int h)
                 if (v < lo) lo = v;
                 if (v > hi) hi = v;
             }
-            int y0 = mid + ((lo - 128) * (ph / 2 - 4)) / 128;
-            int y1 = mid + ((hi - 128) * (ph / 2 - 4)) / 128;
+            int y0 = mid + ((lo - 128) * (ph / 2 - 14)) / 128;
+            int y1 = mid + ((hi - 128) * (ph / 2 - 14)) / 128;
             if (y1 < y0) { int t = y0; y0 = y1; y1 = t; }
             if (y1 - y0 < 1) y1 = y0 + 1;
-            if (y0 < py + 2) y0 = py + 2;
-            if (y1 > py + ph - 2) y1 = py + ph - 2;
-            gfx_fill(px + 4 + c, y0, 1, y1 - y0, gfx_rgb(0x00, 0x78, 0xD4));
+            if (y0 < py + 8) y0 = py + 8;
+            if (y1 > py + ph - 8) y1 = py + ph - 8;
+            gfx_fill(px + 12 + c, y0, 1, y1 - y0, w11_accent());
         }
     }
 
-    /* Microphone level meter with a held peak marker. */
+    /* Niveau du microphone avec temoin de crete. */
     {
-        int my_y = py + ph - 26;
-        int bx = px + 48, bw = pw - 126;
-        if (bw < 20) bw = 20;
-        gfx_text_ui(px + 8, my_y + 4, "Micro", gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_fill(bx, my_y, bw, 14, gfx_rgb(0xE6, 0xE9, 0xEE));
-        gfx_frame(bx, my_y, bw, 14, gfx_rgb(0x80, 0x80, 0x80));
-        int lw = (mic_level * (bw - 2)) / 100;
-        if (lw > bw - 2) lw = bw - 2;
+        int my_y = py + ph - 30;
+        int mbx = px + 56, mbw = pw - 136;
+        if (mbw < 20) mbw = 20;
+        gfx_text_ui(px + 16, my_y + 3, "Micro", w11_ink());
+        w11_box(mbx, my_y, mbw, 14, 4, w11_track(), w11_border());
+        int lw = (mic_level * (mbw - 4)) / 100;
+        if (lw > mbw - 4) lw = mbw - 4;
         if (lw > 0) {
             uint32_t col = mic_level >= 85 ? gfx_rgb(0xC4, 0x2B, 0x1C) :
-                           mic_level >= 60 ? gfx_rgb(0xE0, 0x8A, 0x00) :
-                                             gfx_rgb(0x10, 0x7C, 0x10);
-            gfx_fill(bx + 1, my_y + 1, lw, 12, col);
+                           mic_level >= 60 ? gfx_rgb(0xD8, 0x84, 0x00) :
+                                             gfx_rgb(0x0A, 0x7A, 0x3A);
+            gfx_round_rect(mbx + 2, my_y + 2, lw, 10, 3, col);
         }
-        int pxm = bx + 1 + (mic_peak * (bw - 3)) / 100;
-        if (pxm >= bx + bw) pxm = bx + bw - 2;
+        int pxm = mbx + 2 + (mic_peak * (mbw - 5)) / 100;
+        if (pxm >= mbx + mbw) pxm = mbx + mbw - 3;
         gfx_fill(pxm, my_y - 2, 2, 18, gfx_rgb(0xC4, 0x2B, 0x1C));
         char pbuf[24]; int pn = 0;
         const char *pre = "Pic ";
@@ -810,45 +820,51 @@ void recorder_draw(int x, int y, int w, int h)
         while (v > 0) { t[tn++] = (char)('0' + v % 10); v /= 10; }
         while (tn > 0) pbuf[pn++] = t[--tn];
         pbuf[pn++] = '%'; pbuf[pn] = '\0';
-        gfx_text_ui(bx + bw + 8, my_y + 2, pbuf, gfx_rgb(0xC4, 0x2B, 0x1C));
+        gfx_text_ui(mbx + mbw + 8, my_y + 2, pbuf, gfx_rgb(0xC4, 0x2B, 0x1C));
     }
 
-    /* Saved recordings list on the right: name, duration and date. */
-    gfx_fill(lx, ly, REC_LIST_W, lh, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_frame(lx, ly, REC_LIST_W, lh, gfx_rgb(0xC8, 0xCC, 0xD2));
-    gfx_text_ui_bold(lx + 8, ly + 8, "Enregistrements", gfx_rgb(0x1A, 0x1A, 0x1A));
+    /* Liste des enregistrements a droite. */
+    w11_panel(lx, ly, REC_LIST_W, lh, 10);
+    gfx_text_ui_bold(lx + 12, ly + 10, "Enregistrements", w11_ink());
+    gfx_fill(lx + 12, ly + 28, REC_LIST_W - 24, 1, w11_border());
     int list_rows = (lh - 28 - 42) / 34;
     if (list_rows < 1) list_rows = 1;
     for (int i = 0; i < file_count && i < list_rows; i++) {
-        int ry = ly + 28 + i * 34;
-        if (i == sel_file) gfx_fill(lx + 4, ry - 2, REC_LIST_W - 8, 30, gfx_rgb(0xCC, 0xE4, 0xF7));
+        int ry = ly + 34 + i * 34;
+        if (i == sel_file) {
+            gfx_round_rect(lx + 6, ry - 2, REC_LIST_W - 12, 30, 6, w11_accent_soft());
+            gfx_round_rect(lx + 8, ry + 4, 3, 18, 1, w11_accent());
+        }
         const char *name = files[i];
         for (const char *p = files[i]; *p; p++) if (*p == '/') name = p + 1;
         char dur[24];
         fmt_duration(dur, (int)sizeof dur, file_sizes[i]);
         int dw = gfx_text_ui_width(dur);
-        int nmax = REC_LIST_W - 24 - dw - 8;
+        int nmax = REC_LIST_W - 28 - dw - 8;
         if (nmax < 40) nmax = 40;
-        gfx_text_ui_ellipsis(lx + 10, ry, name, nmax, gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_text_ui(lx + REC_LIST_W - 8 - dw, ry, dur, gfx_rgb(0x5C, 0x5C, 0x5C));
-        gfx_text_ui(lx + 10, ry + 15, file_dates[i], gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui_ellipsis(lx + 14, ry, name, nmax, w11_ink());
+        gfx_text_ui(lx + REC_LIST_W - 10 - dw, ry, dur, w11_muted());
+        gfx_text_ui(lx + 14, ry + 15, file_dates[i], w11_muted());
     }
     if (file_count == 0)
-        gfx_text_ui(lx + 10, ly + 32, "Aucun fichier WAV", gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(lx + 14, ly + 40, "Aucun fichier WAV", w11_muted());
     int btn_y = ly + lh - 32;
-    gfx_fill(lx + 4, btn_y, 74, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
-    gfx_frame(lx + 4, btn_y, 74, 26, gfx_rgb(0x80, 0x80, 0x80));
-    gfx_text_ui(lx + 14, btn_y + 7, tr("recorder_listen"), gfx_rgb(0x1A, 0x1A, 0x1A));
-    gfx_fill(lx + 82, btn_y, 86, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
-    gfx_frame(lx + 82, btn_y, 86, 26, gfx_rgb(0x80, 0x80, 0x80));
-    gfx_text_ui(lx + 91, btn_y + 7, tr("recorder_rename"), gfx_rgb(0x1A, 0x1A, 0x1A));
-    gfx_fill(lx + 172, btn_y, 96, 26, gfx_rgb(0xC4, 0x2B, 0x1C));
-    gfx_frame(lx + 172, btn_y, 96, 26, gfx_rgb(0x80, 0x1A, 0x12));
-    gfx_text_ui(lx + 183, btn_y + 7, tr("recorder_delete"), gfx_rgb(0xFF, 0xFF, 0xFF));
+    w11_button(lx + 4, btn_y, 74, 26, tr("recorder_listen"),
+               mx >= lx + 4 && mx < lx + 78 && my >= btn_y && my < btn_y + 26, 0, 1);
+    w11_button(lx + 82, btn_y, 86, 26, tr("recorder_rename"),
+               mx >= lx + 82 && mx < lx + 168 && my >= btn_y && my < btn_y + 26, 0, 1);
+    {
+        int dhot = mx >= lx + 172 && mx < lx + 268 && my >= btn_y && my < btn_y + 26;
+        w11_box(lx + 172, btn_y, 96, 26, 5,
+                dhot ? gfx_rgb(0xD8, 0x36, 0x24) : gfx_rgb(0xC4, 0x2B, 0x1C),
+                gfx_rgb(0x8E, 0x1C, 0x12));
+        int dw = gfx_text_ui_width(tr("recorder_delete"));
+        gfx_text_ui(lx + 172 + (96 - dw) / 2, btn_y + 6, tr("recorder_delete"), w11_white());
+    }
 
-    /* Status bar. */
-    gfx_fill(x, y + h - 38, w, 38, gfx_rgb(0xE9, 0xEC, 0xF0));
-    gfx_fill(x, y + h - 38, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    /* Barre d'etat. */
+    gfx_fill(x, y + h - 38, w, 38, w11_layer());
+    w11_separator(x, y + h - 38, w);
     if (rename_active) {
         char prompt[96];
         int n = 0;
@@ -856,26 +872,25 @@ void recorder_draw(int x, int y, int w, int h)
         while (pre[n] && n < 90) { prompt[n] = pre[n]; n++; }
         for (int i = 0; i < name_len && n < 92; i++) prompt[n++] = name_buf[i];
         prompt[n++] = '_'; prompt[n] = '\0';
-        gfx_text_ui_ellipsis(x + 12, y + h - 28, prompt, w - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_text_ui(x + 12, y + h - 14, "Entree = valider   Echap = annuler", gfx_rgb(0x5C, 0x5C, 0x5C));
+        gfx_text_ui_ellipsis(x + 12, y + h - 28, prompt, w - 24, w11_ink());
+        gfx_text_ui(x + 12, y + h - 14, "Entree = valider   Echap = annuler", w11_muted());
     } else {
-        gfx_text_ui_ellipsis(x + 12, y + h - 28, status, w - 24, gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui_ellipsis(x + 12, y + h - 28, status, w - 24, w11_ink());
         if (saved_path[0])
-            gfx_text_ui_ellipsis(x + 12, y + h - 14, saved_path, w - 24, gfx_rgb(0x5C, 0x5C, 0x5C));
+            gfx_text_ui_ellipsis(x + 12, y + h - 14, saved_path, w - 24, w11_muted());
     }
 
     if (confirm_delete && file_count > 0) {
         int dx = x + 120, dy = y + 150;
-        gfx_fill(dx, dy, 380, 170, gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_frame(dx, dy, 380, 170, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui_bold(dx + 16, dy + 14, "Supprimer cet enregistrement ?", gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_text_ui_ellipsis(dx + 16, dy + 44, files[sel_file], 340, gfx_rgb(0x5C, 0x5C, 0x5C));
-        gfx_text_ui(dx + 16, dy + 70, "Cette action est definitive.", gfx_rgb(0x5C, 0x5C, 0x5C));
-        gfx_fill(dx, dy + 120, 110, 30, gfx_rgb(0xC4, 0x2B, 0x1C));
-        gfx_frame(dx, dy + 120, 110, 30, gfx_rgb(0x80, 0x1A, 0x12));
-        gfx_text_ui(dx + 28, dy + 129, "Oui (O)", gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_fill(dx + 130, dy + 120, 110, 30, gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(dx + 130, dy + 120, 110, 30, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(dx + 146, dy + 129, "Non (N)", gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 90);
+        w11_panel(dx, dy, 380, 170, 10);
+        gfx_text_ui_bold(dx + 18, dy + 16, "Supprimer cet enregistrement ?", w11_ink());
+        gfx_text_ui_ellipsis(dx + 18, dy + 46, files[sel_file], 340, w11_muted());
+        gfx_text_ui(dx + 18, dy + 70, "Cette action est definitive.", w11_muted());
+        w11_box(dx + 18, dy + 120, 110, 30, 5, gfx_rgb(0xC4, 0x2B, 0x1C), gfx_rgb(0x8E, 0x1C, 0x12));
+        int lw = gfx_text_ui_width("Oui (O)");
+        gfx_text_ui(dx + 18 + (110 - lw) / 2, dy + 128, "Oui (O)", w11_white());
+        int nh = mx >= dx + 148 && mx < dx + 258 && my >= dy + 120 && my < dy + 150;
+        w11_button(dx + 148, dy + 120, 110, 30, "Non (N)", nh, 0, 1);
     }
 }
