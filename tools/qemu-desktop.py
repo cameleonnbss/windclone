@@ -1080,22 +1080,20 @@ class Monitor:
         self.move_to(x, y)
         time.sleep(0.25)
         if self.qmp is not None:
-            base = self.flip_count()
+            # The kernel queues left-press edges, so both presses survive
+            # even when one frame sees them together; no frame wait is needed
+            # between them, and the pair stays inside the double-click window.
             self.qmp.button("left", True)
-            time.sleep(0.08)
+            time.sleep(0.05)
             self.qmp.button("left", False)
-            # Two flips from before the press guarantee one frame that both
-            # started and read the press; one frame interval later the second
-            # press still lands inside the kernel's 80-tick window.
-            self.wait_flips(base + 2)
             self.qmp.button("left", True)
-            time.sleep(0.08)
+            time.sleep(0.05)
             self.qmp.button("left", False)
         else:
             self.cmd("mouse_button 1")
             time.sleep(0.04)
             self.cmd("mouse_button 0")
-            self.wait_frames(2)
+            time.sleep(0.04)
             self.cmd("mouse_button 1")
             time.sleep(0.04)
             self.cmd("mouse_button 0")

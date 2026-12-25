@@ -43,6 +43,9 @@ static volatile int dirty;
  * composites, and then the button is already up by the time anyone looks: the
  * click is real, the edge is gone. Latching it here, in the IRQ that saw it,
  * makes the click survive however long the frame takes. */
+/* Count of left presses not yet consumed by the desktop. Two presses can
+ * arrive between two frames (a fast double-click, or a loaded vCPU); a
+ * single flag would merge them into one click, so keep the edges queued. */
 static volatile int press_pending;
 /* The right button gets the same latch, for the same reason: a context menu
  * that opened only if a frame happened to sample the button down would lose a
@@ -244,7 +247,7 @@ void mouse_irq(void)
     int was_down = left_down;
     left_down = flags & 0x01;
     if (left_down && !was_down)
-        press_pending = 1;
+        press_pending++;
     int was_mid = middle_down;
     middle_down = (flags & 0x04) != 0;
     if (middle_down && !was_mid) {
@@ -281,10 +284,17 @@ int mouse_take_dirty(void)
  * the next frame. See press_pending above for why sampling cannot do this. */
 int mouse_take_press(void)
 {
-    if (!press_pending)
-        return 0;
-    press_pending = 0;
-    return 1;
+    /* The IRQ may increment between the test and the decrement: mask it for
+     * these two instructions, then restore the caller's interrupt state. */
+    unsigned long flags;
+    __asm__ volatile("pushfq; pop %0" : "=r"(flags));
+    __asm__ volatile("cli" ::: "memory");
+    int got = press_pending > 0;
+    if (got)
+        press_pending--;
+    if (flags & 0x200)
+        __asm__ volatile("sti" ::: "memory");
+    return got;
 }
 
 int mouse_take_right_press(void)
