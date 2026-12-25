@@ -55,6 +55,7 @@
 #include "pipes.h"
 #include "unixfs.h"
 #include "version.h"
+#include "mmap.h"
 
 extern void syscall_stub(void);
 
@@ -526,91 +527,26 @@ static int64_t sys_mmap_impl(uint64_t addr, uint64_t len, uint64_t prot,
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return WC_ENOSYS;
-    if (len == 0 || len > 0x200000ULL)
-        return len == 0 ? WC_EINVAL : WC_ENOMEM;
-    if ((off & 0xFFFULL) != 0)
+    if (len == 0 || (off & 0xFFFULL) != 0)
         return WC_EINVAL;
-    uint64_t pages = (len + 0xFFFULL) / 0x1000ULL;
-    if ((uint64_t)cur->npages + pages > PROC_PAGES_MAX)
-        return WC_ENOMEM;
-    uint64_t base = cur->mmap_next ? cur->mmap_next : PROC_MMAP_BASE;
-    base = (base + 0xFFFULL) & ~0xFFFULL;
-    if (base < PROC_MMAP_BASE || base + pages * 0x1000ULL > PROC_MMAP_LIMIT)
-        return WC_ENOMEM;
-    (void)addr;
-
+    if ((flags & WC_MAP_SHARED) && (flags & WC_MAP_PRIVATE))
+        return WC_EINVAL;
     int anon = (flags & WC_MAP_ANONYMOUS) != 0;
-    struct pfd *pf = NULL;
+    int vfd = -1;
     if (!anon) {
         if (fd >= PROC_FD_MAX)
             return WC_EBADF;
-        pf = fds_get(cur->fds, (int)fd);
-        if (pf == NULL || pf->kind != PFD_VFS)
+        struct pfd *pf = fds_get(cur->fds, (int)fd);
+        if (pf == NULL)
+            return WC_EBADF;
+        if (pf->kind != PFD_VFS)
             return WC_EACCES;
+        if ((flags & WC_MAP_SHARED) && (prot & WC_PROT_WRITE) &&
+            (pf->flags & WC_O_ACCMODE) == WC_O_RDONLY)
+            return WC_EACCES;
+        vfd = pf->arg;
     }
-    int64_t saved_off = -1;
-    if (pf != NULL) {
-        saved_off = vfs_seek(pf->arg, 0, WC_SEEK_CUR);
-        int64_t sk = vfs_seek(pf->arg, (int64_t)off, WC_SEEK_SET);
-        if (sk < 0) {
-            if (saved_off >= 0)
-                (void)vfs_seek(pf->arg, saved_off, WC_SEEK_SET);
-            return sk;
-        }
-    }
-
-    uint64_t *old_work = paging_get_working();
-    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
-    paging_set_table_sink(cur->tables, &cur->ntables, PROC_TABLES_MAX);
-    unsigned start_npages = cur->npages;
-    uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
-    int failed = 0;
-    for (uint64_t i = 0; i < pages; i++) {
-        uint64_t phys = pmm_alloc_frame();
-        if (phys == 0) {
-            failed = 1;
-            break;
-        }
-        uint8_t *kp = (uint8_t *)(uintptr_t)pmm_phys_to_virt(phys);
-        memset(kp, 0, 0x1000);
-        if (pf != NULL) {
-            uint64_t got = 0;
-            while (got < 0x1000) {
-                uint64_t want = 0x1000 - got;
-                if (want > USER_BUF_MAX)
-                    want = USER_BUF_MAX;
-                int64_t n = vfs_read(pf->arg, sys_bounce, want);
-                if (n <= 0)
-                    break;
-                memcpy(kp + got, sys_bounce, (size_t)n);
-                got += (uint64_t)n;
-            }
-        }
-        uint64_t va = base + i * 0x1000ULL;
-        paging_map_page(va, phys, pte);
-        cur->pages[cur->npages].va = va;
-        cur->pages[cur->npages].phys = phys;
-        cur->pages[cur->npages].writable = (prot & WC_PROT_WRITE) ? 1 : 0;
-        cur->npages++;
-    }
-    paging_set_table_sink(NULL, NULL, 0);
-    if (failed) {
-        while (cur->npages > start_npages) {
-            cur->npages--;
-            uint64_t va = cur->pages[cur->npages].va;
-            uint64_t phys = cur->pages[cur->npages].phys;
-            paging_unmap_page(va);
-            if (phys != 0)
-                pmm_free_frame(phys);
-        }
-    }
-    paging_set_working(old_work);
-    if (pf != NULL && saved_off >= 0)
-        (void)vfs_seek(pf->arg, saved_off, WC_SEEK_SET);
-    if (failed)
-        return WC_ENOMEM;
-    cur->mmap_next = base + pages * 0x1000ULL;
-    return (int64_t)base;
+    return proc_mmap_region(cur, addr, len, prot, flags, vfd, off);
 }
 
 static int64_t sys_munmap_impl(uint64_t addr, uint64_t len)
@@ -618,28 +554,7 @@ static int64_t sys_munmap_impl(uint64_t addr, uint64_t len)
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return WC_ENOSYS;
-    if ((addr & 0xFFFULL) != 0 || len == 0)
-        return WC_EINVAL;
-    uint64_t start = addr;
-    uint64_t end = addr + ((len + 0xFFFULL) & ~0xFFFULL);
-    uint64_t *old_work = paging_get_working();
-    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
-    for (unsigned i = 0; i < cur->npages; ) {
-        if (cur->pages[i].va < start || cur->pages[i].va >= end) {
-            i++;
-            continue;
-        }
-        uint64_t va = cur->pages[i].va;
-        uint64_t phys = cur->pages[i].phys;
-        paging_unmap_page(va);
-        if (phys != 0)
-            pmm_free_frame(phys);
-        for (unsigned j = i + 1; j < cur->npages; j++)
-            cur->pages[j - 1] = cur->pages[j];
-        cur->npages--;
-    }
-    paging_set_working(old_work);
-    return 0;
+    return proc_munmap_region(cur, addr, len);
 }
 
 static int64_t sys_mprotect_impl(uint64_t addr, uint64_t len, uint64_t prot)
@@ -647,29 +562,7 @@ static int64_t sys_mprotect_impl(uint64_t addr, uint64_t len, uint64_t prot)
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return WC_ENOSYS;
-    if ((addr & 0xFFFULL) != 0 || len == 0)
-        return WC_EINVAL;
-    uint64_t end = addr + ((len + 0xFFFULL) & ~0xFFFULL);
-    for (uint64_t va = addr; va < end; va += 0x1000ULL) {
-        int found = 0;
-        for (unsigned i = 0; i < cur->npages; i++)
-            if (cur->pages[i].va == va) { found = 1; break; }
-        if (!found)
-            return WC_ENOMEM;
-    }
-    uint64_t *old_work = paging_get_working();
-    paging_set_working((uint64_t *)(uintptr_t)cur->p4_virt);
-    uint64_t pte = PTE_USER | ((prot & WC_PROT_WRITE) ? PTE_WRITE : 0);
-    for (uint64_t va = addr; va < end; va += 0x1000ULL) {
-        uint64_t phys = paging_translate(va);
-        if (phys == 0) { paging_set_working(old_work); return WC_ENOMEM; }
-        paging_map_page(va, phys, pte);
-        for (unsigned i = 0; i < cur->npages; i++)
-            if (cur->pages[i].va == va)
-                cur->pages[i].writable = (prot & WC_PROT_WRITE) ? 1 : 0;
-    }
-    paging_set_working(old_work);
-    return 0;
+    return proc_mprotect_region(cur, addr, len, prot);
 }
 
 /* --- fcntl (v0.1.492) -------------------------------------------------- */

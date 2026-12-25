@@ -139,6 +139,21 @@ enum proc_state {
 /* One process. The context is a whole syscall_frame: for a process that has
  * already run it is what the stub will pop on resume; for one that has not run
  * yet it is a synthetic frame whose rip/rsp land _start on its entry point. */
+/* One mmap() region (v0.1.494). Pages are materialised on first access. */
+#define PROC_VMA_MAX 32
+struct proc_vma {
+    uint8_t  used;
+    uint8_t  prot;
+    uint8_t  shared;
+    uint8_t  is_file;
+    int      vfd;             /* referenced VFS descriptor, -1 for anon */
+    uint64_t start;
+    uint64_t pages;
+    uint64_t file_off;        /* byte offset of start in file, anon 0      */
+    uint64_t page_index;      /* pool index of start (file off/4096 or anon base) */
+    uint64_t tag;             /* shared pool tag: file key or anon region */
+};
+
 struct proc {
     int      pid;
     int      state;
@@ -191,6 +206,7 @@ struct proc {
     char     cwd[PROC_CWD_MAX];
     uint32_t umask;              /* permission bits cleared on create      */
     uint64_t mmap_next;          /* next free address for mmap()           */
+    struct proc_vma vma[PROC_VMA_MAX];
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */
     int      pipe_wait;          /* 1 = read, 2 = write while BLOCK_PIPE     */
     int      pipe_id;

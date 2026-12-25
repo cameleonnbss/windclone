@@ -13949,7 +13949,16 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"polltest: select wake ok", 60)
         mark, _ = wait_serial_after(mark, r"polltest: close wake ok", 60)
         mark, _ = wait_serial_after(mark, r"polltest: ALL OK", 30)
-        wait_serial_after(mark, r"shell: polltest exited with 0", 30)
+        mark, _ = wait_serial_after(mark, r"shell: polltest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("mmaptest\n")
+        mark, _ = wait_serial_after(mark, r"mmaptest: large demand ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: shared anon fork ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: shared file ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: private file ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: mprotect ok", 60)
+        mark, _ = wait_serial_after(mark, r"mmaptest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: mmaptest exited with 0", 30)
         if shot:
             mon.shot(shot)
     finally:

@@ -25,6 +25,7 @@
 #include "timer.h"
 #include "perf.h"
 #include "unixfs.h"
+#include "mmap.h"
 
 void panic(const char *why);
 extern void unix_fcntl_release_pid(int pid);
@@ -393,7 +394,7 @@ static void proc_free_mem(struct proc *p)
 {
     for (unsigned i = 0; i < p->npages; i++)
         if (p->pages[i].phys != 0)
-            pmm_free_frame(p->pages[i].phys);
+            unix_mmap_release_frame(p->pages[i].phys, p->pages[i].shared);
     p->npages = 0;
     paging_free_table_frames(p->tables, p->ntables);
     p->ntables = 0;
@@ -404,6 +405,7 @@ static void proc_free_mem(struct proc *p)
 static void proc_free_space(struct proc *p)
 {
     /* Per-process descriptors, environment and cwd go with the process. */
+    proc_mmap_cleanup(p);
     if (p->pid > 0)
         unix_fcntl_release_pid(p->pid);
     fds_release_all(p->fds);
@@ -903,6 +905,7 @@ int proc_fork(struct syscall_frame *f)
     ch->umask = par->umask;
     ch->mmap_next = par->mmap_next;
     ch->pgid = par->pgid;
+    proc_mmap_fork_copy(ch, par);
     memcpy(ch->sig_handler, par->sig_handler, sizeof ch->sig_handler);
     memcpy(ch->sig_mask, par->sig_mask, sizeof ch->sig_mask);
     ch->sig_blocked = par->sig_blocked;
@@ -917,6 +920,7 @@ int proc_fork(struct syscall_frame *f)
         paging_set_table_sink(NULL, NULL, 0);
         paging_free_table_frames(ch->tables, ch->ntables);
         ch->ntables = 0;
+        proc_mmap_fork_cleanup(ch);
         fds_release_all(ch->fds);
         return WC_ENOMEM;
     }
@@ -928,23 +932,31 @@ int proc_fork(struct syscall_frame *f)
     int ok = 1;
     for (unsigned i = 0; i < par->npages; i++) {
         if (ch->npages >= PROC_PAGES_MAX) { ok = 0; break; }
-        uint64_t phys = pmm_alloc_frame();
-        if (phys == 0) { ok = 0; break; }
-        if (par->pages[i].phys == 0) { pmm_free_frame(phys); ok = 0; break; }
-        memcpy((void *)(uintptr_t)pmm_phys_to_virt(phys),
-               (const void *)(uintptr_t)pmm_phys_to_virt(par->pages[i].phys),
-               4096);
+        if (par->pages[i].phys == 0) { ok = 0; break; }
+        uint64_t phys = 0;
+        if (par->pages[i].shared) {
+            if (!unix_mmap_shared_addref(par->pages[i].phys)) { ok = 0; break; }
+            phys = par->pages[i].phys;
+        } else {
+            phys = pmm_alloc_frame();
+            if (phys == 0) { ok = 0; break; }
+            memcpy((void *)(uintptr_t)pmm_phys_to_virt(phys),
+                   (const void *)(uintptr_t)pmm_phys_to_virt(par->pages[i].phys),
+                   4096);
+        }
         uint64_t flags = PTE_USER | (par->pages[i].writable ? PTE_WRITE : 0);
         paging_map_page(par->pages[i].va, phys, flags);
         ch->pages[ch->npages].va = par->pages[i].va;
         ch->pages[ch->npages].phys = phys;
         ch->pages[ch->npages].writable = par->pages[i].writable;
+        ch->pages[ch->npages].shared = par->pages[i].shared;
         ch->npages++;
     }
     paging_set_table_sink(NULL, NULL, 0);
     paging_set_working(old_working);
     if (!ok) {
         proc_free_mem(ch);
+        proc_mmap_fork_cleanup(ch);
         fds_release_all(ch->fds);
         ch->state = PROC_FREE;
         return WC_ENOMEM;
@@ -1040,7 +1052,9 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
 
     /* Commit: switch to the fresh address space, then release the old one. */
     paging_switch(tmp.cr3);
+    proc_mmap_cleanup(p);
     proc_free_mem(p);
+    memset(p->vma, 0, sizeof p->vma);
     for (unsigned i = 0; i < tmp.npages; i++)
         p->pages[i] = tmp.pages[i];
     p->npages = tmp.npages;

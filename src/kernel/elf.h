@@ -112,6 +112,7 @@ struct elf_page {
     uint64_t va;
     uint64_t phys;
     int      writable;
+    int      shared;      /* 1 = frame owned by the mmap shared pool */
 };
 
 struct elf_report {

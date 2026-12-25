@@ -21,6 +21,7 @@
 #include "proc.h"
 #include "syscall.h"
 #include "log.h"
+#include "mmap.h"
 
 /* Framebuffer panic screen, defined in kernel.c next to panic(). */
 void kpanic_screen(const char *why);
@@ -210,6 +211,14 @@ void isr_handler(struct regs *r)
     uint64_t cr2 = 0;
     if (r->vector == 14)     /* page fault: CR2 carries the bad address */
         __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+
+    /* Demand paging: a not-present access inside an mmap VMA is ordinary
+     * traffic, not a fault. Materialise the page and retry the instruction. */
+    if (from_user && r->vector == 14 && !(r->error_code & 1)) {
+        int wrote = (r->error_code & 2) != 0;
+        if (proc_page_fault_demand(cr2, wrote))
+            return;
+    }
 
     serial_write("\n[WINDCLONE] CPU EXCEPTION");
     if (r->vector < 32) {
