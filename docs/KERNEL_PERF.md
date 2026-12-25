@@ -327,3 +327,12 @@ file open/read/close and exit through `src/user/wcuser.h` syscalls.
 - `make test-python` boots the ISO headless and checks all 15 script markers
   and the `step: python ok ...` line. BIOS and UEFI boot checks require the
   same happy marker.
+
+## Fix: VFS release log on process exit (0.1.491)
+
+`proc_free_space()` now counts the PFD_VFS descriptors of the exiting process
+before `fds_release_all()` and logs `vfs: released N fd(s) for pid P`, as
+`vfs_release_pid()` did before the per-process fd table. The `killclean` CI
+scenario waits for that line; without it every cycle was a miss even though
+the VFS slot was freed, so the window pool filled and the scenario failed.
+Local `killclean`: 20/20 kills, 0 misses, 0 leaks.

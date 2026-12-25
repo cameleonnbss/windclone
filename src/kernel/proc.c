@@ -375,9 +375,21 @@ static void proc_free_mem(struct proc *p)
 static void proc_free_space(struct proc *p)
 {
     /* Per-process descriptors, environment and cwd go with the process. */
+    int vfs_closed = 0;
+    for (int i = 0; i < PROC_FD_MAX; i++)
+        if (p->fds[i].kind == PFD_VFS)
+            vfs_closed++;
     fds_release_all(p->fds);
-    if (p->pid > 0)
+    if (p->pid > 0) {
+        if (vfs_closed > 0) {
+            serial_write("vfs: released ");
+            serial_write_dec((uint64_t)vfs_closed);
+            serial_write(" fd(s) for pid ");
+            serial_write_dec((uint64_t)p->pid);
+            serial_write("\n");
+        }
         net_udp_release_pid(p->pid);
+    }
     proc_free_mem(p);
     memset(p->env, 0, sizeof p->env);
     p->cwd[0] = '\0';
