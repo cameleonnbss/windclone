@@ -643,6 +643,14 @@ static int64_t sys_mprotect_impl(uint64_t addr, uint64_t len, uint64_t prot)
     return proc_mprotect_region(cur, addr, len, prot);
 }
 
+static int64_t sys_msync_impl(uint64_t addr, uint64_t len, uint64_t flags)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    return proc_msync_region(cur, addr, len, flags);
+}
+
 /* --- fcntl (v0.1.492) -------------------------------------------------- */
 static int lock_range_for(struct proc *cur, int vfd, const struct wc_flock *fl,
                           int64_t *start, int64_t *end)
@@ -2440,6 +2448,10 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_MPROTECT:
         f->rax = (uint64_t)sys_mprotect_impl(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_MSYNC:
+        f->rax = (uint64_t)sys_msync_impl(f->rdi, f->rsi, f->rdx);
         break;
 
     case SYS_POLL:

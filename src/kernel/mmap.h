@@ -11,6 +11,8 @@ int64_t proc_mmap_region(struct proc *p, uint64_t addr, uint64_t len,
 int64_t proc_munmap_region(struct proc *p, uint64_t addr, uint64_t len);
 int64_t proc_mprotect_region(struct proc *p, uint64_t addr, uint64_t len,
                              uint64_t prot);
+int64_t proc_msync_region(struct proc *p, uint64_t addr, uint64_t len,
+                          uint64_t flags);
 int  proc_page_fault_demand(uint64_t addr, int write);
 void proc_mmap_cleanup(struct proc *p);
 void proc_mmap_fork_copy(struct proc *dst, struct proc *src);

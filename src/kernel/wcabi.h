@@ -300,6 +300,7 @@
 #define SYS_SIGSUSPEND 94   /* (mask) -> -EINTR after a handler              */
 #define SYS_SIGWAIT    95   /* (set, int *sig) -> 0 or -err                  */
 #define SYS_SIGRETURN  96   /* () internal: return from a user handler       */
+#define SYS_MSYNC      97   /* (addr, len, flags) -> 0 or -err               */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
@@ -352,6 +353,9 @@ struct wc_sigaction {
 #define WC_MAP_FIXED     0x10
 #define WC_MAP_ANONYMOUS 0x20
 #define WC_MAP_FAILED  ((void *)-1)
+#define WC_MS_ASYNC      1
+#define WC_MS_INVALIDATE 2
+#define WC_MS_SYNC       4
 
 #define WC_POLLIN    0x0001
 #define WC_POLLOUT   0x0004

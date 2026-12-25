@@ -449,6 +449,48 @@ int64_t proc_mprotect_region(struct proc *p, uint64_t addr, uint64_t len,
     return 0;
 }
 
+int64_t proc_msync_region(struct proc *p, uint64_t addr, uint64_t len,
+                          uint64_t flags)
+{
+    if (p == NULL)
+        return WC_ENOSYS;
+    if ((addr & 0xFFFULL) != 0 || len == 0)
+        return WC_EINVAL;
+    if (flags & ~(uint64_t)(WC_MS_ASYNC | WC_MS_INVALIDATE | WC_MS_SYNC))
+        return WC_EINVAL;
+    if ((flags & WC_MS_ASYNC) && (flags & WC_MS_SYNC))
+        return WC_EINVAL;
+    uint64_t rlen = (len + 0xFFFULL) & ~0xFFFULL;
+    if (rlen < len || addr + rlen < addr)
+        return WC_EINVAL;
+    uint64_t end = addr + rlen;
+    int mapped = 0;
+    for (int i = 0; i < PROC_VMA_MAX; i++) {
+        struct proc_vma *v = &p->vma[i];
+        if (!v->used)
+            continue;
+        uint64_t vstart = v->start;
+        uint64_t vend = v->start + v->pages * 0x1000ULL;
+        if (vstart >= end || vend <= addr)
+            continue;
+        mapped = 1;
+        if (!(v->shared && v->is_file) || v->vfd < 0)
+            continue;
+        uint64_t lo = addr > vstart ? addr : vstart;
+        uint64_t hi = end < vend ? end : vend;
+        for (unsigned pi = 0; pi < p->npages; pi++) {
+            struct elf_page *pg = &p->pages[pi];
+            if (!pg->shared || pg->phys == 0)
+                continue;
+            if (pg->va < lo || pg->va >= hi)
+                continue;
+            uint64_t rel = pg->va - v->start;
+            write_file_page(v->vfd, v->file_off + rel, pg->phys);
+        }
+    }
+    return mapped ? 0 : WC_ENOMEM;
+}
+
 void proc_mmap_cleanup(struct proc *p)
 {
     if (p == NULL)

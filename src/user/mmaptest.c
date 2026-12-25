@@ -165,6 +165,48 @@ static int test_private_file(void)
     return 0;
 }
 
+static int test_msync(void)
+{
+    const char *path = "/tmp/mapmsync";
+    long fd = wc_open_flags(path, WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 1;
+    if (wc_write(fd, "abc", 3) != 3) {
+        wc_close(fd);
+        return 2;
+    }
+    unsigned char *p = (unsigned char *)wc_mmap(0, 4096,
+        WC_PROT_READ | WC_PROT_WRITE, WC_MAP_SHARED, fd, 0);
+    if (p == WC_MAP_FAILED) {
+        wc_close(fd);
+        return 3;
+    }
+    p[0] = 'S';
+    p[4095] = 'Z';
+    if (wc_msync(p, 4096, WC_MS_SYNC) != 0) {
+        wc_close(fd);
+        return 4;
+    }
+    /* The file must already contain the changes before munmap. */
+    char c0 = 0, cz = 0;
+    if (wc_lseek(fd, 0, WC_SEEK_SET) != 0 || wc_read(fd, &c0, 1) != 1 ||
+        c0 != 'S')
+        return 5;
+    if (wc_lseek(fd, 4095, WC_SEEK_SET) != 4095 ||
+        wc_read(fd, &cz, 1) != 1 || cz != 'Z')
+        return 6;
+    if (wc_msync(p, 4096, 0x80) != WC_EINVAL)
+        return 7;
+    if (wc_msync((void *)0x100, 4096, WC_MS_SYNC) != WC_EINVAL)
+        return 8;
+    wc_close(fd);
+    if (wc_munmap(p, 4096) != 0)
+        return 9;
+    wc_unlink(path);
+    out("mmaptest: msync ok\n");
+    return 0;
+}
+
 static int test_mprotect(void)
 {
     unsigned char *p = (unsigned char *)wc_mmap(0, 8192,
@@ -196,6 +238,7 @@ void _start(int argc, char **argv)
     if ((r = test_shared_anon_fork()) != 0) { out("mmaptest: FAIL shareanon\n"); wc_exit(r); }
     if ((r = test_shared_file()) != 0) { out("mmaptest: FAIL sharefile\n"); wc_exit(r); }
     if ((r = test_private_file()) != 0) { out("mmaptest: FAIL private\n"); wc_exit(r); }
+    if ((r = test_msync()) != 0) { out("mmaptest: FAIL msync\n"); wc_exit(r); }
     if ((r = test_mprotect()) != 0) { out("mmaptest: FAIL mprotect\n"); wc_exit(r); }
     out("mmaptest: ALL OK\n");
     wc_exit(0);

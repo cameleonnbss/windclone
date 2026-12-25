@@ -636,6 +636,11 @@ static inline long wc_mprotect(void *addr, unsigned long len, long prot)
     return wc_call3(SYS_MPROTECT, (long)addr, (long)len, prot);
 }
 
+static inline long wc_msync(void *addr, unsigned long len, long flags)
+{
+    return wc_call3(SYS_MSYNC, (long)addr, (long)len, flags);
+}
+
 static inline long wc_poll(struct wc_pollfd *fds, unsigned long nfds,
                            long timeout_ms)
 {
