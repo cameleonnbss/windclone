@@ -437,6 +437,128 @@ static inline long wc_disk_sync(void)
     return wc_call1(SYS_DISK_SYNC, 0);
 }
 
+/* --- Unix/Linux compatibility wrappers (v0.1.467+) -------------------- */
+static inline long wc_fork(void)
+{
+    return wc_call1(SYS_FORK, 0);
+}
+
+static inline long wc_exec(const char *path, long argc, char **argv, char **envp)
+{
+    return wc_call4(SYS_EXEC, (long)path, argc, (long)argv, (long)envp);
+}
+
+static inline long wc_pipe(int fds[2])
+{
+    return wc_call1(SYS_PIPE, (long)fds);
+}
+
+static inline long wc_dup(long oldfd)
+{
+    return wc_call1(SYS_DUP, oldfd);
+}
+
+static inline long wc_dup2(long oldfd, long newfd)
+{
+    return wc_call2(SYS_DUP2, oldfd, newfd);
+}
+
+static inline long wc_stat(const char *path, struct wc_stat *st)
+{
+    return wc_call2(SYS_STAT, (long)path, (long)st);
+}
+
+static inline long wc_mkdir(const char *path, long mode)
+{
+    return wc_call2(SYS_MKDIR, (long)path, mode);
+}
+
+static inline long wc_rmdir(const char *path)
+{
+    return wc_call1(SYS_RMDIR, (long)path);
+}
+
+static inline long wc_readdir(const char *path, unsigned long index,
+                              struct wc_dirent *out)
+{
+    return wc_call3(SYS_READDIR, (long)path, (long)index, (long)out);
+}
+
+static inline long wc_chmod(const char *path, long mode)
+{
+    return wc_call2(SYS_CHMOD, (long)path, mode);
+}
+
+static inline long wc_getenv(const char *name, char *buf, unsigned long len)
+{
+    return wc_call3(SYS_GETENV, (long)name, (long)buf, (long)len);
+}
+
+static inline long wc_setenv(const char *name, const char *value)
+{
+    return wc_call2(SYS_SETENV, (long)name, (long)value);
+}
+
+static inline long wc_getenv_at(long index, char *buf, unsigned long len)
+{
+    return wc_call3(SYS_GETENV_AT, index, (long)buf, (long)len);
+}
+
+static inline long wc_sleep(unsigned long ms)
+{
+    return wc_call1(SYS_SLEEP, (long)ms);
+}
+
+static inline long wc_chdir(const char *path)
+{
+    return wc_call1(SYS_CHDIR, (long)path);
+}
+
+static inline long wc_getcwd(char *buf, unsigned long len)
+{
+    return wc_call2(SYS_GETCWD, (long)buf, (long)len);
+}
+
+static inline long wc_lseek(long fd, long off, long whence)
+{
+    return wc_call3(SYS_LSEEK, fd, off, whence);
+}
+
+static inline long wc_uname(struct wc_utsname *out)
+{
+    return wc_call1(SYS_UNAME, (long)out);
+}
+
+static inline long wc_proc_list(struct wc_proc_entry *out, long cap)
+{
+    return wc_call2(SYS_PROC_LIST, (long)out, cap);
+}
+
+static inline long wc_unlink(const char *path)
+{
+    return wc_call1(SYS_UNLINK, (long)path);
+}
+
+static inline long wc_rename(const char *from, const char *to)
+{
+    return wc_call2(SYS_RENAME, (long)from, (long)to);
+}
+
+static inline long wc_access(const char *path, long mode)
+{
+    return wc_call2(SYS_ACCESS, (long)path, mode);
+}
+
+static inline long wc_truncate(const char *path, unsigned long len)
+{
+    return wc_call2(SYS_TRUNCATE, (long)path, (long)len);
+}
+
+static inline long wc_fsync(long fd)
+{
+    return wc_call1(SYS_FSYNC, fd);
+}
+
 /* Write a literal's bytes without a strlen() call to link against. `sizeof s -
  * 1` is computed at compile time, which is also why the strings below are
  * arrays and not pointers. */

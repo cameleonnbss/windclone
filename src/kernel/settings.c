@@ -232,6 +232,7 @@ static int  sec_files = 0;
 static char upd_last[24];
 static char upd_result[128];
 static int  upd_pending = 0;
+static int  upd_retries = 0;     /* retries after an unreadable API reply */
 static int  upd_available = 0;   /* a newer version was found online */
 static int  upd_dl_pending = 0;  /* update package download in flight */
 static int  upd_staged = 0;      /* package staged in /update/staged.pkg */
@@ -2519,6 +2520,7 @@ void settings_load(void)
     upd_last[0] = '\0';
     upd_result[0] = '\0';
     upd_pending = 0;
+    upd_retries = 0;
     startpin_n = 0;
     startpin_init = 0;
     setting_dnd_on = 0;
@@ -4028,6 +4030,15 @@ static void settings_update_poll(void)
         else
             parsed = upd_extract_ver(buf, remote, (int)sizeof remote);
         if (!parsed) {
+            if (github && code >= 200 && code < 300 && upd_retries < 5) {
+                upd_retries++;
+                serial_write("settings: update online retry ");
+                serial_write_dec((uint64_t)upd_retries);
+                serial_write("\n");
+                vfs_remove("/net/updver");
+                if (net_start_fetch(upd_ver_url, "net/updver"))
+                    return;
+            }
             settings_update_fail(github ? "reponse API releases illisible"
                                         : "fichier de version illisible", code);
             return;
@@ -4096,6 +4107,7 @@ static void settings_update_start(void)
     char url[192];
     upd_read_url(url, (int)sizeof url, upd_source, (int)sizeof upd_source);
     set_copy(upd_ver_url, url, (int)sizeof upd_ver_url);
+    upd_retries = 0;
     vfs_remove("/net/updver");
     set_copy(upd_result, "Vérification en cours...", (int)sizeof upd_result);
     serial_write("settings: update online start ");

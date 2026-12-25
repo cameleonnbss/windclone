@@ -68,6 +68,7 @@
 
 #include "syscall.h"   /* struct syscall_frame — the saved context type */
 #include "elf.h"       /* struct elf_page + ELF_MAX_PAGES */
+#include "fds.h"       /* per-process descriptor table */
 
 #define PROC_MAX         16     /* resident processes at once */
 #define PROC_NAME_MAX    24
@@ -117,6 +118,13 @@ enum proc_state {
 #define BLOCK_NONE   0
 #define BLOCK_CHILD  1               /* asleep in wait(): a child's exit wakes it */
 #define BLOCK_INPUT  2               /* asleep in read(0): a keystroke wakes it  */
+#define BLOCK_SLEEP  3               /* asleep in sleep(): the timer wakes it    */
+#define BLOCK_PIPE   4               /* asleep on a full/empty pipe end          */
+
+#define PROC_ENV_MAX   16
+#define PROC_ENV_NAME  24
+#define PROC_ENV_VALUE 112
+#define PROC_CWD_MAX   128
 
 /* One process. The context is a whole syscall_frame: for a process that has
  * already run it is what the stub will pop on resume; for one that has not run
@@ -161,6 +169,21 @@ struct proc {
     int      kstack_overflow;    /* canary corrupted by a kernel stack smash */
     uint64_t kstack_base;        /* guard bytes at the bottom of the stack  */
     uint64_t kstack_top;         /* initial RSP0 for ring 3 -> ring 0       */
+    /* Unix process state: descriptors, exported environment and cwd. */
+    struct pfd fds[PROC_FD_MAX];
+    struct {
+        uint8_t used;
+        char    name[PROC_ENV_NAME];
+        char    value[PROC_ENV_VALUE];
+    } env[PROC_ENV_MAX];
+    char     cwd[PROC_CWD_MAX];
+    uint64_t sleep_until;        /* timer tick deadline for sleep()          */
+    int      pipe_wait;          /* 1 = read, 2 = write while BLOCK_PIPE     */
+    int      pipe_id;
+    int      pipe_fd;
+    int      pipe_armed;         /* 1 = resume must finish the pipe call     */
+    uint64_t pipe_buf;           /* user buffer while blocked on a pipe      */
+    uint64_t pipe_len;
     unsigned char fxstate[512] __attribute__((aligned(16))); /* XMM/FPU save area */
     int      fx_valid;
 };
@@ -203,6 +226,9 @@ void proc_fault_exit(struct syscall_frame *f, int sig, uint64_t cr2, int vector)
  * -WC_ECHILD when it has none. Blocking rewrites `f` like yield does, so the
  * syscall "returns" only when a child's exit wakes this process. Only valid
  * while the scheduler is driving the CPU. */
+/* Returned by blocking syscalls after sched_switch() has replaced *f with the
+ * next process's context. The caller must not write f->rax in that case. */
+#define PROC_SWITCHED 0x7ffffffe
 int  proc_wait(struct syscall_frame *f, uint64_t uout);
 
 /* kill(pid, sig) from ring 3 — one process ending another. Only SIGKILL is
@@ -414,5 +440,26 @@ int  proc_kstack_corrupt(int pid);
  * Returns 0, -WC_ESRCH for an unknown/zombie pid, -WC_EPERM for the kernel
  * shell slot, -WC_EINVAL for an out-of-range priority. */
 int  proc_set_priority(int pid, int priority);
+
+/* --- Unix process calls (v0.1.467) ------------------------------------- */
+struct wc_proc_entry;
+struct proc *proc_current_proc(void);
+int  proc_fork(struct syscall_frame *f);
+int  proc_exec(struct syscall_frame *f, const char *path, int argc,
+               const char *const *argv, const char *const *envp, int envc);
+int  proc_env_get(const char *name, char *out, int cap);
+int  proc_env_set(const char *name, const char *value);
+int  proc_env_at(int index, char *out, int cap);
+const char *proc_getcwd(void);
+int  proc_setcwd(const char *path);
+int  proc_sleep(struct syscall_frame *f, uint64_t ms);
+void proc_sleep_tick(void);
+void proc_pipe_block(struct syscall_frame *f, int is_write, int pipe_id,
+                     int fd, uint64_t buf, uint64_t len);
+void proc_pipe_wake(int pipe_id, int for_write);
+int  proc_list_entries(struct wc_proc_entry *out, int cap);
+const char *proc_current_name(void);
+const char *proc_state_name(int state);
+int  proc_current_state(void);
 
 #endif

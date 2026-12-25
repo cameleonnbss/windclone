@@ -22,6 +22,7 @@ struct tfile {
     uint64_t ctime;      /* Unix seconds: creation date, kept across a copy */
     uint8_t  hidden;     /* set by ATTRIB +H */
     uint8_t  readonly;   /* attributes dialog: refuse writes */
+    uint16_t mode;       /* Unix mode: type + permission bits      */
     uint8_t  data[TMPFS_FILE_MAX];
 };
 
@@ -160,6 +161,9 @@ int tmpfs_create(const char *name)
         while (current_user[k] && k < 31) { pool[i].owner[k] = current_user[k]; k++; }
         pool[i].owner[k] = '\0';
         pool[i].size = 0;
+        pool[i].hidden = 0;
+        pool[i].readonly = 0;
+        pool[i].mode = 0100644;
         pool[i].mtime = rtc_unix_now();
         pool[i].ctime = pool[i].mtime;
         live++;
@@ -171,8 +175,10 @@ int tmpfs_create(const char *name)
 int tmpfs_mkdir(const char *name)
 {
     int idx = tmpfs_create(name);
-    if (idx >= 0)
+    if (idx >= 0) {
         pool[idx].isdir = 1;
+        pool[idx].mode = 0040755;
+    }
     return idx;
 }
 
@@ -418,6 +424,21 @@ int tmpfs_readonly(int idx)
     return f ? (int)f->readonly : 0;
 }
 
+uint32_t tmpfs_mode(int idx)
+{
+    const struct tfile *f = slot(idx);
+    if (f == NULL)
+        return 0;
+    return (uint32_t)f->mode;
+}
+
+void tmpfs_set_mode(int idx, uint32_t mode)
+{
+    struct tfile *f = slot(idx);
+    if (f)
+        f->mode = (uint16_t)mode;
+}
+
 int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
 {
     struct tfile *f = slot(idx);
@@ -425,6 +446,8 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
         return WC_ENOENT;
     if (f->readonly)
         return WC_EPERM;
+    if (f->mode && (f->mode & 0222u) == 0)
+        return WC_EPERM;            /* chmod removed every write bit */
     if (buf == NULL)
         return WC_EFAULT;
     if (len == 0)
