@@ -1929,6 +1929,35 @@ void shell_program_close(int slot)
  * opened, and the program itself is a process like any other. */
 static int launch_priority = PROC_PRIO_DEFAULT;
 
+/* A /bin script with a #!/bin/mpy first line is a MicroPython utility: the
+ * prompt, start menu and pipelines launch it on /bin/mpy, with argv[0] kept
+ * as the utility name so the terminal/window/log still say "sysinfo". */
+static int shell_script_mpy(const char *path)
+{
+    int fd = (int)vfs_open(path);
+    if (fd < 0)
+        return 0;
+    char head[48];
+    int got = (int)vfs_read(fd, head, sizeof head - 1);
+    (void)vfs_close(fd);
+    if (got < 3 || head[0] != '#' || head[1] != '!')
+        return 0;
+    int i = 2;
+    while (i < got && (head[i] == ' ' || head[i] == '\t'))
+        i++;
+    static const char want[] = "/bin/mpy";
+    int n = (int)sizeof(want) - 1;
+    if (i + n > got)
+        return 0;
+    for (int k = 0; k < n; k++)
+        if (head[i + k] != want[k])
+            return 0;
+    if (i + n < got && head[i + n] != '\n' && head[i + n] != '\r' &&
+        head[i + n] != ' ' && head[i + n] != '\t')
+        return 0;
+    return 1;
+}
+
 static int launch(int argc, const char *const *argv,
                   const char *verb, const char *origin)
 {
@@ -1948,6 +1977,36 @@ static int launch(int argc, const char *const *argv,
         serial_write("\n");
         shell_set_errorlevel(9009);   /* cmd's "not recognized" number */
         return -1;
+    }
+
+    /* Python script utility: run /bin/mpy <script> [args...], keeping the
+     * utility name in argv[0] for the log, window and process table. */
+    char script_path[PROGRAM_PATH_MAX];
+    const char *sargv[USER_ARG_MAX];
+    if (shell_script_mpy(path) && argc + 1 < USER_ARG_MAX) {
+        int pl = 0;
+        while (path[pl] != '\0' && pl < PROGRAM_PATH_MAX - 1) {
+            script_path[pl] = path[pl];
+            pl++;
+        }
+        script_path[pl] = '\0';
+        int sn = 0;
+        sargv[sn++] = argv[0];
+        sargv[sn++] = script_path;
+        for (int i = 1; i < argc; i++)
+            sargv[sn++] = argv[i];
+        static const char mpy[] = "/bin/mpy";
+        int pn = 0;
+        while (mpy[pn] != '\0') {
+            path[pn] = mpy[pn];
+            pn++;
+        }
+        path[pn] = '\0';
+        argv = sargv;
+        argc = sn;
+        serial_write("shell: script /bin/mpy, script=");
+        serial_write(script_path);
+        serial_write("\n");
     }
 
     /* The word the CI contract greps for: reaching this line with "running"

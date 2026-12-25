@@ -1088,7 +1088,8 @@ void kmain_c(void)
                         "/bin/mpy /tests/python/strings.py"
                         " && /bin/mpy -c \"print('PYTEST sh:', 6*7)\""
                         " && echo \"print('PYTEST repl:', 1.5+2)\" | /bin/mpy"
-                        " && /bin/mpy /lib/python/sysinfo.py"
+                        " && /bin/sysinfo /tmp/sysinfo.txt"
+                        " && /bin/head -1 /tmp/sysinfo.txt"
                         " && /bin/mpy /lib/python/wordcount.py /etc/motd"
                     };
                     if (proc_create("/bin/sh", 3, sh_argv, 0) < 0)

@@ -371,6 +371,7 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "PYTEST import: 8 42 modtest wclib 1 2.0" \
             "PYTEST io: 28 hello windclone 2 second line True True" \
             "PYTEST repl: 3.5" "PYTEST sysinfo: windclone uptime " \
+            "WindClone system report" "report saved: /tmp/sysinfo.txt" \
             "PYTEST wc: 9 74 396 /etc/motd" \
             "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \

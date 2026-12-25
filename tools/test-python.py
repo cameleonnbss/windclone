@@ -44,6 +44,8 @@ WANT = [
     "PYTEST fail: before error",
     "ValueError: intentional",
     "PYTEST repl: 3.5",
+    "WindClone system report",
+    "report saved: /tmp/sysinfo.txt",
     "PYTEST sysinfo: windclone uptime ",
     "PYTEST mem: ",
     "PYTEST wc: 9 74 396 /etc/motd",

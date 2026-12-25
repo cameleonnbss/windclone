@@ -459,3 +459,25 @@ directions, directory-first rule, natural ties). The boot self-test prints
 `cxx: explorer detail selftest ...` and `step: cxx explorer detail ok`.
 The `exsearch` desktop scenario re-validates filtered results, header clicks
 and row order with the C++ component.
+
+## MicroPython serves the OS: /bin/sysinfo utility (0.1.504)
+
+`lib/python/sysinfo.py` is now a real system report utility installed as
+`/bin/sysinfo` in the initrd, with a `#!/bin/mpy` first line. It reads
+`/proc/version`, `/proc/uptime`, `/proc/meminfo` and `/sys/kernel/hostname`,
+prints a labelled report, and with an output path (the default startup passes
+`/tmp/sysinfo.txt`) writes the report to the writable store.
+
+The shell paths launch Python scripts like native commands: `/bin/sh`
+(`src/user/sh.c`) detects a `#!/bin/mpy` script in `exec_external()` and runs
+it on `/bin/mpy`; the kernel cmd shell (`src/kernel/shell.c`) does the same in
+`launch()`, keeping the utility name as argv[0] so the prompt, start menu and
+pipelines still say `sysinfo`. The default boot script now invokes
+`/bin/sysinfo /tmp/sysinfo.txt` and `head -1 /tmp/sysinfo.txt` through
+`/bin/sh`, so the Python utility runs by default in the image and leaves its
+report on `/tmp/sysinfo.txt`.
+
+`make test-python` checks the new markers (`WindClone system report`,
+`report saved: /tmp/sysinfo.txt`, existing `PYTEST sysinfo` / `PYTEST mem`)
+alongside the other script markers; `tools/local-test.sh` requires the same
+report lines in the startup boot log.
