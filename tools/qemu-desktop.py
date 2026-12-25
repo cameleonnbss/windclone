@@ -966,6 +966,18 @@ class Monitor:
         self.qmp = None            # set by main(); chords need it, see key()
 
     def cmd(self, text):
+        # Route the left button through QMP when it is available: HMP's
+        # mouse_button only flips QEMU's cached state, and under parallel load
+        # the following mouse_move can overtake it so a drag's press is seen
+        # after the pointer already left the border.
+        if self.qmp is not None and text.startswith("mouse_button "):
+            val = text.split()[1]
+            if val == "1":
+                self.qmp.button("left", True)
+                return
+            if val == "0":
+                self.qmp.button("left", False)
+                return
         self.s.sendall(text.encode() + b"\n")
         time.sleep(0.12)
 
@@ -987,10 +999,15 @@ class Monitor:
 
     def click(self, x, y):
         self.move_to(x, y)
-        self.cmd("mouse_button 1")
-        time.sleep(0.25)
-        self.cmd("mouse_button 0")
-        time.sleep(0.25)
+        time.sleep(0.08)
+        if self.qmp is not None:
+            self.qmp.button("left", True)
+            self.qmp.button("left", False)
+        else:
+            self.cmd("mouse_button 1")
+            time.sleep(0.25)
+            self.cmd("mouse_button 0")
+        time.sleep(0.2)
 
     def right_click(self, x, y):
         """The context-menu button, pressed and released through QMP's named
@@ -1031,12 +1048,20 @@ class Monitor:
 
     def drag(self, x0, y0, dx, dy):
         self.move_to(x0, y0)
-        self.cmd("mouse_button 1")
-        time.sleep(0.25)
-        self.move_rel(dx, dy)
-        time.sleep(0.25)
-        self.cmd("mouse_button 0")
-        time.sleep(0.25)
+        time.sleep(0.08)
+        if self.qmp is not None:
+            self.qmp.button("left", True)
+            time.sleep(0.12)
+            self.move_rel(dx, dy)
+            time.sleep(0.15)
+            self.qmp.button("left", False)
+        else:
+            self.cmd("mouse_button 1")
+            time.sleep(0.25)
+            self.move_rel(dx, dy)
+            time.sleep(0.25)
+            self.cmd("mouse_button 0")
+        time.sleep(0.2)
 
     def wheel(self, dz=1):
         """Wheel notch through HMP mouse_move's optional third argument."""
