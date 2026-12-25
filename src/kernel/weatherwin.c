@@ -22,6 +22,8 @@
 #include "wcabi.h"
 #include "state.h"
 #include "settings.h"
+#include "win11.h"
+#include "mouse.h"
 
 #define WX_GEO_BASE \
     "https://geocoding-api.open-meteo.com/v1/search?name="
@@ -58,6 +60,7 @@ static char w_source[24];
 static char w_error[96];
 static char status[128];
 static int w_dirty = 1;
+static int wx_tab = 0;            /* 0 meteo, 1 actualites */
 
 #define WX_FAV_MAX 5
 static char fav[WX_FAV_MAX][48];
@@ -788,6 +791,11 @@ void weatherwin_key(int ch)
         return;
     }
     if (ch == 'q' || ch == 'Q' || ch == 27) { weatherwin_close(); return; }
+    if (ch == 'n' || ch == 'N') {
+        wx_tab = !wx_tab;
+        serial_write(wx_tab ? "weather: tab news\n" : "weather: tab weather\n");
+        return;
+    }
     if (ch == 'a' || ch == 'A') { begin_search(); return; }
     if (ch == 'd' || ch == 'D') { delete_active_fav(); return; }
     if (ch == 'j' || ch == 'J') {
@@ -809,6 +817,19 @@ void weatherwin_click(int mx, int my, int wx, int wy, int ww, int wh)
 {
     if (!active) return;
     (void)wh;
+    /* Onglets Meteo / Actualites du bandeau superieur. */
+    if (my >= wy + 40 && my < wy + 68) {
+        if (mx >= wx + 18 && mx < wx + 104) {
+            wx_tab = 0;
+            serial_write("weather: tab weather\n");
+            return;
+        }
+        if (mx >= wx + 110 && mx < wx + 216) {
+            wx_tab = 1;
+            serial_write("weather: tab news\n");
+            return;
+        }
+    }
     /* Refresh button: top right of the toolbar/header. */
     if (my >= wy + 10 && my < wy + 44 && mx >= wx + ww - 136 && mx < wx + ww - 12) {
         serial_write("weather: refresh\n");
@@ -836,196 +857,236 @@ void weatherwin_click(int mx, int my, int wx, int wy, int ww, int wh)
 
 static void draw_forecast_card(int x, int y, int w, int h, int i)
 {
-    gfx_round_rect(x, y, w, h, 8, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_frame(x, y, w, h, gfx_rgb(0xD4, 0xDB, 0xE3));
-    /* Date, shortened to the day/month part when the ISO date is there. */
+    w11_panel(x, y, w, h, 10);
     const char *date = d_date[i];
     char day[16];
     if (strlen(date) >= 10) {
         day[0] = date[8]; day[1] = date[9]; day[2] = '/';
         day[3] = date[5]; day[4] = date[6]; day[5] = '\0';
     } else wcopy(day, sizeof day, date);
-    gfx_text_ui_bold(x + 14, y + 12, day, gfx_rgb(0x1A, 0x1A, 0x1A));
-    gfx_text_ui(x + 14, y + 36, code_text(d_code[i]), gfx_rgb(0x5C, 0x5C, 0x5C));
+    gfx_text_ui_bold(x + 14, y + 12, day, w11_ink());
+    gfx_text_ui(x + 14, y + 34, code_text(d_code[i]), w11_muted());
     char line[32];
     int n = 0;
     line[n++] = 'm'; line[n++] = 'i'; line[n++] = 'n'; line[n++] = ' ';
     for (const char *p = d_min[i]; *p && n < 28; p++) line[n++] = *p;
     line[n] = '\0';
-    gfx_text_ui(x + 14, y + h - 46, line, gfx_rgb(0x5C, 0x5C, 0x5C));
+    gfx_text_ui(x + 14, y + h - 42, line, w11_muted());
     n = 0;
     line[n++] = 'm'; line[n++] = 'a'; line[n++] = 'x'; line[n++] = ' ';
     for (const char *p = d_max[i]; *p && n < 28; p++) line[n++] = *p;
     line[n] = '\0';
-    gfx_text_ui(x + 14, y + h - 26, line, gfx_rgb(0x1A, 0x1A, 0x1A));
+    gfx_text_ui_bold(x + 14, y + h - 22, line, w11_accent_deep());
+}
+
+static void draw_news_card(int x, int y, int w, int h,
+                           const char *cat, const char *title, const char *summary,
+                           const char *when)
+{
+    w11_panel(x, y, w, h, 10);
+    gfx_round_rect(x + 1, y + 10, 3, h - 20, 1, w11_accent());
+    gfx_text_ui(x + 16, y + 8, cat, w11_accent_deep());
+    int tw = gfx_text_ui_width(when);
+    gfx_text_ui(x + w - 16 - tw, y + 8, when, w11_muted());
+    gfx_text_ui_bold(x + 16, y + 25, title, w11_ink());
+    gfx_text_ui_ellipsis(x + 16, y + 43, summary, w - 32, w11_muted());
+}
+
+static void weather_draw_news(int x, int y, int w, int h)
+{
+    (void)h;
+    gfx_text_ui_big(x + 24, y + 92, "Actualités", w11_ink());
+    gfx_text_ui(x + 24, y + 120, "Les nouvelles de WindClone et du bureau Windows 11", w11_muted());
+    static const struct { const char *cat, *title, *sum, *when; } news[4] = {
+        { "Système", "WindClone 0.1.493 : les applis passent à Windows 11",
+          "Paramètres, Explorateur, Photos, Météo et Magnétophone adoptent les cartes Fluent.",
+          "Aujourd'hui" },
+        { "Noyau", "Base Unix, Rust et C++ dans le même système",
+          "Appels système, service d'horloge wc_clock et tri naturel wcex::NaturalOrder.",
+          "Aujourd'hui" },
+        { "Sécurité", "Mises à jour et vérification TLS intégrées",
+          "Le centre de mise à jour signale les paquets et le navigateur vérifie les certificats.",
+          "Hier" },
+        { "Bureau", "Barre des tâches et fenêtres arrondies",
+          "Thème clair ou sombre, accent choisi par l'utilisateur et coins arrondis cohérents.",
+          "Hier" },
+    };
+    int cy = y + 146;
+    for (int i = 0; i < 4; i++) {
+        draw_news_card(x + 20, cy, w - 40, 64, news[i].cat, news[i].title,
+                       news[i].sum, news[i].when);
+        cy += 72;
+    }
 }
 
 void weatherwin_draw(int x, int y, int w, int h)
 {
     if (!active) return;
     (void)w_dirty;
-    gfx_fill(x, y, w, h, gfx_rgb(0xEE, 0xF3, 0xF9));
-    /* Header with gradient sky feel. */
-    gfx_gradient_v(x, y, w, 120, gfx_rgb(0x2B, 0x7C, 0xD1), gfx_rgb(0x7F, 0xB9, 0xEE));
-    gfx_text_ui_bold(x + 20, y + 16, tr("weather_title"), gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_text_ui(x + 20, y + 40, w_city[0] ? w_city : tr("weather_city"), gfx_rgb(0xE8, 0xF2, 0xFF));
-    /* Refresh button. */
-    gfx_round_rect(x + w - 136, y + 10, 124, 34, 6, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_text_ui(x + w - 128, y + 20, tr("weather_refresh"), gfx_rgb(0x1A, 0x1A, 0x1A));
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 32), 32, x + w - 170, y + 12);
+    int mx = mouse_x(), my = mouse_y();
+    gfx_fill(x, y, w, h, w11_bg());
 
-    if (state == 2) {
-        /* Big temperature and conditions. */
-        char tbuf[24];
-        int n = 0;
-        for (const char *p = w_temp; *p && n < 14; p++) tbuf[n++] = *p;
-        tbuf[n++] = ' '; tbuf[n++] = (char)0xC2; tbuf[n++] = (char)0xB0; tbuf[n++] = 'C';
-        tbuf[n] = '\0';
-        gfx_text_ui_big(x + 24, y + 68, tbuf, gfx_rgb(0xFF, 0xFF, 0xFF));
+    /* Bandeau superieur Fluent : titre, onglets et bouton Actualiser. */
+    gfx_fill(x, y, w, 76, w11_layer());
+    w11_separator(x, y + 75, w);
+    gfx_text_ui_bold(x + 20, y + 14, tr("weather_title"), w11_ink());
+    int th1 = mx >= x + 18 && mx < x + 104 && my >= y + 40 && my < y + 68;
+    int th2 = mx >= x + 110 && mx < x + 216 && my >= y + 40 && my < y + 68;
+    w11_pivot(x + 18, y + 40, 86, 26, "Météo", wx_tab == 0, th1);
+    w11_pivot(x + 110, y + 40, 106, 26, "Actualités", wx_tab == 1, th2);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 16), 16, x + w - 160, y + 20);
+    int rh = mx >= x + w - 136 && mx < x + w - 12 && my >= y + 12 && my < y + 44;
+    w11_button(x + w - 136, y + 12, 124, 32, tr("weather_refresh"), rh, 0, 1);
+
+    if (wx_tab == 1) {
+        weather_draw_news(x, y, w, h);
     } else {
-        gfx_text_ui(x + 24, y + 78, state == 1 ? tr("weather_loading") : tr("weather_offline"),
-                    gfx_rgb(0xFF, 0xFF, 0xFF));
+        /* Carte hero de la meteo courante. */
+        int hx = x + 20, hy = y + 84, hw = w - 40, hh = 92;
+        w11_box(hx, hy, hw, hh, 10, gfx_rgb(0x2B, 0x7C, 0xD1), gfx_rgb(0x1A, 0x5F, 0xAE));
+        gfx_text_ui(x + hx + 16, hy + 12, w_city[0] ? w_city : tr("weather_city"), gfx_rgb(0xE8, 0xF2, 0xFF));
+        if (state == 2) {
+            char tbuf[24];
+            int n = 0;
+            for (const char *p = w_temp; *p && n < 14; p++) tbuf[n++] = *p;
+            tbuf[n++] = ' '; tbuf[n++] = (char)0xC2; tbuf[n++] = (char)0xB0; tbuf[n++] = 'C';
+            tbuf[n] = '\0';
+            gfx_text_ui_big(hx + 16, hy + 34, tbuf, gfx_rgb(0xFF, 0xFF, 0xFF));
+            const char *cond = code_text(w_code);
+            gfx_text_ui(hx + hw - 16 - gfx_text_ui_width(cond), hy + 58, cond, gfx_rgb(0xFF, 0xFF, 0xFF));
+        } else {
+            gfx_text_ui(hx + 16, hy + 42,
+                        state == 1 ? tr("weather_loading") : tr("weather_offline"),
+                        gfx_rgb(0xFF, 0xFF, 0xFF));
+        }
+        gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 32), 32, hx + hw - 48, hy + 12);
+
+        int cy = y + 188;
+        if (state == 2) {
+            char line[64];
+            int n = 0;
+            const char *l1 = tr("weather_wind");
+            for (int i = 0; l1[i] && n < 40; i++) line[n++] = l1[i];
+            line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
+            for (const char *p = w_wind; *p && n < 52; p++) line[n++] = *p;
+            line[n++] = ' '; line[n++] = 'k'; line[n++] = 'm'; line[n++] = '/'; line[n++] = 'h';
+            line[n] = '\0';
+            gfx_text_ui(x + 24, cy, line, w11_ink());
+            n = 0;
+            const char *l2 = tr("weather_humidity");
+            for (int i = 0; l2[i] && n < 40; i++) line[n++] = l2[i];
+            line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
+            for (const char *p = w_hum; *p && n < 52; p++) line[n++] = *p;
+            line[n++] = ' '; line[n++] = '%';
+            line[n] = '\0';
+            gfx_text_ui(x + 224, cy, line, w11_ink());
+            cy += 22;
+            n = 0;
+            const char *src = tr("weather_source");
+            for (int i = 0; src[i] && n < 30; i++) line[n++] = src[i];
+            line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
+            for (const char *p = w_source; *p && n < 50; p++) line[n++] = *p;
+            line[n] = '\0';
+            gfx_text_ui(x + 24, cy, line, w11_muted());
+            if (w_updated[0]) {
+                char up[24];
+                int un = 0;
+                up[un++] = 'm'; up[un++] = 'a'; up[un++] = 'j'; up[un++] = ' ';
+                for (int i = 0; w_updated[i] && un < 22; i++) up[un++] = w_updated[i];
+                up[un] = '\0';
+                gfx_text_ui(x + w - 24 - gfx_text_ui_width(up), cy, up, w11_muted());
+            }
+
+            int fy = y + 246;
+            gfx_text_ui_bold(x + 24, fy, tr("weather_forecast"), w11_ink());
+            int cw = (w - 48 - 2 * 14) / 3;
+            if (cw > 230) cw = 230;
+            for (int i = 0; i < w_days && i < 3; i++)
+                draw_forecast_card(x + 24 + i * (cw + 14), fy + 24, cw, 104, i);
+        } else if (state == 3) {
+            w11_panel(x + 24, cy, w - 48, 132, 10);
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_WARNING, 32), 32, x + 40, cy + 16);
+            gfx_text_ui_bold(x + 84, cy + 16,
+                             w_temp[0] ? "Hors ligne - derniere valeur connue" : tr("weather_offline"),
+                             w11_ink());
+            gfx_text_ui_ellipsis(x + 84, cy + 38, w_error[0] ? w_error : tr("weather_offline_net"),
+                                 w - 140, w11_muted());
+            if (w_temp[0]) {
+                char cl[128]; int cn = 0;
+                const char *pre = "Derniere valeur : ";
+                for (int i = 0; pre[i] && cn < 120; i++) cl[cn++] = pre[i];
+                const char *ct = code_text(w_code);
+                for (int i = 0; ct[i] && cn < 120; i++) cl[cn++] = ct[i];
+                cl[cn++] = ' '; cl[cn++] = '-'; cl[cn++] = ' ';
+                for (const char *q = w_temp; *q && cn < 120; q++) cl[cn++] = *q;
+                cl[cn++] = ' '; cl[cn++] = (char)0xC2; cl[cn++] = (char)0xB0; cl[cn++] = 'C';
+                if (w_wind[0]) {
+                    const char *wp = "  vent ";
+                    for (int i = 0; wp[i] && cn < 120; i++) cl[cn++] = wp[i];
+                    for (const char *q = w_wind; *q && cn < 120; q++) cl[cn++] = *q;
+                    const char *wu = " km/h";
+                    for (int i = 0; wu[i] && cn < 120; i++) cl[cn++] = wu[i];
+                }
+                if (w_hum[0]) {
+                    const char *hp = "  humidite ";
+                    for (int i = 0; hp[i] && cn < 120; i++) cl[cn++] = hp[i];
+                    for (const char *q = w_hum; *q && cn < 120; q++) cl[cn++] = *q;
+                    cl[cn++] = '%';
+                }
+                cl[cn] = '\0';
+                gfx_text_ui_ellipsis(x + 84, cy + 60, cl, w - 140, w11_ink());
+            }
+            int rb = mx >= x + 80 && mx < x + 210 && my >= cy + 90 && my < cy + 124;
+            w11_button(x + 84, cy + 90, 120, 28, tr("weather_retry"), rb, 1, 1);
+        } else {
+            gfx_text_ui(x + 24, cy, tr("weather_loading"), w11_muted());
+            for (int i = 0; i < 3; i++) {
+                int dot = (int)((timer_ticks() / 25 + i) % 4);
+                int dx = x + 24 + i * 16;
+                if (dot > 0) gfx_fill(dx, cy + 28, 8, 8, w11_accent());
+            }
+        }
     }
 
-    int cy = y + 136;
-    if (state == 2) {
-        gfx_text_ui_bold(x + 24, cy, code_text(w_code), gfx_rgb(0x1A, 0x1A, 0x1A));
-        cy += 26;
-        char line[64];
-        int n = 0;
-        const char *l1 = tr("weather_wind");
-        for (int i = 0; l1[i] && n < 40; i++) line[n++] = l1[i];
-        line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
-        for (const char *p = w_wind; *p && n < 56; p++) line[n++] = *p;
-        line[n++] = ' '; line[n++] = 'k'; line[n++] = 'm'; line[n++] = '/'; line[n++] = 'h';
-        line[n] = '\0';
-        gfx_text_ui(x + 24, cy, line, gfx_rgb(0x1A, 0x1A, 0x1A));
-        cy += 22;
-        n = 0;
-        const char *l2 = tr("weather_humidity");
-        for (int i = 0; l2[i] && n < 40; i++) line[n++] = l2[i];
-        line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
-        for (const char *p = w_hum; *p && n < 56; p++) line[n++] = *p;
-        line[n++] = ' '; line[n++] = '%';
-        line[n] = '\0';
-        gfx_text_ui(x + 24, cy, line, gfx_rgb(0x1A, 0x1A, 0x1A));
-        cy += 24;
-        /* Source / update line. */
-        n = 0;
-        const char *src = tr("weather_source");
-        for (int i = 0; src[i] && n < 30; i++) line[n++] = src[i];
-        line[n++] = ' '; line[n++] = ':'; line[n++] = ' ';
-        for (const char *p = w_source; *p && n < 50; p++) line[n++] = *p;
-        line[n] = '\0';
-        gfx_text_ui(x + 24, cy, line, gfx_rgb(0x5C, 0x5C, 0x5C));
-        if (w_updated[0]) {
-            char up[24];
-            int un = 0;
-            up[un++] = 'm'; up[un++] = 'a'; up[un++] = 'j'; up[un++] = ' ';
-            for (int i = 0; w_updated[i] && un < 22; i++) up[un++] = w_updated[i];
-            up[un] = '\0';
-            gfx_text_ui_ellipsis(x + w - 24 - gfx_text_ui_width(up), cy, up, 170,
-                                 gfx_rgb(0x5C, 0x5C, 0x5C));
-        }
-
-        /* Three-day forecast heading and cards. */
-        int fy = y + 264;
-        gfx_text_ui_bold(x + 24, fy, tr("weather_forecast"), gfx_rgb(0x1A, 0x1A, 0x1A));
-        int cw = (w - 48 - 2 * 14) / 3;
-        if (cw > 230) cw = 230;
-        for (int i = 0; i < w_days && i < 3; i++)
-            draw_forecast_card(x + 24 + i * (cw + 14), fy + 28, cw, 130, i);
-    } else if (state == 3) {
-        gfx_round_rect(x + 24, cy, w - 48, 164, 8, gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_frame(x + 24, cy, w - 48, 164, gfx_rgb(0xD4, 0xDB, 0xE3));
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_WARNING, 32), 32, x + 40, cy + 18);
-        gfx_text_ui_bold(x + 84, cy + 18,
-                         w_temp[0] ? "Hors ligne - derniere valeur connue" : tr("weather_offline"),
-                         gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_text_ui_ellipsis(x + 84, cy + 44, w_error[0] ? w_error : tr("weather_offline_net"),
-                             w - 140, gfx_rgb(0x5C, 0x5C, 0x5C));
-        if (w_temp[0]) {
-            char cl[128]; int cn = 0;
-            const char *pre = "Derniere valeur : ";
-            for (int i = 0; pre[i] && cn < 120; i++) cl[cn++] = pre[i];
-            const char *ct = code_text(w_code);
-            for (int i = 0; ct[i] && cn < 120; i++) cl[cn++] = ct[i];
-            cl[cn++] = ' '; cl[cn++] = '-'; cl[cn++] = ' ';
-            for (const char *q = w_temp; *q && cn < 120; q++) cl[cn++] = *q;
-            cl[cn++] = ' '; cl[cn++] = (char)0xC2; cl[cn++] = (char)0xB0; cl[cn++] = 'C';
-            if (w_wind[0]) {
-                const char *wp = "  vent ";
-                for (int i = 0; wp[i] && cn < 120; i++) cl[cn++] = wp[i];
-                for (const char *q = w_wind; *q && cn < 120; q++) cl[cn++] = *q;
-                const char *wu = " km/h";
-                for (int i = 0; wu[i] && cn < 120; i++) cl[cn++] = wu[i];
-            }
-            if (w_hum[0]) {
-                const char *hp = "  humidite ";
-                for (int i = 0; hp[i] && cn < 120; i++) cl[cn++] = hp[i];
-                for (const char *q = w_hum; *q && cn < 120; q++) cl[cn++] = *q;
-                cl[cn++] = '%';
-            }
-            cl[cn] = '\0';
-            gfx_text_ui_ellipsis(x + 84, cy + 70, cl, w - 140, gfx_rgb(0x1A, 0x1A, 0x1A));
-        }
-        gfx_text_ui(x + 84, cy + 96, tr("weather_offline_hint"), gfx_rgb(0x5C, 0x5C, 0x5C));
-        gfx_round_rect(x + 84, cy + 124, 120, 28, 5, gfx_rgb(0x00, 0x78, 0xD4));
-        gfx_text_ui(x + 96, cy + 130, tr("weather_retry"), gfx_rgb(0xFF, 0xFF, 0xFF));
-    } else {
-        gfx_text_ui(x + 24, cy, tr("weather_loading"), gfx_rgb(0x5C, 0x5C, 0x5C));
-        for (int i = 0; i < 3; i++) {
-            int dot = (int)((timer_ticks() / 25 + i) % 4);
-            int dx = x + 24 + i * 16;
-            if (dot > 0) gfx_fill(dx, cy + 28, 8, 8, gfx_rgb(0x2B, 0x7C, 0xD1));
-        }
-    }
-
-    /* Saved cities bar above the footer. */
+    /* Barre des villes enregistrees au-dessus du pied de fenetre. */
     {
         int by = y + h - 64;
-        gfx_fill(x + 8, by, w - 16, 28, gfx_rgb(0xE2, 0xE9, 0xF2));
-        gfx_frame(x + 8, by, w - 16, 28, gfx_rgb(0xC8, 0xCC, 0xD2));
+        w11_box(x + 8, by - 2, w - 16, 32, 8, w11_layer(), w11_border());
         if (search_active) {
             char q[96]; int qn = 0;
             const char *pre = "Rechercher une ville : ";
             while (pre[qn] && qn < 80) { q[qn] = pre[qn]; qn++; }
             for (int i = 0; i < search_len && qn < 92; i++) q[qn++] = search_buf[i];
             q[qn++] = '_'; q[qn] = '\0';
-            gfx_text_ui_ellipsis(x + 14, by + 8, q, w - 28, gfx_rgb(0x1A, 0x1A, 0x1A));
+            gfx_text_ui_ellipsis(x + 18, by + 6, q, w - 36, w11_ink());
         } else {
-            gfx_text_ui(x + 14, by + 8, "Villes", gfx_rgb(0x3A, 0x3A, 0x3A));
+            gfx_text_ui(x + 16, by + 6, "Villes", w11_muted());
             for (int i = 0; i < fav_n && i < WX_FAV_MAX; i++) {
                 int cx = x + 50 + i * 96;
                 int on = (i == fav_active);
-                gfx_round_rect(cx, by + 2, 92, 24, 4, on ? gfx_rgb(0x2B, 0x7C, 0xD1) : gfx_rgb(0xFF, 0xFF, 0xFF));
-                gfx_frame(cx, by + 2, 92, 24, gfx_rgb(0x80, 0x80, 0x80));
-                gfx_text_ui_ellipsis(cx + 6, by + 8, fav[i], 80,
-                                     on ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x1A, 0x1A, 0x1A));
+                if (on) w11_box(cx, by + 2, 92, 24, 12, w11_accent(), w11_accent_deep());
+                else w11_box(cx, by + 2, 92, 24, 12, w11_control(), w11_border_strong());
+                gfx_text_ui_ellipsis(cx + 8, by + 7, fav[i], 78, on ? w11_white() : w11_ink());
             }
-            gfx_round_rect(x + w - 176, by + 2, 82, 24, 4, gfx_rgb(0xFA, 0xFA, 0xFA));
-            gfx_frame(x + w - 176, by + 2, 82, 24, gfx_rgb(0x80, 0x80, 0x80));
-            gfx_text_ui(x + w - 168, by + 8, "Ajouter", gfx_rgb(0x1A, 0x1A, 0x1A));
-            gfx_round_rect(x + w - 88, by + 2, 80, 24, 4, gfx_rgb(0xC4, 0x2B, 0x1C));
-            gfx_frame(x + w - 88, by + 2, 80, 24, gfx_rgb(0x80, 0x1A, 0x12));
-            gfx_text_ui(x + w - 78, by + 8, "Supprimer", gfx_rgb(0xFF, 0xFF, 0xFF));
+            w11_button(x + w - 176, by + 2, 82, 24, "Ajouter", mx >= x + w - 176 && mx < x + w - 94 && my >= by && my < by + 30, 0, 1);
+            w11_button(x + w - 88, by + 2, 80, 24, "Supprimer", mx >= x + w - 88 && mx < x + w - 8 && my >= by && my < by + 30, 0, 1);
         }
     }
 
-    /* Footer: TLS summary when available. */
+    /* Pied de fenetre : resume reseau et TLS. */
     const char *tls = net_tls_info();
     char foot[160];
     int n = 0;
     const char *st = tr("weather_status");
     for (int i = 0; st[i] && n < 30; i++) foot[n++] = st[i];
-    foot[n++] = ' '; foot[n++] = ':'; foot[n++] = ' ';
+    foot[n++] = ' '; foot[n++] = '='; foot[n++] = ' ';
     for (int i = 0; status[i] && n < 90; i++) foot[n++] = status[i];
     if (tls && tls[0]) {
         foot[n++] = ' '; foot[n++] = '|'; foot[n++] = ' ';
         for (int i = 0; tls[i] && n < 156; i++) foot[n++] = tls[i];
     }
     foot[n] = '\0';
-    gfx_fill(x, y + h - 34, w, 34, gfx_rgb(0xE2, 0xE9, 0xF2));
-    gfx_fill(x, y + h - 34, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
-    gfx_text_ui_ellipsis(x + 14, y + h - 24, foot, w - 28, gfx_rgb(0x3A, 0x3A, 0x3A));
+    gfx_fill(x, y + h - 34, w, 34, w11_layer());
+    w11_separator(x, y + h - 34, w);
+    gfx_text_ui_ellipsis(x + 14, y + h - 24, foot, w - 28, w11_muted());
 }
