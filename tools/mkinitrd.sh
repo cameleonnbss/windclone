@@ -36,6 +36,22 @@ for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoa
     cp "build/$prog" "$STAGE/bin/$prog"
 done
 
+# Minimal Win32 runtime DLL and the two PE example programs (v0.1.502).
+if [ -f build/win32.dll ]; then
+    mkdir -p "$STAGE/win32"
+    cp build/win32.dll "$STAGE/win32/win32.dll"
+else
+    echo "[mkinitrd] WARNING: build/win32.dll is missing, PE programs cannot load" >&2
+fi
+if [ -d build/apps ]; then
+    mkdir -p "$STAGE/apps"
+    for exe in HelloConsole.exe HelloWindow.exe; do
+        if [ -f "build/apps/$exe" ]; then
+            cp "build/apps/$exe" "$STAGE/apps/$exe"
+        fi
+    done
+fi
+
 # Python test scripts used by the boot self-test and `make test-python`.
 if [ -d tests/python ]; then
     mkdir -p "$STAGE/tests/python"

@@ -296,6 +296,18 @@
 #define SYS_WAITPID    90   /* (pid, status *, options) -> pid / 0 / -err     */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
+/* --- Win32 runtime bridge (v0.1.502) -----------------------------------
+ * A PE program never calls the kernel directly: every Win32 function it
+ * imports is a stub inside WIN32.DLL that puts the API number (win32_api.h)
+ * in r10 and raises SYS_WIN32. The Win32 arguments stay in the Windows x64
+ * registers rcx, rdx, r8, r9 (and on the stack beyond four), which the syscall
+ * stub already saves, so one call number carries the whole API set. rdi and
+ * rsi are unused by SYS_WIN32. SYS_WIN32_RET comes from the tiny user stub a
+ * window procedure returns into after the kernel made an upcall for WM_PAINT:
+ * it tells the handler the outer syscall frame can be resumed. */
+#define SYS_WIN32      91
+#define SYS_WIN32_RET  92
+
 /* --- mmap / poll / select (v0.1.488) ----------------------------------- */
 #define WC_PROT_NONE   0
 #define WC_PROT_READ   1

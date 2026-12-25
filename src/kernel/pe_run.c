@@ -1,0 +1,846 @@
+/* WindClone — the PE32+ loader that actually runs a Windows program (v0.1.502).
+ *
+ * pe.c read a PE header and said what the file was. This file maps it:
+ *
+ *   1. parse the headers (PE32+, AMD64, executable or DLL);
+ *   2. map the image with fresh user pages at PE_LOAD_BASE (0x40000000), copy the headers
+ *      and every section, zero the .bss tail by mapping zeroed frames;
+ *   3. apply base relocations (DIR64 and HIGHLOW) when the image does not land
+ *      at its preferred ImageBase — a real Windows exe prefers 0x140000000,
+ *      which is outside the 2 GiB user window, so the relocation path is the
+ *      one that actually runs;
+ *   4. map /win32/win32.dll (a real PE32+ DLL built from win32_api.h), parse
+ *      its export directory and bind every import of the program by name (or
+ *      ordinal) into the program's IAT;
+ *   5. set up basic TLS: copy the template into a fresh block, point the TLS
+ *      index at it, build a minimal TEB/PEB, set IA32_GS_BASE, and arrange
+ *      for the TLS callbacks to run before the entry point;
+ *   6. map a zeroed stack, a heap window, the command-line page and a thunk
+ *      page that calls the callbacks and the entry point in the Windows x64
+ *      ABI (16-byte stack alignment, return address on the stack), then enter
+ *      ring 3 with usermode_enter().
+ *
+ * Section protections are applied after imports and relocations: a section
+ * without IMAGE_SCN_MEM_WRITE gets PTE_USER without PTE_WRITE. Every page the
+ * run claimed is unmapped and freed when the program exits or when loading
+ * fails, so the next program starts with a clean user window — the same
+ * discipline the ELF loader follows.
+ *
+ * The loader refuses what it cannot do honestly: 32-bit or ARM images, DLLs
+ * as programs, unknown DLL names, missing exports, unsupported relocation
+ * types, forwarder exports and images larger than PE_MAX_IMAGE.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdint.h>
+#include <stddef.h>
+
+#include "win32.h"
+#include "win32_api.h"
+#include "usermode.h"
+#include "vfs.h"
+#include "paging.h"
+#include "pmm.h"
+#include "serial.h"
+#include "string.h"
+#include "kmalloc.h"
+#include "pe.h"
+
+#define PE_MAX_IMAGE     (4 * 1024 * 1024)
+#define PE_MAX_FILE      (8 * 1024 * 1024)
+#define PE_MAX_PAGES     2048
+#define PE_MAX_SECTIONS  32
+#define PE_MAX_IMPORT_FUNCS 256
+#define PE_MAX_TLS_CB    8
+
+#define DIR_EXPORT   0
+#define DIR_IMPORT   1
+#define DIR_BASEREL  5
+#define DIR_TLS      9
+
+#define IMAGE_FILE_DLL            0x2000
+#define IMAGE_SCN_MEM_WRITE       0x80000000u
+#define IMAGE_REL_BASED_ABSOLUTE  0
+#define IMAGE_REL_BASED_HIGHLOW   3
+#define IMAGE_REL_BASED_DIR64     10
+
+extern void usermode_enter(uint64_t entry, uint64_t user_rsp,
+                           uint64_t argc, uint64_t argv);
+
+/* --- page bookkeeping ------------------------------------------------ */
+struct pe_page {
+    uint64_t va;
+    uint64_t phys;
+};
+
+static struct pe_page pe_pages[PE_MAX_PAGES];
+static unsigned pe_npages;
+
+static void pe_unmap_all(void)
+{
+    for (unsigned i = 0; i < pe_npages; i++) {
+        paging_unmap_page(pe_pages[i].va);
+        pmm_free_frame(pe_pages[i].phys);
+    }
+    pe_npages = 0;
+}
+
+/* Claim `count` fresh zeroed pages at `va`, writable by ring 3 and by the
+ * kernel while the image is being built. Returns 0 or -1. */
+static int pe_map_frames(uint64_t va, unsigned count)
+{
+    for (unsigned i = 0; i < count; i++) {
+        if (pe_npages >= PE_MAX_PAGES)
+            return -1;
+        uint64_t phys = pmm_alloc_frame();
+        if (phys == 0)
+            return -1;
+        memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
+        paging_map_page(va + (uint64_t)i * 4096, phys, PTE_WRITE | PTE_USER);
+        pe_pages[pe_npages].va = va + (uint64_t)i * 4096;
+        pe_pages[pe_npages].phys = phys;
+        pe_npages++;
+    }
+    return 0;
+}
+
+/* --- little-endian field reads on the mapped image ------------------- */
+static uint16_t g16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+static uint32_t g32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint64_t g64(const uint8_t *p)
+{
+    return (uint64_t)g32(p) | ((uint64_t)g32(p + 4) << 32);
+}
+static void p32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+static void p64(uint8_t *p, uint64_t v)
+{
+    p32(p, (uint32_t)v); p32(p + 4, (uint32_t)(v >> 32));
+}
+
+static int ci_eq(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb)
+            return 0;
+        if (ca == '\0')
+            return 1;
+    }
+}
+
+static void reject(const char *path, const char *why)
+{
+    serial_write("pe: refused ");
+    serial_write(path);
+    serial_write(" - ");
+    serial_write(why);
+    serial_write("\n");
+}
+
+/* --- file reading ---------------------------------------------------- */
+static uint8_t *read_file(const char *path, unsigned *len_out)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0)
+        return NULL;
+    int64_t sz = vfs_size((int)fd);
+    if (sz <= 0 || sz > PE_MAX_FILE) {
+        vfs_close((int)fd);
+        return NULL;
+    }
+    uint8_t *buf = kmalloc((size_t)sz);
+    if (buf == NULL) {
+        vfs_close((int)fd);
+        return NULL;
+    }
+    int64_t got = vfs_read((int)fd, buf, (uint64_t)sz);
+    vfs_close((int)fd);
+    if (got != sz) {
+        kfree(buf);
+        return NULL;
+    }
+    *len_out = (unsigned)sz;
+    return buf;
+}
+
+/* --- PE header ------------------------------------------------------- */
+struct pe_hdr {
+    uint16_t machine, nsec, characteristics;
+    uint32_t entry, image_size, headers_size, subsystem;
+    uint64_t preferred;
+    uint32_t nrva;
+    uint32_t dd[16][2];        /* rva, size */
+    uint32_t sec_off;          /* file offset of the section table */
+};
+
+static int parse_hdr(const uint8_t *d, unsigned len, struct pe_hdr *h)
+{
+    if (len < 0x40 || d[0] != 'M' || d[1] != 'Z')
+        return -1;
+    uint32_t lfanew = g32(d + 0x3C);
+    if (lfanew < 0x40 || lfanew + 24 > len)
+        return -1;
+    if (d[lfanew] != 'P' || d[lfanew + 1] != 'E' || d[lfanew + 2] || d[lfanew + 3])
+        return -1;
+    h->machine = g16(d + lfanew + 4);
+    h->nsec = g16(d + lfanew + 6);
+    h->characteristics = g16(d + lfanew + 22);
+    uint16_t optsize = g16(d + lfanew + 20);
+    unsigned opt = lfanew + 24;
+    if (optsize < 240 || opt + optsize > len)
+        return -1;
+    if (g16(d + opt) != 0x20B)
+        return -1;
+    h->entry = g32(d + opt + 16);
+    h->preferred = g64(d + opt + 24);
+    h->image_size = g32(d + opt + 56);
+    h->headers_size = g32(d + opt + 60);
+    h->subsystem = g16(d + opt + 68);
+    h->nrva = g32(d + opt + 108);
+    if (h->nrva > 16)
+        h->nrva = 16;
+    for (unsigned i = 0; i < 16; i++) {
+        if (i < h->nrva) {
+            h->dd[i][0] = g32(d + opt + 112 + i * 8);
+            h->dd[i][1] = g32(d + opt + 112 + i * 8 + 4);
+        } else {
+            h->dd[i][0] = 0;
+            h->dd[i][1] = 0;
+        }
+    }
+    h->sec_off = opt + optsize;
+    if (h->machine != 0x8664 || h->nsec == 0 || h->nsec > PE_MAX_SECTIONS)
+        return -1;
+    if (h->image_size == 0 || h->image_size > PE_MAX_IMAGE)
+        return -1;
+    if (h->headers_size == 0 || h->headers_size > h->image_size)
+        return -1;
+    if (h->entry >= h->image_size)
+        return -1;
+    if ((uint64_t)h->sec_off + (uint64_t)h->nsec * 40 > len)
+        return -1;
+    return 0;
+}
+
+struct pe_module {
+    uint64_t base;
+    uint64_t preferred;
+    uint32_t image_size, entry;
+    uint32_t nreloc;
+    struct pe_hdr h;
+};
+
+/* Copy headers + sections into freshly mapped pages at `base`. */
+static int map_image(const uint8_t *data, unsigned len, uint64_t base,
+                     struct pe_module *m)
+{
+    if (parse_hdr(data, len, &m->h) != 0)
+        return -1;
+    m->base = base;
+    m->preferred = m->h.preferred;
+    m->image_size = m->h.image_size;
+    m->entry = m->h.entry;
+    m->nreloc = 0;
+
+    unsigned pages = (m->image_size + 4095u) / 4096u;
+    if (pe_map_frames(base, pages) != 0)
+        return -1;
+
+    uint8_t *img = (uint8_t *)(uintptr_t)base;
+    unsigned hcopy = m->h.headers_size < len ? m->h.headers_size : len;
+    memcpy(img, data, hcopy);
+
+    for (unsigned i = 0; i < m->h.nsec; i++) {
+        unsigned sh = m->h.sec_off + i * 40;
+        uint32_t vsize = g32(data + sh + 8);
+        uint32_t va = g32(data + sh + 12);
+        uint32_t rawsize = g32(data + sh + 16);
+        uint32_t rawptr = g32(data + sh + 20);
+        uint32_t copy = rawsize;
+        if (vsize != 0 && vsize < copy)
+            copy = vsize;
+        if (copy == 0)
+            continue;
+        if ((uint64_t)va + copy > m->image_size)
+            return -1;
+        if ((uint64_t)rawptr + copy > len)
+            return -1;
+        memcpy(img + va, data + rawptr, copy);
+    }
+    return 0;
+}
+
+/* Apply base relocations. delta is base - preferred. Returns 0 or -1. */
+static int relocate_image(struct pe_module *m, int *bad)
+{
+    uint64_t delta = m->base - m->preferred;
+    *bad = 0;
+    if (delta == 0)
+        return 0;
+    uint32_t rel_rva = m->h.dd[DIR_BASEREL][0];
+    uint32_t rel_size = m->h.dd[DIR_BASEREL][1];
+    if (rel_rva == 0 || rel_size < 8) {
+        *bad = 1;
+        return -1;
+    }
+    if ((uint64_t)rel_rva + rel_size > m->image_size)
+        return -1;
+    uint8_t *img = (uint8_t *)(uintptr_t)m->base;
+    uint32_t pos = 0;
+    while (pos + 8 <= rel_size) {
+        const uint8_t *blk = img + rel_rva + pos;
+        uint32_t page = g32(blk);
+        uint32_t size = g32(blk + 4);
+        if (size < 8 || pos + size > rel_size || size > 0x10000)
+            return -1;
+        unsigned n = (size - 8) / 2;
+        for (unsigned k = 0; k < n; k++) {
+            uint16_t e = g16(blk + 8 + k * 2);
+            uint32_t type = e >> 12;
+            uint32_t rva = page + (e & 0xFFF);
+            if (type == IMAGE_REL_BASED_ABSOLUTE)
+                continue;
+            if (type == IMAGE_REL_BASED_DIR64) {
+                if ((uint64_t)rva + 8 > m->image_size)
+                    return -1;
+                p64(img + rva, g64(img + rva) + delta);
+            } else if (type == IMAGE_REL_BASED_HIGHLOW) {
+                if ((uint64_t)rva + 4 > m->image_size)
+                    return -1;
+                p32(img + rva, g32(img + rva) + (uint32_t)(int32_t)delta);
+            } else {
+                return -1;
+            }
+            m->nreloc++;
+        }
+        pos += size;
+    }
+    return 0;
+}
+
+/* Apply final protections: writable only for sections that ask for it. */
+static void protect_image(const uint8_t *data, const struct pe_module *m)
+{
+    unsigned pages = (m->image_size + 4095u) / 4096u;
+    for (unsigned p = 0; p < pages; p++) {
+        uint64_t start = m->base + (uint64_t)p * 4096;
+        int writable = 0;
+        for (unsigned i = 0; i < m->h.nsec; i++) {
+            unsigned sh = m->h.sec_off + i * 40;
+            uint32_t vsize = g32(data + sh + 8);
+            uint32_t va = g32(data + sh + 12);
+            uint32_t rawsize = g32(data + sh + 16);
+            uint32_t chars = g32(data + sh + 36);
+            uint32_t span = vsize > rawsize ? vsize : rawsize;
+            if (!(chars & IMAGE_SCN_MEM_WRITE))
+                continue;
+            uint64_t s0 = m->base + va;
+            uint64_t s1 = s0 + span;
+            if (start + 4096 > s0 && start < s1)
+                writable = 1;
+        }
+        uint64_t phys = paging_translate(start);
+        if (phys == 0)
+            continue;
+        paging_map_page(start, phys & PTE_ADDR_MASK,
+                        PTE_USER | (writable ? PTE_WRITE : 0));
+    }
+}
+
+/* --- export table of WIN32.DLL --------------------------------------- */
+struct pe_exports {
+    uint64_t base;
+    uint32_t image_size;
+    uint32_t exp_rva, exp_size;
+    uint32_t nfuncs, nnames, base_ord;
+    uint32_t funcs, names, ords;
+};
+
+static int read_exports(const struct pe_module *dll, struct pe_exports *ex)
+{
+    uint32_t rva = dll->h.dd[DIR_EXPORT][0];
+    uint32_t size = dll->h.dd[DIR_EXPORT][1];
+    if (rva == 0 || size < 40 || (uint64_t)rva + 40 > dll->image_size)
+        return -1;
+    const uint8_t *ed = (const uint8_t *)(uintptr_t)(dll->base + rva);
+    ex->base = dll->base;
+    ex->image_size = dll->image_size;
+    ex->exp_rva = rva;
+    ex->exp_size = size;
+    ex->base_ord = g32(ed + 16);
+    ex->nfuncs = g32(ed + 20);
+    ex->nnames = g32(ed + 24);
+    ex->funcs = g32(ed + 28);
+    ex->names = g32(ed + 32);
+    ex->ords = g32(ed + 36);
+    if (ex->nfuncs == 0 || ex->nnames == 0 || ex->nnames > 4096)
+        return -1;
+    if ((uint64_t)ex->funcs + (uint64_t)ex->nfuncs * 4 > dll->image_size)
+        return -1;
+    if ((uint64_t)ex->names + (uint64_t)ex->nnames * 4 > dll->image_size)
+        return -1;
+    if ((uint64_t)ex->ords + (uint64_t)ex->nnames * 2 > dll->image_size)
+        return -1;
+    return 0;
+}
+
+static uint32_t export_rva(const struct pe_exports *ex, unsigned idx)
+{
+    const uint8_t *p = (const uint8_t *)(uintptr_t)(ex->base + ex->funcs + idx * 4);
+    return g32(p);
+}
+
+static uint64_t export_by_name(const struct pe_exports *ex, const char *name)
+{
+    for (unsigned i = 0; i < ex->nnames; i++) {
+        const uint8_t *np = (const uint8_t *)(uintptr_t)(ex->base + ex->names + i * 4);
+        uint32_t nrva = g32(np);
+        if (nrva == 0 || nrva >= ex->image_size)
+            continue;
+        const char *fn = (const char *)(uintptr_t)(ex->base + nrva);
+        if (!ci_eq(fn, name))
+            continue;
+        const uint8_t *op = (const uint8_t *)(uintptr_t)(ex->base + ex->ords + i * 2);
+        unsigned idx = g16(op);
+        if (idx >= ex->nfuncs)
+            return 0;
+        uint32_t frva = export_rva(ex, idx);
+        if (frva >= ex->exp_rva && frva < ex->exp_rva + ex->exp_size)
+            return 0;                   /* a forwarder: not supported */
+        return ex->base + frva;
+    }
+    return 0;
+}
+
+static uint64_t export_by_ordinal(const struct pe_exports *ex, unsigned ord)
+{
+    if (ord < ex->base_ord)
+        return 0;
+    unsigned idx = ord - ex->base_ord;
+    if (idx >= ex->nfuncs)
+        return 0;
+    uint32_t frva = export_rva(ex, idx);
+    if (frva >= ex->exp_rva && frva < ex->exp_rva + ex->exp_size)
+        return 0;
+    return ex->base + frva;
+}
+
+/* --- imports --------------------------------------------------------- */
+static int bind_imports(const struct pe_module *exe, const struct pe_exports *ex)
+{
+    uint32_t imp_rva = exe->h.dd[DIR_IMPORT][0];
+    if (imp_rva == 0)
+        return 0;
+    if (imp_rva >= exe->image_size)
+        return -1;
+    uint8_t *img = (uint8_t *)(uintptr_t)exe->base;
+    unsigned total = 0;
+    for (unsigned d = 0; d < 64; d++) {
+        uint64_t at = (uint64_t)imp_rva + d * 20;
+        if (at + 20 > exe->image_size)
+            return -1;
+        uint32_t oft = g32(img + at);
+        uint32_t name_rva = g32(img + at + 12);
+        uint32_t ft = g32(img + at + 16);
+        if (name_rva == 0 && ft == 0)
+            break;
+        if (name_rva == 0 || name_rva >= exe->image_size || ft == 0)
+            return -1;
+        const char *dll = (const char *)(uintptr_t)(exe->base + name_rva);
+        int known = ci_eq(dll, "kernel32.dll") || ci_eq(dll, "user32.dll") ||
+                    ci_eq(dll, "gdi32.dll") || ci_eq(dll, "win32.dll");
+        if (!known) {
+            serial_write("pe: unsupported DLL ");
+            serial_write(dll);
+            serial_write("\n");
+            return -1;
+        }
+        uint32_t thunk_rva = oft != 0 ? oft : ft;
+        for (unsigned j = 0; j < 512; j++) {
+            uint64_t t = (uint64_t)thunk_rva + j * 8;
+            if (t + 8 > exe->image_size)
+                return -1;
+            uint64_t val = g64(img + t);
+            if (val == 0)
+                break;
+            uint64_t addr;
+            if (val & 0x8000000000000000ULL) {
+                unsigned ord = (unsigned)(val & 0xFFFF);
+                addr = export_by_ordinal(ex, ord);
+                if (addr == 0) {
+                    serial_write("pe: unresolved import ordinal ");
+                    serial_write(dll);
+                    serial_write("#");
+                    serial_write_dec(ord);
+                    serial_write("\n");
+                    return -1;
+                }
+            } else {
+                uint32_t nr = (uint32_t)(val & 0x7FFFFFFFULL);
+                if ((uint64_t)nr + 2 >= exe->image_size)
+                    return -1;
+                const char *fn = (const char *)(uintptr_t)(exe->base + nr + 2);
+                addr = export_by_name(ex, fn);
+                if (addr == 0) {
+                    serial_write("pe: unresolved import ");
+                    serial_write(dll);
+                    serial_write("!");
+                    serial_write(fn);
+                    serial_write("\n");
+                    return -1;
+                }
+            }
+            uint64_t slot = (uint64_t)ft + j * 8;
+            if (slot + 8 > exe->image_size)
+                return -1;
+            p64(img + slot, addr);
+            total++;
+            if (total > PE_MAX_IMPORT_FUNCS)
+                return -1;
+        }
+    }
+    serial_write("pe: resolved ");
+    serial_write_dec(total);
+    serial_write(" imports from win32.dll at ");
+    serial_write_hex(ex->base);
+    serial_write("\n");
+    return 0;
+}
+
+/* --- TLS + TEB + thunk ----------------------------------------------- */
+static void emit8(uint8_t *b, unsigned *n, uint8_t v) { b[(*n)++] = v; }
+static void emit32(uint8_t *b, unsigned *n, uint32_t v)
+{
+    b[(*n)++] = (uint8_t)v; b[(*n)++] = (uint8_t)(v >> 8);
+    b[(*n)++] = (uint8_t)(v >> 16); b[(*n)++] = (uint8_t)(v >> 24);
+}
+static void emit64(uint8_t *b, unsigned *n, uint64_t v)
+{
+    emit32(b, n, (uint32_t)v); emit32(b, n, (uint32_t)(v >> 32));
+}
+
+static int setup_tls(const struct pe_module *exe, uint64_t *callbacks,
+                     unsigned *ncallbacks, unsigned *template_len)
+{
+    *ncallbacks = 0;
+    *template_len = 0;
+    uint32_t rva = exe->h.dd[DIR_TLS][0];
+    if (rva == 0)
+        return 0;
+    if ((uint64_t)rva + 40 > exe->image_size)
+        return -1;
+    const uint8_t *td = (const uint8_t *)(uintptr_t)(exe->base + rva);
+    uint64_t raw_start = g64(td + 0);
+    uint64_t raw_end = g64(td + 8);
+    uint64_t addr_index = g64(td + 16);
+    uint64_t addr_cb = g64(td + 24);
+    uint64_t zero_fill = g64(td + 32);
+    if (raw_start < exe->base || raw_end < raw_start ||
+        raw_end > exe->base + exe->image_size)
+        return -1;
+    uint64_t tlen = raw_end - raw_start;
+    if (tlen > 4096 || zero_fill > 4096)
+        return -1;
+    if (addr_index < exe->base || addr_index + 4 > exe->base + exe->image_size)
+        return -1;
+
+    if (pe_map_frames(PE_TLS_BLOCK, 1) != 0)
+        return -1;
+    if (pe_map_frames(PE_TLS_ARRAY, 1) != 0)
+        return -1;
+    if (pe_map_frames(PE_TEB_BASE, 1) != 0)
+        return -1;
+    if (pe_map_frames(PE_PEB_BASE, 1) != 0)
+        return -1;
+
+    if (tlen > 0)
+        memcpy((void *)(uintptr_t)PE_TLS_BLOCK,
+               (const void *)(uintptr_t)raw_start, (size_t)tlen);
+    p32((uint8_t *)(uintptr_t)addr_index, 0);        /* _tls_index = 0 */
+    p64((uint8_t *)(uintptr_t)PE_TLS_ARRAY, PE_TLS_BLOCK);
+
+    uint8_t *teb = (uint8_t *)(uintptr_t)PE_TEB_BASE;
+    p64(teb + 0x08, USER_STACK_TOP);                  /* StackBase       */
+    p64(teb + 0x10, USER_STACK_TOP - USER_STACK_SIZE);/* StackLimit      */
+    p64(teb + 0x30, PE_TEB_BASE);                     /* Self            */
+    p64(teb + 0x58, PE_TLS_ARRAY);                    /* TLS pointer arr */
+    p64(teb + 0x60, PE_PEB_BASE);                     /* PEB             */
+    uint8_t *peb = (uint8_t *)(uintptr_t)PE_PEB_BASE;
+    p64(peb + 0x10, exe->base);                       /* ImageBaseAddress */
+
+    if (addr_cb >= exe->base && addr_cb + 8 <= exe->base + exe->image_size) {
+        const uint8_t *cb = (const uint8_t *)(uintptr_t)addr_cb;
+        for (unsigned i = 0; i < PE_MAX_TLS_CB; i++) {
+            uint64_t fn = g64(cb + i * 8);
+            if (fn == 0)
+                break;
+            if (fn < exe->base || fn >= exe->base + exe->image_size)
+                return -1;
+            callbacks[(*ncallbacks)++] = fn;
+        }
+    }
+    *template_len = (unsigned)tlen;
+    return 0;
+}
+
+/* Build the user page at PE_STUB_BASE: TLS callbacks, then the entry point,
+ * then exit(entry_return_value); and at +0x100 the syscall-return stub a
+ * window procedure returns into. */
+static int build_thunk(uint64_t entry, const uint64_t *callbacks, unsigned ncb)
+{
+    if (pe_map_frames(PE_STUB_BASE, 1) != 0)
+        return -1;
+    uint8_t *b = (uint8_t *)(uintptr_t)PE_STUB_BASE;
+    unsigned n = 0;
+    for (unsigned i = 0; i < ncb; i++) {
+        emit8(b, &n, 0x48); emit8(b, &n, 0xB9);
+        emit64(b, &n, PE_LOAD_BASE);              /* mov rcx, module base */
+        emit8(b, &n, 0xBA); emit32(b, &n, 1);     /* mov edx, DLL_PROCESS_ATTACH */
+        emit8(b, &n, 0x45); emit8(b, &n, 0x31); emit8(b, &n, 0xC0); /* xor r8d,r8d */
+        emit8(b, &n, 0x48); emit8(b, &n, 0xB8);
+        emit64(b, &n, callbacks[i]);              /* mov rax, callback */
+        emit8(b, &n, 0xFF); emit8(b, &n, 0xD0);   /* call rax */
+    }
+    emit8(b, &n, 0x48); emit8(b, &n, 0xB8);
+    emit64(b, &n, entry);                         /* mov rax, entry */
+    emit8(b, &n, 0xFF); emit8(b, &n, 0xD0);       /* call rax */
+    emit8(b, &n, 0x89); emit8(b, &n, 0xC7);       /* mov edi, eax */
+    emit8(b, &n, 0xB8); emit32(b, &n, 2);         /* mov eax, SYS_EXIT */
+    emit8(b, &n, 0xCD); emit8(b, &n, 0x80);       /* int 0x80 */
+    emit8(b, &n, 0xF4);                           /* hlt */
+    if (n >= 0x100)
+        return -1;
+    b += 0x100;
+    n = 0;
+    emit8(b, &n, 0xB8); emit32(b, &n, 92);        /* mov eax, SYS_WIN32_RET */
+    emit8(b, &n, 0xCD); emit8(b, &n, 0x80);
+    emit8(b, &n, 0xF4);
+    return 0;
+}
+
+/* --- reading/writing IA32_GS_BASE ------------------------------------ */
+static uint64_t rdmsr64(uint32_t msr)
+{
+    uint32_t lo, hi;
+    __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+    return ((uint64_t)hi << 32) | lo;
+}
+static void wrmsr64(uint32_t msr, uint64_t v)
+{
+    __asm__ volatile("wrmsr" : : "c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)));
+}
+
+int pe_win32_run(const char *path, int *exit_code, int argc,
+                 const char *const *argv)
+{
+    static char cmdline[USER_ARGV_BYTES];
+    const char *self[1];
+    if (argv == NULL || argc <= 0) {
+        self[0] = path;
+        argv = self;
+        argc = 1;
+    }
+    if (argc > USER_ARG_MAX) {
+        reject(path, "too many arguments");
+        return -1;
+    }
+
+    pe_unmap_all();
+    unsigned len = 0;
+    uint8_t *file = read_file(path, &len);
+    if (file == NULL) {
+        reject(path, "cannot read file");
+        return -1;
+    }
+
+    struct pe_module exe;
+    if (map_image(file, len, PE_LOAD_BASE, &exe) != 0) {
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "not a PE32+ AMD64 image");
+        return -1;
+    }
+    if (exe.h.characteristics & IMAGE_FILE_DLL) {
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "a DLL is not a program");
+        return -1;
+    }
+    if (exe.h.subsystem != 2 && exe.h.subsystem != 3) {
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "unsupported subsystem");
+        return -1;
+    }
+    if (exe.h.entry == 0) {
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "no entry point");
+        return -1;
+    }
+
+    int bad_reloc = 0;
+    if (relocate_image(&exe, &bad_reloc) != 0) {
+        kfree(file);
+        pe_unmap_all();
+        reject(path, bad_reloc ? "needs relocation but has none"
+                               : "bad base relocations");
+        return -1;
+    }
+
+    /* WIN32.DLL: the runtime every program imports from. */
+    unsigned dll_len = 0;
+    uint8_t *dll_file = read_file("/win32/win32.dll", &dll_len);
+    if (dll_file == NULL) {
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "missing /win32/win32.dll");
+        return -1;
+    }
+    struct pe_module dll;
+    if (map_image(dll_file, dll_len, PE_DLL_BASE, &dll) != 0 ||
+        !(dll.h.characteristics & IMAGE_FILE_DLL)) {
+        kfree(dll_file);
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "win32.dll is not a PE32+ DLL");
+        return -1;
+    }
+    int dll_bad = 0;
+    if (relocate_image(&dll, &dll_bad) != 0) {
+        kfree(dll_file);
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "win32.dll cannot be relocated");
+        return -1;
+    }
+    struct pe_exports ex;
+    if (read_exports(&dll, &ex) != 0) {
+        kfree(dll_file);
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "win32.dll has no export table");
+        return -1;
+    }
+
+    if (bind_imports(&exe, &ex) != 0) {
+        kfree(dll_file);
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "unresolved or unsupported import");
+        return -1;
+    }
+
+    uint64_t callbacks[PE_MAX_TLS_CB];
+    unsigned ncb = 0, tlen = 0;
+    if (setup_tls(&exe, callbacks, &ncb, &tlen) != 0) {
+        kfree(dll_file);
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "invalid TLS directory");
+        return -1;
+    }
+
+    /* Command line page. */
+    if (pe_map_frames(PE_PARAM_BASE, 1) != 0) {
+        kfree(dll_file); kfree(file); pe_unmap_all();
+        return -1;
+    }
+    {
+        unsigned n = 0;
+        for (int i = 0; i < argc && n + 1 < sizeof cmdline; i++) {
+            if (i > 0 && n + 1 < sizeof cmdline)
+                cmdline[n++] = ' ';
+            const char *s = argv[i];
+            for (unsigned k = 0; s[k] != '\0' && n + 1 < sizeof cmdline; k++)
+                cmdline[n++] = s[k];
+        }
+        cmdline[n] = '\0';
+        memcpy((void *)(uintptr_t)PE_PARAM_BASE, cmdline, n + 1);
+    }
+
+    /* Heap window: 1 MiB of user-writable pages; HeapAlloc bumps inside it. */
+    if (pe_map_frames(PE_HEAP_BASE, (unsigned)(PE_HEAP_SIZE / 4096)) != 0) {
+        kfree(dll_file); kfree(file); pe_unmap_all();
+        return -1;
+    }
+
+    /* User stack, zeroed so no old bytes leak into the new program. */
+    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096);
+    if (pe_map_frames(USER_STACK_TOP - USER_STACK_SIZE, stack_pages) != 0) {
+        kfree(dll_file); kfree(file); pe_unmap_all();
+        return -1;
+    }
+
+    if (build_thunk(exe.base + exe.entry, callbacks, ncb) != 0) {
+        kfree(dll_file); kfree(file); pe_unmap_all();
+        reject(path, "entry thunk does not fit");
+        return -1;
+    }
+
+    /* Imports and TLS are in place: now take write permission back from the
+     * pages whose sections did not ask for it. */
+    protect_image(file, &exe);
+    protect_image(dll_file, &dll);
+
+    serial_write("pe: ");
+    serial_write(path);
+    serial_write(" PE32+ ");
+    serial_write(exe.h.subsystem == 2 ? "GUI" : "console");
+    serial_write(" image ");
+    serial_write_dec(exe.image_size);
+    serial_write(" bytes, ");
+    serial_write_dec(exe.h.nsec);
+    serial_write(" sections, base ");
+    serial_write_hex(exe.base);
+    serial_write(", relocations ");
+    serial_write_dec(exe.nreloc);
+    serial_write("\n");
+    if (tlen != 0 || ncb != 0) {
+        serial_write("pe: tls template ");
+        serial_write_dec(tlen);
+        serial_write(" bytes, callbacks ");
+        serial_write_dec(ncb);
+        serial_write("\n");
+    }
+
+    kfree(dll_file);
+    kfree(file);
+
+    struct win32_run_info wi;
+    wi.exe_base = exe.base;
+    wi.dll_base = dll.base;
+    wi.cmdline = PE_PARAM_BASE;
+    wi.ret_stub = PE_STUB_BASE + 0x100;
+    win32_begin(&wi);
+
+    serial_write("user: ");
+    serial_write(path);
+    serial_write(" pe32+, entry ");
+    serial_write_hex(exe.base + exe.entry);
+    serial_write(", entering ring 3 with its own pages\n");
+
+    usermode_set_last_exit(-1);
+    uint64_t old_gs = rdmsr64(0xC0000101u);
+    if (tlen != 0 || ncb != 0)
+        wrmsr64(0xC0000101u, PE_TEB_BASE);
+    usermode_enter(PE_STUB_BASE, USER_STACK_TOP - 16, 0, 0);
+    wrmsr64(0xC0000101u, old_gs);
+
+    int code = usermode_last_exit();
+    win32_end();
+    pe_unmap_all();
+    if (exit_code != NULL)
+        *exit_code = code;
+    return 0;
+}

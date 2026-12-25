@@ -12515,6 +12515,14 @@ void desktop_open_file(const char *path)
     painted_once = 0;
 }
 
+void desktop_open_explorer(const char *path)
+{
+    wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+    explorer_open_at(path ? path : "");
+    painted_once = 0;
+    serial_write("wm: explorer opened via shell\n");
+}
+
 void desktop_open_media(const char *path)
 {
     open_fixed(WIN_MEDIA);

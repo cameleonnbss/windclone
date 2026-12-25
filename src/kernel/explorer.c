@@ -1395,6 +1395,33 @@ static void ex_open_file(const char *full)
     }
 
     if (ex_ends_with(full, ".exe")) {
+        /* A real PE32+ program is handed to the PE loader through the shell's
+         * perun verb (v0.1.502); a file that is not an MZ image keeps the
+         * internal /bin app fallback below. */
+        if (vfs_exists(full)) {
+            int64_t pfd = vfs_open(full);
+            if (pfd >= 0) {
+                char magic[2] = { 0, 0 };
+                int64_t got = vfs_read((int)pfd, magic, 2);
+                vfs_close((int)pfd);
+                if (got == 2 && magic[0] == 'M' && magic[1] == 'Z') {
+                    char line[160];
+                    int n = 0;
+                    const char *pre = "perun ";
+                    for (; *pre != '\0' && n < 150; pre++)
+                        line[n++] = *pre;
+                    for (const char *q = full; *q != '\0' && n < 158; q++)
+                        line[n++] = *q;
+                    line[n] = '\0';
+                    ex_status_set("Programme Windows lance");
+                    serial_write("wm: explorer pe ");
+                    serial_write(full);
+                    serial_write("\n");
+                    shell_exec_line(line);
+                    return;
+                }
+            }
+        }
         /* Windows executables are not native here. For the ones WindClone
          * ships internally (a /bin name with a .exe suffix) run the internal
          * app; otherwise say so honestly instead of crashing. */
@@ -7974,6 +8001,12 @@ void explorer_session_save(void)
         ex_inst_enter(inst);
     }
     ex_path_save();
+}
+
+void explorer_open_path(const char *full)
+{
+    if (full != NULL && full[0] != '\0')
+        ex_open_file(full);
 }
 
 void explorer_open_at_inst(int inst, const char *path)

@@ -118,7 +118,7 @@ CXX_SUPCXX := $(shell $(CXX) -print-file-name=libsupc++.a)
 CXX_EH     := $(shell $(CXX) -print-file-name=libgcc_eh.a)
 CXX_LIBGCC := $(shell $(CXX) -print-file-name=libgcc.a)
 
-.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust test-python
+.PHONY: all kernel iso usb initrd run mbr run-mbr clean fetch-limine user check-icons verify-iso test-cxx test-rust test-python test-pe pe-examples
 
 all: iso
 
@@ -317,7 +317,61 @@ build/hog: build/hog.o linkers/hog.ld
 
 user: $(USER_BINS)
 
-build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
+# ---- minimal Win32 runtime (WIN32.DLL) + PE examples (v0.1.502) ------
+# The runtime is a real PE32+ DLL assembled from stubs generated off
+# src/kernel/win32_api.h; the two example .exe files are freestanding C
+# compiled with mingw-w64 against import libraries generated from the same
+# table. Neither uses the Windows C runtime.
+MINGW_CC      ?= x86_64-w64-mingw32-gcc
+MINGW_LD      ?= x86_64-w64-mingw32-ld
+MINGW_DLLTOOL ?= x86_64-w64-mingw32-dlltool
+MINGWFLAGS    := -ffreestanding -fno-stack-protector -O2 -mno-red-zone -Wall
+WIN32_DLL     := build/win32.dll
+PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe
+
+build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/win32_api.h
+	@mkdir -p build
+	python3 tools/make-win32-dll.py
+	@touch $@
+
+build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def: build/win32_abi.stamp
+
+build/win32_stubs.o: build/win32_stubs.S build/win32_abi.stamp
+	$(MINGW_CC) -c $< -o $@
+
+build/win32_exp.o build/libwin32.a: build/win32.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/win32.def -e build/win32_exp.o -l build/libwin32.a
+
+$(WIN32_DLL): build/win32_stubs.o build/win32_exp.o
+	$(MINGW_LD) --dll -e 0 --image-base 0x50000000 --subsystem windows -o $@ build/win32_stubs.o build/win32_exp.o
+
+build/libkernel32.a: build/kernel32.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/kernel32.def -l $@
+
+build/libuser32.a: build/user32.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/user32.def -l $@
+
+build/libgdi32.a: build/gdi32.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/gdi32.def -l $@
+
+build/apps/HelloConsole.exe: tests/pe/hello_console.c tests/pe/hello_console_tls.S build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_console_tls.S -o build/pe/hello_console_tls.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_console.c -o build/pe/hello_console.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_console.o build/pe/hello_console_tls.o build/libkernel32.a
+
+build/apps/HelloWindow.exe: tests/pe/hello_window.c build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_window.c -o build/pe/hello_window.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_window.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+pe-examples: $(WIN32_DLL) $(PE_APPS)
+
+test-pe: windclone.iso tests/test-pe.py
+	python3 tests/test-pe.py windclone.iso
+	python3 tools/boot-check.py windclone.iso 120
+
+build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) $(WIN32_DLL) $(PE_APPS) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
 	@mkdir -p build
 	./tools/mkinitrd.sh $(INITRD)
 

@@ -20,6 +20,8 @@
 #include <stddef.h>
 
 #include "shell.h"
+#include "win32.h"
+#include "explorer.h"
 #include "settings.h"
 #include "gfx.h"
 #include "i18n.h"
@@ -1065,6 +1067,8 @@ static int do_type(const char *line);
 static void cmd_file(int argc, const char *const *argv);
 static void cmd_pemap(int argc, const char *const *argv);
 static void cmd_perun(int argc, const char *const *argv);
+static int pe_name_exe(const char *s);
+static int pe_path_ok(const char *word, char *out, int cap);
 static int shell_path(const char *in, char *out, int cap);
 static int shell_is_dir(const char *path);
 static int is_word(const char *line, const char *kw);
@@ -1874,6 +1878,52 @@ void shell_program_clear_dirty_all(void)
         prog[i].s.dirty = 0;
 }
 
+int shell_win32_surface_open(const char *title)
+{
+    if (title == NULL || title[0] == '\0')
+        title = "win32.exe";
+    int slot = shell_program_open(title, 0);
+    if (slot < 0)
+        return -1;
+    prog[slot].live = 0;
+    prog[slot].pid = 0;
+    wm_open_program(slot, 0);
+    serial_write("win32: window slot ");
+    serial_write_dec((uint64_t)slot);
+    serial_write(" title '");
+    serial_write(title);
+    serial_write("'\n");
+    return slot;
+}
+
+void shell_win32_surface_put(int slot, const uint32_t *px, int w, int h)
+{
+    if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used)
+        return;
+    if (px == NULL || w <= 0 || h <= 0 || w > RASTER_MAX_W || h > RASTER_MAX_H)
+        return;
+    struct surface *s = &prog[slot].s;
+    if (s->raster != NULL && (s->rw != w || s->rh != h)) {
+        kfree(s->raster);
+        s->raster = NULL;
+    }
+    if (s->raster == NULL) {
+        s->raster = kmalloc((size_t)w * (size_t)h * sizeof(uint32_t));
+        if (s->raster == NULL)
+            return;
+    }
+    memcpy(s->raster, px, (size_t)w * (size_t)h * sizeof(uint32_t));
+    s->rw = w;
+    s->rh = h;
+    s->dirty = 1;
+}
+
+void shell_win32_surface_close(int slot)
+{
+    if (slot >= 0 && slot < SHELL_PROG_MAX && prog[slot].used)
+        shell_program_close(slot);
+}
+
 void shell_program_draw(int slot, int x, int y, int width, int height)
 {
     if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used)
@@ -1932,6 +1982,29 @@ static int launch_priority = PROC_PRIO_DEFAULT;
 static int launch(int argc, const char *const *argv,
                   const char *verb, const char *origin)
 {
+    if (pe_name_exe(argv[0])) {
+        char pepath[PROGRAM_PATH_MAX];
+        if (pe_path_ok(argv[0], pepath, (int)sizeof pepath)) {
+            int pe_code = 0;
+            serial_write("shell: running '");
+            serial_write(argv[0]);
+            serial_write("' ");
+            serial_write(origin);
+            serial_write("\n");
+            int pr = pe_win32_run(pepath, &pe_code, argc, argv);
+            if (pr != 0) {
+                put_line("PE INVALIDE");
+                shell_set_errorlevel(1);
+                return -1;
+            }
+            serial_write("pe: exit=");
+            serial_write_dec((uint64_t)(pe_code < 0 ? 0 : pe_code));
+            serial_write("\n");
+            shell_set_errorlevel(pe_code);
+            return 0;
+        }
+    }
+
     char path[PROGRAM_PATH_MAX];
     int n = 0;
 
@@ -3046,6 +3119,7 @@ static void cmd_copy(int argc, const char *const *argv);
 static void cmd_xcopy(int argc, const char *const *argv);
 static void cmd_robocopy(int argc, const char *const *argv);
 static void cmd_start(int argc, const char *const *argv);
+static void cmd_explorer(int argc, const char *const *argv);
 static void cmd_tasklist(void);
 static void cmd_taskkill(int argc, const char *const *argv);
 static void cmd_renice(int argc, const char *const *argv);
@@ -3289,6 +3363,30 @@ static void run_line(char *line, int len, const char *origin)
 
     if (argc == 0)
         return;                       /* nothing but spaces */
+    /* A typed *.exe that is a real PE runs through the PE loader (v0.1.502);
+     * an unknown name still falls through to the ordinary refusal below. */
+    if (pe_name_exe(argv[0])) {
+        char pepath[PROGRAM_PATH_MAX];
+        if (pe_path_ok(argv[0], pepath, (int)sizeof pepath)) {
+            int pe_code = 0;
+            serial_write("shell: running '");
+            serial_write(argv[0]);
+            serial_write("' ");
+            serial_write(origin);
+            serial_write("\n");
+            int pr = pe_win32_run(pepath, &pe_code, argc, argv);
+            if (pr != 0) {
+                put_line("PE INVALIDE");
+                shell_set_errorlevel(1);
+            } else {
+                serial_write("pe: exit=");
+                serial_write_dec((uint64_t)(pe_code < 0 ? 0 : pe_code));
+                serial_write("\n");
+                shell_set_errorlevel(pe_code);
+            }
+            return;
+        }
+    }
     if (unix_direct_cmd(argv[0])) {
         run_unix_program(argc, argv, origin);
         return;
@@ -3384,6 +3482,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_beep(argc, argv);
     else if (ci_equal(argv[0], "start"))
         cmd_start(argc, argv);
+    else if (ci_equal(argv[0], "explorer") || ci_equal(argv[0], "explorateur"))
+        cmd_explorer(argc, argv);
     else if (ci_equal(argv[0], "tasklist") || ci_equal(argv[0], "ps"))
         cmd_tasklist();
     else if (ci_equal(argv[0], "renice") || ci_equal(argv[0], "prio"))
@@ -5118,6 +5218,30 @@ static void cmd_xcopy(int argc, const char *const *argv)
 static void cmd_robocopy(int argc, const char *const *argv)
 {
     cmd_xtree("robocopy", argc, argv);
+}
+
+static void cmd_explorer(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        desktop_open_explorer("");
+        return;
+    }
+    char path[96];
+    if (shell_path(argv[1], path, sizeof path) != 0) {
+        put_line("CHEMIN INVALIDE.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (vfs_exists(path) && !shell_is_dir(path)) {
+        explorer_open_path(path);
+        return;
+    }
+    if (vfs_exists(path)) {
+        desktop_open_explorer(path);
+        return;
+    }
+    put_line("FICHIER INTROUVABLE.");
+    shell_set_errorlevel(1);
 }
 
 static void cmd_start(int argc, const char *const *argv)
@@ -8218,6 +8342,39 @@ static void cmd_pemap(int argc, const char *const *argv)
     shell_set_errorlevel(0);
 }
 
+static int pe_name_exe(const char *s)
+{
+    if (s == NULL)
+        return 0;
+    int n = 0;
+    while (s[n] != '\0')
+        n++;
+    if (n < 4)
+        return 0;
+    const char *t = s + n - 4;
+    return t[0] == '.' &&
+           (t[1] == 'e' || t[1] == 'E') &&
+           (t[2] == 'x' || t[2] == 'X') &&
+           (t[3] == 'e' || t[3] == 'E');
+}
+
+/* Where a PE name is looked for: as typed, then /apps, /bin, /tmp and /src. */
+static int pe_path_ok(const char *word, char *out, int cap)
+{
+    static const char *const dirs[] = { "", "/apps/", "/bin/", "/tmp/", "/src/" };
+    for (unsigned d = 0; d < sizeof dirs / sizeof dirs[0]; d++) {
+        int n = 0;
+        for (const char *p = dirs[d]; *p && n < cap - 1; p++)
+            out[n++] = *p;
+        for (int i = 0; word[i] && n < cap - 1; i++)
+            out[n++] = word[i];
+        out[n] = '\0';
+        if (vfs_exists(out))
+            return 1;
+    }
+    return 0;
+}
+
 static void cmd_perun(int argc, const char *const *argv)
 {
     const char *path;
@@ -8229,7 +8386,7 @@ static void cmd_perun(int argc, const char *const *argv)
         return;
     }
     path = argv[1];
-    int r = usermode_run_pe(path, &exit_code);
+    int r = pe_win32_run(path, &exit_code, argc - 1, argv + 1);
     if (r != 0) {
         put_line("PE INVALIDE");
         serial_write("pe: invalid ");
