@@ -26,6 +26,7 @@
 #include "pmm.h"
 #include "rtc.h"
 #include "settings.h"
+#include "win11.h"
 #include "serial.h"
 #include "state.h"
 #include "version.h"
@@ -39,16 +40,16 @@
 #include "sha256.h"
 #include "sysinfo.h"
 
-#define C_INK_S      (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
-#define C_MUTED_S    (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
-#define C_BORDER_S   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0x3A, 0x3A, 0x3A) : gfx_rgb(0xE0, 0xE0, 0xE0)))
-#define C_WHITE_S    (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : gfx_rgb(0xFF, 0xFF, 0xFF))
-#define C_ACCENT_S   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xD7, 0x00) : desktop_accent_color())
-#define C_CARD_S     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xFA, 0xFA, 0xFA)))
-#define C_BG_S       (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xFF, 0xFF, 0xFF)))
-#define C_SIDE_S     (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xF7, 0xF7, 0xF7)))
-#define C_HOVER_S    (gfx_contrast_on() ? gfx_rgb(0x33, 0x33, 0x00) : (desktop_theme() ? gfx_rgb(0x33, 0x33, 0x33) : gfx_rgb(0xED, 0xED, 0xED)))
-#define C_HOT_S      (gfx_contrast_on() ? gfx_rgb(0x22, 0x22, 0x00) : (desktop_theme() ? gfx_rgb(0x2E, 0x2E, 0x2E) : gfx_rgb(0xF0, 0xF0, 0xF0)))
+#define C_INK_S w11_ink()
+#define C_MUTED_S w11_muted()
+#define C_BORDER_S w11_border()
+#define C_WHITE_S w11_white()
+#define C_ACCENT_S w11_accent()
+#define C_CARD_S w11_card()
+#define C_BG_S w11_bg()
+#define C_SIDE_S w11_side()
+#define C_HOVER_S w11_hover()
+#define C_HOT_S w11_hover()
 #define C_FIELD_S    (gfx_contrast_on() ? gfx_rgb(0x00, 0x00, 0x00) : (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF)))
 
 #define SIDE_W  228
@@ -287,9 +288,10 @@ static void heading(int x, int y, const char *title, const char *sub)
 
 static void card(int x, int y, int w, int h)
 {
-    gfx_round_rect(x, y, w, h, 6, C_CARD_S);
-    gfx_round_rect(x, y, w, h, 6, C_BORDER_S);
-    gfx_round_rect(x + 1, y + 1, w - 2, h - 2, 5, C_CARD_S);
+    /* Windows 11 settings card: 8 px corners, hairline border, soft lower edge. */
+    gfx_round_rect(x, y + 1, w, h, 8, w11_is_dark() ? gfx_rgb(0x18, 0x18, 0x18) : gfx_rgb(0xEC, 0xEC, 0xEC));
+    gfx_round_rect(x, y, w, h, 8, C_BORDER_S);
+    gfx_round_rect(x + 1, y + 1, w - 2, h - 2, 7, C_CARD_S);
 }
 
 static void row(int x, int y, int w, const char *label, const char *value)
@@ -388,8 +390,8 @@ static void wall_img_thumb(const char *path, int tx, int ty, int tw, int th)
 
 static void mt_toggle(int x, int y, int w, const char *label, const char *desc, int on)
 {
-    gfx_round_rect(x, y, w, 24, 5, C_CARD_S);
-    gfx_round_rect(x, y, w, 24, 5, C_BORDER_S);
+    gfx_round_rect(x, y, w, 24, 8, C_CARD_S);
+    gfx_round_rect(x, y, w, 24, 8, C_BORDER_S);
     gfx_text_ui(x + 12, y + 5, label, C_INK_S);
     int dw = gfx_text_ui_width(desc);
     if (dw < w - 92) gfx_text_ui(x + w - 64 - dw, y + 5, desc, C_MUTED_S);
@@ -2126,10 +2128,10 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
         int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
         int active = page == 15;
         if (active) {
-            gfx_round_rect(x + 8, ry, 4, 20, 2, C_ACCENT_S);
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOVER_S);
+            gfx_round_rect(x + 8, ry + 1, 3, 32, 1, C_ACCENT_S);
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 6, C_HOVER_S);
         } else if (hot) {
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOT_S);
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 6, C_HOT_S);
         }
         gfx_blit_argb(wc_icon_pixels(WC_ICON_DRIVE, 16), 16, x + 28, ry + 9);
         gfx_text_ui_ellipsis(x + 54, ry + 10, tr("stockage"), SIDE_W - 66, C_INK_S);
@@ -2139,13 +2141,14 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
         int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
         int active = i == page;
         if (active) {
-            gfx_round_rect(x + 8, ry, 4, 20, 2, C_ACCENT_S);
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOVER_S);
+            gfx_round_rect(x + 8, ry + 1, 3, 32, 1, C_ACCENT_S);
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 6, C_HOVER_S);
         } else if (hot) {
-            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 5, C_HOT_S);
+            gfx_round_rect(x + 16, ry, SIDE_W - 24, 34, 6, C_HOT_S);
         }
         gfx_blit_argb(wc_icon_pixels(nav[i].icon, 16), 16, x + 28, ry + 9);
-        gfx_text_ui_ellipsis(x + 54, ry + 10, tr(nav[i].key), SIDE_W - 66, C_INK_S);
+        if (active) gfx_text_ui_bold(x + 54, ry + 10, tr(nav[i].key), C_INK_S);
+        else gfx_text_ui_ellipsis(x + 54, ry + 10, tr(nav[i].key), SIDE_W - 66, C_INK_S);
     }
 
 }

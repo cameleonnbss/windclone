@@ -17,6 +17,8 @@
 #include "timer.h"
 #include "photowin.h"
 #include "printpreview.h"
+#include "mouse.h"
+#include "win11.h"
 
 #define WP_MAX 65536
 #define WP_LINES 65536
@@ -1637,10 +1639,10 @@ void wordpad_draw(int x, int y, int w, int h)
         vcols = newcols;
         rebuild();
     }
-    gfx_fill(x, y, w, h, gfx_rgb(0xF3, 0xF3, 0xF3));
+    gfx_fill(x, y, w, h, w11_bg());
     /* Toolbar */
-    gfx_fill(x, y, w, 46, gfx_rgb(0xE6, 0xE9, 0xEE));
-    gfx_fill(x, y + 45, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_fill(x, y, w, 46, w11_layer());
+    w11_separator(x, y + 45, w);
     struct { int bx, bw; const char *label; } btns[] = {
         { 10, 78, tr("wordpad_new") },
         { 94, 78, tr("wordpad_open") },
@@ -1649,23 +1651,20 @@ void wordpad_draw(int x, int y, int w, int h)
         { 352, 64, wrap ? tr("wordpad_unwrap") : tr("wordpad_wrap") },
         { 422, 64, "Image" },
     };
+    int mx = mouse_x(), my = mouse_y();
     for (int i = 0; i < 6; i++) {
         if (btns[i].bx + 20 > w) break;
         int bw = btns[i].bw;
         if (btns[i].bx + bw > w - 6) bw = w - 6 - btns[i].bx;
-        gfx_fill(x + btns[i].bx, y + 8, bw, 30, gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(x + btns[i].bx, y + 8, bw, 30, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(x + btns[i].bx + 7, y + 15, btns[i].label, gfx_rgb(0x1A, 0x1A, 0x1A));
+        int hot = mx >= x + btns[i].bx && mx < x + btns[i].bx + bw && my >= y + 8 && my < y + 38;
+        w11_button(x + btns[i].bx, y + 8, bw, 30, btns[i].label, hot, 0, 1);
     }
     /* Format toolbar: Bold/Italic/Underline + size. */
     int fx = x + 490;
     const char *fmtlabels[3] = { "G", "I", "S" };
     for (int i = 0; i < 3; i++) {
-        uint32_t bg = (cur_fmt & (1<<i)) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
-        uint32_t fg = (cur_fmt & (1<<i)) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
-        gfx_fill(fx + i*30, y+8, 27, 30, bg);
-        gfx_frame(fx + i*30, y+8, 27, 30, gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(fx + i*30 + 9, y+15, fmtlabels[i], fg);
+        int on = (cur_fmt & (1<<i)) != 0;
+        w11_button(fx + i*30, y+8, 28, 30, fmtlabels[i], 0, on, 1);
     }
     /* list / numbering / indent buttons, bottom left */
     {
@@ -1677,44 +1676,30 @@ void wordpad_draw(int x, int y, int w, int h)
             { 152, 70, "Retrait", cur_indent != 0 },
         };
         for (int i = 0; i < 3; i++) {
-            uint32_t bg = fb[i].on ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
-            uint32_t fg = fb[i].on ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
-            gfx_fill(fbx + fb[i].dx, fby, fb[i].bw, 26, bg);
-            gfx_frame(fbx + fb[i].dx, fby, fb[i].bw, 26, gfx_rgb(0x80,0x80,0x80));
-            gfx_text_ui(fbx + fb[i].dx + 8, fby + 6, fb[i].label, fg);
+            int hot = mx >= fbx + fb[i].dx && mx < fbx + fb[i].dx + fb[i].bw && my >= fby && my < fby + 26;
+            w11_button(fbx + fb[i].dx, fby, fb[i].bw, 26, fb[i].label, hot, fb[i].on, 1);
         }
     }
     /* Mise en page button, between list controls and the right-hand buttons. */
     {
         int pgbx = x + 10 + 230, pgby = y + h - 62;
-        gfx_fill(pgbx, pgby, 100, 26, gfx_rgb(0xFA, 0xFA, 0xFA));
-        gfx_frame(pgbx, pgby, 100, 26, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(pgbx + 7, pgby + 6, "Mise en page", gfx_rgb(0x1A, 0x1A, 0x1A));
+        int hot = mx >= pgbx && mx < pgbx + 100 && my >= pgby && my < pgby + 26;
+        w11_button(pgbx, pgby, 100, 26, "Mise en page", hot, 0, 1);
     }
     /* size selector */
     const char *sizes[3] = { "P", "M", "G" };
-    for (int i = 0; i < 3; i++) {
-        uint32_t bg = (cur_size == i) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
-        uint32_t fg = (cur_size == i) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
-        gfx_fill(fx + 94 + i*26, y+8, 23, 30, bg);
-        gfx_frame(fx + 94 + i*26, y+8, 23, 30, gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(fx + 94 + i*26 + 7, y+15, sizes[i], fg);
-    }
+    for (int i = 0; i < 3; i++)
+        w11_button(fx + 94 + i*26, y+8, 23, 30, sizes[i], 0, cur_size == i, 1);
     /* align selector: left, center, right, justify */
     const char *aligns[4] = { "G", "C", "D", "J" };
-    for (int i = 0; i < 4; i++) {
-        uint32_t bg = (cur_align == i) ? gfx_rgb(0x00,0x67,0xC0) : gfx_rgb(0xFA,0xFA,0xFA);
-        uint32_t fg = (cur_align == i) ? gfx_rgb(0xFF,0xFF,0xFF) : gfx_rgb(0x1A,0x1A,0x1A);
-        gfx_fill(fx + 178 + i*19, y+8, 17, 30, bg);
-        gfx_frame(fx + 178 + i*19, y+8, 17, 30, gfx_rgb(0x80,0x80,0x80));
-        gfx_text_ui(fx + 178 + i*19 + 5, y+15, aligns[i], fg);
-    }
+    for (int i = 0; i < 4; i++)
+        w11_button(fx + 178 + i*19, y+8, 18, 30, aligns[i], 0, cur_align == i, 1);
 
     int ax = x + 10, ay = y + 52, aw = w - 20, ah = h - 52 - 30;
     if (aw < 1) aw = 1;
     if (ah < 1) ah = 1;
-    gfx_fill(ax, ay, aw, ah, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_frame(ax, ay, aw, ah, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_round_rect(ax, ay, aw, ah, 8, w11_border());
+    gfx_round_rect(ax + 1, ay + 1, aw - 2, ah - 2, 7, gfx_rgb(0xFF, 0xFF, 0xFF));
     {
         int gx = ax + 8 + (page_margin - 20);
         if (gx < ax + 2) gx = ax + 2;
@@ -1905,8 +1890,8 @@ void wordpad_draw(int x, int y, int w, int h)
     }
 
     /* Status bar */
-    gfx_fill(x, y + h - 30, w, 30, gfx_rgb(0xE9, 0xEC, 0xF0));
-    gfx_fill(x, y + h - 30, w, 1, gfx_rgb(0xC8, 0xCC, 0xD2));
+    gfx_fill(x, y + h - 30, w, 30, w11_layer());
+    w11_separator(x, y + h - 30, w);
     char line[160]; int n = 0;
     const char *fn = has_file ? filename : tr("wordpad_untitled");
     for (int i = 0; fn[i] && n < 90; i++) line[n++] = fn[i];
@@ -1935,7 +1920,7 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_text_ui(ax + aw - 330, y + h - 22, pl, gfx_rgb(0x5C, 0x5C, 0x5C));
         gfx_text_ui(ax + aw - 220, y + h - 22, ml, gfx_rgb(0x5C, 0x5C, 0x5C));
     }
-    gfx_text_ui(ax + aw - 110, y + h - 22, status, gfx_rgb(0x5C, 0x5C, 0x5C));
+    gfx_text_ui(ax + aw - 110, y + h - 22, status, w11_muted());
 
     /* Dialog */
     if (dl == 5) {

@@ -16,17 +16,19 @@
 #include "pdfout.h"
 #include "printpreview.h"
 #include "rust_text.h"
+#include "mouse.h"
+#include "win11.h"
 
-#define N_BG     (desktop_theme() ? gfx_rgb(0x20, 0x20, 0x20) : gfx_rgb(0xF5, 0xF5, 0xF5))
-#define N_BAR    (desktop_theme() ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0xEE, 0xEE, 0xEE))
-#define N_BTN    (desktop_theme() ? gfx_rgb(0x38, 0x38, 0x38) : gfx_rgb(0xDD, 0xDD, 0xDD))
-#define N_FIELD  (desktop_theme() ? gfx_rgb(0x2A, 0x2A, 0x2A) : gfx_rgb(0xFF, 0xFF, 0xFF))
-#define N_INK    (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x00, 0x00, 0x00))
-#define N_MUTED  (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x66, 0x66, 0x66))
-#define N_EDGE   (desktop_theme() ? gfx_rgb(0x4A, 0x4A, 0x4A) : gfx_rgb(0x80, 0x80, 0x80))
-#define N_DIALOG (desktop_theme() ? gfx_rgb(0x28, 0x28, 0x28) : gfx_rgb(0xF5, 0xF5, 0xF5))
-#define N_SEL    (desktop_theme() ? gfx_rgb(0x1F, 0x4A, 0x6E) : gfx_rgb(0xCC, 0xE4, 0xF7))
-#define N_TAB    (desktop_theme() ? gfx_rgb(0x33, 0x33, 0x33) : gfx_rgb(0xD8, 0xD8, 0xD8))
+#define N_BG     w11_bg()
+#define N_BAR    w11_layer()
+#define N_BTN    w11_control()
+#define N_FIELD  w11_field()
+#define N_INK    w11_ink()
+#define N_MUTED  w11_muted()
+#define N_EDGE   w11_border()
+#define N_DIALOG w11_card()
+#define N_SEL    w11_accent_soft()
+#define N_TAB    (w11_is_dark() ? gfx_rgb(0x26, 0x26, 0x26) : gfx_rgb(0xEC, 0xEC, 0xEC))
 
 #define BUF_MAX 4096
 #define DOC_MAX (4*1024*1024)
@@ -2368,44 +2370,51 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
 void notewin_draw(int x,int y,int w,int h){
     if(!active) return;
     esc_timeout_check();
+    int mx = mouse_x(), my = mouse_y();
     gfx_fill(x,y,w,h,N_BG);
-    /* title bar handled by window manager; draw menu bar */
+    /* Menu bar: Fluent compact row with rounded hover and accent underline. */
     int by=y+2;
     gfx_fill(x,by,w,22,N_BAR);
     int bx=x+4;
     for(int i=0;i<12;i++){
         int lw=gfx_text_ui_width(note_labels[i])+8;
-        uint32_t bg = ((i==6 && font_menu) || (i==7 && format_menu)) ? N_SEL : N_BTN;
-        gfx_fill(bx,by+2,lw,18,bg);
-        gfx_text_ui(bx+4,by+4,note_labels[i],N_INK);
+        int hot = mx>=bx && mx<bx+lw && my>=by && my<by+22;
+        int opened = (i==6 && font_menu) || (i==7 && format_menu);
+        if (opened) gfx_round_rect(bx,by+1,lw,20,4,w11_accent_soft());
+        else if (hot) gfx_round_rect(bx,by+1,lw,20,4,w11_hover());
+        gfx_text_ui(bx+4,by+4,note_labels[i],opened?w11_accent():N_INK);
+        if (opened) gfx_fill(bx+6,by+20,lw-12,2,w11_accent());
         bx+=lw+4;
     }
-    /* tab bar: file name, dirty marker, close cross, and a + button. */
+    w11_separator(x,by+22,w);
+    /* Tab strip: rounded tabs, active card lifted on the Mica bar. */
+    gfx_fill(x,y+24,w,22,N_TAB);
     {
         int plusw=26;
         int tw=(w-8-plusw-4)/ntab; if(tw>160) tw=160; if(tw<60) tw=60;
         for(int i=0;i<ntab;i++){
             int tx0=x+4+i*tw;
             int active_tab=(i==curtab);
-            gfx_fill(tx0,y+24,tw-2,22,active_tab?N_FIELD:N_TAB);
-            gfx_frame(tx0,y+24,tw-2,22,N_EDGE);
+            int hot = mx>=tx0 && mx<tx0+tw-2 && my>=y+24 && my<y+46;
+            if (active_tab) w11_box(tx0,y+25,tw-2,21,6,N_FIELD,N_EDGE);
+            else if (hot) gfx_round_rect(tx0,y+25,tw-2,21,6,w11_hover());
+            if (active_tab) gfx_fill(tx0+2,y+25,tw-6,2,w11_accent());
             char tl[64];
             tab_label(i,tl,sizeof tl);
-            gfx_text_ui_ellipsis(tx0+6,y+29,tl,tw-24,N_INK);
-            gfx_text_ui(tx0+tw-16,y+29,"x",N_MUTED);
+            gfx_text_ui_ellipsis(tx0+8,y+29,tl,tw-28,active_tab?N_INK:w11_muted());
+            gfx_text_ui(tx0+tw-16,y+29,"\xC3\x97",active_tab?N_INK:N_MUTED);
         }
         int px=x+4+ntab*tw;
         if(px+plusw<=x+w){
-            gfx_fill(px,y+24,plusw-2,22,N_BTN);
-            gfx_frame(px,y+24,plusw-2,22,N_EDGE);
-            gfx_text_ui(px+8,y+29,"+",N_INK);
+            int hot = mx>=px && mx<px+plusw-2 && my>=y+25 && my<y+46;
+            if (hot) gfx_round_rect(px,y+25,plusw-2,21,5,w11_hover());
+            gfx_text_ui(px+9,y+29,"+",w11_accent());
         }
     }
-    /* text area (the bottom 22 px are the status bar) */
+    /* Editor surface: rounded field with Fluent border. */
     int tx=x+4, ty=y+50, tw=w-8, th=h-54-22;
     if (th < 10) th = 10;
-    gfx_fill(tx,ty,tw,th,N_FIELD);
-    gfx_frame(tx,ty,tw,th,N_EDGE);
+    w11_box(tx,ty,tw,th,6,N_FIELD,N_EDGE);
     int line_h=n_line_h();
     int lines_per_page = th/line_h;
     rebuild_vlines(tw-4);
@@ -2679,28 +2688,26 @@ void notewin_draw(int x,int y,int w,int h){
     }
     if(font_menu){
         int px=note_police_x(x), py=y+26, mw=170, mh=80;
-        gfx_fill(px,py,mw,mh,N_DIALOG);
-        gfx_frame(px,py,mw,mh,N_EDGE);
+        w11_panel(px,py,mw,mh,8);
         for(int i=0;i<3;i++){
             int iy=py+4+i*24;
-            if(i==font_sel) gfx_fill(px+2,iy,mw-4,22,N_SEL);
-            gfx_text_ui(px+12,iy+5,font_names[i],N_INK);
+            if(i==font_sel) gfx_round_rect(px+4,iy,mw-8,22,4,N_SEL);
+            gfx_text_ui(px+12,iy+5,font_names[i],i==font_sel?w11_accent():N_INK);
         }
     }
     if(format_menu){
         int px=note_format_x(x), py=y+26, mw=250, mh=32;
-        gfx_fill(px,py,mw,mh,N_DIALOG);
-        gfx_frame(px,py,mw,mh,N_EDGE);
-        gfx_fill(px+10,py+9,14,14,N_FIELD);
-        gfx_frame(px+10,py+9,14,14,N_EDGE);
-        if(wrap) gfx_fill(px+13,py+12,8,8,N_INK);
+        w11_panel(px,py,mw,mh,8);
+        w11_box(px+10,py+9,14,14,3,N_FIELD,N_EDGE);
+        if(wrap) gfx_round_rect(px+13,py+12,8,8,2,w11_accent());
         gfx_text_ui(px+32,py+9,"Retour automatique a la ligne",N_INK);
     }
     /* Status bar: line, column and encoding of the caret. */
     {
         int sy = y + h - 22;
         gfx_fill(x, sy, w, 22, N_BAR);
-        gfx_fill(x, sy, w, 1, N_EDGE);
+        w11_separator(x, sy, w);
+        gfx_round_rect(x + 4, sy, 3, 22, 1, w11_accent_soft());
         int ln, col;
         note_status_caret(&ln, &col);
         if (!status_logged || ln != status_last_line || col != status_last_col) {

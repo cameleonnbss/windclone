@@ -83,16 +83,24 @@ def boot(iso, disk):
     if "wm: oobe activated" in read_log() and "wm: oobe complete" not in read_log():
         m.key("ret")
         wait_serial(r"wm: oobe complete", 30)
-    # After OOBE the merged look flow enters the session directly; lock it with
-    # Win+L so the sign-in screen still runs.
-    if "wm: login ready" not in read_log():
-        m.qmp.chord("meta_l-l")
-    wait_serial(r"wm: login ready", 120)
-    lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
-    m.click(lx + 455, ly + 175)
-    wait_serial(r"wm: login layout qwerty", 30)
-    m.key("ret")
-    wait_serial(r"wm: login session", 30)
+    # Fresh OOBE lands in the session; an existing disk shows sign-in.
+    direct = False
+    for _ in range(480):
+        txt = read_log()
+        if "wm: login ready" in txt:
+            break
+        if "wm: oobe session" in txt:
+            direct = True
+            break
+        time.sleep(0.25)
+    else:
+        raise SystemExit("serial never said wm: login ready or wm: oobe session")
+    if not direct:
+        lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+        m.click(lx + 455, ly + 175)
+        wait_serial(r"wm: login layout qwerty", 30)
+        m.key("ret")
+        wait_serial(r"wm: login session", 30)
     time.sleep(1.5)
     return proc, W, H, m
 
@@ -123,10 +131,24 @@ def tile_xy(W, H, index):
     return grid_x + col * 126 + 60, top + 52 + 26 + row * 94 + 44
 
 
-def open_pin(m, W, H, index, marker):
+def open_start(m, tries=6):
+    """Click Start until the menu reports open; a closing window may still
+    swallow the first click."""
     mark = len(read_log())
-    m.click(*qd.start_button())
+    for _ in range(tries):
+        mark = len(read_log())
+        m.click(*qd.start_button())
+        for _ in range(40):
+            if "wm: start menu opened" in read_log()[mark:]:
+                return mark
+            time.sleep(0.1)
+        time.sleep(0.4)
     wait_serial(r"wm: start menu opened", 30, after=mark)
+    return mark
+
+
+def open_pin(m, W, H, index, marker):
+    mark = open_start(m)
     x, y = tile_xy(W, H, index)
     m.click(x, y)
     wait_serial(marker, 30, after=mark)
