@@ -8127,7 +8127,9 @@ def scenario_actions(sc, mon, W, H):
         shell_pid = sm.group(1)
 
         start = len(read_log())
-        mon.type_fast("bell\n")
+        # Long enough that a fast KVM host still reaches TASKKILL before the
+        # victim would finish its rounds on its own.
+        mon.type_fast("bell 6000\n")
         end, m = wait_serial_after(
             start, r"proc: spawned /bin/bell as pid (\d+)")
         pid = m.group(1)
