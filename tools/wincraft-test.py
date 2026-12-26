@@ -270,8 +270,23 @@ def run(proc):
         m.qmp.chord("e")
         wait_for(r"wincraft: inventory opened", 6, pos)
         time.sleep(0.3)
-        m.click(397, 229)  # chest icon (item grid, 4th entry)
-        check(r"wincraft: hotbar selected Coffre", "chest moved to hotbar slot 9", 6, pos)
+        # Click the item grid cells until the chest is the one picked: the
+        # icon position depends on how many item stacks are owned before it.
+        picked = False
+        for cy in (229, 279):
+            for cx in (247, 297, 347, 397, 447):
+                prev = len(log_text())
+                m.click(cx, cy)
+                time.sleep(0.3)
+                if "hotbar selected Coffre" in log_text()[prev:]:
+                    picked = True
+                    break
+            if picked:
+                break
+        if picked:
+            print("PASS: chest moved to hotbar slot 9")
+        else:
+            fail("chest moved to hotbar slot 9")
         m.qmp.chord("e")
         wait_for(r"wincraft: inventory closed", 6, pos)
         time.sleep(0.3)
