@@ -24,6 +24,8 @@
 #include "paging.h"
 #include "mm.h"
 #include "driver.h"
+#include "thread.h"
+#include "ipc.h"
 #include "kmalloc.h"
 #include "kassert.h"
 #include "log.h"
@@ -1045,6 +1047,7 @@ void kmain_c(void)
                 rust_clock_selftest();
                 rust_keys_selftest();
                 sched_selftest();
+                thread_selftest();
                 update_rust_selftest();
 
                 /* Assembly hot paths: byte-copy selftest + kernel-side

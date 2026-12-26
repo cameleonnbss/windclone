@@ -97,4 +97,26 @@ ctx_resume_asm:
     add rsp, 16
     iretq
 
+; void thread_ctx_switch(uint64_t *old_rsp, uint64_t new_rsp)
+; Sauvegarde les registres callee-saved sur la pile courante, memorise RSP
+; dans *old_rsp, charge new_rsp et restaure les memes registres. Utilise par
+; les threads noyau cooperatifs (kernel/thread.c).
+global thread_ctx_switch
+thread_ctx_switch:
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [rdi], rsp
+    mov rsp, rsi
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
 section .note.GNU-stack noalloc noexec nowrite progbits
