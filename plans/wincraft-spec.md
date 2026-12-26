@@ -18,7 +18,7 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 | 6 | Interaction : casser / poser au clic gauche / droit, surbrillance du bloc visé, portée 5,5 blocs, dureté, outils | [~] | `wincraft-04-viser.png` |
 | 7 | Inventaire, barre rapide avec icônes, kit de départ, molette, touches 1–9 | [x] | `wincraft-05-inventaire.png` |
 | 8 | Fabrication : 2×2 (planches, bâtons, table, torche), table 3×3 (pioche, épée, four, coffre) | [x] | `wincraft-06-table-craft.png`, `wincraft_logic_test` |
-| 9 | Coffre (dépôt / retrait) ; four (cuisson fer / or / verre / pain) | [~] | `wincraft-07-coffre.png` |
+| 9 | Coffre (dépôt / retrait) ; four (cuisson fer / or / verre / pierre au charbon) | [x] | `wincraft-07-coffre.png`, `wincraft-13-four.png`, test E2E, `wincraft_logic_test` |
 | 10 | Survie : santé, faim, régénération, dégâts de chute, mort et réapparition | [~] | test E2E |
 | 11 | Mobs : creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois ; apparition la nuit, despawn le jour ; sons par mob | [~] | test E2E (`hostile mob behaviour observed`) |
 | 12 | Sauvegarde `/Users/user/WinCraft`, options (distance, son, sensibilité, FOV), menu titre avec panorama et splash jaune, pause, test E2E complet | [~] | `wincraft-01-titre.png`, `wincraft-02-options.png`, `wincraft-08-pause.png` |
@@ -36,7 +36,7 @@ dans `tools/mkicons.py`, icône du bureau, entrée du menu Démarrer, commande
 cactus, fleurs, herbe haute.
 
 ### 3. Rendu 3D
-Raycast DDA en Q16.16, tampon 104×78 étiré par le bureau, atlas de 45 tuiles
+Raycast DDA en Q16.16, tampon 96×72 étiré par le bureau, atlas de 45 tuiles
 16×16 procédurales, choix de la tuile par face, brouillard selon la distance
 de rendu, z-buffer pour la surbrillance et les sprites.
 
@@ -68,8 +68,13 @@ sélection par clic, molette et touches 1–9.
 `tests/cxx/wincraft_logic_test.cpp`.
 
 ### 9. Coffre et four
-Coffre : 12 cases + dépôt / retrait par clic. Reste : interface du four et
-cuisson.
+Coffre : 12 cases + dépôt / retrait par clic. Four : écran `WC_SC_FURNACE`
+(entrée, résultat, barre de cuisson, charbon et feux restants, inventaire 5×3) ;
+clic sur un minerai de fer / d'or, du sable ou du cobblestone pour l'entrer, sur
+du charbon pour le carburant (1 charbon = 8 cuissons). Une cuisson dure 1,5 s
+de jeu (150 ticks à 100 Hz), le produit fini va dans l'inventaire. L'état du
+four (entrée, carburant, progression, total cuit) est dans la sauvegarde.
+Règles testées dans `wincraft_logic_test` (`wc::Furnace`).
 
 ### 10. Survie
 Santé 20, faim 20 (baisse environ toutes les 25 s), régénération si faim ≥ 16,

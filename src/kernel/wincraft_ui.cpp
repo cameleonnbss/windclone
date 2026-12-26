@@ -38,6 +38,7 @@ using namespace wc;
 static Inventory g_inv;
 static Crafting  g_craft;
 static ChestStore g_chest;
+static Furnace   g_furnace;
 static Options   g_opt;
 static int g_screen = WC_SC_TITLE;
 static int g_return_screen = WC_SC_TITLE;
@@ -69,6 +70,7 @@ static const char *item_name(int id)
     case WC_I_STICK: return "Batons"; case WC_I_WOOD_PICKAXE: return "Pioche en bois";
     case WC_I_WOOD_SWORD: return "Epee en bois"; case WC_I_BREAD: return "Pain";
     case WC_I_COAL: return "Charbon";
+    case WC_I_IRON_INGOT: return "Lingot de fer"; case WC_I_GOLD_INGOT: return "Lingot d'or";
     default: return "Objet";
     }
 }
@@ -360,6 +362,58 @@ static void draw_chest(int x, int y, int w, int h)
     gfx_text_ui(px + 20, py + ph - 20, "E / Echap : fermer le coffre", gfx_rgb(0xB0, 0xB0, 0xB0));
 }
 
+static void draw_furnace(int x, int y, int w, int h)
+{
+    int pw = w - 80; if (pw > 560) pw = 560; if (pw < 380) pw = w - 20;
+    int ph = h - 80; if (ph > 420) ph = 420; if (ph < 280) ph = h - 20;
+    int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
+    panel(px, py, pw, ph, "Four");
+    int colw = (pw - 56) / 2;
+    int gx = px + 20, gy = py + 64;
+    /* left column: input stack, result icon, progress bar, coal count */
+    gfx_text_ui(gx, gy - 10, "A cuire (clic : ranger)", gfx_rgb(0xC8, 0xC8, 0xC8));
+    int cx = gx, cy = gy + 8;
+    if (g_furnace.in_n > 0) item_cell(cx, cy, 44, g_furnace.in_id, g_furnace.in_n, 0);
+    else gfx_frame(cx, cy, 44, 44, gfx_rgb(0x2A, 0x2A, 0x2A));
+    int res = Furnace::result_of(g_furnace.in_id);
+    int ox = cx + 84;
+    if (res) item_cell(ox, cy, 44, res, g_furnace.smelted > 99 ? 99 : g_furnace.smelted, 0);
+    else gfx_frame(ox, cy, 44, 44, gfx_rgb(0x2A, 0x2A, 0x2A));
+    /* arrow between input and result */
+    gfx_fill(cx + 50, cy + 21, 26, 2, gfx_rgb(0xA8, 0xA8, 0xA8));
+    gfx_fill(cx + 70, cy + 17, 2, 10, gfx_rgb(0xA8, 0xA8, 0xA8));
+    gfx_fill(cx + 68, cy + 19, 2, 6, gfx_rgb(0xA8, 0xA8, 0xA8));
+    gfx_fill(cx + 66, cy + 21, 2, 2, gfx_rgb(0xA8, 0xA8, 0xA8));
+    /* cooking progress */
+    int barx = cx, bary = cy + 58, barw = 128;
+    gfx_round_rect(barx, bary, barw, 10, 3, gfx_rgb(0x22, 0x22, 0x22));
+    int pr = g_furnace.progress * (barw - 4) / WC_COOK_TICKS;
+    if (pr > 0) gfx_fill(barx + 2, bary + 2, pr, 6, gfx_rgb(0xE8, 0xA0, 0x30));
+    char fl[48]; int n = 0;
+    scat(fl, sizeof fl, &n, "Charbon : ");
+    int v = g_inv.count(WC_I_COAL);
+    if (v >= 10) fl[n++] = (char)('0' + (v / 10) % 10);
+    fl[n++] = (char)('0' + v % 10);
+    scat(fl, sizeof fl, &n, "   Feux : ");
+    v = g_furnace.fuel;
+    if (v >= 10) fl[n++] = (char)('0' + (v / 10) % 10);
+    fl[n++] = (char)('0' + v % 10);
+    gfx_text_ui(barx, bary + 16, fl, gfx_rgb(0xC8, 0xC8, 0xC8));
+    /* right column: inventory (15 cells) */
+    int bx = gx + colw + 16;
+    gfx_text_ui(bx, gy - 10, "Inventaire (clic : cuire / charbon)", gfx_rgb(0xC8, 0xC8, 0xC8));
+    for (int i = 0; i < 15; i++) {
+        int id = g_inv.owned_nth(i);
+        int cxx = bx + (i % 5) * 48, cyy = gy + 8 + (i / 5) * 48;
+        int hov = hit(g_mx, g_my, cxx, cyy, 44, 44);
+        if (id > 0) {
+            item_cell(cxx, cyy, 44, id, g_inv.count(id), 0);
+            if (hov && (Furnace::result_of(id) || id == WC_I_COAL)) gfx_frame(cxx, cyy, 44, 44, gfx_rgb(0xFF, 0xFF, 0x80));
+        } else gfx_frame(cxx, cyy, 44, 44, gfx_rgb(0x2A, 0x2A, 0x2A));
+    }
+    gfx_text_ui(px + 20, py + ph - 20, "Minerai, sable, cobblestone : clic pour cuire   Charbon : carburant   E : fermer", gfx_rgb(0xB0, 0xB0, 0xB0));
+}
+
 /* ---- HUD --------------------------------------------------------------- */
 static const char *heart_px[7] = {
     ".##.##.",
@@ -451,6 +505,7 @@ void wcui_init(void)
     g_inv.clear();
     g_craft.init();
     g_chest.clear();
+    g_furnace.clear();
     g_opt.defaults();
     g_screen = WC_SC_TITLE;
     g_return_screen = WC_SC_TITLE;
@@ -473,6 +528,7 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     case WC_SC_INV: draw_inventory(x, y, w, h); break;
     case WC_SC_CRAFT: draw_crafting(x, y, w, h); break;
     case WC_SC_CHEST: draw_chest(x, y, w, h); break;
+    case WC_SC_FURNACE: draw_furnace(x, y, w, h); break;
     default: break;
     }
 }
@@ -631,6 +687,27 @@ int wcui_click(int mx, int my, int button, int x, int y, int w, int h)
         }
         return WC_ACT_NONE;
     }
+    if (g_screen == WC_SC_FURNACE) {
+        int pw = w - 80; if (pw > 560) pw = 560; if (pw < 380) pw = w - 20;
+        int ph = h - 80; if (ph > 420) ph = 420; if (ph < 280) ph = h - 20;
+        int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
+        int colw = (pw - 56) / 2;
+        int gx = px + 20, gy = py + 64;
+        int bx = gx + colw + 16;
+        for (int i = 0; i < 15; i++) {
+            int id = g_inv.owned_nth(i);
+            if (id <= 0) continue;
+            int cxx = bx + (i % 5) * 48, cyy = gy + 8 + (i / 5) * 48;
+            if (!hit(mx, my, cxx, cyy, 44, 44)) continue;
+            if (Furnace::result_of(id)) {
+                if (g_furnace.deposit(g_inv, id, 16) > 0) slog_item("furnace deposit ", id);
+            } else if (Furnace::fuel_of(id)) {
+                if (g_furnace.add_fuel(g_inv, 8) > 0) slog_item("furnace fuel ", id);
+            }
+            return WC_ACT_NONE;
+        }
+        return WC_ACT_NONE;
+    }
     return WC_ACT_NONE;
 }
 
@@ -684,6 +761,18 @@ int wcui_eat_selected(void)
 const char *wcui_item_name(int id) { return item_name(id); }
 int wcui_chest_count(int id) { return g_chest.count(id); }
 void wcui_chest_clear(void) { g_chest.clear(); }
+int wcui_furnace_tick(int steps)
+{
+    int id = g_furnace.in_id;
+    int made = g_furnace.tick(g_inv, steps);
+    for (int i = 0; i < made; i++) {
+        int out = Furnace::result_of(id);
+        slog_item("furnace smelted ", out ? out : id);
+    }
+    return made;
+}
+void wcui_furnace_clear(void) { g_furnace.clear(); }
+int wcui_furnace_progress(void) { return g_furnace.progress; }
 
 int  wcui_opt_distance(void) { return g_opt.render_distance; }
 int  wcui_opt_sound(void) { return g_opt.sound; }
@@ -702,7 +791,7 @@ void wcui_opt_set_sound(int on) { g_opt.sound = on ? 1 : 0; }
  * as a flat int32 blob so wincraft.c can append it to the world file. */
 int wcui_export(int *dst, int cap)
 {
-    int need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4;
+    int need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5;
     if (cap < need || !dst) return 0;
     int k = 0;
     for (int i = 0; i < WC_ITEM_COUNT; i++) dst[k++] = g_inv.counts[i];
@@ -713,11 +802,16 @@ int wcui_export(int *dst, int cap)
     dst[k++] = g_opt.sound;
     dst[k++] = g_opt.sensitivity;
     dst[k++] = g_opt.fov;
+    dst[k++] = g_furnace.in_id;
+    dst[k++] = g_furnace.in_n;
+    dst[k++] = g_furnace.fuel;
+    dst[k++] = g_furnace.progress;
+    dst[k++] = g_furnace.smelted;
     return k;
 }
 int wcui_import(const int *src, int n)
 {
-    int need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4;
+    int need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5;
     if (n < need || !src) return 0;
     int k = 0;
     for (int i = 0; i < WC_ITEM_COUNT; i++) g_inv.counts[i] = src[k++];
@@ -727,8 +821,18 @@ int wcui_import(const int *src, int n)
     for (int i = 0; i < WC_ITEM_COUNT; i++) g_chest.counts[i] = src[k++];
     int d = src[k++], s = src[k++], se = src[k++], f = src[k++];
     wcui_opt_set(d, s, se, f);
+    g_furnace.in_id = src[k++];
+    g_furnace.in_n = src[k++];
+    g_furnace.fuel = src[k++];
+    g_furnace.progress = src[k++];
+    g_furnace.smelted = src[k++];
+    if (g_furnace.in_id < 0 || g_furnace.in_id >= WC_ITEM_COUNT) g_furnace.in_id = 0;
+    if (g_furnace.in_n < 0 || g_furnace.in_n > 16) g_furnace.in_n = 0;
+    if (g_furnace.fuel < 0 || g_furnace.fuel > 64) g_furnace.fuel = 0;
+    if (g_furnace.progress < 0 || g_furnace.progress >= WC_COOK_TICKS) g_furnace.progress = 0;
+    if (g_furnace.smelted < 0) g_furnace.smelted = 0;
     return need;
 }
-int wcui_export_size(void) { return WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4; }
+int wcui_export_size(void) { return WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5; }
 
 } /* extern "C" */

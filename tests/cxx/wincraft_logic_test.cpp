@@ -26,6 +26,8 @@ int main()
     CHECK(inv.count(WC_B_TORCH) == 1);
     CHECK(inv.count(WC_I_BREAD) == 2);
     CHECK(inv.count(WC_I_COAL) == 2);
+    CHECK(inv.count(WC_B_IRON_ORE) == 2);
+    CHECK(inv.count(WC_B_SAND) == 2);
     CHECK(inv.selected_item() == WC_B_CRAFTING_TABLE);
 
     // 2x2 recipes available from the kit: planks, sticks, crafting table, torch.
@@ -87,9 +89,13 @@ int main()
     inv.select(slot_before);
     inv.select(99);                    // out of range ignored
     CHECK(inv.sel == slot_before);
-    int wood_pick_slot = -1;
-    for (int i = 0; i < WC_HOTBAR_N; i++) if (inv.hotbar[i] == WC_I_WOOD_PICKAXE) wood_pick_slot = i;
-    CHECK(wood_pick_slot >= 0);
+    int wood_pick_slot = -1, free_slots = 0;
+    for (int i = 0; i < WC_HOTBAR_N; i++) {
+        if (inv.hotbar[i] == WC_I_WOOD_PICKAXE) wood_pick_slot = i;
+        if (inv.hotbar[i] == 0) free_slots++;
+    }
+    CHECK(inv.count(WC_I_WOOD_PICKAXE) == 1);
+    CHECK(wood_pick_slot >= 0 || free_slots == 0);   // in the hotbar unless all 9 slots are taken
     CHECK(inv.take(WC_B_TORCH, inv.count(WC_B_TORCH)));
     for (int i = 0; i < WC_HOTBAR_N; i++) CHECK(inv.hotbar[i] != WC_B_TORCH);
     CHECK(!inv.take(WC_B_TORCH, 1));
@@ -123,6 +129,35 @@ int main()
     ch.deposit(pinv, WC_ITEM_COUNT, 3);
     CHECK(ch.count(0) == 0);
 
+    // Furnace: only smeltable input, one stack at a time, coal is fuel.
+    CHECK(Furnace::result_of(WC_B_IRON_ORE) == WC_I_IRON_INGOT);
+    CHECK(Furnace::result_of(WC_B_GOLD_ORE) == WC_I_GOLD_INGOT);
+    CHECK(Furnace::result_of(WC_B_SAND) == WC_B_GLASS);
+    CHECK(Furnace::result_of(WC_B_COBBLESTONE) == WC_B_STONE);
+    CHECK(Furnace::result_of(WC_B_DIRT) == 0);
+    Furnace f;
+    f.clear();
+    Inventory finv;
+    finv.clear();
+    finv.give(WC_B_IRON_ORE, 3);
+    finv.give(WC_I_COAL, 1);
+    finv.give(WC_B_SAND, 2);
+    CHECK(f.deposit(finv, WC_B_DIRT, 1) == 0);           // not smeltable
+    CHECK(f.deposit(finv, WC_B_IRON_ORE, 16) == 3);
+    CHECK(f.in_id == WC_B_IRON_ORE && f.in_n == 3 && finv.count(WC_B_IRON_ORE) == 0);
+    CHECK(f.deposit(finv, WC_B_SAND, 1) == 0);            // input stack already full of another item
+    CHECK(f.add_fuel(finv, 8) == 1 && f.fuel == 8 && finv.count(WC_I_COAL) == 0);
+    CHECK(f.tick(finv, 10) == 0 && f.progress == 10);
+    CHECK(f.tick(finv, WC_COOK_TICKS - 10) == 1);         // first ingot after one full cook
+    CHECK(finv.count(WC_I_IRON_INGOT) == 1 && f.in_n == 2 && f.fuel == 7 && f.progress == 0);
+    CHECK(f.tick(finv, WC_COOK_TICKS * 4) == 2);          // the two left, then fuel runs out
+    CHECK(finv.count(WC_I_IRON_INGOT) == 3 && f.in_n == 0 && f.in_id == 0 && f.smelted == 3);
+    CHECK(f.tick(finv, 50) == 0);                         // nothing left to cook
+    CHECK(f.deposit(finv, WC_B_SAND, 2) == 2 && f.in_id == WC_B_SAND && f.in_n == 2);
+    CHECK(f.add_fuel(finv, 1) == 0 && f.fuel == 5);       // no coal left: fuel unchanged
+    CHECK(f.tick(finv, WC_COOK_TICKS * 2) == 2);          // two glass from the remaining fuel
+    CHECK(finv.count(WC_B_GLASS) == 2 && f.fuel == 3 && f.smelted == 5);
+
     // Options defaults and bounds.
     Options o;
     o.defaults();
@@ -130,7 +165,7 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 40);
+    CHECK((int)WC_ITEM_COUNT == 42);
     CHECK((int)WC_BLOCK_COUNT == 35);
 
     if (fails == 0) printf("wincraft_logic_test: OK\n");

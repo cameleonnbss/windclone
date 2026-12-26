@@ -254,6 +254,8 @@ def run(proc):
     if ok_table:
         m.click(510, 325)  # Pioche en bois (row 4)
         check(r"wincraft: crafted Pioche en bois", "3x3 recipe: wood pickaxe")
+        m.click(510, 381)  # Four (row 6)
+        check(r"wincraft: crafted Four", "3x3 recipe: furnace")
         m.click(510, 409)  # Coffre (row 7)
         check(r"wincraft: crafted Coffre", "3x3 recipe: chest")
         time.sleep(0.4)
@@ -328,6 +330,112 @@ def run(proc):
             check(r"wincraft: chest deposit", "chest stores an item")
             m.qmp.chord("e")
             wait_for(r"wincraft: inventory closed", 6, pos)
+
+        # ---- furnace: put it in slot 8, place it, cook iron ore ---------
+        pos = len(log_text())
+        m.qmp.chord("8")
+        time.sleep(0.3)
+        m.qmp.chord("e")
+        wait_for(r"wincraft: inventory opened", 6, pos)
+        time.sleep(0.3)
+        picked = False
+        for cy in (229, 279):
+            for cx in (247, 297, 347, 397, 447):
+                prev = len(log_text())
+                m.click(cx, cy)
+                time.sleep(0.3)
+                if "hotbar selected Four" in log_text()[prev:]:
+                    picked = True
+                    break
+            if picked:
+                break
+        if picked:
+            print("PASS: furnace moved to hotbar slot 8")
+        else:
+            fail("furnace moved to hotbar slot 8")
+        m.qmp.chord("e")
+        wait_for(r"wincraft: inventory closed", 6, pos)
+        time.sleep(0.3)
+        # Look away from the chest we just used, then place the furnace.
+        # A right click that lands on an existing block opens its screen
+        # instead: close it and turn further before trying again.
+        m.move_rel(120, -40)
+        time.sleep(0.35)
+        placed = False
+        for attempt in range(7):
+            prev = len(log_text())
+            m.qmp.button("right", True)
+            time.sleep(0.12)
+            m.qmp.button("right", False)
+            time.sleep(0.45)
+            new = log_text()[prev:]
+            if "block placed" in new:
+                placed = True
+                break
+            if "opened" in new:
+                m.qmp.chord("e")
+                time.sleep(0.45)
+            m.move_rel(120, 0)
+            time.sleep(0.35)
+        if placed:
+            print("PASS: right click places the furnace")
+        else:
+            fail("right click places the furnace")
+        time.sleep(0.5)
+        opened = False
+        pos = len(log_text())
+        for attempt in range(4):
+            prev = len(log_text())
+            m.qmp.button("right", True)
+            time.sleep(0.12)
+            m.qmp.button("right", False)
+            try:
+                wait_for(r"wincraft: furnace opened", 1.8, prev)
+                opened = True
+                break
+            except RuntimeError:
+                if "opened" in log_text()[prev:]:
+                    m.qmp.chord("e")
+                    time.sleep(0.45)
+                m.move_rel(60, 0)
+                time.sleep(0.35)
+        if opened:
+            print("PASS: right click opens the placed furnace")
+        else:
+            fail("right click opens the placed furnace")
+        if opened:
+            pos = len(log_text())
+            time.sleep(0.4)
+            prev = len(log_text())
+            got_ore = got_fuel = False
+            for sweep in range(3):
+                if got_ore and got_fuel:
+                    break
+                for cy in (246, 294, 342):
+                    for cx in (540, 588, 636, 684, 732):
+                        if got_ore and got_fuel:
+                            break
+                        m.click(cx, cy)
+                        time.sleep(0.3)
+                        new = log_text()[prev:]
+                        if "furnace deposit Minerai de fer" in new:
+                            got_ore = True
+                        if "furnace fuel Charbon" in new:
+                            got_fuel = True
+            if got_ore:
+                print("PASS: furnace takes iron ore")
+            else:
+                fail("furnace takes iron ore")
+            if got_fuel:
+                print("PASS: furnace takes coal as fuel")
+            else:
+                fail("furnace takes coal as fuel")
+            m.shot("/tmp/wc-b8-furnace.ppm")
+            m.qmp.chord("e")
+            wait_for(r"wincraft: inventory closed", 6, pos)
+            check(r"wincraft: furnace smelted Lingot de fer",
+                  "furnace cooks iron ore into an ingot", 8, pos)
+
 
     # ---- pause, save, back to title, reload ----------------------------
     pos = len(log_text())

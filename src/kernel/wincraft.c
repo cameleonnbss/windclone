@@ -51,6 +51,8 @@ extern int  wcui_eat_selected(void);
 extern const char *wcui_item_name(int id);
 extern int  wcui_chest_count(int id);
 extern void wcui_chest_clear(void);
+extern int  wcui_furnace_tick(int steps);
+extern void wcui_furnace_clear(void);
 extern int  wcui_opt_distance(void);
 extern int  wcui_opt_sound(void);
 extern int  wcui_opt_sensitivity(void);
@@ -675,6 +677,22 @@ static void gen_textures(void)
                 ISET(3, x, y, crust ? 190 : 224, crust ? 132 : 170, crust ? 54 : 82);
             }
         }
+    for (int it = 0; it < 2; it++) {       /* ingots: iron, then gold */
+        for (int y = 6; y < 11; y++) {
+            int inset = 3 - (y - 6) / 2;
+            for (int x = inset; x < 16 - inset; x++) {
+                int hi = (y == 6) || (x == inset + 1);
+                int lo = (y == 10) || (x == 15 - inset);
+                int r = it ? 236 : 206, g = it ? 190 : 212, b = it ? 60 : 222;
+                if (hi) { r += 30; g += 30; b += 20; }
+                if (lo) { r -= 60; g -= 60; b -= 50; }
+                if (r > 255) r = 255;
+                if (g > 255) g = 255;
+                if (b > 255) b = 255;
+                ISET(5 + it, x, y, r, g, b);
+            }
+        }
+    }
     for (int y = 5; y < 11; y++)           /* coal */
         for (int x = 4; x < 12; x++) {
             int dx = x - 8, dy = y - 8;
@@ -1603,7 +1621,7 @@ static void render_world(int ww, int wh)
     if (ww < 64) ww = 64;
     if (wh < 64) wh = 64;
     (void)ww; (void)wh;
-    int rw = 104, rh = 78;       /* fixed 4:3 internal buffer, cheap under TCG */
+    int rw = 96, rh = 72;        /* fixed 4:3 internal buffer, cheap under TCG */
     view_w = rw; view_h = rh;
 
     compute_sky();
@@ -1913,6 +1931,12 @@ static void key_place_or_use(void)
             sfx(SFX_CLICK);
             return;
         }
+        if (tb == WC_B_FURNACE) {
+            g_state = WC_SC_FURNACE; wcui_set_screen(WC_SC_FURNACE);
+            wincraft_log("furnace opened");
+            sfx(SFX_CLICK);
+            return;
+        }
     }
     if (sel < 1 || sel >= WC_BLOCK_COUNT) return;
     if (!target_valid) return;
@@ -2154,6 +2178,7 @@ static void start_solo(void)
         gen_world(world_seed);
         wcui_reset_kit();
         wcui_chest_clear();
+        wcui_furnace_clear();
         respawn_player();
         was_night = 0;
         compute_sky();
@@ -2227,6 +2252,7 @@ void wincraft_draw(int x, int y, int w, int h)
     else if (g_state == WC_SC_INV) wcui_draw_screen(WC_SC_INV, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_CRAFT) wcui_draw_screen(WC_SC_CRAFT, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_CHEST) wcui_draw_screen(WC_SC_CHEST, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
+    else if (g_state == WC_SC_FURNACE) wcui_draw_screen(WC_SC_FURNACE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     if (hurt_flash > 0) gfx_blend_rect(x, y, w, h, gfx_rgb(0xD0, 0x20, 0x20), hurt_flash * 4);
 }
 
@@ -2252,7 +2278,7 @@ void wincraft_key(int ch)
         }
         return;
     }
-    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST) {
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
         if (ch == 'e' || ch == 'E' || ch == 27) {
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
             wincraft_log("inventory closed");
@@ -2278,7 +2304,7 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
     wcui_set_mouse(mx - wx, my - wy);
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_PAUSE ||
         g_state == WC_SC_DEAD || g_state == WC_SC_INV || g_state == WC_SC_CRAFT ||
-        g_state == WC_SC_CHEST) {
+        g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
         int prev = g_state;
         int act = wcui_click(mx - wx, my - wy, button, 0, 0, ww, wh);
         int arg = wcui_action_arg();
@@ -2415,6 +2441,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     if (g_state == WC_SC_PLAY) {
         update_player(dt);
         update_mobs(dt);
+        wcui_furnace_tick(steps);
     }
     if (g_state == WC_SC_PLAY) compute_target();
     render_world(ww, wh);
