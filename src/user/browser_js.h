@@ -15,4 +15,18 @@ unsigned br_js_take_navigation(char *out, unsigned cap);
 /* URL set by history.pushState/replaceState, or 0. Cleared on read. */
 unsigned br_js_take_push(char *out, unsigned cap);
 
+/* --- live page (timers, requestAnimationFrame, canvas 2D) --------------- */
+/* Stop the live context of the previous page and free its Duktape heap. */
+void br_js_live_reset(void);
+/* Run due timers and one animation frame (if due). Returns the new serialized
+ * HTML length when a callback changed the DOM (pagebuf is overwritten), or 0.
+ * Canvas pixels are read separately through br_js_canvas_pixels. */
+unsigned br_js_live_pump(char *pagebuf, unsigned cap);
+/* Returns 1 once if a canvas was drawn since the last call, then clears it. */
+int br_js_live_canvas_dirty(void);
+/* Renderer lookup: canvas slot attached to the element with this id. */
+int br_js_canvas_find(const char *id, int *w, int *h);
+/* RGB pixels (w*h*3 bytes) of a canvas slot, or 0. */
+const unsigned char *br_js_canvas_pixels(int slot, int *w, int *h);
+
 #endif

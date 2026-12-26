@@ -748,6 +748,9 @@ static int prog_click_pending = 0;
 static int prog_right_pid = -1;
 static int prog_right_x, prog_right_y;
 static int prog_right_pending = 0;
+static int prog_middle_pid = -1;
+static int prog_middle_x, prog_middle_y;
+static int prog_middle_pending = 0;
 static int prog_wheel_pid = -1;
 static int prog_wheel_pending = 0;
 
@@ -783,6 +786,19 @@ static void record_program_right_click(const struct window *w, int mx, int my)
     prog_right_x = mx - cx;
     prog_right_y = my - cy;
     prog_right_pending = 1;
+}
+
+/* Middle click in a program window body (tab strip: close tab, like Edge). */
+static void record_program_middle_click(const struct window *w, int mx, int my)
+{
+    if (w->kind != WIN_PROGRAM || w->pid <= 0)
+        return;
+    int cx, cy, cw, ch;
+    program_content_rect(w, &cx, &cy, &cw, &ch);
+    prog_middle_pid = w->pid;
+    prog_middle_x = mx - cx;
+    prog_middle_y = my - cy;
+    prog_middle_pending = 1;
 }
 
 int desktop_toggle_kind_fullscreen(int kind)
@@ -890,6 +906,9 @@ int desktop_pointer_info(int pid, struct wc_pointer_info *out)
     out->right_clicked = 0;
     out->right_click_x = 0;
     out->right_click_y = 0;
+    out->middle_clicked = 0;
+    out->middle_click_x = 0;
+    out->middle_click_y = 0;
     if (prog_click_pending && prog_click_pid == pid) {
         out->clicked = 1;
         out->click_x = prog_click_x;
@@ -901,6 +920,12 @@ int desktop_pointer_info(int pid, struct wc_pointer_info *out)
         out->right_click_x = prog_right_x;
         out->right_click_y = prog_right_y;
         prog_right_pending = 0;
+    }
+    if (prog_middle_pending && prog_middle_pid == pid) {
+        out->middle_clicked = 1;
+        out->middle_click_x = prog_middle_x;
+        out->middle_click_y = prog_middle_y;
+        prog_middle_pending = 0;
     }
     return 0;
 }
@@ -3308,7 +3333,10 @@ static void draw_window(const struct window *w, int front)
     else if (w->kind == WIN_PROGRAM) {
         int px, py, pw, ph;
         program_content_rect(w, &px, &py, &pw, &ph);
-        shell_program_draw(w->slot, px, py, pw, ph);
+        if (w->fullscreen)
+            shell_program_draw_fill(w->slot, px, py, pw, ph);
+        else
+            shell_program_draw(w->slot, px, py, pw, ph);
     }
     else
         shell_draw(w->x + 14, w->y + TITLE_H + 12, w->w - 28);
@@ -9387,7 +9415,6 @@ void desktop_key(int ev)
                 if (explorer_take_close(wins[fid].ex_inst)) close_window(fid);
                 painted_once = 0; break;
             }
-            if (toast_open) { toast_open = 0; painted_once = 0; break; }
             /* A console program that owns the keyboard receives Escape as
              * byte 27 so it can cancel its own operation (the browser stops
              * a load); a window that is not reading still closes. */
@@ -9397,6 +9424,7 @@ void desktop_key(int ev)
                 proc_input_wake(tp);
                 break;
             }
+            if (toast_open) { toast_open = 0; painted_once = 0; break; }
             int id = focused();
             if (id >= 0) close_window(id);
         }
@@ -14021,6 +14049,27 @@ void desktop_frame(void)
                     if (explorer_take_close(we->ex_inst)) close_window(wid);
                     painted_once = 0;
                     mid_used = 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (mid_press && !mid_used) {
+        /* Middle click inside a program window body: latched for the program
+         * (the browser closes the tab under the pointer on the tab strip). */
+        if (fullscreen_program_active()) {
+            record_program_middle_click(&wins[focused()], mx, my);
+            mid_used = 1;
+        } else {
+            for (int wi = WIN_TOTAL - 1; wi >= 0; wi--) {
+                struct window *w = &wins[order[wi]];
+                if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
+                    continue;
+                if (mx >= w->x && mx < w->x + w->w && my >= w->y && my < w->y + w->h) {
+                    if (w->kind == WIN_PROGRAM) {
+                        record_program_middle_click(w, mx, my);
+                        mid_used = 1;
+                    }
                     break;
                 }
             }

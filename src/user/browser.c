@@ -101,6 +101,8 @@ static int field_active = 0;
 static int fetched_is_page = 0;
 static char last_html[BR_LAST_MAX + 1];
 static int reader_chunk, reader_chunks;
+static int reader_mode;
+static int menu_open;
 static char tab_url[BR_TAB_MAX][BR_URL_MAX];
 static char tab_title[BR_TAB_MAX][BR_TITLE_MAX];
 static int tab_count = 1, tab_idx;
@@ -124,7 +126,7 @@ static char dl_hist_date[BR_DL_MAX][24];
 static int dl_hist_n;
 /* Active download: progress bar in the status row, percent and speed, and a
  * clickable Annuler button that removes the partial file. */
-static int dl_busy, dl_cancel_req;
+static int dl_busy, dl_cancel_req, dl_paused;
 static char dl_current_name[48];
 static unsigned long dl_bytes_now, dl_total_now;
 static int dl_percent_now;
@@ -196,6 +198,7 @@ struct br_tab_store {
 static struct br_tab_store tab_store[BR_TAB_MAX];
 static int tab_saved[BR_TAB_MAX];
 static int tab_muted[BR_TAB_MAX];
+static int tab_pinned[BR_TAB_MAX];
 
 /* Last closed tab: full page state plus its back/forward history. */
 static struct br_tab_store closed_store;
@@ -256,6 +259,7 @@ static int img_count;
 static char nav_url[BR_URL_MAX];
 static char nav_prev_addr[BR_URL_MAX];
 static int nav_push, nav_secure, nav_has_url, nav_youtube;
+static int nav_loading;    /* a page fetch is in flight: stop button armed */
 
 static struct br_line lines[BR_LINE_MAX];
 static int nlines;
@@ -2426,6 +2430,13 @@ static unsigned long read_net_into(unsigned char *buf, unsigned long cap);
 static void submit_form(void);
 static void browser_play_inline(const char *vurl, const char *aurl);
 static void render_screen(void);
+static void tab_new(void);
+static void history_page(void);
+static void reader_toggle(void);
+static void fullscreen_toggle(void);
+static void browser_reload(void);
+static void browser_pointer_map(struct wc_pointer_info *pi);
+static int home_esc(char *b, int n, int cap, const char *s);
 #include "browser_gfx.c"
 #include "browser_gfx_ui.c"
 #include "browser_sites.c"
@@ -3166,7 +3177,7 @@ static int load_escape_poll(void)
     for (int guard = 0; guard < 8; guard++) {
         long got = wc_read_nb(0, &c, 1);
         if (got <= 0)
-            return 0;
+            break;
         if (c == 27) {
             unsigned char b2;
             long g2 = wc_read_nb(0, &b2, 1);
@@ -3179,6 +3190,23 @@ static int load_escape_poll(void)
             return 1;
         }
         keyq_push(c);
+    }
+    /* The stop button (row 1, columns 13-14) aborts the wait like Escape. */
+    {
+        struct wc_pointer_info pi;
+        if (browser_pointer_poll(&pi) == 0) {
+            browser_pointer_map(&pi);
+            int hit = 0;
+            if (pi.clicked && pi.click_y / 11 == 1 &&
+                pi.click_x / 6 >= 13 && pi.click_x / 6 < 15)
+                hit = 1;
+            if (pi.left && pi.y / 11 == 1 && pi.x / 6 >= 13 && pi.x / 6 < 15)
+                hit = 1;
+            if (hit) {
+                wc_puts("browser: stop click\n");
+                return 1;
+            }
+        }
     }
     return 0;
 }
@@ -3426,6 +3454,30 @@ static int build_youtube_embedded(const char *h, unsigned n)
     char ids[9][12];
     int count = 0;
     unsigned o = 0;
+    char yq[80];
+    yq[0] = '\0';
+    {
+        const char *u = current_url;
+        for (const char *r = u; r[0]; r++) {
+            if (seq_n(r, "search_query=", 13)) {
+                const char *q = r + 13;
+                int qi = 0;
+                while (*q && *q != '&' && *q != '#' && qi < 70) {
+                    char ch = *q++;
+                    if (ch == '+') ch = ' ';
+                    else if (ch == '%' && q[0] && q[1]) {
+                        int h1 = q[0], h2 = q[1];
+                        int v1 = (h1 >= '0' && h1 <= '9') ? h1 - '0' : (h1 >= 'a' && h1 <= 'f') ? h1 - 'a' + 10 : (h1 >= 'A' && h1 <= 'F') ? h1 - 'A' + 10 : -1;
+                        int v2 = (h2 >= '0' && h2 <= '9') ? h2 - '0' : (h2 >= 'a' && h2 <= 'f') ? h2 - 'a' + 10 : (h2 >= 'A' && h2 <= 'F') ? h2 - 'A' + 10 : -1;
+                        if (v1 >= 0 && v2 >= 0) { ch = (char)(v1 * 16 + v2); q += 2; }
+                    }
+                    yq[qi++] = ch;
+                }
+                yq[qi] = '\0';
+                break;
+            }
+        }
+    }
     for (int mk = 0; mk < 4 && count < 9; mk++) {
         unsigned p = rs;
         while (count < 9) {
@@ -3472,9 +3524,19 @@ static int build_youtube_embedded(const char *h, unsigned n)
             scopy(ids[count], sizeof ids[count], id);
             count++;
             if (count == 1) {
-                o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
-                o = h_app(htmlbuf, o, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a> | <a href=\"https://www.youtube.com/results?search_query=trending\">Tendances</a></p>", sizeof htmlbuf);
-                o = h_app(htmlbuf, o, "<p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
+                if (yq[0]) {
+                    o = h_app(htmlbuf, o, "<html><head><title>YouTube - Recherche: ", sizeof htmlbuf);
+                    o = h_app_esc(htmlbuf, o, yq, sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a> | <a href=\"https://www.youtube.com/\">Accueil</a></p>", sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "<p>Resultats pour: ", sizeof htmlbuf);
+                    o = h_app_esc(htmlbuf, o, yq, sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "</p>", sizeof htmlbuf);
+                } else {
+                    o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a> | <a href=\"https://www.youtube.com/results?search_query=trending\">Tendances</a></p>", sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "<p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
+                }
             }
             o = h_app(htmlbuf, o, "<p><a href=\"/watch?v=", sizeof htmlbuf);
             o = h_app(htmlbuf, o, id, sizeof htmlbuf);
@@ -4381,9 +4443,6 @@ static void dl_progress_text(char *out, int cap)
         const char *u = "o/s";
         for (int i = 0; u[i] && n + 2 < (unsigned)cap; i++) out[n++] = u[i];
     }
-    while (n < 50 && n + 1 < (unsigned)cap) out[n++] = ' ';
-    const char *btn = "[ANNULER]";
-    for (int i = 0; btn[i] && n + 1 < (unsigned)cap; i++) out[n++] = btn[i];
     out[n] = '\0';
 }
 
@@ -4415,6 +4474,10 @@ static unsigned long dl_copy_new(long out, unsigned long copied)
     return added;
 }
 
+/* Poll the keyboard and the pointer while a transfer runs. Space/P toggles
+ * pause, Escape/X or [ANNULER] cancels. The downloads panel (opened from the
+ * toolbar button) shows the active transfer with Pause/Reprendre and Annuler.
+ * The legacy row 16 / column 50+ cancel zone stays for old scripts. */
 static void dl_poll_cancel(void)
 {
     unsigned char kb[8];
@@ -4422,14 +4485,56 @@ static void dl_poll_cancel(void)
     while ((got = wc_read_nb(0, kb, sizeof kb)) > 0) {
         for (long i = 0; i < got; i++) {
             if (kb[i] == 27 || kb[i] == 'x' || kb[i] == 'X') dl_cancel_req = 1;
+            else if (kb[i] == ' ' || kb[i] == 'p' || kb[i] == 'P') dl_paused = !dl_paused;
             else keyq_push(kb[i]);
         }
     }
     struct wc_pointer_info pi;
-    if (wc_wm_pointer(&pi) == 0 && pi.clicked) {
-        int row = pi.click_y / 11;
-        int col = pi.click_x / 6;
-        if (row == 16 && col >= 50) {
+    if (browser_pointer_poll(&pi) != 0) return;
+    browser_pointer_map(&pi);
+    if (dl_open) {
+        if (!pi.clicked) return;
+        int x = pi.click_x, y = pi.click_y;
+        if (y < 33 && x >= 126 && x < 162) {
+            dl_open = 0;
+            wc_puts("browser: downloads panel close\n");
+            render_screen();
+            return;
+        }
+        if (y >= GFX_BODY_Y + 26 && y < GFX_BODY_Y + 42) {
+            if (x >= 84 && x < 160) {
+                dl_cancel_req = 1;
+                wc_puts("browser: download cancel click\n");
+                wc_puts("browser: downloads panel cancel\n");
+            } else if (x >= 10 && x < 82) {
+                dl_paused = !dl_paused;
+                wc_puts(dl_paused ? "browser: download pause click\n"
+                                  : "browser: download resume click\n");
+            }
+        }
+        return;
+    }
+    if (!pi.clicked) return;
+    if (pi.click_y < 33 && pi.click_x >= 126 && pi.click_x < 162) {
+        dl_open = 1;
+        wc_puts("browser: downloads panel open\n");
+        render_screen();
+        return;
+    }
+    int row = pi.click_y / 11;
+    int col = pi.click_x / 6;
+    if (row == 16 && col >= 50) {
+        dl_cancel_req = 1;
+        wc_puts("browser: download cancel click\n");
+        return;
+    }
+    /* Status strip buttons: [PAUSE]/[REPRISE] then [ANNULER]. */
+    if (pi.click_y >= 33 && pi.click_y < 45) {
+        if (pi.click_x >= 242 && pi.click_x < 304) {
+            dl_paused = !dl_paused;
+            wc_puts(dl_paused ? "browser: download pause click\n"
+                              : "browser: download resume click\n");
+        } else if (pi.click_x >= 306 && pi.click_x < 374) {
             dl_cancel_req = 1;
             wc_puts("browser: download cancel click\n");
         }
@@ -4468,6 +4573,7 @@ static int fetch_download(const char *url, const char *dir, int notify)
 
     dl_busy = 1;
     dl_cancel_req = 0;
+    dl_paused = 0;
     scopy(dl_current_name, sizeof dl_current_name, name);
     unsigned long copied = 0;
     dl_bytes_now = 0;
@@ -4480,11 +4586,35 @@ static int fetch_download(const char *url, const char *dir, int notify)
     say_url("browser: download start ", name);
     render_screen();
 
-    while (wc_net_busy()) {
+    int was_paused = 0, drawn_paused = 0;
+    unsigned long pause_started = 0, paused_total = 0;
+    for (;;) {
+        int busy_now = wc_net_busy() ? 1 : 0;
+        if (!busy_now && !dl_paused) break;
         wc_sched_yield();
         unsigned long now = wc_ticks();
         if (now - last_pump >= 4) {
             last_pump = now;
+            if (dl_paused) {
+                if (!was_paused) {
+                    was_paused = 1;
+                    pause_started = now;
+                    say_url("browser: download paused ", name);
+                }
+                dl_poll_cancel();
+                if (dl_cancel_req) break;
+                if (dl_paused && !drawn_paused) {
+                    drawn_paused = 1;
+                    render_screen();
+                }
+                continue;
+            }
+            drawn_paused = 0;
+            if (was_paused) {
+                was_paused = 0;
+                if (now > pause_started) paused_total += now - pause_started;
+                say_url("browser: download resumed ", name);
+            }
             copied += dl_copy_new(out, copied);
             struct wc_net_status st;
             st.total_bytes = 0;
@@ -4512,10 +4642,10 @@ static int fetch_download(const char *url, const char *dir, int notify)
                 lb[ln++] = '\n';
                 wc_write(STDOUT_FILENO, lb, ln);
             }
-            render_screen();
             dl_poll_cancel();
             if (dl_cancel_req) break;
-            if (now - start > 3000) break;
+            render_screen();
+            if (now - start - paused_total > 3000) break;
         }
     }
 
@@ -4526,6 +4656,7 @@ static int fetch_download(const char *url, const char *dir, int notify)
         wc_remove(path);
         wc_remove("/net/fetched");
         dl_busy = 0;
+        dl_paused = 0;
         if (cancelled) {
             say_url("browser: download cancelled ", name);
             say_url("browser: download removed ", path);
@@ -4543,6 +4674,7 @@ static int fetch_download(const char *url, const char *dir, int notify)
     copied += dl_copy_new(out, copied);
     wc_close(out);
     dl_busy = 0;
+    dl_paused = 0;
     dl_percent_now = 100;
     dl_bytes_now = copied;
     dl_total_now = copied;
@@ -6087,6 +6219,7 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 
 static void load_fetched(void)
 {
+    nav_loading = 0;
     github_clean_mode = 0;
     google_login_mode = 0;
     if (!fetch_done && !nav_has_url)
@@ -6275,6 +6408,7 @@ static void load_fetched(void)
         }
         /* The compact Google login form is static HTML: keep it byte-exact
          * instead of running the DOM serializer over the form controls. */
+        br_js_live_reset();
         unsigned nlen = (google_login_mode || yt_fb == 2) ? 0 : br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
         if (nlen != 0)
             plen = nlen;
@@ -6402,6 +6536,7 @@ static void load_fetched(void)
 
 static void error_page(const char *msg)
 {
+    nav_loading = 0;
     char h[420];
     int n = 0;
     const char *a = "<html><body><h1>Navigation impossible</h1><p>";
@@ -6424,6 +6559,7 @@ static void error_page(const char *msg)
  * by the kernel, and the last fetch counters instead of pretending loaded. */
 static void net_error_page(const char *url)
 {
+    nav_loading = 0;
     char h[1100];
     unsigned n = 0;
     int cert_fail = fetch_stage == WC_NET_STAGE_CERT;
@@ -6485,6 +6621,7 @@ static void home_page(void);
 
 static void nav_stopped(const char *full, const char *prev_addr)
 {
+    nav_loading = 0;
     if (current_url[0] != '\0')
         scopy(addr, sizeof addr, current_url);
     else
@@ -6580,6 +6717,7 @@ static int fetch_url(const char *input, int kind)
     else if (kind == 2) say_url("browser: forward ", full);
     else say_url("browser: reload ", full);
 
+    nav_loading = 1;
     scopy(status, sizeof status, "CHARGEMENT...");
     render_screen();
 
@@ -6654,42 +6792,58 @@ static int fetch_url(const char *input, int kind)
     }
 
     /* InnerTube fallback: if no stream resolved from the real page, ask the
-     * public InnerTube player API for streamingData (format 18/22 preferred). */
+     * public InnerTube player API for streamingData. December 2026: the
+     * ANDROID client answers with direct URLs (progressive itag 18 and
+     * adaptive H.264/AAC); VISIONOS and ANDROID_VR are tried when the first
+     * client is refused for a given video. */
     if (is_yt && yt_stream[0] == '\0' && yt_id[0] != '\0') {
-        char iturl[BR_URL_MAX];
-        unsigned ni = 0;
-        const char *base = "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
-        while (*base && ni < sizeof iturl - 1) iturl[ni++] = *base++;
-        iturl[ni] = '\0';
-        char body[512];
-        unsigned nb = 0;
-        const char *b0 = "{\"videoId\":\""; while (*b0 && nb < sizeof body - 1) body[nb++] = *b0++;
-        for (int i = 0; yt_id[i] && nb < sizeof body - 1; i++) body[nb++] = yt_id[i];
-        const char *b1 = "\", \"context\": {\"client\": {\"clientName\": \"ANDROID_VR\", \"clientVersion\": \"1.53.29\"}}}";
-        while (*b1 && nb < sizeof body - 1) body[nb++] = *b1++;
-        body[nb] = '\0';
-        wr = wait_net_idle_mode(200000, 1);
-        if (wr < 0) {
-            nav_youtube = 0;
-            nav_stopped(full, prev_addr);
-            return -1;
-        }
-        long rr = wc_fetch_post(iturl, 1, body, (long)nb);
-        int ir = (rr == 0) ? wait_net_idle_mode(4000000, 1) : 0;
-        if (ir < 0) {
-            nav_youtube = 0;
-            nav_stopped(full, prev_addr);
-            return -1;
-        }
-        if (ir > 0) {
+        static const char iturl[] = "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+        static const char *const it_name[3] = { "ANDROID", "VISIONOS", "ANDROID_VR" };
+        static const char *const it_ver[3] = { "20.10.38", "1.02", "1.60.19" };
+        static const char *const it_extra[3] = {
+            ",\"osName\":\"Android\",\"osVersion\":\"14\"", "", ",\"osName\":\"Android\",\"osVersion\":\"12\""
+        };
+        for (int ci = 0; ci < 3 && yt_stream[0] == '\0'; ci++) {
+            char body[512];
+            unsigned nb = 0;
+            const char *b0 = "{\"videoId\":\"";
+            while (*b0 && nb < sizeof body - 1) body[nb++] = *b0++;
+            for (int i = 0; yt_id[i] && nb < sizeof body - 1; i++) body[nb++] = yt_id[i];
+            const char *b1 = "\",\"context\":{\"client\":{\"clientName\":\"";
+            while (*b1 && nb < sizeof body - 1) body[nb++] = *b1++;
+            for (const char *q = it_name[ci]; *q && nb < sizeof body - 1; q++) body[nb++] = *q;
+            const char *b2 = "\",\"clientVersion\":\"";
+            while (*b2 && nb < sizeof body - 1) body[nb++] = *b2++;
+            for (const char *q = it_ver[ci]; *q && nb < sizeof body - 1; q++) body[nb++] = *q;
+            body[nb++] = '"';
+            for (const char *q = it_extra[ci]; *q && nb < sizeof body - 1; q++) body[nb++] = *q;
+            const char *b3 = ",\"hl\":\"en\",\"gl\":\"US\"}},\"contentCheckOk\":true,\"racyCheckOk\":true}";
+            while (*b3 && nb < sizeof body - 1) body[nb++] = *b3++;
+            body[nb] = '\0';
+            wr = wait_net_idle_mode(200000, 1);
+            if (wr < 0) {
+                nav_youtube = 0;
+                nav_stopped(full, prev_addr);
+                return -1;
+            }
+            long rr = wc_fetch_post(iturl, 1, body, (long)nb);
+            int ir = (rr == 0) ? wait_net_idle_mode(4000000, 1) : 0;
+            if (ir < 0) {
+                nav_youtube = 0;
+                nav_stopped(full, prev_addr);
+                return -1;
+            }
+            if (ir <= 0) continue;
             unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
             page[rn] = '\0';
             {
                 struct wc_net_status ist;
                 int code = 0;
                 if (wc_net_status(&ist) == 0) code = ist.http_code;
-                char lb[120];
-                unsigned k = app(lb, 0, "browser: yt innertube http=", sizeof lb);
+                char lb[160];
+                unsigned k = app(lb, 0, "browser: yt innertube client=", sizeof lb);
+                k = app(lb, k, it_name[ci], sizeof lb);
+                k = app(lb, k, " http=", sizeof lb);
                 k = app_dec(lb, k, (unsigned long)code, sizeof lb);
                 k = app(lb, k, " bytes=", sizeof lb);
                 k = app_dec(lb, k, rn, sizeof lb);
@@ -6698,11 +6852,25 @@ static int fetch_url(const char *input, int kind)
             }
             if (yt_parse_streaming(page, (unsigned)rn, "innertube") && yt_stream[0])
                 say_url("browser: innertube stream ", yt_stream);
-            else if (yt_stream[0] == '\0') {
-                const char *m = "browser: yt aucun flux jouable (page et InnerTube sans URL directe)\n";
-                wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
-            }
             page[0] = '\0';
+        }
+        if (yt_stream[0] == '\0') {
+            const char *m = "browser: yt aucun flux jouable (page et InnerTube sans URL directe)\n";
+            wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+            /* Repli quand Google refuse l'IP datacenter (403/429 sur tous les
+             * clients) : on lance la video locale embarquee au lieu de laisser
+             * une page morte. */
+            static const char local_fb[] = "/media/demo.mp4";
+            long ffb = wc_open(local_fb);
+            if (ffb >= 0) {
+                wc_close(ffb);
+                say_url("browser: yt repli local ", local_fb);
+                nav_youtube = 0;
+                scopy(status, sizeof status, "YOUTUBE BLOQUE - VIDEO LOCALE");
+                render_screen();
+                play_video_url(local_fb);
+                return 0;
+            }
         }
     }
 
@@ -6827,7 +6995,18 @@ static int fetch_post(const char *input, const char *body, int blen)
 
 /* --- input ------------------------------------------------------------ */
 
-static int esc_state;
+static int esc_state, esc_num;
+static int esc_modal;   /* ESC seen in a modal state: close it if no CSI follows */
+
+/* Reload the current page (reload button, R key, Ctrl+R). A load already in
+ * flight is left alone: the stop button owns that state. */
+static void browser_reload(void)
+{
+    if (nav_loading)
+        return;
+    if (current_url[0] != '\0' || addr[0] != '\0')
+        fetch_url(current_url[0] ? current_url : addr, 3);
+}
 
 static void addr_insert(char c)
 {
@@ -6971,6 +7150,7 @@ static void tab_new(void)
     tab_idx = tab_count - 1;
     tab_saved[tab_idx] = 0;
     tab_muted[tab_idx] = 0;
+    tab_pinned[tab_idx] = 0;
     tab_url[tab_idx][0] = '\0';
     tab_title[tab_idx][0] = '\0';
     hist_n[tab_idx] = 0;
@@ -7030,6 +7210,7 @@ static void tab_reopen(void)
     hist_n[t] = closed_hist_n;
     hist_pos[t] = closed_hist_pos;
     tab_muted[t] = closed_muted;
+    tab_pinned[t] = 0;
     tab_idx = t;
     img_mode = 0;
     find_reset_silent();
@@ -7071,6 +7252,7 @@ static void tab_close(void)
         tab_store[i] = tab_store[i + 1];
         tab_saved[i] = tab_saved[i + 1];
         tab_muted[i] = tab_muted[i + 1];
+        tab_pinned[i] = tab_pinned[i + 1];
     }
     tab_count--;
     if (tab_idx >= tab_count) tab_idx = tab_count - 1;
@@ -7080,6 +7262,7 @@ static void tab_close(void)
     hist_pos[tab_count] = -1;
     tab_saved[tab_count] = 0;
     tab_muted[tab_count] = 0;
+    tab_pinned[tab_count] = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
@@ -7091,6 +7274,198 @@ static void tab_close(void)
         fetch_url(tab_url[tab_idx], 3);
     else
         home_page();
+}
+
+/* --- tab strip gestures: pin, drag reorder, middle-click close --------- */
+
+/* Byte-wise swap: the per-slot arrays are large (history, saved HTML) and the
+ * browser BSS is tight, so slots trade places in place, without a copy. */
+static void tab_swap_bytes(void *a, void *b, unsigned long n)
+{
+    unsigned char *pa = (unsigned char *)a, *pb = (unsigned char *)b;
+    for (unsigned long i = 0; i < n; i++) {
+        unsigned char t = pa[i];
+        pa[i] = pb[i];
+        pb[i] = t;
+    }
+}
+
+static void tab_swap_slots(int a, int b)
+{
+    tab_swap_bytes(tab_url[a], tab_url[b], sizeof tab_url[a]);
+    tab_swap_bytes(tab_title[a], tab_title[b], sizeof tab_title[a]);
+    tab_swap_bytes(&hist_n[a], &hist_n[b], sizeof hist_n[a]);
+    tab_swap_bytes(&hist_pos[a], &hist_pos[b], sizeof hist_pos[a]);
+    tab_swap_bytes(hist[a], hist[b], sizeof hist[a]);
+    tab_swap_bytes(hist_title[a], hist_title[b], sizeof hist_title[a]);
+    tab_swap_bytes(&tab_store[a], &tab_store[b], sizeof tab_store[a]);
+    tab_swap_bytes(&tab_saved[a], &tab_saved[b], sizeof tab_saved[a]);
+    tab_swap_bytes(&tab_muted[a], &tab_muted[b], sizeof tab_muted[a]);
+    tab_swap_bytes(&tab_pinned[a], &tab_pinned[b], sizeof tab_pinned[a]);
+    if (tab_idx == a) tab_idx = b;
+    else if (tab_idx == b) tab_idx = a;
+}
+
+/* Move slot from to index to by adjacent swaps; the active page (live globals)
+ * follows its slot through tab_idx, so nothing has to be saved or restored. */
+static void tab_move_slot(int from, int to)
+{
+    if (from < 0 || from >= tab_count || to < 0 || to >= tab_count || from == to) return;
+    while (from < to) { tab_swap_slots(from, from + 1); from++; }
+    while (from > to) { tab_swap_slots(from, from - 1); from--; }
+}
+
+static void tab_move_and_log(int from, int to)
+{
+    if (from == to) return;
+    tab_move_slot(from, to);
+    char lb[64];
+    unsigned n = wc_app_str(lb, 0, "browser: tab reorder ");
+    n = wc_app_dec(lb, n, (unsigned long)(from + 1));
+    lb[n++] = ' ';
+    n = wc_app_dec(lb, n, (unsigned long)(to + 1));
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+}
+
+/* Pin/unpin a tab. Pinned tabs form a compact icon group at the left: pinning
+ * moves the tab after the last pinned one, unpinning moves it just after the
+ * remaining pinned group. */
+static void tab_pin_toggle(int t)
+{
+    if (t < 0 || t >= tab_count) return;
+    int on = !tab_pinned[t];
+    tab_pinned[t] = on;
+    int dest = 0;
+    for (int i = 0; i < tab_count; i++)
+        if (i != t && tab_pinned[i]) dest++;
+    char lb[64];
+    unsigned n = wc_app_str(lb, 0, "browser: tab pin ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, on ? " on\n" : " off\n");
+    wc_write(STDOUT_FILENO, lb, n);
+    tab_move_and_log(t, dest);
+    render_screen();
+}
+
+/* Snapshot a slot for Ctrl+Shift+T without activating it. */
+static void closed_capture_of(int t)
+{
+    if (t == tab_idx) { closed_capture(); return; }
+    if (t < 0 || t >= BR_TAB_MAX) return;
+    closed_store = tab_store[t];
+    if (!tab_saved[t]) {
+        scopy(closed_store.url, BR_URL_MAX, tab_url[t]);
+        scopy(closed_store.title, BR_TITLE_MAX, tab_title[t][0] ? tab_title[t] : "Sans titre");
+    }
+    int hn = hist_n[t];
+    if (hn < 0) hn = 0;
+    if (hn > BR_HIST_MAX) hn = BR_HIST_MAX;
+    closed_hist_n = hn;
+    closed_hist_pos = hist_pos[t];
+    for (int h = 0; h < hn; h++) {
+        scopy(closed_hist[h], BR_URL_MAX, hist[t][h]);
+        scopy(closed_hist_title[h], BR_TITLE_MAX, hist_title[t][h]);
+    }
+    closed_muted = tab_muted[t];
+    closed_valid = tab_saved[t] ? 1 : 0;
+}
+
+/* Middle-click close: the active tab closes like Ctrl+W; a background tab is
+ * dropped in place and the live page stays untouched. */
+static void tab_close_at(int t)
+{
+    if (t < 0 || t >= tab_count) return;
+    char lb[64];
+    unsigned n = wc_app_str(lb, 0, "browser: tab middle close ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    if (t == tab_idx) { tab_close(); render_screen(); return; }
+    closed_capture_of(t);
+    for (int i = t; i + 1 < tab_count; i++) {
+        scopy(tab_url[i], BR_URL_MAX, tab_url[i + 1]);
+        scopy(tab_title[i], BR_TITLE_MAX, tab_title[i + 1]);
+        hist_n[i] = hist_n[i + 1];
+        hist_pos[i] = hist_pos[i + 1];
+        for (int h = 0; h < BR_HIST_MAX; h++) {
+            scopy(hist[i][h], BR_URL_MAX, hist[i + 1][h]);
+            scopy(hist_title[i][h], BR_TITLE_MAX, hist_title[i + 1][h]);
+        }
+        tab_store[i] = tab_store[i + 1];
+        tab_saved[i] = tab_saved[i + 1];
+        tab_muted[i] = tab_muted[i + 1];
+        tab_pinned[i] = tab_pinned[i + 1];
+    }
+    tab_count--;
+    if (tab_idx > t) tab_idx--;
+    tab_url[tab_count][0] = '\0';
+    tab_title[tab_count][0] = '\0';
+    hist_n[tab_count] = 0;
+    hist_pos[tab_count] = -1;
+    tab_saved[tab_count] = 0;
+    tab_muted[tab_count] = 0;
+    tab_pinned[tab_count] = 0;
+    n = wc_app_str(lb, 0, "browser: tab close onglets ");
+    n = wc_app_dec(lb, n, (unsigned long)tab_count);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    render_screen();
+}
+
+static void browser_pointer_middle_click(const struct wc_pointer_info *pi)
+{
+    if (img_mode || menu_open || addr_edit || dl_busy) return;
+    if (pi->middle_click_y < 0 || pi->middle_click_y >= 11) return;
+    if (pi->middle_click_x < 0 || pi->middle_click_x >= GFX_W) return;
+    int t = tab_at_x(pi->middle_click_x);
+    if (t < 0) return;
+    tab_close_at(t);
+}
+
+/* Drag a regular tab along the strip; release over another tab swaps the two
+ * slots. The press already selected the tab; a movement of more than 6px
+ * turns the click into a drag and draws an accent marker at the drop index. */
+static void browser_tab_drag_update(const struct wc_pointer_info *pi)
+{
+    if (tab_drag_from < 0) return;
+    if (img_mode || menu_open || addr_edit || dl_busy) {
+        tab_drag_from = -1;
+        tab_drag_active = 0;
+        return;
+    }
+    if (pi->left) {
+        if (pi->y < 0 || pi->y >= 11) {
+            tab_drag_from = -1;
+            tab_drag_active = 0;
+            return;
+        }
+        int dx = pi->x - tab_drag_start_x;
+        if (!tab_drag_active && (dx > 6 || dx < -6)) {
+            tab_drag_active = 1;
+            tab_drag_x = pi->x;
+            char lb[64];
+            unsigned n = wc_app_str(lb, 0, "browser: tab drag start ");
+            n = wc_app_dec(lb, n, (unsigned long)(tab_drag_from + 1));
+            lb[n++] = '\n';
+            wc_write(STDOUT_FILENO, lb, n);
+        }
+        if (tab_drag_active && pi->x != tab_drag_x) {
+            tab_drag_x = pi->x;
+            render_screen();
+        }
+        return;
+    }
+    if (tab_drag_active) {
+        int from = tab_drag_from;
+        int to = tab_drop_index(tab_drag_x, from);
+        tab_drag_active = 0;
+        tab_drag_from = -1;
+        if (to != from) tab_move_and_log(from, to);
+        render_screen();
+    } else {
+        tab_drag_from = -1;
+    }
 }
 
 /* Run the shared video engine inside the browser window and return to the
@@ -7149,7 +7524,7 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
     int row = pi->right_click_y / 11;
     int col = pi->right_click_x / 6;
     if (!img_mode && row == 0) {
-        int t = col / 15;
+        int t = tab_at_x(pi->right_click_x);
         if (t >= 0 && t < tab_count) {
             char lb[64];
             unsigned n = wc_app_str(lb, 0, "browser: tab context ");
@@ -7161,6 +7536,33 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
     }
 }
 
+/* Map pointer coordinates from the window body to the 612x368 canvas. In
+ * fullscreen the kernel stretches the canvas over the whole screen, so a
+ * click at screen (x,y) lands on canvas (x*612/W, y*368/H). */
+static void browser_pointer_map(struct wc_pointer_info *pi)
+{
+    if (!pi->fullscreen || pi->width <= 0 || pi->height <= 0)
+        return;
+    if (pi->width != GFX_W) {
+        if (pi->x >= 0) pi->x = pi->x * GFX_W / pi->width;
+        if (pi->click_x >= 0) pi->click_x = pi->click_x * GFX_W / pi->width;
+        if (pi->right_click_x >= 0)
+            pi->right_click_x = pi->right_click_x * GFX_W / pi->width;
+        if (pi->middle_click_x >= 0)
+            pi->middle_click_x = pi->middle_click_x * GFX_W / pi->width;
+    }
+    if (pi->height != GFX_H) {
+        if (pi->y >= 0) pi->y = pi->y * GFX_H / pi->height;
+        if (pi->click_y >= 0) pi->click_y = pi->click_y * GFX_H / pi->height;
+        if (pi->right_click_y >= 0)
+            pi->right_click_y = pi->right_click_y * GFX_H / pi->height;
+        if (pi->middle_click_y >= 0)
+            pi->middle_click_y = pi->middle_click_y * GFX_H / pi->height;
+    }
+    pi->width = GFX_W;
+    pi->height = GFX_H;
+}
+
 static void browser_pointer_click(const struct wc_pointer_info *pi)
 {
     if (pi->click_x < 0 || pi->click_y < 0 ||
@@ -7168,6 +7570,10 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         return;
     int row = pi->click_y / 11;
     int col = pi->click_x / 6;
+    if (menu_open) {
+        gfx_menu_click(pi->click_x, pi->click_y);
+        return;
+    }
     if (dl_busy) {
         if (row == 16 && col >= 50) {
             dl_cancel_req = 1;
@@ -7178,24 +7584,70 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
     if (!img_mode && gfx_click(pi->click_x, pi->click_y))
         return;
     if (!img_mode) {
-        /* Row 0 is the tab band: four 15-column slots. */
+        /* Row 0 is the tab band: pinned tabs (28px) then regular 90px tabs,
+         * the "+" button after the last tab, and a pin button on the active
+         * tab (right end when regular, pin glyph when pinned). */
         if (row == 0) {
-            int t = col / 15;
-            if (t >= 0 && t < tab_count && t != tab_idx)
+            if (pi->click_x >= 578 && pi->click_x < 608) { menu_toggle(); return; }
+            int t = tab_at_x(pi->click_x);
+            if (t < 0) {
+                int lx, lw;
+                tab_slot(tab_count - 1, &lx, &lw);
+                if (pi->click_x >= lx + lw && pi->click_x < lx + lw + 20 &&
+                    tab_count < BR_TAB_MAX) {
+                    wc_puts("browser: tab new click\n");
+                    tab_new();
+                }
+                return;
+            }
+            int sx, sw;
+            tab_slot(t, &sx, &sw);
+            if (tab_pinned[t]) {
+                if (t != tab_idx)
+                    tab_switch(t);
+                else if (pi->click_x >= sx + 15)
+                    tab_pin_toggle(t);
+                return;
+            }
+            if (t == tab_idx && pi->click_x >= sx + sw - 16) {
+                tab_pin_toggle(t);
+                return;
+            }
+            if (t != tab_idx)
                 tab_switch(t);
+            tab_drag_from = t;
+            tab_drag_start_x = pi->click_x;
+            tab_drag_x = pi->click_x;
+            tab_drag_active = 0;
             return;
         }
-        /* Row 1 carries [<] [>] [R], then [F] favorites and [D] downloads. */
+        /* Row 1 carries [<] [>] [R] [X], then favorites, downloads, list, home.
+         * Reload owns columns 10-12, stop columns 13-14 (greyed when idle). */
         if (row == 1) {
-            if (col >= 0 && col < 5) { hist_back(); return; }
-            if (col >= 5 && col < 10) { hist_forward(); return; }
-            if (col >= 10 && col < 15) {
-                fetch_url(current_url[0] ? current_url : addr, 3);
+            if (col >= 0 && col < 5) {
+                if (tab_idx >= 0 && tab_idx < BR_TAB_MAX && hist_pos[tab_idx] > 0)
+                    hist_back();
+                return;
+            }
+            if (col >= 5 && col < 10) {
+                if (tab_idx >= 0 && tab_idx < BR_TAB_MAX &&
+                    hist_pos[tab_idx] + 1 < hist_n[tab_idx])
+                    hist_forward();
+                return;
+            }
+            if (col >= 10 && col < 13) {
+                wc_puts("browser: reload click\n");
+                browser_reload();
+                return;
+            }
+            if (col >= 13 && col < 15) {
+                /* Loading is handled by load_escape_poll(); idle = greyed. */
                 return;
             }
             if (col >= 16 && col < 21) { fav_toggle_bar(); return; }
             if (col >= 21 && col < 26) { dl_toggle(); return; }
             if (col >= 26 && col < 35) { fav_page_open(); return; }
+            if (col >= 36 && col < 42) { wc_puts("browser: home click\n"); home_page(); return; }
         }
         /* Row 2 is the address bar: the star at the right edge adds the
          * current page to favorites, anywhere else edits the address. */
@@ -7321,15 +7773,239 @@ static void submit_form(void)
     fetch_url(target, 0);
 }
 
-static void handle_key(unsigned char c)
+static int reader_esc(char *out, int on, int cap, const char *s, int len)
 {
-    if (esc_state == 1) {
-        esc_state = (c == '[') ? 2 : 0;
+    for (int i = 0; i < len && on < cap - 8; i++) {
+        char ch = s[i];
+        if (ch == '&') { out[on++] = '&'; out[on++] = 'a'; out[on++] = 'm'; out[on++] = 'p'; out[on++] = ';'; }
+        else if (ch == '<') { out[on++] = '&'; out[on++] = 'l'; out[on++] = 't'; out[on++] = ';'; }
+        else if (ch == '>') { out[on++] = '&'; out[on++] = 'g'; out[on++] = 't'; out[on++] = ';'; }
+        else if (ch == '\n' || ch == '\t' || ch == '\r') out[on++] = ' ';
+        else out[on++] = ch;
+    }
+    out[on] = '\0';
+    return on;
+}
+
+static void reader_text(int ni, char *out, int *on, int cap)
+{
+    if (ni < 0 || ni >= gd_n || *on >= cap - 16) return;
+    struct gd_node *n = &gd[ni];
+    if (n->type == 3) {
+        *on = reader_esc(out, *on, cap, &gd_txt[n->toff], (int)n->tlen);
         return;
     }
-    if (esc_state == 2) {
-        if (c == '3') { esc_state = 3; return; }
+    if (n->type != 1) return;
+    if (gd_tag_is(ni, "script") || gd_tag_is(ni, "style") || gd_tag_is(ni, "noscript") ||
+        gd_tag_is(ni, "svg") || gd_tag_is(ni, "nav"))
+        return;
+    for (int c = n->first; c >= 0; c = gd[c].next) reader_text(c, out, on, cap);
+}
+
+static void reader_blocks(int ni, char *out, int *on, int cap, int depth, int *blocks)
+{
+    if (ni < 0 || ni >= gd_n || depth > 24 || *on >= cap - 32) return;
+    struct gd_node *n = &gd[ni];
+    if (n->type != 1) return;
+    if (gd_tag_is(ni, "script") || gd_tag_is(ni, "style") || gd_tag_is(ni, "noscript") ||
+        gd_tag_is(ni, "svg") || gd_tag_is(ni, "nav") || gd_tag_is(ni, "footer"))
+        return;
+    const char *tag = 0;
+    if (gd_tag_is(ni, "h1")) tag = "h1";
+    else if (gd_tag_is(ni, "h2")) tag = "h2";
+    else if (gd_tag_is(ni, "h3")) tag = "h3";
+    else if (gd_tag_is(ni, "p")) tag = "p";
+    else if (gd_tag_is(ni, "li")) tag = "li";
+    else if (gd_tag_is(ni, "blockquote")) tag = "blockquote";
+    if (tag) {
+        *on = (int)app(out, (unsigned)*on, "<", (unsigned)cap);
+        *on = (int)app(out, (unsigned)*on, tag, (unsigned)cap);
+        *on = (int)app(out, (unsigned)*on, ">", (unsigned)cap);
+        reader_text(ni, out, on, cap);
+        *on = (int)app(out, (unsigned)*on, "</", (unsigned)cap);
+        *on = (int)app(out, (unsigned)*on, tag, (unsigned)cap);
+        *on = (int)app(out, (unsigned)*on, ">", (unsigned)cap);
+        (*blocks)++;
+        return;
+    }
+    for (int c = n->first; c >= 0; c = gd[c].next) reader_blocks(c, out, on, cap, depth + 1, blocks);
+}
+
+static void reader_toggle(void)
+{
+    menu_open = 0;
+    if (g_site_kind || fav_page || dl_open || img_mode || !page_mode || reader_chunks > 1 ||
+        !(starts(current_url, "http://") || starts(current_url, "https://"))) {
+        log_str("browser: reader unavailable", "");
+        scopy(status, sizeof status, "MODE LECTURE INDISPONIBLE SUR CETTE PAGE");
+        render_screen();
+        return;
+    }
+    if (!reader_mode) {
+        static char readerbuf[32768];
+        int on = 0;
+        const char *tb = title[0] ? title : current_url;
+        on = (int)app(readerbuf, 0, "<html><head><title>", sizeof readerbuf);
+        on = reader_esc(readerbuf, on, (int)sizeof readerbuf - 8, tb, slen(tb));
+        on = (int)app(readerbuf, (unsigned)on,
+                      "</title><style>body{font-family:sans-serif;background:#faf8f5;color:#1f2328;padding:24px}"
+                      "h1{color:#0f172a;font-size:24px}h2{color:#1e293b;font-size:19px}"
+                      "h3{color:#334155;font-size:16px}p{color:#1f2328;line-height:1.6}"
+                      "blockquote{color:#475569}.meta{color:#64748b}</style></head><body><h1>",
+                      sizeof readerbuf);
+        on = reader_esc(readerbuf, on, (int)sizeof readerbuf - 8, tb, slen(tb));
+        on = (int)app(readerbuf, (unsigned)on,
+                      "</h1><p class=\"meta\">Mode lecture WindClone Edge</p>", sizeof readerbuf);
+        int body = gd_root;
+        for (int c = gd[gd_root].first; c >= 0; c = gd[c].next) {
+            if (gd_tag_is(c, "html")) {
+                body = c;
+                for (int cc = gd[c].first; cc >= 0; cc = gd[cc].next)
+                    if (gd_tag_is(cc, "body")) { body = cc; break; }
+                break;
+            }
+            if (gd_tag_is(c, "body")) { body = c; break; }
+        }
+        int blocks = 0;
+        reader_blocks(body, readerbuf, &on, (int)sizeof readerbuf - 16, 0, &blocks);
+        on = (int)app(readerbuf, (unsigned)on, "</body></html>", sizeof readerbuf);
+        reader_mode = 1;
+        render_html(readerbuf);
+        scopy(addr, sizeof addr, current_url);
+        addr_len = slen(addr);
+        {
+            char lb[64];
+            unsigned n = app(lb, 0, "browser: reader on blocks=", sizeof lb);
+            n = app_dec(lb, n, (unsigned long)blocks, sizeof lb);
+            lb[n++] = '\n';
+            wc_write(STDOUT_FILENO, lb, n);
+        }
+        scopy(status, sizeof status, "MODE LECTURE - F9 POUR QUITTER");
+        render_screen();
+        return;
+    }
+    reader_mode = 0;
+    render_html(page[0] ? page : last_html);
+    scopy(addr, sizeof addr, current_url);
+    addr_len = slen(addr);
+    log_str("browser: reader off", "");
+    scopy(status, sizeof status, "PAGE CHARGEE - MODE LECTURE QUITTE");
+    render_screen();
+}
+
+static void history_page(void)
+{
+    menu_open = 0;
+    int n = 0;
+    n = ini_put(homebuf, n, BR_INI_MAX,
+        "<html><head><title>Historique</title><style>h1{color:#0f172a}"
+        "p{color:#334155}a{color:#0969da}</style></head><body><h1>Historique</h1>");
+    if (recent_n == 0) {
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucune visite enregistree.</p>");
+    } else {
+        for (int i = 0; i < recent_n; i++) {
+            n = ini_put(homebuf, n, BR_INI_MAX, "<p><a href=\"");
+            n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "\">");
+            n = home_esc(homebuf, n, BR_INI_MAX,
+                         recent_title[i][0] ? recent_title[i] : recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "</a> - ");
+            n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "</p>");
+        }
+    }
+    n = ini_put(homebuf, n, BR_INI_MAX, "</body></html>");
+    render_html(homebuf);
+    scopy(title, sizeof title, "Historique");
+    scopy(addr, sizeof addr, "about:historique");
+    addr_len = slen(addr);
+    scopy(current_url, sizeof current_url, "about:historique");
+    current_secure = 0;
+    scopy(tab_url[tab_idx], BR_URL_MAX, "about:historique");
+    scopy(tab_title[tab_idx], sizeof tab_title[tab_idx], "Historique");
+    page_mode = 1;
+    addr_edit = 0;
+    fav_page = 0;
+    dl_open = 0;
+    {
+        char lb[64];
+        unsigned ln = app(lb, 0, "browser: history page ", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)recent_n, sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+    }
+    render_screen();
+}
+
+static void fullscreen_toggle(void)
+{
+    long r = wc_wm_fullscreen();
+    if (r == 1) {
+        log_str("browser: fullscreen on", "");
+        scopy(status, sizeof status, "PLEIN ECRAN - F11 POUR QUITTER");
+    } else if (r == 0) {
+        log_str("browser: fullscreen off", "");
+        scopy(status, sizeof status, "PAGE CHARGEE - F11 PLEIN ECRAN");
+    } else {
+        log_str("browser: fullscreen unavailable", "");
+    }
+    render_screen();
+}
+
+/* Close the modal UI that a lone Escape dismisses, in priority order. An
+ * Escape is held for one byte: ESC [ 2 3 ~ (F11) and ESC [ 2 0 ~ (F9) must
+ * still reach the CSI parser while a menu, the address bar or a text field
+ * has the focus. When no byte follows, the main loop flushes it here. */
+static void browser_esc_modal_close(void)
+{
+    if (menu_open) {
+        menu_open = 0;
+        log_str("browser: menu close", "");
+        render_screen();
+    } else if (find_open) {
+        find_close_box();
+    } else if (dl_open) {
+        dl_toggle();
+    } else if (img_mode) {
+        img_mode = 0;
+        scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
+        render_screen();
+    } else if (field_active) {
+        field_active = 0;
+        field_focus = 0;
+        scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
+        render_html(last_html);
+        render_screen();
+    } else if (addr_edit) {
+        if (last_html[0] != '\0') {
+            addr_edit = 0;
+            page_mode = 1;
+            scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
+            render_screen();
+        }
+    }
+}
+
+static void handle_key(unsigned char c)
+{
+    if (!img_mode && !addr_edit && !find_open && !dl_open && gfx_site_yt_key(c))
+        return;
+    if (esc_state == 1) {
+        if (c == '[') { esc_state = 2; esc_num = 0; esc_modal = 0; return; }
+        /* A lone ESC followed by an ordinary key: let the key through. */
         esc_state = 0;
+        if (esc_modal) { esc_modal = 0; browser_esc_modal_close(); }
+    }
+    if (esc_state == 2) {
+        if (c >= '0' && c <= '9') { esc_num = esc_num * 10 + (c - '0'); return; }
+        if (c == '~') {
+            esc_state = 0;
+            if (esc_num == 23) fullscreen_toggle();
+            else if (esc_num == 20) reader_toggle();
+            return;
+        }
+        esc_state = 0;
+        if (esc_num != 0) return;
         if (!page_mode)
             return;
         if (c == 'D') hist_back();
@@ -7342,11 +8018,13 @@ static void handle_key(unsigned char c)
         }
         return;
     }
-    if (esc_state == 3) {
-        esc_state = 0;
-        (void)c;
+    if (c == 27) {
+        esc_state = 1;
+        esc_modal = (menu_open || find_open || dl_open || img_mode ||
+                     field_active || addr_edit) ? 1 : 0;
         return;
     }
+    if (c == 18) { browser_reload(); return; }    /* Ctrl+R: reload */
     if (c == 6) {                      /* Ctrl+F: find in page */
         if (!find_open) {
             dl_open = 0;
@@ -7355,7 +8033,6 @@ static void handle_key(unsigned char c)
         return;
     }
     if (find_open) {
-        if (c == 27) { find_close_box(); return; }
         if (c == '\n' || c == '\r') { find_next_match(); return; }
         if (c == 8 || c == 127) {
             if (find_len > 0) {
@@ -7381,7 +8058,7 @@ static void handle_key(unsigned char c)
         return;
     }
     if (dl_open) {
-        if (c == 27 || c == 'j' || c == 'J' || c == 'd' || c == 'D') {
+        if (c == 'j' || c == 'J' || c == 'd' || c == 'D') {
             dl_toggle();
             return;
         }
@@ -7391,21 +8068,6 @@ static void handle_key(unsigned char c)
         }
         return;
     }
-    if (img_mode && c == 27) {
-        img_mode = 0;
-        scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
-        render_screen();
-        return;
-    }
-    if (field_active && c == 27) {
-        field_active = 0;
-        field_focus = 0;
-        scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
-        render_html(last_html);
-        render_screen();
-        return;
-    }
-    if (c == 27) { esc_state = 1; return; }
     if (c == 17)                       /* Ctrl+Q: close the browser */
         wc_exit(0);
     if (c == 20) { tab_new(); return; }          /* Ctrl+T */
@@ -7417,6 +8079,13 @@ static void handle_key(unsigned char c)
     /* Address editing and active form fields own Enter. The video shortcut
      * below only sees Enter once neither the bar nor a field is active. */
     if (addr_edit) {
+        if (c == 27 && last_html[0] != '\0') {
+            addr_edit = 0;
+            page_mode = 1;
+            scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
+            render_screen();
+            return;
+        }
         if (c == '\n') {
             if (addr_len > 0)
                 fetch_url(addr, 0);
@@ -7424,6 +8093,7 @@ static void handle_key(unsigned char c)
         }
         if (c == 8 || c == 127) {
             if (addr_len > 0) addr[--addr_len] = '\0';
+            render_screen();
             return;
         }
         if (c == 12) {
@@ -7431,6 +8101,7 @@ static void handle_key(unsigned char c)
              * has no selection, so it clears it and lets typing replace it. */
             addr_len = 0;
             addr[0] = '\0';
+            log_str("browser: shortcut ctrl+l", "");
             scopy(status, sizeof status, "MODE ADRESSE - NOUVELLE URL");
             render_screen();
             return;
@@ -7442,8 +8113,10 @@ static void handle_key(unsigned char c)
             render_screen();
             return;
         }
-        if (c >= 32 && c < 127)
+        if (c >= 32 && c < 127) {
             addr_insert((char)c);
+            render_screen();
+        }
         return;
     }
 
@@ -7469,6 +8142,7 @@ static void handle_key(unsigned char c)
         if (c == 12) {                 /* Ctrl+L starts a fresh address */
             addr_len = 0;
             addr[0] = '\0';
+            log_str("browser: shortcut ctrl+l", "");
         } else {
             addr_len = slen(addr);
         }
@@ -7562,7 +8236,7 @@ static void handle_key(unsigned char c)
         return;
     }
     if (c == 'r' || c == 'R') {
-        fetch_url(current_url[0] ? current_url : addr, 3);
+        browser_reload();
         return;
     }
     if (c >= '1' && c <= '9') {
@@ -7688,6 +8362,48 @@ static void home_page(void)
     render_screen();
 }
 
+/* Live page engine: timers, requestAnimationFrame and canvas 2D keep running
+ * after load. Runs at most once per 10 ms tick to stay cheap when idle. */
+static unsigned long js_live_last_tick;
+static void browser_js_live_poll(void)
+{
+    unsigned long tk = wc_ticks();
+    if (tk == js_live_last_tick)
+        return;
+    js_live_last_tick = tk;
+    if (img_mode)
+        return;
+    unsigned nl = br_js_live_pump(page, BR_PAGE_MAX);
+    if (nl != 0) {
+        plen = nl;
+        int sv = scroll;
+        render_html(page);
+        scroll = sv;
+        render_screen();
+    }
+    char jsnav[BR_URL_MAX], jspush[BR_URL_MAX];
+    jsnav[0] = '\0';
+    jspush[0] = '\0';
+    br_js_take_push(jspush, sizeof jspush);
+    br_js_take_navigation(jsnav, sizeof jsnav);
+    if (jspush[0] != '\0') {
+        say_url("browser: pushstate ", jspush);
+        scopy(addr, sizeof addr, jspush);
+        addr_len = slen(addr);
+        scopy(current_url, sizeof current_url, jspush);
+        current_secure = starts(jspush, "https://");
+        scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
+    } else if (jsnav[0] != '\0' && !seq(jsnav, current_url)) {
+        say_url("browser: js navigate ", jsnav);
+        fetch_url(jsnav, 0);
+        return;
+    }
+    if (br_js_live_canvas_dirty()) {
+        gfx_invalidate();
+        render_screen();
+    }
+}
+
 void _start(int argc, char **argv)
 {
     page[0] = '\0';
@@ -7742,13 +8458,23 @@ void _start(int argc, char **argv)
         if (got > 0) {
             for (long i = 0; i < got; i++)
                 handle_key(kb[i]);
+        } else if (esc_state == 1 && esc_modal) {
+            /* No byte followed the ESC: it was a real Escape key press. */
+            esc_state = 0;
+            esc_modal = 0;
+            browser_esc_modal_close();
         }
         struct wc_pointer_info pi;
-        if (wc_wm_pointer(&pi) == 0) {
+        if (browser_pointer_poll(&pi) == 0) {
+            browser_pointer_map(&pi);
             if (pi.clicked)
                 browser_pointer_click(&pi);
             if (pi.right_clicked)
                 browser_pointer_right_click(&pi);
+            if (pi.middle_clicked)
+                browser_pointer_middle_click(&pi);
+            browser_tab_drag_update(&pi);
+            gfx_hover_update(&pi);
         }
         long wd = wc_wm_wheel();
         if (wd != 0) {
@@ -7774,6 +8500,7 @@ void _start(int argc, char **argv)
         }
         gfx_pump_images();
         gfx_pump_css();
+        browser_js_live_poll();
         wc_sched_yield();
     }
     wc_exit(0);

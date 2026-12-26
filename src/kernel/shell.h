@@ -87,6 +87,8 @@ int  shell_program_exit_code(int slot);
 
 /* Paint a program's surface into a window body (no prompt, no cursor). */
 void shell_program_draw(int slot, int x, int y, int width, int height);
+/* Same, but stretch a raster frame over the whole body (fullscreen). */
+void shell_program_draw_fill(int slot, int x, int y, int width, int height);
 
 /* Run a .bat file from any path (desktop file association). */
 /* Win32 program window surface (v0.1.502): open a desktop window, hand it a

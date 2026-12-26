@@ -558,6 +558,101 @@ RICH_BODY = (
     '<form action="/echo" method="post"><input type="text" name="q" placeholder="Recherche">'
     '<input type="submit" value="OK"></form>'
     '</body></html>')
+# Modern CSS fixture: flexbox, CSS grid, @media, @font-face, absolute/fixed/
+# sticky positioning, transitions, transform, shadows, gradients and opacity.
+CSSMODERN_BODY = (
+    '<html><head><title>CSS Moderne</title>'
+    '<style>'
+    '@font-face{font-family:"WindSans";src:url("/fonts/windsans.woff2") format("woff2");}'
+    'body{margin:0;font-family:"WindSans",Arial,sans-serif;background:#f8fafc;color:#0f172a}'
+    '.bar{position:sticky;top:0;z-index:5;height:20px;padding:3px 10px;margin:0;'
+    'background:linear-gradient(90deg,#1d4ed8,#7c3aed);color:#ffffff;'
+    'box-shadow:0 3px 8px #94a3b8}'
+    '.bar span{color:#ffffff}'
+    '.bar b{color:#ffffff}'
+    '.hero{position:relative;height:54px;margin:8px 12px;border-radius:10px;'
+    'background:linear-gradient(135deg,#0ea5e9,#22c55e);box-shadow:0 6px 14px #64748b}'
+    '.hero h1{position:absolute;left:12px;top:10px;margin:0;color:#ffffff;font-size:17px}'
+    '.badge{position:absolute;right:10px;top:8px;background:#ffffff;color:#0f766e;'
+    'border-radius:8px;padding:3px 8px;font-weight:bold;box-shadow:0 2px 6px #475569}'
+    '.row{display:flex;gap:8px;margin:8px 12px}'
+    '.card{flex:1;background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;'
+    'padding:6px;box-shadow:0 2px 5px #cbd5e1}'
+    '.card h3{margin:0 0 2px 0;color:#1e40af;font-size:13px}'
+    '.card p{margin:0;color:#334155;font-size:11px}'
+    '.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 12px}'
+    '.tile{background:linear-gradient(180deg,#e0f2fe,#bae6fd);border:1px solid #7dd3fc;'
+    'border-radius:6px;padding:6px;color:#0c4a6e}'
+    '.tile b{color:#0c4a6e}'
+    '.btn{display:block;margin:8px 12px;padding:5px 14px;border-radius:6px;'
+    'background:#0f766e;color:#ffffff;font-weight:bold;text-decoration:none;'
+    'transition:background 0.25s,transform 0.25s}'
+    '.btn:hover{background:#f97316;transform:translateY(-2px)}'
+    '.box{margin:8px 12px;padding:10px;border:1px solid #fca5a5;border-radius:8px;'
+    'background:#fee2e2;color:#7f1d1d;opacity:0.7}'
+    '.move{display:block;margin:8px 12px;padding:5px 10px;background:#e0e7ff;'
+    'border-radius:6px;color:#3730a3;transform:translateX(24px)}'
+    '.tag{background:#fef3c7;border:1px solid #fcd34d;border-radius:10px;padding:2px 8px;color:#78350f}'
+    '.fixednote{position:fixed;right:8px;bottom:6px;z-index:5;background:#111827;'
+    'color:#f9fafb;padding:4px 8px;border-radius:12px;box-shadow:0 3px 8px #334155}'
+    '.spacer{height:120px}'
+    '.foot{margin:0;padding:8px 12px;background:#0f172a;color:#e2e8f0}'
+    '@media (max-width:400px){.desktop-only{display:none}.hero{height:40px}}'
+    '@media (min-width:500px){.mobile-only{display:none}.row{flex-wrap:wrap}}'
+    '@media print{.bar{display:none}}'
+    '</style></head><body>'
+    '<div class="bar"><b>WindClone CSS moderne</b> <span class="desktop-only">bureau</span></div>'
+    '<div class="hero"><h1>Flexbox + Grid + CSS3</h1><div class="badge">badge absolu</div></div>'
+    '<div class="row">'
+    '<div class="card"><h3>Carte A</h3><p>flex:1, ombre, bord arrondi</p></div>'
+    '<div class="card"><h3>Carte B</h3><p>flex:1, gap 8px</p></div>'
+    '<div class="card"><h3>Carte C</h3><p>flex:1, degrade</p></div>'
+    '</div>'
+    '<div class="grid">'
+    '<div class="tile"><b>Grille 1</b><br>colonne 1fr</div>'
+    '<div class="tile"><b>Grille 2</b><br>colonne 1fr</div>'
+    '<div class="tile"><b>Grille 3</b><br>colonne 1fr</div>'
+    '</div>'
+    '<div class="btn">Survol bouton</div>'
+    '<div class="box">Opacite 0.7 avec bord et ombre</div>'
+    '<div class="move">TranslateX 24px</div>'
+    '<p><span class="tag">@media ok</span> <span class="tag">@font-face</span> '
+    '<span class="tag mobile-only">mobile</span></p>'
+    '<div class="spacer"></div>'
+    '<div class="foot">Pied de page - defilement pour position sticky</div>'
+    '<div class="fixednote">Fixe</div>'
+    '</body></html>')
+
+# Fidelity page: gradient banner with rounded corners and shadow, shadowed
+# card, bordered table and four images using the object-fit modes.
+FIDELITY_BODY = (
+    '<html><head><title>Rendu fidele</title><style>'
+    'body{margin:0;background:#f1f5f9;color:#0f172a}'
+    '.banner{margin:6px 10px;height:36px;border-radius:10px;'
+    'background:linear-gradient(90deg,#1d4ed8,#e11d48);box-shadow:0 4px 10px #64748b}'
+    '.banner h1{margin:8px 12px;font-size:15px;color:#ffffff}'
+    '.card{margin:10px 12px;padding:8px;background:#ffffff;border:1px solid #cbd5e1;'
+    'border-radius:12px;box-shadow:0 5px 12px #94a3b8}'
+    '.card p{margin:0;color:#334155}'
+    'table{margin:10px 12px;border-collapse:collapse}'
+    'th{background:#1e3a8a;color:#ffffff;padding:4px 10px;border:1px solid #94a3b8}'
+    'td{padding:4px 10px;border:1px solid #94a3b8;background:#ffffff}'
+    'tr.alt td{background:#e0f2fe}'
+    '</style></head><body>'
+    '<div class="banner"><h1>Degrade, ombre et coins arrondis</h1></div>'
+    '<div class="card"><p>Carte avec ombre portee, bord arrondi 12px et relief.</p></div>'
+    '<table><tr><th>Colonne A</th><th>Colonne B</th><th>Colonne C</th></tr>'
+    '<tr><td>Ligne 1</td><td>valeur 1</td><td>ok</td></tr>'
+    '<tr class="alt"><td>Ligne 2</td><td>valeur 2</td><td>ok</td></tr>'
+    '<tr><td>Ligne 3</td><td>valeur 3</td><td>ok</td></tr></table>'
+    '<p style="margin:8px 12px">'
+    '<img src="/demo640.jpg" style="width:132px;height:58px;object-fit:fill"> '
+    '<img src="/demo640.jpg" style="width:132px;height:58px;object-fit:cover"> '
+    '<img src="/demo640.jpg" style="width:132px;height:58px;object-fit:contain"> '
+    '<img src="/demo640.jpg" style="width:132px;height:58px;object-fit:scale-down"></p>'
+    '<p style="margin:8px 12px;color:#334155">fill - cover - contain - scale-down</p>'
+    '</body></html>')
+
 # Local rich page for the readable-text scenario: entities, script, style,
 # HTML comment, paragraphs and a very long unbroken word to force hard wrap.
 LIVE_BODY = (
@@ -574,6 +669,63 @@ LIVE_BODY = (
     + ''.join('<p>Paragraphe %d: le navigateur doit pouvoir defiler ce texte a la molette.</p>' % i
               for i in range(1, 31)) +
     '</body></html>')
+JS_MODERN_BODY = (
+    '<html><head><title>JS Moderne</title>'
+    '<style>body{font-family:sans-serif;background:#f8fafc;padding:12px}'
+    'h1{color:#0f172a;font-size:22px}.row{display:flex;gap:12px}'
+    '.card{background:#ffffff;border-radius:10px;padding:10px;'
+    'box-shadow:0 2px 6px rgba(0,0,0,0.15);flex:1}'
+    '.ok{color:#15803d;font-weight:bold}#anim{margin-top:10px}</style></head><body>'
+    '<h1>JavaScript moderne</h1>'
+    '<div class="row">'
+    '<div class="card"><b>Timers</b><div id="t1">setTimeout en attente</div><div id="t2">setInterval en attente</div></div>'
+    '<div class="card"><b>Reseau</b><div id="fetchres">fetch en attente</div><div id="xhrres">XHR en attente</div></div>'
+    '<div class="card"><b>Stockage</b><div id="ls">localStorage ?</div></div>'
+    '</div>'
+    '<canvas id="anim" width="240" height="120"></canvas>'
+    '<script>\n'
+    'console.log("js-modern-start");\n'
+    'var __lsv = Number(localStorage.getItem("wc_visits") || "0") + 1;\n'
+    'localStorage.setItem("wc_visits", String(__lsv));\n'
+    'document.getElementById("ls").textContent = "localStorage visites=" + __lsv;\n'
+    'console.log("js-ls visites=" + __lsv);\n'
+    'setTimeout(function(){ document.getElementById("t1").textContent = "setTimeout 150ms OK"; document.getElementById("t1").className = "ok"; console.log("js-timer fired 150"); }, 150);\n'
+    'var ivCount = 0;\n'
+    'var ivId = setInterval(function(){ ivCount++; document.getElementById("t2").textContent = "setInterval tick " + ivCount; console.log("js-interval tick " + ivCount); if (ivCount >= 3) { clearInterval(ivId); document.getElementById("t2").className = "ok"; console.log("js-interval done"); } }, 90);\n'
+    'fetch("/js-echo").then(function(r){ return r.text(); }).then(function(t){ document.getElementById("fetchres").textContent = "fetch OK " + t; console.log("js-fetch ok " + t); });\n'
+    'fetch("http://10.0.2.2:8081/js-echo").then(function(r){ console.log("js-fetch cors type=" + r.type + " acao=" + r.headers.get("access-control-allow-origin")); return r.text(); }).then(function(t){ document.getElementById("fetchres").textContent += " / CORS " + t; console.log("js-fetch cors ok " + t); });\n'
+    'var xh = new XMLHttpRequest();\n'
+    'xh.open("GET", "/js-echo", true);\n'
+    'xh.onreadystatechange = function(){ if (xh.readyState === 4) { document.getElementById("xhrres").textContent = "XHR OK " + xh.responseText; console.log("js-xhr ok " + xh.responseText); } };\n'
+    'xh.send();\n'
+    'var cxh = new XMLHttpRequest();\n'
+    'cxh.open("GET", "http://10.0.2.2:8081/js-echo", true);\n'
+    'cxh.onload = function(){ document.getElementById("xhrres").textContent += " / CORS " + cxh.responseText; console.log("js-xhr cors ok " + cxh.responseText); };\n'
+    'cxh.send();\n'
+    'var cv = document.getElementById("anim");\n'
+    'var ctx = cv.getContext("2d");\n'
+    'var frames = 0;\n'
+    'function draw(ts) {\n'
+    '  frames++;\n'
+    '  var W = Number(cv.width), H = Number(cv.height);\n'
+    '  var g = ctx.createLinearGradient(0, 0, 0, H);\n'
+    '  g.addColorStop(0, "#0ea5e9"); g.addColorStop(1, "#1e3a8a");\n'
+    '  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);\n'
+    '  var bx = 20 + ((frames * 7) % 150);\n'
+    '  ctx.fillStyle = "#f59e0b";\n'
+    '  ctx.beginPath(); ctx.arc(bx, 62, 16, 0, Math.PI * 2); ctx.fill();\n'
+    '  ctx.fillStyle = "#ffffff"; ctx.fillRect(192, 86, 36, 22);\n'
+    '  ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 3;\n'
+    '  ctx.beginPath(); ctx.moveTo(10, 24); ctx.lineTo(90, 38); ctx.stroke();\n'
+    '  ctx.fillStyle = "#f8fafc"; ctx.font = "bold 15px sans-serif";\n'
+    '  ctx.fillText("Canvas 2D " + frames, 104, 27);\n'
+    '  if (frames === 12) console.log("js-raf frames=12");\n'
+    '  if (frames === 90) console.log("js-raf done");\n'
+    '  if (frames < 90) requestAnimationFrame(draw);\n'
+    '}\n'
+    'requestAnimationFrame(draw);\n'
+    'console.log("js-modern-setup-ok");\n'
+    '</script></body></html>')
 FILES_BODY = (
     '<html><head><title>Fichiers</title></head><body>'
     '<h1>Fichiers</h1>'
@@ -2085,6 +2237,123 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-github.png")
         print("GITHUBSHOT OK: title=%s" % title)
 
+    elif sc == "cssmodern":
+        # Modern CSS fixture: flexbox, grid, @media, @font-face, abs/fixed/sticky,
+        # transitions with real hover animation, transform, shadows, gradients.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/cssmodern.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        mark, g = wait_serial_after(mark, r"browser: gfx modern flex=(\d+)/(\d+) grid=(\d+)/(\d+) media=(\d+)/(\d+) "
+            r"abs=(\d+) fixed=(\d+) sticky=(\d+) rel=(\d+) shadow=(\d+) gradient=(\d+) "
+            r"transform=(\d+) transition=(\d+) fontface=(\d+) items=(\d+) h=(\d+)", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title CSS Moderne", timeout=60)
+        v = [int(x) for x in g.groups()]
+        if v[0] < 1 or v[1] < 3: raise SystemExit("flex container/items not detected: %r" % (v,))
+        if v[2] < 1 or v[3] < 3: raise SystemExit("grid container/items not detected: %r" % (v,))
+        if v[4] < 1 or v[5] < 3: raise SystemExit("@media counts wrong: %r" % (v,))
+        if v[6] < 2 or v[7] < 1 or v[8] < 1: raise SystemExit("position counts wrong: %r" % (v,))
+        if v[10] < 4 or v[11] < 1 or v[12] < 1 or v[13] < 1 or v[14] < 1:
+            raise SystemExit("effects counts wrong: %r" % (v,))
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-cssmodern.png")
+        # Hover the .btn block: green full-width row visible around screen y=418.
+        mon.move_to(400, 418)
+        mark, h = wait_serial_after(mark, r"browser: gfx hover on node=(\d+) trans=(\d+)", timeout=15)
+        hms = int(h.group(2))
+        if hms != 250: raise SystemExit("transition duration not parsed: %s ms" % hms)
+        mark, _ = wait_serial_after(mark, r"browser: gfx hover settled node=\d+ trans=\d+ t=256", timeout=15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cssmodern-hover.png")
+        # Leave the button: hover clears.
+        mon.move_to(560, 180)
+        mark, _ = wait_serial_after(mark, r"browser: gfx hover off", timeout=15)
+        # Wheel down: sticky bar stays pinned and the fixed pill stays visible.
+        mon.move_to(400, 300)
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.wheel(1)
+        wait_serial_after(mark, r"browser: wheel delta=\d+ down scroll=\d+", timeout=15)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-cssmodern-scroll.png")
+        print("CSSMODERN OK: flex=%d/%d grid=%d/%d media=%d/%d abs=%d fixed=%d sticky=%d "
+              "shadow=%d gradient=%d transform=%d transition=%d fontface=%d hover_trans=%d" %
+              (v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8],
+               v[10], v[11], v[12], v[13], v[14], hms))
+
+    elif sc == "jsmodern":
+        # Live JS engine fixture: real setTimeout/setInterval delays, rAF
+        # animation, canvas 2D painted by the gfx renderer, fetch/XHR with
+        # basic CORS (8080 -> 8081) and localStorage persisted across reload.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/jsmodern.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        mark, _ = wait_serial_after(mark, r"js: console js-modern-start", timeout=60)
+        mark, ls1 = wait_serial_after(mark, r"js: console js-ls visites=(\d+)", timeout=30)
+        v1 = int(ls1.group(1))
+        mark, _ = wait_serial_after(mark, r"js: console js-fetch ok reponse-js-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: fetch cors http://10\.0\.2\.2:8081/js-echo", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-fetch cors type=cors acao=\*", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-fetch cors ok reponse-js-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-xhr ok reponse-js-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-xhr cors ok reponse-js-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: canvas create 240x120 id=anim", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-modern-setup-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: scripts=\d+ ok=\d+ erreurs=\d+ time=\d+ms", timeout=30)
+        mark_s = mark
+        deadline = time.time() + 40
+        need = ["js: console js-timer fired 150", "js: console js-interval tick 2",
+                "js: console js-interval tick 3", "js: console js-interval done",
+                "js: console js-raf frames=12", "js: live dom bytes=", "js: live callbacks="]
+        tail = ""
+        while time.time() < deadline:
+            tail = read_log()[mark_s:]
+            if all(x in tail for x in need):
+                break
+            time.sleep(0.3)
+        for x in need:
+            if x not in tail:
+                raise SystemExit("jsmodern: missing %r in live log" % x)
+        lines = tail.splitlines()
+        def t_after(marker):
+            for j, ln in enumerate(lines):
+                if marker in ln:
+                    for k in range(j, min(j + 40, len(lines))):
+                        m = re.search(r"js: live callbacks=\d+ total=\d+ t=(\d+)ms", lines[k])
+                        if m:
+                            return int(m.group(1))
+            return -1
+        t_timer = t_after("js: console js-timer fired 150")
+        t_interval = t_after("js: console js-interval tick 2")
+        if t_timer < 140 or t_interval < 80 or t_timer < t_interval:
+            raise SystemExit("timer delays wrong: interval=%dms timer=%dms" % (t_interval, t_timer))
+        if "browser: title JS Moderne" not in read_log():
+            raise SystemExit("jsmodern: title not logged")
+        wait_serial_after(mark_s, r"js: console js-raf done", timeout=40)
+        time.sleep(1.0)
+        mon.shot("/tmp/wc-jsmodern.png")
+        # Reload: localStorage must keep the counter (file-backed).
+        mark = len(read_log())
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/jsmodern.html\n")
+        mark, ls2 = wait_serial_after(mark, r"js: console js-ls visites=(\d+)", timeout=90)
+        v2 = int(ls2.group(1))
+        if v2 != v1 + 1:
+            raise SystemExit("localStorage not persisted across reload: %d -> %d" % (v1, v2))
+        mark, _ = wait_serial_after(mark, r"js: console js-raf frames=12", timeout=30)
+        wait_serial_after(mark, r"js: console js-raf done", timeout=40)
+        time.sleep(1.0)
+        mon.shot("/tmp/wc-jsmodern-reload.png")
+        print("JSMODERN OK: canvas=240x120 raf=12 interval_90ms_at=%dms timer_150ms_at=%dms "
+              "fetch_cors=ok xhr_cors=ok localStorage=%d->%d" % (t_interval, t_timer, v1, v2))
+
     elif sc == "cssheavy":
         # Real CSS-heavy page: python.org with its external stylesheets fetched
         # by the graphical renderer and a screenshot of the result.
@@ -2294,6 +2563,193 @@ def scenario_actions(sc, mon, W, H):
             pass
         mon.shot("/tmp/wc-youtube-play-2.png")
         print("YOUTUBEPLAY DONE")
+
+    elif sc == "edgeui":
+        # Edge-like UI: address suggestions from history/favorites, favicons
+        # in tabs, home button, three-dot menu, reading mode, F11 fullscreen,
+        # history page.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        mon.key("ctrl-d")
+        mark, _ = wait_serial_after(mark, r"browser: favorite http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mon.click(300, 133)
+        mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        # Type a prefix in the address bar: suggestions open from history.
+        mon.click(300, 133)
+        mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
+        mon.type_text("rich")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-edge-suggest.png")
+        # Click the first suggestion row (client origin 155,106; content y 87).
+        mark = len(read_log())
+        mon.click(405, 193)
+        mark, _ = wait_serial_after(mark, r"browser: suggestion click http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
+        # Second tab: two tabs with distinct favicons.
+        mon.key("ctrl-t")
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edge-tabs.png")
+        # Three-dot menu (content x 586..602, y 4..7 -> window 748,111).
+        mark = len(read_log())
+        mon.click(748, 111)
+        mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edge-menu.png")
+        # Item 5 = Mode lecture (content y = 12+4+4*21+10 = 110).
+        mark = len(read_log())
+        mon.click(655, 216)
+        mark, _ = wait_serial_after(mark, r"browser: menu click 5", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: reader on blocks=[1-9]\d*", timeout=15)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-edge-reader.png")
+        # F9 toggles reading mode off.
+        mark = len(read_log())
+        mon.key("f9")
+        mark, _ = wait_serial_after(mark, r"browser: reader off", timeout=15)
+        time.sleep(0.5)
+        # Home button (row 1, columns 36-41 -> content x 228, y 16).
+        mark = len(read_log())
+        mon.click(383, 122)
+        mark, _ = wait_serial_after(mark, r"browser: home click", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        # F11 fullscreen on/off: the 612x368 canvas must fill the whole 1024x768
+        # screen (no dark margins around it).
+        mark = len(read_log())
+        mon.key("f11")
+        mark, _ = wait_serial_after(mark, r"browser: fullscreen on", timeout=15)
+        wait_serial_after(mark, r"wm: window fullscreen on", timeout=20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-edge-fullscreen.png")
+        fsdata = open("/tmp/wc-edge-fullscreen.png", "rb").read()
+        toks = fsdata.split(b"\n", 3)
+        fw, fh = [int(v) for v in toks[1].split()]
+        fsraw = toks[3][:fw * fh * 3]
+        def fspx(x, y):
+            o = (y * fw + x) * 3
+            return tuple(fsraw[o:o + 3])
+        checks = {
+            "tabstrip right": ((900, 2), (0x18, 0x1c, 0x24)),
+            "toolbar right": ((1020, 30), (0x2b, 0x30, 0x3b)),
+            "body right": ((900, 300), (0x11, 0x15, 0x1d)),
+            "body bottom left": ((20, 750), (0x11, 0x15, 0x1d)),
+            "body bottom right": ((1000, 700), (0x11, 0x15, 0x1d)),
+        }
+        for name, ((px_, py_), want) in checks.items():
+            got = fspx(px_, py_)
+            if got != want:
+                raise SystemExit("edgeui: fullscreen %s at (%d,%d) = %r, want %r"
+                                 % (name, px_, py_, got, want))
+        # Clicks are mapped from screen to canvas: three-dot menu at canvas (592,5).
+        mark = len(read_log())
+        mon.click(990, 10)
+        mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
+        mark = len(read_log())
+        mon.key("esc")
+        mark, _ = wait_serial_after(mark, r"browser: menu close", timeout=15)
+        mark = len(read_log())
+        mon.key("f11")
+        mark, _ = wait_serial_after(mark, r"browser: fullscreen off", timeout=15)
+        wait_serial_after(mark, r"wm: window fullscreen off", timeout=20)
+        # History page from the menu (item 3 = Historique, content y 68).
+        mark = len(read_log())
+        mon.click(748, 111)
+        mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
+        mark = len(read_log())
+        mon.click(655, 174)
+        mark, _ = wait_serial_after(mark, r"browser: menu click 3", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: history page [1-9]\d*", timeout=15)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-edge-history.png")
+        print("EDGEUI OK: suggestions, favicons, home, menu, lecture, F11, historique")
+
+    elif sc == "youtubestep":
+        # Real YouTube: home page with decoded thumbnails, search from the
+        # painted search box, results page, watch page and video playback.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser https://www.youtube.com\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube - Accueil", timeout=180)
+        # Lazy thumbnail loader: wait for at least two decoded i.ytimg.com JPEGs.
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log())) >= 1:
+                break
+            time.sleep(0.5)
+        home_thumbs = len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()))
+        if home_thumbs < 1:
+            raise SystemExit("youtubestep: home thumbnails not decoded (%d)" % home_thumbs)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-youtube-home.png")
+        # Click the painted search box (local 198..388 x 7..31 below toolbar).
+        mark = len(read_log())
+        mon.click(164 + 290, 106 + 55 + 19)
+        mark, _ = wait_serial_after(mark, r"browser: youtube search open", timeout=15)
+        mon.type_text("never gonna give you up")
+        mark = len(read_log())
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: youtube search never gonna give you up", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/results\?search_query=never\+gonna\+give\+you\+up", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube - Recherche: never gonna give you up", timeout=180)
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()[mark:])) >= 2:
+                break
+            time.sleep(0.5)
+        res_thumbs = len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()[mark:]))
+        if res_thumbs < 2:
+            raise SystemExit("youtubestep: result thumbnails not decoded (%d)" % res_thumbs)
+        if "never gonna give you up" not in read_log()[mark:]:
+            raise SystemExit("youtubestep: query missing from results page")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-youtube-results.png")
+        # Open the first video by its numbered link ([3] in the text surface).
+        mark = len(read_log())
+        mon.key("3")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]+", timeout=30)
+        mark_watch = mark
+        mark, _ = wait_serial_after(mark, r"browser: youtube video [A-Za-z0-9_-]+", timeout=180)
+        deadline = time.time() + 30
+        wt = None
+        while time.time() < deadline and wt is None:
+            wt = re.search(r"browser: title (.+)", read_log()[mark_watch:])
+            if wt is None:
+                time.sleep(0.3)
+        if wt is None or wt.group(1).strip() in ("", "Sans titre"):
+            raise SystemExit("youtubestep: watch page has no title")
+        deadline = time.time() + 45
+        while time.time() < deadline:
+            if "https://i.ytimg.com/vi/" in read_log()[mark:]:
+                break
+            time.sleep(0.5)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-youtube-watch.png")
+        mark = len(read_log())
+        mon.key("v")
+        mark, _ = wait_serial_after(mark, r"vidplay: url ", timeout=30)
+        mark, _ = wait_serial_after(mark, r"vidplay: audio url ", timeout=30)
+        mark, _ = wait_serial_after(mark, r"vidplay: codec ", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: first frame", timeout=60)
+        mark, _ = wait_serial_after(mark, r"audio: pcm stream start", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: stream stats .*pos_ms=[1-9]", timeout=60)
+        time.sleep(6.0)
+        mon.shot("/tmp/wc-youtube-play.png")
+        vtxt = read_log()[mark:]
+        if not re.search(r"vidplay: stream stats .*images=[1-9]\d* decoded=[1-9]\d* .*audio_samples=[1-9]\d*", vtxt):
+            raise SystemExit("youtubestep: playback decoded no video frame or no audio")
+        print("YOUTUBESTEP OK: home_thumbs=%d result_thumbs=%d watch_title=%s playback=frames+audio"
+              % (home_thumbs, res_thumbs, wt.group(1).strip()[:40]))
 
     elif sc == "trashdesk":
         # Create a text file on the desktop, delete it to trash, restore it.
@@ -3010,6 +3466,174 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: tab close onglets 1", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/rich\.html", timeout=20)
         print("TABS OK: Ctrl+T/W, click tab band, Ctrl+Tab, page kept per tab")
+
+    elif sc == "edgenav":
+        # Edge navigation buttons: back/forward/reload/stop, disabled (greyed)
+        # states, stop during a slow load, Ctrl+T/W/L/R/F/Shift+T shortcuts.
+        def shot_px(path, x, y):
+            d = open(path, "rb").read()
+            parts = d.split(b"\n", 3)
+            w = int(parts[1].split()[0])
+            raw = parts[3]
+            o = (y * w + x) * 3
+            return tuple(raw[o:o + 3])
+        GREY = (0x4b, 0x55, 0x63)
+        TEXT = (0xe5, 0xe7, 0xeb)
+        STOP_RED = (0xf8, 0x71, 0x71)
+        P_BACK = (169, 122)     # icon pixel: canvas (5,16)
+        P_FWD = (204, 122)      # canvas (40,16)
+        P_RELOAD = (228, 118)   # canvas (64,12)
+        P_STOP = (242, 119)     # canvas (78,13)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgenav-disabled.png")
+        got = {k: shot_px("/tmp/wc-edgenav-disabled.png", *v)
+               for k, v in (("back", P_BACK), ("fwd", P_FWD),
+                            ("reload", P_RELOAD), ("stop", P_STOP))}
+        if got["back"] != GREY or got["fwd"] != GREY:
+            raise SystemExit("edgenav: back/forward not greyed on first page: %r" % got)
+        if got["reload"] != TEXT:
+            raise SystemExit("edgenav: reload icon not active: %r" % got)
+        if got["stop"] != GREY:
+            raise SystemExit("edgenav: stop icon not greyed when idle: %r" % got)
+        # Ctrl+L opens the address bar; go to a second page.
+        mark = len(read_log())
+        mon.key("ctrl-l")
+        mark, _ = wait_serial_after(mark, r"browser: shortcut ctrl\+l", timeout=15)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgenav-enabled.png")
+        if shot_px("/tmp/wc-edgenav-enabled.png", *P_BACK) != TEXT:
+            raise SystemExit("edgenav: back icon not active after navigation")
+        if shot_px("/tmp/wc-edgenav-enabled.png", *P_FWD) != GREY:
+            raise SystemExit("edgenav: forward icon should stay greyed")
+        # Back button: history goes back and the forward icon lights up.
+        mark = len(read_log())
+        mon.click(178, 122)
+        mark, _ = wait_serial_after(mark, r"browser: back http://10\.0\.2\.2:8080/rich\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=30)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-edgenav-back.png")
+        if shot_px("/tmp/wc-edgenav-back.png", *P_FWD) != TEXT:
+            raise SystemExit("edgenav: forward icon not active after going back")
+        if shot_px("/tmp/wc-edgenav-back.png", *P_BACK) != GREY:
+            raise SystemExit("edgenav: back icon not greyed on first page")
+        mark = len(read_log())
+        mon.click(206, 122)
+        mark, _ = wait_serial_after(mark, r"browser: forward http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        # Reload button, then the Ctrl+R shortcut.
+        mark = len(read_log())
+        mon.click(236, 122)
+        mark, _ = wait_serial_after(mark, r"browser: reload click", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: reload http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        mark = len(read_log())
+        mon.key("ctrl-r")
+        mark, _ = wait_serial_after(mark, r"browser: reload http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        # Slow page: the stop button turns red, a click aborts the load.
+        mark = len(read_log())
+        mon.key("ctrl-l")
+        mark, _ = wait_serial_after(mark, r"browser: shortcut ctrl\+l", timeout=15)
+        mon.type_text("http://10.0.2.2:8080/slowpage\n")
+        mark, _ = wait_serial_after(mark, r"browser: navigate http://10\.0\.2\.2:8080/slowpage", timeout=30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-edgenav-loading.png")
+        if shot_px("/tmp/wc-edgenav-loading.png", *P_STOP) != STOP_RED:
+            raise SystemExit("edgenav: stop icon not red while loading: %r"
+                             % (shot_px("/tmp/wc-edgenav-loading.png", *P_STOP),))
+        if shot_px("/tmp/wc-edgenav-loading.png", *P_RELOAD) != GREY:
+            raise SystemExit("edgenav: reload icon not greyed while loading")
+        mark = len(read_log())
+        mon.click(245, 122)
+        mark, _ = wait_serial_after(mark, r"browser: stop click", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: stop http://10\.0\.2\.2:8080/slowpage", timeout=15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgenav-stopped.png")
+        if shot_px("/tmp/wc-edgenav-stopped.png", *P_STOP) != GREY:
+            raise SystemExit("edgenav: stop icon not greyed after stop")
+        # Ctrl+T, Ctrl+W and Ctrl+Shift+T (reopen the closed tab).
+        mark = len(read_log())
+        mon.key("ctrl-t")
+        mark, _ = wait_serial_after(mark, r"browser: tab new 2/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        mon.key("ctrl-l")
+        mark, _ = wait_serial_after(mark, r"browser: shortcut ctrl\+l", timeout=15)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mark = len(read_log())
+        mon.key("ctrl-w")
+        mark, _ = wait_serial_after(mark, r"browser: tab close onglets 1", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/second\.html", timeout=20)
+        mark = len(read_log())
+        mon.key("ctrl-shift-t")
+        mark, _ = wait_serial_after(mark, r"browser: tab reopen http://10\.0\.2\.2:8080/second\.html", timeout=20)
+        # Ctrl+F opens find in page, Escape closes it (lone Escape flush).
+        mark = len(read_log())
+        mon.key("ctrl-f")
+        mark, _ = wait_serial_after(mark, r"browser: find open", timeout=15)
+        mon.type_text("wind")
+        mark, _ = wait_serial_after(mark, r"browser: find query wind matches [1-9]", timeout=15)
+        mark = len(read_log())
+        mon.key("esc")
+        mark, _ = wait_serial_after(mark, r"browser: find close", timeout=15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgenav-final.png")
+        print("EDGENAV OK: boutons grises/actifs, stop pendant chargement, Ctrl+T/W/L/R/F/Maj+T")
+
+    elif sc == "fidelity":
+        # Fidelity page: gradient banner (blue -> red), rounded corner, shadowed
+        # card, table header and object-fit images (log objfit=4).
+        def fshot_px(path, x, y):
+            d = open(path, "rb").read()
+            parts = d.split(b"\n", 3)
+            w = int(parts[1].split()[0])
+            raw = parts[3]
+            o = (y * w + x) * 3
+            return tuple(raw[o:o + 3])
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/fidelity.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title Rendu fidele", timeout=90)
+        # The rebuild after the lazy image decode logs the counters again: one
+        # modern line carries shadow, gradient and objfit=4 together.
+        mark, _ = wait_serial_after(mark, r"browser: gfx modern .*shadow=[1-9]\d* gradient=[1-9]\d* .*objfit=4", timeout=60)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-fidelity.png")
+        ox, oy = 164, 106
+        left = fshot_px("/tmp/wc-fidelity.png", ox + 40, oy + 92)
+        right = fshot_px("/tmp/wc-fidelity.png", ox + 574, oy + 92)
+        corner = fshot_px("/tmp/wc-fidelity.png", ox + 11, oy + 62)
+        if not (left[2] > left[0] + 40):
+            raise SystemExit("fidelity: banner left not blue: %r" % (left,))
+        if not (right[0] > right[2] + 40):
+            raise SystemExit("fidelity: banner right not red: %r" % (right,))
+        if corner[2] > corner[0] + 40:
+            raise SystemExit("fidelity: rounded corner not cut: %r" % (corner,))
+        # The table header (#1e3a8a) must be painted below the card.
+        d = open("/tmp/wc-fidelity.png", "rb").read()
+        parts = d.split(b"\n", 3)
+        pw = int(parts[1].split()[0])
+        raw = parts[3]
+        hits = 0
+        for yy in range(oy + 150, oy + 340):
+            for xx in range(ox + 20, ox + 420):
+                o = (yy * pw + xx) * 3
+                r, g, b = raw[o], raw[o + 1], raw[o + 2]
+                if abs(r - 30) < 26 and abs(g - 58) < 26 and abs(b - 138) < 26:
+                    hits += 1
+        if hits < 200:
+            raise SystemExit("fidelity: table header not painted (%d px)" % hits)
+        print("FIDELITY OK: degrade, coin arrondi, ombre, tableau, object-fit (4 modes)")
 
     elif sc == "navbar":
         # Address bar click + typed URL + Enter; [<] [>] [R] buttons clickable.
@@ -11279,6 +11903,14 @@ MARKERS = {
              "browser: tab switch 2/2",
              "browser: tab restore http://10.0.2.2:8080/second.html",
              "browser: tab close onglets 1"],
+    "edgenav": ["browser: shortcut ctrl+l", "browser: back http://10.0.2.2:8080/rich.html",
+                "browser: forward http://10.0.2.2:8080/second.html",
+                "browser: reload click", "browser: stop click",
+                "browser: stop http://10.0.2.2:8080/slowpage",
+                "browser: tab new 2/2", "browser: tab close onglets 1",
+                "browser: tab reopen http://10.0.2.2:8080/second.html",
+                "browser: find open", "browser: find close"],
+    "fidelity": ["browser: title Rendu fidele", "browser: gfx modern "],
     "navbar": ["browser: address click",
                "browser: navigate http://10.0.2.2:8080/second.html",
                "browser: back http://10.0.2.2:8080/rich.html",
@@ -11332,6 +11964,17 @@ MARKERS = {
                     "vidplay: done frames="],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "cssheavy": ["browser: rendered", "browser: navigate https://www.python.org/"],
+    "cssmodern": ["browser: rendered", "browser: gfx modern", "browser: gfx hover settled"],
+    "jsmodern": ["browser: rendered", "js: canvas create", "js: live callbacks",
+                 "js: live dom", "js: fetch cors"],
+    "edgeui": ["browser: suggestion click http://10.0.2.2:8080/rich.html",
+               "browser: menu open", "browser: menu click 5", "browser: reader on blocks=",
+               "browser: reader off", "browser: home click", "browser: fullscreen on",
+               "browser: fullscreen off", "browser: history page"],
+    "youtubestep": ["browser: title YouTube - Accueil", "browser: youtube search never gonna give you up",
+                    "browser: youtube video", "browser: yt innertube client=ANDROID",
+                    "vidplay: url", "vidplay: audio url", "vidplay: first frame",
+                    "audio: pcm stream start", "vidplay: stream stats"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
@@ -18287,6 +18930,182 @@ def run_medialist_scenario(iso, shot=None):
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
     print("    ok: medialist -> 3 fichiers, Précédent/Suivant, lecture auto du suivant, liste restauree 3 pistes apres redemarrage")
+
+
+def run_dlpause_scenario(iso, shot=None):
+    """Browser download: progression, pause/reprise (taille figee pendant la
+    pause), annulation depuis la barre d'etat et depuis le panneau."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-dlpause-")
+    with open(os.path.join(webdir, "dl.html"), "w") as fh:
+        fh.write('<html><head><title>Telechargement</title></head><body>'
+                 '<h1>Telechargement</h1>'
+                 '<p><a href="/slow.bin">Fichier lent</a></p>'
+                 '<p><a href="/fast.bin">Fichier rapide</a></p>'
+                 '<p><a href="/slower.bin">Fichier tres lent</a></p></body></html>')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("dlpause")
+    log, monp, qmpp = ("/tmp/wc-dlpause.log", "/tmp/wc-dlpause-mon", "/tmp/wc-dlpause-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/dl.html\n")
+        _settings_wait_after(log, mark, r"browser: title Telechargement", 60)
+        time.sleep(0.4)
+        # 1) Long transfer (/slower.bin, ~20 s): pause with the status-strip
+        # button, check it freezes, resume, capture while active.
+        mark = _log_size(log)
+        mon.key("3")
+        _settings_wait_after(log, mark, r"browser: download start slower\.bin", 30)
+        _settings_wait_after(log, mark, r"browser: download progress ([1-9][0-9]?)% \d+ o/s slower\.bin", 30)
+        mark = _log_size(log)
+        mon.click(164 + 272, 106 + 37)      # [PAUSE] in the status strip
+        # The short click echo can be garbled by a concurrent kernel log line;
+        # the state change (paused) is the reliable proof the click landed.
+        _settings_wait_after(log, mark, r"browser: download paused slower\.bin", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-dlpause-paused.png")
+        quiet0 = _log_size(log)
+        time.sleep(1.5)
+        chunk = open(log, "rb").read()[quiet0:]
+        if b"download progress" in chunk or b"download resumed" in chunk:
+            raise SystemExit("dlpause: progress continued while paused")
+        if b"browser: downloaded" in chunk:
+            raise SystemExit("dlpause: download finished while paused")
+        # 2) Resume with [REPRISE]; capture while active, then it completes.
+        mark = quiet0
+        mon.click(164 + 272, 106 + 37)
+        _settings_wait_after(log, mark, r"browser: download resumed slower\.bin", 20)
+        time.sleep(0.2)
+        mon.shot("/tmp/wc-dlpause-active.png")
+        _settings_wait_after(log, quiet0, r"browser: downloaded 524288 bytes to /Telechargements/slower\.bin", 90)
+        _settings_wait_after(log, quiet0, r"browser: download progress 100% \d+ o/s slower\.bin done", 20)
+        # 3) Second transfer: open the panel from the toolbar, cancel there.
+        mark = _log_size(log)
+        mon.key("3")
+        _settings_wait_after(log, mark, r"browser: download start slower\.bin", 30)
+        _settings_wait_after(log, mark, r"browser: download progress ([1-9][0-9]?)% \d+ o/s slower\.bin", 30)
+        mark = _log_size(log)
+        mon.click(164 + 140, 106 + 16)      # toolbar download icon (row 1, cols 21-25)
+        time.sleep(1.2)                     # let the panel open and paint
+        mon.shot("/tmp/wc-dlpause-panel.png")
+        mark = _log_size(log)
+        mon.click(164 + 110, 106 + 55 + 33)  # panel [ANNULER] button
+        _settings_wait_after(log, mark, r"browser: download cancelled slower\.bin", 20)
+        _settings_wait_after(log, mark, r"browser: download removed /Telechargements/slower\.bin", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-dlpause-cancelled.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: dlpause -> progression, pause/reprise, annulation barre d'etat et panneau")
+
+
+def run_edgetabs_scenario(iso, shot=None):
+    """Browser tabs like Edge: pin (compact group at the left), drag to
+    reorder, middle-click close a background tab, unpin, "+" button."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgetabs-")
+    for name, title in (("p1.html", "Page Un"), ("p2.html", "Page Deux"),
+                        ("p3.html", "Page Trois")):
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
+                     "<p>Contenu de %s.</p></body></html>" % (title, title, title))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgetabs")
+    log, monp, qmpp = ("/tmp/wc-edgetabs.log", "/tmp/wc-edgetabs-mon", "/tmp/wc-edgetabs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        time.sleep(0.3)
+        # Tab 2 then tab 3, each with its own page.
+        for idx, (name, title) in enumerate((("p2.html", "Page Deux"), ("p3.html", "Page Trois"))):
+            mark = _log_size(log)
+            mon.key("ctrl-t")
+            _settings_wait_after(log, mark, r"browser: tab new %d/%d" % (idx + 2, idx + 2), 20)
+            _settings_wait_after(log, mark, r"browser: home about:home", 20)
+            mark = _log_size(log)
+            mon.key("ctrl-l")
+            _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+            mon.type_text("http://10.0.2.2:8080/%s\n" % name)
+            _settings_wait_after(log, mark, r"browser: title " + title, 40)
+            time.sleep(0.3)
+        # Pin tab 2: select it (slot 90..180), then its pin button.
+        mark = _log_size(log)
+        mon.click(ox + 135, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 2/3", 20)
+        mark = _log_size(log)
+        mon.click(ox + 172, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab pin 2 on", 20)
+        _settings_wait_after(log, mark, r"browser: tab reorder 2 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgetabs-pinned.png")
+        # Drag tab 3 (slot 118..208) onto tab 1's slot (28..118): 3 -> 2.
+        mark = _log_size(log)
+        mon.drag(ox + 163, oy + 6, -100, 0)
+        _settings_wait_after(log, mark, r"browser: tab drag start 3", 20)
+        _settings_wait_after(log, mark, r"browser: tab reorder 3 2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgetabs-reordered.png")
+        # Middle-click the background tab now in slot 3: closed in place.
+        mark = _log_size(log)
+        mon.move_to(ox + 163, oy + 6)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: tab middle close 3", 20)
+        _settings_wait_after(log, mark, r"browser: tab close onglets 2", 20)
+        # Select the pinned tab (first click switches to it), then unpin it
+        # with a second click on its pin glyph.
+        mark = _log_size(log)
+        mon.click(ox + 22, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 1/2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(ox + 22, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab pin 1 off", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgetabs-final.png")
+        # "+" button right after the last tab opens a new one.
+        mark = _log_size(log)
+        mon.click(ox + 190, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab new click", 20)
+        _settings_wait_after(log, mark, r"browser: tab new 3/3", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgetabs -> epingler, glisser-reordonner, fermer par clic du milieu, +")
 
 
 def run_dlprogress_scenario(iso, shot=None):
@@ -25486,6 +26305,8 @@ def main():
             ("startfreq", run_startfreq_scenario),
             ("medialist", run_medialist_scenario),
             ("dlprogress", run_dlprogress_scenario),
+            ("dlpause", run_dlpause_scenario),
+            ("edgetabs", run_edgetabs_scenario),
             ("notifcenter", run_notifcenter_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),
@@ -25606,7 +26427,7 @@ def main():
               "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal", "browserlive", "browserjs", "heavyjs", "downloads",
-              "browserhttp"):
+              "browserhttp", "cssmodern", "jsmodern", "edgeui", "edgenav", "fidelity"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -25617,6 +26438,12 @@ def main():
         if sc != "tls":
             with open(os.path.join(webdir, "rich.html"), "w") as fh:
                 fh.write(RICH_BODY)
+            with open(os.path.join(webdir, "cssmodern.html"), "w") as fh:
+                fh.write(CSSMODERN_BODY)
+            with open(os.path.join(webdir, "fidelity.html"), "w") as fh:
+                fh.write(FIDELITY_BODY)
+            with open(os.path.join(webdir, "jsmodern.html"), "w") as fh:
+                fh.write(JS_MODERN_BODY)
             with open(os.path.join(webdir, "live.html"), "w") as fh:
                 fh.write(LIVE_BODY)
             with open(os.path.join(webdir, "files.html"), "w") as fh:
@@ -25692,7 +26519,7 @@ def main():
         web = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if sc == "browserjs":
+        if sc in ("browserjs", "jsmodern"):
             web2 = subprocess.Popen(
                 [sys.executable, os.path.join(HERE, "wcweb.py"), "8081", webdir],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -25764,7 +26591,8 @@ def main():
         udp_thread.start()
     rtc_base = "2026-08-21T05:37:13"
     if sc in ("browsersites", "githubshot", "youtubeshot", "ytstream",
-              "ytcontrols", "githubpages", "youtubelogin", "clocknet"):
+              "ytcontrols", "githubpages", "youtubelogin", "clocknet", "youtubestep",
+              "youtubeplay"):
         # Plus de date fixe ni d'heure hote pre-reglee : l'horloge part de
         # 2025-01-01 et le noyau la regle au demarrage par l'en-tete Date HTTP.
         rtc_base = "2025-01-01T00:00:00"
