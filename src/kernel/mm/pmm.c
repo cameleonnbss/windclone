@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "pmm.h"
+#include "buddy.h"
 #include "serial.h"
 #include "string.h"
 #include "log.h"       /* kerror: report frame exhaustion in the error journal */
@@ -18,7 +19,6 @@ static uint8_t bitmap[PMM_MAX_FRAMES / 8];
 
 static uint64_t hhdm;            /* HHDM offset, cached for translations   */
 static uint64_t top_frame;       /* first frame *above* managed RAM        */
-static uint64_t cursor = 1;      /* last-fit allocation: scan downwards    */
 static uint64_t free_frames;     /* allocatable frames right now           */
 static uint64_t total_frames;
 
@@ -94,7 +94,10 @@ void pmm_init(struct limine_memmap_response *memmap,
     for (uint64_t a = kphys_start; a < kphys_end; a += FRAME_SIZE)
         set_used(a / FRAME_SIZE);
 
-    cursor = top_frame - 1;               /* last-fit: start at the top */
+    /* Toutes les reservations sont posees : ranger les pages libres en
+     * blocs buddy (ordre 0..BUDDY_MAX_ORDER). Le repere de pmm reste la
+     * source de verite pour free_frames et pour pmm_free_frames(). */
+    buddy_init(hhdm, top_frame, is_used, set_used, set_free);
 
     serial_write("pmm: frames=");
     serial_write_dec(total_frames);
@@ -105,19 +108,28 @@ void pmm_init(struct limine_memmap_response *memmap,
     serial_write(" MiB)\n");
 }
 
+uint64_t pmm_alloc_order(unsigned order)
+{
+    uint64_t f = buddy_alloc_order((int)order);
+    if (f == 0) {
+        if (order == 0)
+            kerror("OOM pmm_alloc_frame exhausted (free %u frames)",
+                   (unsigned)free_frames);
+        return 0;
+    }
+    return f * FRAME_SIZE;
+}
+
+void pmm_free_order(uint64_t phys, unsigned order)
+{
+    if (phys == 0)
+        return;
+    buddy_free_order(phys / FRAME_SIZE, (int)order);
+}
+
 uint64_t pmm_alloc_frame(void)
 {
-    /* scan downwards from the cursor (last-fit) for a free frame */
-    for (uint64_t f = cursor; f >= 1; f--) {
-        if (!is_used(f)) {
-            set_used(f);
-            cursor = (f >= 1) ? f - 1 : 1;
-            return f * FRAME_SIZE;
-        }
-    }
-    kerror("OOM pmm_alloc_frame exhausted (free %u frames)",
-           (unsigned)free_frames);
-    return 0;                             /* out of memory */
+    return pmm_alloc_order(0);
 }
 
 uint64_t pmm_alloc_frame_below(uint64_t max_phys)
@@ -125,13 +137,8 @@ uint64_t pmm_alloc_frame_below(uint64_t max_phys)
     uint64_t limit = max_phys / FRAME_SIZE;
     if (limit > top_frame)
         limit = top_frame;
-    for (uint64_t f = 1; f < limit; f++) {
-        if (!is_used(f)) {
-            set_used(f);
-            return f * FRAME_SIZE;
-        }
-    }
-    return 0;
+    uint64_t f = buddy_alloc_below(0, limit);
+    return f ? f * FRAME_SIZE : 0;
 }
 
 void pmm_free_frame(uint64_t phys)
@@ -141,9 +148,7 @@ void pmm_free_frame(uint64_t phys)
     uint64_t f = phys / FRAME_SIZE;
     if (f >= top_frame)
         return;                           /* outside managed RAM: ignore */
-    set_free(f);
-    if (f > cursor)
-        cursor = f;                       /* let last-fit climb back up */
+    buddy_free_order(f, 0);
 }
 
 void *pmm_phys_to_virt(uint64_t phys)
@@ -158,3 +163,21 @@ uint64_t pmm_virt_to_phys(void *virt)
 
 uint64_t pmm_total_frames(void) { return total_frames; }
 uint64_t pmm_free_frames(void)  { return free_frames; }
+
+/* Statistiques par zone : compte les pages gerees et libres dans
+ * [lo_phys, hi_phys). Utilise par mm/zones.c et la commande mmstats. */
+void pmm_range_stats(uint64_t lo_phys, uint64_t hi_phys,
+                     uint64_t *total, uint64_t *free_out)
+{
+    uint64_t lo = lo_phys / FRAME_SIZE;
+    uint64_t hi = hi_phys / FRAME_SIZE;
+    if (lo > top_frame) lo = top_frame;
+    if (hi > top_frame) hi = top_frame;
+    uint64_t t = hi > lo ? hi - lo : 0;
+    uint64_t fr = 0;
+    for (uint64_t f = lo; f < hi; f++)
+        if (!is_used(f))
+            fr++;
+    if (total) *total = t;
+    if (free_out) *free_out = fr;
+}
