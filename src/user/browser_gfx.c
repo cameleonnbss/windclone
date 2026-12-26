@@ -4203,9 +4203,11 @@ static void g_log_modern(void)
     p = g_log_txt(p, " transform="); p = g_log_int(p, g_n_transform);
     p = g_log_txt(p, " transition="); p = g_log_int(p, g_n_transition);
     p = g_log_txt(p, " fontface="); p = g_log_int(p, g_n_fontface);
-    p = g_log_txt(p, " objfit="); p = g_log_int(p, g_n_objectfit);
     p = g_log_txt(p, " items="); p = g_log_int(p, g_items_n);
     p = g_log_txt(p, " h="); p = g_log_int(p, g_page_h);
+    /* Appended last so existing readers of the prefix (… fontface=N items=M
+     * h=H) keep matching the same positions. */
+    p = g_log_txt(p, " objfit="); p = g_log_int(p, g_n_objectfit);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
