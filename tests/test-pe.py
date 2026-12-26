@@ -376,6 +376,20 @@ def main():
                 what="ExitThread contender code 203")
         require(r"pe-threads: contention ok, 3 contenders serialized", start=mark,
                 what="critical section serialized 3 contenders")
+        tp = require(r"pe-threads: timer preemption counter=(\d+) wait=0 exitcode=55",
+                     start=mark, timeout=40.0,
+                     what="pure compute worker preempted by the timer tick, exit code 55")
+        if int(tp.group(1)) < 1000:
+            raise SystemExit("test-pe: pure compute counter only %s" % tp.group(1))
+        require(r"win32: CreateMutexA -> handle 0x3\d+", start=mark, what="CreateMutexA")
+        require(r"win32: ReleaseMutex wakes waiters", start=mark, what="ReleaseMutex woke a waiter")
+        require(r"win32: CreateEventA -> handle 0x3\d+", start=mark, what="CreateEventA")
+        require(r"win32: SetEvent wakes waiters", start=mark, what="SetEvent woke the waiter")
+        require(r"win32: CreateSemaphoreA -> handle 0x3\d+", start=mark, what="CreateSemaphoreA")
+        require(r"win32: ReleaseSemaphore wakes waiters", start=mark, what="ReleaseSemaphore woke waiters")
+        require(r"pe-threads: sync mutex_total=2 event=0,258 sem=0,0,258", start=mark,
+                timeout=40.0, what="mutex/event/semaphore and timed waits (258 = WAIT_TIMEOUT)")
+        require(r"pe-threads: sync ok", start=mark, what="sync summary ok")
         require(r"win32: CreateWindowExA hwnd 0x[0-9a-f]+ 320x160 title 'Win32 Threads PE'",
                 start=mark, what="CreateWindowExA 320x160 Win32 Threads PE")
         require(r"win32: WM_PAINT hwnd 0x[0-9a-f]+", start=mark,

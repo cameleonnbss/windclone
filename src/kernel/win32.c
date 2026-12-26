@@ -123,6 +123,7 @@ static uint64_t wt_create_thread(uint64_t start, uint64_t param,
 #define WT_WAIT_SLEEP  1
 #define WT_WAIT_THREAD 2
 #define WT_WAIT_CS     3
+#define WT_WAIT_SYNC   4
 
 #define WAIT_OBJECT_0  0x00000000ULL
 #define WAIT_TIMEOUT   0x00000102ULL
@@ -152,6 +153,88 @@ static int th_next_tid = 2;
 static int th_started;         /* 1 once CreateThread has run */
 static uint8_t th_fx_default[512] __attribute__((aligned(16)));
 static int th_thunk_mapped;
+static void wt_ready(struct wthread *t, uint64_t ret);
+
+/* Sync objects (v0.1.561): mutex, event, semaphore. Handles start at 0x3000
+ * so they never collide with thread handles (the small tid). */
+#define WS_MUTEX 1
+#define WS_EVENT 2
+#define WS_SEM   3
+#define WS_MAX   16
+struct wsync {
+    int used, type, manual, set, count, max, rec;
+    uint32_t owner;
+    uint64_t handle;
+};
+static struct wsync wsyncs[WS_MAX];
+static uint64_t ws_next_handle = 0x3000;
+
+static struct wsync *ws_find(uint64_t h)
+{
+    for (unsigned i = 0; i < WS_MAX; i++)
+        if (wsyncs[i].used && wsyncs[i].handle == h)
+            return &wsyncs[i];
+    return NULL;
+}
+
+static uint64_t ws_create(int type, int manual, int count, int max,
+                          uint32_t owner)
+{
+    for (unsigned i = 0; i < WS_MAX; i++) {
+        if (!wsyncs[i].used) {
+            struct wsync *s = &wsyncs[i];
+            memset(s, 0, sizeof *s);
+            s->used = 1;
+            s->type = type;
+            s->manual = manual;
+            s->count = count;
+            s->max = max;
+            s->owner = owner;
+            s->rec = owner ? 1 : 0;
+            s->handle = ws_next_handle++;
+            return s->handle;
+        }
+    }
+    return 0;
+}
+
+/* Take the object `h` for thread `tid` if it is free/signalled. */
+static int ws_try(uint64_t h, uint32_t tid)
+{
+    struct wsync *s = ws_find(h);
+    if (s == NULL)
+        return 0;
+    if (s->type == WS_MUTEX) {
+        if (s->owner == 0) { s->owner = tid; s->rec = 1; return 1; }
+        if (s->owner == tid) { s->rec++; return 1; }
+        return 0;
+    }
+    if (s->type == WS_EVENT) {
+        if (!s->set)
+            return 0;
+        if (!s->manual)
+            s->set = 0;
+        return 1;
+    }
+    if (s->count > 0) {
+        s->count--;
+        return 1;
+    }
+    return 0;
+}
+
+/* Wake every thread blocked on `h` that can now take the object. */
+static void ws_wake(uint64_t h)
+{
+    for (unsigned i = 0; i < PE_MAX_WTHREADS; i++) {
+        struct wthread *t = &threads[i];
+        if (t->used && t->state == WT_BLOCKED && t->wait_kind == WT_WAIT_SYNC &&
+            t->wait_arg == h) {
+            if (ws_try(h, (uint32_t)t->tid))
+                wt_ready(t, WAIT_OBJECT_0);
+        }
+    }
+}
 
 /* Pages mapped for threads inside the Win32 runtime (thunk page, stacks, TEB
  * and TLS pages). Freed in win32_end(); the PE loader never sees them. */
@@ -235,6 +318,8 @@ static void wt_wake_deadlines(uint64_t now)
         if (t->wait_kind == WT_WAIT_SLEEP)
             wt_ready(t, 0);
         else if (t->wait_kind == WT_WAIT_THREAD)
+            wt_ready(t, WAIT_TIMEOUT);
+        else if (t->wait_kind == WT_WAIT_SYNC)
             wt_ready(t, WAIT_TIMEOUT);
     }
 }
@@ -1214,8 +1299,27 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         uint64_t h = a1;
         uint64_t ms = a2;
         struct wthread *t = wt_find_handle(h);
-        if (t == NULL)
-            return (int64_t)WAIT_FAILED;
+        if (t == NULL) {
+            if (ws_find(h) == NULL)
+                return (int64_t)WAIT_FAILED;
+            if (ws_try(h, wt_tid())) {
+                serial_write("win32: WaitForSingleObject sync acquired\n");
+                return (int64_t)WAIT_OBJECT_0;
+            }
+            if (ms == 0)
+                return (int64_t)WAIT_TIMEOUT;
+            uint64_t ds = 0;
+            if (ms != WAIT_INFINITE) {
+                uint64_t ts = (ms + 9) / 10;
+                ds = timer_ticks() + (ts ? ts : 1);
+            }
+            serial_write("win32: WaitForSingleObject sync blocks tid ");
+            serial_write_dec((uint64_t)wt_tid());
+            serial_write("\n");
+            wt_block_and_switch(f, WT_WAIT_SYNC, h, ds, WAIT_TIMEOUT);
+            *upcalled = 1;
+            return 0;
+        }
         if (t->state == WT_EXITED) {
             serial_write("win32: WaitForSingleObject ");
             serial_write_hex(h);
@@ -1293,6 +1397,94 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 0;
     case WIN32_API_GetCurrentThreadId:
         return (int64_t)wt_tid();
+
+    /* --- kernel32: mutex, event, semaphore, thread exit code (v0.1.561) - */
+    case WIN32_API_CreateMutexA: {
+        uint32_t owner = (a2 != 0) ? (uint32_t)wt_tid() : 0;
+        uint64_t h = ws_create(WS_MUTEX, 0, 0, 0, owner);
+        if (h != 0) {
+            serial_write("win32: CreateMutexA -> handle ");
+            serial_write_hex(h);
+            serial_write("\n");
+        }
+        return (int64_t)h;
+    }
+    case WIN32_API_ReleaseMutex: {
+        struct wsync *s = ws_find(a1);
+        if (s == NULL || s->type != WS_MUTEX || s->owner != (uint32_t)wt_tid())
+            return 0;
+        if (--s->rec <= 0) {
+            s->owner = 0;
+            s->rec = 0;
+            serial_write("win32: ReleaseMutex wakes waiters\n");
+            ws_wake(a1);
+        }
+        return 1;
+    }
+    case WIN32_API_CreateEventA: {
+        uint64_t h = ws_create(WS_EVENT, a2 != 0, 0, 0, 0);
+        if (h != 0) {
+            struct wsync *s = ws_find(h);
+            s->set = (a3 != 0);
+            serial_write("win32: CreateEventA -> handle ");
+            serial_write_hex(h);
+            serial_write("\n");
+        }
+        return (int64_t)h;
+    }
+    case WIN32_API_SetEvent: {
+        struct wsync *s = ws_find(a1);
+        if (s == NULL || s->type != WS_EVENT)
+            return 0;
+        s->set = 1;
+        serial_write("win32: SetEvent wakes waiters\n");
+        ws_wake(a1);
+        return 1;
+    }
+    case WIN32_API_ResetEvent: {
+        struct wsync *s = ws_find(a1);
+        if (s == NULL || s->type != WS_EVENT)
+            return 0;
+        s->set = 0;
+        return 1;
+    }
+    case WIN32_API_CreateSemaphoreA: {
+        int init = (int)(int32_t)a2, max = (int)(int32_t)a3;
+        if (init < 0 || max <= 0 || init > max)
+            return 0;
+        uint64_t h = ws_create(WS_SEM, 0, init, max, 0);
+        if (h != 0) {
+            serial_write("win32: CreateSemaphoreA -> handle ");
+            serial_write_hex(h);
+            serial_write("\n");
+        }
+        return (int64_t)h;
+    }
+    case WIN32_API_ReleaseSemaphore: {
+        struct wsync *s = ws_find(a1);
+        int rel = (int)(int32_t)a2;
+        if (s == NULL || s->type != WS_SEM || rel <= 0 || s->count + rel > s->max)
+            return 0;
+        int prev = s->count;
+        s->count += rel;
+        if (a3 != 0) {
+            int32_t p32 = prev;
+            if (!u_write(a3, &p32, 4))
+                return 0;
+        }
+        serial_write("win32: ReleaseSemaphore wakes waiters\n");
+        ws_wake(a1);
+        return 1;
+    }
+    case WIN32_API_GetExitCodeThread: {
+        struct wthread *t = wt_find_handle(a1);
+        if (t == NULL)
+            return 0;
+        uint32_t c = (uint32_t)t->exit_code;
+        if (a2 != 0 && !u_write(a2, &c, 4))
+            return 0;
+        return 1;
+    }
     default:
         serial_write("win32: unknown api ");
         serial_write_dec(id);
@@ -1328,9 +1520,20 @@ static uint64_t wt_create_thread(uint64_t start, uint64_t param,
         }
     }
     if (slot < 0) {
+        /* v0.1.561: an exited thread's slot is reusable (its pages stay
+         * mapped and are zeroed below). */
+        for (int i = 1; i < PE_MAX_WTHREADS; i++) {
+            if (threads[i].used && threads[i].state == WT_EXITED) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0) {
         serial_write("win32: CreateThread refused - thread table full\n");
         return 0;
     }
+    int reuse = threads[slot].used != 0;
     if (!th_thunk_mapped) {
         if (wt_map_frames(PE_WTHREAD_THUNK_BASE, 1) != 0)
             return 0;
@@ -1338,12 +1541,18 @@ static uint64_t wt_create_thread(uint64_t start, uint64_t param,
     }
     uint64_t stack_base = PE_WTHREAD_STACK_START +
                           (uint64_t)slot * PE_WTHREAD_STACK_STRIDE;
-    if (wt_map_frames(stack_base, PE_WTHREAD_STACK_PAGES) != 0)
-        return 0;
     uint64_t meta = PE_WTHREAD_META_BASE +
                     (uint64_t)slot * PE_WTHREAD_META_STRIDE;
-    if (wt_map_frames(meta, 3) != 0)
-        return 0;
+    if (reuse) {
+        memset((void *)(uintptr_t)stack_base, 0,
+               (uint64_t)PE_WTHREAD_STACK_PAGES * 4096);
+        memset((void *)(uintptr_t)meta, 0, 3 * 4096);
+    } else {
+        if (wt_map_frames(stack_base, PE_WTHREAD_STACK_PAGES) != 0)
+            return 0;
+        if (wt_map_frames(meta, 3) != 0)
+            return 0;
+    }
 
     struct wthread *t = &threads[slot];
     memset(t, 0, sizeof *t);
@@ -1420,6 +1629,8 @@ void win32_begin(const struct win32_run_info *info)
 {
     memset(&st, 0, sizeof st);
     memset(threads, 0, sizeof threads);
+    memset(wsyncs, 0, sizeof wsyncs);
+    ws_next_handle = 0x3000;
     wt_fx_save(th_fx_default);
     th_cur = 0;
     th_next_tid = 2;

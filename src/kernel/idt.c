@@ -22,6 +22,7 @@
 #include "syscall.h"
 #include "log.h"
 #include "mmap.h"
+#include "win32.h"
 
 /* Framebuffer panic screen, defined in kernel.c next to panic(). */
 void kpanic_screen(const char *why);
@@ -345,8 +346,8 @@ void irq_handler(struct regs *r)
     if (irq == 0) {
         if (proc_kstack_check_current((struct syscall_frame *)r))
             proc_fault_exit((struct syscall_frame *)r, SIGSEGV, 0, 0);
-        else
-            proc_timer_preempt((struct syscall_frame *)r);
+        else if (!proc_timer_preempt((struct syscall_frame *)r))
+            win32_timer_preempt((struct syscall_frame *)r);   /* v0.1.561 */
     }
 }
 
