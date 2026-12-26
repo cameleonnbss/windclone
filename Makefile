@@ -235,8 +235,8 @@ build/hello.o: src/user/hello.asm
 	$(NASM) -f elf64 -o $@ $<
 
 # Every C program: compile, then link against the userland script. An explicit
-# rule (hello.o above) always beats a pattern rule, which is why the assembled
-# program can keep its nasm step while sharing the link step below.
+# rule (hello.o above) always beats a pattern rule, which is why the
+# assembled program can keep its nasm step while sharing the link step below.
 #
 # The headers are listed as prerequisites on purpose: wcabi.h is the contract
 # between kernel and program, so editing it has to rebuild userland, and a
@@ -345,13 +345,12 @@ build/libver.o: src/user/libver.c $(USER_HDRS)
 	$(CC) $(UCFLAGS) -fPIC -c $< -o $@
 
 build/libver.so: build/libver.o src/user/libver.map
-	$(CC) -nostdlib -shared -Wl,-soname,libver.so -Wl,--hash-style=gnu \
+	$(CC) $(ULDFLAGS) -fPIC -Wl,-soname,libver.so -Wl,--hash-style=gnu \
 	    -Wl,--version-script=src/user/libver.map \
 	    -Wl,--build-id=none -Wl,-s -o $@ $<
 
 build/vertest.o: src/user/vertest.c $(USER_HDRS)
-	@mkdir -p build
-	$(CC) $(UCFLAGS) -fPIC -fcf-protection=none -c $< -o $@
+	$(CC) $(UCFLAGS) -fPIC -c $< -o $@
 
 build/vertest: build/vertest.o build/libver.so
 	$(CC) -nostdlib -pie -Wl,-e,_start -Wl,--no-dynamic-linker \
@@ -524,7 +523,8 @@ MINGW_LD      ?= x86_64-w64-mingw32-ld
 MINGW_DLLTOOL ?= x86_64-w64-mingw32-dlltool
 MINGWFLAGS    := -ffreestanding -fno-stack-protector -O2 -mno-red-zone -Wall
 WIN32_DLL     := build/win32.dll
-PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe
+PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
+                 build/apps/HelloDynamic.exe build/apps/HelloDll.dll
 
 build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/win32_api.h
 	@mkdir -p build
@@ -561,6 +561,20 @@ build/apps/HelloWindow.exe: tests/pe/hello_window.c build/libkernel32.a build/li
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_window.c -o build/pe/hello_window.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_window.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Dynamic DLL example (v0.1.547): a real PE32+ DLL loaded at run time by
+# HelloDynamic.exe through LoadLibraryA/GetProcAddress. Its preferred image
+# base (0x180000000) is outside the user window, so the loader must relocate
+# it to its dynamic slot at 0x51000000.
+build/apps/HelloDll.dll: tests/pe/hello_dll.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dll.c -o build/pe/hello_dll.o
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_dll.o build/libkernel32.a
+
+build/apps/HelloDynamic.exe: tests/pe/hello_dynamic.c build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dynamic.c -o build/pe/hello_dynamic.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_dynamic.o build/libkernel32.a build/libuser32.a build/libgdi32.a
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 
