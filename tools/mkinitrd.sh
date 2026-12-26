@@ -28,7 +28,7 @@ mkdir -p "$(dirname "$OUT")"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin"
 cp -a "$ROOT"/. "$STAGE"/
-for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill mpy ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest; do
+for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill mpy ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest vertest; do
     if [ ! -f "build/$prog" ]; then
         echo "[mkinitrd] WARNING: build/$prog is missing, /bin/$prog will not exist" >&2
         continue
@@ -38,7 +38,7 @@ done
 
 # Shared library loaded by the kernel at startup (v0.1.514).
 mkdir -p "$STAGE/lib"
-for lib in libwc.so libgnu.so ld-wc.so; do
+for lib in libwc.so libgnu.so libver.so ld-wc.so; do
     if [ -f "build/$lib" ]; then
         cp "build/$lib" "$STAGE/lib/$lib"
     else

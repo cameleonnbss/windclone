@@ -2474,7 +2474,7 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)elf_dl_close((long)f->rdi);
         break;
     case SYS_RTPLT:
-        f->rax = (uint64_t)elf_rt_plt((long)f->rdi, (long)f->rsi);
+        f->rax = (uint64_t)elf_rt_plt((long)f->rsi, (long)f->rdi);
         break;
 
     case SYS_POLL:

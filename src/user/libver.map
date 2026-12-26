@@ -1,0 +1,7 @@
+VER_1.0 {
+    global:
+        ver_add;
+        ver_data;
+    local:
+        *;
+};

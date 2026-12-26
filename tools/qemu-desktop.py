@@ -14053,7 +14053,12 @@ def run_abi2_scenario(iso, shot=None):
         mon.type_text("dltest\n")
         mark, _ = wait_serial_after(mark, r"dltest: dlopen ok", 60)
         mark, _ = wait_serial_after(mark, r"dltest: ALL OK", 30)
-        wait_serial_after(mark, r"shell: dltest exited with 0", 30)
+        mark, _ = wait_serial_after(mark, r"shell: dltest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("vertest\n")
+        mark, _ = wait_serial_after(mark, r"vertest: lazy ok", 60)
+        mark, _ = wait_serial_after(mark, r"vertest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: vertest exited with 0", 30)
         if shot:
             mon.shot(shot)
     finally:
