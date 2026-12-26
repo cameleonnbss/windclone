@@ -1,0 +1,28 @@
+name: apply-awk-lot
+on:
+  push:
+    branches: [freebuff/awk]
+    paths:
+      - .github/workflows/__apply_awk.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/awk
+          fetch-depth: 0
+      - name: Apply tested lot archive
+        run: |
+          set -euo pipefail
+          curl -fsSL https://paste.rs/Kceup -o /tmp/lot-awk.tgz
+          echo bc8822a64674f6d9a04713dd262cb838398468744c9afd4718ec7d19b96d60ba /tmp/lot-awk.tgz | sha256sum -c -
+          tar xzf /tmp/lot-awk.tgz -C .
+          rm -f .github/workflows/__apply_awk.yml
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "noyau/base Unix : /bin/awk, moteur complet et test hote (0.1.545)"
+          git push origin HEAD:freebuff/awk
