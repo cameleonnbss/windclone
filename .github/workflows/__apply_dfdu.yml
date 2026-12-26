@@ -19,7 +19,8 @@ jobs:
           git config user.email buffy@windclone.local
           git fetch origin main
           git merge origin/main --no-edit || true
-          python3 - <<'PY'
+          set +e
+          python3 - <<'PY' > /tmp/py.log 2>&1
           import re, os, subprocess
           def show(ref, p):
               return subprocess.check_output(['git','show',ref+':'+p]).decode()
@@ -77,6 +78,14 @@ jobs:
               open('docs/COORDINATION.md','w').write(c)
           os.remove('.github/workflows/__apply_dfdu.yml')
           PY
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            cp /tmp/py.log apply-error.txt
+            git add apply-error.txt
+            git commit -m 'diag apply-dfdu'
+            git push origin HEAD:freebuff/df-du
+            exit 1
+          fi
           git add -A
           git commit --no-edit
           git push origin HEAD:freebuff/df-du
