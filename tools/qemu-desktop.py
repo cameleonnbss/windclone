@@ -14025,7 +14025,13 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"pietest: pie reloc ok", 60)
         mark, _ = wait_serial_after(mark, r"pietest: nx ok", 60)
         mark, _ = wait_serial_after(mark, r"pietest: ALL OK", 30)
-        wait_serial_after(mark, r"shell: pietest exited with 0", 30)
+        mark, _ = wait_serial_after(mark, r"shell: pietest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("texttest\n")
+        mark, _ = wait_serial_after(mark, r"texttest: sed ok", 60)
+        mark, _ = wait_serial_after(mark, r"texttest: grep ok", 60)
+        mark, _ = wait_serial_after(mark, r"texttest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: texttest exited with 0", 30)
         if shot:
             mon.shot(shot)
     finally:

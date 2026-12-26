@@ -1,96 +1,124 @@
-/* WindClone — /bin/grep: print lines matching a basic pattern.
- * Supports -i (ignore case), -n (line numbers), -v (invert), -c (count),
- * and the basic operators ^ $ . * in the pattern.
+/* WindClone — /bin/grep: print lines matching a basic regular expression.
+ * Supports -i -n -v -c -w -x -o -q -l -h -e PATTERN -F (fixed), -E accepted,
+ * and BRE operators: ^ $ . * [...] [^...] a-z \+ \? \| plus escapes.
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
+#include "uregex.h"
 
-static int chr_eq(char a, char b, int icase)
+struct grep_opts {
+    const char *pat;
+    int icase, number, invert, count, only, quiet, list, nofile;
+    int word, whole, fixed;
+};
+
+static void put_num(int v)
 {
-    if (icase) {
-        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+    char num[24];
+    int n = 0;
+    if (v == 0)
+        num[n++] = '0';
+    while (v > 0 && n < (int)sizeof num) {
+        num[n++] = (char)('0' + v % 10);
+        v /= 10;
     }
-    return a == b;
+    while (n > 0) {
+        char c = num[--n];
+        wc_write(STDOUT_FILENO, &c, 1);
+    }
 }
 
-static int match_here(const char *s, const char *p, int icase)
+static int search_from(const struct grep_opts *o, const char *line, int from,
+                       int *ms, int *me)
 {
-    if (p[0] == '\0')
-        return 1;
-    if (p[0] == '$' && p[1] == '\0')
-        return *s == '\0';
-    if (p[1] == '*') {
-        char c = p[0];
-        const char *q = p + 2;
-        for (;;) {
-            if (match_here(s, q, icase))
-                return 1;
-            if (*s == '\0')
-                return 0;
-            if (c != '.' && !chr_eq(*s, c, icase))
-                return 0;
-            s++;
+    if (o->fixed)
+        return ur_fixed_search(line, o->pat, o->icase, from, ms, me);
+    return ur_bre_search(line, o->pat, o->icase, from, ms, me);
+}
+
+static int line_matches(const struct grep_opts *o, const char *line)
+{
+    int ms = 0, me = 0;
+    int from = 0;
+    int len = (int)wc_strlen(line);
+    while (search_from(o, line, from, &ms, &me)) {
+        int ok = 1;
+        if (o->whole)
+            ok = (ms == 0 && me == len);
+        else if (o->word) {
+            if (ms > 0 && ur_is_word(line[ms - 1]))
+                ok = 0;
+            if (me < len && ur_is_word(line[me]))
+                ok = 0;
         }
+        if (ok)
+            return 1;
+        from = (me > ms) ? me : ms + 1;
+        if (from > len)
+            break;
     }
-    if (*s == '\0')
-        return 0;
-    if (p[0] == '.' || chr_eq(*s, p[0], icase))
-        return match_here(s + 1, p + 1, icase);
     return 0;
 }
 
-static int bre_match(const char *s, const char *p, int icase)
+static void put_prefix(const char *label, int many, const struct grep_opts *o,
+                       int lineno)
 {
-    if (p[0] == '^')
-        return match_here(s, p + 1, icase);
-    for (;;) {
-        if (match_here(s, p, icase))
-            return 1;
-        if (*s == '\0')
-            return 0;
-        s++;
+    if (many && !o->nofile) {
+        wc_write(STDOUT_FILENO, label, wc_strlen(label));
+        wc_write(STDOUT_FILENO, ":", 1);
+    }
+    if (o->number) {
+        put_num(lineno);
+        wc_write(STDOUT_FILENO, ":", 1);
     }
 }
 
-static int grep_stream(long fd, const char *label, int many, const char *pat,
-                       int icase, int number, int invert, int count)
+static int grep_stream(long fd, const char *label, int many,
+                       const struct grep_opts *o)
 {
     struct ut_reader r;
     char line[UT_LINE_MAX];
-    char num[24];
     int lineno = 0, hits = 0;
     ut_reader_init(&r, fd);
     while (ut_getline(&r, line, sizeof line)) {
         lineno++;
-        int m = bre_match(line, pat, icase);
-        if (invert)
-            m = !m;
+        int found = line_matches(o, line);
+        int m = o->invert ? !found : found;
         if (!m)
             continue;
         hits++;
-        if (count)
-            continue;
-        if (many) {
+        if (o->quiet)
+            return hits;
+        if (o->list) {
             wc_write(STDOUT_FILENO, label, wc_strlen(label));
-            wc_write(STDOUT_FILENO, ":", 1);
+            wc_write(STDOUT_FILENO, "\n", 1);
+            return hits;
         }
-        if (number) {
-            int n = 0, v = lineno;
-            while (v > 0 && n < (int)sizeof num - 1) {
-                num[n++] = (char)('0' + v % 10);
-                v /= 10;
+        if (o->count)
+            continue;
+        if (o->only && !o->invert) {
+            int ms = 0, me = 0, from = 0;
+            int len = (int)wc_strlen(line);
+            while (search_from(o, line, from, &ms, &me)) {
+                if (o->word && ((ms > 0 && ur_is_word(line[ms - 1])) ||
+                                (me < len && ur_is_word(line[me])))) {
+                    from = (me > ms) ? me : ms + 1;
+                    if (from > len) break;
+                    continue;
+                }
+                put_prefix(label, many, o, lineno);
+                wc_write(STDOUT_FILENO, line + ms, (unsigned long)(me - ms));
+                wc_write(STDOUT_FILENO, "\n", 1);
+                from = (me > ms) ? me : ms + 1;
+                if (from > len) break;
             }
-            while (n > 0) {
-                char c = num[--n];
-                wc_write(STDOUT_FILENO, &c, 1);
-            }
-            wc_write(STDOUT_FILENO, ":", 1);
+            continue;
         }
+        put_prefix(label, many, o, lineno);
         wc_write(STDOUT_FILENO, line, wc_strlen(line));
         wc_write(STDOUT_FILENO, "\n", 1);
     }
-    if (count) {
-        if (many) {
+    if (o->count && !o->list) {
+        if (many && !o->nofile) {
             wc_write(STDOUT_FILENO, label, wc_strlen(label));
             wc_write(STDOUT_FILENO, ":", 1);
         }
@@ -102,20 +130,53 @@ static int grep_stream(long fd, const char *label, int many, const char *pat,
 
 void _start(int argc, char **argv)
 {
-    int icase = 0, number = 0, invert = 0, count = 0;
+    struct grep_opts o;
+    o.pat = NULL;
+    o.icase = o.number = o.invert = o.count = o.only = o.quiet = 0;
+    o.list = o.nofile = o.word = o.whole = o.fixed = 0;
+    char patbuf[UR_PAT_MAX];
+    patbuf[0] = '\0';
+    int have_pat = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) {
             i++;
             break;
         }
+        if (wc_streq(argv[i], "-e")) {
+            if (i + 1 >= argc) {
+                ut_err("grep: option -e needs a pattern\n");
+                wc_exit(2);
+            }
+            int need = (int)wc_strlen(argv[i + 1]);
+            int cur = (int)wc_strlen(patbuf);
+            if (have_pat && cur + 2 < UR_PAT_MAX) {
+                patbuf[cur++] = '\\';
+                patbuf[cur++] = '|';
+            }
+            if (cur + need < UR_PAT_MAX) {
+                for (int k = 0; k < need; k++)
+                    patbuf[cur + k] = argv[i + 1][k];
+                patbuf[cur + need] = '\0';
+            }
+            have_pat = 1;
+            i += 2;
+            continue;
+        }
         for (int k = 1; argv[i][k] != '\0'; k++) {
             char c = argv[i][k];
-            if (c == 'i') icase = 1;
-            else if (c == 'n') number = 1;
-            else if (c == 'v') invert = 1;
-            else if (c == 'c') count = 1;
-            else if (c == 'E' || c == 'F') {
+            if (c == 'i') o.icase = 1;
+            else if (c == 'n') o.number = 1;
+            else if (c == 'v') o.invert = 1;
+            else if (c == 'c') o.count = 1;
+            else if (c == 'o') o.only = 1;
+            else if (c == 'q') o.quiet = 1;
+            else if (c == 'l') o.list = 1;
+            else if (c == 'h') o.nofile = 1;
+            else if (c == 'w') o.word = 1;
+            else if (c == 'x') o.whole = 1;
+            else if (c == 'F') o.fixed = 1;
+            else if (c == 'E' || c == 's') {
                 /* accepted: patterns are basic either way here */
             } else {
                 ut_err2("grep: invalid option '", argv[i]);
@@ -124,19 +185,22 @@ void _start(int argc, char **argv)
         }
         i++;
     }
-    if (i >= argc) {
-        wc_puts("usage: grep [-invcn] PATTERN [FILE...]\n");
-        wc_exit(2);
+    if (have_pat) {
+        o.pat = patbuf;
+    } else {
+        if (i >= argc) {
+            wc_puts("usage: grep [-invcnwoqxElhF] [-e] PATTERN [FILE...]\n");
+            wc_exit(2);
+        }
+        o.pat = argv[i++];
     }
-    const char *pat = argv[i++];
     int files = argc - i;
     if (files <= 0) {
         if (!wc_stdin_piped()) {
             ut_err("grep: no input files, and stdin here is the keyboard\n");
             wc_exit(2);
         }
-        int hits = grep_stream(STDIN_FILENO, "-", 0, pat, icase, number,
-                               invert, count);
+        int hits = grep_stream(STDIN_FILENO, "-", 0, &o);
         wc_exit(hits > 0 ? 0 : 1);
     }
     int rc = 1;
@@ -156,12 +220,14 @@ void _start(int argc, char **argv)
                 continue;
             }
         }
-        int hits = grep_stream(fd, argv[k], many, pat, icase, number,
-                               invert, count);
+        int hits = grep_stream(fd, argv[k], many, &o);
         if (fd != STDIN_FILENO)
             wc_close(fd);
-        if (hits > 0)
+        if (hits > 0) {
             rc = 0;
+            if (o.quiet || o.list)
+                break;
+        }
     }
     wc_exit(rc);
 }

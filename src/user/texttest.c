@@ -1,0 +1,202 @@
+/* WindClone — /bin/texttest: sed addresses/commands and grep basic regex.
+ * SPDX-License-Identifier: MIT */
+#include "utools.h"
+
+static void out(const char *s)
+{
+    wc_write(STDOUT_FILENO, s, wc_strlen(s));
+}
+
+static const char *data =
+    "alpha one\n"
+    "beta two\n"
+    "gamma three\n"
+    "delta 42\n"
+    "omega 7\n";
+
+static int run_capture(const char *path, char **argv, int argc,
+                       char *cap, int capsz, int *status)
+{
+    const char *cap_path = "/tmp/texttest-cap";
+    wc_unlink(cap_path);
+    long pid = wc_fork();
+    if (pid < 0)
+        return -1;
+    if (pid == 0) {
+        long fd = wc_open_flags(cap_path,
+                                WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0)
+            wc_exit(97);
+        if (fd != STDOUT_FILENO) {
+            if (wc_dup2(fd, STDOUT_FILENO) != STDOUT_FILENO)
+                wc_exit(98);
+            wc_close(fd);
+        }
+        wc_exec(path, argc, argv, 0);
+        wc_exit(99);
+    }
+    int st = -1;
+    if (wc_waitpid(pid, &st, 0) != pid)
+        return -1;
+    *status = st;
+    long fd = wc_open(cap_path);
+    if (fd < 0)
+        return -1;
+    int n = 0;
+    for (;;) {
+        char buf[128];
+        long k = wc_read(fd, buf, sizeof buf);
+        if (k <= 0)
+            break;
+        for (long i = 0; i < k; i++)
+            if (n < capsz - 1)
+                cap[n++] = buf[i];
+    }
+    cap[n] = '\0';
+    wc_close(fd);
+    wc_unlink(cap_path);
+    return n;
+}
+
+static int check_cmd(const char *path, int argc, char **argv,
+                     const char *expect, int expect_status)
+{
+    char cap[1024];
+    int st = 0;
+    if (run_capture(path, argv, argc, cap, sizeof cap, &st) < 0)
+        return 1;
+    if (st != expect_status)
+        return 2;
+    if (!wc_streq(cap, expect))
+        return 3;
+    return 0;
+}
+
+static int test_sed(const char *path)
+{
+    char *a1[] = { "sed", "-n", "2p", (char *)path, 0 };
+    int r = check_cmd("/bin/sed", 4, a1, "beta two\n", 0);
+    if (r) return 10 + r;
+
+    char *a2[] = { "sed", "1,2d", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a2,
+                  "gamma three\ndelta 42\nomega 7\n", 0);
+    if (r) return 20 + r;
+
+    char *a3[] = { "sed", "s/[0-9]\\+/NUM/g", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a3,
+                  "alpha one\nbeta two\ngamma three\n"
+                  "delta NUM\nomega NUM\n", 0);
+    if (r) return 30 + r;
+
+    char *a4[] = { "sed", "-n", "/^g/p", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 4, a4, "gamma three\n", 0);
+    if (r) return 40 + r;
+
+    char *a5[] = { "sed", "s/[0-9]\\+/<&>/", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a5,
+                  "alpha one\nbeta two\ngamma three\n"
+                  "delta <42>\nomega <7>\n", 0);
+    if (r) return 50 + r;
+
+    char *a6[] = { "sed", "$s/7/SEVEN/", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a6,
+                  "alpha one\nbeta two\ngamma three\n"
+                  "delta 42\nomega SEVEN\n", 0);
+    if (r) return 60 + r;
+
+    char *a7[] = { "sed", "-n", "2!p", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 4, a7,
+                  "alpha one\ngamma three\ndelta 42\nomega 7\n", 0);
+    if (r) return 70 + r;
+
+    char *a8b[] = { "sed", "-n", "-e", "2p", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 5, a8b, "beta two\n", 0);
+    if (r) return 80 + r;
+    out("texttest: sed ok\n");
+    return 0;
+}
+
+static int test_grep(const char *path)
+{
+    char *g1[] = { "grep", "-n", "a.*a", (char *)path, 0 };
+    int r = check_cmd("/bin/grep", 4, g1, "1:alpha one\n3:gamma three\n", 0);
+    if (r) return 10 + r;
+
+    char *g2[] = { "grep", "[0-9]\\+", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 3, g2, "delta 42\nomega 7\n", 0);
+    if (r) return 20 + r;
+
+    char *g3[] = { "grep", "^[ab]", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 3, g3, "alpha one\nbeta two\n", 0);
+    if (r) return 30 + r;
+
+    char *g4[] = { "grep", "-v", "[0-9]", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g4,
+                  "alpha one\nbeta two\ngamma three\n", 0);
+    if (r) return 40 + r;
+
+    char *g5[] = { "grep", "-c", "a", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g5, "5\n", 0);
+    if (r) return 50 + r;
+
+    char *g6[] = { "grep", "-w", "two", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g6, "beta two\n", 0);
+    if (r) return 60 + r;
+
+    char *g7[] = { "grep", "-o", "[0-9]\\+", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g7, "42\n7\n", 0);
+    if (r) return 70 + r;
+
+    char *g8[] = { "grep", "cat\\|42", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 3, g8, "delta 42\n", 0);
+    if (r) return 80 + r;
+
+    char *g9[] = { "grep", "-x", "beta two", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g9, "beta two\n", 0);
+    if (r) return 90 + r;
+
+    char *g10[] = { "grep", "-i", "ALPHA", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g10, "alpha one\n", 0);
+    if (r) return 100 + r;
+
+    char *g11[] = { "grep", "-q", "nomatch", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g11, "", 1);
+    if (r) return 110 + r;
+
+    char *g12b[] = { "grep", "-hn", "a", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g12b,
+                  "1:alpha one\n2:beta two\n3:gamma three\n"
+                  "4:delta 42\n5:omega 7\n", 0);
+    if (r) return 120 + r;
+    out("texttest: grep ok\n");
+    return 0;
+}
+
+void _start(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    const char *path = "/tmp/texttest-data";
+    long fd = wc_open_flags(path, WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) wc_exit(1);
+    unsigned len = (unsigned)wc_strlen(data);
+    if (wc_write(fd, data, len) != (long)len) wc_exit(2);
+    wc_close(fd);
+    int r = test_sed(path);
+    if (r) {
+        out("texttest: FAIL sed ");
+        wc_put_dec(STDOUT_FILENO, (unsigned long)r);
+        out("\n");
+        wc_exit(3);
+    }
+    r = test_grep(path);
+    if (r) {
+        out("texttest: FAIL grep ");
+        wc_put_dec(STDOUT_FILENO, (unsigned long)r);
+        out("\n");
+        wc_exit(4);
+    }
+    wc_unlink(path);
+    out("texttest: ALL OK\n");
+    wc_exit(0);
+}
