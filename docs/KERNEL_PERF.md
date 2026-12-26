@@ -579,3 +579,24 @@ re-reads `bureau/theme`, `bureau/accent` and `bureau/iconsize` through
 (`rust: wc_json selftest`, `step: rust json ok ...`). `make test-rust` runs
 `build/wc_json_test` (parse/validate, tag choice, escaping, INI+TOML lookup);
 `tools/test-python.py` and `tools/local-test.sh` require the boot markers.
+
+## C++ browser layout engine (0.1.518)
+
+`src/user/browser_layout.hpp/.cpp` adds `wcl::BrowserLayout`, a freestanding
+C++17 layout engine: box model with margin/border/padding edges, width in px
+or percent against the available/page width, auto-centering and right
+alignment, page-edge clamp, minimum content width, border-box bottom and
+margin collapse handling, inline word wrapping with a pluggable text-measure
+callback, full paragraph inline placement (`layout_inline`) and vertical
+block stacking (`layout_blocks`). `src/user/browser_layout_c.cpp/.h` expose a
+C ABI for the C renderer (`browser_gfx.c`): `g_layout_block` now asks the C++
+engine for every block's border/content boxes (x0, y0, bw, cx, cy, cw), its
+border bottom and next block y; `g_inl_word` measures words and decides wraps
+through the engine (`wc_browser_text_w`, `wc_browser_inline_wrap`) with
+`gf_text_w` registered as the measure callback. The class is compiled with
+exceptions/unwind tables disabled and linked without libstdc++.
+
+`make test-cxx` adds `tests/cxx/browser_layout_test.cpp` (30 checks: measure,
+margins/border/padding, centering, percent, right align, clamp, border bottom,
+wrap, paragraph placements, block stack). The Explorer detailed view is
+already rendered by the C++ `explorer_detail` component (0.1.503).

@@ -17,6 +17,7 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #include "gfxfont.h"
+#include "browser_layout.h"
 
 #define GFX_W 612
 #define GFX_H 368
@@ -1966,7 +1967,7 @@ static void g_inl_word(struct g_inl *in, const char *word, int wlen, const struc
     if (wlen <= 0) return;
     int font = g_style_font(st);
     int lh = g_line_h(st);
-    int ww = gf_text_w(word, wlen, font, st->bold);
+    int ww = wc_browser_text_w(word, wlen, font, st->bold);
     int avail = g_inl_width(in);
     if (st->pre) {
         /* Preformatted: break only when the box is full. */
@@ -2002,7 +2003,7 @@ static void g_inl_word(struct g_inl *in, const char *word, int wlen, const struc
         }
         return;
     }
-    if (in->x + ww > in->right && in->started) g_inl_newline(in);
+    if (wc_browser_inline_wrap(in->x, in->left, in->right, in->started, ww)) g_inl_newline(in);
     if (!in->started) {
         in->x = in->left;
         in->started = 1;
@@ -2575,24 +2576,23 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         /* stray row/cell outside a table: treat as block */
         st.display = GD_BLOCK;
     }
-    int ml = st.ml, mr = st.mr;
-    /* percentage margin left/right are not tracked; fine */
-    int avail = w - ml - mr;
-    if (avail < 20) avail = 20;
-    int bw = avail;
-    if (st.width_px > 0) bw = st.width_px;
-    else if (st.width_pct > 0) bw = w * st.width_pct / 100;
-    if (bw > w) bw = w;
-    if (bw < 12) bw = 12;
-    int x0 = x + ml;
-    if (st.width_px > 0 || st.width_pct > 0) {
-        if (st.ml_auto && st.mr_auto) x0 = x + (w - bw) / 2;
-        else if (st.align == 1) x0 = x + (w - bw) / 2;
-        else if (st.align == 2) x0 = x + w - bw - mr;
-    }
-    if (x0 < 0) x0 = 0;
-    if (x0 + bw > GFX_W - 2) bw = GFX_W - 2 - x0;
-    int y0 = y + st.mt;
+    /* C++ layout engine: box model (margin/border/padding), width px/%,
+       auto centering, right alignment and page-edge clamp. */
+    int bdr = st.has_border ? st.border_w : 0;
+    struct wc_browser_box_in bin;
+    bin.x = x; bin.y = y; bin.w = w; bin.page_w = GFX_W;
+    bin.width_px = st.width_px; bin.width_pct = st.width_pct;
+    bin.align = st.align; bin.ml_auto = st.ml_auto; bin.mr_auto = st.mr_auto;
+    bin.mt = st.mt; bin.mr = st.mr; bin.mb = st.mb; bin.ml = st.ml;
+    bin.bdr = bdr; bin.pt = st.pt; bin.pr = st.pr; bin.pb = st.pb; bin.pl = st.pl;
+    struct wc_browser_box_out bx;
+    wc_browser_box(&bin, &bx);
+    int bw = bx.bw;
+    int x0 = bx.x0;
+    int y0 = bx.y0;
+    int cx = bx.cx;
+    int cy = bx.cy;
+    int cw = bx.cw;
     if (gd_tag_is(ni, "hr")) {
         int hh = st.height_px > 0 ? st.height_px : 1;
         if (!g_dry) {
@@ -2603,11 +2603,6 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         }
         return y0 + hh + st.mb;
     }
-    int bdr = st.has_border ? st.border_w : 0;
-    int cx = x0 + bdr + st.pl;
-    int cy = y0 + bdr + st.pt;
-    int cw = bw - 2 * bdr - st.pl - st.pr;
-    if (cw < 12) cw = 12;
     int bg_idx = -1;
     if (!g_dry && (st.has_bg || (st.has_border && bdr > 0))) {
         struct g_item it = {0};
@@ -2662,8 +2657,7 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         bottom = g_layout_contents(ni, cx, cy, cw, &st, ctx, link, depth);
     }
     if (st.min_h > 0 && bottom < cy + st.min_h) bottom = cy + st.min_h;
-    int end_y = bottom + st.pb + bdr;
-    if (end_y < y0 + 2) end_y = y0 + 2;
+    int end_y = wc_browser_border_bottom(y0, bottom, st.pb, bdr);
     if (bg_idx >= 0) {
         if (st.has_bg) g_emit_bg_border(bg_idx, x0, y0, bw, end_y - y0, &st);
         else {
@@ -2684,7 +2678,7 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         }
     }
     if (st.over_hidden) { /* no-op */ }
-    return end_y + st.mb;
+    return wc_browser_next_y(end_y, st.mb);
 }
 
 static int g_layout_pre_block(int ni, int cx, int cy, int cw, const struct g_style *st,
@@ -3009,6 +3003,7 @@ static void g_build_dom(const char *s, int len)
 static void g_layout_page(void)
 {
     if (gd_n <= 0) return;
+    wc_browser_layout_set_measure(gf_text_w);
     struct g_style root;
     struct g_style *rp = 0;
     /* Find html or body children of document. */

@@ -323,12 +323,17 @@ build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test
+build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/user/browser_layout.hpp src/user/browser_layout.cpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/user/browser_layout.cpp
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
 	./build/explorer_detail_test
 	./build/notewin_layout_test
+	./build/browser_layout_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -370,11 +375,19 @@ test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sc
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
-build/browser.o: src/user/browser_gfx.c src/user/browser_gfx_ui.c src/user/browser_sites.c src/user/gfxfont.c src/user/gfxfont.h
+build/browser_layout.o: src/user/browser_layout_c.cpp src/user/browser_layout.cpp src/user/browser_layout.hpp src/user/browser_layout.h $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
+
+build/browser_gfx_layout.o: src/user/browser_layout.cpp src/user/browser_layout.hpp $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
+
+build/browser.o: src/user/browser_gfx.c src/user/browser_gfx_ui.c src/user/browser_sites.c src/user/gfxfont.c src/user/gfxfont.h src/user/browser_layout.h
 build/gfxfont.o: src/user/gfxfont.c src/user/gfxfont.h
 
-build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o
 
 # vidplay_embed.c is included by these three programs, not compiled alone.
 build/browser.o build/vidplay.o build/vptest.o: src/user/vidplay_embed.c src/user/vidplay_stream.h
