@@ -27,3 +27,4 @@ jobs:
           git add -A
           git commit -m "noyau/base Unix : locales de base (0.1.552)"
           git push origin HEAD:freebuff/locales
+# retry trigger
