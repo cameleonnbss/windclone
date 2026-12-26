@@ -414,6 +414,10 @@ build/wincraft_biomes_test: tests/cxx/wincraft_biomes_test.cpp src/kernel/wincra
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_biomes_test.cpp
 
+build/wincraft_caves_test: tests/cxx/wincraft_caves_test.cpp src/kernel/wincraft_caves.h src/kernel/wincraft_items.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_caves_test.cpp
+
 build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
@@ -431,7 +435,7 @@ build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h 
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/awk_test.c
 
-# Host test for the base locale engine and shipped catalogs (0.1.551).
+# Host test for the base locale engine and shipped catalogs (0.1.555).
 build/locale_host_test: tests/cxx/locale_test.c src/user/locale_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/locale_test.c
@@ -456,7 +460,7 @@ build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/user -o $@ tests/cxx/tar_test.c
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/locale_host_test build/wincraft_biomes_test
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -471,6 +475,7 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/cron_host_test
 	./build/locale_host_test
 	./build/wincraft_biomes_test
+	./build/wincraft_caves_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -555,7 +560,8 @@ MINGW_LD      ?= x86_64-w64-mingw32-ld
 MINGW_DLLTOOL ?= x86_64-w64-mingw32-dlltool
 MINGWFLAGS    := -ffreestanding -fno-stack-protector -O2 -mno-red-zone -Wall
 WIN32_DLL     := build/win32.dll
-PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe
+PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
+                 build/apps/HelloDynamic.exe build/apps/HelloDll.dll
 
 build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/win32_api.h
 	@mkdir -p build
@@ -592,6 +598,20 @@ build/apps/HelloWindow.exe: tests/pe/hello_window.c build/libkernel32.a build/li
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_window.c -o build/pe/hello_window.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_window.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Dynamic DLL example (v0.1.553): a real PE32+ DLL loaded at run time by
+# HelloDynamic.exe through LoadLibraryA/GetProcAddress. Its preferred image
+# base (0x180000000) is outside the user window, so the loader must relocate
+# it to its dynamic slot at 0x51000000.
+build/apps/HelloDll.dll: tests/pe/hello_dll.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dll.c -o build/pe/hello_dll.o
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_dll.o build/libkernel32.a
+
+build/apps/HelloDynamic.exe: tests/pe/hello_dynamic.c build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dynamic.c -o build/pe/hello_dynamic.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_dynamic.o build/libkernel32.a build/libuser32.a build/libgdi32.a
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 

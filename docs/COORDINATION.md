@@ -12,12 +12,19 @@ aucun force push.
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #14 — `/bin/make` minimal (cibles, dépendances, variables, `$@`/`$<`/`$^`, `.PHONY`) | `src/user/make_core.h`, `src/user/make.c`, `tests/cxx/make_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.548 | livré sur `main`, test hôte `make_host_test` vert 51/51 (dont construction réelle d'un projet C à deux fichiers via gcc/sh), compilation freestanding `build/make` OK, pas de QEMU dans le bac à sable |
 | 2026-12-26 | Buffy (WinCraft) | Issue #5 — WinCraft étape 13 : biomes (climat, relief, végétation, carte journalisée) | `src/kernel/wincraft_biomes.h`, `src/kernel/wincraft.c`, `src/kernel/version.h`, `tests/cxx/wincraft_biomes_test.cpp`, `tools/wincraft-test.py`, `docs/WINCRAFT.md`, `plans/wincraft-spec.md`, `Makefile`, `captures/wincraft-16-biomes.png`, `docs/COORDINATION.md` | 0.1.549 | livré sur `main` : test hôte `wincraft_biomes_test` 712 vérifications vertes, ISO construite, E2E QEMU `wincraft-test.py` vert (6 biomes : ocean=1459 beach=1195 plains=3335 forest=5336 desert=2550 snow=2509), capture réelle 512×384 |
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #16 — `crond` en espace utilisateur et `/bin/crontab` | `src/user/cron_core.h`, `src/user/crond.c`, `src/user/crontab.c`, `tests/cxx/cron_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.550 | livré sur `main`, test hôte `cron_host_test` vert 92/92, compilations freestanding `build/crond` et `build/crontab` OK, aucun changement noyau/ordonnanceur, pas de QEMU dans le bac à sable |
-| 2026-12-26 | Buffy (noyau/base Unix) | Issue #20 — locales de base (`LANG`/`LC_ALL`, `setlocale`, catalogues UTF-8 fr_FR/en_US, `/bin/locale`, `/bin/localedef`) | `src/user/locale_core.h`, `src/user/locale_user.h`, `src/user/locale.c`, `src/user/localedef.c`, `src/user/date.c`, `src/user/ls.c`, `src/user/cat.c`, `src/user/mkdir.c`, `src/user/rm.c`, `tests/cxx/locale_test.c`, `rootfs/usr/share/locale/**`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `CREDITS.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.552 | livré sur `main`, test hôte `locale_host_test` vert 105/105 (UTF-8 strict, setlocale, catalogues réels fr_FR/en_US, date 2026-12-26 fr/en, erreurs), compilations freestanding `build/locale`, `build/localedef`, `build/date`, `build/ls`, `build/cat`, `build/mkdir`, `build/rm` OK, pas de QEMU dans le bac à sable |
+| 2026-12-26 | Buffy (noyau/base Unix) | Issue #20 — locales de base (`LANG`/`LC_ALL`, `setlocale`, catalogues UTF-8 fr_FR/en_US, `/bin/locale`, `/bin/localedef`) | `src/user/locale_core.h`, `src/user/locale_user.h`, `src/user/locale.c`, `src/user/localedef.c`, `src/user/date.c`, `src/user/ls.c`, `src/user/cat.c`, `src/user/mkdir.c`, `src/user/rm.c`, `tests/cxx/locale_test.c`, `rootfs/usr/share/locale/**`, `tools/mkinitrd.sh`, `Makefile`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `CREDITS.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.555 | livré sur `main`, test hôte `locale_host_test` vert 105/105, compilation freestanding `build/locale`, `build/localedef`, `build/date`, `build/ls`, `build/cat`, `build/mkdir`, `build/rm` OK, pas de QEMU dans le bac à sable |
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #3 — Horloge Windows 11 : rail, alarmes persistantes, villes, minuteur, chronomètre, thème sombre | `src/kernel/clockwin.c`, `tools/qemu-desktop.py`, `docs/HORLOGE.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/horloge-*.png` | 0.1.551 | livré sur `main` (PR #17 fusionnée), `make` OK (ISO 0.1.551), scénario QEMU `clockwin` vert sur l'ISO finale, 4 captures réelles, `check-icons` vert |
+| 2026-12-26 | navigateur | Issue #11 — clic milieu sur un lien ouvre un onglet en arrière-plan | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `src/kernel/version.h`, `README.md`, `docs/COORDINATION.md`, `captures/edge-midlink.png` | 0.1.552 | livré, harnais QEMU `edgemidlink` vert, régression `edgetabs` verte, `make test-cxx` vert, capture réelle `captures/edge-midlink.png` |
+| 2026-12-26 | jeux/.exe | Issue #7 — chargement dynamique de DLL (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`, `DllMain` attach/detach), exemples `HelloDll.dll` + `HelloDynamic.exe`, test E2E et capture `captures/pe-dll-01.png` | `src/kernel/win32_api.h`, `src/kernel/win32.c`, `src/kernel/win32.h`, `src/kernel/pe_run.c`, `src/kernel/version.h`, `Makefile`, `tools/mkinitrd.sh`, `tests/pe/hello_dll.c`, `tests/pe/hello_dynamic.c`, `tests/test-pe.py`, `docs/WIN32.md`, `docs/COORDINATION.md`, `captures/pe-dll-01.png` | 0.1.553 | livré sur `main`, build nasm/gcc/mingw OK, `tests/test-pe.py` vert en QEMU, capture réelle dans `captures/` |
+| 2026-12-26 | Buffy (WinCraft) | Issue #21 — WinCraft étape 14 : grottes, minerais par profondeur, torches et éclairage par blocs | `src/kernel/wincraft_caves.h`, `src/kernel/wincraft.c`, `src/kernel/version.h`, `tests/cxx/wincraft_caves_test.cpp`, `tools/wincraft-test.py`, `docs/WINCRAFT.md`, `plans/wincraft-spec.md`, `Makefile`, `captures/wincraft-17-torches.png`, `docs/COORDINATION.md` | 0.1.555 | livré sur `main` : test hôte `wincraft_caves_test` 77 vérifications vertes, ISO construite, E2E QEMU `wincraft-test.py` vert (grottes air=56607 lava=21284, 5 minerais, torche lumière 14), capture réelle 512×384 |
+
+| 2026-12-26 | navigateur | Issue #24 — onglets d'arrière-plan chargés immédiatement, indicateur par onglet, fermeture propre | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `src/kernel/version.h`, `README.md`, `docs/COORDINATION.md`, `captures/edge-bgtabs.png` | 0.1.554 | livré, harnais QEMU `edgetabbg`, `edgemidlink` et `edgetabs` verts sur l'ISO 0.1.554, `make test-cxx` vert, capture réelle `captures/edge-bgtabs.png` ; chargement immédiat mais séquentiel (le noyau ne mène qu'une requête réseau à la fois) ; ctrl+clic/maj+clic impossibles sans exposer les modificateurs dans l'ABI noyau (hors zone navigateur) |
+
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #23 — Gestionnaire des tâches Windows 11 : tri des colonnes, graphique CPU, onglets, thème sombre | `src/kernel/taskmgr.c`, `tools/qemu-desktop.py`, `docs/TACHES.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/taches-*.png` | 0.1.556 | livré sur `main`, `make` OK, scénario QEMU `taskwin11` vert sur l'ISO réelle, 4 captures réelles |
 
 ## Reste à faire (noyau / base Unix)
 
-- `sed`/`grep`/`awk` : le moteur regex ne consulte pas encore les locales (classes, collation).
+- support des locales dans `sed`/`grep`/`awk`.
 - `cron` : noms de mois/jours, `%` dans les commandes, variables d'environnement de crontab, fuseaux horaires.
 - `make` : règles de motifs (`%.o`), fonctions, conditions, `include`, cibles groupées.
 - `awk` : fonctions utilisateur, plages `pat1,pat2`, `FS` multi-caractères en
@@ -29,3 +36,29 @@ aucun force push.
 
 - Horloge : report répété toutes les 5 min, fuseaux à demi-heure, curseur de saisie dans les cases heure/minute.
 - Prochain lot possible : lecteur multimédia (disposition Windows 11), gestionnaire des tâches (onglet Démarrage réel), menus contextuels et animations du bureau.
+
+## Reste à faire (navigateur)
+
+- Chargement en arrière-plan immédiat mais séquentiel : le noyau ne mène
+  qu'une requête réseau à la fois ; un vrai parallélisme demande une API
+  réseau asynchrone côté noyau.
+- Ctrl+clic et Maj+clic sur un lien : le clavier du noyau tient l'état
+  Ctrl/Maj mais ne l'expose pas dans `struct wc_pointer_info` ; il faut
+  l'ajouter côté noyau (hors zone navigateur) avant de le détecter.
+- Page d'erreur réseau plus proche d'Edge (suggestions, bouton Réessayer
+  cliquable).
+- CSS : `grid-template-rows`, `gap` en grille, `flex-wrap` sur les cartes.
+
+## Reste à faire (jeux / .exe)
+
+- Aucun fichier `wincraft*` touché par le lot jeux/.exe.
+- Prochaines pistes du lot jeux/.exe : threads Win32 (`CreateThread`,
+  `WaitForSingleObject`), SEH, contrôles souris/manette pour Doom, nouvelles
+  cartes ; limite actuelle de la DLL dynamique : 8 modules max, imports d'une
+  DLL dynamique seulement vers `WIN32.DLL`, pas de compteur de références.
+
+## Reste à faire (WinCraft)
+
+- Étape 15 : variantes de bois (chêne, bouleau, sapin) et arbres par biome, HUD avec le biome courant.
+- Étape 16 : sauvegarde/chargement complets (monde infini par régions), fabrication complète (établi 3×3, recettes, four, coffre), puis mobs (passif + hostile, IA, dégâts, apparition selon la lumière et la difficulté).
+- Rendu : torches en volume (petite croix/billboard au lieu du cube texturé), eau et lave transparentes, textures et sons fidèles (ressources libres créditées dans `docs/CREDITS.md`).

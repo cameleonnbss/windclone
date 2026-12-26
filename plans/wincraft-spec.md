@@ -1,4 +1,4 @@
-# WinCraft — spécification en 13 étapes
+# WinCraft — spécification en 14 étapes
 
 But final : le jeu le plus proche possible de Minecraft dans WindClone, en
 application Windows 11 (fenêtre, icône Segoe Fluent, menu Démarrer, bureau,
@@ -23,6 +23,7 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 | 11 | Mobs : creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois ; apparition la nuit, despawn le jour ; sons par mob | [x] | `wincraft-15-mobs.png`, test E2E (`hostile mob behaviour observed`, `per-mob sounds fire`) |
 | 12 | Sauvegarde `/Users/user/WinCraft`, options (distance, son, sensibilité, FOV), menu titre avec panorama et splash jaune, pause, test E2E complet | [x] | `wincraft-01-titre.png`, `wincraft-02-options.png`, `wincraft-08-pause.png`, `wincraft-11-panorama.png` |
 | 13 | Biomes : climat (température + humidité), océan, plage, plaines, forêt, désert, neige ; relief et végétation par biome, carte `wincraft: biomes` | [x] | `wincraft-16-biomes.png`, `wincraft_biomes_test`, test E2E |
+| 14 | Grottes et minerais : cavernes + tunnels, lave sous Y ≤ 7, plafond fermé, minerais par profondeur (charbon, fer, or, diamant, redstone), torches et lumière par blocs (ciel + torches/lave, BFS, recalcul local) | [x] | `wincraft-17-torches.png`, `wincraft_caves_test`, test E2E |
 
 ## Détail des étapes
 
@@ -115,9 +116,35 @@ herbe, fleurs et cactus selon `wc_biomes[biome]`. Le journal série note
 `wincraft: biomes ocean=N beach=N plains=N forest=N desert=N snow=N`. Règles
 testées dans `tests/cxx/wincraft_biomes_test.cpp`.
 
+### 14. Grottes, minerais, torches et lumière
+`src/kernel/wincraft_caves.h` : `wc_cave_carve(cheese, t1, t2, y, h)` — un
+champ « fromage » (bruit 3D échelle 12, seuil 14 + y/2 sous Y ≤ 22) et deux
+champs de tunnels croisés (échelle 26, |n| < 8) ; caverne si l'un des deux
+est vrai ; résultat `WC_CAVE_NONE` (garde le bloc), `WC_CAVE_AIR` ou
+`WC_CAVE_LAVA` (Y ≤ 7) ; jamais sous Y 2, jamais dans les 2 couches du
+plafond. `wc_ore_at(x, y, z, seed)` : cinq règles par profondeur
+(`wc_ores` : charbon Y ≤ 36, fer Y ≤ 24, redstone Y ≤ 16, or Y ≤ 13, diamant
+Y ≤ 8), un flux de hachage par minerai, probabilité sur 4096.
+`wc_light_emit` : torche 14, lave 15, autres 0.
+`wincraft.c` : `gen_world` carve les cavernes puis place les minerais dans la
+pierre restante et journalise `wincraft: caves air=N lava=N` et
+`wincraft: ores coal=N iron=N gold=N diamond=N redstone=N`. Lumière :
+`sky_light` (15 en plein ciel, 15 vers le bas, −1 sur les côtés/vers le
+haut), `block_light` (torches 14, lave 15, −1 par bloc), BFS dans une boîte
+(`light_region`), reconstruction complète au démarrage et locale (±16 blocs)
+après pose, casse ou explosion. Le rendu éclaire chaque face avec la case
+devant elle (`light_sample` : ciel × heure du jour, torche/lave chaude,
+plancher 6), les mobs avec leur case ; la torche et la lave restent
+émissives. Pose d'une torche : `wincraft: torch light 14 at x,y,z`. Test
+hôte `tests/cxx/wincraft_caves_test.cpp` : 77 vérifications (bandes de
+profondeur, absence de minerai hors bande, chaque minerai présent dans un
+monde 128×64×128, plafond fermé, lave Y ≤ 7, air au-dessus, déterminisme,
+émission des sources).
+
 ## Tests
 
 - Hôte : `make test-cxx` (dont `wincraft_logic_test`, `wincraft_survival_test`,
-  `wincraft_biomes_test`).
-- ISO : `python3 tools/wincraft-test.py windclone.iso` — 57 vérifications,
-  toutes vertes au commit 0.1.549.
+  `wincraft_biomes_test`, `wincraft_caves_test`).
+- ISO : `python3 tools/wincraft-test.py windclone.iso` — vérifications
+  grottes/minerais/torche en plus de celles de l'étape 13, toutes vertes au
+  commit 0.1.555.
