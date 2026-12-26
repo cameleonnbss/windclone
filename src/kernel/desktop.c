@@ -361,6 +361,7 @@ static int prev_left;
  * and a click that is not a double-click always replaces it, so a slow second
  * click starts a fresh pair instead of completing an old one. */
 static int dbl_id = -1;
+static int dbl_snapped = 0;
 static uint64_t dbl_tick;
 static int dbl_x, dbl_y;
 
@@ -972,6 +973,37 @@ static void snap_rect(int zone, int W, int H, int *x, int *y, int *w, int *h)
     if (top)      { *y = 0;      *h = work / 2; }
     else if (bot) { *y = work/2; *h = work / 2; }
     else          { *y = 0;      *h = work; }
+}
+
+/* Snap layout chooser: two templates (2 windows side by side, 4 windows in a
+ * 2x2 grid) whose cells snap the active window to the matching zone. */
+#define SNAP_LAYOUT_W 220
+#define SNAP_LAYOUT_H 198
+
+static void snap_layout_place(int id, int W, int H)
+{
+    snap_layout_win = id;
+    snap_layout_x = wins[id].x + wins[id].w - SNAP_LAYOUT_W - 20;
+    if (snap_layout_x < 4) snap_layout_x = 4;
+    if (snap_layout_x + SNAP_LAYOUT_W > W) snap_layout_x = W - SNAP_LAYOUT_W - 4;
+    snap_layout_y = wins[id].y + TITLE_H + 4;
+    if (snap_layout_y < 4) snap_layout_y = 4;
+    if (snap_layout_y + SNAP_LAYOUT_H > H - TASKBAR_H)
+        snap_layout_y = H - TASKBAR_H - SNAP_LAYOUT_H - 4;
+}
+
+/* Cell under the pointer: 0 left, 1 right (2-window template), then
+ * 2 top-left, 3 top-right, 4 bottom-left, 5 bottom-right (4-window grid). */
+static int snap_layout_cell_at(int x, int y, int mx, int my)
+{
+    int col;
+    if (mx >= x + 12 && mx < x + 106) col = 0;
+    else if (mx >= x + 110 && mx < x + 204) col = 1;
+    else return -1;
+    if (my >= y + 40 && my < y + 90) return col;
+    if (my >= y + 110 && my < y + 146) return 2 + col;
+    if (my >= y + 150 && my < y + 186) return 4 + col;
+    return -1;
 }
 
 /* Aero Snap: drop a dragged window's title bar near a screen edge and it tiles.
@@ -6872,13 +6904,7 @@ static void handle_right_press(int mx, int my, int W, int H)
             if (title_button_at(w, mx, my) == BTN_MAX) {
                 snap_layout_open = 1;
                 snap_layout_pinned = 1;
-                snap_layout_win = id;
-                snap_layout_x = wins[id].x + wins[id].w - 220;
-                if (snap_layout_x < 4) snap_layout_x = 4;
-                if (snap_layout_x + 200 > W) snap_layout_x = W - 204;
-                snap_layout_y = wins[id].y + TITLE_H + 4;
-                if (snap_layout_y < 4) snap_layout_y = 4;
-                if (snap_layout_y + 160 > H - TASKBAR_H) snap_layout_y = H - TASKBAR_H - 164;
+                snap_layout_place(id, W, H);
                 painted_once = 0;
                 serial_write("wm: maximize right click\n");
                 klog("wm: snap layout open");
@@ -9061,13 +9087,7 @@ void desktop_key(int ev)
         }
         snap_layout_open = 1;
         snap_layout_pinned = 1;
-        snap_layout_win = id;
-        snap_layout_x = wins[id].x + wins[id].w - 220;
-        if (snap_layout_x < 4) snap_layout_x = 4;
-        if (snap_layout_x + 200 > W) snap_layout_x = W - 204;
-        snap_layout_y = wins[id].y + TITLE_H + 4;
-        if (snap_layout_y < 4) snap_layout_y = 4;
-        if (snap_layout_y + 160 > H - TASKBAR_H) snap_layout_y = H - TASKBAR_H - 164;
+        snap_layout_place(id, W, H);
         painted_once = 0;
         klog("wm: snap layout open");
         break;
@@ -10445,20 +10465,7 @@ static void handle_press(int mx, int my, int W, int H)
             set_maximised(&wins[sw], !wins[sw].max, W, H);
             return;
         }
-        int x = snap_layout_x, y = snap_layout_y;
-        int cw = 88, ch = 60, gap = 8;
-        int sx = x + 12, sy = y + 30;
-        int clicked = -1;
-        for (int r = 0; r < 2 && clicked < 0; r++) {
-            for (int c = 0; c < 2; c++) {
-                int zx = sx + c * (cw + gap);
-                int zy = sy + r * (ch + gap);
-                if (mx >= zx && mx < zx + cw && my >= zy && my < zy + ch) {
-                    clicked = r * 2 + c;
-                    break;
-                }
-            }
-        }
+        int clicked = snap_layout_cell_at(snap_layout_x, snap_layout_y, mx, my);
         if (clicked >= 0) {
             int id = snap_layout_win;
             if (id >= 0 && id < WIN_TOTAL && wins[id].open) {
@@ -10466,8 +10473,13 @@ static void handle_press(int mx, int my, int W, int H)
                 if (!w->max && !w->snap) {
                     w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
                 }
-                static const char *const lnames[4] = { "left", "right", "quarter", "quarter_right" };
-                static const int zones[4] = { SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR };
+                static const char *const lnames[6] = {
+                    "left", "right", "quarter", "quarter_right",
+                    "quarter_bottom_left", "quarter_bottom_right"
+                };
+                static const int zones[6] = {
+                    SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR
+                };
                 snap_rect(zones[clicked], W, H, &w->x, &w->y, &w->w, &w->h);
                 w->max = 0;
                 w->snap = zones[clicked];
@@ -10476,6 +10488,7 @@ static void handle_press(int mx, int my, int W, int H)
                 serial_write("wm: snap layout ");
                 serial_write_dec((uint64_t)clicked);
                 serial_write("\n");
+                serial_write(clicked < 2 ? "wm: snap layout mode 2\n" : "wm: snap layout mode 4\n");
                 serial_write("wm: snap applied ");
                 serial_write(lnames[clicked]);
                 serial_write(" ");
@@ -11480,12 +11493,23 @@ static void handle_press(int mx, int my, int W, int H)
         uint64_t click_tick = anim_clock();
         if (dbl_id == id && click_tick - dbl_tick <= DBL_CLICK_TICKS) {
             int was_max = w->max;
+            int was_snap = dbl_snapped;
             dbl_id = -1;
+            dbl_snapped = 0;
             drag_armed = 0;
             drag_win = -1;
-            set_maximised(w, !was_max, W, H);
+            if (was_max) {
+                set_maximised(w, 0, W, H);
+            } else if (was_snap) {
+                w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh;
+                w->snap = SNAP_NONE;
+                drag_restore = 0;
+                klog("wm: window restored");
+            } else {
+                set_maximised(w, 1, W, H);
+            }
             serial_write("wm: title double-click ");
-            serial_write(was_max ? "restored" : "maximised");
+            serial_write((was_max || was_snap) ? "restored" : "maximised");
             serial_write(" '");
             serial_write(w->title);
             serial_write("'\n");
@@ -11507,6 +11531,7 @@ static void handle_press(int mx, int my, int W, int H)
         dbl_tick = click_tick;
         dbl_x = mx;
         dbl_y = my;
+        dbl_snapped = (w->snap != SNAP_NONE) ? 1 : 0;
         if (w->max) {
             /* A maximised title restores only when the drag actually moves,
              * not on the press: wait for the second press of a double-click
@@ -14652,18 +14677,15 @@ void desktop_frame(void)
             } else if (!snap_layout_open && (timer_ticks() - snap_layout_hover_tick) > 12) {
                 snap_layout_open = 1;
                 snap_layout_pinned = 0;
-                snap_layout_win = hover_win;
-                snap_layout_x = wins[hover_win].x + wins[hover_win].w - 220;
-                if (snap_layout_x < 4) snap_layout_x = 4;
-                snap_layout_y = wins[hover_win].y + TITLE_H + 4;
+                snap_layout_place(hover_win, W, H);
                 serial_write("wm: snap layout open\n");
             }
         } else {
             snap_layout_hover_win = -1;
             if (snap_layout_open && !snap_layout_pinned) {
                 /* close if mouse not over popup (a keyboard Win+Z popup stays) */
-                if (mx < snap_layout_x || mx >= snap_layout_x + 200 ||
-                    my < snap_layout_y || my >= snap_layout_y + 160) {
+                if (mx < snap_layout_x || mx >= snap_layout_x + SNAP_LAYOUT_W ||
+                    my < snap_layout_y || my >= snap_layout_y + SNAP_LAYOUT_H) {
                     snap_layout_open = 0;
                     snap_layout_win = -1;
                 }
@@ -15190,22 +15212,38 @@ void desktop_frame(void)
     }
     if (snap_layout_open && snap_layout_win >= 0 && snap_layout_win < WIN_TOTAL) {
         int x = snap_layout_x, y = snap_layout_y;
-        gfx_round_rect(x, y, 200, 160, 8, C_WHITE);
-        gfx_frame(x, y, 200, 160, C_CHROME_EDGE);
-        gfx_text_ui_bold(x + 10, y + 8, "Disposition", C_INK);
-        /* 2x2 grid of zones */
-        int cw = 88, ch = 60, gap = 8;
-        int sx = x + 12, sy = y + 30;
-        const char *labels[4] = { "Moitié gauche", "Moitié droite", "Quart HG", "Quart HD" };
-        for (int r = 0; r < 2; r++) {
+        gfx_round_rect(x, y, SNAP_LAYOUT_W, SNAP_LAYOUT_H, 8, C_WHITE);
+        gfx_frame(x, y, SNAP_LAYOUT_W, SNAP_LAYOUT_H, C_CHROME_EDGE);
+        gfx_text_ui_bold(x + 10, y + 8, "Dispositions", C_INK);
+        int hot = snap_layout_cell_at(x, y, mx, my);
+        /* 2-window template: two halves side by side. */
+        gfx_text_ui(x + 12, y + 26, "2 fenetres", C_MUTED);
+        {
+            const char *lab2[2] = { "Gauche", "Droite" };
             for (int c = 0; c < 2; c++) {
-                int zx = sx + c * (cw + gap);
-                int zy = sy + r * (ch + gap);
-                int hot = mx >= zx && mx < zx + cw && my >= zy && my < zy + ch;
-                gfx_round_rect(zx, zy, cw, ch, 4, hot ? C_ACCENT : C_TASKBAR);
-                gfx_round_rect(zx + 1, zy + 1, cw - 2, ch - 2, 3, hot ? C_ACCENT_DEEP : C_BODY);
-                gfx_text_ui(zx + (cw - gfx_text_ui_width(labels[r*2+c]))/2,
-                            zy + ch/2 - 4, labels[r*2+c], hot ? C_WHITE : C_INK);
+                int zx = x + 12 + c * 98;
+                int zy = y + 40;
+                int on = hot == c;
+                gfx_round_rect(zx, zy, 94, 50, 4, on ? C_ACCENT : C_TASKBAR);
+                gfx_round_rect(zx + 1, zy + 1, 92, 48, 3, on ? C_ACCENT_DEEP : C_BODY);
+                gfx_text_ui(zx + (94 - gfx_text_ui_width(lab2[c])) / 2, zy + 21,
+                            lab2[c], on ? C_WHITE : C_INK);
+            }
+        }
+        /* 4-window template: a 2x2 grid of quarters. */
+        gfx_text_ui(x + 12, y + 96, "4 fenetres", C_MUTED);
+        {
+            const char *lab4[4] = { "HG", "HD", "BG", "BD" };
+            for (int r = 0; r < 2; r++) {
+                for (int c = 0; c < 2; c++) {
+                    int zx = x + 12 + c * 98;
+                    int zy = y + 110 + r * 40;
+                    int on = hot == 2 + r * 2 + c;
+                    gfx_round_rect(zx, zy, 94, 36, 4, on ? C_ACCENT : C_TASKBAR);
+                    gfx_round_rect(zx + 1, zy + 1, 92, 34, 3, on ? C_ACCENT_DEEP : C_BODY);
+                    gfx_text_ui(zx + (94 - gfx_text_ui_width(lab4[r*2+c])) / 2, zy + 14,
+                                lab4[r*2+c], on ? C_WHITE : C_INK);
+                }
             }
         }
     }
