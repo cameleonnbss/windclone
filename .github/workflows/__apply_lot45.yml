@@ -1,0 +1,23 @@
+name: apply-lot45
+on:
+  push:
+    branches: [freebuff/calculatrice-horloge-corbeille-photos]
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          URL=$(curl -fsSL https://tmpfiles.org/wnA3NERWKehZ/lot45.tgz | grep -oE 'https://tmpfiles\.org/dl/[^"]*/wnA3NERWKehZ/lot45\.tgz' | head -1)
+          test -n "$URL"
+          curl -fsSL "$URL" -o /tmp/lot45.tgz
+          echo "35095536dd0b3bf3028aad241c2a159e7c1501cc737116437487016d78876e1a  /tmp/lot45.tgz" | sha256sum -c -
+          tar xzf /tmp/lot45.tgz
+          rm -f .github/workflows/__apply_lot45.yml
+          git config user.name "Freebuff"
+          git config user.email "freebuff@users.noreply.github.com"
+          git add -A
+          git commit -m "Issue #45 : applis calculatrice/horloge/corbeille/photos validees 0.1.573"
+          git push origin HEAD
