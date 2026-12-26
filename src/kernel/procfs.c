@@ -70,6 +70,25 @@ static const struct sys_node sys_nodes[] = {
     { "sys/class/rtc", 1, NULL },
     { "sys/class/rtc/rtc0", 1, NULL },
     { "sys/class/rtc/rtc0/name", 0, "rtc_cmos\n" },
+    /* /sys/class/power_supply */
+    { "sys/class/power_supply", 1, NULL },
+    { "sys/class/power_supply/AC", 1, NULL },
+    { "sys/class/power_supply/AC/type", 0, "Mains\n" },
+    { "sys/class/power_supply/AC/online", 0, "1\n" },
+    { "sys/class/power_supply/BAT0", 1, NULL },
+    { "sys/class/power_supply/BAT0/type", 0, "Battery\n" },
+    { "sys/class/power_supply/BAT0/status", 0, "Charging\n" },
+    { "sys/class/power_supply/BAT0/present", 0, "1\n" },
+    { "sys/class/power_supply/BAT0/capacity", 0, "100\n" },
+    { "sys/class/power_supply/BAT0/voltage_now", 0, "12000000\n" },
+    { "sys/class/power_supply/BAT0/energy_full", 0, "50000000\n" },
+    /* /sys/block */
+    { "sys/block", 1, NULL },
+    { "sys/block/sr0", 1, NULL },
+    { "sys/block/sr0/dev", 0, "11:0\n" },
+    { "sys/block/sr0/ro", 0, "1\n" },
+    { "sys/block/sr0/size", 0, "0\n" },
+    { "sys/block/sr0/removable", 0, "1\n" },
     /* /sys/devices */
     { "sys/devices/platform", 1, NULL },
     { "sys/devices/platform/serial8250", 1, NULL },
@@ -150,7 +169,7 @@ static int eq(const char *a, const char *b)
 }
 
 static const char *proc_files[] = {
-    "proc/cpuinfo", "proc/meminfo", "proc/processes", "proc/self",
+    "proc/cpuinfo", "proc/meminfo", "proc/processes",
     "proc/uptime", "proc/version", "proc/filesystems",
 };
 static const char *sys_files[] = {
@@ -311,6 +330,8 @@ int procfs_exists(const char *path)
 {
     if (path == NULL)
         return 0;
+    if (eq(path, "proc/self"))
+        return 1;
     if (in_list(path, proc_files, sizeof proc_files / sizeof proc_files[0]))
         return 1;
     if (in_list(path, sys_files, sizeof sys_files / sizeof sys_files[0]))
@@ -359,7 +380,11 @@ int procfs_isdir(const char *path)
 
 int procfs_islink(const char *path)
 {
-    return path != NULL && proc_pid_fd_entry(path, NULL, NULL);
+    if (path == NULL)
+        return 0;
+    if (eq(path, "proc/self"))
+        return 1;
+    return proc_pid_fd_entry(path, NULL, NULL);
 }
 
 static int proc_pid_environ_current(const char *path)
@@ -441,9 +466,27 @@ int64_t procfs_write(const char *path, const void *buf, uint64_t len)
 int64_t procfs_readlink(const char *path, char *buf, size_t cap)
 {
     int pid, fd;
-    if (!proc_pid_fd_entry(path, &pid, &fd))
-        return WC_EINVAL;
     if (buf == NULL || cap == 0)
+        return WC_EINVAL;
+    if (eq(path, "proc/self")) {
+        int cpid = proc_current_pid();
+        char num[16];
+        int k = 0;
+        unsigned v = (unsigned)(cpid > 0 ? cpid : 1);
+        if (v == 0) num[k++] = '0';
+        while (v > 0) { num[k++] = (char)('0' + v % 10); v /= 10; }
+        char tmp[32];
+        int n = 0;
+        const char *pre = "/proc/";
+        while (pre[n]) { tmp[n] = pre[n]; n++; }
+        while (k > 0) tmp[n++] = num[--k];
+        tmp[n] = '\0';
+        size_t copy = (size_t)n < cap ? (size_t)n : cap - 1;
+        memcpy(buf, tmp, copy);
+        buf[copy] = '\0';
+        return n;
+    }
+    if (!proc_pid_fd_entry(path, &pid, &fd))
         return WC_EINVAL;
     char tmp[160];
     int l = proc_fd_target(pid, fd, tmp, sizeof tmp);
@@ -697,22 +740,51 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         cpu_vendor(vendor);
         cpu_brand(brand);
         sj(&b, "processor\t: 0\nvendor_id\t: "); sj(&b, vendor);
-        sj(&b, "\nmodel name\t: "); sj(&b, brand[0] ? brand : "WindClone virtual x86_64");
-        sj(&b, "\ncpu MHz\t\t: 1000.000\ncache size\t: 0 KB\n");
-        sj(&b, "flags\t\t: fpu fxsr sse sse2 nx lm longmode pse pge pae tsc msr\n");
-        sj(&b, "address sizes\t: 48 bits physical, 48 bits virtual\n\n");
+        sj(&b, "\ncpu family\t: 6\nmodel\t\t: 6\nmodel name\t: ");
+        sj(&b, brand[0] ? brand : "WindClone virtual x86_64");
+        sj(&b, "\nstepping\t: 3\nmicrocode\t: 0x1\ncpu MHz\t\t: 1000.000\n");
+        sj(&b, "cache size\t: 256 KB\nphysical id\t: 0\nsiblings\t: 1\n");
+        sj(&b, "core id\t\t: 0\ncpu cores\t: 1\napicid\t\t: 0\n");
+        sj(&b, "initial apicid\t: 0\nfpu\t\t: yes\nfpu_exception\t: yes\n");
+        sj(&b, "cpuid level\t: 13\nwp\t\t: yes\n");
+        sj(&b, "flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 nx lm longmode\n");
+        sj(&b, "bugs\t\t:\nbogomips\t: 2000.00\nclflush size\t: 64\n");
+        sj(&b, "cache_alignment\t: 64\naddress sizes\t: 48 bits physical, 48 bits virtual\n");
+        sj(&b, "power management:\n\n");
         return b.n;
     }
     if (eq(path, "proc/meminfo")) {
         uint64_t total = pmm_total_frames() * 4;
         uint64_t freek = pmm_free_frames() * 4;
         uint64_t used = total > freek ? total - freek : 0;
+        uint64_t cached = used / 3;
+        uint64_t buffers = used / 10;
+        uint64_t avail = freek + cached;
+        if (avail > total) avail = total;
         sj(&b, "MemTotal:       "); sd(&b, total); sj(&b, " kB\n");
         sj(&b, "MemFree:        "); sd(&b, freek); sj(&b, " kB\n");
-        sj(&b, "MemAvailable:   "); sd(&b, freek); sj(&b, " kB\n");
+        sj(&b, "MemAvailable:   "); sd(&b, avail); sj(&b, " kB\n");
         sj(&b, "MemUsed:        "); sd(&b, used); sj(&b, " kB\n");
-        sj(&b, "Buffers:        0 kB\nCached:         0 kB\n");
-        sj(&b, "SwapTotal:      0 kB\nSwapFree:       0 kB\n");
+        sj(&b, "Buffers:        "); sd(&b, buffers); sj(&b, " kB\n");
+        sj(&b, "Cached:         "); sd(&b, cached); sj(&b, " kB\n");
+        sj(&b, "SwapCached:     0 kB\nActive:         "); sd(&b, used / 2);
+        sj(&b, " kB\nInactive:       "); sd(&b, used / 4); sj(&b, " kB\n");
+        sj(&b, "Active(anon):   "); sd(&b, used / 2); sj(&b, " kB\n");
+        sj(&b, "Inactive(anon): 0 kB\nActive(file):   0 kB\nInactive(file): 0 kB\n");
+        sj(&b, "Unevictable:    0 kB\nMlocked:        0 kB\n");
+        sj(&b, "SwapTotal:      0 kB\nSwapFree:       0 kB\nDirty:          0 kB\n");
+        sj(&b, "Writeback:      0 kB\nAnonPages:      "); sd(&b, used / 2);
+        sj(&b, " kB\nMapped:         0 kB\nShmem:          0 kB\n");
+        sj(&b, "KReclaimable:   "); sd(&b, cached / 4); sj(&b, " kB\n");
+        sj(&b, "Slab:           "); sd(&b, cached / 2); sj(&b, " kB\n");
+        sj(&b, "SReclaimable:   "); sd(&b, cached / 4); sj(&b, " kB\n");
+        sj(&b, "SUnreclaim:     "); sd(&b, cached / 4); sj(&b, " kB\n");
+        sj(&b, "KernelStack:    0 kB\nPageTables:     0 kB\n");
+        sj(&b, "CommitLimit:    "); sd(&b, total); sj(&b, " kB\n");
+        sj(&b, "Committed_AS:   "); sd(&b, used); sj(&b, " kB\n");
+        sj(&b, "VmallocTotal:   0 kB\nVmallocUsed:    0 kB\nVmallocChunk:   0 kB\n");
+        sj(&b, "HugePages_Total:       0\nHugePages_Free:        0\n");
+        sj(&b, "Hugepagesize:       2048 kB\n");
         return b.n;
     }
     if (eq(path, "proc/processes")) {
@@ -739,22 +811,6 @@ static unsigned generate(char *out, unsigned cap, const char *path)
     if (eq(path, "proc/filesystems")) {
         sj(&b, "nodev\tproc\nnodev\tsysfs\nnodev\ttmpfs\nnodev\tdevtmpfs\n");
         sj(&b, "\tinitrd\n\tvfs\n\tfat\n");
-        return b.n;
-    }
-    if (eq(path, "proc/self")) {
-        struct wc_proc_info pi;
-        memset(&pi, 0, sizeof pi);
-        if (proc_get_info(0, &pi) != 0) {
-            pi.pid = proc_current_pid();
-            pi.ppid = proc_current_ppid();
-            pi.state = 2;
-        }
-        sj(&b, "pid: "); sd(&b, (uint64_t)pi.pid);
-        sj(&b, "\nppid: "); sd(&b, (uint64_t)pi.ppid);
-        sj(&b, "\nname: "); sj(&b, proc_current_name());
-        sj(&b, "\nstate: "); sj(&b, proc_state_name(pi.state));
-        sj(&b, "\ncwd: "); sj(&b, proc_getcwd());
-        sj(&b, "\n");
         return b.n;
     }
     if (eq(path, "sys/kernel/version") || eq(path, "sys/kernel/osrelease") ||

@@ -502,6 +502,94 @@ static int test_proc_extended(void)
     return 0;
 }
 
+static int test_proc_sys_more(void)
+{
+    char buf[4096];
+    char path[96];
+    char want[64];
+    long pid = wc_getpid();
+    const char *pre = "/proc/";
+    unsigned k = 0;
+    while (pre[k]) { path[k] = pre[k]; k++; }
+    dec(path + k, pid);
+    unsigned pl = wc_strlen(path);
+    const char *st = "/status";
+    for (unsigned i = 0; st[i]; i++) path[pl + i] = st[i];
+    path[pl + 5] = '\0';
+    want[0] = '\0';
+    unsigned w = 0;
+    const char *pre2 = "/proc/";
+    while (pre2[w]) { want[w] = pre2[w]; w++; }
+    dec(want + w, pid);
+
+    long rl = wc_readlink("/proc/self", buf, sizeof buf - 1);
+    if (rl <= 0)
+        return 1;
+    buf[rl] = '\0';
+    if (!wc_streq(buf, want))
+        return 2;
+    if (read_all("/proc/self/status", buf, sizeof buf) <= 0 ||
+        !contains(buf, "Name:") || !contains(buf, "Pid:"))
+        return 3;
+    if (read_all("/proc/self/cmdline", buf, sizeof buf) <= 0 ||
+        !contains(buf, "systest"))
+        return 4;
+    if (!ut_is_dir("/proc/self"))
+        return 5;
+
+    if (read_all("/proc/meminfo", buf, sizeof buf) <= 0 ||
+        !contains(buf, "MemTotal:") || !contains(buf, "MemAvailable:") ||
+        !contains(buf, "Buffers:") || !contains(buf, "Cached:") ||
+        !contains(buf, "SwapTotal:") || !contains(buf, "SwapFree:") ||
+        !contains(buf, "SReclaimable:") || !contains(buf, "Shmem:") ||
+        !contains(buf, "Dirty:") || !contains(buf, "Committed_AS:"))
+        return 6;
+
+    if (read_all("/proc/cpuinfo", buf, sizeof buf) <= 0 ||
+        !contains(buf, "processor") || !contains(buf, "vendor_id") ||
+        !contains(buf, "model name") || !contains(buf, "cache size") ||
+        !contains(buf, "flags") || !contains(buf, "address sizes"))
+        return 7;
+
+    if (read_all("/proc/uptime", buf, sizeof buf) <= 0 ||
+        !contains(buf, ".") || !contains(buf, " "))
+        return 8;
+
+    if (!ut_is_dir("/sys/class/power_supply") ||
+        !find_entry("/sys/class/power_supply", "AC") ||
+        !find_entry("/sys/class/power_supply", "BAT0"))
+        return 9;
+    if (read_all("/sys/class/power_supply/AC/type", buf, sizeof buf) <= 0 ||
+        !contains(buf, "Mains"))
+        return 10;
+    if (read_all("/sys/class/power_supply/AC/online", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "1\n"))
+        return 11;
+    if (read_all("/sys/class/power_supply/BAT0/type", buf, sizeof buf) <= 0 ||
+        !contains(buf, "Battery"))
+        return 12;
+    if (read_all("/sys/class/power_supply/BAT0/status", buf, sizeof buf) <= 0 ||
+        wc_strlen(buf) < 2)
+        return 13;
+    if (read_all("/sys/class/power_supply/BAT0/capacity", buf, sizeof buf) <= 0 ||
+        !contains(buf, "100"))
+        return 14;
+
+    if (!ut_is_dir("/sys/block") || !find_entry("/sys/block", "sr0"))
+        return 15;
+    if (read_all("/sys/block/sr0/dev", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "11:0\n"))
+        return 16;
+    if (read_all("/sys/block/sr0/ro", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "1\n"))
+        return 17;
+    if (!ut_is_dir("/sys/block/sr0") || ut_is_dir("/sys/block/sr0/dev"))
+        return 18;
+
+    out("systest: proc sys more ok\n");
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -513,6 +601,7 @@ void _start(int argc, char **argv)
     if ((r = test_sys_tree()) != 0) { out("systest: FAIL sys tree\n"); wc_exit(r); }
     if ((r = test_truncate()) != 0) { out("systest: FAIL truncate\n"); wc_exit(r); }
     if ((r = test_proc_extended()) != 0) { out("systest: FAIL proc extended\n"); wc_exit(r); }
+    if ((r = test_proc_sys_more()) != 0) { out("systest: FAIL proc sys more\n"); wc_exit(r); }
     out("systest: ALL OK\n");
     wc_exit(0);
 }

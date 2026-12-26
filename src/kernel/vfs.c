@@ -243,11 +243,27 @@ int vfs_resolve_links(const char *in, char *out, size_t cap, int follow_final)
             built[bl] = '\0';
             int li = link_find(built);
             int is_last = (*p == '\0');
-            if (li >= 0 && (follow_final || !is_last)) {
+            char ptgt[160];
+            int plink = 0;
+            if (li < 0 && procfs_islink(built) && (follow_final || !is_last)) {
+                if (procfs_readlink(built, ptgt, sizeof ptgt) >= 0)
+                    plink = 1;
+            }
+            if ((li >= 0 || plink) && (follow_final || !is_last)) {
+                const char *t = NULL;
+                int abs = 1;
+                if (li >= 0) {
+                    t = links[li].target;
+                    abs = links[li].symlink && t[0] == '/';
+                } else if (plink) {
+                    t = ptgt;
+                    abs = (t[0] == '/');
+                }
+                if (t == NULL)
+                    continue;
                 char joined[512];
                 size_t j = 0;
-                if (links[li].symlink && links[li].target[0] != '/') {
-                    /* Relative target: resolve against the link's directory. */
+                if (!abs) {
                     size_t last_slash = 0;
                     for (size_t k = 0; built[k] != '\0'; k++)
                         if (built[k] == '/')
@@ -262,12 +278,8 @@ int vfs_resolve_links(const char *in, char *out, size_t cap, int follow_final)
                 } else {
                     joined[j++] = '/';
                 }
-                const char *t = links[li].target;
-                if (t[0] == '/' && links[li].symlink) {
-                    j = 0;
-                    joined[j++] = '/';
+                if (abs)
                     t++;
-                }
                 while (*t != '\0' && j + 1 < sizeof joined)
                     joined[j++] = *t++;
                 if (*p != '\0') {
@@ -344,6 +356,15 @@ int64_t vfs_lstat(const char *path, struct wc_stat *st)
 {
     if (path == NULL || path[0] == '\0' || st == NULL)
         return WC_EINVAL;
+    if (procfs_islink(path)) {
+        char tgt[160];
+        int64_t n = procfs_readlink(path, tgt, sizeof tgt);
+        memset(st, 0, sizeof *st);
+        st->size = n > 0 ? (uint64_t)n : 0;
+        st->mode = 0120777u;
+        st->type = WC_ENTRY_LINK;
+        return 0;
+    }
     int li = link_find(path);
     if (li >= 0) {
         if (links[li].symlink) {
