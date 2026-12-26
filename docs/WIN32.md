@@ -1,10 +1,13 @@
-# Chargeur PE32+ et couche Win32 minimale (v0.1.508)
+# Chargeur PE32+ et couche Win32 minimale (v0.1.547)
 
 WindClone sait maintenant exécuter de vrais programmes Windows `.exe`
 (PE32+ AMD64) en espace utilisateur (ring 3), avec leurs propres pages, et
 une DLL Win32 minimale, `WIN32.DLL`, qui fournit les fonctions `kernel32`,
-`user32` et `gdi32` dont les exemples ont besoin. Ce lot 1 est volontairement
-limité : un programme à la fois, synchrone, sans threads ni SEH.
+`user32` et `gdi32` dont les exemples ont besoin. Depuis la v0.1.547, un
+programme peut aussi charger une autre DLL au moment de l'exécution avec
+`LoadLibraryA`, résoudre ses exports avec `GetProcAddress`, appeler son code
+et son `DllMain`, puis la décharger avec `FreeLibrary`. Le chargeur reste
+volontairement limité : un programme à la fois, synchrone, sans threads ni SEH.
 
 ## Composants
 
@@ -20,7 +23,9 @@ limité : un programme à la fois, synchrone, sans threads ni SEH.
 | `src/kernel/explorer.c` | Un `.exe` MZ ouvert depuis l'Explorateur est passé à `perun <chemin>`; sinon l'ancien comportement est conservé. |
 | `tests/pe/hello_console.c`, `hello_console_tls.S` | Exemple console : imports, relocation DIR64, TLS avec callback, tas, fichiers, `GetTickCount`/`Sleep`, `ExitProcess(7)`. |
 | `tests/pe/hello_window.c` | Exemple fenêtre : classe, `MessageBoxA`, `CreateWindowExA`, `ShowWindow`, boucle `GetMessageA`/`DispatchMessageA`, peinture `BeginPaint`/`FillRect`/`TextOutA`/`EndPaint`. |
-| `tests/test-pe.py` | Test d'intégration : démarre l'ISO dans QEMU, pilote le clavier PS/2 et vérifie le journal série. |
+| `tests/pe/hello_dll.c` | Vraie DLL PE32+ (`HelloDll.dll`) : exports `DllBanner`, `AddNumbers`, `DllGreet`, `DllMainCRTStartup`/`DllMain` qui journalise attach et detach. |
+| `tests/pe/hello_dynamic.c` | Exemple GUI (`HelloDynamic.exe`) : `LoadLibraryA("HelloDll.dll")`, `GetProcAddress`, appels dans la DLL, peinture du bandeau et de la somme, `FreeLibrary`. |
+| `tests/test-pe.py` | Test d'intégration : démarre l'ISO dans QEMU, pilote le clavier PS/2 et vérifie le journal série ; capture réelle `captures/pe-dll-01.png`. |
 
 Les exemples sont compilés avec mingw-w64 (`x86_64-w64-mingw32-gcc`) contre
 les vrais en-têtes `<windows.h>`, en `-ffreestanding -nostdlib`, avec des
@@ -36,6 +41,7 @@ Toutes les adresses sont dans la fenêtre utilisateur de WindClone
 |---|---|
 | `0x40000000` | Image du `.exe` (relocalisée ici si son `ImageBase` diffère). |
 | `0x50000000` | `WIN32.DLL` (base d'image prévue par l'édition de liens). |
+| `0x51000000` | DLL dynamiques `LoadLibraryA` : emplacement `i` à `0x51000000 + i * 0x00800000` (8 Mio par module, 8 modules max, jusqu'à `0x59000000`). |
 | `0x60000000` | Tas `HeapAlloc`, 1 Mio de pages (bump allocator). |
 | `0x62000000` | Ligne de commande (`GetCommandLineA`), une page. |
 | `0x63000000` | Bloc TLS copié depuis le modèle `.tls`. |
@@ -76,6 +82,27 @@ importée autre que `win32.dll`, ou un export forwarder.
    noyau : `win32_end()` ferme les poignées et détruit les fenêtres restantes,
    `pe_unmap_all()` libère les pages, `GS_BASE` est restauré.
 
+### DLL chargées au moment de l'exécution (v0.1.547)
+
+`LoadLibraryA` lit le nom passé par le programme (un nom nu comme
+`HelloDll.dll` est d'abord cherché dans `/apps/`, sinon le chemin normalisé
+est utilisé). `pe_load_dll()` choisit un emplacement libre à
+`0x51000000 + i * 8 Mio`, mappe l'image, applique ses relocations, lie ses
+propres imports à `WIN32.DLL` (même table que le programme), garde sa table
+d'exports et remet les protections de sections. Le handle retourné est la
+base de l'image. Si la DLL a un point d'entrée, le noyau fait un **upcall**
+vers `DllMain(HINSTANCE, DLL_PROCESS_ATTACH, 0)` en réutilisant la trame
+d'appel système et le stub `SYS_WIN32_RET`, exactement comme `WM_PAINT` ; si
+`DllMain` retourne `FALSE`, la DLL est démontée et `LoadLibraryA` retourne 0.
+
+`GetProcAddress` cherche un nom (ou un ordinal si la valeur est inférieure à
+`0x10000`) dans la table d'exports du module ; un export forwarder ou absent
+renvoie 0. `FreeLibrary` appelle `DllMain(..., DLL_PROCESS_DETACH, 0)` par
+upcall puis libère toutes les pages du module (`pe_forget_dll`) et son
+emplacement. Une DLL peut refuser d'être chargée : mauvaise image, fichier
+absent, import non résolu, table d'exports absente, TLS de DLL (non traité),
+ou plus de 8 DLL dynamiques à la fois.
+
 ### Peinture d'une fenêtre
 
 `CreateWindowExA` réserve un emplacement de la fenêtre du bureau (surface
@@ -93,11 +120,11 @@ dans la surface raster.
 
 | DLL | API |
 |---|---|
-| `kernel32.dll` | `GetStdHandle`, `WriteConsoleA`, `ExitProcess`, `HeapAlloc`, `HeapFree`, `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetCommandLineA`, `Sleep`, `GetTickCount` |
+| `kernel32.dll` | `GetStdHandle`, `WriteConsoleA`, `ExitProcess`, `HeapAlloc`, `HeapFree`, `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetCommandLineA`, `Sleep`, `GetTickCount`, `LoadLibraryA`, `GetProcAddress`, `FreeLibrary` |
 | `user32.dll` | `RegisterClassA`, `CreateWindowExA`, `DefWindowProcA`, `ShowWindow`, `UpdateWindow`, `GetMessageA`, `DispatchMessageA`, `MessageBoxA`, `PostQuitMessage`, `DestroyWindow`, `BeginPaint`, `EndPaint`, `GetClientRect`, `InvalidateRect` |
 | `gdi32.dll` | `FillRect`, `TextOutA`, `CreateSolidBrush` |
 
-Les identifiants numériques sont dans `src/kernel/win32_api.h` (1 à 29).
+Les identifiants numériques sont dans `src/kernel/win32_api.h` (1 à 32).
 Les pointeurs utilisateur sont vérifiés (plage utilisateur, bits `PRESENT` et
 `USER`, `WRITE` pour les sorties) avant chaque lecture ou écriture du noyau.
 `CreateFileA` s'appuie sur le VFS de WindClone : chemins Unix-like (`/tmp/...`,
@@ -143,13 +170,29 @@ relocation d'un pointeur absolu, `HeapAlloc`/`HeapFree`,
 le chemin Explorateur. Le code de sortie 7 est propagé et journalisé
 (`pe: exit=7` / `win32: ExitProcess code 7`).
 
-## Limites du lot 1
+La section [4] lance `run /apps/HelloDynamic.exe` : la DLL `HelloDll.dll` est
+montée à `0x51000000` avec ses relocations (1) et 3 exports, ses 2 imports
+sont liés à `WIN32.DLL`, `DllMain` journalise `pe-dll: DllMain attach`,
+`GetProcAddress` résout `DllBanner`, `AddNumbers` et `DllGreet`, le calcul
+20 + 22 = 42 et le bandeau relocalisé (`Hello from a dynamically loaded DLL!`)
+reviennent du code de la DLL, la fenêtre `Dynamic DLL PE` 320x180 est peinte,
+puis `FreeLibrary` appelle `DllMain detach` et libère le module. La capture
+réelle de QEMU est écrite dans `captures/pe-dll-01.png`.
+
+## Limites actuelles
 
 - Un seul programme Win32 à la fois, exécuté de façon synchrone; pas de
   threads, pas de processus concurrents, pas d'`exec` d'un programme Windows
   vers un autre.
-- Pas de SEH/exceptions structurées, pas de `LoadLibrary`/`GetProcAddress`,
-  pas de chargement dynamique de DLL, pas de forwarders d'export.
+- Pas de SEH/exceptions structurées, pas de forwarders d'export. Le chargement
+  dynamique existe (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`) mais pas
+  `LoadLibraryEx`, `GetModuleHandle`, `GetProcAddress` par ordinal renvoie 0
+  pour un export absent, et une DLL dynamique peut seulement importer de
+  `WIN32.DLL` (pas d'import d'une DLL vers une autre DLL dynamique).
+- Pas de compteur de références par module : un `FreeLibrary` démonte la DLL
+  immédiatement ; les DLL dynamiques avec un répertoire TLS sont refusées ;
+  les appels `DllMain` ATTACH et DETACH passent par le même upcall ring 3 que
+  `WM_PAINT`.
 - Pas de pile par thread ni de TLS dynamique (`TlsAlloc`); seul le modèle TLS
   statique de l'image et ses callbacks sont traités.
 - `HeapAlloc` est un compteur croissant dans une fenêtre de 1 Mio;

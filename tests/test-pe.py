@@ -10,7 +10,11 @@ programs built by `make test-pe`:
   * build/apps/HelloWindow.exe  — GUI PE32+ that registers a window class,
     creates and paints a window through kernel WM_PAINT upcalls, then quits;
   * HelloConsole.exe launched again through the Explorer file-open path
-    (`explorer <file>`, the same handler a double-click uses).
+    (`explorer <file>`, the same handler a double-click uses);
+  * build/apps/HelloDynamic.exe — GUI PE32+ that loads build/apps/HelloDll.dll
+    at run time (LoadLibraryA), resolves its exports (GetProcAddress), calls
+    its code and DllMain, paints the DLL banner, and unloads it (FreeLibrary);
+    the real QEMU screenshot goes to captures/pe-dll-01.png.
 
 The assertions read the kernel's serial log, not a screenshot: every marker
 below is written by the PE loader, the Win32 runtime or the program's own
@@ -21,9 +25,11 @@ SPDX-License-Identifier: MIT
 """
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as h  # noqa: E402
@@ -60,6 +66,53 @@ def require(pat, start=0, timeout=30.0, what=None):
     m = wait_for(pat, start=start, timeout=timeout)
     print("  ok  %s" % (what or pat))
     return m
+
+
+def shot_crop_png(mon, path, cx, cy, cw, ch):
+    """QEMU screendump, cropped to the interesting area, as a stdlib PNG.
+
+    The full 1024x768 frame is dominated by the wallpaper and weights
+    several hundred KiB; the window itself is the evidence and stays small.
+    """
+    tmp = "/tmp/wc-pe-dynamic.ppm"
+    mon.shot(tmp)
+    with open(tmp, "rb") as fh:
+        data = fh.read()
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    pos = 0
+    tokens = []
+    while len(tokens) < 4:
+        while data[pos:pos + 1] in b" \t\r\n":
+            pos += 1
+        if data[pos:pos + 1] == b"#":
+            while data[pos:pos + 1] != b"\n":
+                pos += 1
+            continue
+        start = pos
+        while data[pos:pos + 1] not in b" \t\r\n":
+            pos += 1
+        tokens.append(data[start:pos])
+    fw, fh_ = int(tokens[1]), int(tokens[2])
+    pos += 1
+    raw = data[pos:pos + fw * fh_ * 3]
+    x0, y0 = max(0, cx), max(0, cy)
+    x1, y1 = min(fw, cx + cw), min(fh_, cy + ch)
+    w, h = x1 - x0, y1 - y0
+    rows = b"".join(b"\x00" + raw[((y0 + y) * fw + x0) * 3:((y0 + y) * fw + x1) * 3]
+                    for y in range(h))
+
+    def chunk(tag, payload):
+        return (struct.pack(">I", len(payload)) + tag + payload +
+                struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff))
+
+    with open(path, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n")
+        fh.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        fh.write(chunk(b"IDAT", zlib.compress(rows, 9)))
+        fh.write(chunk(b"IEND", b""))
 
 
 def main():
@@ -190,8 +243,61 @@ def main():
                 what="console ran from Explorer path")
         require(r"pe: exit=7", start=mark, what="Explorer-launched exit=7")
 
+        # ---- 4. dynamic DLL: LoadLibraryA / GetProcAddress / FreeLibrary --
+        print("[4] run /apps/HelloDynamic.exe (LoadLibraryA HelloDll.dll)")
+        mark = len(log_text())
+        mon.type_text("run /apps/HelloDynamic.exe\n")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (dynamic DLL)")
+        seg = log_text()[mark:]
+        if not re.search(r"pe: /apps/HelloDynamic\.exe PE32\+ GUI image \d+ bytes, "
+                         r"\d+ sections, base 0x40000000, relocations [1-9]\d*", seg):
+            raise SystemExit("test-pe: dynamic exe summary missing:\n" + seg[-1500:])
+        m = require(r"pe: dll /apps/HelloDll\.dll PE32\+ DLL image (\d+) bytes, "
+                    r"(\d+) sections, base 0x51000000, relocations (\d+), "
+                    r"exports (\d+)", start=mark,
+                    what="HelloDll.dll mapped at 0x51000000")
+        if int(m.group(3)) <= 0 or int(m.group(4)) != 3:
+            raise SystemExit("test-pe: HelloDll relocation/export count wrong: %s"
+                             % m.group(0))
+        require(r"pe: resolved \d+ imports for /apps/HelloDll\.dll from win32\.dll "
+                r"at 0x50000000", start=mark,
+                what="HelloDll imports bound to win32.dll")
+        require(r"win32: LoadLibraryA 'HelloDll\.dll' -> 0x51000000", start=mark,
+                what="LoadLibraryA returns the module base")
+        require(r"pe-dll: DllMain attach", start=mark,
+                what="DllMain DLL_PROCESS_ATTACH upcall in ring 3")
+        require(r"win32: GetProcAddress DllBanner -> 0x51[0-9a-f]+", start=mark,
+                what="GetProcAddress DllBanner")
+        require(r"win32: GetProcAddress AddNumbers -> 0x51[0-9a-f]+", start=mark,
+                what="GetProcAddress AddNumbers")
+        require(r"win32: GetProcAddress DllGreet -> 0x51[0-9a-f]+", start=mark,
+                what="GetProcAddress DllGreet")
+        require(r"pe-dynamic: loaded HelloDll\.dll, AddNumbers\(20, 22\) = 42",
+                start=mark, what="code in HelloDll computed 20 + 22 = 42")
+        require(r"pe-dll: greeting from HelloDll\.dll", start=mark,
+                what="HelloDll's own import WriteFile ran")
+        require(r"pe-dynamic: banner: Hello from a dynamically loaded DLL!",
+                start=mark, what="relocated pointer inside HelloDll (.data)")
+        require(r"win32: RegisterClassA DynClass", start=mark,
+                what="RegisterClassA on the dynamic exe")
+        require(r"win32: CreateWindowExA hwnd 0x[0-9a-f]+ 320x180 title 'Dynamic DLL PE'",
+                start=mark, what="CreateWindowExA 320x180 Dynamic DLL PE")
+        require(r"win32: WM_PAINT hwnd 0x[0-9a-f]+", start=mark,
+                what="WM_PAINT callback painted the DLL banner")
+        require(r"pe-dll: DllMain detach", start=mark,
+                what="DllMain DLL_PROCESS_DETACH upcall in ring 3")
+        require(r"pe-dynamic: FreeLibrary ok", start=mark, what="FreeLibrary ok")
+        require(r"win32: FreeLibrary 0x51000000", start=mark,
+                what="FreeLibrary unmapped the DLL")
+        time.sleep(1.0)
+        shot_crop_png(mon, os.path.join(h.CAPTURES, "pe-dll-01.png"),
+                      165, 75, 560, 330)
+        print("  ok  capture: captures/pe-dll-01.png")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
-              "GUI window painted, Explorer launch, all through WIN32.DLL")
+              "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
+              "all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below
