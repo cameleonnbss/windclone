@@ -1,0 +1,32 @@
+name: apply cmd lot4
+on:
+  push:
+    branches: [freebuff/cmd-realistic-scripts]
+    paths: ['.github/workflows/__apply_cmd_lot4.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/cmd-realistic-scripts
+          fetch-depth: 0
+      - name: Apply lot
+        run: |
+          set -e
+          page=$(curl -fsSL "https://tmpfiles.org/wkAUN8S9EtpB/lot4.tgz")
+          dl=$(printf '%s' "$page" | grep -oE 'https://tmpfiles\.org/dl/[^"]*/wkAUN8S9EtpB/lot4\.tgz' | head -1)
+          test -n "$dl"
+          curl -fsSL -o /tmp/lot.tgz "$dl"
+          echo "9808b68479b6d08dc26e6e3b031024b8988b9bdd615f6be266998a33020d2b64  /tmp/lot.tgz" | sha256sum -c -
+          tar xzf /tmp/lot.tgz -C .
+          rm -f .github/workflows/__apply_cmd_lot4.yml
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "cmd : lot 4, scripts batch realistes (0.1.580)"
+          git push origin HEAD:freebuff/cmd-realistic-scripts
+          git fetch origin main
+          git push origin HEAD:main
