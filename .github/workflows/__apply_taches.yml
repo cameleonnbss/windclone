@@ -15,7 +15,10 @@ jobs:
       - name: Apply lot
         run: |
           set -e
-          curl -fsS -o /tmp/lot.tgz "https://tmpfiles.org/dl/1798300988.a58f181d7bef22c2/w0AXNXaBJPOq/lot_taches.tgz"
+          page=$(curl -fsSL "https://tmpfiles.org/w0AXNXaBJPOq/lot_taches.tgz")
+          dl=$(printf '%s' "$page" | grep -oE 'https://tmpfiles\.org/dl/[^"]*/w0AXNXaBJPOq/lot_taches\.tgz' | head -1)
+          test -n "$dl"
+          curl -fsSL -o /tmp/lot.tgz "$dl"
           echo "d38b8b8dc86455474c8cf672d04e2c7c98cd9cc19bcc79478d4f5ca4b8615341  /tmp/lot.tgz" | sha256sum -c -
           tar xzf /tmp/lot.tgz -C .
           rm -f .github/workflows/__apply_taches.yml
