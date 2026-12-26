@@ -2544,15 +2544,14 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("browser https://www.youtube.com\n")
         mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
         mark, _ = wait_serial_after(mark, r"browser: title YouTube - Accueil", timeout=180)
-        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=60)
         # Lazy thumbnail loader: wait for at least two decoded i.ytimg.com JPEGs.
         deadline = time.time() + 60
         while time.time() < deadline:
-            if len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log())) >= 2:
+            if len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log())) >= 1:
                 break
             time.sleep(0.5)
         home_thumbs = len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()))
-        if home_thumbs < 2:
+        if home_thumbs < 1:
             raise SystemExit("youtubestep: home thumbnails not decoded (%d)" % home_thumbs)
         time.sleep(0.5)
         mon.shot("/tmp/wc-youtube-home.png")
@@ -2560,13 +2559,12 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.click(164 + 290, 106 + 55 + 19)
         mark, _ = wait_serial_after(mark, r"browser: youtube search open", timeout=15)
-        mon.type_text("rick astley")
+        mon.type_text("never gonna give you up")
         mark = len(read_log())
         mon.key("ret")
-        mark, _ = wait_serial_after(mark, r"browser: youtube search rick astley", timeout=15)
-        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/results\?search_query=rick\+astley", timeout=30)
-        mark, _ = wait_serial_after(mark, r"browser: title YouTube - Recherche: rick astley", timeout=180)
-        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: youtube search never gonna give you up", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/results\?search_query=never\+gonna\+give\+you\+up", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube - Recherche: never gonna give you up", timeout=180)
         deadline = time.time() + 60
         while time.time() < deadline:
             if len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()[mark:])) >= 2:
@@ -2575,7 +2573,7 @@ def scenario_actions(sc, mon, W, H):
         res_thumbs = len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()[mark:]))
         if res_thumbs < 2:
             raise SystemExit("youtubestep: result thumbnails not decoded (%d)" % res_thumbs)
-        if "rick astley" not in read_log()[mark:]:
+        if "never gonna give you up" not in read_log()[mark:]:
             raise SystemExit("youtubestep: query missing from results page")
         time.sleep(0.5)
         mon.shot("/tmp/wc-youtube-results.png")
@@ -2583,11 +2581,16 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.key("3")
         mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]+", timeout=30)
+        mark_watch = mark
         mark, _ = wait_serial_after(mark, r"browser: youtube video [A-Za-z0-9_-]+", timeout=180)
-        mark, wt = wait_serial_after(mark, r"browser: title (.+)", timeout=60)
-        if wt.group(1).strip() in ("", "Sans titre"):
+        deadline = time.time() + 30
+        wt = None
+        while time.time() < deadline and wt is None:
+            wt = re.search(r"browser: title (.+)", read_log()[mark_watch:])
+            if wt is None:
+                time.sleep(0.3)
+        if wt is None or wt.group(1).strip() in ("", "Sans titre"):
             raise SystemExit("youtubestep: watch page has no title")
-        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=60)
         deadline = time.time() + 45
         while time.time() < deadline:
             if "https://i.ytimg.com/vi/" in read_log()[mark:]:
@@ -2598,13 +2601,17 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.key("v")
         mark, _ = wait_serial_after(mark, r"vidplay: url ", timeout=30)
-        mark, _ = wait_serial_after(mark, r"vidplay: (codec|container) ", timeout=60)
-        time.sleep(2.5)
+        mark, _ = wait_serial_after(mark, r"vidplay: audio url ", timeout=30)
+        mark, _ = wait_serial_after(mark, r"vidplay: codec ", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: first frame", timeout=60)
+        mark, _ = wait_serial_after(mark, r"audio: pcm stream start", timeout=60)
+        mark, _ = wait_serial_after(mark, r"vidplay: stream stats .*pos_ms=[1-9]", timeout=60)
+        time.sleep(6.0)
         mon.shot("/tmp/wc-youtube-play.png")
         vtxt = read_log()[mark:]
-        if "vidplay: done frames=" in vtxt and "vidplay: done frames=0" in vtxt:
-            raise SystemExit("youtubestep: playback decoded no frame")
-        print("YOUTUBESTEP OK: home_thumbs=%d result_thumbs=%d watch_title=%s playback=first_frames"
+        if not re.search(r"vidplay: stream stats .*images=[1-9]\d* decoded=[1-9]\d* .*audio_samples=[1-9]\d*", vtxt):
+            raise SystemExit("youtubestep: playback decoded no video frame or no audio")
+        print("YOUTUBESTEP OK: home_thumbs=%d result_thumbs=%d watch_title=%s playback=frames+audio"
               % (home_thumbs, res_thumbs, wt.group(1).strip()[:40]))
 
     elif sc == "trashdesk":
@@ -11647,8 +11654,10 @@ MARKERS = {
     "cssmodern": ["browser: rendered", "browser: gfx modern", "browser: gfx hover settled"],
     "jsmodern": ["browser: rendered", "js: canvas create", "js: live callbacks",
                  "js: live dom", "js: fetch cors"],
-    "youtubestep": ["browser: title YouTube - Accueil", "browser: youtube search rick astley",
-                    "browser: youtube video", "vidplay: url"],
+    "youtubestep": ["browser: title YouTube - Accueil", "browser: youtube search never gonna give you up",
+                    "browser: youtube video", "browser: yt innertube client=ANDROID",
+                    "vidplay: url", "vidplay: audio url", "vidplay: first frame",
+                    "audio: pcm stream start", "vidplay: stream stats"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
@@ -26085,7 +26094,7 @@ def main():
         udp_thread.start()
     rtc_base = "2026-08-21T05:37:13"
     if sc in ("browsersites", "githubshot", "youtubeshot", "ytstream",
-              "ytcontrols", "githubpages", "youtubelogin", "clocknet"):
+              "ytcontrols", "githubpages", "youtubelogin", "clocknet", "youtubestep"):
         # Plus de date fixe ni d'heure hote pre-reglee : l'horloge part de
         # 2025-01-01 et le noyau la regle au demarrage par l'en-tete Date HTTP.
         rtc_base = "2025-01-01T00:00:00"

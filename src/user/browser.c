@@ -6689,42 +6689,58 @@ static int fetch_url(const char *input, int kind)
     }
 
     /* InnerTube fallback: if no stream resolved from the real page, ask the
-     * public InnerTube player API for streamingData (format 18/22 preferred). */
+     * public InnerTube player API for streamingData. December 2026: the
+     * ANDROID client answers with direct URLs (progressive itag 18 and
+     * adaptive H.264/AAC); VISIONOS and ANDROID_VR are tried when the first
+     * client is refused for a given video. */
     if (is_yt && yt_stream[0] == '\0' && yt_id[0] != '\0') {
-        char iturl[BR_URL_MAX];
-        unsigned ni = 0;
-        const char *base = "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
-        while (*base && ni < sizeof iturl - 1) iturl[ni++] = *base++;
-        iturl[ni] = '\0';
-        char body[512];
-        unsigned nb = 0;
-        const char *b0 = "{\"videoId\":\""; while (*b0 && nb < sizeof body - 1) body[nb++] = *b0++;
-        for (int i = 0; yt_id[i] && nb < sizeof body - 1; i++) body[nb++] = yt_id[i];
-        const char *b1 = "\", \"context\": {\"client\": {\"clientName\": \"ANDROID_VR\", \"clientVersion\": \"1.53.29\"}}}";
-        while (*b1 && nb < sizeof body - 1) body[nb++] = *b1++;
-        body[nb] = '\0';
-        wr = wait_net_idle_mode(200000, 1);
-        if (wr < 0) {
-            nav_youtube = 0;
-            nav_stopped(full, prev_addr);
-            return -1;
-        }
-        long rr = wc_fetch_post(iturl, 1, body, (long)nb);
-        int ir = (rr == 0) ? wait_net_idle_mode(4000000, 1) : 0;
-        if (ir < 0) {
-            nav_youtube = 0;
-            nav_stopped(full, prev_addr);
-            return -1;
-        }
-        if (ir > 0) {
+        static const char iturl[] = "https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+        static const char *const it_name[3] = { "ANDROID", "VISIONOS", "ANDROID_VR" };
+        static const char *const it_ver[3] = { "20.10.38", "1.02", "1.60.19" };
+        static const char *const it_extra[3] = {
+            ",\"osName\":\"Android\",\"osVersion\":\"14\"", "", ",\"osName\":\"Android\",\"osVersion\":\"12\""
+        };
+        for (int ci = 0; ci < 3 && yt_stream[0] == '\0'; ci++) {
+            char body[512];
+            unsigned nb = 0;
+            const char *b0 = "{\"videoId\":\"";
+            while (*b0 && nb < sizeof body - 1) body[nb++] = *b0++;
+            for (int i = 0; yt_id[i] && nb < sizeof body - 1; i++) body[nb++] = yt_id[i];
+            const char *b1 = "\",\"context\":{\"client\":{\"clientName\":\"";
+            while (*b1 && nb < sizeof body - 1) body[nb++] = *b1++;
+            for (const char *q = it_name[ci]; *q && nb < sizeof body - 1; q++) body[nb++] = *q;
+            const char *b2 = "\",\"clientVersion\":\"";
+            while (*b2 && nb < sizeof body - 1) body[nb++] = *b2++;
+            for (const char *q = it_ver[ci]; *q && nb < sizeof body - 1; q++) body[nb++] = *q;
+            body[nb++] = '"';
+            for (const char *q = it_extra[ci]; *q && nb < sizeof body - 1; q++) body[nb++] = *q;
+            const char *b3 = ",\"hl\":\"en\",\"gl\":\"US\"}},\"contentCheckOk\":true,\"racyCheckOk\":true}";
+            while (*b3 && nb < sizeof body - 1) body[nb++] = *b3++;
+            body[nb] = '\0';
+            wr = wait_net_idle_mode(200000, 1);
+            if (wr < 0) {
+                nav_youtube = 0;
+                nav_stopped(full, prev_addr);
+                return -1;
+            }
+            long rr = wc_fetch_post(iturl, 1, body, (long)nb);
+            int ir = (rr == 0) ? wait_net_idle_mode(4000000, 1) : 0;
+            if (ir < 0) {
+                nav_youtube = 0;
+                nav_stopped(full, prev_addr);
+                return -1;
+            }
+            if (ir <= 0) continue;
             unsigned long rn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
             page[rn] = '\0';
             {
                 struct wc_net_status ist;
                 int code = 0;
                 if (wc_net_status(&ist) == 0) code = ist.http_code;
-                char lb[120];
-                unsigned k = app(lb, 0, "browser: yt innertube http=", sizeof lb);
+                char lb[160];
+                unsigned k = app(lb, 0, "browser: yt innertube client=", sizeof lb);
+                k = app(lb, k, it_name[ci], sizeof lb);
+                k = app(lb, k, " http=", sizeof lb);
                 k = app_dec(lb, k, (unsigned long)code, sizeof lb);
                 k = app(lb, k, " bytes=", sizeof lb);
                 k = app_dec(lb, k, rn, sizeof lb);
@@ -6733,11 +6749,11 @@ static int fetch_url(const char *input, int kind)
             }
             if (yt_parse_streaming(page, (unsigned)rn, "innertube") && yt_stream[0])
                 say_url("browser: innertube stream ", yt_stream);
-            else if (yt_stream[0] == '\0') {
-                const char *m = "browser: yt aucun flux jouable (page et InnerTube sans URL directe)\n";
-                wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
-            }
             page[0] = '\0';
+        }
+        if (yt_stream[0] == '\0') {
+            const char *m = "browser: yt aucun flux jouable (page et InnerTube sans URL directe)\n";
+            wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
         }
     }
 
