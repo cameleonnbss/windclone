@@ -1185,6 +1185,38 @@ static void gfx_hover_update(const struct wc_pointer_info *pi)
 }
 
 /* --- interaction ------------------------------------------------------ */
+/* Link hit test in page coordinates: returns 1 and copies the href when
+ * (x, qy) falls inside a link hit rectangle. Shared by the left click below
+ * and by the middle click that opens a link in a background tab. */
+static int gfx_hit_link(int x, int qy, char *out, int cap)
+{
+    if (x < 0 || x >= GFX_W) return 0;
+    for (int i = g_hits_n - 1; i >= 0; i--) {
+        struct g_hit *h = &g_hits[i];
+        if (h->link >= g_hrefs_n) continue;
+        if (x >= h->x && x < h->x + h->w && qy >= h->y && qy < h->y + h->h) {
+            if (out && cap > 0) scopy(out, cap, g_hrefs[h->link]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Screen point (content coordinates) -> link URL. Uses the same scroll
+ * mapping as gfx_click so a middle click hits exactly the link under the
+ * pointer that a left click would follow. */
+static int gfx_link_at_screen(int x, int y, char *out, int cap)
+{
+    if (img_mode || addr_edit || !page_mode) return 0;
+    if (x < 0 || y < GFX_BODY_Y || x >= GFX_W || y >= GFX_H) return 0;
+    if (dl_open || fav_page || g_site_kind) return 0;
+    if (g_dirty) gfx_build_if_needed();
+    int sp = scroll * 11;
+    int oy = GFX_BODY_Y - sp;
+    int qy = y - oy - g_body_shift;
+    return gfx_hit_link(x, qy, out, cap);
+}
+
 static int gfx_click(int x, int y)
 {
     if (img_mode) return 0;
@@ -1252,12 +1284,9 @@ static int gfx_click(int x, int y)
         return 1;
     }
     /* links (topmost first) */
-    for (int i = g_hits_n - 1; i >= 0; i--) {
-        struct g_hit *h = &g_hits[i];
-        if (h->link >= g_hrefs_n) continue;
-        if (x >= h->x && x < h->x + h->w && qy >= h->y && qy < h->y + h->h) {
-            char u[BR_URL_MAX];
-            scopy(u, sizeof u, g_hrefs[h->link]);
+    {
+        char u[BR_URL_MAX];
+        if (gfx_hit_link(x, qy, u, sizeof u)) {
             say_url("browser: link click ", u);
             if (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
                 starts(u, "ytsearch:") || starts(u, "about:"))
