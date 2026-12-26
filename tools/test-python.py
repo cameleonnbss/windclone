@@ -58,6 +58,8 @@ WANT = [
     "findfile: 1 match(es) for text 'PYTEST fib' in /tests/python",
     "rust: wc_json selftest",
     "step: rust json ok (wc_json no_std parser/encoder + ini/toml reader)",
+    "cxx: taskmgr model selftest",
+    "step: cxx taskmgr model ok (C++ sort/refresh for Task Manager)",
     "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)",
 ]
 

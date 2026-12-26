@@ -24,7 +24,7 @@ KERNEL_SRC := $(wildcard src/kernel/*.c)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
-KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o
+KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o build/taskmgr_model.o build/taskmgr_model_c.o
 
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
@@ -188,6 +188,15 @@ build/notewin_layout.o: src/kernel/notewin_layout.cpp src/kernel/notewin_layout.
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
+# Task Manager model (v0.1.519): column sort, refresh/keep-pid and CPU math.
+build/taskmgr_model.o: src/kernel/taskmgr_model.cpp src/kernel/taskmgr_model.hpp src/kernel/taskmgr_model.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+build/taskmgr_model_c.o: src/kernel/taskmgr_model_c.cpp src/kernel/taskmgr_model.hpp src/kernel/taskmgr_model.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) linkers/kernel.ld
 	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ)
 
@@ -327,13 +336,18 @@ build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/user/browser_la
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/user/browser_layout.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test
+build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_model.hpp src/kernel/taskmgr_model.cpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_model.cpp
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
 	./build/explorer_detail_test
 	./build/notewin_layout_test
 	./build/browser_layout_test
+	./build/taskmgr_model_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script

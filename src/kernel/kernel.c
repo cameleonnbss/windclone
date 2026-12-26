@@ -50,6 +50,7 @@
 #include "explorer_detail.h"
 #include "notewin_layout.h"
 #include "rust_json.h"
+#include "taskmgr_model.h"
 #include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
@@ -1021,6 +1022,7 @@ void kmain_c(void)
                 explorer_filter_selftest();
                 explorer_detail_selftest();
                 notewin_layout_selftest();
+                wc_task_model_selftest();
 
                 /* Rust kernel modules: safe UTF-8 validation + code points
                  * (wc_text) and the Gregorian calendar service (wc_clock,

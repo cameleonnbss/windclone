@@ -16,6 +16,7 @@
 #include "tmpfs.h"
 #include "mouse.h"
 #include "win11.h"
+#include "taskmgr_model.h"
 
 #define TM_BG w11_bg()
 #define TM_PANEL w11_layer()
@@ -207,8 +208,7 @@ static void sample_cpu(void)
         int pct = 0;
         for (int k = 0; k < prev_n; k++) {
             if (prev_pid[k] == tm_procs[i].pid) {
-                uint64_t d = ct > prev_ticks[k] ? ct - prev_ticks[k] : 0;
-                pct = (int)((d * 100ULL) / dt);
+                pct = wc_task_cpu_pct(prev_ticks[k], ct, dt);
                 break;
             }
         }
@@ -331,48 +331,52 @@ static void log_users(void)
     }
 }
 
-static int detail_less(int a, int b)
-{
-    int r = 0;
-    if (detail_sort_col == 0) {
-        const char *x = tm_procs[a].name, *y = tm_procs[b].name;
-        int i = 0;
-        for (;;) {
-            char ca = x[i], cb = y[i];
-            if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
-            if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
-            if (ca != cb) { r = (unsigned char)ca < (unsigned char)cb ? -1 : 1; break; }
-            if (!ca) { r = 0; break; }
-            i++;
-        }
-    } else if (detail_sort_col == 1) {
-        r = tm_procs[a].pid < tm_procs[b].pid ? -1 : (tm_procs[a].pid > tm_procs[b].pid ? 1 : 0);
-    } else if (detail_sort_col == 2) {
-        r = tm_procs[a].mem_bytes < tm_procs[b].mem_bytes ? -1 :
-            (tm_procs[a].mem_bytes > tm_procs[b].mem_bytes ? 1 : 0);
-    } else if (detail_sort_col == 4) {
-        r = cpu_pct[a] < cpu_pct[b] ? -1 : (cpu_pct[a] > cpu_pct[b] ? 1 : 0);
-    } else {
-        r = tm_procs[a].priority < tm_procs[b].priority ? -1 :
-            (tm_procs[a].priority > tm_procs[b].priority ? 1 : 0);
-    }
-    return detail_sort_asc ? (r < 0) : (r > 0);
-}
-
-static void detail_sort_now(void)
+static void tm_fill_rows(struct wc_task_row *rows)
 {
     for (int i = 0; i < tm_count; i++) {
-        for (int j = i + 1; j < tm_count; j++) {
-            if (detail_less(j, i)) {
-                struct proc_info t = tm_procs[i];
-                tm_procs[i] = tm_procs[j];
-                tm_procs[j] = t;
-                int tp = prev_pid[i]; prev_pid[i] = prev_pid[j]; prev_pid[j] = tp;
-                uint64_t tt = prev_ticks[i]; prev_ticks[i] = prev_ticks[j]; prev_ticks[j] = tt;
-                int tc = cpu_pct[i]; cpu_pct[i] = cpu_pct[j]; cpu_pct[j] = tc;
-            }
-        }
+        const char *nm = tm_procs[i].name;
+        int k = 0;
+        while (nm[k] && k < 23) { rows[i].name[k] = nm[k]; k++; }
+        rows[i].name[k] = '\0';
+        rows[i].pid = tm_procs[i].pid;
+        rows[i].mem_bytes = tm_procs[i].mem_bytes;
+        rows[i].priority = tm_procs[i].priority;
+        rows[i].cpu_pct = cpu_pct[i];
     }
+}
+
+static void tm_apply_order(const int *order, int n)
+{
+    static struct proc_info tprocs[PROC_MAX];
+    static int tprev_pid[PROC_MAX];
+    static uint64_t tprev_ticks[PROC_MAX];
+    static int tcpu_pct[PROC_MAX];
+    if (n < 0) n = 0;
+    if (n > PROC_MAX) n = PROC_MAX;
+    for (int i = 0; i < n; i++) {
+        int s = order[i];
+        tprocs[i] = tm_procs[s];
+        tprev_pid[i] = prev_pid[s];
+        tprev_ticks[i] = prev_ticks[s];
+        tcpu_pct[i] = cpu_pct[s];
+    }
+    for (int i = 0; i < n; i++) {
+        tm_procs[i] = tprocs[i];
+        prev_pid[i] = tprev_pid[i];
+        prev_ticks[i] = tprev_ticks[i];
+        cpu_pct[i] = tcpu_pct[i];
+    }
+}
+
+/* C++ TaskModel: column comparator + stable adjacent-exchange sort. */
+static void detail_sort_now(void)
+{
+    if (tm_count <= 0) return;
+    struct wc_task_row rows[PROC_MAX];
+    int order[PROC_MAX];
+    tm_fill_rows(rows);
+    wc_task_sort(order, rows, tm_count, detail_sort_col, detail_sort_asc);
+    tm_apply_order(order, tm_count);
 }
 
 static const char *detail_sort_key(void)
@@ -465,12 +469,16 @@ static void do_refresh(void) {
     int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
     tm_count = proc_list(tm_procs, PROC_MAX);
     if (tm_count < 0) tm_count = 0;
-    if (tab == TM_TAB_DETAILS) {
-        detail_sort_now();
-        if (keep_pid != -9999) {
-            for (int i = 0; i < tm_count; i++)
-                if (tm_procs[i].pid == keep_pid) { sel = i; break; }
-        }
+    if (tab == TM_TAB_DETAILS && tm_count > 0) {
+        /* C++ TaskModel::refresh: sort rows and keep selection on keep_pid. */
+        struct wc_task_row rows[PROC_MAX];
+        int order[PROC_MAX];
+        int nsel = sel;
+        tm_fill_rows(rows);
+        wc_task_refresh(order, rows, tm_count, detail_sort_col, detail_sort_asc,
+                        keep_pid, sel, &nsel);
+        tm_apply_order(order, tm_count);
+        sel = nsel;
     }
     sample_cpu();
     serial_write("taskmgr: refresh\n");
@@ -482,8 +490,7 @@ static void do_refresh(void) {
     if (tab == TM_TAB_START) log_startup();
     if (tab == TM_TAB_USERS) log_users();
     if (tab == TM_TAB_DETAILS) log_details_rows();
-    if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
-    if (sel < 0) sel = 0;
+    sel = wc_task_clamp(sel, tm_count);
     print_selected();
     log_rows();
 }
@@ -766,10 +773,21 @@ void taskmgr_frame(int mx, int my, int left) {
     tm_prev_left = left;
     (void)mx; (void)my;
     if (timer_ticks() - prev_sample_tick >= 100) {
+        int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
         tm_count = proc_list(tm_procs, PROC_MAX);
         if (tm_count < 0) tm_count = 0;
-        if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
-        if (sel < 0) sel = 0;
+        if (tab == TM_TAB_DETAILS && tm_count > 0) {
+            struct wc_task_row rows[PROC_MAX];
+            int order[PROC_MAX];
+            int nsel = sel;
+            tm_fill_rows(rows);
+            wc_task_refresh(order, rows, tm_count, detail_sort_col,
+                            detail_sort_asc, keep_pid, sel, &nsel);
+            tm_apply_order(order, tm_count);
+            sel = nsel;
+        } else {
+            sel = wc_task_clamp(sel, tm_count);
+        }
         sample_cpu();
     }
 }

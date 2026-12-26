@@ -600,3 +600,24 @@ exceptions/unwind tables disabled and linked without libstdc++.
 margins/border/padding, centering, percent, right align, clamp, border bottom,
 wrap, paragraph placements, block stack). The Explorer detailed view is
 already rendered by the C++ `explorer_detail` component (0.1.503).
+
+## C++ Task Manager model: sort and refresh (0.1.519)
+
+`src/kernel/taskmgr_model.hpp/.cpp` adds `wcl::TaskModel` (freestanding C++17,
+no libstdc++): column comparator for name (case-insensitive), pid, memory,
+priority and CPU; stable adjacent-exchange sort producing a permutation;
+selection helpers (`find_pid`, `clamp_selection`); `refresh()` which sorts rows
+and keeps the selected process on its pid across refreshes (falls back to a
+clamped index when it exited); and CPU sampling math (`cpu_percent` with
+100% clamp and dt=0 guard). `src/kernel/taskmgr_model.h` + `_c.cpp` expose the
+C ABI and a boot self-test (`cxx: taskmgr model selftest`,
+`step: cxx taskmgr model ok ...`).
+
+`src/kernel/taskmgr.c` routes `detail_sort_now` through `wc_task_sort` and the
+parallel arrays are permuted together (procs, prev_pid, prev_ticks, cpu_pct);
+`do_refresh` and the periodic `taskmgr_frame` refresh use `wc_task_refresh` so
+the Details tab keeps the selected pid even when its row moves, and all
+selection clamping and per-process CPU percentages now come from the C++
+model. `make test-cxx` adds `tests/cxx/taskmgr_model_test.cpp` (sort each
+column asc/desc, ties, selection restore, clamping, CPU math);
+`tools/test-python.py` and `tools/local-test.sh` require the boot markers.
