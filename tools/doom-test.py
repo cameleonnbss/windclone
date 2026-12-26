@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""End-to-end DOOM check inside QEMU (ISO boot, real PS/2 input only).
+
+    python3 tools/doom-test.py [iso]
+
+Boots the ISO, opens DOOM from its desktop icon, waits for the engine to
+load the Freedoom IWAD from the initrd, goes through the title screen, the
+main menu and the episode menu into the first level, walks with the arrow
+keys, fires with Ctrl, uses Space, checks that the frame actually changes
+while walking, closes the window with its X button and launches DOOM again
+from the Start-menu search. The serial log lines ("doom: ...") and the
+screenshots (/tmp/wc-b8-doom*.ppm) are the evidence.
+"""
+import importlib.util
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+LOG = "/tmp/wc-b8-doom.log"
+MON = "/tmp/wc-b8-doom-mon"
+QMP = "/tmp/wc-b8-doom-qmp"
+QOUT = "/tmp/wc-b8-doom-qemu.out"
+
+spec = importlib.util.spec_from_file_location("qd", os.path.join(HERE, "qemu-desktop.py"))
+qd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qd)
+
+fails = []
+
+
+def fail(msg):
+    print("FAIL:", msg)
+    fails.append(msg)
+
+
+def log_text():
+    try:
+        with open(LOG, errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def wait_for(pattern, timeout=20.0, start=0):
+    deadline = time.time() + timeout
+    rx = re.compile(pattern)
+    while time.time() < deadline:
+        txt = log_text()[start:]
+        m = rx.search(txt)
+        if m:
+            return m
+        time.sleep(0.15)
+    raise RuntimeError("timeout waiting for %r (last log: %r)" % (pattern, log_text()[-400:]))
+
+
+def check(pattern, msg, timeout=15.0, start=0):
+    try:
+        wait_for(pattern, timeout, start)
+        print("PASS:", msg)
+        return True
+    except RuntimeError:
+        fail(msg + " (missing %r)" % pattern)
+        return False
+
+
+def read_ppm(path):
+    with open(path, "rb") as fh:
+        data = fh.read()
+    # P6\n<w> <h>\n255\n
+    parts = data.split(b"\n", 3)
+    if parts[0].strip() != b"P6":
+        raise RuntimeError("not a P6 ppm: %s" % path)
+    w, h = [int(v) for v in parts[1].split()]
+    return w, h, parts[3]
+
+
+def diff_pixels(a, b, x0, y0, x1, y1):
+    """Number of pixels that differ inside the crop (window content)."""
+    wa, ha, pa = a
+    wb, hb, pb = b
+    if (wa, ha) != (wb, hb):
+        return -1
+    n = 0
+    for y in range(y0, y1):
+        ra = pa[(y * wa + x0) * 3:(y * wa + x1) * 3]
+        rb = pb[(y * wb + x0) * 3:(y * wb + x1) * 3]
+        if ra != rb:
+            for i in range(0, len(ra), 3):
+                if ra[i:i + 3] != rb[i:i + 3]:
+                    n += 1
+    return n
+
+
+def stop_qemu():
+    if os.path.exists(MON):
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(2)
+            s.connect(MON)
+            s.sendall(b"quit\n")
+            time.sleep(0.4)
+            s.close()
+        except OSError:
+            pass
+    time.sleep(1.0)
+
+
+def main():
+    iso = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
+    stop_qemu()
+    for f in (LOG, MON, QMP, QOUT):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+    cmd = ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
+           "-no-reboot", "-accel", "tcg,thread=multi",
+           "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+           "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+           "-serial", "file:" + LOG, "-monitor", "unix:" + MON + ",server,nowait",
+           "-qmp", "unix:" + QMP + ",server,nowait"]
+    qdd = os.environ.get("QEMU_DATA_DIR", "")
+    if qdd:
+        cmd[1:1] = ["-L", qdd]
+    qout = open(QOUT, "wb")
+    proc = subprocess.Popen(cmd, stdout=qout, stderr=subprocess.STDOUT)
+    try:
+        run(proc)
+    finally:
+        stop_qemu()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        qout.close()
+    if fails:
+        print("doom-test: %d failure(s)" % len(fails))
+        sys.exit(1)
+    print("DOOM TEST OK")
+
+
+def run(proc):
+    wait_for(r"boot: desktop ready", 60)
+    if "wm: login ready" in log_text():
+        m = qd.Monitor(MON, LOG)
+        m.qmp = qd.Qmp(QMP)
+        m.qmp.chord("ret")
+        wait_for(r"wm: unlocked|wm: login session", 15)
+    m = qd.Monitor(MON, LOG)
+    m.qmp = qd.Qmp(QMP)
+    time.sleep(1.5)
+    # A fresh ISO shows the first-run wizard: Enter accepts the default user.
+    if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
+        m.qmp.chord("ret")
+        wait_for(r"wm: oobe complete user=", 15)
+        time.sleep(1.0)
+
+    # ---- open from the desktop icon (348,586) --------------------------
+    m.double_click(374, 608)
+    check(r"doom: opened", "DOOM opens from the desktop icon")
+    if check(r"doom: started \(doomgeneric, Freedoom phase 1\)", "the engine starts and loads the Freedoom IWAD", 30):
+        check(r"doom: frames 60", "the game loop draws frames", 25)
+    time.sleep(3.0)
+    m.shot("/tmp/wc-b8-doom1.ppm")          # title screen
+
+    # ---- title screen -> main menu -> New Game -> skill -> episode ------
+    # The attract demo loops behind the title; any key opens the main menu.
+    m.key("ret")
+    time.sleep(1.5)
+    m.shot("/tmp/wc-b8-doom2.ppm")          # main menu
+    m.key("ret")                            # New Game
+    time.sleep(1.5)
+    m.shot("/tmp/wc-b8-doom3.ppm")          # skill menu
+    m.key("ret")                            # skill: Too Young To Die
+    time.sleep(1.5)
+    m.shot("/tmp/wc-b8-doom4.ppm")          # Choose Episode
+    pos = len(log_text())
+    m.key("ret")                            # episode 1: Knee-Deep in the Dead
+    ok = check(r"doom: level 1 1\b", "New Game / E1M1 starts a real game (GS_LEVEL)", 30, pos)
+    time.sleep(2.5)
+    m.shot("/tmp/wc-b8-doom5.ppm")          # first level
+
+    # ---- keyboard: walk (up arrow), turn (right arrow), fire (Ctrl), use --
+    a = None
+    try:
+        a = read_ppm("/tmp/wc-b8-doom5.ppm")
+    except Exception:
+        pass
+    m.qmp.key_event("up", True)
+    time.sleep(2.0)
+    m.shot("/tmp/wc-b8-doom6.ppm")          # while walking forward
+    m.qmp.key_event("up", False)
+    if a is not None:
+        try:
+            b = read_ppm("/tmp/wc-b8-doom6.ppm")
+            n = diff_pixels(a, b, 183, 149, 841, 555)
+            if n > 2000:
+                print("PASS: walking forward changes the view (%d pixels differ)" % n)
+            else:
+                fail("walking forward did not change the view (%d pixels differ)" % n)
+        except Exception as e:
+            fail("could not compare frames: %s" % e)
+    m.qmp.key_event("right", True)
+    time.sleep(1.0)
+    m.qmp.key_event("right", False)
+    m.qmp.chord("ctrl")
+    time.sleep(0.5)
+    m.qmp.chord("ctrl")
+    time.sleep(0.5)
+    m.key("spc")
+    time.sleep(0.6)
+    m.shot("/tmp/wc-b8-doom7.ppm")          # after turning, firing, using
+    txt = log_text()
+    if re.search(r"doom: key 173\b", txt):
+        print("PASS: the up arrow reaches the engine (KEY_UPARROW)")
+    else:
+        fail("the up arrow never reached the engine")
+    if re.search(r"doom: key 174\b", txt):
+        print("PASS: the right arrow reaches the engine (KEY_RIGHTARROW)")
+    else:
+        fail("the right arrow never reached the engine")
+    if re.search(r"doom: key 163\b", txt):
+        print("PASS: Ctrl fire reaches the engine (KEY_FIRE)")
+    else:
+        fail("Ctrl fire never reached the engine")
+    if re.search(r"doom: key 162\b", txt):
+        print("PASS: Space use reaches the engine (KEY_USE)")
+    else:
+        fail("Space use never reached the engine")
+
+    # ---- keyboard menu: Escape opens the menu, arrows move in it --------
+    pos = len(log_text())
+    m.qmp.chord("esc")
+    time.sleep(1.0)
+    m.shot("/tmp/wc-b8-doom8.ppm")          # in-game menu (Pause)
+    m.key("down")
+    time.sleep(0.5)
+    m.shot("/tmp/wc-b8-doom9.ppm")          # selection moved in the menu
+    m.key("up")
+    time.sleep(0.5)
+    m.qmp.chord("esc")
+    time.sleep(0.8)
+    m.shot("/tmp/wc-b8-doom10.ppm")         # back in the game
+
+    # ---- close the window with its X button (title bar: 182,110 660x446) -
+    pos = len(log_text())
+    m.click(182 + 660 - 23, 110 + 19)
+    check(r"doom: closed", "the X button closes DOOM", 8, pos)
+    check(r"wm: window closed", "the window manager sees the window closed", 8, pos)
+    time.sleep(1.0)
+    m.shot("/tmp/wc-b8-doom11.ppm")         # back to the desktop
+
+    # ---- launch from the Start menu search ------------------------------
+    pos = len(log_text())
+    m.click(14, 744)                        # Start button
+    time.sleep(0.8)
+    m.type_text("doom")
+    time.sleep(0.8)
+    m.shot("/tmp/wc-b8-doom12.ppm")         # Start-menu search
+    m.qmp.chord("ret")
+    check(r"doom: opened", "DOOM launches from the Start-menu search", 10, pos)
+    check(r"doom: started", "the second session starts", 30, pos)
+    time.sleep(2.5)
+    m.shot("/tmp/wc-b8-doom13.ppm")         # title screen again
+    pos = len(log_text())
+    m.click(182 + 660 - 23, 110 + 19)
+    check(r"doom: closed", "the second window closes", 8, pos)
+
+
+if __name__ == "__main__":
+    main()

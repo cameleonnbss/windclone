@@ -26,8 +26,28 @@ ni approuvé par Mojang ou Microsoft.
 
 ## DOOM
 
-(à compléter à l'étape DOOM : doomgeneric, licence GPL-2.0, et freedoom, licence
-BSD modifiée — voir `docs/DOOM.md`.)
+Le jeu DOOM de WindClone est le moteur **doomgeneric** (portage libre de
+Chocolate Doom / id Software) avec les données de jeu **Freedoom, phase 1**
+(contenu libre, aucun fichier d'id Software). Les sources du moteur sont
+versionnées dans `vendor/doom/` ; le WAD est dans `rootfs/games/freedoom1.wad`.
+Voir `docs/DOOM.md`.
+
+| Contenu | Origine | Licence |
+| --- | --- | --- |
+| Moteur du jeu (`vendor/doom/*.c`, `*.h` — 79 fichiers source) | doomgeneric (portage de Chocolate Doom, © id Software et contributeurs), sources : https://github.com/ozkl/doomgeneric | GPL-2.0 (`vendor/doom/LICENSE`) |
+| Données de jeu (`rootfs/games/freedoom1.wad`, 28 Mo, phases 1) | Projet Freedoom 0.13.0, https://freedoom.github.io | BSD modifiée (licence du projet Freedoom ; voir https://github.com/freedoom/freedoom/blob/master/COPYING.adoc) |
+| Portage WindClone (`src/kernel/doom_wc.c` : clavier, trame, temps ; `src/kernel/doom_libc.c` : stdio sur l'initrd, malloc sur le tas noyau, printf série) | Équipe WindClone, écrit pour ce dépôt | MIT |
+| Intégration au bureau (`src/kernel/desktop.c`, `src/kernel/startmenu.c`, `src/kernel/shell.c` : fenêtre, icône, menu Démarrer, commande `doom`) | Équipe WindClone | MIT |
+| Icône d'application (`WC_ICON_DOOM_APP`) | Glyphe Segoe Fluent 0xE99A rastérisé par `tools/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
+| Test de bout en bout (`tools/doom-test.py`) | Équipe WindClone | MIT |
+
+Obligation GPL-2.0 : le binaire WindClone qui contient le moteur DOOM est
+distribué sous GPL-2.0 en ce qui concerne ce moteur (le reste du système reste
+sous MIT) ; les sources complètes correspondantes sont ce dépôt, y compris
+`vendor/doom/` et les modifications listées dans `docs/DOOM.md`.
+
+« DOOM » est une marque de id Software. WindClone n'est ni affilié ni approuvé
+par id Software ; le jeu utilise uniquement le contenu libre Freedoom.
 
 ## Polices et icônes du bureau
 

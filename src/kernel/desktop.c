@@ -68,6 +68,7 @@ static void open_fixed(int id);
 #include "installer.h"
 #include "paint.h"
 #include "wincraft.h"
+#include "doom.h"
 #include "taskmgr.h"
 #include "mediawin.h"
 #include "photowin.h"
@@ -190,7 +191,7 @@ static int taskbar_hidden = 0;
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
        WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
-       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_PROGRAM };
+       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_DOOM, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -209,7 +210,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        29
+#define WIN_FIXED        30
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -345,8 +346,8 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
                                 WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO,
                                 WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO,
-                                WIN_WINCRAFT,
-                                29, 30, 31, 32, 33, 34 };  /* back -> front */
+                                WIN_WINCRAFT, WIN_DOOM,
+                                30, 31, 32, 33, 34, 35 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
 static int drag_was_max = 0;   /* press on a maximised title; restore on move */
@@ -1812,6 +1813,8 @@ int desktop_wants_frame(void)
         return 1;
     if (wincraft_wants_frame())
         return 1;
+    if (doom_active())
+        return 1;
     if (dragging || resizing || drag_armed)
         return 1;
     if (fileclip_running())
@@ -1925,6 +1928,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_PHONE) return WC_ICON_PHONE;
     if (kind == WIN_TODO) return WC_ICON_TODO;
     if (kind == WIN_WINCRAFT) return WC_ICON_WINCRAFT_APP;
+    if (kind == WIN_DOOM) return WC_ICON_DOOM_APP;
     if (name_is(title, "calc"))         return WC_ICON_CALC_APP;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -1971,6 +1975,7 @@ static struct {
     { 268, 512, "Paint", WIN_PAINT, 1 },
     { 188, 586, "Outil Capture", WIN_SNIP, 1 },
     { 348, 512, "WinCraft", WIN_WINCRAFT, 1 },
+    { 348, 586, "DOOM", WIN_DOOM, 1 },
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
 static int icon_removed[16];
@@ -3338,6 +3343,8 @@ static void draw_window(const struct window *w, int front)
         else
             wincraft_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     }
+    else if (w->kind == WIN_DOOM)
+        doom_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -7682,7 +7689,7 @@ int desktop_typing(void)
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
                fk == WIN_DEVMGR || fk == WIN_SNIP || fk == WIN_CALENDAR || fk == WIN_CLOCK ||
                fk == WIN_VIDEO || fk == WIN_CAMERA || fk == WIN_CONTACTS ||
-               fk == WIN_PHONE || fk == WIN_TODO || fk == WIN_WINCRAFT);
+               fk == WIN_PHONE || fk == WIN_TODO || fk == WIN_WINCRAFT || fk == WIN_DOOM);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open ||
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
@@ -7924,7 +7931,7 @@ int desktop_key_char(int ch)
             strcmp(line, "msinfo") != 0 && strcmp(line, "msinfo32") != 0 &&
             strcmp(line, "devmgr") != 0 && strcmp(line, "gestionnaire") != 0 &&
             strcmp(line, "explorer2") != 0 &&
-            strcmp(line, "snip") != 0 && strcmp(line, "wincraft") != 0 &&
+            strcmp(line, "snip") != 0 && strcmp(line, "wincraft") != 0 && strcmp(line, "doom") != 0 &&
             strcmp(line, "snippingtool") != 0 && strcmp(line, "calendar") != 0 &&
             strcmp(line, "calendrier") != 0 && strcmp(line, "clock") != 0 &&
             strcmp(line, "horloge") != 0 && strcmp(line, "video") != 0 &&
@@ -8034,6 +8041,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "wincraft") == 0) {
                 serial_write("shell: running 'wincraft' from the prompt\n");
                 desktop_open_wincraft();
+            } else if (strcmp(line, "doom") == 0) {
+                serial_write("shell: running 'doom' from the prompt\n");
+                desktop_open_doom();
             } else if (strcmp(line, "todo") == 0 || strcmp(line, "taches") == 0) {
                 serial_write("shell: running 'todo' from the prompt\n");
                 desktop_open_todo();
@@ -8595,6 +8605,9 @@ static void close_window(int id)
     }
     if (w->kind == WIN_WINCRAFT) {
         wincraft_close();
+    }
+    if (w->kind == WIN_DOOM) {
+        doom_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -9494,6 +9507,8 @@ void desktop_key(int ev)
             /* Editors own Escape: it cancels a dialog, a selection or a
              * rectangle instead of closing the document. */
             if (fk == WIN_WINCRAFT) { wincraft_key(27); painted_once = 0; break; }
+            /* DOOM reads Escape itself (in-game menu): do not close the window. */
+            if (fk == WIN_DOOM) { painted_once = 0; break; }
             if (fk == WIN_NOTE) { notewin_key(27); painted_once = 0; break; }
             if (fk == WIN_WORDPAD) { wordpad_key(27); painted_once = 0; break; }
             if (fk == WIN_MEDIA) {
@@ -9585,6 +9600,7 @@ static void open_fixed(int id)
 {
     struct window *w = &wins[id];
     if (id == WIN_WINCRAFT) wincraft_open();
+    if (id == WIN_DOOM) doom_open();
     if (audio_present()) audio_beep(880, 40);
     w->open = 1;
     w->min = 0;
@@ -9656,6 +9672,11 @@ static void launch_program(const char *p)
     if (strcmp(p, "wincraft") == 0 || strcmp(p, "wincraft.exe") == 0) {
         serial_write("shell: launched 'wincraft' from the start menu\n");
         desktop_open_wincraft();
+        return;
+    }
+    if (strcmp(p, "doom") == 0 || strcmp(p, "doom.exe") == 0) {
+        serial_write("shell: launched 'doom' from the start menu\n");
+        desktop_open_doom();
         return;
     }
     if (strcmp(p, "browser") == 0) {
@@ -9802,6 +9823,11 @@ static void perform_menu_action(int action)
         if (strcmp(p, "wincraft") == 0) {
             serial_write("shell: launched 'wincraft' from the start menu\n");
             desktop_open_wincraft();
+            break;
+        }
+        if (strcmp(p, "doom") == 0) {
+            serial_write("shell: launched 'doom' from the start menu\n");
+            desktop_open_doom();
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -11807,6 +11833,16 @@ static void handle_press(int mx, int my, int W, int H)
                 painted_once = 0;
                 return;
             }
+            if (w->kind == WIN_DOOM) {
+                desktop_open_doom();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
             if (w->kind == WIN_WINCRAFT) {
                 desktop_open_wincraft();
                 klog("wm: %s opened from icon", icons[i].label);
@@ -12090,6 +12126,13 @@ static void layout(void)
     wins[WIN_WINCRAFT].task  = "WinCraft";
     wins[WIN_WINCRAFT].kind  = WIN_WINCRAFT;
     wins[WIN_WINCRAFT].open  = 0;
+
+    wins[WIN_DOOM].w = 660; wins[WIN_DOOM].h = 446;
+    wins[WIN_DOOM].x = 182; wins[WIN_DOOM].y = 110;
+    wins[WIN_DOOM].title = "DOOM";
+    wins[WIN_DOOM].task  = "DOOM";
+    wins[WIN_DOOM].kind  = WIN_DOOM;
+    wins[WIN_DOOM].open  = 0;
 
     wins[WIN_DEVMGR].w = 780;  wins[WIN_DEVMGR].h = 520;
     wins[WIN_DEVMGR].x = 120;  wins[WIN_DEVMGR].y = 75;
@@ -12905,6 +12948,13 @@ void desktop_open_wincraft(void)
     open_fixed(WIN_WINCRAFT);
     painted_once = 0;
     serial_write("wm: wincraft opened via shell\n");
+}
+
+void desktop_open_doom(void)
+{
+    open_fixed(WIN_DOOM);
+    painted_once = 0;
+    serial_write("wm: doom opened via shell\n");
 }
 
 void desktop_open_note(const char *path)
@@ -14774,6 +14824,14 @@ void desktop_frame(void)
                                      cl, ct, cww, chh);
         if (wincraft_take_quit()) { close_window(wi); wc_changed = 1; }
     }
+    for (int wi = 0; wi < WIN_TOTAL; wi++) {
+        struct window *dw = &wins[wi];
+        if (!dw->open || dw->min || dw->kind != WIN_DOOM) continue;
+        if (dw->desktop != -1 && dw->desktop != current_desktop) continue;
+        wc_changed = 1;
+        doom_frame();
+        if (doom_take_quit()) { close_window(wi); }
+    }
     if (taskmgr_active()) {
         taskmgr_frame(mx, my, left);
         /* The lone-Esc timeout inside taskmgr_frame() flips it inactive from
@@ -15046,7 +15104,7 @@ void desktop_frame(void)
         if (wc_changed) {
             for (int i = 0; i < WIN_TOTAL; i++) {
                 struct window *w = &wins[i];
-                if (w->open && !w->min && w->kind == WIN_WINCRAFT &&
+                if (w->open && !w->min && (w->kind == WIN_WINCRAFT || w->kind == WIN_DOOM) &&
                     (w->desktop == -1 || w->desktop == current_desktop))
                     dmg_add(W, H, w->x, w->y, w->w, w->h);
             }

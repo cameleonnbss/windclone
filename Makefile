@@ -26,6 +26,20 @@ KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
 KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o build/taskmgr_model.o build/taskmgr_model_c.o build/wincraft_ui.o
 
+# DOOM (v0.1.534): the vendored doomgeneric engine (vendor/doom, GPL-2.0) built
+# freestanding for the kernel. Its libc needs (stdio on the initrd, malloc,
+# printf) come from src/kernel/doom_libc.c; warnings are off for the vendor
+# code, which was not written for -Werror or -mno-sse.
+DOOM_SRC := $(wildcard vendor/doom/*.c)
+DOOM_OBJ := $(patsubst vendor/doom/%.c,build/doom_%.o,$(DOOM_SRC))
+DOOM_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie -no-pie \
+               -mno-red-zone -mcmodel=kernel \
+               -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
+               -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
+               -DNORMALUNIX -DLINUX -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
+               -nostdinc -Ivendor/doom/wclib -Ivendor/doom \
+               -I$(shell $(CC) -print-file-name=include)
+
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
 ROOTFS_FILES := $(shell find rootfs -type f 2>/dev/null)
@@ -202,8 +216,12 @@ build/wincraft_ui.o: src/kernel/wincraft_ui.cpp src/kernel/wincraft_logic.hpp sr
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
-build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) linkers/kernel.ld
-	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ)
+build/doom_%.o: vendor/doom/%.c
+	@mkdir -p build
+	$(CC) $(DOOM_CFLAGS) -c $< -o $@
+
+build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) linkers/kernel.ld
+	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) -lgcc
 
 kernel: build/kernel.elf
 

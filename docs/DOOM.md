@@ -1,0 +1,78 @@
+# DOOM
+
+DOOM tourne dans WindClone comme une application du bureau : fenêtre Windows 11,
+icône Segoe Fluent sur le bureau et dans le menu Démarrer, lancement par
+l'icône, par la recherche du menu Démarrer (« doom »), par la commande `doom`
+du terminal ou par la boîte Exécuter.
+
+Le moteur est **doomgeneric**, portage libre de Chocolate Doom / id Software
+(GPL-2.0), versionné dans `vendor/doom/`. Les données de jeu sont **Freedoom
+phase 1** (contenu libre, BSD modifiée), copiées dans
+`rootfs/games/freedoom1.wad` (28 Mo) et donc chargées depuis l'initrd au
+démarrage du jeu. Aucun fichier d'id Software n'est utilisé.
+
+## Fichiers
+
+| Fichier | Rôle |
+| --- | --- |
+| `vendor/doom/` | Sources du moteur (79 fichiers `.c`, en-têtes, `LICENSE` GPL-2.0, `README.doomgeneric.md`). Patchs WindClone : conversion des flottants en entiers pour compiler sans SSE (`g_game.c`, `m_config.c`, `v_video.c`) |
+| `vendor/doom/wclib/` | Petits en-têtes libc (stdio, stdlib, string, ctype, math, errno…) qui déclarent ce que `src/kernel/doom_libc.c` fournit |
+| `src/kernel/doom_libc.c` | Bibliothèque C minimale du moteur : `fopen`/`fread`/`fseek` sur l'initrd (lecture seule), `malloc`/`free` sur le tas du noyau (`kmalloc`), `printf` vers le journal série, `exit()` qui revient au bureau par `longjmp`, tri, chaînes |
+| `src/kernel/doom_wc.c` | Portage : `DG_Init`, `DG_DrawFrame`, `DG_SleepMs` (pauses `hlt` sur le minuteur 100 Hz), `DG_GetTicksMs`, `DG_GetKey` ; file de touches depuis les codes bruts du clavier (`keyboard_take_raw`) ; `doom_open`/`doom_frame`/`doom_draw`/`doom_close` |
+| `src/kernel/doom.h` | API C pour le bureau |
+| `src/kernel/desktop.c` | Fenêtre `WIN_DOOM` (660×446), icône du bureau (348,586), dessin de la trame 640×400 étirée dans la zone client, une passe de jeu par image du bureau, fermeture par la croix (ou Échap ne ferme pas : Échap est le menu du jeu) |
+| `src/kernel/startmenu.c`, `src/kernel/shell.c`, `src/kernel/desktop.h` | Entrée du menu Démarrer, commande `doom`, boîte Exécuter |
+| `tools/mkicons.py` | Icône `WC_ICON_DOOM_APP` (glyphe Segoe Fluent 0xE99A) |
+| `tools/doom-test.py` | Test de bout en bout dans QEMU |
+
+## Comment le moteur est construit
+
+Les objets `build/doom_*.o` sont compilés depuis `vendor/doom/*.c` avec les
+règles du noyau (sans SSE, `-mcmodel=kernel`, `-mno-red-zone`, sans pile
+d'exécution) mais sans `-Werror`, avec `-nostdinc -Ivendor/doom/wclib` et
+l'en-tête du compilateur. `build/doom_libc.o` et `build/doom_wc.o` suivent les
+règles normales du noyau (`CFLAGS` avec `-Werror`). Le lien ajoute `-lgcc`.
+L'enregistrement audio (module son) n'est pas compilé : le jeu est silencieux.
+
+## Commandes
+
+| Touche | Action |
+| --- | --- |
+| Flèches | Avancer, reculer, tourner |
+| Ctrl | Tirer (et confirmer dans les menus) |
+| Espace | Ouvrir / utiliser (portes, interrupteurs) |
+| Maj | Courir |
+| Échap | Menu du jeu (pause) |
+| Entrée, Échap, flèches | Menus : New Game, Options, choisir l'épisode |
+| Croix de la fenêtre | Fermer DOOM et revenir au bureau |
+
+## Boucle de jeu
+
+Le bureau appelle `doom_frame()` une fois par image lorsqu'une fenêtre DOOM est
+ouverte. `doomgeneric_Tick()` exécute les ticks de jeu dus (35 par seconde,
+horloge `timer_ticks()`) puis dessine dans `DG_ScreenBuffer` (640×400,
+RGBA8888) ; `doom_draw()` étire cette trame dans la fenêtre. Le clavier passe
+par un anneau de codes bruts (make/break, touches étendues E0) rempli par
+`keyboard.c` dans l'IRQ1 : aucune touche n'est perdue même à 17 images par
+seconde. `exit()` (I_Quit / I_Error) fait un `longjmp` vers `doom_frame()` et
+le bureau ferme la fenêtre.
+
+## Tests
+
+```sh
+. ~/os-tools/env.sh && make -j4
+python3 tools/doom-test.py windclone.iso     # test E2E QEMU (~3 min)
+```
+
+Le test ouvre DOOM depuis l'icône du bureau, vérifie le chargement du WAD et
+les images, traverse le écrans titre → menu → New Game → compétence → épisode
+jusqu'à E1M1, marche avec la flèche haut (la vue change), tourne, tire,
+utilise, ouvre le menu avec Échap, ferme par la croix, puis relance DOOM par
+la recherche du menu Démarrer. Captures : `/tmp/wc-b8-doom1..13.ppm` ; journal :
+`/tmp/wc-b8-doom.log`. Lignes utiles : `doom: opened`, `doom: started`, `doom:
+frames N`, `doom: state`, `doom: level 1 1`, `doom: key <code>`, `doom: closed`.
+
+## Licence
+
+Moteur : GPL-2.0 (`vendor/doom/LICENSE`). Données : Freedoom, BSD modifiée.
+Portage WindClone : MIT. Voir `CREDITS.md`.

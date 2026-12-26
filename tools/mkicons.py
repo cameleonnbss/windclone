@@ -68,6 +68,7 @@ ICONS = [
     ("PAINT_APP",   "glyph", 0xE790, "Paint : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
     ("SNIP_APP",    "glyph", 0xF7ED, "Outil Capture : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
     ("WINCRAFT_APP", "glyph", 0xE7FC, "WinCraft : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
+    ("DOOM_APP",    "glyph", 0xE99A, "DOOM : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
     ("FOLDER",      "ico", "folders/folder",
      "Tout dossier, Nouveau dossier, volet de l'Explorateur"),
     ("FILE_TEXT",   "ico", "files/text", "Fichier texte, visionneuse"),

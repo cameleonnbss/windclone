@@ -121,6 +121,30 @@ int keyboard_layout(void)
 
 static int shift_down, caps_lock;
 static uint8_t key_down[128];
+
+/* Raw make/break ring for a game that runs its own key handling (DOOM):
+ * one entry per scancode, (down << 8) | base, base 0x80|n for E0 keys.
+ * The character path loses nothing it ever had: it still turns presses into
+ * characters above; this ring only records what the 8042 sent. Drained by
+ * keyboard_take_raw(); a full ring drops the newest event. */
+static uint16_t kb_raw_ring[64];
+static volatile int kb_raw_head, kb_raw_tail;
+
+static void kb_raw_push(int base, int release)
+{
+    int next = (kb_raw_head + 1) & 63;
+    if (next == kb_raw_tail) return;
+    kb_raw_ring[kb_raw_head] = (uint16_t)((release ? 0 : 0x100) | (base & 0xFF));
+    kb_raw_head = next;
+}
+
+int keyboard_take_raw(void)
+{
+    if (kb_raw_tail == kb_raw_head) return -1;
+    uint16_t ev = kb_raw_ring[kb_raw_tail];
+    kb_raw_tail = (kb_raw_tail + 1) & 63;
+    return (int)ev;
+}
 /* Left Ctrl (make 0x1D, break 0x9D in the translated stream). Tracked for the
  * same reason shift is: a shortcut key is a *combination*, and a decoder that
  * forgets which keys were held cannot tell Ctrl+S from the letter s. Right Ctrl
@@ -346,6 +370,7 @@ static void kb_extended(uint8_t base)
 static void keyboard_decode(uint8_t sc)
 {
     if (kb_state == K_E0) {
+        kb_raw_push(0x80 | (sc & 0x7F), (sc & 0x80) != 0);
         kb_state = K_NORMAL;
         /* The Windows key is the one E0 key with no character and a job: a
          * tap toggles the start menu, exactly as it does on the desktop this
@@ -424,6 +449,8 @@ static void keyboard_decode(uint8_t sc)
 
     int release = (sc & 0x80) != 0;
     uint8_t base = sc & 0x7F;
+
+    kb_raw_push(base, release);
 
     if (release) {
         releases++;
